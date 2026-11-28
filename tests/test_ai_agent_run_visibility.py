@@ -355,7 +355,7 @@ def test_agent_denied_write_is_visible_and_nothing_written(tmp_path):
 
 # @scenario SC-ai-agent-15
 def test_agent_cut_command_output_ends_with_the_cut_line(tmp_path):
-    cmd = "head -c %d /dev/zero | tr '\\0' x" % OVERSIZE
+    cmd = "dd if=/dev/zero bs=%d count=1 2>/dev/null | tr '\\0' x" % OVERSIZE
     captured, screen, txt = _run_openai_agent(tmp_path, "TOOL run_command " + cmd, "auto")
     assert len(captured) >= 2, \
         "the command did not trigger a follow-up turn:\n" + "\n".join(captured)

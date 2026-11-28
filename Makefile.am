@@ -21,6 +21,7 @@ $(if $(strip $(SOURCE_DATE_EPOCH)),$(eval export SOURCE_DATE_EPOCH))
 # automake honours SOURCE_DATE_EPOCH for mdate-sh and zeroes the gzip header,
 # but it does not pin the per-file mtimes in the dist tar; normalise them here
 # so the archive is byte-for-byte stable across repeated "make dist" runs.
+# gnu-ok: make dist is run on the maintainer's GNU host only
 dist-hook:
 	if test -n "$(SOURCE_DATE_EPOCH)"; then \
 	  find "$(distdir)" -exec touch --no-dereference --date="@$(SOURCE_DATE_EPOCH)" {} + ; \
@@ -1416,7 +1417,11 @@ TESTS += tests/check-child-wait.sh
 # time by the one blanker, tests/blank-c.awk, and a whole-file walk indexes an
 # array of characters.  tests/check-sh-idiom.sh names a character walk over a
 # string built across lines, a copy of the rest of it, and a length( in a loop
-# condition, in any tests/check-*.sh.
+# condition, in any tests/check-*.sh.  It also names, in the command text the
+# tests run (shell, C and Python literals, stand-in scripts, this file), an
+# option only GNU has (head -c, sed -i, stat -c, ...): FreeBSD, NetBSD,
+# OpenBSD and macOS refuse it.  The table, with the replacement and the
+# measurement behind each row, is tests/gnu-tool-options.table.
 TESTS += tests/check-sh-idiom.sh
 
 # One owner of the selected entry of a list window (we_listsel.h):
@@ -1790,6 +1795,7 @@ EXTRA_DIST = \
   tests/child-exec-safe.allow \
   tests/check-child-wait.sh \
   tests/check-sh-idiom.sh \
+  tests/gnu-tool-options.table \
   tests/blank-c.awk \
   tests/child-wait.allow \
   tests/program-name.allow \

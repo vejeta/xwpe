@@ -76,11 +76,35 @@
 # A line that carries `# portable:` and a reason (the text is an example, or
 # the system it runs on is known) is not named by rules 3, 4 and 5.
 #
+# Rule 6, over the command text the tests run: every tests/*.sh,
+# tests/*/*.sh, the C and Python files of tests/ (what their string
+# literals hold), tests/stubs/*/*, contrib/bsd-test/*.sh and Makefile.am.
+# A command that carries an option only GNU has fails on FreeBSD, NetBSD,
+# OpenBSD or macOS and passes on Linux (head -c: the head of OpenBSD has no
+# -c, and a test read its usage text).  The one table of such options, with
+# the replacement and the measurement behind each row, is
+# tests/gnu-tool-options.table.  Only a word that starts a command is read
+# (first, after | ; & ) $( then do else, a VAR=value, sh -c, find -exec, or
+# in a command that starts with xargs, sudo, env, time ...), so prose and
+# another tool's subcommand (git rm, pip install) are not named.  A command
+# split over lines is read per line.  A site that only runs on Linux
+# carries `# gnu-ok: <reason>` (in C `/* gnu-ok: <reason> */`) on its line
+# or alone on the line above, with a reason of two words at least; a marker
+# above a line that ends in a backslash covers the lines it continues, and
+# above a Makefile target (its recipe is not on that line) covers the whole
+# recipe.  A marker without a reason is named.  This file is not read: it holds the
+# offenders of its canaries as text.
+#
 # Canaries (--selftest, and at the start of every run): an offender per
 # clause, on one line, and the same line with the marker and with the
 # linear idiom; a scanner that does not name every offender, or names a
 # clean line, fails the script as blind.  The offenders of rules 1, 3 and 4
-# are built from pieces so that this file does not name itself.
+# are built from pieces so that this file does not name itself.  The
+# offenders of rule 6 are the examples of the table, planted in a shell
+# file, a C file, a Python file (a list, a string and a triple-quoted
+# stand-in script) and a Makefile.am; the clean lines, the comments, the
+# code outside the literals and the marker forms are planted beside them,
+# and the set of lines named must be the set expected.
 #
 # Exit: 0 clean, 1 offenders or a blind scanner.
 
@@ -336,6 +360,306 @@ canary_portable() {
   esac
   echo "canary $1: the offender was not named (wanted rule $3, got: $got)"
   return 1
+}
+
+# scan_gnu TABLE FILE... - "file:line: 6. utility: text [replacement]" for
+# each line of rule 6.  TABLE is tests/gnu-tool-options.table.  A file of C
+# or Python is read for what its string literals hold (a Python file also
+# for the body of a triple-quoted string, where the tests write stand-in
+# scripts); any other file is read whole.  Comment lines are not read.  The
+# command text of a utility is its words up to the first | ; or &.
+scan_gnu() {
+  g_table=$1
+  shift
+  awk -v table="$g_table" '
+    # kind_of PATH - c, py, or sh (every other file, read whole).
+    function kind_of(path) {
+      if (path ~ /\.[ch]$/) return "c"
+      if (path ~ /\.py$/) return "py"
+      return "sh"
+    }
+    # excused LINE - 1 when the line carries gnu-ok and a reason of two words.
+    function excused(s) {
+      return s ~ /gnu-ok:[ \t]*[^ \t*\/][^ \t*\/]*[ \t]+[^ \t*\/]/
+    }
+    # literals S - the text of the string literals of one line of C or
+    # Python, each preceded by a blank.  A comment ends the line.
+    function literals(s,   n, ch, i, c, q, out) {
+      n = split(s, ch, "")
+      out = ""
+      q = ""
+      for (i = 1; i <= n; i++) {
+        c = ch[i]
+        if (q == "") {
+          if (c == "\042" || c == "\047") { q = c; out = out " " }
+          else if (kind == "py" && c == "#") break
+          else if (kind == "c" && c == "/" && (ch[i + 1] == "/" || ch[i + 1] == "*")) break
+        } else if (c == "\\") {
+          if (ch[i + 1] ~ /[ntr]/) out = out " "
+          else out = out c ch[i + 1]
+          i++
+        } else if (c == q) q = ""
+        else out = out c
+      }
+      return out
+    }
+    # body S - what one line of the file says as command text.  A Python
+    # line that opens or closes a triple-quoted string changes in_triple.
+    function body(s,   pd, ps, p, before, after, q2) {
+      if (kind == "sh") return s
+      if (kind == "c") return literals(s)
+      if (in_triple) {
+        p = index(s, tq)
+        if (p == 0) return s
+        in_triple = 0
+        return substr(s, 1, p - 1) " " literals(substr(s, p + 3))
+      }
+      pd = index(s, "\042\042\042")
+      ps = index(s, "\047\047\047")
+      if (pd == 0 || (ps > 0 && ps < pd)) { p = ps; tq = "\047\047\047" }
+      else { p = pd; tq = "\042\042\042" }
+      if (p == 0) return literals(s)
+      before = substr(s, 1, p - 1)
+      after = substr(s, p + 3)
+      q2 = index(after, tq)
+      if (q2 == 0) {
+        in_triple = 1
+        return literals(before) " " after
+      }
+      return literals(before) " " substr(after, 1, q2 - 1) " " literals(substr(after, q2 + 3))
+    }
+    # starts_command TK I - 1 when word I of TK starts a command: it is the
+    # first word, or follows a | (; & ) end a command too), a keyword, an
+    # assignment, a $( , the -c of a shell, a -exec, a duration, or only
+    # options, numbers and assignments stand between it and a wrapper such
+    # as xargs or sudo.  Words that follow the own words of another command
+    # (git rm, pip install, make install, sudo apt-get install) or prose do
+    # not start one.
+    function starts_command(tk, i,   p, j) {
+      p = (i > 1) ? tk[i - 1] : ""
+      if (p == "" || p == "|") return 1
+      if (p ~ /^(then|do|else|elif|if|while|until|!|-exec|-execdir|-ok)$/) return 1
+      if (p ~ /\$$/ || p ~ /^[A-Za-z_][A-Za-z0-9_]*=/) return 1
+      if (p ~ /^-[A-Za-z]*c$/ || p ~ /^[0-9.]+[smhd]?$/) return 1
+      j = i - 1
+      while (j >= 1 && (tk[j] ~ /^-/ || tk[j] ~ /^[0-9.]+[smhd]?$/ || tk[j] ~ /^[A-Za-z_][A-Za-z0-9_]*=/)) j--
+      return (j >= 1 && tk[j] ~ /^(xargs|sudo|env|nohup|nice|time|command|exec|stdbuf|taskset)$/)
+    }
+    # scan_commands T SHOWN - name each use of a utility of the table in the
+    # command text T whose words match the ERE of a row.
+    function scan_commands(t, shown,   nt, tk, i, j, u, cmd, r, k) {
+      gsub(/[)|;&]+/, " | ", t)
+      gsub(/[][({},@`\042\047]/, " ", t)
+      nt = split(t, tk)
+      for (i = 1; i <= nt; i++) {
+        u = tk[i]
+        sub(/^.*\//, "", u)
+        if (!(u in nrows) || !starts_command(tk, i)) continue
+        cmd = ""
+        for (j = i + 1; j <= nt && tk[j] != "|"; j++) cmd = cmd " " tk[j]
+        if (cmd == "") cmd = " "
+        for (k = 1; k <= nrows[u]; k++) {
+          r = rowof[u, k]
+          if (cmd ~ row_re[r])
+            print FILENAME ":" FNR ": 6. " u ": " shown " [" row_fix[r] "]"
+        }
+      }
+    }
+    BEGIN {
+      nr = 0
+      while ((getline row < table) > 0) {
+        if (row ~ /^[ \t]*(#|$)/) continue
+        nf = split(row, fld, " ## ")
+        if (nf != 5) {
+          print table ": 6. a row without its five fields: " row
+          continue
+        }
+        nu = split(fld[1], us, ",")
+        for (k = 1; k <= nu; k++) {
+          nr++
+          nrows[us[k]]++
+          rowof[us[k], nrows[us[k]]] = nr
+          row_re[nr] = fld[2]
+          row_fix[nr] = fld[4]
+        }
+      }
+      close(table)
+      if (nr == 0) print table ": 6. no row read, the scan would be blind"
+    }
+    FNR == 1 { kind = kind_of(FILENAME); in_triple = 0; excuse_next = 0; excuse_recipe = 0 }
+    {
+      text = $0
+      sub(/^[ \t]+/, "", text)
+      if ($0 ~ /gnu-ok:/ && !excused($0))
+        print FILENAME ":" FNR ": 6. a gnu-ok marker needs a reason of two words: " text
+      if (kind == "c") comment = (text ~ /^(\/\/|\/\*)/ || text ~ /^\*([ \t\/]|$)/)
+      else comment = (text ~ /^#/)
+      if (comment) {
+        if (excused($0)) excuse_next = 1
+        next
+      }
+      in_recipe = (excuse_recipe && ($0 ~ /^\t/ || text == ""))
+      if (!in_recipe) excuse_recipe = 0
+      marked = (excused($0) || excuse_next)
+      skip = (marked || in_recipe)
+      excuse_next = (marked && $0 ~ /\\[ \t]*$/)
+      if (marked && text ~ /^[A-Za-z0-9_.%\/-]+[ \t]*:([^=]|$)/) excuse_recipe = 1
+      shown = body($0)
+      if (skip) next
+      scan_commands(shown, text)
+    }' "$@"
+}
+
+# gnu_plant TABLE DIR - write in DIR the files plant.sh, plant.c, plant.py
+# and plant.am, and the manifest of the lines scan_gnu must name.  Every
+# example of the table, for every utility of its row, is planted in each
+# kind of file: alone, after a pipe, inside $( ), in a string literal, in a
+# list of literals, in a triple-quoted stand-in script, in a Makefile.am
+# recipe.  Beside them go the lines that must stay unnamed (the commands the
+# replacements write, comments, code outside the literals, the marker on the
+# line and on the line above) and the lines with a marker that has no
+# reason, which must be named.
+gnu_plant() {
+  awk -v table="$1" -v dir="$2" '
+    function put_sh(s, hit) { print s > sh; n_sh++; if (hit) print sh ":" n_sh > man }
+    function put_c(s, hit) { print s > cf; n_c++; if (hit) print cf ":" n_c > man }
+    function put_py(s, hit) { print s > py; n_py++; if (hit) print py ":" n_py > man }
+    function put_am(s, hit) { print s > am; n_am++; if (hit) print am ":" n_am > man }
+    # words E - the words of E as a list of literals: "a", "b".
+    function words(e,   n, w, i, out) {
+      n = split(e, w)
+      out = ""
+      for (i = 1; i <= n; i++) out = out (i > 1 ? ", " : "") "\042" w[i] "\042"
+      return out
+    }
+    # plant_hits E - E must be named in every form.
+    function plant_hits(e) {
+      put_sh(e, 1)
+      put_sh("echo x | " e, 1)
+      put_sh("r=$(" e ")", 1)
+      put_sh("echo x | xargs -0 -r " e, 1)
+      put_sh("sh -c \042" e "\042", 1)
+      put_sh("find . -exec " e " {} +", 1)
+      put_c("system(\042" e "\042);", 1)
+      put_c("char *av[] = {" words(e) "};", 1)
+      put_c("run(\042echo x | " e "\\n\042);", 1)
+      put_py("subprocess.run(\042" e "\042, shell=True)", 1)
+      put_py("subprocess.run([" words(e) "])", 1)
+      put_py("s = \042\042\042", 0)
+      put_py(e, 1)
+      put_py("\042\042\042", 0)
+      put_py("t = \042\042\042" e "\042\042\042", 1)
+      put_am("\t@" e, 1)
+      put_am("\t$(AM_V_GEN)echo x && " e, 1)
+    }
+    # plant_clean - lines that must stay unnamed.
+    function plant_clean(   n, cl, i) {
+      n = split("head -n 5 f|tail -c 5 f|tail -c +5 f|sed -i.bak s/a/b/ f|sed -n 1p f|grep -o x f|grep -E x f|readlink -f f|dd if=a of=b bs=1 count=5|getconf NPROCESSORS_ONLN|sort -u f|find . -maxdepth 1 -name x|cp -p a b|ls -ld f|date +%s|date -u +%s|stat -f %z f|xargs -0 echo|tar -cf t.tar f|echo -e a|x=headc|ps -o etime= -p 1|sleep 0.2|sleep 5|seq 3|sed -r s/a/b/ f|grep -q x f|git rm --cached x|pip install --quiet x|echo see head -c 5 f", cl, "|")
+      for (i = 1; i <= n; i++) {
+        put_sh(cl[i], 0)
+        put_c("puts(\042" cl[i] "\042);", 0)
+        put_py("subprocess.run(\042" cl[i] "\042)", 0)
+        put_am("\t@" cl[i], 0)
+      }
+      put_sh("head -n 5 f | tail -c 3", 0)
+      put_sh("# head -c 5 f", 0)
+      put_sh("# nproc", 0)
+      put_c("int n = head -c;", 0)
+      put_c("n = nproc;", 0)
+      put_c("/* head -c 5 f */", 0)
+      put_c("// nproc", 0)
+      put_c(" * head -c 5 f", 0)
+      put_py("x = head - c", 0)
+      put_py("nproc = 3", 0)
+      put_py("# nproc", 0)
+      put_py("subprocess.run([\042head\042, \042-n\042, \0425\042, \042f\042])", 0)
+      put_am("# head -c 5 f", 0)
+    }
+    # plant_markers E - the marker forms around the example E.
+    function plant_markers(e) {
+      put_sh(e "  # gnu-ok: runs on Linux hosts only", 0)
+      put_sh("# gnu-ok: runs on Linux hosts only", 0)
+      put_sh(e, 0)
+      put_sh(e, 1)
+      put_sh(e "  # gnu-ok:", 1)
+      put_sh(e "  # gnu-ok: x", 1)
+      put_sh("# gnu-ok: x", 1)
+      put_sh(e, 1)
+      put_sh("# gnu-ok: runs on Linux hosts only", 0)
+      put_sh(e " \\", 0)
+      put_sh("  more args", 0)
+      put_sh(e, 1)
+      put_c("system(\042" e "\042); /* gnu-ok: runs on Linux hosts only */", 0)
+      put_c("// gnu-ok: runs on Linux hosts only", 0)
+      put_c("system(\042" e "\042);", 0)
+      put_c("system(\042" e "\042);", 1)
+      put_c("system(\042" e "\042); /* gnu-ok: */", 1)
+      put_c("system(\042" e "\042); /* gnu-ok: x */", 1)
+      put_c("/* gnu-ok: x */", 1)
+      put_c("system(\042" e "\042);", 1)
+      put_py("subprocess.run(\042" e "\042)  # gnu-ok: runs on Linux hosts only", 0)
+      put_py("# gnu-ok: runs on Linux hosts only", 0)
+      put_py("subprocess.run(\042" e "\042)", 0)
+      put_py("subprocess.run(\042" e "\042)", 1)
+      put_py("subprocess.run(\042" e "\042)  # gnu-ok:", 1)
+      put_py("subprocess.run(\042" e "\042)  # gnu-ok: x", 1)
+      put_am("\t@" e "  # gnu-ok: runs on Linux hosts only", 0)
+      put_am("\t@" e "  # gnu-ok:", 1)
+      put_am("# gnu-ok: runs on Linux hosts only", 0)
+      put_am("excused-target:", 0)
+      put_am("\t@" e, 0)
+      put_am("\t@" e " \\", 0)
+      put_am("\t  more", 0)
+      put_am("", 0)
+      put_am("next-target:", 0)
+      put_am("\t@" e, 1)
+    }
+    BEGIN {
+      sh = dir "/plant.sh"; cf = dir "/plant.c"; py = dir "/plant.py"
+      am = dir "/plant.am"; man = dir "/manifest"
+      while ((getline row < table) > 0) {
+        if (row ~ /^[ \t]*(#|$)/) continue
+        if (split(row, fld, " ## ") != 5) continue
+        nu = split(fld[1], us, ",")
+        for (k = 1; k <= nu; k++) {
+          ex = fld[3]
+          gsub(/%U/, us[k], ex)
+          plant_hits(ex)
+          if (first == "") first = ex
+        }
+      }
+      plant_clean()
+      plant_markers(first)
+    }'
+}
+
+# gnu_canaries TABLE - plant the offenders (gnu_plant) and require that
+# scan_gnu names exactly the lines of the manifest: a line expected and not
+# named is a blind spot, a line named and not expected is a false alarm.
+# Status 0 when they agree; the differences are printed.
+gnu_canaries() {
+  gc_dir=$WORK/gnu
+  mkdir "$gc_dir" || return 1
+  gnu_plant "$1" "$gc_dir"
+  if [ ! -s "$gc_dir/manifest" ]; then
+    echo "canary gnu: the table $1 planted nothing"
+    return 1
+  fi
+  scan_gnu "$1" "$gc_dir/plant.sh" "$gc_dir/plant.c" "$gc_dir/plant.py" "$gc_dir/plant.am" > "$gc_dir/named"
+  awk -F: '{ print $1 ":" $2 }' "$gc_dir/named" | sort -u > "$gc_dir/found"
+  sort -u "$gc_dir/manifest" > "$gc_dir/expected"
+  gc_bad=0
+  for gc_key in $(comm -23 "$gc_dir/expected" "$gc_dir/found"); do
+    gc_text=$(awk -v n="${gc_key##*:}" 'NR == n' "${gc_key%:*}")
+    printf '%s\n' "canary gnu: not named: ${gc_key##*/}: $gc_text"
+    gc_bad=1
+  done
+  for gc_key in $(comm -13 "$gc_dir/expected" "$gc_dir/found"); do
+    gc_text=$(awk -v n="${gc_key##*:}" 'NR == n' "${gc_key%:*}")
+    printf '%s\n' "canary gnu: a clean or excused line was named: ${gc_key##*/}: $gc_text"
+    gc_bad=1
+  done
+  return $gc_bad
 }
 
 # The words of the offenders are cut in two so this file does not hold them.
@@ -599,6 +923,14 @@ canary_portable case-before  "${CS}${CE} \$(cmd) in a${BAR}b) echo x ;; esac" no
 canary_portable case-outside "x=\$(cmd); ${CS}${CE} \$y in a) ;; esac" none || blind=1
 canary_portable case-second  "OTH=\$(${CS}${CE} \$f in (a) ;; b) echo x ;; esac)" 5 || blind=1
 canary_portable bre-marked  "${GR}${EP} -q 'a\\|b' f  # portable: an example" none || blind=1
+# Rule 6: the table's own examples, in every kind of file.
+GNU_TABLE=$SRCDIR/tests/gnu-tool-options.table
+if [ ! -f "$GNU_TABLE" ]; then
+  echo "check-sh-idiom: $GNU_TABLE is missing"
+  blind=1
+else
+  gnu_canaries "$GNU_TABLE" || blind=1
+fi
 if [ $blind -ne 0 ] || [ $unit_blind -ne 0 ]; then
   echo "check-sh-idiom: the scanner is blind"
   exit 1
@@ -631,6 +963,29 @@ pfound=$(scan_portable $pfiles)
 if [ -n "$pfound" ]; then
   echo "check-sh-idiom: a shell or grep idiom that is not portable (quote the bar, split on a colon, write grep -E; or mark the line '# portable: <reason>'):"
   printf '%s\n' "$pfound"
+  exit 1
+fi
+
+# Rule 6 reads the command text of the tests, the stand-in scripts, the build
+# scripts the BSD CI job runs and Makefile.am.  The folders of sample sources
+# for the editor (tests/inputs), the transcripts and tests/eval are not
+# command text.
+gfiles=
+for gf in "$SRCDIR"/tests/*.sh "$SRCDIR"/tests/*/*.sh "$SRCDIR"/tests/*.c "$SRCDIR"/tests/*.h \
+  "$SRCDIR"/tests/*.py "$SRCDIR"/tests/console/*.py "$SRCDIR"/tests/console/*.c \
+  "$SRCDIR"/tests/edit_model/*.py "$SRCDIR"/tests/harness/*.py "$SRCDIR"/tests/x11/*.py \
+  "$SRCDIR"/tests/wayland/*.py "$SRCDIR"/tests/stubs/*/* "$SRCDIR"/contrib/bsd-test/*.sh \
+  "$SRCDIR"/Makefile.am; do
+  case $gf in
+    */tests/inputs/* | */tests/eval/* | */tests/check-sh-idiom.sh) continue ;;
+  esac
+  [ -f "$gf" ] && gfiles="$gfiles $gf"
+done
+# shellcheck disable=SC2086
+gfound=$(scan_gnu "$GNU_TABLE" $gfiles)
+if [ -n "$gfound" ]; then
+  echo "check-sh-idiom: an option only GNU has, in a command the tests run (the replacement is in brackets, the evidence in tests/gnu-tool-options.table; or mark the line 'gnu-ok: <reason>'):"
+  printf '%s\n' "$gfound"
   exit 1
 fi
 

@@ -794,7 +794,7 @@ scan() {
       }
       # rule 11 (we_fileop.c only): a path is resolved at the boundary
       t = m
-      while (match(t, /(^|[^A-Za-z0-9_.>])(open|opendir|fopen|stat|lstat|access|realpath|mkdir|rmdir|rename|unlink|link|symlink|readlink|chmod|remove|chdir|truncate)[ \t]*[(]/)) {
+      while (match(t, /(^|[^A-Za-z0-9_.>])(open|opendir|fopen|stat|lstat|access|realpath|mkdir|rmdir|rename|unlink|link|symlink|readlink|chmod|remove|chdir|truncate)[ \t]*[(]/)) {  # gnu-ok: an awk pattern naming C functions, not a command
         note("r11", 1); t = substr(t, RSTART + RLENGTH)
       }
       t = m

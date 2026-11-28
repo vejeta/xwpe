@@ -61,7 +61,7 @@ def _folder_gives_birth(folder, route):
     os.close(fd)
     try:
         if route == "statx":
-            out = subprocess.run(["stat", "-c", "%W", probe], stdout=subprocess.PIPE,
+            out = subprocess.run(["stat", "-c", "%W", probe], stdout=subprocess.PIPE,  # gnu-ok: the statx route is a Linux build only
                                  universal_newlines=True, timeout=30)
             return out.stdout.strip() not in NO_BIRTH_WORDS
         return getattr(os.stat(probe), "st_birthtime", 0) not in (0, -1)

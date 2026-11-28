@@ -1,6 +1,6 @@
 """F2 writes into the file the window read, not into whatever has the name now.
 
-An editor that saves by renaming (vim with backupcopy=no, sed -i, git
+An editor that saves by renaming (vim with backupcopy=no, an in-place sed, git
 checkout, rsync) leaves a new file under the name of a file that is open in
 xwpe.  Looking the name up again at save time would write the window's text
 into that file, and keep its special bits if it were a program.  The window

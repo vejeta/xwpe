@@ -2,7 +2,7 @@
 
 A plain Copy in wpe (^C / ^Ins) -- and Cut, which copies first -- now also pushes
 the selection to the system clipboard by emitting the OSC 52 "set clipboard"
-sequence (ESC ] 52 ; c ; base64 BEL).  The terminal emulator performs the real
+sequence (ESC ] 52 ; c ; <base64> BEL).  The terminal emulator performs the real
 OS-clipboard write, so the copy is pasteable in any other application, locally
 and over SSH.
 

@@ -50,6 +50,7 @@ fail() { echo "FAIL: $1"; BAD=1; }
 
 # The clock's grain, in milliseconds: 0 where date prints nanoseconds, 1000
 # where it counts whole seconds only.
+# gnu-ok: this probe is how a date without %N is found out
 case $(date +%s%N 2>/dev/null) in
 *[!0-9]* | "" | ??????????) GRAIN_MS=1000 ;;
 *) GRAIN_MS=0 ;;
@@ -75,7 +76,7 @@ GRACE_MS=$((GRACE_S * 1000))
 # the system has no finer clock.
 now_ms() {
 	if [ "$GRAIN_MS" -eq 0 ]; then
-		ns=$(date +%s%N)
+		ns=$(date +%s%N)  # gnu-ok: reached only when the probe above saw nanoseconds
 		echo $((ns / 1000000))
 	else
 		echo $(($(date +%s) * 1000))

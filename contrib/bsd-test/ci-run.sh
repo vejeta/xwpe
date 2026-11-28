@@ -63,8 +63,8 @@ os_environment() {
       ;;
     openbsd)
       PY=$(find_python)
-      AUTOCONF_VERSION="$(ls /usr/local/bin/autoconf-* 2>/dev/null | sed 's/.*autoconf-//' | sort -V | tail -1)"
-      AUTOMAKE_VERSION="$(ls -d /usr/local/share/automake-* 2>/dev/null | sed 's/.*automake-//' | sort -V | tail -1)"
+      AUTOCONF_VERSION="$(ls /usr/local/bin/autoconf-* 2>/dev/null | sed 's/.*autoconf-//' | sort -V | tail -1)"  # gnu-ok: the OpenBSD branch, whose sort has -V
+      AUTOMAKE_VERSION="$(ls -d /usr/local/share/automake-* 2>/dev/null | sed 's/.*automake-//' | sort -V | tail -1)"  # gnu-ok: the OpenBSD branch, whose sort has -V
       export AUTOCONF_VERSION AUTOMAKE_VERSION
       PKG_CONFIG_PATH=/usr/X11R6/lib/pkgconfig:/usr/local/lib/pkgconfig
       export PKG_CONFIG_PATH

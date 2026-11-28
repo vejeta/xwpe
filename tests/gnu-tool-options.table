@@ -1,0 +1,79 @@
+# gnu-tool-options.table -- the one table of tool options that only GNU
+# has, read by rule 6 of tests/check-sh-idiom.sh.
+#
+# A test that runs one of these on FreeBSD, NetBSD, OpenBSD or macOS fails
+# there and passes on Linux, so the fault is found one CI run at a time.
+# Rule 6 reads the command text the tests run (shell scripts, string
+# literals in C and Python, Makefile.am, stand-in scripts) and names every
+# line that holds a command of this table with an option of this table.
+#
+# One row per line, five fields separated by " ## " (blank, two hashes,
+# blank):
+#
+#   UTILITIES ## ERE ## EXAMPLE ## REPLACEMENT ## WHY
+#
+#   UTILITIES    one name, or names separated by commas, as a command word
+#                (a word that starts a command; "git rm" and "make install"
+#                are not the utilities).  env is not listed: its options
+#                are read before the command it runs, which the scan cannot
+#                tell from that command's own.
+#   ERE          an extended regular expression (no intervals) tried on the
+#                text of the command after its name, up to the first | ; or
+#                &.  The text is the words of the command, quotes, commas,
+#                brackets and parentheses taken out, each word preceded by
+#                one space.  A space in the ERE is written [ ], so the field
+#                separator stays unambiguous.  ^ matches every use of the
+#                command.
+#   EXAMPLE      a command line the ERE must match; %U stands for the
+#                utility.  Every example is planted in every kind of file
+#                by the canaries of the check, and each must be named.
+#   REPLACEMENT  what to write instead, in POSIX or in the suite's own help.
+#   WHY          the evidence.  Measured on the local VMs FreeBSD 15.1,
+#                OpenBSD 8.0 and NetBSD 11.1 (the releases the BSD CI job
+#                runs), one command per option, on 2026-11-28; "refused"
+#                means a usage error or "not found".  macOS was not
+#                measured here; a row lists only what the three VMs
+#                showed.  A tool that every VM accepts (readlink -f,
+#                realpath, seq, timeout, grep -o, sed -r, sed -E, cp -a,
+#                xargs -r, mktemp -p, find -maxdepth) is not in the table.
+#
+# A site that only runs on Linux (a row skipped elsewhere, a probe whose
+# failure is the test) carries `# gnu-ok: <reason>` (`/* gnu-ok: <reason> */`
+# in C) on its line or alone on the line above.  The reason is at least two
+# words; a marker without one is named.
+#
+# A command split over several lines is read per line: write the utility
+# and its options on one line.
+
+head ## [ ]-[A-Za-z]*c ## head -c 100 f ## dd bs=1 count=100 2>/dev/null, or cut -c / awk when the data is text ## OpenBSD head has no -c (usage: head [-count | -n count]); FreeBSD and NetBSD accept it
+head ## [ ]-n[ ]-[0-9] ## head -n -1 f ## compute the line count with awk or wc -l ## a negative count is refused by FreeBSD, OpenBSD and NetBSD
+tail ## [ ]-[A-Za-z]*c[ ]?[0-9]+[A-Za-z] ## tail -c 1K f ## give the plain number of bytes ## OpenBSD and NetBSD refuse a size suffix (tail: illegal offset -- 1K); FreeBSD accepts it
+cat,chmod,chown,cp,cut,df,du,fold,head,install,ln,ls,mkdir,mktemp,mv,od,paste,rm,split,tail,touch,tr,uniq,wc,basename,dirname ## [ ]--[a-z] ## %U --long-option f ## the single-letter option, or the POSIX form of the command ## OpenBSD refused every long option probed (cat 0 of 7, chmod 0 of 8, cp 0 of 11, cut 0 of 7, du 0 of 8, head 0 of 6, ln 0 of 4, ls 0 of 15, mkdir 0 of 4, mv 0 of 11, od 0 of 8, rm 0 of 8, tail 0 of 12, tr 0 of 4, uniq 0 of 9, wc 0 of 4); NetBSD refused the same, but 1 of chmod 8 and 2 of touch 5; FreeBSD accepts some
+sed ## [ ]-[A-Za-z]*i([ ]|$) ## sed -i s/a/b/ f ## write the result to a file in the test's own folder and mv it over; -i.bak is accepted by all three, then remove the .bak ## FreeBSD refuses -i without a suffix (it takes the script as the suffix); OpenBSD and NetBSD refuse the -i '' that FreeBSD wants (sed: s/a/b/: No such file or directory)
+sed ## [ ]-[A-Za-z]*[sz]([ ]|$)|[ ]--[a-z] ## sed -z s/a/b/ f ## awk, or a plain read loop ## -s, -z and every long option are refused by FreeBSD, OpenBSD and NetBSD
+sed ## [ ][0-9]+~[0-9]+ ## sed -n 1~2p f ## awk 'NR % 2 == 1' ## the step address first~step is refused by FreeBSD, OpenBSD and NetBSD
+sed,grep ## \\+[sS] ## grep '\s' f ## the class [[:space:]] ## \s and \S are refused by FreeBSD, NetBSD and, in grep, OpenBSD (sed accepts \s on OpenBSD only)
+grep ## [ ]-[A-Za-z]*P([ ]|$)|[ ]--perl-regexp ## grep -P x f ## grep -E, or awk ## -P is refused by FreeBSD (invalid option), OpenBSD (unknown option) and NetBSD (the -P option is not supported)
+grep ## [ ]--(include|exclude|exclude-dir|color|colour|only-matching|label) ## grep --include=x -r y . ## find with -name piped to xargs grep, or filter in the test ## OpenBSD refuses --include, --exclude, --exclude-dir, --color and --only-matching; NetBSD also --exclude-dir; --label is refused by all three
+readlink ## [ ]-[A-Za-z]*[em]([ ]|$) ## readlink -m f ## cd to the folder and pwd -P ## -e and -m are refused by FreeBSD, OpenBSD and NetBSD; readlink -f is accepted by all three and is not listed
+stat ## [ ]-[A-Za-z]*c|[ ]--[a-z] ## stat -c %s f ## wc -c < f for a size, or the language's own stat call ## -c and --format are refused by FreeBSD, OpenBSD and NetBSD (stat -f has the other meaning there, so it cannot replace it)
+date ## [ ]-[A-Za-z]*d([ ]|@|[0-9]|$)|[ ]--[a-z]|%[0-9]*N ## date -d @0 +%s ## compute the epoch in awk or in the language of the test, or pass the instant in ## -d is refused by FreeBSD and OpenBSD (NetBSD takes it), %N prints a literal N on OpenBSD and NetBSD, long options are refused by all three
+xargs ## [ ]-[A-Za-z]*[ad]([ ]|$)|[ ]--[a-z] ## xargs -a f echo ## xargs echo < f ## -a and -d are refused by FreeBSD, OpenBSD and NetBSD; --null, --max-args and --no-run-if-empty by OpenBSD and NetBSD
+sort ## [ ]-[A-Za-z]*[VhzMg]([ ]|$)|[ ]-S[0-9]|[ ]--[a-z] ## sort -V f ## sort -n, or compare in awk ## NetBSD sort refuses -V -h -z -M -g -S and every long option (sort: unknown option -- V); FreeBSD and OpenBSD accept them
+cp,mv,ln,install ## [ ]-[A-Za-z]*[tT]([ ]|$) ## cp -t dir f ## put the destination last ## -t and -T are refused by FreeBSD, OpenBSD and NetBSD
+ln ## [ ]-[A-Za-z]*r([ ]|$) ## ln -s -r a b ## build the relative target by hand ## -r is refused by FreeBSD, OpenBSD and NetBSD
+install ## [ ]-[A-Za-z]*D([ ]|$) ## install -D f d/f ## mkdir -p the folder, then install ## -D is a usage error on FreeBSD and NetBSD (it means a destination for the log there); OpenBSD accepts it
+du ## [ ]-[A-Za-z]*[bB] ## du -b f ## wc -c for one file ## -b and -B are refused by FreeBSD, OpenBSD and NetBSD
+df ## [ ]-[A-Za-z]*[BxT] ## df -x tmpfs ## df -P and read the column ## -B and -x are refused by FreeBSD, OpenBSD and NetBSD, -T by OpenBSD and NetBSD
+find ## [ ]-(printf|fprintf|fprint|regextype|executable|readable|writable|quit|ipath|wholename|samefile|xtype|daystart|context|used|true|uid|gid|lname|ilname)([ ]|$)|[ ]-newer[A-Za-z][A-Za-z]([ ]|$)|[ ]-perm[ ]/ ## find . -printf x ## -print piped to awk, or -exec; -perm -mode ## OpenBSD and NetBSD refuse these (find: -printf: unknown option); FreeBSD refuses -regextype, -xtype, -daystart, -context and -used too
+tar ## [ ]--[a-z]|[ ]-[A-Za-z]*[IJOTa] ## tar --transform=x -cf t.tar f ## cd to the folder and use the short options of POSIX tar (-c -x -t -f -v -z -C) ## OpenBSD tar takes no long option (0 of 135 probed) and no -J -a -O; --transform, --wildcards, --sort, --one-top-level, --mode and --pax-option are refused by FreeBSD and NetBSD too; -T and -I by all three
+base64 ## ^ ## base64 f ## python3 -m base64, or openssl base64 -A ## there is no base64 in the OpenBSD base; FreeBSD and NetBSD spell the decode and wrap options differently (-D, -b) from GNU (-d, -w)
+md5sum,sha1sum,sha224sum,sha256sum,sha384sum,sha512sum,b2sum ## ^ ## sha256sum f ## cksum, or Python hashlib ## not found on OpenBSD and NetBSD (they have md5 and sha256); FreeBSD has links for md5sum and sha256sum only
+nproc ## ^ ## nproc ## getconf NPROCESSORS_ONLN ## not found on OpenBSD and NetBSD; FreeBSD has it
+tac,shuf ## ^ ## shuf f ## awk, or sort -R ## tac is not found on FreeBSD and OpenBSD (NetBSD has it); shuf is not found on any of the three
+truncate,fallocate ## ^ ## truncate -s 3 f ## dd if=/dev/null of=f bs=1 seek=3 ## truncate is not found on OpenBSD and NetBSD, fallocate on none of the three
+xxd ## ^ ## xxd f ## od -An -tx1 f ## not in the base of FreeBSD, OpenBSD or NetBSD (it comes with the vim package)
+sleep ## [ ][0-9.]*[0-9][smhd]([ ]|$) ## sleep 1m ## sleep 60 ## a suffix is refused by OpenBSD (sleep: seconds is invalid: 1m) and NetBSD (usage: sleep seconds)
+ps ## [ ]--[a-z]|etimes ## ps --ppid 1 ## ps -o ppid= -p PID, or ps -o etime= ## long options are refused by all three; the etimes keyword by OpenBSD and NetBSD (ps: etimes: keyword not found)
+dd ## [ ](iflag|oflag|status)=|[ ][a-z]+=[0-9]+[KMGT]([ ]|$) ## dd if=a of=b bs=1M ## give the size in bytes (bs=1048576) ## NetBSD refuses bs=1M (block size 1M: illegal number) and status=; iflag= and oflag= are refused by OpenBSD and NetBSD
+cat ## [ ]-[A-Za-z]*[AET] ## cat -A f ## od -c, or cat -v ## -A, -E and -T are refused by FreeBSD, OpenBSD and NetBSD

@@ -121,7 +121,7 @@ read -r header
 length=${header#Content-Length: }
 length=${length%?}
 read -r blank
-head -c "$length" > /dev/null
+dd bs=1 count="$length" of=/dev/null 2>/dev/null
 body='{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}'
 printf 'Content-Length: %d\r\n\r\n%s' "${#body}" "$body"
 exec 0<&-

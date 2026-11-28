@@ -91,7 +91,7 @@ DIR=$WORK
 copy_tree() {
   mkdir -p "$1" || return 1
   (cd "$SRCDIR" && git ls-files -z --cached |
-     tar --null --ignore-failed-read -T - -c -f -) | tar -x -f - -C "$1"
+     tar --null --ignore-failed-read -T - -c -f -) | tar -x -f - -C "$1"  # gnu-ok: not in TESTS, run by make check-build-configs on a GNU host
 }
 
 # run_row ROW - build one row in its own copy; 0 when it passed.

@@ -120,6 +120,7 @@ rc=0
 END=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 if [ -n "$LOGS" ] && [ -d "$BASETEMP" ]; then
+  # gnu-ok: the shard runs on the Linux CI hosts only
   ( cd "$BASETEMP" && find . -type f -printf './%P\0' \
       | xargs -0 -r cp --parents -t "$LOGS" -- )
 fi

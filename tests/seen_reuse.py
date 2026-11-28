@@ -16,6 +16,7 @@ met it would pass without testing anything.  Three helpers:
 """
 import os
 import subprocess
+import sys
 import tempfile
 
 import pytest
@@ -26,8 +27,11 @@ FILLER_TRIES = 64           # the most objects a reach for one number makes
 
 def fs_type(folder):
     """The file system type of `folder`, as `stat -f` names it ("ext2/ext3"
-    for ext4: the same magic number)."""
-    out = subprocess.run(["stat", "-f", "-c", "%T", str(folder)], stdout=subprocess.PIPE,
+    for ext4: the same magic number).  Only the GNU stat names it, so the
+    BSDs and macOS say "unknown" without running a command that fails there."""
+    if not sys.platform.startswith("linux"):
+        return "unknown"
+    out = subprocess.run(["stat", "-f", "-c", "%T", str(folder)], stdout=subprocess.PIPE,  # gnu-ok: reached on Linux only
                          universal_newlines=True, timeout=30)
     return out.stdout.strip() or "unknown"
 
