@@ -84,6 +84,9 @@ BASELINE_TOOLS = (
     "true", "false", "echo", "printf", "sleep", "date", "dirname", "basename",
     "readlink", "realpath", "stat", "mktemp", "id", "whoami", "uname",
     "hostname", "test", "[", "expr", "seq", "yes", "od", "md5sum", "sha256sum",
+    # dd: the portable way to write or take N bytes (head -c is GNU-only,
+    # tests/gnu-tool-options.table)
+    "dd",
     "nice", "nohup", "kill", "ps", "pgrep", "stty", "tty", "clear",
     "reset", "tput", "infocmp", "tic", "locale", "true", "pwd", "which",
     "command", "touch", "du", "df", "ldd", "strings", "nm", "objdump", "file",
