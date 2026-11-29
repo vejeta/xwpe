@@ -58,6 +58,34 @@ def _git_repo(tmp_path):
     g("commit", "-q", "-m", "seed")
 
 
+# The last row the review paints before it reads its answer
+# (ws_show_review_keys in we_ai_ws.c).  A key that reaches the editor before
+# that row is on the screen is type-ahead, and the review drops it: the row
+# that sent it then waits for an answer that never came.  The `f` row and not
+# the `a` one because it is painted last, and the words both of its spellings
+# share (a git workspace adds `c = commit`) because they stay whole in the
+# 38-column Messages window the docked pane leaves at 80 columns.
+REVIEW_KEY_ROW = "f = file by file"
+# An idle host paints the review a second after the run ends; this is the
+# ceiling the file's other screen wait uses, stretched by the wait scale.
+REVIEW_OPEN_S = 30
+
+
+def _wait_review(s):
+    """Wait until the review says on the screen that it takes a key.
+
+    The review is the event, not a time: a row that sends its key after a
+    fixed delay loses the key on a loaded host, where the paint has not
+    reached the screen yet.
+    """
+    return wait_screen(s, REVIEW_KEY_ROW, REVIEW_OPEN_S)
+
+
+def _review_missing(s):
+    """The screen a row shows when the review's own row never came up."""
+    return "the review never came up:\n" + "\n".join(s.display(drain=0))
+
+
 def _run(tmp_path, review_key):
     _git_repo(tmp_path)
     t = tmp_path / "t.c"
@@ -77,7 +105,7 @@ def _run(tmp_path, review_key):
         s.key("g")
         s.key("rewrite it")
         s.key("\r", delay=2.0)           # submit -> checkpoint -> run -> review
-        s._drain(1.5)
+        assert _wait_review(s), _review_missing(s)
         s.key(review_key, delay=1.5)     # a = keep all / r = revert all
         s._drain(1.0)
         shown = s.display(drain=0)
@@ -614,6 +642,9 @@ def _run_changed_line(tmp_path, git, cols=WIDE_COLS, rows=WIDE_ROWS):
         s.key("\r", delay=1.0)               # submit -> checkpoint -> run -> review
         assert _wait_trace(trace, "changeset n=", 60), \
             "the review never opened:\n" + _trace_text(trace)
+        # the trace line is written before the review paints, so the row waits
+        # for its own text before it reads the rows or answers the review
+        assert _wait_review(s), _review_missing(s)
         review = [r.rstrip() for r in s.display(drain=0)]
         s.key("a", delay=0.8)                # keep all, the review closes
         s.key(ALT_T, delay=0.8)              # the jump the row promises
