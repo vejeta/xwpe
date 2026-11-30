@@ -271,7 +271,7 @@ as the alternative; both ride the same stdio transport with no engine change.
 1. `XWPE_DAP_ADAPTER=<substring>` — if set and it names an *installed*
    candidate, force it (e.g. `XWPE_DAP_ADAPTER=lldb` — scripts/CI).
 2. the saved dialog choice `e_dap_adapter` — set in **Debug → debugger Options**
-   (Ctrl-G O: Auto / gdb / lldb radios), persisted in `~/.xwpe/xwperc` as
+   (Ctrl-G O: Auto / gdb / lldb radios), persisted in `$XDG_CONFIG_HOME/xwpe/xwperc` (default `~/.config/xwpe/xwperc`) as
    `DAPAdapter : N` via the `[Programming]` section (`WpeWriteProgramming` /
    the option reader in we_opt.c).  `1`=gdb, `2`=lldb, matched by name.
 3. otherwise the first candidate in `PATH` — so a **gdb-less macOS box

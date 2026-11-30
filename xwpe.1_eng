@@ -88,7 +88,8 @@ recovered.
 
 .IP "\fB-sf \fIfile\fP"
 \fIfile\fP will be used instead of the personal option file,
-\fI$HOME/.xwpe/xwperc\fP.
+\fI$XDG_CONFIG_HOME/xwpe/xwperc\fP (by default
+\fI$HOME/.config/xwpe/xwperc\fP).
 
 .IP "\fB-so\fP"
 The default options are used. The option file will not be read.
@@ -119,7 +120,10 @@ This starts \fIxwpe\fP with a private colormap.
 .SH INVOCATION
 
 On startup (subject to the \fB-sf\fP and \fB-so\fP options),
-xwpe reads the personal initialization file \fI$HOME/.xwpe/xwperc\fP.
+xwpe reads the personal initialization file
+\fI$XDG_CONFIG_HOME/xwpe/xwperc\fP (by default
+\fI$HOME/.config/xwpe/xwperc\fP).
+An older \fI$HOME/.xwpe/xwperc\fP is copied there the first time.
 If no such file exists, the system wide initialization file,
 \fI/usr/local/lib/xwpe/xwperc\fP, is read.  If neither file
 exists, the default options will be used.
