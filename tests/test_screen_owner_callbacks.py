@@ -13,6 +13,7 @@ import time
 
 import pytest
 
+import program_gate
 import test_screen_owner as owner
 from wpe_driver import WpeSession, ALT, WAIT_SCALE, assistant_build
 
@@ -210,8 +211,8 @@ def test_a_language_server_that_ends_under_a_dropdown_says_so_when_it_closes(tmp
         owner._end_the_stand_in(tmp_path)
 
 
-# The program outlives the reply however the waits are scaled.
-RUN_SLEEP_S = int(10 * max(1.0, WAIT_SCALE))
+# The program waits at a gate: it outlives the reply however the waits are
+# scaled, and the row decides when it ends.
 RUN_SRC = (
     "#include <stdio.h>\n"
     "#include <unistd.h>\n"
@@ -219,12 +220,24 @@ RUN_SRC = (
     "{\n"
     "  setvbuf(stdout, NULL, _IONBF, 0);\n"
     "  puts(\"RUNSTART\");\n"
-    "  sleep(%d);\n" % RUN_SLEEP_S +
+    "  @@GATE@@\n"
     "  printf(\"%s%s\\n\", \"RUN\", \"DONE\");\n"
     "  return 0;\n"
     "}\n"
 )
-RUN_REPLY = RUN_SRC.replace("sleep(%d)" % RUN_SLEEP_S, "sleep(%d)" % (RUN_SLEEP_S - 1))
+# The mock reply is a proposed change, not a program the editor runs: it
+# only has to differ from the file, and it may not wait on a clock.
+RUN_REPLY = (
+    "#include <stdio.h>\n"
+    "#include <unistd.h>\n"
+    "int main(void)\n"
+    "{\n"
+    "  setvbuf(stdout, NULL, _IONBF, 0);\n"
+    "  puts(\"RUNSTART\");\n"
+    "  puts(\"PROPOSED\");\n"
+    "  return 0;\n"
+    "}\n"
+)
 RUN_BUILD_S = 25
 RUN_END_S = 25
 REPLY_PROBE_S = 1.5
@@ -233,13 +246,15 @@ REPLY_PROBE_S = 1.5
 # @scenario SC-screen-02
 def test_a_reply_that_lands_during_a_run_is_shown_when_the_run_ends(tmp_path):
     """Ctrl-F9 builds the program and runs it in Messages; the program
-    sleeps.  The assistant's reply lands during the run: no review box opens
-    over the program (its keys would be the box's), the trace says the reply
-    waited, and once the program has ended the box opens."""
+    waits at a gate.  The assistant's reply lands during the run: no review
+    box opens over the program (its keys would be the box's), the trace says
+    the reply waited, and once the program has ended the box opens."""
     _need_assistant()
     trace = tmp_path / TRACE
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_with(RUN_SRC, gate.line("c", fixed_pass=1))
     env = _assistant_env(tmp_path, RUN_REPLY, RUN_REPLY_DELAY_MS)
-    with WpeSession(str(tmp_path), RUN_SRC, filename="r.c", wait=1.5,
+    with WpeSession(str(tmp_path), prog, filename="r.c", wait=1.5,
                     env_extra=env) as w:
         _ask_for_an_edit(w)
         w.key(CTRL_F9, delay=0.5)
@@ -255,6 +270,8 @@ def test_a_reply_that_lands_during_a_run_is_shown_when_the_run_ends(tmp_path):
         assert REVIEW_BOX not in _screen(w), \
             "the review box opened over the running program:\n%s" % _screen(w)
         assert "RUNDONE" not in _screen(w), "the program ended too early"
+        # The program ends now; the held reply may open its review.
+        gate.open(1)
         assert _wait_for(w, lambda: REVIEW_BOX in _screen(w), RUN_END_S), \
             "once the program has ended the review should open:\n%s" \
             % _screen(w)

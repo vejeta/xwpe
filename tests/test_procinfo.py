@@ -21,6 +21,7 @@ import time
 import pytest
 
 import procinfo
+import program_gate
 from host_tools import needs
 
 SLEEP_S = 60
@@ -285,6 +286,18 @@ def _write_script(path, text):
     return path
 
 
+def _stub_sleeper(gate, tmp_path):
+    """A stub script that stays alive via the program gate."""
+    stub_text = ("#!/usr/bin/env python3\n"
+                 "import os\n"
+                 "import time\n"
+                 "def stay():\n"
+                 "@@STAY@@\n"
+                 "stay()\n")
+    return _write_script(tmp_path / "bin" / "sdb",
+                         gate.fill_markers(stub_text, "py"))
+
+
 def _write_binary(path):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(BINARY_MAGIC)
@@ -319,8 +332,8 @@ def _until(read, done):
 def test_a_script_is_the_program_whatever_interpreter_runs_it(tmp_path):
     """An env shebang leaves python3 as argv[0] and the kernel's command name
     python3, so no name tells the stub from any other python3."""
-    stub = _write_script(tmp_path / "bin" / "sdb",
-                         "#!/usr/bin/env python3\nimport time\ntime.sleep(60)\n")
+    gate = program_gate.ProgramGate(tmp_path)
+    stub = _stub_sleeper(gate, tmp_path)
     child = subprocess.Popen([str(stub)])
     try:
         prog = procinfo.program("sdb", path=str(tmp_path / "bin"))
@@ -333,8 +346,8 @@ def test_a_script_is_the_program_whatever_interpreter_runs_it(tmp_path):
 
 
 def test_another_script_is_not_the_program(tmp_path):
-    stub = _write_script(tmp_path / "bin" / "sdb",
-                         "#!/usr/bin/env python3\nimport time\ntime.sleep(60)\n")
+    gate = program_gate.ProgramGate(tmp_path)
+    stub = _stub_sleeper(gate, tmp_path)
     other = _write_script(tmp_path / "other" / "sdb",
                           "#!/usr/bin/env python3\n")
     child = subprocess.Popen([str(stub)])
@@ -551,8 +564,8 @@ def test_a_session_finds_an_env_shebang_stub_by_the_word_it_was_started_as(
     """The editor's execvp of "sdb" ends in a script whose process is named
     python3 by the kernel; the session asks for "sdb" and gets that child, and
     remembers which file it looked for."""
-    stub = _write_script(tmp_path / "bin" / "sdb",
-                         "#!/usr/bin/env python3\nimport time\ntime.sleep(60)\n")
+    gate = program_gate.ProgramGate(tmp_path)
+    stub = _stub_sleeper(gate, tmp_path)
     child = subprocess.Popen([str(stub)])
     try:
         asker = _Asker(_Me(), str(stub.parent))

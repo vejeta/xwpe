@@ -18,6 +18,7 @@ import sys
 import pytest
 
 import gui_owner
+import program_gate
 
 PLANT_PROTOCOL = ("xdg_toplevel#9: error 4: buffer size (1024 x 768) does not "
                   "match the configured size (1000 x 750)")
@@ -110,9 +111,27 @@ def _wait_log(editor, text):
                        state_fn=editor.log_text)
 
 
-def _print_then_sleep(line):
-    return ("import sys, time\nprint(%r); sys.stdout.flush()\n"
-            "time.sleep(60)\n" % line)
+# The gate's stay is a line of its own inside a function, so the script the
+# owner runs is valid Python.
+STAY_MARKED = ("def stay():\n"
+               "@@STAY@@\n"
+               "stay()\n")
+
+
+def _stay_script(gate, prefix):
+    """The script @prefix, then a stay at the gate."""
+    return gate.fill_markers(prefix + STAY_MARKED, "py")
+
+
+def _print_then_stay(gate, line):
+    """A stand-in that prints a line and then stays alive at the gate."""
+    return _stay_script(gate, "import os, sys, time\n"
+                        "print(%r); sys.stdout.flush()\n" % line)
+
+
+def _stay_code(gate):
+    """A stand-in that only has to stay alive, at the gate."""
+    return _stay_script(gate, "import os, time\n")
 
 
 def _end_by_itself(owner, tmp_path, name, body):
@@ -126,8 +145,9 @@ def _end_by_itself(owner, tmp_path, name, body):
 
 # @scenario SC-harness-owner-72
 def test_a_protocol_line_in_the_editors_log_fails_the_row(owner, tmp_path):
+    gate = program_gate.ProgramGate(tmp_path)
     editor = _standin_editor(owner, tmp_path, "m1",
-                             _print_then_sleep(PLANT_PROTOCOL))
+                             _print_then_stay(gate, PLANT_PROTOCOL))
     _wait_log(editor, PLANT_PROTOCOL)
     with pytest.raises(gui_owner.DisplayProtocolError) as raised:
         editor.end()
@@ -137,8 +157,9 @@ def test_a_protocol_line_in_the_editors_log_fails_the_row(owner, tmp_path):
 
 # @scenario SC-harness-owner-72
 def test_a_declared_display_loss_passes(owner, tmp_path):
+    gate = program_gate.ProgramGate(tmp_path)
     editor = _standin_editor(owner, tmp_path, "declared",
-                             _print_then_sleep(PLANT_OWN))
+                             _print_then_stay(gate, PLANT_OWN))
     editor.expect_display_loss()
     _wait_log(editor, PLANT_OWN)
     editor.end()
@@ -146,8 +167,9 @@ def test_a_declared_display_loss_passes(owner, tmp_path):
 
 # @scenario SC-harness-owner-72
 def test_a_clean_log_passes(owner, tmp_path):
+    gate = program_gate.ProgramGate(tmp_path)
     editor = _standin_editor(owner, tmp_path, "clean",
-                             _print_then_sleep("redraw 80x30"))
+                             _print_then_stay(gate, "redraw 80x30"))
     _wait_log(editor, "redraw")
     editor.end()
 
@@ -159,15 +181,16 @@ def test_a_child_line_in_the_editors_log_is_the_editors(owner, tmp_path):
     declared by the row that expects it; the helper's own log, when the
     owner keeps one, is never scanned."""
     child = "print(%r)" % PLANT_PROTOCOL
-    code = ("import subprocess, sys, time\n"
-            "subprocess.run([sys.executable, '-E', '-s', '-c', %r], check=True)\n"
-            "time.sleep(60)\n" % child)
+    gate = program_gate.ProgramGate(tmp_path)
+    code = _stay_script(gate, "import os, subprocess, sys, time\n"
+                        "subprocess.run([sys.executable, '-E', '-s', '-c', %r], "
+                        "check=True)\n" % child)
     editor = _standin_editor(owner, tmp_path, "child", code)
     _wait_log(editor, PLANT_PROTOCOL)
     with pytest.raises(gui_owner.DisplayProtocolError):
         editor.end()
     helper = _standin_editor(owner, tmp_path, "helper",
-                             _print_then_sleep(PLANT_PROTOCOL))
+                             _print_then_stay(gate, PLANT_PROTOCOL))
     helper.kind = "client"
     _wait_log(helper, PLANT_PROTOCOL)
     helper.end()
@@ -204,8 +227,9 @@ def test_a_failure_exit_fails_unless_declared(owner, tmp_path):
 def test_a_quiet_exit_and_a_row_sent_sigterm_pass(owner, tmp_path):
     quit_zero = _end_by_itself(owner, tmp_path, "zero", "raise SystemExit(0)\n")
     quit_zero.end()
+    gate = program_gate.ProgramGate(tmp_path)
     termed = _standin_editor(owner, tmp_path, "term",
-                             _print_then_sleep("redraw"))
+                             _print_then_stay(gate, "redraw"))
     _wait_log(termed, "redraw")
     termed.watch.signal(signal.SIGTERM)
     gui_owner.wait_for(lambda: not termed.running(), "the SIGTERM to end it",
@@ -245,12 +269,13 @@ def test_a_death_by_another_signal_fails_the_row(owner, tmp_path, sig):
 # @scenario SC-harness-owner-75
 def test_a_crash_while_the_owner_ends_the_editor_fails_the_row(owner, tmp_path):
     """A stand-in that crashes when the owner's SIGTERM arrives."""
-    code = ("import os, signal, time\n"
-            "def crash(*args):\n"
-            "    signal.signal(signal.SIGSEGV, signal.SIG_DFL)\n"
-            "    os.kill(os.getpid(), signal.SIGSEGV)\n"
-            "signal.signal(signal.SIGTERM, crash)\n"
-            "print('ready', flush=True)\ntime.sleep(60)\n")
+    gate = program_gate.ProgramGate(tmp_path)
+    code = _stay_script(gate, "import os, signal, time\n"
+                        "def crash(*args):\n"
+                        "    signal.signal(signal.SIGSEGV, signal.SIG_DFL)\n"
+                        "    os.kill(os.getpid(), signal.SIGSEGV)\n"
+                        "signal.signal(signal.SIGTERM, crash)\n"
+                        "print('ready', flush=True)\n")
     editor = _standin_editor(owner, tmp_path, "ladder-crash", code)
     _wait_log(editor, "ready")
     with pytest.raises(gui_owner.UnexpectedExit) as raised:
@@ -265,7 +290,6 @@ def test_a_crash_while_the_owner_ends_the_editor_fails_the_row(owner, tmp_path):
 # without declaring it (the owner must not be the one to leave a dump).
 SELF_NO_CORE = ("import resource\n"
                 "resource.setrlimit(resource.RLIMIT_CORE, (0, 0))\n")
-SLEEP_FOR_A_WHILE = "import time\ntime.sleep(60)\n"
 
 
 def _terminal_standin(owner, tmp_path, name, code, expect_crash=None,
@@ -347,8 +371,9 @@ def test_a_declared_crash_that_does_not_happen_fails_the_row(owner, tmp_path):
                                   expect_crash=signal.SIGSEGV)
     assert isinstance(ended, gui_owner.UnexpectedExit)
     assert "expected SIGSEGV" in str(ended)
+    gate = program_gate.ProgramGate(tmp_path)
     running = _run_terminal_standin(owner, tmp_path, "t-running",
-                                    SLEEP_FOR_A_WHILE,
+                                    _stay_code(gate),
                                     expect_crash=signal.SIGSEGV,
                                     wait_for_end=False)
     assert isinstance(running, gui_owner.UnexpectedExit)
@@ -371,8 +396,9 @@ def test_a_declared_crash_by_another_signal_fails_the_row(owner, tmp_path):
                     reason="reads /proc/<pid>/limits")
 def test_a_declared_editor_starts_with_no_core_file_allowed(owner, tmp_path):
     before = owner.ledger.pids()
+    gate = program_gate.ProgramGate(tmp_path)
     owned, master = _terminal_standin(owner, tmp_path, "t-limits",
-                                      SLEEP_FOR_A_WHILE,
+                                      _stay_code(gate),
                                       expect_crash=signal.SIGSEGV)
     with open("/proc/%d/limits" % owned.pid) as fh:
         line = [l for l in fh if l.startswith("Max core file size")][0]
@@ -396,7 +422,8 @@ def test_a_terminal_editor_may_be_killed_or_lose_its_input(owner, tmp_path):
 
 # @scenario SC-harness-owner-88
 def test_a_self_crash_variable_without_a_declaration_is_refused(owner, tmp_path):
+    gate = program_gate.ProgramGate(tmp_path)
     with pytest.raises(gui_owner.OwnerRefused) as raised:
-        _terminal_standin(owner, tmp_path, "t-refused", SLEEP_FOR_A_WHILE,
+        _terminal_standin(owner, tmp_path, "t-refused", _stay_code(gate),
                           extra_env={"XWPE_TEST_CRASH": "1"})
     assert "expect_crash" in str(raised.value)

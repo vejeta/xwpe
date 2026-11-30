@@ -20,6 +20,7 @@ import time
 import pytest
 
 import gui_owner
+import program_gate
 from host_tools import needs
 from wpe_driver import WpeSession, WAIT_SCALE, WPE_BIN, XWPE_LIB_DIR, ALT
 
@@ -219,15 +220,22 @@ def test_run_without_a_terminal_shows_the_output_and_the_code(tmp_path):
             "the program was given a terminal, so the fallback did not run:\n%s" % screen
 
 
+# A fake java that waits at a gate before printing its version.  The row
+# opens the gate once the storm has run JAVA_ANSWER_AFTER_S, so the probe is
+# read under the storm for that long, and the storm goes on until the probe's
+# result is seen.
 FAKE_JAVA = '''#!/bin/sh
 echo "start $*" >> "%(dir)s/java.log"
-sleep 2
+@@GATE@@
 echo 'openjdk version "26.0.1" 2026-01-20' >&2
 echo "end" >> "%(dir)s/java.log"
 '''
-STORM_S = 4.0                     # how long SIGCHLDs are sent
+STORM_S = 4.0                     # maximum storm duration (scaled)
 STORM_STEP_S = 0.02
 PINNED_S = 20
+# How long java answers late under the storm.  Not scaled: the editor's
+# deadline for the probe is a fixed 5 s.
+JAVA_ANSWER_AFTER_S = 2.0
 # What the build tool's stand-in is run with: the editor pins JAVA_HOME to an
 # LTS JDK for it when it learned that the default Java is too new.
 FAKE_SCALA_CLI = '''#!/bin/sh
@@ -247,7 +255,7 @@ def _pinned(tmp_path):
 # @scenario SC-debug-109
 def test_the_jdk_version_probe_survives_a_sigchld_storm(tmp_path):
     """The editor asks the default Java for its version before a Scala
-    session.  A `java` that answers late while children end (SIGCHLD again
+    session.  A `java` that waits at a gate while children end (SIGCHLD again
     and again) is still read whole: the editor learns the JDK is too new and
     runs the build tool with JAVA_HOME at an LTS JDK."""
     if not glob.glob("/usr/lib/jvm/*21*/bin/java") and \
@@ -255,7 +263,10 @@ def test_the_jdk_version_probe_survives_a_sigchld_storm(tmp_path):
         pytest.skip("no LTS JDK installed to pin")
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    _write_executable(str(bindir / "java"), FAKE_JAVA % {"dir": str(tmp_path)})
+    gate = program_gate.ProgramGate(tmp_path)
+    _write_executable(str(bindir / "java"),
+                      (FAKE_JAVA % {"dir": str(tmp_path)}).replace("@@GATE@@",
+                                                                    gate.line("sh", fixed_pass=1)))
     _write_executable(str(bindir / "scala-cli"),
                       FAKE_SCALA_CLI % {"dir": str(tmp_path)})
     env = {"PATH": "%s:%s" % (bindir, os.environ.get("PATH", "")),
@@ -264,12 +275,15 @@ def test_the_jdk_version_probe_survives_a_sigchld_storm(tmp_path):
                     env_extra=env) as w:
         w.key("\x07", "r", delay=0.3)          # Ctrl-G R: start the session
         end = time.monotonic() + STORM_S * WAIT_SCALE
+        storm_start = time.monotonic()
         while time.monotonic() < end and not _pinned(tmp_path):
             try:
                 os.kill(w.proc.pid, signal.SIGCHLD)
             except ProcessLookupError:
                 break
             w._drain(STORM_STEP_S)
+            if time.monotonic() - storm_start >= JAVA_ANSWER_AFTER_S:
+                gate.open(1)       # java answers now (opening twice is harmless)
         # The first probe is the one the storm was meant for: a probe cut
         # short is tried again once the storm is over, which is too late.
         assert _pinned(tmp_path), \
@@ -286,17 +300,20 @@ STOP_S = 15
 TICK = "tick"
 # Each tick says whether the program had a terminal, so the last lines of
 # Messages (which is all that shows once it has run a while) still say it.
-RUN_FOREVER_SRC = '''#include <stdio.h>
-#include <unistd.h>
-int main(void)
-{
-    for (;;) {
-        printf("%s tty=%%d\\n", isatty(1));
-        fflush(stdout);
-        sleep(1);
-    }
-}
-''' % TICK
+# The loop is a gate ticker: the program prints while the row looks at the
+# editor, and the row opens the gate when it sends Ctrl-C.
+RUN_FOREVER_SRC = (
+    "#include <stdio.h>\n"
+    "#include <unistd.h>\n"
+    "int main(void)\n"
+    "{\n"
+    "  @@GATE@@\n"
+    "  return 0;\n"
+    "}\n"
+)
+# The ticker body and its last run (when the gate opens).
+RUN_FOREVER_BODY = 'printf("%s tty=%%d\\n" , isatty(1))' % TICK
+RUN_FOREVER_LAST = 'printf("%s tty=%%d\\n" , isatty(1))' % TICK
 
 
 # @scenario SC-debug-112
@@ -305,13 +322,18 @@ def test_ctrl_c_stops_a_program_run_without_a_terminal(tmp_path):
     """Run when no terminal can be made, of a program that never ends:
     Ctrl-C stops it, as it does on a terminal, and its code is the one a
     shell reports for SIGINT."""
-    with WpeSession(str(tmp_path), RUN_FOREVER_SRC, filename="t.c", wait=1.5,
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_with(RUN_FOREVER_SRC,
+                          gate.ticker_line("c", RUN_FOREVER_BODY, RUN_FOREVER_LAST))
+    with WpeSession(str(tmp_path), prog, filename="t.c", wait=1.5,
                     env_extra=NO_PTY_ENV) as w:
         w.key(CTRL_F9, delay=1.0)
-        assert _wait_for(w, lambda: REFUSED_SAYS in _screen(w), RUN_END_S), \
+        assert _wait_for(w, lambda: REFUSED_SAYS in _screen(w),
+                         RUN_END_S), \
             "the editor should say it could not give the program a " \
             "terminal:\n%s" % _screen(w)
         w.key(CTRL_C, delay=0.1)
+        gate.open(1)               # let the ticker end after Ctrl-C
         line = "Return-Code: %d" % SIGINT_CODE
         assert _wait_for(w, lambda: line in _screen(w), STOP_S), \
             "Ctrl-C should stop the program:\n%s" % _screen(w)

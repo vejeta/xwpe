@@ -17,6 +17,7 @@ import time
 
 import pytest
 
+import program_gate
 from host_tools import require
 from wpe_driver import WpeSession, ALT, WAIT_SCALE, assistant_build
 
@@ -31,19 +32,22 @@ TRACE = "ui.trace"
 DEFERRED_OUTPUT = "paint deferred program output"
 REPLAYED_OUTPUT = "paint replay program output"
 
-# A program that prints a numbered line every 20 ms, for ever.
+# A program that prints a numbered line every tick, for ever.  The gate's
+# ticker is the loop: it prints while the row looks at the editor.
 PRINTER_PROG = (
     "#include <stdio.h>\n"
     "#include <unistd.h>\n"
     "int main(void)\n"
     "{\n"
-    "  int i = 0;\n"
+    "  int n = 0;\n"
     "  setvbuf(stdout, NULL, _IONBF, 0);\n"
-    "  for (;;) { printf(\"PRINTER%06d\\n\", i++); usleep(20000); }\n"
+    "  @@GATE@@\n"
     "  return 0;\n"
     "}\n"
 )
 PRINTER_BREAK_LINE = 5
+PRINTER_BODY = 'printf("PRINTER%06d\\n", n++)'
+PRINTER_LAST = 'printf("PRINTER%06d\\n", n++)'
 PRINTER_LINE = re.compile(r"PRINTER(\d{6})")
 FIND_TITLE = "Find"
 
@@ -106,7 +110,10 @@ def test_program_output_under_a_dialog_paints_nothing_under_it_and_shows_when_it
     printed while the dialog was up."""
     _need("gcc", "gdb")
     trace = tmp_path / TRACE
-    with WpeSession(str(tmp_path), PRINTER_PROG, filename="p.c", wait=1.5,
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_with(PRINTER_PROG,
+                           gate.ticker_line("c", PRINTER_BODY, PRINTER_LAST))
+    with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5,
                     env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
         _run_the_printer(w)
         w.menu(ALT.SEARCH, "f", delay=0.6)
@@ -147,7 +154,10 @@ def test_program_output_kept_under_the_debug_menu_survives_quitting_from_it(
     nothing of the ended session, and the editor goes on editing."""
     _need("gcc", "gdb")
     trace = tmp_path / TRACE
-    with WpeSession(str(tmp_path), PRINTER_PROG, filename="p.c", wait=1.5,
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_with(PRINTER_PROG,
+                           gate.ticker_line("c", PRINTER_BODY, PRINTER_LAST))
+    with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5,
                     env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
         _run_the_printer(w)
         w.key(ALT.DEBUG, delay=0.6)
@@ -171,8 +181,8 @@ def test_program_output_kept_under_the_debug_menu_survives_quitting_from_it(
         assert "Q" in w.text(), "typing after the session should edit the source"
 
 
-# A program that sleeps ten minutes after its first line; the line after the
-# sleep is not reached while the test runs, so a breakpoint there is never a
+# A program that waits at the gate after its first line; the line after the
+# wait is not reached while the test runs, so a breakpoint there is never a
 # stop.  jdb takes a breakpoint while the program runs and answers on its
 # own, without stopping the program (gdb's line interface stops it to set
 # one, which is the stop's path, not this one).
@@ -180,7 +190,7 @@ QUIET_PROG = (
     "public class P {\n"
     "    public static void main(String[] a) throws Exception {\n"
     "        System.out.println(\"ready\");\n"
-    "        Thread.sleep(600000);\n"
+    "        @@STAY@@\n"
     "        int x = 3;\n"
     "    }\n}\n"
 )
@@ -210,7 +220,9 @@ def test_a_breakpoint_confirmed_under_a_menu_is_solid_when_the_menu_closes(
     debugger has not confirmed."""
     _need("javac", "jdb")
     trace = tmp_path / TRACE
-    with WpeSession(str(tmp_path), QUIET_PROG, filename="P.java", wait=1.5,
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_markers(QUIET_PROG, "java")
+    with WpeSession(str(tmp_path), prog, filename="P.java", wait=1.5,
                     env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
         _go_to_line(w, QUIET_BREAK_LINE)
         w.key(CTRL_G, "b", delay=0.4)
@@ -244,7 +256,7 @@ def test_a_breakpoint_confirmed_under_a_menu_is_solid_when_the_menu_closes(
 
 F10 = "\033[21~"
 # A program that stops twice: on its first line of output, and on the line
-# after a sleep, so the second stop comes while the test holds the menu bar
+# after the gate, so the second stop comes while the test holds the menu bar
 # or a prefix open.  It writes printed.txt once it is past the first line.
 STOP_PROG = (
     "#include <stdio.h>\n"
@@ -256,7 +268,7 @@ STOP_PROG = (
     "  printf(\"FIRST LINE\\n\");\n"
     "  o = fopen(\"printed.txt\", \"w\");\n"
     "  fclose(o);\n"
-    "  sleep(4);\n"
+    "  @@GATE@@\n"
     "  printf(\"SECOND LINE\\n\");\n"
     "  return 0;\n"
     "}\n"
@@ -265,14 +277,14 @@ FIRST_STOP_LINE = 7
 SECOND_STOP_LINE = 11
 DEFERRED_STOP = "paint deferred the program's stop"
 REPLAYED_STOP = "paint replay the program's stop"
-STOP_DEFERRED_S = 12          # the sleep, and gdb's answer after it
+STOP_DEFERRED_S = 12          # gdb's answer after the gate opens
 STACK_TITLE = "Stack"
 
 
 def _two_breakpoints_and_run_on(w, tmp_path):
     """Breakpoints on both stop lines, Ctrl-G R to the first, Ctrl-G R on:
-    return once the program is past its first line, sleeping before the
-    second stop."""
+    return once the program is past its first line, held at the gate before
+    the second stop."""
     w.key(*([DOWN] * (FIRST_STOP_LINE - 1)), delay=0.1)
     w.key(CTRL_G, "b", delay=0.4)
     w.key(*([DOWN] * (SECOND_STOP_LINE - FIRST_STOP_LINE)), delay=0.1)
@@ -305,16 +317,19 @@ def _nothing_drawn_until_the_stop_waits(w, trace, what):
 
 # @scenario SC-screen-02
 def test_stop_under_the_f10_bar_is_shown_when_it_closes(tmp_path):
-    """F10 opens the menu bar while the program sleeps before its second
-    stop.  The stop comes while the bar is up: nothing is drawn under it,
-    the trace says the stop waited, and once Esc closes the bar the mark is
-    on the second stop's line."""
+    """F10 opens the menu bar while the program waits at the gate before
+    its second stop.  The stop comes while the bar is up: nothing is drawn
+    under it, the trace says the stop waited, and once Esc closes the bar
+    the mark is on the second stop's line."""
     _need("gcc", "gdb")
     trace = tmp_path / TRACE
-    with WpeSession(str(tmp_path), STOP_PROG, filename="s.c", wait=1.5,
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_with(STOP_PROG, gate.line("c", fixed_pass=1))
+    with WpeSession(str(tmp_path), prog, filename="s.c", wait=1.5,
                     env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
         _two_breakpoints_and_run_on(w, tmp_path)
         w.key(F10, delay=0.3)
+        gate.open(1)
         _nothing_drawn_until_the_stop_waits(w, trace, "the menu bar")
         w.key(ESC, delay=0.6)
         assert _wait_for(w, lambda: w.mark_line() == SECOND_STOP_LINE,
@@ -327,18 +342,21 @@ def test_stop_under_the_f10_bar_is_shown_when_it_closes(tmp_path):
 
 # @scenario SC-screen-02
 def test_stop_under_a_ctrl_g_prefix_acts_on_the_current_window(tmp_path):
-    """Ctrl-G is pressed while the program sleeps before its second stop,
-    and the stop comes before the letter.  Nothing is drawn while the prefix
-    waits; the letter (K, the stack) is taken for the editor the user saw,
-    a program that runs, so it says so on the source window instead of
-    opening the Stack window; the stop is shown right after, on that
-    window."""
+    """Ctrl-G is pressed while the program waits at the gate before its
+    second stop, and the stop comes before the letter.  Nothing is drawn
+    while the prefix waits; the letter (K, the stack) is taken for the editor
+    the user saw, a program that runs, so it says so on the source window
+    instead of opening the Stack window; the stop is shown right after, on
+    that window."""
     _need("gcc", "gdb")
     trace = tmp_path / TRACE
-    with WpeSession(str(tmp_path), STOP_PROG, filename="s.c", wait=1.5,
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_with(STOP_PROG, gate.line("c", fixed_pass=1))
+    with WpeSession(str(tmp_path), prog, filename="s.c", wait=1.5,
                     env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
         _two_breakpoints_and_run_on(w, tmp_path)
         w.key(CTRL_G, delay=0.3)
+        gate.open(1)
         _nothing_drawn_until_the_stop_waits(w, trace, "the Ctrl-G prefix")
         w.key("k", delay=0.8)
         assert _wait_for(w, lambda: w.mark_line() == SECOND_STOP_LINE,
@@ -360,18 +378,21 @@ WINDOW_LIST_TITLE = "Windows"
 
 # @scenario SC-screen-02
 def test_stop_under_the_file_manager_is_shown_when_it_closes(tmp_path):
-    """The File Manager (F3) is open while the program sleeps before its
-    second stop.  The stop comes while it is up: nothing is drawn under it,
-    the trace says the stop waited, and once Esc closes it the mark is on
-    the second stop's line."""
+    """The File Manager (F3) is open while the program waits at the gate
+    before its second stop.  The stop comes while it is up: nothing is drawn
+    under it, the trace says the stop waited, and once Esc closes it the mark
+    is on the second stop's line."""
     _need("gcc", "gdb")
     trace = tmp_path / TRACE
-    with WpeSession(str(tmp_path), STOP_PROG, filename="s.c", wait=1.5,
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_with(STOP_PROG, gate.line("c", fixed_pass=1))
+    with WpeSession(str(tmp_path), prog, filename="s.c", wait=1.5,
                     env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
         _two_breakpoints_and_run_on(w, tmp_path)
         w.key(F3, delay=0.5)
         assert FILE_MANAGER_FIELD in _screen(w), \
             "the File Manager should be open:\n%s" % _screen(w)
+        gate.open(1)
         _nothing_drawn_until_the_stop_waits(w, trace, "the File Manager")
         w.key(ESC, delay=0.6)
         assert _wait_for(w, lambda: w.mark_line() == SECOND_STOP_LINE,
@@ -384,18 +405,21 @@ def test_stop_under_the_file_manager_is_shown_when_it_closes(tmp_path):
 
 # @scenario SC-screen-02
 def test_stop_under_the_window_list_is_shown_when_it_closes(tmp_path):
-    """The Window list (Alt-0) is open while the program sleeps before its
-    second stop.  The stop comes while it is up: nothing is drawn under it,
-    the trace says the stop waited, and once Esc closes it the mark is on
-    the second stop's line."""
+    """The Window list (Alt-0) is open while the program waits at the gate
+    before its second stop.  The stop comes while it is up: nothing is drawn
+    under it, the trace says the stop waited, and once Esc closes it the mark
+    is on the second stop's line."""
     _need("gcc", "gdb")
     trace = tmp_path / TRACE
-    with WpeSession(str(tmp_path), STOP_PROG, filename="s.c", wait=1.5,
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_with(STOP_PROG, gate.line("c", fixed_pass=1))
+    with WpeSession(str(tmp_path), prog, filename="s.c", wait=1.5,
                     env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
         _two_breakpoints_and_run_on(w, tmp_path)
         w.key(ALT_0, delay=0.8)
         assert WINDOW_LIST_TITLE in _screen(w), \
             "the Window list should be open:\n%s" % _screen(w)
+        gate.open(1)
         _nothing_drawn_until_the_stop_waits(w, trace, "the Window list")
         w.key(ESC, delay=0.6)
         assert _wait_for(w, lambda: w.mark_line() == SECOND_STOP_LINE,
@@ -406,19 +430,23 @@ def test_stop_under_the_window_list_is_shown_when_it_closes(tmp_path):
         assert w.alive(), "wpe died closing the Window list"
 
 
-# A make that names an error in the file after a pause.
-SLOW_ERROR_MAKEFILE = (
-    "all:\n"
-    "\t@echo BUILD_START\n"
-    "\t@sleep 4\n"
-    "\t@echo \"b.c:3:5: error: STUB_ERROR\" >&2\n"
-    "\t@false\n"
-)
+# A make that names an error in the file after a pause.  The pause is the
+# gate's hold, so the build waits for the row instead of for a clock of its
+# own, and the row says when the build's end comes under the menu bar.
 BUILD_SRC = "int main(void)\n{\n    undef_x = 1;\n    return 0;\n}\n"
 ALT_A = "\033a"               # Run > Execute Make
 DEFERRED_BUILD = "paint deferred the build's end"
 BUILD_STATUS_RE = re.compile(r"^m+q[A-Z][* ]q\s+(\d+):(\d+)\s+q")
 BUILD_END_S = 15
+
+
+def slow_error_makefile(gate):
+    """The Makefile whose build holds at the gate before naming its error."""
+    return ("all:\n"
+            "\t@echo BUILD_START\n"
+            "\t@" + gate.line("sh", fixed_pass=1, make=True) + "\n"
+            "\t@echo \"b.c:3:5: error: STUB_ERROR\" >&2\n"
+            "\t@false\n")
 
 
 def _cursor_position(w):
@@ -433,11 +461,12 @@ def _cursor_position(w):
 # @scenario SC-screen-02
 def test_a_build_that_ends_under_the_f10_bar_jumps_to_its_error_when_it_closes(
         tmp_path):
-    """Run > Execute Make starts a make that names an error after a pause;
-    F10 opens the menu bar before it ends.  The build's end waits for the
-    bar: nothing is drawn under it, and once Esc closes it the cursor is on
-    the line and column the error names."""
-    (tmp_path / "Makefile").write_text(SLOW_ERROR_MAKEFILE)
+    """Run > Execute Make starts a make that holds at the gate before it
+    names its error; F10 opens the menu bar before the gate opens.  The
+    build's end waits for the bar: nothing is drawn under it, and once Esc
+    closes it the cursor is on the line and column the error names."""
+    gate = program_gate.ProgramGate(tmp_path)
+    (tmp_path / "Makefile").write_text(slow_error_makefile(gate))
     trace = tmp_path / TRACE
     with WpeSession(str(tmp_path), BUILD_SRC, filename="b.c", cols=160,
                     wait=1.5, env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
@@ -447,6 +476,7 @@ def test_a_build_that_ends_under_the_f10_bar_jumps_to_its_error_when_it_closes(
         w.key(F10, delay=0.3)
         w._drain(0.5)
         before = w.display(drain=0)
+        gate.open(1)
         assert _wait_for(w, lambda: DEFERRED_BUILD in _read(str(trace)),
                          BUILD_END_S), \
             "the build's end under the bar should wait for it:\n%s\ntrace:\n%s" \
