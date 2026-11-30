@@ -55,17 +55,22 @@ exit %(code)d
 ESC = "\033"
 CANCELLED_LINE = "build cancelled"
 MEMBER_READY = "member started"
-MEMBER_LIVES_S = 20               # far longer than the grace
+CANCEL_SEEN_S = 20                # far longer than the editor's grace
 CANCEL_WITHIN_S = 5.0             # the 2 s grace plus the loop's slack
 
 # A compiler that ends at SIGTERM, with a child in its group that ignores
-# SIGTERM and holds the build's output open (its pid in a file).
+# SIGTERM and holds the build's output open (its pid in a file).  The child
+# stays at the row's gate, so it lives until the row ends: a "build
+# cancelled" the row sees can only come from the editor's own ladder.
 FAKE_GCC_MEMBER_DEAF = """#!/bin/sh
-( trap '' TERM; exec sleep %(lives)d ) &
+(
+trap '' TERM
+@@STAY@@
+) &
 echo $! > "$MEMBER_PID"
 echo %(ready)s
 wait
-""" % {"lives": MEMBER_LIVES_S, "ready": MEMBER_READY}
+""" % {"ready": MEMBER_READY}
 
 
 def _write_executable(path, text):
@@ -123,10 +128,12 @@ def test_esc_ends_a_build_whose_compiler_child_ignores_sigterm(tmp_path):
     """Esc on a build whose compiler ends at SIGTERM while a process it
     started ignores it and keeps the output open: that process is killed
     when the grace is over, and Messages says "build cancelled" within
-    seconds, not when the process would have ended by itself."""
+    seconds, while the process it started would have run on."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    _write_executable(str(bindir / "gcc"), FAKE_GCC_MEMBER_DEAF)
+    gate = program_gate.ProgramGate(tmp_path)
+    _write_executable(str(bindir / "gcc"),
+                      gate.fill_markers(FAKE_GCC_MEMBER_DEAF, "sh"))
     pidfile = str(tmp_path / "member.pid")
     env = {"PATH": "%s:%s" % (bindir, os.environ.get("PATH", "")),
            "MEMBER_PID": pidfile}
@@ -142,7 +149,7 @@ def test_esc_ends_a_build_whose_compiler_child_ignores_sigterm(tmp_path):
             start = time.time()
             w.key(ESC, delay=0.1)
             assert _wait_for(w, lambda: CANCELLED_LINE in _screen(w),
-                             MEMBER_LIVES_S), _screen(w)
+                             CANCEL_SEEN_S), _screen(w)
             took = time.time() - start
             gone = not _pid_alive(member)
             assert w.alive()
@@ -460,13 +467,13 @@ def test_the_build_server_metals_started_outlives_metals_and_the_editor(
         _kill_quietly([daemon] if daemon else [])
 
 
-# A stand-in `scala-cli` that sleeps through `setup-ide`, and writes when it
-# began, so the row knows the setup runs while it types.
+# A stand-in `scala-cli` that writes when it began and then stays at the
+# row's gate, so the row knows the setup runs while it types and the setup
+# ends with the row and not with a clock of its own.
 FAKE_SCALA_CLI = """#!/bin/sh
 echo $$ > "$SETUP_PID"
-exec sleep %(sleep)d
+@@STAY@@
 """
-SETUP_SLEEP_S = 30
 SETUP_START_S = 10
 TYPED_DURING_SETUP = "zq"
 SCALA_SEED = "object A { def main(a: Array[String]): Unit = () }\n"
@@ -477,7 +484,7 @@ def _scala_setup_env(tmp_path):
     bindir.mkdir()
     gate = program_gate.ProgramGate(tmp_path)
     _write_executable(str(bindir / "scala-cli"),
-                      FAKE_SCALA_CLI % {"sleep": SETUP_SLEEP_S})
+                      gate.fill_markers(FAKE_SCALA_CLI, "sh"))
     _write_executable(str(bindir / "metals"),
                       gate.fill_markers(_clangd_text(tmp_path), "py"))
     return {"PATH": "%s:%s" % (bindir, os.environ.get("PATH", "")),
@@ -488,7 +495,7 @@ def _scala_setup_env(tmp_path):
 # @scenario SC-debug-76
 def test_keys_reach_the_editor_while_scala_cli_setup_ide_runs(tmp_path):
     """Alt-Q E in a Scala file runs `scala-cli setup-ide` first; with a
-    stand-in that sleeps, the letters typed meanwhile go into the file, and
+    stand-in that runs on, the letters typed meanwhile go into the file, and
     no language server has started yet."""
     setup = 0
     started = []
