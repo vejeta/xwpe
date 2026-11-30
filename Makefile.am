@@ -1412,6 +1412,15 @@ TESTS += tests/check-child-exec.sh
 # tests/child-wait.allow, with their reasons.
 TESTS += tests/check-child-wait.sh
 
+# What a group leaves running when its leader ends: the owner of children
+# (we_child.c) keeps a record of every group it started until a look finds
+# nothing of it left.  tests/check-child-rest.sh fails on a slot freed without
+# its group's record deciding, a record that leaves the table any other way,
+# a signal outside the functions that own one, the old linger names, a field
+# the handlers read that is not sig_atomic_t, and a caller that makes the owner
+# forget a running child.
+TESTS += tests/check-child-rest.sh
+
 # The awk inside the check scripts is linear in the size of the file it
 # reads, on every awk: the comments and literals are blanked one line at a
 # time by the one blanker, tests/blank-c.awk, and a whole-file walk indexes an
@@ -1794,6 +1803,7 @@ EXTRA_DIST = \
   tests/check-child-exec.sh \
   tests/child-exec-safe.allow \
   tests/check-child-wait.sh \
+  tests/check-child-rest.sh \
   tests/check-sh-idiom.sh \
   tests/gnu-tool-options.table \
   tests/blank-c.awk \

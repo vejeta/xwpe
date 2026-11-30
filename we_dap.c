@@ -2671,18 +2671,6 @@ int e_dap_adapter_end_status(const e_dap_session *s, int *status)
  return wpe_child_ended(&s->adapter, status) == WPE_CHILD_ENDED;
 }
 
-/**
- * e_dap_adapter_reaped - A caller with no SIGCHLD handler of its own (the
- * protocol tests' waits, we_dap_sync.c) reaped the adapter itself: the owner
- * stops following it.
- * @s: the session.
- */
-void e_dap_adapter_reaped(e_dap_session *s)
-{
- if (s && s->spawned)
-  wpe_child_forget(&s->adapter);
-}
-
 /* Allocate a session and set the transport-neutral defaults. */
 static e_dap_session *dap_session_new(const char *program, const char *entry_func,
                                       const e_dap_host *host)
@@ -3198,7 +3186,7 @@ void e_dap_free(e_dap_session *s)
     session: no end is reported to it after this.  The host ends the
     adapter first (Quit's ladder); the SIGCHLD handler reaps it anyway. */
  if (s->spawned)
-  wpe_child_forget(&s->adapter);
+  wpe_child_release(&s->adapter);
  dap_pending_free_all(s);
  dap_bp_ids_free(s);
  dap_stage_clear(s);

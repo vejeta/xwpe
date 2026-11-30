@@ -1199,7 +1199,10 @@ static void e_exit_teardown(void)
  e_build_end_at_exit();
 #endif
  /* Whatever is left (a child that did not go in time, one nothing above
-    knows how to ask) is killed with its group, without a wait. */
+    knows how to ask) is killed with its group, without a wait.  A group
+    that emptied meanwhile is looked at first, so its number, which may
+    name another group by now, is never signalled. */
+ wpe_child_rest_look();
  wpe_child_end_from_handler();
  (*WpeDisplayEnd)();
 }

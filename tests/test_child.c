@@ -6,8 +6,11 @@
  * child's own status, however many children end at once; a child that
  * ignores SIGTERM is killed after the grace, and the end returns at once
  * while the loop keeps serving its timers; a signal after the end, or
- * between the reap and the report, reaches nobody; a forgotten child leaves
- * no callback, timer or slot; a full table or a full loop starts nothing;
+ * between the reap and the report, reaches nobody; a released child leaves
+ * no callback or slot and is still followed and ended with the editor; what
+ * a group leaves running keeps its record until a look finds nothing; a
+ * group the editor did not start is never signalled; a full table or a full
+ * loop starts nothing;
  * the whole group is ended, not only the shell; a wait started inside one
  * child's report gets the next child's end.  The waits are the loop's own, bounded; the alarm turns a hang
  * into a failure.
@@ -99,8 +102,19 @@
 #define LATER_WHAT         "the later child"
 #define NESTED_WAIT_MS     5000
 
+/* The owner's seam for the one case live slots cannot make (we_child.c, in
+ * builds with WPE_CHILD_MECHANICS_TEST): every free record it keeps for
+ * children whose owner let go looks in use (1), or is given back (0). */
+void wpe_child_detached_fill_for_test(int fill);
+/* The same, for the records of groups: every free one looks like a group whose
+ * leader runs, whose end was asked, or that was killed (1), or they are dropped (0). */
+void wpe_child_rest_fill_for_test(int fill);
+
 static int fails;
 static pid_t read_pid(int fd);
+static void until_gone(pid_t pid);
+static void kill_known(pid_t pid);
+static void kill_group_known(pid_t id);
 
 /* A name the system's terminal calls say for every pty while a row sets it:
  * what a mount namespace's other instance of the terminal filesystem does
@@ -447,38 +461,85 @@ static void test_signal_between_reap_and_report_reaches_nobody(void)
 	close_ends(&r);
 }
 
-/* After wpe_child_forget the callback never comes, the ladder's timer is
- * gone with it and the slot is free again. */
-static void test_forget_leaves_no_callback_no_timer_and_no_slot(void)
+/* After wpe_child_release the callback never comes and the caller's record is
+ * free, but the owner still follows the child: an end already asked goes on
+ * on the ladder, the child is reaped by the owner (not left for a wait of the
+ * caller's: a number nobody follows can be signalled after the system gave it
+ * to another process, and the editor's own end cannot reach it), its group's
+ * record is closed once nothing is left, and its slot is free again. */
+static void test_release_leaves_no_callback_and_the_owner_still_follows_the_child(void)
 {
 	static Run r;
 	static Run runs[WPE_CHILD_MAX];
-	pid_t pid, forgotten;
+	pid_t pid, released;
 	int i;
 
 	chk("start", start_sh(&r, DEAF_TO_TERM), 0);
 	pid = read_pid(r.c.out_fd);
 	chk_true("it said it is deaf to SIGTERM", pid > 0);
-	forgotten = r.c.pid;
+	released = r.c.pid;
 	wpe_child_end(&r.c, SIGTERM);
-	wpe_child_forget(&r.c);
+	wpe_child_release(&r.c);
 	chk("pid is 0", r.c.pid, 0);
-	chk("no ladder", r.c.end_stage, WPE_CHILD_END_NONE);
-	if (pid > 0)
-		kill(-pid, SIGKILL);            /* its session: the shell and its sleep */
+	chk("no ladder in the caller's record", r.c.end_stage, WPE_CHILD_END_NONE);
+	chk("the end already asked goes on, in the owner's record", wpe_child_ending(), 1);
+	kill_group_known(pid);          /* its session: the shell and its sleep */
 	said[0] = '\0';
 	loop_for(WPE_CHILD_END_GRACE_MS + SLACK_MS);
 	chk("no callback", r.calls, 0);
 	chk_true("no line", said[0] == '\0');
-	/* Forgotten, it is no longer the owner's reaper's to take. */
-	chk("the forgotten child is left for the caller's wait",
-	    waitpid(forgotten, NULL, WNOHANG) == forgotten, 1);
+	chk_true("the owner reaped it: it is not left for the caller's wait",
+	         child_pid_reaped(released));
+	chk("nothing of its group is left to follow", wpe_child_rest_gone(released), 1);
 	close_ends(&r);
 	for (i = 0; i < WPE_CHILD_MAX; i++)
 		chk("every slot is free again", start_sh(&runs[i], "exit 0"), 0);
 	loop_until_ended(runs, WPE_CHILD_MAX, SLACK_MS);
 	for (i = 0; i < WPE_CHILD_MAX; i++)
 		close_ends(&runs[i]);
+}
+
+/* A child released while it runs is still the editor's to end: the end of the
+ * editor itself (its handlers) kills it and the group it leads, as it kills
+ * any child, so closing a session never leaves a program the editor lost. */
+static void test_a_released_child_is_still_ended_by_the_editors_end(void)
+{
+	static Run r;
+	pid_t leader, bg;
+
+	chk("start", start_sh(&r, BACKGROUND_SLEEPER), 0);
+	leader = r.c.pid;
+	bg = read_pid(r.c.out_fd);
+	chk_true("the background child's pid", bg > 0);
+	wpe_child_release(&r.c);
+	close_ends(&r);
+	wpe_child_end_from_handler();
+	until_gone(leader);
+	until_gone(bg);
+	loop_for(LOOP_SLICE_MS * 5);          /* its end is served: the slot is free */
+	chk_true("the released child is ended", child_pid_reaped(leader));
+	chk_true("and the group it led", bg > 0 && child_pid_reaped(bg));
+	if (!child_pid_reaped(leader))
+		kill_group_known(leader);
+	if (bg > 0 && !child_pid_reaped(bg))
+		kill_known(bg);
+}
+
+/* SIGKILL to a process, or to a group, whose number a row read from a child.
+ * A number that was not read (0 or less) would name the test's own group, or
+ * every process the test may signal, so the row fails instead. */
+static void kill_known(pid_t pid)
+{
+	chk_true("a pid was read to be killed", pid > 0);
+	if (pid > 0)
+		kill(pid, SIGKILL);
+}
+
+static void kill_group_known(pid_t id)
+{
+	chk_true("a group was read to be killed", id > 0);
+	if (id > 0)
+		kill(-id, SIGKILL);
 }
 
 static void on_nothing(int fd, void *data)
@@ -651,7 +712,7 @@ static void test_the_rest_of_a_group_whose_leader_ended_is_ended_after_the_grace
 	chk("the shell's end was reported", r.calls, 1);
 	chk_true("the member outlives its shell", bg > 0 && !child_pid_ended(bg));
 	t0 = now_ms();
-	wpe_child_end_rest(leader, SIGTERM);
+	wpe_child_rest_end(leader, SIGTERM);
 	chk("its end is on the ladder", wpe_child_ending(), 1);
 	wpe_fd_poll(0);
 	chk_true("the member outlives the polite signal", !child_pid_ended(bg));
@@ -663,11 +724,364 @@ static void test_the_rest_of_a_group_whose_leader_ended_is_ended_after_the_grace
 	if (gone_ms < WPE_CHILD_END_GRACE_MS)
 		printf("gone after %ld ms\n", gone_ms);
 	chk_true("not before it", gone_ms >= WPE_CHILD_END_GRACE_MS);
-	wpe_child_end_rest(leader, SIGTERM);
+	wpe_child_rest_end(leader, SIGTERM);
 	chk("an empty group costs no ladder", wpe_child_ending(), 0);
 	if (bg > 0)
 		kill(bg, SIGKILL);
 	close_ends(&r);
+}
+
+/* What the owner traced since trace_begin, one line each, for the rows that
+ * read its decisions about a group's record. */
+#define TRACE_ALL_MAX      16384
+#define TRACE_LINE_MAX     128
+#define TEST_CHILD_WHAT    "the test child"
+#define TEST_CHILD_POLICY  "users"
+static char traced[TRACE_ALL_MAX];
+static size_t traced_len;
+
+static void on_trace(const char *line)
+{
+	size_t n = strlen(line);
+
+	if (traced_len + n + 2 >= sizeof traced)
+		return;
+	memcpy(traced + traced_len, line, n);
+	traced_len += n;
+	traced[traced_len++] = '\n';
+	traced[traced_len] = '\0';
+}
+
+static void trace_begin(void)
+{
+	traced_len = 0;
+	traced[0] = '\0';
+	wpe_child_trace_set(on_trace);
+}
+
+static void trace_end(void)
+{
+	wpe_child_trace_set(NULL);
+}
+
+/* Did the owner trace what became of the record of group @id? */
+static int traced_rest(pid_t id, const char *decision)
+{
+	char want[TRACE_LINE_MAX];
+
+	snprintf(want, sizeof want, "child rest " TEST_CHILD_WHAT " id=%ld "
+	         TEST_CHILD_POLICY " -> %s", (long)id, decision);
+	return strstr(traced, want) != NULL;
+}
+
+/* What a shell that ends at once leaves behind, as an assistant's command
+ * that put something in the background does. */
+static void start_left_behind(Run *r, pid_t *leader, pid_t *member)
+{
+	chk("start", start_sh(r, LEADER_GONE_MEMBER_DEAF), 0);
+	*leader = r->c.pid;
+	*member = read_pid(r->c.out_fd);
+	chk_true("the member's pid", *member > 0);
+	loop_until_ended(r, 1, SLACK_MS);
+	chk("the shell's end was reported", r->calls, 1);
+}
+
+/* The editor ends a group only when it started it and holds an open record
+ * for it: a number it knows nothing of is never signalled, whatever group
+ * that number names (a process of the user's, a group another program made). */
+static void test_a_group_the_editor_did_not_start_is_never_signalled(void)
+{
+	pid_t stranger = fork();
+
+	if (stranger == 0) {
+		setpgid(0, 0);
+		for (;;)
+			pause();
+	}
+	chk_true("a process of the test's own", stranger > 0);
+	if (stranger <= 0)
+		return;
+	setpgid(stranger, stranger);
+	chk_true("it runs", !child_pid_ended(stranger));
+	wpe_child_rest_end(stranger, SIGKILL);
+	loop_for(LOOP_SLICE_MS * 5);
+	chk_true("it is not signalled", !child_pid_ended(stranger));
+	chk("and the owner says nothing of it is its", wpe_child_ending(), 0);
+	kill_group_known(stranger);
+	test_wait_child(stranger, SLACK_MS);
+}
+
+/* A leader that ends by itself while a member of its group runs on leaves its
+ * group's record open and says it is kept: nothing is ended (what a user's
+ * program leaves is the user's) and nothing is on the ladder.  A look that
+ * finds nothing left closes the record, and only then. */
+static void test_a_group_left_running_keeps_its_record_until_a_look_finds_it_empty(void)
+{
+	static Run r;
+	pid_t leader, member;
+
+	trace_begin();
+	start_left_behind(&r, &leader, &member);
+	chk("something of the group is left: it is not gone", wpe_child_rest_gone(leader), 0);
+	chk_true("the owner traced that it keeps it", traced_rest(leader, "kept"));
+	chk_true("and traced no close", !traced_rest(leader, "closed"));
+	chk("no end is on the ladder", wpe_child_ending(), 0);
+	chk_true("the member runs on", !child_pid_ended(member));
+	kill_known(member);
+	until_gone(member);
+	chk("once nothing is left a look closes the record", wpe_child_rest_gone(leader), 1);
+	chk_true("the owner traced the close", traced_rest(leader, "closed"));
+	close_ends(&r);
+	trace_end();
+}
+
+/* The editor's own end ends a group whose end was asked and whose leader went
+ * first, at once, without waiting for the grace; what a user's program left
+ * running without any end asked is not touched. */
+static void test_the_editors_end_reaches_an_ending_group_and_spares_a_left_one(void)
+{
+	static Run r, q;
+	pid_t member, other, left;
+	long t0;
+
+	start_left_behind(&q, &left, &other);
+	chk("start", start_sh(&r, MEMBER_DEAF_TO_TERM), 0);
+	member = read_pid(r.c.out_fd);
+	chk_true("the member's pid", member > 0);
+	wpe_child_end(&r.c, SIGTERM);
+	loop_until_ended(&r, 1, SLACK_MS);
+	chk("the shell ended at SIGTERM", r.calls, 1);
+	chk_true("the member outlives the polite signal", member > 0 && !child_pid_ended(member));
+	chk("its end is on the ladder", wpe_child_ending(), 1);
+	t0 = now_ms();
+	wpe_child_end_from_handler();
+	until_gone(member);
+	chk_true("the member of an ending group is killed at once", member > 0 && child_pid_reaped(member));
+	chk_true("not after the grace", now_ms() - t0 < WPE_CHILD_END_GRACE_MS);
+	loop_for(LOOP_SLICE_MS * 5);
+	chk_true("what the user's program left, no end asked, is left", !child_pid_ended(other));
+	chk("its group is still open", wpe_child_rest_gone(left), 0);
+	if (other > 0)
+		kill(other, SIGKILL);
+	until_gone(other);
+	chk("and closes once it is gone", wpe_child_rest_gone(left), 1);
+	if (member > 0 && !child_pid_reaped(member))
+		kill(member, SIGKILL);
+	close_ends(&r);
+	close_ends(&q);
+}
+
+/* A group whose end was asked and whose members have all gone since is no
+ * end still to wait for: the editor's own end does not wait out the grace for
+ * it. */
+static void test_an_ending_group_that_emptied_is_not_waited_for(void)
+{
+	static Run r;
+	pid_t member;
+
+	chk("start", start_sh(&r, MEMBER_DEAF_TO_TERM), 0);
+	member = read_pid(r.c.out_fd);
+	chk_true("the member's pid", member > 0);
+	wpe_child_end(&r.c, SIGTERM);
+	loop_until_ended(&r, 1, SLACK_MS);
+	chk("its end is on the ladder", wpe_child_ending(), 1);
+	kill_known(member);
+	until_gone(member);
+	chk("once the member is gone nothing is left to wait for", wpe_child_ending(), 0);
+	close_ends(&r);
+}
+
+/* The one wait that reads a short command's status inline: wpe_child_take_end
+ * says "runs" while it does, hands over the status once the handler has reaped
+ * it, and closes its slot as any end does, so nobody is called back and what
+ * its group left running keeps its record. */
+static void test_take_end_delivers_the_end_without_a_callback(void)
+{
+	static Run r, q;
+	pid_t leader, member;
+	sigset_t saved;
+	int status = 0;
+
+	chk("start", start_sh(&r, "sleep 30"), 0);
+	chk("it runs", wpe_child_take_end(&r.c, &status), WPE_CHILD_RUNS);
+	chk_true("and keeps its pid", r.c.pid > 0);
+	wpe_child_end(&r.c, SIGKILL);
+	loop_until_ended(&r, 1, SLACK_MS);
+	close_ends(&r);
+
+	WpeChildSignalBlock(&saved);
+	chk("start", start_sh(&r, "exit 3"), 0);
+	until_exited(r.c.pid);
+	WpeChildSignalRestore(&saved);        /* the handler reaps it; the loop has not reported it */
+	chk("it is taken", wpe_child_take_end(&r.c, &status), WPE_CHILD_ENDED);
+	chk("with its own status", exit_code(status), 3);
+	chk("its record is let go", r.c.pid, 0);
+	chk("taken again, it is no longer followed",
+	    wpe_child_take_end(&r.c, &status), WPE_CHILD_ENDED_UNKNOWN);
+	loop_for(LOOP_SLICE_MS * 5);
+	chk("nobody is called back", r.calls, 0);
+	close_ends(&r);
+
+	trace_begin();
+	WpeChildSignalBlock(&saved);
+	chk("start", start_sh(&q, LEADER_GONE_MEMBER_DEAF), 0);
+	leader = q.c.pid;
+	member = read_pid(q.c.out_fd);
+	until_exited(leader);
+	WpeChildSignalRestore(&saved);
+	chk("the shell is taken", wpe_child_take_end(&q.c, &status), WPE_CHILD_ENDED);
+	chk("what it left running keeps its record", wpe_child_rest_gone(leader), 0);
+	chk_true("the owner traced that it keeps it", traced_rest(leader, "kept"));
+	kill_known(member);
+	until_gone(member);
+	chk("closed once nothing is left", wpe_child_rest_gone(leader), 1);
+	close_ends(&q);
+	trace_end();
+}
+
+/* When no record is free to follow a child whose owner lets go of it (it
+ * cannot happen with live slots alone: a test makes it), the child and its
+ * group are killed at once and the group's record stays open, kept in sight,
+ * until a look finds nothing left; nobody is called back. */
+static void test_a_child_no_record_can_follow_is_killed_and_its_group_followed(void)
+{
+	static Run r;
+	pid_t leader, bg;
+	long deadline;
+
+	chk("start", start_sh(&r, BACKGROUND_SLEEPER), 0);
+	leader = r.c.pid;
+	bg = read_pid(r.c.out_fd);
+	chk_true("the background child's pid", bg > 0);
+	trace_begin();
+	wpe_child_detached_fill_for_test(1);
+	wpe_child_end_detached(&r.c, SIGTERM);
+	wpe_child_detached_fill_for_test(0);
+	chk("the caller's record holds no process", r.c.pid, 0);
+	/* No slot follows the leader any more: its reaping is the test's. */
+	test_wait_child(leader, SLACK_MS);
+	deadline = now_ms() + WPE_CHILD_END_KILL_MS + SLACK_MS;
+	while (!wpe_child_rest_gone(leader) && now_ms() < deadline)
+		wpe_fd_poll(LOOP_SLICE_MS);
+	chk("a look found nothing left and closed the record", wpe_child_rest_gone(leader), 1);
+	until_gone(bg);
+	chk_true("the leader is gone", child_pid_reaped(leader));
+	chk_true("and the member of its group", bg > 0 && child_pid_reaped(bg));
+	chk_true("the owner traced the close", traced_rest(leader, "closed"));
+	chk("nobody was called back", r.calls, 0);
+	close_ends(&r);
+	trace_end();
+}
+
+/* When the handler has reaped the leader of a child whose owner lets go of it
+ * and no record is free to follow it, its slot sends it nothing any more: the
+ * members of its group are killed through the group's record all the same,
+ * not left running with the record saying they were. */
+static void test_a_reaped_leader_unfollowed_still_has_its_group_killed(void)
+{
+	static Run r;
+	pid_t leader, member;
+	sigset_t held;
+
+	WpeChildSignalBlock(&held);
+	chk("start", start_sh(&r, LEADER_GONE_MEMBER_DEAF), 0);
+	leader = r.c.pid;
+	member = read_pid(r.c.out_fd);
+	chk_true("the member's pid", member > 0);
+	until_exited(leader);
+	WpeChildSignalRestore(&held);        /* the handler reaps it; the loop has not reported it */
+	chk_true("reaped, not yet reported", r.calls == 0 && r.c.pid > 0);
+	chk_true("the member runs on", !child_pid_ended(member));
+	wpe_child_detached_fill_for_test(1);
+	wpe_child_end_detached(&r.c, SIGTERM);
+	wpe_child_detached_fill_for_test(0);
+	until_gone(member);
+	chk_true("the member of the group is killed", member > 0 && child_pid_reaped(member));
+	if (member > 0 && !child_pid_reaped(member))
+		kill_known(member);
+	close_ends(&r);
+}
+
+/* A look the editor's own end makes closes the record of a group that has
+ * emptied, so the number it held is never signalled afterwards. */
+static void test_the_editors_end_looks_before_it_kills(void)
+{
+	static Run r;
+	pid_t leader, member;
+
+	trace_begin();
+	start_left_behind(&r, &leader, &member);
+	kill_known(member);
+	until_gone(member);
+	chk_true("nothing has looked yet", !traced_rest(leader, "closed"));
+	wpe_child_rest_look();
+	chk_true("the look closed the emptied group", traced_rest(leader, "closed"));
+	chk("and it is gone", wpe_child_rest_gone(leader), 1);
+	close_ends(&r);
+	trace_end();
+}
+
+/* With every record taken by a group that is led, being ended or killed, a
+ * start is refused and says why; nothing is dropped to make room for it. */
+static void test_a_table_of_groups_that_may_not_be_dropped_refuses_the_start(void)
+{
+	static Run r;
+
+	trace_begin();
+	wpe_child_rest_fill_for_test(1);
+	said[0] = '\0';
+	chk("the start is refused", start_sh(&r, "exit 0"), -1);
+	chk_true("the user reads why", strstr(said, "too many programs running") != NULL);
+	chk_true("nothing was said to be no longer followed", strstr(said, "no longer followed") == NULL);
+	chk_true("nothing was dropped", strstr(traced, "evicted") == NULL);
+	wpe_child_rest_fill_for_test(0);
+	chk("with room again it starts", start_sh(&r, "exit 0"), 0);
+	loop_until_ended(&r, 1, SLACK_MS);
+	chk("and ends", r.calls, 1);
+	close_ends(&r);
+	trace_end();
+}
+
+/* With every record taken by groups a user's programs left running, a start
+ * drops the oldest of them and says so on the status row; before that nothing
+ * is dropped.  What was dropped is no longer the editor's to signal. */
+#define REST_RECORDS   (2 * WPE_CHILD_MAX)   /* the owner's open records: twice its slots */
+#define LEFT_BEHIND    "sleep 30 & echo $!; exit 0"
+#define EVICTED_SAYS   "no longer followed"
+static void test_a_full_table_drops_the_oldest_leftover_and_says_so(void)
+{
+	static Run r;
+	static pid_t leaders[REST_RECORDS + 1], members[REST_RECORDS + 1];
+	int i;
+
+	wpe_child_ending();                  /* a look: whatever emptied is closed */
+	trace_begin();
+	for (i = 0; i <= REST_RECORDS; i++) {
+		said[0] = '\0';
+		chk("start", start_sh(&r, LEFT_BEHIND), 0);
+		leaders[i] = r.c.pid;
+		members[i] = read_pid(r.c.out_fd);
+		loop_until_ended(&r, 1, SLACK_MS);
+		close_ends(&r);
+		if (i < REST_RECORDS)
+			chk_true("nothing is dropped while there is room", strstr(said, EVICTED_SAYS) == NULL);
+	}
+	chk_true("the start that found the table full said so", strstr(said, EVICTED_SAYS) != NULL);
+	chk_true("naming what it was", strstr(said, TEST_CHILD_WHAT) != NULL);
+	chk_true("the oldest was dropped", traced_rest(leaders[0], "evicted"));
+	chk_true("and only it", !traced_rest(leaders[1], "evicted"));
+	chk("it is no longer followed", wpe_child_rest_gone(leaders[0]), 1);
+	chk("the next oldest still is", wpe_child_rest_gone(leaders[1]), 0);
+	wpe_child_rest_end(leaders[0], SIGKILL);
+	loop_for(LOOP_SLICE_MS * 5);
+	chk_true("a group dropped is never signalled again", !child_pid_ended(members[0]));
+	for (i = 0; i <= REST_RECORDS; i++)
+		if (members[i] > 0)
+			kill(members[i], SIGKILL);
+	for (i = 0; i <= REST_RECORDS; i++)
+		until_gone(members[i]);
+	wpe_child_ending();
+	trace_end();
 }
 
 /* Two members of one group, each deaf to SIGTERM, each saying its PID once
@@ -751,7 +1165,7 @@ static void test_a_named_process_is_ended_alone_after_the_grace(void)
 
 	wpe_child_end_named(other, WPE_CHILD_NO_SIGNAL);
 	chk("the other is on the ladder", wpe_child_ending(), 1);
-	kill(other, SIGKILL);              /* it ends by itself, early */
+	kill_known(other);                 /* it ends by itself, early */
 	gone_ms = loop_while_ending(WPE_CHILD_END_GRACE_MS + SLACK_MS);
 	chk_true("one that ended is let go before the grace",
 	         gone_ms < WPE_CHILD_END_GRACE_MS);
@@ -1940,12 +2354,23 @@ int main(int argc, char **argv)
 	test_a_child_reaped_before_it_was_watched_cannot_happen();
 	test_signal_after_the_end_reaches_nobody();
 	test_signal_between_reap_and_report_reaches_nobody();
-	test_forget_leaves_no_callback_no_timer_and_no_slot();
+	test_release_leaves_no_callback_and_the_owner_still_follows_the_child();
+	test_a_released_child_is_still_ended_by_the_editors_end();
 	test_no_slot_fails_the_start_with_nothing_left_running();
 	test_a_full_loop_fails_the_start_with_nothing_left_open();
 	test_the_group_not_only_the_shell_is_ended();
 	test_a_member_deaf_to_sigterm_is_killed_after_its_leader_ended();
 	test_the_rest_of_a_group_whose_leader_ended_is_ended_after_the_grace();
+	test_a_group_the_editor_did_not_start_is_never_signalled();
+	test_a_group_left_running_keeps_its_record_until_a_look_finds_it_empty();
+	test_the_editors_end_reaches_an_ending_group_and_spares_a_left_one();
+	test_an_ending_group_that_emptied_is_not_waited_for();
+	test_take_end_delivers_the_end_without_a_callback();
+	test_a_child_no_record_can_follow_is_killed_and_its_group_followed();
+	test_a_reaped_leader_unfollowed_still_has_its_group_killed();
+	test_the_editors_end_looks_before_it_kills();
+	test_a_table_of_groups_that_may_not_be_dropped_refuses_the_start();
+	test_a_full_table_drops_the_oldest_leftover_and_says_so();
 	test_a_named_process_is_ended_alone_after_the_grace();
 	test_a_third_end_gives_the_kernel_its_kill_grace();
 	test_a_detached_child_is_ended_with_nobody_called_back();

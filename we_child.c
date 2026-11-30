@@ -75,9 +75,8 @@ typedef struct {
  volatile sig_atomic_t ended;    /* the handler reaped it */
  volatile sig_atomic_t status;   /* its wait status, once ended */
  volatile sig_atomic_t group;    /* it leads a group the handlers may end */
- WpeChildEndCallback callback;   /* a pid-based watch (WpeChildWatch) */
- void *data;
- WpeChild *child;                /* or a child of wpe_child_start */
+ WpeChild *child;                /* the child of wpe_child_start, or the owner's
+                                    own record of one let go of */
  WpeChildEndedFn child_ended;
  void *child_data;
  const char *what;
@@ -89,22 +88,81 @@ typedef struct {
 
 static WpeChildSlot wpe_child_table[WPE_CHILD_MAX];
 
-/* A group whose leader ended while the ladder waited out its grace: the
-   members that ignored the polite signal still get SIGKILL when the grace
-   is over.  The number cannot name another group meanwhile: a PID is not
-   given out again while a group of that number has members. */
-typedef struct {
- int pgid;                       /* 0 while the record is free; with @alone,
-                                    the one process, not a group */
- long due_ms;                    /* when its grace is over, or, with @alone,
-                                    when it is next looked at */
- int alone;                      /* a process a child named, not the editor's
-                                    (wpe_child_end_named): signalled by its
-                                    number only, never its group */
- long kill_ms;                   /* @alone: when its grace is over */
-} WpeChildLinger;
+/* The rest of a group: what outlives its leader.
+ *
+ * Every process group the owner starts has a record from its fork until the
+ * owner has looked and found nothing of it left.  The leader's slot is freed
+ * when the leader is reaped, but a member of its group may run on (a command
+ * the shell put in the background, a compiler the build started): the slot is
+ * the leader's, the record is the group's.  A record leaves the table in one
+ * function, wpe_child_rest_close, called from the look that found the group
+ * empty or from the eviction that says so; nothing else forgets a group.
+ * A group's number is signalled as a group only while an open record holds
+ * it, and the system does not give a number out again while a group of that
+ * number has members, so the number cannot name another group meanwhile.
+ *
+ * States, for the policy every start has today (the user's program: what it
+ * leaves is the user's, an asked end ends it):
+ *
+ *   from     event                        to       signal sent     said
+ *   LED      leader ended, group empty    closed   -                -
+ *   LED      leader ended, no end asked   LEFT     -                -
+ *   LED      leader ended mid-ladder      ENDING   -                -
+ *   LED      leader ended after SIGKILL   KILLED   -                -
+ *   LED      leader given up on           KILLED   -                "did not end" (the slot's)
+ *   LED,LEFT an end asked (rest_end)      ENDING   polite, to -id   -
+ *   ENDING   grace over, group has some   KILLED   SIGKILL, to -id  -
+ *   ENDING   a second end asked          KILLED   SIGKILL, to -id  -
+ *   ENDING   look finds the group empty   closed   -                -
+ *   KILLED   kill grace over, empty       closed   -                -
+ *   KILLED   kill grace over, some left   KILLED   -                - (no more timer)
+ *   KILLED   an end asked                 KILLED   -                -
+ *   any      the editor's end             -        SIGKILL, to -id  - (not in LEFT, not SHARED)
+ *   LEFT     table full, oldest           evicted  -                "no longer followed"
+ *
+ * A record is written by the main loop only; the handlers that end the editor
+ * read it.  So every field a handler reads is a sig_atomic_t, the id is
+ * written last when a record is opened and cleared first when it is closed,
+ * and a handler never signals anything by a number it cannot check: a
+ * record's id is a group number the system keeps while the group has members.
+ */
+#define WPE_CHILD_REST_MAX      (2 * WPE_CHILD_MAX)   /* open records: twice the slots */
+#define WPE_CHILD_WHAT_MAX      48                    /* a start's name, kept past its spec */
+#define WPE_CHILD_REST_NO_DUE   0                     /* due_ms: no step is waiting */
 
-static WpeChildLinger wpe_child_lingers[WPE_CHILD_MAX];
+/* A record's kind. */
+#define WPE_CHILD_REST_GROUP    1   /* a group the owner started: signalled as -id */
+#define WPE_CHILD_REST_NAMED    2   /* a process a child named: signalled as id, alone */
+
+/* What becomes of what the group leaves behind. */
+#define WPE_CHILD_REST_UNSET        0   /* not said: never ended by the handler */
+#define WPE_CHILD_REST_WITH_LEADER  1   /* nothing of the start outlives its leader */
+#define WPE_CHILD_REST_WITH_EDITOR  2   /* nothing outlives the editor */
+#define WPE_CHILD_REST_USERS        3   /* the user's program: what it leaves is the user's */
+#define WPE_CHILD_REST_SHARED       4   /* others share it: never signalled */
+
+/* Where a record is in its life. */
+#define WPE_CHILD_REST_LED      1   /* the leader runs */
+#define WPE_CHILD_REST_LEFT     2   /* the leader is gone, something remains, no end asked */
+#define WPE_CHILD_REST_ENDING   3   /* the polite signal is out: the grace runs */
+#define WPE_CHILD_REST_KILLED   4   /* SIGKILL is out: the kill grace runs */
+
+typedef struct {
+ volatile sig_atomic_t id;           /* the group (or named process), 0 while free:
+                                        the handlers match on it alone */
+ volatile sig_atomic_t kind;         /* WPE_CHILD_REST_GROUP or _NAMED */
+ volatile sig_atomic_t policy;       /* WPE_CHILD_REST_* */
+ volatile sig_atomic_t state;        /* WPE_CHILD_REST_LED .. _KILLED */
+ volatile sig_atomic_t leader_gone;  /* the leader's slot has been closed */
+ long due_ms;                        /* the next step, or WPE_CHILD_REST_NO_DUE; for a
+                                        named process, when it is next looked at */
+ long kill_ms;                       /* a named process: when its grace is over */
+ long serial;                        /* the order records were opened in */
+ char what[WPE_CHILD_WHAT_MAX];      /* the start's name, for the trace and the status row */
+} WpeChildRest;
+
+static WpeChildRest wpe_child_rests[WPE_CHILD_REST_MAX];
+static long wpe_child_rest_serial;
 
 /* Children whose owner has gone (a language server's session, freed when the
    user switched files): the owner keeps them here while their end runs, so
@@ -487,6 +545,52 @@ int wpe_child_reap_install(void)
 }
 
 /**
+ * wpe_child_rest_ended_with_editor - Does the editor's own end reach what a
+ * record holds?
+ * @policy, @state: the record's.
+ *
+ * What the user's program left behind (LEFT) is the user's, and what others
+ * share is never touched; a group still led, or whose end was asked, goes
+ * with the editor, so no build or program the editor started is left running
+ * by it.  Async-signal-safe: pure.
+ * Return: 1 when the handler ends the record's group.
+ */
+static int wpe_child_rest_ended_with_editor(int policy, int state)
+{
+ if (policy == WPE_CHILD_REST_WITH_LEADER || policy == WPE_CHILD_REST_WITH_EDITOR)
+  return(1);
+ if (policy == WPE_CHILD_REST_USERS)
+  return(state != WPE_CHILD_REST_LEFT);
+ return(0);
+}
+
+/**
+ * wpe_child_rest_kill_at_end - SIGKILL to what one record holds, when the
+ * editor's end reaches it.
+ * @r: a record, free or open.
+ *
+ * Async-signal-safe: reads sig_atomic_t fields once and calls kill() only.
+ * A named process is signalled alone, a group as a group.  The id is read
+ * before anything else and a free record has none, so a record the main loop
+ * is closing is either whole or skipped.
+ */
+static void wpe_child_rest_kill_at_end(const WpeChildRest *r)
+{
+ int id = r->id;
+ int kind = r->kind;
+
+ if (id <= 0)
+  return;
+ if (kind == WPE_CHILD_REST_NAMED)
+ {
+  kill(id, SIGKILL);
+  return;
+ }
+ if (wpe_child_rest_ended_with_editor(r->policy, r->state))
+  kill(-id, SIGKILL);
+}
+
+/**
  * wpe_child_end_from_handler - End every child the editor follows, at once.
  *
  * Called by a crash or end signal's handler, and by the editor's own end
@@ -494,18 +598,18 @@ int wpe_child_reap_install(void)
  * each one still running, and to the group it leads, so no build, debugger,
  * server or program the editor started is left behind it.  A child whose
  * signals reach it alone (the build server's launcher) keeps its group.
+ * Then each open record of a group whose leader is gone, or whose end was
+ * asked: what a user's program left running (LEFT) stays.
  * Async-signal-safe: reads sig_atomic_t fields and calls kill() only.
  */
 void wpe_child_end_from_handler(void)
 {
  int i;
 
+ for (i = 0; i < WPE_CHILD_REST_MAX; i++)
+  wpe_child_rest_kill_at_end(&wpe_child_rests[i]);
  for (i = 0; i < WPE_CHILD_MAX; i++)
  {
-  if (wpe_child_lingers[i].pgid > 0 && wpe_child_lingers[i].alone)
-   kill(wpe_child_lingers[i].pgid, SIGKILL);
-  else if (wpe_child_lingers[i].pgid > 0)
-   kill(-wpe_child_lingers[i].pgid, SIGKILL);
   if (wpe_child_table[i].pid <= 0 || wpe_child_table[i].ended)
    continue;
   if (wpe_child_table[i].group)
@@ -540,19 +644,6 @@ void WpeChildSignalBlock(sigset_t *saved)
 void WpeChildSignalRestore(const sigset_t *saved)
 {
  pthread_sigmask(SIG_SETMASK, saved, NULL);
-}
-
-/**
- * wpe_child_signal_was_held - Did the caller already hold SIGCHLD?
- * @saved: the mask WpeChildSignalBlock kept, i.e. the caller's.
- *
- * A child forked while SIGCHLD was held cannot have been reaped yet, so its
- * end is sure to be seen; one forked without it may have been reaped
- * already, and nothing could tell its end from an earlier process's.
- */
-static int wpe_child_signal_was_held(const sigset_t *saved)
-{
- return(sigismember(saved, SIGCHLD) == 1);
 }
 
 /** wpe_child_find - The slot of @pid, or NULL. */
@@ -608,8 +699,6 @@ static void wpe_child_slot_report_close(WpeChildSlot *w)
  */
 static void wpe_child_slot_free(WpeChildSlot *w)
 {
- w->callback = NULL;
- w->data = NULL;
  w->child = NULL;
  w->child_ended = NULL;
  w->child_data = NULL;
@@ -666,109 +755,512 @@ static long wpe_child_now_ms(void)
 }
 
 /**
- * wpe_child_linger_kill - The grace of a group whose leader went first is
- * over: SIGKILL to what is left of it.
- * @l: the record, free afterwards.
+ * wpe_child_rest_policy_name - A policy as one word of the trace.
+ * @policy: WPE_CHILD_REST_*.
  */
-static void wpe_child_named_step(WpeChildLinger *l);
-
-static void wpe_child_linger_kill(WpeChildLinger *l)
+static const char *wpe_child_rest_policy_name(int policy)
 {
- if (l->alone)
+ switch (policy)
  {
-  wpe_child_named_step(l);
-  return;
+ case WPE_CHILD_REST_WITH_LEADER: return("with-leader");
+ case WPE_CHILD_REST_WITH_EDITOR: return("with-editor");
+ case WPE_CHILD_REST_USERS:       return("users");
+ case WPE_CHILD_REST_SHARED:      return("shared");
+ default:                         return("unset");
  }
- kill(-l->pgid, SIGKILL);
- l->pgid = 0;
+}
+
+#define WPE_CHILD_REST_TRACE_FMT "child rest %s id=%d %s -> %s"
+
+/**
+ * wpe_child_rest_trace - Trace one decision about a record, for a test or a
+ * user who asks what became of a program's leftovers.
+ * @r: the record; @decision: closed, ending, killed, kept, evicted or
+ * dropped.
+ */
+static void wpe_child_rest_trace(const WpeChildRest *r, const char *decision)
+{
+ char line[WPE_CHILD_LINE_MAX];
+
+ if (!wpe_child_trace_hook)
+  return;
+ (void)WPE_FMT_SHOWN(line, WPE_CHILD_REST_TRACE_FMT, r->what, (int)r->id,
+                     wpe_child_rest_policy_name(r->policy), decision);
+ wpe_child_trace_hook(line);
 }
 
 /**
- * wpe_child_named_step - Look at a process a child named, whose end the
- * editor follows: gone, it needs nothing more; past its grace, SIGKILL;
- * else it is looked at again shortly.
- * @l: its record, free once the process is done with.
- *
- * Looking every WPE_CHILD_NAMED_POLL_MS rather than once at the grace lets
- * the editor's own end go the moment the program has ended.
+ * wpe_child_rest_find - The open record of group @id, or NULL.
+ * @id: a group's number; a process a child named has records of its own and
+ * is never found by this.
  */
-static void wpe_child_named_step(WpeChildLinger *l)
-{
- long now = wpe_child_now_ms();
-
- if (kill(l->pgid, 0) != 0)
- {
-  memset(l, 0, sizeof(*l));
-  return;
- }
- if (now >= l->kill_ms)
- {
-  kill(l->pgid, SIGKILL);
-  memset(l, 0, sizeof(*l));
-  return;
- }
- l->due_ms = now + WPE_CHILD_NAMED_POLL_MS;
- if (l->due_ms > l->kill_ms)
-  l->due_ms = l->kill_ms;
-}
-
-/**
- * wpe_child_group_has_members - Is anyone left in the group @pgid?
- *
- * Its leader is reaped, so only members can answer; the null signal sends
- * nothing.
- */
-static int wpe_child_group_has_members(int pgid)
-{
- return(kill(-pgid, 0) == 0);
-}
-
-/** wpe_child_linger_free - A free record, or NULL. */
-static WpeChildLinger *wpe_child_linger_free(void)
+static WpeChildRest *wpe_child_rest_find(int id)
 {
  int i;
 
- for (i = 0; i < WPE_CHILD_MAX; i++)
-  if (!wpe_child_lingers[i].pgid)
-   return(&wpe_child_lingers[i]);
+ if (id <= 0)
+  return(NULL);
+ for (i = 0; i < WPE_CHILD_REST_MAX; i++)
+  if (wpe_child_rests[i].id == id && wpe_child_rests[i].kind == WPE_CHILD_REST_GROUP)
+   return(&wpe_child_rests[i]);
+ return(NULL);
+}
+
+/** wpe_child_rest_free_record - A record nobody holds, or NULL. */
+static WpeChildRest *wpe_child_rest_free_record(void)
+{
+ int i;
+
+ for (i = 0; i < WPE_CHILD_REST_MAX; i++)
+  if (!wpe_child_rests[i].id)
+   return(&wpe_child_rests[i]);
  return(NULL);
 }
 
 /**
- * wpe_child_linger - The leader of @c ended while its ladder waited out the
- * grace: keep the SIGKILL for the rest of its group.
- * @c: the child, its pid still set.
+ * wpe_child_rest_empty - Is nothing of the record's group (or named process)
+ * left?
+ * @r: an open record.
  *
- * Esc on a build whose make ends at SIGTERM while a compiler it started
- * ignores it: the compiler, which holds the build's output open, is ended at
- * the grace, as when make itself had ignored it, and the build ends.  A
- * group with nobody left needs nothing; with no record left, or the grace
- * already over, the rest of the group is killed now.
+ * The group's leader may be reaped already, so only members answer; the null
+ * signal sends nothing.  A process that cannot be signalled for want of
+ * permission still counts as there.
+ * A record that holds no number (a closed one) holds nothing, and is never
+ * asked about as the editor's own group (kill(0)).
+ * Return: 1 when the system knows no such process.
  */
-static void wpe_child_linger(const WpeChild *c)
+static int wpe_child_rest_empty(const WpeChildRest *r)
 {
- WpeChildLinger *l;
+ int target = (int)r->id;
 
- if (!wpe_child_group_has_members(c->pid))
-  return;
- l = wpe_child_linger_free();
- if (!l || c->end_due_ms <= wpe_child_now_ms())
- {
-  kill(-c->pid, SIGKILL);
-  return;
- }
- l->pgid = c->pid;
- l->due_ms = c->end_due_ms;
+ if (target <= 0)
+  return(1);
+ if (r->kind == WPE_CHILD_REST_GROUP)
+  target = -target;
+ if (kill(target, 0) == 0)
+  return(0);
+ return(errno == ESRCH);
 }
 
 /**
- * wpe_child_ladder_outlives_leader - Does @c's group still owe a SIGKILL?
- * @c: a child just reported ended.
- * Return: 1 while the polite step's grace was running.
+ * wpe_child_rest_signal - Send @sig to what the record holds: its group, or
+ * the one process a child named.
+ * @r: an open record.
+ *
+ * A record that holds no number is never signalled: a closed one would
+ * otherwise name the editor's own group.
  */
-static int wpe_child_ladder_outlives_leader(const WpeChild *c)
+static void wpe_child_rest_signal(const WpeChildRest *r, int sig)
 {
- return(c->leads_group && c->end_stage == WPE_CHILD_END_POLITE);
+ int target = (int)r->id;
+
+ if (target <= 0)
+  return;
+ if (r->kind == WPE_CHILD_REST_GROUP)
+  target = -target;
+ kill(target, sig);
+}
+
+/**
+ * wpe_child_rest_close - The one way a record leaves the table.
+ * @r: an open record, whose group has been looked at and found empty, or
+ * that is evicted, or a named process that was given up on.
+ *
+ * The id goes first: a handler that reads it meanwhile finds a free record
+ * and skips it, never a half-cleared one.
+ */
+static void wpe_child_rest_close(WpeChildRest *r)
+{
+ r->id = 0;
+ r->kind = 0;
+ r->policy = WPE_CHILD_REST_UNSET;
+ r->state = 0;
+ r->leader_gone = 0;
+ r->due_ms = WPE_CHILD_REST_NO_DUE;
+ r->kill_ms = 0;
+ r->serial = 0;
+ r->what[0] = '\0';
+}
+
+/**
+ * wpe_child_rest_look_one - Look at one record: has everything of it gone?
+ * @r: an open record.
+ *
+ * A group with nobody left, or a named process that is gone, closes its
+ * record, so the table holds only what may still run.  A named process still
+ * there when its kill grace is over is given up on: its number may be
+ * another process's soon, and nothing is ever sent to it after that.
+ * Return: 1 when the record is closed.
+ */
+static int wpe_child_rest_look_one(WpeChildRest *r)
+{
+ if (wpe_child_rest_empty(r))
+ {
+  wpe_child_rest_trace(r, "closed");
+  wpe_child_rest_close(r);
+  return(1);
+ }
+ if (r->kind == WPE_CHILD_REST_NAMED && r->state == WPE_CHILD_REST_KILLED
+     && r->due_ms <= wpe_child_now_ms())
+ {
+  wpe_child_rest_trace(r, "dropped");
+  wpe_child_rest_close(r);
+  return(1);
+ }
+ return(0);
+}
+
+/**
+ * wpe_child_rest_look_all - Look at every record whose leader is gone, so
+ * the table never keeps a group that has emptied.
+ *
+ * Done before each start and whenever a client asks how many ends are still
+ * running.
+ */
+static void wpe_child_rest_look_all(void)
+{
+ int i;
+
+ for (i = 0; i < WPE_CHILD_REST_MAX; i++)
+ {
+  if (wpe_child_rests[i].id > 0 && wpe_child_rests[i].leader_gone)
+   wpe_child_rest_look_one(&wpe_child_rests[i]);
+ }
+}
+
+/**
+ * wpe_child_rest_evictable - May the record be dropped to make room?
+ * @r: a record.
+ *
+ * Only what a user's program left running, with no end asked: the owner
+ * stops following it, and says so.  A record whose end is being asked, a
+ * named process, and one whose policy ends it are never dropped.
+ */
+static int wpe_child_rest_evictable(const WpeChildRest *r)
+{
+ if (r->id <= 0 || r->kind != WPE_CHILD_REST_GROUP || r->state != WPE_CHILD_REST_LEFT)
+  return(0);
+ return(r->policy == WPE_CHILD_REST_USERS || r->policy == WPE_CHILD_REST_SHARED);
+}
+
+/** wpe_child_rest_oldest_evictable - The record to drop first, or NULL. */
+static WpeChildRest *wpe_child_rest_oldest_evictable(void)
+{
+ WpeChildRest *oldest = NULL;
+ int i;
+
+ for (i = 0; i < WPE_CHILD_REST_MAX; i++)
+ {
+  if (!wpe_child_rest_evictable(&wpe_child_rests[i]))
+   continue;
+  if (!oldest || wpe_child_rests[i].serial < oldest->serial)
+   oldest = &wpe_child_rests[i];
+ }
+ return(oldest);
+}
+
+#define WPE_CHILD_REST_EVICTED_FMT "%s: no longer followed (programs of it may still run)"
+
+/**
+ * wpe_child_rest_evict_record - Stop following one record's group without
+ * having found it empty.
+ * @r: an open record.
+ *
+ * One of the two ways a record leaves the table (the other is the look that
+ * finds nothing left); traced, so a test or a user can tell it from a close.
+ */
+static void wpe_child_rest_evict_record(WpeChildRest *r)
+{
+ wpe_child_rest_trace(r, "evicted");
+ wpe_child_rest_close(r);
+}
+
+/**
+ * wpe_child_rest_evict - Stop following the oldest group a user's program
+ * left running, to make room for a start.
+ *
+ * The user reads on the status row that what the program left is no longer
+ * followed, so a program that is still there later is not a surprise.
+ * Return: 1 when a record was dropped, 0 when none may be.
+ */
+static int wpe_child_rest_evict(void)
+{
+ WpeChildRest *r = wpe_child_rest_oldest_evictable();
+ char what[WPE_CHILD_WHAT_MAX];
+
+ if (!r)
+  return(0);
+ (void)WPE_FMT_SHOWN(what, "%s", r->what);
+ wpe_child_rest_evict_record(r);
+ wpe_child_say(WPE_CHILD_REST_EVICTED_FMT, wpe_child_named(what));
+ return(1);
+}
+
+/**
+ * wpe_child_rest_room - Is there a record for one more group?  Looks at what
+ * is there first, and drops the oldest leftover of a user's program if the
+ * table is full.
+ * Return: 1 when a start that leads a group may go on.
+ */
+static int wpe_child_rest_room(void)
+{
+ wpe_child_rest_look_all();
+ if (wpe_child_rest_free_record())
+  return(1);
+ return(wpe_child_rest_evict());
+}
+
+/**
+ * wpe_child_rest_fill - Make a free record whole, then give it its id.
+ * @r: a free record; @id, @kind, @policy: as the record's fields; @what: the
+ * start's name.
+ *
+ * The id is written last, so a handler never sees a record that is not whole.
+ */
+static void wpe_child_rest_fill(WpeChildRest *r, int id, int kind, int policy,
+                                const char *what)
+{
+ (void)WPE_FMT_SHOWN(r->what, "%s", wpe_child_named(what));
+ r->kind = kind;
+ r->policy = policy;
+ r->state = WPE_CHILD_REST_LED;
+ r->leader_gone = 0;
+ r->due_ms = WPE_CHILD_REST_NO_DUE;
+ r->kill_ms = 0;
+ r->serial = ++wpe_child_rest_serial;
+ r->id = id;
+}
+
+/**
+ * wpe_child_rest_open - Open the record of a group the owner has just
+ * started.  SIGCHLD held.
+ * @id: the leader's number; @policy: WPE_CHILD_REST_*; @what: the start's
+ * name.
+ *
+ * A record still open under the same number (its group has emptied
+ * and the number was given out again) is looked at first and, if something
+ * of it really is left, dropped, so one number never has two records.
+ * Return: the record, or NULL when none is free (wpe_child_rest_room says it
+ * beforehand).
+ */
+static WpeChildRest *wpe_child_rest_open(int id, int policy, const char *what)
+{
+ WpeChildRest *r = wpe_child_rest_find(id);
+
+ if (r && !wpe_child_rest_look_one(r))
+  wpe_child_rest_evict_record(r);
+ r = wpe_child_rest_free_record();
+ if (!r)
+  return(NULL);
+ wpe_child_rest_fill(r, id, WPE_CHILD_REST_GROUP, policy, what);
+ return(r);
+}
+
+/**
+ * wpe_child_rest_open_named - Open the record of a process a child named.
+ * @pid: the process; @what: the child that named it.
+ *
+ * Its end is followed on the same ladder as a group's, but it is signalled
+ * alone, and it is ended with the editor like anything whose end was asked.
+ * Return: the record, or NULL when none is free.
+ */
+static WpeChildRest *wpe_child_rest_open_named(int pid, const char *what)
+{
+ WpeChildRest *r = wpe_child_rest_free_record();
+
+ if (!r)
+  return(NULL);
+ wpe_child_rest_fill(r, pid, WPE_CHILD_REST_NAMED, WPE_CHILD_REST_WITH_LEADER, what);
+ return(r);
+}
+
+/**
+ * wpe_child_rest_note_ask - A polite signal is out: the grace runs.
+ * @r: an open record.
+ * @due_ms: when the grace is over.
+ */
+static void wpe_child_rest_note_ask(WpeChildRest *r, long due_ms)
+{
+ r->state = WPE_CHILD_REST_ENDING;
+ r->due_ms = due_ms;
+ wpe_child_rest_trace(r, "ending");
+}
+
+/**
+ * wpe_child_rest_note_kill - SIGKILL is out (or the leader's ladder was past
+ * it): the kill grace runs.
+ * @r: an open record.
+ * @due_ms: when the kill grace is over.
+ */
+static void wpe_child_rest_note_kill(WpeChildRest *r, long due_ms)
+{
+ r->state = WPE_CHILD_REST_KILLED;
+ r->due_ms = due_ms;
+ wpe_child_rest_trace(r, "killed");
+}
+
+/**
+ * wpe_child_rest_kill_now - SIGKILL to what the record holds, and the kill
+ * grace begins.
+ * @r: an open record.
+ */
+static void wpe_child_rest_kill_now(WpeChildRest *r)
+{
+ wpe_child_rest_signal(r, SIGKILL);
+ wpe_child_rest_note_kill(r, wpe_child_now_ms() + WPE_CHILD_END_KILL_MS);
+}
+
+/**
+ * wpe_child_rest_named_step - Look at a process a child named, whose end the
+ * editor follows: gone, it needs nothing more; past its grace, SIGKILL; else
+ * it is looked at again shortly.
+ * @r: its record.
+ *
+ * Looking every WPE_CHILD_NAMED_POLL_MS rather than once at the grace lets
+ * the editor's own end go the moment the program has ended.
+ */
+static void wpe_child_rest_named_step(WpeChildRest *r)
+{
+ long now = wpe_child_now_ms();
+
+ if (wpe_child_rest_look_one(r))
+  return;
+ if (r->state == WPE_CHILD_REST_KILLED)
+  return;
+ if (now >= r->kill_ms)
+ {
+  wpe_child_rest_kill_now(r);
+  return;
+ }
+ r->due_ms = now + WPE_CHILD_NAMED_POLL_MS;
+ if (r->due_ms > r->kill_ms)
+  r->due_ms = r->kill_ms;
+}
+
+/**
+ * wpe_child_rest_step - Take the step of a record whose time has come.
+ * @r: an open record whose leader is gone (or a named process).
+ *
+ * The grace of a group whose leader went first is over: the members that
+ * ignored the polite signal get SIGKILL.  When the kill grace is over, a
+ * group with nobody left is closed, and one that still has someone is kept,
+ * with no timer, until the editor's own end.
+ */
+static void wpe_child_rest_step(WpeChildRest *r)
+{
+ if (r->kind == WPE_CHILD_REST_NAMED)
+ {
+  wpe_child_rest_named_step(r);
+  return;
+ }
+ if (wpe_child_rest_look_one(r))
+  return;
+ if (r->state == WPE_CHILD_REST_ENDING)
+ {
+  wpe_child_rest_kill_now(r);
+  return;
+ }
+ wpe_child_rest_trace(r, "kept");
+ r->due_ms = WPE_CHILD_REST_NO_DUE;
+}
+
+/**
+ * wpe_child_rest_timed - Does the record have a step waiting on the owner's
+ * timer?
+ * @r: a record.
+ *
+ * Not while its leader runs: the leader's own ladder is the timer then.
+ */
+static int wpe_child_rest_timed(const WpeChildRest *r)
+{
+ if (r->id <= 0 || r->due_ms == WPE_CHILD_REST_NO_DUE)
+  return(0);
+ return(r->kind == WPE_CHILD_REST_NAMED || r->leader_gone);
+}
+
+/**
+ * wpe_child_rest_is_ending - Is the record's polite step out, with its
+ * SIGKILL still to come?
+ * @r: a record.
+ *
+ * What the editor's own end waits for, within its bound: not a group that is
+ * only left (the user's), and not one whose SIGKILL is already out.
+ */
+static int wpe_child_rest_is_ending(const WpeChildRest *r)
+{
+ if (r->id <= 0 || r->state != WPE_CHILD_REST_ENDING)
+  return(0);
+ return(r->kind == WPE_CHILD_REST_NAMED || r->leader_gone);
+}
+
+/**
+ * wpe_child_rest_settle - What the leader's end leaves its record as.
+ * @r: an open record whose leader has just gone and whose group has
+ * something left.
+ * @stage: the leader's WPE_CHILD_END_* when its slot was closed; @due_ms:
+ * when that step was due.
+ *
+ * A leader that ended while its ladder waited out the grace: the members
+ * that ignored the polite signal are ended at the grace, as when the leader
+ * itself had ignored it, so the output the compiler holds open is released
+ * and the build ends.  An end already asked of the record goes on with its
+ * own time.  A leader that ended by itself leaves its group as the user's.
+ */
+static void wpe_child_rest_settle(WpeChildRest *r, int stage, long due_ms)
+{
+ if (r->state == WPE_CHILD_REST_ENDING || r->state == WPE_CHILD_REST_KILLED)
+  return;
+ if (stage == WPE_CHILD_END_POLITE)
+  wpe_child_rest_note_ask(r, due_ms);
+ else if (stage == WPE_CHILD_END_KILL)
+  wpe_child_rest_note_kill(r, due_ms);
+ else if (stage == WPE_CHILD_END_GIVEN_UP)
+  wpe_child_rest_note_kill(r, wpe_child_now_ms());
+ else
+ {
+  r->state = WPE_CHILD_REST_LEFT;
+  wpe_child_rest_trace(r, "kept");
+ }
+}
+
+/**
+ * wpe_child_rest_leader_gone - The leader of a group has gone: decide what
+ * becomes of what it left.
+ * @r: the group's record; @stage: the leader's ladder step when its slot was
+ * closed; @due_ms: when that step was due.
+ *
+ * The one place a leader's end reaches its record, however the end came (the
+ * loop's report, a synchronous take, a ladder that gave up).  Nothing left:
+ * the record closes.  A grace already over: the rest of the group is killed
+ * now.  Else the record waits out the step and the timer takes it from there.
+ */
+static void wpe_child_rest_leader_gone(WpeChildRest *r, int stage, long due_ms)
+{
+ r->leader_gone = 1;
+ if (wpe_child_rest_look_one(r))
+  return;
+ wpe_child_rest_settle(r, stage, due_ms);
+ if (r->state == WPE_CHILD_REST_ENDING && r->due_ms <= wpe_child_now_ms())
+  wpe_child_rest_kill_now(r);
+ wpe_child_ladder_rearm();
+}
+
+/**
+ * wpe_child_slot_close - The one way a child's slot stops being its leader's.
+ * @w: a slot someone holds; @stage, @due_ms: the leader's ladder step and
+ * when it was due (WPE_CHILD_END_NONE and 0 when no end was asked).
+ *
+ * Reported, given up on or let go: the slot is freed, and the group it led
+ * keeps its record, which decides what becomes of the members.  A child that
+ * leads no group has no record.
+ */
+static void wpe_child_slot_close(WpeChildSlot *w, int stage, long due_ms)
+{
+ WpeChildRest *r = wpe_child_rest_find(w->pid);
+
+ wpe_child_slot_free(w);
+ if (r)
+  wpe_child_rest_leader_gone(r, stage, due_ms);
 }
 
 /* ---- what a child says about a failed start ------------------------------ */
@@ -872,27 +1364,22 @@ static void wpe_child_report_serve(const WpeChildSlot *w)
  */
 static void wpe_child_deliver(WpeChildSlot *w)
 {
- WpeChildEndCallback cb = w->callback;
- void *data = w->data;
  WpeChild *c = w->child;
  WpeChildEndedFn ended = w->child_ended;
  void *child_data = w->child_data;
- int pid = w->pid, status = w->status;
+ int status = w->status;
+ int stage = c ? c->end_stage : WPE_CHILD_END_NONE;
+ long due_ms = c ? c->end_due_ms : 0;
 
  wpe_child_report_serve(w);
- wpe_child_slot_free(w);
+ wpe_child_slot_close(w, stage, due_ms);
  if (c)
  {
-  if (wpe_child_ladder_outlives_leader(c))
-   wpe_child_linger(c);
   wpe_child_stop_ladder(c);
   c->pid = 0;
   if (ended)
    ended(c, status, WPE_CHILD_ENDED, child_data);
-  return;
  }
- if (cb)
-  cb(pid, status, data);
 }
 
 /**
@@ -946,68 +1433,12 @@ static WpeChildSlot *wpe_child_slot_take(int pid)
  w->ended = 0;
  w->status = 0;
  w->group = 0;
- w->callback = NULL;
- w->data = NULL;
  w->child = NULL;
  w->child_ended = NULL;
  w->child_data = NULL;
  w->what = NULL;
  w->report_rd = WPE_CHILD_NO_FD;
  return(w);
-}
-
-/**
- * WpeChildWatch - Call @cb from the editor's loop when the child @pid ends.
- * @pid: a child of the editor; @cb: gets its PID and wait status;
- * @data: handed to @cb.
- *
- * For the children not started through wpe_child_start yet.  Must be called
- * between WpeChildSignalBlock and WpeChildSignalRestore around the fork.
- * Return: 0, or -1 when SIGCHLD was not held since the fork, no wake pipe
- * exists, every slot is taken or the fd loop is full.
- */
-int WpeChildWatch(int pid, WpeChildEndCallback cb, void *data)
-{
- WpeChildSlot *w;
- sigset_t saved;
- int ret = -1;
-
- if (pid <= 0)
-  return(-1);
- WpeChildSignalBlock(&saved);
- if (wpe_child_signal_was_held(&saved))
- {
-  w = wpe_child_slot_take(pid);
-  if (w)
-  {
-   w->callback = cb;
-   w->data = data;
-   w->pid = pid;
-   ret = 0;
-  }
- }
- WpeChildSignalRestore(&saved);
- return(ret);
-}
-
-/**
- * WpeChildUnwatch - Stop waiting for the child @pid; its callback never
- * comes.  A child that ends later is reaped by the handler all the same.
- * @pid: a watched child; anything else is ignored.
- */
-void WpeChildUnwatch(int pid)
-{
- WpeChildSlot *w;
- sigset_t saved;
-
- WpeChildSignalBlock(&saved);
- w = wpe_child_find(pid);
- if (w)
- {
-  wpe_child_slot_free(w);
-  wpe_child_wake_off_when_idle();
- }
- WpeChildSignalRestore(&saved);
 }
 
 /**
@@ -2314,13 +2745,18 @@ static void wpe_child_drop_ends(WpeChild *c)
  * fork, so a start the editor could not follow is refused before anything
  * runs, and the user reads why.  The wake pipe is made here if start-up
  * did not make it (a protocol test that starts a server without the
- * editor around it).
+ * editor around it).  A start that leads a group also needs a record for
+ * the group, which is made room for here by looking at what earlier groups
+ * left and, if the table is still full, dropping the oldest leftover of a
+ * user's program.
  * Return: 1 when there is room.
  */
-static int wpe_child_room(void)
+static int wpe_child_room(int leads_group)
 {
  WpeChildWakeOpen();
  if (!wpe_child_free_slot() || wpe_child_wake_rd == WPE_CHILD_NO_FD)
+  return(0);
+ if (leads_group && !wpe_child_rest_room())
   return(0);
  return(wpe_fd_add(wpe_child_wake_rd, POLLIN, wpe_child_on_wake, NULL) == 0);
 }
@@ -2384,6 +2820,23 @@ static int wpe_child_spec_leads_group(const WpeChildSpec *spec)
  if (spec->signal_leader_only)
   return(0);
  return(spec->group != WPE_CHILD_EDITORS_GROUP);
+}
+
+/**
+ * wpe_child_start_rest - Open the record of the group a start leads.
+ * @spec: the start; @pid: its leader.  SIGCHLD held.
+ *
+ * Every program the editor starts today is the user's or the editor's own
+ * (no policy is named yet), so what its group leaves running when its leader
+ * ends is left to the user, and an end asked of it is carried out.  A child
+ * that leads no group has no record.
+ * Return: 1 when the record is open or none is needed, 0 when none was free.
+ */
+static int wpe_child_start_rest(const WpeChildSpec *spec, pid_t pid)
+{
+ if (!wpe_child_spec_leads_group(spec))
+  return(1);
+ return(wpe_child_rest_open((int)pid, WPE_CHILD_REST_USERS, spec->what) != NULL);
 }
 
 /**
@@ -2515,7 +2968,7 @@ int wpe_child_start(const WpeChildSpec *spec, WpeChild *c,
   return(-1);
  }
  WpeChildSignalBlock(&saved);
- if (!wpe_child_room())
+ if (!wpe_child_room(wpe_child_spec_leads_group(spec)))
   return(wpe_child_refuse(spec, &saved));
  if (wpe_child_tty_prepare(spec, &t) < 0)
   return(wpe_child_tty_start_refused(spec, &saved));
@@ -2550,9 +3003,10 @@ int wpe_child_start(const WpeChildSpec *spec, WpeChild *c,
  wpe_child_take_ends(c, p);
  wpe_child_take_pty(c, &t);
  w = wpe_child_slot_take(pid);
- if (!w)
+ if (!w || !wpe_child_start_rest(spec, pid))
  {
-  /* Not reached: wpe_child_room took the slot's room before the fork. */
+  /* Not reached: wpe_child_room took the slot's and the record's room
+     before the fork. */
   close(report_rd);
   kill(-pid, SIGKILL);
   kill(pid, SIGKILL);
@@ -2679,7 +3133,7 @@ static void wpe_child_give_up(WpeChild *c)
   ended = w->child_ended;
   data = w->child_data;
   what = w->what;
-  wpe_child_slot_free(w);
+  wpe_child_slot_close(w, WPE_CHILD_END_GIVEN_UP, 0);
   wpe_child_wake_off_when_idle();
  }
  WpeChildSignalRestore(&saved);
@@ -2757,8 +3211,12 @@ static long wpe_child_ladder_due(void)
   c = wpe_child_in_ladder(&wpe_child_table[i]);
   if (c && (!due || c->end_due_ms < due))
    due = c->end_due_ms;
-  if (wpe_child_lingers[i].pgid && (!due || wpe_child_lingers[i].due_ms < due))
-   due = wpe_child_lingers[i].due_ms;
+ }
+ for (i = 0; i < WPE_CHILD_REST_MAX; i++)
+ {
+  if (wpe_child_rest_timed(&wpe_child_rests[i]) &&
+      (!due || wpe_child_rests[i].due_ms < due))
+   due = wpe_child_rests[i].due_ms;
  }
  return(due);
 }
@@ -2782,8 +3240,12 @@ static void wpe_child_ladder_run(int force)
   c = wpe_child_in_ladder(&wpe_child_table[i]);
   if (c && (force || c->end_due_ms <= now))
    wpe_child_end_step(c);
-  if (wpe_child_lingers[i].pgid && (force || wpe_child_lingers[i].due_ms <= now))
-   wpe_child_linger_kill(&wpe_child_lingers[i]);
+ }
+ for (i = 0; i < WPE_CHILD_REST_MAX; i++)
+ {
+  if (wpe_child_rest_timed(&wpe_child_rests[i]) &&
+      (force || wpe_child_rests[i].due_ms <= now))
+   wpe_child_rest_step(&wpe_child_rests[i]);
  }
 }
 
@@ -2878,6 +3340,64 @@ static WpeChild *wpe_child_detached_record(void)
  return(NULL);
 }
 
+#ifdef WPE_CHILD_MECHANICS_TEST
+#define WPE_CHILD_TEST_FILLER INT_MAX   /* a pid no record of a real child holds */
+
+/**
+ * wpe_child_detached_fill_for_test - Make the owner's detached records all
+ * look in use, or give them back.
+ * @fill: 1 to fill every free record, 0 to free the ones filled.
+ *
+ * The one way a C test reaches the case no record is free to follow a child
+ * whose owner lets go of it, which cannot happen with live slots alone.
+ */
+void wpe_child_detached_fill_for_test(int fill)
+{
+ int i;
+
+ for (i = 0; i < WPE_CHILD_MAX; i++)
+ {
+  if (fill && wpe_child_detached[i].pid <= 0)
+   wpe_child_detached[i].pid = WPE_CHILD_TEST_FILLER;
+  else if (!fill && wpe_child_detached[i].pid == WPE_CHILD_TEST_FILLER)
+   wpe_child_detached[i].pid = 0;
+ }
+}
+
+#define WPE_CHILD_TEST_REST_ID_TOP INT_MAX   /* the ids of filler records count down from here */
+
+/**
+ * wpe_child_rest_fill_for_test - Make every free record look like a group
+ * whose leader runs, whose end was asked, or that was killed, or give them
+ * back.
+ * @fill: 1 to fill every free record, 0 to drop the ones filled.
+ *
+ * The one way a C test makes a full table of groups that may not be dropped
+ * (live slots alone cannot make more records than slots).  Fillers hold
+ * numbers no process has, and never have a leader gone, so no look closes
+ * them and no timer touches them.
+ */
+void wpe_child_rest_fill_for_test(int fill)
+{
+ static const int states[] = { WPE_CHILD_REST_LED, WPE_CHILD_REST_ENDING, WPE_CHILD_REST_KILLED };
+ WpeChildRest *r;
+ int i, n = 0;
+
+ for (i = 0; i < WPE_CHILD_REST_MAX; i++)
+ {
+  r = &wpe_child_rests[i];
+  if (fill && !r->id)
+  {
+   wpe_child_rest_fill(r, WPE_CHILD_TEST_REST_ID_TOP - n, WPE_CHILD_REST_GROUP,
+                       WPE_CHILD_REST_USERS, "a filler");
+   r->state = states[n++ % (int)(sizeof states / sizeof states[0])];
+  }
+  else if (!fill && r->id > WPE_CHILD_TEST_REST_ID_TOP - WPE_CHILD_REST_MAX)
+   wpe_child_rest_evict_record(r);
+ }
+}
+#endif /* WPE_CHILD_MECHANICS_TEST */
+
 /**
  * wpe_child_detach - Move a child into one of the owner's own records.
  * @c: the child, its slot's.  SIGCHLD held.
@@ -2899,6 +3419,44 @@ static WpeChild *wpe_child_detach(WpeChild *c)
  w->child_ended = wpe_child_detached_ended;
  w->child_data = NULL;
  return(d);
+}
+
+/**
+ * wpe_child_kill_unfollowed - End a child at once when no record of the
+ * owner's can follow it any more.
+ * @c: the child, its slot's.
+ *
+ * Never reached while every record in use is a live slot's (a child being
+ * detached holds a slot of its own, so one is always free), but a child the
+ * owner could not follow must not be left running unseen: SIGKILL to it and
+ * its group, its slot closed, and its group's record, which stays open until
+ * a look finds the group empty, holds the kill grace.  A leader the handler
+ * has reaped already receives no signal from its slot, so the group is
+ * killed through its record, after the slot is closed: the record, not the
+ * leader, is what reaches the members.  The ladder's callback is never
+ * called.
+ */
+static void wpe_child_kill_unfollowed(WpeChild *c)
+{
+ WpeChildRest *r;
+ WpeChildSlot *w;
+ sigset_t saved;
+ int id = c->pid;
+
+ wpe_child_signal(c, SIGKILL);
+ WpeChildSignalBlock(&saved);
+ w = wpe_child_find(id);
+ if (w && w->child == c)
+ {
+  wpe_child_slot_close(w, WPE_CHILD_END_KILL, wpe_child_now_ms() + WPE_CHILD_END_KILL_MS);
+  wpe_child_wake_off_when_idle();
+ }
+ r = wpe_child_rest_find(id);
+ if (r)
+  wpe_child_rest_kill_now(r);
+ WpeChildSignalRestore(&saved);
+ wpe_child_stop_ladder(c);
+ c->pid = 0;
 }
 
 /**
@@ -2924,8 +3482,7 @@ void wpe_child_end_detached(WpeChild *c, int polite_sig)
  WpeChildSignalRestore(&saved);
  if (!d)
  {
-  wpe_child_signal(c, SIGKILL);
-  wpe_child_forget(c);
+  wpe_child_kill_unfollowed(c);
   return;
  }
  c->pid = 0;
@@ -2937,34 +3494,84 @@ void wpe_child_end_detached(WpeChild *c, int polite_sig)
 }
 
 /**
- * wpe_child_end_rest - End what is left of a group whose leader has ended.
- * @pgid: the process ID of a child started here that led its group, its end
- * already reported; @polite_sig: as for wpe_child_end.
+ * wpe_child_rest_ask - Ask what a group left running to end, on the ladder.
+ * @r: an open record of a group; @polite_sig: as for wpe_child_end.
+ *
+ * Nothing left: the record closes and nothing is signalled.  The first ask
+ * sends the polite signal and starts the grace; a second during the grace
+ * sends SIGKILL now; once SIGKILL is out a call changes nothing, so a key
+ * pressed again and again never leaves the group half ended.
+ */
+static void wpe_child_rest_ask(WpeChildRest *r, int polite_sig)
+{
+ if (r->state == WPE_CHILD_REST_KILLED)
+  return;
+ if (wpe_child_rest_look_one(r))
+  return;
+ if (r->state == WPE_CHILD_REST_ENDING)
+ {
+  wpe_child_rest_kill_now(r);
+  wpe_child_ladder_rearm();
+  return;
+ }
+ if (polite_sig != WPE_CHILD_NO_SIGNAL)
+  wpe_child_rest_signal(r, polite_sig);
+ wpe_child_rest_note_ask(r, wpe_child_now_ms() + WPE_CHILD_END_GRACE_MS);
+ wpe_child_ladder_rearm();
+}
+
+/**
+ * wpe_child_rest_end - End what is left of a group the editor started, whose
+ * leader has ended or runs.
+ * @id: the process ID of a child started here that led its group;
+ * @polite_sig: as for wpe_child_end.
  *
  * A shell the assistant ran has exited, but a command it put in the
  * background still holds the output the editor reads: at the command's
  * deadline the rest of the group gets the polite signal now and SIGKILL when
  * the grace is over, on the same ladder as any child, so the tool step ends
  * and nothing the command started is left.  A group with nobody left needs
- * nothing, and its number is not signalled.
+ * nothing.  A number the editor holds no open record for is not signalled,
+ * whatever group it names: only a group the editor started is its to end.
+ * A leader that still runs is ended with wpe_child_end; this reaches the
+ * group around it.
  */
-void wpe_child_end_rest(int pgid, int polite_sig)
+void wpe_child_rest_end(int id, int polite_sig)
 {
- WpeChildLinger *l;
+ WpeChildRest *r = wpe_child_rest_find(id);
 
- if (pgid <= 0 || !wpe_child_group_has_members(pgid))
-  return;
- if (polite_sig != WPE_CHILD_NO_SIGNAL)
-  kill(-pgid, polite_sig);
- l = wpe_child_linger_free();
- if (!l)
- {
-  kill(-pgid, SIGKILL);
-  return;
- }
- l->pgid = pgid;
- l->due_ms = wpe_child_now_ms() + WPE_CHILD_END_GRACE_MS;
- wpe_child_ladder_rearm();
+ if (r)
+  wpe_child_rest_ask(r, polite_sig);
+}
+
+/**
+ * wpe_child_rest_look - Close the record of every group that has emptied.
+ *
+ * Done by the editor's own end before it ends what is left: a group whose
+ * last member went since the last look is no longer the editor's, and its
+ * number may already name another group, so nothing is signalled by it.
+ */
+void wpe_child_rest_look(void)
+{
+ wpe_child_rest_look_all();
+}
+
+/**
+ * wpe_child_rest_gone - Is nothing of the group the editor started left?
+ * @id: the process ID of a child started here that led its group.
+ *
+ * Looks once, so a group that emptied since the last look closes its record.
+ * Return: 1 when the editor holds no open record for @id any more.
+ */
+int wpe_child_rest_gone(int id)
+{
+ WpeChildRest *r = wpe_child_rest_find(id);
+
+ if (!r)
+  return(1);
+ if (!r->leader_gone)
+  return(0);
+ return(wpe_child_rest_look_one(r));
 }
 
 /**
@@ -2984,24 +3591,22 @@ void wpe_child_end_rest(int pgid, int polite_sig)
  */
 void wpe_child_end_named(int pid, int polite_sig)
 {
- WpeChildLinger *l;
+ WpeChildRest *r;
  long now;
 
  if (pid <= WPE_CHILD_INIT_PID || pid == (int)getpid() || kill(pid, 0) != 0)
   return;
  if (polite_sig != WPE_CHILD_NO_SIGNAL)
   kill(pid, polite_sig);
- l = wpe_child_linger_free();
- if (!l)
+ r = wpe_child_rest_open_named(pid, NULL);
+ if (!r)
  {
   kill(pid, SIGKILL);
   return;
  }
  now = wpe_child_now_ms();
- l->alone = 1;
- l->kill_ms = now + WPE_CHILD_END_GRACE_MS;
- l->due_ms = now + WPE_CHILD_NAMED_POLL_MS;
- l->pgid = pid;
+ r->kill_ms = now + WPE_CHILD_END_GRACE_MS;
+ wpe_child_rest_note_ask(r, now + WPE_CHILD_NAMED_POLL_MS);
  wpe_child_ladder_rearm();
 }
 
@@ -3027,33 +3632,105 @@ int wpe_child_wake_fd(void)
  * language server or a build server that ignores SIGTERM does not outlive
  * the editor.
  * Return: the number of ladders still running, groups whose rest is still
- * to be killed included.
+ * to be killed included.  A group that has emptied since is looked at first
+ * and does not count, so the wait ends the moment nothing is left.
  */
 int wpe_child_ending(void)
 {
  int i, n = 0;
 
+ wpe_child_rest_look_all();
  for (i = 0; i < WPE_CHILD_MAX; i++)
  {
   if (wpe_child_in_ladder(&wpe_child_table[i]))
    n++;
-  if (wpe_child_lingers[i].pgid)
+ }
+ for (i = 0; i < WPE_CHILD_REST_MAX; i++)
+ {
+  if (wpe_child_rest_is_ending(&wpe_child_rests[i]))
    n++;
  }
  return(n);
 }
 
 /**
- * wpe_child_forget - Stop following a child: its callback never comes.
- * @c: the child.  It is reaped by the handler whenever it ends.
+ * wpe_child_release - Let go of a child the caller no longer cares about:
+ * its callback never comes and the caller's record may be freed at once.
+ * @c: the child.
+ *
+ * The child stays followed in one of the owner's records: it is still reaped
+ * when it ends, what its group leaves is still decided at its end, and the
+ * editor's own end still reaches it, so closing a debug session or giving up
+ * on a build step never leaves a program the editor has lost track of.  An
+ * end already asked goes on.  Nobody reads what it reports about its start
+ * any more, so the editor's end of that pipe is closed now.
  */
-void wpe_child_forget(WpeChild *c)
+void wpe_child_release(WpeChild *c)
 {
+ WpeChild *d;
+ WpeChildSlot *w;
+ sigset_t saved;
+
  if (c->pid <= 0)
   return;
- wpe_child_stop_ladder(c);
- WpeChildUnwatch(c->pid);
+ WpeChildSignalBlock(&saved);
+ w = wpe_child_find(c->pid);
+ d = wpe_child_detach(c);
+ if (d && w)
+  wpe_child_slot_report_close(w);
+ WpeChildSignalRestore(&saved);
+ if (!d)
+ {
+  wpe_child_kill_unfollowed(c);
+  return;
+ }
  c->pid = 0;
+ c->end_stage = WPE_CHILD_END_NONE;
+ wpe_child_ladder_rearm();
+}
+
+/**
+ * wpe_child_take_end - Take the end of a child the handler has reaped, now,
+ * for the one wait that reads a short command's status inline.
+ * @c: the child; @status: receives its wait status when it ended.
+ *
+ * The end is delivered through the same body as the loop's, minus the
+ * callback, so the child's slot is closed and what its group left running is
+ * decided as for any other end: a background job of a command the review ran
+ * is not lost because its status was read here.  Works while the wake pipe's
+ * own callback is the one running.
+ * Return: WPE_CHILD_ENDED with *status, WPE_CHILD_RUNS while it runs, or
+ * WPE_CHILD_ENDED_UNKNOWN once its end has been reported.
+ */
+int wpe_child_take_end(WpeChild *c, int *status)
+{
+ WpeChildSlot *w;
+ sigset_t saved;
+ int how;
+
+ if (c->pid <= 0)
+  return(WPE_CHILD_ENDED_UNKNOWN);
+ WpeChildSignalBlock(&saved);
+ w = wpe_child_find(c->pid);
+ if (!w || w->child != c)
+  how = WPE_CHILD_ENDED_UNKNOWN;
+ else if (!w->ended)
+  how = WPE_CHILD_RUNS;
+ else
+ {
+  how = WPE_CHILD_ENDED;
+  if (status)
+   *status = w->status;
+  w->child_ended = NULL;
+ }
+ WpeChildSignalRestore(&saved);
+ if (how != WPE_CHILD_ENDED)
+  return(how);
+ wpe_child_deliver(w);
+ WpeChildSignalBlock(&saved);
+ wpe_child_wake_off_when_idle();
+ WpeChildSignalRestore(&saved);
+ return(how);
 }
 
 /**
@@ -3265,9 +3942,8 @@ static int wpe_capture_begin(WpeCapture *cap, const WpeChildSpec *spec)
   return(0);
  if (wpe_fd_add(cap->child.out_fd, POLLIN, wpe_capture_on_readable, cap) < 0)
  {
-  wpe_child_end(&cap->child, SIGKILL);
+  wpe_child_end_detached(&cap->child, SIGKILL);
   close(cap->child.out_fd);
-  wpe_child_forget(&cap->child);
   return(-1);
  }
  return(0);
@@ -3369,13 +4045,13 @@ static int wpe_capture_wait(WpeCapture *cap, long deadline_ms)
  * wpe_capture_finish - Release the command's descriptors and record.
  * @cap: the command, ended or given up on.
  *
- * One given up on is forgotten, so the owner never calls back into a record
- * that is gone.
+ * One given up on is released, so the owner never calls back into a record
+ * that is gone and still follows the command until it ends.
  */
 static void wpe_capture_finish(WpeCapture *cap)
 {
  if (!cap->ended)
-  wpe_child_forget(&cap->child);
+  wpe_child_release(&cap->child);
  if (cap->child.out_fd >= 0)
  {
   if (!cap->eof)

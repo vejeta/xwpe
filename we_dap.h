@@ -200,7 +200,6 @@ typedef void (*e_dap_adapter_end_fn)(e_dap_session *s, void *data);
 void e_dap_end_adapter(e_dap_session *s, int polite_sig);
 void e_dap_on_adapter_end(e_dap_session *s, e_dap_adapter_end_fn fn, void *data);
 int  e_dap_adapter_end_status(const e_dap_session *s, int *status);
-void e_dap_adapter_reaped(e_dap_session *s);
 /* Did the adapter say the program ended (`terminated` or `exited`), as
  * opposed to a transport that just ended? */
 int  e_dap_program_said_ended(const e_dap_session *s);

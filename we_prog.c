@@ -1537,8 +1537,7 @@ static int e_run_without_pty(WpeStartPlan *plan, BUFFER *b)
  if (e_fd_watch(out_fd, POLLIN, e_run_text_on_readable, NULL,
                 "the program's output") != 0)
  {
-  wpe_child_end(&e_run_prog.child, SIGKILL);
-  wpe_child_forget(&e_run_prog.child);
+  wpe_child_end_detached(&e_run_prog.child, SIGKILL);
   wpe_fd_close(out_fd);
   return(-1);
  }
@@ -3241,7 +3240,7 @@ static void e_build_child_ended(WpeChild *c, int status, int how, void *data);
 static void e_build_forget_previous(void)
 {
  if (e_build_child.pid > 0)
-  wpe_child_forget(&e_build_child);
+  wpe_child_release(&e_build_child);
 }
 
 /**
@@ -7662,7 +7661,7 @@ int e_shell_run(struct WpeStartPlan *plan, char *const argv[])
   return(E_SHELL_FAILED);
  if (!e_shell.ended)
  {
-  wpe_child_forget(&e_shell.child);
+  wpe_child_release(&e_shell.child);
   return(E_SHELL_FAILED);
  }
  return(e_shell.status);

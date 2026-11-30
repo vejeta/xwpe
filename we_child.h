@@ -192,10 +192,13 @@ int  wpe_child_signal_pid(WpeChild *c, int sig);
 int  wpe_child_signal_named(WpeChild *c, int pid, int sig);
 void wpe_child_end(WpeChild *c, int polite_sig);
 void wpe_child_end_detached(WpeChild *c, int polite_sig);
-void wpe_child_end_rest(int pgid, int polite_sig);
+void wpe_child_rest_end(int id, int polite_sig);
+int  wpe_child_rest_gone(int id);
+void wpe_child_rest_look(void);
 void wpe_child_end_named(int pid, int polite_sig);
 int  wpe_child_wake_fd(void);
-void wpe_child_forget(WpeChild *c);
+void wpe_child_release(WpeChild *c);
+int  wpe_child_take_end(WpeChild *c, int *status);
 int  wpe_child_ended(const WpeChild *c, int *status);
 int  wpe_child_ending(void);
 void wpe_child_say_set(void (*say)(const char *line));
@@ -235,14 +238,13 @@ int  wpe_child_reap_install(void);
 void wpe_child_end_from_handler(void);
 int  wpe_child_fd_private(int fd);
 
-/* The pid-based watch, which wpe_child_start is built on. */
-typedef void (*WpeChildEndCallback)(int pid, int status, void *data);
+/* The wake pipe and the SIGCHLD hold wpe_child_start is built on.  There is
+   no pid-based watch: a caller that stops caring about a child releases it
+   (wpe_child_release), so the owner keeps following what it let go of. */
 void WpeChildWakeOpen(void);
 int  wpe_child_sigchld_install(void (*handler)(int));
 void WpeChildSignalBlock(sigset_t *saved);
 void WpeChildSignalRestore(const sigset_t *saved);
-int  WpeChildWatch(int pid, WpeChildEndCallback cb, void *data);
-void WpeChildUnwatch(int pid);
 int  WpeChildEnded(int pid, int *status);
 
 #endif /* WE_CHILD_H */

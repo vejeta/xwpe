@@ -7869,12 +7869,13 @@ static void e_d_jdb_vm_prepare(FENSTER *f, const char *main_class)
 }
 
 /**
- * e_d_jdb_vm_forget - Stop following the VM, so nothing is ever sent to a
- * process that reused its number.  One reported ended needs nothing.
+ * e_d_jdb_vm_forget - Let go of the VM: the debugger's record of it is
+ * dropped, the owner still follows it until it ends, so nothing is ever sent
+ * to a process that reused its number.  One reported ended needs nothing.
  */
 static void e_d_jdb_vm_forget(void)
 {
- wpe_child_forget(&e_d_jdb_vm.child);
+ wpe_child_release(&e_d_jdb_vm.child);
 }
 
 /**

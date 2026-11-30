@@ -1401,7 +1401,7 @@ static void case_unplanned_refused(void)
  expect_int("a user start with no plan is refused", rc, -1);
  expect_int("with EPERM", errno, EPERM);
  if (rc == 0)
-  wpe_child_forget(&c);
+  wpe_child_release(&c);
  spec.origin = WPE_CHILD_ORIGIN_UNSET;
  expect_int("so is a start that says no origin", wpe_child_start(&spec, &c, NULL, NULL), -1);
  expect_int("and nothing ran", access(mark, F_OK), -1);
@@ -1419,7 +1419,7 @@ static void case_unplanned_refused(void)
  if (rc == 0)
  {
   wpe_child_end(&c, SIGKILL);
-  wpe_child_forget(&c);
+  wpe_child_release(&c);
  }
 }
 

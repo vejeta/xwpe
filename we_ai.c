@@ -442,7 +442,7 @@ static void ai_capture_end_command(struct wpe_ai_capture *c)
   wpe_child_end(&c->child, SIGTERM);
   return;
  }
- if (c->out_open) wpe_child_end_rest(c->leader, SIGTERM);
+ if (c->out_open) wpe_child_rest_end(c->leader, SIGTERM);
 }
 
 /**
@@ -460,7 +460,7 @@ static void ai_capture_let_go(struct wpe_ai_capture *c)
  if (c->child.pid > 0)
   wpe_child_end_detached(&c->child, SIGTERM);
  else if (c->out_open)
-  wpe_child_end_rest(c->leader, SIGTERM);
+  wpe_child_rest_end(c->leader, SIGTERM);
  ai_capture_close_output(c);
 }
 
@@ -731,7 +731,8 @@ void wpe_ai_capture_cancel(wpe_ai_capture *c)
  *
  * Read from its slot, so the answer comes even when the wake pipe's callback
  * is the one running (a wait started inside another child's report); the
- * slot is then let go, and its report never comes.
+ * owner then closes the slot as it does for any end, so what the shell left
+ * running in its group is still decided, and its report never comes.
  * Return: 1 when the end is now known.
  */
 static int ai_capture_take_own_end(struct wpe_ai_capture *c)
@@ -740,9 +741,8 @@ static int ai_capture_take_own_end(struct wpe_ai_capture *c)
 
  if (c->ended) return 1;
  if (c->child.pid <= 0) return 0;
- if (wpe_child_ended(&c->child, &wstatus) != WPE_CHILD_ENDED) return 0;
+ if (wpe_child_take_end(&c->child, &wstatus) != WPE_CHILD_ENDED) return 0;
  ai_capture_take_end(c, wstatus, WPE_CHILD_ENDED);
- wpe_child_forget(&c->child);
  return 1;
 }
 

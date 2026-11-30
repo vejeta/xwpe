@@ -1220,7 +1220,21 @@ static void test_a_child_never_runs_a_handler_of_the_editor(void)
 
 /* ---- a report nobody reads --------------------------------------------------------- */
 
-/* The editor let go of a child (it was forgotten) before the child told it
+#ifdef WPE_TEST_LD_WRAP
+/** peek_exit_code - How the ended child @pid exited, read without reaping it.
+ * Return: its exit code, or -1 when a signal ended it. */
+static int peek_exit_code(pid_t pid)
+{
+	siginfo_t info;
+
+	memset(&info, 0, sizeof info);
+	while (waitid(P_PID, (id_t)pid, &info, WEXITED | WNOWAIT) < 0 && errno == EINTR)
+		;
+	return info.si_code == CLD_EXITED ? info.si_status : -1;
+}
+#endif
+
+/* The editor let go of a child (it was released) before the child told it
  * where its start stopped.  The child closed its own copy of the report
  * pipe's read end with the other descriptors, so its record is written to a
  * pipe nobody reads: that must not kill it by SIGPIPE before it has said why
@@ -1234,7 +1248,8 @@ static void test_a_report_nobody_reads_does_not_kill_the_child(void)
 	WpeChildSpec spec;
 	char *argv[] = { "sh", "-c", "exit 0", NULL };
 	char buf[OUT_MAX], name[PTY_NAME_MAX], path[PATH_MAX];
-	int master, slave, gate, st = 0;
+	int master, slave, gate, before;
+	sigset_t held;
 	long deadline;
 	size_t len = 0;
 	ssize_t got;
@@ -1254,7 +1269,10 @@ static void test_a_report_nobody_reads_does_not_kill_the_child(void)
 	chk("the start", wpe_child_start(&spec, &r.c, on_ended, &r), 0);
 	close(slave);
 	pid = r.c.pid;
-	wpe_child_forget(&r.c);          /* the editor's end of the report is closed */
+	WpeChildSignalBlock(&held);      /* the owner does not reap it before its status is read */
+	before = open_fds();
+	wpe_child_release(&r.c);         /* the editor's end of the report is closed */
+	chk("release closes the editor's end of the report pipe", open_fds(), before - 1);
 	gate = open(path, O_WRONLY);     /* meets the child's open: it goes on */
 	chk_true("the gate opens", gate >= 0 && write(gate, "g", 1) == 1);
 	if (gate >= 0)
@@ -1273,9 +1291,9 @@ static void test_a_report_nobody_reads_does_not_kill_the_child(void)
 	         strstr(buf, "cannot enter " NO_SUCH_DIR ": " REASON_ENOENT) != NULL);
 	if (strstr(buf, "cannot enter") == NULL)
 		kill(pid, SIGKILL);
-	waitpid(pid, &st, 0);
 	chk("it ended by itself as a command that cannot run, not by SIGPIPE",
-	    exit_code(st), SAID_FAILED_EXIT);
+	    peek_exit_code(pid), SAID_FAILED_EXIT);
+	WpeChildSignalRestore(&held);    /* the owner reaps it now: it still follows it */
 	gate_path = NULL;
 	unlink(path);
 	close(master);
