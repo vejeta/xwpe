@@ -798,7 +798,12 @@ in an empty folder of its own and moves to the program's folder after its
 start-up, and gdb's auto-load trust inside xwpe is gdb's own default, not
 what your @file{~/.gdbinit} set: a script of the folder, of the program or
 of a library the program loads runs only when the box showed it and you chose
-@samp{Run it}.  pdb and jdb start in an empty folder too: the folder's
+@samp{Run it}.  gdb's row width and page height inside xwpe are unlimited,
+again not what your @file{~/.gdbinit} set.  A frame row that gdb broke at
+the 80 columns it takes a pipe to be left its file and line on a row of
+their own, and Enter on that frame then said @samp{No Source-Code} instead
+of opening the file.
+pdb and jdb start in an empty folder too: the folder's
 @file{.pdbrc} and @file{jdb.ini} are sent by xwpe after @samp{Run it}, a
 @file{pdb.py} of the folder cannot replace pdb.  The reason: a debugger reads these
 files and lines as its own commands, @code{shell} included, and a list

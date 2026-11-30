@@ -22,8 +22,11 @@ MI_FLOOR = (7, 6)
 # What -list-features must name for the editor's session to work.
 FEATURES_THE_SESSION_NEEDS = ("pending-breakpoints", "breakpoint-notifications")
 
-# The commands a session starts with, each answered ^done.
+# The commands a session starts with, each answered ^done, in the order the
+# session sends them: no row broken at a width, no listing stopped at a page,
+# and the program's terminal apart from gdb's own output.
 START_COMMANDS = ("-gdb-set confirm off", "-gdb-set mi-async off",
+                  "-gdb-set width 0", "-gdb-set height 0",
                   "-inferior-tty-set /dev/null")
 
 GDB_TIMEOUT_S = 30

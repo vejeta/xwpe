@@ -22330,6 +22330,15 @@ static int e_d_ga_leave_unknown_source(ECNT *cn)
 #define E_D_GDB_CONFIRM_OFF  "set confirm off"
 /* Where gdb gives its program a terminal: the editor's pty. */
 #define E_D_GDB_TTY_FMT      "set inferior-tty %s"
+/* How wide gdb writes a row, and how many rows it prints before it pages.
+   Both are 0, which gdb reads as unlimited: over a pipe gdb takes its
+   terminal to be 80 columns wide and breaks a row that does not fit, and a
+   frame's row broken in two leaves its file and line on a row of their own,
+   where Enter on the frame finds no source.  A page gdb stopped at would
+   wait for a key the editor never types, so neither is left to what gdb
+   decides its terminal is. */
+#define E_D_GDB_ROW_WIDTH    "set width 0"
+#define E_D_GDB_PAGE_HEIGHT  "set height 0"
 /* A resume command: "r" with the program's arguments, or "advance" with a
    path. */
 #define E_D_GO_CMD_MAX       (E_D_REQ_CMD_MAX + 2)
@@ -22378,12 +22387,41 @@ static int e_d_gu_tty_cmd(char *cmd, size_t n, void *ctx)
  return(1);
 }
 
+/**
+ * e_d_gu_width_cmd - Have gdb write every row whole, however long: a frame
+ * under a long path then reaches the Stack window as one row, and Enter on
+ * it opens that source instead of saying it named none.
+ * Return: 1, or 0 for a command the buffer would not hold whole.
+ */
+static int e_d_gu_width_cmd(char *cmd, size_t n, void *ctx)
+{
+ (void)ctx;
+ if (wpe_fmt_whole(cmd, n, "%s", E_D_GDB_ROW_WIDTH) != WPE_FMT_OK)
+  return(0);
+ return(1);
+}
+
+/**
+ * e_d_gu_height_cmd - Have gdb print a listing to its end, so a long stack
+ * never stops at a page waiting for a key the editor does not type.
+ * Return: 1, or 0 for a command the buffer would not hold whole.
+ */
+static int e_d_gu_height_cmd(char *cmd, size_t n, void *ctx)
+{
+ (void)ctx;
+ if (wpe_fmt_whole(cmd, n, "%s", E_D_GDB_PAGE_HEIGHT) != WPE_FMT_OK)
+  return(0);
+ return(1);
+}
+
 /* gdb's settings, then every breakpoint of the user's.  A set-up given up
    on and asked again first clears a line gdb may have set unanswered. */
 static const E_D_STEP e_d_gdb_set_up_steps[] =
 {
  { e_d_cl_cmd,         e_d_cl_answered, e_d_cl_failed },
  { e_d_gu_confirm_cmd, e_d_gs_ignore_answer },
+ { e_d_gu_width_cmd,   e_d_gs_ignore_answer },
+ { e_d_gu_height_cmd,  e_d_gs_ignore_answer },
  { e_d_gu_tty_cmd,     e_d_gs_ignore_answer },
  { e_d_gb_remove_cmd,  e_d_gb_remove_answered },
  { e_d_gb_add_cmd,     e_d_gu_add_answered, e_d_gu_add_failed },
@@ -26785,6 +26823,12 @@ static const E_D_CLI *e_d_cli_of(int type)
 #define E_D_GDBMI_LIST        "-list-features"
 #define E_D_GDBMI_CONFIRM_OFF "-gdb-set confirm off"
 #define E_D_GDBMI_ASYNC_OFF   "-gdb-set mi-async off"
+/* The rows gdb writes, and the page it breaks a long listing into, both
+   unlimited: MI answers in records no width wraps, but a command of the
+   editor's that gdb runs as typed answers as console text, and a page waits
+   for a key the editor never types. */
+#define E_D_GDBMI_ROW_WIDTH   "-gdb-set width 0"
+#define E_D_GDBMI_PAGE_HEIGHT "-gdb-set height 0"
 #define E_D_GDBMI_TTY_FMT     "-inferior-tty-set %s"
 #define E_D_GDBMI_BREAK_FMT   "-break-insert \"%s:%d\""
 #define E_D_GDBMI_BREAK_AT    "-break-insert \"%s\""
@@ -27088,6 +27132,32 @@ static int e_d_gm_async_cmd(char *cmd, size_t n, void *ctx)
 }
 
 /**
+ * e_d_gm_width_cmd - Have gdb write every row whole, so the console text of
+ * a command the editor had gdb run as typed reaches it unbroken.
+ * Return: 1, or 0 for a command the buffer would not hold whole.
+ */
+static int e_d_gm_width_cmd(char *cmd, size_t n, void *ctx)
+{
+ (void)ctx;
+ if (wpe_fmt_whole(cmd, n, "%s", E_D_GDBMI_ROW_WIDTH) != WPE_FMT_OK)
+  return(0);
+ return(1);
+}
+
+/**
+ * e_d_gm_height_cmd - Have gdb print a listing to its end, so it never stops
+ * at a page waiting for a key the editor does not type.
+ * Return: 1, or 0 for a command the buffer would not hold whole.
+ */
+static int e_d_gm_height_cmd(char *cmd, size_t n, void *ctx)
+{
+ (void)ctx;
+ if (wpe_fmt_whole(cmd, n, "%s", E_D_GDBMI_PAGE_HEIGHT) != WPE_FMT_OK)
+  return(0);
+ return(1);
+}
+
+/**
  * e_d_gm_tty_cmd - The program's terminal: its output and input go there,
  * never onto gdb's own output, where it could pass for a record.
  */
@@ -27109,6 +27179,8 @@ static const E_D_STEP e_d_gdbmi_set_up_steps[] =
  { e_d_gm_features_cmd, e_d_gm_features_answered },
  { e_d_gm_confirm_cmd,  e_d_gs_ignore_answer },
  { e_d_gm_async_cmd,    e_d_gs_ignore_answer },
+ { e_d_gm_width_cmd,    e_d_gs_ignore_answer },
+ { e_d_gm_height_cmd,   e_d_gs_ignore_answer },
  { e_d_gm_tty_cmd,      e_d_gs_ignore_answer },
  { e_d_gb_remove_cmd,   e_d_gb_remove_answered },
  { e_d_gb_add_cmd,      e_d_gu_add_answered, e_d_gu_add_failed },

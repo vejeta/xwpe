@@ -511,12 +511,20 @@ read as a line of that prompt.  If the program writes a line that only
 looks like such a prompt and goes on, nothing is said.
 
 @cindex debugger, waiting while gdb starts
+@cindex gdb, row width and page height
 The same holds while gdb starts.  Once gdb has printed its banner, xwpe
 gives it its settings (gdb 18 puts a symbol in front of every error and
 warning, and xwpe turns those symbols off for the session, also when your
 @file{~/.gdbinit} set them, so gdb's reasons read plain) and your
 breakpoints, and only then runs the
-command you pressed; if gdb is slow to answer, the status row shows the
+command you pressed.  Two of those settings are what gdb takes its own
+terminal to be: xwpe tells gdb to write every row whole and to print a
+listing to its end, also when your @file{~/.gdbinit} set a width or a
+height of its own.  A frame row gdb broke at the 80 columns it takes a
+pipe to be left its file and line on a row of their own, so Enter on the
+frame said @samp{No Source-Code} instead of opening the file; and a
+listing that stopped at a page would wait for a key xwpe never types.
+If gdb is slow to answer, the status row shows the
 same line, for example:
 
 @example
@@ -837,7 +845,10 @@ with a warning of its own, which xwpe does not show); the way to allow one
 is a line in the folder's @file{.gdbinit}, @code{add-auto-load-safe-path
 @var{file}}, which @samp{Run it} loads after the box showed it.  A
 @code{set auto-load safe-path} or @code{add-auto-load-safe-path} in your
-@file{~/.gdbinit} does not apply inside xwpe.  The program is loaded by its
+@file{~/.gdbinit} does not apply inside xwpe.  A width or a height your
+@file{~/.gdbinit} sets does not apply either: gdb writes every row whole
+and prints a listing to its end, so no frame row is broken in two and no
+listing stops at a page.  The program is loaded by its
 absolute path; @code{pwd} and @code{info source} in gdb see the program's
 folder.  gdb's history file, which by default is @file{.gdb_history} in the
 folder gdb starts in, is moved to the program's folder.  A file your own

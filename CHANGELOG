@@ -20,6 +20,15 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Enter on a stack frame whose file is under a long path no longer says
+  "No Source-Code".  gdb takes its terminal to be 80 columns wide when the
+  editor talks to it over a pipe, and a frame row that did not fit came back
+  broken in two, the half that named the frame holding no file and no line.
+  The editor now tells every gdb it starts, over the line interface and over
+  the machine one, to write its rows whole and to print a listing to its end
+  ("set width 0" and "set height 0"), so no listing stops at a page waiting
+  for a key the editor never types.  A width or a height of your own in
+  ~/.gdbinit no longer applies inside xwpe.
 * Starting a debugger in an external terminal (the graphical editor's older
   path) no longer reads the program's terminal name past the space that holds
   it.  A name too long to hold is refused with the same box as a pipe that

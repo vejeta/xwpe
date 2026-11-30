@@ -82,9 +82,11 @@ GDB_STAND_IN_ROWS = frozenset((
     "test_a_command_typed_while_the_pipe_is_full_is_sent_whole_when_the_child_reads_again",
 ))
 # Rows that choose the interface themselves (the fall-back to the line
-# interface for an old gdb asks for MI and gets the line interface).
+# interface for an old gdb asks for MI and gets the line interface; a row
+# about the rows gdb prints as text asks for the line interface).
 GDB_OWN_INTERFACE_ROWS = frozenset((
     "test_mi_selector_falls_back_to_the_line_interface_for_an_old_gdb",
+    "test_gdb_stack_enter_over_the_console_opens_no_error_box",
 ))
 # Rows named for gdb that drive gdb's debug adapter, not gdb itself.
 GDB_ADAPTER_WORDS = ("gdb_dap", "rust", "adapter")
@@ -1302,17 +1304,16 @@ def test_gdb_stack_shows_a_row_longer_than_the_reader_holds(tmp_path):
 # names a stop there with a line longer than the readers' buffers, its
 # "at p.c:N" at the end: "Breakpoint 1, aaa...zzz (v=3) at .../p.c:30".
 # gdb only keeps "at p.c:N" on that line when it does not wrap its output,
-# which is what "set width 0" in ~/.gdbinit, a common setting, asks for.
+# which the editor asks of every gdb it starts, so no init file of the row's
+# own is needed for it.
 LONG_NAME_BODY_LINE = 30          # return leaf(v) + 1;
 LONG_NAME_CALL_LINE = 35          # return g(3); in main
 LONG_NAME_ROWS = 60               # the source window shows every line
-GDBINIT_NO_WRAP = "set width 0\n"
 
 
 def _long_name_session(tmp_path, **kw):
-    """A session on LONG_NAME_PROG whose gdb, like many users', never wraps
-    a line (the test HOME is tmp_path)."""
-    (tmp_path / ".gdbinit").write_text(GDBINIT_NO_WRAP)
+    """A session on LONG_NAME_PROG, tall enough for the source window to show
+    every line of it."""
     return WpeSession(str(tmp_path), LONG_NAME_PROG, filename="p.c",
                       wait=1.5, rows=LONG_NAME_ROWS, **kw)
 
@@ -3912,6 +3913,108 @@ def test_gdb_stack_enter_follows_a_row_longer_than_the_reader_holds(
                          STEP_TIMEOUT_S), \
             "Enter on the long frame should mark line %d (mark on %s):\n%s" \
             % (LONG_NAME_BODY_LINE, _mark_line(w), _screen(w))
+
+
+# A C program two calls deep (main calls mid, mid calls leaf) in a folder
+# whose path is long, and no init file of its own: these rows are about the
+# rows gdb prints by itself.  gdb takes its terminal to be 80 columns wide
+# when the editor talks to it over a pipe, and a frame row that does not fit
+# comes back broken in two, its "at <path>:<line>" on a row with no "#" on
+# it, so the "#N" row above names no source at all.
+LONG_ROW_PATH_BYTES = 210    # over the 80 columns gdb wraps at, with its frame
+LONG_ROW_ROWS = 40           # the whole listing fits, so no paging is needed
+LONG_ROW_STACK_PROG = (
+    "int leaf(int v)\n"
+    "{\n"
+    "  return v * v;\n"
+    "}\n"
+    "int mid(int v)\n"
+    "{\n"
+    "  return leaf(v) + 1;\n"
+    "}\n"
+    "int main(void)\n"
+    "{\n"
+    "  return mid(3);\n"
+    "}\n"
+)
+LONG_ROW_BREAK_LINE = 3       # return v * v;  in leaf, two calls deep
+LONG_ROW_CALLER_LINE = 7      # return leaf(v) + 1;  the line frame #1 names
+LONG_ROW_CALLER_FRAME = "#1  "   # the frame of the long-path file to follow
+NOSOURCE_SAID = "No Source-Code"   # Enter on a row that names no source
+ERROR_BOX_TITLE = "Error"          # the header of the editor's error box
+
+
+def _stop_two_calls_deep_under_a_long_path(w):
+    """Stopped in leaf, two calls deep, with the Stack window open and its
+    caller's frame listed."""
+    _stop_on(w, LONG_ROW_BREAK_LINE)
+    w.key(CTRL_G, "k", delay=0.8)
+    assert _wait_for(w, lambda: LONG_ROW_CALLER_FRAME in _screen(w),
+                     STEP_TIMEOUT_S), \
+        "Ctrl-G K should list the caller's frame:\n%s" % _screen(w)
+
+
+def _cursor_on_the_caller_frame(w):
+    """Move the Stack window's cursor down to the caller's frame row and say
+    whether it got there."""
+    for _ in range(PGDN_MAX):
+        if LONG_ROW_CALLER_FRAME in _cursor_row_text(w):
+            return True
+        w.key(DOWN, delay=0.1)
+    return LONG_ROW_CALLER_FRAME in _cursor_row_text(w)
+
+
+def _follow_the_caller_frame(w):
+    """Enter on the caller's frame: the source window of the long-path file
+    shows that frame's own line marked."""
+    assert _cursor_on_the_caller_frame(w), \
+        "the cursor should reach the caller's frame row:\n%s" % _screen(w)
+    w.key("\r", delay=0.8)
+    assert _wait_for(w, lambda: _mark_line(w) == LONG_ROW_CALLER_LINE,
+                     STEP_TIMEOUT_S), \
+        "Enter on the caller's frame should mark line %d (mark on %s):\n%s" \
+        % (LONG_ROW_CALLER_LINE, _mark_line(w), _screen(w))
+
+
+# @scenario SC-debug-33
+def test_gdb_stack_enter_follows_a_frame_whose_row_gdb_broke(tmp_path,
+                                                             gdb_interface):
+    """Stopped two calls deep in a file whose path is long, Ctrl-G K, Enter
+    on the caller's frame: that file's source window shows the caller's line
+    marked.  gdb broke the frame's row at the 80 columns it takes its
+    terminal to have, and the row the editor kept for the "#1" line then
+    named no source, so Enter said "No Source-Code" instead."""
+    _need("gcc", "gdb")
+    name = _deep_name(tmp_path, "p.c", LONG_ROW_PATH_BYTES)
+    with WpeSession(str(tmp_path), LONG_ROW_STACK_PROG, filename=name,
+                    wait=1.5, cols=STACK_COLS, rows=LONG_ROW_ROWS) as w:
+        _stop_two_calls_deep_under_a_long_path(w)
+        _follow_the_caller_frame(w)
+        assert NOSOURCE_SAID not in _screen(w), \
+            "the frame names its source, so no box should say otherwise:\n%s" \
+            % _screen(w)
+        assert _children(w, "gdb"), "gdb should still run the session"
+
+
+# @scenario SC-debug-33
+def test_gdb_stack_enter_over_the_console_opens_no_error_box(tmp_path):
+    """The same frame followed over gdb's line interface, the one that reads
+    the rows gdb itself printed: Enter opens no box at all, empty or not, and
+    the caller's line is marked.  Over the machine interface the editor reads
+    the frames out of records it never wraps, so this row speaks the line
+    interface only."""
+    _need("gcc", "gdb")
+    name = _deep_name(tmp_path, "p.c", LONG_ROW_PATH_BYTES)
+    with WpeSession(str(tmp_path), LONG_ROW_STACK_PROG, filename=name,
+                    wait=1.5, cols=STACK_COLS, rows=LONG_ROW_ROWS,
+                    env_extra={GDB_INTERFACE_ENV: GDB_LINE_ONLY}) as w:
+        _stop_two_calls_deep_under_a_long_path(w)
+        _follow_the_caller_frame(w)
+        assert ERROR_BOX_TITLE not in _screen(w), \
+            "Enter on the frame should open no Error box:\n%s" % _screen(w)
+        assert _no_modal(w), \
+            "no box should be left waiting for a key:\n%s" % _screen(w)
+        assert _children(w, "gdb"), "gdb should still run the session"
 
 
 # @scenario SC-debug-28
