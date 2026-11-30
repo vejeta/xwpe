@@ -413,7 +413,9 @@ def test_program_output_goes_to_messages_and_the_user_screen(tmp_path):
         assert "Debug" in w.display(drain=0)[0], "a key should return to the editor"
 
 
-# A program that prints a line every few hundredths of a second for ever.
+# A program that prints a line every tenth of a second until the row ends:
+# one ticker line (tests/program_gate.py) instead of a loop on a usleep of its
+# own, so the printing stops with the row and not at a rate the row races.
 C_PRINTER_PROG = (
     "#include <stdio.h>\n"
     "#include <unistd.h>\n"
@@ -421,11 +423,12 @@ C_PRINTER_PROG = (
     "{\n"
     "  int i = 0;\n"
     "  setvbuf(stdout, NULL, _IONBF, 0);\n"
-    "  for (;;) { printf(\"PRINTER%06d\\n\", i++); usleep(20000); }\n"
+    + program_gate.MARKER + "\n"
     "  return 0;\n"
     "}\n"
 )
 C_PRINTER_BREAK_LINE = 5
+C_PRINTER_BODY = 'printf("PRINTER%06d\\n", i)'
 C_PRINTER_OUTPUT = re.compile(r"PRINTER\d{6}")   # never in the source
 USER_SCREEN_PROMPT = "press any key to return"
 USER_SCREEN_OPEN_S = 3
@@ -435,9 +438,14 @@ USER_SCREEN_OPEN_S = 3
 def test_user_screen_opens_while_the_program_prints_all_the_time(tmp_path):
     """Alt-F5 while the program prints without a pause shows what it has
     printed so far, and a key returns to the editor.  The User Screen does
-    not wait for the program to go quiet, which this one never does."""
+    not wait for the program to go quiet, which this one never does: the row
+    leaves the ticker's gate closed, so the program prints until it ends."""
     _need("gcc", "gdb")
-    with WpeSession(str(tmp_path), C_PRINTER_PROG, filename="p.c",
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_with(C_PRINTER_PROG,
+                          gate.ticker_line("c", C_PRINTER_BODY,
+                                           C_PRINTER_BODY))
+    with WpeSession(str(tmp_path), prog, filename="p.c",
                     wait=1.5) as w:
         _move_down(w, C_PRINTER_BREAK_LINE - 1)
         w.key(CTRL_G, "b", delay=0.4)
@@ -1504,27 +1512,44 @@ def test_pdb_steps_over_a_line_that_prints_megabytes(tmp_path):
         assert _children(w, "python3"), "pdb should still be running"
 
 
-# A step over a line that takes longer than the editor's wait for a debugger
-# answer (five seconds): the line sleeps eight.
+def _py_gate_line(gate):
+    """The gate's Python line for pass 1 at column 0: the owner writes it
+    indented, as a function's body, and the programs below wait at the top
+    level of their own source, where an indent is a syntax error."""
+    return gate.line("py", fixed_pass=1).lstrip()
+
+
+# A call that runs on until the row lets it go: the callee waits at a gate
+# (tests/program_gate.py) instead of sleeping eight seconds, so how long the
+# editor waits for pdb's answer is the row's own decision.  The breakpoint is
+# on the call and not on the gate's own line: pdb stops at a breakpoint on
+# the line a gate holds on, inside the gate's lambda, and the step ends there.
 PY_LONG_LINE_PROG = (
-    "import time\n"
+    "import os, time\n"
+    "def wait():\n"
+    "    " + program_gate.MARKER + "\n"
     "a = 0\n"
-    "time.sleep(8)\n"
+    "wait()\n"
     "y = 2\n"
 )
-PY_LONG_LINE = 3
+PY_LONG_LINE = 5              # wait()
 PY_LONG_LINE_RUN_S = 20
 
 
 # @scenario SC-debug-05
 def test_pdb_f8_over_a_line_that_runs_long_marks_the_next_line(tmp_path):
-    """F8 over time.sleep(8) marks the line after it once the sleep is done:
-    a step is not abandoned because the line takes a while."""
+    """F8 over a call that runs on until the row lets it go marks the line
+    after it once the step is done, and the editor refuses debugger keys
+    meanwhile: a step is not abandoned because the line takes a while."""
     _need("python3")
-    with WpeSession(str(tmp_path), PY_LONG_LINE_PROG, filename="p.py",
-                    wait=1.5) as w:
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path),
+                    gate.fill(PY_LONG_LINE_PROG, "py", fixed_pass=1),
+                    filename="p.py", wait=1.5) as w:
         _start_py_session_on(w, PY_LONG_LINE)
         w.key(F8, delay=0.3)
+        _says_the_program_is_running(w)
+        gate.open(1)
         assert _wait_for(w, lambda: _mark_line(w) == PY_LONG_LINE + 1,
                          PY_LONG_LINE_RUN_S), \
             "F8 over the long line should mark line %d (mark on %s):\n%s" \
@@ -1543,43 +1568,51 @@ def _says_the_program_is_running(w):
         "no Stack window should open:\n%s" % _screen(w)
 
 
-# A function that takes longer than the editor used to wait for pdb.
+# A function that runs on until the row lets it go: its body waits at a gate
+# instead of sleeping eight seconds.  The breakpoint is on the statement
+# before the gate, not on the gate's own line (see PY_LONG_LINE_PROG).
 PY_SLOW_CALL_PROG = (
-    "import time\n"
+    "import os, time\n"
     "def slow(v):\n"
-    "    time.sleep(8)\n"
+    "    b = v\n"
+    "    " + program_gate.MARKER + "\n"
     "    return v * v\n"
     "y = slow(3)\n"
     "print(y)\n"
 )
-PY_SLOW_BODY_LINE = 3         # time.sleep(8)
-PY_SLOW_CALLER_LINE = 5       # y = slow(3)
-PY_SLOW_AFTER_LINE = 6
+PY_SLOW_BODY_LINE = 3         # b = v, in slow() before its gate
+PY_SLOW_CALLER_LINE = 6       # y = slow(3)
+PY_SLOW_AFTER_LINE = 7
 
 
 # @scenario SC-debug-34
 def test_pdb_finish_over_a_long_call_marks_the_caller(tmp_path):
-    """Ctrl-G F from inside a function that runs eight seconds more marks the
-    caller's line when it returns, and the editor keeps its keys meanwhile:
-    neither "return" nor "up" is abandoned because the call takes a while."""
+    """Ctrl-G F from inside a function that runs on until the row lets it go
+    marks the caller's line when it returns, and the editor keeps its keys
+    meanwhile: neither "return" nor "up" is abandoned because the call takes
+    a while."""
     _need("python3")
-    with WpeSession(str(tmp_path), PY_SLOW_CALL_PROG, filename="p.py",
-                    wait=1.5) as w:
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path),
+                    gate.fill(PY_SLOW_CALL_PROG, "py", fixed_pass=1),
+                    filename="p.py", wait=1.5) as w:
         _start_py_session_on(w, PY_SLOW_BODY_LINE)
         _go_to_line(w, PY_SLOW_AFTER_LINE)
         w.key(CTRL_G, "f", delay=0.5)
         _says_the_program_is_running(w)
+        gate.open(1)
         assert _wait_for(w, lambda: _mark_line(w) == PY_SLOW_CALLER_LINE,
                          PY_LONG_LINE_RUN_S), \
             "Ctrl-G F should mark line %d (mark on %s):\n%s" \
             % (PY_SLOW_CALLER_LINE, _mark_line(w), _screen(w))
 
 
-# A line that takes eight seconds, between the breakpoint and the cursor.
+# A line that runs on until the row lets it go, between the breakpoint and
+# the cursor.
 PY_GOTO_LONG_PROG = (
-    "import time\n"
+    "import os, time\n"
     "a = 0\n"
-    "time.sleep(8)\n"
+    + program_gate.MARKER + "\n"
     "y = 2\n"
     "z = 3\n"
 )
@@ -1589,12 +1622,14 @@ PY_GOTO_LONG_CURSOR_LINE = 5
 
 # @scenario SC-debug-06
 def test_pdb_go_to_cursor_over_a_long_line_keeps_the_editors_keys(tmp_path):
-    """F4 to a line past an eight second line: the editor refuses debugger
-    keys with the running line meanwhile, then the cursor's line is marked
-    and Go to cursor's own breakpoint is gone."""
+    """F4 to a line past one that runs on until the row lets it go: the
+    editor refuses debugger keys with the running line meanwhile, then the
+    cursor's line is marked and Go to cursor's own breakpoint is gone."""
     _need("python3")
-    with WpeSession(str(tmp_path), PY_GOTO_LONG_PROG, filename="p.py",
-                    wait=1.5) as w:
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path),
+                    gate.fill_with(PY_GOTO_LONG_PROG, _py_gate_line(gate)),
+                    filename="p.py", wait=1.5) as w:
         _start_py_session_on(w, PY_GOTO_LONG_BREAK_LINE)
         _go_to_line(w, PY_GOTO_LONG_CURSOR_LINE)
         assert _wait_for(w, lambda: "F4 Go to cursor" in _bottom_bar(w),
@@ -1602,6 +1637,7 @@ def test_pdb_go_to_cursor_over_a_long_line_keeps_the_editors_keys(tmp_path):
             "the bar should offer F4 Go to cursor:\n%s" % _screen(w)
         w.key(F4, delay=0.5)
         _says_the_program_is_running(w)
+        gate.open(1)
         assert _wait_for(w, lambda: _mark_line(w) == PY_GOTO_LONG_CURSOR_LINE,
                          PY_LONG_LINE_RUN_S), \
             "F4 should mark line %d (mark on %s):\n%s" \
@@ -1612,11 +1648,13 @@ def test_pdb_go_to_cursor_over_a_long_line_keeps_the_editors_keys(tmp_path):
 
 
 # F7 into code run by exec(): pdb stops in <string>, which has no source, and
-# the editor steps on to the script's next line; the exec'd code takes seven
-# seconds.
+# the editor steps on to the script's next line.  The exec'd code waits at a
+# gate the row opens instead of sleeping seven seconds, so the row decides
+# how long the editor waits for pdb.  Its marker is not alone on a line of
+# the program, so the row replaces it itself rather than through gate.fill.
 PY_INTERNAL_PROG = (
     "a = 0\n"
-    "exec(\"import time\\ntime.sleep(7)\\nz = 2\")\n"
+    "exec('import os, time\\n" + program_gate.MARKER + "\\nz = 2')\n"
     "y = 2\n"
 )
 PY_INTERNAL_CALL_LINE = 2
@@ -1629,11 +1667,14 @@ def test_pdb_f7_into_code_without_source_steps_on_to_the_next_line(tmp_path):
     editor steps on, with the keys free, and marks the next line of the
     script once the exec'd code is done."""
     _need("python3")
-    with WpeSession(str(tmp_path), PY_INTERNAL_PROG, filename="p.py",
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = PY_INTERNAL_PROG.replace(program_gate.MARKER, _py_gate_line(gate))
+    with WpeSession(str(tmp_path), prog, filename="p.py",
                     wait=1.5) as w:
         _start_py_session_on(w, PY_INTERNAL_CALL_LINE)
         w.key(F7, delay=0.5)
         _says_the_program_is_running(w)
+        gate.open(1)
         assert _wait_for(w, lambda: _mark_line(w) == PY_INTERNAL_NEXT_LINE,
                          PY_LONG_LINE_RUN_S), \
             "F7 should end on line %d (mark on %s):\n%s" \
@@ -3222,12 +3263,12 @@ def test_the_editor_is_idle_after_a_gdb_session_ended(tmp_path):
 
 
 # A java launcher that says a lot before it starts the real VM, as a
-# wrapper script that reports its settings would: it waits three seconds,
-# prints a line every tenth of a second for six, then runs the VM.  It
-# prints while jdb starts, before the VM connects.
-FAKE_JAVA_TALKS = ("#!/bin/sh\nsleep 3\ni=0\nwhile [ $i -lt 60 ]; do\n"
-                   "  echo \"VMTICK $i\"\n  i=$((i + 1))\n  sleep 0.1\ndone\n"
-                   "exec '%s' \"$@\"\n")
+# wrapper script that reports its settings would: it prints a line every
+# tenth of a second on a gate's ticker (tests/program_gate.py) until the row
+# lets it go, then runs the VM.  It prints while jdb starts, before the VM
+# connects, and the row is what ends the printing, not a count of ticks.
+FAKE_JAVA_TALKS = "#!/bin/sh\n%s\nexec '%s' \"$@\"\n"
+JDB_TALK_TICK = 'echo "VMTICK $i"'
 JDB_TALK_PROG = (
     "public class P {\n"
     "    public static void main(String[] a) {\n"
@@ -3237,7 +3278,7 @@ JDB_TALK_PROG = (
     "}\n"
 )
 JDB_TALK_BREAK_LINE = 3       # int x = 3;
-JDB_TALK_QUIET_S = 4          # past the launcher's three-second wait
+JDB_TALK_QUIET_S = 4          # a quiet look, past the launcher's own start
 JDB_TALK_START_S = 30         # javac, the launcher and the VM
 
 
@@ -3248,7 +3289,9 @@ def test_jdb_start_with_messages_closed_leaves_the_editor_idle(tmp_path):
     launcher printed was left unread with Messages closed, so the pty woke
     the editor without end until the VM connected."""
     _need("jdb", "javac")
-    env = _fake_jdk_env(tmp_path, FAKE_JAVA_TALKS % _jdk_java())
+    gate = program_gate.ProgramGate(tmp_path)
+    env = _fake_jdk_env(tmp_path, FAKE_JAVA_TALKS % (
+        gate.ticker_line("sh", JDB_TALK_TICK, JDB_TALK_TICK), _jdk_java()))
     with WpeSession(str(tmp_path), JDB_TALK_PROG, filename="P.java",
                     wait=2.0, env_extra=env) as w:
         _move_down(w, JDB_TALK_BREAK_LINE - 1)
@@ -3260,8 +3303,9 @@ def test_jdb_start_with_messages_closed_leaves_the_editor_idle(tmp_path):
         w.key(CTRL_W, delay=0.5)         # Messages is on top while it starts
         assert " Messages " not in _screen(w), \
             "Ctrl-W should have closed Messages:\n%s" % _screen(w)
-        w._drain(JDB_TALK_QUIET_S)       # the launcher prints from here on
+        w._drain(JDB_TALK_QUIET_S)       # the launcher prints, unread, from here
         _assert_idle(w, CPU_SAMPLE_S, "while the java launcher prints")
+        gate.open(1)                     # the launcher runs the VM now
         assert _wait_for(w, lambda: _mark_line(w) == JDB_TALK_BREAK_LINE,
                          JDB_TALK_START_S), \
             "the start should go on to the stop on line %d (mark on %s):" \
@@ -5557,33 +5601,37 @@ def test_an_adapter_program_that_ends_at_the_start_ends_at_the_first_finish(
         _first_command_ends_the_session(w, "f", "lldb-dap")
 
 
-# A Java program that sleeps eight seconds between two statements, longer
-# than the five seconds jdb's step commands used to wait for a stop.
+# A Java program whose line between two statements waits at a gate
+# (tests/program_gate.py) instead of sleeping eight seconds, longer than the
+# five seconds jdb's step commands used to wait for a stop: the row now
+# decides how long jdb waits, and says so by opening the gate.
 # Line numbers are 1-based source lines of JDB_SLOW_PROG.
 JDB_SLOW_PROG = (
     "public class P {\n"
     "    public static void main(String[] a) throws Exception {\n"
     "        int x = 1;\n"
-    "        Thread.sleep(8000);\n"
+    "        " + program_gate.MARKER + "\n"
     "        int y = x + 1;\n"
     "        System.out.println(y);\n"
     "    }\n"
     "}\n"
 )
 JDB_SLOW_FIRST_LINE = 3     # int x = 1;
-JDB_SLOW_SLEEP_LINE = 4     # Thread.sleep(8000);
-JDB_SLOW_AFTER_LINE = 5     # int y = x + 1;  after the sleep
-JDB_SLOW_WAIT_S = 25        # the sleep, the stop and the slow machine
+JDB_SLOW_GATE_LINE = 4      # the gate line
+JDB_SLOW_AFTER_LINE = 5     # int y = x + 1;  after the gate
+JDB_SLOW_WAIT_S = 25        # the stop and the slow machine
 
 
 # @scenario SC-debug-05
 def test_jdb_continue_to_a_breakpoint_far_away_marks_it(tmp_path):
-    """Stopped at the first breakpoint, Ctrl-G R runs the program through
-    an eight-second sleep to the second breakpoint, and the stop there is
+    """Stopped at the first breakpoint, Ctrl-G R runs the program past a line
+    that waits for the row to the second breakpoint, and the stop there is
     marked."""
     _need("jdb", "javac")
-    with WpeSession(str(tmp_path), JDB_SLOW_PROG, filename="P.java",
-                    wait=1.5) as w:
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path),
+                    gate.fill(JDB_SLOW_PROG, "java", fixed_pass=1),
+                    filename="P.java", wait=1.5) as w:
         _move_down(w, JDB_SLOW_FIRST_LINE - 1)
         w.key(CTRL_G, "b", delay=0.4)
         _move_down(w, JDB_SLOW_AFTER_LINE - JDB_SLOW_FIRST_LINE)
@@ -5594,6 +5642,7 @@ def test_jdb_continue_to_a_breakpoint_far_away_marks_it(tmp_path):
             "jdb should stop on line %d:\n%s" \
             % (JDB_SLOW_FIRST_LINE, _screen(w))
         w.key(CTRL_G, "r", delay=0.5)
+        gate.open(1)                     # the program runs on to the next stop
         assert _wait_for(w, lambda: _mark_line(w) == JDB_SLOW_AFTER_LINE,
                          JDB_SLOW_WAIT_S), \
             "the run should stop on line %d (mark on %s):\n%s" \
@@ -5602,19 +5651,23 @@ def test_jdb_continue_to_a_breakpoint_far_away_marks_it(tmp_path):
 
 # @scenario SC-debug-05
 def test_jdb_f8_over_a_line_that_runs_long_marks_the_next_line(tmp_path):
-    """F8 on a line that sleeps eight seconds marks the line after it once
-    the sleep ends."""
+    """F8 on a line that runs on until the row lets it go marks the line
+    after it, and the editor refuses debugger keys meanwhile."""
     _need("jdb", "javac")
-    with WpeSession(str(tmp_path), JDB_SLOW_PROG, filename="P.java",
-                    wait=1.5) as w:
-        _move_down(w, JDB_SLOW_SLEEP_LINE - 1)
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path),
+                    gate.fill(JDB_SLOW_PROG, "java", fixed_pass=1),
+                    filename="P.java", wait=1.5) as w:
+        _move_down(w, JDB_SLOW_GATE_LINE - 1)
         w.key(CTRL_G, "b", delay=0.4)
         w.key(CTRL_G, "r", delay=1.0)
-        assert _wait_for(w, lambda: _mark_line(w) == JDB_SLOW_SLEEP_LINE,
+        assert _wait_for(w, lambda: _mark_line(w) == JDB_SLOW_GATE_LINE,
                          JDB_START_TIMEOUT_S), \
             "jdb should stop on line %d:\n%s" \
-            % (JDB_SLOW_SLEEP_LINE, _screen(w))
+            % (JDB_SLOW_GATE_LINE, _screen(w))
         w.key(F8, delay=0.3)
+        _says_the_program_is_running(w)
+        gate.open(1)
         assert _wait_for(w, lambda: _mark_line(w) == JDB_SLOW_AFTER_LINE,
                          JDB_SLOW_WAIT_S), \
             "F8 should mark line %d (mark on %s):\n%s" \
@@ -5657,11 +5710,11 @@ def _start_jdb_session_on(w, line):
         % (line, _mark_line(w), _screen(w))
 
 
-# A method that takes eight seconds, called from main.
+# A method that runs on until the row lets it go, called from main.
 JDB_SLOW_CALL_PROG = (
     "public class P {\n"
     "    static int slow(int v) throws Exception {\n"
-    "        Thread.sleep(8000);\n"
+    "        " + program_gate.MARKER + "\n"
     "        return v * v;\n"
     "    }\n"
     "    public static void main(String[] a) throws Exception {\n"
@@ -5670,38 +5723,43 @@ JDB_SLOW_CALL_PROG = (
     "    }\n"
     "}\n"
 )
-JDB_SLOW_BODY_LINE = 3        # Thread.sleep(8000);
+JDB_SLOW_BODY_LINE = 3        # the gate line, in slow()
 JDB_SLOW_CALLER_LINE = 7      # int y = slow(3);
 
 
 # @scenario SC-debug-34
 def test_jdb_finish_over_a_long_call_marks_the_caller(tmp_path):
-    """Ctrl-G F from inside a method that runs eight seconds more marks the
-    caller's line when it returns, and the editor keeps its keys meanwhile:
-    "step up" is not abandoned because the call takes a while."""
+    """Ctrl-G F from inside a method that runs on until the row lets it go
+    marks the caller's line when it returns, and the editor keeps its keys
+    meanwhile: "step up" is not abandoned because the call takes a while."""
     _need("jdb", "javac")
-    with WpeSession(str(tmp_path), JDB_SLOW_CALL_PROG, filename="P.java",
-                    wait=1.5) as w:
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path),
+                    gate.fill(JDB_SLOW_CALL_PROG, "java", fixed_pass=1),
+                    filename="P.java", wait=1.5) as w:
         _start_jdb_session_on(w, JDB_SLOW_BODY_LINE)
         w.key(CTRL_G, "f", delay=0.5)
         _says_the_program_is_running(w)
+        gate.open(1)
         assert _wait_for(w, lambda: _mark_line(w) == JDB_SLOW_CALLER_LINE,
                          JDB_SLOW_WAIT_S), \
             "Ctrl-G F should mark line %d (mark on %s):\n%s" \
             % (JDB_SLOW_CALLER_LINE, _mark_line(w), _screen(w))
 
 
-JDB_GOTO_CURSOR_LINE = 6      # System.out.println(y);  after the sleep
+JDB_GOTO_CURSOR_LINE = 6      # System.out.println(y);  after the gate
 
 
 # @scenario SC-debug-06
 def test_jdb_go_to_cursor_over_a_long_line_keeps_the_editors_keys(tmp_path):
-    """F4 to a line past an eight second line: the editor refuses debugger
-    keys with the running line meanwhile, then the cursor's line is marked
-    and Go to cursor's own breakpoint is gone."""
+    """F4 to a line past one that runs on until the row lets it go: the
+    editor refuses debugger keys with the running line meanwhile, then the
+    cursor's line is marked and Go to cursor's own breakpoint is gone."""
     _need("jdb", "javac")
-    with WpeSession(str(tmp_path), JDB_SLOW_PROG, filename="P.java",
-                    wait=1.5) as w:
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path),
+                    gate.fill(JDB_SLOW_PROG, "java", fixed_pass=1),
+                    filename="P.java", wait=1.5) as w:
         _start_jdb_session_on(w, JDB_SLOW_FIRST_LINE)
         _go_to_line(w, JDB_GOTO_CURSOR_LINE)
         assert _wait_for(w, lambda: "F4 Go to cursor" in _bottom_bar(w),
@@ -5709,6 +5767,7 @@ def test_jdb_go_to_cursor_over_a_long_line_keeps_the_editors_keys(tmp_path):
             "the bar should offer F4 Go to cursor:\n%s" % _screen(w)
         w.key(F4, delay=0.5)
         _says_the_program_is_running(w)
+        gate.open(1)
         assert _wait_for(w, lambda: _mark_line(w) == JDB_GOTO_CURSOR_LINE,
                          JDB_SLOW_WAIT_S), \
             "F4 should mark line %d (mark on %s):\n%s" \
@@ -6188,9 +6247,11 @@ def test_jdb_f8_over_a_println_loop_marks_the_next_line_and_shows_the_output(
 
 
 # A jdb that runs the real one, in a directory whose java is a stand-in:
-# the editor starts the java it finds next to jdb.
+# the editor starts the java it finds next to jdb.  The stand-in VM waits at
+# a gate the row never opens (tests/program_gate.py), so it is alive for as
+# long as the row needs and leaves when the row's teardown closes the gate.
 FAKE_JDB = "#!/bin/sh\nexec '%s' \"$@\"\n"
-FAKE_JAVA_SLEEPS = "#!/bin/sh\nexec sleep 600\n"
+FAKE_JAVA_WAITS = "#!/bin/sh\n" + program_gate.STAY_MARKER + "\n"
 FAKE_JAVA_FAILS = "#!/bin/sh\necho 'stand-in VM refuses to start' >&2\nexit 3\n"
 FAKE_JAVA_FAILS_SAYS = "stand-in VM refuses to start"
 FAKE_JAVA_GONE_LINE = "java ended before jdb connected (exit status 3)"
@@ -6209,10 +6270,13 @@ def _fake_jdk_env(tmp_path, java_script):
             "XWPE_DEBUG_START_TIMEOUT": str(LONG_START_TIMEOUT_S)}
 
 
-def _quit_while_the_vm_starts(w, key):
-    """The start waits for a VM that never connects: end it with @key."""
+def _quit_while_the_vm_starts(w, gate, key):
+    """The start waits for a VM that never connects: end it with @key.  The
+    stand-in VM says it is at its gate, so the row does not guess that it is
+    running by now."""
     assert _wait_for(w, lambda: WAITING_FOR_JDB in _screen(w) and
-                     _children(w, "sleep"), JDB_START_TIMEOUT_S), \
+                     gate.has_arrived(program_gate.STAY_PASS),
+                     JDB_START_TIMEOUT_S), \
         "the start should wait for the VM:\n%s" % _screen(w)
     tree = procinfo.descendants(w.proc.pid)
     if key == "esc":
@@ -6239,9 +6303,12 @@ def test_debug_quit_under_jdb_leaves_nothing(tmp_path, how):
     of the session is left."""
     _need("jdb", "javac")
     env = None
+    gate = None
     prog = JDB_READ_PROG
     if how != "blocked_on_stdin":
-        env = _fake_jdk_env(tmp_path, FAKE_JAVA_SLEEPS)
+        gate = program_gate.ProgramGate(tmp_path)
+        env = _fake_jdk_env(tmp_path,
+                            gate.fill_markers(FAKE_JAVA_WAITS, "sh"))
         prog = JAVA_PROG
     with WpeSession(str(tmp_path), prog, filename="P.java", wait=1.5,
                     env_extra=env) as w:
@@ -6249,10 +6316,10 @@ def test_debug_quit_under_jdb_leaves_nothing(tmp_path, how):
             tree = _quit_while_the_program_reads(w)
         elif how == "starting_esc":
             _jdb_breakpoints_and_run(w, [JAVA_BREAK_LINE])
-            tree = _quit_while_the_vm_starts(w, "esc")
+            tree = _quit_while_the_vm_starts(w, gate, "esc")
         else:
             _jdb_breakpoints_and_run(w, [JAVA_BREAK_LINE])
-            tree = _quit_while_the_vm_starts(w, "quit")
+            tree = _quit_while_the_vm_starts(w, gate, "quit")
         assert len(tree) >= 2, "jdb and the VM should be running: %s" % tree
         assert _wait_for(w, lambda: procinfo.all_ended(tree),
                          STEP_TIMEOUT_S), \
@@ -6301,6 +6368,13 @@ def _stand_in_jdb_env(tmp_path, body):
             "XWPE_DEBUG_START_TIMEOUT": str(LONG_START_TIMEOUT_S)}
 
 
+def _stand_in_jdb_that_says(gate, say):
+    """A stand-in jdb body that prints @say and then waits at @gate for as
+    long as the row needs, instead of sleeping a fixed ten minutes."""
+    return gate.fill_markers("%s\n%s\n" % (say, program_gate.STAY_MARKER),
+                             "sh")
+
+
 def _unused_port():
     """A loopback port nothing listens on."""
     with socket.socket() as s:
@@ -6322,8 +6396,9 @@ def test_jdb_listen_line_with_no_port_keeps_jdbs_line_and_drops_the_wait(
     """jdb's listen line names port 99999: Messages shows jdb's line and the
     line that says no port was named, and the waiting row is gone."""
     _need("javac")
-    env = _stand_in_jdb_env(tmp_path,
-                            "echo '%s'\nsleep 600\n" % STAND_IN_JDB_NO_PORT)
+    gate = program_gate.ProgramGate(tmp_path)
+    env = _stand_in_jdb_env(tmp_path, _stand_in_jdb_that_says(
+        gate, "echo '%s'" % STAND_IN_JDB_NO_PORT))
     with WpeSession(str(tmp_path), JAVA_PROG, filename="P.java", wait=1.5,
                     env_extra=env) as w:
         _jdb_breakpoints_and_run(w, [JAVA_BREAK_LINE])
@@ -6346,8 +6421,9 @@ def test_jdb_listen_line_ending_in_cr_lf_still_names_its_port(tmp_path):
     line that names no port."""
     _need("javac")
     line = STAND_IN_JDB_LISTEN % _unused_port()
-    env = _stand_in_jdb_env(tmp_path,
-                            "printf '%s\\r\\n'\nsleep 600\n" % line)
+    gate = program_gate.ProgramGate(tmp_path)
+    env = _stand_in_jdb_env(tmp_path, _stand_in_jdb_that_says(
+        gate, "printf '%s\\r\\n'" % line))
     with WpeSession(str(tmp_path), JAVA_PROG, filename="P.java", wait=1.5,
                     env_extra=env) as w:
         _jdb_breakpoints_and_run(w, [JAVA_BREAK_LINE])
@@ -6448,8 +6524,11 @@ def test_jdb_end_names_the_signal_that_killed_the_program(tmp_path):
 
 
 # A java that runs the real VM and then lingers, as a wrapper script that
-# cleans up after the VM does: the editor's child outlives the VM.
-FAKE_JAVA_OUTLIVES = "#!/bin/sh\n'%s' \"$@\"\nsleep 600\n"
+# cleans up after the VM does: the editor's child outlives the VM.  The
+# wrapper lingers at a gate the row never opens, so it outlives the VM for as
+# long as the row needs and Debug > Quit is what ends it.
+FAKE_JAVA_OUTLIVES = ("#!/bin/sh\n'%s' \"$@\"\n"
+                      + program_gate.STAY_MARKER + "\n")
 
 
 def _jdk_java():
@@ -6485,9 +6564,11 @@ def test_jdb_keeps_the_keys_while_a_java_wrapper_outlives_the_vm(tmp_path):
     waits for that process without holding a key.  No end line yet; the
     editor answers; Ctrl-G K and Ctrl-G R say the program runs, and start
     nothing; Debug > Quit ends the session at once and leaves no process
-    behind, the wrapper's sleep included."""
+    behind, the wrapper's wait included."""
     _need("jdb", "javac")
-    env = _fake_jdk_env(tmp_path, FAKE_JAVA_OUTLIVES % _jdk_java())
+    gate = program_gate.ProgramGate(tmp_path)
+    env = _fake_jdk_env(tmp_path, gate.fill_markers(
+        FAKE_JAVA_OUTLIVES % _jdk_java(), "sh"))
     with WpeSession(str(tmp_path), JDB_EXIT3_PROG, filename="P.java",
                     wait=1.5, env_extra=env) as w:
         tree = _run_jdb_to_the_end_of_the_vm(w)
@@ -6781,6 +6862,9 @@ def test_pause_marks_where_the_program_is_under_gdb(tmp_path):
         _assert_debugger_takes_commands(w)
 
 
+# A program that prints READY and then waits at a gate the row never opens
+# (tests/program_gate.py), so Pause finds it at a line the row names and it
+# is alive for as long as the row needs.
 GDB_LOCAL_PROG = (
     "#include <stdio.h>\n"
     "#include <unistd.h>\n"
@@ -6790,12 +6874,12 @@ GDB_LOCAL_PROG = (
     "  printf(\"READY\\n\");\n"
     "  fflush(stdout);\n"
     "  counter++;\n"
-    "  sleep(600);\n"
+    + program_gate.STAY_MARKER + "\n"
     "  return counter;\n"
     "}\n"
 )
 GDB_LOCAL_BREAK_LINE = 6          # printf("READY\n")
-GDB_LOCAL_SLEEP_LINE = 9          # sleep(600)
+GDB_LOCAL_STAY_LINE = 9           # the gate line
 
 
 # @scenario SC-debug-45
@@ -6804,8 +6888,9 @@ def test_pause_under_gdb_leaves_watches_on_locals_working(tmp_path):
     breakpoint: gdb stopped in the library function, so the frame of the
     marked line has to be the one the watch is evaluated in."""
     _need("gcc", "gdb")
-    with WpeSession(str(tmp_path), GDB_LOCAL_PROG, filename="p.c",
-                    wait=1.5) as w:
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill_markers(GDB_LOCAL_PROG, "c"),
+                    filename="p.c", wait=1.5) as w:
         _go_to_line(w, GDB_LOCAL_BREAK_LINE)
         w.key(CTRL_G, "b", delay=0.4)
         w.key(CTRL_G, "r", delay=1.0)
@@ -6817,7 +6902,7 @@ def test_pause_under_gdb_leaves_watches_on_locals_working(tmp_path):
                          START_TIMEOUT_S), _screen(w)
         w._drain(PAUSE_SETTLE_S)
         w.key(*CTRL_G_I, delay=0.5)
-        _assert_paused_at(w, GDB_LOCAL_SLEEP_LINE, "Ctrl-G I")
+        _assert_paused_at(w, GDB_LOCAL_STAY_LINE, "Ctrl-G I")
         assert _wait_for(w, lambda: "42" in (_watch_row(w, "counter") or ""),
                          STEP_TIMEOUT_S), \
             "the watch should read 42 after Pause (row %r):\n%s" \
