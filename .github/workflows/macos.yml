@@ -230,7 +230,10 @@ jobs:
           # still says which rows failed; one rerun keeps a flake from
           # costing three runs of a row that really fails.
           # The live rows (never part of a gate) are the only rows left out by name.
+          # The junit file keeps every row's outcome and first error line, so
+          # a failed run can be read from its artifact alone.
           WPE_BIN="$PWD/wpe" /tmp/ptenv/bin/python -m pytest -v tests -n 3 --reruns 1 --reruns-delay 3 -rf \
+            --junitxml="$RUNNER_TEMP/pyte-console.xml" \
             --ignore=tests/x11 --ignore=tests/wayland \
             --ignore-glob='tests/test_ai_*.py' \
             --ignore=tests/test_debugger_integration.py --ignore=tests/test_compile_and_messages.py \
@@ -459,6 +462,7 @@ jobs:
             *.log
             tests/*.log
             ${{ runner.temp }}/ui-trace-${{ github.run_id }}-${{ github.run_attempt }}.log
+            ${{ runner.temp }}/pyte-console.xml
           if-no-files-found: ignore
 
   assistant:
@@ -521,6 +525,7 @@ jobs:
           echo "XWPE_TEST_TOOLS_OFF=$XWPE_TEST_TOOLS_OFF"
           # The live rows (never part of a gate) are the only rows left out by name.
           WPE_BIN="$PWD/wpe" /tmp/ptenv/bin/python -m pytest -v -n 3 --reruns 1 --reruns-delay 3 -rf \
+            --junitxml="$RUNNER_TEMP/pyte-assistant.xml" \
             tests/test_ai_*.py \
             tests/test_debugger_integration.py tests/test_compile_and_messages.py \
             tests/test_compile.py tests/test_run_kind.py \
@@ -540,4 +545,5 @@ jobs:
             *.log
             tests/*.log
             ${{ runner.temp }}/ui-trace-${{ github.run_id }}-${{ github.run_attempt }}.log
+            ${{ runner.temp }}/pyte-assistant.xml
           if-no-files-found: ignore
