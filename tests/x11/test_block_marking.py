@@ -17,7 +17,13 @@ Method: mark a block, then Begin-Mark again ABOVE it, and compare the screen
 to the unmarked baseline.  Modern clears the block (screen ~= baseline);
 WordStar keeps the end, so a block from the new begin to the old end stays
 highlighted (screen clearly differs).
+
+A screen shot of a display whose editor has ended looks exactly like the
+unmarked baseline, so the modern row first reads the editor's own key trace:
+"no stale block" means something only once the editor answered the key.
 """
+import os
+
 import pytest
 
 pytest.importorskip("PIL")  # python3-pil; skip cleanly if absent
@@ -27,6 +33,41 @@ from PIL import ImageChops
 def changed_pixels(img_a, img_b, thresh=40):
     diff = ImageChops.difference(img_a, img_b).convert("L")
     return diff.point(lambda p: 255 if p > thresh else 0).histogram()[255]
+
+
+# The editor's own trace of its key table, which it writes only while
+# XWPE_UI_TRACE names a file (we_main.c, e_binding_trace): one line per key it
+# dispatched, in the folder it was started in.
+TRACE = "ui.trace"
+TRACED = {"XWPE_UI_TRACE": TRACE}
+BEGIN_MARK = "Begin mark"   # the action ^K B gives the dispatcher
+BEGIN_MARKS = 2             # the row presses ^K B twice: mark, then re-mark
+
+
+def trace_text(xwpe):
+    """What the editor has traced of its own keys so far ("" when nothing)."""
+    path = os.path.join(os.path.dirname(xwpe.srcfile), TRACE)
+    try:
+        with open(path) as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def require_editor_answered(xwpe, action, count):
+    """Fail the row unless the editor is running and took `count` of `action`.
+
+    A row that compares two screen shots of a display whose editor has ended
+    compares the bare desktop with itself, so "no pixel differs" is true of an
+    editor that is not there.  The user gets a red row that says the editor
+    went, instead of a green one that says his block marking is correct."""
+    assert xwpe.proc.poll() is None, \
+        "xwpe ended before its block marking was compared"
+    traced = trace_text(xwpe)
+    answered = traced.count("action=" + action)
+    assert answered >= count, (
+        "xwpe answered %d of the %d %r keys, so the screens compared are not "
+        "an editor's:\n%s" % (answered, count, action, traced))
 
 
 def mark_then_rebegin_above(xwpe):
@@ -50,9 +91,11 @@ def set_wordstar_mode(xwpe):
     xwpe.key("alt+o", delay=1.0)           # OK button hotkey
 
 
+@pytest.mark.parametrize("xwpe", [TRACED], indirect=True)
 def test_modern_rebegin_clears_block(xwpe):
     """Modern (default): re-Begin resets begin AND end -> no stale block."""
     baseline, after = mark_then_rebegin_above(xwpe)
+    require_editor_answered(xwpe, BEGIN_MARK, BEGIN_MARKS)
     changed = changed_pixels(baseline, after)
     assert changed < 600, (
         "modern ^K B should clear the previous block, but %d px still differ "
