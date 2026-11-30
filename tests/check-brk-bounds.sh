@@ -35,11 +35,16 @@
 #  that takes a row and its length (e_scfbol, e_mk_col).  Neither its result
 #  nor what such a consumer gives back may be followed by "[", "+" or "-", so
 #  a row's address never outlives the statement that asked for it.  A copy
-#  (memcpy, memmove) takes every byte it is told to, so a row shorter than the
-#  count is read past its NUL: the count is the row's own (wpe_row_len,
-#  wpe_row_nrc) or a quantity the caller computed at run time, and a literal,
-#  an arithmetic of literals, a sizeof or a name the file defines as a macro
-#  is a count of the caller's own.
+#  (memcpy, memmove) takes every byte it is told to, so a row shorter
+#  than the count is read past its NUL: no copy may take a reader's result at
+#  all, whatever its count (even wpe_row_len, which is no help once it is
+#  added to, taken from another row or paired with a column past 0), and a
+#  copy out of a row goes through wpe_row_copy, which clamps the count to the
+#  row.  The pointer that strstr, strchr or strrchr give back is not kept in a
+#  name or returned, in either arm of a conditional expression too (a name can
+#  be indexed later, where the row is out of sight): a column is asked of
+#  wpe_row_find.  A typedef of STRING (a value or a
+#  pointer) is a row like STRING itself, in declarations and casts.
 #  Two readers keep a row past the statement that asked for it: wpe_row_view,
 #  for a walk that reads the rows later, and wpe_row_cstr or wpe_row_from
 #  stored into what the row owner takes whole.  wpe_row_view, and an entry of
@@ -82,9 +87,11 @@
 # stale: the count falls when a function moves, never rises.
 #
 # Limits of a scan of the text: a row reached through a pointer the scan never
-# sees named (a char * a function was handed), a typedef'd row pointer and a
-# count that a macro of another file gives a copy are out of its reach.  The
-# units under ASan, with their hostile frames, are the check for those.
+# sees named (a char * a function was handed), a row pointer a typedef of
+# another typedef hides before the scan has met the first one, and a pointer
+# a function other than strstr, strchr or strrchr hands back are out of its
+# reach.  The units under ASan, with their hostile frames, are the check for
+# those.
 #
 # --list prints the allow lines the tree needs; --selftest plants each kind of
 # offence in a copy and fails unless the scan names it.
@@ -93,21 +100,41 @@ SELFTEST=0
 LIST=0
 FILE=
 ALLOW=
-READERS="wpe_row_has wpe_row_len wpe_row_nrc wpe_row_byte wpe_row_text wpe_row_bytes wpe_row_from wpe_row_cstr wpe_row_find wpe_row_view wpe_rows_exist wpe_row_stored wpe_row_ends_line wpe_row_glyph_at wpe_row_is"
+READERS="wpe_row_has wpe_row_len wpe_row_nrc wpe_row_byte wpe_row_text wpe_row_bytes wpe_row_from wpe_row_cstr wpe_row_find wpe_row_view wpe_rows_exist wpe_row_stored wpe_row_ends_line wpe_row_glyph_at wpe_row_is wpe_row_copy"
 INCLUDES="ctype.h string.h messages.h edit.h we_rowread.h"
 CONSUMERS="ispif ispelse ispendif iscase isstatus strncmp strncpy strstr strcspn atoi WpeStrnccmp strlen strcpy strcat memcpy e_make_line_num2 e_str_nrc e_p_is_context_row e_p_is_note_row e_p_unmatched_row_verdict"
 WALKERS="e_scfbol e_mk_col dump_bytes e_field_paste_fit memcpy e_buffer_rows_push eol_sink_put wpe_help_token wpe_help_token_dup e_utf8_visual_len e_su_lblk e_su_rblk e_utf8_char_before e_utf8_seq_len e_utf8_visual_step e_lsp_units_of e_buffer_wrap_cut e_ins_nchar e_buffer_record_text e_str_len wpe_rowfind_row"
 # The consumers that hand a pointer into the row on, so indexing or offsetting
 # what they give back keeps the row's address past the statement.
 POINTERS="strstr strchr strrchr"
-# The consumers that take every byte they are told to, so the count they are
-# given must be the row's own and not a number of the caller's.
+# The consumers that take every byte they are told to: none of them may be
+# given the address of a row, whatever the count.
 COPIERS="memcpy memmove"
 # reader=file|function: the one place that may keep a row past the statement.
 # The file is part of the key: a function of that name in another file is
 # another function, and keeps nothing.
 KEEPERS="wpe_row_view=we_prog.c|e_p_run_begin wpe_row_cstr=we_debug.c|e_lsp_buffer_text wpe_row_from=we_edit.c|e_ins_long_run"
 OWNER=we_buffer.c
+
+# row_aliases KIND DIR: the names the sources of DIR give a row by typedef,
+# "val" for "typedef STRING Row;" and "ptr" for "typedef STRING *RowP;".  A row
+# reached through such a name is a row, so the scan treats the name as STRING.
+# A typedef in the file being scanned is found by the scan itself.
+row_aliases() {
+  grep -h -E '^[[:space:]]*typedef[[:space:]]+STRING[[:space:]]*\**[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*;' \
+    "$2"/*.h "$2"/*.c 2>/dev/null |
+    awk -v kind="$1" '{ n = $0; isptr = (n ~ /\*/) ? "ptr" : "val"
+      sub(/[ \t]*;.*$/, "", n); sub(/^.*[^A-Za-z0-9_]/, "", n)
+      if (isptr == kind) printf "%s ", n }'
+}
+# load_aliases DIR: the typedef names of the sources of DIR, for every scan
+# that follows (the tree, and the planted folder of the selftest).
+load_aliases() {
+  ALIASVAL=$(row_aliases val "$1")
+  ALIASPTR=$(row_aliases ptr "$1")
+}
+ALIASVAL=
+ALIASPTR=
 
 while [ $# -gt 0 ]; do
   case $1 in
@@ -121,6 +148,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -n "$ALLOW" ] || ALLOW=$SRCDIR/tests/row-reads.allow
+load_aliases "$SRCDIR"
 BLANK_C=$(cat "$(dirname "$0")/blank-c.awk")
 . "$(dirname "$0")/workdir.sh"
 work_dir brk-bounds 1
@@ -160,46 +188,40 @@ AWK_SCAN='
       }
       return ""
     }
-    # The arguments that call gives after the ones of this reader.
-    function outer_rest(tail,    depth, k, n, ch) {
-      depth = 0; n = length(tail)
-      for (k = 1; k <= n; k++) {
-        ch = substr(tail, k, 1)
-        if (ch == "(") depth++
-        else if (ch == ")") { if (depth == 0) return substr(tail, 1, k - 1); depth-- }
-      }
-      return tail
-    }
     # Whether a consumer that hands a pointer into the row on has its result
     # indexed or offset, which keeps the address of the row past the statement.
     function escapes_through(name, tail) {
       if (!(name in pointer_consumer)) return 0
       return after_outer(tail) ~ /^[ \t]*[-+\[]/
     }
-    # Whether text holds a name this file defines as a macro: what such a name
-    # stands for was fixed where it was defined, so it is no count the row gave.
-    function macro_in(text,    mkey, mpart) {
-      for (mkey in macro) {
-        split(mkey, mpart, SUBSEP)
-        if (mpart[1] != FILENAME) continue
-        if (match(text, "(^|[^A-Za-z0-9_])" mpart[2] "([^A-Za-z0-9_]|$)")) return 1
-      }
-      return 0
+    # Whether the result of a consumer that hands a pointer into the row on is
+    # kept: assigned to a name or returned.  A name that holds it can be
+    # indexed or offset on any later line, where the scan no longer sees the
+    # row it came from, so the pointer may only be used inside the statement
+    # that made it; a column is asked of wpe_row_find.
+    function result_kept(name, before, tail,    pre) {
+      if (!(name in pointer_consumer)) return 0
+      if (after_outer(tail) ~ /^[ \t]*[!=]=/) return 0
+      pre = before
+      if (match(pre, /[A-Za-z_][A-Za-z0-9_]*[ \t]*\([^()]*$/))
+        pre = substr(pre, 1, RSTART - 1)
+      if (pre ~ /(^|[^=!<>])=[ \t(]*(\([^()]*\)[ \t]*)?$/) return 1
+      if (pre ~ /(^|[^A-Za-z0-9_])return[ \t(]*(\([^()]*\)[ \t]*)?$/) return 1
+      # An arm of a conditional expression that is assigned or returned:
+      # "hit = c ? strstr(...) : 0" and "return c ? 0 : strstr(...)".
+      if (pre ~ /(^|[^=!<>])=([^=;()]|\([^()]*\))*[?:][ \t(]*(\([^()]*\)[ \t]*)?$/) return 1
+      return pre ~ /(^|[^A-Za-z0-9_])return([^;()]|\([^()]*\))*[?:][ \t(]*(\([^()]*\)[ \t]*)?$/
     }
-    # Whether a copy is told how many bytes to take by a number of its own
-    # instead of by the row: a copy takes every byte it is told to, so a row
-    # shorter than that number is read past its NUL.  Only wpe_row_len and
-    # wpe_row_nrc give the count of the row itself.  A literal, an arithmetic of
-    # literals, a sizeof or a macro of the file is a constant the caller made
-    # up; what is left is a quantity it computed at run time.
-    function copied_past_the_row(name, tail,    rest) {
-      if (!(name in copier)) return 0
-      rest = outer_rest(tail)
-      sub(/^[^,]*,/, "", rest)
-      gsub(/[ \t]/, "", rest)
-      if (rest ~ /wpe_row_(len|nrc)[ \t]*\(/) return 0
-      if (rest ~ /[0-9]/ || rest ~ /sizeof/) return 1
-      return macro_in(rest)
+    # Whether a reader is the source of a copy.  A copy takes every byte it is
+    # told to, so it reads past the NUL of a row shorter than its count, and no
+    # count the scan can read is the row itself: a literal, a sizeof, a macro, a
+    # number computed at run time, and just as much wpe_row_len or wpe_row_nrc
+    # when it is added to, taken from another row, or paired with a column
+    # other than 0 (the copy then starts that far into the row and runs that
+    # far past its end).  A copy out of a row goes through wpe_row_copy, which
+    # clamps the count to what the row holds from the column.
+    function copied_past_the_row(name) {
+      return (name in copier)
     }
     # Whether this line is the one place KEEPERS names for a reader: a file and
     # a function, since a function of that name in another file is another
@@ -257,7 +279,8 @@ AWK_SCAN='
       outer = outer_call(before)
       if (tail ~ /^[ \t]*[-+\[]/) return 0
       if (escapes_through(outer, tail)) return 0
-      if (copied_past_the_row(outer, tail)) return 0
+      if (result_kept(outer, before, tail)) return 0
+      if (copied_past_the_row(outer)) return 0
       if (name == "wpe_row_view") return in_keeper(name)
       if ((name == "wpe_row_cstr" || name == "wpe_row_from") &&
           hands_to_owner(name, before))
@@ -308,6 +331,45 @@ AWK_SCAN='
       }
       return at ? substr(c, at + 1) : ""
     }
+    # A name that stands for a row: "typedef STRING Row;" names the row itself
+    # (valre, written "Row *r"), "typedef STRING *RowP;" names a pointer to
+    # it (ptrre, written "RowP r").  A row reached through either is a row,
+    # whatever it is called.
+    function add_alias(name, isptr) {
+      if (isptr) ptrre = (ptrre == "") ? name : ptrre "|" name
+      else valre = valre "|" name
+    }
+    # The typedef this line makes of a row, registered; the name it gives.
+    function collect_typedef(c,    all, line, name, isptr) {
+      all = (ptrre == "") ? valre : valre "|" ptrre
+      if (!match(c, "^[ \t]*typedef[ \t]+(" all ")[ \t]*\\**[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*;"))
+        return
+      line = substr(c, RSTART, RLENGTH)
+      isptr = (line ~ /\*/) || (ptrre != "" && line ~ ("^[ \t]*typedef[ \t]+(" ptrre ")[ \t]"))
+      name = line
+      sub(/[ \t]*;.*$/, "", name)
+      sub(/^.*[^A-Za-z0-9_]/, "", name)
+      if (!(name in known_alias)) {
+        known_alias[name] = 1
+        add_alias(name, isptr)
+      }
+    }
+    # The name this line declares as a row pointer ("STRING *r", "Row *r",
+    # "RowP r"), "" when it declares none.
+    function declared_row(c,    m) {
+      if (!match(c, "(^|[^A-Za-z0-9_])(" valre ")[ \t]*\\*+[ \t]*[A-Za-z_][A-Za-z0-9_]*") &&
+          !(ptrre != "" && match(c, "(^|[^A-Za-z0-9_])(" ptrre ")[ \t]+\\**[ \t]*[A-Za-z_][A-Za-z0-9_]*")))
+        return ""
+      m = substr(c, RSTART, RLENGTH)
+      sub(/^.*[^A-Za-z0-9_]/, "", m)
+      return m
+    }
+    # Whether the line casts to a pointer to a row: "(STRING *)", "(Row **)",
+    # "(RowP)".
+    function casts_to_row(c) {
+      if (match(c, "(^|[^A-Za-z0-9_])(" valre ")[ \t]*\\*+[ \t]*\\)")) return 1
+      return ptrre != "" && match(c, "\\([ \t]*(" ptrre ")[ \t]*\\)")
+    }
     # The name declared STRING * in this file that text reaches a row through,
     # "" when it reaches none.  A row reached through such a name is read
     # without a reader, whatever the name is called.
@@ -344,6 +406,11 @@ AWK_SCAN='
       for (k = 1; k <= n; k++) { split(r[k], kept, "="); keeper[kept[1]] = kept[2] }
       cons = consumers; gsub(/ /, "|", cons)
       walk = walkers; gsub(/ /, "|", walk)
+      valre = "STRING"; ptrre = ""
+      n = split(aliasval, r, " ")
+      for (k = 1; k <= n; k++) add_alias(r[k], 0)
+      n = split(aliasptr, r, " ")
+      for (k = 1; k <= n; k++) add_alias(r[k], 1)
     }
     FNR == 1 {
       seen[FILENAME]++
@@ -367,14 +434,6 @@ AWK_SCAN='
       else if (!inmacro && code ~ /^[ \t]*#[ \t]*endif/ && ppsp > 0) ppsp--
       prep = (inmacro || code ~ /^[ \t]*#/)
       inmacro = (prep && $0 ~ /\\[ \t]*$/)
-      # A name this file defines as a macro stands for what its definition says,
-      # so what it gives a copy is no count the row gave (pass 1 collects).
-      if (pass == 1 && prep && code ~ /^[ \t]*#[ \t]*define[ \t]+[A-Za-z_]/) {
-        mac = code
-        sub(/^[ \t]*#[ \t]*define[ \t]+/, "", mac)
-        sub(/[^A-Za-z0-9_].*$/, "", mac)
-        macro[FILENAME SUBSEP mac] = 1
-      }
       startdepth = depth; startfn = fn; openedfn = ""
       if (!prep) {
         n = length(code); ident = ""; lastident = ""
@@ -411,9 +470,9 @@ AWK_SCAN='
       linefn = startfn
       if (startdepth == 0) linefn = (openedfn != "") ? openedfn : "(file scope)"
       declares = 0
-      if (!prep && match(code, /(^|[^A-Za-z0-9_])STRING[ \t]*\*+[ \t]*[A-Za-z_][A-Za-z0-9_]*/)) {
-        decl = substr(code, RSTART, RLENGTH)
-        sub(/^.*\*[ \t]*/, "", decl)
+      if (!prep && pass == 1) collect_typedef(code)
+      decl =prep ? "" : declared_row(code)
+      if (decl != "") {
         if (pass == 1) strname[FILENAME SUBSEP decl] = 1
         declares = 1
       }
@@ -454,7 +513,7 @@ AWK_SCAN='
                 flag((decl == "lines" || linefn == "(file scope)") ? "A" : "S", "string-decl")
             }
             # A cast to a row is a row: it reaches the bytes without a reader.
-            if (!prep && code ~ /STRING[ \t]*\*+[ \t]*\)/) flag("S", "string-cast")
+            if (!prep && casts_to_row(code)) flag("S", "string-cast")
           }
           if (code ~ /wpe_row_text/) check_calls("wpe_row_text", cons)
           if (code ~ /wpe_row_bytes/) check_calls("wpe_row_bytes", walk)
@@ -473,15 +532,16 @@ AWK_SCAN='
 # scan MODE FILE...: one "KIND<TAB>FILE<TAB>LINE<TAB>FUNCTION<TAB>TOKEN" per
 # offence.  MODE is strict (every line), readers (strict outside the readers)
 # or generic (the lines the allow file counts).  Each file is read twice: the
-# first pass collects the names declared STRING * and the names defined as a
-# macro, the second flags.
+# first pass collects the names declared STRING * (and the typedefs of
+# STRING), the second flags.
 scan() {
   mode=$1
   shift
   for f in "$@"; do
     awk -v mode="$mode" -v readers="$READERS" -v includes="$INCLUDES" \
       -v consumers="$CONSUMERS" -v walkers="$WALKERS" -v pointers="$POINTERS" \
-      -v copiers="$COPIERS" -v keepers="$KEEPERS" "$BLANK_C$AWK_SCAN" "$f" "$f"
+      -v copiers="$COPIERS" -v keepers="$KEEPERS" \
+      -v aliasval="$ALIASVAL" -v aliasptr="$ALIASPTR" "$BLANK_C$AWK_SCAN" "$f" "$f"
   done
 }
 
@@ -619,6 +679,48 @@ plant_generic() {
     printf ' memcpy(dst, wpe_row_text(b, y, 0), PLANTED_ROW_BYTES);\n}\n'
     printf 'static void planted_copy_arith(BUFFER *b, int y, char *dst)\n{\n'
     printf ' memcpy(dst, wpe_row_text(b, y, 0), 2 * 8);\n}\n'
+    # A count computed at run time is still the caller's own, not the row's:
+    # a local that held a length once, or the length of another row.
+    printf 'static void planted_copy_runtime(BUFFER *b, int y, char *dst, int n)\n{\n'
+    printf ' memcpy(dst, wpe_row_text(b, y, 0), (size_t) n);\n}\n'
+    printf 'static void planted_copy_run_count(BUFFER *b, int y, char *dst)\n{\n'
+    printf ' int n = 0;\n memcpy(dst, wpe_row_bytes(b, y, &n), (size_t) n);\n}\n'
+    # The row's own length is no help when one mention of it is all the count
+    # has: a number added to it, the length of the next row, or a copy that
+    # starts at a column past 0 and so runs that far past the end.  The count
+    # of a copy out of a row is the business of wpe_row_copy, whatever it says.
+    printf 'static void planted_copy_row_len(BUFFER *b, int y, char *dst)\n{\n'
+    printf ' memcpy(dst, wpe_row_text(b, y, 0), (size_t) wpe_row_len(b, y));\n}\n'
+    printf 'static void planted_copy_plus_len(BUFFER *b, int y, char *dst, int n)\n{\n'
+    printf ' memcpy(dst, wpe_row_text(b, y, 0), n + wpe_row_len(b, y));\n}\n'
+    printf 'static void planted_copy_next_row(BUFFER *b, int y, char *dst)\n{\n'
+    printf ' memcpy(dst, wpe_row_text(b, y, 0), wpe_row_len(b, y + 1));\n}\n'
+    printf 'static void planted_copy_column(BUFFER *b, int y, char *dst)\n{\n'
+    printf ' memcpy(dst, wpe_row_text(b, y, 4), wpe_row_len(b, y));\n}\n'
+    # The pointer a consumer gives back kept in a name, or returned: it is
+    # indexed later where the row is no longer in sight.
+    printf 'static int planted_strstr_local(BUFFER *b, int y)\n{\n'
+    printf ' const char *hit = strstr(wpe_row_text(b, y, 0), "x");\n return hit[-1];\n}\n'
+    printf 'static int planted_strstr_cond(BUFFER *b, int y)\n{\n const char *hit;\n'
+    printf ' if ((hit = strstr(wpe_row_text(b, y, 0), "x")) != NULL)\n  return hit[2];\n return 0;\n}\n'
+    printf 'static const char *planted_strstr_return(BUFFER *b, int y)\n{\n'
+    printf ' return strstr(wpe_row_text(b, y, 0), "x");\n}\n'
+    # The same pointer through a conditional expression: either arm, assigned
+    # or returned, is kept just as much.
+    printf 'static int planted_strstr_ternary(BUFFER *b, int y, int c)\n{\n const char *hit;\n'
+    printf ' hit = c ? strstr(wpe_row_text(b, y, 0), "x") : 0;\n return hit[-1];\n}\n'
+    printf 'static int planted_strstr_else_arm(BUFFER *b, int y, int c)\n{\n const char *hit;\n'
+    printf ' hit = c ? 0 : strstr(wpe_row_text(b, y, 0), "x");\n return hit[-1];\n}\n'
+    printf 'static const char *planted_strstr_ternary_return(BUFFER *b, int y, int c)\n{\n'
+    printf ' return c ? strstr(wpe_row_text(b, y, 0), "x") : NULL;\n}\n'
+    # A typedef of a row is a row: its casts and the names declared with it.
+    printf 'typedef STRING PlantedRow;\ntypedef STRING *PlantedRowP;\n'
+    printf 'static int planted_alias_cast(BUFFER *b, int y)\n{\n'
+    printf ' return (*(PlantedRow **)b)[y].s[-1];\n}\n'
+    printf 'static int planted_alias_decl(BUFFER *b, int y)\n{\n PlantedRow *arow = NULL;\n'
+    printf ' return arow->len + y;\n}\n'
+    printf 'static int planted_alias_ptr_param(PlantedRowP prow, int i)\n{\n return prow->s[i];\n}\n'
+    printf 'static int planted_alias_ptr_cast(BUFFER *b)\n{\n return ((PlantedRowP) b)->len;\n}\n'
     # A row reached through a cast: no name declared STRING * to see.
     printf 'static int planted_cast_row(BUFFER *b, int y)\n{\n'
     printf ' return (*(STRING **)b)[y].s[-1];\n}\n'
@@ -646,16 +748,35 @@ plant_generic() {
     printf ' WpeBufferPart p;\n p.s = wpe_row_from(b, y, from);\n p.n = 0;\n return p;\n}\n'
     printf 'static int planted_strlen_result(BUFFER *b, int y)\n{\n'
     printf ' int total = strlen(wpe_row_text(b, y, 0)) + 1;\n return total;\n}\n'
-    printf 'static void planted_copy_row_len(BUFFER *b, int y, char *dst)\n{\n'
-    printf ' memcpy(dst, wpe_row_text(b, y, 0), (size_t) wpe_row_len(b, y));\n}\n'
-    printf 'static void planted_copy_run_count(BUFFER *b, int y, char *dst)\n{\n'
-    printf ' int n = 0;\n memcpy(dst, wpe_row_bytes(b, y, &n), (size_t) n);\n}\n'
+    printf 'static int planted_strstr_test(BUFFER *b, int y)\n{\n'
+    printf ' return strstr(wpe_row_text(b, y, 0), "x") != NULL;\n}\n'
+    printf 'static void planted_copy_clamped(BUFFER *b, int y, char *dst, int n)\n{\n'
+    printf ' wpe_row_copy(b, y, 0, dst, n);\n}\n'
     printf 'static int planted_ok(BUFFER *b, int y, int x, STRING *out)\n{\n'
     printf ' int bfx = 0;  /* bf[0] in a comment */\n'
     printf ' char *m = "b->bf[0].s";\n'
     printf ' bfx = wpe_row_byte(b, y, x) + wpe_row_len(b, y);\n'
     printf ' return strncmp(wpe_row_text(b, y, 0), "ld", 2) + (out == NULL) + bfx + (m != NULL);\n}\n'
   } > "$1"
+}
+
+# plant_alias_tree DIR: a typedef of STRING in a header and its uses in a .c
+# of another name, the way the tree has them: the scan of the .c finds no
+# typedef in it, so only the names load_aliases read from the folder tell it
+# that these are rows.
+plant_alias_tree() {
+  mkdir -p "$1"
+  {
+    printf 'typedef STRING PlantedHdrRow;\ntypedef STRING *PlantedHdrRowP;\n'
+  } > "$1/planted_alias.h"
+  {
+    printf 'static int planted_hdr_alias_cast(BUFFER *b, int y)\n{\n'
+    printf ' return (*(PlantedHdrRow **)b)[y].s[-1];\n}\n'
+    printf 'static int planted_hdr_alias_decl(BUFFER *b, int y)\n{\n PlantedHdrRow *hrow = NULL;\n'
+    printf ' return hrow->len + y;\n}\n'
+    printf 'static int planted_hdr_alias_ptr(PlantedHdrRowP hrow, int i)\n{\n return hrow->s[i];\n}\n'
+    printf 'static int planted_hdr_alias_ptr_cast(BUFFER *b)\n{\n return ((PlantedHdrRowP) b)->len;\n}\n'
+  } > "$1/planted_alias_use.c"
 }
 
 # plant_keepers DIR: the shape each keeper is allowed, in a file of the name
@@ -722,6 +843,12 @@ selftest() {
   plant_keepers "$WORK/keep"
   scan generic "$WORK/keep/we_prog.c" "$WORK/keep/we_debug.c" "$WORK/keep/we_edit.c" |
     awk -F'\t' '{ print $4 "\t" $4 ": " $5 " (" $1 ")" }' > "$WORK/keepers.txt"
+  # The typedef names come from the folder the way the tree's do.
+  plant_alias_tree "$WORK/alias"
+  load_aliases "$WORK/alias"
+  scan generic "$WORK/alias/planted_alias_use.c" |
+    awk -F'\t' '{ print $4 "\t" $4 ": " $5 " (" $1 ")" }' > "$WORK/aliases.txt"
+  load_aliases "$SRCDIR"
   cp "$SRCDIR/we_rowread.h" "$WORK/rowread.h"
   {
     printf '\nstatic inline int planted_reader(const BUFFER *b, int y)\n{\n return b->bf[y].len;\n}\n'
@@ -754,11 +881,24 @@ selftest() {
     "planted_piece_index: row-piece (R)" "planted_piece_offset: row-piece (R)" \
     "planted_piece_arrow: row-piece (R)" "planted_cstr_piece: row-call (R)" \
     "planted_copy_sizeof: row-call (R)" "planted_copy_macro: row-call (R)" \
-    "planted_copy_arith: row-call (R)" \
+    "planted_copy_arith: row-call (R)" "planted_copy_runtime: row-call (R)" \
+    "planted_copy_run_count: row-call (R)" "planted_strstr_local: row-call (R)" \
+    "planted_strstr_cond: row-call (R)" "planted_strstr_return: row-call (R)" \
+    "planted_strstr_ternary: row-call (R)" "planted_strstr_else_arm: row-call (R)" \
+    "planted_strstr_ternary_return: row-call (R)" \
+    "planted_copy_row_len: row-call (R)" "planted_copy_plus_len: row-call (R)" \
+    "planted_copy_next_row: row-call (R)" "planted_copy_column: row-call (R)" \
+    "planted_alias_cast: string-cast (S)" "planted_alias_decl: string-decl (S)" \
+    "planted_alias_decl: string-name (S)" "planted_alias_ptr_param: string-name (S)" \
+    "planted_alias_ptr_cast: string-cast (S)" \
     "planted_write_reads_addr: bf (W)" "planted_write_reads_addr: bf (R)" \
     "planted_write_reads_string: bf (W)" \
     "planted_write_reads_string: string-name (S)" \
     "planted_struct_param: bf (R)" || bad=1
+  expect_named "$WORK/aliases.txt" \
+    "planted_hdr_alias_cast: string-cast (S)" "planted_hdr_alias_decl: string-decl (S)" \
+    "planted_hdr_alias_decl: string-name (S)" "planted_hdr_alias_ptr: string-name (S)" \
+    "planted_hdr_alias_ptr_cast: string-cast (S)" || bad=1
   expect_named "$WORK/keepers.txt" "planted_view_wrong_fn: row-call (R)" || bad=1
   expect_named "$WORK/readers.txt" "planted_reader: bf (R)" "(file scope): bf (R)" \
     "wpe_row_len2: mxlines (R)" || bad=1
@@ -771,7 +911,8 @@ selftest() {
     fi
   done
   expect_legal "$WORK/generic.txt" planted_ok planted_next planted_part_from_reader \
-    planted_strlen_result planted_copy_row_len planted_copy_run_count || bad=1
+    planted_strlen_result planted_strstr_test \
+    planted_copy_clamped || bad=1
   expect_legal "$WORK/keepers.txt" e_p_run_begin e_lsp_buffer_text e_ins_long_run || bad=1
   expect_legal "$WORK/strict.txt" planted_ok || bad=1
   expect_legal "$WORK/readers.txt" wpe_row_len || bad=1
