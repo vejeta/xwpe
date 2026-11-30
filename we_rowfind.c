@@ -12,8 +12,10 @@
    - where a hit may start and end: on a character start of the editor's
      UTF-8 text, inside the scope [from, to];
    - what a case, a word and an empty hit are: "Case sensitive" off is the
-     engine's own folding, a word byte is a letter, a digit, `_` or any byte
-     from 0x80, and an empty match (`^`, `$`, `x*`) is a position that is
+     owner's own fold (we_rowfind_fold.h), one character for one character,
+     written into the Find text and into the row the engine reads, and never
+     asked of the engine; a word byte is a letter, a digit, `_` or any byte
+     from 0x80; and an empty match (`^`, `$`, `x*`) is a position that is
      found once;
    - what a row is: ^ matches at the start of a line and $ at its end, and
      a line longer than Max. Columns is several rows.
@@ -28,7 +30,14 @@
    (WPE_ROWFIND_STANDIN_BASE), and maps the engine's columns back to the
    row's.  So there is no second engine, no switch of the locale and no
    difference between a system whose engine refuses such a byte, one that
-   faults on it and one that matches it as itself. */
+   faults on it and one that matches it as itself.
+
+   With "Case sensitive" off the same one function (engine_glyph) writes the
+   fold of every character into the Find text and into the row, and the
+   engine is compiled case-sensitively on every system.  A character whose
+   fold has another number of bytes (the dotted capital I, the Kelvin sign)
+   moves the engine's columns, and the same column tables that bring the
+   stand-ins back bring those back. */
 
 #include <ctype.h>
 #include <langinfo.h>
@@ -41,7 +50,24 @@
 #include <strings.h>
 
 #include "we_rowfind.h"
+#include "we_rowfind_fold.h"
 #include "we_utf8.h"
+
+/* The two flag sets of the owner's compile must not depend on the case bit:
+   the engine never folds.  Every one of the eight combinations of the three
+   option bits is pinned to its exact value, so a flag ORed on for any of
+   them (a case flag included) fails the build. */
+#define ROWFIND_CFLAGS_WORD(bits) \
+ (REG_EXTENDED | (((bits) & FIND_REGULAR) ? WPE_REGEX_WORD_ESCAPES : 0))
+typedef char rowfind_cflags_are_pinned[
+ (WPE_ROWFIND_CFLAGS(0) == REG_EXTENDED &&
+  WPE_ROWFIND_CFLAGS(FIND_CASE_SENSITIVE) == REG_EXTENDED &&
+  WPE_ROWFIND_CFLAGS(FIND_WHOLE_WORDS) == REG_EXTENDED &&
+  WPE_ROWFIND_CFLAGS(FIND_CASE_SENSITIVE | FIND_WHOLE_WORDS) == REG_EXTENDED &&
+  WPE_ROWFIND_CFLAGS(FIND_REGULAR) == ROWFIND_CFLAGS_WORD(FIND_REGULAR) &&
+  WPE_ROWFIND_CFLAGS(FIND_REGULAR | FIND_CASE_SENSITIVE) == ROWFIND_CFLAGS_WORD(FIND_REGULAR) &&
+  WPE_ROWFIND_CFLAGS(FIND_REGULAR | FIND_WHOLE_WORDS) == ROWFIND_CFLAGS_WORD(FIND_REGULAR) &&
+  WPE_ROWFIND_CFLAGS(FIND_COMPILE_BITS) == ROWFIND_CFLAGS_WORD(FIND_REGULAR)) ? 1 : -1];
 
 #if WPE_ROWFIND_HAS_LOCALES
 #define WPE_ROWFIND_LOCALES 1
@@ -61,9 +87,18 @@
    BSD's up to 256, REG_ILLSEQ is 17 or the fallback -1 above), so it is never
    taken for the engine's own; the check below fails the build if one is. */
 #define ROWFIND_BAD_ANSWER 0x4000
+
+/* The answer the owner gives itself when an engine that reads bytes matched,
+   but the match starts or ends inside what it was given for one glyph of the
+   row (the fold of a character whose fold changes its length).  A bytes
+   engine does not know the glyph, so this is its ordinary answer: no hit
+   there, and the search goes on at the next character start. */
+#define ROWFIND_INSIDE_GLYPH 0x4001
 typedef char rowfind_bad_answer_is_new[
  (ROWFIND_BAD_ANSWER != REG_NOMATCH && ROWFIND_BAD_ANSWER != REG_ESPACE &&
-  ROWFIND_BAD_ANSWER != REG_ILLSEQ && ROWFIND_BAD_ANSWER != 0) ? 1 : -1];
+  ROWFIND_BAD_ANSWER != REG_ILLSEQ && ROWFIND_BAD_ANSWER != 0 &&
+  ROWFIND_INSIDE_GLYPH != REG_NOMATCH && ROWFIND_INSIDE_GLYPH != REG_ESPACE &&
+  ROWFIND_INSIDE_GLYPH != REG_ILLSEQ && ROWFIND_INSIDE_GLYPH != 0) ? 1 : -1];
 
 /* The sentences Find says when the owner refuses a text the engine is
    measured to crash on (see we_rowfind.h); under 70 columns. */
@@ -117,11 +152,32 @@ typedef char rowfind_bad_answer_is_new[
    the end (513 for a text of E_FIND_TEXT_MAX bytes). */
 #define ROWFIND_PATTERN_MAX (E_UTF8_MAX_BYTES * E_FIND_TEXT_MAX + 1)
 
-/* The longest row the owner makes an engine text of: the engine's columns are
-   ints and a stand-in row is up to E_UTF8_MAX_BYTES bytes for each byte of
-   the row, so a longer row (half a gigabyte) is no hit instead of a wrapped
-   size. */
-#define ROWFIND_ROW_MAX (INT_MAX / E_UTF8_MAX_BYTES - 1)
+/* The longest Find text the owner hands the engine once the folds a bracket
+   gained are in it: a bracket that holds a class (`[[:alpha:]]`) gains a
+   member for most cased characters, a few kilobytes, so a text of a few
+   dozen brackets stays far under this, and a text that would pass it is
+   refused as the engine refuses what is too big. */
+#define ROWFIND_FOLDED_PATTERN_MAX (1 << 20)
+
+/* The characters the table folds: every ASCII capital and every table row.
+   The bracket closure asks the engine about each one. */
+#define ROWFIND_ASCII_CAPITALS 26
+
+/* The longest engine text the owner makes: the engine's columns are ints, so
+   a text longer than this is no hit instead of a wrapped size.  What counts
+   is the engine's text, measured for the row (an ASCII row is its own text,
+   a row of stray bytes grows four times), never a worst case for any row.  A
+   test build lowers the bound to run the rows at it without gigabytes. */
+#ifdef WPE_ROWFIND_TEST_ENGINE_MAX
+#define ROWFIND_ENGINE_MAX WPE_ROWFIND_TEST_ENGINE_MAX
+#else
+#define ROWFIND_ENGINE_MAX (INT_MAX - 1)
+#endif
+
+/* The longest row with no stand-in whose source the owner keeps to find it
+   again by a compare (a megabyte: a line of the editor is far shorter).  A
+   longer row is read in place and measured again at each call. */
+#define ROWFIND_SOURCE_KEEP_MAX (1 << 20)
 
 /* The row column of an engine column that is inside a stand-in: there is
    none, and an answer that starts or ends there is no answer. */
@@ -140,7 +196,8 @@ typedef struct {
  int needs_context;                 /* the engine must be handed the character before a start */
  int ctx_compiled;                  /* ctx_re holds the context expression */
  int cflags;
- char pattern[ROWFIND_PATTERN_MAX];
+ int folds;                         /* Case sensitive is off: the owner folds both texts */
+ char *pattern;                     /* the Find text as the engine reads it (grown, freed by cache_clear) */
 #ifdef WPE_ROWFIND_LOCALES
  locale_t ctype;                    /* ctype to run the engine under, or 0 for the process's */
 #endif
@@ -152,8 +209,9 @@ typedef struct {
    backward search calls the owner once for each hit of one row, so the row
    is compared with the saved copy (a memcmp) instead of being read again. */
 typedef struct {
- int valid;                         /* src holds the row the rest was made from */
- int mapped;                        /* some glyph needed a stand-in: eng differs from src */
+ int valid;                         /* src holds the row eng, to_engine and to_row were made from */
+ int eng_is_row;                    /* the engine reads the row itself: eng is not used */
+ int has_columns;                   /* a glyph changed its number of bytes: to_engine and to_row are made */
  unsigned char *src;
  size_t src_size;
  int src_len;
@@ -186,10 +244,11 @@ typedef struct {
  unsigned kind;
  unsigned how;
  int words;
- const unsigned char *eng;          /* what the engine reads: the row, or its stand-in text */
+ const unsigned char *eng;          /* what the engine reads: the row, or its folded and stand-in text */
  int eng_len;
- const int *to_engine;              /* NULL when the engine reads the row itself */
+ const int *to_engine;              /* NULL when the engine's columns are the row's */
  const int *to_row;
+ int reads_bytes;                   /* the engine reads bytes: it may answer inside a glyph */
 } RowSearch;
 
 /* ---- the ctype the engine runs under ---- */
@@ -261,6 +320,7 @@ static void cache_clear(RowfindCache *c)
   regfree(&c->re);
  if (c->ctx_compiled)
   regfree(&c->ctx_re);
+ free(c->pattern);
  memset(c, 0, sizeof(*c));
 }
 
@@ -298,6 +358,15 @@ static void refusal_note(const char *sentence)
 {
  snprintf(g_error, sizeof(g_error), "%s", sentence);
  g_has_error = 1;
+}
+
+/** pattern_failed_note - Keep the engine's words for "no memory" when the owner could not make the text. */
+static void pattern_failed_note(void)
+{
+ regex_t none;
+
+ memset(&none, 0, sizeof(none));
+ error_note(REG_ESPACE, &none);
 }
 
 /* ---- what the owner refuses: the text, read as an extended expression ---- */
@@ -462,8 +531,9 @@ int wpe_rowfind_refuses(const char *text, unsigned sw)
 /* What pattern_with_context answers when it cannot keep the text's meaning. */
 #define ROWFIND_CONTEXT_REFUSED (-1)
 
-/* The context expression: the consumer, "(", the pattern, ")", and the end. */
-#define ROWFIND_CONTEXT_PATTERN_MAX (ROWFIND_PATTERN_MAX + ROWFIND_CONSUMER_LEN + 3)
+/* The context expression is the consumer, "(", the pattern, ")", and the end:
+   this many bytes more than the pattern. */
+#define ROWFIND_CONTEXT_WRAP_BYTES (ROWFIND_CONSUMER_LEN + 3)
 
 /**
  * context_piece_refused - Would wrapping this piece change what the text means?
@@ -516,7 +586,8 @@ static int context_emit_piece(char *out, int o, const char *p, const char *next,
 /**
  * pattern_with_context - The expression that finds the pattern one character
  * after where it would start.
- * @pattern: the expression the engine reads; @out: ROWFIND_CONTEXT_PATTERN_MAX bytes.
+ * @pattern: the expression the engine reads; @out: its length plus
+ * ROWFIND_CONTEXT_WRAP_BYTES bytes.
  *
  * An engine that loses the text before a start judges a \b at that start as if
  * a line began there.  Asked from one character earlier, with this expression,
@@ -551,80 +622,95 @@ static int pattern_with_context(const char *pattern, char *out)
 /* ---- what the engine reads: a stand-in for each glyph that is no UTF-8 ---- */
 
 /**
- * standin_of_glyph - Does the glyph at @s need a stand-in for the engine?
+ * glyph_for_engine - The bytes the engine reads for the glyph at @s.
+ * @fold: 1 when the characters are read by their fold (Case sensitive off).
  * @s: the first byte; @avail: the bytes that may be read.
- * @n: receives the bytes of the glyph.
- * @cp: receives the stand-in's code point when one is needed.
+ * @n: receives the bytes of the glyph as the editor holds it.
+ * @out: receives the bytes for the engine.
+ * Return: the bytes written to @out, 1 to E_UTF8_MAX_BYTES.
  *
  * A Latin-1 byte in a UTF-8 file is one glyph on the screen, and so it is one
- * character to Find: a stray byte becomes WPE_ROWFIND_STANDIN_BASE plus its
- * value, and a sequence of the right shape that is no character (an overlong
- * form, a surrogate, a lead above F4) becomes one WPE_ROWFIND_STANDIN_BAD_GLYPH.
- * Whatever is a character, and ASCII, goes to the engine as it is.  This is
- * the one place that says which glyph is which.
- * Return: 1 a stand-in is needed, 0 the glyph is read as it is.
+ * character to Find: where the engine reads characters, a stray byte becomes
+ * WPE_ROWFIND_STANDIN_BASE plus its value, and a sequence of the right shape
+ * that is no character (an overlong form, a surrogate, a lead above F4)
+ * becomes one WPE_ROWFIND_STANDIN_BAD_GLYPH.  Where the engine reads bytes
+ * such a glyph goes as it is.  A character, and an ASCII letter, goes as its
+ * fold when @fold is set, so that two spellings of one letter are one text.
+ * A stand-in is never folded.  This is the one place that says which glyph is
+ * which and what the engine reads of it.
  */
-static int standin_of_glyph(const unsigned char *s, int avail, int *n, int *cp)
+static int glyph_for_engine(const RowfindCache *c, int fold, const unsigned char *s, int avail,
+                            int *n, unsigned char out[E_UTF8_MAX_BYTES])
 {
- int codepoint, cols;
+ int codepoint, cols, image;
 
  if (s[0] < ROWFIND_FIRST_NON_ASCII)
  {
   *n = 1;
-  return(0);
+  out[0] = fold ? (unsigned char)wpe_rowfind_fold(s[0]) : s[0];
+  return(1);
  }
  *n = e_utf8_glyph_at(s, avail, &codepoint, &cols);
- if (codepoint != 0)
-  return(0);
- if (*n == 1)
-  *cp = WPE_ROWFIND_STANDIN_BASE + s[0];
- else
-  *cp = WPE_ROWFIND_STANDIN_BAD_GLYPH;
- return(1);
+ if (codepoint == 0)
+ {
+  if (!c->reads_utf8)
+   memcpy(out, s, (size_t)*n);
+  else if (*n == 1)
+   return(e_utf8_encode(WPE_ROWFIND_STANDIN_BASE + s[0], out));
+  else
+   return(e_utf8_encode(WPE_ROWFIND_STANDIN_BAD_GLYPH, out));
+  return(*n);
+ }
+ image = fold ? wpe_rowfind_fold(codepoint) : codepoint;
+ if (image != codepoint)
+  return(e_utf8_encode(image, out));
+ memcpy(out, s, (size_t)*n);
+ return(*n);
 }
 
 /**
- * pattern_standins - The Find text as the engine reads it.
+ * engine_glyph - The bytes the engine reads for the glyph at @s, as the
+ * search is compiled (its fold when Case sensitive is off).
+ *
+ * The row and every literal of the Find text are written by this function and
+ * by nothing else, so a literal and the row character it should find are made
+ * by the same call.  See glyph_for_engine.
+ */
+static int engine_glyph(const RowfindCache *c, const unsigned char *s, int avail, int *n,
+                        unsigned char out[E_UTF8_MAX_BYTES])
+{
+ return(glyph_for_engine(c, c->folds, s, avail, n, out));
+}
+
+/** glyph_was_rewritten - Did the engine's bytes for a glyph differ from the glyph's own? */
+static int glyph_was_rewritten(const unsigned char *s, int n, const unsigned char *out, int m)
+{
+ return(m != n || memcmp(s, out, (size_t)n) != 0);
+}
+
+/**
+ * pattern_standins - The Find text with a stand-in for each glyph that is no
+ * UTF-8, and no fold yet.
  * @in: the escaped text; @out: ROWFIND_PATTERN_MAX bytes.
  *
  * A Find text that holds a Latin-1 byte finds that byte on every system, and
  * `[x]` with such a byte is a bracket of one character, because the byte is
  * replaced wherever it stands: bytes from 0x80 are never expression syntax.
  */
-static void pattern_standins(const char *in, char *out)
+static void pattern_standins(const RowfindCache *c, const char *in, char *out)
 {
- int len = (int)strlen(in), i = 0, o = 0, n, cp;
+ int len = (int)strlen(in), i = 0, o = 0, n;
+ unsigned char bytes[E_UTF8_MAX_BYTES];
 
  while (i < len)
  {
-  if (standin_of_glyph((const unsigned char *)in + i, len - i, &n, &cp))
-   o += e_utf8_encode(cp, (unsigned char *)out + o);
-  else
-  {
-   memcpy(out + o, in + i, (size_t)n);
-   o += n;
-  }
+  int m = glyph_for_engine(c, 0, (const unsigned char *)in + i, len - i, &n, bytes);
+
+  memcpy(out + o, bytes, (size_t)m);
+  o += m;
   i += n;
  }
  out[o] = '\0';
-}
-
-/**
- * pattern_for_engine - Make the cache's pattern: the Find text, escaped when
- * it is a plain text, and with its stand-ins when the engine reads UTF-8.
- */
-static void pattern_for_engine(RowfindCache *c)
-{
- char plain[ROWFIND_ESCAPED_MAX];
-
- if (c->bits & FIND_REGULAR)
-  snprintf(plain, sizeof(plain), "%s", c->text);
- else
-  pattern_escape(c->text, plain);
- if (c->reads_utf8)
-  pattern_standins(plain, c->pattern);
- else
-  snprintf(c->pattern, sizeof(c->pattern), "%s", plain);
 }
 
 /**
@@ -649,70 +735,553 @@ static void *grown(void *buf, size_t *have, size_t want, size_t unit)
  return(bigger);
 }
 
-/**
- * standins_measure - The bytes the engine's text of a row has.
- * @count: receives the glyphs that need a stand-in.
- * The row must be no longer than ROWFIND_ROW_MAX.
- */
-static int standins_measure(const unsigned char *row, int len, int *count)
-{
- int i = 0, e = 0, n, cp;
+/* ---- the Find text with the fold in it ---- */
 
- *count = 0;
- while (i < len)
+/* What the byte of the engine's text at the start of a call is. */
+#define ROWFIND_START_IS_TEXT    0   /* the first byte of what the pattern reads */
+#define ROWFIND_START_IS_CONTEXT 1   /* the character the context expression takes */
+
+static int engine_compile_pattern(RowfindCache *c, regex_t *re, const char *pattern);
+static int engine_match_direct(const RowfindCache *c, const regex_t *re, const RowSearch *x,
+                               int pos, int flags, int *so, int *eo);
+
+/* A text being made: it grows, and one failure (memory, or past
+   ROWFIND_FOLDED_PATTERN_MAX) is kept until the end. */
+typedef struct {
+ char *buf;
+ size_t len;
+ size_t size;
+ int failed;
+} PatternBuf;
+
+/** patbuf_add - Append @n bytes; the text stays a C string. */
+static void patbuf_add(PatternBuf *b, const char *bytes, size_t n)
+{
+ size_t want = b->len + n + 1;
+ void *bigger;
+
+ if (b->failed)
+  return;
+ if (want > ROWFIND_FOLDED_PATTERN_MAX)
  {
-  if (standin_of_glyph(row + i, len - i, &n, &cp))
-  {
-   e += E_UTF8_MAX_BYTES;
-   (*count)++;
-  }
-  else
-   e += n;
-  i += n;
+  b->failed = 1;
+  return;
  }
- return(e);
+ if (want > b->size && want < 2 * b->size)
+  want = 2 * b->size;
+ bigger = grown(b->buf, &b->size, want, 1);
+ if (bigger == NULL)
+ {
+  b->failed = 1;
+  return;
+ }
+ b->buf = bigger;
+ if (n > 0)
+  memcpy(b->buf + b->len, bytes, n);
+ b->len += n;
+ b->buf[b->len] = '\0';
+}
+
+/** pattern_avail - The bytes of a glyph that may be read at @p: up to E_UTF8_MAX_BYTES, never past the end. */
+static int pattern_avail(const char *p)
+{
+ int k = 0;
+
+ while (k < E_UTF8_MAX_BYTES && p[k] != '\0')
+  k++;
+ return(k);
+}
+
+/** pattern_glyph_bytes - The bytes of the character at @p (one for a byte that is no character). */
+static int pattern_glyph_bytes(const char *p)
+{
+ return(e_utf8_seq_len((const unsigned char *)p, pattern_avail(p)));
 }
 
 /**
- * standins_write - Write the engine's text of a row and its two column tables.
- *
- * A column inside a glyph that was replaced is the glyph's start for the
- * engine; a column inside a stand-in is no column of the row.  The buffers
- * hold what standins_measure said.
+ * pattern_fold_literal - Write the glyph at @p as the engine reads it.
+ * Return: where the next piece starts.
  */
-static void standins_write(EngineText *t, const unsigned char *row, int len)
+static const char *pattern_fold_literal(const RowfindCache *c, const char *p, PatternBuf *out)
 {
- int i = 0, e = 0, n, cp, k, m;
+ unsigned char bytes[E_UTF8_MAX_BYTES];
+ int n, m = engine_glyph(c, (const unsigned char *)p, pattern_avail(p), &n, bytes);
+
+ patbuf_add(out, (const char *)bytes, (size_t)m);
+ return(p + n);
+}
+
+/**
+ * pattern_fold_escape - Write a backslash and what it escapes.
+ * @p: at the backslash.
+ *
+ * What an ASCII byte after a backslash means is the engine's (`\w`, `\b`, `\1`,
+ * and whatever a system adds), so it is copied and never folded: `\W` stays
+ * `\W`.  A character beyond ASCII after a backslash is a literal and is read
+ * as any literal.
+ * Return: where the next piece starts.
+ */
+static const char *pattern_fold_escape(const RowfindCache *c, const char *p, PatternBuf *out)
+{
+ if (p[1] == '\0')
+ {
+  patbuf_add(out, p, 1);
+  return(p + 1);
+ }
+ if ((unsigned char)p[1] < ROWFIND_FIRST_NON_ASCII)
+ {
+  patbuf_add(out, p, 2);
+  return(p + 2);
+ }
+ patbuf_add(out, p, 1);
+ return(pattern_fold_literal(c, p + 1, out));
+}
+
+/**
+ * bracket_member_end - The end of the member of a bracket that starts at @q.
+ *
+ * `[:name:]`, `[=x=]` and `[.x.]` are one member each; anything else is one
+ * character.
+ */
+static const char *bracket_member_end(const char *q)
+{
+ const char *r;
+
+ if (q[0] == '[' && (q[1] == ':' || q[1] == '=' || q[1] == '.'))
+ {
+  r = q + 2;
+  while (*r != '\0' && !(*r == q[1] && r[1] == ']'))
+   r++;
+  return(*r == '\0' ? r : r + 2);
+ }
+ return(q + pattern_glyph_bytes(q));
+}
+
+/**
+ * bracket_insert_point - Where members may be added to the bracket [@p, @end).
+ *
+ * Before the closing `]`, or before the last member when that is a hyphen
+ * standing alone: `[A-]` takes `a` as `[Aa-]`, and `[+--]` (a range that ends
+ * in a hyphen) takes it at the end.  A hyphen between two members is a range,
+ * so the walk reads a range as one member.
+ */
+static const char *bracket_insert_point(const char *p, const char *end)
+{
+ const char *closing = end - 1, *q = p + 1, *start, *e, *last = NULL;
+ int lone = 0;
+
+ if (*q == '^')
+  q++;
+ while (q < closing)
+ {
+  start = q;
+  e = bracket_member_end(q);
+  if (*e == '-' && e + 1 < closing)
+   e = bracket_member_end(e + 1);
+  last = start;
+  lone = (e == start + 1 && *start == '-');
+  q = e;
+ }
+ return(lone ? last : closing);
+}
+
+/**
+ * bracket_holds - Does the compiled bracket @re match the character @cp whole?
+ *
+ * One direct call of the engine over the few bytes of the character, asking
+ * for the whole match only; a match that covers part of the character (a bytes
+ * engine reads half of one) or none of it is "no".
+ */
+static int bracket_holds(const RowfindCache *c, const regex_t *re, int cp)
+{
+ unsigned char bytes[E_UTF8_MAX_BYTES + 1];
+ RowSearch x;
+ int n = e_utf8_encode(cp, bytes), so, eo;
+
+ bytes[n] = 0;
+ memset(&x, 0, sizeof(x));
+ x.eng = bytes;
+ x.eng_len = n;
+ x.row = bytes;
+ x.len = n;
+ x.kind = WPE_ROW_STARTS_LINE | WPE_ROW_ENDS_LINE;
+ if (engine_match_direct(c, re, &x, 0, 0, &so, &eo) != 0)
+  return(0);
+ return(so == 0 && eo == n);
+}
+
+/** image_order - qsort's order of two folds. */
+static int image_order(const void *a, const void *b)
+{
+ int x = *(const int *)a, y = *(const int *)b;
+
+ return((x > y) - (x < y));
+}
+
+/**
+ * images_unique - Drop the repeats of a sorted list of folds (several
+ * characters share one fold, so a bracket would name it twice).
+ * Return: how many are left.
+ */
+static int images_unique(int *images, int count)
+{
+ int k, kept = 0;
+
+ for (k = 0; k < count; k++)
+  if (kept == 0 || images[kept - 1] != images[k])
+   images[kept++] = images[k];
+ return(kept);
+}
+
+/**
+ * bracket_add_image - Keep the fold of @cp when the bracket holds @cp and not its fold.
+ * @images, @count: the folds kept so far.
+ */
+static void bracket_add_image(const RowfindCache *c, const regex_t *re, int cp, int *images,
+                              int *count)
+{
+ int image = wpe_rowfind_fold(cp);
+
+ if (bracket_holds(c, re, cp) && !bracket_holds(c, re, image))
+  images[(*count)++] = image;
+}
+
+/**
+ * bracket_images - The folds a bracket must gain, sorted, each once.
+ * @re: the bracket without its `^`, compiled case-sensitively.
+ * @images: room for every character the table folds and every ASCII capital.
+ * Return: how many.
+ *
+ * The row holds only folded characters, so a folded character matches a
+ * bracket when some character that folds to it is a member.  The engine says
+ * what a member is (a range in its own order, a class by its locale), and the
+ * folds of those members are added: `[A-Z]` also finds `k` and the Kelvin
+ * sign's fold, and `[[:upper:]]` every letter that has another case.  A bytes
+ * engine holds no multibyte member, so there only the ASCII capitals count.
+ */
+static int bracket_images(const RowfindCache *c, const regex_t *re, int *images)
+{
+ int count = 0, k;
+
+ for (k = 'A'; k < 'A' + ROWFIND_ASCII_CAPITALS; k++)
+  bracket_add_image(c, re, k, images, &count);
+ if (c->reads_utf8)
+ {
+  for (k = 0; k < (int)WPE_ROWFIND_FOLD_TABLE_SIZE; k++)
+   bracket_add_image(c, re, (int)wpe_rowfind_fold_table[k].cp, images, &count);
+ }
+ qsort(images, (size_t)count, sizeof(int), image_order);
+ return(images_unique(images, count));
+}
+
+/**
+ * bracket_emit - Write the bracket [@p, @end) with the folds in @images added.
+ */
+static void bracket_emit(const char *p, const char *end, const int *images, int count,
+                         PatternBuf *out)
+{
+ const char *at = bracket_insert_point(p, end);
+ unsigned char bytes[E_UTF8_MAX_BYTES];
+ int k, n;
+
+ patbuf_add(out, p, (size_t)(at - p));
+ for (k = 0; k < count; k++)
+ {
+  n = e_utf8_encode(images[k], bytes);
+  patbuf_add(out, (const char *)bytes, (size_t)n);
+ }
+ patbuf_add(out, at, (size_t)(end - at));
+}
+
+/**
+ * pattern_fold_bracket - Write a bracket expression closed over the fold.
+ * @p: at the `[`.
+ *
+ * The bracket without its `^` is compiled alone, case-sensitively, and asked
+ * about each character the table folds (bracket_images); the folds it lacks
+ * are added before its end, and a `^` stays where it was, so a negated
+ * bracket negates the closed set.  A bracket the engine does not compile is
+ * copied as it is: the whole text then fails with the engine's own words.
+ * Return: where the next piece starts.
+ */
+static const char *pattern_fold_bracket(RowfindCache *c, const char *p, PatternBuf *out)
+{
+ const char *end = ere_skip_bracket(p), *body = p + 1 + (p[1] == '^');
+ size_t body_len = (size_t)(end - body);
+ char *alone = malloc(body_len + 2);
+ int *images = malloc((WPE_ROWFIND_FOLD_TABLE_SIZE + ROWFIND_ASCII_CAPITALS) * sizeof(int));
+ regex_t re;
+ int count = 0;
+
+ if (alone == NULL || images == NULL)
+  out->failed = 1;
+ else
+ {
+  alone[0] = '[';
+  memcpy(alone + 1, body, body_len);
+  alone[body_len + 1] = '\0';
+  if (end - p < 3 || engine_compile_pattern(c, &re, alone) != 0)
+   count = -1;
+  else
+  {
+   count = bracket_images(c, &re, images);
+   regfree(&re);
+  }
+ }
+ if (count > 0)
+  bracket_emit(p, end, images, count, out);
+ else
+  patbuf_add(out, p, (size_t)(end - p));
+ free(alone);
+ free(images);
+ return(end);
+}
+
+/**
+ * pattern_fold - Write the Find text with every character as the engine reads it.
+ * @in: the text, with its stand-ins; @out: receives it.
+ *
+ * Each literal is written by engine_glyph, so it is made as the row's
+ * characters are.  What the engine's syntax means is never folded: an escape,
+ * a word edge, a repeat count, and the structure of a bracket (see
+ * pattern_fold_bracket).
+ */
+static void pattern_fold(RowfindCache *c, const char *in, PatternBuf *out)
+{
+ const char *p = in;
+
+ while (*p != '\0' && !out->failed)
+ {
+  if (strncmp(p, ERE_WORD_START, ERE_WORD_EDGE_LEN) == 0 ||
+      strncmp(p, ERE_WORD_END, ERE_WORD_EDGE_LEN) == 0)
+  {
+   patbuf_add(out, p, ERE_WORD_EDGE_LEN);
+   p += ERE_WORD_EDGE_LEN;
+  }
+  else if (*p == '[')
+   p = pattern_fold_bracket(c, p, out);
+  else if (*p == '\\')
+   p = pattern_fold_escape(c, p, out);
+  else
+   p = pattern_fold_literal(c, p, out);
+ }
+}
+
+/**
+ * pattern_for_engine - Make the cache's pattern: the Find text, escaped when
+ * it is a plain text, with its stand-ins when the engine reads UTF-8, and
+ * with its fold when Case sensitive is off.
+ * Return: 0 made, else REG_ESPACE (no memory, or a text that outgrew
+ * ROWFIND_FOLDED_PATTERN_MAX once its brackets were closed over the fold).
+ */
+static int pattern_for_engine(RowfindCache *c)
+{
+ char plain[ROWFIND_ESCAPED_MAX], stand[ROWFIND_PATTERN_MAX];
+ const char *text = plain;
+ PatternBuf b;
+
+ memset(&b, 0, sizeof(b));
+ if (c->bits & FIND_REGULAR)
+  snprintf(plain, sizeof(plain), "%s", c->text);
+ else
+  pattern_escape(c->text, plain);
+ if (c->reads_utf8)
+ {
+  pattern_standins(c, plain, stand);
+  text = stand;
+ }
+ patbuf_add(&b, "", 0);
+ if (c->folds)
+  pattern_fold(c, text, &b);
+ else
+  patbuf_add(&b, text, strlen(text));
+ if (b.failed)
+ {
+  free(b.buf);
+  return(REG_ESPACE);
+ }
+ c->pattern = b.buf;
+ return(0);
+}
+
+/**
+ * engine_len_add - Add @bytes to the engine text's length @e unless it would
+ * pass ROWFIND_ENGINE_MAX.
+ * Return: 1 added, 0 not (the row's text is too long).
+ *
+ * The sum is a size_t and is compared before it is made, so no row, however
+ * long, can wrap it.
+ */
+static int engine_len_add(size_t *e, int bytes)
+{
+ if ((size_t)bytes > (size_t)ROWFIND_ENGINE_MAX || *e > (size_t)ROWFIND_ENGINE_MAX - (size_t)bytes)
+  return(0);
+ *e += (size_t)bytes;
+ return(1);
+}
+
+/**
+ * ascii_run - How many bytes at @s, up to @avail, are ASCII.
+ * @capitals: receives 1 when one of them is a capital letter.
+ *
+ * A row is mostly ASCII, and an ASCII byte is its own glyph whatever the
+ * locale, so the owner takes a whole run at once and Change All over a file
+ * does not pay a call for each byte.
+ */
+static int ascii_run(const unsigned char *s, int avail, int *capitals)
+{
+ int k = 0;
+
+ *capitals = 0;
+ while (k < avail && s[k] < ROWFIND_FIRST_NON_ASCII)
+ {
+  if (s[k] >= 'A' && s[k] <= 'Z')
+   *capitals = 1;
+  k++;
+ }
+ return(k);
+}
+
+/* What the engine's text of a row is, measured. */
+typedef struct {
+ int eng_len;                       /* the bytes of the engine's text */
+ int rewritten;                     /* some glyph reads as other bytes than its own */
+ int resized;                       /* some glyph reads as another number of bytes */
+} EngineMeasure;
+
+/**
+ * engine_text_measure - Measure the engine's text of a row, with no allocation.
+ * @m: receives the length and whether the text is the row, the row with other
+ * bytes of the same lengths, or a text whose columns move.
+ * Return: 1 measured, 0 when the text is longer than ROWFIND_ENGINE_MAX: Find
+ * then says "no hit on this row" and does not stop.
+ */
+static int engine_text_measure(const RowfindCache *c, const unsigned char *row, int len,
+                               EngineMeasure *m)
+{
+ int i = 0, n, bytes_out, run, capitals;
+ size_t e = 0;
+ unsigned char bytes[E_UTF8_MAX_BYTES];
+
+ m->rewritten = 0;
+ m->resized = 0;
+ while (i < len)
+ {
+  run = ascii_run(row + i, len - i, &capitals);
+  if (run > 0)
+  {
+   if (!engine_len_add(&e, run))
+    return(0);
+   if (capitals && c->folds)
+    m->rewritten = 1;
+   i += run;
+   continue;
+  }
+  bytes_out = engine_glyph(c, row + i, len - i, &n, bytes);
+  if (!engine_len_add(&e, bytes_out))
+   return(0);
+  if (glyph_was_rewritten(row + i, n, bytes, bytes_out))
+   m->rewritten = 1;
+  if (bytes_out != n)
+   m->resized = 1;
+  i += n;
+ }
+ m->eng_len = (int)e;
+ return(1);
+}
+
+/** engine_write_ascii - Write @n ASCII bytes of a row as the engine reads them: as their fold, or as they are. */
+static void engine_write_ascii(const RowfindCache *c, unsigned char *out, const unsigned char *s,
+                               int n)
+{
+ int k;
+
+ if (!c->folds)
+ {
+  memcpy(out, s, (size_t)n);
+  return;
+ }
+ for (k = 0; k < n; k++)
+  out[k] = (unsigned char)wpe_rowfind_fold(s[k]);
+}
+
+/**
+ * tables_note_same - Record a run of glyphs the engine reads as bytes of the
+ * same number: every column of it has its own column on the other side.
+ * @i, @n: the run's start and bytes in the row; @e: its start in the engine's text.
+ */
+static void tables_note_same(EngineText *t, int i, int n, int e)
+{
+ int k;
+
+ for (k = 0; k < n; k++)
+ {
+  t->to_engine[i + k] = e + k;
+  t->to_row[e + k] = i + k;
+ }
+}
+
+/**
+ * tables_note_rewritten - Record a glyph the engine reads as other bytes.
+ * @m: the bytes the engine reads for it.
+ *
+ * Every column of the glyph is its start for the engine, and only the start
+ * of what the engine reads is a column of the row: an answer that starts or
+ * ends inside it is no answer.
+ */
+static void tables_note_rewritten(EngineText *t, int i, int n, int e, int m)
+{
+ int k;
+
+ for (k = 0; k < n; k++)
+  t->to_engine[i + k] = e;
+ t->to_row[e] = i;
+ for (k = 1; k < m; k++)
+  t->to_row[e + k] = ROWFIND_NO_COLUMN;
+}
+
+/**
+ * engine_text_write - Write the engine's text of a row, and its two column
+ * tables when a glyph changed its number of bytes.
+ * @tables: 1 to write the tables, 0 when the columns are the row's.
+ *
+ * A column inside a glyph that was rewritten is the glyph's start for the
+ * engine; a column inside what the engine reads for it is no column of the
+ * row.  A glyph read as itself keeps every column of its own.  The buffers
+ * hold what engine_text_measure said.
+ */
+static void engine_text_write(const RowfindCache *c, EngineText *t, const unsigned char *row,
+                              int len, int tables)
+{
+ int i = 0, e = 0, n, m, run, capitals;
  unsigned char bytes[E_UTF8_MAX_BYTES];
 
  while (i < len)
  {
-  if (standin_of_glyph(row + i, len - i, &n, &cp))
+  run = ascii_run(row + i, len - i, &capitals);
+  if (run > 0)
   {
-   m = e_utf8_encode(cp, bytes);
-   for (k = 0; k < n; k++)
-    t->to_engine[i + k] = e;
-   for (k = 0; k < m; k++)
-   {
-    t->eng[e + k] = bytes[k];
-    t->to_row[e + k] = (k == 0) ? i : ROWFIND_NO_COLUMN;
-   }
-   e += m;
+   engine_write_ascii(c, t->eng + e, row + i, run);
+   if (tables)
+    tables_note_same(t, i, run, e);
+   e += run;
+   i += run;
+   continue;
   }
-  else
-  {
-   for (k = 0; k < n; k++)
-   {
-    t->to_engine[i + k] = e + k;
-    t->eng[e + k] = row[i + k];
-    t->to_row[e + k] = i + k;
-   }
-   e += n;
-  }
+  m = engine_glyph(c, row + i, len - i, &n, bytes);
+  memcpy(t->eng + e, bytes, (size_t)m);
+  if (tables && m != n)
+   tables_note_rewritten(t, i, n, e, m);
+  else if (tables)
+   tables_note_same(t, i, n, e);
+  e += m;
   i += n;
  }
- t->to_engine[len] = e;
- t->to_row[e] = len;
+ if (tables)
+ {
+  t->to_engine[len] = e;
+  t->to_row[e] = len;
+ }
  t->eng[e] = 0;
  t->eng_len = e;
 }
@@ -731,16 +1300,16 @@ static int text_keep_source(EngineText *t, const unsigned char *row, int len)
  return(1);
 }
 
-/** text_make_engine - Make the engine's text and the tables of a row that has stand-ins. */
-static int text_make_engine(EngineText *t, const unsigned char *row, int len, int eng_len)
+/**
+ * text_make_tables - Make room for the two column tables of a row whose
+ * engine text moves its columns.
+ * Return: 1 made, 0 when memory is short.
+ */
+static int text_make_tables(EngineText *t, int len, int eng_len)
 {
- void *eng = grown(t->eng, &t->eng_size, (size_t)eng_len + 1, 1);
- void *to_engine, *to_row;
+ void *to_engine = grown(t->to_engine, &t->to_engine_size, (size_t)len + 1, sizeof(int));
+ void *to_row;
 
- if (eng == NULL)
-  return(0);
- t->eng = eng;
- to_engine = grown(t->to_engine, &t->to_engine_size, (size_t)len + 1, sizeof(int));
  if (to_engine == NULL)
   return(0);
  t->to_engine = to_engine;
@@ -748,7 +1317,24 @@ static int text_make_engine(EngineText *t, const unsigned char *row, int len, in
  if (to_row == NULL)
   return(0);
  t->to_row = to_row;
- standins_write(t, row, len);
+ return(1);
+}
+
+/**
+ * text_make_engine - Make the engine's text of a row that is read as other
+ * bytes than its own, and the tables when its columns move.
+ */
+static int text_make_engine(const RowfindCache *c, EngineText *t, const unsigned char *row, int len,
+                            const EngineMeasure *m)
+{
+ void *eng = grown(t->eng, &t->eng_size, (size_t)m->eng_len + 1, 1);
+
+ if (eng == NULL)
+  return(0);
+ t->eng = eng;
+ if (m->resized && !text_make_tables(t, len, m->eng_len))
+  return(0);
+ engine_text_write(c, t, row, len, m->resized);
  return(1);
 }
 
@@ -756,25 +1342,49 @@ static int text_make_engine(EngineText *t, const unsigned char *row, int len, in
  * text_rebuild - Make the engine's text of a row the saved one is not of.
  * Return: 1 made, 0 when the row is too long for its columns or memory is
  * short: Find then says "no hit on this row" and does not stop.
+ *
+ * A row the engine reads as it is (no stray byte, and every character its own
+ * fold) is read in place.  Its source is saved only when it is short
+ * (ROWFIND_SOURCE_KEEP_MAX), so that a backward search over a line, which
+ * calls once for each hit, finds it current by a compare instead of
+ * measuring it again; a longer row saves nothing, so a very long ASCII row
+ * costs no second copy of itself, and is measured again on the next call
+ * (one pass over it).  A row the engine reads as other bytes always keeps its
+ * source: its engine text, and its tables when a glyph changed its number of
+ * bytes, are what the next call reuses.
  */
-static int text_rebuild(EngineText *t, const unsigned char *row, int len)
+static int text_rebuild(const RowfindCache *c, EngineText *t, const unsigned char *row, int len)
 {
- int count, eng_len;
+ EngineMeasure m;
 
  t->valid = 0;
- if (len > ROWFIND_ROW_MAX)
+ t->eng_is_row = 1;
+ t->has_columns = 0;
+ if (!engine_text_measure(c, row, len, &m))
   return(0);
- eng_len = standins_measure(row, len, &count);
+ if (!m.rewritten)
+ {
+  t->valid = (len <= ROWFIND_SOURCE_KEEP_MAX && text_keep_source(t, row, len));
+  return(1);
+ }
  if (!text_keep_source(t, row, len))
   return(0);
- t->mapped = (count > 0);
- if (t->mapped && !text_make_engine(t, row, len, eng_len))
+ if (!text_make_engine(c, t, row, len, &m))
   return(0);
+ t->eng_is_row = 0;
+ t->has_columns = m.resized;
  t->valid = 1;
  return(1);
 }
 
-/** text_is_current - Is the saved engine text the one of exactly this row? */
+/**
+ * text_is_current - Is the saved engine text the one of exactly this row?
+ *
+ * Only after the bytes of the saved source equal the row's: a length match
+ * says nothing, since a row of the same length with other bytes may or may
+ * not need stand-ins.  A row too long to keep saved nothing and is never
+ * current.
+ */
 static int text_is_current(const EngineText *t, const unsigned char *row, int len)
 {
  if (!t->valid || t->src_len != len)
@@ -804,9 +1414,10 @@ static void text_release(EngineText *t)
  * tables.
  *
  * Every call of the engine on the row, every window of a backward search,
- * reads this one text, so a row never reads two ways.  A row with no glyph that
- * needs a stand-in, and every row where the engine reads bytes, is read as it
- * is.
+ * reads this one text, so a row never reads two ways.  A row the engine reads
+ * as it is, on every engine, is read in place; a row it reads as other bytes
+ * (a stand-in, a fold) is read from the owner's text, on every engine, bytes
+ * engines included.
  * Return: 1 ready, 0 no hit on this row (too long, or memory is short).
  */
 static int row_for_engine(const RowfindCache *c, const unsigned char *row, int len, RowSearch *x)
@@ -815,16 +1426,17 @@ static int row_for_engine(const RowfindCache *c, const unsigned char *row, int l
  x->eng_len = len;
  x->to_engine = NULL;
  x->to_row = NULL;
- if (!c->reads_utf8)
-  return(1);
- if (!text_is_current(&g_text, row, len) && !text_rebuild(&g_text, row, len))
+ if (!text_is_current(&g_text, row, len) && !text_rebuild(c, &g_text, row, len))
   return(0);
- if (!g_text.mapped)
+ if (g_text.eng_is_row)
   return(1);
  x->eng = g_text.eng;
  x->eng_len = g_text.eng_len;
- x->to_engine = g_text.to_engine;
- x->to_row = g_text.to_row;
+ if (g_text.has_columns)
+ {
+  x->to_engine = g_text.to_engine;
+  x->to_row = g_text.to_row;
+ }
  return(1);
 }
 
@@ -901,11 +1513,19 @@ static int engine_compile(RowfindCache *c)
  */
 static int context_compile(RowfindCache *c)
 {
- char wrapped[ROWFIND_CONTEXT_PATTERN_MAX];
+ char *wrapped = malloc(strlen(c->pattern) + ROWFIND_CONTEXT_WRAP_BYTES);
+ int refused;
 
  g_context_builds++;
- if (pattern_with_context(c->pattern, wrapped) != 0 ||
-     engine_compile_pattern(c, &c->ctx_re, wrapped) != 0)
+ if (wrapped == NULL)
+ {
+  pattern_failed_note();
+  return(ROWFIND_CONTEXT_REFUSED);
+ }
+ refused = pattern_with_context(c->pattern, wrapped) != 0 ||
+           engine_compile_pattern(c, &c->ctx_re, wrapped) != 0;
+ free(wrapped);
+ if (refused)
  {
   refusal_note(ROWFIND_NO_CONTEXT_SENTENCE);
   return(ROWFIND_CONTEXT_REFUSED);
@@ -965,8 +1585,8 @@ static int cache_build(RowfindCache *c, const FIND *fd)
  c->bits = fd->sw & FIND_COMPILE_BITS;
  c->valid = 1;
  c->cflags = WPE_ROWFIND_CFLAGS(c->bits);
+ c->folds = !(c->bits & FIND_CASE_SENSITIVE);
  engine_choose_reading(c);
- pattern_for_engine(c);
  refusal = wpe_rowfind_refuses(c->text, c->bits);
  if (refusal != 0)
  {
@@ -977,7 +1597,11 @@ static int cache_build(RowfindCache *c, const FIND *fd)
   c->failed = 1;
   return(0);
  }
- rc = engine_compile(c);
+ rc = pattern_for_engine(c);
+ if (rc != 0)
+  pattern_failed_note();
+ else
+  rc = engine_compile(c);
  if (rc == 0)
   rc = context_prepare(c);
  c->failed = (rc != 0);
@@ -1031,14 +1655,45 @@ static int engine_column(const RowSearch *x, int pos)
 }
 
 /**
+ * answer_inside_glyph - What an answer that starts or ends where the engine's
+ * text has no column of the row is.
+ * @ecol_so: the engine column the answer starts at.
+ * @so, @eo: receive, for a bytes engine, the start of the glyph the answer
+ * begins in (both).
+ * Return: ROWFIND_INSIDE_GLYPH for an engine that reads bytes, else
+ * ROWFIND_BAD_ANSWER.
+ *
+ * The engine's text of a glyph that changed its length has only its first
+ * byte marked with a row column; the glyph starts at the nearest column
+ * before @ecol_so that is marked.
+ */
+static int answer_inside_glyph(const RowSearch *x, int ecol_so, int *so, int *eo)
+{
+ if (!x->reads_bytes)
+  return(ROWFIND_BAD_ANSWER);
+ while (ecol_so > 0 && x->to_row[ecol_so] == ROWFIND_NO_COLUMN)
+  ecol_so--;
+ *so = x->to_row[ecol_so];
+ *eo = *so;
+ return(ROWFIND_INSIDE_GLYPH);
+}
+
+/**
  * answer_to_row - Turn the engine's match into columns of the row.
  * @base: the engine column the match's columns count from (0 with a range, the
  * start of the copy without one).
  *
- * An engine column inside a stand-in has no column of the row: an answer that
- * starts or ends there is no answer, so a hit never lies inside a character the
- * owner made up.  The columns are in the range the caller checked.
- * Return: 0 the columns are in @so and @eo, else ROWFIND_BAD_ANSWER.
+ * An engine column inside what the engine reads for a glyph (a stand-in, a
+ * fold) has no column of the row: an answer that starts or ends there is no
+ * answer, so a hit never lies inside a character the owner made up.  An
+ * engine that reads characters never gives one, so from it the answer is
+ * wrong and the row is given up; an engine that reads bytes gives one in the
+ * ordinary way (`.` matches the middle of a folded letter), so there @so
+ * receives the start of the glyph the answer begins in and the search goes on
+ * after it, as it goes on after any answer that is no hit.  The columns are
+ * in the range the caller checked.
+ * Return: 0 the columns are in @so and @eo, ROWFIND_INSIDE_GLYPH for a bytes
+ * engine's answer inside a glyph, else ROWFIND_BAD_ANSWER.
  */
 static int answer_to_row(const RowSearch *x, int base, const regmatch_t *m, int *so, int *eo)
 {
@@ -1049,7 +1704,7 @@ static int answer_to_row(const RowSearch *x, int base, const regmatch_t *m, int 
   *so = x->to_row[ecol_so];
   *eo = x->to_row[ecol_eo];
   if (*so == ROWFIND_NO_COLUMN || *eo == ROWFIND_NO_COLUMN)
-   return(ROWFIND_BAD_ANSWER);
+   return(answer_inside_glyph(x, ecol_so, so, eo));
   return(0);
  }
  *so = ecol_so;
@@ -1057,9 +1712,22 @@ static int answer_to_row(const RowSearch *x, int base, const regmatch_t *m, int 
  return(0);
 }
 
-/* What the byte of the engine's text at the start of a call is. */
-#define ROWFIND_START_IS_TEXT    0   /* the first byte of what the pattern reads */
-#define ROWFIND_START_IS_CONTEXT 1   /* the character the context expression takes */
+/**
+ * engine_groups - How many groups a call of the engine asks for.
+ * @lead: what the byte at the start of the call is.
+ *
+ * The one place the group count is decided, so no caller can pick a value
+ * that glibc answers wrongly for a back-reference (see ROWFIND_CONTEXT_GROUPS):
+ * a call on the user's own expression asks for the whole match only, and a
+ * call on the context expression asks for every group it can hold, so a Find
+ * with a back-reference finds what it should whichever path it takes.
+ */
+static size_t engine_groups(int lead)
+{
+ if (lead == ROWFIND_START_IS_CONTEXT)
+  return(ROWFIND_CONTEXT_GROUPS);
+ return(1);
+}
 
 #ifdef WPE_ROWFIND_STARTEND
 /**
@@ -1072,13 +1740,12 @@ static int answer_to_row(const RowSearch *x, int base, const regmatch_t *m, int 
  * whether it does).
  */
 static int engine_regexec(const regex_t *re, const RowSearch *x, int start, int flags,
-                          int lead, size_t nmatch, regmatch_t *m, int *base)
+                          int lead, regmatch_t *m, int *base)
 {
- (void)lead;
  *base = 0;
  m[0].rm_so = start;
  m[0].rm_eo = x->eng_len;
- return(regexec(re, (const char *)x->eng, nmatch, m, flags | REG_STARTEND));
+ return(regexec(re, (const char *)x->eng, engine_groups(lead), m, flags | REG_STARTEND));
 }
 #else
 /**
@@ -1096,7 +1763,7 @@ static int engine_regexec(const regex_t *re, const RowSearch *x, int start, int 
  * that is no word and no line break.
  */
 static int engine_regexec(const regex_t *re, const RowSearch *x, int start, int flags,
-                          int lead, size_t nmatch, regmatch_t *m, int *base)
+                          int lead, regmatch_t *m, int *base)
 {
  size_t tail = (size_t)(x->eng_len - start);
  void *copy = grown(g_scratch, &g_scratch_size, tail + 1, 1);
@@ -1109,7 +1776,7 @@ static int engine_regexec(const regex_t *re, const RowSearch *x, int start, int 
  if (lead == ROWFIND_START_IS_CONTEXT && tail > 0 && g_scratch[0] == '\0')
   g_scratch[0] = ROWFIND_NUL_STAND_IN;
  *base = start;
- return(regexec(re, g_scratch, nmatch, m, flags));
+ return(regexec(re, g_scratch, engine_groups(lead), m, flags));
 }
 #endif
 
@@ -1119,13 +1786,13 @@ static int engine_regexec(const regex_t *re, const RowSearch *x, int start, int 
  * @re: the compiled search, or its context expression.
  * @flags: REG_NOTBOL and REG_NOTEOL as the row's kind says.
  * @lead: what the byte at @start is (ROWFIND_START_IS_TEXT or _CONTEXT).
- * @nmatch, @m: how many groups to ask for and where they are put; their
- * columns count from @base.
+ * @m: where the groups are put, as many as engine_groups(@lead) says; their
+ * columns count from @base.  The caller never chooses the count.
  * @base: receives the engine column the columns of @m count from.
  * Return: regexec's code (0 a match, REG_NOMATCH, or a refusal).
  */
 static int engine_exec(const RowfindCache *c, const regex_t *re, const RowSearch *x, int start,
-                       int flags, int lead, size_t nmatch, regmatch_t *m, int *base)
+                       int flags, int lead, regmatch_t *m, int *base)
 {
  int rc;
 #ifdef WPE_ROWFIND_LOCALES
@@ -1133,7 +1800,7 @@ static int engine_exec(const RowfindCache *c, const regex_t *re, const RowSearch
  int entered = ctype_enter(c->ctype, &prev);
 #endif
 
- rc = engine_regexec(re, x, start, flags, lead, nmatch, m, base);
+ rc = engine_regexec(re, x, start, flags, lead, m, base);
 #ifdef WPE_ROWFIND_LOCALES
  ctype_leave(entered, prev);
 #else
@@ -1144,6 +1811,8 @@ static int engine_exec(const RowfindCache *c, const regex_t *re, const RowSearch
 
 /**
  * engine_match_direct - Ask the engine for the first match from byte @pos.
+ * @re: the compiled expression to ask (the search, or a bracket the owner
+ * asks about one character, see bracket_holds).
  * @so, @eo: receive the match's columns of the whole row.
  * Return: 0 a match, else regexec's code, or ROWFIND_BAD_ANSWER when the
  * engine said it matched outside the range or inside a stand-in.
@@ -1151,13 +1820,13 @@ static int engine_exec(const RowfindCache *c, const regex_t *re, const RowSearch
  * The engine is asked from @pos itself: at column 0, with no \b to read, or
  * where it still sees the text before the start.
  */
-static int engine_match_direct(RowfindCache *c, const RowSearch *x, int pos, int flags,
-                               int *so, int *eo)
+static int engine_match_direct(const RowfindCache *c, const regex_t *re, const RowSearch *x,
+                               int pos, int flags, int *so, int *eo)
 {
  regmatch_t m[1];
  int base, rc, epos = engine_column(x, pos);
 
- rc = engine_exec(c, &c->re, x, epos, flags, ROWFIND_START_IS_TEXT, 1, m, &base);
+ rc = engine_exec(c, re, x, epos, flags, ROWFIND_START_IS_TEXT, m, &base);
  /* the check is on the engine's own type, before the cast to int */
  if (rc == 0 && !answer_in_range(m[0].rm_so, m[0].rm_eo, epos - base, x->eng_len - base))
   rc = ROWFIND_BAD_ANSWER;
@@ -1230,13 +1899,18 @@ static int engine_match_with_context(RowfindCache *c, const RowSearch *x, int po
  int base, rc, epos = engine_column(x, pos), start = engine_char_before(c, x, epos);
 
  rc = engine_exec(c, &c->ctx_re, x, start, flags | REG_NOTBOL, ROWFIND_START_IS_CONTEXT,
-                  ROWFIND_CONTEXT_GROUPS, m, &base);
+                  m, &base);
  if (rc == 0 && !context_answer_valid(c, x, base, epos, m))
   rc = ROWFIND_BAD_ANSWER;
  if (rc == 0)
   rc = answer_to_row(x, base, &m[1], so, eo);
  return(rc);
 }
+
+/* What engine_match says. */
+#define ENGINE_NONE   0   /* no match on this row from here */
+#define ENGINE_MATCH  1   /* a match, its columns are the row's */
+#define ENGINE_INSIDE 2   /* a bytes engine's match inside one glyph's text: no hit, go on after it */
 
 /** goes_on_forward - Is this a forward search going on from a hit? */
 static int goes_on_forward(const RowSearch *x)
@@ -1251,14 +1925,17 @@ static int goes_on_forward(const RowSearch *x)
  * forward search that goes on from a hit has passed the start of the line,
  * so ^ is not there for it either: Change All of `^a` with nothing on "aab"
  * leaves "ab", as sed and Vim do, and `^.` takes one character, not the line.
- * Any answer that is neither a match nor "no match" (a match outside the row
- * or inside a stand-in) is no match on this row: the engine reads the row one
- * way, so there is no other reading to try.
+ * Any answer that is neither a match nor "no match" (a match outside the row,
+ * or inside what a character-reading engine was given for one glyph) is no
+ * match on this row: the engine reads the row one way, so there is no other
+ * reading to try.  A bytes engine's match inside the folded text of one glyph
+ * is no hit, but the search goes on after that glyph (ENGINE_INSIDE, @so at
+ * the glyph's start).
  * A \b, \B, \< or \> at a start inside the row is judged with the character
  * before it on every system: where the engine loses that text the owner
  * hands it over (engine_match_with_context), so the answer at a start is the
  * answer the engine gives reading the row from its first column.
- * Return: 1 a match, 0 none.
+ * Return: ENGINE_MATCH a match, ENGINE_INSIDE no hit and go on, ENGINE_NONE none.
  */
 static int engine_match(RowfindCache *c, const RowSearch *x, int pos, int *so, int *eo)
 {
@@ -1271,10 +1948,15 @@ static int engine_match(RowfindCache *c, const RowSearch *x, int pos, int *so, i
  if (pos > 0 && c->needs_context)
   rc = engine_match_with_context(c, x, pos, flags, so, eo);
  else
-  rc = engine_match_direct(c, x, pos, flags, so, eo);
+  rc = engine_match_direct(c, &c->re, x, pos, flags, so, eo);
+ if (rc == ROWFIND_INSIDE_GLYPH)
+  return(ENGINE_INSIDE);
  if (rc != 0)
+ {
   *so = *eo = 0;
- return(rc == 0);
+  return(ENGINE_NONE);
+ }
+ return(ENGINE_MATCH);
 }
 
 /* ---- what a hit may be ---- */
@@ -1371,15 +2053,16 @@ static int hit_acceptable(const RowSearch *x, int so, int eo, int from, int to)
 static int walk(RowfindCache *c, const RowSearch *x, int start, int from, int to,
                 int keep_last, WpeRowHit *hit)
 {
- int pos = start, so, eo, found = 0;
+ int pos = start, so, eo, found = 0, answer;
 
  while (pos <= x->len && pos <= to)
  {
-  if (!engine_match(c, x, pos, &so, &eo))
+  answer = engine_match(c, x, pos, &so, &eo);
+  if (answer == ENGINE_NONE)
    break;
   if (so > to)
    break;
-  if (hit_acceptable(x, so, eo, from, to))
+  if (answer == ENGINE_MATCH && hit_acceptable(x, so, eo, from, to))
   {
    hit->so = so;
    hit->eo = eo;
@@ -1466,6 +2149,7 @@ int wpe_rowfind_row(const FIND *fd, const unsigned char *row, int row_len,
  x.kind = kind;
  x.how = how;
  x.words = (fd->sw & FIND_WHOLE_WORDS) != 0;
+ x.reads_bytes = !g_cache.reads_utf8;
  if (from < 0)
   from = 0;
  if (to > row_len)
@@ -1491,6 +2175,23 @@ int wpe_rowfind_row(const FIND *fd, const unsigned char *row, int row_len,
 const char *wpe_rowfind_error(void)
 {
  return(g_has_error && g_cache.failed ? g_error : NULL);
+}
+
+/**
+ * wpe_rowfind_engine_pattern - The text the engine is compiled from for the
+ * Find text of @fd: escaped when it is a plain text, with its stand-ins and,
+ * with Case sensitive off, its fold.
+ * Return: the text, valid until the next call of the owner; NULL when the
+ * text is refused or does not compile.
+ *
+ * Read only, for the test: its reference runs the engine itself and must read
+ * the same pattern, which has its own rows.
+ */
+const char *wpe_rowfind_engine_pattern(const FIND *fd)
+{
+ if (fd->search[0] == '\0' || !cache_ensure(fd))
+  return(NULL);
+ return(g_cache.pattern);
 }
 
 /**

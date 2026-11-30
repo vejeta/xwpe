@@ -598,7 +598,7 @@ FMT|we_progn.c|e_show_nm_f|1|move
 FMT|we_render_cairo.c|cr_init_pango_font|1|move
 FMT|we_render_wayland.c|wl_render_init_font|1|move
 FMT|we_render_wayland.c|wpe_render_wayland_probe_cell|1|move
-FMT|we_rowfind.c|pattern_for_engine|2|move
+FMT|we_rowfind.c|pattern_for_engine|1|move
 FMT|we_rowfind.c|refusal_note|1|move
 FMT|we_startcmd.c|startcmd_piece|2|move
 FMT|we_startcmd.c|startcmd_save_file|1|move

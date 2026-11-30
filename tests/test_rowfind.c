@@ -62,7 +62,14 @@
  * is run by hand with rm_so = p and the match taken only if it starts at p;
  * the filters (scope, whole characters, words, empty hits, the row's kind)
  * are applied in plain code below.  The owner, which walks and doubles a
- * window, must give the same first (forward) or last (backward) hit.
+ * window, must give the same first (forward) or last (backward) hit.  With
+ * Case sensitive off the reference runs the engine case-sensitively over the
+ * owner's own pattern (wpe_rowfind_engine_pattern, which has rows of its own)
+ * and a row it folds itself with the table, keeping its own map of columns by
+ * character; the rows of casefold_rows pin the answers by name, and the
+ * brackets are checked by brute force against the answers with Case sensitive
+ * on.  An answer of a bytes engine inside one folded character is no hit and
+ * the reference goes on to the next start, as the owner does.
  *
  * ROWFIND_ITERS sets the random rows per pass (default 20000);
  * ROWFIND_NO_PERF=1 skips the speed bounds (a sanitizer build). */
@@ -70,6 +77,7 @@
    callers' pass. */
 #include <ctype.h>
 #include <langinfo.h>
+#include <limits.h>
 #include <locale.h>
 #include <regex.h>
 #include <stdint.h>
@@ -84,6 +92,7 @@
 #include <unistd.h>
 
 #include "../we_rowfind.h"
+#include "../we_rowfind_fold.h"
 #include "../we_utf8.h"
 #include "test_watchdog.h"
 
@@ -106,9 +115,8 @@
 
    Forcing WPE_HAS_REGEX_MULTIBYTE to 0 on glibc (a scratch config.h) gives
    the reject expectations only in the [C] and en_US.iso885915 passes.  Its
-   [C.UTF-8] pass fails ("." rejects half a character, "e acute ICASE is
-   bytes"), because glibc really reads characters there and the forced 0 is
-   false on glibc.  Those failures are the red proof that the fact's gate on
+   [C.UTF-8] pass fails ("." rejects half a character), because glibc really
+   reads characters there and the forced 0 is false on glibc.  Those failures are the red proof that the fact's gate on
    process_utf8() in engine_reads_chars is live; only OpenBSD, whose engine
    reads bytes under C.UTF-8 as well, runs that pass green. */
 #if defined(WPE_ROWFIND_NO_UTF8_CTYPE) || !TEST_HAS_LOCALES || !WPE_HAS_REGEX_MULTIBYTE
@@ -258,6 +266,7 @@ static void ref_ctype_leave(ref_ctype_t loc, ref_ctype_t prev)
 
 /* ---- the reference: the engine run by hand on every character start ---- */
 
+
 static int ref_is_start(const unsigned char *row, int len, int p)
 {
  return(e_utf8_glyph_floor(row, len, p) == p);
@@ -324,48 +333,58 @@ static void ref_text_alloc(RefText *t, int len)
  t->count = 0;
 }
 
-/** ref_text_same - The text as it is: where the engine reads bytes, a byte is one unit. */
-static void ref_text_same(const unsigned char *in, int len, RefText *t)
+/** ref_glyph_bytes - The bytes the reference gives the engine for the glyph at @in.
+ * @standins: the engine reads characters, so a glyph that is no character is
+ * a stand-in; @fold: Case sensitive is off, so a character is its fold.
+ * @n receives the glyph's bytes in the row; @repl receives 1 when the engine's
+ * bytes are not the glyph's own, and @standin 1 when it is a stand-in.
+ * Return: the bytes written to @bytes.  The fold is the table's, asked of
+ * wpe_rowfind_fold (it has its own rows); the rest is written here. */
+static int ref_glyph_bytes(const unsigned char *in, int avail, int standins, int fold, int *n,
+                           int *repl, int *standin, unsigned char bytes[E_UTF8_MAX_BYTES])
 {
- int i;
+ int cp = 0, cols, m, stand = standins ? ref_standin_for(in, avail, n) : 0;
 
- for (i = 0; i < len; i++)
+ *repl = 0;
+ *standin = 0;
+ if (stand != 0)
  {
-  t->eng[i] = in[i];
-  t->to_engine[i] = i;
-  t->to_row[i] = i;
+  *repl = 1;
+  *standin = 1;
+  return(e_utf8_encode(stand, bytes));
  }
- t->eng[len] = '\0';
- t->to_engine[len] = len;
- t->to_row[len] = len;
- t->eng_len = len;
+ *n = e_utf8_glyph_at(in, avail, &cp, &cols);
+ if (in[0] < 0x80)
+  cp = in[0];
+ if (cp != 0 && fold && wpe_rowfind_fold(cp) != cp)
+ {
+  m = e_utf8_encode(wpe_rowfind_fold(cp), bytes);
+  *repl = 1;
+  return(m);
+ }
+ memcpy(bytes, in, (size_t)*n);
+ return(*n);
 }
 
-/** ref_text_standins - The text with a stand-in for each glyph that is no UTF-8. */
-static void ref_text_standins(const unsigned char *in, int len, RefText *t)
+/** ref_text_engine - The text with a stand-in for each glyph that is no UTF-8
+ * where @standins, and the fold of each character where @fold.  A column
+ * inside what the engine reads for a replaced glyph is no column of the row. */
+static void ref_text_engine(const unsigned char *in, int len, RefText *t, int standins, int fold)
 {
- int i = 0, e = 0, n, k, m, cp;
+ int i = 0, e = 0, n, k, m, repl, standin;
  unsigned char bytes[E_UTF8_MAX_BYTES];
 
  while (i < len)
  {
-  cp = ref_standin_for(in + i, len - i, &n);
-  if (cp != 0)
-  {
-   m = e_utf8_encode(cp, bytes);
+  m = ref_glyph_bytes(in + i, len - i, standins, fold, &n, &repl, &standin, bytes);
+  if (standin)
    t->count++;
-  }
-  else
-  {
-   memcpy(bytes, in + i, (size_t)n);
-   m = n;
-  }
   for (k = 0; k < n; k++)
-   t->to_engine[i + k] = (cp != 0) ? e : e + k;
+   t->to_engine[i + k] = repl ? e : e + k;
   for (k = 0; k < m; k++)
   {
    t->eng[e + k] = bytes[k];
-   t->to_row[e + k] = (cp != 0 && k > 0) ? -1 : i + k;
+   t->to_row[e + k] = (repl && k > 0) ? -1 : (repl ? i : i + k);
   }
   e += m;
   i += n;
@@ -376,16 +395,15 @@ static void ref_text_standins(const unsigned char *in, int len, RefText *t)
  t->eng_len = e;
 }
 
-/** ref_text_make - Make the engine's text of the @len bytes at @in. */
-static void ref_text_make(const unsigned char *in, int len, RefText *t)
+/** ref_text_make - Make the engine's text of the @len bytes at @in, as the
+ * owner reads it: with a stand-in where the engine reads characters, and its
+ * fold when @fold. */
+static void ref_text_make(const unsigned char *in, int len, int fold, RefText *t)
 {
  if (len < 0)
   len = 0;
  ref_text_alloc(t, len);
- if (engine_reads_chars())
-  ref_text_standins(in, len, t);
- else
-  ref_text_same(in, len, t);
+ ref_text_engine(in, len, t, engine_reads_chars(), fold);
 }
 
 /** ref_text_free - Free what ref_text_make made. */
@@ -433,9 +451,28 @@ static int ref_exec(const regex_t *re, const RefText *t, int epos, int flags, re
 #endif
 }
 
+/** ref_pattern_of_owner - The pattern the owner compiled for @fd, in @pt, for
+ * a search with Case sensitive off: its fold, brackets included, is the owner's
+ * and has rows of its own (the pattern rows and the bracket brute force).
+ * Return: 0 taken, REG_BADPAT when the owner refuses or cannot compile it. */
+static int ref_pattern_of_owner(const FIND *fd, RefText *pt)
+{
+ const char *own = wpe_rowfind_engine_pattern(fd);
+ size_t n;
+
+ if (own == NULL)
+  return(REG_BADPAT);
+ n = strlen(own);
+ ref_text_alloc(pt, (int)n);
+ memcpy(pt->eng, own, n + 1);
+ pt->eng_len = (int)n;
+ return(0);
+}
+
 /** ref_compile_text - Compile the Find text @fd as the owner does: escaped
  * when it is a plain text, with its stand-ins where the engine reads
- * characters, under the ctype @loc.
+ * characters, under the ctype @loc.  With Case sensitive off the pattern is
+ * the owner's own (ref_pattern_of_owner), compiled here case-sensitively.
  * @pt: receives the pattern's engine text, for the caller to free.
  * Return: regcomp's code. */
 static int ref_compile_text(regex_t *re, const FIND *fd, ref_ctype_t loc, RefText *pt)
@@ -443,11 +480,21 @@ static int ref_compile_text(regex_t *re, const FIND *fd, ref_ctype_t loc, RefTex
  char pat[2 * E_FIND_TEXT_MAX + 4];
  int rc;
 
+ if (!(fd->sw & SW_CASE))
+ {
+  rc = ref_pattern_of_owner(fd, pt);
+  if (rc != 0)
+  {
+   ref_text_alloc(pt, 0);
+   return(rc);
+  }
+  return(ref_regcomp(re, (const char *)pt->eng, fd->sw, loc));
+ }
  if (fd->sw & SW_REGEX)
   strcpy(pat, fd->search);
  else
   ref_escape(fd->search, pat);
- ref_text_make((const unsigned char *)pat, (int)strlen(pat), pt);
+ ref_text_make((const unsigned char *)pat, (int)strlen(pat), 0, pt);
  rc = ref_regcomp(re, (const char *)pt->eng, fd->sw, loc);
  return(rc);
 }
@@ -470,7 +517,7 @@ static int ref_find(const FIND *fd, const unsigned char *row, int len, unsigned 
   ref_text_free(&pt);
   return(-1);
  }
- ref_text_make(row, len, &rt);
+ ref_text_make(row, len, !(fd->sw & SW_CASE), &rt);
  if (pt.count > 0 || rt.count > 0)
   ref_standin_rows++;
  prev = ref_ctype_enter(loc);
@@ -932,11 +979,212 @@ static void context_rows(void)
  context_refusal_rows();
 }
 
+/** group_count_rows - A back-reference to a group other than the first finds
+ * its text, on the direct path and on the context path.
+ *
+ * glibc's regexec says "no match" for a back-reference \k when the call asks
+ * for 2 <= nmatch <= k groups, so a Find like (a)(b)\2 must run with a group
+ * count that is safe for every k the owner can build.  The context row has
+ * the text's \2 renumbered to \3 by the wrapping group, and the engine's
+ * group 1 is the hit: a call that asked for one group only would leave it
+ * unwritten. */
+static void group_count_rows(void)
+{
+ expect("(a)(b) back-reference 2, direct", "(a)(b)\\2", SW_REGEX | SW_CASE, "abb", KIND_BOTH,
+        0, -1, 0, 1, 0, 3);
+ expect("(a)(b) back-reference 2 after a start", "(a)(b)\\2", SW_REGEX | SW_CASE, "xabb", KIND_BOTH,
+        1, -1, 0, 1, 1, 4);
+ if (!ESCAPE_REACHES_ENGINE || !WPE_HAS_REGEX_WORD_ESCAPES)
+ {
+  skip_row("b (a)(b) back-reference 2", "a word-boundary escape the engine is measured safe for");
+  return;
+ }
+ expect("b (a)(b) back-reference 2", "\\b(a)(b)\\2", SW_REGEX | SW_CASE, " abb", KIND_BOTH,
+        1, -1, 0, 1, 1, 4);
+}
+
+/** stale_source_rows - A row the owner reads in place is never taken for the
+ * row it saved before, whatever its length.
+ *
+ * The owner keeps the last row it made an engine text for.  A row of the same
+ * length as the saved one, with other bytes, must be read again: here the
+ * second row has no stray byte and the third has one, all two bytes long, and
+ * Find of the stray byte must hit the first and the third. */
+static void stale_source_rows(void)
+{
+ expect_bytes("stray byte, first row", "\xFF", SW_CASE, "\xFF" "a", 2, KIND_BOTH, 0, -1, 0, 1, 0, 1);
+ expect_bytes("stray byte, a row without it", "\xFF", SW_CASE, "ab", 2, KIND_BOTH, 0, -1, 0, 0, 0, 0);
+ expect_bytes("stray byte, the same length again", "\xFF", SW_CASE, "\xFF" "b", 2, KIND_BOTH,
+              0, -1, 0, 1, 0, 1);
+}
+
+#ifndef WPE_ROWFIND_TEST_ENGINE_MAX   /* the bound build refuses a row of a megabyte */
+#define STALE_LONG_LEN ((1 << 20) + 8)   /* longer than a row the owner keeps a copy of */
+
+/** stale_long_hit - Find a stray byte on a row of @len bytes of 'a' with the
+ * byte @first at its start, and say whether it is a hit at 0..1. */
+static int stale_long_hit(unsigned char first, int len)
+{
+ unsigned char *row = malloc((size_t)len + 2);
+ WpeRowHit h = { -7, -7 };
+ int rc;
+
+ if (row == NULL)
+  return(-1);
+ memset(row, 'a', (size_t)len);
+ row[0] = first;
+ row[len] = '\n';
+ row[len + 1] = '\0';
+ rc = wpe_rowfind_row(fd_for("\xFF", SW_CASE), row, len, KIND_BOTH, 0, len, 0, &h);
+ free(row);
+ return(rc == 1 && h.so == 0 && h.eo == 1);
+}
+
+/** stale_long_source_rows - The same, for rows too long for the owner to keep:
+ * a row with a stray byte, one without it and one with it again, all of the
+ * same length, are hit, no hit, hit. */
+static void stale_long_source_rows(void)
+{
+ int first = stale_long_hit(0xFF, STALE_LONG_LEN);
+ int second = stale_long_hit('a', STALE_LONG_LEN);
+ int third = stale_long_hit(0xFF, STALE_LONG_LEN);
+
+ checks++;
+ if (first < 0 || first != 1 || second != 0 || third != 1)
+ {
+  char msg[200];
+
+  snprintf(msg, sizeof msg, "long rows of one length: got %d %d %d, want 1 0 1", first, second, third);
+  fail(msg);
+ }
+}
+#else
+static void stale_long_source_rows(void)
+{
+ skip_row("long rows of one length", "a build whose bound is above a megabyte");
+}
+#endif
+
+#if defined(WPE_ROWFIND_TEST_ENGINE_MAX) || defined(WPE_ROWFIND_TEST_HUGE_ROWS)
+/** refused_row_rc - What a row the owner cannot make an engine text of gives:
+ * no hit (0).  An engine that reads bytes is handed the row as it is, so no
+ * row is too long for it and the hit stays (1). */
+static int refused_row_rc(void)
+{
+ return(engine_reads_chars() ? 0 : 1);
+}
+#endif
+
+#ifdef WPE_ROWFIND_TEST_ENGINE_MAX
+/* ---- the longest engine text (a build with a lower bound) ---- */
+
+#define BIG_PREFIX     "zz"
+#define BIG_PREFIX_LEN 2
+#define BIG_LIMIT      WPE_ROWFIND_TEST_ENGINE_MAX
+#define BIG_STANDIN_BYTES 4   /* what a stray byte is to the engine (E_UTF8_MAX_BYTES) */
+
+/** big_row_expect - Find BIG_PREFIX on a row of it and @count bytes of @fill.
+ * @want_rc: 1 for the hit at 0..2, 0 for the row the owner refuses, which is
+ * no hit and no stop. */
+static void big_row_expect(const char *name, int fill, int count, int want_rc)
+{
+ int len = BIG_PREFIX_LEN + count;
+ unsigned char *row = malloc((size_t)len + 2);
+ WpeRowHit h = { -7, -7 };
+ int rc;
+ char msg[300];
+
+ if (row == NULL)
+ {
+  skip_row(name, "memory for the row");
+  return;
+ }
+ memcpy(row, BIG_PREFIX, BIG_PREFIX_LEN);
+ memset(row + BIG_PREFIX_LEN, fill, (size_t)count);
+ row[len] = '\n';
+ row[len + 1] = '\0';
+ rc = wpe_rowfind_row(fd_for(BIG_PREFIX, SW_CASE), row, len, KIND_BOTH, 0, len, 0, &h);
+ free(row);
+ checks++;
+ if (rc != want_rc || (rc == 1 && (h.so != 0 || h.eo != BIG_PREFIX_LEN)))
+ {
+  snprintf(msg, sizeof msg, "%s: %d bytes, got rc %d %d..%d, want rc %d", name, len, rc, h.so, h.eo,
+           want_rc);
+  fail(msg);
+ }
+}
+
+/** engine_length_rows - The owner refuses a row by the length of its engine
+ * text, not by the worst case.
+ *
+ * An ASCII row is its own engine text, so it is searched up to the bound; a
+ * row of stray bytes grows four times and is refused at a quarter of it. */
+static void engine_length_rows(void)
+{
+ big_row_expect("ascii row over a quarter of the bound", 'a', BIG_LIMIT / 2, 1);
+ big_row_expect("ascii row at the bound", 'a', BIG_LIMIT - BIG_PREFIX_LEN, 1);
+ big_row_expect("ascii row past the bound", 'a', BIG_LIMIT - BIG_PREFIX_LEN + 1, refused_row_rc());
+ big_row_expect("stand-in row at the bound", 0xFF,
+                (BIG_LIMIT - BIG_PREFIX_LEN) / BIG_STANDIN_BYTES, 1);
+ big_row_expect("stand-in row past the bound", 0xFF,
+                (BIG_LIMIT - BIG_PREFIX_LEN) / BIG_STANDIN_BYTES + 1, refused_row_rc());
+}
+#endif
+
+#ifdef WPE_ROWFIND_TEST_HUGE_ROWS
+/* ---- rows of half a gigabyte and more ---- */
+
+#define HUGE_ASCII_OVER_OLD_MAX 100            /* bytes past the old worst-case limit */
+#define HUGE_STANDIN_OVER_INT   16             /* stray bytes past a quarter of INT_MAX */
+
+/** huge_row_expect - Find "zz" on a row of it and @count bytes of @fill, built in place. */
+static void huge_row_expect(const char *name, int fill, int count, int want_rc)
+{
+ int len = 2 + count;
+ unsigned char *row = malloc((size_t)len + 2);
+ WpeRowHit h = { -7, -7 };
+ int rc;
+ char msg[300];
+
+ if (row == NULL)
+ {
+  skip_row(name, "memory for the row");
+  return;
+ }
+ memcpy(row, "zz", 2);
+ memset(row + 2, fill, (size_t)count);
+ row[len] = '\n';
+ row[len + 1] = '\0';
+ rc = wpe_rowfind_row(fd_for("zz", SW_CASE), row, len, KIND_BOTH, 0, len, 0, &h);
+ free(row);
+ checks++;
+ if (rc != want_rc || (rc == 1 && (h.so != 0 || h.eo != 2)))
+ {
+  snprintf(msg, sizeof msg, "%s: %d bytes, got rc %d %d..%d, want rc %d", name, len, rc, h.so, h.eo,
+           want_rc);
+  fail(msg);
+ }
+}
+
+/** huge_row_rows - The real limit: an ASCII row past what a worst-case limit
+ * allowed is searched, and a row of stray bytes whose engine text would not
+ * fit an int is no hit, not a wrapped size. */
+static void huge_row_rows(void)
+{
+ huge_row_expect("ascii row past the old limit", 'a', INT_MAX / 4 + HUGE_ASCII_OVER_OLD_MAX, 1);
+ huge_row_expect("stand-in row whose engine text overflows an int", 0xFF,
+                 INT_MAX / 4 + HUGE_STANDIN_OVER_INT, refused_row_rc());
+}
+#endif
+
 static void named_rows(void)
 {
  const char *e_acute = "\xC3\xA9", *E_acute = "\xC3\x89";
  int so, eo, rc, i;
 
+ group_count_rows();
+ stale_source_rows();
+ stale_long_source_rows();
  gnu_escape_rows();
  context_rows();
  expect("b at to", "b", SW_CASE, "abc", KIND_BOTH, 0, 2, 0, 1, 1, 2);
@@ -976,7 +1224,8 @@ static void named_rows(void)
  else
  {
   expect(". rejects half a character", ".", SW_REGEX, "\xC3\xA9" "a", KIND_BOTH, 0, -1, 0, 1, 2, 3);
-  expect("e acute ICASE is bytes", e_acute, 0, E_acute, KIND_BOTH, 0, -1, 0, 0, 0, 0);
+  /* the fold is the owner's, on a bytes engine as on any: the same hit */
+  expect("e acute ICASE finds E acute, bytes engine", e_acute, 0, E_acute, KIND_BOTH, 0, -1, 0, 1, 0, 2);
  }
  expect("[e acute] on A tilde", "[\xC3\xA9]", SW_REGEX, "\xC3\x83", KIND_BOTH, 0, -1, 0, 0, 0, 0);
  expect("[copyright] on e acute", "[\xC2\xA9]", SW_REGEX, "\xC3\xA9", KIND_BOTH, 0, -1, 0, 0, 0, 0);
@@ -1396,8 +1645,14 @@ static void badengine_rows(void)
 /* ---- the differential and the invariants ---- */
 
 static const char *ALPHA = "abAB x_.\t-1";
-static const char *UNITS[] = { "\xC3\xA9", "\xC3\x89", "\xE2\x86\x92", "\xFF", "\xE9", "\xC3\x83" };
-#define UNIT_COUNT 6
+static const char *UNITS[] = {
+ "\xC3\xA9", "\xC3\x89", "\xE2\x86\x92", "\xFF", "\xE9", "\xC3\x83",
+ /* the letters whose spellings take different numbers of bytes: the dotted
+    capital I, the small and the capital letter with a swash tail, the A with
+    a stroke, the capital sharp s, the Kelvin sign and the long s */
+ "\xC4\xB0", "\xC9\x80", "\xC8\xBA", "\xE1\xBA\x9E", "\xE2\x84\xAA", "\xC5\xBF"
+};
+#define UNIT_COUNT 12
 
 static int make_row(unsigned char *out, int max_len, int long_row)
 {
@@ -1424,9 +1679,10 @@ static int make_row(unsigned char *out, int max_len, int long_row)
 
 static const char *TOKENS[] = {
  "a", "b", "A", "x", "\xC3\xA9", "\xC3\x89", ".", "*", "+", "?", "^", "$", "\\w", "\\b",
- "\\<", "\\>", "[ab]", "(a|b)", "a*", "[\xC3\xA9]", "\\s", "_", " ", ".*", "x*", "\\B"
+ "\\<", "\\>", "[ab]", "(a|b)", "a*", "[\xC3\xA9]", "\\s", "_", " ", ".*", "x*", "\\B",
+ "[A-Z]", "[^a]", "[\xC8\xBA]", "\xC4\xB0"
 };
-#define TOKEN_COUNT 26
+#define TOKEN_COUNT 30
 
 /* The tokens a random expression is made of: all of them where the engine
    understands \w \b \s \B, and without those four where it does not (a
@@ -1467,9 +1723,10 @@ static void tokens_choose(void)
 }
 
 static const char *PLAIN[] = {
- "a", "b", "ab", "A", "ab ", " ", "\xC3\xA9", "\xC3\x89", "x_", ".", "a.b", "(", "*", "\xE9", "\xFF", "-1"
+ "a", "b", "ab", "A", "ab ", " ", "\xC3\xA9", "\xC3\x89", "x_", ".", "a.b", "(", "*", "\xE9", "\xFF", "-1",
+ "\xC4\xB0", "\xE2\x84\xAA", "\xC5\xBF", "\xC8\xBA", "\xE1\xBA\x9E", "k"
 };
-#define PLAIN_COUNT 16
+#define PLAIN_COUNT 22
 
 static void make_text(char *out, unsigned *sw)
 {
@@ -1529,7 +1786,7 @@ static int engine_self_inconsistent(const FIND *fd, const unsigned char *row, in
  if (!(fd->sw & SW_REGEX))
   return(0);
  prev = ref_ctype_enter(loc);
- ref_text_make(row, len, &rt);
+ ref_text_make(row, len, !(fd->sw & SW_CASE), &rt);
  if (ref_compile_text(&re, fd, REF_NO_CTYPE, &pt) == 0)
  {
   for (p = 0; p <= len && !odd; p++)
@@ -1725,6 +1982,637 @@ static void pinned_rows(void)
  engine_quirk_rows();
  compare_case(".*\\B", SW_REGEX | SW_CASE, (const unsigned char *)row, (int)strlen(row),
               KIND_BOTH, 0, (int)strlen(row), BWD, -1);
+}
+
+/* ---- Case sensitive off: the owner's fold, on a row that holds a changer ---- */
+
+/* The characters the table folds and what they fold to, with the ASCII
+   letters, in order of code point, and the groups of them that are one letter
+   to Find (one group per fold).  A changer is a member of a group whose
+   members do not all take the same number of UTF-8 bytes: the characters the
+   engine's own folding lost hits on and put at the wrong place. */
+#define CF_CAND_MAX (2 * (int)WPE_ROWFIND_FOLD_TABLE_SIZE + 64)
+#define CF_ASCII_LETTERS 26
+#define CF_ASCII_LOWER_OFFSET ('a' - 'A')
+#define CF_CHANGER_COUNT_EXPECTED 88   /* the changers the table makes; pinned, never derived */
+#define CF_ROW_MAX 64
+#define CF_NAME_MAX 160
+#define CF_NOT_ASKED (-2)   /* a candidate a bytes engine holds no member for */
+
+static int cf_cand[CF_CAND_MAX];
+static int cf_fold[CF_CAND_MAX];
+static int cf_count;
+static int cf_group_start[CF_CAND_MAX];   /* index into cf_order_of of the group's first member, per candidate */
+static int cf_order_of[CF_CAND_MAX];      /* candidates sorted by (fold, code point) */
+static int cf_group_end[CF_CAND_MAX];     /* one past the last member, per candidate */
+static int cf_ready;
+static int cf_changers;
+
+/** cf_int_order - qsort's order of two ints. */
+static int cf_int_order(const void *a, const void *b)
+{
+ int x = *(const int *)a, y = *(const int *)b;
+
+ return((x > y) - (x < y));
+}
+
+/** cf_by_fold - qsort's order of two candidate indexes: by fold, then by code point. */
+static int cf_by_fold(const void *a, const void *b)
+{
+ int i = *(const int *)a, j = *(const int *)b;
+
+ if (cf_fold[i] != cf_fold[j])
+  return((cf_fold[i] > cf_fold[j]) - (cf_fold[i] < cf_fold[j]));
+ return((cf_cand[i] > cf_cand[j]) - (cf_cand[i] < cf_cand[j]));
+}
+
+/** cf_utf8_len - The UTF-8 bytes of @cp. */
+static int cf_utf8_len(int cp)
+{
+ unsigned char b[E_UTF8_MAX_BYTES];
+
+ return(e_utf8_encode(cp, b));
+}
+
+/** cf_collect - The candidates: every ASCII letter, every character the table
+ * folds and every fold, each once. */
+static void cf_collect(void)
+{
+ int k, kept = 0;
+
+ cf_count = 0;
+ for (k = 'A'; k < 'A' + CF_ASCII_LETTERS; k++)
+ {
+  cf_cand[cf_count++] = k;
+  cf_cand[cf_count++] = k + CF_ASCII_LOWER_OFFSET;
+ }
+ for (k = 0; k < (int)WPE_ROWFIND_FOLD_TABLE_SIZE; k++)
+ {
+  cf_cand[cf_count++] = (int)wpe_rowfind_fold_table[k].cp;
+  cf_cand[cf_count++] = (int)wpe_rowfind_fold_table[k].image;
+ }
+ qsort(cf_cand, (size_t)cf_count, sizeof(int), cf_int_order);
+ for (k = 0; k < cf_count; k++)
+  if (kept == 0 || cf_cand[kept - 1] != cf_cand[k])
+   cf_cand[kept++] = cf_cand[k];
+ cf_count = kept;
+}
+
+/** cf_group - Fill cf_order_of and the group bounds of every candidate. */
+static void cf_group(void)
+{
+ int i, first = 0, last;
+
+ for (i = 0; i < cf_count; i++)
+ {
+  cf_fold[i] = wpe_rowfind_fold(cf_cand[i]);
+  cf_order_of[i] = i;
+ }
+ qsort(cf_order_of, (size_t)cf_count, sizeof(int), cf_by_fold);
+ while (first < cf_count)
+ {
+  last = first;
+  while (last < cf_count && cf_fold[cf_order_of[last]] == cf_fold[cf_order_of[first]])
+   last++;
+  for (i = first; i < last; i++)
+  {
+   cf_group_start[cf_order_of[i]] = first;
+   cf_group_end[cf_order_of[i]] = last;
+  }
+  first = last;
+ }
+}
+
+/** cf_group_is_mixed - Do the members of the group of candidate @i not all take one number of bytes? */
+static int cf_group_is_mixed(int i)
+{
+ int k, len = cf_utf8_len(cf_cand[cf_order_of[cf_group_start[i]]]);
+
+ for (k = cf_group_start[i]; k < cf_group_end[i]; k++)
+  if (cf_utf8_len(cf_cand[cf_order_of[k]]) != len)
+   return(1);
+ return(0);
+}
+
+/** cf_prepare - Make the candidates and their groups once, and count the changers. */
+static void cf_prepare(void)
+{
+ int i;
+
+ if (cf_ready)
+  return;
+ cf_ready = 1;
+ cf_collect();
+ cf_group();
+ for (i = 0; i < cf_count; i++)
+  if (cf_group_is_mixed(i))
+   cf_changers++;
+}
+
+/** cf_cat - Append the ASCII text @s to a row. */
+static void cf_cat(unsigned char *row, int *len, const char *s)
+{
+ size_t n = strlen(s);
+
+ memcpy(row + *len, s, n);
+ *len += (int)n;
+}
+
+/** cf_cat_cp - Append the character @cp to a row. */
+static void cf_cat_cp(unsigned char *row, int *len, int cp)
+{
+ *len += e_utf8_encode(cp, row + *len);
+}
+
+/** cf_text_of - The Find text that is the character @cp, as a C string. */
+static void cf_text_of(char *text, int cp)
+{
+ text[e_utf8_encode(cp, (unsigned char *)text)] = '\0';
+}
+
+/** cf_name - A row's name in the log: the shape and the changer. */
+static void cf_name(char *name, const char *shape, int cp)
+{
+ snprintf(name, CF_NAME_MAX, "casefold %s with U+%04X", shape, cp);
+}
+
+/** cf_expect_rc - Check a search's answer: rc, and the columns when it is 1. */
+static void cf_expect_rc(const char *name, int rc, int so, int eo, int want_rc, int want_so,
+                         int want_eo)
+{
+ char msg[CF_NAME_MAX + 100];
+
+ checks++;
+ if (rc != want_rc || (rc == 1 && (so != want_so || eo != want_eo)))
+ {
+  snprintf(msg, sizeof msg, "%s: got rc %d %d..%d, want rc %d %d..%d", name, rc, so, eo, want_rc,
+           want_so, want_eo);
+  fail(msg);
+ }
+}
+
+/** cf_search - One search of @text over the @len bytes of @row, from @from, to its end. */
+static int cf_search(const char *text, unsigned sw, const unsigned char *row, int len, int from,
+                     unsigned how, int *so, int *eo)
+{
+ return(run_bytes(text, sw, (const char *)row, len, KIND_BOTH, from, -1, how, so, eo));
+}
+
+/** cf_row_a - Find e acute after the changer: the engine's own folding lost
+ * this hit for the characters whose fold changes the length (shape A). */
+static void cf_row_a(int c)
+{
+ unsigned char row[CF_ROW_MAX];
+ int len = 0, so, eo, rc, lc = cf_utf8_len(c);
+ char name[CF_NAME_MAX];
+
+ cf_cat_cp(row, &len, c);
+ cf_cat(row, &len, " \xC3\xA9 .");
+ rc = cf_search("\xC3\x89", 0, row, len, 0, 0, &so, &eo);
+ cf_name(name, "A: Find E acute on c e acute", c);
+ cf_expect_rc(name, rc, so, eo, 1, lc + 1, lc + 3);
+}
+
+/** cf_row_b - Find another case of the changer: the hit is the row's own
+ * columns, whatever the lengths of the two spellings (shape B). */
+static void cf_row_b(int c, int d)
+{
+ unsigned char row[CF_ROW_MAX];
+ char text[E_UTF8_MAX_BYTES + 1], name[CF_NAME_MAX];
+ int len = 0, so, eo, rc, lc = cf_utf8_len(c);
+
+ cf_text_of(text, d);
+ cf_cat(row, &len, "x");
+ cf_cat_cp(row, &len, c);
+ cf_cat(row, &len, "y");
+ rc = cf_search(text, 0, row, len, 0, 0, &so, &eo);
+ snprintf(name, sizeof name, "casefold B: Find U+%04X on x U+%04X y", d, c);
+ cf_expect_rc(name, rc, so, eo, 1, 1, 1 + lc);
+}
+
+/** cf_row_c - A back-reference follows the fold: `(.)\1` finds the two
+ * spellings of one letter next to each other (shape C). */
+static void cf_row_c(int c, int d)
+{
+ unsigned char row[CF_ROW_MAX];
+ char name[CF_NAME_MAX];
+ int len = 0, so, eo, rc;
+
+ cf_cat_cp(row, &len, c);
+ cf_cat_cp(row, &len, d);
+ rc = cf_search("(.)\\1", SW_REGEX, row, len, 0, 0, &so, &eo);
+ snprintf(name, sizeof name, "casefold C: (.)\\1 on U+%04X U+%04X", c, d);
+ cf_expect_rc(name, rc, so, eo, 1, 0, len);
+}
+
+/** cf_row_d - Find e acute after a stray byte and the changer: the stand-in
+ * and the fold are in one map (shape D). */
+static void cf_row_d(int c)
+{
+ unsigned char row[CF_ROW_MAX];
+ int len = 0, so, eo, rc, lc = cf_utf8_len(c);
+ char name[CF_NAME_MAX];
+
+ cf_cat(row, &len, "\xFF");
+ cf_cat_cp(row, &len, c);
+ cf_cat(row, &len, "\xC3\x89");
+ rc = cf_search("\xC3\xA9", 0, row, len, 0, 0, &so, &eo);
+ cf_name(name, "D: Find e acute on FF c E acute", c);
+ cf_expect_rc(name, rc, so, eo, 1, 1 + lc, 3 + lc);
+}
+
+/** cf_row_e - Backward Find takes the last hit, not the first: a Replace
+ * going backward would change the wrong one (shape E). */
+static void cf_row_e(int c)
+{
+ unsigned char row[CF_ROW_MAX];
+ int len = 0, so, eo, rc, lc = cf_utf8_len(c);
+ char name[CF_NAME_MAX];
+
+ cf_cat(row, &len, "\xC3\x89");
+ cf_cat_cp(row, &len, c);
+ cf_cat(row, &len, "\xC3\x89");
+ rc = cf_search("\xC3\xA9", 0, row, len, 0, BWD, &so, &eo);
+ cf_name(name, "E: Find e acute backward on E c E", c);
+ cf_expect_rc(name, rc, so, eo, 1, 2 + lc, 4 + lc);
+}
+
+/** cf_row_f - A bracket of the other case finds the changer (shape F). */
+static void cf_row_f(int c, int d)
+{
+ unsigned char row[CF_ROW_MAX];
+ char text[E_UTF8_MAX_BYTES + 3], name[CF_NAME_MAX];
+ int len = 0, so, eo, rc, n;
+
+ text[0] = '[';
+ n = e_utf8_encode(d, (unsigned char *)text + 1);
+ text[n + 1] = ']';
+ text[n + 2] = '\0';
+ cf_cat_cp(row, &len, c);
+ rc = cf_search(text, SW_REGEX, row, len, 0, 0, &so, &eo);
+ snprintf(name, sizeof name, "casefold F: [U+%04X] on U+%04X", d, c);
+ cf_expect_rc(name, rc, so, eo, 1, 0, len);
+}
+
+/** cf_row_g - Find going on from each hit, three times, on a row where the
+ * changer sits between the hits: every hit on its glyph starts (shape G). */
+static void cf_row_g(int c)
+{
+ unsigned char row[CF_ROW_MAX];
+ int len = 0, so, eo, rc, from = 0, k, seg = cf_utf8_len(c) + 4;
+ char name[CF_NAME_MAX];
+
+ for (k = 0; k < 3; k++)
+ {
+  cf_cat_cp(row, &len, c);
+  cf_cat(row, &len, " \xC3\xA9 ");
+ }
+ for (k = 0; k < 3; k++)
+ {
+  rc = cf_search("\xC3\x89", 0, row, len, from, 0, &so, &eo);
+  snprintf(name, sizeof name, "casefold G: hit %d going on, with U+%04X", k + 1, c);
+  cf_expect_rc(name, rc, so, eo, 1, k * seg + seg - 3, k * seg + seg - 1);
+  from = eo;
+ }
+}
+
+/** cf_row_h - A word edge before the folded character is judged on the
+ * folded text the engine reads: no edge between two letters, one after a
+ * space (shape H).  Only where the engine takes `\b` and reads characters. */
+static void cf_row_h(int c)
+{
+ unsigned char tight[CF_ROW_MAX], spaced[CF_ROW_MAX];
+ int tlen = 0, slen = 0, so, eo, rc, lc = cf_utf8_len(c);
+ char name[CF_NAME_MAX];
+
+ cf_cat_cp(tight, &tlen, c);
+ cf_cat(tight, &tlen, "\xC3\xA9");
+ cf_cat_cp(spaced, &slen, c);
+ cf_cat(spaced, &slen, " \xC3\xA9");
+ rc = cf_search("\\b\xC3\xA9", SW_REGEX, tight, tlen, 0, 0, &so, &eo);
+ cf_name(name, "H: \\b e acute after a letter", c);
+ cf_expect_rc(name, rc, so, eo, 0, 0, 0);
+ rc = cf_search("\\b\xC3\xA9", SW_REGEX, spaced, slen, 0, 0, &so, &eo);
+ cf_name(name, "H: \\b e acute after a space", c);
+ cf_expect_rc(name, rc, so, eo, 1, lc + 1, lc + 3);
+ /* going on from the column of e acute: an engine that loses the text before
+    a start is handed the character before it, which is one of the folded text */
+ rc = cf_search("\\b\xC3\xA9", SW_REGEX, tight, tlen, lc, 0, &so, &eo);
+ cf_name(name, "H: \\b e acute from it, after a letter", c);
+ cf_expect_rc(name, rc, so, eo, 0, 0, 0);
+ rc = cf_search("\\b\xC3\xA9", SW_REGEX, spaced, slen, lc + 1, 0, &so, &eo);
+ cf_name(name, "H: \\b e acute from it, after a space", c);
+ cf_expect_rc(name, rc, so, eo, 1, lc + 1, lc + 3);
+}
+
+static void cf_length_changing_row(void);
+
+/** cf_changer_rows - Every row shape for every character whose letter has
+ * spellings of different lengths (the dotted capital I, the Kelvin sign, the
+ * capital sharp s and the rest): Find with Case sensitive off finds them and
+ * keeps the row's own columns.  Shapes B and C pair the changer with each
+ * other spelling of its letter. */
+static void cf_changer_rows(void)
+{
+ int i, k, c, d, rows = 0, group_first;
+
+ for (i = 0; i < cf_count; i++)
+ {
+  if (!cf_group_is_mixed(i))
+   continue;
+  c = cf_cand[i];
+  rows++;
+  cf_row_a(c);
+  cf_row_d(c);
+  cf_row_e(c);
+  cf_row_g(c);
+  if (engine_reads_chars() && ESCAPE_REACHES_ENGINE && WPE_HAS_REGEX_GNU_ESCAPES)
+   cf_row_h(c);
+  group_first = cf_group_start[i];
+  for (k = group_first; k < cf_group_end[i]; k++)
+  {
+   d = cf_cand[cf_order_of[k]];
+   if (d == c)
+    continue;
+   cf_row_b(c, d);
+   if (engine_reads_chars())
+   {
+    cf_row_c(c, d);
+    cf_row_f(c, d);
+   }
+  }
+ }
+ checks++;
+ if (rows != cf_changers || cf_changers != CF_CHANGER_COUNT_EXPECTED)
+ {
+  printf("FAIL [%s]: casefold: %d changers walked, %d counted, the table makes %d\n", pass_name,
+         rows, cf_changers, CF_CHANGER_COUNT_EXPECTED);
+  fails++;
+ }
+ cf_length_changing_row();
+}
+
+/** cf_length_changing_row - The folds that change the number of bytes, counted
+ * from the table, are the number the header says: the changers above are made
+ * from these. */
+static void cf_length_changing_row(void)
+{
+ int k, changing = 0;
+
+ for (k = 0; k < (int)WPE_ROWFIND_FOLD_TABLE_SIZE; k++)
+  if (cf_utf8_len((int)wpe_rowfind_fold_table[k].cp) != cf_utf8_len((int)wpe_rowfind_fold_table[k].image))
+   changing++;
+ checks++;
+ if (changing != WPE_ROWFIND_FOLD_COUNT_LENGTH_CHANGING)
+ {
+  printf("FAIL [%s]: casefold: %d folds change the length, the header says %d\n", pass_name, changing,
+         WPE_ROWFIND_FOLD_COUNT_LENGTH_CHANGING);
+  fails++;
+ }
+}
+
+/** cf_table_rows - Every pair of the table both ways: the character finds its
+ * fold and the fold finds the character, whole and nothing else. */
+static void cf_table_rows(void)
+{
+ int k, cp, image, len;
+ char text[E_UTF8_MAX_BYTES + 1], name[CF_NAME_MAX];
+ unsigned char row[E_UTF8_MAX_BYTES];
+ int so, eo, rc;
+
+ for (k = 0; k < (int)WPE_ROWFIND_FOLD_TABLE_SIZE; k++)
+ {
+  cp = (int)wpe_rowfind_fold_table[k].cp;
+  image = (int)wpe_rowfind_fold_table[k].image;
+  cf_text_of(text, image);
+  len = e_utf8_encode(cp, row);
+  rc = cf_search(text, 0, row, len, 0, 0, &so, &eo);
+  snprintf(name, sizeof name, "casefold table: Find U+%04X on U+%04X", image, cp);
+  cf_expect_rc(name, rc, so, eo, 1, 0, len);
+  cf_text_of(text, cp);
+  len = e_utf8_encode(image, row);
+  rc = cf_search(text, 0, row, len, 0, 0, &so, &eo);
+  snprintf(name, sizeof name, "casefold table: Find U+%04X on U+%04X", cp, image);
+  cf_expect_rc(name, rc, so, eo, 1, 0, len);
+ }
+}
+
+/** cf_hit_whole - Does the search of @text (a regular expression) over the one
+ * character @cp hit all of it?  Return: 1 yes, 0 no hit, -1 does not compile. */
+static int cf_hit_whole(const char *text, unsigned sw, int cp)
+{
+ unsigned char row[E_UTF8_MAX_BYTES];
+ int len = e_utf8_encode(cp, row), so, eo, rc;
+
+ rc = cf_search(text, sw, row, len, 0, 0, &so, &eo);
+ if (rc != 1)
+  return(rc);
+ return(so == 0 && eo == len);
+}
+
+/** cf_group_holds - What a bracket holds of one group of spellings, from the
+ * answers with Case sensitive on: some member for a bracket, every member for
+ * a negated one (the letter is out when any of its spellings is in the set). */
+static int cf_group_holds(const int *on, int i, int negated)
+{
+ int k, any = 0, all = 1, answer;
+
+ for (k = cf_group_start[i]; k < cf_group_end[i]; k++)
+ {
+  answer = on[cf_order_of[k]];
+  if (answer == CF_NOT_ASKED)
+   continue;
+  if (answer == 1)
+   any = 1;
+  else
+   all = 0;
+ }
+ return(negated ? all : any);
+}
+
+/** cf_bracket_rows_of - One bracket against every candidate: the answer with
+ * Case sensitive off is the answer with it on closed over the fold, a compile
+ * error for a compile error.  Where the engine reads bytes only the ASCII
+ * letters are candidates (it holds no multibyte member). */
+static void cf_bracket_rows_of(const char *bracket)
+{
+ static int on[CF_CAND_MAX];
+ int i, want, got, negated = (bracket[1] == '^'), broken = 0;
+ char name[CF_NAME_MAX];
+
+ for (i = 0; i < cf_count; i++)
+ {
+  on[i] = CF_NOT_ASKED;
+  if (cf_cand[i] >= 0x80 && !engine_reads_chars())
+   continue;
+  on[i] = cf_hit_whole(bracket, SW_REGEX | SW_CASE, cf_cand[i]);
+  if (on[i] < 0)
+   broken = 1;
+ }
+ for (i = 0; i < cf_count; i++)
+ {
+  if (cf_cand[i] >= 0x80 && !engine_reads_chars())
+   continue;
+  got = cf_hit_whole(bracket, SW_REGEX, cf_cand[i]);
+  want = broken ? -1 : cf_group_holds(on, i, negated);
+  checks++;
+  if (got != want)
+  {
+   snprintf(name, sizeof name, "casefold bracket %s on U+%04X: got %d, want %d", bracket,
+            cf_cand[i], got, want);
+   fail(name);
+   return;
+  }
+ }
+}
+
+/** cf_bracket_rows - The brute force of the closure: each of the brackets that
+ * a user can type for a range, a class, a hyphen or a bracket in a bracket,
+ * over every character the table folds and its fold. */
+static void cf_bracket_rows(void)
+{
+ static const char *brackets[] = {
+  "[A-Z]", "[^A-Z]", "[a-z]", "[^a-z]", "[Z-a]", "[A-z]", "[A-]", "[+--]", "[]A]", "[^]A-]",
+  "[[:upper:]]", "[[:lower:]]", "[[:alpha:]]", "[\xC5\xBF]", "[K-M]", "[\\]a]"
+ };
+ int k;
+
+ for (k = 0; k < (int)(sizeof brackets / sizeof brackets[0]); k++)
+  cf_bracket_rows_of(brackets[k]);
+}
+
+/** cf_expect_find - A named row of a Find on a row of text, for the pinned rows. */
+static void cf_expect_find(const char *name, const char *text, unsigned sw, const char *row,
+                           int want_rc, int want_so, int want_eo)
+{
+ expect(name, text, sw, row, KIND_BOTH, 0, -1, 0, want_rc, want_so, want_eo);
+}
+
+/** cf_ctype_is_c_utf8 - Does the engine run under C.UTF-8's ctype and order? */
+static int cf_ctype_is_c_utf8(void)
+{
+ const char *loc = setlocale(LC_CTYPE, NULL);
+
+ return(engine_reads_chars() && (strcmp(pass_name, "C.UTF-8") == 0 ||
+                                 (loc != NULL && strcmp(loc, "C") == 0 && OWNER_HAS_UTF8_CTYPE)));
+}
+
+/** cf_pinned_rows - The answers a user reads off, each one by name. */
+static void cf_pinned_rows(void)
+{
+ if (WPE_HAS_REGEX_GNU_ESCAPES && WPE_ROWFIND_BOUNDARY_SAFE)
+ {
+  cf_expect_find("\\W on a finds nothing", "\\W", SW_REGEX, "a", 0, 0, 0);
+  cf_expect_find("\\w finds A", "\\w", SW_REGEX, "A", 1, 0, 1);
+  cf_expect_find("doubled word with a capital", "(\\w+) \\1", SW_REGEX, "The the", 1, 0, 7);
+ }
+ if (!engine_reads_chars())
+  return;
+ cf_expect_find("long s finds s", "\xC5\xBF", 0, "s", 1, 0, 1);
+ cf_expect_find("s finds long s", "s", 0, "\xC5\xBF", 1, 0, 2);
+ cf_expect_find("dotless i finds I", "\xC4\xB1", 0, "I", 1, 0, 1);
+ cf_expect_find("dotted capital I finds i", "i", 0, "\xC4\xB0", 1, 0, 2);
+ cf_expect_find("I finds dotted capital I", "I", 0, "\xC4\xB0", 1, 0, 2);
+ cf_expect_find("i finds dotless i", "i", 0, "\xC4\xB1", 1, 0, 2);
+ cf_expect_find("micro finds mu", "\xC2\xB5", 0, "\xCE\xBC", 1, 0, 2);
+ cf_expect_find("mu finds micro", "\xCE\xBC", 0, "\xC2\xB5", 1, 0, 2);
+ cf_expect_find("final sigma finds sigma", "\xCF\x82", 0, "\xCF\x83", 1, 0, 2);
+ cf_expect_find("sigma finds final sigma", "\xCF\x83", 0, "\xCF\x82", 1, 0, 2);
+ cf_expect_find("capital sharp s finds sharp s", "\xE1\xBA\x9E", 0, "\xC3\x9F", 1, 0, 2);
+ cf_expect_find("Kelvin sign finds k", "\xE2\x84\xAA", 0, "k", 1, 0, 1);
+ cf_expect_find("k finds Kelvin sign", "k", 0, "\xE2\x84\xAA", 1, 0, 3);
+ cf_expect_find("Angstrom sign finds a ring", "\xE2\x84\xAB", 0, "\xC3\xA5", 1, 0, 2);
+ cf_expect_find("a stroke capital, found by its small form", "\xE2\xB1\xA5", 0, "\xC8\xBA", 1, 0, 2);
+ cf_expect_find("[[:upper:]] on a letter with no case", "[[:upper:]]", SW_REGEX, "\xE4\xB8\x80", 0, 0, 0);
+ cf_expect_find("[[:upper:]] finds a small letter", "[[:upper:]]", SW_REGEX, "q", 1, 0, 1);
+ if (cf_ctype_is_c_utf8())
+ {
+  cf_expect_find("[Z-a] compiles and holds _", "[Z-a]", SW_REGEX, "_", 1, 0, 1);
+  cf_expect_find("[A-z] holds _", "[A-z]", SW_REGEX, "_", 1, 0, 1);
+ }
+}
+
+/** cf_bytes_engine_rows - What a bytes engine used to do with the pairs of an
+ * 8-bit ctype (Latin-9 folds A6 to A8, B4 to B8 and BC to BD, which are
+ * continuation bytes of different characters), and what it does now: nothing
+ * of the sort, and a match inside a folded character is no hit. */
+static void cf_bytes_engine_rows(void)
+{
+ if (engine_reads_chars())
+  return;
+ cf_expect_find("bytes: ae finds no egrave", "\xC3\xA6", 0, "\xC3\xA8", 0, 0, 0);
+ cf_expect_find("bytes: acute accent finds no cedilla", "\xC2\xB4", 0, "\xC2\xB8", 0, 0, 0);
+ cf_expect_find("bytes: one quarter finds no one half", "\xC2\xBC", 0, "\xC2\xBD", 0, 0, 0);
+ cf_expect_find("bytes: ASCII folds", "IF", 0, "if", 1, 0, 2);
+ cf_expect_find("bytes: .x on A stroke x finds nothing", ".x", SW_REGEX, "\xC8\xBA" "x", 0, 0, 0);
+ /* an answer inside a folded character is no hit and the row goes on: the
+    rest of the row is searched, as it is on a row whose folds keep their length */
+ cf_expect_find("bytes: [^ ] goes on past a capital sharp s", "[^ ]", SW_REGEX, "\xE1\xBA\x9E abc", 1, 4, 5);
+ cf_expect_find("bytes: [^ ] goes on past the Ohm sign", "[^ ]", SW_REGEX, "\xE2\x84\xA6 abc", 1, 4, 5);
+ cf_expect_find("bytes: . goes on past A stroke", ".", SW_REGEX, "\xC8\xBA a", 1, 2, 3);
+ cf_expect_find("bytes: [^ ] goes on past E acute, a fold that keeps its length", "[^ ]", SW_REGEX,
+                "\xC3\x89 abc", 1, 3, 4);
+}
+
+/** cf_stale_text_rows - One row searched with Case sensitive on, off and on
+ * again: the engine's text of the row made for one search is never the text
+ * another search reads.  Find I with it on, then i with it off must hit (the
+ * row is read as it is the first time and rewritten the second), and i with
+ * it on must not. */
+static void cf_stale_text_rows(void)
+{
+ static const char row[] = "abId";
+
+ cf_expect_find("stale: I with Case sensitive on", "I", SW_CASE, row, 1, 2, 3);
+ cf_expect_find("stale: i with Case sensitive off, same row", "i", 0, row, 1, 2, 3);
+ cf_expect_find("stale: i with Case sensitive on, same row", "i", SW_CASE, row, 0, 0, 0);
+ cf_expect_find("stale: I with Case sensitive on, same row again", "I", SW_CASE, row, 1, 2, 3);
+}
+
+/** cf_pattern_rows - The Find text the engine is made from, by name. */
+static void cf_pattern_rows(void)
+{
+ static const struct { const char *text; unsigned sw; const char *want; } rows[] = {
+  { "[A-]", SW_REGEX, "[Aa-]" },
+  { "A.b", 0, "a\\.b" },
+  { "\\Wx", SW_REGEX, "\\Wx" },
+  { "[^A-]", SW_REGEX, "[^Aa-]" },
+  { "[]A]", SW_REGEX, "[]Aa]" },
+  { "[A-Z]", SW_REGEX | SW_CASE, "[A-Z]" },
+  { "\\bAb\\b", SW_REGEX, "\\bab\\b" }
+ };
+ int k;
+ char msg[300];
+
+ for (k = 0; k < (int)(sizeof rows / sizeof rows[0]); k++)
+ {
+  const char *got;
+
+  if (rows[k].text[0] == '\\' && rows[k].text[1] == 'b' && !(WPE_ROWFIND_BOUNDARY_SAFE))
+   continue;
+  got = wpe_rowfind_engine_pattern(fd_for(rows[k].text, rows[k].sw));
+  checks++;
+  if (got == NULL || strcmp(got, rows[k].want) != 0)
+  {
+   snprintf(msg, sizeof msg, "engine pattern of \"%s\" sw %u: got \"%s\", want \"%s\"", rows[k].text,
+            rows[k].sw, got != NULL ? got : "(none)", rows[k].want);
+   fail(msg);
+  }
+ }
+}
+
+/** casefold_rows - Find with Case sensitive off, on rows that hold the
+ * characters whose fold changes their length. */
+static void casefold_rows(void)
+{
+ cf_prepare();
+ cf_pattern_rows();
+ cf_pinned_rows();
+ cf_stale_text_rows();
+ cf_bytes_engine_rows();
+ cf_table_rows();
+ cf_changer_rows();
+ cf_bracket_rows();
 }
 
 /* ---- progress: Search Again and Change All on rows wrapped at a width ---- */
@@ -2158,6 +3046,8 @@ static void perf_unit_row(const char *what, const unsigned char unit[PERF_UNIT_B
  free(row);
 }
 
+static void perf_forward_rows(void);
+
 static void perf_rows(void)
 {
  unsigned char *row;
@@ -2227,42 +3117,80 @@ static void perf_rows(void)
   }
  }
  free(row);
- /* forward: Change All over 100000 rows of 80 bytes */
+ perf_forward_rows();
+}
+
+/** perf_fold_row - Fill @row (80 bytes) with a row the fold must rewrite: capitals,
+ * and with @tables a dotted capital I that takes two bytes and folds to one, so
+ * the engine's text moves the columns.  @variant makes consecutive rows differ,
+ * so each is a row the owner has not seen. */
+static void perf_fold_row(unsigned char *row, int tables, int variant)
+{
+ memset(row, 'X', 80);
+ memcpy(row + 10, "FOO", 3);
+ memcpy(row + 40, "Foo", 3);
+ row[20] = (unsigned char)('A' + variant % 26);
+ if (tables)
  {
-  unsigned char r80[82];
-  int rows = 100000, n = 0;
-  static const unsigned sws[] = { SW_CASE, 0 };
+  memcpy(row + 60, "\xC4\xB0", 2);
+  memcpy(row + 70, "\xE2\x84\xAA", 3);
+ }
+ row[80] = '\n';
+ row[81] = '\0';
+}
 
-  memset(r80, 'x', 80);
-  memcpy(r80 + 10, "foo", 3);
-  memcpy(r80 + 40, "foo", 3);
-  r80[80] = '\n';
-  r80[81] = '\0';
-  for (i = 0; i < 2; i++)
+#define PERF_FORWARD_ROWS 100000
+#define PERF_FORWARD_BOUND_MS 2000.0
+
+/** perf_forward_one - Change All over 100000 rows of 80 bytes, Find "foo".
+ * @sw: the option bits; @fold: 0 rows of lower case x, 1 rows the fold rewrites
+ * with their columns kept, 2 rows whose fold moves the columns.  The rows of
+ * the last two differ one from the next, as the rows of a file do, so the
+ * owner makes the engine's text of each. */
+static void perf_forward_one(unsigned sw, int fold, const char *what)
+{
+ unsigned char plain[82], a[82];
+ int j, n = 0, from;
+ double t0, ms;
+ WpeRowHit h;
+
+ memset(plain, 'x', 80);
+ memcpy(plain + 10, "foo", 3);
+ memcpy(plain + 40, "foo", 3);
+ plain[80] = '\n';
+ plain[81] = '\0';
+ t0 = now_ms();
+ for (j = 0; j < PERF_FORWARD_ROWS; j++)
+ {
+  const unsigned char *row = plain;
+
+  if (fold > 0)
   {
-   int j;
-
-   n = 0;
-   t0 = now_ms();
-   for (j = 0; j < rows; j++)
-   {
-    WpeRowHit h;
-    int from = 0;
-
-    while (wpe_rowfind_row(fd_for("foo", sws[i]), r80, 80, KIND_BOTH, from, 80, 0, &h) == 1)
-    {
-     n++;
-     from = h.eo;
-    }
-   }
-   ms = now_ms() - t0;
-   printf("perf [%s]: forward, 100000 rows of 80 bytes, plain%s: %d hits in %.1f ms\n",
-          pass_name, i ? " ICASE" : "", n, ms);
-   checks++;
-   if (perf_wanted() && ms > 2000.0)
-    fail("perf: forward over 100000 rows took more than 2 s");
+   perf_fold_row(a, fold == 2, j);
+   row = a;
+  }
+  from = 0;
+  while (wpe_rowfind_row(fd_for("foo", sw), row, 80, KIND_BOTH, from, 80, 0, &h) == 1)
+  {
+   n++;
+   from = h.eo;
   }
  }
+ ms = now_ms() - t0;
+ printf("perf [%s]: forward, 100000 rows of 80 bytes, %s: %d hits in %.1f ms\n", pass_name, what, n, ms);
+ checks++;
+ if (perf_wanted() && ms > PERF_FORWARD_BOUND_MS)
+  fail("perf: forward over 100000 rows took more than 2 s");
+}
+
+/** perf_forward_rows - The gate of Change All over a file: plain, plain with
+ * the fold on, and with the fold writing a new text for every row. */
+static void perf_forward_rows(void)
+{
+ perf_forward_one(SW_CASE, 0, "plain");
+ perf_forward_one(0, 0, "plain ICASE");
+ perf_forward_one(0, 1, "fold, columns kept");
+ perf_forward_one(0, 2, "fold, columns moved");
 }
 
 /* ---- the passes ---- */
@@ -2306,12 +3234,23 @@ static void one_pass(const char *locale, int with_perf, int iterations)
  row_mode = ROW_GUARDED;
  stray_byte_rows();
  row_mode = ROW_COPY;
+ casefold_rows();
+ row_mode = ROW_GUARDED;
+ cf_changer_rows();
+ row_mode = ROW_COPY;
  differential(iterations, 0);
  differential(iterations / 200 + 5, 1);
  progress_models(iterations / 4);
  differential_guarded(GUARDED_DIFFERENTIAL_ROWS);
  if (with_perf)
   perf_rows();
+#ifdef WPE_ROWFIND_TEST_ENGINE_MAX
+ engine_length_rows();
+#endif
+#ifdef WPE_ROWFIND_TEST_HUGE_ROWS
+ if (with_perf && perf_wanted())   /* gigabytes of rows: not under a sanitizer or valgrind */
+  huge_row_rows();
+#endif
  wpe_rowfind_release();
 }
 
@@ -2428,6 +3367,8 @@ int main(void)
 #ifdef WPE_ROWFIND_MOCK_ILLSEQ
  check_engine_saw_only_utf8();
 #endif
+ printf("casefold: %d changer characters among %d candidates (the table says %d folds change the length)\n",
+        cf_changers, cf_ready ? cf_count : 0, WPE_ROWFIND_FOLD_COUNT_LENGTH_CHANGING);
  printf("reference: %d rows carried a stand-in\n", ref_standin_rows);
  printf("refused: %d differential rows (the engine is measured unsafe for them)\n",
         differential_refused);

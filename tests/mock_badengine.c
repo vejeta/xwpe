@@ -28,7 +28,7 @@
 #undef regfree
 
 #define MOCK_PATTERNS 64        /* compiled patterns alive at once, owner and reference */
-#define MOCK_PATTERN_MAX 600
+#define MOCK_PATTERN_MAX 16384   /* a bracket closed over the fold (`[[:alpha:]]`) is a few kilobytes */
 #define MOCK_FAR_OFFSET 2114
 #define MOCK_STAND_IN_LEAD 0xF4   /* the first byte of U+10FE00 to U+10FFFF in UTF-8 */
 

@@ -340,8 +340,7 @@ escapes} and @samp{regex reads UTF-8} say which answer this build has:
 @multitable @columnfractions .25 .75
 @headitem System @tab @code{\b}, @code{\B}, @code{\w}, @code{\s} and non-ASCII letters
 @item Linux (glibc)
-@tab The four escapes work.  Case Sensitive off folds non-ASCII letters
-(@samp{@'e} finds @samp{@'E}) and @code{.} is one character.  A byte
+@tab The four escapes work and @code{.} is one character.  A byte
 that is no UTF-8 is one character too (see below).
 @item NetBSD
 @tab The four escapes work, in the engine's own mode, which Find turns on.
@@ -357,13 +356,48 @@ before the place a search starts (see below); the macOS check of the build
 fails if the escapes are refused.
 @item OpenBSD
 @tab The escapes are read as the letters @samp{b}, @samp{w} and so on, and
-find nothing else.  The engine reads bytes, so Case Sensitive off folds
-ASCII letters only; a hit is still kept to whole characters, so @code{.}
-does not stop inside an accented letter.  A byte that is no UTF-8 is one
-byte, so one character, as on the other systems.
+find nothing else.  The engine reads bytes, so a bracket folds ASCII
+letters only (see below); a hit is still kept to whole characters, so
+@code{.} does not stop inside an accented letter.  A byte that is no UTF-8
+is one byte, so one character, as on the other systems.
 @end multitable
 
 On any other system the two configure lines give the answer.
+
+@cindex case, Find
+@cindex Case Sensitive off, how Find folds
+@cindex fold, Find
+Case Sensitive off is not left to the C library, so it does not depend on
+the system.  Find carries its own table of capital and small letters
+(Unicode 17) and writes the fold of every character into the Find text and
+into the row before the engine reads them.  One character is read as one
+character: @samp{@'e} finds @samp{@'E}; the long s and the Kelvin sign find
+@samp{s} and @samp{k}; a letter whose capital and small form take a
+different number of bytes (the dotted capital I, the German capital sharp
+s, the A with a stroke) is found from either case, and a hit lies on the
+row's own columns; the dotted capital I and the dotless small i both find
+@samp{i} and @samp{I} in every locale, the Turkish ones included.  A
+back-reference follows the fold, so @code{(\w+) \1} finds @samp{The the}.
+A bracket is closed over the fold: @code{[A-Z]} finds @samp{k} too, and
+@code{[^A-Z]} leaves it out.
+
+Three answers with Case Sensitive off differ from earlier versions.  The
+range @code{[Z-a]} is valid and @code{[A-z]} holds @code{_}, as they do
+with Case Sensitive on (in a locale whose engine orders by code point; one
+that orders by collation refuses both, with Case Sensitive on or off).
+@code{[[:upper:]]} finds every letter that has another case, and no longer
+a letter that has none, such as a Chinese character.
+
+Two limits stay.  Which characters a class (@code{[[:alpha:]]}, @code{\w})
+or a range holds is the C library's, with Case Sensitive on or off, so it
+can differ between systems.  And a fold is one character for one
+character: the German sharp s does not find @samp{ss}, and a letter with a
+combining accent is not the same letter written as one character.  A
+letter typed as an escape (@code{\x@{41@}}, which only the macOS engine
+reads) or in an option of the engine (@code{(?i)}) is not folded by Find;
+type the letter.  On an engine that reads bytes a bracket holds no
+character beyond ASCII, so there a bracket folds the ASCII letters only
+(a letter typed outside a bracket is folded whatever it is).
 
 @cindex word boundary, where a search starts
 @cindex regex start context
@@ -388,7 +422,8 @@ A byte that is no UTF-8 (a Latin-1 file opened under a UTF-8 locale) is
 one character to Find on every system, and one of its own: @code{.} finds
 it, the same byte in the Find text finds it, a bracket that holds it
 matches it and no other such byte, Case Sensitive off does not fold it
-with another character, and it is not the letter it would be in Latin-1,
+with another character (nor does it turn half of an accented letter into
+another letter on a system that reads bytes), and it is not the letter it would be in Latin-1,
 so a typed @samp{@'e} does not find it.  @code{\b} sees no letter in it,
 but Whole Words keeps the original's rule that such a byte is part of a
 word.  On a system whose engine reads UTF-8 (the configure line

@@ -632,6 +632,19 @@ original treated every byte; unlike the original it is not the Latin-1
 letter, so a typed @samp{é} does not find it and Case Sensitive off does
 not fold it.
 
+@item Case Sensitive off in Find
+@cindex Find, case folding
+@cindex case, Find
+The original compared the bytes of a search with the C library's case
+function, so in a UTF-8 text a letter beyond ASCII was not found from its
+other case.  xwpe folds whole characters with a table of its own (Unicode
+17), one character for one character, in the Find text and in the row, so
+@samp{é} finds @samp{É}, the dotted capital I and the dotless small i find
+@samp{i} and @samp{I}, and the same Find gives the same hits on every
+system (@pxref{Editor}).  The reason: a case that
+is the C library's gave other hits on another system and lost some on the
+letters whose capital takes another number of bytes.
+
 @item The block Undo marks around a line break
 @cindex undo, block marks
 The original's @kbd{Ctrl-U} of a deletion that took a line break marked

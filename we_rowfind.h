@@ -120,15 +120,15 @@ typedef struct {
 /** WPE_ROWFIND_CFLAGS - The regcomp flags the owner compiles a search with.
  * @bits: FIND.sw (only the compile bits are read).
  *
- * Find with Case sensitive off keeps a regular expression's meaning, and a
- * regular expression gets the library's flag for the word escapes where
- * configure names one (REG_GNU on NetBSD, REG_ENHANCED on macOS).  The owner
- * compiles with this and so does anything that must compile the same
- * search, so that a test's reference cannot drift from what Find runs.
- * Needs <regex.h> and config.h. */
+ * The engine never folds case: Find with Case sensitive off writes the fold
+ * of every character into the Find text and the row it reads (we_rowfind.c),
+ * so the flags do not depend on the case bit.  A regular expression gets the
+ * library's flag for the word escapes where configure names one (REG_GNU on
+ * NetBSD, REG_ENHANCED on macOS).  The owner compiles with this and so does
+ * anything that must compile the same search, so that a test's reference
+ * cannot drift from what Find runs.  Needs <regex.h> and config.h. */
 #define WPE_ROWFIND_CFLAGS(bits) \
- (REG_EXTENDED | (((bits) & FIND_CASE_SENSITIVE) ? 0 : REG_ICASE) | \
-  (((bits) & FIND_REGULAR) ? WPE_REGEX_WORD_ESCAPES : 0))
+ (REG_EXTENDED | (((bits) & FIND_REGULAR) ? WPE_REGEX_WORD_ESCAPES : 0))
 
 /* What a row is in its line (a line longer than Max. Columns is several
    rows, and ^ and $ belong to the line, not to the row). */
@@ -165,6 +165,13 @@ void wpe_rowfind_release(void);
  * one, and a Find text with no word-boundary escape never does either; the
  * test reads this to show that the fast path stayed the fast path. */
 int wpe_rowfind_context_builds(void);
+
+/** wpe_rowfind_engine_pattern - The text the engine is compiled from for the
+ * Find text of @fd (escaped, with its stand-ins and, with Case sensitive off,
+ * its fold), or NULL when the text is refused or does not compile.  Read only,
+ * for the test's reference, so that it reads the pattern the owner made; the
+ * text is valid until the next call of the owner. */
+const char *wpe_rowfind_engine_pattern(const FIND *fd);
 
 /* Where the last search left the cursor, so that the next one knows it goes
    on from a hit (zero-width hits are found once per place). */

@@ -317,6 +317,7 @@ noinst_HEADERS = \
   we_write.h \
   we_fileop.h \
   we_rowfind.h \
+  we_rowfind_fold.h \
   we_rowread.h \
   we_utf8.h \
   we_trace.h \
@@ -427,7 +428,7 @@ metainfodir = $(datadir)/metainfo
 metainfo_DATA = io.codeberg.mendezr.xwpe.metainfo.xml
 
 # --- Unit tests ---
-check_PROGRAMS = test_brkmatch test_shtok test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debprompt test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_paint test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
+check_PROGRAMS = test_brkmatch test_shtok test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debprompt test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_paint test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
 
 # The owner of a formatted text written into storage (we_fmt.c): a number is
 # shown in full or refused, a command or a path is never written cut, a
@@ -697,6 +698,9 @@ test_layout_CFLAGS = $(TEST_CFLAGS)
 # character itself, so no row may differ from the reference.
 test_rowfind_SOURCES = tests/test_rowfind.c we_rowfind.c
 test_rowfind_CFLAGS = $(TEST_CFLAGS)
+# This build also runs the rows of half a gigabyte and more (a few seconds
+# and about a gigabyte of memory); the other builds leave them out.
+test_rowfind_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_TEST_HUGE_ROWS
 test_rowfind_copy_SOURCES = tests/test_rowfind.c we_rowfind.c
 test_rowfind_copy_CFLAGS = $(TEST_CFLAGS)
 test_rowfind_copy_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_NO_STARTEND
@@ -774,6 +778,20 @@ test_rowfind_nolocale_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_MOCK_ILLSEQ -DWPE_
 test_rowfind_illseq_copy_SOURCES = tests/test_rowfind.c we_rowfind.c tests/mock_illseq.c tests/mock_illseq.h
 test_rowfind_illseq_copy_CFLAGS = $(TEST_CFLAGS)
 test_rowfind_illseq_copy_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_MOCK_ILLSEQ -DWPE_ROWFIND_NO_STARTEND -include $(srcdir)/tests/mock_illseq.h
+# The bound build lowers the longest engine text to a megabyte, so the rows
+# at and past the limit (an ASCII row, a row of stray bytes) run in no time
+# and without the memory of a row of half a gigabyte.
+test_rowfind_bound_SOURCES = tests/test_rowfind.c we_rowfind.c
+test_rowfind_bound_CFLAGS = $(TEST_CFLAGS)
+test_rowfind_bound_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_TEST_ENGINE_MAX=1048576
+
+# The case fold of Find: we_rowfind_fold.h alone, made by
+# tools/gen-rowfind-fold.py from the Unicode data.  Every scalar is asked of
+# the lookup, and the count, the length changing count and the digest are
+# held against the header's own, so the line it prints reads the same on
+# every system.  tests/test_rowfind_fold_table.py regenerates the header.
+test_rowfind_fold_SOURCES = tests/test_rowfind_fold.c we_rowfind_fold.h
+test_rowfind_fold_CFLAGS = $(TEST_CFLAGS)
 
 # The key decoder's table: we_keymap.c alone, no editor and no display
 # library.  Every bound pair has one row, the curses, keysym and escape
@@ -1078,7 +1096,7 @@ test_lsp_rust_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 TESTS = tests/check-build-config.sh tests/check-window-kind.sh test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv \
   test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests \
   test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debprompt test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease \
-  test_brkmatch test_shtok test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_paint test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
+  test_brkmatch test_shtok test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_paint test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
 
 # One owner of input and of waiting: tests/check-one-owner.sh reads the
 # undefined symbols of the editor's own objects (the list below) with $(NM)
@@ -1766,6 +1784,9 @@ EXTRA_DIST = \
   tests/test_fmt_sites.py \
   tests/test_ai_formatted_requests.py \
   tests/test_numtext.c \
+  tests/test_rowfind_fold.c \
+  tests/test_rowfind_fold_table.py \
+  tools/gen-rowfind-fold.py \
   tests/test_shtok.c \
   tests/test_brkmatch.c \
   tests/test_errpat.c \

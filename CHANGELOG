@@ -272,6 +272,23 @@ Bugs fixed in 1.6.x:
   itself, and it is not the Latin-1 letter.  NetBSD said bad expression or
   stopped at the byte; FreeBSD and macOS read the rest of the row as bytes
   and could miss an accented letter after it; Linux let `.` pass over it.
+* Find with Case sensitive off no longer misses hits or puts them in the
+  wrong place on rows that hold a letter whose capital and small form take
+  a different number of bytes (the dotted capital I, the Kelvin sign, the
+  capital sharp s and the long s are four of them; the table counts 38
+  characters that change length): a Find of e acute on `I-dot e acute`
+  found nothing, and a backward Replace changed the first of two hits instead
+  of the last.  The editor now folds the Find text and the row itself, one
+  character for one character, with a table it carries (Unicode 17), so Find
+  gives the same hits on Linux, macOS and the BSDs, the doubled word
+  `(\w+) \1` finds "The the", and `İ` and `ı` find `i` and `I` in any locale.
+  Three answers change: `[Z-a]` is a valid range, `[A-z]` finds `_`, and
+  `[[:upper:]]` finds a letter with another case and no longer a letter that
+  has none.  A bytes-only engine (OpenBSD, NetBSD under an 8-bit locale) no
+  longer takes half of an accented letter for another letter, and a search
+  there goes on past a letter whose fold changes length.  Change All over
+  a hundred thousand rows with Case sensitive off is two to three times
+  faster.  Rows: tests/test_rowfind.c (casefold), tests/test_rowfind_fold.c.
 * Find no longer crashes on NetBSD and FreeBSD with a word-boundary search
   (\B, \b, \<, \>, [[:<:]], [[:>:]]) over a row with a UTF-8 character
   before the match.  Their libc regexec reads the character before the

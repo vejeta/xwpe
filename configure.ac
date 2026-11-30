@@ -392,7 +392,7 @@ WPE_FACT([REGEX_MULTIBYTE], [test "x$xwpe_cv_regex_multibyte" != xno],
   [the regular expression engine reads UTF-8 characters])
 AS_IF([test "x$wpe_fact_REGEX_MULTIBYTE" = x1],
   [xwpe_say_regex_multibyte="$xwpe_cv_regex_multibyte (Find's Case sensitive off folds beyond ASCII)"],
-  [xwpe_say_regex_multibyte="no (the engine reads bytes: Case sensitive off folds ASCII only, and a hit is kept to whole characters)"])
+  [xwpe_say_regex_multibyte="no (the engine reads bytes: Case sensitive off folds every letter of the Find text and the row, only a bracket holds ASCII letters alone, and a hit is kept to whole characters)"])
 
 # Whether the engine survives a word-boundary escape.  NetBSD 10's regexec
 # faults in mbrtowc on `\B(a|b)[ab]` over a row that holds a multibyte

@@ -93,6 +93,7 @@ regcomp|regexec|regfree|regerror we_rowfind.o
 wpe_rowfind_row we_block.o we_fl_unix.o
 setlocale we_unix.o
 e_strstr|e_ustrstr|e_rstrstr|e_urstrstr
+towlower|towupper|towctrans|towlower_l|towupper_l|towctrans_l
 refresh|wrefresh|doupdate|endwin|resizeterm|def_prog_mode|reset_prog_mode|reset_shell_mode we_term.o
 tcsetattr|tcgetattr we_term.o we_child.o
 e_mouse_tracking_enable|e_mouse_tracking_disable we_term.o
@@ -193,6 +194,8 @@ newlocale we_rowfind.c
 c_locale_name
 WPE_ROWFIND_STANDIN_BASE we_rowfind.c
 WPE_ROWFIND_STANDIN_BAD_GLYPH we_rowfind.c
+wpe_rowfind_fold we_rowfind.c
+REG_ICASE
 EOF
 
 # The language server's columns have one owner (we_lsp_pos.c): the units a
@@ -1059,6 +1062,16 @@ fi
 # the engine a UTF-8 ctype.  The canaries: the symbol scan must see regexec
 # imported by the owner's object, and the source scan must see the flag in
 # its source, or a blind scanner would pass for a clean tree.
+#
+# The case of a search is the owner's too, and the engine never folds: Case
+# sensitive off is the fold the owner writes into the Find text and the row
+# (wpe_rowfind_fold, the carried table), so the engine is compiled without
+# REG_ICASE (named in no source, and pinned out of WPE_ROWFIND_CFLAGS by the
+# compile of we_rowfind.c), and the C library's case mapping (towlower,
+# towupper, towctrans and their _l forms) is imported by no object at all, so
+# a second fold, which would give other hits on another system, cannot come in
+# beside the table.  The table's function is named in we_rowfind.c alone.  The
+# canary: the source scan must see that function in the owner's source.
 grep -qx "we_rowfind.o regexec" "$WORK/imports" ||
   problem "canary: regexec not seen in we_rowfind.o (the search owner is not built, or the symbol scan is blind)"
 if rowfind=$(stripped_source we_rowfind.o); then
@@ -1066,8 +1079,70 @@ if rowfind=$(stripped_source we_rowfind.o); then
     problem "canary: the source scan sees no REG_NOTEOL in we_rowfind.c (the source rules of the search owner are blind)"
   [ "$(count_words isalnum "$rowfind")" -gt 0 ] ||
     problem "canary: the source scan sees no isalnum in we_rowfind.c (the word rule of the search owner is blind)"
+  [ "$(count_words wpe_rowfind_fold "$rowfind")" -gt 0 ] ||
+    problem "canary: the source scan sees no wpe_rowfind_fold in we_rowfind.c (the case rule of the search owner is blind)"
 else
   problem "canary: we_rowfind.c not found under $SRCDIR"
+fi
+
+# The search owner decides how many groups a call of the engine asks for in
+# one place, engine_groups(): glibc answers "no match" for a back-reference
+# \k when a call asks for 2 <= nmatch <= k groups, so a count picked at a
+# call site (or a new call with its own) is a wrong answer waiting for the
+# text that has such a back-reference.  The rules, on the comment-stripped
+# source read as one statement stream: every regexec( call has
+# engine_groups(lead) as its third argument, and no name nmatch is left
+# (engine_regexec and engine_exec take no count).  What this still cannot
+# see: a function pointer to regexec, or a macro standing for the count.  The
+# canaries: a fixture with planted counts (a literal, the name nmatch, a
+# split call) is judged exactly, and the real source holds regexec calls.
+loose_group_count() {
+  awk '
+    { all = all " " $0 }
+    END {
+      s = all
+      while (match(s, /(^|[^A-Za-z0-9_])regexec[ \t]*[(]/)) {
+        rest = substr(s, RSTART + RLENGTH)
+        n = length(rest)
+        depth = 1
+        arg = 1
+        third = ""
+        for (i = 1; i <= n; i++) {
+          c = substr(rest, i, 1)
+          if (c == "(") depth++
+          else if (c == ")" && --depth == 0) break
+          if (c == "," && depth == 1) { arg++; continue }
+          if (arg == 3) third = third c
+        }
+        gsub(/^[ \t]+|[ \t]+$/, "", third)
+        if (third != "engine_groups(lead)") print "call " ++calls ": regexec asks for \"" third "\" groups"
+        s = rest
+      }
+    }' "$1"
+}
+cat > "$WORK/groupsfixture.c" <<'EOF'
+ rc = regexec(re, text, engine_groups(lead), m, flags);
+ rc = regexec(re, text, 1, m, flags);
+ /* regexec(re, text, 3, m, 0) in a comment */
+ rc = engine_regexec(re, x, start, flags, lead, 2, m, base);
+ rc = regexec(re, (const char *)x->eng,
+              nmatch, m, flags | REG_STARTEND);
+ rc = mock_regexec(re, text, 5, m, 0);
+EOF
+strip_c "$WORK/groupsfixture.c" > "$WORK/groupsfixture.stripped"
+loose_group_count "$WORK/groupsfixture.stripped" > "$WORK/groupsfixture.named"
+[ "$(wc -l < "$WORK/groupsfixture.named" | tr -d ' ')" -eq 2 ] &&
+  grep -q 'asks for "1" groups' "$WORK/groupsfixture.named" &&
+  grep -q 'asks for "nmatch" groups' "$WORK/groupsfixture.named" ||
+  problem "canary: the group-count rule does not name exactly the two planted calls (a literal, the name nmatch) in its fixture (the rule is blind or too wide)"
+if [ -n "${rowfind:-}" ]; then
+  [ "$(count_words regexec "$rowfind")" -gt 0 ] ||
+    problem "canary: the source scan sees no regexec in we_rowfind.c (the group-count rule is blind)"
+  loose_group_count "$rowfind" | while IFS= read -r hit; do
+    problem "we_rowfind.c $hit (the count is engine_groups(lead), decided in one place)"
+  done
+  [ "$(count_words nmatch "$rowfind")" -eq 0 ] ||
+    problem "we_rowfind.c names nmatch: the engine's callers take no group count of their own"
 fi
 
 # The search owner's test compiles its reference with the owner's own flags
@@ -1117,6 +1192,7 @@ cat > "$WORK/regcompfixture.c" <<'EOF'
  rc = regcomp
         (&re, pat, REG_EXTENDED);
  rc = ref_regcomp(&re, pat, sw, loc);
+ rc = regcomp(&re, pat, WPE_ROWFIND_CFLAGS(sw) | REG_ICASE);
 EOF
 strip_c "$WORK/regcompfixture.c" > "$WORK/regcompfixture.stripped"
 unflagged_regcomp "$WORK/regcompfixture.stripped" > "$WORK/regcompfixture.named"
@@ -1125,6 +1201,21 @@ unflagged_regcomp "$WORK/regcompfixture.stripped" > "$WORK/regcompfixture.named"
   grep -q 'pat, cflags has 0' "$WORK/regcompfixture.named" &&
   grep -q 'pat, REG_EXTENDED has 0' "$WORK/regcompfixture.named" ||
   problem "canary: the test-reference rule does not name exactly the three planted calls (literal flags, a variable, the split name) in its fixture (the rule is blind or too wide)"
+# The engine never folds, so no reference or mock of the owner's test asks it
+# to: REG_ICASE is in none of them, which also closes the way round the rule
+# above that the flags ORed on beside WPE_ROWFIND_CFLAGS( took.  The canary:
+# the fixture holds two planted words (one of them beside the owner's flags),
+# both counted.  tests/regex-start-probe.c is not read: it is a standalone
+# measurement of what the C library's engine does with its own flag, evidence
+# for the configure probe, and the owner never runs it.
+[ "$(count_words REG_ICASE "$WORK/regcompfixture.stripped")" -eq 2 ] ||
+  problem "canary: the REG_ICASE rule counts $(count_words REG_ICASE "$WORK/regcompfixture.stripped") words in its fixture, not 2 (the rule is blind or too wide)"
+for icase_file in tests/test_rowfind.c tests/mock_*.c tests/mock_*.h; do
+  [ -f "$SRCDIR/$icase_file" ] || continue
+  strip_c "$SRCDIR/$icase_file" > "$WORK/icase.stripped"
+  [ "$(count_words REG_ICASE "$WORK/icase.stripped")" -eq 0 ] ||
+    problem "$icase_file names REG_ICASE (the engine never folds case: the owner's reference reads the owner's own fold)"
+done
 # The search owner keeps no reading of a row of its own beside the UTF-8 one:
 # it never names the C locale, whether to make a ctype of it (newlocale), to
 # switch to it (setlocale), or to compile a second engine under it, so a bytes
