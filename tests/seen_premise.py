@@ -56,14 +56,20 @@ def _config_text():
 
 def _folder_gives_birth(folder, route):
     """Does a file made in `folder` report a birth time by `route`?  The probe
-    file is made and removed by its exact path."""
+    file is made and removed by its exact path.  A `stat` that fails or answers
+    with nothing has not shown a birth time, so the answer is that there is
+    none: a row that took the missing answer for a birth would branch on a
+    premise nothing proved, and assert the outcome of a system it is not on."""
     fd, probe = tempfile.mkstemp(prefix="birth-probe.", dir=str(folder))
     os.close(fd)
     try:
         if route == "statx":
             out = subprocess.run(["stat", "-c", "%W", probe], stdout=subprocess.PIPE,  # gnu-ok: the statx route is a Linux build only
                                  universal_newlines=True, timeout=30)
-            return out.stdout.strip() not in NO_BIRTH_WORDS
+            birth = out.stdout.strip()
+            if out.returncode != 0 or not birth:
+                return False
+            return birth not in NO_BIRTH_WORDS
         return getattr(os.stat(probe), "st_birthtime", 0) not in (0, -1)
     finally:
         os.unlink(probe)

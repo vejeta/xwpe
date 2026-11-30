@@ -3,7 +3,7 @@
 The rows that prove the editor does not take a new object for the one it saw
 need that to happen, so they make the number come back on purpose and they
 run on a disk file system: tmpfs never gives a number back, and a row that
-met it would pass without testing anything.  Three helpers:
+met it would pass without testing anything.  The helpers:
 
 - fs_type(folder): the name of the file system a folder is on, for the row's
   message, so a skipped or passed row says where it ran;
@@ -12,7 +12,12 @@ met it would pass without testing anything.  Three helpers:
   that reason) from "the number was not reached" (a failure);
 - make_file_with_number(folder, name, want, ...): remove and make again,
   keeping every object that landed below the wanted number under a filler
-  name, until the new file has the wanted number or one lands above it.
+  name, until the new file has the wanted number or one lands above it, the
+  whole reach redone up to ATTEMPTS times and the row skipped by name when
+  every attempt lost the number to somebody else;
+- make_folder_with_number(folder, want, ...): one reach for a folder, with no
+  redo and no skip: the row that calls it needs the miss, because a folder
+  something still holds open never gives its number back.
 """
 import os
 import subprocess
@@ -23,6 +28,7 @@ import pytest
 
 PROBE_ROUNDS = 8            # how many times the probe removes and makes a file again
 FILLER_TRIES = 64           # the most objects a reach for one number makes
+ATTEMPTS = 16               # whole reaches redone when another process takes the number
 
 
 def fs_type(folder):
@@ -94,13 +100,37 @@ def make_folder_with_number(path, want):
     return fillers, False
 
 
-def make_file_with_number(folder, name, want, text="x"):
-    """Make `folder/name` so that it has inode number `want`.  An object that
-    lands below the number is kept under a filler name and the next one is
-    tried; one that lands above stops the reach.  Returns the fillers' paths
-    (the caller removes them) and whether the number was reached."""
+def row_name(fallback):
+    """The row that is running, as pytest names it, for the message of a skip.
+
+    A skip that names the row is what a log carries when a premise could not be
+    made, so the reader sees which row proved nothing.  pytest puts the running
+    row in PYTEST_CURRENT_TEST; outside a row the fallback names the object
+    instead."""
+    current = os.environ.get("PYTEST_CURRENT_TEST", "")
+    return current.split(" ")[0] if current else fallback
+
+
+def _filler_of(path, n):
+    """The name a keeper of a lower number is put under, as the C helper
+    seen_rows_filler_name names it."""
+    return "%s.filler%d" % (path, n)
+
+
+def _remove_quietly(path):
+    """Remove one file by its exact path, quietly, as seen_rows_remove_entry does."""
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def _reach_the_number_once(path, want, text):
+    """One reach for the number `want` at `path`: make the file, keep every
+    object that lands below the number under a filler name and make the next
+    one, until one holds the number or one lands above it (FILLER_TRIES makes
+    at most).  Returns the fillers' paths and whether the number was reached."""
     fillers = []
-    path = os.path.join(str(folder), name)
     for n in range(FILLER_TRIES):
         with open(path, "w") as f:
             f.write(text)
@@ -110,7 +140,54 @@ def make_file_with_number(folder, name, want, text="x"):
         if ino > want:
             os.unlink(path)
             return fillers, False
-        filler = "%s.filler%d" % (path, n)
+        filler = _filler_of(path, n)
         os.rename(path, filler)
         fillers.append(filler)
     return fillers, False
+
+
+def _remove_the_attempt(path, fillers):
+    """Remove what a reach that missed left behind, by its exact paths, so the
+    next attempt finds the folder as this one found it."""
+    for filler in fillers:
+        _remove_quietly(filler)
+    _remove_quietly(path)
+
+
+def skip_premise_not_made(folder, name, want):
+    """The bound of make_file_with_number is reached: skip the row by name.
+
+    A file system that never gives a number back cannot serve the row at all,
+    and says so with its type.  One that does give numbers back lost this one
+    to another process, so the row proved nothing: that is a skip and not a
+    pass, and not a failure of the editor either, which is why the message
+    names the premise and the attempts."""
+    row = row_name(name)
+    if not fs_gives_numbers_back(folder):
+        pytest.skip("%s: the premise could not be made: this file system (%s) "
+                    "does not give an inode number back" % (row, fs_type(folder)))
+    pytest.skip("%s: the premise could not be made: the number %d did not come "
+                "back in %d attempts on %s" % (row, want, ATTEMPTS, fs_type(folder)))
+
+
+def make_file_with_number(folder, name, want, text="x"):
+    """Make `folder/name` so that it has inode number `want`, the whole reach
+    redone up to ATTEMPTS times, as the C helper seen_rows_reuse_the_number
+    redoes the whole case (its bound, SEEN_ROWS_ATTEMPTS, is this one's).
+
+    Another process can take the freed number between the removal and the make
+    (a parallel run, a build), so one lost race must not fail the row: the
+    reach is redone, with a fresh look at the numbers the file system is
+    handing out.  When every attempt lost, the row skips by name and says the
+    premise could not be made; it never passes for a reach that did not happen.
+
+    Returns the fillers' paths (the caller removes them) and whether the number
+    was reached, which holds for every answer this helper gives: a reach that
+    missed every attempt skips instead of coming back with False."""
+    path = os.path.join(str(folder), name)
+    for _attempt in range(ATTEMPTS):
+        fillers, reached = _reach_the_number_once(path, want, text)
+        if reached:
+            return fillers, True
+        _remove_the_attempt(path, fillers)
+    skip_premise_not_made(folder, name, want)
