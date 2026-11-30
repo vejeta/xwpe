@@ -1671,6 +1671,54 @@ int wpe_startplan_covers(const WpeStartPlan *p, char *const argv[], const char *
  return 1;
 }
 
+/* What becomes of what a start leaves running, and how far an end of it
+   goes, by the kind of start: who chose the program decides.  The user's own
+   programs leave what they leave to the user; a helper the editor runs for
+   its own use leaves nothing behind; the build server is shared with other
+   editors and is never signalled.  A kind with no row here (0) says nothing,
+   and the owner refuses its start. */
+typedef struct {
+ WpeChildRestPolicy rest;
+ WpeChildReach reach;
+} StartplanRest;
+
+static const StartplanRest startplan_rest_of[] = {
+ [WPE_START_BUILD]           = { WPE_CHILD_REST_USERS,       WPE_CHILD_REACH_GROUP },
+ [WPE_START_PROJECT]         = { WPE_CHILD_REST_USERS,       WPE_CHILD_REACH_GROUP },
+ [WPE_START_PRINT]           = { WPE_CHILD_REST_WITH_LEADER, WPE_CHILD_REACH_GROUP },
+ [WPE_START_MAN]             = { WPE_CHILD_REST_WITH_LEADER, WPE_CHILD_REACH_GROUP },
+ [WPE_START_UNPACK]          = { WPE_CHILD_REST_WITH_LEADER, WPE_CHILD_REACH_GROUP },
+ [WPE_START_PROBE]           = { WPE_CHILD_REST_WITH_LEADER, WPE_CHILD_REACH_GROUP },
+ [WPE_START_DEBUGGER]        = { WPE_CHILD_REST_USERS,       WPE_CHILD_REACH_GROUP },
+ [WPE_START_DEBUGGEE]        = { WPE_CHILD_REST_USERS,       WPE_CHILD_REACH_GROUP },
+ [WPE_START_DEBUG_COMPILE]   = { WPE_CHILD_REST_USERS,       WPE_CHILD_REACH_GROUP },
+ [WPE_START_SETUP_IDE]       = { WPE_CHILD_REST_WITH_LEADER, WPE_CHILD_REACH_GROUP },
+ [WPE_START_BUILD_SERVER]    = { WPE_CHILD_REST_SHARED,      WPE_CHILD_REACH_GROUP },
+ [WPE_START_DEBUG_ADAPTER]   = { WPE_CHILD_REST_USERS,       WPE_CHILD_REACH_GROUP },
+ [WPE_START_RUN]             = { WPE_CHILD_REST_USERS,       WPE_CHILD_REACH_GROUP },
+ [WPE_START_SCRIPT]          = { WPE_CHILD_REST_USERS,       WPE_CHILD_REACH_GROUP },
+ [WPE_START_MAKE]            = { WPE_CHILD_REST_USERS,       WPE_CHILD_REACH_GROUP },
+ [WPE_START_SHELL]           = { WPE_CHILD_REST_USERS,       WPE_CHILD_REACH_GROUP },
+ [WPE_START_INSTALL]         = { WPE_CHILD_REST_USERS,       WPE_CHILD_REACH_GROUP },
+ [WPE_START_LANGUAGE_SERVER] = { WPE_CHILD_REST_WITH_LEADER, WPE_CHILD_REACH_GROUP },
+};
+
+/**
+ * startplan_rest_say - Name, in the spec, what becomes of what the plan's
+ * start leaves running.
+ * @spec: the child's spec; @kind: the plan's WPE_START_* kind.
+ *
+ * The only place a user's start gets its policy: a key that starts a
+ * program never names one, so no call site can pick the wrong side.
+ */
+static void startplan_rest_say(WpeChildSpec *spec, int kind)
+{
+ if (kind <= 0 || kind >= (int)(sizeof startplan_rest_of / sizeof startplan_rest_of[0]))
+  return;
+ spec->rest = startplan_rest_of[kind].rest;
+ spec->reach = startplan_rest_of[kind].reach;
+}
+
 /**
  * startplan_spec - The child's spec: the I/O shape, and what the plan decided.
  * @spec: filled in; @io: the shape; @argv: the plan's copies of the words;
@@ -1684,6 +1732,7 @@ static void startplan_spec(WpeChildSpec *spec, const WpeStartIo *io, char *const
  spec->cwd = p->cwd;
  spec->plan = p;
  spec->origin = p->origin;
+ startplan_rest_say(spec, p->kind);
  spec->io = io->io;
  spec->group = io->group;
  spec->stdin_null = io->stdin_null;

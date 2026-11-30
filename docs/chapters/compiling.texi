@@ -113,6 +113,29 @@ on the status row (@samp{the build did not end}).  A second build key pressed wh
 is refused with a line on the status row that says @kbd{Esc} cancels the
 running build.
 
+@subsection What a program leaves running
+
+@cindex program, left running
+@cindex background job, left by a program
+@cindex status row, programs left running
+
+A program can end while something it started keeps running: a server
+the shell put in the background, a compiler daemon, a program Run
+started that detached a helper.  What becomes of it depends on who chose
+the program.  A program you started (a build, @kbd{Ctrl-F9}, Make, the
+shell, a debug session) leaves what it leaves to you, as the original
+did, and the status row says so once, naming the program (@samp{the
+program left programs running; they are yours to end}).  Quitting the editor does not end them;
+@kbd{Esc} on the build, or quitting the editor while the program itself
+still runs, ends the program and its whole group.  A program the editor
+runs for its own use (a manual page, a print command, a probe of a tool,
+the post-edit hook, a language server) leaves nothing behind: what it
+left running is ended when it ends, and the status row says so (for
+the post-edit hook, @samp{the edit hook left programs running: ended}).  The build server a Scala project shares with
+other editors is never ended by xwpe.  The commands the assistant runs
+are the third kind (@pxref{AI assistant}): a job in the background of
+one lives until you quit the editor.
+
 @subsection The end of a build
 
 @cindex error count

@@ -101,12 +101,17 @@ static WpeChildSlot wpe_child_table[WPE_CHILD_MAX];
  * it, and the system does not give a number out again while a group of that
  * number has members, so the number cannot name another group meanwhile.
  *
- * States, for the policy every start has today (the user's program: what it
- * leaves is the user's, an asked end ends it):
+ * States.  The start's policy (who chose the program) decides what the
+ * leader's end leaves: the user's program (USERS) leaves its leftover to the
+ * user, an assistant command (WITH_EDITOR) keeps its background job until
+ * the editor ends, a helper of the editor (WITH_LEADER) leaves nothing, and
+ * what others share (SHARED) is never signalled.  An asked end ends the
+ * whole group whatever the policy.
  *
  *   from     event                        to       signal sent     said
  *   LED      leader ended, group empty    closed   -                -
- *   LED      leader ended, no end asked   LEFT     -                -
+ *   LED      leader ended, no end asked   LEFT     -                USERS, WITH_EDITOR
+ *   LED      the same, WITH_LEADER        ENDING   polite, to -id   "ended"
  *   LED      leader ended mid-ladder      ENDING   -                -
  *   LED      leader ended after SIGKILL   KILLED   -                -
  *   LED      leader given up on           KILLED   -                "did not end" (the slot's)
@@ -117,7 +122,9 @@ static WpeChildSlot wpe_child_table[WPE_CHILD_MAX];
  *   KILLED   kill grace over, empty       closed   -                -
  *   KILLED   kill grace over, some left   KILLED   -                - (no more timer)
  *   KILLED   an end asked                 KILLED   -                -
- *   any      the editor's end             -        SIGKILL, to -id  - (not in LEFT, not SHARED)
+ *   LEFT     the editor's end asks         ENDING   polite, to -id   - (WITH_EDITOR, WITH_LEADER)
+ *   any      the editor's end             -        SIGKILL, to -id  - (USERS only while not LEFT;
+ *                                                                    never SHARED)
  *   LEFT     table full, oldest           evicted  -                "no longer followed"
  *
  * A record is written by the main loop only; the handlers that end the editor
@@ -133,13 +140,6 @@ static WpeChildSlot wpe_child_table[WPE_CHILD_MAX];
 /* A record's kind. */
 #define WPE_CHILD_REST_GROUP    1   /* a group the owner started: signalled as -id */
 #define WPE_CHILD_REST_NAMED    2   /* a process a child named: signalled as id, alone */
-
-/* What becomes of what the group leaves behind. */
-#define WPE_CHILD_REST_UNSET        0   /* not said: never ended by the handler */
-#define WPE_CHILD_REST_WITH_LEADER  1   /* nothing of the start outlives its leader */
-#define WPE_CHILD_REST_WITH_EDITOR  2   /* nothing outlives the editor */
-#define WPE_CHILD_REST_USERS        3   /* the user's program: what it leaves is the user's */
-#define WPE_CHILD_REST_SHARED       4   /* others share it: never signalled */
 
 /* Where a record is in its life. */
 #define WPE_CHILD_REST_LED      1   /* the leader runs */
@@ -1193,6 +1193,73 @@ static int wpe_child_rest_is_ending(const WpeChildRest *r)
  return(r->kind == WPE_CHILD_REST_NAMED || r->leader_gone);
 }
 
+#define WPE_CHILD_REST_TOLD_USERS_FMT   "%s left programs running; they are yours to end"
+#define WPE_CHILD_REST_TOLD_EDITOR_FMT  "%s left programs running; they end with the editor"
+#define WPE_CHILD_REST_TOLD_LEADER_FMT  "%s left programs running: ended"
+
+/**
+ * wpe_child_rest_tell - Say once, on the status row, that a start's leader
+ * went and something of its group still runs.
+ * @r: an open record whose leader has just gone, its group not empty.
+ *
+ * The user reads what became of the leftover and whose it is: a program of
+ * their own that left something is theirs to end, an assistant command's
+ * background job lives until the editor ends, and what a helper of the
+ * editor left is ended.  What others share (the build server) is the
+ * documented keeper and says nothing.  Said at the leader's end only, so
+ * once per record.
+ */
+static void wpe_child_rest_tell(const WpeChildRest *r)
+{
+ char what[WPE_CHILD_WHAT_MAX];
+
+ (void)WPE_FMT_SHOWN(what, "%s", r->what);
+ if (r->policy == WPE_CHILD_REST_USERS)
+  wpe_child_say(WPE_CHILD_REST_TOLD_USERS_FMT, wpe_child_named(what));
+ else if (r->policy == WPE_CHILD_REST_WITH_EDITOR)
+  wpe_child_say(WPE_CHILD_REST_TOLD_EDITOR_FMT, wpe_child_named(what));
+ else if (r->policy == WPE_CHILD_REST_WITH_LEADER)
+  wpe_child_say(WPE_CHILD_REST_TOLD_LEADER_FMT, wpe_child_named(what));
+}
+
+/**
+ * wpe_child_rest_end_with_leader - A start whose leftover must not outlive
+ * its leader: the polite signal goes to the rest of its group now, and
+ * SIGKILL follows on the owner's timer.
+ * @r: an open record whose leader has just gone, its group not empty.
+ *
+ * What a helper of the editor started in the background (a manual page's
+ * pager, a probe's child) is never left running after the answer it was
+ * started for.
+ */
+static void wpe_child_rest_end_with_leader(WpeChildRest *r)
+{
+ wpe_child_rest_signal(r, SIGTERM);
+ wpe_child_rest_note_ask(r, wpe_child_now_ms() + WPE_CHILD_END_GRACE_MS);
+}
+
+/**
+ * wpe_child_rest_settle_unasked - What a leader that ended by itself leaves
+ * its record as, by the start's policy.
+ * @r: an open record whose leader has just gone, its group not empty, no end
+ * asked.
+ *
+ * With the leader: ended now.  The user's program, an assistant command and
+ * what others share: kept (LEFT), so the editor's end, or an asked end, is
+ * what ends it, as the policy says.
+ */
+static void wpe_child_rest_settle_unasked(WpeChildRest *r)
+{
+ wpe_child_rest_tell(r);
+ if (r->policy == WPE_CHILD_REST_WITH_LEADER)
+ {
+  wpe_child_rest_end_with_leader(r);
+  return;
+ }
+ r->state = WPE_CHILD_REST_LEFT;
+ wpe_child_rest_trace(r, "kept");
+}
+
 /**
  * wpe_child_rest_settle - What the leader's end leaves its record as.
  * @r: an open record whose leader has just gone and whose group has
@@ -1204,7 +1271,8 @@ static int wpe_child_rest_is_ending(const WpeChildRest *r)
  * that ignored the polite signal are ended at the grace, as when the leader
  * itself had ignored it, so the output the compiler holds open is released
  * and the build ends.  An end already asked of the record goes on with its
- * own time.  A leader that ended by itself leaves its group as the user's.
+ * own time.  A leader that ended by itself leaves its group as its policy
+ * says.
  */
 static void wpe_child_rest_settle(WpeChildRest *r, int stage, long due_ms)
 {
@@ -1217,10 +1285,7 @@ static void wpe_child_rest_settle(WpeChildRest *r, int stage, long due_ms)
  else if (stage == WPE_CHILD_END_GIVEN_UP)
   wpe_child_rest_note_kill(r, wpe_child_now_ms());
  else
- {
-  r->state = WPE_CHILD_REST_LEFT;
-  wpe_child_rest_trace(r, "kept");
- }
+  wpe_child_rest_settle_unasked(r);
 }
 
 /**
@@ -2826,17 +2891,39 @@ static int wpe_child_spec_leads_group(const WpeChildSpec *spec)
  * wpe_child_start_rest - Open the record of the group a start leads.
  * @spec: the start; @pid: its leader.  SIGCHLD held.
  *
- * Every program the editor starts today is the user's or the editor's own
- * (no policy is named yet), so what its group leaves running when its leader
- * ends is left to the user, and an end asked of it is carried out.  A child
- * that leads no group has no record.
+ * What its group leaves running when its leader ends is decided by the
+ * policy the spec names (who chose the program), and an end asked of it is
+ * always carried out.  A child that leads no group has no record.
  * Return: 1 when the record is open or none is needed, 0 when none was free.
  */
 static int wpe_child_start_rest(const WpeChildSpec *spec, pid_t pid)
 {
  if (!wpe_child_spec_leads_group(spec))
   return(1);
- return(wpe_child_rest_open((int)pid, WPE_CHILD_REST_USERS, spec->what) != NULL);
+ return(wpe_child_rest_open((int)pid, (int)spec->rest, spec->what) != NULL);
+}
+
+#define WPE_CHILD_UNSAID_FMT "child unsaid %s"
+
+/**
+ * wpe_child_unsaid - Is this a start whose spec does not say what becomes of
+ * the rest of its group, or how far its end goes?
+ * @spec: the start.
+ *
+ * Both are said by whoever made the spec, from the table of what the start
+ * is (we_startplan.c, we_contain.c, the capture's).  A start that says
+ * neither would leave a group the editor would not know how to end, so it is
+ * refused, traced ("child unsaid <what>") and the status row says so.
+ * Return: 1 when it must be refused.
+ */
+static int wpe_child_unsaid(const WpeChildSpec *spec)
+{
+ if (spec->rest != WPE_CHILD_REST_UNSET && spec->reach != WPE_CHILD_REACH_UNSET)
+  return(0);
+ wpe_child_trace_start_line(WPE_CHILD_UNSAID_FMT, wpe_child_named(spec->what));
+ if (wpe_child_say_hook)
+  wpe_child_say_hook(WPE_CHILD_REFUSE_UNSAID_TEXT);
+ return(1);
 }
 
 /**
@@ -2962,7 +3049,7 @@ int wpe_child_start(const WpeChildSpec *spec, WpeChild *c,
  pid_t pid;
 
  wpe_child_reset(c);
- if (wpe_child_unplanned(spec))
+ if (wpe_child_unplanned(spec) || wpe_child_unsaid(spec))
  {
   errno = EPERM;
   return(-1);
@@ -3396,6 +3483,67 @@ void wpe_child_rest_fill_for_test(int fill)
    wpe_child_rest_evict_record(r);
  }
 }
+
+/**
+ * wpe_child_rest_fill_left_for_test - Make every free record look like a
+ * group of @policy that something was left running of, no end asked, or give
+ * them back.
+ * @fill: 1 to fill every free record, 0 to drop the ones filled; @policy:
+ * the WpeChildRestPolicy the fillers have.
+ *
+ * The one way a C test makes a table full of leftovers of one policy, to see
+ * which of them a start may drop to make room.  Fillers hold numbers no
+ * process has and no leader gone, so no look closes them.
+ */
+void wpe_child_rest_fill_left_for_test(int fill, int policy)
+{
+ WpeChildRest *r;
+ int i, n = 0;
+
+ for (i = 0; i < WPE_CHILD_REST_MAX; i++)
+ {
+  r = &wpe_child_rests[i];
+  if (fill && !r->id)
+  {
+   wpe_child_rest_fill(r, WPE_CHILD_TEST_REST_ID_TOP - n++, WPE_CHILD_REST_GROUP,
+                       policy, "a filler");
+   r->state = WPE_CHILD_REST_LEFT;
+  }
+  else if (!fill && r->id > WPE_CHILD_TEST_REST_ID_TOP - WPE_CHILD_REST_MAX)
+   wpe_child_rest_evict_record(r);
+ }
+}
+
+/**
+ * wpe_child_rest_open_for_test - Open a record of a group the test names, as
+ * if its leader had gone, or drop it.
+ * @id: a process group's number the test read from the system (never 0 or
+ * below); @want: 1 to open the record, 0 to drop it.
+ *
+ * The one way a C test makes the owner look at a group it can see but not
+ * signal (another user's): the owner's look must keep the record, since a
+ * group it may not signal is not an empty one.
+ */
+void wpe_child_rest_open_for_test(int id, int want)
+{
+ WpeChildRest *r;
+
+ if (id <= 0)
+  return;
+ if (!want)
+ {
+  r = wpe_child_rest_find(id);
+  if (r)
+   wpe_child_rest_evict_record(r);
+  return;
+ }
+ r = wpe_child_rest_free_record();
+ if (!r)
+  return;
+ wpe_child_rest_fill(r, id, WPE_CHILD_REST_GROUP, WPE_CHILD_REST_USERS, "a foreign group");
+ r->leader_gone = 1;
+ r->state = WPE_CHILD_REST_LEFT;
+}
 #endif /* WPE_CHILD_MECHANICS_TEST */
 
 /**
@@ -3542,6 +3690,46 @@ void wpe_child_rest_end(int id, int polite_sig)
 
  if (r)
   wpe_child_rest_ask(r, polite_sig);
+}
+
+/**
+ * wpe_child_rest_ends_with_editor - Is the record one whose leftover the
+ * editor's own end asks to end, on the ladder?
+ * @r: a record.
+ *
+ * What an assistant command's background job or a helper's leftover left
+ * running after its leader ended: not the user's program's leftover, and not
+ * what others share.
+ */
+static int wpe_child_rest_ends_with_editor(const WpeChildRest *r)
+{
+ if (r->id <= 0 || r->kind != WPE_CHILD_REST_GROUP || r->state != WPE_CHILD_REST_LEFT)
+  return(0);
+ return(r->policy == WPE_CHILD_REST_WITH_LEADER || r->policy == WPE_CHILD_REST_WITH_EDITOR);
+}
+
+/**
+ * wpe_child_rest_end_all - The editor's end: ask everything that must not
+ * outlive the editor to end, on the ladder.
+ * @polite_sig: as for wpe_child_end.
+ *
+ * Every group an assistant command left running gets the polite signal now
+ * and SIGKILL when the grace is over, so wpe_child_ending() counts them and
+ * the editor's bounded wait covers them: the user quits, and what the model
+ * started in the background is gone a moment later, one that ignores the
+ * polite signal included.  What the user's own programs left, and what
+ * others share, is not touched.
+ */
+void wpe_child_rest_end_all(int polite_sig)
+{
+ int i;
+
+ wpe_child_rest_look_all();
+ for (i = 0; i < WPE_CHILD_REST_MAX; i++)
+ {
+  if (wpe_child_rest_ends_with_editor(&wpe_child_rests[i]))
+   wpe_child_rest_ask(&wpe_child_rests[i], polite_sig);
+ }
 }
 
 /**
@@ -3909,6 +4097,11 @@ static WpeCaptureServe wpe_capture_display_server(void)
  * wpe_capture_spec - The spec of a short command: no input, errors with the
  * output (the version of a Java is written on its stderr), or its output
  * into a file.
+ *
+ * Every command made here is one the editor asked for its own use (a print
+ * command, a manual page, an unpacker, a probe of a tool), and the kinds of
+ * start plan that reach this function are all of that sort, so nothing of
+ * it outlives the answer: what it left in its group is ended at its end.
  */
 static void wpe_capture_spec(WpeChildSpec *spec, const struct WpeStartPlan *plan,
                              char *const argv[], const char *path, const char *what)
@@ -3918,6 +4111,8 @@ static void wpe_capture_spec(WpeChildSpec *spec, const struct WpeStartPlan *plan
  spec->plan = plan;
  if (plan)
   spec->origin = WPE_CHILD_ORIGIN_USER;
+ spec->rest = WPE_CHILD_REST_WITH_LEADER;
+ spec->reach = WPE_CHILD_REACH_GROUP;
  spec->io = WPE_CHILD_IO_PIPES;
  spec->group = WPE_CHILD_OWN_SESSION;
  spec->stdin_null = 1;

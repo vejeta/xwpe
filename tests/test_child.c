@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
@@ -109,6 +110,8 @@ void wpe_child_detached_fill_for_test(int fill);
 /* The same, for the records of groups: every free one looks like a group whose
  * leader runs, whose end was asked, or that was killed (1), or they are dropped (0). */
 void wpe_child_rest_fill_for_test(int fill);
+/* The same, for groups of one policy that something was left running of, no end asked. */
+void wpe_child_rest_fill_left_for_test(int fill, int policy);
 
 static int fails;
 static pid_t read_pid(int fd);
@@ -204,10 +207,18 @@ static void on_ended(WpeChild *c, int status, int how, void *data)
 }
 
 static char said[256];
+/* Every line said since the row emptied it, one per line: a start that finds
+ * the table full says so, and the leftover its program leaves says its own
+ * line later, which would hide it in `said`. */
+static char said_log[2048];
 
 static void on_say(const char *line)
 {
+	size_t used = strlen(said_log);
+
 	snprintf(said, sizeof said, "%s", line);
+	if (used + strlen(line) + 2 < sizeof said_log)
+		snprintf(said_log + used, sizeof said_log - used, "%s\n", line);
 }
 
 /* Run the loop until every run in @runs has been called back, or @ms. */
@@ -229,6 +240,8 @@ static void loop_until_ended(Run *runs, int n, long ms)
 static void spec_sh(WpeChildSpec *spec, char **argv, const char *script)
 {
 	memset(spec, 0, sizeof *spec);
+	spec->rest = WPE_CHILD_REST_USERS;
+	spec->reach = WPE_CHILD_REACH_GROUP;
 	argv[0] = "sh";
 	argv[1] = "-c";
 	argv[2] = (char *)script;
@@ -1058,16 +1071,17 @@ static void test_a_full_table_drops_the_oldest_leftover_and_says_so(void)
 	trace_begin();
 	for (i = 0; i <= REST_RECORDS; i++) {
 		said[0] = '\0';
+		said_log[0] = '\0';
 		chk("start", start_sh(&r, LEFT_BEHIND), 0);
 		leaders[i] = r.c.pid;
 		members[i] = read_pid(r.c.out_fd);
 		loop_until_ended(&r, 1, SLACK_MS);
 		close_ends(&r);
 		if (i < REST_RECORDS)
-			chk_true("nothing is dropped while there is room", strstr(said, EVICTED_SAYS) == NULL);
+			chk_true("nothing is dropped while there is room", strstr(said_log, EVICTED_SAYS) == NULL);
 	}
-	chk_true("the start that found the table full said so", strstr(said, EVICTED_SAYS) != NULL);
-	chk_true("naming what it was", strstr(said, TEST_CHILD_WHAT) != NULL);
+	chk_true("the start that found the table full said so", strstr(said_log, EVICTED_SAYS) != NULL);
+	chk_true("naming what it was", strstr(said_log, TEST_CHILD_WHAT) != NULL);
 	chk_true("the oldest was dropped", traced_rest(leaders[0], "evicted"));
 	chk_true("and only it", !traced_rest(leaders[1], "evicted"));
 	chk("it is no longer followed", wpe_child_rest_gone(leaders[0]), 1);
@@ -2329,6 +2343,346 @@ static void bound_the_descriptor_table(void)
 }
 
 /* @scenario SC-debug-111 */
+/* ---- what a start's policy makes of the leftover of its group -------------- */
+
+#define LEFT_IS_THE_USERS    "they are yours to end"
+#define LEFT_ENDS_WITH_EDITOR "they end with the editor"
+#define LEFT_WAS_ENDED       "left programs running: ended"
+#define UNSAID_SAYS          "must say what becomes of what it leaves running"
+
+/** traced_rest_as - Did the owner trace @decision for group @id, whose
+ * record has the policy named @policy ("with-editor", "users", ...)? */
+static int traced_rest_as(pid_t id, const char *policy, const char *decision)
+{
+	char want[TRACE_LINE_MAX];
+
+	snprintf(want, sizeof want, "child rest " TEST_CHILD_WHAT " id=%ld %s -> %s",
+	         (long)id, policy, decision);
+	return strstr(traced, want) != NULL;
+}
+
+/** start_with - Start @script as the test child, its policy @policy. */
+static int start_with(Run *r, const char *script, WpeChildRestPolicy policy)
+{
+	WpeChildSpec spec;
+	char *argv[4];
+
+	memset(r, 0, sizeof *r);
+	spec_sh(&spec, argv, script);
+	spec.rest = policy;
+	return wpe_child_start(&spec, &r->c, on_ended, r);
+}
+
+/* A shell that leaves a member of its group deaf to SIGTERM and ends only
+ * once the member has said so: the member says its PID, tells the shell
+ * (USR1), and the shell ends.  A policy that ends the leftover at the
+ * leader's end then never signals a member that has not yet ignored SIGTERM. */
+#define LEADER_LEAVES_DEAF_MEMBER \
+	"trap 'exit 0' USR1; " \
+	"(trap '' TERM; exec sh -c 'echo $$; kill -USR1 $PPID; exec sleep 30') & " \
+	"while :; do wait; done"
+
+/** start_left_with - What a shell that leaves at once leaves behind (a member
+ * deaf to SIGTERM), as a start of policy @policy. */
+static void start_left_with(Run *r, pid_t *leader, pid_t *member,
+                            WpeChildRestPolicy policy)
+{
+	chk("start", start_with(r, LEADER_LEAVES_DEAF_MEMBER, policy), 0);
+	*leader = r->c.pid;
+	*member = read_pid(r->c.out_fd);
+	chk_true("the member's pid", *member > 0);
+	loop_until_ended(r, 1, SLACK_MS);
+	chk("the shell's end was reported", r->calls, 1);
+}
+
+/** end_left - Kill what a row left running, and let the loop reap it. */
+static void end_left(Run *r, pid_t member)
+{
+	if (member > 0)
+		kill(member, SIGKILL);
+	until_gone(member);
+	wpe_child_ending();
+	close_ends(r);
+}
+
+/* A spec that names no policy, or no reach, is refused before anything
+ * runs: nothing says what becomes of what its group would leave. */
+static void test_a_start_that_says_nothing_of_what_it_leaves_is_refused(void)
+{
+	static Run r;
+	WpeChildSpec spec;
+	char *argv[4];
+
+	trace_begin();
+	said[0] = '\0';
+	memset(&r, 0, sizeof r);
+	spec_sh(&spec, argv, "exit 0");
+	spec.rest = WPE_CHILD_REST_UNSET;
+	errno = 0;
+	chk("a start with no policy is refused", wpe_child_start(&spec, &r.c, on_ended, &r), -1);
+	chk("with EPERM", errno, EPERM);
+	chk_true("it is traced", strstr(traced, "child unsaid " TEST_CHILD_WHAT) != NULL);
+	chk_true("and said", strstr(said, UNSAID_SAYS) != NULL);
+	spec_sh(&spec, argv, "exit 0");
+	spec.reach = WPE_CHILD_REACH_UNSET;
+	errno = 0;
+	chk("a start with no reach is refused", wpe_child_start(&spec, &r.c, on_ended, &r), -1);
+	chk("with EPERM too", errno, EPERM);
+	chk("nothing is followed", wpe_child_ending(), 0);
+	trace_end();
+}
+
+/* A helper of the editor leaves nothing behind: what its shell left in the
+ * background gets the polite signal at the shell's end and SIGKILL when the
+ * grace is over, and the user reads that it was ended. */
+static void test_what_a_helper_leaves_is_ended_at_its_leaders_end(void)
+{
+	static Run r;
+	pid_t leader, member;
+	long t0, deadline;
+
+	trace_begin();
+	said[0] = '\0';
+	t0 = now_ms();
+	start_left_with(&r, &leader, &member, WPE_CHILD_REST_WITH_LEADER);
+	chk_true("the user reads it was ended", strstr(said, LEFT_WAS_ENDED) != NULL);
+	chk_true("the owner traced the ladder", traced_rest_as(leader, "with-leader", "ending"));
+	chk("its end is on the ladder", wpe_child_ending(), 1);
+	chk_true("the member outlives the polite signal", member > 0 && !child_pid_ended(member));
+	deadline = t0 + WPE_CHILD_END_GRACE_MS + SLACK_MS;
+	while (member > 0 && !child_pid_reaped(member) && now_ms() < deadline)
+		wpe_fd_poll(LOOP_SLICE_MS);
+	chk_true("the member is gone after the grace", member > 0 && child_pid_reaped(member));
+	chk("and the group's record closes", wpe_child_rest_gone(leader), 1);
+	end_left(&r, member);
+	trace_end();
+}
+
+/* An assistant command's background job outlives the command and is kept:
+ * said once, nothing on the ladder, the job still there after the grace and
+ * the kill grace.  The editor's end asks it to end on the ladder, one that
+ * ignores SIGTERM is killed at the grace, and a start's own end asked ends
+ * it the same way. */
+static void test_a_job_an_assistant_command_left_is_kept_until_the_editor_ends(void)
+{
+	static Run r;
+	pid_t leader, member;
+	long t0, deadline;
+
+	trace_begin();
+	said[0] = '\0';
+	start_left_with(&r, &leader, &member, WPE_CHILD_REST_WITH_EDITOR);
+	chk_true("the user reads it ends with the editor", strstr(said, LEFT_ENDS_WITH_EDITOR) != NULL);
+	chk_true("the owner traced that it keeps it", traced_rest_as(leader, "with-editor", "kept"));
+	chk("nothing is on the ladder", wpe_child_ending(), 0);
+	loop_for(WPE_CHILD_END_GRACE_MS + WPE_CHILD_END_KILL_MS + SLACK_MS);
+	chk_true("the job is still there after the grace and the kill grace",
+	         member > 0 && !child_pid_ended(member));
+	wpe_child_rest_end_all(SIGTERM);
+	t0 = now_ms();
+	chk("the editor's end puts it on the ladder", wpe_child_ending(), 1);
+	wpe_fd_poll(0);
+	chk_true("the job outlives the polite signal", !child_pid_ended(member));
+	deadline = t0 + WPE_CHILD_END_GRACE_MS + SLACK_MS;
+	while (member > 0 && !child_pid_reaped(member) && now_ms() < deadline)
+		wpe_fd_poll(LOOP_SLICE_MS);
+	chk_true("it is gone after the grace", member > 0 && child_pid_reaped(member));
+	chk_true("not before it", now_ms() - t0 >= WPE_CHILD_END_GRACE_MS);
+	end_left(&r, member);
+	trace_end();
+}
+
+/* The same job, the editor ended by a signal: the handler kills it at once,
+ * without the grace. */
+static void test_a_signal_that_ends_the_editor_kills_a_job_an_assistant_command_left(void)
+{
+	static Run r;
+	pid_t leader, member;
+	long t0;
+
+	start_left_with(&r, &leader, &member, WPE_CHILD_REST_WITH_EDITOR);
+	chk_true("the job runs", member > 0 && !child_pid_ended(member));
+	t0 = now_ms();
+	wpe_child_end_from_handler();
+	until_gone(member);
+	chk_true("the job is killed", member > 0 && child_pid_reaped(member));
+	chk_true("at once", now_ms() - t0 < WPE_CHILD_END_GRACE_MS);
+	end_left(&r, member);
+}
+
+/* An end asked of the start ends its leftover, whatever the policy: the
+ * assistant's deadline or Esc ends the command and what it left. */
+static void test_an_asked_end_ends_what_an_assistant_command_left(void)
+{
+	static Run r;
+	pid_t leader, member;
+	long t0, deadline;
+
+	start_left_with(&r, &leader, &member, WPE_CHILD_REST_WITH_EDITOR);
+	t0 = now_ms();
+	wpe_child_rest_end(leader, SIGTERM);
+	chk("its end is on the ladder", wpe_child_ending(), 1);
+	deadline = t0 + WPE_CHILD_END_GRACE_MS + SLACK_MS;
+	while (member > 0 && !child_pid_reaped(member) && now_ms() < deadline)
+		wpe_fd_poll(LOOP_SLICE_MS);
+	chk_true("the job is gone after the grace", member > 0 && child_pid_reaped(member));
+	end_left(&r, member);
+}
+
+/* What the user's own program left is the user's: said once, and neither the
+ * editor's end asking nor the handler touches it.  What others share is
+ * never signalled and nothing is said of it. */
+static void test_what_the_users_program_left_and_what_is_shared_are_spared(void)
+{
+	static Run r, q;
+	pid_t leader, member, shared, shared_member;
+
+	trace_begin();
+	said[0] = '\0';
+	start_left_with(&r, &leader, &member, WPE_CHILD_REST_USERS);
+	chk_true("the user reads it is theirs to end", strstr(said, LEFT_IS_THE_USERS) != NULL);
+	chk_true("the owner traced that it keeps it", traced_rest_as(leader, "users", "kept"));
+	said[0] = '\0';
+	start_left_with(&q, &shared, &shared_member, WPE_CHILD_REST_SHARED);
+	chk_true("nothing is said of what others share", said[0] == '\0');
+	chk_true("it is kept", traced_rest_as(shared, "shared", "kept"));
+	wpe_child_rest_end_all(SIGTERM);
+	chk("the editor's end puts neither on the ladder", wpe_child_ending(), 0);
+	wpe_child_end_from_handler();
+	loop_for(LOOP_SLICE_MS * 5);
+	chk_true("the user's leftover is not touched", member > 0 && !child_pid_ended(member));
+	chk_true("nor is what is shared", shared_member > 0 && !child_pid_ended(shared_member));
+	end_left(&r, member);
+	end_left(&q, shared_member);
+	trace_end();
+}
+
+/* A table full of what assistant commands left refuses the next start and
+ * drops none of them; one full of what a user's programs left makes room and
+ * says so. */
+static void test_a_table_of_kept_jobs_is_not_dropped_to_make_room(void)
+{
+	static Run r;
+
+	trace_begin();
+	wpe_child_rest_fill_left_for_test(1, WPE_CHILD_REST_WITH_EDITOR);
+	said[0] = '\0';
+	chk("the start is refused", start_sh(&r, "exit 0"), -1);
+	chk_true("the user reads why", strstr(said, "too many programs running") != NULL);
+	chk_true("nothing was dropped", strstr(traced, "evicted") == NULL);
+	wpe_child_rest_fill_left_for_test(0, 0);
+	wpe_child_rest_fill_left_for_test(1, WPE_CHILD_REST_USERS);
+	said[0] = '\0';
+	chk("with the user's leftovers a start makes room", start_sh(&r, "exit 0"), 0);
+	chk_true("and says one is no longer followed", strstr(said, EVICTED_SAYS) != NULL);
+	loop_until_ended(&r, 1, SLACK_MS);
+	wpe_child_rest_fill_left_for_test(0, 0);
+	close_ends(&r);
+	trace_end();
+}
+
+/* A child that goes through the whole ladder and is given up on has its
+ * group killed, not kept: the record says "killed" and the group is signalled.
+ * SIGCHLD is held for the wait so the killed child stays a zombie the owner
+ * has not reaped, which is how a child "does not end" for the ladder. */
+static void test_a_child_given_up_on_has_its_group_killed_not_kept(void)
+{
+	static Run r;
+	pid_t leader;
+	sigset_t held;
+	long deadline;
+
+	trace_begin();
+	said[0] = '\0';
+	WpeChildSignalBlock(&held);
+	chk("start", start_sh(&r, DEAF_TO_TERM), 0);
+	leader = r.c.pid;
+	chk_true("it said it is deaf to SIGTERM", read_pid(r.c.out_fd) > 0);
+	wpe_child_end(&r.c, SIGTERM);
+	deadline = now_ms() + WPE_CHILD_END_GRACE_MS + WPE_CHILD_END_KILL_MS + SLACK_MS;
+	while (r.calls == 0 && now_ms() < deadline)
+		wpe_fd_poll(LOOP_SLICE_MS);
+	WpeChildSignalRestore(&held);
+	chk("it was called back once", r.calls, 1);
+	chk_true("as one given up on", r.how == WPE_CHILD_ENDED_UNKNOWN);
+	chk_true("the owner said it did not end", strstr(said, DID_NOT_END) != NULL);
+	chk_true("the group was killed", traced_rest(leader, "killed"));
+	test_wait_child(leader, SLACK_MS);   /* the zombie the held signal left */
+	chk("once it is reaped the group is gone", wpe_child_rest_gone(leader), 1);
+	close_ends(&r);
+	trace_end();
+}
+
+void wpe_child_rest_open_for_test(int id, int want);
+
+/** foreign_group - A process group of another user, read from the system's
+ * table, which this process (not root) may not signal; or 0.  Nothing is
+ * ever sent to it. */
+static pid_t foreign_group(void)
+{
+	char path[64], line[512];
+	struct stat st;
+	FILE *fp;
+	int pid, pgrp;
+	long found = 0;
+	DIR *d = opendir("/proc");
+	struct dirent *e;
+
+	if (!d)
+		return 0;
+	while (!found && (e = readdir(d)) != NULL) {
+		pid = atoi(e->d_name);
+		if (pid <= 1)
+			continue;
+		snprintf(path, sizeof path, "/proc/%d/stat", pid);
+		if (stat(path, &st) != 0 || st.st_uid == geteuid())
+			continue;
+		fp = fopen(path, "r");
+		if (!fp)
+			continue;
+		if (fgets(line, sizeof line, fp) &&
+		    sscanf(strrchr(line, ')') + 2, "%*c %*d %d", &pgrp) == 1 &&
+		    pgrp > 1 && pgrp != getpgrp())
+			found = pgrp;
+		fclose(fp);
+	}
+	closedir(d);
+	return (pid_t)found;
+}
+
+/* A group the owner may not signal is not an empty one: only "no such
+ * process" means nothing is left, so the record of a group another user's
+ * processes still hold stays open through a look. */
+static void test_a_group_it_may_not_signal_is_not_empty(void)
+{
+	pid_t g = geteuid() == 0 ? 0 : foreign_group();
+
+	if (g <= 0) {
+		printf("SKIP: a group of another user to look at: none readable\n");
+		return;
+	}
+	wpe_child_rest_open_for_test(g, 1);
+	chk("the owner holds its record", wpe_child_rest_gone(g), 0);
+	wpe_child_rest_open_for_test(g, 0);
+}
+
+static void test_what_a_start_leaves_follows_its_policy(void)
+{
+	/* The rows wait out the grace several times: the group has its own
+	   bound, as the reaper's has. */
+	test_watchdog_case("test_child (what a start's policy makes of what its "
+	                   "group leaves): a child's end never came", HANG_SECONDS);
+	test_a_start_that_says_nothing_of_what_it_leaves_is_refused();
+	test_what_a_helper_leaves_is_ended_at_its_leaders_end();
+	test_a_job_an_assistant_command_left_is_kept_until_the_editor_ends();
+	test_a_signal_that_ends_the_editor_kills_a_job_an_assistant_command_left();
+	test_an_asked_end_ends_what_an_assistant_command_left();
+	test_what_the_users_program_left_and_what_is_shared_are_spared();
+	test_a_table_of_kept_jobs_is_not_dropped_to_make_room();
+	test_a_child_given_up_on_has_its_group_killed_not_kept();
+	test_a_group_it_may_not_signal_is_not_empty();
+}
+
 int main(int argc, char **argv)
 {
 	char resolved[PATH_MAX];
@@ -2400,6 +2754,7 @@ int main(int argc, char **argv)
 	test_a_slow_capture_is_named_with_its_deadline();
 	test_a_short_command_the_user_cancels_is_ended_at_once();
 	test_a_probe_is_not_ended_by_the_users_cancel();
+	test_what_a_start_leaves_follows_its_policy();
 
 	if (fails) {
 		printf("%d failure(s)\n", fails);

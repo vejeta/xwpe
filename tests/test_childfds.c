@@ -228,6 +228,8 @@ static void loop_until_ended(Run *r)
 static void spec_probe(WpeChildSpec *spec, char **argv, WpeChildIo io)
 {
 	memset(spec, 0, sizeof *spec);
+	spec->rest = WPE_CHILD_REST_USERS;
+	spec->reach = WPE_CHILD_REACH_GROUP;
 	argv[0] = (char *)self_path;
 	argv[1] = (char *)FD_PROBE_ARG;
 	argv[2] = report_path;

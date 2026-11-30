@@ -25,22 +25,34 @@ extern char **environ;
 
 /* ---- the profiles --------------------------------------------------------- */
 
-const WpeContainProfile wpe_contain_tool =
- { "tool", WPE_CONTAIN_ENGINE_NONE, 0, 0 };
-const WpeContainProfile wpe_contain_hook =
- { "hook", WPE_CONTAIN_ENGINE_NONE, 0, 0 };
-const WpeContainProfile wpe_contain_git =
- { "git", WPE_CONTAIN_ENGINE_NONE, 0, 0 };
-const WpeContainProfile wpe_contain_git_commit =
- { "git-commit", WPE_CONTAIN_ENGINE_NONE, 0, 0 };
-const WpeContainProfile wpe_contain_git_commit_ssh =
- { "git-commit", WPE_CONTAIN_ENGINE_NONE, 1, 0 };
-const WpeContainProfile wpe_contain_cli_text =
- { "cli-text", WPE_CONTAIN_ENGINE_CLAUDE, 0, 1 };
-const WpeContainProfile wpe_contain_host_claude =
- { "host-claude", WPE_CONTAIN_ENGINE_CLAUDE, 0, 1 };
-const WpeContainProfile wpe_contain_host_command =
- { "host-command", WPE_CONTAIN_ENGINE_COMMAND, 0, 1 };
+/* What becomes of what a profile's group leaves running, by who chose the
+   program.  A command the model chose, and the engines it works through,
+   keep a background job until the editor ends (and an asked end ends it); the
+   editor's own helpers (the hook, git) leave nothing behind. */
+const WpeContainProfile wpe_contain_tool = {
+ .name = "tool", .engine = WPE_CONTAIN_ENGINE_NONE,
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+const WpeContainProfile wpe_contain_hook = {
+ .name = "hook", .engine = WPE_CONTAIN_ENGINE_NONE,
+ .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
+const WpeContainProfile wpe_contain_git = {
+ .name = "git", .engine = WPE_CONTAIN_ENGINE_NONE,
+ .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
+const WpeContainProfile wpe_contain_git_commit = {
+ .name = "git-commit", .engine = WPE_CONTAIN_ENGINE_NONE,
+ .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
+const WpeContainProfile wpe_contain_git_commit_ssh = {
+ .name = "git-commit", .engine = WPE_CONTAIN_ENGINE_NONE, .keeps_ssh_agent = 1,
+ .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
+const WpeContainProfile wpe_contain_cli_text = {
+ .name = "cli-text", .engine = WPE_CONTAIN_ENGINE_CLAUDE, .path_skips_workspace = 1,
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+const WpeContainProfile wpe_contain_host_claude = {
+ .name = "host-claude", .engine = WPE_CONTAIN_ENGINE_CLAUDE, .path_skips_workspace = 1,
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+const WpeContainProfile wpe_contain_host_command = {
+ .name = "host-command", .engine = WPE_CONTAIN_ENGINE_COMMAND, .path_skips_workspace = 1,
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
 
 /* ---- the lists the environment is built from ------------------------------ */
 
@@ -1222,8 +1234,11 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
  spec->contain = NULL;
  if (p && wpe_contain_plan_make(&plan, p, spec) != 0)
   return -1;
- if (p)
+ if (p) {
   spec->contain = &plan.child;
+  spec->rest = p->rest;
+  spec->reach = p->reach;
+ }
  rc = wpe_child_start(spec, c, ended, data);
  err = errno;
  if (p)

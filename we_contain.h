@@ -50,6 +50,11 @@ typedef struct WpeContainProfile {
  int keeps_ssh_agent;            /* SSH_AUTH_SOCK is kept: a commit signed with ssh */
  int path_skips_workspace;       /* PATH entries inside the workspace are dropped: an
                                     engine must never run a program the workspace planted */
+ WpeChildRestPolicy rest;        /* what becomes of what its group leaves running: a
+                                    command the model chose keeps a background job
+                                    until the editor ends; the editor's own helpers
+                                    leave nothing */
+ WpeChildReach reach;            /* how far an end of it goes */
 } WpeContainProfile;
 
 extern const WpeContainProfile wpe_contain_tool;          /* run_command, list_dir, grep, glob, Build & fix */

@@ -1,0 +1,175 @@
+"""The ends only a graphical editor has leave no kept job behind (X11).
+
+A background job of an assistant command is kept until the editor ends.  The
+editor can end in two ways that no key and no signal of the row's own makes:
+the window manager closes its window (the message a window manager sends when
+the user clicks the close button), and the X server goes away under it (the
+editor then runs e_display_lost_exit).  In both the job, which ignores
+SIGTERM, is gone.  The Wayland twin of the second row is in
+tests/wayland/test_child_end_letgo_display.py; a compositor's close of a
+window is not reachable in that harness, so the first row has no twin.
+
+Stand-ins only: the mock backend, a script the row writes, a job that holds
+at the row's gate (tests/program_gate.py).
+"""
+import ctypes
+import os
+import subprocess
+import sys
+
+import pytest
+
+import gui_owner as owner_api
+from conftest import SCREEN, serve_display, _start_window_manager, wait_for, XWPE_BIN
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import program_gate  # noqa: E402
+
+TRACE_NAME = "ai.trace"
+STEP_WAIT_S = 30.0
+EXIT_WAIT_S = 20.0
+GONE_S = 10.0
+DONE_TRACE = "agent tool done status=0 timed_out=0"
+JOB_PID_FILE = "members.pid"
+CLIENT_MESSAGE = 33              # X.h: ClientMessage
+NO_EVENT_MASK = 0
+CURRENT_TIME = 0
+STANDIN = """#!/bin/sh
+( trap '' TERM; %(stay)s ) >/dev/null 2>&1 &
+echo $! >> %(pidfile)s
+echo READY
+"""
+AGENT_ENV = {
+    "XWPE_AI_ENABLE": "1",
+    "XWPE_AI_BACKEND": "mock",
+    "XWPE_AI_POLICY": "auto",
+    "XWPE_AI_CONTAIN": "off",
+    "XWPE_AI_MOCK_REPLY": "TOOL run_command ./standin@@TURN@@DONE the command ran",
+    "XWPE_AI_TRACE": TRACE_NAME,
+}
+
+
+def _has_ai():
+    try:
+        out = subprocess.run(["strings", XWPE_BIN],
+                             stdout=subprocess.PIPE, timeout=30).stdout
+        return b"Alt-G AI" in out
+    except Exception:
+        return False
+
+
+@pytest.fixture
+def xserver(gui_owner, tmp_path, request):
+    """An X server of this row, with its window manager, in place of the
+    suite's: a row may end it."""
+    display = owner_api.start_x_server(gui_owner, request, str(tmp_path), SCREEN)
+    with serve_display(display):
+        _start_window_manager(gui_owner, request, display, str(tmp_path))
+        yield display
+
+
+def _text(path):
+    try:
+        with open(path) as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def _start_kept_job(xwpe):
+    """Run the assistant's command, wait for its step to end, and return the
+    job's pid."""
+    folder = os.path.dirname(xwpe.srcfile)
+    gate = program_gate.ProgramGate(folder)
+    standin = os.path.join(folder, "standin")
+    with open(standin, "w") as fh:
+        fh.write(STANDIN % {"stay": gate.stay_line("sh"),
+                            "pidfile": os.path.join(folder, JOB_PID_FILE)})
+    os.chmod(standin, 0o755)
+    xwpe.key("alt+g")
+    xwpe.key("g", delay=0.6)
+    xwpe.type("run it")
+    xwpe.key("Return", delay=1.0)
+    wait_for(lambda: DONE_TRACE in _text(os.path.join(folder, TRACE_NAME)),
+             "the tool step to be done", STEP_WAIT_S)
+    words = _text(os.path.join(folder, JOB_PID_FILE)).split()
+    assert words and words[0].isdigit(), "the stand-in wrote no job pid"
+    job = int(words[0])
+    assert owner_api.process_running(job), "the job ended with its command"
+    return job
+
+
+class _ClientMessage(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+                ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                ("window", ctypes.c_ulong), ("message_type", ctypes.c_ulong),
+                ("format", ctypes.c_int), ("data", ctypes.c_long * 5)]
+
+
+class _Event(ctypes.Union):
+    _fields_ = [("client", _ClientMessage), ("pad", ctypes.c_long * 24)]
+
+
+def _close_as_the_window_manager(display_name, window):
+    """Send the window the message a window manager sends when the user
+    closes it: WM_PROTOCOLS with WM_DELETE_WINDOW."""
+    xlib = ctypes.CDLL("libX11.so.6")
+    xlib.XOpenDisplay.restype = ctypes.c_void_p
+    xlib.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    xlib.XInternAtom.restype = ctypes.c_ulong
+    xlib.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+    xlib.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int,
+                                ctypes.c_long, ctypes.c_void_p]
+    xlib.XFlush.argtypes = [ctypes.c_void_p]
+    xlib.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    dpy = xlib.XOpenDisplay(display_name.encode())
+    assert dpy, "cannot open the display %s" % display_name
+    try:
+        event = _Event()
+        event.client.type = CLIENT_MESSAGE
+        event.client.display = dpy
+        event.client.window = window
+        event.client.message_type = xlib.XInternAtom(dpy, b"WM_PROTOCOLS", 0)
+        event.client.format = 32
+        event.client.data[0] = xlib.XInternAtom(dpy, b"WM_DELETE_WINDOW", 0)
+        event.client.data[1] = CURRENT_TIME
+        xlib.XSendEvent(dpy, window, 0, NO_EVENT_MASK, ctypes.byref(event))
+        xlib.XFlush(dpy)
+    finally:
+        xlib.XCloseDisplay(dpy)
+
+
+# @scenario SC-child-end-3
+@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@pytest.mark.parametrize("xwpe", [AGENT_ENV], indirect=True)
+def test_a_window_closed_by_the_window_manager_ends_a_kept_job(xserver, xwpe):
+    """The window manager closes the editor's window with a job kept: the
+    editor ends and the job, which ignores SIGTERM, is gone."""
+    job = _start_kept_job(xwpe)
+    try:
+        _close_as_the_window_manager(xserver.name, int(xwpe.win))
+        xwpe.proc.wait(timeout=EXIT_WAIT_S)
+        wait_for(lambda: not owner_api.process_running(job),
+                 "the kept job to end with the editor", GONE_S)
+    finally:
+        if owner_api.process_running(job):
+            os.kill(job, 9)
+
+
+# @scenario SC-child-end-4
+@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@pytest.mark.parametrize("xwpe", [AGENT_ENV], indirect=True)
+def test_the_display_going_away_ends_a_kept_job(xserver, xwpe):
+    """The X server ends under the editor with a job kept: the editor exits
+    through its lost-display end and the job is gone."""
+    xwpe.owned.expect_display_loss()
+    xwpe.owned.expect_exit(code=1)
+    job = _start_kept_job(xwpe)
+    try:
+        xserver.server.end()
+        xwpe.proc.wait(timeout=EXIT_WAIT_S)
+        wait_for(lambda: not owner_api.process_running(job),
+                 "the kept job to end with the editor", GONE_S)
+    finally:
+        if owner_api.process_running(job):
+            os.kill(job, 9)

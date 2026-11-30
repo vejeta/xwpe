@@ -1,0 +1,400 @@
+"""What a program the editor let go of leaves running, and what ends it.
+
+A program leads a process group, and a member of its group may run on after
+the program itself has ended.  The editor decides what becomes of that
+leftover by who chose the program:
+
+- a command the assistant ran keeps its background job until the editor
+  ends (or until an end of the command is asked: the step's deadline, Esc),
+  and says so once on the status row;
+- a helper the editor runs for its own use (the post-edit hook, git) leaves
+  nothing behind: the leftover is ended at the helper's end;
+- the user's own program (Run, a build) leaves what it leaves to the user,
+  said once on the status row.
+
+Stand-ins only: the mock backend, scripts the row writes, and members that
+hold at the row's gate (tests/program_gate.py).  Every process is named by
+the PID file its stand-in writes, and only that PID is looked at or ended.
+"""
+import os
+import signal
+
+import pytest
+
+import gui_owner
+import program_gate
+from wpe_driver import WpeSession, ALT, WPE_BIN, assistant_build, wait_until
+
+pytestmark = pytest.mark.skipif(not assistant_build(),
+                                reason="wpe built without --enable-ai")
+
+SEED = "int main(void){return 0;}\n"
+ESC = "\033"
+KEY_ALT_X = ESC + "x"
+CTRL_F9 = "\033[20;5~"            # Run
+TOOL_TIMEOUT_S = 2
+GRACE_S = 2                       # the children's owner: polite signal, then SIGKILL after this
+KILL_GRACE_S = 1
+KEPT_WATCH_S = GRACE_S + KILL_GRACE_S + 1   # longer than any ladder: a kept job is still there
+EDITOR_END_BOUND_S = 5 + 3        # the editor's bound for the children it ends, and a margin
+START_S = 15
+GONE_S = 10
+DONE_TRACE = "agent tool done status=0 timed_out=0"
+TIMEOUT_TRACE = "agent tool timed out:"
+KEEP_ALL_TRACE = "changeset keep all"
+REVIEW_PROMPT = "answer the review first:"
+KEPT_SAID = "the tool command left programs running; they end with the editor"
+USERS_SAID = "the program left programs running; they are yours to end"
+ENDED_SAID = "the edit hook left programs running: ended"
+RETURN_LINE = "Return-Code: 0"
+
+
+# ---------------------------------------------------------------- helpers --
+
+def _text(path):
+    return path.read_text() if path.exists() else ""
+
+
+def _trace_has(path, needle):
+    return needle in _text(path)
+
+
+def _rest_line(ui_trace, policy, decision):
+    """Does the editor's trace hold the owner's decision for a policy?"""
+    for line in _text(ui_trace).splitlines():
+        if line.startswith("child rest ") and (" %s -> %s" % (policy, decision)) in line:
+            return True
+    return False
+
+
+def _said_count(ui_trace, line):
+    """How many times the editor said @line on its status row."""
+    return sum(1 for l in _text(ui_trace).splitlines() if l == "say " + line)
+
+
+def _seed_xwperc(tmp_path, lines):
+    cfg = tmp_path / ".config" / "xwpe"
+    cfg.mkdir(parents=True, exist_ok=True)
+    (cfg / "xwperc").write_text("[Programming]\n" + "".join(l + "\n" for l in lines))
+
+
+def _env(tmp_path, reply, extra_tools=None):
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
+           "XWPE_AI_MOCK_REPLY": reply, "XWPE_AI_POLICY": "auto",
+           "XWPE_AI_CONTAIN": "off",
+           "XWPE_AI_TRACE": str(tmp_path / "ai.trace"),
+           "XWPE_UI_TRACE": str(tmp_path / "ui.trace")}
+    if extra_tools:
+        env["XWPE_TEST_TOOLS"] = " ".join(extra_tools)
+    return env
+
+
+def _write_executable(path, text):
+    path.write_text(text)
+    os.chmod(path, 0o755)
+
+
+def _pids(path):
+    """The numbers a stand-in wrote, one per member."""
+    return [int(w) for w in _text(path).split()]
+
+
+def _wait_pids(s, path, count):
+    return wait_until(s, lambda: len(_pids(path)) >= count, START_S,
+                      what="the stand-in to write %d pid(s)" % count)
+
+
+def _member_line(gate, pidf, deaf, witness=None):
+    """One line of a stand-in: a member that holds at the gate, its output
+    closed so the command's output ends with the shell, its pid written.  A
+    member that does not ignore SIGTERM and has a @witness file writes it when
+    the polite signal reaches it, so a row can tell that it was asked first."""
+    ignore = "trap '' TERM; " if deaf else ""
+    if witness and not deaf:
+        ignore = "trap 'echo told > %s; exit 0' TERM; " % witness
+    return ("( %s%s ) >/dev/null 2>&1 &\necho $! >> %s\n"
+            % (ignore, gate.stay_line("sh"), pidf))
+
+
+def _kept_standin(gate, pidf, deaf_members, witness=None):
+    """A command whose shell exits at once, leaving one member per entry of
+    @deaf_members (True: it ignores SIGTERM)."""
+    text = "#!/bin/sh\n"
+    for deaf in deaf_members:
+        text += _member_line(gate, pidf, deaf, witness)
+    return text + "echo READY\n"
+
+
+def _waiting_standin(gate, pidf, deaf):
+    """A command whose shell waits for its one member, so the step's
+    deadline comes while it runs."""
+    return "#!/bin/sh\n" + _member_line(gate, pidf, deaf) + "echo READY\nwait\n"
+
+
+def _tool_reply(standin):
+    return "TOOL run_command %s@@TURN@@DONE the command ran" % standin
+
+
+def _start_task(s):
+    s.key(ALT.AI)
+    s.key("g")
+    s.key("run it")
+    s.key("\r", delay=0.3)
+
+
+def _answer_review(s, tmp_path):
+    """Answer the end-of-run review the way a user does: keep all."""
+    if wait_until(s, lambda: REVIEW_PROMPT in "\n".join(s.display(drain=0)), 10,
+                  what="the review's question"):
+        s.key("a", delay=1.2)
+        assert wait_until(s, lambda: _trace_has(tmp_path / "ai.trace", KEEP_ALL_TRACE),
+                          10, what="the review answered")
+
+
+def _quit_the_editor(s, tmp_path):
+    """Quit as a user does: answer the review, leave the pane, Alt-X."""
+    _answer_review(s, tmp_path)
+    s.key(ESC, delay=0.8)
+    s.key(KEY_ALT_X, delay=0.8)
+
+
+def _end_members(pids):
+    """Clean up after a red run: SIGKILL to each member by its exact PID."""
+    for pid in pids:
+        if gui_owner.process_running(pid):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+
+def _run_tool_step(s, tmp_path, pidf, members):
+    """Start the assistant's command and wait until its step is done and
+    every member wrote its pid."""
+    _start_task(s)
+    assert _wait_pids(s, pidf, members), "the stand-in never started its members"
+    assert wait_until(s, lambda: _trace_has(tmp_path / "ai.trace", DONE_TRACE), START_S,
+                      what="the tool step's done line"), \
+        "the step never finished:\n" + _text(tmp_path / "ai.trace")
+
+
+# --------------------------------------------- the kept background job ----
+
+# @scenario SC-child-end-1
+@pytest.mark.parametrize("deaf", [True, False], ids=["deaf-to-term", "plain"])
+def test_a_background_job_of_a_command_is_kept_until_the_editor_ends(tmp_path, deaf):
+    """The shell of a command exits and its background job runs on: the step
+    ends with the shell, the job is still there after the grace and the kill
+    grace with the editor up, the status row said so once, and the editor's
+    own end ends it, a job that ignores SIGTERM included."""
+    gate = program_gate.ProgramGate(tmp_path)
+    pidf = tmp_path / "members.pid"
+    standin = tmp_path / "standin"
+    _write_executable(standin, _kept_standin(gate, pidf, [deaf]))
+    ui = tmp_path / "ui.trace"
+    pids = []
+    try:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_env(tmp_path, _tool_reply(standin))) as s:
+            _run_tool_step(s, tmp_path, pidf, 1)
+            pids = _pids(pidf)
+            s._drain(KEPT_WATCH_S)
+            assert gui_owner.process_running(pids[0]), \
+                "the background job (pid %d) was ended with its command" % pids[0]
+            assert s.alive()
+            assert _rest_line(ui, "with-editor", "kept"), \
+                "the owner did not keep the job:\n" + _text(ui)
+            assert _said_count(ui, KEPT_SAID) == 1, \
+                "the status row must say once that the job is kept:\n" + _text(ui)
+            _quit_the_editor(s, tmp_path)
+            assert s.ended_within(GONE_S, "the editor to quit") == 0
+            assert wait_until(s, lambda: gui_owner.process_gone(pids[0]), GONE_S,
+                              what="the kept job to end with the editor"), \
+                "the kept job (pid %d) outlived the editor" % pids[0]
+    finally:
+        _end_members(pids)
+
+
+# @scenario SC-child-end-2
+def test_the_editors_end_ends_every_kept_job_within_its_bound(tmp_path):
+    """Two kept jobs, one that ignores SIGTERM: the editor ends within its
+    own bound for the children it ends, nothing of either is left, and the one
+    that does not ignore SIGTERM was asked to end before it was killed."""
+    gate = program_gate.ProgramGate(tmp_path)
+    pidf = tmp_path / "members.pid"
+    told = tmp_path / "told"
+    standin = tmp_path / "standin"
+    _write_executable(standin, _kept_standin(gate, pidf, [True, False], witness=told))
+    pids = []
+    try:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_env(tmp_path, _tool_reply(standin))) as s:
+            _run_tool_step(s, tmp_path, pidf, 2)
+            pids = _pids(pidf)
+            _quit_the_editor(s, tmp_path)
+            assert s.ended_within(EDITOR_END_BOUND_S, "the editor to quit within its bound") == 0
+            for pid in pids:
+                assert wait_until(s, lambda p=pid: gui_owner.process_gone(p), GONE_S,
+                                  what="a kept job to end"), \
+                    "a kept job (pid %d) outlived the editor" % pid
+            assert told.exists(), \
+                "the job that answers SIGTERM was killed without being asked to end"
+    finally:
+        _end_members(pids)
+
+
+# @scenario SC-child-end-3
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP],
+                         ids=["sigterm", "closed-terminal"])
+def test_a_signal_that_ends_the_editor_ends_a_kept_job(tmp_path, sig):
+    """The editor is ended by SIGTERM, or by its terminal closing (SIGHUP),
+    with a job that ignores SIGTERM kept: the job is gone."""
+    gate = program_gate.ProgramGate(tmp_path)
+    pidf = tmp_path / "members.pid"
+    standin = tmp_path / "standin"
+    _write_executable(standin, _kept_standin(gate, pidf, [True]))
+    pids = []
+    try:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_env(tmp_path, _tool_reply(standin))) as s:
+            _run_tool_step(s, tmp_path, pidf, 1)
+            pids = _pids(pidf)
+            os.kill(s.proc.pid, sig)                  # the editor, by its own PID
+            assert wait_until(s, lambda: gui_owner.process_gone(pids[0]), GONE_S,
+                              what="the kept job to end with the editor"), \
+                "the kept job (pid %d) outlived the editor ended by %s" % (pids[0], sig.name)
+    finally:
+        _end_members(pids)
+
+
+# ------------------------------------------------- an asked end ends all ----
+
+# @scenario SC-child-end-4
+@pytest.mark.parametrize("deaf", [False, True], ids=["plain", "deaf-to-term"])
+def test_a_command_ended_at_its_deadline_ends_its_background_job(tmp_path, deaf):
+    """The shell waits for its job, so the step's deadline comes and ends the
+    command: the whole group is gone by the grace and the kill grace, the
+    editor still up.  An asked end ends everything, whatever ignores TERM."""
+    gate = program_gate.ProgramGate(tmp_path)
+    pidf = tmp_path / "members.pid"
+    standin = tmp_path / "standin"
+    _write_executable(standin, _waiting_standin(gate, pidf, deaf))
+    _seed_xwperc(tmp_path, [gui_owner.product_option_line("AIToolTimeout", TOOL_TIMEOUT_S).strip()])
+    pids = []
+    try:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_env(tmp_path, _tool_reply(standin))) as s:
+            _start_task(s)
+            assert _wait_pids(s, pidf, 1)
+            pids = _pids(pidf)
+            assert wait_until(s, lambda: _trace_has(tmp_path / "ai.trace", TIMEOUT_TRACE),
+                              TOOL_TIMEOUT_S + GRACE_S + KILL_GRACE_S + 10,
+                              what="the step's deadline"), _text(tmp_path / "ai.trace")
+            assert wait_until(s, lambda: gui_owner.process_gone(pids[0]),
+                              GRACE_S + KILL_GRACE_S + 3,
+                              what="the command's job to end at the deadline"), \
+                "the job (pid %d) outlived the command's end" % pids[0]
+            assert s.alive()
+    finally:
+        _end_members(pids)
+
+
+# ---------------------------------------- a helper leaves nothing behind ----
+
+# @scenario SC-child-end-5
+def test_what_the_post_edit_hook_leaves_running_is_ended_at_its_end(tmp_path):
+    """The post-edit hook is the editor's own helper, read on the loop with
+    the wait for its status: a job it leaves in the background, which ignores
+    SIGTERM, is gone after the grace, with the editor still up."""
+    gate = program_gate.ProgramGate(tmp_path)
+    pidf = tmp_path / "members.pid"
+    hook = tmp_path / "hook.sh"
+    _write_executable(hook, _kept_standin(gate, pidf, [True]))
+    _seed_xwperc(tmp_path, ["AIEditHook : sh %s" % hook])
+    turns = ("TOOL write_file t.c\nint main(void){return 1;}\n@@END"
+             "@@TURN@@DONE wrote it")
+    ui = tmp_path / "ui.trace"
+    pids = []
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="t.c",
+                        env_extra=_env(tmp_path, turns)) as s:
+            s.key(ALT.AI)
+            s.key("g")
+            s.key("rewrite t.c")
+            s.key("\r", delay=0.3)
+            assert _wait_pids(s, pidf, 1), "the hook never ran"
+            pids = _pids(pidf)
+            assert wait_until(s, lambda: _rest_line(ui, "with-leader", "ending"),
+                              START_S, what="the owner to end the hook's leftover"), \
+                "the owner did not end what the hook left:\n" + _text(ui)
+            assert wait_until(s, lambda: gui_owner.process_gone(pids[0]),
+                              GRACE_S + KILL_GRACE_S + 3,
+                              what="the hook's leftover to end"), \
+                "the hook's job (pid %d) outlived the hook" % pids[0]
+            assert s.alive()
+            assert ENDED_SAID in _text(ui)
+    finally:
+        _end_members(pids)
+
+
+# ------------------------------------------------- the user's own program ---
+
+# The program Run starts: it starts a job that holds at the gate, writes its
+# pid and exits.  The job ignores SIGHUP: the program is the leader of its
+# terminal's session, and the system hangs up that terminal's foreground
+# group when the leader ends, which is not the editor's doing.
+SRC_LEAVES_A_JOB = r'''
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+int main(void)
+{
+    pid_t job = fork();
+    FILE *fp;
+    if (job == 0) {
+        signal(SIGHUP, SIG_IGN);
+@@GATE@@
+        _exit(0);
+    }
+    fp = fopen("job.pid", "w");
+    fprintf(fp, "%d", (int)job);
+    fclose(fp);
+    return 0;
+}
+'''
+
+
+# @scenario SC-child-end-6
+def test_what_a_run_program_leaves_is_the_users_and_said_once(tmp_path):
+    """Run on a program that leaves a job in its group: Messages shows its
+    end, the status row says the job is the user's to end, the job is there
+    after the editor quit, and the editor never ended it."""
+    gate = program_gate.ProgramGate(tmp_path)
+    src = gate.fill_with(SRC_LEAVES_A_JOB, gate.stay_line("c"))
+    ui = tmp_path / "ui.trace"
+    job = 0
+    try:
+        with WpeSession(str(tmp_path), src, filename="t.c", wait=1.5,
+                        env_extra={"XWPE_UI_TRACE": str(ui)}) as s:
+            s.key(CTRL_F9, delay=0.5)
+            assert wait_until(s, lambda: RETURN_LINE in "\n".join(s.display(drain=0)), 40,
+                              what="the program's end"), "\n".join(s.display(drain=0))
+            job = int(_text(tmp_path / "job.pid") or 0)
+            assert job > 0, "the program did not write the job's pid"
+            assert wait_until(s, lambda: USERS_SAID in _text(ui), START_S,
+                              what="the status row's line"), \
+                "the status row never said the job is the user's:\n" + _text(ui)
+            assert _rest_line(ui, "users", "kept"), _text(ui)
+            s._drain(KEPT_WATCH_S)
+            assert _said_count(ui, USERS_SAID) == 1, \
+                "the status row must say once that the job is the user's:\n" + _text(ui)
+            assert gui_owner.process_running(job), \
+                "the user's job (pid %d) was ended by the editor" % job
+            s.key(ESC, delay=0.5)
+            s.key(KEY_ALT_X, delay=0.8)
+            assert s.ended_within(GONE_S, "the editor to quit") == 0
+            assert gui_owner.process_running(job), \
+                "the user's job (pid %d) was ended with the editor" % job
+    finally:
+        _end_members([job] if job else [])

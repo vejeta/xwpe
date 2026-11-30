@@ -389,6 +389,8 @@ static int loop_until_ended(Run *r, long ms)
 static void spec_for(WpeChildSpec *spec, char **argv)
 {
 	memset(spec, 0, sizeof *spec);
+	spec->rest = WPE_CHILD_REST_USERS;
+	spec->reach = WPE_CHILD_REACH_GROUP;
 	spec->argv = argv;
 	spec->io = WPE_CHILD_IO_PIPES;
 	spec->group = WPE_CHILD_OWN_SESSION;

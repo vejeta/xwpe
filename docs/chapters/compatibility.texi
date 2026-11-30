@@ -57,6 +57,25 @@ Error box.  They now say @samp{No debug session} on the status row, the same
 from the menu and from the @kbd{Ctrl-G} letters.
 @end table
 
+@section What a program leaves running
+
+@table @asis
+@item A program that ends and leaves something running
+@cindex program, left running
+The original said nothing when a program it had started ended while
+something that program started kept running, and nothing ended it: the
+leftover outlived the editor.  xwpe says once on the status row that the
+program left programs running and whose they are.  What your own program
+left (Run, a build, Make, the shell) stays yours, as before, to end
+yourself.  What a program the editor ran for its own use left (a manual
+page, a print command, the post-edit hook, a language server) is ended
+with it, and a background job of a command the assistant ran is ended
+when you quit the editor.  A program the editor lets go of while it still
+runs (the previous build when a new one starts, a debug session that is
+closed) is no longer forgotten: it is ended with the editor.  The reason
+is that a program nobody follows is one nobody can find to end.
+@end table
+
 @section Where the program under the debugger writes
 
 @table @asis

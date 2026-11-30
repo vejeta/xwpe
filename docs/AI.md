@@ -649,7 +649,17 @@ ignores SIGTERM ends at the limit plus two seconds. The pane then says
 `run_command timed out after N s` and the model reads
 `TOOL ERROR: timed out after N s`. The bound reaches the command's process
 group; a command that detaches itself from it (`setsid`, `nohup ... &`) is
-beyond it and runs on. The read-only tools (`list_dir`, `grep`, `glob`) run the
+beyond it and runs on. A command whose shell ends by itself and leaves a job
+running in the background (`server &`) leaves it running: the status row says
+`the tool command left programs running; they end with the editor`, and
+the job lives until you quit the editor, which asks it to end, kills one that
+ignores that after two seconds, and kills it at once when the editor is ended
+by a signal or a closed terminal. Esc and the time limit end the command and
+everything it left in its group, so a job that still holds the command's
+output is ended with it. The post-edit hook and git are the editor's
+own helpers: what they leave in the background is ended when they end
+(`the edit hook left programs running: ended`). The
+read-only tools (`list_dir`, `grep`, `glob`) run the
 same way and share the limit; the post-edit hook shares the limit, and the
 editor waits for it, since its result is applied at once. A command's output or a file read with
 `read_file` is cut at 6000 bytes and then ends with the line

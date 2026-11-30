@@ -33,6 +33,16 @@
 #              caller that stops caring about a child releases it, and the
 #              owner keeps following it; unwatching a running leader would
 #              close its slot and make the editor lose its group.
+#  policy      what a start leaves running is said by whoever made the spec, from
+#              a table, never by a call site: every WPE_START_<KIND> of
+#              we_startplan.h has a [WPE_START_<KIND>] = row in the kinds
+#              table of we_startplan.c, and the kinds the capture runs
+#              (print, man, unpack, probe) say WPE_CHILD_REST_WITH_LEADER, as
+#              the capture's spec does; every WpeContainProfile initialiser of
+#              we_contain.c is designated and names .rest and .reach; and a
+#              spec's rest or reach is assigned only in the makers
+#              (startplan_rest_say, wpe_contain_start, wpe_capture_spec) and
+#              in tests/.
 #  old-names   wpe_child_end_rest, WpeChildLinger and wpe_child_lingers
 #              nowhere: the record of a group is WpeChildRest.
 #  handler     the fields of a record the handlers read (id, kind, policy,
@@ -74,6 +84,15 @@ KILL_OWNERS='wpe_child_end_from_handler wpe_child_rest_kill_at_end wpe_child_res
 SLOT_FREE_OWNERS='wpe_child_slot_close'
 REST_CLOSE_OWNERS='wpe_child_rest_look_one wpe_child_rest_evict_record'
 RECORD_FIELDS='id kind policy state leader_gone'
+# An assignment to a member called rest or reach, on any lvalue (a variable
+# of any name, a pointer, a designated initialiser) so a spec cannot be
+# renamed out of the rule.  Outside the makers, only the profile initialisers
+# of we_contain.c and an assignment of NULL (another struct's reach) pass.
+SPEC_ASSIGN='(->|[.])(rest|reach)[ \t]*=[^=]'
+# The functions that may assign a spec's rest and reach: its makers.
+SPEC_MAKERS='startplan_rest_say wpe_contain_start wpe_capture_spec'
+# The kinds of start plan the capture runs for the editor's own use.
+CAPTURED_KINDS='WPE_START_PRINT WPE_START_MAN WPE_START_UNPACK WPE_START_PROBE'
 
 # scan_calls NAMES FILE... - "file:line<TAB>function<TAB>name" for each call of
 # one of NAMES (an alternation) that stands inside a function body.  A member
@@ -187,6 +206,54 @@ rule_signals() {
   scan_calls killpg "$1"
 }
 
+# product_sources - every C source and header of the top level, no test's.
+product_sources() {
+  ls "$SRCDIR"/*.c "$SRCDIR"/*.h 2>/dev/null
+}
+
+# rule_policy_kinds HEADER TABLE - offenders of the policy rule's first half:
+# a kind of start with no row in the kinds table, and a captured kind whose
+# row does not say WPE_CHILD_REST_WITH_LEADER.
+rule_policy_kinds() {
+  for kind in $(grep -Eo '^#define[[:space:]]+WPE_START_[A-Z_]+' "$1" | awk '{ print $2 }'); do
+    grep -Eq "\[$kind\][[:space:]]*=" "$2" ||
+      echo "$2: $kind has no [$kind] = row in the kinds table"
+  done
+  for kind in $CAPTURED_KINDS; do
+    grep -Eq "\[$kind\][[:space:]]*=[[:space:]]*\{[[:space:]]*WPE_CHILD_REST_WITH_LEADER" "$2" ||
+      echo "$2: $kind is run by the capture and must say WPE_CHILD_REST_WITH_LEADER"
+  done
+}
+
+# rule_policy_profiles FILE... - offenders of the policy rule's second half: a
+# WpeContainProfile initialiser that does not name both .rest and .reach.
+rule_policy_profiles() {
+  awk "$AWK_BLANK"'
+    FNR == 1 { blank_incom = 0; inblock = 0 }
+    {
+      s = blank_c($0, 0)
+      if (!inblock && s ~ /^const[ \t]+WpeContainProfile[ \t]+[A-Za-z_0-9]+[ \t]*=/) {
+        inblock = 1; block = ""; first = FNR; name = s
+      }
+      if (inblock) {
+        block = block s "\n"
+        if (s ~ /;[ \t]*$/) {
+          inblock = 0
+          if (block !~ /[.]rest[ \t]*=/ || block !~ /[.]reach[ \t]*=/)
+            print FILENAME ":" first "\t-\t" name
+        }
+      }
+    }' "$@"
+}
+
+# rule_policy_assign FILE... - offenders of the policy rule's third half: a
+# spec's rest or reach assigned in a function that is not one of its makers.
+rule_policy_assign() {
+  found=$(scan_regex "$SPEC_ASSIGN" "$@" | awk -F'\t' '$3 !~ /=[ \t]*NULL[ \t]*;/')
+  outside "$found" - $SPEC_MAKERS
+  printf '%s\n' "$found" | awk -F'\t' '$2 == "-" && $1 !~ /(^|\/)we_contain\.c:/'
+}
+
 # rule_old_names FILE... - offenders of the old-names rule.
 rule_old_names() {
   scan_regex '(^|[^A-Za-z0-9_])(wpe_child_end_rest|WpeChildLinger|wpe_child_lingers)([^A-Za-z0-9_]|$)' "$@"
@@ -234,6 +301,9 @@ if [ $LIST -eq 1 ]; then
   scan_calls wpe_child_slot_free "$OWNER_FILE"
   echo "wpe_child_rest_close( in $OWNER:"
   scan_calls wpe_child_rest_close "$OWNER_FILE"
+  echo "a spec's rest or reach assigned, by function:"
+  # shellcheck disable=SC2046
+  scan_regex "$SPEC_ASSIGN" $(product_sources)
   exit 0
 fi
 
@@ -258,6 +328,10 @@ report watch "$(rule_watch $others)"
 # shellcheck disable=SC2086
 report old-names "$(rule_old_names $others "$OWNER_FILE")"
 report handler "$(rule_handler "$OWNER_FILE")"
+report policy-kinds "$(rule_policy_kinds "$SRCDIR/we_startplan.h" "$SRCDIR/we_startplan.c")"
+report policy-profiles "$(rule_policy_profiles "$SRCDIR/we_contain.c")"
+# shellcheck disable=SC2046
+report policy-assign "$(rule_policy_assign $(product_sources))"
 
 # --- canaries -------------------------------------------------------------
 # canary NAME SCANFUNC CODE EXPECT - plant CODE in a file of its own; EXPECT is
@@ -283,6 +357,12 @@ c_signals() { rule_signals "$1"; }
 c_old() { rule_old_names "$1"; }
 c_watch() { rule_watch "$1"; }
 c_handler() { rule_handler "$1"; }
+c_profiles() { rule_policy_profiles "$1"; }
+c_assign() { rule_policy_assign "$1"; }
+# The kinds rule reads two files: the planted text is the header, the table
+# is one the canary wrote beside it.
+c_kinds() { rule_policy_kinds "$1" "$WORK/table.c"; }
+c_capture() { rule_policy_kinds "$WORK/header.h" "$1"; }
 
 blind=0
 printf '\n' > "$WORK/none.c"
@@ -486,10 +566,99 @@ static void wpe_child_rest_close(WpeChildRest *r)
  r->kind = 0;
 }' 0 || blind=1
 
+# policy, kinds: a kind of start with no row in the table; a captured kind
+# that does not say WITH_LEADER.
+KINDS_TABLE_OK='static const StartplanRest startplan_rest_of[] = {
+ [WPE_START_PRINT] = { WPE_CHILD_REST_WITH_LEADER, WPE_CHILD_REACH_GROUP },
+ [WPE_START_MAN] = { WPE_CHILD_REST_WITH_LEADER, WPE_CHILD_REACH_GROUP },
+ [WPE_START_UNPACK] = { WPE_CHILD_REST_WITH_LEADER, WPE_CHILD_REACH_GROUP },
+ [WPE_START_PROBE] = { WPE_CHILD_REST_WITH_LEADER, WPE_CHILD_REACH_GROUP },
+ [WPE_START_BUILD] = { WPE_CHILD_REST_USERS, WPE_CHILD_REACH_GROUP },
+};'
+printf '%s\n' "$KINDS_TABLE_OK" > "$WORK/table.c"
+canary kind-row c_kinds '#define WPE_START_BUILD   1   /* a build */
+#define WPE_START_NEW     2   /* a kind nobody gave a row */' 1 || blind=1
+canary kind-rows-ok c_kinds '#define WPE_START_BUILD   1   /* a build */
+#define WPE_START_PRINT   3   /* print */
+/* #define WPE_START_COMMENTED 9 */' 0 || blind=1
+printf '#define WPE_START_PRINT   3\n' > "$WORK/header.h"
+canary capture-users c_capture 'static const StartplanRest startplan_rest_of[] = {
+ [WPE_START_PRINT] = { WPE_CHILD_REST_USERS, WPE_CHILD_REACH_GROUP },
+ [WPE_START_MAN] = { WPE_CHILD_REST_WITH_LEADER, WPE_CHILD_REACH_GROUP },
+ [WPE_START_UNPACK] = { WPE_CHILD_REST_WITH_LEADER, WPE_CHILD_REACH_GROUP },
+ [WPE_START_PROBE] = { WPE_CHILD_REST_WITH_LEADER, WPE_CHILD_REACH_GROUP },
+};' 1 || blind=1
+canary capture-ok c_capture "$KINDS_TABLE_OK" 0 || blind=1
+
+# policy, profiles: an initialiser that names neither or only one of the fields,
+# a positional one; a designated one that names both.
+canary profile-none c_profiles 'const WpeContainProfile wpe_contain_new =
+ { "new", WPE_CONTAIN_ENGINE_NONE, 0, 0 };' 1 || blind=1
+canary profile-no-reach c_profiles 'const WpeContainProfile wpe_contain_new = {
+ .name = "new", .rest = WPE_CHILD_REST_WITH_LEADER };' 1 || blind=1
+canary profile-ok c_profiles 'const WpeContainProfile wpe_contain_new = {
+ .name = "new", .rest = WPE_CHILD_REST_WITH_LEADER,
+ .reach = WPE_CHILD_REACH_GROUP };
+/* const WpeContainProfile wpe_contain_commented = { "x" }; */
+const WpeContainProfile *wpe_contain_pointer = NULL;' 0 || blind=1
+
+# policy, assign: a spec's rest or reach assigned by a call site; by a maker; a
+# comparison, a comment and a string.
+canary assign-rest c_assign 'static void other(WpeChildSpec *spec)
+{
+ spec->rest = WPE_CHILD_REST_USERS;
+}' 1 || blind=1
+canary assign-reach c_assign 'static void other(WpeChildSpec spec)
+{
+ spec.reach = WPE_CHILD_REACH_TREE;
+}' 1 || blind=1
+canary assign-makers c_assign 'static void startplan_rest_say(WpeChildSpec *spec)
+{
+ spec->rest = a;
+ spec->reach = b;
+}
+int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec)
+{
+ spec->rest = p->rest;
+}
+static void wpe_capture_spec(WpeChildSpec *spec)
+{
+ spec->reach = WPE_CHILD_REACH_GROUP;
+}' 0 || blind=1
+canary assign-renamed c_assign 'static void other(void)
+{
+ WpeChildSpec run_spec;
+ run_spec.rest = WPE_CHILD_REST_WITH_LEADER;
+}' 1 || blind=1
+canary assign-pointer c_assign 'static void other(void)
+{
+ WpeChildSpec run_spec;
+ (&run_spec)->reach = WPE_CHILD_REACH_TREE;
+}' 1 || blind=1
+canary assign-initialiser c_assign 'static void other(void)
+{
+ WpeChildSpec made = { .rest = WPE_CHILD_REST_USERS, .reach = WPE_CHILD_REACH_GROUP };
+}' 1 || blind=1
+canary assign-file-scope c_assign 'static const WpeChildSpec made = { .rest = WPE_CHILD_REST_USERS };' 1 || blind=1
+canary assign-null c_assign 'static void other(struct widget *w)
+{
+ w->reach = NULL;
+}' 0 || blind=1
+canary assign-words c_assign 'static int other(const WpeChildSpec *spec)
+{
+ /* spec->rest = x; */
+ puts("spec->reach = y");
+ if (spec->rest == WPE_CHILD_REST_USERS || spec->reach != WPE_CHILD_REACH_TREE)
+  return 1;
+ return 0;
+}' 0 || blind=1
+
 # The owner still has the calls the rules read, so they are not reading nothing.
 [ -n "$(scan_calls kill "$OWNER_FILE")" ] || { echo "canary scope: no kill( found in $OWNER"; blind=1; }
 [ -n "$(scan_calls wpe_child_slot_free "$OWNER_FILE")" ] || { echo "canary scope: no wpe_child_slot_free( found in $OWNER"; blind=1; }
 [ -n "$(scan_calls wpe_child_rest_close "$OWNER_FILE")" ] || { echo "canary scope: no wpe_child_rest_close( found in $OWNER"; blind=1; }
+[ -n "$(scan_regex "$SPEC_ASSIGN" "$SRCDIR/we_startplan.c")" ] || { echo "canary scope: no spec rest assigned in we_startplan.c"; blind=1; }
+grep -q '^const WpeContainProfile wpe_contain_' "$SRCDIR/we_contain.c" || { echo "canary scope: no profile initialiser found in we_contain.c"; blind=1; }
 
 if [ $blind -ne 0 ]; then
   echo "check-child-rest: the scanner is blind"

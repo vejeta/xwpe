@@ -1177,6 +1177,10 @@ static int e_exit_children_gone(void)
  */
 static void e_exit_teardown(void)
 {
+ /* What an assistant command left running in the background is asked to end
+    first, so it goes during the bounded wait below (a build without the
+    debugger has no wait: it is killed at once, further down). */
+ wpe_child_rest_end_all(SIGTERM);
 #ifdef DEBUGGER
  extern void e_lsp_ui_shutdown(void);
  extern void e_d_dap_end_at_exit(void);

@@ -636,6 +636,26 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* What a program leaves running when it ends is now decided by who chose the
+  program, and said.  A command the assistant ran that ends by itself and
+  leaves a job in the background (`server &`) used to leave it running for
+  good, after the step and after the editor; the job is now kept, the status
+  row says "the tool command left programs running; they end with the
+  editor", and quitting the editor ends it, one that ignores SIGTERM after the
+  two seconds' grace, and at once when the editor is ended by a signal or a
+  closed terminal.  Esc and the time limit end the command and everything it
+  left in its group, as before.  The editor's own helpers (a manual page, a
+  print command, a probe, git, the post-edit hook, a language server) leave
+  nothing behind: what they left is ended when they end.  What your own
+  program left (Run, a build, Make, the shell, a debug session) stays yours,
+  with one status line saying so, and the build server a Scala project shares
+  with other editors is never ended by xwpe.  A program the editor let go of
+  while it still ran (the previous build when a new one starts, a closed debug
+  session) is no longer forgotten: it is ended with the editor.  A start that
+  does not say what becomes of what it leaves is refused.  The fitness check
+  tests/check-child-rest.sh fails the build when a call site picks the policy
+  itself.  Rows: tests/test_child_end_letgo.py and the policy rows of
+  tests/test_child.c.
 * Change All over a long file no longer takes minutes.  Replacing "foo" by
   "bar" over 100 000 rows took 15 s on this machine and 101 s in CI, where
   the search and the swap together are about a second.  Change All records

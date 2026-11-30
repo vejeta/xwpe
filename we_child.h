@@ -65,6 +65,36 @@ typedef enum {
                                     reads the terminal the editor came from */
 } WpeChildGroup;
 
+/* What becomes of what a start's group leaves running when its leader ends.
+   Who chose the program decides: the user's own program leaves what it
+   leaves to the user, a command the assistant ran keeps a background job
+   until the editor ends, and the editor's own helpers leave nothing
+   behind.  0 is "not said": such a start is refused, so a site that
+   forgot the field never picks a side. */
+typedef enum {
+ WPE_CHILD_REST_UNSET,           /* not said: the start is refused */
+ WPE_CHILD_REST_WITH_LEADER,     /* nothing of the start outlives its leader:
+                                    what is left is ended at the leader's end */
+ WPE_CHILD_REST_WITH_EDITOR,     /* what outlives the leader is kept, said once,
+                                    and ended with the editor, or when the end
+                                    of the start is asked: an assistant
+                                    command's background job */
+ WPE_CHILD_REST_USERS,           /* the user's program: what it leaves is the
+                                    user's, said once; an asked end still ends
+                                    its group, and so does the editor's end
+                                    while the leader runs */
+ WPE_CHILD_REST_SHARED           /* others share it: never signalled */
+} WpeChildRestPolicy;
+
+/* How far an end of a start goes.  0 is "not said", refused like the policy. */
+typedef enum {
+ WPE_CHILD_REACH_UNSET,          /* not said: the start is refused */
+ WPE_CHILD_REACH_GROUP,          /* the process group */
+ WPE_CHILD_REACH_TREE            /* the group and, where the system lets the
+                                    editor find them, what the start made
+                                    outside it; the group alone until then */
+} WpeChildReach;
+
 /* How an assistant child is held, prepared in the parent by we_contain.c and
    only read in the child: the program to run (resolved to an absolute path,
    never searched for after the fork), the environment it is given instead of
@@ -141,6 +171,11 @@ typedef struct {
  const struct WpeStartPlan *plan; /* what the editor decided this child is (we_startplan.c),
                                     or NULL for a start not converted yet */
  int origin;                     /* WPE_CHILD_ORIGIN_*: who asked for the child */
+ WpeChildRestPolicy rest;        /* what becomes of the rest of its group; the
+                                    makers of a spec (we_startplan.c,
+                                    we_contain.c, the capture's) set it from a
+                                    table, no call site names one */
+ WpeChildReach reach;            /* how far an end of it goes */
  const WpeChildContain *contain; /* how an assistant child is held (we_contain.c),
                                     or NULL: required for WPE_CHILD_ORIGIN_AI,
                                     never set for a user's start */
@@ -164,6 +199,11 @@ typedef struct {
    own sentence. */
 #define WPE_CHILD_REFUSE_UNCONTAINED_TEXT \
  "not started: an assistant command must name how it is contained"
+
+/* A start whose spec names no policy or no reach: refused (EPERM), traced
+   ("child unsaid <what>") and said with this text. */
+#define WPE_CHILD_REFUSE_UNSAID_TEXT \
+ "not started: a program the editor starts must say what becomes of what it leaves running"
 void wpe_child_trace_set(void (*trace)(const char *line));
 
 typedef struct {
@@ -193,6 +233,7 @@ int  wpe_child_signal_named(WpeChild *c, int pid, int sig);
 void wpe_child_end(WpeChild *c, int polite_sig);
 void wpe_child_end_detached(WpeChild *c, int polite_sig);
 void wpe_child_rest_end(int id, int polite_sig);
+void wpe_child_rest_end_all(int polite_sig);
 int  wpe_child_rest_gone(int id);
 void wpe_child_rest_look(void);
 void wpe_child_end_named(int pid, int polite_sig);

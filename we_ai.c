@@ -302,6 +302,8 @@ int wpe_ai_web_state(void)
 #define AI_CAPTURE_MS_PER_S 1000
 /* How the command is named in the owner's lines ("... did not end"). */
 #define AI_CAPTURE_WHAT "the tool command"
+#define AI_CAPTURE_WHAT_HOOK "the edit hook"
+#define AI_CAPTURE_WHAT_GIT  "the git command"
 /* What the caller reads for a command that could not be started. */
 #define AI_CAPTURE_NOT_STARTED "(could not run command)"
 #define AI_CAPTURE_NO_MEMORY   "(out of memory)"
@@ -451,7 +453,10 @@ static void ai_capture_end_command(struct wpe_ai_capture *c)
  *
  * Esc, the task's end, or a bounded wait that ran out: the command is ended
  * on the owner's ladder with nobody called back, so freeing @c is safe at
- * once and nothing of the command is left behind.
+ * once and nothing of the command is left behind.  This is an asked end, so
+ * what the shell left running in its group goes with it, whether the output
+ * is still held or not: only a command that ended by itself leaves a
+ * background job, which is kept until the editor ends.
  */
 static void ai_capture_let_go(struct wpe_ai_capture *c)
 {
@@ -459,7 +464,7 @@ static void ai_capture_let_go(struct wpe_ai_capture *c)
  c->timer = WPE_TIMER_NONE;
  if (c->child.pid > 0)
   wpe_child_end_detached(&c->child, SIGTERM);
- else if (c->out_open)
+ else
   wpe_child_rest_end(c->leader, SIGTERM);
  ai_capture_close_output(c);
 }
@@ -561,6 +566,23 @@ static void ai_capture_on_ended(WpeChild *child, int wstatus, int how, void *dat
 }
 
 /**
+ * ai_capture_what - How the owner's lines name a command of @profile.
+ * @profile: the kind of command it is.
+ *
+ * The status row says what left programs running or did not end, so the
+ * hook and git are named as such and not as the model's tool command.
+ * Return: a string that outlives the start.
+ */
+static const char *ai_capture_what(const WpeContainProfile *profile)
+{
+ if (profile == &wpe_contain_hook) return AI_CAPTURE_WHAT_HOOK;
+ if (profile == &wpe_contain_git || profile == &wpe_contain_git_commit ||
+     profile == &wpe_contain_git_commit_ssh)
+  return AI_CAPTURE_WHAT_GIT;
+ return AI_CAPTURE_WHAT;
+}
+
+/**
  * ai_capture_spawn - Start the command in a session of its own.
  * @c: the run; @cmd: the command line, handed to `/bin/sh -c` as written;
  * @profile: what kind of command it is, which decides what it is given.
@@ -592,7 +614,7 @@ static int ai_capture_spawn(struct wpe_ai_capture *c, const char *cmd,
  spec.die_with_editor = 1;
  spec.side_pty_slave = WPE_CHILD_NO_FD;
  spec.tty_fd = WPE_CHILD_NO_FD;
- spec.what = AI_CAPTURE_WHAT;
+ spec.what = ai_capture_what(profile);
  if (wpe_contain_start(profile, &spec, &c->child, ai_capture_on_ended, c) != 0) return -1;
  c->leader = c->child.pid;
  c->out_open = 1;

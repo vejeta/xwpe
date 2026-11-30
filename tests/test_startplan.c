@@ -1396,6 +1396,8 @@ static void case_unplanned_refused(void)
  spec.stdin_null = 1;
  spec.what = "a test command";
  spec.origin = WPE_CHILD_ORIGIN_USER;
+ spec.rest = WPE_CHILD_REST_USERS;
+ spec.reach = WPE_CHILD_REACH_GROUP;
  errno = 0;
  rc = wpe_child_start(&spec, &c, NULL, NULL);
  expect_int("a user start with no plan is refused", rc, -1);
