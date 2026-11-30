@@ -244,6 +244,27 @@ jobs:
             --ignore=tests/test_user_screen.py \
             -k "not _live"
 
+      - name: Record what this system's process tools say about a known process
+        # The readers of tests/procinfo.py are written from what a system's own
+        # tools really printed, never from a manual: the recorder starts the
+        # witness (a process whose whole state the rows know before they ask),
+        # runs ps(1) and lsof(1) against its pid alone, and saves every answer
+        # into the folder uploaded below -- a keyword this ps refuses included,
+        # because the refusal is the evidence of what macOS has.  A tool this
+        # runner does not have is recorded as absent and is not a failure; a
+        # witness that does not build, or a row that fails, is.  The rows are
+        # cut by this tree's own tool, inside the step's own limit, so a hang
+        # ends here and the upload below still runs.
+        if: always()
+        timeout-minutes: 10
+        run: |
+          make procwitness
+          sh tests/procinfo-record.sh "$RUNNER_TEMP/e0-macos"
+          WPE_BIN="$PWD/wpe" \
+            python3 tests/harness/job_cut.py --after 5m --grace 60 -- \
+            /tmp/ptenv/bin/python -m pytest -q -p no:cacheprovider \
+            tests/test_procwitness.py
+
       - name: Homebrew test-block reproduction (installed binary, on-disk A/B/C)
         if: always()   # validate the formula fix even if a pyte UI test flaked
         timeout-minutes: 20
@@ -456,6 +477,9 @@ jobs:
           name: test-logs-${{ matrix.runner }}
           # test-suite.log is the automake summary; test_*.log are the per-test
           # logs (a hung test leaves its watchdog or TIMEOUT line in its own).
+          # e0-macos/ is what this system's process tools said about the
+          # witness: the evidence a macOS reader of tests/procinfo.py is
+          # written from.
           path: |
             test-suite.log
             test_*.log
@@ -463,6 +487,7 @@ jobs:
             tests/*.log
             ${{ runner.temp }}/ui-trace-${{ github.run_id }}-${{ github.run_attempt }}.log
             ${{ runner.temp }}/pyte-console.xml
+            ${{ runner.temp }}/e0-macos/
           if-no-files-found: ignore
 
   assistant:

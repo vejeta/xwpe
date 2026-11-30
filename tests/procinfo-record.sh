@@ -118,11 +118,23 @@ record_table() {
   note_command "$name" "$tool" "$status" "$*"
 }
 
+# Every ps column below is asked with an -o of its own.  "-o a=,b=,c=" makes ONE
+# column on FreeBSD and NetBSD, where the text after the first "=" becomes that
+# column's header, and one -o per column gives the same columns on all five
+# systems.  A keyword a system's ps does not have is asked anyway, once, and the
+# refusal it answers with is recorded: which system says what is evidence in the
+# folder, never a list of system names written here.
+
 # record_ps_facts SESSION_KEYWORD - the table's one row about the witness, with
 # the columns every system has and the session column spelled the way the
 # argument says: Linux, FreeBSD and NetBSD take sid, macOS and OpenBSD sess.
+# The working folder is a command of its own, because a ps with no such keyword
+# refuses the whole command and would take the eight good columns with it.
 record_ps_facts() {
-  record ps-facts ps -p "$PID" -o "pid=,ppid=,pgid=,$1=,tty=,lstart=,time=,state=,comm="
+  record ps-facts ps -p "$PID" \
+    -o pid= -o ppid= -o pgid= -o "$1=" -o tty= \
+    -o lstart= -o time= -o state= -o comm=
+  record ps-cwd ps -p "$PID" -o cwd=
 }
 
 # record_shared_tools - the tools that answer about descriptors, and the two
@@ -143,49 +155,47 @@ record_shared_tools() {
 }
 
 record_linux() {
-  record_table ps-A-table ps -A -o pid=,ppid=,state=,comm=
+  record_table ps-A-table ps -A -o pid= -o ppid= -o state= -o comm=
   record_ps_facts sid
-  record ps-signals ps -p "$PID" -o sigignore=,sigcatch=,sigmask=
+  record ps-signals ps -p "$PID" -o sigignore= -o sigcatch= -o sigmask=
   # Both thread spellings, because they do not answer alike: -T lists every
   # thread with its name and its mask, while -H beside -p lists the main thread
   # only (measured on procps-ng, three threads and one row).
-  record ps-threads ps -T -p "$PID" -o tid=,comm=,sigmask=
-  record ps-threads-H ps -H -p "$PID" -o tid=,comm=,sigmask=
+  record ps-threads ps -T -p "$PID" -o tid= -o comm= -o sigmask=
+  record ps-threads-H ps -H -p "$PID" -o tid= -o comm= -o sigmask=
   record ps-nlwp ps -p "$PID" -o nlwp=
-  record ps-cwd ps -p "$PID" -o cwd=
   record_shared_tools
 }
 
 record_darwin() {
-  record_table ps-A-table ps -A -o pid=,ppid=,state=,comm=
+  record_table ps-A-table ps -A -o pid= -o ppid= -o state= -o comm=
   record_ps_facts sess
-  record ps-signals ps -p "$PID" -o ignored=,caught=,blocked=
+  record ps-signals ps -p "$PID" -o ignored= -o caught= -o blocked=
   record ps-threads ps -M -p "$PID"
   record_shared_tools
 }
 
 record_freebsd() {
-  record_table ps-A-table ps -A -o pid=,ppid=,state=,comm=
+  record_table ps-A-table ps -A -o pid= -o ppid= -o state= -o comm=
   record_ps_facts sid
-  record ps-signals ps -p "$PID" -o sigignore=,sigcatch=,sigmask=
-  record ps-threads ps -H -p "$PID" -o lwp=,tdname=
+  record ps-signals ps -p "$PID" -o sigignore= -o sigcatch= -o sigmask=
+  record ps-threads ps -H -p "$PID" -o lwp= -o tdname=
   record_shared_tools
 }
 
 record_netbsd() {
-  record_table ps-A-table ps -A -o pid=,ppid=,state=,comm=
+  record_table ps-A-table ps -A -o pid= -o ppid= -o state= -o comm=
   record_ps_facts sid
-  record ps-signals ps -p "$PID" -o sigignore=,sigcatch=,sigmask=
-  record ps-threads ps -s -p "$PID" -o lid=,lname=,sigmask=
+  record ps-signals ps -p "$PID" -o sigignore= -o sigcatch= -o sigmask=
+  record ps-threads ps -s -p "$PID" -o lid= -o lname= -o sigmask=
   record_shared_tools
 }
 
 record_openbsd() {
-  record_table ps-A-table ps -A -o pid=,ppid=,state=,comm=
+  record_table ps-A-table ps -A -o pid= -o ppid= -o state= -o comm=
   record_ps_facts sess
-  record ps-cwd ps -p "$PID" -o cwd=
-  record ps-signals ps -p "$PID" -o sigignore=,sigcatch=,sigmask=
-  record ps-threads ps -H -p "$PID" -o tid=,comm=,sigmask=
+  record ps-signals ps -p "$PID" -o sigignore= -o sigcatch= -o sigmask=
+  record ps-threads ps -H -p "$PID" -o tid= -o comm= -o sigmask=
   record_shared_tools
 }
 

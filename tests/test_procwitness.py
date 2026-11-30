@@ -23,9 +23,10 @@ import signal
 import socket
 import stat
 import subprocess
-import sys
 
 import pytest
+
+import procinfo
 
 TESTS = os.path.dirname(os.path.abspath(__file__))
 WITNESS_PROGRAM = "procwitness"
@@ -65,10 +66,18 @@ DISTINCT_CORE_LIMIT = 12345
 UNLIMITED_WORD = "unlimited"
 WORD_NONE = "none"
 
-# The systems whose kernel answers whether a process gave up the right to gain
-# privileges; elsewhere the witness says it has nothing to ask.
-PRIVILEGE_SYSTEMS = ("linux", "freebsd")
+# Whether a process may still gain privileges is a facility of the kernel, and
+# configure measures it here: it compiles a program that uses the call (prctl on
+# Linux, procctl on FreeBSD) and writes what it found into config.h, which is
+# the config.h the witness is compiled with.  The row reads that fact, so the
+# answer it expects is this system's own and not a list of system names.
+PRIVILEGE_FACT = "WPE_HAS_NO_NEW_PRIVS"
 PRIVILEGES_FREE = "free"
+
+# The three descriptors every process is started with, the only numbers POSIX
+# fixes: what the witness opens after them is numbered by the system, which may
+# hold a descriptor of its own in between.
+STANDARD_DESCRIPTORS = (0, 1, 2)
 
 # A descriptor number the witness is not given, so it answers for a number it
 # does not hold.
@@ -188,6 +197,14 @@ def set_core_limit(limit):
     def prepare():
         resource.setrlimit(resource.RLIMIT_CORE, limit)
     return prepare
+
+
+def the_build_can_ask_about_privileges():
+    """Whether configure found this system's call for giving up the right to
+    gain privileges.  False where there is no config.h beside the editor: a
+    witness compiled without one has no declaration to compile the call from,
+    so it has nothing to ask and says so."""
+    return procinfo.build_has(PRIVILEGE_FACT) is True
 
 
 def read_until_ready(proc):
@@ -486,16 +503,18 @@ def test_report_limits_gives_the_core_limit_the_witness_runs_with(witnesses):
 def test_report_privileges_says_what_this_system_can_answer(witnesses):
     """A process that gave nothing up says so on a system that has the call,
     and says it has nothing to ask on a system that has not: the row asserts
-    the answer of this system instead of dropping the question."""
+    the answer of this system instead of dropping the question.  Which of the
+    two this is comes from the build's own fact, measured by configure on this
+    system, so the row follows a system that gains or loses the call."""
     lines, status, err = witnesses.report(("privileges",),
                                           stdin=subprocess.DEVNULL)
     assert status == EXIT_OK, err
     assert len(lines) == 1 and lines[0].startswith("privileges="), lines
     answer = lines[0].split("=", 1)[1]
-    if sys.platform.startswith(PRIVILEGE_SYSTEMS):
-        assert answer == PRIVILEGES_FREE, lines
+    if the_build_can_ask_about_privileges():
+        assert answer == PRIVILEGES_FREE, (lines, PRIVILEGE_FACT)
     else:
-        assert answer == WORD_NONE, lines
+        assert answer == WORD_NONE, (lines, PRIVILEGE_FACT)
 
 
 # --------------------------------------------------------- report: terminal
@@ -527,12 +546,20 @@ def test_report_terminal_without_a_terminal_says_none(witnesses):
 
 def test_hold_prints_one_line_for_every_descriptor_it_holds(holding):
     """Every descriptor of the process is in the report, in the order it was
-    opened and at the number it holds: a reader that finds one the witness did
-    not print, or misses one it did, is comparing different processes."""
+    opened: a reader that finds one the witness did not print, or misses one it
+    did, is comparing different processes.  The NUMBERS are the system's, not a
+    sequence the row knows in advance: only the three descriptors a process is
+    started with have fixed numbers, and between them and what the witness
+    opened the system may hold a descriptor of its own (OpenBSD 8.0 holds 11,
+    so the witness's pty pair is 12 and 13 there)."""
     roles = [d.role for d in holding.report.descriptors]
     assert roles == list(HELD_ROLES), roles
     numbers = [d.fd for d in holding.report.descriptors]
-    assert numbers == list(range(len(HELD_ROLES))), numbers
+    standard = list(STANDARD_DESCRIPTORS)
+    assert numbers[:len(standard)] == standard, numbers
+    held = numbers[len(standard):]
+    assert len(set(held)) == len(held), numbers
+    assert min(held) >= len(standard), numbers
 
 
 def test_hold_names_the_file_it_holds_by_device_and_inode(holding):
@@ -573,7 +600,11 @@ def test_hold_reports_two_ends_of_its_pipe_and_of_its_local_socket(holding):
 def test_hold_reports_the_loopback_sockets_the_system_gave_a_port(holding):
     """The two internet sockets, with the protocol and the port the system gave
     them, on the loopback and nowhere else: this is what a reader matches a
-    socket of a process by, and the witness connects to nothing."""
+    socket of a process by, and the witness connects to nothing.  The two ports
+    are not required to differ, because a system numbers its TCP ports and its
+    UDP ports apart from each other and may hand out the same number twice
+    (NetBSD 11.1 gave the witness 65529 for both); what tells the two sockets
+    apart here is the protocol and the descriptor that holds each."""
     tcp = holding.report.descriptor("tcp-listen")
     udp = holding.report.descriptor("udp")
     assert (tcp.kind, tcp.protocol, tcp.address) == \
@@ -582,7 +613,7 @@ def test_hold_reports_the_loopback_sockets_the_system_gave_a_port(holding):
         (KIND_INTERNET, "udp", "127.0.0.1"), udp.fields
     assert 0 < tcp.port < 65536, tcp.fields
     assert 0 < udp.port < 65536, udp.fields
-    assert tcp.port != udp.port, (tcp.port, udp.port)
+    assert tcp.fd != udp.fd, (tcp.fields, udp.fields)
 
 
 def test_hold_really_holds_the_two_ports_it_reports(holding):

@@ -62,6 +62,22 @@
 # include <sys/procctl.h>
 #endif
 
+/* FreeBSD keeps pthread_set_name_np() in a header of its own, and a compile
+   without it warns of an implicit declaration and names no thread on the one
+   system that needs the header.  The build measures no fact for it, so the
+   compiler is asked where it can answer, and the header is taken on trust
+   where it cannot: FreeBSD, the one system this program calls the function
+   on, has always shipped it. */
+#if defined(__FreeBSD__)
+# if defined(__has_include)
+#  if __has_include(<pthread_np.h>)
+#   include <pthread_np.h>
+#  endif
+# else
+#  include <pthread_np.h>
+# endif
+#endif
+
 #ifndef PATH_MAX
 # define PATH_MAX 4096
 #endif
