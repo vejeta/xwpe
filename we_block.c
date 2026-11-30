@@ -393,8 +393,8 @@ int e_blck_dup(char *dup, FENSTER *f)
  {
   return(0);
  }
- strncpy(dup, wpe_row_text(b, s->mark_begin.y, s->mark_begin.x), i);
- dup[i]=0;
+ i = wpe_row_copy(b, s->mark_begin.y, s->mark_begin.x, dup, i);
+ dup[i] = 0;
  return(i);
 }
 

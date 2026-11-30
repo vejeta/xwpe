@@ -109,7 +109,7 @@ WALKERS="e_scfbol e_mk_col dump_bytes e_field_paste_fit memcpy e_buffer_rows_pus
 POINTERS="strstr strchr strrchr"
 # The consumers that take every byte they are told to: none of them may be
 # given the address of a row, whatever the count.
-COPIERS="memcpy memmove"
+COPIERS="memcpy memmove strncpy"
 # reader=file|function: the one place that may keep a row past the statement.
 # The file is part of the key: a function of that name in another file is
 # another function, and keeps nothing.
@@ -752,6 +752,8 @@ plant_generic() {
     printf ' return strstr(wpe_row_text(b, y, 0), "x") != NULL;\n}\n'
     printf 'static void planted_copy_clamped(BUFFER *b, int y, char *dst, int n)\n{\n'
     printf ' wpe_row_copy(b, y, 0, dst, n);\n}\n'
+    printf 'static void planted_strncpy_row(BUFFER *b, int y, char *dst)\n{\n'
+    printf ' strncpy(dst, wpe_row_text(b, y, 0), 500);\n}\n'
     printf 'static int planted_ok(BUFFER *b, int y, int x, STRING *out)\n{\n'
     printf ' int bfx = 0;  /* bf[0] in a comment */\n'
     printf ' char *m = "b->bf[0].s";\n'
@@ -888,6 +890,7 @@ selftest() {
     "planted_strstr_ternary_return: row-call (R)" \
     "planted_copy_row_len: row-call (R)" "planted_copy_plus_len: row-call (R)" \
     "planted_copy_next_row: row-call (R)" "planted_copy_column: row-call (R)" \
+    "planted_strncpy_row: row-call (R)" \
     "planted_alias_cast: string-cast (S)" "planted_alias_decl: string-decl (S)" \
     "planted_alias_decl: string-name (S)" "planted_alias_ptr_param: string-name (S)" \
     "planted_alias_ptr_cast: string-cast (S)" \
