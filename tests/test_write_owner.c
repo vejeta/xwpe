@@ -73,6 +73,77 @@ static void chk_lacks(const char *what, const char *got, const char *not_want)
  }
 }
 
+/* ---- the fault lane ---- */
+
+/** The variable a row's fault words go in.  It is the same variable a lane of
+    the whole file is exported in, so a row that clears it instead of putting
+    back what it found switches the lane off for every row after it. */
+#define FAULT_LANE_ENV WPE_SEEN_TEST_FAIL_ENV
+
+/* The lane as the row found it: its text, and whether a row is holding it.
+   One row at a time, as the rows are. */
+static char *fault_lane_kept;
+static int fault_lane_held;
+
+/**
+ * fault_lane_hold - Remember the fault lane, and put the row's own word in it.
+ * @word: the fault word the row needs, a comma list of them, or NULL to leave
+ * the lane as this row found it.
+ *
+ * Every row that walks a fault takes the lane over for itself and gives it
+ * back, so a lane of the whole file reaches every row: one run then says how
+ * the whole file behaves on a system that, say, has no birth time, instead of
+ * only how the rows before the first one that cleared the variable behave.
+ * Return: what setenv answered, 0 when the word went in.
+ */
+static int fault_lane_hold(const char *word)
+{
+ const char *lane = getenv(FAULT_LANE_ENV);
+
+ free(fault_lane_kept);
+ fault_lane_kept = lane != NULL ? strdup(lane) : NULL;
+ fault_lane_held = 1;
+ if (word == NULL)
+  return(0);
+ return(setenv(FAULT_LANE_ENV, word, 1));
+}
+
+/**
+ * fault_lane_give_back - Put the remembered fault lane back.
+ *
+ * The row after this one finds the lane this row found, whatever word this row
+ * needed, so the order the rows run in cannot switch a lane off.
+ */
+static void fault_lane_give_back(void)
+{
+ if (!fault_lane_held)
+  return;
+ if (fault_lane_kept != NULL)
+  setenv(FAULT_LANE_ENV, fault_lane_kept, 1);
+ else
+  unsetenv(FAULT_LANE_ENV);
+ free(fault_lane_kept);
+ fault_lane_kept = NULL;
+ fault_lane_held = 0;
+}
+
+/**
+ * fault_lane_drops_birth - Is a system without a birth time in force for this row?
+ *
+ * The lane in force is the one the whole file was started with or the word the
+ * row put there itself, and the judge reads both alike.  A row that says what
+ * the user is told has two answers and must branch on what this run observes,
+ * and the lane is part of what is observed; it asks the lane rather than the
+ * judge, so what the row expects stays independent of the code it checks.
+ * Return: 1 when every look drops the birth time, else 0.
+ */
+static int fault_lane_drops_birth(void)
+{
+ const char *lane = getenv(FAULT_LANE_ENV);
+
+ return(lane != NULL && seen_rows_hook_has(lane, WPE_SEEN_TEST_FAIL_NO_BIRTH));
+}
+
 /* ---- the editor's side, as stubs ---- */
 
 void (*WpeMouseChangeShape)(WpeMouseShape s) = NULL;
@@ -799,9 +870,9 @@ static void test_a_restore_that_fails_is_said(void)
 
  make_dir();
  put_file("t.c", old, 0644);
- setenv("XWPE_TEST_FAIL", "restore", 1);
+ fault_lane_hold("restore");
  write_past_limit(f, "t.c", &o, 2048, 4096);
- unsetenv("XWPE_TEST_FAIL");
+ fault_lane_give_back();
  chk_int("restore_err is EIO", o.restore_err, EIO);
  chk_int("the .bak holds the old bytes", strcmp(get_file("t.bak", buf, sizeof buf), old), 0);
  wpe_write_sentence(s, sizeof s, &o, WPE_WRITE_THEN_KEPT);
@@ -2946,9 +3017,9 @@ static void test_a_replaced_file_of_another_owner_is_refused(void)
  window_reads(f, "t.c");
  another_file_takes_the_name("t.c", "theirs\n", 0644);
  set_rows("mine\n");
- setenv("XWPE_TEST_FAIL", "write-other-owner", 1);
+ fault_lane_hold("write-other-owner");
  chk_int("refused", save_window(f, "t.c", &o), -1);
- unsetenv("XWPE_TEST_FAIL");
+ fault_lane_give_back();
  chk_int("says it is another file", o.other_file, 1);
  chk_int("nothing was asked", question_count, 0);
  chk_has("their text is untouched", get_file("t.c", buf, sizeof buf), "theirs\n");
@@ -3437,9 +3508,9 @@ static void test_a_swapped_backup_is_not_written_back(void)
  put_file("t.c", old, 02755);
  put_file("t.bak.swap", "evil\n", 0644);
  f = window_of_file_with_mode(02755);
- setenv("XWPE_TEST_FAIL", "swap-bak", 1);
+ fault_lane_hold("swap-bak");
  write_past_limit(f, "t.c", &o, 2048, 4096);
- unsetenv("XWPE_TEST_FAIL");
+ fault_lane_give_back();
  chk_int("restored", o.restore_err, 0);
  chk_int("the file is as it was", strcmp(get_file("t.c", buf, sizeof buf), old), 0);
  chk_lacks("the planted text is not in the file", get_file("t.c", buf, sizeof buf), "evil");
@@ -3460,9 +3531,9 @@ static void test_a_swapped_backup_is_not_renamed_into_place(void)
  make_dir();
  put_file("t.c", old, 0644);
  put_file("t.bak.swap", "evil\n", 0644);
- setenv("XWPE_TEST_FAIL", "swap-bak", 1);
+ fault_lane_hold("swap-bak");
  write_past_limit(f, "t.c", &o, 2048, 4096);
- unsetenv("XWPE_TEST_FAIL");
+ fault_lane_give_back();
  chk_int("restored", o.restore_err, 0);
  chk_int("the file is as it was", strcmp(get_file("t.c", buf, sizeof buf), old), 0);
  chk_int("with its mode", mode_of("t.c"), 0644);
@@ -3766,15 +3837,15 @@ static void test_every_plain_outcome_closes_what_it_opened(void)
  chk_int("by the size limit", o.backup_stopped, 1);
  same_descriptors("backup stopped", before);
  put_file("t.c", old, 0644);
- setenv("XWPE_TEST_FAIL", "restore", 1);
+ fault_lane_hold("restore");
  write_past_limit(f, "t.c", &o, 2048, 4096);
- unsetenv("XWPE_TEST_FAIL");
+ fault_lane_give_back();
  chk_int("restore refused by the hook", o.restore_err, EIO);
  same_descriptors("restore hook", before);
  put_file("t.bak.swap", "evil\n", 0644);
- setenv("XWPE_TEST_FAIL", "swap-bak", 1);
+ fault_lane_hold("swap-bak");
  write_past_limit(f, "t.c", &o, 2048, 4096);
- unsetenv("XWPE_TEST_FAIL");
+ fault_lane_give_back();
  chk_int("undone by the file", o.restore_err, 0);
  same_descriptors("swapped backup", before);
 }
@@ -3803,9 +3874,9 @@ static void test_every_special_bit_outcome_closes_what_it_opened(void)
  write_past_limit(f, "t.c", &o, 2048, 4096);
  chk_int("written back", o.restore_err, 0);
  same_descriptors("written back through the file", before);
- setenv("XWPE_TEST_FAIL", "restore", 1);
+ fault_lane_hold("restore");
  write_past_limit(f, "t.c", &o, 2048, 4096);
- unsetenv("XWPE_TEST_FAIL");
+ fault_lane_give_back();
  same_descriptors("restore hook, with a bit", before);
 }
 
@@ -4902,9 +4973,28 @@ static void test_the_assistants_write_refuses_a_file_swapped_in_after_the_look(v
  chk_int("their text is still untouched", strcmp(get_file("t.c", buf, sizeof buf), "theirs\n"), 0);
 }
 
+/** A gained name the file is proven to keep: the refusal names the gained name. */
+static void a_gained_name_is_said(const WpeWriteOutcome *o, const char *say)
+{
+ chk_int("says the file gained a name", o->gained_name, 1);
+ chk_int("not another file", o->swapped, 0);
+ chk_has("the sentence", say, "gained another name after the check");
+}
+
+/** A gained name nothing proves the file kept: the refusal says the file may
+    not be the one that was checked. */
+static void a_gained_name_is_not_proven(const WpeWriteOutcome *o, const char *say)
+{
+ chk_int("not proven the file that was checked", o->swapped, 1);
+ chk_has("the sentence", say, "may not be the file that was checked");
+}
+
 /* @scenario SC-write-owner-H2a-03: a name the file gained after the look is a
    refusal: a hard link made while the question was up leads somewhere the
-   user was not shown. */
+   user was not shown.  Where nothing proves the file is still the one that was
+   looked at (no birth time: this system has none, or the fault lane plays a
+   system without one) the same refusal says the file may not be the one
+   checked, and the row branches on which of the two this run has. */
 static void test_the_assistants_write_refuses_a_name_gained_after_the_look(void)
 {
  WpeWriteOutcome o;
@@ -4918,12 +5008,13 @@ static void test_the_assistants_write_refuses_a_name_gained_after_the_look(void)
  path_of(q, sizeof q, "h");
  chk_int("the other name", link(p, q), 0);
  chk_int("refused", wpe_write_save_text(p, "new\n", NULL, WPE_WRITE_NOFOLLOW, &look, &o), -1);
- chk_int("says the file gained a name", o.gained_name, 1);
- chk_int("not another file", o.swapped, 0);
  chk_int("the file is untouched", strcmp(get_file("t.c", buf, sizeof buf), "old\n"), 0);
  chk_int("through its other name too", strcmp(get_file("h", buf, sizeof buf), "old\n"), 0);
  save_sentence(&o, say, sizeof say);
- chk_has("the sentence", say, "gained another name after the check");
+ if (fault_lane_drops_birth())
+  a_gained_name_is_not_proven(&o, say);
+ else
+  a_gained_name_is_said(&o, say);
 }
 
 /* @scenario SC-write-owner-H2a-04: a name the look found free must be made by
@@ -5550,6 +5641,29 @@ static void reuse_case_of_files(SeenRowsCase *pc, const char *old_text, void (*l
 }
 
 /**
+ * verdict_here - What the judge must answer for a scenario in the lane this row runs under.
+ * @row: the row's name, for the line the log carries.  @scenario: what the row is about.
+ *
+ * Without a lane this is the verdict of the birth fact measured in the row's
+ * own folder (seen_rows_expect).  Under a lane that drops the birth time no
+ * scenario can be proven, so the verdict is the one a system without a birth
+ * time gives, and the line in the log says the lane said so: a row that asked
+ * the file system alone would expect the wrong answer for every row the lane
+ * covers.
+ * Return: the verdict the judge must answer.
+ */
+static WpeSeenIs verdict_here(const char *row, SeenScenario scenario)
+{
+ if (fault_lane_drops_birth())
+ {
+  printf("note: %s: the fault lane drops the birth time; the judge must answer %s\n",
+         row, seen_rows_verdict_name(WPE_SEEN_UNSURE));
+  return(WPE_SEEN_UNSURE);
+ }
+ return(seen_rows_expect(row, dir, scenario));
+}
+
+/**
  * question_of_a_replaced_file - The question a Save asks about a file that took the window's number.
  * @verdict: what the judge answers here (seen_rows_expect).
  *
@@ -5584,7 +5698,7 @@ static void test_a_file_that_has_the_windows_inode_number_is_asked_about(void)
  reuse_case_of_files(&pc, "old\n", reuse_window_reads, &w, "theirs\n");
  if (!make_the_number_come_again("row 2 (plain Save, answer N)", &pc, "t.c"))
   return;
- expected = seen_rows_expect("row 2 (plain Save, answer N)", dir, SEEN_BIRTHS_DIFFER);
+ expected = verdict_here("row 2 (plain Save, answer N)", SEEN_BIRTHS_DIFFER);
  set_rows("mine\n");
  question_answer = 'N';
  chk_int("declined", save_window(w.f, "t.c", &o), -1);
@@ -5612,7 +5726,7 @@ static void test_a_write_with_no_one_to_ask_refuses_a_file_with_the_windows_numb
  reuse_case_of_files(&pc, "old\n", reuse_window_reads, &w, "theirs\n");
  if (!make_the_number_come_again("row 2b (no one to ask)", &pc, "t.c"))
   return;
- expected = seen_rows_expect("row 2b (no one to ask)", dir, SEEN_BIRTHS_DIFFER);
+ expected = verdict_here("row 2b (no one to ask)", SEEN_BIRTHS_DIFFER);
  path_of(p, sizeof p, "t.c");
  chk_int("refused", wpe_write_save_text(p, "mine\n", &w.f->file_id, WPE_WRITE_NOFOLLOW, NULL, &o), -1);
  chk_int("status FAILED", o.status, WPE_WRITE_FAILED);
@@ -5673,7 +5787,7 @@ static void test_a_touched_file_is_still_the_windows_file(void)
  WpeSeenIs expected;
 
  make_dir();
- expected = seen_rows_expect("row 3 (touched in place)", dir, SEEN_SAME_BIRTH_TOUCHED);
+ expected = verdict_here("row 3 (touched in place)", SEEN_SAME_BIRTH_TOUCHED);
  put_file("t.c", "old\n", 0644);
  f = window_of_file_with_mode(0644);
  window_reads(f, "t.c");
@@ -5697,7 +5811,7 @@ static void test_a_touched_file_without_a_birth_time_is_asked_about(void)
  char buf[256], say[1024], p[512];
 
  make_dir();
- chk_int("the hook is set", setenv(WPE_SEEN_TEST_FAIL_ENV, WPE_SEEN_TEST_FAIL_NO_BIRTH, 1), 0);
+ chk_int("the hook is set", fault_lane_hold(WPE_SEEN_TEST_FAIL_NO_BIRTH), 0);
  put_file("t.c", "old\n", 0644);
  f = window_of_file_with_mode(0644);
  window_reads(f, "t.c");
@@ -5723,7 +5837,7 @@ static void test_a_touched_file_without_a_birth_time_is_asked_about(void)
  chk_int("Yes writes", save_window(f, "t.c", &o), 0);
  chk_int("asked once", question_count, 1);
  chk_has("the text is on disk", get_file("t.c", buf, sizeof buf), "mine\n");
- unsetenv(WPE_SEEN_TEST_FAIL_ENV);
+ fault_lane_give_back();
 }
 
 /* @scenario SC-name-identity-05: a second Save with nothing between is the
@@ -5739,7 +5853,9 @@ static void second_save_is_the_windows_own(const char *hook)
 
  make_dir();
  if (hook != NULL)
-  chk_int("the hook is set", setenv(WPE_SEEN_TEST_FAIL_ENV, hook, 1), 0);
+  chk_int("the hook is set", fault_lane_hold(hook), 0);
+ else
+  fault_lane_hold(NULL);
  put_file("t.c", "old\n", 0644);
  f = window_of_file_with_mode(0644);
  window_reads(f, "t.c");
@@ -5750,8 +5866,7 @@ static void second_save_is_the_windows_own(const char *hook)
  chk_int("second Save", save_window(f, "t.c", &o), 0);
  chk_int("second Save asked nothing", question_count, 0);
  chk_has("the text is on disk", get_file("t.c", buf, sizeof buf), "two\n");
- if (hook != NULL)
-  unsetenv(WPE_SEEN_TEST_FAIL_ENV);
+ fault_lane_give_back();
 }
 
 static void test_a_second_save_is_the_windows_own(void)
@@ -5773,7 +5888,9 @@ static void ctrl_f9_then_save(const char *hook)
 
  make_dir();
  if (hook != NULL)
-  chk_int("the hook is set", setenv(WPE_SEEN_TEST_FAIL_ENV, hook, 1), 0);
+  chk_int("the hook is set", fault_lane_hold(hook), 0);
+ else
+  fault_lane_hold(NULL);
  put_file("s.sh", "echo\n", 0644);
  f = window_of_file_with_mode(0644);
  window_reads(f, "s.sh");
@@ -5783,8 +5900,7 @@ static void ctrl_f9_then_save(const char *hook)
  chk_int("Save", save_window(f, "s.sh", &o), 0);
  chk_int("the Save asked nothing", question_count, 0);
  chk_has("the text is on disk", get_file("s.sh", buf, sizeof buf), "echo two\n");
- if (hook != NULL)
-  unsetenv(WPE_SEEN_TEST_FAIL_ENV);
+ fault_lane_give_back();
 }
 
 static void test_a_save_after_ctrl_f9_is_the_windows_own(void)
@@ -5860,13 +5976,14 @@ static void swap_missed_every_time(const char *row)
  * (fakechmod_fifo_make_reusing), so a member differs on every system and the
  * only thing that decides the sentence is the birth time: another file where
  * only the kernel sets it, not proven where the owner can set it or there is
- * none.  The hook is the second case played on any system.
+ * none.  The hook is the second case played on any system, and a lane of the
+ * whole file plays it for the arm that takes no hook as well.
  */
 static WpeSeenIs swap_expected_verdict(const char *hook)
 {
  if (hook != NULL)
   return(WPE_SEEN_UNSURE);
- return(seen_rows_expect("row 18 (a FIFO swapped inside the change)", dir, SEEN_BIRTHS_DIFFER));
+ return(verdict_here("row 18 (a FIFO swapped inside the change)", SEEN_BIRTHS_DIFFER));
 }
 
 /**
@@ -5899,7 +6016,9 @@ static SwapOutcome fifo_swapped_once(const char *hook)
 
  make_reuse_dir();
  if (hook != NULL)
-  chk_int("the hook is set", setenv(WPE_SEEN_TEST_FAIL_ENV, hook, 1), 0);
+  chk_int("the hook is set", fault_lane_hold(hook), 0);
+ else
+  fault_lane_hold(NULL);
  path_of(p, sizeof p, "f");
  chk_int("a FIFO", mkfifo(p, 0644), 0);
  fakechmod_swap_fifo_reusing_at(p, ino_of_name(p));
@@ -5913,7 +6032,7 @@ static SwapOutcome fifo_swapped_once(const char *hook)
   say_the_clock_fact_of_the_swap();
  }
  fakechmod_swap_fifo_reusing_at("", 0);
- unsetenv(WPE_SEEN_TEST_FAIL_ENV);
+ fault_lane_give_back();
  return(out);
 }
 
@@ -5944,13 +6063,15 @@ static void fifo_changed_by_name(const char *hook)
 
  make_reuse_dir();
  if (hook != NULL)
-  chk_int("the hook is set", setenv(WPE_SEEN_TEST_FAIL_ENV, hook, 1), 0);
+  chk_int("the hook is set", fault_lane_hold(hook), 0);
+ else
+  fault_lane_hold(NULL);
  path_of(p, sizeof p, "f");
  chk_int("a FIFO", mkfifo(p, 0644), 0);
  chk_int("changed", wpe_write_set_perm(p, NULL, 0640, &k), 0);
  chk_int("not replaced", k.replaced, 0);
  chk_int("the mode is given", mode_of("f"), 0640);
- unsetenv(WPE_SEEN_TEST_FAIL_ENV);
+ fault_lane_give_back();
 }
 
 static void test_a_fifo_changed_by_name_is_not_replaced(void)
@@ -5975,7 +6096,9 @@ static void ctrl_f9_then_a_newcomer(const char *hook)
 
  make_reuse_dir();
  if (hook != NULL)
-  chk_int("the hook is set", setenv(WPE_SEEN_TEST_FAIL_ENV, hook, 1), 0);
+  chk_int("the hook is set", fault_lane_hold(hook), 0);
+ else
+  fault_lane_hold(NULL);
  put_file("s.sh", "echo\n", 0000);
  f = window_of_file_with_mode(0644);
  window_reads(f, "s.sh");
@@ -5988,7 +6111,7 @@ static void ctrl_f9_then_a_newcomer(const char *hook)
   chk_int("the newcomer was looked at", wpe_seen_look_name(p, 0, &fresh), 0);
   chk_int("the window's record is not the newcomer's", wpe_seen_judge(&f->file_id, &fresh) != WPE_SEEN_SAME, 1);
  }
- unsetenv(WPE_SEEN_TEST_FAIL_ENV);
+ fault_lane_give_back();
 }
 
 static void test_ctrl_f9_renews_the_record_from_the_judged_look(void)
@@ -6208,7 +6331,7 @@ static void no_birth_hook(const char *more)
  char hook[128];
 
  snprintf(hook, sizeof hook, "%s%s%s", WPE_SEEN_TEST_FAIL_NO_BIRTH, more[0] ? "," : "", more);
- chk_int("the hook is set", setenv(WPE_SEEN_TEST_FAIL_ENV, hook, 1), 0);
+ chk_int("the hook is set", fault_lane_hold(hook), 0);
 }
 
 /**
@@ -6269,7 +6392,7 @@ static void unsure_is_refused_with_the_reason(const char *more, mode_t mode, con
  chk_has("the reason", say, reason);
  chk_has("Save As is the way out", say, "Use Save As");
  chk_has("their text is untouched", get_file("t.c", buf, sizeof buf), "old\nmore\n");
- unsetenv(WPE_SEEN_TEST_FAIL_ENV);
+ fault_lane_give_back();
 }
 
 static void test_unsure_on_a_file_with_a_special_bit_or_another_owner_is_refused(void)
@@ -6309,7 +6432,7 @@ static void test_a_yes_does_not_reach_a_file_touched_during_the_question(void)
  chk_int("changed while asked", o.changed_while_asked, 1);
  chk_int("unsure", o.unsure, 1);
  chk_has("their text is untouched", get_file("t.c", buf, sizeof buf), "old\nmore\nagain\n");
- unsetenv(WPE_SEEN_TEST_FAIL_ENV);
+ fault_lane_give_back();
 }
 
 /* @scenario SC-name-identity-14: the assistant's look is held to the file it
@@ -6334,7 +6457,7 @@ static void test_a_look_is_not_met_by_a_touched_file_without_a_birth_time(void)
  save_sentence(&o, say, sizeof say);
  chk_has("the sentence", say, "may not be the file that was checked");
  chk_has("their text is untouched", get_file("t.c", buf, sizeof buf), "old\nmore\n");
- unsetenv(WPE_SEEN_TEST_FAIL_ENV);
+ fault_lane_give_back();
 }
 
 /* @scenario SC-name-identity-15: the sentences of a caller with no text of the
@@ -6361,7 +6484,7 @@ static void test_the_unsure_sentences_of_a_caller_with_no_text(void)
  chk_has("a revert says put back", say, "Cannot put back");
  chk_has("a revert says changed or replaced", say, "was changed or replaced since the window showed it");
  chk_has("a revert says nothing was changed", say, "Nothing was changed.");
- unsetenv(WPE_SEEN_TEST_FAIL_ENV);
+ fault_lane_give_back();
 }
 
 /** What happens as the second descriptor of a Save is refused: another file takes the name. */
@@ -6385,6 +6508,8 @@ static void save_with_no_second_descriptor(const char *hook, int swap)
  make_dir();
  if (hook != NULL)
   no_birth_hook("");
+ else
+  fault_lane_hold(NULL);
  put_file("t.c", "old\n", 0644);
  f = window_of_file_with_mode(0644);
  window_reads(f, "t.c");
@@ -6414,8 +6539,7 @@ static void save_with_no_second_descriptor(const char *hook, int swap)
    chk_int("it asked nothing", question_count, 0);
   }
  }
- if (hook != NULL)
-  unsetenv(WPE_SEEN_TEST_FAIL_ENV);
+ fault_lane_give_back();
 }
 
 static void test_a_save_with_no_second_descriptor_keeps_the_window_its_file(void)
