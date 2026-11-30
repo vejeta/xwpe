@@ -92,23 +92,36 @@ asan_copy_sources() {
   asan_source_list | rsync -a --files-from=- "$top/" "$asan_src/"
 }
 
-# asan_bootstrap - generate the build system in the build directory the first
-# time it is used.  A later change to configure.ac or Makefile.am is picked up
-# by make's own rules, which re-run the tools there and keep the options that
-# asan_configure recorded.
+# asan_bootstrap - (re)generate the build system in the build directory.
+# The build system there is regenerated whenever configure.ac or any
+# Makefile.am in .asan-build is newer than .asan-build/configure, or when
+# build-aux/config.guess is missing there: make's own rules re-run automake
+# on such a change, and they need that file, so without this the sanitizer
+# build breaks and nobody notices.  After the regeneration asan_configure
+# runs configure again, so the person running the suite gets a build that
+# matches the sources.
 asan_bootstrap() {
-  if [ -x "$asan_src/configure" ]; then
+  asan_reconfigure=0
+  if [ ! -x "$asan_src/configure" ] ||
+     [ ! -f "$asan_src/build-aux/config.guess" ]; then
+    asan_reconfigure=1
+  elif find "$asan_src" \( -name 'Makefile.am' -o -name 'configure.ac' \) \
+         -newer "$asan_src/configure" -print | grep -q .; then
+    asan_reconfigure=1
+  else
     return 0
   fi
   (cd "$asan_src" && autoreconf -fi >/dev/null)
 }
 
 # asan_configure - configure the build directory with this tree's options.
-# Skipped when it already carries them: running the checks again costs more
-# than the incremental compile that follows.
+# Skipped when it already carries them and the build system was not
+# regenerated: running the checks again costs more than the incremental
+# compile that follows.
 asan_configure() {
   tree_args=$(asan_tree_configure_args)
-  if [ "$tree_args" = "$(asan_dir_configure_args)" ]; then
+  if [ "$asan_reconfigure" = 0 ] &&
+     [ "$tree_args" = "$(asan_dir_configure_args)" ]; then
     return 0
   fi
   (cd "$asan_src" && eval "set -- $tree_args" && ./configure "$@" >/dev/null)
@@ -121,6 +134,8 @@ asan_configure() {
 # kept between runs, so a tree that changed since the last copy costs a partial
 # rebuild and not a full one: a stale we-asan tests the editor as it was, and
 # the scenario harness calls this whenever a source file is newer than it.
+# Returns 0 on success. On failure: prints the failing step to stderr, does not
+# copy we-asan nor touch the wpe-asan/xwpe-asan links, returns non-zero.
 build_asan_binary() {
   echo "== building we-asan =="
   if [ ! -x "$top/config.status" ]; then
@@ -129,11 +144,12 @@ build_asan_binary() {
     return 1
   fi
   asan_copy_sources
-  asan_bootstrap
-  asan_configure
+  asan_bootstrap || { echo "run-tests.sh: asan_bootstrap failed" >&2; return 1; }
+  asan_configure || { echo "run-tests.sh: asan_configure failed" >&2; return 1; }
   (cd "$asan_src" &&
    make CFLAGS="-fsanitize=address -g -O1 -fno-omit-frame-pointer" \
-        LDFLAGS="-fsanitize=address" >/dev/null)
+        LDFLAGS="-fsanitize=address" >/dev/null) \
+    || { echo "run-tests.sh: make failed" >&2; return 1; }
   cp "$asan_src/we" "$top/we-asan"
   ln -sfn we-asan "$top/wpe-asan"  # the name turns programming mode on (see above)
   ln -sfn we-asan "$top/xwpe-asan" # and the graphical rows need the graphical name
@@ -224,7 +240,7 @@ functional)
   ;;
 
 asan-build)
-  build_asan_binary
+  build_asan_binary || exit $?
   ;;
 
 asan-units)
@@ -237,7 +253,7 @@ asan)
   # ASan is ~2x slower, which the existing pyte timeouts tolerate (valgrind's
   # ~20-50x does not -- valgrind stays a targeted, custom-timeout tool; see
   # HACKING.md and the autopkgtest plan).
-  build_asan_binary
+  build_asan_binary || exit $?
   # The bracket matcher's unit builds rows exactly as the editor does, so
   # under ASan every read outside a row or outside the text is a report.
   echo "== bracket matcher unit under AddressSanitizer =="
