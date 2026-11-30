@@ -28,6 +28,7 @@ import time
 
 import pytest
 import gui_owner
+import program_gate
 from wpe_driver import WpeSession, ALT, WAIT_SCALE, WPE_BIN, assistant_build, wait_screen
 
 pytestmark = pytest.mark.skipif(not assistant_build(),
@@ -136,15 +137,24 @@ def _agent_env(tmp_path, reply):
             "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
 
 
+def _stay_cmd(gate, pidf):
+    """A tool command that traps SIGTERM and waits at the gate's stay."""
+    return ("trap '' TERM; echo $$ > %s; %s"
+            % (pidf, gate.stay_line("sh")))
+
+
 # ------------------------------------------------------- the tool command --
 
 # @scenario SC-ai-runtime-25
 def test_a_tool_command_that_ignores_sigterm_ends_at_the_deadline_plus_the_grace(tmp_path):
+    gate = program_gate.ProgramGate(tmp_path)
     pidf = tmp_path / "cmd.pid"
     trace = tmp_path / "ai.trace"
     _seed_xwperc(tmp_path, ["AIToolTimeout : %d" % TOOL_TIMEOUT_S])
-    reply = ("TOOL run_command trap '' TERM; echo $$ > %s; sleep 30"
-             "@@TURN@@DONE gave up waiting" % pidf)
+    # The command is a gate stay (tests/program_gate.py): it waits at the gate,
+    # so its own clock never races the row's wait.
+    reply = ("TOOL run_command %s"
+             "@@TURN@@DONE gave up waiting" % _stay_cmd(gate, str(pidf)))
     pid = None
     try:
         with WpeSession(str(tmp_path), SEED, env_extra=_agent_env(tmp_path, reply)) as s:
@@ -177,13 +187,16 @@ def test_a_tool_command_that_ignores_sigterm_ends_at_the_deadline_plus_the_grace
 
 # @scenario SC-ai-runtime-26
 def test_esc_during_a_tool_command_ends_it_and_the_turn(tmp_path):
+    gate = program_gate.ProgramGate(tmp_path)
     pidf = tmp_path / "cmd.pid"
     trace = tmp_path / "ai.trace"
-    reply = ("TOOL run_command echo $$ > %s; sleep 30"
-             "@@TURN@@DONE the second turn must never start" % pidf)
+    reply = ("TOOL run_command %s"
+             "@@TURN@@DONE the second turn must never start"
+             % _stay_cmd(gate, str(pidf)))
     pid = None
     try:
-        with WpeSession(str(tmp_path), SEED, env_extra=_agent_env(tmp_path, reply)) as s:
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_agent_env(tmp_path, reply)) as s:
             s.key(ALT.AI); s.key("g")
             s.key("wait for it"); s.key("\r", delay=0.2)
             started = _wait_file(s, pidf, START_LIMIT_S)
@@ -287,14 +300,16 @@ for line in sys.stdin:
     sys.stdout.write(json.dumps({"type": "result", "subtype": "success",
                                  "is_error": False, "result": "HOST-ANSWERED"}) + "\\n")
     sys.stdout.flush()
-while True:
-    time.sleep(1)
+# wait at gate: no clock of our own
+def stay():
+@@STAY@@
+stay()
 '''
 
 
-def _host_env(tmp_path, pidf):
+def _host_env(tmp_path, pidf, gate):
     stand = tmp_path / "host_stand_in.py"
-    stand.write_text(HOST_STAND_IN % str(pidf))
+    stand.write_text(gate.fill_markers(HOST_STAND_IN % str(pidf), "py"))
     return {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code",
             "XWPE_AI_HOST_CMD": "exec python3 %s" % stand,
             "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
@@ -320,11 +335,13 @@ def _start_host_turn(s, pidf):
 # @scenario SC-ai-runtime-28
 @pytest.mark.skipif(not _host_build(), reason="built without --enable-ai-agent-host")
 def test_the_editors_end_leaves_no_hosted_engine(tmp_path):
+    gate = program_gate.ProgramGate(tmp_path)
     pidf = tmp_path / "host.pid"
     pid = pgid = None
     gone = False
     try:
-        with WpeSession(str(tmp_path), SEED, env_extra=_host_env(tmp_path, pidf),
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_host_env(tmp_path, pidf, gate),
                         filename="t.c") as s:
             started = _start_host_turn(s, pidf)
             if started:
@@ -341,11 +358,13 @@ def test_the_editors_end_leaves_no_hosted_engine(tmp_path):
 # @scenario SC-ai-runtime-29
 @pytest.mark.skipif(not _host_build(), reason="built without --enable-ai-agent-host")
 def test_ending_a_hosted_session_ends_an_engine_deaf_to_sigterm(tmp_path):
+    gate = program_gate.ProgramGate(tmp_path)
     pidf = tmp_path / "host.pid"
     trace = tmp_path / "ai.trace"
     pid = pgid = None
     try:
-        with WpeSession(str(tmp_path), SEED, env_extra=_host_env(tmp_path, pidf),
+        with WpeSession(str(tmp_path), SEED,
+                        env_extra=_host_env(tmp_path, pidf, gate),
                         filename="t.c") as s:
             started = _start_host_turn(s, pidf)
             if started:

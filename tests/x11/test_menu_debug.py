@@ -107,23 +107,27 @@ def test_text_typed_while_the_program_runs_reaches_the_program(xwpe):
 
 # A program that writes a counter to a file ten times a second.  The file
 # changes while the program runs and stops changing while gdb holds it, which
-# is how the test sees a pause from outside the editor.
-TICK_PROG = (
-    "#include <stdio.h>\n"
-    "#include <unistd.h>\n"
-    "int main(void)\n"
-    "{\n"
-    "  int n;\n"
-    "  for (n = 0; ; n++)\n"
-    "  {\n"
-    "    FILE *o = fopen(\"tick.txt\", \"w\");\n"
-    "    fprintf(o, \"%d\", n);\n"
-    "    fclose(o);\n"
-    "    usleep(100000);\n"
-    "  }\n"
-    "  return 0;\n"
-    "}\n"
-)
+# is how the test sees a pause from outside the editor.  The counter is
+# written by a ticker (tests/program_gate.py): the program waits at the gate,
+# so its own clock never races the row's wait.
+TICK_BODY = 'FILE *f = fopen("tick.txt", "w"); fprintf(f, "%d", i); fclose(f)'
+TICK_LAST = 'FILE *g = fopen("tick.txt", "w"); fprintf(g, "%d", i); fclose(g)'
+
+
+def _make_tick_prog(gate):
+    """The ticking program, with the gate's folder in it."""
+    return gate.fill_with(
+        "#include <stdio.h>\n"
+        "#include <unistd.h>\n"
+        "int main(void)\n"
+        "{\n"
+        "  @@GATE@@\n"
+        "  return 0;\n"
+        "}\n",
+        gate.ticker_line("c", TICK_BODY, TICK_LAST)
+    )
+
+
 TICK_SETTLE_S = 1.5       # long enough for a dozen ticks, or for none
 TICK_PAUSE_WAIT_S = 10
 
@@ -148,7 +152,8 @@ def _ticks_move(xwpe):
 
 
 @needs("gdb", "gcc")
-@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": TICK_PROG}],
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": _make_tick_prog,
+                                   "XWPE_TEST_GATE": "c"}],
                          indirect=True)
 @pytest.mark.parametrize("keystroke", ["ctrl+Pause", "Break"])
 def test_ctrl_break_pauses(xwpe, keystroke):

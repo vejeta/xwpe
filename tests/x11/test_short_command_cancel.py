@@ -22,11 +22,15 @@ from conftest import _sleep, xtool_env
 # The Wayland twin runs this module under its own conftest, which does not
 # put tests/ on the path.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-import procinfo  # noqa: E402  (the tests/ directory is added just above)
+import program_gate  # noqa: E402  (the tests/ directory is added just above)
+import procinfo  # noqa: E402
 
+# The slow commands are gate stays (tests/program_gate.py): the program
+# waits at the gate, so its own clock never races the row's wait.  The row
+# ends the session, which closes the gate and ends the program.
 SLOW_MAN = '''#!/bin/sh
 echo $$ > "%(dir)s/man.pid"
-exec sleep 30
+@@STAY@@
 '''
 WAIT_STARTS_S = 6          # Help > Topic search is running man by then
 ENDED_S = 4                # Esc ends it well before its 30 s
@@ -56,11 +60,12 @@ def _wait(predicate, timeout):
 
 @pytest.fixture
 def slow_man(tmp_path, monkeypatch):
-    """A `man` that takes thirty seconds, first on the editor's PATH."""
+    """A `man` that never ends by itself, first on the editor's PATH."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
     stub = bindir / "man"
-    stub.write_text(SLOW_MAN % {"dir": str(tmp_path)})
+    gate = program_gate.ProgramGate(tmp_path)
+    stub.write_text(gate.fill_markers(SLOW_MAN % {"dir": str(tmp_path)}, "sh"))
     stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setenv("PATH", "%s:%s" % (bindir, os.environ.get("PATH", "")))
     return tmp_path
@@ -164,16 +169,17 @@ def test_esc_on_help_says_it_stopped_and_shows_no_error(slow_man, xwpe):
 
 SLOW_PRINT = '''#!/bin/sh
 echo $$ > "%(dir)s/print.pid"
-exec sleep 30
+@@STAY@@
 '''
 
 
 @pytest.fixture
 def slow_print(tmp_path):
-    """A print command that takes thirty seconds, set in the editor's
+    """A print command that never ends by itself, set in the editor's
     options so nothing reaches a real printer."""
     stub = tmp_path / "slowprint"
-    stub.write_text(SLOW_PRINT % {"dir": str(tmp_path)})
+    gate = program_gate.ProgramGate(tmp_path)
+    stub.write_text(gate.fill_markers(SLOW_PRINT % {"dir": str(tmp_path)}, "sh"))
     stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
     config = tmp_path / ".config" / "xwpe"
     config.mkdir(parents=True)

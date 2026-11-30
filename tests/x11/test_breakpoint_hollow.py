@@ -40,26 +40,36 @@ MIN_TEXT_PIXELS = 10           # glyph pixels in the outline's own colour:
 SOLID_OVER_HOLLOW = 2           # the bar has this many times the red pixels
 RUN_TIMEOUT_S = 40
 TICK_PAUSE_WAIT_S = 10
-CURSOR_LINE = 9                 # fopen(...) inside TICK_PROG's loop
 
 # A program that writes a counter to a file ten times a second, as the Pause
 # row of test_menu_debug.py has it: the file stops changing while gdb holds it.
-TICK_PROG = (
-    "#include <stdio.h>\n"
-    "#include <unistd.h>\n"
-    "int main(void)\n"
-    "{\n"
-    "  int n;\n"
-    "  for (n = 0; ; n++)\n"
-    "  {\n"
-    "    FILE *o = fopen(\"tick.txt\", \"w\");\n"
-    "    fprintf(o, \"%d\", n);\n"
-    "    fclose(o);\n"
-    "    usleep(100000);\n"
-    "  }\n"
-    "  return 0;\n"
-    "}\n"
+# The counter is written by a ticker (tests/program_gate.py): the program
+# waits at the gate, so its own clock never races the row's wait.  The body
+# of the ticker keeps its own lines, so the row has a line to break on.
+TICK_BODY = (
+    '\n'
+    '    FILE *f = fopen("tick.txt", "w");\n'
+    '    fprintf(f, "%d", i);\n'
+    '    fclose(f)'
 )
+TICK_LAST = 'FILE *g = fopen("tick.txt", "w"); fprintf(g, "%d", i); fclose(g)'
+
+
+def _make_tick_prog(gate):
+    """The ticking program, with the gate's folder in it."""
+    return gate.fill_with(
+        "#include <stdio.h>\n"
+        "#include <unistd.h>\n"
+        "int main(void)\n"
+        "{\n"
+        "  @@GATE@@\n"
+        "  return 0;\n"
+        "}\n",
+        gate.ticker_line("c", TICK_BODY, TICK_LAST)
+    )
+
+
+CURSOR_LINE = 6                 # fopen(...) inside the ticker's body
 
 
 def _wait(predicate, timeout):
@@ -102,7 +112,8 @@ def _go_to_line(xwpe, line):
 
 
 @needs("gdb", "gcc")
-@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": TICK_PROG}],
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": _make_tick_prog,
+                                   "XWPE_TEST_GATE": "c"}],
                          indirect=True)
 def test_a_breakpoint_set_while_running_stops_the_program_there(xwpe):
     """A breakpoint set on the loop gdb's program runs is applied at once:

@@ -49,11 +49,11 @@ BLOCKED_PROG = (
 )
 BLOCKED_BREAK_LINE = 11        # return 0;  never reached while it waits
 
-# A Java program that sleeps: its VM is the child that needs the terminal.
+# A Java program that stays: its VM is the child that needs the terminal.
 JDB_PROG = (
     "public class P {\n"
     "    public static void main(String[] a) throws Exception {\n"
-    "        Thread.sleep(600000);\n"
+    "        @@STAY@@\n"
     "    }\n"
     "}\n"
 )
@@ -66,7 +66,7 @@ SOURCE_CLICK_Y = 110
 JDB_TREE_SIZE = 3             # script, jdb and the VM at least
 
 
-def _launches(source, name=None):
+def _launches(source, name=None, gate_lang=None):
     """The fixture parameters of a row: one launch per way of starting."""
     rows = []
     for detached in LAUNCHES:
@@ -75,12 +75,14 @@ def _launches(source, name=None):
             env[DETACHED] = "1"
         if name:
             env["XWPE_TEST_FILE"] = name
+        if gate_lang:
+            env["XWPE_TEST_GATE"] = gate_lang
         rows.append(env)
     return rows
 
 
 LAUNCH_IDS = ["session-leader", "child"]
-JDB_LAUNCHES = _launches(JDB_PROG, "P.java")
+JDB_LAUNCHES = _launches(JDB_PROG, "P.java", "java")
 GDB_LAUNCHES = _launches(BLOCKED_PROG)
 
 

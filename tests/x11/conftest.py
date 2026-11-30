@@ -646,15 +646,21 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     source = param.pop("XWPE_TEST_SOURCE", None)
     # XWPE_TEST_GATE: the language of the program's gate lines (tests/
     # program_gate.py).  The gate's folder is the row's own, known only here,
-    # so the lines of the source that stand for a hold or a stay are filled
-    # in now; the row opens the gate through session.gate.
+    # so the lines of the source that stand for a hold, stay or ticker are
+    # filled in now; the row opens the gate through session.gate.
+    # XWPE_TEST_SOURCE may be a callable that receives the gate and returns
+    # the program text; this is needed for tickers whose text depends on the
+    # gate's folder before fill_markers runs.
     gate_lang = param.pop("XWPE_TEST_GATE", None)
     gate = None
     if gate_lang is not None:
         import program_gate
         gate = program_gate.ProgramGate(tmp_path)
-        source = gate.fill_markers(source, gate_lang)
     if source is not None:
+        if callable(source):
+            assert gate is not None, "callable XWPE_TEST_SOURCE requires XWPE_TEST_GATE"
+            source = source(gate)
+        source = gate.fill_markers(source, gate_lang) if gate_lang is not None else source
         src.write_text(source)
     # XWPE_TEST_FILE: the name the program is edited under, for a language
     # whose debugger is chosen by it (P.java for jdb).

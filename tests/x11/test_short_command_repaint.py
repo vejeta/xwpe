@@ -13,11 +13,14 @@ import pytest
 from host_tools import needs
 
 import procinfo
+import program_gate  # noqa: E402  (the tests/ directory is added just above)
 from conftest import changed_pixels, launch_client, xtool_env
 
+# The slow command is a gate stay (tests/program_gate.py): the program
+# waits at the gate, so its own clock never races the row's wait.
 SLOW_MAN = '''#!/bin/sh
 echo $$ > "%(dir)s/man.pid"
-exec sleep 10
+@@STAY@@
 '''
 WAIT_STARTS_S = 1.5        # the man stand-in is running by then
 COVER_UP_S = 1.5
@@ -45,11 +48,12 @@ def _alive(pid):
 
 @pytest.fixture
 def slow_man(tmp_path, monkeypatch):
-    """A `man` that takes ten seconds, first on the editor's PATH."""
+    """A `man` that never ends by itself, first on the editor's PATH."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
     stub = bindir / "man"
-    stub.write_text(SLOW_MAN % {"dir": str(tmp_path)})
+    gate = program_gate.ProgramGate(tmp_path)
+    stub.write_text(gate.fill_markers(SLOW_MAN % {"dir": str(tmp_path)}, "sh"))
     stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setenv("PATH", "%s:%s" % (bindir, os.environ.get("PATH", "")))
     return tmp_path

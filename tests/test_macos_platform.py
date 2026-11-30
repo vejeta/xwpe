@@ -17,6 +17,7 @@ import pytest
 
 import procinfo
 import terminfo
+import program_gate
 from host_tools import require
 from wpe_driver import WpeSession, WAIT_SCALE, ALT
 
@@ -115,8 +116,11 @@ def _fake_bin(tmp_path, name, script):
 
 
 # A language server that answers `initialize`, then closes its stdin and
-# stays alive: every later write of the editor's to it fails with EPIPE.
-FAKE_SERVER_THAT_CLOSES_ITS_INPUT = r'''#!/bin/sh
+# waits at a gate (tests/program_gate.py): its own clock never races the
+# row's wait.
+def _make_fake_server_gate_close_stdin(gate):
+    stay = gate.stay_line("sh")
+    return r'''#!/bin/sh
 read -r header
 length=${header#Content-Length: }
 length=${length%?}
@@ -125,8 +129,7 @@ dd bs=1 count="$length" of=/dev/null 2>/dev/null
 body='{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}'
 printf 'Content-Length: %d\r\n\r\n%s' "${#body}" "$body"
 exec 0<&-
-exec sleep 20
-'''
+''' + stay
 
 
 # @scenario SC-macos-07
@@ -136,7 +139,9 @@ def test_write_to_a_server_that_closed_its_input_does_not_kill_the_editor(tmp_pa
     quitting (which writes shutdown to the server) ends it by itself, not by
     the signal, which is what macOS does by default to a process that writes to
     a closed pipe."""
-    path = _fake_bin(tmp_path, "clangd", FAKE_SERVER_THAT_CLOSES_ITS_INPUT)
+    gate = program_gate.ProgramGate(tmp_path)
+    script = _make_fake_server_gate_close_stdin(gate)
+    path = _fake_bin(tmp_path, "clangd", script)
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     filename="t.c", wait=1.5, env_extra={"PATH": path}) as w:
         w.key("\033q", delay=0.4)

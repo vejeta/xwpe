@@ -7,6 +7,7 @@ children's owner with a deadline, and the editor falls back to "monospace".
 """
 import os
 import stat
+import sys
 import time
 
 import pytest
@@ -14,13 +15,16 @@ import pytest
 import gui_owner as owner_api
 from conftest import _find_xwpe_window
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import program_gate  # noqa: E402
+
 # The query's deadline is 1.5 s; the window must be up well inside this.
 WINDOW_S = 8.0
 GONE_S = 6.0
 
 STUB = '''#!/bin/sh
 echo $$ > "%(dir)s/gsettings.pid"
-exec sleep 30
+@@STAY@@
 '''
 
 
@@ -45,7 +49,8 @@ def hanging_gsettings(tmp_path, monkeypatch):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     stub = bindir / "gsettings"
-    stub.write_text(STUB % {"dir": str(tmp_path)})
+    gate = program_gate.ProgramGate(tmp_path)
+    stub.write_text(gate.fill_markers(STUB % {"dir": str(tmp_path)}, "sh"))
     stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setenv("PATH", "%s:%s" % (bindir, os.environ.get("PATH", "")))
     return tmp_path

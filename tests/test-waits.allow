@@ -91,7 +91,7 @@ tests/test_ai_review_box_contracts.py WS=1
 tests/test_ai_runtime.py WD=6 WS=26
 tests/test_ai_slash.py WS=1
 tests/test_ai_tls.py WS=2
-tests/test_ai_tool_children.py WD=1 WF=3 WS=14
+tests/test_ai_tool_children.py WD=1 WS=14
 tests/test_ai_tool_feedback.py WS=1
 tests/test_ai_workspace_links.py WS=3
 tests/test_ai_workspace_protected.py WS=3
@@ -137,7 +137,7 @@ tests/test_line_endings.py WS=3
 tests/test_lsp_menu.py WS=3
 tests/test_lsp_on_the_loop.py WS=2
 tests/test_lsp_positions.py WS=2
-tests/test_macos_platform.py WF=1 WS=3
+tests/test_macos_platform.py WS=3
 tests/test_macos_smoke.py WS=10
 tests/test_maxcol_paste.py WS=3
 tests/test_menu_debug.py WS=5
@@ -202,13 +202,13 @@ tests/wayland/test_surface_bound.py WE=1 WS=6
 tests/x11/conftest.py WS=1
 tests/x11/test_ai_options.py WS=3
 tests/x11/test_ai_resize.py WS=3
-tests/x11/test_breakpoint_hollow.py WF=1 WS=2
+tests/x11/test_breakpoint_hollow.py WS=2
 tests/x11/test_child_exec.py WS=2
 tests/x11/test_clipboard.py WS=11
 tests/x11/test_close_save_fails.py WS=3
 tests/x11/test_dap_answer_wait.py WS=2
 tests/x11/test_debug_answer_wait.py WS=2
-tests/x11/test_debug_no_ctty.py WF=1 WS=2
+tests/x11/test_debug_no_ctty.py WS=2
 tests/x11/test_debug_prefix_after_end.py WS=2
 tests/x11/test_debugger_chain_outcome.py WD=1 WS=2
 tests/x11/test_debugger_command_length.py WS=2
@@ -217,11 +217,11 @@ tests/x11/test_display_lost.py WD=1 WS=13
 tests/x11/test_expose.py WS=2
 tests/x11/test_file_manager_close.py WS=1
 tests/x11/test_file_manager_folder.py WS=6
-tests/x11/test_font_query.py WF=1 WS=3
+tests/x11/test_font_query.py WS=3
 tests/x11/test_keymap.py WS=2
 tests/x11/test_legacy_debuggers.py WS=2
 tests/x11/test_lsp_positions.py WS=6
-tests/x11/test_menu_debug.py WF=1 WS=4
+tests/x11/test_menu_debug.py WS=4
 tests/x11/test_menu_file.py WS=3
 tests/x11/test_menu_project.py WS=1
 tests/x11/test_menu_run.py WS=4
@@ -233,10 +233,10 @@ tests/x11/test_popup_close_button.py WS=1
 tests/x11/test_program_name.py WS=2
 tests/x11/test_resize.py WS=4
 tests/x11/test_run_typing.py WS=2
-tests/x11/test_screen_owner.py WF=2 WS=2
+tests/x11/test_screen_owner.py WS=2
 tests/x11/test_screen_owner_callbacks.py WS=2
-tests/x11/test_short_command_cancel.py WE=1 WF=2 WS=2
-tests/x11/test_short_command_repaint.py WF=1 WS=3
+tests/x11/test_short_command_cancel.py WE=1 WS=2
+tests/x11/test_short_command_repaint.py WS=3
 tests/x11/test_signal_save.py WE=1
 tests/x11/test_startcmd.py WS=2
 tests/x11/test_startplan_debug.py WS=2

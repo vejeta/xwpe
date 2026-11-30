@@ -17,20 +17,32 @@ from host_tools import needs
 
 from conftest import changed_pixels, _sleep
 
-PRINTER_PROG = (
-    "#include <stdio.h>\n"
-    "#include <unistd.h>\n"
-    "int main(void)\n"
-    "{\n"
-    "  int i = 0;\n"
-    "  FILE *o = fopen(\"started.txt\", \"w\");\n"
-    "  fclose(o);\n"
-    "  setvbuf(stdout, NULL, _IONBF, 0);\n"
-    "  for (;;) { printf(\"PRINTER%06d\\n\", i++); usleep(20000); }\n"
-    "  return 0;\n"
-    "}\n"
-)
-UNREACHED_LINE = 10           # return 0;  after the endless loop
+# A program that prints all the time.  The printing is done by a ticker
+# (tests/program_gate.py): the program waits at the gate, so its own clock
+# never races the row's wait.  The ticker runs its body every GATE_TICK_MS
+# until the row ends, which is what the endless loop used to do.
+PRINTER_BODY = 'printf("PRINTER%06d\\n", i)'
+PRINTER_LAST = 'printf("PRINTER%06d\\n", i)'
+
+
+def _make_printer_prog(gate):
+    """The printing program, with the gate's folder in it."""
+    return gate.fill_with(
+        "#include <stdio.h>\n"
+        "#include <unistd.h>\n"
+        "int main(void)\n"
+        "{\n"
+        "  FILE *f = fopen(\"started.txt\", \"w\");\n"
+        "  fclose(f);\n"
+        "  setvbuf(stdout, NULL, _IONBF, 0);\n"
+        "  @@GATE@@\n"
+        "  return 0;\n"
+        "}\n",
+        gate.ticker_line("c", PRINTER_BODY, PRINTER_LAST)
+    )
+
+
+UNREACHED_LINE = 9            # return 0;  after the endless printing
 TRACE = "ui.trace"
 RUN_TIMEOUT_S = 40
 SHOW_TIMEOUT_S = 10
@@ -70,7 +82,8 @@ def _screen_moves(xwpe):
 
 # @scenario SC-screen-01
 @needs("gdb", "gcc")
-@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": PRINTER_PROG,
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": _make_printer_prog,
+                                   "XWPE_TEST_GATE": "c",
                                    "XWPE_UI_TRACE": TRACE}], indirect=True)
 def test_program_output_under_a_dialog_paints_nothing_under_it_and_shows_when_it_closes(xwpe):
     """While the Find dialog is up the window does not change at all; the
@@ -101,19 +114,21 @@ def test_program_output_under_a_dialog_paints_nothing_under_it_and_shows_when_it
 
 
 # A program that stops twice: on its first line of output, and on the line
-# after a sleep, so the second stop comes while the User Screen is up.  It
-# writes printed.txt once it is past the first line.
+# after a gate, so the second stop comes while the User Screen is up.  It
+# writes printed.txt once it is past the first line.  The gate (tests/
+# program_gate.py) holds the program where the sleep used to be, so the row
+# decides when the second stop comes, with no clock of the program's own.
 STOP_PROG = (
     "#include <stdio.h>\n"
     "#include <unistd.h>\n"
     "int main(void)\n"
     "{\n"
-    "  FILE *o;\n"
+    "  FILE *f;\n"
     "  setvbuf(stdout, NULL, _IONBF, 0);\n"
     "  printf(\"FIRST LINE\\n\");\n"
-    "  o = fopen(\"printed.txt\", \"w\");\n"
-    "  fclose(o);\n"
-    "  sleep(4);\n"
+    "  f = fopen(\"printed.txt\", \"w\");\n"
+    "  fclose(f);\n"
+    "  @@GATE@@\n"
     "  printf(\"SECOND LINE\\n\");\n"
     "  return 0;\n"
     "}\n"
@@ -145,12 +160,14 @@ def _has_vterm():
 @needs("gdb", "gcc")
 @pytest.mark.skipif(not _has_vterm(), reason="no libvterm: no User Screen")
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": STOP_PROG,
+                                   "XWPE_TEST_GATE": "c",
                                    "XWPE_UI_TRACE": TRACE}], indirect=True)
 def test_stop_under_the_user_screen_waits_for_the_key(xwpe):
-    """Alt-F5 shows the program's screen while it sleeps before its second
-    stop.  The stop comes while the User Screen is up: not one pixel of it
-    changes, the trace says the stop waited, and the key that leaves the
-    User Screen brings the editor back with the stop shown."""
+    """Alt-F5 shows the program's screen while it waits at its gate before
+    its second stop.  The row opens the gate while the User Screen is up,
+    so the stop comes under it: not one pixel of it changes, the trace says
+    the stop waited, and the key that leaves the User Screen brings the
+    editor back with the stop shown."""
     for _ in range(FIRST_STOP_LINE - 1):
         xwpe.key("Down", delay=0.1)
     xwpe.key("ctrl+g", "b")
@@ -165,6 +182,7 @@ def test_stop_under_the_user_screen_waits_for_the_key(xwpe):
     xwpe.key("alt+F5", delay=0.3)
     _sleep(SETTLE_S)
     before = xwpe.screenshot()
+    xwpe.gate.open(1)            # the program goes on to its second stop
     assert _wait(lambda: DEFERRED_STOP in _trace(xwpe), STOP_DEFERRED_S), \
         "the stop that came under the User Screen should wait for its " \
         "key:\n%s" % _trace(xwpe)
