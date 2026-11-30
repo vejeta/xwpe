@@ -10,7 +10,7 @@ busy until someone finds it.
 
 These rows kill the editor with SIGKILL while it is the controlling process
 of its terminal, as under `xterm -e wpe` or `exec wpe`, during a pdb run
-whose script sleeps and an a68g run whose program loops, and ask the
+whose script waits at a gate and an a68g run whose program loops, and ask the
 process table whether the debugger (which is also the program) is gone.
 Linux and FreeBSD ask the system to end the child with the editor; the
 other systems cannot, and these rows are skipped there.
@@ -27,8 +27,8 @@ import program_gate
 from wpe_driver import WpeSession, WAIT_SCALE
 from test_debugger_integration import (
     A68_PAUSE_BREAK_LINE, A68_PAUSE_PROG, DAP_GO_PROG, DLV_PIDFILE,
-    PY_SLEEP_BREAK_LINE, PY_SLEEP_PROG, START_TIMEOUT_S, _children,
-    _dlv_pid, _need, _run_go, _stop_then_run_on, _write_script)
+    PY_STAY_BREAK_LINE, PY_STAY_PROG, START_TIMEOUT_S, _children,
+    _dlv_pid, _gated_program, _need, _run_go, _stop_then_run_on, _write_script)
 
 pytestmark = pytest.mark.skipif(
     not procinfo.parent_death_signal(),
@@ -70,11 +70,13 @@ def _kill_editor_and_check(w, debugger_name):
 
 # @scenario SC-debug-17
 def test_pdb_does_not_outlive_a_killed_editor(tmp_path):
-    """pdb, with its script asleep, is gone after the editor is killed."""
+    """pdb, with its script held at its stay line, is gone after the editor
+    is killed."""
     _need("python3")
-    with WpeSession(str(tmp_path), PY_SLEEP_PROG, filename="p.py",
-                    wait=1.5) as w:
-        _stop_then_run_on(w, PY_SLEEP_BREAK_LINE, START_TIMEOUT_S,
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), _gated_program(gate, PY_STAY_PROG, "py"),
+                    filename="p.py", wait=1.5) as w:
+        _stop_then_run_on(w, PY_STAY_BREAK_LINE, START_TIMEOUT_S,
                           in_messages=False)
         gone, pid = _kill_editor_and_check(w, "python3")
     assert gone, "pdb (pid %d) is still running after the editor was killed" \

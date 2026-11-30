@@ -1519,6 +1519,22 @@ def _py_gate_line(gate):
     return gate.line("py", fixed_pass=1).lstrip()
 
 
+def _py_stay_line(gate):
+    """The gate's Python stay line at column 0, for the same reason."""
+    return gate.stay_line("py").lstrip()
+
+
+def _gated_program(gate, program, lang):
+    """@program with its gate lines filled in for @gate, so a program that
+    only has to be alive waits at a stay line the row never opens, and one
+    that has to go on waits until the row says so.  A program of @lang py
+    waits at the top level of its own source, where the owner's indent is a
+    syntax error.  A program with no gate line comes back as it went in."""
+    if lang == "py":
+        return program.replace(program_gate.STAY_MARKER, _py_stay_line(gate))
+    return gate.fill_markers(program, lang)
+
+
 # A call that runs on until the row lets it go: the callee waits at a gate
 # (tests/program_gate.py) instead of sleeping eight seconds, so how long the
 # editor waits for pdb's answer is the row's own decision.  The breakpoint is
@@ -1688,8 +1704,8 @@ def test_pdb_keys_reach_the_editor_while_the_program_runs(tmp_path):
     belongs to the editor, and pdb is asked nothing until the program
     stops."""
     _need("python3")
-    spec = SLEEPING_PROGS["pdb"]
-    with WpeSession(str(tmp_path), spec["prog"], filename=spec["file"],
+    spec = _staying_spec(tmp_path, "pdb")
+    with WpeSession(str(tmp_path), spec["text"], filename=spec["file"],
                     wait=2.0) as w:
         _move_down(w, spec["line"] - 1)
         w.key(CTRL_G, "b", delay=0.5)
@@ -1698,7 +1714,8 @@ def test_pdb_keys_reach_the_editor_while_the_program_runs(tmp_path):
                          spec["start_s"]), \
             "pdb should stop on line %d:\n%s" % (spec["line"], _screen(w))
         w.key(CTRL_G, "r", delay=0.5)
-        w._drain(RUNNING_SETTLE_S)   # asleep for ten minutes (drain scales)
+        assert spec["gate"].arrived(w, program_gate.STAY_PASS), \
+            "the program should be held at its stay line before Ctrl-G K"
         w.key(CTRL_G, "k", delay=0.8)
         assert RUNNING_REFUSAL in _screen(w), \
             "Ctrl-G K should be refused with a line on the status row:\n%s" \
@@ -1720,8 +1737,8 @@ def test_pdb_text_typed_while_the_program_runs_goes_into_the_file(tmp_path):
     the program cannot read them, so they must not vanish into a terminal
     nobody reads."""
     _need("python3")
-    spec = SLEEPING_PROGS["pdb"]
-    with WpeSession(str(tmp_path), spec["prog"], filename=spec["file"],
+    spec = _staying_spec(tmp_path, "pdb")
+    with WpeSession(str(tmp_path), spec["text"], filename=spec["file"],
                     wait=2.0) as w:
         _move_down(w, spec["line"] - 1)
         w.key(CTRL_G, "b", delay=0.5)
@@ -1730,7 +1747,8 @@ def test_pdb_text_typed_while_the_program_runs_goes_into_the_file(tmp_path):
                          spec["start_s"]), \
             "pdb should stop on line %d:\n%s" % (spec["line"], _screen(w))
         w.key(CTRL_G, "r", delay=0.5)
-        w._drain(RUNNING_SETTLE_S)   # asleep for ten minutes (drain scales)
+        assert spec["gate"].arrived(w, program_gate.STAY_PASS), \
+            "the program should be held at its stay line before Ctrl-G K"
         w.key(CTRL_G, "k", delay=0.8)
         assert PDB_RUNNING_LINE in _screen(w), \
             "Ctrl-G K should say %r under pdb:\n%s" \
@@ -2161,44 +2179,60 @@ def test_a_build_declined_at_a_pdb_stop_keeps_the_session(tmp_path):
             % (PY_NEXT_LINE, _mark_line(w), _screen(w))
 
 
-# Programs that print, then sleep for ten minutes. The breakpoint is on the
-# print: after the stop there, Ctrl-G R leaves the program running (not
-# stopped) for as long as the test needs.
-SLEEPING_PROGS = {
+# Programs that print, then wait at a stay line (tests/program_gate.py) that
+# the row never opens.  The breakpoint is on the print: after the stop there,
+# Ctrl-G R leaves the program running (not stopped) for as long as the row
+# needs, and no clock of the program's own decides how long that is.  "lang"
+# is the gate's name of the language, "line" the line of the print.
+STAYING_PROGS = {
     "pdb": {"file": "p.py", "line": 2, "child": "python3", "env": {},
-            "need": ("python3",), "start_s": 15,
-            "prog": "import time\nprint('ready', flush=True)\n"
-                    "time.sleep(600)\nx = 1\n"},
+            "need": ("python3",), "start_s": 15, "lang": "py",
+            "prog": "import os, time\nprint('ready', flush=True)\n"
+                    + program_gate.STAY_MARKER + "\nx = 1\n"},
     "jdb": {"file": "P.java", "line": 3, "child": "jdb", "env": {},
-            "need": ("jdb", "javac"), "start_s": 30,
+            "need": ("jdb", "javac"), "start_s": 30, "lang": "java",
             "prog": "public class P {\n"
                     "    public static void main(String[] a) throws Exception {\n"
                     "        System.out.println(\"ready\");\n"
-                    "        Thread.sleep(600000);\n"
+                    "        " + program_gate.STAY_MARKER + "\n"
                     "        int x = 3;\n"
                     "    }\n}\n"},
-    "dlv": {"file": "main.go", "line": 9, "child": "dlv", "env": {},
-            "need": ("dlv", "go"), "start_s": 40,
-            "prog": "package main\n\nimport (\n\t\"fmt\"\n\t\"time\"\n)\n\n"
+    # The gate's Go line writes and stat()s through "os", so the program
+    # imports it: one line more than the sleep did, and the print moves down.
+    "dlv": {"file": "main.go", "line": 10, "child": "dlv", "env": {},
+            "need": ("dlv", "go"), "start_s": 40, "lang": "go",
+            "prog": "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n"
+                    "\t\"time\"\n)\n\n"
                     "func main() {\n\tfmt.Println(\"ready\")\n"
-                    "\ttime.Sleep(600 * time.Second)\n\tx := 3\n"
+                    "\t" + program_gate.STAY_MARKER + "\n\tx := 3\n"
                     "\tfmt.Println(x)\n}\n"},
     "lldb-dap": {"file": "main.rs", "line": 2, "child": "lldb-dap",
-                 "env": {"XWPE_DAP_ADAPTER": "lldb"},
+                 "env": {"XWPE_DAP_ADAPTER": "lldb"}, "lang": "rust",
                  "need": ("rustc", "lldb-dap"), "start_s": 60,
                  "prog": "fn main() {\n    println!(\"ready\");\n"
-                         "    std::thread::sleep("
-                         "std::time::Duration::from_secs(600));\n"
+                         "    " + program_gate.STAY_MARKER + "\n"
                          "    let x = 3;\n    println!(\"{}\", x);\n}\n"},
     "gdb-dap": {"file": "main.rs", "line": 2, "child": "gdb",
-                "env": {"XWPE_DAP_ADAPTER": "gdb"},
+                "env": {"XWPE_DAP_ADAPTER": "gdb"}, "lang": "rust",
                 "need": ("rustc", "gdb"), "start_s": 60,
                 "prog": "fn main() {\n    println!(\"ready\");\n"
-                        "    std::thread::sleep("
-                        "std::time::Duration::from_secs(600));\n"
+                        "    " + program_gate.STAY_MARKER + "\n"
                         "    let x = 3;\n    println!(\"{}\", x);\n}\n"},
 }
-RUNNING_SETTLE_S = 10   # the program is asleep, past any start-up output
+RUNNING_SETTLE_S = 10   # the program is held at its stay, past its output
+
+
+def _staying_spec(tmp_path, debugger):
+    """The STAYING_PROGS entry of @debugger with two keys the row needs:
+    "gate", the gate of @tmp_path whose stay line the program waits at (the
+    row never opens it, so the program is alive for as long as the row
+    needs), and "text", the program to write with that line filled in."""
+    spec = dict(STAYING_PROGS[debugger])
+    spec["gate"] = program_gate.ProgramGate(tmp_path)
+    spec["text"] = _gated_program(spec["gate"], spec["prog"], spec["lang"])
+    return spec
+
+
 # Quit's longest way to end an adapter (we_dap.h, we_child.h): 2 s for the
 # answer to `disconnect`, the 2 s grace, SIGKILL and its 1 s kill grace.
 QUIT_DISCONNECT_S = 2.0
@@ -2520,11 +2554,11 @@ def test_debug_quit_while_the_program_runs_under_every_debugger(
         tmp_path, debugger):
     """Parity with gdb: Debug > Quit (Alt-D, Q) ends the session while the
     program is running, whichever debugger runs it."""
-    spec = SLEEPING_PROGS[debugger]
+    spec = _staying_spec(tmp_path, debugger)
     _need(*spec["need"])
     if debugger == "dlv":
         (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
-    with WpeSession(str(tmp_path), spec["prog"], filename=spec["file"],
+    with WpeSession(str(tmp_path), spec["text"], filename=spec["file"],
                     wait=2.0, env_extra=spec["env"] or None) as w:
         _move_down(w, spec["line"] - 1)
         w.key(CTRL_G, "b", delay=0.5)
@@ -2534,7 +2568,8 @@ def test_debug_quit_while_the_program_runs_under_every_debugger(
             "%s should stop on line %d:\n%s" \
             % (spec["child"], spec["line"], _screen(w))
         w.key(CTRL_G, "r", delay=0.5)
-        w._drain(RUNNING_SETTLE_S)   # asleep for ten minutes (drain scales)
+        assert spec["gate"].arrived(w, program_gate.STAY_PASS), \
+            "the program should be held at its stay line before Quit"
         w.menu(ALT.DEBUG, "q", delay=0.5)
         assert _wait_for(w, lambda: not _children(w, spec["child"]),
                          QUIT_LADDER_S + QUIT_MARGIN_S), \
@@ -2545,8 +2580,9 @@ def test_debug_quit_while_the_program_runs_under_every_debugger(
 # ---- the debug adapters on the run controller -----------------------------
 #
 # One program per language, two breakpoints in it: the line that prints
-# "ready" and the line that prints "done".  Between them it sleeps, or prints
-# a tick every tenth of a second, and it writes its own PID to a file first.
+# "ready" and the line that prints "done".  Between them it waits at a gate
+# line (tests/program_gate.py) or prints a tick every tenth of a second until
+# the row lets it go, and it writes its own PID to a file first.
 
 DAP_ADAPTERS = ["dlv", "lldb-dap", "gdb-dap"]
 DAP_CASES = {
@@ -2574,7 +2610,6 @@ GO_DAP_HEAD = (
     "\t\"time\"\n)\n\nfunc main() {\n"
     "\tos.WriteFile(%(pidfile)s, []byte(strconv.Itoa(os.Getpid())), 0644)\n"
     "\tfmt.Println(\"ready\")\n")
-GO_DAP_SLEEP = "\ttime.Sleep(%d * time.Second)\n"
 GO_DAP_TICK = 'fmt.Println("TICK", i)'
 GO_DAP_TICK_LAST = 'fmt.Println("%s")' % DAP_TICK_LAST_LINE
 GO_DAP_TAIL = "\tfmt.Println(\"done\")\n}\n"
@@ -2582,34 +2617,30 @@ RUST_DAP_HEAD = (
     "fn main() {\n"
     "    std::fs::write(%(pidfile)s, std::process::id().to_string()).unwrap();\n"
     "    println!(\"ready\");\n")
-RUST_DAP_SLEEP = "    std::thread::sleep(std::time::Duration::from_secs(%d));\n"
 RUST_DAP_TICK = 'println!("TICK {}", i)'
 RUST_DAP_TICK_LAST = 'println!("%s")' % DAP_TICK_LAST_LINE
 RUST_DAP_TAIL = "    println!(\"done\");\n}\n"
-DAP_PROGRAM_PARTS = {"go": (GO_DAP_HEAD, GO_DAP_SLEEP, GO_DAP_TAIL),
-                     "rust": (RUST_DAP_HEAD, RUST_DAP_SLEEP, RUST_DAP_TAIL)}
+DAP_PROGRAM_PARTS = {"go": (GO_DAP_HEAD, GO_DAP_TAIL),
+                     "rust": (RUST_DAP_HEAD, RUST_DAP_TAIL)}
 DAP_TICK_BODIES = {"go": (GO_DAP_TICK, GO_DAP_TICK_LAST),
                    "rust": (RUST_DAP_TICK, RUST_DAP_TICK_LAST)}
 
 
-def _dap_middle(case, gate, how, sleep_s):
-    """The line between the "ready" and "done" prints: a hold, a stay or a
-    ticker of @gate, or (@how is None) a sleep of @sleep_s seconds."""
+def _dap_middle(case, gate, how):
+    """The one line between the "ready" and "done" prints, the way @how
+    names it: a hold or a stay of @gate, or a ticker that prints until the
+    row opens the gate."""
     lang = case["lang"]
-    if how == "hold":
-        return gate.line(lang, fixed_pass=1) + "\n"
-    if how == "stay":
-        return gate.stay_line(lang) + "\n"
-    if how == "ticker":
-        body, last = DAP_TICK_BODIES[lang]
-        return gate.ticker_line(lang, body, last) + "\n"
-    return DAP_PROGRAM_PARTS[lang][1] % sleep_s
+    lines = {"hold": gate.line(lang, fixed_pass=1),
+             "stay": gate.stay_line(lang),
+             "ticker": gate.ticker_line(lang, *DAP_TICK_BODIES[lang])}
+    return lines[how] + "\n"
 
 
 def _dap_program(case, pidfile, middle):
     """The source text, with the file name of the PID file and @middle in
     it, and the 1-based lines of its "ready" and "done" prints."""
-    head, _sleep, tail = DAP_PROGRAM_PARTS[case["lang"]]
+    head, tail = DAP_PROGRAM_PARTS[case["lang"]]
     quoted = '"%s"' % pidfile
     text = (head % {"pidfile": quoted}) + middle + tail
     lines = text.splitlines()
@@ -2622,18 +2653,18 @@ class DapRun:
     """A session on one adapter's program: its editor, its two lines and the
     file the program writes its PID to.  Between its two lines the program
     does what @how says: "hold" (until the row opens gate 1), "stay" (until
-    the row ends), "ticker" (prints until the row opens gate 1), or, with no
-    @how, sleeps @sleep_s seconds.  With @trace the editor writes its trace
-    (what it said on the status row, its buffer's records) to self.trace."""
+    the row ends) or "ticker" (prints until the row opens gate 1).  With
+    @trace the editor writes its trace (what it said on the status row, its
+    buffer's records) to self.trace."""
 
-    def __init__(self, tmp_path, adapter, how=None, sleep_s=None, trace=False):
+    def __init__(self, tmp_path, adapter, how, trace=False):
         self.case = DAP_CASES[adapter]
         _need(*self.case["need"])
         if self.case["lang"] == "go":
             (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
         self.pidfile = tmp_path / DAP_PIDFILE
         self.gate = program_gate.ProgramGate(tmp_path)
-        middle = _dap_middle(self.case, self.gate, how, sleep_s)
+        middle = _dap_middle(self.case, self.gate, how)
         self.text, self.ready, self.done = _dap_program(
             self.case, str(self.pidfile), middle)
         self.trace = str(tmp_path / DAP_TRACE)
@@ -3105,11 +3136,16 @@ def test_go_to_cursor_as_the_first_command_stops_at_the_cursor_under_dlv(
         tmp_path):
     """Go to cursor before any session starts dlv and runs on to the
     cursor's line, with no breakpoint set.  It stopped at the start of main,
-    the adapter's own entry stop."""
-    run = DapRun(tmp_path, "dlv", sleep_s=2)
+    the adapter's own entry stop.  The program waits at a gate on the way, so
+    the row says when it reaches the cursor's line."""
+    run = DapRun(tmp_path, "dlv", how="hold")
     with run.session as w:
         _go_to_line(w, run.done)
         w.key(CTRL_G, "u", delay=1.0)
+        assert run.gate.arrived(w, 1), \
+            "Go to cursor should run the program to its gate, not stop at " \
+            "the adapter's entry stop:\n%s" % _screen(w)
+        run.gate.open(1)
         assert _wait_for(w, lambda: _mark_line(w) == run.done,
                          run.case["start_s"]), \
             "Go to cursor should stop on line %d (mark on %s):\n%s" \
@@ -3117,51 +3153,46 @@ def test_go_to_cursor_as_the_first_command_stops_at_the_cursor_under_dlv(
         assert _children(w, "dlv"), "dlv should still run the session"
 
 
-# A program that sleeps between two breakpoints, so it is running, not
-# stopped, for a few seconds after a continue.
-SLEEPY_C_PROG = (
+# A program that waits at a gate line (tests/program_gate.py) between its two
+# breakpoints, so after a continue it is running, not stopped, until the row
+# lets it go on to the second one.
+GATED_C_PROG = (
     "#include <stdio.h>\n"
     "#include <unistd.h>\n"
     "int main(void)\n"
     "{\n"
     "  int x = 3;\n"
-    "  sleep(4);\n"
+    "  " + program_gate.MARKER + "\n"
     "  x = x + 1;\n"
     "  printf(\"%d\\n\", x);\n"
     "  return 0;\n"
     "}\n"
 )
-SLEEPY_FIRST_LINE = 5     # int x = 3;
-SLEEPY_AFTER_LINE = 7     # x = x + 1;  after the sleep
-SLEEPY_RUN_S = 4
+GATED_FIRST_LINE = 5      # int x = 3;
+GATED_AFTER_LINE = 7      # x = x + 1;  past the gate
+GATED_QUIET_S = 2         # a quiet look: the stop arrives under the window
 CTRL_W = "\x17"           # close the window on top
 
 
 # @scenario SC-debug-18
 def test_closing_the_window_while_the_program_runs_keeps_the_editor(
         tmp_path):
-    """Ctrl-W closes the source window while gdb's program sleeps on its
-    way to the next breakpoint: when it stops, the stop is marked in the
-    file opened again, and the editor and gdb are still there.  The stop
-    used to be shown through the window that was closed, freed memory."""
+    """Ctrl-W closes the source window while gdb's program runs on towards
+    the next breakpoint: when it stops, the stop is marked in the file
+    opened again, and the editor and gdb are still there.  The stop used to
+    be shown through the window that was closed, freed memory."""
     _need("gcc", "gdb")
-    with WpeSession(str(tmp_path), SLEEPY_C_PROG, filename="p.c",
-                    wait=1.5) as w:
-        _move_down(w, SLEEPY_FIRST_LINE - 1)
-        w.key(CTRL_G, "b", delay=0.4)
-        _move_down(w, SLEEPY_AFTER_LINE - SLEEPY_FIRST_LINE)
-        w.key(CTRL_G, "b", delay=0.4)
-        w.key(CTRL_G, "r", delay=1.0)
-        assert _wait_for(w, lambda: _mark_line(w) == SLEEPY_FIRST_LINE,
-                         START_TIMEOUT_S), \
-            "gdb should stop on line %d:\n%s" % (SLEEPY_FIRST_LINE, _screen(w))
-        w.key(CTRL_G, "r", delay=0.5)
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill_markers(GATED_C_PROG, "c"),
+                    filename="p.c", wait=1.5) as w:
+        _run_on_towards_the_second_stop(w, gate)
         w.key(CTRL_W, delay=0.5)
-        assert _wait_for(w, lambda: _mark_line(w) == SLEEPY_AFTER_LINE,
-                         STEP_TIMEOUT_S + SLEEPY_RUN_S), \
+        _let_the_program_stop(w, gate)
+        assert _wait_for(w, lambda: _mark_line(w) == GATED_AFTER_LINE,
+                         STEP_TIMEOUT_S), \
             "the stop on line %d should be marked after the window closed " \
             "(editor alive: %s):\n%s" \
-            % (SLEEPY_AFTER_LINE, w.alive(), _screen(w))
+            % (GATED_AFTER_LINE, w.alive(), _screen(w))
         assert w.alive(), "the editor should still run"
         assert _children(w, "gdb"), "gdb should still run the session"
 
@@ -3312,7 +3343,7 @@ def test_jdb_start_with_messages_closed_leaves_the_editor_idle(tmp_path):
             "\n%s" % (JDB_TALK_BREAK_LINE, _mark_line(w), _screen(w))
 
 
-SLEEPY_NEXT_LINE = 8     # printf(...);  one F8 after the second stop
+GATED_NEXT_LINE = 8      # printf(...);  one F8 after the second stop
 FILE_MANAGER_FIELD = "Name"
 ALT_O = "\033o"           # the Options menu
 OPTIONS_MENU_ROWS = ("Adjust Colors", "Save Options", "Compiler",
@@ -3323,35 +3354,39 @@ OPENED_FILE = "q.c"       # a second file, opened from the File Manager
 OPENED_FILE_TEXT = "/* opened from the file manager */\nint q;\n"
 
 
-def _run_on_towards_the_second_stop(w):
-    """Stop gdb on SLEEPY_FIRST_LINE, then continue: the program sleeps
-    SLEEPY_RUN_S seconds before it stops on SLEEPY_AFTER_LINE, and the
-    editor takes keys meanwhile."""
-    _move_down(w, SLEEPY_FIRST_LINE - 1)
+def _run_on_towards_the_second_stop(w, gate):
+    """Stop gdb on GATED_FIRST_LINE, then continue: the program waits at
+    @gate's line until the row opens it, and the editor takes keys
+    meanwhile."""
+    _move_down(w, GATED_FIRST_LINE - 1)
     w.key(CTRL_G, "b", delay=0.4)
-    _move_down(w, SLEEPY_AFTER_LINE - SLEEPY_FIRST_LINE)
+    _move_down(w, GATED_AFTER_LINE - GATED_FIRST_LINE)
     w.key(CTRL_G, "b", delay=0.4)
     w.key(CTRL_G, "r", delay=1.0)
-    assert _wait_for(w, lambda: _mark_line(w) == SLEEPY_FIRST_LINE,
+    assert _wait_for(w, lambda: _mark_line(w) == GATED_FIRST_LINE,
                      START_TIMEOUT_S), \
-        "gdb should stop on line %d:\n%s" % (SLEEPY_FIRST_LINE, _screen(w))
+        "gdb should stop on line %d:\n%s" % (GATED_FIRST_LINE, _screen(w))
     w.key(CTRL_G, "r", delay=0.5)
+    assert gate.arrived(w, 1), "the program never reached its gate"
 
 
-def _let_the_program_stop(w):
-    """Wait past the program's sleep, so its stop has arrived."""
-    w._drain(SLEEPY_RUN_S + 2)
+def _let_the_program_stop(w, gate):
+    """Let the program go on to its second breakpoint and give the stop a
+    quiet look to arrive under whatever the row has opened."""
+    gate.open(1)
+    assert gate.passed(w, 1), "the program never passed its gate"
+    w._drain(GATED_QUIET_S)
 
 
 def _assert_the_stop_is_shown_and_f8_steps(w, how):
     """The source is on top marked on the stop, and F8 steps from it."""
-    assert _wait_for(w, lambda: _mark_line(w) == SLEEPY_AFTER_LINE,
+    assert _wait_for(w, lambda: _mark_line(w) == GATED_AFTER_LINE,
                      STEP_TIMEOUT_S), \
         "%s should show the stop, mark on line %d (mark on %s):\n%s" \
-        % (how, SLEEPY_AFTER_LINE, _mark_line(w), _screen(w))
-    assert _step(w, F8, SLEEPY_NEXT_LINE), \
+        % (how, GATED_AFTER_LINE, _mark_line(w), _screen(w))
+    assert _step(w, F8, GATED_NEXT_LINE), \
         "F8 should mark line %d (mark on %s):\n%s" \
-        % (SLEEPY_NEXT_LINE, _mark_line(w), _screen(w))
+        % (GATED_NEXT_LINE, _mark_line(w), _screen(w))
 
 
 def _open_the_file_manager(w):
@@ -3362,17 +3397,18 @@ def _open_the_file_manager(w):
 
 # @scenario SC-debug-18
 def test_a_stop_while_the_file_manager_is_open_waits_for_it(tmp_path):
-    """The File Manager is opened while gdb's program sleeps on its way to
+    """The File Manager is opened while gdb's program runs on towards
     the next breakpoint.  The stop arrives under it: it must not draw the
     source over the File Manager or leave it open.  After Esc the source
     is on top with the mark on the stop, and F8 steps instead of typing
     into the File Manager's Name field."""
     _need("gcc", "gdb")
-    with WpeSession(str(tmp_path), SLEEPY_C_PROG, filename="p.c",
-                    wait=1.5) as w:
-        _run_on_towards_the_second_stop(w)
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill_markers(GATED_C_PROG, "c"),
+                    filename="p.c", wait=1.5) as w:
+        _run_on_towards_the_second_stop(w, gate)
         _open_the_file_manager(w)
-        _let_the_program_stop(w)
+        _let_the_program_stop(w, gate)
         w.key(ESC, delay=0.6)
         assert FILE_MANAGER_FIELD not in _screen(w), \
             "Esc should close the File Manager the stop arrived under:\n%s" \
@@ -3383,7 +3419,7 @@ def test_a_stop_while_the_file_manager_is_open_waits_for_it(tmp_path):
 # @scenario SC-debug-18
 def test_a_stop_while_the_file_manager_is_open_shows_in_a_file_opened(
         tmp_path):
-    """The File Manager is opened while gdb's program sleeps on its way to
+    """The File Manager is opened while gdb's program runs on towards
     the next breakpoint, and the user opens another file from it, its
     commonest way out.  The File Manager stays drawn whole after the stop
     arrives (the stop used to paint the source over it, the name then
@@ -3391,11 +3427,12 @@ def test_a_stop_while_the_file_manager_is_open_shows_in_a_file_opened(
     and F8 steps, instead of 'The program is running' for ever."""
     _need("gcc", "gdb")
     (tmp_path / OPENED_FILE).write_text(OPENED_FILE_TEXT)
-    with WpeSession(str(tmp_path), SLEEPY_C_PROG, filename="p.c",
-                    wait=1.5) as w:
-        _run_on_towards_the_second_stop(w)
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill_markers(GATED_C_PROG, "c"),
+                    filename="p.c", wait=1.5) as w:
+        _run_on_towards_the_second_stop(w, gate)
         _open_the_file_manager(w)
-        _let_the_program_stop(w)
+        _let_the_program_stop(w, gate)
         assert FILE_MANAGER_FIELD in _screen(w), \
             "the File Manager should still be drawn after the stop " \
             "(mark on %s):\n%s" % (_mark_line(w), _screen(w))
@@ -3411,35 +3448,37 @@ def test_a_stop_while_the_file_manager_is_open_shows_in_a_file_opened(
 # @scenario SC-debug-18
 def test_a_stop_while_the_file_manager_is_open_shows_when_switching_away(
         tmp_path):
-    """The File Manager is opened while gdb's program sleeps on its way to
+    """The File Manager is opened while gdb's program runs on towards
     the next breakpoint, and left with F6 instead of Esc.  The stop that
     arrived under it is shown then: the source is marked on the stop and
     F8 steps, instead of 'The program is running' for ever.  This row
     guards the hold itself: without the hold the stop shows at once and
     the row passes too."""
     _need("gcc", "gdb")
-    with WpeSession(str(tmp_path), SLEEPY_C_PROG, filename="p.c",
-                    wait=1.5) as w:
-        _run_on_towards_the_second_stop(w)
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill_markers(GATED_C_PROG, "c"),
+                    filename="p.c", wait=1.5) as w:
+        _run_on_towards_the_second_stop(w, gate)
         _open_the_file_manager(w)
-        _let_the_program_stop(w)
+        _let_the_program_stop(w, gate)
         w.key(F6, delay=1.0)
         _assert_the_stop_is_shown_and_f8_steps(w, "F6")
 
 
 # @scenario SC-debug-18
 def test_a_stop_while_a_menu_is_open_waits_for_it(tmp_path):
-    """The Options menu is opened while gdb's program sleeps on its way to
+    """The Options menu is opened while gdb's program runs on towards
     the next breakpoint.  The stop arrives under the menu: the menu box
     stays drawn whole until Esc (the stop used to switch windows and
     paint the source over it), then the source is on top marked on the
     stop, and F8 steps."""
     _need("gcc", "gdb")
-    with WpeSession(str(tmp_path), SLEEPY_C_PROG, filename="p.c",
-                    wait=1.5) as w:
-        _run_on_towards_the_second_stop(w)
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill_markers(GATED_C_PROG, "c"),
+                    filename="p.c", wait=1.5) as w:
+        _run_on_towards_the_second_stop(w, gate)
         w.key(ALT_O, delay=0.5)
-        _let_the_program_stop(w)
+        _let_the_program_stop(w, gate)
         shown = _screen(w)
         for row in OPTIONS_MENU_ROWS:
             assert row in shown, \
@@ -3451,19 +3490,20 @@ def test_a_stop_while_a_menu_is_open_waits_for_it(tmp_path):
 
 # @scenario SC-debug-18
 def test_a_stop_while_the_window_list_is_open_waits_for_it(tmp_path):
-    """The Window list (Alt-0) is opened while gdb's program sleeps on its
-    way to the next breakpoint.  The list has its own key loop: the stop
+    """The Window list (Alt-0) is opened while gdb's program runs on
+    towards the next breakpoint.  The list has its own key loop: the stop
     used to paint the source over it, and the next keys went to the hidden
     list.  The list stays drawn whole until Esc, then the source is on top
     marked on the stop, and F8 steps."""
     _need("gcc", "gdb")
-    with WpeSession(str(tmp_path), SLEEPY_C_PROG, filename="p.c",
-                    wait=1.5) as w:
-        _run_on_towards_the_second_stop(w)
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill_markers(GATED_C_PROG, "c"),
+                    filename="p.c", wait=1.5) as w:
+        _run_on_towards_the_second_stop(w, gate)
         w.key(ALT_0, delay=0.8)
         assert WINDOW_LIST_TITLE in _screen(w), \
             "the Window list should be open:\n%s" % _screen(w)
-        _let_the_program_stop(w)
+        _let_the_program_stop(w, gate)
         assert WINDOW_LIST_TITLE in _screen(w), \
             "the Window list should still be drawn after the stop " \
             "(mark on %s):\n%s" % (_mark_line(w), _screen(w))
@@ -3496,18 +3536,19 @@ def _above_the_status_row(w):
 
 # @scenario SC-debug-18
 def test_a_stop_while_the_project_window_is_open_waits_for_it(tmp_path):
-    """The Project window is opened while gdb's program sleeps on its way
-    to the next breakpoint.  It has its own key loop, like the Window
+    """The Project window is opened while gdb's program runs on towards
+    the next breakpoint.  It has its own key loop, like the Window
     list: the stop used to paint the source over it, and F8 then went to
     the hidden window.  It stays drawn until Esc, then the source is on
     top marked on the stop, and F8 steps."""
     _need("gcc", "gdb")
     (tmp_path / PROJECT_FILE).write_text(PROJECT_TEXT)
-    with WpeSession(str(tmp_path), SLEEPY_C_PROG, filename="p.c",
-                    wait=1.5) as w:
-        _run_on_towards_the_second_stop(w)
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill_markers(GATED_C_PROG, "c"),
+                    filename="p.c", wait=1.5) as w:
+        _run_on_towards_the_second_stop(w, gate)
         _open_the_project_window(w)
-        _let_the_program_stop(w)
+        _let_the_program_stop(w, gate)
         assert PROJECT_WINDOW_TITLE in _above_the_status_row(w), \
             "the Project window should still be drawn after the stop " \
             "(mark on %s):\n%s" % (_mark_line(w), _screen(w))
@@ -5676,11 +5717,11 @@ def test_jdb_f8_over_a_line_that_runs_long_marks_the_next_line(tmp_path):
 
 # @scenario SC-debug-36
 def test_jdb_keys_reach_the_editor_while_the_program_runs(tmp_path):
-    """Ctrl-G K while the Java program sleeps says so on the status row and
+    """Ctrl-G K while the Java program runs says so on the status row and
     opens no Stack window; jdb is asked nothing until the program stops."""
     _need("jdb", "javac")
-    spec = SLEEPING_PROGS["jdb"]
-    with WpeSession(str(tmp_path), spec["prog"], filename=spec["file"],
+    spec = _staying_spec(tmp_path, "jdb")
+    with WpeSession(str(tmp_path), spec["text"], filename=spec["file"],
                     wait=1.5) as w:
         _move_down(w, spec["line"] - 1)
         w.key(CTRL_G, "b", delay=0.5)
@@ -5689,7 +5730,8 @@ def test_jdb_keys_reach_the_editor_while_the_program_runs(tmp_path):
                          spec["start_s"]), \
             "jdb should stop on line %d:\n%s" % (spec["line"], _screen(w))
         w.key(CTRL_G, "r", delay=0.5)
-        w._drain(RUNNING_SETTLE_S)   # asleep for ten minutes (drain scales)
+        assert spec["gate"].arrived(w, program_gate.STAY_PASS), \
+            "the program should be held at its stay line before Ctrl-G K"
         w.key(CTRL_G, "k", delay=0.8)
         assert RUNNING_REFUSAL in _screen(w), \
             "Ctrl-G K should be refused with a line on the status row:\n%s" \
@@ -5910,13 +5952,14 @@ def test_debug_quit_under_jdb_leaves_no_java_process_behind(tmp_path, stage):
     included, whether the program runs or waits at a stop: no Java process
     outlives the session."""
     _need("jdb", "javac")
-    spec = SLEEPING_PROGS["jdb"]
-    with WpeSession(str(tmp_path), spec["prog"], filename=spec["file"],
+    spec = _staying_spec(tmp_path, "jdb")
+    with WpeSession(str(tmp_path), spec["text"], filename=spec["file"],
                     wait=1.5) as w:
         _start_jdb_session_on(w, spec["line"])
         if stage == "running":
             w.key(CTRL_G, "r", delay=0.5)
-            w._drain(RUNNING_SETTLE_S)
+            assert spec["gate"].arrived(w, program_gate.STAY_PASS), \
+                "the VM should be held at its stay line before Quit"
         tree = procinfo.descendants(w.proc.pid)
         assert len(tree) >= 2, \
             "jdb and the VM it launched should be running: %s" % tree
@@ -6780,9 +6823,9 @@ GDB_SLEEP_PROG = (
 GDB_SLEEP_BREAK_LINE = 5          # printf("READY\n")
 GDB_SLEEP_LINE = 7                # sleep(600)
 
-PY_SLEEP_PROG = SLEEPING_PROGS["pdb"]["prog"]
-PY_SLEEP_BREAK_LINE = 2           # print('ready')
-PY_SLEEP_LINE = 3                 # time.sleep(600)
+PY_STAY_PROG = STAYING_PROGS["pdb"]["prog"]
+PY_STAY_BREAK_LINE = 2            # print('ready')
+PY_STAY_LINE = 3                  # the stay line, where Pause finds it
 
 A68_PAUSE_PROG = (
     "print ((\"rea\" + \"dy\", new line));\nINT n := 0;\n"
@@ -6983,14 +7026,15 @@ def test_debug_interrupt_in_the_menu_pauses_the_program(tmp_path):
 
 # @scenario SC-debug-45
 def test_pause_marks_where_the_program_is_under_pdb(tmp_path):
-    """Ctrl-G I while the script sleeps stops it on the sleep line."""
+    """Ctrl-G I while the script waits at its stay line stops it there."""
     _need("python3")
-    with WpeSession(str(tmp_path), PY_SLEEP_PROG, filename="p.py",
-                    wait=1.5) as w:
-        _stop_then_run_on(w, PY_SLEEP_BREAK_LINE, START_TIMEOUT_S,
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), _gated_program(gate, PY_STAY_PROG, "py"),
+                    filename="p.py", wait=1.5) as w:
+        _stop_then_run_on(w, PY_STAY_BREAK_LINE, START_TIMEOUT_S,
                           in_messages=False)
         w.key(*CTRL_G_I, delay=0.5)
-        _assert_paused_at(w, PY_SLEEP_LINE, "Ctrl-G I")
+        _assert_paused_at(w, PY_STAY_LINE, "Ctrl-G I")
         _assert_debugger_takes_commands(w)
 
 
@@ -7725,12 +7769,15 @@ def test_the_script_under_pdb_does_not_inherit_ignored_sigint(tmp_path):
 
 
 # The programs under a debug adapter write which of SIGINT and SIGPIPE their
-# signal mask says are ignored, to a file, and then wait a while.  Go and Rust
-# leave SIGINT alone unless it was ignored when they started; Rust's runtime
-# ignores SIGPIPE itself, so that signal is only asked of the Go program.
+# signal mask says are ignored, to a file, and then wait at a stay line the
+# row never opens (tests/program_gate.py), so they are alive at the line the
+# row breaks on.  Go and Rust leave SIGINT alone unless it was ignored when
+# they started; Rust's runtime ignores SIGPIPE itself, so that signal is only
+# asked of the Go program.  The Go program imports what the gate's own line
+# uses ("fmt", "os" and "time"); Rust's line needs no import.
 GO_SIGMASK_PROG = (
     "package main\n\n"
-    "import (\"os\"; \"strconv\"; \"strings\"; \"time\")\n\n"
+    "import (\"fmt\"; \"os\"; \"strconv\"; \"strings\"; \"time\")\n\n"
     "func main() {\n"
     "\td, _ := os.ReadFile(\"/proc/self/status\")\n"
     "\tm := uint64(0)\n"
@@ -7742,7 +7789,7 @@ GO_SIGMASK_PROG = (
     "\ttext := \"SIGINT_IGNORED=\" + strconv.Itoa(int(m>>1&1)) +\n"
     "\t\t\" SIGPIPE_IGNORED=\" + strconv.Itoa(int(m>>12&1))\n"
     "\tos.WriteFile(%(path)s, []byte(text), 0644)\n"
-    "\ttime.Sleep(20 * time.Second)\n"
+    "\t" + program_gate.STAY_MARKER + "\n"
     "}\n"
 )
 RUST_SIGMASK_PROG = (
@@ -7752,7 +7799,7 @@ RUST_SIGMASK_PROG = (
     "    let mask = u64::from_str_radix(row[7..].trim(), 16).unwrap();\n"
     "    let text = format!(\"SIGINT_IGNORED={}\", (mask >> 1) & 1);\n"
     "    std::fs::write(%(path)s, text).unwrap();\n"
-    "    std::thread::sleep(std::time::Duration::from_secs(20));\n"
+    "    " + program_gate.STAY_MARKER + "\n"
     "}\n"
 )
 SIGMASK_ADAPTER_PROGS = {"go": GO_SIGMASK_PROG, "rust": RUST_SIGMASK_PROG}
@@ -7771,16 +7818,20 @@ def test_the_program_under_an_adapter_does_not_inherit_ignored_signals(
         (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
     mask_file = tmp_path / "sigmask.txt"
     text = SIGMASK_ADAPTER_PROGS[case["lang"]] % {"path": '"%s"' % mask_file}
-    sleep_line = [i + 1 for i, row in enumerate(text.splitlines())
-                  if "Sleep" in row or "sleep(" in row][0]
-    with WpeSession(str(tmp_path), text, filename=case["file"], wait=2.0,
+    # The line the row breaks on is the stay line: found in the program as
+    # written, before the gate fills its own text into it.
+    stay_line = [i + 1 for i, row in enumerate(text.splitlines())
+                 if program_gate.STAY_MARKER in row][0]
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), _gated_program(gate, text, case["lang"]),
+                    filename=case["file"], wait=2.0,
                     env_extra=case["env"] or None) as w:
-        _go_to_line(w, sleep_line)
+        _go_to_line(w, stay_line)
         w.key(CTRL_G, "b", delay=0.5)
         w.key(CTRL_G, "r", delay=1.0)
-        assert _wait_for(w, lambda: _mark_line(w) == sleep_line,
+        assert _wait_for(w, lambda: _mark_line(w) == stay_line,
                          case["start_s"]), \
-            "the adapter should stop on line %d:\n%s" % (sleep_line, _screen(w))
+            "the adapter should stop on line %d:\n%s" % (stay_line, _screen(w))
         got = mask_file.read_text()
         assert "SIGINT_IGNORED=0" in got, \
             "the program must not inherit an ignored SIGINT (%s)" % got
@@ -7896,34 +7947,38 @@ BRK_STATE_SETTLE_S = 6            # the stop's sync and repaint have run
 HOLLOW_WAIT_S = 6
 
 # One case per backend: the program (it keeps running until Pause), the line
-# of its first breakpoint, and a line past the loop the user marks while it
-# runs.  "need" lists the tools; "env" the adapter choice.
+# of its first breakpoint, a line past the wait that the user marks while it
+# runs, and "lang", the gate's name of the program's language.
 BRK_RUN_CASES = {
-    "gdb": {"file": "p.c", "prog": GDB_SLEEP_PROG, "break": 5, "tail": 8,
+    "gdb": {"file": "p.c", "prog": GDB_SLEEP_PROG, "lang": "c",
+            "break": 5, "tail": 8,
             "need": ("gcc", "gdb"), "start_s": START_TIMEOUT_S, "env": {},
             "child": "gdb", "wait": 1.5, "gomod": False},
-    "pdb": {"file": "p.py", "prog": SLEEPING_PROGS["pdb"]["prog"],
-            "break": 2, "tail": 4, "need": ("python3",),
+    "pdb": {"file": "p.py", "prog": STAYING_PROGS["pdb"]["prog"],
+            "lang": "py", "break": 2, "tail": 4, "need": ("python3",),
             "start_s": START_TIMEOUT_S, "env": {}, "child": "python3",
             "wait": 1.5, "gomod": False},
-    "a68g": {"file": "p.a68", "prog": A68_PAUSE_PROG, "break": 2, "tail": 4,
+    "a68g": {"file": "p.a68", "prog": A68_PAUSE_PROG, "lang": "a68",
+             "break": 2, "tail": 4,
              "need": ("a68g",), "start_s": START_TIMEOUT_S, "env": {},
              "child": "a68g", "wait": 2.0, "gomod": False},
-    "jdb": {"file": "P.java", "prog": SLEEPING_PROGS["jdb"]["prog"],
-            "break": 3, "tail": 5, "need": ("jdb", "javac"),
+    "jdb": {"file": "P.java", "prog": STAYING_PROGS["jdb"]["prog"],
+            "lang": "java", "break": 3, "tail": 5, "need": ("jdb", "javac"),
             "start_s": JDB_START_TIMEOUT_S, "env": {}, "child": "jdb",
             "wait": 1.5, "gomod": False},
-    "dlv": {"file": "main.go", "prog": SLEEPING_PROGS["dlv"]["prog"],
-            "break": 9, "tail": 11, "need": ("dlv", "go"),
+    "dlv": {"file": "main.go", "prog": STAYING_PROGS["dlv"]["prog"],
+            "lang": "go", "break": 10, "tail": 12, "need": ("dlv", "go"),
             "start_s": GOTO_TIMEOUT_S, "env": {}, "child": "dlv",
             "wait": 2.0, "gomod": True},
-    "lldb-dap": {"file": "main.rs", "prog": SLEEPING_PROGS["lldb-dap"]["prog"],
-                 "break": 2, "tail": 4, "need": ("rustc", "lldb-dap"),
+    "lldb-dap": {"file": "main.rs", "prog": STAYING_PROGS["lldb-dap"]["prog"],
+                 "lang": "rust", "break": 2, "tail": 4,
+                 "need": ("rustc", "lldb-dap"),
                  "start_s": RUST_START_TIMEOUT_S,
                  "env": {"XWPE_DAP_ADAPTER": "lldb"}, "child": "lldb-dap",
                  "wait": 2.0, "gomod": False},
-    "gdb-dap": {"file": "main.rs", "prog": SLEEPING_PROGS["gdb-dap"]["prog"],
-                "break": 2, "tail": 4, "need": ("rustc", "gdb"),
+    "gdb-dap": {"file": "main.rs", "prog": STAYING_PROGS["gdb-dap"]["prog"],
+                "lang": "rust", "break": 2, "tail": 4,
+                "need": ("rustc", "gdb"),
                 "start_s": RUST_START_TIMEOUT_S,
                 "env": {"XWPE_DAP_ADAPTER": "gdb"}, "child": "gdb",
                 "wait": 2.0, "gomod": False},
@@ -7990,7 +8045,9 @@ def test_a_breakpoint_set_while_running_turns_solid_while_it_runs(
     _need(*case["need"])
     if case["gomod"]:
         (tmp_path / "go.mod").write_text("module dapdemo\n\ngo 1.21\n")
-    with WpeSession(str(tmp_path), case["prog"], filename=case["file"],
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = _gated_program(gate, case["prog"], case["lang"])
+    with WpeSession(str(tmp_path), prog, filename=case["file"],
                     wait=case["wait"], env_extra=case["env"] or None) as w:
         _run_into_the_program(w, case["break"], case["start_s"])
         _assert_solid(w, case["break"], "the breakpoint set at the start")
@@ -8228,8 +8285,9 @@ def test_a_deferred_breakpoint_stays_hollow_and_says_why_under_jdb(tmp_path):
     _need("jdb", "javac")
     (tmp_path / "Q.java").write_text(NOT_IN_THE_PROGRAM_JAVA)
     case = BRK_RUN_CASES["jdb"]
-    with WpeSession(str(tmp_path), case["prog"], filename="P.java",
-                    wait=1.5) as w:
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = _gated_program(gate, case["prog"], case["lang"])
+    with WpeSession(str(tmp_path), prog, filename="P.java", wait=1.5) as w:
         _stop_on_a_breakpoint_at(w, case["break"], JDB_START_TIMEOUT_S)
         _open_a_second_file(w, "Q.java")
         _go_to_line(w, 2)
@@ -11492,7 +11550,7 @@ def test_pdb_users_breakpoint_off_keeps_go_to_cursors_on_its_line(tmp_path):
             % (PY_CURSOR_LINE, _mark_line(w), _screen(w))
 
 
-PDB_SYNC_TOGGLE_LINE = 4          # x = 1, after PY_SLEEP_PROG's sleep
+PDB_SYNC_TOGGLE_LINE = 4          # x = 1, after PY_STAY_PROG's stay line
 PDB_FRAMES_ASKED = "where"        # pdb's command for its stack
 PDB_FINISH_BODY_LINE = 2          # r = v * v, in GOTO_PY's sq
 PDB_FINISH_THEN_F8_LINE = 7       # the caller's line 6, then one F8
@@ -11500,21 +11558,22 @@ PDB_FINISH_THEN_F8_LINE = 7       # the caller's line 6, then one F8
 
 # @scenario SC-debug-49
 def test_pdb_pause_during_a_sync_shows_the_pause(tmp_path):
-    """A breakpoint set while the script sleeps stops it for a moment to
-    tell pdb; Pause pressed while pdb has not answered keeps the script
-    stopped and shows it paused on its own line."""
+    """A breakpoint set while the script waits at its stay line stops it for
+    a moment to tell pdb; Pause pressed while pdb has not answered keeps the
+    script stopped and shows it paused on its own line."""
     _need("python3")
-    with WpeSession(str(tmp_path), PY_SLEEP_PROG, filename="p.py",
-                    wait=1.5,
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), _gated_program(gate, PY_STAY_PROG, "py"),
+                    filename="p.py", wait=1.5,
                     env_extra=_pdb_stub_env(PDB_BREAK_ASKED, nth=2)) as w:
-        _stop_then_run_on(w, PY_SLEEP_BREAK_LINE, START_TIMEOUT_S,
+        _stop_then_run_on(w, PY_STAY_BREAK_LINE, START_TIMEOUT_S,
                           in_messages=False)
         _go_to_line(w, PDB_SYNC_TOGGLE_LINE)
         w.key(CTRL_G, "b", delay=0.4)
         _pdb_stub_holds(w, tmp_path, PDB_BREAK_ASKED)
         w.key(*CTRL_G_I, delay=0.5)
         _pdb_stub_release(tmp_path)
-        _assert_paused_at(w, PY_SLEEP_LINE, "Ctrl-G I while pdb answered")
+        _assert_paused_at(w, PY_STAY_LINE, "Ctrl-G I while pdb answered")
 
 
 # @scenario SC-debug-49
