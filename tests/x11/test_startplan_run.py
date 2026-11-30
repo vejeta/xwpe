@@ -58,10 +58,17 @@ def test_startplan_script_named_like_a_command_runs_alone(xwpe, tmp_path):
     assert xwpe.proc.poll() is None, "xwpe died running the script"
 
 
+# The variable the editor reads its login shell from (we_main.c keeps it as
+# user_shell), and the marker its stub leaves where it ran.
+SHELL_VARIABLE = "SHELL"
+SHELL_RAN = "login-shell-ran"
+
 # A login shell that, like csh and tcsh, cannot run a script whose command is
 # "$@": it refuses such a script and starts nothing.  Any other script it
-# hands to sh.
+# hands to sh.  It also leaves a marker, so the row can tell whether the
+# editor gave the terminal's helper to the user's own shell at all.
 CSH_LIKE_SHELL = ('#!/bin/sh\n'
+                  'touch "%s"\n'
                   'if grep -q \'"[$]@"\' "$1" 2>/dev/null; then\n'
                   '  echo "Illegal variable name." >&2\n'
                   '  exit 1\n'
@@ -70,12 +77,17 @@ CSH_LIKE_SHELL = ('#!/bin/sh\n'
 
 
 @pytest.fixture
-def csh_like_login_shell(tmp_path, monkeypatch):
-    """$SHELL is a shell that cannot run "$@", as the editor starts."""
+def csh_like_login_shell(tmp_path, request, gui_owner):
+    """The editor's own $SHELL is a shell that cannot run "$@", as csh cannot.
+
+    The owner pins $SHELL for every editor it starts, so this row's shell goes
+    through the owner's row channel, which the launchers apply over that pin
+    for this row alone: the stub's path is under the row's own folder, which no
+    parameter of the fixture can name at import time."""
     stub = tmp_path / "csh-like"
-    stub.write_text(CSH_LIKE_SHELL)
+    stub.write_text(CSH_LIKE_SHELL % (tmp_path / SHELL_RAN))
     stub.chmod(0o755)
-    monkeypatch.setenv("SHELL", str(stub))
+    gui_owner.row_env(request)[SHELL_VARIABLE] = str(stub)
     return stub
 
 
@@ -88,9 +100,16 @@ def test_startplan_run_in_a_terminal_under_a_csh_login_shell(csh_like_login_shel
     """Ctrl-F9 on a script, the user's login shell a csh: the script runs
     in its terminal.  The terminal's helper was started by $SHELL, which
     cannot run its "$@", so the terminal closed with nothing run."""
+    assert xwpe.owned.env.get(SHELL_VARIABLE) == str(csh_like_login_shell), (
+        "the editor was started with %s=%r, not the row's csh-like shell, so "
+        "this row says nothing about a csh login shell"
+        % (SHELL_VARIABLE, xwpe.owned.env.get(SHELL_VARIABLE)))
     xwpe.key("ctrl+F9", delay=0.5)
     ran = _wait(lambda: (tmp_path / "executed.out").exists(), RUN_WAIT_S)
     _sleep(SETTLE_S)
+    assert not (tmp_path / SHELL_RAN).exists(), (
+        "the editor ran the terminal's helper under the user's login shell, "
+        "which cannot run its \"$@\"")
     assert ran, "the script did not run under a csh login shell"
     assert xwpe.proc.poll() is None, "xwpe died running the script"
 
