@@ -91,7 +91,7 @@ tests/test_ai_review_box_contracts.py WS=1
 tests/test_ai_runtime.py WD=6 WS=26
 tests/test_ai_slash.py WS=1
 tests/test_ai_tls.py WS=2
-tests/test_ai_tool_children.py WD=1 WS=14
+tests/test_ai_tool_children.py WD=1 WF=1 WS=14
 tests/test_ai_tool_feedback.py WS=1
 tests/test_ai_workspace_links.py WS=3
 tests/test_ai_workspace_protected.py WS=3
@@ -112,8 +112,8 @@ tests/test_crash_file.py WS=2
 tests/test_debug_prefix_after_end.py WS=2
 tests/test_debugger_chain_outcome.py WD=1
 tests/test_debugger_dies_with_editor.py WD=1 WS=3
-tests/test_debugger_ends.py WS=5
-tests/test_debugger_integration.py WD=9 WE=2 WF=22 WS=12
+tests/test_debugger_ends.py WF=1 WS=5
+tests/test_debugger_integration.py WD=9 WE=2 WF=23 WS=12
 tests/test_debugger_watchdog.py WE=2 WS=12
 tests/test_describe_children.py WS=3
 tests/test_empty_desktop.py WS=3
@@ -154,7 +154,7 @@ tests/test_overwrite_question.py WS=9
 tests/test_popup_close_button.py WS=5
 tests/test_position_writers.py WS=3
 tests/test_private_modes.py WE=1 WS=4
-tests/test_procinfo.py WS=6
+tests/test_procinfo.py WF=2 WS=6
 tests/test_program_name.py WS=7
 tests/test_project_persist.py WS=3
 tests/test_project_windows.py WE=1 WS=4
@@ -180,7 +180,7 @@ tests/test_startplan.py WS=5
 tests/test_startplan_debug.py WS=3
 tests/test_syntax_algol68.py WS=1
 tests/test_terminal_modes.py WS=2
-tests/test_terminal_owner.py WE=5 WS=4
+tests/test_terminal_owner.py WE=5 WF=1 WS=4
 tests/test_truecolor_console.py WS=3
 tests/test_user_screen.py WS=3
 tests/test_utf8_border.py WS=5
@@ -202,6 +202,7 @@ tests/wayland/test_surface_bound.py WE=1 WS=6
 tests/x11/conftest.py WS=1
 tests/x11/test_ai_options.py WS=3
 tests/x11/test_ai_resize.py WS=3
+tests/x11/test_box_layout.py WF=1
 tests/x11/test_breakpoint_hollow.py WS=2
 tests/x11/test_child_exec.py WS=2
 tests/x11/test_clipboard.py WS=11
@@ -232,6 +233,7 @@ tests/x11/test_palette_display.py WS=2
 tests/x11/test_popup_close_button.py WS=1
 tests/x11/test_program_name.py WS=2
 tests/x11/test_resize.py WS=4
+tests/x11/test_run_in_xterm.py WF=1
 tests/x11/test_run_typing.py WS=2
 tests/x11/test_screen_owner.py WS=2
 tests/x11/test_screen_owner_callbacks.py WS=2

@@ -71,15 +71,26 @@ RULES = (RULE_READ, RULE_LOOP, RULE_DOUBLE, RULE_CLOCK, RULE_DURATION, RULE_END,
 # row's own, whatever it is called (alias, from-import, getattr).
 CLOCK_NAMES = ("sleep", "time", "monotonic", "perf_counter", "time_ns",
                "monotonic_ns", "perf_counter_ns")
+# The length a shell command's wait is given: a number, a field of the
+# formatting the text goes through (%d, %(name)d, %s), a brace field of
+# str.format ({} or {name}), or a variable of the shell ($X, ${X}, "$X").
+# A program that fills its own length in is one the scan cannot measure, and
+# it runs the same at every scale while the row's wait stretches.
+PROGRAM_LENGTH = (r"(?:\d+"
+                  r"|%\(\w+\)[#0\- +]?\d*(?:\.\d+)?[hlL]?[diouxXeEfFgGcrs]"
+                  r"|%[#0\- +]?\d*(?:\.\d+)?[hlL]?[diouxXeEfFgGcrs]"
+                  r"|\{[^{}]*\}"
+                  r"|\"?\$\{?\w+\}?\"?)")
 # Rule WF: a sleep of a known form inside the text of a program or of a
 # stand-in script: a call in a language (time.sleep, Thread.sleep, usleep,
 # nanosleep, sleep_for, from_secs) and the shell's `sleep N` at the start of
-# a command.
+# a command, whatever spells N (PROGRAM_LENGTH).
 PROGRAM_SLEEP = re.compile(
     r"\b(?:time\.sleep|time\.Sleep|Thread\.sleep|thread::sleep|nanosleep|usleep"
     r"|sleep_for|sleep)\s*\(|"
     r"\bfrom_secs\s*\(|"
-    r"(?:^|;|&&|\|\||\||\bdo\b|\bthen\b|\bexec\b|\()[ \t]*sleep[ \t]+[\d$]", re.M)
+    r"(?:^|;|&&|\|\||\||\bdo\b|\bthen\b|\bexec\b|\()[ \t]*sleep[ \t]+"
+    + PROGRAM_LENGTH, re.M)
 # Rule WF, the clocks: a program that times itself runs the same at every
 # scale while the row's own wait stretches, so the moment it waits for and the
 # moment the row looks are apart by the scale, and nothing shows it.  Each form
@@ -93,13 +104,16 @@ PROGRAM_SLEEP = re.compile(
 #   Go        time.Now(), time.After(), time.Tick()
 #   Python    time.time(), time.monotonic() in a program's own text
 #   shell     date +%s, $SECONDS, timeout N, read -t
+# `timeout` takes its length in any spelling of PROGRAM_LENGTH.  `read -t`
+# needs none: the flag alone is a clock, with a length or without one.
 PROGRAM_CLOCK = re.compile(
     r":=\s*seconds\b|\bseconds\s*-|"
     r"\bclock\s*\(|\bgettimeofday\s*\(|\bclock_gettime\s*\(|"
     r"\btime\s*\(\s*(?:NULL|0\s*\)|&)|"
     r"\bcurrentTimeMillis\b|\bnanoTime\b|\bInstant::now\b|"
     r"\btime\.(?:Now|After|Tick|time|monotonic)\b|"
-    r"\bdate\s+\+%s|\$SECONDS\b|\btimeout[ \t]+\d|\bread\s+-t\b", re.M)
+    r"\bdate\s+\+%s|\$SECONDS\b|\btimeout[ \t]+" + PROGRAM_LENGTH + r"|"
+    r"\bread\s+-t\b", re.M)
 # Rule WF reads the text of a program or of a stand-in that the editor runs.
 # These files hold none, each for its own reason:
 #   program_gate.py       the gate owner writes every line it replaces a
@@ -285,6 +299,50 @@ CANARIES = {
                                  RULE_PROGRAM),
     "program_shell_read.py": ('SCRIPT = "#!/bin/sh\\nread -t 5 line\\n"\n',
                               RULE_PROGRAM),
+    # The lengths a program's text does not spell out: a field of the
+    # formatting it goes through, a brace field, a variable of the shell.
+    "program_shell_percent_d.py": ('SCRIPT = "#!/bin/sh\\nsleep %d\\n" % 3\n',
+                                   RULE_PROGRAM),
+    "program_shell_percent_named.py": (
+        'SCRIPT = "#!/bin/sh\\nsleep %(lives)d\\n" % {"lives": 20}\n',
+        RULE_PROGRAM),
+    "program_shell_percent_string.py": (
+        'SCRIPT = "#!/bin/sh\\nsleep %(wait)s\\n" % {"wait": "20"}\n',
+        RULE_PROGRAM),
+    "program_shell_brace.py": ('SCRIPT = "#!/bin/sh\\nsleep {}\\n".format(20)\n',
+                               RULE_PROGRAM),
+    "program_shell_brace_named.py": (
+        'SCRIPT = "#!/bin/sh\\nsleep {lives}\\n".format(lives=20)\n',
+        RULE_PROGRAM),
+    "program_shell_variable.py": ('SCRIPT = "#!/bin/sh\\nsleep $X\\n"\n',
+                                  RULE_PROGRAM),
+    "program_shell_variable_braced.py": (
+        'SCRIPT = "#!/bin/sh\\nsleep ${X}\\n"\n', RULE_PROGRAM),
+    "program_shell_variable_quoted.py": (
+        'SCRIPT = \'#!/bin/sh\\nsleep "${X}"\\n\'\n', RULE_PROGRAM),
+    "program_shell_timeout_variable.py": (
+        'SCRIPT = "#!/bin/sh\\ntimeout $X ./prog\\n"\n', RULE_PROGRAM),
+    "program_shell_timeout_percent.py": (
+        'SCRIPT = "#!/bin/sh\\ntimeout %(wait)d ./prog\\n" % {"wait": 3}\n',
+        RULE_PROGRAM),
+    "program_shell_timeout_brace.py": (
+        'SCRIPT = "#!/bin/sh\\ntimeout {} ./prog\\n".format(3)\n', RULE_PROGRAM),
+    # `read -t` is a clock with a length or without one: the widening above
+    # may not lose either spelling.
+    "program_shell_read_variable.py": (
+        'SCRIPT = "#!/bin/sh\\nread -t $X line\\n"\n', RULE_PROGRAM),
+    "program_shell_read_bare.py": ('SCRIPT = "#!/bin/sh\\nread -t line\\n"\n',
+                                   RULE_PROGRAM),
+    # A language's own sleep call is a sleep whatever fills its argument.
+    "program_python_percent_d.py": ('PROG = "time.sleep(%d)" % 3\n', RULE_PROGRAM),
+    "program_python_brace.py": ('PROG = "time.sleep({})".format(3)\n', RULE_PROGRAM),
+    "program_python_brace_named.py": (
+        'PROG = "time.sleep({wait})".format(wait=3)\n', RULE_PROGRAM),
+    # The negative side of the widening: a sleep in the row's own code is the
+    # row's clock, so this file is named for WS and must not be named for WF.
+    "row_code_sleep.py": ('import time\n'
+                          'def f():\n'
+                          '    time.sleep(1)\n', RULE_CLOCK),
     "clean_still_running.py": ('def t(s):\n'
                                '    assert s.alive()\n'
                                '    assert s.proc.poll() is None\n'
