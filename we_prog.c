@@ -4987,6 +4987,23 @@ static int e_p_unmatched_row_verdict(const char *row)
 }
 
 /**
+ * e_p_makefile_mark - Find where make names the makefile in a row.
+ * @b: the Messages buffer; @y: the row.
+ *
+ * Make reports a failed recipe as "make: *** [Makefile:2: all] Error 1", and
+ * the line number the user can jump to follows "Makefile:".  Return: the
+ * column of the mark, -1 when the row has none.
+ */
+static int e_p_makefile_mark(BUFFER *b, int y)
+{
+ int col = wpe_row_find(b, y, "makefile:");
+
+ if (col == WPE_ROW_NONE)
+  col = wpe_row_find(b, y, "Makefile:");
+ return col;
+}
+
+/**
  * e_p_scan_messages - Turn the rows of Messages into entries of the error list.
  * @f: the window; @b: the Messages buffer; @run: the pattern run.
  *
@@ -4999,7 +5016,7 @@ static int e_p_unmatched_row_verdict(const char *row)
 static int e_p_scan_messages(FENSTER *f, BUFFER *b, struct e_p_run *run)
 {
  int i, j, k = 0, ret = 0, ctx_y = -1;
- const char *spt;
+ int mark;
 
  for (i = 0; i < b->mxlines; i++)
  {
@@ -5042,13 +5059,11 @@ static int e_p_scan_messages(FENSTER *f, BUFFER *b, struct e_p_run *run)
      for an older format read 0 here, and the row then fell through to the
      compiler's pattern and was counted as an error of the user's code. */
   else if (!strncmp(wpe_row_text(b, i, 0), "make", 4) &&
-    ((spt = strstr(wpe_row_text(b, i, 0), "makefile:")) ||
-    (spt = strstr(wpe_row_text(b, i, 0), "Makefile:")) ) &&
-    (err_li[k].line = atoi(spt + 9)) > 0 )
+    (mark = e_p_makefile_mark(b, i)) >= 0 &&
+    (err_li[k].line = atoi(wpe_row_text(b, i, mark + 9))) > 0 )
   {
    err_li[k].file = MALLOC(9);
-   for (j = 0; j < 8; j++)
-    err_li[k].file[j] = spt[j];
+   wpe_row_copy(b, i, mark, err_li[k].file, 8);
    err_li[k].file[8] = '\0';
    err_li[k].y = err_li[k].row = i;
    err_li[k].kind = E_ROW_MAKE;

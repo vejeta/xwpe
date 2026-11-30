@@ -299,8 +299,7 @@ static int eol_head_line(EolRows *rl, int y, int x)
   return(E_BUFFER_OK);          /* the file starts its line: no front to keep */
  if (e_buffer_bytes_reserve(&rl->cur, &rl->cur_cap, x) != E_BUFFER_OK)
   return(E_BUFFER_NOMEM);
- memcpy(rl->cur, wpe_row_bytes(rl->b, y, NULL), (size_t)x);
- rl->cur_n = x;
+ rl->cur_n = wpe_row_copy(rl->b, y, 0, rl->cur, x);
  return(E_BUFFER_OK);
 }
 

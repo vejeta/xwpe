@@ -32922,7 +32922,7 @@ static void e_lsp_word_at_cursor(FENSTER *f, char *out, size_t osz)
   return;
  if (n >= (int)osz)
   n = osz - 1;
- memcpy(out, wpe_row_text(b, y, a), n);
+ n = wpe_row_copy(b, y, a, out, n);
  out[n] = '\0';
 }
 

@@ -1992,7 +1992,7 @@ static char *ai_pane_join_line(BUFFER *b, int y0, int limit, int *rows)
  total = 0;
  for (y = y0; y < y0 + *rows; y++) {
   int l = wpe_row_stored(b, y) ? wpe_row_len(b, y) : 0;
-  if (l > 0) { memcpy(t + total, wpe_row_text(b, y, 0), (size_t)l); total += (size_t)l; }
+  total += (size_t) wpe_row_copy(b, y, 0, t + total, l);
  }
  t[total] = '\0';
  return t;

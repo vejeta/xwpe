@@ -145,6 +145,29 @@ static inline const unsigned char *wpe_row_from(const BUFFER *b, int y, int x)
 }
 
 /**
+ * wpe_row_copy - Copy up to @n bytes of row @y, from column @x on, into @dst.
+ * For a function that gathers text out of rows (the selection, the text sent
+ * to the assistant, the word under the cursor): a count that is a little too
+ * large, or a column past the end of a short row, copies what the row has and
+ * no more, instead of reading beyond the row's NUL into memory it does not own.
+ * Return: the number of bytes copied, 0 when the text has no such place.
+ */
+static inline int wpe_row_copy(const BUFFER *b, int y, int x, void *dst, int n)
+{
+ int avail;
+
+ if (!wpe_row_stored(b, y) || x < 0 || n <= 0)
+  return 0;
+ avail = wpe_row_len(b, y) - x;
+ if (avail <= 0)
+  return 0;
+ if (n > avail)
+  n = avail;
+ memcpy(dst, b->bf[y].s + x, (size_t) n);
+ return n;
+}
+
+/**
  * wpe_row_cstr - A row as a C string for an array of rows that a function
  * joins or walks, NULL when the row has no bytes.
  * For the language server's copy of the text: the array holds one entry per

@@ -540,7 +540,7 @@ static char *e_block_to_text(BUFFER *b, SCHIRM *s)
    if ((nt = realloc(t, cap)) == NULL) { free(t); return NULL; }
    t = nt;
   }
-  if (wpe_row_stored(b, y) && e > a) { memcpy(t + len, wpe_row_text(b, y, a), (size_t)(e - a)); len += (size_t)(e - a); }
+  len += (size_t) wpe_row_copy(b, y, a, t + len, e - a);
   if (y < key && wpe_row_nrc(b, y) > wpe_row_len(b, y))   /* real line end, not a wrap segment */
    t[len++] = '\n';
  }

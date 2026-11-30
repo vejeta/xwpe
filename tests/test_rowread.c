@@ -208,6 +208,37 @@ static void check_glyph(BUFFER *b, int hostile)
   expect(nb == 1 && cp == 0, "wpe_row_glyph_at before the row", hostile, 3, -1);
 }
 
+/* A copy takes what the row has: a count past the end, a column past the end
+ * and a row the text lacks give the bytes of the text and nothing of the
+ * frame around it (the frame is '{', and a copy that went past the NUL would
+ * show one). */
+static void check_copy(BUFFER *b, int hostile)
+{
+  char dst[2 * FRAME_BYTES];
+  int got, k;
+
+  memset(dst, '#', sizeof dst);
+  got = wpe_row_copy(b, 0, 1, dst, FRAME_BYTES);
+  expect(got == 2 && memcmp(dst, "bc", 2) == 0 && dst[2] == '#',
+         "wpe_row_copy with a count past the end", hostile, 0, 1);
+  got = wpe_row_copy(b, 2, 0, dst, 3);
+  expect(got == 3 && memcmp(dst, "x{y", 3) == 0,
+         "wpe_row_copy of the whole row", hostile, 2, 0);
+  for (k = 0; k < 2; k++)
+    expect(wpe_row_copy(b, 0, 3 + k, dst, FRAME_BYTES) == 0,
+           "wpe_row_copy from the end of the row", hostile, 0, 3 + k);
+  expect(wpe_row_copy(b, 1, 0, dst, FRAME_BYTES) == 0,
+         "wpe_row_copy of an empty row", hostile, 1, 0);
+  expect(wpe_row_copy(b, 0, -1, dst, FRAME_BYTES) == 0,
+         "wpe_row_copy from before the row", hostile, 0, -1);
+  expect(wpe_row_copy(b, NROWS, 0, dst, FRAME_BYTES) == 0,
+         "wpe_row_copy of a row below the text", hostile, NROWS, 0);
+  expect(wpe_row_copy(b, -1, 0, dst, FRAME_BYTES) == 0,
+         "wpe_row_copy of a row above the text", hostile, -1, 0);
+  expect(wpe_row_copy(b, 0, 0, dst, 0) == 0 && wpe_row_copy(b, 0, 0, dst, -3) == 0,
+         "wpe_row_copy of no bytes", hostile, 0, 0);
+}
+
 /* A row that ends in no line break does not end a line. */
 static void check_soft_row(BUFFER *b, int hostile)
 {
@@ -229,6 +260,7 @@ static void run_frame(int hostile)
   for (y = 0; y < NROWS; y++)
     check_row(&b, y, hostile);
   check_glyph(&b, hostile);
+  check_copy(&b, hostile);
   check_soft_row(&b, hostile);
   release(&b, hostile);
 }

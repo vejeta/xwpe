@@ -498,7 +498,7 @@ static char *ws_window_text(FENSTER *w)
  for (y = 0; y < b->mxlines; y++) {
   int ll = wpe_row_len(b, y) < 0 ? 0 : wpe_row_len(b, y);
   if (len + (size_t)ll + 2 > cap) { char *nt; while (len + (size_t)ll + 2 > cap) cap *= 2; nt = realloc(t, cap); if (!nt) { free(t); return NULL; } t = nt; }
-  if (wpe_row_stored(b, y) && ll > 0) { memcpy(t + len, wpe_row_bytes(b, y, NULL), (size_t)ll); len += (size_t)ll; }
+  len += (size_t) wpe_row_copy(b, y, 0, t + len, ll);
   t[len++] = '\n';
  }
  t[len] = '\0';
