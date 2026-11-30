@@ -1,10 +1,11 @@
 #ifndef WPE_DEBPATH_H
 #define WPE_DEBPATH_H
 
-/* The file names a debugger is started on.  Kept in its own file, with no
-   editor headers, so it can be unit tested directly: we_debug.c is far too
-   entangled with the editor to link on its own, and a path long enough to be
-   refused cannot be made through the file system to test it there. */
+/* The file names a debugger is started on, and the terminal it runs in.  Kept
+   in its own file, with no editor headers, so it can be unit tested directly:
+   we_debug.c is far too entangled with the editor to link on its own, and a
+   name long enough to be refused cannot be made through the file system to
+   test it there. */
 
 #include <stddef.h>
 
@@ -27,5 +28,21 @@ int e_d_copy_arg(char *out, size_t n, const char *src);
  * Return: 0 on success, -1 when the result does not fit in @n (@out is empty).
  */
 int e_d_debuggee_path(char *out, size_t n, const char *dir, const char *name);
+
+/**
+ * e_d_read_tty_name - Read the terminal's device name the debugger's helper
+ * script sends.
+ * @fd: the pipe the script writes the name to; @out: receives it; @n: its size.
+ *
+ * The script ends the name with a line break, so the reader stops there, or at
+ * a NUL, and the editor opens the terminal the debugged program really runs
+ * on.  The name always comes back terminated, which is what keeps the open
+ * that follows and the refusal box from reading the bytes past the array, and
+ * a name with no room for its terminator is refused whole instead of cut: cut
+ * short it would name some other file, and the debugger would run on a
+ * terminal that is not the program's.
+ * Return: 0 on success, -1 when the name does not fit in @n (@out is empty).
+ */
+int e_d_read_tty_name(int fd, char *out, size_t n);
 
 #endif /* WPE_DEBPATH_H */

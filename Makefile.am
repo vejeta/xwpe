@@ -891,7 +891,11 @@ test_debprompt_CFLAGS = $(TEST_CFLAGS)
 # Debugger start path unit test: we_debpath.c only, no editor, always runs.
 # A source path too long to hand to a debugger is refused whole, never cut;
 # no file system lets the editor be driven into that case, so it is checked
-# here at the exact buffer edge.
+# here at the exact buffer edge.  The same for the terminal's device name the
+# debugger's helper script sends, which no kernel names long enough to fill
+# its array: the rows drive a pipe with a name of exactly the array's size and
+# one byte over, which is what read one byte past it.  Worth building under
+# asan as well: that read is only visible there.
 test_debpath_SOURCES = tests/test_debpath.c we_debpath.c we_fmt.c
 test_debpath_CFLAGS = $(TEST_CFLAGS)
 

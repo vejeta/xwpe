@@ -8480,11 +8480,12 @@ static void e_d_script_terminal_raw(void)
  * e_d_script_connect - Open the helper script's named pipes and the
  * program's terminal it names, once the script runs.
  * @f: the source window.
- * Return: 0, or -1 when one could not be opened (said in a box).
+ * Return: 0, or -1 when one could not be opened or the terminal's name has no
+ * room in e_d_tty (said in a box).
  */
 static int e_d_script_connect(FENSTER *f)
 {
- int i;
+ int took;
 
  /* Closed on exec, as every descriptor the editor keeps for a child: jdb's
     program, started later, must not hold the debugger's pipes open. */
@@ -8493,14 +8494,13 @@ static int e_d_script_connect(FENSTER *f)
   e_error(e_p_msg[ERR_PIPEOPEN], 0, f->fb);
   return(-1);
  }
- for (i = 0;
-   i < 80 && read(wfildes[0], &e_d_tty[i], 1) == 1 && e_d_tty[i] != '\0' &&
-     e_d_tty[i] != '\n';
-   i++)
-  ;
- if (e_d_tty[i] == '\n')
-  e_d_tty[i] = '\0';
+ took = e_d_read_tty_name(wfildes[0], e_d_tty, sizeof e_d_tty);
  close(wfildes[0]);
+ if (took != 0)
+ {
+  e_error(e_p_msg[ERR_PIPEOPEN], 0, f->fb);
+  return(-1);
+ }
  /* O_NOCTTY: the editor never takes as its controlling terminal a terminal
     it hands to a child.  Started from a desktop launcher it is a session
     leader without one, and opening the slave without this flag would make it

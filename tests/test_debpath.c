@@ -7,11 +7,18 @@
  * path that long be opened in the editor, so the refusal is checked here, at
  * the exact edge of the buffer, together with the bytes past it, which must
  * stay untouched.
+ *
+ * The same holds for the terminal's device name the debugger's helper script
+ * sends: the editor reads it into an array of its own, and no terminal the
+ * kernel names is long enough to fill it, so the rows at the end drive a pipe
+ * with a name of exactly the array's size and one byte over.
  */
+#include <errno.h>
 #include <limits.h>
 #include "linebuf.h"
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "../we_debpath.h"
 
@@ -143,6 +150,127 @@ static void test_a_directory_that_fits_alone_is_not_enough(void)
 	chk("nothing past the buffer", guard_intact(8), 1);
 }
 
+/* --- the terminal's device name the helper script sends --- */
+
+/* The size of the editor's terminal-name array (we_debug.c: e_d_tty), and the
+   byte that array holds before a row, so a write past the name's terminator
+   shows in the plain build too.  The array below is exactly that size, so a
+   byte read or written past its end is the sanitizer's to report. */
+#define TTY_SIZE 80
+#define TTY_FILL 'x'
+
+static char tty[TTY_SIZE];
+
+/**
+ * name_len - How many bytes @s holds before its terminator, at most @n.
+ * A name the reader left unterminated is counted, never followed into the
+ * memory behind the array.
+ */
+static size_t name_len(const char *s, size_t n)
+{
+	size_t k = 0;
+
+	while (k < n && s[k] != '\0')
+		k++;
+	return k;
+}
+
+/**
+ * tty_of - A terminal's device name of exactly @len bytes, as the helper
+ * script's `tty` or `echo` writes one.
+ */
+static const char *tty_of(size_t len)
+{
+	static const char prefix[] = "/dev/pts/";
+	static char name[TTY_SIZE * 2];
+	size_t k;
+
+	memcpy(name, prefix, sizeof prefix - 1);
+	for (k = sizeof prefix - 1; k < len; k++)
+		name[k] = '0' + (char)(k % 10);
+	name[len] = '\0';
+	return name;
+}
+
+/**
+ * tty_row - Send a name of @len bytes down a pipe and read it as the editor
+ * does; @line_break says whether the script's line break follows it, and
+ * @want_rc is the answer the reader must give.
+ *
+ * The user gets one of two answers and never a third: the name the script
+ * sent, or a refusal.  A name cut short, left unterminated, or written past
+ * the array would open some other file, or read memory the array does not
+ * own.
+ */
+static void tty_row(size_t len, int line_break, int want_rc)
+{
+	char bytes[TTY_SIZE * 2];
+	int fds[2];
+	size_t sent, got_len, k;
+	int got;
+
+	memcpy(bytes, tty_of(len), len);
+	sent = len;
+	if (line_break)
+		bytes[sent++] = '\n';
+	if (pipe(fds) != 0) {
+		printf("FAIL: pipe: %s\n", strerror(errno));
+		fails++;
+		return;
+	}
+	if (write(fds[1], bytes, sent) != (ssize_t)sent) {
+		printf("FAIL: the pipe did not take the name\n");
+		fails++;
+	}
+	close(fds[1]);
+	bytes[len] = '\0';                 /* the name the reader must give back */
+	memset(tty, TTY_FILL, sizeof tty);
+	got = e_d_read_tty_name(fds[0], tty, sizeof tty);
+	close(fds[0]);
+	chk("the reader's answer", got, want_rc);
+	got_len = name_len(tty, sizeof tty);
+	chk("the name is terminated inside the array", got_len < sizeof tty, 1);
+	if (got_len == sizeof tty)
+		return;                      /* every check below would read past it */
+	if (want_rc != 0) {
+		/* A refused read has streamed the name into the array before it knew
+		   the name did not fit; what it owes the editor is an empty name. */
+		chk("the refused name is empty", (int)got_len, 0);
+		return;
+	}
+	chk("the name it holds", strcmp(tty, bytes), 0);
+	for (k = got_len + 1; k < sizeof tty; k++)
+		if (tty[k] != TTY_FILL) {
+			printf("FAIL: a byte past the name's terminator was written\n");
+			fails++;
+			break;
+		}
+}
+
+static void test_an_ordinary_terminal_name_is_whole(void)
+{
+	tty_row(10, 1, 0);                 /* "/dev/pts/9" and the script's break */
+	tty_row(10, 0, 0);
+}
+
+static void test_a_terminal_name_that_fits_is_whole(void)
+{
+	/* TTY_SIZE - 1 bytes is the longest name the array holds together with
+	   its terminator, with the script's line break and without one. */
+	tty_row(TTY_SIZE - 1, 1, 0);
+	tty_row(TTY_SIZE - 1, 0, 0);
+}
+
+static void test_a_terminal_name_that_does_not_fit_is_refused(void)
+{
+	/* TTY_SIZE bytes and one more: no room for the terminator, so the name
+	   is refused whole instead of cut into the name of some other file. */
+	tty_row(TTY_SIZE, 1, -1);
+	tty_row(TTY_SIZE, 0, -1);
+	tty_row(TTY_SIZE + 1, 1, -1);
+	tty_row(TTY_SIZE + 1, 0, -1);
+}
+
 int main(void)
 {
 	test_copy_that_fits_is_whole();
@@ -151,6 +279,9 @@ int main(void)
 	test_full_path_that_fits_is_whole();
 	test_full_path_one_byte_too_long_is_refused();
 	test_a_directory_that_fits_alone_is_not_enough();
+	test_an_ordinary_terminal_name_is_whole();
+	test_a_terminal_name_that_fits_is_whole();
+	test_a_terminal_name_that_does_not_fit_is_refused();
 
 	if (fails) {
 		printf("%d failure(s)\n", fails);

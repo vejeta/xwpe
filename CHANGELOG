@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Starting a debugger in an external terminal (the graphical editor's older
+  path) no longer reads the program's terminal name past the space that holds
+  it.  A name too long to hold is refused with the same box as a pipe that
+  cannot be opened, instead of being cut or left unterminated.
 * A build and a starting debugger no longer take each other's waiting line in
   Messages.  Both wrote their line ("building ... 4s", "starting dlv ... 6s")
   into the last row and deleted whatever the last row held, so with both

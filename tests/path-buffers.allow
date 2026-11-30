@@ -92,7 +92,7 @@ PATHFN|we_ai_ws.c|ws_read_file|0|the file to read
 PATHFN|we_ai_ws.c|ws_run_temp_file|1|receives the temporary file's path
 PATHFN|we_ai_ws.c|wpe_ai_window_hook_copy|1|receives the copy's path
 PATHFN|we_ai_ws.c|ws_state_folder_make|2|receives the state folder's path
-ARRAY|we_debug.c|(file scope)|e_d_tty|a terminal's device name (ttyname_r, a pty slave), set by two readers: e_d_program_tty_name refuses a name that does not fit, and e_d_script_connect (we_debug.c:8447) reads the helper script's name up to the array's 80 bytes
+ARRAY|we_debug.c|(file scope)|e_d_tty|a terminal's device name (ttyname_r, a pty slave), set by two readers: e_d_program_tty_name refuses a name that does not fit, and e_d_read_tty_name (we_debpath.c) reads the helper script's name and refuses one the array cannot hold
 QUOTE|we_ai_ws.c|ws_commit_changeset_steps|the commit message, a sentence the user wrote, not a path
 
 # --- COPY ---
