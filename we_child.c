@@ -3814,14 +3814,46 @@ int wpe_child_wake_fd(void)
 }
 
 /**
+ * wpe_child_owes_end_to_group - Has the slot's leader been reaped, its end
+ * not yet reported, with its group's end still to be carried out?
+ * @w: a slot.
+ *
+ * The gap between the handler's reap and the loop's report: the leader is
+ * gone, so no ladder of its own runs, and its group's record has not met
+ * its leader's end yet, so it does not say "ending" either.  The end is
+ * still owed when the group has someone left and either an end was asked of
+ * the leader (the report will carry it on to the group) or the start's policy
+ * ends the group with its leader.  Without this a quit in the gap would find
+ * nothing ending and leave that group running.
+ * Return: 1 when the editor's own end must still wait for this slot's group.
+ */
+static int wpe_child_owes_end_to_group(const WpeChildSlot *w)
+{
+ const WpeChildRest *r;
+ const WpeChild *c = w->child;
+
+ if (!w->pid || !w->ended)
+  return(0);
+ r = wpe_child_rest_find(w->pid);
+ if (!r || wpe_child_rest_empty(r))
+  return(0);
+ if (c && (c->end_stage == WPE_CHILD_END_POLITE || c->end_stage == WPE_CHILD_END_KILL))
+  return(1);
+ return(r->policy == WPE_CHILD_REST_WITH_LEADER);
+}
+
+/**
  * wpe_child_ending - How many children are being ended and not gone yet.
  *
  * The editor's own end waits, within its bound, until this is 0, so a
  * language server or a build server that ignores SIGTERM does not outlive
  * the editor.
  * Return: the number of ladders still running, groups whose rest is still
- * to be killed included.  A group that has emptied since is looked at first
- * and does not count, so the wait ends the moment nothing is left.
+ * to be killed included, and groups of a leader reaped but not yet reported
+ * whose end is owed.  A group that has emptied since is looked at first
+ * and does not count, so the wait ends the moment nothing is left.  Each
+ * group counts once: through its leader's slot until the report, through its
+ * record after it.
  */
 int wpe_child_ending(void)
 {
@@ -3830,7 +3862,8 @@ int wpe_child_ending(void)
  wpe_child_rest_look_all();
  for (i = 0; i < WPE_CHILD_MAX; i++)
  {
-  if (wpe_child_in_ladder(&wpe_child_table[i]))
+  if (wpe_child_in_ladder(&wpe_child_table[i]) ||
+      wpe_child_owes_end_to_group(&wpe_child_table[i]))
    n++;
  }
  for (i = 0; i < WPE_CHILD_REST_MAX; i++)

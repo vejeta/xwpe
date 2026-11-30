@@ -56,7 +56,11 @@
 #define DID_NOT_END        "did not end"
 #define NOT_STARTED        "not started"
 #define LOOP_SLICE_MS      20
-#define SLACK_MS           700   /* the loop's slack on a loaded machine */
+#define SLACK_BASE_MS      700   /* the loop's slack on an unloaded machine */
+#define SLACK_MS           test_scaled_ms(SLACK_BASE_MS)   /* a wait's slack on a loaded machine */
+/* An upper bound on "soon after" stays unscaled: scaled, it would let a late
+ * end pass for an on-time one. */
+#define SLACK_BOUND_MS     SLACK_BASE_MS
 #define END_RETURNS_MS     50    /* wpe_child_end must not wait */
 #define TIMER_DUE_MS       100   /* a timer set before the end */
 #define QUICK_STARTS       20
@@ -343,7 +347,7 @@ static void test_a_child_that_ignores_sigterm_is_killed_after_the_grace(void)
 	         WIFSIGNALED(r.status) && WTERMSIG(r.status) == SIGKILL);
 	chk_true("not before the grace", took >= WPE_CHILD_END_GRACE_MS);
 	chk_true("soon after the grace",
-	         took < WPE_CHILD_END_GRACE_MS + SLACK_MS);
+	         took < WPE_CHILD_END_GRACE_MS + SLACK_BOUND_MS);
 	close_ends(&r);
 }
 
@@ -377,7 +381,7 @@ static void test_end_returns_at_once_and_the_loop_keeps_running(void)
 	while (!timer_fired && now_ms() < deadline)
 		wpe_fd_poll(LOOP_SLICE_MS);
 	chk("the timer fired", timer_fired, 1);
-	chk_true("on time", timer_at - t0 < TIMER_DUE_MS + SLACK_MS);
+	chk_true("on time", timer_at - t0 < TIMER_DUE_MS + SLACK_BOUND_MS);
 	chk("the child is still being ended", r.calls, 0);
 	wpe_child_end(&r.c, SIGTERM);
 	loop_until_ended(&r, 1, SLACK_MS);
@@ -821,7 +825,7 @@ static void test_a_group_the_editor_did_not_start_is_never_signalled(void)
 	chk_true("it is not signalled", !child_pid_ended(stranger));
 	chk("and the owner says nothing of it is its", wpe_child_ending(), 0);
 	kill_group_known(stranger);
-	test_wait_child(stranger, SLACK_MS);
+	test_wait_child(stranger, SLACK_BASE_MS);   /* scaled by the helper */
 }
 
 /* A leader that ends by itself while a member of its group runs on leaves its
@@ -897,7 +901,36 @@ static void test_an_ending_group_that_emptied_is_not_waited_for(void)
 	chk_true("the member's pid", member > 0);
 	wpe_child_end(&r.c, SIGTERM);
 	loop_until_ended(&r, 1, SLACK_MS);
+	chk("the shell's end was reported", r.calls, 1);
 	chk("its end is on the ladder", wpe_child_ending(), 1);
+	kill_known(member);
+	until_gone(member);
+	chk("once the member is gone nothing is left to wait for", wpe_child_ending(), 0);
+	close_ends(&r);
+}
+
+/* A leader whose end was asked, reaped by the handler and not yet reported
+ * (what a slow runner does between the reap and the loop's next turn), has
+ * a group that still runs: the editor's own end must still wait for it.  The
+ * hold keeps the order the same on any machine. */
+static void test_an_end_reaped_and_not_yet_reported_is_still_owed(void)
+{
+	static Run r;
+	pid_t member;
+	sigset_t saved;
+
+	chk("start", start_sh(&r, MEMBER_DEAF_TO_TERM), 0);
+	member = read_pid(r.c.out_fd);
+	chk_true("the member's pid", member > 0);
+	WpeChildSignalBlock(&saved);
+	wpe_child_end(&r.c, SIGTERM);
+	until_exited(r.c.pid);
+	WpeChildSignalRestore(&saved);        /* the handler reaps it; the loop has not reported it */
+	chk("nothing has been reported", r.calls, 0);
+	chk("its group's end is still owed", wpe_child_ending(), 1);
+	loop_until_ended(&r, 1, SLACK_MS);
+	chk("the shell's end was reported", r.calls, 1);
+	chk("and still owed after the report", wpe_child_ending(), 1);
 	kill_known(member);
 	until_gone(member);
 	chk("once the member is gone nothing is left to wait for", wpe_child_ending(), 0);
@@ -972,7 +1005,7 @@ static void test_a_child_no_record_can_follow_is_killed_and_its_group_followed(v
 	wpe_child_detached_fill_for_test(0);
 	chk("the caller's record holds no process", r.c.pid, 0);
 	/* No slot follows the leader any more: its reaping is the test's. */
-	test_wait_child(leader, SLACK_MS);
+	test_wait_child(leader, SLACK_BASE_MS);   /* scaled by the helper */
 	deadline = now_ms() + WPE_CHILD_END_KILL_MS + SLACK_MS;
 	while (!wpe_child_rest_gone(leader) && now_ms() < deadline)
 		wpe_fd_poll(LOOP_SLICE_MS);
@@ -2048,7 +2081,7 @@ static void test_capture_ends_a_command_at_its_deadline_with_a_status(void)
 	chk_true("by SIGKILL", WIFSIGNALED(status) &&
 		 WTERMSIG(status) == SIGKILL);
 	chk_true("not before the deadline", took >= CAPTURE_DEADLINE_MS);
-	chk_true("and soon after it", took < CAPTURE_DEADLINE_MS + SLACK_MS);
+	chk_true("and soon after it", took < CAPTURE_DEADLINE_MS + SLACK_BOUND_MS);
 	chk_true("the loop's timers ran meanwhile", ticks_during_capture > 3);
 	chk_true("what it said before is kept", !strcmp(out, "before\n"));
 	chk_true("not a success", !wpe_capture_succeeded(ran, status));
@@ -2154,7 +2187,7 @@ static void test_a_slow_capture_is_named_with_its_deadline(void)
 	took = now_ms() - t0;
 	chk("a slow one is ended at its deadline", ran, WPE_CAPTURE_TIMED_OUT);
 	chk_true("not before it", took >= SLOW_DEADLINE_MS);
-	chk_true("and soon after it", took < SLOW_DEADLINE_MS + SLACK_MS);
+	chk_true("and soon after it", took < SLOW_DEADLINE_MS + SLACK_BOUND_MS);
 	if (strcmp(said, SLOW_SAYS) != 0)
 		printf("  said: '%s'\n", said);
 	chk_true("named with its deadline", !strcmp(said, SLOW_SAYS));
@@ -2405,6 +2438,72 @@ static void end_left(Run *r, pid_t member)
 	close_ends(r);
 }
 
+/* A helper whose leader is reaped and not yet reported: its policy ends the
+ * group with the leader, so the end is owed before the report (nothing asked
+ * it yet) and after it (the ladder), and the editor's own end waits for both. */
+static void test_a_helpers_end_is_owed_between_the_reap_and_the_report(void)
+{
+	static Run r;
+	pid_t member;
+	sigset_t saved;
+
+	WpeChildSignalBlock(&saved);
+	chk("start", start_with(&r, LEADER_LEAVES_DEAF_MEMBER, WPE_CHILD_REST_WITH_LEADER), 0);
+	until_exited(r.c.pid);
+	WpeChildSignalRestore(&saved);        /* the handler reaps it; the loop has not reported it */
+	chk("nothing has been reported", r.calls, 0);
+	chk("its group's end is owed before the report", wpe_child_ending(), 1);
+	member = read_pid(r.c.out_fd);
+	chk_true("the member's pid", member > 0);
+	loop_until_ended(&r, 1, SLACK_MS);
+	chk("the shell's end was reported", r.calls, 1);
+	chk("and owed after it", wpe_child_ending(), 1);
+	end_left(&r, member);
+}
+
+/** nothing_owed_within - Ask the owner, without running the loop (so no end
+ * is reported meanwhile), until it says no end is owed, at most @ms.  A member
+ * that was killed shows in its group until the system has reaped it, which
+ * the owner's question is the one to see.
+ * Return: 1 when wpe_child_ending() came to 0. */
+static int nothing_owed_within(long ms)
+{
+	long left = ms;
+
+	while (wpe_child_ending() != 0 && left > 0) {
+		test_sleep_ms(TEST_WAIT_STEP_MS);
+		left -= TEST_WAIT_STEP_MS;
+	}
+	return wpe_child_ending() == 0;
+}
+
+/* A leader whose end was asked, reaped and not yet reported, whose group has
+ * emptied since: nothing is left to wait for, so the editor's own end does not
+ * wait for a report that carries nothing. */
+static void test_an_emptied_group_is_not_owed_between_the_reap_and_the_report(void)
+{
+	static Run r;
+	pid_t member;
+	sigset_t saved;
+
+	chk("start", start_sh(&r, MEMBER_DEAF_TO_TERM), 0);
+	member = read_pid(r.c.out_fd);
+	chk_true("the member's pid", member > 0);
+	WpeChildSignalBlock(&saved);
+	wpe_child_end(&r.c, SIGTERM);
+	until_exited(r.c.pid);
+	kill_known(member);
+	chk_true("the member is gone", test_wait_gone(member, SLACK_MS));
+	WpeChildSignalRestore(&saved);        /* the handler reaps it; the loop has not reported it */
+	chk("nothing has been reported", r.calls, 0);
+	chk_true("nothing is owed before the report", nothing_owed_within(SLACK_MS));
+	chk("and still nothing has been reported", r.calls, 0);
+	loop_until_ended(&r, 1, SLACK_MS);
+	chk("the shell's end was reported", r.calls, 1);
+	chk("and nothing after it", wpe_child_ending(), 0);
+	close_ends(&r);
+}
+
 /* A spec that names no policy, or no reach, is refused before anything
  * runs: nothing says what becomes of what its group would leave. */
 static void test_a_start_that_says_nothing_of_what_it_leaves_is_refused(void)
@@ -2607,7 +2706,7 @@ static void test_a_child_given_up_on_has_its_group_killed_not_kept(void)
 	chk_true("as one given up on", r.how == WPE_CHILD_ENDED_UNKNOWN);
 	chk_true("the owner said it did not end", strstr(said, DID_NOT_END) != NULL);
 	chk_true("the group was killed", traced_rest(leader, "killed"));
-	test_wait_child(leader, SLACK_MS);   /* the zombie the held signal left */
+	test_wait_child(leader, SLACK_BASE_MS);   /* scaled by the helper; the zombie the held signal left */
 	chk("once it is reaped the group is gone", wpe_child_rest_gone(leader), 1);
 	close_ends(&r);
 	trace_end();
@@ -2719,6 +2818,9 @@ int main(int argc, char **argv)
 	test_a_group_left_running_keeps_its_record_until_a_look_finds_it_empty();
 	test_the_editors_end_reaches_an_ending_group_and_spares_a_left_one();
 	test_an_ending_group_that_emptied_is_not_waited_for();
+	test_an_end_reaped_and_not_yet_reported_is_still_owed();
+	test_a_helpers_end_is_owed_between_the_reap_and_the_report();
+	test_an_emptied_group_is_not_owed_between_the_reap_and_the_report();
 	test_take_end_delivers_the_end_without_a_callback();
 	test_a_child_no_record_can_follow_is_killed_and_its_group_followed();
 	test_a_reaped_leader_unfollowed_still_has_its_group_killed();
