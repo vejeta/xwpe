@@ -15,6 +15,7 @@ import os
 import time
 
 import gui_owner
+import program_gate
 from wpe_driver import WpeSession, WAIT_SCALE
 
 CTRL_F9 = "\033[20;5~"            # Run
@@ -32,8 +33,9 @@ TYPED_BYTES = 400000              # far more than a raw terminal queues
 CHUNK = 512
 TYPE_S = 20                       # the longest the typing may take
 
-# Starts twenty short processes that end during the run, waits for them and
-# exits with a code of its own.
+# Starts twenty processes that wait at the gate's line, so they end during
+# the run, all of them at the moment the row opens it; the program waits for
+# them and exits with a code of its own.
 SRC_BURST = r'''
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,7 +45,10 @@ int main(void)
 {
     int i;
     for (i = 0; i < %(burst)d; i++)
-        if (fork() == 0) { usleep(20000 + 3000 * i); _exit(0); }
+        if (fork() == 0) {
+@@GATE@@
+            _exit(0);
+        }
     while (wait(NULL) > 0)
         ;
     printf("done\n");
@@ -137,8 +142,13 @@ def test_run_with_a_pty_reports_the_exit_status_when_the_reaper_got_there_first(
     """Ctrl-F9 on a program that starts twenty processes ending during the
     run and exits with code 5: Messages reports Return-Code: 5, though the
     editor's child reaper takes many ends in the same moments."""
-    with WpeSession(str(tmp_path), SRC_BURST, filename="t.c", wait=1.5) as w:
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill_markers(SRC_BURST, "c"),
+                    filename="t.c", wait=1.5) as w:
         w.key(CTRL_F9, delay=0.5)
+        assert gate.arrived(w, 1, RUN_END_S), \
+            "the program's helpers never reached the gate:\n%s" % _screen(w)
+        gate.open(1)                     # the helpers all end at once
         assert _wait_for(w, lambda: RETURN_LINE % EXIT_CODE in _screen(w),
                          RUN_END_S), \
             "the program's own exit code should be reported:\n%s" % _screen(w)

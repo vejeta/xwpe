@@ -18,6 +18,7 @@ import pytest
 
 import gui_owner
 import procinfo
+import program_gate
 from wpe_driver import WpeSession, ALT, WPE_BIN
 
 LSP_ALT_Q = "\033q"
@@ -29,7 +30,15 @@ SEED_C_SOURCE = "int main(void){return 0;}\n"
 FILES_F3 = "\033OR"
 CTRL_C = "\x03"
 CTRL_C_SETTLE_S = 2.0
-LOOPING_SCRIPT = "#!/bin/sh\necho $$ > script.pid\nwhile :; do sleep 1; done\n"
+# A script that writes its PID and then waits at the gate's line: it runs
+# until the terminal's Ctrl-C stops it.
+LOOPING_SCRIPT = ("#!/bin/sh\necho $$ > script.pid\n"
+                  + program_gate.STAY_MARKER + "\n")
+# A stand-in language server that writes its PID and then waits at the gate's
+# line: alive for as long as the row needs, and out of the terminal's process
+# group, so the Ctrl-C meant for the script does not reach it.
+SLEEPING_SERVER = ("#!/bin/sh\necho $$ > %s\n"
+                   + program_gate.STAY_MARKER + "\n")
 
 
 def _ai_build():
@@ -140,9 +149,11 @@ def test_ctrl_c_that_stops_a_script_leaves_the_language_server_running(
     bindir.mkdir()
     server_pid = tmp_path / "server.pid"
     script_pid = tmp_path / "script.pid"
+    gate = program_gate.ProgramGate(tmp_path)
     _write_executable(str(bindir / "clangd"),
-                      "#!/bin/sh\necho $$ > %s\nexec sleep 300\n" % server_pid)
-    _write_executable(str(tmp_path / "run.sh"), LOOPING_SCRIPT)
+                      gate.fill_markers(SLEEPING_SERVER % server_pid, "sh"))
+    _write_executable(str(tmp_path / "run.sh"),
+                      gate.fill_markers(LOOPING_SCRIPT, "sh"))
     env = {"PATH": "%s:%s" % (bindir, os.environ.get("PATH", ""))}
     with WpeSession(str(tmp_path), SEED_C_SOURCE, filename="demo.c",
                     wait=1.5, env_extra=env) as w:

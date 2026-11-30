@@ -101,18 +101,18 @@ tests/test_block.py WS=3
 tests/test_block_asan.py WS=3
 tests/test_bsp_start.py WS=2
 tests/test_buffer_owner.py WS=9
-tests/test_child_ends.py WE=3 WF=2 WS=8
-tests/test_child_signals.py WF=1 WS=4
-tests/test_child_writes.py WF=1 WS=2
+tests/test_child_ends.py WE=3 WS=8
+tests/test_child_signals.py WS=4
+tests/test_child_writes.py WS=2
 tests/test_clangd_blanklines.py WS=2
 tests/test_clangd_lsp.py WS=13
 tests/test_compile.py WS=3
 tests/test_compile_and_messages.py WS=4
 tests/test_crash_file.py WS=2
 tests/test_debug_prefix_after_end.py WS=2
-tests/test_debugger_chain_outcome.py WD=1 WF=1
-tests/test_debugger_dies_with_editor.py WD=1 WF=1 WS=3
-tests/test_debugger_ends.py WF=1 WS=5
+tests/test_debugger_chain_outcome.py WD=1
+tests/test_debugger_dies_with_editor.py WD=1 WS=3
+tests/test_debugger_ends.py WS=5
 tests/test_debugger_integration.py WD=9 WE=2 WF=46 WS=12
 tests/test_debugger_watchdog.py WE=2 WS=12
 tests/test_describe_children.py WS=3
@@ -150,7 +150,7 @@ tests/test_modern_keys.py WE=1 WS=2
 tests/test_mouse_sgr_raw.py WS=1
 tests/test_mouse_tracking.py WS=3
 tests/test_opt_dialog_place.py WD=1
-tests/test_other_child_signals.py WF=2 WS=2
+tests/test_other_child_signals.py WS=2
 tests/test_overwrite_question.py WS=9
 tests/test_popup_close_button.py WS=5
 tests/test_position_writers.py WS=3
@@ -161,7 +161,7 @@ tests/test_project_persist.py WS=3
 tests/test_project_windows.py WE=1 WS=4
 tests/test_python_lsp.py WS=4
 tests/test_readonly_marker.py WS=3
-tests/test_run_ends.py WF=1 WS=4
+tests/test_run_ends.py WS=4
 tests/test_run_kind.py WS=1
 tests/test_rust_dap.py WS=1
 tests/test_rust_lsp.py WS=2

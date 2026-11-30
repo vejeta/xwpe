@@ -23,6 +23,7 @@ import time
 import pytest
 
 import procinfo
+import program_gate
 from wpe_driver import WpeSession, WAIT_SCALE
 from test_debugger_integration import (
     A68_PAUSE_BREAK_LINE, A68_PAUSE_PROG, DAP_GO_PROG, DLV_PIDFILE,
@@ -82,30 +83,36 @@ def test_pdb_does_not_outlive_a_killed_editor(tmp_path):
 
 REVERSE_TCP_START_TIMEOUT_S = 60     # the stand-in must not be ended first
 
-# A dlv stand-in that dials back in, writes its PID down and then sleeps,
-# whatever happens to its connection: only a hangup or a signal ends it.
+# A dlv stand-in that dials back in, writes its PID down and then waits at
+# the gate's line, whatever happens to its connection: only a hangup or a
+# signal ends it.
 SLEEPING_DLV = r'''#!%(python)s -I
 import os, socket, sys, time
+
+def stay():
+@@STAY@@
+
 with open(%(pidfile)r, "w") as f:
     f.write(str(os.getpid()))
 addr = [a for a in sys.argv if a.startswith("--client-addr=")][0]
 host, port = addr.split("=", 1)[1].rsplit(":", 1)
 conn = socket.create_connection((host, int(port)))
-while True:
-    time.sleep(60)
+stay()
 '''
 
 
 # @scenario SC-debug-17
 def test_a_reverse_tcp_adapter_does_not_outlive_a_killed_editor(tmp_path):
-    """The adapter that dials back in (Go's dlv, here a stand-in that
-    sleeps whatever happens to its connection) is gone after the editor is
+    """The adapter that dials back in (Go's dlv, here a stand-in that waits
+    at a gate whatever happens to its connection) is gone after the editor is
     killed.  It used to hold the master of its own terminal, so no hangup
     ever reached it."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    _write_script(bindir / "dlv", SLEEPING_DLV % {
-        "python": sys.executable, "pidfile": str(tmp_path / DLV_PIDFILE)})
+    gate = program_gate.ProgramGate(tmp_path)
+    standin = SLEEPING_DLV % {"python": sys.executable,
+                              "pidfile": str(tmp_path / DLV_PIDFILE)}
+    _write_script(bindir / "dlv", gate.fill_markers(standin, "py"))
     env = {"PATH": str(bindir) + ":" + os.environ.get("PATH", ""),
            "XWPE_DEBUG_START_TIMEOUT": str(REVERSE_TCP_START_TIMEOUT_S)}
     with WpeSession(str(tmp_path), DAP_GO_PROG, filename="main.go",

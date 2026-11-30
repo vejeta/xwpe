@@ -22,6 +22,7 @@ import sys
 import pytest
 
 import procinfo
+import program_gate
 from wpe_driver import WpeSession, wait_screen
 from test_startplan_debug import (CTRL_G, SEED_C, RUN_IT, USE_MINE, RAN_WAIT, SETTLE,
                                   _debug_box, _screen, _wait)
@@ -168,15 +169,19 @@ def test_pdb_a_pdbrc_of_the_home_that_reads_the_terminal_is_said_at_the_start(tm
 
 F7 = "\033[18~"
 F8 = "\033[19~"
+# f() prints what looks like pdb's own prompt and then waits at the gate's
+# line, so it stays silent for as long as the row leaves it there and the
+# editor's quiet time always runs out while the watch is unanswered.
 SEED_LOOKS_LIKE_A_PROMPT = (
+    "import os, time\n"
     "def f():\n"
     "    print('>>> ', end='', flush=True)\n"
-    "    __import__('time').sleep(1.5)\n"
+    "    " + program_gate.MARKER + "\n"
     "    return 7\n"
     "x = 1\n"
     "x = 2\n"
     "x = 3\n")
-STOP_LINE = 6
+STOP_LINE = 6           # x = 1
 
 
 def _pdb_pids(s):
@@ -194,7 +199,9 @@ def test_pdb_left_at_another_prompt_at_a_stop_refuses_every_resume(tmp_path):
     A key kept for later would never run, since the engine never answers
     again."""
     folder = PdbFolder(tmp_path)
-    with folder.session(seed=SEED_LOOKS_LIKE_A_PROMPT) as s:
+    gate = program_gate.ProgramGate(tmp_path)
+    with folder.session(seed=gate.fill(SEED_LOOKS_LIKE_A_PROMPT, "py",
+                                       fixed_pass=1)) as s:
         for _ in range(STOP_LINE - 1):
             s.key("\033OB", delay=0.1)
         s.key(CTRL_G, "b", delay=0.4)
@@ -208,6 +215,7 @@ def test_pdb_left_at_another_prompt_at_a_stop_refuses_every_resume(tmp_path):
         assert _wait(lambda: any("with its >>> prompt" in l
                                  for l in _traced(folder, "debugger said")), PROMPT_S), \
             _screen(s)
+        gate.open(1)                       # f() answers at last
         s._drain(2.5)                      # pdb's own prompt comes late, unread
         for key in (F7, F8, CTRL_G + "r"):
             s.key(key, delay=0.3)

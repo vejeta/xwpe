@@ -28,6 +28,7 @@ import pytest
 
 import gui_owner
 import procinfo
+import program_gate
 from wpe_driver import WpeSession, ALT, WPE_BIN, WAIT_SCALE
 from test_debugger_integration import (C_PROG, JAVA_PROG, _children, _need,
                                        _start_c_session, _start_java_session,
@@ -264,19 +265,22 @@ def test_run_program_starts_with_sigint_and_sigpipe_default(tmp_path):
                                       masks.read_text())
 
 
-# A program that writes its PID and then loops until it is stopped.
+# A program that writes its PID and then waits at the gate's line until it is
+# stopped.  Its stream is not called `o`: the gate line declares one.
 LOOP_PROG = ('#include <stdio.h>\n#include <unistd.h>\n'
-             'int main(void){FILE*o=fopen("loop.pid","w");'
-             'fprintf(o,"%d",(int)getpid());fclose(o);'
-             'for(;;)usleep(100000);return 0;}\n')
+             'int main(void){FILE*pidfile=fopen("loop.pid","w");'
+             'fprintf(pidfile,"%d",(int)getpid());fclose(pidfile);\n'
+             + program_gate.STAY_MARKER + '\nreturn 0;}\n')
 
 
 # @scenario SC-compile-03
 def test_ctrl_c_stops_the_program_ctrl_f9_runs(tmp_path):
-    """The run says "Ctrl-C to stop": Ctrl-C ends a program that loops."""
+    """The run says "Ctrl-C to stop": Ctrl-C ends a program that waits."""
     _need("gcc")
     pidfile = tmp_path / "loop.pid"
-    with WpeSession(str(tmp_path), LOOP_PROG, filename="l.c", wait=1.5) as w:
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill_markers(LOOP_PROG, "c"),
+                    filename="l.c", wait=1.5) as w:
         w.key(CTRL_F9, delay=0.5)
         assert _wait_for_file(w, str(pidfile), FILE_TIMEOUT_S), \
             "Run never started the program"

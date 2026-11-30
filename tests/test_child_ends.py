@@ -27,6 +27,7 @@ import time
 
 import gui_owner
 import procinfo
+import program_gate
 from wpe_driver import WpeSession, WAIT_SCALE
 
 ALT_C = "\033c"                   # Compile
@@ -181,6 +182,9 @@ signal.signal(signal.SIGTERM, signal.SIG_IGN)
 here = %(dir)r
 me = os.getpid()
 
+def stay():
+@@STAY@@
+
 def note(prefix, pid):
     with open(os.path.join(here, "%%s%%d.pid" %% (prefix, me)), "w") as fh:
         fh.write(str(pid))
@@ -189,8 +193,8 @@ helper = os.fork()
 if helper == 0:
     os.close(0)
     os.close(1)
-    while True:
-        time.sleep(1)
+    stay()
+    os._exit(0)
 note(%(helper)r, helper)
 note(%(server)r, me)
 
@@ -222,8 +226,7 @@ while True:
         answer(msg["id"], {"capabilities": {}})
     elif msg.get("method") == "shutdown":
         answer(msg["id"], None)
-while True:
-    time.sleep(1)
+stay()
 '''
 
 
@@ -244,14 +247,19 @@ def _pids(tmp_path, prefix):
     return [pid for _, pid in sorted(found) if pid > 0]
 
 
+def _clangd_text(tmp_path):
+    """The stand-in server's script, with the row's own folder in it."""
+    return FAKE_CLANGD % {"python": sys.executable, "dir": str(tmp_path),
+                          "server": SERVER_PID_PREFIX,
+                          "helper": HELPER_PID_PREFIX}
+
+
 def _server_env(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
+    gate = program_gate.ProgramGate(tmp_path)
     _write_executable(str(bindir / "clangd"),
-                      FAKE_CLANGD % {"python": sys.executable,
-                                     "dir": str(tmp_path),
-                                     "server": SERVER_PID_PREFIX,
-                                     "helper": HELPER_PID_PREFIX})
+                      gate.fill_markers(_clangd_text(tmp_path), "py"))
     return {"PATH": "%s:%s" % (bindir, os.environ.get("PATH", "")),
             "XWPE_LSP_NO_EAGER": "1"}
 
@@ -362,12 +370,15 @@ def _wait_for_gone(pids, timeout):
 # outlive the language server.  Its PID goes in DAEMON_PID.
 FAKE_METALS_WITH_DAEMON = r'''#!%(python)s -I
 import json, os, sys, time
+
+def stay():
+@@STAY@@
+
 daemon = os.fork()
 if daemon == 0:
     os.close(0)
     os.close(1)
-    for _ in range(%(lives)d):
-        time.sleep(1)
+    stay()
     os._exit(0)
 with open(os.environ["DAEMON_PID"], "w") as fh:
     fh.write(str(daemon))
@@ -400,7 +411,6 @@ while True:
     elif msg.get("method") == "shutdown":
         answer(msg["id"], None)
 '''
-DAEMON_LIVES_S = 60               # far longer than the row
 DAEMON_START_S = 20
 SHARED_DAEMON_CHECK_S = GRACE_S + KILL_GRACE_S + GONE_MARGIN_S
 SETUP_IDE_DONE = "#!/bin/sh\nexit 0\n"
@@ -409,10 +419,12 @@ SETUP_IDE_DONE = "#!/bin/sh\nexit 0\n"
 def _metals_daemon_env(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
+    gate = program_gate.ProgramGate(tmp_path)
     _write_executable(str(bindir / "scala-cli"), SETUP_IDE_DONE)
     _write_executable(str(bindir / "metals"),
-                      FAKE_METALS_WITH_DAEMON % {"python": sys.executable,
-                                                 "lives": DAEMON_LIVES_S})
+                      gate.fill_markers(
+                          FAKE_METALS_WITH_DAEMON % {"python": sys.executable},
+                          "py"))
     return {"PATH": "%s:%s" % (bindir, os.environ.get("PATH", "")),
             "XWPE_LSP_NO_EAGER": "1",
             "DAEMON_PID": str(tmp_path / "daemon.pid")}
@@ -463,13 +475,11 @@ SCALA_SEED = "object A { def main(a: Array[String]): Unit = () }\n"
 def _scala_setup_env(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
+    gate = program_gate.ProgramGate(tmp_path)
     _write_executable(str(bindir / "scala-cli"),
                       FAKE_SCALA_CLI % {"sleep": SETUP_SLEEP_S})
     _write_executable(str(bindir / "metals"),
-                      FAKE_CLANGD % {"python": sys.executable,
-                                     "dir": str(tmp_path),
-                                     "server": SERVER_PID_PREFIX,
-                                     "helper": HELPER_PID_PREFIX})
+                      gate.fill_markers(_clangd_text(tmp_path), "py"))
     return {"PATH": "%s:%s" % (bindir, os.environ.get("PATH", "")),
             "XWPE_LSP_NO_EAGER": "1",
             "SETUP_PID": str(tmp_path / "setup.pid")}

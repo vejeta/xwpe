@@ -122,7 +122,10 @@ def test_the_editors_exit_ends_the_debugger_and_its_program(tmp_path):
         _end_if_left(pid)
 
 
-# A C program that names its PID and then loops at its breakpoint's line.
+# A C program that names its PID and then waits at the gate's line, so it is
+# still alive at the line its row breaks on.  Its first eight lines are
+# C_PROG's, so C_BREAK_LINE names the same statement in both, and the ninth
+# keeps that statement's variable in use.
 C_LOOP_PROG = (
     "#include <stdio.h>\n"
     "#include <unistd.h>\n"
@@ -132,8 +135,8 @@ C_LOOP_PROG = (
     "  fprintf(fp, \"%%d\\n\", (int)getpid());\n"
     "  fclose(fp);\n"
     "  int x = 3;\n"
-    "  while (x)\n"
-    "    sleep(1);\n"
+    "  if (x)\n"
+    + program_gate.STAY_MARKER + "\n"
     "  return 0;\n"
     "}\n"
 )
@@ -147,7 +150,9 @@ def test_the_editors_exit_ends_gdb_and_its_program(tmp_path):
     gdb was asked to quit."""
     _need("gcc", "gdb")
     prog_pid = gdb = None
-    prog = C_LOOP_PROG % str(tmp_path / PROGRAM_PID_FILE)
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_markers(C_LOOP_PROG % str(tmp_path / PROGRAM_PID_FILE),
+                             "c")
     try:
         with WpeSession(str(tmp_path), prog, filename="p.c",
                         wait=1.5) as w:

@@ -20,6 +20,7 @@ import sys
 import time
 
 import procinfo
+import program_gate
 from wpe_driver import WpeSession, WAIT_SCALE
 
 ALT_Q = "\033q"                   # the language server prefix
@@ -81,8 +82,8 @@ if mode == "close":
     os.close(0)
     note(%(closed)r)
     answer(first["id"], {"capabilities": {}})
-    while True:
-        time.sleep(1)
+@@STAY@@
+    sys.exit(0)
 answer(first["id"], {"capabilities": {}})
 note(%(stopped)r)
 select.select([release], [], [])
@@ -142,13 +143,15 @@ def _stub_pid(tmp_path):
 def _server_env(tmp_path, mode):
     bindir = tmp_path / "bin"
     bindir.mkdir()
+    gate = program_gate.ProgramGate(tmp_path)
+    standin = FAKE_CLANGD % {"python": sys.executable,
+                             "dir": str(tmp_path),
+                             "log": STUB_LOG, "pid": STUB_PID,
+                             "release": STUB_RELEASE,
+                             "stopped": STOPPED_NOTE,
+                             "closed": CLOSED_NOTE}
     _write_executable(str(bindir / "clangd"),
-                      FAKE_CLANGD % {"python": sys.executable,
-                                     "dir": str(tmp_path),
-                                     "log": STUB_LOG, "pid": STUB_PID,
-                                     "release": STUB_RELEASE,
-                                     "stopped": STOPPED_NOTE,
-                                     "closed": CLOSED_NOTE})
+                      gate.fill_markers(standin, "py"))
     return {"PATH": "%s:%s" % (bindir, os.environ.get("PATH", "")),
             "XWPE_LSP_NO_EAGER": "1", "XWPE_STUB_LSP_MODE": mode}
 
