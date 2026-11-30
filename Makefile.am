@@ -513,6 +513,17 @@ check_PROGRAMS += sigstate
 sigstate_SOURCES = tests/sigstate.c
 sigstate_CFLAGS = $(TEST_CFLAGS)
 
+# Holds a state the rows know before they ask: descriptors of every kind, two
+# named threads with a signal mask each, one ignored and one caught signal, its
+# own session and working folder.  It prints what it holds and waits for its
+# input to close, so a row can ask the owner of the process table about the same
+# pid and compare.  Built by `make check`, not run by it; tests/procinfo-record.sh
+# runs it under each system's own tools.
+check_PROGRAMS += procwitness
+procwitness_SOURCES = tests/procwitness.c
+procwitness_CFLAGS = $(TEST_CFLAGS)
+procwitness_LDADD = $(PTHREAD_LIBS)
+
 # The owner of how long a path the editor holds may be (we_path.c): copy,
 # join and cat that refuse instead of cutting, at the boundary of a buffer.
 test_path_SOURCES = tests/test_path.c we_path.c we_fmt.c
@@ -1954,6 +1965,8 @@ EXTRA_DIST = \
   tests/wpe_driver.py \
   tests/host_tools.py \
   tests/procinfo.py \
+  tests/procinfo-record.sh \
+  tests/test_procwitness.py \
   tests/build_config.py \
   tests/test_config_aware_menu.py \
   tests/test_menu_edit.py \

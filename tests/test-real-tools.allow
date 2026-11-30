@@ -19,6 +19,7 @@ tests/test_gui_owner.py T4 1 canary path /nonexistent/agent, a file that does no
 tests/test_keymap_docs.py T1 1 the keymap dump tool built from this tree
 tests/test_modern_keys.py T1 1 the modern-keys dump tool built from this tree
 tests/test_procinfo.py T1 7 stand-ins of the process-table rows
+tests/test_procwitness.py T1 2 the witness the rows start, and the recorder, which runs the system's own ps, lsof, fstat and procstat and so needs the machine's PATH and not the farm's
 tests/test_regex_start_probe.py T1 2 compiles and runs the row's own probe
 tests/test_startplan_gdb_apart.py T1 1 runs gdb (a baseline tool) directly in the row's folder with the machine's PATH and the row's HOME, to see whether its markers fire
 tests/wayland/test_clipboard.py T1 5 wl-copy and wl-paste of the compositor under test
