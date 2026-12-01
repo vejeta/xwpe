@@ -154,7 +154,7 @@ tests/test_overwrite_question.py WS=9
 tests/test_popup_close_button.py WS=5
 tests/test_position_writers.py WS=3
 tests/test_private_modes.py WE=1 WS=4
-tests/test_procinfo.py WF=2 WS=6
+tests/test_procinfo.py WS=6
 tests/test_program_name.py WS=7
 tests/test_project_persist.py WS=3
 tests/test_project_windows.py WE=1 WS=4
@@ -180,7 +180,7 @@ tests/test_startplan.py WS=5
 tests/test_startplan_debug.py WS=3
 tests/test_syntax_algol68.py WS=1
 tests/test_terminal_modes.py WS=2
-tests/test_terminal_owner.py WE=5 WF=1 WS=4
+tests/test_terminal_owner.py WE=5 WS=4
 tests/test_truecolor_console.py WS=3
 tests/test_user_screen.py WS=3
 tests/test_utf8_border.py WS=5

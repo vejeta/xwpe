@@ -298,6 +298,15 @@ def _stub_sleeper(gate, tmp_path):
                          gate.fill_markers(stub_text, "py"))
 
 
+def _stand_in_sleep(gate, tmp_path):
+    """A stand-in named sleep that stays alive via the program gate: the row
+    does not race a clock, the gate's stay holds the program instead."""
+    stub_text = ("#!/bin/sh\n"
+                 "@@STAY@@\n")
+    return _write_script(tmp_path / "bin" / "sleep",
+                         gate.fill_markers(stub_text, "sh"))
+
+
 def _write_binary(path):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(BINARY_MAGIC)
@@ -481,12 +490,14 @@ def test_a_relative_argv0_is_never_looked_up_against_this_processes_folder(
     assert not prog.runs(facts), prog.verdict(facts)
 
 
-def test_children_running_leaves_out_a_grandchild_that_runs_the_program():
-    """The shell is the child; the sleep it started is below it."""
-    child = subprocess.Popen(["sh", "-c", "sleep %d; :" % SLEEP_S],
+def test_children_running_leaves_out_a_grandchild_that_runs_the_program(tmp_path):
+    """The shell is the child; the program it started is below it."""
+    gate = program_gate.ProgramGate(tmp_path)
+    stub = _stand_in_sleep(gate, tmp_path)
+    child = subprocess.Popen(["sh", "-c", "'%s'; :" % str(stub)],
                              start_new_session=True)
     try:
-        prog = procinfo.program("sleep")
+        prog = procinfo.program("sleep", path=str(tmp_path / "bin"))
         deadline = time.time() + GRANDCHILD_WAIT_S
         below = procinfo.descendants_running(os.getpid(), prog)
         while not below and time.time() < deadline:
@@ -496,7 +507,7 @@ def test_children_running_leaves_out_a_grandchild_that_runs_the_program():
     finally:
         os.killpg(child.pid, signal.SIGKILL)
         child.wait()
-    assert below, "the shell started no sleep"
+    assert below, "the shell started no program"
     assert child.pid not in below
     assert direct == [], direct
 
@@ -590,10 +601,12 @@ def test_a_session_asking_for_a_program_not_on_its_path_says_so(tmp_path):
 
 
 def test_running_below_the_editor_leaves_out_what_is_not_below_it(tmp_path):
-    child = subprocess.Popen(["sh", "-c", "sleep %d; :" % SLEEP_S],
+    gate = program_gate.ProgramGate(tmp_path)
+    stub = _stand_in_sleep(gate, tmp_path)
+    child = subprocess.Popen(["sh", "-c", "'%s'; :" % str(stub)],
                              start_new_session=True)
     try:
-        asker = _Asker(_Me(), os.environ["PATH"])
+        asker = _Asker(_Me(), str(tmp_path / "bin"))
         below = _until(lambda: asker.running_below("sleep"), bool)
         direct = asker.running("sleep")
     finally:

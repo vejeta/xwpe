@@ -16,6 +16,7 @@ import stat
 import time
 
 import terminfo
+import program_gate
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_screen
 from test_file_shell import SHELL_ENTRY
@@ -46,7 +47,6 @@ CTRL_F9 = "\x1b[20;5~"
 ALT_F5 = "\x1b[15;3~"
 RUN_S = 20
 SLEEP_MARK = b"SLEEPMARK"
-SLEEP_S = 30
 
 
 def release_string(database):
@@ -175,12 +175,14 @@ def test_the_crash_string_is_what_the_normal_exit_writes(tmp_path):
 
 
 def write_sleeping_shell(workdir):
-    """A SHELL that says it runs and then sleeps, so a signal reaches the
-    editor while the shell has the terminal."""
+    """A SHELL that says it runs and then stays at the program gate, so a
+    signal reaches the editor while the shell has the terminal."""
+    gate = program_gate.ProgramGate(workdir)
     path = os.path.join(workdir, "sleeping-shell.sh")
+    shell_text = ("#!/bin/sh\nprintf '%s\\n'\n@@STAY@@\n"
+                  % SLEEP_MARK.decode())
     with open(path, "w") as fh:
-        fh.write("#!/bin/sh\nprintf '%s\\n'\nexec sleep %d\n"
-                 % (SLEEP_MARK.decode(), SLEEP_S))
+        fh.write(gate.fill_markers(shell_text, "sh"))
     os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
     return path
 
