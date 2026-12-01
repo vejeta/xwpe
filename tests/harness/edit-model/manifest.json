@@ -885,6 +885,13 @@
    "layer": "wayland",
    "test": "tests/wayland/test_menu_search.py::test_change_all_writes_at_every_line_start",
    "status": "new"
+  },
+  {
+   "id": "SC-edit-model-57",
+   "requirement": "The state channel counts only the keys the test sent, not a code the editor raises for itself",
+   "layer": "ncurses",
+   "test": "tests/test_dump_key_count.py::test_a_builds_own_notice_between_two_keys_is_not_counted_as_one",
+   "status": "new"
   }
  ]
 }

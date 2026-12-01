@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The state dump a test reads no longer counts the editor's own notices as
+  keys it sent.  A build ending moves the window the user was in back to the
+  front and the key wait says so with a code of the editor's
+  (WPE_TOP_CHANGED), which no test typed; counting it put the dump's number
+  one ahead of the test, so a row that sent its next key after a build's end
+  was told it had split a key.
 * A window key (Alt-1 and so on) pressed in the project's add-files manager
   now closes the manager with nothing added and brings the window it names
   to the front, open; the next key goes to that window.  It used to close

@@ -7,7 +7,7 @@
    Only the C library is used to write: the dump never draws, never moves
    the cursor and never changes what the editor holds.  It reads the
    windows, their buffers and the search strings, and it counts the keys the
-   display's reader returns. */
+   test sent. */
 
 #include "edit.h"
 #include "we_rowread.h"
@@ -59,7 +59,7 @@ typedef struct
 } DumpBuf;
 
 static int dump_fd = DUMP_FD_NONE;
-static long dump_keys = 0;              /* keys the display's reader returned */
+static long dump_keys = 0;              /* keys the test sent, taken by the reader */
 static long dump_last_seq = DUMP_SEQ_NONE;
 static int dump_autosaved = 0;
 static long dump_says = 0;              /* status lines said since the last dump */
@@ -492,6 +492,34 @@ void wpe_test_dump_idle(void)
 }
 
 /**
+ * dump_return_is_sent_key - Is what the reader returned a key the test sent?
+ * @c: what the display's key reader just returned.
+ *
+ * What the user gains: the count a dump carries keeps meaning "the keys the
+ * test sent", so a test that sent two keys is answered by a dump that says
+ * two and never waits for a key it did not write.  The editor tells itself
+ * things with codes of its own: a build ending moves the window the user was
+ * in back to the front and the wait that noticed it returns WPE_TOP_CHANGED,
+ * a new terminal size returns WPE_RESIZE, a wheel step returns its own code.
+ * The harness sent none of them, so counting one puts the dump's number ahead
+ * of the test, which then reports a key that was split when nothing at all
+ * was typed.
+ *
+ * The rule is the terminal reader's own (we_term.c, e_t_press_counts): a code
+ * of the editor's is not a key unless the reader says it decoded a typed
+ * character.  That second half matters because these codes share their
+ * numeric range with Unicode (U+07D2 is WPE_RESIZE, U+07D8 is
+ * WPE_TOP_CHANGED), so a character the user really typed there still counts.
+ * Return: non-zero when @c counts as a key the test sent.
+ */
+static int dump_return_is_sent_key(int c)
+{
+ if (wpe_key_is_synthetic(c) && !e_input_was_char)
+  return 0;
+ return 1;
+}
+
+/**
  * dump_getch - The display's key reader, with the dump before it blocks.
  *
  * Every key the editor reads, in the text, a prefix, a menu, a dialog or
@@ -505,7 +533,8 @@ static int dump_getch(void)
  if (!dump_keyboard_pending())
   wpe_test_dump_idle();
  c = dump_real_getch();
- dump_keys++;
+ if (dump_return_is_sent_key(c))
+  dump_keys++;
  return c;
 }
 
@@ -523,7 +552,8 @@ static int dump_take_key(int want)
 
  if (c != 0)
  {
-  dump_keys++;
+  if (dump_return_is_sent_key(c))
+   dump_keys++;
   return c;
  }
  if (dump_fd != DUMP_FD_NONE && dump_last_seq != dump_keys)
