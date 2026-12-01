@@ -571,6 +571,7 @@ int main(int argc, char **argv)
  if (cn->mxedt == 0) WpeManager(cn->f[cn->mxedt]);
  do
  {
+  e_window_reap(cn);   /* nothing below holds a window that ended before this turn */
   if (cn->mxedt == 0)
   {
    /* No user windows left: cn->f[0] is the internal clipboard "Buffer" and

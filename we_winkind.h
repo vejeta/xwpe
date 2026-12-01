@@ -32,6 +32,8 @@
 #ifndef WE_WINKIND_H
 #define WE_WINKIND_H
 
+#include <stddef.h>
+
 struct FNST;
 struct CNT;
 struct BFF;
@@ -217,5 +219,74 @@ void e_window_refusal_voice_set(void (*say)(struct FNST *f, const char *action))
    the same address from the allocator. */
 void e_window_stack_changed(void);
 unsigned long e_window_top_count(void);
+
+/* The end of a window.  One owner ends it, so that nothing holds a window
+   that is gone without being told, and nothing reads one by accident.
+   e_window_close ends the window it is given, never another one, and says
+   whether it is gone.  A window that ended is parked, addressable but
+   marked and (under a sanitizer) poisoned, until e_window_reap frees it at
+   a place where no action that could still hold it is on the C stack. */
+typedef enum {
+ WPE_CLOSE_GONE,   /* the window is ended: do not touch it again */
+ WPE_CLOSE_KEPT    /* it stays open: the user kept it at the save question, a
+                      save could not be written, or it is the clipboard
+                      and not shown on the desk */
+} WpeCloseAnswer;
+
+/* What the owner cannot do alone, given once at start by the editor, the way
+   the refusal's voice is: a unit test links the owner with stand-ins.  Each
+   is given the window that is ending, still whole, except unshow and
+   repaint_top, which run once the window is off the stack. */
+typedef struct {
+ /* Bring the window at stack position @num to the top. */
+ void (*raise)(struct FNST *f, int num);
+ /* The questions before the end: save the text? could the project be
+    written?  Return nonzero when the user kept the window. */
+ int (*confirm)(struct FNST *f);
+ /* Free what the kind's payload, names and copies hold.  Return nonzero when
+    the window that is on top afterwards must paint its frame again. */
+ int (*release)(struct FNST *f);
+ /* Give back the picture the window covered. */
+ void (*unshow)(struct FNST *f);
+ /* Paint the frame of the window that is on top now, and refresh. */
+ void (*repaint_top)(struct FNST *top);
+} WpeWindowEnd;
+
+void e_window_end_hooks_set(const WpeWindowEnd *hooks);
+
+/* The notices of an ending window: who keeps a pointer to it lets go (the
+   assistant's tasks, the language server's news).  Told for every kind, once
+   the end is certain and before anything is released. */
+void e_window_notice_hook_set(void (*tell)(struct FNST *f));
+
+/**
+ * e_window_close - End a window, and say whether it is gone.
+ * The window passed is the one that ends, whatever is on top.  NULL and a
+ * window that already ended answer GONE and do nothing (judged by comparing
+ * pointers: the window is not read).  The clipboard's window is never
+ * released.  Shown on the desk (Alt-Y) it is a view: closing it takes the view
+ * off the stack, answers GONE, and the pointer stays good because the
+ * clipboard itself lives on.  Hidden, there is no view to end and it answers
+ * KEPT.  Return: WPE_CLOSE_GONE or WPE_CLOSE_KEPT.
+ */
+WpeCloseAnswer e_window_close(struct FNST *f);
+
+/* Is this window still on the desk?  The clipboard is, always.  The window
+   is never read, so it may be a pointer to a window that ended. */
+int e_window_is_open(const struct CNT *cn, const struct FNST *f);
+
+/* Free the windows that ended.  Called only where no action that could hold
+   one is on the stack: the top of the editor's main loop and just before the
+   editor exits. */
+void e_window_reap(struct CNT *cn);
+
+/* When memory for the list of ended windows runs out an ended window is
+   kept for good, never freed early; this counts them.  The force function
+   makes the next parks behave that way, for a test. */
+size_t e_window_ended_lost(void);
+void e_window_park_failure_force(int on);
+
+/* Free a window that was made and taken back before anyone else saw it. */
+void e_window_discard(struct FNST *f);
 
 #endif /* WE_WINKIND_H */

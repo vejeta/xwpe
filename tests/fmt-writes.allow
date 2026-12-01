@@ -622,7 +622,7 @@ FMT|we_unix.c|wpe_crash_path_init|2|move
 FMT|we_vterm.c|e_vterm_user_screen|1|move
 FMT|we_wayland.c|e_w_refresh|1|move
 FMT|we_wayland.c|wl_conn_lost|2|move
-FMT|we_wind.c|e_close_window|1|move
+FMT|we_wind.c|e_end_confirm|1|move
 FMT|we_wind.c|e_startcmd_add_command|1|move
 FMT|we_wind.c|e_startcmd_add_extra|1|move
 FMT|we_wind.c|e_startcmd_ask|1|move

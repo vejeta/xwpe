@@ -12,6 +12,19 @@
 #include "edit.h"
 #include "we_winkind.h"
 
+/* A sanitizer build poisons a window from its end to its reap, so a touch of
+   an ended window is a report with a stack and not a stale read. */
+#if defined(__SANITIZE_ADDRESS__)
+#define WPE_WINDOW_POISON 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define WPE_WINDOW_POISON 1
+#endif
+#endif
+#ifdef WPE_WINDOW_POISON
+#include <sanitizer/asan_interface.h>
+#endif
+
 /* The block a window's payload lives in.  This is the only file that names
    it, which is the whole point: the three payloads are separate typed
    pointers, so there is no union to reinterpret and a wrong tag cannot turn
@@ -901,4 +914,296 @@ FENSTER *e_action_text_window(FENSTER *f, const char *action)
  if (winkind_say_needs_text)
   winkind_say_needs_text(top ? top : f, action);
  return(NULL);
+}
+
+/* ---- the end of a window ------------------------------------------------ */
+
+/* What the editor gives the owner at start (e_window_end_hooks_set and
+   e_window_notice_hook_set).  Hooks, so the owner links into a unit test
+   alone, as the refusal's voice does. */
+static WpeWindowEnd winkind_end;
+static void (*winkind_tell_ending)(FENSTER *f);
+
+/* The windows that ended and are not freed yet.  The owner's own list: no
+   link field is added to the window. */
+static FENSTER **winkind_ended;
+static size_t winkind_ended_count;
+static size_t winkind_ended_room;
+
+/** The number of windows the list grows by. */
+#define WPE_ENDED_GROWTH 16
+
+/**
+ * e_window_end_hooks_set - Tell the owner what only the editor can do at the
+ * end of a window.
+ * @hooks: the five steps, copied; NULL takes them back.
+ *
+ * What the user gains: closing a window asks the one save question, frees
+ * the kind's payload and repaints the desk the same way whichever way the
+ * window was closed, because one function runs them in one order.
+ */
+void e_window_end_hooks_set(const WpeWindowEnd *hooks)
+{
+ if (hooks)
+  winkind_end = *hooks;
+ else
+  memset(&winkind_end, 0, sizeof(winkind_end));
+}
+
+/**
+ * e_window_notice_hook_set - Tell the owner who must let go of a window that
+ * ends.
+ * @tell: called with the ending window for every kind, or NULL.
+ *
+ * What the user gains: closing a File Manager or a list while an assistant
+ * task was started from it leaves the task nothing to repaint through, as
+ * closing a file already did.
+ */
+void e_window_notice_hook_set(void (*tell)(FENSTER *f))
+{
+ winkind_tell_ending = tell;
+}
+
+/* Is @f on the list of windows that ended?  Only compares pointers: the
+   window is not read, so a poisoned one is never touched. */
+static int window_is_ended(const FENSTER *f)
+{
+ size_t i;
+
+ for (i = 0; i < winkind_ended_count; i++)
+  if (winkind_ended[i] == f)
+   return(1);
+ return(0);
+}
+
+/* Make room for one more ended window.  Return: 0, or -1 when out of memory. */
+static int ended_list_make_room(void)
+{
+ FENSTER **grown;
+ size_t room;
+
+ if (winkind_ended_count < winkind_ended_room)
+  return(0);
+ room = winkind_ended_room + WPE_ENDED_GROWTH;
+ grown = realloc(winkind_ended, room * sizeof(*grown));
+ if (!grown)
+  return(-1);
+ winkind_ended = grown;
+ winkind_ended_room = room;
+ return(0);
+}
+
+/* What an ended window shows to a stale reader: its desk stays valid and
+   every pointer it owned is NULL, so no read of another window's memory
+   follows.  Under a sanitizer the whole window is then poisoned. */
+static void window_mark_ended(FENSTER *f)
+{
+ f->pic = NULL;
+ f->datnam = NULL;
+ f->dirct = NULL;
+ f->c_sw = NULL;
+ f->c_st = NULL;
+ f->held_ = NULL;
+ f->winnum = -1;
+}
+
+static void window_poison(FENSTER *f)
+{
+#ifdef WPE_WINDOW_POISON
+ ASAN_POISON_MEMORY_REGION(f, sizeof(*f));
+#else
+ (void)f;
+#endif
+}
+
+static void window_unpoison(FENSTER *f)
+{
+#ifdef WPE_WINDOW_POISON
+ ASAN_UNPOISON_MEMORY_REGION(f, sizeof(*f));
+#else
+ (void)f;
+#endif
+}
+
+/* Windows that ended when the list could not grow: marked and poisoned like
+   the others but never freed, because a free here would give a holder of the
+   pointer another window's memory.  A few hundred bytes lost when memory is
+   already out is the price. */
+static size_t winkind_ended_lost;
+static int winkind_force_park_failure;
+
+/**
+ * e_window_ended_lost - How many ended windows were kept for good because the
+ * list of ended windows could not grow.
+ */
+size_t e_window_ended_lost(void)
+{
+ return(winkind_ended_lost);
+}
+
+/**
+ * e_window_park_failure_force - Make the next parks behave as if memory were
+ * out, so a test can check that no ended window is ever freed early.
+ * @on: nonzero to force the failure, 0 to take it back.
+ */
+void e_window_park_failure_force(int on)
+{
+ winkind_force_park_failure = on;
+}
+
+/* Put an ended window on the list.  When the list cannot grow the window is
+   still marked and poisoned but is not freed: it stays addressable for ever
+   and is counted. */
+static void window_park(FENSTER *f)
+{
+ window_mark_ended(f);
+ if (winkind_force_park_failure || ended_list_make_room() != 0)
+ {
+  winkind_ended_lost++;
+  window_poison(f);
+  return;
+ }
+ winkind_ended[winkind_ended_count++] = f;
+ window_poison(f);
+}
+
+/* The window is certain to end and is on top: release it, take it off the
+   stack, count the change, give back what it covered and park it. */
+static void window_end(ECNT *cn, FENSTER *f)
+{
+ int repaint = 0;
+ FENSTER *top;
+
+ if (winkind_tell_ending)
+  winkind_tell_ending(f);
+ if (winkind_end.release)
+  repaint = winkind_end.release(f);
+ (cn->mxedt)--;
+ e_window_stack_changed();       /* another window is on top now */
+ cn->curedt = cn->edt[cn->mxedt];
+ if (winkind_end.unshow)
+  winkind_end.unshow(f);
+ e_window_drop(f);
+ window_park(f);
+ top = e_window_top(cn);
+ if (repaint && top && winkind_end.repaint_top)
+  winkind_end.repaint_top(top);
+}
+
+/* The clipboard shown as a window (Alt-Y) is taken off the stack like any
+   window, but it is the clipboard itself: nothing is asked, told or
+   released, and it is never parked, so its pointer stays good. */
+static void clipboard_view_end(ECNT *cn)
+{
+ FENSTER *view = e_window_top(cn);
+ FENSTER *top;
+
+ (cn->mxedt)--;
+ e_window_stack_changed();       /* another window is on top now */
+ cn->curedt = cn->edt[cn->mxedt];
+ if (winkind_end.unshow)
+  winkind_end.unshow(view);
+ top = e_window_top(cn);
+ if (top && winkind_end.repaint_top)
+  winkind_end.repaint_top(top);
+}
+
+/**
+ * e_window_is_open - Is this window still on the desk?
+ * @cn: the desk; @f: a window, or a pointer to one that ended, or NULL.
+ *
+ * The window is never read, so asking about a window that ended is safe.
+ * What the user gains: a task that waited for a reply asks before it paints
+ * and does nothing for a window the user closed meanwhile.
+ * Return: 1 for a window on the stack and for the clipboard, else 0.
+ */
+int e_window_is_open(const ECNT *cn, const FENSTER *f)
+{
+ if (!cn || !f)
+  return(0);
+ if (f == cn->f[0])
+  return(1);
+ return(e_window_slot(cn, f) > 0);
+}
+
+/**
+ * e_window_close - End a window, and say whether it is gone.
+ * @f: the window to end, whatever is on top; NULL and a window that already
+ * ended answer GONE and are not read.
+ *
+ * What the user gets: Ctrl-W, a close box, a quit and every action that
+ * closes a window end that very window, ask the one save question about the
+ * window the user sees (it is raised first when it is not on top), and the
+ * assistant, the language server and the other holders of the window are told
+ * for every kind of window.  The memory of the ended window is kept, marked,
+ * until e_window_reap, so a caller that still holds the pointer cannot read
+ * another window's data.
+ * The clipboard is the one window that is never released: shown on the desk
+ * (Alt-Y) it is taken off like any window and answers GONE, its pointer
+ * staying good; not shown, there is nothing to end and it answers KEPT.
+ * Return: WPE_CLOSE_GONE, or WPE_CLOSE_KEPT when the window stays: the user
+ * said no at the save question, a save or project list could not be written,
+ * or @f is the clipboard and not on the desk.
+ */
+WpeCloseAnswer e_window_close(FENSTER *f)
+{
+ ECNT *cn;
+ int slot;
+
+ if (!f || window_is_ended(f))
+  return(WPE_CLOSE_GONE);
+ cn = f->ed;
+ slot = e_window_slot(cn, f);
+ if (slot == 0)
+  return(f == cn->f[0] ? WPE_CLOSE_KEPT : WPE_CLOSE_GONE);
+ if (slot != cn->mxedt && winkind_end.raise)
+  winkind_end.raise(f, cn->edt[slot]);
+ if (e_window_top(cn) != f)
+  return(WPE_CLOSE_KEPT);
+ if (f == cn->f[0])
+ {
+  clipboard_view_end(cn);
+  return(WPE_CLOSE_GONE);
+ }
+ if (winkind_end.confirm && winkind_end.confirm(f))
+  return(WPE_CLOSE_KEPT);
+ window_end(cn, f);
+ return(WPE_CLOSE_GONE);
+}
+
+/**
+ * e_window_reap - Free the windows that ended.
+ * @cn: the desk.
+ *
+ * Called only where no action that could hold an ended window is on the C
+ * stack: the top of the editor's main loop, and just before it exits.  What
+ * the user gains: a window the user closed is gone from memory a moment
+ * later, and nothing the editor was in the middle of reads it meanwhile.
+ */
+void e_window_reap(ECNT *cn)
+{
+ size_t i;
+
+ (void)cn;
+ for (i = 0; i < winkind_ended_count; i++)
+ {
+  window_unpoison(winkind_ended[i]);
+  FREE(winkind_ended[i]);
+ }
+ winkind_ended_count = 0;
+}
+
+/**
+ * e_window_discard - Free a window that was made and taken back unseen.
+ * @f: a window no other code has seen; NULL is ignored.
+ *
+ * What the user gains: a file that could not be opened leaves no window
+ * behind.
+ */
+void e_window_discard(FENSTER *f)
+{
+ if (!f)
+  return;
+ e_window_drop(f);
+ FREE(f);
 }

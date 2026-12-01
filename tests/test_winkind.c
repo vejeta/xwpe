@@ -675,9 +675,257 @@ static void check_drop_leaves_nothing_behind(void)
  e_window_drop(&win);
 }
 
+/* ---- the end of a window -------------------------------------------------
+
+   What the user gets: a window that is closed is the window that was named,
+   asked about on screen, let go of by whoever holds it, and gone from the
+   stack; asking again about one that is gone does nothing, and nothing frees
+   its memory until the editor's loop turns.  The owner's steps that need the
+   rest of the editor are given as stand-ins that write down what they were
+   asked, in order. */
+
+#define END_LOG_SIZE 256
+#define END_WINDOWS 3
+
+static char end_log[END_LOG_SIZE];
+static int end_confirm_answer;
+static int end_release_repaints;
+
+static void end_note(const char *step)
+{
+ size_t used = strlen(end_log);
+
+ snprintf(end_log + used, sizeof(end_log) - used, "%s;", step);
+}
+
+static void end_raise(FENSTER *f, int num)
+{
+ ECNT *cn = f->ed;
+ int n;
+ FENSTER *ft;
+ int te;
+
+ end_note("raise");
+ for (n = 1; cn->edt[n] != num; n++)
+  ;
+ ft = cn->f[n];
+ te = cn->edt[n];
+ for (; n < cn->mxedt; n++)
+ {
+  cn->f[n] = cn->f[n + 1];
+  cn->edt[n] = cn->edt[n + 1];
+ }
+ cn->f[n] = ft;
+ cn->edt[n] = te;
+ e_window_stack_changed();
+}
+
+static int end_confirm(FENSTER *f)
+{
+ (void)f;
+ end_note("confirm");
+ return(end_confirm_answer);
+}
+
+static int end_release(FENSTER *f)
+{
+ (void)f;
+ end_note("release");
+ return(end_release_repaints);
+}
+
+static void end_unshow(FENSTER *f)
+{
+ (void)f;
+ end_note("unshow");
+}
+
+static void end_repaint_top(FENSTER *top)
+{
+ (void)top;
+ end_note("repaint");
+}
+
+static void end_notice(FENSTER *f)
+{
+ (void)f;
+ end_note("notice");
+}
+
+static const WpeWindowEnd end_hooks = {
+ end_raise, end_confirm, end_release, end_unshow, end_repaint_top
+};
+
+static FENSTER *end_clipboard;
+static FENSTER *end_win[END_WINDOWS + 1];
+
+/* A desk of the clipboard and three windows, window 3 on top, all made with
+   the allocator the owner frees them with. */
+static void end_desk_make(void)
+{
+ int i;
+
+ desk_reset();
+ end_clipboard = calloc(1, sizeof(FENSTER));
+ end_clipboard->ed = &desk;
+ desk.f[0] = end_clipboard;
+ for (i = 1; i <= END_WINDOWS; i++)
+ {
+  end_win[i] = calloc(1, sizeof(FENSTER));
+  end_win[i]->ed = &desk;
+  end_win[i]->dtmd = DTMD_NORMAL;
+  end_win[i]->winnum = i;
+  desk.f[i] = end_win[i];
+  desk.edt[i] = i;
+ }
+ desk.mxedt = END_WINDOWS;
+ end_log[0] = '\0';
+ end_confirm_answer = 0;
+ end_release_repaints = 1;
+}
+
+/* Take the desk down: free what is still on it, then what ended. */
+static void end_desk_free(void)
+{
+ int i;
+
+ for (i = 1; i <= desk.mxedt; i++)
+  free(desk.f[i]);
+ free(end_clipboard);
+ e_window_reap(&desk);
+ desk_reset();
+}
+
+static void chk_log(const char *what, const char *want)
+{
+ if (strcmp(end_log, want) != 0)
+ {
+  printf("FAIL: %s: got \"%s\" want \"%s\"\n", what, end_log, want);
+  fails++;
+ }
+}
+
+/* U1: the window on top ends in the one order: told, released, off the
+   stack, picture given back, window below repainted. */
+static void check_end_the_top(void)
+{
+ unsigned long before;
+
+ end_desk_make();
+ before = e_window_top_count();
+ chk_int("U1 the top ends", e_window_close(end_win[3]), WPE_CLOSE_GONE);
+ chk_log("U1 the steps run in one order", "confirm;notice;release;unshow;repaint;");
+ chk_int("U1 one window left off the stack", desk.mxedt, END_WINDOWS - 1);
+ chk_int("U1 the change of top is counted", e_window_top_count() > before, 1);
+ chk_int("U1 the ended window is not open", e_window_is_open(&desk, end_win[3]), 0);
+ chk_int("U1 the one under it is open", e_window_is_open(&desk, end_win[2]), 1);
+ end_desk_free();
+}
+
+/* U2: a window under the top is raised, then ended: the window that was on
+   top stays, on top. */
+static void check_end_a_window_under_the_top(void)
+{
+ end_desk_make();
+ chk_int("U2 a window under the top ends", e_window_close(end_win[1]), WPE_CLOSE_GONE);
+ chk_log("U2 raised first", "raise;confirm;notice;release;unshow;repaint;");
+ chk_int("U2 the named window is gone", e_window_is_open(&desk, end_win[1]), 0);
+ chk_ptr("U2 the former top is still on top", e_window_top(&desk), end_win[3]);
+ end_desk_free();
+}
+
+/* U3: NULL and a window never on the desk. */
+static void check_end_nothing(void)
+{
+ FENSTER stranger;
+
+ end_desk_make();
+ memset(&stranger, 0, sizeof(stranger));
+ stranger.ed = &desk;
+ chk_int("U3 NULL is gone", e_window_close(NULL), WPE_CLOSE_GONE);
+ chk_int("U3 a window not on the desk is gone", e_window_close(&stranger), WPE_CLOSE_GONE);
+ chk_log("U3 nothing was done", "");
+ chk_int("U3 no window left the desk", desk.mxedt, END_WINDOWS);
+ chk_int("U3 NULL is not open", e_window_is_open(&desk, NULL), 0);
+ chk_int("U3 a stranger is not open", e_window_is_open(&desk, &stranger), 0);
+ end_desk_free();
+}
+
+/* U4: the clipboard is never ended and always open. */
+static void check_end_the_clipboard(void)
+{
+ end_desk_make();
+ chk_int("U4 the clipboard is kept", e_window_close(end_clipboard), WPE_CLOSE_KEPT);
+ chk_log("U4 nothing was done", "");
+ chk_int("U4 the clipboard is open", e_window_is_open(&desk, end_clipboard), 1);
+ end_desk_free();
+}
+
+/* U4b: the clipboard shown as a window (Alt-Y) is taken off the desk like
+   any window, but nothing is asked, told or released, and it stays good. */
+static void check_end_the_clipboard_view(void)
+{
+ end_desk_make();
+ desk.mxedt = END_WINDOWS + 1;
+ desk.f[desk.mxedt] = end_clipboard;
+ desk.edt[desk.mxedt] = END_WINDOWS + 1;
+ chk_int("U4b the clipboard is open on the desk", e_window_is_open(&desk, end_clipboard), 1);
+ chk_int("U4b a clipboard view is taken off", e_window_close(end_clipboard), WPE_CLOSE_GONE);
+ chk_log("U4b only the view ends", "unshow;repaint;");
+ chk_int("U4b the desk is as before the view", desk.mxedt, END_WINDOWS);
+ chk_int("U4b the clipboard is still open", e_window_is_open(&desk, end_clipboard), 1);
+ chk_int("U4b and still whole", end_clipboard->ed == &desk, 1);
+ end_desk_free();
+}
+
+/* U5: a window that ended is judged without being read, and nothing is done
+   a second time. */
+static void check_end_an_ended_window(void)
+{
+ FENSTER *ended;
+
+ end_desk_make();
+ ended = end_win[3];
+ (void)e_window_close(ended);
+ end_log[0] = '\0';
+ chk_int("U5 an ended window is gone", e_window_close(ended), WPE_CLOSE_GONE);
+ chk_log("U5 nothing was done again", "");
+ chk_int("U5 it is still not open", e_window_is_open(&desk, ended), 0);
+ chk_int("U5 the desk is as it was", desk.mxedt, END_WINDOWS - 1);
+ end_desk_free();
+}
+
+/* U6: a window the user kept stays whole and open. */
+static void check_end_a_kept_window(void)
+{
+ end_desk_make();
+ end_confirm_answer = 1;
+ chk_int("U6 a kept window answers KEPT", e_window_close(end_win[3]), WPE_CLOSE_KEPT);
+ chk_log("U6 asked, nothing released", "confirm;");
+ chk_int("U6 the desk is whole", desk.mxedt, END_WINDOWS);
+ chk_int("U6 the window is open", e_window_is_open(&desk, end_win[3]), 1);
+ chk_ptr("U6 the window is on top", e_window_top(&desk), end_win[3]);
+ end_desk_free();
+}
+
+/* U7: the reap frees what ended and only that: a window still on the desk is
+   whole after it, and a second reap does nothing. */
+static void check_reap_frees_only_the_ended(void)
+{
+ end_desk_make();
+ (void)e_window_close(end_win[3]);
+ e_window_reap(&desk);
+ chk_int("U7 the window under is still open", e_window_is_open(&desk, end_win[2]), 1);
+ chk_int("U7 and still holds its number", end_win[2]->winnum, 2);
+ e_window_reap(&desk);
+ end_desk_free();
+}
+
 int main(void)
 {
  e_window_refusal_voice_set(record_refusal);
+ e_window_end_hooks_set(&end_hooks);
+ e_window_notice_hook_set(end_notice);
 
  check_a_fresh_window_holds_nothing();
  check_hold_text();
@@ -704,6 +952,14 @@ int main(void)
  check_a_command_refused_names_the_command();
  check_the_top_count_moves();
  check_drop_leaves_nothing_behind();
+ check_end_the_top();
+ check_end_a_window_under_the_top();
+ check_end_nothing();
+ check_end_the_clipboard();
+ check_end_the_clipboard_view();
+ check_end_an_ended_window();
+ check_end_a_kept_window();
+ check_reap_frees_only_the_ended();
 
  /* Nothing the checks built outlives them: the sanitizer run reports a leak
     in the owner, not one the test left behind. */

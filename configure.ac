@@ -36,6 +36,21 @@ LDFLAGS="$ace_save_LDFLAGS"
 AC_MSG_RESULT([$have_ld_wrap])
 AM_CONDITIONAL([HAVE_LD_WRAP], [test "x$have_ld_wrap" = xyes])
 
+# Whether the compiler can build and run a program under AddressSanitizer.
+# tests/test_winlife_poison.c needs it: the poison on a window that ended is a
+# sanitizer feature, so that unit is built only where this holds and is
+# skipped everywhere else.
+AC_MSG_CHECKING([whether programs can be built with -fsanitize=address])
+ace_save_CFLAGS="$CFLAGS"
+CFLAGS="$CFLAGS -fsanitize=address"
+AC_LINK_IFELSE(
+  [AC_LANG_PROGRAM([[#include <sanitizer/asan_interface.h>]],
+     [[void *p = 0; ASAN_POISON_MEMORY_REGION(&p, sizeof p); ASAN_UNPOISON_MEMORY_REGION(&p, sizeof p);]])],
+  [have_asan_units=yes], [have_asan_units=no])
+CFLAGS="$ace_save_CFLAGS"
+AC_MSG_RESULT([$have_asan_units])
+AM_CONDITIONAL([HAVE_ASAN_UNITS], [test "x$have_asan_units" = xyes])
+
 # The flag that makes an executable export its own functions to the dynamic
 # linker, so a C test's hook of a C library function (tests/interpose.h) can
 # be found by dladdr under the name the compiler bound it to.  GNU ld, lld,

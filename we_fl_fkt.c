@@ -162,6 +162,7 @@ int e_quit(FENSTER *f)
  fk_locate(0, 0);
  fk_cursor(1);
  e_refresh();
+ e_window_reap(cn);   /* the editor ends here: nothing can hold a window that ended */
  WpeExit(0);
  return(0);
 }

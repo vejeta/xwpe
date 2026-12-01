@@ -2810,159 +2810,224 @@ static void e_close_remove_copies(FENSTER *f)
  e_close_remove_one(f, ".ESV", &f->copies.esv);
 }
 
-/*    close window */
-int e_close_window(FENSTER *f)
+/**
+ * e_end_confirm - The questions asked before a window ends.
+ * @f: the window about to end, still whole.
+ *
+ * What the user gets: closing a file with unsaved text asks "save?" once and
+ * answering Esc keeps the window; a project list whose file cannot be
+ * written stays open and says why.  Other windows end without a question.
+ * Return: nonzero when the user kept the window.
+ */
+static int e_end_confirm(FENSTER *f)
 {
- ECNT *cn = f->ed;
- FENSTER *f0 = f->ed->f[0];
- int c = 0;
  char text[256];
+ int c;
 
- f = cn->f[cn->mxedt];
  if (f->dtmd == DTMD_FILEMANAGER)
- {
-  FLBFFR *b = e_window_release_files(f);
-
-  FREE(f->dirct);
-  FREE(b->rdfile);
-  freedf(b->df);  freedf(b->fw->df);
-  freedf(b->dd);  freedf(b->cd);  freedf(b->dw->df);
-  FREE(b->fw);
-  FREE(b->dw);
-  FREE(b);
-  (cn->mxedt)--;
-  e_window_stack_changed();      /* another window is on top now */
-  cn->curedt = cn->edt[cn->mxedt];
-  e_close_view(f->pic, 1);
-  if (f != f0 && f != NULL)
-  {
-   e_free_find(&f->fd);
-   e_window_drop(f);
-   FREE(f);
-  }
-  if (cn->mxedt > 0)
-  {
-   f = cn->f[cn->mxedt];
-   e_ed_rahmen(f, 1);
-   e_refresh();
-  }
   return(0);
- }
  if (f->dtmd == DTMD_DATA)
  {
-  /* Read the rows without taking them yet: a project list whose file refuses
-     to save stays open, and a window left holding nothing would paint and
-     take keys through a payload it no longer has. */
-  FLWND *fw = e_window_list(f);
-  WpeListKind swt = e_window_list_kind(f);   /* before the release: the window is gone after */
-
 #ifdef PROG
   /* A project list the file refuses stays in its window; the box said why. */
-  if (swt == WPE_LISTKIND_PROJECT_FILES && e_prj_save_before_close(f) != 0)
-   return(WPE_ESC);
+  if (e_window_list_kind(f) == WPE_LISTKIND_PROJECT_FILES &&
+      e_prj_save_before_close(f) != 0)
+   return(1);
 #endif
-  (void)e_window_release_list(f);   /* the close is certain now */
-  if (f->dirct)
-   FREE(f->dirct);
-  if (swt == WPE_LISTKIND_WINDOWS)
-   freedf(fw->df);
-  FREE(fw);
-  (cn->mxedt)--;
-  e_window_stack_changed();      /* another window is on top now */
-  cn->curedt = cn->edt[cn->mxedt];
-  e_close_view(f->pic, 1);
-  if (f != f0 && f != NULL)
-  {
-   e_free_find(&f->fd);
-   e_window_drop(f);
-   FREE(f);
-  }
-  if (cn->mxedt > 0 && (wpe_listsel_is_result_kind(swt) || swt == WPE_LISTKIND_PROJECT_FILES))
-  {
-   f = cn->f[cn->mxedt];
-   e_ed_rahmen(f, 1);
-   e_refresh();
-  }
   return(0);
  }
- if (f == NULL || f->ed->mxedt <= 0)
-  return(0);
- if (f != f0)
+ if (f->save != 0 && f->ins != 8 && wpe_write_window_asks_at_close(f))
  {
-  if (f->save != 0 && f->ins != 8 && wpe_write_window_asks_at_close(f))
-  {
-   snprintf(text, sizeof(text), "File %s NOT saved!\nDo you want to save File ?", f->datnam);
-   c = e_message(1, text, f);
-   if (c == WPE_ESC)
-    return(c);
-   if (c == 'Y' && e_close_save_failed(f))
-    return(WPE_ESC);
-  }
+  snprintf(text, sizeof(text), "File %s NOT saved!\nDo you want to save File ?", f->datnam);
+  c = e_message(1, text, f);
+  if (c == WPE_ESC)
+   return(1);
+  if (c == 'Y' && e_close_save_failed(f))
+   return(1);
+ }
+ return(0);
+}
+
+/**
+ * e_end_release_filemanager - Free what a File Manager held.
+ * @f: the File Manager's window.
+ * Return: 1, the window under it paints its frame again.
+ */
+static int e_end_release_filemanager(FENSTER *f)
+{
+ FLBFFR *b = e_window_release_files(f);
+
+ FREE(f->dirct);
+ FREE(b->rdfile);
+ freedf(b->df);  freedf(b->fw->df);
+ freedf(b->dd);  freedf(b->cd);  freedf(b->dw->df);
+ FREE(b->fw);
+ FREE(b->dw);
+ FREE(b);
+ return(1);
+}
+
+/**
+ * e_end_release_list - Free the rows a list window held.
+ * @f: the list window.
+ * Return: 1 when the window under it paints its frame again: after a list
+ * of results or the project's files, which cover its frame.
+ */
+static int e_end_release_list(FENSTER *f)
+{
+ FLWND *fw = e_window_list(f);
+ WpeListKind swt = e_window_list_kind(f);   /* before the release: the window is gone after */
+
+ (void)e_window_release_list(f);   /* the close is certain now */
+ if (f->dirct)
+  FREE(f->dirct);
+ if (swt == WPE_LISTKIND_WINDOWS)
+  freedf(fw->df);
+ FREE(fw);
+ return(wpe_listsel_is_result_kind(swt) || swt == WPE_LISTKIND_PROJECT_FILES);
+}
+
+/**
+ * e_end_release_text - Free the text, names and copies of a text window.
+ * @f: the window.
+ * Return: 1, the window under it paints its frame again.
+ */
+static int e_end_release_text(FENSTER *f)
+{
+ e_close_remove_copies(f);
+ /* The build's and the debugger's own panes keep their buffer for the next
+    window that opens them; a file's text goes with the window.  Which of
+    the two this window is, is the pane the editor opened and never the
+    title it carries, so a file the user named "Messages" is closed like
+    any other file and the pane's buffer is not freed under it. */
+ if (e_window_pane(f) == WPE_PANE_MESSAGES ||
+     e_window_pane(f) == WPE_PANE_WATCHES)
+  e_window_text(f)->f = NULL;   /* kept for the next window: no window to keep in step */
+ else
+  e_close_buffer(e_window_text(f));
+ if (f->dtmd == DTMD_HELP && f->ins == 8)
+  e_help_free(f);
+ if (f->datnam != NULL)
+  FREE(f->datnam);
+ if (f->dirct != NULL)
+  FREE(f->dirct);
+ /* c_sw -- the per-line syntax-continuation state array (e_sc_txt), grown by
+    the buffer's owner as the file is read.  It is freed and rebuilt on
+    re-highlight (we_progn.c, we_fl_unix.c) but was never freed at window
+    close, so each editor window leaked it. */
+ if (f->c_sw != NULL)
+ {
+  FREE(f->c_sw);
+  f->c_sw = NULL;
+ }
+ if (e_window_screen(f) != NULL)
+ {
+  /* s->brp -- the per-screen breakpoint-line array, MALLOCed in e_edit and
+     grown by e_brk_schirm/e_breakpoint -- is owned by the SCHIRM and must be
+     freed with it, else every window close (editor and Messages alike) leaks
+     it (valgrind: definitely lost at e_brk_schirm we_debug.c:1748). */
+  if (e_window_screen(f)->brp != NULL)
+   FREE(e_window_screen(f)->brp);
+  FREE(e_window_screen(f));
+ }
+ return(1);
+}
+
+/**
+ * e_end_release - Free what an ending window held, whatever its kind.
+ * @f: the window, still whole.
+ * Return: nonzero when the window now on top paints its frame again.
+ */
+static int e_end_release(FENSTER *f)
+{
+ int repaint;
+
+ if (f->dtmd == DTMD_FILEMANAGER)
+  repaint = e_end_release_filemanager(f);
+ else if (f->dtmd == DTMD_DATA)
+  repaint = e_end_release_list(f);
+ else
+  repaint = e_end_release_text(f);
+ e_free_find(&f->fd);
+ return(repaint);
+}
+
+/**
+ * e_end_notices - Tell whoever keeps a pointer to a window that it ends.
+ * @f: the window, still whole.
+ *
+ * What the user gets: a background assistant task started from the window,
+ * and the language server's news, let go of it before its name, buffer and
+ * screen are freed, so the next heartbeat paints through nothing that is
+ * gone.  Told for every kind of window.
+ */
+static void e_end_notices(FENSTER *f)
+{
 #ifdef WPE_AI
-  /* The close is certain now and the window is still whole: a background AI
-     task started from it must let go of it here, before its name, buffer and
-     screen are freed below, or its next heartbeat paints through freed memory. */
-  wpe_ai_window_closing(f);
+ wpe_ai_window_closing(f);
 #endif
 #ifdef DEBUGGER
-  /* The language server's news must not be drawn into the window after it
-     is freed below. */
-  e_lsp_window_closing(f);
+ e_lsp_window_closing(f);
 #endif
-  e_close_remove_copies(f);
-  /* The build's and the debugger's own panes keep their buffer for the next
-     window that opens them; a file's text goes with the window.  Which of
-     the two this window is, is the pane the editor opened and never the
-     title it carries, so a file the user named "Messages" is closed like
-     any other file and the pane's buffer is not freed under it. */
-  if (e_window_pane(f) == WPE_PANE_MESSAGES ||
-      e_window_pane(f) == WPE_PANE_WATCHES)
-   e_window_text(f)->f = NULL;   /* kept for the next window: no window to keep in step */
-  else
-   e_close_buffer(e_window_text(f));
-  if (f->dtmd == DTMD_HELP && f->ins == 8)
-   e_help_free(f);
-  if (f->datnam != NULL)
-   FREE(f->datnam);
-  if (f->dirct != NULL)
-   FREE(f->dirct);
-  /* c_sw -- the per-line syntax-continuation state array (e_sc_txt), grown by
-     the buffer's owner as the file is read.  It is freed and rebuilt on
-     re-highlight (we_progn.c, we_fl_unix.c) but was never freed at window
-     close, so each editor window leaked it. */
-  if (f->c_sw != NULL)
-  {
-   FREE(f->c_sw);
-   f->c_sw = NULL;
-  }
-  if (f && e_window_screen(f) != NULL)
-  {
-   /* s->brp -- the per-screen breakpoint-line array, MALLOCed in e_edit and
-      grown by e_brk_schirm/e_breakpoint -- is owned by the SCHIRM and must be
-      freed with it, else every window close (editor and Messages alike) leaks
-      it (valgrind: definitely lost at e_brk_schirm we_debug.c:1748). */
-   if (e_window_screen(f)->brp != NULL)
-    FREE(e_window_screen(f)->brp);
-   FREE(e_window_screen(f));
-  }
- }
- (cn->mxedt)--;
- e_window_stack_changed();       /* another window is on top now */
- cn->curedt = cn->edt[cn->mxedt];
+ (void)f;
+}
+
+/** Bring the window at stack position @num to the top, so its end is asked about on screen. */
+static void e_end_raise(FENSTER *f, int num)
+{
+ e_switch_window(num, f);
+}
+
+/** Give back the picture a window covered. */
+static void e_end_unshow(FENSTER *f)
+{
  e_close_view(f->pic, 1);
- if (f != f0 && f != NULL)
- {
-  e_free_find(&f->fd);
-  e_window_drop(f);
-  FREE(f);
- }
- if (cn->mxedt > 0)
- {
-  f = cn->f[cn->mxedt];
-  e_ed_rahmen(f, 1);
-  e_refresh();
- }
- return(c);
+}
+
+/** Paint the frame of the window that is on top after an end. */
+static void e_end_repaint_top(FENSTER *top)
+{
+ e_ed_rahmen(top, 1);
+ e_refresh();
+}
+
+/**
+ * e_window_end_install - Give the owner of a window's end what it needs.
+ *
+ * Called once at start.  What the user gets: every way of closing a window
+ * goes through one function that asks the save question, lets go of the
+ * window's holders and repaints the desk in one order.
+ */
+void e_window_end_install(void)
+{
+ WpeWindowEnd end;
+
+ end.raise = e_end_raise;
+ end.confirm = e_end_confirm;
+ end.release = e_end_release;
+ end.unshow = e_end_unshow;
+ end.repaint_top = e_end_repaint_top;
+ e_window_end_hooks_set(&end);
+ e_window_notice_hook_set(e_end_notices);
+}
+
+/**
+ * e_close_window - Close the window on top.
+ * @f: any window of the desk.
+ *
+ * A shim over e_window_close that keeps the old meaning, the window on top,
+ * until every caller names the window it closes.
+ * Return: WPE_ESC when the window stayed open, else 0.
+ */
+int e_close_window(FENSTER *f)
+{
+ FENSTER *top = e_window_top(f->ed);
+
+ if (top == NULL)
+  return(0);
+ if (e_window_close(top) == WPE_CLOSE_KEPT)
+  return(WPE_ESC);
+ return(0);
 }
 
 /*    Toggle among windows  */

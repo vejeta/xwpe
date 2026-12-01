@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Closing the File Manager or a list window (the project's files, the window
+  list, search results) while an assistant task started from it was still
+  waiting no longer leaves the task painting its waiting line through a
+  window that is gone.  Every kind of window now tells the assistant and the
+  language server that it is ending, as a file already did.  A window that
+  has been closed also stays in memory, marked, until the editor's main loop
+  turns, so code that still held it can no longer read another window's data.
 * Enter on a stack frame whose file is under a long path no longer says
   "No Source-Code".  gdb takes its terminal to be 80 columns wide when the
   editor talks to it over a pipe, and a frame row that did not fit came back

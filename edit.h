@@ -1131,6 +1131,7 @@ PIC *e_std_kst(int xa, int ya, int xe, int ye, char *name, int sw, int fr,
 PIC *e_ed_kst(FENSTER *f, PIC *pic, int sw);
 void e_move_window_recompose(FENSTER *f);
 int e_close_window(FENSTER *f);
+void e_window_end_install(void);
 void e_switch_window(int num, FENSTER *f);
 int e_ed_zoom(FENSTER *f);
 int e_ed_cascade(FENSTER *f);

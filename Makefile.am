@@ -467,6 +467,17 @@ test_winkind_CFLAGS = $(TEST_CFLAGS)
 test_winkind_open_SOURCES = tests/test_winkind_open.c we_winkind.c tests/stub_write_window.c
 test_winkind_open_CFLAGS = $(TEST_CFLAGS)
 
+# The poison on a window that ended (we_winkind.c): a sanitizer build reports
+# a read of a window the user closed until the editor's loop frees it, and
+# does not report the one question that is always legal, whether it is still
+# open.  Built with -fsanitize=address where the compiler has it.
+if HAVE_ASAN_UNITS
+check_PROGRAMS += test_winlife_poison
+test_winlife_poison_SOURCES = tests/test_winlife_poison.c we_winkind.c tests/stub_write_window.c
+test_winlife_poison_CFLAGS = $(TEST_CFLAGS) -fsanitize=address -fno-omit-frame-pointer
+test_winlife_poison_LDFLAGS = -fsanitize=address
+endif
+
 # The owner of a help or Info token taken into storage (we_helpbuf.c): a
 # token is written whole or cut at a character, never past its buffer, and
 # a mark that does not fit is refused.
@@ -1128,6 +1139,14 @@ TESTS += test_watchdog tests/check-with-deadline.sh
 TESTS += test_child_state tests/check-child-state.sh
 TESTS += tests/check-seen-rows.sh
 
+# An ended window is freed by e_window_reap in exactly two places, the top of
+# the main loop and the last step of e_quit: tests/check-window-life.sh counts
+# them and has a canary for a reap moved into a key loop.
+TESTS += tests/check-window-life.sh
+if HAVE_ASAN_UNITS
+TESTS += test_winlife_poison
+endif
+
 # The BSD CI's list of known failures reports what it must (NEW, STALE, NO ROW
 # LOG, NO SUMMARY, CHECK FAILED), so Linux runs its own self-test.
 TESTS += tests/check-bsd-known-failures.sh
@@ -1709,6 +1728,7 @@ EXTRA_DIST = \
   tests/check-child-state.sh \
   tests/check_child_state.py \
   tests/check-seen-rows.sh \
+  tests/check-window-life.sh \
   tests/interpose.h \
   tests/linebuf.h \
   tests/test_interpose.c \
@@ -1796,6 +1816,9 @@ EXTRA_DIST = \
   tests/test_listsel.c \
   tests/test_winkind.c \
   tests/test_winkind_open.c \
+  tests/test_winlife_poison.c \
+  tests/test_window_life.py \
+  tests/test_window_life_position.py \
   tests/stub_write_window.c \
   tests/test_helpbuf.c \
   tests/test_fmt.c \

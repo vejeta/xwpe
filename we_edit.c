@@ -1610,6 +1610,7 @@ void e_paint_desk_ready(void)
     letter, a function key and a menu row all say it the same way and only
     once for the key the user pressed. */
  e_window_refusal_voice_set(wpe_closed_say_needs_text);
+ e_window_end_install();
 }
 
 /* The bytes Enter and Tab add to a window, as far as a size limit counts
