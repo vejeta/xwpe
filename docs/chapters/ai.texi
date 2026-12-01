@@ -614,6 +614,15 @@ workspace limits what the
 editor's own tools write, not what a command can reach.
 @end table
 
+A @kbd{y} approves only what you were shown.  The question is put when all of
+it, with its keys line, is in view in the pane, and a @kbd{y} counts only while
+it still is.  A command, URL or query too long for that is not asked and not
+run: the pane and the model read one sentence that names its size
+(@samp{the command is 802 bytes, more than the question can show; it was not
+run; ask again with a shorter command}).  A question that was put can end the
+same way, unanswered, when keys typed ahead pushed its first row out of the
+pane, when the pane was resized, or when the view no longer shows all of it.
+
 The dial decides how much you are asked about work @emph{inside} the
 workspace.  It never widens the workspace: a read or a write beyond it asks at
 every position, @code{auto} included.  The same holds for a write to a file

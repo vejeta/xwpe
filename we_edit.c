@@ -903,6 +903,24 @@ void e_window_raise(ECNT *cn, FENSTER *w)
 }
 
 /**
+ * e_window_row_size - The bytes one row of a window's text may hold.
+ * @cn: the editor; @pane: the kind of window.
+ *
+ * Max. Columns for every window, but the assistant's pane writes its own
+ * rows, wrapped by display columns: a full row of the widest characters
+ * (four bytes each) must fit one buffer row, or the buffer cuts the row
+ * again, with no mark that its pieces belong together, and text in a script
+ * with long characters is broken narrower than the pane.
+ * Return: the row size.
+ */
+static int e_window_row_size(const ECNT *cn, WpePane pane)
+{
+ if (pane == WPE_PANE_ASSISTANT && cn->maxcol < E_ASSISTANT_ROW_BYTES)
+  return(E_ASSISTANT_ROW_BYTES);
+ return(cn->maxcol);
+}
+
+/**
  * e_edit_open - The second half of opening an edit window: the window is
  * built, once e_window_open found there was none.
  * @cn: the editor; @ask: what the window is asked for; @path, @file: its
@@ -989,7 +1007,7 @@ static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file
 #ifdef DEBUGGER
  e_window_screen(f)->brp = NULL;
 #endif
- e_buffer_init(e_window_text(f), cn, f, cn->maxcol, E_BUFFER_HISTORY_FULL);
+ e_buffer_init(e_window_text(f), cn, f, e_window_row_size(cn, ask->pane), E_BUFFER_HISTORY_FULL);
  if (e_window_text(f)->mxlines != 1)
   e_error(e_msg[ERR_LOWMEM], 1, f->fb);
  e_edit_place_window(cn, f, spec);

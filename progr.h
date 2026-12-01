@@ -164,6 +164,7 @@ int e_run_c_options(FENSTER *f);
 int e_project_options(FENSTER *f);
 int e_system(struct WpeStartPlan *plan, ECNT *cn);
 void e_messages_scroll_to_bottom(FENSTER *f);
+int e_messages_bottom_margin(int visible_rows);
 int e_p_show_messages(FENSTER *f);
 int e_p_show_program_output(FENSTER *f);
 int e_d_p_message(char *str, FENSTER *f, int sw);

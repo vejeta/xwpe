@@ -604,6 +604,9 @@ int e_open_messages_file(ECNT *cn, char *name);
    e_window_open and left where it is by the two below. */
 int e_window_open(ECNT *cn, const WpeWindowAsk *ask, WpeReadOutcome *why);
 FENSTER *e_window_pane_open(ECNT *cn, WpePane pane);
+/* Bytes of one row of the assistant's pane: a full pane row (80 columns) of
+   four-byte characters, and room for its line end. */
+#define E_ASSISTANT_ROW_BYTES 400
 FENSTER *e_window_view_open(ECNT *cn, WpePane kind, const char *label, const char *source);
 void e_window_raise(ECNT *cn, FENSTER *w);
 int e_eingabe(ECNT *e);

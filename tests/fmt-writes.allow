@@ -47,8 +47,6 @@ FMT|we_ai_path.c|path_config_hooks_path|1|move
 FMT|we_ai_path.c|path_git_common_folder|1|move
 FMT|we_ai_path.c|path_gitdir_of_workspace|1|move
 FMT|we_ai_path.c|path_hooks_folder|1|move
-FMT|we_ai_ui.c|ai_agent_approve|1|move
-FMT|we_ai_ui.c|ai_agent_approve_write|1|move
 FMT|we_ai_ui.c|ai_agent_deny|1|move
 FMT|we_ai_ui.c|ai_agent_note_auto_approved|1|move
 FMT|we_ai_ui.c|ai_agent_note_search_engine|1|move
@@ -173,7 +171,6 @@ FMT|we_ai_ui.c|e_ai_pick|1|move
 FMT|we_ai_ui.c|e_ai_prompt1|1|move
 FMT|we_ai_ui.c|e_ai_prompt|1|move
 FMT|we_ai_ui.c|host_ask_marked_write|2|move
-FMT|we_ai_ui.c|host_dial_decides|1|move
 FMT|we_ai_ui.c|host_end_session_notice|1|move
 FMT|we_ai_ui.c|host_ev_file|1|move
 FMT|we_ai_ui.c|host_ev_tool|1|move

@@ -20,6 +20,7 @@
 #include "we_ai_path.h"
 #include "we_read.h"
 #include "we_ai_host.h"
+#include "we_startcmd.h"
 #include "we_ai_step.h"
 #include "we_contain.h"
 #include "we_waitline.h"
@@ -69,7 +70,6 @@ typedef struct {
                                   it, the heartbeat spins its waiting line     */
  char          *pending;       /* incomplete trailing line being streamed      */
  size_t         plen, pcap;
- int            pcols;         /* display columns in `pending` (for word-wrap)   */
  char          *full;          /* whole reply so far (for the session log)     */
  size_t         flen, fcap;
  int            fd;
@@ -162,6 +162,7 @@ enum ai_role {
  * can be joined back when the width changes (see ai_pane_reflow). */
 #define AI_ROW_ROLE_MASK  0x0F
 #define AI_ROW_CONTINUES  0x10
+#define AI_ROW_QUESTION   0x20   /* the first row of an approval question */
 static unsigned char *g_ai_roles = NULL;   /* one role per pane line          */
 static int g_ai_roles_n = 0;               /* lines the table covers          */
 static int g_ai_roles_cap = 0;
@@ -479,7 +480,6 @@ static void ai_chat_set_pending(ai_chat_session *s, const char *seed)
   return;
  memcpy(s->pending, seed, n + 1);
  s->plen = n;
- s->pcols = (int)n;              /* the "AI: " seed is plain ASCII */
 }
 
 /* read-only tool helpers (defined in the Agent section) + the turn starter */
@@ -518,6 +518,7 @@ static void  ai_pane_set_line(FENSTER *wf, int y, const char *text);
 
 static int ai_pane_width(FENSTER *wf);          /* defined below */
 static void ai_pane_reflow(FENSTER *wf);        /* defined below */
+static void ai_pane_note_question_head(FENSTER *wf, int head);   /* defined below */
 /* Columns the pane wraps reply text to, at most: a readable prose measure even
  * when the pane is much wider (long unbroken lines of prose are hard to read --
  * editors and chat UIs cap the measure rather than fill the whole width). */
@@ -607,6 +608,23 @@ static int ai_pane_take_first_row(FENSTER *wf, const char *line, int role)
 }
 
 /**
+ * ai_pane_next_row - The row the next line written to the pane starts on.
+ * @wf: the pane.
+ *
+ * The pane's one empty opening row when it still is the only row, else the
+ * first row after the transcript (above the input region in the chat).
+ */
+static int ai_pane_next_row(FENSTER *wf)
+{
+ BUFFER *b = e_window_text(wf);
+ int end = b->mxlines;
+ if (ai_pane_row_is_free(b, 0)) return 0;
+ if (g_ai_chat_focus) end -= g_ai_input_rows;
+ if (end < 0) end = 0;
+ return end;
+}
+
+/**
  * ai_pane_put1 - Append ONE ready line (no wrapping) to the pane as `role`.
  * @f: the window the pane belongs to.
  * @line: the text.
@@ -622,14 +640,16 @@ static int ai_pane_take_first_row(FENSTER *wf, const char *line, int role)
 static void ai_pane_put1(FENSTER *f, const char *line, int role, int surface)
 {
  FENSTER *wf;
- int before;
+ int before, head;
 
  wf = ai_pane_win(f);
  if (!wf) return;
+ head = ai_pane_next_row(wf);           /* where this line's first row will be */
 
  if (g_ai_chat_focus) {                 /* keep the "> " input row at the bottom */
   if (!ai_pane_take_first_row(wf, line, role))
    ai_tr_line(wf, line, role);
+  ai_pane_note_question_head(wf, head);
   ai_pane_paint(wf);
   return;
  }
@@ -641,6 +661,7 @@ static void ai_pane_put1(FENSTER *f, const char *line, int role, int surface)
   e_view_append_line(wf, (char *)line, surface != 0);
   ai_roles_set_appended(e_window_text(wf), before, role);
  }
+ ai_pane_note_question_head(wf, head);
  ai_pane_show(wf);
 }
 
@@ -657,6 +678,32 @@ static int ai_pane_last_transcript_row(FENSTER *wf)
  if (g_ai_chat_focus) y -= g_ai_input_rows;
  if (y < 0) y = 0;
  return y;
+}
+
+/* Set by the approval just before it writes its question: the next row the
+   pane writes is the question's head. */
+static int g_ai_question_head_next = 0;
+
+/**
+ * ai_pane_note_question_head - Record the row the approval question starts on.
+ * @wf: the pane, with the line just written; @head: the first row that line
+ * was written on (ai_pane_next_row, taken before the write).
+ *
+ * The approval asks for this before it writes its question; the line written
+ * after that is marked on its FIRST row, by the owner of the rows, so the
+ * question's start is known by where it was written, whatever the number of
+ * rows the line took, and never found again by reading the text (a command
+ * can contain any text).  A re-wrap keeps the mark because the first row of
+ * a line stays where it is.
+ */
+static void ai_pane_note_question_head(FENSTER *wf, int head)
+{
+ int y = head;
+ (void) wf;
+ if (!g_ai_question_head_next) return;
+ g_ai_question_head_next = 0;
+ ai_roles_sync(e_window_text(wf));
+ if (y >= 0 && y < g_ai_roles_n) g_ai_roles[y] |= AI_ROW_QUESTION;
 }
 
 /**
@@ -682,29 +729,51 @@ static void ai_pane_put_continuation(FENSTER *f, const char *seg, int role)
 #define AI_WRAP_SEG_MAX 1200
 
 /**
+ * ai_pane_row_bytes - The bytes one row of the pane's buffer may hold.
+ * @wf: the pane, or NULL when none is open.
+ *
+ * The buffer cuts a longer row itself, with no mark that the pieces belong
+ * together, so the pane wrapper keeps every row under this size and is the
+ * only thing that splits a line: the rows it counts are the rows kept.
+ */
+static int ai_pane_row_bytes(FENSTER *wf)
+{
+ if (!wf) return AI_PANE_MAX_COLS * E_UTF8_MAX_BYTES;
+ return e_window_text(wf)->mx.x - 1;
+}
+
+/**
  * ai_wrap_cut - Where the next row of `p` ends when wrapped at `width` columns.
  * @p: the text still to be placed.
  * @width: the columns a row may use.
+ * @max_bytes: the bytes a row of the pane's buffer may hold.
  * @cut: out, bytes of `p` that make the next row.
  *
  * Return: 0 when all of `p` fits on one row (`cut` is then its length), else
  * 1 and `cut` is the row: up to and including the last space that fits (the
  * space stays on the row, so the rows joined again read exactly as written),
- * or a hard cut at the width inside a word longer than the row.  Column
- * counting skips UTF-8 continuation bytes so multibyte text wraps by
- * character.  Every row of the pane goes through here, the first write and
- * every re-wrap, so a line always breaks the same way at a given width.
+ * or a hard cut at the width inside a word longer than the row.  Columns
+ * are counted as the screen draws them: a character takes the columns the
+ * screen gives it (a wide one takes two), never fewer, so a row never runs
+ * past the pane and the rows counted are the rows shown.  Every row of the
+ * pane goes through here, the first write and every re-wrap, so a line
+ * always breaks the same way at a given width.  A row never holds more
+ * bytes than the buffer keeps in one row (ai_pane_row_bytes), so the
+ * buffer never splits a row again and the rows counted are the rows kept.
  */
-static int ai_wrap_cut(const char *p, int width, int *cut)
+static int ai_wrap_cut(const char *p, int width, int max_bytes, int *cut)
 {
  int col = 0, i = 0, lastspace = -1;
- while (p[i] && col < width) {                  /* consume up to `width` columns */
+ while (p[i]) {                                 /* consume up to `width` columns */
+  int codepoint, cols;
+  int n = e_utf8_glyph_at((const unsigned char *)p + i, E_UTF8_MAX_BYTES, &codepoint, &cols);
+  if (col + cols > width || i + n > max_bytes) break;
   if (p[i] == ' ') lastspace = i;
-  if (!ai_utf8_continues(p[i])) col++;
-  i++;
+  col += cols;
+  i += n;
  }
- while (p[i] && ai_utf8_continues(p[i])) i++;   /* trailing cont bytes */
  if (!p[i]) { *cut = i; return 0; }             /* the rest fits */
+ if (i == 0) i = e_utf8_seq_len((const unsigned char *)p, E_UTF8_MAX_BYTES);   /* a glyph wider than the row */
  if (p[i] == ' ') { *cut = i + 1; return 1; }   /* the break space hangs past the margin */
  if (lastspace > 0) { *cut = lastspace + 1; return 1; }   /* break after a space */
  *cut = i;                                      /* a hard cut inside a long word */
@@ -745,7 +814,7 @@ static void ai_pane(FENSTER *f, const char *line, int role, int surface)
  while (*p) {
   int cut;
   char seg[AI_WRAP_SEG_MAX];
-  if (!ai_wrap_cut(p, width, &cut)) {
+  if (!ai_wrap_cut(p, width, ai_pane_row_bytes(wf), &cut)) {
    if (first) ai_pane_put1(f, p, role, surface);
    else       ai_pane_put_continuation(f, p, role);
    break;
@@ -764,6 +833,10 @@ static void ai_pane(FENSTER *f, const char *line, int role, int surface)
    prompt never blends into the agent's ordinary output. */
 #define AI_ATTN_MARK    ">> "
 
+/* Room of one attention line, its marker included.  A question longer than
+   this is never put to the user: the approval refuses it first. */
+#define AI_PANE_ATTN_MAX 1300
+
 /**
  * ai_pane_attn - Add an attention line (marked, in the attention colour).
  * @f: the window the pane belongs to.
@@ -771,7 +844,7 @@ static void ai_pane(FENSTER *f, const char *line, int role, int surface)
  */
 static void ai_pane_attn(FENSTER *f, const char *text)
 {
- char buf[1300];
+ char buf[AI_PANE_ATTN_MAX];
  snprintf(buf, sizeof buf, "%s%s", AI_ATTN_MARK, text);
  ai_pane(f, buf, AI_ROLE_ATTENTION, 1);
 }
@@ -1268,6 +1341,18 @@ static int ai_pane_keeps_browsed_view(void)
 }
 
 /**
+ * ai_pane_release_browsed_view - Let the pane follow its newest line again.
+ *
+ * What a question that needs an answer does first, as a typed key does: the
+ * user who paged up to read has the view brought back to the bottom, so the
+ * question is on the screen and not above or below the page being read.
+ */
+static void ai_pane_release_browsed_view(void)
+{
+ g_ai_scroll_lock = 0;
+}
+
+/**
  * ai_pane_hold_browsed_view - Leave the view offset alone and park the caret.
  * @wf: the pane.
  * @pane_focused: the pane is the focused window.
@@ -1336,6 +1421,25 @@ static void ai_pane_pin_input_row(FENSTER *wf)
 }
 
 /**
+ * ai_pane_pull_up_past_end - Bring a view that shows empty rows back up.
+ * @wf: the pane, docked and following its newest line.
+ *
+ * The scroll that follows the newest line only moves down.  When the pane
+ * gets wider its rows get fewer, and a view left where it was shows the
+ * last lines and then empty rows, the earlier lines (a question waiting for
+ * y among them) above the top.  The view is set so the newest line sits
+ * where the scroll puts it, with the same empty rows under it.
+ */
+static void ai_pane_pull_up_past_end(FENSTER *wf)
+{
+ SCHIRM *s = e_window_screen(wf);
+ int view = ai_pane_view_rows(wf);
+ int top = e_window_text(wf)->mxlines - view + e_messages_bottom_margin(view);
+ if (top < 0) top = 0;
+ if (s->c.y > top) s->c.y = top;
+}
+
+/**
  * ai_pane_place_view - Put the caret and the view where the user expects them.
  * @wf: the pane.
  * @pane_focused: the pane is the focused window.
@@ -1362,8 +1466,10 @@ static void ai_pane_place_view(FENSTER *wf, int pane_focused)
   ai_pane_caret_to_end(wf);
  if (g_ai_chat_focus)
   ai_pane_pin_input_row(wf);
- else
+ else {
   e_messages_scroll_to_bottom(wf);
+  ai_pane_pull_up_past_end(wf);
+ }
 }
 
 /**
@@ -1850,20 +1956,42 @@ static int ai_pane_width(FENSTER *wf)
 }
 
 /**
+ * ai_pending_ends_whole - Does the stream line end on a whole character?
+ * @s: the chat.
+ *
+ * The reply arrives byte by byte, so the line can stop inside a multi-byte
+ * character; the line is wrapped only once that character is complete, or
+ * its parts would be counted as columns of their own.
+ * Return: 1 when the last character is whole.
+ */
+static int ai_pending_ends_whole(const ai_chat_session *s)
+{
+ size_t at = s->plen;
+ int tail = 0;
+ while (at > 0 && tail < E_UTF8_MAX_BYTES - 1 && ai_utf8_continues(s->pending[at - 1])) {
+  at--;
+  tail++;
+ }
+ if (at == 0) return 1;                  /* only stray continuation bytes */
+ return e_utf8_seq_len((const unsigned char *)s->pending + at - 1, tail + 1) == tail + 1;
+}
+
+/**
  * ai_stream_wrap - Break the stream line at the pane width.
  * @s: the chat; @wf: the pane.
  *
- * The line is emitted up to its last space (a hard break when the run has
- * none) and the rest carries over to a fresh row, so a long reply reads
- * DOWN the window instead of scrolling off to the right.  Continuation rows
- * carry no "AI:" prefix, as in a real chat.
+ * The same wrapper as the re-wrap after a width change (ai_wrap_cut) says
+ * where the row ends: when the line no longer fits it is emitted up to its
+ * last space (a hard break when the run has none) and the rest carries over
+ * to a fresh row, so a long reply reads DOWN the window instead of
+ * scrolling off to the right, and a streamed row is the row a re-wrap
+ * would make.  Continuation rows carry no "AI:" prefix, as in a real chat.
  */
 static void ai_stream_wrap(ai_chat_session *s, FENSTER *wf)
 {
- int brk = (int)s->plen;                 /* default: hard break at the end */
- int k, rem, col, m;
- for (k = (int)s->plen - 1; k > 0; k--)
-  if (s->pending[k] == ' ') { brk = k + 1; break; }   /* the space stays on the row */
+ int brk, rem;
+ if (!ai_pending_ends_whole(s)) return;
+ if (!ai_wrap_cut(s->pending, ai_pane_width(wf), ai_pane_row_bytes(wf), &brk)) return;
  { char saved = s->pending[brk];         /* emit pending[0..brk) as one line */
    int r;
    s->pending[brk] = '\0';
@@ -1881,9 +2009,6 @@ static void ai_stream_wrap(ai_chat_session *s, FENSTER *wf)
  memmove(s->pending, s->pending + brk, (size_t)rem);
  s->pending[rem] = '\0';
  s->plen = rem;
- for (col = 0, m = 0; m < rem; m++)
-  if (!ai_utf8_continues(s->pending[m])) col++;
- s->pcols = col;
 }
 
 /* ----- the transcript follows the pane's width ------------------------------
@@ -1999,16 +2124,17 @@ static char *ai_pane_join_line(BUFFER *b, int y0, int limit, int *rows)
 }
 
 /**
- * ai_wrap_rows - How many rows `text` takes when wrapped at `width`.
+ * ai_wrap_rows - How many rows `text` takes when wrapped at `width` columns
+ * and `max_bytes` bytes.
  */
-static int ai_wrap_rows(const char *text, int width)
+static int ai_wrap_rows(const char *text, int width, int max_bytes)
 {
  const char *p = text;
  int n = 0, cut;
  if (!*p) return 1;
  while (*p) {
   n++;
-  if (!ai_wrap_cut(p, width, &cut)) break;
+  if (!ai_wrap_cut(p, width, max_bytes, &cut)) break;
   p += cut;
  }
  return n;
@@ -2032,7 +2158,7 @@ static int ai_pane_rewrap_line(FENSTER *wf, int y0, int limit, int width)
  char *text = ai_pane_join_line(b, y0, limit, &old_rows);
  if (!text) return old_rows;
  role = ai_role_of(y0);
- new_rows = ai_wrap_rows(text, width);
+ new_rows = ai_wrap_rows(text, width, ai_pane_row_bytes(wf));
  if (old_rows < new_rows &&
      ai_pane_rows_insert(b, y0 + old_rows, new_rows - old_rows, role) != E_BUFFER_OK) {
   free(text);                      /* the line stays laid out as it was */
@@ -2046,7 +2172,7 @@ static int ai_pane_rewrap_line(FENSTER *wf, int y0, int limit, int width)
  p = text;
  for (y = y0; y < y0 + new_rows; y++) {
   int cut;
-  int more = ai_wrap_cut(p, width, &cut);
+  int more = ai_wrap_cut(p, width, ai_pane_row_bytes(wf), &cut);
   ai_pane_set_row_bytes(b, y, p, (size_t)cut);
   ai_roles_set(b, y, role);
   if (y > y0) ai_pane_mark_continuation(b, y);
@@ -2514,7 +2640,6 @@ static const char *ai_chat_pending_text(const ai_chat_session *s)
 static void ai_chat_pending_reset(ai_chat_session *s)
 {
  s->plen = 0;
- s->pcols = 0;
  if (s->pending)
   s->pending[0] = '\0';
 }
@@ -2645,23 +2770,20 @@ static void ai_chat_commit_stream_line(ai_chat_session *s, FENSTER *wf)
 
 /**
  * ai_chat_paint_char - Add byte @c of the answer to the stream line.
- * @width: the pane's wrap width.
  *
  * A line that begins "TOOL " after a reasoning preamble is hidden the way a
  * leading one is; an answer line wraps at the pane width.  Return: 0 when
  * memory ran out and painting must stop.
  */
-static int ai_chat_paint_char(ai_chat_session *s, FENSTER *wf, char c, int width)
+static int ai_chat_paint_char(ai_chat_session *s, FENSTER *wf, char c)
 {
  if (!ai_chat_pending_append(s, c))
   return 0;
  if (!s->hide_tool && s->plen == AI_TOOL_PREFIX_LEN &&
      !strncmp(s->pending, AI_TOOL_PREFIX, AI_TOOL_PREFIX_LEN))
   s->hide_tool = 1;                        /* this fresh line is a tool call */
- if (!ai_utf8_continues(c))
-  s->pcols++;
- if (!s->hide_tool && s->pcols >= width)   /* soft-wrap at the pane width */
-  ai_stream_wrap(s, wf);
+ if (!s->hide_tool)
+  ai_stream_wrap(s, wf);                   /* soft-wrap at the pane width */
  return 1;
 }
 
@@ -2693,7 +2815,6 @@ static void ai_delta_cb(const char *delta, void *ud)
 {
  ai_chat_session *s = ud;
  FENSTER *wf;
- int width;
  size_t i;
 
  ai_chat_keep_full(s, delta, strlen(delta));
@@ -2702,7 +2823,6 @@ static void ai_delta_cb(const char *delta, void *ud)
  wf = ai_pane_win(s->ref);
  if (!wf)
   return;
- width = ai_pane_width(wf);
  ai_chat_open_reply_line(s, wf);
  for (i = s->shown; i < s->flen; i++) {
   char c = s->full[i];
@@ -2716,7 +2836,7 @@ static void ai_delta_cb(const char *delta, void *ud)
    ai_chat_commit_stream_line(s, wf);
    continue;
   }
-  if (!ai_chat_paint_char(s, wf, c, width))
+  if (!ai_chat_paint_char(s, wf, c))
    return;
  }
  s->shown = s->flen;                                   /* painted up to here */
@@ -11256,46 +11376,311 @@ static void ai_agent_note_auto_approved(FENSTER *f, const char *what)
  wpe_ai_trace("agent auto-approve %s", what);
 }
 
+/* What a refused request is called in the sentence that says why. */
+#define AI_NOUN_COMMAND "command"
+#define AI_NOUN_URL     "URL"
+#define AI_NOUN_QUERY   "query"
+#define AI_NOUN_WRITE   "write"
+#define AI_NOUN_REQUEST "request"
+
+/* The words an approval question is made of. */
+#define AI_APPROVAL_LEAD "APPROVE?  "
+#define AI_APPROVAL_KEYS "y = allow    n / Esc = deny"
+
+/* What is said when the question itself could not be built. */
+#define AI_APPROVAL_NO_MEMORY "out of memory: the question could not be built; it was not run"
+
+/**
+ * ai_approval_text - The text an approval question shows, whole.
+ * @what: the tool and its argument as the model sent them.
+ *
+ * What the user reads is what would run: every control byte and every
+ * character that hides or reorders text is written out, so a command cannot
+ * clear the pane, overwrite its own words or end the line early.  Nothing is
+ * cut.
+ * Return: the malloc'd text, or NULL out of memory.
+ */
+static char *ai_approval_text(const char *what)
+{
+ size_t need = wpe_startcmd_printable(what, NULL, 0);
+ char *shown = malloc(need + 1);
+ if (shown) (void) wpe_startcmd_printable(what, shown, need + 1);
+ return shown;
+}
+
+/**
+ * ai_wrapped_rows - How many pane rows a line takes at a width.
+ * @width: the columns a row may use; @text: the line.
+ *
+ * Counted by the wrapper the pane writes with, so the count and the rows
+ * the user sees are the same.
+ * Return: the rows, at least 1.
+ */
+static int ai_wrapped_rows(int width, int max_bytes, const char *text)
+{
+ const char *p = text;
+ int rows = 1, cut;
+ while (ai_wrap_cut(p, width, max_bytes, &cut)) {
+  rows++;
+  p += cut;
+ }
+ return rows;
+}
+
+/* How far back from the newest row the question's first row is looked for. */
+#define AI_APPROVAL_LOOKBACK_ROWS 400
+
+/**
+ * ai_approval_room - Rows the pane can show a question on, once it is written.
+ * @wf: the pane.
+ *
+ * The rows the pane shows, less the rows it keeps empty under its newest
+ * line, or the chat's input rows in the chat.
+ */
+static int ai_approval_room(FENSTER *wf)
+{
+ int room = ai_pane_view_rows(wf);
+ if (g_ai_chat_focus) return room - g_ai_input_rows;
+ return room - e_messages_bottom_margin(room);
+}
+
+/**
+ * ai_approval_fits_pane - Can the pane show this question whole?
+ * @f: the window the pane belongs to; @shown: the question's text, as
+ * ai_approval_text made it.
+ *
+ * The pane cannot scroll while the editor waits for y or n, so a question
+ * whose first row would be above the top of the pane, or that needs a longer
+ * line than the pane's attention line holds, is one the user cannot read to
+ * its end.  The test counts the rows the question and the keys line will
+ * take at the pane's width now, against the rows the pane shows (less the
+ * rows the pane keeps empty under its newest line, or the chat's input rows).
+ * Return: 1 when the whole question is in view once it is written.
+ */
+static int ai_approval_fits_pane(FENSTER *f, const char *shown)
+{
+ FENSTER *wf = ai_pane_win(f);
+ char *question;
+ int rows, room;
+ if (!wf) return 0;
+ if (strlen(shown) + strlen(AI_ATTN_MARK AI_APPROVAL_LEAD) >= AI_PANE_ATTN_MAX) return 0;
+ question = wpe_fmt_dup(AI_ATTN_MARK AI_APPROVAL_LEAD "%s", shown);
+ if (!question) return 0;
+ rows = ai_wrapped_rows(ai_pane_width(wf), ai_pane_row_bytes(wf), question) +
+        ai_wrapped_rows(ai_pane_width(wf), ai_pane_row_bytes(wf), AI_ATTN_MARK AI_APPROVAL_KEYS);
+ free(question);
+ room = ai_approval_room(wf);
+ wpe_ai_trace("approval fit rows=%d room=%d", rows, room);
+ return rows <= room;
+}
+
+/**
+ * ai_approval_first_row - The pane row where the question on screen starts.
+ * @wf: the pane.
+ *
+ * Looks back from the newest transcript row for the row the approval
+ * marked as the head of its question when it wrote it.  The row is known
+ * by where it was written, never by its text: a command may hold any text,
+ * including the words that open a question.
+ * Return: the row, or -1 when the question is not in the transcript.
+ */
+static int ai_approval_first_row(FENSTER *wf)
+{
+ int y, end = ai_pane_last_transcript_row(wf) + 1;
+ for (y = end - 1; y >= 0 && y >= end - AI_APPROVAL_LOOKBACK_ROWS; y--) {
+  if (y < g_ai_roles_n && (g_ai_roles[y] & AI_ROW_QUESTION)) return y;
+ }
+ return -1;
+}
+
+/**
+ * ai_approval_in_view - Is the whole question on the screen right now?
+ * @f: the window the pane belongs to.
+ *
+ * Measured on the rows the pane holds, not on what the question was
+ * expected to take: a line written under the keys line (the note that keys
+ * typed ahead were ignored), a pane made narrower or shorter while the
+ * question waits, or a view held where the user scrolled all push the
+ * question's first row out of sight, and a y then approves text nobody can
+ * read.
+ * The test reads where the pane's view really is (its top row and its height)
+ * and does not assume the view follows the newest line: a pane made
+ * narrower and wider again can be left past the end, with the question
+ * above its top.  The pane keeps its view on the newest line itself
+ * (ai_pane_pull_up_past_end); this reading is the backstop that refuses the
+ * question when any other change leaves the view somewhere else.
+ * Return: 1 when every row of the question and its keys line is in view.
+ */
+static int ai_approval_in_view(FENSTER *f)
+{
+ FENSTER *wf = ai_pane_win(f);
+ int first, top, bottom;
+ if (!wf || ai_pane_keeps_browsed_view()) return 0;
+ first = ai_approval_first_row(wf);
+ if (first < 0) return 0;
+ top = e_window_screen(wf)->c.y;
+ bottom = top + ai_pane_view_rows(wf) - 1;
+ return first >= top && ai_pane_last_transcript_row(wf) <= bottom;
+}
+
+/**
+ * ai_approval_after_resize - Is the question still whole after the screen changed?
+ * @f: the window the pane belongs to.
+ *
+ * The pane is laid out again at its new width before the rows are counted,
+ * so the answer is about the rows the user now sees.
+ * Return: 1 when the whole question is still in view.
+ */
+static int ai_approval_after_resize(FENSTER *f)
+{
+ FENSTER *wf = ai_pane_win(f);
+ if (wf) {
+  ai_pane_reflow(wf);
+  ai_pane_show(wf);
+ }
+ return ai_approval_in_view(f);
+}
+
+/** How a question was answered. */
+enum ai_answer { AI_ANSWER_NO = 0, AI_ANSWER_YES = 1, AI_ANSWER_LOST = 2 };
+
 /**
  * ai_agent_read_yes_no - Wait for the user's answer to an approval question.
+ * @f: the window the pane belongs to; @ask: the question.
  *
  * y or Enter allows; n or Esc denies; any other key is ignored, so a stray
  * keystroke cannot approve a command by accident.  Only a key pressed after
- * the question was shown counts: what was typed before it is dropped.
- * Return: 1 to allow, 0 to deny.
+ * the question was shown counts: what was typed before it is dropped.  A y
+ * counts only while the whole question is in view; when a resize or the
+ * view took part of it away, the question ends (AI_ANSWER_LOST) and the
+ * caller says why.
+ * Return: AI_ANSWER_YES, AI_ANSWER_NO, or AI_ANSWER_LOST.
  */
-static int ai_agent_read_yes_no(WpeAsk *ask)
+static int ai_agent_read_yes_no(FENSTER *f, WpeAsk *ask)
 {
  for (;;) {
   int c = wpe_paint_ask_key(ask);
-  if (c == WPE_ESC || e_toupper(c) == 'N') return 0;
-  if (e_toupper(c) == 'Y' || c == WPE_CR || c == WPE_WR) return 1;
+  if (c == WPE_RESIZE) {
+   if (!ai_approval_after_resize(f)) return AI_ANSWER_LOST;
+   continue;
+  }
+  if (c == WPE_ESC || e_toupper(c) == 'N') return AI_ANSWER_NO;
+  if (e_toupper(c) == 'Y' || c == WPE_CR || c == WPE_WR)
+   return ai_approval_in_view(f) ? AI_ANSWER_YES : AI_ANSWER_LOST;
  }
+}
+
+/**
+ * ai_approval_refuse - Say that nothing was asked and nothing will run.
+ * @f: the window the pane belongs to; @sentence: why, for the pane and the model.
+ * @refusal: receives the malloc'd "TOOL ERROR: ..." the model reads, or NULL.
+ *
+ * What the user gets: the pane says in one line that the question was not
+ * put and the tool did not run, instead of a question that hides part of
+ * what a y would allow.  The trace has the same line.
+ */
+static void ai_approval_refuse(FENSTER *f, const char *sentence, char **refusal)
+{
+ char *line = wpe_fmt_dup("[agent] %s", sentence);
+ ai_pane(f, line ? line : sentence, AI_ROLE_ERROR, 1);
+ free(line);
+ wpe_ai_trace("agent approval refused: %s", sentence);
+ if (refusal) *refusal = ai_tool_error_alloc(sentence);
+}
+
+/**
+ * ai_approval_too_big - Refuse a question the pane cannot show whole.
+ * @f: the window the pane belongs to; @what: the tool and its argument;
+ * @noun: what the request is called (command, URL, query, write);
+ * @refusal: as in ai_approval_refuse.
+ *
+ * The sentence names the size, so the user and the model both know the
+ * request was too long to be approved, and tells the model to ask again
+ * with a shorter one.
+ */
+static void ai_approval_too_big(FENSTER *f, const char *what, const char *noun, char **refusal)
+{
+ char *sentence = wpe_fmt_dup("the %s is %zu bytes, more than the question can show; "
+                              "it was not run; ask again with a shorter %s",
+                              noun, strlen(what), noun);
+ ai_approval_refuse(f, sentence ? sentence : AI_APPROVAL_NO_MEMORY, refusal);
+ free(sentence);
+}
+
+/**
+ * ai_approval_put_question - Write the question and its keys line to the pane.
+ * @f: the window the pane belongs to; @shown: the question's text.
+ *
+ * A pane held where the user scrolled is released first and pinned to its
+ * newest line, as a typed key does, so the question is where the user looks.
+ * Return: 1 when written, 0 out of memory.
+ */
+static int ai_approval_put_question(FENSTER *f, const char *shown)
+{
+ char *line = wpe_fmt_dup(AI_APPROVAL_LEAD "%s", shown);
+ if (!line) return 0;
+ ai_pane_release_browsed_view();
+ g_ai_question_head_next = 1;
+ ai_pane_attn(f, line);
+ free(line);
+ ai_pane_attn(f, AI_APPROVAL_KEYS);
+ return 1;
 }
 
 /**
  * ai_agent_approve - Let the dial or the user decide a command or a write.
  * @f: the window the pane belongs to; @what: the tool and its argument, for
- * the pane; @is_run: 1 for a command or a web tool, 0 for a write.
+ * the pane; @is_run: 1 for a command or a web tool, 0 for a write;
+ * @noun: what the request is called in a sentence (command, URL, query,
+ * write).
+ * @refusal: when not NULL, receives NULL, or the malloc'd result the model
+ * reads when the question was not put at all, or ended unanswered.
  *
  * A tool the dial passes is noted and runs; otherwise the pane asks, with the
- * keys spelled out, and the editor waits for the answer.
+ * keys spelled out, and the editor waits for the answer.  A y approves only
+ * what the user was shown: when the whole request cannot be on the screen
+ * with its keys, when a line written after the question (keys typed ahead
+ * were ignored) pushes its start out of view, or when a resize does so
+ * while it waits, nothing is allowed and nothing runs, and the pane and the
+ * model are told why.
  * Return: 1 when approved.
  */
-static int ai_agent_approve(FENSTER *f, const char *what, int is_run)
+static int ai_agent_approve(FENSTER *f, const char *what, int is_run, const char *noun,
+                            char **refusal)
 {
- char line[AI_AGENT_PANE_LINE_MAX];
+ char *shown;
+ enum ai_answer answer;
  WpeAsk ask = WPE_ASK("approve");
+ if (refusal) *refusal = NULL;
  if (ai_dial_passes(is_run)) {
   ai_agent_note_auto_approved(f, what);
   return 1;
  }
+ shown = ai_approval_text(what);
+ if (!shown) {
+  ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
+  return 0;
+ }
+ if (!ai_approval_fits_pane(f, shown)) {
+  free(shown);
+  ai_approval_too_big(f, what, noun, refusal);
+  return 0;
+ }
  wpe_ai_mock_hold("approve");
- snprintf(line, sizeof line, "APPROVE?  %s", what);
- ai_pane_attn(f, line);
- ai_pane_attn(f, "y = allow    n / Esc = deny");
+ if (!ai_approval_put_question(f, shown)) {
+  free(shown);
+  ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
+  return 0;
+ }
+ free(shown);
  ai_pane_ask_settle(f, &ask);
- return ai_agent_read_yes_no(&ask);
+ answer = AI_ANSWER_LOST;
+ if (ai_approval_in_view(f)) answer = ai_agent_read_yes_no(f, &ask);
+ if (answer == AI_ANSWER_LOST) {
+  ai_approval_too_big(f, what, noun, refusal);
+  return 0;
+ }
+ return answer == AI_ANSWER_YES;
 }
 
 /* Room for a pane line that quotes a whole tool argument after its words. */
@@ -11320,6 +11705,22 @@ static char *ai_agent_deny(FENSTER *f, const char *tool, const char *arg)
  ai_pane(f, line, AI_ROLE_MACHINERY, 0);
  wpe_ai_trace("agent deny %s %s", tool, arg);
  return strdup(AI_TOOL_DENIED_RESULT);
+}
+
+/**
+ * ai_agent_not_approved - The result of a tool the approval did not allow.
+ * @f: the window the pane belongs to; @tool/@arg: the request;
+ * @refusal: what ai_agent_approve handed back, or NULL when the user said no.
+ *
+ * An answer of n is recorded as a denial.  A question that was never put
+ * because the pane could not show it whole already said so in the pane and
+ * gives the model that sentence, not "denied by user": nobody denied it.
+ * Return: the malloc'd result the model reads.
+ */
+static char *ai_agent_not_approved(FENSTER *f, const char *tool, const char *arg, char *refusal)
+{
+ if (refusal) return refusal;
+ return ai_agent_deny(f, tool, arg);
 }
 
 /* ---- one scope for every read the assistant makes -------------------------
@@ -12262,10 +12663,14 @@ static int ai_agent_confirm_write(FENSTER *f, const char *path, const char *cont
  */
 static int ai_agent_approve_write(FENSTER *f, const char *path, const char *content)
 {
- char what[720];
+ char *what;
+ int allowed;
  if (e_ai_policy == WPE_AI_POLICY_ASK) return ai_agent_confirm_write(f, path, content, AI_WRITE_MARK_NONE, 0, 0);
- snprintf(what, sizeof what, "write %s (%zu bytes)", path, strlen(content));
- return ai_agent_approve(f, what, 0);
+ what = wpe_fmt_dup("write %s (%zu bytes)", path, strlen(content));
+ if (!what) return 0;
+ allowed = ai_agent_approve(f, what, 0, AI_NOUN_WRITE, NULL);
+ free(what);
+ return allowed;
 }
 
 /**
@@ -13294,8 +13699,9 @@ static char *ai_tool_error_alloc(const char *reason)
  */
 static enum ai_tool_step ai_agent_tool_run_command(FENSTER *f, const char *arg, char **text)
 {
- if (!ai_agent_approve(f, arg, 1))
-  return ai_step_result(text, ai_agent_deny(f, AI_TOOL_RUN_COMMAND, arg));
+ char *refusal;
+ if (!ai_agent_approve(f, arg, 1, AI_NOUN_COMMAND, &refusal))
+  return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_RUN_COMMAND, arg, refusal));
  ai_agent_show_running(f, AI_TOOL_RUN_COMMAND);
  return ai_tool_command_start(arg, 1, text);
 }
@@ -13569,10 +13975,11 @@ static void ai_agent_note_search_engine(FENSTER *f, const char *surl);
  */
 static enum ai_tool_step ai_agent_tool_web_fetch(FENSTER *f, const char *arg, char **text)
 {
+ char *refusal;
  if (ai_web_is_off())
   return ai_step_result(text, ai_agent_refuse_web(f, AI_TOOL_WEB_FETCH, arg));
- if (!ai_agent_approve(f, arg, 1))
-  return ai_step_result(text, ai_agent_deny(f, AI_TOOL_WEB_FETCH, arg));
+ if (!ai_agent_approve(f, arg, 1, AI_NOUN_URL, &refusal))
+  return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_WEB_FETCH, arg, refusal));
  ai_agent_show_running(f, AI_TOOL_WEB_FETCH);
  return ai_agent_fetch_as_text(arg, "fetch failed", text);
 }
@@ -13605,11 +14012,11 @@ static void ai_search_url_for_query(const char *arg, char *out, size_t n)
  */
 static enum ai_tool_step ai_agent_tool_web_search(FENSTER *f, const char *arg, char **text)
 {
- char surl[AI_URL_MAX];
+ char surl[AI_URL_MAX], *refusal;
  if (ai_web_is_off())
   return ai_step_result(text, ai_agent_refuse_web(f, AI_TOOL_WEB_SEARCH, arg));
- if (!ai_agent_approve(f, arg, 1))
-  return ai_step_result(text, ai_agent_deny(f, AI_TOOL_WEB_SEARCH, arg));
+ if (!ai_agent_approve(f, arg, 1, AI_NOUN_QUERY, &refusal))
+  return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_WEB_SEARCH, arg, refusal));
  ai_search_url_for_query(arg, surl, sizeof surl);
  ai_agent_note_search_engine(f, surl);
  ai_agent_show_running(f, AI_TOOL_WEB_SEARCH);
@@ -15832,15 +16239,23 @@ static enum host_scope_answer host_scope_decide(FENSTER *f, const char *name,
  * answer, so the same file is not free to one engine and asked about by the
  * other.  Everything else goes to the dial (auto passes it, edits passes
  * writes and asks for the rest, ask asks).
+ * @unshown: out; set to 1 when the question could not be shown whole, so
+ * nobody denied the request and the pane has already said why.
  * Return: 1 allow, 0 deny.
  */
 static int host_dial_decides(FENSTER *f, enum host_tool_class cls, const char *name,
-                             const char *shown)
+                             const char *shown, int *unshown)
 {
- char what[720];
+ char *what, *refusal;
+ int allowed;
  if (cls == HOST_TOOL_CLASS_READ) return 1;
- snprintf(what, sizeof what, "%s %.640s", name, shown);
- return ai_agent_approve(f, what, ai_host_tool_asks_under_edits(cls));
+ what = wpe_fmt_dup("%s %s", name, shown);
+ if (!what) return 0;
+ allowed = ai_agent_approve(f, what, ai_host_tool_asks_under_edits(cls), AI_NOUN_REQUEST, &refusal);
+ if (refusal) *unshown = 1;
+ free(refusal);
+ free(what);
+ return allowed;
 }
 
 /**
@@ -15865,7 +16280,7 @@ static int host_ev_permission(const char *tool, const char *arg, const char *pat
  const char *shown = arg ? arg : "";
  enum host_tool_class cls = ai_host_tool_class(tool);
  enum host_scope_answer scope;
- int ok;
+ int ok, unshown = 0;
  /* The web switch decides before the dial does.  The dial asks at two of its
     three positions, so at `auto` a host task would have reached the network
     with the switch off and nothing on screen; refusing here makes the switch
@@ -15877,11 +16292,11 @@ static int host_ev_permission(const char *tool, const char *arg, const char *pat
  g_host_in_prompt = 1;
  scope = host_scope_decide(f, name, cls, path);
  if (scope == HOST_SCOPE_DIAL)
-  ok = host_dial_decides(f, cls, name, shown);
+  ok = host_dial_decides(f, cls, name, shown, &unshown);
  else
   ok = (scope == HOST_SCOPE_ALLOW);
  g_host_in_prompt = 0;
- if (!ok) free(ai_agent_deny(f, name, shown));   /* the pane and trace lines; the model text is the CLI's own */
+ if (!ok && !unshown) free(ai_agent_deny(f, name, shown));   /* the pane and trace lines; the model text is the CLI's own */
  wpe_ai_trace("host permission tool=%s allow=%d", name, ok);
  return ok;
 }

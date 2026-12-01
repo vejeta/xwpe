@@ -24,7 +24,7 @@
 # of every place in the product that mentions the key.
 
 # ---- dialogs and boxes -----------------------------------------------------
-we_ai_ui.c:ai_agent_read_yes_no:* 2 dialog field editing
+we_ai_ui.c:ai_agent_read_yes_no:* 3 dialog field editing
 we_ai_ui.c:ai_box_key_decision:* 2 dialog field editing
 we_ai_ui.c:ai_consent_gate:* 4 dialog field editing
 we_ai_ui.c:ai_diff_box_show:* 5 dialog field editing

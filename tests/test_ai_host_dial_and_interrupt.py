@@ -91,6 +91,33 @@ def _perm_run(tmp_path, tool, tool_input, answer_key):
     return trace.read_text(), disp, asked, resp
 
 
+def _perm_resize_run(tmp_path, command):
+    """One hosted turn in which the fake asks for Bash under ask; the pane is
+    made narrower and wider again while the box waits, then y is pressed.
+    Returns (trace, screen, asked, what the fake received, the screen of the
+    moment y was pressed when it shows the head of the command, else "")."""
+    mock = tmp_path / "mock_perm.py"
+    mock.write_text(MOCK_PERM % {"tool": "Bash", "input": '{"command": %r}' % command})
+    trace = tmp_path / "h.trace"
+    with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
+                    env_extra=_perm_env(tmp_path, mock, trace, policy="ask"),
+                    filename="t.c") as s:
+        s._drain(0.5)
+        s.key(ALT.AI); s.key("g"); s._drain(0.5)
+        s.key("use the tool"); s.key("\r", delay=0.8)
+        asked = wait_screen(s, "y = allow", tmo=6)
+        s.resize(60, 30)
+        s.resize(80, 30)
+        before = "\n".join(s.display(drain=0))
+        s.key("y", delay=0.8)
+        wait_screen(s, "PATH", tmo=8)
+        disp = "\n".join(s.display())
+    shown = before if "printf A > seen" in before else ""
+    resp_file = tmp_path / "perm_resp.txt"
+    resp = resp_file.read_text() if resp_file.exists() else ""
+    return trace.read_text(), disp, asked, resp, shown
+
+
 # @scenario SC-ai-agent-51
 def test_host_edits_webfetch_asks_and_denial_is_visible(tmp_path):
     txt, disp, asked, resp = _perm_run(tmp_path, "WebFetch", '{"url": %r}' % WEB_URL, "n")
@@ -348,3 +375,16 @@ def test_host_deadline_under_permission_modal_waits_for_the_answer(tmp_path):
     assert txt.count("host end notice") == 1,"the session ended more than once:\n" + txt
     assert record.exists() and '"behavior":"allow"' in record.read_text().replace(" ", ""), \
         "the engine did not receive the answer"
+
+
+# @scenario SC-ai-agent-51
+def test_host_ask_a_narrower_and_wider_pane_does_not_allow_a_hidden_head(tmp_path):
+    """Under ask the engine's Bash request is a question like the editor's own:
+    after the pane was made narrower and wider again while it waited, the
+    engine is sent allow only if the head of the command is on the screen."""
+    command = "printf A > seen;" + " true;" * 45 + " printf Z > tail"
+    txt, disp, asked, resp, shown = _perm_resize_run(tmp_path, command)
+    assert asked, disp
+    allowed = '"behavior":"allow"' in resp.replace(" ", "")
+    assert not allowed or shown, \
+        "allow was sent while the head of the command was off the screen:\n" + shown

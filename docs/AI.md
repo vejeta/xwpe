@@ -101,7 +101,11 @@ the model works):
   approval dialog's title.
 - **Agent (tools)** (`Alt-G g`) -- a tool-using agent: it lists/reads/greps files
   and proposes `write_file` / `run_command` steps **one at a time**, each shown
-  for approval (a write is previewed as a diff); an unattended run takes a
+  for approval (a write is previewed as a diff; a command or web request too
+  long for the pane to show whole is not asked and not run, and the pane and
+  the model are told its size and to ask again with a shorter one; a question
+  already put ends the same way, unanswered, if keys typed ahead, a resize or
+  the view leave part of it out of sight); an unattended run takes a
   checkpoint first and offers a reviewable changeset at the end. A write to a
   file you have open reloads it as one **`Ctrl-U`** step, hook reformatting
   included; the pane says `Ctrl-U to undo (buffer only)` because the disk keeps

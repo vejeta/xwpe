@@ -34,7 +34,7 @@
 K4|claim|the assistant's task|edit.h|E_SAY_ASSISTANT_BUSY|1|the line a locked window says when it refuses a key
 K4|claim|the assistant's task|we_ai.c|AI_CLI_ENDS|1|what a stalled write to the assistant's child ends with
 K4|claim|the assistant's turn|we_ai_host.c|HOST_ENDS|1|what a stalled write to the hosted engine ends with
-K4|loop|ai_agent_approve|we_ai_ui.c|ai_agent_approve|1|the tool approval box: Esc is its deny
+K4|loop|ai_agent_read_yes_no|we_ai_ui.c|AI_APPROVAL_KEYS|1|the tool approval box: Esc is its deny
 K4|claim|the chat pane|we_ai_ui.c|ai_agent_offer_follow_up|1|the pane's own hint that Esc leaves it
 K4|word|ai_build_system|we_ai_ui.c|ai_build_system|1|text of the system prompt sent to the model, not a line the user reads
 K4|claim|the chat pane|we_ai_ui.c|ai_chat_emit_hints_once|1|the pane's key hints, written once per pane

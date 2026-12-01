@@ -119,6 +119,19 @@ things the emulated pipeline does not cover:
       and run tests/x11/test_display_lost.py with XWPE_BIN pointing at that
       build: every row must pass.  Then, under a debugger stop, send SIGTERM to
       xwpe and end the X server at once: the debugged program must be gone.
+  [ ] Approval of a command (also under X11): Alt-G g, the ask dial, a
+      command long enough to fill the assistant pane exactly (the trace line
+      "approval fit rows=N room=N" says so).  Type keys while the run is at
+      the question (tests/x11/test_ai_approval_in_view.py cannot read the
+      pane): the question must end with "more than the question can show"
+      and nothing runs, since the note about ignored keys pushed its first row
+      out.  With the question up, make the window narrower and shorter: y must
+      end it with that sentence when the first row ">> APPROVE?" is no longer
+      visible, and must run the command when it still is.  A command with
+      Chinese characters and one with characters beyond the Basic
+      Multilingual Plane (U+1D400): no row of the question is drawn past the
+      right border and "printf A > seen" and the command's last word are both
+      on the screen when y is taken.
   [ ] Clipboard interoperates with other Wayland apps in both directions:
       copy in xwpe -> paste in a browser/terminal, and back.  Both CLIPBOARD
       (Ctrl-C/V) and PRIMARY (middle-click) selections.

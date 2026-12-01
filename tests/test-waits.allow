@@ -22,6 +22,7 @@ tests/test_ai_agent_dial_contracts.py WD=1 WS=5
 tests/test_ai_agent_engine_contracts.py WS=2
 tests/test_ai_agent_gaps.py WD=2 WS=10
 tests/test_ai_agent_preview.py WS=2
+tests/test_ai_approval_in_view.py WD=1
 tests/test_ai_agent_project_instructions.py WD=2 WS=5
 tests/test_ai_agent_reply_modal.py WD=1 WS=1
 tests/test_ai_agent_run_contracts.py WD=1 WS=4

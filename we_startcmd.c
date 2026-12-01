@@ -31,6 +31,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <wchar.h>
 #include "we_places.h"
 #include "we_platform.h"
 
@@ -1274,9 +1275,14 @@ int wpe_startcmd_built_save(WpeBuiltSet *set)
 /* The first code point that is neither a control nor a C1 control. */
 #define STARTCMD_FIRST_SHOWN_WIDE 0xa0
 
-/* How a format character is written out: \u and four hex digits. */
-#define STARTCMD_FORMAT_FMT "\\u%04lx"
+/* How a character that is not shown as it is gets written out: \u and four
+   hex digits, or \U and eight past U+FFFF. */
+#define STARTCMD_UNICODE_FMT "\\%c%0*lx"
+#define STARTCMD_SHORT_DIGITS 4
+#define STARTCMD_LONG_DIGITS 8
 #define STARTCMD_FORMAT_LEN 6
+#define STARTCMD_LONG_FORMAT_LEN 10
+#define STARTCMD_LAST_BMP 0xffffUL
 
 /**
  * startcmd_is_format_char - Is a code point one that reorders or hides text?
@@ -1323,7 +1329,27 @@ static int startcmd_utf8_decode(const unsigned char *s, unsigned long *out)
 }
 
 /* Room for the longest written-out form of one character. */
-#define STARTCMD_PIECE_MAX (STARTCMD_FORMAT_LEN + 1)
+#define STARTCMD_PIECE_MAX (STARTCMD_LONG_FORMAT_LEN + 1)
+
+/**
+ * startcmd_is_hidden - Is a character one that is not shown as it is?
+ * @cp: the code point.
+ *
+ * A format character reorders or hides text; a combining mark, a variation
+ * selector and the like take no column of their own, so the terminal draws
+ * them on the cell before and the editor, which counts one column for each,
+ * and the screen no longer agree on where a row ends.  Every character the
+ * library gives no column (width 0) is written out.  A character the
+ * library does not know (width -1, as every non-ASCII one in the C locale)
+ * is left as it is: the editor runs in the user's locale, where the
+ * marks are known.
+ * Return: 1 when the character is written out.
+ */
+static int startcmd_is_hidden(unsigned long cp)
+{
+ if (startcmd_is_format_char(cp)) return 1;
+ return wcwidth((wchar_t)cp) == 0;
+}
 
 static const char *startcmd_escape_of(unsigned char c);
 
@@ -1341,10 +1367,18 @@ static int startcmd_piece(const unsigned char *s, char buf[STARTCMD_PIECE_MAX],
  if ((*piece = startcmd_escape_of(*s)) != NULL) { *plen = 2; return 1; }
  if (*s >= 0x20 && *s < 0x7f) { *piece = (const char *)s; *plen = 1; return 1; }
  len = (*s >= 0x80) ? startcmd_utf8_decode(s, &cp) : 0;
- if (len > 0 && startcmd_is_format_char(cp)) {
-  snprintf(buf, STARTCMD_PIECE_MAX, STARTCMD_FORMAT_FMT, cp);
-  *piece = buf;
+ if (len > 0 && startcmd_is_hidden(cp)) {
+  int letter = 'u';
+  int digits = STARTCMD_SHORT_DIGITS;
+
   *plen = STARTCMD_FORMAT_LEN;
+  if (cp > STARTCMD_LAST_BMP) {
+   letter = 'U';
+   digits = STARTCMD_LONG_DIGITS;
+   *plen = STARTCMD_LONG_FORMAT_LEN;
+  }
+  snprintf(buf, STARTCMD_PIECE_MAX, STARTCMD_UNICODE_FMT, letter, digits, cp);
+  *piece = buf;
   return len;
  }
  if (len > 0) { *piece = (const char *)s; *plen = (size_t)len; return len; }
@@ -1375,7 +1409,9 @@ static const char *startcmd_escape_of(unsigned char c)
  * \n, \t), a backslash is doubled, a byte that is not part of a printable
  * UTF-8 character is written as \xNN, and a character that reorders or
  * hides text (bidirectional controls, zero-width characters, the byte
- * order mark) as \uNNNN.  So the command the user reads is the command
+ * order mark), and every character that takes no column of its own
+ * (combining marks, variation selectors), as \uNNNN (\UNNNNNNNN past
+ * U+FFFF).  So the command the user reads is the command
  * that would run, in the order it runs, and it cannot clear the screen,
  * move the cursor or paint over the question.
  * Return: the length the whole form needs, which may exceed @sz - 1 (the

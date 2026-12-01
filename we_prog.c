@@ -7723,6 +7723,21 @@ int e_system(struct WpeStartPlan *plan, ECNT *cn)
 
 
 /**
+ * e_messages_bottom_margin - Rows left empty under the last line of a pane.
+ * @visible_rows: the rows the window shows text on.
+ *
+ * A window that follows its output keeps the newest line a little above the
+ * bottom edge, so the user sees where the text ends.  Whoever must know how
+ * many rows the newest lines can really use (a question that has to be on the
+ * screen whole) asks here, so the answer is the one the scroll applies.
+ * Return: the empty rows, 0 for a window too short to spare any.
+ */
+int e_messages_bottom_margin(int visible_rows)
+{
+ return visible_rows > 4 ? 2 : 0;
+}
+
+/**
  * e_messages_scroll_to_bottom - Scroll Messages so the cursor and the waiting
  * lines below the output are in view.
  * @f: the Messages window.
@@ -7737,7 +7752,7 @@ void e_messages_scroll_to_bottom(FENSTER *f)
  SCHIRM *s = e_window_screen(f);
  BUFFER *b = e_window_text(f);
  int visible_h = f->e.y - f->a.y - 1;
- int margin = visible_h > 4 ? 2 : 0;
+ int margin = e_messages_bottom_margin(visible_h);
  int foot = wpe_wait_foot_rows(b);
  int row = b->b.y;
 

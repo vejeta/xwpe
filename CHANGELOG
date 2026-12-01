@@ -20,6 +20,24 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Security: an approval never covers text you were not shown.  Under the
+  ask dial, a command whose question did not fit the pane (its first rows
+  above the top, or its end past what the question line held) was approved
+  by a y that also ran the part nobody read.  The question is now put only
+  when all of it is in view; otherwise nothing is asked and nothing runs,
+  and the pane and the model read "the command is N bytes, more than the
+  question can show; it was not run; ask again with a shorter command".  A
+  question already put ends the same way, unanswered, when keys typed ahead,
+  a resize or a view held where you scrolled leave its first row out of
+  sight, and a y counts only while all of it is on the screen.  The pane
+  counts the columns the screen draws (wide characters take two), for a
+  streamed reply as for a re-wrap, and the pane's rows are big enough for a
+  full row of the widest characters, so the rows counted are the rows shown
+  and text in Cyrillic or Chinese keeps its width after a resize.  A pane
+  made narrower and wider again no longer leaves the question above the top.
+  Control characters, and characters that take no column of their own
+  (combining marks), are written out in the question, so a command cannot
+  overwrite or hide its own words.
 * The state dump a test reads no longer counts the editor's own notices as
   keys it sent.  A build ending moves the window the user was in back to the
   front and the key wait says so with a code of the editor's
