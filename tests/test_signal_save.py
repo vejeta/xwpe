@@ -17,6 +17,7 @@ import time
 import pytest
 
 import gui_owner
+import program_gate
 from host_tools import require
 from wpe_driver import ALT, WpeSession, WAIT_SCALE
 
@@ -371,32 +372,33 @@ def test_sigterm_during_debug_quit_saves_first(tmp_path, signals):
         end_leftover_adapter(tmp_path)
 
 
-# Programs that write their own PID, stop on a breakpoint, then sleep for
-# ten minutes: a program left behind by the editor's end is found by it.
+# Programs that write their own PID, stop on a breakpoint, then stay at the
+# program gate: a program left behind by the editor's end is found by it.
 PROG_PID_FILE = "prog.pid"
 LEFT_BEHIND_PROGS = {
     "lldb-dap": {
         "file": "main.rs", "line": 3, "need": ("rustc", "lldb-dap"),
         "env": {"XWPE_DAP_ADAPTER": "lldb"}, "start_s": 60,
+        "lang": "rust",
         "prog": "fn main() {\n"
                 "    std::fs::write(\"%s\", std::process::id().to_string())"
                 ".unwrap();\n"
                 "    println!(\"ready\");\n"
-                "    std::thread::sleep("
-                "std::time::Duration::from_secs(600));\n"
+                "    @@STAY@@\n"
                 "    let x = 3;\n"
                 "    println!(\"{}\", x);\n"
                 "}\n"},
     "dlv": {
         "file": "main.go", "line": 12, "need": ("dlv", "go"),
         "env": {}, "start_s": 60,
+        "lang": "go",
         "prog": "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n"
                 "\t\"strconv\"\n\t\"time\"\n)\n\n"
                 "func main() {\n"
                 "\tos.WriteFile(\"%s\", []byte(strconv.Itoa(os.Getpid())), "
                 "0644)\n"
                 "\tfmt.Println(\"ready\")\n"
-                "\ttime.Sleep(600 * time.Second)\n"
+                "\t@@STAY@@\n"
                 "\tx := 3\n"
                 "\tfmt.Println(x)\n"
                 "}\n"},
@@ -449,6 +451,8 @@ def test_sigterm_in_a_debug_session_leaves_no_program(tmp_path, adapter,
     if adapter == "dlv":
         (tmp_path / "go.mod").write_text("module leftbehind\n\ngo 1.21\n")
     prog = spec["prog"] % str(tmp_path / PROG_PID_FILE)
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_markers(prog, spec["lang"])
     pid = None
     try:
         with WpeSession(str(tmp_path), prog, filename=spec["file"],

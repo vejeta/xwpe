@@ -23,6 +23,7 @@ import time
 import pytest
 
 import gui_owner
+import program_gate
 import terminfo
 from wpe_driver import WpeSession, incoherence, wait_screen
 from edit_model.oracle import EditSession
@@ -685,10 +686,13 @@ ECHO_PROG = ('#include <stdio.h>\n'
              'puts("READY");fflush(stdout);'
              'while(fgets(b,sizeof b,stdin))n+=(b[0]==\'a\'&&b[1]==\'b\'&&b[2]==10);'
              'printf("EOFSEEN %d\\n",n);return 0;}\n')
+# A program that writes its PID and then stays at the program gate, so the
+# row does not race a clock: it is alive for as long as the row needs it.
 LOOP_PROG = ('#include <stdio.h>\n#include <unistd.h>\n'
-             'int main(void){FILE*o=fopen("loop.pid","w");'
-             'fprintf(o,"%d",(int)getpid());fclose(o);'
-             'for(;;)usleep(100000);return 0;}\n')
+             'int main(void){FILE*pf=fopen("loop.pid","w");'
+             'fprintf(pf,"%d",(int)getpid());fclose(pf);\n'
+             '@@STAY@@\n'
+             'return 0;}\n')
 RUN_CTRL_F9 = "\x1b[20;5~"
 PROTOCOL_CTRL_C = ["\x1b[99;5u", "\x1b[27;5;99~"]
 PROTOCOL_CTRL_D = ["\x1b[100;5u", "\x1b[27;5;100~"]
@@ -711,7 +715,9 @@ def test_ctrl_c_in_a_protocol_form_stops_the_program_run_runs(tmp_path, ctrl_c):
     stops the program instead of being typed into it byte by byte."""
     _need("gcc")
     pidfile = tmp_path / "loop.pid"
-    with WpeSession(str(tmp_path), LOOP_PROG, filename="l.c", wait=1.5) as w:
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill_markers(LOOP_PROG, "c"),
+                    filename="l.c", wait=1.5) as w:
         w.key(RUN_CTRL_F9, delay=0.5)
         assert _drain_until(
             w, lambda: pidfile.exists() and pidfile.stat().st_size > 0,

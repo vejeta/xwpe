@@ -130,7 +130,7 @@ tests/test_gopls_lsp.py WS=4
 tests/test_gui_owner.py WS=13
 tests/test_help_info.py WS=3
 tests/test_input_eof.py WS=5
-tests/test_keymap_terminal.py WF=1 WS=3
+tests/test_keymap_terminal.py WS=3
 tests/test_keys_modified.py WS=11
 tests/test_legacy_debuggers.py WD=2 WS=2
 tests/test_line_endings.py WS=3
@@ -173,8 +173,8 @@ tests/test_screen_owner.py WS=2
 tests/test_screen_owner_boxes.py WD=1 WS=4
 tests/test_screen_owner_callbacks.py WD=1 WS=2
 tests/test_scrollbar_glyphs.py WS=1
-tests/test_short_commands.py WE=2 WF=1 WS=8
-tests/test_signal_save.py WE=1 WF=2 WS=11
+tests/test_short_commands.py WE=2 WS=8
+tests/test_signal_save.py WE=1 WS=11
 tests/test_startcmd.py WS=3
 tests/test_startplan.py WS=5
 tests/test_startplan_debug.py WS=3

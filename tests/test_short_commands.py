@@ -344,10 +344,11 @@ def test_ctrl_c_stops_a_program_run_without_a_terminal(tmp_path):
 
 
 # A gunzip that never ends, as on an input that never ends (a pipe, a
-# damaged stream): it records its pid and sleeps.
+# damaged stream): it records its pid and stays at the program gate, so the
+# row does not race a clock.
 ENDLESS_GUNZIP = '''#!/bin/sh
 echo $$ > "%(dir)s/gunzip.pid"
-exec sleep 300
+@@STAY@@
 '''
 UNPACK_DEADLINE_S = 30
 UNPACK_SAYS = "Waiting for gunzip (at most 30 s)"
@@ -371,8 +372,10 @@ def test_an_unpack_that_never_ends_is_named_and_ended_at_its_deadline(tmp_path):
         dst.write(b"never read\n")
     bindir = tmp_path / "bin"
     bindir.mkdir()
+    gate = program_gate.ProgramGate(tmp_path)
     _write_executable(str(bindir / "gunzip"),
-                      ENDLESS_GUNZIP % {"dir": str(tmp_path)})
+                      gate.fill_markers(ENDLESS_GUNZIP % {"dir": str(tmp_path)},
+                                        "sh"))
     env = {"XWPE_LIB": str(lib),
            "PATH": "%s:%s" % (bindir, os.environ.get("PATH", ""))}
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
