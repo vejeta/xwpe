@@ -489,6 +489,14 @@ The original recorded the rows it took out of the Stack window, so
 the debugger printed is not yours to undo: those windows are rewritten at
 every stop, and Undo in them says there is nothing to undo.
 
+@item The file of a frame in the Stack window
+@cindex Stack window, file names
+The original showed gdb's backtrace rows as gdb printed them, each with
+the whole path of its file.  The window now shows the file's last name,
+as it does for the other debuggers, and the bottom row names the whole
+path of the frame under the cursor.  Under a deep project folder the
+window showed two frames a screen; now it shows them all.
+
 @item A stack that gets shorter
 The original left every other row of the old listing in the Stack window
 when the stack lost two or more frames.  The window now shows the new

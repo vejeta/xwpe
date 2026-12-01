@@ -1266,6 +1266,13 @@ TESTS += tests/check-debug-command.sh
 # when the one bound, E_GDBMI_RECORD_MAX, is defined or compared elsewhere.
 TESTS += tests/check-gdbmi-record.sh
 
+# One owner of a frame's row in the Stack window: the file by its last name,
+# the whole path kept for Enter, and the kept rows' life.
+# tests/check-stack-rows.sh fails when a row is laid out outside its two
+# fillers, a frame's file is named by a second function, Enter on a gdb frame
+# reads the window's text, or the kept rows are written outside their owner.
+TESTS += tests/check-stack-rows.sh
+
 # One owner of how a debugger request ended and of the words that say it: the
 # request engine (we_debreq.[ch]).  tests/check-chain-outcome.sh fails when a
 # step that owns a verdict has no failed, a chain ends without saying why, a
@@ -1789,6 +1796,7 @@ EXTRA_DIST = \
   tests/test_fileop.c \
   tests/check-debug-command.sh \
   tests/check-gdbmi-record.sh \
+  tests/check-stack-rows.sh \
   tests/debug-command.allow \
   tests/check-chain-outcome.sh \
   tests/chain-outcome.allow \

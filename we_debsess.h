@@ -387,6 +387,65 @@ int e_ds_line_num(int backend, const char *str, char *file, size_t n);
  */
 int e_ds_line_num2(const char *str, char *file, size_t n);
 
+/* The separator of the folders in the paths the debuggers print. */
+#define E_DS_DIR_SEP  '/'
+
+/**
+ * e_ds_file_last_name - The name a Stack row shows for a frame's file.
+ * @path: the file as the debugger wrote it.
+ *
+ * What the user gets: a frame under a deep folder reads "p.c:3", and the
+ * Stack window, a third of the screen, holds three frames and not one.
+ * Return: what follows the last separator, or @path when there is none.
+ */
+const char *e_ds_file_last_name(const char *path);
+
+typedef enum
+{
+ E_DS_PLACE_NONE,    /* the row names no file */
+ E_DS_PLACE_AT,      /* "... at file:line" */
+ E_DS_PLACE_FROM     /* "... from library" */
+} E_DS_PLACE_KIND;
+
+typedef struct
+{
+ E_DS_PLACE_KIND kind;
+ size_t start, len;  /* the file's bytes in the row */
+ int line;           /* E_DS_PLACE_AT only; E_DS_NO_LINE otherwise */
+} E_DS_ROW_PLACE;
+
+/**
+ * e_ds_gdb_row_place - Where a row of gdb's "bt" names its file.
+ * @row: the row, its line end included or not; @place: the answer.
+ *
+ * Read from the row's end, so the arguments of a frame and the colons of a
+ * C++ name never count.  A row names a file when it starts "#" and a digit
+ * and either ends in "file:digits" (the file starts after the last ") at ")
+ * or holds ") from library".  Any other row, "#2  0x... in ?? ()" and a
+ * continuation line among them, names none.
+ */
+void e_ds_gdb_row_place(const char *row, E_DS_ROW_PLACE *place);
+
+/**
+ * e_ds_stack_row_shown - The row as the Stack window shows it.
+ * @backend: E_DS_*; @row: the row as the debugger printed it; @out, @n:
+ * where the shown row goes (strlen(row) + 1 bytes always hold it).
+ *
+ * For gdb the file or library is named by its last name; for every other
+ * debugger the row is shown as printed.
+ */
+void e_ds_stack_row_shown(int backend, const char *row, char *out, size_t n);
+
+/**
+ * e_ds_stack_row_path - The whole path a row names, as the debugger wrote it.
+ * @backend: E_DS_*; @row: the kept row; @file, @n: the path; @line: its
+ * line, E_DS_NO_LINE for a library.
+ * Return: 0, or -1 when the row names no file (or the path does not fit, or
+ * the debugger is not gdb).
+ */
+int e_ds_stack_row_path(int backend, const char *row, char *file, size_t n,
+                        int *line);
+
 /**
  * e_ds_sdb_file_of - The file of sdb's answer to "e": "\"p.c\"".
  * @answer: the answer; @file, @n: the file, "" when it names none.

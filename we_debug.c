@@ -5115,17 +5115,25 @@ int e_deb_stack(FENSTER *f)
 }
 
 /* The rows of the last stack listing, whole, each with the Stack window line
-   it starts on.  The window wraps a long row, sometimes inside a path, so
-   following a frame reads its file and line from here. */
+   it starts on, and the debugger that made them.  The window shows a gdb
+   row by the last name of its file and wraps a long row, so following a
+   frame, and saying which file it is, read the path from here.  The rows
+   live as long as the listing in the window: every filler of the window
+   replaces them and closing the window drops them. */
+#define E_D_STACK_NO_MAKER  (-1)    /* no debugger made the kept rows */
 static struct
 {
  char **text;
  int *first;
  int n, cap;
-} e_d_stack_rows;
+ int maker;         /* the e_deb_type that listed them */
+} e_d_stack_rows = { NULL, NULL, 0, 0, E_D_STACK_NO_MAKER };
 
 /**
  * e_d_stack_rows_clear - Forget the rows of the previous stack listing.
+ *
+ * What the user gets: a Stack window that shows another debugger's frames,
+ * or none, is never read as the listing gdb made in an earlier session.
  */
 static void e_d_stack_rows_clear(void)
 {
@@ -5134,6 +5142,30 @@ static void e_d_stack_rows_clear(void)
  for (i = 0; i < e_d_stack_rows.n; i++)
   FREE(e_d_stack_rows.text[i]);
  e_d_stack_rows.n = 0;
+ e_d_stack_rows.maker = E_D_STACK_NO_MAKER;
+}
+
+/**
+ * e_d_stack_rows_begin - Start the kept rows of a listing the debugger in
+ * force makes: the earlier ones go.
+ */
+static void e_d_stack_rows_begin(void)
+{
+ e_d_stack_rows_clear();
+ e_d_stack_rows.maker = e_deb_type;
+}
+
+/**
+ * e_d_stack_window_closing - The Stack window closes: its listing goes.
+ * @f: the window e_close_window is about to free.
+ *
+ * What the user gets: a Stack window opened later starts with no frame to
+ * follow, whatever an earlier session listed.
+ */
+void e_d_stack_window_closing(FENSTER *f)
+{
+ if (e_window_pane(f) == WPE_PANE_STACK)
+  e_d_stack_rows_clear();
 }
 
 /**
@@ -5165,28 +5197,32 @@ static int e_d_stack_rows_grow(void)
  * printed it.
  * @text: the row; @first: the Stack window line it starts on.
  *
- * Without memory the row is not kept, and following it falls back on the
- * window's text.
+ * Return: 0, or -1 when memory ran out: the row is then not laid out either,
+ * so every row the window shows has its kept row.
  */
-static void e_d_stack_rows_keep(const char *text, int first)
+static int e_d_stack_rows_keep(const char *text, int first)
 {
  char *copy;
 
  if (e_d_stack_rows_grow() < 0 || !(copy = MALLOC(strlen(text) + 1)))
-  return;
+  return(-1);
  strcpy(copy, text);
  e_d_stack_rows.text[e_d_stack_rows.n] = copy;
  e_d_stack_rows.first[e_d_stack_rows.n++] = first;
+ return(0);
 }
 
 /**
  * e_d_stack_rows_find - The kept row that starts on Stack window line @first.
- * Return: its text, or NULL when none was kept there.
+ * Return: its text, or NULL when none was kept there, or when the debugger
+ * in force is not the one that listed them.
  */
 static const char *e_d_stack_rows_find(int first)
 {
  int i;
 
+ if (e_d_stack_rows.maker != e_deb_type)
+  return(NULL);
  for (i = 0; i < e_d_stack_rows.n; i++)
   if (e_d_stack_rows.first[i] == first)
    return(e_d_stack_rows.text[i]);
@@ -5194,22 +5230,48 @@ static const char *e_d_stack_rows_find(int first)
 }
 
 /**
+ * e_d_stack_rows_holding - The kept row whose window lines hold line @line.
+ * @line: a line of the Stack window; @total: how many lines it has.
+ *
+ * A row wrapped over several lines is found from any of them, so the cursor
+ * may be on its last line.
+ * Return: the row, or NULL when no row of the debugger in force holds it.
+ */
+static const char *e_d_stack_rows_holding(int line, int total)
+{
+ int i, end;
+
+ if (e_d_stack_rows.maker != e_deb_type)
+  return(NULL);
+ for (i = 0; i < e_d_stack_rows.n; i++)
+ {
+  end = i + 1 < e_d_stack_rows.n ? e_d_stack_rows.first[i + 1] : total;
+  if (e_d_stack_rows.first[i] <= line && line < end)
+   return(e_d_stack_rows.text[i]);
+ }
+ return(NULL);
+}
+
+/**
  * e_d_stack_put_row - Lay one row of a stack listing out in the Stack
  * window's buffer, wrapped where it is wider than the window.
  * @f: the Stack window, whose width wraps the row; @str: the row as the
- * debugger printed it, its line end included; @pi, @pj: the buffer line
- * and column the next row starts at, carried from one row to the next.
+ * window shows it, its line end included; @whole: the row as the debugger
+ * printed it, kept for following the frame; @pi, @pj: the buffer line and
+ * column the next row starts at, carried from one row to the next.
  *
  * A frame of a function with a very long name or arguments is shown to its
  * end, wrapped with a backslash, and kept whole so following it finds its
- * file and line.
+ * file and line.  A row that cannot be kept is not shown.
  */
-static void e_d_stack_put_row(FENSTER *f, char *str, int *pi, int *pj)
+static void e_d_stack_put_row(FENSTER *f, const char *str, const char *whole,
+                              int *pi, int *pj)
 {
  BUFFER *b = e_window_text(f);
  int i = *pi, j = *pj, k = 0, l;
 
- e_d_stack_rows_keep(str, i);
+ if (e_d_stack_rows_keep(whole, i) < 0)
+  return;                       /* no memory: the rows so far stay whole */
  do
  {
   if (i >= b->mxlines && e_view_add_row(b) != E_BUFFER_OK)
@@ -5337,6 +5399,27 @@ static char *e_d_text_take_row(const char **p)
 }
 
 /**
+ * e_d_stack_shown_row - A row of the debugger's listing as the Stack window
+ * shows it.
+ * @row: the row as the debugger printed it.
+ *
+ * What the user gets: under gdb a frame reads "at p.c:3", the file's last
+ * name, as under the other debuggers; the whole path stays with the kept
+ * row.  The debugger in force is the one that made the row (the values of
+ * e_deb_type and of E_DS_* are the same).
+ * Return: the row, to be freed with FREE, or NULL when memory ran out.
+ */
+static char *e_d_stack_shown_row(const char *row)
+{
+ size_t n = strlen(row) + 1;
+ char *shown = MALLOC(n);
+
+ if (shown)
+  e_ds_stack_row_shown(e_deb_type, row, shown, n);
+ return(shown);
+}
+
+/**
  * e_d_stack_open - The Stack window, opened when it is not.
  * @cn: the editor.
  * Return: its index, or 0 when it could not be opened.
@@ -5358,23 +5441,29 @@ static int e_d_stack_open(ECNT *cn)
  * bring the window to the top, as Ctrl-G K does.
  *
  * The answer was read on the fd loop while the user kept the keys; its rows
- * are laid out exactly as the rows of the other debuggers' listings.
+ * are laid out as the rows of the other debuggers' listings, each frame's
+ * file named by its last name, and kept whole for following the frame.
  * Return: 0, or -1 when gdb listed no frame at all: the program is gone.
  */
 static int e_d_stack_show_text(ECNT *cn, const char *text, int sw)
 {
  int is = e_d_stack_open(cn), i = 0, j = 0;
- char *row;
+ char *row, *shown;
 
  if (is <= 0)
   return(0);
  if (!text || !text[0])
   return(-1);
- e_d_stack_rows_clear();
+ e_d_stack_rows_begin();
  while (*text && (row = e_d_text_take_row(&text)) != NULL)
  {
-  e_d_stack_put_row(cn->f[is], row, &i, &j);
+  shown = e_d_stack_shown_row(row);
+  if (shown)
+   e_d_stack_put_row(cn->f[is], shown, row, &i, &j);
   FREE(row);
+  if (!shown)
+   break;                       /* no memory: the rows so far stay whole */
+  FREE(shown);
  }
  e_d_stack_show_end(cn, is, i, sw);
  return(0);
@@ -5416,15 +5505,13 @@ static char *e_make_stack_grow(char *row, int len)
  * of the row it belongs to.
  * @b: the Stack window's text.
  *
- * gdb's rows start with "#"; the other debuggers' wrapped rows end each line
- * but their last in a backslash.
+ * dbx's and xdb's wrapped rows end each line but their last in a backslash.
+ * (gdb's rows are never put back together: they are kept whole.)
  */
 static int e_make_stack_row_ends(BUFFER *b, int i)
 {
  if (i == b->mxlines - 1)
   return(1);
- if (e_deb_type == DEB_GDB)
-  return(wpe_row_byte(b, i+1, 0) == '#');
  return(wpe_row_byte(b, i, wpe_row_len(b, i) - 1) != '\\');
 }
 
@@ -5455,30 +5542,62 @@ static char *e_make_stack_join(BUFFER *b, int i, char *row)
 }
 
 /**
- * e_make_stack_row - The text of the Stack row that starts on line @i, as
- * the debugger printed it.
- * @b: the Stack window's text; @row: an empty text, replaced.
- *
- * A row longer than the window is wrapped there, sometimes inside a word or
- * a path; following the frame reads its file and line from the row as the
- * debugger printed it, so a frame of any length is followed.
- * Return: the row, or NULL when memory ran out (@row is then freed).
+ * e_make_stack_copy - Replace the text @row by a copy of @text.
+ * Return: the copy, or NULL when memory ran out (@row is then freed).
  */
-static char *e_make_stack_row(BUFFER *b, int i, char *row)
+static char *e_make_stack_copy(char *row, const char *text)
 {
- const char *kept = e_d_stack_rows_find(i);
- char *copy;
+ char *copy = REALLOC(row, strlen(text) + 1);
 
- if (!kept)
-  return(e_make_stack_join(b, i, row));
- copy = REALLOC(row, strlen(kept) + 1);
  if (!copy)
  {
   FREE(row);
   return(NULL);
  }
- strcpy(copy, kept);
+ strcpy(copy, text);
  return(copy);
+}
+
+/**
+ * e_make_stack_window_row - The text of the dbx or xdb Stack row that starts
+ * on line @i, as the debugger printed it.
+ * @b: the Stack window's text; @row: an empty text, replaced.
+ *
+ * A row longer than the window is wrapped there, sometimes inside a word or
+ * a path; following the frame reads its file and line from the kept row, or
+ * from the window's lines put back together when none was kept.
+ * Return: the row, or NULL when memory ran out (@row is then freed).
+ */
+static char *e_make_stack_window_row(BUFFER *b, int i, char *row)
+{
+ const char *kept = e_d_stack_rows_find(i);
+
+ if (!kept)
+  return(e_make_stack_join(b, i, row));
+ return(e_make_stack_copy(row, kept));
+}
+
+/**
+ * e_make_stack_kept_frame - The kept row of the gdb frame the cursor is on.
+ * @b: the Stack window's text; @frame: its number, when there is one.
+ *
+ * What the user gets: Enter on any line of a frame's row, wrapped or not,
+ * follows that frame to the file gdb named, never to another file of the
+ * same last name.  A line that holds no frame (a row gdb printed that does
+ * not start "#" and a number, a listing another debugger made, an empty
+ * window) names none.
+ * Return: the row as gdb printed it, or NULL when the cursor is on no frame.
+ */
+static const char *e_make_stack_kept_frame(BUFFER *b, int *frame)
+{
+ const char *row;
+
+ if (b->b.y < 0 || b->b.y >= b->mxlines)
+  return(NULL);
+ row = e_d_stack_rows_holding(b->b.y, b->mxlines);
+ if (!row || (*frame = e_ds_where_row_frame(row)) == E_DS_NOT_FOUND)
+  return(NULL);
+ return(row);
 }
 
 int e_make_stack(FENSTER *f)
@@ -5497,10 +5616,10 @@ int e_make_stack(FENSTER *f)
    if(e_deb_type != DEB_SDB)
    {  tmpstr[0] = '\0';
       if(e_deb_type == DEB_GDB)
-      {  for(i = dif = 0; i <= b->b.y; i++)
-	    if(wpe_row_byte(b, i, 0) == '#') dif = atoi(wpe_row_text(b, i, 1));
-	 for(i = b->b.y; i >= 0 && wpe_row_byte(b, i, 0) != '#'; i--);
-	 if(i < 0) return(e_make_stack_done(tmpstr, 1));
+      {  const char *kept = e_make_stack_kept_frame(b, &dif);
+
+	 if(!kept) return(e_make_stack_done(tmpstr, 1));
+	 tmpstr = e_make_stack_copy(tmpstr, kept);
       }
       else
       {  for(i = 1, dif = 0; i <= b->b.y; i++)
@@ -5508,8 +5627,9 @@ int e_make_stack(FENSTER *f)
 	 for(i = b->b.y; i > 0 && wpe_row_byte(b, i-1, wpe_row_len(b, i-1) - 1) == '\\';
 	    i--);
 	 if(i == 0 && wpe_row_len(b, i) == 0) return(e_make_stack_done(tmpstr, 1));
+	 tmpstr = e_make_stack_window_row(b, i, tmpstr);
       }
-      if(!(tmpstr = e_make_stack_row(b, i, tmpstr)))
+      if(!tmpstr)
       {  e_error(e_msg[ERR_LOWMEM], 0, f->fb);  return(-1);  }
 
       /* A row of any length is followed: e_make_line_num refuses only a
@@ -16630,12 +16750,8 @@ static int e_d_collect_frames(ECNT *cn)
  */
 static void e_d_frame_row(const e_d_frame *fr, int index, char *row, size_t n)
 {
- const char *base = strrchr(fr->file, DIRC);
+ const char *base = e_ds_file_last_name(fr->file);
 
- if (base)
-  base++;
- else
-  base = fr->file;
  if (!base[0])
   snprintf(row, n, "%c%d  %s", E_D_FRAME_ROW_MARK, index, fr->func);
  else if (fr->line == E_D_FRAME_NO_LINE)
@@ -16648,12 +16764,18 @@ static void e_d_frame_row(const e_d_frame *fr, int index, char *row, size_t n)
 /**
  * e_d_stack_window_fill - Write the frames into the Stack window's buffer.
  * @b: the Stack window's buffer.
+ *
+ * The frames are read from the list, so no row gdb listed earlier is kept
+ * for the window: it would be taken for these.  The listing records the
+ * debugger that made it, so the list of frames is read for these rows only
+ * while that debugger is in force (e_d_stack_listed_frame).
  */
 static void e_d_stack_window_fill(BUFFER *b)
 {
  char row[E_D_FRAME_ROW_MAX];
  int i;
 
+ e_d_stack_rows_begin();
  e_d_view_clear(b);
  for (i = 0; i < e_d_nframes; i++)
  {
@@ -16710,6 +16832,97 @@ static int e_d_stack_row_frame(BUFFER *b)
   if (wpe_row_byte(b, i, 0) == E_D_FRAME_ROW_MARK)
    return(atoi(wpe_row_text(b, i, 1)));
  return(-1);
+}
+
+/**
+ * e_d_stack_listed_frame - The frame of the list the cursor's row in the
+ * Stack window shows, for a debugger whose frames are read into the list.
+ * @b: the Stack window's buffer.
+ *
+ * What the user gets: Enter and the bottom row follow a frame only while the
+ * rows in the window are the listing of the debugger in force.  After
+ * another debugger's session the window still shows its rows, and those name
+ * no frame of this one.
+ * Return: the frame's number, or -1 above the first frame or when another
+ * debugger made the listing.
+ */
+static int e_d_stack_listed_frame(BUFFER *b)
+{
+ if (e_d_stack_rows.maker != e_deb_type)
+  return(-1);
+ return(e_d_stack_row_frame(b));
+}
+
+/**
+ * e_d_stack_says_gdb_frame - The whole path of the gdb frame the cursor is
+ * on, from its kept row, the one Enter follows.
+ * @b: the Stack window's text; @out, @n: "<path>:<line>", or "<path>" for a
+ * library.
+ * Return: 1 with the text, 0 when the cursor is on no frame that names a file.
+ */
+static int e_d_stack_says_gdb_frame(BUFFER *b, char *out, size_t n)
+{
+ char file[E_D_LINE_MAX];
+ const char *row;
+ int frame, line;
+
+ if (!(row = e_make_stack_kept_frame(b, &frame)))
+  return(0);
+ if (e_ds_stack_row_path(e_deb_type, row, file, sizeof file, &line) < 0)
+  return(0);
+ if (line == E_DS_NO_LINE)
+  wpe_fmt_shown(out, n, "%s", file);
+ else
+  wpe_fmt_shown(out, n, "%s:%d", file, line);
+ return(1);
+}
+
+/**
+ * e_d_stack_says_listed_frame - The whole path of the frame the cursor is on,
+ * for a debugger whose frames are read into the list (pdb, jdb, a68g, an
+ * adapter).
+ * @b, @out, @n: as e_d_stack_says_gdb_frame.
+ * Return: 1 with the text, 0 when the frame names no file.
+ */
+static int e_d_stack_says_listed_frame(BUFFER *b, char *out, size_t n)
+{
+ int index = e_d_stack_listed_frame(b);
+ const e_d_frame *fr;
+
+ if (index < 0 || index >= e_d_nframes)
+  return(0);
+ fr = &e_d_frames[index];
+ if (!fr->file[0])
+  return(0);
+ if (fr->line == E_D_FRAME_NO_LINE)
+  wpe_fmt_shown(out, n, "%s", fr->file);
+ else
+  wpe_fmt_shown(out, n, "%s:%d", fr->file, fr->line);
+ return(1);
+}
+
+/**
+ * e_d_stack_cursor_says - What the bottom row says while the cursor is on a
+ * frame of the Stack window.
+ * @f: the Stack window; @out, @n: the text.
+ *
+ * What the user gets: the whole path and line of the frame under the cursor,
+ * where the rows show only the file's last name, so two files called p.c are
+ * told apart.  Enter follows the same frame by the same lookup.  sdb, dbx and
+ * xdb rows are shown as printed and say nothing.
+ * Return: 1 with the text, 0 when the row names no file.
+ */
+int e_d_stack_cursor_says(FENSTER *f, char *out, size_t n)
+{
+ BUFFER *b = e_window_text(f);
+
+ if (!b)
+  return(0);
+ if (e_d_frames_backend())
+  return(e_d_stack_says_listed_frame(b, out, n));
+ if (e_deb_type == DEB_GDB)
+  return(e_d_stack_says_gdb_frame(b, out, n));
+ return(0);
 }
 
 /**
@@ -16829,7 +17042,7 @@ static int e_d_frame_line(const e_d_frame *fr)
 static int e_d_frame_show(FENSTER *f)
 {
  BUFFER *b = e_window_text(f->ed->f[f->ed->mxedt]);
- int index = e_d_stack_row_frame(b);
+ int index = e_d_stack_listed_frame(b);
  e_d_frame fr;
 
  e_d_switch_out(0);

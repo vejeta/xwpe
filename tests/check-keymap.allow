@@ -80,7 +80,7 @@ we_mouse.c:e_edt_mouse:* 4 dialog field editing
 we_mouse.c:e_er_mouse:* 2 dialog field editing
 we_mouse.c:e_m1_mouse:* 1 dialog field editing
 we_mouse.c:e_m2_mouse:* 1 dialog field editing
-we_mouse.c:e_m3_mouse:* 2 dialog field editing
+we_mouse.c:e_m3_mouse:* 3 dialog field editing
 we_mouse.c:e_msg_mouse:* 2 dialog field editing
 we_mouse.c:e_opt_ck_mouse:* 1 dialog field editing
 we_mouse.c:e_opt_cw_mouse:* 3 dialog field editing

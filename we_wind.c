@@ -2968,6 +2968,8 @@ static void e_end_notices(FENSTER *f)
 #endif
 #ifdef DEBUGGER
  e_lsp_window_closing(f);
+ /* The Stack window's kept rows end with its listing. */
+ e_d_stack_window_closing(f);
 #endif
  (void)f;
 }

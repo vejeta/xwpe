@@ -44,6 +44,13 @@ Bugs fixed in 1.6.x:
   language server that it is ending, as a file already did.  A window that
   has been closed also stays in memory, marked, until the editor's main loop
   turns, so code that still held it can no longer read another window's data.
+* The Stack window names each frame's file by its name and line under gdb as
+  under the other debuggers ("at p.c:3", a library "from libc.so.6"), and
+  the bottom row shows the whole path of the frame under the cursor in place
+  of the key hints.  Enter follows the file gdb named, also when its folder
+  has a blank in its name or two frames have files of the same name, and a
+  listing an earlier session made is never read as another debugger's.  A
+  click on the bottom row while it shows a path runs no entry of the bar.
 * Enter on a stack frame whose file is under a long path no longer says
   "No Source-Code".  gdb takes its terminal to be 80 columns wide when the
   editor talks to it over a pipe, and a frame row that did not fit came back

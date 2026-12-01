@@ -13,6 +13,7 @@ A test whose debugger or compiler is missing skips and names the binary.
 """
 import inspect
 import os
+import platform
 import re
 import shutil
 import signal
@@ -4022,6 +4023,626 @@ def test_gdb_stack_enter_over_the_console_opens_no_error_box(tmp_path):
         assert _no_modal(w), \
             "no box should be left waiting for a key:\n%s" % _screen(w)
         assert _children(w, "gdb"), "gdb should still run the session"
+
+
+# The Stack window names a frame's file by its last name and line, as VS Code
+# and CLion do, and keeps the whole path for Enter.  The folder of the source
+# is long, so a row that held the path would fill the window.
+FRAME_FOLDER_BYTES = 303
+FRAME_ROW_FILE_RE = r"#%d  (?:0x[0-9a-f]+ in )?\S+ \(.*?\) at (\S+)"
+FRAME_LIBRARY_RE = r"#\d+  0x[0-9a-f]+ in \S+ \(\) from +(\S+)"
+FRAME_LIBRARY_NAME = "libcb.so"
+FRAME_LIBRARY_SOURCE = "int run(int (*f)(int)) { return f(3); }\n"
+FRAME_CALLBACK_BREAK_LINE = 4
+# A callback that a library not built with debug information calls: the frame
+# of the library has no source, and gdb names the library it is in.  The
+# library is loaded by its whole path, which is made at the row's start.
+FRAME_CALLBACK_PROG = (
+    "#include <dlfcn.h>\n"
+    "static int cb(int v)\n"
+    "{\n"
+    "  return v + 1;\n"
+    "}\n"
+    "int main(void)\n"
+    "{\n"
+    "  void *h = dlopen(\"%s\", RTLD_NOW);\n"
+    "  int (*run)(int (*)(int)) = (int (*)(int (*)(int)))dlsym(h, \"run\");\n"
+    "  return run(cb);\n"
+    "}\n"
+)
+
+
+def _build_the_library(tmp_path):
+    """libcb.so, built without debug information in a folder
+    FRAME_FOLDER_BYTES deep; its whole path."""
+    source = tmp_path / "libcb.c"
+    source.write_text(FRAME_LIBRARY_SOURCE)
+    deep = deep_folder.at_least(tmp_path, FRAME_FOLDER_BYTES,
+                                leaf=FRAME_LIBRARY_NAME)
+    library = os.path.join(deep, FRAME_LIBRARY_NAME)
+    subprocess.run(["gcc", "-shared", "-fPIC", "-o", library, str(source)],
+                   check=True)
+    return library
+
+
+def _deep_source(tmp_path, leaf):
+    """The relative name of @leaf in a folder FRAME_FOLDER_BYTES deep (or one
+    level under a test folder that is longer already); the folders are made."""
+    deep = deep_folder.at_least(tmp_path, FRAME_FOLDER_BYTES, leaf=leaf)
+    return os.path.relpath(os.path.join(deep, leaf), str(tmp_path))
+
+
+def _frame_file_shown(w, number):
+    """What follows "at " in the Stack row of frame @number ("p.c:3"), or
+    None while the window shows no such row."""
+    found = re.search(FRAME_ROW_FILE_RE % number, _screen(w))
+    return found.group(1) if found else None
+
+
+def _frame_libraries_shown(w):
+    """The library name after "from " of every Stack row that has one."""
+    return re.findall(FRAME_LIBRARY_RE, _screen(w))
+
+
+# @scenario SC-debug-33
+def test_gdb_stack_row_names_the_frames_file_by_its_last_name(tmp_path):
+    """Stopped two calls deep in a file under a folder of 300 bytes or more,
+    Ctrl-G K lists each frame as function, "at", file name and line, never
+    the folder: the Stack window is a third of the screen and a row that
+    held the path took most of it."""
+    _need("gcc", "gdb")
+    name = _deep_source(tmp_path, "p.c")
+    with WpeSession(str(tmp_path), LONG_ROW_STACK_PROG, filename=name,
+                    wait=1.5, cols=STACK_COLS, rows=LONG_ROW_ROWS) as w:
+        _stop_two_calls_deep_under_a_long_path(w)
+        for number, shown in ((0, "p.c:3"), (1, "p.c:7"), (2, "p.c:11")):
+            assert _wait_for(w, lambda: _frame_file_shown(w, number) == shown,
+                             STEP_TIMEOUT_S), \
+                "frame #%d should read \"at %s\", it reads %r:\n%s" \
+                % (number, shown, _frame_file_shown(w, number), _screen(w))
+
+
+# @scenario SC-debug-33
+def test_gdb_stack_row_names_a_library_by_its_last_name(tmp_path):
+    """A frame in a shared library, between the user's callback and main,
+    reads "from libcb.so" in the Stack window, not the library's path."""
+    _need("gcc", "gdb")
+    library = _build_the_library(tmp_path)
+    with WpeSession(str(tmp_path), FRAME_CALLBACK_PROG % library,
+                    filename="p.c", wait=1.5, cols=STACK_COLS,
+                    rows=LONG_ROW_ROWS) as w:
+        _stop_on(w, FRAME_CALLBACK_BREAK_LINE)
+        w.key(CTRL_G, "k", delay=0.8)
+        assert _wait_for(w, lambda: _frame_libraries_shown(w), STEP_TIMEOUT_S), \
+            "Ctrl-G K should list a frame of the library:\n%s" % _screen(w)
+        assert set(_frame_libraries_shown(w)) == {FRAME_LIBRARY_NAME}, \
+            "the library is named by its last name, %r:\n%s" \
+            % (_frame_libraries_shown(w), _screen(w))
+
+
+BLANK_FOLDER = "a b"
+LONG_ROW_MAIN_LINE = 11       # return mid(3);  main's only line
+LONG_ROW_MID_LINE = 7         # return leaf(v) + 1;
+
+
+def _stop_two_calls_deep_by_tracing_in(w):
+    """No breakpoint, so the row does not depend on how a breakpoint names a
+    folder with a blank: F7 starts the session on main's line, two more F7
+    go into mid and into leaf, and Ctrl-G K lists the frames."""
+    w.key(F7, delay=1.0)
+    assert _wait_for(w, lambda: _mark_line(w) == LONG_ROW_MAIN_LINE,
+                     START_TIMEOUT_S), \
+        "F7 should start the session on line %d (mark on %s):\n%s" \
+        % (LONG_ROW_MAIN_LINE, _mark_line(w), _screen(w))
+    assert _step(w, F7, LONG_ROW_MID_LINE), \
+        "F7 should go into mid (mark on %s):\n%s" % (_mark_line(w), _screen(w))
+    assert _step(w, F7, LONG_ROW_BREAK_LINE), \
+        "F7 should go into leaf (mark on %s):\n%s" % (_mark_line(w), _screen(w))
+    w.key(CTRL_G, "k", delay=0.8)
+    assert _wait_for(w, lambda: LONG_ROW_CALLER_FRAME in _screen(w),
+                     STEP_TIMEOUT_S), \
+        "Ctrl-G K should list the caller's frame:\n%s" % _screen(w)
+
+
+# @scenario SC-debug-33
+def test_gdb_stack_follows_a_frame_in_a_folder_with_a_blank(tmp_path):
+    """The source is in a folder whose name holds a blank: the row reads
+    "at p.c:3", and Enter on the caller's frame marks its line in that file
+    (the part of the path after the blank was taken for the file)."""
+    _need("gcc", "gdb")
+    (tmp_path / BLANK_FOLDER).mkdir()
+    with WpeSession(str(tmp_path), LONG_ROW_STACK_PROG,
+                    filename=BLANK_FOLDER + "/p.c", wait=1.5,
+                    cols=STACK_COLS, rows=LONG_ROW_ROWS) as w:
+        _stop_two_calls_deep_by_tracing_in(w)
+        assert _wait_for(w, lambda: _frame_file_shown(w, 0) == "p.c:3",
+                         STEP_TIMEOUT_S), \
+            "frame #0 should read \"at p.c:3\", it reads %r:\n%s" \
+            % (_frame_file_shown(w, 0), _screen(w))
+        _follow_the_caller_frame(w)
+        assert NOSOURCE_SAID not in _screen(w), \
+            "the frame names its source, so no box should say otherwise:\n%s" \
+            % _screen(w)
+
+
+TWO_P_FIRST = (
+    "int leaf(int v)\n"
+    "{\n"
+    "  return v * v;\n"
+    "}\n"
+)
+TWO_P_SECOND = (
+    "#include \"../a/p.c\"\n"
+    "int mid(int v)\n"
+    "{\n"
+    "  return leaf(v) + 1;\n"
+    "}\n"
+    "int main(void)\n"
+    "{\n"
+    "  return mid(3);\n"
+    "}\n"
+)
+TWO_P_MID_LINE = 4           # return leaf(v) + 1;  in b/p.c, frame #1
+TWO_P_LEAF_LINE = 3          # return v * v;  in a/p.c, frame #0
+TWO_P_MID_TEXT = "return leaf(v) + 1;"
+TWO_P_LEAF_TEXT = "return v * v;"
+
+
+WINDOWS_TO_CYCLE = 8            # more windows than a row opens
+
+
+def _frame_under_the_cursor(w):
+    """The number of the frame whose row holds the cursor, or None."""
+    found = re.search(r"#(\d+)  ", _cursor_row_text(w))
+    return int(found.group(1)) if found else None
+
+
+def _cursor_on_frame(w, number, from_frame=-1):
+    """Move the Stack window's cursor to the row of frame @number.  A frame's
+    row wrapped over several lines has its number on the first only, so on
+    another line the direction is the one from the frame last seen
+    (@from_frame to begin with)."""
+    last = from_frame
+    for _ in range(PGDN_MAX):
+        here = _frame_under_the_cursor(w)
+        if here == number:
+            return True
+        if here is not None:
+            last = here
+        w.key(UP if last > number else DOWN, delay=0.1)
+    return False
+
+
+def _two_p_c_session(tmp_path):
+    """b/p.c, which takes in a/p.c, in a session 160 columns wide."""
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    (tmp_path / "a" / "p.c").write_text(TWO_P_FIRST)
+    return WpeSession(str(tmp_path), TWO_P_SECOND, filename="b/p.c", wait=1.5,
+                      cols=STACK_COLS, rows=LONG_ROW_ROWS)
+
+
+def _stop_in_leaf_of_a_p_c(w):
+    """Stopped in mid of b/p.c, F7 into leaf of a/p.c, Ctrl-G K."""
+    _move_down(w, TWO_P_MID_LINE - 1)
+    w.key(CTRL_G, "b", delay=0.4)
+    w.key(CTRL_G, "r", delay=1.0)
+    assert _wait_for(w, lambda: _mark_line(w) == TWO_P_MID_LINE,
+                     START_TIMEOUT_S), \
+        "Ctrl-G R should stop on line %d of b/p.c:\n%s" \
+        % (TWO_P_MID_LINE, _screen(w))
+    w.key(F7, delay=1.0)
+    assert _wait_for(w, lambda: TWO_P_LEAF_TEXT in (_marked_text(w) or ""),
+                     STEP_TIMEOUT_S), \
+        "F7 should stop in leaf, in a/p.c:\n%s" % _screen(w)
+    w.key(CTRL_G, "k", delay=0.8)
+    assert _wait_for(w, lambda: "#1  " in _screen(w), STEP_TIMEOUT_S), \
+        "Ctrl-G K should list the frames:\n%s" % _screen(w)
+
+
+# @scenario SC-debug-33
+def test_gdb_stack_rows_of_two_files_named_p_c_both_read_p_c(tmp_path):
+    """Two files called p.c, in folders a and b, one calling the other: both
+    frames read "p.c:N", their own line of their own file.  The bottom row
+    tells them apart once it names the path of the frame under the cursor."""
+    _need("gcc", "gdb")
+    with _two_p_c_session(tmp_path) as w:
+        _stop_in_leaf_of_a_p_c(w)
+        for number, shown in ((0, "p.c:%d" % TWO_P_LEAF_LINE),
+                              (1, "p.c:%d" % TWO_P_MID_LINE)):
+            assert _wait_for(w, lambda: _frame_file_shown(w, number) == shown,
+                             STEP_TIMEOUT_S), \
+                "frame #%d should read \"at %s\", it reads %r:\n%s" \
+                % (number, shown, _frame_file_shown(w, number), _screen(w))
+
+
+# @scenario SC-debug-33
+def test_gdb_stack_follows_each_of_two_frames_named_p_c(tmp_path):
+    """Two files called p.c, in folders a and b, one including the other:
+    Enter on each frame marks its own line in its own file.  Enter reads the
+    whole path the debugger gave, never the short name, which could name
+    either file."""
+    _need("gcc", "gdb")
+    with _two_p_c_session(tmp_path) as w:
+        _stop_in_leaf_of_a_p_c(w)
+        assert _cursor_on_frame(w, 1), \
+            "the cursor should reach frame #1:\n%s" % _screen(w)
+        w.key("\r", delay=0.8)
+        assert _wait_for(w, lambda: TWO_P_MID_TEXT in (_marked_text(w) or ""),
+                         STEP_TIMEOUT_S), \
+            "Enter on frame #1 should mark %r of b/p.c (marked %r):\n%s" \
+            % (TWO_P_MID_TEXT, _marked_text(w), _screen(w))
+        _stack_window_on_top(w)
+        assert _cursor_on_frame(w, 0, from_frame=1), \
+            "the cursor should reach frame #0:\n%s" % _screen(w)
+        w.key("\r", delay=0.8)
+        assert _wait_for(w, lambda: TWO_P_LEAF_TEXT in (_marked_text(w) or ""),
+                         STEP_TIMEOUT_S), \
+            "Enter on frame #0 should mark %r of a/p.c (marked %r):\n%s" \
+            % (TWO_P_LEAF_TEXT, _marked_text(w), _screen(w))
+
+
+# A gdb session lists its frames and ends, a pdb session lists its own in the
+# Stack window and ends, then gdb is chosen again in Debug > Options: nothing
+# runs, and the window still shows pdb's rows.
+OPTIONS_GDB_KEY = "\033g"      # the Gdb radio of the Debug options box
+
+
+def _list_gdbs_frames_then_end_gdb(w, close_the_window):
+    """Stop in p.c under gdb, list the frames, end the session; the Stack
+    window is closed too when @close_the_window."""
+    _move_down(w, C_BREAK_LINE - 1)
+    w.key(CTRL_G, "b", delay=0.4)
+    w.key(CTRL_G, "r", delay=1.0)
+    assert _wait_for(w, lambda: _window_mark_line(w, "p.c") == C_BREAK_LINE,
+                     START_TIMEOUT_S), \
+        "Ctrl-G R should stop on line %d of p.c:\n%s" \
+        % (C_BREAK_LINE, _screen(w))
+    w.key(CTRL_G, "k", delay=0.8)
+    assert _wait_for(w, lambda: "#0  " in _screen(w), STEP_TIMEOUT_S), \
+        "Ctrl-G K should list gdb's frame:\n%s" % _screen(w)
+    if close_the_window:
+        w.key(CTRL_W, delay=0.6)
+    w.menu(ALT.DEBUG, "q", delay=0.5)
+    assert _wait_for(w, lambda: not _children(w, "gdb"), STEP_TIMEOUT_S), \
+        "Debug > Quit should end gdb:\n%s" % _screen(w)
+
+
+def _list_pdbs_frames_then_end_pdb(w):
+    """Go to p.py (the first window), stop in it under pdb, list the frames,
+    end the session."""
+    w.key(ALT_1, delay=0.6)
+    _move_down(w, PY_BREAK_LINE - 1)
+    w.key(CTRL_G, "b", delay=0.4)
+    w.key(CTRL_G, "r", delay=1.0)
+    assert _wait_for(w, lambda: _window_mark_line(w, "p.py") == PY_BREAK_LINE,
+                     START_TIMEOUT_S), \
+        "pdb should stop on line %d of p.py:\n%s" % (PY_BREAK_LINE, _screen(w))
+    w.key(CTRL_G, "k", delay=0.8)
+    assert _wait_for(w, lambda: "p.py:" in _screen(w), STEP_TIMEOUT_S), \
+        "Ctrl-G K should list pdb's frame:\n%s" % _screen(w)
+    w.menu(ALT.DEBUG, "q", delay=0.5)
+    assert _wait_for(w, lambda: not _children(w, "python3"), STEP_TIMEOUT_S), \
+        "Debug > Quit should end pdb:\n%s" % _screen(w)
+
+
+def _stack_window_on_top(w):
+    """Bring the Stack window to the top: the window whose cursor row is a
+    frame's."""
+    for _ in range(WINDOWS_TO_CYCLE):
+        if _frame_under_the_cursor(w) is not None:
+            return
+        w.key(F6, delay=0.5)
+    assert _frame_under_the_cursor(w) is not None, \
+        "the Stack window should come to the top:\n%s" % _screen(w)
+
+
+def _choose_gdb_in_the_debug_options(w):
+    """Debug > Options: gdb, as a user who wants it for the next start does.
+    Nothing starts, so no session lists a frame."""
+    w.menu(ALT.DEBUG, "o", delay=0.8)
+    w.key(OPTIONS_GDB_KEY, delay=0.4)
+    w.key("\r", delay=0.8)
+
+
+# @scenario SC-debug-33
+@pytest.mark.parametrize("close_the_window", [False, True],
+                         ids=["window-kept", "window-closed"])
+def test_a_stack_window_of_another_debugger_is_not_read_as_gdbs(
+        tmp_path, close_the_window):
+    """The Stack window shows pdb's rows while gdb is the chosen debugger and
+    nothing runs: Enter on frame 0 follows no frame.  The rows gdb listed in
+    an earlier session were kept for Enter, and were taken for these (the
+    editor opened the C file gdb's frame had named)."""
+    _need("gcc", "gdb", "python3")
+    (tmp_path / "p.py").write_text(PY_PROG)
+    with _c_session(tmp_path, cols=STACK_COLS, rows=LONG_ROW_ROWS,
+                    args=("p.py",)) as w:
+        _list_gdbs_frames_then_end_gdb(w, close_the_window)
+        _list_pdbs_frames_then_end_pdb(w)
+        _stack_window_on_top(w)
+        _choose_gdb_in_the_debug_options(w)
+        w.key("\r", delay=0.8)
+        assert _frame_under_the_cursor(w) == 0, \
+            "Enter on pdb's row followed a frame of gdb's old listing, and " \
+            "the source it named came to the top:\n%s" \
+            % _screen(w)
+        assert w.alive(), "wpe died"
+
+
+# The bottom row, while the cursor is on a frame of the Stack window, names the
+# whole path and line of that frame in place of the key hints.
+UI_TRACE_ENV = "XWPE_UI_TRACE"
+CURSOR_ROW_TRACE = "cursor-row "
+WPE_CUT_MARK = "..."          # a line too long for the row starts with it
+# The hints the Stack window's bar shows, and the entry a click must not run
+# while the row shows a path.
+STACK_BAR_HINTS = (" F1 Help  ^F7 Make Watch  F7 Trace F8 Step  ^F10 Run  "
+                   "^W Close      Alt-X Quit")
+STACK_BAR_CLOSE = "^W Close"
+
+
+# The same two calls deep, with a name for the middle function long enough
+# that its frame's row wraps over several lines of the Stack window.
+WRAPPING_STACK_PROG = LONG_ROW_STACK_PROG.replace(
+    "mid", "a_middle_function_whose_name_wraps_its_frame_row")
+
+
+def _bottom_path_ends(w, ending):
+    """The bottom row names a path that ends in @ending."""
+    return _bottom_bar(w).rstrip().endswith(ending)
+
+
+def _cursor_row_trace(trace):
+    """The "cursor-row ..." lines the editor wrote, in order, without the
+    keyword."""
+    if not os.path.exists(trace):
+        return []
+    with open(trace) as lines:
+        return [line.rstrip("\n")[len(CURSOR_ROW_TRACE):] for line in lines
+                if line.startswith(CURSOR_ROW_TRACE)]
+
+
+def _long_folder_session(tmp_path, trace):
+    """A session two calls deep under a folder of FRAME_FOLDER_BYTES, tracing
+    the bottom row."""
+    name = _deep_source(tmp_path, "p.c")
+    return WpeSession(str(tmp_path), WRAPPING_STACK_PROG, filename=name,
+                      wait=1.5, cols=STACK_COLS, rows=LONG_ROW_ROWS,
+                      env_extra={UI_TRACE_ENV: trace})
+
+
+# @scenario SC-debug-33
+def test_gdb_stack_bottom_row_names_the_whole_path_of_the_frame(tmp_path):
+    """With the cursor on a frame the bottom row names its whole path and
+    line, ending in the file name though the path is wider than the screen;
+    it follows the cursor from frame to frame, also while the cursor is on
+    the last line of a wrapped row, and the key hints come back when another
+    window is on top.  Each change is one line of the trace."""
+    _need("gcc", "gdb")
+    trace = str(tmp_path / "ui.trace")
+    with _long_folder_session(tmp_path, trace) as w:
+        _stop_two_calls_deep_under_a_long_path(w)
+        assert _wait_for(w, lambda: _bottom_path_ends(w, "p.c:3"),
+                         STEP_TIMEOUT_S), \
+            "frame #0: the bottom row should end in the path's p.c:3:\n%s" \
+            % _screen(w)
+        assert _bottom_bar(w).strip().startswith(WPE_CUT_MARK), \
+            "a path wider than the row keeps its end:\n%s" % _screen(w)
+        assert _cursor_on_frame(w, 1), \
+            "the cursor should reach frame #1:\n%s" % _screen(w)
+        assert _wait_for(w, lambda: _bottom_path_ends(w, "p.c:7"),
+                         STEP_TIMEOUT_S), \
+            "frame #1: the bottom row should end in p.c:7:\n%s" % _screen(w)
+        for _ in range(PGDN_MAX):
+            if _frame_under_the_cursor(w) is None:
+                break
+            w.key(DOWN, delay=0.1)
+        assert _frame_under_the_cursor(w) is None, \
+            "the cursor should reach a wrapped line of frame #1:\n%s" \
+            % _screen(w)
+        assert _bottom_path_ends(w, "p.c:7"), \
+            "on the last line of frame #1's row the bottom row still names " \
+            "its path:\n%s" % _screen(w)
+        w.key(ALT_1, delay=0.6)
+        assert _wait_for(w, lambda: "p.c:" not in _bottom_bar(w),
+                         STEP_TIMEOUT_S), \
+            "the source window's key hints should be back:\n%s" % _screen(w)
+        paths = _cursor_row_trace(trace)
+        assert [p.endswith(e) for p, e in zip(paths, ("p.c:3", "p.c:7"))] \
+            == [True, True] and paths[-1] == "-", \
+            "the trace should hold the path of frame #0, of frame #1 and " \
+            "the hints, once each: %r" % paths
+        assert len(paths) == 3, "one line per change: %r" % paths
+
+
+# @scenario SC-debug-33
+def test_gdb_stack_bottom_row_tells_two_files_named_p_c_apart(tmp_path):
+    """Both frames read "p.c:N"; the bottom row names a/p.c for the first and
+    b/p.c for the second, changing as the cursor moves."""
+    _need("gcc", "gdb")
+    with _two_p_c_session(tmp_path) as w:
+        _stop_in_leaf_of_a_p_c(w)
+        assert _wait_for(w, lambda: _bottom_path_ends(w, "a/p.c:3"),
+                         STEP_TIMEOUT_S), \
+            "frame #0 is in a/p.c:\n%s" % _screen(w)
+        assert _cursor_on_frame(w, 1), \
+            "the cursor should reach frame #1:\n%s" % _screen(w)
+        assert _wait_for(w, lambda: _bottom_path_ends(w, "b/p.c:4"),
+                         STEP_TIMEOUT_S), \
+            "frame #1 is in b/p.c:\n%s" % _screen(w)
+
+
+# @scenario SC-debug-33
+def test_gdb_stack_bottom_row_names_a_library_by_its_whole_path(tmp_path):
+    """A frame in a library has no line: the row names its path alone."""
+    _need("gcc", "gdb")
+    library = _build_the_library(tmp_path)
+    with WpeSession(str(tmp_path), FRAME_CALLBACK_PROG % library,
+                    filename="p.c", wait=1.5, cols=STACK_COLS,
+                    rows=LONG_ROW_ROWS) as w:
+        _stop_on(w, FRAME_CALLBACK_BREAK_LINE)
+        w.key(CTRL_G, "k", delay=0.8)
+        assert _wait_for(w, lambda: "#1  " in _screen(w), STEP_TIMEOUT_S), \
+            "Ctrl-G K should list the frames:\n%s" % _screen(w)
+        assert _cursor_on_frame(w, 1), \
+            "the cursor should reach the library's frame:\n%s" % _screen(w)
+        assert _wait_for(w, lambda: _bottom_path_ends(w, FRAME_LIBRARY_NAME),
+                         STEP_TIMEOUT_S), \
+            "the bottom row should end in the library's path:\n%s" % _screen(w)
+
+
+# @scenario SC-debug-33
+def test_pdb_stack_bottom_row_names_the_whole_path_of_the_frame(tmp_path):
+    """The same bottom row under pdb, whose rows read "at p.py:4"."""
+    _need("python3")
+    with WpeSession(str(tmp_path), PY_PROG, filename="p.py", wait=1.5,
+                    cols=STACK_COLS) as w:
+        _start_py_session(w)
+        assert _wait_for(w, lambda: _mark_line(w) == PY_BREAK_LINE,
+                         STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "k", delay=0.8)
+        assert _wait_for(w, lambda: _bottom_path_ends(w, "p.py:%d" % PY_BREAK_LINE),
+                         STEP_TIMEOUT_S), \
+            "the bottom row should name the path of p.py:\n%s" % _screen(w)
+        assert tmp_path.name + os.sep + "p.py" in _bottom_bar(w), \
+            "the path of the file's folder, not only its name:\n%s" % _screen(w)
+
+
+OPTIONS_PDB_KEY = "\033p"      # the Pdb radio of the Debug options box
+STACK_BAR_WORD = "Make Watch"  # in the hints of the Stack and Watches windows
+
+
+def _stack_window_bar_on_the_row(w):
+    """Bring the Stack window to the top: the bottom row then holds its key
+    hints or the path of a frame (the screen row of the cursor may hold the
+    text of other windows, so the cursor does not tell the window)."""
+    for _ in range(WINDOWS_TO_CYCLE):
+        bar = _bottom_bar(w)
+        if STACK_BAR_WORD in bar or re.search(r":\d+\s*$", bar):
+            return
+        w.key(F6, delay=0.5)
+
+
+def _choose_pdb_in_the_debug_options(w):
+    """Debug > Options: the Pdb radio, then Ok."""
+    w.menu(ALT.DEBUG, "o", delay=0.8)
+    w.key(OPTIONS_PDB_KEY, delay=0.4)
+    w.key("\033o", delay=0.8)
+
+
+# @scenario SC-debug-33
+def test_a_gdb_listing_is_not_read_as_the_frames_pdb_listed(tmp_path):
+    """pdb lists its frames and ends, gdb lists its own in the same Stack
+    window and ends, then pdb is chosen in Debug > Options: the window shows
+    gdb's rows, so the bottom row names no file of pdb's old frames.  The
+    frames list of pdb was read for whatever rows the window held."""
+    _need("gcc", "gdb", "python3")
+    (tmp_path / "p.py").write_text(PY_PROG)
+    with _c_session(tmp_path, cols=STACK_COLS, rows=LONG_ROW_ROWS,
+                    args=("p.py",)) as w:
+        _list_pdbs_frames_then_end_pdb(w)
+        w.key(ALT_2, delay=0.6)
+        _choose_gdb_in_the_debug_options(w)
+        _list_gdbs_frames_then_end_gdb(w, False)
+        w.key(ALT_1, delay=0.6)             # p.py on top: its box opens on pdb
+        _choose_pdb_in_the_debug_options(w)
+        _stack_window_bar_on_the_row(w)
+        assert "p.py:" not in _bottom_bar(w) and ".c:" not in _bottom_bar(w), \
+            "the bottom row names a frame of an earlier listing:\n%s" \
+            % _screen(w)
+        assert STACK_BAR_WORD in _bottom_bar(w), \
+            "the Stack window's key hints should be on the row:\n%s" \
+            % _screen(w)
+
+
+# A middle frame without line information: a function written in assembler
+# into a section of its own, so gdb lists it as "#1  0x... in helper ()".
+NO_LINE_FRAME_PROG = (
+    "#include <stdio.h>\n"
+    "int leaf(void)\n"
+    "{\n"
+    "  return 42;\n"
+    "}\n"
+    "int helper(void);\n"
+    "__asm__(\".pushsection .text.nodebug,\\\"ax\\\",@progbits\\n.globl helper\\n\"\n"
+    "  \".type helper,@function\\nhelper:\\n.cfi_startproc\\npush %rbp\\n\"\n"
+    "  \".cfi_def_cfa_offset 16\\n.cfi_offset 6,-16\\nmov %rsp,%rbp\\n\"\n"
+    "  \".cfi_def_cfa_register 6\\ncall leaf\\npop %rbp\\n.cfi_def_cfa 7,8\\nret\\n\"\n"
+    "  \".cfi_endproc\\n.size helper,.-helper\\n.popsection\\n\");\n"
+    "int main(void)\n"
+    "{\n"
+    "  return helper() - 42;\n"
+    "}\n"
+)
+NO_LINE_BREAK_LINE = 4
+NO_LINE_MAIN_LINE = NO_LINE_FRAME_PROG.splitlines().index(
+    "  return helper() - 42;") + 1
+X86_64_MACHINES = ("x86_64", "AMD64")
+
+
+# @scenario SC-debug-33
+def test_gdb_stack_bottom_row_gives_the_hints_back_on_a_frame_with_no_file(
+        tmp_path):
+    """With the cursor on a frame that names no file (a function without line
+    information) the key hints are on the bottom row; the path is back on the
+    next frame that has one.  The row is repainted through the one painter,
+    which puts the hints where the window says nothing."""
+    _need("gcc", "gdb")
+    if platform.machine() not in X86_64_MACHINES:
+        pytest.skip("the frame without line information is x86-64 assembler")
+    with WpeSession(str(tmp_path), NO_LINE_FRAME_PROG, filename="p.c",
+                    wait=1.5, cols=STACK_COLS, rows=LONG_ROW_ROWS) as w:
+        _stop_on(w, NO_LINE_BREAK_LINE)
+        w.key(CTRL_G, "k", delay=0.8)
+        assert _wait_for(w, lambda: "#2  " in _screen(w), STEP_TIMEOUT_S), \
+            "Ctrl-G K should list three frames:\n%s" % _screen(w)
+        assert _cursor_on_frame(w, 1), \
+            "the cursor should reach frame #1:\n%s" % _screen(w)
+        assert _wait_for(w, lambda: "F1 Help" in _bottom_bar(w),
+                         STEP_TIMEOUT_S), \
+            "frame #1 names no file: the hints should be on the row:\n%s" \
+            % _screen(w)
+        assert "p.c:" not in _bottom_bar(w), _screen(w)
+        assert _cursor_on_frame(w, 2), \
+            "the cursor should reach frame #2:\n%s" % _screen(w)
+        assert _wait_for(
+            w, lambda: _bottom_path_ends(w, "p.c:%d" % NO_LINE_MAIN_LINE),
+            STEP_TIMEOUT_S), \
+            "frame #2 names its path again:\n%s" % _screen(w)
+
+
+def _click_the_close_entry(w):
+    """Click where the Stack window's bar had its Close entry."""
+    col = STACK_BAR_HINTS.index(STACK_BAR_CLOSE) + 1
+    row = w.screen.lines
+    w.key(_sgr(0, col, row, True), _sgr(0, col, row, False), delay=0.6)
+
+
+# @scenario SC-debug-33
+def test_a_click_on_the_bottom_row_runs_no_entry_while_it_shows_a_path(tmp_path):
+    """While the row names a frame's path, a click on it, where the bar's
+    Close entry would be, closes nothing: the path is not a bar.  With the
+    hints back (the source window on top) the same row is a bar and a click
+    on its Help entry opens the help."""
+    _need("gcc", "gdb")
+    trace = str(tmp_path / "ui.trace")
+    with _long_folder_session(tmp_path, trace) as w:
+        _stop_two_calls_deep_under_a_long_path(w)
+        assert _wait_for(w, lambda: _bottom_path_ends(w, "p.c:3"),
+                         STEP_TIMEOUT_S), _screen(w)
+        _click_the_close_entry(w)
+        assert " Stack " in _screen(w), \
+            "the click on the path closed the Stack window:\n%s" % _screen(w)
+        assert _bottom_path_ends(w, "p.c:3"), \
+            "the path is still on the row:\n%s" % _screen(w)
+        w.key(ALT_1, delay=0.6)
+        assert _wait_for(w, lambda: "F1 Help" in _bottom_bar(w),
+                         STEP_TIMEOUT_S), _screen(w)
+        _click_bottom_bar(w, "F1 Help")
+        assert _wait_for(w, lambda: " Help " in _screen(w), STEP_TIMEOUT_S), \
+            "a click on a bar's Help entry should open the help:\n%s" \
+            % _screen(w)
 
 
 # @scenario SC-debug-28
@@ -12815,8 +13436,8 @@ DEEP_STACK_CALLER_ROW = "#1  0x"  # a caller's row names its address, as bt
 # @scenario SC-debug-68
 def test_gdb_stop_deep_in_a_recursion_is_marked(tmp_path, gdb_interface):
     """The program stops 300 calls deep: the stop is marked on its line, and
-    the Stack window lists the innermost calls in the form gdb's "bt"
-    prints them, a caller's row with its address."""
+    the Stack window lists the innermost calls in the form of gdb's "bt", a
+    caller's row with its address, and each file by its last name."""
     _need("gcc", "gdb")
     with WpeSession(str(tmp_path), DEEP_STACK_PROG, filename="p.c",
                     cols=STACK_COLS, wait=1.5) as w:

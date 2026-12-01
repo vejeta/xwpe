@@ -187,8 +187,14 @@ frames innermost first, each with its function, file and line:
 
 @noindent
 @key{Return} on a frame marks that frame's line in its source window,
-and the Watches window shows the variables of that frame.  gdb lists
-its own @code{bt}.  pdb's @code{where}, jdb's @code{where}, a68g's
+and the Watches window shows the variables of that frame.  gdb's rows
+keep the form of its @code{bt}, the address and the arguments, with the
+file by its last name, as above.  While the cursor is on a frame the
+bottom row names the whole path and line of its file in place of the key
+hints, so two files of one name are told apart there; a click on the
+bottom row then runs no entry of the bar, and the hints come back when
+another window is on top.  sdb, dbx and xdb show their rows as those
+debuggers print them.  pdb's @code{where}, jdb's @code{where}, a68g's
 @code{calls} and the debug adapters' @code{stackTrace} are read into
 the list above.  pdb's own frames before your script are left out, and
 after a Pause so is pdb's interrupt handler, so the first row is the

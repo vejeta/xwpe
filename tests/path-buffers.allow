@@ -119,7 +119,7 @@ COPY|we_debug.c|e_edit_watches|1|sized|the destination is allocated at its sourc
 COPY|we_debug.c|e_d_reinit_watches|2|sized|the destination is allocated at its sources' length just before
 COPY|we_debug.c|e_d_stack_rows_keep|1|sized|the destination is allocated at its sources' length just before
 COPY|we_debug.c|e_make_stack_join|1|sized|the destination is allocated at its sources' length just before
-COPY|we_debug.c|e_make_stack_row|1|sized|the destination is allocated at its sources' length just before
+COPY|we_debug.c|e_make_stack_copy|1|sized|the destination is allocated at its sources' length just before
 COPY|we_debug.c|e_d_reinit_brks|2|sized|the destination is allocated at its sources' length just before
 COPY|we_debug.c|e_d_brk_gone_add|1|sized|the destination is allocated at its sources' length just before
 COPY|we_debug.c|e_d_brk_list_add|1|sized|the destination is allocated at its sources' length just before

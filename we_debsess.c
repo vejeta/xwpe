@@ -31,6 +31,9 @@
 #define E_DS_A68G_MONITOR_ERR  "monitor error"
 /* gdb's row of "where" starts "#N". */
 #define E_DS_GDB_ROW_MARK      '#'
+/* What comes before the file in a frame row, and before a library. */
+#define E_DS_GDB_AT_WORD       ") at "
+#define E_DS_GDB_FROM_WORD     ") from "
 /* dbx names the line of a frame or a stop after this, the file in quotes. */
 #define E_DS_DBX_LINE_WORD     " line "
 /* What the debugger says a stop or a breakpoint is. */
@@ -119,22 +122,230 @@ static int e_ds_copy_name(const char *from, char stop, char *file, size_t n)
 }
 
 /**
- * e_ds_line_num_gdb - gdb's "... at file:line": the last colon ends the file,
- * the blank before it starts it.
+ * e_ds_gdb_span - Where the file of a gdb line starts, and the colon that
+ * ends it.
+ * @str: a frame row or a stop line, of any length; @start: the file's first
+ * byte; @colon: the colon after it.
+ *
+ * The last colon ends the file, so the colons of arguments and of C++ names
+ * never count.  The file starts after the last ") at " before that colon,
+ * which is how gdb always writes "function (arguments) at file:line", so a
+ * folder with a blank in its name is read whole; a line with no ") at "
+ * starts it after the blank before the colon.
+ * Return: 0, or -1 when the line has no colon.
  */
-static int e_ds_line_num_gdb(const char *str, char *file, size_t n)
+static int e_ds_gdb_span(const char *str, size_t *start, size_t *colon)
 {
+ const size_t word = strlen(E_DS_GDB_AT_WORD);
  int i, k;
 
  for (k = (int)strlen(str); k >= 0 && str[k] != ':'; k--)
   ;
  if (k < 0)
   return(-1);
+ *colon = (size_t)k;
+ for (i = k - (int)word; i >= 0; i--)
+  if (strncmp(str + i, E_DS_GDB_AT_WORD, word) == 0)
+  {
+   *start = (size_t)i + word;
+   return(0);
+  }
  for (i = k - 1; i >= 0 && !isspace((unsigned char)str[i]); i--)
   ;
- if ((k = e_ds_copy_name(str + i + 1, ':', file, n)) < 0)
+ *start = (size_t)i + 1;
+ return(0);
+}
+
+/**
+ * e_ds_copy_span - Copy @len bytes into @file, cut where @n ends.
+ * Return: @len, or -1 when it does not fit (@file then holds what did).
+ */
+static int e_ds_copy_span(const char *from, size_t len, char *file, size_t n)
+{
+ size_t kept = len < n ? len : n - 1;
+
+ memcpy(file, from, kept);
+ file[kept] = '\0';
+ if (len >= n)
   return(-1);
- return(atoi(str + i + 1 + k + 1));
+ return((int)len);
+}
+
+/**
+ * e_ds_line_num_gdb - gdb's "... at file:line": the file by e_ds_gdb_span,
+ * the line after its colon.
+ */
+static int e_ds_line_num_gdb(const char *str, char *file, size_t n)
+{
+ size_t start, colon;
+
+ if (e_ds_gdb_span(str, &start, &colon) < 0)
+  return(-1);
+ if (e_ds_copy_span(str + start, colon - start, file, n) < 0)
+  return(-1);
+ return(atoi(str + colon + 1));
+}
+
+const char *e_ds_file_last_name(const char *path)
+{
+ const char *sep = strrchr(path, E_DS_DIR_SEP);
+
+ return(sep ? sep + 1 : path);
+}
+
+/**
+ * e_ds_span_base - Where the last name starts in the @len bytes of a path
+ * that is not ended by a NUL (a file inside a row).
+ * Return: its offset, 0 when the span holds no separator.
+ */
+static size_t e_ds_span_base(const char *span, size_t len)
+{
+ size_t i;
+
+ for (i = len; i > 0; i--)
+  if (span[i - 1] == E_DS_DIR_SEP)
+   return(i);
+ return(0);
+}
+
+/**
+ * e_ds_row_starts_frame - Does a gdb row start "#", a digit?
+ */
+static int e_ds_row_starts_frame(const char *row)
+{
+ return(row[0] == E_DS_GDB_ROW_MARK && isdigit((unsigned char)row[1]));
+}
+
+/**
+ * e_ds_digits_end_the_line - Is @s one or more digits and then the end of
+ * the line (a line end, with or without its carriage return, or the end)?
+ */
+static int e_ds_digits_end_the_line(const char *s)
+{
+ int digits = 0;
+
+ for (; isdigit((unsigned char)*s); s++)
+  digits++;
+ if (*s == '\r')
+  s++;
+ if (*s == '\n')
+  s++;
+ return(digits > 0 && *s == '\0');
+}
+
+/**
+ * e_ds_gdb_place_at - Is the frame row's file named by "at file:line"?
+ * @place: filled when it is.
+ */
+static int e_ds_gdb_place_at(const char *row, E_DS_ROW_PLACE *place)
+{
+ size_t start, colon;
+
+ if (e_ds_gdb_span(row, &start, &colon) < 0)
+  return(0);
+ if (!e_ds_digits_end_the_line(row + colon + 1))
+  return(0);
+ place->kind = E_DS_PLACE_AT;
+ place->start = start;
+ place->len = colon - start;
+ place->line = atoi(row + colon + 1);
+ return(1);
+}
+
+/**
+ * e_ds_gdb_place_from - Is the frame row's library named by ") from lib"?
+ * @place: filled when it is.
+ *
+ * The last ") from " decides, and text after it that holds a ")" is a
+ * string argument, not a library.
+ */
+static int e_ds_gdb_place_from(const char *row, E_DS_ROW_PLACE *place)
+{
+ const size_t word = strlen(E_DS_GDB_FROM_WORD);
+ size_t at, len;
+
+ for (at = strlen(row); at > 0 && (at < word ||
+      strncmp(row + at - word, E_DS_GDB_FROM_WORD, word) != 0); at--)
+  ;
+ if (at == 0)
+  return(0);
+ len = strcspn(row + at, "\r\n");
+ if (len == 0 || memchr(row + at, ')', len) != NULL)
+  return(0);
+ place->kind = E_DS_PLACE_FROM;
+ place->start = at;
+ place->len = len;
+ place->line = E_DS_NO_LINE;
+ return(1);
+}
+
+void e_ds_gdb_row_place(const char *row, E_DS_ROW_PLACE *place)
+{
+ place->kind = E_DS_PLACE_NONE;
+ place->start = place->len = 0;
+ place->line = E_DS_NO_LINE;
+ if (!e_ds_row_starts_frame(row))
+  return;
+ if (e_ds_gdb_place_at(row, place))
+  return;
+ e_ds_gdb_place_from(row, place);
+}
+
+/**
+ * e_ds_put - Add @len bytes of @src to the text in @out of @n bytes.
+ * @at: how many bytes @out holds; moved on.
+ *
+ * What does not fit is left out, and @out always ends in a NUL.
+ */
+static void e_ds_put(char *out, size_t n, size_t *at, const char *src,
+                     size_t len)
+{
+ size_t room = n - 1 - *at;
+
+ if (len > room)
+  len = room;
+ memcpy(out + *at, src, len);
+ *at += len;
+ out[*at] = '\0';
+}
+
+void e_ds_stack_row_shown(int backend, const char *row, char *out, size_t n)
+{
+ E_DS_ROW_PLACE place;
+ size_t base, at = 0;
+
+ if (n == 0)
+  return;
+ out[0] = '\0';
+ place.kind = E_DS_PLACE_NONE;
+ if (backend == E_DS_GDB)
+  e_ds_gdb_row_place(row, &place);
+ if (place.kind == E_DS_PLACE_NONE)
+ {
+  e_ds_put(out, n, &at, row, strlen(row));
+  return;
+ }
+ base = e_ds_span_base(row + place.start, place.len);
+ e_ds_put(out, n, &at, row, place.start);
+ e_ds_put(out, n, &at, row + place.start + base, place.len - base);
+ e_ds_put(out, n, &at, row + place.start + place.len,
+          strlen(row + place.start + place.len));
+}
+
+int e_ds_stack_row_path(int backend, const char *row, char *file, size_t n,
+                        int *line)
+{
+ E_DS_ROW_PLACE place;
+
+ if (backend != E_DS_GDB)
+  return(-1);
+ e_ds_gdb_row_place(row, &place);
+ if (place.kind == E_DS_PLACE_NONE)
+  return(-1);
+ if (e_ds_copy_span(row + place.start, place.len, file, n) < 0)
+  return(-1);
+ *line = place.line;
+ return(0);
 }
 
 /**

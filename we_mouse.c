@@ -206,6 +206,10 @@ int e_m3_mouse()
  if (e_mouse.y != MAXSLNS-1) return(WPE_ESC);
  while (e_mshit())
   ;
+ /* The row shows a path or a line the editor said: no entry of the bar is
+    under the click. */
+ if (!e_status_shows_hints())
+  return(WPE_ESC);
  for(i = 1; i < nblst; i++)
   if(e_mouse.x < blst[i].x) return(blst[i-1].as);
  last = nblst - 1;

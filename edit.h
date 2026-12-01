@@ -834,6 +834,12 @@ int e_status_keep_until_free(const char *text);
 int e_status_drop_held(void);
 int e_status_drop_held_line(const char *text);
 void e_status_key_pressed(FENSTER *f);
+void e_status_cursor_moved(FENSTER *top);
+int e_status_shows_hints(void);
+int e_pane_cursor_says(FENSTER *top, char *out, size_t n);
+#ifdef DEBUGGER
+int e_d_stack_cursor_says(FENSTER *f, char *out, size_t n);
+#endif
 
 /*   we_menue.c   */
 /* The `nm` of a dropdown that hangs from no menu-bar entry (the Alt-G
@@ -926,6 +932,7 @@ void e_free_all_pics(ECNT *cn);
 void e_repaint_desk_nopic(FENSTER *f);
 void e_relayout_windows(ECNT *cn, int old_scol, int old_slns);
 void e_lsp_window_closing(FENSTER *f);
+void e_d_stack_window_closing(FENSTER *f);
 void e_position_messages_window(FENSTER *msg, ECNT *cn);
 void e_position_ai_window(FENSTER *ai, ECNT *cn);
 int e_ai_chat_key(FENSTER *f, int c);

@@ -372,11 +372,93 @@ static void e_status_bar_row_sync(void)
   altschirm[(MAXSLNS - 1) * MAXSCOL + j].ch = -1;
 }
 
+/* Room for what the window on top says for its cursor's row: a path and
+   its line. */
+#define E_STATUS_CURSOR_MAX (WPE_PATH_SIZE + 16)
+
+/* What the bottom row last showed for the window on top's cursor row, "" for
+   the key hints.  The owner compares against it, so the row is repainted and
+   traced only when the answer changed. */
+static char e_status_cursor_shown[E_STATUS_CURSOR_MAX];
+
+/**
+ * e_status_cursor_text - What the window on top says for its cursor's row.
+ * @out, @n: the text.
+ *
+ * Only while the screen is the editor's: a menu, a box or the File Manager
+ * keeps the bar it painted.
+ * Return: 1 with the text, 0 when the window says nothing there.
+ */
+static int e_status_cursor_text(char *out, size_t n)
+{
+ if (!WpeEditor || WpeEditor->mxedt <= 0 || !wpe_paint_idle())
+  return(0);
+ return(e_pane_cursor_says(WpeEditor->f[WpeEditor->mxedt], out, n));
+}
+
+/**
+ * e_status_shows_hints - Does the bottom row show the key hints now?
+ *
+ * What the user gets: a click on the bottom row runs an entry of the bar
+ * only when the bar is what the row shows; on a path or a line the editor
+ * said, the click does nothing, so reading the file name at the end of a path
+ * never closes the window or ends the debugger.
+ * Return: 1 for the hints, 0 for a held line or a cursor row's path.
+ */
+int e_status_shows_hints(void)
+{
+ char text[E_STATUS_CURSOR_MAX];
+
+ if (e_status_held_line)
+  return(0);
+ return(!e_status_cursor_text(text, sizeof text));
+}
+
+/**
+ * e_status_cursor_record - Remember what the cursor row's text now is, and
+ * trace it when it changed.
+ * @text: the path shown, or "" for the hints.
+ *
+ * A test reads the trace line: "cursor-row <text>", "cursor-row -" for the
+ * hints.
+ */
+static void e_status_cursor_record(const char *text)
+{
+ if (!strcmp(e_status_cursor_shown, text))
+  return;
+ WPE_FMT_SHOWN(e_status_cursor_shown, "%s", text);
+ wpe_ui_trace("cursor-row %s", text[0] ? text : "-");
+}
+
+/**
+ * e_status_cursor_moved - The cursor may be on another row of the window on
+ * top: repaint the bottom row if what that row says changed.
+ * @top: the window on top.
+ *
+ * Called once after every key and click handled in a window.  It paints only
+ * through e_pr_uul, so a held line and the idle test win as they do for every
+ * other repaint.
+ */
+void e_status_cursor_moved(FENSTER *top)
+{
+ char now[E_STATUS_CURSOR_MAX];
+
+ if (e_status_held_line || !top || !top->fb)
+  return;
+ if (!e_status_cursor_text(now, sizeof now))
+  now[0] = '\0';
+ if (!strcmp(now, e_status_cursor_shown))
+  return;
+ e_pr_uul(top->fb);
+ e_refresh();
+}
+
 int e_pr_uul(FARBE *fb)
 {
  extern WOPT *blst;
  extern int nblst;
  extern const char *e_prj_status_label(void);
+ char cursor_text[E_STATUS_CURSOR_MAX];
  int i, rlim;
  const char *prj;
 
@@ -386,6 +468,14 @@ int e_pr_uul(FARBE *fb)
   e_status_bar_row_sync();
   return(0);
  }
+ if (e_status_cursor_text(cursor_text, sizeof cursor_text))
+ {
+  e_status_paint(fb, cursor_text);
+  e_status_bar_row_sync();
+  e_status_cursor_record(cursor_text);
+  return(0);
+ }
+ e_status_cursor_record("");
  /* Reserve the right edge for the project label so the last button never
     draws into it, regardless of bar contents or label length. */
  prj = e_prj_status_label();

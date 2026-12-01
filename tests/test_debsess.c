@@ -397,8 +397,171 @@ static void test_gdb_breakpoint_answer_in_each_shape(void)
 	chk_str("gdb brk no answer: words", sess.brks[0].msg, E_D_BRK_NO_NUMBER);
 }
 
+/* The file and line a gdb row or stop line names, as Enter reads them. */
+static void line_num_case(const char *what, const char *row, int want_line,
+                          const char *want_file)
+{
+	char file[PATH_ROOM];
+	int line = e_ds_line_num(E_DS_GDB, row, file, sizeof file);
+
+	chk_int(what, line, want_line);
+	if (line >= 0)
+		chk_str(what, file, want_file);
+}
+
+/* The span of the file in a gdb row: after the last ") at " before the last
+   colon, so a folder with a blank in it is read whole, and after the blank
+   before the colon only when the row has no ") at ". */
+static void test_gdb_line_num_reads_the_file_span(void)
+{
+	line_num_case("blank in the folder, a frame row",
+	              "#0  leaf (v=3) at /tmp/a b/p.c:3\n", 3, "/tmp/a b/p.c");
+	line_num_case("blank in the folder, a stop line",
+	              "Breakpoint 1, main () at /tmp/a b/p.c:5\n", 5,
+	              "/tmp/a b/p.c");
+	line_num_case("a line that is not digits",
+	              "#2  f (s=\"x\") at p.c:abc\n", 0, "p.c");
+	line_num_case("a plain stop line", "main () at p.c:5\n", 5, "p.c");
+	line_num_case("a stop line with no line end",
+	              "Breakpoint 1, main () at p.c:5", 5, "p.c");
+	line_num_case("a string argument holding \") at x:3\", real file after it",
+	              "#1  f (s=\") at x:3\") at /w/p.c:7\n", 7, "/w/p.c");
+	line_num_case("a string argument holding \") at x:3\", no file after it",
+	              "#2  0x1 in f (s=\") at x:3\")\n", 3, "x");
+	line_num_case("no \") at \": the blank before the colon starts the file",
+	              "x  b.c:3\n", 3, "b.c");
+	line_num_case("no colon", "#3  0x1 in ?? ()\n", -1, "");
+}
+
+/* What a Stack row shows for @row under @backend. */
+static void shown_case(const char *what, int backend, const char *row,
+                       const char *want)
+{
+	char out[PATH_ROOM];
+
+	e_ds_stack_row_shown(backend, row, out, sizeof out);
+	chk_str(what, out, want);
+}
+
+static void place_case(const char *what, const char *row, int kind,
+                       const char *want_file, int want_line)
+{
+	E_DS_ROW_PLACE p;
+
+	e_ds_gdb_row_place(row, &p);
+	chk_int(what, (int)p.kind, kind);
+	if (kind == E_DS_PLACE_NONE)
+		return;
+	chk_int(what, (int)p.len, (int)strlen(want_file));
+	if ((int)p.len == (int)strlen(want_file))
+		chk_int(what, strncmp(row + p.start, want_file, p.len), 0);
+	chk_int(what, p.line, want_line);
+}
+
+static void test_gdb_row_place_names_the_file_a_row_holds(void)
+{
+	place_case("at", "#0  leaf (v=3) at /w/p.c:3\n", E_DS_PLACE_AT,
+	           "/w/p.c", 3);
+	place_case("at, address and library-free", "#1  0x1139 in mid (v=3) at p.c:7\n",
+	           E_DS_PLACE_AT, "p.c", 7);
+	place_case("at, a blank in the folder", "#0  leaf (v=3) at /a b/p.c:3\n",
+	           E_DS_PLACE_AT, "/a b/p.c", 3);
+	place_case("at, no line end", "#0  leaf () at p.c:3", E_DS_PLACE_AT,
+	           "p.c", 3);
+	place_case("at, a carriage return", "#0  leaf () at p.c:3\r\n",
+	           E_DS_PLACE_AT, "p.c", 3);
+	place_case("at, a C++ name with colons", "#0  ns::f (v=3) at /w/p.cc:9\n",
+	           E_DS_PLACE_AT, "/w/p.cc", 9);
+	place_case("at, a string argument holding \" at x:3\"",
+	           "#1  f (s=\" at x:3\") at /w/p.c:7\n", E_DS_PLACE_AT,
+	           "/w/p.c", 7);
+	place_case("from", "#3  0x1 in __libc_start_call_main () from /lib/libc.so.6\n",
+	           E_DS_PLACE_FROM, "/lib/libc.so.6", E_DS_NO_LINE);
+	place_case("from, a C++ name with colons",
+	           "#3  0x1 in ns::f () from /lib/libx.so\n", E_DS_PLACE_FROM,
+	           "/lib/libx.so", E_DS_NO_LINE);
+	place_case("no file", "#4  0x1 in ?? ()\n", E_DS_PLACE_NONE, "", 0);
+	place_case("a line that is not digits", "#2  f (s=\"x\") at p.c:abc\n",
+	           E_DS_PLACE_NONE, "", 0);
+	place_case("a string argument holding \") from x\", no library",
+	           "#2  0x1 in f (s=\") from x)\") ()\n", E_DS_PLACE_NONE, "", 0);
+	place_case("a continuation line", "   /w/p.c:3\n", E_DS_PLACE_NONE, "", 0);
+	place_case("not a frame row", "Backtrace stopped: x at p.c:3\n",
+	           E_DS_PLACE_NONE, "", 0);
+	place_case("an empty row", "", E_DS_PLACE_NONE, "", 0);
+}
+
+static void test_a_stack_row_shows_the_last_name_of_its_file(void)
+{
+	shown_case("at", E_DS_GDB, "#0  leaf (v=3) at /w/d/p.c:3\n",
+	           "#0  leaf (v=3) at p.c:3\n");
+	shown_case("at, a blank in the folder", E_DS_GDB,
+	           "#0  leaf (v=3) at /a b/d/p.c:3\n", "#0  leaf (v=3) at p.c:3\n");
+	shown_case("at, no folder", E_DS_GDB, "#0  leaf () at p.c:3\n",
+	           "#0  leaf () at p.c:3\n");
+	shown_case("at, address kept", E_DS_GDB,
+	           "#1  0x0000555555555139 in mid (v=3) at /w/p.c:7\n",
+	           "#1  0x0000555555555139 in mid (v=3) at p.c:7\n");
+	shown_case("from", E_DS_GDB,
+	           "#3  0x1 in f () from /lib/x86_64-linux-gnu/libc.so.6\n",
+	           "#3  0x1 in f () from libc.so.6\n");
+	shown_case("no file", E_DS_GDB, "#4  0x1 in ?? ()\n",
+	           "#4  0x1 in ?? ()\n");
+	shown_case("a continuation line", E_DS_GDB, "   /w/p.c:3\n",
+	           "   /w/p.c:3\n");
+	shown_case("an empty row", E_DS_GDB, "", "");
+	shown_case("dbx is shown as printed", E_DS_DBX,
+	           "main(), line 7 in \"/w/p.c\"\n",
+	           "main(), line 7 in \"/w/p.c\"\n");
+	shown_case("xdb is shown as printed", E_DS_XDB,
+	           "#0  /w/p.c:main:7\n", "#0  /w/p.c:main:7\n");
+}
+
+static void path_case(const char *what, int backend, const char *row,
+                      int want_ret, const char *want_file, int want_line)
+{
+	char file[PATH_ROOM];
+	int line = 0;
+	int ret = e_ds_stack_row_path(backend, row, file, sizeof file, &line);
+
+	chk_int(what, ret, want_ret);
+	if (ret < 0)
+		return;
+	chk_str(what, file, want_file);
+	chk_int(what, line, want_line);
+}
+
+static void test_a_stack_row_names_its_whole_path_as_the_debugger_wrote_it(void)
+{
+	char small[8];
+	int line = 0;
+
+	path_case("at", E_DS_GDB, "#0  leaf (v=3) at /a b/d/p.c:3\n", 0,
+	          "/a b/d/p.c", 3);
+	path_case("from", E_DS_GDB, "#3  0x1 in f () from /lib/libc.so.6\n", 0,
+	          "/lib/libc.so.6", E_DS_NO_LINE);
+	path_case("no file", E_DS_GDB, "#4  0x1 in ?? ()\n", -1, "", 0);
+	path_case("not gdb", E_DS_DBX, "main(), line 7 in \"/w/p.c\"\n", -1, "", 0);
+	chk_int("a path that does not fit",
+	        e_ds_stack_row_path(E_DS_GDB, "#0  f () at /w/long/p.c:3\n",
+	                            small, sizeof small, &line), -1);
+}
+
+static void test_the_last_name_of_a_path(void)
+{
+	chk_str("with folders", e_ds_file_last_name("/w/d/p.c"), "p.c");
+	chk_str("no folder", e_ds_file_last_name("p.c"), "p.c");
+	chk_str("a trailing separator", e_ds_file_last_name("/w/d/"), "");
+	chk_str("empty", e_ds_file_last_name(""), "");
+}
+
 int main(void)
 {
+	test_gdb_line_num_reads_the_file_span();
+	test_gdb_row_place_names_the_file_a_row_holds();
+	test_a_stack_row_shows_the_last_name_of_its_file();
+	test_a_stack_row_names_its_whole_path_as_the_debugger_wrote_it();
+	test_the_last_name_of_a_path();
 	test_watch_answer_fills_the_value_and_an_error_keeps_waiting_text();
 	test_cli_where_rows_mark_the_innermost_frame_with_source();
 	test_pdb_stop_place_from_a_transcript();

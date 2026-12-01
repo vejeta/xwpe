@@ -486,7 +486,14 @@ typedef struct {
  EditDock dock;       /* where the window docks */
  int is_view;         /* its text is a view: no undo, no modified mark */
  int not_a_file;      /* its title is a label: no file is behind it */
+ int (*cursor_says)(FENSTER *f, char *out, size_t n); /* what the bottom row says for the cursor's row, or NULL */
 } EditPaneSpec;
+
+#ifdef DEBUGGER
+#define E_PANE_STACK_SAYS e_d_stack_cursor_says
+#else
+#define E_PANE_STACK_SAYS NULL
+#endif
 
 extern WOPT *eblst, *hblst, *mblst, *dblst;
 extern char *e_hlp_str[];
@@ -506,7 +513,7 @@ static const EditPaneSpec e_pane_spec[] = {
  /* FILE */      { NULL, 1, E_HELP_LINE_EDIT, NULL, E_EDIT_BAR_ENTRIES, E_EDIT_PLAIN, E_PANE_KEEP_DTMD, E_DOCK_NONE, 0, 0 },
  /* MESSAGES */  { "Messages", WPE_INS_READONLY, E_HELP_LINE_MESSAGES, &mblst, E_EDIT_MESSAGES_BAR_ENTRIES, E_EDIT_MESSAGES, E_PANE_KEEP_DTMD, E_DOCK_MESSAGES, 1, 0 },
  /* WATCHES */   { "Watches", WPE_INS_READONLY, E_HELP_LINE_WATCHES, &dblst, E_EDIT_BAR_ENTRIES, E_EDIT_WATCHES, E_PANE_KEEP_DTMD, E_DOCK_MESSAGES, 1, 0 },
- /* STACK */     { "Stack", WPE_INS_READONLY, E_HELP_LINE_STACK, &dblst, E_EDIT_BAR_ENTRIES, E_EDIT_STACK, E_PANE_KEEP_DTMD, E_DOCK_STACK, 1, 0 },
+ /* STACK */     { "Stack", WPE_INS_READONLY, E_HELP_LINE_STACK, &dblst, E_EDIT_BAR_ENTRIES, E_EDIT_STACK, E_PANE_KEEP_DTMD, E_DOCK_STACK, 1, 0, E_PANE_STACK_SAYS },
  /* HELP */      { "Help", WPE_INS_READONLY, E_HELP_LINE_HELP, &hblst, E_EDIT_BAR_ENTRIES, E_EDIT_HELP, DTMD_HELP, E_DOCK_NONE, 1, 0 },
  /* CLIPBOARD */ { BUFFER_NAME, 1, E_HELP_LINE_EDIT, NULL, E_EDIT_BAR_ENTRIES, E_EDIT_PLAIN, E_PANE_KEEP_DTMD, E_DOCK_NONE, 1, 0 },
  /* ASSISTANT */ { WPE_PANE_ASSISTANT_TITLE, WPE_INS_READONLY, E_HELP_LINE_EDIT, NULL, E_EDIT_BAR_ENTRIES, E_EDIT_PLAIN, E_PANE_KEEP_DTMD, E_DOCK_ASSISTANT, 1, 1 },
@@ -530,6 +537,25 @@ static const EditPaneSpec *e_pane_of(WpePane pane)
  if ((unsigned)pane >= sizeof e_pane_spec / sizeof e_pane_spec[0])
   return(&e_pane_spec[WPE_PANE_FILE]);
  return(&e_pane_spec[pane]);
+}
+
+/**
+ * e_pane_cursor_says - What the window on top says on the bottom row for the
+ * row its cursor is on.
+ * @top: the window on top; @out, @n: the text.
+ *
+ * What the user gets: in the Stack window the bottom row names the whole path
+ * of the frame under the cursor, so two files of one last name are told apart
+ * there.  Windows that say nothing keep their key hints.
+ * Return: 1 with the text, 0 when the pane says nothing there.
+ */
+int e_pane_cursor_says(FENSTER *top, char *out, size_t n)
+{
+ const EditPaneSpec *spec = e_pane_of(e_window_pane(top));
+
+ if (!spec->cursor_says)
+  return(0);
+ return(spec->cursor_says(top, out, n));
 }
 
 /**
@@ -1982,6 +2008,7 @@ weiter:
    e_cursor(f, 1);
    if (!e_key_is_vertical_move(c)) b->clsv = b->cl;
    e_zlsplt(f);
+   e_status_cursor_moved(f);
   }
  }
  e_auto_indent_key_close(e, &indent_step);

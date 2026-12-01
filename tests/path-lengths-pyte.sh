@@ -61,9 +61,7 @@ BAD=2
 
 # The expected-red rows: "id|reason" per line.  The jdb row is a product
 # question for the screen owner of a box sentence (editor bug or documented
-# behaviour); a shorter folder would bury it.  The two debugger-listing rows
-# are not explained yet: they wait for an evidence pass, and no test is
-# changed until it names the class.  (The title the editor cuts at its head,
+# behaviour); a shorter folder would bury it.  (The title the editor cuts at its head,
 # dropping the file name and cutting by bytes, is the other open product
 # question, we_wind.c e_std_rahmen: its row is marked as an incoherence in
 # tests/test_compile_and_messages.py.)  The contain rows that the 255 byte cut
@@ -73,7 +71,6 @@ BAD=2
 # absolute path.  The hosted read_scope rows end on the farm's deny stub and
 # are unexplained: see FINDINGS-open.md.
 EXPECTED_RED='tests/test_debugger_integration.py::test_jdb_vm_that_cannot_enter_its_directory_says_why|the box that says jdb cannot enter a folder keeps the path and loses the reason when the path is long
-tests/test_buffer_owner.py::test_a_stack_shrinking_by_two_leaves_no_stale_row|the Stack window lists a frame by its whole path, which at a long folder fills the window so the third frame is out of view; not yet classified
 tests/test_ai_agent_engine_contracts.py::test_hosted_unexecutable_command_reports_send_failed|FARM_MISSING_PATH
 tests/test_ai_contain_credentials.py::test_an_engine_in_a_dropped_workspace_folder_is_named_in_the_pane|CONTAIN_NOTE_CUT
 tests/test_ai_read_scope.py::test_the_hosted_engine_is_told_the_folders_the_user_already_allowed|HOSTED_UNEXPLAINED
