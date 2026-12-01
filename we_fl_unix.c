@@ -700,7 +700,7 @@ static int WpeSaveAsTranscript(FENSTER *f, FENSTER *fe, char *filen,
   wpe_ai_pane_write_transcript(fe, filen);
 #endif
   WpeFileManagerReturnHome(cn, svmode, svdir);
-  e_close_window(f);
+  (void)e_window_close(f);
 #ifdef WPE_AI
   wpe_ai_pane_report_save(fe);
 #endif
@@ -1634,7 +1634,7 @@ int WpeHandleFileManager(ECNT * cn)
             /* close on open request */
             if(f->ed->flopt & FM_CLOSE_WINDOW)
             {
-              e_close_window(f);
+              (void)e_window_close(f);
             }
             /* editing the file, or opening it as a project when it is a .prj */
             e_open_named_file(cn, filen);
@@ -1650,7 +1650,7 @@ int WpeHandleFileManager(ECNT * cn)
             }
             if(access(filen, 2) != 0)
               f->ins = WPE_INS_READONLY;
-            e_close_window(f);
+            (void)e_window_close(f);
             e_switch_window(winnum, fe);
             fe = cn->f[cn->mxedt];
             be = e_window_text(fe);
@@ -1777,7 +1777,7 @@ int WpeHandleFileManager(ECNT * cn)
           svdir = NULL;
         }
 
-        e_close_window(f);
+        (void)e_window_close(f);
         return(0);
 
       /* make dir button activation */
@@ -1951,7 +1951,7 @@ int WpeHandleFileManager(ECNT * cn)
           }
 
           /* close file manager */
-          e_close_window(f);
+          (void)e_window_close(f);
 
           /* restore options */
           if(svmode >= 0)
@@ -1974,7 +1974,7 @@ int WpeHandleFileManager(ECNT * cn)
             FREE(svdir);
             svdir = NULL;
           }
-          e_close_window(f);
+          (void)e_window_close(f);
           if(svmode >= 0)
             cn->flopt = svmode;
           return(0);
@@ -2007,12 +2007,12 @@ int WpeHandleFileManager(ECNT * cn)
   /* if in save mode or project management */
   if(f->save == 1 || b->sw == 5)
   {
-    e_close_window(f);
+    (void)e_window_close(f);
     return(WPE_ESC);
   }
   else
   {
-    e_close_window(f);
+    (void)e_window_close(f);
     if(open_prj)
     {
       if(new_prj)
@@ -3832,7 +3832,10 @@ static void e_man_split(const char *str, char *hstr, size_t hsize,
     if(h + 1 < hsize)
       hstr[h++] = str[i];
   hstr[h] = '\0';
-  nstr[0] = '\0';
+  /* The whole section is cleared, not only its first byte: the caller tests
+     its second byte to decide whether to ask again with a shorter section,
+     and a word with no section must read as one. */
+  memset(nstr, 0, nsize);
   if(str[i] != '(')
     return;
   for(++i; str[i] && str[i] != ')' && str[i] != '('; i++)
@@ -3968,13 +3971,14 @@ int e_ed_man(char *str, FENSTER * f)
   int             bg, i, j = 0;
   FENSTER        *page;
   BUFFER         *b;
+  ECNT           *cn = f->ed;
 
   if(!str)
     return(0);
   while(isspace(*str++));
   if(!*--str)
     return(0);
-  if(e_man_page_shown(f->ed, str))
+  if(e_man_page_shown(cn, str))
     return(0);
   WpeMouseChangeShape(WpeWorkingShape);
   if(e_man_outfile(tstr, sizeof tstr, str) != 0)
@@ -3994,20 +3998,22 @@ int e_ed_man(char *str, FENSTER * f)
       return(0);
     }
     chmod(tstr, 0400);
-    page = e_window_view_open(f->ed, WPE_PANE_MANPAGE, str, tstr);
+    page = e_window_view_open(cn, WPE_PANE_MANPAGE, str, tstr);
     if(page == NULL)
     {
       e_man_give_up(tstr);       /* no page window: the user's window is untouched */
       return(0);
     }
-    f = page;
-    b = e_window_text(f);          /* a man page is a closed view whoever runs it */
+    b = e_window_text(page);       /* a man page is a closed view whoever runs it */
     if(b->mxlines > 1 || !nstr[1])
+    {
+      f = page;
       break;
+    }
     nstr[1] = '\0';
     chmod(tstr, 0600);
     remove(tstr);
-    e_close_window(f);
+    (void)e_window_close(page);    /* the empty page is gone: only cn and nstr are used again */
   }
   if(b->mxlines == 1 && wpe_row_len(b, 0) == 0)
   {
@@ -4442,6 +4448,45 @@ e_data_list_action(WpeListKind kind, int c)
   return(WPE_LIST_NONE);
 }
 
+#ifdef PROG
+/**
+ * e_project_add_files - Add files to the open project through the add-files
+ * manager.
+ * @f: the project's file list, the window the caller's loop holds;
+ * @fw: its rows; @kind: WPE_LISTKIND_PROJECT_FILES.
+ *
+ * What the user gets: the manager opens over the list and closes with the
+ * files chosen.  A window key pressed in the manager (Alt-1 and so on) closes
+ * it with nothing added and brings the window it names to the front: the
+ * list is then no longer on top, so the caller leaves its loop and the next
+ * key goes to that window, not to the list under it.  The list is marked
+ * unsaved only when files were added.  When the manager's menus closed the
+ * project, the list is gone and nothing of it is read.
+ * Return: 1 when the list is still on top and its loop goes on, else 0.
+ */
+static int e_project_add_files(FENSTER *f, FLWND *fw, WpeListKind kind)
+{
+  ECNT *cn = f->ed;
+  int slot = e_project_list_slot(kind);
+  int before = fw->df ? fw->df->anz : 0;
+
+  /* WpeHandleFileManager runs its own internal loop until WPE_ESC,
+     so call it ONCE (as e_p_add_item does). Wrapping it in
+     while(... != WPE_ESC) spins at 100% CPU when it returns 0 after
+     losing focus (the FM window is no longer active). */
+  WpeCreateFileManager(5, cn, NULL);
+  WpeHandleFileManager(cn);
+  /* The manager's menus can end the list (Project > Close Project): neither
+     the window nor its rows are read again then. */
+  if(!e_window_is_open(cn, f))
+    return(0);
+  e_p_df[slot] = fw->df;
+  if(fw->df && fw->df->anz != before)
+    f->save = 1;
+  return(e_window_top(cn) == f);
+}
+#endif
+
 int e_data_eingabe(ECNT * cn)
 {
   FENSTER        *f = cn->f[cn->mxedt];
@@ -4493,15 +4538,9 @@ int e_data_eingabe(ECNT * cn)
 #ifdef PROG
       else if(kind == WPE_LISTKIND_PROJECT_FILES)
       {
-        /* WpeHandleFileManager runs its own internal loop until WPE_ESC,
-           so call it ONCE (as e_p_add_item does). Wrapping it in
-           while(... != WPE_ESC) spins at 100% CPU when it returns 0 after
-           losing focus (the FM window is no longer active). */
-        WpeCreateFileManager(5, f->ed, NULL);
-        WpeHandleFileManager(f->ed);
-        e_p_df[e_project_list_slot(kind)] = fw->df;
+        if(!e_project_add_files(f, fw, kind))
+          return(0);
         c = AltF;
-        f->save = 1;
       }
       else if(kind == WPE_LISTKIND_PROJECT_VARIABLES || kind == WPE_LISTKIND_PROJECT_INSTALL)
       {
@@ -4549,20 +4588,20 @@ int e_data_eingabe(ECNT * cn)
         c = e_list_close_key(f);
       if(kind == WPE_LISTKIND_WINDOWS && e_is_list_close_key(f, c))
       {
-        e_close_window(f);   /* frees f: the Window list is gone */
+        (void)e_window_close(f);   /* the Window list is ended: f is not used again */
         return(0);
       }
       if(kind == WPE_LISTKIND_PROJECT_FILES && e_is_list_close_key(f, c))
       {
-        FENSTER        *pf = f->ed->f[f->ed->mxedt];
-        FLWND          *fw = e_window_list(pf);
         /* Persist added/removed files to the .prj on close, otherwise the
            in-memory list is lost when the project window is reopened.  A
-           file that refuses keeps the window open, with the box shown. */
-        if(e_prj_save_before_close(pf) != 0)
+           file that refuses keeps the window open, with the box shown.  It
+           is the project list this loop holds that closes, never whatever
+           is on top. */
+        if(e_prj_save_before_close(f) != 0)
           return(0);
         fw->df = NULL;
-        e_close_window(pf);
+        (void)e_window_close(f);
         return(0);
       }
       if(kind == WPE_LISTKIND_PROJECT_FILES && (!e_tst_dfkt(f, c) || !e_prog_switch(f, c)))

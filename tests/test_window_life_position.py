@@ -45,10 +45,14 @@ import build_config
 from wpe_driver import (ALT, WPE_BIN, WpeSession, active_window_title,
                         box_text, title_row, wait_until)
 
+TYPED_KEY = "z"        # a letter that goes into the window on top
+F10 = "\033[21~"       # the menu bar
+RIGHT = "\033[C"
+PROJECT_TITLE_INDEX = 7   # Right presses from the first title ("#") to Project
+
 # The editor faults on the window the close ended, and the row declares that
 # signal so the owner of the editor's processes judges that it died of
-# exactly that.  The add-files row dies of SIGSEGV in both builds (a NULL
-# write); the composer row does in the plain build only, because the
+# exactly that.  The composer row does in the plain build only, because the
 # sanitizer build ends it with an exit code after its report
 # (abort_on_error=0), which the row reads from the report file.
 PLAIN_BUILD = "asan" not in os.path.basename(WPE_BIN)
@@ -394,11 +398,6 @@ def _question_shown(screen):
 
 
 # L4
-@known_failure("the add-files manager's close ends the window on top, which "
-               "a window key made the window it named, so that window goes "
-               "and the manager stays with its loop gone and the editor "
-               "faults on the next Esc; it turns green when the pass that "
-               "makes the manager close itself lands.")
 def test_a_window_key_in_the_add_files_manager_leaves_the_named_window_open(tmp_path):
     """Alt-1 in the add-files manager: the manager goes, window 1 stays open.
 
@@ -414,7 +413,7 @@ def test_a_window_key_in_the_add_files_manager_leaves_the_named_window_open(tmp_
     ui_trace = folder / "ui.trace"
     rec = Record("a window key in the project's add-files manager")
     with WpeSession(str(folder), FIRST_TEXT, filename=FIRST_FILE, cols=100,
-                    rows=32, expect_crash=signal.SIGSEGV,
+                    rows=32,
                     env_extra=_row_env(folder, {
                         "XWPE_UI_TRACE": str(ui_trace),
                     })) as session:
@@ -425,6 +424,7 @@ def test_a_window_key_in_the_add_files_manager_leaves_the_named_window_open(tmp_
         rec.check("the project starts with one file",
                   _project_files_line(folder) == ONE_FILE_PROJECT,
                   _project_files_line(folder))
+        project_before = _text_of(folder / PROJECT_FILE)
 
         manager = _open_add_files_manager(session, rec)
         rec.check("the add-files manager opened",
@@ -468,6 +468,12 @@ def test_a_window_key_in_the_add_files_manager_leaves_the_named_window_open(tmp_
                   FIRST_LINE in after,
                   "the file's own line is not on the screen")
 
+        _send(session, TYPED_KEY)
+        typed = rec.screen(session, "after a letter typed next")
+        rec.check("the key typed next goes to the window the key named",
+                  TYPED_KEY + FIRST_LINE in typed,
+                  "the line %r is not on the screen" % (TYPED_KEY + FIRST_LINE))
+
         _send(session, ESCAPE, delay=1.2)
         rec.note("the editor after the Esc that leaves the manager",
                  _editor_state(session))
@@ -478,6 +484,54 @@ def test_a_window_key_in_the_add_files_manager_leaves_the_named_window_open(tmp_
         rec.note("the editor's own crash file", _crash_file(folder) or "(none)")
         rec.check("the editor survives the Esc that leaves the manager",
                   session.alive(), _editor_state(session))
+
+        _close_without_saving(session)         # main.c, which holds the typed letter
+        _send(session, CLOSE_WINDOW_KEY, delay=1.2)   # the project's list
+        rec.screen(session, "after Ctrl-W on both windows")
+        rec.check("the project list was not marked unsaved: closing it wrote "
+                  "nothing",
+                  _text_of(folder / PROJECT_FILE) == project_before,
+                  "the project file is now:\n%s" % _text_of(folder / PROJECT_FILE))
+        rec.check("the editor faulted nowhere",
+                  not _asan_report(folder) and not _crash_file(folder),
+                  (_asan_report(folder) or _crash_file(folder))[:2000])
+        rec.judge(session, folder)
+
+
+def _close_without_saving(session):
+    """Ctrl-W on the window on top; No when it asks to save."""
+    _send(session, CLOSE_WINDOW_KEY, delay=1.2)
+    if _question_shown(_screen(session, drain=0)) == NOT_SAVED_QUESTION:
+        _send(session, "n", delay=1.2)
+
+
+# L4b
+def test_closing_the_project_in_the_add_files_manager_ends_the_list_cleanly(tmp_path):
+    """Project > Close Project chosen in the add-files manager ends the
+    project's list under it: the manager's caller reads neither the list nor
+    its rows afterwards, the project window is gone and the editor goes on."""
+    folder = tmp_path
+    _make_project_folder(folder)
+    rec = Record("Close Project in the project's add-files manager")
+    with WpeSession(str(folder), FIRST_TEXT, filename=FIRST_FILE, cols=100,
+                    rows=32, env_extra=_row_env(folder)) as session:
+        manager = _open_add_files_manager(session, rec)
+        rec.check("the add-files manager opened", ADD_MANAGER_TITLE in manager,
+                  "the screen never said %r" % ADD_MANAGER_TITLE)
+        # The manager takes F10, not Alt-P: the bar's first entry is "#",
+        # and Project is the eighth title.
+        _send(session, F10)
+        for _ in range(PROJECT_TITLE_INDEX):
+            _send(session, RIGHT, delay=0.2)
+        _send(session, "\r")
+        _send(session, "c", delay=1.5)
+        after = rec.screen(session, "after Project > Close Project")
+        rec.note("the sanitizer's report", _asan_report(folder) or "(none)")
+        rec.check("the editor is still running", session.alive(),
+                  _editor_state(session))
+        rec.check("the project's window is gone",
+                  not _drawn(after, PROJECT_WINDOW_TITLE),
+                  "its frame is still drawn")
         rec.check("the editor faulted nowhere",
                   not _asan_report(folder) and not _crash_file(folder),
                   (_asan_report(folder) or _crash_file(folder))[:2000])

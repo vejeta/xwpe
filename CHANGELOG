@@ -20,6 +20,23 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A window key (Alt-1 and so on) pressed in the project's add-files manager
+  now closes the manager with nothing added and brings the window it names
+  to the front, open; the next key goes to that window.  It used to close
+  that window instead and leave the manager open with its loop gone, so the
+  next Esc could crash the editor.  The File Manager, the window list and
+  the project's list also close the window they hold, not whatever is on
+  top, and the project's list is marked unsaved only when a file was added.
+* "wpe -r" in a folder holding Buffer.ESV, the copy the clipboard saved when
+  the editor died, now puts the text back on the clipboard.  It marked only
+  the end of the text, so nothing was copied, and it then read the window it
+  had just ended, which could crash the editor.  Alt-Y shows the recovered
+  text and no window is left for the copy.  The recovered text also goes to
+  the system clipboard (OSC 52 in a terminal, the selections under X11).
+* Topic search (Ctrl-F1) on a word with no manual page now runs man once.  The
+  word's section was read from a byte nothing had set, so man was sometimes
+  asked a second time through the empty page's window, which was already
+  closed.
 * Closing the File Manager or a list window (the project's files, the window
   list, search results) while an assistant task started from it was still
   waiting no longer leaves the task painting its waiting line through a

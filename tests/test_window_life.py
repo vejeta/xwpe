@@ -81,6 +81,7 @@ def known_failure(reason, when=True):
                              raises=AssertionError)
 
 F1 = "\033OP"                # the editor's own help
+CTRL_F1 = "\033[11;5~"      # Topic Search: the manual page of the word at the caret
 F3 = "\033OR"                # the File Manager
 ALT_0 = "\0330"              # the window list
 ALT_M = "\033m"              # Multi-line, in the assistant's task popup
@@ -258,11 +259,6 @@ def man_calls(log):
 
 
 # L2
-@known_failure("under the sanitizer the manual retry reads the desk of the "
-               "page window the loop ended one statement before; it turns "
-               "green when the pass that makes that loop keep its own desk "
-               "lands.  The plain build survives the stale read.",
-               when=SANITIZER_BUILD)
 def test_a_manual_page_asked_again_with_a_shorter_section_opens_its_page(tmp_path):
     """A manual page for a word whose two-letter section has no page: the
     viewer cuts the section and asks again, and the page of the one-letter
@@ -282,7 +278,7 @@ def test_a_manual_page_asked_again_with_a_shorter_section_opens_its_page(tmp_pat
            "XWPE_LIB": workdir}
     env.update(sanitizer_env(workdir))
     with WpeSession(workdir, SOURCE, filename="t.c", env_extra=env,
-                    wait=2.0, expect_crash=crash_in_sanitizer_build()) as w:
+                    wait=2.0) as w:
         w.key(F1, delay=1.5)
         assert wait_screen(w, HELP_BAR_MARK, tmo=OPEN_WAIT_S), screen_text(w)
         assert wait_screen(w, MAN_BUTTON_WORD, tmo=OPEN_WAIT_S), screen_text(w)
@@ -309,6 +305,104 @@ def test_a_manual_page_asked_again_with_a_shorter_section_opens_its_page(tmp_pat
         % (MAN_SECTION_RETRIED, screen)
     assert pages == 1, "the window list names %d windows for %s:\n%s" \
         % (pages, MAN_BUTTON_WORD, screen)
+
+
+# L2b
+def test_a_word_with_no_manual_page_runs_man_once(tmp_path):
+    """Topic search on a word with no manual page asks man once and shows the
+    "No manual entry" page.
+
+    The retry with a shorter section is decided by the second byte of the
+    section, which a word without a section never set: it read whatever the
+    stack held and, on some runs, asked man a second time through the window
+    the first ask had ended."""
+    workdir = str(tmp_path)
+    log = os.path.join(workdir, "man-argv.log")
+    bindir = os.path.join(workdir, "bin")
+    os.makedirs(bindir)
+    stub = os.path.join(bindir, "man")
+    write_text(stub, "#!/bin/sh\nprintf '%%s\\n' \"$*\" >> \"%s\"\nexit 0\n" % log)
+    os.chmod(stub, 0o755)
+    env = {"PATH": bindir + os.pathsep + os.environ["PATH"]}
+    env.update(sanitizer_env(workdir))
+    with WpeSession(workdir, "zword\n", filename="t.c", env_extra=env,
+                    wait=2.0) as w:
+        w.key(CTRL_F1, delay=1.5)
+        shown = wait_screen(w, "No manual entry", tmo=OPEN_WAIT_S)
+        report = sanitizer_report(workdir)
+        screen = screen_text(w)
+    assert shown, "the page for a word without a manual entry did not open:\n%s" \
+        % screen
+    assert SANITIZER not in report, report_head(report)
+    assert man_calls(log) == ["zword"], \
+        "man was asked %s" % man_calls(log)
+
+
+# --- L1: the recovery of a saved clipboard -----------------------------------
+
+CLIPBOARD_RECOVERY = "Buffer.ESV"
+CLIPBOARD_TEXT = "text the clipboard held"
+RECOVERED_FILE = "t.c"
+RECOVERED_TEXT = "int recovered;"
+ALT_Y = "\033y"            # Show Buffer: the clipboard viewer
+OTHER_FILE = "other.txt"
+CLIPBOARD_TITLE = "Buffer"
+
+
+def recovery_folder(tmp_path, also_file):
+    """A folder with a saved clipboard, and with a saved file when @also_file."""
+    write_text(os.path.join(str(tmp_path), CLIPBOARD_RECOVERY),
+               CLIPBOARD_TEXT + "\n")
+    if also_file:
+        write_text(os.path.join(str(tmp_path), RECOVERED_FILE + ".ESV"),
+                   RECOVERED_TEXT + "\n")
+
+
+def check_recovered_clipboard(w, workdir):
+    """The editor is up with the file named on its line on top and no report;
+    the clipboard holds the saved text, and it opened no window of its own.
+    Return the failure text, or "" when all of it holds."""
+    report = sanitizer_report(workdir)
+    if SANITIZER in report:
+        return "the recovery read the window it ended:\n%s" % report_head(report)
+    if not w.alive():
+        return "the editor died in the recovery (exit %r)" % w.exit_code()
+    buffers = count_windows(w, CLIPBOARD_TITLE)
+    w.key(ALT_Y, delay=0.8)
+    shown = screen_text(w)
+    if CLIPBOARD_TEXT not in shown:
+        return "the clipboard does not hold the saved text:\n%s" % shown
+    w.key(CTRL_W, delay=0.8)
+    if buffers != 0:
+        return "the clipboard's copy opened %d window(s)" % buffers
+    return ""
+
+
+# L1
+@pytest.mark.parametrize("also_file", [False, True],
+                         ids=["clipboard-only", "with-a-saved-file"])
+def test_a_saved_clipboard_is_recovered_without_a_window(tmp_path, also_file):
+    """wpe -r in a folder holding Buffer.ESV: the text goes back on the
+    clipboard (Alt-Y shows it), no window is left for the copy, the file named
+    on the command line is on top, and a saved file beside it, when there is
+    one, opens marked unsaved.
+
+    The recovery ended the window of the saved clipboard and then read it to
+    set the file's syntax and indent: a report under the sanitizer, and in the
+    plain build a read of the name the end had released."""
+    workdir = str(tmp_path)
+    recovery_folder(tmp_path, also_file)
+    env = sanitizer_env(workdir)
+    with WpeSession(workdir, SOURCE, filename=OTHER_FILE, env_extra=env,
+                    wait=2.0, args=("-r",)) as w:
+        failure = check_recovered_clipboard(w, workdir)
+        recovered = -1
+        if not failure and also_file:
+            recovered = count_windows(w, RECOVERED_FILE)
+    assert not failure, failure
+    if also_file:
+        assert recovered == 1, \
+            "the saved file %s opened %d window(s)" % (RECOVERED_FILE, recovered)
 
 
 # --- L3: the composer ended by its own close key ----------------------------

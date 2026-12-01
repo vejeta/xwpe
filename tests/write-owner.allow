@@ -122,15 +122,10 @@ we_opt.c|r10:WpeReadGeneral|1|keep|the saved options
 we_edit.c|r13:e_tst_dfkt|1|keep|Close (Alt-F3), a single close that nothing follows
 we_fl_fkt.c|r13:e_help_loc|1|keep|the Help window, which never asks to be saved
 we_ai_ui.c|r13:ai_compose_run|1|keep|the compose window, closed with its save mark cleared
-we_unix.c|r13:e_recover|1|keep|a window just opened by the recovery
 we_prog.c|r13:e_new_message|1|keep|the Messages window, filled by the editor
 we_prog.c|r13:e_prj_ob_btt|1|keep|a list of the project dialog, filled by the editor
 we_debug.c|r13:e_d_dap_start_close_messages|1|keep|the Messages window, filled by the editor
 we_debug.c|r13:e_remove_all_watches|1|keep|the Watches window, filled by the editor
-we_fl_unix.c|r13:e_data_eingabe|2|keep|the window list, and the project window after its list was written
-we_fl_unix.c|r13:e_ed_man|1|keep|the manual page, a read-only window
-we_fl_unix.c|r13:WpeHandleFileManager|7|keep|the file manager, which closes whole
-we_fl_unix.c|r13:WpeSaveAsTranscript|1|keep|the file manager that asked for the name
 
 # rule 14: the open project is named in one place.  e_select_project switches
 # it; the others rename it, make it absolute, clear it after a refused open,

@@ -171,6 +171,13 @@ Remove a file from the project.
 Edit project options (compiler, flags, etc.).
 @end table
 
+@cindex add-files manager, window key
+Add Item opens a file manager over the project's list.  A window key pressed
+in it (@kbd{Alt-1} and so on) closes the manager with nothing added and brings
+the window the key names to the front; the next key you type goes to that
+window.  A list that was already unsaved stays unsaved, and one to which no
+file was added is not marked as unsaved.
+
 @section A project file that changed under the editor
 
 @cindex project file replaced

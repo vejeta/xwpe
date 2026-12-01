@@ -1789,11 +1789,31 @@ static int e_recover_is_clipboard_copy(const char *esv_name)
         !strcmp(base + clip, E_RECOVER_SUFFIX));
 }
 
+/**
+ * e_recover_into_clipboard - Put a recovered clipboard back on the clipboard.
+ * @f: the window that read the clipboard's saved copy; it is ended here.
+ *
+ * What the user gets: after a crash with text on the clipboard, starting the
+ * editor with -r in that folder puts the text back on the clipboard and opens
+ * no window for it.  The window is ended through its owner and never touched
+ * afterwards, so a file named Buffer in the folder cannot make the recovery
+ * read freed memory.
+ */
+static void e_recover_into_clipboard(FENSTER *f)
+{
+ BUFFER *b = e_window_text(f);
+
+ e_buffer_mark_set(b, E_BUFFER_MARK_BEGIN, 0, 0);
+ e_buffer_mark_set(b, E_BUFFER_MARK_END, b->mxlines - 1,
+                   wpe_row_len(b, b->mxlines-1));
+ e_edt_copy_block(f);
+ (void)e_window_close(f);
+}
+
 int e_recover(ECNT *cn)
 {
  struct dirfile *files;
  FENSTER *f = NULL;
- BUFFER *b;
  int i;
 
  files = e_find_files("*.ESV", 1, NULL);
@@ -1811,13 +1831,10 @@ int e_recover(ECNT *cn)
   (void)wpe_write_identity_of_name(f->dirct, f->datnam, &f->file_id);
   if (e_recover_is_clipboard_copy(files->name[i]))
   {
-   b = e_window_text(cn->f[cn->mxedt]);
-   e_buffer_mark_set(b, E_BUFFER_MARK_END, b->mxlines - 1,
-                     wpe_row_len(b, b->mxlines-1));
-   e_edt_copy_block(f);
-   e_close_window(f);
+   e_recover_into_clipboard(f);
+   continue;                    /* the window is gone: nothing below touches it */
   }
-  else f->save = 1;
+  f->save = 1;
 #ifdef PROG
   if (WpeIsProg()) e_add_synt_tl(f->datnam, f);
 #endif
