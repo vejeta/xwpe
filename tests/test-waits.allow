@@ -169,7 +169,6 @@ tests/test_save_identity.py WS=9
 tests/test_scala_dap.py WS=6
 tests/test_scala_lsp.py WS=1
 tests/test_scala_lsp_complete.py WS=1
-tests/test_scala_lsp_format.py WS=1
 tests/test_screen_owner.py WS=2
 tests/test_screen_owner_boxes.py WD=1 WS=4
 tests/test_screen_owner_callbacks.py WD=1 WS=2

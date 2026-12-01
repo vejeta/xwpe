@@ -10,9 +10,8 @@ clean way to trigger the rebuild.
 Requires metals + scala-cli.  Skips otherwise.  Slow (boots Metals).
 """
 from host_tools import needs
-import time
 
-from wpe_driver import WpeSession
+from wpe_driver import WpeSession, wait_screen
 
 # Deliberately misformatted: extra spaces scalafmt collapses.
 PROG = (
@@ -24,7 +23,23 @@ PROG = (
 
 ALT_Q = "\033q"
 
+# What the editor says in Messages once the server it started in the
+# background has answered, and what the buffer shows once scalafmt ran.
+SERVER_READY = "Language server ready"
+FORMATTED = "var f = 1L"
+# Bounds on an idle machine.  The wait owner stretches them by
+# XWPE_TEST_WAIT_SCALE, so a row names the seconds it needs and never
+# multiplies them itself.
+SERVER_START_S = 160        # a cold Metals import and first compile
+FORMAT_S = 20               # scalafmt, and the buffer rebuild that applies it
+
 pytestmark = needs("metals", "scala-cli")
+
+
+def _text(w):
+    """The screen as it stands, with no drain of its own: the wait owner
+    drains, one look per turn, so a second drain here is only a fixed sleep."""
+    return "\n".join(w.display(drain=0))
 
 
 def test_scala_lsp_format_buffer(tmp_path):
@@ -37,22 +52,26 @@ def test_scala_lsp_format_buffer(tmp_path):
                     answer_server_start=True) as w:
         # Boot Metals FIRST: Alt-Q F (or any Alt-Q action) is rejected with
         # "still starting" while the async handshake is in flight, so the
-        # format request must follow a completed e_lsp_ensure.  Alt-Q E waits
-        # via the per-key drain budget; on macOS the cold start is reliably
-        # under ~150s once Coursier has the metals + JDK artifacts cached.
-        w.key(ALT_Q, delay=0.4)
-        w.key("e", delay=160.0)            # cold Metals import + first compile
-        w._drain(3.0)
+        # format request must follow a completed e_lsp_ensure.  Alt-Q E starts
+        # the server and returns at once; what the row waits for is the line
+        # Messages gets when the handshake and the first diagnostics have
+        # landed, because that is the moment a format is served and not
+        # refused.  On macOS the cold start is reliably under ~150s once
+        # Coursier has the metals + JDK artifacts cached.
+        w.key(ALT_Q)
+        w.key("e")
+        assert wait_screen(w, SERVER_READY, tmo=SERVER_START_S), \
+            "Metals was not ready in %d s, so there was nothing to format:\n%s" \
+            % (SERVER_START_S, _text(w))
         assert w.alive(), "wpe died starting Metals"
         # Now ask for the format: server is ready, e_lsp_ensure returns 0,
         # scalafmt runs and the rebuilt buffer replaces the editor's text.
-        w.key(ALT_Q, delay=0.4)
-        w.key("f", delay=15.0)             # scalafmt + buffer rebuild
-        time.sleep(2.0)
-        w._drain(3.0)
+        w.key(ALT_Q)
+        w.key("f")
+        wait_screen(w, FORMATTED, tmo=FORMAT_S)
         assert w.alive(), "wpe died applying the format"
-        text = "\n".join(w.display())
-        assert "var f = 1L" in text, \
+        text = _text(w)
+        assert FORMATTED in text, \
             "formatted line not in the buffer after rebuild:\n%s" % text
         assert "var f     =" not in text, \
             "the misformatted spacing survived (rebuild did not apply):\n%s" % text
