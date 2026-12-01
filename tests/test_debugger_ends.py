@@ -338,11 +338,11 @@ def test_quit_returns_at_once_and_the_end_line_comes_after(tmp_path,
         w.close()
 
 
-# A rustc that names its PID and takes its time before it writes the empty
+# A rustc that names its PID and holds at the gate before it writes the empty
 # binary the -o option names.
 SLOW_RUSTC = ("#!/bin/sh\n"
               "echo $$ > %(pidfile)s\n"
-              "sleep %(sleep)d\n"
+              + program_gate.MARKER + "\n"
               "while [ $# -gt 0 ]; do\n"
               "  if [ \"$1\" = -o ]; then : > \"$2\"; fi\n"
               "  shift\n"
@@ -352,30 +352,34 @@ RUSTC_PID_FILE = "rustc.pid"
 WINDOW_MENU_ITEM = "Size/Move"     # the Window menu's first item
 
 
-def _slow_rustc_env(tmp_path):
-    """A stand-in rustc that sleeps, and a stand-in adapter called gdb."""
+def _slow_rustc_env(tmp_path, gate=None):
+    """A stand-in rustc that holds at the gate, and a stand-in adapter called
+    gdb.  When @gate is None a new one is created (for test_esc_owner.py)."""
+    if gate is None:
+        gate = program_gate.ProgramGate(tmp_path)
     bindir = tmp_path / "bin"
     bindir.mkdir()
     adapter = bindir / "gdb"
     adapter.write_text(NEVER_STOPPING_ADAPTER % str(tmp_path / ADAPTER_LOG))
     adapter.chmod(0o755)
     rustc = bindir / "rustc"
-    rustc.write_text(SLOW_RUSTC % {"pidfile": str(tmp_path / RUSTC_PID_FILE),
-                                   "sleep": SLOW_RUSTC_S})
+    rustc.write_text(gate.fill_markers(
+        SLOW_RUSTC % {"pidfile": str(tmp_path / RUSTC_PID_FILE)}, "sh"))
     rustc.chmod(0o755)
     return {"PATH": str(bindir) + ":" + os.environ.get("PATH", "")}
 
 
 # @scenario SC-debug-81
 def test_compile_for_debug_takes_keys(tmp_path):
-    """Ctrl-G R on a Rust file compiles it first, with a compiler that takes
-    six seconds: the editor takes keys meanwhile, and the session starts
-    once the compiler has ended.  It used to wait for the compiler, deaf to
-    every key."""
+    """Ctrl-G R on a Rust file compiles it first, with a compiler that holds
+    at the gate: the editor takes keys meanwhile, and the session starts
+    once the row lets the compiler end.  It used to wait for the compiler,
+    deaf to every key."""
+    gate = program_gate.ProgramGate(tmp_path)
     rustc = None
     try:
         with WpeSession(str(tmp_path), DAP_RUST_PROG, filename="main.rs",
-                        wait=1.5, env_extra=_slow_rustc_env(tmp_path)) as w:
+                        wait=1.5, env_extra=_slow_rustc_env(tmp_path, gate)) as w:
             w.key(CTRL_G, "r", delay=0.2)
             assert _wait_for(w, lambda: _read_pid(tmp_path / RUSTC_PID_FILE),
                              SLOW_RUSTC_S / 2), \
@@ -388,6 +392,7 @@ def test_compile_for_debug_takes_keys(tmp_path):
             assert not _gone(rustc), \
                 "the compiler should still be running for this to show"
             w.key("\033", delay=0.3)        # the menu closes; nothing else
+            gate.open(1)                    # the compiler ends here
             assert _wait_for(w, lambda: adapter_answered(tmp_path, "launch"),
                              SLOW_RUSTC_S + START_TIMEOUT_S), \
                 "the session should start once compiled:\n%s" % _screen(w)
@@ -399,10 +404,11 @@ def test_compile_for_debug_takes_keys(tmp_path):
 def test_esc_cancels_compile_for_debug(tmp_path):
     """Esc while the program compiles for its debug session ends the
     compiler, says so, and starts no session after."""
+    gate = program_gate.ProgramGate(tmp_path)
     rustc = None
     try:
         with WpeSession(str(tmp_path), DAP_RUST_PROG, filename="main.rs",
-                        wait=1.5, env_extra=_slow_rustc_env(tmp_path)) as w:
+                        wait=1.5, env_extra=_slow_rustc_env(tmp_path, gate)) as w:
             w.key(CTRL_G, "r", delay=0.2)
             assert _wait_for(w, lambda: _read_pid(tmp_path / RUSTC_PID_FILE),
                              SLOW_RUSTC_S / 2), _screen(w)
@@ -424,10 +430,11 @@ def test_quit_cancels_compile_for_debug(tmp_path):
     """Debug > Quit while the program compiles for its debug session ends
     the compiler and starts no session after it.  The session used to start
     anyway once the compiler had finished."""
+    gate = program_gate.ProgramGate(tmp_path)
     rustc = None
     try:
         with WpeSession(str(tmp_path), DAP_RUST_PROG, filename="main.rs",
-                        wait=1.5, env_extra=_slow_rustc_env(tmp_path)) as w:
+                        wait=1.5, env_extra=_slow_rustc_env(tmp_path, gate)) as w:
             w.key(CTRL_G, "r", delay=0.2)
             assert _wait_for(w, lambda: _read_pid(tmp_path / RUSTC_PID_FILE),
                              SLOW_RUSTC_S / 2), _screen(w)
@@ -456,11 +463,11 @@ def test_a_file_opened_while_it_compiles_is_never_debugged_with_its_binary(
     session that starts once the compiler has ended is other.rs's, on top,
     so other.rs is compiled for it too.  It used to be launched at once on
     main.rs's binary."""
-    env = _slow_rustc_env(tmp_path)
-    (tmp_path / "bin" / "rustc").write_text(
+    gate = program_gate.ProgramGate(tmp_path)
+    env = _slow_rustc_env(tmp_path, gate)
+    (tmp_path / "bin" / "rustc").write_text(gate.fill_markers(
         NAMING_RUSTC % {"argslog": str(tmp_path / RUSTC_ARGS_LOG),
-                        "pidfile": str(tmp_path / RUSTC_PID_FILE),
-                        "sleep": SLOW_RUSTC_S})
+                        "pidfile": str(tmp_path / RUSTC_PID_FILE)}, "sh"))
     (tmp_path / OTHER_RUST_FILE).write_text(DAP_RUST_PROG)
     rustc = None
     try:
@@ -471,6 +478,7 @@ def test_a_file_opened_while_it_compiles_is_never_debugged_with_its_binary(
                              SLOW_RUSTC_S / 2), _screen(w)
             rustc = _read_pid(tmp_path / RUSTC_PID_FILE)
             _open_file(w, OTHER_RUST_FILE)
+            gate.open(1)                    # the compiler ends here
             assert _wait_for(w, lambda: adapter_answered(tmp_path, "launch"),
                              2 * SLOW_RUSTC_S + START_TIMEOUT_S), \
                 "a session should start:\n%s" % _screen(w)

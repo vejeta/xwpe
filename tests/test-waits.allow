@@ -92,7 +92,7 @@ tests/test_ai_review_box_contracts.py WS=1
 tests/test_ai_runtime.py WD=6 WS=26
 tests/test_ai_slash.py WS=1
 tests/test_ai_tls.py WS=2
-tests/test_ai_tool_children.py WD=1 WF=1 WS=14
+tests/test_ai_tool_children.py WD=1 WS=14
 tests/test_ai_tool_feedback.py WS=1
 tests/test_ai_workspace_links.py WS=3
 tests/test_ai_workspace_protected.py WS=3
@@ -113,7 +113,7 @@ tests/test_crash_file.py WS=2
 tests/test_debug_prefix_after_end.py WS=2
 tests/test_debugger_chain_outcome.py WD=1
 tests/test_debugger_dies_with_editor.py WD=1 WS=3
-tests/test_debugger_ends.py WF=1 WS=5
+tests/test_debugger_ends.py WS=5
 tests/test_debugger_integration.py WD=9 WE=2 WF=23 WS=12
 tests/test_debugger_watchdog.py WE=2 WS=12
 tests/test_describe_children.py WS=3

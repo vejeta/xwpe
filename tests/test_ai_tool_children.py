@@ -17,9 +17,9 @@ The hosted engine is one of the editor's children too: the editor's own end
 ends it, as it ends a debugger or a build.
 
 Stand-ins only: the mock backend for the agent, a fake `claude` on PATH that
-reads slowly, and a fake hosted engine that ignores SIGTERM.  Every process a
-test starts is named by the PID file it writes, and only that PID or its
-group is checked or ended.
+holds at the gate until the row lets it read, and a fake hosted engine that
+ignores SIGTERM.  Every process a test starts is named by the PID file it
+writes, and only that PID or its group is checked or ended.
 """
 import os
 import re
@@ -227,7 +227,8 @@ def test_esc_during_a_tool_command_ends_it_and_the_turn(tmp_path):
 
 # ------------------------------------------------- the command-line backend --
 
-CLI_READ_DELAY_S = 3 * WAIT_SCALE    # the stand-in reads nothing for this long
+# How long the row waits for the CLI's answer, stretched with the scale.
+CLI_ANSWER_LIMIT_S = 12 * WAIT_SCALE
 # The instructions file, near the 65536 bytes the prompt may carry of it, so
 # with the rest of the prompt more than a pipe holds (64 KiB on Linux).
 PROMPT_FILE_BYTES = 65000
@@ -235,16 +236,17 @@ PROMPT_END_MARK = "PROMPT-END-MARK-7Q"
 CLI_ANSWER = "DONE got the prompt"
 
 
-def _slow_claude(bindir, received):
-    """A fake `claude` that waits, then reads its whole stdin into `received`."""
+def _gated_claude(bindir, received, gate):
+    """A fake `claude` that holds at the gate until the row lets it read its
+    whole stdin into `received`."""
     bindir.mkdir()
     fake = bindir / "claude"
-    fake.write_text(
+    fake.write_text(gate.fill_markers(
         "#!/bin/sh\n"
-        "sleep %s\n"
+        "@@GATE@@\n"
         "cat > %s\n"
         "echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,"
-        "\"result\":\"%s\"}'\n" % (CLI_READ_DELAY_S, received, CLI_ANSWER))
+        "\"result\":\"%s\"}'\n" % (received, CLI_ANSWER), "sh"))
     fake.chmod(0o755)
 
 
@@ -259,7 +261,8 @@ def _long_instructions(tmp_path):
 def test_a_long_prompt_reaches_the_cli_whole(tmp_path):
     received = tmp_path / "received.txt"
     trace = tmp_path / "ai.trace"
-    _slow_claude(tmp_path / "bin", received)
+    gate = program_gate.ProgramGate(tmp_path)
+    _gated_claude(tmp_path / "bin", received, gate)
     _long_instructions(tmp_path)
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "claudecli",
            "XWPE_AI_MODEL": "default", "XWPE_AI_POLICY": "auto",
@@ -272,14 +275,19 @@ def test_a_long_prompt_reaches_the_cli_whole(tmp_path):
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         s.key(ALT.AI); s.key("g", delay=0.5)           # the agent folds the instructions in
         s.key("follow the instructions"); s.key("\r", delay=0.3)
+        held = gate.arrived(s, 1)
         menu_s = _seconds_until_menu(s)
         s.key(ESC, delay=0.4)                          # closes the menu, not the run
-        answered = _wait_trace(s, trace, "agent done", CLI_READ_DELAY_S + 12)
+        written = _wait_trace(s, trace, "claudecli prompt bytes=", CLI_ANSWER_LIMIT_S)
+        gate.open(1)
+        answered = _wait_trace(s, trace, "agent done", CLI_ANSWER_LIMIT_S)
         txt = _trace(trace)
     got = received.read_text() if received.exists() else ""
     m = re.search(r"claudecli prompt bytes=(\d+)", txt)
+    assert held, "the CLI never waited at the gate"
     assert menu_s < FROZEN_LIMIT_S, \
         "Alt-G took %.1fs to open while the CLI was slow to read its prompt" % menu_s
+    assert written, "the trace never showed the prompt bytes written"
     assert answered, "the CLI's answer never reached the pane"
     assert PROMPT_END_MARK in got, \
         "the prompt was cut: %d bytes reached the CLI" % len(got.encode())
