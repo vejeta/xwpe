@@ -1,6 +1,6 @@
 #!/bin/sh
-# Build xwpe from Codeberg main on OpenBSD 7.x, then run the shared runtime tests.
-# Runs as root in the Vagrant VM.  Box: pygolo/openbsd7 (OpenBSD 7.7).
+# Build xwpe from Codeberg main on OpenBSD 8.0, then run the shared runtime tests.
+# Runs as root in the Vagrant VM.  Box: pygolo/openbsd8 (OpenBSD 8.0).
 set -eu
 
 ARCHIVE="https://codeberg.org/mendezr/xwpe/archive/main.tar.gz"
@@ -21,13 +21,13 @@ fetch4() {  # fetch4 <outfile> <url>
   return 1
 }
 
-REL="$(uname -r)"           # e.g. 7.7
-V="$(uname -r | tr -d .)"   # e.g. 77
+REL="$(uname -r)"           # e.g. 8.0
+V="$(uname -r | tr -d .)"   # e.g. 80
 ARCH="$(uname -m)"          # amd64
 
 # Pick a mirror that still carries this release, because the box's own default
 # (ftp.usa.openbsd.org) is often missing packages.  cdn.openbsd.org and
-# ftp.openbsd.org keep only supported releases: an EOL one (7.4 and older) is
+# ftp.openbsd.org keep only supported releases: an EOL one (7.x and older) is
 # pruned from both and survives on the archive mirrors.  The probe is the
 # package directory that pkg_add itself reads, and it is a single attempt per
 # mirror -- a pruned release answers 404 at once, so only the flaky NAT needs
@@ -63,11 +63,14 @@ done
 # ncurses package -- wide-char curses is in the base system, and configure.ac
 # falls back to -lcurses when no ncursesw.pc is present.  python3 + twm drive the
 # headless X11 smoke (best-effort; the smoke skips if a tool is missing).
+# The version flavours are the ones the 8.0 package index carries (checked
+# 2026-11-19, the same as the CI): autoconf 2.73 and automake 1.19 are the
+# newest there, and python-3.14.7 is the only python-3, spelled python%3.14.
 echo "=== installing build deps (pkg_add) ==="
-pkg_add -I gmake metaauto autoconf%2.72 automake%1.16 pkgconf \
-  cairo pango json-c libvterm python3 xdotool || \
-pkg_add -I gmake metaauto autoconf%2.71 automake%1.16 pkgconf \
-  cairo pango json-c libvterm python3 xdotool || true
+pkg_add -I gmake metaauto autoconf%2.73 automake%1.19 pkgconf \
+  cairo pango json-c libvterm python%3.14 xdotool || \
+pkg_add -I gmake metaauto autoconf%2.72 automake%1.18 pkgconf \
+  cairo pango json-c libvterm python%3.13 xdotool || true
 
 # The terminal-UI tests (tests/*.py) need pytest and pyte.  OpenBSD spells
 # pytest 'py3-test'; there is no py3-pytest, only py3-pytest-subtests.  pyte is

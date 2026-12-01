@@ -1,10 +1,19 @@
 # BSD build + console-mouse test harness
 
-Reproducible Vagrant VMs that verify xwpe **builds and RUNS** on **FreeBSD 14**,
-**OpenBSD 7.x** and **NetBSD 9**: after the build each `provision.sh` runs the
+Reproducible Vagrant VMs that verify xwpe **builds and RUNS** on **FreeBSD 15.1**,
+**OpenBSD 8.0** and **NetBSD 11.1**: after the build each `provision.sh` runs the
 shared `run_tests.sh`, which drives the unit tests, the `wpe` console mouse, and
 `xwpe` rendering under Xvfb. Developer/maintainer tooling (like `tests/x11/`),
 not part of a normal build.
+
+The versions above match `.github/workflows/bsd.yml` and `tests/ci-versions.txt`.
+Each Vagrantfile uses `ENV.fetch('XWPE_BSD_BOX', '<default>')` so you can point it
+at a locally built box:
+```sh
+XWPE_BSD_BOX=my-freebsd-15.1 vagrant up        # FreeBSD
+XWPE_BSD_BOX=my-openbsd-8.0 vagrant up         # OpenBSD
+XWPE_BSD_BOX=my-netbsd-11.1 vagrant up         # NetBSD
+```
 
 Shared, single-copy test code lives in this directory (never duplicated per
 platform); the per-platform folders hold only the `Vagrantfile` + `provision.sh`
@@ -84,25 +93,25 @@ fresh `vagrant up` always tests the current `main`. On failure it prints only th
 ### Box / version quirks captured in the provision scripts
 
 - **Mirrors are probed, not assumed.** Neither project keeps binary packages for
-  a release it no longer supports, so an aged box (OpenBSD 7.4, NetBSD 9) finds
-  nothing at the usual URL and every install fails. Each provision tries the
-  normal mirror first, then the archives, and prints the one it used
-  (`mirror: ...` on OpenBSD, `repository: ...` on NetBSD). `XWPE_PKG_REPO`
-  overrides the NetBSD search when the right directory is already known.
-- **OpenBSD** (`pygolo/openbsd7`) tries `cdn.openbsd.org`, `ftp.openbsd.org` and
+  a release it no longer supports, so an aged box finds nothing at the usual URL
+  and every install fails. Each provision tries the normal mirror first, then
+  the archives, and prints the one it used (`mirror: ...` on OpenBSD,
+  `repository: ...` on NetBSD). `XWPE_PKG_REPO` overrides the NetBSD search when
+  the right directory is already known.
+- **OpenBSD** (`pygolo/openbsd8`) tries `cdn.openbsd.org`, `ftp.openbsd.org` and
   then the leaseweb archive, which keeps EOL releases; the X sets
   (`xbase`/`xshare`/`xfont`/`xserv`) come from the chosen mirror and `ldconfig`
   is run; wide-char curses comes from the base system (no `ncursesw.pc`); `tar`
   has no `--strip-components`; pytest is `py3-test` (there is no `py3-pytest`),
   and `py3-pyte` needs `py3-wcwidth` to import.
-- **NetBSD** (`pygolo/netbsd10`) tries `ftp.NetBSD.org`, `cdn.NetBSD.org` and
+- **NetBSD** (`pygolo/netbsd11`) tries `ftp.NetBSD.org`, `cdn.NetBSD.org` and
   then `archive.netbsd.org`; fetch the X sets (`xbase`/`xcomp`);
   `PKG_CONFIG_PATH` must put `/usr/pkg` FIRST so pkgsrc's newer `fontconfig.pc`
   wins over the base X set's; pkgsrc renames packages between releases
-  (`libvterm01` on 10, `libvterm03` on 9) and spells the Python ones after the
-  interpreter (`py313-test`, `py313-pyte`), so those are installed from a
+  (`libvterm03` on 11, `libvterm01` on 10) and spells the Python ones after the
+  interpreter (`py314-test`, `py314-pyte`), so those are installed from a
   fallback list.
-- **FreeBSD** (`generic/freebsd14`) needs the fewest tweaks: `pkg` still carries
+- **FreeBSD** (`generic/freebsd15`) needs the fewest tweaks: `pkg` still carries
   a supported release, the X sets ship in base and `ncursesw.pc` is present.
 
 ## Not here: the port-submission files

@@ -5,12 +5,15 @@
 #   VAGRANT_DEFAULT_PROVIDER=libvirt vagrant up      # builds, prints PASS/FAIL
 #   vagrant destroy -f
 #
-# Bump the box if 7.x ages out.  pygolo/openbsd7 tracks the current supported
-# release (7.7 as of 2025), whose packages are on the live mirrors; the old
-# generic/openbsd7 was 7.4, long EOL with its packages pruned everywhere.
+# Release: OpenBSD 8.0, the one the CI runs (.github/workflows/bsd.yml and
+# tests/ci-versions.txt).  No public box for that release is named in this
+# file or in the README, so the box name is read from the environment: the box
+# MUST be an OpenBSD 8.0 box and should match tests/ci-versions.txt.  To use a
+# locally built box:
+#   XWPE_BSD_BOX=my-openbsd-8.0 vagrant up
 
 Vagrant.configure("2") do |config|
-  config.vm.box = "pygolo/openbsd7"
+  config.vm.box = ENV.fetch('XWPE_BSD_BOX', 'pygolo/openbsd8')
   config.vm.boot_timeout = 600
   config.ssh.shell = "sh"
   config.vm.synced_folder ".", "/vagrant", disabled: true

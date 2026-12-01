@@ -1,6 +1,6 @@
 #!/bin/sh
-# Build xwpe from Codeberg main on NetBSD 10, then run the shared runtime tests.
-# Runs as root in the Vagrant VM.  Box: pygolo/netbsd10 (NetBSD 10.0).
+# Build xwpe from Codeberg main on NetBSD 11.1, then run the shared runtime tests.
+# Runs as root in the Vagrant VM.  Box: pygolo/netbsd11 (NetBSD 11.1).
 set -eu
 
 ARCHIVE="https://codeberg.org/mendezr/xwpe/archive/main.tar.gz"
@@ -13,7 +13,7 @@ route -qn delete -inet6 default 2>/dev/null || true
 # pkgin's libfetch ignores the route tweak and still tries the mirror's AAAA
 # ("No route to host") without falling back to IPv4.  Pin ftp.NetBSD.org to its
 # IPv4 in /etc/hosts so getaddrinfo returns only the A record.  Its .tgz files
-# 302-redirect within the same host (10.0 -> 10.0_<quarter>), so this covers the
+# 302-redirect within the same host (11.1 -> 11.1_<quarter>), so this covers the
 # redirects too.  (If this IP ever changes, refresh it -- it is a stable NetBSD
 # project host.)
 grep -q "ftp.NetBSD.org" /etc/hosts || echo "199.233.217.201 ftp.NetBSD.org" >> /etc/hosts
@@ -78,8 +78,8 @@ echo "=== choosing a pkgsrc binary repository ==="
 # and its packages survive on the archive host, so each candidate is tried with
 # the real thing -- `pkgin update` -- and the winner is reported.  Set
 # XWPE_PKG_REPO to skip the search when the right directory is already known,
-# for instance a quarterly one:
-#   XWPE_PKG_REPO=https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/x86_64/9.0_2024Q4/All
+# for instance the release's own tree:
+#   XWPE_PKG_REPO=https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/x86_64/11.1/All
 CONF=/usr/pkg/etc/pkgin/repositories.conf
 REPO="${XWPE_PKG_REPO:-}"
 if [ -n "$REPO" ]; then
@@ -105,16 +105,17 @@ echo "repository: ${REPO:-none answered}"
 # renames go through pkgin_any below.  Wide-char ncurses is 'ncurses'.
 pkgin -y install gmake autoconf automake pkgconf cairo pango json-c ncurses \
   twm xdotool || true
-# libvterm is 'libvterm01' on NetBSD 10 and was 'libvterm03' on NetBSD 9.
-pkgin_any libvterm01 libvterm03 || true
+# libvterm is 'libvterm03' on NetBSD 11 (libvterm 0.3, the version the other
+# systems build with); it was 'libvterm01' on NetBSD 10.
+pkgin_any libvterm03 libvterm01 || true
 # python3 + twm drive the headless X11 smoke (best-effort: the smoke skips
 # cleanly if any of Xvfb/twm/python3 is absent).
-pkgin_any python313 python312 python311 python310 || true
+pkgin_any python314 python313 python312 python311 python310 || true
 # The terminal-UI tests (tests/*.py) need pytest and pyte, which pkgsrc spells
-# after the interpreter they are built for: py313-test, py313-pyte.  That
+# after the interpreter they are built for: py314-test, py314-pyte.  That
 # version moves with the release, so try the recent ones newest first, and name
 # wcwidth explicitly because pyte does not import without it.
-for v in 313 312 311 310 39; do
+for v in 314 313 312 311 310 39; do
   echo "  trying py$v-test py$v-pyte py$v-wcwidth"
   if pkgin -y install "py$v-test" "py$v-pyte" "py$v-wcwidth"; then break; fi
 done

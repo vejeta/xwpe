@@ -5,11 +5,15 @@
 #   VAGRANT_DEFAULT_PROVIDER=libvirt vagrant up      # builds, prints PASS/FAIL
 #   vagrant destroy -f
 #
-# Bump the box if it ages out.  pygolo/netbsd10 is NetBSD 10 with a live pkgsrc
-# binary repo; the old generic/netbsd9 (roboxes, frozen 2024) is NetBSD 9.3.
+# Release: NetBSD 11.1, the one the CI runs (.github/workflows/bsd.yml and
+# tests/ci-versions.txt).  No public box for that release is named in this
+# file or in the README, so the box name is read from the environment: the box
+# MUST be a NetBSD 11.1 box and should match tests/ci-versions.txt.  To use a
+# locally built box:
+#   XWPE_BSD_BOX=my-netbsd-11.1 vagrant up
 
 Vagrant.configure("2") do |config|
-  config.vm.box = "pygolo/netbsd10"
+  config.vm.box = ENV.fetch('XWPE_BSD_BOX', 'pygolo/netbsd11')
   config.vm.boot_timeout = 600
   config.ssh.shell = "sh"
   config.vm.synced_folder ".", "/vagrant", disabled: true

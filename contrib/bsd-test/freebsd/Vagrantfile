@@ -12,12 +12,18 @@
 #   vagrant ssh                # poke around (e.g. run `make makeplist` on the port)
 #   vagrant destroy -f         # tear down
 #
-# Bump the box version if 14.2 ages out (freebsd/FreeBSD-14.2-RELEASE).
+# Release: FreeBSD 15.1, the one the CI runs (.github/workflows/bsd.yml and
+# tests/ci-versions.txt).  No public box for that release is named in this
+# file or in the README, so the box name is read from the environment: the box
+# MUST be a FreeBSD 15.1 box and should match tests/ci-versions.txt.  To use a
+# locally built box:
+#   XWPE_BSD_BOX=my-freebsd-15.1 vagrant up
+# (For `vagrant up --provider=libvirt` the box needs a libvirt variant; the
+# generic boxes ship one, the official freebsd/FreeBSD-* ones are VirtualBox
+# only.)
 
 Vagrant.configure("2") do |config|
-  # generic/freebsd14 ships libvirt AND virtualbox variants; the official
-  # freebsd/FreeBSD-14.2-RELEASE box is VirtualBox-only.
-  config.vm.box = "generic/freebsd14"
+  config.vm.box = ENV.fetch('XWPE_BSD_BOX', 'generic/freebsd15')
   config.vm.boot_timeout = 600
 
   # FreeBSD boxes default to /bin/sh and dislike the rsync of this folder.
