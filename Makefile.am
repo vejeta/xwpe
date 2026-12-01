@@ -794,7 +794,7 @@ test_rowfind_illseq_copy_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_MOCK_ILLSEQ -DW
 # and without the memory of a row of half a gigabyte.
 test_rowfind_bound_SOURCES = tests/test_rowfind.c we_rowfind.c
 test_rowfind_bound_CFLAGS = $(TEST_CFLAGS)
-test_rowfind_bound_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_TEST_ENGINE_MAX=1048576
+test_rowfind_bound_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_ROWFIND_TEST_ENGINE_MAX=1048576 -DWPE_ROWFIND_TEST_BRACKET_MAX=400
 
 # The case fold of Find: we_rowfind_fold.h alone, made by
 # tools/gen-rowfind-fold.py from the Unicode data.  Every scalar is asked of

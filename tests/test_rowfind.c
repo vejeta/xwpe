@@ -2136,6 +2136,16 @@ static void cf_name(char *name, const char *shape, int cp)
  snprintf(name, CF_NAME_MAX, "casefold %s with U+%04X", shape, cp);
 }
 
+/** cf_say_error - After a failed row whose search did not compile, say the
+ * engine's own words, so a log of another system shows why. */
+static void cf_say_error(int rc)
+{
+ const char *why = wpe_rowfind_error();
+
+ if (rc == -1 && why != NULL)
+  printf("   the engine says: %s\n", why);
+}
+
 /** cf_expect_rc - Check a search's answer: rc, and the columns when it is 1. */
 static void cf_expect_rc(const char *name, int rc, int so, int eo, int want_rc, int want_so,
                          int want_eo)
@@ -2148,6 +2158,7 @@ static void cf_expect_rc(const char *name, int rc, int so, int eo, int want_rc, 
   snprintf(msg, sizeof msg, "%s: got rc %d %d..%d, want rc %d %d..%d", name, rc, so, eo, want_rc,
            want_so, want_eo);
   fail(msg);
+  cf_say_error(rc);
  }
 }
 
@@ -2307,6 +2318,28 @@ static void cf_row_h(int c)
 
 static void cf_length_changing_row(void);
 
+/** cf_backref_over_character - Does this engine's back-reference match the same
+ * character beyond ASCII twice, with Case sensitive on?
+ * Return: 1 yes, 0 no (the shape C rows are then skipped by name).
+ *
+ * The fold makes the two spellings of a letter one text, and the engine then
+ * compares that text with itself.  An engine whose `(.)\1` fails on a repeated
+ * accented letter (the C library of macOS was seen to fail every such row) fails
+ * it with no fold at all, so the rows of shape C cannot say anything about the
+ * owner there: the probe asks the engine without the fold and the log says so. */
+static int cf_backref_over_character(void)
+{
+ static const char row[] = "\xC3\xA5\xC3\xA5";
+ int so, eo, rc;
+
+ rc = run_bytes("(.)\\1", SW_REGEX | SW_CASE, row, 4, KIND_BOTH, 0, -1, 0, &so, &eo);
+ if (rc == 1 && so == 0 && eo == 4)
+  return(1);
+ skip_row("casefold C: (.)\\1 on two spellings of a letter",
+          "an engine whose (.)\\1 matches an accented letter twice with Case sensitive on");
+ return(0);
+}
+
 /** cf_changer_rows - Every row shape for every character whose letter has
  * spellings of different lengths (the dotted capital I, the Kelvin sign, the
  * capital sharp s and the rest): Find with Case sensitive off finds them and
@@ -2314,7 +2347,7 @@ static void cf_length_changing_row(void);
  * other spelling of its letter. */
 static void cf_changer_rows(void)
 {
- int i, k, c, d, rows = 0, group_first;
+ int i, k, c, d, rows = 0, group_first, backref_ok = cf_backref_over_character();
 
  for (i = 0; i < cf_count; i++)
  {
@@ -2337,7 +2370,8 @@ static void cf_changer_rows(void)
    cf_row_b(c, d);
    if (engine_reads_chars())
    {
-    cf_row_c(c, d);
+    if (backref_ok)
+     cf_row_c(c, d);
     cf_row_f(c, d);
    }
   }
@@ -2461,10 +2495,17 @@ static void cf_bracket_rows_of(const char *bracket)
    snprintf(name, sizeof name, "casefold bracket %s on U+%04X: got %d, want %d", bracket,
             cf_cand[i], got, want);
    fail(name);
+   cf_say_error(got);
    return;
   }
  }
 }
+
+static void cf_expect_find(const char *name, const char *text, unsigned sw, const char *row,
+                           int want_rc, int want_so, int want_eo);
+#ifdef WPE_ROWFIND_TEST_BRACKET_MAX
+static void cf_bracket_limit_rows(void);
+#endif
 
 /** cf_bracket_rows - The brute force of the closure: each of the brackets that
  * a user can type for a range, a class, a hyphen or a bracket in a bracket,
@@ -2478,8 +2519,34 @@ static void cf_bracket_rows(void)
  int k;
 
  for (k = 0; k < (int)(sizeof brackets / sizeof brackets[0]); k++)
+ {
+#ifdef WPE_ROWFIND_TEST_BRACKET_MAX
+  if (strcmp(brackets[k], "[[:upper:]]") == 0)
+  {
+   cf_bracket_limit_rows();
+   continue;
+  }
+#endif
   cf_bracket_rows_of(brackets[k]);
+ }
 }
+
+#ifdef WPE_ROWFIND_TEST_BRACKET_MAX
+/** cf_bracket_limit_rows - An engine that refuses a long bracket still takes
+ * `[[:upper:]]`: the folds of the lowest code points are kept, so the letters
+ * of most texts are found, and it is no bad expression.  Only this build, which
+ * refuses a bracket past WPE_ROWFIND_TEST_BRACKET_MAX bytes, runs them; what
+ * the owner leaves out is the folds of the highest code points, which the
+ * brute force of every other build checks in full. */
+static void cf_bracket_limit_rows(void)
+{
+ cf_expect_find("limit: [[:upper:]] compiles and finds q", "[[:upper:]]", SW_REGEX, "q", 1, 0, 1);
+ cf_expect_find("limit: [[:upper:]] finds Q", "[[:upper:]]", SW_REGEX, "Q", 1, 0, 1);
+ if (engine_reads_chars())
+  cf_expect_find("limit: [[:upper:]] finds a grave a", "[[:upper:]]", SW_REGEX, "\xC3\xA0", 1, 0, 2);
+ cf_expect_find("limit: [[:upper:]] finds no digit", "[[:upper:]]", SW_REGEX, "7", 0, 0, 0);
+}
+#endif
 
 /** cf_expect_find - A named row of a Find on a row of text, for the pinned rows. */
 static void cf_expect_find(const char *name, const char *text, unsigned sw, const char *row,

@@ -993,6 +993,51 @@ static void bracket_emit(const char *p, const char *end, const int *images, int 
  patbuf_add(out, at, (size_t)(end - at));
 }
 
+/** bracket_text_compiles - Does the engine compile the bracket @text on its own? */
+static int bracket_text_compiles(RowfindCache *c, const char *text)
+{
+ regex_t re;
+
+ if (engine_compile_pattern(c, &re, text) != 0)
+  return(0);
+ regfree(&re);
+ return(1);
+}
+
+/**
+ * bracket_emit_fitting - Write the bracket [@p, @end) closed over as many of
+ * the folds in @images as the engine takes.
+ * @images: the folds to add, in order of code point.
+ * Return: how many were added.
+ *
+ * Most systems take every fold at once.  An engine that refuses a bracket
+ * with a thousand members (the macOS one is suspected of it) would turn
+ * `[[:upper:]]` into a bad expression, so the owner keeps the folds of the
+ * lowest code points, which are the letters of most texts, halving the list
+ * until the bracket compiles.  A bracket no fold fits in is written as typed.
+ */
+static int bracket_emit_fitting(RowfindCache *c, const char *p, const char *end,
+                                const int *images, int count, PatternBuf *out)
+{
+ PatternBuf text;
+ int fits;
+
+ while (count > 0)
+ {
+  memset(&text, 0, sizeof(text));
+  bracket_emit(p, end, images, count, &text);
+  fits = !text.failed && bracket_text_compiles(c, text.buf);
+  if (fits)
+   patbuf_add(out, text.buf, text.len);
+  free(text.buf);
+  if (fits)
+   return(count);
+  count /= 2;
+ }
+ patbuf_add(out, p, (size_t)(end - p));
+ return(0);
+}
+
 /**
  * pattern_fold_bracket - Write a bracket expression closed over the fold.
  * @p: at the `[`.
@@ -1029,7 +1074,7 @@ static const char *pattern_fold_bracket(RowfindCache *c, const char *p, PatternB
   }
  }
  if (count > 0)
-  bracket_emit(p, end, images, count, out);
+  bracket_emit_fitting(c, p, end, images, count, out);
  else
   patbuf_add(out, p, (size_t)(end - p));
  free(alone);
@@ -1478,6 +1523,16 @@ static int engine_compile_pattern(RowfindCache *c, regex_t *re, const char *patt
  int entered = ctype_enter(c->ctype, &prev);
 #endif
 
+#ifdef WPE_ROWFIND_TEST_BRACKET_MAX
+/* a test build stands for an engine that refuses a long expression (the
+   closed `[[:upper:]]` has a thousand members) */
+ if (strlen(pattern) > WPE_ROWFIND_TEST_BRACKET_MAX)
+ {
+  memset(re, 0, sizeof(*re));
+  rc = REG_ESPACE;
+ }
+ else
+#endif
  rc = regcomp(re, pattern, c->cflags);
 #ifdef WPE_ROWFIND_LOCALES
  ctype_leave(entered, prev);
