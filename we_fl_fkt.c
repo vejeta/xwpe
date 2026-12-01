@@ -1634,25 +1634,30 @@ int e_help_loc(FENSTER *f, int sw)
  char *tmp = NULL;
  struct help_ud *next;
  FENSTER *help = NULL;
+ ECNT *cn = f->ed;      /* taken once: f can be the Help window that ends below */
 
  if (!sw)
   tmp = e_hlp;
- for (i = f->ed->mxedt; i >= 0; i--)
+ for (i = cn->mxedt; i >= 0; i--)
  {
-  if (e_window_pane(f->ed->f[i]) == WPE_PANE_HELP)
+  if (e_window_pane(cn->f[i]) == WPE_PANE_HELP)
   {
-   help = f->ed->f[i];
-   e_switch_window(f->ed->edt[i], f);
+   help = cn->f[i];
    if (ud_help && sw != ud_help->sw)
    {
-    e_close_window(help);
+    /* The other kind of help: the Help window ends and a new one opens.
+       It may be the window this key came from, so only cn is used next. */
+    (void)e_window_close(help);
+    help = NULL;
     i = -1;
    }
+   else
+    e_switch_window(cn->edt[i], f);
    break;
   }
  }
  if (i < 0)
-  help = e_window_pane_open(f->ed, WPE_PANE_HELP);
+  help = e_window_pane_open(cn, WPE_PANE_HELP);
  if (help == NULL)
   return(0);                     /* no Help window: nothing to show it in */
  if ((tmp || sw) && (next = MALLOC(sizeof(struct help_ud))))

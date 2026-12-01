@@ -1790,6 +1790,7 @@ int e_eingabe(ECNT *e)
  FENSTER *f = e->f[e->mxedt];
  int ret, c = 0;
  int by_click = 0;      /* this Esc is a click on the bottom row, not the key */
+ FENSTER *keyed = NULL; /* the window the key being handled was read for */
  unsigned char cc;
  EAutoIndentStep indent_step;
 
@@ -1842,6 +1843,7 @@ int e_eingabe(ECNT *e)
    }
    c = e_fold_key(c);
    f = e->f[e->mxedt];
+   keyed = f;
    b = e_window_text(f);
    s = e_window_screen(f);
    /* The next refusal may say its line again; the rest of a paste that was
@@ -2016,6 +2018,16 @@ int e_eingabe(ECNT *e)
    if (ret != 0) ret = e_tst_fkt(c, e);
   }
 weiter:
+  /* The key ended the window it was read for (its own close key): this loop
+     was entered for that window and has nothing left to run.  It hands the
+     keys back to whoever entered it, the editor's main loop, which then
+     dispatches on the window the user sees, or the composer's run, which
+     takes the close as a cancel. */
+  if (keyed != NULL && !e_window_is_open(e, keyed))
+  {
+   e_auto_indent_key_close(e, &indent_step);
+   return(0);
+  }
   f = e->f[e->mxedt];
   if (e->mxedt > 0 && DTMD_ISTEXT(f->dtmd))
   {

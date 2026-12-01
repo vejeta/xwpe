@@ -39,46 +39,16 @@ Run (plain build, then the sanitizer build):
 """
 import os
 import re
-import signal
 import socket
 import threading
 
 import pytest
 
 from build_config import requires
-from wpe_driver import (ALT, FRAME_BOTTOM_LEFT, WPE_BIN, WpeSession,
-                        pane_frame, wait_screen, wait_until)
+from wpe_driver import (ALT, FRAME_BOTTOM_LEFT, WpeSession, pane_frame,
+                        wait_screen, wait_until)
 
 pytestmark = requires("enable-ai")
-
-# The sanitizer editor must run under a name that carries "asan" (wpe-asan).
-SANITIZER_BUILD = "asan" in os.path.basename(WPE_BIN)
-
-
-def crash_in_sanitizer_build():
-    """The signal a row that is red because the editor reads an ended window
-    declares: the sanitizer build aborts on its report, the plain build
-    usually survives the stale read.  None for the plain build, so a plain
-    run that does not crash is not told it should have."""
-    return signal.SIGABRT if SANITIZER_BUILD else None
-
-
-def crash_in_either_build():
-    """The signal of a row whose editor dies in both builds: the sanitizer
-    aborts on its report, the plain build faults on the freed window."""
-    return signal.SIGABRT if SANITIZER_BUILD else signal.SIGSEGV
-
-
-# A row that measures a window read after its end is a known failure until
-# the pass that moves its caller onto the window's owner lands.  It is strict,
-# so the day it passes it fails until the mark is taken off, and it accepts
-# only a failed assertion: any other error is a different failure and shows.
-# The editor's own death is declared on the row (expect_crash), so the owner
-# of the editor's processes judges that it died of exactly that signal.
-def known_failure(reason, when=True):
-    """The xfail mark of a row waiting for its caller to move."""
-    return pytest.mark.xfail(when, reason=reason, strict=True,
-                             raises=AssertionError)
 
 F1 = "\033OP"                # the editor's own help
 CTRL_F1 = "\033[11;5~"      # Topic Search: the manual page of the word at the caret
@@ -429,11 +399,6 @@ def refuse_send_if_asked(w):
 
 
 # L3
-@known_failure("the composer's run reads the composer after its own close "
-               "key ended it and then closes whatever is on top, so the "
-               "editor faults (the sanitizer aborts on the read); it turns "
-               "green when the pass that makes the composer notice its own "
-               "end lands.")
 def test_the_composers_close_key_leaves_the_window_under_it_open(tmp_path):
     """The assistant's multi-line composer, ended by the close key the user
     presses inside it, then Esc: nothing is sent and the window that was under
@@ -450,7 +415,7 @@ def test_the_composers_close_key_leaves_the_window_under_it_open(tmp_path):
            "XWPE_AI_TRACE": trace}
     env.update(sanitizer_env(workdir))
     with WpeSession(workdir, SOURCE, filename=FILE_NAME, env_extra=env,
-                    wait=2.0, expect_crash=crash_in_either_build()) as w:
+                    wait=2.0) as w:
         w.key(ALT.AI, delay=0.6)
         w.key(AGENT_KEY, delay=1.0)
         assert wait_screen(w, AGENT_PROMPT, tmo=OPEN_WAIT_S), screen_text(w)
@@ -486,6 +451,113 @@ def test_the_composers_close_key_leaves_the_window_under_it_open(tmp_path):
         "the file the composer was opened from changed"
 
 
+ALT_1 = "\0331"            # window 1 to the front
+
+
+def composer_env(workdir, trace):
+    """The assistant on the mock backend, with its trace and the sanitizer."""
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
+           "XWPE_AI_MOCK_REPLY": "MOCK-REPLY-MARKER",
+           "XWPE_AI_TRACE": trace}
+    env.update(sanitizer_env(workdir))
+    return env
+
+
+def open_composer(w):
+    """Alt-G g, some text, Alt-M: the multi-line composer is on top."""
+    w.key(ALT.AI, delay=0.6)
+    w.key(AGENT_KEY, delay=1.0)
+    assert wait_screen(w, AGENT_PROMPT, tmo=OPEN_WAIT_S), screen_text(w)
+    w.key(COMPOSER_TEXT, delay=0.6)
+    w.key(ALT_M, delay=1.5)
+    assert wait_screen(w, COMPOSER_MARK, tmo=OPEN_WAIT_S), screen_text(w)
+
+
+# L3c
+def test_closing_a_window_raised_over_the_composer_leaves_the_composer_open(tmp_path):
+    """F1 puts the Help window over the composer and Ctrl-W ends the Help
+    window: the composer is still open, and nothing is asked or sent."""
+    workdir = str(tmp_path)
+    trace = os.path.join(workdir, "ai.trace")
+    with WpeSession(workdir, SOURCE, filename=FILE_NAME,
+                    env_extra=composer_env(workdir, trace), wait=2.0) as w:
+        open_composer(w)
+        w.key(F1, delay=1.5)
+        w.key(CTRL_W, delay=1.2)
+        screen = screen_text(w)
+        report = sanitizer_report(workdir)
+    assert SANITIZER not in report, report_head(report)
+    assert SEND_ASK not in screen, "the composer was ended and asked:\n%s" % screen
+    assert COMPOSER_MARK in screen, "the composer is gone:\n%s" % screen
+    assert STREAM_START not in read_text(trace), "a request went out"
+
+
+# L3d
+def test_the_window_a_prompt_came_from_closed_under_the_composer(tmp_path):
+    """Alt-1 in the composer brings the file window up and Ctrl-W ends it,
+    then Esc ends the composer: the prompt has no window to go from, so
+    nothing is asked or sent and the editor does not read the window."""
+    workdir = str(tmp_path)
+    trace = os.path.join(workdir, "ai.trace")
+    with WpeSession(workdir, SOURCE, filename=FILE_NAME,
+                    env_extra=composer_env(workdir, trace), wait=2.0) as w:
+        open_composer(w)
+        w.key(ALT_1, delay=1.0)
+        w.key(CTRL_W, delay=1.0)
+        w.key(ESC, delay=1.5)
+        screen = screen_text(w)
+        report = sanitizer_report(workdir)
+        alive = w.alive()
+    assert SANITIZER not in report, report_head(report)
+    assert alive, "the editor died when the prompt's window was gone:\n%s" % screen
+    assert SEND_ASK not in screen, "the prompt was sent from a closed window"
+    assert STREAM_START not in read_text(trace), "a request went out"
+
+
+# L3e
+def test_the_composer_closes_by_name_when_another_window_is_on_top(tmp_path):
+    """Alt-1 in the composer, then Esc, then No: the composer ends and the
+    file window, which was on top, stays open."""
+    workdir = str(tmp_path)
+    trace = os.path.join(workdir, "ai.trace")
+    with WpeSession(workdir, SOURCE, filename=FILE_NAME,
+                    env_extra=composer_env(workdir, trace), wait=2.0) as w:
+        open_composer(w)
+        w.key(ALT_1, delay=1.0)
+        w.key(ESC, delay=1.5)
+        asked = refuse_send_if_asked(w)
+        screen = screen_text(w)
+        report = sanitizer_report(workdir)
+        windows = count_windows(w, FILE_NAME) if w.alive() else -1
+    assert SANITIZER not in report, report_head(report)
+    assert asked, "the Send question never came:\n%s" % screen
+    assert windows == 1, "%s is open %d times:\n%s" % (FILE_NAME, windows, screen)
+    assert COMPOSER_MARK not in screen, "the composer is still open:\n%s" % screen
+
+
+# L3b
+def test_a_letter_after_the_composers_close_key_goes_to_the_window_under_it(tmp_path):
+    """The composer's own close key is a cancel and needs no Esc after it:
+    nothing is sent, and the next letter typed is in the window that was
+    under the composer."""
+    workdir = str(tmp_path)
+    trace = os.path.join(workdir, "ai.trace")
+    env = composer_env(workdir, trace)
+    with WpeSession(workdir, SOURCE, filename=FILE_NAME, env_extra=env,
+                    wait=2.0) as w:
+        open_composer(w)
+        w.key(CTRL_W, delay=1.0)
+        w.key("z", delay=1.0)
+        report = sanitizer_report(workdir)
+        alive = w.alive()
+        screen = screen_text(w)
+    assert SANITIZER not in report, report_head(report)
+    assert alive, "the editor died after the composer's close key:\n%s" % screen
+    assert STREAM_START not in read_text(trace), "a request went out"
+    assert "z" + SOURCE.strip() in screen, \
+        "the letter did not land in the window under the composer:\n%s" % screen
+
+
 # --- L5: the help key for the other kind, from inside the Help window -------
 
 HELP_FIRST = "editor-help-then-info"
@@ -499,11 +571,6 @@ def info_top_node(body):
 
 
 # L5
-@known_failure("under the sanitizer the help key for the other kind opens the "
-               "new Help window through the desk of the one it just ended; it "
-               "turns green when the pass that makes that function keep its "
-               "own desk lands.  The plain build survives the stale read.",
-               when=SANITIZER_BUILD)
 @pytest.mark.parametrize("order", [HELP_FIRST, INFO_FIRST])
 def test_the_help_key_for_the_other_kind_from_inside_help(tmp_path, order):
     """The Help window is on top and the help key for the other kind is
@@ -523,7 +590,7 @@ def test_the_help_key_for_the_other_kind_from_inside_help(tmp_path, order):
                "[General]\nInfoDir : %s\n" % infodir)
     env = sanitizer_env(workdir)
     with WpeSession(workdir, SOURCE, filename="t.c", env_extra=env,
-                    wait=2.0, expect_crash=crash_in_sanitizer_build()) as w:
+                    wait=2.0) as w:
         if order == HELP_FIRST:
             w.key(F1, delay=1.5)
             assert wait_screen(w, HELP_BAR_MARK, tmo=OPEN_WAIT_S), \

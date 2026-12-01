@@ -37,33 +37,15 @@ Run, on the plain build and on the sanitizer one:
 """
 import glob
 import os
-import signal
-
-import pytest
 
 import build_config
-from wpe_driver import (ALT, WPE_BIN, WpeSession, active_window_title,
-                        box_text, title_row, wait_until)
+from wpe_driver import (ALT, WpeSession, active_window_title, box_text,
+                        title_row, wait_until)
 
 TYPED_KEY = "z"        # a letter that goes into the window on top
 F10 = "\033[21~"       # the menu bar
 RIGHT = "\033[C"
 PROJECT_TITLE_INDEX = 7   # Right presses from the first title ("#") to Project
-
-# The editor faults on the window the close ended, and the row declares that
-# signal so the owner of the editor's processes judges that it died of
-# exactly that.  The composer row does in the plain build only, because the
-# sanitizer build ends it with an exit code after its report
-# (abort_on_error=0), which the row reads from the report file.
-PLAIN_BUILD = "asan" not in os.path.basename(WPE_BIN)
-PLAIN_CRASH = signal.SIGSEGV if PLAIN_BUILD else None
-
-
-def known_failure(reason):
-    """The xfail mark of a row waiting for its caller to move: strict, so the
-    day it passes it fails until the mark is taken off, and only a failed
-    assertion counts, so any other error is a different failure and shows."""
-    return pytest.mark.xfail(reason=reason, strict=True, raises=AssertionError)
 
 # The file window the rows open first: window 1, the one Alt-1 names.
 FIRST_FILE = "main.c"
@@ -539,10 +521,6 @@ def test_closing_the_project_in_the_add_files_manager_ends_the_list_cleanly(tmp_
 
 
 # L3
-@known_failure("the composer's run reads the composer after its own close "
-               "key ended it, so the editor faults (the sanitizer reports the "
-               "read); it turns green when the pass that makes the composer "
-               "notice its own end lands.")
 @build_config.requires("enable-ai")
 def test_the_composers_close_key_cancels_and_keeps_the_window_under_it(tmp_path):
     """Ctrl-W in the assistant's composer: nothing sent, the file window stays.
@@ -566,8 +544,7 @@ def test_the_composers_close_key_cancels_and_keeps_the_window_under_it(tmp_path)
     })
     rec = Record("the composer's close key")
     with WpeSession(str(folder), COMPOSER_SEED_TEXT, filename=COMPOSER_SEED_FILE,
-                    cols=140, rows=30, env_extra=env,
-                    expect_crash=PLAIN_CRASH) as session:
+                    cols=140, rows=30, env_extra=env) as session:
         rec.screen(session, "the file window alone")
         rec.check("the file window is on top before the composer opens",
                   COMPOSER_SEED_FILE in _title(session),

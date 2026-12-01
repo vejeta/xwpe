@@ -204,7 +204,9 @@ input; the byte past that is refused with `Input at its limit (32768 bytes)`,
 and the composer sends exactly the text it shows. A block pasted whole (Ctrl-V,
 Ctrl-K C) can take the composer past the limit; Esc then asks, with the
 composer still open, whether to go back and shorten it. Y, Esc and Cancel go back
-to the text; only N gives it up. Nothing is sent cut. The composer is not a
+to the text; only N gives it up. Nothing is sent cut. Ctrl-W in the composer
+cancels it at once: nothing is sent, no Esc is needed, and the next key goes to
+the window that was under it. The composer is not a
 file: F2 in it says `This window is not a file.  Use Save As to keep its
 text.`, nothing is written under its title, quitting does not ask to save it,
 and a crash leaves no `.ESV` copy of it.

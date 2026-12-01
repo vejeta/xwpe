@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Ctrl-W in the assistant's multi-line composer now cancels it: nothing is
+  sent, no Esc is needed, and the next key goes to the window that was under
+  the composer.  The composer used to read its own window after the close
+  key had ended it, and then closed whatever window was on top.
+* The key for the other kind of help (Info while the editor help is open, and
+  the other way round), pressed with the Help window on top, no longer opens
+  the new Help window through the one it has just closed.
 * Security: an approval never covers text you were not shown.  Under the
   ask dial, a command whose question did not fit the pane (its first rows
   above the top, or its end past what the question line held) was approved

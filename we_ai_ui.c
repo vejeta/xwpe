@@ -4746,19 +4746,29 @@ static void ai_compose_run_dialog(ECNT *cn)
  *
  * Esc on a text over the limit asks before anything is lost; the composer
  * closes only with a text that can be sent whole, or on the user's word.
+ * The composer's own close key (Ctrl-W) is a cancel: nothing is sent, the
+ * window is already gone, and the keys go on to the window that was under
+ * it.
  * Return: the text written, malloc'd, or NULL when given up.
  */
 static char *ai_compose_run(ECNT *cn, FENSTER *w)
 {
  char *text = NULL;
  int editing = 1;
+ int ended_by;
  g_ai_compose_win = w;
  while (editing) {
-  e_eingabe(cn);                             /* the real editor, until Esc     */
+  ended_by = e_eingabe(cn);                  /* the real editor, until Esc     */
+  if (!e_window_is_open(cn, w)) {            /* its own close key ended it     */
+   g_ai_compose_win = NULL;
+   return NULL;                              /* cancelled: w is not read again */
+  }
   if (ai_compose_dialog_on_top(cn)) {        /* File > Save As opened its box  */
    ai_compose_run_dialog(cn);                /* answer it, then edit again     */
    continue;
   }
+  if (ended_by != WPE_ESC)                   /* a window raised over the composer */
+   continue;                                 /* ended (Help, Ctrl-W): edit on  */
   if (ai_compose_bytes(w) <= AI_PROMPT_MAX) {
    text = ai_compose_text(w);
    editing = 0;
@@ -4767,7 +4777,7 @@ static char *ai_compose_run(ECNT *cn, FENSTER *w)
  }
  g_ai_compose_win = NULL;
  w->save = 0;                                /* skip the "save changes?" prompt */
- e_close_window(w);
+ (void)e_window_close(w);
  return text;
 }
 
@@ -4790,6 +4800,10 @@ static int e_ai_compose(char *out, size_t outsz, const char *title,
  if (seed && *seed)                          /* carry over what was already typed */
   ai_compose_show_seed(w, seed);
  text = ai_compose_run(cn, w);
+ if (!e_window_is_open(cn, f)) {             /* the window the prompt came from */
+  free(text);                                /* was closed meanwhile: nothing to */
+  return 0;                                  /* send from, and f is not read    */
+ }
  if (!text) return 0;
  ai_compose_trim_end(text);
  if (!text[0]) { free(text); return 0; }     /* empty -> cancel                */
@@ -17032,6 +17046,8 @@ void wpe_ai_window_closing(FENSTER *closing)
 #endif
  if (g_ai_bg_win == closing)
   g_ai_bg_win = NULL;
+ if (g_ai_compose_win == closing)
+  g_ai_compose_win = NULL;
 }
 
 #endif /* WPE_AI */

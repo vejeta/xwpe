@@ -79,6 +79,7 @@ K4|claim|the build|we_prog.c|E_BUILD_WAIT_FMT|1|the build's waiting line in Mess
 # ---- K5: every function that mentions a key -------------------------------
 K5|loop|we_ai_ui.c|ai_agent_read_yes_no|1|the agent's yes/no box reads the key: Esc is no
 K5|loop|we_ai_ui.c|ai_box_key_decision|2|an assistant box reads the key and returns it as its answer
+K5|loop|we_ai_ui.c|ai_compose_run|1|the composer's loop ends the composer on the key the editor loop returned: only Esc does
 K5|loop|we_ai_ui.c|ai_consent_gate|1|the consent box reads the key: Esc is not now
 K5|loop|we_ai_ui.c|ai_diff_box_show|2|the review box's own key loop: Esc is its way out
 K5|loop|we_ai_ui.c|ai_mp_key_listed|1|the model list reads its keys: Esc closes it

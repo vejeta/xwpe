@@ -120,8 +120,6 @@ we_opt.c|r10:WpeReadGeneral|1|keep|the saved options
 # refuses); these are the sites where the window cannot refuse, or where one
 # close is the whole action and nothing follows it.
 we_edit.c|r13:e_tst_dfkt|1|keep|Close (Alt-F3), a single close that nothing follows
-we_fl_fkt.c|r13:e_help_loc|1|keep|the Help window, which never asks to be saved
-we_ai_ui.c|r13:ai_compose_run|1|keep|the compose window, closed with its save mark cleared
 we_prog.c|r13:e_new_message|1|keep|the Messages window, filled by the editor
 we_prog.c|r13:e_prj_ob_btt|1|keep|a list of the project dialog, filled by the editor
 we_debug.c|r13:e_d_dap_start_close_messages|1|keep|the Messages window, filled by the editor
