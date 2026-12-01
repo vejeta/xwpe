@@ -21,9 +21,10 @@
 #define TRANSCRIPT_MAX  16384
 #define TRANSCRIPT_DIR  "tests/transcripts/"
 #define PATH_ROOM       1024
-#define LINE_ROOM       E_GDBMI_LINE_MAX
+#define LINE_ROOM       32768           /* the longest line of a transcript, with room */
 #define READ_LINES_MAX  64
 #define OVERLONG_EXTRA  100
+#define MANY_VALUES     4000            /* more than the old arena's 1024 */
 #define NESTING_EXTRA   8
 /* gdb-mi-stop-breakpoint.txt closes the run's answer and the stop with a
    (gdb) line each. */
@@ -221,11 +222,11 @@ static int prompts_seen;
    Return: how many lines the read finished. */
 static int feed_read(const char *data, size_t n)
 {
-	size_t used = 0;
+	size_t used = 0, len, dropped;
 	const char *line;
 	int count = 0, rc;
 
-	while (e_gdbmi_split_next(&split, data, n, &used, &line)
+	while (e_gdbmi_split_next(&split, data, n, &used, &line, &len, &dropped)
 	       == E_GDBMI_SPLIT_LINE) {
 		rc = e_gdbmi_parse_line(line, &rec);
 		count++;
@@ -276,7 +277,7 @@ static void test_mi_stop_record_split_across_two_reads(void)
 
 	/* The whole text in one read: the reference. */
 	e_ds_reset(&sess);
-	e_gdbmi_split_init(&split);
+	e_gdbmi_split_reset(&split);
 	prompts_seen = 0;
 	whole = feed_read(text, len);
 	chk_int("one read: every line", whole, lines);
@@ -287,7 +288,7 @@ static void test_mi_stop_record_split_across_two_reads(void)
 	stopped_at = line_start(text, lines - 2);
 	mid = stopped_at + 20;
 	e_ds_reset(&sess);
-	e_gdbmi_split_init(&split);
+	e_gdbmi_split_reset(&split);
 	prompts_seen = 0;
 	feed_read(text, mid);
 	chk_int("cut inside *stopped: still running", sess.phase, E_DS_RUNNING);
@@ -302,7 +303,7 @@ static void test_mi_stop_record_split_across_two_reads(void)
 	/* The closing (gdb) line alone in the second read. */
 	prompt_at = line_start(text, lines - 1);
 	e_ds_reset(&sess);
-	e_gdbmi_split_init(&split);
+	e_gdbmi_split_reset(&split);
 	prompts_seen = 0;
 	feed_read(text, prompt_at);
 	chk_int("prompt in the second read: stopped by the first",
@@ -318,7 +319,7 @@ static void test_mi_stop_record_split_across_two_reads(void)
 		int total;
 
 		e_ds_reset(&sess);
-		e_gdbmi_split_init(&split);
+		e_gdbmi_split_reset(&split);
 		prompts_seen = 0;
 		total = feed_read(text, cut);
 		total += feed_read(text + cut, len - cut);
@@ -336,7 +337,7 @@ static void test_mi_stop_record_split_across_two_reads(void)
 
 	/* One byte per read. */
 	e_ds_reset(&sess);
-	e_gdbmi_split_init(&split);
+	e_gdbmi_split_reset(&split);
 	prompts_seen = 0;
 	whole = 0;
 	for (cut = 0; cut < len; cut++)
@@ -922,33 +923,40 @@ static void test_parser_never_reads_past_the_line(void)
 /* The limits are reported, not overflowed. */
 static void test_parser_reports_what_does_not_fit(void)
 {
-	static char line[LINE_ROOM + OVERLONG_EXTRA];
+	static char line[LINE_ROOM];
+	char *big;
 	size_t k;
 	int rc, depth;
 
-	/* A line past the limit. */
-	memset(line, 'a', sizeof line - 1);
-	line[sizeof line - 1] = '\0';
-	line[0] = '~';
-	line[1] = '"';
-	line[sizeof line - 2] = '"';
-	chk_int("over-long line", e_gdbmi_parse_line(line, &rec), E_GDBMI_ERR_LONG);
+	/* A line past the bound is refused whole, before anything is read. */
+	big = malloc(E_GDBMI_RECORD_MAX + OVERLONG_EXTRA + 1);
+	if (!big)
+		return;
+	memset(big, 'a', E_GDBMI_RECORD_MAX + OVERLONG_EXTRA);
+	big[E_GDBMI_RECORD_MAX + OVERLONG_EXTRA] = '\0';
+	big[0] = '~';
+	big[1] = '"';
+	big[E_GDBMI_RECORD_MAX + OVERLONG_EXTRA - 1] = '"';
+	chk_int("over-long line", e_gdbmi_parse_line(big, &rec),
+	        E_GDBMI_ERR_TOO_LONG);
 	chk_int("over-long line leaves no kind", rec.kind, E_GDBMI_K_NONE);
+	big[E_GDBMI_RECORD_MAX + 1] = '\0';
+	big[E_GDBMI_RECORD_MAX] = '"';
+	chk_int("one byte past the bound", e_gdbmi_parse_line(big, &rec),
+	        E_GDBMI_ERR_TOO_LONG);
 
 	/* The longest line that is allowed. */
-	memset(line, 'a', sizeof line - 1);
-	line[E_GDBMI_LINE_MAX - 1] = '\0';
-	line[0] = '~';
-	line[1] = '"';
-	line[E_GDBMI_LINE_MAX - 2] = '"';
-	chk_int("longest line", e_gdbmi_parse_line(line, &rec), E_GDBMI_OK);
+	big[E_GDBMI_RECORD_MAX] = '\0';
+	big[E_GDBMI_RECORD_MAX - 1] = '"';
+	chk_int("longest line", e_gdbmi_parse_line(big, &rec), E_GDBMI_OK);
 	chk_int("longest line: its text", (int)strlen(e_gdbmi_stream_text(&rec)),
-	        E_GDBMI_LINE_MAX - 4);
+	        E_GDBMI_RECORD_MAX - 3);
+	free(big);
 
-	/* More values than a record holds. */
+	/* More values than the old arena held (1024) are a record. */
 	strcpy(line, "^done,a=[");
 	k = strlen(line);
-	for (depth = 0; depth < E_GDBMI_NODES_MAX; depth++) {
+	for (depth = 0; depth < MANY_VALUES; depth++) {
 		line[k++] = '"';
 		line[k++] = 'x';
 		line[k++] = '"';
@@ -958,7 +966,23 @@ static void test_parser_reports_what_does_not_fit(void)
 	line[k++] = ']';
 	line[k] = '\0';
 	rc = e_gdbmi_parse_line(line, &rec);
-	chk_int("too many values", rc, E_GDBMI_ERR_TOO_BIG);
+	chk_int("many values", rc, E_GDBMI_OK);
+	chk_int("many values: every one", rec.nnodes, MANY_VALUES + 2);
+
+	/* Values with nothing in them take two bytes each: a list of
+	   them is a record, and every one is there. */
+	strcpy(line, "^done,a=[");
+	k = strlen(line);
+	for (depth = 0; depth < MANY_VALUES; depth++) {
+		line[k++] = '"';
+		line[k++] = '"';
+		line[k++] = ',';
+	}
+	k--;
+	line[k++] = ']';
+	line[k] = '\0';
+	chk_int("empty values", e_gdbmi_parse_line(line, &rec), E_GDBMI_OK);
+	chk_int("empty values: every one", rec.nnodes, MANY_VALUES + 2);
 
 	/* Tuples nested past the limit. */
 	line[0] = '\0';
@@ -999,12 +1023,12 @@ static void test_parser_drops_the_record_before(void)
 static void split_joined(const char *s, size_t n, char *out, size_t room,
                          int *overlong)
 {
-	size_t used = 0;
+	size_t used = 0, len, dropped;
 	const char *line;
 	int rc;
 
-	while ((rc = e_gdbmi_split_next(&split, s, n, &used, &line))
-	       != E_GDBMI_SPLIT_NEED_MORE) {
+	while ((rc = e_gdbmi_split_next(&split, s, n, &used, &line, &len,
+	                                &dropped)) != E_GDBMI_SPLIT_NEED_MORE) {
 		if (rc == E_GDBMI_SPLIT_OVERLONG && overlong)
 			(*overlong)++;
 		if (strlen(out) + strlen(line) + 2 < room) {
@@ -1019,7 +1043,7 @@ static void test_splitter_keeps_a_partial_line(void)
 	char out[LINE_ROOM];
 	int overlong = 0;
 
-	e_gdbmi_split_init(&split);
+	e_gdbmi_split_reset(&split);
 	out[0] = '\0';
 	split_joined("^done\n(gd", 9, out, sizeof out, &overlong);
 	chk_str("first read: only the whole line", out, "^done|");
@@ -1040,13 +1064,13 @@ static void test_splitter_keeps_a_partial_line(void)
 	chk_str("an empty read", out, "");
 
 	/* Several lines in one read, a blank one, and CRLF. */
-	e_gdbmi_split_init(&split);
+	e_gdbmi_split_reset(&split);
 	out[0] = '\0';
 	split_joined("a\n\nb\r\nc\n", 8, out, sizeof out, &overlong);
 	chk_str("many lines in one read", out, "a||b|c|");
 
 	/* A character cut in the middle keeps its bytes. */
-	e_gdbmi_split_init(&split);
+	e_gdbmi_split_reset(&split);
 	out[0] = '\0';
 	split_joined("~\"\xe2\x9d", 4, out, sizeof out, &overlong);
 	split_joined("\x8c\"\n", 3, out, sizeof out, &overlong);
@@ -1055,46 +1079,68 @@ static void test_splitter_keeps_a_partial_line(void)
 
 static void test_splitter_reports_an_overlong_line_and_goes_on(void)
 {
-	static char big[LINE_ROOM + OVERLONG_EXTRA + 16];
-	static char out[LINE_ROOM + 64];
-	size_t k;
-	int overlong = 0;
+	size_t over = E_GDBMI_RECORD_MAX + OVERLONG_EXTRA, k, used, len, dropped;
+	size_t first_read = E_GDBMI_RECORD_MAX - 10;
+	char *big = malloc(over + 16), *out = malloc(E_GDBMI_RECORD_MAX + 64);
+	const char *line;
+	int overlong = 0, rc;
 
-	e_gdbmi_split_init(&split);
-	for (k = 0; k < LINE_ROOM + OVERLONG_EXTRA; k++)
+	if (!big || !out)
+		return;
+	e_gdbmi_split_reset(&split);
+	for (k = 0; k < over; k++)
 		big[k] = 'a';
+	big[0] = '~';
 	big[k++] = '\n';
 	memcpy(big + k, "^done\n", 6);
 	k += 6;
-	out[0] = '\0';
-	split_joined(big, k, out, sizeof out, &overlong);
-	chk_int("over-long: reported once", overlong, 1);
-	chk_has("over-long: the next line is whole", out, "^done|");
-	chk_int("over-long: the head is a line of its own", (int)strlen(out)
-	        > 6, 1);
+
+	/* A line past the bound: reported once with its head and the bytes it
+	   dropped, and the line after it is a line. */
+	used = 0;
+	rc = e_gdbmi_split_next(&split, big, k, &used, &line, &len, &dropped);
+	chk_int("over-long: reported", rc, E_GDBMI_SPLIT_OVERLONG);
+	chk_int("over-long: its head is kept", (int)len, E_GDBMI_HEAD_MAX);
+	chk_int("over-long: the head says what it was", line[0], '~');
+	chk_int("over-long: every other byte is counted", (int)dropped,
+	        (int)(over - E_GDBMI_HEAD_MAX));
+	rc = e_gdbmi_split_next(&split, big, k, &used, &line, &len, &dropped);
+	chk_int("over-long: the next line is whole", rc, E_GDBMI_SPLIT_LINE);
+	chk_str("over-long: and is the one gdb wrote", line, "^done");
+	chk_int("over-long: with nothing dropped", (int)dropped, 0);
 
 	/* The same, the line's end in a later read. */
-	e_gdbmi_split_init(&split);
-	overlong = 0;
+	e_gdbmi_split_reset(&split);
 	out[0] = '\0';
-	split_joined(big, LINE_ROOM + OVERLONG_EXTRA - 10, out, sizeof out,
-	             &overlong);
+	split_joined(big, first_read, out, E_GDBMI_RECORD_MAX + 64, &overlong);
 	chk_int("over-long, first read: nothing reported yet", overlong, 0);
-	split_joined(big + LINE_ROOM + OVERLONG_EXTRA - 10,
-	             k - (LINE_ROOM + OVERLONG_EXTRA - 10), out, sizeof out,
-	             &overlong);
+	split_joined(big + first_read, k - first_read, out,
+	             E_GDBMI_RECORD_MAX + 64, &overlong);
 	chk_int("over-long, second read: reported once", overlong, 1);
 	chk_has("over-long, second read: the next line is whole", out, "^done|");
 
-	/* A line of exactly the limit is not over-long. */
-	e_gdbmi_split_init(&split);
+	/* A line of exactly the bound is whole; one byte more is not. */
+	e_gdbmi_split_reset(&split);
 	overlong = 0;
-	for (k = 0; k < E_GDBMI_LINE_MAX - 1; k++)
-		big[k] = 'a';
-	big[k++] = '\n';
+	memset(big, 'a', E_GDBMI_RECORD_MAX);
+	big[E_GDBMI_RECORD_MAX] = '\n';
 	out[0] = '\0';
-	split_joined(big, k, out, sizeof out, &overlong);
-	chk_int("a line at the limit is whole", overlong, 0);
+	used = 0;
+	rc = e_gdbmi_split_next(&split, big, E_GDBMI_RECORD_MAX + 1, &used, &line,
+	                        &len, &dropped);
+	chk_int("a line at the bound is whole", rc, E_GDBMI_SPLIT_LINE);
+	chk_int("a line at the bound: every byte", (int)len, E_GDBMI_RECORD_MAX);
+	big[E_GDBMI_RECORD_MAX] = 'a';
+	big[E_GDBMI_RECORD_MAX + 1] = '\n';
+	used = 0;
+	rc = e_gdbmi_split_next(&split, big, E_GDBMI_RECORD_MAX + 2, &used, &line,
+	                        &len, &dropped);
+	chk_int("a line one byte past the bound is not", rc,
+	        E_GDBMI_SPLIT_OVERLONG);
+	chk_int("one byte past: counted", (int)(len + dropped),
+	        E_GDBMI_RECORD_MAX + 1);
+	free(big);
+	free(out);
 }
 
 /* ---- one command's answer, as the editor's request engine reads it ---- */
@@ -1157,13 +1203,19 @@ static void test_result_of_its_own_command_is_read(void)
 {
 	const char *text = ANSWER_HEAD ANSWER_LATE ANSWER_OWN;
 
-	chk_int("result: found",
-		e_gdbmi_parse_result(text, ANSWER_TOKEN, &rec), E_GDBMI_OK);
+	E_GDBMI_READ rd = e_gdbmi_read_result(text, strlen(text), 0,
+	                                      ANSWER_TOKEN, &rec);
+
+	chk_int("result: found", rd.how, E_GDBMI_READ_RECORD);
 	chk_str("result: its value", e_gdbmi_get(&rec, "value"), "3");
-	chk_int("result: none for an unknown command",
-		e_gdbmi_parse_result(text, ANSWER_TOKEN + 1, &rec) == E_GDBMI_OK,
-		0);
+	rd = e_gdbmi_read_result(text, strlen(text), 0, ANSWER_TOKEN + 1, &rec);
+	chk_int("result: none for an unknown command", rd.how,
+	        E_GDBMI_READ_UNREADABLE);
+	chk_int("result: and it says there is no record", rd.why,
+	        E_GDBMI_ERR_SYNTAX);
 	chk_int("result: none is of no kind", rec.kind, E_GDBMI_K_NONE);
+	rd = e_gdbmi_read_result(NULL, 0, 0, ANSWER_TOKEN, &rec);
+	chk_int("result: no text, no record", rd.how, E_GDBMI_READ_UNREADABLE);
 }
 
 #define VERSION_ANSWER \
@@ -1266,7 +1318,8 @@ static void test_a_result_without_a_number_ends_no_answer(void)
 	chk_int("no number: ends no answer",
 		e_gdbmi_answer_ended(text, strlen(text), ANSWER_TOKEN, &plen), 0);
 	chk_int("no number: is no command's result",
-		e_gdbmi_parse_result(text, ANSWER_TOKEN, &rec) == E_GDBMI_OK, 0);
+		e_gdbmi_read_result(text, strlen(text), 0, ANSWER_TOKEN, &rec).how
+		!= E_GDBMI_READ_UNREADABLE, 0);
 	chk_int("the highest number: read whole",
 		e_gdbmi_line_is_async("999999999^done", 999999999), 0);
 	chk_int("the highest number: ends its answer",
@@ -1275,8 +1328,294 @@ static void test_a_result_without_a_number_ends_no_answer(void)
 				     999999999, &plen), 1);
 }
 
+/* ---- a record of the size gdb really writes ---- */
+
+#define BIG_FRAMES      64
+#define BIG_RECORD_MAX  1048576          /* what the reader holds whole */
+#define SMALL_PAD       600              /* a 64 frame stack of about 40 KB */
+#define FEED_READ       16384            /* the editor's read size */
+
+/* "^done,stack=[frame={...}, ...]" of @frames frames, each with a
+   @pad byte file name.  The caller frees it. */
+static char *stack_record(int frames, size_t pad)
+{
+	size_t room = (size_t)frames * (pad + 128) + 64, used;
+	char *s = malloc(room);
+	int i;
+
+	if (!s)
+		return NULL;
+	used = (size_t)snprintf(s, room, "^done,stack=[");
+	for (i = 0; i < frames; i++) {
+		used += (size_t)snprintf(s + used, room - used,
+		                         "%sframe={level=\"%d\",func=\"f\",line=\"7\","
+		                         "fullname=\"", i ? "," : "", i);
+		memset(s + used, 'd', pad);
+		used += pad;
+		used += (size_t)snprintf(s + used, room - used, "\"}");
+	}
+	snprintf(s + used, room - used, "]");
+	return s;
+}
+
+/* The stack record of @frames frames whose length is @target or just under. */
+static char *stack_record_near(int frames, size_t target)
+{
+	char *bare = stack_record(frames, 0);
+	size_t base = bare ? strlen(bare) : 0;
+
+	free(bare);
+	return stack_record(frames, (target - base) / (size_t)frames);
+}
+
+/* How many frames the stack of @r holds, and the level of the last. */
+static int stack_frames(const E_GDBMI_RECORD *r, const char **last_level)
+{
+	const E_GDBMI_NODE *f;
+	int n = 0;
+
+	*last_level = "";
+	for (f = e_gdbmi_first_item(r, e_gdbmi_find(r, "stack")); f;
+	     f = e_gdbmi_next_item(r, f)) {
+		*last_level = e_gdbmi_get_in(r, f, "level");
+		n++;
+	}
+	return n;
+}
+
+static void test_a_record_is_read_whole_up_to_the_bound(void)
+{
+	char *line;
+	const char *last;
+	size_t len;
+
+	/* a 64 frame stack of about 40 KB: more than the old arena held */
+	line = stack_record(BIG_FRAMES, SMALL_PAD);
+	len = strlen(line);
+	chk_int("40 KB: really more than 32 KB", len > 32768, 1);
+	chk_int("40 KB: parses", e_gdbmi_parse_line(line, &rec), E_GDBMI_OK);
+	chk_int("40 KB: every frame", stack_frames(&rec, &last), BIG_FRAMES);
+	chk_str("40 KB: the last level", last, "63");
+	free(line);
+
+	/* the same stack at the size of the largest record the reader holds */
+	line = stack_record_near(BIG_FRAMES, BIG_RECORD_MAX);
+	len = strlen(line);
+	chk_int("1 MB: really a megabyte", len > BIG_RECORD_MAX - 2048, 1);
+	chk_int("1 MB: within the bound", len <= BIG_RECORD_MAX, 1);
+	chk_int("1 MB: parses", e_gdbmi_parse_line(line, &rec), E_GDBMI_OK);
+	chk_int("1 MB: every frame", stack_frames(&rec, &last), BIG_FRAMES);
+	chk_str("1 MB: the last level", last, "63");
+	free(line);
+}
+
+#define RUN_FIRST       27
+#define RUN_LAST        2187
+#define RUN_GROWTH      3
+
+/* A list of @n values @item, "", [] or {}, each two bytes, parsed into a
+   record that holds nothing yet: the record's value bound is checked as it
+   grows, so a reused record would hide it. */
+static void test_runs_of_two_byte_values_are_records(void)
+{
+	static const char *const items[] = { "\"\"", "[]", "{}" };
+	char *line = malloc(RUN_LAST * 3 + 16);
+	E_GDBMI_RECORD fresh;
+	size_t i, k, n;
+	char what[64];
+
+	if (!line)
+		return;
+	for (i = 0; i < sizeof items / sizeof items[0]; i++) {
+		for (n = RUN_FIRST; n <= RUN_LAST; n *= RUN_GROWTH) {
+			strcpy(line, "^done,a=[");
+			k = strlen(line);
+			for (size_t v = 0; v < n; v++) {
+				memcpy(line + k, items[i], 2);
+				k += 2;
+				line[k++] = v + 1 < n ? ',' : ']';
+			}
+			line[k] = '\0';
+			e_gdbmi_record_init(&fresh);
+			snprintf(what, sizeof what, "fresh run of %lu %s",
+			         (unsigned long)n, items[i]);
+			chk_int(what, e_gdbmi_parse_line(line, &fresh), E_GDBMI_OK);
+			chk_int("run: every value and the two around them",
+			        fresh.nnodes, (int)n + 2);
+			e_gdbmi_record_free(&fresh);
+		}
+	}
+	free(line);
+}
+
+#define NEST_LEVELS     2000
+#define SENTENCE_ROOM   256
+#define DROPPED_BYTES   2097152
+
+/* Reading a result has three outcomes and no fourth. */
+static void test_reading_a_result_has_three_outcomes(void)
+{
+	static E_GDBMI_RECORD zero, again;
+	const char *ok = "5^done,value=\"3\"\n(gdb) \n";
+	const char *refused = "5^error,msg=\"No frame selected.\"\n(gdb) \n";
+	char words[SENTENCE_ROOM], *deep, *huge;
+	E_GDBMI_READ rd, fake;
+	size_t k;
+
+	/* gdb's answer, gdb's refusal */
+	rd = e_gdbmi_read_result(ok, strlen(ok), 0, ANSWER_TOKEN, &rec);
+	chk_int("outcome: a record", rd.how, E_GDBMI_READ_RECORD);
+	chk_str("outcome: its field", e_gdbmi_get(&rec, "value"), "3");
+	rd = e_gdbmi_read_result(refused, strlen(refused), 0, ANSWER_TOKEN, &rec);
+	chk_int("outcome: a refusal", rd.how, E_GDBMI_READ_REFUSED);
+	chk_str("outcome: gdb's words are in the record",
+	        e_gdbmi_get(&rec, "msg"), "No frame selected.");
+
+	/* bytes the engine dropped: unreadable before any parse, though what
+	   is left holds a record */
+	rd = e_gdbmi_read_result(ok, strlen(ok), 7, ANSWER_TOKEN, &rec);
+	chk_int("outcome: dropped bytes", rd.how, E_GDBMI_READ_UNREADABLE);
+	chk_int("outcome: dropped bytes say too long", rd.why,
+	        E_GDBMI_ERR_TOO_LONG);
+	chk_int("outcome: the answer's bytes are counted", (int)rd.bytes,
+	        (int)strlen(ok) + 7);
+	chk_int("outcome: nothing was parsed", rec.kind, E_GDBMI_K_NONE);
+
+	/* a result line past the bound */
+	huge = malloc(E_GDBMI_RECORD_MAX + OVERLONG_EXTRA + 1);
+	if (huge) {
+		memset(huge, 'a', E_GDBMI_RECORD_MAX + OVERLONG_EXTRA);
+		memcpy(huge, "5^done,value=\"", 14);
+		huge[E_GDBMI_RECORD_MAX + OVERLONG_EXTRA - 1] = '"';
+		huge[E_GDBMI_RECORD_MAX + OVERLONG_EXTRA] = '\0';
+		rd = e_gdbmi_read_result(huge, strlen(huge), 0, ANSWER_TOKEN, &rec);
+		chk_int("outcome: a line past the bound", rd.how,
+		        E_GDBMI_READ_UNREADABLE);
+		chk_int("outcome: says too long", rd.why, E_GDBMI_ERR_TOO_LONG);
+		chk_int("outcome: names the line's bytes", (int)rd.bytes,
+		        E_GDBMI_RECORD_MAX + OVERLONG_EXTRA);
+		free(huge);
+	}
+
+	/* values nested far past the depth the parser holds */
+	deep = malloc(2 * NEST_LEVELS + 32);
+	if (deep) {
+		k = (size_t)sprintf(deep, "5^done,a=");
+		memset(deep + k, '[', NEST_LEVELS);
+		memset(deep + k + NEST_LEVELS, ']', NEST_LEVELS);
+		deep[k + 2 * NEST_LEVELS] = '\0';
+		rd = e_gdbmi_read_result(deep, strlen(deep), 0, ANSWER_TOKEN, &rec);
+		chk_int("outcome: nested too deep", rd.how, E_GDBMI_READ_UNREADABLE);
+		chk_int("outcome: says too deep", rd.why, E_GDBMI_ERR_DEPTH);
+		free(deep);
+	}
+
+	/* the one sentence for each */
+	fake.how = E_GDBMI_READ_UNREADABLE;
+	fake.why = E_GDBMI_ERR_TOO_LONG;
+	fake.bytes = DROPPED_BYTES;
+	e_gdbmi_read_words(words, sizeof words, &fake, "-stack-list-frames 0 15");
+	chk_str("words: too long", words,
+	        "gdb's answer to `-stack-list-frames 0 15` is 2097152 bytes, "
+	        "more than the 1048576 the editor reads");
+	fake.why = E_GDBMI_ERR_DEPTH;
+	e_gdbmi_read_words(words, sizeof words, &fake, "-stack-info-depth 65");
+	chk_has("words: too deep names the command", words, "`-stack-info-depth 65`");
+	chk_has("words: too deep names the depth", words, "32 levels");
+	fake.why = E_GDBMI_ERR_NO_MEMORY;
+	e_gdbmi_read_words(words, sizeof words, &fake, NULL);
+	chk_has("words: no memory", words, "no memory was left");
+	fake.why = E_GDBMI_ERR_SYNTAX;
+	e_gdbmi_read_words(words, sizeof words, &fake, "-break-insert");
+	chk_has("words: no record", words, "holds no record");
+	fake.why = E_GDBMI_ERR_TOO_LONG;
+	e_gdbmi_read_value_words(words, sizeof words, &fake);
+	chk_str("value words: size first", words,
+	        "value of 2097152 bytes, more than the editor reads");
+	fake.why = E_GDBMI_ERR_SYNTAX;
+	e_gdbmi_read_value_words(words, sizeof words, &fake);
+	chk_str("value words: no record, nothing to say", words, "");
+	fake.how = E_GDBMI_READ_RECORD;
+	e_gdbmi_read_words(words, sizeof words, &fake, "-x");
+	chk_str("words: a record needs none", words, "");
+
+	/* a zero-filled record is the empty one, and is freed without harm */
+	chk_int("zero record: no kind", zero.kind, E_GDBMI_K_NONE);
+	chk_int("zero record: no value", e_gdbmi_find(&zero, "a") == NULL, 1);
+	chk_int("zero record: no field", e_gdbmi_get(&zero, "a") == NULL, 1);
+	chk_int("zero record: no stream text", e_gdbmi_stream_text(&zero) == NULL, 1);
+	chk_int("zero record: no list", e_gdbmi_list_has(&zero, "a", "b"), 0);
+	e_ds_reset(&sess);
+	chk_int("zero record: the session takes none",
+	        e_ds_take_mi_record(&sess, &zero), 0);
+	e_gdbmi_record_free(&zero);
+	e_gdbmi_record_free(&zero);
+	chk_int("zero record: freed twice is the same", zero.nodes == NULL, 1);
+
+	/* a record keeps the room it grew to for the next line, and gives it
+	   back when its owner frees it */
+	e_gdbmi_record_init(&again);
+	huge = stack_record(BIG_FRAMES, SMALL_PAD);
+	e_gdbmi_parse_line(huge, &again);
+	free(huge);
+	k = (size_t)again.nodes_room;
+	chk_int("room: grew for the big line", k > E_GDBMI_NODES_GROW_MIN, 1);
+	chk_int("room: a small line parses", e_gdbmi_parse_line("^done", &again),
+	        E_GDBMI_OK);
+	chk_int("room: and keeps what it grew to", (size_t)again.nodes_room == k, 1);
+	e_gdbmi_record_free(&again);
+	chk_int("room: freed", again.nodes_room, 0);
+}
+
+/* The splitter fed a line of a megabyte gives it back whole, however the
+   reads cut it. */
+static void test_splitter_gives_back_a_line_of_a_megabyte(void)
+{
+	char *line = stack_record_near(BIG_FRAMES, BIG_RECORD_MAX);
+	size_t len = strlen(line), total = len + 1 + strlen("^done\n"), at, used;
+	size_t got_len, got_dropped;
+	char *data = malloc(total);
+	const char *got;
+	int rc, lines = 0, same = 0, step;
+
+	memcpy(data, line, len);
+	data[len] = '\n';
+	memcpy(data + len + 1, "^done\n", 6);
+	for (step = 0; step < 2; step++) {
+		size_t read = step ? FEED_READ : 1;
+
+		e_gdbmi_split_reset(&split);
+		lines = 0;
+		same = 0;
+		for (at = 0; at < total; at += read) {
+			size_t n = total - at < read ? total - at : read;
+
+			used = 0;
+			while ((rc = e_gdbmi_split_next(&split, data + at, n, &used, &got,
+			                                &got_len, &got_dropped))
+			       != E_GDBMI_SPLIT_NEED_MORE) {
+				if (rc == E_GDBMI_SPLIT_LINE && lines == 0 &&
+				    got_len == len && got_dropped == 0 &&
+				    memcmp(got, line, len) == 0)
+					same = 1;
+				lines += rc == E_GDBMI_SPLIT_LINE;
+			}
+		}
+		chk_int(step ? "megabyte, 16 KB reads: two lines" :
+		        "megabyte, byte by byte: two lines", lines, 2);
+		chk_int(step ? "megabyte, 16 KB reads: the first is whole" :
+		        "megabyte, byte by byte: the first is whole", same, 1);
+	}
+	free(data);
+	free(line);
+}
+
 int main(void)
 {
+	test_a_record_is_read_whole_up_to_the_bound();
+	test_splitter_gives_back_a_line_of_a_megabyte();
+	test_reading_a_result_has_three_outcomes();
+	test_runs_of_two_byte_values_are_records();
 	test_answer_ends_at_the_prompt_after_its_own_result();
 	test_lines_of_no_request_are_told_apart();
 	test_result_of_its_own_command_is_read();
@@ -1304,6 +1643,8 @@ int main(void)
 	test_parser_drops_the_record_before();
 	test_splitter_keeps_a_partial_line();
 	test_splitter_reports_an_overlong_line_and_goes_on();
+	e_gdbmi_record_free(&rec);
+	e_gdbmi_split_free(&split);
 	if (fails) {
 		printf("test_gdbmi: %d check(s) failed\n", fails);
 		return 1;

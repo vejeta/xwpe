@@ -1241,6 +1241,12 @@ TESTS += test_rowread tests/check-brk-bounds.sh
 # lines are in tests/debug-command.allow, each with its reason.
 TESTS += tests/check-debug-command.sh
 
+# One owner of the bytes of a line of gdb's machine interface: we_gdbmi.c.
+# tests/check-gdbmi-record.sh fails when a site holds such a line in an array
+# sized by the owner's names, when a ceiling the owner removed comes back, or
+# when the one bound, E_GDBMI_RECORD_MAX, is defined or compared elsewhere.
+TESTS += tests/check-gdbmi-record.sh
+
 # One owner of how a debugger request ended and of the words that say it: the
 # request engine (we_debreq.[ch]).  tests/check-chain-outcome.sh fails when a
 # step that owns a verdict has no failed, a chain ends without saying why, a
@@ -1762,6 +1768,7 @@ EXTRA_DIST = \
   tests/test_ai_session.c \
   tests/test_fileop.c \
   tests/check-debug-command.sh \
+  tests/check-gdbmi-record.sh \
   tests/debug-command.allow \
   tests/check-chain-outcome.sh \
   tests/chain-outcome.allow \
@@ -1902,6 +1909,7 @@ EXTRA_DIST = \
   tests/test_keys_delivery.py \
   tests/stubs/a68g/a68g \
   tests/stubs/gdb \
+  tests/stubs/gdb-long-record/gdb \
   tests/stubs/full-pipe/lldb-dap \
   tests/stubs/jdb/jdb \
   tests/stubs/legacy/legacy-debugger \

@@ -26,7 +26,11 @@
    came on the error stream (also kept in @text, so every reader of @text is
    unchanged), NULL when none did: a reader that must tell a refusal from a
    warning reads it.  @prompt names the other prompt the answer ended at
-   when the request ended E_D_REQ_OTHER_PROMPT, else NULL. */
+   when the request ended E_D_REQ_OTHER_PROMPT, else NULL.  @dropped counts
+   the bytes of the debugger's lines that are not in @text, line ends and
+   the prompt not counted: what an answer past E_D_REQ_ANSWER_MAX lost, what
+   the error stream's own bound cut, what no memory was left for.  0 means
+   @text holds everything the debugger wrote before its prompt. */
 typedef struct
 {
  char   *text;
@@ -35,6 +39,7 @@ typedef struct
  char   *err;
  size_t  err_len, err_size;
  const char *prompt;
+ size_t  dropped;
 } E_D_ANSWER;
 
 /* A prompt of a debugger that is not the one it ends its answers with: the
@@ -112,8 +117,13 @@ const E_D_OTHER_PROMPT *e_d_req_other_prompt_at(const E_D_ANSWER *ans,
                                          before it is one: a debugger writes a prompt
                                          in one write and then reads */
 #define E_D_REQ_SECOND_MS    1000     /* the waiting line counts seconds */
-#define E_D_REQ_ANSWER_MAX   1048576  /* an answer keeps no more than this */
-#define E_D_REQ_LINE_MAX     65536    /* a line without an end is cut here */
+#define E_D_REQ_LINE_MAX     65536    /* a line is judged and moved to the answer in pieces of this */
+#define E_D_REQ_RECORD_ROOM  1048576  /* the longest record the editor reads whole */
+#define E_D_REQ_ANSWER_MAX   (E_D_REQ_RECORD_ROOM + E_D_REQ_LINE_MAX) /* an answer keeps no
+                                         more than this: a record of the room above, its
+                                         line end and the prompt after it always fit */
+#define E_D_REQ_CUT_HEAD     128      /* once an answer is full, a line keeps this many first bytes */
+#define E_D_REQ_CUT_LAST     128      /* and this many last bytes, and its line end */
 #define E_D_REQ_MSG_MAX      512      /* a notice for the status row */
 #define E_D_REQ_NAME_MAX     32       /* a debugger's name in a notice */
 #define E_D_REQ_MARKER_MAX   64       /* a settle marker with its number */
@@ -230,6 +240,11 @@ typedef void (*e_d_late_error_fn)(const E_D_ANSWER *err, void *ctx);
    ends at, and sets @len to its bytes: asked only after @answer_ended said
    the answer is not whole, it makes a candidate, never a verdict; the verdict
    is taken when the debugger stays silent for E_D_REQ_PROMPT_MS after it.
+   @deliver_overlong, optional, takes a line @line_is_async claimed that is
+   longer than E_D_REQ_LINE_MAX: its first E_D_REQ_LINE_MAX bytes in @head
+   (@kept of them, '\0'-terminated) and the number of bytes after them in
+   @dropped.  Such a line is judged once, by those first bytes, and never
+   joins the answer; without the hook it is dropped.
    Only @send, @answer_ended and @now_ms are required. */
 typedef struct
 {
@@ -237,6 +252,8 @@ typedef struct
  int  (*answer_ended)(const E_D_ANSWER *ans, size_t *prompt_len, void *io);
  int  (*line_is_async)(const char *line, void *io);
  void (*deliver_async)(const char *line, void *io);
+ void (*deliver_overlong)(const char *head, size_t kept, size_t dropped,
+                          void *io);
  long (*now_ms)(void *io);
  void (*arm_timer)(int which, long ms, void *io);
  void (*waiting)(const char *cmd, long secs, void *io);
@@ -282,6 +299,29 @@ typedef struct
  E_D_ANSWER ans;                 /* what has come for the one in flight */
  char *tail;                     /* the line that has no end yet */
  size_t tail_len, tail_size;
+ int tail_fate;                  /* what became of the line's first E_D_REQ_LINE_MAX
+                                    bytes: not decided, joined the answer, or claimed
+                                    by the world as an over-long line */
+ size_t tail_over;               /* bytes of a claimed line after its head, not kept */
+ /* Once the answer's text is full, the lines that still come are not kept:
+    each is cut to its first and last bytes and its line end (@cut_head,
+    @cut_last), and the newest of the cut lines are held in @win, so the
+    end test sees the result record's start and the prompt.  @win is never
+    part of the text a step reads. */
+ char cut_head[E_D_REQ_CUT_HEAD];
+ size_t cut_head_len;
+ char cut_last[E_D_REQ_CUT_LAST];
+ size_t cut_last_len;
+ char *win;
+ size_t win_len, win_size;
+ /* The first cut line, when it goes on from a line the text holds the start
+    of, is kept here and not in @win: the window only ever shows its newest
+    lines, and a line whose end is dropped from the view reads as joined to
+    a later one. */
+ char seam[E_D_REQ_CUT_HEAD + E_D_REQ_CUT_LAST + 1];
+ size_t seam_len;
+ int seam_done;                  /* the first cut line was placed */
+ size_t bytes_seen;              /* bytes fed for this request, for "nothing came since" */
  long sent_ms;
  int deadline_s;
  char owed_cmd[E_D_REQ_CMD_MAX]; /* the command whose answer is still owed */

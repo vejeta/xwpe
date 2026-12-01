@@ -31,6 +31,11 @@
 #define UTF8_CONT_MASK  0xC0      /* the top bits of a UTF-8 continuation byte */
 #define UTF8_CONT_BITS  0x80
 
+/* What became of a line's first E_D_REQ_LINE_MAX bytes (E_D_REQ_QUEUE.tail_fate). */
+#define LINE_OPEN       0         /* the line fits its bound so far: nothing decided */
+#define LINE_KEPT       1         /* the world did not claim it: it joins the answer */
+#define LINE_CLAIMED    2         /* the world claimed it: it goes out as over-long */
+
 /* ---- text buffers ---- */
 
 /**
@@ -57,19 +62,23 @@ static int buf_reserve(char **text, size_t *size, size_t need)
 /**
  * answer_append_upto - Add bytes to an answer, up to @cap bytes in all.
  * The rest is dropped, so a debugger that never stops writing cannot take
- * the editor's memory before the deadline gives it up.
+ * the editor's memory before the deadline gives it up, and counted in the
+ * answer's @dropped, so whoever reads the answer knows it is not whole.
+ * Bytes that no memory was left for are dropped and counted the same way.
  */
 static void answer_append_upto(E_D_ANSWER *a, const char *bytes, size_t n,
                                size_t cap)
 {
 	size_t room = a->len < cap ? cap - a->len : 0;
+	size_t take = n < room ? n : room;
 
-	if (n > room)
-		n = room;
-	if (n == 0 || !buf_reserve(&a->text, &a->size, a->len + n + 1))
+	if (take > 0 && !buf_reserve(&a->text, &a->size, a->len + take + 1))
+		take = 0;
+	a->dropped += n - take;
+	if (take == 0)
 		return;
-	memcpy(a->text + a->len, bytes, n);
-	a->len += n;
+	memcpy(a->text + a->len, bytes, take);
+	a->len += take;
 	a->text[a->len] = '\0';
 }
 
@@ -80,32 +89,43 @@ static void answer_append(E_D_ANSWER *a, const char *bytes, size_t n)
 }
 
 /**
- * answer_append_unfinished - Add the line that has no end yet to an answer
- * only to look at it.  It may pass the answer's bound by one line, so the
- * prompt that ends an answer which filled its bound is still seen and the
- * request ends when the debugger is done, not at the deadline.
- */
-static void answer_append_unfinished(E_D_ANSWER *a, const char *bytes, size_t n)
-{
-	answer_append_upto(a, bytes, n, E_D_REQ_ANSWER_MAX + E_D_REQ_LINE_MAX);
-}
-
-/**
  * answer_append_err - Add bytes to the part of an answer that came on the
  * error stream.  The same bytes are also appended to the text by the caller,
  * so a reader of the text sees what it always saw.
+ * Return: how many bytes the error part could not keep.
  */
-static void answer_append_err(E_D_ANSWER *a, const char *bytes, size_t n)
+static size_t answer_append_err(E_D_ANSWER *a, const char *bytes, size_t n)
 {
 	size_t room = a->err_len < E_D_REQ_ANSWER_MAX ? E_D_REQ_ANSWER_MAX - a->err_len : 0;
+	size_t take = n < room ? n : room;
 
-	if (n > room)
-		n = room;
-	if (n == 0 || !buf_reserve(&a->err, &a->err_size, a->err_len + n + 1))
-		return;
-	memcpy(a->err + a->err_len, bytes, n);
-	a->err_len += n;
-	a->err[a->err_len] = '\0';
+	if (take > 0 && !buf_reserve(&a->err, &a->err_size, a->err_len + take + 1))
+		take = 0;
+	if (take > 0) {
+		memcpy(a->err + a->err_len, bytes, take);
+		a->err_len += take;
+		a->err[a->err_len] = '\0';
+	}
+	return n - take;
+}
+
+/**
+ * answer_append_errors - Add bytes of the error stream to an answer: to its
+ * text, where every reader finds them, and to its error part, where a reader
+ * that must tell a refusal from a warning does.
+ *
+ * The same bytes lost from both are one loss: @dropped counts the larger of
+ * the two, so the user is told the size of what is missing, not twice it.
+ */
+static void answer_append_errors(E_D_ANSWER *a, const char *bytes, size_t n)
+{
+	size_t before = a->dropped, lost_text, lost_err;
+
+	answer_append(a, bytes, n);
+	lost_text = a->dropped - before;
+	lost_err = answer_append_err(a, bytes, n);
+	if (lost_err > lost_text)
+		a->dropped += lost_err - lost_text;
 }
 
 /** answer_clear - Forget an answer's text and flags. */
@@ -133,12 +153,25 @@ static void answer_drop_prompt(E_D_ANSWER *a, size_t prompt_len)
 	}
 }
 
-/** tail_clear - The line that had no end yet is no more. */
+/** tail_clear - The bytes held of the line that had no end yet are no more. */
 static void tail_clear(E_D_REQ_QUEUE *rq)
 {
 	rq->tail_len = 0;
 	if (rq->tail)
 		rq->tail[0] = '\0';
+}
+
+/**
+ * line_reset - The line that was being read is over, or given up: the next
+ * byte starts a new one, which nothing has been decided about.
+ */
+static void line_reset(E_D_REQ_QUEUE *rq)
+{
+	tail_clear(rq);
+	rq->tail_fate = LINE_OPEN;
+	rq->tail_over = 0;
+	rq->cut_head_len = 0;
+	rq->cut_last_len = 0;
 }
 
 /** tail_text - The line that has no end yet, "" before any byte came. */
@@ -147,20 +180,269 @@ static const char *tail_text(const E_D_REQ_QUEUE *rq)
 	return rq->tail ? rq->tail : "";
 }
 
-/** tail_add - Add one byte to the line that has no end yet. */
+/**
+ * tail_add - Add one byte to the line that has no end yet.  A byte that no
+ * memory is left for is lost and counted.
+ */
 static void tail_add(E_D_REQ_QUEUE *rq, char c)
 {
-	if (!buf_reserve(&rq->tail, &rq->tail_size, rq->tail_len + 2))
+	if (!buf_reserve(&rq->tail, &rq->tail_size, rq->tail_len + 2)) {
+		rq->ans.dropped++;
 		return;
+	}
 	rq->tail[rq->tail_len++] = c;
 	rq->tail[rq->tail_len] = '\0';
 }
 
-/** tail_move_to_answer - The unfinished line joins the answer as it is. */
+/* ---- the cut lines of an answer that is full ---- */
+
+/**
+ * window_clear - Forget the cut lines of the answer, and the line being cut.
+ */
+static void window_clear(E_D_REQ_QUEUE *rq)
+{
+	rq->win_len = 0;
+	if (rq->win)
+		rq->win[0] = '\0';
+	rq->seam_len = 0;
+	rq->seam_done = 0;
+	rq->cut_head_len = 0;
+	rq->cut_last_len = 0;
+}
+
+/**
+ * window_view_start - Where the newest cut lines the end test looks at
+ * begin: the last E_D_REQ_LINE_MAX bytes of the window, from a line start.
+ */
+static size_t window_view_start(const E_D_REQ_QUEUE *rq)
+{
+	size_t at = rq->win_len > E_D_REQ_LINE_MAX ? rq->win_len - E_D_REQ_LINE_MAX : 0;
+
+	while (at > 0 && at < rq->win_len && rq->win[at - 1] != '\n')
+		at++;
+	return at;
+}
+
+/**
+ * window_add - Add bytes to the cut lines.  The window holds the newest
+ * lines and is trimmed, from the oldest, only when it has grown to twice
+ * what the end test looks at, so keeping it costs a move once in a while
+ * and not at every line.  A window that cannot grow is a window that sees
+ * less: the end test then waits for the deadline, as it always could.
+ */
+static void window_add(E_D_REQ_QUEUE *rq, const char *bytes, size_t n)
+{
+	size_t at;
+
+	if (rq->win_len + n > 2 * (size_t)E_D_REQ_LINE_MAX) {
+		at = window_view_start(rq);
+		memmove(rq->win, rq->win + at, rq->win_len - at);
+		rq->win_len -= at;
+	}
+	if (n == 0 || !buf_reserve(&rq->win, &rq->win_size, rq->win_len + n + 1))
+		return;
+	memcpy(rq->win + rq->win_len, bytes, n);
+	rq->win_len += n;
+	rq->win[rq->win_len] = '\0';
+}
+
+/**
+ * cut_add - Keep the first and the last bytes of a line the answer has no
+ * room for: the first E_D_REQ_CUT_HEAD, then the newest E_D_REQ_CUT_LAST.
+ * A line of no more than their sum is kept whole.
+ */
+static void cut_add(E_D_REQ_QUEUE *rq, const char *bytes, size_t n)
+{
+	size_t take, shift;
+
+	take = E_D_REQ_CUT_HEAD - rq->cut_head_len;
+	if (take > n)
+		take = n;
+	memcpy(rq->cut_head + rq->cut_head_len, bytes, take);
+	rq->cut_head_len += take;
+	bytes += take;
+	n -= take;
+	if (n >= E_D_REQ_CUT_LAST) {
+		memcpy(rq->cut_last, bytes + n - E_D_REQ_CUT_LAST, E_D_REQ_CUT_LAST);
+		rq->cut_last_len = E_D_REQ_CUT_LAST;
+		return;
+	}
+	if (rq->cut_last_len + n > E_D_REQ_CUT_LAST) {
+		shift = rq->cut_last_len + n - E_D_REQ_CUT_LAST;
+		memmove(rq->cut_last, rq->cut_last + shift, rq->cut_last_len - shift);
+		rq->cut_last_len -= shift;
+	}
+	memcpy(rq->cut_last + rq->cut_last_len, bytes, n);
+	rq->cut_last_len += n;
+}
+
+/**
+ * cut_continues_text - Does the line being cut go on from a line whose start
+ * the answer's text holds, so that its end belongs right after the text?
+ */
+static int cut_continues_text(const E_D_REQ_QUEUE *rq)
+{
+	return rq->ans.len > 0 && rq->ans.text[rq->ans.len - 1] != '\n';
+}
+
+/**
+ * cut_close - The line being cut is over: its kept bytes, and its line end
+ * when @with_end, join the window, newest last; the first, when it goes on
+ * from the text's last line, is the seam that always follows the text.
+ */
+static void cut_close(E_D_REQ_QUEUE *rq, int with_end)
+{
+	if (rq->cut_head_len == 0 && rq->cut_last_len == 0 && !with_end)
+		return;
+	if (!rq->seam_done && cut_continues_text(rq)) {
+		rq->seam_done = 1;
+		memcpy(rq->seam, rq->cut_head, rq->cut_head_len);
+		memcpy(rq->seam + rq->cut_head_len, rq->cut_last, rq->cut_last_len);
+		rq->seam_len = rq->cut_head_len + rq->cut_last_len;
+		if (with_end)
+			rq->seam[rq->seam_len++] = '\n';
+		rq->cut_head_len = 0;
+		rq->cut_last_len = 0;
+		return;
+	}
+	rq->seam_done = 1;
+	window_add(rq, rq->cut_head, rq->cut_head_len);
+	window_add(rq, rq->cut_last, rq->cut_last_len);
+	if (with_end)
+		window_add(rq, "\n", 1);
+	rq->cut_head_len = 0;
+	rq->cut_last_len = 0;
+}
+
+/**
+ * cut_take - A piece of a line that the answer's text has no room for.
+ * @bytes, @n: the piece, with the line's end as its last byte when it
+ * closes the line.
+ *
+ * Every byte of it but a line end is counted as dropped, so the answer says
+ * how much of what the debugger wrote is not in its text.
+ */
+static void cut_take(E_D_REQ_QUEUE *rq, const char *bytes, size_t n)
+{
+	int with_end = n > 0 && bytes[n - 1] == '\n';
+	size_t content = with_end ? n - 1 : n;
+
+	rq->ans.dropped += content;
+	cut_add(rq, bytes, content);
+	if (with_end)
+		cut_close(rq, 1);
+}
+
+/**
+ * answer_place - A piece of a line joins the answer's text while the text
+ * has room; what does not fit is cut (cut_take) and never grows the answer.
+ */
+static void answer_place(E_D_REQ_QUEUE *rq, const char *bytes, size_t n)
+{
+	size_t room = rq->ans.len < E_D_REQ_ANSWER_MAX
+	              ? E_D_REQ_ANSWER_MAX - rq->ans.len : 0;
+	size_t fit = n < room ? n : room;
+
+	if (fit > 0)
+		answer_append(&rq->ans, bytes, fit);
+	if (n > fit)
+		cut_take(rq, bytes + fit, n - fit);
+}
+
+/**
+ * tail_move_to_answer - The unfinished line joins the answer as it is.  The
+ * head of a line the world claimed does not: it is no part of any answer.
+ */
 static void tail_move_to_answer(E_D_REQ_QUEUE *rq)
 {
-	answer_append(&rq->ans, rq->tail, rq->tail_len);
+	if (rq->tail_fate != LINE_CLAIMED)
+		answer_place(rq, rq->tail, rq->tail_len);
 	tail_clear(rq);
+}
+
+/**
+ * answer_commit_tail - The line that has no end yet is the last the answer
+ * will get: it joins the answer, and what was cut of it joins the window.
+ */
+static void answer_commit_tail(E_D_REQ_QUEUE *rq)
+{
+	tail_move_to_answer(rq);
+	cut_close(rq, 0);
+}
+
+/**
+ * answer_view_add - Lay bytes after the answer's text only to look at them;
+ * answer_view_close takes them away again.  Not counted, not bounded: the
+ * view is the text and the cut lines and one unfinished line, which no
+ * piece of this engine lets pass a bound of its own.
+ */
+static void answer_view_add(E_D_ANSWER *a, const char *bytes, size_t n)
+{
+	if (n == 0 || !buf_reserve(&a->text, &a->size, a->len + n + 1))
+		return;
+	memcpy(a->text + a->len, bytes, n);
+	a->len += n;
+	a->text[a->len] = '\0';
+}
+
+/**
+ * answer_view_open - Make the answer's text read as the debugger wrote it
+ * to its end: the text, the newest cut lines, the line that has no end yet.
+ *
+ * What the user gets: a prompt behind an answer that filled its bound is
+ * still seen, so the request ends when the debugger is done, not at the
+ * deadline.  The text a step reads is never the view.
+ * Return: the text's own length, for answer_view_close.
+ */
+static size_t answer_view_open(E_D_REQ_QUEUE *rq)
+{
+	size_t keep = rq->ans.len, at = window_view_start(rq);
+
+	answer_view_add(&rq->ans, rq->seam, rq->seam_len);
+	if (rq->win)
+		answer_view_add(&rq->ans, rq->win + at, rq->win_len - at);
+	if (rq->tail_fate != LINE_CLAIMED)
+		answer_view_add(&rq->ans, rq->tail, rq->tail_len);
+	return keep;
+}
+
+/** answer_view_close - Take the view away: the text is as it was. */
+static void answer_view_close(E_D_REQ_QUEUE *rq, size_t keep)
+{
+	rq->ans.len = keep;
+	if (rq->ans.text)
+		rq->ans.text[keep] = '\0';
+}
+
+/**
+ * answer_cut_prompt - The prompt that ended the answer is not part of it:
+ * say how much of it lies in the text, and take what lay in the cut lines
+ * out of the count of dropped bytes.
+ * @prompt_len: the bytes of prompt at the end of what the end test saw.
+ * Return: the bytes of the prompt to cut from the text.
+ */
+static size_t answer_cut_prompt(E_D_REQ_QUEUE *rq, size_t prompt_len)
+{
+	size_t in_window = prompt_len < rq->win_len ? prompt_len : rq->win_len;
+	size_t in_seam = prompt_len - in_window < rq->seam_len
+	                 ? prompt_len - in_window : rq->seam_len;
+	size_t at, content = 0;
+
+	for (at = rq->win_len - in_window; at < rq->win_len; at++)
+		if (rq->win[at] != '\n')
+			content++;
+	for (at = rq->seam_len - in_seam; at < rq->seam_len; at++)
+		if (rq->seam[at] != '\n')
+			content++;
+	rq->ans.dropped -= content < rq->ans.dropped ? content : rq->ans.dropped;
+	return prompt_len - in_window - in_seam;
+}
+
+/** answer_forget - The answer so far, and the cut lines behind it, are no more. */
+static void answer_forget(E_D_REQ_QUEUE *rq)
+{
+	answer_clear(&rq->ans);
+	window_clear(rq);
 }
 
 /* ---- the queue ---- */
@@ -258,6 +540,7 @@ void e_d_req_free(E_D_REQ_QUEUE *rq)
 {
 	answer_clear(&rq->ans);
 	free(rq->tail);
+	free(rq->win);
 	memset(rq, 0, sizeof *rq);
 }
 
@@ -376,8 +659,7 @@ static void answer_join_waiting_errors(E_D_ANSWER *a, const E_D_REQ_IO *io)
 		return;
 	while (taken < E_D_REQ_ANSWER_MAX &&
 	       (n = io->errors_waiting(buf, sizeof buf, io->io)) > 0) {
-		answer_append(a, buf, n);
-		answer_append_err(a, buf, n);
+		answer_append_errors(a, buf, n);
 		a->error = 1;
 		taken += n;
 	}
@@ -415,8 +697,8 @@ static int request_start(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io)
 	rq->late_ctx = NULL;
 	rq->prompt_seen = NULL;
 	rq->sent_ms = io->now_ms(io->io);
-	answer_clear(&rq->ans);
-	tail_clear(rq);
+	answer_forget(rq);
+	line_reset(rq);
 	world_arm(io, E_D_TIMER_QUIET, E_D_REQ_QUIET_MS);
 	world_arm(io, E_D_TIMER_DEADLINE, (long)rq->deadline_s * MS_PER_S);
 	return 1;
@@ -448,8 +730,9 @@ static int request_end_head(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io,
 	int verdict = E_D_STEP_STOP;
 
 	memset(&rq->ans, 0, sizeof rq->ans);
-	tail_clear(rq);
-	rq->late_fn = head->late_fn;        /* the command's text is not needed */
+	window_clear(rq);
+	line_reset(rq);
+	rq->late_fn = head->late_fn;      /* the command's text is not needed */
 	rq->late_ctx = head->late_ctx;
 	if (how == E_D_REQ_OTHER_PROMPT)
 		snprintf(rq->owed_cmd, sizeof rq->owed_cmd, "%s", head->cmd);
@@ -597,7 +880,7 @@ static void prompt_candidate(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io)
 		row = io->other_prompt(&rq->ans, &len, io->io);
 	if (row) {
 		rq->prompt_seen = row;
-		rq->prompt_seen_at = rq->ans.len;
+		rq->prompt_seen_at = rq->bytes_seen;
 		world_arm(io, E_D_TIMER_QUIET, E_D_REQ_PROMPT_MS);
 	} else if (rq->prompt_seen) {
 		rq->prompt_seen = NULL;
@@ -617,21 +900,19 @@ static void prompt_candidate(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io)
 static int answer_is_whole(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io,
                            size_t *prompt_len)
 {
-	size_t keep = rq->ans.len;
+	size_t keep = answer_view_open(rq);
 	int whole;
 
-	answer_append_unfinished(&rq->ans, rq->tail, rq->tail_len);
 	*prompt_len = 0;
 	whole = io->answer_ended(&rq->ans, prompt_len, io->io);
-	if (whole) {
-		tail_clear(rq);
-		return 1;
-	}
-	prompt_candidate(rq, io);
-	rq->ans.len = keep;
-	if (rq->ans.text)
-		rq->ans.text[keep] = '\0';
-	return 0;
+	if (!whole)
+		prompt_candidate(rq, io);
+	answer_view_close(rq, keep);
+	if (!whole)
+		return 0;
+	answer_commit_tail(rq);
+	*prompt_len = answer_cut_prompt(rq, *prompt_len);
+	return 1;
 }
 
 const char *e_d_req_marker_in(const char *text, const char *marker)
@@ -687,10 +968,9 @@ static int text_after_last(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io,
                            E_D_ANSWER *out)
 {
 	size_t mlen = strlen(resync_marker(rq, io));
-	size_t keep = rq->ans.len;
+	size_t keep = answer_view_open(rq);
 	const char *p, *last = NULL;
 
-	answer_append_unfinished(&rq->ans, rq->tail, rq->tail_len);
 	if (rq->ans.text) {
 		for (p = resync_marker_at(rq, io, rq->ans.text); p;
 		     p = resync_marker_at(rq, io, p + 1))
@@ -699,9 +979,7 @@ static int text_after_last(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io,
 	memset(out, 0, sizeof *out);
 	if (last)
 		answer_append(out, last + mlen, strlen(last + mlen));
-	rq->ans.len = keep;
-	if (rq->ans.text)
-		rq->ans.text[keep] = '\0';
+	answer_view_close(rq, keep);
 	return last != NULL;
 }
 
@@ -729,8 +1007,12 @@ static int resync_is_over(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io)
  */
 static void resync_drop_old_lines(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io)
 {
-	if (!rq->ans.text || !resync_marker_at(rq, io, rq->ans.text))
-		answer_clear(&rq->ans);
+	size_t keep = answer_view_open(rq);
+	int has_marker = rq->ans.text && resync_marker_at(rq, io, rq->ans.text);
+
+	answer_view_close(rq, keep);
+	if (!has_marker)
+		answer_forget(rq);
 }
 
 /**
@@ -744,13 +1026,10 @@ static void resync_drop_old_lines(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io)
  */
 static void resync_candidate(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io)
 {
-	size_t keep = rq->ans.len;
+	size_t keep = answer_view_open(rq);
 
-	answer_append_unfinished(&rq->ans, rq->tail, rq->tail_len);
 	prompt_candidate(rq, io);
-	rq->ans.len = keep;
-	if (rq->ans.text)
-		rq->ans.text[keep] = '\0';
+	answer_view_close(rq, keep);
 }
 
 /** resync_finish - The debugger is back in step: the next command may go. */
@@ -759,9 +1038,58 @@ static void resync_finish(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io)
 	rq->prompt_seen = NULL;
 	rq->resync = 0;
 	rq->owed_cmd[0] = '\0';
-	answer_clear(&rq->ans);
-	tail_clear(rq);
+	answer_forget(rq);
+	line_reset(rq);
 	resync_drop_waiting_errors(io);
+}
+
+/**
+ * line_deliver_overlong - The line the world claimed ended: hand it its head
+ * and the number of bytes after the head that were not kept.
+ *
+ * What the user gets: a stop report or a notice of any length is still
+ * known to have come, and by how much it passed the bound, instead of its
+ * tail being read as a line of its own.
+ */
+static void line_deliver_overlong(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io)
+{
+	if (io->deliver_overlong)
+		io->deliver_overlong(tail_text(rq), rq->tail_len, rq->tail_over,
+		                     io->io);
+}
+
+/**
+ * tail_full - The line has passed E_D_REQ_LINE_MAX bytes: decide, once and
+ * by those bytes, what it is.
+ *
+ * Every line below the bound is judged by the world at its end, by all its
+ * bytes; one above it is judged here by the first E_D_REQ_LINE_MAX, which is
+ * all any line is judged by today.  A line the world claims is held as its
+ * head only and goes out as over-long; any other joins the answer whole,
+ * fragment by fragment.  Either way its later bytes are never taken for the
+ * start of a line.
+ */
+static void tail_full(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io)
+{
+	if (rq->tail_fate == LINE_OPEN)
+		rq->tail_fate = world_claims_line(io, tail_text(rq)) ? LINE_CLAIMED
+		                                                     : LINE_KEPT;
+	if (rq->tail_fate == LINE_KEPT)
+		tail_move_to_answer(rq);
+}
+
+/**
+ * line_byte - Take one byte of a line that has not ended.
+ */
+static void line_byte(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io, char c)
+{
+	if (rq->tail_len >= E_D_REQ_LINE_MAX)
+		tail_full(rq, io);
+	if (rq->tail_fate == LINE_CLAIMED) {
+		rq->tail_over++;
+		return;
+	}
+	tail_add(rq, c);
 }
 
 /**
@@ -771,14 +1099,20 @@ static void resync_finish(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io)
  */
 static int line_complete(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io)
 {
-	if (world_claims_line(io, tail_text(rq))) {
+	if (rq->tail_fate == LINE_CLAIMED) {
+		line_deliver_overlong(rq, io);
+		line_reset(rq);
+		return 0;
+	}
+	if (rq->tail_fate == LINE_OPEN && world_claims_line(io, tail_text(rq))) {
 		if (io->deliver_async)
 			io->deliver_async(tail_text(rq), io->io);
-		tail_clear(rq);
+		line_reset(rq);
 		return 0;
 	}
 	tail_add(rq, '\n');
 	tail_move_to_answer(rq);
+	line_reset(rq);
 	return 1;
 }
 
@@ -816,7 +1150,7 @@ static void take_unfinished(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io)
 {
 	size_t prompt_len;
 
-	if (rq->tail_len == 0)
+	if (rq->tail_len == 0 || rq->tail_fate == LINE_CLAIMED)
 		return;
 	if (rq->resync) {
 		if (resync_is_over(rq, io))
@@ -844,13 +1178,12 @@ size_t e_d_req_feed(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io, const char *bytes,
 	for (i = 0; i < n; i++) {
 		if (!engine_owns_output(rq))
 			return i;
+		rq->bytes_seen++;
 		if (bytes[i] == '\n') {
 			take_line_end(rq, io);          /* the line end is not text */
 			continue;
 		}
-		tail_add(rq, bytes[i]);
-		if (rq->tail_len >= E_D_REQ_LINE_MAX)
-			tail_move_to_answer(rq);
+		line_byte(rq, io, bytes[i]);
 	}
 	if (engine_owns_output(rq))
 		take_unfinished(rq, io);
@@ -865,16 +1198,15 @@ void e_d_req_feed_errors(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io,
 	if (rq->gone || rq->resync || n == 0)
 		return;
 	if (rq->inflight) {
-		answer_append(&rq->ans, bytes, n);
-		answer_append_err(&rq->ans, bytes, n);
+		rq->bytes_seen += n;
+		answer_append_errors(&rq->ans, bytes, n);
 		rq->ans.error = 1;
 		return;
 	}
 	if (!rq->late_fn)
 		return;
 	memset(&err, 0, sizeof err);
-	answer_append(&err, bytes, n);
-	answer_append_err(&err, bytes, n);
+	answer_append_errors(&err, bytes, n);
 	err.error = 1;
 	rq->late_fn(&err, rq->late_ctx);
 	answer_clear(&err);
@@ -905,8 +1237,7 @@ static void waiting_show(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io)
  */
 static int prompt_unchanged(const E_D_REQ_QUEUE *rq)
 {
-	return rq->prompt_seen &&
-	       rq->ans.len + rq->tail_len == rq->prompt_seen_at;
+	return rq->prompt_seen && rq->bytes_seen == rq->prompt_seen_at;
 }
 
 /**
@@ -974,9 +1305,15 @@ static void prompt_verdict_request(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io)
 	size_t len = 0;
 	int verdict;
 
-	tail_move_to_answer(rq);
-	if (io->other_prompt)
+	size_t keep;
+
+	answer_commit_tail(rq);
+	if (io->other_prompt) {
+		keep = answer_view_open(rq);
 		io->other_prompt(&rq->ans, &len, io->io);
+		answer_view_close(rq, keep);
+	}
+	len = answer_cut_prompt(rq, len);
 	verdict = request_end_head(rq, io, E_D_REQ_OTHER_PROMPT, len, row);
 	if (verdict == E_D_STEP_STOP || verdict == E_D_STEP_STOP_SAID) {
 		prompt_strand(rq, io, verdict == E_D_STEP_STOP);
@@ -995,8 +1332,8 @@ static void prompt_verdict_resync(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io)
 	rq->at_prompt = rq->prompt_seen;
 	rq->prompt_seen = NULL;
 	rq->resync = 0;
-	answer_clear(&rq->ans);
-	tail_clear(rq);
+	answer_forget(rq);
+	line_reset(rq);
 	prompt_strand(rq, io, 1);
 }
 
@@ -1082,8 +1419,8 @@ static void resync_begin(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io)
 		return;
 	}
 	rq->resync = 1;
-	answer_clear(&rq->ans);
-	tail_clear(rq);
+	answer_forget(rq);
+	line_reset(rq);
 }
 
 /* What a cancel keeps of each request: who to tell, not the command, so the
@@ -1123,14 +1460,15 @@ void e_d_req_cancel(E_D_REQ_QUEUE *rq, const E_D_REQ_IO *io, E_D_REQ_END why)
 
 		snprintf(rq->owed_cmd, sizeof rq->owed_cmd, "%s", head_cmd);
 		cancel_say(rq, io, why, head_cmd);
-		tail_move_to_answer(rq);        /* the owner sees all that came */
+		answer_commit_tail(rq);         /* the owner sees all that came */
 		first = rq->ans;
 		memset(&rq->ans, 0, sizeof rq->ans);
+		window_clear(rq);
 	}
 	world_disarm_all(io);
 	rq->head = rq->n = rq->inflight = rq->waiting_shown = 0;
 	rq->late_fn = NULL;
-	tail_clear(rq);
+	line_reset(rq);
 	rq->closing = 1;
 	if (was_inflight && why != E_D_REQ_GONE && world_can_settle(io))
 		resync_begin(rq, io);

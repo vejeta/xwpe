@@ -210,6 +210,10 @@ static void e_d_end_forget(void);               /* how the last debugger ended *
 static int  e_d_ga_sync_runs(void);          /* a change is told while it runs */
 static int  e_d_ga_refused(FENSTER *f);      /* a command waits for an answer */
 static void e_d_ga_forget(void);             /* the session ends */
+static void e_d_gm_release(void);            /* MI's records are given back */
+static int  e_d_gm_end_owed(void);           /* a line too long ends the session */
+static void e_d_gm_deliver_overlong(const char *head, size_t kept,
+                                    size_t dropped, void *io);   /* (below) */
 static void e_d_ga_run_begins(void);         /* the program runs again */
 static int  e_d_ga_pause_takes_sync(FENSTER *f);
 static void e_d_ga_owe_settle(int owed);     /* interrupts gdb may answer */
@@ -396,6 +400,16 @@ static char e_d_last_cmd[E_D_RUN_AGAIN_MAX];
 #define E_D_GDBMI_UNKNOWN_FMT \
  " XWPE_GDB_INTERFACE=%.40s is neither mi nor cli: gdb uses its line interface"
 #define E_D_GDBMI_SAY_MAX      192
+/* The command a sentence about gdb's answer names: its first bytes. */
+#define E_D_GDBMI_SHOWN_MAX    96
+/* What the user reads when gdb wrote a line the editor does not read: its
+   size and the bound, and what the editor did about it. */
+#define E_D_GDBMI_LONG_ENDS_FMT \
+ "gdb wrote a record of %lu bytes, more than the %d the editor reads: the session is ended"
+#define E_D_GDBMI_LONG_DROPS_FMT \
+ "gdb wrote a notice of %lu bytes, more than the %d the editor reads: it is not shown"
+/* What the Watches window shows for a value of gdb that was not read. */
+#define E_D_GDBMI_UNREAD_ROW_FMT "= <%s>"
 #define E_D_GDBMI_CONSOLE_HEAD "-interpreter-exec console \""
 #define E_D_GDBMI_CONSOLE_TAIL "\""
 #define E_D_GDBMI_MI_LEAD      '-'
@@ -425,6 +439,10 @@ static struct
  int token;                  /* the number the last command was given */
  int pending;                /* the number of the engine's command in flight */
  char say[E_D_GDBMI_SAY_MAX];   /* what the start says on the status row */
+ char cmd[E_D_GDBMI_SHOWN_MAX]; /* the command in flight, for the sentences */
+ int end_owed;               /* a record too long to read ends the session,
+                                at the next place that may end it */
+ int long_said;              /* a long line that is dropped was said once */
 } e_d_mi;
 
 /**
@@ -4091,6 +4109,7 @@ int e_d_quit_basic(FENSTER *f)
  e_d_said_once_forget();
  e_d_jdb_pause_forget();
  e_d_ga_forget();
+ e_d_gm_release();
  e_d_gj_forget_events();
  e_d_run_forget();
  e_d_session_forget();
@@ -19083,6 +19102,8 @@ static void e_d_ga_on_answer(int fd, void *data)
  else
   e_d_ga_feed(buf, (size_t)n);
  e_d_ga_after_engine();
+ if (e_d_gdbmi_on())
+  e_d_gm_end_owed();
 }
 
 /**
@@ -19182,6 +19203,8 @@ static void e_d_ga_world(void)
  e_d_ga.io.other_prompt = e_d_ga_other_prompt;
  e_d_ga.io.line_is_async = e_d_ga.be->line_is_async;
  e_d_ga.io.deliver_async = e_d_ga.be->deliver_async;
+ if (e_d_gdbmi_on())
+  e_d_ga.io.deliver_overlong = e_d_gm_deliver_overlong;
  e_d_ga.io.now_ms = e_d_ga_now_ms;
  e_d_ga.io.arm_timer = e_d_ga_arm_timer;
  e_d_ga.io.waiting = e_d_ga_waiting;
@@ -20697,6 +20720,8 @@ struct e_d_ga_ctx
  char file[E_D_LINE_MAX];
  int where_rows;             /* rows `where` answered */
  int no_stack;               /* `where` said the program has no stack */
+ int unreadable;             /* gdb's frames were not read: the stop is marked
+                                from its own record, the session goes on */
  int pause_frame;            /* after Pause, the frame to select, or 0 */
  int stack_wanted;           /* the Stack window is open: ask its rows */
  char *stack;                /* gdb's `bt` answer */
@@ -21827,7 +21852,8 @@ static void e_d_gs_stop_finished(const E_D_CHAIN_END *end, void *ctx)
   e_d_gs_free(st);
   return;
  }
- if (st->no_stack || (st->need_where && st->where_rows == 0) ||
+ if (st->no_stack ||
+     (st->need_where && st->where_rows == 0 && !st->unreadable) ||
      e_d_gs_show_windows(st) < 0)
  {
   e_d_gs_say_no_stack(st);
@@ -26857,6 +26883,12 @@ static const E_D_CLI *e_d_cli_of(int type)
 #define E_D_GDBMI_READS_PER_WAKE 16
 #define E_D_GDBMI_ROWS_MAX       65536   /* the Stack window's text */
 
+/* The longest record the reader holds, its line end and the prompt that
+   follows it fit one answer of the request engine, so a record within the
+   reader's bound is never cut by the engine's: the two bounds cannot drift. */
+typedef char e_d_gdbmi_record_fits_an_answer[
+ (E_GDBMI_RECORD_MAX + E_D_REQ_LINE_MAX <= E_D_REQ_ANSWER_MAX) ? 1 : -1];
+
 /* One record at a time is read; the Stack window's frames wait in the
    second while their arguments are asked. */
 static E_GDBMI_RECORD e_d_gdbmi_rec;
@@ -26885,6 +26917,7 @@ static int e_d_gm_send(const char *cmd, void *io)
  int ret = e_d_ga_send(cmd, io);
 
  e_d_mi.pending = e_d_mi.token;
+ WPE_FMT_SHOWN(e_d_mi.cmd, "%s", cmd);
  return(ret);
 }
 
@@ -26908,6 +26941,8 @@ static int e_d_gm_line_is_async(const char *line, void *io)
  return(e_gdbmi_line_is_async(line, e_d_mi.pending));
 }
 
+static int e_d_gm_read_line(const char *line, E_GDBMI_RECORD *r);   /* (below) */
+
 /**
  * e_d_gm_deliver_async - Take such a line into the session, so a stop or a
  * late error read meanwhile is known to it.
@@ -26915,18 +26950,150 @@ static int e_d_gm_line_is_async(const char *line, void *io)
 static void e_d_gm_deliver_async(const char *line, void *io)
 {
  (void)io;
- if (e_gdbmi_parse_line(line, &e_d_gdbmi_rec) == E_GDBMI_OK)
+ if (e_d_gm_read_line(line, &e_d_gdbmi_rec))
   e_ds_take_mi_record(&e_d_session, &e_d_gdbmi_rec);
 }
 
 /**
- * e_d_gm_result - The result record of the command an answer is for.
- * @ans: the answer; @r: receives it.
- * Return: 1 when the answer holds it.
+ * e_d_gm_read_line - Read one line of gdb's output, the driver's one reader
+ * of a line.
+ * @line: the line, '\0'-terminated; @r: receives its record.
+ * Return: 1 when the line is a record.
  */
-static int e_d_gm_result(const E_D_ANSWER *ans, E_GDBMI_RECORD *r)
+static int e_d_gm_read_line(const char *line, E_GDBMI_RECORD *r)
 {
- return(e_gdbmi_parse_result(ans->text, e_d_mi.pending, r) == E_GDBMI_OK);
+ return(e_gdbmi_parse_line(line, r) == E_GDBMI_OK);
+}
+
+/**
+ * e_d_gm_read_answer - Read the result of the command in flight out of its
+ * answer, the driver's one reader of a result.
+ * @ans: the answer; @r: receives the record.
+ * Return: a record, gdb's refusal, or why there is none: an answer that is
+ * not read is never taken for "gdb has no such thing".
+ */
+static E_GDBMI_READ e_d_gm_read_answer(const E_D_ANSWER *ans,
+                                       E_GDBMI_RECORD *r)
+{
+ return(e_gdbmi_read_result(ans->text, ans->len, ans->dropped,
+                            e_d_mi.pending, r));
+}
+
+/**
+ * e_d_gm_lost_something - Did the answer fail because part of it was lost,
+ * not because gdb wrote no record?
+ * @rd: what reading gave.
+ * Return: 1 for an answer too long, too deep or with no memory to read it.
+ */
+static int e_d_gm_lost_something(const E_GDBMI_READ *rd)
+{
+ return(rd->how == E_GDBMI_READ_UNREADABLE && rd->why != E_GDBMI_ERR_SYNTAX);
+}
+
+/**
+ * e_d_gm_unreadable_words - The sentence for an answer that was not read.
+ * @rd: what reading gave; @words, @n: where it goes.
+ */
+static void e_d_gm_unreadable_words(const E_GDBMI_READ *rd, char *words,
+                                    size_t n)
+{
+ e_gdbmi_read_words(words, n, rd, e_d_mi.cmd);
+}
+
+/**
+ * e_d_gm_say_unreadable - Tell the user, on the status row, that gdb's
+ * answer was lost and how long it was, so what is missing is not taken for
+ * a program that has nothing to show.
+ * @rd: what reading gave.
+ */
+static void e_d_gm_say_unreadable(const E_GDBMI_READ *rd)
+{
+ char words[E_D_GDBMI_SAY_MAX];
+
+ if (!e_d_gm_lost_something(rd))
+  return;
+ e_d_gm_unreadable_words(rd, words, sizeof words);
+ e_d_ga_notice(words, NULL);
+}
+
+/**
+ * e_d_gm_line_ends_session - Is the line a stop or an answer, whose loss
+ * leaves the editor not knowing where, or whether, the program is?
+ * @head: the start of the line.
+ */
+static int e_d_gm_line_ends_session(const char *head)
+{
+ while (*head >= '0' && *head <= '9')
+  head++;
+ return(*head == '*' || *head == '^');
+}
+
+/**
+ * e_d_gm_overlong_line - gdb wrote a line the editor cannot read whole.
+ * @head, @kept, @dropped: its start and what was not kept; @limit: the
+ * longest line the reader that met it takes.
+ *
+ * A stop or an answer that long ends the session, saying why, since the
+ * editor cannot know where the program is; any other line (a notice, gdb's
+ * words) is dropped, said once in a session.
+ */
+static void e_d_gm_overlong_line(const char *head, size_t kept, size_t dropped,
+                                 int limit)
+{
+ char words[E_D_GDBMI_SAY_MAX];
+ unsigned long bytes = (unsigned long)(kept + dropped);
+
+ if (e_d_gm_line_ends_session(head))
+ {
+  WPE_FMT_SHOWN(words, E_D_GDBMI_LONG_ENDS_FMT, bytes, limit);
+  e_d_ga_notice(words, NULL);
+  e_d_mi.end_owed = 1;
+  return;
+ }
+ if (e_d_mi.long_said)
+  return;
+ e_d_mi.long_said = 1;
+ WPE_FMT_SHOWN(words, E_D_GDBMI_LONG_DROPS_FMT, bytes, limit);
+ e_d_ga_notice(words, NULL);
+}
+
+/**
+ * e_d_gm_deliver_overlong - The request engine met a line of gdb's that is
+ * the editor's (a stop, a notice) and longer than the engine holds.
+ * @io: unused.
+ */
+static void e_d_gm_deliver_overlong(const char *head, size_t kept,
+                                    size_t dropped, void *io)
+{
+ (void)io;
+ e_d_gm_overlong_line(head, kept, dropped, E_D_REQ_LINE_MAX);
+}
+
+/**
+ * e_d_gm_end_owed - End the session when a line too long to read asked for
+ * it, at a place that may end it.
+ * Return: 1 when the session ended.
+ */
+static int e_d_gm_end_owed(void)
+{
+ if (!e_d_mi.end_owed)
+  return(0);
+ e_d_mi.end_owed = 0;
+ e_d_quit(e_d_ga_window());
+ return(1);
+}
+
+/**
+ * e_d_gm_release - The session ended: give back what the two records and
+ * the run's line grew to.
+ */
+static void e_d_gm_release(void)
+{
+ e_gdbmi_record_free(&e_d_gdbmi_rec);
+ e_gdbmi_record_free(&e_d_gdbmi_frames_rec);
+ e_gdbmi_split_free(&e_d_gm.split);
+ e_d_mi.end_owed = 0;
+ e_d_mi.long_said = 0;
 }
 
 /**
@@ -26943,8 +27110,9 @@ static int e_d_gm_is_done(const E_GDBMI_RECORD *r)
  */
 static int e_d_gm_refused_words(const E_D_ANSWER *ans, char *words, size_t n)
 {
- if (!e_d_gm_result(ans, &e_d_gdbmi_rec)
-     || strcmp(e_d_gdbmi_rec.klass, E_D_GDBMI_CLASS_ERROR))
+ E_GDBMI_READ rd = e_d_gm_read_answer(ans, &e_d_gdbmi_rec);
+
+ if (rd.how != E_GDBMI_READ_REFUSED)
   return(0);
  e_ds_take_mi_record(&e_d_session, &e_d_gdbmi_rec);
  snprintf(words, n, "%s", e_d_session.last_error);
@@ -26984,8 +27152,11 @@ static void e_d_gm_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
  */
 static int e_d_gm_brk_set_id(const E_D_ANSWER *ans)
 {
- if (!e_d_gm_result(ans, &e_d_gdbmi_rec) || !e_d_gm_is_done(&e_d_gdbmi_rec))
-  return(0);
+ E_GDBMI_READ rd = e_d_gm_read_answer(ans, &e_d_gdbmi_rec);
+
+ e_d_gm_say_unreadable(&rd);
+ if (rd.how == E_GDBMI_READ_UNREADABLE || !e_d_gm_is_done(&e_d_gdbmi_rec))
+  return(E_D_GB_ID_UNKNOWN);
  return(e_gdbmi_number(e_gdbmi_get(&e_d_gdbmi_rec, "bkpt.number"),
                        E_D_GDBMI_DECIMAL, 0));
 }
@@ -26998,9 +27169,21 @@ static int e_d_gm_brk_set_id(const E_D_ANSWER *ans)
 static void e_d_gm_brk_verdict(int i, int id, const E_D_ANSWER *ans)
 {
  E_DS_BRK *b;
+ E_GDBMI_READ rd = e_d_gm_read_answer(ans, &e_d_gdbmi_rec);
+ char words[E_D_GDBMI_SAY_MAX];
 
  e_ds_set_brk(&e_d_session, i, e_d_sbrpts[i], e_d_ybrpts[i]);
- if (i >= E_DS_BRKS_MAX || !e_d_gm_result(ans, &e_d_gdbmi_rec)
+ if (e_d_gm_lost_something(&rd))
+ {
+  /* An answer that was lost is no refusal: the breakpoint stays hollow,
+     with no number, so it is taken off again by its place, and the
+     session goes on. */
+  e_d_gm_unreadable_words(&rd, words, sizeof words);
+  e_d_nrbrpts[i] = E_D_GB_ID_UNKNOWN;
+  e_d_brk_set_state(i, E_D_BRK_REFUSED, words);
+  return;
+ }
+ if (i >= E_DS_BRKS_MAX || rd.how == E_GDBMI_READ_UNREADABLE
      || !e_ds_take_mi_brk_result(&e_d_session, i, &e_d_gdbmi_rec))
  {
   e_d_nrbrpts[i] = 0;
@@ -27104,9 +27287,12 @@ static int e_d_gm_feature_missing(const char *name)
 static int e_d_gm_features_answered(E_D_REQ_END how, E_D_ANSWER *ans,
                                     void *ctx)
 {
+ E_GDBMI_READ rd = e_d_gm_read_answer(ans, &e_d_gdbmi_rec);
+
  (void)how;
  (void)ctx;
- if (!e_d_gm_result(ans, &e_d_gdbmi_rec) || !e_d_gm_is_done(&e_d_gdbmi_rec))
+ e_d_gm_say_unreadable(&rd);
+ if (rd.how == E_GDBMI_READ_UNREADABLE || !e_d_gm_is_done(&e_d_gdbmi_rec))
   return(e_d_gm_feature_missing(E_D_GDBMI_FEATURES));
  if (!e_gdbmi_list_has(&e_d_gdbmi_rec, E_D_GDBMI_FEATURES,
                        E_D_GDBMI_FEATURE_PENDING))
@@ -27280,30 +27466,23 @@ static int e_d_gm_frames_cmd(char *cmd, size_t n, void *ctx)
 }
 
 /**
- * e_d_gm_frames_answered - The frames of the stop: the mark goes to the
- * innermost one whose source is here, and after Pause that frame becomes
- * gdb's selected one, so the watches read the user's locals.
+ * e_d_gm_mark_from_session - Mark the stop on the innermost frame the
+ * session holds whose source is here, and after Pause make that frame gdb's
+ * selected one, so the watches read the user's locals.
+ * @st: the stop's context.
  */
-static int e_d_gm_frames_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+static void e_d_gm_mark_from_session(E_D_GA_CTX *st)
 {
- E_D_GA_CTX *st = ctx;
  const E_DS_FRAME *fr;
  int m;
 
- (void)how;
- if (!e_d_gm_result(ans, &e_d_gdbmi_rec) || !e_d_gm_is_done(&e_d_gdbmi_rec))
- {
-  st->no_stack = 1;
-  return(E_D_STEP_STOP);
- }
- e_ds_take_mi_record(&e_d_session, &e_d_gdbmi_rec);
  st->where_rows = e_d_session.nframes;
  e_d_where_frame = 0;
  m = e_d_session.marked_frame;
  if (m < 0 || m >= e_d_session.nframes)
  {
   st->line = -1;
-  return(E_D_STEP_NEXT);
+  return;
  }
  fr = &e_d_session.frames[m];
  st->line = fr->line;
@@ -27311,6 +27490,35 @@ static int e_d_gm_frames_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  e_d_where_frame = m;
  if (m > 0 && e_d_run.pause != E_D_PAUSE_NONE)
   st->pause_frame = m;
+}
+
+/**
+ * e_d_gm_frames_answered - gdb answered the frames of the stop.  Read, they
+ * mark the innermost one with source here.  Refused, the program has no
+ * stack: the session ends as it always did.  Not read, the user is told
+ * how long the answer was and the stop is marked from the stop's own
+ * record, which names the file and the line; the session goes on.
+ */
+static int e_d_gm_frames_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+ E_GDBMI_READ rd = e_d_gm_read_answer(ans, &e_d_gdbmi_rec);
+
+ (void)how;
+ if (rd.how == E_GDBMI_READ_UNREADABLE && e_d_gm_lost_something(&rd))
+ {
+  e_d_gm_say_unreadable(&rd);
+  st->unreadable = 1;
+  e_d_gm_mark_from_session(st);
+  return(E_D_STEP_NEXT);
+ }
+ if (rd.how != E_GDBMI_READ_RECORD || !e_d_gm_is_done(&e_d_gdbmi_rec))
+ {
+  st->no_stack = 1;
+  return(E_D_STEP_STOP);
+ }
+ e_ds_take_mi_record(&e_d_session, &e_d_gdbmi_rec);
+ e_d_gm_mark_from_session(st);
  return(E_D_STEP_NEXT);
 }
 
@@ -27350,24 +27558,51 @@ static void e_d_gm_stack_rows(E_D_GA_CTX *st, const E_GDBMI_RECORD *args)
 }
 
 /**
+ * e_d_gm_stack_says - The Stack window's frames were not read: say how long
+ * the answer was on the status row, and give the window that sentence as its
+ * one row, so the window is not taken for a program that is gone.
+ * @st: the stop's context; @rd: what reading gave.
+ */
+static void e_d_gm_stack_says(E_D_GA_CTX *st, const E_GDBMI_READ *rd)
+{
+ char words[E_D_GDBMI_SAY_MAX];
+
+ e_d_gm_unreadable_words(rd, words, sizeof words);
+ e_d_ga_notice(words, NULL);
+ FREE(st->stack);
+ st->stack = wpe_fmt_dup("%s\n", words);
+}
+
+/**
  * e_d_gm_stack_answered - The Stack window's frames, then their arguments:
- * the rows read as gdb's "bt" prints them.
+ * the rows read as gdb's "bt" prints them.  Frames that were not read give
+ * the window one row that says so, and the session goes on; arguments that
+ * were not read leave the rows without them.
  */
 static int e_d_gm_stack_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 {
  E_D_GA_CTX *st = ctx;
+ E_GDBMI_READ rd;
 
  (void)how;
  if (!st->mi_frames)
  {
-  if (!e_d_gm_result(ans, &e_d_gdbmi_frames_rec)
+  rd = e_d_gm_read_answer(ans, &e_d_gdbmi_frames_rec);
+  if (e_d_gm_lost_something(&rd))
+  {
+   e_d_gm_stack_says(st, &rd);
+   return(E_D_STEP_NEXT);
+  }
+  if (rd.how == E_GDBMI_READ_UNREADABLE
       || !e_d_gm_is_done(&e_d_gdbmi_frames_rec))
    return(E_D_STEP_NEXT);
   st->mi_frames = 1;
   return(E_D_STEP_AGAIN);
  }
  st->mi_frames = 0;
- if (e_d_gm_result(ans, &e_d_gdbmi_rec) && e_d_gm_is_done(&e_d_gdbmi_rec))
+ rd = e_d_gm_read_answer(ans, &e_d_gdbmi_rec);
+ e_d_gm_say_unreadable(&rd);
+ if (rd.how != E_GDBMI_READ_UNREADABLE && e_d_gm_is_done(&e_d_gdbmi_rec))
   e_d_gm_stack_rows(st, &e_d_gdbmi_rec);
  else
   e_d_gm_stack_rows(st, NULL);
@@ -27396,8 +27631,16 @@ static char *e_d_gm_watch_value(const E_D_ANSWER *ans)
  const char *value;
  char *text;
  size_t n;
+ E_GDBMI_READ rd = e_d_gm_read_answer(ans, &e_d_gdbmi_rec);
+ char words[E_D_GDBMI_SAY_MAX];
 
- if (!e_d_gm_result(ans, &e_d_gdbmi_rec))
+ if (e_d_gm_lost_something(&rd))
+ {
+  /* The session goes on and the row says why it has no value. */
+  e_gdbmi_read_value_words(words, sizeof words, &rd);
+  return(wpe_fmt_dup(E_D_GDBMI_UNREAD_ROW_FMT, words));
+ }
+ if (rd.how == E_GDBMI_READ_UNREADABLE)
   return(NULL);
  value = e_gdbmi_get(&e_d_gdbmi_rec, "value");
  if (!value)
@@ -27491,7 +27734,7 @@ static const E_D_STEP e_d_gdbmi_go_steps[] =
  */
 static void e_d_gm_begin(void)
 {
- e_gdbmi_split_init(&e_d_gm.split);
+ e_gdbmi_split_reset(&e_d_gm.split);
  e_d_gm.stop_seen = 0;
  e_d_gm.run_failed = 0;
  e_d_gm.finished = 0;
@@ -27569,7 +27812,7 @@ static int e_d_gm_take_line(const char *line)
 
  if (e_gdbmi_is_prompt(line, strlen(line)))
   return(e_d_gm.stop_seen || e_d_gm.run_failed);
- if (e_gdbmi_parse_line(line, r) != E_GDBMI_OK)
+ if (!e_d_gm_read_line(line, r))
   return(0);
  if (r->kind == E_GDBMI_K_EXEC && !strcmp(r->klass, E_D_GDBMI_CLASS_STOP))
   e_d_gm_take_stop(r);
@@ -27589,12 +27832,14 @@ static int e_d_gm_take_line(const char *line)
 static int e_d_gm_take_bytes(const char *buf, size_t n)
 {
  const char *line;
- size_t used = 0;
+ size_t used = 0, len, dropped;
  int got, ended = 0;
 
- while ((got = e_gdbmi_split_next(&e_d_gm.split, buf, n, &used, &line))
-        != E_GDBMI_SPLIT_NEED_MORE)
-  if (got == E_GDBMI_SPLIT_LINE && !ended && e_d_gm_take_line(line))
+ while ((got = e_gdbmi_split_next(&e_d_gm.split, buf, n, &used, &line, &len,
+                                  &dropped)) != E_GDBMI_SPLIT_NEED_MORE)
+  if (got == E_GDBMI_SPLIT_OVERLONG)
+   e_d_gm_overlong_line(line, len, dropped, (int)e_gdbmi_record_max());
+  else if (!ended && e_d_gm_take_line(line))
    ended = 1;
  return(ended);
 }
@@ -27648,6 +27893,11 @@ static int e_d_gdbmi_feed(FENSTER *f)
   }
   if (e_d_gm_take_bytes(buf, (size_t)n))
    return(E_D_FEED_STOPPED);
+  if (e_d_mi.end_owed)
+  {
+   e_d_mi.end_owed = 0;
+   return(E_D_FEED_GONE);      /* a stop too long to read: the session ends */
+  }
  }
  return(E_D_FEED_GOING);
 }

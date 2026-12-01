@@ -12,17 +12,21 @@
    records carry words, and those are shown, never matched.
 
    Plain C over strings: no curses, no X11, no Wayland, no editor header, no
-   descriptor and no allocation.  A record is a bounded arena, so a line
-   too large for it is refused, never overflowed.  tests/test_gdbmi.c feeds
-   it what the real gdb printed (tests/transcripts/gdb-mi-*.txt). */
+   descriptor.  It allocates only through malloc, realloc and free: a record
+   and the line a splitter holds grow as the answer needs, up to one bound,
+   E_GDBMI_RECORD_MAX, and are freed by their owner.  A line past the bound
+   is refused whole and never overflowed.  tests/test_gdbmi.c feeds it what
+   the real gdb printed (tests/transcripts/gdb-mi-*.txt). */
 
 #include <stddef.h>
 
-/* Sizes.  The longest real line seen is a stop inside a library function,
-   about 1000 bytes; a stack of 64 frames is about 21000. */
-#define E_GDBMI_LINE_MAX    32768   /* a line past this is reported, not read */
-#define E_GDBMI_NODES_MAX   1024    /* values (tuples, lists, strings) in one record */
-#define E_GDBMI_TEXT_MAX    32768   /* bytes of names and strings in one record */
+/* Sizes.  The longest real line seen is a stack of 64 frames at a long
+   folder, about 50000 bytes; gdb writes what it is asked, so the bound is
+   what the editor will hold for one line, not what gdb has written so far. */
+#define E_GDBMI_RECORD_MAX  1048576 /* a line past this is refused whole, not read */
+#define E_GDBMI_HEAD_MAX    256     /* bytes of a refused line kept to say what it was */
+#define E_GDBMI_GROW_MIN    4096    /* first room of a record's text and of a line */
+#define E_GDBMI_NODES_GROW_MIN 64   /* first room of a record's values */
 #define E_GDBMI_CLASS_MAX   64      /* "stopped", "breakpoint-modified" */
 #define E_GDBMI_DEPTH_MAX   32      /* tuples and lists inside each other */
 #define E_GDBMI_KEY_MAX     128     /* one key in a lookup path ("frame.fullname") */
@@ -49,9 +53,9 @@
 /* What a call returns: 0 is good, a negative number says why not. */
 #define E_GDBMI_OK          0
 #define E_GDBMI_ERR_SYNTAX  (-1)    /* not a line of MI */
-#define E_GDBMI_ERR_TOO_BIG (-2)    /* more values or text than a record holds */
-#define E_GDBMI_ERR_LONG    (-3)    /* a line past E_GDBMI_LINE_MAX */
+#define E_GDBMI_ERR_TOO_LONG (-2)   /* a line past E_GDBMI_RECORD_MAX */
 #define E_GDBMI_ERR_DEPTH   (-4)    /* tuples and lists nested past E_GDBMI_DEPTH_MAX */
+#define E_GDBMI_ERR_NO_MEMORY (-5)  /* no room could be got for the record */
 
 typedef struct
 {
@@ -62,6 +66,11 @@ typedef struct
  int next;      /* the next value of the same tuple or list, or E_GDBMI_NONE */
 } E_GDBMI_NODE;
 
+/* A record holds its values and its text in arrays the parser grows, so a
+   record of any size up to E_GDBMI_RECORD_MAX is read whole and a small one
+   takes little.  A zero-filled record (a static one, or e_gdbmi_record_init)
+   is a valid empty record: kind E_GDBMI_K_NONE, no values, no text.  Its
+   owner frees it with e_gdbmi_record_free. */
 typedef struct
 {
  int kind;                          /* E_GDBMI_K_* */
@@ -71,25 +80,55 @@ typedef struct
  int stream;                        /* ~ @ &: offset of the text, else E_GDBMI_NONE */
  int nnodes;
  int ntext;
- E_GDBMI_NODE nodes[E_GDBMI_NODES_MAX];
- char text[E_GDBMI_TEXT_MAX];
+ E_GDBMI_NODE *nodes;               /* grown by the parser */
+ char *text;                        /* grown by the parser */
+ int nodes_room, text_room;
 } E_GDBMI_RECORD;
+
+/**
+ * e_gdbmi_record_init - Make @r the empty record, holding nothing.
+ * @r: memory of no known content; a record that may hold memory is freed
+ * first, never initialised again.
+ */
+void e_gdbmi_record_init(E_GDBMI_RECORD *r);
+
+/**
+ * e_gdbmi_record_free - Give back what @r grew to hold.  @r is then the
+ * empty record again, so freeing twice is harmless.
+ */
+void e_gdbmi_record_free(E_GDBMI_RECORD *r);
 
 /* ---- one line ---- */
 
 /**
- * e_gdbmi_parse_line - Read one line of gdb's MI output.
- * @line: the line, '\0'-terminated, without its line end.
- * @r: receives the record; every earlier content is dropped.
+ * e_gdbmi_parse_span - Read one line of gdb's MI output given by its bytes.
+ * @line, @len: the line, without its line end; no terminator is needed and
+ * none is read past @len.
+ * @r: receives the record; every earlier content is dropped, the room it
+ * grew to is kept for the next line.
  *
  * The editor can tell what gdb said (a stop, an answer, a notice, words for
  * the user) and read the places and numbers in it, without ever matching
  * gdb's sentences.  The strings are decoded: \n, \t, \e, \", \\ and the
- * octal \NNN gdb writes for bytes outside ASCII.
+ * octal \NNN gdb writes for bytes outside ASCII.  A line of up to
+ * E_GDBMI_RECORD_MAX bytes is read whole; more values than half its bytes
+ * are not MI.
  * Return: E_GDBMI_OK, or why the line is not a record (the record is then
  * of kind E_GDBMI_K_NONE and the caller goes on with the next line).
  */
+int e_gdbmi_parse_span(const char *line, size_t len, E_GDBMI_RECORD *r);
+
+/**
+ * e_gdbmi_parse_line - e_gdbmi_parse_span of a '\0'-terminated line.
+ */
 int e_gdbmi_parse_line(const char *line, E_GDBMI_RECORD *r);
+
+/**
+ * e_gdbmi_record_max - The longest line the reader takes whole, for the
+ * sentence that says what a longer one met.  The owner alone compares with
+ * the bound.
+ */
+size_t e_gdbmi_record_max(void);
 
 /**
  * e_gdbmi_stream_text - The words of a console, target or log record.
@@ -170,35 +209,57 @@ int e_gdbmi_number(const char *text, int base, int fallback);
 /* What a splitter says after each call. */
 #define E_GDBMI_SPLIT_NEED_MORE 0   /* the data is used up, a partial line waits */
 #define E_GDBMI_SPLIT_LINE      1   /* a whole line is ready */
-#define E_GDBMI_SPLIT_OVERLONG  2   /* a line was past the limit: its head is given, the rest dropped */
+#define E_GDBMI_SPLIT_OVERLONG  2   /* a line was past the bound: its head is given, the rest dropped */
 
+/* A zero-filled splitter is a valid one with no partial line.  Its owner
+   frees it with e_gdbmi_split_free. */
 typedef struct
 {
- char buf[E_GDBMI_LINE_MAX];    /* the line so far */
- size_t len;
+ char *buf;                     /* the line so far, grown up to E_GDBMI_RECORD_MAX */
+ size_t len, room;
+ size_t dropped;                /* bytes of this line past its head, once it is over-long */
  int dropping;                  /* inside an over-long line, up to its end */
 } E_GDBMI_SPLIT;
 
 /**
- * e_gdbmi_split_init - Start with no partial line.
+ * e_gdbmi_split_init - Make @sp the splitter with no partial line.
+ * @sp: memory of no known content; one that may hold memory is reset, never
+ * initialised again.
  */
 void e_gdbmi_split_init(E_GDBMI_SPLIT *sp);
+
+/**
+ * e_gdbmi_split_reset - Forget a partial line, keeping the room the line
+ * grew to, so the next run's lines start clean and allocate nothing.
+ */
+void e_gdbmi_split_reset(E_GDBMI_SPLIT *sp);
+
+/**
+ * e_gdbmi_split_free - Give back what @sp grew to hold; it is then the
+ * empty splitter again.
+ */
+void e_gdbmi_split_free(E_GDBMI_SPLIT *sp);
 
 /**
  * e_gdbmi_split_next - Hand out the next whole line of what a read brought.
  * @sp: the splitter; @data, @n: the bytes read; @used: how many were taken
  * already (start at 0, pass the same variable until NEED_MORE); @line:
- * receives the line, valid until the next call, without its line end.
+ * receives the line, valid until the next call, without its line end and
+ * '\0'-terminated; @len: its bytes; @dropped: the bytes after them that were
+ * not kept (0 for a whole line).
  *
  * A read may end in the middle of a line, or in the middle of a character:
  * the partial line stays in @sp and the next read finishes it, so the
- * editor never reacts to half a stop.  A line longer than the limit is
- * reported once, at its end, and its tail is thrown away, so one huge line
- * costs one notice and no memory.
+ * editor never reacts to half a stop.  A line longer than E_GDBMI_RECORD_MAX
+ * is reported once, at its end, with its first E_GDBMI_HEAD_MAX bytes (so
+ * the caller knows what kind of record it was) and the number of bytes it
+ * dropped, and the line after it is read as a line.  One huge line costs one
+ * notice and no more memory than the bound.
  * Return: E_GDBMI_SPLIT_*.
  */
 int e_gdbmi_split_next(E_GDBMI_SPLIT *sp, const char *data, size_t n,
-                       size_t *used, const char **line);
+                       size_t *used, const char **line, size_t *len,
+                       size_t *dropped);
 
 /* ---- one command's answer ----
    The editor numbers each command it sends ("7-stack-list-frames"); gdb
@@ -239,18 +300,60 @@ int e_gdbmi_answer_ended(const char *text, size_t len, int token,
  */
 int e_gdbmi_line_is_async(const char *line, int token);
 
+/* What reading the result of a command gave: a record, gdb's refusal, or no
+   record and why.  Nobody can read "unreadable" as "gdb has no such thing". */
+typedef enum
+{
+ E_GDBMI_READ_RECORD,       /* its result record, in @r */
+ E_GDBMI_READ_REFUSED,      /* gdb's own error record, in @r */
+ E_GDBMI_READ_UNREADABLE    /* no record: @why says why */
+} E_GDBMI_READ_HOW;
+
+typedef struct
+{
+ E_GDBMI_READ_HOW how;
+ int why;                   /* E_GDBMI_ERR_* when UNREADABLE */
+ size_t bytes;              /* the line's bytes, or the answer's when bytes were dropped */
+} E_GDBMI_READ;
+
 /**
- * e_gdbmi_parse_result - Read the result record of command @token out of
- * an answer's text.
- * @text: the answer, its lines joined; @token: the command; @r: receives
- * the record.
+ * e_gdbmi_read_result - Read the result record of command @token out of an
+ * answer.
+ * @text, @len: the answer, its lines joined; @dropped: how many bytes of it
+ * the engine did not keep (0 for a whole answer); @token: the command; @r:
+ * receives the record.
  *
  * A breakpoint's number, a watch's value, the frames of a stack come from
- * fields of this one record, whatever gdb said around it.
- * Return: E_GDBMI_OK, or why there is no such record (then @r is of kind
- * E_GDBMI_K_NONE).
+ * fields of this one record, whatever gdb said around it.  An answer with
+ * dropped bytes is unreadable before any parse: what is left of it could
+ * hold a record that ends where the cut fell.  An answer with no result
+ * record of @token is unreadable too, with E_GDBMI_ERR_SYNTAX.
+ * Return: how it went (then @r is of kind E_GDBMI_K_NONE unless a record
+ * or a refusal was read).
  */
-int e_gdbmi_parse_result(const char *text, int token, E_GDBMI_RECORD *r);
+E_GDBMI_READ e_gdbmi_read_result(const char *text, size_t len, size_t dropped,
+                                 int token, E_GDBMI_RECORD *r);
+
+/**
+ * e_gdbmi_read_value_words - The short form of the sentence, for the row of
+ * a watch: the size first, so a narrow window still shows how long the value
+ * was ("value of 2097152 bytes, more than the editor reads").
+ * @out, @n: where it goes; @rd: what e_gdbmi_read_result gave.
+ * Empty for an answer that was read or holds no record.
+ */
+void e_gdbmi_read_value_words(char *out, size_t n, const E_GDBMI_READ *rd);
+
+/**
+ * e_gdbmi_read_words - The one sentence that says why a result was not read.
+ * @out, @n: where it goes; @rd: what e_gdbmi_read_result gave; @what: the
+ * command the answer was for, without its number, or NULL.
+ *
+ * The user reads on the status row how long gdb's answer was and what the
+ * editor reads, instead of a wrong sentence about the program.  Empty for
+ * an answer that was read.
+ */
+void e_gdbmi_read_words(char *out, size_t n, const E_GDBMI_READ *rd,
+                        const char *what);
 
 /**
  * e_gdbmi_console_join - The words of every console record in an answer,

@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""A gdb whose answer to one command is longer than gdb ever wrote it.
+
+It stands in front of the real gdb over its machine interface: every command
+the editor sends goes to gdb, and what gdb writes goes to the editor, line
+by line, exactly as gdb wrote it.  The one exception is the result record of
+one command, named by XWPE_STUB_LONG_CMD (a prefix of the command after its
+number, "-stack-list-frames").  Its first answer is made XWPE_STUB_LONG_BYTES
+bytes long by lengthening the text of every value called XWPE_STUB_LONG_KEY
+("arch" by default, a field of a frame the editor never reads) with a letter
+that stands for nothing.  The record stays what gdb wrote in every other
+respect, so what the editor makes of it is what it would make of a real
+answer of that size.
+
+XWPE_STUB_LONG_STOP_BYTES does the same to the *stopped record that ends a
+run: a stop that reports its frame in that many bytes.
+
+Nothing here waits on a clock.  Every command is logged to
+$HOME/gdb-long-stub.log ("CMD <line>"), and every record made longer as
+"LONG <bytes>".  SIGINT, which the editor sends to pause the program, is
+passed to gdb.
+"""
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+
+HOME = os.environ.get("HOME", ".")
+LOG = os.path.join(HOME, "gdb-long-stub.log")
+LONG_CMD = os.environ.get("XWPE_STUB_LONG_CMD", "")
+LONG_BYTES = int(os.environ.get("XWPE_STUB_LONG_BYTES", "0") or "0")
+LONG_KEY = os.environ.get("XWPE_STUB_LONG_KEY", "arch")
+STOP_BYTES = int(os.environ.get("XWPE_STUB_LONG_STOP_BYTES", "0") or "0")
+LONG_NTH = int(os.environ.get("XWPE_STUB_LONG_NTH", "1") or "1")
+ELSEWHERE = os.environ.get("XWPE_STUB_STOP_ELSEWHERE", "") == "1"
+NOWHERE = b"/nonexistent/stub-source.c"
+SOURCE_FIELD = re.compile(rb'(fullname|file)="[^"]*"')
+FILLER = b"p"
+READ_MAX = 65536
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOKEN = re.compile(rb"^([0-9]+)(.*)$", re.S)
+STOPPED = b"*stopped"
+
+
+def note(text):
+    with open(LOG, "a") as fh:
+        fh.write(text + "\n")
+
+
+def real_gdb():
+    """The gdb this one stands in front of: the next one on PATH."""
+    given = os.environ.get("XWPE_STUB_REAL_GDB", "")
+    if given:
+        return given
+    dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep)
+            if d and os.path.abspath(d) != HERE]
+    found = shutil.which("gdb", path=os.pathsep.join(dirs))
+    if not found:
+        sys.stderr.write("gdb long-record stub: no real gdb on PATH\n")
+        sys.exit(1)
+    return found
+
+
+def write_all(fd, data):
+    while data:
+        data = data[os.write(fd, data):]
+
+
+def lengthen(line, want, key):
+    """@line made @want bytes long: every value of @key gets its share of
+    the letters.  A line that has no such value, or is long enough, is
+    given back as it is."""
+    values = list(re.finditer(rb'(?<![A-Za-z0-9_-])' + re.escape(key.encode())
+                              + rb'="([^"]*)"', line))
+    extra = want - len(line)
+    if extra <= 0 or not values:
+        return line
+    each, rest = divmod(extra, len(values))
+    out, last = [], 0
+    for i, m in enumerate(values):
+        out.append(line[last:m.end(1)])
+        out.append(FILLER * (each + (rest if i == len(values) - 1 else 0)))
+        last = m.end(1)
+    out.append(line[last:])
+    return b"".join(out)
+
+
+class Relay:
+    """gdb's output to the editor, a record made long when it is the one."""
+
+    def __init__(self, child):
+        self.child = child
+        self.lock = threading.Lock()
+        self.token = None          # the number of the command to answer long
+        self.stop_pending = STOP_BYTES > 0
+
+    def expect(self, token):
+        with self.lock:
+            self.token = token
+
+    def rewrite(self, line):
+        """@line, one whole line of gdb's, as the editor is to read it."""
+        with self.lock:
+            token = self.token
+        if token is not None and line.startswith(token + b"^done"):
+            with self.lock:
+                self.token = None
+            made = lengthen(line, LONG_BYTES, LONG_KEY)
+            note("LONG %d" % len(made))
+            return made
+        if ELSEWHERE and line.startswith(STOPPED):
+            line = SOURCE_FIELD.sub(rb'\1="' + NOWHERE + b'"', line)
+        if self.stop_pending and line.startswith(STOPPED):
+            self.stop_pending = False
+            made = lengthen(line, STOP_BYTES, LONG_KEY)
+            note("LONG %d" % len(made))
+            return made
+        return line
+
+    def could_start_target(self, partial):
+        """Might @partial, with no line end yet, be the start of a line to
+        make long?  Then it waits for its end; any other goes on at once."""
+        with self.lock:
+            token = self.token
+        wanted = []
+        if token is not None:
+            wanted.append(token + b"^done")
+        if self.stop_pending:
+            wanted.append(STOPPED)
+        return any(w.startswith(partial) or partial.startswith(w)
+                   for w in wanted)
+
+    def run(self):
+        out = self.child.stdout.fileno()
+        held = b""
+        while True:
+            chunk = os.read(out, READ_MAX)
+            if not chunk:
+                break
+            held += chunk
+            while b"\n" in held:
+                line, held = held.split(b"\n", 1)
+                write_all(sys.stdout.fileno(), self.rewrite(line) + b"\n")
+            if held and not self.could_start_target(held):
+                write_all(sys.stdout.fileno(), held)
+                held = b""
+        if held:
+            write_all(sys.stdout.fileno(), held)
+
+
+def command_token(text):
+    """The number a command carries and the command after it."""
+    m = TOKEN.match(text)
+    if not m:
+        return None, text
+    return m.group(1), m.group(2)
+
+
+def main():
+    child = subprocess.Popen([real_gdb()] + sys.argv[1:],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    relay = Relay(child)
+    threading.Thread(target=relay.run, daemon=True).start()
+    signal.signal(signal.SIGINT,
+                  lambda signum, frame: child.send_signal(signal.SIGINT))
+    signal.signal(signal.SIGTERM,
+                  lambda signum, frame: child.kill() or sys.exit(0))
+    seen = 0
+    for raw in sys.stdin.buffer:
+        text = raw.decode("utf-8", "replace").rstrip("\n")
+        note("CMD " + text)
+        token, rest = command_token(raw.rstrip(b"\n"))
+        if LONG_BYTES > 0 and LONG_CMD and token is not None and \
+                rest.startswith(LONG_CMD.encode()):
+            seen += 1
+            if seen == LONG_NTH:
+                relay.expect(token)
+        child.stdin.write(raw)
+        child.stdin.flush()
+    child.stdin.close()
+    child.wait()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BrokenPipeError:
+        pass

@@ -87,6 +87,13 @@ GDB_STAND_IN_ROWS = frozenset((
 GDB_OWN_INTERFACE_ROWS = frozenset((
     "test_mi_selector_falls_back_to_the_line_interface_for_an_old_gdb",
     "test_gdb_stack_enter_over_the_console_opens_no_error_box",
+    "test_a_stop_is_marked_when_gdb_answers_the_frames_in_a_long_record",
+    "test_a_stop_is_marked_when_gdb_answers_the_frames_past_the_bound",
+    "test_a_stop_record_past_the_bound_ends_the_session_with_its_size",
+    "test_a_watch_value_past_the_bound_keeps_the_session_and_says_so",
+    "test_a_breakpoint_answer_past_the_bound_keeps_the_session",
+    "test_the_stack_window_says_so_when_its_frames_are_past_the_bound",
+    "test_a_stop_whose_file_is_not_here_and_frames_past_the_bound_is_said",
 ))
 # Rows named for gdb that drive gdb's debug adapter, not gdb itself.
 GDB_ADAPTER_WORDS = ("gdb_dap", "rust", "adapter")
@@ -12824,4 +12831,231 @@ def test_gdb_stop_deep_in_a_recursion_is_marked(tmp_path, gdb_interface):
         assert _wait_for(w, lambda: DEEP_STACK_CALLER_ROW in _screen(w),
                          STEP_TIMEOUT_S), \
             "the Stack window should list the callers as bt does:\n%s" \
+            % _screen(w)
+
+
+# ---- an answer of gdb longer than gdb has ever written ----
+#
+# tests/stubs/gdb-long-record stands in front of the real gdb over its
+# machine interface and lengthens the result record of one command to the
+# size a row asks for, by a field the editor never reads, so what the editor
+# makes of it is what it would make of a real answer that long.  The first
+# frames request is the one the stop's mark waits for.
+
+LONG_RECORD_STUB_DIR = os.path.join(STUBS_DIR, "gdb-long-record")
+LONG_RECORD_LOG = "gdb-long-stub.log"
+LONG_FRAMES_CMD = "-stack-list-frames"
+LONG_RECORD_SIZES = (40000, 1000000)   # past the old reader's 32 KiB; near the bound
+LONG_RECORD_SAID = "LONG %d"
+
+
+def _long_record_env(cmd, nbytes, key="", nth=1, stop_bytes=0,
+                     elsewhere=False):
+    """The environment of an editor whose gdb answers the @nth @cmd with a
+    record of @nbytes bytes (lengthening the field @key), and its stops with
+    a record of @stop_bytes, over gdb's machine interface.  @elsewhere puts
+    every stop in a file that is not there."""
+    env = {"PATH": LONG_RECORD_STUB_DIR + ":" + os.environ.get("PATH", ""),
+           "XWPE_STUB_REAL_GDB": shutil.which("gdb") or "",
+           "XWPE_STUB_LONG_CMD": cmd,
+           "XWPE_STUB_LONG_BYTES": str(nbytes),
+           "XWPE_STUB_LONG_NTH": str(nth),
+           "XWPE_STUB_LONG_STOP_BYTES": str(stop_bytes),
+           GDB_INTERFACE_ENV: "mi"}
+    if key:
+        env["XWPE_STUB_LONG_KEY"] = key
+    if elsewhere:
+        env["XWPE_STUB_STOP_ELSEWHERE"] = "1"
+    return env
+
+
+def _long_record_made(tmp_path):
+    """The longest answer the stand-in made, in bytes (0 for none): a real
+    answer that is already longer than the size asked is left as it is."""
+    sizes = [int(line.split()[1])
+             for line in _long_record_log(tmp_path).splitlines()
+             if line.startswith("LONG ") and line.split()[1:2]]
+    return max(sizes) if sizes else 0
+
+
+def _long_record_log(tmp_path):
+    try:
+        with open(str(tmp_path / LONG_RECORD_LOG)) as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+# @scenario SC-debug-68
+@pytest.mark.parametrize("nbytes", LONG_RECORD_SIZES)
+def test_a_stop_is_marked_when_gdb_answers_the_frames_in_a_long_record(
+        tmp_path, nbytes):
+    """gdb's answer to the first frames request is 40 000 bytes, then a
+    megabyte: the stop is marked on its line and the session goes on, as
+    for an answer of any smaller size."""
+    _need("gcc", "gdb")
+    with WpeSession(str(tmp_path), DEEP_STACK_PROG, filename="p.c",
+                    cols=STACK_COLS, wait=1.5,
+                    env_extra=_long_record_env(LONG_FRAMES_CMD, nbytes)) as w:
+        _go_to_line(w, DEEP_STACK_BREAK)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) == DEEP_STACK_BREAK,
+                         START_TIMEOUT_S), \
+            "the stop should be marked on line %d (mark on %s; stub log:\n%s):\n%s" \
+            % (DEEP_STACK_BREAK, _mark_line(w), _long_record_log(tmp_path),
+               _screen(w))
+        assert _long_record_made(tmp_path) >= nbytes, \
+            "the stub should have made the answer %d bytes long:\n%s" \
+            % (nbytes, _long_record_log(tmp_path))
+        assert "Program exited" not in _screen(w), \
+            "an answer that long is no end of the program:\n%s" % _screen(w)
+
+
+# An answer of 2 MiB is past what the editor reads.  What the user gets is
+# the stop marked from the stop's own record, the answer's size on the status
+# row, and the session going on; for a stop or a result that long, the
+# session ends with the same words.
+PAST_BOUND = 2097152
+PAST_BOUND_SAID = "2097152"
+LONG_ROWS_COLS = 160
+NARROW_ROWS_COLS = 50
+WATCH_ROW_SAID = "<value of 2097152 bytes"
+GDB_VALUE_PROG_BREAK = GDB_GLOBAL_BREAK_LINE
+
+
+def _stop_at(w, line):
+    """Breakpoint on @line, Ctrl-G R: the stop is marked on it."""
+    _go_to_line(w, line)
+    w.key(CTRL_G, "b", delay=0.4)
+    w.key(CTRL_G, "r", delay=1.0)
+    assert _wait_for(w, lambda: _mark_line(w) == line, START_TIMEOUT_S), \
+        "the stop should be marked on line %d (mark on %s):\n%s" \
+        % (line, _mark_line(w), _screen(w))
+
+
+# @scenario SC-debug-68
+def test_a_stop_is_marked_when_gdb_answers_the_frames_past_the_bound(tmp_path):
+    """gdb's answer to the first frames request is 2 MiB: the stop is marked
+    from its own record, the status row says how long the answer was, no box
+    says the program exited, and a step goes on."""
+    _need("gcc", "gdb")
+    env = _long_record_env(LONG_FRAMES_CMD, PAST_BOUND)
+    with WpeSession(str(tmp_path), DEEP_STACK_PROG, filename="p.c",
+                    cols=LONG_ROWS_COLS, wait=1.5, env_extra=env) as w:
+        _stop_at(w, DEEP_STACK_BREAK)
+        assert _status_row_says(w, PAST_BOUND_SAID, STEP_TIMEOUT_S), \
+            "the status row should name the answer's size:\n%s" % _screen(w)
+        assert "Program exited" not in _screen(w), _screen(w)
+        w.key(F8, delay=1.0)
+        assert _wait_for(w, lambda: _mark_line(w) not in (None, DEEP_STACK_BREAK),
+                         STEP_TIMEOUT_S), \
+            "a step should move the mark (mark on %s):\n%s" \
+            % (_mark_line(w), _screen(w))
+
+
+# @scenario SC-debug-68
+def test_a_stop_record_past_the_bound_ends_the_session_with_its_size(tmp_path):
+    """The record that reports the stop is 2 MiB: the editor cannot know
+    where the program is, so the session ends, and the status row says how
+    long the record was."""
+    _need("gcc", "gdb")
+    env = _long_record_env("", 0, stop_bytes=PAST_BOUND)
+    with WpeSession(str(tmp_path), DEEP_STACK_PROG, filename="p.c",
+                    cols=LONG_ROWS_COLS, wait=1.5, env_extra=env) as w:
+        _go_to_line(w, DEEP_STACK_BREAK)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _status_row_says(w, PAST_BOUND_SAID, START_TIMEOUT_S), \
+            "the status row should name the record's size:\n%s" % _screen(w)
+        assert _wait_for(w, lambda: not _children(w, "gdb"), STEP_TIMEOUT_S), \
+            "the session should have ended, no gdb left:\n%s" % _screen(w)
+
+
+# @scenario SC-debug-68
+@pytest.mark.parametrize("cols", (LONG_ROWS_COLS, NARROW_ROWS_COLS))
+def test_a_watch_value_past_the_bound_keeps_the_session_and_says_so(
+        tmp_path, cols):
+    """The value of a watch comes in 2 MiB: the Watches row says how long it
+    was, size first, at a wide window and at a narrow one, and the stop
+    stays marked."""
+    _need("gcc", "gdb")
+    env = _long_record_env("-data-evaluate-expression", PAST_BOUND,
+                           key="value")
+    with WpeSession(str(tmp_path), GDB_GLOBAL_PROG, filename="p.c",
+                    cols=cols, wait=1.5, env_extra=env) as w:
+        _stop_at(w, GDB_VALUE_PROG_BREAK)
+        _add_watch(w, "g")
+        assert _wait_for(w, lambda: WATCH_ROW_SAID in _screen(w),
+                         STEP_TIMEOUT_S), \
+            "the Watches row should say the value is too long:\n%s" \
+            % _screen(w)
+        assert _mark_line(w) == GDB_VALUE_PROG_BREAK, _screen(w)
+
+
+# @scenario SC-debug-68
+def test_a_breakpoint_answer_past_the_bound_keeps_the_session(tmp_path):
+    """gdb's answer to the breakpoint is 2 MiB: the status row says how long
+    it was, the breakpoint stays, with no number, and the program stops on
+    it; the session goes on."""
+    _need("gcc", "gdb")
+    env = _long_record_env("-break-insert", PAST_BOUND, key="disp")
+    said = []
+    with WpeSession(str(tmp_path), GDB_GLOBAL_PROG, filename="p.c",
+                    cols=LONG_ROWS_COLS, wait=1.5, env_extra=env) as w:
+        _go_to_line(w, GDB_VALUE_PROG_BREAK)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+
+        def done():
+            if PAST_BOUND_SAID in _bottom_bar(w):
+                said.append(1)
+            return _mark_line(w) == GDB_VALUE_PROG_BREAK
+        assert _wait_for(w, done, START_TIMEOUT_S), \
+            "the program should stop on the breakpoint (mark on %s):\n%s" \
+            % (_mark_line(w), _screen(w))
+        assert said, "the status row should have named the answer's size:\n%s" \
+            % _screen(w)
+        assert "Program exited" not in _screen(w), _screen(w)
+        assert _long_record_made(tmp_path) >= PAST_BOUND
+
+
+# @scenario SC-debug-68
+def test_the_stack_window_says_so_when_its_frames_are_past_the_bound(tmp_path):
+    """The Stack window is opened after a stop and gdb's frames come in
+    2 MiB: the window holds one row that says how long the answer was, the
+    stop stays marked, and no box says the program exited."""
+    _need("gcc", "gdb")
+    env = _long_record_env(LONG_FRAMES_CMD, PAST_BOUND, nth=2)
+    with WpeSession(str(tmp_path), DEEP_STACK_PROG, filename="p.c",
+                    cols=LONG_ROWS_COLS, wait=1.5, env_extra=env) as w:
+        _stop_at(w, DEEP_STACK_BREAK)
+        w.key(CTRL_G, "k", delay=0.8)
+        assert _wait_for(w, lambda: PAST_BOUND_SAID in _screen(w),
+                         STEP_TIMEOUT_S), \
+            "the Stack window should say the answer was too long:\n%s" \
+            % _screen(w)
+        assert "Program exited" not in _screen(w), _screen(w)
+        assert _mark_line(w) == DEEP_STACK_BREAK, _screen(w)
+
+
+# @scenario SC-debug-68
+def test_a_stop_whose_file_is_not_here_and_frames_past_the_bound_is_said(
+        tmp_path):
+    """Frames in 2 MiB at a stop whose source file is not here: the user
+    reads the answer's size on the status row, and the stop is no "no stack"
+    box.  (A stop in code with no source here is run on, as before, so the
+    program ends of its own accord.)"""
+    _need("gcc", "gdb")
+    env = _long_record_env(LONG_FRAMES_CMD, PAST_BOUND, elsewhere=True)
+    with WpeSession(str(tmp_path), DEEP_STACK_PROG, filename="p.c",
+                    cols=LONG_ROWS_COLS, wait=1.5, env_extra=env) as w:
+        _go_to_line(w, DEEP_STACK_BREAK)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert _status_row_says(w, PAST_BOUND_SAID, START_TIMEOUT_S), \
+            "the status row should name the answer's size:\n%s" % _screen(w)
+        assert not [row for row in w.display(drain=0)
+                    if "Program exited" in row and "with code" not in row], \
+            "frames that were not read are no end of the program:\n%s" \
             % _screen(w)

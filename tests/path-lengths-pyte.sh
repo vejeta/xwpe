@@ -74,7 +74,6 @@ BAD=2
 # are unexplained: see FINDINGS-open.md.
 EXPECTED_RED='tests/test_debugger_integration.py::test_jdb_vm_that_cannot_enter_its_directory_says_why|the box that says jdb cannot enter a folder keeps the path and loses the reason when the path is long
 tests/test_buffer_owner.py::test_a_stack_shrinking_by_two_leaves_no_stale_row|the Stack window lists a frame by its whole path, which at a long folder fills the window so the third frame is out of view; not yet classified
-tests/test_debugger_integration.py::test_gdb_stop_deep_in_a_recursion_is_marked[gdb-mi]|no current-line mark appears at a long folder; not yet classified
 tests/test_ai_agent_engine_contracts.py::test_hosted_unexecutable_command_reports_send_failed|FARM_MISSING_PATH
 tests/test_ai_contain_credentials.py::test_an_engine_in_a_dropped_workspace_folder_is_named_in_the_pane|CONTAIN_NOTE_CUT
 tests/test_ai_read_scope.py::test_the_hosted_engine_is_told_the_folders_the_user_already_allowed|HOSTED_UNEXPLAINED

@@ -68,6 +68,10 @@ typedef struct
 	int nasync;
 	char errors[TEXT_ROOM];               /* written on the error stream, unread */
 	size_t nerrors;
+	int nclaim;                           /* times a line was asked about */
+	int nlong;                            /* over-long lines handed over */
+	size_t long_kept, long_dropped;
+	char long_head[16];
 } FAKE;
 
 /* The error stream: what the debugger wrote there and nobody read yet. */
@@ -114,8 +118,19 @@ static int fake_answer_ended(const E_D_ANSWER *a, size_t *prompt_len, void *io)
 
 static int fake_line_is_async(const char *line, void *io)
 {
-	(void)io;
+	((FAKE *)io)->nclaim++;
 	return strncmp(line, ASYNC_STOP, strlen(ASYNC_STOP)) == 0;
+}
+
+static void fake_deliver_overlong(const char *head, size_t kept, size_t dropped,
+                                  void *io)
+{
+	FAKE *f = io;
+
+	f->nlong++;
+	f->long_kept = kept;
+	f->long_dropped = dropped;
+	snprintf(f->long_head, sizeof f->long_head, "%s", head);
 }
 
 static void fake_deliver_async(const char *line, void *io)
@@ -194,6 +209,7 @@ static void world_init(FAKE *f, E_D_REQ_IO *io, int with_settle)
 	io->answer_ended = fake_answer_ended;
 	io->line_is_async = fake_line_is_async;
 	io->deliver_async = fake_deliver_async;
+	io->deliver_overlong = fake_deliver_overlong;
 	io->now_ms = fake_now;
 	io->arm_timer = fake_arm;
 	io->waiting = fake_waiting;
@@ -2025,8 +2041,423 @@ static void test_a_file_that_ends_inside_a_block_stops_the_chain(void)
 	e_d_req_free(&w.rq);
 }
 
+/* ---- a line longer than the engine's line bound ---- */
+
+typedef struct
+{
+	int calls;
+	E_D_REQ_END how;
+	size_t len;
+	size_t dropped;
+	char head[16];
+	int has_prompt;                       /* the text holds "(gdb)" anywhere */
+} SIZED;
+
+/* An owner that keeps the size of the answer, not its text. */
+static int on_answered_sized(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
+{
+	SIZED *s = ctx;
+
+	s->calls++;
+	s->how = how;
+	s->len = ans && ans->text ? ans->len : 0;
+	s->dropped = ans ? ans->dropped : 0;
+	s->has_prompt = ans && ans->text && strstr(ans->text, "(gdb)") != NULL;
+	snprintf(s->head, sizeof s->head, "%s", ans && ans->text ? ans->text : "");
+	return E_D_STEP_NEXT;
+}
+
+/* @n bytes of @fill, with @mark written at @at; no terminator beyond the
+   string's own.  The caller frees it. */
+static char *line_of(size_t n, char fill, size_t at, const char *mark)
+{
+	char *s = malloc(n + 1);
+
+	memset(s, fill, n);
+	if (mark && at + strlen(mark) <= n)
+		memcpy(s + at, mark, strlen(mark));
+	s[n] = '\0';
+	return s;
+}
+
+static void test_a_line_over_the_bound_is_judged_once_by_its_head(void)
+{
+	static FAKE f;
+	E_D_REQ_IO io;
+	static E_D_REQ_QUEUE rq;
+	SIZED s;
+	char *line;
+
+	/* a result record of 70000 bytes whose byte 65536 starts "*stopped":
+	   the rest of the line is not a line of its own, it never reaches the
+	   session, and the request ends at the prompt with the whole record */
+	world_init(&f, &io, 0);
+	e_d_req_init(&rq, NULL);
+	memset(&s, 0, sizeof s);
+	line = line_of(70000, 'b', E_D_REQ_LINE_MAX - 6, "*stopped,x");
+	e_d_req_send(&rq, &io, "-x", on_answered_sized, &s);
+	e_d_req_feed(&rq, &io, "^done,", 6);
+	e_d_req_feed(&rq, &io, line, strlen(line));
+	feed(&rq, &io, "\n" PROMPT);
+	chk_int("long: the request ended", s.calls, 1);
+	chk_int("long: DONE", s.how, E_D_REQ_DONE);
+	chk_int("long: the tail of the record is no async line", f.nasync, 0);
+	chk_int("long: nothing was handed over as over-long", f.nlong, 0);
+	chk_int("long: the whole record is in the answer", (long)s.len, 70000 + 6 + 1);
+	chk_int("long: judged once", f.nclaim, 1);
+	e_d_req_free(&rq);
+	free(line);
+
+	/* a line of exactly the bound is a whole line: claimed, it is delivered
+	   as one, not as an over-long one */
+	world_init(&f, &io, 0);
+	e_d_req_init(&rq, NULL);
+	memset(&s, 0, sizeof s);
+	line = line_of(E_D_REQ_LINE_MAX, 'c', 0, ASYNC_STOP);
+	e_d_req_send(&rq, &io, "-x", on_answered_sized, &s);
+	feed(&rq, &io, line);
+	feed(&rq, &io, "\n" PROMPT);
+	chk_int("exact: delivered whole", f.nasync, 1);
+	chk_int("exact: not over-long", f.nlong, 0);
+	chk_int("exact: not in the answer", (long)s.len, 0);
+	e_d_req_free(&rq);
+	free(line);
+
+	/* a claimed line of 100000 bytes goes out once as over-long: its head,
+	   the bytes after it counted, and it is no part of the answer */
+	world_init(&f, &io, 0);
+	e_d_req_init(&rq, NULL);
+	memset(&s, 0, sizeof s);
+	line = line_of(100000, 'd', 0, ASYNC_STOP ",");
+	e_d_req_send(&rq, &io, "-x", on_answered_sized, &s);
+	feed(&rq, &io, "hi\n");
+	feed(&rq, &io, line);
+	feed(&rq, &io, "\n" PROMPT);
+	chk_int("claimed: ended", s.calls, 1);
+	chk_int("claimed: one over-long line", f.nlong, 1);
+	chk_int("claimed: no plain delivery", f.nasync, 0);
+	chk_int("claimed: its head is the bound", (long)f.long_kept, E_D_REQ_LINE_MAX);
+	chk_int("claimed: the rest is counted", (long)f.long_dropped,
+	        100000 - E_D_REQ_LINE_MAX);
+	chk_str("claimed: its head says what it is", f.long_head, "*stopped,dddddd");
+	chk_int("claimed: only the other line is the answer", (long)s.len, 3);
+	chk_int("claimed: judged once for the line", f.nclaim, 2);
+	e_d_req_free(&rq);
+	free(line);
+
+	/* an unclaimed line of three fragments stays whole and is judged once */
+	world_init(&f, &io, 0);
+	e_d_req_init(&rq, NULL);
+	memset(&s, 0, sizeof s);
+	line = line_of(3 * E_D_REQ_LINE_MAX - 10, 'e', 0, NULL);
+	e_d_req_send(&rq, &io, "-x", on_answered_sized, &s);
+	feed(&rq, &io, line);
+	feed(&rq, &io, "\n" PROMPT);
+	chk_int("three: whole", (long)s.len, 3 * E_D_REQ_LINE_MAX - 10 + 1);
+	chk_int("three: judged once", f.nclaim, 1);
+	e_d_req_free(&rq);
+	free(line);
+}
+
+static void test_an_answer_holds_the_longest_record_and_its_prompt(void)
+{
+	static FAKE f;
+	E_D_REQ_IO io;
+	static E_D_REQ_QUEUE rq;
+	SIZED s;
+	char *line;
+
+	/* a record of the longest size the editor reads, its line end and the
+	   prompt behind it are an answer of their own, whole */
+	world_init(&f, &io, 0);
+	e_d_req_init(&rq, NULL);
+	memset(&s, 0, sizeof s);
+	line = line_of(E_D_REQ_RECORD_ROOM, 'r', 0, NULL);
+	e_d_req_send(&rq, &io, "-x", on_answered_sized, &s);
+	feed(&rq, &io, line);
+	feed(&rq, &io, "\n" PROMPT);
+	chk_int("room: ended", s.calls, 1);
+	chk_int("room: the record, whole, with its line end", (long)s.len,
+	        E_D_REQ_RECORD_ROOM + 1);
+	e_d_req_free(&rq);
+	free(line);
+}
+
+/* ---- an answer that passes its bound still ends ---- */
+
+/* MI's end test as far as the engine needs it: the result record of the
+   request somewhere in the answer, the prompt line last. */
+static int mi_result_ended(const E_D_ANSWER *a, size_t *prompt_len, void *io)
+{
+	const char *p;
+
+	if (!mi_answer_ended(a, prompt_len, io))
+		return 0;
+	for (p = a->text; (p = strstr(p, "^done")) != NULL; p++)
+		if (p == a->text || p[-1] == '\n')
+			return 1;
+	return 0;
+}
+
+/* jdb's way: the prompt counts only when the lines before its own hold an
+   even number of quotes, so a line that lost its closing quote leaves every
+   later prompt "inside a String". */
+static int quote_ended(const E_D_ANSWER *a, size_t *prompt_len, void *io)
+{
+	size_t n = strlen(PROMPT), i, last = 0, quotes = 0;
+
+	(void)io;
+	*prompt_len = n;
+	if (!a->text || a->len < n || strcmp(a->text + a->len - n, PROMPT) != 0)
+		return 0;
+	for (i = 0; i + n < a->len; i++)
+		if (a->text[i] == '\n')
+			last = i + 1;
+	for (i = 0; i < last; i++)
+		if (a->text[i] == '"')
+			quotes++;
+	return quotes % 2 == 0;
+}
+
+/* @nlines lines of @width bytes with their line end, each of 'x'. */
+static char *lines_blob(size_t nlines, size_t width)
+{
+	char *s = malloc(nlines * width + 1);
+	size_t i;
+
+	memset(s, 'x', nlines * width);
+	for (i = 1; i <= nlines; i++)
+		s[i * width - 1] = '\n';
+	s[nlines * width] = '\0';
+	return s;
+}
+
+#define BLOB_WIDTH   80
+#define BLOB_LINES   26215                 /* a little over 2 MiB */
+
+static void test_an_answer_past_its_bound_still_ends_with_its_drops_counted(void)
+{
+	static FAKE f;
+	E_D_REQ_IO io;
+	static E_D_REQ_QUEUE rq;
+	SIZED s, t;
+	char *blob, *line;
+	size_t total, cap = E_D_REQ_ANSWER_MAX, nl_in_cap, nl_total;
+	int i;
+
+	/* one record of 2000000 bytes: its prompt line is not lost behind it,
+	   the answer ends at once, and every byte the text lacks is counted */
+	world_init(&f, &io, 0);
+	io.answer_ended = mi_result_ended;
+	e_d_req_init(&rq, NULL);
+	memset(&s, 0, sizeof s);
+	line = line_of(2000000, 'z', 0, "^done,");
+	e_d_req_send(&rq, &io, "-x", on_answered_sized, &s);
+	feed(&rq, &io, line);
+	feed(&rq, &io, "\n" MI_PROMPT);
+	chk_int("past: ended", s.calls, 1);
+	chk_int("past: DONE", s.how, E_D_REQ_DONE);
+	chk_int("past: the text is the bound, no more", (long)s.len, (long)cap);
+	chk_int("past: the prompt is not in the text", s.has_prompt, 0);
+	chk_int("past: every byte missing is counted", (long)s.dropped,
+	        (long)(2000000 - cap));
+	chk_int("past: no deadline was needed", f.nnotice, 0);
+	e_d_req_free(&rq);
+	free(line);
+
+	/* two MiB of console lines, a short result, the prompt */
+	world_init(&f, &io, 0);
+	io.answer_ended = mi_result_ended;
+	e_d_req_init(&rq, NULL);
+	memset(&s, 0, sizeof s);
+	blob = lines_blob(BLOB_LINES, BLOB_WIDTH);
+	e_d_req_send(&rq, &io, "-x", on_answered_sized, &s);
+	feed(&rq, &io, blob);
+	feed(&rq, &io, "^done\n" MI_PROMPT);
+	total = (size_t)BLOB_LINES * BLOB_WIDTH + strlen("^done\n" MI_PROMPT);
+	nl_in_cap = cap / BLOB_WIDTH;
+	nl_total = BLOB_LINES + 2;
+	chk_int("lines: ended", s.calls, 1);
+	chk_int("lines: DONE", s.how, E_D_REQ_DONE);
+	chk_int("lines: the text is the bound", (long)s.len, (long)cap);
+	chk_int("lines: the drops, line ends and prompt aside", (long)s.dropped,
+	        (long)(total - cap - (nl_total - nl_in_cap) - 6));
+	e_d_req_free(&rq);
+
+	/* a stop that arrives after the answer filled still reaches the
+	   session, and the next request starts clean */
+	world_init(&f, &io, 0);
+	io.answer_ended = mi_result_ended;
+	e_d_req_init(&rq, NULL);
+	memset(&s, 0, sizeof s);
+	memset(&t, 0, sizeof t);
+	e_d_req_send(&rq, &io, "-x", on_answered_sized, &s);
+	e_d_req_send(&rq, &io, "-y", on_answered_sized, &t);
+	feed(&rq, &io, blob);
+	feed(&rq, &io, ASYNC_STOP ",r\n^done\n" MI_PROMPT);
+	chk_int("stop: delivered whole", f.nasync, 1);
+	chk_int("stop: the first request ended", s.calls, 1);
+	feed(&rq, &io, "^done\n" MI_PROMPT);
+	chk_int("next: ended", t.calls, 1);
+	chk_int("next: its answer is its own", (long)t.len, 6);
+	chk_int("next: nothing dropped", (long)t.dropped, 0);
+	e_d_req_free(&rq);
+	free(blob);
+
+	/* a record of 300000 bytes that starts after the text filled: its
+	   first bytes still tell the end test it is the result */
+	world_init(&f, &io, 0);
+	io.answer_ended = mi_result_ended;
+	e_d_req_init(&rq, NULL);
+	memset(&s, 0, sizeof s);
+	blob = lines_blob(BLOB_LINES, BLOB_WIDTH);
+	line = line_of(300000, 'y', 0, "^done,");
+	e_d_req_send(&rq, &io, "-x", on_answered_sized, &s);
+	feed(&rq, &io, blob);
+	feed(&rq, &io, line);
+	feed(&rq, &io, "\n" MI_PROMPT);
+	chk_int("late result: ended", s.calls, 1);
+	chk_int("late result: DONE", s.how, E_D_REQ_DONE);
+	e_d_req_free(&rq);
+	free(blob);
+	free(line);
+
+	/* a prompt cut by the bound is still a prompt, and costs nothing */
+	world_init(&f, &io, 0);
+	io.answer_ended = mi_answer_ended;
+	e_d_req_init(&rq, NULL);
+	memset(&s, 0, sizeof s);
+	line = line_of(cap - 4, 'p', 0, NULL);
+	e_d_req_send(&rq, &io, "-x", on_answered_sized, &s);
+	feed(&rq, &io, line);
+	feed(&rq, &io, "\n" MI_PROMPT);
+	chk_int("edge prompt: ended", s.calls, 1);
+	chk_int("edge prompt: the answer is the record and its line end",
+	        (long)s.len, (long)(cap - 3));
+	chk_int("edge prompt: nothing is missing", (long)s.dropped, 0);
+	e_d_req_free(&rq);
+	free(line);
+
+	/* lines that begin and end in a quote, past the bound: the closing
+	   quote of the line the bound cut is kept, so the prompt after them
+	   is not taken for text inside a string */
+	world_init(&f, &io, 0);
+	io.answer_ended = quote_ended;
+	e_d_req_init(&rq, NULL);
+	memset(&s, 0, sizeof s);
+	line = line_of(100000, 'q', 0, NULL);
+	line[0] = '"';
+	line[99999] = '"';
+	e_d_req_send(&rq, &io, "-x", on_answered_sized, &s);
+	for (i = 0; i < 14; i++) {
+		feed(&rq, &io, line);
+		feed(&rq, &io, "\n");
+	}
+	chk_int("quotes: not ended before the prompt", s.calls, 0);
+	feed(&rq, &io, PROMPT);
+	chk_int("quotes: ended at the prompt", s.calls, 1);
+	chk_int("quotes: DONE", s.how, E_D_REQ_DONE);
+	e_d_req_free(&rq);
+	free(line);
+
+	/* a prompt written on a line that is itself longer than a piece, behind
+	   an answer that is full: the debugger wrote it, the answer ends */
+	world_init(&f, &io, 0);
+	e_d_req_init(&rq, NULL);
+	memset(&s, 0, sizeof s);
+	blob = lines_blob(BLOB_LINES, BLOB_WIDTH);
+	line = line_of(3000, 'o', 0, NULL);
+	e_d_req_send(&rq, &io, "-x", on_answered_sized, &s);
+	feed(&rq, &io, blob);
+	feed(&rq, &io, line);
+	feed(&rq, &io, PROMPT);
+	chk_int("unfinished: ended", s.calls, 1);
+	chk_int("unfinished: the text is the bound", (long)s.len, (long)cap);
+	e_d_req_free(&rq);
+	free(blob);
+	free(line);
+}
+
+/* @nlines lines of @width bytes, each a quote, letters, a quote and its end. */
+static char *quoted_blob(size_t nlines, size_t width)
+{
+	char *s = lines_blob(nlines, width);
+	size_t i;
+
+	for (i = 0; i < nlines; i++) {
+		s[i * width] = '"';
+		s[i * width + width - 2] = '"';
+	}
+	return s;
+}
+
+/* The line the bound cut keeps its closing bytes, however many lines come
+   after it: jdb's way of telling a prompt from text inside a string needs
+   them to count the quotes of the lines before it. */
+static void test_the_line_the_bound_cut_is_whole_to_the_end_test(void)
+{
+	static FAKE f;
+	E_D_REQ_IO io;
+	static E_D_REQ_QUEUE rq;
+	SIZED s;
+	size_t sizes[] = { E_D_REQ_ANSWER_MAX / BLOB_WIDTH + 1000,
+	                   (3 * 1048576) / BLOB_WIDTH };
+	size_t k;
+	char *blob;
+
+	for (k = 0; k < sizeof sizes / sizeof sizes[0]; k++) {
+		world_init(&f, &io, 0);
+		io.answer_ended = quote_ended;
+		e_d_req_init(&rq, NULL);
+		memset(&s, 0, sizeof s);
+		blob = quoted_blob(sizes[k], BLOB_WIDTH);
+		e_d_req_send(&rq, &io, "-x", on_answered_sized, &s);
+		feed(&rq, &io, blob);
+		chk_int("seam: not ended before the prompt", s.calls, 0);
+		feed(&rq, &io, PROMPT);
+		chk_int(k ? "seam, 3 MiB: ended at the prompt"
+		          : "seam, 1000 lines past the bound: ended at the prompt",
+		        s.calls, 1);
+		chk_int("seam: DONE", s.how, E_D_REQ_DONE);
+		e_d_req_free(&rq);
+		free(blob);
+	}
+}
+
+static void test_the_error_streams_cut_is_counted(void)
+{
+	static FAKE f;
+	E_D_REQ_IO io;
+	static E_D_REQ_QUEUE rq;
+	SIZED s;
+	char chunk[4096];
+	size_t sent;
+
+	/* two million bytes on the error stream while a request is in flight:
+	   the text and the error part both stop at the bound, and what was
+	   lost is said once, not twice */
+	world_init(&f, &io, 0);
+	io.answer_ended = mi_answer_ended;
+	e_d_req_init(&rq, NULL);
+	memset(&s, 0, sizeof s);
+	memset(chunk, 'e', sizeof chunk);
+	e_d_req_send(&rq, &io, "-x", on_answered_sized, &s);
+	for (sent = 0; sent + sizeof chunk <= 2000000; sent += sizeof chunk)
+		e_d_req_feed_errors(&rq, &io, chunk, sizeof chunk);
+	feed(&rq, &io, MI_PROMPT);
+	chk_int("errors: ended", s.calls, 1);
+	chk_int("errors: counted once", (long)s.dropped,
+	        (long)(sent - E_D_REQ_ANSWER_MAX));
+	e_d_req_free(&rq);
+}
+
 int main(void)
 {
+	test_an_answer_past_its_bound_still_ends_with_its_drops_counted();
+	test_the_error_streams_cut_is_counted();
+	test_the_line_the_bound_cut_is_whole_to_the_end_test();
+	test_an_answer_holds_the_longest_record_and_its_prompt();
+	test_a_line_over_the_bound_is_judged_once_by_its_head();
 	test_request_deadline_fires_without_an_answer();
 	test_requests_go_out_one_at_a_time_and_the_queue_refuses_past_its_bound();
 	test_request_cancel_empties_the_queue_and_names_the_command();
