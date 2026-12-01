@@ -693,3 +693,40 @@ def test_a_tool_outside_the_baseline_is_checked_for_presence_and_never_run(
     monkeypatch.setenv("PATH", "%s:%s" % (machine.folder, SYSTEM_PATH))
     assert host_tools.tool_usable(FAKE_ENGINE) is True
     assert not machine.ran(FAKE_ENGINE)
+
+
+# @scenario SC-test-real-tools-26
+def test_a_farm_removed_under_the_session_ends_it_with_a_named_error(machine):
+    """Another pytest started on the same --basetemp empties it, farm
+    included.  The session's end then says the farm is gone, naming the
+    folder and the cause, and still ends what it owns; on HEAD it died in a
+    bare FileNotFoundError that read like a product failure."""
+    import shutil
+    assert machine.run("true") == 0
+    root = machine.owner._farm.root
+    shutil.rmtree(root)
+    with pytest.raises(engine_guard.FarmGone) as gone:
+        machine.owner.finish()
+    assert root in str(gone.value)
+    assert "--basetemp" in str(gone.value)
+    assert machine.owner._farm is None, "the session left its farm record"
+
+
+# @scenario SC-test-real-tools-26
+def test_the_farm_reads_through_one_reader_that_keeps_offsets(machine):
+    """Each log line comes with the byte where it began, which is how a line
+    is charged to the row that ran it; read, size and the lines all raise
+    FarmGone once the folder is gone."""
+    import shutil
+    assert machine.run(FAKE_ENGINE) == engine_guard.STUB_EXIT_CODE
+    farm = machine.owner._farm
+    found = farm.lines_with_offsets()
+    assert [offset for offset, _ in found] == [0]
+    assert FAKE_ENGINE in found[0][1]
+    assert farm.lines_with_offsets(farm.size()) == []
+    shutil.rmtree(farm.root)
+    for call in (farm.size, lambda: farm.read(0), farm.lines_with_offsets):
+        with pytest.raises(engine_guard.FarmGone):
+            call()
+    machine.owner._farm = None      # the folder is gone: nothing to remove
+    machine.owner.stray_engine_hits.clear()

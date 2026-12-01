@@ -488,9 +488,10 @@ PANE_NAME = "AI"
 # caret's column after the input text) and never wider than AI_PANE_MAX_COLS.
 PANE_CARET_COLUMNS = 1
 PANE_WRAP_MAX_COLS = 80
-# How far back pane_text_with_history pages by default, and where a click
-# lands to focus the pane (second interior column of the first transcript row).
-PANE_HISTORY_PAGES = 4
+# The most pages pane_rows_with_history reads back: a guard against a pane
+# that never reports its top, not a budget a row tunes.  Where a click lands
+# to focus the pane is the second interior column of the first transcript row.
+PANE_HISTORY_CEILING = 400
 PANE_KEPT_ROWS = 1              # rows a PgUp keeps of the page below (AI_PAGE_KEEP_ROWS)
 PANE_TOP_CONFIRMATIONS = 2      # PgUp returning the same page this often is the top
 PANE_CLICK_COLUMN = 2
@@ -723,23 +724,32 @@ def needs_older_rows(rows, needle_words):
     return False
 
 
-def pane_rows_with_history(session, needle_words, pages=PANE_HISTORY_PAGES,
-                           name=PANE_NAME):
+class PaneHistoryCut(AssertionError):
+    """The reader gave up before the top of the transcript: the pane never
+    repeated a page within PANE_HISTORY_CEILING pages and a needle is still
+    missing, so the transcript it holds is not whole."""
+
+
+def pane_rows_with_history(session, needle_words, *, name=PANE_NAME):
     """Every pane row now on screen plus, when needles are missing from
     them (or lie only on the first row's line, see needs_older_rows), the
-    rows PgUp brings back into the view, up to ``pages`` pages: the way the
-    transcript is read once it is longer than the pane.  Each older page is
+    rows PgUp brings back into the view, up to the top of the transcript:
+    the way the transcript is read once it is longer than the pane, however
+    long the folder a row runs in makes its lines.  Each older page is
     merged by the rows it shares with what was read (rows_above), and paging
-    stops at the top of the transcript, where PgUp returns the page it
-    returned before.  The needles are the phrases the row asserts.  The pane
-    is clicked into first; see click_into_pane for the focus after."""
+    stops at the top, where PgUp returns the page it returned before.  A
+    needle asserted absent therefore reads the whole transcript.  When the
+    pane never reports a top, PaneHistoryCut names the ceiling and the
+    missing needles; a partial transcript is never returned in silence.  The
+    needles are the phrases the row asserts.  The pane is clicked into
+    first; see click_into_pane for the focus after."""
     rows = pane_rows(session.display(), name)
     if not needs_older_rows(rows, needle_words):
         return rows
     click_into_pane(session, name)
     seen = list(rows)
     last_page = list(rows)
-    for _ in range(pages):
+    for _ in range(PANE_HISTORY_CEILING):
         session.key(KEY_PGUP, delay=0.4)
         page = pane_rows(session.display(), name)
         rereads = 1
@@ -751,16 +761,18 @@ def pane_rows_with_history(session, needle_words, pages=PANE_HISTORY_PAGES,
             page = pane_rows(session.display(), name)
             rereads += 1
         if page == last_page:
-            break
+            return seen
         seen = rows_above(page, seen)
         last_page = page
         if not needs_older_rows(seen, needle_words):
-            break
-    return seen
+            return seen
+    raise PaneHistoryCut(
+        "the pane reported no top within %d pages and these needles are "
+        "still missing: %s" % (PANE_HISTORY_CEILING,
+                               missing_from_pane(seen, needle_words)))
 
 
-def pane_text_with_history(session, needle_words, pages=PANE_HISTORY_PAGES,
-                           name=PANE_NAME):
+def pane_text_with_history(session, needle_words, *, name=PANE_NAME):
     """The pane's logical lines now visible plus the pages PgUp brings back
     while any of ``needle_words`` is still missing (see
     pane_rows_with_history), joined by pane_logical_lines: a phrase the pane
@@ -771,7 +783,7 @@ def pane_text_with_history(session, needle_words, pages=PANE_HISTORY_PAGES,
     whole: a needle shorter than the asserted phrase can be found while the
     rest of the phrase is still above the view.  tests/check-test-paths.sh
     (rule P1) fails a row whose asserted phrase is not one of its needles."""
-    rows = pane_rows_with_history(session, needle_words, pages, name)
+    rows = pane_rows_with_history(session, needle_words, name=name)
     return pane_logical_lines(rows)
 
 

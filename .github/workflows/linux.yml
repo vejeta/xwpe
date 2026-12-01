@@ -1,8 +1,9 @@
 # Manual Linux CI for xwpe -- the GUI test gates that need a real display.
 #
 # Codeberg/Forgejo has no Linux GUI runners wired up, so this runs on the GitHub
-# push-mirror (github.com/vejeta/xwpe).  It is "workflow_dispatch" ONLY -- it
-# never runs on push; launch it on demand from the Actions tab or with:
+# push-mirror (github.com/vejeta/xwpe).  It runs on "workflow_dispatch" and
+# once a week (Monday, 03:17 UTC) -- it never runs on push; launch it on
+# demand from the Actions tab or with:
 #     gh workflow run linux.yml --repo vejeta/xwpe
 #
 # What it guards, on top of the C `make check`:
@@ -39,10 +40,12 @@
 # 24.04).  The first run on a new image compares its passed and skipped counts
 # with the last run on the old one: a rise in skips is a finding, not a green.
 
-name: Linux (manual)
+name: Linux (manual and weekly)
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
 
 permissions:
   contents: read
@@ -179,6 +182,17 @@ jobs:
 
       - name: Set up the pytest venv
         run: sh tests/ci-venv.sh
+
+      - name: The path-length sentinels (300 byte folder)
+        # A row must mean the same whatever the length of the folder pytest
+        # gives it.  This runs the few rows that stand for each way a row came
+        # to depend on it (tests/path-length-sentinels.txt) at a 300 byte
+        # folder; the whole suite at that length is `make
+        # check-path-lengths-pyte`, started by hand.  Cut by the step's limit.
+        timeout-minutes: 15
+        env:
+          PYTHON_BIN: /tmp/ptenv/bin/python
+        run: make -s check-path-lengths-quick
 
       - name: Reads outside a row (AddressSanitizer)
         # A walk that reads the byte before a row or past its NUL is no failure

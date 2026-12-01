@@ -9,7 +9,17 @@
 # is 30 to 40 bytes.
 #
 #   path-lengths-pyte.sh [--srcdir DIR] [--builddir DIR] [--length N]
-#                        [--jobs N] [--list-expected] [PYTEST-ARGS...]
+#                        [--jobs N] [--sentinels] [--list-expected]
+#                        [PYTEST-ARGS...]
+#
+# --sentinels runs only the rows of tests/path-length-sentinels.txt, one line
+# "id|face" each, at the same folder length: the quick leg (make
+# check-path-lengths-quick, a few minutes).  The faces are the ways a row
+# came to depend on the folder's length: premise, width, pane, title, window,
+# gdb-record and farm.  The leg fails when a face has no line, when a line
+# names a face that is not in the list, and when a line's id is not collected
+# any more ("stale sentinel").  A row found red only at a long folder is
+# added to the sentinels in the pass that fixes it.
 #
 # The python is DIR/tests/.venv/bin/python when it is there, else $PYTHON_BIN,
 # else python3 (it needs pyte and pytest).
@@ -39,13 +49,11 @@
 # line), and when any other row fails.  They are never hidden by a shorter
 # path.
 #
-# CI: this is slow (about one run of the ncurses suite, an hour at -n 10), so
-# a scheduled job runs it (weekly, and on a change to tests/wpe_driver.py,
-# tests/testdir.h, tests/gui_owner.py or tests/deep_folder.py), never on every
-# push:
-#
-#   - name: The ncurses suite at a 300 byte folder
-#     run: make -s check-path-lengths-pyte
+# Where it runs: the whole suite is slow (about an hour at -n 4), so nothing
+# runs it on a schedule; start it by hand with `make check-path-lengths-pyte`
+# when a reader or an owner of tests/ changes.  The quick leg
+# (`make check-path-lengths-quick`) is one step of the build job of
+# .github/workflows/linux.yml, which runs when it is dispatched and weekly.
 #
 # Exit: 0 the suite is green but for the expected rows, 1 a failure, an
 # expected row gone green, or no run, 2 a bad call.
@@ -55,6 +63,8 @@ BUILDDIR=.
 LENGTH=300
 JOBS=${JOBS:-4}
 LIST=0
+SENTINELS=0
+FACES="premise width pane title window gdb-record farm"
 NAME_PART=200
 FAILURE_LINES=200
 BAD=2
@@ -65,29 +75,20 @@ BAD=2
 # dropping the file name and cutting by bytes, is the other open product
 # question, we_wind.c e_std_rahmen: its row is marked as an incoherence in
 # tests/test_compile_and_messages.py.)  The contain rows that the 255 byte cut
-# of AIContainPathAllow made red are green since that cut is gone.  Two stay:
-# the dropped-folder note is cut in a 400 byte line (path-buffers class), and
-# a hosted row fails at every length on the tool farm's refusal of a missing
-# absolute path.  The hosted read_scope rows end on the farm's deny stub and
-# are unexplained: see FINDINGS-open.md.
+# of AIContainPathAllow made red are green since that cut is gone.  One stays:
+# the dropped-folder note is cut in a 400 byte line (path-buffers class).  The
+# hosted rows that once ended on the farm's deny stub, and the hosted row that
+# the farm refused for a missing path, passed in a full run at 300 bytes and
+# are off the list.
 EXPECTED_RED='tests/test_debugger_integration.py::test_jdb_vm_that_cannot_enter_its_directory_says_why|the box that says jdb cannot enter a folder keeps the path and loses the reason when the path is long
-tests/test_ai_agent_engine_contracts.py::test_hosted_unexecutable_command_reports_send_failed|FARM_MISSING_PATH
-tests/test_ai_contain_credentials.py::test_an_engine_in_a_dropped_workspace_folder_is_named_in_the_pane|CONTAIN_NOTE_CUT
-tests/test_ai_read_scope.py::test_the_hosted_engine_is_told_the_folders_the_user_already_allowed|HOSTED_UNEXPLAINED
-tests/test_ai_read_scope.py::test_the_hosted_engine_routes_its_prompts_to_the_editor_at_every_dial[ask-manual]|HOSTED_UNEXPLAINED
-tests/test_ai_read_scope.py::test_the_hosted_engine_routes_its_prompts_to_the_editor_at_every_dial[auto-acceptEdits]|HOSTED_UNEXPLAINED
-tests/test_ai_read_scope.py::test_the_hosted_engine_routes_its_prompts_to_the_editor_at_every_dial[edits-acceptEdits]|HOSTED_UNEXPLAINED'
+tests/test_ai_contain_credentials.py::test_an_engine_in_a_dropped_workspace_folder_is_named_in_the_pane|CONTAIN_NOTE_CUT'
 
-# The two reasons the lines above name by a word (a line is "id|WORD").
+# The reason the line above names by a word (a line is "id|WORD").
 REASON_NOTE_CUT="the note that names a dropped engine folder is written into a 400 byte line (we_ai_ui.c ai_ready_say_failed, AI_MODEL_LINE_MAX) and cut at a long folder, so the pane loses the folder's end and the words that follow it; product, path-buffers class (a sentence that holds a path, cut)"
-REASON_FARM="the tool farm refuses a missing absolute path, so the row fails at every folder length; another pass is fixing the row"
-REASON_HOSTED="the hosted engine's prompts end on the farm's deny stub claude at a long folder; unexplained, evidence pending, in FINDINGS-open.md"
 
 # expected_with_reasons - EXPECTED_RED, a word standing for its full reason.
 expected_with_reasons() {
-  printf '%s\n' "$EXPECTED_RED" | sed -e "s#|CONTAIN_NOTE_CUT\$#|$REASON_NOTE_CUT#" \
-    -e "s#|FARM_MISSING_PATH\$#|$REASON_FARM#" \
-    -e "s#|HOSTED_UNEXPLAINED\$#|$REASON_HOSTED#"
+  printf '%s\n' "$EXPECTED_RED" | sed -e "s#|CONTAIN_NOTE_CUT\$#|$REASON_NOTE_CUT#"
 }
 
 while [ $# -gt 0 ]; do
@@ -96,6 +97,7 @@ while [ $# -gt 0 ]; do
     --builddir) shift; BUILDDIR=$1 ;;
     --length) shift; LENGTH=$1 ;;
     --jobs) shift; JOBS=$1 ;;
+    --sentinels) SENTINELS=1 ;;
     --list-expected) LIST=1 ;;
     --) shift; break ;;
     *) break ;;
@@ -108,8 +110,13 @@ if [ $LIST = 1 ]; then
   exit 0
 fi
 
+# The ids of the sentinel file hold [...], which a shell would expand.
+set -f
+
 BUILDDIR=$(cd "$BUILDDIR" && pwd) || exit $BAD
 SRCDIR=$(cd "$SRCDIR" && pwd) || exit $BAD
+SENTINEL_FILE=$SRCDIR/tests/path-length-sentinels.txt
+SELECTED=
 WORK_BASE=${PATH_LENGTHS_BASE:-/var/tmp}
 . "$SRCDIR/tests/workdir.sh"
 work_dir path-lengths-pyte 2
@@ -156,20 +163,97 @@ if [ ! -x "$WPE" ]; then
   finish $BAD
 fi
 
+# suite_env COMMAND... - COMMAND in the suite's environment: no keys, no
+# display, no live gate, HOME and the state folder short, TMPDIR the long
+# base, the editor this build made.
+suite_env() {
+  env -u OPENAI_API_KEY -u ANTHROPIC_API_KEY -u DISPLAY -u WAYLAND_DISPLAY \
+    -u XWPE_TEST_LIVE \
+    HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" TMPDIR="$BASE" \
+    WPE_BIN="$WPE" "$@"
+}
+
+# sentinel_ids - the row ids of the sentinel file, one per line.
+sentinel_ids() {
+  cut -d'|' -f1 "$SENTINEL_FILE"
+}
+
+# check_sentinel_faces - 0 when every face of FACES has a line in the sentinel
+# file and every line names a face of FACES; else says which and returns 1.
+check_sentinel_faces() {
+  faces_status=0
+  for face in $FACES; do
+    if ! cut -d'|' -f2 "$SENTINEL_FILE" | grep -qxF -- "$face"; then
+      echo "path-lengths-pyte: FAIL: no sentinel for the face $face"
+      faces_status=1
+    fi
+  done
+  for face in $(cut -d'|' -f2 "$SENTINEL_FILE" | sort -u); do
+    case " $FACES " in
+      *" $face "*) ;;
+      *) echo "path-lengths-pyte: FAIL: the face $face is not one of: $FACES"
+         faces_status=1 ;;
+    esac
+  done
+  return $faces_status
+}
+
+# check_sentinels_collected - 0 when pytest collects every sentinel id; else
+# prints "stale sentinel: ID" for each it does not and returns 1.
+check_sentinels_collected() {
+  stale_status=0
+  files=$(sentinel_ids | cut -d: -f1 | sort -u)
+  collected=$WORK/collected.txt
+  (
+    cd "$SRCDIR" || exit 2
+    suite_env "$PYTHON" -m pytest --collect-only -q -p no:cacheprovider $files
+  ) > "$collected" 2>&1
+  for id in $(sentinel_ids); do
+    if ! grep -qxF -- "$id" "$collected"; then
+      echo "path-lengths-pyte: FAIL: stale sentinel: $id"
+      stale_status=1
+    fi
+  done
+  if [ $stale_status != 0 ]; then
+    echo "path-lengths-pyte: what pytest collected:"
+    head -n "$FAILURE_LINES" "$collected" | cut -c1-220
+  fi
+  return $stale_status
+}
+
+# expected_ids - the EXPECTED_RED ids this run judges: all of them, or, with
+# --sentinels, those the sentinels select (a row that was not run cannot have
+# failed).
+expected_ids() {
+  for id in $(printf '%s\n' "$EXPECTED_RED" | cut -d'|' -f1); do
+    if [ $SENTINELS = 0 ] || printf '%s\n' "$SELECTED" | grep -qxF -- "$id"; then
+      printf '%s\n' "$id"
+    fi
+  done
+}
+
+TARGETS=tests
+if [ $SENTINELS = 1 ]; then
+  if [ ! -r "$SENTINEL_FILE" ]; then
+    echo "path-lengths-pyte: no $SENTINEL_FILE" >&2
+    finish $BAD
+  fi
+  check_sentinel_faces || finish 1
+  check_sentinels_collected || finish 1
+  SELECTED=$(sentinel_ids)
+  TARGETS=$SELECTED
+fi
+
 echo "path-lengths-pyte: the ncurses suite at a $(printf '%s' "$BASE" | wc -c | tr -d ' ') byte folder"
 expected_with_reasons | sed 's/^/path-lengths-pyte: expected red: /; s/|/ -- /'
 
 OUT=$WORK/pytest.out
 (
   cd "$SRCDIR" || exit 2
-  env -u OPENAI_API_KEY -u ANTHROPIC_API_KEY -u DISPLAY -u WAYLAND_DISPLAY \
-    -u XWPE_TEST_LIVE \
-    HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" TMPDIR="$BASE" \
-    WPE_BIN="$WPE" \
-    "$PYTHON" -m pytest -q -rf -p no:cacheprovider $PARALLEL \
+  suite_env "$PYTHON" -m pytest -q -rf -p no:cacheprovider $PARALLEL \
       --basetemp="$BASE/pt" \
       --ignore=tests/x11 --ignore=tests/wayland --ignore=tests/eval \
-      --ignore=tests/harness --ignore-glob='*_live*' "$@" tests
+      --ignore=tests/harness --ignore-glob='*_live*' "$@" $TARGETS
 ) > "$OUT" 2>&1
 PYTEST_STATUS=$?
 tail -n 5 "$OUT"
@@ -190,7 +274,7 @@ for id in $FAILED; do
     STATUS=1
   fi
 done
-for id in $(printf '%s\n' "$EXPECTED_RED" | cut -d'|' -f1); do
+for id in $(expected_ids); do
   if ! printf '%s\n' "$FAILED" | grep -qxF -- "$id"; then
     echo "path-lengths-pyte: FAIL: $id is expected red and did not fail; remove it from EXPECTED_RED"
     STATUS=1

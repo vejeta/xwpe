@@ -288,8 +288,72 @@ def test_the_top_of_the_transcript_ends_the_paging():
     twice) and not after the pages it was allowed."""
     transcript = ["line %02d" % i for i in range(11)]
     fake = FakePane(transcript)
-    drv.pane_text_with_history(fake, ["not in the transcript"], pages=10)
+    drv.pane_text_with_history(fake, ["not in the transcript"])
     assert fake.pgups <= 3, fake.pgups
+
+
+NEEDLE_PAGES_UP = 12      # a needle this many pages above the bottom view
+
+
+class EndlessPane(FakePane):
+    """A pane that never reports its top: every PgUp shows rows it has not
+    shown before, so no page ever repeats."""
+
+    def _screen(self):
+        self.shown = getattr(self, "shown", 0) + 1
+        rows = ["l" + "qq" + " AI " + "q" * (WIDTH - 6) + "k"]
+        for i in range(self.height):
+            rows.append("x" + ("row %d.%d" % (self.shown, i)).ljust(WIDTH) + "x")
+        rows.append("m" + "q" * WIDTH + "j")
+        return rows
+
+    def key(self, *keys, delay=0.0):
+        self.pgups += sum(1 for key in keys if key == drv.KEY_PGUP)
+
+
+# @scenario SC-test-paths-04
+def test_a_needle_many_pages_up_is_found_whatever_the_page_count():
+    """The reader pages to the top of the transcript, so a needle twelve
+    pages above the view is read and no page bound has to be chosen by a
+    row."""
+    page = FakePane([], height=8).height - KEEP
+    transcript = ["line %03d" % i for i in range(NEEDLE_PAGES_UP * page + 20)]
+    transcript[2] = "the needle is far up"
+    fake = FakePane(transcript)
+    lines = drv.pane_text_with_history(fake, ["the needle is far up"])
+    assert any("the needle is far up" in line for line in lines)
+    assert fake.pgups >= NEEDLE_PAGES_UP, fake.pgups
+
+
+# @scenario SC-test-paths-04
+def test_a_pane_that_never_reports_its_top_raises_a_named_error():
+    """The ceiling guards a pane that never repeats a page: the reader says
+    it gave up and which phrase is missing, and returns no partial text."""
+    fake = EndlessPane(["x"])
+    try:
+        drv.pane_text_with_history(fake, ["a phrase that is nowhere"])
+    except drv.PaneHistoryCut as cut:
+        assert "a phrase that is nowhere" in str(cut), str(cut)
+        assert str(drv.PANE_HISTORY_CEILING) in str(cut), str(cut)
+    else:
+        raise AssertionError("the reader returned without the needle and "
+                             "without a word")
+    assert fake.pgups == drv.PANE_HISTORY_CEILING, fake.pgups
+
+
+# @scenario SC-test-paths-04
+def test_a_page_bound_cannot_be_passed_to_the_readers():
+    """The page bound is gone: a row cannot tune it, positionally or by
+    name."""
+    fake = FakePane(["line %02d" % i for i in range(11)])
+    for call in (lambda: drv.pane_text_with_history(fake, ["x"], pages=10),
+                 lambda: drv.pane_rows_with_history(fake, ["x"], 10),
+                 lambda: drv.pane_text_with_history(fake, ["x"], 10)):
+        try:
+            call()
+        except TypeError:
+            continue
+        raise AssertionError("a page bound was accepted")
 
 
 # @scenario SC-test-paths-03

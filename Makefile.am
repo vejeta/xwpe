@@ -1432,9 +1432,9 @@ check-build-configs:
 # once with 300, on a long base made on disk in the build tree.  A test that
 # depends on how long its folder's path is passes at a short one and fails
 # here.  Not part of `make check`: it runs the whole C suite twice, so it is
-# its own target and a CI job runs it.  tests/check-test-paths.sh names the
-# sites it can see statically (a socket bound by full name, a folder buffer
-# of a number, a bare join).
+# its own target, started by hand when a test helper changes.
+# tests/check-test-paths.sh names the sites it can see statically (a socket
+# bound by full name, a folder buffer of a number, a bare join).
 check-path-lengths:
 	+MAKE='$(MAKE)' $(SHELL) $(srcdir)/tests/path-lengths.sh --make '$(MAKE)' 120 300
 .PHONY: check-path-lengths
@@ -1588,11 +1588,20 @@ TESTS += tests/check-ci-tools.sh
 
 # The ncurses pyte suite at a 300 byte temporary folder, the proof that the
 # rows above hold.  Not part of `make check`: it is one run of the whole suite
-# (an hour), so a scheduled CI job runs it.  It names the rows that are red at
-# a long folder for a product reason (tests/path-lengths-pyte.sh).
+# (an hour), so it is started by hand when a reader or an owner of tests/
+# changes.  It names the rows that are red at a long folder for a product
+# reason (tests/path-lengths-pyte.sh).
 check-path-lengths-pyte:
 	$(SHELL) $(srcdir)/tests/path-lengths-pyte.sh --srcdir $(srcdir) --builddir .
 .PHONY: check-path-lengths-pyte
+
+# The quick leg of the same lane: only the rows of
+# tests/path-length-sentinels.txt, one or more for each way a row came to
+# depend on the folder's length, at the same 300 bytes.  A few minutes, so the
+# build job of .github/workflows/linux.yml runs it.
+check-path-lengths-quick:
+	$(SHELL) $(srcdir)/tests/path-lengths-pyte.sh --srcdir $(srcdir) --builddir . --sentinels
+.PHONY: check-path-lengths-quick
 
 # The feature macros have one owner, configure (AC_USE_SYSTEM_EXTENSIONS
 # writes them into config.h): tests/check-platform.sh fails on a source that
@@ -1924,6 +1933,7 @@ EXTRA_DIST = \
   tests/check_test_paths.py \
   tests/test-pane-needles.allow \
   tests/path-lengths-pyte.sh \
+  tests/path-length-sentinels.txt \
   tests/test_menus.c \
   tests/test_menu_golden.py \
   tests/test_menu_refusals.py \

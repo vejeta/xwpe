@@ -17,7 +17,6 @@ import pytest
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history
 
 WROTE_LINE = "[agent] wrote t.c - Ctrl-U to undo (buffer only)"
-WROTE_HISTORY_PAGES = 12      # the 8-row pane and the turns after the write
 
 SEED = "int main(void){return 0;}\n"
 ESC = "\033"
@@ -252,8 +251,7 @@ def test_invariant_holds_under_ask_with_boxes_reload_denial_and_flash(tmp_path):
         # The approval box for the command quotes a path that fills several
         # rows of the 8-row pane, so the wrote-line is read back through the
         # pane's own history, whatever length the test's folder has.
-        history = "\n".join(pane_text_with_history(
-            s, [WROTE_LINE], pages=WROTE_HISTORY_PAGES))
+        history = "\n".join(pane_text_with_history(s, [WROTE_LINE]))
         s.key(ESC, delay=0.5)
         _watch_invariant(s, 0.5, "after Esc from the pane", found, editor_state, RELOAD)
     text = "\n".join(rows)

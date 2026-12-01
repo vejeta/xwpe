@@ -1612,7 +1612,7 @@ class Owner:
         for owned in self.ledger.entries():
             late.extend(owned.end_collect())
         late.extend(self._final_sweep())
-        self._collect_stray_hits()
+        farm_error = self._collect_stray_hits_held()
         self._remove_farm()
         self._remove_runtime_dirs()
         self._remove_tool_home()
@@ -1620,7 +1620,20 @@ class Owner:
             _release_subreaper()
             self._begun = False
         self.write_leak_file()
+        if farm_error is not None:
+            raise farm_error
         return [leak for leak in late if not leak.declared]
+
+    def _collect_stray_hits_held(self):
+        """Collect the stray hits and return the FarmGone that stopped it, or
+        None.  The session's end goes on with its cleanup first and then
+        reports it, so a farm removed under the session leaves no process
+        or folder of this owner behind."""
+        try:
+            self._collect_stray_hits()
+        except engine_guard.FarmGone as gone:
+            return gone
+        return None
 
     def write_leak_file(self):
         """Write tests/harness/out/leaks-<ts>.txt when anything leaked."""
@@ -1956,14 +1969,9 @@ class Owner:
         rows, or after the last), for the session fixture to fail on."""
         if self._farm is None:
             return
-        with open(self._farm.log, "rb") as fh:
-            data = fh.read()
-        offset = 0
-        for raw in data.splitlines(keepends=True):
-            start, offset = offset, offset + len(raw)
-            if raw.strip() and not self._is_charged(start):
-                self.stray_engine_hits.append(
-                    raw.decode("utf-8", "replace").rstrip())
+        for start, line in self._farm.lines_with_offsets():
+            if not self._is_charged(start):
+                self.stray_engine_hits.append(line)
 
     def _is_charged(self, offset):
         """True when a row was charged with the log byte at @offset."""
@@ -2064,7 +2072,11 @@ class Owner:
 
 
 def _remove_tree(path):
-    """Remove one folder this owner made, by its exact path."""
+    """Remove one folder this owner made, by its exact path.  A folder that
+    is already gone (a pytest started on the same --basetemp emptied it) has
+    nothing left to remove."""
+    if not os.path.lexists(path):
+        return
     for root, dirs, files in os.walk(path, topdown=False):
         for name in files:
             os.unlink(os.path.join(root, name))

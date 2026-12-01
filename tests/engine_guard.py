@@ -299,6 +299,12 @@ def stub_text(log_path):
             "exit %d\n" % (shlex.quote(log_path), STUB_EXIT_CODE))
 
 
+class FarmGone(AssertionError):
+    """The folder of a live owner's tool farm was removed under it.  It is
+    named so the session's failure line says what happened, instead of a bare
+    FileNotFoundError that reads like a product failure."""
+
+
 class ToolFarm:
     """One owner's farm: the tool folders and the log of the deny stubs."""
 
@@ -380,18 +386,51 @@ class ToolFarm:
             self._deny = folder
         return self._deny
 
+    def _gone(self):
+        """The error for a farm whose folder is not there any more."""
+        return FarmGone(
+            "the tool farm %s is gone: another pytest session was started on "
+            "the same --basetemp, which pytest empties at its start"
+            % self.root)
+
+    def _read_bytes(self, start, end=None):
+        """The log's bytes from @start to @end (to its end when None).
+        Raises FarmGone when the farm's folder was removed under the
+        session."""
+        try:
+            with open(self.log, "rb") as fh:
+                fh.seek(start)
+                return fh.read() if end is None else fh.read(end - start)
+        except FileNotFoundError:
+            raise self._gone() from None
+
     def size(self):
-        """How many bytes the log holds now."""
-        return os.path.getsize(self.log)
+        """How many bytes the log holds now.  Raises FarmGone."""
+        try:
+            return os.path.getsize(self.log)
+        except FileNotFoundError:
+            raise self._gone() from None
 
     def read(self, start, end=None):
         """The lines of the log between byte offsets @start and @end, and the
-        offset where the reading stopped."""
-        with open(self.log, "rb") as fh:
-            fh.seek(start)
-            data = fh.read() if end is None else fh.read(end - start)
+        offset where the reading stopped.  Raises FarmGone."""
+        data = self._read_bytes(start, end)
         text = data.decode("utf-8", "replace")
         return [line for line in text.splitlines() if line], start + len(data)
+
+    def lines_with_offsets(self, start=0):
+        """Each non-blank line of the log from byte offset @start, as
+        (the offset of the line's first byte, the line without its end).
+        The one reader of the log that knows where a line began, which is
+        what charging a line to the row that ran it needs.  Raises
+        FarmGone."""
+        offset = start
+        found = []
+        for raw in self._read_bytes(start).splitlines(keepends=True):
+            if raw.strip():
+                found.append((offset, raw.decode("utf-8", "replace").rstrip()))
+            offset += len(raw)
+        return found
 
 
 def farm_path(path_text, machine, farm, extras, scratch):
