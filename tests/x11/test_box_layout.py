@@ -486,3 +486,41 @@ def test_the_dropdown_moves_left_and_redraws_its_controls_after_a_resize(xwpe):
     assert after_resize[2] < opened[2], \
         "the dropdown stayed at column %d instead of moving left to %d" % (
             opened[2], after_resize[2])
+
+
+# @scenario SC-box-04
+@pytest.mark.parametrize("xwpe", [TRACED], indirect=True)
+def test_the_section_box_moves_in_and_redraws_after_a_resize(xwpe):
+    """The Adjust Colors section box has the same pixels and placement after
+    a narrowing resize as it has when opened fresh at the smaller size."""
+    _let_the_window_be_sized(xwpe)
+    try:
+        _size(xwpe, FULL_W, FULL_H)
+        xwpe.key("alt+o", "a", delay=0.8)
+        _sleep(SETTLE_S)
+        _size(xwpe, 480, SMALL_H)
+        resized = xwpe.screenshot()
+        xwpe.key("Escape", delay=0.8)
+        _sleep(SETTLE_S)
+        xwpe.key("alt+o", "a", delay=0.8)
+        _sleep(SETTLE_S)
+        fresh = xwpe.screenshot()
+        xwpe.key("Escape", delay=0.8)
+    finally:
+        _size(xwpe, START_W, START_H)
+    placed = _placements(xwpe, "the section box")
+    assert len(placed) >= 3, "the owner did not place the section box three times: %r" % placed
+    opened, after_resize, reopened = placed[-3:]
+    assert after_resize == reopened, \
+        "after the resize the section box is at %r, opened fresh it is at %r" % (
+            after_resize, reopened)
+    assert after_resize[0] == 60 and after_resize[2:] == (42, 2, 18, 7), \
+        "the complete section box did not move left: %r" % (after_resize,)
+    resized_box = _box_crop(resized, after_resize)
+    fresh_box = _box_crop(fresh, reopened)
+    assert changed_pixels(resized_box, fresh_box) == 0, \
+        "%d pixels differ between the resized section box and a fresh one, within %s" % (
+            changed_pixels(resized_box, fresh_box), _where(resized_box, fresh_box))
+    assert after_resize[2] < opened[2], \
+        "the section box stayed at column %d instead of moving left to %d" % (
+            opened[2], after_resize[2])

@@ -3957,46 +3957,187 @@ int e_schr_nchar_wsv(char *str, int x, int y, int n, int max, int col,
 }
 #endif
 
+#define E_OPT_SEC_FRAME_COLS 4
+#define E_OPT_SEC_FRAME_ROWS 2
+#define E_OPT_SEC_TEXT_LEFT 2
+#define E_OPT_SEC_TEXT_TOP 1
+
+typedef struct
+{
+ int num;
+ int n;
+ int nold;
+ int sw;
+ OPTK *opt;
+ FENSTER *f;
+} E_OPT_SEC_BOX;
+
+/**
+ * e_opt_sec_paint_row - Paint one section choice at the owner's coordinates.
+ * @s: the choices and their colours; @box: the placed section box.
+ * @i: the choice; @selected: whether it has the cursor.
+ *
+ * The owner can move the whole box when the screen narrows.  Reading its
+ * current rectangle here keeps every choice inside the frame the user sees.
+ */
+static void e_opt_sec_paint_row(E_OPT_SEC_BOX *s, WpeBox *box, int i,
+                                int selected)
+{
+ int text_colour = s->f->fb->mt.fb;
+ int hotkey_colour = s->f->fb->ms.fb;
+
+ if (selected)
+ {
+  text_colour = s->f->fb->mz.fb;
+  hotkey_colour = s->f->fb->mz.fb;
+ }
+ e_pr_str_wsd(box->at.bx_left + E_OPT_SEC_TEXT_LEFT,
+              box->at.bx_top + i + E_OPT_SEC_TEXT_TOP, s->opt[i].t,
+              text_colour, s->opt[i].x, 1, hotkey_colour,
+              box->at.bx_left + 1, box->at.bx_right - 1);
+}
+
+/**
+ * e_opt_sec_draw - Draw the section frame and all of its choices.
+ * @box: the section box, placed by the layout owner.
+ *
+ * A resize redraws the complete box rather than restoring cells saved for
+ * the old screen, so no choice disappears when its original corner no longer
+ * fits.  Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY.
+ */
+static WpeBoxDrawn e_opt_sec_draw(WpeBox *box)
+{
+ E_OPT_SEC_BOX *s = box->self;
+ int i;
+
+ if (wpe_box_frame(box, NULL, s->f->fb->nr.fb, s->f->fb->nt.fb,
+                   s->f->fb->ne.fb) != 0)
+  return WPE_BOX_NO_MEMORY;
+ for (i = 0; i < s->num; i++)
+ {
+  int selected = s->nold == s->n && i == s->n;
+
+  e_opt_sec_paint_row(s, box, i, selected);
+ }
+ return WPE_BOX_DRAWN;
+}
+
+/**
+ * e_opt_sec_init - Give a section box its size, corner and draw hook.
+ * @box: receives the box; @s: its choices; @xa: @ya: its requested corner.
+ * @max: the longest choice.
+ *
+ * The requested corner is the one the caller has always used.  The owner
+ * moves it left or up only as far as needed to keep the complete box visible.
+ */
+static void e_opt_sec_init(WpeBox *box, E_OPT_SEC_BOX *s, int xa, int ya,
+                           int max)
+{
+ memset(box, 0, sizeof *box);
+ box->what = "the section box";
+ box->self = s;
+ box->draw = e_opt_sec_draw;
+ box->place.anchor = WPE_BOX_HINTED;
+ box->place.w = max + E_OPT_SEC_FRAME_COLS;
+ box->place.h = s->num + E_OPT_SEC_FRAME_ROWS;
+ box->place.x_hint = xa;
+ box->place.y_hint = ya;
+}
+
+/**
+ * e_opt_sec_close - Put back the section box's background and leave the stack.
+ * @box: the box; @sw: whether its caller asked for the background to be kept.
+ */
+static void e_opt_sec_close(WpeBox *box, int sw)
+{
+ if (sw == 1 && box->pic != NULL)
+  e_close_view(box->pic, 1);
+ box->pic = NULL;
+ wpe_box_close(box);
+}
+
+/**
+ * e_opt_sec_box - Choose an entry from a small box at a requested corner.
+ *
+ * The layout owner keeps the box and its choices on the screen through a
+ * resize.  Return: the chosen index, -1 for Escape or a box closed by the
+ * resize, or -2 when its frame could not be allocated.
+ */
 int e_opt_sec_box(int xa, int ya, int num, OPTK *opt, FENSTER *f, int sw)
 {
-   PIC *pic;
-   int n, nold, max = 0, i, c = 0, xe, ye = ya + num + 1;
-   for(i = 0; i < num; i++)
-   if((n = strlen(opt[i].t)) > max) max = n;
-   xe = xa + max + 3;
-   pic = e_std_kst(xa, ya, xe, ye, NULL, sw, f->fb->nr.fb, f->fb->nt.fb, f->fb->ne.fb);
-   if(pic == NULL)  {  e_error(e_msg[ERR_LOWMEM], 0, f->fb); return(-2);  }
-   for (i = 0; i < num; i++)
-   e_pr_str_wsd(xa+2, ya+i+1, opt[i].t, f->fb->mt.fb, opt[i].x,
-		1, f->fb->ms.fb, xa+1, xe-1);
+ E_OPT_SEC_BOX s;
+ WpeBox box;
+ int n, max = 0, i, c = 0;
+
+ s.num = num;
+ s.n = 0;
+ s.nold = 1;
+ s.sw = sw;
+ s.opt = opt;
+ s.f = f;
+ for (i = 0; i < num; i++)
+ {
+  n = strlen(opt[i].t);
+  if (n > max)
+   max = n;
+ }
+ e_opt_sec_init(&box, &s, xa, ya, max);
+ if (wpe_box_open(&box) != WPE_BOX_DRAWN)
+ {
+  e_error(e_msg[ERR_LOWMEM], 0, f->fb);
+  return -2;
+ }
 #if  MOUSE
-   while (e_mshit() != 0);
+ while (e_mshit() != 0);
 #endif
-   n = 0; nold = 1;
-   while (c != WPE_ESC && c != WPE_CR)
-   {  if (nold != n)
-      {  e_pr_str_wsd(xa+2, nold+ya+1, opt[nold].t, f->fb->mt.fb,
-				opt[nold].x, 1, f->fb->ms.fb, xa+1, xe-1);
-	 e_pr_str_wsd(xa+2, n+ya+1, opt[n].t, f->fb->mz.fb,
-				opt[n].x, 1, f->fb->mz.fb, xa+1, xe-1);
-	 nold = n;
-      }
+ while (c != WPE_ESC && c != WPE_CR)
+ {
+  if (s.nold != s.n)
+  {
+   e_opt_sec_paint_row(&s, &box, s.nold, 0);
+   e_opt_sec_paint_row(&s, &box, s.n, 1);
+   s.nold = s.n;
+  }
 #if  MOUSE
-      if( (c = e_toupper(wpe_paint_modal_getch())) == -1)
-      c = e_m2_mouse(xa, ya, xe, ye, opt);
+  c = e_toupper(wpe_paint_modal_getch());
+  if (c == -1)
+   c = e_m2_mouse(box.at.bx_left, box.at.bx_top, box.at.bx_right,
+                  box.at.bx_bottom, opt);
 #else
-      c = e_toupper(wpe_paint_modal_getch());
+  c = e_toupper(wpe_paint_modal_getch());
 #endif
-      for (i = 0; i < ye - ya - 1; i++)
-      if( c == opt[i].o) {  c = WPE_CR;  n = i;  break;  }
-      if (i > ye - ya) c = WPE_ESC;
-      else if ( c == CUP || c == CtrlP ) n = n > 0 ? n-1 : ye - ya - 2 ;
-      else if ( c == CDO || c == CtrlN ) n = n < ye-ya-2 ? n+1 : 0 ;
-      else if ( c == POS1 || c == CtrlA ) n = 0;
-      else if ( c == ENDE || c == CtrlE ) n = ye-ya-2;
+  if (c == WPE_RESIZE)
+  {
+   if (box.open == WPE_BOX_GONE_OPEN)
+   {
+    e_opt_sec_close(&box, sw);
+    return -1;
    }
-   if(sw == 1) e_close_view(pic, 1);
-   return(c == WPE_ESC ? -1 : n);
+   s.nold = s.n;
+   continue;
+  }
+  for (i = 0; i < num; i++)
+  {
+   if (c == opt[i].o)
+   {
+    c = WPE_CR;
+    s.n = i;
+    break;
+   }
+  }
+  if (i > num + 1)
+   c = WPE_ESC;
+  else if (c == CUP || c == CtrlP)
+   s.n = s.n > 0 ? s.n - 1 : num - 1;
+  else if (c == CDO || c == CtrlN)
+   s.n = s.n < num - 1 ? s.n + 1 : 0;
+  else if (c == POS1 || c == CtrlA)
+   s.n = 0;
+  else if (c == ENDE || c == CtrlE)
+   s.n = num - 1;
+ }
+ e_opt_sec_close(&box, sw);
+ return c == WPE_ESC ? -1 : s.n;
 }
 
 struct dirfile *e_make_win_list(FENSTER *f)

@@ -614,6 +614,38 @@ def test_a_dropdown_moves_left_and_keeps_every_control_after_a_resize(tmp_path):
             "the Editor row did not run after the dropdown moved"
 
 
+# ---- the section box ---------------------------------------------------------
+
+SECTION_ROWS = ("Editor Colors", "Desk Colors", "Option Colors",
+                "Progr. Colors", "AI pane Colors")
+
+
+# @scenario SC-box-04
+def test_the_section_box_moves_in_and_redraws_after_a_resize(tmp_path):
+    """Adjust Colors opens a section box near the right edge.  Narrowing the
+    screen must move its complete frame left and redraw every choice, rather
+    than leave its right-hand rows beyond the new screen."""
+    with WpeSession(str(tmp_path), SEED, filename="t.c", cols=100, rows=40) as w:
+        w.menu(ALT.OPTIONS, "a", delay=0.8)
+        w.resize(60, 30, delay=1.0)
+        shown = w.display()
+        positions = []
+        for label in SECTION_ROWS:
+            row = next((i for i, text in enumerate(shown) if label in text), None)
+            assert row is not None, "%r disappeared after the resize:\n%s" % (
+                label, _screen(shown))
+            positions.append((row, shown[row].index(label)))
+        top = positions[0][0] - 1
+        left = positions[0][1] - 2
+        assert (left, top) == (42, 2), \
+            "the section box stayed at (%d, %d), not (42, 2):\n%s" % (
+                left, top, _screen(shown))
+        assert [row for row, _ in positions] == list(range(top + 1, top + 6))
+        w.key("e", delay=0.8)
+        assert "Adjust Colors" in _screen(w.display()), \
+            "the Editor Colors choice did not run after the section box moved"
+
+
 # ---- every frame is opened by the owner -------------------------------------
 
 MODAL_ENTER = re.compile(r"modal enter depth=(\d+) (.*)$")
