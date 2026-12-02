@@ -8,7 +8,10 @@ is asked about in that same one box with the .pdbrc it would run, and Use
 mine on a script gdb would load beside the program, or from inside it,
 starts gdb with none of the folder's files, and Run it makes the editor load
 the script, both through the graphical editor's helper script; a library's
-script, which no box lists, never runs.  The Wayland twin
+script, which no box lists, never runs.  When the system has no pty to give
+the program, that helper script runs in a terminal of its own, and the
+terminal names its interpreter: the user's login shell never sees a script
+it is not written for.  The Wayland twin
 (tests/wayland/test_startplan_debug.py) runs this same body; the terminal
 rows, start-up files among them, are in tests/test_startplan_debug.py.
 """
@@ -356,3 +359,98 @@ def test_startplan_pdbrc_run_it_loads_it(pdb_startup_file, xwpe):
     assert "startplan send !__import__('os').chdir(b'" in said, said
     assert "startplan contain pdb apart=1" in said, said
     assert xwpe.proc.poll() is None, "xwpe died starting pdb"
+
+
+# The debugger's helper script is sh: its body holds "$@" and sh redirects.
+# With no pty for the program the editor runs it in a terminal of its own,
+# and that terminal has to name the interpreter itself.  The seam that takes
+# the pty away is the child owner's own, so the row reaches the arm a machine
+# with no free pty reaches.
+NO_PTY_SEAM = "openpty"
+NO_PTY_SESSION = dict(SESSION, XWPE_TEST_FAIL=NO_PTY_SEAM)
+DEBUG_START_WAIT_S = 40        # the program is built and the debugger is up
+TERMINAL_PROGRAM = "xterm"     # the terminal the editor starts for it
+
+# The variable the editor reads its login shell from (we_main.c keeps it as
+# user_shell), the marker the stub leaves where it ran, and the words it was
+# given.
+SHELL_VARIABLE = "SHELL"
+SHELL_RAN = "login-shell-ran"
+SHELL_WORDS = "login-shell-words"
+
+# A login shell that is not the sh the editor's helper script is written for,
+# as csh and tcsh are not.  It leaves a marker and records the words it was
+# given, then hands them to sh: a stub that refused outright would leave the
+# editor waiting on a named pipe nobody writes, and the row would measure a
+# hang instead of who was asked to run the script.
+CSH_LIKE_SHELL = ('#!/bin/sh\n'
+                  'touch "%s"\n'
+                  'for w in "$@"; do echo "$w"; done > "%s"\n'
+                  'exec /bin/sh "$@"\n')
+
+
+@pytest.fixture
+def csh_like_login_shell(tmp_path, request, gui_owner):
+    """The editor's own $SHELL is a shell that cannot read its helper script.
+
+    The owner pins $SHELL for every editor it starts, so this row's shell goes
+    through the owner's row channel, which the launchers apply over that pin
+    for this row alone."""
+    stub = tmp_path / "csh-like"
+    stub.write_text(CSH_LIKE_SHELL % (tmp_path / SHELL_RAN, tmp_path / SHELL_WORDS))
+    stub.chmod(0o755)
+    gui_owner.row_env(request)[SHELL_VARIABLE] = str(stub)
+    return stub
+
+
+def _login_shell_words(tmp_path):
+    """The words the login shell stub was given, as the stub recorded them."""
+    try:
+        return (tmp_path / SHELL_WORDS).read_text()
+    except OSError:
+        return ""
+
+
+def _debugger_in_its_terminal(xwpe):
+    """Ctrl-G R with no pty; return (debugger, terminal) once the debugger is
+    up.  The terminal of its own is the proof the no-pty arm ran: with a pty
+    the editor starts no terminal at all."""
+    xwpe.key("ctrl+g", "r", delay=0.6)
+    _wait(lambda: xwpe.running_below("gdb"), DEBUG_START_WAIT_S)
+    _sleep(SETTLE_S)
+    return xwpe.running_below("gdb"), xwpe.running_below(TERMINAL_PROGRAM)
+
+
+# @scenario SC-compile-30
+@needs("gcc", "gdb", "xterm")
+@pytest.mark.parametrize("xwpe", [NO_PTY_SESSION], indirect=True)
+def test_startplan_debug_terminal_under_a_csh_login_shell(csh_like_login_shell, xwpe,
+                                                          tmp_path):
+    """Ctrl-G R with no pty for the program, the user's login shell a csh:
+    the debugger starts in a terminal of its own.  Its helper script is sh,
+    and the editor handed it to $SHELL as the argument of -c, so a login
+    shell that cannot read "$@" was asked to run it."""
+    assert xwpe.owned.env.get(SHELL_VARIABLE) == str(csh_like_login_shell), (
+        "the editor was started with %s=%r, not the row's csh-like shell, so "
+        "this row says nothing about a csh login shell"
+        % (SHELL_VARIABLE, xwpe.owned.env.get(SHELL_VARIABLE)))
+    debugger, terminal = _debugger_in_its_terminal(xwpe)
+    assert terminal, "the debugger's terminal did not start, so the no-pty arm never ran"
+    assert not (tmp_path / SHELL_RAN).exists(), (
+        "the editor handed its sh helper script to the user's login shell, "
+        "which ran as: %r" % _login_shell_words(tmp_path))
+    assert debugger, "the debugger did not start under a csh login shell"
+    assert xwpe.proc.poll() is None, "xwpe died starting the debugger"
+
+
+# @scenario SC-compile-30
+@needs("gcc", "gdb", "xterm")
+@pytest.mark.parametrize("xwpe", [NO_PTY_SESSION], indirect=True)
+def test_startplan_debug_terminal_starts_with_the_editors_own_shell(xwpe):
+    """The positive control: the same start with the owner's pinned $SHELL.
+    The debugger comes up in a terminal of its own, so the row above fails on
+    the login shell and not on an arm it never reached."""
+    debugger, terminal = _debugger_in_its_terminal(xwpe)
+    assert terminal, "the debugger's terminal did not start, so the no-pty arm never ran"
+    assert debugger, "the debugger did not start in a terminal of its own"
+    assert xwpe.proc.poll() is None, "xwpe died starting the debugger"

@@ -3432,6 +3432,7 @@ Changes
       engine bugs recorded as xfail tests (Esc on a radio commits the dialog, a
       terminal resize flips the first checkbox, a paste can press accelerators)
       which turn green as each is fixed.
+* Fixed: the debugger's output terminal runs its script with sh whatever the login shell is.
 * Fixed: Esc in a dialog did not cancel while a checkbox or a radio button had
   the focus.  From the initial focus of Options > AI the first Esc only moved
   the focus to Cancel and a second one was needed; from a radio button Esc

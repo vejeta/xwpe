@@ -105,6 +105,12 @@
 #define WPE_STARTPLAN_SHELL     "/bin/sh"
 #define WPE_STARTPLAN_SHELL_OPT "-c"
 
+/* The terminal emulator a graphical editor opens for a program run outside
+   it and for the external debugger window; a build may name another. */
+#ifndef XTERM_CMD
+#define XTERM_CMD "xterm"
+#endif
+
 /* The section of a program that carries gdb scripts inside it. */
 #define WPE_STARTPLAN_GDB_SECTION ".debug_gdb_scripts"
 
@@ -320,6 +326,8 @@ char **wpe_startplan_argv(WpeStartPlan *p);
 int wpe_startplan_start_words(WpeStartPlan *p, const WpeStartIo *io, WpeChild *c,
                               WpeChildEndedFn ended, void *data);
 int wpe_startplan_shell(WpeStartPlan *p, const char *script, int from, const char *source);
+int wpe_startplan_terminal_carrier(WpeStartPlan *plan, const char *script,
+                                   const char *title);
 int wpe_startplan_carry(WpeStartPlan *p, char *const carrier[], int from);
 int wpe_startplan_start_carried(WpeStartPlan *p, const WpeStartIo *io, WpeChild *c,
                                 WpeChildEndedFn ended, void *data);

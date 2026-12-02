@@ -17,6 +17,7 @@
 #include "we_contain.h"
 #include "we_fdloop.h"
 #include "we_path.h"
+#include "we_startplan.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -162,7 +163,7 @@ static void host_argv(char **argv, const char *hostcmd, const char *model,
 {
   int a = 0;
   if (hostcmd && hostcmd[0]) {          /* mock/other host: run via the shell */
-   argv[a++] = "/bin/sh"; argv[a++] = "-c"; argv[a++] = (char *)hostcmd; argv[a] = NULL;
+   argv[a++] = WPE_STARTPLAN_SHELL; argv[a++] = "-c"; argv[a++] = (char *)hostcmd; argv[a] = NULL;
    return;
   }
   argv[a++] = "claude";

@@ -34,6 +34,7 @@
 #include "we_child.h"    /* every command and CLI the assistant runs */
 #include "we_contain.h"  /* ... started only through its profile */
 #include "we_fdloop.h"   /* the mock's delay is a timer on the editor's loop */
+#include "we_startplan.h"
 
 static char *ai_strdup(const char *s);            /* defined below; used early */
 static char *ai_read_first_line(const char *path); /* defined below; used early */
@@ -601,7 +602,7 @@ static int ai_capture_spawn(struct wpe_ai_capture *c, const char *cmd,
  char *argv[4];
  WpeChildSpec spec;
 
- argv[0] = "/bin/sh";
+ argv[0] = WPE_STARTPLAN_SHELL;
  argv[1] = "-c";
  argv[2] = (char *)cmd;
  argv[3] = NULL;

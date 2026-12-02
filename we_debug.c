@@ -8428,20 +8428,9 @@ static int e_d_script_write(char *file, size_t n, char **argv)
  */
 static int e_d_script_carrier(WpeStartPlan *plan, char *file)
 {
- static const char *const xterm_words[] = {
-  XTERM_CMD, "+sb", "-geometry", "80x25-0-0", "-T", "xwpe-output", "-e", NULL
- };
- int i, rc = 0;
-
  if (e_d_pty_master < 0)
- {
-  for (i = 0; xterm_words[i]; i++)
-   rc |= wpe_startplan_word(plan, xterm_words[i], WPE_WORD_CARRIER, WPE_FROM_EDITOR, NULL);
-  rc |= wpe_startplan_word(plan, user_shell, WPE_WORD_CARRIER, WPE_FROM_USER, NULL);
-  rc |= wpe_startplan_word(plan, "-c", WPE_WORD_CARRIER, WPE_FROM_EDITOR, NULL);
- }
- rc |= wpe_startplan_word(plan, file, WPE_WORD_CARRIER, WPE_FROM_EDITOR, NULL);
- return(rc);
+  return wpe_startplan_terminal_carrier(plan, file, "xwpe-output");
+ return wpe_startplan_word(plan, file, WPE_WORD_CARRIER, WPE_FROM_EDITOR, NULL);
 }
 
 static int e_d_script_connect(FENSTER *f);   /* (below) */

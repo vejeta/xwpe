@@ -3388,7 +3388,7 @@ static int e_print_run(const char *dir, const char *cmd, const char *file)
  if (!(script = MALLOC(size)))
   return(E_PRINT_FAILED);
  snprintf(script, size, E_PRINT_SCRIPT_FMT, cmd);
- argv[0] = "sh";
+ argv[0] = WPE_STARTPLAN_SHELL;
  argv[1] = "-c";
  argv[2] = script;
  argv[3] = "sh";               /* $0 */

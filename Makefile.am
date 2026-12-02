@@ -1188,6 +1188,11 @@ TESTS += tests/check-question-typeahead.sh
 # we_ai*.c holds a hand-written '%s'.
 TESTS += tests/check-shell-quote.sh
 
+# A terminal that runs the editor's script names WPE_STARTPLAN_SHELL and the
+# script as separate carrier words.  tests/check-terminal-shell.sh fails when
+# a login shell, a bare -c or a literal /bin/sh interpreter reappears there.
+TESTS += tests/check-terminal-shell.sh
+
 # One record of every version the CI pipelines run (tests/ci-versions.txt):
 # tests/check-ci-versions.sh fails when a workflow, ci-run.sh or run-tests.sh
 # disagrees with it, on a -latest runner label, an action not pinned by SHA
@@ -1754,6 +1759,7 @@ EXTRA_DIST = \
   tests/check-question-typeahead.sh \
   tests/question-typeahead.allow \
   tests/check-shell-quote.sh \
+  tests/check-terminal-shell.sh \
   tests/check-ci-versions.sh \
   tests/ci-versions.txt \
   tests/check-contain-sites.sh \

@@ -38,8 +38,8 @@ int fk_x_cursor(int x);
 int e_x_sys_ini(void);
 int e_x_sys_end(void);
 int fk_x_putchar(int c);
-int x_bioskey(void);
 int e_x_system(struct WpeStartPlan *plan);
+int x_bioskey(void);
 static void e_clip_x_set(const char *utf8, int len);
 static char *e_clip_x_get(int *len);
 static void e_x_serve_display(void);
@@ -2523,15 +2523,12 @@ static int e_x_system_script(char *file, size_t sz)
 int e_x_system(struct WpeStartPlan *plan)
 {
  char file[WPE_PATH_SIZE];
- char *carrier[] = { XTERM_CMD, "-geometry", "80x25-0-0", "+sb", "-e", NULL, NULL, NULL };
  int ret;
 
  if (e_x_system_script(file, sizeof file) < 0)
   return(-1);
- carrier[5] = WPE_STARTPLAN_SHELL;
- carrier[6] = file;
  ret = -1;
- if (wpe_startplan_carry(plan, carrier, WPE_FROM_USER) == 0)
+ if (wpe_startplan_terminal_carrier(plan, file, NULL) == 0)
   ret = e_shell_run(plan, NULL);
  remove(file);
  return(ret);

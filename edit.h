@@ -1235,11 +1235,6 @@ extern void (*e_u_focus_editor)(void);
 /* Bring the editor's window to the front and give it the keyboard: a debug
    stop the user has to see.  The terminal has nothing to raise. */
 extern void (*e_u_raise_editor)(void);
-/* The terminal emulator a graphical editor opens for a program run outside
-   it and for the external debugger window; a build may name another. */
-#ifndef XTERM_CMD
-#define XTERM_CMD "xterm"
-#endif
 /* A command the user watches run (File > Shell, Execute, a script, an
    install line): its start plan, judged and answered, and the words of the
    one step to run, or NULL for the plan's own words. */

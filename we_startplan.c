@@ -1889,6 +1889,42 @@ int wpe_startplan_shell(WpeStartPlan *p, const char *script, int from, const cha
 }
 
 /**
+ * wpe_startplan_terminal_carrier - Name the editor's own programs that carry
+ * the editor's own helper script in a terminal of its own.
+ * @plan: the plan whose command runs in the terminal; @script: the
+ * helper script's path; @title: the terminal's title, or NULL.
+ *
+ * A debugger or a program run in a terminal works whatever the login
+ * shell is, and a script path is never parsed again: the interpreter is
+ * the pinned /bin/sh, the script is a word of the carrier, and the
+ * carrier is the editor's own (never a folder's), never shown and never
+ * remembered.
+ * Return: 0, or -1 out of memory.
+ */
+int wpe_startplan_terminal_carrier(WpeStartPlan *plan, const char *script,
+                                   const char *title)
+{
+ WpeStartPlan *run = wpe_startplan_running(plan);
+ int rc = 0;
+
+ if (!run || !script)
+  return -1;
+ rc |= wpe_startplan_word(run, XTERM_CMD, WPE_WORD_CARRIER, WPE_FROM_EDITOR, NULL);
+ rc |= wpe_startplan_word(run, "-geometry", WPE_WORD_CARRIER, WPE_FROM_EDITOR, NULL);
+ rc |= wpe_startplan_word(run, "80x25-0-0", WPE_WORD_CARRIER, WPE_FROM_EDITOR, NULL);
+ rc |= wpe_startplan_word(run, "+sb", WPE_WORD_CARRIER, WPE_FROM_EDITOR, NULL);
+ if (title)
+ {
+  rc |= wpe_startplan_word(run, "-T", WPE_WORD_CARRIER, WPE_FROM_EDITOR, NULL);
+  rc |= wpe_startplan_word(run, title, WPE_WORD_CARRIER, WPE_FROM_EDITOR, NULL);
+ }
+ rc |= wpe_startplan_word(run, "-e", WPE_WORD_CARRIER, WPE_FROM_EDITOR, NULL);
+ rc |= wpe_startplan_word(run, WPE_STARTPLAN_SHELL, WPE_WORD_CARRIER, WPE_FROM_EDITOR, NULL);
+ rc |= wpe_startplan_word(run, script, WPE_WORD_CARRIER, WPE_FROM_EDITOR, NULL);
+ return rc;
+}
+
+/**
  * wpe_startplan_carry - Name the editor's own program that carries the
  * plan's command to where the user watches it.
  * @p: the plan, answered; @carrier: the carrier's command line, NULL-ended
