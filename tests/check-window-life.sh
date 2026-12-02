@@ -81,6 +81,7 @@ we_debug.c:g_lsp_fenster
 we_debug.c:g_lsp_pending_ws
 we_menue.c:WpeMainmenuBox.f
 we_menue.c:WpeSubmenuBox.f
+we_wind.c:E_OPT_SEC_BOX.f
 we_prog.c:g_msg_press.f
 we_write.c:WriteSource.f'
 
@@ -208,7 +209,7 @@ holder_class() {
       printf 'payload belongs to its owner\n' ;;
     edit.h:ECNT.f)
       printf 'the owner window stack itself\n' ;;
-    edit.h:W_OPTSTR.f|we_ai_ui.c:ai_model_picker.f)
+    edit.h:W_OPTSTR.f|we_ai_ui.c:ai_model_picker.f|we_wind.c:E_OPT_SEC_BOX.f)
       printf 'synchronous dialog lifetime\n' ;;
     we_menue.c:WpeMainmenuBox.f|we_menue.c:WpeSubmenuBox.f)
       printf 'synchronous menu lifetime\n' ;;
