@@ -711,6 +711,12 @@ test_paint_CFLAGS = $(TEST_CFLAGS)
 test_layout_SOURCES = tests/test_layout.c we_layout.c we_paint.c we_fdloop.c
 test_layout_CFLAGS = $(TEST_CFLAGS)
 
+# The expanding array: a size that does not fit is refused, not wrapped, and
+# growth keeps every element.
+check_PROGRAMS += test_exparr
+test_exparr_SOURCES = tests/test_exparr.c WeExpArr.c
+test_exparr_CFLAGS = $(TEST_CFLAGS)
+
 # The owner of a search over a row: we_rowfind.c alone.  A differential
 # against the engine run by hand on every start of a row, the invariants of
 # every hit, the progress of Search Again and Change All on rows wrapped at
@@ -1133,6 +1139,9 @@ TESTS += tests/check-one-owner.sh
 # we_term.c are counted per file in tests/maintainability.allow (a count may
 # only fall); the per-file and tree ceilings are reported, not enforced yet.
 TESTS += tests/check-maintainability.sh
+
+# The expanding array's size check (tests/test_exparr.c).
+TESTS += test_exparr
 
 # The test hang guard and the per-test deadline runner (see test_watchdog).
 TESTS += test_watchdog tests/check-with-deadline.sh

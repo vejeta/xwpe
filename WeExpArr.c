@@ -8,6 +8,7 @@
 /* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - *\
   Includes
 \* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include "Xwpe.h"
@@ -23,11 +24,39 @@
   elements is listed.
 \* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
+#define EXP_ARRAY_HEADER_INTS 4
+
+/**
+ * exp_array_bytes - The bytes an expanding array of @count elements takes.
+ * @count: elements; @elem_size: bytes of one.
+ *
+ * The sizes are ints read from the array's own header; their product is
+ * worked out in size_t and refused when it does not fit, so a large list
+ * (file extensions, syntax definitions) never gets a block smaller than
+ * the elements later written into it.
+ * Return: the byte count with the header, or 0 when it cannot be had.
+ */
+static size_t exp_array_bytes(int count, int elem_size)
+{
+ size_t header = sizeof(int) * EXP_ARRAY_HEADER_INTS;
+
+ if (count < 0 || elem_size < 0)
+  return(0);
+ if (elem_size > 0 && (size_t)count > (SIZE_MAX - header) / (size_t)elem_size)
+  return(0);
+ return((size_t)count * (size_t)elem_size + header);
+}
+
 void *WpeExpArrayCreate(int initial_num, int elem_size, int growth_num)
 {
  int *exp_array;
+ size_t bytes = exp_array_bytes(initial_num, elem_size);
 
- exp_array = (int *)WpeMalloc(initial_num * elem_size + sizeof(int) * 4);
+ if (bytes == 0)
+  return(NULL);
+ exp_array = (int *)WpeMalloc(bytes);
+ if (exp_array == NULL)
+  return(NULL);
  *(exp_array) = initial_num;
  *(exp_array + 1) = elem_size;
  *(exp_array + 2) = growth_num;
@@ -39,21 +68,26 @@ void WpeExpArrayAdd(void **exp_array, void *new_elem)
 {
  int *real_array;
 
- real_array = ((int *)*exp_array) - 4;
+ real_array = ((int *)*exp_array) - EXP_ARRAY_HEADER_INTS;
  if (*real_array == *(real_array + 3))
  {
-  *(real_array) += *(real_array + 2);
-  real_array = WpeRealloc(real_array, (*real_array) * (*(real_array + 1)) +
-                                      sizeof(int) * 4);
-  if (real_array == NULL)
-  {
-   /* Some error handling should be done here */
-   return ;
-  }
-  *exp_array = (void *)(real_array + 4);
+  int *grown;
+  int count = *real_array + *(real_array + 2);
+  size_t bytes = exp_array_bytes(count, *(real_array + 1));
+
+  /* The header changes only once the bigger block exists: a failed grow
+     leaves the array as it was, its count still matching its block. */
+  if (count < *real_array || bytes == 0)
+   return;
+  grown = WpeRealloc(real_array, bytes);
+  if (grown == NULL)
+   return;
+  real_array = grown;
+  *(real_array) = count;
+  *exp_array = (void *)(real_array + EXP_ARRAY_HEADER_INTS);
  }
- memcpy(((char *)*exp_array) + (*(real_array + 3)) * (*(real_array + 1)),
-        new_elem, (*(real_array + 1)));
+ memcpy(((char *)*exp_array) + (size_t)(*(real_array + 3)) * (size_t)(*(real_array + 1)),
+        new_elem, (size_t)(*(real_array + 1)));
  *(real_array + 3) += 1;
 }
 
