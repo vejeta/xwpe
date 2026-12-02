@@ -28,7 +28,7 @@ env:
 jobs:
   opensuse:
     name: openSUSE Tumbleweed
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     container:
       image: opensuse/tumbleweed
@@ -116,7 +116,7 @@ jobs:
 
   gentoo:
     name: Gentoo (stage3 with binhost)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     container:
       image: gentoo/stage3
@@ -209,7 +209,7 @@ jobs:
 
   fedora:
     name: Fedora (latest)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     container:
       image: fedora:latest
@@ -294,7 +294,7 @@ jobs:
 
   arch:
     name: Arch Linux
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     container:
       image: archlinux
