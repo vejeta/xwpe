@@ -532,8 +532,9 @@ static void WpeSubmenuBoxInit(WpeSubmenuBox *menu, int xa, int ya, int xe, int y
  * @menu: the open dropdown.
  *
  * A row action or global editor shortcut runs after the dropdown is out of
- * sight, as before.  If that key is not a command, the owner can draw the
- * same box again without restoring a background saved before a resize.
+ * sight, as before.  The owner keeps the hidden dropdown out of its resize
+ * walk, so a dialog above it never saves the dropdown in its background.  If
+ * that key is not a command, the owner can draw the same box again.
  */
 static void WpeSubmenuRestore(WpeSubmenuBox *menu)
 {
@@ -542,6 +543,7 @@ static void WpeSubmenuRestore(WpeSubmenuBox *menu)
     e_close_view(menu->box.pic, 1);
     menu->box.pic = NULL;
   }
+  wpe_box_hide(&menu->box);
 }
 
 /**

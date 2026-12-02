@@ -369,6 +369,22 @@ void wpe_box_close(WpeBox *box)
 }
 
 /**
+ * wpe_box_hide - Keep a restored box open to its loop but out of the screen.
+ * @box: an open box whose saved background its loop has just put back.
+ *
+ * A menu stays on the modal stack while its chosen action runs, but it is not
+ * visible behind a dialog that action opens.  A resize must leave it hidden:
+ * drawing it again would put the menu into the dialog's new background, which
+ * would reappear when the dialog closed.  wpe_box_redraw makes it visible when
+ * the loop keeps the menu instead of running an action.
+ */
+void wpe_box_hide(WpeBox *box)
+{
+ if (box->open == WPE_BOX_OPEN)
+  box->open = WPE_BOX_HIDDEN_OPEN;
+}
+
+/**
  * wpe_box_depth - How many boxes the owner has open.
  */
 int wpe_box_depth(void)
@@ -407,6 +423,8 @@ WpeBoxDrawn wpe_box_redraw(WpeBox *box)
  if (box->pic != NULL && layout_desk_known && layout_desk.drop_pic)
   layout_desk.drop_pic(box->pic);
  box->pic = NULL;
+ if (box->open == WPE_BOX_HIDDEN_OPEN)
+  box->open = WPE_BOX_OPEN;
  return wpe_box_draw(box);
 }
 
@@ -510,6 +528,8 @@ int wpe_layout_resize_pending(void)
  */
 static void wpe_layout_walk_box(WpeBox *box)
 {
+ if (box->open == WPE_BOX_HIDDEN_OPEN)
+  return;
  if (box->pic != NULL && layout_desk_known && layout_desk.drop_pic)
   layout_desk.drop_pic(box->pic);
  box->pic = NULL;

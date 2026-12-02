@@ -68,11 +68,12 @@ typedef enum
 struct WpeBox;
 typedef WpeBoxDrawn (*WpeBoxDraw)(struct WpeBox *box);
 
-/* The loop still owns a resize-GONE box until it observes the state and closes it. */
+/* The loop still owns a hidden or resize-GONE box until it shows or closes it. */
 typedef enum
 {
  WPE_BOX_CLOSED,
  WPE_BOX_OPEN,
+ WPE_BOX_HIDDEN_OPEN,
  WPE_BOX_GONE_OPEN
 } WpeBoxOpen;
 
@@ -110,6 +111,8 @@ void *wpe_box_command_view(int colour);
 
 WpeBoxDrawn wpe_box_open(WpeBox *box);
 void        wpe_box_close(WpeBox *box);
+/* Keep a restored box on the modal stack without drawing it on a resize. */
+void        wpe_box_hide(WpeBox *box);
 /* A box reads its keys from the screen's owner (we_paint.h), which says
    whether the box asks a question (wpe_paint_ask_key, taking only a key
    pressed after it was shown) or is a place to type or move

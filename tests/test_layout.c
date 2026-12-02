@@ -334,6 +334,50 @@ static void test_the_walk(void)
 	chk("the screen owner is back", wpe_paint_modal_depth(), 0);
 }
 
+/**
+ * test_a_hidden_box - A restored menu cannot reappear from a dialog's background.
+ *
+ * The user can resize while a menu's action has a dialog open.  The hidden
+ * menu stays modal but is not drawn into that dialog's background; if its key
+ * was not an action after all, redrawing it makes it part of later walks.
+ */
+static void test_a_hidden_box(void)
+{
+	WpeBox a, b;
+
+	screen_cols = 80;
+	screen_rows = 24;
+	wpe_layout_desk_set(&desk);
+	make_box(&a, "a", draw_log);
+	make_box(&b, "b", draw_log);
+	chk("open hidden-box lower", wpe_box_open(&a), WPE_BOX_DRAWN);
+	chk("open hidden-box upper", wpe_box_open(&b), WPE_BOX_DRAWN);
+	a.pic = b.pic = (void *)&a;
+	wpe_box_hide(&a);
+	a.pic = NULL;             /* its loop put the saved background back */
+	log_line[0] = 0;
+	dropped = 0;
+	wpe_layout_note_resize(80, 24);
+	wpe_layout_run_pending();
+	if (strcmp(log_line, "F R80x24 P Db@30 ") != 0) {
+		printf("FAIL: hidden-box walk: got \"%s\"\n", log_line);
+		fails++;
+	}
+	chk("only the visible background was dropped", dropped, 1);
+	chk("a hidden box stays on the stack", wpe_box_depth(), 2);
+	chk("a hidden box stays modal", wpe_paint_modal_depth(), 2);
+	wpe_box_close(&b);
+	log_line[0] = 0;
+	chk("redraw a hidden box", wpe_box_redraw(&a), WPE_BOX_DRAWN);
+	chk("redraw makes the box visible", a.open, WPE_BOX_OPEN);
+	wpe_layout_note_resize(80, 24);
+	log_line[0] = 0;
+	wpe_layout_run_pending();
+	chk("a shown box joins later walks", strstr(log_line, "Da@30") != NULL, 1);
+	wpe_box_close(&a);
+	chk("hidden-box test leaves no boxes", wpe_box_depth(), 0);
+}
+
 static void test_gone_and_no_memory(void)
 {
 	WpeBox a, d, m;
@@ -598,6 +642,7 @@ int main(void)
 	test_error_and_ctrl_c_boxes_keep_their_corners();
 	test_about_stays_above_the_status_row();
 	test_the_walk();
+	test_a_hidden_box();
 	test_gone_and_no_memory();
 	test_the_walk_without_a_graphical_display();
 	test_move_redraw_and_refresh();
