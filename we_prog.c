@@ -19,6 +19,7 @@
 #include "we_testdump.h"
 #include "we_waitline.h"
 #include "we_pmsg.h"
+#include "we_layout.h"
 
 #ifdef PROG
 
@@ -7734,7 +7735,7 @@ int e_system(struct WpeStartPlan *plan, ECNT *cn)
  g[0] = 2;
  fk_mouse(g);
 #endif
- outp = e_open_view(0,0,MAXSCOL-1,MAXSLNS-1,cn->fb->ws,1);
+ outp = wpe_box_command_view(cn->fb->ws);
  fk_locate(0,0);
  fk_cursor(1);
  (*e_u_s_sys_ini)();

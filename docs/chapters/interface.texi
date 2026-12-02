@@ -577,8 +577,11 @@ the About and System Info boxes are cut at the top left, and a dialog
 shows only the fields and buttons that fit inside its frame until you
 press @kbd{Esc} or make the screen bigger.  A question with a very long
 text (Save Options in a deep folder) is cut to the rows the screen has
-when it opens and ends in @samp{...}, so its buttons are on the screen.  A dropdown that no longer fits under the
-menu bar closes.  The pickers are not laid out again yet.  A resize
+when it opens and ends in @samp{...}, so its buttons are on the screen.
+The selected entry in the menu bar stays highlighted beneath its dropdown.
+A dropdown moves left when its old place would put its right edge off the
+screen, so every complete row stays available; one whose rows no longer
+fit under the menu bar closes.  The pickers are not laid out again yet.  A resize
 closes the language server popups (hover, signature help and the
 problem shown at a jump), the reason box of the model picker and the
 User Screen, and ends the wait for Enter after a command on the

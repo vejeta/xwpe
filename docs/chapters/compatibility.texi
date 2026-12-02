@@ -274,6 +274,13 @@ screen.  xwpe centres both between the menu bar and the status line, also
 after the screen changes size, so a small screen shows them whole and they
 never cover the status line.  The reason: at a fixed place the About box
 ran over the status line on a screen of fewer than 22 rows.
+
+@item The menu bar and its dropdown after a resize
+The original repainted the menu bar without its selected entry and tried to
+keep a dropdown at its old place after the screen changed size.  xwpe draws
+the selected entry and the dropdown again, moving the dropdown left when
+its right edge would otherwise leave the screen.  The reason: the menu you
+are navigating must remain visible and every complete row usable.
 @end table
 
 @section The size of the screen

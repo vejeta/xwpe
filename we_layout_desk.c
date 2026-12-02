@@ -128,3 +128,50 @@ int wpe_box_frame(WpeBox *box, char *title, int fr, int ft, int fes)
  box->pic = pic;
  return 0;
 }
+
+/**
+ * wpe_box_dropdown_frame - Save and draw a dropdown where the owner put it.
+ * @box: the open dropdown; @text_colour: its rows' ordinary colour;
+ * @frame_colour: its border colour.
+ *
+ * Graphical dropdowns have always kept their saved view one column inside
+ * the frame on each side.  Keeping that detail here lets the menu draw its
+ * rows without reopening the geometry question, and gives terminal, X11 and
+ * Wayland the same resize behaviour.
+ * Return: 0, or -1 when there was no memory for the saved background.
+ */
+int wpe_box_dropdown_frame(WpeBox *box, int text_colour, int frame_colour)
+{
+ int inset = e_menu_box_inset();
+ PIC *pic = e_open_view(box->at.bx_left + inset, box->at.bx_top,
+                        box->at.bx_right - inset, box->at.bx_bottom,
+                        text_colour, 1);
+
+ if (pic == NULL)
+  return -1;
+ box->pic = pic;
+ e_std_rahmen(box->at.bx_left + 1, box->at.bx_top, box->at.bx_right - 1,
+              box->at.bx_bottom, NULL, 0, frame_colour, 0);
+ return 0;
+}
+
+/**
+ * wpe_box_command_view - Step the editor aside for a command's console.
+ * @colour: the colour that clears the console view.
+ *
+ * A command is not a modal box and has no box loop, but its view still comes
+ * from the owner's FULL_SCREEN rule.  Thus every caller gets the whole
+ * current terminal without keeping a second set of screen coordinates.
+ * Return: the saved editor view, or NULL when there is no memory for it.
+ */
+void *wpe_box_command_view(int colour)
+{
+ WpeBoxPlace place;
+ WpeBoxRect at;
+ int fits;
+
+ memset(&place, 0, sizeof place);
+ place.anchor = WPE_BOX_FULL_SCREEN;
+ wpe_box_place(&place, MAXSCOL, MAXSLNS, &at, &fits);
+ return e_open_view(at.bx_left, at.bx_top, at.bx_right, at.bx_bottom, colour, 1);
+}

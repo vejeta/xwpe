@@ -28,6 +28,8 @@ from conftest import changed_pixels, _sleep, xtool_env
 START_W, START_H = 1024, 768      # the size every graphical row starts at
 FULL_W, FULL_H = 880, 620
 SMALL_W, SMALL_H = 800, 560
+DROPDOWN_SMALL_W = 560
+CELL_W, CELL_H = 8, 17
 SETTLE_S = 1.5
 SCRIPT_SECONDS = 6
 SCRIPT = "#!/bin/sh\nsleep %d\n" % SCRIPT_SECONDS
@@ -415,3 +417,72 @@ def test_a_moved_dialog_keeps_its_place_across_a_picker_and_a_resize_centres_it(
     assert after_resize == fresh, \
         "after the resize the dialog is at %r, opened fresh it is at %r" % (
             after_resize, fresh)
+
+
+# @scenario SC-box-05
+def test_the_menu_bar_highlight_survives_a_resize(xwpe):
+    """The selected File entry is part of the menu bar beneath its dropdown.
+    After a resize its pixels are the same as before: repainting the bar in
+    ordinary colours would make the user lose the menu they are navigating."""
+    _let_the_window_be_sized(xwpe)
+    bar = (0, 0, 120, STATUS_PX)
+    try:
+        _size(xwpe, FULL_W, FULL_H)
+        xwpe.key("alt+f", delay=0.8)
+        _sleep(SETTLE_S)
+        before = xwpe.screenshot()
+        _size(xwpe, SMALL_W, SMALL_H)
+        after = xwpe.screenshot()
+        xwpe.key("Escape", delay=0.8)
+    finally:
+        _size(xwpe, START_W, START_H)
+    assert changed_pixels(before.crop(bar), after.crop(bar)) == 0, \
+        "%d pixels changed in the selected bar entry, within %s" % (
+            changed_pixels(before.crop(bar), after.crop(bar)),
+            _where(before.crop(bar), after.crop(bar)))
+
+
+def _box_crop(image, placed):
+    """A dropdown's saved-view pixels, inside its one-column graphical inset."""
+    _, _, left, top, width, height = placed
+    inset = 1
+    return image.crop(((left + inset) * CELL_W, top * CELL_H,
+                       (left + width - inset) * CELL_W, (top + height) * CELL_H))
+
+
+# @scenario SC-box-05
+@pytest.mark.parametrize("xwpe", [TRACED], indirect=True)
+def test_the_dropdown_moves_left_and_redraws_its_controls_after_a_resize(xwpe):
+    """Options is too near the right edge to keep its old place on a narrower
+    window.  The owner moves it left and redraws every row, so it is pixel for
+    pixel the dropdown the user gets by opening Options fresh at that size."""
+    _let_the_window_be_sized(xwpe)
+    try:
+        _size(xwpe, FULL_W, FULL_H)
+        xwpe.key("alt+o", delay=0.8)
+        _sleep(SETTLE_S)
+        _size(xwpe, DROPDOWN_SMALL_W, SMALL_H)
+        resized = xwpe.screenshot()
+        xwpe.key("Escape", delay=0.8)
+        _sleep(SETTLE_S)
+        xwpe.key("alt+o", delay=0.8)
+        _sleep(SETTLE_S)
+        fresh = xwpe.screenshot()
+        xwpe.key("Escape", delay=0.8)
+    finally:
+        _size(xwpe, START_W, START_H)
+    placed = _placements(xwpe, "a dropdown")
+    assert len(placed) >= 3, "the owner did not place the dropdown three times: %r" % placed
+    opened, after_resize, reopened = placed[-3:]
+    resized_box = _box_crop(resized, after_resize)
+    fresh_box = _box_crop(fresh, reopened)
+    assert changed_pixels(resized_box, fresh_box) == 0, \
+        "%d pixels differ between the resized dropdown and a fresh one, within %s" % (
+            changed_pixels(resized_box, fresh_box), _where(resized_box, fresh_box))
+    assert after_resize[:2] == reopened[:2], "the grid changed between the two: %r" % placed
+    assert after_resize == reopened, \
+        "after the resize the dropdown is at %r, opened fresh it is at %r" % (
+            after_resize, reopened)
+    assert after_resize[2] < opened[2], \
+        "the dropdown stayed at column %d instead of moving left to %d" % (
+            opened[2], after_resize[2])

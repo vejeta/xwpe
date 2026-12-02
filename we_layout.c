@@ -334,7 +334,7 @@ WpeBoxDrawn wpe_box_open(WpeBox *box)
  wpe_paint_modal_enter(box->what);
  box->slot = slot < WPE_LAYOUT_STACK_MAX ? slot : WPE_LAYOUT_STACK_MAX - 1;
  box->pic = NULL;
- box->open = 1;
+ box->open = WPE_BOX_OPEN;
  layout_stack[box->slot] = box;
  layout_open++;
  wpe_box_put(box);
@@ -364,7 +364,7 @@ void wpe_box_close(WpeBox *box)
   layout_stack[box->slot] = NULL;
   layout_open--;
  }
- box->open = 0;
+ box->open = WPE_BOX_CLOSED;
  wpe_paint_modal_leave();
 }
 
@@ -516,7 +516,7 @@ static void wpe_layout_walk_box(WpeBox *box)
  wpe_box_put(box);
  if (wpe_box_draw(box) == WPE_BOX_GONE)
  {
-  box->open = 2;
+  box->open = WPE_BOX_GONE_OPEN;
   layout_stack[box->slot] = NULL;
   layout_open--;
  }

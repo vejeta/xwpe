@@ -18,6 +18,7 @@
 #include "we_startplan.h"
 #include "we_fileop.h"
 #include "we_manpat.h"
+#include "we_layout.h"
 
 #ifdef UNIX
 
@@ -1569,7 +1570,7 @@ int WpeHandleFileManager(ECNT * cn)
             WpeFileNameTake(f, filen, *(b->df->name + b->fw->nf));
           if(!WpeIsXwin())
           {
-            outp = e_open_view(0, 0, MAXSCOL - 1, MAXSLNS - 1, f->fb->ws, 1);
+            outp = wpe_box_command_view(f->fb->ws);
             fk_locate(0, 0);
             fk_cursor(1);
 #if  MOUSE
@@ -3296,7 +3297,7 @@ int WpeShell(FENSTER * f)
 
   if (!WpeIsXwin())
   {
-    outp = e_open_view(0, 0, MAXSCOL - 1, MAXSLNS - 1, f->fb->ws, 1);
+    outp = wpe_box_command_view(f->fb->ws);
     fk_locate(0, 0);
     fk_cursor(1);
 #if  MOUSE

@@ -573,6 +573,47 @@ def test_a_question_as_deep_as_the_system_allows_is_cut_on_a_small_screen(
         "Y did not save the options under the folder"
 
 
+# ---- the menu bar and its dropdown ------------------------------------------
+
+BAR_HIGHLIGHT_BG = "green"
+DROPDOWN_ROWS = ("Adjust Colors", "Save Options", "Debugger")
+
+
+# @scenario SC-box-05
+def test_the_menu_bar_highlight_is_redrawn_after_a_resize(tmp_path):
+    """Alt-F paints File as the selected bar entry.  A resize must leave that
+    entry selected beneath its dropdown, not repaint the whole bar in its
+    ordinary colours and leave only the dropdown showing which menu is open."""
+    with WpeSession(str(tmp_path), SEED, filename="t.c", cols=80, rows=30) as w:
+        w.key(ALT.FILE, delay=0.8)
+        before = w.cell_bg(0, 5)
+        assert before == BAR_HIGHLIGHT_BG, "File did not open highlighted: %r" % before
+        w.resize(100, 40, delay=1.0)
+        after = w.cell_bg(0, 5)
+        assert "File-Manager" in _screen(w.display()), "the File dropdown closed on the resize"
+        assert after == before, \
+            "the bar entry changed from %r to %r after the resize" % (before, after)
+
+
+# @scenario SC-box-05
+def test_a_dropdown_moves_left_and_keeps_every_control_after_a_resize(tmp_path):
+    """The Options dropdown starts near the right edge.  Narrowing the screen
+    must move the complete dropdown left, with all of its rows still usable,
+    rather than close it because its old right edge is off the new screen."""
+    with WpeSession(str(tmp_path), SEED, filename="t.c", cols=80, rows=30) as w:
+        w.key(ALT.OPTIONS, delay=0.8)
+        for label in DROPDOWN_ROWS:
+            assert label in _screen(w.display()), "the Options row %r did not open" % label
+        w.resize(60, 30, delay=1.0)
+        shown = _screen(w.display())
+        for label in DROPDOWN_ROWS:
+            assert label in shown, "the Options row %r disappeared after the resize:\n%s" % (
+                label, shown)
+        w.key("e", delay=0.8)
+        assert "Tabstops:" in _screen(w.display()), \
+            "the Editor row did not run after the dropdown moved"
+
+
 # ---- every frame is opened by the owner -------------------------------------
 
 MODAL_ENTER = re.compile(r"modal enter depth=(\d+) (.*)$")
@@ -581,8 +622,8 @@ KEY_READ = "a key read by a box"
 # The boxes the layout owner opens; a frame written while one of these is the
 # innermost box was opened around the owner.
 OWNER_BOXES = ("a dialog", "the About box", "the System Info box",
-               "an error box", "the Ctrl-C box")
-DROPDOWN = "a dropdown"
+               "an error box", "the Ctrl-C box", "a dropdown",
+               "the menu bar highlight", "a prefix's dropdown")
 
 
 def _outside_frames_by_box(trace):
@@ -613,11 +654,10 @@ def _outside_frames_by_box(trace):
 # @scenario SC-box-09
 def test_the_boxes_on_the_owner_open_no_frame_outside_its_path(tmp_path):
     """The trace names every frame opened while no box's draw was running,
-    and the box that was open then.  The control: the File dropdown is not on
-    the owner yet (the next pass moves it, and this control then moves to a
-    box that is still outside), and opening it writes the line.  The
-    dialogs, the About and System Info boxes and the error box, with a
-    resize under each, write none."""
+    and the box that was open then.  The dropdowns, dialogs, the About and
+    System Info boxes and the error box, with a resize under each, write none.
+    The colour editor is the positive control: it still opens outside the
+    owner until P14c, so entering it must add a trace line."""
     trace = tmp_path / "ui.trace"
     (tmp_path / "victim").mkdir()
     for name in CTRL_C_NAMES:
@@ -626,8 +666,6 @@ def test_the_boxes_on_the_owner_open_no_frame_outside_its_path(tmp_path):
                     env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
         w.key(ALT.FILE, delay=0.6)
         w.key(ESC, delay=0.6)
-        assert _outside_frames_by_box(trace).get(DROPDOWN, 0) >= 1, \
-            "the rule did not fire for a box that goes around the owner"
         w.key(ALT.SEARCH, delay=0.4)
         w.key("g", delay=0.6)                       # Goto Line, a dialog
         w.resize(100, 40, delay=1.0)
@@ -648,3 +686,12 @@ def test_the_boxes_on_the_owner_open_no_frame_outside_its_path(tmp_path):
     around ={b: n for b, n in _outside_frames_by_box(trace).items() if b in OWNER_BOXES}
     assert not around, "a box opened its frame around the owner: %r\n%s" % (
         around, open(trace).read())
+    before_control = sum(_outside_frames_by_box(trace).values())
+    with WpeSession(str(tmp_path), SEED, filename="t.c", cols=80, rows=30,
+                    env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
+        w.menu(ALT.OPTIONS, "a", delay=0.8)
+        w.key("e", delay=0.8)
+        assert "Editor Colors" in _screen(w.display())
+        assert sum(_outside_frames_by_box(trace).values()) > before_control, \
+            "the colour editor control did not fire the outside-owner rule"
+        w.key(ESC, delay=0.6)

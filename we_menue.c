@@ -9,6 +9,7 @@
 #include "edit.h"
 #include "we_menurows.h"
 #include "we_testdump.h"
+#include "we_layout.h"
 
 /**
  * WpeMenuGetch - Read one key for the menu bar or a dropdown.
@@ -46,16 +47,146 @@ static int WpeMainmenuReadKey(void)
   return c;
 }
 
+/* The selected entry is a box beneath its dropdown, not a second screen owner. */
+typedef struct
+{
+  FENSTER *f;
+  int n;
+  WpeBox box;
+} WpeMainmenuBox;
+
+/**
+ * WpeMainmenuPlace - Give the selected bar entry its owner's placement rule.
+ * @menu: the bar state, with the entry the user selected.
+ *
+ * The highlight includes the spacing up to the next entry, just as the
+ * original bar did.  BAR_ENTRY keeps it on row zero and clips only when the
+ * screen is too narrow to show the whole entry.
+ */
+static void WpeMainmenuPlace(WpeMainmenuBox *menu)
+{
+  extern int e_mn_men;
+  extern OPT opt[];
+  int left, right;
+
+  if(menu->n == 0)
+    left = 0;
+  else
+    left = opt[menu->n].x - e_mn_men;
+  if(menu->n == MENOPT - 1)
+    right = MAXSCOL - 1;
+  else
+    right = opt[menu->n + 1].x - e_mn_men - 1;
+  menu->box.place.anchor = WPE_BOX_BAR_ENTRY;
+  menu->box.place.x_hint = left;
+  menu->box.place.w = right - left + 1;
+  menu->box.place.h = 1;
+}
+
+/**
+ * WpeMainmenuDraw - Paint the selected entry where the owner placed it.
+ * @box: the bar-entry box.
+ *
+ * The owner calls this after the desk and before the dropdown on a resize, so
+ * the user never loses sight of which menu the open dropdown belongs to.
+ */
+static WpeBoxDrawn WpeMainmenuDraw(WpeBox *box)
+{
+  extern OPT opt[];
+  WpeMainmenuBox *menu = box->self;
+  FENSTER *f = menu->f;
+  int n = menu->n;
+
+  e_pr_str_wsd(opt[n].x, box->at.bx_top, opt[n].t, f->fb->mz.fb, 0, 1,
+               f->fb->mz.fb, box->at.bx_left, box->at.bx_right);
+  return WPE_BOX_DRAWN;
+}
+
+/**
+ * WpeMainmenuPaintOrdinary - Return one entry to the bar's ordinary colours.
+ * @f: the current window; @n: the entry.
+ *
+ * A highlight has no saved background of its own: the bar beneath it already
+ * belongs to the desk.  This paints back exactly the entry and its spacing.
+ */
+static void WpeMainmenuPaintOrdinary(FENSTER *f, int n)
+{
+  extern int e_mn_men;
+  extern OPT opt[];
+  int left, right;
+
+  if(n == 0)
+    left = 0;
+  else
+    left = opt[n].x - e_mn_men;
+  if(n == MENOPT - 1)
+    right = MAXSCOL - 1;
+  else
+    right = opt[n + 1].x - e_mn_men - 1;
+  e_pr_str_wsd(opt[n].x, 0, opt[n].t, f->fb->mt.fb, 0, 1,
+               f->fb->ms.fb, left, right);
+}
+
+/**
+ * WpeMainmenuBoxInit - Make the selected entry part of the owner's stack.
+ * @menu: receives the bar state; @f: the current window; @n: the entry.
+ *
+ * S3 is settled by keeping the highlight as a real BAR_ENTRY: the owner's
+ * outermost-first resize walk then repaints it before its dropdown, with no
+ * separate bar-specific resize mechanism to keep in step.
+ */
+static void WpeMainmenuBoxInit(WpeMainmenuBox *menu, FENSTER *f, int n)
+{
+  memset(menu, 0, sizeof *menu);
+  menu->f = f;
+  menu->n = n;
+  menu->box.what = "the menu bar highlight";
+  menu->box.self = menu;
+  menu->box.draw = WpeMainmenuDraw;
+  WpeMainmenuPlace(menu);
+}
+
+/**
+ * WpeMainmenuSelect - Move the owned highlight to another bar entry.
+ * @menu: the bar state; @f: the current window; @n: the new entry.
+ *
+ * Selection changes happen while no dropdown is open.  Closing and reopening
+ * this one-row box therefore preserves stack order and lets the one placement
+ * function compute the new entry's extent.
+ */
+static void WpeMainmenuSelect(WpeMainmenuBox *menu, FENSTER *f, int n)
+{
+  if(menu->box.open != 0)
+  {
+    wpe_box_close(&menu->box);
+    WpeMainmenuPaintOrdinary(menu->f, menu->n);
+  }
+  menu->f = f;
+  menu->n = n;
+  WpeMainmenuPlace(menu);
+  wpe_box_open(&menu->box);
+}
+
+/**
+ * WpeMainmenuClose - Remove the highlight and return the entry to the desk.
+ * @menu: the bar state.
+ */
+static void WpeMainmenuClose(WpeMainmenuBox *menu)
+{
+  wpe_box_close(&menu->box);
+  WpeMainmenuPaintOrdinary(menu->f, menu->n);
+}
+
 /* main menu control bar */
 int WpeHandleMainmenu(int n, FENSTER *f)
 {
-  extern int      e_mn_men;
   int             i, c = 255, nold = n <= 0 ? 1 : n - 1;
   extern OPT      opt[];
   extern char    *e_hlp;
   ECNT           *cn = f->ed;
   int             count;
   MENU           *mainmenu;
+  WpeMainmenuBox  menu;
 
   mainmenu = e_menu_build(f, &count);
   fk_cursor(0);
@@ -67,12 +198,14 @@ int WpeHandleMainmenu(int n, FENSTER *f)
   /* check for valid n */
   if(n < 0 || n > MENOPT - 1)
     n = 0;
+  WpeMainmenuBoxInit(&menu, f, n);
 
   /* go until the user leaves the main control bar */
   while(c != WPE_ESC)
   {
 
     f = cn->f[cn->mxedt];
+    menu.f = f;
     if(e_menu_key_to_editor(f, c) == 0)
     {
       c = 0;
@@ -90,16 +223,7 @@ int WpeHandleMainmenu(int n, FENSTER *f)
     /* if the selection is not the same as before do some drawing */
     if(nold != n)
     {
-      /* paint unselected the option */
-      e_pr_str_wsd(opt[nold].x, 0, opt[nold].t, f->fb->mt.fb, 0, 1,
-                   f->fb->ms.fb, (nold == 0 ? 0 : opt[nold].x - e_mn_men),
-       (nold == MENOPT - 1) ? MAXSCOL - 1 : opt[nold + 1].x - e_mn_men - 1);
-
-      /* paint selected the option */
-      e_pr_str_wsd(opt[n].x, 0, opt[n].t, f->fb->mz.fb, 0, 1,
-                   f->fb->mz.fb, (n == 0 ? 0 : opt[n].x - e_mn_men),
-             (n == MENOPT - 1) ? MAXSCOL - 1 : opt[n + 1].x - e_mn_men - 1);
-
+      WpeMainmenuSelect(&menu, f, n);
       /* store the selected menu option for later use */
       nold = n;
     }
@@ -148,9 +272,8 @@ int WpeHandleMainmenu(int n, FENSTER *f)
 
   /* paint unselected the last selected main menu option */
   f = cn->f[cn->mxedt];
-  e_pr_str_wsd(opt[nold].x, 0, opt[nold].t, f->fb->mt.fb, 0, 1,
-               f->fb->ms.fb, (nold == 0 ? 0 : opt[nold].x - e_mn_men),
-       (nold == MENOPT - 1) ? MAXSCOL - 1 : opt[nold + 1].x - e_mn_men - 1);
+  menu.f = f;
+  WpeMainmenuClose(&menu);
 
   /* free up the submenu structure */
   e_menu_free(mainmenu, count);
@@ -297,72 +420,154 @@ static int WpeSubmenuKeyIsIgnored(int nm, int prefix, OPTK *fopt, int count, int
   return WpeSubmenuKeyIsRowAltForm(fopt, count, c);
 }
 
-/* What WpeSubmenuOpenBox highlights when the dropdown opens: no row yet,
-   the loop draws the first highlight itself. */
-#define WPE_SUBMENU_NO_HIGHLIGHT (-1)
+/* The menu loop owns selection and keys; the box owner owns place and pictures. */
+typedef struct
+{
+  int nm;
+  int prefix;
+  int count;
+  int n;
+  int nold;
+  int resize_may_close;
+  OPTK *fopt;
+  FENSTER *f;
+  WpeBox box;
+} WpeSubmenuBox;
 
 /**
- * WpeSubmenuOpenBox - Draw the dropdown over the desk.
- * @xa, @ya, @xe, @ye: the box; @n: the row drawn highlighted, or
- * WPE_SUBMENU_NO_HIGHLIGHT; @fopt: the rows; @f: the current window.
+ * WpeSubmenuPaintRow - Paint one dropdown row in its ordinary or chosen colours.
+ * @menu: the dropdown's rows and current placement; @n: the row;
+ * @selected: nonzero for the row the user can accept with Return.
  *
- * Saves what is behind the box first, so closing it gives the user back
- * the windows as they were.  Used when the dropdown opens, when a key it
- * passed on to the editor has run, and after a resize.
- * Return: the saved background, or NULL when there is no memory for it.
+ * The same row painter serves the owner's full draw and the loop's small
+ * selection updates, so moving to another row never changes the menu's frame.
  */
-static PIC *WpeSubmenuOpenBox(int xa, int ya, int xe, int ye, int n,
-                              OPTK * fopt, FENSTER * f)
+static void WpeSubmenuPaintRow(WpeSubmenuBox *menu, int n, int selected)
 {
-  PIC *pic;
-  int  i;
-  int  inset = e_menu_box_inset();
+  WpeBox *box = &menu->box;
+  int x = box->at.bx_left;
+  int y = box->at.bx_top + n + 1;
+  int right = box->at.bx_right;
+  FENSTER *f = menu->f;
+  OPTK *row = &menu->fopt[n];
 
-  pic = e_open_view(xa + inset, ya, xe - inset, ye, f->fb->mt.fb, 1);
-  if(pic == NULL)
-    return(NULL);
-  e_std_rahmen(xa + 1, ya, xe - 1, ye, NULL, 0, f->fb->mr.fb, 0);
-  for(i = ya + 1; i < ye; i++)
-    e_pr_str_scan(xa + 3, i, fopt[i - ya - 1].t, f->fb->mt.fb, fopt[i - ya - 1].x, 1,
-                  f->fb->ms.fb, xa + 2, xe - 2);
-  if(n != WPE_SUBMENU_NO_HIGHLIGHT)
-    e_pr_str_scan(xa + 3, n + ya + 1, fopt[n].t, f->fb->mz.fb, fopt[n].x, 1,
-                  f->fb->mz.fb, xa + 2, xe - 2);
-  return(pic);
+  if(selected)
+    e_pr_str_scan(x + 3, y, row->t, f->fb->mz.fb, row->x, 1,
+                  f->fb->mz.fb, x + 2, right - 2);
+  else
+    e_pr_str_scan(x + 3, y, row->t, f->fb->mt.fb, row->x, 1,
+                  f->fb->ms.fb, x + 2, right - 2);
 }
 
 /**
- * WpeSubmenuFits - Does the dropdown still fit on the screen?
- * @xe, @ye: its right and bottom edges.
+ * WpeSubmenuDraw - Draw every row at the place the owner just chose.
+ * @box: the dropdown's box.
  *
- * After the terminal or the window shrank, a dropdown hanging from the bar
- * may reach past the status line; it is then closed rather than drawn
- * over cells the screen no longer has.
+ * On a resize the saved old-screen background is already gone.  A complete
+ * dropdown is drawn over the new desk with its current row still selected;
+ * if every row no longer fits, it says GONE rather than hiding a command.
+ * At its first opening, an undersized screen instead leaves the dropdown
+ * undrawn but its hotkeys available, so a command such as Search > Find
+ * remains reachable.
  */
-static int WpeSubmenuFits(int xe, int ye)
+static WpeBoxDrawn WpeSubmenuDraw(WpeBox *box)
 {
-  return(xe < MAXSCOL && ye < MAXSLNS - 1);
+  WpeSubmenuBox *menu = box->self;
+  int i;
+
+  if(!box->fits)
+  {
+    if(menu->resize_may_close)
+      return WPE_BOX_GONE;
+    return WPE_BOX_DRAWN;
+  }
+  if(wpe_box_dropdown_frame(box, menu->f->fb->mt.fb, menu->f->fb->mr.fb) != 0)
+    return WPE_BOX_NO_MEMORY;
+  for(i = 0; i < menu->count; i++)
+    WpeSubmenuPaintRow(menu, i, 0);
+  WpeSubmenuPaintRow(menu, menu->n, 1);
+  return WPE_BOX_DRAWN;
 }
 
 /**
- * WpeSubmenuAfterResize - Lay the dropdown out again for the resized screen.
- * @pic: the background saved before the resize; the other arguments as
- * WpeSubmenuOpenBox.
+ * WpeSubmenuBoxInit - Give a dropdown its placement rule and drawing state.
+ * @menu: receives the state; the remaining arguments describe the requested
+ * corners, bar index (or WPE_SUBMENU_NO_BAR_MENU), prefix, rows and window.
  *
- * The display has drawn the desk again at the new size before the dropdown
- * hears of the resize, so the cells saved behind the box are the old
- * screen's: they are dropped, never put back, and the box is drawn again
- * over the new desk with the highlight where it was.
- * Return: the new background, or NULL when the dropdown no longer fits (it
- * is then closed).
+ * A real bar menu hangs from row one and moves left at the right edge.  A
+ * prefix menu keeps its supplied corner with HINTED: Alt-G and Alt-Q open
+ * upward, and forcing those menus under the bar would hide their context.
  */
-static PIC *WpeSubmenuAfterResize(PIC *pic, int xa, int ya, int xe, int ye,
-                                  int n, OPTK * fopt, FENSTER * f)
+static void WpeSubmenuBoxInit(WpeSubmenuBox *menu, int xa, int ya, int xe, int ye,
+                              int nm, int prefix, OPTK *fopt, FENSTER *f)
 {
-  e_close_view(pic, 0);
-  if(!WpeSubmenuFits(xe, ye))
-    return(NULL);
-  return(WpeSubmenuOpenBox(xa, ya, xe, ye, n, fopt, f));
+  memset(menu, 0, sizeof *menu);
+  menu->nm = nm;
+  menu->prefix = prefix;
+  menu->count = ye - ya - 1;
+  menu->fopt = fopt;
+  menu->f = f;
+  menu->n = WpeSubmenuFirstRow(fopt, menu->count);
+  menu->nold = menu->n;
+  menu->box.self = menu;
+  menu->box.draw = WpeSubmenuDraw;
+  menu->box.place.w = xe - xa + 1;
+  menu->box.place.h = ye - ya + 1;
+  menu->box.place.x_hint = xa;
+  if(WpeSubmenuHangsFromBar(nm))
+  {
+    menu->box.what = "a dropdown";
+    menu->box.place.anchor = WPE_BOX_FROM_BAR;
+  }
+  else
+  {
+    menu->box.what = "a prefix's dropdown";
+    menu->box.place.anchor = WPE_BOX_HINTED;
+    menu->box.place.y_hint = ya;
+  }
+}
+
+/**
+ * WpeSubmenuRestore - Put back the current background without leaving the stack.
+ * @menu: the open dropdown.
+ *
+ * A row action or global editor shortcut runs after the dropdown is out of
+ * sight, as before.  If that key is not a command, the owner can draw the
+ * same box again without restoring a background saved before a resize.
+ */
+static void WpeSubmenuRestore(WpeSubmenuBox *menu)
+{
+  if(menu->box.pic != NULL)
+  {
+    e_close_view(menu->box.pic, 1);
+    menu->box.pic = NULL;
+  }
+}
+
+/**
+ * WpeSubmenuClose - Restore the desk and leave the owner's stack.
+ * @menu: the open, or resize-GONE, dropdown.
+ */
+static void WpeSubmenuClose(WpeSubmenuBox *menu)
+{
+  WpeSubmenuRestore(menu);
+  wpe_box_close(&menu->box);
+}
+
+/**
+ * WpeSubmenuRunItem - Run the chosen row after putting the dropdown away.
+ * @menu: the open dropdown; @row: the row whose action the user chose.
+ *
+ * The dropdown remains on the owner stack while the action runs, matching the
+ * screen-owner lifetime the menu had before.  A dialog opened by the action is
+ * therefore above it, and closing the dropdown afterwards cannot restore over
+ * that dialog.
+ */
+static void WpeSubmenuRunItem(WpeSubmenuBox *menu, OPTK *row)
+{
+  WpeSubmenuRestore(menu);
+  row->fkt(menu->f);
+  wpe_box_close(&menu->box);
 }
 
 /* What the dropdown returns when it closed without a choice (Esc). */
@@ -377,24 +582,24 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
   extern struct mouse e_mouse;
   extern int      e_mn_men;
 #endif
-  PIC            *pic;
+  WpeSubmenuBox   menu;
+  WpeBoxDrawn     drawn;
   int             count = ye - ya - 1;      /* rows in the box, dividers included */
-  int             i, n, nold = 1, c = 0;
+  int             i, n, nold, c = 0;
   extern OPT      opt[];
 
-  /* the highlight opens on the first row the user can pick */
-  n = WpeSubmenuFirstRow(fopt, count);
-  if(nold == n)
-    nold = n + 1;
-
-  /* save whatever will be behind the submenu, then draw the box with no
-     row highlighted yet */
-  pic = WpeSubmenuOpenBox(xa, ya, xe, ye, WPE_SUBMENU_NO_HIGHLIGHT, fopt, f);
-  if(pic == NULL)
+  WpeSubmenuBoxInit(&menu, xa, ya, xe, ye, nm, prefix, fopt, f);
+  n = menu.n;
+  nold = n;
+  drawn = wpe_box_open(&menu.box);
+  if(drawn == WPE_BOX_NO_MEMORY)
   {
     e_error(e_msg[ERR_LOWMEM], 0, f->fb);
     return(WPE_ESC);
   }
+  if(drawn != WPE_BOX_DRAWN)
+    return(WPE_SUBMENU_CLOSED);
+  menu.resize_may_close = 1;
 
 #if MOUSE
   /* show the actual changes */
@@ -415,14 +620,13 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
       if(nold != n)
       {
         /* check whether nold is in the range of the available items and unselect it */
-        if(nold < ye - ya - 1 && nold >= 0)
-          e_pr_str_scan(xa + 3, nold + ya + 1, fopt[nold].t, f->fb->mt.fb, fopt[nold].x,
-                        1, f->fb->ms.fb, xa + 2, xe - 2);
+        if(nold < count && nold >= 0)
+          WpeSubmenuPaintRow(&menu, nold, 0);
         /* draw the newly selected item */
-        e_pr_str_scan(xa + 3, n + ya + 1, fopt[n].t, f->fb->mz.fb, fopt[n].x, 1,
-                      f->fb->mz.fb, xa + 2, xe - 2);
+        WpeSubmenuPaintRow(&menu, n, 1);
         /* save the selection */
         nold = n;
+        menu.n = n;
         e_refresh();
       }
     }
@@ -437,7 +641,7 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
       if(i != nm + 1)
       {
         /* if yes, restore what was behind */
-        e_close_view(pic, 1);
+        WpeSubmenuClose(&menu);
         return(i - 1);
       }
     }
@@ -454,15 +658,14 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
     if(nold != n)
     {
       /* check whether nold is in the range of the available items and unselect it */
-      if(nold < ye - ya - 1 && nold >= 0)
-        e_pr_str_scan(xa + 3, nold + ya + 1, fopt[nold].t, f->fb->mt.fb, fopt[nold].x,
-                      1, f->fb->ms.fb, xa + 2, xe - 2);
+      if(nold < count && nold >= 0)
+        WpeSubmenuPaintRow(&menu, nold, 0);
       /* draw the newly selected item */
-      e_pr_str_scan(xa + 3, n + ya + 1, fopt[n].t, f->fb->mz.fb, fopt[n].x, 1,
-                    f->fb->mz.fb, xa + 2, xe - 2);
+      WpeSubmenuPaintRow(&menu, n, 1);
       /* save the selection */
       nold = n;
     }
+    menu.n = n;
 #if MOUSE
     if(c != MBKEY)
     {
@@ -477,9 +680,15 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
 
     if(c == WPE_RESIZE)
     {
-      pic = WpeSubmenuAfterResize(pic, xa, ya, xe, ye, n, fopt, f);
-      if(pic == NULL)
+      if(menu.box.open == WPE_BOX_GONE_OPEN)
+      {
+        WpeSubmenuClose(&menu);
         return(WPE_SUBMENU_CLOSED);
+      }
+      xa = menu.box.at.bx_left;
+      ya = menu.box.at.bx_top;
+      xe = menu.box.at.bx_right;
+      ye = menu.box.at.bx_bottom;
       nold = n;
       continue;
     }
@@ -488,7 +697,7 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
     for(i = 0; i < MENOPT; i++)
       if(c == opt[i].as)
       {
-        e_close_view(pic, 1);
+        WpeSubmenuClose(&menu);
         return(i);
       }
 
@@ -506,8 +715,7 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
         continue;
       if(c == hk || (alt && c == alt))
       {
-        e_close_view(pic, 1);
-        fopt[i].fkt(f);
+        WpeSubmenuRunItem(&menu, &fopt[i]);
         return(WPE_ESC);
       }
     }
@@ -521,8 +729,7 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
     {
       if(!WpeSubmenuRowSelectable(fopt, n))
         continue;                       /* a divider runs nothing */
-      e_close_view(pic, 1);
-      fopt[n].fkt(f);
+      WpeSubmenuRunItem(&menu, &fopt[n]);
       return(WPE_ESC);
     }
     else if(c == CUP || c == CtrlP)     /* going up in the submenu */
@@ -553,36 +760,40 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
     {
       /* this is the anything else case, ESC, keys which are not listed in
          the submenu */
-      e_close_view(pic, 1);
+      WpeSubmenuRestore(&menu);
       /* Fall back to the SAME global-shortcut dispatch the editor uses, so a
          Run/Compile/Debug shortcut (Alt-U Run, Alt-M Make, Ctrl-F9, ...) works
          with the menu open too -- e_tst_dfkt alone does not know the prog
          shortcuts (those live in e_prog_switch).  Mirrors we_edit.c. */
       if(c != WPE_ESC && e_menu_key_to_editor(f, c) == 0)
+      {
+        wpe_box_close(&menu.box);
         return(WPE_ESC);
+      }
       /* the key was not the editor's either: the dropdown comes back */
-      pic = WpeSubmenuOpenBox(xa, ya, xe, ye, n, fopt, f);
-      if(pic == NULL)
+      menu.n = n;
+      drawn = wpe_box_redraw(&menu.box);
+      if(drawn != WPE_BOX_DRAWN)
+      {
+        WpeSubmenuClose(&menu);
         return(WPE_SUBMENU_CLOSED);
+      }
     }
   }
-  e_close_view(pic, 1);
+  WpeSubmenuClose(&menu);
   return(c == WPE_ESC ? WPE_SUBMENU_CLOSED : c);
 }
 
 /* WpeHandleSubmenu - public entry to the dropdown engine (top File/Edit menus and
-   the Alt-Q language-server menu).  The dropdown owns the screen for its whole
-   lifetime, so output, a stop or a server update arriving while a menu is open
-   waits for it to close instead of drawing under the box.  The box pushes no
-   window, so it tells the screen's owner (we_paint.c) instead. */
+   the Alt-Q language-server menu).  wpe_box_open enters the screen owner and
+   keeps the dropdown on its stack for its whole lifetime, so output, a stop or
+   a server update waits for it to close instead of drawing under the box. */
 int WpeHandleSubmenu(int xa, int ya, int xe, int ye, int nm, OPTK * fopt, FENSTER * f)
 {
   int ret;
-  wpe_paint_modal_enter("a dropdown");
   wpe_test_menu_enter(nm, fopt, ye - ya - 1);
   ret = WpeHandleSubmenu_run(xa, ya, xe, ye, nm, 0, fopt, f);
   wpe_test_menu_leave();
-  wpe_paint_modal_leave();
   return(ret);
 }
 
@@ -603,11 +814,9 @@ int WpeHandleSubmenuFromPrefix(int xa, int ya, int xe, int ye, int prefix,
                                OPTK * fopt, FENSTER * f)
 {
   int ret;
-  wpe_paint_modal_enter("a prefix's dropdown");
   wpe_test_menu_enter(WPE_SUBMENU_NO_BAR_MENU, fopt, ye - ya - 1);
   ret = WpeHandleSubmenu_run(xa, ya, xe, ye, WPE_SUBMENU_NO_BAR_MENU, prefix, fopt, f);
   wpe_test_menu_leave();
-  wpe_paint_modal_leave();
   return(ret);
 }
 

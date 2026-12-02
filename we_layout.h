@@ -68,6 +68,14 @@ typedef enum
 struct WpeBox;
 typedef WpeBoxDrawn (*WpeBoxDraw)(struct WpeBox *box);
 
+/* The loop still owns a resize-GONE box until it observes the state and closes it. */
+typedef enum
+{
+ WPE_BOX_CLOSED,
+ WPE_BOX_OPEN,
+ WPE_BOX_GONE_OPEN
+} WpeBoxOpen;
+
 typedef struct WpeBox
 {
  const char *what;        /* for the trace: "the About box" */
@@ -78,7 +86,7 @@ typedef struct WpeBox
  WpeBoxRect at;           /* where the owner put it; a loop reads it on every paint */
  int fits;                /* 0 when the owner had to clip below the rule's w x h */
  void *pic;               /* the background the box saved (PIC *); the owner drops it on a resize */
- int open;               /* 0 closed, 1 open, 2 gone: the walk found no room, the loop still has to close it */
+ int open;               /* WpeBoxOpen: the loop still has to close a resize-GONE box */
  int slot;                /* its place in the owner's stack */
 } WpeBox;
 
@@ -96,6 +104,9 @@ typedef struct
 void wpe_layout_desk_set(const WpeLayoutDesk *desk);
 /* The editor's side (we_layout_desk.c; e_layout_desk_ready is in edit.h). */
 int  wpe_box_frame(WpeBox *box, char *title, int fr, int ft, int fes);
+int  wpe_box_dropdown_frame(WpeBox *box, int text_colour, int frame_colour);
+/* A command's console view is placed by FULL_SCREEN but is not a modal box. */
+void *wpe_box_command_view(int colour);
 
 WpeBoxDrawn wpe_box_open(WpeBox *box);
 void        wpe_box_close(WpeBox *box);

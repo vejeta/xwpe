@@ -1853,7 +1853,9 @@ Changes
   "gave up waiting" or "stopped reading its input" stays until your next
   key.  A resize while a box is open lays the windows out and draws the
   About and System Info boxes, error boxes, dialogs and dropdowns again;
-  the About and System Info boxes vanished, and under Wayland no box was
+  the selected menu-bar entry stays highlighted beneath its dropdown, and
+  a dropdown moves left at the right edge with every complete row usable.
+  The About and System Info boxes vanished, and under Wayland no box was
   told of the resize, so the old box came back when it closed.  The
   pickers are not laid out again yet, and a resize closes the language
   server popups, the model picker's reason box and the User Screen.
