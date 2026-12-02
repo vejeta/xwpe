@@ -695,18 +695,22 @@ Case say the same with nothing marked.
 @cindex read-only window, commands
 The original let the block and line commands change a file opened
 read-only and the clipboard viewer: @kbd{Ctrl-K I} indented it,
-@kbd{Ctrl-O E} added a line, Search > Replace replaced.  Those commands
-are now refused there and the status row says so, because the window
-says it cannot be changed.
+@kbd{Ctrl-O E} added a line, Search > Replace replaced.  It also let
+@kbd{Ctrl-K I} and Replace change the Help viewer and Messages.  Every key
+or command that would change text in a closed window is now refused,
+including Cut, Delete, Move, Paste, Block > Read and Undo, because the
+window says it cannot be changed.  The status row explains once for that
+key: @samp{Read-only window: the text is unchanged}.
 
 Typing, @key{Backspace}, @key{Del}, @key{Enter}, @key{Tab} and Borland's
-deletion keys likewise say @samp{Read-only window: the text is unchanged}
-instead of failing silently; one bracketed paste says it once.
-A key's other job still runs: @key{Backspace} and @key{Enter} navigate Help,
-@key{Enter} follows a message or a Stack frame and opens a watch for editing,
-and @key{Del} removes a watch.  The Insert and Alt-J mode toggles are refused
-only in a read-only window, not in a writable file temporarily waiting for
-an assistant reply.
+deletion keys are refused too; one bracketed paste says the line once.
+Block > Copy and Find still work in a closed window, so its text can be
+taken elsewhere and searched.  A key's other job still runs:
+@key{Backspace} and @key{Enter} navigate Help, @key{Enter} follows a
+message or a Stack frame and opens a watch for editing, and @key{Del}
+removes a watch.  The Insert and Alt-J mode toggles are refused only in a
+read-only window, not in a writable file temporarily waiting for an
+assistant reply.
 
 @item Ctrl-O E
 The original put the help file's end-of-page mark on an empty row without

@@ -119,15 +119,18 @@ sentence instead.  The line and column of a window's frame and the counts
 of Search > Replace are always shown in full.
 
 @cindex read-only window
-A file opened read-only (its title shows a padlock) and the clipboard
-viewer (@kbd{Alt-Y}) keep their text through every command.  Typing and the
-block Delete, Move and Paste do nothing there; the block commands
-@kbd{Ctrl-K I}, @kbd{U}, @kbd{D} and @kbd{F}, the line commands
-@kbd{Ctrl-O B}, @kbd{L}, @kbd{U}, @kbd{M}, @kbd{H} and @kbd{E}, and
-Search > Replace are refused and the status row says @samp{Read-only
-window: the text is unchanged}.  @key{Backspace}, with auto-indent or
-without, changes nothing there and the cursor stays where it was.  Copy
-still works, so their text can be taken elsewhere.
+A file opened read-only (its title shows a padlock), the clipboard viewer
+(@kbd{Alt-Y}), the Help viewer and Messages keep their text through every
+command.  Every key or command that would change text in one of these
+closed windows is refused, and the status row says @samp{Read-only window:
+the text is unchanged} once for that key.  This includes typing and the
+block Delete, Move and Paste, the block commands @kbd{Ctrl-K I}, @kbd{U},
+@kbd{D} and @kbd{F}, and the line commands @kbd{Ctrl-O B}, @kbd{L},
+@kbd{U}, @kbd{M}, @kbd{H} and @kbd{E}.  Change Case, Beautify and Search >
+Replace open no dialog there.  @key{Backspace}, with auto-indent or
+without, changes nothing and the cursor stays where it was.  Block > Copy,
+Edit > Copy and Find still work, so the text can be taken elsewhere and
+searched; Find is prefilled from a marked block.
 
 @section Block operations
 

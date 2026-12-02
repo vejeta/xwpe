@@ -1765,11 +1765,12 @@ Changes
   of a line no longer moves the place a Shift key selects from past it, so
   Ctrl-O H, U or M on such a block no longer writes a byte Save loses.
 
-* A file opened read-only and the clipboard viewer (Alt-Y) keep their
-  text: Ctrl-K I, U, D and F, Ctrl-O B, L, U, M, H and E and Search >
-  Replace are refused there and the status row says the window is
-  read-only (they indented, changed or added to the text, and in the viewer
-  the clipboard).
+* A file opened read-only, the clipboard viewer (Alt-Y), Help and Messages
+  keep their text through every editing key and command.  Typing, Cut,
+  Delete, Move, Paste, Block > Read, Undo and the other editing commands
+  are refused, and the status row explains once that the window is
+  read-only.  Copy and Find still work.  The original let Ctrl-K I and
+  Replace change Help and Messages.
 
 * Smaller editing fixes.  Ctrl-U of a character typed in overwrite mode
   can be redone with Ctrl-R (Redo did nothing).  Ctrl-T at the end of the
@@ -3673,13 +3674,13 @@ Changes
   as it already did under X11 and ncurses.
 
 * Show Buffer (Alt-Y): the clipboard viewer is now a read-only window -- it wears
-  the read-only padlock and ignores typing, paste and copy.  Previously a paste
-  or middle click into it was a self-paste (its buffer was both the copy source
-  and the paste destination) that corrupted the heap (double-free / "invalid
-  next size"), and a middle click below its content parked the cursor past the
-  buffer.  Marking it read-only (ins==8) makes every edit a no-op before any
-  side effect, and the copy/paste helpers now bail on a read-only window instead
-  of writing into it.
+  the read-only padlock, refuses typing and paste, and still lets Copy take
+  its text.  Previously a paste or middle click into it was a self-paste
+  (its buffer was both the copy source and the paste destination) that
+  corrupted the heap (double-free / "invalid next size"), and a middle click
+  below its content parked the cursor past the buffer.  Marking it read-only
+  (ins==8) keeps every edit from having a side effect, and the paste helpers
+  bail on a read-only window instead of writing into it.
 
 * The read-only padlock now draws correctly under the X11 and Wayland (Cairo)
   backends.  It had been a colour-emoji glyph (U+1F512), which renders at the

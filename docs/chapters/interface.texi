@@ -47,7 +47,10 @@ the Go to Line item shows no key there.  The tables below list every item
 with the keys of both styles; they are generated from the menu table, so they
 cannot differ from the menus.  An item that finds nothing to act on says so
 on the status row (@samp{Nothing is marked}, @samp{The clipboard is empty},
-@samp{No more Undo}, @samp{No debug session}) and never opens a box.
+@samp{No more Undo}, @samp{No debug session}) and never opens a box.  Every
+key or command that would change text in a closed window is refused the
+same way: the status row says @samp{Read-only window: the text is unchanged}
+once, and no editing dialog opens.  Copy and Find still work there.
 
 @include chapters/menus-generated.texi
 

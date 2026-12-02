@@ -1542,6 +1542,12 @@ TESTS += tests/check-keymap.sh tests/check-keymap-docs.sh
 # tests/check-menus.sh fails on a site that does otherwise.
 TESTS += tests/check-menus.sh
 
+# The window-closed logic has one owner, we_closed.c. The fitness script
+# checks the five rules: no ins comparisons outside the owner, the status
+# lines are said only by the owner, the symbols live on the owner, every
+# user edit command asks first, and the key loop asks exactly once.
+TESTS += tests/check-window-closed.sh
+
 # One owner of what the process table says: tests/procinfo.py.  No test file
 # builds a ps(1) argument vector of its own; tests/check-test-processes.sh
 # fails on one that is not in tests/test-processes.allow, with its pass.
@@ -1618,6 +1624,7 @@ AM_TESTS_ENVIRONMENT = NM='$(NM)'; export NM; \
   CC='$(CC)'; export CC; NCURSESW_CFLAGS='$(NCURSESW_CFLAGS)'; export NCURSESW_CFLAGS; \
   KEYMAP_TEXI='$(top_builddir)/tools/keymap-texi$(EXEEXT)'; export KEYMAP_TEXI; \
   ONE_OWNER_OBJECTS='$(we_OBJECTS)'; export ONE_OWNER_OBJECTS; \
+  WINDOW_CLOSED_OBJECTS='$(we_OBJECTS)'; export WINDOW_CLOSED_OBJECTS; \
   CHILD_WAIT_OBJECTS='test_dap-we_dap_sync.$(OBJEXT) test_lsp_buffer-we_lsp_sync.$(OBJEXT) test_bsp_close-we_bsp_sync.$(OBJEXT)'; export CHILD_WAIT_OBJECTS; \
   MAINT_CC='$(CC)'; export MAINT_CC; \
   MAINT_FLAGS='$(DEFS) $(DEFAULT_INCLUDES) -I$(srcdir) $(AM_CPPFLAGS) $(CPPFLAGS) $(AM_CFLAGS) $(CFLAGS)'; export MAINT_FLAGS; \
@@ -1905,6 +1912,8 @@ EXTRA_DIST = \
   tests/check-keymap.allow \
   tests/check-menus.sh \
   tests/check-menus.allow \
+  tests/check-window-closed.sh \
+  tests/window-closed.allow \
   tests/check-test-processes.sh \
   tests/check_test_processes.py \
   tests/test-processes.allow \
