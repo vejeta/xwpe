@@ -34,7 +34,6 @@ ALT_1 = "\0331"          # window 1
 ALT_N = "\033n"
 ALT_P = "\033p"
 ALT_A = "\033a"
-ALT_U = "\033u"
 DOWN = "\033[B"
 UP = "\033[A"
 RIGHT = "\033[C"
@@ -66,7 +65,7 @@ MARK_IN_LINE = (HOME, CTRL_K, "b", RIGHT, RIGHT, CTRL_K, "k")
 LOCK_COMMANDS = {
     "ctrl-k-i": MARK_ALL + (CTRL_K, "i"),
     "ctrl-k-u": MARK_ALL + (CTRL_K, "u"),
-    "ctrl-k-d": MARK_ALL + (CTRL_K, "d", ALT_U, ENTER),
+    "ctrl-k-d": MARK_ALL + (CTRL_K, "d"),
     "ctrl-k-f": MARK_ALL + (CTRL_K, "f"),
     "ctrl-o-b": (CTRL_O, "b", ENTER),
     "ctrl-o-l": (HOME, CTRL_O, "l"),

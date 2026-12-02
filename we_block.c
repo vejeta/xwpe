@@ -267,24 +267,16 @@ static void e_blk_say_nothing_marked(FENSTER *f)
 /**
  * e_blk_refuse_unmarked - Refuse a block command that has no block to act on.
  * @f: the text window the command acts on.
- * @changes_text: 1 for a command that changes the text.
  *
- * Says why on the status row: "Nothing is marked", or, for a command that
- * changes the text of a window closed to changes, that the window is read
- * only (the window then says it itself when an assistant has it).
+ * Says "Nothing is marked" on the status row.  Whether the window permits an
+ * edit is a separate question, already answered at the command's entry.
  * Return: 1 when the command must not go on, 0 when a block is marked.
  */
-static int e_blk_refuse_unmarked(FENSTER *f, int changes_text)
+static int e_blk_refuse_unmarked(FENSTER *f)
 {
  if (!e_blk_marks_empty(e_window_screen(f)))
   return(0);
- if (changes_text && wpe_window_locked_for_now(f))
- {
-  if (wpe_window_read_only(f))
-   wpe_closed_say(f, WPE_CLOSED_READ_ONLY);
- }
- else
-  e_blk_say_nothing_marked(f);
+ e_blk_say_nothing_marked(f);
  return(1);
 }
 
@@ -336,8 +328,8 @@ static int e_blk_delete_in_line(BUFFER *b, SCHIRM *s)
  * Block > Delete, Edit > Cut, and the Undo of a block copy all delete this
  * way.  A block over several lines goes into its undo record whole, or,
  * when memory runs out, stays where it was with the window as it was.
- * Return: E_BLOCK_MOVED, E_BLOCK_NOT_MOVED (no block, or the window is
- * closed to changes) or E_BLOCK_NOMEM; it says nothing itself.
+ * Return: E_BLOCK_MOVED, E_BLOCK_NOT_MOVED (no block) or E_BLOCK_NOMEM;
+ * it says nothing itself.
  */
 int e_block_delete_marked(FENSTER *f)
 {
@@ -345,7 +337,7 @@ int e_block_delete_marked(FENSTER *f)
  SCHIRM *s = e_window_screen(f);
  int r = E_BLOCK_MOVED, in_line;
 
- if (e_blk_marks_empty(s) || wpe_window_locked_for_now(f))
+ if (e_blk_marks_empty(s))
   return(E_BLOCK_NOT_MOVED);
  in_line = (s->mark_begin.y == s->mark_end.y);
  if (in_line)
@@ -363,11 +355,9 @@ int e_block_delete_marked(FENSTER *f)
 /*	delete block */
 int e_blck_del(FENSTER *f)
 {
- if ((f = e_blk_text_window(f, wpe_action_name(WPE_ACT_BLOCK_DELETE))) == NULL ||
-     e_blk_refuse_unmarked(f, 1))
+ f = e_edit_window(f, wpe_action_name(WPE_ACT_BLOCK_DELETE));
+ if (f == NULL || e_blk_refuse_unmarked(f))
   return(0);
- if (wpe_window_locked_for_now(f))
-  return(WPE_ESC);
  if (e_block_delete_marked(f) == E_BLOCK_NOMEM)
   wpe_buffer_say_nomem(e_window_text(f), "the block deletion");
  return(0);
@@ -382,8 +372,6 @@ int e_blck_dup(char *dup, FENSTER *f)
 
  f = e_blk_text_window(f, wpe_action_name(WPE_ACT_EDIT_COPY));
  if (f == NULL)
-  return(0);
- if (wpe_window_locked_for_now(f))
   return(0);
  b = e_window_text(f);  s = e_window_screen(f);
  i=s->mark_end.x - s->mark_begin.x;
@@ -573,6 +561,9 @@ static int e_clip_clear(BUFFER *b0)
  */
 int e_edt_del(FENSTER *f)
 {
+ f = e_edit_window(f, wpe_action_name(WPE_ACT_EDIT_CUT));
+ if (f == NULL)
+  return(0);
  e_edt_copy_block(f);
  e_blck_del(f);
  return(0);
@@ -702,29 +693,18 @@ static void e_clip_say_empty(FENSTER *f)
 int e_edt_einf(FENSTER *f)
 {
  BUFFER *b;
- BUFFER *b0 = e_window_text(f->ed->f[0]);
+ BUFFER *b0;
  Undo *rec = NULL;
  POINT begin, end;
  int i;
 
- /* A window closed to text changes (the clipboard/Show Buffer viewer, a locked
-    file, one waiting for an assistant reply) rejects paste -- ^V, Shift-Ins, or
-    a middle click -- BEFORE any side effect: pasting into the clipboard viewer
-    is a self-paste that corrupts the heap, and editing a read-only buffer makes
-    no sense.  (The check further down runs only after
-    e_clip_pull_os_into_buffer has already rebuilt window 0, so it is too late
-    to guard here.) */
- if (wpe_window_locked_for_now(f))
-  return(0);
-
- e_clip_pull_os_into_buffer(f->ed->f[0]);   /* merge: ^V from the OS clipboard */
-
- f = e_blk_text_window(f, wpe_action_name(WPE_ACT_EDIT_PASTE));
+ f = e_edit_window(f, wpe_action_name(WPE_ACT_EDIT_PASTE));
  if (f == NULL)
   return(0);
+ b0 = e_window_text(f->ed->f[0]);
+ e_clip_pull_os_into_buffer(f->ed->f[0]);   /* merge: ^V from the OS clipboard */
+
  b = e_window_text(f);
- if (wpe_window_locked_for_now(f))
-  return(0);
  if (e_clip_is_empty(f->ed->f[0]))
  {
   e_clip_say_empty(f);
@@ -809,8 +789,8 @@ int e_block_move_marked(FENSTER *f)
 /*   move block within window */
 int e_blck_move(FENSTER *f)
 {
- if ((f = e_blk_text_window(f, wpe_action_name(WPE_ACT_BLOCK_MOVE))) == NULL ||
-     e_blk_refuse_unmarked(f, 1))
+ f = e_edit_window(f, wpe_action_name(WPE_ACT_BLOCK_MOVE));
+ if (f == NULL || e_blk_refuse_unmarked(f))
   return(0);
  if (e_block_move_marked(f) == E_BLOCK_NOMEM)
   wpe_buffer_say_nomem(e_window_text(f), "the block move");
@@ -1463,14 +1443,13 @@ static int e_blk_plan_move(WpeBlockOp *op, int x)
  * it reaches; @f: the window the user works in (its marks are the block);
  * @kind: the undo record to reserve with the move ('v', 'c'), or 0.
  * Return: E_BLOCK_MOVED (ready to make), E_BLOCK_NOT_MOVED (nothing to move,
- * the window is closed to changes, the cursor is inside the block) or
- * E_BLOCK_NOMEM.
+ * the cursor is inside the block) or E_BLOCK_NOMEM.
  */
 static int e_move_block_prepare(WpeBlockOp *op, int x, int y, BUFFER *bv, BUFFER *bz,
                                 FENSTER *f, int kind)
 {
  e_blk_op_begin(op, e_window_screen(f->ed->f[f->ed->mxedt]), bv, bz, kind);
- if (e_blk_is_empty(&op->k) || wpe_window_locked_for_now(f) || e_blk_cursor_inside(op, x, y))
+ if (e_blk_is_empty(&op->k) || e_blk_cursor_inside(op, x, y))
   return(E_BLOCK_NOT_MOVED);
  op->y = y;
  op->x = e_blk_column_on_line(bz, x, y);
@@ -1747,7 +1726,7 @@ int e_blck_copy(FENSTER *f)
  if (f == NULL)
   return(0);
  b = e_window_text(f);
- if (e_blk_refuse_unmarked(f, 0))
+ if (e_blk_refuse_unmarked(f))
   return(0);
  /* Block-Copy (Ctrl-K C / Block menu) duplicates the block at the cursor, which
     would edit the buffer -- impossible in a window closed to text changes (a
@@ -1755,7 +1734,7 @@ int e_blck_copy(FENSTER *f)
     waiting for an assistant reply).  Rather than do nothing, treat it there as
     a clipboard copy, so the instinctive "Copy" pulls the selected text out
     like Edit > Copy does. */
- if (wpe_window_locked_for_now(f))
+ if (wpe_window_closed(f))
  {
   e_edt_copy_block(f);
   return(0);
@@ -2251,10 +2230,10 @@ int e_changecase_dialog(FENSTER *f)
 {
  static int b_sw = 0;
  int ret;
- FENSTER *text = e_blk_text_window(f, wpe_action_name(WPE_ACT_BLOCK_CASE));
  W_OPTSTR *o;
 
- if (text == NULL || e_blk_refuse_unmarked(text, 1))
+ f = e_edit_window(f, wpe_action_name(WPE_ACT_BLOCK_CASE));
+ if (f == NULL || e_blk_refuse_unmarked(f))
   return(0);
  o = e_init_opt_kst(f);
  if (!o) return(-1);
@@ -2410,15 +2389,17 @@ int e_blck_to_left(FENSTER *f)
 {
  BUFFER *b;
  SCHIRM *s;
- int n = f->ed->tabn/2, i;
+ int n;
  char *tstr;
  EShift shift;
 
- f = e_blk_text_window(f, wpe_action_name(WPE_ACT_BLOCK_UNINDENT));
- if(f == NULL) return(0);
+ f = e_edit_window(f, wpe_action_name(WPE_ACT_BLOCK_UNINDENT));
+ if (f == NULL)
+  return(0);
+ n = f->ed->tabn / 2;
  b = e_window_text(f);
  s = e_window_screen(f);
- if (e_blk_refuse_unmarked(f, 1))
+ if (e_blk_refuse_unmarked(f))
   return(0);
  tstr = e_unindent_blanks(f->ed->tabn);
  if (tstr == NULL)
@@ -2450,16 +2431,17 @@ int e_blck_to_right(FENSTER *f)
 {
  BUFFER *b;
  SCHIRM *s;
- int n = f->ed->tabn/2, i;
+ int n, i;
  char *tstr;
  EShift shift;
 
- f = e_blk_text_window(f, wpe_action_name(WPE_ACT_BLOCK_INDENT));
+ f = e_edit_window(f, wpe_action_name(WPE_ACT_BLOCK_INDENT));
  if (f == NULL)
   return(0);
+ n = f->ed->tabn / 2;
  b = e_window_text(f);
  s = e_window_screen(f);
- if (e_blk_refuse_unmarked(f, 1))
+ if (e_blk_refuse_unmarked(f))
   return(0);
  tstr = MALLOC((n+1)*sizeof(char));
  for (i = 0; i < n; i++)
@@ -2478,7 +2460,8 @@ int e_blck_to_right(FENSTER *f)
 /*            Read block from file   */
 int e_blck_read(FENSTER *f)
 {
- if (wpe_window_locked_for_now(f))
+ f = e_edit_window(f, wpe_action_name(WPE_ACT_BLOCK_READ));
+ if (f == NULL)
   return(WPE_ESC);
  WpeCreateFileManager(1, f->ed, "");
  f->save = f->ed->maxchg + 1;
@@ -2490,7 +2473,7 @@ int e_blck_write(FENSTER *f)
 {
  FENSTER *text = e_blk_text_window(f, wpe_action_name(WPE_ACT_BLOCK_WRITE));
 
- if (text == NULL || e_blk_refuse_unmarked(text, 0))
+ if (text == NULL || e_blk_refuse_unmarked(text))
   return(0);
  WpeCreateFileManager(2, f->ed, "");
  return(0);

@@ -1496,24 +1496,26 @@ int e_mk_beauty(int sw, int ndif, FENSTER *f)
  SCHIRM *s;
  int bg, nd, m, n, i, j, k, brk, cbrk = 0, nif = 0, nic = 0;
  int nstrct = 0, cmnd, cm_sv;
- char *tstr = MALLOC(sizeof(char));
- char *bstr = MALLOC((ndif+1)*sizeof(char));
- int *nvek = MALLOC(sizeof(int));
- int *ifvekb = MALLOC(sizeof(int));
- int *ifvekr = MALLOC(sizeof(int));
- int *vkcs = MALLOC(sizeof(int));
- int *vkcb = MALLOC(sizeof(int));
+ char *tstr;
+ char *bstr;
+ int *nvek;
+ int *ifvekb;
+ int *ifvekr;
+ int *vkcs;
+ int *vkcb;
  POINT sa, se, sb;
 
- /* Beautify acts on the window the user is looking at, or says why not and
-    gives back what it allocated before it asked. */
+ /* Beautify asks before reserving memory, so a closed window only says why. */
  f = e_edit_window(f, "Beautify block");
  if (f == NULL)
- {
-  FREE(tstr);  FREE(bstr);  FREE(nvek);  FREE(ifvekb);
-  FREE(ifvekr);  FREE(vkcs);  FREE(vkcb);
   return(0);
- }
+ tstr = MALLOC(sizeof(char));
+ bstr = MALLOC((ndif+1)*sizeof(char));
+ nvek = MALLOC(sizeof(int));
+ ifvekb = MALLOC(sizeof(int));
+ ifvekr = MALLOC(sizeof(int));
+ vkcs = MALLOC(sizeof(int));
+ vkcb = MALLOC(sizeof(int));
  *ifvekb = 0;
  *ifvekr = 0;
  *vkcs = 0;
@@ -1776,8 +1778,12 @@ int e_p_beautify(FENSTER *f)
 {
  static int b_sw = 0;
  int ret;
- W_OPTSTR *o = e_init_opt_kst(f);
+ W_OPTSTR *o;
 
+ f = e_edit_window(f, "Beautify");
+ if (f == NULL)
+  return(0);
+ o = e_init_opt_kst(f);
  if (!o) return(-1);
  o->xa = 21;  o->ya = 3;  o->xe = 52;  o->ye = 19;
  o->bgsw = AltO;

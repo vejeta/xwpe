@@ -67,10 +67,4 @@ int wpe_window_refuses_edit(struct FNST *f);
    command's own name, which the refusal line carries. */
 struct FNST *e_edit_window(struct FNST *f, const char *action);
 
-/* Transitional: what the old e_window_text_locked did at every call site that
-   has not moved to the owner's ask yet.  A read-only window answers 1 in
-   silence; a window waiting for an assistant reply says its line.  Deleted
-   when the key loop and the commands ask the owner. */
-int wpe_window_locked_for_now(struct FNST *f);
-
 #endif /* WE_CLOSED_H */

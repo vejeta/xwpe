@@ -295,7 +295,8 @@ _rule("alt_j_toggle", SOURCE_MANUAL, HELP + ":605",
       "Alt-J switches the special-character insert mode.", (F_MODE,))
 _rule("locked_keeps_text", SOURCE_MANUAL, EDITOR + ":86-94",
       "A file opened read-only keeps its text through every command: typing "
-      "and the block Delete, Move and Paste do nothing there.", (F_TEXT,))
+      "and the block Delete, Move and Paste say the text is unchanged.",
+      (F_TEXT, F_STATUS,))
 _rule("locked_refuses_modes", SOURCE_CODE, "we_edit.c:1240-1258",
       "Insert and Alt-J do nothing in a locked window.", (F_MODE,))
 # -- save and autosave
@@ -1550,6 +1551,7 @@ def _shift_marks(st):
 def _edit(st, action):
     if _locked(st):
         st.fired.append("locked_keeps_text")
+        st.status = STATUS_READ_ONLY
         return
     name = action.name
     sel = _selection_for(st, name)
@@ -2194,6 +2196,7 @@ def _rewrapped_replay(st):
 def _undo(st):
     if _locked(st):
         st.fired.append("locked_keeps_text")
+        st.status = STATUS_READ_ONLY
         return
     st.fired.extend(["undo_text", "undo_count_unpredicted"])
     if st.undo or st.opaque_undo:
@@ -2239,6 +2242,7 @@ def _undo(st):
 def _redo(st):
     if _locked(st):
         st.fired.append("locked_keeps_text")
+        st.status = STATUS_READ_ONLY
         return
     st.fired.extend(["redo_text", "undo_count_unpredicted"])
     if st.redo or st.opaque_redo:

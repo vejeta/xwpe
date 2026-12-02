@@ -27,6 +27,11 @@ Bugs fixed in 1.6.x:
   their Enter and Del jobs without a read-only refusal.  Insert and Alt-J also
   keep changing the typing modes of a writable file while its assistant reply
   is pending, instead of treating the temporary text lock as read-only.
+* Cut, block Delete, Move, Paste and Read, Undo, Redo, Change Case, Beautify
+  and the language-server editing commands now make the same check before
+  touching a closed window: they leave its text unchanged, say once why, and
+  open no dialog.  Cut also leaves the clipboard unchanged.  Block Copy still
+  copies silently, and Find still reads a marked block to prefill its box.
 * Ctrl-W in the assistant's multi-line composer now cancels it: nothing is
   sent, no Esc is needed, and the next key goes to the window that was under
   the composer.  The composer used to read its own window after the close

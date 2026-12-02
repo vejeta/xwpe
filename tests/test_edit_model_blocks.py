@@ -242,14 +242,14 @@ def test_paste_in_the_selection_mode_leaves_nothing_selected_and_redo_too(select
 # @scenario SC-edit-model-21
 def test_a_locked_window_refuses_every_text_change_but_copy_works():
     """In a window closed to changes: Copy and Ctrl-K C fill the
-    clipboard, Cut copies and refuses the delete, and Paste, Move, Delete,
+    clipboard, Cut refuses before its copy, and Paste, Move, Delete,
     Indent, Unindent, the help markers and Change All change nothing."""
     st = _mark(_state(), (0, 0), (1, 0))
     st.ins = model.INS_READONLY
     assert _do(st, "edit_copy").clip != st.clip
     assert _do(st, "block_copy").clip != st.clip
     cut = _do(st, "edit_cut")
-    assert cut.clip != st.clip and _rows(cut) == _rows(st)
+    assert cut.clip == st.clip and _rows(cut) == _rows(st)
     full = _do(st, "edit_copy")
     for name in ("edit_paste", "block_move", "block_delete", "block_indent",
                  "block_unindent", "help_button", "help_header"):
@@ -259,9 +259,7 @@ def test_a_locked_window_refuses_every_text_change_but_copy_works():
 
 # @scenario SC-edit-model-21
 def test_a_refused_command_in_a_locked_window_says_so_on_the_status_row():
-    """Ctrl-K I and U, Ctrl-O U, M, H and E, and Change All are refused in a
-    read-only window and the status row says the text is unchanged; the
-    block Delete, Move, Paste and Copy, typing and Undo say nothing."""
+    """Every listed edit says the read-only line at its entry; Copy stays silent."""
     say = model.STATUS_READ_ONLY
     st = _mark(_state([("H", b"  alpha one"), ("H", b"beta")]), (0, 0), (1, 0))
     st.ins = model.INS_READONLY
@@ -272,16 +270,17 @@ def test_a_refused_command_in_a_locked_window_says_so_on_the_status_row():
     for name in ("help_button", "help_highlight", "help_header", "help_end"):
         assert _do(inner, name).status == say, name
     assert _do(inner, A("replace_all", (b"a", b"Q"))).status == say
-    for name in ("block_delete", "block_move", "edit_paste", "block_copy", "undo"):
-        assert _do(inner, name).status is None, name
+    for name in ("block_delete", "block_move", "edit_paste", "edit_cut",
+                 "undo", "redo"):
+        assert _do(inner, name).status == say, name
+    assert _do(inner, "block_copy").status is None
     typed = _do(inner, A("type", b"x"))
-    assert typed.status is None and _rows(typed) == _rows(inner)
-    # nothing to attempt, nothing said: a shift left of rows with no indent,
-    # and a block that is not inside one row
+    assert typed.status == say and _rows(typed) == _rows(inner)
+    # Entry refusal does not depend on finding indentation or a valid help block.
     flush = _mark(_state(), (0, 0), (1, 0))
     flush.ins = model.INS_READONLY
-    assert _do(flush, "block_unindent").status is None
-    assert _do(flush, "help_button").status is None
+    assert _do(flush, "block_unindent").status == say
+    assert _do(flush, "help_button").status == say
     # a writable window never says it
     free = _mark(_state(), (0, 0), (1, 0))
     assert _do(free, "block_indent").status is None

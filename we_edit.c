@@ -2252,14 +2252,17 @@ static int e_key_is_delete_char_letter(int c, int edopt)
  */
 static int e_cursor_letter_deletes(FENSTER *f, int action)
 {
- BUFFER *b = e_window_text(f);
- SCHIRM *s = e_window_screen(f);
+ BUFFER *b;
+ SCHIRM *s;
 
  if (action != WPE_ACT_DELETE_WORD_RIGHT && action != WPE_ACT_DELETE_TO_EOL &&
      action != WPE_ACT_DELETE_LINE)
   return(0);
- if (wpe_window_refuses_edit(f))
+ f = e_edit_window(f, wpe_action_name(action));
+ if (f == NULL)
   return(1);
+ b = e_window_text(f);
+ s = e_window_screen(f);
  if (action == WPE_ACT_DELETE_WORD_RIGHT)
   e_delete_word_right(b, s);
  else if (action == WPE_ACT_DELETE_TO_EOL)
@@ -2502,11 +2505,9 @@ int e_tst_fkt(int c, ECNT *e)
    e_blck_del(f);
    break;
   case WPE_ACT_EDIT_UNDO:
-   if (wpe_window_locked_for_now(f)) break;
    e_make_undo(f);
    break;
   case WPE_ACT_EDIT_REDO:
-   if (wpe_window_locked_for_now(f)) break;
    e_make_redo(f);
    break;
   case WPE_ACT_EDIT_CUT:          /*  Delete to the clipboard  */
@@ -2757,16 +2758,24 @@ static void e_help_mark_pieces(BUFFER *b, SCHIRM *s, int top, void *plan)
 /**
  * e_help_mark_block - Ctrl-O U, M and H: make the block a button, a
  * highlight or a headline of a help file.
- * @f: the window; @b, @s: its buffer and screen; @start: the help mark
- * that opens it (HBG, HBB or HHD).
+ * @f: the window; @start: the help mark that opens it (HBG, HBB or HHD);
+ * @action: the command the user invoked.
  *
  * The end mark goes behind the block and @start in front of it, as one
  * action: one Ctrl-U takes both marks away, one Ctrl-R puts both back.  On
  * a full row the end mark makes it wrap; when memory runs out for that,
  * neither mark goes in and the status row says so.
  */
-static void e_help_mark_block(FENSTER *f, BUFFER *b, SCHIRM *s, unsigned char start)
+static void e_help_mark_block(FENSTER *f, unsigned char start, int action)
 {
+ BUFFER *b;
+ SCHIRM *s;
+
+ f = e_edit_window(f, wpe_action_name(action));
+ if (f == NULL)
+  return;
+ b = e_window_text(f);
+ s = e_window_screen(f);
  if (!e_help_mark_block_fits(s))
   return;
  e_edit_action_run(b, s->mark_end.y, s->mark_end.y, E_BUFFER_FAULT_HELP_MARKS,
@@ -2793,6 +2802,85 @@ static void e_delete_word_left(BUFFER *b, SCHIRM *s)
 }
 
 /**
+ * e_delete_to_eol_command - Ctrl-O Y: delete to the end of the current row.
+ * @f: the window the prefix was pressed in.
+ *
+ * A closed window says why its text stays unchanged before the row is read.
+ */
+static void e_delete_to_eol_command(FENSTER *f)
+{
+ BUFFER *b;
+ SCHIRM *s;
+
+ f = e_edit_window(f, wpe_action_name(WPE_ACT_DELETE_TO_EOL));
+ if (f == NULL)
+  return;
+ b = e_window_text(f);
+ s = e_window_screen(f);
+ e_delete_to_end_of_row(b, s);
+ e_schirm(f, 1);
+ e_cursor(f, 1);
+}
+
+/**
+ * e_delete_word_left_command - Ctrl-O T: delete the word before the cursor.
+ * @f: the window the prefix was pressed in.
+ *
+ * A closed window says why its text stays unchanged before the cursor moves.
+ */
+static void e_delete_word_left_command(FENSTER *f)
+{
+ BUFFER *b;
+ SCHIRM *s;
+
+ f = e_edit_window(f, wpe_action_name(WPE_ACT_DELETE_WORD_LEFT));
+ if (f == NULL)
+  return;
+ b = e_window_text(f);
+ s = e_window_screen(f);
+ e_delete_word_left(b, s);
+ e_schirm(f, 1);
+}
+
+/**
+ * e_help_page_end_command - Ctrl-O E: insert a help page-end mark.
+ * @f: the window the prefix was pressed in.
+ *
+ * The closed-window refusal comes before the mark or a screen change.
+ */
+static void e_help_page_end_command(FENSTER *f)
+{
+ BUFFER *b;
+
+ f = e_edit_window(f, wpe_action_name(WPE_ACT_HELP_MARK_END));
+ if (f == NULL)
+  return;
+ b = e_window_text(f);
+ e_help_page_end_insert(b);
+ e_schirm(f, 1);
+}
+
+/**
+ * e_help_marks_delete_command - Ctrl-O D: remove help marks from this row.
+ * @f: the window the prefix was pressed in.
+ *
+ * A closed window says why its row stays unchanged before any mark is read.
+ */
+static void e_help_marks_delete_command(FENSTER *f)
+{
+ BUFFER *b;
+ SCHIRM *s;
+
+ f = e_edit_window(f, wpe_action_name(WPE_ACT_HELP_MARKS_DELETE));
+ if (f == NULL)
+  return;
+ b = e_window_text(f);
+ s = e_window_screen(f);
+ e_help_marks_delete(b, s);
+ e_schirm(f, 1);
+}
+
+/**
  * e_ctrl_o - Ctrl-O: read the editing command's letter and run it.
  * @f: the window the prefix was pressed in.
  *
@@ -2801,8 +2889,7 @@ static void e_delete_word_left(BUFFER *b, SCHIRM *s)
  */
 int e_ctrl_o(FENSTER *f)
 {
- BUFFER *b = e_window_text(f->ed->f[f->ed->mxedt]);
- SCHIRM *s = e_window_screen(f->ed->f[f->ed->mxedt]);
+ BUFFER *b;
  int i, c;
 
  c = e_prefix_read_letter();
@@ -2810,15 +2897,10 @@ int e_ctrl_o(FENSTER *f)
  switch (wpe_binding_action(c, wpe_binding_style(f->ed->edopt), WPE_CTX_PREFIX_O))
  {
   case WPE_ACT_DELETE_TO_EOL:
-   if (wpe_window_refuses_edit(f)) break;
-   e_delete_to_end_of_row(b, s);
-   e_schirm(f, 1);
-   e_cursor(f, 1);
+   e_delete_to_eol_command(f);
    break;
   case WPE_ACT_DELETE_WORD_LEFT:     /*  up to beginning of the word  */
-   if (wpe_window_refuses_edit(f)) break;
-   e_delete_word_left(b, s);
-   e_schirm(f, 1);
+   e_delete_word_left_command(f);
    break;
   case WPE_ACT_FIND:
    e_find(f);
@@ -2841,26 +2923,25 @@ int e_ctrl_o(FENSTER *f)
    break;
 #endif
   case WPE_ACT_HELP_MARK_BUTTON:     /*   for help file: create button */
-   e_help_mark_block(f, b, s, HBG);
+   e_help_mark_block(f, HBG, WPE_ACT_HELP_MARK_BUTTON);
    break;
   case WPE_ACT_HELP_MARK_LINE:       /*   for help file: Mark-Line  */
-   e_help_mark_block(f, b, s, HBB);
+   e_help_mark_block(f, HBB, WPE_ACT_HELP_MARK_LINE);
    break;
   case WPE_ACT_HELP_MARK_HEADER:     /*   for help file: create Header  */
-   e_help_mark_block(f, b, s, HHD);
+   e_help_mark_block(f, HHD, WPE_ACT_HELP_MARK_HEADER);
    break;
   case WPE_ACT_HELP_MARK_END:        /*   for help file: create end mark  */
-   e_help_page_end_insert(b);
-   e_schirm(f, 1);
+   e_help_page_end_command(f);
    break;
   case WPE_ACT_HELP_MARKS_DELETE:    /*   for help file: delete "help" special chars  */
-   e_help_marks_delete(b, s);
-   e_schirm(f, 1);
+   e_help_marks_delete_command(f);
    break;
   case WPE_ACT_HELP_CHECK:           /*   for help file: check help file   */
    e_help_comp(f);
    break;
   case WPE_ACT_MARKER_GOTO:
+   b = e_window_text(f->ed->f[f->ed->mxedt]);
    e_buffer_marker_goto(b, c - '0');
    e_cursor(f, 1);
    break;
@@ -5278,26 +5359,6 @@ int e_make_redo(FENSTER *f)
  return(e_make_rudo(f, 1));
 }
 
-#ifdef WPE_AI
-/**
- * e_undo_waits_for_the_assistant - Must Undo or Redo leave this window alone?
- * @f: the window Undo would change.
- *
- * An Edit or a Complete splices its reply over the lines it sent, so while
- * one waits the window's text must stay as sent; Ctrl-U already asks, and
- * Edit > Undo and Redo from the menu ask here, so the status row says why
- * and Esc frees the window.
- * Return: 1 when the window is locked for a pending reply.
- */
-static int e_undo_waits_for_the_assistant(FENSTER *f)
-{
- if (!wpe_ai_window_locked(f))
-  return(0);
- wpe_ai_report_window_locked(f);
- return(1);
-}
-#endif
-
 /**
  * e_record_text_ends_line - Does the text an 'r' or 's' record keeps end
  * with a line break?  Putting it back then breaks the line, and the cursor
@@ -5561,17 +5622,19 @@ int e_make_rudo(FENSTER *f, int sw)
 {
  BUFFER *b;
  SCHIRM *s;
+ const char *action;
  int i, r;
 
  /* Undo and Redo act on the window the user is looking at, or say why not:
     they used to reach down to the first text window and undo a change in a
     file the user could not see. */
- f = e_edit_window(f, sw ? "Redo" : "Undo");
- if (f == NULL) return(0);
-#ifdef WPE_AI
- if (e_undo_waits_for_the_assistant(f))
+ if (sw)
+  action = "Redo";
+ else
+  action = "Undo";
+ f = e_edit_window(f, action);
+ if (f == NULL)
   return(0);
-#endif
  b = e_window_text(f);  s = e_window_screen(f);
  if (!sw)
   r = e_buffer_undo(b, s);

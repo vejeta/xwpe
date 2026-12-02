@@ -93,7 +93,6 @@ K5|loop|we_ai_ws.c|ws_ask_file_by_file|2|the file-by-file review reads its keys:
 K5|loop|we_ai_ws.c|ws_review_answer|1|the review's key reader: Esc is its answer
 K5|word|we_bindings.c|-|3|the key table's own rows name the key
 K5|word|we_bindings.c|wpe_legacy_key|1|folds Ctrl-[ to the key it is, under a key protocol
-K5|result|we_block.c|e_blck_del|1|returns the cancelled result code
 K5|result|we_block.c|e_blck_read|1|returns the cancelled result code
 K5|result|we_block.c|e_changecase_dialog|2|a dialog's Cancel button code and its result
 K5|result|we_block.c|e_find|5|a dialog's Cancel button code and its result

@@ -32540,9 +32540,13 @@ static int e_lsp_cursor_screen_y(FENSTER *f)
    selects, Esc cancels) -- no bespoke popup. */
 static int e_lsp_ui_complete(FENSTER *f)
 {
- BUFFER *b = e_window_text(f);
+ BUFFER *b;
  e_lsp_ask_t *a;
 
+ f = e_edit_window(f, "Complete");
+ if (f == NULL)
+  return(0);
+ b = e_window_text(f);
  if (e_lsp_ensure(f) < 0)
   return(-1);
  e_lsp_sync(f);
@@ -33298,6 +33302,9 @@ static int e_lsp_ui_code_actions(FENSTER *f)
 {
  e_lsp_ask_t *a;
 
+ f = e_edit_window(f, "Code actions");
+ if (f == NULL)
+  return(0);
  if (e_lsp_ensure(f) < 0)
   return(-1);
  e_lsp_sync(f);
@@ -33445,11 +33452,15 @@ static void e_lsp_word_at_cursor(FENSTER *f, char *out, size_t osz)
    method, then format only it. */
 static int e_lsp_ui_format(FENSTER *f)
 {
- SCHIRM *s = e_window_screen(f);
+ SCHIRM *s;
  e_lsp_range r;
  e_lsp_ask_t *a;
  int rc;
 
+ f = e_edit_window(f, "Format");
+ if (f == NULL)
+  return(0);
+ s = e_window_screen(f);
  if (e_lsp_ensure(f) < 0)
   return(-1);
  e_lsp_sync(f);
@@ -33500,11 +33511,15 @@ static void e_lsp_format_show(FENSTER *f, const e_lsp_ask_t *a)
 /* AltQ N -- rename the symbol under the cursor across the workspace. */
 static int e_lsp_ui_rename(FENSTER *f)
 {
- BUFFER *b = e_window_text(f);
+ BUFFER *b;
  char newname[256];
  e_lsp_ask_t *a;
  int dret;
 
+ f = e_edit_window(f, "Rename");
+ if (f == NULL)
+  return(0);
+ b = e_window_text(f);
  e_lsp_word_at_cursor(f, newname, sizeof(newname));
  e_lsp_ui_trace("e_lsp_ui_rename ENTER word='%s'", newname);
  dret = e_add_arguments(newname, sizeof newname, "Rename to", f, 0, AltR, NULL);

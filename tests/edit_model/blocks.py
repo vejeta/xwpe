@@ -521,7 +521,7 @@ def _clip_copy(st):
 
 def _paste(st, action):
     if model._locked(st):
-        st.fired.append("block_locked")
+        _say_read_only(st)
         return
     st.fired.append("clip_paste")
     block = _clip_block(st)
@@ -623,7 +623,7 @@ def _move_refused(st):
 
 def _block_move(st, action):
     if model._locked(st):
-        st.fired.append("block_locked")
+        _say_read_only(st)
         return
     if _move_refused(st):
         st.fired.append("block_move_into_itself")
@@ -671,7 +671,7 @@ def _take_out_old_block(st, a, b, one_row):
 
 def _block_delete(st, action):
     if model._locked(st):
-        st.fired.append("block_locked")
+        _say_read_only(st)
         return False
     if _block_empty(st):
         st.fired.append("block_empty")
@@ -700,6 +700,9 @@ def _block_delete(st, action):
 
 
 def _cut(st, action):
+    if model._locked(st):
+        _say_read_only(st)
+        return
     st.fired.append("clip_cut")
     _clip_copy(st)
     _block_delete(st, action)
@@ -759,9 +762,7 @@ def _say_read_only(st):
 
 def _block_indent(st, action):
     if model._locked(st):
-        st.fired.append("block_locked")
-        if _block_rows(st):
-            _say_read_only(st)
+        _say_read_only(st)
         return
     st.fired.extend(["indent_keys", "indent_width", "indent_blank_row", "indent_one_step"])
     before = Snapshot(st)
@@ -824,10 +825,7 @@ def _block_unindent(st, action):
     tabn = st.options.tabn
     n = tabn // 2
     if model._locked(st):
-        st.fired.append("block_locked")
-        rows = Rows(st)
-        if any(_unindent_scan(rows, i, tabn, n)[2] > 0 for i in _block_rows(st)):
-            _say_read_only(st)
+        _say_read_only(st)
         return
     st.fired.extend(["indent_keys", "indent_width", "indent_one_step"])
     before = Snapshot(st)
@@ -847,11 +845,11 @@ def _block_unindent(st, action):
 
 
 def _help_marker(st, action, marker):
-    (kay, kax), (key, kex) = st.mb, st.me
-    if not (kay == key and kay >= 0 and kax < kex) or not _marks_in_text(st):
-        return
     if model._locked(st):
         _say_read_only(st)
+        return
+    (kay, kax), (key, kex) = st.mb, st.me
+    if not (kay == key and kay >= 0 and kax < kex) or not _marks_in_text(st):
         return
     st.fired.extend(["help_markers", "help_markers_detail", "help_markers_one_step"])
     before = Snapshot(st)

@@ -234,24 +234,6 @@ FENSTER *e_edit_window(FENSTER *f, const char *action)
 }
 
 /**
- * wpe_window_locked_for_now - The old yes-or-no every call site asked.
- * @f: the window about to receive an inserting, deleting or replacing key.
- * Return: 1 when the key must be refused, 0 when the window is editable.
- *
- * Transitional: a read-only window answers in silence, a window waiting for
- * an assistant reply says its line.  Goes away when the key loop and the
- * commands ask wpe_window_refuses_edit.
- */
-int wpe_window_locked_for_now(FENSTER *f)
-{
- WpeClosedWhy why = wpe_window_closed_why(f);
-
- if (why == WPE_CLOSED_ASSISTANT)
-  wpe_closed_say(f, why);
- return(why != WPE_CLOSED_NO);
-}
-
-/**
  * wpe_buffer_say_read_only - Say on the status row that a command was not
  * made because its window is closed to changes (a file opened read-only,
  * the clipboard viewer); the text is as it was.

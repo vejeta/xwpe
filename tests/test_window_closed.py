@@ -21,8 +21,9 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 from build_config import requires  # noqa: E402
-from edit_model.oracle import (BACKSPACE, DELETE, DOWN, ENTER, ESC, HOME,
-                               INSERT, TAB, EditSession, alt, ctrl)  # noqa: E402
+from edit_model.oracle import (BACKSPACE, CTRL_DEL, DELETE, DOWN, ENTER, ESC, HOME,
+                               INSERT, SHIFT_INS, SHIFT_RIGHT, TAB, EditSession,
+                               alt, ctrl)  # noqa: E402
 from host_tools import needs  # noqa: E402
 
 READ_ONLY_LINE = "Read-only window: the text is unchanged"
@@ -217,12 +218,14 @@ def _open_closed_window(s, kind):
     raise AssertionError("unknown closed window %r" % kind)
 
 
-def _closed_session(tmp_path, kind, style="borland"):
+def _closed_session(tmp_path, kind, style="borland", full_clipboard=False):
     """An editor waiting in the requested closed window."""
     env = {"XWPE_KEYS": style}
     file_mode = 0o444 if kind == "file" else None
     s = EditSession(str(tmp_path), CLOSED_SEED, filename="t.txt",
                     file_mode=file_mode, env_extra=env)
+    if full_clipboard:
+        s.send([ctrl("k"), "x", ctrl("c")])
     d = _open_closed_window(s, kind)
     assert d.win is not None and d.win.ro == 1, d.raw
     assert d.ctx == "edit", d.raw
@@ -343,3 +346,214 @@ def test_enter_in_empty_messages_does_its_pane_job_without_a_refusal(tmp_path):
         assert d.win.text_rows() == before, d.raw
         assert d.ctx == "edit", d.raw
         assert READ_ONLY_LINE not in _status_row(s), s.display()
+
+
+# @scenario SC-window-closed-04
+BLOCK_EDIT_COMMANDS = {
+    "block-delete": [ctrl("k"), "y"],
+    "cut": [ctrl("x")],
+    "menu-delete": [alt("e"), "d"],
+    "menu-cut": [alt("e"), "t"],
+    "block-move": [ctrl("k"), "v"],
+    "menu-move": [alt("b"), "m"],
+}
+
+
+@pytest.mark.parametrize("kind", CLOSED_WINDOWS)
+@pytest.mark.parametrize("command,keys", sorted(BLOCK_EDIT_COMMANDS.items()))
+def test_a_block_edit_in_a_closed_window_says_read_only_once(tmp_path, kind, command, keys):
+    """Delete, Cut and Move ask before touching a marked closed window."""
+    with _closed_session(tmp_path, kind) as s:
+        s.send([ctrl("k"), "l"])
+        _assert_refused(s, keys, s.last.win.text_rows())
+
+
+# @scenario SC-window-closed-04
+@pytest.mark.parametrize("kind", CLOSED_WINDOWS)
+@pytest.mark.parametrize("keys", [[ctrl("x")], [DELETE], [CTRL_DEL], ["Q"]],
+                         ids=["cut", "delete", "ctrl-delete", "typing"])
+def test_a_modern_selection_edit_in_a_closed_window_says_once(tmp_path, kind, keys):
+    """Modern selection commands are the same edits as their menu entries."""
+    with _closed_session(tmp_path, kind, style="modern") as s:
+        s.send([SHIFT_RIGHT, SHIFT_RIGHT, SHIFT_RIGHT])
+        _assert_refused(s, keys, s.last.win.text_rows())
+
+
+# @scenario SC-window-closed-04
+def test_a_refused_cut_does_not_fill_the_clipboard(tmp_path):
+    """Cut in a closed file must not do its copy half before the refusal."""
+    with _closed_session(tmp_path, "file") as s:
+        s.send([ctrl("k"), "l"])
+        _assert_refused(s, [ctrl("x")], s.last.win.text_rows())
+        s.send([ctrl("w")])
+        s.send([alt("f"), "n"])
+        before = s.last.win.text_rows()
+        d = s.send([ctrl("v")])
+        assert d.win.text_rows() == before, d.raw
+        assert "clipboard is empty" in _status_row(s), s.display()
+
+
+# @scenario SC-window-closed-05
+@pytest.mark.parametrize("kind", CLOSED_WINDOWS)
+@pytest.mark.parametrize("keys", [[ctrl("k"), "r"], [alt("b"), "r"]],
+                         ids=["ctrl-k-r", "block-menu"])
+def test_block_read_in_a_closed_window_opens_no_file_manager(tmp_path, kind, keys):
+    """The refusal comes before the File Manager exists."""
+    with _closed_session(tmp_path, kind) as s:
+        _assert_refused(s, keys, s.last.win.text_rows())
+
+
+# @scenario SC-window-closed-06
+@pytest.mark.parametrize("kind", CLOSED_WINDOWS)
+@pytest.mark.parametrize("full", [False, True], ids=["empty", "full"])
+@pytest.mark.parametrize("keys", [[ctrl("v")], [SHIFT_INS], [alt("e"), "p"]],
+                         ids=["ctrl-v", "shift-insert", "edit-menu"])
+def test_paste_in_a_closed_window_asks_before_reading_the_clipboard(
+        tmp_path, kind, full, keys):
+    """Paste says read-only whether the clipboard is empty or holds text."""
+    with _closed_session(tmp_path, kind, full_clipboard=full) as s:
+        _assert_refused(s, keys, s.last.win.text_rows())
+
+
+# @scenario SC-window-closed-07
+@pytest.mark.parametrize("kind", CLOSED_WINDOWS)
+@pytest.mark.parametrize("keys", [[ctrl("u")], [ctrl("r")], [alt("e"), "u"],
+                                  [alt("e"), "r"]],
+                         ids=["undo-key", "redo-key", "undo-menu", "redo-menu"])
+def test_undo_and_redo_in_a_closed_window_say_read_only(tmp_path, kind, keys):
+    """Undo and Redo refuse at their entries, even with empty histories."""
+    with _closed_session(tmp_path, kind) as s:
+        _assert_refused(s, keys, s.last.win.text_rows())
+
+
+# @scenario SC-window-closed-07
+@pytest.mark.parametrize("kind", CLOSED_WINDOWS)
+@pytest.mark.parametrize("keys", [[ctrl("z")], [ctrl("y")]], ids=["undo", "redo"])
+def test_modern_undo_and_redo_in_a_closed_window_say_read_only(tmp_path, kind, keys):
+    """The Modern Undo and Redo keys reach the same owner."""
+    with _closed_session(tmp_path, kind, style="modern") as s:
+        _assert_refused(s, keys, s.last.win.text_rows())
+
+
+# @scenario SC-window-closed-08
+VIEW_EDIT_COMMANDS = {
+    "indent": [ctrl("k"), "i"],
+    "unindent": [ctrl("k"), "u"],
+    "help-end": [ctrl("o"), "e"],
+    "help-delete": [ctrl("o"), "l"],
+    "help-mark": [ctrl("o"), "u"],
+    "change-case": [ctrl("k"), "d"],
+    "beautify-block": [ctrl("k"), "f"],
+    "beautify-dialog": [ctrl("o"), "b"],
+}
+
+
+@pytest.mark.parametrize("kind", ["help", "messages"])
+@pytest.mark.parametrize("command,keys", sorted(VIEW_EDIT_COMMANDS.items()))
+def test_a_view_edit_command_says_once_and_opens_no_dialog(tmp_path, kind, command, keys):
+    """Help and Messages refuse every listed edit before its dialog or text change."""
+    with _closed_session(tmp_path, kind) as s:
+        s.send([ctrl("k"), "l"])
+        _assert_refused(s, keys, s.last.win.text_rows())
+
+
+# @scenario SC-window-closed-08
+def test_beautify_block_in_a_read_only_file_says_once(tmp_path):
+    """Ctrl-K F asks before allocating its beautifier work areas."""
+    with _closed_session(tmp_path, "file") as s:
+        s.send([ctrl("k"), "x"])
+        _assert_refused(s, [ctrl("k"), "f"], s.last.win.text_rows())
+
+
+# @scenario SC-window-closed-10
+def test_find_prefill_reads_a_read_only_block_silently(tmp_path):
+    """Find copies the marked word into its field without an edit refusal."""
+    with _closed_session(tmp_path, "file") as s:
+        s.send([SHIFT_RIGHT, SHIFT_RIGHT, SHIFT_RIGHT])
+        d = s.send([alt("s"), "f"])
+        assert d.says == 0, d.raw
+        assert d.find is not None and d.find[0] == b"one", d.raw
+        assert READ_ONLY_LINE not in _status_row(s), s.display()
+
+
+# @scenario SC-window-closed-12
+@pytest.mark.parametrize("kind", CLOSED_WINDOWS)
+def test_block_copy_in_a_closed_window_fills_the_clipboard_silently(tmp_path, kind):
+    """Block Copy remains a clipboard read of the closed window, not an edit."""
+    with _closed_session(tmp_path, kind) as s:
+        if kind == "help":
+            s.send([DOWN, DOWN])
+        s.send([ctrl("k"), "l"])
+        before = s.last.win.text_rows()
+        d = s.send([ctrl("k"), "c"])
+        assert d.says == 0, d.raw
+        assert d.win.text_rows() == before, d.raw
+        if kind != "clipboard":
+            d = s.send([alt("y")])
+        copied = b"".join(data for _, data in d.win.lines)
+        expected = {"help": b"XWindow", "messages": b"No Messages"}.get(kind, b"one")
+        assert expected in copied, d.raw
+        assert READ_ONLY_LINE not in _status_row(s), s.display()
+
+
+# @scenario SC-window-closed-12
+@pytest.mark.parametrize("keys", [[ctrl("k"), "l", ctrl("k"), "y"],
+                                  [ctrl("k"), "l", ctrl("x")],
+                                  [ctrl("v")], [ctrl("u")], [ctrl("r")]],
+                         ids=["delete", "cut", "paste", "undo", "redo"])
+def test_the_same_commands_in_a_writable_window_stay_silent(tmp_path, keys):
+    """Writable controls still perform their edits without a refusal line."""
+    with EditSession(str(tmp_path), CLOSED_SEED, filename="t.txt") as s:
+        if keys == [ctrl("v")]:
+            s.send([ctrl("k"), "x", ctrl("c")])
+        elif keys == [ctrl("u")]:
+            s.send(["Q"])
+        elif keys == [ctrl("r")]:
+            s.send(["Q", ctrl("u")])
+        before = s.last.win.text_rows()
+        said = _send_count(s, keys)
+        assert said == 0, s.last.raw
+        assert s.last.win.text_rows() != before, s.last.raw
+        assert READ_ONLY_LINE not in _status_row(s), s.display()
+
+
+def _waiting_for_the_assistant(s):
+    """Mark a line and leave its window waiting for a deterministic reply."""
+    s.send([ctrl("k"), "l"])
+    s.send([alt("g"), "e"])
+    s.send(list("do it"))
+    s.send([ENTER])
+
+
+# @scenario SC-window-closed-12
+@requires("enable-ai")
+@pytest.mark.parametrize("keys", [[ctrl("k"), "i"], [alt("q"), "c"],
+                                  [alt("q"), "a"], [alt("q"), "f"],
+                                  [alt("q"), "n"]],
+                         ids=["block-indent", "lsp-complete", "lsp-code-actions",
+                              "lsp-format", "lsp-rename"])
+def test_an_assistant_locked_edit_command_says_once(tmp_path, keys):
+    """Block indent and every editing LSP command ask before doing any work."""
+    with EditSession(str(tmp_path), CLOSED_SEED, filename="t.c",
+                     env_extra=_assistant_env()) as s:
+        _waiting_for_the_assistant(s)
+        before = s.last.win.text_rows()
+        assert _send_count(s, keys) == 1, s.last.raw
+        assert ASSISTANT_LINE in _status_row(s), s.display()
+        assert s.last.win.text_rows() == before, s.last.raw
+        assert s.last.ctx == "edit", s.last.raw
+
+
+# @scenario SC-window-closed-12
+@requires("enable-ai")
+def test_block_copy_in_an_assistant_locked_window_is_a_silent_clipboard_copy(tmp_path):
+    """A pending reply does not turn the read-only Block Copy into an edit."""
+    with EditSession(str(tmp_path), CLOSED_SEED, filename="t.c",
+                     env_extra=_assistant_env()) as s:
+        _waiting_for_the_assistant(s)
+        before = s.last.win.text_rows()
+        d = s.send([ctrl("k"), "c"])
+        assert d.says == 0, d.raw
+        assert d.win.text_rows() == before, d.raw
+        d = s.send([alt("y")])
+        assert any(b"one" in data for _, data in d.win.lines), d.raw
