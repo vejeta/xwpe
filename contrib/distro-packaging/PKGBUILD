@@ -1,0 +1,46 @@
+# Maintainer: Juan Manuel Méndez Rey (vejeta) <juan.mendezr@proton.me>
+# Contributor: dpirate
+
+pkgname=xwpe
+pkgver=1.7.0
+pkgrel=1
+pkgdesc="Borland Turbo C/Pascal-style programming editor and IDE for console and X11, with LSP and DAP clients"
+arch=('x86_64')
+url="https://codeberg.org/mendezr/xwpe"
+license=('GPL-2.0-only')
+depends=('ncurses' 'libx11' 'libxft' 'cairo' 'pango' 'gpm' 'libvterm' 'json-c' 'zlib')
+makedepends=('texinfo' 'autoconf' 'automake' 'libtool' 'pkgconf')
+optdepends=(
+  'gcc: C/C++ compiling (F9) and gdb debugging'
+  'gdb: source-level debugging; also Rust via DAP'
+  'clang: clangd language server for C/C++'
+  'python-lsp-server: Python language server'
+  'gopls: Go language server'
+  'rust-analyzer: Rust language server'
+  'delve: Go debugging via DAP'
+  'go: Go compiler'
+  'rust: Rust compiler'
+  'jdk-openjdk: Java compiling (javac) and jdb debugging'
+  'python: Python interpreter and pdb debugging'
+)
+# 1.6.x is a single binary (we) with wpe/xwe/xwpe symlinks; the old
+# wpe / wpe-common split no longer exists.
+provides=('wpe' 'wpe-common')
+conflicts=('wpe' 'wpe-common')
+replaces=('wpe' 'wpe-common')
+# Source is the checked-out tree in CI; sha256sums updated at build time.
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "$pkgname-$pkgver"
+  ./configure --prefix=/usr --enable-ai --with-wayland
+  make
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" install
+  # The info directory index is owned by the info system, not this package.
+  rm -f "$pkgdir/usr/share/info/dir"
+}

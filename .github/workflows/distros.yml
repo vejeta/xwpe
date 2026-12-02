@@ -1,0 +1,380 @@
+# Cross-distribution CI for xwpe: openSUSE Tumbleweed, Gentoo, Fedora, Arch.
+#
+# This workflow runs on the GitHub push-mirror (github.com/vejeta/xwpe) like
+# the BSD and Linux GUI workflows. It runs on workflow_dispatch only -- a
+# manual gate before release work, not a weekly job.
+#
+# Four container jobs on ubuntu-latest, each using the distribution's official
+# container image. Each job:
+#   1) Installs git (needed by actions/checkout) and build dependencies.
+#   2) Runs autoreconf -fi && ./configure && make && make check with
+#      LOG_COMPILER="tests/with-deadline.sh 300" and per-job WPE_EXPECT_BUILT.
+#   3) Builds the distro package from our packaging in contrib/distro-packaging/.
+#   4) Installs the package and drives wpe once under a pty with
+#      contrib/distro-packaging/drive-wpe.py.
+#
+# Per-step timeout-minutes and logs uploaded as artifacts.
+
+name: Distros (manual)
+
+on:
+  workflow_dispatch:
+
+env:
+  # The version from configure.ac, exported by the first step of each job.
+  # Used for tarball names, spec, PKGBUILD, ebuild.
+  VERSION: ""
+
+jobs:
+  opensuse:
+    name: openSUSE Tumbleweed
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    container:
+      image: opensuse/tumbleweed
+      options: --user root
+    env:
+      # What a build with the assistant must say it has (tests/check-build-config.sh).
+      # openSUSE image has json-c, libvterm, wayland deps, openssl.
+      WPE_EXPECT_BUILT: "enable-ai=yes enable-ai-agent-host=yes enable-ai-tls=yes with-wayland=yes"
+    steps:
+      - name: Install git (required by actions/checkout)
+        timeout-minutes: 5
+        run: |
+          zypper --non-interactive refresh
+          zypper --non-interactive install -y git
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configure git safe directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Extract version from configure.ac
+        id: version
+        run: |
+          VERSION=$(grep '^AC_INIT' configure.ac | sed -n 's/.*\[\([0-9.]*\)\].*/\1/p')
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Install build dependencies
+        timeout-minutes: 10
+        run: |
+          zypper --non-interactive refresh
+          zypper --non-interactive install -y \
+            gcc make autoconf automake libtool pkg-config texinfo \
+            ncurses-devel libjson-c-devel libvterm-devel zlib-devel \
+            cairo-devel pango-devel libX11-devel libXft-devel freetype-devel \
+            gpm-devel libopenssl-devel \
+            python3 python3-pytest python3-pyte python3-wcwidth \
+            rpm-build
+
+      - name: Build from source and run make check
+        timeout-minutes: 60
+        env:
+          LOG_COMPILER: tests/with-deadline.sh 300
+          WPE_EXPECT_BUILT: ${{ env.WPE_EXPECT_BUILT }}
+        run: |
+          autoreconf -fi
+          ./configure --enable-ai --with-wayland
+          make -j"$(nproc)"
+          make check
+
+      - name: Build RPM package from our spec
+        timeout-minutes: 30
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          # Prepare rpmbuild directories
+          rpmdev-setuptree
+          # Copy our spec
+          cp contrib/distro-packaging/opensuse-xwpe.spec ~/rpmbuild/SPECS/
+          # Create source tarball from checked-out tree (pointing at the tree, not a download)
+          git archive --prefix=xwpe-${VERSION}/ -o ~/rpmbuild/SOURCES/xwpe-${VERSION}.tar.gz HEAD
+          # Build the RPM using --define for version
+          rpmbuild --define "version ${VERSION}" -ba ~/rpmbuild/SPECS/opensuse-xwpe.spec
+
+      - name: Install the RPM and drive wpe
+        timeout-minutes: 10
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          # Install the built RPM
+          rpm -i ~/rpmbuild/RPMS/x86_64/xwpe-${VERSION}-*.rpm
+          # Drive wpe under a pty
+          python3 contrib/distro-packaging/drive-wpe.py /usr/bin/wpe /tmp/test-wpe.c
+
+      - name: Upload logs
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: distros-opensuse-logs
+          path: |
+            test-suite.log
+            test_*.log
+          if-no-files-found: ignore
+
+  gentoo:
+    name: Gentoo (stage3 with binhost)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    container:
+      image: gentoo/stage3
+      options: --user root
+    env:
+      # Gentoo stage3 with binhost: we install deps from binhost.
+      # json-c, libvterm, wayland deps, openssl available from binhost.
+      WPE_EXPECT_BUILT: "enable-ai=yes enable-ai-agent-host=yes enable-ai-tls=yes with-wayland=yes"
+    steps:
+      - name: Install git (required by actions/checkout)
+        timeout-minutes: 5
+        run: |
+          emerge-webrsync
+          emerge --verbose --getbinpkg --noreplace dev-vcs/git
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configure git safe directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Extract version from configure.ac
+        id: version
+        run: |
+          VERSION=$(grep '^AC_INIT' configure.ac | sed -n 's/.*\[\([0-9.]*\)\].*/\1/p')
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Configure binhost and install build dependencies
+        timeout-minutes: 15
+        run: |
+          # Enable the official Gentoo binhost for dependencies (only xwpe compiled)
+          echo 'FEATURES="getbinpkg binpkg-request-signature"' >> /etc/portage/make.conf
+          echo 'PORTAGE_BINHOST="https://gentoo.osuosl.org/distfiles/packages/amd64/23.0/"' >> /etc/portage/make.conf
+          # Sync and install build dependencies from binhost
+          emerge --verbose --getbinpkg --noreplace \
+            sys-devel/autoconf sys-devel/automake sys-devel/libtool \
+            dev-util/pkgconfig app-text/texinfo \
+            sys-libs/ncurses dev-libs/json-c dev-libs/libvterm sys-libs/zlib \
+            x11-libs/cairo x11-libs/pango x11-libs/libX11 x11-libs/libXft media-libs/freetype \
+            sys-libs/gpm dev-libs/openssl \
+            dev-python/pytest dev-python/pyte dev-python/wcwidth
+
+      - name: Build from source and run make check
+        timeout-minutes: 60
+        env:
+          LOG_COMPILER: tests/with-deadline.sh 300
+          WPE_EXPECT_BUILT: ${{ env.WPE_EXPECT_BUILT }}
+        run: |
+          autoreconf -fi
+          ./configure --enable-ai --with-wayland
+          make -j"$(nproc)"
+          make check
+
+      - name: Build package from our ebuild (local overlay)
+        timeout-minutes: 30
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          # Set up local overlay
+          mkdir -p /var/db/repos/local/metadata
+          echo "masters = gentoo" > /var/db/repos/local/metadata/layout.conf
+          chown -R portage:portage /var/db/repos/local
+          # Copy our ebuild, renamed to match VERSION
+          mkdir -p /var/db/repos/local/app-editors/xwpe
+          cp contrib/distro-packaging/gentoo-app-editors/xwpe/xwpe-1.6.9.ebuild \
+             /var/db/repos/local/app-editors/xwpe/xwpe-${VERSION}.ebuild
+          # Create source tarball from checked-out tree for the ebuild
+          git archive --prefix=xwpe-${VERSION}/ -o /var/cache/distfiles/xwpe-${VERSION}.tar.gz HEAD
+          # Create manifest (SRC_URI in ebuild will be just the filename; emerge finds it in DISTDIR)
+          cd /var/db/repos/local/app-editors/xwpe
+          ebuild xwpe-${VERSION}.ebuild manifest
+          # Build and install
+          emerge --verbose =app-editors/xwpe-${VERSION}
+
+      - name: Drive wpe under a pty
+        timeout-minutes: 10
+        run: |
+          python3 contrib/distro-packaging/drive-wpe.py /usr/bin/wpe /tmp/test-wpe.c
+
+      - name: Upload logs
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: distros-gentoo-logs
+          path: |
+            test-suite.log
+            test_*.log
+          if-no-files-found: ignore
+
+  fedora:
+    name: Fedora (latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    container:
+      image: fedora:latest
+      options: --user root
+    env:
+      # Fedora has json-c, libvterm, wayland deps, openssl.
+      WPE_EXPECT_BUILT: "enable-ai=yes enable-ai-agent-host=yes enable-ai-tls=yes with-wayland=yes"
+    steps:
+      - name: Install git (required by actions/checkout)
+        timeout-minutes: 5
+        run: |
+          dnf install -y git
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configure git safe directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Extract version from configure.ac
+        id: version
+        run: |
+          VERSION=$(grep '^AC_INIT' configure.ac | sed -n 's/.*\[\([0-9.]*\)\].*/\1/p')
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Install build dependencies
+        timeout-minutes: 10
+        run: |
+          dnf install -y \
+            gcc make autoconf automake libtool pkgconfig texinfo \
+            ncurses-devel json-c-devel libvterm-devel zlib-devel \
+            cairo-devel pango-devel libX11-devel libXft-devel freetype-devel \
+            gpm-devel openssl-devel \
+            python3 python3-pytest python3-pyte python3-wcwidth \
+            rpm-build
+
+      - name: Build from source and run make check
+        timeout-minutes: 60
+        env:
+          LOG_COMPILER: tests/with-deadline.sh 300
+          WPE_EXPECT_BUILT: ${{ env.WPE_EXPECT_BUILT }}
+        run: |
+          autoreconf -fi
+          ./configure --enable-ai --with-wayland
+          make -j"$(nproc)"
+          make check
+
+      - name: Build RPM package from our spec
+        timeout-minutes: 30
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          # Prepare rpmbuild directories
+          rpmdev-setuptree
+          # Copy our spec (Fedora uses the same spec unless it needs changes)
+          cp contrib/distro-packaging/opensuse-xwpe.spec ~/rpmbuild/SPECS/xwpe.spec
+          # Create source tarball from checked-out tree
+          git archive --prefix=xwpe-${VERSION}/ -o ~/rpmbuild/SOURCES/xwpe-${VERSION}.tar.gz HEAD
+          # Build the RPM using --define for version
+          rpmbuild --define "version ${VERSION}" -ba ~/rpmbuild/SPECS/xwpe.spec
+
+      - name: Install the RPM and drive wpe
+        timeout-minutes: 10
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          # Install the built RPM
+          dnf install -y ~/rpmbuild/RPMS/x86_64/xwpe-${VERSION}-*.rpm
+          # Drive wpe under a pty
+          python3 contrib/distro-packaging/drive-wpe.py /usr/bin/wpe /tmp/test-wpe.c
+
+      - name: Upload logs
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: distros-fedora-logs
+          path: |
+            test-suite.log
+            test_*.log
+          if-no-files-found: ignore
+
+  arch:
+    name: Arch Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    container:
+      image: archlinux
+      options: --user root
+    env:
+      # Arch has json-c, libvterm, wayland deps, openssl.
+      WPE_EXPECT_BUILT: "enable-ai=yes enable-ai-agent-host=yes enable-ai-tls=yes with-wayland=yes"
+    steps:
+      - name: Install git (required by actions/checkout) and base-devel
+        timeout-minutes: 5
+        run: |
+          pacman -Sy --noconfirm \
+            base-devel git \
+            ncurses json-c libvterm zlib \
+            cairo pango libx11 libxft freetype2 \
+            gpm openssl \
+            python python-pytest python-pyte python-wcwidth
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configure git safe directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Extract version from configure.ac
+        id: version
+        run: |
+          VERSION=$(grep '^AC_INIT' configure.ac | sed -n 's/.*\[\([0-9.]*\)\].*/\1/p')
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Create build user
+        timeout-minutes: 5
+        run: |
+          useradd -m -G wheel builder
+          echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
+
+      - name: Build from source and run make check
+        timeout-minutes: 60
+        env:
+          LOG_COMPILER: tests/with-deadline.sh 300
+          WPE_EXPECT_BUILT: ${{ env.WPE_EXPECT_BUILT }}
+        run: |
+          autoreconf -fi
+          ./configure --enable-ai --with-wayland
+          make -j"$(nproc)"
+          make check
+
+      - name: Build package from our PKGBUILD (as non-root user)
+        timeout-minutes: 30
+        env:
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: |
+          # Copy PKGBUILD to a build directory
+          mkdir -p /build
+          cp contrib/distro-packaging/PKGBUILD /build/
+          cd /build
+          # Create source tarball from checked-out tree
+          git -C "$GITHUB_WORKSPACE" archive --prefix=xwpe-${VERSION}/ -o /build/xwpe-${VERSION}.tar.gz HEAD
+          # Update sha256sums in PKGBUILD using Python (no sed)
+          SHA256=$(sha256sum /build/xwpe-${VERSION}.tar.gz | cut -d' ' -f1)
+          python3 -c 'import re; txt=open("PKGBUILD").read(); txt=re.sub(r"sha256sums=\(.*\)", "sha256sums=(' + SHA256 + ')", txt); open("PKGBUILD","w").write(txt)'
+          # Build as non-root user
+          sudo -u builder makepkg -s --noconfirm
+
+      - name: Install the package and drive wpe
+        timeout-minutes: 10
+        run: |
+          # Install the built package
+          pacman -U --noconfirm /build/xwpe-*.pkg.tar.zst
+          # Drive wpe under a pty
+          python3 contrib/distro-packaging/drive-wpe.py /usr/bin/wpe /tmp/test-wpe.c
+
+      - name: Upload logs
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: distros-arch-logs
+          path: |
+            test-suite.log
+            test_*.log
+          if-no-files-found: ignore
