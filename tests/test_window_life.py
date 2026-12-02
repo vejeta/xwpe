@@ -1,6 +1,6 @@
 """What the editor does when a window ends under the action holding it.
 
-Rows L2, L3, L5 and L7 of the window-lifetime class.  Each one drives a key
+Rows L2, L3, L5, L6 and L7 of the window-lifetime class.  Each one drives a key
 sequence in which a window is freed while the code that asked for it is still
 on the C stack, and asserts the state the user should get instead.
 
@@ -14,6 +14,9 @@ on the C stack, and asserts the state the user should get instead.
   L5  the help key for the other kind, pressed with the Help window on top: the
       old Help window is ended and the new one is opened through the ended
       window's desk (we_fl_fkt.c, e_help_loc).
+  L6  a build replaces Messages while it is on top, Remove All is asked from
+      Watches itself, and Clear Desktop keeps an unsaved file on Escape: each
+      close must end the named window, not whichever window is now on top.
   L7  a File Manager and a project list ended while an assistant task waits on
       them: the task's heartbeat paints through the window the close freed,
       because only a text window's close told the assistant (we_winkind.c,
@@ -45,6 +48,7 @@ import threading
 import pytest
 
 from build_config import requires
+from host_tools import needs
 from wpe_driver import (ALT, FRAME_BOTTOM_LEFT, WpeSession, pane_frame,
                         wait_screen, wait_until)
 
@@ -53,6 +57,8 @@ pytestmark = requires("enable-ai")
 F1 = "\033OP"                # the editor's own help
 CTRL_F1 = "\033[11;5~"      # Topic Search: the manual page of the word at the caret
 F3 = "\033OR"                # the File Manager
+F9 = "\033[20~"              # build the current source
+CTRL_G = "\x07"              # the debugger command prefix
 ALT_0 = "\0330"              # the window list
 ALT_M = "\033m"              # Multi-line, in the assistant's task popup
 ALT_P = "\033p"              # the Project menu
@@ -618,6 +624,68 @@ def test_the_help_key_for_the_other_kind_from_inside_help(tmp_path, order):
         "the window list names %d Help windows, and the Help viewer's own bar " \
         "%s up:\n%s" % (helps, "was" if HELP_BAR_MARK in screen else "was not",
                         screen)
+
+
+# --- L6: close the window the command found, not the one now on top ---------
+
+
+def assert_no_sanitizer_report(tmp_path, w):
+    """The action left the editor alive and wrote no sanitizer report."""
+    report = sanitizer_report(tmp_path)
+    assert w.alive(), report_head(report) or screen_text(w)
+    assert not report, report_head(report)
+
+
+# @scenario SC-window-lifetime-L6
+@needs("gcc")
+def test_make_replaces_the_messages_window_on_top(tmp_path):
+    """F9 with Messages above its source ends that Messages window and opens
+    the new one through the desk, leaving the source beneath it whole."""
+    with WpeSession(str(tmp_path), SOURCE, filename="t.c", wait=1.5,
+                    env_extra=sanitizer_env(tmp_path)) as w:
+        w.key(F9, delay=0.5)
+        assert wait_until(w, lambda: (tmp_path / "t.e").exists(), OPEN_WAIT_S), \
+            screen_text(w)
+        assert wait_screen(w, "Messages", tmo=OPEN_WAIT_S), screen_text(w)
+        w.key(F9, delay=2.0)
+        assert_no_sanitizer_report(tmp_path, w)
+        assert count_windows(w, "Messages") == 1, screen_text(w)
+        assert count_windows(w, "t.c") == 1, screen_text(w)
+
+
+# @scenario SC-window-lifetime-L6
+@needs("gcc", "gdb")
+def test_remove_all_watches_from_the_watches_window(tmp_path):
+    """Remove All, asked with Watches itself on top, ends that window and
+    returns to the source without touching an ended window."""
+    with WpeSession(str(tmp_path), SOURCE, filename="t.c", wait=1.5,
+                    env_extra=sanitizer_env(tmp_path)) as w:
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        w.key(CTRL_G, "w", delay=0.8)
+        w.key("1", ENTER, delay=0.8)
+        assert wait_screen(w, "Watches", tmo=OPEN_WAIT_S), screen_text(w)
+        w.key(CTRL_G, "a", delay=1.0)
+        assert_no_sanitizer_report(tmp_path, w)
+        assert count_windows(w, "Watches") == 0, screen_text(w)
+        assert count_windows(w, "t.c") == 1, screen_text(w)
+        w.menu(ALT.DEBUG, "q", delay=0.5)
+
+
+# @scenario SC-window-lifetime-L6
+def test_clear_desktop_escape_keeps_the_unsaved_window_whole(tmp_path):
+    """Escape at the save question stops Clear Desktop: the kept source still
+    has its edit, its window is open and no ended window was touched."""
+    with WpeSession(str(tmp_path), SOURCE, filename="t.c", wait=1.5,
+                    env_extra=sanitizer_env(tmp_path)) as w:
+        w.key("Q", delay=0.3)
+        w.menu(ALT.SYSTEM, "c", delay=0.8)
+        assert wait_screen(w, "NOT saved", tmo=QUESTION_WAIT_S), screen_text(w)
+        w.key(ESC, delay=0.8)
+        assert_no_sanitizer_report(tmp_path, w)
+        assert count_windows(w, "t.c") == 1, screen_text(w)
+        assert "Qint main(void)" in screen_text(w), screen_text(w)
+        assert read_text(tmp_path / "t.c") == SOURCE
 
 
 # --- L7: a File Manager and a list ended under a waiting assistant task -----

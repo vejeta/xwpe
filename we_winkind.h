@@ -164,6 +164,7 @@ struct FNST *e_window_text_under(const struct CNT *cn);
 struct FNST *e_window_top_except_pane(const struct CNT *cn, WpePane pane);
 struct FNST *e_window_pane_find(const struct CNT *cn, WpePane pane);
 int e_window_slot(const struct CNT *cn, const struct FNST *w);
+void e_window_raise(struct CNT *cn, struct FNST *w);
 
 /* The one finder: the window an ask names, or NULL when none is open.  It
    asks only (nothing is raised) and is pure, so a unit test links it alone.
@@ -270,6 +271,10 @@ void e_window_notice_hook_set(void (*tell)(struct FNST *f));
  * KEPT.  Return: WPE_CLOSE_GONE or WPE_CLOSE_KEPT.
  */
 WpeCloseAnswer e_window_close(struct FNST *f);
+
+/* Close the window the user sees.  The argument supplies the desk; the
+   visible top, not that argument, is the window that ends. */
+int e_window_close_top(struct FNST *f);
 
 /* Is this window still on the desk?  The clipboard is, always.  The window
    is never read, so it may be a pointer to a window that ended. */

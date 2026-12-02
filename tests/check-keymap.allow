@@ -65,7 +65,7 @@ we_e_aus.c:e_pasted_control_byte:* 6 dialog field editing
 we_e_aus.c:e_schreib_leiste_lines:* 43 dialog field editing
 we_e_aus.c:e_schreib_zif:* 5 dialog field editing
 we_fl_fkt.c:e_help_options:* 1 dialog field editing
-we_fl_fkt.c:e_quit:* 2 dialog field editing
+we_fl_fkt.c:e_quit:* 1 dialog field editing
 we_fl_unix.c:e_funct:* 1 dialog field editing
 we_fl_unix.c:e_funct_in:* 1 dialog field editing
 we_fl_unix.c:WpeDirDelOptions:* 7 dialog field editing
@@ -91,7 +91,7 @@ we_opt.c:e_keys_ask_box:* 5 dialog field editing
 we_opt.c:e_ad_colors:* 1 dialog field editing
 we_opt.c:e_ad_colors_md:* 1 dialog field editing
 we_opt.c:e_add_arguments:* 6 dialog field editing
-we_opt.c:e_clear_desk:* 2 dialog field editing
+we_opt.c:e_clear_desk:* 1 dialog field editing
 we_opt.c:e_dif_colors:* 2 dialog field editing
 we_opt.c:e_edt_options:* 24 dialog field editing
 we_opt.c:e_frb_x_menue:* 7 dialog field editing
@@ -123,7 +123,7 @@ we_prog.c:e_build_step_verdict:* 1 dialog field editing
 we_prog.c:e_comp_start:* 4 dialog field editing
 we_prog.c:e_cl_project:* 2 dialog field editing
 we_prog.c:e_create_project:* 1 dialog field editing
-we_prog.c:e_prj_close_window:* 2 dialog field editing
+we_prog.c:e_prj_close_window:* 1 dialog field editing
 we_prog.c:e_d_car_mouse:* 1 dialog field editing
 we_prog.c:e_exec_make:* 6 dialog field editing
 we_prog.c:e_install_lines_run:* 1 dialog field editing
@@ -148,7 +148,6 @@ we_progn.c:e_pr_c_line:* 3 dialog field editing
 we_progn.c:e_program_opt:* 10 dialog field editing
 we_progn.c:e_sh_def:* 1 dialog field editing
 we_unix.c:e_frb_t_menue:* 5 dialog field editing
-we_wind.c:e_close_window:* 1 dialog field editing
 we_wind.c:e_ed_zoom:* 1 dialog field editing
 we_wind.c:e_end_confirm:* 1 dialog field editing
 we_wind.c:e_error_read_answer:* 1 dialog field editing
@@ -162,6 +161,7 @@ we_wind.c:e_pr_line:* 3 dialog field editing
 we_wind.c:e_schr_lst_wsv:* 4 dialog field editing
 we_wind.c:e_startcmd_add_buttons:* 3 dialog field editing
 we_wind.c:e_sv_window:* 2 dialog field editing
+we_winkind.c:e_window_close_top:* 1 dialog field editing
 
 # ---- not yet in the table: the editor's own keys (context editing) ---------
 we_edit.c:e_cursor:* 1 not yet in the table, context editing (K-d1)

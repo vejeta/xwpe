@@ -76,7 +76,7 @@ static const char *oracle_window(int c, int cua)
 		case CF4:
 		case AltX:
 		case CtrlW:
-			return "e_close_window";
+			return "e_window_close_top";
 		case FRONT:
 		case AltZ:
 		case SF4:
@@ -105,7 +105,7 @@ static const char *oracle_window(int c, int cua)
 	case CF3:
 		return "WpeManagerFirst";
 	case CtrlW:
-		return "e_close_window";
+		return "e_window_close_top";
 	case FRONT:
 	case AltZ:
 	case F5:
@@ -516,7 +516,7 @@ static const char *run_name(int act)
 	case WPE_ACT_SIZE_MOVE: return "e_size_move";
 	case WPE_ACT_FILE_MANAGER: return "WpeManager";
 	case WPE_ACT_FILE_MANAGER_FIRST: return "WpeManagerFirst";
-	case WPE_ACT_CLOSE_WINDOW: return "e_close_window";
+	case WPE_ACT_CLOSE_WINDOW: return "e_window_close_top";
 	case WPE_ACT_CASCADE: return "e_ed_cascade";
 	case WPE_ACT_TILE: return "e_ed_tile";
 	case WPE_ACT_ZOOM: return "e_ed_zoom";

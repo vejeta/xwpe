@@ -437,8 +437,7 @@ static void e_edit_drop_window(ECNT *cn, FENSTER *f)
  (cn->mxedt)--;
  e_window_stack_changed();       /* another window is on top now */
  cn->curedt = cn->edt[cn->mxedt];
- e_window_drop(f);
- FREE(f);
+ e_window_discard(f);
 }
 
 /**
@@ -881,25 +880,6 @@ static int e_edit_names_of(const WpeWindowAsk *ask, char **path, char **file)
  WpeFree(*file);
  *path = *file = NULL;
  return(0);
-}
-
-/**
- * e_window_raise - Bring a window that is open to the front.
- * @cn: the desktop; @w: the window, as e_window_find answered it.
- *
- * What the user gets: asking for something that is already open (a file, a
- * manual page) shows that window, whichever other windows are on top.
- */
-void e_window_raise(ECNT *cn, FENSTER *w)
-{
- int i;
-
- for (i = cn->mxedt; i >= 1; i--)
-  if (cn->f[i] == w)
-  {
-   e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
-   return;
-  }
 }
 
 /**
@@ -2934,7 +2914,7 @@ int e_tst_dfkt(FENSTER *f, int c)
    WpeManagerFirst(f);
    break;
   case WPE_ACT_CLOSE_WINDOW:
-   e_close_window(f);
+   e_window_close_top(f);
    break;
   case WPE_ACT_CASCADE:
    e_ed_cascade(f);

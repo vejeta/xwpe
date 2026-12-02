@@ -4537,8 +4537,9 @@ int e_remove_all_watches(FENSTER *f)
  {
   if (e_window_pane(cn->f[i]) == WPE_PANE_WATCHES)
   {
-   e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
-   e_close_window(cn->f[cn->mxedt]);
+   FENSTER *watches = cn->f[i];
+
+   e_window_close(watches);
    break;
   }
  }
@@ -5157,7 +5158,7 @@ static void e_d_stack_rows_begin(void)
 
 /**
  * e_d_stack_window_closing - The Stack window closes: its listing goes.
- * @f: the window e_close_window is about to free.
+ * @f: the window e_window_close is about to free.
  *
  * What the user gets: a Stack window opened later starts with no frame to
  * follow, whatever an earlier session listed.
@@ -12863,20 +12864,6 @@ static int e_d_messages_empty(BUFFER *b)
 }
 
 /**
- * e_d_window_index - The desktop slot that holds @w, or 0.
- * @cn: the desktop; @w: a window.
- */
-static int e_d_window_index(ECNT *cn, FENSTER *w)
-{
- int i;
-
- for (i = cn->mxedt; i > 0; i--)
-  if (cn->f[i] == w)
-   return(i);
- return(0);
-}
-
-/**
  * e_d_dap_start_close_messages - Close the Messages window the start opened
  * only for its waiting line.
  * @cn: the desktop.
@@ -12894,12 +12881,10 @@ static void e_d_dap_start_close_messages(ECNT *cn)
  if (!e_d_start.opened_messages || !mf || !e_d_messages_empty(e_window_text(mf)))
   return;
  e_d_start.opened_messages = 0;
- i = e_d_window_index(cn, mf);
- e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
- e_close_window(cn->f[cn->mxedt]);
+ e_window_close(mf);
  if (top == mf)
   return;
- i = e_d_window_index(cn, top);
+ i = e_window_slot(cn, top);
  if (i > 0 && i != cn->mxedt)
   e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
 }
@@ -15696,8 +15681,11 @@ typedef struct {
 static void e_d_a68g_spill(void *ctx, char *text, int mid_line)
 {
  E_D_A68G_SPILL *sp = ctx;
- int line = e_d_a68g_scan(sp->f, text, mid_line);
+ int line;
 
+ if (sp->f == NULL)
+  return;
+ line = e_d_a68g_scan(sp->f, text, mid_line);
  if (line > 0)
   sp->line = line;
  if (strstr(text, E_D_A68G_FINISHED))
@@ -33619,6 +33607,8 @@ void e_lsp_window_closing(FENSTER *f)
   g_lsp_fenster = NULL;
  if (g_lsp_pending_ws == f)
   g_lsp_pending_ws = NULL;
+ if (e_d_a68g_run.spill.f == f)
+  e_d_a68g_run.spill.f = NULL;
 }
 
 /* Human-readable name of the language server wired for f's file, for menu and

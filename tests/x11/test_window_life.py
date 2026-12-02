@@ -1,6 +1,6 @@
-"""A File Manager ended under a waiting assistant task, under X11/Xft.
+"""Window-lifetime rows under X11/Xft.
 
-Twin of the File Manager row of tests/test_window_life.py (L7).  An assistant
+Twins of the L6 and File Manager L7 rows of tests/test_window_life.py.  An assistant
 task asked from the File Manager waits for the backend's model listing and
 repaints its waiting line through the window it was asked from.  Ending the
 File Manager with its own close key must let the task go, as ending a file
@@ -18,6 +18,7 @@ import threading
 
 import pytest
 from conftest import XWPE_BIN, changed_pixels, wait_for
+from host_tools import needs
 
 BACKLOG = 4
 SERVER_TAKEN = 2            # the check's connect, then the listing it sends
@@ -26,6 +27,18 @@ HEARTBEAT_WATCH_S = 2.0     # several heartbeats of a waiting task
 PANELS_CHANGED_PIXELS = 20000   # a File Manager opening or closing repaints this much
 PROJECT_LIST_PIXELS = 5000      # the project list is smaller than the File Manager
 SANITIZER_OPTIONS ="detect_leaks=0:abort_on_error=1"
+SOURCE = "int main(void){return 0;}\n"
+L6_ENV = {"XWPE_TEST_SOURCE": SOURCE, "ASAN_OPTIONS": SANITIZER_OPTIONS}
+WATCH_ENV = dict(L6_ENV, XWPE_TEST_SOURCE=(
+    "#include <unistd.h>\n"
+    "int main(void)\n"
+    "{\n"
+    "  long n = 0;\n"
+    "  for (;;) {\n"
+    "    n++;\n"
+    "    n++;\n"
+    "  }\n"
+    "}\n"))
 
 
 def _has_ai():
@@ -138,3 +151,51 @@ def test_a_project_list_ended_under_a_waiting_assistant_task(xwpe):
     opened, closed = end_under_a_waiting_task(xwpe, open_project_list, "ctrl+w")
     assert changed_pixels(opened, closed) > PROJECT_LIST_PIXELS, \
         "the project list is still on the screen after its close key"
+
+
+# @scenario SC-window-lifetime-L6
+@needs("gcc")
+@pytest.mark.parametrize("xwpe", [L6_ENV], indirect=True)
+def test_make_replaces_the_messages_window_on_top(xwpe, tmp_path):
+    """A second F9 with Messages on top leaves the editor alive and the
+    source beneath it whole."""
+    xwpe.key("F9", delay=0.5)
+    wait_for(lambda: (tmp_path / "t.e").exists(), "the first build", 20)
+    xwpe.key("F9", delay=2.0)
+    assert xwpe.proc.poll() is None, "xwpe died replacing Messages"
+    xwpe.key("alt+1", delay=0.8)
+    xwpe.save()
+    assert xwpe.saved_text() == SOURCE
+
+
+# @scenario SC-window-lifetime-L6
+@needs("gcc", "gdb")
+@pytest.mark.parametrize("xwpe", [WATCH_ENV], indirect=True)
+def test_remove_all_watches_from_the_watches_window(xwpe):
+    """Remove All from Watches closes that window and the editor goes on."""
+    for _ in range(4):
+        xwpe.key("Down", delay=0.1)
+    xwpe.key("ctrl+g", "b", delay=0.4)
+    xwpe.key("ctrl+g", "r", delay=1.5)
+    xwpe.key("ctrl+g", "w", delay=0.8)
+    xwpe.type("n")
+    xwpe.key("Return", delay=1.0)
+    opened = xwpe.screenshot()
+    xwpe.key("ctrl+g", "a", delay=1.0)
+    closed = xwpe.screenshot()
+    assert xwpe.proc.poll() is None, "xwpe died removing watches from Watches"
+    assert changed_pixels(opened, closed) > PROJECT_LIST_PIXELS, \
+        "Remove All left the Watches window on the screen"
+    xwpe.menu("d", "q", delay=0.5)
+
+
+# @scenario SC-window-lifetime-L6
+@pytest.mark.parametrize("xwpe", [L6_ENV], indirect=True)
+def test_clear_desktop_escape_keeps_the_unsaved_window_whole(xwpe):
+    """Escape at Clear Desktop's save question keeps the edit and its window."""
+    xwpe.type("Q")
+    xwpe.esc_menu("numbersign", "c", delay=0.8)
+    xwpe.key("Escape", delay=0.8)
+    assert xwpe.proc.poll() is None, "xwpe died when Clear Desktop was refused"
+    xwpe.save()
+    assert xwpe.saved_text() == "Q" + SOURCE

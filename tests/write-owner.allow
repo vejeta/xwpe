@@ -119,11 +119,6 @@ we_opt.c|r10:WpeReadGeneral|1|keep|the saved options
 # the window stays (a text window the user keeps, the project list its file
 # refuses); these are the sites where the window cannot refuse, or where one
 # close is the whole action and nothing follows it.
-we_edit.c|r13:e_tst_dfkt|1|keep|Close (Alt-F3), a single close that nothing follows
-we_prog.c|r13:e_new_message|1|keep|the Messages window, filled by the editor
-we_prog.c|r13:e_prj_ob_btt|1|keep|a list of the project dialog, filled by the editor
-we_debug.c|r13:e_d_dap_start_close_messages|1|keep|the Messages window, filled by the editor
-we_debug.c|r13:e_remove_all_watches|1|keep|the Watches window, filled by the editor
 
 # rule 14: the open project is named in one place.  e_select_project switches
 # it; the others rename it, make it absolute, clear it after a refused open,

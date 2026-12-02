@@ -143,7 +143,9 @@ int e_quit(FENSTER *f)
 #endif
  for (i = cn->mxedt; i > 0; i--)
  {
-  if (e_close_window(cn->f[cn->mxedt]) == WPE_ESC)
+  FENSTER *top = cn->f[cn->mxedt];
+
+  if (e_window_close(top) == WPE_CLOSE_KEPT)
    return(WPE_ESC);
  }
  if (cn->autosv & 1)

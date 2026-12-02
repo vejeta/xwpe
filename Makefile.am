@@ -1139,9 +1139,9 @@ TESTS += test_watchdog tests/check-with-deadline.sh
 TESTS += test_child_state tests/check-child-state.sh
 TESTS += tests/check-seen-rows.sh
 
-# An ended window is freed by e_window_reap in exactly two places, the top of
-# the main loop and the last step of e_quit: tests/check-window-life.sh counts
-# them and has a canary for a reap moved into a key loop.
+# The window owner alone ends and releases windows.  F1-F6 check the old name,
+# drop/reap sites, structured uses after close, persistent holder notices,
+# private stack walks, and sanitizer poison.  --selftest proves each canary.
 TESTS += tests/check-window-life.sh
 if HAVE_ASAN_UNITS
 TESTS += test_winlife_poison
@@ -1750,6 +1750,7 @@ EXTRA_DIST = \
   tests/check_child_state.py \
   tests/check-seen-rows.sh \
   tests/check-window-life.sh \
+  tests/window-life-flow.awk \
   tests/interpose.h \
   tests/linebuf.h \
   tests/test_interpose.c \

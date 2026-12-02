@@ -455,7 +455,7 @@ int  wpe_ai_window_locked(const struct FNST *f);
 /* Say on the status row why the window will not take the key, and that Esc
  * cancels the task that holds it. */
 void wpe_ai_report_window_locked(struct FNST *f);
-/* e_close_window calls this before freeing a window: every pending AI task,
+/* e_window_close calls this before freeing a window: every pending AI task,
  * stream or queued request that targets it is dropped so nothing paints or
  * applies through the freed window. */
 void wpe_ai_window_closing(struct FNST *closing);

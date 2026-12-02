@@ -608,7 +608,6 @@ FENSTER *e_window_pane_open(ECNT *cn, WpePane pane);
    four-byte characters, and room for its line end. */
 #define E_ASSISTANT_ROW_BYTES 400
 FENSTER *e_window_view_open(ECNT *cn, WpePane kind, const char *label, const char *source);
-void e_window_raise(ECNT *cn, FENSTER *w);
 int e_eingabe(ECNT *e);
 void e_paint_desk_ready(void);
 void e_layout_desk_ready(void);
@@ -935,6 +934,7 @@ void e_free_all_pics(ECNT *cn);
 void e_repaint_desk_nopic(FENSTER *f);
 void e_relayout_windows(ECNT *cn, int old_scol, int old_slns);
 void e_lsp_window_closing(FENSTER *f);
+void e_msg_window_closing(FENSTER *f);
 void e_d_stack_window_closing(FENSTER *f);
 void e_position_messages_window(FENSTER *msg, ECNT *cn);
 void e_position_ai_window(FENSTER *ai, ECNT *cn);
@@ -1140,7 +1140,6 @@ PIC *e_std_kst(int xa, int ya, int xe, int ye, char *name, int sw, int fr,
   int ft, int fes);
 PIC *e_ed_kst(FENSTER *f, PIC *pic, int sw);
 void e_move_window_recompose(FENSTER *f);
-int e_close_window(FENSTER *f);
 void e_window_end_install(void);
 void e_switch_window(int num, FENSTER *f);
 int e_ed_zoom(FENSTER *f);

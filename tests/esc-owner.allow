@@ -113,7 +113,7 @@ K5|loop|we_edit.c|e_eingabe|1|the editor's key loop head: an unclaimed Esc leave
 K5|word|we_edit.c|e_pty_key_bytes|1|encodes the key as the bytes a program's terminal reads
 K5|word|we_edit.c|e_pty_sequence_bytes|1|encodes the key as the bytes a program's terminal reads
 K5|result|we_fl_fkt.c|e_file_window|1|returns the cancelled result code
-K5|result|we_fl_fkt.c|e_quit|2|reads a window close's result, not a key
+K5|result|we_fl_fkt.c|e_quit|1|reads a window close's result, not a key
 K5|loop|we_fl_unix.c|e_data_eingabe|4|the File Manager's list loop: Esc leaves it
 K5|result|we_fl_unix.c|e_funct_in|1|returns the cancelled result code
 K5|loop|we_fl_unix.c|fm_ask|1|a box of the File Manager reads the key: Esc is no
@@ -144,7 +144,7 @@ K5|result|we_mouse.c|WpeMngMouseInFileManager|2|a click the reader reports as th
 K5|result|we_opt.c|e_ad_colors|1|returns the cancelled result code
 K5|result|we_opt.c|e_ad_colors_md|1|returns the cancelled result code
 K5|result|we_opt.c|e_add_arguments|4|a dialog's Cancel button code and its result
-K5|result|we_opt.c|e_clear_desk|2|reads a window close's result, not a key
+K5|result|we_opt.c|e_clear_desk|1|reads a window close's result, not a key
 K5|loop|we_opt.c|e_dif_colors|1|a box of its own reads the key: Esc leaves it
 K5|result|we_opt.c|e_edt_options|2|a dialog's Cancel button code and its result
 K5|loop|we_opt.c|e_frb_x_menue|2|a box of its own reads the key: Esc leaves it
@@ -174,7 +174,7 @@ K5|result|we_prog.c|e_install_run|1|returns the cancelled result code
 K5|result|we_prog.c|e_new_message|1|returns the cancelled result code
 K5|result|we_prog.c|e_open_project_file|1|returns the cancelled result code
 K5|result|we_prog.c|e_p_make_link|1|hands the build's cancelled result on
-K5|result|we_prog.c|e_prj_close_window|2|reads a window close's result, not a key
+K5|result|we_prog.c|e_prj_close_window|1|reads a window close's result, not a key
 K5|result|we_prog.c|e_prj_compile_file|1|ends the project's run with its cancelled result
 K5|result|we_prog.c|e_prj_setup|3|returns the cancelled result code
 K5|result|we_prog.c|e_project_name|2|returns the cancelled result code
@@ -193,7 +193,6 @@ K5|word|we_term.c|e_t_getch|5|the reader tells a lone escape from the start of a
 K5|word|we_term.c|fk_t_mouse|1|the reader's own answer for a mouse event
 K5|loop|we_unix.c|e_capture_cancel_asked|2|the short command wait takes the key without waiting: Esc stops it
 K5|loop|we_unix.c|e_frb_t_menue|2|a box of its own reads the key: Esc leaves it
-K5|result|we_wind.c|e_close_window|1|returns the cancelled result code
 K5|result|we_wind.c|e_ed_zoom|1|returns the cancelled result code
 K5|result|we_wind.c|e_end_confirm|1|the save question's cancelled answer keeps the window
 K5|result|we_wind.c|e_error_read_answer|1|a click on the close box reads as the box's Cancel
@@ -203,6 +202,7 @@ K5|loop|we_wind.c|e_opt_sec_box|3|a box of its own reads the key: Esc leaves it
 K5|loop|we_wind.c|e_size_move|1|the window's own size and move loop: Esc leaves it
 K5|result|we_wind.c|e_startcmd_add_buttons|3|a dialog's Cancel button code
 K5|loop|we_wind.c|e_sv_window|1|the window list's own key loop: Esc leaves it
+K5|result|we_winkind.c|e_window_close_top|1|reads a window close's result, not a key
 K5|word|we_xterm.c|e_x_kbhit|1|the display's own name for the key
 # ---- K6: the rows that claim the key in their own window only -------------
 K6|front|the chat pane|Esc in a file window closes no pane behind it

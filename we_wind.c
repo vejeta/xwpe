@@ -2968,6 +2968,9 @@ static void e_end_notices(FENSTER *f)
 #endif
 #ifdef DEBUGGER
  e_lsp_window_closing(f);
+#endif
+ e_msg_window_closing(f);
+#ifdef DEBUGGER
  /* The Stack window's kept rows end with its listing. */
  e_d_stack_window_closing(f);
 #endif
@@ -3011,25 +3014,6 @@ void e_window_end_install(void)
  end.repaint_top = e_end_repaint_top;
  e_window_end_hooks_set(&end);
  e_window_notice_hook_set(e_end_notices);
-}
-
-/**
- * e_close_window - Close the window on top.
- * @f: any window of the desk.
- *
- * A shim over e_window_close that keeps the old meaning, the window on top,
- * until every caller names the window it closes.
- * Return: WPE_ESC when the window stayed open, else 0.
- */
-int e_close_window(FENSTER *f)
-{
- FENSTER *top = e_window_top(f->ed);
-
- if (top == NULL)
-  return(0);
- if (e_window_close(top) == WPE_CLOSE_KEPT)
-  return(WPE_ESC);
- return(0);
 }
 
 /*    Toggle among windows  */
@@ -3894,8 +3878,7 @@ int e_sv_window(int xa, int ya, int *n, struct dirfile *df, FENSTER *f)
  e_close_view(f->pic, 1);
  (void)e_window_release_list(f);   /* the window holds nothing while it goes */
  FREE(fw);
- e_window_drop(f);
- FREE(f);
+ e_window_discard(f);
  return(ret);
 }
 

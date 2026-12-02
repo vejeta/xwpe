@@ -3139,13 +3139,9 @@ static void write_final_break_after(FENSTER *f, BUFFER *b)
  */
 static int write_window_listed(FENSTER *f)
 {
- int i;
-
  if (!DTMD_ISTEXT(f->dtmd))
   return(0);
- for (i = f->ed->mxedt; i > 0 && f->ed->f[i] != f; i--)
-  ;
- return(i > 0);
+ return(e_window_is_open(f->ed, f));
 }
 
 /**

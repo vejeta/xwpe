@@ -149,6 +149,7 @@ static int fault_lane_drops_birth(void)
 void (*WpeMouseChangeShape)(WpeMouseShape s) = NULL;
 void (*WpeMouseRestoreShape)(void) = NULL;
 int e_emergency_save_running(void) { return(0); }
+void e_switch_window(int num, FENSTER *f) { (void)num; (void)f; }
 void e_status_say_until_key(FENSTER *f, const char *t) { (void)f; (void)t; }
 static int question_answer = 'Y';
 static int question_count;

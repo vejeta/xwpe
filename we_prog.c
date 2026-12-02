@@ -6124,16 +6124,17 @@ int e_copy_prog(struct e_s_prog *out, struct e_s_prog *in)
 int e_prj_ob_btt(FENSTER *f, int sw)
 {
  FLWND *fw;
+ FENSTER *list;
 
  /* The three project lists are asked by name: e_project_list_slot is the
     inverse of this, so a new list kind cannot index outside the table. */
  e_data_first(WPE_LISTKIND_PROJECT_FIRST + sw, f->ed, f->ed->dirct);
+ list = f->ed->f[f->ed->mxedt];
  if (sw == 0)
  {
-  FENSTER *pf = f->ed->f[f->ed->mxedt];
-  FREE(pf->datnam);
-  pf->datnam = e_prj_window_title();
-  e_ed_rahmen(pf, 1);
+  FREE(list->datnam);
+  list->datnam = e_prj_window_title();
+  e_ed_rahmen(list, 1);
  }
  if (sw > 0)
  {
@@ -6141,9 +6142,9 @@ int e_prj_ob_btt(FENSTER *f, int sw)
                             wpe_binding_style(f->ed->edopt),
                             WPE_CTX_LIST) != WPE_ACT_CLOSE_LIST)
    ;
-  fw = e_window_list(f->ed->f[f->ed->mxedt]);
+  fw = e_window_list(list);
   fw->df = NULL;
-  e_close_window(f->ed->f[f->ed->mxedt]);
+  e_window_close(list);
  }
  return(0);
 }
@@ -6807,11 +6808,12 @@ static int e_write_default_prj(FENSTER *f, const char *path)
 static int e_prj_close_window(ECNT *cn)
 {
  int i = e_find_project_window(cn);
+ FENSTER *project;
 
  if (i == 0)
   return(0);
- e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
- if (e_close_window(cn->f[cn->mxedt]) == WPE_ESC)
+ project = cn->f[i];
+ if (e_window_close(project) == WPE_CLOSE_KEPT)
   return(WPE_ESC);
  return(0);
 }
@@ -8011,6 +8013,23 @@ int e_d_car_mouse(FENSTER *f)
  return(0);
 }
 #endif
+
+/**
+ * e_msg_window_closing - Forget the Messages row click when its window ends.
+ * @f: the window that is ending.
+ *
+ * What the user gets: a click in a newly opened Messages window is never
+ * paired with a click in the window that used to occupy the same address.
+ */
+void e_msg_window_closing(FENSTER *f)
+{
+#if MOUSE
+ if (g_msg_press.f == f)
+  g_msg_press.f = NULL;
+#else
+ (void)f;
+#endif
+}
 
 /**
  * e_messages_return - Esc in Messages: back to the window the user came
@@ -10895,17 +10914,11 @@ int e_new_message(FENSTER *f)
 {
  ECNT *cn = f->ed;
  FENSTER *old = e_window_pane_find(cn, WPE_PANE_MESSAGES);
- int i;
 
  if (e_p_m_buffer && wpe_wait_messages_clear(e_p_m_buffer) != E_BUFFER_OK)
   wpe_buffer_say_nomem(e_p_m_buffer, "the new build's messages");
  if (old != NULL)
- {
-  for (i = cn->mxedt; i > 0 && cn->f[i] != old; i--)
-   ;
-  e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
-  e_close_window(cn->f[cn->mxedt]);
- }
+  e_window_close(old);
  if (e_window_pane_open(cn, WPE_PANE_MESSAGES) == NULL)
   return(WPE_ESC);
  return(0);

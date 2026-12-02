@@ -485,6 +485,21 @@ int e_window_slot(const ECNT *cn, const FENSTER *w)
 }
 
 /**
+ * e_window_raise - Bring a window that is open to the front.
+ * @cn: the desktop; @w: the window, as e_window_find answered it.
+ *
+ * What the user gets: asking for something that is already open (a file, a
+ * manual page) shows that window, whichever other windows are on top.
+ */
+void e_window_raise(ECNT *cn, FENSTER *w)
+{
+ int i = e_window_slot(cn, w);
+
+ if (i > 0)
+  e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
+}
+
+/**
  * e_window_text_under - The topmost window that holds text.
  * @cn: the desktop.
  *
@@ -1169,6 +1184,26 @@ WpeCloseAnswer e_window_close(FENSTER *f)
   return(WPE_CLOSE_KEPT);
  window_end(cn, f);
  return(WPE_CLOSE_GONE);
+}
+
+/**
+ * e_window_close_top - Close the window the user sees.
+ * @f: a window on the desk; its identity does not choose what closes.
+ *
+ * Ctrl-W and Window > Close share this action: the visible top is named once
+ * and that exact window goes through the owner, even when the dispatcher's
+ * argument names another window.
+ * Return: WPE_ESC when the user kept that window, otherwise 0.
+ */
+int e_window_close_top(FENSTER *f)
+{
+ FENSTER *top = e_window_top(f->ed);
+
+ if (top == NULL)
+  return(0);
+ if (e_window_close(top) == WPE_CLOSE_KEPT)
+  return(WPE_ESC);
+ return(0);
 }
 
 /**

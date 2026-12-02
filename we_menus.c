@@ -251,7 +251,7 @@ static const WpeMenuRow wpe_rows[] = {
  BOUND(WPE_MENU_WINDOW, "Tile", 0, 'T', e_ed_tile, TILE, WPE_CTXM_MENU),
  BOUND(WPE_MENU_WINDOW, "Cascade", 1, 'A', e_ed_cascade, CASCADE, WPE_CTXM_MENU),
  BOUND(WPE_MENU_WINDOW, "Next", 2, 'X', e_ed_next, NEXT_WINDOW, WPE_CTXM_MENU),
- BOUND(WPE_MENU_WINDOW, "Close", 0, 'C', e_close_window, CLOSE_WINDOW, WPE_CTXM_MENU),
+ BOUND(WPE_MENU_WINDOW, "Close", 0, 'C', e_window_close_top, CLOSE_WINDOW, WPE_CTXM_MENU),
  BOUND(WPE_MENU_WINDOW, "List All", 0, 'L', e_list_all_win, LIST_WINDOWS, WPE_CTXM_MENU),
  BOUND_IF(WPE_MENU_WINDOW, "User Screen", 0, 'U', e_user_screen, USER_SCREEN, WPE_CTXM_MENU,
           WPE_WHERE_TERMINAL),

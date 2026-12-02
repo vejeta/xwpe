@@ -5353,21 +5353,6 @@ static void ai_input_drop_rows(BUFFER *b)
 }
 
 /**
- * ai_window_slot - Where window @w stands in the desktop's window list.
- * @f: any window of the desktop.
- *
- * Return: its index, 0 when it is not on the desktop.  The index names the
- * window to e_switch_window, which brings it to the front.
- */
-static int ai_window_slot(FENSTER *f, FENSTER *w)
-{
- int wi;
- for (wi = 1; wi <= f->ed->mxedt; wi++)
-  if (f->ed->f[wi] == w) return wi;
- return 0;
-}
-
-/**
  * e_ai_chat_close - Esc: leave the chat.
  *
  * The "> " input region goes and focus returns to the file the chat was
@@ -5392,7 +5377,7 @@ static void e_ai_chat_close(void)
  */
 static void ai_chat_remember_home(FENSTER *f)
 {
- int wi = ai_window_slot(f, f);
+ int wi = e_window_slot(f->ed, f);
  g_ai_home_edt = -1;
  if (wi)
   g_ai_home_edt = f->ed->edt[wi];
@@ -5408,7 +5393,7 @@ static void ai_chat_remember_home(FENSTER *f)
  */
 static void ai_chat_raise_pane(FENSTER *f, FENSTER *wf)
 {
- int wi = ai_window_slot(f, wf);
+ int wi = e_window_slot(f->ed, wf);
  if (wi)
   e_switch_window(f->ed->edt[wi], wf);
 }
@@ -5454,7 +5439,7 @@ static void e_ai_chat_arm(FENSTER *f)
  */
 static void ai_chat_focus_pane(FENSTER *f)
 {
- int wi = ai_window_slot(f, g_ai_chat_pane);
+ int wi = e_window_slot(f->ed, g_ai_chat_pane);
  if (wi)
   e_switch_window(f->ed->edt[wi], f);
 }
@@ -8060,8 +8045,6 @@ static const char *ai_op_backend_error_text(const ai_async_op *op, const char *n
  * Plan all end through here, so they all end alike; a second call finds
  * nothing to do.
  */
-static int ai_window_alive(ECNT *cn, FENSTER *f);   /* defined below */
-
 /* A pane buffer never goes below one row; a waiting line that is the only
    row is emptied rather than removed. */
 #define AI_PANE_LONE_ROW 1
@@ -8071,7 +8054,7 @@ static void ai_spin_end(ai_spin *sp, ECNT *cn)
  FENSTER *wf;
  if (!sp->open) return;
  sp->open = 0;
- if (ai_window_alive(cn, sp->f))
+ if (e_window_is_open(cn, sp->f))
   wpe_ai_flash_clear(sp->f);
  wf = ai_pane_existing(cn);
  if (!wf) return;
@@ -8155,15 +8138,6 @@ static void ai_op_drop_stale(ai_async_op *op, const char *prefix)
  ai_pane(op->f, line, AI_ROLE_MACHINERY, 0);
  wpe_ai_trace("%s dropped (the text changed)", op->kind ? op->kind : "task");
  ai_op_free(op);
-}
-
-/* True if window `f` is still one of the desktop's live windows. */
-static int ai_window_alive(ECNT *cn, FENSTER *f)
-{
- int i;
- for (i = 0; i <= cn->mxedt; i++)
-  if (cn->f[i] == f) return 1;
- return 0;
 }
 
 /* ---- a reply that lands behind a dialog waits for the editor ----------------
@@ -8330,7 +8304,7 @@ static void ai_queue_run(void)
  FENSTER *f = g_ai_queue.f;
  if (!g_ai_queue.pending) return;
  g_ai_queue.pending = 0;                 /* clear before launching (re-entrancy) */
- if (launch && ai_window_alive(g_ai_queue.cn, f))
+ if (launch && e_window_is_open(g_ai_queue.cn, f))
   launch(f, g_ai_queue.goal);
 }
 
@@ -8345,7 +8319,7 @@ void wpe_ai_cancel(void)
  if (!op) return;
  f = op->f;
  kind = op->kind ? op->kind : "task";
- alive = ai_window_alive(op->cn, f);
+ alive = e_window_is_open(op->cn, f);
  wpe_ai_trace("%s cancelled", kind);
  ai_op_detach(op);
  if (alive) ai_pane(f, "[AI] cancelled", AI_ROLE_MACHINERY, 0);
@@ -8452,7 +8426,7 @@ static void ai_ready_deliver(ai_async_op *op)
 {
  ai_ready_wait *w = op->ud;
  FENSTER *f = op->f;
- int alive = ai_window_alive(op->cn, f);
+ int alive = e_window_is_open(op->cn, f);
  int starts = alive && w->ready;
  ai_op_detach(op);
  if (starts)
@@ -8983,7 +8957,7 @@ static void ai_edit_done(ai_async_op *op)
  char *now;
 
  ai_op_detach(op);                        /* leave the loop before going modal */
- if (!ai_window_alive(op->cn, f)) {       /* the file window was closed meanwhile */
+ if (!e_window_is_open(op->cn, f)) {       /* the file window was closed meanwhile */
   wpe_ai_trace("edit target gone");
   ai_op_free(op);
   return;
@@ -9098,7 +9072,7 @@ static void ai_edit_fd_cb(int fd, void *data)
   char line[AI_OP_FAILURE_LINE_MAX];
   ai_op_failure_line(op->st, "[AI edit]", line, sizeof line);
   ai_op_detach(op);
-  if (ai_window_alive(cn, f)) ai_pane(f, line, AI_ROLE_ERROR, 0);
+  if (e_window_is_open(cn, f)) ai_pane(f, line, AI_ROLE_ERROR, 0);
   ai_op_free(op);
   ai_queue_run();
   return;
@@ -9140,7 +9114,7 @@ static void ai_conv_next_turn(ai_async_op *op)
  op->st = wpe_ai_stream_start(&req, err, sizeof err);
  free(msgs);
  if (!op->st) {
-  if (ai_window_alive(op->cn, op->f)) {
+  if (e_window_is_open(op->cn, op->f)) {
    char l[360]; snprintf(l, sizeof l, "%s: %s", op->label, err[0] ? err : "stream failed");
    ai_pane(op->f, l, AI_ROLE_ERROR, 0);
   }
@@ -9169,7 +9143,7 @@ static void ai_conv_next_turn(ai_async_op *op)
 static void ai_conv_report_backend_error(ai_async_op *op)
 {
  char l[360];
- if (!ai_window_alive(op->cn, op->f)) return;
+ if (!e_window_is_open(op->cn, op->f)) return;
  snprintf(l, sizeof l, "%s: backend error: %.300s", op->label,
           ai_op_backend_error_text(op, "no result"));
  ai_pane(op->f, l, AI_ROLE_ERROR, 0);
@@ -9209,7 +9183,7 @@ static void ai_conv_after_process(ai_async_op *op, int r)
 {
  op->iter++;
  if (r != 0 || op->iter >= op->max_iter) {
-  if (op->iter >= op->max_iter && r == 0 && ai_window_alive(op->cn, op->f))
+  if (op->iter >= op->max_iter && r == 0 && e_window_is_open(op->cn, op->f))
    ai_pane(op->f, "[AI] reached the step limit - Alt-G g to continue the task",
            AI_ROLE_MACHINERY, 0);
   ai_conv_finish(op);
@@ -9230,7 +9204,7 @@ static void ai_conv_fd_cb(int fd, void *data)
   ai_op_failure_line(op->st, "[AI]", line, sizeof line);
   ai_op_stream_close(op);
   ai_spin_end(&op->spin, cn);       /* the error line takes the waiting line's place */
-  if (ai_window_alive(cn, f)) ai_pane(f, line, AI_ROLE_ERROR, 0);
+  if (e_window_is_open(cn, f)) ai_pane(f, line, AI_ROLE_ERROR, 0);
   op->transport_failed = 1;         /* the run stops on this line, no follow-up */
   wpe_ai_trace("conv transport error (stopped)");
   ai_conv_finish(op);
@@ -9254,7 +9228,7 @@ static void ai_conv_finish(ai_async_op *op)
   wpe_closed_reason_over(WPE_CLOSED_ASSISTANT);   /* the window is free again */
  }
  g_ai_bg_win = NULL;
- if (op->finish && ai_window_alive(op->cn, op->f))
+ if (op->finish && e_window_is_open(op->cn, op->f))
   op->finish(op);
  ai_op_free(op);
  ai_queue_run();                    /* start the next queued request, if any */
@@ -9673,7 +9647,7 @@ static void ai_complete_done(ai_async_op *op)
  int nseg;
 
  ai_op_detach(op);
- if (!ai_window_alive(op->cn, f)) { ai_op_free(op); return; }
+ if (!e_window_is_open(op->cn, f)) { ai_op_free(op); return; }
  if (ai_op_target_changed(op)) { ai_op_drop_stale(op, "[AI complete]"); return; }
  if (op->had_error) { ai_pane(f, "[AI complete] backend error", AI_ROLE_ERROR, 1); ai_op_free(op); return; }
  if (op->acc_len == 0) { ai_pane(f, "[AI complete] no suggestion", AI_ROLE_MACHINERY, 0); ai_op_free(op); return; }
@@ -9717,7 +9691,7 @@ static void ai_complete_fd_cb(int fd, void *data)
   char line[AI_OP_FAILURE_LINE_MAX];
   ai_op_failure_line(op->st, "[AI complete]", line, sizeof line);
   ai_op_detach(op);
-  if (ai_window_alive(cn, f)) ai_pane(f, line, AI_ROLE_ERROR, 0);
+  if (e_window_is_open(cn, f)) ai_pane(f, line, AI_ROLE_ERROR, 0);
   ai_op_free(op); ai_queue_run(); return;
  }
  if (done) {
@@ -13906,7 +13880,7 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  ai_page_forget();
  result = ai_result_end_with(result, note);
  wpe_ai_trace("tool command read status=%d", status);
- if (timed_out && report && op && ai_window_alive(op->cn, op->f))
+ if (timed_out && report && op && e_window_is_open(op->cn, op->f))
   ai_agent_report_timeout(op->f, tool, result);
  if (done && op)
   done(op, result, tool, arg);
@@ -14649,7 +14623,7 @@ static int ai_agent_process(ai_async_op *op, char *reply)
  enum ai_tool_step step;
  size_t len;
 
- if (!ai_window_alive(op->cn, f)) return 1;
+ if (!e_window_is_open(op->cn, f)) return 1;
  act = ai_agent_find_marker(reply, &kind);
  if (kind != AI_MARK_TOOL) return ai_agent_end_with_answer(f, reply, kind);
  if (act > reply) ai_agent_show_preamble(f, reply, act);
@@ -14811,7 +14785,7 @@ static ai_async_op *ai_agent_op_new(FENSTER *f)
  if (!op) return NULL;
  op->f = f;
  op->cn = f->ed;
- wi = ai_window_slot(f, f);
+ wi = e_window_slot(f->ed, f);
  if (wi) op->save_id = f->ed->edt[wi];
  else op->save_id = -1;
  op->kind = AI_KIND_AGENT;
@@ -15296,7 +15270,7 @@ static int ai_plan_process(ai_async_op *op, char *reply)
  char action[AI_TOOL_LINE_MAX];
  int done;
 
- if (!ai_window_alive(op->cn, f)) return 1;
+ if (!e_window_is_open(op->cn, f)) return 1;
  done = ai_plan_parse(reply, pd->props, &pd->np);
  ai_plan_first_line(reply, action, sizeof action);
  if (!done && !strncmp(action, "TOOL ", 5))
@@ -16424,7 +16398,7 @@ static void host_fd_cb(int fd, void *data)
  int turn_done = 0, hup = 0;
  (void)fd; (void)data;
  if (!g_host || g_host_in_prompt) return;   /* not while a permission modal is up */
- if (!ai_window_alive(g_host_cn, g_host_win)) { e_ai_host_end(NULL); return; }
+ if (!e_window_is_open(g_host_cn, g_host_win)) { e_ai_host_end(NULL); return; }
  wpe_host_pump(g_host, &g_host_ev, g_host_win, &turn_done, &hup);
  if (hup) host_end_session_notice();
  host_deadline_run_due();
@@ -16870,7 +16844,7 @@ int e_ai_menu(FENSTER *f)
  * through it on every heartbeat and applies the reply to it, a chat stream
  * paints into the pane found from it, the queued follow-up launches on it, the
  * armed chat input lives in it, and the hosted agent anchors its pane to it.
- * e_close_window tells us here, before it frees the window, so none of those
+ * e_window_close tells us here, before it frees the window, so none of those
  * is left holding freed memory. */
 
 /**
@@ -16880,7 +16854,7 @@ int e_ai_menu(FENSTER *f)
  * The spinner line has already gone with the task (ai_spin_end), so the note
  * is appended where it stood rather than written over whatever line is last
  * now.  Writes into the pane that is already open and nowhere else: opening
- * the pane here would push a window onto the stack while e_close_window is
+ * the pane here would push a window onto the stack while e_window_close is
  * in the middle of popping one, and painting into the pane when the pane is
  * the window being closed would paint into freed memory.
  */
@@ -16897,7 +16871,7 @@ static void ai_op_note_window_gone(ECNT *cn, FENSTER *closing, const char *kind)
 
 /**
  * ai_op_drop_for_window - End the background op if it targets the closing window.
- * @closing: the window e_close_window is about to free.
+ * @closing: the window e_window_close is about to free.
  *
  * Leaves the fd-loop (stream and heartbeat) first, so no spinner tick or reply
  * callback can run against the window after this returns, then frees the op
@@ -16907,7 +16881,7 @@ static void ai_op_note_window_gone(ECNT *cn, FENSTER *closing, const char *kind)
  */
 /**
  * ai_op_targets_window - Does the running task go away with this window?
- * @op: the running task; @closing: the window e_close_window is about to free.
+ * @op: the running task; @closing: the window e_window_close is about to free.
  *
  * An Edit, Complete, Agent or Plan belongs to the file window it was started
  * from.  A chat turn belongs to the pane it streams into: Ctrl-W on the pane
@@ -16940,7 +16914,7 @@ static void ai_op_drop_for_window(FENSTER *closing)
 
 /**
  * ai_queue_drop_for_window - Forget a queued request whose window is closing.
- * @closing: the window e_close_window is about to free.
+ * @closing: the window e_window_close is about to free.
  *
  * A request queued behind the running task would launch on that window when
  * the task ends; with the window gone there is nothing to launch it on.
@@ -16955,7 +16929,7 @@ static void ai_queue_drop_for_window(FENSTER *closing)
 
 /**
  * ai_chat_drop_for_window - End a streaming chat anchored to the closing window.
- * @closing: the window e_close_window is about to free.
+ * @closing: the window e_window_close is about to free.
  *
  * The chat finds the pane and the workspace through its anchor window on every
  * delta; once that window is gone the stream is closed and the partial answer
@@ -16975,7 +16949,7 @@ static void ai_chat_drop_for_window(FENSTER *closing)
 
 /**
  * ai_chat_input_drop_for_window - Disarm the chat input when its pane closes.
- * @closing: the window e_close_window is about to free.
+ * @closing: the window e_window_close is about to free.
  *
  * The "> " input rows live in the pane's own buffer, which is freed with the
  * pane; forgetting the armed pane here keeps the next keystroke from being
@@ -16994,7 +16968,7 @@ static void ai_chat_input_drop_for_window(FENSTER *closing)
 #ifdef WPE_AI_AGENT_HOST
 /**
  * ai_host_drop_for_window - End the hosted agent session anchored to the window.
- * @closing: the window e_close_window is about to free.
+ * @closing: the window e_window_close is about to free.
  *
  * The host renders its events through its anchor window; ending the session
  * here (silently, the pane message would need the window) stops the child and
@@ -17011,9 +16985,9 @@ static void ai_host_drop_for_window(FENSTER *closing)
 
 /**
  * wpe_ai_window_closing - Let go of every pending AI reference to a window.
- * @closing: the window e_close_window is about to free.
+ * @closing: the window e_window_close is about to free.
  *
- * Called from e_close_window once the close is certain (after the "save?"
+ * Called from e_window_close once the close is certain (after the "save?"
  * question, before the window is freed).  Until now a background Edit, Agent or
  * Plan kept the window it was started from and repainted its spinner through it
  * on every heartbeat, so closing that window with Ctrl-W while "[AI edit]
@@ -17048,6 +17022,11 @@ void wpe_ai_window_closing(FENSTER *closing)
   g_ai_bg_win = NULL;
  if (g_ai_compose_win == closing)
   g_ai_compose_win = NULL;
+ if (g_ai_paste_owed == closing) {
+  g_ai_paste_owed = NULL;
+  g_ai_paste_owed_cn = NULL;
+  g_ai_paste_bytes = 0;
+ }
 }
 
 #endif /* WPE_AI */
