@@ -23,11 +23,12 @@ pytest.importorskip("pyte")
 from edit_model import selfcheck  # noqa: E402
 from edit_model.oracle import DOWN, HOME, RIGHT, EditSession, alt, ctrl  # noqa: E402
 from host_tools import require  # noqa: E402
-from wpe_driver import ALT, WPE_BIN, WpeSession, wait_screen  # noqa: E402
+from wpe_driver import (ALT, COMPILER_LINE_TAIL, WPE_BIN, WpeSession,  # noqa: E402
+                        cols_for, wait_screen)
 
 F9 = "\033[20~"
 F6 = "\033[17~"           # next window: Messages, after a build
-WIDE = 300                # wide enough for gcc's row after a long temporary path
+WIDE_AT_LEAST = 120       # the screen's width when gcc's row fits
 NOTHING = "\x00"        # Ctrl-Space: a key that changes nothing, to get a dump
 CO = ctrl("o")
 POSITION_TRACES = ("position off a glyph", "position inside")
@@ -55,14 +56,21 @@ STRING_THEN_TOKEN_C = ("int main(void)\n"
                        "}\n")
 
 
+def _wide_for_gcc_row(tmp_path):
+    """The screen width that keeps gcc's whole row for t.c on one screen row,
+    however long the test folder is, so the row's needle is never wrapped."""
+    return cols_for(os.path.join(str(tmp_path), "t.c"), tail=COMPILER_LINE_TAIL,
+                    at_least=WIDE_AT_LEAST)
+
+
 # @scenario SC-edit-model-53
 def test_the_compiler_column_after_accented_letters_lands_on_the_token(tmp_path):
     """gcc counts a screen column, so on a row with three `é` before the
     blamed token the column is three less than the byte.  F9 puts the cursor on
     the token; a letter typed there goes before it and the file stays UTF-8."""
     _need_gcc()
-    with WpeSession(str(tmp_path), STRING_THEN_TOKEN_C, filename="t.c", cols=WIDE,
-                    rows=60) as w:
+    with WpeSession(str(tmp_path), STRING_THEN_TOKEN_C, filename="t.c",
+                    cols=_wide_for_gcc_row(tmp_path), rows=60) as w:
         w.key(F9, delay=4.0)
         assert wait_screen(w, "1 error", tmo=20), "\n".join(w.display())
         w.key("Z", delay=0.5)
@@ -107,7 +115,8 @@ def test_a_click_in_messages_after_quotes_lands_on_the_character_clicked(tmp_pat
     click on the `u` of `undef_q` puts the Messages cursor on that letter, not
     between the bytes of a quote before it."""
     _need_gcc()
-    with EditSession(str(tmp_path), STRING_THEN_TOKEN_C, cols=WIDE, rows=60) as s:
+    with EditSession(str(tmp_path), STRING_THEN_TOKEN_C, cols=_wide_for_gcc_row(tmp_path),
+                     rows=60) as s:
         s.send([F9])
         time.sleep(5.0)
         s.send([F6])
