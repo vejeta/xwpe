@@ -1762,6 +1762,53 @@ static int e_key_is_mouse(int c)
 }
 #endif
 
+/**
+ * e_key_other_job - Run a key's navigation or pane job before asking about
+ * changing text, so Help and the programming panes keep working when their
+ * windows are read-only.
+ * @f: the window that received the key; @c: the key.
+ * Return: 1 when the key's other job owns it.
+ */
+static int e_key_other_job(FENSTER *f, int c)
+{
+ if (wpe_window_read_only(f) && f->dtmd == DTMD_HELP)
+ {
+  if (c == WPE_DC)
+  {
+   e_help_last(f);
+   return(1);
+  }
+  if (c == WPE_CR)
+  {
+   e_help_ret(f);
+   return(1);
+  }
+ }
+#ifdef PROG
+ if (WpeIsProg() && (c == WPE_CR || c == ENTF ||
+     e_key_is_delete_char_letter(c, f->ed->edopt)))
+  return(e_d_pane_takes_key(f, c));
+#endif
+ return(0);
+}
+
+/**
+ * e_key_edits_text - Recognize typing and the raw insertion and deletion keys,
+ * so a closed window gives the user one explanation before any edit is tried.
+ * @c: the key; @f: the window whose typing mode decides whether controls insert.
+ * Return: 1 when the key would change text in a writable window.
+ */
+static int e_key_edits_text(int c, FENSTER *f)
+{
+ int inserts_text = (c >= E_KEY_FIRST_PRINTABLE ||
+   (c == WPE_TAB && !(f->flg & 1)) ||
+   (f->ins > 1 && f->ins != WPE_INS_READONLY)) &&
+   (c < E_KEY_TEXT_LIMIT || e_input_was_char);
+
+ return(inserts_text || c == WPE_DC || c == ENTF || c == WPE_CR ||
+   c == WPE_TAB || e_key_is_delete_char_letter(c, f->ed->edopt));
+}
+
 /*   keyboard output routine */
 int e_eingabe(ECNT *e)
 {
@@ -1892,15 +1939,16 @@ int e_eingabe(ECNT *e)
      an ordinary window.  Esc is the owner's claim above, not this handler's. */
   if (e_ai_chat_key(f, c)) continue;
 #endif
+  if (e_key_other_job(f, c)) goto weiter;
+  if (e_key_edits_text(c, f) && wpe_window_refuses_edit(f)) continue;
   /* xwpe's own key codes (Alt-<letter> 271..305, synthetics 2000..2006) share
      the numeric range of real Unicode codepoints, so a value >= 255 is inserted
      as text only when the backend flagged it as a decoded character; a key code
      leaves e_input_was_char 0 and falls through to its handler below.  ASCII and
      Latin-1 (< 255) are always text. */
-  if ((c > 31 || (c == WPE_TAB && !(f->flg & 1)) ||
+  if ((c >= E_KEY_FIRST_PRINTABLE || (c == WPE_TAB && !(f->flg & 1)) ||
     (f->ins > 1 && f->ins != WPE_INS_READONLY)) && (c < E_KEY_TEXT_LIMIT || e_input_was_char))
   {
-   if (wpe_window_locked_for_now(f)) continue;
    if (e_window_full(f, e_key_text_bytes(c))) continue;
    if (e_selection_takes_char(f, c))
     e_selection_type(f, c);
@@ -1917,12 +1965,6 @@ int e_eingabe(ECNT *e)
   }
   else if (c == WPE_DC)
   {
-   if (wpe_window_locked_for_now(f))
-   {
-    /* In the Help viewer Backspace is "go back one page", not a deletion. */
-    if (f->dtmd == DTMD_HELP) e_help_last(f);
-    continue;
-   }
    if (e_selection_active(f))
    {
     e_selection_delete(f);
@@ -1941,15 +1983,6 @@ int e_eingabe(ECNT *e)
   }
   else if (c == ENTF || e_key_is_delete_char_letter(c, e->edopt))
   {
-   if (wpe_window_locked_for_now(f))
-   {
-#ifdef DEBUGGER
-    /* Del removes an entry in the read-only Watches pane; a file window
-       waiting for an assistant reply has no watch list of its own. */
-    if (WpeIsProg() && f->ins == WPE_INS_READONLY) e_d_is_watch(c, f);
-#endif
-    continue;
-   }
    if (e_selection_active(f))
    {
     e_selection_delete(f);
@@ -1964,19 +1997,6 @@ int e_eingabe(ECNT *e)
   }
   else if (c == WPE_CR)
   {
-#ifdef PROG
-   if (wpe_window_locked_for_now(f))
-   {
-    /* Enter follows a link in Help and submits a line to a running program
-       in the console pane; neither inserts a line break. */
-    if (f->dtmd == DTMD_HELP) {  e_help_ret(f);  goto weiter;  }
-    if (WpeIsProg() && f->ins == WPE_INS_READONLY)
-    {  e_d_car_ret(f);  goto weiter;  }
-    else continue;
-   }
-#else
-   if (wpe_window_locked_for_now(f)) continue;
-#endif
    if (e_window_full(f, E_LINE_BREAK_BYTES)) continue;
    if (e_selection_active(f))
     e_selection_break(f);
@@ -1986,7 +2006,6 @@ int e_eingabe(ECNT *e)
   }
   else if (c == WPE_TAB)
   {
-   if (wpe_window_locked_for_now(f)) continue;
    if (e_window_full(f, E_TAB_KEY_BYTES)) continue;
    if (!e_selection_tab(f))
     e_tab_a_ind(b, s);
@@ -2239,7 +2258,7 @@ static int e_cursor_letter_deletes(FENSTER *f, int action)
  if (action != WPE_ACT_DELETE_WORD_RIGHT && action != WPE_ACT_DELETE_TO_EOL &&
      action != WPE_ACT_DELETE_LINE)
   return(0);
- if (wpe_window_locked_for_now(f))
+ if (wpe_window_refuses_edit(f))
   return(1);
  if (action == WPE_ACT_DELETE_WORD_RIGHT)
   e_delete_word_right(b, s);
@@ -2353,7 +2372,7 @@ int e_tst_cur(int c, ECNT *e)
       case AltI:
       case EINFG:
 	 moved = 0;
-	 if (f->ins == WPE_INS_READONLY) {
+	 if (wpe_window_read_only(f)) {
 #ifdef DEBUGGER
 	    if (WpeIsProg()) e_d_is_watch(c, f);
 #endif
@@ -2368,7 +2387,7 @@ int e_tst_cur(int c, ECNT *e)
 	 break;
       case AltJ:
 	 moved = 0;
-	 if (f->ins == WPE_INS_READONLY) break;
+	 if (wpe_window_read_only(f)) break;
 	 if(f->ins & 2) f->ins &= ~2;
 	 else f->ins |= 2;
 #ifdef NEWSTYLE
@@ -2390,11 +2409,11 @@ int e_tst_cur(int c, ECNT *e)
 	 switch (wpe_binding_action(c, wpe_binding_style(f->ed->edopt), WPE_CTX_HELP))
 	 {
 	    case WPE_ACT_HELP_PREV:
-	       if(f->dtmd != DTMD_HELP || f->ins != WPE_INS_READONLY) return(c);
+	       if(f->dtmd != DTMD_HELP || !wpe_window_read_only(f)) return(c);
 	       e_help_next(f, 0);
 	       break;
 	    case WPE_ACT_HELP_NEXT:
-	       if(f->dtmd != DTMD_HELP || f->ins != WPE_INS_READONLY) return(c);
+	       if(f->dtmd != DTMD_HELP || !wpe_window_read_only(f)) return(c);
 	       e_help_next(f, 1);
 	       break;
 	    default:
@@ -2791,13 +2810,13 @@ int e_ctrl_o(FENSTER *f)
  switch (wpe_binding_action(c, wpe_binding_style(f->ed->edopt), WPE_CTX_PREFIX_O))
  {
   case WPE_ACT_DELETE_TO_EOL:
-   if (wpe_window_locked_for_now(f)) break;
+   if (wpe_window_refuses_edit(f)) break;
    e_delete_to_end_of_row(b, s);
    e_schirm(f, 1);
    e_cursor(f, 1);
    break;
   case WPE_ACT_DELETE_WORD_LEFT:     /*  up to beginning of the word  */
-   if (wpe_window_locked_for_now(f)) break;
+   if (wpe_window_refuses_edit(f)) break;
    e_delete_word_left(b, s);
    e_schirm(f, 1);
    break;

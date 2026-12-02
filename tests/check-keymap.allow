@@ -175,6 +175,13 @@ we_edit.c:e_eingabe:WPE_RESIZE 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_eingabe:WPE_SCROLL_DOWN 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_eingabe:WPE_SCROLL_UP 2 not yet in the table, context editing (K-d1)
 we_edit.c:e_eingabe:WPE_TAB 2 not yet in the table, context editing (K-d1)
+we_edit.c:e_key_other_job:ENTF 1 not yet in the table, context editing (K-d1)
+we_edit.c:e_key_other_job:WPE_CR 2 not yet in the table, context editing (K-d1)
+we_edit.c:e_key_other_job:WPE_DC 1 not yet in the table, context editing (K-d1)
+we_edit.c:e_key_edits_text:ENTF 1 not yet in the table, context editing (K-d1)
+we_edit.c:e_key_edits_text:WPE_CR 1 not yet in the table, context editing (K-d1)
+we_edit.c:e_key_edits_text:WPE_DC 1 not yet in the table, context editing (K-d1)
+we_edit.c:e_key_edits_text:WPE_TAB 2 not yet in the table, context editing (K-d1)
 we_edit.c:e_tst_cur:AltI 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_tst_cur:AltJ 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_tst_cur:BDO 2 not yet in the table, context editing (K-d1)
@@ -267,6 +274,7 @@ we_debug.c:e_lsp_ui_semantic:* 1 not yet generated from the table, K-d1
 we_debug.c:e_scala_pin_jdk:* 2 not yet generated from the table, K-d1
 we_fl_unix.c:WpeDrawFileManager:* 5 not yet generated from the table, K-d1
 we_lsp.c:-:* 1 not yet generated from the table, K-d1
+we_prog.c:e_d_pane_takes_key:WPE_CR 2 not yet in the table, context editing (K-d1)
 we_prog.c:e_make_multifile_hint:* 1 not yet generated from the table, K-d1
 we_prog.c:e_run_with_pty:* 1 not yet generated from the table, K-d1
 we_term.c:init_cursor:* 3 not yet generated from the table, K-d1

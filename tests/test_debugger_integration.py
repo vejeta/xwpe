@@ -1198,6 +1198,78 @@ def _add_watch(w, expr):
     w.key("\r", delay=0.5)
 
 
+WINDOW_CLOSED_READ_ONLY_LINE = "Read-only window: the text is unchanged"
+RAW_DELETE = "\033[3~"
+
+
+def _pane_key_did_not_refuse(w):
+    """A pane's own key never turns into the read-only edit refusal."""
+    assert WINDOW_CLOSED_READ_ONLY_LINE not in _screen(w), _screen(w)
+
+
+# @scenario SC-window-closed-05
+def test_delete_removes_the_selected_watch_without_an_edit_refusal(tmp_path):
+    """Del belongs to Watches: it removes the entry instead of editing text."""
+    _need("gcc", "gdb")
+    with _c_session(tmp_path) as w:
+        _start_c_session(w)
+        _add_watch(w, "x")
+        assert _wait_for(w, lambda: _watch_row(w, "x") is not None,
+                         STEP_TIMEOUT_S), _screen(w)
+        w.key(RAW_DELETE, delay=0.5)
+        _pane_key_did_not_refuse(w)
+        assert _wait_for(w, lambda: _watch_row(w, "x") is None,
+                         STEP_TIMEOUT_S), \
+            "Del should remove the watch:\n%s" % _screen(w)
+
+
+# @scenario SC-window-closed-05
+def test_enter_opens_the_watch_edit_dialog_without_an_edit_refusal(tmp_path):
+    """Enter in Watches opens the entry's dialog, even though the pane is closed."""
+    _need("gcc", "gdb")
+    with _c_session(tmp_path) as w:
+        _start_c_session(w)
+        _add_watch(w, "x")
+        assert _wait_for(w, lambda: _watch_row(w, "x") is not None,
+                         STEP_TIMEOUT_S), _screen(w)
+        w.key("\r", delay=0.8)
+        _pane_key_did_not_refuse(w)
+        assert _wait_for(w, lambda: "Add Watch" in _screen(w), STEP_TIMEOUT_S), \
+            "Enter should open the watch edit dialog:\n%s" % _screen(w)
+
+
+# @scenario SC-window-closed-05
+def test_enter_follows_a_stack_frame_without_an_edit_refusal(tmp_path):
+    """Enter on a caller frame follows it rather than inserting a line break."""
+    _need("gcc", "gdb")
+    with _c_session(tmp_path) as w:
+        _stop_in_the_function(w, C_CALLEE_LINE, START_TIMEOUT_S)
+        w.key(CTRL_G, "k", delay=0.5)
+        assert _wait_for(w, lambda: len(_stack_frames(w)) >= 2, STEP_TIMEOUT_S), \
+            "Ctrl-G K should list both frames:\n%s" % _screen(w)
+        w.key(DOWN, delay=0.4)
+        w.key("\r", delay=0.8)
+        _pane_key_did_not_refuse(w)
+        assert _wait_for(w, lambda: _mark_line(w) == C_NEXT_LINE,
+                         STEP_TIMEOUT_S), \
+            "Enter should follow the caller to line %d (mark on %s):\n%s" \
+            % (C_NEXT_LINE, _mark_line(w), _screen(w))
+
+
+# @scenario SC-window-closed-05
+def test_enter_in_empty_messages_says_nothing(tmp_path):
+    """Messages owns Enter on 'No Messages': no error to follow, no refusal."""
+    _need("gcc", "gdb")
+    with _c_session(tmp_path) as w:
+        w.menu(ALT.WINDOW, "m", delay=0.5)
+        assert _wait_for(w, lambda: "No Messages" in _screen(w), STEP_TIMEOUT_S), \
+            "Messages should be empty at the start:\n%s" % _screen(w)
+        before = _screen(w)
+        w.key("\r", delay=0.5)
+        _pane_key_did_not_refuse(w)
+        assert _screen(w) == before, _screen(w)
+
+
 # A C program with a function whose name is longer than the debugger
 # readers' buffers (E_D_LINE_MAX, PATH_MAX + 512 bytes, and twice that for
 # the reader of a run or a step): gdb prints a watch on a pointer to it, its

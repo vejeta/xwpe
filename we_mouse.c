@@ -1015,13 +1015,13 @@ int e_edt_mouse(int c, FENSTER *f)
   else if (e_mouse.y == f->a.y) e_eck_mouse(f, 0);
   else if (e_mouse.y == f->e.y && e_mouse.x > f->a.x + 4 &&
     e_mouse.x < f->a.x + 14) ret = AltG;
-  else if (e_mouse.y == f->e.y && e_mouse.x == f->a.x + 15 && f->ins != 8)
+  else if (e_mouse.y == f->e.y && e_mouse.x == f->a.x + 15 && !wpe_window_read_only(f))
   {
    if (f->ins & 1) f->ins &= ~1;
    else f->ins |= 1;
    e_pr_filetype(f);
   }
-  else if (e_mouse.y == f->e.y && e_mouse.x == f->a.x + 16 && f->ins != 8)
+  else if (e_mouse.y == f->e.y && e_mouse.x == f->a.x + 16 && !wpe_window_read_only(f))
   {
    if (f->ins & 2) f->ins &= ~2;
    else f->ins |= 2;

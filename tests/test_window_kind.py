@@ -665,6 +665,12 @@ def test_a_file_named_like_a_pane_is_edited_and_saved_as_a_file(tmp_path, name):
         "the user's file named %s was taken for the editor's own window" % name
 
 
+def _above_the_status_row(screen):
+    """The screen without its last row, where the editor says why a key was
+    refused; everything a pane's action would change is above it."""
+    return "\n".join(screen.split("\n")[:-1])
+
+
 # K18D
 @pytest.mark.parametrize("name", [
     pytest.param("Watches", id="Watches"),
@@ -677,7 +683,9 @@ def test_enter_in_a_read_only_file_named_like_a_pane_does_not_act_as_the_pane(
     row under the cursor: the Watches pane asks for the expression, Messages
     jumps to the error.  A read-only file of the user's that carries the same
     name is locked too, and Enter there must do nothing at all: no box, no
-    new window, the file as it was.  Red while the title decides."""
+    new window, the file as it was.  The status row may say the file is
+    read-only (the closed-window owner says so for every refused key), so the
+    screen is compared above that row.  Red while the title decides."""
     path = tmp_path / name
     path.write_text(USER_NOTES)
     path.chmod(0o444)
@@ -686,10 +694,10 @@ def test_enter_in_a_read_only_file_named_like_a_pane_does_not_act_as_the_pane(
         w.key(ALT_1, delay=0.8)
         assert wait_screen(w, USER_NOTES.strip(), tmo=OPEN_WAIT_S), \
             screen_text(w)
-        before = screen_text(w)
+        before = _above_the_status_row(screen_text(w))
         w.key(ENTER, delay=0.8)
         assert w.alive(), "the editor died on Enter in a file named %s" % name
-        after = screen_text(w)
+        after = _above_the_status_row(screen_text(w))
         assert after == before, \
             "Enter in the user's read-only file named %s acted as the pane:\n" \
             "%s\n--- before:\n%s" % (name, after, before)

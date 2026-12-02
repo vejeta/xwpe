@@ -138,7 +138,9 @@ reply streams cancels that turn. Esc leaves the pane armed: the pane says
 returns to the file window. The text of the window that is waiting is
 locked, and its status row says so: the reply is written back over the lines
 that were sent, so a keystroke accepted meanwhile would be offered back to you
-as a change to revert. Asking for a second action while one runs does not
+as a change to revert. This temporary lock does not make the file read-only:
+Insert, Alt-J and the two mode toggles on the window frame still work.
+Asking for a second action while one runs does not
 refuse it: it is queued, the pane says so, and it starts by itself when the
 running one ends. Edit, Complete and Multi-file edit work on a file window
 only: asked from the pane itself, from Messages or from a read-only viewer they

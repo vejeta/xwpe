@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Typing, Backspace, Del, Enter, Tab and the Borland deletion keys in a
+  read-only file, Help, Messages or the clipboard viewer now say once why the
+  text is unchanged; a bracketed paste says once for the whole paste.  Help
+  Backspace and Enter still navigate, and Messages, Watches and Stack keep
+  their Enter and Del jobs without a read-only refusal.  Insert and Alt-J also
+  keep changing the typing modes of a writable file while its assistant reply
+  is pending, instead of treating the temporary text lock as read-only.
 * Ctrl-W in the assistant's multi-line composer now cancels it: nothing is
   sent, no Esc is needed, and the next key goes to the window that was under
   the composer.  The composer used to read its own window after the close

@@ -5305,6 +5305,38 @@ int e_d_car_ret(FENSTER *f)
  return(0);
 }
 
+/**
+ * e_d_pane_takes_key - Give Enter and Del to the Messages, Watches or Stack
+ * pane the user is looking at, even though that pane's text is read-only.
+ * @f: the window that received the key; @c: Enter or a delete-character key.
+ *
+ * Ownership comes from the pane, not from the job's result: Enter on an empty
+ * Messages pane is still handled and stays silent.
+ * Return: 1 when this pane owns the key.
+ */
+int e_d_pane_takes_key(FENSTER *f, int c)
+{
+ int owns_enter = e_window_pane(f) == WPE_PANE_MESSAGES;
+
+#ifdef DEBUGGER
+ owns_enter = owns_enter || e_window_pane(f) == WPE_PANE_WATCHES ||
+   e_window_pane(f) == WPE_PANE_STACK;
+#endif
+ if (c == WPE_CR && owns_enter)
+ {
+  e_d_car_ret(f);
+  return(1);
+ }
+#ifdef DEBUGGER
+ if (c != WPE_CR && e_window_pane(f) == WPE_PANE_WATCHES)
+ {
+  e_d_is_watch(c, f);
+  return(1);
+ }
+#endif
+ return(0);
+}
+
 int e_line_read(int n, char *s, int max)
 {
  int i, ret = 0;

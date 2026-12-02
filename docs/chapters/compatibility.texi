@@ -692,6 +692,15 @@ read-only and the clipboard viewer: @kbd{Ctrl-K I} indented it,
 are now refused there and the status row says so, because the window
 says it cannot be changed.
 
+Typing, @key{Backspace}, @key{Del}, @key{Enter}, @key{Tab} and Borland's
+deletion keys likewise say @samp{Read-only window: the text is unchanged}
+instead of failing silently; one bracketed paste says it once.
+A key's other job still runs: @key{Backspace} and @key{Enter} navigate Help,
+@key{Enter} follows a message or a Stack frame and opens a watch for editing,
+and @key{Del} removes a watch.  The Insert and Alt-J mode toggles are refused
+only in a read-only window, not in a writable file temporarily waiting for
+an assistant reply.
+
 @item Ctrl-O E
 The original put the help file's end-of-page mark on an empty row without
 a line break, so the screen showed it on a line of its own while the file

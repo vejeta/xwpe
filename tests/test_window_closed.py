@@ -14,12 +14,15 @@ import os
 import sys
 import time
 
+import pytest
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 from build_config import requires  # noqa: E402
-from edit_model.oracle import ENTER, ESC, EditSession, alt  # noqa: E402
+from edit_model.oracle import (BACKSPACE, DELETE, DOWN, ENTER, ESC, HOME,
+                               INSERT, TAB, EditSession, alt, ctrl)  # noqa: E402
 from host_tools import needs  # noqa: E402
 
 READ_ONLY_LINE = "Read-only window: the text is unchanged"
@@ -191,3 +194,152 @@ def test_a_man_page_window_is_read_only_by_its_nature(tmp_path):
         d = s.send([alt("h"), "t"], timeout=30)
         assert any("WC-BODY-MARKER" in r for r in s.display()), s.display()
         assert d.win is not None and d.win.ro == 1, d.raw
+
+
+# ---- Pass B: the key's other job comes before the one refusal ask ---------
+
+F1 = "\033OP"
+PASTE_END = ESC + "[201~"
+CLOSED_WINDOWS = ("file", "help", "messages", "clipboard")
+CLOSED_SEED = "one\ntwo\nthree\n"
+
+
+def _open_closed_window(s, kind):
+    """Open one of the four closed windows and return its answering dump."""
+    if kind == "file":
+        return s.last
+    if kind == "help":
+        return s.send([F1])
+    if kind == "messages":
+        return s.send([alt("w"), "m"])
+    if kind == "clipboard":
+        return s.send([ctrl("k"), "x", ctrl("c"), alt("y")])
+    raise AssertionError("unknown closed window %r" % kind)
+
+
+def _closed_session(tmp_path, kind, style="borland"):
+    """An editor waiting in the requested closed window."""
+    env = {"XWPE_KEYS": style}
+    file_mode = 0o444 if kind == "file" else None
+    s = EditSession(str(tmp_path), CLOSED_SEED, filename="t.txt",
+                    file_mode=file_mode, env_extra=env)
+    d = _open_closed_window(s, kind)
+    assert d.win is not None and d.win.ro == 1, d.raw
+    assert d.ctx == "edit", d.raw
+    return s
+
+
+def _send_count(s, keys):
+    """Send one command, adding the lines said by each of its keys."""
+    said = 0
+    for key in keys:
+        said += s.send([key]).says
+    return said
+
+
+def _assert_refused(s, keys, before):
+    """One command says why once and leaves its closed window alone."""
+    said = _send_count(s, keys)
+    d = s.last
+    assert said == 1, "the command said %d lines:\n%s" % (said, d.raw)
+    assert READ_ONLY_LINE in _status_row(s), s.display()
+    assert d.win.text_rows() == before, d.raw
+    assert d.ctx == "edit", d.raw
+
+
+# @scenario SC-window-closed-01
+@pytest.mark.parametrize("kind", CLOSED_WINDOWS)
+@pytest.mark.parametrize("style,key", [("borland", "Q"), ("modern", "Q"),
+                                      ("borland", "λ")],
+                         ids=["borland-letter", "modern-letter", "utf8"])
+def test_a_typed_character_in_a_closed_window_says_read_only_once(
+        tmp_path, kind, style, key):
+    """Typing is an edit in every closed window, in either key style."""
+    with _closed_session(tmp_path, kind, style) as s:
+        _assert_refused(s, [key], s.last.win.text_rows())
+
+
+# @scenario SC-window-closed-02
+@pytest.mark.parametrize("kind", CLOSED_WINDOWS)
+@pytest.mark.parametrize("key", [BACKSPACE, DELETE, ENTER, TAB],
+                         ids=["backspace", "delete", "enter", "tab"])
+def test_a_raw_edit_key_in_a_closed_window_says_read_only_once(tmp_path, kind, key):
+    """The raw deletion and insertion keys ask the owner exactly once."""
+    if kind == "help" and key in (BACKSPACE, ENTER):
+        pytest.skip("Help's Backspace and Enter have their navigation row")
+    if kind == "messages" and key == ENTER:
+        pytest.skip("Messages Enter has its empty-pane row")
+    with _closed_session(tmp_path, kind) as s:
+        _assert_refused(s, [key], s.last.win.text_rows())
+
+
+# @scenario SC-window-closed-03
+@pytest.mark.parametrize("kind", CLOSED_WINDOWS)
+@pytest.mark.parametrize("keys", [
+    [ctrl("y")], [ctrl("t")], [ctrl("z")],
+    [ctrl("o"), "y"], [ctrl("o"), "t"],
+], ids=["ctrl-y", "ctrl-t", "ctrl-z", "ctrl-o-y", "ctrl-o-t"])
+def test_a_line_delete_in_a_closed_window_says_read_only_once(tmp_path, kind, keys):
+    """Borland's line and word deletions cannot silently change a closed view."""
+    with _closed_session(tmp_path, kind) as s:
+        _assert_refused(s, keys, s.last.win.text_rows())
+
+
+# @scenario SC-window-closed-12
+def test_help_enter_and_backspace_do_their_navigation_jobs_silently(tmp_path):
+    """Enter follows a Help link and Backspace returns, with no edit refusal."""
+    workdir = str(tmp_path)
+    page = ("\x01target\x05 first link\n\nFIRST-PAGE-MARKER\n\x06\n"
+            "\x02target\x05 Target title\nTARGET-PAGE-MARKER\n\x06\n")
+    with open(os.path.join(workdir, "help.xwpe"), "w") as fh:
+        fh.write(page)
+    with EditSession(workdir, CLOSED_SEED, filename="t.txt",
+                     env_extra={"XWPE_LIB": workdir}) as s:
+        d = s.send([F1, DOWN, HOME, ENTER])
+        assert d.says == 0, d.raw
+        assert any("TARGET-PAGE-MARKER" in row for row in s.display()), s.display()
+        d = s.send([BACKSPACE])
+        assert d.says == 0, d.raw
+        assert any("FIRST-PAGE-MARKER" in row for row in s.display()), s.display()
+        assert READ_ONLY_LINE not in _status_row(s), s.display()
+
+
+# @scenario SC-window-closed-12
+@pytest.mark.parametrize("kind", CLOSED_WINDOWS)
+def test_insert_in_a_closed_window_leaves_the_mode_and_says_nothing(tmp_path, kind):
+    """Insert neither unlocks a closed window nor turns its other job into an edit."""
+    with _closed_session(tmp_path, kind) as s:
+        before = s.last.win.ins
+        d = s.send([INSERT])
+        assert d.win.ins == before, d.raw
+        assert d.says == 0, d.raw
+        assert d.ctx == "edit", d.raw
+
+
+# @scenario SC-window-closed-04
+def test_a_complete_long_paste_into_a_read_only_file_says_once(tmp_path):
+    """One bracketed paste says once, however long, and the next key answers."""
+    body = "x" * 2000
+    with _closed_session(tmp_path, "file") as s:
+        before = s.last.win.text_rows()
+        d = s.send([PASTE_BEG + body[0]])
+        assert d.says == 1, "the paste said %d lines:\n%s" % (d.says, d.raw)
+        said = sum(s.send([key]).says for key in body[1:])
+        assert said == 0, "the rest of the paste said %d lines" % said
+        assert s.last.win.text_rows() == before, s.last.raw
+        d = s.send([PASTE_END + "Q"])
+        assert d.says == 1, "the next key said %d lines:\n%s" % (d.says, d.raw)
+        assert d.win.text_rows() == before, d.raw
+        assert d.ctx == "edit", d.raw
+
+
+# @scenario SC-window-closed-12
+def test_enter_in_empty_messages_does_its_pane_job_without_a_refusal(tmp_path):
+    """Messages owns Enter even with no error to follow, and says nothing."""
+    with _closed_session(tmp_path, "messages") as s:
+        before = s.last.win.text_rows()
+        d = s.send([ENTER])
+        assert d.says == 0, d.raw
+        assert d.win.text_rows() == before, d.raw
+        assert d.ctx == "edit", d.raw
+        assert READ_ONLY_LINE not in _status_row(s), s.display()
