@@ -12,6 +12,7 @@
 #include <string.h>
 #include "Xwpe.h"
 #include "WeExpArr.h"
+#include "linebuf.h"
 
 static int failures;
 
