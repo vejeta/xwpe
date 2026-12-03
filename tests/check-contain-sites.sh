@@ -172,10 +172,20 @@ scan_bind_sites() {
 }
 # scan_outside PATTERN ALLOWED : the lines of a blanked file that match the
 # pattern inside a function whose header does not match ALLOWED.  A function's
-# own header line is never a use of it.
+# own header line is never a use of it.  A one-line definition (header and
+# body on the same line) counts as inside that function.
 scan_outside() {
   awk -F: -v pat="$1" -v ok="$2" '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line) }
-    line ~ /^(static|int|void|const|char)[^;]*\(/ && line !~ /;[[:space:]]*$/ { fn = line; next }
+    line ~ /^(static|int|void|const|char)[^;]*\(/ && line !~ /;[[:space:]]*$/ {
+      fn = line
+      # If this is a one-line function (contains {), check the body part
+      if (line ~ /{/) {
+        body = line
+        sub(/.*{/, "", body)
+        if (body ~ pat && fn !~ ok) print $0
+      }
+      next
+    }
     line ~ pat { if (fn !~ ok) print $0 }'
 }
 # Rule 25: the journal of a run has one owner.  It is written by
@@ -824,6 +834,7 @@ hookoldside|scan_hook_old_side|c->old_text = NULL;|ws_hook_trust_old
 hookroomread|scan_hook_room_read|if (!r->raw) return -1;|ws_hook_room_changes
 hookroomread|scan_hook_room_read|r->blobs = answers[1].text;|ws_hook_take_answers
 hookroomread|scan_hook_room_read|free(r->raw);|ws_hook_run_free
+hookroomread|scan_hook_room_read|return r->hookexit != NULL;|ws_hook_room_changes
 hookcachehost|scan_hook_cache_host|ok = contain_hook_cache_host(c, host, sizeof host);|contain_hook_caches_show
 hookcachehost|scan_hook_cache_host|ok = contain_hook_cache_host(c, host, sizeof host);|contain_plan_env_hook_caches
 EOF
