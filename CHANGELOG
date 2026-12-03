@@ -29,7 +29,6 @@ Bugs fixed in 1.6.x:
   stays hollow and the status row says which debugger cannot be told which
   file name; Go to cursor then leaves the program stopped.  One function
   writes every such place for every debugger.
-<<<<<<< HEAD
 * A resize no longer ends the wait for Enter after a command on the terminal
   or the User Screen: the command's output stays until you press a key, the
   editor then comes back whole at the new size, and a cursor key pressed to
@@ -39,14 +38,12 @@ Bugs fixed in 1.6.x:
   thumb being dragged goes on following the pointer on the resized window's
   track instead of losing the new size.  The graphical User Screen still
   closes on a resize.
-=======
 * Starting the debugger in a terminal window of its own no longer takes a
   cut or empty terminal name when a signal interrupts the editor while it
   reads the name, and no longer waits for ever for a helper that sends
   nothing: after ten seconds the start is refused with the usual message.
   One function now reads such a line from a descriptor, and a test fails
   when another reads one byte at a time by hand.
->>>>>>> c4a6ec5
 * Typing, Backspace, Del, Enter, Tab and the Borland deletion keys in a
   read-only file, Help, Messages or the clipboard viewer now say once why the
   text is unchanged; a bracketed paste says once for the whole paste.  Help
