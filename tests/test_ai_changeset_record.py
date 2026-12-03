@@ -28,7 +28,8 @@ import shutil
 import pytest
 from host_tools import needs
 from mode_premise import folder_mode_is_obeyed
-from wpe_driver import KEY_PGUP, wait_until, pane_rows, pane_text_with_history, title_row
+from wpe_driver import (KEY_PGUP, wait_until, pane_rows, pane_text_with_history,
+                        title_row, without_own_paths)
 from test_ai_changeset import (ORIG, WRITE_REPLY, HOLD_FILE, _ai_build, _auto_run, _revert_all,
                                _trace_text, _wait_trace)
 
@@ -311,7 +312,8 @@ def test_page_up_scrolls_the_pane_while_the_review_waits_for_its_key(tmp_path):
         before = [r.rstrip() for r in pane_rows(s.display(), "AI")]
         s.key(KEY_PGUP, delay=0.8)
         after = [r.rstrip() for r in pane_rows(s.display(), "AI")]
-        waiting = "changeset keep all" not in _trace_text(trace)
+        waiting = "changeset keep all" not in without_own_paths(
+            _trace_text(trace), tmp_path)
     assert waiting, "the key ended the review"
     assert before != after, "PgUp did not scroll the pane:\n" + "\n".join(after)
 

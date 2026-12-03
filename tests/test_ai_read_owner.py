@@ -33,7 +33,7 @@ import pytest
 
 from test_ai_changeset import (_ai_build, _auto_run, _revert_all, _trace_text,
                                ORIG, WRITE_REPLY)
-from wpe_driver import pane_text_with_history
+from wpe_driver import pane_text_with_history, without_own_paths
 
 pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
 
@@ -91,7 +91,8 @@ def test_a_run_over_a_plain_folder_keeps_the_images_the_other_rows_expect(tmp_pa
     """The control: nothing odd in the folder, nothing left out, and the number
     of images the other rows compare with."""
     pane, after, txt, alive = _left_out_run(tmp_path, lambda d: None, [LEFT_OUT])
-    assert LEFT_OUT not in pane, "a plain folder had a file left out:\n" + pane
+    assert LEFT_OUT not in without_own_paths(pane, tmp_path), \
+        "a plain folder had a file left out:\n" + pane
     assert _images_kept(txt) == PLAIN_RUN_IMAGES, txt
     assert after == ORIG and alive
 
@@ -152,7 +153,8 @@ def test_a_folder_called_like_a_source_file_is_not_a_file_of_the_scope(tmp_path)
     it (an empty one, read from a folder) is kept and nothing is left out."""
     pane, after, txt, alive = _left_out_run(
         tmp_path, lambda d: os.mkdir(d / "d.c"), [LEFT_OUT])
-    assert LEFT_OUT not in pane, "the pane left out a folder as if it were a file:\n" + pane
+    assert LEFT_OUT not in without_own_paths(pane, tmp_path), \
+        "the pane left out a folder as if it were a file:\n" + pane
     assert _images_kept(txt) == PLAIN_RUN_IMAGES, \
         "the folder d.c got a before image:\n" + txt
     assert after == ORIG, "the revert did not put t.c back: %r" % after

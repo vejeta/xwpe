@@ -18,7 +18,8 @@ import time
 
 import pytest
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, contain_word
+from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
+                        contain_word, without_own_paths)
 
 SEED = "int main(void){return 0;}\n"
 ESC = "\033"
@@ -221,7 +222,7 @@ def test_no_review_opens_under_ask(tmp_path):
     assert (tmp_path / "out.txt").read_text() == "hello\n"
     assert "a = keep all" not in text, text
     assert "checkpoint" not in text and "checkpoint" not in txt, txt
-    assert "changeset" not in txt, txt
+    assert "changeset" not in without_own_paths(txt, tmp_path), txt
 
 
 # @scenario SC-ai-agent-39

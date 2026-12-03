@@ -439,6 +439,23 @@ def row_with(session, needle):
     return next((r for r in session.display() if needle in r), "")
 
 
+def without_own_paths(text, tmp_path):
+    """``text`` with the run's own folder prefix taken out, for an absence check.
+
+    A trace line or a pane row names files by absolute path, and the folder
+    pytest made for the run is named by whoever started it (``--basetemp``,
+    a scratch folder called after the feature under test).  A check that a word
+    does NOT appear then fails on the folder's name, not on the editor's
+    behaviour.  Only the prefix ``tmp_path.parent`` (the folder the run's
+    workspace, trace and state folders all sit in), in its given and resolved
+    spelling, is removed; everything the editor wrote after it is kept, so the
+    check still sees every word the editor produced."""
+    prefixes = {str(tmp_path.parent), os.path.realpath(str(tmp_path.parent))}
+    for prefix in sorted(prefixes, key=len, reverse=True):
+        text = text.replace(prefix, "")
+    return text
+
+
 def title_pos(session, title):
     """(row, col) of ``title`` on the screen, or None.  A dialog's title sits
     on its top border, so this is where the box IS; compare two readings to

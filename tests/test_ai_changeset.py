@@ -20,7 +20,7 @@ import time
 import pytest
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, pane_text_with_history, \
-    wait_deadline, wait_screen, wait_until
+    wait_deadline, wait_screen, wait_until, without_own_paths
 from mode_premise import special_bits_settable, workdir_in_my_group
 from seen_premise import reports_birth_time
 from seen_reuse import fs_type, make_folder_with_number
@@ -143,7 +143,8 @@ def test_ai_changeset_esc_at_the_top_keeps_all(tmp_path):
     txt, t, _shown = _run(tmp_path, "\033")
     assert "changeset n=1" in txt, txt
     assert "changeset keep all" in txt, txt
-    assert "changeset revert" not in txt, "Esc reverted the change:\n" + txt
+    assert "changeset revert" not in without_own_paths(txt, tmp_path), \
+        "Esc reverted the change:\n" + txt
     assert "return 99" in t.read_text(), \
         "Esc at the review took the change away:\n" + t.read_text()
 
@@ -468,7 +469,7 @@ def test_ai_checkpoint_without_a_before_image_offers_no_revert(tmp_path):
     assert "ALL changes reverted" not in disp, \
         "the screen claims a revert that cannot happen:\n" + disp
 
-    assert "changeset" not in txt, \
+    assert "changeset" not in without_own_paths(txt, tmp_path), \
         "a review opened over a checkpoint that holds no before image:\n" + txt
     assert not _lying_revert_lines(txt), \
         "the trace claims a revert that did not happen:\n" + txt
@@ -1428,7 +1429,8 @@ def test_tracked_file_replaced_by_link_to_outside(tmp_path):
         "the revert wrote into a file outside the workspace:\n" + victim.read_text()
     assert not os.path.islink(t) and t.read_text() == ORIG, \
         "t.c is not the committed file again"
-    assert "changeset revert failed" not in _trace_text(trace), _trace_text(trace)
+    assert "changeset revert failed" not in without_own_paths(
+        _trace_text(trace), tmp_path), _trace_text(trace)
 
 
 # @scenario SC-write-owner-H2a-17

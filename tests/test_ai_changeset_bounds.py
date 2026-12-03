@@ -17,7 +17,8 @@ import subprocess
 import pytest
 from host_tools import needs
 from wpe_driver import (ALT, FRAME_HLINE_RUN, WPE_BIN, WpeSession, pane_rows,
-                        pane_text_with_history, title_row, wait_screen, wait_until)
+                        pane_text_with_history, title_row, wait_screen, wait_until,
+                        without_own_paths)
 from test_ai_changeset import (CHANGED_LINE, ORIG, TEN_CHANGED, TWENTY, U_ORIG,
                                _git_commit, _git_repo, _trace_text, _wait_trace,
                                _wait_trace_drained)
@@ -158,7 +159,7 @@ def test_an_approved_write_under_ask_leaves_no_changeset(tmp_path):
         "the trace does not show the write:\n" + txt
     assert "changeset n=" not in txt, \
         "a review opened over writes that were each approved:\n" + txt
-    assert "=== AI changeset" not in "\n".join(rows), \
+    assert "=== AI changeset" not in without_own_paths("\n".join(rows), tmp_path), \
         "Messages carries the review's header:\n" + "\n".join(rows)
     assert alive, "an approved write under ask ended the editor"
 
@@ -568,6 +569,6 @@ def test_a_refused_checkpoint_says_the_folder_and_promises_no_revert(tmp_path):
         "the pane still promises a revert that cannot happen:\n" + text
     assert "ALL changes reverted" not in disp, \
         "the screen claims a revert that cannot happen:\n" + disp
-    assert "changeset" not in _trace_text(trace), \
+    assert "changeset" not in without_own_paths(_trace_text(trace), tmp_path), \
         "a review opened over a checkpoint that holds nothing:\n" + _trace_text(trace)
     assert alive, "a checkpoint that could not be saved ended the editor"
