@@ -2028,12 +2028,12 @@
 
      <Tab>
           If <Tab> is entered in front of the first visible char-
-          acter the whole line is indented like the previous one.
-          If the cursor is placed behind  this  column  then  the
-          line is indented N characters more than the previous. N
-          is the number entered for  the  Tabstops  in  the  menu
-          editor-options.  If  the  cursor  is placed behind this
-          position or  between  visible  characters  a  <Tab>  is
+          acter, or behind the last one, blanks are put in at the
+          cursor up to the column where the nearest line above
+          with text starts. If the cursor is already there, up to
+          N more columns. N is the number entered for Auto Ind.
+          Col. in the editor-options (3 by default), not the
+          Tabstops. Anywhere else, or past that, a <Tab> is
           inserted.
 
      <Backspace>

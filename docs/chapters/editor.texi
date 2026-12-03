@@ -543,10 +543,12 @@ The new line is indented to the beginning column of the previous line.
 
 @item Tab
 If @key{Tab} is entered before the first visible character on the line,
-the entire line is indented to match the previous line.  If the cursor
-is past that column, the line is indented N characters beyond the
-previous line (where N is the Tab Stops setting).  If the cursor is
-between visible characters, a literal tab is inserted.
+or behind the last one, blanks are put in at the cursor up to the column
+where the nearest line above that has text starts.  If the cursor is
+already at that column, the blanks go up to N columns further (where N
+is the Auto Ind.@: Col.@: setting, 3 by default, not the Tab Stops).  The
+blanks behind the cursor are taken off.  Between visible characters, or
+past that column, a literal tab is inserted.
 
 @item Backspace
 If entered before the first visible character on a line, the line is
