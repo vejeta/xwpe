@@ -145,3 +145,8 @@ T2|we_ai_ws.c|ws_stage_put_link|target|1|open|unclassified
 T3|we_ai_ws.c|ws_state_folder_make|path|1|open|unclassified
 T3|we_ai_ws.c|ws_strip_name_slash|out|2|open|unclassified
 T3|we_ai_ws.c|ws_strip_slash|d|1|open|unclassified
+T3|we_ai.c|ai_temperature_format|buf|1|fixed|drops trailing zeros of a number printed as at most AI_TEMPERATURE_TEXT_MAX digits; no model text
+T2|we_ai.c|ai_profile_got|why|1|fixed|stores the NUL that empties the reason; the reason text goes through the bounded display formatter
+T3|we_ai.c|ai_mock_usage_text|out|1|fixed|stores a NUL on the mock's usage line, built from two numbers and a fixed word; no model text
+T2|we_ai_ui.c|ai_spin_gauge|out_part|1|fixed|stores the NUL that empties the gauge part; the part is a token count in a fixed phrase
+T3|we_ai_ui.c|ai_status_ctx_text|buf|1|fixed|stores the NUL that empties the window field, which is a short token count in a fixed phrase
