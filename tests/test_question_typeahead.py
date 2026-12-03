@@ -319,6 +319,28 @@ def test_a_y_typed_before_a_command_approval_does_not_allow_it(tmp_path):
         h.wait(lambda: h.made("ran.txt"), "the allowed command to run")
 
 
+# A command too long for the pane's question: it is asked in the paging box.
+BOX_CMD_FILLER_COUNT = 115
+BOX_CMD_REPLY = ("TOOL run_command echo ran > ran.txt" + "; true" * BOX_CMD_FILLER_COUNT
+                 + "\n@@TURN@@DONE ran it")
+
+
+# @scenario SC-question-typeahead-05
+def test_a_y_typed_before_a_command_approval_box_does_not_allow_it(tmp_path):
+    """R4 (box): a command asked in the paging box is a question too; a y
+    typed before it was drawn is dropped, and a y after it runs it."""
+    with Held(tmp_path, BOX_CMD_REPLY, "approve", policy="ask") as h:
+        h.start_run("run it")
+        h.type_ahead("y")
+        h.release()
+        h.wait(lambda: "ask approve dropped=1" in h.ui(),
+               "the box to drop the typed y")
+        h.wait(lambda: "Allow this command?" in h.screen(), "the box on the screen")
+        assert not h.made("ran.txt"), "the typed y allowed the command"
+        h.press("y")
+        h.wait(lambda: h.made("ran.txt"), "the allowed command to run")
+
+
 # @scenario SC-question-typeahead-06
 def test_a_y_typed_before_a_write_approval_does_not_allow_it(tmp_path):
     """R4 (write): the write confirmation box is a question too."""

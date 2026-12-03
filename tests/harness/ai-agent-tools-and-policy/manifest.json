@@ -1642,21 +1642,21 @@
    "id": "SC-ai-agent-109",
    "requirement": "The permission dial",
    "layer": "ncurses",
-   "test": "tests/test_ai_approval_whole.py::test_a_command_starting_above_the_pane_is_refused_and_nothing_runs",
+   "test": "tests/test_ai_approval_whole.py::test_a_command_starting_above_the_pane_is_asked_in_the_box_and_runs_on_y",
    "status": "new"
   },
   {
    "id": "SC-ai-agent-109",
    "requirement": "The permission dial",
    "layer": "ncurses",
-   "test": "tests/test_ai_approval_whole.py::test_a_tail_the_question_hid_is_not_run_by_y",
+   "test": "tests/test_ai_approval_whole.py::test_a_tail_the_old_question_hid_is_in_the_box_before_y_runs_it",
    "status": "new"
   },
   {
    "id": "SC-ai-agent-109",
    "requirement": "The permission dial",
    "layer": "ncurses",
-   "test": "tests/test_ai_approval_whole.py::test_a_refused_command_does_not_wait_for_a_key",
+   "test": "tests/test_ai_approval_whole.py::test_a_command_asked_in_the_box_and_denied_runs_nothing",
    "status": "new"
   },
   {

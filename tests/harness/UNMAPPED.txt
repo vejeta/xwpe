@@ -29,7 +29,10 @@ tests/test_ai_prompt.py
 tests/test_ai_tls.py
 tests/test_ai_tool_feedback.py
 tests/test_ai_tool_line.py
+tests/test_ai_tool_line_asked.py
 tests/wayland/test_ai_agent_write.py
 tests/wayland/test_ai_resize.py
+tests/wayland/test_ai_tool_line_asked.py
 tests/x11/test_ai_agent_write.py
 tests/x11/test_ai_resize.py
+tests/x11/test_ai_tool_line_asked.py

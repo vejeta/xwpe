@@ -4,9 +4,9 @@ Under the ask dial the pane asks "APPROVE?  <command>" and y runs the command.
 The pane cannot scroll while it waits for the answer, so a command whose first
 rows lie above the top of the pane, or whose end is cut by the question's own
 line, was approved by a y that covered text nobody had read.  The question is
-now put only when the whole of it, with its keys line, is in view; otherwise
-nothing is asked, nothing runs, and the pane and the model get one sentence
-that names the size.
+put in the pane only when the whole of it, with its keys line, is in view;
+otherwise it is asked in the paging box, which takes y only after its last row
+was on the screen (tests/test_ai_tool_line_asked.py holds the paging rows).
 """
 import os
 import subprocess
@@ -91,33 +91,49 @@ def test_a_command_that_fits_the_pane_is_asked_and_runs_on_y(tmp_path):
     assert "approval refused" not in txt, txt
 
 
-# @scenario SC-ai-agent-17
-def test_a_command_starting_above_the_pane_is_refused_and_nothing_runs(tmp_path):
-    asked, screen, txt = _run_command_turn(tmp_path, ABOVE_PANE_BYTES, "y")
-    assert not asked, "the question was put:\n" + screen
-    assert "the command is %d bytes" % ABOVE_PANE_BYTES in screen, screen
-    assert REFUSED_WORDS in txt, txt
-    assert not (tmp_path / "seen").exists(), "the command ran"
-    assert not (tmp_path / "tail").exists(), "the tail ran"
-    assert "TOOL ERROR: the command is %d bytes" % ABOVE_PANE_BYTES in txt, txt
+BOX_TITLE = "Allow this command?"
+
+
+def _asked_in_box(tmp_path, size, answer):
+    """Ask for a command of `size` bytes under ask, wait for the paging box,
+    press `answer`.  Return (the box's screen, the trace)."""
+    cmd = _command(size, "seen", "tail")
+    env = _env(tmp_path, "TOOL run_command %s@@TURN@@DONE ok" % cmd)
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        s.key("\033g"); s.key("g")
+        s.key("go"); s.key("\r", delay=1.0)
+        assert wait_screen(s, BOX_TITLE, tmo=TURN_S), "\n".join(s.display(drain=0))
+        screen = "\n".join(s.display(drain=0))
+        s.key(answer, delay=1.0)
+        wait_screen(s, "bytes", tmo=TURN_S)
+        s._drain(1.5)
+    return screen, _trace(tmp_path)
 
 
 # @scenario SC-ai-agent-17
-def test_a_tail_the_question_hid_is_not_run_by_y(tmp_path):
-    asked, screen, txt = _run_command_turn(tmp_path, HIDDEN_TAIL_BYTES, "y")
-    assert not (tmp_path / "tail").exists(), "y ran the tail nobody was shown"
-    assert not asked, "the question was put:\n" + screen
-    assert "the command is %d bytes" % HIDDEN_TAIL_BYTES in screen, screen
-    assert not (tmp_path / "seen").exists(), "the command ran"
-    assert "TOOL ERROR: the command is %d bytes" % HIDDEN_TAIL_BYTES in txt, txt
+def test_a_command_starting_above_the_pane_is_asked_in_the_box_and_runs_on_y(tmp_path):
+    screen, txt = _asked_in_box(tmp_path, ABOVE_PANE_BYTES, "y")
+    assert "(%d bytes)" % ABOVE_PANE_BYTES in screen, screen
+    assert "ZQXTAIL" in "".join(ch for ch in screen if ch.isalnum()), \
+        "y was taken with the tail of the command off screen:\n" + screen
+    assert "approval refused" not in txt, txt
+    assert (tmp_path / "seen").exists() and (tmp_path / "tail").exists(), "y did not run the command shown"
+
+
+# @scenario SC-ai-agent-17
+def test_a_tail_the_old_question_hid_is_in_the_box_before_y_runs_it(tmp_path):
+    screen, txt = _asked_in_box(tmp_path, HIDDEN_TAIL_BYTES, "y")
+    assert "ZQXTAIL" in "".join(ch for ch in screen if ch.isalnum()), \
+        "y was taken with the tail of the command off screen:\n" + screen
+    assert (tmp_path / "tail").exists(), "y did not run the command shown"
     assert "agent done" in txt, txt
 
 
 # @scenario SC-ai-agent-17
-def test_a_refused_command_does_not_wait_for_a_key(tmp_path):
-    """Nothing is asked, so the run goes on to the model's next turn by itself."""
-    asked, screen, txt = _run_command_turn(tmp_path, HIDDEN_TAIL_BYTES, None)
-    assert not asked, screen
+def test_a_command_asked_in_the_box_and_denied_runs_nothing(tmp_path):
+    screen, txt = _asked_in_box(tmp_path, HIDDEN_TAIL_BYTES, "n")
+    assert not (tmp_path / "seen").exists(), "the command ran"
+    assert not (tmp_path / "tail").exists(), "the tail ran"
     assert "agent done" in txt, txt
 
 

@@ -7895,6 +7895,56 @@ static int e_p_message_now(char *str, FENSTER *f, int sw)
  return(0);
 }
 
+/* What the screen's owner calls a line written to an engine window while a
+   box kept it from being drawn. */
+#define E_VIEW_LINE_WHAT "a line written to a report window"
+
+/**
+ * e_view_line_find - Is @data still one of the desk's windows?
+ * @data: the window a kept paint was asked for.
+ * Return: the window, or NULL when it closed meanwhile.
+ */
+static FENSTER *e_view_line_find(void *data)
+{
+ if (!WpeEditor)
+  return NULL;
+ if (!e_window_is_open(WpeEditor, (FENSTER *)data))
+  return NULL;
+ return (FENSTER *)data;
+}
+
+/**
+ * e_view_line_replay_window - Draw the window a new line was written to.
+ * @data: the window.
+ *
+ * Run by the screen's owner when nothing is in the way: at once, or after the
+ * box that was open when the line came has closed.
+ */
+static void e_view_line_replay_window(void *data)
+{
+ FENSTER *wf = e_view_line_find(data);
+
+ if (!wf)
+  return;
+ e_schirm(wf, 0);
+ e_cursor(wf, 0);
+ e_refresh();
+}
+
+/**
+ * e_view_line_replay_desk - Draw the whole desk after a line was written to
+ * one of its windows.
+ * @data: the window.
+ */
+static void e_view_line_replay_desk(void *data)
+{
+ FENSTER *wf = e_view_line_find(data);
+
+ if (!wf)
+  return;
+ e_rep_win_tree(wf->ed);
+}
+
 /**
  * e_view_append_line - Write one line at the end of a window the editor
  * writes itself, and show it.
@@ -7905,11 +7955,12 @@ static int e_p_message_now(char *str, FENSTER *f, int sw)
  * What the user gets: the language server's Doctor report and the assistant's
  * lines come into their own window as they are written, scrolled to the end,
  * without a key of the user's; the window that is asked is the one written, so
- * a file of the user's that carries the same name is never written to.
+ * a file of the user's that carries the same name is never written to.  The
+ * text is always written; while a box owns the screen it is drawn when the
+ * box closes, so a line that arrives never lands over a question.
  */
 int e_view_append_line(FENSTER *wf, char *str, int sw)
 {
- ECNT *cn = wf->ed;
  BUFFER *b;
 
  if (str[0] == '\0')
@@ -7919,13 +7970,9 @@ int e_view_append_line(FENSTER *wf, char *str, int sw)
  e_view_cursor_to_output_end(b);
  e_messages_scroll_to_bottom(wf);
  if (sw)
-  e_rep_win_tree(cn);
+  wpe_paint_request(e_view_line_replay_desk, wf, E_VIEW_LINE_WHAT);
  else
- {
-  e_schirm(wf, 0);
-  e_cursor(wf, 0);
-  e_refresh();
- }
+  wpe_paint_request(e_view_line_replay_window, wf, E_VIEW_LINE_WHAT);
  return(0);
 }
 

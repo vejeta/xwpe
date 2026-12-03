@@ -102,10 +102,13 @@ the model works):
 - **Agent (tools)** (`Alt-G g`) -- a tool-using agent: it lists/reads/greps files
   and proposes `write_file` / `run_command` steps **one at a time**, each shown
   for approval (a write is previewed as a diff; a command or web request too
-  long for the pane to show whole is not asked and not run, and the pane and
-  the model are told its size and to ask again with a shorter one; a question
-  already put ends the same way, unanswered, if keys typed ahead, a resize or
-  the view leave part of it out of sight); an unattended run takes a
+  long for the pane to show whole is asked in a paging box titled with its
+  size: `PgDn`/`PgUp` move through it, `y` and Enter do nothing until its last
+  row has been on the screen, `n`/`Esc` deny at any page, and control bytes are
+  written out visibly; a hosted engine's file-editing request shows the file's
+  name, not the new text; a question put in the pane ends unanswered, with a
+  sentence for the pane and the model, if keys typed ahead, a resize or the
+  view leave part of it out of sight); an unattended run takes a
   checkpoint first and offers a reviewable changeset at the end. A write to a
   file you have open reloads it as one **`Ctrl-U`** step, hook reformatting
   included; the pane says `Ctrl-U to undo (buffer only)` because the disk keeps

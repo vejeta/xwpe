@@ -101,10 +101,11 @@ def test_a_wide_character_command_is_counted_by_columns(tmp_path):
         wait_screen(s, KEYS, tmo=TURN_S)
         screen = "\n".join(s.display(drain=0))
         asked_whole = "APPROVE?" in screen
+        in_box = "Allow this command?" in screen and "中" in screen
         s.key("y", delay=1.0)
         s._drain(1.5)
     ran = (tmp_path / "seen").exists() or (tmp_path / "tail").exists()
-    assert not ran or asked_whole, \
+    assert not ran or asked_whole or in_box, \
         "y ran a command whose first rows were off the screen:\n" + screen
 
 

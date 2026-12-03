@@ -20,6 +20,16 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A command, URL or query the assistant asks to run that is too long for the
+  pane is now asked in a paging box (its title says how many bytes it has)
+  instead of being refused.  PgDn and PgUp move through it, n, Esc and the
+  close button deny at any page, and y and Enter do nothing until its last row
+  has been on the screen, so a y never allows a byte you were not shown.
+  Control bytes are written out visibly and a resize keeps what you have read.
+  A line the assistant writes to its pane or to a report window while a box is
+  open, such as the note that keys typed before the question were ignored, now
+  waits and is drawn when the box closes, so it no longer paints over the box
+  you are reading.
 * A reply the output limit cut is no longer taken for a whole one.  When the
   server says it stopped at the limit, the assistant does not write the half
   file or run the half tool call: an agent or plan run asks the turn again

@@ -44,6 +44,8 @@ K4|claim|the chat pane|we_ai_ui.c|ai_chat_emit_hints_once|1|the pane's key hints
 K4|claim|the assistant's turn|we_ai_ui.c|AI_CLEAR_REFUSED_LINE|1|the refusal of Clear conversation while a turn runs
 K4|loop|ai_complete_ud_free|we_ai_ui.c|ai_complete_ud_free|1|the completion review box: Esc discards
 K4|loop|ai_consent_gate|we_ai_ui.c|ai_consent_gate|1|the web-access consent box: Esc is not now
+K4|loop|ai_approval_box_ask|we_ai_ui.c|AI_APPROVAL_BOX_HINT|1|the paging approval box: Esc is deny
+K4|loop|ai_approval_box_ask|we_ai_ui.c|AI_APPROVAL_BOX_FREE_HINT|1|the paging approval box while y is closed: Esc is deny
 K4|loop|ai_diff_confirm_write|we_ai_ui.c|AI_WRITE_BOX_HINT|1|the write confirmation box: Esc is deny
 K4|loop|ai_mp_key_listing|we_ai_ui.c|ai_listing_wait_line|2|the model list's own wait: Esc closes the list
 K4|loop|ai_mp_key_listing|we_ai_ui.c|AI_MP_EARLY_LINE|1|the model list before it has anything to show

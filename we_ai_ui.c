@@ -583,16 +583,27 @@ static const ai_ready_words ai_ready_words_chat =
 static int ai_task_ready(FENSTER *f, ai_launch_fn launch, const char *goal,
                          const ai_ready_words *words);
 
+/* What the screen's owner calls the pane's repaint in its trace, and the
+   repaint it runs once a box that kept it waiting has closed (below). */
+#define AI_PANE_PAINT_WHAT "the assistant's pane"
+static void ai_pane_paint_replay(void *data);
+
 /**
  * ai_pane_show - Repaint the pane after its lines or roles changed.
  * @wf: the pane.
  *
  * The buffer writer painted the new line before its role was recorded; this
  * paints it again in the role's colour, so the user never sees a line change
- * colour on the next keystroke.
+ * colour on the next keystroke.  While a box owns the screen nothing is
+ * drawn: the pane is drawn when the box closes, so a line written during a
+ * question never covers it.
  */
 static void ai_pane_show(FENSTER *wf)
 {
+ if (wpe_paint_modal_depth() > 0) {
+  wpe_paint_request(ai_pane_paint_replay, NULL, AI_PANE_PAINT_WHAT);
+  return;
+ }
  e_schirm(wf, 0);
  e_refresh();
 }
@@ -1512,9 +1523,6 @@ static FENSTER *ai_caret_window(FENSTER *act)
   return g_ai_bg_win;
  return act;
 }
-
-/* What the screen's owner calls the pane's repaint in its trace. */
-#define AI_PANE_PAINT_WHAT "the assistant's pane"
 
 /**
  * ai_pane_paint_replay - Draw the pane that a box kept from being drawn.
@@ -7136,6 +7144,49 @@ static ai_box_frame ai_ask_box_frame(const ai_ask_box *s)
  return fr;
 }
 
+/** What is drawn for bytes that are no character the screen can show. */
+#define AI_BOX_STRAY_CELL '?'
+
+/**
+ * ai_box_plain_cell - What a glyph with no code point is drawn as.
+ * @p: its first byte; @bytes: how many bytes the glyph has.
+ *
+ * Return: the byte itself for a plain one-byte character, else a question mark, so a stray
+ * or cut sequence is visible as such and never as a blank.
+ */
+static int ai_box_plain_cell(const unsigned char *p, int bytes)
+{
+ if (bytes == 1 && *p < E_UTF8_MIN_2_BYTES) return *p;
+ return AI_BOX_STRAY_CELL;
+}
+
+/**
+ * ai_box_put_row - Draw one row of the box, a character at a time.
+ * @x/@y: the cell of its first character; @line: the row, as the rows owner padded it;
+ * @col: its colour.
+ *
+ * What the user gets: a character above ASCII (an accented letter, a Chinese word) is on the
+ * screen where the text has it, and a wide one takes its two cells.  Writing the row byte by
+ * byte left such characters blank, so a box could count a row as shown while part of its text
+ * was not on the screen, and a y would allow what nobody had read.  Like e_pr_str it clears
+ * the cell before the row and the one after it.
+ */
+static void ai_box_put_row(int x, int y, const char *line, int col)
+{
+ const unsigned char *p = (const unsigned char *)line;
+ int sx = x;
+
+ e_pr_char(x - 1, y, ' ', col);
+ while (*p) {
+  int codepoint, cols, bytes = e_utf8_glyph_at(p, E_UTF8_MAX_BYTES, &codepoint, &cols);
+
+  if (codepoint == 0) codepoint = ai_box_plain_cell(p, bytes);
+  sx += 1 + e_put_wide_cell(sx, y, codepoint, cols, col, 1);
+  p += bytes;
+ }
+ e_pr_char(sx, y, ' ', col);
+}
+
 /**
  * ai_ask_box_draw - Draw the box: its frame and title, the rows from top, the key row.
  * @box: the one box's box, placed by the owner.
@@ -7161,7 +7212,7 @@ static WpeBoxDrawn ai_ask_box_draw(WpeBox *box)
   const char *line = wpe_box_row(s->rows, s->top + j, &attr);
 
   if (!line) break;
-  e_pr_str(fr.xa + 1, fr.ya + 1 + j, (char *)line, ai_box_row_colour(f, attr), 0, 0, 0, 0);
+  ai_box_put_row(fr.xa + 1, fr.ya + 1 + j, line, ai_box_row_colour(f, attr));
   drawn++;
  }
  e_refresh();
@@ -13010,6 +13061,88 @@ static int ai_approval_put_question(FENSTER *f, const char *shown)
  return 1;
 }
 
+/* The approval box: its title names what is asked and its size, its key row says what the keys
+   do, and the key row while the end of the text has not been on the screen says how many lines
+   remain (the box owner writes that part).  Only y allows; Enter is gated like y. */
+#define AI_APPROVAL_BOX_TITLE_FMT " Allow this %s? (%zu bytes) "
+#define AI_APPROVAL_BOX_HINT      " y allow  n / Esc deny  PgUp PgDn "
+#define AI_APPROVAL_BOX_FREE_HINT " n / Esc deny  PgUp "
+#define AI_APPROVAL_BOX_KEYS      "YN"
+#define AI_APPROVAL_BOX_YES       'Y'      /* the one letter that allows; Enter allows too, once open */
+#define AI_APPROVAL_BOX_FREE_KEYS "N"
+#define AI_APPROVAL_BOX_WHAT      "approve"
+
+/**
+ * ai_approval_box_rows - Put the question's text into the rows of the approval box.
+ * @shown: the text as ai_approval_text made it.
+ *
+ * The whole text is one source line, so the box counts it as shown only when every row
+ * it wraps to has been on the screen: a y typed before the last row is no answer.
+ * Return: the rows, or NULL out of memory.
+ */
+static WpeBoxRows *ai_approval_box_rows(const char *shown)
+{
+ WpeBoxRows *rows = wpe_box_rows_new();
+ int section;
+ if (!rows) return NULL;
+ section = wpe_box_section(rows, NULL);
+ if (section >= 0 && wpe_box_line(rows, section, shown, strlen(shown), WPE_BOX_ATTR_DEFAULT) == 0)
+  return rows;
+ wpe_box_rows_free(rows);
+ return NULL;
+}
+
+/**
+ * ai_approval_box_ask - Show the whole text in the box and read the answer.
+ * @f: the window the pane belongs to; @shown: the text; @what/@noun: the request and what it is
+ * called, for the title.
+ *
+ * The user pages through a command that does not fit the pane, with the count of its bytes in
+ * the title, and the box takes y only after its last row has been on the screen (and a resize
+ * keeps what was seen), so the answer covers every byte that was read.  n, Esc and a click on
+ * the close glyph deny at any page.
+ * Return: AI_ANSWER_YES, AI_ANSWER_NO, or AI_ANSWER_LOST out of memory.
+ */
+static int ai_approval_box_ask(FENSTER *f, const char *shown, const char *what, const char *noun)
+{
+ WpeBoxAsk spec = { AI_APPROVAL_BOX_WHAT, AI_APPROVAL_BOX_HINT, AI_APPROVAL_BOX_FREE_HINT,
+                    AI_APPROVAL_BOX_KEYS, AI_APPROVAL_BOX_FREE_KEYS, 0, 0, WPE_BOX_ALL, 0 };
+ WpeBoxRows *rows = ai_approval_box_rows(shown);
+ char *title;
+ int key;
+ if (!rows) return AI_ANSWER_LOST;
+ title = wpe_fmt_dup(AI_APPROVAL_BOX_TITLE_FMT, noun, strlen(what));
+ if (!title) {
+  wpe_box_rows_free(rows);
+  return AI_ANSWER_LOST;
+ }
+ key = wpe_ai_box_ask(f, rows, title, &spec);
+ free(title);
+ wpe_box_rows_free(rows);
+ if (key == AI_APPROVAL_BOX_YES || key == AI_BOX_ENTER) return AI_ANSWER_YES;
+ return AI_ANSWER_NO;
+}
+
+/**
+ * ai_approval_box - Ask in the box a question the pane cannot show whole, and say the answer.
+ * @f: the window the pane belongs to; @shown: the text; @what/@noun: as in ai_approval_box_ask.
+ *
+ * The pane keeps the record line (written by the caller) and gets one line with the answer, so
+ * the transcript tells afterwards what was allowed.
+ * Return: AI_ANSWER_YES, AI_ANSWER_NO, or AI_ANSWER_LOST.
+ */
+static int ai_approval_box(FENSTER *f, const char *shown, const char *what, const char *noun)
+{
+ int answer = ai_approval_box_ask(f, shown, what, noun);
+ if (answer == AI_ANSWER_YES) {
+  char *line = wpe_fmt_dup("[agent] allowed after reading all %zu bytes of the %s", strlen(what), noun);
+  if (line) ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+  free(line);
+  wpe_ai_trace("approval box allowed bytes=%zu", strlen(what));
+ }
+ return answer;
+}
+
 /**
  * ai_agent_approve - Let the dial or the user decide a command or a write.
  * @f: the window the pane belongs to; @what: the tool and its argument, for
@@ -13021,9 +13154,10 @@ static int ai_approval_put_question(FENSTER *f, const char *shown)
  *
  * A tool the dial passes is noted and runs; otherwise the pane asks, with the
  * keys spelled out, and the editor waits for the answer.  A y approves only
- * what the user was shown: when the whole request cannot be on the screen
- * with its keys, when a line written after the question (keys typed ahead
- * were ignored) pushes its start out of view, or when a resize does so
+ * what the user was shown: a request the pane cannot show whole is asked in
+ * the paging box (ai_approval_box), which takes y only after its last row
+ * was on the screen; when a line written after a pane question (keys typed
+ * ahead were ignored) pushes its start out of view, or a resize does so
  * while it waits, nothing is allowed and nothing runs, and the pane and the
  * model are told why.
  * Return: 1 when approved.
@@ -13045,9 +13179,11 @@ static int ai_agent_approve(FENSTER *f, const char *what, int is_run, const char
   return 0;
  }
  if (!ai_approval_fits_pane(f, shown)) {
+  wpe_ai_mock_hold("approve");
+  answer = ai_approval_box(f, shown, what, noun);
   free(shown);
-  ai_approval_too_big(f, what, noun, refusal);
-  return 0;
+  if (answer == AI_ANSWER_LOST) ai_approval_refuse(f, AI_APPROVAL_NO_MEMORY, refusal);
+  return answer == AI_ANSWER_YES;
  }
  wpe_ai_mock_hold("approve");
  if (!ai_approval_put_question(f, shown)) {
