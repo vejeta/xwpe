@@ -1000,7 +1000,10 @@ save. Either way its rewrite joins the change's undo step: one `Ctrl-U` reverts
 the change and the reformatting together. A hook that exits non-zero is
 reported in the pane with its exit status, and the buffer is left as the
 assistant left it. The hook shares the tool time limit (`AIToolTimeout`): one
-that hangs is ended after that many seconds and reported as failed.
+that hangs is ended after that many seconds and reported as failed. The hook
+program must be on `PATH`, in the workspace, or in a folder added with
+`AIContainRead`; status 127 in the Messages window means the sandbox did not
+show it the program.
 
 **Key file.** Every write of a key typed in Options > AI leaves the key file
 readable by you alone (mode 0600), also when it already existed with a wider

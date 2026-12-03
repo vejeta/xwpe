@@ -799,6 +799,10 @@ Changes
   empty row that went on, so the file saved then was empty and a character
   typed on it was saved without a newline; it now leaves one empty line, the
   file saves as one newline, and what you type there is a line of its own.
+* The documentation for `AIEditHook` now says where the hook program must
+  live to be found (on `PATH`, in the workspace, or in a folder added with
+  `AIContainRead`), and that status 127 in the Messages window means the
+  sandbox did not show it the program.
 * XWPE_BACKEND=wayland is now an order.  When the graphical xwpe is started
   with it and no Wayland compositor can be reached (or xwpe was built
   without the Wayland backend), it says so on the error output -- "xwpe:

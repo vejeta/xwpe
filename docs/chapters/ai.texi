@@ -1609,7 +1609,10 @@ reported in the pane with its exit status and its output, and the buffer is
 left as the assistant left it.  The hook runs through the same function as a
 tool command and inherits its time limit (@code{AIToolTimeout}): a hook that
 hangs is ended after that many seconds and reported as failed, with the timeout
-as its output, instead of holding the editor.
+as its output, instead of holding the editor.  The hook program must be on
+@code{PATH}, in the workspace, or in a folder added with @code{AIContainRead};
+status 127 in the Messages window means the sandbox did not show it the
+program.
 @item AIAgentEngine
 @code{builtin} (the editor's own tool loop) or @code{claude-code} (host the
 external agent for @kbd{Alt-G g}; see @emph{Hosting an external agent}, above);
