@@ -112,6 +112,8 @@ make check || { cat test-suite.log; for f in $(grep -l '^FAIL\|^ERROR' test_*.lo
 %{_bindir}/wpe
 %{_bindir}/xwe
 %{_bindir}/xwpe
+%dir %{_libexecdir}/xwpe
+%{_libexecdir}/xwpe/xwpe-contain
 %dir %{_libdir}/xwpe
 %{_libdir}/xwpe/help.key
 %{_libdir}/xwpe/help.xwpe
