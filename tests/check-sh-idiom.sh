@@ -744,6 +744,15 @@ unit_run() {
   [ -z "$UNIT_WHY" ]
 }
 
+# hup_ignored - return 0 when SIGHUP is ignored in this process, 1 otherwise.
+# POSIX: a shell cannot trap a signal ignored at entry.  The portable probe
+# runs a child that sends HUP to itself; if it survives, HUP was ignored.
+hup_ignored() {
+  # The child kills its own PID with HUP.  If HUP is ignored, the echo runs
+  # and we see "alive".  If HUP is not ignored, the child dies and we see nothing.
+  sh -c 'kill -HUP $$; echo alive' 2>/dev/null | grep -q alive
+}
+
 # unit_shell_words NAME - the words that run shell NAME, or nothing when it
 # is not installed.
 unit_shell_words() {
@@ -808,12 +817,18 @@ if [ $unit_blind -eq 0 ]; then
   for words in $unit_shells; do
     IFS=$oldifs
     [ -n "$words" ] || continue
-    for sig in TERM HUP; do
-      if ! unit_run "$words" "$OWNER_LIB" $sig; then
-        echo "unit: tests/workdir.sh under $words, $sig: $UNIT_WHY"
+    if ! unit_run "$words" "$OWNER_LIB" TERM; then
+      echo "unit: tests/workdir.sh under $words, TERM: $UNIT_WHY"
+      unit_blind=1
+    fi
+    if hup_ignored; then
+      echo "skip: HUP rows, SIGHUP is ignored in this run (started under nohup?)"
+    else
+      if ! unit_run "$words" "$OWNER_LIB" HUP; then
+        echo "unit: tests/workdir.sh under $words, HUP: $UNIT_WHY"
         unit_blind=1
       fi
-    done
+    fi
     unit_second_call "$words" "$OWNER_LIB" || { echo "unit: $words: a second work_dir is not refused before it makes a folder"; unit_blind=1; }
     unit_base "$words" "$OWNER_LIB" || { echo "unit: $words: WORK_BASE is not where the folder is made"; unit_blind=1; }
     IFS='|'
