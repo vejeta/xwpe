@@ -188,6 +188,18 @@ static void e_vt_render_output(void)
  vterm_free(vt);
 }
 
+/**
+ * e_vt_wait_for_key - Hold the User Screen until the user presses a key.
+ *
+ * A window resize while the program's output is on show also ends it: the
+ * editor is laid out again at the new size and the first key the user types
+ * afterwards reaches the editor, it is not spent on closing this screen.
+ */
+static void e_vt_wait_for_key(void)
+{
+ wpe_paint_modal_getch();
+}
+
 /* e_vterm_user_screen - Alt-F5 entry point.  See header. */
 int e_vterm_user_screen(FENSTER *f)
 {
@@ -217,7 +229,7 @@ int e_vterm_user_screen(FENSTER *f)
  e_vt_render_output();
  e_refresh();
 
- wpe_paint_modal_getch();   /* any key returns to the editor */
+ e_vt_wait_for_key();   /* any key returns to the editor */
 
  wpe_paint_chrome_suppress(saved_chrome);
  e_repaint_desk(f->ed->f[f->ed->mxedt]);

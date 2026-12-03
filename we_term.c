@@ -24,6 +24,11 @@
 #include "we_termrelease.h"
 #include "we_platform.h"
 
+/* The display's own flushes show what is already on the screen: they are not
+   content and are not asked of the owner (we_paint.h). */
+#undef e_refresh
+#define e_refresh() (*e_u_refresh)()
+
 #include<signal.h>
 #include<pthread.h>
 #define KEYFN 42
@@ -2259,6 +2264,25 @@ static int e_t_read_raw(int wait_ms)
  return(c);
 }
 
+/**
+ * e_t_pending_walk_ran - Lay the desk out for a size or a lost screen noted
+ * earlier, when the terminal is the editor's.
+ *
+ * What the user gets: a window the editor was told about while it was busy
+ * (or a screen a callback damaged under a box) is repaired at the one point
+ * where nothing is being drawn, as X11 and Wayland do at the top of their
+ * readers.  While the terminal is handed to a program, or released, the walk
+ * stays pending and the program's screen is left alone.
+ * Return: non-zero when the walk ran: the reader hands the editor its resize
+ * sentinel.
+ */
+static int e_t_pending_walk_ran(void)
+{
+ if (e_t_term_state != E_T_TERM_OWNED)
+  return 0;
+ return wpe_layout_run_pending();
+}
+
 static int e_t_getch_poll(void)
 {
  static int stdin_registered = 0;
@@ -2288,6 +2312,11 @@ static int e_t_getch_poll(void)
 #endif
  for (;;)
  {
+  if (e_t_pending_walk_ran())
+  {
+   e_input_was_char = 0;          /* a notice, never a typed character */
+   return(WPE_RESIZE);
+  }
   c = e_t_read_raw(e_t_key_read_wait_ms(stdin_registered));
   if (c != E_T_NO_BYTE)
    return c;
@@ -2307,6 +2336,13 @@ static int e_t_getch_poll(void)
   {
    e_input_was_char = 0;          /* the editor's own code is never a typed character */
    return(WPE_TOP_CHANGED);
+  }
+  /* A callback that ran during the wait noted a resize or a lost screen:
+     the walk runs here, between two callbacks, as X11's reader does. */
+  if (e_t_pending_walk_ran())
+  {
+   e_input_was_char = 0;
+   return(WPE_RESIZE);
   }
 #ifdef HAVE_LIBGPM
   if (g_gpm_click_pending)

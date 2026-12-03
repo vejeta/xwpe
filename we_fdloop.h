@@ -52,6 +52,12 @@ void wpe_timer_del(int id);
 typedef void (*wpe_loop_hook)(void);
 void wpe_loop_hooks_set(wpe_loop_hook before, wpe_loop_hook after);
 
+/* What runs before and after the loop's own work that is not a callback:
+   the writes it finishes and the stalls it says (wpe_fd_flush_ready,
+   wpe_fd_writers_say_due).  What that work says on the status row is
+   content like a callback's, so the screen's owner is told it is running. */
+void wpe_loop_work_hooks_set(wpe_loop_hook begins, wpe_loop_hook ends);
+
 /* What wpe_fd_readable_now says about a descriptor. */
 #define WPE_FD_NOT_READABLE 0
 #define WPE_FD_READABLE     1

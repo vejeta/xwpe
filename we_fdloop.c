@@ -89,6 +89,39 @@ void wpe_loop_hooks_set(wpe_loop_hook before, wpe_loop_hook after)
  loop_after_callback = after;
 }
 
+/* Run before and after the loop's own work that is no callback; NULL until
+   the screen's owner sets them. */
+static wpe_loop_hook loop_work_begins = NULL;
+static wpe_loop_hook loop_work_ends = NULL;
+
+/**
+ * wpe_loop_work_hooks_set - Name what runs around the loop's own work.
+ * @begins, @ends: the screen's owner's two calls, or NULL for none.
+ *
+ * The loop finishes a write and says a stall (a command's input that went
+ * nowhere) outside any callback.  The line it says is drawn under the
+ * owner's rule like a callback's, so the owner is told when this work runs.
+ */
+void wpe_loop_work_hooks_set(wpe_loop_hook begins, wpe_loop_hook ends)
+{
+ loop_work_begins = begins;
+ loop_work_ends = ends;
+}
+
+/** wpe_loop_work_begin - Tell the owner the loop's own work starts. */
+static void wpe_loop_work_begin(void)
+{
+ if (loop_work_begins)
+  loop_work_begins();
+}
+
+/** wpe_loop_work_end - Tell the owner the loop's own work is over. */
+static void wpe_loop_work_end(void)
+{
+ if (loop_work_ends)
+  loop_work_ends();
+}
+
 /** wpe_loop_before - Run the hook that opens a callback, if one is set. */
 static void wpe_loop_before(void)
 {
@@ -1583,12 +1616,17 @@ int wpe_fd_poll(int timeout_ms)
  wpe_fd_note_ready(pfd, map, n);
  if (ready > 0)
  {
+  wpe_loop_work_begin();
   wpe_fd_flush_ready(pfd + n, wmap, nw);
+  wpe_loop_work_end();
   wpe_fd_run_ready(map, n);
  }
  ready += wpe_timer_run_due();
  ready += wpe_loop_owed_run();
- return ready + wpe_fd_writers_say_due();
+ wpe_loop_work_begin();
+ ready += wpe_fd_writers_say_due();
+ wpe_loop_work_end();
+ return ready;
 }
 
 /**

@@ -14,6 +14,7 @@
 
 #include "we_paint.h"
 #include "we_fdloop.h"
+#include "we_grid.h"       /* wpe_paint_cells, wpe_paint_writes */
 #include "keys.h"          /* WPE_TOP_CHANGED: the one code a box throws away */
 
 typedef struct
@@ -23,12 +24,36 @@ typedef struct
  const char    *what;
 } WpePaintEntry;
 
+/* What a slot of the owner's stack is: a box on the screen, a loop that owns
+   the screen without a box, or the read of a key by the box below it. */
+typedef enum
+{
+ PAINT_SLOT_BOX,
+ PAINT_SLOT_LOOP,
+ PAINT_SLOT_READ
+} PaintSlotKind;
+
+/* Who owns the screen innermost, for the decision of wpe_paint_show. */
+typedef enum
+{
+ PAINT_OWNER_NONE,       /* no slot: the user's key loop */
+ PAINT_OWNER_BOX,        /* a box drawn on the screen */
+ PAINT_OWNER_HIDDEN,     /* a box that is open but not drawn (a menu running
+                            its chosen action) */
+ PAINT_OWNER_LOOP        /* a loop that reads keys of its own */
+} PaintOwner;
+
+/* How many callbacks one run can track for the stray net; deeper ones are
+   not tracked (and not counted). */
+#define PAINT_CALLBACK_TRACK_MAX 16
+
 static WpePaintDesk  paint_desk;
 static int           paint_desk_known = 0;
 static int           paint_depth = 0;
-/* What owns each depth: a box (0) or a loop (1), and its name.  Kept per
-   slot so a box opened inside a loop is a box, not the loop. */
-static int           paint_slot_loop[WPE_PAINT_DEPTH_MAX + 1];
+/* What owns each depth, and whether a box's slot is drawn.  Kept per slot so
+   a box opened inside a loop is a box, not the loop. */
+static int           paint_slot_kind[WPE_PAINT_DEPTH_MAX + 1];
+static int           paint_slot_hidden[WPE_PAINT_DEPTH_MAX + 1];
 /* How many callbacks of the loop were running when a loop took its slot. */
 static int           paint_slot_callbacks[WPE_PAINT_DEPTH_MAX + 1];
 static const char   *paint_slot_what[WPE_PAINT_DEPTH_MAX + 1];
@@ -38,9 +63,27 @@ static int           paint_callbacks = 0;
 static WpePaintEntry paint_queue[WPE_PAINT_DEFER_MAX];
 static int           paint_queued = 0;
 static const char   *paint_lost_what = NULL;
+/* The loop's own work that is no callback is running (a nesting count). */
+static int           paint_loop_work = 0;
+/* The replay now running: the depth and callbacks it began at, so what it
+   draws itself is told from what something under it draws. */
+static int           paint_replay_active = 0;
+static int           paint_replay_depth = 0;
+static int           paint_replay_callbacks = 0;
+/* The stray net.  Activity is cells written plus terminal bytes sent; the
+   owner's own drawing (the layout walk, a box's draw, a replay) is excused,
+   and so is what a stray already counted, so one stray is counted once. */
+static int           paint_owner_drawing = 0;
+static unsigned long paint_owner_start = 0;
+static unsigned long paint_activity_excused = 0;
+static unsigned long paint_callback_mark[PAINT_CALLBACK_TRACK_MAX];
+static int           paint_callback_tracked[PAINT_CALLBACK_TRACK_MAX];
+static int           paint_strays = 0;
 
 static void wpe_paint_callback_enter(void);
 static void wpe_paint_callback_leave(void);
+static void wpe_paint_work_begin(void);
+static void wpe_paint_work_end(void);
 
 /* The screen owner's own lines go through the editor's one trace writer. */
 #define wpe_paint_trace wpe_ui_trace
@@ -112,6 +155,7 @@ void wpe_paint_desk_set(const WpePaintDesk *desk)
  paint_desk = *desk;
  paint_desk_known = 1;
  wpe_loop_hooks_set(wpe_paint_callback_enter, wpe_paint_callback_leave);
+ wpe_loop_work_hooks_set(wpe_paint_work_begin, wpe_paint_work_end);
 }
 
 /**
@@ -164,10 +208,11 @@ int wpe_paint_idle(void)
 /**
  * wpe_paint_depth_up - One box more owns the screen.
  * @what: names it in the trace.
- * @is_loop: non-zero when the box owns a loop of its own that reads keys or
- *           the mouse (a drag, a wait); such a slot is told of a resize.
+ * @kind: PAINT_SLOT_LOOP when the box owns a loop of its own that reads keys
+ *        or the mouse (a drag, a wait); such a slot is told of a resize.
+ *        PAINT_SLOT_READ for the read of one key by the box below.
  */
-static void wpe_paint_depth_up(const char *what, int is_loop)
+static void wpe_paint_depth_up(const char *what, PaintSlotKind kind)
 {
  paint_depth++;
  if (paint_depth > WPE_PAINT_DEPTH_MAX)
@@ -175,7 +220,8 @@ static void wpe_paint_depth_up(const char *what, int is_loop)
                   wpe_paint_label(what));
  else
  {
-  paint_slot_loop[paint_depth] = is_loop;
+  paint_slot_kind[paint_depth] = kind;
+  paint_slot_hidden[paint_depth] = 0;
   paint_slot_what[paint_depth] = what;
   paint_slot_callbacks[paint_depth] = paint_callbacks;
  }
@@ -194,7 +240,7 @@ void wpe_paint_modal_enter(const char *what)
 {
  if (paint_desk_known && paint_desk.box_opens)
   paint_desk.box_opens();
- wpe_paint_depth_up(what, 0);
+ wpe_paint_depth_up(what, PAINT_SLOT_BOX);
 }
 
 /**
@@ -208,7 +254,7 @@ static const char *wpe_paint_loop_innermost(void)
 {
  if (paint_depth < 1 || paint_depth > WPE_PAINT_DEPTH_MAX)
   return NULL;
- if (!paint_slot_loop[paint_depth])
+ if (paint_slot_kind[paint_depth] != PAINT_SLOT_LOOP)
   return NULL;
  return wpe_paint_label(paint_slot_what[paint_depth]);
 }
@@ -227,7 +273,7 @@ static int wpe_paint_loop_callbacks(void)
 
  if (depth > WPE_PAINT_DEPTH_MAX)
   depth = WPE_PAINT_DEPTH_MAX;
- while (depth > 0 && !paint_slot_loop[depth])
+ while (depth > 0 && paint_slot_kind[depth] != PAINT_SLOT_LOOP)
   depth--;
  if (depth == 0)
   return 0;
@@ -302,7 +348,7 @@ int wpe_paint_modal_getch(void)
  int c = 0;
 
  wpe_paint_loop_check_read();
- wpe_paint_depth_up("a key read by a box", 0);
+ wpe_paint_depth_up("a key read by a box", PAINT_SLOT_READ);
  if (paint_desk_known && paint_desk.read_key)
   c = paint_desk.read_key();
  wpe_paint_modal_leave();
@@ -527,7 +573,7 @@ void wpe_paint_loop_enter(const WpeLoop *loop)
 {
  if (paint_desk_known && paint_desk.box_opens)
   paint_desk.box_opens();
- wpe_paint_depth_up(loop->what, 1);
+ wpe_paint_depth_up(loop->what, PAINT_SLOT_LOOP);
 }
 
 /**
@@ -762,16 +808,58 @@ static void wpe_paint_drain(void)
   wpe_paint_say_lost();
 }
 
+/** The replay that was running, kept while a nested one is. */
+typedef struct
+{
+ int active;
+ int depth;
+ int callbacks;
+} PaintReplayMark;
+
+/**
+ * wpe_paint_replay_begin - A replay starts: note the level it draws at.
+ *
+ * What a replay writes itself is the owner's drawing, so it is not a stray;
+ * what a box it opens, or a callback under that box, writes is not at its
+ * level.
+ * Return: the replay that was running, to give back to wpe_paint_replay_end.
+ */
+static PaintReplayMark wpe_paint_replay_begin(void)
+{
+ PaintReplayMark before;
+
+ before.active = paint_replay_active;
+ before.depth = paint_replay_depth;
+ before.callbacks = paint_replay_callbacks;
+ paint_replay_active = 1;
+ paint_replay_depth = paint_depth;
+ paint_replay_callbacks = paint_callbacks;
+ wpe_paint_owner_draws(1);
+ return before;
+}
+
+/** wpe_paint_replay_end - The replay is over: the one under it runs again. */
+static void wpe_paint_replay_end(PaintReplayMark before)
+{
+ wpe_paint_owner_draws(0);
+ paint_replay_active = before.active;
+ paint_replay_depth = before.depth;
+ paint_replay_callbacks = before.callbacks;
+}
+
 /**
  * wpe_paint_run_now - Run a paint while the editor is idle, then what it
  * asked for meanwhile.
  */
 static void wpe_paint_run_now(WpePaintReplay fn, void *data)
 {
+ PaintReplayMark before = wpe_paint_replay_begin();
+
  paint_running = 1;
  fn(data);
  wpe_paint_drain();
  paint_running = 0;
+ wpe_paint_replay_end(before);
 }
 
 /**
@@ -798,6 +886,256 @@ WpePaintVerdict wpe_paint_request(WpePaintReplay fn, void *data,
 }
 
 /**
+ * wpe_paint_innermost_slot - The depth of the slot that owns the screen
+ * innermost, leaving out the reads of a box's keys.
+ *
+ * A read slot is only the box below it waiting for a key, so the box is what
+ * owns the screen.
+ * Return: the depth, or 0 when no box or loop owns it.
+ */
+static int wpe_paint_innermost_slot(void)
+{
+ int depth = paint_depth;
+
+ if (depth > WPE_PAINT_DEPTH_MAX)
+  depth = WPE_PAINT_DEPTH_MAX;
+ while (depth > 0 && paint_slot_kind[depth] == PAINT_SLOT_READ)
+  depth--;
+ return depth;
+}
+
+/**
+ * wpe_paint_owner_of - Say what the slot at @depth is to the screen.
+ * @depth: a slot, or 0 for none.
+ *
+ * What the user sees: a box that is drawn on the screen is the only owner
+ * whose screen a message must not be written over.  A menu that is running
+ * its chosen action is open but hidden, and a loop that runs a program owns
+ * the screen with no box on it; what they say is drawn at once.
+ * Return: the PaintOwner of the slot.
+ */
+static PaintOwner wpe_paint_owner_of(int depth)
+{
+ if (depth == 0 && paint_depth == 0)
+  return PAINT_OWNER_NONE;
+ if (depth == 0)
+  return PAINT_OWNER_BOX;       /* only a read of a prefix key: keep, as ever */
+ if (paint_slot_kind[depth] == PAINT_SLOT_LOOP)
+  return PAINT_OWNER_LOOP;
+ if (paint_slot_hidden[depth])
+  return PAINT_OWNER_HIDDEN;
+ return PAINT_OWNER_BOX;
+}
+
+/**
+ * wpe_paint_in_own_replay - Is the code asking running in a replay, at the
+ * level the replay began at?
+ *
+ * A box the replay opened, or a callback under that box, is not at its
+ * level: the screen is that box's again.
+ */
+static int wpe_paint_in_own_replay(void)
+{
+ return paint_replay_active && paint_depth == paint_replay_depth &&
+        paint_callbacks == paint_replay_callbacks;
+}
+
+/**
+ * wpe_paint_callback_under_slot - Is a callback running that started after
+ * the slot at @depth took the screen?
+ */
+static int wpe_paint_callback_under_slot(int depth)
+{
+ return paint_callbacks > paint_slot_callbacks[depth];
+}
+
+/**
+ * wpe_paint_nobox_now - The decision when no drawn box owns the screen.
+ * @owner: what owns it innermost.
+ * @depth: that owner's slot.
+ *
+ * A loop's own code, or a menu's chosen action, draws at once; a callback
+ * that runs under them waits, as it always did.  With no slot, the user's own
+ * key draws at once; a callback draws when a text window is on top.
+ * Return: non-zero when the caller draws now.
+ */
+static int wpe_paint_nobox_now(PaintOwner owner, int depth)
+{
+ if (owner != PAINT_OWNER_NONE)
+  return !wpe_paint_callback_under_slot(depth);
+ if (paint_callbacks == 0 && paint_loop_work == 0)
+  return 1;
+ return wpe_paint_text_on_top();
+}
+
+/**
+ * wpe_paint_whose_turn - Now or later: the one decision of the owner.
+ *
+ * In this order: a replay at its own level draws now; a drawn box keeps the
+ * paint whoever asks (the box's own key path included); a command that has
+ * the terminal keeps it; else wpe_paint_nobox_now decides.
+ * Return: non-zero for now, zero for later.
+ */
+static int wpe_paint_whose_turn(void)
+{
+ int depth = wpe_paint_innermost_slot();
+ PaintOwner owner = wpe_paint_owner_of(depth);
+
+ if (wpe_paint_in_own_replay())
+  return 1;
+ if (owner == PAINT_OWNER_BOX)
+  return 0;
+ if (wpe_fd_waiting_for() != NULL)
+  return 0;
+ return wpe_paint_nobox_now(owner, depth);
+}
+
+/**
+ * wpe_paint_asker - Who is asking for a paint, for the trace.
+ *
+ * A row that counts what a box now keeps reads this word: a callback of the
+ * loop, work the loop does itself between keys, or the user's own key path.
+ * Return: "a callback", "loop work" or "a key".
+ */
+static const char *wpe_paint_asker(void)
+{
+ if (paint_callbacks > 0)
+  return "a callback";
+ if (paint_loop_work > 0)
+  return "loop work";
+ return "a key";
+}
+
+/**
+ * wpe_paint_show - Draw now or keep for the key loop, as the owner decides.
+ * @fn: the paint; @data: its argument; @what: names it in the trace.
+ *
+ * For code that is reached from the user's key, from a callback and from a
+ * replay (a message, a pane line, the end of a session).  A box drawn on the
+ * screen keeps what arrives until it closes, whoever calls; a message said
+ * from a menu's chosen action or from a program's run is drawn at once; a
+ * paint asked for inside a replay at its level is drawn at once, so the lines
+ * of one replay land in the order it wrote them.
+ * Return: WPE_PAINT_NOW, WPE_PAINT_DEFERRED or WPE_PAINT_REFUSED.
+ */
+WpePaintVerdict wpe_paint_show(WpePaintReplay fn, void *data,
+                               const char *what)
+{
+ if (!fn)
+  return WPE_PAINT_REFUSED;
+ if (!wpe_paint_whose_turn())
+ {
+  wpe_paint_trace("paint show kept %s from %s", wpe_paint_label(what),
+                  wpe_paint_asker());
+  return wpe_paint_keep(fn, data, what);
+ }
+ wpe_paint_trace("paint show now %s", wpe_paint_label(what));
+ if (paint_running)
+  fn(data);
+ else
+  wpe_paint_run_now(fn, data);
+ return WPE_PAINT_NOW;
+}
+
+/**
+ * wpe_paint_flush - Send what the editor drew to the screen.
+ *
+ * The one flush: e_refresh() expands to it, so every content flush of the
+ * editor passes the owner, on the terminal, X11 and Wayland alike.  The
+ * display's own refreshes (an expose, a frame) call the display directly.
+ * Return: what the display's refresh returned, 0 when none is known.
+ */
+int wpe_paint_flush(void)
+{
+ if (!paint_desk_known || !paint_desk.flush)
+  return 0;
+ return paint_desk.flush();
+}
+
+/**
+ * wpe_paint_activity - Cells written plus terminal bytes sent so far.
+ */
+static unsigned long wpe_paint_activity(void)
+{
+ return wpe_paint_cells + wpe_paint_writes;
+}
+
+/**
+ * wpe_paint_owner_draws - The owner's own drawing starts (@on) or ends.
+ * @on: non-zero at the start, zero at the end.
+ *
+ * The layout walk, a box's draw and a replay bracket what they write, so the
+ * stray net does not take it for a paint that went round the box.  It nests.
+ */
+void wpe_paint_owner_draws(int on)
+{
+ if (on)
+ {
+  if (paint_owner_drawing++ == 0)
+   paint_owner_start = wpe_paint_activity();
+  return;
+ }
+ if (paint_owner_drawing == 0)
+ {
+  wpe_paint_trace("owner draws unbalanced");
+  return;
+ }
+ if (--paint_owner_drawing == 0)
+  paint_activity_excused += wpe_paint_activity() - paint_owner_start;
+}
+
+/**
+ * wpe_paint_loop_work - The loop's own work that is no callback runs (@on)
+ * or is over.
+ * @on: non-zero at the start, zero at the end.
+ */
+void wpe_paint_loop_work(int on)
+{
+ if (on)
+  paint_loop_work++;
+ else if (paint_loop_work > 0)
+  paint_loop_work--;
+}
+
+/** wpe_paint_work_begin - The loop's hook: its own work starts. */
+static void wpe_paint_work_begin(void)
+{
+ wpe_paint_loop_work(1);
+}
+
+/** wpe_paint_work_end - The loop's hook: its own work is over. */
+static void wpe_paint_work_end(void)
+{
+ wpe_paint_loop_work(0);
+}
+
+/**
+ * wpe_paint_slot_drawn - A box's slot is drawn on the screen, or is not.
+ * @slot: the depth the box took.
+ * @drawn: non-zero for drawn; zero for a menu running its action or a box
+ *         that no longer fits.
+ *
+ * The layout tells it in the same step it changes the box, so a message said
+ * from the action a menu runs is not kept for the menu.
+ */
+void wpe_paint_slot_drawn(int slot, int drawn)
+{
+ if (slot < 1 || slot > paint_depth || slot > WPE_PAINT_DEPTH_MAX)
+  return;
+ paint_slot_hidden[slot] = !drawn;
+}
+
+/**
+ * wpe_paint_stray_count - How many callbacks drew under a drawn box so far.
+ *
+ * For the unit tests and for a run that counts them from the trace.
+ */
+int wpe_paint_stray_count(void)
+{
+ return paint_strays;
+}
+
+/**
  * wpe_paint_replay_if_idle - Show what waited behind a box.
  *
  * The key loop calls this before it waits for a key.  The user then sees
@@ -806,11 +1144,76 @@ WpePaintVerdict wpe_paint_request(WpePaintReplay fn, void *data,
  */
 void wpe_paint_replay_if_idle(void)
 {
+ PaintReplayMark before;
+
  if (paint_running || !wpe_paint_idle())
   return;
+ before = wpe_paint_replay_begin();
  paint_running = 1;
  wpe_paint_drain();
  paint_running = 0;
+ wpe_paint_replay_end(before);
+}
+
+/**
+ * wpe_paint_stray_unowned - Activity nobody owned since the program began.
+ */
+static unsigned long wpe_paint_stray_unowned(void)
+{
+ return wpe_paint_activity() - paint_activity_excused;
+}
+
+/**
+ * wpe_paint_stray_watch - A callback starts: note whether it runs under a
+ * drawn box, and what has been written so far.
+ *
+ * Only a callback that started after the innermost box opened is watched; the
+ * box's own callback (the one that opened it) is not under it.  Run before
+ * anything is changed: the net only looks, in this pass nothing is dropped
+ * or repaired.
+ */
+static void wpe_paint_stray_watch(void)
+{
+ int level = paint_callbacks - 1;
+ int depth = wpe_paint_innermost_slot();
+
+ if (level < 0 || level >= PAINT_CALLBACK_TRACK_MAX)
+  return;
+ paint_callback_tracked[level] = 0;
+ if (depth == 0 || wpe_paint_owner_of(depth) != PAINT_OWNER_BOX)
+  return;
+ if (!wpe_paint_callback_under_slot(depth))
+  return;
+ paint_callback_tracked[level] = 1;
+ paint_callback_mark[level] = wpe_paint_stray_unowned();
+}
+
+/**
+ * wpe_paint_stray_check - A callback returns: say if it drew under a drawn
+ * box.
+ *
+ * What the user would see: a callback (a debugger that ended, a reply) wrote
+ * cells or sent bytes to the terminal while a box was on the screen, so the
+ * box may no longer be whole.  The owner writes `paint stray under <box>` to
+ * the trace and counts it; this pass does nothing else about it.
+ */
+static void wpe_paint_stray_check(void)
+{
+ int level = paint_callbacks - 1;
+ unsigned long now;
+
+ if (level < 0 || level >= PAINT_CALLBACK_TRACK_MAX)
+  return;
+ if (!paint_callback_tracked[level])
+  return;
+ paint_callback_tracked[level] = 0;
+ now = wpe_paint_stray_unowned();
+ if (now == paint_callback_mark[level])
+  return;
+ paint_strays++;
+ paint_activity_excused += now - paint_callback_mark[level];
+ wpe_paint_trace("paint stray under %s",
+                 wpe_paint_label(paint_slot_what[wpe_paint_innermost_slot()]));
 }
 
 /**
@@ -823,6 +1226,7 @@ void wpe_paint_replay_if_idle(void)
 static void wpe_paint_callback_enter(void)
 {
  paint_callbacks++;
+ wpe_paint_stray_watch();
 }
 
 /**
@@ -836,6 +1240,7 @@ static void wpe_paint_callback_enter(void)
  */
 static void wpe_paint_callback_leave(void)
 {
+ wpe_paint_stray_check();
  if (paint_callbacks > 0)
   paint_callbacks--;
  if (paint_callbacks > 0)

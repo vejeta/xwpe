@@ -224,6 +224,23 @@ int e_status_keep_until_free(const char *text)
 }
 
 /**
+ * e_status_say_when_free - Say a line on the bottom row, now or when the
+ * screen is free, as the screen's owner decides.
+ * @text: the line.
+ *
+ * For a line the editor says by itself, from the loop or from a child's end
+ * (a program that did not start, a stream that stopped reading): it is on
+ * the bottom row at once when no box is drawn and no command has the
+ * terminal, and when the screen is free again otherwise.  Either way it
+ * stays until the next key.
+ */
+void e_status_say_when_free(const char *text)
+{
+ e_status_hold(text);
+ wpe_paint_show(e_status_show_held, NULL, E_STATUS_KEPT_WHAT);
+}
+
+/**
  * e_status_drop_held - Forget the status line kept until the next key.
  *
  * A newer status line takes the row, so an older one must not come back
@@ -285,13 +302,7 @@ void e_status_key_pressed(FENSTER *f)
  */
 static void e_status_say_anywhere(const char *text)
 {
- if (e_status_keep_until_free(text))
-  return;
- e_status_hold(text);
- if (!WpeEditor || !WpeEditor->fb)
-  return;
- e_status_paint(WpeEditor->fb, text);
- e_refresh();
+ e_status_say_when_free(text);
 }
 
 /**

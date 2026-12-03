@@ -720,13 +720,13 @@ edit_driver_CFLAGS = $(TEST_CFLAGS)
 # same paint is kept once, the queue is bounded and says what it refused,
 # paints run in the order asked, one that opens a box leaves the rest for
 # later, a box inside a box keeps the screen, and nothing runs on leave.
-test_paint_SOURCES = tests/test_paint.c we_paint.c we_fdloop.c
+test_paint_SOURCES = tests/test_paint.c we_paint.c we_fdloop.c we_grid.c
 test_paint_CFLAGS = $(TEST_CFLAGS)
 
 # The loops that own the screen without a box: a noted size is taken and told
 # to the loop, a wait after a command reads again after a resize, a loop that
 # reads around the owner is traced, and a box inside a loop is not flagged.
-test_paint_loop_SOURCES = tests/test_paint_loop.c we_paint.c we_fdloop.c
+test_paint_loop_SOURCES = tests/test_paint_loop.c we_paint.c we_fdloop.c we_grid.c
 test_paint_loop_CFLAGS = $(TEST_CFLAGS)
 
 # The box layout owner: we_layout.c with the screen's owner and the fd loop
@@ -734,7 +734,7 @@ test_paint_loop_CFLAGS = $(TEST_CFLAGS)
 # a box at the displays' sizes, the stack the walk lays out outermost first,
 # and the stamp that keeps a background saved at another size from being put
 # back.
-test_layout_SOURCES = tests/test_layout.c we_layout.c we_paint.c we_fdloop.c
+test_layout_SOURCES = tests/test_layout.c we_layout.c we_paint.c we_fdloop.c we_grid.c
 test_layout_CFLAGS = $(TEST_CFLAGS)
 
 # The expanding array: a size that does not fit is refused, not wrapped, and
@@ -1229,6 +1229,14 @@ TESTS += tests/check-contain-lock.sh
 # reads a Landlock version, when the floor is written a second time, or when
 # the helper refuses with an exit number a command can choose.
 TESTS += tests/check-contain-floor.sh
+
+# One door for what code that runs on its own puts on the screen: a
+# callback (a child's end, a readable descriptor, a timer, an answer) asks
+# the paint owner and does not draw while a box may be open.
+# tests/check-callback-paints.sh follows the calls from every function whose
+# address is taken and fails when one reaches a drawing primitive that
+# tests/callback-paints.allow does not count; the counts may only fall.
+TESTS += tests/check-callback-paints.sh
 
 # One owner of how the assistant quotes a word for /bin/sh:
 # wpe_ai_shell_quote.  tests/check-shell-quote.sh fails when a string in
@@ -1870,6 +1878,8 @@ EXTRA_DIST = \
   tests/start-plan.allow \
   tests/check-question-typeahead.sh \
   tests/question-typeahead.allow \
+  tests/check-callback-paints.sh \
+  tests/callback-paints.allow \
   tests/check-shell-quote.sh \
   tests/check-terminal-shell.sh \
   tests/check-ci-versions.sh \

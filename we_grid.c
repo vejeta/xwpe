@@ -47,6 +47,10 @@ static WpeGrid grid = { WPE_GRID_START_COLS, WPE_GRID_START_ROWS,
                         NULL, NULL, NULL, NULL };
 const WpeGrid *const wpe_grid_now = &grid;
 
+/* Cells written and terminal bytes sent so far; see we_grid.h. */
+unsigned long wpe_paint_cells = 0;
+unsigned long wpe_paint_writes = 0;
+
 static void *wpe_grid_malloc(size_t bytes)
 {
  return malloc(bytes);

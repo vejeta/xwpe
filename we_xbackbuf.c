@@ -10,6 +10,11 @@
 #include "WeXterm.h"
 #include "we_xbackbuf.h"
 
+/* The display's own flush: what is already on the screen is not content
+   and is not asked of the owner (we_paint.h). */
+#undef e_refresh
+#define e_refresh() (*e_u_refresh)()
+
 /* The buffer, its size in pixels, and the wrappers to rebuild around it.  All
    private: nothing else can name the pixmap. */
 static Pixmap bb_pixmap = None;

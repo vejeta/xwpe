@@ -51,9 +51,18 @@ def _env(tmp_path, reply, **more):
         "XWPE_AI_MOCK_REPLY": reply,
         "XWPE_AI_POLICY": "ask",
         "XWPE_AI_TRACE": str(tmp_path / "ai.trace"),
+        "XWPE_UI_TRACE": str(tmp_path / "ui.trace"),
     }
     env.update(more)
     return env
+
+
+def _strays(tmp_path):
+    """The lines the screen's owner wrote for a paint that reached the screen
+    from under the question box."""
+    t = tmp_path / "ui.trace"
+    text = t.read_text(errors="replace") if t.exists() else ""
+    return [line for line in text.splitlines() if "paint stray" in line]
 
 
 def _command(tmp_path, total):
@@ -146,9 +155,10 @@ def test_A2_y_before_the_last_page_runs_nothing_and_y_after_it_runs_all(tmp_path
         s.key("y")
         _finish(tmp_path, s)
     assert (tmp_path / HEAD).exists() and (tmp_path / TAIL).exists(), "y at the end did not run the command"
+    assert _strays(tmp_path) == [], "something painted under the question box"
 
 
-HELD_PGDN = 4             # a held PgDn arrives as several presses in one write
+HELD_PGDN = 4            # a held PgDn arrives as several presses in one write
 KEY_ROW_CLOSED = "not shown: PgDn"
 
 

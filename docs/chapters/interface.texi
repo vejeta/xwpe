@@ -570,6 +570,19 @@ input.  A waiting line comes back with the seconds counted on to the
 moment the box closed, and a line meant to be read stays until your next
 key.
 
+@cindex message, while a drawn box is open
+@cindex child, status line held
+A message written while a drawn box is open appears when the box closes,
+also when the box's own keys caused it (the assistant's reply to a
+question you answer in the box, for example).  A message said by a command
+a menu runs, or by a program's own run, is drawn at once.  When a program
+you started did not start, or stopped reading its input, the line that
+says so is held until your next key, so it is not wiped by what is drawn
+next.  A window resize that arrives while a prefix key waits for its
+letter, or while the User Screen (@kbd{Alt-F5}) is shown, is not taken as a
+key: the User Screen closes, and the next key you type goes to the
+editor.
+
 @cindex resize, while a box is open
 If the terminal or the window changes size while a box is open, the
 windows are laid out for the new size and, for the dropdowns, the About

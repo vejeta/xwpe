@@ -91,7 +91,7 @@ OWNER=we_paint.c
 OWNER_HEADER=we_paint.h
 DESK_ENTRY_FILE=we_edit.c
 DESK_ENTRY=e_paint_settle_and_drop
-READERS='wpe_paint_modal_getch wpe_paint_box_key e_opt_getch e_opt_read_key'
+READERS='wpe_paint_modal_getch wpe_paint_letter_getch wpe_paint_box_key e_opt_getch e_opt_read_key'
 
 . "$(dirname "$0")/workdir.sh"
 work_dir question-typeahead $BAD

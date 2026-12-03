@@ -1625,6 +1625,20 @@ static void e_paint_say_lost(const char *what)
 }
 
 /**
+ * e_paint_flush - Send what the editor drew to the display.
+ *
+ * The end of the owner's one flush: the display is looked up when the flush
+ * is made, because the owner is given its desk before the display exists.
+ * Return: what the display's refresh returned, 0 before there is one.
+ */
+static int e_paint_flush(void)
+{
+ if (!e_u_refresh)
+  return 0;
+ return (*e_u_refresh)();
+}
+
+/**
  * e_paint_top_count - How often the window on top has changed.
  *
  * The screen's owner reads this around a box's key wait and writes the
@@ -1648,7 +1662,7 @@ void e_paint_desk_ready(void)
   e_paint_text_on_top, e_paint_read_key, e_paint_box_opens, e_paint_say_lost,
   e_paint_take_key, e_paint_top_count, e_paint_settle_and_drop,
   e_paint_paste_streaming, e_paint_question_begins, e_paint_question_ends,
-  e_paint_handed_key, e_paint_take_resize
+  e_paint_handed_key, e_paint_take_resize, e_paint_flush
  };
 
  wpe_paint_desk_set(&desk);
@@ -2585,7 +2599,7 @@ static int e_prefix_read_letter(void)
  int c;
 
  wpe_test_ctx_enter(WPE_TEST_CTX_PREFIX, NULL);
- c = e_toupper(wpe_paint_modal_getch());
+ c = e_toupper(wpe_paint_letter_getch());
  wpe_test_ctx_leave();
  return(c);
 }

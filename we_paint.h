@@ -63,6 +63,10 @@ typedef struct
     the desk was laid out for it, 0 for none or none to take (the terminal's
     decoder takes its size inside every read). */
  int  (*take_resize)(void);
+ /* The display's own refresh: what the editor drew is sent to the screen.
+    Every content flush of the editor (e_refresh) goes through the owner
+    and ends here. */
+ int  (*flush)(void);
 } WpePaintDesk;
 
 /* How a loop that owns the screen without a box reads. */
@@ -134,6 +138,24 @@ WpePaintVerdict wpe_paint_request(WpePaintReplay fn, void *data,
                                   const char *what);
 void wpe_paint_replay_if_idle(void);
 int  wpe_paint_in_callback(void);
+
+/* For code reached from the user's key, from a callback and from a replay:
+   the owner decides now or later (see wpe_paint_show in we_paint.c). */
+WpePaintVerdict wpe_paint_show(WpePaintReplay fn, void *data,
+                               const char *what);
+/* The one flush of the editor's content; e_refresh() expands to it. */
+int  wpe_paint_flush(void);
+/* The layout walk and a box's own drawing say when they draw (on non-zero)
+   and when they stop; the cells they write are not strays. */
+void wpe_paint_owner_draws(int on);
+/* The loop's own work that is no callback (a finished write, a stall said)
+   says when it runs (on non-zero) and when it ends. */
+void wpe_paint_loop_work(int on);
+/* The layout says a box's slot is drawn on the screen (drawn non-zero) or
+   hidden or gone (zero); @slot is the depth the box took. */
+void wpe_paint_slot_drawn(int slot, int drawn);
+/* How many callbacks drew under a drawn box so far (the trace names each). */
+int  wpe_paint_stray_count(void);
 
 void wpe_paint_chrome_suppress(int on);
 int  wpe_paint_chrome_suppressed(void);

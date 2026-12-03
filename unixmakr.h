@@ -10,10 +10,12 @@ char *strstr(char *s1, char *s2);
 char *getcwd(char *dir, int n);
 #endif
 
+/* A terminal write counts one for the screen's owner (we_grid.h), so a
+   paint that goes round the cells is still seen. */
 #ifdef NCURSES
-#define e_putp(s) 1
+#define e_putp(s) (wpe_paint_writes++, 1)
 #else
-#define e_putp(s) tputs((s), 1, fk_u_putchar)
+#define e_putp(s) (wpe_paint_writes++, tputs((s), 1, fk_u_putchar))
 #endif
 
 extern int cur_on;
@@ -48,6 +50,7 @@ extern char *ctree[5];
  */
 #include <wchar.h>
 #include "we_grid.h"
+#include "we_paint.h"
 
 #define SCHIRM_INBOUNDS(x, y) \
  ((unsigned)(x) < (unsigned)MAXSCOL && (unsigned)(y) < (unsigned)MAXSLNS)
@@ -58,6 +61,7 @@ extern char *ctree[5];
   schirm[_sc_i].ch = (c); \
   schirm[_sc_i].attr = (frb); \
   schirm[_sc_i].flags = 0; \
+  wpe_paint_cells++; \
  } } while(0)
 
 #define e_gt_flags(x, y) \
@@ -71,8 +75,10 @@ extern char *ctree[5];
 #define e_gt_col(x, y) \
  (SCHIRM_INBOUNDS(x, y) ? schirm[(y) * MAXSCOL + (x)].attr : 0)
 #define e_pt_col(x, y, c) do { \
- if (SCHIRM_INBOUNDS(x, y)) schirm[(y) * MAXSCOL + (x)].attr = (c); \
- } while(0)
+ if (SCHIRM_INBOUNDS(x, y)) { \
+  schirm[(y) * MAXSCOL + (x)].attr = (c); \
+  wpe_paint_cells++; \
+ } } while(0)
 
 /* --- Truecolor semantic-token overlay (1.6.6) -------------------------------
  * A cell attribute is normally 0..255: high nibble = background index, low
@@ -97,9 +103,9 @@ extern char *ctree[5];
 
 #define fk_locate(x, y) (*fk_u_locate)(x, y)
 #define fk_cursor(x) (*fk_u_cursor)(x)
-#define e_refresh() (*e_u_refresh)()
+#define e_refresh() wpe_paint_flush()
 #define e_getch() (*e_u_getch)()
-#define fk_putchar(c) (*fk_u_putchar)(c)
+#define fk_putchar(c) (wpe_paint_writes++, (*fk_u_putchar)(c))
 #define e_d_switch_out(c) (*e_u_d_switch_out)(c)
 #define e_switch_screen(sw) (*e_u_switch_screen)(sw)
 #define e_deb_out(f) (*e_u_deb_out)(f)

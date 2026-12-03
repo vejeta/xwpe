@@ -51,7 +51,10 @@
 #include "we_keymap.h"      /* the key table: keysyms to editor keys */
 
 extern int e_codepoint_to_utf8(int cp, unsigned char *out);  /* we_edit.c */
-extern int e_refresh();                                      /* editor refresh wrapper */
+/* The display's own flushes show what is already on the screen: they are not
+   content and are not asked of the owner (we_paint.h). */
+#undef e_refresh
+#define e_refresh() (*e_u_refresh)()
 
 /* Toolkit-agnostic backend functions reused as-is (audited: they touch only
    schirm / editor globals, never Xlib).  K&R empty-paren externs slot into the
@@ -341,6 +344,34 @@ static int wl_apply_pending_resize(void)
  wpe_layout_screen_resized(old_scol, old_slns);
  wpe_wlframe_finish();
  return 1;
+}
+
+/**
+ * wl_take_pending_walk - Lay the desk out for a walk the layout left pending.
+ *
+ * What the user gets: a screen a callback damaged under a box, or a resize
+ * another path noted, is repaired at the top of the key reader, where the
+ * terminal and X11 repair theirs.
+ * Return: 1 when the walk ran: the reader hands WPE_RESIZE to its caller.
+ */
+static int wl_take_pending_walk(void)
+{
+ if (!wpe_layout_run_pending())
+  return 0;
+ wpe_wlframe_finish();
+ return 1;
+}
+
+/**
+ * wl_take_pending_size - Take a size the compositor sent, or a walk left
+ * pending.
+ * Return: 1 when the desk was laid out again.
+ */
+static int wl_take_pending_size(void)
+{
+ if (wl_apply_pending_resize())
+  return 1;
+ return wl_take_pending_walk();
 }
 
 /* xdg_surface.configure: a configure sequence is complete.  Record only: the
@@ -1769,7 +1800,7 @@ static int e_w_take_noted_resize(void)
  if (!WpeWl.display)
   return 0;
  wl_pump_once(0);
- return wl_apply_pending_resize();
+ return wl_take_pending_size();
 }
 
 /**
@@ -1865,7 +1896,7 @@ static int e_w_getch(void)
      the next pass here.  The one other caller is e_w_take_noted_resize, for
      the loops that read no keys (a run, a drag); it too is never called
      inside a paint or a callback (wpe_paint_loop_resized). */
-  if (wl_apply_pending_resize())
+  if (wl_take_pending_size())
   {
    e_input_was_char = 0;
    return WPE_RESIZE;

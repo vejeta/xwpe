@@ -34,6 +34,12 @@ WpePaintVerdict wpe_paint_request(WpePaintReplay fn, void *data, const char *wha
  return(WPE_PAINT_DEFERRED);
 }
 
+/* wpe_pmsg_say asks the owner to show; the recorder keeps it, as above. */
+WpePaintVerdict wpe_paint_show(WpePaintReplay fn, void *data, const char *what)
+{
+ return(wpe_paint_request(fn, data, what));
+}
+
 /* What the editor writes into Messages when the screen is free. */
 static int say_into_messages(char *str, FENSTER *f, int sw)
 {

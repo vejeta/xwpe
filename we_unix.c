@@ -362,9 +362,7 @@ static void wpe_child_say_on_status_row(const char *line)
  wpe_paint_trace_say(line);
  if (WpeEditor == NULL || WpeEditor->mxedt < 0)
   return;
- if (e_status_keep_until_free(line))
-  return;
- e_status_say(WpeEditor->f[WpeEditor->mxedt], line);
+ e_status_say_when_free(line);
 }
 
 /**

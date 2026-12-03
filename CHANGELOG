@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A message said while a question box is on the screen waits until the box
+  closes, whoever says it, and a message said by a command a menu runs, or by
+  a running program's own loop, is drawn at once.  A line the editor says on
+  the status row for a program that did not start or stopped reading stays
+  until the next key.  A resize that arrives while a prefix key (Ctrl-G,
+  Alt-Q, Ctrl-K) waits for its letter, or while the User Screen is up, no
+  longer takes the place of a key.
 * The assistant reads a long file or a long result a window at a time instead
   of the first 6000 bytes with no way to the rest.  read_file gives 200
   numbered lines, "read_file a.c:201-260" gives exactly those, and the result

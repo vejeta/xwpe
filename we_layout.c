@@ -287,7 +287,11 @@ static void wpe_box_put(WpeBox *box)
  int scol, slns;
 
  if (box->refresh != NULL)
+ {
+  wpe_paint_owner_draws(1);
   box->refresh(box);
+  wpe_paint_owner_draws(0);
+ }
  wpe_box_screen(&scol, &slns);
  wpe_box_place(&box->place, scol, slns, &box->at, &box->fits);
  wpe_ui_trace("layout placed %s at %d,%d %dx%d%s", box->what ? box->what : "a box",
@@ -298,19 +302,39 @@ static void wpe_box_put(WpeBox *box)
 }
 
 /**
+ * wpe_box_set_open - Change what a box is to the screen's owner and to us.
+ * @box: an open box.
+ * @state: WPE_BOX_OPEN (drawn), WPE_BOX_HIDDEN_OPEN or WPE_BOX_GONE_OPEN.
+ *
+ * What the user sees: a menu that runs its chosen action is hidden while the
+ * action runs, so a message that action says is drawn at once, as it always
+ * was; a box that is drawn on the screen keeps what is said meanwhile for
+ * when it closes.  The owner is told in the same step, so the two cannot
+ * disagree.
+ */
+static void wpe_box_set_open(WpeBox *box, WpeBoxOpen state)
+{
+ box->open = state;
+ wpe_paint_slot_drawn(box->slot + 1, state == WPE_BOX_OPEN);
+}
+
+/**
  * wpe_box_draw - Run a box's draw hook and keep its verdict.
  *
  * A draw reads no key and opens no box: when it is out of memory it says
  * so by its return value and the owner reports it once the walk is over,
  * because an error box opened now would land on the stack being walked.
+ * The cells it writes are the owner's own (wpe_paint_owner_draws).
  */
 static WpeBoxDrawn wpe_box_draw(WpeBox *box)
 {
  WpeBoxDrawn verdict = WPE_BOX_DRAWN;
 
  layout_in_draw++;
+ wpe_paint_owner_draws(1);
  if (box->draw != NULL)
   verdict = box->draw(box);
+ wpe_paint_owner_draws(0);
  layout_in_draw--;
  if (verdict == WPE_BOX_NO_MEMORY && layout_no_memory == NULL)
   layout_no_memory = box->what ? box->what : "a box";
@@ -381,7 +405,7 @@ void wpe_box_close(WpeBox *box)
 void wpe_box_hide(WpeBox *box)
 {
  if (box->open == WPE_BOX_OPEN)
-  box->open = WPE_BOX_HIDDEN_OPEN;
+  wpe_box_set_open(box, WPE_BOX_HIDDEN_OPEN);
 }
 
 /**
@@ -424,7 +448,7 @@ WpeBoxDrawn wpe_box_redraw(WpeBox *box)
   layout_desk.drop_pic(box->pic);
  box->pic = NULL;
  if (box->open == WPE_BOX_HIDDEN_OPEN)
-  box->open = WPE_BOX_OPEN;
+  wpe_box_set_open(box, WPE_BOX_OPEN);
  return wpe_box_draw(box);
 }
 
@@ -442,7 +466,7 @@ WpeBoxDrawn wpe_box_replace(WpeBox *box)
 {
  box->pic = NULL;
  if (box->open == WPE_BOX_HIDDEN_OPEN)
-  box->open = WPE_BOX_OPEN;
+  wpe_box_set_open(box, WPE_BOX_OPEN);
  wpe_box_put(box);
  return wpe_box_draw(box);
 }
@@ -555,7 +579,7 @@ static void wpe_layout_walk_box(WpeBox *box)
  wpe_box_put(box);
  if (wpe_box_draw(box) == WPE_BOX_GONE)
  {
-  box->open = WPE_BOX_GONE_OPEN;
+  wpe_box_set_open(box, WPE_BOX_GONE_OPEN);
   layout_stack[box->slot] = NULL;
   layout_open--;
  }
@@ -601,6 +625,7 @@ void wpe_layout_screen_resized(int old_scol, int old_slns)
   wpe_layout_note_resize(old_scol, old_slns);
  layout_walking = 1;
  layout_pending = 0;
+ wpe_paint_owner_draws(1);
  wpe_layout_trace_resized();
  if (layout_desk_known)
  {
@@ -616,6 +641,7 @@ void wpe_layout_screen_resized(int old_scol, int old_slns)
   if (layout_stack[i] != NULL)
    wpe_layout_walk_box(layout_stack[i]);
  }
+ wpe_paint_owner_draws(0);
  layout_walking = 0;
  if (layout_no_memory != NULL)
  {

@@ -40,7 +40,7 @@ noproto we_edit.c 3 T14
 noproto we_fl_fkt.c 2 T14
 noproto we_mouse.c 1 T14
 noproto we_term.c 2 T14
-noproto we_wayland.c 5 T14
+noproto we_wayland.c 4 T14
 
 # row 4: the header is the one place a declaration lives
 extern we_ai_http.c 1 T14

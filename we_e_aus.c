@@ -806,7 +806,7 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
   }
   else if (!sond && c == CtrlO)
   {
-   if ((c = wpe_paint_modal_getch()) != CtrlT && toupper(c) != 'T') continue;
+   if ((c = wpe_paint_letter_getch()) != CtrlT && toupper(c) != 'T') continue;
    c = jc - e_su_rblk(jc, tmp);
    {
     for( i = jc-c; i <= l-c; i++)

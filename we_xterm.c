@@ -22,6 +22,12 @@
 #include "WeXterm.h"
 #include "we_xbackbuf.h"
 
+/* The display's own flushes (expose, frame, backbuffer copies) show what is
+   already on the screen: they are not content and are not asked of the
+   owner (we_paint.h). */
+#undef e_refresh
+#define e_refresh() (*e_u_refresh)()
+
 #ifndef XWPE_DLL
 #define WpeDllInit WpeXtermInit
 #endif

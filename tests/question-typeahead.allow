@@ -20,7 +20,6 @@
 
 # ---- menus, prefixes, the File Manager, pickers -----------------------------
 keeps|WpeMenuGetch|the menu bar and its dropdowns: arrows and letters
-keeps|e_prefix_read_letter|the letter after Ctrl-K, Ctrl-O or Ctrl-Q, typed with the prefix
 keeps|e_file_window|the File Manager: its keys are movement and type-ahead into the name
 keeps|e_ai_pick|the assistant's pickers (models, scopes): the Down typed before one opens moves it
 keeps|ai_mp_run|the model picker
@@ -31,7 +30,8 @@ keeps|e_opt_sec_box|a submenu list: letters and arrows
 keeps|e_size_move|Size/Move of a window frame: arrows
 keeps|e_opt_move|the keyboard mover of a dialog box: arrows
 keeps|e_opt_wait_esc_or_resize|a dialog the screen cannot show: every key is swallowed until Esc or a resize
-keeps|e_vterm_user_screen|the User Screen: any key returns, asked for with Alt-F5
+keeps|e_prefix_read_letter|the letter after Ctrl-K, Ctrl-O or Ctrl-Q, typed with the prefix
+keeps|e_vt_wait_for_key|the User Screen: any key returns, asked for with Alt-F5
 
 # ---- line editors -------------------------------------------------------------
 keeps|e_schreib_zif|a one-line field: text is typed in it
@@ -43,6 +43,7 @@ keeps|e_lsp_cursor_popup|a peek that changes nothing; . and , walk the diagnosti
 keeps|e_lsp_hover_show|the letter after Alt-Q in a peek
 keeps|e_lsp_signature_show|the letter after Alt-Q in a peek
 keeps|e_lsp_ui_jump_diag|the letter after Alt-Q in a peek
+keeps|e_lsp_ui_key|the letter after the Alt-Q prefix, typed with the prefix
 
 # ---- readers for others ---------------------------------------------------------
 # The dialog engine runs a box the user types or moves in (a dialog, a picker)

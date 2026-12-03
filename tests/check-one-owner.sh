@@ -171,6 +171,10 @@ wpe_modal_active we_paint.c
 g_lsp_modal_depth we_paint.c
 g_lsp_ui_suspended we_paint.c
 wpe_chrome_suppress we_paint.c
+wpe_paint_idle we_paint.c
+wpe_paint_in_callback we_paint.c
+wpe_paint_modal_depth we_paint.c we_layout.c we_term.c we_xterm.c we_wayland.c we_render_cairo.c we_testdump.c
+e_u_refresh we_unix.c we_edit.c we_term.c we_xterm.c we_wayland.c we_xbackbuf.c we_testdump.c
 e_x_ we_xterm.c WeXterm.c we_render_cairo.c we_xbackbuf.c
 mxlines_write we_buffer.c
 bf_alloc we_buffer.c
@@ -240,6 +244,17 @@ EOF
 # the last writer is converted the offenders are counted lines of the allow
 # file; the count may only fall.
 
+# Who may draw has one decision (we_paint.c, wpe_paint_show): a site does not
+# ask whether the screen is free and then draw.  Three counted names say how
+# many sites still do.  wpe_paint_idle( outside we_paint.c is a site that
+# draws or goes on with work that draws behind its own test; the allow file
+# counts each file's and the number may only fall.  wpe_paint_in_callback( and
+# wpe_paint_modal_depth( outside the owner, the displays, the layout and the
+# test dump have no allowed site: a private test of "a box is up" is back.
+# The one flush (wpe_paint_flush, which e_refresh() expands to) is the only
+# caller of the display's refresh outside the displays and the hook that
+# gives the owner its desk (e_u_refresh is counted for the same reason).
+#
 # The screen has one owner (we_paint.c): a box, a menu or a prefix that
 # reads keys says so to it, and content from outside the user's keys is
 # drawn only when it says the editor is idle.  A key loop of its own is an
@@ -843,10 +858,14 @@ done
 # assistant's boxes and its changeset review) read their keys through the
 # owner's bracket; the Run loop and a short command's Esc take a key
 # through the owner's one key peek, which every display answers alike.
-for loop in we_menue.o we_edit.o we_debug.o we_wind.o we_opt.o we_e_aus.o \
+for loop in we_menue.o we_debug.o we_wind.o we_opt.o we_e_aus.o \
             we_fl_fkt.o we_unix.o we_ai_ui.o; do
   canary_import $loop wpe_paint_modal_getch "a key loop reads its keys around the owner"
 done
+# The prefix keys' letter (Alt-Q, the debug prefix, Ctrl-T) is read through
+# the owner's letter read, which throws a resize notice away instead of
+# taking it for the letter; the prefix of we_edit.c is its caller there.
+canary_import we_edit.o wpe_paint_letter_getch "a prefix key reads its letter around the owner"
 # A question (the changeset review) reads its answer through the owner's
 # question reader, which drops what was typed before it was shown.
 canary_import we_ai_ws.o wpe_paint_ask_key "a question reads its answer around the owner"
@@ -874,6 +893,32 @@ done
 if obj=$(named_object we_paint.o wpe_paint_modal_getch); then
   defined_names "$obj" | grep -qx wpe_paint_modal_getch ||
     problem "canary: wpe_paint_modal_getch not seen defined in we_paint.o (the deleted-symbol scan is blind)"
+fi
+# The one flush: the owner defines it, e_refresh() expands to it, and the
+# three counted names above are seen by a scanner that is not blind.
+if obj=$(named_object we_paint.o wpe_paint_flush); then
+  defined_names "$obj" | grep -qx wpe_paint_flush ||
+    problem "canary: wpe_paint_flush not defined in we_paint.o (the editor's flush does not pass the owner)"
+fi
+grep -q '^#define e_refresh()[ 	]*wpe_paint_flush()' "$SRCDIR/unixmakr.h" ||
+  problem "canary: e_refresh() does not expand to wpe_paint_flush() in unixmakr.h (a flush goes round the owner)"
+cat > "$WORK/paintfixture.c" <<'EOF'
+/* wpe_paint_idle() named in a comment is no site */
+static void a(void) { if (wpe_paint_idle()) draw(); }
+static void b(void) { if (wpe_paint_idle ()) draw(); }
+static void c(void) { if (wpe_paint_modal_depth() > 0) hold(); }
+static void d(void) { return (*e_u_refresh)(); }
+EOF
+strip_c "$WORK/paintfixture.c" > "$WORK/paintfixture.stripped"
+[ "$(count_uses wpe_paint_idle "$WORK/paintfixture.stripped")" -eq 2 ] ||
+  problem "canary: the idle-test rule counts $(count_uses wpe_paint_idle "$WORK/paintfixture.stripped") sites in its fixture, not 2 (the rule is blind or too wide)"
+[ "$(count_uses wpe_paint_modal_depth "$WORK/paintfixture.stripped")" -eq 1 ] ||
+  problem "canary: the modal-depth rule does not see its fixture's call (the rule is blind)"
+[ "$(count_words e_u_refresh "$WORK/paintfixture.stripped")" -eq 1 ] ||
+  problem "canary: the refresh rule does not see its fixture's use (the rule is blind)"
+if debugsrc=$(stripped_source we_debug.o); then
+  [ "$(count_uses wpe_paint_idle "$debugsrc")" -gt 0 ] ||
+    problem "canary: the source scan sees no wpe_paint_idle( in we_debug.c (the idle-test rule is blind)"
 fi
 canary_import we_unix.o wpe_paint_take_key "a key is taken without waiting some other way"
 # The Run loops take the user's keys through the screen owner's loop read, which
@@ -1265,7 +1310,7 @@ for obj in $OBJECTS; do
     case $word in
       'read(0') n=$(count_uses_re "$READ_STDIN_RE" "$file") ;;
       'fileno(stdin)') n=$(count_uses "fileno[ \t]*[(][ \t]*stdin" "$file") ;;
-      wpe_fd_wait_for|wpe_fd_end_wait|wpe_fd_wait_serving|e_shell_run|write|fdopen|KEY_F|e_getch|e_lsp_units_make) n=$(count_uses "$word" "$file") ;;
+      wpe_fd_wait_for|wpe_fd_end_wait|wpe_fd_wait_serving|e_shell_run|write|fdopen|KEY_F|e_getch|e_lsp_units_make|wpe_paint_idle|wpe_paint_in_callback|wpe_paint_modal_depth) n=$(count_uses "$word" "$file") ;;
       lsp_units_field) n=$(count_uses_re "$(lsp_units_rule_re)" "$file") ;;
       lsp_char_key) n=$(count_uses_re '"character"' "$(commented_source "$c")") ;;
       XK_|XKB_KEY_|e_x_) n=$(count_words "$word[A-Za-z0-9_]+" "$file") ;;

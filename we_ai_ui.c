@@ -588,6 +588,7 @@ static int ai_task_ready(FENSTER *f, ai_launch_fn launch, const char *goal,
    repaint it runs once a box that kept it waiting has closed (below). */
 #define AI_PANE_PAINT_WHAT "the assistant's pane"
 static void ai_pane_paint_replay(void *data);
+static void ai_pane_draw(FENSTER *wf);
 
 /**
  * ai_pane_show - Repaint the pane after its lines or roles changed.
@@ -597,16 +598,12 @@ static void ai_pane_paint_replay(void *data);
  * paints it again in the role's colour, so the user never sees a line change
  * colour on the next keystroke.  While a box owns the screen nothing is
  * drawn: the pane is drawn when the box closes, so a line written during a
- * question never covers it.
+ * question never covers it.  The owner decides (wpe_paint_show).
  */
 static void ai_pane_show(FENSTER *wf)
 {
- if (wpe_paint_modal_depth() > 0) {
-  wpe_paint_request(ai_pane_paint_replay, NULL, AI_PANE_PAINT_WHAT);
-  return;
- }
- e_schirm(wf, 0);
- e_refresh();
+ (void)wf;
+ wpe_paint_show(ai_pane_paint_replay, NULL, AI_PANE_PAINT_WHAT);
 }
 
 /**
@@ -1541,39 +1538,45 @@ static void ai_pane_paint_replay(void *data)
   return;
  wf = ai_pane_existing(WpeEditor);
  if (wf)
-  ai_pane_paint(wf);
+  ai_pane_draw(wf);
 }
 
 /**
- * ai_pane_paint - Repaint the pane and keep the caret in view.
+ * ai_pane_draw - Draw the pane and keep the caret in view.
  * @wf: the pane.
  *
+ * The drawing itself, run by the screen's owner when it is the pane's turn.
  * The pane is an ordinary window, so the caret belongs to whichever window
  * is FOCUSED: it sits in the chat input row only while the pane itself is
  * focused; when the user has switched to their file (or a background task
  * runs), the pane repaints in the background and the caret stays in the
  * user's window.
  */
-static void ai_pane_paint(FENSTER *wf)
+static void ai_pane_draw(FENSTER *wf)
 {
  FENSTER *caret = ai_caret_window(ai_top_window(wf));
  int pane_focused = ai_pane_is_focused(wf);
-
- /* A menu or dialog is up on top of us (it owns the screen for its whole
-    lifetime): do NOT repaint under it, or a streaming token / the working
-    spinner draws over the box and corrupts it.  The buffer already holds the
-    new text; the owner draws the pane once the box closes. */
- if (wpe_paint_modal_depth() > 0)
- {
-  wpe_paint_request(ai_pane_paint_replay, NULL, AI_PANE_PAINT_WHAT);
-  return;
- }
 
  ai_pane_reflow(wf);                 /* the rows at the pane's present width */
  ai_pane_place_view(wf, pane_focused);
  e_schirm(wf, 0);
  e_cursor(caret, 0);
  e_refresh();
+}
+
+/**
+ * ai_pane_paint - Repaint the pane and keep the caret in view.
+ * @wf: the pane (unused: the owner draws the pane that exists).
+ *
+ * What the user sees: while a box owns the screen a streaming token or the
+ * working spinner never draws over it; the buffer already holds the new
+ * text and the pane is drawn when the box closes.  The decision is the
+ * owner's (wpe_paint_show), not a test made here.
+ */
+static void ai_pane_paint(FENSTER *wf)
+{
+ (void)wf;
+ wpe_paint_show(ai_pane_paint_replay, NULL, AI_PANE_PAINT_WHAT);
 }
 
 /**

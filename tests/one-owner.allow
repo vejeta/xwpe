@@ -114,6 +114,15 @@ we_xterm.o poll 1 P9o the paste wait for SelectionNotify
 # we_edit.c; the check allows no other line for the screen's names.
 we_edit.o e_getch 2 keep the main loop's read and the owner's key hook (e_paint_read_key)
 
+# who may draw: a site that asks "is the screen free" and then draws, or goes
+# on with work that draws, is a counted line.  Each moves onto the owner's one
+# decision (wpe_paint_show or wpe_paint_request) in the pass named; the count
+# may only fall.  A line that stays is a permanent exception with its reason.
+we_debug.o wpe_paint_idle 18 M5 the debugger's draw and hold tests move onto the owner's decision, the end of a session and the stop chains first
+we_prog.o wpe_paint_idle 3 M5 the build's hold tests and the Messages replay
+we_hfkt.o wpe_paint_idle 2 M5 the kept status line's test and the cursor text under a box
+we_ai_ui.o wpe_paint_idle 2 M4 the assistant's reply and heartbeat tests
+
 # the test's state channel: only with XWPE_TEST_DUMP_FD set, the display's
 # key reader and its look at the keyboard are wrapped so the editor writes
 # its state to the test's pipe before it waits for a key.

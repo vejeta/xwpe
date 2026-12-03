@@ -17,6 +17,7 @@
 
 #include "../we_paint.h"
 #include "../we_fdloop.h"
+#include "../we_grid.h"
 #include "../keys.h"
 
 #define TRACE_FILE    "test_paint.trace"
@@ -132,10 +133,13 @@ static void desk_question_begins(const char *what, int dropped, int pasted)
 
 static void desk_question_ends(void) { question_ended++; }
 
+static int desk_flush(void);
+
 static const WpePaintDesk desk = {
 	desk_text_on_top, desk_read_key, desk_box_opens, desk_say_lost,
 	desk_take_key, desk_top_count, desk_settle_and_drop,
-	desk_paste_streaming, desk_question_begins, desk_question_ends
+	desk_paste_streaming, desk_question_begins, desk_question_ends,
+	NULL, NULL, desk_flush
 };
 
 /* ---- the paints: each appends its letter to the log ---- */
@@ -763,6 +767,322 @@ static void test_a_box_key_follows_the_question_it_carries(void)
 	    question_begun, 2);
 }
 
+/* ---- the one decision: now or later (wpe_paint_show) ---- */
+
+static int show_verdict = -1;
+static int inner_verdict = -1;
+static int loop_resized_calls = 0;
+
+static void loop_resized(void *self) { (void)self; loop_resized_calls++; }
+
+static const WpeLoop modal_run_loop = { "a program's run", loop_resized, NULL };
+
+static void box_opens_for_the_test(void)
+{
+	wpe_paint_modal_enter("a dialog");
+}
+
+static void test_show_with_nothing_open_draws_at_once(void)
+{
+	reset();
+	show_verdict = wpe_paint_show(paint_letter, (void *)&A, "A");
+	chk("from the user's own key: now", show_verdict, WPE_PAINT_NOW);
+	chk_str("drawn", order, "A");
+}
+
+static void test_show_under_a_drawn_box_waits_whoever_calls(void)
+{
+	reset();
+	box_opens_for_the_test();
+	show_verdict = wpe_paint_show(paint_letter, (void *)&A, "A");
+	chk("from no callback, under a drawn box: kept", show_verdict,
+	    WPE_PAINT_DEFERRED);
+	chk_str("nothing drawn under the box", order, "");
+	wpe_paint_modal_leave();
+	wpe_paint_replay_if_idle();
+	chk_str("drawn when the box closes", order, "A");
+}
+
+/* A box's own key read raises the depth; the box under it still owns the
+   screen, so what its key path says is kept too (the pane line asked for by a
+   box's own key path). */
+static void test_show_under_a_boxs_key_read_waits(void)
+{
+	reset();
+	box_opens_for_the_test();
+	wpe_paint_modal_enter("a key read by a box");
+	show_verdict = wpe_paint_show(paint_letter, (void *)&A, "A");
+	chk("under the box's key read: kept", show_verdict, WPE_PAINT_DEFERRED);
+	wpe_paint_modal_leave();
+	wpe_paint_modal_leave();
+	wpe_paint_replay_if_idle();
+	chk_str("drawn after the box", order, "A");
+}
+
+/* A menu running its chosen action is open but hidden: what the action says
+   is drawn at once, not kept for the menu. */
+static void test_show_from_a_hidden_menu_draws_at_once(void)
+{
+	reset();
+	box_opens_for_the_test();
+	wpe_paint_slot_drawn(1, 0);
+	show_verdict = wpe_paint_show(paint_letter, (void *)&A, "A");
+	chk("a hidden box does not keep the paint", show_verdict, WPE_PAINT_NOW);
+	chk_str("drawn at once", order, "A");
+	wpe_paint_slot_drawn(1, 1);
+	show_verdict = wpe_paint_show(paint_letter, (void *)&B, "B");
+	chk("the same box drawn again keeps it", show_verdict,
+	    WPE_PAINT_DEFERRED);
+	wpe_paint_modal_leave();
+	wpe_paint_replay_if_idle();
+	chk_str("then B", order, "AB");
+}
+
+static void callback_shows_under_a_loop(int fd, void *data)
+{
+	(void)data;
+	take_the_byte(fd);
+	inner_verdict = wpe_paint_show(paint_letter, (void *)&B, "B");
+}
+
+/* A loop that runs a program owns the screen with no box: its own code
+   draws at once; a callback that starts under it waits, as it always did. */
+static void test_a_loops_own_code_draws_but_a_callback_under_it_waits(void)
+{
+	reset();
+	wpe_paint_loop_enter(&modal_run_loop);
+	show_verdict = wpe_paint_show(paint_letter, (void *)&A, "A");
+	chk("the loop's own code: now", show_verdict, WPE_PAINT_NOW);
+	inner_verdict = -1;
+	run_fd_callback(callback_shows_under_a_loop);
+	chk("a callback under the loop: kept", inner_verdict, WPE_PAINT_DEFERRED);
+	chk_str("only the loop's own paint was drawn", order, "A");
+	wpe_paint_loop_leave(&modal_run_loop);
+	wpe_paint_replay_if_idle();
+	chk_str("the callback's paint when the loop ends", order, "AB");
+}
+
+static int wait_pred_shows(void)
+{
+	inner_verdict = wpe_paint_show(paint_letter, (void *)&A, "A");
+	return 1;
+}
+
+static void test_show_while_a_command_has_the_terminal_waits(void)
+{
+	reset();
+	inner_verdict = -1;
+	wpe_fd_wait_for(wait_pred_shows, 0, "a command that has the terminal");
+	chk("kept while the command has the terminal", inner_verdict,
+	    WPE_PAINT_DEFERRED);
+	wpe_paint_replay_if_idle();
+	chk_str("drawn when it ends", order, "A");
+}
+
+/* The loop's own work that is no callback (a stall said, a write finished)
+   is content like a callback's: a window other than text on top keeps it. */
+static void test_the_loops_own_work_is_asked_like_a_callback(void)
+{
+	reset();
+	text_on_top = 0;
+	wpe_paint_loop_work(1);
+	show_verdict = wpe_paint_show(paint_letter, (void *)&A, "A");
+	wpe_paint_loop_work(0);
+	chk("loop work, no text window on top: kept", show_verdict,
+	    WPE_PAINT_DEFERRED);
+	text_on_top = 1;
+	wpe_paint_replay_if_idle();
+	chk_str("shown once the editor is idle", order, "A");
+	order[0] = '\0';
+	wpe_paint_loop_work(1);
+	show_verdict = wpe_paint_show(paint_letter, (void *)&B, "B");
+	wpe_paint_loop_work(0);
+	chk("loop work, text window on top: now", show_verdict, WPE_PAINT_NOW);
+	box_opens_for_the_test();
+	wpe_paint_loop_work(1);
+	show_verdict = wpe_paint_show(paint_letter, (void *)&C, "C");
+	wpe_paint_loop_work(0);
+	chk("loop work under a drawn box: kept", show_verdict, WPE_PAINT_DEFERRED);
+	wpe_paint_modal_leave();
+	wpe_paint_replay_if_idle();
+	chk_str("drawn when the box closes", order, "BC");
+}
+
+/* The lines of one replay land in the order the replay wrote them: a show
+   asked inside a replay at its own level is drawn at once. */
+static void paint_shows_twice(void *data)
+{
+	(void)data;
+	wpe_paint_show(paint_letter, (void *)&B, "B");
+	wpe_paint_show(paint_letter, (void *)&C, "C");
+}
+
+static void test_a_replay_that_shows_draws_its_lines_in_order(void)
+{
+	reset();
+	wpe_paint_request(paint_shows_twice, NULL, "a replay");
+	chk_str("both drawn now, in the order written", order, "BC");
+}
+
+static void paint_opens_a_box_then_shows(void *data)
+{
+	(void)data;
+	log_letter('o');
+	wpe_paint_modal_enter("a box the replay opened");
+	inner_verdict = wpe_paint_show(paint_letter, (void *)&C, "C");
+}
+
+/* A replay may open a box; what it asks under that box is kept and runs
+   after the box closes. */
+static void test_a_replay_that_opens_a_box_keeps_what_it_asks_after(void)
+{
+	reset();
+	inner_verdict = -1;
+	wpe_paint_request(paint_opens_a_box_then_shows, NULL, "a replay");
+	chk("asked under the box the replay opened: kept", inner_verdict,
+	    WPE_PAINT_DEFERRED);
+	chk_str("only the box's opener ran", order, "o");
+	wpe_paint_modal_leave();
+	wpe_paint_replay_if_idle();
+	chk_str("the kept paint runs after the box closed", order, "oC");
+}
+
+static int flush_calls = 0;
+#define FLUSH_ANSWER 7
+static int desk_flush(void) { flush_calls++; return FLUSH_ANSWER; }
+
+static void test_the_one_flush_reaches_the_desk(void)
+{
+	flush_calls = 0;
+	chk("the display's answer comes back", wpe_paint_flush(), FLUSH_ANSWER);
+	chk("the desk was asked once", flush_calls, 1);
+}
+
+/* ---- the stray net: a callback that draws under a drawn box ---- */
+
+static void callback_writes_a_cell(int fd, void *data)
+{
+	(void)data;
+	take_the_byte(fd);
+	wpe_paint_cells++;
+}
+
+static void callback_sends_terminal_bytes(int fd, void *data)
+{
+	(void)data;
+	take_the_byte(fd);
+	wpe_paint_writes++;
+}
+
+static void callback_writes_nothing(int fd, void *data)
+{
+	(void)data;
+	take_the_byte(fd);
+}
+
+static void callback_draws_as_the_owner(int fd, void *data)
+{
+	(void)data;
+	take_the_byte(fd);
+	wpe_paint_owner_draws(1);
+	wpe_paint_cells++;
+	wpe_paint_owner_draws(0);
+}
+
+static void test_a_callback_that_writes_a_cell_under_a_box_is_a_stray(void)
+{
+	int before;
+
+	reset();
+	unlink(TRACE_FILE);
+	setenv("XWPE_UI_TRACE", TRACE_FILE, 1);
+	box_opens_for_the_test();
+	before = wpe_paint_stray_count();
+	run_fd_callback(callback_writes_a_cell);
+	chk("one stray", wpe_paint_stray_count() - before, 1);
+	chk("the trace names the box", trace_has("paint stray under a dialog"), 1);
+	run_fd_callback(callback_sends_terminal_bytes);
+	chk("terminal bytes with no cell are a stray too",
+	    wpe_paint_stray_count() - before, 2);
+	run_fd_callback(callback_writes_nothing);
+	chk("a callback that writes nothing is none",
+	    wpe_paint_stray_count() - before, 2);
+	run_fd_callback(callback_draws_as_the_owner);
+	chk("the owner's own drawing is none", wpe_paint_stray_count() - before, 2);
+	wpe_paint_modal_leave();
+	run_fd_callback(callback_writes_a_cell);
+	chk("no box: none", wpe_paint_stray_count() - before, 2);
+	unsetenv("XWPE_UI_TRACE");
+	unlink(TRACE_FILE);
+}
+
+/* The box the callback opened is not under a callback of its own: the cells
+   it draws are the box's own, and a menu that runs its action is not a box
+   drawn. */
+static void callback_opens_a_box_and_writes(int fd, void *data)
+{
+	(void)data;
+	take_the_byte(fd);
+	box_opens_for_the_test();
+	wpe_paint_cells++;
+}
+
+static void test_the_callback_that_opened_the_box_is_not_a_stray(void)
+{
+	int before;
+
+	reset();
+	before = wpe_paint_stray_count();
+	run_fd_callback(callback_opens_a_box_and_writes);
+	chk("the opener's own writes", wpe_paint_stray_count() - before, 0);
+	wpe_paint_modal_leave();
+	box_opens_for_the_test();
+	wpe_paint_slot_drawn(1, 0);
+	run_fd_callback(callback_writes_a_cell);
+	chk("under a hidden box: not counted", wpe_paint_stray_count() - before, 0);
+	wpe_paint_modal_leave();
+}
+
+/* A box opened inside a callback (the assistant's approval opens inside the
+   host's callback): a second callback that starts under it and draws is a
+   stray, found at the level the box opened at and counted once. */
+static void inner_callback_writes_a_cell(int fd, void *data)
+{
+	(void)data;
+	take_the_byte(fd);
+	wpe_paint_cells++;
+}
+
+static void callback_opens_a_box_then_polls(int fd, void *data)
+{
+	int inner[2];
+	char byte = 'y';
+
+	(void)data;
+	take_the_byte(fd);
+	box_opens_for_the_test();
+	if (pipe(inner) != 0)
+		return;
+	if (write(inner[1], &byte, 1) != 1)
+		return;
+	wpe_fd_add(inner[0], POLLIN, inner_callback_writes_a_cell, NULL);
+	wpe_fd_poll(NO_WAIT_MS);
+	wpe_fd_del(inner[0]);
+	close(inner[0]);
+	close(inner[1]);
+}
+
+static void test_a_stray_under_a_box_a_callback_opened_is_counted_once(void)
+{
+	int before;
+
+	reset();
+	before = wpe_paint_stray_count();
+	run_fd_callback(callback_opens_a_box_then_polls);
+	chk("one stray, at the inner callback", wpe_paint_stray_count() - before, 1);
+	wpe_paint_modal_leave();
+}
+
 int main(void)
 {
 	test_nothing_is_idle_before_the_desk_is_known();
@@ -798,6 +1118,19 @@ int main(void)
 	test_a_paste_in_the_drop_is_remembered();
 	test_a_question_names_itself_around_its_read();
 	test_a_box_key_follows_the_question_it_carries();
+	test_show_with_nothing_open_draws_at_once();
+	test_show_under_a_drawn_box_waits_whoever_calls();
+	test_show_under_a_boxs_key_read_waits();
+	test_show_from_a_hidden_menu_draws_at_once();
+	test_a_loops_own_code_draws_but_a_callback_under_it_waits();
+	test_show_while_a_command_has_the_terminal_waits();
+	test_the_loops_own_work_is_asked_like_a_callback();
+	test_a_replay_that_shows_draws_its_lines_in_order();
+	test_a_replay_that_opens_a_box_keeps_what_it_asks_after();
+	test_the_one_flush_reaches_the_desk();
+	test_a_callback_that_writes_a_cell_under_a_box_is_a_stray();
+	test_the_callback_that_opened_the_box_is_not_a_stray();
+	test_a_stray_under_a_box_a_callback_opened_is_counted_once();
 	if (fails) {
 		printf("test_paint: %d failure(s)\n", fails);
 		return 1;

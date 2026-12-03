@@ -21,6 +21,13 @@ typedef int (*WpePmsgSay)(char *str, FENSTER *f, int sw);
 /* Keep @str (a copy) until no box owns the screen; @say writes it then. */
 void wpe_pmsg_hold(const char *str, FENSTER *f, int sw, WpePmsgSay say);
 
+/* Keep @str (a copy) and leave the drawing to the caller. */
+void wpe_pmsg_keep(const char *str, FENSTER *f, int sw, WpePmsgSay say);
+
+/* Say @str in Messages now or when the screen is free, as the screen's owner
+   decides (wpe_paint_show). */
+void wpe_pmsg_say(const char *str, FENSTER *f, int sw, WpePmsgSay say);
+
 /* How many lines are kept now. */
 int wpe_pmsg_pending(void);
 

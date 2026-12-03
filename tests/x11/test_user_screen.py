@@ -179,3 +179,35 @@ def test_user_screen_has_no_scrollbar_bleed(xwpe):
     assert bleed < 200, \
         "scrollbar/chrome bled into the User Screen (%d non-black px in the " \
         "blank band; expected ~0)" % bleed
+
+
+def test_a_resize_on_the_user_screen_keeps_the_next_key(xwpe):
+    """A window resize while the User Screen is up must not eat a key.  The
+    resize ends the screen and the editor is laid out again; the two keys
+    typed afterwards both reach the text, so the saved file starts `zq`.  A
+    reader that waits on past the resize spends the `z` on closing the
+    screen and the file starts `q`."""
+    from conftest import _xdo
+    sess = xwpe
+    win = getattr(sess, "win", None) or getattr(sess, "wid", None)
+    if getattr(sess, "win", None) is not None:
+        # The X11 harness's window manager puts any size but full-screen
+        # back at once; a window it does not manage keeps the size it is
+        # given, as the user's would.
+        _xdo("set_window", "--overrideredirect", "1", win)
+        _xdo("windowunmap", "--sync", win)
+        _xdo("windowmap", "--sync", win)
+        time.sleep(1.5)
+        sess.focus()
+    _run_program(sess)
+    sess.key("alt+F5")
+    time.sleep(1.0)
+    _xdo("windowsize", win, "800", "560")
+    time.sleep(1.5)
+    assert sess.proc.poll() is None, "xwpe died on a resize in the User Screen"
+    sess.key("z")
+    sess.key("q")
+    sess.save()
+    assert sess.saved_text().startswith("zq"), \
+        "both keys after the resize should reach the editor, got %r" \
+        % sess.saved_text()[:8]

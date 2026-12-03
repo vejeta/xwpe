@@ -1329,7 +1329,9 @@ at its place, in the same colours and with the same keys as the Edit review, and
 the file changes only when you take it with @kbd{y} or @key{Enter}; @kbd{n},
 @kbd{q} or @key{Esc} leave the file untouched and the pane says
 @samp{[AI complete] discarded}.  A reply that arrives while a dialog is open
-waits, like an Edit's, and opens its box once the dialog closes.
+waits, like an Edit's, and opens its box once the dialog closes.  The same
+holds for every line the assistant writes in its pane or on the status row:
+while a drawn box is open it waits, and it appears when the box closes.
 
 An accepted suggestion is inserted exactly as the model returned it, cleaned only
 of markdown fences: no line break is added after it, so completing @code{foo(}

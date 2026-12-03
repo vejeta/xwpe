@@ -7824,23 +7824,18 @@ static int e_p_message_now(char *str, FENSTER *f, int sw);
  * @str: the line; @f: a window of the desktop; @sw: 1 to bring Messages
  * forward, 0 to write in the background.
  *
- * Said from the user's own key it is drawn at once.  Said from a callback
- * (a language server's news, a debugger's word) while a box, a menu or a
- * run owns the screen, it waits for the screen's owner, in order.
- * Return: 0, or -1 when Messages could not be opened.
+ * The screen's owner decides (wpe_pmsg_say): said from the user's own key,
+ * from a menu's chosen action or from a program's run it is drawn at once;
+ * said while a box is drawn on the screen, from any caller, it waits, in
+ * order, and is in Messages when the box closes.
+ * Return: 0.
  */
 int e_d_p_message(char *str, FENSTER *f, int sw)
 {
  if (str[0] == '\0' || str[0] == '\n')
   return(0);
- if (wpe_paint_in_callback() && !wpe_paint_idle())
- {
-  wpe_pmsg_hold(str, f, sw, e_p_message_now);
-  return(0);
- }
- if (wpe_pmsg_pending() > 0 && wpe_paint_idle())
-  wpe_pmsg_replay(NULL);
- return(e_p_message_now(str, f, sw));
+ wpe_pmsg_say(str, f, sw, e_p_message_now);
+ return(0);
 }
 
 static int e_p_message_now(char *str, FENSTER *f, int sw)

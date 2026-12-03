@@ -3444,7 +3444,7 @@ int e_deb_inp(FENSTER *f)
  int c = 0;
  int action;
 
- c = wpe_paint_modal_getch();
+ c = wpe_paint_letter_getch();
  f = cn->f[cn->mxedt];
  action = wpe_binding_action(c, wpe_binding_style(cn->edopt), WPE_CTX_PREFIX_DEBUG);
  switch (action)
@@ -32661,7 +32661,7 @@ static int e_lsp_hover_show(FENSTER *f, char *hov)
    /* Alt-Q while the peek is up: chain straight into the next action (e.g. hover
       then Alt-Q d to jump to the definition) instead of just dismissing. */
    if (e_lsp_is_prefix_key(f, k))
-    return(e_lsp_ui_dispatch(f, wpe_paint_modal_getch()));
+    return(e_lsp_ui_dispatch(f, wpe_paint_letter_getch()));
  }
  return(0);
 }
@@ -32964,7 +32964,7 @@ static int e_lsp_signature_show(FENSTER *f, char *sig)
  k = e_lsp_cursor_popup(f, "Signature", sig, "Press any key to close");
  free(sig);
  if (e_lsp_is_prefix_key(f, k))         /* chain into the next Alt-Q action */
-  return(e_lsp_ui_dispatch(f, wpe_paint_modal_getch()));
+  return(e_lsp_ui_dispatch(f, wpe_paint_letter_getch()));
  return(0);
 }
 
@@ -33040,7 +33040,7 @@ static int e_lsp_ui_jump_diag(FENSTER *f, int dir)
                          ". next   , prev   any other key closes");
   if (e_lsp_is_prefix_key(f, c))                  /* re-pressed the Alt-Q prefix:    */
   {
-   int k = wpe_paint_modal_getch();               /* take its letter                 */
+   int k = wpe_paint_letter_getch();              /* take its letter                 */
    if (k == '.')  {  dir = +1;  continue;  }      /* '.'/',' keep walking the list   */
    if (k == ',')  {  dir = -1;  continue;  }
    return(e_lsp_ui_dispatch(f, k));               /* Alt-Q <action>: close + run it

@@ -50,6 +50,14 @@ typedef struct {
 
 extern const WpeGrid *const wpe_grid_now;
 
+/* What the screen's owner counts to see a paint that reaches the screen
+   from outside the box that owns it (we_paint.c).  The cell macros of
+   unixmakr.h add one to wpe_paint_cells for each cell they write; the
+   terminal write macros add one to wpe_paint_writes.  The counters live with
+   the grid, so every program that has the cell macros has them. */
+extern unsigned long wpe_paint_cells;
+extern unsigned long wpe_paint_writes;
+
 /* "+ 0" makes each name a value: MAXSCOL = n, MAXSCOL++, &MAXSCOL and
    schirm = p do not compile.  schirm[i].ch = c and &schirm[i] still do. */
 #define MAXSCOL    (wpe_grid_now->cols + 0)
