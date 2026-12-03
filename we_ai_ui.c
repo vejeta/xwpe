@@ -2556,12 +2556,23 @@ typedef struct {
  int open;        /* the pane's stream line is this task's waiting line */
 } ai_spin;
 
+/**
+ * ai_spin_cb - Turn the spinner one frame, if its waiting line is still open.
+ * @ud: the task's ai_spin; @elapsed_s: seconds since the task began.
+ *
+ * Only an open spinner paints: once ai_spin_end (or a reply that took the
+ * line over) has cleared `open`, the row belongs to something else, so a
+ * heartbeat between two turns cannot repaint a finished spinner over the
+ * pane's last line.  The check lives here so no caller has to make it.
+ */
 static void ai_spin_cb(void *ud, int elapsed_s)
 {
  ai_spin *sp = ud;
- FENSTER *wf = ai_pane_win(sp->f);
+ FENSTER *wf;
  static const char frames[] = "-\\|/";
  char line[120];
+ if (!sp->open) return;
+ wf = ai_pane_win(sp->f);
  if (!wf) return;
  snprintf(line, sizeof line, "%s %c  %ds  (Esc cancels)",
           sp->label, frames[sp->i & 3], elapsed_s);
