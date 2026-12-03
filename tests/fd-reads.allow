@@ -66,7 +66,6 @@ we_write.c|wpe_write_copy_fd|1|file||a regular file copied for a backup
 
 # --- the keyboard ---
 we_term.c|e_t_kbhit|1|keyboard||the terminal's key, one byte, non-blocking while it asks
-we_term.c|e_t_wait_for_any_key|1|keyboard||the terminal's key, one byte, asked again after EINTR
 
 # --- a helper outside the editor ---
 xwpe-contain.c|helper_order|1|handshake||the helper reads the one order its supervisor sends on its channel

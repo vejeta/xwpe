@@ -452,7 +452,7 @@ def test_jdb_is_not_sent_a_class_a_blank_would_split_while_the_program_runs(
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 SOURCE_DIR = os.path.dirname(TESTS_DIR)
-PLACE_PROGRAM_SOURCES = ("tests/debpath_place.c", "we_debpath.c", "we_fmt.c")
+PLACE_PROGRAM_SOURCES = ("tests/debpath_place.c", "we_debpath.c", "we_fmt.c", "we_fdloop.c")
 CONTRACT_LINE = 3
 CONTRACT_TIMEOUT_S = 60
 # Names the owner writes in one of its forms: gdb must keep each whole.
