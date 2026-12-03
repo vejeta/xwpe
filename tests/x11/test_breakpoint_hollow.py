@@ -31,9 +31,9 @@ STOP_GREEN = (0, 255, 0)        # entry 10: the stop line's bar
 STOP_SAMPLE = "Stop at Breakpoint"
 STOP_SAMPLE_CELLS = len(STOP_SAMPLE)
 UNCONFIRMED_SAMPLE_CELLS = len("An unconfirmed Breakpoint")
-EXAMPLE_WIDTH_SHARE = 0.25      # the example box is the dialog's left part,
-                                # before the colour palette (which holds a
-                                # swatch of the stop line's green too)
+FRAME_CYAN = (0, 197, 205)      # the colour of the example pane's frame; the
+                                # palette beyond it holds a swatch of the stop
+                                # line's green too
 MIN_BAR_PIXELS = 60             # a sample bar is a dozen cells wide
 MIN_TEXT_PIXELS = 10           # glyph pixels in the outline's own colour:
                                 # anti-aliasing leaves few at the exact red
@@ -133,9 +133,35 @@ def test_a_breakpoint_set_while_running_stops_the_program_there(xwpe):
         "the stop on the line should be drawn as the green bar"
 
 
+def _wide_rows(img, rgb):
+    """The rows of @img that hold at least MIN_BAR_PIXELS pixels of @rgb
+    (single glyphs, window buttons and the palette's swatches are too narrow
+    to count), as (row number, that row's pixels) pairs."""
+    pixels = img.load()
+    found = []
+    for y in range(img.height):
+        row = [pixels[x, y] for x in range(img.width)]
+        if sum(1 for px in row if px == rgb) >= MIN_BAR_PIXELS:
+            found.append((y, row))
+    return found
+
+
 def _example_box(img):
-    """The dialog's left part, where its example lines are."""
-    return img.crop((0, 0, int(img.width * EXAMPLE_WIDTH_SHARE), img.height))
+    """The dialog's example pane, wherever the dialog is placed: from the
+    window's left edge to the pane's own frame, which is the first pixel of
+    the frame colour to the right of the stop line's bar on the bar's middle
+    row.  The palette, with its swatch of the same green, lies beyond that
+    frame.  Without a bar the whole picture is returned, and the caller's
+    assertion says the bar is missing."""
+    rows = _wide_rows(img, STOP_GREEN)
+    if not rows:
+        return img
+    _, row = rows[len(rows) // 2]
+    bar_left = row.index(STOP_GREEN)
+    frame = [x for x in range(bar_left, len(row)) if row[x] == FRAME_CYAN]
+    if not frame:
+        return img
+    return img.crop((0, 0, frame[0], img.height))
 
 
 def _bar_box(img, rgb):
