@@ -49,6 +49,7 @@ REQUIRED = ["qemu-system-x86_64", "gcc", "cpio"]
 # The device the VM is given to run on.  A row of tests/test_console_layer.py
 # names another file to run the layer without the machine's own.
 KVM_DEVICE = os.environ.get("XWPE_TEST_KVM_DEVICE", "/dev/kvm")
+QEMU_PROBE_SECONDS = 10     # qemu --version answers at once; a denied binary fails at once
 # The tools the layer cannot use, each with its reason (the machine has none,
 # the tool farm does not give it, it does not run).
 _MISSING = host_tools.layer_unmet("console layer", REQUIRED)
@@ -64,15 +65,9 @@ def _qemu_runnable():
     if path is None:
         return True     # missing is said by the layer's tool list already
     try:
-        result = subprocess.run(
-            [path, "--version"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            stdin=subprocess.DEVNULL,
-            timeout=10,
-        )
+        result = gui_owner.run_tool([path, "--version"], QEMU_PROBE_SECONDS)
         return result.returncode == 0
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, gui_owner.OwnerTimeout):
         return False
 
 
