@@ -32,7 +32,9 @@ jobs:
     timeout-minutes: 120
     container:
       image: opensuse/tumbleweed
-      options: --user root
+      # --init: an init reaps orphaned children, as on a real system; the
+      # child-owner tests check that a background child is gone.
+      options: --user root --init
     env:
       # What a build with the assistant must say it has (tests/check-build-config.sh).
       # openSUSE image has json-c, libvterm, wayland deps, openssl.
@@ -78,7 +80,7 @@ jobs:
           WPE_EXPECT_BUILT: ${{ env.WPE_EXPECT_BUILT }}
         run: |
           autoreconf -fi
-          ./configure --enable-ai --with-wayland
+          ./configure --enable-ai --enable-ai-agent-host --with-wayland
           make -j"$(nproc)"
           make check
 
@@ -123,7 +125,9 @@ jobs:
     timeout-minutes: 120
     container:
       image: gentoo/stage3
-      options: --user root
+      # --init: an init reaps orphaned children, as on a real system; the
+      # child-owner tests check that a background child is gone.
+      options: --user root --init
     env:
       # Gentoo stage3 with binhost: we install deps from binhost.
       # json-c, libvterm, wayland deps, openssl available from binhost.
@@ -148,8 +152,12 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Configure binhost and install build dependencies
-        timeout-minutes: 15
+        timeout-minutes: 60
         run: |
+          # The stage3 profile has no X flag; cairo needs it for cairo-xlib,
+          # which the graphical build links.  A package the binhost lacks
+          # with these flags is built from source, hence the longer limit.
+          echo 'USE="X"' >> /etc/portage/make.conf
           # Enable the official Gentoo binhost for dependencies (only xwpe compiled)
           echo 'FEATURES="getbinpkg binpkg-request-signature"' >> /etc/portage/make.conf
           echo 'PORTAGE_BINHOST="https://distfiles.gentoo.org/releases/amd64/binpackages/23.0/x86-64/"' >> /etc/portage/make.conf
@@ -171,7 +179,7 @@ jobs:
           WPE_EXPECT_BUILT: ${{ env.WPE_EXPECT_BUILT }}
         run: |
           autoreconf -fi
-          ./configure --enable-ai --with-wayland
+          ./configure --enable-ai --enable-ai-agent-host --with-wayland
           make -j"$(nproc)"
           make check
 
@@ -218,7 +226,9 @@ jobs:
     timeout-minutes: 120
     container:
       image: fedora:latest
-      options: --user root
+      # --init: an init reaps orphaned children, as on a real system; the
+      # child-owner tests check that a background child is gone.
+      options: --user root --init
     env:
       # Fedora has json-c, libvterm, wayland deps, openssl.
       WPE_EXPECT_BUILT: "enable-ai=yes enable-ai-agent-host=yes enable-ai-tls=yes with-wayland=yes"
@@ -259,7 +269,7 @@ jobs:
           WPE_EXPECT_BUILT: ${{ env.WPE_EXPECT_BUILT }}
         run: |
           autoreconf -fi
-          ./configure --enable-ai --with-wayland
+          ./configure --enable-ai --enable-ai-agent-host --with-wayland
           make -j"$(nproc)"
           make check
 
@@ -304,7 +314,9 @@ jobs:
     timeout-minutes: 120
     container:
       image: archlinux
-      options: --user root
+      # --init: an init reaps orphaned children, as on a real system; the
+      # child-owner tests check that a background child is gone.
+      options: --user root --init
     env:
       # Arch has json-c, libvterm, wayland deps, openssl.
       WPE_EXPECT_BUILT: "enable-ai=yes enable-ai-agent-host=yes enable-ai-tls=yes with-wayland=yes"
@@ -344,7 +356,7 @@ jobs:
           WPE_EXPECT_BUILT: ${{ env.WPE_EXPECT_BUILT }}
         run: |
           autoreconf -fi
-          ./configure --enable-ai --with-wayland
+          ./configure --enable-ai --enable-ai-agent-host --with-wayland
           make -j"$(nproc)"
           make check
 

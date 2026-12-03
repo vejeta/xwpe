@@ -717,23 +717,23 @@ static void case_a_swap_inside_a_block_operation(void)
    refusal and never a different text. */
 static void case_a_swap_beyond_the_bound_is_one_hunk(void)
 {
- enum { LINES = E_BUFFER_DIFF_MAX / 2 + 10 };
- char *old_text = malloc((size_t) LINES * 12), *new_text = malloc((size_t) LINES * 12);
+ enum { SWAP_LINES = E_BUFFER_DIFF_MAX / 2 + 10 };
+ char *old_text = malloc((size_t) SWAP_LINES * 12), *new_text = malloc((size_t) SWAP_LINES * 12);
  size_t po = 0, pn = 0;
  char last[32];
  int i;
 
- for (i = 0; i < LINES; i++) {
+ for (i = 0; i < SWAP_LINES; i++) {
   po += (size_t) sprintf(old_text + po, "old%d\n", i);
   pn += (size_t) sprintf(new_text + pn, "new%d\n", i);
  }
  fixture(1, E_BUFFER_HISTORY_FULL);
  load_text(old_text);
  chk("11 big swap", e_buffer_replace_all(&buf, new_text, E_BUFFER_STEP_NEW), E_BUFFER_OK);
- chk("11 big swap: every line is the new one", buf.mxlines, LINES);
+ chk("11 big swap: every line is the new one", buf.mxlines, SWAP_LINES);
  chk_str("11 big swap: first line", (char *) buf.bf[0].s, "new0\n");
- snprintf(last, sizeof last, "new%d\n", LINES - 1);
- chk_str("11 big swap: last line", (char *) buf.bf[LINES - 1].s, last);
+ snprintf(last, sizeof last, "new%d\n", SWAP_LINES - 1);
+ chk_str("11 big swap: last line", (char *) buf.bf[SWAP_LINES - 1].s, last);
  chk("11 big swap: one hunk", moved_calls, 1);
  chk("11 big swap: one record", list_len(buf.ud), 1);
  fixture_free();
