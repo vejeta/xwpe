@@ -305,6 +305,9 @@
           Save As        A    Use a new name to save this file
                               (see also file-manager)
           Save ALl       L    Save all files that were changed.
+          Line Breaks    B    Give this file the other line ending
+                              (LF or CR LF); the letter at the left of
+                              the lower frame shows it: A or D.
           Execute        E    Execution-Manager
           SHell          H    Start a UNIX-Shell.
           Find           F    Search for a file name (see Find).
@@ -698,6 +701,11 @@
           F3        Start the file-manager (Open a file etc.)
 
           F2        Save the file
+
+          Alt-F B   Give the file the other line ending (LF or CR LF);
+                    the next Save writes it. A click on the letter at
+                    the left of the lower frame does the same. D means
+                    CR LF, A LF.
 
 
 

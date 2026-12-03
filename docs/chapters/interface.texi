@@ -86,6 +86,9 @@ Save the current file.
 Save the current file under a new name.
 @item L -- Save All
 Save all modified files.
+@item B -- Line Breaks
+Give the current file the other line-ending style, LF or CR LF; the letter
+at the left of the window's lower frame shows which one it has.
 @item E -- Execute
 Open the execution manager.
 @item H -- SHell
@@ -420,6 +423,8 @@ the place as @key{PgUp} and @key{PgDn} do (@pxref{AI assistant}).
 @item Click and drag an edge to resize the window.
 @item Click the line number on the lower frame to go to a line number
 (a dialog opens to enter the number).
+@item Click the letter at the left of the lower frame (@samp{A} or
+@samp{D}) to give the file the other line-ending style (@pxref{Editor}).
 @item Click the scrollbar arrows to scroll one line/column.  Click the
 scrollbar body to scroll one page.  Drag the scrollbar marker to scroll
 proportionally.
@@ -470,7 +475,8 @@ Each window has:
 @itemize @bullet
 @item A title bar showing the file name and a close button.
 @item Horizontal and vertical scrollbars.
-@item A status line showing the cursor position and edit mode.
+@item A status line showing the cursor position, the edit mode and, at its
+left, the file's line-ending letter (@samp{A} for LF, @samp{D} for CRLF).
 @end itemize
 
 @section The screen's size

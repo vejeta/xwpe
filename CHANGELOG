@@ -1480,6 +1480,15 @@ Changes
   is not a text file's kind, such as 70 in a folder's options file, no longer
   crashes the editor or leaves windows that take no keys.
 
+* You can see and change a file's line endings.  The letter at the left of
+  a window's bottom frame, always A before, is D for a file whose every line
+  break is CR LF and stays A for an LF file.  File > Line Breaks (or a click
+  on that letter) gives the file the other style: the window shows the
+  modified star at once and the next Save writes every line break the new way.
+  Ctrl-U does not take the change back; the command again does.  The text a
+  plan compares with an open window now keeps a line wider than Max. Columns
+  whole, as the file has it.
+
 * Options > Editor has three new boxes, all off until you tick them.
   "SelEction blocK" makes a marked block a selection, as in other editors:
   Shift and a move marks it, a move without Shift ends it (a block that

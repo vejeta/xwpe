@@ -497,20 +497,21 @@ char *wpe_ai_open_windows_block(FENSTER *f, char *buf, size_t n)
  return buf;
 }
 
+/**
+ * ws_window_text - A window's text as the model reads a file: LF line breaks.
+ * @w: the window.
+ *
+ * The line-ending owner writes it, so a line the editor folded over several
+ * rows is one line, as it is in the file: a plan or a read_file counts the
+ * lines the file has, not the pieces the window keeps them in.
+ * Return: the text, malloc'd, or NULL when memory ran out.
+ */
 static char *ws_window_text(FENSTER *w)
 {
  BUFFER *b = e_window_text(w);
- size_t cap = 4096, len = 0;
- char *t = malloc(cap);
- int y;
- if (!t) return NULL;
- for (y = 0; y < b->mxlines; y++) {
-  int ll = wpe_row_len(b, y) < 0 ? 0 : wpe_row_len(b, y);
-  if (len + (size_t)ll + 2 > cap) { char *nt; while (len + (size_t)ll + 2 > cap) cap *= 2; nt = realloc(t, cap); if (!nt) { free(t); return NULL; } t = nt; }
-  len += (size_t) wpe_row_copy(b, y, 0, t + len, ll);
-  t[len++] = '\n';
- }
- t[len] = '\0';
+ char *t = NULL;
+
+ e_eol_text(b, 0, 0, b->mxlines, 0, E_EOL_LF, 0, &t);
  return t;
 }
 

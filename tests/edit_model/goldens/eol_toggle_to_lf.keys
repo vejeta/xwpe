@@ -1,0 +1,9 @@
+# File > Line Breaks on a CRLF file: the style is LF at once and the window
+# counts as modified (save=10: one changed line) with no undo step (ud=0).
+# Save then writes every line break as LF (a LF, b LF on disk; row 41 of
+# tests/test_line_endings.py reads them) and clears the count.
+file t.txt
+seed b"a\r\nb\r\n"
+rc none
+eol_toggle
+save

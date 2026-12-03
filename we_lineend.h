@@ -18,6 +18,11 @@
 #define E_EOL_LF              0
 #define E_EOL_CRLF            1
 
+/* The letter of the bottom frame: A as it always was, D for CR LF. */
+#define E_EOL_LETTER_LF       'A'
+#define E_EOL_LETTER_CRLF     'D'
+#define E_EOL_LETTER_COL      2    /* cells right of the frame's left corner */
+
 /* BUFFER.final_break.  Zero is NONE: a buffer nobody set records no break. */
 #define E_FINAL_BREAK_NONE    0
 #define E_FINAL_BREAK_HAD     1
@@ -63,5 +68,10 @@ int     e_eol_data_key(const ECNT *cn);
 void    e_eol_buffer_fresh(BUFFER *b, const ECNT *cn);
 void    e_eol_buffer_adopt(BUFFER *b, const ECNT *cn, const WpeEolInfo *info);
 const char *e_eol_name(const BUFFER *b);
+int     e_eol_frame_letter(const BUFFER *b);
+size_t  e_eol_block_text(BUFFER *b, int ya, int xa, int ye, int xe, char **out);
+char   *e_eol_buffer_text(BUFFER *b);
+int     e_eol_other(const BUFFER *b);
+int     e_eol_change(BUFFER *b, int eol);
 
 #endif

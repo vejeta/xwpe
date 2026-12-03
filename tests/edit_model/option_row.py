@@ -18,7 +18,7 @@ levels a started session really has from the editor's dump and the screen,
 so a row that did not get its label says so at its start.
 
 The levels the editor's harness cannot drive yet are in ``PENDING``: a
-second window, the Show Buffer viewer, CRLF files.  They are not in any row
+second window and the Show Buffer viewer.  They are not in any row
 and the coverage report lists them as not built, never as covered.
 """
 # Standard library only: the coverage report and the array generator read
@@ -38,7 +38,8 @@ FACTORS = {
     "numundo": ("10", "2", "0"),
     "autosave": ("off", "changes"),
     "endmark": ("off", "on"),
-    "file": ("mixed.c", "mixed.txt", "empty.c", "empty.txt", "oneline.c", "oneline.txt"),
+    "file": ("mixed.c", "mixed.txt", "empty.c", "empty.txt", "oneline.c", "oneline.txt",
+             "crlf.c", "crlf.txt", "odd.txt"),
     "breakpoints": ("none", "two"),
     "clipboard": ("empty", "oneline", "multiline"),
     "alt_j": ("off", "on"),
@@ -52,7 +53,6 @@ FACTORS = {
 PENDING = {
     "windows": ("second_narrower", "second_same"),
     "window": ("show_buffer",),
-    "file": ("crlf.c", "crlf.txt"),
 }
 # Factors whose combinations are covered three at a time; every other pair
 # of factors is covered two at a time.
@@ -88,21 +88,53 @@ READONLY_MODE = 0o444
 NEAR_WIDTH_ROW = " ".join("w%03d" % i for i in range(23)) + "xy"
 
 
-def _mixed_text():
+def _mixed_rows():
     rows = [b"#include <stdio.h>", b"int main(void)", b"{", b"    int a = 1;",
             b"\tif (a) {", b"\t\treturn 0;", b"\t}", b"}",
             NEAR_WIDTH_ROW.encode(), "café au lait".encode(), b"   ",
             b"one-two three", b"caf\xe9 table", b"\x06 end of page"]
     rows += [b"filler row %02d with some words" % i for i in range(16)]
     rows.append(b"last line")
+    return rows
+
+
+def _mixed_text():
+    return b"\n".join(_mixed_rows())
+
+
+# Where the odd file's carriage returns are: the end of this row's line
+# break is CR LF among LF ones, and this row holds a CR of its own.
+ODD_CRLF_ROW = 1
+ODD_LONE_CR_ROW = 3
+
+
+def _odd_text():
+    """The mixed text as a file whose line endings are not all CR LF: one
+    line ends in CR LF among LF lines, and one holds a lone CR.  It is an LF
+    file whose carriage returns are text, shown ^M."""
+    rows = _mixed_rows()
+    rows[ODD_CRLF_ROW] = rows[ODD_CRLF_ROW] + b"\r"
+    rows[ODD_LONE_CR_ROW] = rows[ODD_LONE_CR_ROW].replace(b"int ", b"int\r")
     return b"\n".join(rows)
 
 
 FILE_TEXT = {
     "mixed": _mixed_text(),
+    "crlf": b"\r\n".join(_mixed_rows()),
+    "odd": _odd_text(),
     "empty": b"",
     "oneline": b"only one line here",
 }
+
+
+def seed_rows(file_level):
+    """The rows of a file level's text as the editor reads them: a CRLF
+    file's line breaks are not in its rows, a carriage return of an odd
+    file is."""
+    kind = file_level.split(".")[0]
+    if kind == "crlf":
+        return FILE_TEXT[kind].split(b"\r\n")
+    return FILE_TEXT[kind].split(b"\n")
 
 # Keys that belong to the programming layer, used only to put breakpoints
 # on a row's file: the debugger's prefix and B for toggle.
@@ -257,12 +289,15 @@ def _is_source(file_level):
     return file_level.endswith(".c")
 
 
+MANY_ROWS_KINDS = ("mixed", "crlf", "odd")     # the file levels of the long text
+
+
 def _has_a_row_to_copy(file_level):
-    return file_level.startswith(("mixed", "oneline"))
+    return file_level.startswith(MANY_ROWS_KINDS + ("oneline",))
 
 
 def _has_rows_to_copy(file_level):
-    return file_level.startswith("mixed")
+    return file_level.startswith(MANY_ROWS_KINDS)
 
 
 # Each constraint: (name, the two factors it relates, the test of a pair of
@@ -311,11 +346,23 @@ TAB_ROW = 4
 TAB_ROW_TEXT = "if (a) {"
 
 
-def _file_kind(lines):
-    """empty / oneline / mixed, from the window's rows."""
+CR = b"\r"
+EOL_CRLF = "crlf"
+
+
+def _file_kind(lines, eol="lf"):
+    """empty / oneline / mixed / crlf / odd, from the window's rows and its
+    line-ending style: a CRLF file is crlf; an LF file with a carriage return
+    in a row (its text, shown ^M) is odd."""
     if all(not data for _end, data in lines):
         return "empty"
-    return "oneline" if len(lines) == 1 else "mixed"
+    if len(lines) == 1:
+        return "oneline"
+    if eol == EOL_CRLF:
+        return "crlf"
+    if any(CR in data for _end, data in lines):
+        return "odd"
+    return "mixed"
 
 
 def _clipboard_kind(rows):
@@ -339,7 +386,8 @@ def observed_levels(win, clip, display, tabn_screen=True):
     out["autoindent"] = "on" if win.flg & 1 else "off"
     out["window"] = "readonly" if win.ro else "file"
     out["width"] = win.mx
-    out["file"] = _file_kind(win.lines) + "." + win.name.rsplit(".", 1)[-1]
+    kind = _file_kind(win.lines, getattr(win, "eol", "lf"))
+    out["file"] = kind + "." + win.name.rsplit(".", 1)[-1]
     out["breakpoints"] = "two" if len(win.brp) == 2 else ("none" if not win.brp else "other")
     out["clipboard"] = _clipboard_kind(list(clip.lines) if clip is not None else [])
     cy, cx, ay, ax, ey, ex = win.view
@@ -369,7 +417,7 @@ def expected_levels(row):
         want["autoindent"] = "off"
     else:
         want["autoindent"] = "on"
-    if lv["file"].startswith("mixed"):
+    if lv["file"].startswith(MANY_ROWS_KINDS):
         want["tabn"] = int(lv["tabn"])
     return want
 

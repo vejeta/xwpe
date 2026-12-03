@@ -327,7 +327,10 @@ them.  What is left of the choice is the @samp{Data} key of the options file
 (@file{xwperc}): @samp{Data : 109}, the original's MS-DOS file, makes new
 files, and files with no line break, break their lines with CR LF; any other
 value means LF.  A file that has line breaks keeps its own style whatever the
-key says (@pxref{Compatibility}).
+key says (@pxref{Compatibility}).  The letter at the left of a window's lower
+frame shows the style (@samp{A} for LF, @samp{D} for CR LF), and
+@samp{File @result{} Line Breaks} changes it for that file only
+(@pxref{Editor}).
 
 @subsubheading Display
 

@@ -189,3 +189,47 @@ def test_a_tool_that_changes_only_line_endings_shows_every_line_it_changes(tmp_p
     assert "-int a = 1;" in shown and "+int a = 1;" in shown, shown
     assert "-int b = 2;" in shown and "+int b = 2;" in shown, shown
     assert _disk(tmp_path) == b"int a = 1;\r\nint b = 2;\r\n"
+
+
+# @scenario SC-line-endings-47
+def test_the_hook_reads_the_copy_of_a_crlf_file_with_crlf_breaks(tmp_path):
+    """A post-edit hook is a formatter that reads the copy as the file: for
+    a CRLF file it gets CR LF line breaks, as it would from the file itself."""
+    home = tmp_path / "home"
+    cfg = home / ".config" / "xwpe"
+    cfg.mkdir(parents=True)
+    seen = tmp_path / "seen.bin"
+    script = tmp_path / "hook.sh"
+    script.write_text('cp "$1" %s\n' % seen)
+    (cfg / "xwperc").write_text("[Programming]\nAIEditHook : sh %s\n" % script)
+    seed = b"int a = 1;\r\nint b = 2;\r\n"
+    reply = "int a = 1;\nint b = 22;\n"
+    env = dict(_env(tmp_path, reply), HOME=str(home))
+    with WpeSession(str(tmp_path), seed, env_extra=env, filename="t.c") as s:
+        _start_edit(s)
+        assert wait_screen(s, BOX), "no review box"
+        s.key("y", delay=0.7)
+        s._drain(1.0)
+    assert seen.exists(), "the hook did not run"
+    assert seen.read_bytes() == b"int a = 1;\r\nint b = 22;\r\n", seen.read_bytes()
+
+
+# @scenario SC-line-endings-46
+def test_a_plan_counts_a_long_line_of_an_open_window_as_one_line(tmp_path):
+    """The text of an open window that a plan is compared with has a line
+    wider than Max. Columns whole, as the file has it: a proposal that keeps
+    that line counts one changed line, not the pieces the window folds it
+    into."""
+    long_line = "x" * 200 + "\n"
+    plan = ("PROPOSE t.c\n" + long_line + "int b = 22;\n@@END\n"
+            "@@PLAN-DONE one file\n")
+    with WpeSession(str(tmp_path), long_line + "int b = 2;\n",
+                    env_extra=_env(tmp_path, plan), filename="t.c") as s:
+        s.key(ALT.AI)
+        s.key("f")
+        s._drain(0.5)
+        s.key("bump b")
+        s.key("\r", delay=0.8)
+        assert wait_screen(s, "Multi-file edit - 1 file"), "no plan box"
+        shown = "\n".join(s.display())
+    assert "t.c  (+1 -1)" in shown, shown

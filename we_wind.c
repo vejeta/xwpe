@@ -8,6 +8,7 @@
 #include "messages.h"
 #include "edit.h"
 #include "we_buffer.h"
+#include "we_lineend.h"
 #include "we_rowread.h"
 #include "we_testdump.h"
 #include "we_paint.h"
@@ -2099,8 +2100,12 @@ void e_firstl(FENSTER *f, int sw)
 int e_pr_filetype(FENSTER *f)
 {
  int frb = f->fb->es.fb;
+ BUFFER *b = e_window_text(f);
+ int letter = E_EOL_LETTER_LF;
 
- e_pr_char(f->a.x+2, f->e.y, 'A', frb);
+ if (b != NULL)
+  letter = e_eol_frame_letter(b);
+ e_pr_char(f->a.x+E_EOL_LETTER_COL, f->e.y, letter, frb);
  if (f->ins == 0 || f->ins == 2)
   e_pr_char(f->a.x+16, f->e.y, 'O', frb);
  else if (f->ins == 8)
@@ -2111,6 +2116,31 @@ int e_pr_filetype(FENSTER *f)
   e_pr_char(f->a.x+17, f->e.y, 'S', frb);
  else
   e_pr_char(f->a.x+17, f->e.y, 'L', frb);
+ return(0);
+}
+
+/**
+ * e_window_eol_toggle - File > Line Breaks and a click on the frame letter:
+ * give the window's file the other line-ending style.
+ * @f: the window.
+ *
+ * The style is the line-ending owner's; this is the window's part: a window
+ * that is not a text file, or is closed to changes, keeps its style, and the
+ * frame shows the new letter and the modified star at once, so the user sees
+ * what the next Save will write.
+ * Return: 0, as a menu command does.
+ */
+int e_window_eol_toggle(FENSTER *f)
+{
+ BUFFER *b = e_window_text(f);
+
+ if (b == NULL || wpe_window_read_only(f))
+  return(0);
+ if (e_eol_change(b, e_eol_other(b)))
+ {
+  e_pr_filetype(f);
+  e_zlsplt(f);
+ }
  return(0);
 }
 

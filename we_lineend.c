@@ -726,6 +726,30 @@ static void eol_walk(EolSink *k, BUFFER *b, int ya, int xa, int ye, int xe, int 
 }
 
 /**
+ * eol_sink_text - Hand back what a sink collected as a NUL-terminated string.
+ * @k: the sink (it keeps nothing afterwards); @out: receives the text.
+ *
+ * Return: the number of bytes, 0 with *@out NULL when memory ran out.
+ */
+static size_t eol_sink_text(EolSink *k, char **out)
+{
+ if (k->failed)
+ {
+  free(k->buf);
+  *out = NULL;
+  return(0);
+ }
+ if (k->buf == NULL && (k->buf = malloc(1)) == NULL)
+ {
+  *out = NULL;
+  return(0);
+ }
+ k->buf[k->n] = '\0';
+ *out = (char *) k->buf;
+ return(k->n);
+}
+
+/**
  * e_eol_text - The rows of a range of the buffer as bytes.
  * @b: the buffer; @ya, @xa, @ye, @xe: the range (see eol_walk); @eol: the
  * line-break style of the text; @keep_final: as eol_walk; @out: receives the
@@ -742,20 +766,49 @@ size_t e_eol_text(BUFFER *b, int ya, int xa, int ye, int xe, int eol, int keep_f
 
  memset(&k, 0, sizeof(k));
  eol_walk(&k, b, ya, xa, ye, xe, eol, keep_final);
- if (k.failed)
- {
-  free(k.buf);
-  *out = NULL;
-  return(0);
- }
- if (k.buf == NULL && (k.buf = malloc(1)) == NULL)
- {
-  *out = NULL;
-  return(0);
- }
- k.buf[k.n] = '\0';
- *out = (char *) k.buf;
- return(k.n);
+ return(eol_sink_text(&k, out));
+}
+
+/**
+ * e_eol_block_text - The text of a marked block, as the OS clipboard gets it.
+ * @b: the buffer; @ya, @xa: where the block begins; @ye, @xe: where it ends;
+ * @out: receives the text, malloc'd (NULL when memory ran out).
+ *
+ * LF breaks, a line folded over several rows joined, and the first row taken
+ * from column @xa also when the block ends on that same row: a copy of
+ * "world" out of "hello world" is "world".  (e_eol_text keeps the range as
+ * Block > Write has always taken it, which starts a one-row range at the
+ * row's start.)
+ * Return: the number of bytes, as e_eol_text.
+ */
+size_t e_eol_block_text(BUFFER *b, int ya, int xa, int ye, int xe, char **out)
+{
+ EolSink k;
+
+ if (ya != ye)
+  return(e_eol_text(b, ya, xa, ye, xe, E_EOL_LF, 0, out));
+ memset(&k, 0, sizeof(k));
+ if (ya >= 0 && ya < b->mxlines)
+  eol_row_out(&k, b, ya, xa, xe, E_EOL_LF, 0);
+ return(eol_sink_text(&k, out));
+}
+
+/**
+ * e_eol_buffer_text - The whole buffer as text, one '\n' after every line.
+ * @b: the buffer.
+ *
+ * The same rows-to-bytes loop a Save runs, in LF: a line the editor folded
+ * over several rows comes out as one line, so a copy of the text is the
+ * lines the user sees and not the pieces the window keeps them in.  A
+ * buffer with no rows gives "".
+ * Return: a malloc'd string the caller frees, or NULL when memory ran out.
+ */
+char *e_eol_buffer_text(BUFFER *b)
+{
+ char *out = NULL;
+
+ e_eol_text(b, 0, 0, b->mxlines, 0, E_EOL_LF, 0, &out);
+ return(out);
 }
 
 /**
@@ -859,6 +912,56 @@ void e_eol_buffer_adopt(BUFFER *b, const ECNT *cn, const WpeEolInfo *info)
   b->eol = info->eol;
  b->final_break = info->final_break;
  b->nul_dropped = info->nul;
+}
+
+/**
+ * e_eol_frame_letter - The letter that shows a window's line endings in the
+ * left of its bottom frame.
+ * @b: the window's buffer.
+ *
+ * It was always A, the ASCII mark of the original; it stays A for a file
+ * whose lines end in LF and is D (the manual's word, DOS) for a file whose
+ * every line ends in CR LF, so the user sees what Save will write.
+ */
+int e_eol_frame_letter(const BUFFER *b)
+{
+ if (b->eol == E_EOL_CRLF)
+  return(E_EOL_LETTER_CRLF);
+ return(E_EOL_LETTER_LF);
+}
+
+/**
+ * e_eol_other - The line-ending style a buffer does not have.
+ * @b: the buffer.
+ *
+ * What File > Line Breaks and a click on the frame letter switch to.
+ */
+int e_eol_other(const BUFFER *b)
+{
+ if (b->eol == E_EOL_CRLF)
+  return(E_EOL_LF);
+ return(E_EOL_CRLF);
+}
+
+/**
+ * e_eol_change - Give a buffer's file another line-ending style.
+ * @b: the buffer; @eol: E_EOL_LF or E_EOL_CRLF.
+ *
+ * The next Save writes every line break the new way, so the buffer's window
+ * counts as modified at once (the star on the frame and the question on
+ * close).  It is not an undo step: Ctrl-U takes back the last change of the
+ * text and leaves the style, and the command again gives the first style
+ * back.  The window layer repaints the frame letter.
+ * Return: 1 when the style changed, else 0.
+ */
+int e_eol_change(BUFFER *b, int eol)
+{
+ if (b->eol == eol)
+  return(0);
+ b->eol = eol;
+ if (b->f != NULL)
+  b->f->save += E_BUFFER_SAVE_PER_LINE;
+ return(1);
 }
 
 /**

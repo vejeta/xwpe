@@ -475,7 +475,7 @@ int e_show_clipboard(FENSTER *f)
 /* e_clip_export_buffer - mirror the internal clipboard (window 0) onto the OS
    clipboard, so a plain Copy or Cut (^C / ^Ins, Shift-Del) can be pasted into
    any other application.  Window 0 holds the just-copied block; we serialize it
-   exactly as a save would (e_buffer_to_text, one '\n' per line) and drop the
+   exactly as a save would (e_eol_buffer_text, one '\n' per line) and drop the
    single trailing newline that serializer always appends, so a one-line copy
    does not gain a spurious blank line in the OS clipboard.  The bytes go to the
    front-end's OS writer (OSC 52 in a terminal, the X selections under X11); a
@@ -487,7 +487,7 @@ static void e_clip_export_buffer(BUFFER *b0)
 
  if (!b0)
   return;
- if (!(text = e_buffer_to_text(b0)))
+ if (!(text = e_eol_buffer_text(b0)))
   return;
  len = (int)strlen(text);
  if (len > 0 && text[len - 1] == '\n')
@@ -508,31 +508,10 @@ static char *e_block_to_text(BUFFER *b, SCHIRM *s)
 {
  int kay = s->mark_begin.y, kax = s->mark_begin.x;
  int key = s->mark_end.y, kex = s->mark_end.x;
- size_t cap = 1024, len = 0;
- char *t;
- int y;
+ char *t = NULL;
 
  if (key < kay || (kay == key && kex <= kax)) return NULL;
- if ((t = malloc(cap)) == NULL) return NULL;
- for (y = kay; y <= key && y < b->mxlines; y++) {
-  int ll = wpe_row_len(b, y), a, e;
-  if (ll < 0) ll = 0;
-  a = (y == kay) ? kax : 0;
-  e = (y == key) ? kex : ll;
-  if (a < 0) a = 0;
-  if (e > ll) e = ll;
-  if (e < a) e = a;
-  if (len + (size_t)(e - a) + 2 > cap) {
-   char *nt;
-   while (len + (size_t)(e - a) + 2 > cap) cap *= 2;
-   if ((nt = realloc(t, cap)) == NULL) { free(t); return NULL; }
-   t = nt;
-  }
-  len += (size_t) wpe_row_copy(b, y, a, t + len, e - a);
-  if (y < key && wpe_row_nrc(b, y) > wpe_row_len(b, y))   /* real line end, not a wrap segment */
-   t[len++] = '\n';
- }
- t[len] = '\0';
+ e_eol_block_text(b, kay, kax, key, kex, &t);
  return t;
 }
 

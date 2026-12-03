@@ -563,8 +563,86 @@ static void test_the_bytes_face_gives_what_the_file_face_gives(void)
  free_buffer(b);
 }
 
+/* The letter of the frame follows the style: A for LF (and for a buffer
+   nobody set), D for CR LF; the other style is the one a click switches to,
+   and a window counts as modified once the style changed. */
+static void test_the_frame_letter_and_the_style_change(void)
+{
+ WpeEolInfo info;
+ BUFFER *b = read_bytes(LIT("a\r\nb\r\n"), WIDTH, &info);
+ FENSTER win;
+
+ memset(&win, 0, sizeof(win));
+ b->f = &win;
+ chk("a CRLF file shows D", e_eol_frame_letter(b), E_EOL_LETTER_CRLF);
+ chk("the other style is LF", e_eol_other(b), E_EOL_LF);
+ chk("the style changes", e_eol_change(b, E_EOL_LF), 1);
+ chk("and shows A", e_eol_frame_letter(b), E_EOL_LETTER_LF);
+ chk("the window is modified", win.save, E_BUFFER_SAVE_PER_LINE);
+ chk("the other style is CRLF", e_eol_other(b), E_EOL_CRLF);
+ chk("the same style changes nothing", e_eol_change(b, E_EOL_LF), 0);
+ chk("and does not count again", win.save, E_BUFFER_SAVE_PER_LINE);
+ free_buffer(b);
+ b = read_bytes(LIT("a\nb\n"), WIDTH, &info);
+ chk("an LF file shows A", e_eol_frame_letter(b), E_EOL_LETTER_LF);
+ chk("a buffer with no window changes too", e_eol_change(b, E_EOL_CRLF), 1);
+ free_buffer(b);
+ b = calloc(1, sizeof(BUFFER));
+ chk("a buffer nobody set shows A", e_eol_frame_letter(b), E_EOL_LETTER_LF);
+ free(b);
+}
+
+/* The whole buffer as text is the rows a Save writes, in LF: a line the
+   editor folded over several rows is one line, and an empty buffer is "". */
+static void test_the_whole_buffer_as_text_joins_a_folded_line(void)
+{
+ char bytes[256];
+ WpeEolInfo info;
+ BUFFER *b;
+ char *out;
+ size_t i;
+
+ for (i = 0; i < 200; i++)
+  bytes[i] = 'a';
+ memcpy(bytes + 200, "\r\nb\r\n", 5);
+ b = read_bytes(bytes, 205, WIDTH, &info);
+ chk("the line is folded over rows", b->mxlines > 2, 1);
+ out = e_eol_buffer_text(b);
+ memcpy(bytes + 200, "\nb\n", 3);
+ chk_bytes("the text has it whole, with LF breaks", out, strlen(out), bytes, 203);
+ free(out);
+ free_buffer(b);
+}
+
+/* A marked block as the OS clipboard gets it: LF breaks, and the first row
+   from the block's column also when the block ends on that row. */
+static void test_a_block_as_clipboard_text_starts_at_its_column(void)
+{
+ WpeEolInfo info;
+ BUFFER *b = read_bytes(LIT("hello world\r\nsecond\r\nthird\r\n"), WIDTH, &info);
+ char *out;
+ size_t n;
+
+ n = e_eol_block_text(b, 0, 6, 0, 11, &out);
+ chk_bytes("inside one row", out, n, LIT("world"));
+ free(out);
+ n = e_eol_block_text(b, 0, 6, 1, 3, &out);
+ chk_bytes("across two rows", out, n, LIT("world\nsec"));
+ free(out);
+ n = e_eol_block_text(b, 1, 0, 2, 5, &out);
+ chk_bytes("whole rows, no break after the last", out, n, LIT("second\nthird"));
+ free(out);
+ n = e_eol_block_text(b, 0, 2, 0, 4, &out);
+ chk_bytes("a few letters", out, n, LIT("ll"));
+ free(out);
+ free_buffer(b);
+}
+
 int main(void)
 {
+ test_a_block_as_clipboard_text_starts_at_its_column();
+ test_the_frame_letter_and_the_style_change();
+ test_the_whole_buffer_as_text_joins_a_folded_line();
  test_the_bytes_face_gives_what_the_file_face_gives();
  test_styles_and_round_trips();
  test_the_carriage_return_is_text_in_an_lf_file();

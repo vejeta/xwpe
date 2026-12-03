@@ -446,3 +446,145 @@ def test_build_output_with_crlf_breaks_shows_no_carriage_returns(tmp_path):
     assert len(rows) == 2, (rows, shown)
     assert rows == [b"BUILD_ONE", b"t.c:1:1: error: BUILD_TWO"], rows
     assert "^M" not in shown, shown
+
+
+FRAME_CORNER = "m"          # the bottom frame's left corner
+FRAME_LETTER_COL = 2        # two cells right of the corner
+FRAME_MODIFIED_COL = 3      # the cell that shows * for a modified file
+LETTER_LF = "A"
+LETTER_CRLF = "D"
+FILE_MENU = alt("f")
+LINE_BREAKS_KEY = "b"       # File > Line Breaks
+UNDO = ctrl("u")
+SGR_PRESS = "\033[<0;%d;%dM"
+SGR_RELEASE = "\033[<0;%d;%dm"
+
+
+def _frame_row(s):
+    """The screen row of the window's bottom frame."""
+    for i, line in enumerate(s.display()):
+        if line.startswith(FRAME_CORNER):
+            return i
+    raise AssertionError("no bottom frame:\n" + "\n".join(s.display()))
+
+
+def _frame_cell(s, col):
+    """The character at @col of the window's bottom frame."""
+    return s.display()[_frame_row(s)][col]
+
+
+def _click_letter(s):
+    """A mouse click on the frame letter, as a terminal reports it
+    (1-based cell numbers)."""
+    row = _frame_row(s) + 1
+    col = FRAME_LETTER_COL + 1
+    s.send([SGR_PRESS % (col, row) + SGR_RELEASE % (col, row)])
+
+
+# @scenario SC-line-endings-40
+def test_the_frame_letter_names_the_files_line_endings(tmp_path):
+    """The letter at the left of the bottom frame was always A: it is D for
+    a file whose every line break is CR LF, and stays A for an LF file."""
+    with EditSession(str(tmp_path), b"a\r\nb\r\n", filename="t.txt") as s:
+        assert _frame_cell(s, FRAME_LETTER_COL) == LETTER_CRLF, s.display()
+    with EditSession(_folder(tmp_path, "lf"), b"a\nb\n", filename="t.txt") as s:
+        assert _frame_cell(s, FRAME_LETTER_COL) == LETTER_LF, s.display()
+    with EditSession(_folder(tmp_path, "mixed"), b"a\r\nb\n", filename="t.txt") as s:
+        assert _frame_cell(s, FRAME_LETTER_COL) == LETTER_LF, s.display()
+
+
+# @scenario SC-line-endings-41
+def test_file_line_breaks_changes_the_style_and_marks_the_window(tmp_path):
+    """The File menu has Line Breaks: it flips a CRLF file to LF, the window
+    shows it modified before any Save, the frame letter follows and the
+    Save writes every line break the new way."""
+    with EditSession(str(tmp_path), b"a\r\nb\r\n", filename="t.txt") as s:
+        assert _frame_cell(s, FRAME_MODIFIED_COL) != "*"
+        s.send([FILE_MENU, LINE_BREAKS_KEY])
+        assert _frame_cell(s, FRAME_MODIFIED_COL) == "*", s.display()
+        assert _frame_cell(s, FRAME_LETTER_COL) == LETTER_LF, s.display()
+        assert s.last.win.eol == "lf"
+        s.send([F2])
+        got = s.disk("t.txt")
+    assert got == b"a\nb\n", got
+
+
+# @scenario SC-line-endings-42
+def test_the_style_change_is_not_an_undo_step_and_toggles_back(tmp_path):
+    """Ctrl-U takes back the last text change and leaves the style; the
+    command again gives the first style back."""
+    with EditSession(str(tmp_path), b"a\nb\n", filename="t.txt") as s:
+        s.send(["x"])
+        s.send([FILE_MENU, LINE_BREAKS_KEY])
+        s.send([UNDO])
+        assert _frame_cell(s, FRAME_LETTER_COL) == LETTER_CRLF, s.display()
+        assert s.last.win.eol == "crlf"
+        s.send([F2])
+        assert s.disk("t.txt") == b"a\r\nb\r\n", s.disk("t.txt")
+        s.send([FILE_MENU, LINE_BREAKS_KEY])
+        assert _frame_cell(s, FRAME_LETTER_COL) == LETTER_LF, s.display()
+        s.send([F2])
+        assert s.disk("t.txt") == b"a\nb\n", s.disk("t.txt")
+
+
+# @scenario SC-line-endings-43
+def test_a_click_on_the_frame_letter_changes_the_style(tmp_path):
+    with EditSession(str(tmp_path), b"a\nb\n", filename="t.txt") as s:
+        _click_letter(s)
+        assert _frame_cell(s, FRAME_LETTER_COL) == LETTER_CRLF, s.display()
+        assert s.last.win.eol == "crlf"
+        s.send([F2])
+        got = s.disk("t.txt")
+    assert got == b"a\r\nb\r\n", got
+
+
+# @scenario SC-line-endings-44
+def test_a_new_file_shows_and_changes_its_style(tmp_path):
+    """A name that does not exist is an LF file (the default); the command
+    makes it CRLF and the first Save writes it so."""
+    with EditSession(str(tmp_path), None, filename="new.txt") as s:
+        assert _frame_cell(s, FRAME_LETTER_COL) == LETTER_LF, s.display()
+        s.send(["q"])
+        s.send([FILE_MENU, LINE_BREAKS_KEY])
+        s.send([F2])
+        got = s.disk("new.txt")
+    assert got == b"q\r\n", got
+
+
+# @scenario SC-line-endings-45
+def test_a_copy_of_crlf_lines_reaches_the_os_clipboard_with_lf(tmp_path):
+    """The OS clipboard is a protocol, not the file: a CRLF file's lines
+    leave it separated by LF, whatever the file's style."""
+    from wpe_driver import WpeSession
+    with WpeSession(str(tmp_path), "one\r\ntwo\r\n", filename="t.c") as w:
+        w.key(ctrl("k"), "x")
+        w.key(ctrl("c"))
+        payload = w.osc52_payload()
+    assert payload == "one\ntwo", repr(payload)
+
+
+# @scenario SC-line-endings-48
+def test_a_copy_of_the_end_of_a_line_reaches_the_os_clipboard_from_its_column(tmp_path):
+    """A block that starts inside a line and ends at its end puts only that
+    part on the OS clipboard, and a block across lines starts at its column
+    on the first line."""
+    from wpe_driver import WpeSession
+    right = "\033[C"
+    end = "\033[F"
+    down = "\033[B"
+    with WpeSession(str(tmp_path), "hello world\r\nsecond\r\n", filename="t.c") as w:
+        w.key(*([right] * 6))
+        w.key(ctrl("k"), "b")
+        w.key(end)
+        w.key(ctrl("k"), "k")
+        w.key(ctrl("c"))
+        within = w.osc52_payload()
+    with WpeSession(_folder(tmp_path, "across"), "hello world\nsecond\n", filename="t.c") as w:
+        w.key(*([right] * 6))
+        w.key(ctrl("k"), "b")
+        w.key(down, end)
+        w.key(ctrl("k"), "k")
+        w.key(ctrl("c"))
+        across = w.osc52_payload()
+    assert within == "world", repr(within)
+    assert across == "world\nsecond", repr(across)

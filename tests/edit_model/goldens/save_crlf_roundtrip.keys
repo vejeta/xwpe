@@ -1,0 +1,9 @@
+# A file whose every line break is CR LF: it is a CRLF file (eol=crlf), its
+# rows hold no carriage return, and a character typed on one line and a Save
+# leave the file CRLF (xa CR LF, b CR LF on disk; row 01 of
+# tests/test_line_endings.py reads the bytes).
+file t.txt
+seed b"a\r\nb\r\n"
+rc none
+type b"x"
+save

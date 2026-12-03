@@ -1126,6 +1126,7 @@ void e_startplan_say_not_removed(FENSTER *f, struct WpeStartPlan *plan, const ch
 void e_build_record_say(FENSTER *f, int what);
 void e_firstl(FENSTER *f, int sw);
 int e_pr_filetype(FENSTER *f);
+int e_window_eol_toggle(FENSTER *f);
 PIC *e_open_view(int xa, int ya, int xe, int ye, int col, int sw);
 int e_close_view(PIC *pic, int sw);
 void e_free_view(PIC **pp);

@@ -1,0 +1,15 @@
+step 0 start
+W 1 t.txt ro=0 mx=120 y=0 x=0 mb=2,2 me=2,2 ks=0,0 ins=1 flg=0 save=0 view=0,0,1,0,20,79 brp=- ud=0 rd=0
+L 1 H a\x0d|
+L 1 H b|
+L 1 H c\x0d|
+step 1 type b'x'
+W 1 t.txt ro=0 mx=120 y=0 x=1 mb=2,2 me=2,2 ks=0,1 ins=1 flg=0 save=1 view=0,0,1,0,20,79 brp=- ud=1 rd=0
+L 1 H xa\x0d|
+L 1 H b|
+L 1 H c\x0d|
+step 2 save
+W 1 t.txt ro=0 mx=120 y=0 x=1 mb=2,2 me=2,2 ks=0,1 ins=1 flg=0 save=0 view=0,0,1,0,20,79 brp=- ud=1 rd=0
+L 1 H xa\x0d|
+L 1 H b|
+L 1 H c\x0d|

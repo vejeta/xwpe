@@ -9,6 +9,7 @@
 #include "edit.h"
 #include "we_rowread.h"
 #include "we_buffer.h"
+#include "we_lineend.h"
 #include "we_render.h"
 #include "we_mousedrain.h"
 
@@ -1091,6 +1092,8 @@ int e_edt_mouse(int c, FENSTER *f)
   else if (e_mouse.y == f->a.y) e_eck_mouse(f, 0);
   else if (e_mouse.y == f->e.y && e_mouse.x > f->a.x + 4 &&
     e_mouse.x < f->a.x + 14) ret = AltG;
+  else if (e_mouse.y == f->e.y && e_mouse.x == f->a.x + E_EOL_LETTER_COL)
+   e_window_eol_toggle(f);
   else if (e_mouse.y == f->e.y && e_mouse.x == f->a.x + 15 && !wpe_window_read_only(f))
   {
    if (f->ins & 1) f->ins &= ~1;

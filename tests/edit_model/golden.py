@@ -72,11 +72,19 @@ class Script:
 
 # Fields of the W line a golden leaves out: the markers Ctrl-K 1-9 set,
 # which no golden script touches, the row-width and position checks,
-# which the lockstep reads from the dump instead, and the file's line-ending
-# style and final break, which the goldens' LF files never change, and the
-# count of NUL bytes the reader left out, which they never have.
-OMITTED_FIELDS = ("pt=", "rows=", "pos=", "eol=", "final=", "nul=")
+# which the lockstep reads from the dump instead, and the file's final
+# break, which the goldens never change, and the count of NUL bytes the
+# reader left out, which they never have.  The line-ending style is left out
+# while it is LF (every older golden's), and kept when it is not: a golden of
+# a CRLF file or of the File > Line Breaks command shows it.
+OMITTED_FIELDS = ("pt=", "rows=", "pos=", "final=", "nul=")
+DEFAULT_EOL_FIELD = "eol=lf"
 EMPTY_MARKERS = "pt=" + "/".join(["-1,-1"] * 9)
+
+
+def _left_out(field):
+    """Does a trace leave @field of the W line out?"""
+    return field.startswith(OMITTED_FIELDS) or field == DEFAULT_EOL_FIELD
 
 
 def window_lines(dump, filename):
@@ -89,7 +97,7 @@ def window_lines(dump, filename):
             fields = line.split(" ")
             n = fields[1] if fields[2] == filename else None
             if n is not None:
-                out.append(" ".join(f for f in fields if not f.startswith(OMITTED_FIELDS)))
+                out.append(" ".join(f for f in fields if not _left_out(f)))
         elif line.startswith("L ") and n is not None and line.split(" ", 2)[1] == n:
             out.append(line)
     return out
@@ -205,6 +213,7 @@ def model_against_trace(script, trace_steps):
                 (model.F_CURSOR, (st.y, st.x), w.cursor),
                 (model.F_MARKS, (st.mb, st.me), (w.mb, w.me)),
                 (model.F_STEPS, (st.ud, st.rd), (w.ud, w.rd)),
+                (model.F_EOL, st.eol, w.eol),
                 (model.F_SAVE, st.save if st.save_known else w.save, w.save)):
             if mine != theirs:
                 out.append((i, trace_steps[i][0], field, mine, theirs))

@@ -303,6 +303,83 @@
    "layer": "c-unit",
    "test": "test_ai_diff",
    "status": "new"
+  },
+  {
+   "id": "SC-line-endings-40",
+   "requirement": "The letter at the left of the bottom frame is D for a file whose every line break is CR LF and A otherwise",
+   "layer": "ncurses",
+   "test": "tests/test_line_endings.py::test_the_frame_letter_names_the_files_line_endings",
+   "status": "new"
+  },
+  {
+   "id": "SC-line-endings-40",
+   "requirement": "The letter, File > Line Breaks and a click on the letter work alike on X11",
+   "layer": "x11",
+   "test": "tests/x11/test_line_endings.py::test_the_frame_letter_and_the_command_follow_the_line_endings",
+   "status": "new"
+  },
+  {
+   "id": "SC-line-endings-40",
+   "requirement": "The letter, File > Line Breaks and a click on the letter work alike on Wayland",
+   "layer": "wayland",
+   "test": "tests/wayland/test_line_endings.py::test_the_frame_letter_and_the_command_follow_the_line_endings",
+   "status": "new"
+  },
+  {
+   "id": "SC-line-endings-41",
+   "requirement": "File > Line Breaks changes the style, marks the window modified before any Save and the next Save writes every break the new way",
+   "layer": "ncurses",
+   "test": "tests/test_line_endings.py::test_file_line_breaks_changes_the_style_and_marks_the_window",
+   "status": "new"
+  },
+  {
+   "id": "SC-line-endings-42",
+   "requirement": "The style change is not an undo step and the command toggles back",
+   "layer": "ncurses",
+   "test": "tests/test_line_endings.py::test_the_style_change_is_not_an_undo_step_and_toggles_back",
+   "status": "new"
+  },
+  {
+   "id": "SC-line-endings-43",
+   "requirement": "A mouse click on the frame letter changes the style",
+   "layer": "ncurses",
+   "test": "tests/test_line_endings.py::test_a_click_on_the_frame_letter_changes_the_style",
+   "status": "new"
+  },
+  {
+   "id": "SC-line-endings-44",
+   "requirement": "A new file shows the default style and the command changes it",
+   "layer": "ncurses",
+   "test": "tests/test_line_endings.py::test_a_new_file_shows_and_changes_its_style",
+   "status": "new"
+  },
+  {
+   "id": "SC-line-endings-45",
+   "requirement": "A copy of CRLF lines reaches the OS clipboard with LF breaks",
+   "layer": "ncurses",
+   "test": "tests/test_line_endings.py::test_a_copy_of_crlf_lines_reaches_the_os_clipboard_with_lf",
+   "status": "new"
+  },
+  {
+   "id": "SC-line-endings-46",
+   "requirement": "A plan compares an open window's long line as one line, as the file has it",
+   "layer": "ncurses",
+   "test": "tests/test_ai_line_endings.py::test_a_plan_counts_a_long_line_of_an_open_window_as_one_line",
+   "status": "new"
+  },
+  {
+   "id": "SC-line-endings-48",
+   "requirement": "A copy of a block that starts inside a line puts only that part on the OS clipboard",
+   "layer": "ncurses",
+   "test": "tests/test_line_endings.py::test_a_copy_of_the_end_of_a_line_reaches_the_os_clipboard_from_its_column",
+   "status": "new"
+  },
+  {
+   "id": "SC-line-endings-47",
+   "requirement": "The post-edit hook reads the copy of a CRLF file with CR LF breaks",
+   "layer": "ncurses",
+   "test": "tests/test_ai_line_endings.py::test_the_hook_reads_the_copy_of_a_crlf_file_with_crlf_breaks",
+   "status": "new"
   }
  ]
 }

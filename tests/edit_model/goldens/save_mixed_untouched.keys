@@ -1,0 +1,9 @@
+# A file with a CR LF break among LF breaks is an LF file: the carriage
+# return stays in its row (shown ^M) and Save writes every line as it was
+# read, so only the line typed on changes.  The bytes on disk are
+# x a CR LF, b LF, c CR LF (row 02 of tests/test_line_endings.py reads them).
+file t.txt
+seed b"a\r\nb\nc\r\n"
+rc none
+type b"x"
+save

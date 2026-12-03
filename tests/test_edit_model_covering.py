@@ -228,7 +228,7 @@ def _dump_of(row):
     """What a started session of @row would show: the file window's dump
     fields, window 0, and a screen drawn from them."""
     import types
-    lines = [(model.HARD, d) for d in option_row.FILE_TEXT[row.lv["file"].split(".")[0]].split(b"\n")]
+    lines = [(model.HARD, d) for d in option_row.seed_rows(row.lv["file"])]
     if row.lv["file"].startswith("oneline"):
         lines = [(model.SOFT, lines[0][1])]
     if row.lv["file"].startswith("empty"):
@@ -239,6 +239,7 @@ def _dump_of(row):
     win = types.SimpleNamespace(
         ins=mode, flg=0 if row.lv["autoindent"] == "never" else 1,
         ro=1 if row.lv["window"] == "readonly" else 0, mx=row.start_width(),
+        eol="crlf" if row.lv["file"].startswith("crlf") else "lf",
         name=row.filename, lines=lines, view=(0, 0, 0, 0, 29, 79),
         brp=[1, 3] if row.lv["breakpoints"] == "two" else [])
     clip_rows = {"empty": [(model.HARD, b"")], "oneline": [(model.HARD, b"one")],

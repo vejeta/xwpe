@@ -42,7 +42,9 @@ import unicodedata
 
 HARD = "H"
 SOFT = "S"
-WR = 0x0A            # the byte that ends a hard row
+EOL_LF = "lf"        # the line-ending styles the dump names (eol=)
+EOL_CRLF = "crlf"
+WR = 0x0A          # the byte that ends a hard row
 NUL = 0x00
 TAB = 0x09
 SPACE = 0x20
@@ -108,8 +110,10 @@ F_BOX = "box"            # a message box the action opens, by its text
 F_CLIP = "clipboard"     # the text of the clipboard window
 F_MARKERS = "markers"    # the ten markers Ctrl-K 0..9 set
 F_STATUS = "status"      # what the status row says after the key
+F_EOL = "eol"            # the file's line-ending style, lf or crlf
 FIELDS = (F_TEXT, F_CURSOR, F_MARKS, F_ANCHOR, F_MODE, F_SAVE, F_STEPS,
-          F_BREAKPOINTS, F_DISK, F_AUTOSAVE, F_BOX, F_CLIP, F_MARKERS, F_STATUS)
+          F_BREAKPOINTS, F_DISK, F_AUTOSAVE, F_BOX, F_CLIP, F_MARKERS, F_STATUS,
+          F_EOL)
 
 # What the status row says when Undo or Redo has nothing to take back (edit.h
 # E_SAY_NO_UNDO, E_SAY_NO_REDO); it was an Error box before the menus said it.
@@ -303,8 +307,34 @@ _rule("locked_refuses_modes", SOURCE_CODE, "we_edit.c:1240-1258",
 # -- save and autosave
 _rule("save_writes_file", SOURCE_MANUAL, HELP + ":699",
       "F2 saves the file (Alt-F2 in the CUA key style).", (F_DISK,))
-_rule("save_format", SOURCE_CODE, "we_edit.c e_write",
-      "The file is the rows, with a line break after each hard row.", (F_DISK,))
+_rule("save_format", SOURCE_CODE, "we_lineend.c e_eol_write",
+      "The file is the rows, with the buffer's line break after each hard "
+      "row.", (F_DISK,))
+# -- line endings: the buffer's style is decided when the file is read and
+# kept with it; the compatibility chapter says so
+_rule("eol_detect", SOURCE_DESIGN, "this model: the line-ending owner's rule (we_lineend.c)",
+      "A file is CRLF only when every line break in it is CR LF and there is "
+      "one; any other file is LF, and a carriage return that is not part of "
+      "a CR LF break is a byte of the text, shown ^M.", (F_EOL, F_TEXT))
+_rule("eol_kept_on_save", SOURCE_CHAPTER, COMPAT + " Line endings and the frame letter",
+      "Save writes the buffer's own line break after every hard row: a CRLF "
+      "file stays CRLF, an LF file LF, a carriage return of the text where it "
+      "was.", (F_DISK,))
+_rule("eol_toggle_marks_modified", SOURCE_MANUAL, EDITOR + " Line breaks",
+      "File > Line Breaks gives the file the other style and counts as one "
+      "changed line, so the window shows the modified star at once; it is not "
+      "an undo step.", (F_EOL, F_SAVE, F_STEPS))
+_rule("eol_toggle_refused_locked", SOURCE_CODE, "we_wind.c e_window_eol_toggle",
+      "A window closed to changes keeps its style: the command does nothing.",
+      (F_EOL, F_SAVE))
+_rule("eol_inserted_text_takes_buffer_style", SOURCE_CHAPTER,
+      COMPAT + " Line endings and the frame letter",
+      "Text put into the window from a file, the clipboard or a tool is rows "
+      "with no style of their own: the buffer's style is what Save writes "
+      "after them.", (F_DISK,))
+_rule("cr_is_content", SOURCE_CHAPTER, COMPAT + " Line endings and the frame letter",
+      "A carriage return that is not part of a CR LF break stays in its row "
+      "and shows as ^M.", (F_TEXT,))
 _rule("save_fails_read_only", SOURCE_CODE, "probe of F2 in a 0444 file, 2026-11-12",
       "Saving a window that is closed to changes writes nothing and shows the "
       "box File failed to save.", (F_DISK, F_BOX))
@@ -588,6 +618,7 @@ class State:
         self.ai = None          # (row identity, indent width): the indent auto-indent
         #                         put on a line that nothing was typed on yet
         self.final_break = True  # the file on disk ended on a line break (False: it did not)
+        self.eol = EOL_LF        # the line-ending style Save writes after a hard row
 
     # -- reading ---------------------------------------------------------------
     @property
@@ -654,6 +685,7 @@ def state_from_window(w, options=None, clip=None):
     st.opaque_undo = w.ud
     st.opaque_redo = w.rd
     st.final_break = (w.final == 1)
+    st.eol = w.eol
     return st
 
 
@@ -1270,7 +1302,7 @@ SHIFT_MOVES = tuple("shift_" + m for m in MOVES)
 EDITS = ("type", "enter", "tab", "backspace", "delete", "delete_word",
          "kill_to_eol", "delete_line")
 MODES = ("insert_toggle", "literal_toggle")
-OTHERS = ("save", "undo", "redo", "toggle_breakpoint")
+OTHERS = ("save", "undo", "redo", "toggle_breakpoint", "eol_toggle")
 ACTIONS = EDITS + MOVES + SHIFT_MOVES + MODES + OTHERS
 
 
@@ -1325,6 +1357,8 @@ def apply(state, action):
         _redo(st)
     elif name == "toggle_breakpoint":
         _toggle_breakpoint(st)
+    elif name == "eol_toggle":
+        _eol_toggle(st)
     elif name in blocks.BLOCK_ACTIONS:
         blocks.apply_action(st, action)
     _ai_keep_or_forget(st)
@@ -2288,6 +2322,20 @@ def _save(st):
     st.save_known = True
 
 
+def _eol_toggle(st):
+    """File > Line Breaks: the other style, counted as one changed line.  A
+    window closed to changes keeps its style."""
+    if _locked(st):
+        st.fired.append("eol_toggle_refused_locked")
+        return
+    st.fired.extend(["eol_toggle_marks_modified", "modified_count"])
+    if st.eol == EOL_CRLF:
+        st.eol = EOL_LF
+    else:
+        st.eol = EOL_CRLF
+    st.save += SAVE_PER_LINE
+
+
 def _toggle_breakpoint(st):
     st.fired.append("line_identity")
     ident = st.rows[st.y].ident
@@ -2300,12 +2348,12 @@ def _toggle_breakpoint(st):
 def render_disk(st):
     """The file a Save writes from the state's rows."""
     from .render import render_disk as _rd
-    data = _rd(st.lines())
-    if st.options.keep_ending and not st.final_break and st.rows \
-            and st.rows[-1].end == HARD:
+    keep = bool(st.options.keep_ending and not st.final_break and st.rows
+                and st.rows[-1].end == HARD)
+    if keep:
         st.fired.append("save_keeps_final_break")
-        data = data[:-1]
-    return data
+    st.fired.append("eol_kept_on_save")
+    return _rd(st.lines(), st.eol, keep)
 
 
 def rules_for(fired, field):

@@ -211,3 +211,47 @@ These are not traces: the file on disk is what they show.
 
 Done: the line owner keeps the break of the last line (see ctrl_y and
 ctrl_y_only_line above).
+
+## Line endings: four goldens offered
+
+Not in `APPROVED`: they are offered. A trace shows the rows, the cursor,
+the modified count and, when it is not LF, the file's line-ending style
+(`eol=crlf`); the bytes written are not in a trace, so each golden names the
+row of `tests/test_line_endings.py` that reads them from the disk. The model
+agrees with all four.
+
+## save_crlf_roundtrip (plain text)
+
+- `a CR LF b CR LF`. The file is CRLF (`eol=crlf`), its rows hold no
+  carriage return. `x` typed on the first row, then Save: the disk is
+  `xa CR LF b CR LF`.
+
+To decide: the file stays CRLF as read; the original did the same (it read
+any file with a carriage return as DOS).
+
+## save_mixed_untouched (plain text)
+
+- `a CR LF b LF c CR LF`. One break is not CR LF, so the file is LF and
+  every carriage return is a byte of its row (the trace writes it `\x0d`,
+  the screen `^M`). `x` typed, then Save: only the first row changes on disk
+  (`xa CR LF b LF c CR LF`).
+
+To decide: the original made this whole file CRLF on its first Save; this
+keeps each line as it was, so Save changes only the lines you changed.
+
+## save_lone_cr_kept (plain text)
+
+- `a CR b LF`. The carriage return is not before a line break, so it stays
+  in the row (`a^Mb`). `x` typed, then Save: `xa CR b LF` on disk.
+
+To decide: the original dropped the carriage return; this writes it back
+where it was.
+
+## eol_toggle_to_lf (plain text)
+
+- File > Line Breaks on the CRLF file `a CR LF b CR LF`: the style is LF at
+  once, the window counts one changed line (`save=10`) and no undo step is
+  made (`ud=0`). Save writes `a LF b LF` and clears the count.
+
+To decide: Ctrl-U after the command takes back the last change of the text
+and leaves the style (the command again gives the first style back).

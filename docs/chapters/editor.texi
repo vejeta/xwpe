@@ -132,6 +132,24 @@ without, changes nothing and the cursor stays where it was.  Block > Copy,
 Edit > Copy and Find still work, so the text can be taken elsewhere and
 searched; Find is prefilled from a marked block.
 
+@cindex line breaks
+@cindex CR LF
+@cindex frame letter
+Saving a file changes only the lines you changed.  A file whose every line
+break is CR LF is a CRLF file and is saved CRLF; any other file is an LF
+file, and a carriage return in it that is not part of a CR LF break is a
+byte of the text, shown as @samp{^M} and written back where it was.  A new
+file, and a file with no line break, takes the style the @samp{Data} key of
+the options file asks for (LF unless it says 109).  The letter at the left
+of the window's bottom frame shows the style: @samp{A} for LF, @samp{D} for
+CRLF.  @samp{File @result{} Line Breaks} (@kbd{Alt-F B}), or a click on that
+letter, gives the file the other style; the window counts as modified and the
+next Save writes every line break the new way.  The change is not an undo
+step: @kbd{Ctrl-U} takes back the last change of the text and leaves the
+style, and the command again gives the first style back.  A read-only window
+keeps its style.  Text put into the window from another file, the clipboard
+or the assistant takes the style of the window it lands in.
+
 @section Block operations
 
 @cindex blocks

@@ -56,6 +56,7 @@ WEIGHTS = {
     "help_button": 1, "help_highlight": 1, "help_header": 1, "help_end": 1,
     "undo_run": 6, "redo": 3,
     "save": 2, "insert_toggle": 1, "literal_toggle": 1,
+    "eol_toggle": 1,
     "option_set": 1, "replace_all": 1,
 }
 # What "type" draws: letters, a blank and a dash (the wrap points), braces

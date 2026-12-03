@@ -206,6 +206,7 @@ def compare(pred, d, session, action, check_screen, filename=FILENAME):
     if pred.save_known:
         differ(model.F_SAVE, pred.save, w.save)
     differ(model.F_STEPS, (pred.ud, pred.rd), (w.ud, w.rd))
+    differ(model.F_EOL, pred.eol, w.eol)
     # the breakpoints are a set of rows: the editor keeps them in the order
     # they were set or given back, which says nothing about where they are
     differ(model.F_BREAKPOINTS, pred.brp_rows(), sorted(w.brp))

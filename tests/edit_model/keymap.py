@@ -66,6 +66,7 @@ _OLD = {
     "insert_toggle": [INSERT],
     "literal_toggle": [alt("j")],
     "save": [F2],
+    "eol_toggle": [alt("f"), "b"],     # File > Line Breaks
     "undo": [ctrl("u")],
     "redo": [ctrl("r")],
 }

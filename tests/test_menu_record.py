@@ -24,7 +24,7 @@ ESC = "\033"
 # debugger built in; the bar entry is its place in that bar.  The Options menu
 # is listed without its AI row: the build shows that row only when the
 # assistant is compiled in (see expected_rows).
-MENU_ROWS = [("\033#", 0, 6), (ALT_FILE, 1, 11), (ALT_EDIT, 2, 7), ("\033s", 3, 4),
+MENU_ROWS = [("\033#", 0, 6), (ALT_FILE, 1, 12), (ALT_EDIT, 2, 7), ("\033s", 3, 4),
              (ALT_BLOCK, 4, 15), ("\033r", 5, 12), ("\033d", 6, 16),
              ("\033p", 7, 6), (ALT_OPTIONS, 8, 8), (ALT_WINDOW, 9, 11), ("\033h", 10, 8)]
 

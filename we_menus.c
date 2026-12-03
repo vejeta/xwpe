@@ -151,6 +151,7 @@ static const WpeMenuRow wpe_rows[] = {
  BOUND(WPE_MENU_FILE, "Save", 0, 'S', e_m_save, SAVE, WPE_CTXM_MENU),
  WORDS(WPE_MENU_FILE, "Save As", 5, 'A', WpeSaveAsManager),
  WORDS(WPE_MENU_FILE, "Save aLl", 6, 'L', e_saveall),
+ WORDS(WPE_MENU_FILE, "Line Breaks", 5, 'B', e_window_eol_toggle),
  WORDS(WPE_MENU_FILE, "Execute", 0, 'E', WpeExecuteManager),
  WORDS(WPE_MENU_FILE, "SHell", 1, 'H', WpeShell),
  WORDS(WPE_MENU_FILE, "Find", 0, 'F', WpeFindWindow),

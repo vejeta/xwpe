@@ -728,10 +728,11 @@ a line break, so the screen showed it on a line of its own while the file
 written ran it into the start of the next line.  The mark now has a line of
 its own in the file too, and one @kbd{Ctrl-U} takes that line back.
 
-@item Line endings of a saved file
+@item Line endings and the frame letter
 @cindex line endings
 @cindex CR LF
 @cindex carriage return
+@cindex frame letter
 The original took a file with any carriage return in it for a DOS file,
 dropped every carriage return and wrote the whole file with CR LF.  A file
 that had one CR LF line among LF lines came back with every line changed,
@@ -741,6 +742,15 @@ return in it is a byte of the text, shown as @samp{^M} and written back
 where it was.  A file with no line break at all (empty, or one line) takes
 the style of the new files, which the @samp{Data} key of the options file
 sets.  Saving must not change lines you did not edit.
+
+The letter at the left of a window's bottom frame was always @samp{A}, the
+mark of the original's ASCII files.  It is still @samp{A} for an LF file and
+now reads @samp{D} (the original's word, DOS) for a CRLF file, so the line
+endings the next Save writes are in view.  @samp{File @result{} Line Breaks},
+or a click on the letter, gives the file the other style: the window counts
+as modified and the next Save rewrites every line break, the one case where
+Save changes lines you did not edit, because you asked for it.  The change is
+not an undo step.
 
 @item A NUL byte in a file
 @cindex NUL byte

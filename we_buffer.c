@@ -2730,8 +2730,13 @@ static size_t buffer_line_bytes(BUFFER *b, int y)
 }
 
 /**
- * e_buffer_to_text - The buffer as text: one '\n' after every line.
+ * e_buffer_to_text - The buffer's rows as text, one '\n' after every row.
  * Return: a malloc'd string the caller frees, or NULL.
+ *
+ * A dump of the rows as the buffer keeps them (a line folded over several
+ * rows is several lines here), for the buffer owner's own unit test.  No
+ * editor path uses it: text that leaves the editor is written by the
+ * line-ending owner (e_eol_text), which joins a folded line.
  */
 char *e_buffer_to_text(BUFFER *b)
 {

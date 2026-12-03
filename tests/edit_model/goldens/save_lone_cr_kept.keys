@@ -1,0 +1,9 @@
+# A carriage return that is not part of a CR LF break is a byte of the text:
+# the first row is a CR between two letters (shown ^M), the file is an LF
+# file, and Save writes the byte back where it was (x a CR b LF on disk; row 03
+# of tests/test_line_endings.py reads them).
+file t.txt
+seed b"a\rb\n"
+rc none
+type b"x"
+save

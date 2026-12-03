@@ -9,18 +9,32 @@ render the same way.
 """
 HARD = "H"
 LINE_BREAK = b"\n"
+EOL_LF = "lf"
+EOL_CRLF = "crlf"
+LINE_BREAKS = {EOL_LF: b"\n", EOL_CRLF: b"\r\n"}
 TAB = 0x09
+CR = 0x0D
+CR_SHOWN = "^M"             # a carriage return that is text shows as ^ and a letter
 PRINTABLE_MIN = 0x20
 PRINTABLE_MAX = 0x7E
 
 
-def render_disk(lines):
-    """The bytes of the file: each row, and a line break after a hard one."""
+def line_break(eol):
+    """The bytes of one line break in the line-ending style @eol."""
+    return LINE_BREAKS[eol]
+
+
+def render_disk(lines, eol=EOL_LF, keep_final=False):
+    """The bytes of the file: each row, and the style's line break after a
+    hard one.  With @keep_final the last row's break is left out (the file
+    the editor read had none and the option keeps it so)."""
     out = bytearray()
     for end, data in lines:
         out += data
         if end == HARD:
-            out += LINE_BREAK
+            out += line_break(eol)
+    if keep_final and lines and lines[-1][0] == HARD:
+        del out[len(out) - len(line_break(eol)):]
     return bytes(out)
 
 
@@ -30,8 +44,9 @@ def logical_lines(lines):
 
 
 def expand_tabs(data, tabn):
-    """A row as the screen shows it, tabs to the next stop, or None when a
-    byte outside printable ASCII makes the column arithmetic uncertain."""
+    """A row as the screen shows it, tabs to the next stop and a carriage
+    return as ^M (it is a byte of the text), or None when any other byte
+    outside printable ASCII makes the column arithmetic uncertain."""
     out = []
     col = 0
     for c in data:
@@ -39,6 +54,9 @@ def expand_tabs(data, tabn):
             stop = (col // tabn + 1) * tabn if tabn > 0 else col + 1
             out.append(" " * (stop - col))
             col = stop
+        elif c == CR:
+            out.append(CR_SHOWN)
+            col += len(CR_SHOWN)
         elif PRINTABLE_MIN <= c <= PRINTABLE_MAX:
             out.append(chr(c))
             col += 1
