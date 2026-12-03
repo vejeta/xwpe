@@ -2106,24 +2106,21 @@ def test_show_stack_while_the_program_runs_is_refused(tmp_path):
         _answer_the_blocked_program(w)
 
 
-# A program that prints a line every few milliseconds until the test
-# creates CHATTY_STOP_FILE, so it stops without a key from the user.
-CHATTY_STOP_FILE = "stop-printing"
+# A program that prints a line every tick of the gate (tests/program_gate.py)
+# until the row opens pass 1, so it stops without a key from the user and no
+# clock of the program's own decides how long it prints.
+CHATTY_BODY = 'printf("tick %d\\n", i)'
+CHATTY_LAST = '(void)0'
 CHATTY_C_PROG = (
     "#include <stdio.h>\n"
     "#include <unistd.h>\n"
     "int main(void)\n"
     "{\n"
-    "  int i = 0;\n"
-    "  while (access(\"" + CHATTY_STOP_FILE + "\", F_OK) != 0) {\n"
-    "    printf(\"tick %d\\n\", i++);\n"
-    "    fflush(stdout);\n"
-    "    usleep(2000);\n"
-    "  }\n"
+    + program_gate.MARKER + "\n"
     "  return 0;\n"
     "}\n"
 )
-CHATTY_BREAK_LINE = 11            # return 0;  once the file is there
+CHATTY_BREAK_LINE = 6             # return 0;  once the gate is open
 CHATTY_OUTPUT_PAINTS_S = 1.5      # the program's lines repaint Messages
 
 
@@ -2135,7 +2132,10 @@ def test_a_refused_step_stays_said_while_the_program_prints(tmp_path):
     painted and wiped by the next line the program printed, so the user
     saw F8 do nothing."""
     _need("gcc", "gdb")
-    with WpeSession(str(tmp_path), CHATTY_C_PROG, filename="p.c",
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_with(CHATTY_C_PROG, gate.ticker_line(
+        "c", CHATTY_BODY, CHATTY_LAST))
+    with WpeSession(str(tmp_path), prog, filename="p.c",
                     wait=1.5, env_extra=_gdb_stub_env("")) as w:
         _move_down(w, CHATTY_BREAK_LINE - 1)
         w.key(CTRL_G, "b", delay=0.4)
@@ -2154,7 +2154,7 @@ def test_a_refused_step_stays_said_while_the_program_prints(tmp_path):
         assert _gdb_stub_steps(tmp_path) == 0, \
             "gdb should be sent no step while the program runs:\n%s" \
             % _gdb_stub_log(tmp_path)
-        (tmp_path / CHATTY_STOP_FILE).write_text("")
+        gate.open(1)
         assert _wait_for(w, lambda: _mark_line(w) == CHATTY_BREAK_LINE,
                          STEP_TIMEOUT_S), \
             "the run should stop on line %d (mark on %s):\n%s" \
@@ -3889,15 +3889,16 @@ def test_a_frame_picked_in_the_stack_window_in_a_refused_source_gets_a_box(tmp_p
             os.chmod(str(tmp_path / "b.c"), 0o600)
 
 
-# A function that sleeps for ten minutes before it returns, so Finish and
-# Go to cursor leave the program running, not stopped.
+# A function that stays at a gate line (tests/program_gate.py) the row never
+# opens before it returns, so Finish and Go to cursor leave the program
+# running, not stopped.
 LONG_LEAF_C_PROG = (
     "#include <stdio.h>\n"
     "#include <unistd.h>\n"
     "static int leaf(int v)\n"
     "{\n"
     "  int r = v * 2;\n"
-    "  sleep(600);\n"
+    + program_gate.STAY_MARKER + "\n"
     "  return r;\n"
     "}\n"
     "int main(void)\n"
@@ -3908,7 +3909,15 @@ LONG_LEAF_C_PROG = (
     "}\n"
 )
 LONG_LEAF_FIRST_LINE = 5   # int r = v * 2;  inside leaf
-LONG_LEAF_AFTER_LINE = 7   # return r;  past the sleep
+LONG_LEAF_AFTER_LINE = 7   # return r;  past the stay
+
+
+def _long_leaf(tmp_path):
+    """The gate of @tmp_path and LONG_LEAF_C_PROG with its stay line filled
+    in, so a row that lets the program run on can ask the gate whether the
+    program is held there instead of guessing by a drain."""
+    gate = program_gate.ProgramGate(tmp_path)
+    return gate, _gated_program(gate, LONG_LEAF_C_PROG, "c")
 
 
 # @scenario SC-debug-18
@@ -3917,11 +3926,12 @@ def test_debug_quit_during_a_long_finish_under_gdb(tmp_path):
     program run; Debug > Quit from the menu then ends gdb and the editor
     stays.  Finish used to wait for the stop in a loop that read no key."""
     _need("gcc", "gdb")
-    with WpeSession(str(tmp_path), LONG_LEAF_C_PROG, filename="p.c",
-                    wait=1.5) as w:
+    gate, prog = _long_leaf(tmp_path)
+    with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5) as w:
         _stop_on(w, LONG_LEAF_FIRST_LINE)
         w.key(CTRL_G, "f", delay=0.5)
-        w._drain(RUNNING_SETTLE_S)   # asleep for ten minutes (drain scales)
+        assert gate.arrived(w, program_gate.STAY_PASS), \
+            "the program should be held at its stay line:\n%s" % _screen(w)
         w.menu(ALT.DEBUG, "q", delay=0.5)
         assert _wait_for(w, lambda: not _children(w, "gdb"), STEP_TIMEOUT_S), \
             "Debug > Quit should end gdb during Finish:\n%s" % _screen(w)
@@ -3933,11 +3943,12 @@ def test_keys_are_refused_during_a_long_finish_under_gdb(tmp_path):
     """While Finish runs the program, F8 is refused with the line that says
     the program is running, and gdb keeps the session."""
     _need("gcc", "gdb")
-    with WpeSession(str(tmp_path), LONG_LEAF_C_PROG, filename="p.c",
-                    wait=1.5) as w:
+    gate, prog = _long_leaf(tmp_path)
+    with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5) as w:
         _stop_on(w, LONG_LEAF_FIRST_LINE)
         w.key(CTRL_G, "f", delay=0.5)
-        w._drain(RUNNING_SETTLE_S)
+        assert gate.arrived(w, program_gate.STAY_PASS), \
+            "the program should be held at its stay line:\n%s" % _screen(w)
         w.key(F8, delay=0.5)
         assert _wait_for(w, lambda: RUNNING_REFUSAL in _screen(w),
                          STEP_TIMEOUT_S), \
@@ -3951,12 +3962,13 @@ def test_debug_quit_during_a_long_go_to_cursor_under_gdb(tmp_path):
     Debug > Quit from the menu ends gdb and the editor stays.  The run
     used to wait for the stop in a loop that read no key."""
     _need("gcc", "gdb")
-    with WpeSession(str(tmp_path), LONG_LEAF_C_PROG, filename="p.c",
-                    wait=1.5) as w:
+    gate, prog = _long_leaf(tmp_path)
+    with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5) as w:
         _stop_on(w, LONG_LEAF_FIRST_LINE)
         _move_down(w, LONG_LEAF_AFTER_LINE - LONG_LEAF_FIRST_LINE)
         w.key(CTRL_G, "u", delay=0.5)
-        w._drain(RUNNING_SETTLE_S)
+        assert gate.arrived(w, program_gate.STAY_PASS), \
+            "the program should be held at its stay line:\n%s" % _screen(w)
         w.menu(ALT.DEBUG, "q", delay=0.5)
         assert _wait_for(w, lambda: not _children(w, "gdb"), STEP_TIMEOUT_S), \
             "Debug > Quit should end gdb during Go to cursor:\n%s" \
@@ -6622,12 +6634,14 @@ def test_jdb_go_to_cursor_over_a_long_line_keeps_the_editors_keys(tmp_path):
             % _screen(w)
 
 
-# A class whose static initialiser takes twelve seconds, longer than the ten
-# the editor used to give the VM to reach its first breakpoint.
+# A class whose static initialiser waits at a gate (tests/program_gate.py)
+# that the row opens only after the ten seconds the editor used to give the
+# VM to reach its first breakpoint, so the start is slower than that deadline
+# whatever the machine.
 JDB_SLOW_START_PROG = (
     "public class P {\n"
     "    static {\n"
-    "        try { Thread.sleep(12000); } catch (InterruptedException e) { }\n"
+    + program_gate.MARKER + "\n"
     "    }\n"
     "    public static void main(String[] a) {\n"
     "        int x = 3;\n"
@@ -6636,20 +6650,35 @@ JDB_SLOW_START_PROG = (
     "}\n"
 )
 JDB_SLOW_START_LINE = 6       # int x = 3;
-JDB_SLOW_START_WAIT_S = 45    # javac, twelve seconds, the VM
+JDB_SLOW_START_WAIT_S = 45    # javac, then the VM once the gate is open
+JDB_OLD_START_DEADLINE_S = 12  # past the ten the start used to be given
+
+
+def _jdb_slow_start_program(gate):
+    """JDB_SLOW_START_PROG with its static initialiser held at the gate's
+    first pass, in the try block the program already has."""
+    held = gate.line("java", fixed_pass=1).strip()
+    line = "        try { " + held + " } catch (Exception e) { }"
+    return gate.fill_with(JDB_SLOW_START_PROG, line)
 
 
 # @scenario SC-debug-05
 def test_jdb_first_run_reaches_a_breakpoint_after_a_slow_start(tmp_path):
-    """The first Run of a program whose VM takes twelve seconds to reach
-    main still stops on the breakpoint there: the start has no deadline,
-    and jdb is still the session's debugger."""
+    """The first Run of a program whose VM is held in its start past the
+    ten seconds the editor used to allow still stops on the breakpoint
+    there: the start has no deadline, and jdb is still the session's
+    debugger."""
     _need("jdb", "javac")
-    with WpeSession(str(tmp_path), JDB_SLOW_START_PROG, filename="P.java",
-                    wait=1.5) as w:
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), _jdb_slow_start_program(gate),
+                    filename="P.java", wait=1.5) as w:
         _move_down(w, JDB_SLOW_START_LINE - 1)
         w.key(CTRL_G, "b", delay=0.4)
         w.key(CTRL_G, "r", delay=1.0)
+        assert gate.arrived(w, 1, JDB_SLOW_START_WAIT_S), \
+            "the VM should be held in its start:\n%s" % _screen(w)
+        w._drain(JDB_OLD_START_DEADLINE_S)   # a quiet window past the deadline
+        gate.open(1)
         assert _wait_for(w, lambda: _mark_line(w) == JDB_SLOW_START_LINE,
                          JDB_SLOW_START_WAIT_S), \
             "the run should stop on line %d (mark on %s):\n%s" \
@@ -7295,16 +7324,20 @@ def test_jdb_that_dies_while_it_starts_says_its_exit_status(tmp_path):
 
 
 # @scenario SC-debug-17
-def test_jdb_vm_that_cannot_enter_its_directory_says_why(tmp_path):
+def test_jdb_vm_that_cannot_enter_its_directory_says_why(
+        tmp_path, tmp_path_factory):
     """A VM that cannot change to the build's directory says why in
     Messages, in the same place as a java that cannot be run."""
     _need("javac")
+    # The gate's folder is not under the directory the stand-in makes
+    # unreadable, or the stay line could not look at it.
+    gate = program_gate.ProgramGate(tmp_path_factory.mktemp("jdbgate"))
     body = ("D='%s'\n"
             "trap 'chmod 755 \"$D\"; exit 0' TERM\n"
             "chmod 000 \"$D\"\n"
             "echo '%s'\n"
-            "sleep 600 &\nwait\n"
-            % (tmp_path, STAND_IN_JDB_LISTEN % _unused_port()))
+            % (tmp_path, STAND_IN_JDB_LISTEN % _unused_port())
+            + gate.stay_line("sh") + "\n")
     env = _stand_in_jdb_env(tmp_path, body)
     try:
         with WpeSession(str(tmp_path), JAVA_PROG, filename="P.java",
@@ -7438,9 +7471,9 @@ def test_jdb_keeps_the_keys_while_a_java_wrapper_outlives_the_vm(tmp_path):
         assert _takes_keys(w), "the editor should take keys:\n%s" % _screen(w)
 
 
-# A java wrapper that lives a little after the VM and ends with its own code.
-FAKE_JAVA_ENDS_LATER = "#!/bin/sh\n'%s' \"$@\"\nsleep %d\nexit 7\n"
-JDB_WRAPPER_LINGER_S = 4
+# A java wrapper that lives after the VM, held at a gate (tests/program_gate.py)
+# until the row opens it, and ends with its own code.
+FAKE_JAVA_ENDS_LATER = "#!/bin/sh\n'%s' \"$@\"\n%s\nexit 7\n"
 JDB_WRAPPER_END = "Program exited with code 7"
 
 
@@ -7450,14 +7483,20 @@ def test_jdb_end_line_waits_for_a_java_wrapper_and_gives_its_status(tmp_path):
     line comes then, with the wrapper's code, as a shell would report the
     command it ran; the editor took keys meanwhile."""
     _need("jdb", "javac")
+    gate = program_gate.ProgramGate(tmp_path)
     env = _fake_jdk_env(tmp_path, FAKE_JAVA_ENDS_LATER
-                        % (_jdk_java(), JDB_WRAPPER_LINGER_S))
+                        % (_jdk_java(), gate.line("sh", fixed_pass=1)))
     with WpeSession(str(tmp_path), JDB_EXIT3_PROG, filename="P.java",
                     wait=1.5, env_extra=env) as w:
         _run_jdb_to_the_end_of_the_vm(w)
+        assert gate.arrived(w, 1), \
+            "the wrapper should be waiting after the VM:\n%s" % _screen(w)
         assert _takes_keys(w), "the editor should take keys:\n%s" % _screen(w)
+        assert not _messages_hold(w, JDB_WRAPPER_END), \
+            "the end line should wait for the wrapper:\n%s" % _screen(w)
+        gate.open(1)
         assert _wait_for(w, lambda: _messages_hold(w, JDB_WRAPPER_END),
-                         STEP_TIMEOUT_S + JDB_WRAPPER_LINGER_S), \
+                         STEP_TIMEOUT_S), \
             "Messages should say %r:\n%s" % (JDB_WRAPPER_END, _screen(w))
         assert _wait_for(w, lambda: not procinfo.descendants(w.proc.pid),
                          STEP_TIMEOUT_S), \
@@ -7612,6 +7651,8 @@ CTRL_G_I = (CTRL_G, "i")          # Debug > Interrupt (pause)
 PAUSED_LINE = "Paused"
 PAUSE_TIMEOUT_S = 10
 
+# The program holds at a stay line (tests/program_gate.py) that the row never
+# opens; the text has the marker until _gdb_sleep_text fills it for a row.
 GDB_SLEEP_PROG = (
     "#include <stdio.h>\n"
     "#include <unistd.h>\n"
@@ -7619,12 +7660,19 @@ GDB_SLEEP_PROG = (
     "{\n"
     "  printf(\"READY\\n\");\n"
     "  fflush(stdout);\n"
-    "  sleep(600);\n"
+    + program_gate.STAY_MARKER + "\n"
     "  return 0;\n"
     "}\n"
 )
 GDB_SLEEP_BREAK_LINE = 5          # printf("READY\n")
-GDB_SLEEP_LINE = 7                # sleep(600)
+GDB_SLEEP_LINE = 7                # the stay line
+
+
+def _gdb_sleep_text(tmp_path):
+    """GDB_SLEEP_PROG with its stay line filled in for a gate of @tmp_path,
+    for a row that only needs the program alive and running."""
+    gate = program_gate.ProgramGate(tmp_path)
+    return _gated_program(gate, GDB_SLEEP_PROG, "c")
 
 PY_STAY_PROG = STAYING_PROGS["pdb"]["prog"]
 PY_STAY_BREAK_LINE = 2            # print('ready')
@@ -7698,7 +7746,7 @@ def test_pause_marks_where_the_program_is_under_gdb(tmp_path):
     main, not the library function gdb stopped in, and shows no error box
     for the interrupt."""
     _need("gcc", "gdb")
-    with WpeSession(str(tmp_path), GDB_SLEEP_PROG, filename="p.c",
+    with WpeSession(str(tmp_path), _gdb_sleep_text(tmp_path), filename="p.c",
                     wait=1.5) as w:
         _stop_then_run_on(w, GDB_SLEEP_BREAK_LINE, START_TIMEOUT_S)
         w.key(*CTRL_G_I, delay=0.5)
@@ -7820,7 +7868,7 @@ def test_debug_interrupt_in_the_menu_pauses_the_program(tmp_path):
     """Debug > Interrupt (pause), Alt-D then I, does what the keys do: the
     menu is the pause a mouse user always has."""
     _need("gcc", "gdb")
-    with WpeSession(str(tmp_path), GDB_SLEEP_PROG, filename="p.c",
+    with WpeSession(str(tmp_path), _gdb_sleep_text(tmp_path), filename="p.c",
                     wait=1.5) as w:
         _stop_then_run_on(w, GDB_SLEEP_BREAK_LINE, START_TIMEOUT_S)
         w.menu(ALT.DEBUG, "i", delay=0.5)
@@ -8373,7 +8421,7 @@ def test_the_running_bar_names_pause_and_its_click_pauses(tmp_path):
     terminal that never sends Ctrl-Break can still pause), and at the stop the
     stepping bar is back."""
     _need("gcc", "gdb")
-    with WpeSession(str(tmp_path), GDB_SLEEP_PROG, filename="p.c",
+    with WpeSession(str(tmp_path), _gdb_sleep_text(tmp_path), filename="p.c",
                     wait=1.5) as w:
         _stop_then_run_on(w, GDB_SLEEP_BREAK_LINE, START_TIMEOUT_S)
         # The program's output made Messages the window the user types in,
@@ -8495,7 +8543,7 @@ SIGMASK_C_PROG = (
     "  printf(\"SIGINT_IGNORED=%d\\n\", (int)((ign >> 1) & 1));\n"
     "  printf(\"SIGPIPE_IGNORED=%d\\n\", (int)((ign >> 12) & 1));\n"
     "  fflush(stdout);\n"
-    "  sleep(600);\n"
+    + program_gate.STAY_MARKER + "\n"
     "  return 0;\n"
     "}\n"
 )
@@ -8507,8 +8555,9 @@ def test_the_program_under_gdb_does_not_inherit_ignored_signals(tmp_path):
     inherit that, or Pause's SIGINT cannot reach it and a program relying on
     SIGPIPE behaves differently than outside the editor."""
     _need("gcc", "gdb")
-    with WpeSession(str(tmp_path), SIGMASK_C_PROG, filename="p.c",
-                    wait=1.5) as w:
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), _gated_program(gate, SIGMASK_C_PROG, "c"),
+                    filename="p.c", wait=1.5) as w:
         w.key(CTRL_G, "r", delay=1.0)          # to the start of main
         assert _wait_for(w, lambda: _mark_line(w) is not None,
                          START_TIMEOUT_S), \
@@ -8869,10 +8918,9 @@ def test_a_breakpoint_set_while_running_turns_solid_while_it_runs(
         _quit_and_see_the_session_gone(w)
 
 
-# A loop that passes its breakpoint line once every LOOP_SLEEP_S seconds, so
-# a line unmarked just after a stop there is reached again only if the
-# debugger still has the breakpoint.
-LOOP_SLEEP_S = 5
+# A loop that passes its breakpoint line once each time the row opens its
+# gate (tests/program_gate.py), so a line unmarked just after a stop there is
+# reached again only if the debugger still has the breakpoint.
 GDB_HOT_LOOP_PROG = (
     "#include <stdio.h>\n"
     "#include <unistd.h>\n"
@@ -8880,15 +8928,16 @@ GDB_HOT_LOOP_PROG = (
     "{\n"
     "  int n = 0;\n"
     "  for (;;) {\n"
-    "    sleep(%d);\n"
+    + program_gate.MARKER + "\n"
     "    n++;\n"
-    "    printf(\"N %%d\\n\", n);\n"
+    "    printf(\"N %d\\n\", n);\n"
     "    fflush(stdout);\n"
     "  }\n"
-    "}\n" % LOOP_SLEEP_S
+    "}\n"
 )
-GDB_HOT_LOOP_BREAK_LINE = 8       # n++, right after the sleep
+GDB_HOT_LOOP_BREAK_LINE = 8       # n++, right after the gate
 GDB_LOOP_PASSES = 2               # loop passes watched for a wrong stop
+GDB_HOT_LOOP_QUIET_S = 3          # a quiet window after each pass
 
 
 def _never_marked_at(w, line, seconds):
@@ -8907,10 +8956,14 @@ def test_a_breakpoint_removed_while_running_is_gone_at_the_next_stop(tmp_path):
     and from the debugger at the next stop: the loop then passes the line
     again and again without stopping there."""
     _need("gcc", "gdb")
-    with WpeSession(str(tmp_path), GDB_HOT_LOOP_PROG, filename="p.c",
-                    wait=1.5) as w:
+    gate = program_gate.ProgramGate(tmp_path)
+    gate.open(1)                         # the first pass reaches the stop
+    with WpeSession(str(tmp_path), gate.fill(GDB_HOT_LOOP_PROG, "c"),
+                    filename="p.c", wait=1.5) as w:
         _stop_on_a_breakpoint_at(w, GDB_HOT_LOOP_BREAK_LINE, START_TIMEOUT_S)
-        w.key(CTRL_G, "r", delay=0.5)    # into the sleep; the cursor stays
+        w.key(CTRL_G, "r", delay=0.5)    # into the gate; the cursor stays
+        assert gate.arrived(w, 2), \
+            "the program should be held at its second pass:\n%s" % _screen(w)
         w.key(CTRL_G, "b", delay=0.6)    # on the breakpoint's line
         assert RUNNING_REFUSAL not in _screen(w), \
             "removing a breakpoint is no debugger command to refuse:\n%s" \
@@ -8923,10 +8976,15 @@ def test_a_breakpoint_removed_while_running_is_gone_at_the_next_stop(tmp_path):
                          PAUSE_TIMEOUT_S), \
             "Ctrl-G I should stop the program:\n%s" % _screen(w)
         w.key(CTRL_G, "r", delay=0.5)    # run on from the pause
-        assert _never_marked_at(w, GDB_HOT_LOOP_BREAK_LINE,
-                                GDB_LOOP_PASSES * LOOP_SLEEP_S), \
-            "the program must not stop on the removed line %d:\n%s" \
-            % (GDB_HOT_LOOP_BREAK_LINE, _screen(w))
+        for turn in range(GDB_LOOP_PASSES):
+            gate.open(turn + 2)          # the loop passes the line again
+            assert gate.passed(w, turn + 2), \
+                "the program should pass its gate %d:\n%s" \
+                % (turn + 2, _screen(w))
+            assert _never_marked_at(w, GDB_HOT_LOOP_BREAK_LINE,
+                                    GDB_HOT_LOOP_QUIET_S), \
+                "the program must not stop on the removed line %d:\n%s" \
+                % (GDB_HOT_LOOP_BREAK_LINE, _screen(w))
         _quit_and_see_the_session_gone(w)
 
 
@@ -8984,7 +9042,7 @@ def test_a_refused_breakpoint_stays_hollow_and_says_why(tmp_path):
     words, not a box."""
     _need("gcc", "gdb")
     (tmp_path / "q.c").write_text(NOT_IN_THE_PROGRAM_C)
-    with WpeSession(str(tmp_path), GDB_SLEEP_PROG, filename="p.c",
+    with WpeSession(str(tmp_path), _gdb_sleep_text(tmp_path), filename="p.c",
                     wait=1.5) as w:
         _stop_on_a_breakpoint_at(w, GDB_SLEEP_BREAK_LINE, START_TIMEOUT_S)
         _open_a_second_file(w, "q.c")
@@ -9061,7 +9119,7 @@ def test_a_breakpoint_refused_while_running_says_why_at_once(
     if debugger == "gdb":
         _need("gcc", "gdb")
         (tmp_path / "q.c").write_text(NOT_IN_THE_PROGRAM_C)
-        prog, name = GDB_SLEEP_PROG, "p.c"
+        prog, name = _gdb_sleep_text(tmp_path), "p.c"
         stop_line, start_s = GDB_SLEEP_BREAK_LINE, START_TIMEOUT_S
     else:
         _need("a68g")
@@ -10073,7 +10131,7 @@ def test_an_xwperc_without_du_keeps_the_default_hollow_colour(tmp_path):
     blue."""
     _need("gcc", "gdb")
     _write_xwperc(str(tmp_path), XWPERC_DEFAULT_SCHEME)
-    with WpeSession(str(tmp_path), GDB_SLEEP_PROG, filename="p.c",
+    with WpeSession(str(tmp_path), _gdb_sleep_text(tmp_path), filename="p.c",
                     wait=1.5) as w:
         line = _hollow_line_of_a_running_gdb(w)
         assert _hollow_cell(w, line) == HOLLOW_DEFAULT, \
@@ -10088,7 +10146,7 @@ def test_du_in_xwperc_recolours_the_hollow_breakpoint(tmp_path):
     colours."""
     _need("gcc", "gdb")
     _write_xwperc(str(tmp_path), XWPERC_WITH_DU)
-    with WpeSession(str(tmp_path), GDB_SLEEP_PROG, filename="p.c",
+    with WpeSession(str(tmp_path), _gdb_sleep_text(tmp_path), filename="p.c",
                     wait=1.5) as w:
         line = _hollow_line_of_a_running_gdb(w, HOLLOW_SEEDED[0])
         assert _hollow_cell(w, line) == HOLLOW_SEEDED, \
@@ -11774,7 +11832,8 @@ def test_gdb_refusal_read_with_its_prompt_says_why_while_running(tmp_path):
     the program goes on running."""
     _need("gcc", "gdb")
     (tmp_path / "q.c").write_text(NOT_IN_THE_PROGRAM_C)
-    with WpeSession(str(tmp_path), GDB_SLEEP_PROG, filename="p.c", wait=2.0,
+    with WpeSession(str(tmp_path), _gdb_sleep_text(tmp_path), filename="p.c",
+                    wait=2.0,
                     env_extra=_gdb_busy_env("b q.c")) as w:
         _stop_then_run_on(w, GDB_SLEEP_BREAK_LINE, START_TIMEOUT_S)
         _text, words = _set_the_refused_breakpoint_while_running(w, "gdb")

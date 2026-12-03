@@ -114,7 +114,7 @@ tests/test_debug_prefix_after_end.py WS=2
 tests/test_debugger_chain_outcome.py WD=1
 tests/test_debugger_dies_with_editor.py WD=1 WS=3
 tests/test_debugger_ends.py WS=5
-tests/test_debugger_integration.py WD=9 WE=2 WF=23 WS=12
+tests/test_debugger_integration.py WD=9 WE=2 WF=15 WS=12
 tests/test_debugger_watchdog.py WE=2 WS=12
 tests/test_describe_children.py WS=3
 tests/test_empty_desktop.py WS=3
