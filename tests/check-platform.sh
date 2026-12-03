@@ -730,7 +730,9 @@ for sample in \
 	"while c=${D}CC; do :; done" \
 	"until c=${D}CC; do :; done" \
 	"! c=${D}CC" \
-	"command -v ${D}CC"; do
+	"command -v ${D}CC" \
+	"x=1; cc=${D}CC" \
+	"${Q}${D}{CC:-cc}${Q}"; do
 	if ! text_sees "$P_QUOTED|$P_COMMAND_V|$P_ASSIGN" "$sample"; then
 		fail "row 14: the text rule does not see \"$sample\": the row is blind"
 		TEXT_BLIND=1
