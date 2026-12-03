@@ -36,6 +36,7 @@ we_ai_ws.c|a:ws_stage_take_one|1|keep|puts a text of the hooks' changes into the
 # fall), so a removal added to a leaf's body is named.  Their contracts are guarded
 # by their own owners' checks.
 we_write.c|leaf:wpe_write_own_remove|1|keep|the write owner's removal of the editor's own temporary and session files
+we_ai.c|leaf:wpe_ai_spill_clear|0|keep|takes away, through the write owner, the long tool results this run kept in its own state folder; nothing of the project is below it
 we_write.c|leaf:wpe_write_own_bytes|0|keep|the write owner's replacement of the editor's own state files
 we_write.c|leaf:wpe_write_save_text|0|keep|the write owner's Save of a file the user approved
 we_write.c|leaf:wpe_write_save_text_ask|0|keep|the write owner's Save with the question for a replaced window file

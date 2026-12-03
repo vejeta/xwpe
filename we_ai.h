@@ -250,6 +250,22 @@ char *wpe_ai_run_capture_hook_status(const char *cmd, int *status);
  * WPE_AI_TOOL_OUT_MAX.  Takes the malloc'd result and its length; returns the
  * (possibly reallocated) result, or the input unchanged when memory is short. */
 char *wpe_ai_tool_result_mark_cut(char *result, size_t len);
+
+/* A command's output longer than WPE_AI_TOOL_OUT_MAX reaches the model as its
+ * head, a note and its tail (a test runner's verdict is on its last line), and
+ * the whole of it, up to WPE_AI_SPILL_BYTES_MAX, is kept in a private file of
+ * the editor's state folder under a number the note gives.  The model asks for
+ * the middle with read_result <n>[:<from>-<to>].  Only the newest
+ * WPE_AI_SPILL_MAX_FILES are kept; Clear conversation takes them all away. */
+#define WPE_AI_SPILL_BYTES_MAX (4 * 1024 * 1024)
+#define WPE_AI_SPILL_MAX_FILES 200
+/* The kept result number @n of this run (malloc'd, @len bytes), NULL when there is none
+ * by that number: a model can only read what this run kept, never a path. */
+char *wpe_ai_spill_read(long n, size_t *len);
+/* How many results this run has kept (the number of the last one). */
+long  wpe_ai_spill_count(void);
+/* Take this run's kept results away (Clear conversation). */
+void  wpe_ai_spill_clear(void);
 /* Single-quote one argument for /bin/sh -c, so a path with a space or a
  * quote in it reaches a command as the one argument it is. */
 void  wpe_ai_shell_quote(char *dst, size_t sz, const char *src);

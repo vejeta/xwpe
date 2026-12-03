@@ -708,6 +708,62 @@
    "layer": "ncurses",
    "test": "tests/test_ai_transcript_save.py::test_a_second_f2_onto_a_file_made_read_only_names_the_reason",
    "status": "new"
+  },
+  {
+   "id": "SC-ai-chat-67",
+   "requirement": "The chat investigates the workspace read-only",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_the_chat_reads_a_window_of_a_file",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-chat-67",
+   "requirement": "The chat investigates the workspace read-only",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_the_chat_greps_in_one_place",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-chat-67",
+   "requirement": "The chat investigates the workspace read-only",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_a_read_or_search_with_no_argument_is_answered_in_the_chat[read_file]",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-chat-67",
+   "requirement": "The chat investigates the workspace read-only",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_a_read_or_search_with_no_argument_is_answered_in_the_chat[read_files]",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-chat-67",
+   "requirement": "The chat investigates the workspace read-only",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_a_read_or_search_with_no_argument_is_answered_in_the_chat[read_result]",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-chat-67",
+   "requirement": "The chat investigates the workspace read-only",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_a_read_or_search_with_no_argument_is_answered_in_the_chat[grep]",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-chat-67",
+   "requirement": "The chat investigates the workspace read-only",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_a_read_or_search_with_no_argument_is_answered_in_the_chat[grep_in]",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-chat-67",
+   "requirement": "The chat investigates the workspace read-only",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_a_read_or_search_with_no_argument_is_answered_in_the_chat[glob]",
+   "status": "new"
   }
  ]
 }

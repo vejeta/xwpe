@@ -150,3 +150,7 @@ T2|we_ai.c|ai_profile_got|why|1|fixed|stores the NUL that empties the reason; th
 T3|we_ai.c|ai_mock_usage_text|out|1|fixed|stores a NUL on the mock's usage line, built from two numbers and a fixed word; no model text
 T2|we_ai_ui.c|ai_spin_gauge|out_part|1|fixed|stores the NUL that empties the gauge part; the part is a token count in a fixed phrase
 T3|we_ai_ui.c|ai_status_ctx_text|buf|1|fixed|stores the NUL that empties the window field, which is a short token count in a fixed phrase
+T3|we_ai.c|ai_keep_note|note|1|checked|the note is written by the bounded formatter into a room of AI_SPILL_NOTE_ROOM bytes; one that does not fit is left empty, never cut
+T3|we_ai_toolread.c|tr_put_line|out|4|checked|a numbered line is added only when it fits the window's room; the one line that alone exceeds it is shortened with a visible marker, in a file's text, not in a tool line
+T3|we_ai_toolread.c|wpe_toolread_split|path|2|checked|the path is copied only when it fits the caller's room, else -1 and nothing is run
+T3|we_ai_toolread.c|wpe_toolread_word|word|2|checked|the word is copied only when it fits the caller's room, else -1 and nothing is run

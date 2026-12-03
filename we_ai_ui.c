@@ -24,6 +24,7 @@
 #include "we_startcmd.h"
 #include "we_ai_step.h"
 #include "we_ai_toolcall.h"
+#include "we_ai_toolread.h"
 #include "we_contain.h"
 #include "we_waitline.h"
 #include "we_pmsg.h"
@@ -484,7 +485,7 @@ static void ai_chat_set_pending(ai_chat_session *s, const char *seed)
 }
 
 /* read-only tool helpers (defined in the Agent section) + the turn starter */
-static char *ai_read_file_bounded(FENSTER *f, const char *path);
+static char *ai_tool_run_read(FENSTER *f, const char *tool, const char *arg);
 static char *ai_tool_error_alloc(const char *reason);
 /* A tool's command runs on the loop like a web tool's page: the step answers
    AI_STEP_WAITS and the task named by ai_page_owner goes on when it is done. */
@@ -4062,13 +4063,24 @@ static void ai_append_selection(WpeFmtText *t, FENSTER *ctx)
 /* The chat's tool list, as the model reads it: the workspace tools always,
    the two web tools only while web access is on, so the model is never
    offered a tool the chat would refuse. */
+#define AI_READ_TOOLS_LINES \
+   "  TOOL read_file <path>   (200 numbered lines; <path>:201-260 gives lines " \
+   "201 to 260)\n" \
+   "  TOOL read_files <path1> <path2> ...   (several small files in one turn)\n" \
+   "  TOOL grep <pattern>   (first 80 matching lines)\n" \
+   "  TOOL grep_in <path> <pattern>   (search one file or folder)\n" \
+   "  TOOL read_result <n>[:<from>-<to>]   (the part of a cut result: its note " \
+   "names the number)\n"
+/* How to read: the same rules in the chat's and the agent's instructions. */
+#define AI_READ_TOOLS_RULES \
+   "Search with grep before you read; read ranges, not whole files; use " \
+   "read_files for several small files; do not read the same lines twice.\n"
 #define AI_CHAT_TOOLS_OPEN \
    "You are an AI assistant embedded in the xwpe console editor. Answer " \
    "concisely in plain text.\n" \
    "You may INVESTIGATE the workspace before answering.  To read a file or " \
    "search, reply with EXACTLY ONE line and nothing else:\n" \
-   "  TOOL read_file <path>\n" \
-   "  TOOL grep <pattern>\n" \
+   AI_READ_TOOLS_LINES \
    "  TOOL list_dir <path>\n" \
    "  TOOL glob <name-pattern>   (e.g. *.c -- find files by name across the tree)\n"
 #define AI_CHAT_TOOLS_WEB \
@@ -4077,6 +4089,7 @@ static void ai_append_selection(WpeFmtText *t, FENSTER *ctx)
    "Use the workspace first; use the web for what changed after you were " \
    "trained, and name the pages you used.\n"
 #define AI_CHAT_TOOLS_CLOSE \
+   AI_READ_TOOLS_RULES \
    "I will reply with the result; then either use another tool or give your " \
    "answer.  When you can answer, reply with the answer directly (no TOOL " \
    "line).  Do not guess about files you have not read.\n\n"
@@ -4349,7 +4362,14 @@ static const char *ai_scan_tool_line(const char *reply)
 /* The read-only tools that run a shell command (read_file reads the file itself). */
 #define AI_TOOL_LIST_DIR "list_dir"
 #define AI_TOOL_GREP     "grep"
+#define AI_TOOL_GREP_IN  "grep_in"
 #define AI_TOOL_GLOB     "glob"
+/* The read tools that give numbered lines from a file or from a kept result,
+   through the one read function (ai_tool_run_read). */
+#define AI_TOOL_READ_FILES  "read_files"
+#define AI_TOOL_READ_RESULT "read_result"
+/* The most matching lines a grep gives back; the rest is counted in a note. */
+#define WPE_AI_GREP_LINES 80
 /* The tools the permission dial governs: commands (and the web, which is
    gated like a command) and writes. */
 #define AI_TOOL_RUN_COMMAND "run_command"
@@ -4378,22 +4398,35 @@ static const char *ai_scan_tool_line(const char *reply)
  * ai_tool_is_shell_readonly - Is this tool one of the read-only shell tools?
  * @tool: the name after "TOOL ".
  *
- * list_dir, grep and glob run without asking under every dial, so they are
- * the tools whose argument must be made harmless before it reaches the shell.
- * Return: 1 for those three, 0 for anything else.
+ * list_dir, grep, grep_in and glob run without asking under every dial, so
+ * they are the tools whose argument must be made harmless before it reaches
+ * the shell.
+ * Return: 1 for those four, 0 for anything else.
  */
 static int ai_tool_is_shell_readonly(const char *tool)
 {
  if (!strcmp(tool, AI_TOOL_LIST_DIR)) return 1;
  if (!strcmp(tool, AI_TOOL_GREP)) return 1;
+ if (!strcmp(tool, AI_TOOL_GREP_IN)) return 1;
  if (!strcmp(tool, AI_TOOL_GLOB)) return 1;
  return 0;
 }
 
-/* What list_dir and glob stand for when the model gives no argument: the
-   current directory, and every name. */
+/**
+ * ai_tool_is_read - Is this tool one of the three that read lines of a file or of a kept result?
+ * @tool: the name after "TOOL ".
+ * Return: 1 for read_file, read_files and read_result, 0 for anything else.
+ */
+static int ai_tool_is_read(const char *tool)
+{
+ if (!strcmp(tool, AI_TOOL_READ_FILE)) return 1;
+ if (!strcmp(tool, AI_TOOL_READ_FILES)) return 1;
+ if (!strcmp(tool, AI_TOOL_READ_RESULT)) return 1;
+ return 0;
+}
+
+/* What list_dir stands for when the model gives no argument: the current directory. */
 #define AI_TOOL_LIST_DIR_DEFAULT "."
-#define AI_TOOL_GLOB_DEFAULT     "*"
 
 /**
  * ai_tool_quote_or - Quote the model's argument for the shell, or a default when it gave none.
@@ -4411,18 +4444,46 @@ static char *ai_tool_quote_or(const char *arg, const char *dflt)
  return wpe_ai_shell_quote_dup(dflt);
 }
 
+/* The search: binary files skipped, the first WPE_AI_GREP_LINES matching lines
+   kept, and a closing line that says there were more and how to narrow the
+   search, so a pattern that matches half the tree costs the window a page and
+   not the tree.  The arguments are the pattern, the place, the line count. */
+#define AI_GREP_COMMAND_FMT \
+  "grep -rnI -- %s %s | awk -v max=%d 'NR<=max{print} END{if(NR>max)print \"(more than \" max \" matching lines" \
+  "; narrow the pattern, or search one place with grep_in <path> <pattern>)\"}'"
+
+/**
+ * ai_grep_in_quote - Quote the pattern and the path of a grep_in argument, each as one shell word.
+ * @arg: "<path> <pattern>", the pattern being everything after the first blanks;
+ * @path: receives the quoted path (free it).
+ * Return: the quoted pattern (free it), NULL when memory ran out or the argument has no pattern.
+ */
+static char *ai_grep_in_quote(const char *arg, char **path)
+{
+ char word[WPE_PATH_SIZE];
+ const char *pattern;
+ *path = NULL;
+ if (wpe_toolread_word(arg, word, sizeof word, &pattern) != 0 || !pattern[0]) return NULL;
+ *path = wpe_ai_shell_quote_dup(word);
+ if (!*path) return NULL;
+ return wpe_ai_shell_quote_dup(pattern);
+}
+
 /**
  * ai_tool_command_text - The shell command line of a read-only tool around its quoted word.
- * @tool: list_dir, grep or glob; @quoted: the argument as one shell word.
+ * @tool: list_dir, grep, grep_in or glob; @quoted: the argument (for grep_in the
+ * pattern) as one shell word; @quoted_path: grep_in's path as one shell word.
  * Return: the command (free it), NULL when memory ran out.
  */
-static char *ai_tool_command_text(const char *tool, const char *quoted)
+static char *ai_tool_command_text(const char *tool, const char *quoted, const char *quoted_path)
 {
  if (!strcmp(tool, AI_TOOL_LIST_DIR))
   return wpe_fmt_dup("ls -la -- %s", quoted);   /* "--": a name that starts with "-" is a name, not an option */
  if (!strcmp(tool, AI_TOOL_GLOB))
   return wpe_fmt_dup("find . -name %s -not -path '*/.*' 2>/dev/null | head -200", quoted);
- return wpe_fmt_dup("grep -rn -- %s .", quoted);
+ if (!strcmp(tool, AI_TOOL_GREP_IN))
+  return wpe_fmt_dup(AI_GREP_COMMAND_FMT, quoted, quoted_path, WPE_AI_GREP_LINES);
+ return wpe_fmt_dup(AI_GREP_COMMAND_FMT, quoted, ".", WPE_AI_GREP_LINES);
 }
 
 /**
@@ -4440,7 +4501,8 @@ static char *ai_tool_command_text(const char *tool, const char *quoted)
  * pattern, not a pattern and a file; and a line a fetched web page planted in
  * the model's context, such as ". ; touch x", lists an odd name instead of
  * running a second command that no dial was ever asked about.  An empty
- * argument lists the current directory or matches every name, as before.
+ * argument lists the current directory; a search with no pattern never gets
+ * here (ai_tool_missing_argument answers it first).
  * The chat loop, the agent loop and plan mode all build their commands here,
  * so one site cannot be fixed and another left behind.
  *
@@ -4450,18 +4512,22 @@ static char *ai_tool_command_text(const char *tool, const char *quoted)
 static enum wpe_tool_take ai_tool_command_build(const char *tool, const char *arg,
                                                 char **cmd, size_t *bytes)
 {
- char *quoted;
+ char *quoted, *quoted_path = NULL;
  *cmd = NULL;
  *bytes = 0;
- if (!strcmp(tool, AI_TOOL_LIST_DIR))
+ if (!strcmp(tool, AI_TOOL_GREP_IN))
+  quoted = ai_grep_in_quote(arg, &quoted_path);
+ else if (!strcmp(tool, AI_TOOL_LIST_DIR))
   quoted = ai_tool_quote_or(arg, AI_TOOL_LIST_DIR_DEFAULT);
- else if (!strcmp(tool, AI_TOOL_GLOB))
-  quoted = ai_tool_quote_or(arg, AI_TOOL_GLOB_DEFAULT);
  else
   quoted = ai_tool_quote_or(arg, "");
- if (!quoted) return WPE_TOOL_TAKE_NO_MEMORY;
- *cmd = ai_tool_command_text(tool, quoted);
+ if (!quoted) {
+  free(quoted_path);
+  return WPE_TOOL_TAKE_NO_MEMORY;
+ }
+ *cmd = ai_tool_command_text(tool, quoted, quoted_path);
  free(quoted);
+ free(quoted_path);
  if (!*cmd) return WPE_TOOL_TAKE_NO_MEMORY;
  *bytes = strlen(*cmd);
  if (*bytes <= WPE_TOOL_COMMAND_MAX) return WPE_TOOL_TAKE_WHOLE;
@@ -4530,6 +4596,50 @@ static enum ai_tool_step ai_readonly_gate_refused(char *cmd, char *refused, char
  return ai_step_result(text, refused);
 }
 
+/* What the model reads when a read tool was sent without what it needs. */
+#define AI_TOOL_SENTENCE_MAX 160
+#define AI_TOOL_NEEDS_ARGUMENT_FMT "%s needs an argument"
+#define AI_TOOL_NEEDS_PATH_PATTERN_FMT "%s needs a path and a pattern: %s <path> <pattern>"
+
+/**
+ * ai_arg_is_blank - Does an argument hold nothing but blanks?
+ * @arg: the model's argument.
+ * Return: 1 when there is nothing to act on.
+ */
+static int ai_arg_is_blank(const char *arg)
+{
+ while (*arg == ' ' || *arg == '\t') arg++;
+ return *arg == '\0';
+}
+
+/**
+ * ai_tool_missing_argument - The answer to a read tool sent with no argument, or NULL when it has one.
+ * @tool: the tool; @arg: the model's argument.
+ *
+ * The one place that says "that needs an argument" for read_file, read_files,
+ * read_result, grep, grep_in and glob, so a search sent with no pattern is
+ * answered, not run (it used to search for the empty word and dump the whole
+ * tree into the model's window), and the chat, the agent and a plan all say
+ * the same words.  list_dir needs none: it lists the current folder.
+ * Return: the malloc'd "TOOL ERROR: ..." result, NULL when the argument is there
+ * (or out of memory: the tool then runs and meets the empty argument itself).
+ */
+static char *ai_tool_missing_argument(const char *tool, const char *arg)
+{
+ char sentence[AI_TOOL_SENTENCE_MAX];
+ const char *pattern;
+ char word[WPE_PATH_SIZE];
+ if (!strcmp(tool, AI_TOOL_LIST_DIR)) return NULL;
+ if (ai_arg_is_blank(arg)) {
+  (void)WPE_FMT_SHOWN(sentence, AI_TOOL_NEEDS_ARGUMENT_FMT, tool);
+  return ai_tool_error_alloc(sentence);
+ }
+ if (strcmp(tool, AI_TOOL_GREP_IN)) return NULL;
+ if (wpe_toolread_word(arg, word, sizeof word, &pattern) == 0 && pattern[0]) return NULL;
+ (void)WPE_FMT_SHOWN(sentence, AI_TOOL_NEEDS_PATH_PATTERN_FMT, tool, tool);
+ return ai_tool_error_alloc(sentence);
+}
+
 /**
  * ai_tool_run_readonly - Run list_dir, grep or glob and capture its output.
  * @tool: the tool name; @arg: the model's argument, as it wrote it.
@@ -4558,6 +4668,8 @@ static enum ai_tool_step ai_tool_run_readonly(FENSTER *f, const char *lead, cons
  enum ai_tool_step step;
  if (!ai_tool_is_shell_readonly(tool))
   return ai_step_result(text, strdup(AI_TOOL_UNKNOWN_RESULT));
+ refused = ai_tool_missing_argument(tool, arg);
+ if (refused) return ai_step_result(text, refused);
  how = ai_tool_command_build(tool, arg, &cmd, &bytes);
  if (how != WPE_TOOL_TAKE_WHOLE)
   return ai_step_result(text, ai_tool_command_refuse(f, lead, tool, how, bytes));
@@ -4645,7 +4757,7 @@ static char *ai_line_refuse(FENSTER *f, const char *lead, const char *at,
 
 /**
  * ai_chat_read_file - Read a file for the chat's tool turn.
- * @s: the chat; @arg: the path the model named.
+ * @s: the chat; @tool/@arg: read_file, read_files or read_result and what the model named.
  * @text: receives the file's text, or NULL when none could be made.
  *
  * A read that cannot give its text (memory ran out) still answers the tool
@@ -4654,9 +4766,10 @@ static char *ai_line_refuse(FENSTER *f, const char *lead, const char *at,
  * word that lets a test play that case.
  * Return: AI_STEP_RESULT.
  */
-static enum ai_tool_step ai_chat_read_file(ai_chat_session *s, const char *arg, char **text)
+static enum ai_tool_step ai_chat_read_file(ai_chat_session *s, const char *tool, const char *arg,
+                                           char **text)
 {
- char *got = ai_read_file_bounded(s->ref, arg);
+ char *got = ai_tool_run_read(s->ref, tool, arg);
  const char *hook = getenv(AI_TEST_FAIL_ENV_NAME);
  if (hook && strstr(hook, AI_TEST_CHAT_READ_NO_TEXT)) {
   free(got);
@@ -4673,8 +4786,8 @@ static enum ai_tool_step ai_chat_read_file(ai_chat_session *s, const char *arg, 
 static enum ai_tool_step ai_chat_run_line(ai_chat_session *s, const WpeToolLine *tl,
                                           char **text)
 {
- if (!strcmp(tl->tool, "read_file"))
-  return ai_chat_read_file(s, tl->arg, text);
+ if (ai_tool_is_read(tl->tool))
+  return ai_chat_read_file(s, tl->tool, tl->arg, text);
  if (ai_tool_is_shell_readonly(tl->tool))
   return ai_chat_run_readonly(s, tl->tool, tl->arg, text);
  if (ai_tool_is_web(tl->tool))
@@ -12743,36 +12856,213 @@ static int ai_read_place_unmoved(FENSTER *f, const char *real)
  return landed[0] == '\0';
 }
 
+/* What the model reads from the line-reading tools when it asked for something they cannot give. */
+#define AI_READ_PATH_TOO_LONG "that path is too long"
+#define AI_READ_FILES_TITLE_FMT "==> %s <==\n"
+#define AI_READ_FILES_MORE_NOTE "(only the first 16 files were read; ask for the others in another read_files)"
+#define AI_READ_RESULT_USAGE \
+  "read_result needs the number of a cut result: read_result <n> or read_result <n>:<from>-<to>"
+#define AI_READ_RESULT_NONE_FMT "this run has no kept result number %ld (it has kept %ld)"
+#define AI_READ_DECIMAL 10
+
 /**
- * ai_read_file_bounded - The first WPE_AI_TOOL_OUT_MAX bytes of a file, for the model.
- * @path: the file, as the model named it.
+ * ai_read_file_text - The text of a file the model named, behind the scope gate and the read owner.
+ * @f: the window the pane belongs to; @path: the file, as the model named it;
+ * @len/@complete: receive the bytes read and whether that is the whole file;
+ * @failed: receives what the model reads when the file could not be read.
  *
- * A file longer than the bound is cut and the result ends with the cut note,
- * so the model asks for a narrower read (a grep, a line range) instead of
- * taking the beginning for the whole file.  A missing file is a result, not
- * an error, so the run goes on.
  * A file outside the workspace goes through the scope gate first
- * (ai_scope_read_gate), at every dial.
+ * (ai_scope_read_gate), at every dial.  A missing file is a result, not an
+ * error, so the run goes on.
  * The name is resolved once and the gate, the check that the place did not
  * move and the read all use that place; the window between that check and the
  * read is accepted until the walk owner lands (design: the read then goes
  * below a folder it holds).
- * Return: the malloc'd result, or NULL out of memory.
+ * Return: the malloc'd text, or NULL with @failed set (itself NULL out of memory).
  */
-static char *ai_read_file_bounded(FENSTER *f, const char *path)
+static char *ai_read_file_text(FENSTER *f, const char *path, size_t *len, int *complete,
+                               char **failed)
 {
  char *out, real[WPE_PATH_SIZE];
  WpeReadOutcome o;
- size_t len;
  const char *place = ai_read_place(path, real, sizeof real);
- if (!ai_scope_read_gate(f, AI_TOOL_READ_FILE, place, &out)) return out;
+ *failed = NULL;
+ if (!ai_scope_read_gate(f, AI_TOOL_READ_FILE, place, &out)) {
+  *failed = out;
+  return NULL;
+ }
  wpe_ai_test_swap_at(AI_TEST_SWAP_AFTER_READ_GATE);
- if (place == path) return strdup(AI_TOOL_NO_FILE_RESULT);
- if (!ai_read_place_unmoved(f, real)) return strdup(AI_TOOL_READ_MOVED_RESULT);
- out = wpe_path_read_judged(real, WPE_AI_TOOL_OUT_MAX, WPE_READ_CUT, &len, &o);
- if (!out) return ai_read_refusal_result(real, &o, AI_TOOL_NO_FILE_RESULT);
- if (o.cut) return wpe_ai_tool_result_mark_cut(out, len);   /* more bytes followed */
+ if (place == path) {
+  *failed = strdup(AI_TOOL_NO_FILE_RESULT);
+  return NULL;
+ }
+ if (!ai_read_place_unmoved(f, real)) {
+  *failed = strdup(AI_TOOL_READ_MOVED_RESULT);
+  return NULL;
+ }
+ out = wpe_path_read_judged(real, WPE_AI_READ_SCAN_MAX, WPE_READ_CUT, len, &o);
+ if (!out) {
+  *failed = ai_read_refusal_result(real, &o, AI_TOOL_NO_FILE_RESULT);
+  return NULL;
+ }
+ *complete = !o.cut;
  return out;
+}
+
+/**
+ * ai_read_file_lines - A window of numbered lines of a file, for the model.
+ * @f: the window the pane belongs to; @arg: "<path>" or "<path>:<from>-<to>";
+ * @byte_cap: the most bytes of lines to give.
+ *
+ * The model asks for lines 201-260 of a long file instead of the file, and a
+ * read with no range gives the first WPE_AI_READ_LINES lines with a note that
+ * names the file's line count and the next range to ask for, so the start is
+ * never taken for the whole and nothing is guessed.
+ * Return: the malloc'd result, or NULL out of memory.
+ */
+static char *ai_read_file_lines(FENSTER *f, const char *arg, size_t byte_cap)
+{
+ char file[WPE_PATH_SIZE], *text, *failed, *out, *more;
+ WpeToolRange range;
+ size_t len = 0;
+ int complete = 1;
+ if (wpe_toolread_split(arg, file, sizeof file, &range) != 0)
+  return ai_tool_error_alloc(AI_READ_PATH_TOO_LONG);
+ text = ai_read_file_text(f, file, &len, &complete, &failed);
+ if (!text) return failed;
+ more = wpe_fmt_dup("%s %s", AI_TOOL_READ_FILE, file);
+ if (!more) {
+  free(text);
+  return NULL;
+ }
+ out = wpe_toolread_format(text, len, complete, &range, WPE_AI_READ_LINES, byte_cap, more);
+ free(more);
+ free(text);
+ return out;
+}
+
+/**
+ * ai_read_join - Add one text to the end of a result being put together.
+ * @all/@len: the result and its length; @text: what to add.
+ * Return: 1 when added, 0 when memory ran out (the result is unchanged).
+ */
+static int ai_read_join(char **all, size_t *len, const char *text)
+{
+ size_t n = strlen(text);
+ char *bigger = realloc(*all, *len + n + 1);
+ if (!bigger) return 0;
+ memcpy(bigger + *len, text, n + 1);
+ *all = bigger;
+ *len += n;
+ return 1;
+}
+
+/**
+ * ai_read_files_count - How many files a read_files argument names.
+ * @arg: the blank-separated paths.
+ * Return: the number of words.
+ */
+static int ai_read_files_count(const char *arg)
+{
+ char word[WPE_PATH_SIZE];
+ const char *rest = arg;
+ int n = 0;
+ while (wpe_toolread_word(rest, word, sizeof word, &rest) == 0) n++;
+ return n;
+}
+
+/**
+ * ai_read_files - Read several small files in one turn, each with its own share of the window.
+ * @f: the window the pane belongs to; @arg: the paths, separated by blanks
+ * (each may carry a ":<from>-<to>" range).
+ *
+ * A model that wants three small files spends one turn, not three, and no
+ * file can use up the others' room: each gets an equal share of the bytes of
+ * one read and its own closing note.
+ * Return: the malloc'd result, or NULL out of memory.
+ */
+static char *ai_read_files(FENSTER *f, const char *arg)
+{
+ char word[WPE_PATH_SIZE], *all = strdup(""), *one, *title;
+ const char *rest = arg;
+ size_t len = 0, share;
+ int count = ai_read_files_count(arg), at = 0;
+ if (!all) return NULL;
+ if (count == 0) {
+  free(all);
+  return ai_tool_error_alloc(AI_READ_PATH_TOO_LONG);   /* every word was longer than a path */
+ }
+ if (count > WPE_AI_READ_FILES_MAX) count = WPE_AI_READ_FILES_MAX;
+ share = WPE_AI_READ_BYTES_MAX / (size_t)count;
+ while (at < count && wpe_toolread_word(rest, word, sizeof word, &rest) == 0) {
+  one = ai_read_file_lines(f, word, share);
+  title = wpe_fmt_dup(AI_READ_FILES_TITLE_FMT, word);
+  if (!one || !title || !ai_read_join(&all, &len, title) || !ai_read_join(&all, &len, one)
+      || !ai_read_join(&all, &len, "\n")) {
+   free(one);
+   free(title);
+   free(all);
+   return NULL;
+  }
+  free(one);
+  free(title);
+  at++;
+ }
+ if (ai_read_files_count(rest) > 0)
+  (void)ai_read_join(&all, &len, AI_READ_FILES_MORE_NOTE);
+ return all;
+}
+
+/**
+ * ai_read_result - Read a window of a long result this run kept, by its number.
+ * @arg: "<n>" or "<n>:<from>-<to>".
+ *
+ * The note on a cut command output names the number; this gives the model the
+ * part that was left out, as numbered lines, with no path to name and so no
+ * way to read anything the run did not keep itself.
+ * Return: the malloc'd result, or NULL out of memory.
+ */
+static char *ai_read_result(const char *arg)
+{
+ char word[AI_TOOL_SENTENCE_MAX], sentence[AI_TOOL_SENTENCE_MAX], *text, *more, *out, *end;
+ WpeToolRange range;
+ size_t len = 0;
+ long n;
+ if (wpe_toolread_split(arg, word, sizeof word, &range) != 0) return ai_tool_error_alloc(AI_READ_RESULT_USAGE);
+ n = strtol(word, &end, AI_READ_DECIMAL);
+ if (*end != '\0' || end == word) return ai_tool_error_alloc(AI_READ_RESULT_USAGE);
+ text = wpe_ai_spill_read(n, &len);
+ if (!text) {
+  (void)WPE_FMT_SHOWN(sentence, AI_READ_RESULT_NONE_FMT, n, wpe_ai_spill_count());
+  return ai_tool_error_alloc(sentence);
+ }
+ more = wpe_fmt_dup("%s %ld", AI_TOOL_READ_RESULT, n);
+ if (!more) {
+  free(text);
+  return NULL;
+ }
+ out = wpe_toolread_format(text, len, 1, &range, WPE_AI_READ_LINES, WPE_AI_READ_BYTES_MAX, more);
+ free(more);
+ free(text);
+ return out;
+}
+
+/**
+ * ai_tool_run_read - Run read_file, read_files or read_result for the chat and the agent.
+ * @f: the window the pane belongs to; @tool/@arg: the request.
+ *
+ * The one place the three line-reading tools are run from, whichever loop
+ * asked, so a window of a file reads the same in a chat investigation and in
+ * an agent run, and a read sent with no argument is answered the same way.
+ * Return: the malloc'd result, or NULL out of memory.
+ */
+static char *ai_tool_run_read(FENSTER *f, const char *tool, const char *arg)
+{
+ char *refused = ai_tool_missing_argument(tool, arg);
+ if (refused) return refused;
+ if (!strcmp(tool, AI_TOOL_READ_FILES)) return ai_read_files(f, arg);
+ if (!strcmp(tool, AI_TOOL_READ_RESULT)) return ai_read_result(arg);
+ return ai_read_file_lines(f, arg, WPE_AI_READ_BYTES_MAX);
 }
 
 /* Room for a pane line that names a tool and its argument. */
@@ -13280,16 +13570,23 @@ enum ai_scope_answer {
 
 /**
  * ai_scope_read_target - The place a read tool is about to look at.
- * @tool: read_file, apply_patch, list_dir, grep or glob; @arg: the model's argument.
+ * @tool: read_file, apply_patch, list_dir, grep, grep_in or glob; @arg: the
+ * model's argument; @word/@sz: room for the path grep_in names.
  *
  * read_file, apply_patch and list_dir name their path (apply_patch reads the
- * file before it edits it).  grep and glob take only a pattern and search
- * from the editor's working directory, so that directory is the place a
- * search reads.
+ * file before it edits it), and grep_in names its path as its first word, so
+ * a search of a folder outside the workspace asks before it looks.  grep and
+ * glob take only a pattern and search from the editor's working directory, so
+ * that directory is the place a search reads.
  * Return: the path to judge, never NULL.
  */
-static const char *ai_scope_read_target(const char *tool, const char *arg)
+static const char *ai_scope_read_target(const char *tool, const char *arg, char *word, size_t sz)
 {
+ const char *rest;
+ if (!strcmp(tool, AI_TOOL_GREP_IN)) {
+  if (wpe_toolread_word(arg, word, sz, &rest) == 0) return word;
+  return AI_TOOL_LIST_DIR_DEFAULT;
+ }
  if (!strcmp(tool, AI_TOOL_READ_FILE) || !strcmp(tool, AI_TOOL_APPLY_PATCH)) return arg;
  if (!strcmp(tool, AI_TOOL_LIST_DIR) && arg[0]) return arg;
  return AI_TOOL_LIST_DIR_DEFAULT;
@@ -13444,8 +13741,8 @@ static enum ai_scope_verdict ai_scope_ask_read(FENSTER *f, const char *tool, con
  */
 static int ai_scope_read_gate(FENSTER *f, const char *tool, const char *arg, char **refusal)
 {
- char folder[AI_LANDING_PLACE_MAX];
- const char *path = ai_scope_read_target(tool, arg);
+ char folder[AI_LANDING_PLACE_MAX], word[WPE_PATH_SIZE];
+ const char *path = ai_scope_read_target(tool, arg, word, sizeof word);
  enum ai_scope_verdict verdict = ai_scope_ask_read(f, tool, path, folder, sizeof folder);
  *refusal = NULL;
  if (verdict != AI_SCOPE_USER_REFUSED) return 1;
@@ -13467,7 +13764,8 @@ static int ai_scope_read_gate(FENSTER *f, const char *tool, const char *arg, cha
  */
 static char *ai_scope_skipped_note(const char *tool, const char *arg)
 {
- const char *path = ai_scope_read_target(tool, arg);
+ char word[WPE_PATH_SIZE];
+ const char *path = ai_scope_read_target(tool, arg, word, sizeof word);
  int depth = strcmp(tool, AI_TOOL_LIST_DIR) ? WPE_SCAN_ALL_LEVELS : WPE_SCAN_ONE_LEVEL;
  int truncated, n = wpe_ai_scope_count_skipped_links(path, depth, &truncated);
  char *note;
@@ -15730,7 +16028,7 @@ static enum ai_tool_step ai_agent_tool_web_search(FENSTER *f, const char *arg, c
  * cannot run, and the sources line that ends an answer built from the web. */
 
 /* The tools the chat offers the model, as the refusal names them. */
-#define AI_CHAT_TOOLS_WORKSPACE "read_file, grep, list_dir, glob"
+#define AI_CHAT_TOOLS_WORKSPACE "read_file, read_files, read_result, grep, grep_in, list_dir, glob"
 #define AI_CHAT_TOOLS_WITH_WEB  AI_CHAT_TOOLS_WORKSPACE ", web_search, web_fetch"
 /* The lead of a refused web tool's result, and the pane's reasons. */
 #define AI_CHAT_REFUSED_WEB_OFF     "web access is off"
@@ -16281,7 +16579,7 @@ static enum ai_tool_step ai_agent_run_tool(ai_async_op *op, const char *tool, co
 {
  FENSTER *f = op->f;
  if (ai_tool_is_shell_readonly(tool)) return ai_tool_run_readonly(f, AI_LEAD_AGENT, tool, arg, text);
- if (!strcmp(tool, AI_TOOL_READ_FILE)) return ai_step_result(text, ai_read_file_bounded(f, arg));
+ if (ai_tool_is_read(tool)) return ai_step_result(text, ai_tool_run_read(f, tool, arg));
  if (!strcmp(tool, AI_TOOL_RUN_COMMAND)) return ai_agent_tool_run_command(f, arg, text);
  if (!strcmp(tool, AI_TOOL_WEB_FETCH)) return ai_agent_tool_web_fetch(f, arg, text);
  if (!strcmp(tool, AI_TOOL_WEB_SEARCH)) return ai_agent_tool_web_search(f, arg, text);
@@ -16451,9 +16749,9 @@ static const char ai_agent_system_prompt[] =
    "then a line that is exactly @@END; shown to the user before you act)\n"
    "  TOOL step_done <task>   (mark a planned step complete as you finish it)\n"
    "  TOOL list_dir <path>\n"
-   "  TOOL read_file <path>\n"
-   "  TOOL grep <pattern>\n"
+   AI_READ_TOOLS_LINES
    "  TOOL glob <name-pattern>\n"
+   AI_READ_TOOLS_RULES
    "  TOOL run_command <shell command>   (start the command with [git] when it "
    "is git work that must write the repository: add, commit, switch, branch, "
    "stash, fetch; hooks and config stay read-only)\n"

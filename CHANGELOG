@@ -20,6 +20,21 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The assistant reads a long file or a long result a window at a time instead
+  of the first 6000 bytes with no way to the rest.  read_file gives 200
+  numbered lines, "read_file a.c:201-260" gives exactly those, and the result
+  says how many lines the file has and what to ask for next (a line longer
+  than the window is shown as several rows, so a one-line file is read to
+  its end); read_files reads several small files in one turn; grep gives its
+  first 80 matching lines and grep_in <path> <pattern> searches one place.
+  A command's output over 6000 bytes keeps its beginning and its last line
+  (the failure of a test run is at the end), and the whole of it, up to
+  4 MiB, is kept in a private file below the state folder: the note names its
+  number and read_result <n>:<from>-<to> reads the part left out.  Clear
+  conversation removes those files and the review never lists them.  A read
+  or search sent with no argument now answers "TOOL ERROR: <tool> needs an
+  argument" and runs nothing (an empty grep used to list the whole tree).
+  The chat's investigation has the same tools.
 * A command, URL or query the assistant asks to run that is too long for the
   pane is now asked in a paging box (its title says how many bytes it has)
   instead of being refused.  PgDn and PgUp move through it, n, Esc and the

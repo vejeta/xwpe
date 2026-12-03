@@ -385,6 +385,9 @@ WPE_WRITE_RESULT int wpe_write_own_bytes(WpeOwnKind kind, const char *sub, const
                                          const char *bytes, size_t len, WpeWriteOutcome *o);
 /* Remove such a file: only a regular file of this user, else nothing. */
 void wpe_write_own_remove(WpeOwnKind kind, const char *sub, const char *leaf);
+/* Remove such a folder when it is empty and the user's own; one with anything
+   in it, or one that is not there, is left alone. */
+void wpe_write_own_remove_dir(WpeOwnKind kind, const char *sub);
 
 /* A record of the editor's own that must never be found half written (the
    sandbox's journal of a running command): written private under a

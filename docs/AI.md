@@ -644,11 +644,12 @@ project that leads out counts as outside) and judges where a path really lands:
   leaves the file as it was. The hosted engine's writes there ask the same way,
   and the Multi-file dialog marks such a file with the same words. Reading them
   asks nothing.
-- `read_file`, `list_dir`, `grep` and `glob` run unasked inside the workspace,
-  below your own `System-Include-Path` directories (only a value set before
-  you started in a project folder counts; one a folder's xwperc sets, or one
-  typed into Options > Programming while a folder's values are in force, does
-  not), below the roots in
+- `read_file`, `read_files`, `read_result`, `list_dir`, `grep`, `grep_in`
+  and `glob` run unasked inside the workspace, below your own
+  `System-Include-Path` directories (only a value set before you started in
+  a project folder counts; one a folder's xwperc sets, or one typed into
+  Options > Programming while a folder's values are in force, does not),
+  below the roots in
   `AIReadRoots` (xwperc, colon separated, written by hand, never added by the
   editor) and below folders opened in this session. Anywhere else they ask, at
   every dial, *auto* included, because a read followed by a web fetch is a way to
@@ -945,10 +946,28 @@ own helpers: what they leave in the background is ended when they end
 (`the edit hook left programs running: ended`). The
 read-only tools (`list_dir`, `grep`, `glob`) run the
 same way and share the limit; the post-edit hook shares the limit, and the
-editor waits for it, since its result is applied at once. A command's output or a file read with
-`read_file` is cut at 6000 bytes and then ends with the line
-`(output cut at 6000 bytes)`, so the model asks for less instead of taking the
-beginning for the whole.
+editor waits for it, since its result is applied at once.
+
+A tool result is bounded, and the model is told how to ask for the rest.
+`read_file` gives numbered lines, 200 unless the model names a range
+(`read_file src/a.c:201-260`), and ends with `(file has 500 lines; read_file
+src/a.c:201-400 for more)` when the window did not reach the end. A line
+longer than the window carries is shown as several rows, each but the last
+ending in `...(line cut)`, so a file that is one long line is read to its end.
+`read_files a b c` reads several small files in one turn, each with an equal
+share and its own note. `grep` gives its first 80 matching lines (binary files
+skipped) and says when there were more; `grep_in <path> <pattern>` searches one
+file or folder. A command's output over 6000 bytes reaches the model as its
+head, a note and its last third, because the line a failing command ends with
+says what failed; the whole output, up to 4 MiB, is kept in a private file
+(0600, in a 0700 folder) under `<state>/ai-tool-results/`, and the note names
+its number: `(7200 bytes omitted; read_result 3:120-319 for more)`.
+`read_result <n>[:<from>-<to>]` reads only the results this run kept, by number,
+never a path. The newest 200 are kept, Clear conversation removes them, and the
+review never lists them. `read_file`, `read_files`, `read_result`, `grep`,
+`grep_in` and `glob` sent with no argument answer `TOOL ERROR: <tool> needs an
+argument` and run nothing. The chat's read-only investigation has the same
+tools.
 
 Every denial is visible: answering a request with `n` or `Esc` puts
 `[agent] denied: <tool> <arg>` in the pane (and in the trace) for a command, a

@@ -1693,6 +1693,174 @@
    "layer": "wayland",
    "test": "tests/wayland/test_ai_approval_in_view.py::test_a_size_fills_the_pane_exactly",
    "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_read_file_gives_a_window_of_200_numbered_lines_and_says_what_is_next",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_read_file_with_a_range_gives_exactly_those_lines",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_read_files_gives_each_file_under_its_own_title",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_grep_stops_at_80_lines_and_says_so",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_grep_in_searches_only_the_place_it_names",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_grep_in_a_folder_outside_the_workspace_asks_and_a_no_reads_nothing",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_output_after_a_NUL_byte_of_a_long_command_is_kept",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_output_after_a_NUL_byte_of_a_short_command_is_kept",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-14",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_agent_run_visibility.py::test_agent_one_long_line_is_cut_with_its_reference_and_read_on",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_a_long_command_output_keeps_its_last_line_and_the_whole_is_kept",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_read_result_gives_the_part_that_was_left_out",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_read_result_reads_only_what_this_run_kept",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_a_read_or_search_with_no_argument_is_answered_in_the_agent[read_file]",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_a_read_or_search_with_no_argument_is_answered_in_the_agent[read_files]",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_a_read_or_search_with_no_argument_is_answered_in_the_agent[read_result]",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_a_read_or_search_with_no_argument_is_answered_in_the_agent[grep]",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_a_read_or_search_with_no_argument_is_answered_in_the_agent[grep_in]",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_a_read_or_search_with_no_argument_is_answered_in_the_agent[glob]",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_the_review_does_not_list_the_kept_results[.st-snapshot]",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_the_review_does_not_list_the_kept_results[.st-git]",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_the_review_does_not_list_the_kept_results[st-snapshot]",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_the_review_does_not_list_the_kept_results[st-git]",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_a_result_over_4_MiB_keeps_the_first_4_MiB_and_says_so",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-111",
+   "requirement": "Read-only tools run safely",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_windows.py::test_clear_conversation_removes_the_kept_results",
+   "status": "new"
   }
  ]
 }

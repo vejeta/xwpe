@@ -20,9 +20,11 @@ The mock backend cannot show what was fed back to the model, so the tests that
 assert on the TOOL RESULT stand up a capturing OpenAI-compatible server and
 read the second request's body, as the tool-safety tests do.
 """
+import glob
 import json
 import os
 import re
+import stat
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -45,6 +47,13 @@ TIMEOUT_PANE = "timed out after %d s" % TOOL_TIMEOUT_S
 CUT_NOTE = "(output cut at 6000 bytes)"
 RESULT_MAX = 6000
 OVERSIZE = 7000
+HEAD_BYTES = 4000
+TAIL_BYTES = 2000
+KEPT_FILE_MODE = 0o600
+STATE_DIR_NAME = "run-state"
+BIG_FILE_LINES = 500
+WINDOW_LINES = 200
+WIDE_LINE_BYTES = 40000
 
 # Waits are bounded inside the test (the virtual environment carries no pytest
 # timeout plugin): on an unfixed tree a hung command never shows these lines
@@ -247,7 +256,8 @@ def _run_openai_agent(tmp_path, first_reply, policy, answer=None, goal="do it"):
     try:
         _seed_openai_xwperc(tmp_path, port, policy)
         env = {"XWPE_AI_ENABLE": "1", "OPENAI_API_KEY": "x",
-               "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
+               "XWPE_AI_TRACE": str(tmp_path / "ai.trace"),
+               "XDG_STATE_HOME": str(tmp_path / STATE_DIR_NAME)}
         with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
             s.key(ALT.AI, delay=0.6); s.key("g", delay=0.6)
             s.key(goal, delay=0.1)
@@ -359,17 +369,36 @@ def test_agent_cut_command_output_ends_with_the_cut_line(tmp_path):
     captured, screen, txt = _run_openai_agent(tmp_path, "TOOL run_command " + cmd, "auto")
     assert len(captured) >= 2, \
         "the command did not trigger a follow-up turn:\n" + "\n".join(captured)
-    payload = _cut_payload(_tool_result_message(captured[1]))
-    assert payload == "x" * RESULT_MAX, \
-        "the result carries %d bytes of output, not %d" % (len(payload), RESULT_MAX)
+    got = _tool_result_message(captured[1])
+    want = ("TOOL RESULT:\n" + "x" * HEAD_BYTES
+            + "\n... (%d bytes omitted; read_result 1:1-200 for more) ...\n" % (OVERSIZE - HEAD_BYTES - TAIL_BYTES)
+            + "x" * TAIL_BYTES)
+    assert got == want, "the cut result is not head, the note with its reference, tail:\n%s" % got[-300:]
+    kept = glob.glob(str(tmp_path / STATE_DIR_NAME / "xwpe" / "ai-tool-results" / "*" / "*.txt"))
+    assert len(kept) == 1, kept
+    assert open(kept[0]).read() == "x" * OVERSIZE, "the kept file does not hold the whole output"
+    assert stat.S_IMODE(os.stat(kept[0]).st_mode) == KEPT_FILE_MODE, "the kept file is not private"
 
 
 # @scenario SC-ai-agent-14
 def test_agent_cut_file_ends_with_the_cut_line(tmp_path):
-    (tmp_path / "big.txt").write_text("y" * OVERSIZE)
+    (tmp_path / "big.txt").write_text("".join("line %d\n" % n for n in range(1, BIG_FILE_LINES + 1)))
     captured, screen, txt = _run_openai_agent(tmp_path, "TOOL read_file big.txt", "auto")
     assert len(captured) >= 2, \
         "read_file did not trigger a follow-up turn:\n" + "\n".join(captured)
-    payload = _cut_payload(_tool_result_message(captured[1]))
-    assert payload == "y" * RESULT_MAX, \
-        "the result carries %d bytes of the file, not %d" % (len(payload), RESULT_MAX)
+    got = _tool_result_message(captured[1])
+    want = ("TOOL RESULT:\n" + "".join("%d\tline %d\n" % (n, n) for n in range(1, WINDOW_LINES + 1))
+            + "(file has %d lines; read_file big.txt:201-400 for more)" % BIG_FILE_LINES)
+    assert got == want, "the window is not exactly lines 1-200 and the note:\n...%s" % got[-300:]
+    assert "\n201\t" not in got, "more than the window was given"
+
+
+# @scenario SC-ai-agent-14
+def test_agent_one_long_line_is_cut_with_its_reference_and_read_on(tmp_path):
+    (tmp_path / "wide.txt").write_text("z" * WIDE_LINE_BYTES)
+    captured, screen, txt = _run_openai_agent(tmp_path, "TOOL read_file wide.txt", "auto")
+    assert len(captured) >= 2, \
+        "read_file did not trigger a follow-up turn:\n" + "\n".join(captured)
+    got = _tool_result_message(captured[1])
+    assert "...(line cut)\n" in got and "read_file wide.txt:2-" in got, \
+        "a cut line gives no way to its rest:\n...%s" % got[-300:]

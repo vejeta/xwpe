@@ -643,7 +643,8 @@ or revert step as after an agent run: the edits live in the open buffers, and
 @cindex AI, agent
 @cindex AI, permissions
 @kbd{Alt-G g} runs the model as an autonomous agent with a small, bounded set of
-tools: @code{read_file}, @code{list_dir}, @code{grep} and @code{glob} (find files
+tools: @code{read_file}, @code{read_files}, @code{read_result}, @code{list_dir},
+@code{grep}, @code{grep_in} and @code{glob} (find files
 by name) run on their own inside the workspace and ask outside it (see
 @ref{AI workspace scope}), while @code{web_search}, @code{web_fetch},
 @code{write_file}, @code{apply_patch} and @code{run_command} are governed by the
@@ -1119,11 +1120,32 @@ background is ended when they end, and the status row says so
 read-only tools (@code{list_dir}, @code{grep}, @code{glob}) run the same way
 and share the limit; the post-edit hook shares the limit too, but xwpe waits
 for it, since its result is applied at once.  The web tools have their own,
-shorter time limit on the connection.  A tool result is bounded in size as well:
-a command's output or a file read with @code{read_file} is cut at 6000 bytes and
-then ends with the line @samp{(output cut at 6000 bytes)}, so the model knows it
-saw the beginning only and asks for a narrower command or a grep instead of
-taking the first part for the whole.
+shorter time limit on the connection.  A tool result is bounded in size as well,
+and the model is told how to ask for the rest.
+
+@code{read_file} gives numbered lines, 200 unless the model names a range
+(@samp{read_file src/a.c:201-260}); when the window did not reach the end the
+result ends with @samp{(file has 500 lines; read_file src/a.c:201-400 for
+more)}, so the model neither takes the start for the whole file nor guesses a
+position.  A line longer than the window carries is shown as several rows,
+each but the last ending in @samp{...(line cut)}, so a file that is one long
+line is read to its end.  @code{read_files} reads several small files in one turn, each with an
+equal share of the bytes and its own note.  @code{grep} gives its first 80
+matching lines (binary files are skipped) and says when there were more;
+@code{grep_in @var{path} @var{pattern}} searches one file or folder.  A
+command's output over 6000 bytes reaches the model as its first two thirds of
+that size, a note, and its last third, because the line a failing command ends
+with is the one that says what failed.  The whole output, up to 4 MiB, is kept
+in a private file (mode 0600, in a folder of mode 0700) below the editor's state
+folder, @file{ai-tool-results/}, under a number the note gives:
+@samp{(7200 bytes omitted; read_result 3:120-319 for more)}.  The model reads
+the part it needs with @code{read_result @var{n}[:@var{from}-@var{to}]}, which
+reads only results this run kept, by number, never a path.  The newest 200 are
+kept, @samp{Clear conversation} takes them all away, and the review never lists
+them as changes.  A @code{read_file}, @code{read_files}, @code{read_result},
+@code{grep}, @code{grep_in} or @code{glob} sent with no argument is answered
+@samp{TOOL ERROR: @var{tool} needs an argument} and runs nothing.  The chat's
+read-only investigation has the same tools.
 
 When you answer a request with @kbd{n} or @key{Esc}, the pane records it:
 @samp{[agent] denied: run_command @var{cmd}}, and likewise for

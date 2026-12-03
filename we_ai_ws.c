@@ -9681,6 +9681,7 @@ void wpe_ai_session_reset(FENSTER *f)
 {
  char leaf[WS_LEAF_MAX], place[WPE_PATH_SIZE];
  sess_free();
+ wpe_ai_spill_clear();                   /* the long results the model could read back go with the conversation */
  ws_grants_clear();                      /* a granted folder lasts as long as the conversation */
  wpe_ai_resume_id_take(&e_ai_resume_session, NULL);
  wpe_ai_resume_id_take(&e_ai_last_session_id, NULL);

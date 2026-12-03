@@ -31,6 +31,10 @@
 
 #include "we_ai.h"
 #include "we_ai_http.h"
+#include "we_fmt.h"
+#include "we_ai_path.h"      /* a kept result is read back through the read owner */
+#include "we_ai_toolread.h"  /* the size of one window of lines */
+#include "we_read.h"
 #include "we_optval.h"   /* one line of a trace is an escaped value */
 #include "we_child.h"    /* every command and CLI the assistant runs */
 #include "we_contain.h"  /* ... started only through its profile */
@@ -338,6 +342,13 @@ struct wpe_ai_capture {
  int    timeout_s;         /* the bound, for the result the model reads         */
  int    timer;             /* the deadline on the loop, or WPE_TIMER_NONE       */
  int    tail;              /* keep the LAST bytes (a ring), not the first       */
+ int    keep_all;          /* a tool's run: keep its head, its tail and a spill */
+ char  *all;               /* keep_all: the first bytes, up to the spill bound  */
+ size_t all_len;           /* bytes in all                                      */
+ size_t all_cap;           /* bytes all has room for                            */
+ size_t total;             /* keep_all: every byte the command wrote            */
+ char  *ring;              /* keep_all: the last AI_KEEP_TAIL bytes             */
+ size_t ring_len;          /* bytes in ring                                     */
  size_t max;               /* the most bytes kept                               */
  size_t dropped;           /* tail mode: bytes pushed out of the ring           */
  int    wake_watched;      /* the bounded wait still watches the owner's wake   */
@@ -395,6 +406,245 @@ static void ai_capture_store_tail(struct wpe_ai_capture *c, const char *buf, siz
  c->out[c->len] = '\0';
 }
 
+/* ----- the whole of a long result, kept for read_result ------------------ */
+
+/* The head and the tail a cut result shows: two thirds and one third of the
+ * bound, because the line a failing command ends with is the one that says
+ * what failed. */
+#define AI_KEEP_HEAD (WPE_AI_TOOL_OUT_MAX * 2 / 3)
+#define AI_KEEP_TAIL (WPE_AI_TOOL_OUT_MAX - AI_KEEP_HEAD)
+/* The first size of the buffer that holds the output while it is read. */
+#define AI_KEEP_FIRST_CAP 16384
+/* The note between the head and the tail, with and without a spill to name. */
+#define AI_SPILL_NOTE_FMT "\n... (%lu bytes omitted; read_result %ld:%ld-%ld for more) ...\n"
+#define AI_SPILL_NOTE_LONG_FMT \
+  "\n... (%lu bytes omitted; the first 4 MiB are kept: read_result %ld:%ld-%ld for more) ...\n"
+#define AI_SPILL_NOTE_NONE_FMT "\n... (%lu bytes omitted) ...\n"
+/* Room for the note's words and numbers, and the lines one read_result window shows. */
+#define AI_SPILL_NOTE_ROOM 160
+#define AI_SPILL_WINDOW_LINES WPE_AI_READ_LINES
+/* Where the kept results live below the state folder: one folder per editor
+ * run, one numbered file per cut result. */
+#define AI_SPILL_SUB_FMT  "ai-tool-results/s%ld"
+#define AI_SPILL_LEAF_FMT "%ld.txt"
+
+/** The numbers handed out to this run's kept results; the last one is the count. */
+static long ai_spill_count;
+
+/**
+ * ai_spill_names - The folder that holds this run's kept results and the file name of one of them.
+ * @n: the result's number (0 when only the folder is wanted);
+ * @sub/@subsz: receive the folder's name below the state folder (one per
+ * editor run, so two editors never share a number);
+ * @leaf/@leafsz: receive the file's name.
+ * Return: 0, or -1 when a name did not fit (nothing is then kept or read).
+ */
+static int ai_spill_names(long n, char *sub, size_t subsz, char *leaf, size_t leafsz)
+{
+ if (wpe_fmt_whole(sub, subsz, AI_SPILL_SUB_FMT, (long)getpid()) != WPE_FMT_OK) return -1;
+ if (wpe_fmt_whole(leaf, leafsz, AI_SPILL_LEAF_FMT, n) != WPE_FMT_OK) return -1;
+ return 0;
+}
+
+/**
+ * ai_spill_remove - Take kept result number @n away.
+ * @n: its number.
+ */
+static void ai_spill_remove(long n)
+{
+ char sub[WPE_NAME_MAX], leaf[WPE_NAME_MAX];
+ if (n < 1) return;
+ if (ai_spill_names(n, sub, sizeof sub, leaf, sizeof leaf) != 0) return;
+ wpe_write_own_remove(WPE_OWN_STATE, sub, leaf);
+}
+
+/**
+ * ai_spill_write - Keep the whole of a long result in a file of the editor's own.
+ * @bytes/@len: what to keep.
+ *
+ * What the user gets: the model can read the part of a long command's output
+ * that the result had to leave out, by number, with read_result, and nothing
+ * of it is ever written outside the editor's own private state folder.  Only
+ * the newest WPE_AI_SPILL_MAX_FILES results are kept.
+ * Return: the result's number, or 0 when the file could not be written (no
+ * home folder, no room): the result then names no number.
+ */
+static long ai_spill_write(const char *bytes, size_t len)
+{
+ char sub[WPE_NAME_MAX], leaf[WPE_NAME_MAX];
+ WpeWriteOutcome o;
+ long n = ai_spill_count + 1;
+ if (ai_spill_names(n, sub, sizeof sub, leaf, sizeof leaf) != 0) return 0;
+ if (wpe_write_own_bytes(WPE_OWN_STATE, sub, leaf, bytes, len, &o) != 0) return 0;
+ ai_spill_count = n;
+ ai_spill_remove(n - WPE_AI_SPILL_MAX_FILES);
+ return n;
+}
+
+char *wpe_ai_spill_read(long n, size_t *len)
+{
+ char sub[WPE_NAME_MAX], leaf[WPE_NAME_MAX], path[WPE_PATH_SIZE];
+ WpeOwnDir d;
+ WpeWriteOutcome wo;
+ WpeReadOutcome ro;
+ if (n < 1 || n > ai_spill_count || n <= ai_spill_count - WPE_AI_SPILL_MAX_FILES) return NULL;
+ if (ai_spill_names(n, sub, sizeof sub, leaf, sizeof leaf) != 0) return NULL;
+ if (wpe_own_dir(WPE_OWN_STATE, sub, WPE_OWN_LOOK, &d, &wo) != 0) return NULL;
+ if (wpe_path_join(path, sizeof path, d.path, leaf) != 0) return NULL;
+ return wpe_path_read_judged(path, WPE_AI_SPILL_BYTES_MAX, WPE_READ_CUT, len, &ro);
+}
+
+long wpe_ai_spill_count(void)
+{
+ return ai_spill_count;
+}
+
+void wpe_ai_spill_clear(void)
+{
+ char sub[WPE_NAME_MAX], leaf[WPE_NAME_MAX];
+ long n;
+ for (n = ai_spill_count - WPE_AI_SPILL_MAX_FILES + 1; n <= ai_spill_count; n++)
+  ai_spill_remove(n);
+ ai_spill_count = 0;
+ if (ai_spill_names(0, sub, sizeof sub, leaf, sizeof leaf) != 0) return;
+ wpe_write_own_remove_dir(WPE_OWN_STATE, sub);
+}
+
+/**
+ * ai_keep_ring - Keep the last AI_KEEP_TAIL bytes of the output.
+ * @c: the run; @buf/@n: the bytes just read.
+ */
+static void ai_keep_ring(struct wpe_ai_capture *c, const char *buf, size_t n)
+{
+ size_t over;
+ if (!c->ring) return;
+ if (n >= AI_KEEP_TAIL) {
+  memcpy(c->ring, buf + (n - AI_KEEP_TAIL), AI_KEEP_TAIL);
+  ai_bytes_no_nul(c->ring, AI_KEEP_TAIL);
+  c->ring_len = AI_KEEP_TAIL;
+  return;
+ }
+ over = c->ring_len + n > AI_KEEP_TAIL ? c->ring_len + n - AI_KEEP_TAIL : 0;
+ if (over) {
+  memmove(c->ring, c->ring + over, c->ring_len - over);
+  c->ring_len -= over;
+ }
+ memcpy(c->ring + c->ring_len, buf, n);
+ ai_bytes_no_nul(c->ring + c->ring_len, n);
+ c->ring_len += n;
+}
+
+/**
+ * ai_keep_grow - Make room in the run's buffer for @need more bytes, up to the spill bound.
+ * @c: the run; @need: the bytes about to be added.
+ * Return: how many of them there is room for (all of them unless the bound is reached).
+ */
+static size_t ai_keep_grow(struct wpe_ai_capture *c, size_t need)
+{
+ size_t want = c->all_len + need, cap = c->all_cap;
+ char *bigger;
+ if (want > WPE_AI_SPILL_BYTES_MAX) want = WPE_AI_SPILL_BYTES_MAX;
+ if (want <= c->all_len) return 0;
+ if (want > cap) {
+  if (cap == 0) cap = AI_KEEP_FIRST_CAP;
+  while (cap < want) cap *= 2;
+  if (cap > WPE_AI_SPILL_BYTES_MAX) cap = WPE_AI_SPILL_BYTES_MAX;
+  bigger = realloc(c->all, cap + 1);
+  if (!bigger) return 0;
+  c->all = bigger;
+  c->all_cap = cap;
+ }
+ return want - c->all_len;
+}
+
+/**
+ * ai_capture_store_keep - Keep a tool's output: its head, its tail, and all of it up to the bound.
+ * @c: the run, in keep_all mode; @buf/@n: the bytes just read.
+ */
+static void ai_capture_store_keep(struct wpe_ai_capture *c, const char *buf, size_t n)
+{
+ size_t room = ai_keep_grow(c, n);
+ if (room > n) room = n;
+ if (room > 0) {
+  memcpy(c->all + c->all_len, buf, room);
+  ai_bytes_no_nul(c->all + c->all_len, room);
+  c->all_len += room;
+ }
+ c->total += n;
+ ai_keep_ring(c, buf, n);
+}
+
+/**
+ * ai_keep_lines_before - How many whole lines come before @n bytes of the kept output.
+ * @c: the run; @n: the bytes.
+ * Return: the newlines in them.
+ */
+static long ai_keep_lines_before(const struct wpe_ai_capture *c, size_t n)
+{
+ long lines = 0;
+ size_t i;
+ for (i = 0; i < n && i < c->all_len; i++)
+  if (c->all[i] == '\n') lines++;
+ return lines;
+}
+
+/**
+ * ai_keep_note - The words between the head and the tail of a cut result.
+ * @c: the run; @spill: the kept result's number, 0 when none could be kept;
+ * @note: receives the words.
+ */
+static void ai_keep_note(const struct wpe_ai_capture *c, long spill, char *note)
+{
+ unsigned long omitted = (unsigned long)(c->total - AI_KEEP_HEAD - AI_KEEP_TAIL);
+ long from = ai_keep_lines_before(c, AI_KEEP_HEAD) + 1;
+ long to = from + AI_SPILL_WINDOW_LINES - 1;
+ int said;
+ if (spill == 0)
+  said = wpe_fmt_whole(note, AI_SPILL_NOTE_ROOM, AI_SPILL_NOTE_NONE_FMT, omitted);
+ else if (c->total > c->all_len)
+  said = wpe_fmt_whole(note, AI_SPILL_NOTE_ROOM, AI_SPILL_NOTE_LONG_FMT, omitted, spill, from, to);
+ else
+  said = wpe_fmt_whole(note, AI_SPILL_NOTE_ROOM, AI_SPILL_NOTE_FMT, omitted, spill, from, to);
+ if (said != WPE_FMT_OK) note[0] = '\0';
+}
+
+/**
+ * ai_keep_result - The result of a tool's run: whole when short, else head, note and tail.
+ * @c: the settled run; its buffers are read, not handed over.
+ *
+ * What the user gets: a long output keeps the line its command ended with (a
+ * test runner's failure is at the end), and the model is told the number to
+ * give read_result for the middle.
+ * Return: the malloc'd result, NULL out of memory.
+ */
+static char *ai_keep_result(struct wpe_ai_capture *c)
+{
+ char note[AI_SPILL_NOTE_ROOM], *out;
+ size_t nl, at = 0;
+ long spill;
+ if (c->total <= WPE_AI_TOOL_OUT_MAX) {
+  out = malloc(c->all_len + 1);
+  if (!out) return NULL;
+  memcpy(out, c->all, c->all_len);
+  out[c->all_len] = '\0';
+  return out;
+ }
+ if (c->all_len < AI_KEEP_HEAD || c->ring_len < AI_KEEP_TAIL) return NULL;
+ spill = ai_spill_write(c->all, c->all_len);
+ ai_keep_note(c, spill, note);
+ nl = strlen(note);
+ out = malloc(AI_KEEP_HEAD + nl + c->ring_len + 1);
+ if (!out) return NULL;
+ memcpy(out, c->all, AI_KEEP_HEAD);
+ at = AI_KEEP_HEAD;
+ memcpy(out + at, note, nl);
+ at += nl;
+ memcpy(out + at, c->ring, c->ring_len);
+ at += c->ring_len;
+ out[at] = '\0';
+ return out;
+}
+
 /**
  * ai_capture_store - Keep as much of one read as the bounded result allows.
  * @c: the run; @buf/@n: the bytes just read.
@@ -406,6 +656,10 @@ static void ai_capture_store(struct wpe_ai_capture *c, const char *buf, size_t n
 {
  size_t room;
 
+ if (c->keep_all) {
+  ai_capture_store_keep(c, buf, n);
+  return;
+ }
  if (c->tail) {
   ai_capture_store_tail(c, buf, n);
   return;
@@ -545,6 +799,8 @@ static void ai_capture_let_go(struct wpe_ai_capture *c)
 static void ai_capture_free(struct wpe_ai_capture *c)
 {
  free(c->out);
+ free(c->all);
+ free(c->ring);
  free(c);
 }
 
@@ -592,6 +848,9 @@ static char *ai_capture_take_result(struct wpe_ai_capture *c)
  if (c->timed_out && !c->tail) {
   free(out);
   out = ai_capture_timeout_result(c->timeout_s);
+ } else if (c->keep_all) {
+  free(out);
+  out = ai_keep_result(c);
  } else if (out && c->cut) {
   out = wpe_ai_tool_result_mark_cut(out, c->len);
  }
@@ -625,6 +884,24 @@ static struct wpe_ai_capture *ai_capture_new_sized(int timeout_s, size_t max, in
 static struct wpe_ai_capture *ai_capture_new(int timeout_s)
 {
  return ai_capture_new_sized(timeout_s, AI_CAPTURE_MAX, 0);
+}
+
+/**
+ * ai_capture_new_keeping - A run for a tool step: keeps the head, the tail and the whole of the output.
+ * @timeout_s: the bound in seconds.
+ * Return: the run, or NULL out of memory.
+ */
+static struct wpe_ai_capture *ai_capture_new_keeping(int timeout_s)
+{
+ struct wpe_ai_capture *c = ai_capture_new(timeout_s);
+ if (!c) return NULL;
+ c->ring = malloc(AI_KEEP_TAIL);
+ if (!c->ring) {
+  ai_capture_free(c);
+  return NULL;
+ }
+ c->keep_all = 1;
+ return c;
 }
 
 static void ai_capture_progress(struct wpe_ai_capture *c);
@@ -808,7 +1085,7 @@ static wpe_ai_capture *ai_capture_start(const char *cmd, int timeout_s,
                                         wpe_ai_captured_fn done, void *ud,
                                         const WpeContainProfile *profile)
 {
- return ai_capture_start_with(ai_capture_new(timeout_s), cmd, done, ud, profile);
+ return ai_capture_start_with(ai_capture_new_keeping(timeout_s), cmd, done, ud, profile);
 }
 
 size_t wpe_ai_capture_dropped(void)

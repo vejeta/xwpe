@@ -3953,6 +3953,29 @@ void wpe_write_own_remove(WpeOwnKind kind, const char *sub, const char *leaf)
   (void)unlink(path);
 }
 
+/**
+ * wpe_write_own_remove_dir - Remove an empty folder the editor kept below one of its own folders.
+ * @kind, @sub: as for wpe_write_own_bytes; @sub names the folder to remove.
+ *
+ * What the user gets: a run that kept long results and then cleared them
+ * leaves no empty folder behind in the state folder.  Only an empty folder
+ * of this user is removed (rmdir refuses one that holds anything), and a
+ * folder that is not there is nothing to remove, and none is made.
+ */
+void wpe_write_own_remove_dir(WpeOwnKind kind, const char *sub)
+{
+ WpeWriteOutcome o;
+ struct stat st;
+ WpeOwnDir d;
+
+ if (!sub)
+  return;
+ if (wpe_own_dir(kind, sub, WPE_OWN_LOOK, &d, &o) != 0)
+  return;
+ if (lstat(d.path, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid())
+  (void)rmdir(d.path);
+}
+
 /** The suffix of the name a record is written under before it is renamed into place. */
 #define WRITE_RECORD_TEMP_SUFFIX ".tmp"
 
