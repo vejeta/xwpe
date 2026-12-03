@@ -19,9 +19,12 @@
 #     plus -ffunction-sections -fdata-sections -fno-lto last, so every
 #     function is a section of its own and a call to a function in the same
 #     file is a relocation against that section.  -flto*, -fsanitize*,
-#     --coverage, -fprofile*, -ftest-coverage and -fno-plt are removed from
-#     the flags and named: they change which calls exist (clang's -fno-plt
-#     calls through a register, which the indirect call rule must refuse).
+#     --coverage, -fprofile*, -ftest-coverage, -fno-plt and -fcf-protection*
+#     are removed from the flags and named: they change which calls exist
+#     (clang's -fno-plt calls through a register, which the indirect call
+#     rule must refuse), and -fcf-protection, which Fedora and openSUSE
+#     build with, makes GCC refuse the -mindirect-branch=thunk the thunk
+#     canary needs; it only adds landing pads, no call the rules look at.
 #  2. Reads the object's relocations (objdump -r) and follows them from the
 #     entry, the section .text.wpe_child_exec or one of its clones
 #     (.isra/.part/.constprop), through every text section, every
@@ -159,7 +162,7 @@ clean_flags() {
   set +f
   for flag in "$@"; do
     case $flag in
-      -flto*|-fsanitize*|--coverage|-fprofile*|-ftest-coverage|-fno-plt)
+      -flto*|-fsanitize*|--coverage|-fprofile*|-ftest-coverage|-fno-plt|-fcf-protection*)
         STRIPPED="$STRIPPED $flag" ;;
       *) KEEP="$KEEP $flag" ;;
     esac
@@ -184,13 +187,15 @@ compile() {
 # Each candidate is tried on a source with a function and kept only when
 # accepted.  A compiler that turns -fcf-protection on by default (Gentoo's
 # GCC) refuses -mindirect-branch only once a function is compiled, so the
-# probe has one, and the second candidate turns that protection off.
+# probe has one, and the second candidate turns that protection off.  The
+# probe is compiled with the same build flags (KEEP) as the canary, so the
+# candidate is chosen under the flags it will really be used with.
 find_thunk_flag() {
   THUNK_FLAG=
   printf 'void canary_probe(void (*f)(void)) { f(); }\n' > "$WORK/thunk-probe.c"
   for cand in -mindirect-branch=thunk "-mindirect-branch=thunk -fcf-protection=none" -mretpoline; do
     # shellcheck disable=SC2086
-    if $MAINT_CC $cand -c "$WORK/thunk-probe.c" -o "$WORK/thunk-probe.o" > /dev/null 2>&1; then
+    if $MAINT_CC $KEEP $cand -c "$WORK/thunk-probe.c" -o "$WORK/thunk-probe.o" > /dev/null 2>&1; then
       THUNK_FLAG=$cand
       return 0
     fi

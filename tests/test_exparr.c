@@ -36,6 +36,21 @@ static void test_huge_create_is_refused(void)
   WpeExpArrayDestroy(a);
 }
 
+/* A request just over what an int can address is refused whatever malloc
+   would do with it, and a small one still works. */
+static void test_area_over_int_range_is_refused(void)
+{
+ void *big = WpeExpArrayCreate(INT_MAX / 2 + 1, 2, 1);
+ void *small = WpeExpArrayCreate(4, 2, 1);
+
+ check(big == NULL, "an element area above INT_MAX bytes is refused");
+ if (big != NULL)
+  WpeExpArrayDestroy(big);
+ check(small != NULL, "a small array is still made");
+ if (small != NULL)
+  WpeExpArrayDestroy(small);
+}
+
 /* Elements added one by one past the first growth all keep their values. */
 static void test_growth_keeps_every_element(void)
 {
@@ -56,6 +71,7 @@ static void test_growth_keeps_every_element(void)
 int main(void)
 {
  test_huge_create_is_refused();
+ test_area_over_int_range_is_refused();
  test_growth_keeps_every_element();
  if (failures)
   return 1;

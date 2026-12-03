@@ -8,6 +8,7 @@
 /* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - *\
   Includes
 \* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+#include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +27,15 @@
 
 #define EXP_ARRAY_HEADER_INTS 4
 
+/* The most bytes the elements of one array may take.  The count, the
+   element size and the growth are ints in the header and the callers
+   work with element numbers as ints, so a block (header and elements)
+   above INT_MAX bytes is not one any caller can address.  INT_MAX never
+   exceeds PTRDIFF_MAX, the largest object the implementation can hold,
+   so the same bound also keeps the block a legal object on 32 bit. */
+#define EXP_ARRAY_MAX_AREA \
+ ((size_t)INT_MAX - sizeof(int) * EXP_ARRAY_HEADER_INTS)
+
 /**
  * exp_array_bytes - The bytes an expanding array of @count elements takes.
  * @count: elements; @elem_size: bytes of one.
@@ -34,6 +44,9 @@
  * worked out in size_t and refused when it does not fit, so a large list
  * (file extensions, syntax definitions) never gets a block smaller than
  * the elements later written into it.
+ * A request is refused when its element area exceeds EXP_ARRAY_MAX_AREA,
+ * so the refusal is decided here and never left to malloc failing, which
+ * an optimiser may assume away.
  * Return: the byte count with the header, or 0 when it cannot be had.
  */
 static size_t exp_array_bytes(int count, int elem_size)
@@ -42,7 +55,7 @@ static size_t exp_array_bytes(int count, int elem_size)
 
  if (count < 0 || elem_size < 0)
   return(0);
- if (elem_size > 0 && (size_t)count > (SIZE_MAX - header) / (size_t)elem_size)
+ if (elem_size > 0 && (size_t)count > EXP_ARRAY_MAX_AREA / (size_t)elem_size)
   return(0);
  return((size_t)count * (size_t)elem_size + header);
 }
