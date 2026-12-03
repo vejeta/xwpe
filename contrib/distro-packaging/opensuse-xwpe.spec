@@ -124,10 +124,10 @@ make check || { cat test-suite.log; for f in $(grep -l '^FAIL\|^ERROR' test_*.lo
 %dir %{_datadir}/icons/hicolor/scalable/apps
 %{_datadir}/icons/hicolor/*/apps/xwpe.*
 %{_datadir}/metainfo/io.codeberg.mendezr.xwpe.metainfo.xml
-%{_mandir}/man1/we.1%{?ext_man}
-%{_mandir}/man1/wpe.1%{?ext_man}
-%{_mandir}/man1/xwe.1%{?ext_man}
-%{_mandir}/man1/xwpe.1%{?ext_man}
-%{_infodir}/xwpe.info%{?ext_info}
+%{_mandir}/man1/we.1*
+%{_mandir}/man1/wpe.1*
+%{_mandir}/man1/xwe.1*
+%{_mandir}/man1/xwpe.1*
+%{_infodir}/xwpe.info*
 
 %changelog
