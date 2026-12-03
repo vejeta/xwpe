@@ -551,6 +551,25 @@ def test_a_new_file_shows_and_changes_its_style(tmp_path):
     assert got == b"q\r\n", got
 
 
+# @scenario SC-line-endings-46
+def test_a_mixed_file_toggled_to_crlf_writes_crlf_not_double_cr(tmp_path):
+    """A file with mixed line endings (CRLF + LF) is read as LF.  Toggling to
+    CRLF via File > Line Breaks must write CRLF, not CR CR LF.  The carriage
+    returns that were stored as text in the LF-mode lines are removed when the
+    style becomes CRLF, because they become part of the CRLF break on Save."""
+    with EditSession(str(tmp_path), b"a\r\nb\n", filename="t.txt") as s:
+        assert s.last.win.eol == "lf"
+        assert "a^M" in "\n".join(s.display())
+        s.send([FILE_MENU, LINE_BREAKS_KEY])
+        assert s.last.win.eol == "crlf"
+        shown = "\n".join(s.display())
+        s.send([UNDO])                       # the fold is not an undo step
+        s.send([F2])
+        got = s.disk("t.txt")
+    assert "^M" not in shown, shown
+    assert got == b"a\r\nb\r\n", f"got {got!r}"
+
+
 # @scenario SC-line-endings-45
 def test_a_copy_of_crlf_lines_reaches_the_os_clipboard_with_lf(tmp_path):
     """The OS clipboard is a protocol, not the file: a CRLF file's lines

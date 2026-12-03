@@ -829,6 +829,9 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* A file with both CR LF and LF breaks is read as LF and shows ^M where a
+  line had CR LF.  Giving it CR LF with File > Line breaks now folds that ^M
+  into the new break, so Save writes CR LF instead of CR CR LF.
 * The last line of a text always has its line break.  Ctrl-Y on the only
   line of a file (or any other deletion of the whole text) used to leave an
   empty row that went on, so the file saved then was empty and a character

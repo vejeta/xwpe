@@ -944,6 +944,31 @@ int e_eol_other(const BUFFER *b)
 }
 
 /**
+ * eol_fold_break_cr - Drop the CR a line keeps right before its break.
+ * @b: the buffer about to get CR LF breaks.
+ *
+ * Used when the user gives a mixed file CR LF: the ^M at the end of a line
+ * was half of that line's old CR LF break, and the new break supplies it, so
+ * the window stops showing ^M and Save writes one CR per break.  A CR inside
+ * a line, or at the end of a row that wraps into the next, is text and stays.
+ * Covered, like the style change it belongs to: not an undo step.
+ */
+static void eol_fold_break_cr(BUFFER *b)
+{
+ int y;
+
+ e_buffer_cover_begin(b, NULL);
+ for (y = 0; y < b->mxlines; y++)
+ {
+  int len = b->bf[y].len;
+
+  if (len > 0 && b->bf[y].s[len - 1] == '\r' && b->bf[y].s[len] == WPE_WR)
+   e_buffer_set_line(b, y, (const char *)b->bf[y].s, len - 1);
+ }
+ e_buffer_cover_end(b);
+}
+
+/**
  * e_eol_change - Give a buffer's file another line-ending style.
  * @b: the buffer; @eol: E_EOL_LF or E_EOL_CRLF.
  *
@@ -952,12 +977,17 @@ int e_eol_other(const BUFFER *b)
  * close).  It is not an undo step: Ctrl-U takes back the last change of the
  * text and leaves the style, and the command again gives the first style
  * back.  The window layer repaints the frame letter.
+ * A file read as LF that held some CR LF breaks keeps their CR as text (^M at
+ * the line's end); giving it CR LF folds that CR into the new break, so Save
+ * writes CR LF and not CR CR LF (eol_fold_break_cr).
  * Return: 1 when the style changed, else 0.
  */
 int e_eol_change(BUFFER *b, int eol)
 {
  if (b->eol == eol)
   return(0);
+ if (eol == E_EOL_CRLF)
+  eol_fold_break_cr(b);
  b->eol = eol;
  if (b->f != NULL)
   b->f->save += E_BUFFER_SAVE_PER_LINE;
