@@ -98,7 +98,8 @@ jobs:
           # Build the RPM using --define for version
           # The spec's build requirements the source build did not need
           zypper --non-interactive install -y appstream-glib desktop-file-utils
-          rpmbuild --define "version ${VERSION}" -ba ~/rpmbuild/SPECS/opensuse-xwpe.spec
+          # openSUSE's rpmbuild defaults to /usr/src/packages
+          rpmbuild --define "_topdir $HOME/rpmbuild" --define "version ${VERSION}" -ba ~/rpmbuild/SPECS/opensuse-xwpe.spec
 
       - name: Install the RPM and drive wpe
         timeout-minutes: 10
@@ -196,6 +197,12 @@ jobs:
           # Set up local overlay
           mkdir -p /var/db/repos/local/metadata
           echo "masters = gentoo" > /var/db/repos/local/metadata/layout.conf
+          # portage reads repositories from repos.conf, and a repository
+          # needs its name; the ebuild is keyworded ~amd64.
+          mkdir -p /var/db/repos/local/profiles /etc/portage/repos.conf /etc/portage/package.accept_keywords
+          echo "local" > /var/db/repos/local/profiles/repo_name
+          printf '[local]\nlocation = /var/db/repos/local\n' > /etc/portage/repos.conf/local.conf
+          echo "app-editors/xwpe ~amd64" > /etc/portage/package.accept_keywords/xwpe
           chown -R portage:portage /var/db/repos/local
           # Copy our ebuild, renamed to match VERSION
           mkdir -p /var/db/repos/local/app-editors/xwpe
@@ -292,7 +299,7 @@ jobs:
           # Build the RPM using --define for version
           # The spec's build requirements, resolved by what provides them
           dnf builddep -y --define "version ${VERSION}" ~/rpmbuild/SPECS/xwpe.spec
-          rpmbuild --define "version ${VERSION}" -ba ~/rpmbuild/SPECS/xwpe.spec
+          rpmbuild --define "_topdir $HOME/rpmbuild" --define "version ${VERSION}" -ba ~/rpmbuild/SPECS/xwpe.spec
 
       - name: Install the RPM and drive wpe
         timeout-minutes: 10

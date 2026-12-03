@@ -20,7 +20,9 @@ def drive_wpe(binary_path, test_file_path):
     pid, fd = pty.fork()
 
     if pid == 0:
-        # Child process - execute wpe
+        # Child process - execute wpe.  A CI container has no TERM, and
+        # curses cannot start without one: give the pty a common type.
+        os.environ.setdefault("TERM", "xterm")
         os.execv(binary_path, [binary_path, test_file_path])
     else:
         # Parent process - drive the editor

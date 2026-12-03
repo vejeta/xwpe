@@ -27,7 +27,7 @@ BuildRequires:  make
 BuildRequires:  pkgconfig
 BuildRequires:  texinfo
 BuildRequires:  desktop-file-utils
-BuildRequires:  appstream-glib
+BuildRequires:  /usr/bin/appstream-util
 BuildRequires:  gpm-devel
 BuildRequires:  pkgconfig(cairo)
 BuildRequires:  pkgconfig(json-c)
