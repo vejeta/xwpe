@@ -1,0 +1,167 @@
+"""The user's hooks at `c` under the X11/Xft backend: the waiting box, its Esc, its limit.
+
+Backend parity for the box the editor waits for the hooks in: Esc stops a hook that never ends, a key
+typed meanwhile is ignored, and the box closes by itself when the hooks end.  The same module runs under
+the native Wayland backend through tests/wayland/test_ai_contain_d185_hooks.py.  Self-skips if the X11
+harness or --enable-ai is missing.
+"""
+import os
+import pathlib
+import subprocess
+import time
+
+import pytest
+from conftest import wait_for
+
+# The trace is outside the workspace: a file the editor writes in it while the hooks run would be seen
+# by the hooks' copy as a change of their own.
+TRACE = os.path.join(os.environ.get("TMPDIR", "/var/tmp"), "xwpe-d185-hooks-%d.trace" % os.getpid())
+IDENT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": TRACE,
+       "XWPE_AI_MOCK_REPLY": "TOOL run_command printf 'int x;\\n' > t.c && echo ok@@TURN@@DONE ran it"}
+ENV.update(IDENT)
+HANG = "#!/bin/sh\nsleep 300\n"
+SLOW = "#!/bin/sh\nsleep 3\n"
+
+
+def _git(folder, *args):
+    """Run git in @folder as the row's author, with its own home, and return what it printed."""
+    env = dict(os.environ)
+    env.update(IDENT)
+    env["HOME"] = str(folder.parent / "hosthome")
+    env.pop("GIT_DIR", None)
+    return subprocess.run(["git", "-C", str(folder), *args], env=env, check=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
+
+
+def _trace(folder):
+    """The editor's trace so far, or nothing."""
+    p = pathlib.Path(TRACE)
+    return p.read_text() if p.exists() else ""
+
+
+def _settled(folder):
+    """How many reviews have asked their question."""
+    return _trace(folder).count("changeset review settled")
+
+
+def _repo_with_hook(xwpe, hook):
+    """The row's repository with @hook as its pre-commit; the review is opened and settled."""
+    folder = pathlib.Path(os.path.dirname(xwpe.srcfile))
+    pathlib.Path(TRACE).unlink(missing_ok=True)       # one trace for the module: a row reads only its own editor's lines
+    (folder.parent / "hosthome").mkdir(exist_ok=True)
+    _git(folder, "init", "-q")
+    (folder / ".husky").mkdir()
+    (folder / ".husky" / "pre-commit").write_text(hook)
+    (folder / ".husky" / "pre-commit").chmod(0o755)
+    _git(folder, "add", "t.c", ".husky")        # not xwpe.log: the harness writes it while the row runs
+    _git(folder, "commit", "-q", "--no-verify", "-m", "seed")
+    _git(folder, "config", "core.hooksPath", ".husky")
+    xwpe.key("alt+g")
+    xwpe.key("g", delay=0.6)
+    xwpe.type("run it")
+    xwpe.key("Return", delay=1.0)
+    wait_for(lambda: _settled(folder) >= 1, "the review, with its question asked", 60)
+    return folder
+
+
+def _start_commit(xwpe, folder):
+    """c, then Enter on the default message, and wait for the hooks' box."""
+    xwpe.key("c", delay=1.5)
+    xwpe.key("Return", delay=1.5)
+    wait_for(lambda: "changeset hooks wait open" in _trace(folder), "the hooks' box", 60)
+
+
+# @scenario SC-ai-contain-d185-h-esc-x11
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_h_esc_stops_a_hanging_hook_under_x11(xwpe):
+    folder = _repo_with_hook(xwpe, HANG)
+    head = _git(folder, "rev-parse", "HEAD").strip()
+    _start_commit(xwpe, folder)
+    xwpe.key("x", delay=0.4)                      # ignored
+    xwpe.key("Escape", delay=1.0)
+    wait_for(lambda: "changeset hooks stopped" in _trace(folder), "the hooks stopped", 30)
+    assert "changeset hooks wait ignored=1" in _trace(folder)
+    assert _git(folder, "rev-parse", "HEAD").strip() == head
+
+
+# @scenario SC-ai-contain-d185-h-closes-x11
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_h_the_box_closes_when_the_hooks_end_under_x11(xwpe):
+    folder = _repo_with_hook(xwpe, SLOW)
+    _start_commit(xwpe, folder)
+    wait_for(lambda: "changeset commit verify same" in _trace(folder), "the commit", 60)
+    assert _git(folder, "show", "HEAD:t.c") == "int x;\n"
+
+
+# @scenario SC-ai-contain-d185-h-key-ignored-x11
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_h_a_key_typed_during_the_hooks_is_ignored_under_x11(xwpe):
+    """An x typed in the box is counted and dropped: the buffer never holds it and the hooks end by themselves."""
+    folder = _repo_with_hook(xwpe, "#!/bin/sh\nsleep 6\n")
+    _start_commit(xwpe, folder)
+    xwpe.key("x", delay=0.4)
+    wait_for(lambda: "changeset commit verify same" in _trace(folder), "the commit", 60)
+    assert "changeset hooks wait ignored=1" in _trace(folder), _trace(folder)[-600:]
+    assert _git(folder, "show", "HEAD:t.c") == "int x;\n"
+    assert "x" not in (folder / "t.c").read_text().replace("int x;", "")
+
+
+# @scenario SC-ai-contain-d185-h-resize-x11
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_h_a_resize_during_the_hooks_is_taken_and_esc_still_stops_them_under_x11(xwpe):
+    """The window is made smaller and larger while the box is up.  A display's size noted while the editor
+    waits for something else is taken by its key reader, where nothing is being drawn (we_xterm.c), so the
+    box keeps the grid it was painted for while the hooks run; the editor stays up, Esc still stops the
+    hooks, and the new size is taken at once after, the panes laid out for it."""
+    from conftest import _xdo
+    folder = _repo_with_hook(xwpe, HANG)
+    win = getattr(xwpe, "win", None) or xwpe.wid
+    if hasattr(xwpe, "win"):
+        # The harness's window manager keeps an application window full-screen; a window it does not
+        # manage keeps the size it is given, as for a user.
+        _xdo("set_window", "--overrideredirect", "1", win)
+        _xdo("windowunmap", "--sync", win)
+        _xdo("windowmap", "--sync", win)
+        time.sleep(1.5)
+        xwpe.focus()
+    _start_commit(xwpe, folder)
+    reflows = _trace(folder).count("pane reflow")
+    for width in (640, 1000):
+        _xdo("windowsize", win, str(width), str(int(width * 0.75)))
+        time.sleep(1.5)
+        assert xwpe.proc.poll() is None, "the editor ended in the resize during the hooks"
+    xwpe.key("Escape", delay=1.0)
+    wait_for(lambda: "changeset hooks stopped" in _trace(folder), "the hooks stopped", 30)
+    wait_for(lambda: _trace(folder).count("pane reflow") > reflows, "the new size taken after the hooks", 30)
+    assert xwpe.proc.poll() is None
+
+
+# @scenario SC-ai-contain-d185-h-covered-x11
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_h_a_window_covered_during_the_hooks_is_drawn_again(xwpe, request, tmp_path):
+    """Another window covers the editor's and goes away while the hooks run: the box and the text under it
+    are drawn again before the hooks end.  X11 only: a Wayland compositor keeps the committed buffer, so an
+    uncovered window never asks for its picture again.
+
+    Limit (rule 21): the editor's display wait also answers an Expose by itself, so dropping the serve of
+    ws_hook_wait_serve leaves this row green; it guards that the window is drawn again, whichever owner
+    does it."""
+    if not hasattr(xwpe, "win"):
+        pytest.skip("a Wayland compositor keeps the buffer the editor committed")
+    import conftest
+    folder = _repo_with_hook(xwpe, HANG)
+    _start_commit(xwpe, folder)
+    corner = (0, 0, 480, 160)
+    reference = xwpe.screenshot().crop(corner)
+    conftest.launch_client(request.getfixturevalue("gui_owner"), tmp_path, request, ["xlogo"])
+    time.sleep(1.5)
+    assert conftest.changed_pixels(reference, xwpe.screenshot().crop(corner)) > 200, "the cover did not cover"
+    found = subprocess.run(["xdotool", "search", "--class", "XLogo"], env=conftest.xtool_env(),
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode().split()
+    for win in found:
+        conftest._xdo("windowunmap", win)
+    time.sleep(1.5)
+    assert conftest.changed_pixels(reference, xwpe.screenshot().crop(corner)) < 200, "the window was not drawn again"
+    xwpe.key("Escape", delay=1.0)
+    wait_for(lambda: "changeset hooks stopped" in _trace(folder), "the hooks stopped", 30)

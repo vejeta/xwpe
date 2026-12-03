@@ -1,0 +1,21 @@
+we_ai_ws.c|function|ws_root|the folder "." when a window has none
+we_ai_ws.c|function|ws_session_place|the same default
+we_ai_ws.c|define|WS_OLD_SESSION_FILE|the old session file's own name
+we_ai_ws.c|function|ws_rel_stays_inside|a ".." component of a path, not a name in a folder
+we_ai_ws.c|function|ws_path_resolve_dots|path folding
+we_ai_ws.c|function|ws_source_like|file extensions
+we_ai_ws.c|define|WS_ATTRIBUTES_FILE|the attributes file a run may change (D175)
+we_gitscan.c|define|GS_DOTGIT|the enumerator's own name for a git entry
+we_ai_ckrec.c|function|ck_listed_is_hidden|the folder "." for a path with no slash
+we_contain.c|walker|contain_mask_claude|the tool's own configuration folder, to hide credentials from a command
+we_contain.c|walker|contain_mask_probe_make|the tool's own configuration folder, to make a private probe copy
+we_contain.c|walker|contain_path_folder_add|one listed folder, to add its entries to a contained view
+we_contain.c|walker|contain_git_deny_unknown|the editor's private git folder, to deny names not explicitly allowed
+we_contain.c|walker|contain_hook_make|the hook's private copy, to prepare its files
+we_contain.c|walker|contain_drop_has_entries|a room of the editor's own run folder: is a folder of it empty
+we_contain.c|walker|contain_drop_walk_remove|a room of the editor's own run folder, removed whole
+we_gitwatch.c|walker|gw_names|the editor's git watch folder, for its own record names
+we_journal.c|walker|journal_side_remove|the side folder of one record, files only
+we_journal.c|walker|wpe_journal_replay_all|the records of one folder of the editor's own state
+we_ai_path.c|walker|path_scan_dir|one folder of the workspace, for path safety rather than review visibility
+we_ai_path.c|walker|wpe_path_fold_taken|one folder of the workspace, fold keys only: it hides nothing, it refuses a write

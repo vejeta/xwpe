@@ -17,8 +17,21 @@
 #include "we_lineend.h"
 #include "we_ai.h"
 #include "we_ai_path.h"
+#include "we_ai_box.h"
 #include "we_ai_ckrec.h"
+#include "we_ai_ownnames.h"
+#include "we_contain.h"
+#include "we_runmark.h"
+#include "we_runhash.h"
+#include "we_gitfacts.h"
+#include "we_gitscan.h"
+#include "we_gitwatch.h"
+#include "we_journal.h"
 #include "we_read.h"
+#include "we_fdloop.h"
+#include "we_paint.h"
+#include "we_fmt.h"
+#include "we_seen.h"
 
 #include <stdlib.h>
 #include <stdarg.h>
@@ -367,6 +380,21 @@ int wpe_ai_window_is_editable_file(FENSTER *w)
  return 1;
 }
 
+/**
+ * ws_scope_skips_dotfile - Is this file of the open file's folder left out of the files the run may edit by default?
+ * @name: a name in that folder.
+ *
+ * What the user gets: the settings and tool files of a project (.envrc,
+ * .eslintrc) are never offered as files the assistant may change on its own;
+ * they are named in the scope only when the user opens one.  This chooses
+ * what the run may edit, not what the review shows: the review lists every
+ * path the run changed, whatever its name.
+ */
+static int ws_scope_skips_dotfile(const char *name)
+{
+ return wpe_own_scope_skips(name);
+}
+
 static int ws_source_like(const char *name)
 {
  const char *ext = strrchr(name, '.');
@@ -428,7 +456,7 @@ int wpe_ai_scope_files(FENSTER *f, int with_project, int with_folder, char ***ou
   while (d && (de = readdir(d)) && added < 60) {
    char *p;
    size_t L;
-   if (de->d_name[0] == '.' || !ws_source_like(de->d_name)) continue;
+   if (ws_scope_skips_dotfile(de->d_name) || !ws_source_like(de->d_name)) continue;
    if (!ws_entry_is_listable(wpe_read_entry_kind(d, de->d_name))) continue;
    L = strlen(f->dirct) + strlen(de->d_name) + 2;
    p = malloc(L);
@@ -552,6 +580,9 @@ static int    ck_mode;                 /* 0 none, 1 git ref, 2 snapshot copies *
 #define WS_CK_GIT      1
 #define WS_CK_SNAPSHOT 2
 static char   ck_ref[160];
+static char   ck_priv_objects[WPE_PATH_SIZE];   /* the checkpoint commit's own object folder (scratch), "" when none */
+static char   ck_alt_objects[WPE_PATH_SIZE];    /* the repository's object folder: its alternate */
+static char   ck_priv_index[WPE_PATH_SIZE];     /* the checkpoint's own index (scratch): what the work tree is compared with, "" when none */
 static char   ck_dir[WPE_PATH_SIZE];
 /* the workspace folder as it really was when the checkpoint was taken, and the
    folder itself, held open from then on; a revert trusts the folder only while
@@ -619,12 +650,23 @@ static void ws_root_forget(void)
 }
 
 static void ws_sentences_forget(void);
+static void ws_store_drop(void);
+static void ws_hash_forget(void);
+static void ws_hash_record_then(void);
+
+/* The commit message `c` asks for.  It lives as long as the checkpoint, so the words a user typed
+   are still there when a `c` that made no commit shows the review again. */
+#define WS_COMMIT_MSG_DEFAULT "AI-assisted change"
+static char ws_commit_msg[256] = WS_COMMIT_MSG_DEFAULT;
 
 static void ck_clear(void)
 {
+ WPE_FMT_SHOWN(ws_commit_msg, "%s", WS_COMMIT_MSG_DEFAULT);
  wpe_ckrec_free(ck_rec);
  ck_rec = NULL;
  ws_sentences_forget();
+ ws_hash_forget();
+ ws_store_drop();
  wpe_ai_free_list(ck_dirs, ck_dirs_n);
  wpe_ai_free_list(ck_mode_paths, ck_mode_n);
  wpe_ai_free_list(ck_baks, ck_baks_n);
@@ -633,7 +675,8 @@ static void ck_clear(void)
  ck_leaf[0] = '\0';
  ck_n = 0;
  ck_dirs = NULL; ck_dirs_n = 0;
- ck_mode = 0; ck_ref[0] = '\0';
+ ck_mode = 0; ck_ref[0] = '\0'; ck_priv_objects[0] = '\0'; ck_alt_objects[0] = '\0'; ck_priv_index[0] = '\0';
+ wpe_contain_root_set(NULL);
  ws_root_forget();
 }
 
@@ -976,43 +1019,328 @@ static void ws_parse_nul_list(const char *buf, size_t len, char ***l, int *n)
  while (i < len) {
   const char *name = buf + i;
   size_t nl = strnlen(name, len - i);
-  char full[1200];
+  char full[WPE_PATH_SIZE];
   if (nl && ws_join_workspace(name, full, sizeof full) == 0)
    ws_list_push(l, n, &cap, ws_strdup(full));
   i += nl + 1;
  }
 }
 
-/** The first part of the name of the file git's answer goes through. */
-#define WS_GIT_LIST_STEM "git-list"
-#define WS_GIT_SHOW_STEM "git-show"
+#define WS_ATTR_UNSPECIFIED ": unspecified"    /* what `git check-attr` prints for an attribute nothing sets */
+#define WS_ATTR_UNSET       ": unset"
+
+/* ---- the room of a start of the editor's git ----------------------------------------------
+
+   Every start of the editor's git runs in a room of its own (we_contain.h): the editor
+   writes what the line reads into the room's `in/`, the line writes its answers into the
+   room's `out/`, the editor reads the answers when the start is over, and the room is dropped.
+   A line names the two folders by the variables below, so no line holds a path of a room and
+   nothing a start wrote is found again by a later start.  The checkpoint's room is the one that
+   is kept: it is sealed into a store, and later reads are shown its objects and index read-only. */
+#define WS_ROOM_IN_VAR   "WS_IN"
+#define WS_ROOM_OUT_VAR  "WS_OUT"
+#define WS_ROOM_STAGE_VAR "WS_STAGE"  /* the `in/` of the held stage a commit line reads */
+#define WS_STAGE_TREE         "tree"       /* the stage's files, laid out as the repository's top */
+#define WS_STAGE_LIST_LEAF    "list"
+#define WS_STAGE_GONE_LEAF    "gone"
+#define WS_STAGE_LIST_LIT     "list.lit"
+#define WS_STAGE_GONE_LIT     "gone.lit"
+#define WS_STAGE_ADD_LIT      "add.lit"    /* the listed paths that are not removals, for the hooks' own `git add` */
+#define WS_STAGE_MSG_LEAF     "msg"
+#define WS_ROOM_OBJECTS  "obj"      /* where a read's own git writes an object, in its `out/` */
+#define WS_GIT_ROOM_REFUSED 127     /* the status of a start that could not be made: no room, no line */
+#define WS_STORE_DAMAGED     97     /* the status of a restore line whose stored bytes are not their name's */
+#define WS_STORE_FLIP_ENV   "XWPE_TEST_STORE_FLIP"   /* the test seam: flip one stored byte before it is checked */
+
+/** One file the editor writes into `in/` of the room before the start. */
+typedef struct { const char *leaf; const char *bytes; size_t len; } WsRoomInput;
+
+/** One file the editor reads from `out/` after a start that succeeded, before its room goes:
+    through @ask, or whole up to @whole_max bytes and refused (never cut) when larger. */
+typedef struct { const char *leaf; const WpeReadAsk *ask; size_t whole_max; char *text; size_t len; } WsRoomAnswer;
+
+/** What a start needs of its room besides its line. */
+typedef struct {
+ const WsRoomInput *in; size_t nin;      /* files for `in/` */
+ const char *const *in_folders;          /* empty folders of `in/`, NULL-ended, or NULL */
+ const char *const *out_folders;         /* empty folders of `out/` for the line to fill, NULL-ended, or NULL */
+ WsRoomAnswer *ans; size_t nans;         /* files of `out/` read back */
+ WpeContainRoom *keep;                   /* the checkpoint's: sealed into this store, not dropped */
+ const WpeContainRoom *held;             /* the commit's stage: shown read-only, named by $WS_STAGE, or NULL */
+} WsGitRoom;
+
+/** The checkpoint's store: what its objects and its index were written into, shown read-only to the reads after it. */
+static WpeContainRoom ws_store;
+
+#define WS_ANSWER_LEAF  "answer"    /* the file of `out/` a line writes its one answer to */
+#define WS_OUT_ANSWER   "\"$" WS_ROOM_OUT_VAR "/" WS_ANSWER_LEAF "\""
+
+/** ws_git_answer_use - A room use that reads back the one file, `answer`, of @ask's bound. */
+static void ws_git_answer_use(WsGitRoom *use, WsRoomAnswer *ans, const WpeReadAsk *ask)
+{
+ memset(use, 0, sizeof *use);
+ memset(ans, 0, sizeof *ans);
+ ans->leaf = WS_ANSWER_LEAF;
+ ans->ask = ask;
+ use->ans = ans;
+ use->nans = 1;
+}
 
 /**
- * ws_run_temp_file - Make a file of a name nobody chose, in the run's private folder.
- * @stem: what the name starts with; @file/@sz: receive its path; @leaf/@lsz:
- * receive its name inside the folder, for the write owner to remove it by.
- * Return: 0 with the path of an empty file made, -1 with errno when not.
+ * ws_store_drop - Remove the checkpoint's store.
  *
- * What the user gets: the answer of a git command goes through a file only
- * the user can reach, made new by mkstemp, so two editors, or a link left
- * at a known name, never decide where it is written.  The folder is the one
- * the editor made for this run and removes at its end.
+ * Called when a new checkpoint starts and when the review of a run is over: nothing of a
+ * run's objects or index is kept past it.
  */
-static int ws_run_temp_file(const char *stem, char *file, size_t sz, char *leaf, size_t lsz)
+static void ws_store_drop(void)
 {
- WpeOwnDir d;
- WpeWriteOutcome o;
- char name[WS_LEAF_MAX];
- int fd;
+ wpe_contain_room_drop(&ws_store);
+ memset(&ws_store, 0, sizeof ws_store);
+}
 
- if (wpe_own_dir(WPE_OWN_RUN, NULL, WPE_OWN_MAKE, &d, &o) != 0) { errno = o.err ? o.err : EIO; return -1; }
- if (WPE_FMT_WHOLE(name, "%s-XXXXXX", stem) != WPE_FMT_OK) { errno = ENAMETOOLONG; return -1; }
- if (wpe_path_join(file, sz, d.path, name) != 0) { errno = ENAMETOOLONG; return -1; }
- fd = mkstemp(file);
- if (fd < 0) return -1;
- close(fd);
- if (wpe_path_copy(leaf, lsz, strrchr(file, '/') + 1) != 0) { errno = ENAMETOOLONG; return -1; }
+/* ---- the one builder of every shell line that runs git ----------------------------------
+
+   A template names git with WS_GIT_WORD; ws_git_fmt puts the editor's pinned
+   git (we_contain.c: found outside every folder a command can write, kept by
+   device and inode) in its place, quoted; ws_git_run is the one caller of the
+   capture functions, so no editor git is found along a PATH. */
+#define WS_GIT_WORD "@git@"
+/* In a sandbox the git is found along the PATH the sandbox is given, which
+   holds no folder a command can write (we_contain.c) and shows the others
+   read-only: a git kept in a folder the sandbox does not show (a home) is
+   seen there as the farm of programs the PATH holds.  The one run on the host
+   (the user's own config files) names the pinned absolute path itself. */
+#define WS_GIT_HOST_WORD "@git-host@"
+#define WS_GIT_SANDBOX_NAME "git"
+#define WS_GIT_TEMPLATE_MAX 3200
+#define WS_GIT_KIND_READ        0   /* the review's reads and the checkpoint */
+#define WS_GIT_KIND_COMMIT      1   /* the user's stage and commit, from the review */
+#define WS_GIT_KIND_FACTS_REPO  2   /* what the repository's git reads and runs */
+#define WS_GIT_KIND_FACTS_USER  3   /* the user's own config files, asked on the host */
+#define WS_GIT_KIND_CHECKPOINT  4   /* the checkpoint: the read view, before its commit exists */
+#define WS_GIT_KIND_PLAIN       5   /* a read of the repository itself: no private index or objects are told to git */
+
+/** ws_git_say_missing - Say once that there is no git the editor may run. */
+static void ws_git_say_missing(void)
+{
+ static int said;
+
+ if (said) return;
+ said = 1;
+ wpe_ai_trace("%s", WPE_CONTAIN_NO_GIT_LINE);
+}
+
+/**
+ * ws_git_expand - Copy a template, replacing each WS_GIT_WORD with the pinned git.
+ * @out/@n: the expanded template, its percent signs kept for the formatter.
+ * Return: 0, or -1 when there is no git the editor may run or the text does not fit.
+ */
+static int ws_git_expand(char *out, size_t n, const char *tpl)
+{
+ char program[WPE_PATH_SIZE], quoted[WS_QUOTED_PATH_SIZE];
+ size_t used = 0, host = strlen(WS_GIT_HOST_WORD), word = strlen(WS_GIT_WORD);
+
+ /* A git must exist outside every folder a command can write, and be the
+    one found first (device and inode kept): checked for every line. */
+ if (wpe_contain_git_program(program, sizeof program) != 0) { ws_git_say_missing(); return -1; }
+ if (wpe_ai_shell_quote_whole(quoted, sizeof quoted, program) != 0) return -1;
+ if (strchr(quoted, '%')) return -1;      /* a program path the formatter would read as a conversion is refused */
+ while (*tpl) {
+  const char *piece = NULL;
+  size_t skip = 0, take = 1;
+
+  if (strncmp(tpl, WS_GIT_HOST_WORD, host) == 0) { piece = quoted; skip = host; }
+  else if (strncmp(tpl, WS_GIT_WORD, word) == 0) { piece = WS_GIT_SANDBOX_NAME; skip = word; }
+  if (piece) take = strlen(piece);
+  if (used + take + 1 > n) return -1;
+  if (piece) { memcpy(out + used, piece, take); tpl += skip; }
+  else out[used] = *tpl++;
+  used += take;
+ }
+ out[used] = '\0';
  return 0;
+}
+
+/**
+ * ws_git_fmt - Build one shell line that runs the editor's git.
+ * @cmd/@n: the line; @tpl: a printf template that names git with WS_GIT_WORD.
+ * Return: WPE_FMT_OK, or another value when it did not fit or there is no git.
+ *
+ * What the user gets: the checkpoint, the review, the restore and the commit
+ * all run the one git the editor trusts, whatever a command left on the PATH.
+ */
+static int ws_git_fmt(char *cmd, size_t n, const char *tpl, ...) WPE_FMT_PRINTF(3, 4) WPE_FMT_MUST_READ;
+static int ws_git_fmt(char *cmd, size_t n, const char *tpl, ...)
+{
+ char expanded[WS_GIT_TEMPLATE_MAX + WPE_PATH_SIZE];
+ va_list ap;
+ int rc;
+
+ if (ws_git_expand(expanded, sizeof expanded, tpl) != 0) { cmd[0] = '\0'; return WPE_FMT_FAILED; }
+ va_start(ap, tpl);
+ rc = wpe_fmt_vwhole(cmd, n, expanded, ap);
+ va_end(ap);
+ return rc;
+}
+
+/**
+ * ws_git_room_prepare - Put into a start's room what its line reads.
+ * @room: the START room; @use: its inputs and folders (may be NULL); @with_store: a read of the checkpoint.
+ * Return: 0, or -1 when something could not be made.
+ */
+static int ws_git_room_prepare(WpeContainRoom *room, const WsGitRoom *use, int with_store)
+{
+ size_t i;
+
+ if (with_store && wpe_contain_room_out_folder(room, WS_ROOM_OBJECTS) != 0)
+  return -1;
+ for (i = 0; use && i < use->nin; i++)
+  if (wpe_contain_room_write_in(room, use->in[i].leaf, use->in[i].bytes, use->in[i].len) != 0)
+   return -1;
+ for (i = 0; use && use->in_folders && use->in_folders[i]; i++)
+  if (wpe_contain_room_in_folder(room, use->in_folders[i]) != 0)
+   return -1;
+ for (i = 0; use && use->out_folders && use->out_folders[i]; i++)
+  if (wpe_contain_room_out_folder(room, use->out_folders[i]) != 0)
+   return -1;
+ return 0;
+}
+
+/**
+ * ws_git_store_exports - The words a read of the checkpoint is given: where it writes an object, where it finds the
+ * checkpoint's objects and the repository's, and which index it compares with.
+ * @out/@n: receive them.  Return: 0, or -1 when they do not fit.
+ */
+static int ws_git_store_exports(char *out, size_t n)
+{
+ char alt[2 * WPE_PATH_SIZE + 2], qa[WS_QUOTED_PATH_SIZE], qi[WS_QUOTED_PATH_SIZE];
+
+ if (WPE_FMT_WHOLE(alt, "%s:%s", ck_priv_objects, ck_alt_objects) != WPE_FMT_OK ||
+     wpe_ai_shell_quote_whole(qa, sizeof qa, alt) != 0 || wpe_ai_shell_quote_whole(qi, sizeof qi, ck_priv_index) != 0)
+  return -1;
+ return wpe_fmt_whole(out, n, "export GIT_OBJECT_DIRECTORY=\"$" WS_ROOM_OUT_VAR "/" WS_ROOM_OBJECTS "\" "
+                      "GIT_ALTERNATE_OBJECT_DIRECTORIES=%s GIT_INDEX_FILE=%s; ", qa, qi) == WPE_FMT_OK ? 0 : -1;
+}
+
+/**
+ * ws_git_line_make - The line a start runs: the room's two variables, a read's exports, then @cmd.
+ * @room: the START room; @cmd: the line built by ws_git_fmt; @with_store: a read of the checkpoint.
+ * Return: the malloc'd line, or NULL.
+ */
+static char *ws_git_line_make(const WpeContainRoom *room, const WpeContainRoom *held, const char *cmd, int with_store)
+{
+ char in[WPE_PATH_SIZE], out[WPE_PATH_SIZE], qi[WS_QUOTED_PATH_SIZE], qo[WS_QUOTED_PATH_SIZE];
+ char stage[WPE_PATH_SIZE], qs[WS_QUOTED_PATH_SIZE], stage_export[WS_QUOTED_PATH_SIZE + 32] = "";
+ char exports[4 * WPE_PATH_SIZE] = "";
+ size_t cap = strlen(cmd) + sizeof exports + 3 * WS_QUOTED_PATH_SIZE + 128;
+ char *line;
+
+ if (wpe_contain_room_in(room, "", in, sizeof in) != 0 || wpe_contain_room_out(room, "", out, sizeof out) != 0 ||
+     wpe_ai_shell_quote_whole(qi, sizeof qi, in) != 0 || wpe_ai_shell_quote_whole(qo, sizeof qo, out) != 0 ||
+     (with_store && ws_git_store_exports(exports, sizeof exports) != 0))
+  return NULL;
+ if (held && (wpe_contain_room_in(held, "", stage, sizeof stage) != 0 || wpe_ai_shell_quote_whole(qs, sizeof qs, stage) != 0 ||
+              WPE_FMT_WHOLE(stage_export, " " WS_ROOM_STAGE_VAR "=%s", qs) != WPE_FMT_OK))
+  return NULL;
+ line = malloc(cap);
+ if (!line)
+  return NULL;
+ if (wpe_fmt_whole(line, cap, "export " WS_ROOM_IN_VAR "=%s " WS_ROOM_OUT_VAR "=%s%s; %s%s", qi, qo, stage_export, exports, cmd) != WPE_FMT_OK) {
+  free(line);
+  return NULL;
+ }
+ return line;
+}
+
+/** ws_git_start - Start the line as its kind says, and wait for it. */
+static char *ws_git_start(const char *line, int *status, int kind, int signing)
+{
+ if (kind == WS_GIT_KIND_COMMIT)
+  return wpe_ai_run_capture_git_commit_status(line, status, signing);
+ if (kind == WS_GIT_KIND_FACTS_REPO)
+  return wpe_ai_run_capture_git_facts_status(line, status, 0);
+ if (kind == WS_GIT_KIND_FACTS_USER)
+  return wpe_ai_run_capture_git_facts_status(line, status, 1);
+ return wpe_ai_run_capture_git_status(line, status);
+}
+
+/**
+ * ws_git_room_finish - A start is over and reaped: read its answers, then drop its room or keep it as the store.
+ * @room: the START room; @use: what to read and keep (may be NULL); @answers_whole: the run ended by itself and
+ * its answers are whole (a git line passes "its status is 0", the hooks "ended by itself, whatever the status":
+ * their raw difference is wanted after a refusal; after a timeout or an Esc nothing is read).
+ */
+static void ws_git_room_finish(WpeContainRoom *room, WsGitRoom *use, int answers_whole)
+{
+ WpeReadOutcome ro;
+ char path[WPE_PATH_SIZE];
+ size_t i;
+
+ for (i = 0; use && answers_whole && i < use->nans; i++) {
+  WsRoomAnswer *a = &use->ans[i];
+
+  if (wpe_contain_room_out(room, a->leaf, path, sizeof path) != 0)
+   continue;
+  if (a->whole_max)
+   a->text = wpe_path_read_judged(path, a->whole_max, WPE_READ_WHOLE_OR_REFUSE, &a->len, &ro);
+  else
+   a->text = wpe_read_text(path, a->ask, &a->len, &ro);
+ }
+ if (use && use->keep && answers_whole) {
+  *use->keep = *room;
+  if (wpe_contain_room_seal(use->keep) == 0)
+   return;
+  wpe_contain_room_drop(use->keep);
+  memset(use->keep, 0, sizeof *use->keep);
+  return;
+ }
+ wpe_contain_room_drop(room);
+}
+
+/**
+ * ws_git_run_with - Run one line built by ws_git_fmt in a room of its own, held as its kind says.
+ * @cmd: the line; @status: receives the shell's status (may be NULL);
+ * @kind: WS_GIT_KIND_*; @signing: WPE_CONTAIN_SIGN_* (a commit only);
+ * @use: the files the line reads and writes in its room (may be NULL).
+ * Return: the malloc'd output, as the capture functions give it ("" with status
+ * WS_GIT_ROOM_REFUSED when the room could not be made).
+ *
+ * What the user gets: a git of the editor writes only into a folder made for that start, which is
+ * removed when the start is over, so what a command or a hook wrote is never found again by a later
+ * start.  The only place that starts a git of the checkpoint or the review.
+ */
+static char *ws_git_run_with(const char *cmd, int *status, int kind, int signing, WsGitRoom *use)
+{
+ WpeContainRoom room;
+ const WpeContainRoom *read_only[3] = { NULL, NULL, NULL };
+ const WpeContainRoom *held = use ? use->held : NULL;
+ int with_store = kind == WS_GIT_KIND_READ && ws_store.path[0] && ck_priv_objects[0] && ck_priv_index[0];
+ char *line, *out;
+ int st = WS_GIT_ROOM_REFUSED;
+
+ if (status) *status = st;
+ if (wpe_contain_room_make(&room, WPE_ROOM_START) != 0)
+  return ws_strdup("");
+ line = ws_git_room_prepare(&room, use, with_store) == 0 ? ws_git_line_make(&room, held, cmd, with_store) : NULL;
+ if (!line) {
+  ws_git_room_finish(&room, NULL, 0);
+  return ws_strdup("");
+ }
+ if (with_store) read_only[0] = &ws_store;
+ if (held) read_only[with_store ? 1 : 0] = held;
+ wpe_contain_start_gives(&room, read_only);
+ out = ws_git_start(line, &st, kind, signing);
+ wpe_contain_start_gives(NULL, NULL);
+ free(line);
+ if (status) *status = st;
+ ws_git_room_finish(&room, use, st == 0);
+ return out;
+}
+
+/** ws_git_run - Run a line that reads and writes no file of its own (ws_git_run_with with no @use). */
+static char *ws_git_run(const char *cmd, int *status, int kind, int signing)
+{
+ return ws_git_run_with(cmd, status, kind, signing, NULL);
 }
 
 /**
@@ -1020,38 +1348,32 @@ static int ws_run_temp_file(const char *stem, char *file, size_t sz, char *leaf,
  * @git_args: the git words after "git --literal-pathspecs", ending in -z output;
  * @l/@n: receives the full paths, in git's order.
  *
- * The answer goes through a file in the run's private folder, not through the
+ * The answer goes through a file in the start's own room, not through the
  * command's captured text: the capture is cut at a few thousand bytes and a
  * list cut short would let a file that was there all along look like one the
  * run made.  git runs from the workspace, so its paths are relative to it.
- * The file gets a fresh name of its own each time (mkstemp), so two editors,
- * or a link left at a known name, never decide where git's answer is written.
+ * The room is new for this start, so no other editor, and no link left at a
+ * known name, decides where git's answer is written.
  * Return: 0 when git answered in full, -1 when it failed or the answer did not
  * fit; the caller then takes the safe side.
  */
 static int ws_git_list(const char *git_args, char ***l, int *n)
 {
- char file[WPE_PATH_SIZE], q[WS_QUOTED_PATH_SIZE], qf[WS_QUOTED_PATH_SIZE], leaf[WS_LEAF_MAX];
- char cmd[WS_TWO_PATHS_COMMAND_SIZE], *out, *buf;
+ char q[WS_QUOTED_PATH_SIZE], cmd[WS_TWO_PATHS_COMMAND_SIZE], *out;
  WpeReadAsk ask = WPE_READ_ASK_FOLDER_BOUNDED(WS_READ_WHAT, (size_t)WS_GIT_LIST_MAX);
- WpeReadOutcome ro;
+ WsGitRoom use;
+ WsRoomAnswer ans;
  int status = 0;
- size_t len = 0;
  *l = NULL; *n = 0;
- if (ws_run_temp_file(WS_GIT_LIST_STEM, file, sizeof file, leaf, sizeof leaf) != 0) return -1;
- if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_quote_whole(qf, sizeof qf, file) != 0 ||
-     WPE_FMT_WHOLE(cmd, "cd %s && git --literal-pathspecs %s > %s 2>/dev/null",
-                   q, git_args, qf) != WPE_FMT_OK) {
-  wpe_write_own_remove(WPE_OWN_RUN, NULL, leaf);
-  return -1;
- }
- out = wpe_ai_run_capture_git_status(cmd, &status);
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0 ||
+     ws_git_fmt(cmd, sizeof cmd, "cd %s && " WS_GIT_WORD " --literal-pathspecs %s > " WS_OUT_ANSWER " 2>/dev/null",
+                q, git_args) != WPE_FMT_OK) return -1;
+ ws_git_answer_use(&use, &ans, &ask);
+ out = ws_git_run_with(cmd, &status, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE, &use);
  free(out);
- buf = status == 0 ? wpe_read_text(file, &ask, &len, &ro) : NULL;
- wpe_write_own_remove(WPE_OWN_RUN, NULL, leaf);
- if (!buf) return -1;
- ws_parse_nul_list(buf, len, l, n);
- free(buf);
+ if (!ans.text) return -1;
+ ws_parse_nul_list(ans.text, ans.len, l, n);
+ free(ans.text);
  return 0;
 }
 
@@ -1071,15 +1393,15 @@ static int ws_git_tracks_workspace(const char *q)
 {
  char cmd[1400], **tracked, *out;
  int ntracked, yes;
- if (WPE_FMT_WHOLE(cmd, "cd %s && git rev-parse --is-inside-work-tree 2>/dev/null",
-                    q) != WPE_FMT_OK) return 0;
- out = wpe_ai_run_capture_git(cmd);
+ if (ws_git_fmt(cmd, sizeof cmd, "cd %s && " WS_GIT_WORD " rev-parse --is-inside-work-tree 2>/dev/null",
+                q) != WPE_FMT_OK) return 0;
+ out = ws_git_run(cmd, NULL, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE);
  yes = out && !strncmp(out, "true", 4);
  free(out);
  if (!yes) return 0;
- if (WPE_FMT_WHOLE(cmd, "cd %s && git check-ignore -q . 2>/dev/null && echo ignored",
-                    q) != WPE_FMT_OK) return 0;
- out = wpe_ai_run_capture_git(cmd);
+ if (ws_git_fmt(cmd, sizeof cmd, "cd %s && " WS_GIT_WORD " check-ignore -q . 2>/dev/null && echo ignored",
+                q) != WPE_FMT_OK) return 0;
+ out = ws_git_run(cmd, NULL, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE);
  yes = !(out && !strncmp(out, "ignored", 7));
  free(out);
  if (!yes) return 0;
@@ -1087,6 +1409,34 @@ static int ws_git_tracks_workspace(const char *q)
  wpe_ai_free_list(tracked, ntracked);
  return ntracked > 0;
 }
+
+/* The index is copied with its own modification time (cp -p): git decides which
+   entries are "racily clean" by comparing them with the index file's time, and
+   a copy made now would call a file the user saved a moment ago unchanged.
+
+   The checkpoint's git works on a private copy of the index and writes into a
+   private object folder, both in the `out/` of its own room (the editor made the
+   object folder before the start); the repository's own objects are its
+   alternate.  The git folder is read-only whole, so nothing a filter or the
+   checkpoint itself runs can leave a thing in it.  When the start is over the
+   room is sealed into the store the later reads are shown read-only.  The line
+   prints the checkpoint commit and then the repository's object folder, which
+   every later read is told as the alternate. */
+#define WS_CHECKPOINT_OBJECTS "ckobj"
+#define WS_CHECKPOINT_INDEX   "ckindex"
+#define WS_CHECKPOINT_IDENTITY \
+ "GIT_AUTHOR_NAME=xwpe GIT_AUTHOR_EMAIL=xwpe@localhost GIT_COMMITTER_NAME=xwpe GIT_COMMITTER_EMAIL=xwpe@localhost"
+#define WS_CHECKPOINT_LINE_MAX 2000
+#define WS_CHECKPOINT_LINE \
+ "cd %s && S=\"$" WS_ROOM_OUT_VAR "\" && " \
+ "A=$(" WS_GIT_WORD " rev-parse --path-format=absolute --git-path objects) && " \
+ "I=$(" WS_GIT_WORD " rev-parse --path-format=absolute --git-path index) && " \
+ "{ cp -p -- \"$I\" \"$S/" WS_CHECKPOINT_INDEX "\" 2>/dev/null || :; } && " \
+ "export GIT_INDEX_FILE=\"$S/" WS_CHECKPOINT_INDEX "\" GIT_OBJECT_DIRECTORY=\"$S/" WS_CHECKPOINT_OBJECTS "\" " \
+ "GIT_ALTERNATE_OBJECT_DIRECTORIES=\"$A\" " WS_CHECKPOINT_IDENTITY " && " \
+ "{ " WS_GIT_WORD " update-index -q --refresh >/dev/null 2>&1; :; } && " \
+ WS_GIT_WORD " add -u -- . >/dev/null 2>&1 && " \
+ "T=$(" WS_GIT_WORD " write-tree) && " WS_GIT_WORD " commit-tree -p HEAD -m checkpoint \"$T\" && echo \"$A\""
 
 /**
  * ws_git_stash_ref - Save the workspace as git sees it, as the revert's reference.
@@ -1108,19 +1458,36 @@ static int ws_git_tracks_workspace(const char *q)
  */
 static int ws_git_stash_ref(const char *q)
 {
- char cmd[1400], *out;
+ char cmd[WS_CHECKPOINT_LINE_MAX], *out, *nl;
+ static const char *const folders[] = { WS_CHECKPOINT_OBJECTS, NULL };
+ WsGitRoom use;
  int status = 0;
  size_t l;
- if (WPE_FMT_WHOLE(cmd,
-                    "cd %s && { git update-index -q --refresh 2>/dev/null; git stash create 2>/dev/null; }",
-                    q) != WPE_FMT_OK) return -1;
- out = wpe_ai_run_capture_git_status(cmd, &status);
- if (status != 0 || !out) { free(out); return -1; }
+
+ ws_store_drop();                 /* a new checkpoint: the old store goes first */
+ ck_priv_objects[0] = '\0'; ck_priv_index[0] = '\0'; ck_alt_objects[0] = '\0';
+ if (ws_git_fmt(cmd, sizeof cmd, WS_CHECKPOINT_LINE, q) != WPE_FMT_OK) return -1;
+ memset(&use, 0, sizeof use);
+ use.out_folders = folders;
+ use.keep = &ws_store;
+ out = ws_git_run_with(cmd, &status, WS_GIT_KIND_CHECKPOINT, WPE_CONTAIN_SIGN_NONE, &use);
+ if (status != 0 || !out) { free(out); ws_store_drop(); return -1; }
+ nl = strchr(out, '\n');
+ if (!nl) { free(out); ws_store_drop(); return -1; }
+ *nl++ = '\0';
  l = strlen(out);
- while (l && (out[l-1] == '\n' || out[l-1] == ' ')) out[--l] = '\0';
- if (l == 0) strcpy(ck_ref, "HEAD");
- else if (l < sizeof ck_ref && strspn(out, "0123456789abcdef") == l) strcpy(ck_ref, out);
- else { free(out); return -1; }
+ if (l == 0 || l >= sizeof ck_ref || strspn(out, "0123456789abcdef") != l) { free(out); ws_store_drop(); return -1; }
+ l = strcspn(nl, "\n");
+ nl[l] = '\0';
+ if (nl[0] != '/' || wpe_contain_room_out(&ws_store, WS_CHECKPOINT_OBJECTS, ck_priv_objects, sizeof ck_priv_objects) != 0 ||
+     wpe_contain_room_out(&ws_store, WS_CHECKPOINT_INDEX, ck_priv_index, sizeof ck_priv_index) != 0 ||
+     wpe_path_copy(ck_alt_objects, sizeof ck_alt_objects, nl) != 0) {
+  free(out);
+  ws_store_drop();
+  ck_priv_objects[0] = '\0'; ck_priv_index[0] = '\0'; ck_alt_objects[0] = '\0';
+  return -1;
+ }
+ strcpy(ck_ref, out);
  free(out);
  return 0;
 }
@@ -1133,6 +1500,51 @@ static int ws_git_name_is_folder(const char *name)
 {
  size_t l = strlen(name);
  return l > 0 && name[l - 1] == '/';
+}
+
+/**
+ * ws_git_record_listed_name - Record one name of git's list of untracked files.
+ * @side: the checkpoint or the review; @name: the full path git listed.
+ *
+ * git lists a folder that holds a repository of its own (one the user cloned
+ * there, or one the run made) as one name with a slash and nothing of what
+ * is in it.  That folder is read whole, as the snapshot checkpoint reads any
+ * folder, so a file the run makes in it, or the config of a repository it
+ * makes there, is a row like any other.
+ */
+static void ws_git_record_listed_name(WpeCkSide side, const char *name)
+{
+ wpe_ckrec_listed(ck_rec, side, name);
+ if (ws_git_name_is_folder(name)) wpe_ckrec_walk(ck_rec, side, name);
+}
+
+/**
+ * ws_git_record_dot_git_names - Put every `.git` below the workspace's root into the record.
+ * @side: the checkpoint or the review.
+ *
+ * git never lists a name `.git` as an untracked file, whatever it is: a
+ * repository the run makes in a subfolder, a gitfile that names one, a link
+ * named so.  Each is what git run in that folder would take for a repository
+ * (and read a program from), so the git-entry scan finds them and the record
+ * keeps them: a new one is a row, and `r` takes it away.  The git folder at
+ * the repository's root is the editor's own name and stays out.
+ */
+
+static void ws_git_record_dot_git_names(WpeCkSide side)
+{
+ WpeGitScan s;
+ size_t i;
+
+ if (wpe_git_scan(ck_dir, &s) != 0) return;
+ for (i = 0; i < s.n; i++) {
+  const WpeGitEntry *e = &s.v[i];
+  const char *rel = e->outside || e->kind == WPE_GIT_BARE ? NULL : ws_workspace_rel(e->path);
+
+  if (!rel || wpe_own_path_passes(ck_dir, rel)) continue;
+  wpe_ckrec_listed(ck_rec, side, e->path);
+  if (e->kind == WPE_GIT_FOLDER) wpe_ckrec_walk(ck_rec, side, e->path);
+ }
+ wpe_git_scan_free(&s);
 }
 
 /**
@@ -1158,8 +1570,9 @@ static int ws_git_record_untracked(WpeCkSide side)
  int n, i;
  wpe_ckrec_tool_begin(ck_rec, side, ck_dir);
  if (ws_git_list("ls-files --others --exclude-standard -z -- .", &names, &n) != 0) return -1;
- for (i = 0; i < n; i++) wpe_ckrec_listed(ck_rec, side, names[i]);
+ for (i = 0; i < n; i++) ws_git_record_listed_name(side, names[i]);
  wpe_ai_free_list(names, n);
+ ws_git_record_dot_git_names(side);
  if (ws_git_list("ls-files --others --ignored --exclude-standard --directory -z -- .",
                  &names, &n) != 0) return -1;
  for (i = 0; i < n; i++) {
@@ -1219,6 +1632,52 @@ static int ws_record_root(void)
 }
 
 /**
+ * ws_git_head_unborn - Is this repository one with nothing committed yet?
+ * @q: the shell-quoted workspace.
+ * Return: 1 when HEAD names a branch that has no commit, 0 when it has one or git did not answer.
+ */
+static int ws_git_head_unborn(const char *q)
+{
+ char cmd[1400], *out;
+ int unborn;
+
+ if (ws_git_fmt(cmd, sizeof cmd, "cd %s && " WS_GIT_WORD " symbolic-ref -q HEAD > /dev/null 2>&1 && "
+                "[ -z \"$(" WS_GIT_WORD " rev-parse -q --verify HEAD 2>/dev/null)\" ] && echo unborn", q) != WPE_FMT_OK) return 0;
+ out = ws_git_run(cmd, NULL, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE);
+ unborn = out && !strncmp(out, "unborn", 6);
+ free(out);
+ return unborn;
+}
+
+/**
+ * ws_say_checkpoint_fell_back - Say that the checkpoint holds copies of the open files only.
+ * @f: any window of the editor; @q: the shell-quoted workspace.
+ *
+ * In a repository with nothing committed yet the words say so and say that the review's `c` comes
+ * after the first commit, so the missing key is not read as a failure.
+ *
+ * What the user gets: git keeps this workspace but could not take the
+ * checkpoint (a filter or program of yours may need to write into the git
+ * folder, which the review keeps out of reach, or git itself failed).  The
+ * review then sees only the files open in the editor, and a change to any
+ * other file is neither listed nor restored.  Said in the pane, never
+ * silently.
+ */
+static void ws_say_checkpoint_fell_back(FENSTER *f, const char *q)
+{
+ if (ws_git_head_unborn(q)) {
+  wpe_ai_trace("checkpoint: nothing committed yet, snapshot copies of the open files only");
+  wpe_ai_pane_error(f, "checkpoint: this repository has no commit yet, so the checkpoint keeps copies of the files open "
+                    "in the editor and the review cannot see changes to other files. The review's c (commit) comes "
+                    "after the first commit.");
+  return;
+ }
+ wpe_ai_trace("checkpoint through git failed: snapshot copies of the open files only");
+ wpe_ai_pane_error(f, "checkpoint: git could not save the workspace, so only the files open in the editor "
+                   "are kept. The review cannot see changes to other files.");
+}
+
+/**
  * ws_checkpoint_try_git - Take a git checkpoint when git keeps this workspace.
  * @q/@qsz: room for the shell-quoted workspace.
  *
@@ -1230,15 +1689,22 @@ static int ws_record_root(void)
  */
 static int ws_checkpoint_try_git(FENSTER *f, char *q, size_t qsz)
 {
- if (ws_quote_whole(q, qsz, ck_dir) == 0 && ws_git_tracks_workspace(q) &&
-     ws_git_record_untracked(WPE_CK_THEN) == 0 && ws_git_stash_ref(q) == 0) {
-  ck_mode = WS_CK_GIT;
-  wpe_ai_trace("checkpoint git ref=%s dir=%s", ck_ref, ck_dir);
-  ws_say_notes(f, WPE_CK_THEN, "checkpoint");
-  return 1;
+ int tracked = ws_quote_whole(q, qsz, ck_dir) == 0 && ws_git_tracks_workspace(q);
+
+ if (tracked && ws_git_record_untracked(WPE_CK_THEN) == 0) {
+  if (ws_git_stash_ref(q) == 0) {
+   ck_mode = WS_CK_GIT;
+   wpe_ai_trace("checkpoint git ref=%s dir=%s", ck_ref, ck_dir);
+   ws_say_notes(f, WPE_CK_THEN, "checkpoint");
+   return 1;
+  }
+  ws_say_checkpoint_fell_back(f, q);
  }
  wpe_ckrec_then_begin(ck_rec);
  ck_ref[0] = '\0';
+ ck_priv_objects[0] = '\0';
+ ck_alt_objects[0] = '\0';
+ ck_priv_index[0] = '\0';
  return 0;
 }
 
@@ -1338,6 +1804,8 @@ int wpe_ai_checkpoint_create(FENSTER *f, char **scope, int nscope)
   return -1;
  }
  ws_strip_slash(ck_dir);
+ wpe_own_begin(ck_dir);            /* the names the editor makes in this run are its own; a repository's .git only at this root */
+ wpe_contain_root_set(ck_dir);     /* the sandboxed git works in this folder too */
  free(root);
  if (ws_record_root() != 0) return -1;
  ck_rec = ws_new_record();
@@ -1347,8 +1815,13 @@ int wpe_ai_checkpoint_create(FENSTER *f, char **scope, int nscope)
   wpe_ai_trace("checkpoint refused: no memory for the record");
   return -1;
  }
- if (ws_checkpoint_try_git(f, q, sizeof q)) return 0;
- return ws_checkpoint_snapshot(f, scope, nscope);
+ if (ws_checkpoint_try_git(f, q, sizeof q)) {
+  ws_hash_record_then();
+  return 0;
+ }
+ if (ws_checkpoint_snapshot(f, scope, nscope) != 0) return -1;
+ ws_hash_record_then();
+ return 0;
 }
 
 /* ===================== the assistant's writes ============================ */
@@ -1564,6 +2037,23 @@ int wpe_ai_write_judged_file(FENSTER *f, const char *real, const char *text,
 
 /* ===================== changeset ========================================= */
 
+/** What a file was when the review read it, and what `c` must find again.  A file is
+    identified by its bytes (a SHA-256), what it is, and its executable bit. */
+typedef enum {
+ WS_ID_UNREAD,      /* not read (the review was not a git review, or the row has no file) */
+ WS_ID_FILE,        /* a regular file */
+ WS_ID_LINK,        /* a link: the digest is of the bytes of its target */
+ WS_ID_GONE,        /* nothing is at the name */
+ WS_ID_OTHER,       /* a folder, a pipe, a device: nothing the commit can hold */
+ WS_ID_CHANGING     /* the file changed while the review was built, WS_ROW_READ_TRIES times */
+} WsIdKind;
+typedef struct {
+ WsIdKind        what;
+ int             exec;
+ char            sha[WPE_RUNHASH_HEX];
+ WpeSeen         seen;    /* the object's look (number, change time, size): a write put back leaves its trace here */
+} WsIdent;
+
 /** One row of the review.  @kind is what the record says about the path
     (STAYED for an edit, whose rows come from a diff). */
 typedef struct { char *path; int line; char *text; WpeCkVerdictKind kind; } ws_change;
@@ -1659,19 +2149,6 @@ static void ws_changes_from_gitdiff(const char *diff, const char *path,
  }
 }
 
-/* Dot-paths (the project-mode ".xwpe-ai-session" sidecar and any other hidden
- * file) are not part of a reviewable changeset. */
-static int ws_hidden_path(const char *rel)
-{
- const char *p = rel;
- while (p && *p) {
-  if (*p == '.' && (p == rel || p[-1] == '/')) return 1;
-  p = strchr(p, '/');
-  if (p) p++;
- }
- return 0;
-}
-
 /**
  * ws_collect_git_edits - Add a row for each tracked file the run changed.
  * @c/@n/@cap: the changeset being built.
@@ -1682,6 +2159,8 @@ static int ws_hidden_path(const char *rel)
  */
 /* The row for a changed file whose path is too long to hand to git diff. */
 #define WS_CHANGED_UNREAD "[AI] changed"
+/* The row of a changed file whose own filter prints no difference. */
+#define WS_NO_DIFFERENCE  "[AI] no difference after your filter"
 
 /**
  * ws_row_of_unread_git_edit - The row of a changed file that git diff was not asked about.
@@ -1690,17 +2169,117 @@ static int ws_hidden_path(const char *rel)
  * Still the run's change: it is listed, so the user sees it and r says why it
  * cannot put this one back.
  */
-static void ws_row_of_unread_git_edit(ws_change **c, int *n, int *cap, const char *path)
+static void ws_row_of_unread_git_edit(ws_change **c, int *n, int *cap, const char *path, const char *text)
 {
- ws_add_change(c, n, cap, path, 1, WS_CHANGED_UNREAD, WPE_CK_STAYED);
+ ws_add_change(c, n, cap, path, 1, text, WPE_CK_STAYED);
+}
+
+static int ws_git_names_filter(const char *rel);
+
+/* The row of a changed file whose diff settings (a textconv or diff driver) print no difference. */
+#define WS_NO_DIFFERENCE_DRIVER "[AI] changed, your diff settings show no difference"
+/* The longest object name git prints (SHA-256), and room for the end. */
+#define WS_OBJECT_ID_ROOM 80
+
+/**
+ * ws_line_value - Copy what follows a prefix on one line of a command's output.
+ * @out: the output; @prefix: such as "raw="; @value/@sz: receive the rest of that line.
+ * Return: 0 when the line was found and fits, -1 otherwise.
+ */
+static int ws_line_value(const char *out, const char *prefix, char *value, size_t sz)
+{
+ const char *at = out ? strstr(out, prefix) : NULL;
+ size_t len;
+
+ if (!at || (at != out && at[-1] != '\n')) return -1;
+ at += strlen(prefix);
+ len = strcspn(at, "\n");
+ if (len >= sz) return -1;
+ memcpy(value, at, len);
+ value[len] = '\0';
+ return 0;
+}
+
+/**
+ * ws_git_hash_of_file - Hash a work-tree file, and name the checkpoint's blob for it.
+ * @rel: the file, relative to the workspace; @through_filters: 0 for its raw
+ * bytes, 1 as `git add` would store it; @hash/@blob/@sz: receive the two
+ * object names ("" for a blob the checkpoint does not hold).
+ * Return: 0 when git answered, -1 when it did not.
+ *
+ * Only the hash of the bytes on disk is taken: nothing is written to git.
+ * Through the filters, git runs the user's clean program in the sandbox.
+ */
+static int ws_git_hash_of_file(const char *rel, int through_filters, char *hash, char *blob, size_t sz)
+{
+ char q[1100], qf[1300], qb[1500], spec[1400], cmd[3400], *out;
+ int status = 0, answered;
+
+ if (WPE_FMT_WHOLE(spec, "%s:./%s", ck_ref, rel) != WPE_FMT_OK) return -1;
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_quote_whole(qf, sizeof qf, rel) != 0 ||
+     ws_quote_whole(qb, sizeof qb, spec) != 0) return -1;
+ if (through_filters) {
+  if (ws_git_fmt(cmd, sizeof cmd,
+                 "cd %s && echo hash=$(" WS_GIT_WORD " hash-object -- %s 2>/dev/null) && "
+                 "echo blob=$(" WS_GIT_WORD " rev-parse -q --verify %s 2>/dev/null)", q, qf, qb) != WPE_FMT_OK) return -1;
+ } else {
+  if (ws_git_fmt(cmd, sizeof cmd,
+                 "cd %s && echo hash=$(" WS_GIT_WORD " hash-object --no-filters -- %s 2>/dev/null) && "
+                 "echo blob=$(" WS_GIT_WORD " rev-parse -q --verify %s 2>/dev/null)", q, qf, qb) != WPE_FMT_OK) return -1;
+ }
+ out = ws_git_run(cmd, &status, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE);
+ answered = status == 0 && ws_line_value(out, "hash=", hash, sz) == 0 && ws_line_value(out, "blob=", blob, sz) == 0;
+ free(out);
+ return answered ? 0 : -1;
+}
+
+/**
+ * ws_changed_file_is_untouched - Do the bytes on disk hold what the checkpoint held?
+ * @rel: the file, relative to the workspace.
+ * Return: 1 only when they do; 0 when they differ or could not be compared.
+ *
+ * The raw bytes are compared first, whatever attribute names the file.  A
+ * file whose raw bytes differ is still the same when the conversion git
+ * stores a file through (line ends) gives the checkpoint's blob and no
+ * filter program is named for it.
+ */
+static int ws_changed_file_is_untouched(const char *rel)
+{
+ char hash[WS_OBJECT_ID_ROOM], blob[WS_OBJECT_ID_ROOM];
+
+ if (ws_git_hash_of_file(rel, 0, hash, blob, sizeof hash) != 0) return 0;
+ if (blob[0] && strcmp(hash, blob) == 0) return 1;
+ if (ws_git_names_filter(rel)) return 0;
+ if (ws_git_hash_of_file(rel, 1, hash, blob, sizeof hash) != 0) return 0;
+ return blob[0] && strcmp(hash, blob) == 0;
+}
+
+/**
+ * ws_row_when_filter_hides_change - Give a changed file a row when git's diff shows no change.
+ * @c/@n/@cap: the changeset; @path: the file as the review names it; @rel: relative to the workspace.
+ *
+ * What the user gets: the list of changed files comes from the files' own
+ * stamps, not from a diff taken through the user's filters or diff drivers
+ * (a program the run rewrote could print the old text for any file it
+ * covers).  A file whose stamps changed and whose diff is empty is dropped
+ * only when its raw bytes are the checkpoint's; otherwise it is a row that
+ * says which setting hides the difference.
+ */
+static void ws_row_when_filter_hides_change(ws_change **c, int *n, int *cap, const char *path, const char *rel)
+{
+ if (ws_changed_file_is_untouched(rel)) return;
+ if (ws_git_names_filter(rel))
+  ws_row_of_unread_git_edit(c, n, cap, path, WS_NO_DIFFERENCE);
+ else
+  ws_row_of_unread_git_edit(c, n, cap, path, WS_NO_DIFFERENCE_DRIVER);
 }
 
 static void ws_collect_git_edits(ws_change **c, int *n, int *cap)
 {
  char **names, q[1100], cmd[2800];
- int nn, i;
+ int nn, i, rows_before;
  char args[300];
- snprintf(args, sizeof args, "diff --relative --name-only -z %s -- .", ck_ref);
+ snprintf(args, sizeof args, "diff-files --relative --name-only -z -- .");
  if (ws_git_list(args, &names, &nn) != 0) {
   wpe_ai_trace("changeset git edit list failed dir=%s", ck_dir);
   wpe_ckrec_unreached(ck_rec, WPE_CK_NOW, WPE_CK_WHY_TOOL, ck_dir, NULL);
@@ -1713,21 +2292,23 @@ static void ws_collect_git_edits(ws_change **c, int *n, int *cap)
  for (i = 0; i < nn; i++) {
   char qf[1300], *d;
   const char *rel = ws_workspace_rel(names[i]);
-  if (!rel || ws_hidden_path(rel)) continue;
+  if (!rel || wpe_own_path_passes(ck_dir, rel)) continue;
   /* -U0: no context, so a hunk starts at the first line the run changed.
      With git's default three context lines the hunk starts three lines above
      it, and both the row and the jump it registers then point at a line the
      run never touched. */
   if (ws_quote_whole(qf, sizeof qf, rel) != 0 ||
-      WPE_FMT_WHOLE(cmd,
-                    "cd %s && git --literal-pathspecs diff -U0 --relative %s -- %s 2>/dev/null",
-                    q, ck_ref, qf) != WPE_FMT_OK) {
-   ws_row_of_unread_git_edit(c, n, cap, names[i]);
+      ws_git_fmt(cmd, sizeof cmd,
+                 "cd %s && " WS_GIT_WORD " --literal-pathspecs diff -U0 %s --relative %s -- %s 2>/dev/null",
+                 q, wpe_contain_git_diff_flags(), ck_ref, qf) != WPE_FMT_OK) {
+   ws_row_of_unread_git_edit(c, n, cap, names[i], WS_CHANGED_UNREAD);
    continue;
   }
-  d = wpe_ai_run_capture_git(cmd);
+  d = ws_git_run(cmd, NULL, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE);
+  rows_before = *n;
   ws_changes_from_gitdiff(d ? d : "", names[i], c, n, cap);
   free(d);
+  if (*n == rows_before) ws_row_when_filter_hides_change(c, n, cap, names[i], rel);
  }
  wpe_ai_free_list(names, nn);
 }
@@ -1746,7 +2327,7 @@ static int ws_verdict_is_hidden(const WpeCkVerdict *v)
  const char *rel;
  if (v->image != WPE_CK_NO_IMAGE) return 0;
  rel = ws_workspace_rel(v->path);
- return rel && ws_hidden_path(rel);
+ return rel && wpe_own_path_passes(ck_dir, rel);
 }
 
 /**
@@ -1873,6 +2454,9 @@ static void ws_collect_git_new_files(ws_change **c, int *n, int *cap)
  for (i = 0; i < nv; i++) ws_rows_of_verdict(c, n, cap, &v[i]);
 }
 
+static void ws_hash_review_guard(void);
+static void ws_hash_rows_add(ws_change **c, int *n, int *cap);
+
 /**
  * ws_collect_changes - Build the review's rows from the record.
  * @c/@n: receive the rows.
@@ -1887,10 +2471,12 @@ static int ws_collect_changes(ws_change **c, int *n)
  int cap = 0;
  *c = NULL; *n = 0;
  ws_sentences_forget();
+ ws_hash_review_guard();               /* before the first git of the review: does the run steer git? */
  if (ck_mode == WS_CK_GIT) {
   ws_record_side_git();
   ws_collect_git_edits(c, n, &cap);
   ws_collect_git_new_files(c, n, &cap);
+  ws_hash_rows_add(c, n, &cap);
  } else if (ck_mode == WS_CK_SNAPSHOT) ws_collect_snapshot(c, n, &cap);
  return *n;
 }
@@ -1902,27 +2488,297 @@ static void ws_free_changes(ws_change *c, int n)
  free(c);
 }
 
+/* ---- what a listed file was when the review read it ---------------------------------------
+   The review reads each listed file (a streamed digest, what it is, its executable bit) before
+   its row's diff is built and again after, and builds again when they differed, so a file that is being written is said and never
+   committed.  `c` reads each file once more, copies those bytes into the stage and compares
+   them with what the review recorded: what the commit holds is what the review showed. */
+static const char *ws_path_under_root(const char *path, const char *root);
+
+#define WS_ROW_READ_TRIES   3
+#define WS_ID_READ_WHAT     "listed file"
+#define WS_DIGEST_CHUNK     65536
+
+/**
+ * ws_ident_digest_fd - Digest what is left of a descriptor, a block at a time.
+ * @fd: an open regular file; @id: receives the digest.
+ * Return: 0, or -1 when a read failed.
+ *
+ * What the user gets: a file of any size is identified without being held in memory.
+ */
+static int ws_ident_digest_fd(int fd, WsIdent *id)
+{
+ unsigned char buf[WS_DIGEST_CHUNK];
+ WpeRunHashStream s;
+ ssize_t got;
+
+ wpe_runhash_stream_begin(&s);
+ for (;;) {
+  got = read(fd, buf, sizeof buf);
+  if (got < 0 && errno == EINTR) continue;
+  if (got < 0) return -1;
+  if (got == 0) break;
+  wpe_runhash_stream_add(&s, buf, (size_t)got);
+ }
+ wpe_runhash_stream_hex(&s, id->sha);
+ return 0;
+}
+
+/**
+ * ws_ident_look_same - Is this still the object, untouched, the identity recorded?
+ * @id: what the review recorded; @now: a look made just now.
+ *
+ * What the user gets: a file written and put back between two reads of it still differs here,
+ * because its status-change time is set by the kernel and no writer can restore it.  The one
+ * owner of such judgements (we_seen.c) answers.
+ */
+static int ws_ident_look_same(const WsIdent *id, const WpeSeen *now)
+{
+ return wpe_seen_judge_untouched(&id->seen, now) == WPE_SEEN_SAME;
+}
+
+/**
+ * ws_ident_of_link - The identity of a link: a digest of where it points.
+ * @full: the link's path; @id: receives the identity.
+ */
+static void ws_ident_of_link(const char *full, WsIdent *id)
+{
+ char target[WPE_PATH_SIZE];
+ WpeSeen after;
+ ssize_t len;
+
+ if (wpe_seen_look_name(full, 0, &id->seen) != 0) {
+  id->what = WS_ID_OTHER;
+  return;
+ }
+ len = readlink(full, target, sizeof target);
+ if (len < 0 || (size_t)len >= sizeof target) {
+  id->what = WS_ID_OTHER;
+  return;
+ }
+ id->what = WS_ID_LINK;
+ wpe_runhash_sha256_hex(target, (size_t)len, id->sha);
+ if (wpe_seen_look_name(full, 0, &after) != 0 || !ws_ident_look_same(id, &after)) id->what = WS_ID_CHANGING;
+}
+
+/**
+ * ws_ident_take - Read one listed file and say what it is now.
+ * @full: the file's path; @id: receives the identity; @size: receives a file's size.
+ *
+ * What the user gets: a file, a link and a removal are the three things a commit can hold;
+ * anything else (a folder, a pipe) is said, and not committed.
+ */
+static void ws_ident_take(const char *full, WsIdent *id, size_t *size)
+{
+ WpeReadAsk ask = WPE_READ_ASK_SCAN_NOFOLLOW(WS_ID_READ_WHAT);
+ WpeReadOutcome o;
+ WpeSeen after;
+ int fd;
+
+ memset(id, 0, sizeof *id);
+ *size = 0;
+ fd = wpe_read_open(full, &ask, &o);
+ if (fd >= 0) {
+  (void)wpe_seen_look_fd(fd, &id->seen);
+  id->what = ws_ident_digest_fd(fd, id) == 0 ? WS_ID_FILE : WS_ID_CHANGING;
+  if (wpe_seen_look_fd(fd, &after) != 0 || !ws_ident_look_same(id, &after)) id->what = WS_ID_CHANGING;   /* written while it was read */
+  id->exec = (o.mode & S_IXUSR) != 0;
+  *size = (size_t)o.size;
+  close(fd);
+ } else if (o.why == WPE_READ_IS_A_LINK) ws_ident_of_link(full, id);
+ else if (wpe_read_outcome_missing(&o)) id->what = WS_ID_GONE;
+ else id->what = WS_ID_OTHER;
+}
+
+/** ws_ident_same - Is this the identity the review recorded? */
+static int ws_ident_same(const WsIdent *a, const WsIdent *b)
+{
+ if (a->what != b->what) return 0;
+ if (a->what == WS_ID_GONE || a->what == WS_ID_OTHER) return 1;
+ if (!ws_ident_look_same(b, &a->seen)) return 0;   /* b is what was recorded, a is the look now */
+ return a->exec == b->exec && strcmp(a->sha, b->sha) == 0;
+}
+
+/** What the review recorded of one listed file, by the path its rows name it by. */
+typedef struct { char *path; WsIdent id; } WsIdRow;
+static WsIdRow *ws_ids;
+static int      ws_ids_n;
+
+/** ws_ids_forget - Let go of what the review recorded of the files it listed. */
+static void ws_ids_forget(void)
+{
+ int i;
+
+ for (i = 0; i < ws_ids_n; i++) free(ws_ids[i].path);
+ free(ws_ids);
+ ws_ids = NULL;
+ ws_ids_n = 0;
+}
+
+/**
+ * ws_id_of - What the review recorded of a file.
+ * @path: the path its rows name it by.
+ * Return: the record, or NULL when the file was not listed (or none was taken).
+ */
+static const WsIdent *ws_id_of(const char *path)
+{
+ int i;
+
+ for (i = 0; i < ws_ids_n; i++)
+  if (strcmp(ws_ids[i].path, path) == 0) return &ws_ids[i].id;
+ return NULL;
+}
+
+/**
+ * ws_path_on_disk - The path of a listed file on the disk.
+ * @path: the path its rows name it by; @full/@sz: receive it.
+ * Return: 0, or -1 when the file is not below the workspace or the path does not fit.
+ */
+static int ws_path_on_disk(const char *path, char *full, size_t sz)
+{
+ const char *rel = ws_path_under_root(path, ck_dir);
+
+ if (rel == path) return -1;
+ return wpe_path_join(full, sz, ck_dir, rel) == 0 ? 0 : -1;
+}
+
+/**
+ * ws_ids_note - Read one listed file and record what it is, once.
+ * @path: the path its rows name it by.
+ * Return: 0, or -1 out of memory.
+ *
+ * A file that is not below the workspace has no identity a commit can be made from, and `c` says so.
+ */
+static int ws_ids_note(const char *path)
+{
+ char full[WPE_PATH_SIZE];
+ WsIdRow *grown;
+ size_t size;
+
+ if (ws_id_of(path)) return 0;
+ grown = realloc(ws_ids, (size_t)(ws_ids_n + 1) * sizeof *grown);
+ if (!grown) return -1;
+ ws_ids = grown;
+ ws_ids[ws_ids_n].path = ws_strdup(path);
+ if (!ws_ids[ws_ids_n].path) return -1;
+ if (ws_path_on_disk(path, full, sizeof full) != 0) {
+  memset(&ws_ids[ws_ids_n].id, 0, sizeof ws_ids[ws_ids_n].id);
+  ws_ids[ws_ids_n].id.what = WS_ID_OTHER;
+ } else ws_ident_take(full, &ws_ids[ws_ids_n].id, &size);
+ ws_ids_n++;
+ return 0;
+}
+
+/**
+ * ws_review_idents - Record what every listed file is, for the commit `c` makes later.
+ * @c/@n: the rows just built.
+ */
+static void ws_review_idents(const ws_change *c, int n)
+{
+ int i;
+
+ ws_ids_forget();
+ for (i = 0; i < n; i++)
+  if (ws_ids_note(c[i].path) != 0) break;
+}
+
+/**
+ * ws_ids_cover - Do the recorded files and the rows name the same paths?
+ * @c/@n: the rows just built.
+ * Return: 1 when every row's path was recorded and nothing else was, else 0.
+ *
+ * What the user gets: a file the rows name that was not read before their diffs were built
+ * is never taken as reviewed.
+ */
+static int ws_ids_cover(const ws_change *c, int n)
+{
+ int i, j;
+
+ for (i = 0; i < n; i++)
+  if (!ws_id_of(c[i].path)) return 0;
+ for (i = 0; i < ws_ids_n; i++) {
+  for (j = 0; j < n; j++)
+   if (strcmp(ws_ids[i].path, c[j].path) == 0) break;
+  if (j == n) return 0;
+ }
+ return 1;
+}
+
+/**
+ * ws_ids_mark_unread - Mark every row's file that was not read before its diff as changing.
+ * @c/@n: the rows just built.
+ *
+ * The last try of the review: such a file has no identity the commit can vouch for, so `c`
+ * says it and commits nothing of it.
+ */
+static void ws_ids_mark_unread(const ws_change *c, int n)
+{
+ int i;
+
+ for (i = 0; i < n; i++) {
+  if (ws_id_of(c[i].path)) continue;
+  if (ws_ids_note(c[i].path) != 0) return;
+  memset(&ws_ids[ws_ids_n - 1].id, 0, sizeof ws_ids[ws_ids_n - 1].id);
+  ws_ids[ws_ids_n - 1].id.what = WS_ID_CHANGING;
+ }
+}
+
+/**
+ * ws_review_idents_differ - Read every recorded file again and say whether any is not what was recorded.
+ * @final: the last try, which marks such a file as changing for good.
+ * Return: 1 when a file differs from what the review recorded of it, else 0.
+ *
+ * What the user gets: a file that is written while the review is built is never shown as one
+ * thing and committed as another; the review is built again, and a file that still changes
+ * after WS_ROW_READ_TRIES builds is said and not committed.
+ */
+static int ws_review_idents_differ(int final)
+{
+ char full[WPE_PATH_SIZE];
+ WsIdent now;
+ size_t size;
+ int i, differ = 0;
+
+ for (i = 0; i < ws_ids_n; i++) {
+  if (ws_ids[i].id.what == WS_ID_OTHER || ws_path_on_disk(ws_ids[i].path, full, sizeof full) != 0) continue;
+  ws_ident_take(full, &now, &size);
+  if (ws_ident_same(&now, &ws_ids[i].id)) continue;
+  differ = 1;
+  if (!final) continue;
+  memset(&ws_ids[i].id, 0, sizeof ws_ids[i].id);
+  ws_ids[i].id.what = WS_ID_CHANGING;
+ }
+ return differ;
+}
+
 /* The most a file reloaded into a window may hold, in bytes. */
 #define WS_RELOAD_MAX 4000000
 
 /**
  * ws_window_take_text - Put `text` in the window's buffer.
- * @w: an open file window; @text: the complete new content.
+ * @w: an open file window; @text: the complete new content; @on_disk: 1 when
+ * @text is the bytes the file holds on the disk now, 0 when it is text the
+ * window holds only.
  *
  * Takes no undo step of its own: the lines that differ are one change for
  * Ctrl-U, inside the step the caller opened when it opened one, so a write
  * and the hook's reformatting that follows are one Ctrl-U.  The cursor is
- * kept on a line that still exists and the window is marked modified, so the
- * user is asked before losing the new text.  The caller shows the window.
+ * kept on a line that still exists.  Text only the window holds marks it
+ * modified, so the user is asked before losing it; the bytes the file holds
+ * on the disk leave the window saved, so an apply, a put-back or a revert
+ * that the editor itself wrote does not make the editor write a recovery
+ * file of a window that is the file, nor refuse the next `c` as unsaved.
+ * The undo step is kept either way.  The caller shows the window.
  */
-static void ws_window_take_text(FENSTER *w, const char *text)
+static void ws_window_take_text(FENSTER *w, const char *text, int on_disk)
 {
  BUFFER *b = e_window_text(w);
 
  if (e_eol_replace_all(b, text, E_BUFFER_STEP_NEW, E_EOL_ROWS) == E_BUFFER_NOMEM)
   wpe_buffer_say_nomem(b, "the new text");
  e_buffer_cursor_set(b, b->b.y, b->b.x);
- w->save++;
+ if (on_disk) w->save = 0;
+ else         w->save++;
 }
 
 /**
@@ -1933,25 +2789,33 @@ static void ws_window_take_text(FENSTER *w, const char *text)
  * the user had after a tool rewrote the file or a changeset revert restored
  * it, and the lines the file kept have their breakpoints and block.  The new
  * text is shown at once, or when the box in the way closes.
+ * @on_disk: 1 when the file was written by the editor itself and the window now shows exactly its
+ * bytes (see ws_window_take_text).
  * Return: 1 when the file was read and shown, 0 when it could not be read
  * (the buffer is then left untouched and no undo step is taken).
  */
-static int ws_window_reload_undoable(FENSTER *w, const char *path)
+static int ws_window_reload_undoable(FENSTER *w, const char *path, int on_disk)
 {
  char *text = ws_read_file(path, WS_RELOAD_MAX);
  if (!text) return 0;
- ws_window_take_text(w, text);
+ ws_window_take_text(w, text, on_disk);
  e_window_show_replaced_text(w);
  free(text);
  return 1;
 }
 
-/* Reload an open window from disk (after a revert) with one undo snapshot. */
+/**
+ * ws_reload_window - Show an open window the bytes the editor itself just wrote to its file.
+ * @f: any window of the editor; @path: the file.
+ *
+ * Used by the apply of a hook's change, its put-back and the revert: the window then holds the disk's
+ * bytes, one undo step takes the text back, and the window counts as saved.
+ */
 static void ws_reload_window(FENSTER *f, const char *path)
 {
  FENSTER *w = ws_find_window(f, path);
  if (!w) return;
- ws_window_reload_undoable(w, path);
+ ws_window_reload_undoable(w, path, 1);
 }
 
 /**
@@ -2194,6 +3058,36 @@ int wpe_ai_scope_read_dirs(char ***out)
  return nkeep;
 }
 
+static int ws_marks_run(int op, const char *gitdir, const char *paths, size_t len, char **out, size_t *outlen);
+
+/* The kind of journal record the apply of the hooks' changes writes (we_journal.h). */
+#define WS_APPLY_KIND "apply"
+
+/**
+ * wpe_ai_contain_places_register - Give the containment owner the places it
+ * cannot find by itself.
+ *
+ * What the user gets: a command in a sandbox sees the folders granted for
+ * reading and never the editor's own state folder (the saved conversations),
+ * even when a workspace or a grant holds it.  The owner of the sandbox links
+ * without this file, so the places are handed to it here.
+ */
+void wpe_ai_contain_places_register(void)
+{
+ WpeOwnDir own;
+ WpeWriteOutcome o;
+ /* Every kind of record is registered before the state folder is set: no replay can run before it is,
+    so a record of the apply is never met by an editor that does not know the kind. */
+ (void)wpe_journal_kind(WS_APPLY_KIND, wpe_ai_apply_replay);
+ wpe_contain_grants_set(wpe_ai_scope_read_dirs);
+ wpe_gitwatch_index_runner_set(ws_marks_run);    /* the watch asks the editor's git about an index it cannot read */
+ /* made when missing: what a command leaves in git's places is held aside in it */
+ if (wpe_own_dir(WPE_OWN_STATE, NULL, WPE_OWN_MAKE, &own, &o) == 0)
+  wpe_contain_state_set(own.path);
+ else
+  wpe_contain_state_set(NULL);
+}
+
 /**
  * wpe_ai_scope_folder_of - The folder a "Yes for this folder" answer would grant.
  * @path: what the model read, as it named it; @dir/@sz: receive the folder,
@@ -2316,6 +3210,8 @@ static int ws_protect_start_folder(int where, int access, const char *rpath)
  return where;
 }
 
+static int ws_ask_git_about_write(const char *rroot, const char *rpath);
+
 /**
  * wpe_ai_scope_judge - Where does a path land for a read or a write: inside, granted or outside?
  * @f: any window of the editor; @path: the file, as the model named it;
@@ -2350,6 +3246,7 @@ int wpe_ai_scope_judge(FENSTER *f, const char *path, int access, char *real, siz
  const char *lexical, *rp, *pp;
  int where, ngrants = 0;
  if (real && sz) real[0] = '\0';
+ wpe_path_git_ask_set(ws_ask_git_about_write);   /* the one answerer for a repository's hooks (path.c reads no config) */
  if (!root || !path) { free(root); return WPE_SCOPE_INSIDE; }
  rp = ws_absolute_unfolded(root, rootabs, sizeof rootabs);
  pp = ws_absolute_unfolded(path, pathabs, sizeof pathabs);
@@ -2412,7 +3309,7 @@ int wpe_ai_reload_open_window(FENSTER *f, const char *path)
  const char *full = ws_absolute_path(path, abs, sizeof abs);
  FENSTER *w = ws_find_window(f, full);
  if (!w) return 0;
- return ws_window_reload_undoable(w, full);
+ return ws_window_reload_undoable(w, full, 0);
 }
 
 /**
@@ -2447,7 +3344,7 @@ int wpe_ai_window_take_file(FENSTER *w, const char *path)
 {
  char *text = ws_read_file(path, WS_RELOAD_MAX);
  if (!text) return 0;
- ws_window_take_text(w, text);
+ ws_window_take_text(w, text, 0);
  free(text);
  return 1;
 }
@@ -2489,10 +3386,11 @@ int wpe_ai_window_hook_copy(FENSTER *w, char *tmp, size_t sz)
  char name[600], *full;
  WpeWriteOutcome o;
  if (!ws_is_real_file_window(w)) return 0;
- snprintf(name, sizeof name, ".ai-hook-%ld-%s", (long)getpid(), w->datnam);
+ snprintf(name, sizeof name, WPE_OWN_FMT_HOOK, (long)getpid(), w->datnam);
  full = e_mkfilename(w->dirct, name);
  if (!full) return 0;
  if (strlen(full) >= sz) { free(full); return 0; }
+ wpe_own_made(full);         /* the review hides this copy, and only this one */
  if (wpe_write_copy(w, full, &o) != 0) {
   int err = o.err;
   ws_write_failed(w, "write the post-edit copy of", full, err);
@@ -2534,69 +3432,113 @@ static int ws_revert_failed(FENSTER *f, const char *what, const char *path, cons
 #define WS_OUTSIDE_WORKSPACE "it is outside the workspace"
 #define WS_NOT_RUN_CREATED   "the run did not create it"
 #define WS_NAME_TOO_LONG     "its name is too long to hand to the shell whole"
+#define WS_LINK_TARGET_BAD   "git's copy of the link holds no usable target"
+static int ws_take_away_snapshot(FENSTER *f, const char *path);
 /* The longest sentence the write owner says about a revert. */
 #define WS_REVERT_SENTENCE_MAX WPE_WRITE_SENTENCE_MAX
 
+/* The conversions of a file's attributes (line ends, and a smudge program of the user's), the second
+   way git hands a stored file back; the first is the stored bytes as they are. */
+#define WS_GIT_CAT_CONVERTED "--filters"
+
 /**
- * ws_revert_command - The shell command that removes one file a git-mode run created.
- * @cmd/@sz: the command; @rel: the file, relative to the workspace.
+ * ws_git_names_filter - Do the attributes of this file name a filter program?
+ * @rel: the file, relative to the workspace.
+ * Return: 1 when a filter driver is set for it (or git could not be asked), 0 when none is.
  *
- * The only shell command a revert still runs: a file the run created is taken
- * away, and git has no before image of it.  A file that existed is put back by
- * ws_restore_before_image, never by a command that would make a new inode.
- * The workspace and the file name are quoted whole or not at all, and the
- * command is built whole or not at all, so a revert never acts on a name
- * other than the one the review listed.
- * Return: 0 with @cmd ready to run, -1 when it could not be built whole.
+ * What the user gets: a restore never runs a program a command could have
+ * rewritten.  A filter's smudge side can source scripts of the workspace, so
+ * the run can make `r` write what it likes.  Asking costs one git run, and
+ * "could not ask" is answered as "a filter", the side that writes nothing of
+ * the run's making.
  */
-static int ws_revert_command(char *cmd, size_t sz, const char *rel)
+static int ws_git_names_filter(const char *rel)
 {
- char q[1100], qf[1300];
- if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_quote_whole(qf, sizeof qf, rel) != 0)
+ char q[1100], qr[1300], cmd[2800], *out;
+ int status = 0, names;
+
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_quote_whole(qr, sizeof qr, rel) != 0 ||
+     ws_git_fmt(cmd, sizeof cmd, "cd %s && " WS_GIT_WORD " --literal-pathspecs check-attr filter -- %s 2>/dev/null",
+                q, qr) != WPE_FMT_OK) return 1;
+ out = ws_git_run(cmd, &status, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE);
+ names = status != 0 || !out || (!strstr(out, WS_ATTR_UNSPECIFIED) && !strstr(out, WS_ATTR_UNSET));
+ free(out);
+ return names;
+}
+
+/* The restore line, in one start with the store read-only (so nothing can change between its steps):
+   1. the stored bytes of the file, named by the id the checkpoint's commit gives (`cat-file blob`);
+   2. those bytes hashed as they are (`hash-object --no-filters`) and compared with that id: a mismatch is
+      status WS_STORE_DAMAGED and nothing more runs;
+   3. only for a converted restore, the conversions of the file's attributes (line ends, a smudge
+      program of the user's), through the same name.  The hash is of the bytes git stores, never of the
+      converted bytes, so a file with a line-end conversion passes. */
+#define WS_STORE_BEFORE   "before"
+#define WS_STORE_AFTER    "after"
+#define WS_STORE_DAMAGED_FMT "the editor's copy of %s from before the run is damaged. Nothing was written."
+#define WS_STORE_FLIP_FRAGMENT \
+ "printf '\\377' | dd of=\"$" WS_ROOM_OUT_VAR "/" WS_STORE_BEFORE "\" bs=1 count=1 conv=notrunc 2>/dev/null && "
+#define WS_SHOW_LINE_RAW \
+ "cd %s && ID=$(" WS_GIT_WORD " rev-parse --verify %s 2>/dev/null) && [ -n \"$ID\" ] && " \
+ WS_GIT_WORD " cat-file blob \"$ID\" 2>&1 >\"$" WS_ROOM_OUT_VAR "/" WS_STORE_BEFORE "\" && %s" \
+ "H=$(" WS_GIT_WORD " hash-object --no-filters -t blob -- \"$" WS_ROOM_OUT_VAR "/" WS_STORE_BEFORE "\") && " \
+ "{ [ \"$H\" = \"$ID\" ] || exit 97; }"
+#define WS_SHOW_LINE_CONVERTED \
+ WS_SHOW_LINE_RAW " && " WS_GIT_WORD " cat-file " WS_GIT_CAT_CONVERTED " %s 2>&1 >\"$" WS_ROOM_OUT_VAR "/" WS_STORE_AFTER "\""
+
+/**
+ * ws_git_show_line - Build the restore line of one file.
+ * @cmd/@n: receive it; @rel: the file; @raw: 1 for the stored bytes as they are, 0 through the conversions.
+ * Return: 0, or -1 when a name does not fit or there is no git.
+ */
+static int ws_git_show_line(char *cmd, size_t n, const char *rel, int raw)
+{
+ char q[1100], spec[1300], qs[2700];
+ const char *flip = getenv(WS_STORE_FLIP_ENV) ? WS_STORE_FLIP_FRAGMENT : "";
+
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || WPE_FMT_WHOLE(spec, "%s:./%s", ck_ref, rel) != WPE_FMT_OK ||
+     ws_quote_whole(qs, sizeof qs, spec) != 0)
   return -1;
- if (wpe_fmt_whole(cmd, sz, "cd %s && rm -f -- %s 2>&1", q, qf) != WPE_FMT_OK)
-  return -1;
- return 0;
+ if (raw)
+  return ws_git_fmt(cmd, n, WS_SHOW_LINE_RAW, q, qs, flip) == WPE_FMT_OK ? 0 : -1;
+ return ws_git_fmt(cmd, n, WS_SHOW_LINE_CONVERTED, q, qs, flip, qs) == WPE_FMT_OK ? 0 : -1;
 }
 
 /**
- * ws_git_show - Fetch a file's content as the checkpoint's git ref holds it.
- * @rel: the file, relative to the workspace; @buf/@len: receive the malloc'd
+ * ws_git_show_checked - Fetch a file's content as the checkpoint's git ref holds it, after checking the stored bytes.
+ * @rel: the file, relative to the workspace; @raw: 1 for the stored bytes as
+ * they are, 0 through the file's conversions; @buf/@len: receive the malloc'd
  * bytes and their count; @reason/@rsz: receive git's own sentence on failure.
- * Return: 0 with the content, -1 when git refused or the content could not be read.
+ * Return: 0 with the content, -1 when git refused, the stored bytes are not
+ * the bytes of their name, or the content could not be read.
  *
  * What the user gains: the before image comes from git, byte for byte, and
  * goes back into the very file through the write owner, so the file keeps its
- * inode, its other names and its bits.  The content goes through a file in
- * the run's private folder (made by mkstemp, so its name is never a known
- * one) and not through the command's captured text, which is cut short and
- * holds no NUL byte.
+ * inode, its other names and its bits; and a copy that was changed under its
+ * name is never written to the project (it is refused with a sentence).  The
+ * content goes through a file in the start's own room and not through the
+ * command's captured text, which is cut short and holds no NUL byte.
  */
-static int ws_git_show(const char *rel, char **buf, size_t *len, char *reason, size_t rsz)
+static int ws_git_show_checked(const char *rel, int raw, char **buf, size_t *len, char *reason, size_t rsz)
 {
- char file[WPE_PATH_SIZE + 24], q[1100], spec[1300], qs[2700], qf[1300], leaf[WS_LEAF_MAX];
  char cmd[4200], *out;
- WpeReadOutcome ro;
+ WsGitRoom use;
+ WsRoomAnswer ans;
  int status = 0;
+
  *buf = NULL; *len = 0;
- if (ws_run_temp_file(WS_GIT_SHOW_STEM, file, sizeof file, leaf, sizeof leaf) != 0) {
-  snprintf(reason, rsz, "%s", strerror(errno));
-  return -1;
- }
- if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_quote_whole(qf, sizeof qf, file) != 0 ||
-     WPE_FMT_WHOLE(spec, "%s:./%s", ck_ref, rel) != WPE_FMT_OK ||
-     ws_quote_whole(qs, sizeof qs, spec) != 0 ||
-     WPE_FMT_WHOLE(cmd, "cd %s && git --literal-pathspecs show %s 2>&1 >%s",
-                   q, qs, qf) != WPE_FMT_OK) {
-  wpe_write_own_remove(WPE_OWN_RUN, NULL, leaf);
+ if (ws_git_show_line(cmd, sizeof cmd, rel, raw) != 0) {
   snprintf(reason, rsz, "%s", WS_NAME_TOO_LONG);
   return -1;
  }
- out = wpe_ai_run_capture_git_status(cmd, &status);
- if (status != 0) ws_output_reason(out, status, reason, rsz);
- else *buf = ws_read_before_image(file, len, &ro);
+ ws_git_answer_use(&use, &ans, NULL);
+ ans.leaf = raw ? WS_STORE_BEFORE : WS_STORE_AFTER;
+ ans.whole_max = WPE_AI_BEFORE_IMAGE_MAX;
+ out = ws_git_run_with(cmd, &status, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE, &use);
+ if (status == WS_STORE_DAMAGED) snprintf(reason, rsz, WS_STORE_DAMAGED_FMT, rel);
+ else if (status != 0) ws_output_reason(out, status, reason, rsz);
+ else { *buf = ans.text; *len = ans.len; }
  free(out);
- wpe_write_own_remove(WPE_OWN_RUN, NULL, leaf);
  if (status == 0 && !*buf) snprintf(reason, rsz, "%s", "git's copy could not be read");
  return *buf ? 0 : -1;
 }
@@ -2715,36 +3657,54 @@ static int ws_git_entry_is_link(const char *rel)
  if (ws_quote_whole(q, sizeof q, ck_dir) != 0 ||
      WPE_FMT_WHOLE(spec, "./%s", rel) != WPE_FMT_OK ||
      ws_quote_whole(qs, sizeof qs, spec) != 0 ||
-     WPE_FMT_WHOLE(cmd, "cd %s && git --literal-pathspecs ls-tree %s -- %s 2>/dev/null",
-                   q, ck_ref, qs) != WPE_FMT_OK) return 0;
- out = wpe_ai_run_capture_git_status(cmd, &status);
+     ws_git_fmt(cmd, sizeof cmd, "cd %s && " WS_GIT_WORD " --literal-pathspecs ls-tree %s -- %s 2>/dev/null",
+                q, ck_ref, qs) != WPE_FMT_OK) return 0;
+ out = ws_git_run(cmd, &status, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE);
  yes = status == 0 && out && !strncmp(out, "120000", 6);
  free(out);
  return yes;
 }
 
 /**
- * ws_revert_by_checkout - Put one git entry back with git itself.
- * @f: any window of the editor; @path: the file; @rel: relative to the workspace.
+ * ws_remove_name - Take away the name the restore is about to put back.
+ * @path: the name (a link, or nothing).
+ * Return: 0 when the name is gone or was never there, -1 with errno.
  *
- * Used where the entry is a link, in git's ref or at the name now: a link has
- * no inode to keep and no bits to record, and a checkout replaces the entry
- * and never writes through a link, so a revert of a link, or of a file a link
- * took the place of, cannot reach what the link leads to.
- * Return: 0 when git put it back, -1 when it refused (git's sentence is said).
+ * The unlink acts on the name itself and never on what a link leads to, so a
+ * restore cannot reach a file outside the workspace through a link the run made.
  */
-static int ws_revert_by_checkout(FENSTER *f, const char *path, const char *rel)
+static int ws_remove_name(const char *path)
 {
- char q[1100], qf[1300], cmd[2800], reason[600], *out;
- int status = 0;
- if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_quote_whole(qf, sizeof qf, rel) != 0 ||
-     WPE_FMT_WHOLE(cmd, "cd %s && git --literal-pathspecs checkout %s -- %s 2>&1",
-                   q, ck_ref, qf) != WPE_FMT_OK)
-  return ws_revert_failed(f, "restore", path, WS_NAME_TOO_LONG);
- out = wpe_ai_run_capture_git_status(cmd, &status);
- if (status != 0) ws_output_reason(out, status, reason, sizeof reason);
- free(out);
- return status != 0 ? ws_revert_failed(f, "restore", path, reason) : 0;
+ return (unlink(path) != 0 && errno != ENOENT) ? -1 : 0;
+}
+
+/**
+ * ws_restore_link - Put a link back as the checkpoint held it, with the editor's own hands.
+ * @f: any window of the editor; @path: the name; @rel: relative to the workspace.
+ *
+ * What the user gets: `r` on a link restores the link itself, never what it
+ * leads to, and no git writes the work tree to do it.  The target comes from
+ * git's copy (a link's blob is its target), and the name is replaced by an
+ * unlink and a symlink, which never write through a link.
+ * Return: 0 when the link is back, -1 when it kept the change (the sentence is said).
+ */
+static int ws_restore_link(FENSTER *f, const char *path, const char *rel)
+{
+ char reason[600], *target, text[WPE_PATH_SIZE];
+ size_t len;
+
+ if (ws_git_show_checked(rel, 1, &target, &len, reason, sizeof reason) != 0)
+  return ws_revert_failed(f, "restore", path, reason);
+ if (memchr(target, '\0', len) || len == 0 || len >= WPE_PATH_SIZE) {
+  free(target);
+  return ws_revert_failed(f, "restore", path, WS_LINK_TARGET_BAD);
+ }
+ memcpy(text, target, len);
+ text[len] = '\0';
+ free(target);
+ if (ws_remove_name(path) != 0 || symlink(text, path) != 0)
+  return ws_revert_failed(f, "restore", path, strerror(errno));
+ return 0;
 }
 
 /**
@@ -2767,17 +3727,27 @@ static int ws_name_is_link(const char *path)
  */
 static int ws_take_away_git(FENSTER *f, const char *path, const char *rel)
 {
- WpeCkVerdict v;
- char cmd[2800], *out, reason[600];
- int status = 0;
- if (!wpe_ckrec_may_remove(ck_rec, path, &v)) return ws_revert_failed(f, "remove", path, WS_NOT_RUN_CREATED);
- if (!ws_folders_stay_in_tree(path)) return ws_revert_failed(f, "remove", path, WS_FOLDER_LINK);
- if (ws_revert_command(cmd, sizeof cmd, rel) != 0)
-  return ws_revert_failed(f, "remove", path, WS_NAME_TOO_LONG);
- out = wpe_ai_run_capture_git_status(cmd, &status);
- if (status != 0) ws_output_reason(out, status, reason, sizeof reason);
- free(out);
- return status != 0 ? ws_revert_failed(f, "remove", path, reason) : 0;
+ (void)rel;
+ return ws_take_away_snapshot(f, path);      /* the editor's own remove: no git form writes the work tree */
+}
+
+/**
+ * ws_say_restored_raw - Tell the user a restored file went back as git stores it.
+ * @f: any window of the editor; @path: the file.
+ *
+ * The file's attributes name a filter program, and no program runs in a
+ * restore: the stored bytes were written, so a file kept in another form in
+ * the work tree (a git-lfs pointer's content, a smudged text) is to be
+ * checked out by the user's own git.
+ */
+static void ws_say_restored_raw(FENSTER *f, const char *path)
+{
+ char line[1700];
+
+ if (WPE_FMT_WHOLE(line, "restored %s as git stores it: a filter of yours is named for it and was not run. "
+                   "Run `git checkout -- %s` yourself to apply it.", path, path) != WPE_FMT_OK)
+  return;
+ wpe_ai_pane_error(f, line);
 }
 
 /**
@@ -2794,14 +3764,18 @@ static int ws_restore_git(FENSTER *f, const char *path, const char *rel)
 {
  char reason[600], *text;
  size_t len;
- int rc;
+ int rc, raw;
  if (!ws_folders_stay_in_tree(path))
   return ws_revert_failed(f, "restore", path, WS_FOLDER_LINK);
- if (ws_git_entry_is_link(rel) || ws_name_is_link(path))
-  return ws_revert_by_checkout(f, path, rel);
- if (ws_git_show(rel, &text, &len, reason, sizeof reason) != 0)
+ if (ws_git_entry_is_link(rel))
+  return ws_restore_link(f, path, rel);
+ if (ws_name_is_link(path) && ws_remove_name(path) != 0)       /* a link where a file was: the link goes, never what it leads to */
+  return ws_revert_failed(f, "restore", path, strerror(errno));
+ raw = ws_git_names_filter(rel);
+ if (ws_git_show_checked(rel, raw, &text, &len, reason, sizeof reason) != 0)
   return ws_revert_failed(f, "restore", path, reason);
  rc = ws_restore_before_image(f, path, text, len);
+ if (rc == 0 && raw) ws_say_restored_raw(f, path);
  free(text);
  return rc;
 }
@@ -2984,211 +3958,3977 @@ static const char *ws_path_under_root(const char *path, const char *root)
  return path;
 }
 
-/* The words in the pane when the changeset's path list could not be written. */
-#define WS_PATHSPEC_WHAT "write the path list"
-
-/**
- * ws_pathspec_leaf - The name of this run's path list file.
- * @leaf/@sz: receive "changeset-<pid>.pathspec".
- */
-static void ws_pathspec_leaf(char *leaf, size_t sz)
-{
- snprintf(leaf, sz, "changeset-%ld.pathspec", (long)getpid());
-}
-
-/**
- * ws_pathspec_build - The changeset's paths, one per file, as git reads them.
- * @c/@n: the changeset on screen; @len: receives the byte count.
- * Return: the malloc'd list, NUL-terminated entries, or NULL when out of memory.
- *
- * Each file is listed once, by its path under the workspace root, and the NUL
- * ends each path so a name may hold anything a file name may.
- */
-static char *ws_pathspec_build(ws_change *c, int n, size_t *len)
-{
- char **done = NULL, *buf;
- int nd = 0, cap = 0, i;
- size_t total = 0, off = 0;
-
- for (i = 0; i < n; i++) {
-  if (ws_list_has(done, nd, c[i].path)) continue;        /* one file, one entry */
-  ws_list_push(&done, &nd, &cap, ws_strdup(c[i].path));
-  total += strlen(ws_path_under_root(c[i].path, ck_dir)) + 1;
- }
- buf = malloc(total ? total : 1);
- for (i = 0; buf && i < nd; i++) {
-  const char *rel = ws_path_under_root(done[i], ck_dir);
-  size_t rl = strlen(rel) + 1;
-  memcpy(buf + off, rel, rl);
-  off += rl;
- }
- wpe_ai_free_list(done, nd);
- *len = total;
- return buf;
-}
-
-/**
- * ws_write_pathspec - Write the changeset's paths for git to read.
- * @f: any window of the editor; @c/@n: the changeset on screen; @buf/@sz:
- * receives the list file's path.
- *
- * git reads the list through --pathspec-from-file, so the paths never meet a
- * shell and a changeset of any length is one command.  The list lives in the
- * run's private folder, named for this process, written new and private by
- * the owner of the editor's own files, and removed once git has read it.
- * Return: 0 with @buf filled, -1 when the list could not be written, said in
- * the pane like any other write the editor could not make; nothing of it
- * waits behind.
- */
-static int ws_write_pathspec(FENSTER *f, ws_change *c, int n, char *buf, size_t sz)
-{
- char leaf[WS_LEAF_MAX], *list;
- size_t len;
- WpeWriteOutcome o;
- int rc;
-
- ws_pathspec_leaf(leaf, sizeof leaf);
- list = ws_pathspec_build(c, n, &len);
- if (!list) { ws_write_failed(f, WS_PATHSPEC_WHAT, leaf, ENOMEM); return -1; }
- rc = wpe_write_own_bytes(WPE_OWN_RUN, NULL, leaf, list, len, &o);
- free(list);
- if (rc != 0) {
-  ws_write_failed(f, WS_PATHSPEC_WHAT, o.path[0] ? o.path : leaf, o.err ? o.err : EIO);
-  return -1;
- }
- if (wpe_path_copy(buf, sz, o.path) != 0) {
-  wpe_write_own_remove(WPE_OWN_RUN, NULL, leaf);
-  ws_write_failed(f, WS_PATHSPEC_WHAT, o.path, ENAMETOOLONG);
-  return -1;
- }
- return 0;
-}
-
 /* The words of the question "does this repository sign its commits with
    ssh?": git itself reads commit.gpgsign as a boolean (true, yes, on, 1, a
    bare key) and answers true or false, and names gpg.format. */
 #define WS_SIGN_SETTINGS_FMT \
- "cd %s && echo sign=$(git config --type=bool --get commit.gpgsign 2>/dev/null) && " \
- "echo format=$(git config --get gpg.format 2>/dev/null)"
+ "cd %s && echo sign=$(" WS_GIT_WORD " config --type=bool --get commit.gpgsign 2>/dev/null) && " \
+ "echo format=$(" WS_GIT_WORD " config --get gpg.format 2>/dev/null)"
 #define WS_SIGN_SSH_FORMAT "format=ssh"
 #define WS_SIGN_ON "sign=true"
 
 /**
- * ws_commit_signs_with_ssh - Does git sign this repository's commits with ssh?
+ * ws_commit_signing - How does git sign this repository's commits?
  * @q: the shell-quoted repository folder.
  *
- * Only a commit signed with ssh needs the agent's socket, so only then does
- * the commit keep it; every other commit and every stage runs without it.
- * Return: 1 when commit.gpgsign is true and gpg.format is ssh.
+ * Only a signed commit needs an agent, and which one decides what the commit
+ * is shown: the ssh agent's socket for ssh, gpg's folder and agent otherwise.
+ * Every other commit and every stage runs without any.
+ * Return: WPE_CONTAIN_SIGN_SSH, WPE_CONTAIN_SIGN_GPG or WPE_CONTAIN_SIGN_NONE.
  */
-static int ws_commit_signs_with_ssh(const char *q)
+static int ws_commit_signing(const char *q)
 {
  char cmd[1200], *out;
  int signs, ssh;
 
- if (WPE_FMT_WHOLE(cmd, WS_SIGN_SETTINGS_FMT, q) != WPE_FMT_OK) return 0;
- out = wpe_ai_run_capture_git(cmd);
- if (!out) return 0;
+ if (ws_git_fmt(cmd, sizeof cmd, WS_SIGN_SETTINGS_FMT, q) != WPE_FMT_OK) return WPE_CONTAIN_SIGN_NONE;
+ out = ws_git_run(cmd, NULL, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE);
+ if (!out) return WPE_CONTAIN_SIGN_NONE;
  signs = strstr(out, WS_SIGN_ON) != NULL;
  ssh = strstr(out, WS_SIGN_SSH_FORMAT) != NULL;
  free(out);
- return signs && ssh;
+ if (!signs) return WPE_CONTAIN_SIGN_NONE;
+ return ssh ? WPE_CONTAIN_SIGN_SSH : WPE_CONTAIN_SIGN_GPG;
 }
 
+/* ---- the user's hooks at `c`, in a private copy ------------------------------------------
+   The hooks run in the hooks form of the sandbox (we_contain.h): the work
+   tree and the git folder are both shown as overlays, writable, and dropped
+   when the run ends, so nothing a hook writes (the index, refs, reflogs,
+   state files like MERGE_HEAD, the stash, objects) reaches the real ones.
+   The run stages the listed files and makes the commit there, as the user's
+   own `git commit` would, and leaves three files in the run's scratch folder:
+   the tree HEAD held before the hooks' work (the listed bytes) and the tree
+   after, and, when they differ, what the hooks changed.  The editor reads
+   those, shows the changes as a diff made from the bytes themselves, and the
+   user chooses: apply the changes to the project (written by the editor's
+   own write owner) and commit them, or commit without them.  The real commit
+   is then made by the editor with hooks off, from the bytes the review
+   listed plus the changes the user chose. */
+
+/** One path of the commit: where it is on the disk and where the stage and git name it. */
+typedef struct {
+ char          *rel;        /* below the workspace: how the user's rows name it */
+ char          *top;        /* below the repository's top: how git names it */
+ char          *full;       /* the path on the disk, NULL for a file the hooks made */
+ const WsIdent *id;         /* what the review recorded, NULL for a file the hooks made */
+ int            gone;       /* the path is removed */
+ int            added;      /* a file git may refuse as ignored (not a tracked edit) */
+ int            left_out;   /* ignored by the user's .gitignore: not in the commit */
+} WsStageEntry;
+
+/** The stage: a held room and the paths the commit holds (made in the section "the stage" below). */
+typedef struct {
+ WpeContainRoom room;
+ WsStageEntry  *e;
+ int            n;
+ char           prefix[WPE_PATH_SIZE];
+ size_t         total;
+} WsStage;
+
+#define WS_COMMIT_LINE_MAX   200     /* the longest line shown whole */
+#define WS_HOOK_SAID_LINES   12      /* the most lines of a refusing hook's output shown in Messages */
+#define WS_HOOK_OUT_MAX      (2 * 1024 * 1024)   /* the most bytes of the hooks' changes the editor reads back */
+#define WS_HOOK_RESULT_MAX        ((size_t)8 << 20)   /* the most one answer of the hooks' run is read to */
+#define WS_COMMIT_SUFFIX_RAW      "raw"         /* git's raw difference of what the hooks left against the tree they started from, NUL separated */
+#define WS_COMMIT_SUFFIX_BLOBS    "blobs"       /* the old and new bytes of each changed file, as git cat-file prints them */
+#define WS_COMMIT_SUFFIX_MSG      "msg"         /* the message of the copy's commit, as the hooks left it */
+#define WS_MODE_PLAIN             0100644       /* git's mode of a plain file: the room's modes only make the editor refuse */
+#define WS_MODE_EXEC              0100755
+
+/** Where HEAD stands: the commit and its tree. */
+typedef struct {
+ char head[WS_OBJECT_ID_ROOM];
+ char tree[WS_OBJECT_ID_ROOM];
+ char parent[WS_OBJECT_ID_ROOM];
+ char sym[WPE_PATH_SIZE];
+ char prefix[WPE_PATH_SIZE];       /* the workspace's folder below the repository's top, "" at the top, with its slash */
+} WsCommitWhere;
+
+#define WS_COMMIT_WHERE_FMT \
+ "cd %s && echo head=$(" WS_GIT_WORD " rev-parse -q --verify HEAD 2>/dev/null) && " \
+ "echo tree=$(" WS_GIT_WORD " rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null) && " \
+ "echo parent=$(" WS_GIT_WORD " rev-parse -q --verify 'HEAD^' 2>/dev/null) && " \
+ "echo sym=$(" WS_GIT_WORD " symbolic-ref -q HEAD 2>/dev/null) && " \
+ "echo prefix=$(" WS_GIT_WORD " rev-parse --show-prefix 2>/dev/null)"
+/* The line the hooks run on.  Inside the copy: the tree the listed bytes make
+   (a private index, so the user's own index is not asked), then the user's own
+   stage and commit of those files, hooks on and signing off (the real commit
+   signs), then what the hooks left: the tree and, when it is not the first,
+   what changed between them with the old and new bytes of each file. */
+#define WS_OUT_HOOKRAW   "\"$" WS_ROOM_OUT_VAR "/" WS_COMMIT_SUFFIX_RAW "\""
+#define WS_OUT_HOOKBLOBS "\"$" WS_ROOM_OUT_VAR "/" WS_COMMIT_SUFFIX_BLOBS "\""
+#define WS_OUT_HOOKMSG   "\"$" WS_ROOM_OUT_VAR "/" WS_COMMIT_SUFFIX_MSG "\""
+#define WS_STAGE_FILE(leaf) "\"$" WS_ROOM_STAGE_VAR "/" leaf "\""
+/* The commit's own record of its hooks: git's trace of the commit (only the top process, not a git a
+   hook runs itself) is read for a hook that ran and exited non-zero, and one line is left for each.
+   What the editor reads is that file, never the commit's status: a commit that failed with no hook
+   refusing (a locked branch, no identity) leaves it empty. */
+#define WS_COMMIT_SUFFIX_TRACE "trace"
+#define WS_COMMIT_SUFFIX_HOOKEXIT "hookexit"
+#define WS_OUT_HOOKEXIT "\"$" WS_ROOM_OUT_VAR "/" WS_COMMIT_SUFFIX_HOOKEXIT "\""
+#define WS_HOOK_EXIT_AWK \
+ "awk '{ s = \"\"; i = \"\"; " \
+ "if (match($0, /\"sid\":\"[^\"]*\"/)) s = substr($0, RSTART + 7, RLENGTH - 8); " \
+ "if (match($0, /\"child_id\":[0-9]+/)) i = substr($0, RSTART + 11, RLENGTH - 11); " \
+ "if (s == \"\" || index(s, \"/\")) next; " \
+ "if ($0 ~ /\"event\":\"child_start\"/ && $0 ~ /\"child_class\":\"hook\"/) h[s \" \" i] = 1; " \
+ "else if ($0 ~ /\"event\":\"child_exit\"/ && h[s \" \" i] && $0 ~ /\"code\":-?[1-9]/) print \"1\" }'"
+/* Attributes off, as the no-attributes form of the editor's git has them: a file the hooks changed is
+   hashed as the bytes it holds, whatever a filter of the user's would store.  The words are the
+   containment owner's (wpe_contain_git_noattr_words), given to the line twice after the workspace. */
+#define WS_HOOK_NOATTR "%s"
+/* What the hooks start from, and what they leave (the stage is the room's `in/`, read-only here):
+   1 the reviewed bytes over the listed files, with the stage's modes (cp -p); 2 the removed paths
+   removed; 3 B, the tree the hooks start from: the copy's own index (its stat data kept) brought up to
+   the work tree, so the user's own untracked files and edits to unlisted files are in it already;
+   4 the user's own stage and commit of the listed files, hooks on, signing off, as literal pathspecs
+   (an option would export GIT_LITERAL_PATHSPECS into the hooks); 5 Y, what the hooks left: the copy's
+   index after the commit reset to B (--reset: a hook may have forged an entry, which a plain merge
+   refuses as not up to date; the matching stat data is kept), brought up to the
+   work tree, and its raw difference against B with the old and new bytes of each file; 6 the message
+   of the copy's commit.  The line ends with the status of step 4.
+   GIT_TRACE2_EVENT is exported into the hooks for the length of step 4 (and unset after it).  That is
+   harmless: the trace file is in the room's out/, read by nobody but the classifier's awk and dropped
+   with the room, and a hook that rewrote it could only change the one bit the classifier keeps. */
+#define WS_HOOKRUN_FMT \
+ "cd %s || exit 1; T=$(" WS_GIT_WORD " rev-parse --show-toplevel) || exit 1; cd \"$T\" || exit 1; " \
+ "I=$(" WS_GIT_WORD " rev-parse --path-format=absolute --git-path index) || exit 1; " \
+ "B=\"$" WS_ROOM_OUT_VAR "/B\"; Y=\"$" WS_ROOM_OUT_VAR "/Y\"; " \
+ "ET=$(" WS_GIT_WORD " hash-object -t tree /dev/null) || exit 1; " \
+ "cp -RPp \"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_TREE "/.\" . || exit 1; " \
+ "if [ -s " WS_STAGE_FILE(WS_STAGE_GONE_LIT) " ]; then " WS_GIT_WORD " rm -q -f --ignore-unmatch " \
+ "--pathspec-from-file=" WS_STAGE_FILE(WS_STAGE_GONE_LIT) " --pathspec-file-nul || exit 1; fi; " \
+ "if [ -e \"$I\" ]; then cp \"$I\" \"$B\" || exit 1; fi; " \
+ "GIT_INDEX_FILE=\"$B\" " WS_GIT_WORD " update-index -q --refresh; " \
+ "GIT_INDEX_FILE=\"$B\" " WS_HOOK_NOATTR WS_GIT_WORD " -c core.autocrlf=false add -A --ignore-errors; " \
+ "BT=$(GIT_INDEX_FILE=\"$B\" " WS_GIT_WORD " write-tree) || exit 1; " \
+ "export GIT_TRACE2_EVENT=\"$" WS_ROOM_OUT_VAR "/" WS_COMMIT_SUFFIX_TRACE "\"; " \
+ "{ [ ! -s " WS_STAGE_FILE(WS_STAGE_ADD_LIT) " ] || " WS_GIT_WORD " add --pathspec-from-file=" \
+ WS_STAGE_FILE(WS_STAGE_ADD_LIT) " --pathspec-file-nul 2>&1; } && " \
+ WS_GIT_WORD " -c commit.gpgsign=false commit -q -F " WS_STAGE_FILE(WS_STAGE_MSG_LEAF) " --pathspec-from-file=" WS_STAGE_FILE(WS_STAGE_LIST_LIT) \
+ " --pathspec-file-nul 2>&1; R=$?; unset GIT_TRACE2_EVENT; " \
+ WS_HOOK_EXIT_AWK " < \"$" WS_ROOM_OUT_VAR "/" WS_COMMIT_SUFFIX_TRACE "\" > " WS_OUT_HOOKEXIT "; " \
+ "if [ -e \"$I\" ]; then cp \"$I\" \"$Y\" || exit 1; fi; " \
+ "GIT_INDEX_FILE=\"$Y\" " WS_GIT_WORD " read-tree --reset \"$BT\" || exit 1; " \
+ "GIT_INDEX_FILE=\"$Y\" " WS_GIT_WORD " update-index -q --refresh; " \
+ "GIT_INDEX_FILE=\"$Y\" " WS_HOOK_NOATTR WS_GIT_WORD " -c core.autocrlf=false add -A --ignore-errors; " \
+ "GIT_INDEX_FILE=\"$Y\" " WS_GIT_WORD " diff-index --cached -z --no-renames --raw \"$BT\" > " WS_OUT_HOOKRAW " || exit 1; " \
+ "GIT_INDEX_FILE=\"$Y\" " WS_GIT_WORD " diff-index --cached --no-renames --raw \"$BT\" | awk '{print $3; print $4}' | " \
+ WS_GIT_WORD " cat-file --batch > " WS_OUT_HOOKBLOBS " || exit 1; " \
+ "if [ $R -eq 0 ]; then " WS_GIT_WORD " log -1 --format=%%B > " WS_OUT_HOOKMSG "; fi; exit $R"
+#define WS_COMMIT_DIFF_NONE "[AI] (the hooks' changes could not be shown)"
+
 /**
- * ws_step_needs_ssh_agent - Does this step of the changeset need the signing agent?
- * @what: "stage" or "commit"; @q: the shell-quoted repository folder.
- * Return: 1 only for the commit step of a repository that signs with ssh.
+ * ws_commit_where - Ask git where HEAD stands.
+ * @w: receives the answer.
+ * Return: 0 when git answered, -1 when it did not.
  */
-static int ws_step_needs_ssh_agent(const char *what, const char *q)
+static int ws_commit_where(WsCommitWhere *w)
 {
- if (strcmp(what, "commit") != 0) return 0;
- return ws_commit_signs_with_ssh(q);
+ char q[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_TEMPLATE_MAX], *out;
+ int status = 0, ok;
+
+ memset(w, 0, sizeof *w);
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_git_fmt(cmd, sizeof cmd, WS_COMMIT_WHERE_FMT, q) != WPE_FMT_OK) return -1;
+ out = ws_git_run(cmd, &status, WS_GIT_KIND_PLAIN, WPE_CONTAIN_SIGN_NONE);
+ ok = status == 0 && ws_line_value(out, "head=", w->head, sizeof w->head) == 0 &&
+      ws_line_value(out, "tree=", w->tree, sizeof w->tree) == 0 &&
+      ws_line_value(out, "parent=", w->parent, sizeof w->parent) == 0 &&
+      ws_line_value(out, "sym=", w->sym, sizeof w->sym) == 0 &&
+      ws_line_value(out, "prefix=", w->prefix, sizeof w->prefix) == 0;
+ free(out);
+ return ok ? 0 : -1;
+}
+
+static int ws_review_key(FENSTER *f, WpeAsk *ask);
+static void ws_ask_settle(FENSTER *f, WpeAsk *ask);
+static void ws_say_whole(FENSTER *f, const char *text);
+static char *ws_stage_bytes(WsStage *s, const char *rel, size_t *len, int *exec);
+static int ws_bytes_equal(const char *a, size_t alen, const char *b, size_t blen);
+
+/**
+ * ws_say_notice - Say one line in Messages and in the pane.
+ * @f: any window of the editor; @line: the words.
+ */
+static void ws_say_notice(FENSTER *f, char *line)
+{
+ e_d_p_message(line, f, 0);
+ wpe_ai_pane_error(f, line);
+}
+
+/** One file the hooks changed in the copy: what git says of it and its bytes before and after. */
+typedef struct {
+ char       *rel;                    /* the path below the workspace */
+ char        status;                 /* git's letter: A added, M modified, D deleted, T type changed */
+ int         exec;                   /* the commit gives it the executable bit: the editor's own knowledge of the file, never the room's */
+ const char *mode_why;               /* the room's modes made the editor refuse it (a link, a changed mode); they never make it write */
+ char       *old_text, *new_text;    /* the bytes before and after, NULL when the file was not there or not read */
+ size_t      old_len, new_len;
+ const char *why_not;                /* NULL when the editor can apply it, else the words that say why not */
+ int         unlisted;               /* a tracked file the review did not list: only its own y applies it */
+} WsHookChange;
+
+/** What the user's hooks did in the copy. */
+typedef struct {
+ int           refused;              /* git or a hook refused the commit in the copy */
+ char         *said;                 /* what the copy's stage and commit printed */
+ WsHookChange *ch;
+ int           nch;
+ int           unread;               /* the hooks changed files and the editor could not read what */
+ int           changed;              /* what the hooks left differs from what they started from */
+ int           msg_differs;          /* the copy's commit holds another message than the one typed (a trailer, a ticket number) */
+ int           msg_chosen;           /* the user took that message: the commit holds it, not the typed one */
+ int           how;                  /* WS_HOOKS_ENDED, WS_HOOKS_STOPPED or WS_HOOKS_TIMED_OUT */
+ size_t        dropped;              /* the bytes of their output that fell out of the tail */
+ char         *raw;                  /* what the run wrote for the editor, read back before its room went: git's raw difference ... */
+ char         *blobs;                /* ... the old and new bytes of each changed file ... */
+ char         *msg;                  /* ... and the message of the copy's commit */
+ size_t        rl, bl, ml;           /* their byte counts */
+ char         *hookexit;             /* one line per hook of the copy's commit that ran and exited non-zero */
+ size_t        hl;                   /* its byte count */
+ int           unanswered;           /* the run left no answer (ws_hook_room_changes returned -1) */
+ int           hook_exited;         /* the one bit of it the editor keeps: a hook ran and exited non-zero (set by ws_hook_room_changes) */
+ int           commit_failed;        /* the exit status of a copy's commit that failed with no hook refusing it (a lock, no identity), else 0: git's own words are in @said */
+} WsHookRun;
+
+/** ws_hook_run_free - Let go of what a hooks' run holds. */
+static void ws_hook_run_free(WsHookRun *r)
+{
+ int i;
+
+ for (i = 0; i < r->nch; i++) {
+  free(r->ch[i].rel);
+  free(r->ch[i].old_text);
+  free(r->ch[i].new_text);
+ }
+ free(r->ch);
+ free(r->said);
+ free(r->msg);
+ free(r->raw);
+ free(r->blobs);
+ free(r->hookexit);
+ memset(r, 0, sizeof *r);
 }
 
 /**
- * ws_git_on_changeset - Run one git command over the changeset's path list.
- * @f: any window of the editor; @what: the verb for the pane when git refuses
- * ("stage", "commit"); @verb: the git words before the pathspec option;
- * @list: the path list file; @out: receives git's output to free, or NULL.
+ * ws_hook_command - Build the line the user's hooks run on, in the copy.
+ * @cmd/@sz: receive the line.
+ * Return: 0, or -1 when a name does not fit.
  *
- * `git add` and `git commit` both take --pathspec-from-file, so staging the
- * listed files and committing exactly those files are one command shape.  When
- * git refuses, its own first line goes to the pane: a commit that quietly held
- * less than the review listed would be the same lie the pane may not tell about
- * a revert.
- * Return: 0 when git accepted the command, -1 when it refused.
+ * The stage (paths, bytes and message) is the room's read-only `in/` and the files the run leaves
+ * for the editor are in its `out/`; the line names them by the room's variables.
  */
-static int ws_git_on_changeset(FENSTER *f, const char *what, const char *verb,
-                               const char *list, char **out)
+static int ws_hook_command(char *cmd, size_t sz)
 {
- char q[1100], ql[1100], cmd[3600], reason[600], *o;
- int status = 0;
- if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_quote_whole(ql, sizeof ql, list) != 0 ||
-     WPE_FMT_WHOLE(cmd,
-                   "cd %s && git %s --pathspec-from-file=%s --pathspec-file-nul 2>&1",
-                   q, verb, ql) != WPE_FMT_OK) {
-  ws_say_failed(f, what, "the changeset", WS_NAME_TOO_LONG);
-  return -1;
+ char q[WS_QUOTED_PATH_SIZE];
+
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0) return -1;
+ return ws_git_fmt(cmd, sz, WS_HOOKRUN_FMT, q, wpe_contain_git_noattr_words(), wpe_contain_git_noattr_words()) == WPE_FMT_OK ? 0 : -1;
+}
+
+/**
+ * ws_hook_change_add - Add one changed file to a run, from one record of git's raw difference.
+ * @r: the run; @meta: ":<old mode> <new mode> <old id> <new id> <letter>"; @path: the file.
+ * Return: 0, or -1 when the record is not one.
+ *
+ * The letter and the path are taken, and the modes only to refuse: a link, a mode that is not a plain
+ * file's, or a mode that changed is said and never applied.  A mode can only make the editor refuse: the
+ * room is the hooks' to write, so no mode of it decides what is written or what the commit gives a file,
+ * and the ids it names are not kept.
+ */
+static int ws_hook_change_add(WsHookRun *r, const char *meta, const char *path)
+{
+ WsHookChange *grown, *c;
+ unsigned om = 0, nm = 0;
+ char letter = 0;
+
+ if (sscanf(meta, ":%o %o %*s %*s %c", &om, &nm, &letter) != 3) return -1;
+ grown = realloc(r->ch, (size_t)(r->nch + 1) * sizeof *grown);
+ if (!grown) return -1;
+ r->ch = grown;
+ c = &r->ch[r->nch];
+ memset(c, 0, sizeof *c);
+ c->rel = ws_strdup(path);
+ c->status = letter;
+ if (nm != WS_MODE_PLAIN && nm != WS_MODE_EXEC) c->mode_why = "it is not a plain file";
+ else if (letter == 'A' && nm != WS_MODE_PLAIN) c->mode_why = "its mode is not the plain one";
+ else if (letter != 'A' && om != nm) c->mode_why = "its mode changed";
+ r->nch++;
+ return c->rel ? 0 : -1;
+}
+
+/**
+ * ws_hook_parse_raw - Read git's raw difference (NUL separated) into the run's changes.
+ * @raw/@len: the bytes; @r: the run.
+ * Return: 0, or -1 when the bytes are not that.
+ */
+static int ws_hook_parse_raw(const char *raw, size_t len, WsHookRun *r)
+{
+ size_t i = 0;
+
+ while (i < len) {
+  const char *meta = raw + i, *path;
+  size_t ml = strnlen(meta, len - i), pl;
+
+  i += ml + 1;
+  if (i >= len) return -1;
+  path = raw + i;
+  pl = strnlen(path, len - i);
+  i += pl + 1;
+  if (ws_hook_change_add(r, meta, path) != 0) return -1;
  }
- o = wpe_ai_run_capture_git_commit_status(cmd, &status, ws_step_needs_ssh_agent(what, q));
- if (status != 0) {
-  ws_output_reason(o, status, reason, sizeof reason);
-  free(o);
-  ws_say_failed(f, what, "the changeset", reason);
-  return -1;
- }
- if (out) *out = o;
- else free(o);
  return 0;
 }
 
 /**
- * ws_say_left_staged - Tell the user where a refused commit left the files.
- * @f: any window of the editor.
- *
- * git refused the commit after the listed files were staged (a hook, most
- * often), so they sit in the index with no commit.  A hook's refusal usually
- * means "fix it and commit again", and the staged files are what that retry
- * needs, so they are left there; a `git commit` the user runs next would carry
- * them, which is why the pane says so under git's own reason.
+ * ws_hook_blob_next - Take the next object of the `git cat-file --batch` stream.
+ * @buf/@len: the stream; @pos: where the next header starts, moved past the object;
+ * @text/@tl: receive the bytes (NULL when the object is not there or is no blob).
+ * Return: 0, or -1 when the stream ends or is not well formed.
  */
-static void ws_say_left_staged(FENSTER *f)
+static int ws_hook_blob_next(const char *buf, size_t len, size_t *pos, char **text, size_t *tl)
 {
- wpe_ai_pane_error(f, "the listed files stay staged");
+ const char *h = buf + *pos, *nl = *pos < len ? memchr(h, '\n', len - *pos) : NULL;
+ char line[200], type[32];
+ unsigned long size = 0;
+ size_t hl, room;
+
+ *text = NULL;
+ *tl = 0;
+ if (!nl) return -1;
+ hl = (size_t)(nl - h);
+ if (hl >= sizeof line) return -1;
+ memcpy(line, h, hl);
+ line[hl] = '\0';
+ *pos += hl + 1;
+ if (strstr(line, " missing") != NULL) return 0;
+ if (sscanf(line, "%*s %31s %lu", type, &size) != 2) return -1;
+ room = len - *pos;
+ if (size > room || (room - size < 1)) return -1;      /* the object and the newline after it */
+ if (strcmp(type, "blob") == 0) {
+  *text = malloc(size + 1);
+  if (!*text) return -1;
+  memcpy(*text, buf + *pos, size);
+  (*text)[size] = '\0';
+  *tl = size;
+ }
+ *pos += size + 1;
+ return 0;
 }
 
 /**
- * ws_commit_changeset_steps - Stage the listed files, then commit those files only.
- * @f: any window of the editor; @c/@n: the changeset on screen; @msg: the
- * commit message the user gave; @out: receives git's answer to the commit.
- *
- * A file the run created has to be staged before a commit can take it; the
- * commit then names the same paths, so whatever the user had staged for other
- * files before the run stays in the index and out of this commit.
- * Return: 0 when the commit was made, -1 when a step was refused.
+ * ws_hook_parse_blobs - Give each changed file its new bytes from the cat-file stream.
+ * @buf/@len: the stream, two objects per change in order (the old side is read past and dropped: the
+ * copy's own store holds it and the hooks can rewrite it); @r: the run.
+ * Return: 0, or -1 when the stream does not hold them all.
  */
-static int ws_commit_changeset_steps(FENSTER *f, ws_change *c, int n,
-                                     const char *msg, char **out)
+static int ws_hook_parse_blobs(const char *buf, size_t len, WsHookRun *r)
 {
- char list[1100], leaf[WS_LEAF_MAX], qm[600], verb[800];
- int rc;
- if (ws_write_pathspec(f, c, n, list, sizeof list) != 0) return -1;
- ws_pathspec_leaf(leaf, sizeof leaf);
- rc = ws_git_on_changeset(f, "stage", "add", list, NULL);
- if (rc == 0) {
-  wpe_ai_shell_quote(qm, sizeof qm, msg);
-  snprintf(verb, sizeof verb, "commit -q -m %s", qm);
-  rc = ws_git_on_changeset(f, "commit", verb, list, out);
-  if (rc != 0) ws_say_left_staged(f);
+ size_t pos = 0;
+ int i;
+
+ for (i = 0; i < r->nch; i++) {
+  WsHookChange *c = &r->ch[i];
+  char *hooks_old_side;                 /* what the hooks' copy says the file was: never kept (ws_hook_trust_old) */
+  size_t hooks_old_len;
+
+  if (ws_hook_blob_next(buf, len, &pos, &hooks_old_side, &hooks_old_len) != 0) return -1;
+  free(hooks_old_side);
+  if (ws_hook_blob_next(buf, len, &pos, &c->new_text, &c->new_len) != 0) return -1;
  }
- wpe_write_own_remove(WPE_OWN_RUN, NULL, leaf);
+ return 0;
+}
+
+/**
+ * ws_hook_listed - Is this file one the review listed?
+ * @c/@n: the changeset on screen; @rel: the path below the workspace.
+ */
+static int ws_hook_listed(ws_change *c, int n, const char *rel)
+{
+ int i;
+
+ for (i = 0; i < n; i++)
+  if (strcmp(ws_path_under_root(c[i].path, ck_dir), rel) == 0) return 1;
+ return 0;
+}
+
+/** ws_hook_has_nul - Does a text hold a NUL byte (it is not text the editor shows or writes)? */
+static int ws_hook_has_nul(const char *text, size_t len)
+{
+ return text && memchr(text, '\0', len) != NULL;
+}
+
+/* Why a change of a hook cannot be written where it says (the words of "cannot be applied: ..."). */
+#define WS_WHY_NESTED   "it is inside another repository"
+#define WS_WHY_LINK     "a link sits on the way to it"
+#define WS_WHY_UNSAVED  "it is open with unsaved changes"
+#define WS_WHY_FOLDED   "two names that some filesystems read as one"
+#define WS_WHY_TOO_LONG "its name is too long"
+
+/** The repositories nested in the workspace: the folder each one's own git entry sits in. */
+typedef struct {
+ char **dir;
+ int    n, cap;
+} WsNested;
+
+/**
+ * ws_nested_free - Let go of the list of nested repositories.
+ * @nested: the list.
+ */
+static void ws_nested_free(WsNested *nested)
+{
+ wpe_ai_free_list(nested->dir, nested->n);
+ nested->dir = NULL;
+ nested->n = nested->cap = 0;
+}
+
+/**
+ * ws_nested_add - Put the folder of one git entry of the real tree into the list, unless it is the workspace's own.
+ * @nested: the list; @e: the entry the enumerator found.
+ */
+static void ws_nested_add(WsNested *nested, const WpeGitEntry *e)
+{
+ char folder[WPE_PATH_SIZE], *slash;
+
+ if (e->outside || wpe_path_copy(folder, sizeof folder, e->path) != 0) return;
+ if (e->kind != WPE_GIT_BARE) {
+  slash = strrchr(folder, '/');
+  if (!slash) return;
+  *slash = '\0';
+ }
+ if (strcmp(folder, ck_dir) == 0) return;           /* the workspace's own repository is where hooks work */
+ ws_list_push(&nested->dir, &nested->n, &nested->cap, ws_strdup(folder));
+}
+
+/** ws_nested_lies_in - Is the path the folder itself or below it?  Both are spelled from the workspace's own name. */
+static int ws_nested_lies_in(const char *folder, const char *full)
+{
+ size_t len = strlen(folder);
+
+ return strncmp(full, folder, len) == 0 && (full[len] == '/' || full[len] == '\0');
+}
+
+/**
+ * ws_nested_make - List the repositories nested in the real workspace.
+ * @nested: receives the list.
+ *
+ * What the user gets: a file a hook made is never written into a folder that holds another repository
+ * (a submodule, a linked worktree, a clone), because the judge is the enumerator on the real tree, which
+ * sees what the copy may not.  A repository that exists only in the copy is caught by the name rule, since
+ * every path into it has a .git component or makes one.
+ */
+static void ws_nested_make(WsNested *nested)
+{
+ WpeGitScan s;
+ size_t i;
+
+ memset(nested, 0, sizeof *nested);
+ if (wpe_git_scan(ck_dir, &s) != 0) return;
+ for (i = 0; i < s.n; i++) ws_nested_add(nested, &s.v[i]);
+ wpe_git_scan_free(&s);
+}
+
+/**
+ * ws_nested_holds - Does the path lie inside one of the nested repositories?
+ * @nested: the list; @rel: the path below the workspace.
+ */
+static int ws_nested_holds(const WsNested *nested, const char *rel)
+{
+ char full[WPE_PATH_SIZE];
+ int i;
+
+ if (wpe_path_join(full, sizeof full, ck_dir, rel) != 0) return 1;
+ for (i = 0; i < nested->n; i++)
+  if (ws_nested_lies_in(nested->dir[i], full)) return 1;
+ return 0;
+}
+
+/**
+ * ws_apply_window_unsaved - Is the file open in a window that holds changes not yet saved?
+ * @f: any window of the editor; @real/@x: the place the look resolved and what it found there.
+ *
+ * What the user gets: a hook's change is never written under text the user is still editing, which
+ * the window would then keep and overwrite at its next save.
+ */
+static int ws_apply_window_unsaved(FENSTER *f, const char *real, const WpeWriteExpect *x)
+{
+ FENSTER *w = ws_window_of_file(f, real, x);
+
+ return w && w->save != 0 && wpe_write_window_asks_at_close(w);
+}
+
+/**
+ * ws_apply_fold_why - Why the first name a new file brings cannot be made, or NULL.
+ * @rel: the path of a file that is not there yet, below the workspace.
+ *
+ * Walks the path from the workspace down to the first part that is not there yet (a folder the plan would
+ * make, or the file itself) and compares it with the names of the folder it goes in: a file system that
+ * folds names would read it as one that is already there.  The parts below it are new, so one check is enough.
+ */
+static const char *ws_apply_fold_why(const char *rel)
+{
+ char dir[WPE_PATH_SIZE], path[WPE_PATH_SIZE], key[WPE_PATH_SIZE], part[WPE_PATH_SIZE];
+ const char *at = rel, *end;
+ struct stat st;
+
+ if (wpe_path_copy(dir, sizeof dir, ck_dir) != 0) return WS_WHY_TOO_LONG;
+ while (*at) {
+  end = strchr(at, '/');
+  if (!end) end = at + strlen(at);
+  if ((size_t)(end - at) >= sizeof part) return WS_WHY_TOO_LONG;
+  memcpy(part, at, (size_t)(end - at));
+  part[end - at] = '\0';
+  if (wpe_path_join(path, sizeof path, dir, part) != 0) return WS_WHY_TOO_LONG;
+  if (lstat(path, &st) != 0) {
+   if (errno != ENOENT) return WS_WHY_LINK;
+   wpe_path_fold_key(part, key, sizeof key);
+   return wpe_path_fold_taken(dir, key) ? WS_WHY_FOLDED : NULL;
+  }
+  if (wpe_path_copy(dir, sizeof dir, path) != 0) return WS_WHY_TOO_LONG;
+  at = *end ? end + 1 : end;
+ }
+ return NULL;
+}
+
+/**
+ * ws_apply_place_why - Why a change cannot be written at this place on the disk, or NULL.
+ * @f: any window of the editor; @rel: the path below the workspace; @adds: the change makes a file that is not there yet.
+ *
+ * A link on the way, a file open with unsaved changes, and, for a new file, a name that a case-folding
+ * file system would take for one already in its folder.
+ */
+static const char *ws_apply_place_why(FENSTER *f, const char *rel, int adds)
+{
+ char full[WPE_PATH_SIZE], real[WPE_PATH_RESOLVED_MAX];
+ WpeWriteExpect x;
+
+ if (wpe_path_join(full, sizeof full, ck_dir, rel) != 0) return WS_WHY_TOO_LONG;
+ if (wpe_path_look_name(full, real, sizeof real, &x) != 0 || !ws_real_stays_in_tree(full, real)) return WS_WHY_LINK;
+ if (ws_apply_window_unsaved(f, real, &x)) return WS_WHY_UNSAVED;
+ if (!adds) return NULL;
+ return ws_apply_fold_why(rel);
+}
+
+/**
+ * ws_apply_name_why - Why a change cannot be written at this name, judged on the name and the real tree, or NULL.
+ * @nested: the nested repositories; @rel: the path below the workspace.
+ */
+static const char *ws_apply_name_why(const WsNested *nested, const char *rel)
+{
+ const char *why = NULL;
+
+ if (!wpe_path_git_safe(rel, &why)) return why;
+ if (wpe_own_path_passes(ck_dir, rel)) return "it is not in a place the editor writes for a hook";
+ if (ws_nested_holds(nested, rel)) return WS_WHY_NESTED;
+ return NULL;
+}
+
+/**
+ * ws_hook_why_not - Why can the editor not apply this change to the project?
+ * @f: any window of the editor; @c/@n: the changeset on screen; @nested: the nested repositories; @ch: the change.
+ * Return: the words, or NULL when it can be applied.
+ *
+ * Only a file modified in its bytes alone, or a plain new file nobody has at
+ * that name, is applied; a removal, a link or a mode change is not something
+ * the editor writes for a hook.  A tracked file the review did not list is
+ * marked @ch->unlisted: it could overwrite what the user changed there, so
+ * only its own y in file by file applies it, and only when the file still
+ * holds what HEAD holds.
+ * The name, the nested repositories, the links and the windows are the apply
+ * plan's rules (ws_apply_name_why, ws_apply_place_why).
+ */
+static const char *ws_hook_why_not(FENSTER *f, ws_change *c, int n, const WsNested *nested, WsHookChange *ch)
+{
+ char full[WPE_PATH_SIZE];
+ struct stat st;
+ const char *why;
+
+ if (ch->status != 'A' && ch->status != 'M') return "it is removed or is another kind of file now";
+ if (ch->mode_why) return ch->mode_why;
+ if (!ch->rel || !ws_rel_stays_inside(ch->rel)) return "it is not in a place the editor writes for a hook";
+ why = ws_apply_name_why(nested, ch->rel);
+ if (why) return why;
+ if (!ch->new_text || (ch->status == 'M' && !ch->old_text)) return "its bytes could not be read back";
+ if (ws_hook_has_nul(ch->new_text, ch->new_len) || ws_hook_has_nul(ch->old_text, ch->old_len)) return "it is not text";
+ if (ch->status == 'A') {
+  if (wpe_path_join(full, sizeof full, ck_dir, ch->rel) != 0) return WS_WHY_TOO_LONG;
+  if (lstat(full, &st) == 0) return "a file of that name is already there";
+  return ws_apply_place_why(f, ch->rel, 1);
+ }
+ ch->unlisted = !ws_hook_listed(c, n, ch->rel);
+ return ws_apply_place_why(f, ch->rel, 0);
+}
+
+/**
+ * ws_hook_judge_pairs - Refuse two changes whose names some file system reads as one.
+ * @r: the run, each change judged alone.
+ *
+ * What the user gets: `A.c` and `a.c`, or a name written with an accent in two ways, are never both
+ * written: on a file system that folds names the second would overwrite the first.  Both are marked.
+ */
+static void ws_hook_judge_pairs(WsHookRun *r)
+{
+ char *key;
+ int i, j;
+
+ key = r->nch > 0 ? malloc((size_t)r->nch * WPE_PATH_SIZE) : NULL;
+ if (!key) return;
+ for (i = 0; i < r->nch; i++) wpe_path_fold_key(r->ch[i].rel ? r->ch[i].rel : "", key + (size_t)i * WPE_PATH_SIZE, WPE_PATH_SIZE);
+ for (i = 0; i < r->nch; i++)
+  for (j = i + 1; j < r->nch; j++)
+   if (strcmp(key + (size_t)i * WPE_PATH_SIZE, key + (size_t)j * WPE_PATH_SIZE) == 0)
+    r->ch[i].why_not = r->ch[j].why_not = WS_WHY_FOLDED;
+ free(key);
+}
+
+/** ws_hook_judge - Say, for each change of a run, whether the editor can apply it: alone, and in pairs. */
+static void ws_hook_judge(FENSTER *f, ws_change *c, int n, WsHookRun *r)
+{
+ WsNested nested;
+ int i;
+
+ ws_nested_make(&nested);
+ for (i = 0; i < r->nch; i++) r->ch[i].why_not = ws_hook_why_not(f, c, n, &nested, &r->ch[i]);
+ ws_nested_free(&nested);
+ ws_hook_judge_pairs(r);
+}
+
+#define WS_HOOK_PLANT_ENV  "XWPE_TEST_HOOK_PLANT"   /* the test seam: paths, one per line, offered as files the hooks made */
+#define WS_HOOK_PLANT_TEXT "PLANTED\n"
+
+/** ws_hook_test_plants - Does the test seam name paths to offer as the hooks' changes? */
+static int ws_hook_test_plants(void)
+{
+ const char *list = getenv(WS_HOOK_PLANT_ENV);
+
+ return list && list[0];
+}
+
+/**
+ * ws_hook_plant_test - Offer the paths a test names as new files the hooks made.
+ * @r: the run, its changes parsed.
+ *
+ * git refuses to add a path through a name it reads as its own folder, so the hooks' line can never
+ * report one; the apply owner still judges every path it is handed, and a row needs a way to hand it one.
+ * A test seam only: a user's session never sets the variable.
+ */
+static void ws_hook_plant_test(WsHookRun *r)
+{
+ const char *p = getenv(WS_HOOK_PLANT_ENV);
+
+ while (p && *p) {
+  size_t len = strcspn(p, "\n");
+  char *path = len ? strndup(p, len) : NULL;
+
+  if (path && ws_hook_change_add(r, ":000000 100644 0 0 A", path) == 0) {
+   WsHookChange *c = &r->ch[r->nch - 1];
+
+   c->new_text = ws_strdup(WS_HOOK_PLANT_TEXT);
+   c->new_len = c->new_text ? strlen(c->new_text) : 0;
+  }
+  free(path);
+  p += len;
+  if (*p == '\n') p++;
+ }
+}
+
+/** ws_hook_change_release - Let go of what one change holds. */
+static void ws_hook_change_release(WsHookChange *c)
+{
+ free(c->rel);
+ free(c->old_text);
+ free(c->new_text);
+}
+
+/** ws_hook_keep_unless - Take out of the run's changes every one the test says to drop. */
+static void ws_hook_keep_unless(WsHookRun *r, int (*drop)(const WsHookChange *))
+{
+ int i, kept = 0;
+
+ for (i = 0; i < r->nch; i++) {
+  if (drop(&r->ch[i])) {
+   ws_hook_change_release(&r->ch[i]);
+   continue;
+  }
+  r->ch[kept++] = r->ch[i];
+ }
+ r->nch = kept;
+}
+
+/** ws_hook_is_own - Is this change a file only the editor writes (its recovery copies, its state folders)? */
+static int ws_hook_is_own(const WsHookChange *c)
+{
+ return c->rel && wpe_own_path_passes(ck_dir, c->rel);
+}
+
+/**
+ * ws_hook_drop_own - Take out of the hooks' changes the files only the editor writes.
+ * @r: the run, its changes parsed.
+ *
+ * What the user gets: the editor's own bookkeeping (its recovery copies, its state folders) that it wrote
+ * on the live disk while the hooks ran is seen in the hooks' copy too, and is never offered as a hook's
+ * change, as the review never lists it.
+ */
+static void ws_hook_drop_own(WsHookRun *r)
+{
+ ws_hook_keep_unless(r, ws_hook_is_own);
+}
+
+/**
+ * ws_hook_old_side - The bytes a changed file held before the hooks, from what the editor itself holds.
+ * @stage: the stage; @rel: the file; @len: receives the count.
+ * Return: the malloc'd bytes, NULL when the file was not readable.
+ *
+ * The hooks can write everything in their copy and in their room, so nothing they hand back says what a
+ * file was.  A listed file was what the stage holds; any other file is what the editor reads of the real
+ * file now.
+ */
+static char *ws_hook_old_side(WsStage *stage, const char *rel, size_t *len, int *exec)
+{
+ char full[WPE_PATH_SIZE], *bytes = ws_stage_bytes(stage, rel, len, exec);
+ WpeReadOutcome ro;
+ struct stat st;
+
+ if (bytes) return bytes;
+ if (wpe_path_join(full, sizeof full, ck_dir, rel) != 0) return NULL;
+ *exec = lstat(full, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & S_IXUSR) != 0;
+ return ws_read_before_image(full, len, &ro);
+}
+
+/** ws_hook_is_no_change - Is this change one whose bytes after are the bytes the editor holds as before? */
+static int ws_hook_is_no_change(const WsHookChange *c)
+{
+ return c->status == 'M' && ws_bytes_equal(c->old_text, c->old_len, c->new_text, c->new_len);
+}
+
+/**
+ * ws_hook_trust_old - Put the editor's own bytes in as the old side of every changed file.
+ * @stage: the stage; @r: the run, its changes parsed.
+ *
+ * What the user gets: the diff of a file shows what the file is, not what a hook says it was, and a change
+ * that is only the user's own edit during the run (the new bytes are the bytes the file holds now) is not
+ * offered as the hooks'.
+ */
+static void ws_hook_trust_old(WsStage *stage, WsHookRun *r)
+{
+ int i;
+
+ for (i = 0; i < r->nch; i++) {
+  WsHookChange *c = &r->ch[i];
+
+  free(c->old_text);
+  c->exec = 0;                                   /* a new file is a plain one: its mode is not the hooks' to give */
+  c->old_text = c->status == 'A' || !c->rel ? NULL : ws_hook_old_side(stage, c->rel, &c->old_len, &c->exec);
+  if (!c->old_text) c->old_len = 0;
+ }
+ ws_hook_keep_unless(r, ws_hook_is_no_change);
+}
+
+/**
+ * ws_hook_room_changes - THE reader of the hooks' room: the two answers become the run's changes.
+ * @r: the run, its answers taken (ws_hook_take_answers).
+ * Return: -1 when the run left no answer, else 0, with @r->hook_exited set when a hook exited non-zero,
+ * @r->changed set when the difference is not empty,
+ * @r->unread set when the answers are not what the line writes, and one change for each file named.
+ *
+ * The room is the hooks' to write, so exactly three things cross from it: the path of each changed file,
+ * which the plan judges, its new bytes, which are shown whole against bytes the editor holds itself, and
+ * the one bit of `hookexit` (the commit's own record that a hook ran and exited non-zero), which the
+ * classifier of the run's end reads to tell a refusal from a failed commit.
+ * The letter is kept only to be judged against the disk; no mode, id or flag of the room is kept.  Every
+ * other fact (the old side, the mode the commit gives, whether the file may be written) is the editor's
+ * own; the room's modes can only make the editor refuse (a link, a changed mode).  No other
+ * function reads the answers (check-contain-sites.sh, rule 49).
+ */
+static int ws_hook_room_changes(WsHookRun *r)
+{
+ r->hook_exited = r->hookexit != NULL && r->hl > 0;
+ if (!r->raw) return -1;
+ r->changed = r->rl > 0;
+ if (r->changed && (!r->blobs || ws_hook_parse_raw(r->raw, r->rl, r) != 0 || ws_hook_parse_blobs(r->blobs, r->bl, r) != 0))
+  r->unread = 1;
+ return 0;
+}
+
+/**
+ * ws_hook_read_changes - Read back what the hooks changed, after the run.
+ * @f: any window of the editor; @c/@n: the changeset on screen; @stage: the stage; @r: the run, whose trees differ.
+ *
+ * What the editor reads is the hooks' own output: it names the paths and gives the new bytes, which are
+ * shown whole against bytes the editor holds itself, and written by the editor itself after the user said
+ * so, never run.
+ */
+static void ws_hook_read_changes(FENSTER *f, ws_change *c, int n, WsStage *stage, WsHookRun *r)
+{
+ if (!r->unread) ws_hook_drop_own(r);
+ if (!r->unread) ws_hook_trust_old(stage, r);
+ if (!r->unread && ws_hook_test_plants()) ws_hook_plant_test(r);
+ if (!r->unread) ws_hook_judge(f, c, n, r);
+}
+
+#define HOOK_ANSWERS 4            /* the files a hooks' run leaves for the editor: the raw difference, the bytes, the message, the hooks' exits */
+
+/**
+ * ws_hook_room_use - What the hooks' start needs of its room: the stage in (read-only), three answers out.
+ * @use/@answers: filled; @ask: the bound the answers are read to; @stage: the stage the hooks start from.
+ */
+static void ws_hook_room_use(WsGitRoom *use, WsRoomAnswer *answers, const WpeReadAsk *ask, const WsStage *stage)
+{
+ static const char *const leaves[HOOK_ANSWERS] = { WS_COMMIT_SUFFIX_RAW, WS_COMMIT_SUFFIX_BLOBS, WS_COMMIT_SUFFIX_MSG, WS_COMMIT_SUFFIX_HOOKEXIT };
+ int i;
+
+ memset(use, 0, sizeof *use);
+ memset(answers, 0, HOOK_ANSWERS * sizeof *answers);
+ for (i = 0; i < HOOK_ANSWERS; i++) {
+  answers[i].leaf = leaves[i];
+  answers[i].ask = ask;
+ }
+ use->held = &stage->room;
+ use->ans = answers;
+ use->nans = HOOK_ANSWERS;
+}
+
+/** ws_hook_take_answers - Give the hooks' run the three files its start left, read before its room went. */
+static void ws_hook_take_answers(WsHookRun *r, const WsRoomAnswer *answers)
+{
+ r->raw = answers[0].text;
+ r->rl = answers[0].len;
+ r->blobs = answers[1].text;
+ r->bl = answers[1].len;
+ r->msg = answers[2].text;
+ r->ml = answers[2].len;
+ r->hookexit = answers[3].text;
+ r->hl = answers[3].len;
+}
+
+/**
+ * ws_hook_classify_end - Name how the copy's commit ended, from the hooks' recorded exits.
+ * @r: the run, ended by itself, its answers read (ws_hook_room_changes); @status: the exit of the whole line.
+ *
+ * What the user gets: only a hook that ran and exited non-zero is a refusal; a commit that failed for
+ * another reason (a locked branch, a missing identity) is named a failed commit with git's own line,
+ * and never offers hook fixes nor opens the hooks' output box.
+ */
+static void ws_hook_classify_end(WsHookRun *r, int status)
+{
+ r->refused = 0;
+ r->commit_failed = 0;
+ if (status == 0) return;
+ if (r->hook_exited) r->refused = 1;
+ else r->commit_failed = status;
+}
+
+/* ---- the wait: a box with its own Esc ----------------------------------------------------------------
+   The hooks run on the editor's loop; the editor waits for them in a box of three rows, takes the keys
+   itself (Esc stops the hooks, every other key is ignored), draws the seconds again once a second, serves
+   the display, and ends the wait by itself when the capture is done or the editor must end. */
+#define WS_HOOK_TIME_MIN      600       /* the shortest limit: seconds */
+#define WS_HOOK_TICK_MS       1000      /* the slice of one turn of the wait, at most */
+#define WS_HOOK_EMPTY_WAKES   2         /* input wakes in a row that took no key, before the rest of the slice is waited quietly */
+#define WS_HOOK_KEYS_PER_WAKE 64        /* the most keys taken in one turn */
+#define WS_HOOK_SLICE_SLACK_MS 50       /* a timeout this much short of its slice means the loop had nothing to wait on */
+#define WS_HOOK_WAIT_WHAT     "the hooks"
+#define WS_HOOK_WAIT_TITLE    " Your hooks "
+#define WS_HOOK_WAIT_KEYS     " Esc stops them "
+#define WS_HOOK_TIME_ENV      "XWPE_TEST_HOOK_TIME"          /* the test seam: the limit in seconds */
+#define WS_HOOK_QUEUED_ENV    "XWPE_TEST_HOOK_KEY_QUEUED"    /* the test seam: one Esc handed over without a readable descriptor */
+
+/** How a hooks' wait ended. */
+enum { WS_HOOKS_ENDED, WS_HOOKS_STOPPED, WS_HOOKS_TIMED_OUT };
+
+/** One wait for the hooks. */
+typedef struct {
+ FENSTER                *f;
+ WpeContainRoom          room;      /* the START room of the run */
+ WsGitRoom              *use;       /* what its line reads and leaves */
+ wpe_ai_capture         *cap;       /* the run, NULL once its done ran */
+ struct wpe_ai_wait_box *box;
+ int                     done;      /* the capture's done ran */
+ char                   *said;     /* the tail of the output, from done */
+ int                     status;
+ int                     timed_out;
+ size_t                  dropped;
+ long                    start_ms;
+ int                     ignored;   /* keys taken and ignored */
+ int                     empty_wakes;   /* input wakes in a row that gave no key */
+ int                     woke_for_input;/* the last wait ended because input was readable */
+ int                     queued_esc;
+ int                     laid_cols, laid_rows;   /* the screen size the box was last laid out for */
+} WsHookWait;
+
+/** The wait in progress: the loop's predicate takes no argument, and `c` is modal, so there is one. */
+static WsHookWait *ws_hook_wait_now;
+
+/** ws_hook_now_ms - The monotonic clock, in milliseconds. */
+static long ws_hook_now_ms(void)
+{
+ struct timespec ts;
+
+ clock_gettime(CLOCK_MONOTONIC, &ts);
+ return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/**
+ * ws_hook_time_limit - The seconds the hooks may run.
+ *
+ * The larger of the tool limit and WS_HOOK_TIME_MIN, so a formatter that takes a while is not cut by
+ * the short limit meant for a command of the model; the test seam sets it exactly.
+ */
+static int ws_hook_time_limit(void)
+{
+ const char *seam = getenv(WS_HOOK_TIME_ENV);
+ int limit = e_ai_tool_timeout > WS_HOOK_TIME_MIN ? e_ai_tool_timeout : WS_HOOK_TIME_MIN;
+
+ if (seam && atoi(seam) > 0) return atoi(seam);
+ return limit;
+}
+
+/** ws_hook_wait_done - The capture's done: keep what the run said, and how it ended. */
+static void ws_hook_wait_done(char *result, int status, int timed_out, void *ud)
+{
+ WsHookWait *w = ud;
+
+ w->said = result;
+ w->status = status;
+ w->timed_out = timed_out;
+ w->dropped = wpe_ai_capture_dropped();
+ w->cap = NULL;
+ w->done = 1;
+}
+
+/** ws_hook_wait_over - The loop's predicate: the run is over, or the editor must end. */
+static int ws_hook_wait_over(void)
+{
+ return !ws_hook_wait_now || ws_hook_wait_now->done || wpe_end_requested();
+}
+
+/**
+ * ws_hook_wait_begin - Make the run's room and start the hooks on the loop.
+ * @w: the wait; @f: any window; @cmd: the line (ws_hook_command); @stage: the stage the hooks start from;
+ * @use: the answers the run leaves.
+ * Return: 0 when the hooks run, -1 when they could not be started (the room is dropped).
+ *
+ * The third maker of a room: the same steps as ws_git_run_with (prepare, line, give), the start made
+ * on the loop and not waited for here.
+ */
+static int ws_hook_wait_begin(WsHookWait *w, FENSTER *f, const char *cmd, const WsStage *stage, WsGitRoom *use)
+{
+ const WpeContainRoom *read_only[3] = { &stage->room, NULL, NULL };
+ char *line;
+
+ memset(w, 0, sizeof *w);
+ w->f = f;
+ w->use = use;
+ if (wpe_contain_room_make(&w->room, WPE_ROOM_START) != 0) return -1;
+ line = ws_git_room_prepare(&w->room, use, 0) == 0 ? ws_git_line_make(&w->room, &stage->room, cmd, 0) : NULL;
+ if (!line) {
+  ws_git_room_finish(&w->room, use, 0);          /* the room goes by its one function */
+  return -1;
+ }
+ w->start_ms = ws_hook_now_ms();
+ wpe_contain_start_gives(&w->room, read_only);
+ ws_hook_wait_now = w;
+ w->cap = wpe_ai_capture_start_hooks(line, ws_hook_time_limit(), ws_hook_wait_done, w);
+ wpe_contain_start_gives(NULL, NULL);
+ free(line);
+ if (!w->cap) {
+  ws_hook_wait_now = NULL;
+  ws_git_room_finish(&w->room, use, 0);
+  return -1;
+ }
+ return 0;
+}
+
+/** ws_hook_wait_body - The box's body row: the seconds since the start, from the clock, never a count of slices. */
+static void ws_hook_wait_body(const WsHookWait *w, char *out, size_t sz)
+{
+ (void)wpe_fmt_shown(out, sz, "your hooks are running (%ld s)", (ws_hook_now_ms() - w->start_ms) / 1000);
+}
+
+/**
+ * ws_hook_wait_open - Paint the box, and drop what was typed before it.
+ * @w: the wait.
+ *
+ * What the user gets: an Esc typed before the box was on the screen (with the Enter of the commit
+ * message) does not stop the hooks; it is the question's key, not the box's.
+ */
+static void ws_hook_wait_open(WsHookWait *w)
+{
+ WpeAsk ask = WPE_ASK("hooks-wait");
+ char body[64];
+
+ ws_hook_wait_body(w, body, sizeof body);
+ w->box = wpe_ai_wait_box_open(w->f, WS_HOOK_WAIT_TITLE, body, WS_HOOK_WAIT_KEYS);
+ w->laid_cols = MAXSCOL;
+ w->laid_rows = MAXSLNS;
+ ws_ask_settle(w->f, &ask);
+}
+
+/** ws_hook_wait_paint - Say the seconds again. */
+static void ws_hook_wait_paint(WsHookWait *w)
+{
+ char body[64];
+
+ ws_hook_wait_body(w, body, sizeof body);
+ wpe_ai_wait_box_say(w->box, body);
+}
+
+/**
+ * ws_hook_wait_keys - Take what was typed.
+ * @w: the wait; @resized: set to 1 when a resize was among the keys.
+ * Return: 1 when Esc was among the keys.  Every other key and every click is ignored and counted.
+ */
+static int ws_hook_wait_keys(WsHookWait *w, int *resized, int *taken)
+{
+ int i;
+
+ *taken = 0;
+ if (w->queued_esc) {
+  w->queued_esc = 0;
+  return 1;
+ }
+ for (i = 0; i < WS_HOOK_KEYS_PER_WAKE; i++) {
+  int k = wpe_paint_take_key(WPE_PAINT_ANY_KEY);
+
+  if (k == 0) break;
+  (*taken)++;
+  if (k == WPE_ESC) return 1;
+  if (k == WPE_RESIZE) *resized = 1;
+  else w->ignored++;
+ }
+ return 0;
+}
+
+/** ws_hook_wait_serve - Serve the display, so a window that was covered is drawn again; 1 when the screen's size changed. */
+static int ws_hook_wait_serve(void)
+{
+ int cols = MAXSCOL, rows = MAXSLNS;
+
+ if (e_u_serve_display) (*e_u_serve_display)();
+ return cols != MAXSCOL || rows != MAXSLNS;
+}
+
+/** ws_hook_wait_slice - The time to the next whole second since the start, at most WS_HOOK_TICK_MS. */
+static long ws_hook_wait_slice(const WsHookWait *w)
+{
+ long into = (ws_hook_now_ms() - w->start_ms) % WS_HOOK_TICK_MS;
+ long slice = WS_HOOK_TICK_MS - into;
+
+ return slice < 1 ? 1 : slice;
+}
+
+/**
+ * ws_hook_wait_stop - Stop the hooks: the run is ended on the owner's ladder and nobody is called back.
+ * @w: the wait.
+ */
+static void ws_hook_wait_stop(WsHookWait *w)
+{
+ if (w->cap) wpe_ai_capture_cancel(w->cap);
+ w->cap = NULL;
+}
+
+/**
+ * ws_hook_wait_turn - One turn of the wait.
+ * @w: the wait.
+ * Return: WS_HOOKS_ENDED to go on waiting, or the outcome that ends it (WS_HOOKS_STOPPED).
+ *
+ * In this order: serve the display; take the keys (at every turn, so an Esc already queued waits a
+ * second at most); lay the box out again after a resize; say the seconds; wait for the slice.  After
+ * WS_HOOK_EMPTY_WAKES wakes in a row that took no key the rest of the slice is waited with every
+ * unread descriptor muted, so an input that ended without a hang-up does not spin the editor.
+ */
+static int ws_hook_wait_turn(WsHookWait *w)
+{
+ int resized = ws_hook_wait_serve(), taken, esc, rc;
+ long slice, t0;
+
+ esc = ws_hook_wait_keys(w, &resized, &taken);
+ if (esc) return WS_HOOKS_STOPPED;
+ if (w->woke_for_input) w->empty_wakes = taken ? 0 : w->empty_wakes + 1;   /* an input wake that gave no key is empty */
+ w->woke_for_input = 0;
+ if (w->laid_cols != MAXSCOL || w->laid_rows != MAXSLNS) resized = 1;   /* the display's own wait may have taken the resize */
+ if (resized) {
+  w->laid_cols = MAXSCOL;
+  w->laid_rows = MAXSLNS;
+  wpe_ai_wait_box_relayout(w->box);
+  wpe_ai_trace("changeset hooks wait relaid");
+ }
+ ws_hook_wait_paint(w);
+ slice = ws_hook_wait_slice(w);
+ t0 = ws_hook_now_ms();
+ if (w->empty_wakes >= WS_HOOK_EMPTY_WAKES) rc = wpe_fd_wait_serving(ws_hook_wait_over, WS_HOOK_WAIT_WHAT, -1, NULL, slice);
+ else                                       rc = wpe_fd_wait_for(ws_hook_wait_over, slice, WS_HOOK_WAIT_WHAT);
+ w->woke_for_input = rc == WPE_WAIT_INPUT;
+ if (rc == WPE_WAIT_TIMEOUT && ws_hook_now_ms() - t0 + WS_HOOK_SLICE_SLACK_MS < slice) {
+  wpe_ai_trace("changeset hooks lost");
+  return WS_HOOKS_STOPPED;
+ }
+ return WS_HOOKS_ENDED;
+}
+
+/**
+ * ws_hook_wait_run - Wait for the hooks in the box, until they end, Esc, or the editor must end.
+ * @w: the wait, begun.
+ * Return: WS_HOOKS_ENDED (the capture's done ran), WS_HOOKS_TIMED_OUT (its own limit passed) or WS_HOOKS_STOPPED
+ * (Esc, an end request, or a loop with nothing left to wait on): the run is then cancelled.
+ *
+ * What the user gets: a hook that hangs is stopped with one key; the box closes by itself when the
+ * hooks end; nothing else typed meanwhile reaches the text.
+ */
+static int ws_hook_wait_run(WsHookWait *w)
+{
+ int how = WS_HOOKS_ENDED, step;
+
+ w->queued_esc = getenv(WS_HOOK_QUEUED_ENV) != NULL;
+ ws_hook_wait_open(w);              /* the box enters the screen owner's modal state itself */
+ wpe_ai_trace("changeset hooks wait open");      /* a key sent after this line is the box's */
+ for (;;) {
+  if (w->done) break;
+  if (wpe_end_requested()) { how = WS_HOOKS_STOPPED; break; }
+  step = ws_hook_wait_turn(w);
+  if (step == WS_HOOKS_STOPPED) { how = step; break; }
+ }
+ if (how == WS_HOOKS_STOPPED) ws_hook_wait_stop(w);
+ else if (w->timed_out) how = WS_HOOKS_TIMED_OUT;
+ wpe_ai_wait_box_close(w->box);
+ w->box = NULL;
+ wpe_ai_trace("changeset hooks wait ignored=%d", w->ignored);
+ ws_hook_wait_now = NULL;
+ return how;
+}
+
+/**
+ * ws_hook_wait_end - The run is over or stopped: read its answers when it ended by itself, drop its room.
+ * @w: the wait; @how: its outcome.
+ *
+ * After Esc or an end request the owner defers the drop until the run has left its table, and no answer
+ * is read; after the run's own timeout the answers may be partial and are not read either.
+ */
+static void ws_hook_wait_end(WsHookWait *w, int how)
+{
+ ws_git_room_finish(&w->room, w->use, how == WS_HOOKS_ENDED);
+}
+
+/**
+ * ws_hook_msg_same - Is the message the copy's commit holds the one the user typed, as git cleans it?
+ * @left: the copy's message (git log's body); @typed: the user's.
+ *
+ * Git's cleanup of a message that is not edited drops trailing blank lines and the white space at the end
+ * of each line, so both are compared without them.
+ */
+static int ws_hook_msg_same(const char *left, const char *typed)
+{
+ size_t ln = strlen(left), tn = strlen(typed);
+
+ while (ln && (left[ln - 1] == '\n' || left[ln - 1] == ' ' || left[ln - 1] == '\t')) ln--;
+ while (tn && (typed[tn - 1] == '\n' || typed[tn - 1] == ' ' || typed[tn - 1] == '\t')) tn--;
+ return ln == tn && strncmp(left, typed, ln) == 0;
+}
+
+/**
+ * ws_hook_read_result - Say what the hooks changed, from what their run left.
+ * @f: any window; @c/@n: the changeset on screen; @r: the run, ended by itself.
+ * Return: 0 when the run's answer is known, -1 when it left none.
+ */
+static int ws_hook_read_result(FENSTER *f, ws_change *c, int n, WsStage *stage, WsHookRun *r, const char *typed)
+{
+ if (r->unanswered) return -1;
+ if (ws_hook_test_plants()) r->changed = 1;
+ if (r->changed) ws_hook_read_changes(f, c, n, stage, r);
+ if (r->changed && !r->unread && r->nch == 0) r->changed = 0;      /* only the editor's own files moved */
+ r->msg_differs = r->msg && !ws_hook_msg_same(r->msg, typed);
+ return 0;
+}
+
+/**
+ * ws_hook_run - Run the user's hooks in the private copy, and wait for them in the box.
+ * @f: any window of the editor; @c/@n: the changeset on screen; @stage: the stage, published;
+ * @r: receives what happened.
+ * Return: 0 when the run ended by itself and what the hooks left is known, -1 otherwise
+ * (@r->refused says a hook or git refused, @r->how says stopped or timed out, @r->said has what it printed).
+ *
+ * What the user gets: their pre-commit, commit-msg and post-commit hooks run as they always do, on the
+ * reviewed bytes, and whatever they write goes away with the copy.  Esc stops them.  A refusal still
+ * yields the changed files, so the user can review fixes without taking the refused commit.
+ */
+static int ws_hook_run(FENSTER *f, ws_change *c, int n, WsStage *stage, const char *typed, WsHookRun *r)
+{
+ char cmd[WS_GIT_TEMPLATE_MAX + 12 * WPE_PATH_SIZE];
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_BOUNDED(WS_READ_WHAT, WS_HOOK_RESULT_MAX);
+ WsRoomAnswer answers[HOOK_ANSWERS];
+ WsGitRoom use;
+ WsHookWait w;
+
+ memset(r, 0, sizeof *r);
+ if (ws_hook_command(cmd, sizeof cmd) != 0) {
+  ws_say_failed(f, "run", "your hooks", WS_NAME_TOO_LONG);
+  return -1;
+ }
+ ws_hook_room_use(&use, answers, &ask, stage);
+ if (ws_hook_wait_begin(&w, f, cmd, stage, &use) != 0) {
+  ws_say_failed(f, "run", "your hooks", "they could not be started");
+  return -1;
+ }
+ r->how = ws_hook_wait_run(&w);
+ ws_hook_wait_end(&w, r->how);
+ r->said = w.said ? w.said : ws_strdup("");
+ r->dropped = w.dropped;
+ ws_hook_take_answers(r, answers);
+ if (r->how != WS_HOOKS_ENDED) return -1;
+ r->unanswered = ws_hook_room_changes(r) != 0;
+ ws_hook_classify_end(r, w.status);
+ if (r->commit_failed) return -1;
+ return ws_hook_read_result(f, c, n, stage, r, typed);
+}
+
+/**
+ * ws_say_text_line - Say one line of text a hook or a file holds, safe for the screen.
+ * @f: any window of the editor; @p/@len: the line, without its newline.
+ *
+ * A control byte becomes a question mark, so what a hook printed or wrote can
+ * never move the cursor or change the terminal.
+ */
+static void ws_say_text_line(FENSTER *f, const char *p, size_t len)
+{
+ char line[WS_COMMIT_LINE_MAX];
+ size_t i;
+
+ if (len >= sizeof line) len = sizeof line - 1;
+ for (i = 0; i < len; i++) {
+  unsigned char ch = (unsigned char)p[i];
+  line[i] = (ch < 0x20 && ch != '\t') || ch == 0x7f ? '?' : (char)ch;
+ }
+ line[len] = '\0';
+ e_d_p_message(line, f, 0);
+}
+
+/** ws_text_lines - How many lines that are not empty a text holds. */
+static int ws_text_lines(const char *text)
+{
+ int n = 0;
+ const char *p = text;
+
+ while (p && *p) {
+  size_t len = strcspn(p, "\n");
+
+  if (len) n++;
+  p += len;
+  if (*p == '\n') p++;
+ }
+ return n;
+}
+
+/**
+ * ws_say_text_block - Say the last lines of a text a hook printed, and how many came before them.
+ * @f: any window of the editor; @text: the output; @max: the most lines.
+ * Return: how many lines were said (the note of the lines above is not one).
+ *
+ * What the user gets: the end of a long output, where a hook says why it refused, and a line that says
+ * the rest is above; the whole kept output is in the box.
+ */
+static int ws_say_text_block(FENSTER *f, const char *text, int max)
+{
+ int said = 0, total = ws_text_lines(text), skip = total > max ? total - max : 0, seen = 0;
+ const char *p = text;
+ char note[64];
+
+ while (p && *p) {
+  size_t len = strcspn(p, "\n");
+
+  if (len && seen++ >= skip) { ws_say_text_line(f, p, len); said++; }
+  p += len;
+  if (*p == '\n') p++;
+ }
+ if (skip > 0) {
+  WPE_FMT_SHOWN(note, "(%d lines above)", skip);
+  e_d_p_message(note, f, 0);
+ }
+ return said;
+}
+
+/** The note the box ends with: what a hook manager that must download its tools can do. */
+#define WS_HOOK_REPORT_NOTE \
+ "Hooks run without network and with a private home. If a hook manager must download its tools, " \
+ "run git commit once yourself, then press c again."
+
+/**
+ * ws_hook_report_output - Show everything the editor kept of what the hooks printed, in the one box.
+ * @f: any window of the editor; @said: the kept tail of the output; @title: the box's caption.
+ *
+ * What the user gets: Messages shows the last lines only; here the whole kept output is reachable (Home
+ * shows its first line), opened on its end, with the note that hooks run without network.  Esc closes it.
+ * The box reads no key that writes anything.
+ */
+static void ws_hook_report_output(FENSTER *f, const char *said, const char *title)
+{
+ WpeBoxRows *rows = wpe_box_rows_new();
+ WpeBoxAsk ask = { "review-hook-output", " Esc closes ", NULL, "", "", 0, 1, WPE_BOX_ALL, 0 };
+ int sec = rows ? wpe_box_section(rows, NULL) : -1;
+ const char *p = said;
+
+ while (sec >= 0 && p && *p) {
+  size_t len = strcspn(p, "\n");
+
+  if (wpe_box_line(rows, sec, p, len, WPE_BOX_ATTR_DEFAULT) != 0) sec = -1;
+  p += len;
+  if (*p == '\n') p++;
+ }
+ if (sec >= 0) sec = wpe_box_line(rows, sec, WS_HOOK_REPORT_NOTE, strlen(WS_HOOK_REPORT_NOTE), f->fb->db.fb) == 0 ? sec : -1;
+ if (sec >= 0) (void)wpe_ai_box_ask(f, rows, title, &ask);
+ wpe_box_rows_free(rows);
+}
+
+/**
+ * ws_last_line - The last line of a text that is not empty, for the pane.
+ * @text: the output; @out/@sz: receive it.
+ */
+static void ws_last_line(const char *text, char *out, size_t sz)
+{
+ const char *p = text, *last = NULL;
+ size_t llen = 0;
+
+ while (p && *p) {
+  size_t len = strcspn(p, "\n");
+
+  if (len) { last = p; llen = len; }
+  p += len;
+  if (*p == '\n') p++;
+ }
+ if (!last) { (void)wpe_fmt_shown(out, sz, "the command failed"); return; }
+ (void)wpe_fmt_shown(out, sz, "%.*s", (int)llen, last);
+}
+
+/**
+ * ws_say_hooks_refused_words - Say in Messages that the hooks refused the commit, with their own words.
+ * @f: any window of the editor; @r: the run, which a hook refused.
+ *
+ * What the user gets: a refusal is named as one whether or not the hooks also changed files, so a
+ * hook that refuses and offers its fixes is never taken for a hook that accepted.
+ */
+static void ws_say_hooks_refused_words(FENSTER *f, const WsHookRun *r)
+{
+ wpe_ai_trace("changeset hooks refused");
+ e_d_p_message("[AI] your hooks refused the commit:", f, 0);
+ if (ws_say_text_block(f, r->said, WS_HOOK_SAID_LINES) == 0) e_d_p_message("(it printed nothing)", f, 0);
+}
+
+/**
+ * ws_say_hooks_refused - Tell the user a hook refused the commit, with what it printed.
+ * @f: any window of the editor; @r: the run.
+ *
+ * What the user gets: the end of the hook's own words in Messages and its last line in the pane, the
+ * whole kept output in a box, and nothing staged, committed or changed in the real repository.
+ */
+static void ws_say_hooks_refused(FENSTER *f, const WsHookRun *r)
+{
+ char reason[600];
+
+ ws_say_hooks_refused_words(f, r);
+ ws_last_line(r->said, reason, sizeof reason);
+ ws_say_failed(f, "commit", "the changeset", reason);
+ ws_hook_report_output(f, r->said, " Your hooks refused the commit ");
+}
+
+/**
+ * ws_say_commit_failed - Say that the copy's commit failed for a reason no hook gave, in git's words.
+ * @f: any window of the editor; @r: the run, whose @said holds what git printed.
+ *
+ * What the user gets: a locked branch or a missing identity is told as it is, with git's last line in
+ * the pane (the first line, as every commit failure shows it) and "not committed" in the trace, instead of a box that claims their hooks refused.
+ */
+static void ws_say_commit_failed(FENSTER *f, const WsHookRun *r)
+{
+ char reason[600];
+
+ wpe_ai_trace("changeset not committed");
+ ws_output_reason(r->said, r->commit_failed, reason, sizeof reason);
+ ws_say_failed(f, "commit", "the changeset", reason);
+}
+
+/**
+ * ws_say_hooks_outcome - Say why the hooks' run gave no commit: three outcomes, three sentences, three trace lines.
+ * @f: any window of the editor; @r: the run, which ended in no accepted commit.
+ *
+ * What the user gets: a run they stopped, a run the limit stopped (with the option that sets a longer
+ * one), and a refusal with the hook's own words are never taken for one another.
+ */
+static void ws_say_hooks_outcome(FENSTER *f, const WsHookRun *r)
+{
+ char line[WPE_AI_REFUSAL_LINE_MAX];
+
+ if (r->how == WS_HOOKS_STOPPED) {
+  wpe_ai_trace("changeset hooks stopped");
+  e_d_p_message("[AI] you stopped your hooks: not committed", f, 0);
+  return;
+ }
+ if (r->how == WS_HOOKS_TIMED_OUT) {
+  wpe_ai_trace("changeset hooks timed out");
+  WPE_FMT_SHOWN(line, "[AI] your hooks did not end in %d s and were stopped: not committed.", ws_hook_time_limit());
+  e_d_p_message(line, f, 0);
+  e_d_p_message("AIToolTimeout sets a longer limit.", f, 0);
+  WPE_FMT_SHOWN(line, "[AI] your hooks did not end in %d s and were stopped: not committed. AIToolTimeout sets a longer limit.",
+                ws_hook_time_limit());
+  wpe_ai_pane_error(f, line);
+  if (ws_text_lines(r->said) > 0) {
+   (void)ws_say_text_block(f, r->said, WS_HOOK_SAID_LINES);
+   ws_hook_report_output(f, r->said, " Your hooks did not end in time ");
+  }
+  return;
+ }
+ if (r->refused) {
+  ws_say_hooks_refused(f, r);
+  return;
+ }
+ if (r->commit_failed) {
+  ws_say_commit_failed(f, r);
+  return;
+ }
+ ws_say_failed(f, "check", "the commit in a copy", "your hooks' run could not be read back");
+}
+
+/* ---- the hooks' question: what the hooks changed, shown whole in the one box -----------------------
+   A summary names every file with its counts, then each file's whole diff.  A key that writes is taken
+   only after everything it covers was on the screen (the box's gate); an item too long to show is never
+   applied.  Messages keeps the names and the outcomes, never a cut body. */
+
+#define WS_ITEM_ROWS_MAX   400     /* the most wrapped rows of one item's diff the user is asked to read */
+#define WS_ITEM_HEAD_ROWS  20      /* the rows of a too long item that are shown */
+#define WS_PRESENT_TITLE   " apply the hook's changes ? "
+#define WS_PRESENT_HINT    " a all  f each  w without  Esc no commit "
+#define WS_PRESENT_FREE    " f each  w without  Esc no commit "
+#define WS_PRESENT_NONE_HINT " w commit without  Esc no commit "
+#define WS_PRESENT_NONE_FREE " w commit without  Esc no commit "
+#define WS_PRESENT_ACCEPT  "AFW"
+#define WS_PRESENT_FREE_KEYS "FW"
+#define WS_PRESENT_NONE_KEYS "W"
+#define WS_REFUSED_HINT    " a apply all  f each  Esc nothing "
+#define WS_REFUSED_FREE    " f each  Esc nothing "
+#define WS_REFUSED_ACCEPT  "AF"
+#define WS_REFUSED_FREE_KEYS "F"
+#define WS_REFUSED_NOT_APPLIED "[AI] the hooks' fixes were not applied"
+#define WS_REFUSED_APPLIED "[AI] applied %d of the hooks' fixes. Not committed: press c again."
+#define WS_EACH_TITLE      " apply this file's changes ? "
+#define WS_EACH_HINT       " y apply  n skip  Esc stop "
+#define WS_EACH_FREE       " n skip  Esc stop "
+#define WS_WHY_TOO_LONG_SHOW "too long to show here"
+#define WS_TOO_LONG_LINE   "too long to show here: not applied. Run the tool that made it yourself."
+#define WS_NOT_COMMITTED_UNANSWERED "[AI] not committed: the hooks' changes were left unanswered"
+#define WS_PRESENT_NO_MEMORY_LINE "[AI] the hooks' changes cannot be shown: no memory left"
+/* Test-only hook, without effect when unset: with this word in XWPE_TEST_FAIL the rows of the hooks'
+   question cannot be made, as when memory runs out. */
+#define WS_TEST_FAIL_ENV         "XWPE_TEST_FAIL"
+#define WS_TEST_PRESENT_NO_ROWS  "ai-hook-box-no-rows"
+
+/** What the hooks' question can come to. */
+typedef enum { WS_PRESENT_ACCEPTED, WS_PRESENT_REFUSED } WsPresentMode;
+typedef enum { WS_ANSWER_COMMIT_WITH, WS_ANSWER_COMMIT_WITHOUT, WS_ANSWER_APPLY_ONLY, WS_ANSWER_NOTHING } WsHookAnswer;
+
+/** The box's rows, and what is known of each item: its section, its counts, and whether it is too long to show. */
+typedef struct {
+ WpeBoxRows *rows;
+ int        *section;      /* the section of item i */
+ int        *plus, *minus; /* the lines its diff adds and removes */
+ int        *too_long;     /* shown by its head only, never applied */
+ int         n;
+ int         msg_section;  /* the section of the message the hooks left, or -1 */
+} WsPresent;
+
+/** ws_present_free - Let go of the rows and the per-item notes. */
+static void ws_present_free(WsPresent *p)
+{
+ wpe_box_rows_free(p->rows);
+ free(p->section);
+ free(p->plus);
+ free(p->minus);
+ free(p->too_long);
+ memset(p, 0, sizeof *p);
+}
+
+/**
+ * ws_present_diff - The diff of one item, from the bytes the hooks left and the bytes the review listed.
+ * @ch: the change.  Return: the text wpe_ai_diff makes (space, - or + before each line), to free.
+ */
+static char *ws_present_diff(const WsHookChange *ch)
+{
+ return wpe_ai_diff(ch->old_text ? ch->old_text : "", ch->new_text ? ch->new_text : "");
+}
+
+/**
+ * ws_present_count - Count the lines a diff adds and removes.
+ * @d: the diff; @plus/@minus: receive the counts.
+ */
+static void ws_present_count(const char *d, int *plus, int *minus)
+{
+ const char *p = d;
+
+ *plus = *minus = 0;
+ while (p && *p) {
+  size_t len = strcspn(p, "\n");
+
+  if (len && p[0] == '+') (*plus)++;
+  if (len && p[0] == '-') (*minus)++;
+  p += len;
+  if (*p == '\n') p++;
+ }
+}
+
+/**
+ * ws_present_attr - The colour a diff line is drawn in: green for an added line, red for a removed one.
+ * @f: the window (its colours); @line: the diff line.
+ */
+static int ws_present_attr(const FENSTER *f, const char *line)
+{
+ if (line[0] == '+') return f->fb->dy.fb;
+ if (line[0] == '-') return f->fb->db.fb;
+ return WPE_BOX_ATTR_DEFAULT;
+}
+
+/**
+ * ws_present_head_bytes - How many bytes of a line the head of a too long item shows.
+ * @p/@len: the line; @room: the most bytes the head may spend on it.
+ *
+ * What the user gets: the head of an item is rows, not lines, so a single enormous line cannot make
+ * the head as long as the item.  The cut falls between characters.
+ */
+static size_t ws_present_head_bytes(const char *p, size_t len, size_t room)
+{
+ size_t take = len < room ? len : room;
+
+ while (take > 0 && take < len && ((unsigned char)p[take] & 0xC0) == 0x80) take--;
+ return take;
+}
+
+/** The words a changed line that ends in blanks is followed by: a padded row shows no blank. */
+#define WS_BLANKS_MARK " [trailing blanks]"
+
+/**
+ * ws_present_ends_in_blanks - Is this diff line an added or removed line that ends in a space or a tab?
+ * @p/@len: the line, with its + or - first.
+ */
+static int ws_present_ends_in_blanks(const char *p, size_t len)
+{
+ if (len < 2 || (p[0] != '+' && p[0] != '-')) return 0;
+ return p[len - 1] == ' ' || p[len - 1] == '\t';
+}
+
+/**
+ * ws_present_line_add - Put one line of a diff in a section, marking trailing blanks.
+ * @f: the window; @rows/@sec: where; @p/@len: the whole line; @take: how many of its bytes to put.
+ * Return: 0, or -1 when memory is short.
+ *
+ * What the user gets: `-int x;` and `+int x; ` do not read the same, because the box pads every row and
+ * a blank at the end of a changed line would be invisible; the changed line says so in words.
+ */
+static int ws_present_line_add(const FENSTER *f, WpeBoxRows *rows, int sec, const char *p, size_t len, size_t take)
+{
+ int attr = ws_present_attr(f, p), rc;
+ char *marked;
+ WpeFmtText t;
+
+ if (take != len || !ws_present_ends_in_blanks(p, len)) return wpe_box_line(rows, sec, p, take, attr);
+ /* The whole line, and the mark: the box wraps the text it is given. */
+ wpe_fmt_begin_heap(&t);
+ wpe_fmt_add_bytes(&t, p, len);
+ wpe_fmt_add(&t, "%s", WS_BLANKS_MARK);
+ marked = wpe_fmt_end_heap(&t, NULL);
+ if (!marked) return -1;
+ rc = wpe_box_line(rows, sec, marked, strlen(marked), attr);
+ free(marked);
  return rc;
+}
+
+/**
+ * ws_present_lines_add - Put the lines of a diff in a section.
+ * @f: the window; @rows/@sec: where; @d: the diff; @max_rows: stop once the section has this many rows at
+ * @width (0: no stop).
+ * Return: 0, or -1 when memory is short.
+ */
+static int ws_present_lines_add(const FENSTER *f, WpeBoxRows *rows, int sec, const char *d, int max_rows, int width)
+{
+ const char *p = d;
+
+ while (p && *p) {
+  size_t len = strcspn(p, "\n"), take = len;
+
+  if (max_rows > 0) take = ws_present_head_bytes(p, len, (size_t)max_rows * (size_t)width);
+  if (len && ws_present_line_add(f, rows, sec, p, len, take) != 0) return -1;
+  if (max_rows > 0) {
+   wpe_box_wrap(rows, width);
+   if (wpe_box_section_rows(rows, sec) >= max_rows) return 0;
+  }
+  p += len;
+  if (*p == '\n') p++;
+ }
+ return 0;
+}
+
+/**
+ * ws_present_rows_of - How many wrapped rows a diff takes at a width.
+ * @f: the window; @d: the diff; @width: the columns of a row.
+ */
+static int ws_present_rows_of(const FENSTER *f, const char *d, int width)
+{
+ WpeBoxRows *scratch = wpe_box_rows_new();
+ int sec, rows = 0;
+
+ if (!scratch) return WS_ITEM_ROWS_MAX + 1;
+ sec = wpe_box_section(scratch, NULL);
+ if (sec >= 0 && ws_present_lines_add(f, scratch, sec, d, 0, width) == 0) {
+  wpe_box_wrap(scratch, width);
+  rows = wpe_box_section_rows(scratch, sec);
+ } else {
+  rows = WS_ITEM_ROWS_MAX + 1;
+ }
+ wpe_box_rows_free(scratch);
+ return rows;
+}
+
+/**
+ * ws_present_item_too_long - Is this item too long to be shown, and so never applied?
+ * @f: the window; @ch: the change; @d: its diff; @width: the box's row width.
+ *
+ * What the user gets: what the editor cannot ask them to read, it does not write.  An item over
+ * WS_HOOK_OUT_MAX bytes or over WS_ITEM_ROWS_MAX rows at the box's width is shown by its head only.
+ */
+static int ws_present_item_too_long(const FENSTER *f, const WsHookChange *ch, const char *d, int width)
+{
+ if (ch->new_len > WS_HOOK_OUT_MAX || ch->old_len > WS_HOOK_OUT_MAX) return 1;
+ return ws_present_rows_of(f, d, width) > WS_ITEM_ROWS_MAX;
+}
+
+/**
+ * ws_present_not_a_line_diff - Is this item's change too big for the diff maker to show line by line?
+ * @ch: the change; @plus/@minus: receive the line counts of the new and the old text when it is.
+ * Return: 1 when the diff maker gives up on it (it answers one summary line), 0 otherwise.
+ *
+ * What the user gets: a file of thousands of lines is counted by its lines and never offered as if the
+ * one summary line were its whole diff, so nothing is written that the box did not show.
+ */
+static int ws_present_not_a_line_diff(const WsHookChange *ch, int *plus, int *minus)
+{
+ return wpe_ai_diff_is_large(ch->old_text ? ch->old_text : "", ch->new_text ? ch->new_text : "", minus, plus);
+}
+
+/**
+ * ws_present_summary_line - Write the summary line of one item.
+ * @out/@n: the buffer; @ch: the change; @plus/@minus: its counts; @too_long: it cannot be shown.
+ *
+ * `M t.c  +12 -40`, `A gen/new.c  +3`, and after the counts why it will not be applied.
+ */
+static void ws_present_summary_line(char *out, size_t n, const WsHookChange *ch, int plus, int minus, int too_long)
+{
+ WpeFmtText t;
+
+ wpe_fmt_begin_shown(&t, out, n);
+ wpe_fmt_add(&t, "%c %s  +%d", ch->status, ch->rel, plus);
+ if (ch->status != 'A') wpe_fmt_add(&t, " -%d", minus);
+ if (ch->why_not) wpe_fmt_add(&t, "  cannot be applied: %s", ch->why_not);
+ else if (too_long) wpe_fmt_add(&t, "  too long to show: not applied");
+ else if (ch->unlisted) wpe_fmt_add(&t, "  not in the review: only f applies it");
+ if (wpe_fmt_end(&t, NULL) == WPE_FMT_FAILED) out[0] = '\0';
+}
+
+/**
+ * ws_say_whole - Say one line in Messages whole: Messages wraps it at its own width, nothing is cut.
+ * @f: any window of the editor; @text: the line.
+ *
+ * A control byte becomes a question mark, so what a hook named or wrote can never move the cursor.
+ */
+static void ws_say_whole(FENSTER *f, const char *text)
+{
+ char *line = strdup(text);
+ size_t i;
+
+ if (!line) return;
+ for (i = 0; line[i]; i++) {
+  unsigned char ch = (unsigned char)line[i];
+
+  if ((ch < ' ' && ch != '\t') || ch == 0x7f) line[i] = '?';
+ }
+ e_d_p_message(line, f, 0);
+ free(line);
+}
+
+/**
+ * ws_hook_chosen_count - How many files the user chose to apply.
+ * @r: the run; @chosen: one flag per change.
+ */
+static int ws_hook_chosen_count(const WsHookRun *r, const int *chosen)
+{
+ int i, n = 0;
+
+ for (i = 0; i < r->nch; i++)
+  if (chosen[i]) n++;
+ return n;
+}
+
+/**
+ * ws_present_item_add - Make the section of one item: its heading and its diff, or its head when too long.
+ * @f: the window; @P: the rows; @r/@i: the run and the item; @d: its diff; @width: the box's row width.
+ * Return: 0, or -1 when memory is short.
+ */
+static int ws_present_item_add(const FENSTER *f, WsPresent *P, const WsHookRun *r, int i, const char *d, int width)
+{
+ const WsHookChange *ch = &r->ch[i];
+ int sec = wpe_box_section(P->rows, ch->rel);
+
+ if (sec < 0) return -1;
+ P->section[i] = sec;
+ if (ch->why_not) {
+  char *why = wpe_fmt_dup("cannot be applied: %s", ch->why_not);
+  if (!why) return -1;
+  if (wpe_box_line(P->rows, sec, why, strlen(why), f->fb->db.fb) != 0) {
+   free(why);
+   return -1;
+  }
+  free(why);
+ }
+ if (!P->too_long[i]) return ws_present_lines_add(f, P->rows, sec, d, 0, width);
+ if (ws_present_lines_add(f, P->rows, sec, d, WS_ITEM_HEAD_ROWS, width) != 0) return -1;
+ return wpe_box_line(P->rows, sec, WS_TOO_LONG_LINE, strlen(WS_TOO_LONG_LINE), f->fb->db.fb);
+}
+
+/**
+ * ws_present_item_note - Measure one item: its diff counts and whether it is too long, and add its summary line.
+ * @f: the window; @P/@r/@i: the rows, the run and the item; @d: its diff; @width: the box's row width.
+ * Return: 0, or -1 when memory is short.
+ */
+static int ws_present_item_note(const FENSTER *f, WsPresent *P, const WsHookRun *r, int i, const char *d, int width)
+{
+ char line[WPE_PATH_SIZE + 200];
+
+ if (ws_present_not_a_line_diff(&r->ch[i], &P->plus[i], &P->minus[i])) {
+  P->too_long[i] = 1;                   /* a diff that is a summary line shows nothing of the change */
+ } else {
+  ws_present_count(d, &P->plus[i], &P->minus[i]);
+  P->too_long[i] = ws_present_item_too_long(f, &r->ch[i], d, width);
+ }
+ ws_present_summary_line(line, sizeof line, &r->ch[i], P->plus[i], P->minus[i], P->too_long[i]);
+ char *dup = wpe_fmt_dup("%s", line);
+ if (!dup) return -1;
+ int rc = wpe_box_line(P->rows, 0, dup, strlen(dup), WPE_BOX_ATTR_DEFAULT);
+ free(dup);
+ return rc;
+}
+
+/**
+ * ws_present_test_no_rows - Does the test hook ask for the rows of the question to fail?
+ * Return: 1 only when XWPE_TEST_FAIL carries the hook's word; a user's session never has it.
+ */
+static int ws_present_test_no_rows(void)
+{
+ const char *hook = getenv(WS_TEST_FAIL_ENV);
+
+ return hook && strstr(hook, WS_TEST_PRESENT_NO_ROWS);
+}
+
+/**
+ * ws_present_message_add - Add the message the hooks left, whole, as a section of the question.
+ * @P: the rows; @text: the message; @into: the section to add the lines to, or -1 for a section of its own.
+ * Return: 0, or -1 when memory is short.
+ */
+static int ws_present_message_add(WsPresent *P, const char *text, int into)
+{
+ int sec = into >= 0 ? into : wpe_box_section(P->rows, "the commit message your hooks left:");
+ const char *p = text;
+
+ if (sec < 0) return -1;
+ P->msg_section = sec;
+ while (p && *p) {
+  size_t len = strcspn(p, "\n");
+
+  if (wpe_box_line(P->rows, sec, p, len, WPE_BOX_ATTR_DEFAULT) != 0) return -1;
+  p += len;
+  if (*p == '\n') p++;
+ }
+ return 0;
+}
+
+/**
+ * ws_present_output_add - Add what the hooks printed as the last section of the question.
+ * @P: the rows; @said: the kept tail of the output.
+ * Return: 0, or -1 when memory is short.
+ */
+static int ws_present_output_add(WsPresent *P, const char *said)
+{
+ int sec = wpe_box_section(P->rows, "what your hooks printed:");
+ const char *p = said;
+
+ while (sec >= 0 && p && *p) {
+  size_t len = strcspn(p, "\n");
+
+  if (len && wpe_box_line(P->rows, sec, p, len, WPE_BOX_ATTR_DEFAULT) != 0) return -1;
+  p += len;
+  if (*p == '\n') p++;
+ }
+ return sec >= 0 ? 0 : -1;
+}
+
+/**
+ * ws_present_make - Build the rows of the hooks' question: the summary, then each item's diff.
+ * @f: the window; @r: the run (every change judged); @mode: accepted or refused; @P: receives the rows.
+ * Return: 0, or -1 when memory is short.
+ *
+ * What the user gets: the first screen names every file the hooks changed with its counts, however
+ * many there are; below it each file's whole diff, in the order of the summary.  A refusal offers
+ * only file fixes, never a commit message for a commit that is not going to be made.
+ */
+static int ws_present_make(const FENSTER *f, const WsHookRun *r, WsPresentMode mode, WsPresent *P)
+{
+ int i, width = wpe_ai_box_wrap_width(), rc = 0, room = r->nch ? r->nch : 1;
+ int message_item = mode == WS_PRESENT_ACCEPTED && r->msg_differs;
+ char **diff = calloc((size_t)room, sizeof *diff);
+
+ memset(P, 0, sizeof *P);
+ P->n = r->nch;
+ P->msg_section = -1;
+ P->rows = wpe_box_rows_new();
+ P->section = calloc((size_t)room, sizeof *P->section);
+ P->plus = calloc((size_t)room, sizeof *P->plus);
+ P->minus = calloc((size_t)room, sizeof *P->minus);
+ P->too_long = calloc((size_t)room, sizeof *P->too_long);
+ if (!diff || !P->rows || !P->section || !P->plus || !P->minus || !P->too_long || ws_present_test_no_rows() ||
+     wpe_box_section(P->rows, r->nch ? "your hooks changed these files:" : "your hooks left another commit message:") != 0)
+  rc = -1;
+ if (rc == 0 && message_item && ws_present_message_add(P, r->msg, r->nch ? -1 : 0) != 0) rc = -1;
+ for (i = 0; rc == 0 && i < r->nch; i++) {
+  diff[i] = ws_present_diff(&r->ch[i]);
+  if (!diff[i] || ws_present_item_note(f, P, r, i, diff[i], width) != 0) rc = -1;
+ }
+ for (i = 0; rc == 0 && i < r->nch; i++)
+  if (ws_present_item_add(f, P, r, i, diff[i], width) != 0) rc = -1;
+ if (rc == 0 && ws_text_lines(r->said) > 0 && ws_present_output_add(P, r->said) != 0) rc = -1;
+ for (i = 0; diff && i < r->nch; i++) free(diff[i]);
+ free(diff);
+ if (rc != 0) ws_present_free(P);
+ return rc;
+}
+
+/**
+ * ws_present_applicable - Can the editor apply this item if the user says yes?
+ * @r: the run; @P: the rows and notes; @i: the item.
+ */
+static int ws_present_applicable(const WsHookRun *r, const WsPresent *P, int i)
+{
+ return r->ch[i].why_not == NULL && !P->too_long[i] && !r->ch[i].unlisted;
+}
+
+/**
+ * ws_present_askable - Can the editor apply this item if the user says yes to it alone?
+ * @r: the run; @P: the rows and notes; @i: the item.
+ *
+ * A tracked file the review did not list is askable in file by file only: `a` never writes it.
+ */
+static int ws_present_askable(const WsHookRun *r, const WsPresent *P, int i)
+{
+ return r->ch[i].why_not == NULL && !P->too_long[i];
+}
+
+/**
+ * ws_present_count_applicable - How many items the user can say yes to (all at once or one by one).
+ * @r: the run; @P: the rows and notes.
+ */
+static int ws_present_count_applicable(const WsHookRun *r, const WsPresent *P)
+{
+ int i, n = 0;
+
+ for (i = 0; i < r->nch; i++)
+  if (ws_present_askable(r, P, i)) n++;
+ return n;
+}
+
+/**
+ * ws_hook_ask_each - Ask about each file the editor can apply, one box each.
+ * @f: the window; @r: the run; @P: the rows; @chosen: receives 1 for each file answered yes.
+ *
+ * What the user gets: for each file, its own diff at the top of the box and a y that works only once
+ * that file was on the screen; n skips it; Esc stops asking and the files not yet answered are no.
+ * Each file is a new question, so keys typed ahead answer none of them.
+ */
+static void ws_hook_ask_each(FENSTER *f, const WsHookRun *r, WsPresent *P, int *chosen)
+{
+ int i;
+
+ for (i = 0; i < r->nch; i++) {
+  WpeBoxAsk ask = { "review-hook-each", WS_EACH_HINT, WS_EACH_FREE, "YN", "N", 0, 0, 0, 1 };
+  int key;
+
+  if (!ws_present_askable(r, P, i)) continue;
+  ask.section = P->section[i];
+  key = wpe_ai_box_ask(f, P->rows, WS_EACH_TITLE, &ask);
+  if (key == WPE_ESC) return;
+  chosen[i] = key == 'Y';
+ }
+}
+
+/**
+ * ws_present_say - Say in Messages what the hooks changed: every file, with its counts.
+ * @f: the window; @r: the run; @P: the rows and notes.
+ */
+static void ws_present_say(FENSTER *f, const WsHookRun *r, const WsPresent *P)
+{
+ char line[WPE_PATH_SIZE + 200];
+ int i;
+
+ if (r->nch == 0)
+  e_d_p_message("[AI] your hooks left another commit message than the one you typed", f, 0);
+ else
+  e_d_p_message("[AI] your hooks changed the commit: it differs from the files the review listed", f, 0);
+ for (i = 0; i < r->nch; i++) {
+  ws_present_summary_line(line, sizeof line, &r->ch[i], P->plus[i], P->minus[i], P->too_long[i]);
+  ws_say_whole(f, line);
+ }
+}
+
+#define WS_MSG_TITLE " use this commit message ? "
+#define WS_MSG_HINT  " y use it  n keep mine  Esc stop "
+#define WS_MSG_FREE  " n keep mine  Esc stop "
+
+/**
+ * ws_hook_ask_message - Ask whether the commit takes the message the hooks left.
+ * @f: the window; @P: the rows, whose message section is shown whole.
+ * Return: 1 when the user said yes.
+ *
+ * What the user gets: a trailer or a ticket number a hook added is shown whole and is never written into the
+ * commit without a yes, since a line such as Signed-off-by is a statement in the user's name.
+ */
+static int ws_hook_ask_message(FENSTER *f, WsPresent *P)
+{
+ WpeBoxAsk ask = { "review-hook-message", WS_MSG_HINT, WS_MSG_FREE, "YN", "N", 0, 0, 0, 1 };
+
+ ask.section = P->msg_section;
+ return wpe_ai_box_ask(f, P->rows, WS_MSG_TITLE, &ask) == 'Y';
+}
+
+/**
+ * ws_hook_present - Show what the hooks changed and ask what to do with it.
+ * @f: the window; @r: the run, every change judged; @mode: accepted or refused;
+ * @chosen: one flag per change, receives the files to apply.
+ * Return: COMMIT_WITH or APPLY_ONLY when files were chosen, COMMIT_WITHOUT, or NOTHING.
+ *
+ * What the user gets: a summary of every file with its counts and then each whole diff, in one box
+ * that cuts nothing.  a applies every file the editor can apply, and only after everything was shown;
+ * f asks file by file.  An accepted run also offers w to commit without the changes; a refused run
+ * offers only apply or nothing.  Esc writes nothing and goes back to the review.  Enter does nothing,
+ * so a hasty key never writes a file or makes a commit.
+ */
+static WsHookAnswer ws_hook_present(FENSTER *f, WsHookRun *r, WsPresentMode mode, int *chosen)
+{
+ WsPresent P;
+ WpeBoxAsk ask = { "review-hook-apply", WS_PRESENT_HINT, WS_PRESENT_FREE, WS_PRESENT_ACCEPT, WS_PRESENT_FREE_KEYS,
+                   0, 0, WPE_BOX_ALL, 1 };
+ WsHookAnswer answer = WS_ANSWER_NOTHING;
+ int key, i, applicable, lines;
+ int message_item = mode == WS_PRESENT_ACCEPTED && r->msg_differs;
+
+ if (mode == WS_PRESENT_REFUSED) {
+  ask.hint = WS_REFUSED_HINT;
+  ask.free_hint = WS_REFUSED_FREE;
+  ask.accept = WS_REFUSED_ACCEPT;
+  ask.free_keys = WS_REFUSED_FREE_KEYS;
+ }
+ if (ws_present_make(f, r, mode, &P) != 0) {
+  e_d_p_message(WS_PRESENT_NO_MEMORY_LINE, f, 0);
+  wpe_ai_trace("changeset hook view has no memory");
+  return WS_ANSWER_NOTHING;
+ }
+ ws_present_say(f, r, &P);
+ applicable = ws_present_count_applicable(r, &P);
+ if (message_item) applicable++;
+ if (mode == WS_PRESENT_ACCEPTED && applicable == 0) {
+  ask.hint = WS_PRESENT_NONE_HINT;
+  ask.free_hint = WS_PRESENT_NONE_FREE;
+  ask.accept = WS_PRESENT_NONE_KEYS;
+  ask.free_keys = WS_PRESENT_NONE_KEYS;
+ }
+ lines = wpe_box_unshown(P.rows, WPE_BOX_ALL);
+ key = wpe_ai_box_ask(f, P.rows, WS_PRESENT_TITLE, &ask);
+ wpe_ai_trace("changeset hook view lines=%d shown=%d", lines, lines - wpe_box_unshown(P.rows, WPE_BOX_ALL));
+ if (mode == WS_PRESENT_ACCEPTED && key == 'W') answer = WS_ANSWER_COMMIT_WITHOUT;
+ if (key == 'A') {
+  for (i = 0; i < r->nch; i++) chosen[i] = ws_present_applicable(r, &P, i);
+  r->msg_chosen = message_item;
+  if (mode == WS_PRESENT_REFUSED) answer = WS_ANSWER_APPLY_ONLY;
+  else                            answer = WS_ANSWER_COMMIT_WITH;
+ }
+ if (key == 'F') {
+  if (message_item) r->msg_chosen = ws_hook_ask_message(f, &P);
+  ws_hook_ask_each(f, r, &P, chosen);
+  if (mode == WS_PRESENT_REFUSED) answer = WS_ANSWER_APPLY_ONLY;
+  else                            answer = WS_ANSWER_COMMIT_WITH;
+ }
+ wpe_ai_trace("changeset hook answer=%c applied=%d of=%d", key >= ' ' && key < 127 ? key : '-',
+              ws_hook_chosen_count(r, chosen), r->nch);
+ ws_present_free(&P);
+ return answer;
+}
+
+/* ---- the apply plan: the hooks' changes the user accepted, written all or none -------------------
+   Every path is judged before any byte is written (ws_hook_judge, again at the plan's making, since
+   the question waited).  The old bytes of each file are held in memory and are on disk, in a journal
+   of the editor's own with a side folder, before the first write, so a failure at any later step puts
+   every file back (ws_apply_plan_put_back) and an editor that is killed in the middle is finished by
+   the next one (wpe_ai_apply_replay).  The one place a hook's change is written to the project. */
+#define WS_APPLY_PREFIX       "apply-"
+#define WS_APPLY_HEAD          WPE_JOURNAL_MAGIC " " WS_APPLY_KIND " 1"
+#define WS_APPLY_FOLDERS_MAX   64                 /* the most new folders one apply makes */
+#define WS_APPLY_STATE_WRITING "writing"
+#define WS_APPLY_STATE_DONE    "done"
+#define WS_APPLY_LINE_MAX      (3 * WPE_PATH_SIZE + 200)
+#define WS_APPLY_HOLD_ENV      "XWPE_TEST_APPLY_HOLD"        /* the test seam: wait after a write or a publication */
+#define WS_APPLY_GIT_FAILS_ENV "XWPE_TEST_APPLY_GIT_FAILS"   /* the test seam: the replay's git is not started */
+#define WS_APPLY_WRITE_FAIL_ENV "XWPE_TEST_APPLY_WRITE_FAIL" /* the test seam: fail this one-based item's write */
+#define WS_APPLY_HOLD_FIRST    "1"
+#define WS_APPLY_HOLD_PUBLISHED "published"
+#define WS_APPLY_HOLD_DONE     "done"
+#define WS_APPLY_WORDS_MAX     8
+
+/** One file of the plan: where it is, what it held, and what it is to hold. */
+typedef struct {
+ const WsHookChange *ch;                  /* the change: the new bytes, the mode, the path below the workspace */
+ char                full[WPE_PATH_SIZE];
+ int                 existed;             /* a file was there (the change is a modification) */
+ char               *old;                 /* its bytes now, held until the apply is over; NULL for a new file */
+ size_t              old_len;
+ char                old_sha[WPE_RUNHASH_HEX], new_sha[WPE_RUNHASH_HEX];
+ char                real[WPE_PATH_RESOLVED_MAX];   /* where the name really is, as the plan's look found it */
+ WpeWriteExpect      expect;              /* what the plan saw at the name: the write is held to it */
+ WpeFileIdentity     wrote;               /* the file the write made or filled, so the put-back knows it again */
+ int                 written;             /* the file holds the new bytes */
+} WsApplyItem;
+
+/** The plan: its files, the folders it makes, and the journal that lets another editor finish it. */
+typedef struct {
+ WsApplyItem *item;
+ int          n;
+ char       (*folders)[WPE_PATH_SIZE];    /* the folders the apply is about to make: the journal names them first */
+ int          n_folders;
+ char       (*made)[WPE_PATH_SIZE];       /* the folders it made, in the order made */
+ int          n_made;
+ char         journal[WPE_PATH_SIZE];     /* the record's path, "" while there is none */
+ char         old_head[WS_OBJECT_ID_ROOM];/* the head the review saw ("" when there was none) */
+ char         ref[WPE_PATH_SIZE];         /* the ref the commit moves */
+ int          rootfd;                     /* the workspace's folder, open, for the folders and the files */
+} WsApplyPlan;
+
+/** What git says of the commit an apply was part of: the ref moved off the head the review saw, or did not. */
+typedef enum {
+ WS_PUBLISHED_UNKNOWN,   /* git was not started, or did not answer */
+ WS_PUBLISHED_MOVED,     /* the commit was made */
+ WS_PUBLISHED_NOT        /* the ref still names the old head */
+} WsPublished;
+
+static WsPublished ws_apply_published(const char *root, const char *ref, const char *old_head);
+static void ws_apply_plan_done(WsApplyPlan *p);
+
+/** ws_apply_plan_init - Make an empty plan, so ws_apply_plan_free is safe on it. */
+static void ws_apply_plan_init(WsApplyPlan *p)
+{
+ memset(p, 0, sizeof *p);
+ p->rootfd = -1;
+}
+
+/** ws_apply_plan_active - Has the plan got a journal on the disk (it is written and not yet done)? */
+static int ws_apply_plan_active(const WsApplyPlan *p)
+{
+ return p->journal[0] != '\0';
+}
+
+/**
+ * ws_apply_plan_free - Let go of what the plan holds in memory.
+ * @p: the plan.  The journal on the disk is ws_apply_plan_done's.
+ */
+static void ws_apply_plan_free(WsApplyPlan *p)
+{
+ int i;
+
+ for (i = 0; i < p->n; i++) free(p->item[i].old);
+ free(p->item);
+ free(p->folders);
+ free(p->made);
+ if (p->rootfd >= 0) close(p->rootfd);
+ ws_apply_plan_init(p);
+}
+
+/**
+ * ws_apply_hold - Wait forever at a named point, when a test asked for it.
+ * @point: WS_APPLY_HOLD_FIRST, WS_APPLY_HOLD_DONE or WS_APPLY_HOLD_PUBLISHED.
+ *
+ * The test seam that lets a row kill the editor in the middle of an apply, after the last write of an
+ * apply-only run, or just after its commit was published: the trace says where the editor waits, and a
+ * signal that kills it is the only way out.
+ * A normal editor has none of the environment word and goes on.
+ */
+static void ws_apply_hold(const char *point)
+{
+ const char *want = getenv(WS_APPLY_HOLD_ENV);
+
+ if (!want || strcmp(want, point) != 0) return;
+ wpe_ai_trace("apply hold %s", point);
+ for (;;) pause();
+}
+
+/**
+ * ws_apply_say_refused - Say, in Messages and the pane, why nothing of the hooks' changes was applied.
+ * @f: any window of the editor; @rel/@why: the file and the words.
+ */
+static void ws_apply_say_refused(FENSTER *f, const char *rel, const char *why)
+{
+ char line[WPE_AI_REFUSAL_LINE_MAX];
+
+ WPE_FMT_SHOWN(line, "[AI] nothing was applied: %s cannot be applied: %s.", rel, why);
+ ws_say_notice(f, line);
+}
+
+/** ws_bytes_equal - Are two byte strings the same bytes (both there)? */
+static int ws_bytes_equal(const char *a, size_t alen, const char *b, size_t blen)
+{
+ return a && b && alen == blen && memcmp(a, b, alen) == 0;
+}
+
+/* Is a file tracked and as HEAD holds it?  The editor's own git, asked for that one file, without trusting
+   a bit of the user's index: 1 ls-files -v must tag it `H` (an untracked or ignored file has no tag, and a
+   file the user hid with assume-unchanged or skip-worktree is `h` or `S`: hidden is never clean); 2 the
+   index entry must equal HEAD's; 3 the bytes the file holds, hashed as `add` would store them, must be the
+   blob HEAD names; 4 its status must print nothing.  Any step that fails or prints is "not clean".  The
+   path is one shell word, P. */
+#define WS_CLEAN_FMT \
+ "cd %s && P=%s && T=$(" WS_GIT_WORD " --literal-pathspecs ls-files -v -- \"$P\") && " \
+ "case \"$T\" in \"H \"*) ;; *) exit 1;; esac && " \
+ WS_GIT_WORD " --literal-pathspecs diff-index --cached --quiet HEAD -- \"$P\" && " \
+ "[ \"$(" WS_GIT_WORD " hash-object -- \"$P\")\" = \"$(" WS_GIT_WORD " rev-parse \"HEAD:./$P\")\" ] && " \
+ WS_GIT_WORD " --literal-pathspecs status --porcelain=v1 --untracked-files=no -- \"$P\""
+
+/**
+ * ws_file_is_as_head_has_it - Is a file tracked and does it hold what HEAD holds, by the editor's own git?
+ * @rel: the file, below the workspace.
+ * Return: 1 when it does, 0 when it differs or git could not say.
+ *
+ * What the user gets: an edit of theirs that was never committed is never overwritten by a change of a
+ * hook, and the answer comes from the editor's own git, never from anything the hooks wrote.
+ */
+static int ws_file_is_as_head_has_it(const char *rel)
+{
+ char q[WS_QUOTED_PATH_SIZE], qr[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_TEMPLATE_MAX], *out;
+ int status = 1, clean;
+
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_quote_whole(qr, sizeof qr, rel) != 0 ||
+     ws_git_fmt(cmd, sizeof cmd, WS_CLEAN_FMT, q, qr) != WPE_FMT_OK)
+  return 0;
+ out = ws_git_run(cmd, &status, WS_GIT_KIND_PLAIN, WPE_CONTAIN_SIGN_NONE);
+ clean = status == 0 && out && out[0] == '\0';
+ free(out);
+ return clean;
+}
+
+/**
+ * ws_apply_old_read - Read a file the plan is about to overwrite, whole, and say what it is.
+ * @it: the item, whose path is set; @why: receives the words when it cannot be applied.
+ * Return: 0 with the item's old bytes and digest (a new file has none, and must not be there), or -1 with
+ * the words in @why.  A file that is no longer what the editor showed as its old side is refused, listed or
+ * not, and so is a tracked file the review did not list that holds more than HEAD holds.
+ */
+static int ws_apply_old_read(WsApplyItem *it, const char **why)
+{
+ WpeReadOutcome ro;
+ struct stat st;
+
+ it->existed = it->ch->status == 'M';
+ if (!it->existed) {
+  if (lstat(it->full, &st) == 0) { *why = "a file of that name is already there"; return -1; }
+  it->old_sha[0] = '\0';
+  return 0;
+ }
+ it->old = ws_read_before_image(it->full, &it->old_len, &ro);
+ if (!it->old) { *why = "the file it changes could not be read whole"; return -1; }
+ if (!ws_bytes_equal(it->old, it->old_len, it->ch->old_text, it->ch->old_len)) {
+  *why = "it changed after the hooks started";
+  return -1;
+ }
+ if (it->ch->unlisted && !ws_file_is_as_head_has_it(it->ch->rel)) {
+  *why = "it has changes you have not committed";
+  return -1;
+ }
+ wpe_runhash_sha256_hex(it->old, it->old_len, it->old_sha);
+ return 0;
+}
+
+/**
+ * ws_apply_item_dir - The folder a change's path goes into, below the workspace.
+ * @rel: the path; @dir/@n: receive it ("" for the workspace itself).
+ */
+static void ws_apply_item_dir(const char *rel, char *dir, size_t n)
+{
+ const char *slash = strrchr(rel, '/');
+ size_t len = slash ? (size_t)(slash - rel) : 0;
+
+ if (len >= n) len = n - 1;
+ memcpy(dir, rel, len);
+ dir[len] = '\0';
+}
+
+/**
+ * ws_apply_folder_listed - Is this folder already in the plan's list of folders to make?
+ * @p: the plan; @dir: the folder, below the workspace.
+ */
+static int ws_apply_folder_listed(const WsApplyPlan *p, const char *dir)
+{
+ int i;
+
+ for (i = 0; i < p->n_folders; i++)
+  if (strcmp(p->folders[i], dir) == 0) return 1;
+ return 0;
+}
+
+/**
+ * ws_apply_folder_missing - Is there nothing at this place below the workspace's open folder?
+ * @p: the plan; @dir: the folder, below the workspace.
+ */
+static int ws_apply_folder_missing(const WsApplyPlan *p, const char *dir)
+{
+ struct stat st;
+
+ return fstatat(p->rootfd, dir, &st, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT;
+}
+
+/**
+ * ws_apply_folders_name - Add to the plan the folders of one path that are not there yet.
+ * @p: the plan; @dir: the folder a new file goes into, below the workspace ("gen/new").
+ * Return: 0, or -1 when a name is too long, there are too many folders, or there is no memory.
+ */
+static int ws_apply_folders_name(WsApplyPlan *p, const char *dir)
+{
+ char so_far[WPE_PATH_SIZE];
+ const char *part = dir, *end;
+ size_t have;
+
+ so_far[0] = '\0';
+ while (*part) {
+  end = strchr(part, '/');
+  if (!end) end = part + strlen(part);
+  have = strlen(so_far);
+  if (end == part || have + (have ? 1 : 0) + (size_t)(end - part) + 1 > sizeof so_far) return -1;
+  if (have) so_far[have++] = '/';
+  memcpy(so_far + have, part, (size_t)(end - part));
+  so_far[have + (size_t)(end - part)] = '\0';
+  if (ws_apply_folder_missing(p, so_far) && !ws_apply_folder_listed(p, so_far)) {
+   if (p->n_folders >= WS_APPLY_FOLDERS_MAX || wpe_path_copy(p->folders[p->n_folders], WPE_PATH_SIZE, so_far) != 0) return -1;
+   p->n_folders++;
+  }
+  part = *end ? end + 1 : end;
+ }
+ return 0;
+}
+
+/**
+ * ws_apply_folders_plan - Say which folders the plan's new files need and are not there yet.
+ * @p: the plan, its items read.
+ * Return: 0, or -1 (nothing was made: this only looks).
+ *
+ * What the user gets: the journal can name every folder before the first one is made, so an editor that
+ * dies in between leaves no folder in the project that no start would take away.
+ */
+static int ws_apply_folders_plan(WsApplyPlan *p)
+{
+ char dir[WPE_PATH_SIZE];
+ int i;
+
+ p->folders = calloc(WS_APPLY_FOLDERS_MAX, sizeof *p->folders);
+ if (!p->folders) return -1;
+ for (i = 0; i < p->n; i++) {
+  ws_apply_item_dir(p->item[i].ch->rel, dir, sizeof dir);
+  if (p->item[i].existed || dir[0] == '\0') continue;
+  if (ws_apply_folders_name(p, dir) != 0) return -1;
+ }
+ return 0;
+}
+
+/**
+ * ws_apply_folders_make - Make the folders the plan's new files go into, and remember which were new.
+ * @p: the plan, its journal written.
+ * Return: 0, or -1 with the folders made so far in the plan (the put-back removes them).
+ *
+ * Made beneath the workspace's open folder by the write owner, never through a link.
+ */
+static int ws_apply_folders_make(WsApplyPlan *p)
+{
+ char dir[WPE_PATH_SIZE];
+ int i;
+
+ for (i = 0; i < p->n; i++) {
+  ws_apply_item_dir(p->item[i].ch->rel, dir, sizeof dir);
+  if (p->item[i].existed || dir[0] == '\0') continue;
+  if (!p->made) p->made = calloc(WS_APPLY_FOLDERS_MAX, sizeof *p->made);
+  if (!p->made || wpe_write_folders_make(p->rootfd, dir, p->made, &p->n_made, WS_APPLY_FOLDERS_MAX) != 0) return -1;
+ }
+ return 0;
+}
+
+/**
+ * ws_apply_text_add - Append one line of the journal.
+ * @buf/@len/@cap: the text so far (grown); @line: the line, without its newline.
+ * Return: 0, or -1 out of memory.
+ */
+static int ws_apply_text_add(char **buf, size_t *len, size_t *cap, const char *line)
+{
+ size_t ll = strlen(line) + 1;
+
+ if (*len + ll + 1 > *cap) {
+  size_t grown = (*cap ? *cap * 2 : 1024) + ll;
+  char *bigger = realloc(*buf, grown);
+
+  if (!bigger) return -1;
+  *buf = bigger;
+  *cap = grown;
+ }
+ memcpy(*buf + *len, line, ll - 1);
+ (*buf)[*len + ll - 1] = '\n';
+ *len += ll;
+ return 0;
+}
+
+/**
+ * ws_apply_word - Write a string as one word of a journal line.
+ * @out/@n: the word; @s: the string.  Return: 0, or -1 when it does not fit.
+ */
+static int ws_apply_word(char *out, size_t n, const char *s)
+{
+ return wpe_journal_word_put(out, n, s, strlen(s)) == 0 ? -1 : 0;
+}
+
+/**
+ * ws_apply_tagged_add - Append the journal line "<tag> <word>" for a string.
+ * @buf/@len/@cap: the text so far; @tag: the line's tag; @value: the string, written as one word.
+ * Return: 0, or -1 when it does not fit or there is no memory.
+ */
+static int ws_apply_tagged_add(char **buf, size_t *len, size_t *cap, const char *tag, const char *value)
+{
+ char word[3 * WPE_PATH_SIZE], line[WS_APPLY_LINE_MAX];
+
+ if (ws_apply_word(word, sizeof word, value) != 0 || WPE_FMT_WHOLE(line, "%s %s", tag, word) != WPE_FMT_OK) return -1;
+ return ws_apply_text_add(buf, len, cap, line);
+}
+
+/**
+ * ws_apply_file_line - Make the journal line of one file of the plan.
+ * @p: the plan; @k: the item's number; @line/@n: receive it.  Return: 0, or -1 when it does not fit.
+ */
+static int ws_apply_file_line(const WsApplyPlan *p, int k, char *line, size_t n)
+{
+ const WsApplyItem *it = &p->item[k];
+ char rel[3 * WPE_PATH_SIZE], oldsha[WPE_RUNHASH_HEX + 4];
+
+ if (ws_apply_word(rel, sizeof rel, it->ch->rel) != 0 || ws_apply_word(oldsha, sizeof oldsha, it->old_sha) != 0) return -1;
+ return wpe_fmt_whole(line, n, "file %d %d %s %s %lu %s", k, it->existed, oldsha, it->new_sha, (unsigned long)it->old_len, rel) == WPE_FMT_OK ? 0 : -1;
+}
+
+/**
+ * ws_apply_journal_text - Build the record of a plan: who writes it, where, which files, which folders.
+ * @p: the plan; @state: the state line's word; @text/@len: receive the bytes, malloc'd.
+ * Return: 0, or -1.
+ */
+static int ws_apply_journal_text(const WsApplyPlan *p, const char *state, char **text, size_t *len)
+{
+ char line[WS_APPLY_LINE_MAX], owner[WPE_JOURNAL_OWNER_MAX];
+ size_t cap = 0, lines = 0;
+ int i;
+
+ *text = NULL;
+ *len = 0;
+ wpe_journal_owner_put(owner, sizeof owner);
+ if (ws_apply_text_add(text, len, &cap, WS_APPLY_HEAD) != 0 || ws_apply_text_add(text, len, &cap, owner) != 0) goto fail;
+ lines = 2;
+ if (ws_apply_tagged_add(text, len, &cap, "state", state) != 0 || ws_apply_tagged_add(text, len, &cap, "root", ck_rdir) != 0 ||
+     ws_apply_tagged_add(text, len, &cap, "head", p->old_head) != 0 || ws_apply_tagged_add(text, len, &cap, "ref", p->ref) != 0) goto fail;
+ lines += 4;
+ for (i = 0; i < p->n; i++, lines++)
+  if (ws_apply_file_line(p, i, line, sizeof line) != 0 || ws_apply_text_add(text, len, &cap, line) != 0) goto fail;
+ for (i = 0; i < p->n_folders; i++, lines++)
+  if (ws_apply_tagged_add(text, len, &cap, "folder", p->folders[i]) != 0) goto fail;
+ if (WPE_FMT_WHOLE(line, "END %lu", (unsigned long)lines) != WPE_FMT_OK || ws_apply_text_add(text, len, &cap, line) != 0) goto fail;
+ return 0;
+fail:
+ free(*text);
+ *text = NULL;
+ *len = 0;
+ return -1;
+}
+
+/**
+ * ws_apply_journal_write - Put the plan's record, and the old bytes beside it, on the disk, whole.
+ * @p: the plan, its old bytes read and its folders made.
+ * Return: 0, or -1 (nothing is left on the disk then).
+ *
+ * What the user gets: before the first byte of a hook's change is written, an editor that dies has left
+ * the means to put every file back.  The old bytes are files of the record's side folder, private to the user;
+ * the record is written last, so a record that exists always has its bytes.
+ */
+static int ws_apply_journal_write(WsApplyPlan *p)
+{
+ char dir[WPE_PATH_SIZE], *text = NULL;
+ size_t len = 0;
+ int i, rc = -1;
+
+ if (wpe_contain_journal_path(WS_APPLY_PREFIX, p->journal, sizeof p->journal) != 0) { p->journal[0] = '\0'; return -1; }
+ if (wpe_journal_side_make(p->journal, dir, sizeof dir) != 0) goto fail;
+ for (i = 0; i < p->n; i++)
+  if (p->item[i].old_len > 0 && wpe_journal_side_put(p->journal, (unsigned long)i, p->item[i].old, p->item[i].old_len) != 0) goto fail;
+ if (ws_apply_journal_text(p, WS_APPLY_STATE_WRITING, &text, &len) != 0) goto fail;
+ rc = wpe_journal_write_whole(p->journal, text, len);
+fail:
+ free(text);
+ if (rc != 0) {
+  wpe_journal_remove(p->journal);
+  p->journal[0] = '\0';
+ }
+ return rc;
+}
+
+/**
+ * ws_apply_plan_state - Replace the plan's journal with the same record in another state.
+ * @p: the plan, its journal on disk; @state: the state line's word.
+ *
+ * What the user gets: after the last file write of an apply-only run, a killed editor's next start sees
+ * `done` and keeps the reviewed fixes instead of putting them back.
+ */
+static void ws_apply_plan_state(WsApplyPlan *p, const char *state)
+{
+ char *text = NULL;
+ size_t len = 0;
+
+ if (!ws_apply_plan_active(p)) return;
+ if (ws_apply_journal_text(p, state, &text, &len) != 0) return;
+ (void)wpe_journal_write_whole(p->journal, text, len);
+ free(text);
+}
+
+/**
+ * ws_apply_plan_items - Make an item of the plan for each change of the run, with its path and its digests.
+ * @p: the plan; @r: the run, every change applicable.
+ * Return: 0, or -1 (said).
+ */
+static int ws_apply_plan_items(FENSTER *f, WsApplyPlan *p, const WsHookRun *r, const int *chosen)
+{
+ const char *why = NULL;
+ int i, k = 0;
+
+ p->item = calloc((size_t)ws_hook_chosen_count(r, chosen), sizeof *p->item);
+ if (!p->item) return -1;
+ p->n = ws_hook_chosen_count(r, chosen);
+ for (i = 0; i < r->nch; i++) {
+  WsApplyItem *it = &p->item[k];
+
+  if (!chosen[i]) continue;
+  k++;
+  it->ch = &r->ch[i];
+  if (wpe_path_join(it->full, sizeof it->full, ck_dir, it->ch->rel) != 0) { ws_apply_say_refused(f, it->ch->rel, WS_WHY_TOO_LONG); return -1; }
+  if (ws_apply_old_read(it, &why) != 0) { ws_apply_say_refused(f, it->ch->rel, why); return -1; }
+  if (wpe_path_look_name(it->full, it->real, sizeof it->real, &it->expect) != 0) { ws_apply_say_refused(f, it->ch->rel, WS_WHY_LINK); return -1; }
+  wpe_runhash_sha256_hex(it->ch->new_text, it->ch->new_len, it->new_sha);
+ }
+ return 0;
+}
+
+/**
+ * ws_apply_plan_make - Judge every change, hold the old bytes, make the folders, and write the journal.
+ * @f: any window of the editor; @p: receives the plan; @r: the run; @c/@n: the changeset on screen;
+ * @where: the head the review saw.
+ * Return: 0 with the plan ready to write (its journal on the disk), or -1 with nothing changed and the
+ * reason said.
+ *
+ * What the user gets: either every change they accepted can be applied, or none is: one change that
+ * cannot be (a path git would take for its own, a file open with unsaved changes, two names that fold
+ * to one) stops the whole apply before any file is touched.
+ */
+static int ws_apply_plan_make(FENSTER *f, WsApplyPlan *p, WsHookRun *r, const int *chosen, ws_change *c, int n,
+                              const WsCommitWhere *where)
+{
+ int i;
+
+ ws_apply_plan_init(p);
+ ws_hook_judge(f, c, n, r);
+ for (i = 0; i < r->nch; i++)
+  if (chosen[i] && r->ch[i].why_not) { ws_apply_say_refused(f, r->ch[i].rel, r->ch[i].why_not); return -1; }
+ if (ws_hook_chosen_count(r, chosen) == 0 || !ws_root_unchanged()) return -1;
+ p->rootfd = open(ck_rdir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+ if (p->rootfd < 0 || wpe_path_copy(p->old_head, sizeof p->old_head, where->head) != 0 ||
+     wpe_path_copy(p->ref, sizeof p->ref, where->sym[0] ? where->sym : "HEAD") != 0) { ws_apply_plan_free(p); return -1; }
+ if (ws_apply_plan_items(f, p, r, chosen) != 0) { ws_apply_plan_free(p); return -1; }
+ if (ws_apply_folders_plan(p) != 0 || ws_apply_journal_write(p) != 0) {
+  ws_say_notice(f, "[AI] nothing was applied: the hooks' changes could not be prepared.");
+  ws_apply_plan_free(p);
+  return -1;
+ }
+ if (ws_apply_folders_make(p) != 0) {
+  (void)wpe_write_folders_remove(p->rootfd, p->made, p->n_made);
+  ws_say_notice(f, "[AI] nothing was applied: the hooks' changes could not be prepared.");
+  ws_apply_plan_done(p);
+  return -1;
+ }
+ return 0;
+}
+
+/**
+ * ws_apply_expect_at - Look at a name of an open folder now, as the write owner wants a look.
+ * @dirfd: the folder, open; @leaf: the name in it; @x: receives what is there (a name with nothing under it
+ * is a look too: judged 1, exists 0).
+ */
+static void ws_apply_expect_at(int dirfd, const char *leaf, WpeWriteExpect *x)
+{
+ memset(x, 0, sizeof *x);
+ x->judged = 1;
+ if (wpe_seen_look_at(dirfd, leaf, 0, &x->seen) != 0) return;
+ x->exists = 1;
+ x->nlink = wpe_seen_nlink(&x->seen);
+ x->regular = wpe_seen_kind(&x->seen) == S_IFREG ? 1 : 0;
+}
+
+/** ws_apply_item_leaf - The name of an item's file in its folder. */
+static const char *ws_apply_item_leaf(const WsApplyItem *it)
+{
+ const char *slash = strrchr(it->ch->rel, '/');
+
+ return slash ? slash + 1 : it->ch->rel;
+}
+
+/**
+ * ws_apply_item_folder - Open the folder an item's file is in, beneath the workspace's open folder.
+ * @f: any window of the editor; @p: the plan; @it: the item.
+ * Return: the descriptor, or -1 (said): a part of the way is a link or no folder now.
+ *
+ * What the user gets: every write and every removal of the plan goes through a folder this opened and
+ * judged, so a folder the user swaps for a link meanwhile is never followed.
+ */
+static int ws_apply_item_folder(FENSTER *f, const WsApplyPlan *p, const WsApplyItem *it)
+{
+ char dir[WPE_PATH_SIZE];
+ int fd;
+
+ ws_apply_item_dir(it->ch->rel, dir, sizeof dir);
+ fd = wpe_write_folder_open(p->rootfd, dir);
+ if (fd < 0) (void)ws_revert_failed(f, "restore", it->full, WS_FOLDER_LINK);
+ return fd;
+}
+
+/**
+ * ws_apply_write_into - Put a text into an item's file, in the folder the plan opened, held to a look.
+ * @f: any window of the editor; @it: the item; @dirfd: its folder, open; @text/@len: the bytes;
+ * @expect: what was seen at the name; @wrote: receives the file the write made or filled, or NULL.
+ * Return: 0 when the file holds the text, -1 (said) when the name is not what @expect saw or the write failed.
+ *
+ * The one place the apply writes a file.  An open window of the file keeps its identity (its next save
+ * does not ask about a file the editor itself wrote), and a bit the system would not give back is named.
+ */
+static int ws_apply_write_into(FENSTER *f, const WsApplyItem *it, int dirfd, const char *text, size_t len,
+                               const WpeWriteExpect *expect, WpeFileIdentity *wrote)
+{
+ char say[WS_REVERT_SENTENCE_MAX];
+ WpeWriteOutcome o;
+ FENSTER *w = ws_window_of_file(f, it->real, expect);
+
+ if (wpe_write_restore_text_at(dirfd, ws_apply_item_leaf(it), text, len, ws_mode_recorded(it->real),
+                               w ? &w->file_id : NULL, expect, &o) != 0) {
+  wpe_write_sentence(say, sizeof say, &o, WPE_WRITE_THEN_PUT_BACK);
+  return ws_revert_failed(f, "restore", it->full, say);
+ }
+ if (w) wpe_write_identity_set(&w->file_id, &o.written);
+ if (wrote) *wrote = o.written;
+ if (wpe_write_sentence(say, sizeof say, &o, WPE_WRITE_THEN_NOTHING_MORE) > 0) wpe_ai_pane_error(f, say);
+ return 0;
+}
+
+/**
+ * ws_apply_item_write - Write one file of the plan and show it in its window.
+ * @f: any window of the editor; @p: the plan; @it: the item.  Return: 0, or -1 (said).
+ *
+ * A file that is not there is made only if the name is still free as the plan saw it, so a file the user
+ * made at that name since is refused and left alone.
+ */
+static int ws_apply_item_write(FENSTER *f, const WsApplyPlan *p, WsApplyItem *it)
+{
+ int fd = ws_apply_item_folder(f, p, it), rc;
+
+ if (fd < 0) return -1;
+ rc = ws_apply_write_into(f, it, fd, it->ch->new_text, it->ch->new_len, &it->expect, &it->wrote);
+ close(fd);
+ if (rc != 0) return -1;
+ it->written = 1;
+ ws_reload_window(f, it->full);
+ return 0;
+}
+
+/**
+ * ws_apply_plan_write - Write every file of the plan.
+ * @f: any window of the editor; @p: the plan, made.
+ * Return: 0 when every file holds what the hooks made of it, -1 at the first that could not be written
+ * (the caller puts the written ones back).
+ */
+/**
+ * ws_apply_write_test_fails - Answer whether a test asked this item's write to fail.
+ * @item: zero-based position in the plan.
+ *
+ * The recovery tests can stop the apply at a later file without changing the project's permissions
+ * or racing the editor, so the all-or-none put-back is exercised deterministically.
+ */
+static int ws_apply_write_test_fails(int item)
+{
+ const char *fail = getenv(WS_APPLY_WRITE_FAIL_ENV);
+
+ if (!fail) return 0;
+ return atoi(fail) == item + 1;
+}
+
+static int ws_apply_plan_write(FENSTER *f, WsApplyPlan *p)
+{
+ int i;
+
+ for (i = 0; i < p->n; i++) {
+  if (ws_apply_write_test_fails(i)) {
+   e_d_p_message("[AI] the apply write failed; the files were put back", f, 0);
+   return -1;
+  }
+  if (ws_apply_item_write(f, p, &p->item[i]) != 0) return -1;
+  if (i == 0) ws_apply_hold(WS_APPLY_HOLD_FIRST);
+ }
+ return 0;
+}
+
+/**
+ * ws_apply_old_bytes_back - Give a file the apply changed its old bytes again, in the folder the plan opened.
+ * @f: any window of the editor; @it: the item; @dirfd: its folder, open.  Return: 0, or -1 (said).
+ */
+static int ws_apply_old_bytes_back(FENSTER *f, const WsApplyItem *it, int dirfd)
+{
+ WpeWriteExpect now;
+
+ ws_apply_expect_at(dirfd, ws_apply_item_leaf(it), &now);
+ return ws_apply_write_into(f, it, dirfd, it->old ? it->old : "", it->old_len, &now, NULL);
+}
+
+/**
+ * ws_apply_made_file_remove - Take away a file the apply made, while it is still the file the apply wrote.
+ * @f: any window of the editor; @it: the item; @dirfd: its folder, open.  Return: 0, or -1 (said).
+ *
+ * What the user gets: a file the user put at that name since (or changed since) is never removed with the
+ * hooks' one; it is named and left as it is.
+ */
+static int ws_apply_made_file_remove(FENSTER *f, const WsApplyItem *it, int dirfd)
+{
+ const char *leaf = ws_apply_item_leaf(it);
+ char line[WPE_AI_REFUSAL_LINE_MAX];
+ WpeSeen now;
+
+ if (wpe_seen_look_at(dirfd, leaf, 0, &now) != 0)
+  return errno == ENOENT ? 0 : ws_revert_failed(f, "remove", it->full, strerror(errno));
+ if (wpe_seen_judge(&it->wrote, &now) != WPE_SEEN_SAME) {
+  if (WPE_FMT_SHOWN(line, "[AI] %s is not the file the apply made, so it was left as it is.", it->ch->rel) == WPE_FMT_OK) ws_say_notice(f, line);
+  return 0;
+ }
+ if (wpe_write_unlink_at(dirfd, leaf) != 0) return ws_revert_failed(f, "remove", it->full, strerror(errno));
+ return 0;
+}
+
+/**
+ * ws_apply_item_put_back - Give one written file its old bytes back, or take away a file the apply made.
+ * @f: any window of the editor; @p: the plan; @it: the item.  Return: 0, or -1 (said, in the error colour).
+ */
+static int ws_apply_item_put_back(FENSTER *f, const WsApplyPlan *p, WsApplyItem *it)
+{
+ int fd, rc;
+
+ if (!it->written) return 0;
+ fd = ws_apply_item_folder(f, p, it);
+ if (fd < 0) return -1;
+ if (it->existed) rc = ws_apply_old_bytes_back(f, it, fd);
+ else             rc = ws_apply_made_file_remove(f, it, fd);
+ close(fd);
+ if (rc == 0) {
+  it->written = 0;
+  ws_reload_window(f, it->full);
+ }
+ return rc;
+}
+
+/**
+ * ws_apply_plan_put_back - Undo what the plan wrote: every file gets its old bytes, every file and folder it made goes.
+ * @f: any window of the editor; @p: the plan.
+ * Return: how many files could not be put back (0 when the project is as it was).
+ *
+ * What the user gets: after a commit that was not made, the project is as it was before the apply, and a file
+ * that could not be put back is named.  Done in reverse order; a folder that no longer is empty stays.
+ */
+static int ws_apply_plan_put_back(FENSTER *f, WsApplyPlan *p)
+{
+ int i, failed = 0;
+
+ for (i = p->n - 1; i >= 0; i--)
+  if (ws_apply_item_put_back(f, p, &p->item[i]) != 0) failed++;
+ if (p->rootfd >= 0 && p->made) (void)wpe_write_folders_remove(p->rootfd, p->made, p->n_made);
+ if (failed == 0) {
+  ws_say_notice(f, "[AI] the hooks' changes you applied were put back: your files are as they were.");
+ } else {
+  ws_say_notice(f, "[AI] some of the hooks' changes could not be put back: the files named above keep them.");
+  ws_say_notice(f, "[AI] the next start of the editor in this folder tries again.");
+ }
+ return failed;
+}
+
+/**
+ * ws_apply_plan_done - The apply is over: take away its journal and let go of the plan.
+ * @p: the plan.  Called after an apply-only run is done, after a commit is published, and after a put-back.
+ */
+static void ws_apply_plan_done(WsApplyPlan *p)
+{
+ if (ws_apply_plan_active(p)) wpe_journal_remove(p->journal);
+ ws_apply_plan_free(p);
+}
+
+/**
+ * ws_apply_plan_end - End the plan the way the commit ended: keep the files when it was made, put them back when not.
+ * @f: any window of the editor; @p: the plan (made or not); @committed: the commit line said it was published.
+ *
+ * What the user gets: files are never undone under a commit that exists, even when the answer of the line
+ * was lost (git is asked, as the next start would ask); and when a file could not be put back, its record
+ * and the old bytes stay on the disk for the next start to finish.
+ */
+static void ws_apply_plan_end(FENSTER *f, WsApplyPlan *p, int committed)
+{
+ WsPublished published;
+
+ if (p->n > 0 && !committed) {
+  published = ws_apply_published(ck_rdir, p->ref, p->old_head);
+  if (published == WS_PUBLISHED_UNKNOWN) {
+   ws_say_notice(f, "[AI] git gave no answer, so the hooks' changes were left in your files. The next start of the editor in this folder looks again.");
+   ws_apply_plan_free(p);
+   return;
+  }
+  if (published == WS_PUBLISHED_MOVED) {
+   ws_say_notice(f, "[AI] the commit was made, so the hooks' changes were left in your files.");
+  } else if (ws_apply_plan_put_back(f, p) != 0) {
+   ws_apply_plan_free(p);
+   return;
+  }
+ }
+ ws_apply_plan_done(p);
+}
+
+/* ---- the replay of an apply a dead editor left ------------------------------------------------ */
+
+/** What git said of the ref the commit moves. */
+typedef enum {
+ WS_REF_UNANSWERED,      /* git was not started, or did not answer */
+ WS_REF_MISSING,         /* the ref does not exist */
+ WS_REF_NAMES            /* the ref names a commit */
+} WsRefAnswer;
+
+/** The workspace this editor was started in, resolved: the only root whose apply it can finish.  "" when not known. */
+static char ws_replay_root[WPE_PATH_RESOLVED_MAX];
+
+/** One record of an apply, read from its text. */
+typedef struct {
+ char *state, *root, *head, *ref;     /* decoded words, in the text */
+ char *body;                          /* the first "file" or "folder" line */
+} WsApplyRecord;
+
+/**
+ * wpe_ai_apply_replay_workspace - Tell the replay of an apply which folder this editor works in.
+ * @f: any window of the editor.
+ *
+ * Called when the assistant's pane opens, before the records are looked at: the editor's git is shown only
+ * this folder, so an apply that was made in another one can only be finished by the editor started there.
+ */
+void wpe_ai_apply_replay_workspace(FENSTER *f)
+{
+ char *root = ws_root(f);
+
+ ws_replay_root[0] = '\0';
+ if (root) {
+  if (wpe_path_resolve(root, ws_replay_root, sizeof ws_replay_root) != WPE_PATH_RESOLVED) ws_replay_root[0] = '\0';
+  free(root);
+ }
+}
+
+/**
+ * ws_apply_line_next - Take the next line of a text, cut at its newline.
+ * @cursor: where the line starts, moved past it.  Return: the line, or NULL at the end.
+ */
+static char *ws_apply_line_next(char **cursor)
+{
+ char *line = *cursor, *nl;
+
+ if (!*line) return NULL;
+ nl = strchr(line, '\n');
+ if (nl) { *nl = '\0'; *cursor = nl + 1; }
+ else    { *cursor = line + strlen(line); }
+ return line;
+}
+
+/**
+ * ws_apply_word_of - The decoded value of a line "<tag> <word>".
+ * @line: the line, changed in place; @tag: the tag it must have.  Return: the value, or NULL.
+ */
+static char *ws_apply_word_of(char *line, const char *tag)
+{
+ char *w[WS_APPLY_WORDS_MAX];
+
+ if (!line || wpe_journal_split(line, w, WS_APPLY_WORDS_MAX) != 2 || strcmp(w[0], tag) != 0) return NULL;
+ if (wpe_journal_word_decode(w[1]) == (size_t)-1) return NULL;
+ return w[1];
+}
+
+/**
+ * ws_apply_record_read - Read the first lines of an apply record: the head, who wrote it, state, root, head and ref.
+ * @text: the record, changed in place; @rec: receives the words.
+ * Return: 0, or -1 when it is not a record of this version.
+ */
+static int ws_apply_record_read(char *text, WsApplyRecord *rec)
+{
+ char *cursor = text, *line;
+
+ memset(rec, 0, sizeof *rec);
+ line = ws_apply_line_next(&cursor);
+ if (!line || strcmp(line, WS_APPLY_HEAD) != 0 || !ws_apply_line_next(&cursor)) return -1;
+ rec->state = ws_apply_word_of(ws_apply_line_next(&cursor), "state");
+ rec->root = ws_apply_word_of(ws_apply_line_next(&cursor), "root");
+ rec->head = ws_apply_word_of(ws_apply_line_next(&cursor), "head");
+ rec->ref = ws_apply_word_of(ws_apply_line_next(&cursor), "ref");
+ rec->body = cursor;
+ return rec->state && rec->root && rec->head && rec->ref && rec->root[0] == '/' ? 0 : -1;
+}
+
+/**
+ * ws_apply_say - Say one line through the replay's callback (the next command of the assistant shows it).
+ * @say/@data: the callback, which may be NULL; @line: the words.
+ */
+static void ws_apply_say(WpeJournalSay say, void *data, const char *line)
+{
+ if (say) say(line, data);
+}
+
+/**
+ * ws_apply_ref_ask - Ask git, in the folder of a record, what a ref names.
+ * @root: the folder; @ref: the ref; @id/@n: receive the commit id.
+ * Return: WS_REF_NAMES, WS_REF_MISSING, or WS_REF_UNANSWERED when git could not be started, did not
+ * answer, or the test seam says it is not to.
+ *
+ * "Answered" means the start ran and the line exited 0 with one id, or exited 1 with nothing (the ref does
+ * not exist): only then can the replay tell a commit that was published from one that was not.
+ */
+static WsRefAnswer ws_apply_ref_ask(const char *root, const char *ref, char *id, size_t n)
+{
+ char qr[WS_QUOTED_PATH_SIZE], qf[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_TEMPLATE_MAX], *out;
+ int status = 0, own_root = !ck_dir[0];
+ size_t l;
+
+ if (getenv(WS_APPLY_GIT_FAILS_ENV)) return WS_REF_UNANSWERED;
+ if (ws_quote_whole(qr, sizeof qr, root) != 0 || ws_quote_whole(qf, sizeof qf, ref) != 0 ||
+     ws_git_fmt(cmd, sizeof cmd, "cd %s || exit 3; " WS_GIT_WORD " rev-parse -q --verify %s 2>/dev/null", qr, qf) != WPE_FMT_OK)
+  return WS_REF_UNANSWERED;
+ if (own_root) wpe_contain_root_set(root);
+ out = ws_git_run(cmd, &status, WS_GIT_KIND_PLAIN, WPE_CONTAIN_SIGN_NONE);
+ if (own_root) wpe_contain_root_set(NULL);
+ id[0] = '\0';
+ l = out ? strcspn(out, "\r\n") : 0;
+ if (status == 0 && l > 0 && l < n) { memcpy(id, out, l); id[l] = '\0'; free(out); return WS_REF_NAMES; }
+ free(out);
+ return status == 1 && l == 0 ? WS_REF_MISSING : WS_REF_UNANSWERED;
+}
+
+/**
+ * ws_apply_published - Was the commit an apply was part of made?
+ * @root: the folder; @ref: the ref the commit moves; @old_head: the head the review saw ("" when there was none).
+ * Return: WS_PUBLISHED_MOVED when the ref names another commit than @old_head, WS_PUBLISHED_NOT when it still
+ * names it, WS_PUBLISHED_UNKNOWN when git gave no answer.
+ *
+ * The one question both the live put-back and the replay ask before any file is undone, so neither can
+ * undo files under a commit that exists.
+ */
+static WsPublished ws_apply_published(const char *root, const char *ref, const char *old_head)
+{
+ char id[WS_OBJECT_ID_ROOM];
+ WsRefAnswer ans = ws_apply_ref_ask(root, ref, id, sizeof id);
+ int moved;
+
+ if (ans == WS_REF_UNANSWERED) return WS_PUBLISHED_UNKNOWN;
+ moved = ans == WS_REF_NAMES ? strcmp(id, old_head) != 0 : old_head[0] != '\0';
+ return moved ? WS_PUBLISHED_MOVED : WS_PUBLISHED_NOT;
+}
+
+/**
+ * ws_apply_target - Resolve a journaled path below a root, and refuse one that leads anywhere else.
+ * @root: the journaled folder; @rel: the path below it; @full/@real/@x: receive the path, where it really is, and the look.
+ * Return: 0 when it is a name git would not take for its own and no link sits on the way, else -1.
+ */
+static int ws_apply_target(const char *root, const char *rel, char *full, size_t fn, char *real, size_t rn, WpeWriteExpect *x)
+{
+ char want[WPE_PATH_RESOLVED_MAX];
+
+ if (!wpe_path_git_safe(rel, NULL) || wpe_path_join(full, fn, root, rel) != 0) return -1;
+ if (wpe_path_look_name(full, real, rn, x) != 0) return -1;
+ if (WPE_FMT_WHOLE(want, "%s%s%s", root, strcmp(root, "/") ? "/" : "", rel) != WPE_FMT_OK) return -1;
+ return strcmp(real, want) == 0 ? 0 : -1;
+}
+
+/** What the replay did with one file. */
+typedef enum { WS_REPLAY_PUT_BACK, WS_REPLAY_UNTOUCHED, WS_REPLAY_LEFT } WsReplayFile;
+
+/**
+ * ws_replay_old_bytes - The old bytes of a journaled file, checked against the digest the record holds.
+ * @record: the record's path; @k/@oldlen/@oldsha: the item's number, size and digest; @bytes/@len: receive them.
+ * Return: 0, or -1 when they are missing or are not the bytes the record names.
+ */
+static int ws_replay_old_bytes(const char *record, unsigned long k, unsigned long oldlen, const char *oldsha, char **bytes, size_t *len)
+{
+ char hex[WPE_RUNHASH_HEX];
+
+ *bytes = NULL;
+ *len = 0;
+ if (oldlen == 0) {
+  *bytes = malloc(1);
+  if (!*bytes) return -1;
+  (*bytes)[0] = '\0';
+ } else if (wpe_journal_side_get(record, k, bytes, len) != 0 || *len != oldlen) {
+  free(*bytes);
+  *bytes = NULL;
+  return -1;
+ }
+ wpe_runhash_sha256_hex(*bytes, *len, hex);
+ if (strcmp(hex, oldsha) == 0) return 0;
+ free(*bytes);
+ *bytes = NULL;
+ return -1;
+}
+
+/**
+ * ws_replay_put_back - Give a file of a dead editor's apply its old bytes, or take it away when the apply made it.
+ * @record/@k: the record and the item's number; @existed/@oldlen/@oldsha: what the record holds of the old file;
+ * @real/@x: where the file is and what the look found.
+ * Return: WS_REPLAY_PUT_BACK, or WS_REPLAY_LEFT when it could not be.
+ */
+static WsReplayFile ws_replay_put_back(const char *record, unsigned long k, int existed, unsigned long oldlen, const char *oldsha,
+                                       const char *real, const WpeWriteExpect *x)
+{
+ WpeWriteOutcome o;
+ char *old;
+ size_t len;
+ int rc;
+
+ if (!existed) return ws_remove_name(real) == 0 ? WS_REPLAY_PUT_BACK : WS_REPLAY_LEFT;
+ if (ws_replay_old_bytes(record, k, oldlen, oldsha, &old, &len) != 0) return WS_REPLAY_LEFT;
+ rc = wpe_write_restore_text(real, old, len, WPE_WRITE_NO_RECORDED_MODE, NULL, x, &o);
+ free(old);
+ return rc == 0 ? WS_REPLAY_PUT_BACK : WS_REPLAY_LEFT;
+}
+
+/**
+ * ws_replay_one_file - Finish one file of a dead editor's apply, by compare and swap.
+ * @record: the record's path; @root: the journaled folder; @w: the words of the line "file ...".
+ * @left: receives the path when the file was left.
+ * Return: what was done.
+ *
+ * The file is given its old bytes only while its bytes are still the ones the apply wrote: a file that the user
+ * changed since is left as it is.  A file that already holds its old bytes needs nothing.
+ */
+static WsReplayFile ws_replay_one_file(const char *record, const char *root, char **w, const char **left)
+{
+ char full[WPE_PATH_SIZE], real[WPE_PATH_RESOLVED_MAX], hex[WPE_RUNHASH_HEX], *now;
+ unsigned long long k, existed, oldlen;
+ WpeWriteExpect x;
+ WpeReadOutcome ro;
+ size_t len;
+ WsReplayFile did;
+
+ *left = w[6];
+ if (wpe_journal_u(w[1], &k) != 0 || wpe_journal_u(w[2], &existed) != 0 || wpe_journal_u(w[5], &oldlen) != 0 ||
+     wpe_journal_word_decode(w[3]) == (size_t)-1 || wpe_journal_word_decode(w[4]) == (size_t)-1 || wpe_journal_word_decode(w[6]) == (size_t)-1 ||
+     ws_apply_target(root, w[6], full, sizeof full, real, sizeof real, &x) != 0)
+  return WS_REPLAY_LEFT;
+ now = ws_read_before_image(real, &len, &ro);
+ if (!now) return wpe_read_outcome_missing(&ro) && !existed ? WS_REPLAY_UNTOUCHED : WS_REPLAY_LEFT;
+ wpe_runhash_sha256_hex(now, len, hex);
+ free(now);
+ if (strcmp(hex, w[4]) == 0) did = ws_replay_put_back(record, (unsigned long)k, (int)existed, (unsigned long)oldlen, w[3], real, &x);
+ else if (existed && strcmp(hex, w[3]) == 0) did = WS_REPLAY_UNTOUCHED;
+ else did = WS_REPLAY_LEFT;
+ return did;
+}
+
+/**
+ * ws_replay_folders_remove - Take away the folders a dead editor's apply made, deepest first, when they are empty.
+ * @root: the journaled folder; @folders/@n: the folders the record names.
+ */
+static void ws_replay_folders_remove(const char *root, char (*folders)[WPE_PATH_SIZE], int n)
+{
+ int fd = n > 0 ? open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
+
+ if (fd < 0) return;
+ (void)wpe_write_folders_remove(fd, folders, n);
+ close(fd);
+}
+
+/**
+ * ws_replay_say_count - Say how many files the replay put back, in the number's own words.
+ * @say/@data: where the line goes; @root: the folder; @put_back: the count.
+ */
+static void ws_replay_say_count(WpeJournalSay say, void *data, const char *root, int put_back)
+{
+ char msg[WPE_AI_REFUSAL_LINE_MAX];
+
+ if (put_back == 1) {
+  if (WPE_FMT_SHOWN(msg, "[AI] the editor ended while it applied your hooks' changes in %s. 1 file was put back.", root) == WPE_FMT_OK)
+   ws_apply_say(say, data, msg);
+ } else {
+  if (WPE_FMT_SHOWN(msg, "[AI] the editor ended while it applied your hooks' changes in %s. %d files were put back.", root, put_back) == WPE_FMT_OK)
+   ws_apply_say(say, data, msg);
+ }
+}
+
+/**
+ * ws_replay_files - Put back the files of a dead editor's apply, and the folders it made.
+ * @record: the record's path; @root: the folder; @body: the record's file and folder lines.
+ * @say/@data: where the lines go.
+ *
+ * Two lines at the end say how many were put back, and that anything staged is from the commit that was not made.
+ */
+static void ws_replay_files(const char *record, const char *root, char *body, WpeJournalSay say, void *data)
+{
+ char *cursor = body, *line, *w[WS_APPLY_WORDS_MAX], (*folders)[WPE_PATH_SIZE], msg[WPE_AI_REFUSAL_LINE_MAX];
+ const char *left = NULL;
+ int put_back = 0, n_folders = 0;
+
+ folders = calloc(WS_APPLY_FOLDERS_MAX, sizeof *folders);
+ while (folders && (line = ws_apply_line_next(&cursor)) != NULL) {
+  size_t nw = wpe_journal_split(line, w, WS_APPLY_WORDS_MAX);
+
+  if (nw == 7 && strcmp(w[0], "file") == 0) {
+   WsReplayFile did = ws_replay_one_file(record, root, w, &left);
+
+   if (did == WS_REPLAY_PUT_BACK) put_back++;
+   else if (did == WS_REPLAY_LEFT && WPE_FMT_SHOWN(msg, "[AI] %s was left as it is: it is not the file the apply wrote.", left) == WPE_FMT_OK) ws_apply_say(say, data, msg);
+  } else if (nw == 2 && strcmp(w[0], "folder") == 0 && n_folders < WS_APPLY_FOLDERS_MAX && wpe_journal_word_decode(w[1]) != (size_t)-1 &&
+             wpe_path_copy(folders[n_folders], WPE_PATH_SIZE, w[1]) == 0) {
+   n_folders++;
+  }
+ }
+ if (folders) ws_replay_folders_remove(root, folders, n_folders);
+ free(folders);
+ ws_replay_say_count(say, data, root, put_back);
+ ws_apply_say(say, data, "[AI] if git shows the review's files as staged, that is from the commit that was not made.");
+}
+
+/**
+ * ws_replay_say_root - Say a line of the replay that names the folder.
+ * @say/@data: the callback; @fmt: the line's words with one %s for the folder; @root: the folder.
+ */
+static void ws_replay_say_root(WpeJournalSay say, void *data, const char *fmt, const char *root)
+{
+ char msg[WPE_AI_REFUSAL_LINE_MAX];
+
+ if (WPE_FMT_WHOLE(msg, fmt, root) == WPE_FMT_OK) ws_apply_say(say, data, msg);
+}
+
+/**
+ * ws_replay_decide - Decide what a dead editor's apply needs, in the order the design gives.
+ * @rec: the record; @record: its path.
+ * Return: WPE_JOURNAL_DONE or WPE_JOURNAL_KEEP.
+ */
+static int ws_replay_decide(WsApplyRecord *rec, const char *record, WpeJournalSay say, void *data)
+{
+ struct stat st;
+ WsPublished published;
+
+ if (strcmp(rec->state, "done") == 0) return WPE_JOURNAL_DONE;
+ if (stat(rec->root, &st) != 0 && errno == ENOENT) {
+  ws_replay_say_root(say, data, "[AI] the editor ended while it applied your hooks' changes in %s, which is gone.", rec->root);
+  return WPE_JOURNAL_DONE;
+ }
+ if (!ws_replay_root[0] || strcmp(rec->root, ws_replay_root) != 0) {
+  ws_replay_say_root(say, data, "[AI] the editor ended while it applied your hooks' changes in %s. Open the editor there to finish it.", rec->root);
+  return WPE_JOURNAL_KEEP;
+ }
+ published = ws_apply_published(rec->root, rec->ref, rec->head);
+ if (published == WS_PUBLISHED_UNKNOWN) {
+  ws_replay_say_root(say, data, "[AI] the editor ended while it applied your hooks' changes in %s. git gave no answer, so nothing was changed. "
+                                "It is looked at again at the next start.", rec->root);
+  return WPE_JOURNAL_KEEP;
+ }
+ if (published == WS_PUBLISHED_MOVED) {
+  ws_replay_say_root(say, data, "[AI] the editor ended while it committed your hooks' changes in %s. The files were left as they are: look at git log.", rec->root);
+  return WPE_JOURNAL_DONE;
+ }
+ ws_replay_files(record, rec->root, rec->body, say, data);
+ return WPE_JOURNAL_DONE;
+}
+
+/**
+ * wpe_ai_apply_replay - The `apply` kind: finish an apply of the hooks' changes that an editor left in the middle.
+ * @path: the record; @text/@len: its bytes; @say/@data: where its lines go.
+ * Return: WPE_JOURNAL_DONE when the record is finished with, WPE_JOURNAL_KEEP when it must be looked at again
+ * (git did not answer, or the apply was made in another folder).
+ *
+ * What the user gets: after a kill during the apply of a formatter's changes, the next editor started in that
+ * folder puts the files back, and never undoes files under a commit that was published.  In this order: state
+ * done; the folder gone; the folder not this editor's; git asked whether the commit was published; the files
+ * compared and swapped.
+ */
+int wpe_ai_apply_replay(const char *path, char *text, size_t len, WpeJournalSay say, void *data)
+{
+ WsApplyRecord rec;
+
+ (void)len;
+ if (ws_apply_record_read(text, &rec) != 0) {
+  ws_apply_say(say, data, "[AI] a record of an apply of your hooks' changes could not be read and was removed.");
+  return WPE_JOURNAL_DONE;
+ }
+ return ws_replay_decide(&rec, path, say, data);
+}
+
+/* ---- the stage: the bytes the commit is made from -----------------------------------------
+   At `c` the editor reads each listed file once, copies those bytes into a held room only the
+   editor writes, and compares them with what the review recorded.  The commit is then made from
+   the stage and never from the work tree, so what happens on the disk after that read cannot
+   reach it.  Under the room's `in/`: `tree/<path>` for each file (a link made as a link, a
+   checkout's modes), `list` and `gone` (the listed and the removed paths, NUL separated),
+   `list.lit` and `gone.lit` (the same as literal pathspecs), and `msg`. */
+#define WS_STAGE_LITERAL      ":(literal)"
+#define WS_STAGE_MODE_FILE    0644       /* a checkout's modes: nobody else can read the stage either way */
+#define WS_STAGE_MODE_EXEC    0755
+#define WS_STAGE_FILE_MAX     ((size_t)64 << 20)    /* the most one file may hold for the review's commit */
+#define WS_STAGE_TOTAL_MAX    ((size_t)512 << 20)   /* and all the files together */
+#define WS_STAGE_FILE_MAX_ENV "XWPE_TEST_STAGE_FILE_MAX"   /* the test seam: a smaller bound for one file */
+#define WS_IGNORE_LIST_LEAF   "ignore-list"
+
+/** Why the stage could not be made: each is one sentence of `c`. */
+typedef enum {
+ WS_STAGE_OK,
+ WS_STAGE_CHANGED,         /* a file is not the one the review showed */
+ WS_STAGE_KEEPS_CHANGING,  /* the review could not read a file twice the same */
+ WS_STAGE_NOT_A_FILE,      /* a row is neither a file, a link nor a removal */
+ WS_STAGE_TOO_BIG,         /* over WS_STAGE_FILE_MAX or WS_STAGE_TOTAL_MAX */
+ WS_STAGE_HEAD_MOVED,      /* the branch is not where the review saw it */
+ WS_STAGE_FAILED           /* the stage could not be written, or git refused the ignore check */
+} WsStageWhy;
+
+/** ws_stage_file_max - The most one file may hold (the test seam may lower it). */
+static size_t ws_stage_file_max(void)
+{
+ const char *e = getenv(WS_STAGE_FILE_MAX_ENV);
+ long v = e ? atol(e) : 0;
+
+ return v > 0 ? (size_t)v : WS_STAGE_FILE_MAX;
+}
+
+/** ws_stage_top - The path of @rel (below the workspace) below the repository's top. Return: 0, or -1 when it does not fit. */
+static int ws_stage_top(const WsStage *s, const char *rel, char *top, size_t sz)
+{
+ return wpe_fmt_whole(top, sz, "%s%s", s->prefix, rel) == WPE_FMT_OK ? 0 : -1;
+}
+
+/** ws_stage_entry_add - Add one path to the stage.  Return: its entry, or NULL out of memory. */
+static WsStageEntry *ws_stage_entry_add(WsStage *s, const char *rel, const char *full, const WsIdent *id)
+{
+ WsStageEntry *grown;
+ WsStageEntry *e;
+ char top[WPE_PATH_SIZE];
+
+ if (ws_stage_top(s, rel, top, sizeof top) != 0) return NULL;
+ grown = realloc(s->e, (size_t)(s->n + 1) * sizeof *grown);
+ if (!grown) return NULL;
+ s->e = grown;
+ e = &s->e[s->n];
+ memset(e, 0, sizeof *e);
+ e->rel = ws_strdup(rel);
+ e->top = ws_strdup(top);
+ e->full = full ? ws_strdup(full) : NULL;
+ e->id = id;
+ if (!e->rel || !e->top || (full && !e->full)) {
+  free(e->rel); free(e->top); free(e->full);
+  return NULL;
+ }
+ s->n++;
+ return e;
+}
+
+/** ws_stage_entry_of - The entry whose path below the repository's top is @top, or NULL. */
+static WsStageEntry *ws_stage_entry_of(WsStage *s, const char *top)
+{
+ int i;
+
+ for (i = 0; i < s->n; i++)
+  if (strcmp(s->e[i].top, top) == 0) return &s->e[i];
+ return NULL;
+}
+
+/** ws_stage_entry_of_rel - The entry whose path below the workspace is @rel, or NULL. */
+static WsStageEntry *ws_stage_entry_of_rel(WsStage *s, const char *rel)
+{
+ char top[WPE_PATH_SIZE];
+
+ return ws_stage_top(s, rel, top, sizeof top) == 0 ? ws_stage_entry_of(s, top) : NULL;
+}
+
+/**
+ * ws_stage_drop - Let go of the stage: its room, which the owner removes, and its list.
+ * @s: the stage, made or not.
+ */
+static void ws_stage_drop(WsStage *s)
+{
+ int i;
+
+ for (i = 0; i < s->n; i++) {
+  free(s->e[i].rel); free(s->e[i].top); free(s->e[i].full);
+ }
+ free(s->e);
+ wpe_contain_room_drop(&s->room);
+ memset(s, 0, sizeof *s);
+}
+
+/**
+ * ws_stage_rows - Make an entry of each file the review listed, once each.
+ * @s: the stage; @c/@n: the rows.
+ * Return: the WS_STAGE_* reason a row cannot be committed, or WS_STAGE_OK.
+ */
+static WsStageWhy ws_stage_rows(WsStage *s, const ws_change *c, int n, char *bad, size_t badsz)
+{
+ int i;
+
+ for (i = 0; i < n; i++) {
+  const char *rel = ws_path_under_root(c[i].path, ck_dir);
+  const WsIdent *id = ws_id_of(c[i].path);
+  WsStageEntry *e;
+
+  if (ws_stage_entry_of_rel(s, rel)) continue;
+  (void)wpe_fmt_shown(bad, badsz, "%s", rel);
+  if (id && id->what == WS_ID_CHANGING) return WS_STAGE_KEEPS_CHANGING;
+  if (!id || (id->what != WS_ID_FILE && id->what != WS_ID_LINK && id->what != WS_ID_GONE)) return WS_STAGE_NOT_A_FILE;
+  e = ws_stage_entry_add(s, rel, c[i].path, id);
+  if (!e) return WS_STAGE_FAILED;
+  e->gone = id->what == WS_ID_GONE;
+  e->added = c[i].kind != WPE_CK_STAYED && !e->gone;
+ }
+ return WS_STAGE_OK;
+}
+
+/**
+ * ws_stage_folder_of - The folder and the name of a path in the stage.
+ * @top: the path below the repository's top; @folder/@sz: receive "tree" or "tree/<folders>";
+ * @name: receives the last component.
+ * Return: 0, or -1 when it does not fit.
+ */
+static int ws_stage_folder_of(const char *top, char *folder, size_t sz, const char **name)
+{
+ const char *slash = strrchr(top, '/');
+
+ if (!slash) {
+  *name = top;
+  return wpe_path_copy(folder, sz, WS_STAGE_TREE);
+ }
+ *name = slash + 1;
+ return wpe_fmt_whole(folder, sz, WS_STAGE_TREE "/%.*s", (int)(slash - top), top) == WPE_FMT_OK ? 0 : -1;
+}
+
+/** ws_stage_mode - The mode a staged file is made with. */
+static mode_t ws_stage_mode(int exec)
+{
+ return exec ? WS_STAGE_MODE_EXEC : WS_STAGE_MODE_FILE;
+}
+
+/**
+ * ws_stage_put_link - Make a listed link in the stage as a link.
+ * @s: the stage; @e: the entry.  Return: a WS_STAGE_* reason.
+ *
+ * The target is read once and digested as read: a link retargeted since the review is a change.
+ */
+static WsStageWhy ws_stage_put_link(WsStage *s, const WsStageEntry *e)
+{
+ char target[WPE_PATH_SIZE], folder[WPE_PATH_SIZE], sha[WPE_RUNHASH_HEX];
+ const char *name;
+ WpeSeen st;
+ ssize_t len;
+ int dirfd, rc;
+
+ if (wpe_seen_look_name(e->full, 0, &st) != 0 || !ws_ident_look_same(e->id, &st)) return WS_STAGE_CHANGED;
+ len = readlink(e->full, target, sizeof target - 1);
+ if (len < 0) return WS_STAGE_CHANGED;
+ target[len] = '\0';
+ wpe_runhash_sha256_hex(target, (size_t)len, sha);
+ if (strcmp(sha, e->id->sha) != 0) return WS_STAGE_CHANGED;
+ if (ws_stage_folder_of(e->top, folder, sizeof folder, &name) != 0 || wpe_contain_room_in_dir(&s->room, folder, &dirfd) != 0)
+  return WS_STAGE_FAILED;
+ rc = wpe_contain_room_in_link(&s->room, dirfd, name, target);
+ close(dirfd);
+ return rc == 0 ? WS_STAGE_OK : WS_STAGE_FAILED;
+}
+
+/**
+ * ws_stage_copy_digest - Digest the stage's own copy of a file.
+ * @s: the stage; @e: the entry; @id: receives what the copy is.
+ */
+static void ws_stage_copy_digest(const WsStage *s, const WsStageEntry *e, WsIdent *id)
+{
+ char in[WPE_PATH_SIZE], tree[WPE_PATH_SIZE], mine[WPE_PATH_SIZE];
+ size_t size;
+
+ memset(id, 0, sizeof *id);
+ id->what = WS_ID_OTHER;
+ if (wpe_contain_room_in(&s->room, "", in, sizeof in) != 0 || wpe_path_join(tree, sizeof tree, in, WS_STAGE_TREE) != 0 ||
+     wpe_path_join(mine, sizeof mine, tree, e->top) != 0)
+  return;
+ ws_ident_take(mine, id, &size);
+}
+
+/**
+ * ws_stage_put_file - Copy a listed file into the stage, from the one read of it.
+ * @s: the stage; @e: the entry.  Return: a WS_STAGE_* reason.
+ *
+ * What the user gets: the commit holds the bytes this one read gave, which are compared, as
+ * the stage holds them, with the bytes the review showed.
+ */
+static WsStageWhy ws_stage_put_file(WsStage *s, const WsStageEntry *e)
+{
+ WpeReadAsk ask = WPE_READ_ASK_SCAN_NOFOLLOW(WS_ID_READ_WHAT);
+ WpeReadOutcome o;
+ char folder[WPE_PATH_SIZE];
+ const char *name;
+ WsIdent copy;
+ WpeSeen st;
+ int fd, dirfd, rc, exec, stable;
+
+ fd = wpe_read_open(e->full, &ask, &o);
+ if (fd < 0) return WS_STAGE_CHANGED;
+ if (wpe_seen_look_fd(fd, &st) != 0 || !ws_ident_look_same(e->id, &st)) {
+  close(fd);
+  return WS_STAGE_CHANGED;
+ }
+ exec = (o.mode & S_IXUSR) != 0;
+ if ((size_t)o.size > ws_stage_file_max() || s->total + (size_t)o.size > WS_STAGE_TOTAL_MAX) {
+  close(fd);
+  return WS_STAGE_TOO_BIG;
+ }
+ if (exec != e->id->exec) {
+  close(fd);
+  return WS_STAGE_CHANGED;
+ }
+ if (ws_stage_folder_of(e->top, folder, sizeof folder, &name) != 0 || wpe_contain_room_in_dir(&s->room, folder, &dirfd) != 0) {
+  close(fd);
+  return WS_STAGE_FAILED;
+ }
+ rc = wpe_contain_room_in_copy(&s->room, dirfd, name, fd, ws_stage_mode(exec));
+ stable = wpe_seen_look_fd(fd, &st) == 0 && ws_ident_look_same(e->id, &st);   /* not written while it was copied */
+ close(dirfd);
+ close(fd);
+ if (rc != 0) return WS_STAGE_FAILED;
+ if (!stable) return WS_STAGE_CHANGED;
+ s->total += (size_t)o.size;
+ ws_stage_copy_digest(s, e, &copy);
+ return copy.what == WS_ID_FILE && strcmp(copy.sha, e->id->sha) == 0 ? WS_STAGE_OK : WS_STAGE_CHANGED;
+}
+
+/**
+ * ws_stage_copy_entry - Bring one listed path into the stage as the review showed it.
+ * @s: the stage; @e: the entry.  Return: a WS_STAGE_* reason.
+ */
+static WsStageWhy ws_stage_copy_entry(WsStage *s, const WsStageEntry *e)
+{
+ WsIdent now;
+ size_t size;
+
+ if (e->left_out) return WS_STAGE_OK;
+ if (e->id->what == WS_ID_GONE) {
+  ws_ident_take(e->full, &now, &size);
+  return now.what == WS_ID_GONE ? WS_STAGE_OK : WS_STAGE_CHANGED;
+ }
+ if (e->id->what == WS_ID_LINK) return ws_stage_put_link(s, e);
+ return ws_stage_put_file(s, e);
+}
+
+/** The line that asks which of the listed files the user's .gitignore ignores, and is not in HEAD. */
+#define WS_IGNORE_RAW      "\"$" WS_ROOM_OUT_VAR "/raw\""
+#define WS_IGNORE_FMT \
+ "cd %s && GIT_OPTIONAL_LOCKS=0 " WS_GIT_WORD " check-ignore -z --stdin < \"$" WS_ROOM_IN_VAR "/" WS_IGNORE_LIST_LEAF \
+ "\" > " WS_IGNORE_RAW "; R=$?; if [ $R -gt 1 ]; then exit $R; fi; " \
+ "if [ -s " WS_IGNORE_RAW " ]; then xargs -0 -n 1 sh -c '" WS_GIT_WORD " cat-file -e \"HEAD:$1\" 2>/dev/null || printf \"%%s\\0\" \"$1\"' sh < " \
+ WS_IGNORE_RAW " > " WS_OUT_ANSWER "; else : > " WS_OUT_ANSWER "; fi"
+
+/**
+ * ws_stage_ignore_list - The names of the rows git may refuse as ignored, NUL separated.
+ * @s: the stage; @len: receives the byte count.  Return: the malloc'd list, or NULL when there is none.
+ */
+static char *ws_stage_ignore_list(const WsStage *s, size_t *len)
+{
+ size_t total = 0, off = 0;
+ char *buf;
+ int i;
+
+ for (i = 0; i < s->n; i++)
+  if (s->e[i].added) total += strlen(s->e[i].rel) + 1;
+ *len = total;
+ buf = total ? malloc(total) : NULL;
+ for (i = 0; buf && i < s->n; i++) {
+  size_t l;
+
+  if (!s->e[i].added) continue;
+  l = strlen(s->e[i].rel) + 1;
+  memcpy(buf + off, s->e[i].rel, l);
+  off += l;
+ }
+ return buf;
+}
+
+/**
+ * ws_stage_mark_ignored - Leave out of the commit what the user's .gitignore ignores.
+ * @s: the stage.
+ * Return: WS_STAGE_OK, or WS_STAGE_FAILED when git refused the question.
+ *
+ * What the user gets: a build product the run made is not committed by accident, as
+ * `git add` would not have staged it; a file the user staged by hand with `git add -f` is in
+ * their own index, so it is not named here and is committed.
+ */
+static WsStageWhy ws_stage_mark_ignored(WsStage *s)
+{
+ char q[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_TEMPLATE_MAX + WPE_PATH_SIZE], *list, *out, **named = NULL;
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_BOUNDED(WS_READ_WHAT, (size_t)WS_GIT_LIST_MAX);
+ WsRoomInput input;
+ WsRoomAnswer ans;
+ WsGitRoom use;
+ size_t len = 0;
+ int status = 0, i, nnamed = 0;
+
+ list = ws_stage_ignore_list(s, &len);
+ if (!list) return WS_STAGE_OK;
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_git_fmt(cmd, sizeof cmd, WS_IGNORE_FMT, q) != WPE_FMT_OK) {
+  free(list);
+  return WS_STAGE_FAILED;
+ }
+ ws_git_answer_use(&use, &ans, &ask);
+ input.leaf = WS_IGNORE_LIST_LEAF;
+ input.bytes = list;
+ input.len = len;
+ use.in = &input;
+ use.nin = 1;
+ out = ws_git_run_with(cmd, &status, WS_GIT_KIND_PLAIN, WPE_CONTAIN_SIGN_NONE, &use);
+ if (status != 0) wpe_ai_trace("changeset ignore check status=%d said=%s", status, out ? out : "");
+ free(out);
+ free(list);
+ if (status != 0) {
+  free(ans.text);
+  return WS_STAGE_FAILED;
+ }
+ if (ans.text) ws_parse_nul_list(ans.text, ans.len, &named, &nnamed);
+ free(ans.text);
+ for (i = 0; i < s->n; i++)
+  if (s->e[i].added && ws_list_has(named, nnamed, s->e[i].full)) s->e[i].left_out = 1;
+ wpe_ai_free_list(named, nnamed);
+ return WS_STAGE_OK;
+}
+
+/**
+ * ws_stage_make - Read every listed file once and make the stage from those bytes.
+ * @s: receives the stage; @w: where HEAD stands now; @c/@n: the review's rows;
+ * @bad/@badsz: receive the path a refusal is about.
+ * Return: WS_STAGE_OK, or the reason `c` makes no commit (the stage is dropped then).
+ *
+ * What the user gets: `c` is refused, before any hook runs and with the file named, when a
+ * file is not the one the review showed, and what the commit holds can no longer change under
+ * it.  The only maker of the stage's room.
+ */
+static WsStageWhy ws_stage_make(WsStage *s, const WsCommitWhere *w, const ws_change *c, int n, char *bad, size_t badsz)
+{
+ WsStageWhy why;
+ int i, tree_fd;
+
+ memset(s, 0, sizeof *s);
+ bad[0] = '\0';
+ if (wpe_contain_room_make(&s->room, WPE_ROOM_HELD) != 0) return WS_STAGE_FAILED;
+ if (wpe_path_copy(s->prefix, sizeof s->prefix, w->prefix) != 0 || wpe_contain_room_in_dir(&s->room, WS_STAGE_TREE, &tree_fd) != 0)
+  why = WS_STAGE_FAILED;
+ else {
+  close(tree_fd);
+  why = ws_stage_rows(s, c, n, bad, badsz);
+ }
+ if (why == WS_STAGE_OK) why = ws_stage_mark_ignored(s);
+ for (i = 0; why == WS_STAGE_OK && i < s->n; i++) {
+  why = ws_stage_copy_entry(s, &s->e[i]);
+  if (why != WS_STAGE_OK) (void)wpe_fmt_shown(bad, badsz, "%s", s->e[i].rel);
+ }
+ if (why != WS_STAGE_OK) ws_stage_drop(s);
+ return why;
+}
+
+/**
+ * ws_stage_say_left_out - Say each row the commit leaves out because the user's .gitignore ignores it.
+ * @f: any window of the editor; @s: the stage.
+ */
+static void ws_stage_say_left_out(FENSTER *f, const WsStage *s)
+{
+ char line[WPE_AI_REFUSAL_LINE_MAX];
+ int i;
+
+ for (i = 0; i < s->n; i++) {
+  if (!s->e[i].left_out) continue;
+  WPE_FMT_SHOWN(line, "[AI] left out of the commit: %s is ignored by your .gitignore.", s->e[i].rel);
+  e_d_p_message(line, f, 0);
+ }
+}
+
+/** Which of the stage's paths a list holds. */
+enum { WS_LIST_ALL, WS_LIST_GONE, WS_LIST_PRESENT };
+
+/** ws_stage_listed - Does a list of kind @which hold this entry?  An entry left out of the commit is in none. */
+static int ws_stage_listed(const WsStageEntry *e, int which)
+{
+ if (e->left_out) return 0;
+ if (which == WS_LIST_GONE) return e->gone;
+ if (which == WS_LIST_PRESENT) return !e->gone;
+ return 1;
+}
+
+/**
+ * ws_stage_bytes - The bytes the stage holds of a listed file.
+ * @s: the stage; @rel: the path below the workspace; @len: receives the count.
+ * Return: the malloc'd bytes, NULL when the stage holds no such file (not listed, removed, or left out).
+ *
+ * What the user gets: the bytes the hooks started from, as the editor itself put them there, whatever
+ * the hooks did to their own copy.
+ */
+static char *ws_stage_bytes(WsStage *s, const char *rel, size_t *len, int *exec)
+{
+ char in[WPE_PATH_SIZE], tree[WPE_PATH_SIZE], mine[WPE_PATH_SIZE];
+ const WsStageEntry *e = ws_stage_entry_of_rel(s, rel);
+ WpeReadOutcome ro;
+
+ if (!e || !ws_stage_listed(e, WS_LIST_PRESENT)) return NULL;
+ if (wpe_contain_room_in(&s->room, "", in, sizeof in) != 0 || wpe_path_join(tree, sizeof tree, in, WS_STAGE_TREE) != 0 ||
+     wpe_path_join(mine, sizeof mine, tree, e->top) != 0)
+  return NULL;
+ *exec = e->id && e->id->exec;       /* what the review recorded of the file, not what any copy says */
+ return ws_read_before_image(mine, len, &ro);
+}
+
+/**
+ * ws_stage_write_list - Write one NUL separated list of the stage's paths.
+ * @s: the stage; @leaf: the file of `in/`; @literal: write each as a literal pathspec;
+ * @which: WS_LIST_ALL, WS_LIST_GONE (the removed paths only) or WS_LIST_PRESENT (all but the removed).
+ * Return: 0, or -1.
+ */
+static int ws_stage_write_list(WsStage *s, const char *leaf, int literal, int which)
+{
+ size_t total = 0, off = 0, lit = literal ? strlen(WS_STAGE_LITERAL) : 0;
+ char *buf;
+ int i, rc;
+
+ for (i = 0; i < s->n; i++)
+  if (ws_stage_listed(&s->e[i], which)) total += lit + strlen(s->e[i].top) + 1;
+ buf = malloc(total ? total : 1);
+ if (!buf) return -1;
+ for (i = 0; i < s->n; i++) {
+  size_t l;
+
+  if (!ws_stage_listed(&s->e[i], which)) continue;
+  l = strlen(s->e[i].top) + 1;
+  memcpy(buf + off, WS_STAGE_LITERAL, lit);
+  memcpy(buf + off + lit, s->e[i].top, l);
+  off += lit + l;
+ }
+ rc = wpe_contain_room_write_in(&s->room, leaf, buf, total);
+ free(buf);
+ return rc;
+}
+
+/**
+ * ws_stage_take_one - Put into the stage the text one applied change holds.
+ * @s: the stage; @rel: the file below the workspace; @bytes/@len: its text; @exec: its executable bit.
+ * Return: 0, or -1.
+ *
+ * The text replaces the staged file, and a file the hooks made is added to the commit.
+ */
+static int ws_stage_take_one(WsStage *s, const char *rel, const char *bytes, size_t len, int exec)
+{
+ char top[WPE_PATH_SIZE], folder[WPE_PATH_SIZE];
+ const char *name;
+ int dirfd, rc;
+
+ if (ws_stage_top(s, rel, top, sizeof top) != 0 || ws_stage_folder_of(top, folder, sizeof folder, &name) != 0 ||
+     wpe_contain_room_in_dir(&s->room, folder, &dirfd) != 0)
+  return -1;
+ rc = wpe_contain_room_in_put(&s->room, dirfd, name, bytes, len, ws_stage_mode(exec));
+ close(dirfd);
+ if (rc != 0) return -1;
+ if (!ws_stage_entry_of(s, top) && !ws_stage_entry_add(s, rel, NULL, NULL)) return -1;
+ return 0;
+}
+
+/**
+ * ws_stage_take_applied - Hand the stage the files the apply plan wrote.
+ * @s: the stage; @p: the plan, its files written.  Return: 0, or -1 when a text could not be staged.
+ *
+ * What the user gets: the commit holds the bytes that were applied to their files, from the plan the files were
+ * written from, and nothing else of what the hooks did.
+ */
+static int ws_stage_take_applied(WsStage *s, const WsApplyPlan *p)
+{
+ int i;
+
+ for (i = 0; i < p->n; i++) {
+  const WsHookChange *ch = p->item[i].ch;
+
+  if (ws_stage_take_one(s, ch->rel, ch->new_text ? ch->new_text : "", ch->new_len, ch->exec) != 0) return -1;
+ }
+ return 0;
+}
+
+/**
+ * ws_stage_publish - Write the lists and the message the commit line reads.
+ * @s: the stage; @msg: the commit message.  Return: 0, or -1.
+ */
+static int ws_stage_publish(WsStage *s, const char *msg)
+{
+ return ws_stage_write_list(s, WS_STAGE_LIST_LEAF, 0, WS_LIST_ALL) == 0 && ws_stage_write_list(s, WS_STAGE_GONE_LEAF, 0, WS_LIST_GONE) == 0 &&
+        ws_stage_write_list(s, WS_STAGE_LIST_LIT, 1, WS_LIST_ALL) == 0 && ws_stage_write_list(s, WS_STAGE_GONE_LIT, 1, WS_LIST_GONE) == 0 &&
+        ws_stage_write_list(s, WS_STAGE_ADD_LIT, 1, WS_LIST_PRESENT) == 0 &&
+        wpe_contain_room_write_in(&s->room, WS_STAGE_MSG_LEAF, msg, strlen(msg)) == 0 ? 0 : -1;
+}
+
+/**
+ * ws_stage_say_why - Say in Messages and the pane why `c` made no commit.
+ * @f: any window of the editor; @why: the reason; @path: the file it is about.
+ */
+static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
+{
+ char line[WPE_AI_REFUSAL_LINE_MAX];
+
+ if (why == WS_STAGE_CHANGED)
+  WPE_FMT_SHOWN(line, "[AI] not committed: %s changed after the review showed it.", path);
+ else if (why == WS_STAGE_KEEPS_CHANGING)
+  WPE_FMT_SHOWN(line, "[AI] not committed: %s keeps changing.", path);
+ else if (why == WS_STAGE_NOT_A_FILE)
+  WPE_FMT_SHOWN(line, "[AI] not committed: %s is not a file, a link or a removal.", path);
+ else if (why == WS_STAGE_TOO_BIG)
+  WPE_FMT_SHOWN(line, "[AI] not committed: %s is too large for the review's commit. Commit it with git yourself.", path);
+ else if (why == WS_STAGE_HEAD_MOVED)
+  WPE_FMT_SHOWN(line, "[AI] not committed: your branch moved since the review.");
+ else
+  WPE_FMT_SHOWN(line, "[AI] not committed: the files the review listed could not be prepared.");
+ wpe_ai_trace("changeset refused: %s", line);
+ ws_say_notice(f, line);
+}
+
+/* ---- the commit line: one start, from the stage -----------------------------------------------
+   Hooks are off (the commit view says core.hooksPath=/dev/null), GIT_WORK_TREE is the stage's
+   tree, and the index the tree is built in is a private one in the room's `out/`.  The steps:
+   1 read the old head into it; 2 add the listed paths (the user's clean filters and line-end
+   rules run here, once, on the reviewed bytes, and a clean filter that cannot run in the stage
+   fails the line with git's own words); 3 write the tree, and end when it is the old one;
+   4 clean the message and make the commit object, signed only when asked; 5 copy the commit's
+   entries into the real index in one write; 6 move the branch, from the old head to the new
+   commit or not at all; 7 when that failed, put the index back by compare and swap.  An
+   id of the repository's own length is made for a removal from the commit's own id. */
+#define WS_COMMIT_EXIT_NOLIST        90   /* the stage lists nothing */
+#define WS_COMMIT_EXIT_NOTHING       91   /* the tree is the old head's tree: nothing to commit */
+#define WS_COMMIT_EXIT_REF           20   /* the branch moved, or git refused the new commit: the index was put back */
+#define WS_COMMIT_EXIT_INDEX_STAGED  93   /* the listed files were left staged, and nothing was compared */
+#define WS_COMMIT_EXIT_INDEX_KEPT    94   /* another git changed the index: the listed files were left staged */
+#define WS_COMMIT_SEAM_ENV           "XWPE_TEST_COMMIT_FAIL"   /* the test seam: ref, ref+index or info */
+
+/* Step 2's filter guard: every filter driver the user's configuration gives a non-empty clean or
+   process command is required for step 2, so a filter that cannot run in the stage (a command given
+   by a relative path is not found there) ends the line with git's own words instead of storing the
+   unfiltered bytes.  A driver an attribute names and nobody configured, or whose command is empty
+   (git's way to switch a filter off), is no filter for git and is left alone.  One `-c` per
+   configured driver, whatever the number of listed paths, goes to the line's positional parameters
+   as `-c filter.<driver>.required=true`.  A name with an `=` cannot be given to `-c` and is skipped. */
+#define WS_COMMIT_FILTERS \
+ "set --; " \
+ WS_GIT_WORD " config --name-only --null --get-regexp '^filter[.].*[.](clean|process)$' | tr '\\0' '\\n' > \"$FD\"; " \
+ "while IFS= read -r K; do " \
+ "D=${K#filter.}; case \"$K\" in *.clean) D=${D%%.clean};; *) D=${D%%.process};; esac; " \
+ "case \"$D\" in ''|*=*) continue;; esac; " \
+ "V=$(" WS_GIT_WORD " config --get \"$K\"); [ -n \"$V\" ] || continue; " \
+ "set -- \"$@\" -c \"filter.$D.required=true\"; " \
+ "done < \"$FD\"; "
+
+#define WS_COMMIT_FMT \
+ "cd %s || exit 1; " \
+ "SL=\"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_LIST_LEAF "\"; SG=\"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_GONE_LEAF "\"; " \
+ "SM=\"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_MSG_LEAF "\"; " \
+ "T=\"$" WS_ROOM_OUT_VAR "/T\"; M=\"$" WS_ROOM_OUT_VAR "/msg\"; INF=\"$" WS_ROOM_OUT_VAR "/info\"; " \
+ "XB=\"$" WS_ROOM_OUT_VAR "/index.before\"; XA=\"$" WS_ROOM_OUT_VAR "/index.after\"; " \
+ "FD=\"$" WS_ROOM_OUT_VAR "/drivers\"; AO=\"$" WS_ROOM_OUT_VAR "/add.out\"; " \
+ "if [ ! -s \"$SL\" ]; then echo 'nothing is listed'; exit 90; fi; " \
+ "G=$(" WS_GIT_WORD " rev-parse --absolute-git-dir) || exit 1; " \
+ "I=$(" WS_GIT_WORD " rev-parse --path-format=absolute --git-path index) || exit 1; " \
+ "W=$(" WS_GIT_WORD " rev-parse --show-toplevel) || exit 1; " \
+ "O=%s; " \
+ "export GIT_DIR=\"$G\" GIT_WORK_TREE=\"$" WS_ROOM_STAGE_VAR "/" WS_STAGE_TREE "\"; cd \"$GIT_WORK_TREE\" || exit 1; " \
+ "if [ -n \"$O\" ]; then RT=\"$O\"; else RT=--empty; fi; " \
+ "GIT_INDEX_FILE=\"$T\" " WS_GIT_WORD " read-tree $RT || exit 11; " \
+ WS_COMMIT_FILTERS \
+ "if ! GIT_INDEX_FILE=\"$T\" " WS_GIT_WORD " \"$@\" --literal-pathspecs add -f --pathspec-from-file=\"$SL\" " \
+ "--pathspec-file-nul > \"$AO\" 2>&1; then " \
+ "if [ $# -gt 0 ]; then printf 'the editor asked git to require your clean filters: '; fi; cat \"$AO\"; exit 12; fi; " \
+ "TR=$(GIT_INDEX_FILE=\"$T\" " WS_GIT_WORD " write-tree) || exit 13; " \
+ "if [ -n \"$O\" ]; then BT=$(" WS_GIT_WORD " rev-parse \"$O^{tree}\"); else BT=$(" WS_GIT_WORD " hash-object -t tree /dev/null); fi; " \
+ "if [ \"$TR\" = \"$BT\" ]; then echo 'nothing to commit'; exit 91; fi; " \
+ "C=$(" WS_GIT_WORD " config --get commit.cleanup); " \
+ "case \"$C\" in verbatim) cat \"$SM\" > \"$M\";; " \
+ "strip) " WS_GIT_WORD " stripspace -s < \"$SM\" > \"$M\";; " \
+ "*) " WS_GIT_WORD " stripspace < \"$SM\" > \"$M\";; esac || exit 14; " \
+ "[ -s \"$M\" ] || { echo 'the message is empty'; exit 15; }; " \
+ "if [ -n \"$O\" ]; then PA=\"-p $O\"; else PA=; fi; " \
+ "N=$(" WS_GIT_WORD " commit-tree %s \"$TR\" $PA -F \"$M\") || exit 16; " \
+ "if [ -e \"$I\" ]; then cp \"$I\" \"$XB\" || exit 17; NOI=; else NOI=1; fi; " \
+ "xargs -0 env GIT_INDEX_FILE=\"$T\" " WS_GIT_WORD " --literal-pathspecs ls-files -s -z -- < \"$SL\" > \"$INF\" || exit 18; " \
+ "Z=$(printf %%s \"$N\" | tr 0-9a-f 0); " \
+ "if [ -s \"$SG\" ]; then xargs -0 -n 1 printf '0 '\"$Z\"'\\t%%s\\0' < \"$SG\" " \
+ ">> \"$INF\" || exit 18; fi; " \
+ "%s" \
+ "( cd \"$W\" && GIT_WORK_TREE=\"$W\" " WS_GIT_WORD " update-index -z --index-info < \"$INF\" ) || exit 19; " \
+ "cp \"$I\" \"$XA\" || exit 93; " \
+ "IFS= read -r S < \"$M\"; if [ -n \"$O\" ]; then K=commit; else K='commit (initial)'; fi; " \
+ "%s" \
+ "if ! " WS_GIT_WORD " update-ref -m \"$K: $S\" HEAD \"$N\" \"$O\"; then " \
+ "( set -C; : > \"$I.lock\" ) 2>/dev/null || exit 94; " \
+ "if [ -z \"$NOI\" ]; then cat \"$XB\" > \"$I.lock\" || { rm -f \"$I.lock\"; exit 94; }; fi; " \
+ "if cmp -s \"$I\" \"$XA\"; then " \
+ "if [ -n \"$NOI\" ]; then rm -f \"$I\" \"$I.lock\"; else mv \"$I.lock\" \"$I\"; fi; " \
+ "else rm -f \"$I.lock\"; exit 94; fi; exit 20; fi; " \
+ "echo tree=$TR; echo commit=$N"
+
+/* What the test seam runs inside the commit line: one more malformed entry for the index, a second
+   commit made by "another git" at the branch, and a second git's entry in the index. */
+#define WS_SEAM_INFO       "printf 'malformed\\n' >> \"$INF\"; "
+#define WS_SEAM_MOVE_REF   "X=$(" WS_GIT_WORD " commit-tree \"$TR\" $PA -m other) && " WS_GIT_WORD " update-ref HEAD \"$X\"; "
+#define WS_SEAM_OTHER_GIT  "B=$(echo x | " WS_GIT_WORD " hash-object -w --stdin) && " WS_GIT_WORD \
+                           " update-index --add --cacheinfo 100644,$B,other-git.txt; "
+#define WS_SEAM_ROOM       (WS_GIT_TEMPLATE_MAX)
+
+/**
+ * ws_commit_seam - The shell the commit line runs at a named point, when a test asked for a failure there.
+ * @point: "info" (before the index is written) or "ref" (before the branch is moved);
+ * @buf/@sz: receive the words.
+ * Return: @buf, "" when no test asked for them: a normal editor runs nothing extra.
+ */
+static const char *ws_commit_seam(const char *point, char *buf, size_t sz)
+{
+ const char *want = getenv(WS_COMMIT_SEAM_ENV);
+ const char *text = "";
+
+ if (want && strcmp(point, "info") == 0 && strcmp(want, "info") == 0) text = WS_SEAM_INFO;
+ else if (want && strcmp(point, "ref") == 0 && strcmp(want, "ref") == 0) text = WS_SEAM_MOVE_REF;
+ else if (want && strcmp(point, "ref") == 0 && strcmp(want, "ref+index") == 0) text = WS_SEAM_MOVE_REF WS_SEAM_OTHER_GIT;
+ if (ws_git_expand(buf, sz, text) != 0) buf[0] = '\0';
+ return buf;
+}
+
+/** The what a commit line answered: the tree it made and the commit, and how it ended. */
+typedef struct {
+ int  status;
+ char tree[WS_OBJECT_ID_ROOM];
+ char commit[WS_OBJECT_ID_ROOM];
+ char reason[600];
+} WsCommitMade;
+
+/**
+ * ws_commit_build - Make the commit from the stage in one start, and move the branch to it.
+ * @s: the stage, published; @w: the head the review saw; @made: receives the answer.
+ * Return: 0 when the branch moved to the new commit, -1 when no commit was made.
+ *
+ * What the user gets: the commit holds the reviewed bytes, and the branch and the index either
+ * both move or both stay as they were; the one case where something stays staged is said.
+ */
+static int ws_commit_build(WsStage *s, const WsCommitWhere *w, WsCommitMade *made)
+{
+ char q[WS_QUOTED_PATH_SIZE], qold[WS_OBJECT_ID_ROOM + 8], cmd[WS_GIT_TEMPLATE_MAX + 2 * WPE_PATH_SIZE], *out;
+ char seam_info[WS_SEAM_ROOM], seam_ref[WS_SEAM_ROOM];
+ WsGitRoom use;
+ int signing;
+
+ memset(made, 0, sizeof *made);
+ if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || wpe_ai_shell_quote_whole(qold, sizeof qold, w->head) != 0) return -1;
+ signing = ws_commit_signing(q);
+ if (ws_git_fmt(cmd, sizeof cmd, WS_COMMIT_FMT, q, qold, signing == WPE_CONTAIN_SIGN_NONE ? "" : "-S",
+                ws_commit_seam("info", seam_info, sizeof seam_info), ws_commit_seam("ref", seam_ref, sizeof seam_ref)) != WPE_FMT_OK)
+  return -1;
+ memset(&use, 0, sizeof use);
+ use.held = &s->room;
+ out = ws_git_run_with(cmd, &made->status, WS_GIT_KIND_COMMIT, signing, &use);
+ ws_output_reason(out, made->status, made->reason, sizeof made->reason);
+ if (made->status == 0 && ws_line_value(out, "tree=", made->tree, sizeof made->tree) == 0 &&
+     ws_line_value(out, "commit=", made->commit, sizeof made->commit) == 0) {
+  free(out);
+  return 0;
+ }
+ free(out);
+ return -1;
+}
+
+/**
+ * ws_commit_say_failure - Say why the commit line made no commit, and what it left staged.
+ * @f: any window of the editor; @made: the answer.
+ *
+ * The files of the hooks' changes the user applied are put back by the apply plan, which says so.
+ */
+static void ws_commit_say_failure(FENSTER *f, const WsCommitMade *made)
+{
+ if (made->status == WS_COMMIT_EXIT_NOTHING) {
+  ws_say_notice(f, "[AI] nothing to commit: the listed files hold what HEAD holds.");
+  return;
+ }
+ if (made->status == WS_COMMIT_EXIT_INDEX_STAGED)
+  ws_say_notice(f, "[AI] not committed. The listed files were left staged.");
+ else if (made->status == WS_COMMIT_EXIT_INDEX_KEPT)
+  ws_say_notice(f, "[AI] not committed. Another git changed your index meanwhile, so the listed files were left staged.");
+ else
+  ws_say_failed(f, "commit", "the changeset", made->reason);
 }
 
 /* The review's first key row: it says the review owns the keys, so the user
    who typed ahead sees why nothing they typed counted. */
 #define WS_REVIEW_KEYS_FIRST_ROW "   answer the review first:"
+
+/**
+ * ws_commit_verify - Say so when the commit is not the one the commit line made.
+ * @f: any window of the editor; @made: what the line answered; @old: where HEAD stood before it.
+ *
+ * HEAD must be the commit, its tree the tree the line printed, and its one parent the old head.
+ */
+static void ws_commit_verify(FENSTER *f, const WsCommitMade *made, const WsCommitWhere *old)
+{
+ WsCommitWhere now;
+
+ if (ws_commit_where(&now) == 0 && strcmp(now.head, made->commit) == 0 && strcmp(now.tree, made->tree) == 0 &&
+     strcmp(now.parent, old->head) == 0) {
+  wpe_ai_trace("changeset commit verify same");
+  return;
+ }
+ wpe_ai_trace("changeset commit verify differs");
+ ws_say_notice(f, "[AI] the commit holds other bytes than the files the review listed (a filter of yours?)");
+}
+
+/**
+ * ws_hook_say_outcomes - Say in Messages what became of each file the hooks changed.
+ * @f: any window of the editor; @r: the run; @chosen: the files chosen; @applied: they were written.
+ *
+ * One line per file, `applied`, `not applied` or `cannot be applied: <why>`, so a sixty file change
+ * is named whole in Messages and nothing of it is cut.
+ */
+static void ws_hook_say_outcomes(FENSTER *f, const WsHookRun *r, const int *chosen, int applied)
+{
+ char line[WPE_PATH_SIZE + 200];
+ int i;
+
+ for (i = 0; i < r->nch; i++) {
+  const char *outcome = chosen[i] && applied ? "applied" : "not applied";
+
+  if (r->ch[i].why_not) WPE_FMT_SHOWN(line, "%s: cannot be applied: %s", r->ch[i].rel, r->ch[i].why_not);
+  else                  WPE_FMT_SHOWN(line, "%s: %s", r->ch[i].rel, outcome);
+  ws_say_whole(f, line);
+ }
+}
+
+/**
+ * ws_commit_apply_chosen - Write the files the user chose, all or none.
+ * @f: any window of the editor; @r/@chosen: the run and the files chosen; @c/@n/@where: the rows and the head;
+ * @plan: receives the way back for an accepted run; a refused run's completed plan is released here.
+ * Return: 1 when the files are written, -1 when nothing is committed (whatever was written is put back).
+ */
+static int ws_commit_apply_chosen(FENSTER *f, WsHookRun *r, const int *chosen, ws_change *c, int n,
+                                  const WsCommitWhere *where, WsApplyPlan *plan)
+{
+ if (ws_apply_plan_make(f, plan, r, chosen, c, n, where) != 0) return -1;
+ if (ws_apply_plan_write(f, plan) != 0) {
+  if (r->refused) {
+   if (ws_apply_plan_put_back(f, plan) != 0) ws_apply_plan_free(plan);
+   else                                      ws_apply_plan_done(plan);
+  } else {
+   ws_apply_plan_end(f, plan, 0);
+  }
+  return -1;
+ }
+ if (r->refused) {
+  ws_apply_plan_state(plan, WS_APPLY_STATE_DONE);
+  ws_apply_hold(WS_APPLY_HOLD_DONE);
+  ws_apply_plan_done(plan);
+ }
+ wpe_ai_trace("changeset commit applied hook changes n=%d", ws_hook_chosen_count(r, chosen));
+ return 1;
+}
+
+/**
+ * ws_commit_decide_asked - Ask the hooks' question and act on the answer.
+ * @f: any window of the editor; @r: the run, its changes read; @c/@n/@where/@plan: as ws_commit_decide;
+ * @chosen: room for one flag per change.
+ * Return: as ws_commit_decide.
+ */
+static int ws_commit_decide_asked(FENSTER *f, WsHookRun *r, ws_change *c, int n, const WsCommitWhere *where,
+                                  WsApplyPlan *plan, int *chosen)
+{
+ WsPresentMode mode;
+ WsHookAnswer answer;
+ char line[WPE_AI_REFUSAL_LINE_MAX];
+ int rc;
+
+ mode = WS_PRESENT_ACCEPTED;
+ if (r->refused) {
+  mode = WS_PRESENT_REFUSED;
+  ws_say_hooks_refused_words(f, r);
+ }
+ answer = ws_hook_present(f, r, mode, chosen);
+ if (answer == WS_ANSWER_NOTHING) {
+  if (r->refused) ws_say_notice(f, WS_REFUSED_NOT_APPLIED);
+  else            ws_say_notice(f, WS_NOT_COMMITTED_UNANSWERED);
+  return -1;
+ }
+ if (answer == WS_ANSWER_COMMIT_WITHOUT) r->msg_chosen = 0;
+ if (answer == WS_ANSWER_COMMIT_WITHOUT || ws_hook_chosen_count(r, chosen) == 0) {
+  wpe_ai_trace("changeset commit without hook changes");
+  ws_hook_say_outcomes(f, r, chosen, 0);
+  if (r->refused) {
+   ws_say_notice(f, WS_REFUSED_NOT_APPLIED);
+   return -1;
+  }
+  return 0;
+ }
+ rc = ws_commit_apply_chosen(f, r, chosen, c, n, where, plan);
+ if (rc > 0) {
+  ws_hook_say_outcomes(f, r, chosen, 1);
+  if (answer == WS_ANSWER_APPLY_ONLY) {
+   WPE_FMT_SHOWN(line, WS_REFUSED_APPLIED, ws_hook_chosen_count(r, chosen));
+   ws_say_notice(f, line);
+  }
+ }
+ return rc;
+}
+
+/**
+ * ws_commit_decide - Decide what the real commit is made from after the hooks' run.
+ * @f: any window of the editor; @r: the hooks' run; @c/@n: the rows; @where: the head the
+ * review saw; @plan: receives the apply plan when an accepted run's changes are applied.
+ * Return: 1 when the user chose to apply the hooks' changes and they are written, 0 to commit the reviewed
+ * bytes alone, -1 when nothing is committed.  A refused run always returns -1 after applying or declining;
+ * its completed plan is already released, and a failed write is put back before this returns.
+ */
+static int ws_commit_decide(FENSTER *f, WsHookRun *r, ws_change *c, int n, const WsCommitWhere *where, WsApplyPlan *plan)
+{
+ int *chosen, rc;
+
+ if (!r->changed && !r->msg_differs) {
+  wpe_ai_trace("changeset commit check same");
+  return 0;
+ }
+ wpe_ai_trace("changeset commit check differs");
+ if (r->changed && (r->unread || r->nch == 0)) {
+  e_d_p_message("[AI] your hooks changed the commit: it differs from the files the review listed", f, 0);
+  e_d_p_message(WS_COMMIT_DIFF_NONE, f, 0);
+  return 0;
+ }
+ chosen = calloc((size_t)(r->nch ? r->nch : 1), sizeof *chosen);
+ if (!chosen) return -1;
+ rc = ws_commit_decide_asked(f, r, c, n, where, plan, chosen);
+ free(chosen);
+ return rc;
+}
 
 /**
  * ws_show_review_keys - Print the keys the changeset review answers to.
@@ -3208,28 +7948,134 @@ static void ws_show_review_keys(FENSTER *f)
  else                      e_d_p_message("   f = file by file", f, 0);
 }
 
+/* What `c` came to: a commit, or no commit (the review is then shown again). */
+#define WS_COMMIT_MADE      1
+#define WS_COMMIT_NOT_MADE  0
+
+/** The head the review saw, taken when its rows were built; `c` commits on that head or not at all. */
+static WsCommitWhere ws_review_where;
+static int ws_review_where_known;
+
+/**
+ * ws_commit_stage_open - Check what `c` needs and make the stage from the files as they are now.
+ * @f: any window of the editor; @c/@n: the rows; @stage: receives the stage; @where: receives the head.
+ * Return: 0 when the stage is made, -1 when `c` makes no commit (said in Messages and the pane).
+ *
+ * What the user gets: before any hook runs, `c` is refused, with the file named, when the branch
+ * moved, the run changed how git stores files, or a listed file is no longer what the review showed.
+ */
+static int ws_commit_stage_open(FENSTER *f, ws_change *c, int n, WsStage *stage, WsCommitWhere *where)
+{
+ char bad[WPE_PATH_SIZE];
+ WsStageWhy why;
+
+ if (ws_commit_where(where) != 0 || !ws_review_where_known || strcmp(where->head, ws_review_where.head) != 0) {
+  ws_stage_say_why(f, WS_STAGE_HEAD_MOVED, "");
+  return -1;
+ }
+ if (wpe_contain_git_attrs_ignored()) {
+  ws_say_notice(f, "[AI] not committed: this run changed how git stores files (attributes or filters). "
+                   "Look at the change, then commit with git yourself.");
+  return -1;
+ }
+ why = ws_stage_make(stage, where, c, n, bad, sizeof bad);
+ if (why != WS_STAGE_OK) {
+  ws_stage_say_why(f, why, bad);
+  return -1;
+ }
+ ws_stage_say_left_out(f, stage);
+ return 0;
+}
+
+/**
+ * ws_commit_from_stage - Run the hooks, ask about their changes, and make the commit from the stage.
+ * @f: any window of the editor; @c/@n: the rows; @msg: the commit message; @stage/@where: the stage and the head.
+ * Return: 1 when the commit was made, 0 when it was not.
+ */
+static int ws_commit_from_stage(FENSTER *f, ws_change *c, int n, const char *msg, WsStage *stage, const WsCommitWhere *where)
+{
+ WsHookRun run;
+ WsCommitMade made;
+ WsApplyPlan plan;
+ int chose, ok = 0;
+
+ ws_apply_plan_init(&plan);
+ memset(&run, 0, sizeof run);
+ if (ws_stage_publish(stage, msg) != 0) {          /* the hooks start from the stage: its lists and the message first */
+  ws_say_failed(f, "stage", "the commit message", "it could not be written");
+  goto end;
+ }
+ if (ws_hook_run(f, c, n, stage, msg, &run) != 0) {
+  ws_say_hooks_outcome(f, &run);
+  goto end;
+ }
+ if (run.refused && (!run.changed || run.unread || run.nch == 0)) {
+  ws_say_hooks_outcome(f, &run);
+  goto end;
+ }
+ if (ws_say_text_block(f, run.said, WS_HOOK_SAID_LINES) == 0) e_d_p_message("[AI] your hooks ran", f, 0);
+ chose = ws_commit_decide(f, &run, c, n, where, &plan);
+ if (chose < 0 || run.refused) goto end;
+ if (chose > 0 && ws_stage_take_applied(stage, &plan) != 0) {
+  ws_say_failed(f, "stage", "the hooks' changes", "they could not be copied");
+  goto end;
+ }
+ if (ws_stage_publish(stage, run.msg_chosen && run.msg ? run.msg : msg) != 0) {   /* the message the user took, never one they did not */
+  ws_say_failed(f, "stage", "the commit message", "it could not be written");
+  goto end;
+ }
+ if (ws_commit_build(stage, where, &made) != 0) {
+  ws_commit_say_failure(f, &made);
+  goto end;
+ }
+ ws_commit_verify(f, &made, where);
+ e_d_p_message("[AI] committed", f, 0);
+ ok = 1;
+ ws_apply_hold(WS_APPLY_HOLD_PUBLISHED);
+end:
+ ws_apply_plan_end(f, &plan, ok);          /* the files stay when the commit was published, else they go back */
+ ws_hook_run_free(&run);
+ return ok;
+}
+
 /**
  * ws_commit_changeset - Commit the files the review listed, and nothing else.
  * @f: any window of the editor; @c/@n: the changeset on screen; @msg: the
  * commit message the user gave.
+ * Return: WS_COMMIT_MADE, or WS_COMMIT_NOT_MADE for a `c` that made no commit
+ * (the review is shown again).
  *
  * What the user gains: the commit `c` makes is the change the review just
  * listed, so an edit they made before the run stays where they left it,
  * unstaged or staged, and `git show` on the commit reads as one run's work.
- * Messages shows git's answer or "[AI] committed"; when a step was refused the
- * pane has said why and Messages says no commit was made.
+ * The user's own hooks run first, in a private copy of the workspace and of
+ * the git folder that is dropped afterwards, so nothing they write (the
+ * index, refs, the stash, state files) reaches the real repository.  A hook
+ * that refuses stops the commit, with its words in Messages.  When the hooks
+ * changed files (a formatter) the diff is shown and the user applies the
+ * changes to the project and commits them, or commits without them.  The
+ * commit itself is then made on the real repository with hooks off: the
+ * reviewed bytes, plus the changes the user applied.  Messages shows what
+ * the hooks printed or "[AI] committed"; when a step was refused the pane
+ * has said why and Messages says no commit was made.
  */
-static void ws_commit_changeset(FENSTER *f, ws_change *c, int n, const char *msg)
+static int ws_commit_changeset(FENSTER *f, ws_change *c, int n, const char *msg)
 {
- char *out = NULL;
- if (ws_commit_changeset_steps(f, c, n, msg, &out) != 0) {
+ WsStage stage;
+ WsCommitWhere where;
+ int made = 0;
+
+ wpe_ai_trace("changeset hooks run=1");
+ if (ws_commit_stage_open(f, c, n, &stage, &where) == 0) {
+  made = ws_commit_from_stage(f, c, n, msg, &stage, &where);
+  ws_stage_drop(&stage);
+ }
+ if (!made) {
   e_d_p_message("[AI] not committed (the pane says why)", f, 0);
   wpe_ai_trace("changeset not committed");
-  return;
  }
- e_d_p_message(out && *out ? out : "[AI] committed", f, 0);
- free(out);
- wpe_ai_trace("changeset commit");
+ wpe_ai_trace("changeset commit end");
+ return made ? WS_COMMIT_MADE : WS_COMMIT_NOT_MADE;
 }
 
 /**
@@ -3243,6 +8089,814 @@ static void ws_say_review_header(FENSTER *f, int n, int unseen)
  e_d_p_message(line, f, 1);
 }
 
+/* How much of a file the review reads to see whether it starts with "#!". */
+#define WS_SHEBANG_LEN 2
+
+/**
+ * ws_file_run_facts - Is the file executable now, and does it start with "#!"?
+ * @path: the file as the run left it; @exec/@shebang: receive 1 or 0.
+ * Not through a link, and only a regular file is read.
+ */
+static void ws_file_run_facts(const char *path, int *exec, int *shebang)
+{
+ struct stat st;
+ char head[WS_SHEBANG_LEN];
+ int fd;
+ *exec = 0; *shebang = 0;
+ fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+ if (fd < 0) return;
+ if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+  *exec = (st.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) != 0;
+  if (read(fd, head, sizeof head) == (ssize_t)sizeof head) *shebang = head[0] == '#' && head[1] == '!';
+ }
+ close(fd);
+}
+
+/* What git's own answers about what it reads and runs may hold at most: a
+   config with more is not a config a person wrote. */
+#define WS_GIT_FACTS_MAX 4000000L
+/* The question to git about the user's own config files, asked outside any
+   repository: GIT_DIR names a folder that is not one, so nothing local is read. */
+#define WS_GIT_FACTS_USER_ARGS "config --list --show-origin -z --includes"
+#define WS_GIT_FACTS_REPO_CONFIG "config --list --show-origin -z --includes"
+#define WS_GIT_FACTS_REPO_HOOKS "rev-parse --path-format=absolute --git-path hooks"
+#define WS_GIT_FACTS_NO_REPO ".no-repository"
+/* The line the review and the pane say when git's answer could not be had. */
+#define WS_GIT_FACTS_FAILED "[AI] the files your git runs could not be listed: files git runs may be unmarked below"
+
+/**
+ * ws_git_answer - Ask git a question and take its whole answer.
+ * @dir: where it is asked ("" when @user_files); @git_args: the words after
+ * "git"; @user_files: 1 for the question about the user's own files, asked
+ * outside any repository; @len: receives the answer's length.
+ * Return: the malloc'd answer, or NULL when git failed, was late or said more than a config holds.
+ *
+ * The answer goes through a file of its own in the start's room, like
+ * every answer of the checkpoint's git: a captured text is cut short.  The
+ * question has a time limit (a config can include a pipe that never answers),
+ * and its failure is the caller's to say.
+ */
+static char *ws_git_answer(const char *dir, const char *git_args, int user_files, size_t *len)
+{
+ char qd[WS_QUOTED_PATH_SIZE], cmd[WS_TWO_PATHS_COMMAND_SIZE + WPE_PATH_SIZE], *out;
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_BOUNDED(WS_READ_WHAT, WS_GIT_FACTS_MAX);
+ WsGitRoom use;
+ WsRoomAnswer ans;
+ int status = 0, framed;
+
+ *len = 0;
+ if (user_files)
+  framed = ws_git_fmt(cmd, sizeof cmd, "cd \"$" WS_ROOM_OUT_VAR "\" && GIT_DIR=\"$" WS_ROOM_OUT_VAR "/" WS_GIT_FACTS_NO_REPO
+                      "\" GIT_CEILING_DIRECTORIES=/ " WS_GIT_HOST_WORD " %s > " WS_OUT_ANSWER " 2>/dev/null", git_args) == WPE_FMT_OK;
+ else
+  framed = ws_quote_whole(qd, sizeof qd, dir) == 0 &&
+           ws_git_fmt(cmd, sizeof cmd, "cd %s && " WS_GIT_WORD " %s > " WS_OUT_ANSWER " 2>/dev/null", qd, git_args) == WPE_FMT_OK;
+ if (!framed) return NULL;
+ ws_git_answer_use(&use, &ans, &ask);
+ out = ws_git_run_with(cmd, &status, user_files ? WS_GIT_KIND_FACTS_USER : WS_GIT_KIND_FACTS_REPO, WPE_CONTAIN_SIGN_NONE, &use);
+ free(out);
+ *len = ans.len;
+ return ans.text;
+}
+
+/* The questions the watch asks about an index it cannot read itself (a split
+   index, a SHA-256 repository).  The listing runs as the facts form (the git
+   folder read-only), a clearing as the commit form (git's data writable, the
+   work tree read-only) over an empty work tree.  `update-index` honours only
+   the first of two --no-... flags of one call, so each flag has its call; all
+   three go in one shell line, which is one run of the commit form (a second
+   run would find the lease still held by the first's end).  The last flag is
+   one an older git may not know, so its refusal is no failure. */
+#define WS_MARKS_LIST_ARGS   "--git-dir=%s ls-files -v -f -z"
+#define WS_MARKS_EMPTY_TREE  "empty"        /* the empty work tree: a folder of the start's `in/` */
+#define WS_MARKS_PATHS_LEAF  "paths"        /* the NUL-separated paths: a file of the start's `in/` */
+#define WS_IN_MARKS_EMPTY    "\"$" WS_ROOM_IN_VAR "/" WS_MARKS_EMPTY_TREE "\""
+#define WS_IN_MARKS_PATHS    "\"$" WS_ROOM_IN_VAR "/" WS_MARKS_PATHS_LEAF "\""
+#define WS_MARKS_CLEAR_FMT \
+ "cd %s && export GIT_DIR=%s GIT_WORK_TREE=" WS_IN_MARKS_EMPTY " && " \
+ WS_GIT_WORD " update-index --no-assume-unchanged -z --stdin < " WS_IN_MARKS_PATHS " 2>&1 && " \
+ WS_GIT_WORD " update-index --no-skip-worktree -z --stdin < " WS_IN_MARKS_PATHS " 2>&1 && " \
+ "{ " WS_GIT_WORD " update-index --no-fsmonitor-valid -z --stdin < " WS_IN_MARKS_PATHS " 2>&1 || true; }"
+
+/**
+ * ws_marks_parent - The folder a git folder's work tree is: the one that holds its ".git".
+ * @gitdir: the git folder; @out/@sz: the folder.  Return: 0, or -1 when it does not fit.
+ */
+static int ws_marks_parent(const char *gitdir, char *out, size_t sz)
+{
+ char *slash;
+
+ if (wpe_path_copy(out, sz, gitdir) != 0) return -1;
+ slash = strrchr(out, '/');
+ if (slash && slash != out) *slash = '\0';
+ else if (slash) slash[1] = '\0';
+ return 0;
+}
+
+/**
+ * ws_marks_list - Ask git for the marks of the index of a git folder.
+ * @gitdir: the git folder; @out/@outlen: receive git's whole answer.
+ * Return: 0 when git answered, -1 when not.
+ *
+ * What the user gets: the marks of a split index or a SHA-256 repository are
+ * read by the git that wrote them, in the read form, never by guessing.
+ */
+static int ws_marks_list(const char *gitdir, char **out, size_t *outlen)
+{
+ char parent[WPE_PATH_SIZE], q[WS_QUOTED_PATH_SIZE], args[WS_QUOTED_PATH_SIZE + 64];
+
+ if (ws_marks_parent(gitdir, parent, sizeof parent) != 0 || ws_quote_whole(q, sizeof q, gitdir) != 0 ||
+     WPE_FMT_WHOLE(args, WS_MARKS_LIST_ARGS, q) != WPE_FMT_OK)
+  return -1;
+ *out = ws_git_answer(parent, args, 0, outlen);
+ return *out ? 0 : -1;
+}
+
+/**
+ * ws_marks_clear - Clear the marks of a list of paths with the editor's git, one flag per git call.
+ * @gitdir: the git folder; @paths/@len: the paths, NUL-separated.
+ * Return: 0 when git accepted, -1 when not.
+ *
+ * What the user gets: a mark the command added to the index is taken out by
+ * git itself, which writes every index format, with the work tree empty so
+ * no file is read, and no filter or hook runs.  The paths go to git through a
+ * file of the start's room, never a shell.
+ */
+static int ws_marks_clear(const char *gitdir, const char *paths, size_t len)
+{
+ static const char *const folders[] = { WS_MARKS_EMPTY_TREE, NULL };
+ char parent[WPE_PATH_SIZE], qp[WS_QUOTED_PATH_SIZE], qg[WS_QUOTED_PATH_SIZE];
+ char cmd[WS_TWO_PATHS_COMMAND_SIZE + WPE_PATH_SIZE], *out;
+ WsRoomInput input = { WS_MARKS_PATHS_LEAF, paths, len };
+ WsGitRoom use;
+ int status = 1, ok;
+
+ ok = ws_marks_parent(gitdir, parent, sizeof parent) == 0 && ws_quote_whole(qp, sizeof qp, parent) == 0 &&
+      ws_quote_whole(qg, sizeof qg, gitdir) == 0 &&
+      ws_git_fmt(cmd, sizeof cmd, WS_MARKS_CLEAR_FMT, qp, qg) == WPE_FMT_OK;
+ if (ok) {
+  memset(&use, 0, sizeof use);
+  use.in = &input;
+  use.nin = 1;
+  use.in_folders = folders;
+  out = ws_git_run_with(cmd, &status, WS_GIT_KIND_COMMIT, WPE_CONTAIN_SIGN_NONE, &use);
+  free(out);
+ }
+ return ok && status == 0 ? 0 : -1;
+}
+
+/**
+ * ws_marks_run - The watch's one way to ask the editor's git about an index.
+ * @op, @gitdir, @paths, @len, @out, @outlen: see WpeGitIndexFn in we_gitwatch.h.
+ *
+ * Each question is traced, so a test and a user can tell an index git read
+ * from one the editor's own reader walked (which is never traced).
+ */
+static int ws_marks_run(int op, const char *gitdir, const char *paths, size_t len, char **out, size_t *outlen)
+{
+ wpe_ai_trace("gitwatch index by git op=%d dir=%s", op, gitdir);
+ if (op == WPE_GITINDEX_LIST) return ws_marks_list(gitdir, out, outlen);
+ return ws_marks_clear(gitdir, paths, len);
+}
+
+/**
+ * ws_facts_take_user_files - Ask git which of the user's own config files it reads.
+ * @facts: receives their places; @dir: the workspace a relative origin is read against.
+ *
+ * Asked first, outside any repository and with the editor's own GIT_CONFIG_*
+ * variables, so the files ~/.gitconfig, the config folder's file, the system
+ * file and everything they include are known.  The files are then shown
+ * read-only to the question asked inside each repository: the sandbox's own
+ * empty home hides them from it otherwise.
+ */
+static void ws_facts_take_user_files(WpeGitFacts *facts, const char *dir)
+{
+ size_t len, i;
+ const char **files;
+ char *buf = ws_git_answer("", WS_GIT_FACTS_USER_ARGS, 1, &len);
+
+ if (!buf) { wpe_gitfacts_fail(facts); return; }
+ if (wpe_gitfacts_take_config(facts, buf, len, dir) != 0) wpe_gitfacts_fail(facts);
+ free(buf);
+ files = calloc(facts->nfiles + 1, sizeof *files);
+ if (!files) { wpe_gitfacts_fail(facts); return; }
+ for (i = 0; i < facts->nfiles; i++) files[i] = wpe_gitfacts_file(facts, i);
+ wpe_contain_facts_files_set(files, facts->nfiles);
+ free(files);
+}
+
+/**
+ * ws_facts_take_repository - Ask git, inside one repository, where its hooks
+ * are and what its config says.
+ * @facts: receives the places; @dir: where git is asked (an outer repository
+ * is asked from the workspace: the sandbox shows nothing above it); @top: the
+ * work tree a relative path of the answer is read against.
+ */
+static void ws_facts_take_repository(WpeGitFacts *facts, const char *dir, const char *top)
+{
+ size_t len;
+ char *buf = ws_git_answer(dir, WS_GIT_FACTS_REPO_HOOKS, 0, &len);
+
+ if (!buf) wpe_gitfacts_fail(facts);
+ else if (wpe_gitfacts_take_hooks(facts, buf, dir) != 0) wpe_gitfacts_fail(facts);
+ free(buf);
+ buf = ws_git_answer(dir, WS_GIT_FACTS_REPO_CONFIG, 0, &len);
+ if (!buf) wpe_gitfacts_fail(facts);
+ else if (wpe_gitfacts_take_config(facts, buf, len, top) != 0) wpe_gitfacts_fail(facts);
+ free(buf);
+}
+
+/**
+ * ws_ask_git_about_write - What git says about a write the edit tool is about to make.
+ * @rroot: the resolved workspace; @rpath: the resolved file.
+ *
+ * What the user gets: the edit tool asks before it writes a hook that git
+ * runs, wherever git finds it (a hooks folder core.hooksPath moved, set in the
+ * repository's config, in the user's own, or in an include), and before it
+ * writes a config file git reads or a script a value names.  The answer is
+ * git's own, kept while the config files it came from are untouched, so the
+ * question costs a sandboxed run once and again only after a config changed.
+ * When git cannot answer, the caller asks the user.
+ * Return: 1 git runs or reads the file, 0 it does not, -1 git could not be asked.
+ */
+static int ws_ask_git_about_write(const char *rroot, const char *rpath)
+{
+ const WpeGitFacts *kept = wpe_gitfacts_cache_get(rroot);
+ WpeGitFacts f;
+
+ if (!kept) {
+  wpe_gitfacts_init(&f);
+  ws_facts_take_user_files(&f, rroot);
+  ws_facts_take_repository(&f, rroot, rroot);
+  wpe_contain_facts_files_set(NULL, 0);
+  kept = wpe_gitfacts_cache_put(rroot, &f);
+  if (!kept) {
+   wpe_ai_trace("gitfacts for the edit tool: git could not be asked");
+   wpe_gitfacts_free(&f);
+   return -1;
+  }
+  wpe_ai_trace("gitfacts for the edit tool places=%d files=%d", (int)kept->n, (int)kept->nfiles);
+ }
+ return wpe_gitfacts_mark(kept, rpath) != NULL;
+}
+
+/**
+ * ws_facts_collect - What git says it reads and runs, for every repository the review covers.
+ * @facts: initialised; filled, and marked failed when any answer is missing.
+ *
+ * What the user gets: the review marks a hook, a config file or a script that
+ * git would run for the user, wherever git finds it (a hooks folder moved by
+ * core.hooksPath, an include, an alias), as git itself reads it.
+ */
+static void ws_facts_collect(WpeGitFacts *facts)
+{
+ WpeGitScan s;
+ size_t i;
+
+ wpe_gitfacts_init(facts);
+ if (wpe_git_scan(ck_dir, &s) != 0) { wpe_gitfacts_fail(facts); return; }
+ if (s.partial) wpe_gitfacts_fail(facts);
+ ws_facts_take_user_files(facts, ck_dir);
+ for (i = 0; i < s.n; i++)
+  if (s.v[i].kind != WPE_GIT_LINK && s.v[i].kind != WPE_GIT_BARE && s.v[i].top[0])
+   ws_facts_take_repository(facts, s.v[i].outside ? ck_dir : s.v[i].top, s.v[i].top);
+ wpe_git_scan_free(&s);
+ wpe_contain_facts_files_set(NULL, 0);
+}
+
+/* ===================== files git does not show ============================ */
+
+/* What the hash record covers (we_runhash.h): the files git ignores that a tool
+   of yours runs, and the files that steer the editor's own git.  Taken at the
+   checkpoint, compared at the review. */
+
+/* The most entries one walk looks at, and the folder no walk enters: git's own
+   folder is the watch's.  A dependency folder is entered last, on what is left
+   of the same budget (it can hold a .gitattributes or a Makefile a filter
+   runs); a walk the budget cuts is not whole, which the review reads as "the
+   run may have steered git" and says so. */
+#define WS_WALK_ENTRIES_MAX 20000
+#define WS_WALK_SKIP_DEPS   "node_modules"
+#define WS_ATTRIBUTES_FILE  ".gitattributes"
+#define WS_INFO_ATTRIBUTES  "info/attributes"
+
+typedef void (*WsWalkVisit)(const char *path, void *data);
+
+/** One row for a file git ignores that the run changed. */
+typedef struct { char *path; WpeRunHashJudgement how; } WsHashRow;
+
+static WpeRunHashes ck_hash_then;        /* the record of the checkpoint */
+static int          ck_hash_then_ok;     /* it is there, and its walks were whole */
+static int          ck_hash_taken;       /* a record was taken for this checkpoint */
+static WsHashRow   *ck_hash_rows;        /* what the review found changed among ignored files */
+static int          ck_hash_rows_n, ck_hash_rows_cap;
+static WpeGitFacts  ck_facts_now;        /* the review's facts, taken once for the guard and the marks */
+static int          ck_facts_now_valid;
+
+/** The folders and files a walk has still to look at, on the heap: a deep tree cannot exhaust the stack. */
+typedef struct { char **v; size_t n, cap; } WsWalkStack;
+
+/** ws_walk_push - Put a folder on the stack of folders still to look at. */
+static int ws_walk_push(WsWalkStack *s, const char *path)
+{
+ char *copy = ws_strdup(path);
+
+ if (!copy) return -1;
+ if (s->n == s->cap) {
+  size_t cap = s->cap ? s->cap * 2 : 16;
+  char **v = realloc(s->v, cap * sizeof *v);
+  if (!v) { free(copy); return -1; }
+  s->v = v;
+  s->cap = cap;
+ }
+ s->v[s->n++] = copy;
+ return 0;
+}
+
+/** ws_walk_name_is_skipped - Is this a folder no walk of the record enters? */
+static int ws_walk_name_is_skipped(const char *name)
+{
+ return wpe_own_is_dot_entry(name);
+}
+
+/** ws_walk_name_is_deps - Is this a dependency folder: entered last, on what is left of the budget? */
+static int ws_walk_name_is_deps(const char *name)
+{
+ return strcmp(name, WS_WALK_SKIP_DEPS) == 0;
+}
+
+/**
+ * ws_walk_is_git_folder - Has the workspace scan already recorded this folder?
+ * @dirfd: the open parent folder; @name: one entry below it.
+ *
+ * A nested repository's private object store does not consume the review's
+ * walk budget.  The scan's recorded identity decides, so an ordinary folder
+ * with a similar name remains visible in the review.
+ */
+static int ws_walk_is_git_folder(int dirfd, const char *name)
+{
+ WpeSeen seen;
+ WpeSeenIdent ident;
+
+ if (wpe_seen_look_at(dirfd, name, 1, &seen) != 0)
+  return 0;
+ wpe_seen_ident_of_seen(&seen, &ident);
+ if (!wpe_seen_ident_known(&ident))
+  return 0;
+ return wpe_git_scan_is_git_folder(ident.ident_dev, ident.ident_ino);
+}
+
+/**
+ * ws_walk_one_folder - Look at the entries of one folder: files go to the visitor, folders to the stack.
+ * @dir: the folder; @s: the stack; @seen: entries looked at so far in this walk.
+ * Return: 1 when the folder was read whole, 0 when it could not be or the walk's bound stopped it.
+ */
+static int ws_walk_one_folder(const char *dir, WsWalkStack *s, WsWalkStack *deps, long *seen,
+                              WsWalkVisit visit, void *data)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_ENTRY(WS_READ_WHAT);
+ WpeReadOutcome o;
+ DIR *d = wpe_read_folder(dir, &ask, &o);
+ struct dirent *e;
+ int whole = 1;
+
+ if (!d) return 0;
+ while ((e = readdir(d)) != NULL) {
+  char path[WPE_PATH_SIZE];
+  mode_t kind;
+
+  if (ws_walk_name_is_skipped(e->d_name)) continue;
+  if (++*seen > WS_WALK_ENTRIES_MAX) { whole = 0; break; }
+  if (wpe_path_join(path, sizeof path, dir, e->d_name) != 0) { whole = 0; continue; }
+  kind = wpe_read_entry_kind(d, e->d_name);
+  if (kind == 0) continue;
+  if (kind != S_IFDIR) visit(path, data);
+  else {
+   if (ws_walk_is_git_folder(ask.dirfd, e->d_name))
+    continue;
+   if (ws_walk_push(ws_walk_name_is_deps(e->d_name) ? deps : s, path) != 0) whole = 0;
+  }
+ }
+ closedir(d);
+ return whole;
+}
+
+/**
+ * ws_walk_files - Visit every file and link below a folder, without following a link.
+ * @top: the folder; @visit/@data: called for each.
+ *
+ * What the user gets: the record can look for a file anywhere in the workspace
+ * however deep the folders go.  The folders wait on a stack on the heap, so a
+ * chain of tens of thousands of them cannot exhaust the editor's stack, and the
+ * walk stops at a count of entries and says it did.
+ * Return: 1 when every folder was read whole, 0 when one could not be or the bound stopped the walk.
+ */
+static int ws_walk_files(const char *top, WsWalkVisit visit, void *data)
+{
+ WsWalkStack s = { NULL, 0, 0 }, deps = { NULL, 0, 0 };
+ WpeGitScan scan;
+ long seen = 0;
+ int whole = ws_walk_push(&s, top) == 0;
+
+ /* The identity skip answers from the latest scan, which a caller's own scan has freed by now: take one for this walk. */
+ if (wpe_git_scan(ck_dir, &scan) != 0) whole = 0;
+ while (s.n > 0 || deps.n > 0) {
+  char *dir = s.n > 0 ? s.v[--s.n] : deps.v[--deps.n];    /* dependency folders only after everything else */
+  if (!ws_walk_one_folder(dir, &s, &deps, &seen, visit, data)) whole = 0;
+  free(dir);
+ }
+ wpe_git_scan_free(&scan);
+ free(s.v);
+ free(deps.v);
+ return whole;
+}
+
+/** What the visitors of a record are given. */
+typedef struct { WpeRunHashes *h; const WpeGitFacts *facts; } WsHashCtx;
+
+/** ws_hash_visit_attributes - Note a .gitattributes file: it can send a file through a filter. */
+static void ws_hash_visit_attributes(const char *path, void *data)
+{
+ WsHashCtx *x = data;
+ const char *slash = strrchr(path, '/');
+
+ if (strcmp(slash ? slash + 1 : path, WS_ATTRIBUTES_FILE) == 0)
+  wpe_runhash_note(x->h, path, WPE_RUNHASH_STEERS);
+}
+
+/** ws_hash_visit_marked - Note a file git ignores when a tool of yours runs it (the table, or a place git runs). */
+static void ws_hash_visit_marked(const char *path, void *data)
+{
+ WsHashCtx *x = data;
+ const char *rel = ws_path_under_root(path, ck_dir);
+
+ if (wpe_runmark_by_name(rel) || wpe_gitfacts_mark(x->facts, path))
+  wpe_runhash_note(x->h, path, WPE_RUNHASH_MARKED);
+}
+
+/**
+ * ws_hash_note_gitdir_attributes - Note each repository's own attributes file (info/attributes).
+ * @x: the record and the facts.
+ * Return: 1 when the repositories could be listed.
+ */
+static int ws_hash_note_gitdir_attributes(WsHashCtx *x)
+{
+ WpeGitScan s;
+ size_t i;
+ char path[WPE_PATH_SIZE];
+
+ if (wpe_git_scan(ck_dir, &s) != 0) return 0;
+ for (i = 0; i < s.n; i++) {
+  if (s.v[i].gitdir[0] && wpe_path_join(path, sizeof path, s.v[i].gitdir, WS_INFO_ATTRIBUTES) == 0)
+   wpe_runhash_note(x->h, path, WPE_RUNHASH_STEERS);
+  if (s.v[i].common[0] && wpe_path_join(path, sizeof path, s.v[i].common, WS_INFO_ATTRIBUTES) == 0)
+   wpe_runhash_note(x->h, path, WPE_RUNHASH_STEERS);
+ }
+ wpe_git_scan_free(&s);
+ return 1;
+}
+
+/**
+ * ws_hash_note_steering - Note every file that decides what the editor's own git does.
+ * @x: the record and the facts; @whole: set to 0 when something could not be looked at.
+ *
+ * The attributes files in the workspace, each repository's info/attributes,
+ * every config file git reads, and the scripts a config value names (a filter
+ * program).  A change to any of them can make the editor's git run something
+ * the run wrote.
+ */
+static void ws_hash_note_steering(WsHashCtx *x, int *whole)
+{
+ size_t i;
+
+ if (!ws_walk_files(ck_dir, ws_hash_visit_attributes, x)) *whole = 0;
+ if (!ws_hash_note_gitdir_attributes(x)) *whole = 0;
+ for (i = 0; i < x->facts->nfiles; i++)
+  wpe_runhash_note(x->h, x->facts->files[i], WPE_RUNHASH_STEERS);
+ for (i = 0; i < x->facts->n; i++)
+  if (x->facts->v[i].runs && !x->facts->v[i].folder)
+   wpe_runhash_note(x->h, x->facts->v[i].lex, WPE_RUNHASH_STEERS);
+}
+
+/**
+ * ws_strip_name_slash - A name git printed, without the slash that marks a folder.
+ * @out/@sz: receive it.
+ * Return: 0, or -1 when it does not fit.
+ */
+static int ws_strip_name_slash(char *out, size_t sz, const char *name)
+{
+ size_t n = strlen(name);
+
+ if (n >= sz) return -1;
+ memcpy(out, name, n + 1);
+ while (n > 1 && out[n - 1] == '/') out[--n] = '\0';
+ return 0;
+}
+
+/**
+ * ws_hash_note_ignored_entry - Note what one entry of git's list of ignored files holds that a tool of yours runs.
+ * @x: the record and the facts; @name: the entry as ws_git_list gives it (a full path, with
+ * the slash git puts after a folder).
+ */
+static void ws_hash_note_ignored_entry(WsHashCtx *x, const char *name)
+{
+ char path[WPE_PATH_SIZE];
+
+ if (ws_strip_name_slash(path, sizeof path, name) != 0) return;   /* ws_git_list gives full paths */
+ if (ws_git_name_is_folder(name)) (void)ws_walk_files(path, ws_hash_visit_marked, x);
+ else ws_hash_visit_marked(path, x);
+}
+
+/**
+ * ws_hash_note_ignored - Note the files git ignores that a tool of yours runs.
+ * @x: the record and the facts.
+ *
+ * What the user gets: husky keeps its helper in .husky/_ and tells git to
+ * ignore it, so git's own list of the run's changes never shows it; the
+ * record does, and the review lists such a file when the run changed it.
+ */
+static void ws_hash_note_ignored(WsHashCtx *x)
+{
+ char **names;
+ int n, i;
+
+ if (ws_git_list("ls-files --others --ignored --exclude-standard --directory -z -- .", &names, &n) != 0) {
+  wpe_ai_trace("runhash ignored files not listed");
+  return;
+ }
+ wpe_ai_trace("runhash ignored entries=%d", n);
+ for (i = 0; i < n; i++) ws_hash_note_ignored_entry(x, names[i]);
+ wpe_ai_free_list(names, n);
+}
+
+/** ws_hash_count_class - How many notes of a record are of one class. */
+static int ws_hash_count_class(const WpeRunHashes *h, WpeRunHashClass cls)
+{
+ size_t i;
+ int k = 0;
+
+ for (i = 0; i < h->n; i++)
+  if (h->v[i].cls == cls) k++;
+ return k;
+}
+
+/** ws_hash_forget - Let go of the record, the rows and the review's facts, and give the editor's git its attributes back. */
+static void ws_hash_forget(void)
+{
+ int i;
+
+ wpe_runhash_free(&ck_hash_then);
+ ck_hash_then_ok = 0;
+ ck_hash_taken = 0;
+ for (i = 0; i < ck_hash_rows_n; i++) free(ck_hash_rows[i].path);
+ free(ck_hash_rows);
+ ck_hash_rows = NULL;
+ ck_hash_rows_n = ck_hash_rows_cap = 0;
+ if (ck_facts_now_valid) wpe_gitfacts_free(&ck_facts_now);
+ ck_facts_now_valid = 0;
+ wpe_contain_git_attrs_ignore(0);
+}
+
+/**
+ * ws_hash_record_then - Take the record of the files git does not show, at the checkpoint.
+ *
+ * Asked once per checkpoint, after it is made, so the files it notes are the
+ * files the run starts from.
+ */
+static void ws_hash_record_then(void)
+{
+ WpeGitFacts facts;
+ WsHashCtx x;
+ int whole = 1;
+
+ wpe_runhash_init(&ck_hash_then);
+ ws_facts_collect(&facts);
+ x.h = &ck_hash_then;
+ x.facts = &facts;
+ ws_hash_note_steering(&x, &whole);
+ if (ck_mode == WS_CK_GIT) ws_hash_note_ignored(&x);
+ wpe_gitfacts_free(&facts);
+ ck_hash_taken = 1;
+ ck_hash_then_ok = whole;
+ wpe_ai_trace("runhash then paths=%d marked=%d whole=%d", (int)ck_hash_then.n,
+              ws_hash_count_class(&ck_hash_then, WPE_RUNHASH_MARKED), whole);
+}
+
+/** ws_hash_row_add - Keep one ignored file the run changed, for the review's rows. */
+static void ws_hash_row_add(const char *path, WpeRunHashJudgement how)
+{
+ if (ck_hash_rows_n == ck_hash_rows_cap) {
+  int cap = ck_hash_rows_cap ? ck_hash_rows_cap * 2 : 8;
+  WsHashRow *v = realloc(ck_hash_rows, (size_t)cap * sizeof *v);
+  if (!v) return;
+  ck_hash_rows = v;
+  ck_hash_rows_cap = cap;
+ }
+ ck_hash_rows[ck_hash_rows_n].path = ws_strdup(path);
+ ck_hash_rows[ck_hash_rows_n].how = how;
+ if (ck_hash_rows[ck_hash_rows_n].path) ck_hash_rows_n++;
+}
+
+/**
+ * ws_hash_judge_now - Compare the files noted at the checkpoint, and the places git now names, with how they are.
+ * @now: the record taken now; @steered: set to 1 when a file that steers git changed.
+ *
+ * An ignored file that changed becomes a row for the review; a file that
+ * steers the editor's own git (an attributes file, a config file, a script a
+ * filter names) that changed, or that was not there to be noted, turns the
+ * attributes off for this run's gits.
+ */
+static void ws_hash_judge_now(const WpeRunHashes *now, int *steered)
+{
+ size_t i;
+
+ for (i = 0; i < now->n; i++) {
+  WpeRunHashJudgement how = wpe_runhash_judge(&ck_hash_then, &now->v[i]);
+
+  if (how == WPE_RUNHASH_SAME) continue;
+  if (now->v[i].cls == WPE_RUNHASH_STEERS) {
+   *steered = 1;
+  } else {
+   ws_hash_row_add(now->v[i].path, how);
+  }
+ }
+}
+
+/**
+ * ws_hash_review_guard - At the start of the review: did this run steer the editor's own git?
+ *
+ * What the user gets: the review's git (the list of changes, the diffs) runs
+ * filters and text conversions that the user's attributes name.  Normally that
+ * is right: the review shows what the user's git shows.  If the run changed an
+ * attributes file, a config file git reads or a script a filter names, those
+ * could name something the run wrote, and the review's git would run it.  Then
+ * the review's gits ignore the attributes for this run, and the review says so.
+ * A record that could not be taken whole counts as a change: it fails toward
+ * the safe side.
+ */
+static void ws_hash_review_guard(void)
+{
+ WpeRunHashes now;
+ WsHashCtx x;
+ size_t i;
+ int whole = 1, steered = 0;
+
+ if (!ck_hash_taken) return;
+ if (ck_facts_now_valid) wpe_gitfacts_free(&ck_facts_now);
+ ws_facts_collect(&ck_facts_now);
+ ck_facts_now_valid = 1;
+ wpe_runhash_init(&now);
+ for (i = 0; i < ck_hash_then.n; i++)
+  wpe_runhash_note(&now, ck_hash_then.v[i].path, ck_hash_then.v[i].cls);
+ x.h = &now;
+ x.facts = &ck_facts_now;
+ ws_hash_note_steering(&x, &whole);
+ if (ck_mode == WS_CK_GIT) ws_hash_note_ignored(&x);
+ ws_hash_judge_now(&now, &steered);
+ wpe_runhash_free(&now);
+ if (!whole || !ck_hash_then_ok) steered = 1;
+ wpe_contain_git_attrs_ignore(steered);
+ wpe_ai_trace("runhash now steered=%d rows=%d whole=%d", steered, ck_hash_rows_n, whole);
+ wpe_ai_trace("runhash now paths=%d marked=%d", (int)ck_hash_then.n, ws_hash_count_class(&ck_hash_then, WPE_RUNHASH_MARKED));
+}
+
+/** ws_hash_row_text - The words of a row for an ignored file the run changed. */
+static const char *ws_hash_row_text(WpeRunHashJudgement how)
+{
+ switch (how) {
+ case WPE_RUNHASH_CHANGED:   return "[AI] changed, ignored by git, no copy";
+ case WPE_RUNHASH_GONE:      return "[AI] gone, ignored by git, no copy";
+ case WPE_RUNHASH_NEW:
+ case WPE_RUNHASH_UNRECORDED: return "[AI] new, ignored by git";
+ case WPE_RUNHASH_SAME:      return NULL;
+ }
+ return NULL;
+}
+
+/**
+ * ws_hash_row_kind - The record's kind for an ignored file's row: one that r leaves where the run put it.
+ * @how: what the run did to it.
+ */
+static WpeCkVerdictKind ws_hash_row_kind(WpeRunHashJudgement how)
+{
+ if (how == WPE_RUNHASH_GONE) return WPE_CK_REMOVED_NO_COPY;
+ if (how == WPE_RUNHASH_CHANGED) return WPE_CK_REPLACED;
+ return WPE_CK_MAYBE_COPY;
+}
+
+/**
+ * ws_hash_rows_add - Add the rows for the files git ignores that the run changed.
+ * @c/@n/@cap: the changeset being built.
+ *
+ * What the user gets: a hook helper or a build file that git ignores is still
+ * listed when the run wrote it, with the words "ignored by git" and no copy to
+ * put back; `r` leaves it, and says so.
+ */
+static void ws_hash_rows_add(ws_change **c, int *n, int *cap)
+{
+ int i;
+
+ for (i = 0; i < ck_hash_rows_n; i++) {
+  const char *text = ws_hash_row_text(ck_hash_rows[i].how);
+  if (text) ws_add_change(c, n, cap, ck_hash_rows[i].path, 1, text, ws_hash_row_kind(ck_hash_rows[i].how));
+ }
+}
+
+/**
+ * ws_say_attrs_ignored - Say that this review's git ignored the user's attributes.
+ * @f: any window of the editor.
+ *
+ * What the user gets: when a run changed what steers the editor's own git, the
+ * review shows files as git stores them, not as the user's filters would show
+ * them, and one line says why.
+ */
+static void ws_say_attrs_ignored(FENSTER *f)
+{
+ static char line[] =
+  "[AI] this run changed a git attributes or filter setting: the review shows your files without your filters";
+
+ if (!wpe_contain_git_attrs_ignored()) return;
+ e_d_p_message(line, f, 0);
+ wpe_ai_pane_error(f, line);
+ wpe_ai_trace("changeset attributes ignored");
+}
+
+/**
+ * ws_mark_rows - Mark each row whose file one of your tools runs.
+ * @c/@n: the rows; @incomplete: receives 1 when git's own answer could not be had.
+ *
+ * What the user gets: a Makefile, a CI file, a husky hook, an executable
+ * script the run wrote, a hook in the folder git runs hooks from and a script
+ * a git value names is shown in its row with the tool that runs it, so the
+ * review is where such a change is seen before the user runs that tool.
+ * A file the run removed keeps its mark: removing a hook changes what runs too.
+ */
+static const char **ws_mark_rows(const ws_change *c, int n, int *incomplete)
+{
+ const char **marks = calloc((size_t)n, sizeof *marks);
+ WpeGitFacts facts;
+ int i;
+ *incomplete = 0;
+ if (!marks) return NULL;                 /* out of memory: no marks, the rows are still shown */
+ if (ck_facts_now_valid) {                /* the guard took them a moment ago: git is not asked twice */
+  facts = ck_facts_now;
+  ck_facts_now_valid = 0;
+ } else ws_facts_collect(&facts);
+ *incomplete = facts.failed;
+ wpe_ai_trace("gitfacts places=%d files=%d incomplete=%d", (int)facts.n, (int)facts.nfiles, facts.failed);
+ for (i = 0; i < n; i++) {
+  int exec = 0, shebang = 0;
+  if (!wpe_ckrec_kind_is_gone(c[i].kind)) ws_file_run_facts(c[i].path, &exec, &shebang);
+  marks[i] = wpe_gitfacts_mark(&facts, c[i].path);
+  if (!marks[i]) marks[i] = wpe_runmark_of(ws_path_under_root(c[i].path, ck_dir), exec, shebang);
+ }
+ wpe_gitfacts_free(&facts);
+ return marks;
+}
+
+/**
+ * ws_sort_marked_first - Put the rows a tool of yours runs before the others, each group in its order.
+ * @c/@marks/@n: the rows and their marks, moved together.
+ */
+static void ws_sort_marked_first(ws_change *c, const char **marks, int n)
+{
+ ws_change *sorted = marks ? malloc((size_t)n * sizeof *sorted) : NULL;
+ const char **sorted_marks = marks ? malloc((size_t)n * sizeof *sorted_marks) : NULL;
+ int i, k = 0;
+ if (!sorted || !sorted_marks) { free(sorted); free(sorted_marks); return; }
+ for (i = 0; i < n; i++) if (marks[i]) { sorted[k] = c[i]; sorted_marks[k++] = marks[i]; }
+ for (i = 0; i < n; i++) if (!marks[i]) { sorted[k] = c[i]; sorted_marks[k++] = NULL; }
+ memcpy(c, sorted, (size_t)n * sizeof *c);
+ memcpy(marks, sorted_marks, (size_t)n * sizeof *marks);
+ free(sorted); free(sorted_marks);
+}
+
+/**
+ * ws_say_run_summary - The one line that counts the rows your tools run.
+ * @f: any window of the editor; @marks/@n: the marks of the rows.
+ */
+static void ws_say_run_summary(FENSTER *f, const char **marks, int n)
+{
+ char line[WPE_CK_SENTENCE_MAX];
+ if (!marks) return;
+ wpe_runmark_summary(marks, n, line, sizeof line);
+ if (!line[0]) return;
+ e_d_p_message(line, f, 0);
+ wpe_ai_pane_error(f, line);            /* the same line in the pane, where the run's end is read */
+}
+
+/**
+ * ws_row_line - The text of one review row, with its mark when a tool of yours runs the file.
+ * @line/@sz: receive it; @c: the row; @mark: its mark, or NULL.
+ */
+static void ws_row_line(char *line, size_t sz, const ws_change *c, const char *mark)
+{
+ if (mark)
+  wpe_fmt_shown(line, sz, "%s:%d: [%s] %s", ws_path_under_root(c->path, ck_dir), c->line, mark, c->text);
+ else
+  wpe_fmt_shown(line, sz, "%s:%d: %s", ws_path_under_root(c->path, ck_dir), c->line, c->text);
+}
+
 /**
  * ws_show_rows - Put the review's rows in Messages and make them Alt-T / Alt-V's list.
  * @f: any window of the editor; @c/@n: the rows.
@@ -3252,15 +8906,14 @@ static void ws_say_review_header(FENSTER *f, int n, int unseen)
  * not there now (removed by the run) is in Messages but not in the list Alt-T
  * steps, so a jump never opens an empty window under a removed name.
  */
-static void ws_show_rows(FENSTER *f, ws_change *c, int n)
+static void ws_show_rows(FENSTER *f, ws_change *c, const char **marks, int n)
 {
  char line[1400];
  char **files = malloc((size_t)n * sizeof *files);
  int *lines = malloc((size_t)n * sizeof *lines), nj = 0, i;
  char **texts = malloc((size_t)n * sizeof *texts);
  for (i = 0; i < n; i++) {
-  WPE_FMT_SHOWN(line, "%s:%d: %s",
-                ws_path_under_root(c[i].path, ck_dir), c[i].line, c[i].text);
+  ws_row_line(line, sizeof line, &c[i], marks ? marks[i] : NULL);
   e_d_p_message(line, f, 0);
   if (wpe_ckrec_kind_is_gone(c[i].kind)) continue;
   files[nj] = c[i].path; lines[nj] = c[i].line; texts[nj] = c[i].text;
@@ -3290,6 +8943,73 @@ static void ws_say_unseen(FENSTER *f, int unseen)
  if (unseen <= 0) return;
  wpe_ckrec_unseen_line(line, sizeof line, unseen);
  e_d_p_message(line, f, 0);
+}
+
+/** How many ignored names the review's one line names; the rest are counted. */
+#define WS_IGNORED_MADE_SHOWN 3
+
+/** Is this path one of the review's rows? */
+static int ws_row_has_path(const ws_change *c, int n, const char *path)
+{
+ int i;
+
+ for (i = 0; i < n; i++)
+  if (strcmp(c[i].path, path) == 0) return 1;
+ return 0;
+}
+
+/**
+ * ws_ignored_made_line - The line that names the ignored files the run made.
+ * @names/@n: the ignored names, absolute.
+ * Return: the line, in memory of its own (free it), whatever the length of the names; NULL when
+ * memory ran out.
+ */
+static char *ws_ignored_made_line(const char **names, int n)
+{
+ char *list = NULL, *grown, *line;
+ int i, shown = n < WS_IGNORED_MADE_SHOWN ? n : WS_IGNORED_MADE_SHOWN;
+
+ for (i = 0; i < shown; i++) {
+  const char *rel = ws_path_under_root(names[i], ck_dir);
+
+  grown = wpe_fmt_dup("%s%s%s", list ? list : "", i ? ", " : "", rel == names[i] ? names[i] : rel);
+  free(list);
+  list = grown;
+  if (!list) return NULL;
+ }
+ if (n > shown) line = wpe_fmt_dup("[AI] not listed, ignored by your .gitignore: %s and %d more", list, n - shown);
+ else           line = wpe_fmt_dup("[AI] not listed, ignored by your .gitignore: %s", list);
+ free(list);
+ return line;
+}
+
+/**
+ * ws_say_ignored_made - Name the files the run made that git ignores and the review does not list.
+ * @f: any window of the editor; @c/@n: the review's rows.
+ *
+ * What the user gets: a log or a build folder the run made is not a row (it is not in the commit,
+ * as `git add` would not stage it), so one line says it was left out and names it, and an empty
+ * review is not read as "the run changed nothing".  A file that already existed and is ignored is
+ * not named: its change cannot be told.
+ */
+static void ws_say_ignored_made(FENSTER *f, const ws_change *c, int n)
+{
+ const char **made;
+ char *line = NULL;
+ int i, total, left = 0;
+
+ if (ck_mode != WS_CK_GIT) return;
+ total = wpe_ckrec_ignored_made(ck_rec, &made);
+ if (total <= 0) return;
+ for (i = 0; i < total; i++)
+  if (!ws_row_has_path(c, n, made[i])) made[left++] = made[i];   /* the names with no row, packed in place */
+ if (left > 0) line = ws_ignored_made_line(made, left);
+ if (line) {
+  ws_say_whole(f, line);
+  wpe_ai_trace("changeset ignored made=%d", left);
+ }
+ free(line);
+ free(made);
 }
 
 /**
@@ -3427,68 +9147,182 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen)
  return kept + left;
 }
 
+/* What the review's answer came to: the review is over, or the keys wait for another answer. */
+#define WS_REVIEW_DONE   0
+#define WS_REVIEW_AGAIN  1
+
+/**
+ * ws_review_commit - Ask for the commit message and commit what the review listed.
+ * @f: any window of the editor; @c/@n: the rows.
+ * Return: WS_REVIEW_DONE when the commit was made, WS_REVIEW_AGAIN for a `c` that made none.
+ *
+ * What the user gets: Esc at the message, an empty message, a refusal and a stopped hook leave the
+ * review open, with its keys, instead of ending it as if every change had been kept.  The words
+ * typed are kept for the next `c`.
+ */
+static int ws_review_commit(FENSTER *f, ws_change *c, int n)
+{
+ if (!e_add_arguments(ws_commit_msg, sizeof ws_commit_msg, "Commit message", f, 0, AltB, NULL)) {
+  e_d_p_message("[AI] not committed", f, 0);
+  return WS_REVIEW_AGAIN;
+ }
+ if (!ws_commit_msg[0]) {
+  e_d_p_message("[AI] not committed: the message is empty", f, 0);
+  return WS_REVIEW_AGAIN;
+ }
+ return ws_commit_changeset(f, c, n, ws_commit_msg) == WS_COMMIT_MADE ? WS_REVIEW_DONE : WS_REVIEW_AGAIN;
+}
+
 /**
  * ws_review_answer - Wait for the user's answer to the review and carry it out.
- * @f: any window of the editor; @c/@n: the rows; @unseen: the places not seen.
- * Return: how many changes were kept.
+ * @f: any window of the editor; @c/@n: the rows; @unseen: the places not seen; @kept: receives how many were kept.
+ * Return: WS_REVIEW_DONE, or WS_REVIEW_AGAIN when the review is to be built and shown again.
  */
-static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen)
+static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *kept)
 {
- int kept = 0;
  WpeAsk ask = WPE_ASK("review");
+ *kept = 0;
  ws_ask_settle(f, &ask);
+ wpe_ai_trace("changeset review settled");   /* a key typed after this line is read as the answer */
  for (;;) {
   int k = ws_review_key(f, &ask);
   if (k == 'A' || k == WPE_ESC || k == 13 || k == '\r' || k == '\n') {
-   kept = n;
+   *kept = n;
    e_d_p_message("[AI] changes kept", f, 0);
    wpe_ai_trace("changeset keep all");
-   break;
+   return WS_REVIEW_DONE;
   }
   if (k == 'R') {
    ws_revert_all(f, c, n, unseen);
-   break;
+   return WS_REVIEW_DONE;
   }
   if (k == 'F') {
-   kept += ws_ask_file_by_file(f, c, n, unseen);
-   break;
+   *kept += ws_ask_file_by_file(f, c, n, unseen);
+   return WS_REVIEW_DONE;
   }
   if (k == 'C' && ck_mode == WS_CK_GIT) {
-   static char msg[256];
-   strcpy(msg, "AI-assisted change");
-   if (e_add_arguments(msg, sizeof msg, "Commit message", f, 0, AltB, NULL) && msg[0])
-    ws_commit_changeset(f, c, n, msg);
-   kept = n;
-   break;
+   if (ws_review_commit(f, c, n) == WS_REVIEW_AGAIN) return WS_REVIEW_AGAIN;
+   *kept = n;
+   return WS_REVIEW_DONE;
   }
  }
- return kept;
+}
+
+/**
+ * ws_review_empty - Say that a round of the review found nothing to answer.
+ * @f: any window of the editor; @unseen: the places not seen.
+ */
+static void ws_review_empty(FENSTER *f, int unseen)
+{
+ ws_say_unseen(f, unseen);
+ if (unseen) wpe_ai_trace("changeset empty unknown=%d", unseen);
+ else        wpe_ai_trace("changeset empty");
+}
+
+/**
+ * ws_review_round_ends - Say whether a round of the review's build is the one to show.
+ * @c/@n: the rows just built, whose files were read before their diffs; @final: no round is left.
+ * Return: 1 when the round is settled (both reads agree on the same files) or it was the last,
+ * where a file that still differs, or was not read first, is marked as changing; else 0.
+ */
+static int ws_review_round_ends(const ws_change *c, int n, int final)
+{
+ int covered = ws_ids_cover(c, n);
+ int differ = ws_review_idents_differ(final);
+
+ if (covered && !differ) return 1;
+ if (!final) return 0;
+ ws_ids_mark_unread(c, n);
+ return 1;
+}
+
+/**
+ * ws_review_rows_settled - Build the review's rows until the files they name stood still while it was built.
+ * @c/@n/@unseen: receive the rows and the places not seen; @marks/@facts_incomplete: receive the
+ * rows' marks when they were made here (git mode), else NULL.
+ *
+ * What the user gets: in git mode every listed file is read before its row's diff is built
+ * and again after, so what is shown and what `c` commits are the same bytes.  The rows are not
+ * known before the first diff, so the first build only says which files to read; the next one
+ * reads them first.  A round is settled when it names the same files and both reads agree;
+ * otherwise the rows are built again, at most WS_ROW_READ_TRIES times after that first build,
+ * and a file that still differs is said as changing and not committed.
+ */
+static void ws_review_rows_settled(ws_change **c, int *n, int *unseen, const char ***marks, int *facts_incomplete)
+{
+ int tries = 0;
+
+ *marks = NULL;
+ ws_ids_forget();
+ for (;;) {
+  int primed = ws_ids_n > 0;
+
+  ws_collect_changes(c, n);
+  *unseen = wpe_ckrec_unseen(ck_rec);
+  if (*n == 0 || ck_mode != WS_CK_GIT) return;
+  *marks = ws_mark_rows(*c, *n, facts_incomplete);
+  if (primed && ws_review_round_ends(*c, *n, ++tries >= WS_ROW_READ_TRIES)) return;
+  free(*marks);
+  *marks = NULL;
+  ws_review_idents(*c, *n);   /* what the next build is read against, before its diffs */
+  ws_free_changes(*c, *n);
+ }
+}
+
+/**
+ * ws_review_build_and_show - Build the review's rows from the disk as it is now and show them with their keys.
+ * @f: any window of the editor; @c/@n: receive the rows; @unseen: receives the places not seen.
+ * Return: how many rows (none: nothing is shown but the empty review's words, and no keys).
+ *
+ * What the user gets: the same review every time it is shown, whether it is the first or the one
+ * that comes back after a `c` that made no commit, read again from the files as they are now.
+ */
+static int ws_review_build_and_show(FENSTER *f, ws_change **c, int *n, int *unseen)
+{
+ const char **marks;
+ int facts_incomplete = 0;
+
+ ws_review_rows_settled(c, n, unseen, &marks, &facts_incomplete);
+ if (ck_mode == WS_CK_GIT) ws_review_where_known = ws_commit_where(&ws_review_where) == 0;   /* the head `c` commits on: asked before any row is shown */
+ ws_say_review_header(f, *n, *unseen);
+ ws_say_attrs_ignored(f);
+ if (*n == 0) {
+  ws_review_empty(f, *unseen);
+  ws_say_ignored_made(f, *c, 0);
+  return 0;
+ }
+ if (!marks) marks = ws_mark_rows(*c, *n, &facts_incomplete);
+ ws_sort_marked_first(*c, marks, *n);
+ ws_say_run_summary(f, marks, *n);
+ if (facts_incomplete) e_d_p_message(WS_GIT_FACTS_FAILED, f, 0);
+ ws_show_rows(f, *c, marks, *n);
+ free(marks);
+ ws_say_unseen(f, *unseen);
+ ws_say_ignored_made(f, *c, *n);
+ wpe_ai_trace("changeset n=%d unknown=%d", *n, *unseen);
+ ws_show_review_keys(f);
+ return *n;
 }
 
 int wpe_ai_changeset_review(FENSTER *f)
 {
- ws_change *c = NULL;
- int n = 0, unseen, kept;
+ int round, kept = 0;
 
  wpe_ai_messages_run_output_begins(f);   /* the run's first Messages rows */
  if (!ck_mode) { e_d_p_message("[AI] no checkpoint - nothing to review", f, 1); return 0; }
- ws_collect_changes(&c, &n);
- unseen = wpe_ckrec_unseen(ck_rec);
- ws_say_review_header(f, n, unseen);
- if (n == 0) {
-  ws_say_unseen(f, unseen);
+ for (round = 0; ; round++) {
+  ws_change *c = NULL;
+  int n = 0, unseen = 0, answer;
+
+  if (round > 0) e_d_p_message("[AI] the review, again:", f, 0);
+  if (ws_review_build_and_show(f, &c, &n, &unseen) == 0) {
+   ws_free_changes(c, n);
+   return 0;
+  }
+  answer = ws_review_answer(f, c, n, unseen, &kept);
   ws_free_changes(c, n);
-  if (unseen) wpe_ai_trace("changeset empty unknown=%d", unseen);
-  else        wpe_ai_trace("changeset empty");
-  return 0;
+  if (answer != WS_REVIEW_AGAIN) return kept;
  }
- ws_show_rows(f, c, n);
- ws_say_unseen(f, unseen);
- wpe_ai_trace("changeset n=%d unknown=%d", n, unseen);
- ws_show_review_keys(f);
- kept = ws_review_answer(f, c, n, unseen);
- ws_free_changes(c, n);
- return kept;
 }
 
 /* ===================== sessions ========================================== */

@@ -41,6 +41,9 @@
 #  e. Every display has the entry.  A top-level source that assigns a
 #     display's key taker (e_u_key_take = e_t_key_take, e_x_..., e_w_...) also
 #     assigns e_u_type_ahead_drop.
+#  g. The box's gate has one door.  wpe_paint_ask_again is called only by wpe_ai_box_ask, and
+#     ai_box_key_decision only by ai_box_answer_of, whose body counts the lines not shown
+#     (wpe_box_unshown) before it asks for a decision.
 #  f. An allow line is alive.  The function an allow line names still calls
 #     a reader.
 #
@@ -206,6 +209,21 @@ scan_file() {
         print "D: a question'"'"'s fields are written outside " owner ": " file ":" NR
     }
 
+    # rule_g_line - the one box takes a key that writes only after it counted the lines not shown.
+    # wpe_paint_ask_again is called only by wpe_ai_box_ask, and ai_box_key_decision only by
+    # ai_box_answer_of, which tests wpe_box_unshown( before it asks for a decision.
+    function rule_g_line(line) {
+      if (line ~ /wpe_box_unshown[ \t]*\(/) saw_unshown[fn] = 1
+      if (!is_owner && line ~ /(^|[^A-Za-z0-9_])wpe_paint_ask_again[ \t]*\(/ && fn != "wpe_ai_box_ask")
+        print "G: wpe_paint_ask_again is called outside wpe_ai_box_ask: " file ":" NR
+      if (line ~ /(^|[^A-Za-z0-9_])ai_box_key_decision[ \t]*\(/ && line !~ /^(static[ \t]+)?int[ \t]+ai_box_key_decision[ \t]*\(/) {
+        if (fn != "ai_box_answer_of")
+          print "G: ai_box_key_decision is called outside ai_box_answer_of: " file ":" NR
+        else if (!(fn in saw_unshown))
+          print "G: ai_box_answer_of asks for a decision before it counts the lines not shown: " file ":" NR
+      }
+    }
+
     # rule_e_line - remember whether the file assigns a display key taker and
     # the drop entry.
     function rule_e_line(line) {
@@ -223,6 +241,7 @@ scan_file() {
         }
         rule_c_line(line)
         rule_e_line(line)
+        rule_g_line(line)
       }
       if (file != owner_header) rule_d_line(line)
     }
@@ -283,7 +302,7 @@ aggregate() {
       for (k = 1; k <= nallow; k++)
         if (!(allow_fn[k] in have))
           add("F", "F: stale allow line, delete it: " allow_kind[k] " " allow_fn[k])
-      nrules = split("A B C D E F", order, " ")
+      nrules = split("A B C D E F G", order, " ")
       for (r = 1; r <= nrules; r++)
         for (k = 1; k <= count[order[r]]; k++) print out[order[r], k]
     }' >> "$agg_out"
@@ -387,6 +406,8 @@ else
   canary D we_ai_ui.c 'static void planted_ask(void)\n{\n WpeAsk ask;\n (void)ask;\n}'
   canary D we_ai_ui.c 'static void planted_field(WpeAsk *ask)\n{\n ask->shown = 1;\n}'
   canary D we_ai_ui.c 'static void planted_series(void)\n{\n WpeAsk keeps = WPE_ASK_SERIES("planted");\n (void)keeps;\n}'
+  canary G we_ai_ui.c 'static void planted_again(WpeAsk *ask)\n{\n wpe_paint_ask_again(ask);\n}'
+  canary G we_ai_ui.c 'static int planted_decide(const WpeBoxAsk *ask)\n{\n return ai_box_key_decision(13, ask, 0);\n}'
   canary_cut E we_xterm.c 'e_u_type_ahead_drop[[:space:]]*='
   canary_cut E we_wayland.c 'e_u_type_ahead_drop[[:space:]]*='
   # A line of the allow file that matches nothing must be named as stale.
@@ -412,5 +433,5 @@ if [ -s "$WORK/problems" ]; then
   cat "$WORK/problems"
   exit $BAD
 fi
-echo "check-question-typeahead: ok (6 rules, 16 canaries)"
+echo "check-question-typeahead: ok (7 rules, 18 canaries)"
 exit 0

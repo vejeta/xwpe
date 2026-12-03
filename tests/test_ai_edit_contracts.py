@@ -4,6 +4,7 @@ These scenarios pin user-visible behavior from the review box and from the
 buffer/disk boundary. They run against the deterministic mock backend.
 """
 import os
+import re
 import time
 import subprocess
 import pytest
@@ -116,6 +117,11 @@ def test_review_box_ignores_unrelated_keys_altg_and_mouse(tmp_path):
         assert s.text() == ORIG, "ignored keys must not change the file"
 
 
+def _without_count(screen):
+    """The screen with the box's count of lines not shown made one word: paging shows lines, so it falls."""
+    return re.sub(r"\d+ lines? not shown", "N lines not shown", screen)
+
+
 # @scenario SC-ai-edit-22
 def test_pgdn_pgup_scroll_inside_tall_hunk_and_return(tmp_path):
     seed = "".join("int v%02d = %d;\n" % (i, i) for i in range(5))
@@ -128,7 +134,8 @@ def test_pgdn_pgup_scroll_inside_tall_hunk_and_return(tmp_path):
         after_pgdn = "\n".join(s.display())
         assert top != after_pgdn, "PgDn did not scroll the hunk"
         s.key("\033[5~", delay=0.8)  # PgUp
-        assert "\n".join(s.display()) == top, "PgUp did not return to the hunk start"
+        back = "\n".join(s.display())
+        assert _without_count(back) == _without_count(top), "PgUp did not return to the hunk start"
         s.key("q", delay=0.6)
 
 

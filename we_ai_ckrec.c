@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "we_ai_ckrec.h"
+#include "we_ai_ownnames.h"
 #include "we_fmt.h"
 
 /** The noun of the read owner's sentences for what the walk opens. */
@@ -476,10 +477,10 @@ static int ck_walk_dir(WpeCkRecord *r, WpeCkSide side, const char *dir, const ch
   char path[WPE_PATH_SIZE];
   WpeSeen seen;
   if (ck_side(r, side)->counted >= ck_bound(r)) { stopped = 1; break; }
-  if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+  if (wpe_own_is_dot_entry(de->d_name)) continue;
   if (wpe_read_entry_look(d, de->d_name, &seen) != 0) continue;
   if (ck_join(dir, de->d_name, path, sizeof path) != 0) continue;
-  if (de->d_name[0] == '.') { ck_walk_hidden(r, side, path, &seen); continue; }
+  if (wpe_own_is_hidden(dir, de->d_name)) { ck_walk_hidden(r, side, path, &seen); continue; }
   ck_walk_entry(r, side, path, &seen, &subs, &nsubs, &scap);
  }
  closedir(d);
@@ -750,6 +751,22 @@ static void ck_add_tool_parents(WpeCkRecord *r, WpeCkSide side, const char *path
  }
 }
 
+/**
+ * ck_listed_is_hidden - Is a name a tool listed one the editor made, in its folder?
+ * @p: the spelled path.
+ * Return: 1 when the owner of the editor's own names says so.
+ */
+static int ck_listed_is_hidden(const char *p)
+{
+ char dir[WPE_PATH_SIZE];
+ const char *leaf = strrchr(p, '/');
+
+ if (!leaf) return wpe_own_is_hidden(".", p);
+ if (leaf == p) return wpe_own_is_hidden("/", leaf + 1);
+ if (WPE_FMT_WHOLE(dir, "%.*s", (int)(leaf - p), p) != WPE_FMT_OK) return 0;
+ return wpe_own_is_hidden(dir, leaf + 1);
+}
+
 /** ck_listed_unlooked - A listed name that cannot be looked at: UNKNOWN, with its note. */
 static void ck_listed_unlooked(WpeCkRecord *r, WpeCkSide side, const char *path, int err)
 {
@@ -768,16 +785,12 @@ void wpe_ckrec_listed(WpeCkRecord *r, WpeCkSide side, const char *path)
 {
  char p[WPE_PATH_SIZE];
  WpeSeen seen;
- CkEntry *e;
- const char *leaf;
  if (ckrec_spell(path, p, sizeof p) != 0) return;
- leaf = strrchr(p, '/');
- leaf = leaf ? leaf + 1 : p;
  if (wpe_seen_look_name(p, 0, &seen) != 0) {
   ck_listed_unlooked(r, side, p, errno);
   return;
  }
- (void)ck_add_entry(r, side, p, &seen, leaf[0] == '.');
+ (void)ck_add_entry(r, side, p, &seen, ck_listed_is_hidden(p));
  ck_add_tool_parents(r, side, p);
 }
 
@@ -1444,6 +1457,46 @@ int wpe_ckrec_unseen(WpeCkRecord *r)
  const WpeCkVerdict *all;
  if (wpe_ckrec_judge_all(r, &all) < 0) return 0;
  return r->nnotes[WPE_CK_THEN] + r->nnotes[WPE_CK_NOW] + r->unsaid;
+}
+
+/** Is this a name git ignores: a listed file, or a folder the tool listed whole and nobody read? */
+static int ck_is_ignored_name(const CkEntry *e)
+{
+ return e->ignored || (e->is_folder && e->folder == CK_F_UNREAD);
+}
+
+/**
+ * wpe_ckrec_ignored_made - The names git ignores that are there now and were not at the checkpoint.
+ * @r: the record; @names: receives an array of the names, owned by the record, valid until the
+ * next fill (the caller frees the array itself, never the names); NULL when there are none.
+ * Return: how many, or -1 when memory ran out.
+ *
+ * What the user gets: a log or a build folder the run made and the review lists nowhere (git
+ * ignores it) can still be named, so its absence from the rows is never taken for "the run
+ * made nothing else".  An ignored file that already existed is not named: its bytes are not
+ * kept, so a change to it cannot be told.
+ */
+int wpe_ckrec_ignored_made(WpeCkRecord *r, const char ***names)
+{
+ CkSide *s = ck_side(r, WPE_CK_NOW);
+ const char **list = NULL;
+ int i, n = 0;
+
+ *names = NULL;
+ list = malloc((size_t)(s->n ? s->n : 1) * sizeof *list);
+ if (!list) return -1;
+ for (i = 0; i < s->n; i++) {
+  const CkEntry *e = &s->e[s->order[i]];
+
+  if (!ck_is_ignored_name(e) || e->hidden || !ck_seen_state(e) || ck_then_knows(r, e->path)) continue;
+  list[n++] = e->path;
+ }
+ if (n == 0) {
+  free(list);
+  return 0;
+ }
+ *names = list;
+ return n;
 }
 
 /**

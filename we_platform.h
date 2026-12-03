@@ -259,6 +259,21 @@ static inline int wpe_platform_die_with_parent(int sig)
 }
 
 /**
+ * wpe_platform_not_dumpable - Close this process to ptrace and to reading its
+ * memory through /proc by other processes of the same user.
+ *
+ * The first process of an assistant command's sandbox holds the channel to the
+ * editor; the command, running as the same user, must not be able to attach to
+ * it.  Linux (prctl) has the call; elsewhere nothing is set.
+ */
+static inline void wpe_platform_not_dumpable(void)
+{
+#if HAVE_DECL_PR_SET_NO_NEW_PRIVS
+ prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
+#endif
+}
+
+/**
  * wpe_platform_no_new_privs - In a forked child: give up the right to gain
  * privileges through an exec.
  *

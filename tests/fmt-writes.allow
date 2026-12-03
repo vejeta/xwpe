@@ -43,15 +43,11 @@ FMT|we_ai_http.c|ai_http_tls_failure|5|move
 FMT|we_ai_http.c|ai_http_unreachable|1|move
 FMT|we_ai_http.c|wpe_http_describe_stall|1|move
 FMT|we_ai_http.c|wpe_http_describe_timeout|1|move
-FMT|we_ai_path.c|path_config_hooks_path|1|move
-FMT|we_ai_path.c|path_git_common_folder|1|move
 FMT|we_ai_path.c|path_gitdir_of_workspace|1|move
-FMT|we_ai_path.c|path_hooks_folder|1|move
 FMT|we_ai_ui.c|ai_agent_deny|1|move
 FMT|we_ai_ui.c|ai_agent_note_auto_approved|1|move
 FMT|we_ai_ui.c|ai_agent_note_search_engine|1|move
 FMT|we_ai_ui.c|ai_agent_refuse_web|1|move
-FMT|we_ai_ui.c|ai_agent_report_outside|1|move
 FMT|we_ai_ui.c|ai_agent_report_timeout|1|move
 FMT|we_ai_ui.c|ai_agent_report_undo_hint|1|move
 FMT|we_ai_ui.c|ai_agent_report_write_changed|1|move
@@ -62,7 +58,6 @@ FMT|we_ai_ui.c|ai_agent_show_running|1|move
 FMT|we_ai_ui.c|ai_agent_show_tool|1|move
 FMT|we_ai_ui.c|ai_agent_written_result|1|move
 FMT|we_ai_ui.c|ai_announce_dropped_model|2|move
-FMT|we_ai_ui.c|ai_box_row_text|1|move
 FMT|we_ai_ui.c|ai_build_command|2|move
 FMT|we_ai_ui.c|ai_chat_announce_fallback|1|move
 FMT|we_ai_ui.c|ai_chat_echo_question|1|move
@@ -78,11 +73,6 @@ FMT|we_ai_ui.c|ai_consent_path|1|move
 FMT|we_ai_ui.c|ai_conv_next_turn|1|move
 FMT|we_ai_ui.c|ai_conv_report_backend_error|1|move
 FMT|we_ai_ui.c|ai_diag_block|1|move
-FMT|we_ai_ui.c|ai_diff_add_linked_rows|1|move
-FMT|we_ai_ui.c|ai_diff_add_mark_row|2|move
-FMT|we_ai_ui.c|ai_diff_add_path_row|1|move
-FMT|we_ai_ui.c|ai_diff_add_replaced_rows|2|move
-FMT|we_ai_ui.c|ai_diff_confirm_write|2|move
 FMT|we_ai_ui.c|ai_diff_fmt|1|move
 FMT|we_ai_ui.c|ai_diff_fmt_n|2|move
 FMT|we_ai_ui.c|ai_diff_hunk_hint|2|move
@@ -101,7 +91,6 @@ FMT|we_ai_ui.c|ai_hook_report_failure|1|move
 FMT|we_ai_ui.c|ai_hook_report_too_long|1|move
 FMT|we_ai_ui.c|ai_identity_text|2|move
 FMT|we_ai_ui.c|ai_input_put_row|1|move
-FMT|we_ai_ui.c|ai_landing_clause|1|move
 FMT|we_ai_ui.c|ai_listing_report|1|move
 FMT|we_ai_ui.c|ai_listing_wait_line|2|move
 FMT|we_ai_ui.c|ai_mp_apply|1|move
@@ -123,7 +112,6 @@ FMT|we_ai_ui.c|ai_plan_finish|3|move
 FMT|we_ai_ui.c|ai_plan_progress|1|move
 FMT|we_ai_ui.c|ai_plan_take_tool_turn|1|move
 FMT|we_ai_ui.c|ai_plan_register_rows|1|move
-FMT|we_ai_ui.c|ai_plan_report_outside|1|move
 FMT|we_ai_ui.c|ai_plan_show|2|move
 FMT|we_ai_ui.c|ai_policy_bar_words|1|move
 FMT|we_ai_ui.c|ai_policy_flash_bar|1|move
@@ -139,7 +127,6 @@ FMT|we_ai_ui.c|ai_review_title|2|move
 FMT|we_ai_ui.c|ai_say_file_cut|2|move
 FMT|we_ai_ui.c|ai_say_history_cut|1|move
 FMT|we_ai_ui.c|ai_scope_note_allowed|2|move
-FMT|we_ai_ui.c|ai_scope_read_box|3|move
 FMT|we_ai_ui.c|ai_scope_refuse|1|move
 FMT|we_ai_ui.c|ai_scope_skipped_note|1|move
 FMT|we_ai_ui.c|ai_search_url_build|2|move
@@ -170,7 +157,6 @@ FMT|we_ai_ui.c|e_ai_opt_pick_provider|1|move
 FMT|we_ai_ui.c|ai_pick_draw|1|move
 FMT|we_ai_ui.c|e_ai_prompt1|1|move
 FMT|we_ai_ui.c|e_ai_prompt|1|move
-FMT|we_ai_ui.c|host_ask_marked_write|2|move
 FMT|we_ai_ui.c|host_end_session_notice|1|move
 FMT|we_ai_ui.c|host_ev_file|1|move
 FMT|we_ai_ui.c|host_ev_tool|1|move
@@ -181,12 +167,10 @@ FMT|we_ai_ws.c|wpe_ai_window_hook_copy|1|move
 FMT|we_ai_ws.c|ws_changes_from_gitdiff|2|move
 FMT|we_ai_ws.c|ws_checkpoint_sub|2|move
 FMT|we_ai_ws.c|ws_collect_git_edits|1|move
-FMT|we_ai_ws.c|ws_commit_changeset_steps|1|move
-FMT|we_ai_ws.c|ws_git_show|3|move
+FMT|we_ai_ws.c|ws_git_show_checked|3|move
 FMT|we_ai_ws.c|ws_mode_record|2|move
 FMT|we_ai_ws.c|ws_mode_recorded|1|move
 FMT|we_ai_ws.c|ws_output_reason|1|move
-FMT|we_ai_ws.c|ws_pathspec_leaf|1|move
 FMT|we_ai_ws.c|ws_say_failed|1|move
 FMT|we_ai_ws.c|ws_say_kept_unseen|1|move
 FMT|we_ai_ws.c|ws_say_left_out|1|move

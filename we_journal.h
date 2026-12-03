@@ -1,0 +1,105 @@
+/* we_journal.h -- the one owner of the records the editor keeps for an editor
+ * that ends without its end (a kill, a crash, the power).
+ *
+ * A record is a file in a folder of the editor's own.  It is written whole or
+ * not at all, it names the editor that wrote it by pid, start time and boot,
+ * and the next editor reads it strictly: its first line says the kind of
+ * record and its version, its second says who wrote it.  An editor that is
+ * still the same process is left alone; for any other the kind's own replay
+ * runs, and the record is taken away.
+ *
+ *   XWPE-JOURNAL <kind> <version>
+ *   owner <pid> <start> <boot>
+ *   ...the kind's own lines...
+ *
+ * Two kinds use it: `watch` (what a command left in git's own places, we_gitwatch.c)
+ * and `room` (a private folder of a start of the editor's git, we_contain.c).
+ * Nothing else decides whether a record's writer is alive, reads a record or
+ * writes one.
+ */
+#ifndef WE_JOURNAL_H
+#define WE_JOURNAL_H
+
+#include <stddef.h>
+
+#define WPE_JOURNAL_MAGIC     "XWPE-JOURNAL"
+#define WPE_JOURNAL_OWNER_TAG "owner"
+#define WPE_JOURNAL_MAX       (64u * 1024u * 1024u)    /* the largest record, written or read */
+#define WPE_JOURNAL_KINDS_MAX 8
+#define WPE_JOURNAL_KIND_MAX  16
+#define WPE_JOURNAL_BOOT_MAX  64                       /* the kernel's boot id, with its NUL */
+#define WPE_JOURNAL_OWNER_MAX (WPE_JOURNAL_BOOT_MAX + 64)
+
+/* What a kind's replay answers: the record is finished with and removed, or it is kept
+   (with whatever stands beside it) for a later start to try again. */
+#define WPE_JOURNAL_DONE 0
+#define WPE_JOURNAL_KEEP 1
+
+/* The head the watch wrote before the records shared one: its own name and version, then the
+   owner as three lines.  It is read as kind `watch`, version 0, so a record of an editor built
+   before the move is neither destroyed under it nor left unreplayed after it. */
+#define WPE_JOURNAL_LEGACY_NAME    "XWPE-WATCH-JOURNAL"
+#define WPE_JOURNAL_LEGACY_VERSION "1"
+#define WPE_JOURNAL_LEGACY_MAGIC   WPE_JOURNAL_LEGACY_NAME " " WPE_JOURNAL_LEGACY_VERSION
+#define WPE_JOURNAL_LEGACY_KIND  "watch"
+
+typedef void (*WpeJournalSay)(const char *line, void *data);
+/* One kind's replay: @path is the record, @text its bytes (cut in place is allowed),
+   @len their count.  WPE_JOURNAL_DONE: the record is removed after the call.
+   WPE_JOURNAL_KEEP: it is left, and a later walk calls the replay again. */
+typedef int (*WpeJournalReplay)(const char *path, char *text, size_t len, WpeJournalSay say, void *data);
+
+/* Put @text whole at @path (inside a folder of the editor's own), or not at all.  0 or -1. */
+int  wpe_journal_write_whole(const char *path, const char *text, size_t len);
+/* Read a record whole: a regular file of the user's own that nobody else can write,
+   not empty, not larger than WPE_JOURNAL_MAX.  0 with the malloc'd text, or -1 with @why. */
+int  wpe_journal_read(const char *path, char **text, size_t *len, const char **why);
+/* The owner line of this editor: "owner <pid> <start> <boot>", no newline. */
+void wpe_journal_owner_put(char *line, size_t n);
+/* Is the editor with these three facts still the same process?  Another boot, a pid
+   that is gone, or a pid with another start time is not.  The only definition. */
+int  wpe_journal_owner_alive(unsigned long long pid, unsigned long long start, const char *boot);
+/* Register the replay of @kind (a second call for a kind replaces it).  0, or -1 when the table is full. */
+int  wpe_journal_kind(const char *kind, WpeJournalReplay replay);
+/* Look at every record of @folder once: a record of a running editor is left, of any other
+   its kind's replay runs and it is removed unless the replay answers KEEP; a record that
+   cannot be read (not the user's own, empty, too large) is said and removed; a whole record
+   whose head does not parse, or of a kind nobody registered, is left as it is and nothing is
+   said or acted on (a newer editor's bytes are not this one's to destroy); the temporary file
+   of a write that was cut by a dead editor is removed. */
+void wpe_journal_replay_all(const char *folder, WpeJournalSay say, void *data);
+
+/* A record may have a side folder, "<record>.d", for bytes that do not fit a line (the old bytes of
+   a file an apply is about to overwrite).  The walk never reads it as a record: the record beside it
+   decides, and one whose record is gone and whose writer is not running is removed.
+   wpe_journal_side gives its path; _side_make makes it (private to the user); _side_put writes file @k
+   of it whole; _side_get reads file @k (not empty); wpe_journal_remove takes away a record and its side
+   folder (the regular files it holds, then the folder; anything else is left).  0, or -1. */
+#define WPE_JOURNAL_SIDE_SUFFIX ".d"
+int  wpe_journal_side(const char *path, char *dir, size_t n);
+int  wpe_journal_side_make(const char *path, char *dir, size_t n);
+int  wpe_journal_side_put(const char *path, unsigned long k, const char *bytes, size_t len);
+int  wpe_journal_side_get(const char *path, unsigned long k, char **bytes, size_t *len);
+void wpe_journal_remove(const char *path);
+
+/* What the first two lines of @text say (or, for the older head of WPE_JOURNAL_LEGACY_MAGIC,
+   the first four).  1 when they are a record's head (kind and version, owner), else 0.
+   @kind receives the kind. */
+int  wpe_journal_head(const char *text, char *kind, size_t kn, unsigned long *version,
+                      unsigned long long *pid, unsigned long long *start, char *boot, size_t bn);
+/* Is the editor that wrote @text still running?  1, else 0 (also for a head that does not parse). */
+int  wpe_journal_text_alive(const char *text);
+
+/* The words a record's lines are made of: a byte that is not printable ASCII (and %, ! and ~)
+   is written as %XX, an empty word as a lone %. */
+int    wpe_journal_byte_plain(unsigned char c);
+size_t wpe_journal_word_put(char *out, size_t n, const char *s, size_t len);   /* bytes written, 0 when it does not fit */
+size_t wpe_journal_word_decode(char *s);                                       /* in place; the length, or (size_t)-1 */
+size_t wpe_journal_split(char *line, char **word, size_t max);                 /* single spaces; 0 when a word is empty */
+int    wpe_journal_u(const char *s, unsigned long long *out);                  /* a decimal that fills the word: 0, or -1 */
+
+/* The two facts every owner line carries, for a caller that needs them alone. */
+void               wpe_journal_boot_id(char *out, size_t n);
+unsigned long long wpe_journal_proc_start(long pid);
+
+#endif /* WE_JOURNAL_H */

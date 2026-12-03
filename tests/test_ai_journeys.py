@@ -20,7 +20,8 @@ import time
 import pytest
 
 from wpe_driver import (WpeSession, ALT, WPE_BIN, WAIT_SCALE, wait_deadline,
-                        wait_screen, active_window_title, pane_text_with_history)
+                        wait_screen, active_window_title, pane_text_with_history,
+                        contain_word)
 from test_ai_agent_gaps import (_fault_server, _seed_openai_xwperc, _openai_env,
                                 SERVER_MESSAGE)
 
@@ -492,7 +493,7 @@ def test_altg_y_mid_chat_keeps_the_transcript_and_shows_in_the_next_header(tmp_p
         s.key("a", delay=0.6)
         _ask(s, "first")
         assert wait_screen(s, "AI: ONE"), _screen(s)
-        assert "[AI: mock | model: mock-model | policy: ask | UNCONTAINED]" in _screen(s), _screen(s)
+        assert "[AI: mock | model: mock-model | policy: ask | %s]" % contain_word() in _screen(s), _screen(s)
         s.key("draft", delay=0.4)
 
         s.key(ALT.AI, delay=0.5)
@@ -507,13 +508,10 @@ def test_altg_y_mid_chat_keeps_the_transcript_and_shows_in_the_next_header(tmp_p
         s.key("\r", delay=1.0)
         assert wait_screen(s, "AI: TWO"), _screen(s)
         rows = s.display()
+        header = "[AI: mock | model: mock-model | policy: edits | %s]" % contain_word()
         idx = {k: next((i for i, r in enumerate(rows) if k in r), -1) for k in (
-            "You: first", "AI: ONE",
-            "[AI: mock | model: mock-model | policy: edits | UNCONTAINED]",
-            "You: draft", "AI: TWO")}
-        order = [idx[k] for k in ("You: first", "AI: ONE",
-                                  "[AI: mock | model: mock-model | policy: edits | UNCONTAINED]",
-                                  "You: draft", "AI: TWO")]
+            "You: first", "AI: ONE", header, "You: draft", "AI: TWO")}
+        order = [idx[k] for k in ("You: first", "AI: ONE", header, "You: draft", "AI: TWO")]
         assert -1 not in order and order == sorted(order), \
             "the new header does not precede the next turn:\n" + "\n".join(rows)
         assert "chat identity backend=mock" in _trace(trace).split("policy set edits")[1], \
@@ -534,7 +532,7 @@ def test_options_ok_changes_only_the_permission_mid_chat(tmp_path):
         s.key("a", delay=0.6)
         _ask(s, "first")
         assert wait_screen(s, "AI: ONE"), _screen(s)
-        assert "[AI: mock | model: mock-model | policy: ask | UNCONTAINED]" in _screen(s), _screen(s)
+        assert "[AI: mock | model: mock-model | policy: ask | %s]" % contain_word() in _screen(s), _screen(s)
         s.key("draft", delay=0.4)
 
         s.key(ALT.OPTIONS, delay=0.5)
@@ -554,7 +552,7 @@ def test_options_ok_changes_only_the_permission_mid_chat(tmp_path):
 
         s.key("\r", delay=1.0)
         assert wait_screen(s, "AI: TWO"), _screen(s)
-        assert "[AI: mock | model: mock-model | policy: edits | UNCONTAINED]" in _screen(s), \
+        assert "[AI: mock | model: mock-model | policy: edits | %s]" % contain_word() in _screen(s), \
             "the next header does not show the same backend and model:\n" + _screen(s)
 
 

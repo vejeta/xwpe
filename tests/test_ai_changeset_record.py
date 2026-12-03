@@ -28,9 +28,9 @@ import shutil
 import pytest
 from host_tools import needs
 from mode_premise import folder_mode_is_obeyed
-from wpe_driver import KEY_PGUP, pane_rows, pane_text_with_history, title_row
-from test_ai_changeset import (ORIG, WRITE_REPLY, _ai_build, _auto_run, _revert_all,
-                               _trace_text)
+from wpe_driver import KEY_PGUP, wait_until, pane_rows, pane_text_with_history, title_row
+from test_ai_changeset import (ORIG, WRITE_REPLY, HOLD_FILE, _ai_build, _auto_run, _revert_all,
+                               _trace_text, _wait_trace)
 
 pytestmark = [
     pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
@@ -40,7 +40,8 @@ ROOT0 = pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder with n
 NEEDS_GIT = needs("git")
 PASS_B = "the revert actions of the next pass (wastebasket, undo of a rename)"
 
-NOT_SEEN_NOW = "not seen after the run"
+UP_FILE = "up"
+NOT_SEEN_NOW ="not seen after the run"
 NOT_WATCHED = "not watched"
 ALL_REVERTED = "ALL changes reverted"
 WATCH_BOUND = 2000
@@ -69,6 +70,34 @@ def _screen(s):
 def _run_cmd(command, then=WRITE_REPLY, tmp=None):
     """The mock reply of a run: one shell command, then the usual write of t.c."""
     return "TOOL run_command %s@@TURN@@%s" % (command, then % (tmp / "t.c") if tmp else then)
+
+
+def _wait_command(tmp=None):
+    """The mock reply of a run whose command waits, without a clock of its own,
+    until the file `go` is in its folder; then the usual write of t.c (when `tmp`
+    is given) or the end of the run.
+
+    A folder is replaced by someone outside the run, as an attacker outside the
+    sandbox would: a command of the run cannot do it, for in its sandbox the
+    workspace is a mount and the folders above it are not there.  The command
+    only keeps the run open while the row does the swap, and makes the file
+    `up` once it is running inside its sandbox, so the row never swaps a folder
+    before the sandbox has mounted it."""
+    return _run_cmd("touch %s; until [ -e %s ]; do :; done" % (UP_FILE, HOLD_FILE),
+                    then=WRITE_REPLY if tmp else "DONE ok", tmp=tmp)
+
+
+def _replace_then_release(trace, s, ready_in, steps, release_in):
+    """While the run's command waits: when it says it is running (the file `up`
+    in `ready_in`), do `steps` (a function), then let the command end by making
+    the `go` file in `release_in`.  The editor's screen is drained while the row
+    waits, as it would be by a user's terminal."""
+    up = os.path.join(str(ready_in), UP_FILE)
+    assert wait_until(s, lambda: os.path.exists(up), 60, what="the run's command to be running"), \
+        "the run's command never ran:\n" + _trace_text(trace)
+    steps()
+    with open(os.path.join(str(release_in), HOLD_FILE), "w"):
+        pass
 
 
 def _fill(folder, n):
@@ -207,8 +236,8 @@ def test_a_copy_followed_by_a_removal_is_kept_and_names_the_removed_file(tmp_pat
 
 # @scenario SC-ai-checkpoint-08
 def test_a_hidden_file_renamed_to_a_visible_name_is_not_new(tmp_path):
-    """The user's .env is renamed env.txt.  The walk never lists hidden files,
-    but it knows their identity: env.txt is the .env the checkpoint saw."""
+    """The user's .env is renamed env.txt.  The record knows the .env by its
+    identity: env.txt is the .env the checkpoint saw, not a new file."""
     _user_file(tmp_path / ".env", "SECRET=1\n")
     with _auto_run(tmp_path, "snapshot", _run_cmd("mv .env env.txt", tmp=tmp_path)) as (s, t, trace):
         _revert_all(s, trace)
@@ -320,8 +349,17 @@ def test_a_workspace_folder_replaced_by_the_run_is_said(tmp_path):
     name.  The review does not list the new folder's files: it says the folder
     was replaced, and `r` does not claim a full revert."""
     w = tmp_path / "w"
-    reply = ("TOOL run_command mv %s %s.old && mkdir %s@@TURN@@DONE ok" % (w, w, w))
-    with _auto_run(tmp_path, "snapshot", reply, sub="w") as (s, t, trace):
+    aside = tmp_path / "w.old"
+
+    def swap():
+        os.rename(str(w), str(aside))
+        w.mkdir()
+
+    # The command's folder is the one the editor was started in, above the
+    # workspace folder, so it is not the folder being replaced.
+    during = lambda trace, s: _replace_then_release(trace, s, tmp_path, swap, tmp_path)
+    with _auto_run(tmp_path, "snapshot", _wait_command(), sub="w", during=during) \
+            as (s, t, trace):
         pane = _pane(s, ["the workspace folder was replaced since the checkpoint"])
         rows = _messages(s)
         _revert_all(s, trace)
@@ -432,33 +470,33 @@ def test_git_a_replaced_ignored_folder_keeps_the_user_file(tmp_path):
 
 
 # @scenario SC-ai-checkpoint-23
-def test_a_file_renamed_to_a_hidden_name_is_a_row_on_its_old_name(tmp_path):
-    """d/notes.txt becomes d/.notes.  The review never lists hidden names, so
-    the old name gets the row, and `r` keeps the file."""
+def test_a_file_renamed_to_a_look_alike_of_the_editors_name_is_a_row_on_the_new_name(tmp_path):
+    """d/notes.txt becomes d/.ai-hook-notes, a name the run chose that only looks
+    like the editor's own copy.  It is a name like any other: the new name is a
+    row ("moved here") and `r` keeps the file."""
     _user_file(tmp_path / "d" / "notes.txt")
-    with _auto_run(tmp_path, "snapshot", _run_cmd("mv d/notes.txt d/.notes", tmp=tmp_path)) \
+    with _auto_run(tmp_path, "snapshot", _run_cmd("mv d/notes.txt d/.ai-hook-notes", tmp=tmp_path)) \
             as (s, t, trace):
         rows = _messages(s)
         _revert_all(s, trace)
-    assert re.search(r"d/notes\.txt:\d+: \[AI\] now hidden", rows), rows
-    assert (tmp_path / "d" / ".notes").read_text() == USER_DATA
+    assert re.search(r"d/\.ai-hook-notes:\d+: \[AI\] moved here", rows), rows
+    assert (tmp_path / "d" / ".ai-hook-notes").read_text() == USER_DATA
 
 
 # @scenario SC-ai-checkpoint-24
 def test_alt_t_does_not_open_a_window_under_a_name_that_is_gone(tmp_path):
-    """The row of a file the run renamed to a hidden name is about the old
-    name, which is not there now.  It is in Messages but not in the list
-    Alt-T steps (the trace says how long that list is), so Alt-T opens no
-    empty window under that name."""
+    """The row of a file the run removed is about a name that is not there now.
+    It is in Messages but not in the list Alt-T steps (the trace says how long
+    that list is), so Alt-T opens no empty window under that name."""
     _user_file(tmp_path / "d" / "notes.txt")
-    with _auto_run(tmp_path, "snapshot", "TOOL run_command mv d/notes.txt d/.notes@@TURN@@DONE ok") \
+    with _auto_run(tmp_path, "snapshot", "TOOL run_command rm d/notes.txt@@TURN@@DONE ok") \
             as (s, t, trace):
         rows = _messages(s)
         txt = _trace_text(trace)
         s.key("a", delay=1.0)                # the review answers; Alt-T steps its list
         s.key("\033t", delay=1.5)
         opened = title_row(s.display(drain=0), "notes.txt")
-    assert re.search(r"d/notes\.txt:\d+: \[AI\] now hidden", rows), rows
+    assert re.search(r"d/notes\.txt:\d+: \[AI\] removed", rows), rows
     assert opened < 0, "Alt-T opened a window under the name that is gone"
     assert "changeset jump list n=0" in txt, txt
 
@@ -476,9 +514,15 @@ def test_a_file_outside_the_workspace_under_a_replaced_root_is_not_restored(tmp_
     docs.mkdir()
     (out / "x.c").write_text("SEED X\n")
     (docs / "x.c").write_text("USER X\n")
-    cmd = "mv %s %s.real && ln -s %s %s" % (out, out, docs, out)
-    with _auto_run(tmp_path, "snapshot", _run_cmd(cmd, tmp=tmp_path), args=[str(out / "x.c")]) \
-            as (s, t, trace):
+    real = str(out) + ".real"
+
+    def swap():
+        os.rename(str(out), real)
+        os.symlink(str(docs), str(out))
+
+    during = lambda trace, s: _replace_then_release(trace, s, tmp_path, swap, tmp_path)
+    with _auto_run(tmp_path, "snapshot", _wait_command(tmp=tmp_path), args=[str(out / "x.c")],
+                   during=during) as (s, t, trace):
         rows = _messages(s)
         _revert_all(s, trace)
         shown = _screen(s)
@@ -488,15 +532,21 @@ def test_a_file_outside_the_workspace_under_a_replaced_root_is_not_restored(tmp_
 
 
 def _git_that_fails_after(tmp_path, marker):
-    """A `git` ahead on PATH that fails `ls-files` once `marker` exists."""
+    """A `git` ahead on PATH that fails `ls-files` once `marker` exists.  It
+    lives in a folder beside the workspace, never inside it: the editor takes
+    no git from a folder a command can write, and its git runs in a sandbox
+    that shows the folders of the PATH read-only."""
     real = shutil.which("git")
-    bindir = tmp_path.parent / (tmp_path.name + ".bin")
+    bindir = tmp_path.parent / (tmp_path.name + ".gbin")
     bindir.mkdir()
     script = bindir / "git"
     script.write_text('#!/bin/sh\nif [ -e "%s" ]; then case "$*" in *ls-files*) exit 1;; esac; fi\n'
                       'exec "%s" "$@"\n' % (marker, real))
     script.chmod(0o755)
-    return {"PATH": "%s:%s" % (bindir, os.environ.get("PATH", ""))}
+    # AIContainRead shows the folder to the sandbox (a folder under /tmp or
+    # /var/tmp outside the workspace is otherwise hidden from it).
+    return {"PATH": "%s:%s" % (bindir, os.environ.get("PATH", "")),
+            "XWPE_AI_CONTAIN_READ": str(bindir)}
 
 
 # @scenario SC-ai-checkpoint-19
@@ -505,7 +555,7 @@ def test_git_that_cannot_list_after_the_run_is_said_and_r_claims_no_full_revert(
     """git answers at the checkpoint and not after the run.  The review cannot
     list the files the run made: it says so in the pane and the trace, and the
     last line of `r` does not claim every change was reverted."""
-    marker = tmp_path.parent / (tmp_path.name + ".mark")
+    marker = tmp_path / ".gmark"      # in the workspace: the review's git sees it through its read-only view
     env = _git_that_fails_after(tmp_path, marker)
     reply = _run_cmd("touch %s && echo x > other.c" % marker, tmp=tmp_path)
     with _auto_run(tmp_path, "git", reply, env_extra=env) as (s, t, trace):

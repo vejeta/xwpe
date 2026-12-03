@@ -153,8 +153,35 @@ int main(void)
          "huge identical text: the one hunk carries the whole text on both sides");
   }
   wpe_ai_segs_free(segs, n);
+  {
+   int olds = -1, news = -1;
+
+   check(wpe_ai_diff_is_large(big, big, &olds, &news) == 1 && olds == BIG_LINES && news == BIG_LINES,
+         "huge text: wpe_ai_diff_is_large says so and counts the lines of both texts");
+   check(wpe_ai_diff_is_large("a\nb\n", "a\nb", &olds, &news) == 0 && olds == 2 && news == 2,
+         "small text: not large, a last line without a newline still counts");
+   check(wpe_ai_diff_is_large("", "\n", &olds, &news) == 0 && olds == 0 && news == 1,
+         "small text: an empty text has no lines, a lone newline has one");
+  }
   free(big);
  }
+
+ /* a last line that gains or loses its newline is a change, as git shows it */
+ d = wpe_ai_diff("int x;\n", "int x;");
+ check(d && strstr(d, "-int x;\n+int x;\n\\ No newline at end of file\n") != NULL,
+       "lost final newline: one changed line and git's own marker after the new side");
+ free(d);
+ d = wpe_ai_diff("int x;", "int x;\n");
+ check(d && strstr(d, "-int x;\n\\ No newline at end of file\n+int x;\n") != NULL,
+       "gained final newline: the marker follows the old side");
+ free(d);
+ d = wpe_ai_diff("a\nb", "a\nb");
+ check(d && strstr(d, " b\n\\ No newline at end of file\n") != NULL && !strchr(d, '+') && !strchr(d, '-'),
+       "both without the final newline: no change, the marker after the context line");
+ free(d);
+ d = wpe_ai_diff("a\nb\n", "a\nb\n");
+ check(d && !strchr(d, '\\'), "both with it: no marker");
+ free(d);
 
  printf(fail ? "SOME TESTS FAILED\n" : "ALL OK\n");
  return fail;

@@ -19,6 +19,49 @@ we_prog.c|r4:e_run_sh|1|P3|a build save
 
 # not the user's text
 we_ai.c|r2:wpe_ai_trace|1|keep|a behaviour trace
+we_gitwatch.c|r2:gw_copy_out|1|keep|a held file's copy in the watch's own held folder, made exclusively, never through a link
+we_gitwatch.c|r2:gw_ledger|1|keep|the ledger line of a held entry, in the watch's own held folder
+we_gitwatch.c|r2:gw_replace_file|1|keep|the start's own bytes put back into a file of git's data under a name of its own and renamed over it, below a folder descriptor, never through a link
+we_contain.c|r8:contain_overlay_layers|3|keep|makes the empty folders of one overlay's layers inside the start's own room: no text of the user's is written
+we_contain.c|r8:contain_room_folders_make|1|keep|makes the empty in/, out/ and layers/ folders of a new room: no text of the user's is written
+we_contain.c|r8:contain_room_folder_make|1|keep|makes one empty folder of a room for the start to fill: no text of the user's is written
+we_contain.c|r8:contain_room_remove_path|1|keep|removes the room's own folder, by name below its parent's descriptor, after the walk emptied it: no text of the user's is touched
+we_contain.c|r8:contain_drop_entry|1|keep|removes one entry of the room below the descriptor of the folder that holds it, never through a link
+we_contain.c|r8:contain_drop_pop|1|keep|removes the empty folder just walked, below its parent's descriptor
+we_contain.c|r8:contain_tree_step|2|keep|makes one folder of a held room's staged tree below the descriptor of the folder that holds it, with a checkout's mode: no text of the user's is written
+we_contain.c|r8:wpe_contain_room_in_copy|1|keep|takes away the half file of a staged copy that failed, below its folder's descriptor
+we_contain.c|r8:wpe_contain_room_in_put|2|keep|replaces a staged file below its folder's descriptor: takes the old name away, and the half file of a put that failed
+we_contain.c|r8:wpe_contain_room_in_link|1|keep|makes a staged link as a link below its folder's descriptor, never through one
+we_contain.o|r1:wpe_write_copy_fd|1|keep|copies the bytes of a listed file into the stage of a held room, below the descriptor of its folder: the stage is the editor's own copy, not a file of the user's
+we_contain.o|r1:wpe_write_create_private|1|keep|makes a new private file of the stage of a held room, below the descriptor of its folder, with a checkout's mode
+we_ai_ws.c|r8:ws_ident_of_link|1|keep|reads where a link points, to identify it; nothing is written
+we_ai_ws.c|r8:ws_stage_put_link|1|keep|reads where a link points once, and digests what it read, before the stage's own copy of the link is made
+we_contain.c|r16:contain_drop_open_up|1|keep|the mode given back to a folder of the user's own that the walk may not enter: below the parent's descriptor, with no link followed, on the room's device
+we_contain.c|r24a:contain_drop_open_up|1|keep|the device of a folder the walk may not enter, compared with the room's before the user's bits are given back: a mount is never touched
+we_contain.c|r24a:contain_drop_own_bits|1|keep|the device of the open folder, compared with the room's before the user's bits are given back: a mount is never touched
+we_contain.c|r24a:contain_drop_entry|1|keep|compares the device of an entry with the room's, so the walk never leaves the room's file system
+we_contain.c|r24a:contain_drop_open_child|1|keep|the device of a folder just opened, compared with the room's: a mount inside a room is never entered
+we_contain.c|r24a:contain_room_rec_new|2|keep|the room's identity taken when it is made, compared by the drop with the folder at its name; kept with the record the editor holds for the room's whole life
+we_contain.c|r24a:contain_room_remove_path|2|keep|the folder at the room's name, opened without following a link, compared with the identity the editor took when it made it
+we_contain.c|r8:contain_drop_open_up|1|keep|gives the user back the bits of a folder of the user's own that the walk may not enter, by its name below the parent's descriptor, never through a link
+we_contain.c|r8:contain_drop_own_bits|1|keep|gives the user back the bits of a folder of the user's own that the walk has open, through its descriptor: a read-only folder of a hook's copy does not keep the copy
+we_gitwatch.c|r8:gw_replace_file|3|keep|the rename of that file over the one it replaces, and the removal of its own leftover name
+we_gitwatch.c|r8:gw_held_open|1|keep|the watch's own held folder below the state folder, private to the user
+we_gitwatch.c|r8:gw_hold|1|keep|removes a link or pipe that cannot be moved across disks, after the ledger recorded it, never through a link
+we_gitwatch.c|r8:gw_move_aside|3|keep|moves a thing git would run into the watch's held folder: rename, never through a link
+we_gitwatch.c|r8:gw_hold_in_place|1|keep|renames a folder that cannot cross disks to a name of its own beside its place
+we_gitwatch.c|r8:gw_mkdirs|2|keep|makes the watch's own held folder's parents, private to the user
+we_gitwatch.c|r24a:gw_anchor_ok|4|keep|the folder held open at the start and the name now, two looks of one command: a swapped folder is never looked into
+we_gitwatch.c|r24a:gw_anchor_add|2|keep|the identity of a folder held open, compared at the command's end
+we_gitwatch.c|r24a:gw_dir_add|2|keep|the start's look at a git folder, compared at the command's end
+we_contain.c|r24a:contain_check_one_name|4|keep|compares the identity of two places of one view at one moment (no inode is kept): the same file under two names is refused
+we_gitwatch.c|r24a:gw_dir_same|2|keep|compares two looks of one command (start and end) of a git folder
+we_gitwatch.c|r24a:gw_names|2|keep|the kind and identity of each name of a folder, compared with the start's of the same command
+we_gitwatch.c|r24a:gw_hold_in_place|2|keep|the identity of a thing set aside in place, kept for the session so a later command cannot put it back unseen; a reused number holds one harmless folder and says so
+we_gitwatch.c|r24a:gw_was_held|2|keep|asks whether a thing is one set aside in place earlier in the session
+we_gitwatch.c|r24a:gw_check_identity|2|keep|compares two looks of one command (start and end); no inode is kept beyond that
+we_gitwatch.c|r24a:gw_snap_one|2|keep|the start's look at an entry, compared at the command's end
+we_gitscan.c|r24a:gs_scan|1|keep|st_dev only, to stay on the workspace's device; no inode is remembered
 we_ai_ui.c|r2:ai_consent_write_named|1|keep|the marker file the user named with XWPE_AI_CONSENT_FILE, written as a shell redirect is
 we_child.c|r2:wpe_child_io_tty_path|1|keep|the editor's terminal, handed to a child
 we_child.c|r2:wpe_child_tty_open_named|1|keep|a child's terminal, opened by its name
@@ -49,6 +92,10 @@ we_ai_path.c|r8:path_follow_link|1|keep|reads a link to judge a path, writes not
 we_ai_ui.c|r8:ai_hook_after_accept|1|keep|the hook's own marker file
 we_ai_ui.c|r8:wpe_ai_test_swap_at|3|keep|the test hook that puts a link where a file or folder was, unset in every real run
 we_ai_ws.c|r8:ws_take_away_snapshot|1|keep|the removal of a file the record proves the run created, which no before image holds
+we_ai_ws.c|r8:ws_restore_link|1|keep|puts back a link as git's copy of it holds it (a link has no inode to keep and no bits); nothing is written through a link
+we_ai_ws.c|r21:ws_replay_put_back|1|keep|gives a file of a dead editor's apply its old bytes by compare and swap, held to the look taken at its name, through the write owner's restore; no window is open in the editor that is starting, so there is none to ask
+we_journal.c|r8:journal_side_remove|2|keep|removes the regular files of a record's side folder, below the folder's descriptor, and then the folder: the editor's own bytes, never a link
+we_ai_ws.c|r8:ws_remove_name|1|keep|takes away the link name a restore puts back, as a name
 we_debug.c|r8:e_d_debugger_pid_forget|1|keep|the debugger's own pid file
 we_debug.c|r8:e_d_fifos_make|1|keep|the debugger's own pipes
 we_debug.c|r8:e_d_quit_basic|5|keep|the debugger's own pipes and scripts

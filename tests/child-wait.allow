@@ -16,6 +16,7 @@ test_child.c|waitid|1|keep|peeks at an ended child with WNOWAIT to see that the 
 test_child.c|waitpid|2|keep|the rows of the owner itself: that a child it was not told about is still there, that one the test started is left for the test's own wait
 test_childsafe.c|waitid|1|keep|peeks, with WNOWAIT, at how a released child exited before the owner reaps it, to read whether the report pipe's closing killed it
 test_childsafe.c|waitpid|4|keep|reaps the children the test forked itself, to read how the program ended after the child path ran
+test_ai_contain.c|poll|1|keep|bounded look at the owner's wake pipe, as a caller that waits for its own answer does: the row learns a start's end from the owner's slot, which a wait on the loop would report instead
 test_childsig.c|poll|1|keep|bounded wait (DEATH_WAIT_MS) for the pipe a dead parent's child holds, the row that checks the parent-death signal
 test_childsig.c|wait|1|keep|collects the fakes of the row after the read under test returned
 test_childsig.c|waitpid|1|keep|reaps the middle process of the parent-death row to read its status

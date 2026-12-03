@@ -107,6 +107,35 @@ jobs:
           fi
           grep -E '^(SigBlk|SigIgn|SigCgt)' /proc/self/status
 
+      - name: What sandbox this image can give
+        # Evidence only, run before any row that needs a namespace is enabled
+        # on this image: the assistant's commands run in a sandbox of user, pid,
+        # ipc, uts and network namespaces (bubblewrap, with pasta for the open
+        # network), and a hosted runner may refuse an unprivileged user
+        # namespace (Ubuntu's AppArmor setting does) or lack the programs.  The
+        # rows that need it skip by name where it is refused, never pass; this
+        # step prints the facts they name: the three switches, whether
+        # `unshare -Ur` and a bwrap with the editor's options run, and which of
+        # bwrap, pasta and ip the image ships.  It never fails the job.
+        run: |
+          for f in kernel/unprivileged_userns_clone kernel/apparmor_restrict_unprivileged_userns user/max_user_namespaces; do
+            echo "$(echo "$f" | tr / .): $(cat "/proc/sys/$f" 2>/dev/null || echo 'not present')"
+          done
+          if unshare -Ur true 2>/dev/null; then echo "unshare -Ur: ok"; else echo "unshare -Ur: refused"; fi
+          for tool in bwrap pasta ip; do
+            echo "$tool: $(command -v "$tool" || echo 'not installed')"
+          done
+          if [ -x /usr/bin/bwrap ]; then
+            if /usr/bin/bwrap --unshare-user --unshare-pid --unshare-ipc --unshare-uts --unshare-net \
+                 --die-with-parent --cap-drop ALL --ro-bind /usr /usr --ro-bind /etc /etc \
+                 --dev /dev --proc /proc --tmpfs /tmp /usr/bin/true; then
+              echo "bwrap with the editor's options: ok"
+            else
+              echo "bwrap with the editor's options: refused"
+            fi
+          fi
+          true
+
       - name: Install build, tool and GUI-test dependencies
         run: sh tests/ci-install.sh
 

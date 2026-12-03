@@ -83,6 +83,7 @@ make|-|base|build-essential
 git|-|base|
 python3|-|base|
 prlimit|-|base|util-linux
+ip|-|base|iproute2: the open network's rows read the routes and the address a command sees
 tput|-|base|ncurses-bin
 tic|-|base|ncurses-bin
 infocmp|-|base|ncurses-bin

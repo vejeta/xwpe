@@ -171,7 +171,8 @@ def _seed_config(home, lines):
 def test_strict_refuses_the_assistants_command_while_nothing_is_held(tmp_path):
     marker = tmp_path / "ran.marker"
     reply = "TOOL run_command touch %s@@TURN@@DONE tried" % marker
-    env = _agent_env(tmp_path, reply, XWPE_AI_CONTAIN="strict")
+    # a system that cannot give namespaces: nothing is held there
+    env = _agent_env(tmp_path, reply, XWPE_AI_CONTAIN="strict", XWPE_AI_CONTAIN_FORCE="none")
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _run_agent(s, "touch the marker")
         refused = _wait_text(s, tmp_path / "ui.trace", "child uncontained")
@@ -186,7 +187,8 @@ def test_strict_in_the_users_config_cannot_be_loosened_by_the_start_folder(tmp_p
     _seed_config(tmp_path, ["AIContain : strict"])
     (tmp_path / "xwperc").write_text("[Programming]\nAIContain : off\n")
     reply = "TOOL run_command touch %s@@TURN@@DONE tried" % marker
-    with WpeSession(str(tmp_path), SEED, env_extra=_agent_env(tmp_path, reply)) as s:
+    env = _agent_env(tmp_path, reply, XWPE_AI_CONTAIN_FORCE="none")    # nothing is held here
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _run_agent(s, "touch the marker")
         refused = _wait_text(s, tmp_path / "ui.trace", "child uncontained")
         s._drain(1.0)
@@ -355,7 +357,10 @@ def test_a_hosted_command_keeps_its_openai_login_and_the_names_the_user_lists(tm
 # @scenario SC-ai-contain-30
 def test_the_header_says_uncontained_and_the_line_is_said_once(tmp_path):
     reply = "DONE nothing to do"
-    env = _agent_env(tmp_path, reply, XWPE_AI_MOCK_DELAY_MS="4000")   # the run is still going
+    # A system that cannot give namespaces (or the seam that says so): the
+    # notice says what is not held.
+    env = _agent_env(tmp_path, reply, XWPE_AI_MOCK_DELAY_MS="4000",   # the run is still going
+                     XWPE_AI_CONTAIN_FORCE="none")
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _run_agent(s, "first task")
         assert wait_screen(s, "[agent] task: first task", 8), \
@@ -488,7 +493,7 @@ def test_the_users_own_config_can_allow_the_folder_an_engine_sits_in(tmp_path):
 
 GIT_STUB = """#!/bin/sh
 case " $* " in
-  *" commit "*) env > %s; exec /usr/bin/git -c commit.gpgsign=false "$@" ;;
+  *" commit "*|*" commit-tree "*) env > %s; exec /usr/bin/git -c commit.gpgsign=false "$@" ;;
 esac
 exec /usr/bin/git "$@"
 """
@@ -511,8 +516,12 @@ def _signing_repo(tmp_path, sign_lines):
 def _commit_env_of_review(tmp_path, sign_lines):
     """Run an agent that writes a file, commit it from the review with the
     stub git on PATH, and return the environment the commit's git saw."""
-    seen = tmp_path / "commit.env"
-    gbin = tmp_path / "gbin"
+    # The commit's git sees the project read-only and writes only inside the git
+    # folder, so the stub leaves its environment under a name git itself writes
+    # there; the stub lives beside the workspace (the editor takes no git from
+    # a folder a command can write).
+    seen = tmp_path / ".git" / "FETCH_HEAD"
+    gbin = tmp_path.parent / (tmp_path.name + ".gbin")
     gbin.mkdir()
     (gbin / "git").write_text(GIT_STUB % seen)
     (gbin / "git").chmod(0o755)
@@ -525,6 +534,7 @@ def _commit_env_of_review(tmp_path, sign_lines):
            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
            "SSH_AUTH_SOCK": "/run/" + MARKER,
+           "XWPE_AI_CONTAIN_READ": str(gbin),     # shown to the sandbox, which hides a folder under /tmp or /var/tmp
            "PATH": str(gbin) + ":" + os.environ.get("PATH", "")}
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         s.key(ALT.AI); s.key("g")

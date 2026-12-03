@@ -107,6 +107,38 @@ Bugs fixed in 1.6.x:
   path) no longer reads the program's terminal name past the space that holds
   it.  A name too long to hold is refused with the same box as a pipe that
   cannot be opened, instead of being cut or left unterminated.
+* The assistant's review no longer misses a mark hidden in a split index or a
+  SHA-256 repository: git hides a change from `git status` for a file marked
+  assume-unchanged or skip-worktree, and those two kinds of index keep their
+  marks where the editor's own reader does not look.  The editor now asks your
+  git which files are marked before and after a git command, and clears the
+  marks the command added with one `update-index` call per flag.  The check
+  `c` makes in the review runs your own hooks (a pre-commit in `.git/hooks`,
+  husky, the folder `core.hooksPath` names) inside the sandbox, whatever the
+  run changed, in a private copy of the project folder and of the git folder
+  that is dropped afterwards: nothing a hook writes (the index, a ref, a
+  reflog, `MERGE_HEAD`, the stash, an object) reaches your repository.  A hook
+  that refuses stops the commit and its output is shown.  When accepted hooks
+  changed files (a formatter), the review shows the diff and asks: `a` applies
+  the changes to your project and commits them, `w` commits without them.  When
+  a hook refuses after changing files, `a` applies all applicable fixes and `f`
+  asks about each one, but neither commits; Esc applies none.  There is no `w`
+  answer or commit-message item.  The review is built again from the resulting
+  files with the typed message kept, and another `c` reviews and commits.  An
+  accepted commit is then made by the editor with hooks off, from the bytes the
+  review listed plus the changes you applied.
+* The assistant's review lists a changed `.envrc`, a CI workflow, a `.husky`
+  hook or any other dot file like every other file, and `r` restores it; only
+  what the editor itself made is left out: `.git` at the repository's root,
+  the post-edit hook's copy and a folder set aside as `.xwpe-held.<n>`, each
+  only where the editor made it.  A dot file or folder the run creates
+  (a new `.envrc`, `.github/workflows/x.yml`, `.husky` hook, a repository in a
+  subfolder, a name that looks like the editor's own) is a row too, with
+  the mark of the tool that runs it, and `r` takes it away.  A file whose diff your textconv or
+  diff driver prints as empty is listed when its bytes differ from the
+  checkpoint's.  For a file a git filter is named for (git-lfs) `r` writes
+  back the stored blob, so run `git checkout -- <file>` afterwards, as the
+  pane says.
 * A build and a starting debugger no longer take each other's waiting line in
   Messages.  Both wrote their line ("building ... 4s", "starting dlv ... 6s")
   into the last row and deleted whatever the last row held, so with both
@@ -757,6 +789,12 @@ Changes
   Ctrl-U and Ctrl-R still take back and return the same actions, an action is
   still never cut in the middle, and Num. Undo still counts actions, never
   their pieces.  Rows: tests/test_splice.c and tests/test_find_regex_owner.py.
+* When a hook refuses a commit and also changed files (e.g. a formatter that
+  fixes and exits 1), the refusal is reported with the hook's words and the
+  view shows the diff of the fixes with keys ` a apply all  f each  Esc nothing `;
+  they can be applied to the project without a commit; the review is built again
+  and another `c` reviews and commits. A failed write puts every written file
+  back. Rows: tests/test_ai_contain_d186_refused.py.
 * Keys you type while the assistant finishes a run no longer answer its
   question.  Typing the next request ("run the tests") as the run ended put
   an `r` into the changeset review, and `r` reverts every change of the run;
@@ -861,6 +899,71 @@ Changes
   network, the pane header says UNCONTAINED, the first run of a session
   says it in the error colour, and strict refuses every start until they
   are.
+
+* On Linux with bubblewrap installed (and passt for the open network), the
+  commands the assistant runs now run in a sandbox: a tool's command, the
+  post-edit hook and git for the checkpoint and the review.  They see the
+  system folders read-only, your workspace and the folders you granted for
+  reading, an empty home (the folders where a home keeps credentials are
+  hidden even when a folder you opened holds them), a /tmp and /run of their
+  own, and their own processes: the editor, your other programs, the
+  desktop and the session bus are not there.  The network is off, with only
+  a loopback of their own; with the web switch on it is the open network
+  through pasta, with this machine's own addresses and every private,
+  link-local and shared range blackholed.  The folders a toolchain lives in
+  under your home (~/.cargo, ~/.local/bin and the folders of your PATH) stay
+  readable, and AIContainRead (XWPE_AI_CONTAIN_READ) adds more.  git runs
+  with no hook and no file system monitor.  A command reads your
+  repositories and cannot change them unless the assistant marks it as git
+  work with a leading "[git] "; then the config, the hooks, info, the
+  submodule and worktree folders stay read-only, so does every other name git
+  does not write, and no folder above a .git can be renamed away (checked
+  when the command starts, at any depth up to 50000 folders; a larger
+  workspace is said and git work is refused there, and so is a repository
+  that keeps its refs in reftable).  A file git's config names in the
+  workspace is read-only while it exists, but a link made on the way to it is
+  not caught; the review of the run marks the files your own tools run (a
+  Makefile, package.json, a CI file, a husky hook, an executable script) with
+  the tool, lists them first and counts them, and asks nothing.  When it ends the editor sets aside, with
+  a ledger, a link named .git, a repository made in a folder that existed, a
+  file a git config names (your own settings and every include followed)
+  that was not there and, after git work, what git would follow or run in its
+  own data (a new name git does not write, a link where a file was, a second
+  name for a file, a rebase todo that runs a program, a replace ref, in
+  packed-refs too, a HEAD or symbolic ref pointing outside branches, tags and
+  remotes, a rebase or cherry-pick whose options name a merge strategy); a
+  command you stopped or that ran out of time is looked at as soon as its
+  sandbox has ended, and the editor ended by SIGTERM, SIGHUP or a quit looks
+  at a running command before it leaves.  After SIGKILL or a crash what the
+  command left stands until the next editor is used: before a command starts
+  the editor writes, whole and renamed into place, a record of what it saw in
+  the ai-watch folder of its state folder, tied to its process, start time
+  and boot; the next editor to start reads it strictly (a record that is cut
+  short, too large, not yours or that does not parse is never acted on, and
+  the pane says that workspace was not checked and nothing was moved), does
+  the check the dead one never did, says so, and adds that what you made
+  after the editor ended can be released in the review.  Git work needs the
+  editor's state folder and a view that does not show it.  After git work the
+  editor also unmarks files the command marked assume-unchanged or
+  skip-worktree, takes out an untracked cache or file system monitor record
+  it added to the index, sets aside a lock file it left, lets refs/bisect and
+  refs/rewritten through only while a bisect or rebase is on, puts back a
+  rebase todo or update-refs list that names a ref other than a branch, and
+  says a changed shallow file.  A command that creates a commondir, hooks,
+  info or config.worktree in a git folder can have it read by any git you
+  start while it runs, and a socket that was in the workspace when it began
+  can be reached from inside.  One command of the assistant runs
+  in the workspace at a time and git never prunes in the sandbox.  A link on
+  your PATH into a wide folder brings only the program file, and the edit
+  hook sees only its own settings folder, not the rest of your
+  configuration.  The pane header says
+  `contained`, and the first command of a session flashes what holds it
+  (contained: namespaces, net off).  Where bubblewrap is missing or the
+  system refuses a user namespace the header stays UNCONTAINED and the pane
+  says why; the claude backend and the hosted engine still run with your
+  files and network, and the header says `contained (partial)` while one of
+  them is in use.  A command's polite end reaches it inside the sandbox
+  (a small helper, xwpe-contain, is the sandbox's first process).
 
 * The assistant's conversation of a project is kept in your state folder
   ($XDG_STATE_HOME/xwpe/ai or ~/.local/state/xwpe/ai), not as
@@ -2983,8 +3086,8 @@ Changes
   not.  The file-by-file question names the file the way its row does, so
   it fits the Messages window too, and the review's keys are two Messages
   rows instead of one cut at the window's border, with c shown only in a
-  git workspace.  When a hook refuses the commit after the files were
-  staged, the pane says they stay staged.  A checkpoint that could hold
+  git workspace.  A hook that refuses the commit no longer leaves the listed
+  files staged.  A checkpoint that could hold
   no copy of your files is refused, and the pane now says what that
   costs: this run cannot be reverted from the review.  In a workspace
   without git the snapshot watched the top folder and each open file's

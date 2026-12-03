@@ -61,6 +61,15 @@ int wpe_scope_classify(const char *root, const char *const *grants, int ngrants,
                        const char *path, int access, char *real, size_t sz);
 int wpe_path_lands_outside(const char *root, const char *path, char *real, size_t sz);
 int wpe_path_is_protected(const char *rroot, const char *rpath);
+
+/* What git says about one write in a repository the workspace is the top of:
+   1 when git runs or reads the file (its hooks folder, a config file, a script
+   a value names), 0 when it does not, -1 when git could not be asked. */
+typedef int (*WpePathGitAsk)(const char *rroot, const char *rpath);
+
+/* Install the one function that asks git; NULL removes it.  Without one every
+   repository is "could not be asked", so the edit tool asks. */
+void wpe_path_git_ask_set(WpePathGitAsk ask);
 int wpe_path_lies_in(const char *dir, const char *rpath);
 int wpe_path_look_write(const char *path, char *real, size_t sz, WpeWriteExpect *x);
 int wpe_path_resolve_for_read(const char *path, char *real, size_t sz);
@@ -76,5 +85,12 @@ char *wpe_path_read_judged(const char *path, size_t maxlen, WpeReadOver over,
                            size_t *len, WpeReadOutcome *o);
 int wpe_path_look_name(const char *path, char *real, size_t sz, WpeWriteExpect *x);
 int wpe_path_count_outward_links(const char *start, int max_depth, int *truncated);
+
+/* The name a hook's change may be written at, judged on the text alone (1 may, 0 may not, with the
+   words in *why), the key two names share when a file system reads them as one, and whether a folder
+   already holds a name with a key. */
+int  wpe_path_git_safe(const char *rel, const char **why);
+void wpe_path_fold_key(const char *rel, char *key, size_t n);
+int  wpe_path_fold_taken(const char *dir, const char *key);
 
 #endif

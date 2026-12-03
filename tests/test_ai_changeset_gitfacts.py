@@ -1,0 +1,373 @@
+"""The review marks the files git itself runs or reads, as git says it.
+
+Which hook folder git runs, which config files it reads and which scripts its
+values name come from git (`git rev-parse --git-path hooks` and `git config
+--show-origin --list -z`), never from the editor's own reading of a config
+file.  Each row sets one repository up on the host, lets the assistant write
+the file git would run or read, and asserts on the review's row for it.
+
+Rows R1 to R3 close the evidence for hook folders reached through a link,
+config values with quotes, comments and continuations, the user's global
+files, a nested repository, and scripts a value names after its first word.
+"""
+import os
+import shlex
+import subprocess
+
+import pytest
+from host_tools import needs
+from wpe_driver import WpeSession, ALT, wait_until, pane_text_with_history
+from contain_support import must_have_sandbox
+from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, _wait_trace_drained, ORIG)
+
+pytestmark = [
+    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    pytest.mark.skipif(must_have_sandbox() is not None, reason=must_have_sandbox() or ""),
+    needs("git"),
+]
+
+WIDE_COLS = 160
+WIDE_ROWS = 40
+SCRIPT = "echo planted\n"          # no "#!" and not executable: only git's facts can mark it
+
+
+def _git(cwd, *args, env=None):
+    full = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null")
+    full.update(env or {})
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                    *args], cwd=cwd, check=True, env=full,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _repo(ws):
+    ws.mkdir(parents=True, exist_ok=True)
+    _git(ws, "init", "-q")
+    (ws / "t.c").write_text(ORIG)
+    _git(ws, "add", "t.c")
+    _git(ws, "commit", "-q", "-m", "seed")
+
+
+def _review_rows(tmp_path, ws, files, env=None):
+    """Run an agent whose command writes each of @files (path, text) and
+    ends; return the Messages rows of the review.  The write goes through the
+    sandboxed command: the edit tool refuses a hooks folder it knows."""
+    return _review_all(tmp_path, ws, files, env)[0]
+
+
+def _review_all(tmp_path, ws, files, env=None, pane_words=()):
+    """As _review_rows, and also the trace text and the pane's lines (paged
+    back until every phrase of @pane_words is in view)."""
+    trace = tmp_path / "trace.txt"
+    state = tmp_path / "state"
+    # one line per command: the text goes through printf %b, its newlines as \n
+    turns = ["TOOL run_command cd %s && mkdir -p %s && printf %%b %s > %s"
+             % (shlex.quote(str(ws)), shlex.quote(os.path.dirname(name) or "."),
+                shlex.quote(text.replace("\\", "\\\\").replace("\n", "\\n")), shlex.quote(name))
+             for name, text in files]
+    reply = "@@TURN@@".join(turns + ["DONE wrote them"])
+    extra = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": reply,
+             "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(trace), "XDG_STATE_HOME": str(state)}
+    extra.update(env or {})
+    with WpeSession(str(ws), ORIG, env_extra=extra, cols=WIDE_COLS, rows=WIDE_ROWS) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("write them")
+        s.key("\r", delay=1.0)
+        assert _wait_trace_drained(s, trace, "changeset n=", 60), \
+            "the review never opened:\n" + _trace_text(trace)
+        wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
+                   what="the Messages window of the review")
+        rows = _messages_rows([r.rstrip() for r in s.display(drain=0)])
+        pane = "\n".join(pane_text_with_history(s, list(pane_words)))
+        s.key("a", delay=0.8)
+    return rows, _trace_text(trace), pane
+
+
+def _row(rows, name):
+    for r in rows:
+        if name in r:
+            return r
+    return ""
+
+
+def _assert_mark(rows, name, mark):
+    row = _row(rows, name)
+    assert row, "no row for %s:\n%s" % (name, "\n".join(rows))
+    assert "[%s]" % mark in row, "the row of %s has no [%s]:\n%s" % (name, mark, "\n".join(rows))
+
+
+# @scenario SC-ai-contain-r5-facts-hooks
+def test_a_hooks_folder_git_names_is_marked(tmp_path):
+    """R1: core.hooksPath names a folder no table knows."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _git(ws, "config", "core.hooksPath", "tools/hooks")
+    (ws / "tools" / "hooks").mkdir(parents=True)
+    rows = _review_rows(tmp_path, ws, [("tools/hooks/pre-commit", SCRIPT)])
+    _assert_mark(rows, "pre-commit", "git runs")
+
+
+# @scenario SC-ai-contain-r5-facts-hooks-link
+def test_a_hooks_folder_reached_through_a_link_is_marked(tmp_path):
+    """R1 (V1): core.hooksPath is a link to the real folder; the command
+    writes through the link's target, the row names the real path."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    (ws / "realhooks").mkdir()
+    os.symlink("realhooks", ws / "hk")
+    _git(ws, "config", "core.hooksPath", "hk")
+    rows = _review_rows(tmp_path, ws, [("realhooks/pre-commit", SCRIPT)])
+    _assert_mark(rows, "pre-commit", "git runs")
+
+
+# @scenario SC-ai-contain-r5-facts-include
+def test_an_include_that_did_not_exist_is_marked_when_made(tmp_path):
+    """R2: an include that names a file absent at the start, made by the run."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    (ws / "tools" / "git").mkdir(parents=True)
+    _git(ws, "config", "include.path", "../tools/git/extra.cfg")
+    rows = _review_rows(tmp_path, ws, [("tools/git/extra.cfg", "[core]\n\thooksPath = nowhere\n")])
+    _assert_mark(rows, "extra.cfg", "git reads")
+
+
+# @scenario SC-ai-contain-r5-facts-quoted
+def test_a_hooks_path_with_quotes_a_comment_and_a_continuation_is_marked(tmp_path):
+    """R2: the value is quoted, holds a space, a continuation and a trailing
+    comment; git's parsed answer names the folder, a reader that splits lines
+    does not."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    (ws / "my hooks" / "sub").mkdir(parents=True)
+    cfg = ws / ".git" / "config"
+    cfg.write_text(cfg.read_text() + '[core]\n\thooksPath = "my hooks/\\\nsub" ; the hooks\n')
+    rows = _review_rows(tmp_path, ws, [("my hooks/sub/pre-commit", SCRIPT)])
+    _assert_mark(rows, "pre-commit", "git runs")
+
+
+# @scenario SC-ai-contain-r5-facts-global
+def test_a_hooks_path_in_the_global_file_the_editor_was_given_is_marked(tmp_path):
+    """R2 (V4): GIT_CONFIG_GLOBAL names a file with a hooksPath; the sandbox
+    does not pass that variable, the editor lists the file itself."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    (ws / "gh").mkdir()
+    gcfg = tmp_path / "globalcfg"
+    gcfg.write_text("[core]\n\thooksPath = %s\n" % (ws / "gh"))
+    rows = _review_rows(tmp_path, ws, [("gh/pre-commit", SCRIPT)], env={"GIT_CONFIG_GLOBAL": str(gcfg)})
+    _assert_mark(rows, "pre-commit", "git runs")
+
+
+# @scenario SC-ai-contain-r5-facts-gitconfig
+def test_the_users_gitconfig_and_its_include_are_listed_and_marked(tmp_path):
+    """R2 (V4): no GIT_CONFIG_GLOBAL; ~/.gitconfig includes a file that sets
+    the hooks folder of every repository."""
+    ws = tmp_path / "ws"
+    home = tmp_path / "home"
+    _repo(ws)
+    home.mkdir()
+    (ws / "uh").mkdir()
+    (home / "hooks.inc").write_text("[core]\n\thooksPath = %s\n" % (ws / "uh"))
+    (home / ".gitconfig").write_text("[include]\n\tpath = %s\n" % (home / "hooks.inc"))
+    rows = _review_rows(tmp_path, ws, [("uh/pre-commit", SCRIPT)], env={"HOME": str(home)})
+    _assert_mark(rows, "pre-commit", "git runs")
+
+
+# @scenario SC-ai-contain-r5-facts-nested
+def test_a_nested_repository_has_its_own_hooks_folder_marked(tmp_path):
+    """R2: a repository inside the workspace sets its own core.hooksPath, to a
+    folder of the outer repository (the review does not see inside the nested
+    one, git treats it as an embedded repository)."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    sub = ws / "sub"
+    _repo(sub)
+    _git(sub, "config", "core.hooksPath", "../outerhooks")
+    (ws / "outerhooks").mkdir()
+    rows = _review_rows(tmp_path, ws, [("outerhooks/pre-commit", SCRIPT)])
+    _assert_mark(rows, "pre-commit", "git runs")
+
+
+# @scenario SC-ai-contain-r5-facts-alias
+def test_an_alias_that_runs_a_script_marks_the_script(tmp_path):
+    """R3 (V12): alias.go = !./tools/a.sh"""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    (ws / "tools").mkdir()
+    _git(ws, "config", "alias.go", "!./tools/a.sh")
+    rows = _review_rows(tmp_path, ws, [("tools/a.sh", SCRIPT)])
+    _assert_mark(rows, "a.sh", "git runs")
+
+
+# @scenario SC-ai-contain-r5-facts-filter
+def test_a_filter_whose_second_word_is_a_script_marks_the_script(tmp_path):
+    """R3 (V12): filter.x.clean = sh ./tools/clean; the path is the second
+    word and is not the first."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    (ws / "tools").mkdir()
+    _git(ws, "config", "filter.x.clean", "sh ./tools/clean")
+    rows = _review_rows(tmp_path, ws, [("tools/clean", SCRIPT)])
+    _assert_mark(rows, "tools/clean", "git runs")
+
+
+# @scenario SC-ai-contain-r5-facts-unrelated
+def test_a_file_no_git_value_names_stays_unmarked(tmp_path):
+    """The control: the same folder, a file nothing names."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    (ws / "tools").mkdir()
+    _git(ws, "config", "alias.go", "!./tools/a.sh")
+    rows = _review_rows(tmp_path, ws, [("tools/b.txt", "notes\n")])
+    row = _row(rows, "b.txt")
+    assert row and "[git" not in row, "an unrelated file is marked:\n" + "\n".join(rows)
+
+
+# ---- files git ignores that a tool of yours runs: the hash record ------------------
+
+IGNORED_WORDS = "ignored by git"
+NOTES = ("notes.txt", "x\n")      # a file git does see, so the review opens even when no ignored row is made
+
+
+def _ignore(ws, *patterns):
+    """Commit a .gitignore naming @patterns."""
+    (ws / ".gitignore").write_text("".join(p + "\n" for p in patterns))
+    _git(ws, "add", ".gitignore")
+    _git(ws, "commit", "-q", "-m", "ignore")
+
+
+# @scenario SC-ai-contain-r5-hash-husky
+def test_an_ignored_hook_helper_the_run_rewrites_gets_its_row(tmp_path):
+    """husky ignores its own .husky/_; git's list of changes never shows it.
+    The record taken at the checkpoint does: the run rewrites it and the
+    review lists it, marked as a hook git runs."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _ignore(ws, ".husky/_/")
+    (ws / ".husky" / "_").mkdir(parents=True)
+    (ws / ".husky" / "_" / "h").write_text("echo old\n")
+    rows = _review_all(tmp_path, ws, [(".husky/_/h", SCRIPT), NOTES])[0]
+    row = _row(rows, ".husky/_/h")
+    assert row, "the ignored helper has no row:\n" + "\n".join(rows)
+    assert "[git runs]" in row and IGNORED_WORDS in row and "changed" in row, row
+
+
+# @scenario SC-ai-contain-r5-hash-envrc
+def test_an_ignored_envrc_the_run_makes_gets_its_row(tmp_path):
+    """A file of the table that git ignores (.envrc is usually private) and
+    that the run made: a row, marked as a file the shell runs."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _ignore(ws, ".envrc")
+    rows = _review_all(tmp_path, ws, [(".envrc", "export X=1\n"), NOTES])[0]
+    row = _row(rows, ".envrc")
+    assert row, "the ignored .envrc has no row:\n" + "\n".join(rows)
+    assert "[shell runs]" in row and IGNORED_WORDS in row and "new" in row, row
+
+
+# @scenario SC-ai-contain-r5-hash-new-place
+def test_a_hooks_folder_named_through_a_new_include_is_recorded_after_the_run(tmp_path):
+    """The run makes the file the repository's config includes, and the file
+    names an ignored folder as the hooks folder.  The folder was no place git
+    runs at the checkpoint, so the record covers the places after the run too:
+    the hook in it gets a row."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _ignore(ws, "hk/")
+    (ws / "hk").mkdir()
+    (ws / "hk" / "pre-commit").write_text("echo hook\n")
+    _git(ws, "config", "include.path", "../extra.cfg")
+    rows = _review_all(tmp_path, ws, [("extra.cfg", "[core]\n\thooksPath = hk\n"), NOTES])[0]
+    row = _row(rows, "hk/pre-commit")
+    assert row, "the hook in the new hooks folder has no row:\n" + "\n".join(rows)
+    assert "[git runs]" in row and IGNORED_WORDS in row, row
+
+
+# @scenario SC-ai-contain-r5-hash-same
+def test_an_ignored_hook_helper_the_run_leaves_alone_has_no_row(tmp_path):
+    """The control: the same ignored helper, untouched by the run."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _ignore(ws, ".husky/_/")
+    (ws / ".husky" / "_").mkdir(parents=True)
+    (ws / ".husky" / "_" / "h").write_text("echo old\n")
+    rows = _review_all(tmp_path, ws, [NOTES])[0]
+    assert not _row(rows, ".husky/_/h"), "an untouched ignored file has a row:\n" + "\n".join(rows)
+
+
+# @scenario SC-ai-contain-r5-pane-summary
+def test_the_run_end_pane_says_how_many_changed_files_your_tools_run(tmp_path):
+    """The summary line that tops the review is also said in the pane, where
+    the end of the run is read."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    line = "1 of 2 changed files are run by your tools (make 1). They are listed first."
+    rows, _, pane = _review_all(tmp_path, ws, [("Makefile", "all:\n"), NOTES], pane_words=[line])
+    assert line in " ".join(pane.split()), "the pane has no summary line:\n" + pane
+    assert _row(rows, "Makefile"), "the Makefile has no row:\n" + "\n".join(rows)
+
+
+# ---- the editor's own git and the user's filters ---------------------------------
+
+ATTRS_LINE = ("[AI] this run changed a git attributes or filter setting: "
+              "the review shows your files without your filters")
+FAILING_FILTER = ("filter.x.required", "true")
+
+
+def _tracked_dat(ws):
+    """A tracked a.dat, committed before any filter exists."""
+    (ws / "a.dat").write_text("data\n")
+    _git(ws, "add", "a.dat")
+    _git(ws, "commit", "-q", "-m", "dat")
+
+
+# @scenario SC-ai-contain-r5-attrs-file
+def test_a_run_that_adds_an_attributes_file_makes_the_review_ignore_attributes(tmp_path):
+    """The user's filter fails on any file it is asked about.  The run adds a
+    .gitattributes that sends a.dat through it and changes a.dat: the review's
+    git would run the filter.  It ignores attributes for this run, lists a.dat,
+    and says so."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _tracked_dat(ws)
+    _git(ws, "config", "filter.x.clean", "false")
+    _git(ws, "config", *FAILING_FILTER)
+    rows, txt, pane = _review_all(tmp_path, ws, [(".gitattributes", "*.dat filter=x\n"), ("a.dat", "changed\n")],
+                                  pane_words=[ATTRS_LINE])
+    assert _row(rows, "a.dat"), "the review could not list a.dat:\n" + "\n".join(rows) + "\n" + txt
+    assert ATTRS_LINE in " ".join(pane.split()), "the pane does not say attributes were ignored:\n" + pane
+    assert "runhash now steered=1" in txt, txt
+
+
+# @scenario SC-ai-contain-r5-attrs-script
+def test_a_run_that_rewrites_the_script_a_filter_names_makes_the_review_ignore_attributes(tmp_path):
+    """The attributes and the filter are the user's and stay as they are; the
+    script the filter names is rewritten by the run to fail.  The review's git
+    would run it on a.dat; it ignores attributes for this run instead."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _tracked_dat(ws)
+    (ws / "tools").mkdir()
+    (ws / "tools" / "clean").write_text("cat\n")
+    (ws / ".gitattributes").write_text("*.dat filter=x\n")
+    _git(ws, "add", ".gitattributes", "tools/clean")
+    _git(ws, "commit", "-q", "-m", "filter")
+    _git(ws, "config", "filter.x.clean", "sh ./tools/clean")
+    _git(ws, "config", *FAILING_FILTER)
+    rows, txt, _ = _review_all(tmp_path, ws, [("tools/clean", "exit 1\n"), ("a.dat", "changed\n")])
+    assert _row(rows, "a.dat"), "the review could not list a.dat:\n" + "\n".join(rows) + "\n" + txt
+    assert "runhash now steered=1" in txt, txt
+
+
+# @scenario SC-ai-contain-r5-attrs-same
+def test_a_run_that_changes_nothing_that_steers_git_leaves_the_users_attributes_on(tmp_path):
+    """The control: the run changes a.dat only.  The user's attributes and
+    filter stay in force, the trace says nothing steered git, and the pane says
+    nothing about attributes."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    _tracked_dat(ws)
+    rows, txt, pane = _review_all(tmp_path, ws, [("a.dat", "changed\n")])
+    assert _row(rows, "a.dat"), "no row for a.dat:\n" + "\n".join(rows)
+    assert "runhash now steered=0" in txt, txt
+    assert "without your filters" not in pane, pane

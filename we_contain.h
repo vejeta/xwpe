@@ -43,6 +43,22 @@
 #define WPE_CONTAIN_ENGINE_CLAUDE  1  /* the claude CLI: ANTHROPIC_*, CLAUDE_CODE_* */
 #define WPE_CONTAIN_ENGINE_COMMAND 2  /* the user's own hosted command: OPENAI_* and AIHostEnv */
 
+/* What a profile's files look like from inside its sandbox. */
+#define WPE_CONTAIN_VIEW_NONE 0   /* the engines, until their own profiles: not in namespaces */
+#define WPE_CONTAIN_VIEW_TOOL 1   /* the system, the workspace, what the user granted; an empty home */
+#define WPE_CONTAIN_VIEW_HOOK 2   /* the same, and the formatter settings of the config folder */
+#define WPE_CONTAIN_VIEW_GIT  3   /* the same, and the repository's own folders and a scratch folder */
+
+/* What its network looks like from inside. */
+#define WPE_CONTAIN_NET_NONE  0   /* not held (no namespaces) */
+#define WPE_CONTAIN_NET_OFF   1   /* only loopback, in a network namespace of its own */
+#define WPE_CONTAIN_NET_OPEN  2   /* the outside world through pasta; the host, the LAN and the link-local ranges blackholed */
+
+/* Which agent a signed commit reaches. */
+#define WPE_CONTAIN_SIGN_NONE 0
+#define WPE_CONTAIN_SIGN_SSH  1   /* the ssh agent's socket */
+#define WPE_CONTAIN_SIGN_GPG  2   /* gpg's folder and the agent's socket */
+
 /* One kind of assistant child. */
 typedef struct WpeContainProfile {
  const char *name;               /* "tool", "hook", "git", "git-commit", ... */
@@ -50,18 +66,50 @@ typedef struct WpeContainProfile {
  int keeps_ssh_agent;            /* SSH_AUTH_SOCK is kept: a commit signed with ssh */
  int path_skips_workspace;       /* PATH entries inside the workspace are dropped: an
                                     engine must never run a program the workspace planted */
- WpeChildRestPolicy rest;        /* what becomes of what its group leaves running: a
+ WpeChildRestPolicy rest;       /* what becomes of what its group leaves running: a
                                     command the model chose keeps a background job
                                     until the editor ends; the editor's own helpers
                                     leave nothing */
  WpeChildReach reach;            /* how far an end of it goes */
+ int view;                      /* WPE_CONTAIN_VIEW_*: the files it sees */
+ int net;                        /* WPE_CONTAIN_NET_*: the network it is given */
+ int signing;                    /* WPE_CONTAIN_SIGN_*: the agent a commit reaches */
+ int with_git;                   /* the command is flagged as git work: git's own data is writable
+                                    (its config, hooks and the like stay read-only); without it
+                                    every repository is read-only as a whole */
+ int facts;                      /* WPE_CONTAIN_FACTS_*: git is asked what it reads and runs; it is given
+                                    the editor's own GIT_CONFIG_* variables and no override of the hooks
+                                    folder, so its answer is the user's git's */
+ int git_form;                   /* WPE_CONTAIN_FORM_*: how the editor's own git sees the repository */
 } WpeContainProfile;
 
+/* The forms of the editor's own git (design 1.11).  In every form but the
+   hooks form the work tree is read-only, and no form has a real writable git
+   folder together with a writable work tree: in the hooks form both are shown
+   as overlays whose writes are dropped with the run. */
+#define WPE_CONTAIN_FORM_NONE   0   /* not an editor git (a command of the assistant, an engine) */
+#define WPE_CONTAIN_FORM_READ   1   /* reads, facts and the checkpoint: the git folder read-only; every write goes to the run's scratch folder */
+#define WPE_CONTAIN_FORM_COMMIT 2   /* the user's commit from the review: the git folder writable where git keeps data, and the watch looks after it; no hook runs */
+#define WPE_CONTAIN_FORM_HOOKS  3   /* the user's hooks at `c`: the workspace and the git folder are both writable in a private copy
+                                       (an overlay) that is dropped with the run; the user's hooks run as git finds them */
+
+#define WPE_CONTAIN_FACTS_NONE 0
+#define WPE_CONTAIN_FACTS_REPO 1   /* inside a repository, in the git view */
+#define WPE_CONTAIN_FACTS_USER 2   /* outside any repository: the user's own config files, listed */
+
 extern const WpeContainProfile wpe_contain_tool;          /* run_command, list_dir, grep, glob, Build & fix */
+extern const WpeContainProfile wpe_contain_tool_web;      /* the same while the web switch is on: the network is open */
+extern const WpeContainProfile wpe_contain_tool_git;      /* a command flagged as git work (with_git) */
+extern const WpeContainProfile wpe_contain_tool_web_git;  /* the same while the web switch is on */
 extern const WpeContainProfile wpe_contain_hook;          /* the post-edit hook */
 extern const WpeContainProfile wpe_contain_git;           /* the checkpoint and the review's git reads */
-extern const WpeContainProfile wpe_contain_git_commit;    /* the review's stage and commit */
+extern const WpeContainProfile wpe_contain_git_commit;    /* the review's stage and commit, with hooks off */
+extern const WpeContainProfile wpe_contain_git_hooks;     /* the user's hooks at `c`, in a private copy of the workspace and the git folder */
 extern const WpeContainProfile wpe_contain_git_commit_ssh;/* the same, signing with ssh: the agent's socket is kept */
+extern const WpeContainProfile wpe_contain_git_commit_gpg;/* the same, signing with gpg: its folder and agent are kept */
+extern const WpeContainProfile wpe_contain_git_facts;     /* the review's question to git inside a repository */
+extern const WpeContainProfile wpe_contain_git_facts_user;/* the same outside one: the user's own config files */
+extern const WpeContainProfile wpe_contain_probe;       /* the editor's own question to the system, never a user's command */
 extern const WpeContainProfile wpe_contain_cli_text;      /* the `claude -p` backend */
 extern const WpeContainProfile wpe_contain_host_claude;   /* the hosted engine, built-in argv */
 extern const WpeContainProfile wpe_contain_host_command;  /* the hosted engine, the user's command */
@@ -80,6 +128,17 @@ extern const WpeContainProfile wpe_contain_host_command;  /* the hosted engine, 
 #define WPE_CONTAIN_ENV_KEEP     "XWPE_AI_CONTAIN_ENV"        /* names every profile keeps */
 #define WPE_CONTAIN_ENV_HOST     "XWPE_AI_HOST_ENV"           /* names the host command keeps */
 #define WPE_CONTAIN_ENV_FSIZE    "XWPE_AI_CONTAIN_FSIZE"      /* the file-size limit in bytes (K, M, G) */
+#define WPE_CONTAIN_ENV_READ     "XWPE_AI_CONTAIN_READ"       /* AIContainRead: folders every namespace shows read-only */
+/* The test seam that makes the system answer with less than it has, read from
+   the environment only.  "none": no namespaces (the environment and limits
+   only), "no-pasta": no way to open the network, "naive-pid1": the sandbox
+   without the helper as its first process (the end of a command is then
+   reported the way the wrapper reports it, which the end-ladder rows catch).
+   The report names it when set. */
+#define WPE_CONTAIN_ENV_FORCE    "XWPE_AI_CONTAIN_FORCE"
+#define WPE_CONTAIN_FORCE_NONE      "none"
+#define WPE_CONTAIN_FORCE_NO_PASTA  "no-pasta"
+#define WPE_CONTAIN_FORCE_NAIVE_PID1 "naive-pid1"
 
 /* The file-size limit: large enough for a big link or a debug build, small
    enough to stop `yes > f`.  0 given by the user means no limit. */
@@ -95,6 +154,8 @@ void wpe_contain_keep_names_set(const char *names);   /* AIContainEnv, comma sep
 void wpe_contain_host_names_set(const char *names);   /* AIHostEnv, comma separated, or NULL */
 void wpe_contain_path_allow_set(const char *folders); /* AIContainPathAllow, colon separated, or NULL */
 const char *wpe_contain_path_allow_file(void);
+void wpe_contain_read_set(const char *folders);       /* AIContainRead, colon separated, or NULL */
+const char *wpe_contain_read_file(void);              /* what the file said, for saving */
 /* Why an engine's program was not found when it sits in a workspace folder
    its PATH drops: 1 and the sentence in @buf, else 0. */
 int  wpe_contain_engine_note(const WpeContainProfile *p, const char *name,
@@ -116,23 +177,279 @@ typedef struct {
  const char *credentials;        /* reachable(files) | inside(env) | none */
  char pass[96];                  /* the PASS_ENV prefixes in force, or "" */
  char refused[96];               /* the PASS_ENV prefixes the builder refused, or "" */
+ char forced[32];                /* the test seam's word when set, or "" */
+ char why[200];                  /* why the files are not held on this system (the
+                                    sysctl, the missing package), or "" */
  int held;                       /* 1 when the files and the network are both held */
+ const char *git;                /* "" | rw (git work) | ro (a repository is read-only as a whole) */
+ char dns[80];                   /* "blocked" with the first name server when every one is in a
+                                    blackholed range on the open network, else "" */
 } WpeContainReport;
+
+/* The first name server of the system when every one of them is inside the
+   ranges the open network blackholes (names then do not resolve in a
+   command); "" when a name server is reachable or none is configured. */
+int wpe_contain_dns_blocked(char *server, size_t n);
+/* What the watch after a command set aside since the last call, as lines
+   (malloc'd; NULL when nothing), and the look at commands that ended without
+   being reported (let go, time limit, the editor leaving). */
+char *wpe_contain_notes_take(void);
+/* Is the workspace (NULL: the editor's) inside a bigger repository? Git work is refused there. */
+int wpe_contain_in_outer_repo(const char *workspace);
+#define WPE_CONTAIN_OUTER_REPO_REFUSAL \
+ "[AI] git work is not available yet in a folder inside a bigger repository; read-only git still works"
+#define WPE_CONTAIN_PARTIAL_REFUSAL \
+ "[AI] git work is not available here: the workspace is larger than the editor can check for repositories."
+#define WPE_CONTAIN_REFTABLE_REFUSAL \
+ "[AI] git work is not available in this repository: it keeps its refs in a format the editor cannot check yet."
+#define WPE_CONTAIN_NO_STATE_REFUSAL \
+ "[AI] git work is not available: the editor has no state folder to keep a record of the command in."
+/* Why git work (a command flagged with_git) cannot start in the workspace
+   (NULL: the editor's): one of the four lines above, or NULL when it can.
+   Reading git still works in every case. */
+const char *wpe_contain_git_work_refusal(const char *workspace);
+/* Is the git scan of the workspace partial (a bound stopped it: repositories
+   beyond it are neither protected nor reported)? */
+int wpe_contain_git_scan_partial(const char *workspace);
+void  wpe_contain_watch_flush(void);
+/* A way into the watch's look, for the tests only: @fn runs inside the look at
+   the end of a run, while the watch holds the lease token, so a test can start
+   the watch's own git run from there.  NULL takes it out. */
+typedef void (*WpeContainWatchHook)(void *data);
+/* Look at the journals that editors which ended without their end left in the
+   state folder, once per state folder, and say what was set aside (the lines
+   come out of wpe_contain_notes_take).  Every start of an assistant command
+   does this first; the assistant's window may do it earlier, so the user
+   hears it when the editor starts. */
+void  wpe_contain_journals_replay(void);
+void  wpe_contain_watch_hook_set(WpeContainWatchHook fn, void *data);
+/* The caller is about to let the command whose shell is @pid go (Esc, the end
+   of the task, a wait that ran out): its end is on the owner's ladder with
+   nobody called back, so the look at what it left runs from the loop as soon
+   as its session is gone, not at the next start, review or exit. */
+void  wpe_contain_run_let_go(pid_t pid);
+/* The editor's own end (a quit, SIGTERM, SIGHUP): end the whole session of
+   every command still running, wait on the loop with the editor's other
+   children until wpe_contain_sessions_gone, then look at what each left. */
+void  wpe_contain_end_sessions(void);
+int   wpe_contain_sessions_gone(void);
+void  wpe_contain_finish_runs(void);
+/* The pane sentence for it, or NULL when names resolve. */
+const char *wpe_contain_dns_line(char *buf, size_t n);
 
 void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r);
 void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n);
-const char *wpe_contain_word(void);       /* the pane header's word */
+/* The pane header's word: "contained" when every command the assistant starts
+   is held, "contained (partial)" when the tools, hook and git are held and the
+   engine in use (@engine: the claude CLI or a hosted engine) is not yet,
+   "UNCONTAINED" when the commands are not held. */
+const char *wpe_contain_word(int engine);
 /* The one sentence the pane says, in the error colour, before the first
    command of a session: what is held and what is not.  Returned once; NULL
-   afterwards (and for a session that already said it). */
-const char *wpe_contain_notice_once(char *buf, size_t n);
+   afterwards (and for a session that already said it), and NULL when
+   everything @engine needs is held (the status flash says it then). */
+const char *wpe_contain_notice_once(char *buf, size_t n, int engine);
+/* The line the status row flashes at the first command of a session whose
+   profile is held: "contained: namespaces, net off".  @buf, or NULL when the
+   tool profile is not held. */
+const char *wpe_contain_flash_line(char *buf, size_t n, int web);
 void wpe_contain_notice_reset(void);      /* the tests: say it again */
+
+/* ---- lists of paths, the view of the sandbox and the wrapper's argv ------- */
+
+typedef struct WpeContainList {
+ char **v;                       /* malloc'd strings */
+ size_t n, cap;
+} WpeContainList;
+void wpe_contain_list_free(WpeContainList *l);
+/* Add @path (copied) unless it is already there.  0, or -1 out of memory. */
+int  wpe_contain_list_add(WpeContainList *l, const char *path);
+
+/* What a sandbox shows its command, every path as the command will see it.
+   The folders listed exist on this machine (a bind of a missing source would
+   stop bwrap), and the masks are only those that lie inside something bound. */
+typedef struct WpeContainView {
+ const char *bwrap;              /* the wrapper's program */
+ const char *pasta;              /* the network wrapper's program, or NULL when the network is off */
+ const char *ip;                 /* the program that blackholes routes inside pasta's namespace (OPEN) */
+ const char *helper;             /* xwpe-contain, the sandbox's first process, or NULL for none */
+ int as_pid1;                    /* the command (or the helper) is the sandbox's first process: no
+                                    init of bwrap's own between it and the editor's orders */
+ char home[WPE_PATH_SIZE];      /* the user's home folder, emptied inside, or "" */
+ char chdir[WPE_PATH_SIZE];      /* where the command starts, or "" */
+ int net;                        /* WPE_CONTAIN_NET_OFF or _OPEN */
+ WpeContainList system;          /* the system folders shown read-only */
+ WpeContainList roots;           /* the workspace: shown read-write */
+ WpeContainList grants;          /* folders the user granted for reading: read-only */
+ WpeContainList rw;              /* more read-write places (the repository's folders, a scratch folder) */
+ WpeContainList ro;              /* more read-only places (toolchains, AIContainRead, settings) */
+ WpeContainList sockets;         /* a socket, bound read-write (the signing agent) */
+ WpeContainList overlays;        /* git folders shown as read-only with a private upper layer: a write (a filter's
+                                    own store, as git-lfs keeps) lands in the upper and is dropped with it */
+ WpeContainList overlay_uppers;  /* the upper layer of each overlay, same order */
+ WpeContainList overlay_works;   /* the work folder of each overlay, same order */
+ WpeContainList mask_dirs;       /* folders replaced by an empty one, after everything else */
+ WpeContainList mask_files;      /* files replaced by an empty one, after everything else */
+ char home_name[WPE_PATH_SIZE];  /* the home as the process names it, when that is a link to v->home */
+ WpeContainList mask_probe;     /* the real paths the masks hide, read once for the place gate */
+ int mask_probe_made;
+ WpeContainList links;           /* names recreated as links after the masks ... */
+ WpeContainList link_targets;    /* ... to these places, in the same order */
+ unsigned uid, gid;              /* the user's own numbers inside (0: not asked for) */
+ int narrowed;                   /* PATH links shown as the program file alone */
+ char room[WPE_PATH_SIZE];       /* a git view: the room of this start ("" for any other view) */
+ int room_used_before;           /* ... and whether an earlier start had already been given it */
+ WpeContainList rooms_ro;        /* ... and the stores and held rooms it was given to read, by room folder */
+ unsigned hook_caches;           /* the hooks' form: one bit for each cache of the table that was shown to it */
+} WpeContainView;
+void wpe_contain_view_free(WpeContainView *v);
+
+/* The vector that runs @program inside @v: NULL-terminated, each string
+   malloc'd (free with wpe_contain_env_free).  The order is the one the masks
+   need: the system, a private /tmp, /var/tmp and /run, an empty home, the
+   workspace, the granted folders, the read-write and read-only places, and
+   last every mask, so a workspace that is the home folder still hides what
+   the table hides.  NULL on out of memory. */
+char **wpe_contain_ns_argv(const WpeContainView *v, char *const *program);
+
+/* What this system can give.  Probed at the first assistant command of the
+   session and kept; asked again when bwrap or pasta changed on disk. */
+typedef struct WpeContainSystem {
+ int namespaces;                 /* a sandbox of user, pid, ipc, uts and network namespaces starts */
+ int pasta;                      /* pasta can give a network namespace the outside world */
+ int supervised;                 /* the helper is there: the sandbox ends as it should */
+ int naive_pid1;                 /* the test seam: the command is the first process, without the helper */
+ char bwrap[WPE_PATH_SIZE];
+ char pasta_path[WPE_PATH_SIZE];
+ char helper[WPE_PATH_SIZE];
+ char ip_path[WPE_PATH_SIZE];    /* the program that blackholes routes for the open network */
+ char why[200];                  /* what is missing, as a sentence, or "" */
+} WpeContainSystem;
+void wpe_contain_system(WpeContainSystem *s);
+void wpe_contain_system_forget(void);     /* the tests: probe again */
+
+/* The folders the assistant is working in and the read-only ones the user
+   granted: the assistant's own state, given here because this file links
+   without it.  @fn returns the number of folders and a malloc'd array of
+   malloc'd paths in @dirs. */
+typedef int (*WpeContainGrantsFn)(char ***dirs);
+void wpe_contain_grants_set(WpeContainGrantsFn fn);
+/* The folder the checkpoint and the review work in, besides the one the editor
+   was started in; NULL or "" for none. */
+void wpe_contain_root_set(const char *dir);
+/* The name of the next record the editor keeps for a later editor to replay (we_journal.h), below the
+   state folder's watch folder: "<prefix><pid>-<n>".  0, or -1 with no state folder or no room. */
+int wpe_contain_journal_path(const char *prefix, char *out, size_t n);
+/* ---- the rooms: one private folder per start of the editor's own git ----------------------
+
+   A room is a folder `<run>/rooms/r.XXXXXX` (0700) with three siblings, none inside
+   another: `in/` (the editor writes it before the start; the start sees it
+   read-only), `out/` (the start writes it; the editor reads the answer from it) and
+   `layers/<k>/upper`, `layers/<k>/work` (the kernel's, for overlay k; never shown to
+   the start, only given to the sandbox's --overlay as host paths).  Its root is
+   never bound.  A git start has exactly one writable folder of the editor's own:
+   the `out/` of its room.  Everything else it is given of the editor's is read-only.
+
+   START: made for one start, dropped after that start was reaped and its answer read.
+   STORE: a start room that was sealed: its `out/` is read-only to every later start.
+   HELD: a room only the editor writes (its `in/`), shown read-only to several starts. */
+typedef enum { WPE_ROOM_START, WPE_ROOM_STORE, WPE_ROOM_HELD } WpeRoomKind;
+typedef struct {
+ char path[WPE_PATH_SIZE];       /* the room's real path, "" when it is not made */
+ WpeRoomKind kind;
+ int used;                       /* a start was given this room (a START room is given to one) */
+ int journal;                    /* a record of the room is on the disk */
+ int layers;                     /* how many overlays made their layers in it */
+} WpeContainRoom;
+
+#define WPE_ROOM_DROP_MAX 200000     /* the most entries a drop removes; past it the room stays */
+/* A test's way to lower that bound (0 or less puts it back), so the room that stays can be made
+   with a few files.  Nothing of the editor calls it. */
+void wpe_contain_drop_bound_set(long entries);
+
+/* Make a room of @kind (START or HELD) under the run folder; its record is on the disk
+   before this returns.  0, or -1 with errno. */
+int  wpe_contain_room_make(WpeContainRoom *r, WpeRoomKind kind);
+/* The path of the file or folder @leaf (one name, or "" for the folder itself) in `in/`
+   or in `out/`.  0, or -1 when the name is not one. */
+int  wpe_contain_room_in(const WpeContainRoom *r, const char *leaf, char *buf, size_t n);
+int  wpe_contain_room_out(const WpeContainRoom *r, const char *leaf, char *buf, size_t n);
+/* Write @len bytes as `in/<leaf>`, whole or not at all.  Refused once a START room was used
+   by a start, and always after a seal.  0, or -1. */
+int  wpe_contain_room_write_in(WpeContainRoom *r, const char *leaf, const void *bytes, size_t len);
+/* Make an empty folder `in/<leaf>` (same rule as above), or `out/<leaf>` for the start to write in. */
+int  wpe_contain_room_in_folder(WpeContainRoom *r, const char *leaf);
+int  wpe_contain_room_out_folder(WpeContainRoom *r, const char *leaf);
+/* The entries a staged tree is written through; each refuses a room that is not HELD, and each
+   works below a folder descriptor with no link followed.  @rel_dir is relative to `in/`: "" is
+   `in/` itself, and a component that is empty, "." or ".." (or a leading or trailing slash)
+   refuses the call.  _in_dir opens `in/<rel_dir>` and makes the missing folders on the way, mode
+   0755; the caller closes the descriptor.  _in_copy makes @name as a new file of @mode holding
+   what is left of @from_fd; _in_put replaces @name whole with the bytes; _in_link makes @name a
+   link to @target.  A name that exists is refused by _copy and _link.  0, or -1. */
+int  wpe_contain_room_in_dir(WpeContainRoom *r, const char *rel_dir, int *dirfd);
+int  wpe_contain_room_in_copy(WpeContainRoom *r, int dirfd, const char *name, int from_fd, mode_t mode);
+int  wpe_contain_room_in_put(WpeContainRoom *r, int dirfd, const char *name, const void *bytes, size_t len, mode_t mode);
+int  wpe_contain_room_in_link(WpeContainRoom *r, int dirfd, const char *name, const char *target);
+/* A START room whose start was reaped becomes a STORE: its layers are dropped, its `out/` stays,
+   read-only to every later start.  0, or -1 (the room is then left as it is; also -1 for a room
+   whose start the owner has not seen over yet: a busy room is never sealed). */
+int  wpe_contain_room_seal(WpeContainRoom *r);
+/* Drop the room: remove it and its record.  A room whose start has not been seen over by the
+   owner is busy and is not removed now: the handle is cleared, the drop is owed, and the room
+   goes when that start's run ends, so whoever drops need not know whether the start is over.
+   A room that cannot be removed stays on the disk with its record for a later editor to drop,
+   its place in the editor's table is free, and one line says so at once.  Safe on a room that
+   was never made. */
+void wpe_contain_room_drop(WpeContainRoom *r);
+/* The editor's end: drop every room this editor made and did not drop. */
+void wpe_contain_rooms_drop_all(void);
+/* What the next start of the editor's git is given: its own START room (written), and the
+   NULL-ended list of STORE and HELD rooms it may read.  A git start given nothing is refused. */
+void wpe_contain_start_gives(WpeContainRoom *room, const WpeContainRoom *const *read_only);
+/* The word of the check that refused the last view (for the tests and the trace), or "". */
+const char *wpe_contain_refusal_word(void);
+/* The last word on the writable places of a git view (see contain_check_git_writable).  Exposed so
+   the unit test can hand it a view with one bad line.  0, or -1 with the word set. */
+int  wpe_contain_view_check_git_writable(const WpeContainView *v, const WpeContainProfile *p);
+/* The user's own config files git listed (and what they include): shown read-only
+   to the next git-facts run, so it reads what the user's git reads.  NULL or 0: none. */
+void wpe_contain_facts_files_set(const char *const *files, size_t n);
+/* The editor's own state folder (saved conversations), which no profile shows. */
+void wpe_contain_state_set(const char *dir);
+
+/* The attributes of the editor's own git.  Normally the editor's git uses the
+   attributes and filters the user set up, so what it shows is what the user's
+   git shows.  When a run of the assistant changed an attributes file or a
+   filter, diff or merge setting, a filter could name a script that the run
+   wrote, and the editor's git would run it while it lists the run's work.  For
+   that run every git the editor starts ignores the attributes: it reads them
+   from an empty tree, takes no global or system attributes file, and the
+   diffs it asks for use no external diff or text conversion.  The one place
+   that builds the git environment owns the setting; the review turns it on
+   when it finds the change, and the next checkpoint turns it off. */
+void wpe_contain_git_attrs_ignore(int on);
+int wpe_contain_git_attrs_ignored(void);
+/* The words that put before one git command make it ignore attributes (the empty attribute source, no
+   system attributes), for a line that must hash a file as the bytes it holds: the hooks' line reads what
+   the hooks left so.  The line sets $ET to its repository's empty tree first (its hash is not always
+   sha1's).  The one place the words are spelled is we_contain.c. */
+const char *wpe_contain_git_noattr_words(void);
+/* The user's commit hooks at the review's `c` run only in the hooks form
+   (WPE_CONTAIN_FORM_HOOKS): a private copy of the workspace and of the git
+   folder that is dropped with the run, so nothing a hook writes reaches the
+   real ones.  Every other git of the editor, the commit that follows
+   included, is told core.hooksPath=/dev/null, so no hook runs. */
+/* The words a `git diff` of the editor takes for that: "" normally. */
+const char *wpe_contain_git_diff_flags(void);
 
 /* What a prepared child carries, and what frees it. */
 typedef struct {
  WpeChildContain child;          /* what wpe_child_start reads; first member */
  char **vec;                     /* the environment, NULL-terminated, each string owned */
  char *prog;                     /* the resolved program path, owned */
+ char **wrap;                    /* the sandbox's wrapper vector, or NULL */
+ char *wrapper;                  /* the wrapper's program, owned, or NULL */
  char refusal[WPE_CONTAIN_NOTE_MAX]; /* storage of child.refusal when the start is refused */
 } WpeContainPlan;
 
@@ -153,6 +470,22 @@ char *wpe_contain_resolve(const char *name, const char *path);
    @workspace).  malloc'd. */
 char *wpe_contain_path_make(const WpeContainProfile *p, const char *path,
                             const char *workspace);
+
+/* The git program every git of the editor's own runs: found once along the
+   editor's PATH without any folder a command can write (and its own real
+   path outside every such folder), kept by device, inode, status-change time
+   and size, and looked at again at each call: a replacement, a rewrite in
+   place, or a writable place that now holds it (the editor's folder, the
+   checkpoint's folder or git's scratch folder moved) is refused.  Writes the
+   absolute path to @out and returns 0; returns -1 when there is none (or it
+   changed). */
+int wpe_contain_git_program(char *out, size_t n);
+/* Forget the pinned git, so the next call looks for one again along the
+   editor's PATH (a test, or an editor whose PATH was changed on purpose). */
+void wpe_contain_git_pin_forget(void);
+/* The sentence that says no such git exists (the checkpoint and the review are off). */
+#define WPE_CONTAIN_NO_GIT_LINE \
+ "[AI] no git outside the workspace was found on your PATH: the checkpoint and the review are off."
 
 /* Prepare @plan for @p and the start @spec describes (argv, cwd).  0, or -1
    with errno (ENOMEM). */

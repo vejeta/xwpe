@@ -77,6 +77,24 @@ def _pids_from(path):
     return [int(w) for w in path.read_text().split()]
 
 
+def _tool_pid(path):
+    """The host PID of the process the editor started for the tool command: the
+    number in the trace line `agent tool pid=` that follows the command's own
+    `agent tool=run_command` line (the checkpoint's git is traced the same way,
+    earlier).
+
+    A tool command runs in a sandbox with a PID namespace of its own, so the
+    `$$` it writes names another process (inside a namespace the shell is
+    number 2, and 2 on the host is the kernel's thread daemon): a test that
+    signals or asks about a PID a sandbox wrote would be talking about the
+    wrong process.  The editor's trace names the one it started, which leads
+    the command's session and ends with it."""
+    text = _trace(path)
+    at = text.rfind("agent tool=run_command")
+    m = re.search(r"agent tool pid=(\d+)", text[at:]) if at >= 0 else None
+    return int(m.group(1)) if m else None
+
+
 def _alive(pid):
     """Is the process `pid` running?  Only ever asked for a PID a stand-in
     wrote.  An ended process pytest has adopted and not yet collected (a
@@ -162,7 +180,7 @@ def test_a_tool_command_that_ignores_sigterm_ends_at_the_deadline_plus_the_grace
             s.key("wait for it"); s.key("\r", delay=0.2)
             started = _wait_file(s, pidf, START_LIMIT_S)
             t0 = time.time()
-            pid = _pids_from(pidf)[0] if started else None
+            pid = _tool_pid(trace) if started else None
             menu_s = _seconds_until_menu(s)
             s.key(ESC, delay=0.4)                      # closes the menu, not the run
             told = _wait_trace(s, trace, TIMED_OUT_TRACE,
@@ -200,7 +218,7 @@ def test_esc_during_a_tool_command_ends_it_and_the_turn(tmp_path):
             s.key(ALT.AI); s.key("g")
             s.key("wait for it"); s.key("\r", delay=0.2)
             started = _wait_file(s, pidf, START_LIMIT_S)
-            pid = _pids_from(pidf)[0] if started else None
+            pid = _tool_pid(trace) if started else None
             menu_s = _seconds_until_menu(s)
             s.key(ESC, delay=0.4)                      # closes the menu
             s._drain(0.2)

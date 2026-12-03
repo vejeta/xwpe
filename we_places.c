@@ -195,6 +195,38 @@ int wpe_config_dir(char *buf, size_t n)
  return places_below_base(PLACES_XDG_CONFIG_ENV, PLACES_CONFIG_BELOW_HOME, buf, n);
 }
 
+/* The four XDG base folders: the variable that moves each, and where it is below a home when unset. */
+static const struct { const char *env; const char *below; } places_xdg_bases[WPE_XDG_BASES] = {
+ { PLACES_XDG_CONFIG_ENV, PLACES_CONFIG_BELOW_HOME }, { "XDG_DATA_HOME", ".local/share" },
+ { PLACES_XDG_STATE_ENV, PLACES_STATE_BELOW_HOME }, { "XDG_CACHE_HOME", ".cache" }
+};
+
+/**
+ * wpe_xdg_base - One of the four XDG base folders a home keeps its programs' data in.
+ * @which: WPE_XDG_CONFIG, WPE_XDG_DATA, WPE_XDG_STATE or WPE_XDG_CACHE;
+ * @home: the home to look below, or NULL for none; @use_env: take the base
+ * from its variable first when that is absolute (the process's own home);
+ * @buf/@n: receive it.
+ * Return: 0, or -1 when there is none or it does not fit.
+ *
+ * The sandbox refuses to show a folder that holds one of these, so that a
+ * shell's history, an application's tokens or a keyring stay out of a command's
+ * view whether or not their folder is named in a list.
+ */
+int wpe_xdg_base(int which, const char *home, int use_env, char *buf, size_t n)
+{
+ const char *base;
+
+ if (which < 0 || which >= WPE_XDG_BASES)
+  return -1;
+ base = use_env ? getenv(places_xdg_bases[which].env) : NULL;
+ if (places_is_absolute(base))
+  return wpe_path_copy(buf, n, base);
+ if (!places_is_absolute(home))
+  return -1;
+ return wpe_path_join(buf, n, home, places_xdg_bases[which].below);
+}
+
 /** wpe_run_dir_set - Name the private folder this run made at its start. */
 void wpe_run_dir_set(const char *path)
 {

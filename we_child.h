@@ -110,6 +110,13 @@ typedef struct WpeChildContain {
  int core_zero;                  /* RLIMIT_CORE 0: a killed program leaves no dump */
  int no_new_privs;               /* the system is told the child may never gain privileges */
  const char *refusal;            /* not NULL: the start is refused and this is said */
+ char *const *argv;              /* not NULL: what the exec is given instead of the
+                                    spec's argv, the sandbox's wrapper around it */
+ int supervised;                 /* the child runs under the sandbox's helper: its
+                                    standard input is a socket pair the editor holds
+                                    the other end of (we_contain_proto.h), so a polite
+                                    end reaches the command and its exact wait
+                                    status comes back */
 } WpeChildContain;
 
 typedef struct {
@@ -205,6 +212,9 @@ typedef struct {
 #define WPE_CHILD_REFUSE_UNSAID_TEXT \
  "not started: a program the editor starts must say what becomes of what it leaves running"
 void wpe_child_trace_set(void (*trace)(const char *line));
+/* One line of the containment owner (we_contain.c) into the same trace and the same status row. */
+void wpe_child_trace_note(const char *line);
+void wpe_child_say_note(const char *line);
 
 typedef struct {
  int pid;                        /* 0 once ended and reported */
@@ -213,6 +223,9 @@ typedef struct {
  int end_stage;                  /* WPE_CHILD_END_*: the ladder, on the owner's one timer */
  long end_due_ms;                /* when the ladder's next step is due */
  int leads_group;                /* signals go to -pid */
+ int ctl_fd;                      /* a supervised child: the editor's end of the socket
+                                    pair to the helper, or WPE_CHILD_NO_FD; closed
+                                    when the end is reported or the child given up */
  int killed_by_end;              /* wpe_child_end sent it SIGKILL: an end that
                                     status 137 then reports is the editor's;
                                     kept after the report, until the next
@@ -236,6 +249,8 @@ void wpe_child_rest_end(int id, int polite_sig);
 void wpe_child_rest_end_all(int polite_sig);
 int  wpe_child_rest_gone(int id);
 void wpe_child_rest_look(void);
+int  wpe_child_group_gone(int pgid);
+int  wpe_child_process_exists(long long pid);
 void wpe_child_end_named(int pid, int polite_sig);
 int  wpe_child_wake_fd(void);
 void wpe_child_release(WpeChild *c);
@@ -258,6 +273,11 @@ int  wpe_child_probe(char *const argv[], char *out, size_t max,
                      long deadline_ms, int *status, const char *what);
 int  wpe_child_run_to_file(char *const argv[], const char *path,
                            long deadline_ms, int *status, const char *what);
+/* The same for a command of the editor's own that asks the system what it can
+   hold, started as an assistant child under @contain (only we_contain.c). */
+int  wpe_child_probe_contained(const WpeChildContain *contain, char *const argv[],
+                               char *out, size_t max, long deadline_ms, int *status,
+                               const char *what);
 /* The same, for a command a start plan describes (we_startplan.c calls
    these): the plan travels in the child's spec. */
 int  wpe_child_capture_plan(const struct WpeStartPlan *plan, char *const argv[], char *out,

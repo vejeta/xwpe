@@ -5156,6 +5156,52 @@ static void test_a_revert_with_no_recorded_mode_keeps_the_files_own_bits(void)
  chk_int("no backup is made", mode_of("p.bak"), -1);
 }
 
+/* @scenario SC-ai-contain-d185-apply-write-held-folder */
+/* A file named in a folder the caller holds open is written into that folder, whatever the folder's name
+   leads to afterwards: no part of the way is looked up again.  A name that was free must be made by the
+   write itself, and one that is taken since is left as it is. */
+static void test_a_file_is_written_into_the_folder_the_caller_holds(void)
+{
+ WpeWriteExpect free_name, taken;
+ WpeWriteOutcome o;
+ char held[512], moved[512], other[512], link[512], buf[256];
+ int rootfd, fd;
+
+ make_dir();
+ path_of(held, sizeof held, "gen");
+ path_of(moved, sizeof moved, "gen.real");
+ path_of(other, sizeof other, "outside");
+ chk_int("the folder", mkdir(held, 0755), 0);
+ chk_int("the outside folder", mkdir(other, 0755), 0);
+ rootfd = open(dir, O_RDONLY | O_DIRECTORY);
+ fd = wpe_write_folder_open(rootfd, "gen");
+ chk_int("the folder is opened", fd >= 0, 1);
+ chk_int("a folder that is not there is not opened", wpe_write_folder_open(rootfd, "nope"), -1);
+ rename(held, moved);
+ link[0] = '\0';
+ snprintf(link, sizeof link, "%s", held);
+ chk_int("the folder is swapped for a link", symlink(other, link), 0);
+ chk_int("a link is not entered", wpe_write_folder_open(rootfd, "gen"), -1);
+ memset(&free_name, 0, sizeof free_name);
+ free_name.judged = 1;
+ chk_int("written into the held folder", wpe_write_restore_text_at(fd, "x.c", "text\n", 5, WPE_WRITE_NO_RECORDED_MODE,
+                                                                   NULL, &free_name, &o), 0);
+ chk_int("nothing went through the link", access(link, F_OK) == 0 && get_file("outside/x.c", buf, sizeof buf)[0] == '\0', 1);
+ chk_has("the held folder has the text", get_file("gen.real/x.c", buf, sizeof buf), "text\n");
+ chk_int("the name is taken now: refused", wpe_write_restore_text_at(fd, "x.c", "again\n", 6, WPE_WRITE_NO_RECORDED_MODE,
+                                                                     NULL, &free_name, &o), -1);
+ chk_has("the file the name holds is left as it is", get_file("gen.real/x.c", buf, sizeof buf), "text\n");
+ memset(&taken, 0, sizeof taken);
+ chk_int("with no look to hold it to, the root's own name is written", wpe_write_restore_text_at(rootfd, "t.c", "q\n", 2,
+         WPE_WRITE_NO_RECORDED_MODE, NULL, &taken, &o), 0);
+ chk_has("and holds the text", get_file("t.c", buf, sizeof buf), "q\n");
+ chk_int("a file of the held folder is removed", wpe_write_unlink_at(fd, "x.c"), 0);
+ chk_int("and is gone", access(moved, F_OK) == 0 && get_file("gen.real/x.c", buf, sizeof buf)[0] == '\0', 1);
+ chk_int("a name that is not there is no failure", wpe_write_unlink_at(fd, "x.c"), 0);
+ close(fd);
+ close(rootfd);
+}
+
 /* @scenario SC-write-owner-H2a-13: what the assistant is told.  A save that
    worked but could not keep a bit gives the clause that follows "written, but",
    and one that kept everything gives none; a failure gives the owner's
@@ -6931,6 +6977,7 @@ int main(void)
  test_a_link_at_the_name_is_refused_and_named();
  test_a_revert_puts_back_a_before_image_that_holds_a_nul_byte();
  test_a_revert_with_no_recorded_mode_keeps_the_files_own_bits();
+ test_a_file_is_written_into_the_folder_the_caller_holds();
  test_the_assistants_sentences_say_a_lost_bit_and_keep_no_window_text();
  test_a_file_that_has_the_windows_inode_number_is_asked_about();
  test_a_write_with_no_one_to_ask_refuses_a_file_with_the_windows_number();

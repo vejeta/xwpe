@@ -136,15 +136,22 @@ int          wpe_ai_project_max_from_text(const char *text);
  * given (we_contain.h): its environment, its limits.  A caller names its kind
  * by the function it calls; there is no face that takes none.
  *   _git:         the checkpoint's and the review's git reads and reverts;
- *   _git_commit:  the review's stage and commit; @ssh_signing keeps the
- *                 agent's socket for a commit signed with ssh;
+ *   _git_commit:  the review's stage and commit, hooks off; @signing
+ *                 (WPE_CONTAIN_SIGN_*) shows the agent a signed commit
+ *                 reaches: the ssh agent's socket, or gpg's folder and agent;
+ *   _git_hooks:   the user's hooks at `c`, in a private copy;
  *   _hook:        the post-edit hook.
  * The _status faces also hand back the command's exit status (0 = success, a
  * shell-style 128+signal when it was killed, 127 when it could not start),
  * for a caller that must know whether the command did its job. */
 char *wpe_ai_run_capture_git(const char *cmd);
 char *wpe_ai_run_capture_git_status(const char *cmd, int *status);
-char *wpe_ai_run_capture_git_commit_status(const char *cmd, int *status, int ssh_signing);
+/* The review's question to git, what it reads and runs: a short time limit, and
+ * no override of the hooks folder.  @user_files: 1 outside any repository, to list
+ * the user's own config files; 0 inside one, in the git view. */
+#define WPE_AI_FACTS_TIMEOUT_S 10
+char *wpe_ai_run_capture_git_facts_status(const char *cmd, int *status, int user_files);
+char *wpe_ai_run_capture_git_commit_status(const char *cmd, int *status, int signing);
 char *wpe_ai_run_capture_hook_status(const char *cmd, int *status);
 /* Append the "(output cut at N bytes)" line to a result that was cut at
  * WPE_AI_TOOL_OUT_MAX.  Takes the malloc'd result and its length; returns the
@@ -173,10 +180,27 @@ int   wpe_ai_shell_quote_whole(char *dst, size_t sz, const char *src);
  * could not be started (nothing runs, @done never comes). */
 typedef struct wpe_ai_capture wpe_ai_capture;
 typedef void (*wpe_ai_captured_fn)(char *result, int status, int timed_out, void *ud);
-wpe_ai_capture *wpe_ai_capture_start_tool(const char *cmd, int timeout_s,
+wpe_ai_capture *wpe_ai_capture_start_tool(const char *cmd, int timeout_s, int with_git,
                                           wpe_ai_captured_fn done, void *ud);
 /* Esc or the task's end: the command is ended, @done never comes. */
 void  wpe_ai_capture_cancel(wpe_ai_capture *c);
+
+/* The waiting box (we_ai_ui.c): the title, one body row and the key row on the border, three rows in all.
+ * It reads no key.  The caller says the body again as it changes, lays the box out again after a resize
+ * and closes it, which puts the saved screen back.  open returns NULL when memory is short. */
+struct wpe_ai_wait_box;
+struct wpe_ai_wait_box *wpe_ai_wait_box_open(struct FNST *f, const char *title, const char *body, const char *hint);
+void wpe_ai_wait_box_say(struct wpe_ai_wait_box *b, const char *body);
+void wpe_ai_wait_box_relayout(struct wpe_ai_wait_box *b);
+void wpe_ai_wait_box_close(struct wpe_ai_wait_box *b);
+
+/* The user's hooks at `c`, in a private copy (see _git_hooks above), run on the loop as a tool step is.
+ * Its output is kept as a ring of the LAST WPE_AI_HOOK_SAID_MAX bytes and never written to the disk;
+ * @done gets those bytes whatever the end (a timeout keeps them too, timed_out says it).  The bytes that
+ * fell out of the ring are WPE_AI_HOOK_SAID_MAX's complement, said by wpe_ai_capture_dropped() inside @done. */
+#define WPE_AI_HOOK_SAID_MAX (256 * 1024)
+wpe_ai_capture *wpe_ai_capture_start_hooks(const char *cmd, int timeout_s, wpe_ai_captured_fn done, void *ud);
+size_t wpe_ai_capture_dropped(void);
 
 /* Effective config (defaults baked in so an EMPTY config file just works).
  * Persisted in the Programming section as AIBackend/AIEndpoint/AIModel and
@@ -396,9 +420,15 @@ int   wpe_ai_stream_had_error(wpe_ai_stream *st);
 void  wpe_ai_stream_free(wpe_ai_stream *st);
 
 /* ----- line diff (we_ai_diff.c) ----------------------------------------- */
-/* Unified-style line diff of a -> b (space/-/+ prefixes).  Malloc'd; NULL on
- * allocation failure.  Editor-free (unit-testable). */
+/* Unified-style line diff of a -> b (space/-/+ prefixes).  A last line that has
+ * no newline on one side and has one on the other is a changed line, and the
+ * side that lacks it is followed by git's own row "\ No newline at end of
+ * file".  Malloc'd; NULL on allocation failure.  Editor-free (unit-testable). */
 char *wpe_ai_diff(const char *a, const char *b);
+
+/* Does wpe_ai_diff give up on a and b (too many lines to compare), answering one summary
+ * line instead of the changed lines?  The line counts of both texts are given back. */
+int wpe_ai_diff_is_large(const char *a, const char *b, int *old_lines, int *new_lines);
 
 /* Split text into its lines, the '\n' removed; a last line without '\n' still
  * counts.  *lines is a malloc'd array of malloc'd strings, the same shape as a
@@ -552,6 +582,17 @@ void  wpe_ai_scope_grant_withdraw(int i);
  * grants and the persistent roots), as a NULL-terminated malloc'd array of
  * malloc'd paths (free with wpe_ai_free_list(list, n)); returns the count. */
 int   wpe_ai_scope_read_dirs(char ***out);
+/* Tell the containment owner what only the assistant's workspace code knows:
+   the folders the user granted for reading and the editor's own state folder,
+   which a sandbox never shows.  Called before every command the assistant
+   starts. */
+void  wpe_ai_contain_places_register(void);
+/* The replay of an apply of the hooks' changes that an editor left in the middle (we_journal.h's
+   record kind `apply`), and the folder this editor works in, which it must be told before the records
+   are looked at: an apply made in another folder is kept for the editor started there. */
+int   wpe_ai_apply_replay(const char *path, char *text, size_t len,
+                          void (*say)(const char *line, void *data), void *data);
+void  wpe_ai_apply_replay_workspace(struct FNST *f);
 /* The directory a "Yes for this folder" answer grants for a path that was
  * read: the place the path leads to when it is a directory, else the one that
  * holds it ("" when the path cannot be followed). */

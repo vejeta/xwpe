@@ -49,6 +49,9 @@ void wpe_render_cairo_start_threads(void);
 #include "attrb.h"
 #include "progr.h"
 #include "we_fdloop.h"
+#ifdef WPE_AI
+#include "we_contain.h"
+#endif
 #include "we_dap.h"
 #include "we_startplan.h"
 #include "we_keymap.h"
@@ -1163,7 +1166,12 @@ static void e_err_save_report(void)
 static int e_exit_children_gone(void)
 {
  extern int e_d_dap_all_closed(void);
+#ifdef WPE_AI
 
+ /* the sessions of the assistant's commands, ended just before the wait */
+ if (!wpe_contain_sessions_gone())
+  return(0);
+#endif
  return(e_d_dap_all_closed() && wpe_child_ending() == 0);
 }
 #endif
@@ -1197,6 +1205,13 @@ static void e_exit_teardown(void)
  e_d_dap_end_at_exit();
  e_d_end_at_exit();
  e_lsp_ui_shutdown();
+#ifdef WPE_AI
+ {
+  /* A command of the assistant that is still running: its whole session
+     is ended now, and the wait below includes it. */
+  wpe_contain_end_sessions();
+ }
+#endif
  if (!e_exit_children_gone())
   wpe_fd_end_wait(e_exit_children_gone, E_EXIT_CHILDREN_MAX_MS);
 #endif
@@ -1210,6 +1225,17 @@ static void e_exit_teardown(void)
     name another group by now, is never signalled. */
  wpe_child_rest_look();
  wpe_child_end_from_handler();
+#ifdef WPE_AI
+ {
+  /* A command of the assistant that was still running: the look at what it
+     left in git's own places runs before the editor is gone.  A signal's end
+     leaves by raising the signal, so no exit handler would do it.  (Without
+     a debugger build there was no wait above: the sessions are ended here.) */
+  wpe_contain_end_sessions();
+  wpe_contain_finish_runs();
+  wpe_contain_rooms_drop_all();      /* every start is over: the private copies go before the run's folder does */
+ }
+#endif
  (*WpeDisplayEnd)();
 }
 

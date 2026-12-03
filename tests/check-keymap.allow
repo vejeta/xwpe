@@ -28,7 +28,10 @@ we_ai_ui.c:ai_agent_read_yes_no:* 3 dialog field editing
 we_ai_ui.c:ai_box_key_decision:* 2 dialog field editing
 we_ai_ui.c:ai_compose_run:* 1 dialog field editing
 we_ai_ui.c:ai_consent_gate:* 4 dialog field editing
-we_ai_ui.c:ai_diff_box_show:* 5 dialog field editing
+we_ai_ui.c:ai_diff_box_show:* 1 dialog field editing
+we_ai_ui.c:ai_box_scroll_key:* 6 dialog field editing
+we_ai_ui.c:ai_box_answer_of:* 1 dialog field editing
+we_ai_ui.c:wpe_ai_box_ask:* 2 dialog field editing
 we_ai_ui.c:ai_in_paste_break:* 1 dialog field editing
 we_ai_ui.c:ai_menu_run_dropdown:* 1 dialog field editing
 we_ai_ui.c:ai_opt_save_provider_as:* 1 dialog field editing
@@ -41,8 +44,12 @@ we_ai_ui.c:e_ai_pick:* 5 dialog field editing
 we_ai_ui.c:ai_mp_key:* 1 dialog field editing
 we_ai_ui.c:ai_pick_move:* 4 dialog field editing
 we_ai_ui.c:e_ai_prompt:* 10 dialog field editing
-we_ai_ws.c:ws_review_answer:* 2 dialog field editing
+we_ai_ws.c:ws_review_answer:* 1 dialog field editing
+we_ai_ws.c:ws_review_commit:* 1 dialog field editing
 we_ai_ws.c:ws_ask_file_by_file:* 2 AI pane text keys
+we_ai_ws.c:ws_hook_ask_each:* 1 AI pane text keys
+we_ai_ws.c:ws_hook_wait_keys:WPE_ESC 1 the cancel key has its own owner
+we_ai_ws.c:ws_hook_wait_keys:WPE_RESIZE 1 not yet in the table, context hooks wait (K-d1)
 we_ai_ui.c:wpe_ai_pane_browse_key:* 4 AI pane text keys
 we_ai_ckrec.c:wpe_ckrec_header:* 2 AI pane text keys
 we_block.c:e_blck_read:* 1 dialog field editing

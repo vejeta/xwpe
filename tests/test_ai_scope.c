@@ -312,17 +312,51 @@ static void remove_hooks_trees(void)
  for (i = 0; dirs[i]; i++) { under_base(p, sizeof p, dirs[i]); rmdir(p); }
 }
 
-/* The folder core.hooksPath names is protected as git's own folder is,
-   read from the config without running git. */
+static void rmdir_under_base(const char *rel)
+{
+ char p[PATH_ROOM];
+ under_base(p, sizeof p, rel);
+ rmdir(p);
+}
+
+/* A stand-in for git: the answer it gives for a repository's work tree, by the
+   name of the folder.  "hk" runs its hooks from hk/tools/hooks, "hw" from
+   hw/common/hk, "ws" and the others run nothing outside .git, and "bad" is a
+   repository git could not be asked about.  The scope reads no config file of
+   its own: whatever this says is the answer. */
+static int stand_in_for_git(const char *rroot, const char *rpath)
+{
+ const char *name = strrchr(rroot, '/');
+ name = name ? name + 1 : rroot;
+ if (strcmp(name, "bad") == 0) return -1;
+ if (strcmp(name, "hk") == 0) return strstr(rpath, "/hk/tools/hooks") != NULL;
+ if (strcmp(name, "hw") == 0) return strstr(rpath, "/hw/common/hk") != NULL;
+ return 0;
+}
+
+/* The folder git says it runs hooks from is protected as git's own folder is,
+   whatever config said so; a repository git cannot be asked about asks for
+   every write, never lets one through. */
 static void hooks_path_cases(void)
 {
  build_hooks_trees();
- expect_in("the folder core.hooksPath names", "hk", "hk/tools/hooks/pre-commit",
+ make_dir("bad"); make_dir("bad/.git");
+ expect_in("the folder git runs hooks from", "hk", "hk/tools/hooks/pre-commit",
            WPE_SCOPE_WRITE, WPE_SCOPE_PROTECTED);
  expect_in("a file beside that folder", "hk", "hk/tools/build.sh", WPE_SCOPE_WRITE, WPE_SCOPE_INSIDE);
- expect_in("a worktree's shared hooksPath", "hw", "hw/common/hk/pre-push",
+ expect_in("a worktree's shared hooks folder", "hw", "hw/common/hk/pre-push",
            WPE_SCOPE_WRITE, WPE_SCOPE_PROTECTED);
  expect_in("a worktree's ordinary file", "hw", "hw/common/notes.txt", WPE_SCOPE_WRITE, WPE_SCOPE_INSIDE);
+ expect_in("a repository git could not be asked about: a write asks", "bad", "bad/notes.txt",
+           WPE_SCOPE_WRITE, WPE_SCOPE_PROTECTED);
+ expect_in("a repository git could not be asked about: a read does not", "bad", "bad/notes.txt",
+           WPE_SCOPE_READ, WPE_SCOPE_INSIDE);
+ wpe_path_git_ask_set(NULL);
+ expect_in("no one to ask git: a write asks", "hk", "hk/tools/build.sh", WPE_SCOPE_WRITE,
+           WPE_SCOPE_PROTECTED);
+ expect_in("no one to ask git, but no repository", "ws2", "ws2/x.txt", WPE_SCOPE_WRITE, WPE_SCOPE_INSIDE);
+ wpe_path_git_ask_set(stand_in_for_git);
+ rmdir_under_base("bad/.git"); rmdir_under_base("bad");
  remove_hooks_trees();
 }
 
@@ -435,6 +469,7 @@ static void look_name_cases(void)
 int main(void)
 {
  build_tree();
+ wpe_path_git_ask_set(stand_in_for_git);
  classify_cases();
  protected_cases();
  hooks_path_cases();

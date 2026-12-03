@@ -17,9 +17,10 @@ import subprocess
 import pytest
 from host_tools import needs
 from wpe_driver import (ALT, FRAME_HLINE_RUN, WPE_BIN, WpeSession, pane_rows,
-                        pane_text_with_history, title_row, wait_screen)
+                        pane_text_with_history, title_row, wait_screen, wait_until)
 from test_ai_changeset import (CHANGED_LINE, ORIG, TEN_CHANGED, TWENTY, U_ORIG,
-                               _git_commit, _git_repo, _trace_text, _wait_trace)
+                               _git_commit, _git_repo, _trace_text, _wait_trace,
+                               _wait_trace_drained)
 
 
 def _ai_build():
@@ -497,8 +498,12 @@ def test_the_review_names_the_changed_file_whatever_window_is_active(tmp_path):
         assert title_row(opened, "u.c") >= 0, \
             "the second file never opened:\n" + "\n".join(opened)
         _start_agent(s, "change line ten of t.c")
-        assert _wait_trace(trace, "changeset n=", 90), \
+        assert _wait_trace_drained(s, trace, "changeset n=", 90), \
             "the review never opened:\n" + _trace_text(trace)
+        # The trace line says the review was reached; its row is painted a
+        # moment later (the review's git runs in a sandbox), so it is waited for.
+        wait_until(s, lambda: bool(_row_for(s.display(drain=0), "t.c")), 15,
+                   what="the review's row for t.c")
         review = _screen(s)
         s.key("a", delay=1.2)                  # keep all: the review closes
         closed = _screen(s)

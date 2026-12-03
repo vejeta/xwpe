@@ -5,11 +5,11 @@
 # Every status row, command for the debugger, request for a server and path
 # the editor builds with a format used to be written with the C library's own
 # writers, each with a bound worked out by hand somewhere else.  Two of them
-# wrote past their array (Search > Replace's report, the window frame's
+# wrote past their array (Search > Replace report, the window frame's
 # line:column) and one request header wrote past its buffer when the request
 # line was long.  The owner states what a text that does not fit becomes
 # (refused, cut and marked, or left out whole), and this script keeps the
-# editor's sources from going round it.
+# editor sources from going round it.
 #
 #   check-fmt-writes.sh [--srcdir DIR] [--list]
 #
@@ -48,6 +48,18 @@
 #  R8. No #define outside we_fmt.h whose value is the literal "..." (or the
 #      UTF-8 ellipsis): the one mark of a cut sentence is WPE_FMT_CUT_MARK.
 #      The one other owner's row marker is allowed by a MARK line.
+#  R9. A row of a box, and its title and key row, are text the box owns and
+#      wraps: it is never a fixed array.  A call of ai_diff_add_row,
+#      ai_scope_row, ai_diff_box_show, wpe_ai_box_ask, wpe_box_section or
+#      wpe_box_line
+#      whose text, title, hint or heading argument is the name of a char
+#      array of the function is named; so is a function that calls one of
+#      them and also holds a bounded snprintf (its `%.Ns` and its array are
+#      the cut the box exists to remove).  A format that cuts a text with a
+#      precision (`%.Ns`, or `%.*s`) and whose result reaches one of those
+#      takers is named too, directly or through a variable: the box gets
+#      the whole text and fits it itself.  The spelling is wpe_fmt_dup.
+#      No allow line.
 #  MACRO. A #define whose body names a word of R1, R2 or R7 is named
 #      wherever it stands, so a macro cannot carry a banned writer out.
 #
@@ -175,8 +187,229 @@ scan_file() {
       }
       return p
     }
+    # taker_args(t) - the argument numbers of a box row adder or title taker
+    # that must not be a fixed array ("" for any other function).
+    function taker_args(t) {
+      if (t == "ai_diff_add_row") return "2"
+      if (t == "ai_scope_row") return "4"
+      if (t == "ai_diff_box_show") return "5 6"
+      if (t == "wpe_ai_box_ask") return "3"
+      if (t == "wpe_box_section") return "2"
+      if (t == "wpe_box_line") return "3"
+      return ""
+    }
+    # fmt_arg_index(t) - the argument number of the format of a call that
+    # builds a text in memory of its own ("" for any other function).
+    function fmt_arg_index(t) {
+      if (t == "wpe_fmt_dup" || t == "wpe_fmt_vdup") return "1"
+      if (t == "wpe_fmt_add" || t == "wpe_fmt_vadd" || t == "wpe_fmt_add_block") return "2"
+      if (t == "snprintf" || t == "vsnprintf") return "3"
+      return ""
+    }
+    # lit_nth_arg(s, from, n) - the nth argument of the call whose "(" comes
+    # just before position from, with the contents of the literals left as
+    # they are (a comma inside a literal is not a comma of the call).
+    function lit_nth_arg(s, from, n,    i, len, depth, c, cur, k, q) {
+      depth = 1; cur = ""; k = 1; len = length(s); q = ""
+      for (i = from; i <= len; i++) {
+        c = substr(s, i, 1)
+        if (q != "") {
+          if (c == "\\") { cur = cur c substr(s, i + 1, 1); i++; continue }
+          if (c == q) q = ""
+          cur = cur c; continue
+        }
+        if (c == "\"" || c == "\047") { q = c; cur = cur c; continue }
+        if (c == "(" || c == "[" || c == "{") depth++
+        else if (c == ")" || c == "]" || c == "}") { depth--; if (depth == 0) break }
+        if (c == "," && depth == 1) { if (k == n) return cur; k++; cur = ""; continue }
+        cur = cur c
+      }
+      if (k == n) return cur
+      return ""
+    }
+    # lit_arg_span(s, from, n) - the first and the last position of the nth
+    # argument of the call whose "(" comes just before position from.
+    function lit_arg_span(s, from, n,    i, len, depth, c, k, start, q) {
+      depth = 1; k = 1; len = length(s); start = from; q = ""
+      for (i = from; i <= len; i++) {
+        c = substr(s, i, 1)
+        if (q != "") {
+          if (c == "\\") { i++; continue }
+          if (c == q) q = ""
+          continue
+        }
+        if (c == "\"" || c == "\047") { q = c; continue }
+        if (c == "(" || c == "[" || c == "{") depth++
+        else if (c == ")" || c == "]" || c == "}") { depth--; if (depth == 0) break }
+        if (c == "," && depth == 1) {
+          if (k == n) return start " " i - 1
+          k++; start = i + 1; continue
+        }
+      }
+      if (k == n) return start " " len
+      return ""
+    }
+    # has_precision(f) - does the format cut a text with a precision (%.N or
+    # %.*s)?  A width (%N or %*s) is not a cut.
+    function has_precision(f,    i, len, c, j) {
+      len = length(f)
+      for (i = 1; i <= len; i++) {
+        c = substr(f, i, 1)
+        if (c != "%") continue
+        if (substr(f, i + 1, 1) == "%") { i++; continue }
+        j = i + 1
+        while (j <= len && substr(f, j, 1) ~ /^[-+ #0-9*]$/) j++
+        if (substr(f, j, 1) == ".") return 1
+      }
+      return 0
+    }
+    # cut_var(u, pos) - the name of the variable the call at pos is given to
+    # ("" when the call is not an assignment).
+    function cut_var(u, pos,    p) {
+      p = substr(u, 1, pos - 1)
+      if (p !~ /=[ \t]*$/) return ""
+      sub(/=[ \t]*$/, "", p)
+      p = trim(p)
+      if (!match(p, /[A-Za-z_][A-Za-z0-9_]*$/)) return ""
+      return substr(p, RSTART, RLENGTH)
+    }
+    # text_name(u, from, n) - the name of the nth argument of a call, when it
+    # is a plain name or a pointer to one ("" otherwise).
+    function text_name(u, from, n,    a) {
+      a = squeeze(lit_nth_arg(u, from, n))
+      sub(/^&/, "", a)
+      if (a !~ /^[A-Za-z_][A-Za-z0-9_]*$/) return ""
+      return a
+    }
+    # enclosing_taker(u, pos) - the taker whose text argument holds the call
+    # at pos ("" when no taker holds it).
+    function enclosing_taker(u, pos,    i, len, tname, from, args, n, k, list, sp, pp, st, en) {
+      len = length(u)
+      for (i = 1; i <= len; i++) {
+        if (i > 1 && substr(u, i - 1, 1) ~ /[A-Za-z0-9_]/) continue
+        tname = substr(u, i)
+        if (tname !~ /^(ai_diff_add_row|ai_scope_row|ai_diff_box_show|wpe_ai_box_ask|wpe_box_section|wpe_box_line)\(/) continue
+        sub(/\(.*$/, "", tname)
+        from = i + length(tname) + 1
+        args = taker_args(tname)
+        n = split(args, list, " ")
+        for (k = 1; k <= n; k++) {
+          sp = lit_arg_span(u, from, list[k] + 0)
+          if (sp == "") continue
+          split(sp, pp, " ")
+          st = pp[1] + 0; en = pp[2] + 0
+          if (pos >= st && pos <= en) return tname
+        }
+      }
+      return ""
+    }
+    # producer_name(a) - the name of the function the text @a calls ("" when
+    # @a is not a call of one).
+    function producer_name(a,    i, len, c, nm) {
+      if (a !~ /^[A-Za-z_][A-Za-z0-9_]*\(/) return ""
+      nm = a
+      sub(/\(.*$/, "", nm)
+      return nm
+    }
+    # phase2_unit(u) - rule 9 on the texts the unit cuts with a precision:
+    # a text cut with a precision that reaches a box row or a title is
+    # named.  cutvars holds the variables of the function that hold a text
+    # cut with a precision (with the line of the cut), heapvars the heap
+    # texts of the function, heapcut the heap texts cut with a precision,
+    # and cutfuncs the functions of the file that give back a text cut with
+    # a precision.
+    function phase2_unit(u,    rest, off, tok, pos, from, fidx, fmt, taker, v, t, i, len, tname, args, n, k, list, a, fn) {
+      rest = u; off = 0
+      while (match(rest, /[A-Za-z_][A-Za-z0-9_]*/)) {
+        tok = substr(rest, RSTART, RLENGTH)
+        pos = off + RSTART
+        rest = substr(rest, RSTART + RLENGTH)
+        off = pos + length(tok) - 1
+        if (pos > 1 && substr(u, pos - 1, 1) ~ /[A-Za-z0-9_]/) continue
+        from = pos + length(tok)
+        if (substr(u, from) !~ /^[ \t]*\(/) continue
+        from += index(substr(u, from), "(")
+        if (tok == "wpe_fmt_begin_heap") {
+          t = text_name(u, from, 1)
+          if (t != "") heapvars[t] = 1
+          continue
+        }
+        if (tok == "wpe_fmt_end_heap") {
+          t = text_name(u, from, 1)
+          if (t != "" && (t in heapcut)) {
+            v = cut_var(u, pos)
+            if (v != "") cutvars[v] = heapcut[t]
+            else if (fname != "") cutfuncs[fname] = heapcut[t]
+          }
+          continue
+        }
+        fidx = fmt_arg_index(tok)
+        if (fidx == "") continue
+        fmt = lit_nth_arg(u, from, fidx + 0)
+        if (!has_precision(fmt)) continue
+        if (tok == "wpe_fmt_add" || tok == "wpe_fmt_vadd" || tok == "wpe_fmt_add_block") {
+          t = text_name(u, from, 1)
+          if (t != "" && (t in heapvars)) heapcut[t] = unitline
+          continue
+        }
+        taker = enclosing_taker(u, pos)
+        if (taker != "") {
+          report("R9", "a text cut with a precision reaches " taker ": build the whole text")
+          continue
+        }
+        v = cut_var(u, pos)
+        if (v != "") cutvars[v] = unitline
+      }
+      # the takers of the unit: does one of them take a text the owner cut?
+      len = length(u)
+      for (i = 1; i <= len; i++) {
+        if (i > 1 && substr(u, i - 1, 1) ~ /[A-Za-z0-9_]/) continue
+        tname = substr(u, i)
+        if (tname !~ /^(ai_diff_add_row|ai_scope_row|ai_diff_box_show|wpe_ai_box_ask|wpe_box_section|wpe_box_line)\(/) continue
+        sub(/\(.*$/, "", tname)
+        from = i + length(tname) + 1
+        args = taker_args(tname)
+        n = split(args, list, " ")
+        for (k = 1; k <= n; k++) {
+          a = squeeze(lit_nth_arg(u, from, list[k] + 0))
+          if (a ~ /^[A-Za-z_][A-Za-z0-9_]*$/ && (a in cutvars)) {
+            report("R9", "a text cut with a precision reaches " tname ": build the whole text", cutvars[a])
+            continue
+          }
+          fn = producer_name(a)
+          if (fn != "" && (fn in cutfuncs))
+            report("R9", "a text cut with a precision reaches " tname ": build the whole text", cutfuncs[fn])
+        }
+      }
+    }
+    # taker_call(u, pos, tok, args) - rule 9 on one call of a taker.
+    function taker_call(u, pos, tok, args,    from, n, k, a, list) {
+      from = pos + length(tok)
+      if (depth == 0) return              # a prototype is no call
+      if (substr(u, from) !~ /^[ \t]*\(/) return
+      from += index(substr(u, from), "(")
+      feeds = 1
+      n = split(args, list, " ")
+      for (k = 1; k <= n; k++) {
+        a = squeeze(nth_arg(u, from, list[k] + 0))
+        if (phase == 0 && (a in arrs)) report("R9", tok " is given the fixed array " a ": build the text with wpe_fmt_dup")
+      }
+    }
+    # note_arrays(u) - the char arrays a declaration unit makes.
+    function note_arrays(u,    rest, d, nm) {
+      if (u !~ /^((static|const|register)[ \t]+)*char[ \t]/) return
+      rest = u
+      while (match(rest, /\*?[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*\[/)) {
+        d = substr(rest, RSTART, RLENGTH)
+        rest = substr(rest, RSTART + RLENGTH)
+        if (d ~ /^\*/) continue
+        nm = d; sub(/^[ \t]+/, "", nm); sub(/[ \t]*\[$/, "", nm)
+        arrs[nm] = 1
+      }
+    }
     function report(rule, what, ln) {
       if (phase == 1) return
+      if (phase == 2 && rule != "R9") return
       print rule ": " rel ":" (ln == "" ? unitline : ln) ": " (fname == "" ? "-" : fname) ": " what
     }
     function is_r1(t) {
@@ -209,6 +442,7 @@ scan_file() {
       if (substr(u, from) !~ /^[ \t]*\(/) return
       from += index(substr(u, from), "(")
       report("FMT", tok)
+      fmtsites++
       p = strip_heads(substr(u, 1, pos - 1))
       if (p !~ /^(\(void\))?[ \t]*$/) report("R3", "the value of " tok " is used")
       a1 = nth_arg(u, from, 1); a2 = nth_arg(u, from, 2)
@@ -266,6 +500,13 @@ scan_file() {
           report("R5", "the result of a must-read call is stored in " nm " and never read", stored[nm])
       delete stored
       delete is_read
+      if (feeds && fmtsites > 0)
+        report("R9", "the function formats into a fixed array and feeds a box row or title: use wpe_fmt_dup")
+      delete arrs
+      delete cutvars
+      delete heapvars
+      delete heapcut
+      feeds = 0; fmtsites = 0
     }
     # array_call(u, pos, tok) - rule 6.
     function array_call(u, pos, tok,    from, a1, a2) {
@@ -294,11 +535,14 @@ scan_file() {
         else if (is_r1(tok)) report("R1", tok " writes with no bound")
         else if (is_copy(tok)) report("R7", tok " copies with no bound")
         else if (tok == "snprintf" || tok == "vsnprintf") fmt_call(u, pos, tok)
-        else if (is_fmt(tok)) report("FMT", tok)
+        else if (is_fmt(tok)) { report("FMT", tok); fmtsites++ }
         else if (is_must(tok) || (tok in mr)) must_call(u, pos, tok)
+        else if (taker_args(tok) != "") taker_call(u, pos, tok, taker_args(tok))
         if (tok == "wpe_fmt_whole" || tok == "wpe_fmt_shown") array_call(u, pos, tok)
       }
+      if (phase == 2) phase2_unit(u)
       note_reads(u)
+      note_arrays(u)
     }
     # note_decl(u) - a unit that declares a function with WPE_FMT_MUST_READ.
     function note_decl(u,    t) {
@@ -444,6 +688,8 @@ scan_tree() {
     blank_file "$f" 1 > "$t/s1.txt"
     scan_file "$t/s0.txt" "$rel" "$mr" 0 >> "$out"
     scan_literals "$t/s1.txt" "$rel" >> "$out"
+    # Phase 2: literal-aware precision pass (%.N reaching a taker)
+    scan_file "$t/s1.txt" "$rel" "$mr" 2 >> "$out"
   done
 }
 
@@ -542,6 +788,45 @@ canary R6 planted 'void planted(void) { char buf[8]; wpe_fmt_shown(buf, sizeof(b
 canary R7 planted 'void planted(char *d, const char *s) { stpcpy(d, s); }' || blind=1
 canary R7 planted 'void planted(char *d, const char *s) { strlcpy(d, s, 8); }' || blind=1
 canary MARK W3 '#define W3 "..."' || blind=1
+# A box row, title or key row is the box's text: never a fixed array, and no bounded format beside the call.
+# Updated for current signatures:
+# ai_diff_add_row(ai_diff_rows *rows, char *text, int attr) -> text is arg 2
+# ai_scope_row(char **rt, int *ra, int *n, char *text, int attr) -> text is arg 4
+# ai_plan_row(FENSTER *f, const ai_proposal *p, int *attr) -> returns heap string, no text arg
+# ai_landing_clause(FENSTER *f, const char *path) -> returns heap string, no text arg
+# ai_diff_box_show(FENSTER *f, char **rt, int *ra, int nrows, const char *title, ...) -> title arg 5, hint arg 6
+# wpe_ai_box_ask(struct FNST *f, WpeBoxRows *rows, const char *title, const WpeBoxAsk *ask) -> title arg 3
+# wpe_box_section(WpeBoxRows *b, const char *heading) -> heading arg 2
+# wpe_box_line(WpeBoxRows *b, int section, const char *text, size_t len, int attr) -> text arg 3
+canary R9 planted 'void planted(FENSTER *f) { char t[8]; ai_diff_box_show(f, 0, 0, 0, t, "h", "f", "Y", "N", -1); }' || blind=1
+canary R9 planted 'void planted(FENSTER *f) { char t[8], h[8]; ai_diff_box_show(f, 0, 0, 0, "T", h, "f", "Y", "N", -1); }' || blind=1
+canary R9 planted 'void planted(ai_diff_rows *rows) { char row[8]; ai_diff_add_row(rows, row, 1); }' || blind=1
+canary R9 planted 'void planted(char **rt, int *ra, int *n) { char row[8]; ai_scope_row(rt, ra, n, row, 1); }' || blind=1
+canary R9 planted 'void planted(void *rows, void *f) { static char title[80]; wpe_ai_box_ask(f, rows, title, 0); }' || blind=1
+canary R9 planted 'void planted(void *rows, void *f, char *d) { snprintf(d, 8, "%.4s", "x"); wpe_ai_box_ask(f, rows, "T", 0); }' || blind=1
+# New takers: wpe_box_line (text arg 3) and wpe_box_section (heading arg 2)
+canary R9 planted 'void planted(WpeBoxRows *rows) { char line[64]; wpe_box_line(rows, 0, line, 64, 0); }' || blind=1
+canary R9 planted 'void planted(WpeBoxRows *rows) { char head[64]; wpe_box_section(rows, head); }' || blind=1
+# %.N precision reaching a taker via wpe_fmt_dup
+canary R9 planted 'void planted(ai_diff_rows *rows) { ai_diff_add_row(rows, wpe_fmt_dup("  %.40s", "path"), 1); }' || blind=1
+canary R9 planted 'void planted(void *rows, void *f) { char *t = wpe_fmt_dup(" Write %.48s ? ", "name"); wpe_ai_box_ask(f, rows, t, 0); }' || blind=1
+# The same precision through a variable, and %.*s (a precision too)
+canary R9 planted 'void planted(WpeBoxRows *rows) { char *t = wpe_fmt_dup("  %.40s", "path"); wpe_box_line(rows, 0, t, 0, 0); }' || blind=1
+canary R9 planted 'void planted(ai_diff_rows *rows) { ai_diff_add_row(rows, wpe_fmt_dup("%.*s", 40, "path"), 1); }' || blind=1
+# The precision reaching a box line or a section heading, directly
+canary R9 planted 'void planted(WpeBoxRows *rows) { wpe_box_line(rows, 0, wpe_fmt_dup("  %.40s", "path"), 0, 0); }' || blind=1
+canary R9 planted 'void planted(WpeBoxRows *rows) { wpe_box_section(rows, wpe_fmt_dup("  %.40s", "head")); }' || blind=1
+# The precision in a heap text that the box gets
+canary R9 planted 'void planted(WpeBoxRows *rows) { WpeFmtText t; char *s; wpe_fmt_begin_heap(&t); wpe_fmt_add(&t, "  %.40s", "path"); s = wpe_fmt_end_heap(&t, NULL); wpe_box_line(rows, 0, s, 0, 0); }' || blind=1
+# Safe canaries: wpe_fmt_dup("%s", ...) reaching a taker
+safe_canary 'void planted(ai_diff_rows *rows, const char *p) { ai_diff_add_row(rows, wpe_fmt_dup("%s", p), 1); }' || blind=1
+safe_canary 'void planted(void *rows, void *f, const char *p) { char *t = wpe_fmt_dup("%s", p); char *keys[4]; wpe_ai_box_ask(f, rows, t, 0); }' || blind=1
+# A precision that never reaches a taker stays clean
+safe_canary 'void planted(char *p) { char *t = wpe_fmt_dup("  %.40s", p); (void) t; }' || blind=1
+safe_canary 'void planted(void *rows, void *f, const char *p) { char *t = wpe_fmt_dup("  %.40s", p); wpe_ai_box_ask(f, rows, "T", 0); }' || blind=1
+safe_canary 'void planted(char *d) { snprintf(d, 64, "%.40s", "path"); }' || blind=1
+safe_canary 'void ai_diff_box_show(void *f, char **rt, const char *title);
+void planted(char *d) { snprintf(d, 8, "x"); }' || blind=1
 # Bypasses: a result stored and never read, a wrapper that stores and returns
 # it, a result dropped by a comma or a conditional, a writer used as a value.
 canary R5 planted 'void planted(char *a) { int r = wpe_fmt_whole(a, 8, "x"); }' || blind=1

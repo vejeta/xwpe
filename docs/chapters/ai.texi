@@ -339,7 +339,9 @@ several rows is copied as the one line it is.
 
 The pane opens with a header line, @samp{[AI: <backend> | model: <model> |
 policy: <dial>]} (with @samp{| web} appended while web access is on, and
-ending with @samp{| UNCONTAINED} while the commands are not held,
+ending with @samp{| contained} while the commands run in a sandbox,
+@samp{| contained (partial)} while the engine in use is not in one yet, and
+@samp{| UNCONTAINED} while the commands are not held,
 @pxref{Containment}), and
 two hint lines naming the input keys and the slash
 shortcuts; they appear the first time the chat is opened in a session, even
@@ -747,8 +749,10 @@ result ends with @samp{(1 link leading outside the folder searched was not
 followed)} so a short answer is not taken for the whole tree.
 
 @strong{What this does not cover.}  A command you let the assistant run
-(@code{run_command}, or the hosted engine's shell, unasked under @code{auto})
-has your files and your network.  The scope judges the paths the tools name; it
+(@code{run_command}, unasked under @code{auto}) is held in a sandbox where the
+system gives one (@pxref{Containment}), and has your files and your network
+where it does not; the hosted engine's shell has them always, for now.  The
+scope judges the paths the tools name; it
 does not read inside a command line, and guessing at one would be wrong in both
 directions.  Keep @code{run_command} on @code{ask} or @code{edits} when that
 matters.  What a command is given, and what it is not yet kept from, is in the
@@ -780,20 +784,213 @@ runs a @command{claude} that sits in the workspace's own folders on
 @env{XWPE_AI_CONTAIN_FSIZE} for one session; 0 means none), no core file, and
 no way to gain privileges (@code{no_new_privs}).
 
-@strong{Not contained yet:} the files you can read, the network, other
-processes and the desktop.  Under @code{auto} a command the assistant runs
-still has your files and your network.  It no longer receives the secrets of
-your environment, and that is all this stage holds.  @code{AIContain : strict}
-therefore refuses every start and says so; @code{standard}, the default, runs
-the commands with what is held and says what is not; @code{off} keeps only the
-environment list.  The pane header ends with @samp{UNCONTAINED} and the first
-run of a session says the same in the error colour, so it is read before any
-command runs.
+@cindex AIContainRead
+@cindex sandbox
+@cindex bubblewrap
+@strong{The sandbox (Linux, bubblewrap).}  Where @command{bwrap} is installed
+in a system folder and the system gives an unprivileged user namespace, a
+tool's command (@code{run_command}, @code{list_dir}, @code{grep},
+@code{glob}, Build & fix), the post-edit hook and every git of the checkpoint
+and the review run in a sandbox of user, pid, ipc, uts and network
+namespaces.  A command sees the system (@file{/usr}, @file{/etc},
+@file{/opt}, @file{/bin}, @file{/lib*}, @file{/sbin}, the Nix and Guix
+stores) read-only and nothing else of the machine: no @file{/srv},
+@file{/mnt} or @file{/home} of other users; a private @file{/tmp},
+@file{/var/tmp} and @file{/run}; an empty home; and its own processes, so the
+editor, your other programs, the desktop and the session bus are not there and
+what a command leaves running ends with it.  It sees your workspace
+read-write, the folders you granted for reading read-only, and the folders of
+your @env{PATH} and the toolchain folders under your home (@file{~/.cargo},
+@file{~/.rustup}, @file{~/.local/bin}, @file{~/go}, @file{~/.pyenv}, @dots{})
+read-only; @code{AIContainRead} (colon separated folders, your own file only;
+@env{XWPE_AI_CONTAIN_READ} for one session) adds more.
 
-@strong{What that leaves reachable, and what the limits cost.}  @env{HOME} is
-kept, so @file{~/.ssh}, @file{~/.aws} and the editor's own key file can be
-read, and the ssh-agent, gpg-agent, D-Bus and Wayland sockets can be reached
-by path (only the variables that name them are dropped).  @code{no_new_privs}
+The places where a home keeps credentials are hidden even when something bound
+over them holds them, as when the workspace is your home or a granted folder
+holds @file{~/.ssh}: @file{~/.ssh}, @file{~/.gnupg}, @file{~/.aws},
+@file{~/.kube}, @file{~/.docker}, @file{~/.netrc}, @file{~/.git-credentials},
+@file{~/.npmrc}, @file{~/.pypirc}, @file{~/.password-store},
+@file{~/.local/share/keyrings}, @file{~/.claude*}, @file{~/.qwen},
+@file{~/.codex}, the browsers' profiles, @file{~/.config/gh} and the editor's
+own configuration and state folders.  Its temporary folder and caches
+(@env{TMPDIR}, @env{GOCACHE}, @env{XDG_CACHE_HOME}) are in its own
+@file{/tmp}, so an offline build whose modules are missing fails with the
+tool's own message.
+
+The network is off: a network namespace of its own with only a loopback.
+With the web switch on it is the open network through @command{pasta} (and
+@command{ip}, from iproute2): IPv4, with this machine's own addresses and the
+private, link-local, shared (100.64/10), benchmarking and loopback ranges
+blackholed, so a service on your machine or your LAN is not reachable.
+Without @command{pasta} the network stays off.  The open network is on for
+every command for as long as the web switch is on, not only for the command
+that needed it.  Names resolve inside a command only when the system's name
+server is outside the blocked ranges: with systemd-resolved (127.0.0.53), a
+router on your LAN or a Tailscale resolver (100.100.100.100) a lookup fails and
+only numeric addresses work.  The pane says so at the first command after the
+switch goes on, and the containment report carries @samp{dns=blocked}.
+
+git runs with no hook and no file system monitor program whatever the
+repository's config says (the one exception is the check @kbd{c} makes in the
+review: it runs your own hooks inside the sandbox, whatever the run changed, in
+a private copy of the project folder and of the git folder, both writable in
+the copy and dropped when the hooks end, so nothing a hook writes reaches your
+repository: not the index, a ref, a reflog, a state file such as
+@file{MERGE_HEAD}, the stash or an object.  While they run a box shows the
+seconds: @kbd{Esc} stops them, other keys are ignored, and they are stopped
+after the tool limit or 600 seconds, whichever is longer
+(@code{AIToolTimeout} sets more).  What they print is kept in memory, the last
+256 KiB, and shown as its last lines.  When hooks accept after changing
+files (a formatter), the review shows the diff and asks whether to apply the
+changes to your project and commit them (@kbd{a}, written by the editor itself)
+or to commit without them (@kbd{w}, @kbd{Esc} or @kbd{Enter}).  Only the path
+and the new bytes come from the hooks: what the file held before and its mode
+are read by the editor itself.  A file the review did not list is applied only
+when git tracks it, it is not hidden (assume-unchanged, skip-worktree) and it
+holds exactly what @code{HEAD} holds; a file you changed while the hooks ran, a
+removal, a link, a mode change or a new executable is shown and left out.  A
+commit message the hooks changed is offered too, and your pre-commit cache is
+seen read-only.  The commit
+itself is made by the editor on your repository with hooks off: the bytes the
+review listed, plus the changes you applied.
+
+A hook that refuses and also changed files (e.g. a formatter that fixes and
+exits 1) makes no commit and stages nothing.  Its output and any applicable
+file fixes are shown with the keys @samp{ a apply all  f each  Esc nothing };
+they can be applied to the project without a commit; the review is built again
+from the resulting project files with your typed commit message kept, and you
+press @kbd{c} again to review and commit.  A failed write puts every written
+file back.  Declining every fix writes nothing.  The review lists every changed file
+except the editor's own bookkeeping: @file{.git} at the repository's root, and
+the copies the editor itself made (@file{.ai-hook-@var{pid}-@var{name}},
+@file{.xwpe-held.@var{n}}).  Every other name is a row, dot paths such as
+@file{.envrc} or @file{.github/workflows} included, a name that merely looks
+like the editor's own and a @file{.git} in another folder too, and @kbd{r}
+restores or removes them.  For a file a git
+filter is named for (git-lfs) @kbd{r} writes back the stored blob and no filter
+runs, so a git-lfs user runs @code{git checkout -- @var{file}} afterwards, as
+the pane says), shows the repository's own folders read-write (a
+workspace inside a bigger repository or a worktree keeps its index and
+objects) and your own git settings read-only; a signed commit also reaches the
+ssh agent's socket, or gpg's folder and agent.  A command the assistant runs
+reads your repositories and cannot change them, unless the assistant marks it
+as git work with a leading @samp{[git] }.  Git work can add, commit, switch,
+branch and stash, and fetch while the web switch is on.  Even then the config,
+the hooks, @file{info}, the submodule and worktree folders are read-only, every
+other name git does not write is read-only too, and no folder above a
+repository's @file{.git} can be renamed away; change those with the edit tool,
+which asks you each time.  The sandbox protects your system and your
+@file{.git}.  What the assistant writes in your project you review, and the
+review marks what your tools will run: a hooks folder that @code{core.hooksPath}
+moves into the workspace, a file git's config names (an include, an alias or
+filter script, a monitor) and the config files git reads are written like any
+other file and carry @samp{[git runs]} or @samp{[git reads]} in the review,
+from what git itself says (@code{git rev-parse --git-path hooks} and
+@code{git config --show-origin --list -z}, with your own config files listed
+first).  When git cannot answer, the pane says ``the files your git runs could
+not be listed'' and unmarked rows may be run by git.  This holds for every repository in
+the workspace when the command starts, up to 50000 folders at any depth: when
+the workspace is larger the pane says so, the report shows
+@samp{git=protected(partial)} and git work is refused.  A repository that
+keeps its refs in reftable is read-only for every command and git work there
+is refused with a line.  The pane shows @samp{[git]} on such a command before it
+starts and the bar flashes @samp{git writable}.  Only one command of the
+assistant runs in the workspace at a time: a second one is refused with a line
+in the pane until the first has ended, a command you stopped included.  When a
+command's end is reported the editor looks again: a link named @file{.git} and
+a repository made in a folder that already existed (a bare one loses only its
+new @file{HEAD}) are set aside in a folder the
+sandbox never shows (beside its place, as @file{.xwpe-held.@var{n}}, when that
+folder is on another disk), with a ledger of where each came from, and the pane
+and the model are told (a repository made in a folder the command itself made
+stays and is named).  After git work it also compares every git folder the
+command could write, the shared one of a worktree included, with what it was: a
+name git does not write there (a @file{commondir}, a @file{gitdir}, a
+@file{hooks} folder), a name that was a file and is now a link, a second name
+for a file, a rebase or sequencer todo that runs a program (an @code{exec} or
+@code{x} line, with a tab or a space, in a rebase you had begun too, whose
+files are put back) or changes the strategy, a changed alternates file, a ref
+outside heads, tags, remotes and stash, in the loose files and in
+@file{packed-refs} alike, is set aside, and a @file{HEAD} or @file{packed-refs}
+that no longer parses is put back.  Git never prunes inside the sandbox and
+ignores replace refs.  A @file{HEAD} or a symbolic ref that points outside
+branches, tags and remotes, and a rebase or cherry-pick whose options name a
+merge strategy, are set aside too.  The window: a command you stopped and one
+that ran out of time are looked at as soon as its sandbox has ended, and the
+editor ended by SIGTERM, SIGHUP or a quit looks at a running command before it
+leaves.  A @samp{todo} line that names a ref other than a branch
+(@code{update-ref}, @code{label}), and a line of a rebase's @file{update-refs}
+list that does, are put back like an @code{exec} line.  The index is compared
+too: a file the command marked assume-unchanged or skip-worktree, which would
+make git hide changes in it, is unmarked and the pane says how many (a split
+index and a SHA-256 repository keep their marks where the editor's own reader
+does not look, so your git lists and clears them); an
+untracked cache or a file system monitor's record the command added to the
+index, which can hide new files, is taken out and said (the marks you had
+before are left).  A lock file (@file{index.lock}, @file{refs/heads/x.lock})
+left after every git of the command has ended is set aside, since it would
+stop your next git.  @file{refs/bisect} and @file{refs/rewritten} are let
+through only while a bisect or a rebase is on.  A changed @file{shallow} file
+is said, not changed: look at it before you rely on @command{git log} or
+@command{blame}.  An index of a SHA-256 repository, or of a version the editor
+does not know, is not changed, and the pane says its marks were not checked.
+If the editor is killed (SIGKILL) or crashes, what the command left stands
+until the editor is next used.  Before a command starts the editor writes a
+record of what it saw (a @file{j-@var{pid}-@var{n}} file in the @file{ai-watch}
+folder of its state folder, written whole and then renamed into place, tied to
+the editor's process, its start time and the boot).  The next editor to start
+reads it when the assistant is first opened or its first command runs, does the
+check the dead one never did, and says so in the pane.  Because you may have
+made files after the editor ended, the pane adds that you can release what it
+set aside in the review.  A record that is cut short, larger than 64 MiB, not
+yours, or that does not parse is never acted on: the pane says that workspace
+was not checked and nothing was moved, and you should look at its @file{.git},
+hooks and config yourself.  The record of an editor that is still running is
+left alone.  Until then git you run in the workspace can act on what the
+command left; while a git command runs the same holds.  A command that is
+running can also, between its start and its end, make a @file{commondir},
+@file{hooks}, @file{info} or @file{config.worktree} in a git folder: any git
+started while it runs, a shell prompt for instance, reads it before the check
+does.  A socket that is in the workspace when a command starts (a file system
+monitor's @file{.git/fsmonitor--daemon.ipc}, for example) can be reached from
+inside the sandbox.  Git work needs the editor's state folder, where the record
+and what is set aside live, so without one it is refused with a line, and a
+workspace that would show the state folder, or a part of it, makes the start
+refused.  Git work is not
+available yet in a folder inside a bigger repository (it would record the files
+outside as deleted); the assistant is told, and read-only git still works
+there.  The editor does not
+yet show what git work did to your branches or undo it, and a command that
+deletes commits by hand is not reported.  Setting @samp{safe.bareRepository} to
+@samp{explicit} in your own git config is recommended.  A link on your
+@env{PATH} that leads into a wide folder (your home, a folder directly below
+it, another user's home) brings only the program file, and a folder that holds
+your configuration, data, state or cache folder is never shown.  The edit hook
+sees only the folder of your configuration named like its program (and
+@file{~/.clang-format}, @file{~/.editorconfig}, @file{~/.prettierrc*}), not the
+rest of it; a formatter that keeps its settings elsewhere formats in its
+default style, and @code{AIContainRead} shows more.  The first command of a session
+flashes what holds it on the bar (@samp{contained: namespaces, net off}).  The
+sandbox's first process is a small helper, @command{xwpe-contain}, found in
+the editor's libexec folder or beside the editor: it passes the editor's polite
+end to the command, reaps what it leaves, and reports how it ended.
+
+@strong{Not contained yet:} the engines.  The @command{claude} backend and the
+hosted engines still run with your files and your network, and the header says
+@samp{contained (partial)} while one of them is in use.  Where the sandbox
+cannot be made (no bubblewrap, a system that refuses a user namespace, a
+container) the commands have your files and your network too, the header says
+@samp{UNCONTAINED}, and the first run of a session says in the error colour
+what is held, what is not and why (the missing package, or the setting that
+refused).  @code{AIContain : strict} refuses every start of a profile the
+system cannot hold and says so; @code{standard}, the default, runs the commands
+with what is held and says what is not; @code{off} keeps only the environment
+list.  @env{XWPE_AI_CONTAIN_FORCE} (tests only) makes the system answer with
+less.
+
+@strong{What a sandboxed command still can do, and what the limits cost.}  It
+can use the workspace and what you granted, the network when the web switch is
+on, and a socket inside the workspace.  @code{no_new_privs}
 makes a set-user-ID program give no extra rights, so @command{sudo},
 @command{su}, @command{pkexec}, @command{fusermount} (sshfs, AppImage) and
 @command{newuidmap} (rootless podman) do not work inside an assistant
@@ -1017,6 +1214,36 @@ build without @option{--enable-ai-agent-host} contains none of it, and the
 
 @section Reviewing changes like compile errors
 
+@cindex AI, files your tools run
+A file of your project that one of your own tools runs is marked in its row
+with that tool: @samp{[make runs]} for a Makefile, @samp{[npm runs]} for
+@file{package.json}, @samp{[CI runs]} for a workflow file, @samp{[git runs]}
+for a husky hook or a pre-commit or lefthook file, @samp{[shell runs]} for
+@file{.envrc}, @samp{[VS Code runs]} for its tasks, @samp{[build runs]} for
+CMake, a Dockerfile, @file{setup.py} and the like, @samp{[assistant engine
+runs]} for @file{.claude} and @file{.mcp.json}, @samp{[AI reads]} for
+@file{AGENTS.md}, and @samp{[runs]} for any file that is executable or starts
+with @samp{#!}.  Marked rows come first and one line counts them.  Nothing is
+asked and nothing is blocked: the sandbox protects your system and your
+@file{.git}, and what the assistant writes in your project is for you to read
+before you run those tools.  The table of names is fixed; a script that a
+marked file calls, and a project's own runner, are not marked.  The marks, by
+the file that gets them:
+
+@multitable @columnfractions .28 .72
+@headitem Mark @tab Files
+@item @samp{[make runs]} @tab @file{Makefile}, @file{GNUmakefile}, @file{makefile}, @file{*.mk}
+@item @samp{[npm runs]} @tab @file{package.json}
+@item @samp{[git runs]} @tab @file{.husky}, @file{.pre-commit-config.yaml}, @file{lefthook*.yml}, @file{.gitattributes}, @file{.gitmodules}, and what git's own answer says it reads or runs
+@item @samp{[CI runs]} @tab @file{.github/workflows}, @file{.gitlab-ci.yml}
+@item @samp{[shell runs]} @tab @file{.envrc}
+@item @samp{[VS Code runs]} @tab @file{.vscode/tasks.json}, @file{launch.json}, @file{settings.json}
+@item @samp{[build runs]} @tab @file{CMakeLists.txt}, @file{*.cmake}, @file{configure}, @file{configure.ac}, @file{meson.build}, @file{build.rs}, @file{setup.py}, @file{tox.ini}, @file{Justfile}, @file{Taskfile.yml}, @file{Dockerfile}, @file{build.gradle*}
+@item @samp{[assistant engine runs]} @tab @file{.claude}, @file{.qwen}, @file{.mcp.json}
+@item @samp{[AI reads]} @tab @file{AGENTS.md}, @file{CLAUDE.md}, @file{QWEN.md}, @file{.xwpe-ai.md}
+@item @samp{[runs]} @tab any other file that is executable or starts with @samp{#!}
+@end multitable
+
 @cindex AI, review
 @cindex AI, checkpoint
 @cindex AI, revert
@@ -1105,9 +1332,12 @@ asks @kbd{y} keep or @kbd{n} revert; @key{Esc} there keeps the files not yet
 asked about and ends the review, and @samp{Messages} says how many were kept
 unseen.  The commit holds the files the review listed and nothing else, so an
 edit of yours made before the run stays uncommitted where you left it.  When
-git refuses the commit after the files were staged (a hook, for instance), the
-pane gives git's reason and says the listed files stay staged, so you can fix
-what the hook asked for and commit them yourself.  An agent write is a Save,
+a hook refuses the commit and also changed files (e.g. a formatter that
+fixes and exits 1), the refusal is said in Messages with the hook's words and
+the view shows the diff of the fixes with keys @samp{ a apply all  f each
+Esc nothing }; they can be applied to the project without a commit; the review
+is built again and another @kbd{c} reviews and commits.  Nothing is committed
+in that mode, and a failed write puts every written file back.  An agent write is a Save,
 the same as @kbd{F2}: the text the file had goes to its @file{.bak} beside it
 (@file{t.c} becomes @file{t.bak}; @file{t.c} and @file{t.h} share
 @file{t.bak}, and an earlier @file{t.bak} is replaced without notice, as

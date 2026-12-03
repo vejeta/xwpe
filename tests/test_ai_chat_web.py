@@ -30,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history
+from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, contain_word
 
 SEED = "int main(void){return 0;}\n"
 ESC = "\033"
@@ -41,8 +41,8 @@ WEB_OFF_LINE = "[agent] web_fetch refused: web access is off (Options > AI turns
 WAIT_SCALE = gui_owner.wait_scale()
 TURN_POLL_S = 20 * WAIT_SCALE
 
-HEADER_ASK = "[AI: mock | model: mock-model | policy: ask | UNCONTAINED]"
-HEADER_ASK_WEB = "[AI: mock | model: mock-model | policy: ask | web | UNCONTAINED]"
+HEADER_ASK = "[AI: mock | model: mock-model | policy: ask | %s]" % contain_word()
+HEADER_ASK_WEB = "[AI: mock | model: mock-model | policy: ask | web | %s]" % contain_word()
 NOTICE_FIRST = "Web access -- first use"
 NOTICE_KEYS = "n / Esc = not now"
 NOTICE_ENABLE = "y = enable web access"

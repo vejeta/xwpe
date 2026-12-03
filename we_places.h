@@ -73,6 +73,15 @@ int wpe_state_dir(char *buf, size_t n);
    <home>/.config/xwpe.  Not made here.  0, or -1 when there is no place. */
 int wpe_config_dir(char *buf, size_t n);
 
+/* One of the four XDG base folders (config, data, state, cache) of @home, from
+   its variable first when @use_env and absolute.  0, or -1 when none. */
+#define WPE_XDG_CONFIG 0
+#define WPE_XDG_DATA   1
+#define WPE_XDG_STATE  2
+#define WPE_XDG_CACHE  3
+#define WPE_XDG_BASES  4
+int wpe_xdg_base(int which, const char *home, int use_env, char *buf, size_t n);
+
 /* The editor's private folder of this run (made new at every start, 0700,
    and removed at the end).  The main program names it once after it made it;
    nothing resolves it from the environment.  wpe_run_dir_set copies @path;

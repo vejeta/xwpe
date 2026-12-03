@@ -48,6 +48,13 @@ tests/test_ai_chat_web.py WS=7
 tests/test_ai_complete.py WS=4
 tests/test_ai_complete_preview.py WD=1 WS=1
 tests/test_ai_contain_credentials.py WD=1 WS=6
+tests/test_ai_contain_d185.py WF=1
+tests/test_ai_contain_d185_box_fixes.py WF=1
+tests/test_ai_contain_d185_hooks.py WF=3
+tests/test_ai_contain_d185_hooks_more.py WF=2 WS=3
+tests/test_ai_contain_d185_hooks_trust.py WF=2 WS=2
+tests/x11/test_ai_contain_d185_hooks.py WF=3 WS=4
+tests/test_ai_contain_end_ladder.py WF=3
 tests/test_ai_diagnostics.py WS=2
 tests/test_ai_diff_overlay.py WS=4
 tests/test_ai_edit_blocked_contracts.py WS=3

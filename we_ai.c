@@ -330,10 +330,63 @@ struct wpe_ai_capture {
  int    timed_out;         /* the deadline passed before the command was done   */
  int    timeout_s;         /* the bound, for the result the model reads         */
  int    timer;             /* the deadline on the loop, or WPE_TIMER_NONE       */
+ int    tail;              /* keep the LAST bytes (a ring), not the first       */
+ size_t max;               /* the most bytes kept                               */
+ size_t dropped;           /* tail mode: bytes pushed out of the ring           */
  int    wake_watched;      /* the bounded wait still watches the owner's wake   */
  wpe_ai_captured_fn done;  /* the continuation; NULL for the bounded wait       */
  void  *ud;
 };
+
+/** The bytes the last finished run of the tail mode pushed out of its ring (valid inside its done). */
+static size_t ai_last_dropped;
+
+/**
+ * ai_bytes_no_nul - Put a question mark in place of every NUL byte of a stretch.
+ * @p/@n: the bytes.
+ *
+ * What the user gets: the output of a hook is read as text by everything after the capture, and a NUL
+ * would end it there, hiding the lines after it, where the hook says why it refused.  A NUL is shown as
+ * a question mark, as every other control byte is.
+ */
+static void ai_bytes_no_nul(char *p, size_t n)
+{
+ size_t i;
+
+ for (i = 0; i < n; i++)
+  if (p[i] == '\0') p[i] = '?';
+}
+
+/**
+ * ai_capture_store_tail - Keep the last bytes of the output, and count the ones that fell out.
+ * @c: the run, in tail mode; @buf/@n: the bytes just read.
+ *
+ * What the user gets: a hook that prints a great deal is shown by its end, where its verdict is,
+ * and nothing of the output is ever written to the disk.
+ */
+static void ai_capture_store_tail(struct wpe_ai_capture *c, const char *buf, size_t n)
+{
+ size_t over;
+
+ if (n >= c->max) {
+  c->dropped += c->len + (n - c->max);
+  memcpy(c->out, buf + (n - c->max), c->max);
+  ai_bytes_no_nul(c->out, c->max);
+  c->len = c->max;
+  c->out[c->len] = '\0';
+  return;
+ }
+ over = c->len + n > c->max ? c->len + n - c->max : 0;
+ if (over) {
+  memmove(c->out, c->out + over, c->len - over);
+  c->len -= over;
+  c->dropped += over;
+ }
+ memcpy(c->out + c->len, buf, n);
+ ai_bytes_no_nul(c->out + c->len, n);
+ c->len += n;
+ c->out[c->len] = '\0';
+}
 
 /**
  * ai_capture_store - Keep as much of one read as the bounded result allows.
@@ -344,7 +397,13 @@ struct wpe_ai_capture {
  */
 static void ai_capture_store(struct wpe_ai_capture *c, const char *buf, size_t n)
 {
- size_t room = AI_CAPTURE_MAX - c->len;
+ size_t room;
+
+ if (c->tail) {
+  ai_capture_store_tail(c, buf, n);
+  return;
+ }
+ room = c->max - c->len;
  if (n > room) { c->cut = 1; n = room; }
  if (n == 0) return;
  memcpy(c->out + c->len, buf, n);
@@ -463,10 +522,13 @@ static void ai_capture_let_go(struct wpe_ai_capture *c)
 {
  if (c->timer != WPE_TIMER_NONE) wpe_timer_del(c->timer);
  c->timer = WPE_TIMER_NONE;
- if (c->child.pid > 0)
+ if (c->child.pid > 0) {
+  wpe_contain_run_let_go(c->child.pid);
   wpe_child_end_detached(&c->child, SIGTERM);
- else
+ } else if (c->out_open) {
+  wpe_contain_run_let_go(c->leader);
   wpe_child_rest_end(c->leader, SIGTERM);
+ }
  ai_capture_close_output(c);
 }
 
@@ -520,7 +582,7 @@ static char *ai_capture_take_result(struct wpe_ai_capture *c)
  char *out = c->out;
 
  c->out = NULL;
- if (c->timed_out) {
+ if (c->timed_out && !c->tail) {
   free(out);
   out = ai_capture_timeout_result(c->timeout_s);
  } else if (out && c->cut) {
@@ -531,23 +593,31 @@ static char *ai_capture_take_result(struct wpe_ai_capture *c)
 }
 
 /**
- * ai_capture_new - A run with its result buffer, nothing started yet.
- * @timeout_s: the bound in seconds.
+ * ai_capture_new_sized - A run with its result buffer, nothing started yet.
+ * @timeout_s: the bound in seconds; @max: the bytes kept; @tail: keep the last bytes, not the first.
  * Return: the run, or NULL out of memory.
  */
-static struct wpe_ai_capture *ai_capture_new(int timeout_s)
+static struct wpe_ai_capture *ai_capture_new_sized(int timeout_s, size_t max, int tail)
 {
  struct wpe_ai_capture *c = calloc(1, sizeof *c);
 
  if (!c) return NULL;
- c->out = malloc(AI_CAPTURE_MAX + AI_CAPTURE_CUT_NOTE_ROOM);
+ c->out = malloc(max + AI_CAPTURE_CUT_NOTE_ROOM);
  if (!c->out) { free(c); return NULL; }
  c->out[0] = '\0';
+ c->max = max;
+ c->tail = tail;
  c->timeout_s = timeout_s;
  c->timer = WPE_TIMER_NONE;
  c->child.pid = 0;
  c->child.out_fd = WPE_CHILD_NO_FD;
  return c;
+}
+
+/** ai_capture_new - A run that keeps the first bytes of its output, up to the tool bound. */
+static struct wpe_ai_capture *ai_capture_new(int timeout_s)
+{
+ return ai_capture_new_sized(timeout_s, AI_CAPTURE_MAX, 0);
 }
 
 static void ai_capture_progress(struct wpe_ai_capture *c);
@@ -616,6 +686,7 @@ static int ai_capture_spawn(struct wpe_ai_capture *c, const char *cmd,
  spec.side_pty_slave = WPE_CHILD_NO_FD;
  spec.tty_fd = WPE_CHILD_NO_FD;
  spec.what = ai_capture_what(profile);
+ wpe_ai_contain_places_register();   /* the sandbox shows what the user granted, and never the state folder */
  if (wpe_contain_start(profile, &spec, &c->child, ai_capture_on_ended, c) != 0) return -1;
  c->leader = c->child.pid;
  c->out_open = 1;
@@ -640,6 +711,7 @@ static void ai_capture_finish(struct wpe_ai_capture *c)
  if (c->timer != WPE_TIMER_NONE) wpe_timer_del(c->timer);
  c->timer = WPE_TIMER_NONE;
  ai_capture_close_output(c);
+ ai_last_dropped = c->dropped;
  result = ai_capture_take_result(c);
  ai_capture_free(c);
  wpe_ai_trace("agent tool done status=%d timed_out=%d", status, timed_out);
@@ -706,12 +778,10 @@ static int ai_capture_watch(struct wpe_ai_capture *c)
  * of command it is.
  * Return: the run, or NULL when it could not be started.
  */
-static wpe_ai_capture *ai_capture_start(const char *cmd, int timeout_s,
-                                        wpe_ai_captured_fn done, void *ud,
-                                        const WpeContainProfile *profile)
+static wpe_ai_capture *ai_capture_start_with(struct wpe_ai_capture *c, const char *cmd,
+                                             wpe_ai_captured_fn done, void *ud,
+                                             const WpeContainProfile *profile)
 {
- struct wpe_ai_capture *c = ai_capture_new(timeout_s);
-
  if (!c) return NULL;
  if (ai_capture_spawn(c, cmd, profile) != 0) {
   ai_capture_free(c);
@@ -727,9 +797,36 @@ static wpe_ai_capture *ai_capture_start(const char *cmd, int timeout_s,
  return c;
 }
 
-wpe_ai_capture *wpe_ai_capture_start_tool(const char *cmd, int timeout_s,
+static wpe_ai_capture *ai_capture_start(const char *cmd, int timeout_s,
+                                        wpe_ai_captured_fn done, void *ud,
+                                        const WpeContainProfile *profile)
+{
+ return ai_capture_start_with(ai_capture_new(timeout_s), cmd, done, ud, profile);
+}
+
+size_t wpe_ai_capture_dropped(void)
+{
+ return ai_last_dropped;
+}
+
+wpe_ai_capture *wpe_ai_capture_start_hooks(const char *cmd, int timeout_s, wpe_ai_captured_fn done, void *ud)
+{
+ return ai_capture_start_with(ai_capture_new_sized(timeout_s, WPE_AI_HOOK_SAID_MAX, 1), cmd, done, ud,
+                              &wpe_contain_git_hooks);
+}
+
+wpe_ai_capture *wpe_ai_capture_start_tool(const char *cmd, int timeout_s, int with_git,
                                           wpe_ai_captured_fn done, void *ud)
 {
+ /* the web switch opens the network of the command, behind the blackholes */
+ int web = wpe_ai_web_state() == WPE_AI_WEB_ON;
+
+ if (with_git && web)
+  return ai_capture_start(cmd, timeout_s, done, ud, &wpe_contain_tool_web_git);
+ if (with_git)
+  return ai_capture_start(cmd, timeout_s, done, ud, &wpe_contain_tool_git);
+ if (web)
+  return ai_capture_start(cmd, timeout_s, done, ud, &wpe_contain_tool_web);
  return ai_capture_start(cmd, timeout_s, done, ud, &wpe_contain_tool);
 }
 
@@ -927,15 +1024,24 @@ char *wpe_ai_run_capture_git_status(const char *cmd, int *status)
  return ai_run_capture(cmd, e_ai_tool_timeout, status, NULL, &wpe_contain_git);
 }
 
+char *wpe_ai_run_capture_git_facts_status(const char *cmd, int *status, int user_files)
+{
+ if (user_files)
+  return ai_run_capture(cmd, WPE_AI_FACTS_TIMEOUT_S, status, NULL, &wpe_contain_git_facts_user);
+ return ai_run_capture(cmd, WPE_AI_FACTS_TIMEOUT_S, status, NULL, &wpe_contain_git_facts);
+}
+
 char *wpe_ai_run_capture_git(const char *cmd)
 {
  return wpe_ai_run_capture_git_status(cmd, NULL);
 }
 
-char *wpe_ai_run_capture_git_commit_status(const char *cmd, int *status, int ssh_signing)
+char *wpe_ai_run_capture_git_commit_status(const char *cmd, int *status, int signing)
 {
- if (ssh_signing)
+ if (signing == WPE_CONTAIN_SIGN_SSH)
   return ai_run_capture(cmd, e_ai_tool_timeout, status, NULL, &wpe_contain_git_commit_ssh);
+ if (signing == WPE_CONTAIN_SIGN_GPG)
+  return ai_run_capture(cmd, e_ai_tool_timeout, status, NULL, &wpe_contain_git_commit_gpg);
  return ai_run_capture(cmd, e_ai_tool_timeout, status, NULL, &wpe_contain_git_commit);
 }
 

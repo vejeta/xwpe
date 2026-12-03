@@ -1,0 +1,88 @@
+/* we_gitfacts.h -- what git itself says it runs or reads.
+ *
+ * The review of a run marks the files git runs for the user: the hooks
+ * folder, the scripts a config value names (an alias, a filter, a monitor),
+ * and the config files git reads.  Git is the one that knows them, with its
+ * own rules for quotes, comments, continuation lines, includes and the
+ * per-repository settings, so the answer is git's: the output of
+ * `git rev-parse --git-path hooks` and `git config --show-origin --list -z`.
+ * This file turns those two answers into a set of places and says, for a
+ * changed file, whether it lies in one.  It runs nothing and reads no config
+ * file itself; whoever collects the answers runs git (see we_ai_ws.c).
+ *
+ * A file is compared two ways, as written and resolved, so a link the run
+ * made on the way to a place (a hooks folder that is a link to another
+ * folder) is marked itself, and a file behind the link is marked through
+ * the resolved path.
+ *
+ * Plain C, we_path.h and the hash record (we_runhash.h) only: a unit test
+ * links it with we_path.c, we_runhash.c, we_read.c and we_seen.c. */
+#ifndef WE_GITFACTS_H
+#define WE_GITFACTS_H
+
+#include <stddef.h>
+#include "we_path.h"
+
+typedef struct WpeGitPlace {
+ char *lex;                     /* the place as git's answer names it, made absolute and without "." and ".." */
+ char *real;                    /* its resolved path (or the resolved folder above it and the missing rest) */
+ int folder;                    /* a folder: everything below it counts */
+ int runs;                      /* git runs it (a hook, a script a value names); 0: git only reads it */
+} WpeGitPlace;
+
+typedef struct WpeGitFacts {
+ WpeGitPlace *v;
+ size_t n, cap;
+ char **files;                  /* the config files git read, as origins named them */
+ size_t nfiles, fcap;
+ int failed;                    /* an answer was missing, cut or late: the facts are incomplete */
+} WpeGitFacts;
+
+void wpe_gitfacts_init(WpeGitFacts *f);
+void wpe_gitfacts_free(WpeGitFacts *f);
+
+/* The answer of `git rev-parse --git-path hooks`, asked in @dir (the work tree):
+   the folder git runs the repository's hooks from.  0, or -1 out of memory. */
+int wpe_gitfacts_take_hooks(WpeGitFacts *f, const char *answer, const char *dir);
+
+/* The answer of `git config --show-origin --list -z`, asked in @dir: every config
+   file named as an origin is a place git reads, and every word of every value
+   that names a path (after a leading "!" and shell quotes are taken off, resolved
+   against @dir and against the folder of the file the value came from) is a place
+   git runs.  An include's own path is read, not run.  0, or -1 out of memory. */
+int wpe_gitfacts_take_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir);
+
+/* Say that an answer could not be had: the facts are marked incomplete. */
+void wpe_gitfacts_fail(WpeGitFacts *f);
+
+/* The tool word for a changed file ("git runs", "git reads"), or NULL when no
+   place of git holds it.  @path: absolute path of the changed file, present or not. */
+const char *wpe_gitfacts_mark(const WpeGitFacts *f, const char *path);
+
+/* The config files git read (the origins), for the caller to show to the next
+   run read-only.  @i from 0; NULL past the last. */
+const char *wpe_gitfacts_file(const WpeGitFacts *f, size_t i);
+
+/* ---- the answers kept between questions ----
+ *
+ * Asking git costs a sandboxed run, and the edit tool asks about every write.
+ * An answer is kept for its workspace and is good while every config file it
+ * came from (the origins git named, and every include, one that is not there
+ * yet included) is in the state it was in: the same file, size and change
+ * times, or still not there.  One config
+ * edit, an include made, or a link swapped and the next question asks git
+ * again. */
+
+/* The answer kept for @dir, when every file it came from is as it was; NULL
+   when there is none or it is stale (a stale one is forgotten). */
+const WpeGitFacts *wpe_gitfacts_cache_get(const char *dir);
+
+/* Keep @f as the answer for @dir.  It takes the facts over (@f is left empty)
+   and returns the kept copy, or NULL when the answer is incomplete (it is not
+   kept, and @f stays the caller's) or memory ran out. */
+const WpeGitFacts *wpe_gitfacts_cache_put(const char *dir, WpeGitFacts *f);
+
+/* Forget every kept answer (for a test, and for a new session). */
+void wpe_gitfacts_cache_clear(void);
+
+#endif /* WE_GITFACTS_H */

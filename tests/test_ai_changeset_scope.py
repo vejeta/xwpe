@@ -12,8 +12,8 @@ import os
 import subprocess
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, WPE_BIN
-from test_ai_changeset import (_ai_build, _git, _git_commit, _wait_trace,
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
+from test_ai_changeset import (_ai_build, _git, _git_commit, _wait_trace, _wait_trace_drained,
                                _trace_text, _messages_rows, _cursor_line,
                                TWENTY, TEN_CHANGED, CHANGED_LINE, ALT_T,
                                WIDE_COLS, WIDE_ROWS)
@@ -58,8 +58,13 @@ def _drive(tmp_path, workdir, reply, review_keys, wait_revert=False, jump=False)
         s.key("g")
         s.key("change it")
         s.key("\r", delay=1.0)
-        assert _wait_trace(trace, "changeset n=", 60), \
+        assert _wait_trace_drained(s, trace, "changeset n=", 60), \
             "the review never opened:\n" + _trace_text(trace)
+        # The trace line says the review was reached; its window is painted a
+        # moment later (the git of the review runs in a sandbox, a few
+        # milliseconds a step), so the screen is waited for, not read at once.
+        wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])),
+                   15, what="the Messages window of the review")
         review = _messages_rows(s.display(drain=0))
         for k in review_keys:
             s.key(k, delay=0.8)

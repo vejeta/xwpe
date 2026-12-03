@@ -7,3 +7,4 @@
 # that matches nothing is stale.  "keep" is a permanent exception.
 
 test_watchdog.c|execl|1|keep|the victim the watchdog row starts: a test's own program, not a program the editor starts
+xwpe-contain.c|execv|1|keep|the first process of an assistant command's sandbox: a program of its own that links nothing of the editor and runs the one command it was started with; the editor's owner of children started it

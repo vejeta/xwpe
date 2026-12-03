@@ -531,6 +531,27 @@ WpeSeenIs wpe_seen_judge(const WpeSeen *then, const WpeSeen *now)
 }
 
 /**
+ * wpe_seen_judge_untouched - Is the object the one seen, and not written since?
+ * @then: what the editor remembered.  @now: a look made just now.
+ *
+ * What the user gets: a program the editor pinned (the git it runs for the
+ * review) is not trusted after a command rewrote it in place.  The judge
+ * answers SAME for a touched file with the same birth; this one also needs
+ * the same status-change time and the same size.
+ * Return: SAME only when nothing about the object changed.
+ */
+WpeSeenIs wpe_seen_judge_untouched(const WpeSeen *then, const WpeSeen *now)
+{
+ if (!then->known || !now->known)
+  return(WPE_SEEN_UNSURE);
+ if (!seen_same_number(then, now))
+  return(WPE_SEEN_OTHER);
+ if (!seen_time_equal(&then->seen_ctime, &now->seen_ctime) || then->seen_size != now->seen_size)
+  return(WPE_SEEN_UNSURE);
+ return(wpe_seen_judge(then, now));
+}
+
+/**
  * wpe_seen_judge_proved - Is the object proven to be the one that was seen?
  * @then: what the editor remembered.  @now: a look made just now.
  *
@@ -753,6 +774,26 @@ int wpe_seen_ident_same(const WpeSeenIdent *a, const WpeSeenIdent *b)
 int wpe_seen_ident_on_device(const struct stat *st, const WpeSeenIdent *dev)
 {
  return(st->st_dev == dev->ident_dev);
+}
+
+/**
+ * wpe_seen_ident_of_seen - Extract the identity (device and inode) from a WpeSeen record.
+ * @s: a recorded WpeSeen; @id: receives the device and inode.
+ *
+ * Lets callers that have a WpeSeen (from wpe_seen_look_name, _at, or _fd) get the
+ * identity without reading the record's members directly. The identity is only
+ * set when the record is known.
+ */
+void wpe_seen_ident_of_seen(const WpeSeen *s, WpeSeenIdent *id)
+{
+ id->ident_dev = 0;
+ id->ident_ino = 0;
+ id->ident_known = 0;
+ if (!s->known)
+  return;
+ id->ident_dev = s->seen_dev;
+ id->ident_ino = s->seen_ino;
+ id->ident_known = (id->ident_dev != 0 || id->ident_ino != 0);
 }
 
 /**

@@ -15,6 +15,25 @@
 # stale.  "keep" is a permanent row, and the reason says why the name is the
 # editor's own and not one a user, a folder, a model or a server chose.
 
+# The sandbox's view of what it must show (we_contain.c): the owner of the
+# containment links without the read owner (the C test links it alone).
+we_contain.c|r22a:contain_sysctl_text|1|keep|a fixed system file under /proc/sys, read to name the setting that refused a namespace
+we_contain.c|r22c:contain_mask_probe_make|1|keep|lists the user's home for ~/.claude* names to find what the masks hide; opens no file
+we_gitscan.c|r22a:gs_first_line|1|keep|a `.git` or `commondir` file of a workspace, read only after lstat says it is a regular file (a pipe or device is never opened), one short line
+we_contain.c|r22a:wpe_contain_dns_blocked|1|keep|the system's resolver file, a fixed file under /etc, read line by line to name the name servers
+we_gitwatch.c|r22b:gw_copy_out|1|keep|a file of git's data being moved aside, opened without following a link and not blocking, bounded
+we_gitwatch.c|r22b:gw_slurp|1|keep|a file of git's data copied for the compare, opened without following a link and not blocking, bounded to 8 MiB
+we_gitwatch.c|r22c:gw_names|1|keep|lists a git folder or a workspace folder for names and kinds; opens no file by them
+we_gitwatch.o|r22k:opendir|1|keep|the watch lists git's folders after a command (gw_names)
+we_journal.c|r22c:journal_side_remove|1|keep|lists a record's side folder, by its descriptor, to remove the regular files the editor put there; links never followed, no file opened
+we_gitscan.c|r22c:gs_visit|1|keep|walks the workspace for .git entries, with no depth limit and within a folder count, links never followed, opens no file
+we_contain.c|r22c:contain_drop_frame_push|1|keep|walks a room of the editor's own to remove what is in it, by names below an open folder's descriptor, links never followed; reads no file
+we_contain.c|r22c:contain_git_deny_unknown|1|keep|lists a git folder for the names git does not write, to show each read-only; opens no file
+we_ai_ws.c|r22b:ws_file_run_facts|1|keep|the first two bytes of a file the run changed, to see whether it starts with #!; opened without following a link and not blocking, regular files only
+we_contain.c|r22c:contain_hook_make|1|keep|lists the user's home for .prettierrc* names to show read-only; opens no file
+we_contain.c|r22c:contain_mask_claude|1|keep|lists the user's home for ~/.claude* names to hide; opens no file
+we_contain.c|r22c:contain_path_folder_add|1|keep|lists a PATH folder for links whose install folders to show read-only; opens no file
+
 # Find in files (P3c)
 we_fl_unix.c|r22a:WpeGrepFile|1|P3c|every entry of a folder
 
@@ -26,9 +45,13 @@ we_ai.c|r22b:wpe_ai_mock_hold|1|keep|the test backend's hold: it waits on the fi
 we_debug.c|r22b:e_d_script_connect|4|keep|the debugger's own pipes and terminal, in the editor's 0700 temporary folder
 we_debug.c|r22c:e_find_supported_jdk|1|keep|lists fixed system folders for a JDK and opens no file
 we_debug.o|r22k:glob|1|keep|e_find_supported_jdk
+we_gitscan.o|r22k:opendir|1|keep|the git enumerator walks the workspace for .git entries (gs_walk); no file is opened by those names
+we_contain.o|r22k:opendir|1|keep|the sandbox's view lists the user's home and PATH folders for names to show or hide (contain_hook_make, contain_mask_claude, contain_path_folder_add); no file is opened by those names
 we_fl_fkt.c|r22c:e_tmp_remove|1|keep|removes the editor's own temporary folder without following links
 we_fl_fkt.o|r22k:nftw|1|keep|e_tmp_remove
 we_opt.c|r22f:e_opt_read_line|1|keep|its stream is the owner's memory stream of at most 1 MiB
+we_ai_ws.c|r22g:ws_ident_take|1|keep|a listed file is digested a block at a time from its descriptor, a file of any size with constant memory, judged by the owner and a link at the name refused
+we_ai_ws.c|r22g:ws_stage_put_file|1|keep|a listed file is copied from its descriptor into the stage with constant memory, and the owner's size is compared with the stage's limit before a byte is copied
 we_fileop.c|r22g:fileop_source_ask|2|keep|the copy reads its source to the end with constant memory, below the folder the walk holds, and a file ends
 we_edit.c|r22g:e_edit_open|1|keep|File > Open and the command line: the user asked for that file, so its size is not limited
 we_fl_fkt.c|r22g:e_i_open_judged|1|keep|a help or info file is read a node at a time from its descriptor (libc.info is over 10 MB), in the build with zlib and in the one without
@@ -39,6 +62,7 @@ we_progn.c|r22g:e_aopen_stream|1|keep|reads a line at a time with constant memor
 we_startplan.c|r22g:startplan_is_build_output|1|keep|reads the first bytes of a build product from the descriptor, and no link is followed
 we_startplan.c|r22g:wpe_startplan_elf_section|1|keep|reads fixed-size headers and sized sections of a program from the descriptor
 we_write.c|r22b:write_backup_source|1|keep|the write owner's own judged open of the file it backs up
+we_write.c|r22b:write_open_in|2|keep|the write owner's one open of the file it writes, by path or by name in a folder held open; opened for writing, never read by name
 we_write.c|r22b:write_mode_open_descriptor|1|keep|the write owner's own judged open for the mode
 
 # an identifier called open, not the function (a pair that nests, a record's

@@ -1,0 +1,566 @@
+/* we_gitfacts.c -- what git itself says it runs or reads.  See we_gitfacts.h. */
+#include <ctype.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+#include "we_runhash.h"
+#include "we_gitfacts.h"
+#include "we_runmark.h"
+
+/* Places and files kept at most: a config that names more is cut, and the
+   facts say they are incomplete (the review then asks the user to look). */
+#define GF_PLACES_MAX 4096
+#define GF_FILES_MAX  256
+/* A value is cut at this many bytes when its words are taken. */
+#define GF_VALUE_MAX  4096
+/* The key whose value is a folder git runs hooks from.  git prints keys lower case. */
+#define GF_HOOKS_KEY  "core.hookspath"
+/* The origin prefix of a file, and the keys whose value is an include, not a program. */
+#define GF_ORIGIN_FILE "file:"
+
+void wpe_gitfacts_init(WpeGitFacts *f)
+{
+ memset(f, 0, sizeof *f);
+}
+
+void wpe_gitfacts_free(WpeGitFacts *f)
+{
+ size_t i;
+
+ for (i = 0; i < f->n; i++) {
+  free(f->v[i].lex);
+  free(f->v[i].real);
+ }
+ free(f->v);
+ for (i = 0; i < f->nfiles; i++)
+  free(f->files[i]);
+ free(f->files);
+ memset(f, 0, sizeof *f);
+}
+
+void wpe_gitfacts_fail(WpeGitFacts *f)
+{
+ f->failed = 1;
+}
+
+/**
+ * gf_normalise - Take "." and ".." and doubled slashes out of an absolute path, as written.
+ * @path: changed in place (it only ever gets shorter).
+ */
+static void gf_normalise(char *path)
+{
+ char out[WPE_PATH_SIZE];
+ const char *in = path;
+ size_t len = 0;
+
+ if (*in != '/' || strlen(path) >= sizeof out)
+  return;
+ out[0] = '\0';
+ while (*in) {                                 /* out holds each name with its slash before it */
+  size_t n;
+
+  while (*in == '/')
+   in++;
+  n = strcspn(in, "/");
+  if (n == 0)
+   break;
+  if (n == 1 && in[0] == '.') {
+   in += n;
+   continue;
+  }
+  if (n == 2 && in[0] == '.' && in[1] == '.') {
+   while (len > 0 && out[len - 1] != '/')
+    len--;
+   if (len > 0)
+    len--;                                  /* the slash before the dropped name */
+   out[len] = '\0';
+   in += n;
+   continue;
+  }
+  out[len++] = '/';
+  memcpy(out + len, in, n);                 /* fits: the result is never longer than the input */
+  len += n;
+  out[len] = '\0';
+  in += n;
+ }
+ if (len == 0)
+  memcpy(path, "/", 2);
+ else
+  memcpy(path, out, len + 1);
+}
+
+/**
+ * gf_real - The resolved path of a place that may not be there yet.
+ * @path: absolute; @out: receives the real path of its deepest existing
+ * folder joined with what does not exist.  Not there at all: as written.
+ */
+static void gf_real(const char *path, char *out, size_t sz)
+{
+ char head[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ char *slash;
+ size_t rest_at;
+
+ if (realpath(path, real) && wpe_path_copy(out, sz, real) == 0)
+  return;
+ if (wpe_path_copy(head, sizeof head, path) != 0) {
+  if (wpe_path_copy(out, sz, path) != 0)
+   out[0] = '\0';
+  return;
+ }
+ while ((slash = strrchr(head, '/')) != NULL && slash != head) {
+  rest_at = (size_t)(slash - head);
+  *slash = '\0';
+  if (realpath(head, real)) {
+   if (wpe_path_join(out, sz, real, path + rest_at + 1) == 0)
+    return;
+   break;
+  }
+ }
+ if (wpe_path_copy(out, sz, path) != 0)
+  out[0] = '\0';
+}
+
+/** gf_add - Remember one place (a duplicate is kept once, the stronger kind winning). */
+static int gf_add(WpeGitFacts *f, const char *path, int folder, int runs)
+{
+ char lex[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ size_t i;
+
+ if (path[0] != '/' || strlen(path) >= sizeof lex)
+  return 0;
+ memcpy(lex, path, strlen(path) + 1);
+ gf_normalise(lex);
+ for (i = 0; i < f->n; i++)
+  if (strcmp(f->v[i].lex, lex) == 0 && f->v[i].folder == folder) {
+   f->v[i].runs |= runs;
+   return 0;
+  }
+ if (f->n >= GF_PLACES_MAX) {
+  f->failed = 1;
+  return 0;
+ }
+ if (f->n == f->cap) {
+  size_t cap = f->cap ? f->cap * 2 : 64;
+  WpeGitPlace *v = realloc(f->v, cap * sizeof *v);
+
+  if (!v)
+   return -1;
+  f->v = v;
+  f->cap = cap;
+ }
+ gf_real(lex, real, sizeof real);
+ f->v[f->n].lex = strdup(lex);
+ f->v[f->n].real = strdup(real);
+ if (!f->v[f->n].lex || !f->v[f->n].real) {
+  free(f->v[f->n].lex);
+  free(f->v[f->n].real);
+  return -1;
+ }
+ f->v[f->n].folder = folder;
+ f->v[f->n].runs = runs;
+ f->n++;
+ return 0;
+}
+
+/** gf_add_relative - Remember @word as written against @base (or as it is, when absolute). */
+static int gf_add_relative(WpeGitFacts *f, const char *base, const char *word, int folder, int runs)
+{
+ char path[WPE_PATH_SIZE];
+
+ if (word[0] == '/')
+  return gf_add(f, word, folder, runs);
+ if (!base || !base[0] || wpe_path_join(path, sizeof path, base, word) != 0)
+  return 0;
+ return gf_add(f, path, folder, runs);
+}
+
+/** gf_add_file - Remember a config file as one git reads (never as one it runs). */
+static int gf_add_file(WpeGitFacts *f, const char *path)
+{
+ size_t i;
+ char *copy;
+
+ for (i = 0; i < f->nfiles; i++)
+  if (strcmp(f->files[i], path) == 0)
+   return 0;
+ if (f->nfiles >= GF_FILES_MAX) {
+  f->failed = 1;
+  return 0;
+ }
+ if (f->nfiles == f->fcap) {
+  size_t cap = f->fcap ? f->fcap * 2 : 16;
+  char **v = realloc(f->files, cap * sizeof *v);
+
+  if (!v)
+   return -1;
+  f->files = v;
+  f->fcap = cap;
+ }
+ copy = strdup(path);
+ if (!copy)
+  return -1;
+ f->files[f->nfiles++] = copy;
+ return gf_add(f, path, 0, 0);
+}
+
+/** wpe_gitfacts_file - See we_gitfacts.h. */
+const char *wpe_gitfacts_file(const WpeGitFacts *f, size_t i)
+{
+ return i < f->nfiles ? f->files[i] : NULL;
+}
+
+/** wpe_gitfacts_take_hooks - See we_gitfacts.h. */
+int wpe_gitfacts_take_hooks(WpeGitFacts *f, const char *answer, const char *dir)
+{
+ char word[WPE_PATH_SIZE];
+ size_t n = strcspn(answer, "\r\n");
+
+ if (n == 0 || n >= sizeof word) {
+  f->failed = 1;
+  return 0;
+ }
+ memcpy(word, answer, n);
+ word[n] = '\0';
+ return gf_add_relative(f, dir, word, 1, 1);
+}
+
+/**
+ * gf_dir_of - The folder of a config file.
+ * @file: its path; @out: receives the folder.
+ */
+static void gf_dir_of(const char *file, char *out, size_t sz)
+{
+ const char *slash = strrchr(file, '/');
+ size_t n = slash ? (size_t)(slash - file) : 0;
+
+ if (n == 0 || n >= sz) {
+  out[0] = '\0';
+  return;
+ }
+ memcpy(out, file, n);
+ out[n] = '\0';
+}
+
+/**
+ * gf_next_word - Take the next word of a value the way a shell would: split
+ * at blanks, with single and double quotes and a backslash taken off.
+ * @p: where to read from, moved past the word; @word/@sz: receive it.
+ * Return: 1 with a word, 0 at the end.
+ */
+static int gf_next_word(const char **p, char *word, size_t sz)
+{
+ const char *s = *p;
+ size_t n = 0;
+ char quote = '\0';
+
+ while (*s && isspace((unsigned char)*s))
+  s++;
+ if (!*s)
+  return 0;
+ while (*s && (quote || !isspace((unsigned char)*s))) {
+  if (quote) {
+   if (*s == quote)
+    quote = '\0';
+   else if (n + 1 < sz)
+    word[n++] = *s;
+  } else if (*s == '\'' || *s == '"') {
+   quote = *s;
+  } else if (*s == '\\' && s[1]) {
+   s++;
+   if (n + 1 < sz)
+    word[n++] = *s;
+  } else if (n + 1 < sz) {
+   word[n++] = *s;
+  }
+  s++;
+ }
+ word[n] = '\0';
+ *p = s;
+ return 1;
+}
+
+/** gf_key_is_include - Is the key one whose value names a config file (include.path, includeif.*.path)? */
+static int gf_key_is_include(const char *key)
+{
+ size_t n = strlen(key);
+
+ return strncmp(key, "include", 7) == 0 && n >= 5 && strcmp(key + n - 5, ".path") == 0;
+}
+
+/**
+ * gf_take_include - The file an include names is a place git reads, active or
+ * not: an includeIf that is inactive now becomes active when the user's git
+ * is on another branch, and git's own listing does not show it.
+ * @f/@value/@dir/@origin_dir: as gf_take_value.  A "~/" include is known only
+ * from the listing (git expands it), not from here.
+ */
+static int gf_take_include(WpeGitFacts *f, const char *value, const char *dir, const char *origin_dir)
+{
+ char word[WPE_PATH_SIZE];
+ const char *p = value;
+
+ if (!gf_next_word(&p, word, sizeof word) || word[0] == '~')
+  return 0;
+ return gf_add_relative(f, origin_dir[0] ? origin_dir : dir, word, 0, 0);
+}
+
+/**
+ * gf_take_value - Every word of a value is a place git may run.
+ * @f: the facts; @key/@value: the entry; @dir: the work tree; @origin_dir: the
+ * folder of the file the entry came from, "" when it came from no file.
+ * Return: 0, or -1 out of memory.
+ */
+static int gf_take_value(WpeGitFacts *f, const char *key, const char *value, const char *dir,
+                         const char *origin_dir)
+{
+ char word[WPE_PATH_SIZE];
+ const char *p = value;
+ int first = 1, folder = strcmp(key, GF_HOOKS_KEY) == 0;
+
+ if (strlen(value) > GF_VALUE_MAX)
+  return 0;
+ if (gf_key_is_include(key))
+  return gf_take_include(f, value, dir, origin_dir);
+ while (gf_next_word(&p, word, sizeof word)) {
+  const char *w = word;
+
+  if (first && w[0] == '!')
+   w++;                         /* an alias that runs a shell command */
+  first = 0;
+  if (!w[0] || w[0] == '-' || w[0] == '$')
+   continue;
+  if (gf_add_relative(f, dir, w, folder, 1) != 0 ||
+      (origin_dir[0] && w[0] != '/' && gf_add_relative(f, origin_dir, w, folder, 1) != 0))
+   return -1;
+ }
+ return 0;
+}
+
+/**
+ * gf_take_entry - One "origin NUL key NL value NUL" pair of the -z listing.
+ * @f/@dir: as wpe_gitfacts_take_config; @origin: the origin text; @entry: "key\nvalue".
+ */
+static int gf_take_entry(WpeGitFacts *f, const char *origin, char *entry, const char *dir)
+{
+ char origin_dir[WPE_PATH_SIZE];
+ char *nl = strchr(entry, '\n');
+ const char *value = nl ? nl + 1 : "";
+
+ origin_dir[0] = '\0';
+ if (nl)
+  *nl = '\0';
+ if (strncmp(origin, GF_ORIGIN_FILE, sizeof GF_ORIGIN_FILE - 1) == 0) {
+  const char *named = origin + sizeof GF_ORIGIN_FILE - 1;
+  char file[WPE_PATH_SIZE];
+
+  /* git names the repository's own config relative to where it was asked */
+  if (named[0] == '/' ? wpe_path_copy(file, sizeof file, named) != 0
+                      : wpe_path_join(file, sizeof file, dir, named) != 0)
+   return gf_take_value(f, entry, value, dir, origin_dir);
+  gf_normalise(file);
+  if (gf_add_file(f, file) != 0)
+   return -1;
+  gf_dir_of(file, origin_dir, sizeof origin_dir);
+ }
+ return gf_take_value(f, entry, value, dir, origin_dir);
+}
+
+/** wpe_gitfacts_take_config - See we_gitfacts.h. */
+int wpe_gitfacts_take_config(WpeGitFacts *f, const char *buf, size_t len, const char *dir)
+{
+ size_t at = 0;
+
+ while (at < len) {
+  const char *origin = buf + at, *entry;
+  size_t olen = strnlen(origin, len - at), elen, room;
+  char *copy;
+
+  if (at + olen >= len)
+   break;                         /* an origin with no entry after it: cut short */
+  at += olen + 1;
+  entry = buf + at;
+  elen = strnlen(entry, len - at);
+  room = elen + 1;
+  copy = malloc(room);
+  if (!copy)
+   return -1;
+  memcpy(copy, entry, elen);
+  copy[elen] = '\0';
+  at += elen < len - at ? elen + 1 : elen;
+  if (gf_take_entry(f, origin, copy, dir) != 0) {
+   free(copy);
+   return -1;
+  }
+  free(copy);
+ }
+ return 0;
+}
+
+/** gf_inside - Does @path lie at or under @folder? */
+static int gf_inside(const char *path, const char *folder)
+{
+ size_t n = strlen(folder);
+
+ if (strncmp(path, folder, n) != 0)
+  return 0;
+ return path[n] == '\0' || path[n] == '/' || n == 1;
+}
+
+/** gf_place_holds - Does the place hold @path (equal, or below a folder place)? */
+static int gf_place_holds(const WpeGitPlace *pl, const char *path)
+{
+ if (pl->folder)
+  return gf_inside(path, pl->lex) || gf_inside(path, pl->real);
+ return strcmp(path, pl->lex) == 0 || strcmp(path, pl->real) == 0;
+}
+
+/** wpe_gitfacts_mark - See we_gitfacts.h. */
+const char *wpe_gitfacts_mark(const WpeGitFacts *f, const char *path)
+{
+ char lex[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ size_t i;
+ int reads = 0;
+
+ if (path[0] != '/' || strlen(path) >= sizeof lex)
+  return NULL;
+ memcpy(lex, path, strlen(path) + 1);
+ gf_normalise(lex);
+ gf_real(lex, real, sizeof real);
+ for (i = 0; i < f->n; i++) {
+  if (!gf_place_holds(&f->v[i], lex) && !gf_place_holds(&f->v[i], real))
+   continue;
+  if (f->v[i].runs)
+   return WPE_RUNMARK_GIT;
+  reads = 1;
+ }
+ return reads ? WPE_RUNMARK_GITCFG : NULL;
+}
+
+/* ---- the answers kept between questions ---------------------------------- */
+
+/* How many workspaces' answers are kept: the one the user works in, and a few
+   others the assistant visited. */
+#define GF_CACHE_MAX 8
+
+/* What identifies a config file's state is its content: the hash record's note
+   of it (the kind of object, its size and the SHA-256 of what is in it).  A
+   file that is not there is its own state, and a file rewritten in place with
+   the same size in the same second is still told from the one before. */
+typedef struct {
+ char *dir;                     /* the workspace the answer was asked for; NULL: slot free */
+ WpeGitFacts facts;
+ WpeRunHashes ids;              /* the state of every config file the answer came from */
+} GfCacheEntry;
+
+/** gf_place_is_read_config - Is this place a file git reads (a config file, or an include that may not be there yet)? */
+static int gf_place_is_read_config(const WpeGitPlace *pl)
+{
+ return !pl->runs && !pl->folder;
+}
+
+static GfCacheEntry gf_cache[GF_CACHE_MAX];
+static size_t gf_cache_next;    /* the slot the next answer takes when none is free */
+
+/** gf_cache_fresh - Is every config file the entry's answer came from as it was? */
+static int gf_cache_fresh(const GfCacheEntry *e)
+{
+ size_t i;
+ int same = 1;
+ WpeRunHashes now;
+
+ wpe_runhash_init(&now);
+ for (i = 0; same && i < e->ids.n; i++) {
+  if (wpe_runhash_note(&now, e->ids.v[i].path, WPE_RUNHASH_STEERS) != 0)
+   same = 0;
+  else if (wpe_runhash_judge(&e->ids, wpe_runhash_find(&now, e->ids.v[i].path)) != WPE_RUNHASH_SAME)
+   same = 0;
+ }
+ wpe_runhash_free(&now);
+ return same;
+}
+
+/** gf_cache_drop - Forget one entry. */
+static void gf_cache_drop(GfCacheEntry *e)
+{
+ free(e->dir);
+ wpe_runhash_free(&e->ids);
+ wpe_gitfacts_free(&e->facts);
+ memset(e, 0, sizeof *e);
+}
+
+/** gf_cache_find - The slot that holds @dir, or NULL. */
+static GfCacheEntry *gf_cache_find(const char *dir)
+{
+ size_t i;
+
+ for (i = 0; i < GF_CACHE_MAX; i++)
+  if (gf_cache[i].dir && strcmp(gf_cache[i].dir, dir) == 0)
+   return &gf_cache[i];
+ return NULL;
+}
+
+/** gf_cache_slot - The slot a new answer for @dir goes in: its own, a free one, or the oldest. */
+static GfCacheEntry *gf_cache_slot(const char *dir)
+{
+ GfCacheEntry *e = gf_cache_find(dir);
+ size_t i;
+
+ if (e)
+  return e;
+ for (i = 0; i < GF_CACHE_MAX; i++)
+  if (!gf_cache[i].dir)
+   return &gf_cache[i];
+ e = &gf_cache[gf_cache_next];
+ gf_cache_next = (gf_cache_next + 1) % GF_CACHE_MAX;
+ return e;
+}
+
+/** wpe_gitfacts_cache_get - See we_gitfacts.h. */
+const WpeGitFacts *wpe_gitfacts_cache_get(const char *dir)
+{
+ GfCacheEntry *e = gf_cache_find(dir);
+
+ if (!e)
+  return NULL;
+ if (!gf_cache_fresh(e)) {
+  gf_cache_drop(e);
+  return NULL;
+ }
+ return &e->facts;
+}
+
+/** wpe_gitfacts_cache_put - See we_gitfacts.h. */
+const WpeGitFacts *wpe_gitfacts_cache_put(const char *dir, WpeGitFacts *f)
+{
+ GfCacheEntry *e;
+ size_t i;
+
+ if (f->failed)
+  return NULL;                  /* an incomplete answer is asked again next time */
+ e = gf_cache_slot(dir);
+ gf_cache_drop(e);
+ e->dir = strdup(dir);
+ if (!e->dir) {
+  gf_cache_drop(e);
+  return NULL;
+ }
+ wpe_runhash_init(&e->ids);
+ for (i = 0; i < f->n; i++)
+  if (gf_place_is_read_config(&f->v[i]) && wpe_runhash_note(&e->ids, f->v[i].lex, WPE_RUNHASH_STEERS) != 0) {
+   gf_cache_drop(e);
+   return NULL;
+  }
+ e->facts = *f;
+ memset(f, 0, sizeof *f);
+ return &e->facts;
+}
+
+/** wpe_gitfacts_cache_clear - See we_gitfacts.h. */
+void wpe_gitfacts_cache_clear(void)
+{
+ size_t i;
+
+ for (i = 0; i < GF_CACHE_MAX; i++)
+  if (gf_cache[i].dir)
+   gf_cache_drop(&gf_cache[i]);
+}

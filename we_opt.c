@@ -92,6 +92,7 @@ static const e_opt_user_only e_opt_user_only_keys[] = {
  {OPT_SECTION_PROGRAMMING, "AIContainEnv"},
  {OPT_SECTION_PROGRAMMING, "AIHostEnv"},
  {OPT_SECTION_PROGRAMMING, "AIContainPathAllow"},
+ {OPT_SECTION_PROGRAMMING, "AIContainRead"},
  {NULL, NULL}
 };
 
@@ -1861,6 +1862,8 @@ static void e_opt_write_contain(FILE *opt_file)
   fprintf(opt_file, "AIContainEnv : %s\n", wpe_contain_keep_names_file());
  if (wpe_contain_path_allow_file())
   fprintf(opt_file, "AIContainPathAllow : %s\n", wpe_contain_path_allow_file());
+ if (wpe_contain_read_file())
+  fprintf(opt_file, "AIContainRead : %s\n", wpe_contain_read_file());
  if (wpe_contain_host_names_file())
   fprintf(opt_file, "AIHostEnv : %s\n", wpe_contain_host_names_file());
 }
@@ -1906,6 +1909,8 @@ int WpeReadProgramming(ECNT *cn, char *section, char *option, char *value)
   wpe_contain_host_names_set(value);
  } else if (WpeStrccmp("AIContainPathAllow", option) == 0) {
   wpe_contain_path_allow_set(value);
+ } else if (WpeStrccmp("AIContainRead", option) == 0) {
+  wpe_contain_read_set(value);
  } else if (WpeStrccmp("AIReadRoots", option) == 0) {
   free(e_ai_read_roots);
   e_ai_read_roots = (value && *value) ? WpeStrdup(value) : NULL;

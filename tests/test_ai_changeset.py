@@ -20,7 +20,7 @@ import time
 import pytest
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, pane_text_with_history, \
-    wait_deadline, wait_screen
+    wait_deadline, wait_screen, wait_until
 from mode_premise import special_bits_settable, workdir_in_my_group
 from seen_premise import reports_birth_time
 from seen_reuse import fs_type, make_folder_with_number
@@ -640,11 +640,16 @@ def _run_changed_line(tmp_path, git, cols=WIDE_COLS, rows=WIDE_ROWS):
         s.key("g")
         s.key("change line ten")
         s.key("\r", delay=1.0)               # submit -> checkpoint -> run -> review
-        assert _wait_trace(trace, "changeset n=", 60), \
+        assert _wait_trace_drained(s, trace, "changeset n=", 60), \
             "the review never opened:\n" + _trace_text(trace)
-        # the trace line is written before the review paints, so the row waits
-        # for its own text before it reads the rows or answers the review
+        # The trace line is written before the review paints (its git runs in a
+        # sandbox, a few milliseconds a step), so the row waits for the review's
+        # own text and for its Messages window before it reads the rows or
+        # answers the review.
         assert _wait_review(s), _review_missing(s)
+        wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])),
+                   15, what="the Messages window of the review")
+        _wait_review_settled(s, trace)       # a key sent before the question settles is dropped
         review = [r.rstrip() for r in s.display(drain=0)]
         s.key("a", delay=0.8)                # keep all, the review closes
         s.key(ALT_T, delay=0.8)              # the jump the row promises
@@ -1025,21 +1030,20 @@ STAY_STAGED_LINE = "the listed files stay staged"
 
 
 # @scenario SC-ai-agent-63
-def test_a_refused_commit_says_the_files_stay_staged(tmp_path):
-    """When a hook refuses the commit, the staged files stay and the pane says so.
+def test_a_refused_commit_stages_nothing_and_says_why(tmp_path):
+    """When git refuses the commit, the pane gives git's line and nothing is staged.
 
-    The add had succeeded, so the listed files sat in the index with no
-    commit; the pane gave git's line and Messages said no commit was made,
-    but nothing said where the files were left, and the user's next commit
-    would have carried them.  The pane now says the files stay staged, which
-    is also what a retry after fixing the hook's complaint needs, and the
-    index is not touched further.
+    The commit is first made in a private copy (where the user's hooks run),
+    so a refusal there (here a locked branch: the lock file of the ref the
+    commit must move) stops before anything touches the real index: the pane
+    gives git's line, Messages says no commit was made, and the listed file
+    is not staged.
     """
     t = tmp_path / "t.c"
     _git_repo(tmp_path)                       # commits t.c holding ORIG
-    hook = tmp_path / ".git" / "hooks" / "pre-commit"
-    hook.write_text(HOOK_SAYS_NO)
-    hook.chmod(0o755)
+    branch = _git_out(tmp_path, "symbolic-ref", "HEAD").strip()
+    lock = tmp_path / ".git" / (branch + ".lock")
+    lock.write_text("")
     trace = tmp_path.parent / (tmp_path.name + ".trace")
     state = tmp_path.parent / (tmp_path.name + ".state")
     reply = "TOOL write_file %s\n%s@@END@@TURN@@DONE rewrote it" % (t, T_NEW)
@@ -1064,24 +1068,24 @@ def test_a_refused_commit_says_the_files_stay_staged(tmp_path):
         s.key("\r", delay=1.0)
         refused = _wait_trace(trace, "changeset not committed", 30)
         pane = pane_text_with_history(
-            s, ["could not commit the changeset: pre-commit hook says no",
+            s, ["could not commit the changeset: ", "Unable to create",
                 STAY_STAGED_LINE])
         messages = _messages_rows(s.display(drain=0))
         alive = s.alive()
 
     assert refused, "the refusal never reached the trace:\n" + _trace_text(trace)
     text = "\n".join(pane)
-    assert "could not commit the changeset: pre-commit hook says no" in text, \
+    assert "could not commit the changeset: " in text and "Unable to create" in text, \
         "the pane does not give git's reason:\n" + text
-    assert STAY_STAGED_LINE in text, \
-        "the pane does not say where the files were left:\n" + text
+    assert STAY_STAGED_LINE not in text, \
+        "the pane says files were staged though the copy took the refusal:\n" + text
     assert any("[AI] not committed" in r for r in messages), \
         "Messages does not say the commit was not made:\n" + "\n".join(messages)
     assert _git_out(tmp_path, "log", "--oneline").count("\n") == 1, \
         "a commit was made after all:\n" + _git_out(tmp_path, "log", "--oneline")
-    assert "M  t.c" in _git_out(tmp_path, "status", "--porcelain"), \
-        "the listed file is not staged:\n" + _git_out(tmp_path, "status",
-                                                      "--porcelain")
+    assert "M  t.c" not in _git_out(tmp_path, "status", "--porcelain"), \
+        "the real index was staged by a commit that was refused in the copy:\n" + \
+        _git_out(tmp_path, "status", "--porcelain")
     assert alive, "a refused commit ended the editor"
 
 
@@ -1103,7 +1107,7 @@ REFUSED_SETGID_WORDS = ("it was changed or replaced since the window showed it, 
 
 @contextlib.contextmanager
 def _auto_run(tmp_path, workspace, reply, seed=ORIG, prepare=None, answer=None, sub=None,
-              env_extra=None, review=True, answers=(), args=()):
+              env_extra=None, review=True, answers=(), args=(), during=None):
     """An unattended run over t.c, stopped at the review's prompt.
 
     Yields (session, t.c, trace).  `workspace` is "git" (a committed t.c, so the
@@ -1146,6 +1150,8 @@ def _auto_run(tmp_path, workspace, reply, seed=ORIG, prepare=None, answer=None, 
         s.key("g")
         s.key("rewrite it")
         s.key("\r", delay=2.0)
+        if during:
+            during(trace, s)    # something outside the run, while the run's command waits
         if answer:
             assert _wait_trace(trace, "agent write linked", 60), \
                 "the write never asked about the file's names:\n" + _trace_text(trace)
@@ -1153,12 +1159,36 @@ def _auto_run(tmp_path, workspace, reply, seed=ORIG, prepare=None, answer=None, 
         if answers:
             _answer_linked_then_changed(s, trace, answers)
         if review:
-            assert _wait_trace(trace, "changeset n=", 60), \
+            assert _wait_trace_drained(s, trace, "changeset n=", 60), \
                 "the review never opened:\n" + _trace_text(trace)
         else:
-            assert _wait_trace(trace, "changeset empty", 60), \
+            assert _wait_trace_drained(s, trace, "changeset empty", 60), \
                 "the run did not end with an empty review:\n" + _trace_text(trace)
         yield s, t, trace
+
+
+def _wait_trace_drained(s, trace, needle, tmo):
+    """Wait for `needle` in the trace while the editor's screen is read.
+
+    The review says its sentences one line at a time and repaints after each; a
+    terminal nobody reads fills, and the editor then waits on its own write,
+    before the line the row waits for.  A user's terminal is always read."""
+    return wait_until(s, lambda: needle in _trace_text(trace), tmo,
+                      what="the trace line '%s'" % needle)
+
+
+REVIEW_SETTLED = "changeset review settled"
+
+
+def _wait_review_settled(s, trace, tmo=60, count=1):
+    """Wait until the review's question is on the screen and has dropped what was typed before it.
+
+    `changeset n=` is written before the review's keys are painted and its question is settled, and a key
+    sent after that line but before the settle is dropped (correctly: it was typed before the question).
+    A row that answers the review waits for this line instead, so its key is read as the answer."""
+    assert wait_until(s, lambda: _trace_text(trace).count(REVIEW_SETTLED) >= count, tmo,
+                      what="the review's question to settle"), \
+        "the review's question never settled:\n" + _trace_text(trace)[-500:]
 
 
 def _answer_linked_then_changed(s, trace, answers):
@@ -1524,11 +1554,31 @@ ROOT_LINK_WORDS = "workspace folder was replaced by a link"
 ROOT_LINK_PANE_WORDS = "workspace folder was"
 
 
-def _plant_root_link(tmp_path, out):
-    """The run's command: the workspace folder moves aside and a link to `out`
-    takes its name."""
-    name = tmp_path.name
-    return "TOOL run_command cd .. && mv %s %s.x && ln -s %s %s@@TURN@@DONE ok" % (name, name, out, name)
+HOLD_FILE = "go"
+
+
+def _hold_command():
+    """The run's command: it waits, without a clock of its own, until a file
+    called `go` is in its folder.
+
+    The workspace is swapped for a link by someone outside the run (as an
+    attacker outside the sandbox would): a command of the run cannot do it, for
+    in its sandbox the workspace is a mount and the folders above it are not
+    there.  The command only keeps the run open while the row does the swap."""
+    return "TOOL run_command until [ -e %s ]; do :; done@@TURN@@DONE ok" % HOLD_FILE
+
+
+def _swap_root_then_release(trace, tmp_path, out):
+    """While the run's command waits: move the workspace folder aside and put a
+    link to `out` at its name, then let the command end (the `go` file is made in
+    the moved folder, which the command's mount still is)."""
+    assert _wait_trace(trace, "agent tool=run_command", 60), \
+        "the run's command never started:\n" + _trace_text(trace)
+    aside = str(tmp_path) + ".x"
+    os.rename(str(tmp_path), aside)
+    os.symlink(str(out), str(tmp_path))
+    with open(os.path.join(aside, HOLD_FILE), "w"):
+        pass
 
 
 def _outside_with_files(tmp_path):
@@ -1558,7 +1608,8 @@ def test_snapshot_workspace_root_swapped_for_link(tmp_path):
     a link to a folder of the user's in its place.  The revert writes nothing
     and removes nothing there, and says why."""
     out = _outside_with_files(tmp_path)
-    with _auto_run(tmp_path, "snapshot", _plant_root_link(tmp_path, out)) as (s, t, trace):
+    during = lambda trace, _s: _swap_root_then_release(trace, tmp_path, out)
+    with _auto_run(tmp_path, "snapshot", _hold_command(), during=during) as (s, t, trace):
         _revert_all(s, trace)
         pane = " ".join(pane_text_with_history(s, [ROOT_LINK_WORDS]))
     _assert_root_swap_refused(out, trace, pane)
@@ -1573,7 +1624,8 @@ def test_git_workspace_root_swapped_for_link(tmp_path):
     _git_repo(out)
     (out / "t.c").write_text("USER DATA\n")
     (out / "v.txt").write_text("VICTIM\n")
-    with _auto_run(tmp_path, "git", _plant_root_link(tmp_path, out)) as (s, t, trace):
+    during = lambda trace, _s: _swap_root_then_release(trace, tmp_path, out)
+    with _auto_run(tmp_path, "git", _hold_command(), during=during) as (s, t, trace):
         _revert_all(s, trace)
         pane = " ".join(pane_text_with_history(s, [ROOT_LINK_WORDS]))
     _assert_root_swap_refused(out, trace, pane)
@@ -1592,7 +1644,7 @@ def test_snapshot_workspace_link_retargeted(tmp_path):
     ln = tmp_path / "ln"
     os.symlink(real, ln)
     out = _outside_with_files(tmp_path)
-    reply = "TOOL run_command ln -sfn %s %s@@TURN@@DONE ok" % (out, ln)
+    reply = _hold_command()       # the retarget is made from outside, below
     trace = tmp_path / "retarget.trace"
     state = tmp_path / "retarget.state"
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": reply,
@@ -1603,7 +1655,15 @@ def test_snapshot_workspace_link_retargeted(tmp_path):
         s.key("g")
         s.key("rewrite it")
         s.key("\r", delay=2.0)
-        assert _wait_trace(trace, "changeset n=", 60), \
+        assert _wait_trace(trace, "agent tool=run_command", 60), \
+            "the run's command never started:\n" + _trace_text(trace)
+        # retarget ln from outside the run, as someone outside the sandbox would
+        # (in it the folders above the workspace are not there to change)
+        os.symlink(str(out), str(tmp_path / "ln.new"))
+        os.replace(str(tmp_path / "ln.new"), str(ln))
+        with open(str(real / HOLD_FILE), "w"):
+            pass
+        assert _wait_trace_drained(s, trace, "changeset n=", 60), \
             "the review never opened:\n" + _trace_text(trace)
         _revert_all(s, trace)
         pane = " ".join(pane_text_with_history(s, [FOLDER_LINK_WORDS]))

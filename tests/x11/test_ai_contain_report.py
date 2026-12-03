@@ -45,9 +45,14 @@ def _env(reply, **extra):
     return env
 
 
-PLAIN_ENV = _env("DONE nothing to run")
+# The rows of the weaker system: the seam says this one gives no namespaces, so
+# the header word, the line and Strict read the same on every machine.
+NO_SANDBOX = {"XWPE_AI_CONTAIN_FORCE": "none"}
+PLAIN_ENV = _env("DONE nothing to run", **NO_SANDBOX)
 STRICT_ENV = _env("TOOL run_command touch " + MARKER_NAME + "@@TURN@@DONE tried",
-                  XWPE_AI_CONTAIN="strict")
+                  XWPE_AI_CONTAIN="strict", **NO_SANDBOX)
+# The row of a machine that gives one: the commands are held and the bar says so.
+SANDBOX_ENV = _env("DONE nothing to run")
 
 
 def _folder(xwpe):
@@ -105,3 +110,38 @@ def test_strict_stops_the_assistants_command_before_the_fork_under_x11(xwpe):
     assert xwpe.proc.poll() is None, "xwpe died at the refused start"
     assert not os.path.exists(os.path.join(_folder(xwpe), MARKER_NAME)), \
         "the command ran although Strict was asked for"
+
+
+def _can_give_a_sandbox():
+    """Can this machine give the namespaces the editor asks for?  The rows
+    of the held header need it; the support module asks the way the editor does."""
+    try:
+        import contain_support
+        return contain_support.namespaces_available()[0]
+    except Exception:
+        return False
+
+
+# @scenario SC-ai-contain-75
+@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@pytest.mark.skipif(not _can_give_a_sandbox(), reason="this machine gives no namespaces")
+@pytest.mark.parametrize("xwpe", [SANDBOX_ENV], indirect=True)
+def test_a_held_header_and_the_bar_flash_are_said_once_under_x11(xwpe):
+    before = xwpe.screenshot()
+    _ask_the_agent(xwpe, "first task")
+    _wait_trace(xwpe, TRACE_NAME, "agent containment=contained")
+    _wait_trace(xwpe, TRACE_NAME, "agent containment flash=contained: namespaces, net off")
+    painted = xwpe.screenshot()
+    assert xwpe.proc.poll() is None, "xwpe died while saying its commands are held"
+    assert changed_pixels(before, painted) > PANE_MIN_PIXELS, \
+        "the pane with the held header did not paint"
+    wait_for(lambda: "agent done" in _read_trace(xwpe, TRACE_NAME),
+             "the first run to end", TRACE_WAIT_S)
+    _ask_the_agent(xwpe, "second task")
+    wait_for(lambda: _read_trace(xwpe, TRACE_NAME).count("agent containment=contained") == 2,
+             "the second run's header", TRACE_WAIT_S)
+    trace = _read_trace(xwpe, TRACE_NAME)
+    assert trace.count("agent containment flash=") == 1, \
+        "the held line was flashed again in the same session"
+    assert "agent containment notice said" not in trace, \
+        "a held system said the honesty line, which is for a weaker one"

@@ -276,8 +276,10 @@ into the file window to work there; typing any character in the input row
 returns the view to the prompt so the next key lands in the input. The pane's
 first lines are a header,
 `[AI: <backend> | model: <model> | policy: <dial>]` (`| web` is appended
-while web access is on, and the line ends with `| UNCONTAINED` while the
-commands are not held, see Permission policy), and two hint lines; when
+while web access is on, and the line ends with `| contained` while the
+commands run in a sandbox, `| contained (partial)` while the engine in use (the
+`claude` backend, a hosted engine) is not in one yet, and `| UNCONTAINED` while
+the commands are not held, see Permission policy), and two hint lines; when
 the backend, the model or the permission dial change while the chat is open, a
 new header line with the current values precedes the next turn. Ok in
 Options > AI changes only what you touched: on a backend the Backend radio does
@@ -437,9 +439,11 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
 - **edits** -- writes apply automatically; commands still ask.
 - **auto** -- runs unattended inside the workspace (reads and writes beyond it
   still ask, and so do writes to the files inside it that run code, see
-  below). The commands it runs have your files and the
-  network (not your environment's keys, see Containment below): the workspace limits what the editor's own tools write, not what a
-  command can reach. A checkpoint is taken first and every change is
+  below). The commands it runs are held in a sandbox where the system gives one
+  (your workspace, what you granted, no credentials, no network unless the web
+  switch is on, see Containment below); where it does not, they have your files
+  and the network (not your environment's keys). The workspace limits what the
+  editor's own tools write, and the sandbox what a command can reach. A checkpoint is taken first and every change is
   listed in the end-of-run changeset (keep all / revert all / file-by-file /
   commit). The review holds only what the run changed: untracked or ignored
   files you had before the run are never listed as new and `r` never removes
@@ -460,7 +464,35 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   (`[AI] 2 not seen (the pane says why)`), and the last line of `r` reads `ALL
   changes reverted` only when nothing was kept or left unseen; otherwise it
   counts both. PgUp, PgDn and the arrows scroll the pane while the review waits
-  for its key. The review is answered only by a key you press after it
+  for its key. A file of your project that one of your own tools runs is
+  marked in its row with that tool (`[make runs]` for a Makefile, `[npm runs]`
+  for `package.json`, `[CI runs]` for a workflow file, `[git runs]` for a
+  husky hook or a pre-commit or lefthook file, `[shell runs]` for `.envrc`,
+  `[VS Code runs]` for its tasks, `[build runs]` for CMake, Dockerfile,
+  `setup.py` and the like, `[assistant engine runs]` for `.claude` and
+  `.mcp.json`, `[AI reads]` for `AGENTS.md`, and `[runs]` for any file that is
+  executable or starts with `#!`); marked rows come first and one line counts
+  them (`3 of 12 changed files are run by your tools (git 1, make 1, CI 1).
+  They are listed first.`). Nothing is asked and nothing is blocked: the
+  sandbox protects your system and your `.git`, and what the assistant writes
+  in your project is for you to read before you run those tools. The table of
+  names is fixed; a script that a marked file calls, and a project's own
+  runner, are not marked. The marks, by the file that gets them:
+
+  | Mark | Files |
+  |---|---|
+  | `[make runs]` | `Makefile`, `GNUmakefile`, `makefile`, `*.mk` |
+  | `[npm runs]` | `package.json` |
+  | `[git runs]` | `.husky`, `.pre-commit-config.yaml`, `lefthook*.yml`, `.gitattributes`, `.gitmodules`, and what git's own answer says it reads or runs |
+  | `[CI runs]` | `.github/workflows`, `.gitlab-ci.yml` |
+  | `[shell runs]` | `.envrc` |
+  | `[VS Code runs]` | `.vscode/tasks.json`, `launch.json`, `settings.json` |
+  | `[build runs]` | `CMakeLists.txt`, `*.cmake`, `configure`, `configure.ac`, `meson.build`, `build.rs`, `setup.py`, `tox.ini`, `Justfile`, `Taskfile.yml`, `Dockerfile`, `build.gradle*` |
+  | `[assistant engine runs]` | `.claude`, `.qwen`, `.mcp.json` |
+  | `[AI reads]` | `AGENTS.md`, `CLAUDE.md`, `QWEN.md`, `.xwpe-ai.md` |
+  | `[runs]` | any other file that is executable or starts with `#!` |
+
+  The review is answered only by a key you press after it
   is shown: what you typed while the run was ending (the first words of your
   next request, say, whose `r` would have reverted the run) is ignored, and
   Messages says so (`[AI] keys typed before this question were ignored`; for
@@ -473,9 +505,7 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   keeps, at the top of the review and inside the file-by-file questions,
   where it keeps the files not yet asked about; `c` commits the listed files
   and nothing else (the keys are two Messages rows, and `c` is shown only in a
-  git workspace), a commit a hook refuses leaves the files staged and the pane
-  says so, and a file that could not be put back is named in the
-  pane with the reason. An Edit, a completion or a Multi-file change is always previewed
+  git workspace), a commit a hook refuses and also changed files (e.g. a formatter that fixes and exits 1) makes no commit, stages nothing and shows the hook's own words in Messages, and the view offers any applicable file fixes with the keys ` a apply all  f each  Esc nothing `; they can be applied to the project without a commit; the review is built again and you press `c` again. A failed write puts every written file back. A file that could not be put back is named in the pane with the reason. An Edit, a completion or a Multi-file change is always previewed
   before it lands. An agent write under *edits* or *auto* is written first and
   reviewed after, in that changeset, and stays one `Ctrl-U` away from undone in
   the window that shows the file.
@@ -557,7 +587,11 @@ project that leads out counts as outside) and judges where a path really lands:
 - A write to a file inside the workspace that git, the editor or the hosted
   engine runs or obeys also asks at every dial, *auto* included: `.git` and
   everything below it (hooks, and a config that can name a command), at any
-  depth and also where a worktree's `.git` file points, and at the top of the
+  depth and also where a worktree's `.git` file points. This is the rule for
+  the editor's own tools. Git work that the assistant runs as a command writes
+  git's own data under the dial you set, and the pane tells you what the
+  editor set aside when the command ended.
+  At the top of the
   workspace `xwperc`, `.xwpe-ai.md`, `AGENTS.md`, `CLAUDE.md`, `QWEN.md`,
   `.claude/`, `.mcp.json` and `.qwen/`; the same names in the folder the
   editor was started in when that is a folder below the workspace; what makes
@@ -608,21 +642,222 @@ project that leads out counts as outside) and judges where a path really lands:
   the workspace's own folders on `PATH`. A command also runs with a file-size
   limit (8 GiB, `XWPE_AI_CONTAIN_FSIZE` for one session; 0 is no limit), no core
   file, and no way to gain privileges (`no_new_privs`).
-- **Not contained yet:** the files you can read, the network, other processes
-  and the desktop. Under *auto* a command the assistant runs still has your
-  files and your network; it no longer receives the secrets of your
-  environment, and that is all this stage holds. `AIContain : strict` therefore
-  refuses every start, saying so; `standard` (the default) runs the commands
-  with what is held and says what is not; `off` keeps only the environment
-  list. The pane header ends with `UNCONTAINED` and the first run of a session
-  says the same in the error colour, so the word is read before any command
-  runs. Keep `run_command` on *ask* or *edits* when your files or your network
-  matter. The scope judges the paths tools name, not what is inside a command
-  line.
-- **What that leaves reachable, and what the limits cost.** `HOME` is kept, so
-  `~/.ssh`, `~/.aws` and the editor's own key file can be read, and the
-  ssh-agent, gpg-agent, D-Bus and Wayland sockets can be reached by path (only
-  the variables that name them are dropped). `no_new_privs` makes a set-user-ID
+- **The sandbox (Linux, bubblewrap).** Where `bwrap` is installed in a system
+  folder and the system gives an unprivileged user namespace, a tool's command
+  (`run_command`, `list_dir`, `grep`, `glob`, Build & fix), the post-edit hook
+  and every git of the checkpoint and the review run in a sandbox of user, pid,
+  ipc, uts and network namespaces. A command sees:
+  - the system (`/usr`, `/etc`, `/opt`, `/bin`, `/lib*`, `/sbin`, the Nix and
+    Guix stores) read-only, and nothing else of the machine: no `/srv`, `/mnt`,
+    `/home` of other users;
+  - a private `/tmp`, `/var/tmp` and `/run`, an empty home, and its own
+    processes (the editor, your other programs, the desktop and the session bus
+    are not there, and what a command leaves running ends with it);
+  - your workspace read-write, the folders you granted for reading read-only,
+    and the folders of your `PATH` and the toolchain folders under your home
+    (`~/.cargo`, `~/.rustup`, `~/.local/bin`, `~/go`, `~/.pyenv`, ...)
+    read-only; `AIContainRead` (colon separated folders, your own config file
+    only; `XWPE_AI_CONTAIN_READ` for one session) adds more;
+  - none of the places where a home keeps credentials, even when something
+    bound over them holds them (a workspace that is your home, a granted
+    folder that holds `~/.ssh`): `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`,
+    `~/.docker`, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`,
+    `~/.password-store`, `~/.local/share/keyrings`, `~/.claude*`, `~/.qwen`,
+    `~/.codex`, the browsers' profiles, `~/.config/gh` and the editor's own
+    configuration and state folders;
+  - its caches (`TMPDIR`, `GOCACHE`, `XDG_CACHE_HOME`) in its own `/tmp`: a
+    build that fills the user's cache folders has them empty there, and an
+    offline build whose modules are missing fails with the tool's own message.
+  The network is off: a network namespace of its own with only a loopback. With
+  the web switch on it is the open network through `pasta` (and `ip`, from
+  iproute2): IPv4, with this machine's own addresses and the private,
+  link-local, shared (100.64/10), benchmarking and loopback ranges blackholed,
+  so a service on your machine or your LAN is not reachable. Without `pasta`
+  the network stays off. The open network is on for every command for as long
+  as the web switch is on, not only for the command that needed it. Names
+  resolve inside a command only when the system's name server is outside the
+  blocked ranges: with systemd-resolved (127.0.0.53), a router on your LAN or a
+  Tailscale resolver (100.100.100.100) a lookup fails and only numeric
+  addresses work. The pane says so at the first command after the switch goes
+  on, and the containment report carries `dns=blocked`.
+  git runs with no hook and no file system monitor program whatever the
+  repository's config says. The one exception is the check `c` makes in the
+  review: it runs your own hooks (a pre-commit in `.git/hooks`, husky, the
+  folder `core.hooksPath` names) inside the sandbox, whatever the run changed,
+  in a private copy of the project folder and of the git folder. Both are
+  writable in the copy and dropped when the hooks end, so nothing a hook writes
+  reaches your repository: not the index, a ref, a reflog, a state file such as
+  `MERGE_HEAD`, the stash or an object, and a process a hook leaves behind
+  dies with the copy. While they run a box shows the seconds: Esc stops them,
+  other keys are ignored, and they are stopped after the tool limit or 600 s,
+  whichever is longer (`AIToolTimeout` sets more). What they print is kept in
+  memory, the last 256 KiB, and shown as its last lines. When hooks accept
+  after changing files (a formatter such as lint-staged), the review shows the
+  diff, made from the bytes themselves, and asks: `a` applies the changes to
+  your project, written by the editor itself, and commits them; `w` (or Esc,
+  or Enter) commits without them and leaves your files as they are. Only the
+  path and the new bytes come from the hooks: what the file held before and
+  its mode are read by the editor itself. A file the review did not list is
+  applied only when git tracks it, it is not hidden (assume-unchanged,
+  skip-worktree) and it holds exactly what HEAD holds; a file you changed
+  while the hooks ran, a removal, a link, a mode change or a new executable is
+  shown and the commit is made without it. A commit message the hooks changed
+  is offered too, and your pre-commit cache is seen read-only. The commit itself is then made
+  by the editor on your repository with hooks off: exactly the bytes the review
+  listed, plus the changes you applied.
+
+  A hook that refuses and also changed files (e.g. a formatter that fixes and
+  exits 1) makes no commit and stages nothing. Its output and any applicable
+  file fixes are shown with the keys ` a apply all  f each  Esc nothing `; they
+  can be applied to the project without a commit; the review is built again from
+  the resulting project files with your typed commit message kept, and you press
+  `c` again to review and commit. A failed write puts every written file back.
+  Declining every fix writes nothing. The review lists every
+  changed file but the editor's own bookkeeping: `.git` at the repository's
+  root, and the copies the editor itself made (the post-edit hook's
+  `.ai-hook-<pid>-<name>`, a folder set aside as `.xwpe-held.<n>`), nothing
+  else. Every other name is a row, dot paths included (`.envrc`,
+  `.github/workflows`, `.husky`), even one that looks like the editor's own,
+  and a `.git` in any other folder (a repository the run made, a gitfile, a
+  link): `r` restores or removes them. For a file a
+  git filter is named for (git-lfs) `r` writes back the stored blob and no
+  filter runs, so a git-lfs user runs `git checkout -- <file>` afterwards;
+  the pane says so, with the file's name. The git
+  the editor itself runs (the checkpoint,
+  the review, `r` and `c`) is found once on your `PATH` outside every folder a
+  command can write, and a program put in your project folder is never taken
+  for it, whatever `PATH` and `AIContainPathAllow` say; where the step has no
+  file containment, a git found on your `PATH` can be replaced like any other
+  program. The checkpoint and the review's reads see your project read-only and
+  the repository's own folders read-only whole, with a private copy of the
+  index and a private object folder in the run's scratch folder; a filter that
+  must write into `.git` (git-lfs) then fails, and the checkpoint takes the
+  snapshot copies instead and says so. `r` puts a file back from git's copy
+  with the editor's own write, and only your own `c` shows git a writable
+  repository, where git keeps data (config, hooks and `info` read-only), with
+  your project read-only; the editor looks at it afterwards like after git work.
+  Your own git settings are read-only; a signed commit also reaches
+  the ssh agent's socket, or gpg's folder and agent.
+  A command the assistant runs reads your repositories and cannot change them,
+  unless the assistant marks it as git work with a leading `[git] `. Git work
+  can add, commit, switch, branch and stash, and fetch while the web switch is
+  on. Even then the config, the hooks, `info`, the submodule and worktree
+  folders are read-only, every other name git does not write is read-only
+  too, and no folder above a repository's `.git` can be renamed away; change
+  those with the edit tool, which asks you each time. The sandbox protects
+  your system and your `.git`. What the assistant writes in your project you
+  review, and the review marks what your tools will run: a hooks folder that
+  `core.hooksPath` moves into the workspace, a file git's config names (an
+  include, an alias or filter script, a monitor) and the config files git
+  reads are written like any other file and carry `[git runs]` or
+  `[git reads]` in the review, from what git itself says (`git rev-parse
+  --git-path hooks` and `git config --show-origin --list -z`, with your own
+  config files listed first). When git cannot answer, the pane says "the files
+  your git runs could not be listed" and unmarked rows may be run by git. This
+  holds for every repository in the workspace when the command starts, up to
+  50000 folders at any depth: when the workspace is larger the pane says so,
+  the report shows `git=protected(partial)` and git work is refused. A
+  repository that keeps its refs in reftable is read-only for every command
+  and git work there is refused with a line. The pane shows
+  `[git]` on such a command before it starts and the bar flashes `git
+  writable`. Only one command of the assistant runs in the workspace at a
+  time: a second one is refused with a line in the pane until the first has
+  ended, a command you stopped included. When a command's end is reported
+  the editor looks again: a link named `.git` and a repository made in a folder
+  that already existed (a bare one loses only its new `HEAD`)
+  are set aside in a folder the sandbox never
+  shows (beside its place, as `.xwpe-held.<n>`, when that folder is on another
+  disk), with a ledger of where each came from, and the pane and the model are
+  told (a repository made in a folder the command itself made stays and is
+  named). After git work it also compares every git folder the command could
+  write, the shared one of a worktree included, with what it was: a name git
+  does not write there (a `commondir`, a `gitdir`, a `hooks` folder), a name
+  that was a file and is now a link, a second name for a file, a rebase or
+  sequencer todo that runs a program (an `exec` or `x` line, with a tab or a
+  space, in a rebase you had begun too, whose files are put back) or changes
+  the strategy, a changed alternates file, a ref outside heads, tags, remotes
+  and stash, in the loose files and in `packed-refs` alike, is set aside, and a
+  `HEAD` or `packed-refs` that no longer parses is put back. Git never prunes
+  inside the sandbox and ignores replace refs. A `HEAD` or a symbolic ref that
+  points outside branches, tags and remotes, and a rebase or cherry-pick whose
+  options name a merge strategy, are set aside too. A `todo` line that names a
+  ref other than a branch (`update-ref`, `label`), and a line of a rebase's
+  `update-refs` list that does, are put back like an `exec` line. The index is
+  compared too: a file the command marked assume-unchanged or skip-worktree,
+  which would make git hide changes in it, is unmarked and the pane says how
+  many (a split index and a SHA-256 repository keep their marks where the
+  editor's own reader does not look, so your git lists them and clears them,
+  one flag per call); an untracked cache or a file system monitor's record the command added
+  to the index, which can hide new files, is taken out and said (the marks you
+  had before are left). A lock file (`index.lock`, `refs/heads/x.lock`) left
+  after every git of the command has ended is set aside, since it would stop your
+  next git. `refs/bisect` and `refs/rewritten` are let through only while a
+  bisect or a rebase is on. A changed `shallow` file is said, not changed: look
+  at it before you rely on `git log` or `blame`. Rewriting an index needs the
+  editor to read it whole: an index of a SHA-256 repository or of a version the
+  editor does not know is not changed, and the pane says its marks were not
+  checked. The window: a command you
+  stopped and one that ran out of time are looked at as soon as its sandbox has
+  ended, and the editor ended by SIGTERM, SIGHUP or a quit looks at a running
+  command before it leaves. If the editor is killed (SIGKILL) or crashes, what
+  the command left stands until the editor is next used: before a command starts
+  the editor writes a record of what it saw (a `j-<pid>-<n>` file in the `ai-watch`
+  folder of its state folder, written whole and then renamed into place, tied to
+  the editor's process, its start time and the boot), and the next editor to
+  start reads it when the assistant is first opened or its first command runs,
+  does the check the dead one never did, and says so in the pane (`the editor
+  ended while an assistant command was running in ...`). Because you may have
+  made files after the editor ended, the pane adds that you can release what it
+  set aside in the review. A record that is cut short, too large (over 64 MiB),
+  not yours, or that does not parse is never acted on: the pane says that
+  workspace was not checked and nothing was moved, and you should look at its
+  `.git`, hooks and config yourself. The record of an editor that is still
+  running is left alone. Until the next editor starts, git you run in the
+  workspace can act on what the command left; while a git command runs the
+  same holds. A command that is running when the editor ends can also,
+  between its start and its end, make a `commondir`, `hooks`, `info` or
+  `config.worktree` in a git folder: any git started while it runs, a shell
+  prompt for instance, reads it before the check does. A socket that is in the
+  workspace when a command starts (a file system monitor's
+  `.git/fsmonitor--daemon.ipc` for example) can be reached from inside the
+  sandbox. Git work needs the editor's state folder, which the record and
+  what is set aside live in, so without one it is refused with a line, and a
+  workspace that would show the state folder, or a part of it, makes the start
+  refused. Git work is not
+  available yet in a folder inside a
+  bigger repository (it would record the files outside as deleted); the
+  assistant is told, and read-only git still works there. The editor does not
+  yet show what git work did to your
+  branches or undo it, and a command that deletes commits by hand is not
+  reported. Setting `safe.bareRepository` to `explicit`
+  in your own git config is recommended. A link on your `PATH` that leads into
+  a wide folder (your home, a folder directly below it, another user's home)
+  brings only the program file, and a folder that holds your configuration,
+  data, state or cache folder is never shown. The edit hook sees only the
+  folder of your configuration named like its program (and `~/.clang-format`,
+  `~/.editorconfig`, `~/.prettierrc*`), not the rest of it; a formatter that
+  keeps its settings elsewhere formats in its default style, and
+  `AIContainRead` shows more.
+  The first command of a session flashes what holds it on the bar
+  (`contained: namespaces, net off`). The sandbox's first process is a small
+  helper, `xwpe-contain`, found in the editor's libexec folder or beside the
+  editor: it passes the editor's polite end to the command, reaps what it
+  leaves, and reports how it ended.
+- **Not contained yet:** the engines. The `claude` backend and the hosted
+  engines still run with your files and your network, and the header says
+  `contained (partial)` while one of them is in use. Where the sandbox cannot
+  be made (no bubblewrap, a system that refuses a user namespace, a
+  container) the commands have your files and your network too, the header
+  says `UNCONTAINED`, and the first run of a session says in the error colour
+  what is held, what is not and why (the missing package, or the setting that
+  refused). `AIContain : strict` refuses every start of a profile the system
+  cannot hold, saying so; `standard` (the default) runs the commands with what
+  is held and says what is not; `off` keeps only the environment list.
+  `XWPE_AI_CONTAIN_FORCE` (tests only) makes the system answer with less.
+  The scope judges the paths tools name, not what is inside a command line.
+- **What a sandboxed command still can do, and what the limits cost.** It can
+  use the workspace and what you granted, the network when the web switch is
+  on, and a socket inside the workspace. `no_new_privs` makes a set-user-ID
   program give no extra rights, so `sudo`, `su`, `pkexec`, `fusermount` (sshfs,
   AppImage) and `newuidmap` (rootless podman) do not work inside an assistant
   command. The file-size limit ends a writer that passes it with SIGXFSZ; raise
@@ -816,8 +1051,13 @@ connections") does not make the model refuse the editor's own web search.
 - Every AI edit is preview-then-apply and undoable; agent writes/commands are
   gated by the permission dial, and unattended runs are checkpointed and
   reviewable.
-- **Under *auto* a command the assistant runs has your files and your network.**
-  Its environment no longer carries your provider keys, agent sockets or
-  desktop variables, and it has a file-size limit and no way to gain
-  privileges, but nothing yet keeps it from reading the files you can read or
-  from using the network. The pane header says `UNCONTAINED` until it can.
+- **Under *auto* a command the assistant runs is held in a sandbox where the
+  system gives one (Linux with bubblewrap).** It sees the system, your
+  workspace and what you granted, an empty home with no credentials, its own
+  processes and no network (or the open network behind the blackholed private
+  ranges while the web switch is on), and its environment carries none of your
+  provider keys, agent sockets or desktop variables. The pane header says
+  `contained`. The `claude` backend and the hosted engines are not in the
+  sandbox yet (the header then says `contained (partial)`), and where the
+  sandbox cannot be made the commands have your files and your network and the
+  header says `UNCONTAINED`.

@@ -103,51 +103,143 @@ static int ai_out(char **buf, size_t *len, size_t *cap, char pfx, const char *s)
  return 0;
 }
 
+/**
+ * ai_text_lines - How many lines split_lines makes of a text.
+ * @t: the text.  Return: its newlines, plus one for a last line that has none.
+ */
+static int ai_text_lines(const char *t)
+{
+ int n = 0;
+ size_t len = strlen(t);
+
+ while (*t) {
+  if (*t == '\n') n++;
+  t++;
+ }
+ if (len > 0 && t[-1] != '\n') n++;
+ return n;
+}
+
+/**
+ * wpe_ai_diff_is_large - Does wpe_ai_diff give up on these two texts, answering one summary line?
+ * @a/@b: the old and the new text; @old_lines/@new_lines: receive their line counts (may be NULL).
+ * Return: 1 when either has more lines than the line diff takes, else 0.
+ *
+ * What the user gets: a caller that shows the diff to the user can tell a diff that is a line-by-line
+ * view from the one-line notice of a change too big to compare, and treat the second as unshown.
+ */
+int wpe_ai_diff_is_large(const char *a, const char *b, int *old_lines, int *new_lines)
+{
+ int na = ai_text_lines(a), nb = ai_text_lines(b);
+
+ if (old_lines) *old_lines = na;
+ if (new_lines) *new_lines = nb;
+ return na > AI_DIFF_MAX_LINES || nb > AI_DIFF_MAX_LINES;
+}
+
+/** The text a changed or kept last line is followed by when its text had no newline (git's own words). */
+#define AI_DIFF_NO_NEWLINE_ROW "\\"
+#define AI_DIFF_NO_NEWLINE_TEXT " No newline at end of file"
+
+/**
+ * ai_text_ends_bare - Is the last line of a text one that has no newline?
+ * @t: the text.  Return: 1 for a text whose last byte is not a newline, 0 for an empty text or one that ends in one.
+ */
+static int ai_text_ends_bare(const char *t)
+{
+ size_t len = strlen(t);
+
+ return len > 0 && t[len - 1] != '\n';
+}
+
+/** Two texts, split in lines, and whether the last line of each has no newline: what the diff compares. */
+typedef struct {
+ char **la, **lb;
+ int na, nb;
+ int a_bare, b_bare;
+} ai_diff_pair;
+
+/**
+ * ai_pair_same - Are line i of the old text and line j of the new one the same line?
+ * @p: the two texts; @i/@j: the lines.
+ *
+ * Same bytes, and both or neither lacking the newline: a line that only gains or loses its final
+ * newline is a change, as git sees it.
+ */
+static int ai_pair_same(const ai_diff_pair *p, int i, int j)
+{
+ int a_last_bare = p->a_bare && i == p->na - 1;
+ int b_last_bare = p->b_bare && j == p->nb - 1;
+
+ return ai_lines_equal(p->la[i], p->lb[j]) && a_last_bare == b_last_bare;
+}
+
+/**
+ * ai_pair_emit - Write one line of the diff, and git's marker after a last line that has no newline.
+ * @p: the two texts; @pfx: ' ', '-' or '+'; @i/@j: the line on the old side and on the new (the one that
+ * @pfx names is written); the out/len/cap triple is the output.
+ */
+static void ai_pair_emit(const ai_diff_pair *p, char pfx, int i, int j, char **out, size_t *len, size_t *cap)
+{
+ int bare;
+
+ if (pfx == '+') {
+  ai_out(out, len, cap, pfx, p->lb[j]);
+  bare = p->b_bare && j == p->nb - 1;
+ } else {
+  ai_out(out, len, cap, pfx, p->la[i]);
+  bare = p->a_bare && i == p->na - 1;
+ }
+ if (bare) ai_out(out, len, cap, AI_DIFF_NO_NEWLINE_ROW[0], AI_DIFF_NO_NEWLINE_TEXT);
+}
+
 char *wpe_ai_diff(const char *a, const char *b)
 {
- char **la, **lb;
- int na, nb, i, j;
+ ai_diff_pair p;
+ int i, j;
  int *dp = NULL;
  char *out = NULL;
  size_t olen = 0, ocap = 0;
 
- na = wpe_ai_split_lines(a, &la);
- nb = wpe_ai_split_lines(b, &lb);
+ p.na = wpe_ai_split_lines(a, &p.la);
+ p.nb = wpe_ai_split_lines(b, &p.lb);
+ p.a_bare = ai_text_ends_bare(a);
+ p.b_bare = ai_text_ends_bare(b);
 
  /* Guard against pathological sizes: emit a compact summary instead of LCS. */
- if (na > AI_DIFF_MAX_LINES || nb > AI_DIFF_MAX_LINES) {
+ if (p.na > AI_DIFF_MAX_LINES || p.nb > AI_DIFF_MAX_LINES) {
   char summary[128];
   snprintf(summary, sizeof summary,
-           "(large change: %d lines -> %d lines; accept to apply)", na, nb);
+           "(large change: %d lines -> %d lines; accept to apply)", p.na, p.nb);
   ai_out(&out, &olen, &ocap, ' ', summary);
-  wpe_ai_free_lines(la, na);
-  wpe_ai_free_lines(lb, nb);
+  wpe_ai_free_lines(p.la, p.na);
+  wpe_ai_free_lines(p.lb, p.nb);
   return out ? out : NULL;
  }
 
  /* LCS length table: dp[i][j] over (na+1)*(nb+1). */
- dp = calloc((size_t)(na + 1) * (nb + 1), sizeof *dp);
- if (!dp) { wpe_ai_free_lines(la, na); wpe_ai_free_lines(lb, nb); return NULL; }
-#define DP(I, J) dp[(size_t)(I) * (nb + 1) + (J)]
- for (i = na - 1; i >= 0; i--)
-  for (j = nb - 1; j >= 0; j--) {
-   if (ai_lines_equal(la[i], lb[j])) DP(i, j) = DP(i + 1, j + 1) + 1;
+ dp = calloc((size_t)(p.na + 1) * (p.nb + 1), sizeof *dp);
+ if (!dp) { wpe_ai_free_lines(p.la, p.na); wpe_ai_free_lines(p.lb, p.nb); return NULL; }
+#define DP(I, J) dp[(size_t)(I) * (p.nb + 1) + (J)]
+ for (i = p.na - 1; i >= 0; i--)
+  for (j = p.nb - 1; j >= 0; j--) {
+   if (ai_pair_same(&p, i, j)) DP(i, j) = DP(i + 1, j + 1) + 1;
    else DP(i, j) = DP(i + 1, j) >= DP(i, j + 1) ? DP(i + 1, j) : DP(i, j + 1);
   }
 
  i = j = 0;
- while (i < na && j < nb) {
-  if (ai_lines_equal(la[i], lb[j])) { ai_out(&out, &olen, &ocap, ' ', la[i]); i++; j++; }
-  else if (DP(i + 1, j) >= DP(i, j + 1)) { ai_out(&out, &olen, &ocap, '-', la[i]); i++; }
-  else { ai_out(&out, &olen, &ocap, '+', lb[j]); j++; }
+ while (i < p.na && j < p.nb) {
+  if (ai_pair_same(&p, i, j)) { ai_pair_emit(&p, ' ', i, j, &out, &olen, &ocap); i++; j++; }
+  else if (DP(i + 1, j) >= DP(i, j + 1)) { ai_pair_emit(&p, '-', i, j, &out, &olen, &ocap); i++; }
+  else { ai_pair_emit(&p, '+', i, j, &out, &olen, &ocap); j++; }
  }
- while (i < na) { ai_out(&out, &olen, &ocap, '-', la[i]); i++; }
- while (j < nb) { ai_out(&out, &olen, &ocap, '+', lb[j]); j++; }
+ while (i < p.na) { ai_pair_emit(&p, '-', i, j, &out, &olen, &ocap); i++; }
+ while (j < p.nb) { ai_pair_emit(&p, '+', i, j, &out, &olen, &ocap); j++; }
 #undef DP
 
  free(dp);
- wpe_ai_free_lines(la, na);
- wpe_ai_free_lines(lb, nb);
+ wpe_ai_free_lines(p.la, p.na);
+ wpe_ai_free_lines(p.lb, p.nb);
  if (!out) out = strdup("");    /* identical texts => empty diff */
  return out;
 }

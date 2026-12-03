@@ -10,6 +10,7 @@
  *
  * Pure C, no display header: the C tests link this file alone.
  */
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -24,6 +25,7 @@
 #include "we_fmt.h"
 #include "we_places.h"
 #include "we_read.h"
+#include "we_runmark.h"
 
 /* The noun the read owner's sentences use for a file or folder read here. */
 #define PATH_READ_WHAT WPE_AI_READ_WHAT
@@ -203,31 +205,18 @@ static int path_under_a_grant(const char *const *grants, int ngrants, const char
 }
 
 /* The names directly under the workspace whose content another program runs
-   or obeys: git's own folder (hooks, and a config whose fsmonitor, sshCommand
-   or filter drivers run commands), the editor's start-folder config, the
-   instructions the assistant folds into its prompt, the instructions the
-   hosted engines read at a project's top (CLAUDE.md, QWEN.md), and their
-   project settings (hooks, MCP servers, helper commands). */
-static const char *const path_protected_names[] = {
- ".git", "xwperc", ".xwpe-ai.md", "AGENTS.md", "CLAUDE.md", "QWEN.md", ".claude", ".mcp.json",
- ".qwen",
- /* What makes git or a commit framework run a program: husky's hook
-    folder, pre-commit's and lefthook's configs, the submodules git fetches
-    and the attributes that pick a filter driver. */
- ".husky", ".pre-commit-config.yaml", "lefthook.yml", "lefthook.yaml", ".lefthook.yml",
- ".lefthook.yaml", "lefthook-local.yml", "lefthook-local.yaml", ".gitmodules", NULL
-};
+   or obeys are the entries of the review's table (we_runmark.c) that the edit
+   tool asks about: the editor's start-folder config, the instructions the
+   assistant folds into its prompt, the instructions and project settings the
+   hosted engines read, and what makes git or a commit framework run a
+   program.  Git's own folder is kept apart: it is protected at any depth. */
 
 /* git reads an attributes file in every folder, and one can send a file
    through a filter driver, so it is protected at any depth. */
 #define PATH_GITATTRIBUTES_NAME ".gitattributes"
 
-/* The git config key that moves the hooks out of .git, and where it is. */
-#define PATH_GIT_CONFIG_NAME     "config"
-#define PATH_GIT_COMMONDIR_NAME  "commondir"
-#define PATH_GIT_CORE_SECTION    "core"
-#define PATH_GIT_HOOKS_PATH_KEY  "hookspath"
-
+/* The answer of a git asker that could not ask git. */
+#define PATH_GIT_CANNOT_SAY (-1)
 /* git's folder: protected at any depth, since a repository nested in the
    workspace runs its own hooks and config as soon as git is used there. */
 #define PATH_GIT_NAME ".git"
@@ -265,16 +254,14 @@ static const char *path_first_component(const char *rel, size_t *len)
 /**
  * path_names_a_protected_top - Is the first component one of the protected names?
  * @rel: the path relative to the workspace.
- * Return: 1 when the file is, or lies below, one of path_protected_names.
+ * Return: 1 when the file is, or lies below, a name the review's table marks
+ * for the edit tool (wpe_runmark_edit_asks).
  */
 static int path_names_a_protected_top(const char *rel)
 {
  size_t len;
  const char *comp = path_first_component(rel, &len);
- int i;
- for (i = 0; path_protected_names[i]; i++)
-  if (path_component_matches(comp, len, path_protected_names[i])) return 1;
- return 0;
+ return wpe_runmark_edit_asks(comp, len);
 }
 
 /**
@@ -382,153 +369,51 @@ static int path_git_folder(const char *rroot, char *out, size_t sz)
  return path_gitdir_of_workspace(rroot, out, sz);
 }
 
-/**
- * path_trim - Cut the spaces around a text, in place.
- * Return: where the text now starts.
- */
-static char *path_trim(char *s)
+/* Who answers what git runs or reads in a repository: set once by the owner
+   that can ask git (the assistant's workspace code), so this file never reads
+   a git config of its own. */
+static WpePathGitAsk path_git_ask;
+
+/** wpe_path_git_ask_set - See we_ai_path.h. */
+void wpe_path_git_ask_set(WpePathGitAsk ask)
 {
- while (*s == ' ' || *s == '\t') s++;
- path_trim_line_end(s);
- return s;
+ path_git_ask = ask;
 }
 
 /**
- * path_config_value - The value of a "key = value" line of a git config.
- * @line: the line, changed in place.
+ * path_git_answer - What git says about a write: the places it runs or reads.
+ * @rroot: the resolved workspace; @rpath: the resolved file.
  *
- * A value in double quotes loses them; a ';' or '#' outside quotes starts
- * a comment, as git reads it.
- * Return: the value.
+ * Git's own answer (its hooks folder with core.hooksPath resolved, every
+ * config file it reads, the scripts its values name), taken from whoever
+ * asked git; no answerer, or an answerer that could not get it, is "cannot
+ * say".
+ * Return: 1 when git runs or reads the file, 0 when it does not, and
+ * PATH_GIT_CANNOT_SAY when git could not be asked.
  */
-static char *path_config_value(char *line)
+static int path_git_answer(const char *rroot, const char *rpath)
 {
- char *v = path_trim(line), *r, *w;
- int quoted = 0;
- for (r = w = v; *r; r++) {
-  if (*r == '"') { quoted = !quoted; continue; }
-  if (!quoted && (*r == ';' || *r == '#')) break;
-  *w++ = *r;
- }
- *w = '\0';
- return path_trim(v);
-}
-
-/**
- * path_config_section - The section a "[name]" or "[name "sub"]" line opens.
- * @line: the line; @out/@sz: receive the text between the brackets, so a
- * subsection ("core "x"", "core.x") is never taken for the section itself.
- * Return: 1 when the line is a section header.
- */
-static int path_config_section(const char *line, char *out, size_t sz)
-{
- const char *p = line, *end;
- size_t n;
- while (*p == ' ' || *p == '\t') p++;
- if (*p != '[') return 0;
- p++;
- for (end = p; *end && *end != ']'; end++)
-  ;
- n = (size_t)(end - p);
- if (n >= sz) n = sz - 1;
- memcpy(out, p, n);
- out[n] = '\0';
- return 1;
-}
-
-/**
- * path_config_hooks_path - The core.hooksPath one git config file sets.
- * @file: the config file; @out/@sz: receive the value as written (the
- * last one wins, as for git); left as it is when the file sets none.
- *
- * The file is only read: no git runs, so no hook and no config command can
- * run while the editor looks.
- */
-static void path_config_hooks_path(const char *file, char *out, size_t sz)
-{
- char line[WPE_GITDIR_LINE_MAX], section[WPE_GITDIR_LINE_MAX] = "", *eq, *key;
- FILE *fp = path_open_git_file(file);
- if (!fp) return;
- while (fgets(line, sizeof line, fp)) {
-  if (path_config_section(line, section, sizeof section)) continue;
-  if (strcasecmp(section, PATH_GIT_CORE_SECTION) != 0) continue;
-  eq = strchr(line, '=');
-  if (!eq) continue;
-  *eq = '\0';
-  key = path_trim(line);
-  if (strcasecmp(key, PATH_GIT_HOOKS_PATH_KEY) != 0) continue;
-  snprintf(out, sz, "%s", path_config_value(eq + 1));
- }
- fclose(fp);
-}
-
-/**
- * path_git_common_folder - The folder a worktree's git folder shares its config with.
- * @gitdir: the resolved git folder; @out/@sz: receive the common folder.
- * Return: 1 when @gitdir has a "commondir" file that could be followed.
- */
-static int path_git_common_folder(const char *gitdir, char *out, size_t sz)
-{
- char file[WPE_PATH_RESOLVED_MAX], line[WPE_GITDIR_LINE_MAX], target[WPE_PATH_RESOLVED_MAX];
- const char *named;
- FILE *fp;
- if (path_join(file, sizeof file, gitdir, PATH_GIT_COMMONDIR_NAME) < 0) return 0;
- fp = path_open_git_file(file);
- if (!fp) return 0;
- line[0] = '\0';
- if (!fgets(line, sizeof line, fp)) line[0] = '\0';
- fclose(fp);
- named = path_trim(line);
- if (!*named) return 0;
- if (named[0] == '/') snprintf(target, sizeof target, "%s", named);
- else if (path_join(target, sizeof target, gitdir, named) < 0) return 0;
- return wpe_path_resolve(target, out, sz) == WPE_PATH_RESOLVED;
-}
-
-/**
- * path_hooks_folder - The folder git runs the workspace repository's hooks from
- * when core.hooksPath moves them out of .git (husky's .husky, lefthook).
- * @rroot: the resolved workspace; @gitdir: its resolved git folder;
- * @out/@sz: receive the resolved folder.
- *
- * The worktree's own config wins over the shared one, as for git.  A
- * relative value is taken from the workspace's top, "~/" from $HOME.
- * Return: 1 when a hooks folder is named and could be followed.
- */
-static int path_hooks_folder(const char *rroot, const char *gitdir, char *out, size_t sz)
-{
- char file[WPE_PATH_RESOLVED_MAX], common[WPE_PATH_RESOLVED_MAX];
- char value[WPE_GITDIR_LINE_MAX] = "", target[WPE_PATH_RESOLVED_MAX];
- char home[WPE_PATH_RESOLVED_MAX];
- int have_home = wpe_user_home(home, sizeof home) == 0;
- if (path_git_common_folder(gitdir, common, sizeof common) &&
-     path_join(file, sizeof file, common, PATH_GIT_CONFIG_NAME) == 0)
-  path_config_hooks_path(file, value, sizeof value);
- if (path_join(file, sizeof file, gitdir, PATH_GIT_CONFIG_NAME) == 0)
-  path_config_hooks_path(file, value, sizeof value);
- if (!value[0]) return 0;
- if (value[0] == '/') snprintf(target, sizeof target, "%s", value);
- else if (value[0] == '~' && value[1] == '/' && have_home) {
-  if (path_join(target, sizeof target, home, value + 2) < 0) return 0;
- } else if (path_join(target, sizeof target, rroot, value) < 0) return 0;
- return wpe_path_resolve(target, out, sz) == WPE_PATH_RESOLVED;
+ if (!path_git_ask) return PATH_GIT_CANNOT_SAY;
+ return path_git_ask(rroot, rpath);
 }
 
 /**
  * path_in_git_machinery - Does a write land where git finds what it runs?
  * @rroot: the resolved workspace; @rpath: the resolved file.
- * Return: 1 for the folder a top-level .git file names, or the folder
- * core.hooksPath names.
+ *
+ * What the user gains: a hook folder that core.hooksPath moved (husky,
+ * lefthook), whether the repository's own config or the user's global one
+ * says so, asks like .git itself.  When git cannot be asked the edit tool
+ * asks as well: it fails toward the question, never toward the write.
+ * Return: 1 for the folder a top-level .git file names, a place git runs or
+ * reads, or any file of a repository whose git could not be asked.
  */
 static int path_in_git_machinery(const char *rroot, const char *rpath)
 {
- char gitdir[WPE_PATH_RESOLVED_MAX], hooks[WPE_PATH_RESOLVED_MAX];
+ char gitdir[WPE_PATH_RESOLVED_MAX];
  if (!path_git_folder(rroot, gitdir, sizeof gitdir)) return 0;
  if (path_is_under(gitdir, rpath)) return 1;
- if (path_hooks_folder(rroot, gitdir, hooks, sizeof hooks) && strlen(hooks) > 1 &&
-     path_is_under(hooks, rpath))
-  return 1;
- return 0;
+ return path_git_answer(rroot, rpath) != 0;
 }
 
 /**
@@ -542,11 +427,13 @@ static int path_in_git_machinery(const char *rroot, const char *rpath)
  * a helper on the next session.  Those files are inside the workspace, so
  * the plain inside/outside answer let them through under edits and auto;
  * each such write now asks, and says why.
- * Return: 1 when @rpath is one of path_protected_names at the workspace's
- * top or below one, has a ".git" or ".gitattributes" component at any
- * depth, lies in the folder a top-level .git file names, or in the folder
- * the repository's core.hooksPath names (read from its config file, no git
- * run); 0 otherwise, and for a path that is not under @rroot at all.
+ * Return: 1 when @rpath is a name of the review's table that the edit tool
+ * asks about, at the workspace's top or below one, has a ".git" or
+ * ".gitattributes" component at any depth, lies in the folder a top-level
+ * .git file names, lies in a place git itself says it runs or reads (the
+ * hooks folder core.hooksPath names, a config file, a script a value names),
+ * or is any file of a repository whose git could not be asked; 0 otherwise,
+ * and for a path that is not under @rroot at all.
  */
 int wpe_path_is_protected(const char *rroot, const char *rpath)
 {
@@ -947,4 +834,279 @@ int wpe_path_count_outward_links(const char *start, int max_depth, int *truncate
  path_scan_dir(&sc, sc.rstart, 0);
  if (truncated) *truncated = sc.truncated;
  return sc.outward;
+}
+
+/* ---- the name a hook's change may be written to ---------------------------------------------- */
+
+/* The words a refused name gets (wpe_path_git_safe): each says what is wrong with the name. */
+#define PATH_WHY_EMPTY      "the name is empty"
+#define PATH_WHY_ABSOLUTE   "the name is absolute"
+#define PATH_WHY_DOTS       "the name has a . or .. component"
+#define PATH_WHY_BACKSLASH  "the name has a backslash"
+#define PATH_WHY_CONTROL    "the name has a control character"
+#define PATH_WHY_C1         "the name has a control character"
+#define PATH_WHY_UTF8       "the name is not valid UTF-8"
+#define PATH_WHY_GIT        "the name is, or reads as, git's own folder"
+
+/* The C1 controls (U+0080 to U+009F) are the code points 0xC2 0x80 to 0xC2 0x9F in UTF-8. */
+#define PATH_C1_LEAD        0xc2
+#define PATH_C1_LAST        0x9f
+#define PATH_UTF8_ASCII_MAX 0x7f
+
+static const char *path_bytes_why(const char *comp, size_t len);
+
+#define PATH_DOT     "."       /* the two components that name a folder and not a file */
+#define PATH_DOT_DOT ".."
+
+/* How much of a component the git-name test keeps: ".git" and "git~1" are the shapes it looks for. */
+#define PATH_SPELL_MAX      16
+#define PATH_STREAM_MARK    ':'            /* NTFS ends a name here: what follows is an alternate data stream of it */
+#define PATH_SPELL_SHORT    "git~1"        /* the short name NTFS gives ".git" */
+#define PATH_UTF8_IGNORED   3              /* bytes of one code point a file system that folds names ignores */
+
+/**
+ * path_ignored_code_point - Is the text at @p one of the code points HFS ignores inside a name?
+ * @p/@left: the bytes from here.
+ * Return: how many bytes it takes (3), or 0 when it is not one: U+200C to U+200F, U+202A to U+202E,
+ * U+206A to U+206F and U+FEFF.
+ */
+static size_t path_ignored_code_point(const unsigned char *p, size_t left)
+{
+ if (left < PATH_UTF8_IGNORED) return 0;
+ if (p[0] == 0xe2 && p[1] == 0x80 && ((p[2] >= 0x8c && p[2] <= 0x8f) || (p[2] >= 0xaa && p[2] <= 0xae)))
+  return PATH_UTF8_IGNORED;
+ if (p[0] == 0xe2 && p[1] == 0x81 && p[2] >= 0xaa && p[2] <= 0xaf) return PATH_UTF8_IGNORED;
+ if (p[0] == 0xef && p[1] == 0xbb && p[2] == 0xbf) return PATH_UTF8_IGNORED;
+ return 0;
+}
+
+/**
+ * path_spell_has_shape - Is what a component kept one of the spellings git reads as its own folder?
+ * @kept/@n: the lower-cased text without the ignored code points and without trailing dots and spaces.
+ */
+static int path_spell_has_shape(const char *kept, size_t n)
+{
+ if (n == strlen(PATH_GIT_NAME) && memcmp(kept, PATH_GIT_NAME, n) == 0) return 1;
+ return n == strlen(PATH_SPELL_SHORT) && memcmp(kept, PATH_SPELL_SHORT, n) == 0;
+}
+
+/**
+ * path_stream_cut - The length of a component up to the mark where NTFS ends its name.
+ * @comp/@len: the component, not terminated.  Return: the bytes before the first ':', or @len when it has none.
+ */
+static size_t path_stream_cut(const char *comp, size_t len)
+{
+ const char *mark = memchr(comp, PATH_STREAM_MARK, len);
+
+ return mark ? (size_t)(mark - comp) : len;
+}
+
+/**
+ * path_reads_as_git - Does a component name git's folder, as git itself reads names on any file system?
+ * @comp/@len: the component, not terminated.
+ * Return: 1 for ".git" or "git~1" in any letter case, followed only by dots and spaces (NTFS), whatever
+ * stands after the first ':' (an alternate stream of it, which git's own rule ignores), or with code points
+ * HFS ignores between its letters.
+ *
+ * What the user gets: a hook cannot reach the repository's own folder by a spelling their file system
+ * folds to it, whatever git's protect settings are: the rule is git's own, and stricter only for HFS.
+ */
+static int path_reads_as_git(const char *comp, size_t len)
+{
+ char kept[PATH_SPELL_MAX];
+ size_t i = 0, n = 0, pending = 0, skip;
+
+ len = path_stream_cut(comp, len);
+ while (i < len) {
+  unsigned char c = (unsigned char)comp[i];
+  skip = path_ignored_code_point((const unsigned char *)comp + i, len - i);
+  if (skip) { i += skip; continue; }
+  i++;
+  if ((c == '.' && n > 0) || c == ' ') { pending++; continue; }
+  if (n + pending + 1 > sizeof kept) return 0;       /* too long to be any of the shapes; a stream's start was seen already */
+  memset(kept + n, '?', pending);
+  n += pending;
+  pending = 0;
+  kept[n++] = (char)tolower(c);
+ }
+ return path_spell_has_shape(kept, n);
+}
+
+/**
+ * path_component_why - Why a component of a name cannot be written, or NULL.
+ * @comp/@len: the component, not terminated.
+ */
+static const char *path_component_why(const char *comp, size_t len)
+{
+ size_t i;
+ const char *bad;
+
+ if (len == 0) return PATH_WHY_EMPTY;
+ if (path_component_matches(comp, len, PATH_DOT) || path_component_matches(comp, len, PATH_DOT_DOT)) return PATH_WHY_DOTS;
+ for (i = 0; i < len; i++) {
+  unsigned char c = (unsigned char)comp[i];
+  if (c == '\\') return PATH_WHY_BACKSLASH;
+  if (c < ' ' || c == 0x7f) return PATH_WHY_CONTROL;
+ }
+ bad = path_bytes_why(comp, len);
+ if (bad) return bad;
+ if (path_reads_as_git(comp, len)) return PATH_WHY_GIT;
+ return NULL;
+}
+
+/**
+ * wpe_path_git_safe - May a hook's change be written at this name, as far as the name itself says?
+ * @rel: the path below the workspace; @why: receives the words, when the answer is 0 (may be NULL).
+ * Return: 1 when it may, 0 when it may not: empty, absolute, a . or .. component, a backslash, a control
+ * byte, or any component git reads as its own folder (the spellings of path_reads_as_git).
+ *
+ * What the user gets: a file a formatter made is never written where git, on any file system, would take
+ * it for the repository's own files.  Judged on the text alone, always on, whatever git's protect
+ * settings say; the places on the disk (a nested repository, a link, a name of the editor's own) are
+ * judged by the apply plan, which has the workspace.
+ */
+int wpe_path_git_safe(const char *rel, const char **why)
+{
+ const char *p = rel, *end, *bad = NULL;
+
+ if (why) *why = NULL;
+ if (!rel || !*rel) bad = PATH_WHY_EMPTY;
+ else if (*rel == '/') bad = PATH_WHY_ABSOLUTE;
+ while (!bad && *p) {
+  end = strchr(p, '/');
+  bad = path_component_why(p, end ? (size_t)(end - p) : strlen(p));
+  if (!end) break;
+  p = end + 1;
+  if (!*p) bad = PATH_WHY_EMPTY;
+ }
+ if (bad && why) *why = bad;
+ return bad == NULL;
+}
+
+/** path_is_combining_mark - Is @cp a code point of one of the five blocks of combining marks? */
+static int path_is_combining_mark(unsigned long cp)
+{
+ return (cp >= 0x0300 && cp <= 0x036f) || (cp >= 0x1ab0 && cp <= 0x1aff) || (cp >= 0x1dc0 && cp <= 0x1dff) ||
+        (cp >= 0x20d0 && cp <= 0x20ff) || (cp >= 0xfe20 && cp <= 0xfe2f);
+}
+
+/**
+ * path_first_code_point - Decode the code point a run of bytes over 0x7f begins with.
+ * @p/@left: the bytes; @cp: receives it.
+ * Return: how many bytes it takes, or 0 when they do not begin with valid UTF-8.
+ */
+static size_t path_first_code_point(const unsigned char *p, size_t left, unsigned long *cp)
+{
+ size_t need, i;
+ unsigned long v;
+
+ if (p[0] >= 0xc2 && p[0] <= 0xdf) { need = 2; v = p[0] & 0x1f; }
+ else if (p[0] >= 0xe0 && p[0] <= 0xef) { need = 3; v = p[0] & 0x0f; }
+ else if (p[0] >= 0xf0 && p[0] <= 0xf4) { need = 4; v = p[0] & 0x07; }
+ else return 0;
+ if (left < need) return 0;
+ for (i = 1; i < need; i++) {
+  if ((p[i] & 0xc0) != 0x80) return 0;
+  v = (v << 6) | (p[i] & 0x3f);
+ }
+ if (need == 3 && v < 0x800) return 0;                 /* a code point written longer than it needs */
+ if (need == 4 && (v < 0x10000 || v > 0x10ffff)) return 0;
+ if (v >= 0xd800 && v <= 0xdfff) return 0;             /* a surrogate is no character */
+ *cp = v;
+ return need;
+}
+
+/**
+ * path_bytes_why - Why the bytes of a component are not a name a person can read, or NULL.
+ * @comp/@len: the component, not terminated.
+ * Return: PATH_WHY_UTF8 for a byte run that is not valid UTF-8, PATH_WHY_C1 for a C1 control character
+ * (U+0080 to U+009F), else NULL.
+ *
+ * What the user gets: a name the box can only show as \xNN, or as an escape the terminal may take for
+ * a command, is never written: they cannot type it, compare it or tell it from the plain name.
+ */
+static const char *path_bytes_why(const char *comp, size_t len)
+{
+ const unsigned char *p = (const unsigned char *)comp;
+ size_t i = 0, took;
+ unsigned long cp;
+
+ while (i < len) {
+  if (p[i] <= PATH_UTF8_ASCII_MAX) { i++; continue; }
+  took = path_first_code_point(p + i, len - i, &cp);
+  if (took == 0) return PATH_WHY_UTF8;
+  if (p[i] == PATH_C1_LEAD && p[i + 1] <= PATH_C1_LAST) return PATH_WHY_C1;
+  i += took;
+ }
+ return NULL;
+}
+
+/** path_run_length - How many bytes over 0x7f follow, from @p. */
+static size_t path_run_length(const unsigned char *p, size_t left)
+{
+ size_t n = 0;
+ while (n < left && p[n] > 0x7f) n++;
+ return n;
+}
+
+/**
+ * wpe_path_fold_key - The key two names share when some file system reads them as one.
+ * @rel: a name; @key/@n: receive the key (it fits when @n is larger than the name's length).
+ *
+ * An ASCII letter is lower-cased; every run of bytes over 0x7f becomes one '?'; an ASCII letter joins the
+ * run after it, and is dropped into its '?', only when that run's first code point is a combining mark
+ * (U+0300-036F, 1AB0-1AFF, 1DC0-1DFF, 20D0-20FF, FE20-FE2F), so "cafe" + U+0301 and "caf" + U+00E9 share
+ * "caf?" while "cafe" stays apart.  Stricter than any file system: it costs a refusal, never a wrong write.
+ *
+ * What the user gets: two files a hook made whose names differ only in letter case or in how an accent is
+ * written are never both written, because a case-folding file system would make one of them overwrite the other.
+ */
+void wpe_path_fold_key(const char *rel, char *key, size_t n)
+{
+ const unsigned char *s = (const unsigned char *)rel;
+ size_t len = strlen(rel), i = 0, o = 0;
+
+ if (n == 0) return;
+ while (i < len && o + 1 < n) {
+  unsigned long cp;
+
+  if (s[i] <= 0x7f && isalpha(s[i]) && i + 1 < len && s[i + 1] > 0x7f &&
+      path_first_code_point(s + i + 1, len - i - 1, &cp) != 0 && path_is_combining_mark(cp)) {
+   i += 1 + path_run_length(s + i + 1, len - i - 1);
+   key[o++] = '?';
+  } else if (s[i] > 0x7f) {
+   i += path_run_length(s + i, len - i);
+   key[o++] = '?';
+  } else {
+   key[o++] = (char)tolower(s[i++]);
+  }
+ }
+ key[o] = '\0';
+}
+
+/**
+ * wpe_path_fold_taken - Does a folder already hold a name whose fold key is @key?
+ * @dir: the folder; @key: a fold key (wpe_path_fold_key).
+ * Return: 1 when one of its entries folds to @key, else 0 (also when the folder is not there).
+ *
+ * What the user gets: a new file a hook made is not written beside a name of theirs that a case-folding
+ * file system would take for the same name.  It compares fold keys and nothing else: the entries "." and
+ * ".." need no test, because no name that reaches here can have their key.
+ */
+int wpe_path_fold_taken(const char *dir, const char *key)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER(PATH_READ_WHAT);
+ WpeReadOutcome o;
+ struct dirent *e;
+ char other[WPE_PATH_SIZE];
+ DIR *d = wpe_read_folder(dir, &ask, &o);
+ int taken = 0;
+
+ if (!d) return 0;
+ while (!taken && (e = readdir(d)) != NULL) {
+  wpe_path_fold_key(e->d_name, other, sizeof other);
+  taken = strcmp(other, key) == 0;
+ }
+ closedir(d);
+ return taken;
 }

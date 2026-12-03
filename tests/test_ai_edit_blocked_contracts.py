@@ -30,6 +30,7 @@ ORIG = "int a = 1;\nint b = 2;\nint c = 3;\n"
 NEW = "int a = 1;\nint b = 22;\nint c = 3;\n"
 BOX = "Proposed change"
 HINT = "y apply"
+PAGES_MAX = 12
 CHAT_REPLY = "PONGMARKER123"
 # AI_NO_FILE_LINE in we_ai_ui.c, the one line the three actions share.
 NO_FILE_LINE = "[AI] no file here - Edit, Complete and Multi-file work on a file window"
@@ -212,7 +213,7 @@ def test_resize_relays_out_the_open_box_and_its_keys_keep_working(tmp_path):
         shown = "\n".join(disp)
         assert len(disp) == SMALL_ROWS, "the screen is not %d rows tall" % SMALL_ROWS
         title = _row_with(disp, BOX)
-        hint = _row_with(disp, HINT)
+        hint = max(_row_with(disp, HINT), _row_with(disp, "not shown: PgDn"))   # the keys, or the count of lines left
         status = _status_row(disp)
         assert title >= 0, \
             "the box title is not on the %dx%d screen:\n%s" % (SMALL_COLS, SMALL_ROWS, shown)
@@ -226,6 +227,10 @@ def test_resize_relays_out_the_open_box_and_its_keys_keep_working(tmp_path):
         # a box kept at its 80-column width loses them past the right edge.
         assert CLOSE_GLYPH + "qk" in disp[title], \
             "the box's right border is off the %d-column screen:\n%s" % (SMALL_COLS, shown)
+        for _ in range(PAGES_MAX):                      # y writes: it waits until the whole hunk was on the screen
+            if _row_with(s.display(), HINT) >= 0:
+                break
+            s.key("\033[6~", delay=0.4)
         s.key("y", delay=0.8)
         assert _wait_trace(s, tmp_path, "edit applied"), \
             "y did not apply the hunk after the resize:\n" + _trace(tmp_path)

@@ -292,6 +292,21 @@ int wpe_paint_ask_settle(WpeAsk *ask)
 }
 
 /**
+ * wpe_paint_ask_again - Make a question that opened a key settle again.
+ * @ask: the question, already settled once.
+ *
+ * What the user gets: a box that opens one of its keys only after the last of
+ * its lines was drawn does not take a key typed before that paint.  "PgDn PgDn
+ * a" typed at once pages twice and answers nothing: the `a` was typed before
+ * the last lines were on the screen.  The next read settles the display and
+ * drops what is waiting, as the first read of a question does.
+ */
+void wpe_paint_ask_again(WpeAsk *ask)
+{
+ ask->shown = 0;
+}
+
+/**
  * wpe_paint_ask_stream - Is pasted text still arriving?
  */
 static int wpe_paint_ask_stream(void)

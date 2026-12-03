@@ -1,0 +1,86 @@
+/* we_ai_box.h -- the rows of the one box that asks a question with text in it.
+ *
+ * The data of the box, without a line of screen code: source lines grouped in
+ * sections, laid out as rows of a given width, and a record of which source
+ * lines have been on the screen whole.  The box that paints it is
+ * wpe_ai_box_ask (we_ai_ui.c); nothing else draws these rows.
+ *
+ * What the user gets from it: a line that is longer than the box is wrapped,
+ * never cut; a byte that would move the cursor of a terminal is made visible
+ * instead; and an answer that writes something is taken only after every line
+ * it covers has been on the screen.
+ */
+#ifndef WE_AI_BOX_H
+#define WE_AI_BOX_H
+
+#include <stddef.h>
+
+/* The section argument of wpe_box_unshown for "every section". */
+#define WPE_BOX_ALL (-1)
+
+/* The colour a line has when its maker gave none: the presenter paints it in the box's text colour. */
+#define WPE_BOX_ATTR_DEFAULT (-1)
+
+/* Every row after the first of a source line starts with this mark, counted in the row's width. */
+#define WPE_BOX_CONT_MARK '\\'
+
+/* The narrowest width a layout accepts: a row holds the mark and a wide character. */
+#define WPE_BOX_WIDTH_MIN 4
+
+/* A tab becomes spaces to the next multiple of this many columns. */
+#define WPE_BOX_TAB_STOP 8
+
+typedef struct WpeBoxRows WpeBoxRows;
+
+WpeBoxRows *wpe_box_rows_new(void);
+void        wpe_box_rows_free(WpeBoxRows *b);
+
+/* Start a section with its heading as its first source line (@heading NULL or empty: no heading line).
+   Return its index, or -1 when memory is short. */
+int         wpe_box_section(WpeBoxRows *b, const char *heading);
+
+/* Add one source line, without its newline, to a section.  Return 0, or -1 when memory is short. */
+int         wpe_box_line(WpeBoxRows *b, int section, const char *text, size_t len, int attr);
+
+/* Lay every source line out as rows of @width columns.  A line that was shown stays shown. */
+void        wpe_box_wrap(WpeBoxRows *b, int width);
+
+int         wpe_box_row_count(const WpeBoxRows *b);
+
+/* The text of a row, padded to the width, and its colour; NULL when @row is outside the rows. */
+const char *wpe_box_row(const WpeBoxRows *b, int row, int *attr);
+
+/* The rows [first_row, first_row + count) have been drawn and refreshed on the screen. */
+void        wpe_box_painted(WpeBoxRows *b, int first_row, int count);
+
+/* How many source lines of a section (or of every one) have not been on the screen whole. */
+int         wpe_box_unshown(const WpeBoxRows *b, int section);
+
+int         wpe_box_section_first_row(const WpeBoxRows *b, int section);
+int         wpe_box_section_rows(const WpeBoxRows *b, int section);
+
+/* The widest source line, in screen columns, before any wrap. */
+int         wpe_box_natural_width(const WpeBoxRows *b);
+
+/* ---- the question asked over the rows (wpe_ai_box_ask, we_ai_ui.c) -------------------------------- */
+
+/** What one question asked in the box is, and which of its keys write. */
+typedef struct {
+ const char *what;        /* names the question in the trace */
+ const char *hint;        /* the key row when every gated key is open */
+ const char *free_hint;   /* the key row's free part while a gated key is closed; NULL: made from free_keys */
+ const char *accept;      /* letters that end the box, upper case */
+ const char *free_keys;   /* letters of accept that never write: taken at any time */
+ int         ya_pref;     /* the screen row of the line the box is about, or 0 (under the menu bar), -1 as 0 */
+ int         at_end;      /* open on the last page */
+ int         section;     /* the section a gated key covers, or WPE_BOX_ALL; the box opens at its first row */
+ int         enter_ignored; /* Enter answers nothing (a question whose default would write or commit) */
+} WpeBoxAsk;
+
+struct FNST;
+/* Show @rows in the box and return the key that ended it: 13 for Enter, 27 for Esc, else the letter, upper case. */
+int wpe_ai_box_ask(struct FNST *f, WpeBoxRows *rows, const char *title, const WpeBoxAsk *ask);
+/* The width, in columns, a box lays its rows out at on this screen (the widest it will be). */
+int wpe_ai_box_wrap_width(void);
+
+#endif

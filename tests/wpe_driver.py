@@ -330,6 +330,29 @@ def incoherence(reason):
                              raises=AssertionError)
 
 
+_CONTAIN_WORD = []
+
+
+def contain_word(engine=False):
+    """The word the assistant's pane header ends with on this machine.
+
+    The header says how far the assistant's commands are held: "contained" on
+    a machine that can give a sandbox (bubblewrap with a user namespace),
+    "UNCONTAINED" on one that cannot, and "contained (partial)" for a backend
+    that starts an engine of its own.  A row about the header's other words
+    reads what the machine will say here instead of pinning one machine.
+    The answer is the editor's own question put the same way (the system's
+    bwrap, run once with the namespaces the editor asks for)."""
+    if not _CONTAIN_WORD:
+        import contain_support
+        _CONTAIN_WORD.append("contained" if contain_support.namespaces_available()[0]
+                             else "UNCONTAINED")
+    word = _CONTAIN_WORD[0]
+    if engine and word == "contained":
+        return "contained (partial)"
+    return word
+
+
 def assistant_build(bin_path=None):
     """True when the binary under test has the assistant compiled in.
 

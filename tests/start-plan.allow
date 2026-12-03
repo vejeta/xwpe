@@ -110,3 +110,4 @@ we_fl_unix.c|e_man_give_up/remove|1|keep|the man page's copy
 we_fl_unix.c|e_ed_man/remove|2|keep|the man page's copy
 we_xterm.c|e_x_system/remove|1|keep|the script file of the command's own terminal
 we_ai_ws.c|ws_take_away_snapshot/remove|1|keep|the assistant's workspace revert: the removal of a file the record proves the run created
+we_ai_ws.c|ws_remove_name/remove|1|keep|the assistant's workspace revert: the link name a restore puts back, taken away as a name (never what it leads to)

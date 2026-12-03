@@ -141,6 +141,7 @@ off_t wpe_seen_size(const WpeSeen *s);
 time_t wpe_seen_mtime(const WpeSeen *s);
 
 WpeSeenIs wpe_seen_judge(const WpeSeen *then, const WpeSeen *now);
+WpeSeenIs wpe_seen_judge_untouched(const WpeSeen *then, const WpeSeen *now);
 WpeSeenIs wpe_seen_judge_proved(const WpeSeen *then, const WpeSeen *now);
 WpeSeenIs wpe_seen_judge_contradicted(const WpeSeen *then, const WpeSeen *now);
 WpeSeenIs wpe_seen_judge_after_own_change(const WpeSeen *before, const WpeSeen *after);
@@ -152,5 +153,15 @@ int  wpe_seen_names_same_now(const char *a, const char *b);
 int  wpe_seen_hold_dir(const char *path, WpeSeenHeld *h);
 int  wpe_seen_held_is(const WpeSeenHeld *h, const char *path);
 void wpe_seen_release(WpeSeenHeld *h);
+
+/**
+ * wpe_seen_ident_of_seen - Extract the identity (device and inode) from a WpeSeen record.
+ * @s: a recorded WpeSeen; @id: receives the device and inode.
+ *
+ * Lets callers that have a WpeSeen (from wpe_seen_look_name, _at, or _fd) get the
+ * identity without reading the record's members directly. The identity is only
+ * set when the record is known.
+ */
+void wpe_seen_ident_of_seen(const WpeSeen *s, WpeSeenIdent *id);
 
 #endif

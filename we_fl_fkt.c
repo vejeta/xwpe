@@ -13,6 +13,9 @@
 #include "we_lineend.h"
 #include "we_rowfind.h"
 #include "we_ai.h"
+#ifdef WPE_AI
+#include "we_contain.h"
+#endif
 #include "we_child.h"
 #include "we_startplan.h"
 #include "we_fdloop.h"
@@ -153,6 +156,9 @@ int e_quit(FENSTER *f)
 #ifdef UNIX
  if (WpeQuitWastebasket(cn->f[0]))
   return(0);
+#ifdef WPE_AI
+ wpe_contain_rooms_drop_all();     /* the private copies of the assistant's git go first: the walk below cannot enter what the kernel closed */
+#endif
  e_tmp_remove(e_tmp_dir);
 #endif
  wpe_rowfind_release();

@@ -23,7 +23,7 @@ import time
 
 import pytest
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, contain_word
 from test_ai_agent_gaps import _fault_server, _seed_openai_xwperc, _openai_env
 
 SEED = "int main(void){return 0;}\n"
@@ -33,8 +33,8 @@ CTRL_W = "\x17"
 CANCELLED_LINE = "[AI] cancelled"
 GATHERING = "gathering the answer"
 TRANSPORT_LINE = "[AI: transport error]"
-HEADER_ASK = "[AI: mock | model: mock-model | policy: ask | UNCONTAINED]"
-HEADER_EDITS = "[AI: mock | model: mock-model | policy: edits | UNCONTAINED]"
+HEADER_ASK = "[AI: mock | model: mock-model | policy: ask | %s]" % contain_word()
+HEADER_EDITS = "[AI: mock | model: mock-model | policy: edits | %s]" % contain_word()
 HINT_KEYS = "[Enter=send  Ctrl-J=newline  arrows move  PgUp/PgDn scroll  Esc leaves]"
 HINT_SLASH = "[Shortcuts: /explain  /fix  /test  /doc  /review]"
 QUEUED_LINE = '[AI] queued "second" - it starts when the running one ends'

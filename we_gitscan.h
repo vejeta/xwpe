@@ -1,0 +1,115 @@
+/* we_gitscan.h -- where the git entries of a workspace are.
+ *
+ * Git finds what it runs (hooks, a config's programs, a pager, a monitor) in a
+ * git folder, and finds the git folder by its own discovery rule.  A command
+ * the assistant runs in a sandbox must not leave code there for the git the
+ * user runs later, so the sandbox has to know every place git would look.
+ * This is the one enumerator of them, and the one file that spells git's own
+ * names (tests/check-contain-sites.sh, rule 13); the sandbox's owner asks here
+ * and never spells them.
+ *
+ * An entry is what git would take for a repository:
+ *   - a folder named .git, or a git folder of the bare shape (HEAD, objects/,
+ *     refs/), the workspace's own root included;
+ *   - a regular file named .git with a "gitdir:" line, and the folder it names;
+ *   - a link named .git (never followed: it is checked after a command, it
+ *     cannot be a bind destination);
+ *   - the entry a workspace inside a bigger repository belongs to, found
+ *     looking upward;
+ *   - the common folder a worktree's folder names.
+ * The walk below the workspace follows no link, crosses no device, does not
+ * enter an entry, is iterative (a chain of folders as long as the disk allows
+ * cannot overflow the stack) and is bounded in folders only.
+ *
+ * Plain C: we_path.h only, so a unit test links it with we_path.c alone. */
+#ifndef WE_GITSCAN_H
+#define WE_GITSCAN_H
+
+#include <stddef.h>
+#include "we_path.h"
+
+/* There is no depth limit: depth was how a repository ten folders down went
+   unseen.  The bounds are counts, and a bound that stops the walk is said
+   (WpeGitScan.partial), never silent. */
+#define WPE_GIT_WALK_FOLDERS 50000    /* folders visited at most */
+#define WPE_GIT_ENTRY_MAX    512      /* entries kept at most */
+
+#define WPE_GIT_FOLDER 1   /* a folder named .git */
+#define WPE_GIT_FILE   2   /* a .git file with a gitdir: line */
+#define WPE_GIT_LINK   3   /* a link named .git: only watched */
+#define WPE_GIT_BARE   4   /* a git folder of the bare shape */
+
+typedef struct WpeGitEntry {
+ int kind;                       /* WPE_GIT_* */
+ int outside;                    /* the work tree is above the workspace: found looking upward */
+ char path[WPE_PATH_SIZE];       /* the entry as found (the folder, the file, the link) */
+ char gitdir[WPE_PATH_SIZE];     /* the git folder, real path; "" for a link */
+ char common[WPE_PATH_SIZE];     /* the folder objects and refs are shared in (gitdir if none) */
+ char top[WPE_PATH_SIZE];        /* the work tree's folder; "" for a bare shape */
+ int reftable;                   /* the refs are kept in reftable: the editor cannot check them */
+} WpeGitEntry;
+
+typedef struct WpeGitScan {
+ WpeGitEntry *v;
+ size_t n, cap;
+ int partial;                    /* the walk could not look at everything (a count bound, a folder on
+                                    another device, a path too long, an entry count): repositories
+                                    there are not known, and git work is refused */
+ size_t folders;                 /* folders visited */
+ int record_dirs;                /* set by wpe_git_scan_recording only: the folders visited are kept in @dirs */
+ char **dirs;                    /* the folders visited (real paths), when asked for */
+ size_t ndirs, dcap;
+ dev_t *git_dev;                 /* device numbers of git folders found */
+ ino_t *git_ino;                 /* inode numbers of git folders found */
+ size_t ngit;                    /* number of git_dev/git_ino entries used */
+ size_t gcap;                    /* capacity of git_dev/git_ino arrays */
+} WpeGitScan;
+
+/* The folders a walk still has to look at, on the heap: the depth of a walk
+   is the disk's, never the stack's.  The scan and the watch's walks inside a
+   git folder both use it. */
+typedef struct { char **v; size_t n, cap; } WpeGitDirStack;
+int  wpe_git_dirs_push(WpeGitDirStack *p, const char *dir);   /* 0, or -1 out of memory */
+void wpe_git_dirs_free(WpeGitDirStack *p);                    /* frees what is left too */
+
+/* Was @path one of the folders a scan with record_dirs visited? */
+int wpe_git_scan_saw_dir(const WpeGitScan *s, const char *path);
+
+/* Find every entry of the workspace @root and the one it belongs to above it.
+   0, or -1 out of memory (a bound hit is @s->partial, not an error). */
+int  wpe_git_scan(const char *root, WpeGitScan *s);
+/* The same, and the folders the walk visited are kept in @s->dirs, for a watch
+   that must know which folders were there at the start.  @s need not be
+   initialised by either: every scan starts from a cleared struct. */
+int  wpe_git_scan_recording(const char *root, WpeGitScan *s);
+void wpe_git_scan_free(WpeGitScan *s);
+
+/* The names inside a git folder that git runs or finds something to run
+   through, which a command with git work may not change: NULL-terminated. */
+const char *const *wpe_git_readonly_names(void);
+
+/* All the names a git folder keeps its data under (the read-only names, HEAD,
+   objects, refs, logs, index, packed-refs): for a git folder that is the
+   workspace's own root, where one bind over the whole folder would make the
+   workspace unwritable, so each name is shown read-only instead. */
+const char *const *wpe_git_data_names(void);
+
+/* This file does not read a config: what a config names (an include, a hooks
+   folder, a filter, an alias) is git's to say, and the review asks git
+   (we_gitfacts.h). */
+
+/**
+ * wpe_git_scan_is_git_folder - Is this folder a git folder by its identity?
+ * @dev: the device number from stat; @ino: the inode number from stat.
+ * Return: 1 when the folder is one of the git folders the scan found,
+ * 0 otherwise.
+ *
+ * What the user gets: the walk skips a .git folder by its identity (dev/ino),
+ * not by its name. A folder named .git that is not a git folder (a nested
+ * repository the scan did not enter, a file the run made called .git) is a
+ * row the walk enters. The owner of "what is a git folder" is the scan,
+ * which knows the exact dev/ino of every entry it kept.
+ */
+int wpe_git_scan_is_git_folder(dev_t dev, ino_t ino);
+
+#endif /* WE_GITSCAN_H */

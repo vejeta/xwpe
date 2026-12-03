@@ -31,6 +31,9 @@
 #   the assistant's task, the assistant's turn, the chat pane.
 #
 # ---- K4: every string that holds the word Esc -----------------------------
+K4|loop|ws_hook_wait_run|we_ai_ws.c|WS_HOOK_WAIT_KEYS|1|the waiting box's key row: Esc stops the hooks
+K4|loop|ws_hook_present|we_ai_ws.c|ws_hook_report_output|1|the output box's key row: Esc closes it
+K5|result|we_ai_ws.c|ws_hook_wait_keys|1|takes what was typed while the hooks run and answers 1 for Esc: the wait's own key, taken with every other key because the terminal gives none by name
 K4|claim|the assistant's task|edit.h|E_SAY_ASSISTANT_BUSY|1|the line a locked window says when it refuses a key
 K4|claim|the assistant's task|we_ai.c|AI_CLI_ENDS|1|what a stalled write to the assistant's child ends with
 K4|claim|the assistant's turn|we_ai_host.c|HOST_ENDS|1|what a stalled write to the hosted engine ends with
@@ -41,20 +44,34 @@ K4|claim|the chat pane|we_ai_ui.c|ai_chat_emit_hints_once|1|the pane's key hints
 K4|claim|the assistant's turn|we_ai_ui.c|AI_CLEAR_REFUSED_LINE|1|the refusal of Clear conversation while a turn runs
 K4|loop|ai_complete_ud_free|we_ai_ui.c|ai_complete_ud_free|1|the completion review box: Esc discards
 K4|loop|ai_consent_gate|we_ai_ui.c|ai_consent_gate|1|the web-access consent box: Esc is not now
-K4|loop|ai_diff_confirm_write|we_ai_ui.c|ai_diff_confirm_write|1|the write confirmation box: Esc is deny
+K4|loop|ai_diff_confirm_write|we_ai_ui.c|AI_WRITE_BOX_HINT|1|the write confirmation box: Esc is deny
 K4|loop|ai_mp_key_listing|we_ai_ui.c|ai_listing_wait_line|2|the model list's own wait: Esc closes the list
 K4|loop|ai_mp_key_listing|we_ai_ui.c|AI_MP_EARLY_LINE|1|the model list before it has anything to show
 K4|loop|ai_mp_key_listing|we_ai_ui.c|AI_MP_HINT|1|the model list's key hints
-K4|loop|ai_plan_choice|we_ai_ui.c|ai_plan_choice|1|the plan review box: Esc cancels
 K4|loop|e_ai_prompt1|we_ai_ui.c|AI_PROMPT_LABEL|1|the assistant's prompt box: Esc is its Cancel
 K4|loop|ai_diff_box_show|we_ai_ui.c|AI_SCOPE_BOX_HINT|1|the folder scope box: Esc is no
 K4|loop|ai_diff_box_show|we_ai_ui.c|AI_SCOPE_BOX_HINT_ONCE|1|the folder scope box asked again: Esc is no
+K4|loop|ai_diff_box_show|we_ai_ui.c|AI_SCOPE_BOX_FREE_HINT|1|the folder scope box while its keys that grant are closed: Esc is no
+K4|loop|ai_plan_choice|we_ai_ui.c|AI_PLAN_BOX_HINT|1|the plan review box: Esc cancels
+K4|loop|ai_plan_choice|we_ai_ui.c|AI_PLAN_BOX_FREE_HINT|1|the plan review box while Apply all is closed: Esc cancels
+K4|loop|ai_diff_box_show|we_ai_ui.c|AI_REVIEW_FREE_HINT|1|the hunk box while y and a are closed: Esc cancels
+K4|loop|ai_diff_confirm_write|we_ai_ui.c|AI_WRITE_BOX_FREE_HINT|1|the write confirmation box while y is closed: Esc is deny
+K4|loop|ws_hook_ask_each|we_ai_ws.c|WS_MSG_HINT|1|the question about the message the hooks left: Esc stops asking
+K4|loop|ws_hook_ask_each|we_ai_ws.c|WS_MSG_FREE|1|the same while y is closed: Esc stops asking
+K4|loop|ws_hook_present|we_ai_ws.c|WS_PRESENT_HINT|1|the hooks' question: Esc makes no commit
+K4|loop|ws_hook_present|we_ai_ws.c|WS_PRESENT_FREE|1|the hooks' question while a is closed: Esc makes no commit
+K4|loop|ws_hook_present|we_ai_ws.c|WS_REFUSED_HINT|1|a refusing hook's fixes: Esc applies nothing and commits nothing
+K4|loop|ws_hook_present|we_ai_ws.c|WS_REFUSED_FREE|1|the same while a is closed: Esc applies nothing
+K4|loop|ws_hook_present|we_ai_ws.c|WS_PRESENT_NONE_HINT|1|the hooks' question with nothing to apply: Esc makes no commit
+K4|loop|ws_hook_present|we_ai_ws.c|WS_PRESENT_NONE_FREE|1|the hooks' question with nothing to apply while closed: Esc makes no commit
+K4|loop|ws_hook_ask_each|we_ai_ws.c|WS_EACH_HINT|1|the file by file question: Esc stops asking
+K4|loop|ws_hook_ask_each|we_ai_ws.c|WS_EACH_FREE|1|the file by file question while y is closed: Esc stops asking
 K4|claim|the assistant's task|we_ai_ui.c|ai_spin_cb|1|the task's spinner in the pane
 K4|loop|ai_web_notice|we_ai_ui.c|AI_WEB_NOTICE_KEYS|1|the web notice box: Esc is not now
 K4|claim|the assistant's turn|we_ai_ui.c|e_ai_host|4|the hosted engine's own lines, one of which names the running task
 K4|loop|e_ai_pick|we_ai_ui.c|AI_PICK_HINT|1|the assistant's list box: Esc closes it
 K4|loop|e_ai_prompt1|we_ai_ui.c|e_ai_prompt1|1|the assistant's prompt box title
-K4|loop|host_ask_marked_write|we_ai_ui.c|host_ask_marked_write|1|the hosted engine's write box: Esc is deny
+K4|loop|host_ask_marked_write|we_ai_ui.c|host_ask_marked_write|2|the hosted engine's write box: Esc is deny
 K4|claim|the assistant's turn|we_ai_ui.c|host_turn_end_notice|2|what the pane says when a turn ended or was interrupted
 K4|claim|the assistant's task|we_ai_ui.c|wpe_ai_report_window_locked|1|the line a locked window says when it refuses a key
 K4|word|ws_say_kept_unseen|we_ai_ws.c|ws_say_kept_unseen|1|a report of what Esc did, not a promise
@@ -80,8 +97,10 @@ K4|claim|the build|we_prog.c|E_BUILD_WAIT_FMT|1|the build's waiting line in Mess
 K5|loop|we_ai_ui.c|ai_agent_read_yes_no|1|the agent's yes/no box reads the key: Esc is no
 K5|loop|we_ai_ui.c|ai_box_key_decision|2|an assistant box reads the key and returns it as its answer
 K5|loop|we_ai_ui.c|ai_compose_run|1|the composer's loop ends the composer on the key the editor loop returned: only Esc does
+K5|result|we_ai_ui.c|ai_diff_box_show|1|the adapter's answer when no memory is left: nothing is allowed
+K5|result|we_ai_ui.c|ai_box_answer_of|1|turns a click on the close glyph into the box's Esc answer
+K5|loop|we_ai_ui.c|wpe_ai_box_ask|1|the one box's own key loop: Esc is its way out and is never gated
 K5|loop|we_ai_ui.c|ai_consent_gate|1|the consent box reads the key: Esc is not now
-K5|loop|we_ai_ui.c|ai_diff_box_show|2|the review box's own key loop: Esc is its way out
 K5|loop|we_ai_ui.c|ai_mp_key_listed|1|the model list reads its keys: Esc closes it
 K5|loop|we_ai_ui.c|ai_mp_key_listing|1|the model list reads its keys while it waits: Esc closes it
 K5|loop|we_ai_ui.c|ai_web_notice|1|the web notice box reads the key: Esc is not now
@@ -90,6 +109,7 @@ K5|result|we_ai_ui.c|e_ai_options|3|a dialog's Cancel button code and its result
 K5|loop|we_ai_ui.c|e_ai_pick|1|the assistant's list box reads its keys: Esc closes it
 K5|result|we_ai_ui.c|e_ai_prompt|2|reads the prompt box's result, not a key
 K5|loop|we_ai_ws.c|ws_ask_file_by_file|2|the file-by-file review reads its keys: Esc leaves it
+K5|result|we_ai_ws.c|ws_hook_ask_each|1|file by file: Esc stops asking, the files not yet answered are no
 K5|loop|we_ai_ws.c|ws_review_answer|1|the review's key reader: Esc is its answer
 K5|word|we_bindings.c|-|3|the key table's own rows name the key
 K5|word|we_bindings.c|wpe_legacy_key|1|folds Ctrl-[ to the key it is, under a key protocol

@@ -4,8 +4,9 @@ Three things a reviewer sees or does not see in the "Proposed change" box:
 
 - a reply with CRLF line endings is normalised before the diff, so only the
   real change is shown and no carriage return reaches the buffer or the disk;
-- a row wider than the box ends in a clip marker, so a change beyond the box's
-  edge is never shown as two identical-looking rows;
+- a row wider than the box is wrapped over more rows (each after the first
+  starts with a continuation mark), so a change beyond the box's edge is read
+  whole and never shown as two identical-looking rows;
 - the box opens inside the file window, next to the hunk's first line, which
   is scrolled into view first (the cursor is parked on it, the way Search and
   Goto Line bring a line into view), never on the window's status row or over
@@ -24,6 +25,9 @@ from wpe_driver import WpeSession, ALT, WPE_BIN, wait_deadline, wait_screen
 
 BOX = "Proposed change"
 HINT = "y apply"
+NOT_SHOWN = "not shown: PgDn"
+PGDN = "\033[6~"
+PAGES_MAX = 6
 CLIP_MARK = ">"
 
 
@@ -128,7 +132,7 @@ def test_crlf_reply_shows_only_the_real_change_and_saves_lf(tmp_path):
 
 
 # @scenario SC-ai-edit-16b
-def test_row_wider_than_the_box_carries_a_clip_marker(tmp_path):
+def test_row_wider_than_the_box_is_wrapped_and_never_cut(tmp_path):
     long_line = "int x = 0; /*" + " " * 90 + "*/ // tail A"   # 107 columns
     seed = "int y = 1;\n" + long_line + "\n"
     reply = "int y = 1;\n" + long_line.replace("tail A", "tail B") + "\n"
@@ -139,18 +143,14 @@ def test_row_wider_than_the_box_carries_a_clip_marker(tmp_path):
         shown = "\n".join(disp)
         changed = _gutter_rows(disp, "int x = 0;")
         assert len(changed) == 2, "expected a - row and a + row for the long line:\n" + shown
-        minus, plus = changed
-        assert minus != plus, "the - and + rows read identical:\n" + shown
-        assert CLIP_MARK in minus and CLIP_MARK in plus, \
-            "a row wider than the box has no clip marker:\n" + shown
-        assert minus.index(CLIP_MARK) == plus.index(CLIP_MARK), \
-            "the clip marker is not at one clip column:\n" + shown
-        assert minus.index(CLIP_MARK) > minus.index("int x = 0;") + len("int x = 0;"), \
-            "the clip marker is inside the text instead of at the clip column:\n" + shown
+        assert "tail A" in shown and "tail B" in shown, \
+            "the end of a long changed line is not on the screen (cut):\n" + shown
+        continued = [row for row in disp if re.search(r"x\s+\\\s+\*/ // tail [AB]", row)]
+        assert len(continued) == 2, "the rest of each long line is not on a row of its own with the mark:\n" + shown
+        assert CLIP_MARK not in "".join(row for row in disp if "int x = 0;" in row), \
+            "a wrapped row still carries the old clip marker:\n" + shown
         context = [row for row in disp if re.search(r"\d\s+int y = 1;", row)]
         assert context, "the short context row is missing:\n" + shown
-        assert CLIP_MARK not in context[0], \
-            "a row that fits the box carries the clip marker:\n" + shown
         s.key("q", delay=0.6)
         assert s.alive(), "wpe died"
 
@@ -168,7 +168,7 @@ def test_offscreen_hunk_is_scrolled_into_view_and_stays_after_accept(tmp_path):
         top = _window_top_row(disp)
         status = _status_row(disp)
         title = _row_with(disp, BOX)
-        hint = _row_with(disp, HINT)
+        hint = max(_row_with(disp, HINT), _row_with(disp, NOT_SHOWN))
         assert top >= 0 and status > top, "file window borders not found:\n" + shown
         assert hint > title > top, "the box is not drawn top to bottom inside the window:\n" + shown
         # The window row the box sits next to (just above its title, or just
@@ -181,6 +181,11 @@ def test_offscreen_hunk_is_scrolled_into_view_and_stays_after_accept(tmp_path):
             "the box reaches the window's status row or the pane below it:\n" + shown
         assert _cursor_pos(disp) == (51, 1), \
             "the cursor is not parked on the hunk's first line while reviewing:\n" + shown
+        if _row_with(disp, HINT) < 0:                  # the box is shorter than the hunk: read the rest first
+            for _ in range(PAGES_MAX):
+                s.key(PGDN, delay=0.4)
+                if _row_with(s.display(), HINT) >= 0:
+                    break
         s.key("y", delay=0.7)
         assert _wait_trace(s, tmp_path, "edit applied"), "the hunk was not applied"
         disp = s.display()

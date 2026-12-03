@@ -46,6 +46,7 @@ AM_CFLAGS = $(XWPE_STDFLAG) $(XWPE_DECLFLAG) $(XWPE_FORMATFLAGS) $(XWPE_RESULTFL
   $(VTERM_CFLAGS) \
   $(JSONC_CFLAGS) \
   -DLIBRARY_DIR=\"$(pkglibdir)\" \
+  -DWPE_CONTAIN_HELPER_DIR=\"$(pkglibexecdir)\" \
   -DXWPE_INFODIR=\"$(infodir)\" \
   $(XWPE_WARNFLAGS)
 
@@ -151,9 +152,9 @@ CAIRO_SOURCES   = we_render_cairo.c
 GPM_SOURCES     = we_gpm.c
 VTERM_SOURCES   = we_vterm.c
 WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c
-AI_SOURCES      = we_ai.c we_ai_http.c we_ai_ui.c we_ai_diff.c we_ai_ws.c we_ai_ckrec.c we_ai_path.c we_ai_session.c we_contain.c
+AI_SOURCES      = we_ai.c we_ai_http.c we_ai_ui.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_gitscan.c we_gitwatch.c we_journal.c we_gitfacts.c we_runmark.c we_runhash.c
 AI_HOST_SOURCES = we_ai_host.c
-AI_TESTS        = test_ai_http test_ai_diff test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_tool_step
+AI_TESTS        = test_ai_http test_ai_diff test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_journal
 AI_TLS_CHECK    = test_ai_tls_live
 
 if HAVE_X11
@@ -248,6 +249,11 @@ endif
 # need no extra library.  TLS libs are pulled in only under --enable-ai-tls.
 if WPE_AI
 we_SOURCES += $(AI_SOURCES)
+# The first process of an assistant command's sandbox (we_contain.c starts it
+# through bwrap): installed beside the editor's other helpers, and found beside
+# the editor itself in a build tree.
+pkglibexec_PROGRAMS = xwpe-contain
+xwpe_contain_SOURCES = xwpe-contain.c we_contain_proto.h
 if WPE_AI_TLS
 AM_CFLAGS += $(AITLS_CFLAGS)
 we_LDADD += $(AITLS_LIBS)
@@ -285,6 +291,13 @@ noinst_HEADERS = \
   we_platform.h \
   we_child.h \
   we_contain.h \
+  we_gitscan.h \
+  we_gitwatch.h \
+  we_journal.h \
+  we_gitfacts.h \
+  we_runmark.h \
+  we_runhash.h \
+  we_contain_proto.h \
   we_startcmd.h \
   we_startplan.h \
   we_path.h \
@@ -329,8 +342,10 @@ noinst_HEADERS = \
   we_lsp_pos.h \
   we_ai.h \
   we_ai_ckrec.h \
+  we_ai_ownnames.h \
   we_ai_step.h \
   we_ai_path.h \
+  we_ai_box.h \
   we_ai_http.h \
   we_ai_http_sync.h \
   we_ai_host.h \
@@ -1653,20 +1668,20 @@ AM_TESTS_ENVIRONMENT = NM='$(NM)'; export NM; \
 if WPE_AI
 check_PROGRAMS += $(AI_TESTS)
 TESTS += $(AI_TESTS)
-test_ai_path_SOURCES = tests/test_ai_path.c we_ai_path.c we_read.c we_seen.c we_places.c we_path.c we_fmt.c
+test_ai_path_SOURCES = tests/test_ai_path.c we_ai_path.c we_runmark.c we_read.c we_seen.c we_places.c we_path.c we_fmt.c
 test_ai_path_CFLAGS = $(TEST_CFLAGS)
-test_ai_scope_SOURCES = tests/test_ai_scope.c we_ai_path.c we_read.c we_seen.c we_places.c we_path.c we_fmt.c
+test_ai_scope_SOURCES = tests/test_ai_scope.c we_ai_path.c we_runmark.c we_read.c we_seen.c we_places.c we_path.c we_fmt.c
 test_ai_scope_CFLAGS = $(TEST_CFLAGS)
 # A pipe where a cloned folder keeps what the assistant's layer reads (the git
 # config, "commondir", a build server's connection file) does not stop the
 # editor: the reads go through the read owner (we_read.c).
-test_ai_read_waits_SOURCES = tests/test_ai_read_waits.c we_ai_path.c we_places.c we_path.c we_read.c we_seen.c we_bsp.c we_bsp_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c
+test_ai_read_waits_SOURCES = tests/test_ai_read_waits.c we_ai_path.c we_runmark.c we_places.c we_path.c we_read.c we_seen.c we_bsp.c we_bsp_sync.c we_child.c we_debreq.c we_dap_proto.c we_fdloop.c we_startplan.c we_startcmd.c we_fmt.c
 test_ai_read_waits_CFLAGS = $(TEST_CFLAGS) $(JSONC_CFLAGS)
 test_ai_read_waits_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 # A folder swapped for a link while the scope scan runs is not entered: the
 # linker's --wrap puts a swap around the scan's look at an entry.  Without a
 # linker that has --wrap (Apple's ld) the row is reported as SKIP.
-test_ai_scan_swap_SOURCES = tests/test_ai_scan_swap.c we_ai_path.c we_places.c we_path.c we_read.c we_seen.c we_fmt.c
+test_ai_scan_swap_SOURCES = tests/test_ai_scan_swap.c we_ai_path.c we_runmark.c we_places.c we_path.c we_read.c we_seen.c we_fmt.c
 test_ai_scan_swap_CFLAGS = $(TEST_CFLAGS)
 if HAVE_LD_WRAP
 test_ai_scan_swap_CFLAGS += -DWPE_TEST_LD_WRAP=1
@@ -1676,16 +1691,28 @@ endif
 # moments against the verdict the judge gives, a renamed file or folder, a bound
 # on either side, a folder nobody may read, and the words of every verdict and
 # note, each on a real folder the test makes.
-test_ai_ckrec_SOURCES = tests/test_ai_ckrec.c tests/testdir.h tests/seen_rows.h we_ai_ckrec.c we_read.c we_seen.c we_places.c we_path.c we_fmt.c
+test_ai_ckrec_SOURCES = tests/test_ai_ckrec.c tests/testdir.h tests/seen_rows.h tests/dot_name_cases.h we_ai_ckrec.c we_ai_ownnames.c we_read.c we_seen.c we_places.c we_path.c we_fmt.c
 test_ai_ckrec_CFLAGS = $(TEST_CFLAGS)
+# The owner's name battery: every spelling at two depths, with and without a
+# repository, and the exact paths the editor registered as its own.
+test_ai_ownnames_SOURCES = tests/test_ai_ownnames.c tests/testdir.h tests/dot_name_cases.h we_ai_ownnames.c we_path.c we_fmt.c
+test_ai_ownnames_CFLAGS = $(TEST_CFLAGS)
 # How the assistant's children are held (we_contain.c): the environment each
 # profile gives its child, the PATH and the program resolved in the parent,
 # the limits and the report, and, through the owner of children (we_child.c,
 # with the refusal of an assistant start that names no profile on), what a
 # started child really gets.
-test_ai_contain_SOURCES = tests/test_ai_contain.c we_contain.c we_path.c we_child.c we_fdloop.c we_fmt.c
+test_ai_contain_SOURCES = tests/test_ai_contain.c we_contain.c we_gitscan.c we_gitwatch.c we_journal.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c
 test_ai_contain_CFLAGS = $(TEST_CFLAGS)
+test_ai_contain_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_ai_contain_LDADD = $(UTIL_LIBS)
+# The records of an editor that ends without its end (we_journal.c): the head
+# and the owner line, the write that is whole or absent, the strict read, who
+# is still running, and the replay of each kind, on real files the test makes.
+test_journal_SOURCES = tests/test_journal.c we_journal.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c
+test_journal_CFLAGS = $(TEST_CFLAGS)
+test_journal_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
+test_journal_LDADD = $(UTIL_LIBS)
 # What a saved conversation may hold (we_ai_session.c): the resume id's shape
 # and the judge of a conversation file, with json-c and nothing of the editor.
 test_ai_session_SOURCES = tests/test_ai_session.c we_ai_session.c
@@ -1696,6 +1723,8 @@ test_ai_http_CFLAGS = $(TEST_CFLAGS) $(AITLS_CFLAGS)
 test_ai_http_LDADD = $(AITLS_LIBS)
 test_ai_diff_SOURCES = tests/test_ai_diff.c we_ai_diff.c
 test_ai_diff_CFLAGS = $(TEST_CFLAGS)
+test_ai_box_SOURCES = tests/test_ai_box.c we_ai_box.c we_ai_box.h we_utf8.h
+test_ai_box_CFLAGS = $(TEST_CFLAGS)
 # How a tool step ended (we_ai_step.h): asks for -O2, because the shape it
 # guards is the optimised one (the builder's own CFLAGS come after and win);
 # it links nothing of the editor.
@@ -1804,6 +1833,15 @@ EXTRA_DIST = \
   tests/check-checkpoint-record.sh \
   tests/checkpoint-record.allow \
   tests/test_ai_ckrec.c \
+  tests/test_ai_ownnames.c \
+  tests/dot_name_cases.h \
+  tests/test_ai_box.c \
+  tests/test_journal.c \
+  tests/test_ai_contain_d185.py \
+  tests/test_ai_contain_d185_commit.py \
+  tests/test_ai_contain_d185_apply.py \
+  tests/test_ai_contain_d185_box.py \
+  tests/test_ai_contain_d185_box_callers.py \
   tests/test_ai_changeset_record.py \
   tests/test_read_owner.c \
   tests/test_read_waits.py \

@@ -29,7 +29,9 @@
 
 #include "testdir.h"
 #include "seen_rows.h"
+#include "dot_name_cases.h"
 #include "../we_ai_ckrec.h"
+#include "../we_ai_ownnames.h"
 
 #define ROW_NO_VERDICT   (-1)
 #define BOUND_SMALL      5
@@ -1254,20 +1256,180 @@ static void row_gone_kinds(void)
   say_fail("gone kinds", "a path that is there is said to be gone");
 }
 
-/** A listed file renamed to a hidden name gets its own verdict, on the old name. */
+/** note_made - Tell the owner of the editor's own names that the editor made @rel in @w. */
+static void note_made(const char *w, const char *rel)
+{
+ char full[NAME_MAX_TEST];
+
+ path_of(full, sizeof full, w, rel);
+ wpe_own_made(full);
+}
+
+/** A listed file renamed to a name the editor made gets its own verdict, on the old name. */
 static void row_renamed_to_a_hidden_name(void)
 {
  char w[NAME_MAX_TEST];
  WpeCkRecord *r = new_record(BOUND_BIG);
  row_folder(w, sizeof w);
+ wpe_own_begin(w);
  make_folder(w, "d");
  put_file(w, "d/notes.txt", "USER\n");
  walk_side(r, WPE_CK_THEN, w);
- rename_to(w, "d/notes.txt", "d/.notes");
+ note_made(w, "d/.ai-hook-notes");
+ rename_to(w, "d/notes.txt", "d/.ai-hook-notes");
  walk_side(r, WPE_CK_NOW, w);
  expect_kind("renamed to a hidden name", r, w, "d/notes.txt", WPE_CK_MOVED_HIDDEN);
- expect_kind("the hidden name itself", r, w, "d/.notes", ROW_NO_VERDICT);
+ expect_kind("the hidden name itself", r, w, "d/.ai-hook-notes", ROW_NO_VERDICT);
  wpe_ckrec_free(r);
+}
+
+/**
+ * A name the run chose that looks like the editor's own is a name like any
+ * other: the same rename to a name nobody noted is a move, and the new name is a row.
+ */
+static void row_renamed_to_a_look_alike_is_a_move(void)
+{
+ char w[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ row_folder(w, sizeof w);
+ wpe_own_begin(w);
+ make_folder(w, "d");
+ put_file(w, "d/notes.txt", "USER\n");
+ walk_side(r, WPE_CK_THEN, w);
+ rename_to(w, "d/notes.txt", "d/.ai-hook-notes");
+ walk_side(r, WPE_CK_NOW, w);
+ expect_kind("renamed to a look-alike: the new name", r, w, "d/.ai-hook-notes", WPE_CK_MOVED);
+ expect_kind("renamed to a look-alike: the old name", r, w, "d/notes.txt", ROW_NO_VERDICT);
+ wpe_ckrec_free(r);
+}
+
+/** `.git` is the editor's own name only at the repository root the run began with. */
+static void row_git_folder_is_own_only_at_the_root(void)
+{
+ char w[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ row_folder(w, sizeof w);
+ make_folder(w, ".git");
+ put_file(w, ".git/HEAD", "ref\n");
+ make_folder(w, "sub");
+ put_file(w, "keep.c", "USER\n");
+ wpe_own_begin(w);
+ walk_side(r, WPE_CK_THEN, w);
+ make_folder(w, "sub/.git");
+ put_file(w, "sub/.git/config", "[core]\n");
+ put_file(w, ".git/index", "x\n");
+ walk_side(r, WPE_CK_NOW, w);
+ expect_kind("a nested git folder's config", r, w, "sub/.git/config", WPE_CK_CREATED);
+ expect_kind("the root's own git folder", r, w, ".git/index", ROW_NO_VERDICT);
+ wpe_ckrec_free(r);
+}
+
+/**
+ * A dot file or folder the run makes is a created path like any other; only the
+ * editor's own names are no row (we_ai_ownnames.h).
+ */
+static void row_new_dot_paths_are_created(void)
+{
+ char w[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ row_folder(w, sizeof w);
+ wpe_own_begin(w);
+ put_file(w, "keep.c", "USER\n");
+ walk_side(r, WPE_CK_THEN, w);
+ put_file(w, ".newrc", "x\n");
+ make_folder(w, ".husky");
+ put_file(w, ".husky/pre-commit", "x\n");
+ make_folder(w, ".github");
+ make_folder(w, ".github/workflows");
+ put_file(w, ".github/workflows/x.yml", "x\n");
+ put_file(w, ".ai-hook-1-1", "x\n");
+ put_file(w, ".ai-hook-2-2", "x\n");
+ note_made(w, ".ai-hook-2-2");
+ walk_side(r, WPE_CK_NOW, w);
+ expect_kind("a new dot file", r, w, ".newrc", WPE_CK_CREATED);
+ expect_kind("a file in a new dot folder", r, w, ".husky/pre-commit", WPE_CK_CREATED);
+ expect_kind("a workflow in a new dot folder", r, w, ".github/workflows/x.yml", WPE_CK_CREATED);
+ expect_kind("a look-alike of the editor's own copy", r, w, ".ai-hook-1-1", WPE_CK_CREATED);
+ expect_kind("the editor's own copy", r, w, ".ai-hook-2-2", ROW_NO_VERDICT);
+ wpe_ckrec_free(r);
+}
+
+/** dot_make_parents - Create each parent of a nested name-battery path. */
+static void dot_make_parents(const char *w, const char *rel)
+{
+ char partial[NAME_MAX_TEST];
+ char *slash;
+
+ snprintf(partial, sizeof partial, "%s", rel);
+ slash = strchr(partial, '/');
+ while (slash) {
+  *slash = '\0';
+  make_folder(w, partial);
+  *slash = '/';
+  slash = strchr(slash + 1, '/');
+ }
+}
+
+/** dot_case_relative - Put a shared table name at the root or two folders down. */
+static void dot_case_relative(char *out, size_t n, const char *name, int deep)
+{
+ if (deep) snprintf(out, n, "one/two/%s", name);
+ else snprintf(out, n, "%s", name);
+}
+
+/** dot_put_file - Create a table path after making any folders its spelling needs. */
+static void dot_put_file(const char *w, const char *rel)
+{
+ dot_make_parents(w, rel);
+ put_file(w, rel, "USER\n");
+}
+
+/**
+ * dot_walk_case - One name must be a new review row unless the owner hides it.
+ *
+ * A fresh record for every case keeps the walk's entry bound out of this
+ * battery.  The repository's root .git already exists at the first walk; every
+ * other case is a path the run creates between the two walks.
+ */
+static void dot_walk_case(const WpeDotNameCase *item, int repository, int deep, int made)
+{
+ char w[NAME_MAX_TEST];
+ char rel[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ int root_git;
+ int want;
+
+ row_folder(w, sizeof w);
+ if (repository) make_folder(w, ".git");
+ put_file(w, "keep.c", "USER\n");
+ wpe_own_begin(w);
+ walk_side(r, WPE_CK_THEN, w);
+ dot_case_relative(rel, sizeof rel, item->relative, deep);
+ root_git = repository && !deep && strcmp(item->relative, ".git") == 0;
+ if (!root_git) dot_put_file(w, rel);
+ if (made) note_made(w, rel);
+ walk_side(r, WPE_CK_NOW, w);
+ want = WPE_CK_CREATED;
+ if (root_git || (made && item->hidden_when_made)) want = ROW_NO_VERDICT;
+ expect_kind("rule 30 shared name battery", r, w, rel, want);
+ wpe_ckrec_free(r);
+}
+
+/** row_dot_name_walk_battery - The record walk agrees with the owner over the one shared table. */
+static void row_dot_name_walk_battery(void)
+{
+ size_t i;
+ int repository;
+ int deep;
+
+ for (repository = 0; repository <= 1; repository++) {
+  for (deep = 0; deep <= 1; deep++) {
+   for (i = 0; i < WPE_DOT_NAME_COUNT; i++) dot_walk_case(&wpe_dot_name_cases[i], repository, deep, 0);
+  }
+ }
+ for (deep = 0; deep <= 1; deep++) {
+  for (i = 0; i < WPE_DOT_NAME_COUNT; i++) dot_walk_case(&wpe_dot_name_cases[i], 0, deep, 1);
+ }
 }
 
 /** More hidden entries than the cap are said, not dropped in silence; a failed look is a note. */
@@ -1280,8 +1442,9 @@ static void row_hidden_cap_and_unlooked(void)
  row_folder(w, sizeof w);
  for (i = 0; i < BOUND_SMALL + 2; i++) {
   char f[32];
-  snprintf(f, sizeof f, ".h%d", i);
+  snprintf(f, sizeof f, ".xwpe-held.%d", i);
   put_file(w, f, "h\n");
+  note_made(w, f);
  }
  walk_side(r, WPE_CK_THEN, w);
  expect_count("hidden cap", "then notes", wpe_ckrec_notes(r, WPE_CK_THEN, &notes), 1);
@@ -1607,8 +1770,12 @@ int main(void)
  row_ignored_files_on_both_sides();
  row_root_replaced_by_a_link();
  row_renamed_to_a_hidden_name();
+ row_renamed_to_a_look_alike_is_a_move();
+ row_git_folder_is_own_only_at_the_root();
  row_held_file_under_a_replaced_root();
  row_gone_kinds();
+ row_new_dot_paths_are_created();
+ row_dot_name_walk_battery();
  row_hidden_cap_and_unlooked();
  row_words();
  remove_test_folder();

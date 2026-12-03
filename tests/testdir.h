@@ -417,6 +417,33 @@ static int test_premise_folder_refuses_new_files(const char *dir)
 }
 
 /**
+ * test_premise_folder_0000_is_unenterable - Ask the system whether a 0000 folder keeps its user out.
+ *
+ * The row that closes a folder and expects a walk to stop at it needs the
+ * open to fail.  A user whose file modes are overridden enters it.  This
+ * tries it in DIR.
+ *
+ * Return: 1 when the open was refused, 0 when it succeeded or the probe
+ * could not be set up (printed and counted).
+ */
+static int test_premise_folder_0000_is_unenterable(const char *dir)
+{
+ char p[TEST_DIR_PATH_SIZE];
+ int fd, refused;
+
+ if (test_path_join(p, sizeof p, dir, "probe_closed") != 0)
+  return(0);
+ if (mkdir(p, 0000) != 0)
+  return(0);
+ fd = open(p, O_RDONLY | O_DIRECTORY);
+ refused = (fd < 0);
+ if (fd >= 0)
+  close(fd);
+ rmdir(p);
+ return(refused);
+}
+
+/**
  * test_premise_file_0200_is_unreadable - Ask the system whether a 0200 file keeps its reader out.
  *
  * The row that writes a file the user can write but not read needs the read

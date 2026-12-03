@@ -42,7 +42,7 @@ import time
 
 import pytest
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history
+from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, contain_word
 
 SEED = "int main(void){return 0;}\n"
 
@@ -71,7 +71,7 @@ FOLLOWUP_LINE = "type a follow-up"
 # halves it, so the header and the write line wrap over two rows and the
 # run's oldest lines scroll above the view: the pane is read as its logical
 # lines, paged back with PgUp.
-HEADER_AUTO = "[AI: mock | model: mock-model | policy: auto | UNCONTAINED]"
+HEADER_AUTO = "[AI: mock | model: mock-model | policy: auto | %s]" % contain_word()
 AUTO_WRITE_LINE = "[agent] auto-approved (auto): write out.txt"
 INPUT_LINE = ">"
 # The review lists the written file by its full path in the Messages window,

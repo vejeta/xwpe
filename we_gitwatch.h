@@ -1,0 +1,116 @@
+/* we_gitwatch.h -- what a command left in git's own places, and setting it aside.
+ *
+ * The sandbox shows every git entry of a workspace read-only (we_contain.c),
+ * but a command marked as git work may write the repository's data, and a
+ * command of any kind may make something git runs for the user later (a
+ * repository of its own, a link named .git, a file a config names).  The
+ * watch records what is there when a command starts, and when the command
+ * has ended looks again: what it finds that git would run or follow is held
+ * aside, in a folder the sandbox never shows, with a ledger of where each
+ * thing came from, and the user is told.
+ *
+ * After every command: the identity of every entry, new repositories (one in
+ * a folder that is new stays and is named; one in a folder that existed is held
+ * aside), places a config names that did not exist at the start or changed.
+ * After a command that was git work as well, in every git folder the command
+ * could write (the workspace's own, and the common folder of a worktree or the
+ * folder of a submodule, which lie outside it): the names at the top of the
+ * git folder against a table of what git writes there, by name and by kind (a
+ * new name that is not in it, or a name that was a file and is now a link, is
+ * set aside); new links, pipes, sockets and devices below it; a second name
+ * for a file; state folders of a rebase that run a program (any todo word git
+ * does not list, with any blank after it) or change the merge strategy, a
+ * rebase the user had begun included (its files are put back); an alternates
+ * file that changed (put back); a packed-refs or HEAD that no longer parses
+ * (put back); a ref outside heads, tags, remotes and stash, in the loose
+ * files and in packed-refs (taken out).
+ *
+ * Every move is made below a folder descriptor of the workspace, or of a git
+ * folder outside it, one component at a time, never following a link, so a
+ * link made after the look cannot send it elsewhere.  When the held folder is
+ * on another disk a folder cannot be moved into it: it is renamed beside its
+ * place, to ".xwpe-held.<n>", and its identity is kept for the session.
+ *
+ * Plain C: we_path.h and we_gitscan.h only. */
+#ifndef WE_GITWATCH_H
+#define WE_GITWATCH_H
+
+#include <stddef.h>
+
+typedef struct WpeGitWatch WpeGitWatch;
+
+/* Hear a line the watch says (what was set aside and why). */
+typedef void (*WpeGitSayFn)(const char *line, void *data);
+
+/* Record the workspace @root (any folder in it) before a command starts.
+   @with_git: the command is git work.  @home: the user's home, for "~/" in
+   configs.  @held_base: the folder things are held aside in (made when
+   needed).  NULL when out of memory or @root is not a folder. */
+WpeGitWatch *wpe_gitwatch_begin(const char *root, int with_git, const char *home,
+                                const char *held_base);
+
+/* Look again and set aside what the command left; @say hears each line.
+   Returns how many things were set aside. */
+int  wpe_gitwatch_end(WpeGitWatch *w, WpeGitSayFn say, void *data);
+
+void wpe_gitwatch_free(WpeGitWatch *w);
+
+/* The journal: the start's record, on disk, for an editor that ends without
+   running the look (SIGKILL, a crash, the power).  Written whole before the
+   command starts (a temporary name, fsync, rename), read back strictly by the
+   next editor, which then runs the look the dead one never ran.  Only the
+   owner of the runs (we_contain.c) calls these, and only at the start of a
+   run, at its end, and at the editor's start. */
+#define WPE_GITJOURNAL_MAX      (64u * 1024u * 1024u)  /* the largest journal, written or read */
+#define WPE_GITJOURNAL_ENDED    0   /* the check ran from the journal */
+#define WPE_GITJOURNAL_LIVE     1   /* the editor that wrote it is still running: left alone */
+#define WPE_GITJOURNAL_UNCHECKED 2  /* it could not be used: said, and nothing was moved */
+
+/* Write the journal of the watch @w to @path.  0 when whole; 1 when the
+   record was too large and a short one that says so was written; -1 when
+   nothing could be written. */
+int  wpe_gitwatch_journal_save(const WpeGitWatch *w, const char *path);
+
+/* Run the look from the journal at @path, saying each line to @say.  @held
+   receives how many things were set aside.  Returns one of WPE_GITJOURNAL_*;
+   the file is left for the caller to remove (not when LIVE). */
+int  wpe_gitwatch_journal_replay(const char *path, WpeGitSayFn say, void *data, int *held);
+
+/* The same for a record the journal primitive (we_journal.h) has already read and judged
+   not to be a running editor's: @text, cut in place, is the whole record.  Returns ENDED or
+   UNCHECKED; the caller keeps @text. */
+int  wpe_gitwatch_journal_replay_text(char *text, WpeGitSayFn say, void *data, int *held);
+
+/* Remove the journal at @path. */
+void wpe_gitwatch_journal_remove(const char *path);
+
+/* The marks of an index the watch cannot read itself (a split index, a
+   SHA-256 repository): the editor's own git is asked.  The watch runs no
+   program; the owner of the editor's git hands it one function, and the
+   watch asks it for three things. */
+#define WPE_GITINDEX_LIST     0   /* `ls-files -v -f -z` of the git folder: tag, a space, path, NUL; answer in @out */
+#define WPE_GITINDEX_CLEAR    1   /* `update-index` over the NUL-separated @paths, one call for each of --no-assume-unchanged,
+                                     --no-skip-worktree and --no-fsmonitor-valid (git takes only the first of two in one call) */
+
+/* Ask for @op on the git folder @gitdir.  @paths/@len: the paths of a clearing
+   op.  @out/@outlen receive a malloc'd answer for a listing.  0 when git
+   answered and accepted, -1 otherwise. */
+typedef int (*WpeGitIndexFn)(int op, const char *gitdir, const char *paths, size_t len, char **out, size_t *outlen);
+
+/* Set the function above (NULL: none, and such an index is said as not checked). */
+void wpe_gitwatch_index_runner_set(WpeGitIndexFn fn);
+
+/* Clear the marks found by wpe_gitwatch_end in indexes read through git, and
+   say so.  Called by the owner of the runs once the run's lease is released,
+   because it starts a git that writes the git folder.  Returns how many
+   entries lost a mark. */
+size_t wpe_gitwatch_marks_clear(WpeGitWatch *w, WpeGitSayFn say, void *data);
+
+/* Is @name one git itself writes at the top of a git folder (the table the
+   watch holds new names against)?  The sandbox shows every other name that
+   exists read-only even in the writable form, so what git does not write
+   (description, branches, remotes, any name a command or a tool left) cannot
+   be changed by a command with git work. */
+int wpe_gitwatch_writes_name(const char *name);
+
+#endif /* WE_GITWATCH_H */

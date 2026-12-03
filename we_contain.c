@@ -5,53 +5,171 @@
  * editor's process before the fork, so it may allocate; the child only reads
  * the result (we_child.c).
  */
+#include <arpa/inet.h>
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <ifaddrs.h>
 #include <limits.h>
+#include <netinet/in.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 
+#include "we_fdloop.h"
 #include "we_fmt.h"
+#include "we_gitscan.h"
+#include "we_gitwatch.h"
+#include "we_journal.h"
 #include "we_path.h"
+#include "we_places.h"
+#include "we_read.h"
+#include "we_write.h"
 #include "we_platform.h"
+#include "we_seen.h"
+#include "we_startplan.h"
 #include "we_contain.h"
+#include "we_contain_proto.h"
 
 extern char **environ;
+
+static const char *contain_workspace_of(const WpeChildSpec *spec, char *buf, size_t n);
+static int contain_components(const char *path);
+static int contain_view_check(const WpeContainView *v, const WpeContainProfile *p);
+static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSystem *sys);
+static char **contain_env_build(const WpeContainProfile *p, char *const *from,
+                                const char *workspace, int in_sandbox);
+static int contain_env_add_extras(char **vec, size_t *n, const WpeContainProfile *p,
+                                  const char *workspace, int in_sandbox);
+
+/* ---- the caches of hook managers (RC19) ------------------------------------------------------
+   The user's hooks run with an empty home and no network, so a manager that keeps its installed
+   tools in a cache of the user's finds none.  One table names the managers the owner knows: where the
+   cache is on the host (the variable the manager reads, else a folder below the XDG cache base, else
+   below the home), and the variable the hooks are told, because inside the sandbox the home is empty
+   and the XDG base is elsewhere.  A cache that exists and passes the place gate is shown to the hooks
+   as an overlay at the same host path (the manager's environments hold absolute paths): what the
+   manager writes there lands in a layer that is dropped. */
+typedef struct {
+ const char *name;        /* the manager, for the manual */
+ const char *env;         /* the variable the manager reads, and the hooks are told */
+ const char *xdg_leaf;    /* the folder below the XDG cache base ($XDG_CACHE_HOME, else ~/.cache) */
+} ContainHookCache;
+
+static const ContainHookCache contain_hook_caches[] = {
+ { "pre-commit", "PRE_COMMIT_HOME", "pre-commit" },
+ { NULL, NULL, NULL }
+};
+
+/** contain_hook_cache_host - Where a manager's cache is on the host, from the editor's own environment; 0 when it names none. */
+static int contain_hook_cache_host(const ContainHookCache *c, char *out, size_t sz)
+{
+ const char *own = getenv(c->env);
+ char home[WPE_PATH_SIZE], base[WPE_PATH_SIZE];
+
+ if (own && own[0] == '/')
+  return wpe_fmt_whole(out, sz, "%s", own) == WPE_FMT_OK;
+ if (wpe_user_home(home, sizeof home) != 0 || wpe_xdg_base(WPE_XDG_CACHE, home, 1, base, sizeof base) != 0)
+  return 0;
+ return wpe_fmt_whole(out, sz, "%s/%s", base, c->xdg_leaf) == WPE_FMT_OK;
+}
+
+/* Room an environment keeps for the entries the owner adds itself: PATH, TERM,
+   the sandbox's own TMPDIR and caches, and what git is told. */
+#define CONTAIN_ENV_EXTRA_ROOM 24
 
 /* ---- the profiles --------------------------------------------------------- */
 
 /* What becomes of what a profile's group leaves running, by who chose the
-   program.  A command the model chose, and the engines it works through,
-   keep a background job until the editor ends (and an asked end ends it); the
-   editor's own helpers (the hook, git) leave nothing behind. */
+   program (the rest and reach fields).  A command the model chose, and the
+   engines it works through, keep a background job until the editor ends (and
+   an asked end ends it); the editor's own helpers (the hook, git, the probe)
+   leave nothing behind.
+   The engines (the claude CLI, the hosted engine) keep the environment and the
+   limits only: their login, their settings and their proxy need views of their
+   own, which come with their profiles. */
 const WpeContainProfile wpe_contain_tool = {
  .name = "tool", .engine = WPE_CONTAIN_ENGINE_NONE,
+ .view = WPE_CONTAIN_VIEW_TOOL, .net = WPE_CONTAIN_NET_OFF, .signing = WPE_CONTAIN_SIGN_NONE,
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+const WpeContainProfile wpe_contain_tool_web = {
+ .name = "tool", .engine = WPE_CONTAIN_ENGINE_NONE,
+ .view = WPE_CONTAIN_VIEW_TOOL, .net = WPE_CONTAIN_NET_OPEN, .signing = WPE_CONTAIN_SIGN_NONE,
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+const WpeContainProfile wpe_contain_tool_git = {
+ .name = "tool", .engine = WPE_CONTAIN_ENGINE_NONE,
+ .view = WPE_CONTAIN_VIEW_TOOL, .net = WPE_CONTAIN_NET_OFF, .signing = WPE_CONTAIN_SIGN_NONE,
+ .with_git = 1,
+ .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
+const WpeContainProfile wpe_contain_tool_web_git = {
+ .name = "tool", .engine = WPE_CONTAIN_ENGINE_NONE,
+ .view = WPE_CONTAIN_VIEW_TOOL, .net = WPE_CONTAIN_NET_OPEN, .signing = WPE_CONTAIN_SIGN_NONE,
+ .with_git = 1,
  .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
 const WpeContainProfile wpe_contain_hook = {
  .name = "hook", .engine = WPE_CONTAIN_ENGINE_NONE,
+ .view = WPE_CONTAIN_VIEW_HOOK, .net = WPE_CONTAIN_NET_OFF, .signing = WPE_CONTAIN_SIGN_NONE,
  .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
+/* Every git the editor itself runs (and the probe) finds its programs along a
+   PATH without a folder a command can write: path_skips_workspace is 1. */
 const WpeContainProfile wpe_contain_git = {
- .name = "git", .engine = WPE_CONTAIN_ENGINE_NONE,
+ .name = "git", .engine = WPE_CONTAIN_ENGINE_NONE, .path_skips_workspace = 1,
+ .view = WPE_CONTAIN_VIEW_GIT, .net = WPE_CONTAIN_NET_OFF, .signing = WPE_CONTAIN_SIGN_NONE,
+ .facts = WPE_CONTAIN_FACTS_NONE, .git_form = WPE_CONTAIN_FORM_READ,
  .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
 const WpeContainProfile wpe_contain_git_commit = {
- .name = "git-commit", .engine = WPE_CONTAIN_ENGINE_NONE,
+ .name = "git-commit", .engine = WPE_CONTAIN_ENGINE_NONE, .path_skips_workspace = 1,
+ .view = WPE_CONTAIN_VIEW_GIT, .net = WPE_CONTAIN_NET_OFF, .signing = WPE_CONTAIN_SIGN_NONE,
+ .facts = WPE_CONTAIN_FACTS_NONE, .git_form = WPE_CONTAIN_FORM_COMMIT,
+ .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
+const WpeContainProfile wpe_contain_git_hooks = {
+ .name = "git-hooks", .engine = WPE_CONTAIN_ENGINE_NONE, .path_skips_workspace = 1,
+ .view = WPE_CONTAIN_VIEW_GIT, .net = WPE_CONTAIN_NET_OFF, .signing = WPE_CONTAIN_SIGN_NONE,
+ .facts = WPE_CONTAIN_FACTS_NONE, .git_form = WPE_CONTAIN_FORM_HOOKS,
  .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
 const WpeContainProfile wpe_contain_git_commit_ssh = {
  .name = "git-commit", .engine = WPE_CONTAIN_ENGINE_NONE, .keeps_ssh_agent = 1,
+ .path_skips_workspace = 1,
+ .view = WPE_CONTAIN_VIEW_GIT, .net = WPE_CONTAIN_NET_OFF, .signing = WPE_CONTAIN_SIGN_SSH,
+ .facts = WPE_CONTAIN_FACTS_NONE, .git_form = WPE_CONTAIN_FORM_COMMIT,
+ .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
+const WpeContainProfile wpe_contain_git_commit_gpg = {
+ .name = "git-commit", .engine = WPE_CONTAIN_ENGINE_NONE, .path_skips_workspace = 1,
+ .view = WPE_CONTAIN_VIEW_GIT, .net = WPE_CONTAIN_NET_OFF, .signing = WPE_CONTAIN_SIGN_GPG,
+ .facts = WPE_CONTAIN_FACTS_NONE, .git_form = WPE_CONTAIN_FORM_COMMIT,
+ .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
+const WpeContainProfile wpe_contain_git_facts = {
+ .name = "git-facts", .engine = WPE_CONTAIN_ENGINE_NONE, .path_skips_workspace = 1,
+ .view = WPE_CONTAIN_VIEW_GIT, .net = WPE_CONTAIN_NET_OFF, .signing = WPE_CONTAIN_SIGN_NONE,
+ .facts = WPE_CONTAIN_FACTS_REPO, .git_form = WPE_CONTAIN_FORM_READ,
+ .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
+const WpeContainProfile wpe_contain_git_facts_user = {
+ .name = "git-facts-user", .engine = WPE_CONTAIN_ENGINE_NONE, .path_skips_workspace = 1,
+ .view = WPE_CONTAIN_VIEW_NONE, .net = WPE_CONTAIN_NET_NONE, .signing = WPE_CONTAIN_SIGN_NONE,
+ .facts = WPE_CONTAIN_FACTS_USER,
+ .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
+const WpeContainProfile wpe_contain_probe = {
+ .name = "probe", .engine = WPE_CONTAIN_ENGINE_NONE, .path_skips_workspace = 1,
+ .view = WPE_CONTAIN_VIEW_NONE, .net = WPE_CONTAIN_NET_NONE, .signing = WPE_CONTAIN_SIGN_NONE,
  .rest = WPE_CHILD_REST_WITH_LEADER, .reach = WPE_CHILD_REACH_GROUP };
 const WpeContainProfile wpe_contain_cli_text = {
  .name = "cli-text", .engine = WPE_CONTAIN_ENGINE_CLAUDE, .path_skips_workspace = 1,
+ .view = WPE_CONTAIN_VIEW_NONE, .net = WPE_CONTAIN_NET_NONE, .signing = WPE_CONTAIN_SIGN_NONE,
  .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
 const WpeContainProfile wpe_contain_host_claude = {
  .name = "host-claude", .engine = WPE_CONTAIN_ENGINE_CLAUDE, .path_skips_workspace = 1,
+ .view = WPE_CONTAIN_VIEW_NONE, .net = WPE_CONTAIN_NET_NONE, .signing = WPE_CONTAIN_SIGN_NONE,
  .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
 const WpeContainProfile wpe_contain_host_command = {
  .name = "host-command", .engine = WPE_CONTAIN_ENGINE_COMMAND, .path_skips_workspace = 1,
+ .view = WPE_CONTAIN_VIEW_NONE, .net = WPE_CONTAIN_NET_NONE, .signing = WPE_CONTAIN_SIGN_NONE,
  .rest = WPE_CHILD_REST_WITH_EDITOR, .reach = WPE_CHILD_REACH_TREE };
 
 /* ---- the lists the environment is built from ------------------------------ */
@@ -73,6 +191,13 @@ static const char *const contain_toolchain_names[] = {
    the loader or the shell run code the user did not choose. */
 static const char *const contain_injection_names[] = {
  "LD_PRELOAD", "LD_AUDIT", "BASH_ENV", "ENV", NULL
+};
+
+/* The variables that choose which config files the user's git reads: a git
+   asked what it reads and runs is told the editor's own, so its answer is
+   the one the user's git gives. */
+static const char *const contain_facts_names[] = {
+ "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", NULL
 };
 
 /* Given to no profile unless it is that profile's own login (an engine), the
@@ -511,9 +636,13 @@ static int contain_keeps(const WpeContainProfile *p, const char *name)
   return 0;
  if (strcmp(name, CONTAIN_LOADER_PATH) == 0)
   return contain_names_loader_path(p);
+ if (p->facts && contain_in_array(contain_facts_names, name))
+  return 1;
  if (contain_is_engine_login(p, name))
   return 1;
  if (p->keeps_ssh_agent && strcmp(name, "SSH_AUTH_SOCK") == 0)
+  return 1;
+ if (p->signing == WPE_CONTAIN_SIGN_GPG && strcmp(name, "GNUPGHOME") == 0)
   return 1;
  if (p->engine == WPE_CONTAIN_ENGINE_COMMAND && contain_list_has(host, name))
   return 1;
@@ -609,22 +738,44 @@ static int contain_env_add_path(char **vec, size_t *n, char *const *from,
 char **wpe_contain_env_make(const WpeContainProfile *p, char *const *from,
                             const char *workspace)
 {
- char **vec = calloc(contain_env_count(from) + 3, sizeof *vec);
+ return contain_env_build(p, from, workspace, 0);
+}
+
+/**
+ * contain_env_name_skipped - Is @name one the list reader leaves to the owner's own entries?
+ * @in_sandbox: the child runs in namespaces, where /tmp is its own.
+ */
+static int contain_env_name_skipped(const char *name, int in_sandbox)
+{
+ if (strcmp(name, "PATH") == 0 || strcmp(name, "TERM") == 0)
+  return 1;
+ return in_sandbox && strcmp(name, "TMPDIR") == 0;
+}
+
+/**
+ * contain_env_build - The environment a profile gives its child.
+ * @p, @from, @workspace: as wpe_contain_env_make; @in_sandbox: 1 when the child
+ * runs in namespaces (its /tmp is a private one, so TMPDIR and the caches point there).
+ * Return: as wpe_contain_env_make.
+ */
+static char **contain_env_build(const WpeContainProfile *p, char *const *from,
+                                const char *workspace, int in_sandbox)
+{
+ char **vec = calloc(contain_env_count(from) + CONTAIN_ENV_EXTRA_ROOM, sizeof *vec);
  char name[CONTAIN_VARNAME_LIMIT];
  size_t i, n = 0;
 
  if (!vec)
   return NULL;
  for (i = 0; from && from[i]; i++) {
-  if (!contain_name_of(from[i], name, sizeof name))
-   continue;
-  if (strcmp(name, "PATH") == 0 || strcmp(name, "TERM") == 0)
+  if (!contain_name_of(from[i], name, sizeof name) || contain_env_name_skipped(name, in_sandbox))
    continue;
   if (contain_keeps(p, name) && contain_env_append(vec, &n, from[i]) != 0)
    goto fail;
  }
  if (contain_env_add_path(vec, &n, from, p, workspace) != 0 ||
-     contain_env_append(vec, &n, CONTAIN_TERM_VALUE) != 0)
+     contain_env_append(vec, &n, CONTAIN_TERM_VALUE) != 0 ||
+     contain_env_add_extras(vec, &n, p, workspace, in_sandbox) != 0)
   goto fail;
  return vec;
 fail:
@@ -698,6 +849,49 @@ static int contain_path_allowed_inside(const char *dir)
  return 0;
 }
 
+static char contain_root[WPE_PATH_SIZE];       /* the folder the checkpoint works in */
+#define CONTAIN_GIVEN_RO_MAX 8
+static WpeContainRoom *contain_given;          /* the room the next start of the editor's git writes into */
+static const WpeContainRoom *contain_given_ro[CONTAIN_GIVEN_RO_MAX + 1];   /* the stores and held rooms it reads */
+static int contain_rooms_real(char *out, size_t n);
+
+#define CONTAIN_GIT_PROFILE_PREFIX "git"       /* every profile of the editor's own git begins so */
+#define CONTAIN_PROBE_PROFILE      "probe"
+
+/**
+ * contain_profile_is_editor_git - Is @p a git (or the probe) the editor itself runs?
+ * @p: the profile.
+ *
+ * These are the starts the editor chooses, not the model: the program they
+ * name must never come from a folder a command can write.
+ */
+static int contain_profile_is_editor_git(const WpeContainProfile *p)
+{
+ return strncmp(p->name, CONTAIN_GIT_PROFILE_PREFIX, strlen(CONTAIN_GIT_PROFILE_PREFIX)) == 0 ||
+        strcmp(p->name, CONTAIN_PROBE_PROFILE) == 0;
+}
+
+/**
+ * contain_writable_place_holds - Does @real lie in a place a command of this session can write?
+ * @real: a real path; @workspace: the real path of the folder the child works in.
+ *
+ * Judged against every writable place the session names, not the workspace
+ * alone: the workspace, the checkpoint's folder and the rooms of the editor's
+ * git starts.  A program found there could have been put there by a command.
+ */
+static int contain_writable_place_holds(const char *real, const char *workspace)
+{
+ char other[WPE_PATH_SIZE];
+
+ if (workspace && contain_inside(real, workspace))
+  return 1;
+ if (contain_root[0] && contain_real(contain_root, other, sizeof other) == 0 && contain_inside(real, other))
+  return 1;
+ if (contain_rooms_real(other, sizeof other) == 0 && contain_inside(real, other))
+  return 1;
+ return 0;
+}
+
 /**
  * contain_path_entry_ok - May @entry stay on @p's PATH?
  * @p, @entry, @root: the profile, one PATH entry, the workspace's real path
@@ -717,10 +911,12 @@ static int contain_path_entry_ok(const WpeContainProfile *p, const char *entry,
 
  if (entry[0] != '/')
   return 0;
- if (!p->path_skips_workspace || !root)
+ if (!p->path_skips_workspace || (!root && !contain_profile_is_editor_git(p)))
   return 1;
  if (contain_real(entry, real, sizeof real) < 0)
   return 0;
+ if (contain_profile_is_editor_git(p))
+  return !contain_writable_place_holds(real, root);   /* no list of the user's opens it */
  if (!contain_inside(real, root))
   return 1;
  return contain_path_allowed_inside(real);
@@ -751,6 +947,8 @@ char *wpe_contain_path_make(const WpeContainProfile *p, const char *path,
    return out;
   }
   rootp = root;
+ } else if (contain_profile_is_editor_git(p) && getcwd(root, sizeof root)) {
+  rootp = root;       /* the editor's own folder is the workspace of a git it starts with none named */
  }
  for (entry = strtok_r(copy, ":", &save); entry; entry = strtok_r(NULL, ":", &save)) {
   if (!contain_path_entry_ok(p, entry, rootp))
@@ -802,6 +1000,77 @@ char *wpe_contain_resolve(const char *name, const char *path)
  }
  free(copy);
  return found;
+}
+
+static char contain_git_program[WPE_PATH_SIZE];    /* the pinned git, "" until found */
+static WpeSeen contain_git_seen;                    /* the git as it was when found */
+static int contain_git_looked;                      /* the search ran (found or not) */
+
+/**
+ * contain_git_find - Look for the git the editor will run, once.
+ *
+ * What the user gets: a git planted in .venv/bin or any folder a command wrote
+ * is never the editor's own git, in the sandbox or on the host.
+ */
+static void contain_git_find(void)
+{
+ const char *have = getenv("PATH");
+ char here[WPE_PATH_SIZE], real[WPE_PATH_SIZE], *safe, *found;
+
+ contain_git_looked = 1;
+ contain_git_program[0] = '\0';
+ if (!have || !getcwd(here, sizeof here))
+  return;
+ safe = wpe_contain_path_make(&wpe_contain_git, have, here);
+ found = safe ? wpe_contain_resolve("git", safe) : NULL;
+ free(safe);
+ if (!found)
+  return;
+ if (realpath(found, real) && !contain_writable_place_holds(real, here) &&
+     wpe_seen_look_name(real, 1, &contain_git_seen) == 0 &&
+     wpe_path_copy(contain_git_program, sizeof contain_git_program, real) != 0)
+  contain_git_program[0] = '\0';
+ free(found);
+}
+
+/**
+ * contain_git_pin_in_writable_place - Does the pinned git now lie where a command can write?
+ *
+ * What the user gets: the review never runs, on the host, a git that a later
+ * command could have rewritten.  The writable places are read again at each
+ * call (the editor's folder, the checkpoint's folder and git's scratch folder
+ * as they are now), not as they were when the git was found.
+ * Return: 1 when it does or cannot be judged, 0 when it lies outside them all.
+ */
+static int contain_git_pin_in_writable_place(void)
+{
+ char here[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+
+ if (!getcwd(here, sizeof here) || !realpath(contain_git_program, real))
+  return 1;
+ return contain_writable_place_holds(real, here);
+}
+
+/** wpe_contain_git_pin_forget - See we_contain.h. */
+void wpe_contain_git_pin_forget(void)
+{
+ contain_git_looked = 0;
+ contain_git_program[0] = '\0';
+ wpe_seen_forget(&contain_git_seen);
+}
+
+/** wpe_contain_git_program - See we_contain.h. */
+int wpe_contain_git_program(char *out, size_t n)
+{
+ WpeSeen now;
+
+ if (!contain_git_looked)
+  contain_git_find();
+ if (!contain_git_program[0] || wpe_seen_look_name(contain_git_program, 1, &now) != 0 ||
+     wpe_seen_judge_untouched(&contain_git_seen, &now) != WPE_SEEN_SAME ||
+     contain_git_pin_in_writable_place())
+  return -1;
+ return wpe_path_copy(out, n, contain_git_program);
 }
 
 /**
@@ -919,6 +1188,2693 @@ static unsigned long long contain_fsize_in_force(void)
  return wpe_contain_fsize_from_text(getenv(WPE_CONTAIN_ENV_FSIZE), NULL);
 }
 
+/**
+ * contain_path_set - Copy a path where the source is known to fit, or leave
+ * the destination empty when it does not.
+ * @out, @n: the destination; @src: the path.
+ *
+ * For the places a path read from a file or from realpath goes into a buffer
+ * of the same size: nothing is ever cut, and a path that does not fit is no
+ * path (the caller then finds nothing there, and binds nothing).
+ */
+static void contain_path_set(char *out, size_t n, const char *src)
+{
+ if (wpe_path_copy(out, n, src) != 0 && n)
+  out[0] = '\0';
+}
+
+/* ---- lists of paths --------------------------------------------------------- */
+
+#define CONTAIN_LIST_FIRST_ROOM 8   /* the first allocation of a list, then it doubles */
+
+/** wpe_contain_list_free - Free a list and what it holds. */
+void wpe_contain_list_free(WpeContainList *l)
+{
+ size_t i;
+
+ for (i = 0; i < l->n; i++)
+  free(l->v[i]);
+ free(l->v);
+ memset(l, 0, sizeof *l);
+}
+
+/**
+ * wpe_contain_list_add - Add a path to a list unless it is there.
+ * @l: the list; @path: copied.
+ * Return: 0, or -1 out of memory.
+ */
+int wpe_contain_list_add(WpeContainList *l, const char *path)
+{
+ char *copy, **bigger;
+ size_t i, room;
+
+ for (i = 0; i < l->n; i++)
+  if (strcmp(l->v[i], path) == 0)
+   return 0;
+ if (l->n == l->cap) {
+  room = l->cap ? l->cap * 2 : CONTAIN_LIST_FIRST_ROOM;
+  bigger = realloc(l->v, room * sizeof *l->v);
+  if (!bigger)
+   return -1;
+  l->v = bigger;
+  l->cap = room;
+ }
+ copy = strdup(path);
+ if (!copy)
+  return -1;
+ l->v[l->n++] = copy;
+ return 0;
+}
+
+/** contain_list_push - Add a path even when it is already there (a list kept in step with another). */
+static int contain_list_push(WpeContainList *l, const char *path)
+{
+ char *copy, **bigger;
+ size_t room;
+
+ if (l->n == l->cap) {
+  room = l->cap ? l->cap * 2 : CONTAIN_LIST_FIRST_ROOM;
+  bigger = realloc(l->v, room * sizeof *l->v);
+  if (!bigger)
+   return -1;
+  l->v = bigger;
+  l->cap = room;
+ }
+ copy = strdup(path);
+ if (!copy)
+  return -1;
+ l->v[l->n++] = copy;
+ return 0;
+}
+
+/** wpe_contain_view_free - Free every list of a view. */
+void wpe_contain_view_free(WpeContainView *v)
+{
+ wpe_contain_list_free(&v->system);
+ wpe_contain_list_free(&v->roots);
+ wpe_contain_list_free(&v->grants);
+ wpe_contain_list_free(&v->rw);
+ wpe_contain_list_free(&v->ro);
+ wpe_contain_list_free(&v->overlays);
+ wpe_contain_list_free(&v->overlay_uppers);
+ wpe_contain_list_free(&v->overlay_works);
+ wpe_contain_list_free(&v->sockets);
+ wpe_contain_list_free(&v->mask_dirs);
+ wpe_contain_list_free(&v->mask_files);
+ wpe_contain_list_free(&v->mask_probe);
+ wpe_contain_list_free(&v->links);
+ wpe_contain_list_free(&v->link_targets);
+ wpe_contain_list_free(&v->rooms_ro);
+}
+
+/* ---- what the assistant tells this file ---------------------------------------- */
+
+static WpeContainGrantsFn contain_grants_fn;
+static char contain_state[WPE_PATH_SIZE];      /* the editor's own state folder: the saved conversations */
+static int contain_journals_replayed;          /* the journals left by dead editors were looked at, for this state folder */
+static char *contain_read_folders;             /* AIContainRead */
+static WpeContainList contain_facts_files;     /* the user's git config files, shown to a git-facts run */
+
+/** wpe_contain_grants_set - Where the folders the user granted for reading come from. */
+void wpe_contain_grants_set(WpeContainGrantsFn fn)
+{
+ contain_grants_fn = fn;
+}
+
+/** wpe_contain_root_set - The folder the checkpoint and the review work in. */
+void wpe_contain_root_set(const char *dir)
+{
+ if (!dir || wpe_path_copy(contain_root, sizeof contain_root, dir) != 0)
+  contain_root[0] = '\0';
+}
+
+/** wpe_contain_facts_files_set - See we_contain.h. */
+void wpe_contain_facts_files_set(const char *const *files, size_t n)
+{
+ size_t i;
+
+ wpe_contain_list_free(&contain_facts_files);
+ for (i = 0; files && i < n; i++)
+  if (files[i][0] == '/' && wpe_contain_list_add(&contain_facts_files, files[i]) != 0)
+   break;                  /* out of memory: the run is shown fewer files, and its answer says less */
+}
+
+/**
+ * wpe_contain_state_set - The editor's own state folder, which no sandbox shows.
+ * @dir: the folder the state owner judged (the saved conversations are in it),
+ * or NULL when there is none.  Given here because the one resolver of that
+ * folder is the editor's write owner, which this file does not link.
+ */
+void wpe_contain_state_set(const char *dir)
+{
+ char before[WPE_PATH_SIZE];
+
+ if (wpe_path_copy(before, sizeof before, contain_state) != 0)
+  before[0] = '\0';
+ if (!dir || wpe_path_copy(contain_state, sizeof contain_state, dir) != 0)
+  contain_state[0] = '\0';
+ if (strcmp(before, contain_state) != 0)
+  contain_journals_replayed = 0;       /* another state folder: its journals have not been looked at */
+}
+
+/** wpe_contain_read_set - AIContainRead: folders every sandbox shows read-only. */
+void wpe_contain_read_set(const char *folders)
+{
+ contain_names_replace(&contain_read_folders, folders);
+}
+
+/** wpe_contain_read_file - What the file said for AIContainRead, for saving. */
+const char *wpe_contain_read_file(void)
+{
+ return contain_read_folders;
+}
+
+/* ---- the sandbox's argument vector -------------------------------------------- */
+
+/* The folders of the system every sandbox shows read-only, when they exist
+   (/bin and /lib are links on a merged-/usr system, and are bound as what
+   they lead to).  Nothing else of the system is there: no /srv, /mnt, /media,
+   /data, /home of the other users, /root. */
+static const char *const contain_system_folders[] = {
+ "/usr", "/etc", "/opt", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32",
+ "/nix/store", "/gnu/store", NULL
+};
+
+/* What a sandbox is made of, in the words of bubblewrap's options. */
+#define CONTAIN_BW_USER     "--unshare-user"
+#define CONTAIN_BW_PID      "--unshare-pid"
+#define CONTAIN_BW_IPC      "--unshare-ipc"
+#define CONTAIN_BW_UTS      "--unshare-uts"
+#define CONTAIN_BW_NET      "--unshare-net"
+#define CONTAIN_BW_SESSION  "--new-session"
+#define CONTAIN_BW_DIE      "--die-with-parent"
+#define CONTAIN_BW_AS_PID1  "--as-pid-1"
+#define CONTAIN_BW_BIND     "--bind"
+#define CONTAIN_BW_RO       "--ro-bind"
+#define CONTAIN_BW_TMPFS    "--tmpfs"
+#define CONTAIN_BW_OV_SRC   "--overlay-src"
+#define CONTAIN_BW_OVERLAY  "--overlay"
+#define CONTAIN_BW_DEV      "--dev"
+#define CONTAIN_BW_PROC     "--proc"
+#define CONTAIN_BW_SYMLINK  "--symlink"
+#define CONTAIN_BW_CHDIR    "--chdir"
+#define CONTAIN_BW_CAPS     "--cap-drop"
+#define CONTAIN_BW_END      "--"
+#define CONTAIN_NULL_DEVICE "/dev/null"
+#define CONTAIN_IP_NAME     "ip"
+#define CONTAIN_SHELL       WPE_STARTPLAN_SHELL
+
+/* pasta's options: its own addresses (a documentation range no real network
+   uses, so no real host or LAN address is on-link inside), IPv4 only, no
+   mapping of the host's loopback or gateway into the namespace, no forwarded
+   ports. */
+static const char *const contain_pasta_flags[] = {
+ "--config-net", "--quiet", "--foreground", "--no-map-gw",
+ "--map-host-loopback", "none", "--map-guest-addr", "none", "-4",
+ "-a", "192.0.2.2", "-n", "24", "-g", "192.0.2.1",
+ "-t", "none", "-u", "none", "-U", "none", "-T", "none", NULL
+};
+
+/* The ranges nothing inside the open network may reach: this host's own
+   (0/8, loopback), the private ranges, carrier-grade NAT, link-local (the
+   cloud metadata address is here), the benchmarking range, multicast and
+   the reserved block.  The host's own addresses are added one by one. */
+static const char *const contain_blackhole_ranges[] = {
+ "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+ "172.16.0.0/12", "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15",
+ "224.0.0.0/4", "240.0.0.0/4", NULL
+};
+#define CONTAIN_SCRIPT_MAX 4096
+
+/* A vector under construction (unlike a WpeContainList it keeps repeats: an option appears many times). */
+typedef struct {
+ char **v;
+ size_t n, cap;
+} ContainVec;
+
+/** contain_vec_add - Append a copy of @word; -1 out of memory. */
+static int contain_vec_add(ContainVec *a, const char *word)
+{
+ char *copy, **bigger;
+ size_t room;
+
+ if (a->n + 2 > a->cap) {
+  room = a->cap ? a->cap * 2 : 64;
+  bigger = realloc(a->v, room * sizeof *a->v);
+  if (!bigger)
+   return -1;
+  a->v = bigger;
+  a->cap = room;
+ }
+ copy = strdup(word);
+ if (!copy)
+  return -1;
+ a->v[a->n++] = copy;
+ a->v[a->n] = NULL;
+ return 0;
+}
+
+/** contain_vec_add2 - Append an option and its one argument. */
+static int contain_vec_add2(ContainVec *a, const char *opt, const char *arg)
+{
+ return contain_vec_add(a, opt) || contain_vec_add(a, arg);
+}
+
+/** contain_vec_add3 - Append an option and its two arguments (a bind's source and place). */
+static int contain_vec_add3(ContainVec *a, const char *opt, const char *x, const char *y)
+{
+ return contain_vec_add(a, opt) || contain_vec_add(a, x) || contain_vec_add(a, y);
+}
+
+/** contain_vec_add_each - Append @opt @path @path for every path of @l (a bind at its own place). */
+static int contain_vec_add_each(ContainVec *a, const char *opt, const WpeContainList *l)
+{
+ size_t i;
+
+ for (i = 0; i < l->n; i++)
+  if (contain_vec_add3(a, opt, l->v[i], l->v[i]))
+   return -1;
+ return 0;
+}
+
+/**
+ * contain_view_system - Show the system folders that exist on this machine.
+ * @v: the view.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_view_system(WpeContainView *v)
+{
+ struct stat st;
+ int i;
+
+ for (i = 0; contain_system_folders[i]; i++)
+  if (stat(contain_system_folders[i], &st) == 0 &&
+      wpe_contain_list_add(&v->system, contain_system_folders[i]) != 0)
+   return -1;
+ return 0;
+}
+
+/** contain_argv_ids - The user's own numbers inside, stated and not left to a default. */
+static int contain_argv_ids(ContainVec *a)
+{
+ char uid[24], gid[24];
+
+ if (WPE_FMT_WHOLE(uid, "%u", (unsigned)getuid()) != WPE_FMT_OK ||
+     WPE_FMT_WHOLE(gid, "%u", (unsigned)getgid()) != WPE_FMT_OK)
+  return -1;
+ return contain_vec_add2(a, "--uid", uid) || contain_vec_add2(a, "--gid", gid);
+}
+
+/** contain_argv_flags - The namespaces and the rest of what bwrap is asked for first. */
+static int contain_argv_flags(ContainVec *a, const WpeContainView *v)
+{
+ if (contain_vec_add(a, CONTAIN_BW_USER) || contain_vec_add(a, CONTAIN_BW_PID) ||
+     contain_vec_add(a, CONTAIN_BW_IPC) || contain_vec_add(a, CONTAIN_BW_UTS))
+  return -1;
+ if (v->net == WPE_CONTAIN_NET_OFF && contain_vec_add(a, CONTAIN_BW_NET))
+  return -1;
+ if (contain_vec_add(a, CONTAIN_BW_SESSION) || contain_vec_add(a, CONTAIN_BW_DIE) ||
+     contain_vec_add2(a, CONTAIN_BW_CAPS, "ALL"))
+  return -1;
+ if (contain_argv_ids(a))
+  return -1;
+ if (v->as_pid1 && contain_vec_add(a, CONTAIN_BW_AS_PID1))
+  return -1;
+ return 0;
+}
+
+/** contain_argv_system - The system, a minimal /dev and /proc of its own, and empty /tmp, /var/tmp and /run. */
+static int contain_argv_system(ContainVec *a, const WpeContainView *v)
+{
+ if (contain_vec_add_each(a, CONTAIN_BW_RO, &v->system))
+  return -1;
+ if (contain_vec_add2(a, CONTAIN_BW_DEV, "/dev") || contain_vec_add2(a, CONTAIN_BW_PROC, "/proc"))
+  return -1;
+ if (contain_vec_add2(a, CONTAIN_BW_TMPFS, "/tmp") ||
+     contain_vec_add2(a, CONTAIN_BW_TMPFS, "/var/tmp") ||
+     contain_vec_add2(a, CONTAIN_BW_TMPFS, "/run"))
+  return -1;
+ return contain_vec_add3(a, CONTAIN_BW_SYMLINK, "../run", "/var/run");
+}
+
+/** contain_argv_masks - Hide what the table hides, over everything bound before. */
+static int contain_argv_masks(ContainVec *a, const WpeContainView *v)
+{
+ size_t i;
+
+ for (i = 0; i < v->mask_dirs.n; i++)
+  if (contain_vec_add2(a, CONTAIN_BW_TMPFS, v->mask_dirs.v[i]))
+   return -1;
+ for (i = 0; i < v->mask_files.n; i++)
+  if (contain_vec_add3(a, CONTAIN_BW_RO, CONTAIN_NULL_DEVICE, v->mask_files.v[i]))
+   return -1;
+ return 0;
+}
+
+/* One place of the view as it will be bound: its option and its depth. */
+typedef struct { const char *opt; const char *path; int depth; int order; } ContainBind;
+
+/** contain_bind_find - The index of @path among the binds so far, or -1. */
+static long contain_bind_find(const ContainBind *b, size_t n, const char *path)
+{
+ size_t i;
+
+ for (i = 0; i < n; i++)
+  if (strcmp(b[i].path, path) == 0)
+   return (long)i;
+ return -1;
+}
+
+/** contain_bind_take - Keep @path once: a read-only mention wins over a writable one. */
+static int contain_bind_take(ContainBind *b, size_t *n, const char *opt, const char *path)
+{
+ long at = contain_bind_find(b, *n, path);
+
+ if (at >= 0) {
+  if (strcmp(opt, CONTAIN_BW_RO) == 0)
+   b[at].opt = opt;
+  return 0;
+ }
+ b[*n].opt = opt;
+ b[*n].path = path;
+ b[*n].depth = contain_components(path);
+ b[*n].order = (int)*n;
+ (*n)++;
+ return 0;
+}
+
+/** contain_bind_before - Order of binds: parents before what lies inside them, else as listed. */
+static int contain_bind_before(const ContainBind *x, const ContainBind *y)
+{
+ return x->depth != y->depth ? x->depth < y->depth : x->order < y->order;
+}
+
+/**
+ * contain_argv_binds - Bind every place once, parents first.
+ *
+ * A place bound twice shows through the second name what a mask hid at the
+ * first, and a folder bound after something inside it covers it.  Every
+ * place of the view is therefore listed once, with the read-only mention
+ * winning, in order of depth.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_argv_binds(ContainVec *a, const WpeContainView *v)
+{
+ size_t total = v->roots.n + v->grants.n + v->rw.n + v->ro.n, n = 0, i, k;
+ ContainBind *b = calloc(total ? total : 1, sizeof *b), tmp;
+ int rc = 0;
+
+ if (!b)
+  return -1;
+ for (i = 0; i < v->roots.n; i++)
+  contain_bind_take(b, &n, CONTAIN_BW_BIND, v->roots.v[i]);
+ for (i = 0; i < v->grants.n; i++)
+  contain_bind_take(b, &n, CONTAIN_BW_RO, v->grants.v[i]);
+ for (i = 0; i < v->rw.n; i++)
+  contain_bind_take(b, &n, CONTAIN_BW_BIND, v->rw.v[i]);
+ for (i = 0; i < v->ro.n; i++)
+  contain_bind_take(b, &n, CONTAIN_BW_RO, v->ro.v[i]);
+ for (i = 1; i < n; i++)
+  for (k = i; k > 0 && contain_bind_before(&b[k], &b[k - 1]); k--) {
+   tmp = b[k];
+   b[k] = b[k - 1];
+   b[k - 1] = tmp;
+  }
+ for (i = 0; i < n && rc == 0; i++)
+  rc = contain_vec_add3(a, b[i].opt, b[i].path, b[i].path);
+ free(b);
+ return rc;
+}
+
+/**
+ * contain_argv_overlays - Show each overlaid folder as it is, with a private layer over it.
+ * @a: the vector; @v: the view.
+ *
+ * What the user gets: a filter of theirs that stores its data beside the git
+ * data (git-lfs does) can write there while the checkpoint runs, and nothing
+ * of it reaches the real folder: the layer is dropped with the run.  After the
+ * binds, so the folder it lies in is already shown.
+ */
+static int contain_argv_overlays(ContainVec *a, const WpeContainView *v)
+{
+ size_t i;
+
+ for (i = 0; i < v->overlays.n && i < v->overlay_uppers.n && i < v->overlay_works.n; i++)
+  if (contain_vec_add2(a, CONTAIN_BW_OV_SRC, v->overlays.v[i]) ||
+      contain_vec_add(a, CONTAIN_BW_OVERLAY) || contain_vec_add(a, v->overlay_uppers.v[i]) ||
+      contain_vec_add(a, v->overlay_works.v[i]) || contain_vec_add(a, v->overlays.v[i]))
+   return -1;
+ return 0;
+}
+
+/** contain_argv_links - Recreate the names the editor uses for folders, after the masks. */
+static int contain_argv_links(ContainVec *a, const WpeContainView *v)
+{
+ size_t i;
+
+ for (i = 0; i < v->links.n && i < v->link_targets.n; i++)
+  if (contain_vec_add3(a, CONTAIN_BW_SYMLINK, v->link_targets.v[i], v->links.v[i]))
+   return -1;
+ return 0;
+}
+
+/**
+ * contain_argv_places - What the command is shown of the user's own files:
+ * an empty home, then the workspace, the granted folders, the other places,
+ * and last the masks.
+ */
+static int contain_argv_places(ContainVec *a, const WpeContainView *v)
+{
+ if (v->home[0] && contain_vec_add2(a, CONTAIN_BW_TMPFS, v->home))
+  return -1;
+ if (contain_argv_binds(a, v) || contain_argv_overlays(a, v))
+  return -1;
+ if (contain_vec_add_each(a, CONTAIN_BW_BIND, &v->sockets))
+  return -1;
+ if (contain_argv_masks(a, v))
+  return -1;
+ return contain_argv_links(a, v);
+}
+
+/** contain_argv_program - The helper as the sandbox's first process, then the command. */
+static int contain_argv_program(ContainVec *a, const WpeContainView *v, char *const *program)
+{
+ size_t i;
+
+ if (v->helper && v->helper[0] && contain_vec_add3(a, CONTAIN_BW_RO, v->helper, v->helper))
+  return -1;
+ if (v->chdir[0] && contain_vec_add2(a, CONTAIN_BW_CHDIR, v->chdir))
+  return -1;
+ if (contain_vec_add(a, CONTAIN_BW_END))
+  return -1;
+ if (v->helper && v->helper[0] &&
+     (contain_vec_add(a, v->helper) || contain_vec_add(a, WPE_CONTAIN_HELPER_STAGE2) ||
+      contain_vec_add(a, WPE_CONTAIN_HELPER_SEP)))
+  return -1;
+ for (i = 0; program[i]; i++)
+  if (contain_vec_add(a, program[i]))
+   return -1;
+ return 0;
+}
+
+/**
+ * contain_script_add_hosts - The host's own IPv4 addresses, one blackhole each.
+ * @script: the text being built.
+ *
+ * The private ranges do not cover an address the host has on a public
+ * interface; a service bound to every address of the host would be reachable
+ * through it.  A host address that is already inside one of the ranges is
+ * said again harmlessly (route replace).
+ */
+static void contain_script_add_hosts(WpeFmtText *script)
+{
+ struct ifaddrs *list, *it;
+ char text[INET_ADDRSTRLEN];
+ struct sockaddr_in *sin;
+
+ if (getifaddrs(&list) != 0)
+  return;
+ for (it = list; it; it = it->ifa_next) {
+  if (!it->ifa_addr || it->ifa_addr->sa_family != AF_INET)
+   continue;
+  sin = (struct sockaddr_in *)it->ifa_addr;
+  if (!inet_ntop(AF_INET, &sin->sin_addr, text, sizeof text))
+   continue;
+  if (!wpe_fmt_add_block(script, " \"$IP\" route replace blackhole %s/32;", text))
+   break;
+ }
+ freeifaddrs(list);
+}
+
+/**
+ * contain_blackhole_script - The shell text that makes the open network
+ * reach the outside world only, run inside pasta's namespace before bwrap.
+ * @v: the view (its ip program); @script: receives it.
+ * Return: 0, or -1 when it does not fit.
+ */
+static int contain_blackhole_script(const WpeContainView *v, char *script)
+{
+ WpeFmtText text;
+ size_t i;
+
+ wpe_fmt_begin_whole(&text, script, CONTAIN_SCRIPT_MAX);
+ wpe_fmt_add(&text, "IP='%s';", v->ip ? v->ip : CONTAIN_IP_NAME);
+ for (i = 0; contain_blackhole_ranges[i]; i++)
+  wpe_fmt_add(&text, " \"$IP\" route replace blackhole %s || exit 1;", contain_blackhole_ranges[i]);
+ contain_script_add_hosts(&text);
+ wpe_fmt_add(&text, " exec \"$@\"");
+ return wpe_fmt_end(&text, NULL) == WPE_FMT_OK ? 0 : -1;
+}
+
+/**
+ * contain_argv_pasta - What goes before bwrap when the network is open:
+ * pasta, its options, and the shell that blackholes the routes and then runs
+ * the rest.
+ */
+static int contain_argv_pasta(ContainVec *a, const WpeContainView *v)
+{
+ char script[CONTAIN_SCRIPT_MAX];
+ int i;
+
+ if (contain_blackhole_script(v, script) != 0)
+  return -1;
+ if (contain_vec_add(a, v->pasta))
+  return -1;
+ for (i = 0; contain_pasta_flags[i]; i++)
+  if (contain_vec_add(a, contain_pasta_flags[i]))
+   return -1;
+ if (contain_vec_add(a, CONTAIN_BW_END) || contain_vec_add(a, CONTAIN_SHELL) ||
+     contain_vec_add(a, "-c") || contain_vec_add(a, script) || contain_vec_add(a, "sh"))
+  return -1;
+ return 0;
+}
+
+/**
+ * wpe_contain_ns_argv - The vector that runs @program inside @v.
+ * @v: what the sandbox shows; @program: the command, NULL-terminated, its
+ * first word an absolute path.
+ *
+ * The order is what the masks need (the design's one bind order): the system,
+ * a private /tmp, /var/tmp and /run, an empty home, the workspace, the granted
+ * folders, the read-write and read-only places, the sockets, and last every
+ * mask, so a workspace that is the home folder or a grant that holds ~/.ssh
+ * still hides what the table hides.  With the network open the vector starts
+ * with pasta and its blackhole script; with it off, bwrap's own network
+ * namespace leaves only loopback.
+ * Return: the NULL-terminated vector of malloc'd strings (contain_env_free's
+ * kind), NULL on out of memory.
+ */
+char **wpe_contain_ns_argv(const WpeContainView *v, char *const *program)
+{
+ ContainVec a = { NULL, 0, 0 };
+
+ if (v->net == WPE_CONTAIN_NET_OPEN && contain_argv_pasta(&a, v) != 0)
+  goto fail;
+ if (contain_vec_add(&a, v->bwrap) || contain_argv_flags(&a, v) ||
+     contain_argv_system(&a, v) || contain_argv_places(&a, v) ||
+     contain_argv_program(&a, v, program))
+  goto fail;
+ return a.v;
+fail:
+ wpe_contain_env_free(a.v);
+ return NULL;
+}
+
+/* ---- what the system can give ------------------------------------------------ */
+
+/* The only places the wrappers are looked for: never PATH, never the
+   workspace, so a program a repository planted cannot stand in for bwrap. */
+static const char *const contain_wrapper_dirs[] = { "/usr/bin", "/bin", "/usr/sbin", "/sbin", NULL };
+#define CONTAIN_BWRAP_NAME  "bwrap"
+#define CONTAIN_PASTA_NAME  "pasta"
+#define CONTAIN_SELF_EXE    "/proc/self/exe"
+#define CONTAIN_TRUE_PROGRAM "/usr/bin/true"
+#define CONTAIN_PROBE_MS    8000L      /* a namespace that takes longer than this is not one */
+#define CONTAIN_PROBE_OUT   512
+#define CONTAIN_SYSCTL_ROOM 16
+
+/* The package a missing wrapper is named by. */
+#define CONTAIN_WHY_NO_BWRAP "bubblewrap is not installed (install bubblewrap)"
+#define CONTAIN_WHY_NO_PASTA "pasta is not installed (install passt): the network can only be off"
+#define CONTAIN_WHY_NO_IP    "ip is not installed (install iproute2): the network can only be off"
+#define CONTAIN_WHY_FORCED   "forced off by XWPE_AI_CONTAIN_FORCE"
+#define CONTAIN_WHY_USERNS   "the system refused a user namespace"
+
+/** contain_wrapper_find - Find a wrapper in the fixed folders.
+ * @name: "bwrap", "pasta" or "ip"; @out, @n: receive its real path.
+ * Return: 1 when it is there and runnable. */
+static int contain_wrapper_find(const char *name, char *out, size_t n)
+{
+ char cand[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ int i;
+
+ for (i = 0; contain_wrapper_dirs[i]; i++) {
+  if (wpe_path_join(cand, sizeof cand, contain_wrapper_dirs[i], name) != 0)
+   continue;
+  if (!contain_is_runnable(cand) || !realpath(cand, real))
+   continue;
+  return wpe_path_copy(out, n, real) == 0;
+ }
+ return 0;
+}
+
+/** contain_exe_dir_helper - The helper that sits beside the editor's own program
+ * (a build tree, or an installation that keeps them together). */
+static int contain_exe_dir_helper(char *out, size_t n)
+{
+ char self[WPE_PATH_SIZE], *slash;
+
+ if (!realpath(CONTAIN_SELF_EXE, self))
+  return 0;
+ slash = strrchr(self, '/');
+ if (!slash)
+  return 0;
+ *slash = '\0';
+ return wpe_path_join(out, n, self, WPE_CONTAIN_HELPER_NAME) == 0 && contain_is_runnable(out);
+}
+
+#ifndef WPE_CONTAIN_HELPER_DIR
+#define WPE_CONTAIN_HELPER_DIR "/usr/libexec/xwpe"
+#endif
+
+/** contain_helper_find - Where xwpe-contain is: the installed folder first,
+ * then beside the editor.  The first one that exists and runs is the one. */
+static int contain_helper_find(char *out, size_t n)
+{
+ char cand[WPE_PATH_SIZE];
+
+ if (wpe_path_join(cand, sizeof cand, WPE_CONTAIN_HELPER_DIR, WPE_CONTAIN_HELPER_NAME) == 0 &&
+     contain_is_runnable(cand))
+  return wpe_path_copy(out, n, cand) == 0;
+ return contain_exe_dir_helper(out, n);
+}
+
+/* What a cached answer was made from: the wrapper as a look found it (the
+   editor's one judge of "is this the file seen earlier", we_seen.c), so a
+   wrapper replaced or changed on disk is asked again. */
+typedef struct {
+ char path[WPE_PATH_SIZE];
+ WpeSeen seen;
+} ContainFileId;
+
+/** contain_id_take - Look at @path and keep what was found.  Return: 1 when there is a file. */
+static int contain_id_take(ContainFileId *id, const char *path)
+{
+ memset(id, 0, sizeof *id);
+ if (!path[0] || wpe_seen_look_name(path, 1, &id->seen) != 0)
+  return 0;
+ contain_path_set(id->path, sizeof id->path, path);
+ return 1;
+}
+
+/** contain_id_current - Is the file at the kept path still the one seen?  A name never taken is. */
+static int contain_id_current(const ContainFileId *id)
+{
+ WpeSeen now;
+
+ if (!id->path[0])
+  return 1;
+ if (wpe_seen_look_name(id->path, 1, &now) != 0)
+  return 0;
+ return wpe_seen_judge(&id->seen, &now) == WPE_SEEN_SAME;
+}
+
+static WpeContainSystem contain_sys;
+static ContainFileId contain_sys_ids[3];     /* bwrap, pasta, the helper */
+static int contain_sys_valid;
+
+/** wpe_contain_system_forget - Ask the system again at the next command (the tests). */
+void wpe_contain_system_forget(void)
+{
+ contain_sys_valid = 0;
+}
+
+/** contain_sysctl_text - The first word of a /proc/sys file, or "". */
+static void contain_sysctl_text(const char *path, char *out, size_t n)
+{
+ FILE *fp = fopen(path, "r");
+
+ out[0] = '\0';
+ if (!fp)
+  return;
+ if (fgets(out, (int)n, fp))
+  out[strcspn(out, "\n")] = '\0';
+ fclose(fp);
+}
+
+/**
+ * contain_userns_note - The sentence that says why a user namespace was refused.
+ * @out, @n: receive it.
+ *
+ * Names the switch the system administrator set, when one of the usual ones is
+ * set, so the user can read what to change instead of "operation not permitted".
+ */
+static void contain_userns_note(char *out, size_t n)
+{
+ char v[CONTAIN_SYSCTL_ROOM];
+
+ contain_sysctl_text("/proc/sys/kernel/unprivileged_userns_clone", v, sizeof v);
+ if (strcmp(v, "0") == 0) {
+  wpe_fmt_shown(out, n, "%s: kernel.unprivileged_userns_clone is 0", CONTAIN_WHY_USERNS);
+  return;
+ }
+ contain_sysctl_text("/proc/sys/kernel/apparmor_restrict_unprivileged_userns", v, sizeof v);
+ if (strcmp(v, "1") == 0) {
+  wpe_fmt_shown(out, n, "%s: kernel.apparmor_restrict_unprivileged_userns is 1", CONTAIN_WHY_USERNS);
+  return;
+ }
+ contain_sysctl_text("/proc/sys/user/max_user_namespaces", v, sizeof v);
+ if (strcmp(v, "0") == 0) {
+  wpe_fmt_shown(out, n, "%s: user.max_user_namespaces is 0", CONTAIN_WHY_USERNS);
+  return;
+ }
+ wpe_fmt_shown(out, n, "%s", CONTAIN_WHY_USERNS);
+}
+
+/** contain_probe_view - The smallest view a probe runs in: the system folders and nothing else. */
+static int contain_probe_view(WpeContainView *v, const char *bwrap, const char *pasta,
+                              const char *ip)
+{
+ memset(v, 0, sizeof *v);
+ v->bwrap = bwrap;
+ v->pasta = pasta;
+ v->ip = ip;
+ v->net = pasta ? WPE_CONTAIN_NET_OPEN : WPE_CONTAIN_NET_OFF;
+ return contain_view_system(v);
+}
+
+/**
+ * contain_probe_run - Run the true program inside a sandbox as the editor would
+ * start the real one, and say whether it started.
+ * @bwrap, @pasta: the wrappers (pasta NULL for a network of loopback only);
+ * @ip: the program pasta's script runs, or NULL.
+ * Return: 1 when the sandbox ran the program and it ended well.
+ */
+static int contain_probe_run(const char *bwrap, const char *pasta, const char *ip)
+{
+ WpeContainView v;
+ WpeChildContain c;
+ char *program[2] = { (char *)CONTAIN_TRUE_PROGRAM, NULL };
+ char *const env[] = { (char *)"PATH=/usr/bin:/bin", NULL };
+ char out[CONTAIN_PROBE_OUT];
+ char **argv;
+ int status = 0, ran, ok;
+
+ if (contain_probe_view(&v, bwrap, pasta, ip) != 0) {
+  wpe_contain_view_free(&v);
+  return 0;
+ }
+ argv = wpe_contain_ns_argv(&v, program);
+ wpe_contain_view_free(&v);
+ if (!argv)
+  return 0;
+ memset(&c, 0, sizeof c);
+ c.name = wpe_contain_probe.name;
+ c.prog = pasta ? pasta : bwrap;
+ c.envp = env;
+ c.argv = argv;
+ c.core_zero = 1;
+ ran = wpe_child_probe_contained(&c, argv, out, sizeof out, CONTAIN_PROBE_MS, &status,
+                                 "the sandbox probe");
+ ok = wpe_capture_succeeded(ran, status);
+ wpe_contain_env_free(argv);
+ return ok;
+}
+
+/**
+ * contain_system_probe - Ask the system what it can give, for real.
+ * @s: receives the answer.
+ *
+ * bwrap is looked for in the fixed system folders and run once with the view
+ * every real command gets; that is the only proof that the user namespace the
+ * sandbox needs can be made here (a kernel setting, an AppArmor rule or a
+ * container can refuse it whatever is installed).  pasta is asked the same
+ * way, only when bwrap works.
+ */
+static void contain_system_probe(WpeContainSystem *s)
+{
+ int have_ip;
+
+ memset(s, 0, sizeof *s);
+ if (!contain_wrapper_find(CONTAIN_BWRAP_NAME, s->bwrap, sizeof s->bwrap)) {
+  WPE_FMT_SHOWN(s->why, "%s", CONTAIN_WHY_NO_BWRAP);
+  return;
+ }
+ if (contain_helper_find(s->helper, sizeof s->helper))
+  s->supervised = 1;
+ s->namespaces = contain_probe_run(s->bwrap, NULL, NULL);
+ if (!s->namespaces) {
+  contain_userns_note(s->why, sizeof s->why);
+  return;
+ }
+ have_ip = contain_wrapper_find(CONTAIN_IP_NAME, s->ip_path, sizeof s->ip_path);
+ if (!contain_wrapper_find(CONTAIN_PASTA_NAME, s->pasta_path, sizeof s->pasta_path))
+  WPE_FMT_SHOWN(s->why, "%s", CONTAIN_WHY_NO_PASTA);
+ else if (!have_ip)
+  WPE_FMT_SHOWN(s->why, "%s", CONTAIN_WHY_NO_IP);
+ else
+  s->pasta = contain_probe_run(s->bwrap, s->pasta_path, s->ip_path);
+}
+
+/** contain_force_is - Does the test seam say @word? */
+static int contain_force_is(const char *word)
+{
+ const char *e = getenv(WPE_CONTAIN_ENV_FORCE);
+
+ return e && strcmp(e, word) == 0;
+}
+
+/**
+ * contain_system_current - Is the kept answer still the system's?
+ * Return: 1 when none of the wrappers changed on disk since it was made.
+ */
+static int contain_system_current(void)
+{
+ int i;
+
+ if (!contain_sys_valid)
+  return 0;
+ for (i = 0; i < 3; i++)
+  if (!contain_id_current(&contain_sys_ids[i]))
+   return 0;
+ return 1;
+}
+
+/** contain_system_keep - Remember the answer and what it was made from. */
+static void contain_system_keep(void)
+{
+ contain_id_take(&contain_sys_ids[0], contain_sys.bwrap);
+ contain_id_take(&contain_sys_ids[1], contain_sys.pasta_path);
+ contain_id_take(&contain_sys_ids[2], contain_sys.helper);
+ contain_sys_valid = 1;
+}
+
+/**
+ * wpe_contain_system - What this system can give the assistant's commands.
+ * @s: receives it.
+ *
+ * Probed at the first assistant command of the session and kept; asked again
+ * when bwrap, pasta or the helper changed on disk.  XWPE_AI_CONTAIN_FORCE
+ * (tests only) makes the answer smaller than the system's.
+ */
+void wpe_contain_system(WpeContainSystem *s)
+{
+ if (!contain_system_current()) {
+  contain_system_probe(&contain_sys);
+  contain_system_keep();
+ }
+ *s = contain_sys;
+ if (contain_force_is(WPE_CONTAIN_FORCE_NONE)) {
+  s->namespaces = 0;
+  s->pasta = 0;
+  WPE_FMT_SHOWN(s->why, "%s", CONTAIN_WHY_FORCED);
+ }
+ if (contain_force_is(WPE_CONTAIN_FORCE_NO_PASTA))
+  s->pasta = 0;
+ if (contain_force_is(WPE_CONTAIN_FORCE_NAIVE_PID1)) {
+  s->supervised = 0;
+  s->naive_pid1 = 1;
+ }
+}
+
+/* ---- what each profile is shown ------------------------------------------------ */
+
+/* The folders under the user's home that toolchains live in: shown read-only
+   when they are there, so an empty home does not mean a compiler, an
+   interpreter or a module cache that cannot be found. */
+static const char *const contain_toolchain_homes[] = {
+ ".cargo", ".rustup", ".sdkman", ".nvm", ".local/bin", ".local/share/pipx", ".pyenv", "go", NULL
+};
+
+/* Hidden in every sandbox whatever is bound over them: the places a home
+   keeps credentials in.  Relative to the home. */
+static const char *const contain_mask_home[] = {
+ ".ssh", ".gnupg", ".aws", ".kube", ".docker", ".netrc", ".git-credentials",
+ ".password-store", ".local/share/keyrings", ".mozilla", ".npmrc", ".pypirc",
+ ".cargo/credentials", ".cargo/credentials.toml", ".qwen", ".codex", NULL
+};
+/* The same, relative to the configuration folder. */
+static const char *const contain_mask_config[] = { "gh", "chromium", "google-chrome", NULL };
+#define CONTAIN_MASK_CLAUDE_PREFIX ".claude"   /* ~/.claude, ~/.claude.json and what is kept beside them */
+#define CONTAIN_GNUPG_NAME ".gnupg"
+#define CONTAIN_RUNTIME_ENV "XDG_RUNTIME_DIR"
+#define CONTAIN_GITCONFIG_NAME ".gitconfig"
+#define CONTAIN_SSH_SOCK_ENV "SSH_AUTH_SOCK"
+#define CONTAIN_GNUPG_RUN_DIR "gnupg"          /* below the runtime folder: gpg-agent's sockets */
+
+/** contain_exists - Is there anything at @path (a link counts)? */
+static int contain_exists(const char *path)
+{
+ struct stat st;
+
+ return lstat(path, &st) == 0;
+}
+
+/** contain_is_folder - Is @path a folder (a link to one counts)? */
+static int contain_is_folder(const char *path)
+{
+ struct stat st;
+
+ return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+/** contain_list_add_existing - Add @path when something is there to bind. */
+static int contain_list_add_existing(WpeContainList *l, const char *path)
+{
+ char real[WPE_PATH_SIZE];
+
+ if (!path[0] || !contain_exists(path))
+  return 0;
+ if (realpath(path, real) && strlen(real) < WPE_PATH_SIZE)
+  return wpe_contain_list_add(l, real);
+ return wpe_contain_list_add(l, path);
+}
+
+/** contain_under_any - Does @path lie at or inside one folder of @l? */
+static int contain_under_any(const WpeContainList *l, const char *path)
+{
+ size_t i;
+
+ for (i = 0; i < l->n; i++)
+  if (contain_inside(path, l->v[i]))
+   return 1;
+ return 0;
+}
+
+/** contain_any_under - Does one folder of @l lie at or inside @path? */
+static int contain_any_under(const WpeContainList *l, const char *path)
+{
+ size_t i;
+
+ for (i = 0; i < l->n; i++)
+  if (contain_inside(l->v[i], path))
+   return 1;
+ return 0;
+}
+
+/** contain_bound_under - Is @path inside anything the view binds? */
+static int contain_bound_under(const WpeContainView *v, const char *path)
+{
+ return contain_under_any(&v->roots, path) || contain_under_any(&v->grants, path) ||
+        contain_under_any(&v->rw, path) || contain_under_any(&v->ro, path);
+}
+
+/** contain_bound_holds - Does the view bind something inside @path (a mask there would hide it)? */
+static int contain_bound_holds(const WpeContainView *v, const char *path)
+{
+ return contain_any_under(&v->roots, path) || contain_any_under(&v->grants, path) ||
+        contain_any_under(&v->rw, path) || contain_any_under(&v->ro, path);
+}
+
+/**
+ * contain_mask_add - Hide @path, when hiding it changes what the command sees.
+ * @v: the view; @path: a credential place.
+ *
+ * A path nothing bound contains is not there already (the home is empty), and
+ * a path that holds a bound folder is one the user chose to work in: neither
+ * is masked.  A folder is hidden by an empty one, a file by an empty file.
+ */
+static int contain_mask_add(WpeContainView *v, const char *path)
+{
+ char real[WPE_PATH_SIZE];
+ struct stat st;
+
+ if (!path[0] || lstat(path, &st) != 0)
+  return 0;
+ if (!realpath(path, real))
+  contain_path_set(real, sizeof real, path);
+ if (!contain_bound_under(v, real) || contain_bound_holds(v, real))
+  return 0;
+ if (S_ISDIR(st.st_mode) || (S_ISLNK(st.st_mode) && contain_is_folder(path)))
+  return wpe_contain_list_add(&v->mask_dirs, real);
+ return wpe_contain_list_add(&v->mask_files, real);
+}
+
+/** contain_join_add - Hide @home/@rel. */
+static int contain_mask_home_entry(WpeContainView *v, const char *base, const char *rel)
+{
+ char path[WPE_PATH_SIZE];
+
+ if (wpe_path_join(path, sizeof path, base, rel) != 0)
+  return 0;
+ return contain_mask_add(v, path);
+}
+
+/** contain_mask_claude - Hide every ~/.claude* the home holds (the login, the settings, the history). */
+static int contain_mask_claude(WpeContainView *v, const char *home)
+{
+ struct dirent *e;
+ DIR *d = opendir(home);
+ int rc = 0;
+
+ if (!d)
+  return 0;
+ while (rc == 0 && (e = readdir(d)) != NULL)
+  if (strncmp(e->d_name, CONTAIN_MASK_CLAUDE_PREFIX, strlen(CONTAIN_MASK_CLAUDE_PREFIX)) == 0)
+   rc = contain_mask_home_entry(v, home, e->d_name);
+ closedir(d);
+ return rc;
+}
+
+/**
+ * contain_config_home - The folder the user's configuration lives in, from the
+ * one resolver of the editor's places (never spelled here).
+ * @out, @n: receive it.
+ * Return: 1 when the editor has a configuration folder.
+ */
+static int contain_config_home(char *out, size_t n)
+{
+ char own[WPE_PATH_SIZE], *slash;
+
+ if (wpe_config_dir(own, sizeof own) != 0)
+  return 0;
+ slash = strrchr(own, '/');
+ if (!slash || slash == own)
+  return 0;
+ *slash = '\0';
+ return wpe_path_copy(out, n, own) == 0;
+}
+
+/**
+ * contain_masks_make - Fill in the masks: the credential places the home and
+ * the configuration folder hold, the editor's own folders, and the runtime folder.
+ * @v: the view, its places already bound; @p: the profile (a gpg-signing
+ * commit shows ~/.gnupg instead of hiding it).
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_masks_make(WpeContainView *v, const WpeContainProfile *p)
+{
+ char own[WPE_PATH_SIZE], cfg[WPE_PATH_SIZE];
+ const char *run = getenv(CONTAIN_RUNTIME_ENV);
+ int i;
+
+ if (v->home[0]) {
+  for (i = 0; contain_mask_home[i]; i++) {
+   if (p->signing == WPE_CONTAIN_SIGN_GPG && strcmp(contain_mask_home[i], CONTAIN_GNUPG_NAME) == 0)
+    continue;
+   if (contain_mask_home_entry(v, v->home, contain_mask_home[i]))
+    return -1;
+  }
+  if (contain_mask_claude(v, v->home))
+   return -1;
+ }
+ if (contain_config_home(cfg, sizeof cfg))
+  for (i = 0; contain_mask_config[i]; i++)
+   if (contain_mask_home_entry(v, cfg, contain_mask_config[i]))
+    return -1;
+ if (wpe_config_dir(own, sizeof own) == 0 && contain_mask_add(v, own))
+  return -1;
+ if (contain_state[0] && contain_mask_add(v, contain_state))
+  return -1;
+ if (run && run[0] == '/' && contain_mask_add(v, run))
+  return -1;
+ return 0;
+}
+
+/**
+ * contain_root_add - Show a workspace folder, once, at its real path.
+ * @path: the folder as the editor knows it.
+ *
+ * The name a link gives the folder is made after every bind, by
+ * contain_link_name: a place bound under two names shows through the second
+ * what the mask hid at the first.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_root_add(WpeContainView *v, const char *path)
+{
+ return contain_list_add_existing(&v->roots, path) ? -1 : 0;
+}
+
+/** contain_bound_any - Is @path at or under any place the view binds? */
+static int contain_bound_any(const WpeContainView *v, const char *path)
+{
+ return contain_bound_under(v, path) || contain_under_any(&v->system, path);
+}
+
+/**
+ * contain_link_name - Make a name the editor uses for a folder reach the
+ * folder bound at its real path.
+ * @v: the view, every place bound; @name: the folder as the editor names it
+ * (a link, or the path of one).
+ *
+ * The editor's commands say `cd <folder>` with the name the user opened it
+ * by.  Where the name's own folder is not shown, a link is made there
+ * (--symlink, after the masks); where it is inside a place shown, the link on
+ * disk serves; never a second mount of the same folder.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_link_name(WpeContainView *v, const char *name)
+{
+ char real[WPE_PATH_SIZE], parent[WPE_PATH_SIZE], *slash;
+ struct stat st;
+
+ if (!name || name[0] != '/' || lstat(name, &st) != 0 || !S_ISLNK(st.st_mode) || !realpath(name, real))
+  return 0;
+ if (!contain_bound_any(v, real) && strcmp(real, v->home) != 0)
+  return 0;
+ contain_path_set(parent, sizeof parent, name);
+ slash = strrchr(parent, '/');
+ if (!slash || slash == parent)
+  return 0;
+ *slash = '\0';
+ if (contain_bound_any(v, parent))
+  return 0;
+ if (wpe_contain_list_add(&v->links, name) != 0)
+  return -1;
+ return contain_list_push(&v->link_targets, real);
+}
+
+/** contain_links_make - The names the editor knows its workspace by, as links after the masks. */
+static int contain_links_make(WpeContainView *v, const WpeChildSpec *spec)
+{
+ char here[WPE_PATH_SIZE];
+ const char *start = contain_workspace_of(spec, here, sizeof here);
+
+ if (start && contain_link_name(v, start))
+  return -1;
+ if (contain_root[0] && contain_link_name(v, contain_root))
+  return -1;
+ return v->home_name[0] ? contain_link_name(v, v->home_name) : 0;
+}
+
+/** contain_roots_make - The workspace: where the editor was started, and the checkpoint's folder. */
+static int contain_roots_make(WpeContainView *v, const WpeChildSpec *spec)
+{
+ char here[WPE_PATH_SIZE];
+ const char *start = contain_workspace_of(spec, here, sizeof here);
+
+ if (start && contain_root_add(v, start))
+  return -1;
+ if (contain_root[0] && contain_root_add(v, contain_root))
+  return -1;
+ if (start)
+  contain_path_set(v->chdir, sizeof v->chdir, start);
+ return 0;
+}
+
+/** contain_grants_make - The folders the user granted for reading, shown read-only. */
+static int contain_grants_make(WpeContainView *v)
+{
+ char **dirs = NULL;
+ int n, i, rc = 0;
+
+ if (!contain_grants_fn)
+  return 0;
+ n = contain_grants_fn(&dirs);
+ for (i = 0; i < n && rc == 0; i++)
+  if (!contain_under_any(&v->roots, dirs[i]))
+   rc = contain_list_add_existing(&v->grants, dirs[i]);
+ for (i = 0; i < n; i++)
+  free(dirs[i]);
+ free(dirs);
+ return rc;
+}
+
+/* ---- class D: a place the editor derives and shows read-only ---------------- */
+
+/** contain_components - How many folders deep @path is ("/" is 0). */
+static int contain_components(const char *path)
+{
+ int n = 0;
+
+ for (; *path; path++)
+  if (*path == '/' && path[1] && path[1] != '/')
+   n++;
+ return n;
+}
+
+/** contain_dirname_is - Is the folder holding @a also the folder holding @b? */
+static int contain_dirname_is(const char *a, const char *b)
+{
+ const char *sa = strrchr(a, '/'), *sb = strrchr(b, '/');
+
+ if (!sa || !sb || sa == a || sb == b)
+  return 0;
+ return (sa - a) == (sb - b) && strncmp(a, b, (size_t)(sa - a)) == 0;
+}
+
+/** contain_parent_is - Is @dir the folder that directly holds @path? */
+static int contain_parent_is(const char *path, const char *dir)
+{
+ const char *slash = strrchr(path, '/');
+ size_t n = strlen(dir);
+
+ return slash && slash != path && (size_t)(slash - path) == n && strncmp(path, dir, n) == 0;
+}
+
+/** contain_is_toolchain_home - Is @path directly below @home and in the toolchain table? */
+static int contain_is_toolchain_home(const char *home, const char *path)
+{
+ char dir[WPE_PATH_SIZE];
+ int i;
+
+ for (i = 0; contain_toolchain_homes[i]; i++)
+  if (wpe_path_join(dir, sizeof dir, home, contain_toolchain_homes[i]) == 0 && strcmp(dir, path) == 0)
+   return 1;
+ return 0;
+}
+
+/** contain_xdg_base_hit - Is @path the folder @base, or above it (as named, and as it really is)? */
+static int contain_xdg_base_hit(const char *base, const char *path)
+{
+ char real[WPE_PATH_SIZE];
+
+ if (contain_inside(base, path))
+  return 1;
+ return realpath(base, real) != NULL && contain_inside(real, path);
+}
+
+/**
+ * contain_xdg_hit - Is @path a folder where the user keeps the XDG data (the
+ * configuration, data, state and cache bases), or above one?
+ * @home: a home; @path: a place the editor derived.
+ *
+ * Those folders hold what the user's programs keep for themselves: a shell's
+ * history, an application's tokens, a keyring.  A derived place that holds
+ * one shows all of it, whether or not a keyring folder is named.  The bases
+ * come from the one resolver of the editor's places: from their variables (the
+ * process's own home) and from their defaults below @home.
+ */
+static int contain_xdg_hit(const char *home, const char *path)
+{
+ char base[WPE_PATH_SIZE];
+ int which;
+
+ for (which = 0; which < WPE_XDG_BASES; which++) {
+  if (wpe_xdg_base(which, home, 1, base, sizeof base) == 0 && contain_xdg_base_hit(base, path))
+   return 1;
+  if (wpe_xdg_base(which, home, 0, base, sizeof base) == 0 && contain_xdg_base_hit(base, path))
+   return 1;
+ }
+ return 0;
+}
+
+/** contain_mask_probe_make - Read once the real paths the masks hide below @home. */
+static void contain_mask_probe_make(WpeContainView *v, const char *home)
+{
+ char m[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ struct dirent *e;
+ DIR *d;
+ int i;
+
+ v->mask_probe_made = 1;
+ for (i = 0; contain_mask_home[i]; i++)
+  if (wpe_path_join(m, sizeof m, home, contain_mask_home[i]) == 0 && realpath(m, real))
+   wpe_contain_list_add(&v->mask_probe, real);
+ d = opendir(home);
+ while (d && (e = readdir(d)) != NULL)
+  if (strncmp(e->d_name, CONTAIN_MASK_CLAUDE_PREFIX, strlen(CONTAIN_MASK_CLAUDE_PREFIX)) == 0 &&
+      wpe_path_join(m, sizeof m, home, e->d_name) == 0 && realpath(m, real))
+   wpe_contain_list_add(&v->mask_probe, real);
+ if (d)
+  closedir(d);
+}
+
+/** contain_mask_hit - Does @path hold a place the masks hide, or lie inside one? */
+static int contain_mask_hit(WpeContainView *v, const char *home, const char *path)
+{
+ size_t i;
+
+ if (!v->mask_probe_made)
+  contain_mask_probe_make(v, home);
+ for (i = 0; i < v->mask_probe.n; i++)
+  if (contain_inside(v->mask_probe.v[i], path) || contain_inside(path, v->mask_probe.v[i]))
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_place_gate - May a place the editor derived (a PATH folder, an
+ * install folder, a toolchain home) be shown read-only?
+ * @v: the view so far; @path: its real path; @path_folder: it is a folder of
+ * the user's own PATH (a program folder directly below the home is the user's
+ * choice there).
+ *
+ * Refused: "/" and the first level; a home (the process's and the password
+ * file's), a folder above one, another user's home beside it; a folder directly
+ * below a home that is not a toolchain home; an XDG base folder or one above
+ * it; a place that holds a masked place or lies inside one; one that lies above
+ * a writable place.  A wide folder shown read-only would show what the empty
+ * home hides.
+ * Return: 1 when it may be shown.
+ */
+static int contain_place_gate(WpeContainView *v, const char *path, int path_folder)
+{
+ char pw[WPE_PATH_SIZE], real[WPE_PATH_SIZE], cfg[WPE_PATH_SIZE];
+ const char *homes[2];
+ int i;
+
+ if (contain_components(path) < 2)
+  return 0;
+ homes[0] = v->home[0] ? v->home : NULL;
+ homes[1] = NULL;
+ if (wpe_user_database_home(pw, sizeof pw) == 0 && realpath(pw, real))
+  homes[1] = real;
+ for (i = 0; i < 2; i++) {
+  if (!homes[i])
+   continue;
+  if (contain_inside(homes[i], path) || contain_dirname_is(path, homes[i]))
+   return 0;
+  if (!path_folder && contain_parent_is(path, homes[i]) && !contain_is_toolchain_home(homes[i], path))
+   return 0;
+  if (contain_xdg_hit(homes[i], path))
+   return 0;
+ }
+ if (contain_config_home(cfg, sizeof cfg) && (contain_inside(cfg, path)))
+  return 0;
+ if (v->home[0] && contain_mask_hit(v, v->home, path))
+  return 0;
+ return !contain_any_under(&v->roots, path) && !contain_any_under(&v->rw, path);
+}
+
+/**
+ * contain_link_target_add - Show what a link on the PATH leads to, as little
+ * as the gate allows.
+ * @v: the view; @link: the link; @folder: the PATH folder it is in.
+ *
+ * Three candidates, the first that passes the gate is shown read-only: the
+ * folder above the target's bin (an environment of its own), the target's
+ * folder, the target program alone.  ~/.local/bin/mytool -> ~/bin/mytool gives
+ * the one file, and the pane says the folder was too wide to show.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_link_target_add(WpeContainView *v, const char *link, const char *folder)
+{
+ char real[WPE_PATH_SIZE], dir[WPE_PATH_SIZE], up[WPE_PATH_SIZE], *slash, *base;
+
+ if (!realpath(link, real) || contain_inside(real, folder) || contain_under_any(&v->system, real))
+  return 0;
+ contain_path_set(dir, sizeof dir, real);
+ slash = strrchr(dir, '/');
+ if (!slash || slash == dir)
+  return 0;
+ *slash = '\0';
+ base = strrchr(dir, '/');
+ if (base && base != dir && strcmp(base + 1, "bin") == 0) {
+  contain_path_set(up, sizeof up, dir);
+  *strrchr(up, '/') = '\0';
+  if (up[0] && contain_place_gate(v, up, 0))
+   return contain_list_add_existing(&v->ro, up);
+ }
+ if (contain_place_gate(v, dir, 0))
+  return contain_list_add_existing(&v->ro, dir);
+ if (v->home[0] && contain_mask_hit(v, v->home, real))
+  return 0;     /* the program itself lies in a place that is hidden: not shown at all */
+ v->narrowed++;
+ return contain_list_add_existing(&v->ro, real);
+}
+
+/** contain_path_folder_add - Show a PATH folder the gate allows, and what its links lead to. */
+static int contain_path_folder_add(WpeContainView *v, const char *folder)
+{
+ char link[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+ struct dirent *e;
+ struct stat st;
+ DIR *d;
+ int rc = 0;
+
+ if (!realpath(folder, real) || !contain_place_gate(v, real, 1))
+  return 0;
+ rc = contain_list_add_existing(&v->ro, real);
+ d = rc == 0 ? opendir(real) : NULL;
+ while (d && rc == 0 && (e = readdir(d)) != NULL) {
+  if (wpe_path_join(link, sizeof link, real, e->d_name) != 0 ||
+      lstat(link, &st) != 0 || !S_ISLNK(st.st_mode))
+   continue;
+  rc = contain_link_target_add(v, link, real);
+ }
+ if (d)
+  closedir(d);
+ return rc;
+}
+
+/**
+ * contain_path_folders_make - Show the folders of the user's PATH that the
+ * system folders and the workspace do not already show, read-only.
+ * @path_env: the PATH.
+ *
+ * A folder on the user's PATH is a place the user already runs programs from;
+ * a sandbox that hid it would fail to find a compiler or a formatter that the
+ * same command finds outside.  What a link in it leads to (a launcher into an
+ * environment of its own) is shown too.  Relative entries are not places.
+ */
+static int contain_path_folders_make(WpeContainView *v, const char *path_env)
+{
+ char *copy = path_env ? strdup(path_env) : NULL, *entry, *save = NULL;
+ int rc = 0;
+
+ for (entry = copy ? strtok_r(copy, ":", &save) : NULL; entry && rc == 0;
+      entry = strtok_r(NULL, ":", &save))
+  if (entry[0] == '/' && !contain_under_any(&v->system, entry) &&
+      !contain_under_any(&v->roots, entry))
+   rc = contain_path_folder_add(v, entry);
+ free(copy);
+ return rc;
+}
+
+/** contain_toolchains_make - Show the toolchains under the home and the PATH's folders, read-only. */
+static int contain_toolchains_make(WpeContainView *v, const char *path_env)
+{
+ char dir[WPE_PATH_SIZE];
+ int i, rc = 0;
+
+ for (i = 0; v->home[0] && contain_toolchain_homes[i] && rc == 0; i++)
+  if (wpe_path_join(dir, sizeof dir, v->home, contain_toolchain_homes[i]) == 0)
+   rc = contain_list_add_existing(&v->ro, dir);
+ if (rc == 0)
+  rc = contain_path_folders_make(v, path_env);
+ return rc;
+}
+
+/** contain_user_reads_make - The folders the user named in AIContainRead, shown read-only. */
+static int contain_user_reads_make(WpeContainView *v)
+{
+ const char *c = contain_names_in_force(WPE_CONTAIN_ENV_READ, contain_read_folders);
+ char tok[WPE_PATH_SIZE];
+ int rc;
+
+ while (c && (rc = contain_folder_next(&c, tok, sizeof tok)) != CONTAIN_WORD_END)
+  if (rc == CONTAIN_WORD_READ && tok[0] == '/' && contain_is_folder(tok) &&
+      contain_list_add_existing(&v->ro, tok))
+   return -1;
+ return 0;
+}
+
+/* ---- class G: git inside a place the command may write ------------------------ */
+
+/** contain_git_way_down - Bind over themselves the folders from the writable
+ * place down to an entry's parent: a folder that is a mount point cannot be
+ * renamed away (EBUSY), so a copy of the entry cannot be planted beside it.
+ * @v: the view; @path: the entry (a .git folder or file, a bare folder). */
+static int contain_git_way_down(WpeContainView *v, const char *path)
+{
+ char dir[WPE_PATH_SIZE], *slash;
+ size_t i, best = 0, n = 0;
+
+ for (i = 0; i < v->roots.n; i++)
+  if (contain_inside(path, v->roots.v[i]) && strlen(v->roots.v[i]) > n) {
+   best = i + 1;
+   n = strlen(v->roots.v[i]);
+  }
+ if (!best)
+  return 0;
+ contain_path_set(dir, sizeof dir, path);
+ slash = strrchr(dir, '/');
+ while (slash && slash != dir) {
+  *slash = '\0';
+  if (strlen(dir) <= n)
+   break;
+  if (wpe_contain_list_add(&v->rw, dir))
+   return -1;
+  slash = strrchr(dir, '/');
+ }
+ return 0;
+}
+
+/** contain_is_root - Is @dir one of the view's writable places itself (a workspace that is a git folder)? */
+static int contain_is_root(const WpeContainView *v, const char *dir)
+{
+ size_t i;
+
+ for (i = 0; i < v->roots.n; i++)
+  if (strcmp(v->roots.v[i], dir) == 0)
+   return 1;
+ return 0;
+}
+
+static int contain_git_deny_unknown(WpeContainView *v, const char *dir);
+
+/**
+ * contain_git_form - Show one git folder as the view's kind allows.
+ * @v: the view; @dir: the git folder; @writable: the command has git work.
+ *
+ * Read-only form: one read-only bind over the whole folder; nothing inside can
+ * change, so nothing needs watching.  Writable form: the folder read-write,
+ * with the names git runs things through read-only over themselves.
+ */
+static int contain_git_form(WpeContainView *v, const char *dir, int writable)
+{
+ const char *const *names = wpe_git_readonly_names();
+ char part[WPE_PATH_SIZE];
+ int i, is_root = contain_is_root(v, dir);
+
+ if (is_root && !writable)
+  names = wpe_git_data_names();       /* the workspace itself holds the git data: one bind over it would hold the whole workspace */
+ if (!writable && !is_root)
+  return contain_list_add_existing(&v->ro, dir) ? -1 : 0;
+ if (!is_root && contain_list_add_existing(&v->rw, dir))
+  return -1;
+ for (i = 0; names[i]; i++)
+  if (wpe_path_join(part, sizeof part, dir, names[i]) == 0 && contain_list_add_existing(&v->ro, part))
+   return -1;
+ return is_root ? 0 : contain_git_deny_unknown(v, dir);
+}
+
+/**
+ * contain_git_deny_unknown - In a git folder shown writable, every name git does not write is shown read-only.
+ * @v: the view; @dir: the git folder.
+ *
+ * Default deny: the names git writes (the table the watch holds new names
+ * against) stay writable; description, branches, remotes (a legacy remote
+ * git still reads) and any name nobody listed are read-only over themselves,
+ * so a place git would take something to run from stays out of reach without
+ * naming each one.
+ */
+static int contain_git_deny_unknown(WpeContainView *v, const char *dir)
+{
+ char part[WPE_PATH_SIZE];
+ struct dirent *e;
+ struct stat st;
+ DIR *d = opendir(dir);
+ int rc = 0;
+
+ if (!d)
+  return 0;
+ while (rc == 0 && (e = readdir(d)) != NULL) {
+  if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0 || wpe_gitwatch_writes_name(e->d_name))
+   continue;
+  if (wpe_path_join(part, sizeof part, dir, e->d_name) != 0 || lstat(part, &st) != 0 || S_ISLNK(st.st_mode))
+   continue;       /* a link cannot be a bind destination: the watch sets it aside */
+  if (contain_list_add_existing(&v->ro, part))
+   rc = -1;
+ }
+ closedir(d);
+ return rc;
+}
+
+/**
+ * contain_git_entry - Show one entry of the scan: its way down and its folders.
+ *
+ * What a config names (an include, a hooks folder, a filter) is not bound or
+ * held here: a file of the workspace that git runs is the review's business,
+ * marked from git's own answer, and the git folder itself is held by name.
+ */
+static int contain_git_entry(WpeContainView *v, const WpeGitEntry *e, int writable)
+{
+ if (e->kind == WPE_GIT_LINK)
+  return 0;       /* a link cannot be a bind destination: it is checked after a command */
+ if (!e->outside && contain_git_way_down(v, e->path))
+  return -1;
+ if (e->kind == WPE_GIT_FILE && contain_list_add_existing(&v->ro, e->path))
+  return -1;
+ if (contain_git_form(v, e->gitdir, writable))
+  return -1;
+ if (strcmp(e->common, e->gitdir) != 0 && contain_git_form(v, e->common, writable))
+  return -1;
+ return 0;
+}
+
+/** contain_git_user_config - The user's own git settings, read-only (the identity a commit needs). */
+static int contain_git_user_config(WpeContainView *v)
+{
+ char path[WPE_PATH_SIZE], cfg[WPE_PATH_SIZE];
+
+ if (v->home[0] && wpe_path_join(path, sizeof path, v->home, CONTAIN_GITCONFIG_NAME) == 0 &&
+     contain_list_add_existing(&v->ro, path))
+  return -1;
+ if (contain_config_home(cfg, sizeof cfg) && wpe_path_join(path, sizeof path, cfg, "git") == 0 &&
+     contain_list_add_existing(&v->ro, path))
+  return -1;
+ return 0;
+}
+
+/**
+ * contain_git_repo_find - The repository a workspace belongs to.
+ * @root: the workspace; @top: receives the folder that holds the repository's
+ * work tree; @gitdir: its git folder; @common: the shared one.
+ * Return: 1 when there is one (the workspace's own, or the one above it).
+ */
+static int contain_git_repo_find(const char *root, char *top, char *gitdir, char *common, size_t n)
+{
+ WpeGitScan s;
+ size_t i, best = 0, bestlen = 0;
+ int found = 0;
+
+ if (wpe_git_scan(root, &s) != 0)
+  return 0;
+ for (i = 0; i < s.n; i++) {
+  const WpeGitEntry *e = &s.v[i];
+
+  if (e->kind == WPE_GIT_LINK || e->kind == WPE_GIT_BARE || !e->top[0] || !contain_inside(root, e->top))
+   continue;
+  if (!found || strlen(e->top) > bestlen) {
+   best = i;
+   bestlen = strlen(e->top);
+   found = 1;
+  }
+ }
+ if (found) {
+  contain_path_set(top, n, s.v[best].top);
+  contain_path_set(gitdir, n, s.v[best].gitdir);
+  contain_path_set(common, n, s.v[best].common);
+ }
+ wpe_git_scan_free(&s);
+ return found;
+}
+
+/**
+ * contain_git_protect_make - Show every git entry the workspaces hold as the
+ * command's kind allows (read-only as a whole, or writable with its code-running
+ * names read-only), so a command cannot leave code there that the user's own
+ * git runs later.
+ * @v: the view; @p: the profile (with_git picks the form).
+ */
+static int contain_git_protect_make(WpeContainView *v, const WpeContainProfile *p)
+{
+ size_t i, k;
+ int rc = 0;
+
+ if (p->view == WPE_CONTAIN_VIEW_GIT)
+  return 0;
+ for (i = 0; i < v->roots.n && rc == 0; i++) {
+  WpeGitScan s;
+
+  if (wpe_git_scan(v->roots.v[i], &s) != 0)
+   return -1;
+  for (k = 0; k < s.n && rc == 0; k++)
+   rc = contain_git_entry(v, &s.v[k], p->with_git);
+  wpe_git_scan_free(&s);
+ }
+ return rc;
+}
+
+#define CONTAIN_ROOM_LAYERS   "layers"         /* the folder of a room that holds the layers of its overlays */
+#define CONTAIN_LAYER_NAME_MAX WPE_NAME_SIZE
+#define CONTAIN_OVERLAY_UPPER "upper"
+#define CONTAIN_OVERLAY_WORK  "work"
+
+/** contain_overlay_has - Is @dir already shown as an overlay of this view? */
+static int contain_overlay_has(const WpeContainView *v, const char *dir)
+{
+ size_t i;
+
+ for (i = 0; i < v->overlays.n; i++)
+  if (strcmp(v->overlays.v[i], dir) == 0)
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_overlay_layers - Make the private upper and work folders of one overlay.
+ * @upper, @work: receive their paths.
+ * Return: 1 when they were made, 0 when no room was given or it refused.
+ *
+ * What the user gets: what a hook writes into the private copy lands in
+ * `layers/<k>/` of the start's own room, which the hook never sees, and goes
+ * with the room when the start is over.
+ */
+static int contain_overlay_layers(char *upper, char *work, size_t n)
+{
+ char layers[WPE_PATH_SIZE], base[WPE_PATH_SIZE], name[CONTAIN_LAYER_NAME_MAX];
+
+ if (!contain_given || !contain_given->path[0] || wpe_path_join(layers, sizeof layers, contain_given->path, CONTAIN_ROOM_LAYERS) != 0 ||
+     WPE_FMT_WHOLE(name, "%d", contain_given->layers) != WPE_FMT_OK || wpe_path_join(base, sizeof base, layers, name) != 0)
+  return 0;
+ contain_given->layers++;
+ if (wpe_path_join(upper, n, base, CONTAIN_OVERLAY_UPPER) != 0 || wpe_path_join(work, n, base, CONTAIN_OVERLAY_WORK) != 0)
+  return 0;
+ return mkdir(base, 0700) == 0 && mkdir(upper, 0700) == 0 && mkdir(work, 0700) == 0;
+}
+
+/**
+ * contain_overlay_make - Show a git folder as read-only with a private layer over it.
+ * @v: the view; @dir: the git folder.
+ * Return: 1 when it is shown so, 0 when it cannot be (no scratch folder, a
+ * folder that is not there), -1 out of memory.
+ */
+static int contain_overlay_make(WpeContainView *v, const char *dir)
+{
+ char real[WPE_PATH_SIZE], upper[WPE_PATH_SIZE], work[WPE_PATH_SIZE];
+
+ if (!dir[0] || !contain_is_folder(dir) || !realpath(dir, real))
+  return 0;
+ if (contain_overlay_has(v, real))
+  return 1;
+ if (!contain_overlay_layers(upper, work, sizeof upper))
+  return 0;
+ if (wpe_contain_list_add(&v->overlays, real) || wpe_contain_list_add(&v->overlay_uppers, upper) ||
+     wpe_contain_list_add(&v->overlay_works, work))
+  return -1;
+ return 1;
+}
+
+/**
+ * contain_git_read_show - Show a git folder to a read or checkpoint git.
+ * @v: the view; @dir: the git folder.
+ *
+ * What the user gets: a filter that keeps its data in the git folder (the
+ * large-file stores do) works while the checkpoint is taken, and the real
+ * folder stays as it was.  With no layer to give (no scratch folder) the
+ * folder is shown read-only whole, and a filter that writes there then fails.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_git_read_show(WpeContainView *v, const char *dir)
+{
+ int made = contain_overlay_make(v, dir);
+
+ if (made < 0)
+  return -1;
+ if (made > 0)
+  return 0;
+ return contain_list_add_existing(&v->ro, dir) ? -1 : 0;
+}
+
+/**
+ * contain_git_hooks_show - Show a git folder to the user's hooks, as a private copy.
+ * @v: the view; @dir: the git folder.
+ * Return: 0 when it is shown so, or lies inside a workspace root that is (the
+ * root's layer holds it); -1 when no layer can be made or out of memory, so
+ * the start is refused rather than shown with the real folder writable or
+ * not at all.
+ *
+ * What the user gets: a hook of theirs that writes the index, a ref, a state
+ * file or the stash writes into a layer that is dropped with the run, and
+ * the real git folder is as it was.
+ */
+static int contain_git_hooks_show(WpeContainView *v, const char *dir)
+{
+ size_t i;
+
+ for (i = 0; i < v->roots.n; i++)
+  if (contain_inside(dir, v->roots.v[i]))
+   return 0;
+ return contain_overlay_make(v, dir) > 0 ? 0 : -1;
+}
+
+/**
+ * contain_git_place - The one place a git folder enters an editor git's view.
+ * @v: the view; @p: the profile (its form decides); @gitdir, @common: the repository's folders.
+ *
+ * What the user gets: the review's reads and the checkpoint see the git folder
+ * read-only whole, so no filter or program they run can leave anything in it;
+ * the user's own commit sees it writable where git keeps data, with the names
+ * git runs things through (config, hooks, info) read-only, and the watch looks
+ * at it afterwards.  No form has a writable git folder together with a writable work tree.
+ */
+static int contain_git_place(WpeContainView *v, const WpeContainProfile *p, const char *gitdir, const char *common)
+{
+ if (p->git_form == WPE_CONTAIN_FORM_HOOKS) {
+  if (contain_git_hooks_show(v, gitdir))
+   return -1;
+  return strcmp(common, gitdir) != 0 ? contain_git_hooks_show(v, common) : 0;
+ }
+ if (p->git_form == WPE_CONTAIN_FORM_COMMIT) {
+  if (contain_git_form(v, gitdir, 1))
+   return -1;
+  return strcmp(common, gitdir) != 0 ? contain_git_form(v, common, 1) : 0;
+ }
+ if (contain_git_read_show(v, gitdir))
+  return -1;
+ return strcmp(common, gitdir) != 0 ? contain_git_read_show(v, common) : 0;
+}
+
+/**
+ * contain_given_ro_add - Show a store or a held room to the start, read-only.
+ * @v: the view; @r: the room.
+ * Return: 0, or -1 when it is not one that may be read or out of memory.
+ *
+ * A store is shown by its `out/` (the objects and the index a checkpoint made); a held
+ * room by its `in/` (what only the editor wrote).  A start room is never given to read.
+ */
+static int contain_given_ro_add(WpeContainView *v, const WpeContainRoom *r)
+{
+ char part[WPE_PATH_SIZE];
+ int rc;
+
+ if (r->kind == WPE_ROOM_START || !r->path[0])
+  return -1;
+ rc = r->kind == WPE_ROOM_HELD ? wpe_contain_room_in(r, "", part, sizeof part)
+                               : wpe_contain_room_out(r, "", part, sizeof part);
+ if (rc != 0 || wpe_contain_list_add(&v->rooms_ro, r->path))
+  return -1;
+ return contain_list_add_existing(&v->ro, part) ? -1 : 0;
+}
+
+/**
+ * contain_git_room_make - Show a start of the editor's git its room.
+ * @v: the view.
+ * Return: 0, or -1 when no room was given (the start is then refused) or out of memory.
+ *
+ * What the user gets: the only folder of the editor's own that a git start can write is
+ * the `out/` of its room; its `in/` and every store or held room it was given are
+ * read-only.  The room is marked used and forgotten here, so a second start cannot be
+ * given the same room by mistake.
+ */
+static int contain_git_room_make(WpeContainView *v)
+{
+ char out[WPE_PATH_SIZE], in[WPE_PATH_SIZE];
+ size_t i;
+
+ if (!contain_given || !contain_given->path[0] || wpe_contain_room_out(contain_given, "", out, sizeof out) != 0 ||
+     wpe_contain_room_in(contain_given, "", in, sizeof in) != 0 ||
+     wpe_path_copy(v->room, sizeof v->room, contain_given->path) != 0)
+  return -1;
+ v->room_used_before = contain_given->used;
+ contain_given->used = 1;
+ if (contain_list_add_existing(&v->rw, out) || contain_list_add_existing(&v->ro, in))
+  return -1;
+ for (i = 0; contain_given_ro[i]; i++)
+  if (contain_given_ro_add(v, contain_given_ro[i]))
+   return -1;
+ contain_given = NULL;
+ contain_given_ro[0] = NULL;
+ return 0;
+}
+
+/**
+ * contain_hook_caches_show - Show the hooks the caches of the managers the table names.
+ * @v: the view.  Return: 0, or -1 out of memory.
+ *
+ * What the user gets: the pre-commit framework finds the tools it installed before, at the paths its
+ * environments hold, and what it writes there is dropped with the run.  A cache that is not there, or
+ * that the place gate refuses (a home, a folder above one), is not shown.
+ */
+static int contain_hook_caches_show(WpeContainView *v)
+{
+ const ContainHookCache *c;
+ char host[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+
+ v->hook_caches = 0;
+ for (c = contain_hook_caches; c->name; c++) {
+  if (!contain_hook_cache_host(c, host, sizeof host) || !contain_is_folder(host) || !realpath(host, real))
+   continue;
+  if (!contain_place_gate(v, real, 0))
+   continue;
+  if (contain_overlay_make(v, real) < 0)
+   return -1;
+  v->hook_caches |= 1u << (c - contain_hook_caches);
+ }
+ return 0;
+}
+
+/**
+ * contain_git_make - What a git of the checkpoint or the review is shown
+ * besides the workspace: the repository's own folders, writable (its index and
+ * objects), the room its answers go through, and the user's git settings.
+ */
+static int contain_git_make(WpeContainView *v, const WpeContainProfile *p)
+{
+ char top[WPE_PATH_SIZE], gitdir[WPE_PATH_SIZE], common[WPE_PATH_SIZE];
+ size_t i;
+
+ for (i = 0; i < v->roots.n; i++) {
+  if (contain_list_add_existing(&v->ro, v->roots.v[i]))
+   return -1;     /* the work tree is read-only in every form: a filter or a program of the workspace writes nothing there */
+  if (p->git_form == WPE_CONTAIN_FORM_HOOKS && contain_overlay_make(v, v->roots.v[i]) <= 0)
+   return -1;     /* ... but the user's hooks, which write there: a private layer that is dropped, or no start at all */
+  if (!contain_git_repo_find(v->roots.v[i], top, gitdir, common, sizeof top))
+   continue;
+  if (contain_git_place(v, p, gitdir, common))
+   return -1;
+ }
+ if (p->git_form == WPE_CONTAIN_FORM_HOOKS && contain_hook_caches_show(v))
+  return -1;
+ if (contain_git_room_make(v))
+  return -1;
+ return contain_git_user_config(v);
+}
+
+/**
+ * contain_hook_program - The name of the program a hook's command runs.
+ * @spec: the start (/bin/sh -c "<command>"); @name: receives the program's
+ * base name, "" when there is none or it is not a plain name.
+ */
+static void contain_hook_program(const WpeChildSpec *spec, char *name, size_t n)
+{
+ const char *cmd = spec && spec->argv && spec->argv[0] && spec->argv[1] && spec->argv[2] ? spec->argv[2] : "";
+ size_t len, from = 0, i;
+
+ name[0] = '\0';
+ while (cmd[from] == ' ' || cmd[from] == '\t')
+  from++;
+ len = strcspn(cmd + from, " \t;|&<>()");
+ for (i = len; i > 0 && cmd[from + i - 1] != '/'; i--)
+  ;
+ len -= i;
+ if (len == 0 || len >= n || strncmp(cmd + from + i, "..", 2) == 0 || (cmd[from + i] == '.' && len == 1))
+  return;
+ memcpy(name, cmd + from + i, len);
+ name[len] = '\0';
+}
+
+/**
+ * contain_hook_make - What the formatter hook is shown besides the workspace:
+ * the settings a formatter reads.
+ * @v: the view; @spec: the start, whose command names the formatter.
+ *
+ * The configuration folder holds other programs' logins and tokens, so the
+ * hook sees only the folder named like its own program and the dotfiles
+ * formatters read from the home.  A formatter that keeps its settings
+ * elsewhere formats in its default style; AIContainRead shows more.
+ */
+static int contain_hook_make(WpeContainView *v, const WpeChildSpec *spec)
+{
+ static const char *const dotfiles[] = { ".clang-format", ".editorconfig", NULL };
+ char cfg[WPE_PATH_SIZE], path[WPE_PATH_SIZE], program[WPE_NAME_SIZE];
+ struct dirent *e;
+ DIR *d;
+ int i;
+
+ contain_hook_program(spec, program, sizeof program);
+ if (program[0] && contain_config_home(cfg, sizeof cfg) && wpe_path_join(path, sizeof path, cfg, program) == 0 &&
+     contain_list_add_existing(&v->ro, path))
+  return -1;
+ if (!v->home[0])
+  return 0;
+ for (i = 0; dotfiles[i]; i++)
+  if (wpe_path_join(path, sizeof path, v->home, dotfiles[i]) == 0 &&
+      contain_list_add_existing(&v->ro, path))
+   return -1;
+ d = opendir(v->home);
+ while (d && (e = readdir(d)) != NULL)
+  if (strncmp(e->d_name, ".prettierrc", strlen(".prettierrc")) == 0 &&
+      wpe_path_join(path, sizeof path, v->home, e->d_name) == 0 &&
+      contain_list_add_existing(&v->ro, path)) {
+   closedir(d);
+   return -1;
+  }
+ if (d)
+  closedir(d);
+ return 0;
+}
+
+/**
+ * contain_signing_make - The agent a signed commit reaches: the ssh agent's
+ * socket, or gpg's folder and the agent's sockets.
+ */
+static int contain_signing_make(WpeContainView *v, const WpeContainProfile *p)
+{
+ const char *sock = getenv(CONTAIN_SSH_SOCK_ENV);
+ const char *run = getenv(CONTAIN_RUNTIME_ENV);
+ char path[WPE_PATH_SIZE];
+
+ if (p->signing == WPE_CONTAIN_SIGN_SSH && sock && sock[0] == '/' &&
+     contain_list_add_existing(&v->sockets, sock))
+  return -1;
+ if (p->signing != WPE_CONTAIN_SIGN_GPG)
+  return 0;
+ if (v->home[0] && wpe_path_join(path, sizeof path, v->home, CONTAIN_GNUPG_NAME) == 0 &&
+     contain_list_add_existing(&v->ro, path))
+  return -1;
+ if (run && run[0] == '/' && wpe_path_join(path, sizeof path, run, CONTAIN_GNUPG_RUN_DIR) == 0 &&
+     contain_list_add_existing(&v->rw, path))
+  return -1;
+ return 0;
+}
+
+/**
+ * contain_facts_files_make - Show a git that is asked what the user's git reads
+ * the config files the user's git read, read-only.
+ * @v: the view; @p: the profile (only a git-facts one is shown them).
+ *
+ * What the user gets: a hooks folder set in ~/.gitconfig, in a file it includes
+ * or in the file GIT_CONFIG_GLOBAL names reaches the review's answer, so the
+ * review marks the hook the user's git would run.
+ */
+static int contain_facts_files_make(WpeContainView *v, const WpeContainProfile *p)
+{
+ size_t i;
+
+ if (p->facts != WPE_CONTAIN_FACTS_REPO)
+  return 0;
+ for (i = 0; i < contain_facts_files.n; i++)
+  if (contain_list_add_existing(&v->ro, contain_facts_files.v[i]))
+   return -1;
+ return 0;
+}
+
+/** contain_profile_places - The places that belong to the profile's own kind. */
+static int contain_profile_places(WpeContainView *v, const WpeContainProfile *p, const WpeChildSpec *spec)
+{
+ if (p->view == WPE_CONTAIN_VIEW_HOOK)
+  return contain_hook_make(v, spec);
+ if (p->view == WPE_CONTAIN_VIEW_GIT)
+  return contain_git_make(v, p) || contain_facts_files_make(v, p) || contain_signing_make(v, p);
+ return 0;
+}
+
+/**
+ * contain_home_resolve - Take the home once, at its real path.
+ * @v: the view, its home as the process names it.
+ *
+ * A home reached through a link is emptied and masked at its real place; the
+ * name the process uses for it is made a link to that place after the masks
+ * (contain_link_name), so one place has one name in the view.
+ */
+static void contain_home_resolve(WpeContainView *v)
+{
+ char real[WPE_PATH_SIZE];
+
+ if (!v->home[0] || !realpath(v->home, real) || strcmp(real, v->home) == 0)
+  return;
+ contain_path_set(v->home_name, sizeof v->home_name, v->home);
+ contain_path_set(v->home, sizeof v->home, real);
+}
+
+/**
+ * contain_view_make -What a profile's command is shown on this system.
+ * @v: receives the view (free it with wpe_contain_view_free); @p: the profile;
+ * @sys: what the system gives; @spec: the start.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_view_make(WpeContainView *v, const WpeContainProfile *p,
+                             const WpeContainSystem *sys, const WpeChildSpec *spec)
+{
+ int made;
+
+ memset(v, 0, sizeof *v);
+ v->net = contain_net_in_force(p, sys);
+ v->bwrap = sys->bwrap;
+ v->pasta = v->net == WPE_CONTAIN_NET_OPEN ? sys->pasta_path : NULL;
+ v->ip = v->net == WPE_CONTAIN_NET_OPEN ? sys->ip_path : NULL;
+ v->helper = sys->supervised ? sys->helper : NULL;
+ v->as_pid1 = sys->supervised || sys->naive_pid1;
+ if (wpe_user_home(v->home, sizeof v->home) != 0)
+  v->home[0] = '\0';
+ contain_home_resolve(v);
+ if (contain_view_system(v) || contain_roots_make(v, spec) || contain_grants_make(v) ||
+     contain_toolchains_make(v, getenv("PATH")) || contain_user_reads_make(v) ||
+     contain_git_protect_make(v, p) || contain_profile_places(v, p, spec) || contain_masks_make(v, p))
+  return -1;
+ made = contain_links_make(v, spec);
+ return made ? made : contain_view_check(v, p);
+}
+
+/** contain_check_place_names - No place is "/" or the home or above it, and no bind destination is a link. */
+static int contain_check_place_names(const WpeContainView *v)
+{
+ const WpeContainList *lists[5] = { &v->ro, &v->rw, &v->grants, &v->roots, &v->sockets };
+ struct stat st;
+ size_t i, k;
+
+ for (i = 0; i < 5; i++)
+  for (k = 0; k < lists[i]->n; k++) {
+   const char *place = lists[i]->v[k];
+
+   if (i < 3 && contain_components(place) < 1)
+    return -1;
+   if (i < 3 && v->home[0] && contain_inside(v->home, place) && !contain_any_under(&v->roots, v->home))
+    return -1;
+   if (lstat(place, &st) == 0 && S_ISLNK(st.st_mode))
+    return -1;     /* bwrap cannot bind over a link: it must be the place itself */
+  }
+ return 0;
+}
+
+/** contain_check_one_name - Is the identity of @path new among the @n places already looked at? */
+static int contain_check_one_name(const char *path, struct stat *ids, size_t n)
+{
+ struct stat st;
+ size_t i;
+
+ if (stat(path, &st) != 0)
+  return 0;
+ for (i = 0; i < n; i++)
+  if (ids[i].st_dev == st.st_dev && ids[i].st_ino == st.st_ino)
+   return -1;
+ ids[n] = st;
+ return 1;
+}
+
+/** contain_seen_before - Is the path at @lists[@i]->v[@k] spelled the same earlier in the lists? */
+static int contain_seen_before(const WpeContainList *const *lists, size_t i, size_t k)
+{
+ size_t a, b;
+
+ for (a = 0; a <= i; a++)
+  for (b = 0; b < (a == i ? k : lists[a]->n); b++)
+   if (strcmp(lists[a]->v[b], lists[i]->v[k]) == 0)
+    return 1;
+ return 0;
+}
+
+/** contain_check_once - No two bound paths are the same folder or file under two names. */
+static int contain_check_once(const WpeContainView *v)
+{
+ const WpeContainList *lists[4] = { &v->roots, &v->grants, &v->rw, &v->ro };
+ size_t total = v->roots.n + v->grants.n + v->rw.n + v->ro.n, n = 0, i, k;
+ struct stat *ids = calloc(total ? total : 1, sizeof *ids);
+ int rc = 0, got;
+
+ if (!ids)
+  return -1;
+ for (i = 0; i < 4 && rc == 0; i++)
+  for (k = 0; k < lists[i]->n && rc == 0; k++) {
+   if (contain_seen_before(lists, i, k))
+    continue;                    /* the same string twice is one bind (the read-only one wins) */
+   got = contain_check_one_name(lists[i]->v[k], ids, n);
+   if (got < 0)
+    rc = -1;
+   else
+    n += (size_t)got;
+  }
+ free(ids);
+ return rc;
+}
+
+/** contain_check_masks_bound - Every mask lies inside something that is bound. */
+static int contain_check_masks_bound(const WpeContainView *v)
+{
+ size_t i;
+
+ for (i = 0; i < v->mask_dirs.n; i++)
+  if (!contain_bound_any(v, v->mask_dirs.v[i]))
+   return -1;
+ for (i = 0; i < v->mask_files.n; i++)
+  if (!contain_bound_any(v, v->mask_files.v[i]))
+   return -1;
+ return 0;
+}
+
+/** contain_check_git_entry - A git folder in the workspace has the form its view allows. */
+static int contain_check_git_entry(const WpeContainView *v, const WpeContainProfile *p, const WpeGitEntry *e)
+{
+ int writable = contain_under_any(&v->rw, e->gitdir) && !contain_under_any(&v->ro, e->gitdir);
+ int whole_ro = contain_under_any(&v->ro, e->gitdir);
+
+ if (e->kind == WPE_GIT_LINK)
+  return 0;
+ if (!p->with_git && writable)
+  return -1;                        /* a writable git folder only for a command flagged as git work */
+ return writable || whole_ro ? 0 : -1;
+}
+
+/** contain_check_git - Every git entry of a workspace has one of the two forms, and the writable one only with the flag. */
+static int contain_check_git(const WpeContainView *v, const WpeContainProfile *p)
+{
+ size_t i, k;
+ int rc = 0;
+
+ if (p->view == WPE_CONTAIN_VIEW_GIT)
+  return 0;
+ for (i = 0; i < v->roots.n && rc == 0; i++) {
+  WpeGitScan s;
+
+  if (wpe_git_scan(v->roots.v[i], &s) != 0)
+   return -1;
+  for (k = 0; k < s.n && rc == 0; k++)
+   rc = contain_check_git_entry(v, p, &s.v[k]);
+  wpe_git_scan_free(&s);
+ }
+ return rc;
+}
+
+/** contain_root_overlaid - Is a workspace root shown as an overlay (a private layer) in this view? */
+static int contain_root_overlaid(const WpeContainView *v, const char *root)
+{
+ char real[WPE_PATH_SIZE];
+
+ return realpath(root, real) && contain_overlay_has(v, real);
+}
+
+/**
+ * contain_check_git_form - An editor git's view has the form its profile names.
+ * @v: the view; @p: the profile.
+ *
+ * What the user gets: no git of the editor runs with workspace code and a
+ * writable git folder at once.  In every form each workspace root is
+ * read-only; in the read form no git folder of the workspace is writable
+ * either.  Only the profile's own form sets these (contain_git_place).
+ * Return: 0, or -1 so the start is refused.
+ */
+static int contain_check_git_form(const WpeContainView *v, const WpeContainProfile *p)
+{
+ size_t i, k;
+ int rc = 0;
+
+ if (p->view != WPE_CONTAIN_VIEW_GIT || p->git_form == WPE_CONTAIN_FORM_NONE)
+  return p->view == WPE_CONTAIN_VIEW_GIT ? -1 : 0;      /* a git view with no form is refused */
+ for (i = 0; i < v->roots.n; i++) {
+  WpeGitScan s;
+
+  if (!contain_under_any(&v->ro, v->roots.v[i]))
+   return -1;
+  if (p->git_form == WPE_CONTAIN_FORM_HOOKS && !contain_root_overlaid(v, v->roots.v[i]))
+   return -1;                     /* the hooks write: only into a layer that is dropped */
+  if (p->git_form != WPE_CONTAIN_FORM_READ)
+   continue;
+  if (wpe_git_scan(v->roots.v[i], &s) != 0)
+   return -1;
+  for (k = 0; k < s.n && rc == 0; k++)
+   if (s.v[k].kind != WPE_GIT_LINK && contain_under_any(&v->rw, s.v[k].gitdir) &&
+       !contain_under_any(&v->ro, s.v[k].gitdir))
+    rc = -1;
+  wpe_git_scan_free(&s);
+ }
+ return rc;
+}
+
+/* ---- the writable places of a git view: the six refusals ------------------------------- */
+
+#define CONTAIN_WORD_RW_FOREIGN    "git-rw-foreign"      /* 1: a writable place that is not the room's out/ or git's own data */
+#define CONTAIN_WORD_ROOM_USED     "git-room-used"       /* 2: a room an earlier start had (or none at all) */
+#define CONTAIN_WORD_STORE_RW      "git-store-writable"  /* 3: a store or held room shown, or lying, writable */
+#define CONTAIN_WORD_LAYER_PLACE   "git-layer-place"     /* 4: an overlay layer outside layers/ or under a bound place */
+#define CONTAIN_WORD_ROOM_PAIR     "git-room-pair"       /* 5: a read-only place of a room inside a writable one, or the reverse */
+#define CONTAIN_WORD_HOOKS_INPUT   "git-hooks-input"     /* 6: in the hooks form, a read-only place of the editor's that is not its input */
+#define CONTAIN_ROOM_IN            "in"
+#define CONTAIN_ROOM_OUT           "out"
+
+static const char *contain_refusal_word = "";
+
+/** contain_refuse - Say which check refused the view, and refuse it. */
+static int contain_refuse(const char *word)
+{
+ contain_refusal_word = word;
+ return -1;
+}
+
+/** wpe_contain_refusal_word - See we_contain.h. */
+const char *wpe_contain_refusal_word(void)
+{
+ return contain_refusal_word;
+}
+
+/** contain_is_room_part - Is @path the room's folder named @part (in, out)? */
+static int contain_is_room_part(const WpeContainView *v, const char *path, const char *part)
+{
+ char want[WPE_PATH_SIZE];
+
+ return wpe_path_join(want, sizeof want, v->room, part) == 0 && strcmp(want, path) == 0;
+}
+
+/** contain_rooms_folder_of - The folder that holds the view's room (and the others), or "" . */
+static void contain_rooms_folder_of(const WpeContainView *v, char *out, size_t n)
+{
+ char *slash;
+
+ if (wpe_path_copy(out, n, v->room) != 0 || !(slash = strrchr(out, '/')) || slash == out) {
+  out[0] = '\0';
+  return;
+ }
+ *slash = '\0';
+}
+
+/** contain_rw_is_git_data - Does @entry lie in a git folder of a workspace root (where git keeps its data)? */
+static int contain_rw_is_git_data(const WpeContainView *v, const char *entry)
+{
+ char top[WPE_PATH_SIZE], gitdir[WPE_PATH_SIZE], common[WPE_PATH_SIZE];
+ size_t i;
+
+ for (i = 0; i < v->roots.n; i++)
+  if (contain_git_repo_find(v->roots.v[i], top, gitdir, common, sizeof top) &&
+      (contain_inside(entry, gitdir) || contain_inside(entry, common)))
+   return 1;
+ return 0;
+}
+
+/** contain_check_rw_places - 1: every writable place is the room's out/ or a git folder's data. */
+static int contain_check_rw_places(const WpeContainView *v)
+{
+ size_t i;
+
+ for (i = 0; i < v->rw.n; i++)
+  if (!contain_is_room_part(v, v->rw.v[i], CONTAIN_ROOM_OUT) && !contain_rw_is_git_data(v, v->rw.v[i]))
+   return contain_refuse(CONTAIN_WORD_RW_FOREIGN);
+ return 0;
+}
+
+/** contain_check_room_unused - 2: the view has a room, and no earlier start was given it. */
+static int contain_check_room_unused(const WpeContainView *v)
+{
+ return v->room[0] && !v->room_used_before ? 0 : contain_refuse(CONTAIN_WORD_ROOM_USED);
+}
+
+/** contain_check_rooms_not_writable - 3: no store or held room is writable, or inside, or above, a writable place. */
+static int contain_check_rooms_not_writable(const WpeContainView *v)
+{
+ size_t i, k;
+
+ for (i = 0; i < v->rooms_ro.n; i++)
+  for (k = 0; k < v->rw.n; k++)
+   if (contain_inside(v->rw.v[k], v->rooms_ro.v[i]) || contain_inside(v->rooms_ro.v[i], v->rw.v[k]))
+    return contain_refuse(CONTAIN_WORD_STORE_RW);
+ return 0;
+}
+
+/** contain_check_layers - 4: every overlay layer is inside the room's layers/ and under no bound place. */
+static int contain_check_layers(const WpeContainView *v)
+{
+ const WpeContainList *both[2] = { &v->overlay_uppers, &v->overlay_works };
+ char layers[WPE_PATH_SIZE];
+ size_t i, k;
+
+ if (wpe_path_join(layers, sizeof layers, v->room, CONTAIN_ROOM_LAYERS) != 0)
+  return contain_refuse(CONTAIN_WORD_LAYER_PLACE);
+ for (i = 0; i < 2; i++)
+  for (k = 0; k < both[i]->n; k++)
+   if (!contain_inside(both[i]->v[k], layers) || contain_under_any(&v->rw, both[i]->v[k]) ||
+       contain_under_any(&v->ro, both[i]->v[k]) || contain_under_any(&v->roots, both[i]->v[k]))
+    return contain_refuse(CONTAIN_WORD_LAYER_PLACE);
+ return 0;
+}
+
+/**
+ * contain_check_room_pairs - 5: among the places of the rooms folder, none lies inside one of the
+ * other mode (the bind that is deeper wins, so such a pair would change what a mode means).
+ */
+static int contain_check_room_pairs(const WpeContainView *v)
+{
+ char folder[WPE_PATH_SIZE];
+ size_t i, k;
+
+ contain_rooms_folder_of(v, folder, sizeof folder);
+ for (i = 0; folder[0] && i < v->rw.n; i++)
+  for (k = 0; k < v->ro.n; k++)
+   if (contain_inside(v->rw.v[i], folder) && contain_inside(v->ro.v[k], folder) &&
+       strcmp(v->rw.v[i], v->ro.v[k]) != 0 &&
+       (contain_inside(v->rw.v[i], v->ro.v[k]) || contain_inside(v->ro.v[k], v->rw.v[i])))
+    return contain_refuse(CONTAIN_WORD_ROOM_PAIR);
+ return 0;
+}
+
+/** contain_held_in_is - Is @path the `in/` of one of the held rooms the view was given? */
+static int contain_held_in_is(const WpeContainView *v, const char *path)
+{
+ char want[WPE_PATH_SIZE];
+ size_t i;
+
+ for (i = 0; i < v->rooms_ro.n; i++)
+  if (wpe_path_join(want, sizeof want, v->rooms_ro.v[i], CONTAIN_ROOM_IN) == 0 && strcmp(want, path) == 0)
+   return 1;
+ return 0;
+}
+
+/** contain_check_hooks_inputs - 6: in the hooks form the editor's own read-only places are its input and a held room's input. */
+static int contain_check_hooks_inputs(const WpeContainView *v, const WpeContainProfile *p)
+{
+ char folder[WPE_PATH_SIZE];
+ size_t i;
+
+ if (p->git_form != WPE_CONTAIN_FORM_HOOKS)
+  return 0;
+ contain_rooms_folder_of(v, folder, sizeof folder);
+ for (i = 0; folder[0] && i < v->ro.n; i++)
+  if (contain_inside(v->ro.v[i], folder) && !contain_is_room_part(v, v->ro.v[i], CONTAIN_ROOM_IN) &&
+      !contain_held_in_is(v, v->ro.v[i]))
+   return contain_refuse(CONTAIN_WORD_HOOKS_INPUT);
+ return 0;
+}
+
+/**
+ * contain_check_git_writable - A contained git of the editor writes one folder of its own: its room's out/.
+ * @v: the view; @p: the profile.
+ *
+ * What the user gets: nothing a git start (or a hook it runs) writes can be found again by a
+ * later start as something the editor made, because the places the editor trusts are never
+ * writable in the view of a start that runs workspace code.  Six refusals, each with its word
+ * (wpe_contain_refusal_word).  Return: 0, or -1 so the start is refused.
+ */
+static int contain_check_git_writable(const WpeContainView *v, const WpeContainProfile *p)
+{
+ contain_refusal_word = "";
+ if (p->view != WPE_CONTAIN_VIEW_GIT)
+  return 0;
+ return contain_check_room_unused(v) || contain_check_rw_places(v) || contain_check_rooms_not_writable(v) ||
+        contain_check_layers(v) || contain_check_room_pairs(v) || contain_check_hooks_inputs(v, p) ? -1 : 0;
+}
+
+/** wpe_contain_view_check_git_writable - See we_contain.h. */
+int wpe_contain_view_check_git_writable(const WpeContainView *v, const WpeContainProfile *p)
+{
+ return contain_check_git_writable(v, p);
+}
+
+/**
+ * contain_check_state_hidden - The editor's state folder is not visible in the view.
+ * @v: the view.
+ *
+ * What the user gets: the record of a running command and the things set
+ * aside live in the state folder, so a command that could see it could
+ * rewrite the record or take back what was set aside.  contain_mask_add
+ * leaves a state folder unmasked when it holds a place the view binds (a
+ * workspace below it); such a view is refused instead of shown.
+ * Return: 0, or -1 when the folder is bound, or holds something bound, and no mask hides it.
+ */
+static int contain_check_state_hidden(const WpeContainView *v)
+{
+ char real[WPE_PATH_SIZE];
+ size_t i;
+
+ if (!contain_state[0] || !realpath(contain_state, real))
+  return 0;
+ if (!contain_bound_under(v, real) && !contain_bound_holds(v, real))
+  return 0;
+ for (i = 0; i < v->mask_dirs.n; i++)
+  if (strcmp(v->mask_dirs.v[i], real) == 0)
+   return 0;
+ return -1;
+}
+
+/** contain_check_sockets - A socket is bound only for the commit that signs. */
+static int contain_check_sockets(const WpeContainView *v, const WpeContainProfile *p)
+{
+ return v->sockets.n == 0 || p->signing != WPE_CONTAIN_SIGN_NONE ? 0 : -1;
+}
+
+/**
+ * contain_view_check - The last word on a view before it is used.
+ * @v: the view; @p: the profile it was made for.
+ *
+ * No place shown may be "/" or the home or a folder above it (it would show
+ * what the empty home hides); no bind destination is a link; no folder or file
+ * is bound under two names; every mask hides something bound; every git
+ * folder of the workspace has one of its two forms, the writable one only for
+ * a command flagged as git work; a socket is bound only for a signing commit.
+ * Return: 0, or -1 so the start is refused.
+ */
+static int contain_view_check(const WpeContainView *v, const WpeContainProfile *p)
+{
+ return contain_check_place_names(v) || contain_check_once(v) || contain_check_masks_bound(v) ||
+        contain_check_state_hidden(v) || contain_check_git(v, p) || contain_check_git_form(v, p) ||
+        contain_check_git_writable(v, p) || contain_check_sockets(v, p) ? -1 : 0;
+}
+
+/* ---- the sandbox's own entries of the environment ------------------------------- */
+
+/* What a command in namespaces is told about its own /tmp: the temporary folder
+   and the caches of the toolchains that would otherwise write below the empty
+   home. */
+static const char *const contain_sandbox_env[] = {
+ "TMPDIR=/tmp", "GOCACHE=/tmp/go-build", "XDG_CACHE_HOME=/tmp/xdg-cache",
+ "GIT_NO_REPLACE_OBJECTS=1", "GIT_OPTIONAL_LOCKS=0", NULL
+};
+
+/* What every git of the checkpoint and the review is told, whatever its
+   repository's config says: no hook runs (a hook a model planted would
+   otherwise run at the user's `c`, and `git commit` runs hooks of its own),
+   and no file system monitor program is started. */
+static const char *const contain_git_env[] = {
+ "GIT_CONFIG_COUNT=5",
+ "GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0=/dev/null",
+ "GIT_CONFIG_KEY_1=core.fsmonitor", "GIT_CONFIG_VALUE_1=false",
+ "GIT_CONFIG_KEY_2=gc.pruneExpire", "GIT_CONFIG_VALUE_2=never",
+ "GIT_CONFIG_KEY_3=gc.reflogExpire", "GIT_CONFIG_VALUE_3=never",
+ "GIT_CONFIG_KEY_4=gc.reflogExpireUnreachable", "GIT_CONFIG_VALUE_4=never",
+ "GIT_NO_REPLACE_OBJECTS=1", NULL
+};
+
+/* The same, for a run that changed an attributes file or a filter setting: the
+   attributes come from an empty tree, and no global attributes file is read
+   (the system one is switched off by its own variable below). */
+static const char *const contain_git_env_no_attrs[] = {
+ "GIT_CONFIG_COUNT=6",
+ "GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0=/dev/null",
+ "GIT_CONFIG_KEY_1=core.fsmonitor", "GIT_CONFIG_VALUE_1=false",
+ "GIT_CONFIG_KEY_2=gc.pruneExpire", "GIT_CONFIG_VALUE_2=never",
+ "GIT_CONFIG_KEY_3=gc.reflogExpire", "GIT_CONFIG_VALUE_3=never",
+ "GIT_CONFIG_KEY_4=gc.reflogExpireUnreachable", "GIT_CONFIG_VALUE_4=never",
+ "GIT_CONFIG_KEY_5=core.attributesFile", "GIT_CONFIG_VALUE_5=/dev/null",
+ "GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904", "GIT_ATTR_NOSYSTEM=1",
+ "GIT_NO_REPLACE_OBJECTS=1", NULL
+};
+
+/* The same two lists without the hooks override, for the hooks form alone: the
+   user's hooks run in a private copy of the workspace and the git folder. */
+static const char *const contain_git_env_hooks[] = {
+ "GIT_CONFIG_COUNT=4",
+ "GIT_CONFIG_KEY_0=core.fsmonitor", "GIT_CONFIG_VALUE_0=false",
+ "GIT_CONFIG_KEY_1=gc.pruneExpire", "GIT_CONFIG_VALUE_1=never",
+ "GIT_CONFIG_KEY_2=gc.reflogExpire", "GIT_CONFIG_VALUE_2=never",
+ "GIT_CONFIG_KEY_3=gc.reflogExpireUnreachable", "GIT_CONFIG_VALUE_3=never",
+ "GIT_NO_REPLACE_OBJECTS=1", NULL
+};
+static const char *const contain_git_env_no_attrs_hooks[] = {
+ "GIT_CONFIG_COUNT=5",
+ "GIT_CONFIG_KEY_0=core.fsmonitor", "GIT_CONFIG_VALUE_0=false",
+ "GIT_CONFIG_KEY_1=gc.pruneExpire", "GIT_CONFIG_VALUE_1=never",
+ "GIT_CONFIG_KEY_2=gc.reflogExpire", "GIT_CONFIG_VALUE_2=never",
+ "GIT_CONFIG_KEY_3=gc.reflogExpireUnreachable", "GIT_CONFIG_VALUE_3=never",
+ "GIT_CONFIG_KEY_4=core.attributesFile", "GIT_CONFIG_VALUE_4=/dev/null",
+ "GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904", "GIT_ATTR_NOSYSTEM=1",
+ "GIT_NO_REPLACE_OBJECTS=1", NULL
+};
+
+/* Set by the review when the run changed what steers the editor's git; see
+   wpe_contain_git_attrs_ignore. */
+static int contain_git_attrs_off;
+
+/** wpe_contain_git_attrs_ignore - See we_contain.h. */
+void wpe_contain_git_attrs_ignore(int on)
+{
+ contain_git_attrs_off = on != 0;
+}
+
+/** wpe_contain_git_noattr_words - See we_contain.h. */
+const char *wpe_contain_git_noattr_words(void)
+{
+ return "GIT_ATTR_SOURCE=\"$ET\" GIT_ATTR_NOSYSTEM=1 ";
+}
+
+/** wpe_contain_git_attrs_ignored - See we_contain.h. */
+int wpe_contain_git_attrs_ignored(void)
+{
+ return contain_git_attrs_off;
+}
+
+/** wpe_contain_git_diff_flags - See we_contain.h. */
+const char *wpe_contain_git_diff_flags(void)
+{
+ return contain_git_attrs_off ? "--no-ext-diff --no-textconv" : "";
+}
+
+/**
+ * contain_git_view_env - The list a git of the editor is told.
+ * @p: the profile.
+ *
+ * The plain one, or the one for a run that steered git; and, for the hooks
+ * form alone, the one that leaves the user's hooks to run (in their private
+ * copy).  A read, a checkpoint, a question and the commit itself never run a
+ * hook.
+ */
+static const char *const *contain_git_view_env(const WpeContainProfile *p)
+{
+ int hooks = p->git_form == WPE_CONTAIN_FORM_HOOKS;
+
+ if (contain_git_attrs_off)
+  return hooks ? contain_git_env_no_attrs_hooks : contain_git_env_no_attrs;
+ return hooks ? contain_git_env_hooks : contain_git_env;
+}
+
+/* What a git that is asked what the user's git reads and runs is told: no
+   override of the hooks folder (git would then answer /dev/null), and no
+   monitor program, nothing else. */
+static const char *const contain_git_facts_env[] = {
+ "GIT_CONFIG_COUNT=1",
+ "GIT_CONFIG_KEY_0=core.fsmonitor", "GIT_CONFIG_VALUE_0=false",
+ "GIT_NO_REPLACE_OBJECTS=1", NULL
+};
+
+/* What a command in namespaces that is git work is told besides: git never
+   prunes objects or reflogs inside the sandbox (a deleted commit stays
+   reachable for the review's undo), and runs no hook of the repository. */
+static const char *const contain_git_work_env[] = {
+ "GIT_CONFIG_COUNT=5",
+ "GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0=/dev/null",
+ "GIT_CONFIG_KEY_1=core.fsmonitor", "GIT_CONFIG_VALUE_1=false",
+ "GIT_CONFIG_KEY_2=gc.pruneExpire", "GIT_CONFIG_VALUE_2=never",
+ "GIT_CONFIG_KEY_3=gc.reflogExpire", "GIT_CONFIG_VALUE_3=never",
+ "GIT_CONFIG_KEY_4=gc.reflogExpireUnreachable", "GIT_CONFIG_VALUE_4=never", NULL
+};
+#define CONTAIN_GIT_DIR_ENTRY "GIT_DIR=%s"
+#define CONTAIN_GIT_TREE_ENTRY "GIT_WORK_TREE=%s"
+
+/** contain_env_append_list - Append every entry of a fixed list; -1 out of memory. */
+static int contain_env_append_list(char **vec, size_t *n, const char *const *entries)
+{
+ int i;
+
+ for (i = 0; entries[i]; i++)
+  if (contain_env_append(vec, n, entries[i]) != 0)
+   return -1;
+ return 0;
+}
+
+/** contain_env_append_format - Append "NAME=value" made from @fmt and @value. */
+static int contain_env_append_format(char **vec, size_t *n, const char *fmt, const char *value)
+{
+ char entry[WPE_PATH_SIZE + 32];
+
+ if (WPE_FMT_WHOLE(entry, fmt, value) != WPE_FMT_OK)
+  return 0;   /* a place too long to name is not named: git then looks for itself */
+ return contain_env_append(vec, n, entry);
+}
+
+/**
+ * contain_env_add_repo - Tell a sandboxed git where its repository is.
+ * @workspace: where the command works.
+ *
+ * The sandbox shows the workspace and the repository's own folders but not
+ * the folders between them, so git cannot find a `.git` above the workspace
+ * by looking upward.  A workspace inside a repository is told its git folder
+ * and its work tree; one that holds the repository itself finds it as usual.
+ */
+static int contain_env_add_repo(char **vec, size_t *n, const char *workspace)
+{
+ char top[WPE_PATH_SIZE], gitdir[WPE_PATH_SIZE], common[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+
+ if (!workspace || !realpath(workspace, real))
+  return 0;
+ if (!contain_git_repo_find(real, top, gitdir, common, sizeof top) || strcmp(top, real) == 0)
+  return 0;
+ if (contain_env_append_format(vec, n, CONTAIN_GIT_DIR_ENTRY, gitdir) != 0)
+  return -1;
+ return contain_env_append_format(vec, n, CONTAIN_GIT_TREE_ENTRY, top);
+}
+
+/**
+ * contain_plan_env_add - Add one entry to the environment of a plan that is made.
+ * @plan: the plan, its vector made; @entry: the text, copied.  Return: 0, or -1 out of memory.
+ */
+static int contain_plan_env_add(WpeContainPlan *plan, const char *entry)
+{
+ size_t n = 0;
+ char **bigger;
+ char *copy = strdup(entry);
+
+ if (!copy)
+  return -1;
+ while (plan->vec[n])
+  n++;
+ bigger = realloc(plan->vec, (n + 2) * sizeof *bigger);
+ if (!bigger) {
+  free(copy);
+  return -1;
+ }
+ bigger[n] = copy;
+ bigger[n + 1] = NULL;
+ plan->vec = bigger;
+ plan->child.envp = bigger;
+ return 0;
+}
+
+/**
+ * contain_plan_env_hook_caches - Tell the hooks where each cache that was shown to them is.
+ * @plan: the plan; @v: the view that was made for it.  Return: 0, or -1 out of memory.
+ *
+ * Inside the sandbox the home is empty and the XDG cache base is elsewhere, so the manager would look in
+ * the wrong place; the variable carries the host path the overlay is shown at.  Only a cache the view
+ * shows is named: one predicate (the place gate, in contain_hook_caches_show) decides both.
+ */
+static int contain_plan_env_hook_caches(WpeContainPlan *plan, const WpeContainView *v)
+{
+ const ContainHookCache *c;
+ char host[WPE_PATH_SIZE], real[WPE_PATH_SIZE], entry[WPE_PATH_SIZE + 64];
+
+ for (c = contain_hook_caches; c->name; c++) {
+  if (!(v->hook_caches & (1u << (c - contain_hook_caches))))
+   continue;
+  if (!contain_hook_cache_host(c, host, sizeof host) || !realpath(host, real))
+   continue;
+  if (WPE_FMT_WHOLE(entry, "%s=%s", c->env, real) != WPE_FMT_OK)
+   continue;                    /* a place too long to name is not named */
+  if (contain_plan_env_add(plan, entry) != 0)
+   return -1;
+ }
+ return 0;
+}
+
+/**
+ * contain_env_add_extras - The entries the owner makes up for a profile.
+ * @vec, @n: the vector under construction; @p: the profile; @workspace: where
+ * the command works; @in_sandbox: it runs in namespaces.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_env_add_extras(char **vec, size_t *n, const WpeContainProfile *p,
+                                  const char *workspace, int in_sandbox)
+{
+ if (in_sandbox && contain_env_append_list(vec, n, contain_sandbox_env) != 0)
+  return -1;
+ if (in_sandbox && p->with_git && p->view != WPE_CONTAIN_VIEW_GIT &&
+     contain_env_append_list(vec, n, contain_git_work_env) != 0)
+  return -1;
+ if (p->view != WPE_CONTAIN_VIEW_GIT)
+  return 0;
+ if (contain_env_append_list(vec, n, p->facts ? contain_git_facts_env : contain_git_view_env(p)) != 0)
+  return -1;
+ return in_sandbox ? contain_env_add_repo(vec, n, workspace) : 0;
+}
+
 /* ---- the report ----------------------------------------------------------- */
 
 /* What a list entry needs besides its own bytes: the comma before it. */
@@ -965,16 +3921,214 @@ static void contain_collect_pass(WpeContainReport *r)
 }
 
 /**
+ * contain_in_namespaces - Does @p's command run in namespaces on this system?
+ * @p: the profile; @sys: what the system gives.
+ * Return: 1 when the profile has a view, the mode allows it and bwrap works.
+ * Off is the environment and the limits alone.
+ */
+static int contain_in_namespaces(const WpeContainProfile *p, const WpeContainSystem *sys)
+{
+ return p->view != WPE_CONTAIN_VIEW_NONE && wpe_contain_mode() != WPE_CONTAIN_MODE_OFF &&
+        sys->namespaces;
+}
+
+/**
+ * contain_net_in_force - The network a profile really gets: the open network
+ * needs pasta and the helper (pasta cannot start its command once
+ * no_new_privs is set on it, so the helper sets the flag on the command
+ * instead), and without them the command gets none (loopback only), never the
+ * host's.
+ */
+static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSystem *sys)
+{
+ if (p->net == WPE_CONTAIN_NET_OPEN && sys->pasta && sys->supervised)
+  return WPE_CONTAIN_NET_OPEN;
+ return WPE_CONTAIN_NET_OFF;
+}
+
+/* The resolver file the system's name servers are read from. */
+#define CONTAIN_RESOLV_FILE "/etc/resolv.conf"
+#define CONTAIN_RESOLV_KEY  "nameserver"
+
+/** contain_in_blackholed_range - Is the IPv4 address @text inside a range the open network blackholes? */
+static int contain_in_blackholed_range(const char *text)
+{
+ unsigned a, b, c, d;
+
+ if (sscanf(text, "%u.%u.%u.%u", &a, &b, &c, &d) != 4 || a > 255 || b > 255)
+  return 0;
+ return a == 0 || a == 10 || a == 127 || (a == 100 && b >= 64 && b <= 127) ||
+        (a == 169 && b == 254) || (a == 172 && b >= 16 && b <= 31) ||
+        (a == 192 && b == 168) || (a == 198 && (b == 18 || b == 19)) ||
+        (a == 192 && b == 0 && c == 0);
+}
+
+/**
+ * wpe_contain_dns_blocked - Would a lookup fail inside a command on the open network?
+ * @server, @n: receive the first name server when so.
+ *
+ * Names resolve only when some name server of the system lies outside the
+ * blackholed ranges.  systemd-resolved (127.0.0.53), a router on the LAN and
+ * a Tailscale resolver (100.100.100.100) are all inside them.  A name server
+ * that is not IPv4 is not counted (the sandbox has only IPv4).
+ * Return: 1 when every IPv4 name server is blocked (and there is one).
+ */
+int wpe_contain_dns_blocked(char *server, size_t n)
+{
+ FILE *fp = fopen(CONTAIN_RESOLV_FILE, "r");
+ char line[256], first[64] = "";
+ int total = 0, blocked = 0;
+
+ if (!fp)
+  return 0;
+ while (fgets(line, sizeof line, fp)) {
+  char key[32], addr[64];
+
+  if (sscanf(line, "%31s %63s", key, addr) != 2 || strcmp(key, CONTAIN_RESOLV_KEY) != 0)
+   continue;
+  if (strchr(addr, ':'))
+   continue;
+  total++;
+  if (contain_in_blackholed_range(addr)) {
+   blocked++;
+   if (!first[0])
+    contain_path_set(first, sizeof first, addr);
+  }
+ }
+ fclose(fp);
+ if (total == 0 || blocked != total)
+  return 0;
+ if (server && n)
+  contain_path_set(server, n, first);
+ return 1;
+}
+
+/** ContainGitFacts - What one scan of the workspace says about git work there. */
+typedef struct { int outer, partial, reftable; } ContainGitFacts;
+
+/** contain_git_facts - Scan the workspace once: is it inside a bigger repository, was the scan partial, does a repository keep refs in reftable? */
+static ContainGitFacts contain_git_facts(const char *workspace)
+{
+ char here[WPE_PATH_SIZE];
+ ContainGitFacts f = { 0, 0, 0 };
+ WpeGitScan s;
+ size_t i;
+
+ if (!workspace && !(workspace = getcwd(here, sizeof here)))
+  return f;
+ if (wpe_git_scan(workspace, &s) != 0)
+  return f;
+ f.partial = s.partial;
+ for (i = 0; i < s.n; i++) {
+  if (s.v[i].outside && s.v[i].kind != WPE_GIT_LINK)
+   f.outer = 1;
+  if (s.v[i].reftable)
+   f.reftable = 1;
+ }
+ wpe_git_scan_free(&s);
+ return f;
+}
+
+/**
+ * wpe_contain_in_outer_repo - Is the workspace inside a bigger repository?
+ * @workspace: the folder, or NULL for the editor's own.
+ *
+ * Such a workspace is shown without the files of the repository outside it,
+ * so a `git add -A`, `commit -a` or `stash` there would record them as
+ * deleted.  Git work is refused until the outside deletions are accounted for.
+ * Return: 1 when the repository git would use lies above the workspace.
+ */
+int wpe_contain_in_outer_repo(const char *workspace)
+{
+ return contain_git_facts(workspace).outer;
+}
+
+/** wpe_contain_git_work_refusal - See we_contain.h. */
+const char *wpe_contain_git_work_refusal(const char *workspace)
+{
+ ContainGitFacts f;
+
+ if (!contain_state[0])
+  return WPE_CONTAIN_NO_STATE_REFUSAL;    /* the record of the command, and what is set aside, have no place to go */
+ f = contain_git_facts(workspace);
+ if (f.partial)
+  return WPE_CONTAIN_PARTIAL_REFUSAL;
+ if (f.reftable)
+  return WPE_CONTAIN_REFTABLE_REFUSAL;
+ if (f.outer)
+  return WPE_CONTAIN_OUTER_REPO_REFUSAL;
+ return NULL;
+}
+
+/** wpe_contain_git_scan_partial - See we_contain.h. */
+int wpe_contain_git_scan_partial(const char *workspace)
+{
+ return contain_git_facts(workspace).partial;
+}
+
+/** wpe_contain_dns_line - See we_contain.h. */
+const char *wpe_contain_dns_line(char *buf, size_t n)
+{
+ char server[48];
+
+ if (!wpe_contain_dns_blocked(server, sizeof server))
+  return NULL;
+ wpe_fmt_shown(buf, n, "[AI] web is on, but this system's name server (%s) is in a range the sandbox "
+               "blocks: names do not resolve inside commands, numeric addresses do.", server);
+ return buf;
+}
+
+/**
+ * contain_report_git - What the report says about git: rw (git work), ro (a
+ * repository is read-only as a whole), or protected(partial) when the scan
+ * could not look at everything, so repositories beyond what it saw are not
+ * protected and git work is refused.
+ */
+static void contain_report_git(const WpeContainProfile *p, WpeContainReport *r)
+{
+ if (wpe_contain_git_work_refusal(NULL) != NULL)
+  r->git = wpe_contain_git_scan_partial(NULL) ? "protected(partial)" : "ro";
+ else
+  r->git = p->with_git ? "rw" : "ro";
+}
+
+/** contain_report_namespaces - The report of a command held in namespaces. */
+static void contain_report_namespaces(const WpeContainProfile *p, const WpeContainSystem *sys,
+                                      WpeContainReport *r)
+{
+ r->fs = "namespaces";
+ r->net = contain_net_in_force(p, sys) == WPE_CONTAIN_NET_OPEN ? "open" : "off";
+ r->ipc = "netns";
+ r->pid = sys->supervised ? "ns" : "ns(unsupervised)";
+ r->credentials = "none";
+ r->held = 1;
+ contain_report_git(p, r);
+ if (r->net[0] == 'o' && r->net[1] == 'p') {
+  char server[48];
+
+  if (wpe_contain_dns_blocked(server, sizeof server))
+   WPE_FMT_SHOWN(r->dns, "blocked(%s)", server);
+ }
+}
+
+/**
  * wpe_contain_report - What @p holds on this system.
  * @p: the profile; @r: receives it.
  *
- * Today the environment, the file-size limit and (where the system has it)
- * no_new_privs.  The file system view, the network, the processes and the
- * desktop are not held, and the report says so.
+ * A tool, hook or git command in namespaces: its files are the system, the
+ * workspace and what the user granted, its home is empty, its processes and
+ * its sockets are its own, and its network is off or the open one with the
+ * host and the LAN blackholed.  Anything else (an engine, a system without
+ * bwrap, the mode Off) holds the environment, the file-size limit and, where
+ * the system has it, no_new_privs, and the report says what is not held.
  */
 void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r)
 {
+ WpeContainSystem sys;
+ const char *forced = getenv(WPE_CONTAIN_ENV_FORCE);
+
  memset(r, 0, sizeof *r);
+ wpe_contain_system(&sys);
  r->fs = "none";
  r->net = "uncontrolled";
  r->ipc = "none";
@@ -987,8 +4141,13 @@ void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r)
   r->privs = "nonewprivs";
 #endif
  r->credentials = (p->engine == WPE_CONTAIN_ENGINE_NONE) ? "reachable(files)" : "inside(env)";
+ if (contain_in_namespaces(p, &sys))
+  contain_report_namespaces(p, &sys, r);
+ else if (p->view != WPE_CONTAIN_VIEW_NONE && wpe_contain_mode() != WPE_CONTAIN_MODE_OFF)
+  WPE_FMT_SHOWN(r->why, "%s", sys.why);
+ if (forced && *forced)
+  WPE_FMT_SHOWN(r->forced, "%s", forced);
  contain_collect_pass(r);
- r->held = 0;
 }
 
 /**
@@ -1003,47 +4162,113 @@ void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n)
  wpe_contain_report(p, &r);
  snprintf(env, sizeof env, "whitelist%s%s%s%s%s", r.pass[0] ? "+pass:" : "", r.pass,
           r.refused[0] ? " (refused:" : "", r.refused, r.refused[0] ? ")" : "");
- snprintf(buf, n, "fs=%s net=%s ipc=%s pid=%s env=%s privs=%s landlock=%s seccomp=%s credentials=%s",
-          r.fs, r.net, r.ipc, r.pid, env, r.privs, r.landlock, r.seccomp, r.credentials);
+ snprintf(buf, n, "fs=%s net=%s ipc=%s pid=%s env=%s privs=%s landlock=%s seccomp=%s credentials=%s%s%s%s%s%s%s",
+          r.fs, r.net, r.ipc, r.pid, env, r.privs, r.landlock, r.seccomp, r.credentials,
+          r.git && r.git[0] ? " git=" : "", r.git ? r.git : "",
+          r.dns[0] ? " dns=" : "", r.dns, r.forced[0] ? " forced=" : "", r.forced);
 }
 
 /**
  * wpe_contain_word - The word the pane header carries for the containment.
+ * @engine: 1 when the backend in use starts an engine (the claude CLI or a
+ * hosted engine), whose profile is not held in namespaces yet.
  *
- * UNCONTAINED while the files and the network are not held, which is every
- * system today: the header never says "contained" for a start that can still
- * read the user's files and use the network.
+ * "UNCONTAINED" while the commands the assistant runs can still read the
+ * user's files and use the network; "contained (partial)" when they are held
+ * and the engine in use is not; "contained" when everything in use is held.
  */
-const char *wpe_contain_word(void)
+const char *wpe_contain_word(int engine)
 {
  WpeContainReport r;
 
  wpe_contain_report(&wpe_contain_tool, &r);
- return r.held ? "contained" : "UNCONTAINED";
+ if (!r.held)
+  return "UNCONTAINED";
+ if (!engine)
+  return "contained";
+ wpe_contain_report(&wpe_contain_cli_text, &r);
+ return r.held ? "contained" : "contained (partial)";
 }
 
+/* The honest sentence for a system whose commands are not held: what is held
+   and what is not.  A system that says why (no bubblewrap, a refused user
+   namespace) says it after. */
 #define CONTAIN_NOTICE_TAIL \
  "; held today: the environment and the limits; NOT held: the files you can read, the network, " \
  "other processes, the desktop"
+#define CONTAIN_NOTICE_WHY " (%s)"
+/* The sentence for an engine on a system whose commands are held. */
+#define CONTAIN_NOTICE_ENGINE \
+ "[AI] containment on this system: your commands run in a sandbox (%s); the engine itself " \
+ "(the claude CLI or the hosted engine) is NOT held yet: it runs with the files you can read " \
+ "and your network"
+
+/**
+ * contain_notice_for_commands - The honest line for commands that are not held.
+ * @buf, @n: where it goes.
+ */
+static void contain_notice_for_commands(char *buf, size_t n)
+{
+ char line[400];
+ WpeContainReport r;
+ WpeFmtText text;
+
+ wpe_contain_report_line(&wpe_contain_tool, line, sizeof line);
+ wpe_contain_report(&wpe_contain_tool, &r);
+ wpe_fmt_begin_shown(&text, buf, n);
+ wpe_fmt_add(&text, "[AI] containment on this system: %s%s", line, CONTAIN_NOTICE_TAIL);
+ if (r.why[0])
+  wpe_fmt_add(&text, CONTAIN_NOTICE_WHY, r.why);
+ if (wpe_fmt_end(&text, NULL) == WPE_FMT_FAILED && n)
+  buf[0] = '\0';
+}
 
 /**
  * wpe_contain_notice_once - The sentence for the first command of a session.
- * @buf, @n: where it goes.
+ * @buf, @n: where it goes; @engine: the backend in use starts an engine.
  *
- * Says what the assistant's commands still reach on this system, in the words
- * the user needs before trusting the dial: it is the honest line the
- * containment owes.  Returned once per session.
- * Return: @buf, or NULL when the session already said it.
+ * Says what the assistant's commands, or its engine, still reach on this
+ * system, in the words the user needs before trusting the dial: it is the
+ * honest line the containment owes.  Nothing is said when everything in use is
+ * held (the status flash says what is held then).  Returned once per session.
+ * Return: @buf, or NULL when the session already said it or there is nothing to say.
  */
-const char *wpe_contain_notice_once(char *buf, size_t n)
+const char *wpe_contain_notice_once(char *buf, size_t n, int engine)
 {
  char line[400];
+ WpeContainReport tool, cli;
 
  if (contain_notice_said)
   return NULL;
+ wpe_contain_report(&wpe_contain_tool, &tool);
+ wpe_contain_report(&wpe_contain_cli_text, &cli);
+ if (tool.held && (!engine || cli.held))
+  return NULL;
  contain_notice_said = 1;
+ if (!tool.held) {
+  contain_notice_for_commands(buf, n);
+  return buf;
+ }
  wpe_contain_report_line(&wpe_contain_tool, line, sizeof line);
- snprintf(buf, n, "[AI] containment on this system: %s%s", line, CONTAIN_NOTICE_TAIL);
+ snprintf(buf, n, CONTAIN_NOTICE_ENGINE, line);
+ return buf;
+}
+
+/**
+ * wpe_contain_flash_line - What the status row says at the first command of a
+ * session whose commands are held.
+ * @buf, @n: where it goes; @web: the web switch is on, so the commands get the
+ * open network.
+ * Return: @buf ("contained: namespaces, net off"), or NULL when they are not held.
+ */
+const char *wpe_contain_flash_line(char *buf, size_t n, int web)
+{
+ WpeContainReport r;
+
+ wpe_contain_report(web ? &wpe_contain_tool_web : &wpe_contain_tool, &r);
+ if (!r.held)
+  return NULL;
+ wpe_fmt_shown(buf, n, "contained: %s, net %s", r.fs, r.net);
  return buf;
 }
 
@@ -1121,6 +4346,8 @@ static int contain_strict_refuses(const WpeContainProfile *p)
 
  if (wpe_contain_mode() != WPE_CONTAIN_MODE_STRICT)
   return 0;
+ if (p->facts == WPE_CONTAIN_FACTS_USER)
+  p = &wpe_contain_git_facts;      /* the listing of the user's own config files runs outside the sandbox on purpose (it reads data, nothing runs): Strict judges it by what the contained question next to it needs */
  wpe_contain_report(p, &r);
  return !r.held;
 }
@@ -1165,6 +4392,68 @@ static unsigned long long contain_fsize_clamped(unsigned long long wanted)
 }
 
 /**
+ * contain_program_vector - The command as the sandbox runs it: the start's
+ * own words, the program as the owner resolved it.
+ * @plan: the plan (its resolved program); @spec: the start.
+ * Return: a NULL-terminated array whose strings are borrowed (free the array
+ * only), or NULL out of memory.
+ */
+static char **contain_program_vector(const WpeContainPlan *plan, const WpeChildSpec *spec)
+{
+ size_t n = 0, i;
+ char **program;
+
+ while (spec->argv[n])
+  n++;
+ program = calloc(n + 1, sizeof *program);
+ if (!program)
+  return NULL;
+ program[0] = plan->prog;
+ for (i = 1; i < n; i++)
+  program[i] = spec->argv[i];
+ return program;
+}
+
+/**
+ * contain_plan_wrap - Have the child run inside its sandbox.
+ * @plan: the plan being made; @p: the profile; @sys: what the system gives;
+ * @spec: the start.
+ *
+ * The program the wrapper execs is pasta (the open network) or bwrap; the
+ * command is the end of its vector.  A child with a helper as its first
+ * process is supervised: its polite end and its exact status travel over the
+ * channel the owner of the child makes.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
+                             const WpeContainSystem *sys, const WpeChildSpec *spec)
+{
+ WpeContainView v;
+ char **program = contain_program_vector(plan, spec);
+ int rc = -1;
+
+ if (!program)
+  return -1;
+ if (contain_view_make(&v, p, sys, spec) == 0) {
+  plan->wrap = wpe_contain_ns_argv(&v, program);
+  plan->wrapper = strdup(v.net == WPE_CONTAIN_NET_OPEN ? sys->pasta_path : sys->bwrap);
+  rc = (plan->wrap && plan->wrapper) ? 0 : -1;
+  if (rc == 0 && p->git_form == WPE_CONTAIN_FORM_HOOKS && contain_plan_env_hook_caches(plan, &v) != 0)
+   rc = -1;
+ }
+ wpe_contain_view_free(&v);
+ free(program);
+ if (rc != 0)
+  return -1;
+ plan->child.prog = plan->wrapper;
+ plan->child.argv = plan->wrap;
+ plan->child.supervised = sys->supervised;
+ if (contain_net_in_force(p, sys) == WPE_CONTAIN_NET_OPEN)
+  plan->child.no_new_privs = 0;   /* pasta cannot start its command with it; the helper sets it on the command */
+ return 0;
+}
+
+/**
  * wpe_contain_plan_make - Prepare how the child of @spec is held.
  * @plan: receives it (to free with wpe_contain_plan_free); @p: the profile;
  * @spec: the start (argv, cwd).
@@ -1175,9 +4464,13 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
 {
  char here[WPE_PATH_SIZE];
  const char *workspace = contain_workspace_of(spec, here, sizeof here);
+ WpeContainSystem sys;
+ int in_sandbox;
 
  memset(plan, 0, sizeof *plan);
- plan->vec = wpe_contain_env_make(p, environ, workspace);
+ wpe_contain_system(&sys);
+ in_sandbox = contain_in_namespaces(p, &sys);
+ plan->vec = contain_env_build(p, environ, workspace, in_sandbox);
  if (!plan->vec) {
   errno = ENOMEM;
   return -1;
@@ -1192,6 +4485,11 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
  plan->child.prog = plan->prog;
  plan->child.envp = plan->vec;
  contain_plan_limits(plan);
+ if (in_sandbox && plan->prog[0] && contain_plan_wrap(plan, p, &sys, spec) != 0) {
+  wpe_contain_plan_free(plan);
+  errno = ENOMEM;
+  return -1;
+ }
  if (contain_workspace_too_long(workspace)) {
   wpe_path_say_too_long(plan->refusal, sizeof plan->refusal, "workspace");
   plan->child.refusal = plan->refusal;
@@ -1209,8 +4507,1465 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
 void wpe_contain_plan_free(WpeContainPlan *plan)
 {
  wpe_contain_env_free(plan->vec);
+ wpe_contain_env_free(plan->wrap);
+ free(plan->wrapper);
  free(plan->prog);
  memset(plan, 0, sizeof *plan);
+}
+
+/* ---- the watch after a command, and the one writable view at a time ------------ */
+
+/* The names of the held-aside folder, below the state folder the sandbox never shows. */
+#define CONTAIN_HELD_SUB   "ai-held"
+#define CONTAIN_WATCH_SUB  "ai-watch"          /* the journals of the runs, below the state folder */
+#define CONTAIN_JOURNAL_PREFIX "j-"            /* a journal's name: j-<pid>-<n>; its temporary name adds ".tmp" */
+#define CONTAIN_READ_WHAT_WATCH "journal folder"
+#define CONTAIN_RUNS_MAX   16
+
+/** The line that says why a command was not started: its journal could not be written. */
+#define CONTAIN_JOURNAL_REFUSAL \
+ "[AI] not started: the record the editor keeps in case it ends while the command runs could not be written."
+
+/* One command whose end the watch waits for. */
+typedef struct ContainRun {
+ WpeChildEndedFn ended;     /* the caller's own report of the end, or NULL */
+ void *data;
+ WpeGitWatch *watch;        /* what was there when it started, or NULL */
+ char journal[WPE_PATH_SIZE]; /* the file the start's record is in, "" when none */
+ int finishing;             /* the watch is looking at this run now: a start inside it must not finish it again */
+ pid_t pgid;                /* the shell: its group, to know it is gone */
+ int leased;                /* this run holds the one writable view */
+ int armed;                 /* started: the group id is known */
+ int detached;              /* let go: nobody is called back, the watch is the run's own to finish */
+ int timer;                 /* the loop's timer that looks again at a let-go run whose session is not gone yet */
+} ContainRun;
+
+#define CONTAIN_EXIT_WAIT_MS   3000    /* the editor is leaving: how long a command's end is waited for */
+#define CONTAIN_RELOOK_MS      100     /* a shell has gone and some of its group has not: look again */
+
+static ContainRun *contain_runs[CONTAIN_RUNS_MAX];
+static char *contain_notes;                  /* what the watch said, until the editor takes it */
+static int contain_atexit_set;
+static int contain_ending;                   /* the editor is leaving: nothing is painted any more */
+
+/** contain_notes_add - Keep one line of what the watch said. */
+static void contain_notes_add(const char *line, void *data)
+{
+ size_t old = contain_notes ? strlen(contain_notes) : 0, add = strlen(line) + 1;
+ char *bigger = realloc(contain_notes, old + add + 1);
+
+ (void)data;
+ if (!bigger)
+  return;
+ contain_notes = bigger;
+ memcpy(contain_notes + old, line, add - 1);
+ contain_notes[old + add - 1] = '\n';
+ contain_notes[old + add] = '\0';
+}
+
+/**
+ * wpe_contain_notes_take - What the watch set aside since the last call.
+ * Return: a malloc'd text of lines, or NULL when there is nothing to say.
+ */
+char *wpe_contain_notes_take(void)
+{
+ char *text = contain_notes;
+
+ contain_notes = NULL;
+ return text;
+}
+
+/**
+ * contain_run_unwatch - Stop looking again for a let-go run: its timer.
+ * @run: the run.
+ */
+static void contain_run_unwatch(ContainRun *run)
+{
+ if (run->timer != WPE_TIMER_NONE) {
+  wpe_timer_del(run->timer);
+  run->timer = WPE_TIMER_NONE;
+ }
+}
+
+/**
+ * contain_run_group_gone - Is nothing of the run's session left (reaped, not a zombie)?
+ * @run: the run.  The child owner answers, and reaps first, so a shell that
+ * has just exited does not count as still there.
+ */
+static int contain_run_group_gone(ContainRun *run)
+{
+ return wpe_child_group_gone((int)run->pgid);
+}
+
+static void contain_run_finish(ContainRun *run);
+static void contain_run_settle(ContainRun *run);
+
+/** contain_on_relook - The timer after a shell's exit found part of its group still there: look again. */
+static void contain_on_relook(void *data)
+{
+ ContainRun *run = data;
+
+ run->timer = WPE_TIMER_NONE;
+ contain_run_settle(run);
+}
+
+/**
+ * contain_run_settle - A let-go run's shell has exited: look at what it left, or wait for the rest of its group.
+ * @run: the run.  Everything it started in its sandbox is gone when the group is,
+ * so the check after it sees a command that has stopped changing things.
+ */
+static void contain_run_settle(ContainRun *run)
+{
+ if (contain_run_group_gone(run)) {
+  contain_run_finish(run);
+  return;
+ }
+ if (run->timer == WPE_TIMER_NONE)
+  run->timer = wpe_timer_add(CONTAIN_RELOOK_MS, 0, contain_on_relook, run);
+}
+
+/**
+ * wpe_contain_run_let_go - A command was let go: its end is the watch's to look at, at once.
+ * @pid: the command's shell (the process the caller started).
+ *
+ * The owner of the child ends a let-go command on its own ladder and calls
+ * nobody back, so without this the look at what it left waited for the next
+ * start, review or exit of the editor.  Now it runs as soon as the shell and
+ * its whole group have exited, from the editor's loop.
+ */
+void wpe_contain_run_let_go(pid_t pid)
+{
+ size_t i;
+
+ for (i = 0; i < CONTAIN_RUNS_MAX; i++) {
+  ContainRun *run = contain_runs[i];
+
+  if (!run || !run->armed || run->pgid != pid)
+   continue;
+  run->detached = 1;
+  contain_run_settle(run);       /* the session is gone already: look now; else look again on the loop's timer */
+  return;
+ }
+}
+
+/* ---- the lease token: only the watch holds it ------------------------------------- */
+
+/* While the watch looks at what a command left (the end of a run, a journal
+   replayed), its own git runs start without the lease and without the flush
+   that looks at ended runs: the run being looked at still holds the lease,
+   and a flush from inside the look would run the look a second time.  Nothing
+   else sets this. */
+static int contain_lease_token;
+static WpeContainWatchHook contain_watch_hook;     /* a test's way into the look */
+static void *contain_watch_hook_data;
+
+/** contain_token_take - The watch begins its look: its own git runs are covered by the lease it looks for. */
+static void contain_token_take(void)
+{
+ contain_lease_token++;
+}
+
+/** contain_token_drop - The watch's look is over. */
+static void contain_token_drop(void)
+{
+ if (contain_lease_token > 0)
+  contain_lease_token--;
+}
+
+/**
+ * contain_token_covers - Is a start of this profile the watch's own git run?
+ * @p: the profile.  Only the editor's views (git, hook) are covered, and only while the watch looks: a command of
+ * the assistant (the tool view) never is.
+ */
+static int contain_token_covers(const WpeContainProfile *p)
+{
+ return contain_lease_token > 0 && p && p->view != WPE_CONTAIN_VIEW_TOOL && p->view != WPE_CONTAIN_VIEW_NONE &&
+        p->git_form != WPE_CONTAIN_FORM_COMMIT;        /* the commit form is never covered: it is watched */
+}
+
+/** wpe_contain_watch_hook_set - See we_contain.h. */
+void wpe_contain_watch_hook_set(WpeContainWatchHook fn, void *data)
+{
+ contain_watch_hook = fn;
+ contain_watch_hook_data = data;
+}
+
+/* ---- the journal: the one place a run's record is made and taken away ---------------- */
+
+static int contain_journal_seq;                /* makes each run's journal name its own */
+
+/**
+ * wpe_contain_journal_path - The name of a record of the editor that is starting something.
+ * @prefix: the kind's name for a file ("j-" for a run, "room-" for a room, "apply-" for an apply of
+ * the hooks' changes);
+ * @out, @n: receive it, below the state folder's watch folder (made when
+ * missing, private to the user).
+ * Return: 0, or -1 when there is no state folder or the name does not fit.
+ *
+ * The one name maker of the records the next editor replays, so no record is named in two places.
+ */
+int wpe_contain_journal_path(const char *prefix, char *out, size_t n)
+{
+ char dir[WPE_PATH_SIZE], name[48];
+
+ if (!contain_state[0] || wpe_path_join(dir, sizeof dir, contain_state, CONTAIN_WATCH_SUB) != 0)
+  return -1;
+ if (wpe_write_record_folder(dir) != 0)
+  return -1;
+ if (WPE_FMT_WHOLE(name, "%s%ld-%d", prefix, (long)getpid(), ++contain_journal_seq) != WPE_FMT_OK)
+  return -1;
+ return wpe_path_join(out, n, dir, name);
+}
+
+/**
+ * contain_journal_write - Record, before a command starts, what the check after it needs.
+ * @run: the run, its watch taken.
+ *
+ * What the user gets: if the editor is killed while the command runs, the
+ * next editor to start finds this record and does the check the dead one
+ * could not.  Return: 0 when the record is on the disk, -1 when it is not (the
+ * command is then not started: a plant it left could never be looked at).
+ */
+static int contain_journal_write(ContainRun *run)
+{
+ if (!run->watch)
+  return 0;
+ if (wpe_contain_journal_path(CONTAIN_JOURNAL_PREFIX, run->journal, sizeof run->journal) != 0) {
+  run->journal[0] = '\0';
+  return -1;
+ }
+ if (wpe_gitwatch_journal_save(run->watch, run->journal) < 0) {
+  run->journal[0] = '\0';
+  return -1;
+ }
+ return 0;
+}
+
+/* ---- the rooms: one private folder per start of the editor's git ------------------------- */
+
+#define CONTAIN_ROOMS_SUB      "rooms"             /* below the run folder */
+#define CONTAIN_ROOM_PREFIX    "r."
+#define CONTAIN_ROOM_TEMPLATE  CONTAIN_ROOM_PREFIX "XXXXXX"
+#define CONTAIN_ROOM_JOURNAL_PREFIX "room-"
+#define CONTAIN_ROOM_KIND      "room"
+#define CONTAIN_ROOM_VERSION   "1"
+#define CONTAIN_ROOMS_MAX      32                  /* rooms of this editor alive at once (a start, a store, a held one) */
+#define CONTAIN_DROP_DEPTH     256                 /* the deepest folder a drop walks into */
+#define CONTAIN_ROOM_DIR_MODE  0700
+#define CONTAIN_ROOM_BAD_LEAF  "a room's file is one name, not a path"
+#define CONTAIN_ROOM_LOST_FMT  "[AI] a private copy of your hooks' run could not be removed: %s"
+#define CONTAIN_ROOM_GONE_NOTE "[AI] a private copy of the hooks' run, left by an editor that ended, was removed."
+#define CONTAIN_RECORD_ROOM_TAG "room"
+
+#define CONTAIN_MODE_BITS      07777               /* the permission bits of a folder, with setuid, setgid and sticky */
+#define CONTAIN_ROOM_REMOVED   0                   /* contain_room_remove_path: the folder is gone */
+#define CONTAIN_ROOM_NOT_THERE 1                   /* nothing at the name is the folder that was made: nothing was touched */
+#define CONTAIN_TRACE_DEFERRED "contain room drop deferred"
+#define CONTAIN_TRACE_DROPPED  "contain room dropped"
+#define CONTAIN_TRACE_LINE_MAX (WPE_PATH_SIZE + 64)
+
+static long contain_drop_bound = WPE_ROOM_DROP_MAX;   /* the most entries a drop removes; a test lowers it */
+
+/** wpe_contain_drop_bound_set - See we_contain.h. */
+void wpe_contain_drop_bound_set(long entries)
+{
+ contain_drop_bound = entries > 0 ? entries : WPE_ROOM_DROP_MAX;
+}
+
+/**
+ * What the editor remembers of a room it made: where, which folder, where its record is, and the
+ * start that was given it.  While that start has not been seen over (@run) the room is busy: it is
+ * never removed and never sealed, whoever asks, and a drop asked for meanwhile is done when the
+ * start's run ends (@drop_due).
+ */
+typedef struct {
+ char path[WPE_PATH_SIZE], journal[WPE_PATH_SIZE];
+ dev_t dev;
+ ino_t ino;
+ int live;
+ ContainRun *run;
+ int drop_due;
+} ContainRoomRec;
+
+static ContainRoomRec contain_rooms[CONTAIN_ROOMS_MAX];
+
+/**
+ * contain_rooms_real - The real path of the folder that holds the rooms of this run.
+ * @out, @n: receive it.
+ * Return: 0, or -1 when this run has no folder of its own for rooms (yet).
+ */
+static int contain_rooms_real(char *out, size_t n)
+{
+ WpeOwnDir d;
+ WpeWriteOutcome o;
+ char real[WPE_PATH_SIZE];
+
+ if (wpe_own_dir(WPE_OWN_RUN, CONTAIN_ROOMS_SUB, WPE_OWN_LOOK, &d, &o) != 0 || !realpath(d.path, real))
+  return -1;
+ return wpe_path_copy(out, n, real);
+}
+
+/** contain_leaf_ok - Is @leaf one name (or "" for the folder itself)? */
+static int contain_leaf_ok(const char *leaf)
+{
+ return leaf && !strchr(leaf, '/') && strcmp(leaf, ".") != 0 && strcmp(leaf, "..") != 0;
+}
+
+/** contain_room_part - The path of `<room>/<part>/<leaf>`, or -1 when the room is not made or the leaf is not a name. */
+static int contain_room_part(const WpeContainRoom *r, const char *part, const char *leaf, char *buf, size_t n)
+{
+ char folder[WPE_PATH_SIZE];
+
+ if (!r->path[0] || !contain_leaf_ok(leaf) || wpe_path_join(folder, sizeof folder, r->path, part) != 0)
+  return -1;
+ if (leaf[0] == '\0')
+  return wpe_path_copy(buf, n, folder);
+ return wpe_path_join(buf, n, folder, leaf);
+}
+
+/** wpe_contain_room_in - See we_contain.h. */
+int wpe_contain_room_in(const WpeContainRoom *r, const char *leaf, char *buf, size_t n)
+{
+ return contain_room_part(r, CONTAIN_ROOM_IN, leaf, buf, n);
+}
+
+/** wpe_contain_room_out - See we_contain.h. */
+int wpe_contain_room_out(const WpeContainRoom *r, const char *leaf, char *buf, size_t n)
+{
+ return contain_room_part(r, CONTAIN_ROOM_OUT, leaf, buf, n);
+}
+
+/** contain_room_rec_find - The remembered record of the room at @path, or NULL. */
+static ContainRoomRec *contain_room_rec_find(const char *path)
+{
+ size_t i;
+
+ for (i = 0; i < CONTAIN_ROOMS_MAX; i++)
+  if (contain_rooms[i].live && strcmp(contain_rooms[i].path, path) == 0)
+   return &contain_rooms[i];
+ return NULL;
+}
+
+/**
+ * contain_room_record_text - The text of a room's record.
+ * @rec: the room; @kind: its kind; @text, @n: receive it.
+ * Return: 0, or -1 when it does not fit.
+ *
+ * The first two lines are the journal's head and owner (we_journal.h); the room line names
+ * the folder by path, device and inode, so a replay drops that folder and nothing else.
+ */
+static int contain_room_record_text(const ContainRoomRec *rec, WpeRoomKind kind, char *text, size_t n)
+{
+ char owner[WPE_JOURNAL_OWNER_MAX], word[WPE_PATH_SIZE * 3];
+
+ wpe_journal_owner_put(owner, sizeof owner);
+ if (wpe_journal_word_put(word, sizeof word, rec->path, strlen(rec->path)) == 0)
+  return -1;
+ return wpe_fmt_whole(text, n, WPE_JOURNAL_MAGIC " " CONTAIN_ROOM_KIND " " CONTAIN_ROOM_VERSION "\n%s\n"
+                      CONTAIN_RECORD_ROOM_TAG " %s %llu %llu %d\nEND 3\n", owner, word,
+                      (unsigned long long)rec->dev, (unsigned long long)rec->ino, (int)kind) == WPE_FMT_OK ? 0 : -1;
+}
+
+/**
+ * contain_room_record_write - Put the record of a room on the disk before the room is used.
+ * @rec: the room; @kind: its kind.
+ * Return: 0 (also when this run has no state folder: nothing can then be replayed), or -1 when it could not be written.
+ */
+static int contain_room_record_write(ContainRoomRec *rec, WpeRoomKind kind)
+{
+ char text[WPE_PATH_SIZE * 4];
+
+ rec->journal[0] = '\0';
+ if (!contain_state[0])
+  return 0;
+ if (contain_room_record_text(rec, kind, text, sizeof text) != 0 ||
+     wpe_contain_journal_path(CONTAIN_ROOM_JOURNAL_PREFIX, rec->journal, sizeof rec->journal) != 0) {
+  rec->journal[0] = '\0';
+  return -1;
+ }
+ if (wpe_journal_write_whole(rec->journal, text, strlen(text)) != 0) {
+  rec->journal[0] = '\0';
+  return -1;
+ }
+ return 0;
+}
+
+/** contain_room_folders_make - Make `in/`, `out/` and `layers/` of a new room. */
+static int contain_room_folders_make(const char *room)
+{
+ static const char *const parts[] = { CONTAIN_ROOM_IN, CONTAIN_ROOM_OUT, CONTAIN_ROOM_LAYERS, NULL };
+ char path[WPE_PATH_SIZE];
+ size_t i;
+
+ for (i = 0; parts[i]; i++)
+  if (wpe_path_join(path, sizeof path, room, parts[i]) != 0 || mkdir(path, CONTAIN_ROOM_DIR_MODE) != 0)
+   return -1;
+ return 0;
+}
+
+/** contain_room_made_at - Make the folder `<run>/rooms/r.XXXXXX`; its real path goes to @out. */
+static int contain_room_made_at(char *out, size_t n)
+{
+ WpeOwnDir d;
+ WpeWriteOutcome o;
+ char tpl[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+
+ if (wpe_own_dir(WPE_OWN_RUN, CONTAIN_ROOMS_SUB, WPE_OWN_MAKE, &d, &o) != 0 ||
+     wpe_path_join(tpl, sizeof tpl, d.path, CONTAIN_ROOM_TEMPLATE) != 0 || !mkdtemp(tpl) || !realpath(tpl, real))
+  return -1;
+ return wpe_path_copy(out, n, real);
+}
+
+/** contain_room_rec_new - A free place in the table, filled with the folder's identity; NULL when there is none. */
+static ContainRoomRec *contain_room_rec_new(const char *path)
+{
+ struct stat st;
+ size_t i;
+
+ if (lstat(path, &st) != 0 || !S_ISDIR(st.st_mode))
+  return NULL;
+ for (i = 0; i < CONTAIN_ROOMS_MAX; i++)
+  if (!contain_rooms[i].live) {
+   memset(&contain_rooms[i], 0, sizeof contain_rooms[i]);
+   if (wpe_path_copy(contain_rooms[i].path, sizeof contain_rooms[i].path, path) != 0)
+    return NULL;
+   contain_rooms[i].dev = st.st_dev;
+   contain_rooms[i].ino = st.st_ino;
+   contain_rooms[i].live = 1;
+   return &contain_rooms[i];
+  }
+ return NULL;
+}
+
+/** contain_lost - Say where a removal stopped (cut when the name is too long); always -1. */
+static int contain_lost(char *lost, size_t n, const char *what)
+{
+ if (wpe_path_copy(lost, n, what) != 0)
+  lost[0] = '\0';
+ return -1;
+}
+
+/** contain_drop_walk_remove - Remove everything below an open folder.  See contain_room_remove_path. */
+static int contain_drop_walk_remove(int rootfd, dev_t dev, char *lost, size_t lostn);
+
+/**
+ * contain_room_remove_path - Remove a room's folder from its path, if it is still the folder that was made.
+ * @path: the room; @dev, @ino: its identity as it was made; @lost: receives the path that stopped the walk.
+ * Return: CONTAIN_ROOM_REMOVED when it is gone, CONTAIN_ROOM_NOT_THERE when the name leads to nothing, a link
+ * or a folder that is not the one that was made (nothing is touched), -1 when something stayed.
+ *
+ * What the user gets: a room is removed only when the name still leads to the folder the editor
+ * made: a link put there, a folder of another owner or another folder at that name is left alone.
+ */
+static int contain_room_remove_path(const char *path, dev_t dev, ino_t ino, char *lost, size_t lostn)
+{
+ struct stat st;
+ char parent[WPE_PATH_SIZE], *slash;
+ int fd, pfd, rc;
+
+ lost[0] = '\0';
+ fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+ if (fd < 0)
+  return errno == ENOENT || errno == ELOOP || errno == ENOTDIR ? CONTAIN_ROOM_NOT_THERE : contain_lost(lost, lostn, path);
+ if (fstat(fd, &st) != 0 || st.st_uid != geteuid() || (st.st_mode & 0777) != CONTAIN_ROOM_DIR_MODE ||
+     st.st_dev != dev || st.st_ino != ino) {
+  close(fd);
+  return CONTAIN_ROOM_NOT_THERE;             /* not the folder that was made: not ours to remove */
+ }
+ rc = contain_drop_walk_remove(fd, dev, lost, lostn);
+ close(fd);
+ if (rc != 0)
+  return -1;
+ if (wpe_path_copy(parent, sizeof parent, path) != 0 || !(slash = strrchr(parent, '/')) || slash == parent)
+  return -1;
+ *slash = '\0';
+ pfd = open(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+ if (pfd < 0)
+  return -1;
+ rc = unlinkat(pfd, slash + 1, AT_REMOVEDIR);
+ close(pfd);
+ if (rc != 0)
+  return contain_lost(lost, lostn, path);
+ return CONTAIN_ROOM_REMOVED;
+}
+
+/** One folder of the walk: its open stream, and the name it has in its parent. */
+typedef struct { DIR *d; char name[WPE_NAME_SIZE]; } ContainDropFrame;
+
+/**
+ * contain_drop_open_child - Open the folder @name of an open folder, never through a link, never across a device.
+ * @parent: the open folder; @name: the entry; @dev: the device of the walk.
+ * Return: the descriptor, -1 with errno EACCES for a folder it may not enter, -2 for a link or another device.
+ */
+static int contain_drop_open_child(int parent, const char *name, dev_t dev)
+{
+ struct stat st;
+ int fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+
+ if (fd < 0)
+  return -1;
+ if (fstat(fd, &st) != 0 || st.st_dev != dev) {
+  close(fd);
+  return -2;
+ }
+ return fd;
+}
+
+/**
+ * contain_drop_open_up - Give the user the bits on a folder the walk may not enter, by its name.
+ * @parent: the open folder; @name: the entry; @dev: the device of the walk.
+ * Return: 0 when the folder is the user's own, a folder, on that device and now has the user's bits, else -1.
+ *
+ * A link is never followed (the entry is read as it is, not through what it names), so only a
+ * folder that lies in the room can be reached.
+ */
+static int contain_drop_open_up(int parent, const char *name, dev_t dev)
+{
+ struct stat st;
+
+ if (fstatat(parent, name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() ||
+     st.st_dev != dev)
+  return -1;
+ return fchmodat(parent, name, (st.st_mode & CONTAIN_MODE_BITS) | S_IRWXU, AT_SYMLINK_NOFOLLOW);
+}
+
+/**
+ * contain_drop_own_bits - Make sure the user may enter, read and empty the open folder @fd.
+ * @fd: the folder; @dev: the device of the walk.
+ * Return: 0, or -1 when its bits cannot be given.
+ *
+ * What the user gets: a folder a hook made read-only in its private copy (a module cache is 0555) does not
+ * keep the copy on the disk; only the user's own folders on the room's device are touched, never a file.
+ */
+static int contain_drop_own_bits(int fd, dev_t dev)
+{
+ struct stat st;
+
+ if (fstat(fd, &st) != 0 || st.st_dev != dev)
+  return -1;
+ if (st.st_uid != geteuid() || (st.st_mode & S_IRWXU) == S_IRWXU)
+  return 0;
+ return fchmod(fd, (st.st_mode & CONTAIN_MODE_BITS) | S_IRWXU);
+}
+
+/** contain_drop_step_into - Open the folder entry @name for the walk, the user's bits on it first. */
+static int contain_drop_step_into(int parentfd, const char *name, dev_t dev)
+{
+ int fd = contain_drop_open_child(parentfd, name, dev);
+
+ if (fd == -1 && errno == EACCES && contain_drop_open_up(parentfd, name, dev) == 0)
+  fd = contain_drop_open_child(parentfd, name, dev);
+ if (fd >= 0 && contain_drop_own_bits(fd, dev) != 0) {
+  close(fd);
+  return -1;
+ }
+ return fd;
+}
+
+/** contain_drop_frame_push - Start walking the folder open at @fd as @name of its parent. */
+static int contain_drop_frame_push(ContainDropFrame *frames, int *depth, int fd, const char *name)
+{
+ ContainDropFrame *f = &frames[*depth];
+
+ f->d = fdopendir(fd);
+ if (!f->d) {
+  close(fd);
+  return -1;
+ }
+ if (wpe_path_copy(f->name, sizeof f->name, name) != 0)
+  return -1;
+ (*depth)++;
+ return 0;
+}
+
+/** contain_drop_entry - Remove one entry of the folder on top of the walk, or open it as the next folder. */
+static int contain_drop_entry(ContainDropFrame *frames, int *depth, dev_t dev, const char *name, char *lost, size_t lostn)
+{
+ int parentfd = dirfd(frames[*depth - 1].d), fd;
+ struct stat st;
+
+ if (fstatat(parentfd, name, &st, AT_SYMLINK_NOFOLLOW) != 0)
+  return 0;                                  /* gone already */
+ if (!S_ISDIR(st.st_mode))
+  return unlinkat(parentfd, name, 0) == 0 || errno == ENOENT ? 0 : contain_lost(lost, lostn, name);
+ if (*depth >= CONTAIN_DROP_DEPTH || st.st_dev != dev)
+  return contain_lost(lost, lostn, name);
+ fd = contain_drop_step_into(parentfd, name, dev);
+ if (fd < 0 || contain_drop_frame_push(frames, depth, fd, name) != 0)
+  return contain_lost(lost, lostn, name);
+ return 0;
+}
+
+/** contain_drop_pop - The folder on top is empty: close it and remove its name from its parent. */
+static int contain_drop_pop(ContainDropFrame *frames, int *depth, char *lost, size_t lostn)
+{
+ ContainDropFrame *top = &frames[*depth - 1];
+ char name[WPE_NAME_SIZE];
+ int rc = 0;
+
+ if (wpe_path_copy(name, sizeof name, top->name) != 0)
+  name[0] = '\0';
+ closedir(top->d);
+ (*depth)--;
+ if (*depth > 0 && unlinkat(dirfd(frames[*depth - 1].d), name, AT_REMOVEDIR) != 0 && errno != ENOENT)
+  rc = contain_lost(lost, lostn, name);
+ return rc;
+}
+
+/** contain_drop_has_entries - Does the folder on top still hold a name (after a rescan)? */
+static int contain_drop_has_entries(DIR *d)
+{
+ struct dirent *e;
+
+ rewinddir(d);
+ while ((e = readdir(d)) != NULL)
+  if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0) {
+   rewinddir(d);                             /* the walk reads it again from its start */
+   return 1;
+  }
+ return 0;
+}
+
+/**
+ * contain_drop_walk_remove - Remove everything below the open folder @rootfd, iteratively.
+ * @rootfd: the folder (not closed here); @dev: its device, which the walk never leaves; @lost: receives the
+ * name that stopped the walk.
+ * Return: 0 when the folder is empty, -1 when something stayed: a bound of WPE_ROOM_DROP_MAX entries or
+ * CONTAIN_DROP_DEPTH folders, a folder that is not the user's own and cannot be entered, a mount.
+ *
+ * Every entry is a name opened or removed relative to the folder above it with no link followed, so
+ * what is removed lies below the room whatever the room's folders held.  Each folder of the user's own
+ * is given the user's bits before it is read (contain_drop_step_into).
+ */
+static int contain_drop_walk_remove(int rootfd, dev_t dev, char *lost, size_t lostn)
+{
+ ContainDropFrame frames[CONTAIN_DROP_DEPTH];
+ struct dirent *e;
+ long budget = contain_drop_bound;
+ int depth = 0, rc = 0, dupfd = dup(rootfd);
+
+ if (dupfd < 0 || contain_drop_frame_push(frames, &depth, dupfd, "") != 0)
+  return -1;
+ while (depth > 0 && rc == 0) {
+  e = readdir(frames[depth - 1].d);
+  if (!e) {
+   if (!contain_drop_has_entries(frames[depth - 1].d))
+    rc = contain_drop_pop(frames, &depth, lost, lostn);
+   continue;
+  }
+  if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+   continue;
+  if (--budget < 0) {
+   rc = contain_lost(lost, lostn, e->d_name);
+   break;
+  }
+  rc = contain_drop_entry(frames, &depth, dev, e->d_name, lost, lostn);
+ }
+ while (depth > 0)
+  closedir(frames[--depth].d);
+ return rc;
+}
+
+/**
+ * contain_room_say_lost - Say that a room could not be removed and stays.
+ * @where: the place that stopped the removal.
+ *
+ *
+ * Kept for the notes the assistant shows after its next command, and said on the status row at once,
+ * so the user learns of a copy left on the disk when it happens.  Once the editor is leaving the
+ * screen is going away: the line is only kept.
+ */
+static void contain_room_say_lost(const char *where)
+{
+ char line[WPE_PATH_SIZE + 128];
+
+ if (WPE_FMT_SHOWN(line, CONTAIN_ROOM_LOST_FMT, where) != WPE_FMT_OK)
+  return;
+ if (!contain_ending)
+  wpe_child_say_note(line);
+ contain_notes_add(line, NULL);
+}
+
+/** wpe_contain_room_make - See we_contain.h. */
+int wpe_contain_room_make(WpeContainRoom *r, WpeRoomKind kind)
+{
+ char path[WPE_PATH_SIZE];
+ ContainRoomRec *rec;
+
+ memset(r, 0, sizeof *r);
+ if (kind == WPE_ROOM_STORE) {
+  errno = EINVAL;
+  return -1;
+ }
+ if (contain_room_made_at(path, sizeof path) != 0)
+  return -1;
+ rec = contain_room_rec_new(path);
+ if (!rec || contain_room_folders_make(path) != 0 || contain_room_record_write(rec, kind) != 0) {
+  char lost[WPE_PATH_SIZE];
+
+  if (rec) {
+   contain_room_remove_path(rec->path, rec->dev, rec->ino, lost, sizeof lost);
+   rec->live = 0;
+  }
+  errno = EIO;
+  return -1;
+ }
+ if (wpe_path_copy(r->path, sizeof r->path, path) != 0)
+  return -1;
+ r->kind = kind;
+ r->journal = rec->journal[0] != '\0';
+ return 0;
+}
+
+/** contain_room_writable_in - May the editor still write this room's `in/`? */
+static int contain_room_writable_in(const WpeContainRoom *r)
+{
+ if (!r->path[0] || r->kind == WPE_ROOM_STORE)
+  return 0;
+ return r->kind == WPE_ROOM_HELD || !r->used;
+}
+
+/** wpe_contain_room_write_in - See we_contain.h. */
+int wpe_contain_room_write_in(WpeContainRoom *r, const char *leaf, const void *bytes, size_t len)
+{
+ char path[WPE_PATH_SIZE];
+ WpeWriteOutcome o;
+
+ if (!contain_room_writable_in(r) || leaf[0] == '\0' || wpe_contain_room_in(r, leaf, path, sizeof path) != 0)
+  return -1;
+ return wpe_write_record(path, (const char *)bytes, len, &o);
+}
+
+/** contain_room_folder_make - Make the empty folder `<room>/<part>/<leaf>`. */
+static int contain_room_folder_make(const WpeContainRoom *r, const char *part, const char *leaf)
+{
+ char path[WPE_PATH_SIZE];
+
+ if (leaf[0] == '\0' || contain_room_part(r, part, leaf, path, sizeof path) != 0)
+  return -1;
+ return mkdir(path, CONTAIN_ROOM_DIR_MODE) == 0 ? 0 : -1;
+}
+
+/** wpe_contain_room_in_folder - See we_contain.h. */
+int wpe_contain_room_in_folder(WpeContainRoom *r, const char *leaf)
+{
+ return contain_room_writable_in(r) ? contain_room_folder_make(r, CONTAIN_ROOM_IN, leaf) : -1;
+}
+
+/** wpe_contain_room_out_folder - See we_contain.h. */
+int wpe_contain_room_out_folder(WpeContainRoom *r, const char *leaf)
+{
+ return r->path[0] && r->kind == WPE_ROOM_START && !r->used ? contain_room_folder_make(r, CONTAIN_ROOM_OUT, leaf) : -1;
+}
+
+/* ---- the entries of a held room's `in/` a tree is written through ---------------------------
+   A held room is the stage of a commit: the files the review listed, at the paths they have, as
+   plain files with a checkout's modes.  Each entry works below a folder descriptor and follows no
+   link, so no name a project holds can make the stage write anywhere else. */
+
+#define CONTAIN_TREE_DIR_MODE   0755   /* a folder of a staged tree: what a checkout makes */
+
+/** contain_room_held_ok - Is this a made held room, the only kind a tree is written into? */
+static int contain_room_held_ok(const WpeContainRoom *r)
+{
+ return r->path[0] && r->kind == WPE_ROOM_HELD;
+}
+
+/** contain_tree_part_ok - Is @part one component of a staged path (not empty, not "." or "..")? */
+static int contain_tree_part_ok(const char *part, size_t len)
+{
+ if (len == 0 || len >= WPE_NAME_SIZE)
+  return 0;
+ if (len == 1 && part[0] == '.')
+  return 0;
+ return !(len == 2 && part[0] == '.' && part[1] == '.');
+}
+
+/**
+ * contain_tree_step - Open one folder of the staged tree below @at, making it when missing.
+ * @at: the folder held; @part/@len: the name; @made: receives 1 when this call made it.
+ * Return: the descriptor of the folder, or -1.  A link of that name is refused, never followed.
+ */
+static int contain_tree_step(int at, const char *part, size_t len, int *made)
+{
+ char name[WPE_NAME_SIZE];
+ int fd;
+
+ memcpy(name, part, len);
+ name[len] = '\0';
+ *made = mkdirat(at, name, CONTAIN_TREE_DIR_MODE) == 0;
+ if (!*made && errno != EEXIST)
+  return -1;
+ fd = openat(at, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+ if (fd >= 0 && *made && fchmod(fd, CONTAIN_TREE_DIR_MODE) != 0) {
+  close(fd);
+  return -1;
+ }
+ return fd;
+}
+
+/** wpe_contain_room_in_dir - See we_contain.h. */
+int wpe_contain_room_in_dir(WpeContainRoom *r, const char *rel_dir, int *dirfd)
+{
+ char in[WPE_PATH_SIZE];
+ const char *p = rel_dir;
+ int at;
+
+ *dirfd = -1;
+ if (!contain_room_held_ok(r) || !rel_dir || wpe_contain_room_in(r, "", in, sizeof in) != 0)
+  return -1;
+ at = open(in, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+ while (at >= 0 && *p) {
+  size_t len = strcspn(p, "/");
+  int made, next;
+
+  if (!contain_tree_part_ok(p, len)) {
+   close(at);
+   return -1;
+  }
+  next = contain_tree_step(at, p, len, &made);
+  close(at);
+  at = next;
+  p += len;
+  if (*p == '/')
+   p++;
+  if (at >= 0 && p[0] == '\0' && p[-1] == '/') {        /* a path that ends in a slash is not a folder's name */
+   close(at);
+   return -1;
+  }
+ }
+ *dirfd = at;
+ return at >= 0 ? 0 : -1;
+}
+
+/** contain_tree_name_ok - May @name be made in a staged folder (one name, not "." or "..")? */
+static int contain_tree_name_ok(const char *name)
+{
+ return name && contain_tree_part_ok(name, strlen(name)) && !strchr(name, '/');
+}
+
+/** wpe_contain_room_in_copy - See we_contain.h. */
+int wpe_contain_room_in_copy(WpeContainRoom *r, int dirfd, const char *name, int from_fd, mode_t mode)
+{
+ int fd, failed;
+
+ if (!contain_room_held_ok(r) || dirfd < 0 || !contain_tree_name_ok(name))
+  return -1;
+ if (wpe_write_create_private(dirfd, name, mode, &fd) != 0)
+  return -1;
+ failed = wpe_write_copy_fd(from_fd, fd, NULL) != 0;
+ if (close(fd) != 0 || failed) {
+  unlinkat(dirfd, name, 0);
+  return -1;
+ }
+ return 0;
+}
+
+/** wpe_contain_room_in_put - See we_contain.h. */
+int wpe_contain_room_in_put(WpeContainRoom *r, int dirfd, const char *name, const void *bytes, size_t len, mode_t mode)
+{
+ WpeWriteOutcome o;
+ int fd;
+
+ if (!contain_room_held_ok(r) || dirfd < 0 || !contain_tree_name_ok(name))
+  return -1;
+ if (unlinkat(dirfd, name, 0) != 0 && errno != ENOENT)
+  return -1;
+ if (wpe_write_create_private(dirfd, name, mode, &fd) != 0)
+  return -1;
+ if (wpe_write_bytes_fd(fd, bytes, len, &o) != 0) {
+  unlinkat(dirfd, name, 0);
+  return -1;
+ }
+ return 0;
+}
+
+/** wpe_contain_room_in_link - See we_contain.h. */
+int wpe_contain_room_in_link(WpeContainRoom *r, int dirfd, const char *name, const char *target)
+{
+ if (!contain_room_held_ok(r) || dirfd < 0 || !contain_tree_name_ok(name) || !target)
+  return -1;
+ return symlinkat(target, dirfd, name) == 0 ? 0 : -1;
+}
+
+/**
+ * contain_room_busy - Has the owner not yet seen the start of this room over?
+ * @rec: the room.
+ * Return: 1 while its start's run is not over, else 0.
+ *
+ * A caller that waited for the start's output took the shell's end from the child owner's own
+ * slot, so the run's end was never reported to the owner.  The owner looks at the room's run
+ * itself first: when the shell has been reaped and nothing of its session is left, the run is
+ * over and the room is free.  A start that outlived the caller's wait (a hook that ignores the
+ * polite signal) is still there, and its room stays busy.
+ */
+static int contain_room_busy(ContainRoomRec *rec)
+{
+ ContainRun *run = rec->run;
+
+ if (!run)
+  return 0;
+ if (run->armed && contain_run_group_gone(run))
+  contain_run_finish(run);                   /* the run ends here: contain_room_run_over frees this room */
+ return rec->run != NULL;
+}
+
+/**
+ * wpe_contain_room_seal - See we_contain.h.
+ *
+ * The layers go (they hold the kernel's own folders and what the start wrote into a copy),
+ * and the room is a store from here on: nothing shows its `out/` read-write again.  A room whose
+ * start has not been seen over is busy and is never sealed: its start may still write the layers.
+ */
+int wpe_contain_room_seal(WpeContainRoom *r)
+{
+ char layers[WPE_PATH_SIZE], lost[WPE_PATH_SIZE];
+ ContainRoomRec *rec = contain_room_rec_find(r->path);
+ int fd, rc;
+
+ if (!rec || contain_room_busy(rec) || r->kind != WPE_ROOM_START ||
+     wpe_path_join(layers, sizeof layers, r->path, CONTAIN_ROOM_LAYERS) != 0)
+  return -1;
+ fd = open(layers, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+ if (fd < 0)
+  return -1;
+ rc = contain_drop_walk_remove(fd, rec->dev, lost, sizeof lost);
+ close(fd);
+ if (rc != 0) {
+  contain_room_say_lost(lost);
+  return -1;
+ }
+ r->kind = WPE_ROOM_STORE;
+ return 0;
+}
+
+/** contain_room_forget - The room is gone: its record on the disk and its place in the table go. */
+static void contain_room_forget(ContainRoomRec *rec)
+{
+ if (rec->journal[0])
+  wpe_write_record_remove(rec->journal);
+ memset(rec, 0, sizeof *rec);
+}
+
+/**
+ * contain_room_give_up - The room could not be removed: its place in the table is free, its record and the room stay.
+ *
+ * What the user gets: a room that stays does not use up one of the places the editor has for
+ * rooms, so a few of them can never refuse every later git start; the next editor to start
+ * drops the room again from its record.
+ */
+static void contain_room_give_up(ContainRoomRec *rec)
+{
+ memset(rec, 0, sizeof *rec);
+}
+
+/** contain_room_trace - Trace what became of a room: @word and the room's path. */
+static void contain_room_trace(const char *word, const char *path)
+{
+ char line[CONTAIN_TRACE_LINE_MAX];
+
+ if (WPE_FMT_SHOWN(line, "%s %s", word, path) == WPE_FMT_OK)
+  wpe_child_trace_note(line);
+}
+
+/**
+ * contain_room_remove - Remove the room of @rec now, and say what became of it.
+ * @rec: a room that is not busy.
+ * Return: 0 when it is gone with its record, -1 when it stays: its record stays too, its place in the
+ * table is free, and the loss is said at once.
+ */
+static int contain_room_remove(ContainRoomRec *rec)
+{
+ char lost[WPE_PATH_SIZE];
+
+ if (contain_room_remove_path(rec->path, rec->dev, rec->ino, lost, sizeof lost) < 0) {
+  contain_room_say_lost(lost);
+  contain_room_give_up(rec);
+  return -1;
+ }
+ contain_room_trace(CONTAIN_TRACE_DROPPED, rec->path);
+ contain_room_forget(rec);
+ return 0;
+}
+
+/**
+ * wpe_contain_room_drop - See we_contain.h.
+ *
+ * A room whose start has not been seen over is not removed: the drop is owed, the caller's handle is
+ * cleared, and the room goes when that start's run ends (contain_room_run_over).  Whoever asks for
+ * the drop need not know whether the start is over.
+ */
+void wpe_contain_room_drop(WpeContainRoom *r)
+{
+ ContainRoomRec *rec = r->path[0] ? contain_room_rec_find(r->path) : NULL;
+
+ if (!rec)
+  return;
+ if (contain_room_busy(rec)) {
+  rec->drop_due = 1;
+  contain_room_trace(CONTAIN_TRACE_DEFERRED, rec->path);
+ } else {
+  contain_room_remove(rec);
+ }
+ memset(r, 0, sizeof *r);
+}
+
+/**
+ * contain_room_run_over - A start's run is over: its rooms are free, and one whose drop was owed goes.
+ * @run: the run, about to be forgotten.
+ *
+ * What the user gets: the private copy of a start that outlived the editor's wait (a hook that
+ * ignores the polite signal) is removed the moment the owner has seen that start over, never
+ * while it may still write into it.
+ */
+static void contain_room_run_over(const ContainRun *run)
+{
+ size_t i;
+
+ for (i = 0; i < CONTAIN_ROOMS_MAX; i++) {
+  ContainRoomRec *rec = &contain_rooms[i];
+
+  if (!rec->live || rec->run != run)
+   continue;
+  rec->run = NULL;
+  if (rec->drop_due)
+   contain_room_remove(rec);
+ }
+}
+
+/** contain_room_run_begin - The start that was given the room of @rec exists: the room is busy until its run ends. */
+static void contain_room_run_begin(ContainRoomRec *rec, ContainRun *run)
+{
+ rec->run = run;
+ rec->drop_due = 0;
+}
+
+/** wpe_contain_rooms_drop_all - See we_contain.h. */
+void wpe_contain_rooms_drop_all(void)
+{
+ size_t i;
+
+ for (i = 0; i < CONTAIN_ROOMS_MAX; i++)
+  if (contain_rooms[i].live)
+   contain_room_remove(&contain_rooms[i]);
+}
+
+/** wpe_contain_start_gives - See we_contain.h. */
+void wpe_contain_start_gives(WpeContainRoom *room, const WpeContainRoom *const *read_only)
+{
+ size_t n = 0;
+
+ contain_given = room;
+ while (read_only && read_only[n] && n < CONTAIN_GIVEN_RO_MAX) {
+  contain_given_ro[n] = read_only[n];
+  n++;
+ }
+ contain_given_ro[n] = NULL;
+}
+
+/**
+ * contain_room_replay - The `room` kind: drop a room an editor that ended left.
+ * @path: the record; @text: its bytes; @say: where one line goes.
+ *
+ * Only a folder of the user's own, mode 0700, named `<rooms>/r.<name>`, that still has the
+ * device and inode the record says, is dropped; a link, another folder, a name that leads to
+ * nothing or a record that does not parse is left alone and the record goes.  Nothing is removed
+ * by a pattern.  A room that is the right folder and cannot be removed keeps its record
+ * (WPE_JOURNAL_KEEP), and the line says only what happened: "was removed" when it was.
+ */
+static int contain_room_replay(const char *path, char *text, size_t len, WpeJournalSay say, void *data)
+{
+ char *lines[6], *w[8], room[WPE_PATH_SIZE], lost[WPE_PATH_SIZE], *copy, *base;
+ unsigned long long dev, ino, kind;
+ size_t i, nl = 0, nw;
+ int rc;
+
+ (void)path;
+ (void)len;
+ copy = text;
+ for (i = 0; copy[i] && nl < 5; ) {
+  lines[nl++] = copy + i;
+  while (copy[i] && copy[i] != '\n')
+   i++;
+  if (copy[i] == '\n')
+   copy[i++] = '\0';
+ }
+ if (nl != 4 || strcmp(lines[3], "END 3") != 0 || (nw = wpe_journal_split(lines[2], w, 8)) != 5 ||
+     strcmp(w[0], CONTAIN_RECORD_ROOM_TAG) != 0 || wpe_journal_u(w[2], &dev) != 0 || wpe_journal_u(w[3], &ino) != 0 ||
+     wpe_journal_u(w[4], &kind) != 0 || wpe_journal_word_decode(w[1]) == (size_t)-1 ||
+     wpe_path_copy(room, sizeof room, w[1]) != 0 || room[0] != '/')
+  return WPE_JOURNAL_DONE;
+ base = strrchr(room, '/') + 1;
+ if (strncmp(base, CONTAIN_ROOM_PREFIX, strlen(CONTAIN_ROOM_PREFIX)) != 0)
+  return WPE_JOURNAL_DONE;
+ rc = contain_room_remove_path(room, (dev_t)dev, (ino_t)ino, lost, sizeof lost);
+ if (rc < 0) {
+  contain_room_say_lost(lost);
+  return WPE_JOURNAL_KEEP;
+ }
+ if (rc == CONTAIN_ROOM_REMOVED && say)
+  say(CONTAIN_ROOM_GONE_NOTE, data);
+ return WPE_JOURNAL_DONE;
+}
+
+/**
+ * contain_replay_watch - The `watch` kind: do the check the ended editor never ran.
+ * @text: the record's bytes.  The watch's own lease token is taken for the look.
+ */
+static int contain_replay_watch(const char *path, char *text, size_t len, WpeJournalSay say, void *data)
+{
+ int held = 0;
+
+ (void)path;
+ (void)len;
+ contain_token_take();
+ wpe_gitwatch_journal_replay_text(text, say, data, &held);
+ contain_token_drop();
+ return WPE_JOURNAL_DONE;
+}
+
+/** contain_journal_say - Where a journal's lines go: the notes the next command of the assistant shows. */
+static void contain_journal_say(const char *line, void *data)
+{
+ contain_notes_add(line, data);
+}
+
+/**
+ * contain_journal_replay_all - Finish what editors that ended without their end left behind.
+ *
+ * What the user gets: after a kill or a crash while the assistant's command
+ * ran, the next editor looks at what the command left, sets it aside, drops the
+ * private copy of a hooks' run, and says so; until then it stands, and the
+ * documentation says that.  Runs once per editor, before the first command of
+ * the assistant.
+ */
+static void contain_journal_replay_all(void)
+{
+ char dir[WPE_PATH_SIZE];
+
+ if (contain_journals_replayed || !contain_state[0] || wpe_path_join(dir, sizeof dir, contain_state, CONTAIN_WATCH_SUB) != 0)
+  return;
+ contain_journals_replayed = 1;
+ wpe_journal_kind("watch", contain_replay_watch);
+ wpe_journal_kind(CONTAIN_ROOM_KIND, contain_room_replay);
+ wpe_journal_replay_all(dir, contain_journal_say, NULL);
+}
+
+/** wpe_contain_journals_replay - See we_contain.h. */
+void wpe_contain_journals_replay(void)
+{
+ contain_journal_replay_all();
+}
+
+/**
+ * contain_run_drop - Forget a run without looking: free its record and its place in the table.
+ * Every start ends here, whichever way its end was learnt, so the rooms it was given are freed here.
+ */
+static void contain_run_drop(ContainRun *run)
+{
+ size_t i;
+
+ contain_run_unwatch(run);
+ contain_room_run_over(run);
+ if (run->journal[0])
+  wpe_gitwatch_journal_remove(run->journal);      /* the check is over, or the command never started */
+ wpe_gitwatch_free(run->watch);
+ for (i = 0; i < CONTAIN_RUNS_MAX; i++)
+  if (contain_runs[i] == run)
+   contain_runs[i] = NULL;
+ free(run);
+}
+
+/**
+ * contain_run_clear_marks - Take out the index marks the look found that only git can clear.
+ * @run: the run whose look is over.
+ *
+ * What the user gets: a mark the command left in a split index or a SHA-256
+ * repository (git then hides a change from `git status`) is cleared before
+ * the run ends.  The clearing git writes the git folder, so it runs as the
+ * editor's own commit form, which the one lease refuses while this run holds
+ * it; the run lets the lease go first, after its look is over.
+ */
+static void contain_run_clear_marks(ContainRun *run)
+{
+ run->leased = 0;
+ wpe_gitwatch_marks_clear(run->watch, contain_notes_add, NULL);
+}
+
+/**
+ * contain_run_finish - The command is over: look, release the view, free the run.
+ *
+ * A start made by the watch itself during the look takes the lease token, so it
+ * neither waits for this run's lease nor flushes (and so finishes) this run again.
+ */
+static void contain_run_finish(ContainRun *run)
+{
+ if (run->finishing)
+  return;                               /* a start inside the look asked for the same end again */
+ run->finishing = 1;
+ if (run->watch) {
+  contain_token_take();
+  wpe_gitwatch_end(run->watch, contain_notes_add, NULL);
+  if (contain_watch_hook)
+   contain_watch_hook(contain_watch_hook_data);
+  contain_token_drop();
+  contain_run_clear_marks(run);
+ }
+ contain_run_drop(run);
+}
+
+/**
+ * wpe_contain_watch_flush - Look after every command that has ended without
+ * being reported (let go, ended at its time limit, or the editor leaving).
+ *
+ * A command the editor gave up on is ended on the owner's ladder with nobody
+ * called back; its group is gone a moment later.  This finds such runs, looks
+ * at what they left, and frees the writable view they held.  Called before
+ * every start, by the review before it reads git, and at exit.
+ */
+void wpe_contain_watch_flush(void)
+{
+ size_t i;
+
+ for (i = 0; i < CONTAIN_RUNS_MAX; i++) {
+  ContainRun *run = contain_runs[i];
+  int gone;
+
+  if (!run || !run->armed)
+   continue;
+  gone = contain_run_group_gone(run);       /* reaps first: a report of the end may finish and free the run */
+  if (gone && contain_runs[i] == run)
+   contain_run_finish(run);
+ }
+}
+
+/**
+ * wpe_contain_sessions_gone - Is the session of every command of the assistant gone?
+ * The editor's end waits on this, on the loop, with its other children.
+ */
+int wpe_contain_sessions_gone(void)
+{
+ size_t i;
+
+ for (i = 0; i < CONTAIN_RUNS_MAX; i++)
+  if (contain_runs[i] && contain_runs[i]->armed && !contain_run_group_gone(contain_runs[i]))
+   return 0;
+ return 1;
+}
+
+/**
+ * wpe_contain_end_sessions - The editor is leaving: end the whole session of every command still running.
+ *
+ * The child owner ends each at once (SIGKILL, the exact group the run
+ * started); the editor's end then waits for them to be gone and calls
+ * wpe_contain_finish_runs.
+ */
+void wpe_contain_end_sessions(void)
+{
+ size_t i;
+
+ contain_ending = 1;
+ for (i = 0; i < CONTAIN_RUNS_MAX; i++)
+  if (contain_runs[i] && contain_runs[i]->armed)
+   wpe_child_rest_end((int)contain_runs[i]->pgid, SIGKILL);
+}
+
+/**
+ * wpe_contain_finish_runs - The editor is leaving: look at what every command of the assistant left.
+ *
+ * Called by the editor's orderly end (a quit, SIGTERM, SIGHUP), which leaves
+ * by raising the signal afterwards so no exit handler would run it, and by
+ * the exit handler for every other way out.  A command that outlived the wait
+ * is looked at all the same: nothing it could still plant is checked after.
+ * A run that is already finished is not in the table, so calling it twice
+ * does nothing.
+ */
+void wpe_contain_finish_runs(void)
+{
+ size_t i;
+
+ contain_ending = 1;
+ for (i = 0; i < CONTAIN_RUNS_MAX; i++)
+  if (contain_runs[i] && contain_runs[i]->armed)
+   contain_run_finish(contain_runs[i]);
+}
+
+/** contain_at_exit - The exit handler: end what still runs and look, without a wait (the editor's own end has waited). */
+static void contain_at_exit(void)
+{
+ wpe_contain_end_sessions();
+ wpe_contain_finish_runs();
+ wpe_contain_rooms_drop_all();      /* after every start was ended: nothing can still write a room */
+}
+
+/** contain_on_ended - The owner reports the shell's end: look first, then tell the caller. */
+static void contain_on_ended(WpeChild *c, int status, int how, void *data)
+{
+ ContainRun *run = data;
+ WpeChildEndedFn ended = run->ended;
+ void *caller = run->data;
+
+ contain_run_finish(run);
+ if (ended)
+  ended(c, status, how, caller);
+}
+
+/** contain_lease_held - Does a run that is still going hold the one writable view? */
+static int contain_lease_held(void)
+{
+ size_t i;
+
+ wpe_contain_watch_flush();
+ for (i = 0; i < CONTAIN_RUNS_MAX; i++)
+  if (contain_runs[i] && contain_runs[i]->leased)
+   return 1;
+ return 0;
+}
+
+/** contain_run_slot - A free place in the table of runs, or -1. */
+static int contain_run_slot(void)
+{
+ int i;
+
+ for (i = 0; i < CONTAIN_RUNS_MAX; i++)
+  if (!contain_runs[i])
+   return i;
+ return -1;
+}
+
+/**
+ * contain_has_writable_view - Does this profile's command get a place it may write?
+ * @p: the profile.
+ *
+ * The tool, hook and git views all show the workspace writable; only the
+ * engines (no view yet) and a run with the sandbox off do not.  Every command
+ * that has one takes the lease, so no two of them are in the workspace at once.
+ */
+static int contain_has_writable_view(const WpeContainProfile *p)
+{
+ return p && p->view != WPE_CONTAIN_VIEW_NONE && wpe_contain_mode() != WPE_CONTAIN_MODE_OFF;
+}
+
+/**
+ * contain_run_is_watched - Is what this profile's command leaves looked at when it ends?
+ * @p: the profile.
+ *
+ * The assistant's own commands are, and so is the user's commit from the
+ * review, the one editor git whose git folder is writable: anything it leaves
+ * that git would run later is set aside and said.
+ */
+static int contain_run_is_watched(const WpeContainProfile *p)
+{
+ return p->view == WPE_CONTAIN_VIEW_TOOL || p->git_form == WPE_CONTAIN_FORM_COMMIT;
+}
+
+/**
+ * contain_run_make - Take the lease of the writable view, and record what is
+ * there when a tool command starts.
+ * @p: the profile; @spec: the start; @refused: set to 1 when the command must
+ * not start because the record of its start could not be written.
+ * Return: the run, or NULL when this profile has no writable view (or no room).
+ *
+ * The run holds the lease until the command's end is reported.  Only a tool
+ * command is watched: the editor's own git views plant nothing.  The record
+ * of the start is written to the journal here, before the command exists.
+ *
+ * A start that was given a private room has a run even when it has no writable view (the
+ * sandbox is off): that run has no watch and holds no lease, and exists so that the owner
+ * sees the start's end and the room is removed only after it.
+ */
+static ContainRun *contain_run_make(const WpeContainProfile *p, const WpeChildSpec *spec, int *refused, int given_room)
+{
+ ContainRun *run;
+ char held[WPE_PATH_SIZE], here[WPE_PATH_SIZE], home[WPE_PATH_SIZE];
+ const char *start = contain_workspace_of(spec, here, sizeof here);
+ int slot, views = contain_has_writable_view(p);
+
+ if ((!views && !given_room) || !start || contain_run_slot() < 0)
+  return NULL;
+ run = calloc(1, sizeof *run);
+ if (!run)
+  return NULL;
+ run->timer = WPE_TIMER_NONE;
+ if (!contain_state[0] || wpe_path_join(held, sizeof held, contain_state, CONTAIN_HELD_SUB) != 0)
+  held[0] = '\0';
+ if (wpe_user_home(home, sizeof home) != 0)
+  home[0] = '\0';
+ if (views && contain_run_is_watched(p))
+  run->watch = wpe_gitwatch_begin(start, p->with_git || p->git_form == WPE_CONTAIN_FORM_COMMIT, home, held);
+ if (views && contain_run_is_watched(p) && contain_state[0] && contain_journal_write(run) != 0) {
+  contain_notes_add(CONTAIN_JOURNAL_REFUSAL, NULL);
+  contain_run_drop(run);
+  *refused = 1;
+  return NULL;
+ }
+ run->leased = views;
+ slot = contain_run_slot();
+ contain_runs[slot] = run;
+ if (!contain_atexit_set) {
+  contain_atexit_set = 1;
+  atexit(contain_at_exit);
+ }
+ return run;
+}
+
+/** What one start was given: its room and the rooms it may read, held aside while something else may start. */
+typedef struct {
+ WpeContainRoom *room;
+ const WpeContainRoom *read_only[CONTAIN_GIVEN_RO_MAX + 1];
+} ContainGiven;
+
+/**
+ * contain_given_hold - Take what the next start was given out of the globals.
+ * @h: receives it.
+ *
+ * What the user gets: a replay that starts a git of its own, run inside a start, cannot take that
+ * start's room (the inner start gives and consumes its own), so both get theirs.
+ */
+static void contain_given_hold(ContainGiven *h)
+{
+ h->room = contain_given;
+ memcpy(h->read_only, contain_given_ro, sizeof h->read_only);
+ contain_given = NULL;
+ contain_given_ro[0] = NULL;
+}
+
+/** contain_given_back - Put back what contain_given_hold took. */
+static void contain_given_back(const ContainGiven *h)
+{
+ contain_given = h->room;
+ memcpy(contain_given_ro, h->read_only, sizeof contain_given_ro);
+}
+
+/**
+ * contain_given_end - The start is over (started or refused): what it was given is used and forgotten.
+ *
+ * The room is marked used in every mode, so a second start is never given it by mistake: with the
+ * sandbox on the view marked it already, with the sandbox off no view is built.
+ */
+static void contain_given_end(void)
+{
+ if (contain_given)
+  contain_given->used = 1;
+ contain_given = NULL;
+ contain_given_ro[0] = NULL;
+}
+
+/** contain_given_rec - The remembered room this start was given, or NULL when it was given none. */
+static ContainRoomRec *contain_given_rec(void)
+{
+ return contain_given && contain_given->path[0] ? contain_room_rec_find(contain_given->path) : NULL;
+}
+
+/**
+ * contain_start_refused - The start did not start: what it was given is forgotten.
+ * @err: the errno the caller reads.  Return: -1.
+ */
+static int contain_start_refused(int err)
+{
+ contain_given_end();
+ errno = err;
+ return -1;
 }
 
 /**
@@ -1221,29 +5976,72 @@ void wpe_contain_plan_free(WpeContainPlan *plan)
  * The only place that marks a start as the assistant's and gives it its
  * containment, so no assistant command can run with the editor's whole
  * environment and no limit.  The plan lives only as long as the fork needs
- * it.
+ * it.  The room the start was given (wpe_contain_start_gives) belongs to this start
+ * alone: it is held aside while the replay of an editor that ended runs (which may start a
+ * git of its own), tied to this start's run once it exists, and forgotten at the end
+ * whatever the mode.
  * Return: as wpe_child_start (-1 with errno EPERM when the gate refused it).
  */
 int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *c,
                       WpeChildEndedFn ended, void *data)
 {
+ ContainGiven held;
+ ContainRoomRec *rec;
  WpeContainPlan plan;
- int rc, err;
+ ContainRun *run;
+ int rc, err, refused = 0;
 
  spec->origin = WPE_CHILD_ORIGIN_AI;
  spec->contain = NULL;
+ contain_given_hold(&held);
+ contain_journal_replay_all();      /* what an editor that ended without its end left is looked at before any command */
+ contain_given_back(&held);
+ rec = contain_given_rec();
+ if (p && p->with_git && p->view == WPE_CONTAIN_VIEW_TOOL) {
+  const char *refusal = wpe_contain_git_work_refusal(spec->cwd);
+
+  if (refusal) {
+   contain_notes_add(refusal, NULL);
+   return contain_start_refused(EPERM);      /* an outer repository, a scan that was partial, refs in reftable, no state folder: git work is not available */
+  }
+ }
+ if (rec && !contain_has_writable_view(p))
+  wpe_contain_watch_flush();                 /* with no lease to ask for it, the runs that ended are still looked at before a start */
+ if (contain_has_writable_view(p) && !contain_token_covers(p) && contain_lease_held()) {
+  contain_notes_add("[AI] not started: another command of the assistant is still ending in this workspace.", NULL);
+  return contain_start_refused(EBUSY);       /* one command in the workspace at a time: the caller says so */
+ }
  if (p && wpe_contain_plan_make(&plan, p, spec) != 0)
-  return -1;
+  return contain_start_refused(errno);
  if (p) {
   spec->contain = &plan.child;
   spec->rest = p->rest;
   spec->reach = p->reach;
  }
- rc = wpe_child_start(spec, c, ended, data);
+ run = contain_run_make(p, spec, &refused, rec != NULL);
+ if (refused) {
+  wpe_contain_plan_free(&plan);
+  spec->contain = NULL;
+  return contain_start_refused(EIO);         /* the record of the start could not be written: the command does not start */
+ }
+ if (run) {
+  run->ended = ended;
+  run->data = data;
+ }
+ rc = wpe_child_start(spec, c, run ? contain_on_ended : ended, run ? (void *)run : data);
  err = errno;
+ if (run && rc == 0) {
+  run->pgid = c->pid;
+  run->armed = 1;
+  if (rec)
+   contain_room_run_begin(rec, run);         /* the room is busy until the owner has seen this start over */
+ } else if (run) {
+  contain_run_drop(run);       /* it did not start: nothing to look at */
+ }
  if (p)
   wpe_contain_plan_free(&plan);
  spec->contain = NULL;
+ contain_given_end();
  errno = err;
  return rc;
 }

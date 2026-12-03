@@ -34,7 +34,7 @@
     {"id": "SC-ai-edit-14", "requirement": "The reply is handled safely", "layer": "ncurses", "test": "tests/test_ai_edit_pending_window.py::test_close_window_during_pending_edit", "status": "new"},
     {"id": "SC-ai-edit-15", "requirement": "The reply is handled safely", "layer": "ncurses", "test": "tests/test_ai_edit_error_guard.py::test_edit_refuses_backend_error", "status": "covered"},
     {"id": "SC-ai-edit-16", "requirement": "The change is presented as per-hunk diffs", "layer": "ncurses", "test": "tests/test_ai_diff_overlay.py::test_diff_overlay_shows_context_and_colors", "status": "covered"},
-    {"id": "SC-ai-edit-16b", "requirement": "The change is presented as per-hunk diffs", "layer": "ncurses", "test": "tests/test_ai_review_box_contracts.py::test_row_wider_than_the_box_carries_a_clip_marker", "status": "new"},
+    {"id": "SC-ai-edit-16b", "requirement": "The change is presented as per-hunk diffs", "layer": "ncurses", "test": "tests/test_ai_review_box_contracts.py::test_row_wider_than_the_box_is_wrapped_and_never_cut", "status": "new"},
     {"id": "SC-ai-edit-17", "requirement": "The change is presented as per-hunk diffs", "layer": "ncurses", "test": "tests/test_ai_diff_overlay.py::test_diff_overlay_shows_context_and_colors", "status": "covered"},
     {"id": "SC-ai-edit-18", "requirement": "The change is presented as per-hunk diffs", "layer": "ncurses", "test": "tests/test_ai_review_box_contracts.py::test_offscreen_hunk_is_scrolled_into_view_and_stays_after_accept", "status": "new"},
     {"id": "SC-ai-edit-18b", "requirement": "The change is presented as per-hunk diffs", "layer": "ncurses", "test": "tests/test_ai_edit_blocked_contracts.py::test_resize_relays_out_the_open_box_and_its_keys_keep_working", "status": "new"},

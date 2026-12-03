@@ -102,12 +102,22 @@ static void finish_row(void)
  rmdir(base);
 }
 
+/* Git's answer for the rows: it runs and reads nothing outside .git.  The scope
+   reads no git config of its own, so a pipe at the config cannot stop it; the
+   rows keep proving the judge answers and goes on, and what it reads of the
+   .git entry itself (a worktree's file) still goes through the read owner. */
+static int git_names_no_hooks_folder(const char *rroot, const char *rpath)
+{
+ (void)rroot;
+ (void)rpath;
+ return 0;
+}
+
 /**
  * path_protected - The answer of the scope's judge for a file in the workspace.
  *
- * It reads the repository's git folder and config to find the folder
- * core.hooksPath moves the hooks to, which is where a pipe at the config stops
- * the editor.
+ * It looks at the repository's git folder, where a pipe at the config used to
+ * stop the editor.
  * Return: what wpe_path_is_protected says for base/x.c.
  */
 static int path_protected(void)
@@ -231,6 +241,7 @@ static void row_bsp_connection_is_a_link(void)
 int main(int argc, char **argv)
 {
  const char *only = argc > 1 ? argv[1] : NULL;
+ wpe_path_git_ask_set(git_names_no_hooks_folder);
  ROW(only, row_git_config_is_a_pipe);
  ROW(only, row_git_commondir_is_a_pipe);
  ROW(only, row_bsp_connection_is_a_pipe);

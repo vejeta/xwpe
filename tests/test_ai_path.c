@@ -333,10 +333,101 @@ static void row_the_before_image_bound(void)
  drop_name("ws/over_bound");
 }
 
+/* One row of wpe_path_git_safe: @rel is judged @want (1 may be written, 0 may not). */
+static void git_safe_row(const char *rel, int want)
+{
+ const char *why = NULL;
+ char name[PATH_ROOM];
+ int got = wpe_path_git_safe(rel, &why);
+
+ snprintf(name, sizeof name, "git_safe %s", rel);
+ if (got != want) fail(name, want ? "refused" : "allowed");
+ if (!got && (!why || !*why)) fail(name, "refused without words");
+ if (got && why) fail(name, "allowed with words");
+}
+
+/* @scenario SC-ai-contain-d185-apply-git-safe */
+/* The spellings of git's own folder a hook's path may not pass through, and names that only look alike. */
+static void row_git_safe_spellings(void)
+{
+ static const char *const refused[] = {
+  "", "/abs/x.c", "a/../b", "./x.c", "a/./b", "a\\b", "a/b\x01" "c", "a//b", "a/b/",
+  ".git/x", "vend/.git/commondir2", ".GIT/x", "a/.Git/x", ".git./x", ".git /x", ".git . ./x", ".git:$INDEX_ALLOCATION/x",
+  "git~1/x", "GIT~1/x", ".gi\xe2\x80\x8ct/x", ".g\xef\xbb\xbfit/x", ".\xe2\x81\xaagit/x", ".git\xe2\x80\xae/x", "a/git~1./x",
+  /* a stream of git's folder: NTFS ends the name at the first ':' and git's own rule reads what is left */
+  ".git :x/x", ".git.:x/x", ".git . :x/x", "git~1:x/x", "git~1 :x/x", "GIT~1.:x/x",
+  ".git                    :x/x", ".git..............................:s/x", "git~1:/x", ".git:/x", "a/.git :x/b",
+  ".GIT :$INDEX_ALLOCATION/x",
+  /* a name the box can only show as an escape: a C1 control, or bytes that are not UTF-8 */
+  "c1\xc2\x9b" "2Jx.c", "a\xc2\x80" "b", "a\xc2\x9f" "b", "inv\xff.c", "a\x80" "b", "a\xc0\xaf" "b", "a\xe2\x80",
+  "a\xed\xa0\x80" "b", "a\xf4\x90\x80\x80", "dir/inv\xfe/x.c",
+  /* a code point written with more bytes than it needs: no name a person can type */
+  "a\xe0\x80\xaf" "b", "a\xf0\x80\x80\xaf" "b"
+ };
+ static const char *const allowed[] = {
+  "t.c", "src/t.c", ".github/x.yml", ".gitignore", ".gitattributes", "a/.gitmodules", "git/x", "git~2/x", "x.git", "my.git.c",
+  ".gi/t", "gitt/x", ".gitx/y",
+  /* a ':' ends the name for git's rule, so a stream of another name, or one that only starts like it, is no git */
+  "x.git:s/y", "git~2:x/y", ".gitx:s/y", "x:.git/y", "a:b/c", " .git:x/y", ".git x:y/z",
+  /* names in UTF-8 are names: the first code point past the C1 controls, an accent, a CJK character, an emoji */
+  "a\xc2\xa0" "b", "caf\xc3\xa9.c", "\xe4\xb8\xad.c", "d/\xf0\x9f\x98\x80.c"
+ };
+ size_t i;
+
+ for (i = 0; i < sizeof refused / sizeof *refused; i++) git_safe_row(refused[i], 0);
+ for (i = 0; i < sizeof allowed / sizeof *allowed; i++) git_safe_row(allowed[i], 1);
+}
+
+/* One row of wpe_path_fold_key: @a and @b share a key (@same 1) or not (0). */
+static void fold_row(const char *a, const char *b, int same)
+{
+ char ka[PATH_ROOM], kb[PATH_ROOM], name[PATH_ROOM];
+
+ wpe_path_fold_key(a, ka, sizeof ka);
+ wpe_path_fold_key(b, kb, sizeof kb);
+ snprintf(name, sizeof name, "fold %s / %s", a, b);
+ if ((strcmp(ka, kb) == 0) != same) fail(name, same ? "the keys differ" : "the keys are equal");
+}
+
+/* @scenario SC-ai-contain-d185-apply-fold-key */
+/* The fold key: case, both spellings of an accent, and the stricter side. */
+static void row_fold_keys(void)
+{
+ fold_row("caf\xc3\xa9", "cafe\xcc\x81", 1);
+ fold_row("ma\xc3\xb1" "ana", "man\xcc\x83" "ana", 1);
+ fold_row("A.c", "a.c", 1);
+ fold_row("cafe", "caf\xc3\xa9", 0);
+ fold_row("cafe", "cafe\xcc\x81", 0);
+ fold_row("a\xc3\xa9", "a\xc3\xb1", 1);
+ fold_row("dir/A.c", "dir/b.c", 0);
+ fold_row("a/b", "a.b", 0);
+ fold_row("\xff" "x", "\xff" "y", 0);
+}
+
+/* @scenario SC-ai-contain-d185-apply-fold-taken-folder */
+/* The folder's own names against a key: taken when one folds to it, free otherwise. */
+static void row_fold_taken(void)
+{
+ char dir[PATH_ROOM], key[PATH_ROOM];
+
+ make_dir("fold");
+ make_file("fold/A.c");
+ under_base(dir, sizeof dir, "fold");
+ wpe_path_fold_key("a.c", key, sizeof key);
+ if (!wpe_path_fold_taken(dir, key)) fail("fold taken", "a.c is not taken beside A.c");
+ wpe_path_fold_key("b.c", key, sizeof key);
+ if (wpe_path_fold_taken(dir, key)) fail("fold taken", "b.c is taken");
+ under_base(dir, sizeof dir, "no-such-folder");
+ if (wpe_path_fold_taken(dir, key)) fail("fold taken", "a folder that is not there holds a name");
+}
+
 int main(void)
 {
  build_tree();
  run_cases();
+ row_git_safe_spellings();
+ row_fold_keys();
+ row_fold_taken();
  row_read_inside_follows_a_link_inside();
  row_read_inside_refuses_a_link_out();
  row_read_inside_names_a_dangling_link();

@@ -18,6 +18,7 @@
 #include "we_lineend.h"
 #include "we_ai.h"
 #include "we_ai_path.h"
+#include "we_ai_box.h"
 #include "we_read.h"
 #include "we_ai_host.h"
 #include "we_startcmd.h"
@@ -494,7 +495,28 @@ static void  ai_page_owner(struct ai_async_op *op,
                            const char *tool, const char *arg);
 static void  ai_page_forget(void);
 static enum ai_tool_step ai_tool_command_start(const char *cmd, int report_timeout,
-                                               char **text);
+                                               int with_git, char **text);
+
+/* A command the model marks as git work starts with this word; the marker is
+   what the tool's single argument carries of the flag, and it is removed
+   before the user is asked about the command. */
+#define AI_TOOL_GIT_MARK "[git] "
+
+/**
+ * ai_tool_git_flag - Is the command marked as git work? Removes the mark.
+ * @arg: the command as the model wrote it; moved past the mark.
+ * Return: 1 when it was marked: its sandbox then lets git write its own data
+ * (a commit, a branch, a fetch) while hooks and config stay read-only.
+ */
+static int ai_tool_git_flag(const char **arg)
+{
+ size_t n = strlen(AI_TOOL_GIT_MARK);
+
+ if (strncmp(*arg, AI_TOOL_GIT_MARK, n) != 0)
+  return 0;
+ *arg += n;
+ return 1;
+}
 static void  ai_page_set_note(char *note);
 static int   ai_scope_read_gate(FENSTER *f, const char *tool, const char *arg, char **refusal);
 static char *ai_scope_skipped_note(const char *tool, const char *arg);
@@ -3258,6 +3280,20 @@ static void ai_identity_text(char *buf, size_t n)
   snprintf(buf, n, "You are served by the \"%s\" backend%s", be, tail);
 }
 
+/**
+ * ai_engine_in_use - Does the assistant, as configured, start an engine of its
+ * own (the claude CLI, or the hosted engine) besides running commands?
+ *
+ * The engines are held by the environment and the limits only until their
+ * profiles come, so the header says "contained (partial)" for them while the
+ * commands themselves are held.
+ * Return: 1 for the claude CLI backend or the hosted engine, 0 otherwise.
+ */
+static int ai_engine_in_use(void)
+{
+ return e_ai_backend == WPE_AI_CLAUDECLI || e_ai_agent_engine == WPE_AI_ENGINE_CLAUDE_HOST;
+}
+
 /* Room for the part of the header that says how many folders are open for reading. */
 #define AI_STATUS_READS_MAX 40
 /* Room for the containment notice: the report line and the words after it. */
@@ -3280,7 +3316,7 @@ static void ai_status_text(char *buf, size_t n)
  const char *be = wpe_ai_backend_name(e_ai_backend);
  const char *pol = wpe_ai_policy_name(e_ai_policy);
  const char *model = (e_ai_model && *e_ai_model) ? e_ai_model : "(default)";
- const char *word = wpe_contain_word();
+ const char *word = wpe_contain_word(ai_engine_in_use());
  char reads[AI_STATUS_READS_MAX];
  int grants = wpe_ai_scope_grant_count();
  reads[0] = '\0';
@@ -3291,6 +3327,29 @@ static void ai_status_text(char *buf, size_t n)
   return;
  }
  snprintf(buf, n, "[AI: %s | model: %s | policy: %s%s | %s]", be, model, pol, reads, word);
+}
+
+static void ai_contain_flash_once(FENSTER *f);
+
+/**
+ * ai_contain_dns_once - Say once per session, when the web switch is on and
+ * every name server is in a range the sandbox blocks, that names do not
+ * resolve inside commands.
+ * @f: the window whose pane shows it.
+ *
+ * Without this a command's curl fails with a bare resolver error and the user
+ * cannot tell why the open network does not work by name.
+ */
+static void ai_contain_dns_once(FENSTER *f)
+{
+ static int said;
+ char line[AI_CONTAIN_NOTICE_MAX];
+
+ if (said || wpe_ai_web_state() != WPE_AI_WEB_ON || !wpe_contain_dns_line(line, sizeof line))
+  return;
+ said = 1;
+ ai_pane(f, line, AI_ROLE_ERROR, 1);
+ wpe_ai_trace("agent containment dns blocked");
 }
 
 /**
@@ -3308,10 +3367,35 @@ static void ai_contain_notice_once(FENSTER *f)
 {
  char line[AI_CONTAIN_NOTICE_MAX];
 
- if (!wpe_contain_notice_once(line, sizeof line))
+ ai_contain_flash_once(f);
+ ai_contain_dns_once(f);
+ if (!wpe_contain_notice_once(line, sizeof line, ai_engine_in_use()))
   return;
  ai_pane(f, line, AI_ROLE_ERROR, 1);
  wpe_ai_trace("agent containment notice said");
+}
+
+/**
+ * ai_contain_flash_once - Say on the bar, at the first command of a session,
+ * what the commands are held in: "contained: namespaces, net off".
+ * @f: the window whose bar shows it.
+ *
+ * What the user gains: the moment the assistant first runs something, the
+ * bar says its commands run in a sandbox and what its network is, so a
+ * dial set to auto is read as the sandboxed thing it is.  Nothing is said
+ * where the commands are not held (the notice in the pane says that), and
+ * not again in the same session.
+ */
+static void ai_contain_flash_once(FENSTER *f)
+{
+ static int said;
+ char line[AI_CONTAIN_NOTICE_MAX];
+
+ if (said || !wpe_contain_flash_line(line, sizeof line, wpe_ai_web_state() == WPE_AI_WEB_ON))
+  return;
+ said = 1;
+ wpe_ai_flash(f, line);
+ wpe_ai_trace("agent containment flash=%s", line);
 }
 
 /* ----- the pane header follows the configuration ---------------------------
@@ -4274,7 +4358,7 @@ static enum ai_tool_step ai_tool_run_readonly(FENSTER *f, const char *tool, cons
   return ai_step_result(text, strdup(AI_TOOL_UNKNOWN_RESULT));
  if (!ai_scope_read_gate(f, tool, arg, &refused))
   return ai_step_result(text, refused);
- step = ai_tool_command_start(cmd, 0, text);
+ step = ai_tool_command_start(cmd, 0, 0, text);
  if (step == AI_STEP_WAITS)
   ai_page_set_note(ai_scope_skipped_note(tool, arg));
  return step;
@@ -6468,12 +6552,16 @@ static char *ai_completion_text(const char *reply)
    change lands (like a unified diff's context). */
 #define AI_DIFF_CTX 2
 
+/* The bytes the number, gutter and space of a numbered row take, with the end byte and a margin for a big number. */
+#define AI_DIFF_NUM_ROOM 24
+
 /* Format one overlay row: a one-char gutter (' ' context, '-' delete, '+' add)
-   plus the line text, clipped so it never spills past the box border. */
+   plus the whole line text; the box wraps it, it never cuts it. */
 static char *ai_diff_fmt(char gutter, const char *text)
 {
- char *s = malloc(544);
- if (s) snprintf(s, 544, "%c%.520s", gutter, text ? text : "");
+ size_t n = 2 + (text ? strlen(text) : 0);
+ char *s = malloc(n);
+ if (s) snprintf(s, n, "%c%s", gutter, text ? text : "");
  return s;
 }
 
@@ -6481,37 +6569,12 @@ static char *ai_diff_fmt(char gutter, const char *text)
    deleted line, which has none), so the reviewer can point at "line 42". */
 static char *ai_diff_fmt_n(int lineno, char gutter, const char *text)
 {
- char *s = malloc(560);
+ size_t n = AI_DIFF_NUM_ROOM + (text ? strlen(text) : 0);
+ char *s = malloc(n);
  if (!s) return NULL;
- if (lineno > 0) snprintf(s, 560, "%4d %c%.512s", lineno, gutter, text ? text : "");
- else            snprintf(s, 560, "     %c%.512s", gutter, text ? text : "");
+ if (lineno > 0) snprintf(s, n, "%4d %c%s", lineno, gutter, text ? text : "");
+ else            snprintf(s, n, "     %c%s", gutter, text ? text : "");
  return s;
-}
-
-/* The glyph that ends a review row too wide for the box.  Plain ASCII, so it
-   reads the same in a monochrome terminal as under colours: the reviewer sees
-   that the row goes on past the edge and that a `-`/`+` pair which looks the
-   same here differs further right. */
-#define AI_CLIP_MARK '>'
-
-/**
- * ai_box_row_text - Lay one review row out at the box's inner width.
- * @out: the buffer the row is drawn from; @n: its size;
- * @row: the row as formatted (gutter, number, text); @width: columns inside the box.
- *
- * What the user gains: a change beyond the box's edge is never shown as two
- * rows that read identical.  A row that fits is padded to the width so the
- * box background is solid; a row wider than the box is cut and its last
- * column becomes AI_CLIP_MARK, the sign that there is more to the right.
- */
-static void ai_box_row_text(char *out, size_t n, const char *row, int width)
-{
- int clipped;
- if (width >= (int)n) width = (int)n - 1;
- if (width < 1) { out[0] = '\0'; return; }
- clipped = (int)strlen(row) > width;
- snprintf(out, n, "%-*.*s", width, width, row);
- if (clipped) out[width - 1] = AI_CLIP_MARK;
 }
 
 /* The rows a box needs besides its body: the title row and the key-hint row. */
@@ -6649,20 +6712,71 @@ typedef struct {
 /* Bit 0 of the mouse layer's button mask is the left button. */
 #define AI_MOUSE_LEFT 1
 
+/* The key row while a key that writes is closed: how many lines are not shown, then the free keys. */
+#define AI_BOX_UNSHOWN_FMT   " %d lines not shown: PgDn "
+#define AI_BOX_UNSHOWN_ONE   " 1 line not shown: PgDn "
+#define AI_BOX_UNSHOWN_WIDTH 8       /* room for the count in the widest closed key row */
+#define AI_BOX_KEY_ROW_MAX   160
+/* What a key of the box decided besides an answer: nothing, or "closed for now". */
+#define AI_BOX_KEY_NONE      0
+#define AI_BOX_KEY_REFUSED   (-1)
+#define AI_BOX_ENTER         13
+
+/**
+ * ai_box_text_width - The columns a row of the box has to its text.
+ * @fr: the frame.
+ */
+static int ai_box_text_width(const ai_box_frame *fr)
+{
+ return fr->boxw - 2;
+}
+
+/**
+ * wpe_ai_box_wrap_width - The widest a row of any box is on this screen.
+ *
+ * What the user gets: a caller that must know how many rows a long text takes (to say it is too long to
+ * show) counts them at the width the box will use, not at a width of its own.
+ */
+int wpe_ai_box_wrap_width(void)
+{
+ return MAXSCOL - AI_BOX_SIDE_MARGIN - 2;
+}
+
+/**
+ * ai_box_closed_row - The key row while the keys that write are closed.
+ * @out/@n: where it goes; @unshown: how many source lines have not been on the screen;
+ * @ask: the question, which says what the free keys are.
+ *
+ * What the user gets: the row says how many lines remain and that PgDn reads them, and still lists the
+ * keys that are always open, so a box is never a place with no way out.
+ */
+static void ai_box_closed_row(char *out, size_t n, int unshown, const WpeBoxAsk *ask)
+{
+ WpeFmtText t;
+
+ wpe_fmt_begin_shown(&t, out, n);
+ if (unshown == 1) wpe_fmt_add(&t, "%s", AI_BOX_UNSHOWN_ONE);
+ else              wpe_fmt_add(&t, AI_BOX_UNSHOWN_FMT, unshown);
+ wpe_fmt_add(&t, "%s", ask->free_hint ? ask->free_hint : "");
+ if (wpe_fmt_end(&t, NULL) == WPE_FMT_FAILED) out[0] = '\0';
+}
+
 /**
  * ai_box_content_width - The widest line the box has to show.
- * @rt/@nrows: the rows; @title/@hint: the caption lines.
+ * @rows: the rows; @title: the caption; @ask: the question (its key rows).
  *
- * Return: columns of the widest row, title or hint; the frame is added by
- * ai_review_fit_frame, and a wider screen never changes it.
+ * Return: columns of the widest source line, title or key row, at most what a screen gives a box;
+ * the frame is added by ai_box_frame_fit.  A line wider than that is wrapped, never cut.
  */
-static int ai_box_content_width(char **rt, int nrows, const char *title, const char *hint)
+static int ai_box_content_width(const WpeBoxRows *rows, const char *title, const WpeBoxAsk *ask)
 {
- int maxw = 0, k;
- for (k = 0; k < nrows; k++)
-  if (rt[k] && (int)strlen(rt[k]) > maxw) maxw = (int)strlen(rt[k]);
+ int maxw = wpe_box_natural_width(rows), limit = wpe_ai_box_wrap_width() - 1;
+ int closed = (int)strlen(AI_BOX_UNSHOWN_FMT) + AI_BOX_UNSHOWN_WIDTH + (ask->free_hint ? (int)strlen(ask->free_hint) : 0);
+
  if (maxw < (int)strlen(title)) maxw = (int)strlen(title);
- if (maxw < (int)strlen(hint)) maxw = (int)strlen(hint);
+ if (maxw < (int)strlen(ask->hint)) maxw = (int)strlen(ask->hint);
+ if (maxw < closed) maxw = closed;
+ if (maxw > limit) maxw = limit;
  return maxw;
 }
 
@@ -6687,117 +6801,97 @@ static int ai_box_scrolled_top(int top, int delta, int nrows, int vis)
 }
 
 /**
- * ai_review_box - The review box's own state: what it shows and where it
- * sits, which the layout owner places by rule and draws again on a resize.
- */
-typedef struct {
- FENSTER    *f;
- char      **rt;
- int        *ra;
- int         nrows, top, width, ya_pref;
- int         placed;           /* the first placement used the caller's anchor */
- const char *title, *hint;
- ai_box_frame fr;              /* the frame the owner's place was asked for  */
- WpeBox      box;
-} ai_review_box;
-
-/**
- * ai_review_follow_hunk - Keep the review box next to the hunk after a resize.
- * @s: the review box's state, opened about a line (ya_pref above 0).
+ * ai_box_frame_fit - Lay the box out for the screen as it is right now.
+ * @f: the window the box is about; @anchor_row: the screen row of the hunk's
+ * first line (0 for a box about no line); @nrows: rows to show;
+ * @content_width: from ai_box_content_width; @fr: receives the frame.
  *
- * The terminal layer relays every window and repaints the desk before it
- * reports WPE_RESIZE, so the line the review parked the cursor on may now be
- * drawn on another row or be out of view: it is brought into view again, as
- * when the box opened, and its new row becomes the anchor.
+ * What the user gains: the same layout rule places the box when it opens and
+ * after a resize, so a box on a 60-column screen is 60 columns wide at most and
+ * one next to a hunk stays inside the file window (ai_box_place_in_window),
+ * whatever the screen was when it first opened.
  */
-static void ai_review_follow_hunk(ai_review_box *s)
+static void ai_box_frame_fit(const FENSTER *f, int anchor_row, int nrows,
+                             int content_width, ai_box_frame *fr)
 {
- int line = e_window_text(s->f)->b.y + 1;
- ai_scroll_line_into_view(s->f, line);
- s->ya_pref = ai_line_screen_row(s->f, line);
-}
-
-/**
- * ai_review_fit_frame - Lay the review box out for the screen as it is now.
- * @s: the review box's state; its frame is rewritten.
- *
- * The same rule places the box when it opens and after a resize, so a box on
- * a 60-column screen is 60 columns wide at most and one next to a hunk stays
- * inside the file window, whatever the screen was when it first opened.
- */
-static void ai_review_fit_frame(ai_review_box *s)
-{
- ai_box_frame *fr = &s->fr;
- fr->boxw = s->width + AI_BOX_BORDER_COLS;
+ fr->boxw = content_width + AI_BOX_BORDER_COLS;
  if (fr->boxw > MAXSCOL - AI_BOX_SIDE_MARGIN) fr->boxw = MAXSCOL - AI_BOX_SIDE_MARGIN;
  fr->xa = (MAXSCOL - fr->boxw) / 2;
  if (fr->xa < 1) fr->xa = 1;
  fr->xe = fr->xa + fr->boxw;
- if (s->ya_pref > 0)
-  ai_box_place_in_window(s->f, s->ya_pref, s->nrows, &fr->ya, &fr->vis);
+ if (anchor_row > 0)
+  ai_box_place_in_window(f, anchor_row, nrows, &fr->ya, &fr->vis);
  else
-  ai_box_place_at_top(s->nrows, &fr->ya, &fr->vis);
+  ai_box_place_at_top(nrows, &fr->ya, &fr->vis);
  fr->ye = fr->ya + fr->vis + 1;
 }
 
 /**
- * ai_review_refresh - Say what size and anchor the review box asks for.
- * @box: the review box's box.
+ * ai_box_anchor_after_resize - Where the hunk's line is once the windows are relaid.
+ * @f: the window the box is about; @anchor_row: the anchor the box opened with.
  *
- * Called by the owner before every placement.  After the first, the
- * hunk's line is brought into view again, as when the box opened, so a
- * resize leaves the box next to the hunk it is about.
+ * What the user gains: after a resize the box is still next to the hunk it is
+ * about.  The terminal layer relays every window and repaints the desk before
+ * it reports WPE_RESIZE, so the line the review parked the cursor on may now
+ * be drawn on another row or be out of view: it is brought into view again,
+ * exactly as when the box opened, and its new row becomes the anchor.  A box
+ * about no particular line (the Multi-file approval) keeps its anchor of 0.
+ *
+ * Return: the screen row to place the box next to, or 0.
  */
-static void ai_review_refresh(WpeBox *box)
+static int ai_box_anchor_after_resize(FENSTER *f, int anchor_row)
 {
- ai_review_box *s = box->self;
- if (s->placed && s->ya_pref > 0)
-  ai_review_follow_hunk(s);
- s->placed = 1;
- ai_review_fit_frame(s);
- s->top = ai_box_scrolled_top(s->top, 0, s->nrows, s->fr.vis);
- box->place.anchor = WPE_BOX_TOP_CENTRED;
- box->place.y_hint = s->fr.ya;
- box->place.w = s->fr.boxw + 1;
- box->place.h = s->fr.vis + AI_BOX_FRAME_ROWS;
+ int line;
+ if (anchor_row <= 0)
+  return anchor_row;
+ line = e_window_text(f)->b.y + 1;
+ ai_scroll_line_into_view(f, line);
+ return ai_line_screen_row(f, line);
 }
 
 /**
- * ai_review_draw - Draw the box: its frame and title, the rows from top, the hint.
- * @box: the review box's box, placed by the owner.
- * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY when the screen could not be saved.
+ * ai_box_row_colour - The colour a row is drawn in.
+ * @f: the window; @attr: what the row's maker gave, or WPE_BOX_ATTR_DEFAULT.
  */
-static WpeBoxDrawn ai_review_draw(WpeBox *box)
+static int ai_box_row_colour(const FENSTER *f, int attr)
 {
- ai_review_box *s = box->self;
- FENSTER *f = s->f;
- int left = box->at.bx_left, top_row = box->at.bx_top;
- int boxw = box->at.bx_right - left;
- int vis = box->at.bx_bottom - top_row - 1;
- int j, hint_len, hint_x;
- if (wpe_box_frame(box, (char *)s->title, f->fb->nr.fb, f->fb->nt.fb,
-                   f->fb->ne.fb) != 0)
-  return WPE_BOX_NO_MEMORY;
- for (j = 0; j < vis; j++) {
-  int row = s->top + j;
-  char line[600];
-  if (row >= s->nrows) break;
-  ai_box_row_text(line, sizeof line, s->rt[row], boxw - AI_BOX_ROW_INSET);
-  e_pr_str(left + 1, top_row + 1 + j, line, s->ra[row], 0, 0, 0, 0);
- }
- hint_len = (int)strlen(s->hint);
- hint_x = left + (boxw - hint_len) / 2;
- if (hint_x < left + 1) hint_x = left + 1;
- e_pr_str(hint_x, box->at.bx_bottom, (char *)s->hint, f->fb->nr.fb, 0, 0, 0, 0);
- e_refresh();
- return WPE_BOX_DRAWN;
+ if (attr == WPE_BOX_ATTR_DEFAULT) return f->fb->nt.fb;
+ return attr;
 }
 
 /**
- * ai_review_frame - The frame the box has on the screen now, for hit tests.
- * @s: the review box, placed.  Return: its corners, width and body rows.
+ * ai_box_key_row_say - Draw the key row on the box's bottom border.
+ * @f: the window (for the colours); @fr: the frame; @text: the row.
  */
-static ai_box_frame ai_review_frame(const ai_review_box *s)
+static void ai_box_key_row_say(const FENSTER *f, const ai_box_frame *fr, const char *text)
+{
+ int len = (int)strlen(text);
+ int x = fr->xa + (fr->xe - fr->xa - len) / 2;
+
+ if (x < fr->xa + 1) x = fr->xa + 1;
+ e_pr_str(x, fr->ye, (char *)text, f->fb->nr.fb, 0, 0, 0, 0);
+}
+
+/**
+ * ai_ask_box - The one box's own state: the rows it shows and where it sits,
+ * which the layout owner places by rule and draws again on a resize.
+ */
+typedef struct {
+ FENSTER         *f;
+ WpeBoxRows      *rows;
+ const char      *title;
+ const WpeBoxAsk *spec;
+ int              ya_pref, width, top;
+ int              placed;           /* the first placement used the caller's anchor */
+ ai_box_frame     fr;               /* the frame the owner's place was asked for */
+ WpeBox           box;
+} ai_ask_box;
+
+/**
+ * ai_ask_box_frame - The frame the box has on the screen now, for hit tests and drawing.
+ * @s: the box, placed.  Return: its corners, width and body rows.
+ */
+static ai_box_frame ai_ask_box_frame(const ai_ask_box *s)
 {
  ai_box_frame fr;
  fr.xa = s->box.at.bx_left;
@@ -6810,14 +6904,54 @@ static ai_box_frame ai_review_frame(const ai_review_box *s)
 }
 
 /**
- * ai_review_scroll - Scroll the box by a page and draw it again where it is.
- * @s: the review box; @delta: rows to move, negative for up.
+ * ai_ask_box_draw - Draw the box: its frame and title, the rows from top, the key row.
+ * @box: the one box's box, placed by the owner.
+ *
+ * What the user gets: a row is on the screen, refreshed, before the box counts it as shown; the key
+ * row is drawn after that count, so it says "N lines not shown" for the lines still left and offers
+ * the keys that write only when none is.
+ *
+ * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY when the screen could not be saved.
+ */
+static WpeBoxDrawn ai_ask_box_draw(WpeBox *box)
+{
+ ai_ask_box *s = box->self;
+ FENSTER *f = s->f;
+ ai_box_frame fr = ai_ask_box_frame(s);
+ char keys[AI_BOX_KEY_ROW_MAX];
+ int j, drawn = 0, unshown;
+
+ if (wpe_box_frame(box, (char *)s->title, f->fb->nr.fb, f->fb->nt.fb, f->fb->ne.fb) != 0)
+  return WPE_BOX_NO_MEMORY;
+ for (j = 0; j < fr.vis; j++) {
+  int attr = 0;
+  const char *line = wpe_box_row(s->rows, s->top + j, &attr);
+
+  if (!line) break;
+  e_pr_str(fr.xa + 1, fr.ya + 1 + j, (char *)line, ai_box_row_colour(f, attr), 0, 0, 0, 0);
+  drawn++;
+ }
+ e_refresh();
+ wpe_box_painted(s->rows, s->top, drawn);
+ unshown = wpe_box_unshown(s->rows, s->spec->section);
+ if (unshown == 0) WPE_FMT_SHOWN(keys, "%s", s->spec->hint);
+ else              ai_box_closed_row(keys, sizeof keys, unshown, s->spec);
+ ai_box_key_row_say(f, &fr, keys);
+ e_refresh();
+ return WPE_BOX_DRAWN;
+}
+
+/**
+ * ai_ask_box_scroll_to - Show the box from row @top and draw it again where it is.
+ * @s: the box, placed; @top: the first row to show.
+ *
+ * What the user gets: PgUp, PgDn, the arrows, Home and End move what the box shows without
+ * the box moving or the screen under it being lost.
  * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY.
  */
-static WpeBoxDrawn ai_review_scroll(ai_review_box *s, int delta)
+static WpeBoxDrawn ai_ask_box_scroll_to(ai_ask_box *s, int top)
 {
- ai_box_frame fr = ai_review_frame(s);
- s->top = ai_box_scrolled_top(s->top, delta * fr.vis, s->nrows, fr.vis);
+ s->top = top;
  if (s->box.pic) e_close_view((PIC *)s->box.pic, 1);
  s->box.pic = NULL;
  return wpe_box_redraw(&s->box);
@@ -6857,78 +6991,213 @@ static int ai_box_click_closes(const ai_box_frame *fr, int c)
 }
 
 /**
- * ai_box_key_decision - What a key pressed on the box decides, if anything.
- * @c: the key; @accept: the letters that end the box, upper case.
- *
- * Return: 13 for Enter, WPE_ESC for Esc, the upper-cased letter for one in
- * @accept, 0 for a key the box ignores (it stays open, unchanged).
+ * ai_box_key_in - Is this key one of the letters of a list, ignoring case?
+ * @c: the key; @list: upper case letters, or NULL.  Return the upper-cased letter, or 0.
  */
-static int ai_box_key_decision(int c, const char *accept)
+static int ai_box_key_in(int c, const char *list)
 {
  int uc;
- if (c == 13 || c == '\r' || c == '\n') return 13;
- if (c == WPE_ESC) return WPE_ESC;
+
+ if (!list || c <= 0 || c > 0xff) return 0;
  uc = e_toupper(c);
- if (accept && strchr(accept, uc)) return uc;
+ if (uc > 0 && strchr(list, uc)) return uc;
  return 0;
 }
 
-/* ai_diff_box_show - Render rows[] (each with its own colour attr) in a boxed,
-   scrollable overlay and return the key the reviewer pressed.  PgUp/PgDn scroll
-   when the content is taller than the box, so nothing is lost off the top; a key
-   in `accept` (case-insensitive), Enter, Esc or a click on the close glyph ends
-   it -- any other key or click is ignored.  Returns 13 for Enter, WPE_ESC for
-   Esc and the close glyph, else the uppercased key.  The shared preview surface
-   for the Edit review and the agent write confirmation.  ya_pref > 0 is the
-   screen row of the hunk's first line, which the caller has scrolled into view:
-   the box then stays inside the window f (see ai_box_place_in_window); ya_pref
-   <= 0 opens it under the menu bar.  A terminal resize lays the box out again
-   for the new screen, same hunk and same rows shown, and the keys go on
-   working. */
-static int ai_diff_box_show(FENSTER *f, char **rt, int *ra, int nrows,
-                            const char *title, const char *hint, const char *accept,
-                            int ya_pref)
+/**
+ * ai_box_key_decision - What a key pressed on the box decides, if anything.
+ * @c: the key; @ask: the question; @unshown: the source lines its gated keys cover that have not been
+ * on the screen whole.
+ *
+ * What the user gets: Esc and the free keys answer at any time; every other key that writes
+ * (a letter of accept, and Enter) answers only when what it covers was shown.  A key typed
+ * too early answers nothing, and says so in the trace.
+ *
+ * Return: 13 for Enter, WPE_ESC for Esc, the upper-cased letter for one in accept, AI_BOX_KEY_NONE for
+ * a key the box ignores (it stays open, unchanged), AI_BOX_KEY_REFUSED for one that is closed for now.
+ */
+static int ai_box_key_decision(int c, const WpeBoxAsk *ask, int unshown)
 {
- ai_review_box s;
+ int uc;
+
+ if (c == WPE_ESC) return WPE_ESC;
+ if (c == AI_BOX_ENTER || c == '\r' || c == '\n') uc = ask->enter_ignored ? 0 : AI_BOX_ENTER;
+ else                                              uc = ai_box_key_in(c, ask->accept);
+ if (uc == 0) return AI_BOX_KEY_NONE;
+ if (uc != AI_BOX_ENTER && ai_box_key_in(c, ask->free_keys)) return uc;
+ if (unshown > 0) return AI_BOX_KEY_REFUSED;
+ return uc;
+}
+
+/**
+ * ai_box_scroll_key - Where a key that only moves the view puts the first row.
+ * @c: the key; @top: the first row shown now; @nrows: all rows; @vis: the body rows.
+ *
+ * What the user gets: PgUp and PgDn a page, Up and Down a row, Home the first page, End the last.  End
+ * marks nothing it did not paint: the lines between stay unshown and PgUp reads them.
+ *
+ * Return: the new first row, or -1 when the key is not a moving key.
+ */
+static int ai_box_scroll_key(int c, int top, int nrows, int vis)
+{
+ if (c == BUP) return ai_box_scrolled_top(top, -vis, nrows, vis);
+ if (c == BDO) return ai_box_scrolled_top(top, vis, nrows, vis);
+ if (c == CUP) return ai_box_scrolled_top(top, -1, nrows, vis);
+ if (c == CDO) return ai_box_scrolled_top(top, 1, nrows, vis);
+ if (c == POS1) return 0;
+ if (c == ENDE) return ai_box_scrolled_top(nrows, 0, nrows, vis);
+ return -1;
+}
+
+/**
+ * ai_box_layout - Lay the rows out for the screen as it is right now and fit the frame to them.
+ * @f: the window the box is about; @rows: the rows; @anchor_row: the screen row of the line the box is
+ * about, or 0; @content_width: from ai_box_content_width; @fr: receives the frame.
+ *
+ * What the user gets: the same layout when the box opens and after a resize.  A line longer than the
+ * box is wrapped at the new width, so none is ever cut, and the box is as tall as the rows need,
+ * up to what the screen allows.
+ */
+static void ai_box_layout(const FENSTER *f, WpeBoxRows *rows, int anchor_row, int content_width, ai_box_frame *fr)
+{
+ ai_box_frame_fit(f, anchor_row, 1, content_width, fr);
+ wpe_box_wrap(rows, ai_box_text_width(fr));
+ ai_box_frame_fit(f, anchor_row, wpe_box_row_count(rows), content_width, fr);
+}
+
+/**
+ * ai_box_first_top - The first row the box shows when it opens.
+ * @rows: the rows; @ask: the question; @fr: the frame.
+ *
+ * What the user gets: the box opens at the section it asks about (file by file asks one file's diff
+ * at its first row), at the last page when the question says so, else at the top.
+ */
+static int ai_box_first_top(const WpeBoxRows *rows, const WpeBoxAsk *ask, const ai_box_frame *fr)
+{
+ int nrows = wpe_box_row_count(rows);
+
+ if (ask->at_end) return ai_box_scrolled_top(nrows, 0, nrows, fr->vis);
+ if (ask->section != WPE_BOX_ALL)
+  return ai_box_scrolled_top(wpe_box_section_first_row(rows, ask->section), 0, nrows, fr->vis);
+ return 0;
+}
+
+/**
+ * ai_ask_box_refresh - Say what size and anchor the box asks for.
+ * @box: the one box's box.
+ *
+ * Called by the owner before every placement.  The first time the box opens at the section it
+ * asks about; after that the terminal layer has relaid the windows and repainted the desk under
+ * the box, so the anchor follows the hunk's line again, the rows are wrapped at the new width and
+ * what was shown stays shown.
+ */
+static void ai_ask_box_refresh(WpeBox *box)
+{
+ ai_ask_box *s = box->self;
+
+ if (s->placed) s->ya_pref = ai_box_anchor_after_resize(s->f, s->ya_pref);
+ ai_box_layout(s->f, s->rows, s->ya_pref, s->width, &s->fr);
+ if (s->placed) s->top = ai_box_scrolled_top(s->top, 0, wpe_box_row_count(s->rows), s->fr.vis);
+ else           s->top = ai_box_first_top(s->rows, s->spec, &s->fr);
+ s->placed = 1;
+ box->place.anchor = WPE_BOX_TOP_CENTRED;
+ box->place.y_hint = s->fr.ya;
+ box->place.w = s->fr.boxw + 1;
+ box->place.h = s->fr.vis + AI_BOX_FRAME_ROWS;
+}
+
+/**
+ * ai_ask_box_keys_closed - Are the keys that write still closed, for rows not yet shown?
+ * @s: the box.
+ *
+ * What the user gets: the box can tell when a paint has just shown the last row, so a key typed
+ * while those rows were being drawn is not taken for an answer.
+ */
+static int ai_ask_box_keys_closed(const ai_ask_box *s)
+{
+ return wpe_box_unshown(s->rows, s->spec->section) > 0;
+}
+
+/**
+ * ai_box_trace_refused - Write that a key was taken for nothing because the rows it covers were not all shown.
+ * @ask: the question; @c: the key; @unshown: the lines not shown.
+ */
+static void ai_box_trace_refused(const WpeBoxAsk *ask, int c, int unshown)
+{
+ wpe_ai_trace("box %s key=%c refused unshown=%d", ask->what, e_toupper(c), unshown);
+}
+
+/**
+ * ai_box_answer_of - What the key the user pressed on the box comes to.
+ * @fr: the frame; @c: the key (negative for a mouse report); @ask: the question; @rows: its rows.
+ *
+ * Return: a decision of ai_box_key_decision.  A click on the close glyph is Esc, a click elsewhere
+ * is nothing.
+ */
+static int ai_box_answer_of(const ai_box_frame *fr, int c, const WpeBoxAsk *ask, const WpeBoxRows *rows)
+{
+ int unshown = wpe_box_unshown(rows, ask->section), decision;
+
+ if (c < 0 && ai_box_click_closes(fr, c)) return WPE_ESC;
+ if (c < 0) return AI_BOX_KEY_NONE;
+ decision = ai_box_key_decision(c, ask, unshown);
+ if (decision == AI_BOX_KEY_REFUSED) ai_box_trace_refused(ask, c, unshown);
+ return decision;
+}
+
+/**
+ * wpe_ai_box_ask - Show rows in the one box and return the key that answered.
+ * @f: the window the box is about; @rows: the rows (laid out here); @title: the caption; @ask: the question.
+ *
+ * What the user gets: a boxed, scrollable overlay that cuts nothing, takes no key that writes before
+ * every line it covers has been on the screen whole, and answers Esc and its free keys at any time.
+ * PgUp and PgDn move a page, Up and Down a row, Home and End the ends.  Enter, a key in accept, Esc
+ * or a click on the close glyph ends it; any other key is ignored.  Every key is read by the question
+ * owner, so a key typed before the box was drawn, and pasted text, are never an answer, and when a
+ * paint opens the gate that was closed the keys waiting are dropped again.  A terminal resize lays
+ * the box out again for the new screen with what was shown still shown.
+ * Return: 13 for Enter, WPE_ESC for Esc and the close glyph, else the upper-cased key.
+ */
+int wpe_ai_box_ask(FENSTER *f, WpeBoxRows *rows, const char *title, const WpeBoxAsk *spec)
+{
+ ai_ask_box s;
  ai_box_frame fr;
- int ret = WPE_ESC;
- WpeAsk ask = WPE_ASK("diff-box");
+ WpeAsk ask = WPE_ASK(spec->what);
+ int ret = WPE_ESC, settled_said = 0, was_closed;
 
  memset(&s, 0, sizeof s);
- s.f = f; s.rt = rt; s.ra = ra; s.nrows = nrows;
- s.title = title; s.hint = hint; s.ya_pref = ya_pref;
- s.width = ai_box_content_width(rt, nrows, title, hint);
+ s.f = f; s.rows = rows; s.title = title; s.spec = spec;
+ s.ya_pref = spec->ya_pref;
+ s.width = ai_box_content_width(rows, title, spec);
  s.box.what = "the review box";   /* async paints wait for it */
  s.box.self = &s;
- s.box.refresh = ai_review_refresh;
- s.box.draw = ai_review_draw;
+ s.box.refresh = ai_ask_box_refresh;
+ s.box.draw = ai_ask_box_draw;
+ was_closed = ai_ask_box_keys_closed(&s);
  if (wpe_box_open(&s.box) != WPE_BOX_DRAWN)
   return ret;
+ wpe_ai_trace("box %s open rows=%d", spec->what, wpe_box_row_count(rows));
  fk_cursor(0);
  for (;;) {
-  int c, decision;
+  int c, decision, scrolled, closed = ai_ask_box_keys_closed(&s);
+
+  if (was_closed && !closed) wpe_paint_ask_again(&ask);
+  was_closed = closed;
   ai_pane_ask_settle(f, &ask);          /* the box is drawn: what was typed before is no answer */
+  if (!settled_said) wpe_ai_trace("box %s settled", spec->what);   /* a key sent after this line is read */
+  settled_said = 1;
   c = wpe_paint_ask_key(&ask);
   if (c == WPE_RESIZE)
    continue;               /* the owner laid the box out again at the new size */
-  if (c == BUP) {
-   if (ai_review_scroll(&s, -1) != WPE_BOX_DRAWN)
+  fr = ai_ask_box_frame(&s);
+  scrolled = ai_box_scroll_key(c, s.top, wpe_box_row_count(rows), fr.vis);
+  if (scrolled >= 0) {
+   if (ai_ask_box_scroll_to(&s, scrolled) != WPE_BOX_DRAWN)
     break;
    continue;
   }
-  if (c == BDO) {
-   if (ai_review_scroll(&s, 1) != WPE_BOX_DRAWN)
-    break;
-   continue;
-  }
-  fr = ai_review_frame(&s);
-  if (c < 0 && ai_box_click_closes(&fr, c))
-   decision = WPE_ESC;
-  else if (c < 0)
-   decision = 0;                                    /* a click elsewhere */
-  else
-   decision = ai_box_key_decision(c, accept);
-  if (decision == 0)
+  decision = ai_box_answer_of(&fr, c, spec, rows);
+  if (decision == AI_BOX_KEY_NONE || decision == AI_BOX_KEY_REFUSED)
    continue;                                        /* ignore other keys */
   ret = decision;
   break;
@@ -6938,6 +7207,185 @@ static int ai_diff_box_show(FENSTER *f, char **rt, int *ra, int nrows,
  wpe_box_close(&s.box);
  fk_cursor(1);
  e_cursor(f, 0);
+ wpe_ai_trace("box %s answer=%d", spec->what, ret);
+ return ret;
+}
+
+/* ---- the waiting box: three rows, painted again while the caller waits for something else ----------
+   The title, one body row and the key row on the bottom border.  Not a question: it reads no key, the
+   caller's wait does.  The caller says the body again each second.  Like the review box it is placed
+   and drawn again after a resize by the layout owner, and saves the screen under it and puts it back
+   when it closes. */
+#define AI_WAIT_BODY_COLS 40    /* the widest body row the box is made for */
+
+struct wpe_ai_wait_box {
+ FENSTER      *f;
+ ai_box_frame  fr;               /* the frame the owner's place was asked for */
+ WpeBox        box;
+ char          title[AI_BOX_KEY_ROW_MAX];
+ char          hint[AI_BOX_KEY_ROW_MAX];
+ char          body[AI_WAIT_BODY_COLS + 1];
+};
+
+/**
+ * ai_wait_box_body_paint - Write the body row over the old one, padded so a shorter text leaves nothing of the old.
+ * @b: the waiting box, placed.
+ */
+static void ai_wait_box_body_paint(struct wpe_ai_wait_box *b)
+{
+ char row[AI_WAIT_BODY_COLS + 1];
+ int w = b->box.at.bx_right - b->box.at.bx_left - 1, i;
+
+ for (i = 0; i < w && i < AI_WAIT_BODY_COLS; i++) row[i] = i < (int)strlen(b->body) ? b->body[i] : ' ';
+ row[i] = '\0';
+ e_pr_str(b->box.at.bx_left + 1, b->box.at.bx_top + 1, row, b->f->fb->nt.fb, 0, 0, 0, 0);
+}
+
+/**
+ * ai_wait_box_refresh - Say what size the waiting box asks for.
+ * @box: the waiting box's box.
+ *
+ * Called by the owner before every placement, so the box fits the screen as it is now.
+ */
+static void ai_wait_box_refresh(WpeBox *box)
+{
+ struct wpe_ai_wait_box *b = box->self;
+ int width = AI_WAIT_BODY_COLS;
+
+ if ((int)strlen(b->title) > width) width = (int)strlen(b->title);
+ if ((int)strlen(b->hint) > width) width = (int)strlen(b->hint);
+ ai_box_frame_fit(b->f, 0, 1, width, &b->fr);
+ box->place.anchor = WPE_BOX_TOP_CENTRED;
+ box->place.y_hint = b->fr.ya;
+ box->place.w = b->fr.boxw + 1;
+ box->place.h = b->fr.vis + AI_BOX_FRAME_ROWS;
+}
+
+/**
+ * ai_wait_box_draw - Draw the box whole: the frame and title, the body row, the key row.
+ * @box: the waiting box's box, placed by the owner.
+ * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY when the screen could not be saved.
+ */
+static WpeBoxDrawn ai_wait_box_draw(WpeBox *box)
+{
+ struct wpe_ai_wait_box *b = box->self;
+ ai_box_frame fr;
+
+ if (wpe_box_frame(box, b->title, b->f->fb->nr.fb, b->f->fb->nt.fb, b->f->fb->ne.fb) != 0)
+  return WPE_BOX_NO_MEMORY;
+ fr.xa = box->at.bx_left;
+ fr.ya = box->at.bx_top;
+ fr.xe = box->at.bx_right;
+ fr.ye = box->at.bx_bottom;
+ ai_wait_box_body_paint(b);
+ ai_box_key_row_say(b->f, &fr, b->hint);
+ e_refresh();
+ return WPE_BOX_DRAWN;
+}
+
+struct wpe_ai_wait_box *wpe_ai_wait_box_open(FENSTER *f, const char *title, const char *body, const char *hint)
+{
+ struct wpe_ai_wait_box *b = calloc(1, sizeof *b);
+
+ if (!b) return NULL;
+ b->f = f;
+ WPE_FMT_SHOWN(b->title, "%s", title);
+ WPE_FMT_SHOWN(b->hint, "%s", hint);
+ WPE_FMT_SHOWN(b->body, "%s", body);
+ b->box.what = "the waiting box";   /* async paints wait for it: the box is ours */
+ b->box.self = b;
+ b->box.refresh = ai_wait_box_refresh;
+ b->box.draw = ai_wait_box_draw;
+ fk_cursor(0);
+ if (wpe_box_open(&b->box) != WPE_BOX_DRAWN) {
+  fk_cursor(1);
+  free(b);
+  return NULL;
+ }
+ return b;
+}
+
+void wpe_ai_wait_box_say(struct wpe_ai_wait_box *b, const char *body)
+{
+ if (!b) return;
+ WPE_FMT_SHOWN(b->body, "%s", body);
+ if (!b->box.pic) {                               /* the box is not on the screen: draw it whole */
+  wpe_box_redraw(&b->box);
+  return;
+ }
+ ai_wait_box_body_paint(b);                       /* the seconds only: the frame stays, nothing flickers */
+ e_refresh();
+}
+
+/**
+ * wpe_ai_wait_box_relayout - The caller saw a resize.
+ * @b: the waiting box, or NULL.
+ *
+ * The layout owner has already placed the box again for the new screen and drawn it, over a desk
+ * that was drawn again, so there is nothing left for the caller to do.
+ */
+void wpe_ai_wait_box_relayout(struct wpe_ai_wait_box *b)
+{
+ (void)b;
+}
+
+void wpe_ai_wait_box_close(struct wpe_ai_wait_box *b)
+{
+ if (!b) return;
+ if (b->box.pic) e_close_view((PIC *)b->box.pic, 1);
+ b->box.pic = NULL;
+ wpe_box_close(&b->box);
+ fk_cursor(1);
+ e_cursor(b->f, 0);
+ free(b);
+}
+
+/**
+ * ai_box_rows_from_text - Put the rows a caller built as text into the rows of one box.
+ * @rt/@ra/@nrows: the rows and their colours.
+ * Return: the rows with one section, or NULL when memory is short.
+ */
+static WpeBoxRows *ai_box_rows_from_text(char **rt, int *ra, int nrows)
+{
+ WpeBoxRows *rows = wpe_box_rows_new();
+ int sec, k;
+
+ if (!rows) return NULL;
+ sec = wpe_box_section(rows, NULL);
+ for (k = 0; sec >= 0 && k < nrows; k++) {
+  const char *text = rt[k] ? rt[k] : "";
+
+  if (wpe_box_line(rows, sec, text, strlen(text), ra[k]) != 0) sec = -1;
+ }
+ if (sec < 0) {
+  wpe_box_rows_free(rows);
+  return NULL;
+ }
+ return rows;
+}
+
+/* ai_diff_box_show - Render rows[] (each with its own colour attr) in the one box
+   and return the key the reviewer pressed.  The adapter of the review boxes to
+   wpe_ai_box_ask: one section, the rows wrapped and never cut; a key in `accept`
+   (case-insensitive) or Enter ends it only when every row was shown, except the
+   letters of `free_keys`, which never write and answer at any time, like Esc and
+   a click on the close glyph.  `free_hint` is the key row's part for those keys
+   while the rest is closed.  Returns 13 for Enter, WPE_ESC for Esc and the close
+   glyph, else the uppercased key.  ya_pref > 0 is the screen row of the hunk's
+   first line, which the caller has scrolled into view: the box then stays inside
+   the window f (see ai_box_place_in_window); ya_pref <= 0 opens it under the
+   menu bar. */
+static int ai_diff_box_show(FENSTER *f, char **rt, int *ra, int nrows,
+                            const char *title, const char *hint, const char *free_hint,
+                            const char *accept, const char *free_keys, int ya_pref)
+{
+ WpeBoxAsk ask = { "diff-box", hint, free_hint, accept, free_keys, ya_pref, 0, WPE_BOX_ALL };
+ WpeBoxRows *rows = ai_box_rows_from_text(rt, ra, nrows);
+ int ret = WPE_ESC;
+
+ if (!rows) return ret;                /* no memory: nothing is allowed */
+ ret = wpe_ai_box_ask(f, rows, title, &ask);
+ wpe_box_rows_free(rows);
  return ret;
 }
 
@@ -7112,6 +7560,12 @@ static int ai_line_screen_row(const FENSTER *f, int line)
  return row;
 }
 
+/* The hunk box's keys: y and a write, so they wait for the hunk to be shown; n and q write nothing and
+   answer at any time, with Esc. */
+#define AI_REVIEW_KEYS      "YNAQ"
+#define AI_REVIEW_FREE_KEYS "NQ"
+#define AI_REVIEW_FREE_HINT " n skip  q cancel  Esc "
+
 /**
  * ai_review_hunk_in_place - Open the hunk box next to the lines it changes.
  * @f: the window; @segs/@i: the review's segments and this hunk's index;
@@ -7133,7 +7587,8 @@ static int ai_review_hunk_in_place(FENSTER *f, const wpe_ai_seg *segs, int i,
  int row;
  ai_scroll_line_into_view(f, line);
  row = ai_line_screen_row(f, line);
- return ai_diff_box_show(f, rt, ra, nrows, title, hint, "YNAQ", row);
+ return ai_diff_box_show(f, rt, ra, nrows, title, hint, AI_REVIEW_FREE_HINT, AI_REVIEW_KEYS,
+                         AI_REVIEW_FREE_KEYS, row);
 }
 
 /* ai_diff_review_hunk - Show one proposed hunk in the colored diff box and read
@@ -7219,27 +7674,27 @@ static int ai_diff_review_hunk(FENSTER *f, wpe_ai_seg *segs, int nseg,
 #define AI_MULTIFILE_NAME   "Multi-file edit"
 #define AI_MULTIFILE_PREFIX "[" AI_MULTIFILE_NAME "]"
 
-/* Room for the place a link leads to, and for the clause that names it. */
+/* Room for a folder the user may grant (a place that does not fit is not offered). */
 #define AI_LANDING_PLACE_MAX  1200
-#define AI_LANDING_CLAUSE_MAX (AI_LANDING_PLACE_MAX + 100)
 
 /**
  * ai_landing_clause - Say where a file really goes when a link on its path leads elsewhere.
- * @f: the window the pane belongs to; @path: the file, as the model named it;
- * @clause/@sz: receive " (lands at <place>)", or an empty string when the
- * path names the place itself.
+ * @f: the window the pane belongs to; @path: the file, as the model named it.
  *
  * The box and the pane name the path the way the model wrote it, so a write
  * to "vendor/x.c" through a link to another project reads as that and not as
  * a surprise; this clause adds the place the bytes will go, so the user can
- * judge it.
+ * judge it.  The place is held whole however long it is.
+ * Return: " (lands at <place>)" in memory of its own (free it), or NULL when
+ * the path names the place itself (or memory is short).
  */
-static void ai_landing_clause(FENSTER *f, const char *path, char *clause, size_t sz)
+static char *ai_landing_clause(FENSTER *f, const char *path)
 {
- char real[AI_LANDING_PLACE_MAX];
- clause[0] = '\0';
+ char real[WPE_PATH_RESOLVED_MAX];
+
  wpe_ai_path_landing(f, path, real, sizeof real);
- if (real[0]) snprintf(clause, sz, " (lands at %s)", real);
+ if (!real[0]) return NULL;
+ return wpe_fmt_dup(" (lands at %s)", real);
 }
 
 /* A marked write box carries two more rows: the mark, and the real place when
@@ -7257,11 +7712,99 @@ static const char *ai_write_mark_word(int mark)
  return AI_PLAN_OUTSIDE_WORD;
 }
 
+/* The write box's caption when the file's name could not be put in it, and its key row. */
+#define AI_WRITE_BOX_TITLE_PLAIN " Write file ? "
+#define AI_WRITE_BOX_HINT        " y allow  n / Esc deny  PgUp/PgDn "
+/* Test-only hook, without effect when unset: with this word in XWPE_TEST_FAIL the rows of a write box
+   cannot be made, as when memory runs out. */
+#define AI_TEST_WRITE_BOX_NO_ROWS "ai-write-box-no-rows"
+/* Test-only hook, without effect when unset: with this word in XWPE_TEST_FAIL one row of a write
+   box is lost, as when the memory for it runs out. */
+#define AI_TEST_DIFF_ROW_LOST "ai-diff-row-lost"
+/* What the pane says when a write was refused for want of memory to show it. */
+#define AI_WRITE_BOX_NO_MEMORY_LINE "[agent] not written: no memory left to show the change"
+
+/**
+ * ai_write_box_alloc - Make the arrays that hold a write box's rows and their colours.
+ * @cap: how many rows; @rt/@ra: receive the arrays.
+ * Return: 0, or -1 when memory is short (nothing is left allocated).
+ */
+static int ai_write_box_alloc(int cap, char ***rt, int **ra)
+{
+ const char *hook = getenv(AI_TEST_FAIL_ENV_NAME);
+
+ *rt = NULL;
+ *ra = NULL;
+ if (hook && strstr(hook, AI_TEST_WRITE_BOX_NO_ROWS)) return -1;
+ *rt = malloc((size_t)cap * sizeof **rt);
+ *ra = malloc((size_t)cap * sizeof **ra);
+ if (*rt && *ra) return 0;
+ free(*rt);
+ free(*ra);
+ *rt = NULL;
+ *ra = NULL;
+ return -1;
+}
+
+/**
+ * ai_write_box_no_memory - Refuse a write whose box cannot be built, and say so.
+ * @f: the window the pane belongs to; @path: the file; @segs/@nseg: the diff, freed here.
+ *
+ * What the user gets: a write the editor has no room to show is never allowed unseen.  The file is
+ * left as it was and the pane says why.
+ * Return: 0, the answer "deny".
+ */
+static int ai_write_box_no_memory(FENSTER *f, const char *path, wpe_ai_seg *segs, int nseg)
+{
+ wpe_ai_segs_free(segs, nseg);
+ ai_pane(f, AI_WRITE_BOX_NO_MEMORY_LINE, AI_ROLE_MACHINERY, 0);
+ wpe_ai_trace("agent write box has no memory %s", path ? path : "file");
+ return 0;
+}
+
+/* The rows of a preview box as they are built: the text, the colour of each
+   row, how many there are, how many there is room for, and whether a row was
+   lost on the way.  Carried as one thing so the emitters below take the sink
+   and the segment they are rendering rather than four parallel arguments that
+   must be kept in step by hand. */
+typedef struct {
+ char **text;
+ int   *attr;
+ int    n;
+ int    cap;
+ int    lost;     /* a row could not be built: the box must answer deny */
+} ai_diff_rows;
+
+/**
+ * ai_diff_add_row - Put one finished row, in the box's warning colour, in a write box.
+ * @rows: the box rows; @text: the row, in memory the rows then own (NULL when
+ * there was no memory: no row is added); @attr: its colour.
+ *
+ * The one place a write box's rows are taken in.  A row's text is whole,
+ * however long its path: the box wraps it, nothing is cut here.
+ *
+ * A row that could not be built is recorded as lost, not dropped in silence:
+ * a box that shows a diff without the mark that says where the bytes go is a
+ * box the user cannot judge, so the write is denied instead.
+ */
+static void ai_diff_add_row(ai_diff_rows *rows, char *text, int attr)
+{
+ const char *hook = getenv(AI_TEST_FAIL_ENV_NAME);
+
+ if (hook && strstr(hook, AI_TEST_DIFF_ROW_LOST) && !rows->lost) {
+  free(text); rows->lost = 1; return;      /* the hook loses the first row only */
+ }
+ if (!text) { rows->lost = 1; return; }
+ if (rows->n >= rows->cap) { free(text); rows->lost = 1; return; }
+ rows->text[rows->n] = text;
+ rows->attr[rows->n] = attr;
+ rows->n++;
+}
+
 /**
  * ai_diff_add_mark_row - Put the box's mark at the top of a write box.
- * @rt/@ra: the box rows and their colours; @nrows: how many so far, advanced
- * by one; @path: the file, as the model named it; @attr: the deletion colour;
- * @mark: AI_WRITE_MARK_OUTSIDE or AI_WRITE_MARK_PROTECTED.
+ * @rows: the box rows; @path: the file, as the model named it; @attr: the
+ * deletion colour; @mark: AI_WRITE_MARK_OUTSIDE or AI_WRITE_MARK_PROTECTED.
  *
  * The first thing the user reads in the box is "! outside the workspace:
  * <path>", or "! changes how git, the editor or the engine runs code:
@@ -7273,21 +7816,20 @@ static const char *ai_write_mark_word(int mark)
  * row of its own below it, so a long path never pushes it off the edge of
  * the box.
  */
-static void ai_diff_add_mark_row(FENSTER *f, char **rt, int *ra, int *nrows,
+static void ai_diff_add_mark_row(FENSTER *f, ai_diff_rows *rows,
                                  const char *path, int attr, int mark)
 {
- char row[1400], clause[AI_LANDING_CLAUSE_MAX];
- ai_landing_clause(f, path, clause, sizeof clause);
- snprintf(row, sizeof row, "%s %s: %s", AI_PLAN_OUTSIDE_MARK, ai_write_mark_word(mark), path);
- rt[*nrows] = strdup(row);
- ra[*nrows] = attr;
- (*nrows)++;
- if (!clause[0]) return;
- snprintf(row, sizeof row, "  %s", clause + 1);          /* the clause starts with a space */
- rt[*nrows] = strdup(row);
- ra[*nrows] = attr;
- (*nrows)++;
+ char *clause = ai_landing_clause(f, path);
+
+ ai_diff_add_row(rows,
+                 wpe_fmt_dup("%s %s: %s", AI_PLAN_OUTSIDE_MARK, ai_write_mark_word(mark), path), attr);
+ if (clause) ai_diff_add_row(rows, wpe_fmt_dup("  %s", clause + 1), attr);   /* the clause starts with a space */
+ free(clause);
 }
+
+/* The write box's keys: y writes, so it waits for the whole diff to be shown; n and Esc never do. */
+#define AI_WRITE_BOX_FREE_KEYS "N"
+#define AI_WRITE_BOX_FREE_HINT " n / Esc deny "
 
 /**
  * ai_write_box_allows - Does the key that closed a write box mean yes?
@@ -7307,130 +7849,83 @@ static int ai_write_box_allows(unsigned warn, int key)
 }
 
 /**
- * ai_diff_add_row - Put one row, in the box's warning colour, in a write box.
- * @rt/@ra: the box rows and their colours; @nrows: how many so far, advanced
- * by one; @text: the row; @attr: its colour.
- */
-static void ai_diff_add_row(char **rt, int *ra, int *nrows, const char *text, int attr)
-{
- rt[*nrows] = strdup(text);
- ra[*nrows] = attr;
- (*nrows)++;
-}
-
-/**
  * ai_diff_add_path_row - Put the whole path on a row of its own.
- * @rt/@ra/@nrows: the rows so far; @path: the file, as the model named it;
- * @attr: the colour.
+ * @rows: the box rows; @path: the file, as the model named it; @attr: the colour.
  *
  * Two files in different folders that share a name are told apart only by
  * their path, and a path kept in a sentence or a title is cut at the end of
  * the box; on a row of its own it is read whole.
  */
-static void ai_diff_add_path_row(char **rt, int *ra, int *nrows, const char *path, int attr)
+static void ai_diff_add_path_row(ai_diff_rows *rows, const char *path, int attr)
 {
- char row[1400];
- snprintf(row, sizeof row, "  %s", path);
- ai_diff_add_row(rt, ra, nrows, row, attr);
+ ai_diff_add_row(rows, wpe_fmt_dup("  %s", path), attr);
 }
 
 /**
  * ai_diff_add_linked_rows - The warning for a file with several names.
- * @rt/@ra/@nrows: the rows so far, advanced by three; @path: the file;
- * @attr: the colour; @links: how many names it has.
+ * @rows: the box rows; @path: the file; @attr: the colour; @links: how many names it has.
  *
  * "! This file has 3 names on disk; one may lie outside the workspace.", the
  * full path, and "Writing changes all of them. Allow? (y/n)".  The count is
  * fixed text at the start of the row, so no path can push it off the box.
  */
-static void ai_diff_add_linked_rows(char **rt, int *ra, int *nrows, const char *path, int attr,
+static void ai_diff_add_linked_rows(ai_diff_rows *rows, const char *path, int attr,
                                     unsigned long links)
 {
- char first[200];
- snprintf(first, sizeof first, "%s This file has %lu names on disk; one may lie outside the workspace.",
-          AI_PLAN_OUTSIDE_MARK, links);
- ai_diff_add_row(rt, ra, nrows, first, attr);
- ai_diff_add_path_row(rt, ra, nrows, path, attr);
- ai_diff_add_row(rt, ra, nrows, "  Writing changes all of them. Allow? (y/n)", attr);
+ ai_diff_add_row(rows,
+                 wpe_fmt_dup("%s This file has %lu names on disk; one may lie outside the workspace.",
+                             AI_PLAN_OUTSIDE_MARK, links), attr);
+ ai_diff_add_path_row(rows, path, attr);
+ ai_diff_add_row(rows, wpe_fmt_dup("  Writing changes all of them. Allow? (y/n)"), attr);
 }
 
 /**
  * ai_diff_add_replaced_rows - The warning for a file replaced under its window.
- * @rt/@ra/@nrows: the rows so far, advanced by three; @path: the file;
- * @attr: the colour; @unsure: the judge could not tell whether the file is
- * another one or the same one touched.
+ * @rows: the box rows; @path: the file; @attr: the colour; @unsure: the judge
+ * could not tell whether the file is another one or the same one touched.
  *
  * "! t.c was replaced on disk since this window read it;", the full path and
  * "the text goes into the file now there, as a copy. Allow? (y/n)".  When the
  * judge cannot tell, the first row says "was changed or replaced since this
  * window read it;" instead: the box claims only what is known.
  */
-static void ai_diff_add_replaced_rows(char **rt, int *ra, int *nrows, const char *path, int attr,
+static void ai_diff_add_replaced_rows(ai_diff_rows *rows, const char *path, int attr,
                                       int unsure)
 {
- char first[1400];
  const char *slash = strrchr(path, '/');
  const char *base = (slash && slash[1]) ? slash + 1 : path;
  if (unsure)
-  snprintf(first, sizeof first, "%s %s was changed or replaced since this window read it;",
-           AI_PLAN_OUTSIDE_MARK, base);
+  ai_diff_add_row(rows,
+                  wpe_fmt_dup("%s %s was changed or replaced since this window read it;",
+                              AI_PLAN_OUTSIDE_MARK, base), attr);
  else
-  snprintf(first, sizeof first, "%s %s was replaced on disk since this window read it;",
-           AI_PLAN_OUTSIDE_MARK, base);
- ai_diff_add_row(rt, ra, nrows, first, attr);
- ai_diff_add_path_row(rt, ra, nrows, path, attr);
- ai_diff_add_row(rt, ra, nrows,
-                 "  the text goes into the file now there, as a copy. Allow? (y/n)", attr);
+  ai_diff_add_row(rows,
+                  wpe_fmt_dup("%s %s was replaced on disk since this window read it;",
+                              AI_PLAN_OUTSIDE_MARK, base), attr);
+ ai_diff_add_path_row(rows, path, attr);
+ ai_diff_add_row(rows,
+                 wpe_fmt_dup("  the text goes into the file now there, as a copy. Allow? (y/n)"), attr);
 }
 
 /**
  * ai_diff_add_marks - Put the box's mark and warnings at the top of a write box.
- * @f: the window; @rt/@ra/@nrows: the rows so far; @path: the file; @attr:
+ * @f: the window; @rows: the box rows; @path: the file; @attr:
  * the deletion colour; @mark: the box's mark; @warn: its warnings
  * (AI_WRITE_WARN_*); @links: the names of the file, for the linked warning.
  *
  * A file that is both replaced and linked shows both warnings in the one box.
  */
-static void ai_diff_add_marks(FENSTER *f, char **rt, int *ra, int *nrows, const char *path,
+static void ai_diff_add_marks(FENSTER *f, ai_diff_rows *rows, const char *path,
                               int attr, int mark, unsigned warn, unsigned long links)
 {
  if (mark != AI_WRITE_MARK_NONE)
-  ai_diff_add_mark_row(f, rt, ra, nrows, path, attr, mark);
+  ai_diff_add_mark_row(f, rows, path, attr, mark);
  if (warn & AI_WRITE_WARN_LINKED)
-  ai_diff_add_linked_rows(rt, ra, nrows, path, attr, links);
+  ai_diff_add_linked_rows(rows, path, attr, links);
  if (warn & AI_WRITE_WARN_REPLACED)
-  ai_diff_add_replaced_rows(rt, ra, nrows, path, attr, 0);
+  ai_diff_add_replaced_rows(rows, path, attr, 0);
  if (warn & AI_WRITE_WARN_CHANGED)
-  ai_diff_add_replaced_rows(rt, ra, nrows, path, attr, 1);
-}
-
-/* The rows of the preview box as they are built: the text, the colour of each
-   row, how many there are and how many there is room for.  Carried as one
-   thing so the emitters below take the sink and the segment they are rendering
-   rather than four parallel arguments that must be kept in step by hand. */
-typedef struct {
- char **text;
- int   *attr;
- int    n;
- int    cap;
-} ai_diff_rows;
-
-/**
- * ai_diff_row_add - Put one finished row in the box, if there is room.
- * @rows: the sink; @text: a malloc'd row, which the sink takes; @attr: its colour.
- *
- * The cap is an upper bound computed before any row exists, so a row that
- * would not fit is dropped here rather than at each call site; a dropped row
- * means the bound was wrong, which is a defect in the bound, not in the
- * rendering.
- */
-static void ai_diff_row_add(ai_diff_rows *rows, char *text, int attr)
-{
- if (!text) return;
- if (rows->n >= rows->cap) { free(text); return; }
- rows->text[rows->n] = text;
- rows->attr[rows->n] = attr;
- rows->n++;
+  ai_diff_add_replaced_rows(rows, path, attr, 1);
 }
 
 /**
@@ -7447,9 +7942,9 @@ static void ai_diff_emit_change(ai_diff_rows *rows, const wpe_ai_seg *seg,
 {
  int k;
  for (k = 0; k < seg->an; k++)
-  ai_diff_row_add(rows, ai_diff_fmt_n(0, '-', seg->a[k]), red);
+  ai_diff_add_row(rows, ai_diff_fmt_n(0, '-', seg->a[k]), red);
  for (k = 0; k < seg->bn; k++)
-  ai_diff_row_add(rows, ai_diff_fmt_n((*nl)++, '+', seg->b[k]), green);
+  ai_diff_add_row(rows, ai_diff_fmt_n((*nl)++, '+', seg->b[k]), green);
 }
 
 /**
@@ -7470,15 +7965,15 @@ static void ai_diff_emit_context(ai_diff_rows *rows, const wpe_ai_seg *seg,
 
  if (an <= head + tail) {
   for (k = 0; k < an; k++)
-   ai_diff_row_add(rows, ai_diff_fmt_n((*nl)++, ' ', seg->a[k]), ctx);
+   ai_diff_add_row(rows, ai_diff_fmt_n((*nl)++, ' ', seg->a[k]), ctx);
   return;
  }
  for (k = 0; k < head; k++)
-  ai_diff_row_add(rows, ai_diff_fmt_n((*nl)++, ' ', seg->a[k]), ctx);
- ai_diff_row_add(rows, ai_diff_fmt_n(0, ' ', "..."), ctx);
+  ai_diff_add_row(rows, ai_diff_fmt_n((*nl)++, ' ', seg->a[k]), ctx);
+ ai_diff_add_row(rows, ai_diff_fmt_n(0, ' ', "..."), ctx);
  *nl += an - head - tail;
  for (k = an - tail; k < an; k++)
-  ai_diff_row_add(rows, ai_diff_fmt_n((*nl)++, ' ', seg->a[k]), ctx);
+  ai_diff_add_row(rows, ai_diff_fmt_n((*nl)++, ' ', seg->a[k]), ctx);
 }
 
 /* ai_diff_confirm_write - Preview what the agent's write_file would do to `path`
@@ -7506,18 +8001,22 @@ static int ai_diff_confirm_write(FENSTER *f, const char *path,
  char **rt = NULL;
  int   *ra = NULL;
  ai_diff_rows rows;
- char   title[80], hint[64];
+ char  *title;
+ const char *shown, *name;
 
  for (i = 0; i < nseg; i++)            /* upper bound on the rows we may emit */
   cap += segs[i].an + segs[i].bn + 1;
  if (cap <= 0 && !marked) { wpe_ai_segs_free(segs, nseg); return 1; }   /* no change -> allow */
- if (marked) cap += AI_DIFF_OUTSIDE_ROWS + AI_WRITE_WARN_ROWS;
- rt = malloc((size_t)cap * sizeof *rt);
- ra = malloc((size_t)cap * sizeof *ra);
- if (!rt || !ra) { free(rt); free(ra); wpe_ai_segs_free(segs, nseg); return 1; }
- if (marked) ai_diff_add_marks(f, rt, ra, &nrows, path, red, mark, warn, links);
+ cap += AI_DIFF_OUTSIDE_ROWS + AI_WRITE_WARN_ROWS;
+ if (ai_write_box_alloc(cap, &rt, &ra) != 0) return ai_write_box_no_memory(f, path, segs, nseg);
+ name = path;
+ if (!name) name = "file";
 
- rows.text = rt; rows.attr = ra; rows.n = nrows; rows.cap = cap;
+ rows.text = rt; rows.attr = ra; rows.n = 0; rows.cap = cap; rows.lost = 0;
+ if (marked) ai_diff_add_marks(f, &rows, name, red, mark, warn, links);
+ else ai_diff_add_path_row(&rows, name, ctx);   /* the title is only as wide as the box: the whole path is a row */
+
+ nrows = rows.n;
  nl = 1;                                         /* running new-file line number */
  for (i = 0; i < nseg; i++) {
   if (segs[i].is_change) {
@@ -7531,11 +8030,23 @@ static int ai_diff_confirm_write(FENSTER *f, const char *path,
   ai_diff_emit_context(&rows, &segs[i], head, tail, &nl, ctx);
  }
  nrows = rows.n;
- snprintf(title, sizeof title, " Write %.48s ? ", path ? path : "file");
- snprintf(hint, sizeof hint, " y allow  n / Esc deny  PgUp/PgDn ");
+ if (rows.lost) {
+  /* A row was lost to allocation failure: deny and say so. */
+  wpe_ai_segs_free(segs, nseg);
+  for (k = 0; k < nrows; k++) free(rt[k]);
+  free(rt); free(ra);
+  ai_pane(f, "[agent] not written: a row of the diff could not be built", AI_ROLE_MACHINERY, 0);
+  wpe_ai_trace("agent write box lost a row %s", path ? path : "file");
+  return 0;
+ }
+ title = wpe_fmt_dup(" Write %s ? ", name);
+ shown = title;
+ if (!shown) shown = AI_WRITE_BOX_TITLE_PLAIN;
  wpe_ai_mock_hold("write");
- key = ai_diff_box_show(f, rt, ra, nrows, title, hint, "YN", -1);
+ key = ai_diff_box_show(f, rt, ra, nrows, shown, AI_WRITE_BOX_HINT,
+                        AI_WRITE_BOX_FREE_HINT, "YN", AI_WRITE_BOX_FREE_KEYS, -1);
  allow = ai_write_box_allows(warn, key);
+ free(title);
  for (k = 0; k < nrows; k++) free(rt[k]);
  free(rt); free(ra);
  wpe_ai_segs_free(segs, nseg);
@@ -11391,6 +11902,33 @@ static int ai_consent_gate(FENSTER *f, int *pass_key)
  }
 }
 
+/**
+ * ai_say_journal_replay - Look at what an editor that ended in the middle of
+ * a command left, and tell the user at once.
+ * @f: the window whose pane the lines go to.
+ *
+ * What the user gets: after a kill or a crash while the assistant's command
+ * ran, the first time the assistant is opened the editor does the check the
+ * dead one never did, and each line it says (what was set aside, or that the
+ * workspace could not be checked) is in the pane before anything else runs.
+ */
+static void ai_say_journal_replay(FENSTER *f)
+{
+ char *notes, *line, *save = NULL;
+
+ wpe_ai_contain_places_register();
+ wpe_ai_apply_replay_workspace(f);       /* an apply left by an editor in another folder is kept for that folder */
+ wpe_contain_journals_replay();
+ notes = wpe_contain_notes_take();
+ if (!notes)
+  return;
+ for (line = strtok_r(notes, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+  ai_pane(f, line, AI_ROLE_ERROR, 1);
+  wpe_ai_trace("agent watch: %s", line);
+ }
+ free(notes);
+}
+
 /* ======================= Alt-G prefix dispatch ========================== */
 int e_ai_ui_key(FENSTER *f)
 {
@@ -11398,6 +11936,7 @@ int e_ai_ui_key(FENSTER *f)
   ai_pane(f, AI_OFF_LINE, AI_ROLE_MACHINERY, 1);
   return 0;
  }
+ ai_say_journal_replay(f);
  /* Alt-G no longer cancels a running task (that surprised users): Esc cancels
     it, and a second action is QUEUED to run after the current one.  Alt-G just
     opens the menu, even while a task runs. */
@@ -11951,6 +12490,9 @@ static char *ai_agent_not_approved(FENSTER *f, const char *tool, const char *arg
 /* The same box when the folder cannot be opened for the session. */
 #define AI_SCOPE_BOX_HINT_ONCE " y once  n / Esc no "
 #define AI_SCOPE_BOX_KEYS_ONCE "YN"
+/* y and f grant a read, so they wait for the path rows to be shown; n and Esc never do. */
+#define AI_SCOPE_BOX_FREE_KEYS "N"
+#define AI_SCOPE_BOX_FREE_HINT " n / Esc no "
 /* A read box has at most the mark row, the place row and the folder row. */
 #define AI_SCOPE_BOX_ROWS  3
 /* Room for the text of one box row. */
@@ -11983,12 +12525,15 @@ static const char *ai_scope_read_target(const char *tool, const char *arg)
 /**
  * ai_scope_row - Put one finished row in the read box rows.
  * @rt/@ra/@n: the rows, their colours and their count, advanced by one;
- * @text: the row; @attr: its colour.
+ * @text: the row, in memory the rows then own (NULL when there was no memory); @attr: its colour.
+ *
+ * The row holds the whole path, however long: the box wraps it, nothing is cut here.
  */
-static void ai_scope_row(char **rt, int *ra, int *n, const char *text, int attr)
+static void ai_scope_row(char **rt, int *ra, int *n, char *text, int attr)
 {
- if (*n >= AI_SCOPE_BOX_ROWS) return;
- rt[*n] = strdup(text);
+ if (!text) return;
+ if (*n >= AI_SCOPE_BOX_ROWS) { free(text); return; }
+ rt[*n] = text;
  ra[*n] = attr;
  (*n)++;
 }
@@ -12009,24 +12554,20 @@ static void ai_scope_row(char **rt, int *ra, int *n, const char *text, int attr)
  */
 static enum ai_scope_answer ai_scope_read_box(FENSTER *f, const char *path, const char *folder)
 {
- char *rt[AI_SCOPE_BOX_ROWS], row[AI_SCOPE_ROW_MAX], clause[AI_LANDING_CLAUSE_MAX];
+ char *rt[AI_SCOPE_BOX_ROWS], *clause = ai_landing_clause(f, path);
  int ra[AI_SCOPE_BOX_ROWS], n = 0, key, i, red = f->fb->db.fb;
  int grantable = wpe_ai_scope_can_grant(folder);
- snprintf(row, sizeof row, "%s Read %s: %s", AI_PLAN_OUTSIDE_MARK, AI_PLAN_OUTSIDE_WORD, path);
- ai_scope_row(rt, ra, &n, row, red);
- ai_landing_clause(f, path, clause, sizeof clause);
- if (clause[0]) {
-  snprintf(row, sizeof row, "  %s", clause + 1);        /* the clause starts with a space */
-  ai_scope_row(rt, ra, &n, row, red);
- }
+ ai_scope_row(rt, ra, &n, wpe_fmt_dup("%s Read %s: %s", AI_PLAN_OUTSIDE_MARK, AI_PLAN_OUTSIDE_WORD, path), red);
+ if (clause)
+  ai_scope_row(rt, ra, &n, wpe_fmt_dup("  %s", clause + 1), red);   /* the clause starts with a space */
+ free(clause);
  if (grantable) {
-  snprintf(row, sizeof row, "  this folder: %s", folder);
-  ai_scope_row(rt, ra, &n, row, f->fb->nt.fb);
-  key = ai_diff_box_show(f, rt, ra, n, AI_SCOPE_BOX_TITLE, AI_SCOPE_BOX_HINT,
-                         AI_SCOPE_BOX_KEYS, -1);
+  ai_scope_row(rt, ra, &n, wpe_fmt_dup("  this folder: %s", folder), f->fb->nt.fb);
+  key = ai_diff_box_show(f, rt, ra, n, AI_SCOPE_BOX_TITLE, AI_SCOPE_BOX_HINT, AI_SCOPE_BOX_FREE_HINT,
+                         AI_SCOPE_BOX_KEYS, AI_SCOPE_BOX_FREE_KEYS, -1);
  } else
-  key = ai_diff_box_show(f, rt, ra, n, AI_SCOPE_BOX_TITLE, AI_SCOPE_BOX_HINT_ONCE,
-                         AI_SCOPE_BOX_KEYS_ONCE, -1);
+  key = ai_diff_box_show(f, rt, ra, n, AI_SCOPE_BOX_TITLE, AI_SCOPE_BOX_HINT_ONCE, AI_SCOPE_BOX_FREE_HINT,
+                         AI_SCOPE_BOX_KEYS_ONCE, AI_SCOPE_BOX_FREE_KEYS, -1);
  for (i = 0; i < n; i++) free(rt[i]);
  if (key == 'F' && grantable) return AI_SCOPE_FOLDER;
  if (key == 'Y' || key == 13) return AI_SCOPE_ONCE;
@@ -12255,6 +12796,24 @@ static void ai_agent_show_running(FENSTER *f, const char *tool)
  char line[160];
  snprintf(line, sizeof line, "[agent] running %s ... (result follows)", tool);
  ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+}
+
+/**
+ * ai_agent_show_git_running - Say in the pane that a command is git work, on
+ * the command's own line, before it starts.
+ * @f: the window the pane belongs to; @cmd: the command without its mark.
+ *
+ * The user sees `[git]` where the command is, so git that may write the
+ * repository is never a surprise; the sandbox's hooks and config stay read-only.
+ */
+static void ai_agent_show_git_running(FENSTER *f, const char *cmd)
+{
+ char line[AI_AGENT_ARG_LINE_MAX];
+
+ WPE_FMT_SHOWN(line, "[agent] running run_command [git] %s", cmd);
+ ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ wpe_ai_flash(f, "git writable");
+ wpe_ai_trace("agent git writable: %s", cmd);
 }
 
 /**
@@ -13141,10 +13700,12 @@ static int ai_agent_decide_write(ai_async_op *op, int where, const char *path, c
  */
 static void ai_agent_report_outside(FENSTER *f, const char *path)
 {
- char line[1400], clause[AI_LANDING_CLAUSE_MAX];
- ai_landing_clause(f, path, clause, sizeof clause);
- snprintf(line, sizeof line, "[agent] wrote %s, %s%s", path, AI_PLAN_OUTSIDE_WORD, clause);
- ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ char *clause = ai_landing_clause(f, path);
+ char *line = wpe_fmt_dup("[agent] wrote %s, %s%s", path, AI_PLAN_OUTSIDE_WORD, clause ? clause : "");
+
+ if (line) ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ free(line);
+ free(clause);
  wpe_ai_trace("agent wrote outside workspace %s", path);
 }
 
@@ -13894,6 +14455,19 @@ static char *ai_tool_error_alloc(const char *reason)
 }
 
 /**
+ * ai_git_refusal_tag - The short reason in the trace for a refusal of git work.
+ * @line: one of the WPE_CONTAIN_*_REFUSAL sentences.
+ */
+static const char *ai_git_refusal_tag(const char *line)
+{
+ if (strcmp(line, WPE_CONTAIN_PARTIAL_REFUSAL) == 0)
+  return "workspace too large to check";
+ if (strcmp(line, WPE_CONTAIN_REFTABLE_REFUSAL) == 0)
+  return "refs in reftable";
+ return "outer repository";
+}
+
+/**
  * ai_agent_tool_run_command - Run the model's command, bounded in size and time.
  * @f: the window the pane belongs to; @arg: the command line, as the model wrote it.
  *
@@ -13909,11 +14483,28 @@ static char *ai_tool_error_alloc(const char *reason)
  */
 static enum ai_tool_step ai_agent_tool_run_command(FENSTER *f, const char *arg, char **text)
 {
+ const char *shown = arg;      /* the command as the user is asked about it, mark included */
+ enum ai_tool_step step;
+ int with_git = ai_tool_git_flag(&arg);
+ const char *git_refusal = with_git ? wpe_contain_git_work_refusal(NULL) : NULL;
  char *refusal;
- if (!ai_agent_approve(f, arg, 1, AI_NOUN_COMMAND, &refusal))
-  return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_RUN_COMMAND, arg, refusal));
- ai_agent_show_running(f, AI_TOOL_RUN_COMMAND);
- return ai_tool_command_start(arg, 1, text);
+
+ if (git_refusal) {
+  ai_pane(f, git_refusal, AI_ROLE_ERROR, 1);
+  wpe_ai_trace("agent git work refused: %s", ai_git_refusal_tag(git_refusal));
+  return ai_step_result(text, strdup(git_refusal));
+ }
+ if (!ai_agent_approve(f, shown, 1, AI_NOUN_COMMAND, &refusal))
+  return ai_step_result(text, ai_agent_not_approved(f, AI_TOOL_RUN_COMMAND, shown, refusal));
+ if (with_git)
+  ai_agent_show_git_running(f, arg);
+ else
+  ai_agent_show_running(f, AI_TOOL_RUN_COMMAND);
+ step = ai_tool_command_start(arg, 1, with_git, text);
+ if (with_git && step != AI_STEP_WAITS)
+  ai_pane(f, "[AI] git work was not started: another command that writes git's data is still running, or the command could not start.",
+          AI_ROLE_ERROR, 1);
+ return step;
 }
 
 /* ---- the web page or the command a tool step waits for ---------------------
@@ -13935,6 +14526,7 @@ static struct {
  wpe_ai_fetch   *fetch;      /* out while a tool step waits for its page      */
  wpe_ai_capture *capture;    /* running while a tool step waits for its command */
  int             report_timeout; /* run_command: the pane says when it timed out */
+ int             with_git;   /* run_command: the command was marked as git work */
  ai_async_op    *op;         /* the task the page is for                       */
  ai_page_done_fn done;       /* how that task goes on                          */
  char           *tool, *arg; /* the request, for the sources line of a chat    */
@@ -13974,6 +14566,32 @@ static char *ai_result_end_with(char *result, char *note)
  memcpy(joined + rl, note, nl + 1);
  free(note);
  return joined;
+}
+
+/**
+ * ai_result_with_watch_notes - Tell the user and the model what the watch
+ * after the command set aside.
+ * @op: the task the command belongs to; @result: the result, taken over.
+ *
+ * The user reads each line in the pane the moment the command ends, and the
+ * model reads them after its result, so a repository or a link its command
+ * made is never a silent thing.
+ * Return: the result, with the lines after it when there are any.
+ */
+static char *ai_result_with_watch_notes(ai_async_op *op, char *result)
+{
+ char *notes = wpe_contain_notes_take(), *line, *save = NULL, *copy;
+
+ if (!notes)
+  return result;
+ copy = strdup(notes);
+ for (line = copy ? strtok_r(copy, "\n", &save) : NULL; line; line = strtok_r(NULL, "\n", &save)) {
+  if (op && e_window_is_open(op->cn, op->f))
+   ai_pane(op->f, line, AI_ROLE_ERROR, 1);
+  wpe_ai_trace("agent watch: %s", line);
+ }
+ free(copy);
+ return ai_result_end_with(result, notes);
 }
 
 /**
@@ -14080,6 +14698,73 @@ static void ai_page_fetched(char *page, const char *why, void *ud)
  free(arg);
 }
 
+/* What a command is told when git tried to write the repository and the
+   sandbox said no (design 1.4).  The first line names the flag; the second is
+   for the places no flag opens, and says not to retry. */
+#define AI_GIT_BLOCKED_FLAG \
+ "[AI] blocked by the sandbox: git cannot write the repository in a command that is not marked as git work. " \
+ "Run it again with with_git (start the command with [git])."
+#define AI_GIT_BLOCKED_NAME \
+ "[AI] blocked by the sandbox: git's config, hooks and info folders stay read-only even for git work. " \
+ "Change them with the edit tool, which asks the user, and do not retry this command."
+
+/** The words in a failed git's output that say a write into the repository was refused. */
+static const char *const ai_git_blocked_words[] = {
+ "Unable to create", "could not lock config file", "could not write config file", "cannot open '",
+ "Read-only file system", "Device or resource busy", NULL
+};
+/** The folders of a git folder no flag opens: a refusal naming one gets the second line. */
+static const char *const ai_git_protected_names[] = {
+ ".git/config", ".git/hooks", ".git/info", ".git/modules", ".git/worktrees", ".git/commondir", NULL
+};
+
+/** ai_text_has_any - Does @text hold one of the NULL-terminated @words? */
+static int ai_text_has_any(const char *text, const char *const *words)
+{
+ int i;
+
+ for (i = 0; words[i]; i++)
+  if (strstr(text, words[i]))
+   return 1;
+ return 0;
+}
+
+/**
+ * ai_git_hint_line - Which line, if any, a failed command's output earns.
+ * @output: what the command printed; @status: its exit status; @with_git: it was marked.
+ * Return: AI_GIT_BLOCKED_NAME, AI_GIT_BLOCKED_FLAG, or NULL.
+ *
+ * What the user and the model get: a refusal that says what to do next
+ * (the flag, or the edit tool) instead of git's bare "Read-only file system".
+ * A refusal in config, hooks or info is told the second line with or
+ * without the flag, so an unflagged `git config` is not sent to retry.
+ */
+static const char *ai_git_hint_line(const char *output, int status, int with_git)
+{
+ if (status == 0 || !output || !strstr(output, ".git") || !ai_text_has_any(output, ai_git_blocked_words))
+  return NULL;
+ if (ai_text_has_any(output, ai_git_protected_names))
+  return AI_GIT_BLOCKED_NAME;
+ return with_git ? NULL : AI_GIT_BLOCKED_FLAG;
+}
+
+/**
+ * ai_result_with_git_hint - Add the refusal line to a command's result, and say it in the pane.
+ * @op: the task; @result: the result, taken over; @status: the exit status; @with_git: the command was marked.
+ * Return: the result, with the hint after it when one applies.
+ */
+static char *ai_result_with_git_hint(ai_async_op *op, char *result, int status, int with_git)
+{
+ const char *line = ai_git_hint_line(result, status, with_git);
+
+ if (!line)
+  return result;
+ if (op && e_window_is_open(op->cn, op->f))
+  ai_pane(op->f, line, AI_ROLE_ERROR, 0);
+ wpe_ai_trace("agent git refusal: %s", line);
+ return ai_result_end_with(result, strdup(line));
+}
+
 /**
  * ai_page_command_done - The command a tool step waited for is done.
  * @result: what the model reads, malloc'd; @status: its exit status;
@@ -14095,12 +14780,15 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  char *tool = g_ai_page.tool, *arg = g_ai_page.arg;
  char *note = g_ai_page.note;
  int report = g_ai_page.report_timeout;
+ int with_git = g_ai_page.with_git;
 
  (void)ud;
  g_ai_page.tool = g_ai_page.arg = NULL;
  g_ai_page.note = NULL;
  ai_page_forget();
  result = ai_result_end_with(result, note);
+ result = ai_result_with_git_hint(op, result, status, with_git);
+ result = ai_result_with_watch_notes(op, result);
  wpe_ai_trace("tool command read status=%d", status);
  if (timed_out && report && op && e_window_is_open(op->cn, op->f))
   ai_agent_report_timeout(op->f, tool, result);
@@ -14115,7 +14803,8 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
 /**
  * ai_tool_command_start - Start a tool's command on the loop for the task
  * ai_page_owner named.
- * @cmd: the command line; @report_timeout: the pane says when it times out.
+ * @cmd: the command line; @report_timeout: the pane says when it times out;
+ * @with_git: the command is git work, so git may write its own data.
  *
  * @text: receives the note when the command could not be started.
  * Return: AI_STEP_WAITS while it runs, or AI_STEP_RESULT with the malloc'd
@@ -14123,12 +14812,13 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
  * no room to run it).
  */
 static enum ai_tool_step ai_tool_command_start(const char *cmd, int report_timeout,
-                                               char **text)
+                                               int with_git, char **text)
 {
  if (!g_ai_page.op)
   return ai_step_result(text, strdup(AI_TOOL_NOT_STARTED_RESULT));
  g_ai_page.report_timeout = report_timeout;
- g_ai_page.capture = wpe_ai_capture_start_tool(cmd, e_ai_tool_timeout,
+ g_ai_page.with_git = with_git;
+ g_ai_page.capture = wpe_ai_capture_start_tool(cmd, e_ai_tool_timeout, with_git,
                                                ai_page_command_done, NULL);
  if (g_ai_page.capture)
   return ai_step_waits(text);
@@ -14927,7 +15617,9 @@ static const char ai_agent_system_prompt[] =
    "  TOOL read_file <path>\n"
    "  TOOL grep <pattern>\n"
    "  TOOL glob <name-pattern>\n"
-   "  TOOL run_command <shell command>\n"
+   "  TOOL run_command <shell command>   (start the command with [git] when it "
+   "is git work that must write the repository: add, commit, switch, branch, "
+   "stash, fetch; hooks and config stay read-only)\n"
    "  TOOL web_search <query>   (search the web; returns result links to then "
    "read with web_fetch)\n"
    "  TOOL web_fetch <http(s) URL>   (read a web page when you need up-to-date "
@@ -14989,7 +15681,7 @@ static void ai_agent_announce_task(FENSTER *f, const char *goal)
  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
  wpe_ai_trace("agent task=%s", goal);
  wpe_ai_trace("agent policy=%s", wpe_ai_policy_name(e_ai_policy));
- wpe_ai_trace("agent containment=%s", wpe_contain_word());
+ wpe_ai_trace("agent containment=%s", wpe_contain_word(ai_engine_in_use()));
 }
 
 /**
@@ -15545,7 +16237,10 @@ static int ai_plan_count_change(FENSTER *f, const ai_proposal *p, int *plus, int
 /**
  * ai_plan_row - One line of the approval box for a proposal.
  * @f: the window the plan was asked from; @p: the proposal;
- * @row: receives the text; @sz: its size; @attr: receives the row's colour.
+ * @attr: receives the row's colour.
+ *
+ * Return: the row, whole however long the path, in memory of its own (free
+ * it), or NULL when memory is short.
  *
  * The row reads "  path  (+a -b)", with "[new file]" when nothing exists
  * under that name yet.  A file the plan would write outside the workspace
@@ -15556,26 +16251,29 @@ static int ai_plan_count_change(FENSTER *f, const ai_proposal *p, int *plus, int
  * mark and says so.  Neither is refused: the model may be right that the
  * file belongs there, but the user must see it.
  */
-static void ai_plan_row(FENSTER *f, const ai_proposal *p, char *row, size_t sz, int *attr)
+static char *ai_plan_row(FENSTER *f, const ai_proposal *p, int *attr)
 {
  int plus, minus, exists, where, marked;
- char clause[AI_LANDING_CLAUSE_MAX];
+ char *clause = NULL;
  WpeFmtText t;
+
  exists = ai_plan_count_change(f, p, &plus, &minus);
  where = wpe_ai_scope_judge(f, p->path, WPE_SCOPE_WRITE, NULL, 0);
  marked = (where == WPE_SCOPE_OUTSIDE || where == WPE_SCOPE_PROTECTED);
- ai_landing_clause(f, p->path, clause, sizeof clause);
- /* The row is a sentence the user reads: one that does not fit ends in "...". */
- wpe_fmt_begin_shown(&t, row, sz);
+ if (marked) clause = ai_landing_clause(f, p->path);
+ /* The row holds the whole path, however long: the box wraps it. */
+ wpe_fmt_begin_heap(&t);
  if (marked) wpe_fmt_add(&t, "%s %s", AI_PLAN_OUTSIDE_MARK, p->path);
  else wpe_fmt_add(&t, "  %s", p->path);
  wpe_fmt_add(&t, "  (+%d -%d)", plus, minus);
  if (!exists) wpe_fmt_add(&t, "  [new file]");
  if (where == WPE_SCOPE_OUTSIDE) wpe_fmt_add(&t, "  " AI_PLAN_OUTSIDE_WORD);
  if (where == WPE_SCOPE_PROTECTED) wpe_fmt_add(&t, "  " AI_PROTECTED_WORD);
- if (marked) wpe_fmt_add(&t, "%s", clause);
+ if (clause) wpe_fmt_add(&t, "%s", clause);
+ free(clause);
  if (marked) *attr = f->fb->db.fb;       /* the deletion colour: look twice   */
  else *attr = f->fb->dy.fb;             /* green: a proposed change          */
+ return wpe_fmt_end_heap(&t, NULL);
 }
 
 /**
@@ -15588,13 +16286,23 @@ static void ai_plan_row(FENSTER *f, const ai_proposal *p, char *row, size_t sz, 
  */
 static void ai_plan_report_outside(FENSTER *f, const char *path)
 {
- char line[1400], clause[AI_LANDING_CLAUSE_MAX];
+ char *clause, *line;
+
  if (!wpe_ai_path_outside_workspace(f, path)) return;
- ai_landing_clause(f, path, clause, sizeof clause);
- snprintf(line, sizeof line, AI_MULTIFILE_PREFIX " applied %s, %s%s", path, AI_PLAN_OUTSIDE_WORD, clause);
- ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ clause = ai_landing_clause(f, path);
+ line = wpe_fmt_dup(AI_MULTIFILE_PREFIX " applied %s, %s%s", path, AI_PLAN_OUTSIDE_WORD, clause ? clause : "");
+ if (line) ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ free(line);
+ free(clause);
  wpe_ai_trace("plan applied outside workspace %s", path);
 }
+
+/* The plan box's keys: Enter and A apply every file by its row, so they wait for the rows to be shown;
+   F and Q write nothing and answer at any time, with Esc. */
+#define AI_PLAN_BOX_HINT      " Enter/A = Apply all    F = Review file-by-file    Q/Esc = Cancel "
+#define AI_PLAN_BOX_FREE_HINT " F = Review file-by-file    Q/Esc = Cancel "
+#define AI_PLAN_BOX_KEYS      "AFQ"
+#define AI_PLAN_BOX_FREE_KEYS "FQ"
 
 /**
  * ai_plan_choice - Show the approval box and return what the user chose.
@@ -15612,15 +16320,15 @@ static int ai_plan_choice(FENSTER *f, ai_plan_data *pd, const char *title)
 {
  char *rt[AI_PLAN_MAX];
  int ra[AI_PLAN_MAX];
- int nr = 0, i, key;
+ int nr = 0, i, key, lost = 0;
  for (i = 0; i < pd->np && nr < AI_PLAN_MAX; i++) {
-  char row[600];
-  ai_plan_row(f, &pd->props[i], row, sizeof row, &ra[nr]);
-  rt[nr] = strdup(row);
+  rt[nr] = ai_plan_row(f, &pd->props[i], &ra[nr]);
+  if (!rt[nr]) lost = 1;
   nr++;
  }
- key = ai_diff_box_show(f, rt, ra, nr, title,
-       " Enter/A = Apply all    F = Review file-by-file    Q/Esc = Cancel ", "AFQ", 0);
+ if (lost) key = AI_BOX_KEY_NONE;        /* a file with no row is never applied unseen */
+ else key = ai_diff_box_show(f, rt, ra, nr, title, AI_PLAN_BOX_HINT, AI_PLAN_BOX_FREE_HINT,
+                             AI_PLAN_BOX_KEYS, AI_PLAN_BOX_FREE_KEYS, 0);
  for (i = 0; i < nr; i++) free(rt[i]);
  if (key == 13 || key == 'A') return AI_PLAN_APPLY_ALL;
  if (key == 'F') return AI_PLAN_REVIEW;
@@ -16384,18 +17092,32 @@ static void host_trace_marked_write(const char *name, const char *path, int mark
  */
 static int host_ask_marked_write(FENSTER *f, const char *name, const char *path, int mark)
 {
+ ai_diff_rows rows;
  char *rt[AI_DIFF_OUTSIDE_ROWS];
- int ra[AI_DIFF_OUTSIDE_ROWS], n = 0, key, i, allow;
- char title[80], line[AI_SCOPE_ROW_MAX];
- ai_diff_add_mark_row(f, rt, ra, &n, path, f->fb->db.fb, mark);
- snprintf(title, sizeof title, " %.20s %.48s ? ", name, path);
- key = ai_diff_box_show(f, rt, ra, n, title, " y allow  n / Esc deny ", "YN", -1);
- for (i = 0; i < n; i++) free(rt[i]);
+ int ra[AI_DIFF_OUTSIDE_ROWS];
+ int key, i, allow;
+ char *title = wpe_fmt_dup(" %s %s ? ", name, path), *line;
+ const char *shown = title;
+
+ if (!shown) shown = AI_WRITE_BOX_TITLE_PLAIN;
+ rows.text = rt; rows.attr = ra; rows.n = 0; rows.cap = AI_DIFF_OUTSIDE_ROWS; rows.lost = 0;
+ ai_diff_add_mark_row(f, &rows, path, f->fb->db.fb, mark);
+ if (rows.lost) {
+  free(title);
+  ai_pane(f, "[agent] not written: a row of the diff could not be built", AI_ROLE_MACHINERY, 0);
+  wpe_ai_trace("agent write box lost a row %s", path ? path : "file");
+  return 0;
+ }
+ if (rows.n == 0) key = AI_BOX_KEY_NONE;      /* no row to show the mark on: never allowed unseen */
+ else key = ai_diff_box_show(f, rt, ra, rows.n, shown, " y allow  n / Esc deny ", " n / Esc deny ", "YN", "N", -1);
+ free(title);
+ for (i = 0; i < rows.n; i++) free(rt[i]);
  allow = (key == 13 || key == 'Y');
  host_trace_marked_write(name, path, mark, allow);
  if (!allow) return 0;
- snprintf(line, sizeof line, "[agent] %s %s, %s", name, path, ai_write_mark_word(mark));
- ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ line = wpe_fmt_dup("[agent] %s %s, %s", name, path, ai_write_mark_word(mark));
+ if (line) ai_pane(f, line, AI_ROLE_MACHINERY, 0);
+ free(line);
  return 1;
 }
 

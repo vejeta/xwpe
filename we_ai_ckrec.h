@@ -170,6 +170,9 @@ WPE_CK_RESULT int wpe_ckrec_may_restore(WpeCkRecord *r, const char *path, int *i
 /* How many places were left unseen: notes of both moments and paths nobody
    can say anything about. */
 WPE_CK_RESULT int wpe_ckrec_unseen(WpeCkRecord *r);
+/* The names git ignores that exist now and did not at the checkpoint (the array is the caller's,
+   the names the record's).  Returns how many, -1 when memory ran out. */
+int wpe_ckrec_ignored_made(WpeCkRecord *r, const char ***names);
 /* 1 when nothing was left unseen. */
 WPE_CK_RESULT int wpe_ckrec_whole(WpeCkRecord *r);
 /* Is this a kind of verdict r leaves alone and says so (moved, linked, replaced ...)? */

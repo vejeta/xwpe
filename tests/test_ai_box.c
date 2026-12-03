@@ -1,0 +1,210 @@
+/* Unit test: the rows of the question box (we_ai_box.c).  No screen, no keyboard.
+ *
+ * @scenario SC-ai-contain-d185-box
+ * What it pins: a long line is wrapped and never cut, a wide character is not split at the edge, a
+ * control byte and an invalid byte are made visible, a source line is shown only when every one of its
+ * rows has been painted (on one page or on two), a new layout keeps a shown line and forgets the rows of
+ * a line that was only partly painted, and the gate counts one section or all of them. */
+#include <locale.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "linebuf.h"
+#include "../we_ai_box.h"
+
+static int fail;
+
+static void check(int cond, const char *msg)
+{
+ if (!cond) { printf("FAIL: %s\n", msg); fail = 1; }
+ else printf("ok: %s\n", msg);
+}
+
+static void put(WpeBoxRows *b, int sec, const char *text)
+{
+ (void)wpe_box_line(b, sec, text, strlen(text), 0);
+}
+
+/* The rows of one source line, joined by '|' without their padding. */
+static void rows_text(const WpeBoxRows *b, int first, int n, char *out, size_t cap)
+{
+ int i;
+
+ out[0] = '\0';
+ for (i = first; i < first + n; i++) {
+  const char *r = wpe_box_row(b, i, NULL);
+  size_t len = r ? strlen(r) : 0;
+
+  while (len > 0 && r[len - 1] == ' ') len--;
+  if (strlen(out) + len + 2 >= cap) return;
+  if (i > first) strcat(out, "|");
+  strncat(out, r, len);
+ }
+}
+
+static void test_wrap_widths(void)
+{
+ int widths[3] = { 10, 17, 40 }, k;
+ const char *line = "0123456789abcdefghijklmnopqrstuvwxyz0123456789";
+ size_t total = strlen(line);
+
+ for (k = 0; k < 3; k++) {
+  WpeBoxRows *b = wpe_box_rows_new();
+  int sec = wpe_box_section(b, NULL), r, got = 0, ok = 1;
+  char msg[96];
+
+  put(b, sec, line);
+  wpe_box_wrap(b, widths[k]);
+  for (r = 0; r < wpe_box_row_count(b); r++) {
+   const char *t = wpe_box_row(b, r, NULL);
+   int off = r > 0;
+
+   if ((int)strlen(t) != widths[k]) ok = 0;
+   if (r > 0 && t[0] != WPE_BOX_CONT_MARK) ok = 0;
+   if (r == 0 && t[0] == WPE_BOX_CONT_MARK) ok = 0;
+   {
+    size_t len = strlen(t);
+    while (len > 0 && t[len - 1] == ' ') len--;
+    got += (int)len - off;
+   }
+  }
+  snprintf(msg, sizeof msg, "wrap at %d: every row is the width, marked after the first", widths[k]);
+  check(ok, msg);
+  snprintf(msg, sizeof msg, "wrap at %d: no byte is lost", widths[k]);
+  check(got == (int)total, msg);
+  wpe_box_rows_free(b);
+ }
+}
+
+static void test_wide_character_at_the_edge(void)
+{
+ WpeBoxRows *b = wpe_box_rows_new();
+ int sec = wpe_box_section(b, NULL), r, ok = 1;
+
+ put(b, sec, "abcd\xe4\xb8\xad" "efgh");           /* the middle character is two columns wide */
+ wpe_box_wrap(b, 5);                              /* it cannot start in the fifth column */
+ for (r = 0; r < wpe_box_row_count(b); r++) {
+  const char *t = wpe_box_row(b, r, NULL);
+  const char *p = strstr(t, "\xe4\xb8");
+
+  if (p && strncmp(p, "\xe4\xb8\xad", 3) != 0) ok = 0;
+ }
+ check(ok, "a wide character is never split");
+ check(strncmp(wpe_box_row(b, 0, NULL), "abcd ", 5) == 0, "a wide character that does not fit goes to the next row");
+ check(wpe_box_row_count(b) >= 2, "the wide character makes a second row");
+ wpe_box_rows_free(b);
+}
+
+static void test_control_and_invalid_bytes(void)
+{
+ WpeBoxRows *b = wpe_box_rows_new();
+ int sec = wpe_box_section(b, NULL), r, clean = 1;
+ const char *src = "a\x1b[2Jb\tc\x7f\xff\xc3(d\xc2\x85" "e\r";
+ char all[512];
+
+ put(b, sec, src);
+ wpe_box_wrap(b, 80);
+ rows_text(b, 0, wpe_box_row_count(b), all, sizeof all);
+ for (r = 0; r < (int)strlen(all); r++)
+  if ((unsigned char)all[r] < ' ' || all[r] == 0x7f) clean = 0;
+ check(clean, "no control byte reaches the rows");
+ check(strstr(all, "^[[2J") != NULL, "Esc is shown as ^[");
+ check(strstr(all, "^?") != NULL, "DEL is shown as ^?");
+ check(strstr(all, "\\xff") != NULL, "an invalid byte is shown as \\xNN");
+ check(strstr(all, "\\xc3(") != NULL, "a cut sequence shows its lead byte and keeps the next character");
+ check(strstr(all, "\\xc2\\x85") != NULL, "a C1 control is shown, not sent");
+ check(strstr(all, "^M") != NULL, "a carriage return is shown as ^M");
+ check(strstr(all, "b c") != NULL, "a tab at column seven is one space, to the stop of eight");
+ wpe_box_rows_free(b);
+ b = wpe_box_rows_new();
+ sec = wpe_box_section(b, NULL);
+ put(b, sec, "ab\tc");
+ wpe_box_wrap(b, 20);
+ rows_text(b, 0, 1, all, sizeof all);
+ check(strcmp(all, "ab      c") == 0, "a tab at column two goes to the stop of eight");
+ wpe_box_rows_free(b);
+}
+
+static void test_shown_over_two_pages(void)
+{
+ WpeBoxRows *b = wpe_box_rows_new();
+ int sec = wpe_box_section(b, NULL);
+
+ put(b, sec, "0123456789012345678901234");        /* three rows at width 10 */
+ put(b, sec, "short");
+ wpe_box_wrap(b, 10);
+ check(wpe_box_row_count(b) == 4 && wpe_box_unshown(b, WPE_BOX_ALL) == 2, "two source lines, none shown");
+ wpe_box_painted(b, 0, 2);
+ check(wpe_box_unshown(b, WPE_BOX_ALL) == 2, "two of three rows of a line do not show it");
+ wpe_box_painted(b, 2, 2);
+ check(wpe_box_unshown(b, WPE_BOX_ALL) == 0, "the rest on a second page shows both lines");
+ wpe_box_rows_free(b);
+}
+
+static void test_rewrap_keeps_shown_and_forgets_partial(void)
+{
+ WpeBoxRows *b = wpe_box_rows_new();
+ int sec = wpe_box_section(b, NULL);
+
+ put(b, sec, "short");
+ put(b, sec, "0123456789012345678901234");
+ wpe_box_wrap(b, 10);
+ wpe_box_painted(b, 0, 2);                         /* the first line whole, two rows of three of the second */
+ check(wpe_box_unshown(b, WPE_BOX_ALL) == 1, "one line shown, one partly painted");
+ wpe_box_wrap(b, 7);
+ check(wpe_box_unshown(b, WPE_BOX_ALL) == 1, "a new layout keeps the shown line");
+ wpe_box_painted(b, 0, wpe_box_row_count(b) - 1);
+ check(wpe_box_unshown(b, WPE_BOX_ALL) == 1, "the partly painted line starts again: its last row is new");
+ wpe_box_painted(b, wpe_box_row_count(b) - 1, 1);
+ check(wpe_box_unshown(b, WPE_BOX_ALL) == 0, "and is shown when all its rows were painted");
+ wpe_box_rows_free(b);
+}
+
+static void test_sections(void)
+{
+ WpeBoxRows *b = wpe_box_rows_new();
+ int s0 = wpe_box_section(b, "summary"), s1;
+
+ put(b, s0, "M t.c  +1 -1");
+ s1 = wpe_box_section(b, "t.c");
+ put(b, s1, "+new");
+ put(b, s1, "-old");
+ wpe_box_wrap(b, 20);
+ check(wpe_box_section_first_row(b, s0) == 0 && wpe_box_section_rows(b, s0) == 2, "a heading is a line of its section");
+ check(wpe_box_section_first_row(b, s1) == 2 && wpe_box_section_rows(b, s1) == 3, "the next section starts after it");
+ check(wpe_box_unshown(b, s0) == 2 && wpe_box_unshown(b, s1) == 3 && wpe_box_unshown(b, WPE_BOX_ALL) == 5,
+       "the gate counts one section or all");
+ wpe_box_painted(b, 0, 2);
+ check(wpe_box_unshown(b, s0) == 0 && wpe_box_unshown(b, s1) == 3, "painting one section opens only its gate");
+ check(wpe_box_line(b, s0, "late", 4, 0) != 0, "a line can be added only to the newest section");
+ wpe_box_rows_free(b);
+}
+
+static void test_empty_line_and_natural_width(void)
+{
+ WpeBoxRows *b = wpe_box_rows_new();
+ int sec = wpe_box_section(b, NULL);
+
+ put(b, sec, "");
+ put(b, sec, "twelve chars");
+ wpe_box_wrap(b, 30);
+ check(wpe_box_row_count(b) == 2, "an empty line is one row");
+ check(wpe_box_natural_width(b) == 12, "the natural width is the widest line");
+ check(wpe_box_row(b, 5, NULL) == NULL, "a row past the end is NULL");
+ wpe_box_rows_free(b);
+}
+
+int main(void)
+{
+ if (!setlocale(LC_ALL, "C.UTF-8")) setlocale(LC_ALL, "en_US.UTF-8");
+ test_wrap_widths();
+ test_wide_character_at_the_edge();
+ test_control_and_invalid_bytes();
+ test_shown_over_two_pages();
+ test_rewrap_keeps_shown_and_forgets_partial();
+ test_sections();
+ test_empty_line_and_natural_width();
+ printf(fail ? "SOME TESTS FAILED\n" : "ALL OK\n");
+ return fail;
+}

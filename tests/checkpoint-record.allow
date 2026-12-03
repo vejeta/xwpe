@@ -9,8 +9,26 @@
 # The pass says when the use goes: "keep" is a use that stays, "B" is a use the
 # revert actions of the next pass replace by a move to the wastebasket.
 we_ai_ws.c|a:ws_take_away_snapshot|1|B|takes away a file the record proves the run made, in a snapshot checkpoint
-we_ai_ws.c|a:ws_revert_command|1|B|the shell command that takes away such a file in a git checkpoint
+we_ai_ws.c|a:ws_remove_name|1|keep|takes away the link name a restore puts back, as a name
 we_ai_ws.c|a:ws_before_enter|1|keep|the walk's test seam: renames a folder only when a test names the hook
+we_ai_ws.c|a:#define|4|keep|the commit line takes away its own index lock and puts the index back (rm, mv) when another git changed it, the ignore check hands each name to a git (xargs), and the hooks' line takes the removed paths out of the private copy (git rm): shell words of the editor's own lines in the start's room, never a file of the project
+we_ai_ws.c|a:ws_hook_wait_begin|1|keep|starts the user's hooks on the loop through the capture owner; the hooks' room is the start's and is dropped by its owner, not a walk of the checkpoint's record
+we_ai_ws.c|a:ws_hook_wait_run|1|keep|closes the hooks' waiting box, which puts back the screen it saved; the screen is not the checkpoint's record
+we_ai_ws.c|a:ws_hook_wait_stop|1|keep|cancels the hooks' run on Esc: the capture owner ends the process on its ladder
+we_ai_ws.c|b:ws_hook_wait_run|1|keep|closes the hooks' waiting box, which puts back the screen it saved; the screen is not the checkpoint's record
+we_ai_ws.c|e:ws_hook_wait_begin|1|keep|starts the user's hooks on the loop through the capture owner; the hooks' room is the start's and is dropped by its owner, not a walk of the checkpoint's record
+we_ai_ws.c|e:ws_hook_wait_run|1|keep|closes the hooks' waiting box, which puts back the screen it saved; the screen is not the checkpoint's record
+we_ai_ws.c|e:ws_hook_wait_stop|1|keep|cancels the hooks' run on Esc: the capture owner ends the process on its ladder
+we_ai_ws.c|a:ws_stage_put_file|1|keep|copies a listed file into the stage of a held room; the room's copy takes away only the half file of a copy that failed
+we_ai_ws.c|a:ws_apply_folders_make|1|keep|makes the folders a hook's new file goes into, beneath the workspace's open folder, through the write owner; the apply plan is not the checkpoint
+we_ai_ws.c|a:ws_apply_journal_write|3|keep|writes the apply's own record and the old bytes beside it, and takes them away when the record cannot be made; files of the editor's own state folder
+we_ai_ws.c|a:ws_apply_made_file_remove|1|keep|takes away a file the apply made, in the folder the plan holds open, only while it is still the file the plan wrote; the apply plan is not the checkpoint
+we_ai_ws.c|a:ws_apply_plan_done|1|keep|takes away the apply's own record when the apply is over
+we_ai_ws.c|a:ws_apply_plan_state|1|keep|rewrites the apply's own record whole in its new state (a refusing hook's fixes applied, nothing committed), through the journal primitive
+we_ai_ws.c|a:ws_apply_plan_make|1|keep|takes away the folders it made when the plan cannot be prepared, through the write owner
+we_ai_ws.c|a:ws_apply_plan_put_back|1|keep|takes away the folders an apply made when it is undone, through the write owner, never a folder that is not empty
+we_ai_ws.c|a:ws_replay_folders_remove|1|keep|takes away the empty folders a dead editor's apply made, through the write owner
+we_ai_ws.c|a:ws_stage_take_one|1|keep|puts a text of the hooks' changes into the stage of a held room, replacing the staged file; the room takes away only the file it replaces
 # Leaves: owner entry points that the checkpoint's code may call.  Each is in the
 # closure of the removing calls (it reaches one) and is declared once here, so the
 # closure does not spread through it.  The file is the one that defines it, and the
@@ -22,13 +40,30 @@ we_write.c|leaf:wpe_write_own_bytes|0|keep|the write owner's replacement of the 
 we_write.c|leaf:wpe_write_save_text|0|keep|the write owner's Save of a file the user approved
 we_write.c|leaf:wpe_write_save_text_ask|0|keep|the write owner's Save with the question for a replaced window file
 we_write.c|leaf:wpe_write_restore_text|0|keep|the write owner's put-back of a before image, into the same file
+we_write.c|leaf:wpe_write_restore_text_at|0|keep|the same put-back for a file named in a folder the caller holds open
 we_write.c|leaf:wpe_write_copy|0|keep|the write owner's copy of a window to the hook's own file
+we_contain.c|leaf:wpe_contain_room_make|0|keep|makes the private folder of one start of the editor's git; it removes only what it just made, when the making fails
+we_contain.c|leaf:wpe_contain_room_write_in|0|keep|writes one file of the start's input folder whole or not at all, through the write owner's record
+we_contain.c|leaf:wpe_contain_room_seal|0|keep|drops the layers of the room that became the checkpoint's store; the project's files are not below it
+we_contain.c|leaf:wpe_contain_room_drop|0|keep|removes the editor's own room by names below its descriptor, never through a link and never across a device; nothing of the project is below it
+we_ai.c|leaf:wpe_ai_run_capture_git_status|0|keep|runs the checkpoint's git in a sandbox; the sandbox's watch of a command's end sets aside, held and never deleted, what a command left in git's places (tests/test_ai_contain_watch.py, test_ai_contain_git_escapes.py)
+we_ai.c|leaf:wpe_ai_run_capture_git_facts_status|0|keep|asks git what it reads and runs (a config listing and the hooks folder), in the git view or outside any repository; it changes nothing
+we_gitscan.c|leaf:wpe_git_scan|0|keep|the enumerator of git entries: it walks the workspace and opens no file, changes nothing
+we_ai.c|leaf:wpe_ai_run_capture_git_commit_status|0|keep|the same, for the review's commit
 we_prog.c|leaf:e_d_p_message|0|keep|puts a line in the Messages window; its chain reaches the screen dump's file by name
+we_ai_ui.c|leaf:wpe_ai_box_ask|0|keep|shows rows in the one box and returns a key; same chain as a Messages line
 we_ai_ui.c|leaf:wpe_ai_pane_error|0|keep|puts a line in the pane; same chain as a Messages line
 we_ai_ui.c|leaf:wpe_ai_pane_browse_key|0|keep|scrolls the pane; same chain
 we_ai_ui.c|leaf:wpe_ai_messages_run_output_begins|0|keep|opens the Messages window; same chain
 we_opt.c|leaf:e_add_arguments|0|keep|asks for the commit message in a dialog; same chain
+we_ai_ws.c|e:ws_walk_one_folder|3|keep|lists one folder of the hash record's walk through the read owner: the files git does not show (attributes files, ignored hook helpers), not the checkpoint's record of the run
 we_ai_ws.c|e:wpe_ai_scope_files|3|keep|lists what the assistant may read, through the read owner: not the checkpoint
 we_ai_ws.c|e:wpe_ai_scope_count_skipped_links|1|keep|counts the links the scope scan did not follow: the scope's, not the checkpoint's
 we_ai_ws.c|e:ws_folders_stay_in_tree|1|keep|looks at one name through the path owner; the closure by name also reaches the scope scan
+we_ai_ws.c|e:ws_apply_journal_write|1|keep|the apply's record is taken away through the journal primitive, which also walks its side folder; not the checkpoint's record
+we_ai_ws.c|e:ws_apply_plan_done|1|keep|the apply's record is taken away through the journal primitive, which also walks its side folder; not the checkpoint's record
+we_ai_ws.c|e:ws_apply_fold_why|1|keep|asks the path owner's one read of a folder for a name that folds to the first new part of a path; not the checkpoint's walk
+we_ai_ws.c|e:ws_apply_plan_items|1|keep|looks at each name of the apply plan once through the path owner, as the restore does
+we_ai_ws.c|e:ws_apply_place_why|1|keep|asks the path owner where a name really leads, and the path owner's one read of a folder for a name that folds to a new one; neither is the checkpoint's walk
+we_ai_ws.c|e:ws_apply_target|1|keep|looks at one name through the path owner, as the restore does
 we_ai_ws.c|e:ws_restore_before_image|1|keep|looks at one name through the path owner; the closure by name also reaches the scope scan

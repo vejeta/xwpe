@@ -13,12 +13,16 @@
  *
  * The folders it makes are under TMPDIR, removed by exact path.
  */
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ftw.h>
 #include <limits.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -28,10 +32,36 @@
 # include <sys/procctl.h>
 #endif
 
+#include "../edit.h"
 #include "../we_child.h"
 #include "../we_contain.h"
 #include "../we_fdloop.h"
+#include "../we_gitscan.h"
+#include "../we_gitfacts.h"
+#include "../we_gitwatch.h"
+#include "../we_journal.h"
+#include "../we_places.h"
+#include "../we_runmark.h"
+#include "../we_runhash.h"
 #include "test_watchdog.h"
+#include "testdir.h"
+
+/* The editor's side of the write owner (we_write.c, which holds the journal's
+   files), as stubs: the journal never reaches a window, a message or a mouse. */
+void (*WpeMouseChangeShape)(WpeMouseShape s) = NULL;
+void (*WpeMouseRestoreShape)(void) = NULL;
+int e_emergency_save_running(void) { return 0; }
+void e_switch_window(int num, FENSTER *f) { (void)num; (void)f; }
+void e_status_say_until_key(FENSTER *f, const char *t) { (void)f; (void)t; }
+int e_message(int sw, char *s, FENSTER *f) { (void)sw; (void)s; (void)f; return 'Y'; }
+void e_eol_nul_sentence(int count, char *buf, size_t size) { (void)count; snprintf(buf, size, "nul"); }
+char *e_mkfilename(char *dr, char *fn) { char *s = malloc(strlen(dr) + strlen(fn) + 2); sprintf(s, "%s/%s", dr, fn); return s; }
+char *e_bakfilename(char *s) { return strdup(s); }
+int e_eol_write(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_final)
+{
+	(void)fp; (void)b; (void)ya; (void)xa; (void)ye; (void)xe; (void)keep_final;
+	return 0;
+}
 
 #define HANG_SECONDS    30
 #define OUT_MAX         8192
@@ -378,6 +408,18 @@ static void test_only_a_commit_signed_with_ssh_keeps_the_agent_socket(void)
 	wpe_contain_env_free(c);
 }
 
+/* @scenario SC-ai-contain-d185-h-no-network */
+static void test_the_hooks_profiles_have_no_network_whatever_the_web_switch_says(void)
+{
+	static const WpeContainProfile *const hooks[] = { &wpe_contain_hook, &wpe_contain_git_hooks, NULL };
+	int i;
+
+	/* the web switch picks the _web profiles of the tool; no profile of the hooks has one */
+	for (i = 0; hooks[i]; i++)
+		chk_true(hooks[i]->name, hooks[i]->net == WPE_CONTAIN_NET_OFF);
+	chk_true("the hooks form is the hooks' form", wpe_contain_git_hooks.git_form == WPE_CONTAIN_FORM_HOOKS);
+}
+
 /* @scenario SC-ai-contain-05 */
 static void test_the_test_seam_keeps_a_prefix_but_never_one_that_would_pass_a_key(void)
 {
@@ -537,7 +579,86 @@ static void test_a_path_drops_the_entries_a_hostile_folder_could_use(void)
 	clear_settings();
 }
 
+/* @scenario SC-ai-contain-r8-path */
+static void test_no_git_of_the_editor_finds_a_program_in_a_folder_a_command_can_write(void)
+{
+	const WpeContainProfile *git_profiles[] = {
+		&wpe_contain_git, &wpe_contain_git_commit, &wpe_contain_git_commit_ssh,
+		&wpe_contain_git_commit_gpg, &wpe_contain_git_facts, &wpe_contain_git_facts_user,
+		&wpe_contain_probe, NULL
+	};
+	char ws[PATH_MAX], path[2 * PATH_MAX], *got;
+	int i;
+
+	clear_settings();
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	snprintf(path, sizeof path, "%s/ws/bin:/usr/bin:/bin", root);
+	setenv(WPE_CONTAIN_ENV_PATH_OK, path, 1);   /* the user's own list never opens it for these */
+	for (i = 0; git_profiles[i]; i++) {
+		chk_true("every git profile and the probe skip the workspace", git_profiles[i]->path_skips_workspace);
+		got = wpe_contain_path_make(git_profiles[i], path, ws);
+		chk_true("no workspace entry is on a git profile's PATH, whatever AIContainPathAllow says",
+		         got && !strstr(got, "/ws/bin") && strstr(got, "/usr/bin"));
+		free(got);
+	}
+	clear_settings();
+}
+
 /* @scenario SC-ai-contain-07 */
+/** rewrite_program_in_place - Truncate and fill a program through its own name, keeping its inode. */
+static void rewrite_program_in_place(const char *path)
+{
+	FILE *f = fopen(path, "w");
+
+	if (!f) {
+		printf("FAIL: rewrite %s: %s\n", path, strerror(errno));
+		fails++;
+		return;
+	}
+	fputs("#!/bin/sh\n# rewritten by a command, with more bytes than before\nexit 0\n", f);
+	fclose(f);
+}
+
+/* @scenario SC-ai-contain-r9-pin */
+static void test_the_pinned_git_is_judged_again_at_every_call(void)
+{
+	char here[PATH_MAX], other[PATH_MAX], bin[PATH_MAX], prog[PATH_MAX], got[PATH_MAX];
+	char *old_path = getenv("PATH") ? strdup(getenv("PATH")) : NULL;
+
+	if (!getcwd(here, sizeof here))
+		return;
+	snprintf(other, sizeof other, "%s/other", root);
+	snprintf(bin, sizeof bin, "%s/other/bin", root);
+	snprintf(prog, sizeof prog, "%s/other/bin/git", root);
+	make_dir(other);
+	make_dir(bin);
+	make_program(prog);
+	snprintf(got, sizeof got, "%s/ws", root);
+	if (chdir(got) != 0)
+		return;
+	setenv("PATH", bin, 1);
+	wpe_contain_root_set(NULL);
+
+	wpe_contain_git_pin_forget();
+	chk("a git outside every writable place is pinned", wpe_contain_git_program(got, sizeof got), 0);
+	chk("an untouched pin answers again", wpe_contain_git_program(got, sizeof got), 0);
+	wpe_contain_root_set(other);
+	chk("the checkpoint folder moved over the pin: refused at once", wpe_contain_git_program(got, sizeof got), -1);
+	wpe_contain_root_set(NULL);
+	chk("the place left again: the same unchanged file is trusted again", wpe_contain_git_program(got, sizeof got), 0);
+	rewrite_program_in_place(prog);
+	chk("the pinned file rewritten in place (same inode, new size and status time): refused",
+	    wpe_contain_git_program(got, sizeof got), -1);
+
+	if (old_path) {
+		setenv("PATH", old_path, 1);
+		free(old_path);
+	}
+	wpe_contain_git_pin_forget();
+	if (chdir(here) != 0)
+		fails++;
+}
+
 static void test_a_program_is_found_in_the_parent_along_the_safe_path(void)
 {
 	char dir[PATH_MAX], bin[PATH_MAX], tools[PATH_MAX], path[3 * PATH_MAX], *found;
@@ -591,6 +712,8 @@ static void test_the_report_says_what_is_held_and_the_header_word_follows(void)
 	WpeContainReport r;
 
 	clear_settings();
+	/* main made this a system that cannot give namespaces: the environment
+	   and the limits only */
 	wpe_contain_report(&wpe_contain_tool, &r);
 	chk_true("no file system view is held", !strcmp(r.fs, "none"));
 	chk_true("the network is not controlled", !strcmp(r.net, "uncontrolled"));
@@ -602,19 +725,20 @@ static void test_the_report_says_what_is_held_and_the_header_word_follows(void)
 	chk_true("net=uncontrolled", strstr(line, "net=uncontrolled") != NULL);
 	chk_true("env=whitelist", strstr(line, "env=whitelist") != NULL);
 	chk_true("and the pass seam is not there", strstr(line, "pass:") == NULL);
-	chk_true("the header word is UNCONTAINED", !strcmp(wpe_contain_word(), "UNCONTAINED"));
+	chk_true("the header word is UNCONTAINED", !strcmp(wpe_contain_word(0), "UNCONTAINED"));
+	chk_true("and the seam is named in the line", strstr(line, "forced=none") != NULL);
 	setenv(WPE_CONTAIN_ENV_PASS, "XWPE_STUB_", 1);
 	wpe_contain_report_line(&wpe_contain_tool, line, sizeof line);
 	chk_true("a seam in force is printed", strstr(line, "env=whitelist+pass:XWPE_STUB_") != NULL);
 	unsetenv(WPE_CONTAIN_ENV_PASS);
 
-	chk_true("the notice is said once", wpe_contain_notice_once(notice, sizeof notice) != NULL);
+	chk_true("the notice is said once", wpe_contain_notice_once(notice, sizeof notice, 0) != NULL);
 	chk_true("and names what is not held", strstr(notice, "NOT held") != NULL);
 	chk_true("and the files", strstr(notice, "files you can read") != NULL);
 	chk_true("and the network", strstr(notice, "the network") != NULL);
-	chk_true("and not again", wpe_contain_notice_once(notice, sizeof notice) == NULL);
+	chk_true("and not again", wpe_contain_notice_once(notice, sizeof notice, 0) == NULL);
 	wpe_contain_notice_reset();
-	chk_true("a reset says it again", wpe_contain_notice_once(notice, sizeof notice) != NULL);
+	chk_true("a reset says it again", wpe_contain_notice_once(notice, sizeof notice, 0) != NULL);
 	wpe_contain_notice_reset();
 }
 
@@ -745,6 +869,57 @@ static void clear_polluted_process_environment(void)
 	unsetenv("DISPLAY");
 	unsetenv("LD_PRELOAD");
 	unsetenv("XWPE_STUB_X");
+}
+
+static int a_sandbox_is_there(void);
+
+/* @scenario SC-ai-contain-108 */
+static void test_the_report_says_whether_git_may_write(void)
+{
+	char line[600];
+
+	if (!a_sandbox_is_there())
+		return;
+	wpe_contain_report_line(&wpe_contain_tool_git, line, sizeof line);
+	chk_true("git work is git=rw", strstr(line, " git=rw") != NULL);
+	wpe_contain_report_line(&wpe_contain_tool, line, sizeof line);
+	chk_true("any other command is git=ro", strstr(line, " git=ro") != NULL);
+}
+
+/* @scenario SC-ai-contain-107 */
+static void test_one_writable_view_runs_at_a_time(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], ws[PATH_MAX], out[OUT_MAX];
+	Run first, second;
+	int rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	memset(&first, 0, sizeof first);
+	spec_sh(&spec, argv, "sleep 2", ws);
+	rc = wpe_contain_start(&wpe_contain_tool_git, &spec, &first.c, on_ended, &first);
+	chk("the first git work starts", rc, 0);
+	memset(&second, 0, sizeof second);
+	spec_sh(&spec, argv, "echo second", ws);
+	rc = wpe_contain_start(&wpe_contain_tool_git, &spec, &second.c, on_ended, &second);
+	chk("a second git work is refused while the first runs", rc, -1);
+	chk("with EBUSY", errno, EBUSY);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &second.c, on_ended, &second);
+	chk("a command that is not git work is refused too while the first runs", rc, -1);
+	chk("also with EBUSY", errno, EBUSY);
+	rc = wpe_contain_start(&wpe_contain_git, &spec, &second.c, on_ended, &second);
+	chk("the editor's own git view takes the same lease", rc, -1);
+	chk("and is refused with EBUSY", errno, EBUSY);
+	wait_for_end(&first, "the first test child's end");
+	read_all(&first, out, sizeof out);
+	memset(&second, 0, sizeof second);
+	spec_sh(&spec, argv, "echo third", ws);
+	rc = wpe_contain_start(&wpe_contain_tool_git, &spec, &second.c, on_ended, &second);
+	chk("after the first ended the view is free again", rc, 0);
+	wait_for_end(&second, "the third test child's end");
+	read_all(&second, out, sizeof out);
 }
 
 /* @scenario SC-ai-contain-10 */
@@ -1357,6 +1532,2196 @@ static void test_a_lower_inherited_hard_limit_is_kept_not_raised(void)
 	reset_notes();
 }
 
+/* ---- the sandbox: the vector, the system, the environment, real children ---- */
+
+/** at - The index of the first word of @v equal to @word at or after @from, or -1. */
+static int at(char **v, const char *word, int from)
+{
+	int i;
+
+	for (i = from; v && v[i]; i++)
+		if (strcmp(v[i], word) == 0)
+			return i;
+	return -1;
+}
+
+/** at_bind - The index of the option @opt followed by @path twice (a bind at its own place), or -1. */
+static int at_bind(char **v, const char *opt, const char *path)
+{
+	int i;
+
+	for (i = 0; v && v[i] && v[i + 1] && v[i + 2]; i++)
+		if (strcmp(v[i], opt) == 0 && strcmp(v[i + 1], path) == 0 && strcmp(v[i + 2], path) == 0)
+			return i;
+	return -1;
+}
+
+/** at_pair - The index of @opt followed by @arg, or -1. */
+static int at_pair(char **v, const char *opt, const char *arg)
+{
+	int i;
+
+	for (i = 0; v && v[i] && v[i + 1]; i++)
+		if (strcmp(v[i], opt) == 0 && strcmp(v[i + 1], arg) == 0)
+			return i;
+	return -1;
+}
+
+static int count_of(char **v, const char *word)
+{
+	int i, n = 0;
+
+	for (i = 0; v && v[i]; i++)
+		if (strcmp(v[i], word) == 0)
+			n++;
+	return n;
+}
+
+/** a_view - A view of a made-up machine: every list holds one place. */
+static void a_view(WpeContainView *v, int net, int helper)
+{
+	memset(v, 0, sizeof *v);
+	v->bwrap = "/usr/bin/bwrap";
+	v->pasta = net == WPE_CONTAIN_NET_OPEN ? "/usr/bin/pasta" : NULL;
+	v->ip = net == WPE_CONTAIN_NET_OPEN ? "/usr/sbin/ip" : NULL;
+	v->helper = helper ? "/opt/xwpe/xwpe-contain" : NULL;
+	v->as_pid1 = helper;
+	v->net = net;
+	snprintf(v->home, sizeof v->home, "/home/u");
+	snprintf(v->chdir, sizeof v->chdir, "/home/u/ws");
+	wpe_contain_list_add(&v->system, "/usr");
+	wpe_contain_list_add(&v->system, "/etc");
+	wpe_contain_list_add(&v->roots, "/home/u/ws");
+	wpe_contain_list_add(&v->grants, "/data/granted");
+	wpe_contain_list_add(&v->rw, "/home/u/ws/.git");
+	wpe_contain_list_add(&v->ro, "/home/u/.cargo");
+	wpe_contain_list_add(&v->sockets, "/run/agent.sock");
+	wpe_contain_list_add(&v->mask_dirs, "/home/u/ws/.ssh");
+	wpe_contain_list_add(&v->mask_files, "/home/u/ws/.netrc");
+}
+
+/* @scenario SC-ai-contain-82 */
+static void test_the_wrapper_vector_has_the_one_bind_order_the_masks_need(void)
+{
+	WpeContainView v;
+	char *prog[] = { "/bin/sh", "-c", "echo hi", NULL };
+	char **a;
+	int sys, dev, tmp, home, ws, grant, rw, ro, sock, mdir, mfile, helper, sep, cmd;
+
+	a_view(&v, WPE_CONTAIN_NET_OFF, 1);
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("a vector is made", a != NULL);
+	if (!a) {
+		wpe_contain_view_free(&v);
+		return;
+	}
+	chk_true("it starts with bwrap", strcmp(a[0], "/usr/bin/bwrap") == 0);
+	chk_true("the system is shown", (sys = at_bind(a, "--ro-bind", "/usr")) > 0);
+	chk_true("the system's /etc too, and nothing outside the table (no /srv)",
+	         at_bind(a, "--ro-bind", "/etc") > 0 && at(a, "/srv", 0) < 0);
+	dev = at_pair(a, "--dev", "/dev");
+	tmp = at_pair(a, "--tmpfs", "/tmp");
+	home = at_pair(a, "--tmpfs", "/home/u");
+	ws = at_bind(a, "--bind", "/home/u/ws");
+	grant = at_bind(a, "--ro-bind", "/data/granted");
+	rw = at_bind(a, "--bind", "/home/u/ws/.git");
+	ro = at_bind(a, "--ro-bind", "/home/u/.cargo");
+	sock = at_bind(a, "--bind", "/run/agent.sock");
+	mdir = at_pair(a, "--tmpfs", "/home/u/ws/.ssh");
+	mfile = at_bind(a, "--ro-bind", "/dev/null");
+	sep = at(a, "--", 0);
+	helper = at(a, "/opt/xwpe/xwpe-contain", sep + 1);   /* the bind of the helper is before the "--" */
+	cmd = at(a, "echo hi", 0);
+	chk_true("a private /dev, /tmp, /var/tmp and /run",
+	         dev > 0 && tmp > 0 && at_pair(a, "--tmpfs", "/var/tmp") > 0 &&
+	         at_pair(a, "--tmpfs", "/run") > 0 && at_pair(a, "--symlink", "../run") > 0);
+	chk_true("the order is system, /tmp, empty home, then the binds parents first "
+	         "(a folder before what lies inside it), sockets, masks",
+	         sys < tmp && tmp < home && home < grant && grant < ws && ws < ro && ro < rw &&
+	         rw < sock && sock < mdir);
+	chk_true("the user's own numbers are stated inside",
+	         at(a, "--uid", 0) > 0 && at(a, "--gid", 0) > 0);
+	chk_true("a mask over a file is a read-only /dev/null at its path, last of all",
+	         mfile > mdir || at_pair(a, "/dev/null", "/home/u/ws/.netrc") > 0);
+	chk_true("the masks come after every bind, before the command",
+	         mdir > sock && mdir < sep && sep < helper && helper < cmd);
+	chk_true("the helper is the first process: stage 2, then the command",
+	         strcmp(a[helper + 1], "--stage2") == 0 && strcmp(a[helper + 2], "--") == 0 &&
+	         strcmp(a[helper + 3], "/bin/sh") == 0);
+	chk_true("the command starts in the workspace", at_pair(a, "--chdir", "/home/u/ws") > 0);
+	chk_true("the namespaces and the rest bwrap is asked for",
+	         at(a, "--unshare-user", 0) > 0 && at(a, "--unshare-pid", 0) > 0 &&
+	         at(a, "--unshare-ipc", 0) > 0 && at(a, "--unshare-uts", 0) > 0 &&
+	         at(a, "--new-session", 0) > 0 && at(a, "--die-with-parent", 0) > 0 &&
+	         at_pair(a, "--cap-drop", "ALL") > 0 && at(a, "--as-pid-1", 0) > 0);
+	chk("exactly one network namespace when the network is off", count_of(a, "--unshare-net"), 1);
+	chk_true("and no pasta", at(a, "/usr/bin/pasta", 0) < 0);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+}
+
+/* @scenario SC-ai-contain-96 */
+static void test_a_place_is_bound_once_and_a_link_name_is_made_after_the_masks(void)
+{
+	WpeContainView v;
+	char *prog[] = { "/bin/true", NULL };
+	char **a;
+	int i, binds = 0, ro_at = -1, mask, link;
+
+	a_view(&v, WPE_CONTAIN_NET_OFF, 0);
+	wpe_contain_list_add(&v.ro, "/home/u/ws/.git");       /* the same place, writable and read-only */
+	wpe_contain_list_add(&v.links, "/home/u/ln");
+	wpe_contain_list_add(&v.link_targets, "/home/u/ws");
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("a vector is made", a != NULL);
+	if (!a) {
+		wpe_contain_view_free(&v);
+		return;
+	}
+	for (i = 0; a[i]; i++)
+		if (strcmp(a[i], "/home/u/ws/.git") == 0 && i > 0 &&
+		    (strcmp(a[i - 1], "--bind") == 0 || strcmp(a[i - 1], "--ro-bind") == 0)) {
+			binds++;
+			if (strcmp(a[i - 1], "--ro-bind") == 0)
+				ro_at = i;
+		}
+	chk("the place is bound once", binds, 1);
+	chk_true("and the read-only mention wins", ro_at > 0);
+	mask = at_pair(a, "--tmpfs", "/home/u/ws/.ssh");
+	link = at_pair(a, "--symlink", "/home/u/ws");
+	chk_true("the link name is made after the masks, by --symlink", link > mask && mask > 0);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+}
+
+/** rm_one - nftw callback: remove one entry of the test's own tree. */
+static int rm_one(const char *path, const struct stat *st, int flag, struct FTW *ftw)
+{
+	(void)st; (void)flag; (void)ftw;
+	return remove(path);
+}
+
+/** rm_tree - Remove the tree @root the test made, by its exact path, links not followed. */
+static void rm_tree(const char *root)
+{
+	nftw(root, rm_one, 16, FTW_DEPTH | FTW_PHYS);
+}
+
+/** mk_dir - Make a folder (and its parents' absence is a failure of the test). */
+static void mk_dir(const char *path)
+{
+	if (mkdir(path, 0755) != 0)
+		printf("FAIL: mkdir %s: %s\n", path, strerror(errno));
+}
+
+/** mk_file - Make a file holding @text. */
+static void mk_file(const char *path, const char *text)
+{
+	FILE *fp = fopen(path, "w");
+
+	if (!fp) {
+		printf("FAIL: open %s: %s\n", path, strerror(errno));
+		return;
+	}
+	fputs(text, fp);
+	fclose(fp);
+}
+
+/** has_entry - How many entries of @s have @kind and a path ending with @tail. */
+static int has_entry(const WpeGitScan *s, int kind, const char *tail)
+{
+	size_t i, n = 0, tl = strlen(tail);
+
+	for (i = 0; i < s->n; i++) {
+		size_t pl = strlen(s->v[i].path);
+
+		if (s->v[i].kind == kind && pl >= tl && strcmp(s->v[i].path + pl - tl, tail) == 0)
+			n++;
+	}
+	return (int)n;
+}
+
+/* @scenario SC-ai-contain-97 */
+static void test_the_scan_finds_every_git_entry_a_workspace_holds(void)
+{
+	char root[] = "/var/tmp/xwpe-gs-XXXXXX", p[PATH_MAX];
+	WpeGitScan s;
+
+	if (!mkdtemp(root)) {
+		printf("FAIL: mkdtemp: %s\n", strerror(errno));
+		return;
+	}
+	snprintf(p, sizeof p, "%s/.git", root);                mk_dir(p);
+	snprintf(p, sizeof p, "%s/.git/HEAD", root);           mk_file(p, "ref: refs/heads/main\n");
+	snprintf(p, sizeof p, "%s/.git/objects", root);        mk_dir(p);
+	snprintf(p, sizeof p, "%s/.git/refs", root);           mk_dir(p);
+	snprintf(p, sizeof p, "%s/sub", root);                 mk_dir(p);
+	snprintf(p, sizeof p, "%s/sub/inner", root);           mk_dir(p);
+	snprintf(p, sizeof p, "%s/sub/inner/.git", root);      mk_dir(p);
+	snprintf(p, sizeof p, "%s/wt", root);                  mk_dir(p);
+	snprintf(p, sizeof p, "%s/wt/.git", root);
+	{
+		char line[PATH_MAX + 16];
+
+		snprintf(line, sizeof line, "gitdir: %s/.git\n", root);
+		mk_file(p, line);
+	}
+	snprintf(p, sizeof p, "%s/ln", root);                  mk_dir(p);
+	snprintf(p, sizeof p, "%s/ln/.git", root);
+	if (symlink("/nonexistent", p) != 0)
+		printf("FAIL: symlink: %s\n", strerror(errno));
+	snprintf(p, sizeof p, "%s/bare", root);                mk_dir(p);
+	snprintf(p, sizeof p, "%s/bare/HEAD", root);           mk_file(p, "ref: refs/heads/main\n");
+	snprintf(p, sizeof p, "%s/bare/objects", root);        mk_dir(p);
+	snprintf(p, sizeof p, "%s/bare/refs", root);           mk_dir(p);
+	chk("the scan runs", wpe_git_scan(root, &s), 0);
+	chk("the workspace's own .git folder", has_entry(&s, WPE_GIT_FOLDER, "/.git") >= 1, 1);
+	chk("a repository below it", has_entry(&s, WPE_GIT_FOLDER, "/sub/inner/.git"), 1);
+	chk("a .git file with a gitdir line", has_entry(&s, WPE_GIT_FILE, "/wt/.git"), 1);
+	chk("a link named .git, watched only", has_entry(&s, WPE_GIT_LINK, "/ln/.git"), 1);
+	chk("a folder of the bare shape", has_entry(&s, WPE_GIT_BARE, "/bare"), 1);
+	chk("no bound was hit", s.partial, 0);
+	wpe_git_scan_free(&s);
+	rm_tree(root);
+}
+
+/* @scenario SC-ai-contain-r5-scan */
+static void test_the_scan_has_no_depth_limit_sees_the_root_and_names_reftable(void)
+{
+	char root[] = "/var/tmp/xwpe-gd-XXXXXX", p[PATH_MAX];
+	WpeGitScan s;
+	int i;
+
+	if (!mkdtemp(root)) {
+		printf("FAIL: mkdtemp: %s\n", strerror(errno));
+		return;
+	}
+	/* a chain of 120 folders (a path near PATH_MAX would be partial, this one is not),
+	   a repository at the bottom: the old walk stopped at eight and the recursive one
+	   needed a stack frame for each */
+	snprintf(p, sizeof p, "%s", root);
+	for (i = 0; i < 120; i++) {
+		size_t n = strlen(p);
+
+		snprintf(p + n, sizeof p - n, "/d%d", i);
+		mk_dir(p);
+	}
+	{
+		char git[PATH_MAX];
+
+		snprintf(git, sizeof git, "%s/.git", p);
+		mk_dir(git);
+		snprintf(git, sizeof git, "%s/.git/reftable", p);
+		mk_dir(git);
+	}
+	/* the root itself of the bare shape */
+	snprintf(p, sizeof p, "%s/HEAD", root);                mk_file(p, "ref: refs/heads/main\n");
+	snprintf(p, sizeof p, "%s/objects", root);             mk_dir(p);
+	snprintf(p, sizeof p, "%s/refs", root);                mk_dir(p);
+	chk("the scan runs", wpe_git_scan(root, &s), 0);
+	chk("the repository 120 folders down is an entry", has_entry(&s, WPE_GIT_FOLDER, "/d119/.git"), 1);
+	chk("the root is an entry of the bare shape", has_entry(&s, WPE_GIT_BARE, root + strlen("/var/tmp")), 1);
+	chk("the walk was whole", s.partial, 0);
+	chk("the repository that keeps its refs in reftable says so", s.n >= 2 && s.v[0].reftable + s.v[1].reftable == 1, 1);
+	wpe_git_scan_free(&s);
+	rm_tree(root);
+}
+
+/** mark_is - Does the file @path get the tool word @tool (NULL: no mark) when it is not executable? */
+static int mark_is(const char *path, const char *tool)
+{
+	const char *got = wpe_runmark_of(path, 0, 0);
+
+	if (!tool)
+		return got == NULL;
+	return got != NULL && strcmp(got, tool) == 0;
+}
+
+/* @scenario SC-ai-contain-r5-runmark */
+static void test_the_review_marks_what_your_tools_run(void)
+{
+	static const char *const names_the_edit_tool_asks_about[] = {
+		"xwperc", ".xwpe-ai.md", "AGENTS.md", "CLAUDE.md", "QWEN.md", ".claude/settings.json",
+		".mcp.json", ".qwen/settings.json", ".husky/pre-commit", ".pre-commit-config.yaml",
+		"lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml", "lefthook-local.yml",
+		"lefthook-local.yaml", ".gitmodules", "sub/.gitattributes", NULL
+	};
+	const char *words[4];
+	char line[256];
+	int i;
+
+	chk("a Makefile is run by make", mark_is("Makefile", "make runs"), 1);
+	chk("so is one below a folder, and a *.mk file", mark_is("sub/Makefile", "make runs") && mark_is("rules.mk", "make runs"), 1);
+	chk("package.json is run by npm", mark_is("package.json", "npm runs"), 1);
+	chk("a workflow file is run by CI", mark_is(".github/workflows/ci.yml", "CI runs"), 1);
+	chk("a name that only ends like a workflow folder is not", mark_is("x.github/workflows/ci.yml", NULL), 1);
+	chk(".envrc", mark_is(".envrc", "shell runs"), 1);
+	chk("a VS Code task file", mark_is(".vscode/tasks.json", "VS Code runs"), 1);
+	chk("a husky hook below the husky folder", mark_is(".husky/_/pre-commit", "git runs"), 1);
+	chk("a plain notes file carries no mark", mark_is("notes.txt", NULL), 1);
+	chk("the default rule: executable after the run", strcmp(wpe_runmark_of("run.sh", 1, 0), "runs") == 0, 1);
+	chk("the default rule: begins with #!", strcmp(wpe_runmark_of("tool", 0, 1), "runs") == 0, 1);
+	for (i = 0; names_the_edit_tool_asks_about[i]; i++) {
+		if (wpe_runmark_by_name(names_the_edit_tool_asks_about[i]) == NULL)
+			printf("FAIL: the edit tool asks about %s, the table does not name it\n",
+			       names_the_edit_tool_asks_about[i]);
+		chk("every name the edit tool asks about is in the table", wpe_runmark_by_name(names_the_edit_tool_asks_about[i]) != NULL, 1);
+	}
+	words[0] = "git runs"; words[1] = NULL; words[2] = "make runs"; words[3] = "git runs";
+	wpe_runmark_summary(words, 4, line, sizeof line);
+	chk("the summary counts the marked rows by tool", strcmp(line,
+	    "3 of 4 changed files are run by your tools (git 2, make 1). They are listed first.") == 0, 1);
+	words[0] = NULL; words[2] = NULL; words[3] = NULL;
+	wpe_runmark_summary(words, 4, line, sizeof line);
+	chk("no marked row, no line", line[0], 0);
+}
+
+/** facts_add - Append one "origin NUL key NL value NUL" pair, the shape of `git config --show-origin --list -z`. */
+static size_t facts_add(char *buf, size_t at, const char *origin, const char *key, const char *value)
+{
+	at += (size_t)sprintf(buf + at, "%s", origin) + 1;
+	at += (size_t)sprintf(buf + at, "%s\n%s", key, value) + 1;
+	return at;
+}
+
+/* @scenario SC-ai-contain-r5-facts-c: replaces the old reading of a config by the editor itself.
+   Old SC-ai-contain-128 asserted: an include by ".." names the workspace's file folded (here: the
+   include is a place git reads), an inactive include is offered (here: read as a place too), a quoted
+   hooks path is a place (git's answer is already unquoted: the folder is a hooks place), the user's own
+   config is followed into its include (git lists the included file as its own origin). */
+static void test_the_facts_git_gave_name_what_it_reads_and_runs(void)
+{
+	char root[] = "/var/tmp/xwpe-gf-XXXXXX", p[PATH_MAX], ws[PATH_MAX], q[PATH_MAX], big[4096];
+	WpeGitFacts f;
+	size_t at = 0;
+
+	if (!mkdtemp(root)) {
+		printf("FAIL: mkdtemp: %s\n", strerror(errno));
+		return;
+	}
+	snprintf(ws, sizeof ws, "%s/ws", root);          mk_dir(ws);
+	snprintf(p, sizeof p, "%s/ws/.git", root);       mk_dir(p);
+	snprintf(p, sizeof p, "%s/ws/tools", root);      mk_dir(p);
+	snprintf(p, sizeof p, "%s/ws/real", root);       mk_dir(p);
+	snprintf(p, sizeof p, "%s/ws/hk", root);
+	snprintf(q, sizeof q, "%s/ws/real", root);
+	if (symlink("real", p) != 0)
+		printf("FAIL: symlink: %s\n", strerror(errno));
+	wpe_gitfacts_init(&f);
+	at = facts_add(big, at, "file:.git/config", "include.path", "../tools/extra.cfg");
+	at = facts_add(big, at, "file:.git/config", "includeif.onbranch:feature.path", "inactive.cfg");
+	at = facts_add(big, at, "file:.git/config", "alias.go", "!./tools/a.sh arg");
+	at = facts_add(big, at, "file:.git/config", "filter.x.clean", "sh \"./tools/my clean\"");
+	at = facts_add(big, at, "file:.git/config", "core.hookspath", "hk");
+	at = facts_add(big, at, "command line:", "core.fsmonitor", "false");
+	chk("the listing is taken", wpe_gitfacts_take_config(&f, big, at, ws), 0);
+	chk("the answer for the hooks folder is taken", wpe_gitfacts_take_hooks(&f, "hk\n", ws), 0);
+
+	snprintf(p, sizeof p, "%s/ws/hk/pre-commit", root);
+	chk_true("a hook under the hooks folder is run by git", wpe_gitfacts_mark(&f, p) && !strcmp(wpe_gitfacts_mark(&f, p), "git runs"));
+	snprintf(p, sizeof p, "%s/ws/real/pre-commit", root);
+	chk_true("a hook behind a link the hooks folder is, by its resolved path", wpe_gitfacts_mark(&f, p) && !strcmp(wpe_gitfacts_mark(&f, p), "git runs"));
+	snprintf(p, sizeof p, "%s/ws/hk", root);
+	chk_true("the link itself is marked", wpe_gitfacts_mark(&f, p) != NULL);
+	snprintf(p, sizeof p, "%s/ws/tools/a.sh", root);
+	chk_true("a script an alias names (after a leading !)", wpe_gitfacts_mark(&f, p) && !strcmp(wpe_gitfacts_mark(&f, p), "git runs"));
+	snprintf(p, sizeof p, "%s/ws/tools/my clean", root);
+	chk_true("a quoted word with a space, the second word of a filter", wpe_gitfacts_mark(&f, p) && !strcmp(wpe_gitfacts_mark(&f, p), "git runs"));
+	snprintf(p, sizeof p, "%s/ws/tools/extra.cfg", root);
+	chk_true("an include by .. is a place git reads, though absent", wpe_gitfacts_mark(&f, p) && !strcmp(wpe_gitfacts_mark(&f, p), "git reads"));
+	snprintf(p, sizeof p, "%s/ws/.git/inactive.cfg", root);
+	chk_true("an include that is not active is a place git reads", wpe_gitfacts_mark(&f, p) && !strcmp(wpe_gitfacts_mark(&f, p), "git reads"));
+	snprintf(p, sizeof p, "%s/ws/.git/config", root);
+	chk_true("the config file itself is a place git reads", wpe_gitfacts_mark(&f, p) && !strcmp(wpe_gitfacts_mark(&f, p), "git reads"));
+	snprintf(p, sizeof p, "%s/ws/tools/notes.txt", root);
+	chk_true("a file no value names is not marked", wpe_gitfacts_mark(&f, p) == NULL);
+	chk("a listing that stops after an origin is cut short, not an error", wpe_gitfacts_take_config(&f, "file:x", 6, ws), 0);
+	chk("no answer failed", f.failed, 0);
+	wpe_gitfacts_fail(&f);
+	chk("a missing answer says the facts are incomplete", f.failed, 1);
+	wpe_gitfacts_free(&f);
+	rm_tree(root);
+}
+
+/* @scenario SC-ai-contain-r5-facts-cache */
+static void test_the_answer_kept_for_a_workspace_goes_stale_with_its_config_files(void)
+{
+	char root[] = "/var/tmp/xwpe-gc-XXXXXX", cfg[PATH_MAX], org[PATH_MAX + 8], ws[PATH_MAX], big[2048];
+	char inc[PATH_MAX];
+	WpeGitFacts f;
+	const WpeGitFacts *kept;
+	size_t at = 0;
+
+	if (!mkdtemp(root)) {
+		printf("FAIL: mkdtemp: %s\n", strerror(errno));
+		return;
+	}
+	snprintf(ws, sizeof ws, "%s/ws", root);        mk_dir(ws);
+	snprintf(cfg, sizeof cfg, "%s/config", root);  mk_file(cfg, "[core]\n");
+	snprintf(org, sizeof org, "file:%s", cfg);
+	snprintf(inc, sizeof inc, "%s/inc.cfg", root);        /* an include that is not there yet */
+	wpe_gitfacts_cache_clear();
+	chk_true("nothing is kept before anything is asked", wpe_gitfacts_cache_get(ws) == NULL);
+	wpe_gitfacts_init(&f);
+	at = facts_add(big, at, org, "core.hookspath", "hk");
+	at = facts_add(big, at, org, "include.path", inc);
+	chk("the listing is taken", wpe_gitfacts_take_config(&f, big, at, ws), 0);
+	chk("the answer is kept", (kept = wpe_gitfacts_cache_put(ws, &f)) != NULL, 1);
+	chk("the facts moved into the cache", (long)f.n, 0);
+	chk_true("a fresh answer is given back", wpe_gitfacts_cache_get(ws) == kept);
+	mk_file(cfg, "[core]\n\thooksPath = elsewhere\n");
+	chk_true("a config file that changed makes the answer stale", wpe_gitfacts_cache_get(ws) == NULL);
+	chk_true("a stale answer is forgotten", wpe_gitfacts_cache_get(ws) == NULL);
+	wpe_gitfacts_init(&f);
+	at = 0;
+	at = facts_add(big, at, org, "include.path", inc);
+	chk("the second listing is taken", wpe_gitfacts_take_config(&f, big, at, ws), 0);
+	chk("the second answer is kept", wpe_gitfacts_cache_put(ws, &f) != NULL, 1);
+	chk_true("fresh again", wpe_gitfacts_cache_get(ws) != NULL);
+	mk_file(inc, "[core]\n\thooksPath = made\n");
+	chk_true("an include that is made after the answer makes it stale", wpe_gitfacts_cache_get(ws) == NULL);
+	wpe_gitfacts_init(&f);
+	wpe_gitfacts_fail(&f);
+	chk_true("an incomplete answer is not kept", wpe_gitfacts_cache_put(ws, &f) == NULL);
+	chk_true("and nothing is there for it", wpe_gitfacts_cache_get(ws) == NULL);
+	wpe_gitfacts_free(&f);
+	wpe_gitfacts_cache_clear();
+	rm_tree(root);
+}
+
+/* @scenario SC-ai-contain-r5-runmark-ask */
+static void test_the_names_the_edit_tool_asks_about_are_entries_of_the_review_table(void)
+{
+	static const char *const asks[] = {
+		"xwperc", ".xwpe-ai.md", "AGENTS.md", "CLAUDE.md", "QWEN.md", ".claude", ".mcp.json", ".qwen",
+		".husky", ".pre-commit-config.yaml", "lefthook.yml", "lefthook.yaml", ".lefthook.yml",
+		".lefthook.yaml", "lefthook-local.yml", "lefthook-local.yaml", ".gitmodules", NULL
+	};
+	int i;
+
+	for (i = 0; asks[i]; i++) {
+		char what[128], below[128];
+
+		snprintf(what, sizeof what, "the edit tool asks about %s", asks[i]);
+		chk_true(what, wpe_runmark_edit_asks(asks[i], strlen(asks[i])));
+		snprintf(what, sizeof what, "the review table marks %s (or a file below it)", asks[i]);
+		snprintf(below, sizeof below, "%s/x", asks[i]);
+		chk_true(what, wpe_runmark_by_name(asks[i]) != NULL || wpe_runmark_by_name(below) != NULL);
+	}
+	chk_true("the comparison ignores case", wpe_runmark_edit_asks("XWPERC", 6));
+	chk_true("a name that only starts the same is not asked", !wpe_runmark_edit_asks("xwperc2", 7));
+	chk_true("a Makefile is marked but not asked", !wpe_runmark_edit_asks("Makefile", 8) &&
+	         wpe_runmark_by_name("Makefile") != NULL);
+	chk_true("the length bounds the name: the first component of a path", wpe_runmark_edit_asks("xwperc/sub", 6));
+}
+
+/* @scenario SC-ai-contain-r5-runhash */
+static void test_the_hash_record_judges_a_file_by_what_is_in_it(void)
+{
+	char root[] = "/var/tmp/xwpe-rh-XXXXXX", f[PATH_MAX], l[PATH_MAX], pipe_[PATH_MAX], d[PATH_MAX], gone[PATH_MAX];
+	char hex[WPE_RUNHASH_HEX];
+	WpeRunHashes then, now;
+	WpeRunHashJudgement j = WPE_RUNHASH_SAME;
+	const WpeRunHash *e;
+
+	if (!mkdtemp(root)) {
+		printf("FAIL: mkdtemp: %s\n", strerror(errno));
+		return;
+	}
+	wpe_runhash_sha256_hex("", 0, hex);
+	chk_true("the digest of nothing", !strcmp(hex, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+	wpe_runhash_sha256_hex("abc", 3, hex);
+	chk_true("the digest of abc", !strcmp(hex, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+	wpe_runhash_sha256_hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 56, hex);
+	chk_true("the digest of a message over a block boundary",
+	         !strcmp(hex, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"));
+	snprintf(f, sizeof f, "%s/f", root);        mk_file(f, "one\n");
+	snprintf(l, sizeof l, "%s/l", root);        if (symlink("f", l) != 0) printf("FAIL: symlink\n");
+	snprintf(pipe_, sizeof pipe_, "%s/p", root); if (mkfifo(pipe_, 0600) != 0) printf("FAIL: mkfifo\n");
+	snprintf(d, sizeof d, "%s/d", root);        mk_dir(d);
+	snprintf(gone, sizeof gone, "%s/gone", root);
+	wpe_runhash_init(&then);
+	chk("a file is noted", wpe_runhash_note(&then, f, WPE_RUNHASH_MARKED), 0);
+	chk("a link is noted", wpe_runhash_note(&then, l, WPE_RUNHASH_MARKED), 0);
+	chk("a pipe is noted without being opened", wpe_runhash_note(&then, pipe_, WPE_RUNHASH_MARKED), 0);
+	chk("a folder is noted", wpe_runhash_note(&then, d, WPE_RUNHASH_MARKED), 0);
+	chk("a name with nothing there is noted", wpe_runhash_note(&then, gone, WPE_RUNHASH_STEERS), 0);
+	e = wpe_runhash_find(&then, pipe_);
+	chk_true("the pipe is something else", e && e->state == WPE_RUNHASH_OTHER);
+	e = wpe_runhash_find(&then, l);
+	chk_true("the link has its own state", e && e->state == WPE_RUNHASH_LINK);
+	chk("noting twice keeps one note", wpe_runhash_note(&then, f, WPE_RUNHASH_STEERS), 0);
+	chk("and the stronger class", (long)wpe_runhash_find(&then, f)->cls, WPE_RUNHASH_STEERS);
+	chk("five paths", (long)then.n, 5);
+
+	wpe_runhash_init(&now);
+	wpe_runhash_note(&now, f, WPE_RUNHASH_MARKED);
+	j = wpe_runhash_judge(&then, wpe_runhash_find(&now, f));
+	chk("a file as it was", j, WPE_RUNHASH_SAME);
+	mk_file(f, "two\n");
+	wpe_runhash_free(&now);  wpe_runhash_init(&now);
+	wpe_runhash_note(&now, f, WPE_RUNHASH_MARKED);
+	chk("a file with other bytes of the same size", wpe_runhash_judge(&then, wpe_runhash_find(&now, f)),
+	    WPE_RUNHASH_CHANGED);
+	mk_file(f, "one\n");
+	wpe_runhash_free(&now);  wpe_runhash_init(&now);
+	wpe_runhash_note(&now, f, WPE_RUNHASH_MARKED);
+	chk("the same bytes written again", wpe_runhash_judge(&then, wpe_runhash_find(&now, f)), WPE_RUNHASH_SAME);
+	unlink(f);
+	wpe_runhash_free(&now);  wpe_runhash_init(&now);
+	wpe_runhash_note(&now, f, WPE_RUNHASH_MARKED);
+	chk("a file the run removed", wpe_runhash_judge(&then, wpe_runhash_find(&now, f)), WPE_RUNHASH_GONE);
+	mk_file(gone, "x\n");
+	wpe_runhash_note(&now, gone, WPE_RUNHASH_STEERS);
+	chk("a file the run made where nothing was", wpe_runhash_judge(&then, wpe_runhash_find(&now, gone)),
+	    WPE_RUNHASH_NEW);
+	{
+		char later[PATH_MAX];
+
+		snprintf(later, sizeof later, "%s/later", root);
+		mk_file(later, "y\n");
+		wpe_runhash_note(&now, later, WPE_RUNHASH_MARKED);
+		chk("a place that was never noted", wpe_runhash_judge(&then, wpe_runhash_find(&now, later)),
+		    WPE_RUNHASH_UNRECORDED);
+	}
+	wpe_runhash_free(&now);
+	wpe_runhash_free(&then);
+	unlink(pipe_);
+	rm_tree(root);
+}
+
+/* @scenario SC-ai-contain-83 */
+static void test_a_workspace_that_is_the_home_still_has_its_masks_after_the_workspace(void)
+{
+	WpeContainView v;
+	char *prog[] = { "/bin/true", NULL };
+	char **a;
+	int ws, mask, mfile;
+
+	a_view(&v, WPE_CONTAIN_NET_OFF, 0);
+	wpe_contain_list_free(&v.roots);
+	wpe_contain_list_add(&v.roots, "/home/u");
+	wpe_contain_list_free(&v.mask_dirs);
+	wpe_contain_list_add(&v.mask_dirs, "/home/u/.ssh");
+	wpe_contain_list_free(&v.grants);
+	wpe_contain_list_add(&v.grants, "/home/u/.ssh/granted");
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("a vector is made", a != NULL);
+	if (!a) {
+		wpe_contain_view_free(&v);
+		return;
+	}
+	ws = at_bind(a, "--bind", "/home/u");
+	mask = at_pair(a, "--tmpfs", "/home/u/.ssh");
+	mfile = at_bind(a, "--ro-bind", "/home/u/.ssh/granted");
+	chk_true("the workspace that is the home is bound", ws > 0);
+	chk_true("a grant that holds ~/.ssh is bound too", mfile > 0);
+	chk_true("the mask is applied after both, so ~/.ssh is empty inside", mask > ws && mask > mfile);
+	chk_true("no helper: no first-process option", at(a, "--as-pid-1", 0) < 0 &&
+	         at(a, "--stage2", 0) < 0);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+}
+
+/* @scenario SC-ai-contain-84 */
+static void test_the_open_network_runs_bwrap_inside_pasta_with_the_blackholes(void)
+{
+	WpeContainView v;
+	char *prog[] = { "/bin/true", NULL };
+	char **a;
+	int sh, script, bw;
+
+	a_view(&v, WPE_CONTAIN_NET_OPEN, 1);
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("a vector is made", a != NULL);
+	if (!a) {
+		wpe_contain_view_free(&v);
+		return;
+	}
+	chk_true("it starts with pasta", strcmp(a[0], "/usr/bin/pasta") == 0);
+	chk("exactly one pasta", count_of(a, "/usr/bin/pasta"), 1);
+	chk_true("the host's loopback and gateway are not mapped in",
+	         at_pair(a, "--map-host-loopback", "none") > 0 &&
+	         at_pair(a, "--map-guest-addr", "none") > 0 && at(a, "--no-map-gw", 0) > 0);
+	chk_true("no port is forwarded in either direction",
+	         at_pair(a, "-t", "none") > 0 && at_pair(a, "-u", "none") > 0 &&
+	         at_pair(a, "-U", "none") > 0 && at_pair(a, "-T", "none") > 0);
+	chk_true("pasta gives the namespace a documentation range address and IPv4 only",
+	         at_pair(a, "-a", "192.0.2.2") > 0 && at_pair(a, "-g", "192.0.2.1") > 0 &&
+	         at(a, "-4", 0) > 0);
+	chk("bwrap makes no network namespace of its own: pasta's is the one",
+	    count_of(a, "--unshare-net"), 0);
+	sh = at(a, "/bin/sh", 0);
+	chk_true("a shell runs first, with a script", sh > 0 && strcmp(a[sh + 1], "-c") == 0);
+	script = sh + 2;
+	chk_true("the script blackholes the private ranges", sh > 0 && a[script] &&
+	         strstr(a[script], "blackhole 10.0.0.0/8") && strstr(a[script], "blackhole 172.16.0.0/12") &&
+	         strstr(a[script], "blackhole 192.168.0.0/16"));
+	chk_true("and link-local, shared and loopback ranges", a[script] &&
+	         strstr(a[script], "blackhole 169.254.0.0/16") && strstr(a[script], "blackhole 100.64.0.0/10") &&
+	         strstr(a[script], "blackhole 127.0.0.0/8"));
+	chk_true("and ends by running the rest", a[script] && strstr(a[script], "exec \"$@\"") != NULL);
+	bw = at(a, "/usr/bin/bwrap", 1);
+	chk_true("bwrap follows, as the script's program", bw > script);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+}
+
+/* @scenario SC-ai-contain-85 */
+static void test_the_system_answers_for_the_seam_and_keeps_its_answer(void)
+{
+	WpeContainSystem a, b, none, nopasta, naive;
+
+	clear_settings();
+	unsetenv(WPE_CONTAIN_ENV_FORCE);
+	wpe_contain_system_forget();
+	wpe_contain_system(&a);
+	wpe_contain_system(&b);
+	chk("a second ask is the same answer", a.namespaces == b.namespaces && a.pasta == b.pasta &&
+	    strcmp(a.bwrap, b.bwrap) == 0, 1);
+	if (a.namespaces)
+		chk_true("bwrap comes from a system folder", strncmp(a.bwrap, "/usr/", 5) == 0 ||
+		         strncmp(a.bwrap, "/bin/", 5) == 0);
+	chk_true("a system with none says why", a.namespaces || a.why[0]);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	wpe_contain_system(&none);
+	chk("the seam takes the namespaces away", none.namespaces, 0);
+	chk_true("and says it did", strstr(none.why, "XWPE_AI_CONTAIN_FORCE") != NULL);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NO_PASTA, 1);
+	wpe_contain_system(&nopasta);
+	chk("the seam takes pasta away and leaves bwrap", nopasta.pasta == 0 && nopasta.namespaces == a.namespaces, 1);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NAIVE_PID1, 1);
+	wpe_contain_system(&naive);
+	chk("the seam takes the helper away", naive.supervised == 0 && naive.naive_pid1 == 1, 1);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
+/* @scenario SC-ai-contain-86 */
+static void test_the_header_word_flash_and_notice_follow_what_is_held(void)
+{
+	char line[300], notice[800];
+	WpeContainSystem sys;
+
+	clear_settings();
+	unsetenv(WPE_CONTAIN_ENV_FORCE);
+	wpe_contain_system_forget();
+	wpe_contain_system(&sys);
+	if (!sys.namespaces) {
+		printf("SKIP: the word, the flash and the notice of a held system: %s\n", sys.why);
+		setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+		return;
+	}
+	chk_true("the commands are held: contained", strcmp(wpe_contain_word(0), "contained") == 0);
+	chk_true("with an engine in use that is not held: partial",
+	         strcmp(wpe_contain_word(1), "contained (partial)") == 0);
+	chk_true("the bar says the namespaces and the network",
+	         wpe_contain_flash_line(line, sizeof line, 0) &&
+	         strcmp(line, "contained: namespaces, net off") == 0);
+	if (sys.pasta)
+		chk_true("with the web on and pasta, the network is open",
+		         wpe_contain_flash_line(line, sizeof line, 1) &&
+		         strcmp(line, "contained: namespaces, net open") == 0);
+	else
+		chk_true("with the web on and no pasta, the network stays off",
+		         wpe_contain_flash_line(line, sizeof line, 1) &&
+		         strcmp(line, "contained: namespaces, net off") == 0);
+	wpe_contain_notice_reset();
+	chk_true("a held system says no honesty line for commands",
+	         wpe_contain_notice_once(notice, sizeof notice, 0) == NULL);
+	chk_true("but names the engine that is not held yet",
+	         wpe_contain_notice_once(notice, sizeof notice, 1) != NULL &&
+	         strstr(notice, "engine itself") && strstr(notice, "NOT held yet"));
+	wpe_contain_report_line(&wpe_contain_tool, line, sizeof line);
+	chk_true("the report says namespaces, off, ns, none credentials", strstr(line, "fs=namespaces") &&
+	         strstr(line, "net=off") && strstr(line, "pid=ns") && strstr(line, "credentials=none"));
+	wpe_contain_notice_reset();
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	chk_true("a system that cannot hold them says UNCONTAINED", strcmp(wpe_contain_word(0), "UNCONTAINED") == 0);
+	chk_true("and no flash", wpe_contain_flash_line(line, sizeof line, 0) == NULL);
+	wpe_contain_notice_reset();
+}
+
+/* @scenario SC-ai-contain-87 */
+static void test_git_is_told_no_hook_and_where_its_repository_is(void)
+{
+	char *from[] = { "PATH=/usr/bin:/bin", "TMPDIR=/home/u/tmp", NULL };
+	char **e;
+
+	e = wpe_contain_env_make(&wpe_contain_git, from, root);
+	chk_true("a git command is told there are two settings",
+	         e && has(e, "GIT_CONFIG_COUNT") && !strcmp(has(e, "GIT_CONFIG_COUNT"), "5") &&
+	         has(e, "GIT_CONFIG_KEY_2") && !strcmp(has(e, "GIT_CONFIG_VALUE_2"), "never") &&
+	         has(e, "GIT_NO_REPLACE_OBJECTS"));
+	chk_true("no hook runs", e && has(e, "GIT_CONFIG_KEY_0") && !strcmp(has(e, "GIT_CONFIG_KEY_0"), "core.hooksPath") &&
+	         !strcmp(has(e, "GIT_CONFIG_VALUE_0"), "/dev/null"));
+	chk_true("and no file system monitor", e && !strcmp(has(e, "GIT_CONFIG_KEY_1"), "core.fsmonitor") &&
+	         !strcmp(has(e, "GIT_CONFIG_VALUE_1"), "false"));
+	chk_true("outside a sandbox the temporary folder is left as it was",
+	         e && !strcmp(has(e, "TMPDIR"), "/home/u/tmp"));
+	wpe_contain_env_free(e);
+	e = wpe_contain_env_make(&wpe_contain_tool, from, root);
+	chk_true("a tool command is told nothing of git", e && !has(e, "GIT_CONFIG_COUNT"));
+	wpe_contain_env_free(e);
+	e = wpe_contain_env_make(&wpe_contain_hook, from, root);
+	chk_true("nor a hook", e && !has(e, "GIT_CONFIG_COUNT"));
+	wpe_contain_env_free(e);
+}
+
+/** exits_with - Run @script in @dir through @p and give its raw wait status, or -1 when it did not run. */
+static int exits_with(const WpeContainProfile *p, const char *script, const char *dir, char *out, size_t n)
+{
+	int st = -1;
+
+	if (run_through(p, script, dir, out, n, &st) != 0)
+		return -1;
+	return st;
+}
+
+/** a_sandbox_is_there - Is a sandbox available for the rows that run in one? Lifts the seam. */
+static int a_sandbox_is_there(void)
+{
+	WpeContainSystem sys;
+
+	clear_settings();
+	unsetenv(WPE_CONTAIN_ENV_FORCE);
+	wpe_contain_system_forget();
+	wpe_contain_system(&sys);
+	if (!sys.namespaces) {
+		printf("SKIP: the rows of a command in a sandbox: %s\n", sys.why);
+		setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+		return 0;
+	}
+	return 1;
+}
+
+/* @scenario SC-ai-contain-88 */
+static void test_a_command_in_a_sandbox_ends_as_it_did_without_one(void)
+{
+	char out[OUT_MAX], ws[PATH_MAX];
+	int st;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	st = exits_with(&wpe_contain_tool, "exit 3", ws, out, sizeof out);
+	chk_true("an exit number comes back as it is", WIFEXITED(st) && WEXITSTATUS(st) == 3);
+	st = exits_with(&wpe_contain_tool, "kill -SEGV $$; sleep 1", ws, out, sizeof out);
+	chk_true("a command killed by a signal comes back as that signal, not as an exit",
+	         WIFSIGNALED(st) && WTERMSIG(st) == SIGSEGV);
+	st = exits_with(&wpe_contain_tool, "echo inside $HOME; pwd; id -u", ws, out, sizeof out);
+	chk_true("it starts in the workspace", strstr(out, ws) != NULL);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
+/* @scenario SC-ai-contain-89 */
+static void test_the_polite_end_reaches_the_command_and_the_kill_ends_the_sandbox(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], ws[PATH_MAX], ready[PATH_MAX], got[PATH_MAX], script[4 * PATH_MAX];
+	Run r;
+	int i;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	snprintf(ready, sizeof ready, "%s/ws/ready", root);
+	snprintf(got, sizeof got, "%s/ws/got-term", root);
+	unlink(ready);
+	unlink(got);
+	snprintf(script, sizeof script, "trap 'echo got > %s; exit 0' TERM; echo r > %s; sleep 30 & wait",
+	         got, ready);
+	memset(&r, 0, sizeof r);
+	spec_sh(&spec, argv, script, ws);
+	chk("the command starts", wpe_contain_start(&wpe_contain_tool, &spec, &r.c, on_ended, &r), 0);
+	waited = &r;       /* the loop waits on this command, not on whichever run a row before it waited on */
+	for (i = 0; i < 100 && access(ready, F_OK) != 0; i++)
+		wpe_fd_wait_for(run_ended, 100, "the command to be ready");
+	chk("it is ready", access(ready, F_OK), 0);
+	wpe_child_end(&r.c, SIGTERM);
+	wait_for_end(&r, "the sandboxed command's end after the polite signal");
+	chk("the command caught the polite signal in its sandbox", access(got, F_OK), 0);
+	chk_true("and ended by itself, with exit 0", WIFEXITED(r.status) && WEXITSTATUS(r.status) == 0);
+	read_all(&r, script, sizeof script);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
+/* @scenario SC-ai-contain-90 */
+static void test_a_command_sees_the_workspace_and_not_the_machines_tmp_or_home(void)
+{
+	char out[OUT_MAX], ws[PATH_MAX], tmpfile[PATH_MAX], script[4 * PATH_MAX];
+	int st;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	snprintf(tmpfile, sizeof tmpfile, "/tmp/xwpe-contain-unit-%ld", (long)getpid());
+	snprintf(script, sizeof script, "echo w > %s/written; echo t > %s; ls %s", ws, tmpfile, tmpfile);
+	st = exits_with(&wpe_contain_tool, script, ws, out, sizeof out);
+	(void)st;
+	chk("the workspace is writable", access(strcat(strcpy(script, ws), "/written"), F_OK), 0);
+	chk_true("a write to /tmp is the sandbox's own and persists nowhere", access(tmpfile, F_OK) != 0);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
+/* ---- the journal of a run (P2R5-10) and the watch's lease token (P2R5-5) ---- */
+
+static char jsaid[16384];     /* what the watch said, one line after the other */
+
+/** on_jsay - Keep one line the watch says. */
+static void on_jsay(const char *line, void *data)
+{
+	size_t used = strlen(jsaid);
+
+	(void)data;
+	if (used + strlen(line) + 2 < sizeof jsaid) {
+		strcat(jsaid, line);
+		strcat(jsaid, "\n");
+	}
+}
+
+typedef struct { char base[PATH_MAX], ws[PATH_MAX], journal[PATH_MAX], held[PATH_MAX], link[PATH_MAX], common[PATH_MAX]; } JFix;
+
+/** jfix_make - A workspace with a repository of the bare minimum, a state folder, and where a journal goes. */
+static int jfix_make(JFix *fx)
+{
+	char p[PATH_MAX];
+
+	snprintf(fx->base, sizeof fx->base, "/var/tmp/xwpe-gj-XXXXXX");
+	if (!mkdtemp(fx->base)) {
+		printf("FAIL: mkdtemp: %s\n", strerror(errno));
+		return -1;
+	}
+	snprintf(fx->ws, sizeof fx->ws, "%s/ws", fx->base);
+	snprintf(fx->journal, sizeof fx->journal, "%s/j-test", fx->base);
+	snprintf(fx->held, sizeof fx->held, "%s/held", fx->base);
+	snprintf(fx->link, sizeof fx->link, "%s/ws/.git/logs/zz", fx->base);
+	snprintf(fx->common, sizeof fx->common, "%s/ws/.git/commondir", fx->base);
+	mk_dir(fx->ws);
+	snprintf(p, sizeof p, "%s/.git", fx->ws);          mk_dir(p);
+	snprintf(p, sizeof p, "%s/.git/HEAD", fx->ws);     mk_file(p, "ref: refs/heads/main\n");
+	snprintf(p, sizeof p, "%s/.git/objects", fx->ws);  mk_dir(p);
+	snprintf(p, sizeof p, "%s/.git/refs", fx->ws);     mk_dir(p);
+	snprintf(p, sizeof p, "%s/.git/logs", fx->ws);     mk_dir(p);
+	return 0;
+}
+
+/** jfix_save - Take the record of the start into the journal; 0 when it is whole. */
+static int jfix_save(const JFix *fx)
+{
+	WpeGitWatch *w = wpe_gitwatch_begin(fx->ws, 1, fx->base, fx->held);
+	int rc = w ? wpe_gitwatch_journal_save(w, fx->journal) : -9;
+
+	wpe_gitwatch_free(w);
+	return rc;
+}
+
+/** jfix_plant - What a command leaves: a link in the logs and a commondir. */
+static void jfix_plant(const JFix *fx)
+{
+	if (symlink("/etc/passwd", fx->link) != 0)
+		printf("FAIL: symlink: %s\n", strerror(errno));
+	mk_file(fx->common, "../x\n");
+}
+
+/** jfix_planted - How many of the two plants are still there. */
+static int jfix_planted(const JFix *fx)
+{
+	struct stat st;
+
+	return (lstat(fx->link, &st) == 0) + (lstat(fx->common, &st) == 0);
+}
+
+/** jfile_read - The whole journal into @buf; its length, or -1. */
+static long jfile_read(const char *path, char *buf, size_t n)
+{
+	FILE *fp = fopen(path, "r");
+	size_t got;
+
+	if (!fp)
+		return -1;
+	got = fread(buf, 1, n - 1, fp);
+	fclose(fp);
+	buf[got] = '\0';
+	return (long)got;
+}
+
+/** jfile_write - Put @len bytes of @buf where the journal is. */
+static void jfile_write(const char *path, const char *buf, size_t len)
+{
+	FILE *fp = fopen(path, "w");
+
+	if (!fp) {
+		printf("FAIL: write %s: %s\n", path, strerror(errno));
+		return;
+	}
+	fwrite(buf, 1, len, fp);
+	fclose(fp);
+	chmod(path, 0600);
+}
+
+/** The words of the owner line of a record: "owner <pid> <start> <boot>"; the fields a row sets by their old names. */
+#define OWNER_FIELDS 3
+static const char *const owner_names[OWNER_FIELDS] = { "pid", "start", "boot" };
+
+/** owner_field - Which word of the owner line is @key (0 pid, 1 start, 2 boot), or -1. */
+static int owner_field(const char *key)
+{
+	int i;
+
+	for (i = 0; i < OWNER_FIELDS; i++)
+		if (strcmp(key, owner_names[i]) == 0)
+			return i;
+	return -1;
+}
+
+/** jfile_set - Change the value of the header line @key of the journal to @value (pid, start and boot are words of its owner line). */
+static void jfile_set(const char *path, const char *key, const char *value)
+{
+	static char text[262144], out[262144 + 128];
+	char needle[32], *at, *eol, words[OWNER_FIELDS][256], line[1024];
+	int field = owner_field(key);
+
+	if (jfile_read(path, text, sizeof text) < 0) {
+		printf("FAIL: read %s\n", path);
+		return;
+	}
+	snprintf(needle, sizeof needle, "\n%s ", field >= 0 ? "owner" : key);
+	at = strstr(text, needle);
+	if (!at) {
+		printf("FAIL: no %s line\n", key);
+		return;
+	}
+	at += strlen(needle);
+	eol = strchr(at, '\n');
+	if (field >= 0) {
+		snprintf(line, sizeof line, "%.*s", (int)(eol - at), at);
+		if (sscanf(line, "%255s %255s %255s", words[0], words[1], words[2]) != OWNER_FIELDS) {
+			printf("FAIL: the owner line has no three words\n");
+			return;
+		}
+		snprintf(words[field], sizeof words[field], "%s", value);
+		snprintf(line, sizeof line, "%s %s %s", words[0], words[1], words[2]);
+		value = line;
+	}
+	snprintf(out, sizeof out, "%.*s%s%s", (int)(at - text), text, value, eol);
+	jfile_write(path, out, strlen(out));
+}
+
+/** jreplay - Replay the journal of @fx, the lines it says into jsaid; the result. */
+static int jreplay(const JFix *fx, int *held)
+{
+	int rc;
+
+	jsaid[0] = '\0';
+	rc = wpe_gitwatch_journal_replay(fx->journal, on_jsay, NULL, held);
+	return rc;
+}
+
+/** jfix_drop - Remove the fixture folder. */
+static void jfix_drop(const JFix *fx)
+{
+	rm_tree(fx->base);
+}
+
+/* @scenario SC-ai-contain-r5-g38j */
+static void test_the_journal_is_written_whole_and_its_editor_is_known_by_pid_start_and_boot(void)
+{
+	JFix fx;
+	struct stat st;
+	char text[262144], tmp[PATH_MAX], pidtext[24];
+	int held = 0;
+	size_t n;
+
+	if (jfix_make(&fx))
+		return;
+	chk("the journal is written whole", jfix_save(&fx), 0);
+	snprintf(tmp, sizeof tmp, "%s.tmp", fx.journal);
+	chk_true("no temporary file is left beside it", lstat(tmp, &st) != 0);
+	chk_true("it is private to the user", lstat(fx.journal, &st) == 0 && (st.st_mode & 077) == 0);
+	n = (size_t)jfile_read(fx.journal, text, sizeof text);
+	chk_true("it begins with the head of its kind and version", strncmp(text, "XWPE-JOURNAL watch 1\nowner ", 27) == 0);
+	chk_true("it ends with the count of its lines", n > 6 && strstr(text, "\nEND ") != NULL && text[n - 1] == '\n');
+	jfix_plant(&fx);
+	chk("an editor that is running is left alone", jreplay(&fx, &held), WPE_GITJOURNAL_LIVE);
+	chk("and nothing of what it left is moved", jfix_planted(&fx), 2);
+	chk_true("and the journal is still there", lstat(fx.journal, &st) == 0);
+	jfile_set(fx.journal, "start", "1");
+	chk("the same pid with another start time is another process", jreplay(&fx, &held), WPE_GITJOURNAL_ENDED);
+	chk("and the check ran: both plants are set aside", jfix_planted(&fx), 0);
+	chk("it counted what it set aside", held, 2);
+	chk_true("it said it ran the check the editor never did", strstr(jsaid, "the editor ended while an assistant command was running") != NULL);
+	chk_true("it said to release what the user made after the end", strstr(jsaid, "release it in the review") != NULL);
+	jfix_plant(&fx);
+	rm_tree(fx.held);
+	jfix_drop(&fx);
+
+	if (jfix_make(&fx))
+		return;
+	chk("a second journal", jfix_save(&fx), 0);
+	jfile_set(fx.journal, "boot", "not-this-boot");
+	jfix_plant(&fx);
+	chk("a journal of another boot is not alive", jreplay(&fx, &held), WPE_GITJOURNAL_ENDED);
+	chk("and its check ran", jfix_planted(&fx), 0);
+	jfix_drop(&fx);
+
+	if (jfix_make(&fx))
+		return;
+	chk("a third journal", jfix_save(&fx), 0);
+	snprintf(pidtext, sizeof pidtext, "2147483646");
+	jfile_set(fx.journal, "pid", pidtext);
+	jfix_plant(&fx);
+	chk("a journal of a pid that is gone is not alive", jreplay(&fx, &held), WPE_GITJOURNAL_ENDED);
+	chk("and its check ran", jfix_planted(&fx), 0);
+	jfix_drop(&fx);
+}
+
+/* @scenario SC-ai-contain-r5-g38k */
+static void test_a_journal_that_is_not_whole_is_said_and_nothing_moves(void)
+{
+	JFix fx;
+	static char text[262144];
+	char cut[PATH_MAX];
+	long n;
+	int held = 0;
+
+	if (jfix_make(&fx))
+		return;
+	chk("the journal is written", jfix_save(&fx), 0);
+	n = jfile_read(fx.journal, text, sizeof text);
+	jfile_set(fx.journal, "pid", "2147483646");
+	jfile_read(fx.journal, text, sizeof text);
+	n = (long)strlen(text);
+	jfix_plant(&fx);
+
+	snprintf(cut, sizeof cut, "%.*s", (int)(n / 2), text);
+	jfile_write(fx.journal, cut, strlen(cut));
+	chk("a journal cut in half is not checked", jreplay(&fx, &held), WPE_GITJOURNAL_UNCHECKED);
+	chk_true("it says the workspace was not checked and nothing was moved",
+	         strstr(jsaid, "was not checked and nothing was moved") != NULL);
+	chk("and nothing was moved", jfix_planted(&fx), 2);
+
+	snprintf(cut, sizeof cut, "%.*s", (int)(n - 3), text);
+	jfile_write(fx.journal, cut, strlen(cut));
+	chk("a journal without its last line is not checked", jreplay(&fx, &held), WPE_GITJOURNAL_UNCHECKED);
+	chk("nothing was moved by it either", jfix_planted(&fx), 2);
+
+	jfile_write(fx.journal, text, (size_t)n);
+	jfile_set(fx.journal, "git", "7");
+	chk("a header value that does not parse is not checked", jreplay(&fx, &held), WPE_GITJOURNAL_UNCHECKED);
+	chk("nothing was moved by that", jfix_planted(&fx), 2);
+
+	jfile_write(fx.journal, text, (size_t)n);
+	jfile_set(fx.journal, "END", "9999");
+	chk("a count of lines that is not the lines is not checked", jreplay(&fx, &held), WPE_GITJOURNAL_UNCHECKED);
+	chk("nothing was moved by that one", jfix_planted(&fx), 2);
+
+	unlink(fx.journal);
+	chk("a journal that is not there is not checked", jreplay(&fx, &held), WPE_GITJOURNAL_UNCHECKED);
+
+	jfile_write(fx.journal, text, (size_t)n);
+	{
+		int fd = open(fx.journal, O_WRONLY);
+
+		if (fd >= 0) {
+			chk("a journal of more than the cap is made", ftruncate(fd, (off_t)WPE_GITJOURNAL_MAX + 1), 0);
+			close(fd);
+		}
+	}
+	chk("a journal larger than the cap is not read", jreplay(&fx, &held), WPE_GITJOURNAL_UNCHECKED);
+	chk_true("it says it is larger than the editor reads", strstr(jsaid, "larger than the editor reads") != NULL);
+	chk("and nothing was moved by it", jfix_planted(&fx), 2);
+
+	if (test_premise(test_premise_file_0200_is_unreadable(fx.base), "a journal that cannot be read",
+	                 "this user reads a file whose mode keeps readers out")) {
+		jfile_write(fx.journal, text, (size_t)n);
+		chmod(fx.journal, 0000);
+		chk("a journal that cannot be read is not checked", jreplay(&fx, &held), WPE_GITJOURNAL_UNCHECKED);
+		chk("nothing was moved without it", jfix_planted(&fx), 2);
+		chmod(fx.journal, 0600);
+	}
+
+	jfile_write(fx.journal, text, (size_t)n);
+	chmod(fx.journal, 0666);
+	chk("a journal others can write is not trusted", jreplay(&fx, &held), WPE_GITJOURNAL_UNCHECKED);
+	chk("nothing was moved by it", jfix_planted(&fx), 2);
+
+	jfile_write(fx.journal, text, (size_t)n);
+	chk("the whole journal is checked", jreplay(&fx, &held), WPE_GITJOURNAL_ENDED);
+	chk("and both plants are set aside", jfix_planted(&fx), 0);
+	jfix_drop(&fx);
+}
+
+/* @scenario SC-ai-contain-r5-v9a */
+static void test_the_todo_words_that_write_a_ref_name_only_a_branch(void)
+{
+	JFix fx;
+	char p[PATH_MAX], now[4096];
+	static const char orig[] = "pick 0123456789012345678901234567890123456789 one\n";
+	int held = 0, i;
+	static const char *const bad[] = {
+		"update-ref refs/replace/0123456789012345678901234567890123456789\n",
+		"u refs/replace/x\n", "update-ref refs/heads/../replace/x\n", "update-ref\n",
+		"label ../../replace/x\n", "label /abs\n", "label\n", "x\n", "frobnicate now\n", "exec touch pwned\n",
+		"pick abc\n\nbreak\nx abc\n", NULL };
+	static const char *const good[] = {
+		"pick abc subject\nupdate-ref refs/heads/topic\nlabel onto\nreset onto\nmerge -C abc side # x\n",
+		"update-ref refs/heads/feature/a\nlabel branch-point\nu refs/heads/x\n", "# a comment\n\nnoop\n", NULL };
+
+	if (jfix_make(&fx))
+		return;
+	snprintf(p, sizeof p, "%s/.git/sequencer", fx.ws);
+	mk_dir(p);
+	snprintf(p, sizeof p, "%s/.git/sequencer/todo", fx.ws);
+	mk_file(p, "pick 0123456789012345678901234567890123456789 one\n");
+	chk("the journal is written", jfix_save(&fx), 0);
+	jfile_set(fx.journal, "pid", "2147483646");
+	for (i = 0; bad[i]; i++) {
+		snprintf(now, sizeof now, "%s%s", orig, bad[i]);
+		mk_file(p, now);
+		chk("a todo line that writes elsewhere or runs is found", jreplay(&fx, &held), WPE_GITJOURNAL_ENDED);
+		jfile_read(p, now, sizeof now);
+		chk_true(bad[i], strcmp(now, orig) == 0);        /* the rebase the user had is put back as it was */
+	}
+	for (i = 0; good[i]; i++) {
+		char want[4096];
+
+		snprintf(want, sizeof want, "%s%s", orig, good[i]);
+		mk_file(p, want);
+		chk("a todo line git writes is let through", jreplay(&fx, &held), WPE_GITJOURNAL_ENDED);
+		jfile_read(p, now, sizeof now);
+		chk_true(good[i], strcmp(now, want) == 0);
+	}
+	jfix_drop(&fx);
+}
+
+/* @scenario SC-ai-contain-r5-p2r5-7 */
+static void test_the_list_of_branches_a_rebase_moves_names_only_branches(void)
+{
+	JFix fx;
+	char p[PATH_MAX], now[4096], want[4096];
+	static const char oid[] = "0123456789012345678901234567890123456789";
+	static const char start[] =
+		"refs/heads/a\n0123456789012345678901234567890123456789\n0123456789012345678901234567890123456789\n";
+	static const char *const bad[] = {
+		"refs/replace/0123456789012345678901234567890123456789\n", "refs/heads/../replace/x\n",
+		"refs/tags/t\n", "not a ref or an id\n", NULL };
+	int held = 0, i;
+
+	if (jfix_make(&fx))
+		return;
+	snprintf(p, sizeof p, "%s/.git/rebase-merge", fx.ws);
+	mk_dir(p);
+	snprintf(p, sizeof p, "%s/.git/rebase-merge/update-refs", fx.ws);
+	mk_file(p, start);
+	chk("the journal is written", jfix_save(&fx), 0);
+	jfile_set(fx.journal, "pid", "2147483646");
+	for (i = 0; bad[i]; i++) {
+		snprintf(now, sizeof now, "%s%s%s\n%s\n", start, bad[i], oid, oid);
+		mk_file(p, now);
+		chk("a line that names a ref outside refs/heads is found", jreplay(&fx, &held), WPE_GITJOURNAL_ENDED);
+		jfile_read(p, now, sizeof now);
+		chk_true(bad[i], strcmp(now, start) == 0);
+	}
+	snprintf(want, sizeof want, "%srefs/heads/b\n%s\n%s\n", start, oid, oid);
+	mk_file(p, want);
+	chk("a branch git adds is let through", jreplay(&fx, &held), WPE_GITJOURNAL_ENDED);
+	jfile_read(p, now, sizeof now);
+	chk_true("and its lines stay", strcmp(now, want) == 0);
+	jfix_drop(&fx);
+}
+
+/* @scenario SC-ai-contain-r5-p2r5-15c */
+static void test_the_labels_of_a_rebase_are_let_through_only_while_one_is_on(void)
+{
+	JFix fx;
+	char p[PATH_MAX], q[PATH_MAX];
+	struct stat st;
+	int held = 0, round;
+
+	for (round = 0; round < 2; round++) {
+		if (jfix_make(&fx))
+			return;
+		snprintf(p, sizeof p, "%s/.git/rebase-merge", fx.ws);
+		if (round == 0)
+			mk_dir(p);                                    /* a rebase in progress at the start */
+		chk("the journal is written", jfix_save(&fx), 0);
+		jfile_set(fx.journal, "pid", "2147483646");
+		snprintf(p, sizeof p, "%s/.git/refs/rewritten", fx.ws);
+		mk_dir(p);
+		snprintf(q, sizeof q, "%s/.git/refs/rewritten/onto", fx.ws);
+		mk_file(q, "0123456789012345678901234567890123456789\n");
+		chk("the check runs", jreplay(&fx, &held), WPE_GITJOURNAL_ENDED);
+		if (round == 0)
+			chk_true("while a rebase is on its labels stay", lstat(q, &st) == 0 && held == 0);
+		else
+			chk_true("with no rebase on, refs/rewritten is set aside", lstat(p, &st) != 0 && held == 1);
+		jfix_drop(&fx);
+	}
+}
+
+/* @scenario SC-ai-contain-r5-p2r7c-1 */
+static void test_the_temporary_journal_of_an_editor_that_is_gone_is_removed_and_one_that_runs_is_left(void)
+{
+	char st[PATH_MAX], inner[PATH_MAX], dead[PATH_MAX], live[PATH_MAX], other[PATH_MAX], again[PATH_MAX];
+	struct stat sb;
+	char *said;
+
+	snprintf(st, sizeof st, "%s/st-tmpj", root);
+	snprintf(inner, sizeof inner, "%s/ai-watch", st);
+	snprintf(dead, sizeof dead, "%s/j-2147483646-1.tmp", inner);
+	snprintf(live, sizeof live, "%s/j-%ld-1.tmp", inner, (long)getpid());
+	snprintf(other, sizeof other, "%s/notes.tmp", inner);
+	snprintf(again, sizeof again, "%s/state", root);
+	mk_dir(st);
+	mk_dir(inner);
+	mk_file(dead, "half");
+	mk_file(live, "half");
+	mk_file(other, "mine");
+	wpe_contain_state_set(st);
+	wpe_contain_journals_replay();
+	chk_true("the temporary journal of an editor that is gone is removed", lstat(dead, &sb) != 0);
+	chk_true("one of an editor that runs is left", lstat(live, &sb) == 0);
+	chk_true("a file that is not a journal's is left", lstat(other, &sb) == 0);
+	said = wpe_contain_notes_take();
+	chk_true("and the removal is said", said != NULL && strstr(said, "temporary journal") != NULL);
+	free(said);
+	unlink(live);
+	unlink(other);
+	wpe_contain_state_set(again);
+}
+
+static int hook_ran, hook_rc, hook_errno;
+static char hook_ws[PATH_MAX];
+static Run hook_run;
+static WpeContainRoom hook_room;
+
+/** hook_starts_a_git_run - Inside the watch's look: start the editor's own git run, as the watch's must be able to. */
+static void hook_starts_a_git_run(void *data)
+{
+	WpeChildSpec spec;
+	char *argv[4];
+
+	(void)data;
+	hook_ran++;
+	if (hook_ran == 1)
+		wpe_contain_watch_flush();      /* a look at ended runs from inside the look must not finish this run again */
+	memset(&hook_run, 0, sizeof hook_run);
+	spec_sh(&spec, argv, "echo from-the-watch", hook_ws);
+	if (wpe_contain_room_make(&hook_room, WPE_ROOM_START) != 0)
+		printf("FAIL: the watch's own git run has no room\n");
+	wpe_contain_start_gives(&hook_room, NULL);       /* a git of the editor writes into the room of its own start */
+	hook_rc = wpe_contain_start(&wpe_contain_git, &spec, &hook_run.c, on_ended, &hook_run);
+	hook_errno = errno;
+	wpe_contain_start_gives(NULL, NULL);
+}
+
+/* @scenario SC-ai-contain-r5-p2r5-5 */
+static void test_the_watchs_own_git_run_starts_inside_the_look_and_the_look_runs_once(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], out[OUT_MAX];
+	Run first;
+	int rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(hook_ws, sizeof hook_ws, "%s/ws", root);
+	hook_ran = 0;
+	hook_rc = 1;
+	wpe_contain_watch_hook_set(hook_starts_a_git_run, NULL);
+	memset(&first, 0, sizeof first);
+	spec_sh(&spec, argv, "echo first", hook_ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &first.c, on_ended, &first);
+	chk("a command of the assistant starts", rc, 0);
+	wait_for_end(&first, "the command whose look runs the hook");
+	read_all(&first, out, sizeof out);
+	chk("the look ran once", hook_ran, 1);
+	chk("the watch's own git run started inside the look, without waiting for the lease it is looking at", hook_rc, 0);
+	if (hook_rc == 0) {
+		wait_for_end(&hook_run, "the watch's own git run");
+		read_all(&hook_run, out, sizeof out);
+	}
+	wpe_contain_room_drop(&hook_room);
+	wpe_contain_watch_hook_set(NULL, NULL);
+	memset(&first, 0, sizeof first);
+	spec_sh(&spec, argv, "echo again", hook_ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &first.c, on_ended, &first);
+	chk("after the look the lease is free again", rc, 0);
+	wait_for_end(&first, "the next command");
+	read_all(&first, out, sizeof out);
+	(void)hook_errno;
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
+static int hook_commit_rc, hook_commit_errno;
+
+/** hook_starts_a_commit_run - Inside the watch's look: try to start the user's commit form. */
+static void hook_starts_a_commit_run(void *data)
+{
+	WpeChildSpec spec;
+	char *argv[4];
+	static Run commit_run;
+
+	(void)data;
+	memset(&commit_run, 0, sizeof commit_run);
+	spec_sh(&spec, argv, "echo from-a-commit", hook_ws);
+	hook_commit_rc = wpe_contain_start(&wpe_contain_git_commit, &spec, &commit_run.c, on_ended, &commit_run);
+	hook_commit_errno = errno;
+}
+
+/* @scenario SC-ai-contain-r9-commit-token */
+static void test_the_commit_form_is_never_covered_by_the_watchs_token(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], out[OUT_MAX];
+	Run first;
+	int rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(hook_ws, sizeof hook_ws, "%s/ws", root);
+	hook_commit_rc = 0;
+	hook_commit_errno = 0;
+	wpe_contain_watch_hook_set(hook_starts_a_commit_run, NULL);
+	memset(&first, 0, sizeof first);
+	spec_sh(&spec, argv, "echo first", hook_ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &first.c, on_ended, &first);
+	chk("a command of the assistant starts", rc, 0);
+	wait_for_end(&first, "the command whose look tries a commit");
+	read_all(&first, out, sizeof out);
+	wpe_contain_watch_hook_set(NULL, NULL);
+	chk("a commit started inside the look waits for the lease like any command", hook_commit_rc, -1);
+	chk("and the refusal says the workspace is busy", hook_commit_errno, EBUSY);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
+/* @scenario SC-ai-contain-r5-g38s */
+static void test_a_view_that_shows_the_state_folder_is_refused_and_git_work_needs_one(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], ws[PATH_MAX], st[PATH_MAX], inner[PATH_MAX], again[PATH_MAX], out[OUT_MAX];
+	Run r;
+	int rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	snprintf(st, sizeof st, "%s/st2", root);
+	snprintf(inner, sizeof inner, "%s/ai-watch", st);
+	snprintf(again, sizeof again, "%s/state", root);
+	make_dir(st);
+	make_dir(inner);
+	wpe_contain_state_set(st);
+	memset(&r, 0, sizeof r);
+	spec_sh(&spec, argv, "echo x", inner);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &r.c, on_ended, &r);
+	chk("a workspace inside the state folder shows part of it, so the start is refused", rc, -1);
+	memset(&r, 0, sizeof r);
+	spec_sh(&spec, argv, "echo x", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &r.c, on_ended, &r);
+	chk("a workspace beside the state folder starts", rc, 0);
+	wait_for_end(&r, "the command beside the state folder");
+	read_all(&r, out, sizeof out);
+
+	wpe_contain_state_set(NULL);
+	chk_true("with no state folder git work says why it is not available",
+	         wpe_contain_git_work_refusal(ws) != NULL && strcmp(wpe_contain_git_work_refusal(ws), WPE_CONTAIN_NO_STATE_REFUSAL) == 0);
+	memset(&r, 0, sizeof r);
+	spec_sh(&spec, argv, "echo x", ws);
+	rc = wpe_contain_start(&wpe_contain_tool_git, &spec, &r.c, on_ended, &r);
+	chk("and git work is refused", rc, -1);
+	chk("with EPERM", errno, EPERM);
+	memset(&r, 0, sizeof r);
+	spec_sh(&spec, argv, "echo x", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &r.c, on_ended, &r);
+	chk("a command that is not git work still starts", rc, 0);
+	wait_for_end(&r, "the command without a state folder");
+	read_all(&r, out, sizeof out);
+	wpe_contain_state_set(again);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
+/* ---- the rooms of the editor's git (pass 3.1) -------------------------------------------- */
+
+#define ROOM_WORD_FOREIGN "git-rw-foreign"
+#define ROOM_WORD_USED    "git-room-used"
+#define ROOM_WORD_STORE   "git-store-writable"
+#define ROOM_WORD_LAYER   "git-layer-place"
+#define ROOM_WORD_PAIR    "git-room-pair"
+#define ROOM_WORD_HOOKS   "git-hooks-input"
+#define VIEW_ROOM         "/x/rooms/r.AAAAAA"
+#define VIEW_STORE        "/x/rooms/r.BBBBBB"
+#define VIEW_HELD         "/x/rooms/r.CCCCCC"
+
+/** room_view - A view of one git start: its room, its out/ writable and its in/ read-only, as contain_git_room_make makes it. */
+static void room_view(WpeContainView *v)
+{
+	memset(v, 0, sizeof *v);
+	snprintf(v->room, sizeof v->room, "%s", VIEW_ROOM);
+	wpe_contain_list_add(&v->rw, VIEW_ROOM "/out");
+	wpe_contain_list_add(&v->ro, VIEW_ROOM "/in");
+}
+
+/** room_view_refused - Does the check refuse @v under @p with the word @word ("" for none)? */
+static int room_view_refused(const WpeContainView *v, const WpeContainProfile *p, const char *word)
+{
+	int rc = wpe_contain_view_check_git_writable(v, p);
+
+	if (word[0] == '\0')
+		return rc == 0;
+	return rc != 0 && strcmp(wpe_contain_refusal_word(), word) == 0;
+}
+
+/* @scenario SC-ai-contain-d185-views */
+static void test_each_bad_view_of_a_git_start_is_refused_with_its_own_word(void)
+{
+	WpeContainView v;
+
+	room_view(&v);
+	chk_true("a view of the room's out/ and in/ is allowed (read form)", room_view_refused(&v, &wpe_contain_git, ""));
+	chk_true("and (hooks form)", room_view_refused(&v, &wpe_contain_git_hooks, ""));
+	wpe_contain_view_free(&v);
+
+	room_view(&v);
+	wpe_contain_list_add(&v.rw, "/x/other");
+	chk_true("1: a second writable folder is refused", room_view_refused(&v, &wpe_contain_git_hooks, ROOM_WORD_FOREIGN));
+	wpe_contain_view_free(&v);
+
+	room_view(&v);
+	v.room_used_before = 1;
+	chk_true("2: a room an earlier start had is refused", room_view_refused(&v, &wpe_contain_git, ROOM_WORD_USED));
+	v.room_used_before = 0;
+	v.room[0] = '\0';
+	chk_true("2: a start with no room is refused", room_view_refused(&v, &wpe_contain_git, ROOM_WORD_USED));
+	wpe_contain_view_free(&v);
+
+	room_view(&v);
+	wpe_contain_list_add(&v.rooms_ro, VIEW_STORE);
+	wpe_contain_list_add(&v.ro, VIEW_STORE "/out");
+	chk_true("a store shown read-only is allowed in a read", room_view_refused(&v, &wpe_contain_git, ""));
+	wpe_contain_list_add(&v.rw, VIEW_STORE "/out");
+	chk_true("1: the store's out/ writable in a read is a writable place that is not the room's", room_view_refused(&v, &wpe_contain_git, ROOM_WORD_FOREIGN));
+	wpe_contain_view_free(&v);
+
+	room_view(&v);
+	wpe_contain_list_add(&v.rooms_ro, VIEW_ROOM);
+	chk_true("3: a room given as a store to itself, so its writable out/ lies in a read-only room, is refused",
+	         room_view_refused(&v, &wpe_contain_git, ROOM_WORD_STORE));
+	wpe_contain_view_free(&v);
+
+	room_view(&v);
+	wpe_contain_list_add(&v.overlay_uppers, "/x/elsewhere/up");
+	wpe_contain_list_add(&v.overlay_works, VIEW_ROOM "/layers/0/work");
+	chk_true("4: an overlay layer outside the room's layers/ is refused", room_view_refused(&v, &wpe_contain_git_hooks, ROOM_WORD_LAYER));
+	wpe_contain_view_free(&v);
+
+	room_view(&v);
+	wpe_contain_list_add(&v.overlay_uppers, VIEW_ROOM "/out/up");
+	wpe_contain_list_add(&v.overlay_works, VIEW_ROOM "/out/work");
+	chk_true("4: an overlay layer under out/ is refused", room_view_refused(&v, &wpe_contain_git_hooks, ROOM_WORD_LAYER));
+	wpe_contain_view_free(&v);
+
+	room_view(&v);
+	wpe_contain_list_add(&v.overlay_uppers, VIEW_ROOM "/layers/0/upper");
+	wpe_contain_list_add(&v.overlay_works, VIEW_ROOM "/layers/0/work");
+	chk_true("a layer in the room's layers/ is allowed", room_view_refused(&v, &wpe_contain_git_hooks, ""));
+	wpe_contain_view_free(&v);
+
+	room_view(&v);
+	wpe_contain_list_add(&v.ro, VIEW_ROOM "/out/inner");
+	chk_true("5: a read-only place inside out/ is refused", room_view_refused(&v, &wpe_contain_git, ROOM_WORD_PAIR));
+	wpe_contain_view_free(&v);
+
+	room_view(&v);
+	wpe_contain_list_add(&v.rooms_ro, VIEW_STORE);
+	wpe_contain_list_add(&v.ro, VIEW_STORE "/out");
+	chk_true("6: a store in the hooks form is refused", room_view_refused(&v, &wpe_contain_git_hooks, ROOM_WORD_HOOKS));
+	wpe_contain_view_free(&v);
+
+	room_view(&v);
+	wpe_contain_list_add(&v.rooms_ro, VIEW_HELD);
+	wpe_contain_list_add(&v.ro, VIEW_HELD "/in");
+	chk_true("a held room's in/ is allowed in the hooks form", room_view_refused(&v, &wpe_contain_git_hooks, ""));
+	wpe_contain_view_free(&v);
+
+	room_view(&v);
+	wpe_contain_list_add(&v.rw, "/x/other");
+	chk_true("a view that is not a git view is not judged", wpe_contain_view_check_git_writable(&v, &wpe_contain_tool) == 0);
+	wpe_contain_view_free(&v);
+}
+
+/** The real rooms are made in a run folder of this test's own. */
+#define ROOM_TEST_PERMS_REPAIRED "layers/0/work/work"
+
+/** mk_mode - Make the folder @path with @mode. */
+static void mk_mode(const char *path, mode_t mode)
+{
+	if (mkdir(path, mode) != 0)
+		printf("FAIL: mkdir %s: %s\n", path, strerror(errno));
+	chmod(path, mode);
+}
+
+/** gone - Is there nothing at @path? */
+static int gone(const char *path)
+{
+	struct stat st;
+
+	return lstat(path, &st) != 0;
+}
+
+/** room_files - How many rooms' records are in the state folder's watch folder. */
+static int room_records(void)
+{
+	char dir[PATH_MAX];
+	struct dirent *e;
+	int n = 0;
+	DIR *d;
+
+	snprintf(dir, sizeof dir, "%s/state/ai-watch", root);
+	d = opendir(dir);
+	if (!d)
+		return 0;
+	while ((e = readdir(d)) != NULL)
+		if (strncmp(e->d_name, "room-", 5) == 0)
+			n++;
+	closedir(d);
+	return n;
+}
+
+/* @scenario SC-ai-contain-d185-room */
+static void test_a_room_has_its_three_parts_a_record_and_a_drop(void)
+{
+	WpeContainRoom r;
+	char path[PATH_MAX], back[PATH_MAX];
+	struct stat st;
+	char rundir[PATH_MAX];
+
+	snprintf(rundir, sizeof rundir, "%s", root);
+	wpe_run_dir_set(rundir);
+	chk("a start room is made", wpe_contain_room_make(&r, WPE_ROOM_START), 0);
+	chk_true("its path is under rooms/", strstr(r.path, "/rooms/r.") != NULL);
+	chk_true("it is private", lstat(r.path, &st) == 0 && (st.st_mode & 0777) == 0700);
+	wpe_contain_room_in(&r, "", path, sizeof path);
+	chk_true("it has an in/", lstat(path, &st) == 0 && S_ISDIR(st.st_mode));
+	wpe_contain_room_out(&r, "", path, sizeof path);
+	chk_true("an out/", lstat(path, &st) == 0 && S_ISDIR(st.st_mode));
+	snprintf(path, sizeof path, "%s/layers", r.path);
+	chk_true("and a layers/, which is none of the two", lstat(path, &st) == 0 && S_ISDIR(st.st_mode));
+	chk("a record of it is on the disk", room_records(), 1);
+	chk("a file is written into in/", wpe_contain_room_write_in(&r, "list", "a\0b", 3), 0);
+	wpe_contain_room_in(&r, "list", path, sizeof path);
+	chk_true("with its bytes", lstat(path, &st) == 0 && st.st_size == 3);
+	chk("a name with a slash is not a name", wpe_contain_room_write_in(&r, "a/b", "x", 1), -1);
+	chk("nor a dot-dot", wpe_contain_room_write_in(&r, "..", "x", 1), -1);
+	chk("an empty folder of in/ is made", wpe_contain_room_in_folder(&r, "empty"), 0);
+	chk("and one of out/", wpe_contain_room_out_folder(&r, "obj"), 0);
+	r.used = 1;
+	chk("once a start used the room, in/ is not written again", wpe_contain_room_write_in(&r, "late", "x", 1), -1);
+	r.used = 0;
+	snprintf(back, sizeof back, "%s", r.path);
+	wpe_contain_room_drop(&r);
+	chk_true("the drop removes the room", gone(back));
+	chk("and its record", room_records(), 0);
+	chk_true("a dropped room has no path", r.path[0] == '\0');
+	wpe_contain_room_drop(&r);
+	chk("a second drop is harmless", room_records(), 0);
+	chk("a store is not made", wpe_contain_room_make(&r, WPE_ROOM_STORE), -1);
+}
+
+/* @scenario SC-ai-contain-d185-seal */
+static void test_a_sealed_room_is_a_store_and_its_layers_are_gone(void)
+{
+	WpeContainRoom r;
+	char layers[PATH_MAX], work[PATH_MAX], hidden[PATH_MAX], back[PATH_MAX], out[PATH_MAX];
+
+	chk("a room is made", wpe_contain_room_make(&r, WPE_ROOM_START), 0);
+	snprintf(layers, sizeof layers, "%s/layers/0", r.path);
+	mk_mode(layers, 0700);
+	snprintf(work, sizeof work, "%s/work", layers);
+	mk_mode(work, 0700);
+	snprintf(hidden, sizeof hidden, "%s/work", work);
+	mk_mode(hidden, 0000);                      /* what the kernel makes inside an overlay's work folder */
+	wpe_contain_room_out(&r, "ckindex", out, sizeof out);
+	mk_file(out, "index");
+	chk("a room is sealed", wpe_contain_room_seal(&r), 0);
+	chk_true("it is a store now", r.kind == WPE_ROOM_STORE);
+	snprintf(back, sizeof back, "%s/layers/0", r.path);
+	chk_true("its layers are gone, the closed folder too", gone(back));
+	chk_true("its out/ is kept", !gone(out));
+	chk("a store's in/ is not written", wpe_contain_room_write_in(&r, "x", "x", 1), -1);
+	snprintf(back, sizeof back, "%s", r.path);
+	wpe_contain_room_drop(&r);
+	chk_true("a store is dropped like any room", gone(back));
+}
+
+/** mk_victim - A folder outside any room, closed to writing, with one file in it; its path in @victim. */
+static void mk_victim(char *victim, size_t n, char *keep, size_t kn)
+{
+	snprintf(victim, n, "%s/victim-ro", root);
+	mk_mode(victim, 0700);
+	snprintf(keep, kn, "%s/keep", victim);
+	mk_file(keep, "mine");
+	chmod(victim, 0555);
+}
+
+/* @scenario SC-ai-contain-d185-repair */
+static void test_the_drop_gives_the_user_the_bits_of_every_folder_of_the_users_own_below_the_room(void)
+{
+	WpeContainRoom r;
+	char layers[PATH_MAX], work[PATH_MAX], hidden[PATH_MAX], p[PATH_MAX], back[PATH_MAX], victim[PATH_MAX], keep[PATH_MAX];
+	char link[PATH_MAX], *said;
+	struct stat st;
+
+	chk("a room is made", wpe_contain_room_make(&r, WPE_ROOM_START), 0);
+	snprintf(layers, sizeof layers, "%s/layers/0", r.path);
+	mk_mode(layers, 0700);
+	snprintf(work, sizeof work, "%s/work", layers);
+	mk_mode(work, 0700);
+	snprintf(hidden, sizeof hidden, "%s/work", work);
+	mk_mode(hidden, 0000);
+	snprintf(back, sizeof back, "%s", r.path);
+	wpe_contain_room_drop(&r);
+	chk_true("a room whose layers hold the kernel's closed folder is removed", gone(back));
+	free(wpe_contain_notes_take());
+
+	chk("another room is made", wpe_contain_room_make(&r, WPE_ROOM_START), 0);
+	snprintf(back, sizeof back, "%s", r.path);
+	wpe_contain_room_out(&r, "nobits", p, sizeof p);
+	mk_mode(p, 0700);
+	snprintf(hidden, sizeof hidden, "%s/inner", p);
+	mk_mode(hidden, 0000);                      /* a folder a command closed, deep in what it wrote */
+	chmod(p, 0000);
+	wpe_contain_room_out(&r, "readonly", p, sizeof p);
+	mk_mode(p, 0700);
+	snprintf(hidden, sizeof hidden, "%s/sub", p);
+	mk_mode(hidden, 0700);
+	snprintf(hidden, sizeof hidden, "%s/sub/file", p);
+	mk_file(hidden, "x");
+	snprintf(hidden, sizeof hidden, "%s/sub", p);
+	chmod(hidden, 0555);                        /* a module cache: folders and files nobody may write */
+	chmod(p, 0555);
+	mk_victim(victim, sizeof victim, keep, sizeof keep);
+	wpe_contain_room_out(&r, "to-victim", link, sizeof link);
+	if (symlink(victim, link) != 0)
+		printf("FAIL: symlink: %s\n", strerror(errno));
+	wpe_contain_room_drop(&r);
+	chk_true("a room with closed and read-only folders of the user's own is removed", gone(back));
+	said = wpe_contain_notes_take();
+	chk_true("and nothing is said of a loss", said == NULL || strstr(said, "could not be removed") == NULL);
+	free(said);
+	chk("with its record", room_records(), 0);
+	chk_true("the folder a link led to is untouched", lstat(keep, &st) == 0);
+	chk_true("and so are its bits", lstat(victim, &st) == 0 && (st.st_mode & 0777) == 0555);
+	chmod(victim, 0700);
+	unlink(keep);
+	rmdir(victim);
+}
+
+/* @scenario SC-ai-contain-d185-r38-busy */
+static void test_a_busy_rooms_drop_is_deferred_and_its_seal_refused(void)
+{
+	WpeContainRoom r, held;
+	WpeChildSpec spec;
+	char *argv[4], go[PATH_MAX], script[2 * PATH_MAX], back[PATH_MAX], out[OUT_MAX];
+	Run run;
+	int base = room_records(), rc;
+
+	snprintf(go, sizeof go, "%s/go-busy", root);
+	snprintf(hook_ws, sizeof hook_ws, "%s/ws", root);
+	unlink(go);
+	chk("a room is made", wpe_contain_room_make(&r, WPE_ROOM_START), 0);
+	snprintf(back, sizeof back, "%s", r.path);
+	snprintf(script, sizeof script, "while [ ! -e '%s' ]; do sleep 0.05; done", go);
+	memset(&run, 0, sizeof run);
+	spec_sh(&spec, argv, script, hook_ws);
+	wpe_contain_start_gives(&r, NULL);
+	rc = wpe_contain_start(&wpe_contain_git, &spec, &run.c, on_ended, &run);
+	wpe_contain_start_gives(NULL, NULL);
+	chk("a start given a room starts, with the sandbox off", rc, 0);
+	held = r;
+	chk("a seal of the room of a start that still runs is refused", wpe_contain_room_seal(&held), -1);
+	reset_notes();
+	wpe_contain_room_drop(&r);
+	chk_true("the drop clears the caller's handle", r.path[0] == '\0');
+	chk_true("and removes nothing: the folder stands", !gone(back));
+	chk("and the record stands", room_records(), base + 1);
+	chk_true("the trace says the drop was deferred", strstr(traced, "contain room drop deferred") != NULL);
+	mk_file(go, "now");
+	wait_for_end(&run, "the busy room's start");
+	read_all(&run, out, sizeof out);
+	wpe_contain_watch_flush();
+	chk_true("once the start ended the room is gone", gone(back));
+	chk("with its record", room_records(), base);
+	chk_true("and the trace says it was dropped", strstr(traced, "contain room dropped") != NULL);
+	unlink(go);
+}
+
+#define OWN_END_POLL_MS    1000     /* one look at the owner's wake pipe */
+#define OWN_END_POLLS      30       /* looks before the row gives up */
+
+/* @scenario SC-ai-contain-d185-r38-own-end */
+static void test_a_room_is_free_when_its_start_was_reaped_by_the_callers_own_wait(void)
+{
+	WpeContainRoom r;
+	WpeChildSpec spec;
+	char *argv[4], back[PATH_MAX], out[OUT_MAX];
+	struct pollfd pfd;
+	Run run;
+	int base = room_records(), rc, wstatus = 0, looks = 0;
+
+	snprintf(hook_ws, sizeof hook_ws, "%s/ws", root);
+	chk("a room is made", wpe_contain_room_make(&r, WPE_ROOM_START), 0);
+	snprintf(back, sizeof back, "%s", r.path);
+	memset(&run, 0, sizeof run);
+	spec_sh(&spec, argv, "echo done", hook_ws);
+	wpe_contain_start_gives(&r, NULL);
+	rc = wpe_contain_start(&wpe_contain_git, &spec, &run.c, on_ended, &run);
+	wpe_contain_start_gives(NULL, NULL);
+	chk("the start runs", rc, 0);
+	pfd.fd = wpe_child_wake_fd();
+	pfd.events = POLLIN;
+	pfd.revents = 0;
+	/* the way a caller that waits for its own answer learns the end: from the owner's slot, never reported */
+	while (wpe_child_ended(&run.c, &wstatus) != WPE_CHILD_ENDED && looks++ < OWN_END_POLLS)
+		poll(&pfd, 1, OWN_END_POLL_MS);
+	chk("the caller learnt the end from the slot", wpe_child_ended(&run.c, &wstatus), WPE_CHILD_ENDED);
+	wpe_child_release(&run.c);
+	read_all(&run, out, sizeof out);
+	wpe_contain_room_drop(&r);
+	chk_true("the room of a start the owner was never told of is removed at once, its shell gone", gone(back));
+	chk("with its record", room_records(), base);
+	chk("and the report of the end never came", run.calls, 0);
+}
+
+/* @scenario SC-ai-contain-d185-r38-free */
+static void test_a_room_whose_start_did_not_start_is_free_to_drop(void)
+{
+	WpeContainRoom r;
+	WpeChildSpec spec;
+	char *argv[4], back[PATH_MAX];
+	Run run;
+	int base = room_records(), rc;
+
+	chk("a room is made", wpe_contain_room_make(&r, WPE_ROOM_START), 0);
+	snprintf(back, sizeof back, "%s", r.path);
+	memset(&run, 0, sizeof run);
+	spec_sh(&spec, argv, "echo never", back);
+	wpe_contain_start_gives(&r, NULL);
+	rc = wpe_contain_start(NULL, &spec, &run.c, on_ended, &run);        /* no profile: the gate refuses it */
+	wpe_contain_start_gives(NULL, NULL);
+	chk("a start that names no profile is refused", rc, -1);
+	wpe_contain_room_drop(&r);
+	chk_true("the room of a start that did not start is removed at once", gone(back));
+	chk("with its record", room_records(), base);
+}
+
+static WpeContainRoom nested_room;
+static Run nested_run;
+static int nested_rc = 1, nested_calls;
+
+/** nested_replay - A replay that starts a git of its own, as the apply replay of a later pass does. */
+static int nested_replay(const char *path, char *text, size_t len, WpeJournalSay say, void *data)
+{
+	WpeChildSpec spec;
+	char *argv[4];
+
+	(void)path; (void)text; (void)len; (void)say; (void)data;
+	nested_calls++;
+	memset(&nested_run, 0, sizeof nested_run);
+	spec_sh(&spec, argv, "echo nested", hook_ws);
+	if (wpe_contain_room_make(&nested_room, WPE_ROOM_START) != 0)
+		return WPE_JOURNAL_DONE;
+	wpe_contain_start_gives(&nested_room, NULL);
+	nested_rc = wpe_contain_start(&wpe_contain_git, &spec, &nested_run.c, on_ended, &nested_run);
+	wpe_contain_start_gives(NULL, NULL);
+	if (nested_rc == 0) {
+		char out[OUT_MAX];
+
+		wait_for_end(&nested_run, "the nested start");      /* as a replay does: it waits for its own git */
+		read_all(&nested_run, out, sizeof out);
+	}
+	return WPE_JOURNAL_DONE;
+}
+
+#define BOUND_LOW         5      /* entries a drop removes in the rows of the bound */
+#define BOUND_FILES       12     /* files the rows put in a room, past that bound */
+#define ROOMS_PAST_TABLE  34     /* more rooms than the editor has places for (32) */
+
+/** room_fill - Put BOUND_FILES files in the room's out/. */
+static void room_fill(const WpeContainRoom *r)
+{
+	char folder[PATH_MAX], file[PATH_MAX + 32];
+	int i;
+
+	wpe_contain_room_out(r, "many", folder, sizeof folder);
+	mk_dir(folder);
+	for (i = 0; i < BOUND_FILES; i++) {
+		snprintf(file, sizeof file, "%s/f%d", folder, i);
+		mk_file(file, "x");
+	}
+}
+
+/** room_records_remove - Take away every room record of the test's state folder, by name. */
+static void room_records_remove(void)
+{
+	char dir[PATH_MAX], path[PATH_MAX];
+	struct dirent *e;
+	DIR *d;
+
+	snprintf(dir, sizeof dir, "%s/state/ai-watch", root);
+	d = opendir(dir);
+	while (d && (e = readdir(d)) != NULL)
+		if (strncmp(e->d_name, "room-", 5) == 0) {
+			test_path_join(path, sizeof path, dir, e->d_name);
+			unlink(path);
+		}
+	if (d)
+		closedir(d);
+}
+
+/* @scenario SC-ai-contain-d185-bound */
+static void test_a_room_past_the_bound_stays_and_does_not_use_up_a_place_in_the_table(void)
+{
+	WpeContainRoom r[ROOMS_PAST_TABLE];
+	char path[ROOMS_PAST_TABLE][PATH_MAX], *notes;
+	int i, made = 0, standing = 0, base = room_records();
+
+	wpe_contain_drop_bound_set(BOUND_LOW);
+	reset_notes();
+	for (i = 0; i < ROOMS_PAST_TABLE; i++) {
+		if (wpe_contain_room_make(&r[i], WPE_ROOM_START) != 0)
+			break;
+		made++;
+		snprintf(path[i], sizeof path[i], "%s", r[i].path);
+		room_fill(&r[i]);
+		wpe_contain_room_drop(&r[i]);
+		if (!gone(path[i]))
+			standing++;
+	}
+	wpe_contain_drop_bound_set(0);
+	chk("every room could be made, however many stayed before it", made, ROOMS_PAST_TABLE);
+	chk("every room past the bound stayed", standing, ROOMS_PAST_TABLE);
+	chk("each kept its record", room_records(), base + ROOMS_PAST_TABLE);
+	chk_true("the loss was said at once on the status row", strstr(said, "could not be removed") != NULL);
+	notes = wpe_contain_notes_take();
+	chk_true("and kept for the notes", notes != NULL && strstr(notes, "could not be removed") != NULL);
+	free(notes);
+	chk_true("a handle of a room that stayed is cleared", r[0].path[0] == '\0');
+	for (i = 0; i < made; i++)
+		rm_tree(path[i]);
+	room_records_remove();
+}
+
+/* @scenario SC-ai-contain-d185-replay-keep */
+static void test_a_dead_editors_room_that_cannot_be_dropped_keeps_its_record_and_says_only_what_happened(void)
+{
+	WpeContainRoom r;
+	char back[PATH_MAX], rec[PATH_MAX], dir[PATH_MAX], state[PATH_MAX], other[PATH_MAX];
+	struct dirent *e;
+	DIR *d;
+	char *notes;
+
+	chk("a room is made", wpe_contain_room_make(&r, WPE_ROOM_START), 0);
+	snprintf(back, sizeof back, "%s", r.path);
+	room_fill(&r);
+	snprintf(state, sizeof state, "%s/state", root);
+	snprintf(dir, sizeof dir, "%s/ai-watch", state);
+	snprintf(other, sizeof other, "%s/other-state3", root);
+	rec[0] = '\0';
+	d = opendir(dir);
+	while (d && (e = readdir(d)) != NULL)
+		if (strncmp(e->d_name, "room-", 5) == 0)
+			test_path_join(rec, sizeof rec, dir, e->d_name);
+	if (d)
+		closedir(d);
+	chk_true("its record is there", rec[0] != '\0');
+	if (rec[0] == '\0') {
+		wpe_contain_room_drop(&r);
+		return;
+	}
+	jfile_set(rec, "pid", "2147483646");
+	mk_dir(other);
+	wpe_contain_drop_bound_set(BOUND_LOW);
+	wpe_contain_state_set(other);
+	wpe_contain_state_set(state);
+	wpe_contain_journals_replay();
+	chk_true("the room that could not be emptied stands", !gone(back));
+	chk_true("its record stands for a later start", !gone(rec));
+	notes = wpe_contain_notes_take();
+	chk_true("the line says it could not be removed", notes != NULL && strstr(notes, "could not be removed") != NULL);
+	chk_true("and never that it was removed", notes == NULL || strstr(notes, "was removed") == NULL);
+	free(notes);
+	wpe_contain_drop_bound_set(0);
+	wpe_contain_state_set(other);
+	wpe_contain_state_set(state);
+	wpe_contain_journals_replay();
+	chk_true("a later start drops it", gone(back));
+	chk_true("with its record", gone(rec));
+	notes = wpe_contain_notes_take();
+	chk_true("and says it was removed", notes != NULL && strstr(notes, "was removed") != NULL);
+	free(notes);
+	wpe_contain_room_drop(&r);
+	rmdir(other);
+}
+
+/* @scenario SC-ai-contain-d185-r38-nested */
+static void test_a_start_inside_a_replay_does_not_take_the_room_of_the_start_that_ran_it(void)
+{
+	WpeContainRoom outer;
+	WpeChildSpec spec;
+	char *argv[4], state[PATH_MAX], other[PATH_MAX], dir[PATH_MAX], rec[PATH_MAX], head[256], boot[WPE_JOURNAL_BOOT_MAX], text[512];
+	char out[OUT_MAX];
+	Run first;
+	int rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(hook_ws, sizeof hook_ws, "%s/ws", root);
+	snprintf(state, sizeof state, "%s/state", root);
+	snprintf(other, sizeof other, "%s/other-state2", root);
+	snprintf(dir, sizeof dir, "%s/ai-watch", state);
+	test_path_join(rec, sizeof rec, dir, "rtst-2147483646-1");
+	wpe_journal_boot_id(boot, sizeof boot);
+	snprintf(head, sizeof head, "XWPE-JOURNAL rtst 1\nowner 2147483646 1 %s\n", boot);
+	snprintf(text, sizeof text, "%sEND 2\n", head);
+	mk_dir(other);
+	wpe_journal_kind("rtst", nested_replay);
+	jfile_write(rec, text, strlen(text));
+	wpe_contain_state_set(other);
+	wpe_contain_state_set(state);                /* the records are looked at again, by the next start */
+	nested_rc = 1;
+	nested_calls = 0;
+	chk("an outer room is made", wpe_contain_room_make(&outer, WPE_ROOM_START), 0);
+	memset(&first, 0, sizeof first);
+	spec_sh(&spec, argv, "echo outer", hook_ws);
+	reset_notes();
+	wpe_contain_start_gives(&outer, NULL);
+	rc = wpe_contain_start(&wpe_contain_git, &spec, &first.c, on_ended, &first);
+	wpe_contain_start_gives(NULL, NULL);
+	chk("the replay ran inside the outer start", nested_calls, 1);
+	chk("the outer start, whose replay started a git of its own, still got its room", rc, 0);
+	chk("and the nested start got its own", nested_rc, 0);
+	if (rc == 0) {
+		wait_for_end(&first, "the outer start");
+		read_all(&first, out, sizeof out);
+	}
+	wpe_contain_room_drop(&outer);
+	wpe_contain_room_drop(&nested_room);
+	unlink(rec);
+	rmdir(other);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
+/* @scenario SC-ai-contain-d185-links */
+static void test_the_drop_never_follows_a_link_out_of_the_room(void)
+{
+	WpeContainRoom r;
+	char victim[PATH_MAX], keep[PATH_MAX], link[PATH_MAX], back[PATH_MAX];
+
+	snprintf(victim, sizeof victim, "%s/victim", root);
+	mk_dir(victim);
+	snprintf(keep, sizeof keep, "%s/keep", victim);
+	mk_file(keep, "mine");
+	chk("a room is made", wpe_contain_room_make(&r, WPE_ROOM_START), 0);
+	wpe_contain_room_out(&r, "to-victim", link, sizeof link);
+	if (symlink(victim, link) != 0)
+		printf("FAIL: symlink: %s\n", strerror(errno));
+	snprintf(back, sizeof back, "%s", r.path);
+	wpe_contain_room_drop(&r);
+	chk_true("the room is gone", gone(back));
+	chk_true("what its link led to is untouched", !gone(keep));
+	unlink(keep);
+	rmdir(victim);
+}
+
+/* @scenario SC-ai-contain-d185-time */
+static void test_the_drop_of_ten_thousand_files_is_quick(void)
+{
+	WpeContainRoom r;
+	char folder[PATH_MAX], file[PATH_MAX + 32], back[PATH_MAX];
+	struct timespec t0, t1;
+	long ms;
+	int i;
+
+	chk("a room is made", wpe_contain_room_make(&r, WPE_ROOM_START), 0);
+	wpe_contain_room_out(&r, "copy", folder, sizeof folder);
+	mk_dir(folder);
+	for (i = 0; i < 10000; i++) {
+		FILE *fp;
+
+		snprintf(file, sizeof file, "%s/f%05d", folder, i);
+		fp = fopen(file, "w");
+		if (fp) {
+			fputs("x", fp);
+			fclose(fp);
+		}
+	}
+	snprintf(back, sizeof back, "%s", r.path);
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	wpe_contain_room_drop(&r);
+	clock_gettime(CLOCK_MONOTONIC, &t1);
+	ms = (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+	printf("note: the drop of a room with 10000 files took %ld ms\n", ms);
+	chk_true("the room with ten thousand files is gone", gone(back));
+	chk_true("and it took under a second", ms < 1000);
+}
+
+/* @scenario SC-ai-contain-d185-time */
+static void test_a_room_costs_little_per_start(void)
+{
+	WpeContainRoom r;
+	struct timespec t0, t1;
+	double per;
+	int i, n = 100;
+
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	for (i = 0; i < n; i++) {
+		if (wpe_contain_room_make(&r, WPE_ROOM_START) != 0) {
+			printf("FAIL: a room is made, round %d\n", i);
+			return;
+		}
+		wpe_contain_room_drop(&r);
+	}
+	clock_gettime(CLOCK_MONOTONIC, &t1);
+	per = ((double)(t1.tv_sec - t0.tv_sec) * 1000.0 + (double)(t1.tv_nsec - t0.tv_nsec) / 1e6) / n;
+	printf("note: a room with its record costs %.2f ms to make and drop\n", per);
+	chk_true("a room costs under 100 ms per start", per < 100.0);
+}
+
+/* @scenario SC-ai-contain-d185-replay */
+static void test_the_room_of_an_editor_that_is_gone_is_dropped_by_the_next_one(void)
+{
+	WpeContainRoom r;
+	char back[PATH_MAX], rec[PATH_MAX], dir[PATH_MAX], state[PATH_MAX], other[PATH_MAX];
+	struct dirent *e;
+	DIR *d;
+	char *said;
+
+	chk("a room is made", wpe_contain_room_make(&r, WPE_ROOM_START), 0);
+	snprintf(back, sizeof back, "%s", r.path);
+	snprintf(state, sizeof state, "%s/state", root);
+	snprintf(dir, sizeof dir, "%s/ai-watch", state);
+	rec[0] = '\0';
+	d = opendir(dir);
+	while (d && (e = readdir(d)) != NULL)
+		if (strncmp(e->d_name, "room-", 5) == 0)
+			test_path_join(rec, sizeof rec, dir, e->d_name);
+	if (d)
+		closedir(d);
+	chk_true("its record is there", rec[0] != '\0');
+	if (rec[0] == '\0') {
+		wpe_contain_room_drop(&r);
+		return;
+	}
+	wpe_contain_state_set(state);
+	wpe_contain_journals_replay();
+	chk_true("an editor that runs leaves the room of its own alone", !gone(back));
+	jfile_set(rec, "pid", "2147483646");
+	snprintf(other, sizeof other, "%s/other-state", root);
+	mk_dir(other);
+	wpe_contain_state_set(other);
+	wpe_contain_state_set(state);                /* another state folder and back: its records are looked at again */
+	wpe_contain_journals_replay();
+	chk_true("the room of an editor that is gone is dropped", gone(back));
+	chk_true("with its record", gone(rec));
+	said = wpe_contain_notes_take();
+	chk_true("and one line says so", said != NULL && strstr(said, "private copy") != NULL);
+	free(said);
+	wpe_contain_room_drop(&r);                   /* the table still holds it: nothing is left to remove */
+	rmdir(other);
+}
+
+/* @scenario SC-ai-contain-d185-c-stream-digest */
+static void test_a_digest_made_in_steps_is_the_digest_made_at_once(void)
+{
+	static const char msg[] = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+	char whole[WPE_RUNHASH_HEX], steps[WPE_RUNHASH_HEX];
+	WpeRunHashStream s;
+	size_t cut, n = sizeof msg - 1;
+
+	wpe_runhash_sha256_hex(msg, n, whole);
+	for (cut = 0; cut <= n; cut += 7) {
+		wpe_runhash_stream_begin(&s);
+		wpe_runhash_stream_add(&s, msg, cut);
+		wpe_runhash_stream_add(&s, msg + cut, n - cut);
+		wpe_runhash_stream_hex(&s, steps);
+		chk_true("a digest cut in two is the same digest", strcmp(whole, steps) == 0);
+	}
+	wpe_runhash_stream_begin(&s);
+	wpe_runhash_stream_hex(&s, steps);
+	chk_true("the digest of nothing", !strcmp(steps, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+}
+
+/** What a staged file holds: the bytes of @rel below the room's `in/`, "" when it is not there. */
+static void staged_text(const WpeContainRoom *r, const char *rel, char *buf, size_t n)
+{
+	char in[PATH_MAX], path[PATH_MAX];
+	FILE *fp;
+	size_t got;
+
+	buf[0] = '\0';
+	wpe_contain_room_in(r, "", in, sizeof in);
+	snprintf(path, sizeof path, "%s/%s", in, rel);
+	fp = fopen(path, "r");
+	if (!fp)
+		return;
+	got = fread(buf, 1, n - 1, fp);
+	buf[got] = '\0';
+	fclose(fp);
+}
+
+/* @scenario SC-ai-contain-d185-stage-entries */
+static void test_the_stage_of_a_held_room_is_written_below_folder_descriptors(void)
+{
+	WpeContainRoom held, start;
+	char in[PATH_MAX], path[PATH_MAX], back[256], target[PATH_MAX], src[PATH_MAX];
+	struct stat st;
+	int dirfd, other, from;
+
+	snprintf(src, sizeof src, "%s/stage-src", root);
+	mk_file(src, "copied bytes\n");
+	chk("a held room is made", wpe_contain_room_make(&held, WPE_ROOM_HELD), 0);
+	wpe_contain_room_in(&held, "", in, sizeof in);
+	chk("a folder three deep is made", wpe_contain_room_in_dir(&held, "tree/a/b/c", &dirfd), 0);
+	from = open(src, O_RDONLY);
+	chk("a file is copied into it from a descriptor", wpe_contain_room_in_copy(&held, dirfd, "x.c", from, 0644), 0);
+	close(from);
+	staged_text(&held, "tree/a/b/c/x.c", back, sizeof back);
+	chk_true("with the bytes it was given", strcmp(back, "copied bytes\n") == 0);
+	snprintf(path, sizeof path, "%s/tree/a/b/c/x.c", in);
+	chk_true("and a checkout's mode", lstat(path, &st) == 0 && (st.st_mode & 0777) == 0644);
+	snprintf(path, sizeof path, "%s/tree/a/b", in);
+	chk_true("the folders on the way are 0755", lstat(path, &st) == 0 && (st.st_mode & 0777) == 0755);
+	from = open(src, O_RDONLY);
+	chk("a name that exists is refused", wpe_contain_room_in_copy(&held, dirfd, "x.c", from, 0644), -1);
+	close(from);
+	chk("a text replaces a file whole", wpe_contain_room_in_put(&held, dirfd, "x.c", "new\0text", 8, 0755), 0);
+	snprintf(path, sizeof path, "%s/tree/a/b/c/x.c", in);
+	chk_true("with the executable mode it was given", lstat(path, &st) == 0 && (st.st_mode & 0777) == 0755 && st.st_size == 8);
+	chk("a link is made as a link", wpe_contain_room_in_link(&held, dirfd, "l", "x.c"), 0);
+	snprintf(path, sizeof path, "%s/tree/a/b/c/l", in);
+	chk_true("and stays one", lstat(path, &st) == 0 && S_ISLNK(st.st_mode) && readlink(path, target, sizeof target) == 3);
+	chk("a link that exists is refused", wpe_contain_room_in_link(&held, dirfd, "l", "y"), -1);
+	chk("a name with a slash is no name", wpe_contain_room_in_link(&held, dirfd, "a/b", "y"), -1);
+	close(dirfd);
+	chk("a dot-dot is refused", wpe_contain_room_in_dir(&held, "tree/../x", &other), -1);
+	chk("so is an absolute path", wpe_contain_room_in_dir(&held, "/tmp", &other), -1);
+	chk("so is an empty component", wpe_contain_room_in_dir(&held, "tree//x", &other), -1);
+	chk("and a trailing slash", wpe_contain_room_in_dir(&held, "tree/x/", &other), -1);
+	snprintf(path, sizeof path, "%s/evil", in);
+	if (symlink("/var/tmp", path) != 0)
+		printf("FAIL: symlink: %s\n", strerror(errno));
+	chk("a link planted on the way is refused, never followed", wpe_contain_room_in_dir(&held, "evil/x", &other), -1);
+	chk_true("and nothing is made beyond it", access("/var/tmp/x", F_OK) != 0);
+	chk("the root of in/ is a folder to open", wpe_contain_room_in_dir(&held, "", &other), 0);
+	close(other);
+	wpe_contain_room_drop(&held);
+	chk("a start room is not a stage", wpe_contain_room_make(&start, WPE_ROOM_START), 0);
+	chk("no folder", wpe_contain_room_in_dir(&start, "tree", &other), -1);
+	chk("no text", wpe_contain_room_in_put(&start, 0, "x", "x", 1, 0644), -1);
+	wpe_contain_room_drop(&start);
+}
+
 int main(int argc, char **argv)
 {
 	char self[PATH_MAX];
@@ -1372,6 +3737,11 @@ int main(int argc, char **argv)
 	wpe_child_reap_install();
 	wpe_child_say_set(on_say);
 	wpe_child_trace_set(on_trace);
+	/* the rows of the environment, the limits and the gate are about what a
+	   command is given on any system: they run on one that cannot give
+	   namespaces, so they hold on a host that can and on one that cannot.  The
+	   rows of the sandbox itself lift the seam. */
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
 	make_root();
 	{
 		char ws[PATH_MAX], bin[PATH_MAX], tools[PATH_MAX], prog[PATH_MAX];
@@ -1386,15 +3756,22 @@ int main(int argc, char **argv)
 		make_program(prog);
 		snprintf(prog, sizeof prog, "%s/ws/bin/%s", root, NOTE_NAME);
 		make_program(prog);
+		snprintf(prog, sizeof prog, "%s/state", root);      /* where a run's record and what is set aside go */
+		make_dir(prog);
+		wpe_contain_state_set(prog);
+		wpe_run_dir_set(root);              /* the run folder of this test: the rooms of the editor's git start under it */
 	}
 
 	test_a_command_gets_a_built_environment_not_the_editors();
 	test_an_engine_keeps_its_own_login_and_no_other();
 	test_the_users_lists_add_names_but_never_a_key_or_a_preload();
 	test_only_a_commit_signed_with_ssh_keeps_the_agent_socket();
+	test_the_hooks_profiles_have_no_network_whatever_the_web_switch_says();
 	test_the_test_seam_keeps_a_prefix_but_never_one_that_would_pass_a_key();
 	test_a_prefix_that_does_not_fit_the_report_is_left_out_whole();
 	test_a_path_drops_the_entries_a_hostile_folder_could_use();
+	test_no_git_of_the_editor_finds_a_program_in_a_folder_a_command_can_write();
+	test_the_pinned_git_is_judged_again_at_every_call();
 	test_a_program_is_found_in_the_parent_along_the_safe_path();
 	test_the_file_size_limit_reads_its_text();
 	test_the_report_says_what_is_held_and_the_header_word_follows();
@@ -1411,9 +3788,54 @@ int main(int argc, char **argv)
 	test_a_folder_with_a_space_is_one_folder_in_the_allow_list();
 	test_a_name_cut_short_never_keeps_the_variable_it_begins_with();
 	test_a_workspace_no_system_could_open_refuses_the_start();
+	test_the_wrapper_vector_has_the_one_bind_order_the_masks_need();
+	test_a_workspace_that_is_the_home_still_has_its_masks_after_the_workspace();
+	test_a_place_is_bound_once_and_a_link_name_is_made_after_the_masks();
+	test_the_scan_finds_every_git_entry_a_workspace_holds();
+	test_the_scan_has_no_depth_limit_sees_the_root_and_names_reftable();
+	test_the_review_marks_what_your_tools_run();
+	test_the_facts_git_gave_name_what_it_reads_and_runs();
+	test_the_answer_kept_for_a_workspace_goes_stale_with_its_config_files();
+	test_the_names_the_edit_tool_asks_about_are_entries_of_the_review_table();
+	test_the_hash_record_judges_a_file_by_what_is_in_it();
+	test_the_open_network_runs_bwrap_inside_pasta_with_the_blackholes();
+	test_the_system_answers_for_the_seam_and_keeps_its_answer();
+	test_the_header_word_flash_and_notice_follow_what_is_held();
+	test_git_is_told_no_hook_and_where_its_repository_is();
+	test_a_command_in_a_sandbox_ends_as_it_did_without_one();
+	test_one_writable_view_runs_at_a_time();
+	test_the_watchs_own_git_run_starts_inside_the_look_and_the_look_runs_once();
+	test_the_commit_form_is_never_covered_by_the_watchs_token();
+	test_the_journal_is_written_whole_and_its_editor_is_known_by_pid_start_and_boot();
+	test_a_journal_that_is_not_whole_is_said_and_nothing_moves();
+	test_the_temporary_journal_of_an_editor_that_is_gone_is_removed_and_one_that_runs_is_left();
+	test_each_bad_view_of_a_git_start_is_refused_with_its_own_word();
+	test_a_room_has_its_three_parts_a_record_and_a_drop();
+	test_a_sealed_room_is_a_store_and_its_layers_are_gone();
+	test_the_drop_gives_the_user_the_bits_of_every_folder_of_the_users_own_below_the_room();
+	test_a_busy_rooms_drop_is_deferred_and_its_seal_refused();
+	test_a_room_is_free_when_its_start_was_reaped_by_the_callers_own_wait();
+	test_a_room_whose_start_did_not_start_is_free_to_drop();
+	test_a_room_past_the_bound_stays_and_does_not_use_up_a_place_in_the_table();
+	test_a_dead_editors_room_that_cannot_be_dropped_keeps_its_record_and_says_only_what_happened();
+	test_the_drop_never_follows_a_link_out_of_the_room();
+	test_the_drop_of_ten_thousand_files_is_quick();
+	test_a_room_costs_little_per_start();
+	test_the_room_of_an_editor_that_is_gone_is_dropped_by_the_next_one();
+	test_a_start_inside_a_replay_does_not_take_the_room_of_the_start_that_ran_it();
+	test_the_todo_words_that_write_a_ref_name_only_a_branch();
+	test_the_list_of_branches_a_rebase_moves_names_only_branches();
+	test_the_labels_of_a_rebase_are_let_through_only_while_one_is_on();
+	test_a_view_that_shows_the_state_folder_is_refused_and_git_work_needs_one();
+	test_the_report_says_whether_git_may_write();
+	test_a_digest_made_in_steps_is_the_digest_made_at_once();
+	test_the_stage_of_a_held_room_is_written_below_folder_descriptors();
+	test_the_polite_end_reaches_the_command_and_the_kill_ends_the_sandbox();
+	test_a_command_sees_the_workspace_and_not_the_machines_tmp_or_home();
 	test_a_lower_inherited_hard_limit_is_kept_not_raised();   /* last: the limit cannot be raised again */
 
 	drop_root();
+	fails += test_dir_failures;
 	if (fails) {
 		printf("%d failure(s)\n", fails);
 		return 1;

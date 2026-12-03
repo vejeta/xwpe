@@ -1,0 +1,667 @@
+/* we_journal.c -- the records of an editor that ends without its end.  See we_journal.h. */
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+
+#include "we_child.h"
+#include "we_fmt.h"
+#include "we_journal.h"
+#include "we_path.h"
+#include "we_read.h"
+#include "we_write.h"
+
+#define JOURNAL_READ_WHAT     "journal"
+#define JOURNAL_PROC_WHAT     "process record"
+#define JOURNAL_BOOT_FILE     "/proc/sys/kernel/random/boot_id"
+#define JOURNAL_PROC_STAT_MAX 1023     /* the start time is in the first line; the rest of a longer record is cut */
+#define JOURNAL_WHY_NOT_YOURS "it is not a file of yours that only you can write"
+#define JOURNAL_HEAD_LINES    2
+#define JOURNAL_LEGACY_LINES  4                /* the older head: its name, then pid, start and boot */
+#define JOURNAL_LEGACY_BOOT_TAG "boot"
+#define JOURNAL_WORDS_MAX     8
+#define JOURNAL_LEFTOVER_NOTE "A temporary journal left by an editor that ended was removed."
+#define JOURNAL_UNUSABLE_FMT  "[AI] a record left by an editor that ended could not be used (%s) and was removed."
+#define JOURNAL_SIDE_LEFT_FMT "[AI] a folder of a record left by an editor that ended holds more than the record's files: %s"
+
+typedef struct {
+ char kind[WPE_JOURNAL_KIND_MAX];
+ WpeJournalReplay replay;
+} JournalKind;
+
+static JournalKind journal_kinds[WPE_JOURNAL_KINDS_MAX];
+static size_t journal_nkinds;
+
+/** wpe_journal_write_whole - See we_journal.h. */
+int wpe_journal_write_whole(const char *path, const char *text, size_t len)
+{
+ WpeWriteOutcome o;
+
+ return wpe_write_record(path, text, len, &o);
+}
+
+/** journal_why_not_read - The words for a record the read owner refused. */
+static const char *journal_why_not_read(const WpeReadOutcome *o)
+{
+ switch (o->why) {
+ case WPE_READ_TOO_LARGE:
+  return "it is larger than the editor reads";
+ case WPE_READ_NO_MEMORY:
+  return "there was no memory to read it";
+ case WPE_READ_NOT_A_FILE:
+ case WPE_READ_IS_A_LINK:
+  return JOURNAL_WHY_NOT_YOURS;
+ default:
+  return "it could not be opened";
+ }
+}
+
+/** wpe_journal_read - See we_journal.h. */
+int wpe_journal_read(const char *path, char **text, size_t *len, const char **why)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER_BOUNDED(JOURNAL_READ_WHAT, WPE_JOURNAL_MAX);
+ WpeReadOutcome o;
+ char *buf = wpe_read_text(path, &ask, len, &o);
+
+ *text = NULL;
+ if (!buf) {
+  *why = journal_why_not_read(&o);
+  return -1;
+ }
+ if (o.uid != getuid() || (o.mode & 022)) {
+  free(buf);
+  *why = JOURNAL_WHY_NOT_YOURS;
+  return -1;
+ }
+ if (*len == 0) {
+  free(buf);
+  *why = "it is empty";
+  return -1;
+ }
+ *text = buf;
+ return 0;
+}
+
+/** wpe_journal_boot_id - The kernel's id of this boot, or "" when it cannot be read. */
+void wpe_journal_boot_id(char *out, size_t n)
+{
+ WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT(JOURNAL_PROC_WHAT, WPE_JOURNAL_BOOT_MAX - 1);
+ WpeReadOutcome o;
+ size_t got = 0;
+ char *text;
+
+ out[0] = '\0';
+ text = wpe_read_text(JOURNAL_BOOT_FILE, &ask, &got, &o);
+ if (!text)
+  return;
+ got = strnlen(text, n - 1);
+ memcpy(out, text, got);
+ out[got] = '\0';
+ free(text);
+ out[strcspn(out, "\r\n")] = '\0';
+}
+
+/** wpe_journal_proc_start - The start time of a process, in clock ticks since the boot; 0 when it cannot be read. */
+unsigned long long wpe_journal_proc_start(long pid)
+{
+ WpeReadAsk ask = WPE_READ_ASK_NAMED_CUT(JOURNAL_PROC_WHAT, JOURNAL_PROC_STAT_MAX);
+ WpeReadOutcome o;
+ char path[WPE_PATH_SIZE], *buf, *p;
+ unsigned long long start = 0;
+ size_t got = 0;
+ int field;
+
+ if (WPE_FMT_WHOLE(path, "/proc/%ld/stat", pid) != WPE_FMT_OK)
+  return 0;
+ buf = wpe_read_text(path, &ask, &got, &o);
+ if (!buf)
+  return 0;
+ p = got > 0 ? strrchr(buf, ')') : NULL;
+ if (p) {
+  p++;
+  for (field = 3; field < 22 && p; field++)       /* the fields after the name start at the third */
+   p = *p ? strchr(p + 1, ' ') : NULL;
+  if (p)
+   start = strtoull(p, NULL, 10);
+ }
+ free(buf);
+ return start;
+}
+
+/** wpe_journal_owner_put - See we_journal.h. */
+void wpe_journal_owner_put(char *line, size_t n)
+{
+ char boot[WPE_JOURNAL_BOOT_MAX], word[WPE_JOURNAL_BOOT_MAX * 3];
+
+ wpe_journal_boot_id(boot, sizeof boot);
+ if (wpe_journal_word_put(word, sizeof word, boot, strlen(boot)) == 0)
+  word[0] = '\0';
+ if (wpe_fmt_whole(line, n, WPE_JOURNAL_OWNER_TAG " %llu %llu %s", (unsigned long long)getpid(),
+                    wpe_journal_proc_start((long)getpid()), word) != WPE_FMT_OK && n > 0)
+  line[0] = '\0';
+}
+
+/** wpe_journal_owner_alive - See we_journal.h. */
+int wpe_journal_owner_alive(unsigned long long pid, unsigned long long start, const char *boot)
+{
+ char now[WPE_JOURNAL_BOOT_MAX];
+ unsigned long long running;
+
+ wpe_journal_boot_id(now, sizeof now);
+ if (boot[0] && now[0] && strcmp(boot, now) != 0)
+  return 0;
+ if (pid > 0x7fffffffULL || !wpe_child_process_exists((long long)pid))
+  return 0;
+ running = start ? wpe_journal_proc_start((long)pid) : 0;
+ return !(running != 0 && running != start);
+}
+
+/** wpe_journal_u - See we_journal.h. */
+int wpe_journal_u(const char *s, unsigned long long *out)
+{
+ unsigned long long v = 0;
+
+ if (!*s)
+  return -1;
+ for (; *s; s++) {
+  if (*s < '0' || *s > '9' || v > (~0ULL - 9) / 10)
+   return -1;
+  v = v * 10 + (unsigned long long)(*s - '0');
+ }
+ *out = v;
+ return 0;
+}
+
+/** journal_hexval - The value of one hex digit, or -1. */
+static int journal_hexval(char c)
+{
+ if (c >= '0' && c <= '9')
+  return c - '0';
+ if (c >= 'A' && c <= 'F')
+  return c - 'A' + 10;
+ return -1;
+}
+
+/** wpe_journal_byte_plain - May this byte stand as it is in a word? */
+int wpe_journal_byte_plain(unsigned char c)
+{
+ return c > 0x20 && c < 0x7f && c != '%' && c != '!' && c != '~';
+}
+
+/** wpe_journal_word_put - See we_journal.h. */
+size_t wpe_journal_word_put(char *out, size_t n, const char *s, size_t len)
+{
+ static const char hex[] = "0123456789ABCDEF";
+ size_t i, used = 0;
+
+ if (len == 0) {
+  if (n < 2)
+   return 0;
+  out[0] = '%';
+  out[1] = '\0';
+  return 1;
+ }
+ for (i = 0; i < len; i++) {
+  unsigned char c = (unsigned char)s[i];
+  size_t take = wpe_journal_byte_plain(c) ? 1 : 3;
+
+  if (used + take + 1 > n)
+   return 0;
+  if (take == 1) {
+   out[used++] = (char)c;
+  } else {
+   out[used++] = '%';
+   out[used++] = hex[c >> 4];
+   out[used++] = hex[c & 15];
+  }
+ }
+ out[used] = '\0';
+ return used;
+}
+
+/** wpe_journal_word_decode - See we_journal.h. */
+size_t wpe_journal_word_decode(char *s)
+{
+ size_t in = 0, out = 0;
+
+ if (strcmp(s, "%") == 0) {
+  s[0] = '\0';
+  return 0;
+ }
+ while (s[in]) {
+  if (s[in] == '%') {
+   int hi = journal_hexval(s[in + 1]), lo = hi < 0 ? -1 : journal_hexval(s[in + 2]);
+
+   if (hi < 0 || lo < 0)
+    return (size_t)-1;
+   s[out++] = (char)(hi * 16 + lo);
+   in += 3;
+  } else {
+   s[out++] = s[in++];
+  }
+ }
+ s[out] = '\0';
+ return out;
+}
+
+/** wpe_journal_split - See we_journal.h. */
+size_t wpe_journal_split(char *line, char **word, size_t max)
+{
+ size_t n = 0;
+
+ for (;;) {
+  if (n == max || *line == ' ' || *line == '\0')
+   return 0;
+  word[n++] = line;
+  line = strchr(line, ' ');
+  if (!line)
+   return n;
+  *line++ = '\0';
+ }
+}
+
+/**
+ * journal_head_lines - Copy the first @count lines of a record, each cut at its newline.
+ * @text: the record; @line: receives the lines (each WPE_JOURNAL_OWNER_MAX bytes); @count: how many.
+ * Return: 1 when all of them are there and fit, else 0.
+ */
+static int journal_head_lines(const char *text, char (*line)[WPE_JOURNAL_OWNER_MAX], size_t count)
+{
+ size_t i, l;
+ const char *nl;
+
+ for (i = 0; i < count; i++) {
+  nl = strchr(text, '\n');
+  if (!nl)
+   return 0;
+  l = (size_t)(nl - text);
+  if (l >= WPE_JOURNAL_OWNER_MAX)
+   return 0;
+  memcpy(line[i], text, l);
+  line[i][l] = '\0';
+  text = nl + 1;
+ }
+ return 1;
+}
+
+/** journal_kind_word - Is @w a kind's name: lower-case letters and digits only? */
+static int journal_kind_word(const char *w)
+{
+ size_t i, l = strlen(w);
+
+ if (l == 0 || l >= WPE_JOURNAL_KIND_MAX)
+  return 0;
+ for (i = 0; i < l; i++)
+  if (!((w[i] >= 'a' && w[i] <= 'z') || (w[i] >= '0' && w[i] <= '9')))
+   return 0;
+ return 1;
+}
+
+/** journal_parse_first - Take the kind and version from "XWPE-JOURNAL <kind> <version>". */
+static int journal_parse_first(char *line, char *kind, size_t kn, unsigned long *version)
+{
+ char *w[JOURNAL_WORDS_MAX];
+ unsigned long long v;
+
+ if (wpe_journal_split(line, w, JOURNAL_WORDS_MAX) != 3 || strcmp(w[0], WPE_JOURNAL_MAGIC) != 0 ||
+     !journal_kind_word(w[1]) || wpe_journal_u(w[2], &v) != 0 || strlen(w[1]) >= kn)
+  return 0;
+ memcpy(kind, w[1], strlen(w[1]) + 1);
+ *version = (unsigned long)v;
+ return 1;
+}
+
+/** journal_parse_owner - Take pid, start and boot from "owner <pid> <start> <boot>". */
+static int journal_parse_owner(char *line, unsigned long long *pid, unsigned long long *start, char *boot, size_t bn)
+{
+ char *w[JOURNAL_WORDS_MAX];
+
+ if (wpe_journal_split(line, w, JOURNAL_WORDS_MAX) != 4 || strcmp(w[0], WPE_JOURNAL_OWNER_TAG) != 0 ||
+     wpe_journal_u(w[1], pid) != 0 || wpe_journal_u(w[2], start) != 0 || wpe_journal_word_decode(w[3]) == (size_t)-1 ||
+     strlen(w[3]) >= bn)
+  return 0;
+ memcpy(boot, w[3], strlen(w[3]) + 1);
+ return 1;
+}
+
+/** journal_legacy_number - Take @value from a line "<tag> <decimal>" of the older head. */
+static int journal_legacy_number(char *line, const char *tag, unsigned long long *value)
+{
+ char *w[JOURNAL_WORDS_MAX];
+
+ return wpe_journal_split(line, w, JOURNAL_WORDS_MAX) == 2 && strcmp(w[0], tag) == 0 &&
+        wpe_journal_u(w[1], value) == 0;
+}
+
+/** journal_legacy_boot - Take the boot word from the older head's line "boot <word>". */
+static int journal_legacy_boot(char *line, char *boot, size_t bn)
+{
+ char *w[JOURNAL_WORDS_MAX];
+
+ if (wpe_journal_split(line, w, JOURNAL_WORDS_MAX) != 2 || strcmp(w[0], JOURNAL_LEGACY_BOOT_TAG) != 0 ||
+     wpe_journal_word_decode(w[1]) == (size_t)-1 || strlen(w[1]) >= bn)
+  return 0;
+ memcpy(boot, w[1], strlen(w[1]) + 1);
+ return 1;
+}
+
+/**
+ * journal_legacy_head - Read the head the watch wrote before the records shared one.
+ * @text: the record; the other arguments as wpe_journal_head.
+ * Return: 1 when it is that head (kind `watch`, version 0), else 0.
+ *
+ * What the user gets: after an upgrade, the journal of an older editor that still runs is
+ * left alone, and the one of an older editor that was killed is replayed, as the editor that
+ * wrote it would have had it replayed.
+ */
+static int journal_legacy_head(const char *text, char *kind, size_t kn, unsigned long *version,
+                               unsigned long long *pid, unsigned long long *start, char *boot, size_t bn)
+{
+ char line[JOURNAL_LEGACY_LINES][WPE_JOURNAL_OWNER_MAX];
+
+ if (!journal_head_lines(text, line, JOURNAL_LEGACY_LINES) || strcmp(line[0], WPE_JOURNAL_LEGACY_MAGIC) != 0 ||
+     sizeof WPE_JOURNAL_LEGACY_KIND > kn || !journal_legacy_number(line[1], "pid", pid) ||
+     !journal_legacy_number(line[2], "start", start) || !journal_legacy_boot(line[3], boot, bn))
+  return 0;
+ memcpy(kind, WPE_JOURNAL_LEGACY_KIND, sizeof WPE_JOURNAL_LEGACY_KIND);
+ *version = 0;
+ return 1;
+}
+
+/** wpe_journal_head - See we_journal.h. */
+int wpe_journal_head(const char *text, char *kind, size_t kn, unsigned long *version,
+                     unsigned long long *pid, unsigned long long *start, char *boot, size_t bn)
+{
+ char line[JOURNAL_HEAD_LINES][WPE_JOURNAL_OWNER_MAX];
+
+ if (journal_head_lines(text, line, JOURNAL_HEAD_LINES) && journal_parse_first(line[0], kind, kn, version) &&
+     journal_parse_owner(line[1], pid, start, boot, bn))
+  return 1;
+ return journal_legacy_head(text, kind, kn, version, pid, start, boot, bn);
+}
+
+/** wpe_journal_text_alive - See we_journal.h. */
+int wpe_journal_text_alive(const char *text)
+{
+ char kind[WPE_JOURNAL_KIND_MAX], boot[WPE_JOURNAL_BOOT_MAX];
+ unsigned long version;
+ unsigned long long pid, start;
+
+ if (!wpe_journal_head(text, kind, sizeof kind, &version, &pid, &start, boot, sizeof boot))
+  return 0;
+ return wpe_journal_owner_alive(pid, start, boot);
+}
+
+/** wpe_journal_kind - See we_journal.h. */
+int wpe_journal_kind(const char *kind, WpeJournalReplay replay)
+{
+ size_t i;
+
+ if (!journal_kind_word(kind))
+  return -1;
+ for (i = 0; i < journal_nkinds; i++)
+  if (strcmp(journal_kinds[i].kind, kind) == 0) {
+   journal_kinds[i].replay = replay;
+   return 0;
+  }
+ if (journal_nkinds == WPE_JOURNAL_KINDS_MAX)
+  return -1;
+ memcpy(journal_kinds[journal_nkinds].kind, kind, strlen(kind) + 1);
+ journal_kinds[journal_nkinds].replay = replay;
+ journal_nkinds++;
+ return 0;
+}
+
+/** journal_kind_find - The replay registered for @kind, or NULL. */
+static WpeJournalReplay journal_kind_find(const char *kind)
+{
+ size_t i;
+
+ for (i = 0; i < journal_nkinds; i++)
+  if (strcmp(journal_kinds[i].kind, kind) == 0)
+   return journal_kinds[i].replay;
+ return NULL;
+}
+
+/**
+ * journal_name_pid - The pid in a record's name "<word>-<pid>-<n>" (with the leftover suffix or not).
+ * @name: a directory entry.  Return: 1 and @pid for a name of that shape, else 0.
+ */
+static int journal_name_pid(const char *name, long long *pid)
+{
+ const char *dash = strchr(name, '-'), *p;
+ char *end;
+ long long v;
+
+ if (!dash || dash == name)
+  return 0;
+ for (p = name; p < dash; p++)
+  if (!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9')))
+   return 0;
+ v = strtoll(dash + 1, &end, 10);
+ if (end == dash + 1 || *end != '-' || end[1] < '0' || end[1] > '9')
+  return 0;
+ *pid = v;
+ return 1;
+}
+
+/** wpe_journal_side - See we_journal.h. */
+int wpe_journal_side(const char *path, char *dir, size_t n)
+{
+ return wpe_fmt_whole(dir, n, "%s" WPE_JOURNAL_SIDE_SUFFIX, path) == WPE_FMT_OK ? 0 : -1;
+}
+
+/** wpe_journal_side_make - See we_journal.h. */
+int wpe_journal_side_make(const char *path, char *dir, size_t n)
+{
+ if (wpe_journal_side(path, dir, n) != 0)
+  return -1;
+ return wpe_write_record_folder(dir);
+}
+
+/** wpe_journal_side_put - See we_journal.h. */
+int wpe_journal_side_put(const char *path, unsigned long k, const char *bytes, size_t len)
+{
+ char dir[WPE_PATH_SIZE], file[WPE_PATH_SIZE];
+
+ if (wpe_journal_side(path, dir, sizeof dir) != 0 || WPE_FMT_WHOLE(file, "%s/%lu", dir, k) != WPE_FMT_OK)
+  return -1;
+ return wpe_journal_write_whole(file, bytes, len);
+}
+
+/** wpe_journal_side_get - See we_journal.h. */
+int wpe_journal_side_get(const char *path, unsigned long k, char **bytes, size_t *len)
+{
+ char dir[WPE_PATH_SIZE], file[WPE_PATH_SIZE];
+ const char *why;
+
+ if (wpe_journal_side(path, dir, sizeof dir) != 0 || WPE_FMT_WHOLE(file, "%s/%lu", dir, k) != WPE_FMT_OK)
+  return -1;
+ return wpe_journal_read(file, bytes, len, &why);
+}
+
+/**
+ * journal_side_remove - Take away a side folder: its regular files, then the folder.
+ * @dir: the side folder; @say/@data: where the one line goes when something else is in it.
+ *
+ * Each regular file goes by its name beneath the folder's descriptor, so no link is followed.  Anything
+ * in it that is not a regular file is left, with the folder, and said.
+ */
+static void journal_side_remove(const char *dir, WpeJournalSay say, void *data)
+{
+ struct dirent *e;
+ char line[WPE_PATH_SIZE];
+ int fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC), left = 0;
+ DIR *d = fd >= 0 ? fdopendir(fd) : NULL;
+ struct stat st;
+
+ if (!d) {
+  if (fd >= 0)
+   close(fd);
+  return;
+ }
+ while ((e = readdir(d)) != NULL) {
+  if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+   continue;
+  if (fstatat(fd, e->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode) && unlinkat(fd, e->d_name, 0) == 0)
+   continue;
+  left = 1;
+ }
+ closedir(d);
+ if (left && say && WPE_FMT_SHOWN(line, JOURNAL_SIDE_LEFT_FMT, dir) == WPE_FMT_OK)
+  say(line, data);
+ if (!left)
+  (void)rmdir(dir);
+}
+
+/** journal_remove_with - Remove a record and its side folder, saying what could not go. */
+static void journal_remove_with(const char *path, WpeJournalSay say, void *data)
+{
+ char dir[WPE_PATH_SIZE];
+
+ wpe_write_record_remove(path);
+ if (wpe_journal_side(path, dir, sizeof dir) == 0)
+  journal_side_remove(dir, say, data);
+}
+
+/** wpe_journal_remove - See we_journal.h. */
+void wpe_journal_remove(const char *path)
+{
+ journal_remove_with(path, NULL, NULL);
+}
+
+/**
+ * journal_entry_is_side - Is @name the side folder of a record, "<record name>.d"?
+ * @name: a directory entry; @record: receives the record's name.
+ * Return: 1 and @record when it is, else 0.
+ */
+static int journal_entry_is_side(const char *name, char *record, size_t n)
+{
+ size_t nl = strlen(name), sl = strlen(WPE_JOURNAL_SIDE_SUFFIX);
+ long long pid;
+
+ if (nl <= sl || strcmp(name + nl - sl, WPE_JOURNAL_SIDE_SUFFIX) != 0 || nl - sl >= n)
+  return 0;
+ memcpy(record, name, nl - sl);
+ record[nl - sl] = '\0';
+ return journal_name_pid(record, &pid) && !wpe_write_record_is_leftover(record);
+}
+
+/**
+ * journal_side_take - Look at a side folder the walk met: the record decides, or, with none, its writer.
+ * @folder: the records' folder; @name: the entry; @record: the record's name.
+ *
+ * A side folder whose record is beside it is the record's: the walk steps over it.  One with no record whose
+ * writer's pid is running is being made by a live editor and is left.  Any other is an orphan and goes.
+ */
+static void journal_side_take(const char *folder, const char *name, const char *record, WpeJournalSay say, void *data)
+{
+ char path[WPE_PATH_SIZE], beside[WPE_PATH_SIZE];
+ struct stat st;
+ long long pid = 0;
+
+ if (wpe_path_join(path, sizeof path, folder, name) != 0 || wpe_path_join(beside, sizeof beside, folder, record) != 0)
+  return;
+ if (lstat(beside, &st) == 0)
+  return;
+ if (journal_name_pid(record, &pid) && wpe_child_process_exists(pid))
+  return;
+ journal_side_remove(path, say, data);
+}
+
+/** journal_leftover_remove - Take away what a killed write of a record left, by its path. */
+static void journal_leftover_remove(const char *path, WpeJournalSay say, void *data)
+{
+ wpe_write_record_remove(path);
+ if (say)
+  say(JOURNAL_LEFTOVER_NOTE, data);
+}
+
+/** journal_say_unusable - Say that a record could not be used and was removed. */
+static void journal_say_unusable(const char *why, WpeJournalSay say, void *data)
+{
+ char line[WPE_PATH_SIZE];
+
+ if (say && WPE_FMT_SHOWN(line, JOURNAL_UNUSABLE_FMT, why) == WPE_FMT_OK)
+  say(line, data);
+}
+
+/**
+ * journal_take_one - Look at one record: leave it, replay it, or take it away.
+ * @path: the record.
+ *
+ * What the user gets: a record this editor cannot read at all is said and removed; a whole one it
+ * cannot parse, or of a kind it does not know, is left exactly as it is (a record of a newer or
+ * an older editor is not this one's to destroy); one whose editor still runs is left; any other
+ * is replayed and removed, unless its replay asks for it to be kept.
+ */
+static void journal_take_one(const char *path, WpeJournalSay say, void *data)
+{
+ char kind[WPE_JOURNAL_KIND_MAX], boot[WPE_JOURNAL_BOOT_MAX], *text;
+ unsigned long version;
+ unsigned long long pid, start;
+ const char *why = "";
+ size_t len;
+ WpeJournalReplay replay;
+ int answer;
+
+ if (wpe_journal_read(path, &text, &len, &why) != 0) {
+  journal_say_unusable(why, say, data);
+  wpe_write_record_remove(path);
+  return;
+ }
+ replay = NULL;
+ if (wpe_journal_head(text, kind, sizeof kind, &version, &pid, &start, boot, sizeof boot) &&
+     !wpe_journal_owner_alive(pid, start, boot))
+  replay = journal_kind_find(kind);          /* a live editor's record is its own; no head, no kind: not ours */
+ if (!replay) {
+  free(text);
+  return;
+ }
+ answer = replay(path, text, len, say, data);
+ free(text);
+ if (answer != WPE_JOURNAL_KEEP)
+  journal_remove_with(path, say, data);
+}
+
+/** journal_entry_is_dead_leftover - Is @name the temporary file of a write cut by an editor that is gone? */
+static int journal_entry_is_dead_leftover(const char *name)
+{
+ long long pid;
+
+ return wpe_write_record_is_leftover(name) && journal_name_pid(name, &pid) && !wpe_child_process_exists(pid);
+}
+
+/** wpe_journal_replay_all - See we_journal.h. */
+void wpe_journal_replay_all(const char *folder, WpeJournalSay say, void *data)
+{
+ WpeReadAsk ask = WPE_READ_ASK_FOLDER(JOURNAL_READ_WHAT);
+ WpeReadOutcome o;
+ struct dirent *e;
+ char path[WPE_PATH_SIZE], record[WPE_PATH_SIZE];
+ long long pid;
+ DIR *d = wpe_read_folder(folder, &ask, &o);
+
+ if (!d)
+  return;
+ while ((e = readdir(d)) != NULL) {
+  if (wpe_path_join(path, sizeof path, folder, e->d_name) != 0 || !journal_name_pid(e->d_name, &pid))
+   continue;                                /* what is not named like a record is not ours to touch */
+  if (journal_entry_is_side(e->d_name, record, sizeof record)) {
+   journal_side_take(folder, e->d_name, record, say, data);       /* the record decides; the walk never reads a folder as one */
+   continue;
+  }
+  if (wpe_write_record_is_leftover(e->d_name)) {
+   if (journal_entry_is_dead_leftover(e->d_name))
+    journal_leftover_remove(path, say, data);
+   continue;
+  }
+  journal_take_one(path, say, data);
+ }
+ closedir(d);
+}

@@ -16,6 +16,7 @@ itself wrote into, used to reach past the permission dial:
   every dial, and the box says why.
 """
 import os
+import subprocess
 import time
 
 import pytest
@@ -98,8 +99,10 @@ def test_the_users_own_hook_still_runs_in_a_folder_with_its_own_xwperc(tmp_path)
     """The user's own config sets the hook; the folder's xwperc sets only a
     tab width.  The user's hook runs there as everywhere, and no status line
     complains."""
-    marker = tmp_path / "ownhook"
     ws, home = _project(tmp_path, "[General]\nTab : 3\n")
+    # The hook runs in the sandbox's hook view, which shows the workspace and
+    # nothing else of the user's files for writing: its marker is in the workspace.
+    marker = ws / "ownhook"
     _user_config(home, "[Programming]\nAIEditHook : touch %s\n" % marker)
     first, text = _agent_edit(ws, home, tmp_path)
     assert "return 1;" in text, "the agent's edit did not land:\n" + text
@@ -337,21 +340,95 @@ def test_the_start_folder_stays_protected_after_the_file_manager_moves_the_edito
     assert not target.exists(), "a refused write to the start folder's instructions landed"
 
 
+def _git_env(home):
+    """A git that reads the user's own files only: the HOME the session runs with and nothing else."""
+    env = dict(os.environ, HOME=str(home), GIT_CONFIG_NOSYSTEM="1")
+    env.pop("GIT_CONFIG_GLOBAL", None)
+    env.pop("XDG_CONFIG_HOME", None)
+    return env
+
+
+def _real_repo(ws, home=None):
+    """A repository git itself accepts, at `ws`."""
+    ws.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-q", str(ws)], check=True, env=_git_env(home or ws.parent / "home"),
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _git_set(ws, key, value):
+    """Set a key in the repository's own config."""
+    subprocess.run(["git", "-C", str(ws), "config", key, value], check=True,
+                   env=_git_env(ws.parent / "home"), stdout=subprocess.DEVNULL)
+
+
 # @scenario SC-ai-agent-105
 @pytest.mark.parametrize("rel", [".husky/pre-commit", ".pre-commit-config.yaml",
                                  "tools/hooks/pre-commit"])
 def test_under_auto_a_hook_a_commit_framework_runs_asks(tmp_path, rel):
     """husky's hook folder, pre-commit's config, and the folder the
-    repository's core.hooksPath names (read from .git/config, no git run)
-    make git run a program on the next commit: each auto write asks."""
+    repository's core.hooksPath names (git's own answer to where its hooks
+    are) make git run a program on the next commit: each auto write asks."""
     ws = tmp_path / "ws"
-    (ws / ".git").mkdir(parents=True)
-    (ws / ".git" / "config").write_text("[core]\n\thooksPath = tools/hooks\n")
+    _real_repo(ws)
+    _git_set(ws, "core.hooksPath", "tools/hooks")
     target = ws / rel
     box, txt = _agent_write_from(tmp_path, ws, "t.c", target, "n")
     assert " Write " in box, "no write box under auto for %s:\n%s" % (rel, box)
     assert PROTECTED_WORD in box, "the box does not say why it asks:\n" + box
     assert not target.exists(), "a refused write to %s landed" % rel
+
+
+def _asks_for(tmp_path, ws, rel, why):
+    """The write of `rel` under auto asks, says why, and a refusal keeps it out."""
+    target = ws / rel
+    box, txt = _agent_write_from(tmp_path, ws, "t.c", target, "n")
+    assert " Write " in box, "no write box under auto for %s (%s):\n%s\n%s" % (rel, why, box, txt)
+    assert PROTECTED_WORD in box, "the box does not say why it asks:\n" + box
+    assert not target.exists(), "a refused write to %s landed (%s)" % (rel, why)
+
+
+# @scenario SC-ai-agent-105-hooks-global
+def test_under_auto_a_hooks_folder_the_users_own_gitconfig_names_asks(tmp_path):
+    """core.hooksPath set in ~/.gitconfig, not in the repository: git runs the
+    hooks from that folder, so the edit tool asks, as git itself answers."""
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".gitconfig").write_text("[core]\n\thooksPath = tools/gh\n")
+    ws = tmp_path / "ws"
+    _real_repo(ws, home)
+    _asks_for(tmp_path, ws, "tools/gh/pre-commit", "named by the user's own gitconfig")
+
+
+# @scenario SC-ai-agent-105-hooks-include
+def test_under_auto_a_hooks_folder_an_included_file_names_asks(tmp_path):
+    """core.hooksPath set by a file the repository's config includes."""
+    ws = tmp_path / "ws"
+    _real_repo(ws)
+    (ws / "inc.cfg").write_text("[core]\n\thooksPath = tools/inc\n")
+    _git_set(ws, "include.path", "../inc.cfg")
+    _asks_for(tmp_path, ws, "tools/inc/pre-commit", "named through an include")
+
+
+# @scenario SC-ai-agent-105-hooks-unanswered
+def test_under_auto_a_write_asks_when_git_cannot_say_where_its_hooks_are(tmp_path):
+    """A .git folder git does not accept: git cannot be asked, so every write
+    of the edit tool in that repository asks, never lands unasked."""
+    ws = tmp_path / "ws"
+    (ws / ".git").mkdir(parents=True)
+    _asks_for(tmp_path, ws, "notes.txt", "git could not be asked")
+
+
+# @scenario SC-ai-agent-105-hooks-control
+def test_under_auto_an_ordinary_file_in_a_repository_lands_unasked(tmp_path):
+    """The control: git answers, names no hooks folder around the file, and the
+    write lands with no question."""
+    ws = tmp_path / "ws"
+    _real_repo(ws)
+    _git_set(ws, "core.hooksPath", "tools/hooks")
+    target = ws / "tools" / "build.sh"
+    box, txt = _agent_write_from(tmp_path, ws, "t.c", target, "n")
+    assert " Write " not in box, "an ordinary file asked:\n" + box
+    assert target.exists() and target.read_text() == "planted\n", "the unasked write did not land:\n" + txt
 
 
 # @scenario SC-ai-agent-105

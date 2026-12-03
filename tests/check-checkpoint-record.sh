@@ -115,7 +115,7 @@ WORDS_LAST="ALL changes reverted|no files changed|kept the change|not seen (the 
 E_NAMES="readdir opendir fdopendir scandir nftw ftw fts_open glob wpe_read_folder wpe_read_entry_look wpe_read_entry_kind"
 C_NAMES="is_new ck_before ck_met ck_listed ck_unwatched ck_untracked ck_ignored ck_files"
 GIT_VERBS="ls-files ls-tree show checkout diff stash add commit rev-parse check-ignore update-index"
-ROW_CALLERS="ws_rows_of_verdict ws_rows_of_edit ws_changes_from_gitdiff ws_row_of_unread_git_edit ws_add_change"
+ROW_CALLERS="ws_rows_of_verdict ws_rows_of_edit ws_changes_from_gitdiff ws_row_of_unread_git_edit ws_hash_rows_add ws_add_change"
 CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_object ck_walk_dir ck_is_skipped ck_add_tool_parents ck_verdict_cmp wpe_ckrec_verdict_of"
 CHAR_PP_ALLOWED="ck_dirs ck_mode_paths ck_baks ws_sentences ws_session_grants"
 WORDS="[AI] new file|[AI] removed|[AI] moved|[AI] second name|[AI] new, kept|[AI] replaced|[AI] not readable|not watched:|not seen after|is unseen|the snapshot watches|removed by the run|moved by the run|ALL changes reverted|no files changed|not seen (the pane|kept the change|is new, and it is as large|cannot say what the run did|the review saw|git could not list"
@@ -618,8 +618,8 @@ a_object_scan() {
           grep -qx "$sym" "$WORK/obj.imports" && echo "O: we_ai_ckrec.o imports $sym: the record removes and renames nothing"
         done ;;
       we_ai_ws.o)
-        grep -qx mkstemp "$WORK/obj.imports" ||
-          echo "O: canary: mkstemp not seen in we_ai_ws.o (LTO objects, wrong nm, or an empty object list)"
+        grep -qx realpath "$WORK/obj.imports" ||
+          echo "O: canary: realpath not seen in we_ai_ws.o (LTO objects, wrong nm, or an empty object list)"
         for sym in $A_NAMES; do
           grep -qx "$sym" "$WORK/obj.imports" || continue
           [ "$sym" = unlink ] && grep -q "^we_ai_ws.c|a:[A-Za-z0-9_]*|[1-9]" "$ALLOW" 2> /dev/null && continue
@@ -1064,13 +1064,13 @@ EOF
 }
 emit_obj_ws_clean() { cat <<'EOF'
 #include <stdlib.h>
-int ws_clean(char *t) { return mkstemp(t); }
+int ws_clean(char *t) { return realpath(t, 0) != 0; }
 EOF
 }
 emit_obj_ws_rename() { cat <<'EOF'
 #include <stdio.h>
 #include <stdlib.h>
-int ws_dirty(char *t) { return mkstemp(t) || rename(t, t); }
+int ws_dirty(char *t) { return realpath(t, 0) != 0 || rename(t, t); }
 EOF
 }
 

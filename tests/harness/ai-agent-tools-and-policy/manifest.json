@@ -1082,7 +1082,7 @@
    "id": "SC-ai-agent-63",
    "requirement": "Checkpoint and review",
    "layer": "ncurses",
-   "test": "tests/test_ai_changeset.py::test_a_refused_commit_says_the_files_stay_staged",
+   "test": "tests/test_ai_changeset.py::test_a_refused_commit_stages_nothing_and_says_why",
    "status": "new"
   },
   {

@@ -28,6 +28,7 @@
 #include <termios.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -36,6 +37,7 @@
 
 #include "we_child.h"
 #include "we_childsig.h"
+#include "we_contain_proto.h"
 #include "we_path.h"
 #include "we_fmt.h"
 #include "we_fdloop.h"
@@ -208,6 +210,32 @@ void wpe_child_trace_set(void (*trace)(const char *line))
 }
 
 /**
+ * wpe_child_trace_note - Trace one line of the containment owner through the child owner's trace.
+ * @line: the line.
+ *
+ * Lets a test and a trace file see the life of a private room next to the life of the start it
+ * belongs to, with no second trace of its own.  Nothing happens when no trace is set.
+ */
+void wpe_child_trace_note(const char *line)
+{
+ if (wpe_child_trace_hook)
+  wpe_child_trace_hook(line);
+}
+
+/**
+ * wpe_child_say_note - Say one line of the containment owner where the child owner speaks.
+ * @line: the line.
+ *
+ * What the user gets: a private copy that could not be removed is on the status row the moment
+ * it is known, not at the next command.  Nothing happens when nothing is set (the C tests).
+ */
+void wpe_child_say_note(const char *line)
+{
+ if (wpe_child_say_hook)
+  wpe_child_say_hook(line);
+}
+
+/**
  * wpe_child_named - What a child is called in a sentence: its own name, or
  * "a program" for a start that named nothing.
  */
@@ -358,6 +386,111 @@ int wpe_child_fd_private(int fd)
  if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0)
   return(-1);
  return(0);
+}
+
+/* ---- the channel to the helper of a sandboxed child ------------------------ */
+
+/**
+ * wpe_child_channel_open - Make the socket pair a supervised child talks over.
+ * @spec: the child; @sv: receives the editor's end [0] and the child's [1],
+ * or WPE_CHILD_NO_FD twice when the child is not supervised.
+ *
+ * A command held in namespaces has a helper as the first process of its
+ * sandbox (we_contain_proto.h); this is the line to it.  The editor's end is
+ * non-blocking and closed on exec; the child's end is made the helper's
+ * standard input after the fork.
+ * Return: 0, or -1 when the pair could not be made.
+ */
+static int wpe_child_channel_open(const WpeChildSpec *spec, int sv[2])
+{
+ sv[0] = sv[1] = WPE_CHILD_NO_FD;
+ if (!spec->contain || !spec->contain->supervised)
+  return(0);
+ if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+ {
+  sv[0] = sv[1] = WPE_CHILD_NO_FD;
+  return(-1);
+ }
+ if (wpe_child_fd_private(sv[0]) < 0)
+ {
+  close(sv[0]);
+  close(sv[1]);
+  sv[0] = sv[1] = WPE_CHILD_NO_FD;
+  return(-1);
+ }
+ return(0);
+}
+
+/** wpe_child_channel_close - Close both ends of an unused channel. */
+static void wpe_child_channel_close(int sv[2])
+{
+ if (sv[0] != WPE_CHILD_NO_FD)
+  close(sv[0]);
+ if (sv[1] != WPE_CHILD_NO_FD)
+  close(sv[1]);
+ sv[0] = sv[1] = WPE_CHILD_NO_FD;
+}
+
+/**
+ * wpe_child_channel_release - The child is over: let go of the editor's end
+ * of its channel.
+ * @c: the child.
+ *
+ * The helper, if it still lives, sees the end of the channel and ends the
+ * command's group, so a command the editor gave up on does not outlive it.
+ */
+static void wpe_child_channel_release(WpeChild *c)
+{
+ if (c->ctl_fd == WPE_CHILD_NO_FD)
+  return;
+ close(c->ctl_fd);
+ c->ctl_fd = WPE_CHILD_NO_FD;
+}
+
+/**
+ * wpe_child_channel_status - Take the exact wait status the helper wrote.
+ * @c: a child whose end was just reported; @status: replaced when the helper
+ * wrote one.
+ *
+ * The wrapper's own status says "exit 139" for a command that died of a
+ * segmentation fault; the helper saw the real wait status and says "killed by
+ * signal 11".  The helper is gone, so the read answers at once.  Nothing is
+ * replaced when the helper wrote nothing (it never ran: the wrapper failed
+ * first), so the wrapper's status stands.
+ */
+static void wpe_child_channel_status(WpeChild *c, int *status)
+{
+ int raw;
+ ssize_t n;
+
+ if (c->ctl_fd == WPE_CHILD_NO_FD)
+  return;
+ do
+  n = read(c->ctl_fd, &raw, sizeof raw);
+ while (n < 0 && errno == EINTR);
+ if (n == (ssize_t)sizeof raw)
+  *status = raw;
+ wpe_child_channel_release(c);
+}
+
+/**
+ * wpe_child_channel_signal - Ask a supervised child's helper to send @sig to
+ * the command's group.
+ * @c: the child; @sig: the signal, SIGKILL excepted (it goes to the wrapper's
+ * group, which ends the whole sandbox).
+ * Return: 1 when the byte was written, 0 when the child has no channel.
+ */
+static int wpe_child_channel_signal(WpeChild *c, int sig)
+{
+ unsigned char byte = (unsigned char)sig;
+ ssize_t n;
+
+ if (c->ctl_fd == WPE_CHILD_NO_FD || sig == SIGKILL || sig <= 0)
+  return(0);
+ do
+  n = write(c->ctl_fd, &byte, 1);
+ while (n < 0 && errno == EINTR);
+ return(1);
 }
 
 /**
@@ -790,6 +923,75 @@ static void wpe_child_rest_trace(const WpeChildRest *r, const char *decision)
 }
 
 /**
+ * wpe_child_number_gone - Does the system know no process or group by this number?
+ * @target: a process number, or a group's number negated.
+ *
+ * The one look at a number that sends nothing (the null signal): a record's
+ * group, a process a journal names and a session's members all ask here.  A
+ * process of another user, for which permission is missing, still counts as
+ * there.
+ * Return: 1 when the system knows no such process, 0 when any is there.
+ */
+static int wpe_child_number_gone(int target)
+{
+ if (kill(target, 0) == 0)
+  return(0);
+ return(errno == ESRCH);
+}
+
+/**
+ * wpe_child_process_exists - Is there a process with this number at all?
+ * @pid: a process number read from a record, not one this editor started.
+ *
+ * What the user gets: a record left by an editor that ended without its end
+ * is told from one whose editor still runs, without a signal being sent (the
+ * null signal sends nothing).  A process of another user still exists, so
+ * only "no such process" answers no.  A number that no process can have
+ * answers no.
+ * Return: 1 when it exists, 0 when it does not.
+ */
+int wpe_child_process_exists(long long pid)
+{
+ if (pid <= 0 || pid > 0x7fffffffLL)
+  return(0);
+ return(!wpe_child_number_gone((int)pid));
+}
+
+/**
+ * wpe_child_group_has_members - Is anyone left in the group @pgid?
+ *
+ * Its leader is reaped, so only members can answer; the null signal sends
+ * nothing.
+ */
+static int wpe_child_group_has_members(int pgid)
+{
+ return(!wpe_child_number_gone(-pgid));
+}
+
+/**
+ * wpe_child_group_gone - Is nothing left of the session or group @pgid (reaped, not a zombie)?
+ * @pgid: the process ID of a child started here that led its group.
+ *
+ * What the sandbox's watch asks to know that every process a command started
+ * is gone before it looks at what the command left: it asks the owner, which
+ * reaps first, so a leader that has just exited is not counted as still there.
+ * Return: 1 when nobody is left, 0 while any member is.
+ */
+int wpe_child_group_gone(int pgid)
+{
+ int i;
+
+ wpe_child_reap_now();
+ /* A leader that is still running is a member, even in the moments after the
+    fork before it has made its own session: the null signal finds no group
+    then, and answering "gone" would end a command's lease before it began. */
+ for (i = 0; i < WPE_CHILD_MAX; i++)
+  if (wpe_child_table[i].pid == pgid && !wpe_child_table[i].ended)
+   return(0);
+ return(!wpe_child_group_has_members(pgid));
+}
+
+/**
  * wpe_child_rest_find - The open record of group @id, or NULL.
  * @id: a group's number; a process a child named has records of its own and
  * is never found by this.
@@ -837,9 +1039,7 @@ static int wpe_child_rest_empty(const WpeChildRest *r)
   return(1);
  if (r->kind == WPE_CHILD_REST_GROUP)
   target = -target;
- if (kill(target, 0) == 0)
-  return(0);
- return(errno == ESRCH);
+ return(wpe_child_number_gone(target));
 }
 
 /**
@@ -1440,6 +1640,7 @@ static void wpe_child_deliver(WpeChildSlot *w)
  wpe_child_slot_close(w, stage, due_ms);
  if (c)
  {
+  wpe_child_channel_status(c, &status);
   wpe_child_stop_ladder(c);
   c->pid = 0;
   if (ended)
@@ -2684,10 +2885,41 @@ static const char *wpe_child_program(const WpeChildSpec *spec)
 }
 
 /**
+ * wpe_child_words - In the child: the argument vector the exec is given.
+ * @spec: the child.
+ *
+ * The spec's own, or, for a command held in namespaces, the wrapper's vector
+ * that ends with the command (we_contain.c made it before the fork).
+ * Return: the vector.
+ */
+static char *const *wpe_child_words(const WpeChildSpec *spec)
+{
+ if (spec->contain && spec->contain->argv)
+  return(spec->contain->argv);
+ return(spec->argv);
+}
+
+/**
+ * wpe_child_take_channel - In the child: the helper's end of the channel
+ * becomes its standard input.
+ * @channel: the child's end of the socket pair, or WPE_CHILD_NO_FD.
+ *
+ * The command itself is given /dev/null by the helper; this one descriptor is
+ * what the helper reads its orders from (we_contain_proto.h).
+ */
+static void wpe_child_take_channel(int channel)
+{
+ if (channel == WPE_CHILD_NO_FD)
+  return;
+ dup2(channel, WPE_CHILD_FD_IN);
+}
+
+/**
  * wpe_child_exec - In the child: set it up as @spec says and run it.
  * @spec: the child; @p: the pipes; @t: the pty; @k: the descriptors it
  * keeps; @w: the bytes the parent prepared; @editor: the editor's process
- * ID, read before the fork.
+ * ID, read before the fork; @channel: the child's end of the socket pair
+ * to the sandbox's helper, or WPE_CHILD_NO_FD.
  *
  * Does not return.  The program gets the signal state a shell would give
  * it (none of the editor's handlers), its own group or session, and only
@@ -2707,7 +2939,8 @@ static const char *wpe_child_program(const WpeChildSpec *spec)
  */
 static WPE_CHILD_NOINLINE WPE_CHILD_NORETURN void
 wpe_child_exec(const WpeChildSpec *spec, int (*p)[2], WpeChildPty *t,
-               const WpeChildKeep *k, const WpeChildWords *w, pid_t editor)
+               const WpeChildKeep *k, const WpeChildWords *w, pid_t editor,
+               int channel)
 {
  int exec_err;
 
@@ -2716,6 +2949,7 @@ wpe_child_exec(const WpeChildSpec *spec, int (*p)[2], WpeChildPty *t,
  if (spec->die_with_editor && wpe_child_die_with_editor(editor) != 0)
   wpe_child_stop(w, WPE_CHILD_STAGE_EDITOR_GONE);
  wpe_child_io(spec, p, t, w);
+ wpe_child_take_channel(channel);
  wpe_child_close_others(k);
  if (spec->cwd && chdir(spec->cwd) != 0)
   wpe_child_stop_saying(spec, w, WPE_CHILD_STAGE_DIR,
@@ -2724,7 +2958,7 @@ wpe_child_exec(const WpeChildSpec *spec, int (*p)[2], WpeChildPty *t,
   wpe_child_stop(w, WPE_CHILD_STAGE_LIMITS);
  if (w->echo)
   wpe_child_write_all(STDERR_FILENO, w->echo, w->echo_len);
- execvp(wpe_child_program(spec), spec->argv);
+ execvp(wpe_child_program(spec), wpe_child_words(spec));
  exec_err = errno;
  if (w->failed)
   wpe_child_write_all(STDERR_FILENO, w->failed, w->failed_len);
@@ -2778,6 +3012,7 @@ static void wpe_child_reset(WpeChild *c)
 {
  memset(c, 0, sizeof *c);
  c->in_fd = c->out_fd = c->err_fd = c->pty_fd = WPE_CHILD_NO_FD;
+ c->ctl_fd = WPE_CHILD_NO_FD;
  c->end_stage = WPE_CHILD_END_NONE;
 }
 
@@ -2800,6 +3035,7 @@ static void wpe_child_drop_ends(WpeChild *c)
  wpe_child_close_fd(c->out_fd);
  wpe_child_close_fd(c->err_fd);
  wpe_child_close_fd(c->pty_fd);
+ wpe_child_close_fd(c->ctl_fd);
  wpe_child_reset(c);
 }
 
@@ -3046,6 +3282,7 @@ int wpe_child_start(const WpeChildSpec *spec, WpeChild *c,
  sigset_t saved, held;
  const pid_t editor = getpid();
  int report_rd = WPE_CHILD_NO_FD;
+ int sv[2], channel;
  pid_t pid;
 
  wpe_child_reset(c);
@@ -3064,23 +3301,32 @@ int wpe_child_start(const WpeChildSpec *spec, WpeChild *c,
   wpe_child_pty_close(&t);
   return(wpe_child_start_failed(&saved));
  }
- if (wpe_child_prepare_words(spec, &words, &report_rd) < 0)
+ if (wpe_child_channel_open(spec, sv) < 0)
  {
   wpe_child_pipes_close(p, WPE_CHILD_P_N);
   wpe_child_pty_close(&t);
   return(wpe_child_start_failed(&saved));
  }
+ if (wpe_child_prepare_words(spec, &words, &report_rd) < 0)
+ {
+  wpe_child_channel_close(sv);
+  wpe_child_pipes_close(p, WPE_CHILD_P_N);
+  wpe_child_pty_close(&t);
+  return(wpe_child_start_failed(&saved));
+ }
  wpe_child_keep_list(spec, words.report_wr, &keep);
+ channel = sv[1];
  wpe_child_fork_gate_close(&held);
  pid = fork();
  if (pid == 0)
-  wpe_child_exec(spec, p, &t, &keep, &words, editor);
+  wpe_child_exec(spec, p, &t, &keep, &words, editor, channel);
  wpe_child_fork_gate_open(&held);
  wpe_child_words_free(&words);   /* the child has its own copy */
  close(words.report_wr);
  if (pid < 0)
  {
   close(report_rd);
+  wpe_child_channel_close(sv);
   wpe_child_pipes_close(p, WPE_CHILD_P_N);
   wpe_child_pty_close(&t);
   return(wpe_child_start_failed(&saved));
@@ -3089,6 +3335,9 @@ int wpe_child_start(const WpeChildSpec *spec, WpeChild *c,
   setpgid(pid, pid);   /* both sides: the group exists before any signal */
  wpe_child_take_ends(c, p);
  wpe_child_take_pty(c, &t);
+ c->ctl_fd = sv[0];
+ if (sv[1] != WPE_CHILD_NO_FD)
+  close(sv[1]);
  w = wpe_child_slot_take(pid);
  if (!w || !wpe_child_start_rest(spec, pid))
  {
@@ -3147,7 +3396,9 @@ int wpe_child_signal(WpeChild *c, int sig)
  if (c->pid > 0 && wpe_child_running_slot(c))
  {
   ret = 0;
-  if (!c->leads_group || kill(-c->pid, sig) < 0)
+  /* a supervised child's helper passes the signal to the command's group */
+  if (!wpe_child_channel_signal(c, sig) &&
+      (!c->leads_group || kill(-c->pid, sig) < 0))
    kill(c->pid, sig);
  }
  WpeChildSignalRestore(&saved);
@@ -3228,6 +3479,7 @@ static void wpe_child_give_up(WpeChild *c)
   return;
  c->end_stage = WPE_CHILD_END_GIVEN_UP;
  c->pid = 0;
+ wpe_child_channel_release(c);
  wpe_child_say(WPE_CHILD_DID_NOT_END_FMT, wpe_child_named(what));
  if (ended)
   ended(c, 0, WPE_CHILD_ENDED_UNKNOWN, data);
@@ -3906,6 +4158,7 @@ void wpe_child_release(WpeChild *c)
   return;
  }
  c->pid = 0;
+ wpe_child_channel_release(c);
  c->end_stage = WPE_CHILD_END_NONE;
  wpe_child_ladder_rearm();
 }
@@ -4291,13 +4544,16 @@ static void wpe_capture_finish(WpeCapture *cap)
 }
 
 /**
- * wpe_capture_run - Run one short command and wait for it on the loop.
+ * wpe_capture_run_as - Run one short command and wait for it on the loop.
+ * @plan: the start plan of a command the user started, or NULL;
+ * @contain: how an assistant's command is held (we_contain.c), or NULL: only
+ * one of the two is set;
  * @path: where its output goes as a file, or NULL to read it into @out.
  * Return: WPE_CAPTURE_*; the rest as wpe_child_capture.
  */
-static int wpe_capture_run(const struct WpeStartPlan *plan, char *const argv[],
-                           const char *path, char *out, size_t max, long deadline_ms,
-                           int *status, const char *what, int deaf)
+static int wpe_capture_run_as(const struct WpeStartPlan *plan, const WpeChildContain *contain,
+                              char *const argv[], const char *path, char *out, size_t max,
+                              long deadline_ms, int *status, const char *what, int deaf)
 {
  WpeCapture cap, *outer = wpe_capture_now;
  WpeChildSpec spec;
@@ -4311,6 +4567,11 @@ static int wpe_capture_run(const struct WpeStartPlan *plan, char *const argv[],
  if (out && max)
   out[0] = '\0';
  wpe_capture_spec(&spec, plan, argv, path, what);
+ if (contain)
+ {
+  spec.origin = WPE_CHILD_ORIGIN_AI;
+  spec.contain = contain;
+ }
  cap.what = spec.what;
  if (wpe_capture_begin(&cap, &spec) < 0)
   return(WPE_CAPTURE_NOT_STARTED);
@@ -4320,6 +4581,34 @@ static int wpe_capture_run(const struct WpeStartPlan *plan, char *const argv[],
  if (status)
   *status = cap.status;
  return(result);
+}
+
+/** wpe_capture_run - wpe_capture_run_as for a command the user started, or a plain one. */
+static int wpe_capture_run(const struct WpeStartPlan *plan, char *const argv[],
+                           const char *path, char *out, size_t max, long deadline_ms,
+                           int *status, const char *what, int deaf)
+{
+ return(wpe_capture_run_as(plan, NULL, argv, path, out, max, deadline_ms, status, what,
+                           deaf));
+}
+
+/**
+ * wpe_child_probe_contained - Run a short command of the editor's own that
+ * asks the system what it can hold (can it make a namespace?), and read
+ * what it prints, without taking Esc.
+ * @contain: how the probe is held: the assistant's start gate judges it like
+ * any other assistant child; @argv, @out, @max, @deadline_ms, @status, @what:
+ * as wpe_child_probe.
+ *
+ * Only we_contain.c asks the system this way.
+ * Return: as wpe_child_probe.
+ */
+int wpe_child_probe_contained(const WpeChildContain *contain, char *const argv[],
+                              char *out, size_t max, long deadline_ms, int *status,
+                              const char *what)
+{
+ return(wpe_capture_run_as(NULL, contain, argv, NULL, out, max, deadline_ms, status, what,
+                           WPE_CAPTURE_IGNORES_ESC));
 }
 
 /**

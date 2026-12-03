@@ -326,6 +326,7 @@ void wpe_write_copy_remove(const char *path, const WpeFileIdentity *own);
 
 /* Text that is not a window's rows. */
 WPE_WRITE_RESULT int wpe_write_fd(int fd, const char *text, WpeWriteOutcome *o);
+WPE_WRITE_RESULT int wpe_write_bytes_fd(int fd, const void *bytes, size_t len, WpeWriteOutcome *o);
 WPE_WRITE_RESULT int wpe_write_text(const char *path, const char *text, WpeWriteOutcome *o);
 
 /* The editor's own folders and the files it keeps in them: the conversation,
@@ -384,6 +385,32 @@ WPE_WRITE_RESULT int wpe_write_own_bytes(WpeOwnKind kind, const char *sub, const
                                          const char *bytes, size_t len, WpeWriteOutcome *o);
 /* Remove such a file: only a regular file of this user, else nothing. */
 void wpe_write_own_remove(WpeOwnKind kind, const char *sub, const char *leaf);
+
+/* A record of the editor's own that must never be found half written (the
+   sandbox's journal of a running command): written private under a
+   temporary name beside @path, flushed, renamed into place, the folder
+   flushed.  @path is inside a folder of the editor's own.  The folder is
+   made, a record taken away and a leftover of a killed write named by these
+   four, so no other file renames, removes or makes a folder for a record. */
+WPE_WRITE_RESULT int wpe_write_record(const char *path, const char *bytes, size_t len,
+                                      WpeWriteOutcome *o);
+int  wpe_write_record_folder(const char *path);
+void wpe_write_record_remove(const char *path);
+int  wpe_write_record_is_leftover(const char *name);
+
+/* The folders a new file of a hook's change goes into: @rel_dir is made below the open folder
+   @rootfd one component at a time, never through a link, and the path of each folder this call made is
+   put in @made (at most @max, @n_made counts them).  0, or -1 with errno.  The second takes the folders
+   it made away again, deepest first, and leaves one that is no longer empty; it says how many went. */
+int wpe_write_folders_make(int rootfd, const char *rel_dir, char made[][WPE_PATH_SIZE], int *n_made, int max);
+int wpe_write_folders_remove(int rootfd, char made[][WPE_PATH_SIZE], int n);
+/* The folder @rel_dir below the open folder @rootfd, opened one component at a time without following a
+   link ("" gives @rootfd again).  The descriptor, or -1 with errno.  A file is then written into it with
+   wpe_write_restore_text_at. */
+int wpe_write_folder_open(int rootfd, const char *rel_dir);
+/* Take away the file @leaf of the open folder @dirfd, never what a link at that name leads to.  0 (also when
+   it was not there) or -1 with errno. */
+int wpe_write_unlink_at(int dirfd, const char *leaf);
 
 /** wpe_write_save_text flag: a link at the end of @path is refused (the
     o->err is ELOOP, POSIX's word for O_NOFOLLOW on a link, and
@@ -444,6 +471,13 @@ WPE_WRITE_RESULT int wpe_write_save_text_ask(const char *path, const char *text,
 WPE_WRITE_RESULT int wpe_write_restore_text(const char *path, const char *text, size_t len,
                                             mode_t recorded, const WpeFileIdentity *own,
                                             const WpeWriteExpect *expect, WpeWriteOutcome *o);
+/* The same restore, for a file named in a folder the caller holds open: @leaf is a name in @dirfd, never a
+   path, and no part of the way to it is looked up again, so a folder swapped for a link since the caller
+   opened it is not followed.  @expect is what the caller saw at the name; the name that was free must be
+   made by this write (judged 1, exists 0).  The outcome's path is @leaf. */
+WPE_WRITE_RESULT int wpe_write_restore_text_at(int dirfd, const char *leaf, const char *text, size_t len,
+                                               mode_t recorded, const WpeFileIdentity *own,
+                                               const WpeWriteExpect *expect, WpeWriteOutcome *o);
 
 /* A file that is printed line by line (a project list, the options): the
    stream is opened here and closed here, and the outcome of the close says

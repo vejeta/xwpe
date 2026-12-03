@@ -474,6 +474,20 @@ static mode_t write_name_kind(const char *path)
 }
 
 /**
+ * write_name_kind_at - What kind of thing holds a name of an open folder right now.
+ * @dirfd: the folder, open (or AT_FDCWD, when @leaf is a path); @leaf: the name in it.
+ * Return: as write_name_kind.
+ */
+static mode_t write_name_kind_at(int dirfd, const char *leaf)
+{
+ WpeSeen now;
+
+ if (wpe_seen_look_at(dirfd, leaf, 0, &now) != 0)
+  return(0);
+ return(wpe_seen_kind(&now));
+}
+
+/**
  * wpe_write_name_seen - Remember what a name was when the user was shown it.
  * @path: the name; @seen: receives the name itself, looked at without
  * following a link, with the text of a link.
@@ -1764,6 +1778,7 @@ typedef struct {
  mode_t                recorded;
  const WpeWriteExpect *expect;   /* what the caller saw at the name, or NULL: the file
                                     opened must be that file (write_target_expected) */
+ int                   dirfd;    /* the open folder the name is in, or AT_FDCWD: the name is a path */
 } WriteAim;
 
 /**
@@ -1972,6 +1987,21 @@ static int write_backup_refuses_save(const WriteBackup *bk, WpeWriteOutcome *o)
 }
 
 /**
+ * write_open_in - Open a name for the write owner: a path by open(), a name in an open folder by openat().
+ * @dirfd: the folder, or AT_FDCWD when @path is a path; @path/@flags/@mode: as open().
+ * Return: the descriptor, or -1 with errno.
+ *
+ * A path still goes through open(), the one call the owner's own tests stand in for, so the saves of
+ * the editor behave exactly as before; only a caller that holds its folder open takes the other way.
+ */
+static int write_open_in(int dirfd, const char *path, int flags, mode_t mode)
+{
+ if (dirfd == AT_FDCWD)
+  return(open(path, flags, mode));
+ return(openat(dirfd, path, flags, mode));
+}
+
+/**
  * write_target_open_fd - Open the file for writing, and say whether this made it.
  * @path: the file; @created: receives 1 when the name did not exist.
  * Return: the descriptor, or -1 with errno.
@@ -1998,17 +2028,21 @@ static int write_backup_refuses_save(const WriteBackup *bk, WpeWriteOutcome *o)
  * @may_create is 0 when the caller looked at a file there: a file removed
  * since is not made again empty, the open fails and the owner says it was
  * removed.
+ *
+ * @dirfd is the folder @path is a name in (AT_FDCWD when @path is a path): a
+ * caller that holds the folder open writes through that descriptor, so a
+ * folder swapped for a link meanwhile is not followed.
  */
-static int write_target_open_fd(const char *path, WriteOpenHow how, int may_create, int *created)
+static int write_target_open_fd(int dirfd, const char *path, WriteOpenHow how, int may_create, int *created)
 {
  int follow = (how == WRITE_OPEN_NAMED_NOFOLLOW ? (O_NOFOLLOW | O_NONBLOCK) : 0);
  int flags = O_NOCTTY | O_CLOEXEC | follow;
- int fd = open(path, O_WRONLY | flags);
+ int fd = write_open_in(dirfd, path, O_WRONLY | flags, 0);
 
  *created = 0;
  if (fd >= 0 || errno != ENOENT || !may_create)
   return(fd);
- fd = open(path, O_WRONLY | O_CREAT | O_EXCL | flags, WRITE_NEW_FILE_MODE);
+ fd = write_open_in(dirfd, path, O_WRONLY | O_CREAT | O_EXCL | flags, WRITE_NEW_FILE_MODE);
  if (fd >= 0)
  {
   *created = 1;
@@ -2016,13 +2050,13 @@ static int write_target_open_fd(const char *path, WriteOpenHow how, int may_crea
  }
  if (errno != EEXIST)
   return(-1);
- fd = open(path, O_WRONLY | flags);
+ fd = write_open_in(dirfd, path, O_WRONLY | flags, 0);
  if (fd >= 0 || errno != ENOENT)
   return(fd);
  if (how == WRITE_OPEN_NAMED_NOFOLLOW)
   return(-1);
  *created = 1;
- return(open(path, O_WRONLY | O_CREAT | O_NOCTTY | O_CLOEXEC, WRITE_NEW_FILE_MODE));
+ return(write_open_in(dirfd, path, O_WRONLY | O_CREAT | O_NOCTTY | O_CLOEXEC, WRITE_NEW_FILE_MODE));
 }
 
 /**
@@ -2225,7 +2259,7 @@ static int write_target_open(const char *path, const WriteAim *aim, WriteTarget 
  if (aim->open == WRITE_OPEN_NEW)
   t->fd = write_target_make_new(path, &t->created, o);
  else
-  t->fd = write_target_open_fd(path, aim->open, !(aim->expect != NULL && aim->expect->judged &&
+  t->fd = write_target_open_fd(aim->dirfd, path, aim->open, !(aim->expect != NULL && aim->expect->judged &&
                                                      aim->expect->exists), &t->created);
  if (t->fd < 0)
   return(errno);
@@ -2269,7 +2303,7 @@ static int write_open_failure(const char *path, const WriteAim *aim, int err, Wp
 
  if (o->not_regular || o->swapped || o->gained_name || o->planted)
   return(err);
- kind = write_name_kind(path);
+ kind = write_name_kind_at(aim->dirfd, path);
  if (kind == 0 && aim->expect != NULL && aim->expect->judged && aim->expect->exists)
  {
   o->vanished = 1;
@@ -2831,6 +2865,7 @@ static void write_aim_make(WriteAim *aim, WriteAimKind kind, const WpeFileIdenti
  aim->own = own;
  aim->replaced = *replaced;
  aim->open = open;
+ aim->dirfd = AT_FDCWD;
 }
 
 /** write_aim_record - A revert's aim wears again the twelve bits it recorded. */
@@ -3093,7 +3128,33 @@ int wpe_write_restore_text(const char *path, const char *text, size_t len, mode_
 }
 
 /**
- * write_nul_confirmed - Before the first Save of a file that lost NUL bytes
+ * wpe_write_restore_text_at - Put a text into a file named in an open folder, as wpe_write_restore_text does.
+ * @dirfd: the folder, open; @leaf: the file's name in it (no slash); the rest as wpe_write_restore_text.
+ * Return: 0 when the file holds the text, -1 when not (the outcome says why).
+ *
+ * What the user gets: a hook's change is written into the folder the editor opened and judged, never into
+ * whatever a folder swapped for a link meanwhile leads to: no part of the path is looked up by name again.
+ * The outcome's path is @leaf.
+ */
+int wpe_write_restore_text_at(int dirfd, const char *leaf, const char *text, size_t len, mode_t recorded,
+                              const WpeFileIdentity *own, const WpeWriteExpect *expect,
+                              WpeWriteOutcome *o)
+{
+ WriteSource s;
+ WriteAim aim;
+
+ write_source_text(&s, text, len);
+ write_aim_make(&aim, write_text_kind(own), own, &write_replaced_refuse, WRITE_OPEN_NAMED_NOFOLLOW);
+ if (recorded != WPE_WRITE_NO_RECORDED_MODE)
+  write_aim_record(&aim, recorded);
+ aim.expect = expect;
+ aim.dirfd = dirfd;
+ write_run(&s, leaf, 0, &aim, o);
+ return(o->status == WPE_WRITE_WRITTEN ? 0 : -1);
+}
+
+/**
+ * write_nul_confirmed- Before the first Save of a file that lost NUL bytes
  * when it was read, ask whether to write it without them.
  * @f: the window; @b: its buffer.
  *
@@ -3503,6 +3564,21 @@ int wpe_write_fd(int fd, const char *text, WpeWriteOutcome *o)
  return(o->status == WPE_WRITE_WRITTEN ? 0 : -1);
 }
 
+/**
+ * wpe_write_bytes_fd - Write @len bytes (NUL included) to an open descriptor and close it, judged.
+ * @fd: the descriptor, closed here; @bytes, @len: the bytes; @o: receives the outcome.
+ * Return: 0 when every byte and the close succeeded, else -1.
+ *
+ * For a file whose bytes are not text, such as the copy of a file the review listed: a full disk
+ * is a failed outcome the caller reports, never a short file.
+ */
+int wpe_write_bytes_fd(int fd, const void *bytes, size_t len, WpeWriteOutcome *o)
+{
+ memset(o, 0, sizeof *o);
+ write_fd_into(fd, (const char *)bytes, len, o);
+ return(o->status == WPE_WRITE_WRITTEN ? 0 : -1);
+}
+
 /* --- The editor's own folders and files -------------------------------------- */
 
 /** The mode of a folder the editor makes, and the bits that make one not
@@ -3875,6 +3951,341 @@ void wpe_write_own_remove(WpeOwnKind kind, const char *sub, const char *leaf)
   return;
  if (lstat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid())
   (void)unlink(path);
+}
+
+/** The suffix of the name a record is written under before it is renamed into place. */
+#define WRITE_RECORD_TEMP_SUFFIX ".tmp"
+
+/**
+ * write_record_put - Write the bytes of a record into its new file, through the owner's one byte loop, flush them to the disk and close it.
+ * @fd: the file, closed here; @bytes, @len: the content.
+ * Return: 0, or the errno of what failed.
+ */
+static int write_record_put(int fd, const char *bytes, size_t len)
+{
+ WpeWriteOutcome o;
+ int again = dup(fd), err = 0;     /* the byte loop closes @fd; the flush needs the file open after it */
+
+ memset(&o, 0, sizeof o);
+ write_fd_into(fd, bytes, len, &o);
+ err = o.err;
+ if (again < 0)
+  return(err != 0 ? err : errno);
+ if (err == 0 && fsync(again) != 0)
+  err = errno;
+ close(again);
+ return(err);
+}
+
+/**
+ * write_record_temp_make - Make the temporary file a record is written into.
+ * @temp: its name; @fd: receives it, open and private.
+ * Return: 0, or the errno; EEXIST when something that is not ours is there.
+ */
+static int write_record_temp_make(const char *temp, int *fd)
+{
+ int err = write_chosen_clear_old(temp);
+
+ if (err != 0)
+  return(err);
+ return(wpe_write_create_private(AT_FDCWD, temp, WPE_WRITE_COPY_MODE, fd));
+}
+
+/**
+ * write_record_sync_folder - Make a rename into a folder reach the disk.
+ * @path: the file that was renamed into place; its folder is synced.
+ * A folder that cannot be synced is not a failure: the record is whole.
+ */
+static void write_record_sync_folder(const char *path)
+{
+ char dir[WPE_PATH_SIZE], *slash;
+ int fd;
+
+ if (wpe_path_copy(dir, sizeof dir, path) != 0 || (slash = strrchr(dir, '/')) == NULL || slash == dir)
+  return;
+ *slash = '\0';
+ fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+ if (fd < 0)
+  return;
+ (void)fsync(fd);
+ close(fd);
+}
+
+/**
+ * wpe_write_record - Put a record of the editor's own whole at a name, or not at all.
+ * @path: a name inside a folder of the editor's own (wpe_own_dir, or one made
+ * by wpe_write_record_folder); @bytes, @len: the content, which may hold NUL
+ * bytes; @o: receives the outcome, with the path.
+ * Return: 0 when the record is on the disk under its name, else -1.
+ *
+ * What the user gets: a record that must survive the editor being killed (the
+ * look the next editor takes at what a command left) is never found half
+ * written under its name.  It is made private from its first byte under a
+ * name of its own beside it, flushed, and renamed into place, then the
+ * folder is flushed.  A leftover of an earlier run under the temporary name
+ * is replaced, anything else there is left alone and said (planted).
+ */
+int wpe_write_record(const char *path, const char *bytes, size_t len, WpeWriteOutcome *o)
+{
+ char temp[WPE_PATH_SIZE];
+ int fd = -1, err;
+
+ memset(o, 0, sizeof *o);
+ write_set_path(o, path);
+ if (WPE_FMT_WHOLE(temp, "%s%s", path, WRITE_RECORD_TEMP_SUFFIX) != WPE_FMT_OK)
+  return(write_own_failed(o, ENAMETOOLONG, 0));
+ err = write_record_temp_make(temp, &fd);
+ if (err != 0)
+  return(write_own_failed(o, err, err == EEXIST));
+ err = write_record_put(fd, bytes, len);
+ if (err == 0 && rename(temp, path) != 0)
+  err = errno;
+ if (err != 0)
+ {
+  (void)unlink(temp);
+  return(write_own_failed(o, err, 0));
+ }
+ write_record_sync_folder(path);
+ o->status = WPE_WRITE_WRITTEN;
+ return(0);
+}
+
+/**
+ * wpe_write_record_folder - Make the folder a record goes in, private to the user.
+ * @path: the folder; its parent is a folder of the editor's own.
+ * Return: 0 when it is there and is the user's own folder (not a link, not
+ * another user's), else -1.
+ *
+ * What the user gets: a record is never put in a folder another user or a
+ * link made at its name.
+ */
+int wpe_write_record_folder(const char *path)
+{
+ struct stat st;
+
+ if (mkdir(path, WRITE_OWN_DIR_MODE) != 0 && errno != EEXIST)
+  return(-1);
+ if (lstat(path, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid())
+  return(-1);
+ return(0);
+}
+
+/**
+ * wpe_write_record_remove - Take away a record, or what a killed write left of one.
+ * @path: the name; only a regular file of this user is removed, never a link.
+ *
+ * What the user gets: a record whose check is over is gone, and a name that
+ * is something else is never deleted.
+ */
+void wpe_write_record_remove(const char *path)
+{
+ struct stat st;
+
+ if (lstat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid())
+  (void)unlink(path);
+}
+
+/**
+ * wpe_write_record_is_leftover - Is a name one a killed write of a record left?
+ * @name: a directory entry. Return: 1 when it ends in the temporary suffix.
+ */
+int wpe_write_record_is_leftover(const char *name)
+{
+ size_t nl = strlen(name), tl = strlen(WRITE_RECORD_TEMP_SUFFIX);
+
+ return(nl > tl && strcmp(name + nl - tl, WRITE_RECORD_TEMP_SUFFIX) == 0);
+}
+
+/* The mode a folder made for a hook's new file is asked with: the user's umask takes its share. */
+#define WRITE_FOLDER_MODE 0777
+
+/**
+ * write_folder_enter - Open the folder named @comp below an open folder, never through a link.
+ * @fd: the open folder; @comp: one component.
+ * Return: the descriptor, or -1.
+ */
+static int write_folder_enter(int fd, const char *comp)
+{
+ return(openat(fd, comp, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+}
+
+/**
+ * write_folder_path_add - Append one component to the path of the folders made so far.
+ * @path/@sz: the path, "" at first; @comp/@len: the component.
+ * Return: 0, or -1 when it does not fit.
+ */
+static int write_folder_path_add(char *path, size_t sz, const char *comp, size_t len)
+{
+ size_t have = strlen(path);
+
+ if (have + (have ? 1 : 0) + len + 1 > sz)
+  return(-1);
+ if (have)
+  path[have++] = '/';
+ memcpy(path + have, comp, len);
+ path[have + len] = '\0';
+ return(0);
+}
+
+/**
+ * write_folder_step - Make one component of a folder path, or find it there.
+ * @fd: the open folder it goes in; @comp: its name; @so_far: the path of the component below the root;
+ * @made/@n_made/@max: the record of the folders made.
+ * Return: the descriptor of the folder, or -1 with errno set.
+ */
+static int write_folder_step(int fd, const char *comp, const char *so_far, char made[][WPE_PATH_SIZE], int *n_made, int max)
+{
+ if (mkdirat(fd, comp, WRITE_FOLDER_MODE) == 0)
+ {
+  if (*n_made >= max || wpe_path_copy(made[*n_made], WPE_PATH_SIZE, so_far) != 0)
+  {
+   (void)unlinkat(fd, comp, AT_REMOVEDIR);
+   errno = ENOSPC;
+   return(-1);
+  }
+  (*n_made)++;
+ }
+ else if (errno != EEXIST)
+  return(-1);
+ return(write_folder_enter(fd, comp));
+}
+
+/**
+ * wpe_write_folders_make - Make the folders a new file of a hook's change goes into, and say which were new.
+ * @rootfd: the workspace's folder, open; @rel_dir: the folders below it ("gen/new"); @made/@n_made/@max:
+ * receive the path of each folder this call made, in the order made, and how many.
+ * Return: 0 when the folder is there (and every one of its parts is a folder, not a link), else -1 with
+ * errno set; the folders made before a failure are in @made.
+ *
+ * What the user gets: a file a formatter made in a folder that is not there yet can be applied, and when
+ * the apply is undone the folders it made go too (wpe_write_folders_remove), so nothing stays behind.
+ */
+int wpe_write_folders_make(int rootfd, const char *rel_dir, char made[][WPE_PATH_SIZE], int *n_made, int max)
+{
+ char comp[WPE_PATH_SIZE], so_far[WPE_PATH_SIZE];
+ const char *p = rel_dir, *end;
+ int fd = dup(rootfd), next;
+
+ if (fd < 0)
+  return(-1);
+ so_far[0] = '\0';
+ while (*p)
+ {
+  end = strchr(p, '/');
+  if (!end)
+   end = p + strlen(p);
+  if (end == p || (size_t)(end - p) >= sizeof comp || write_folder_path_add(so_far, sizeof so_far, p, (size_t)(end - p)) != 0)
+  {
+   close(fd);
+   errno = EINVAL;
+   return(-1);
+  }
+  memcpy(comp, p, (size_t)(end - p));
+  comp[end - p] = '\0';
+  next = write_folder_step(fd, comp, so_far, made, n_made, max);
+  close(fd);
+  if (next < 0)
+   return(-1);
+  fd = next;
+  p = *end ? end + 1 : end;
+ }
+ close(fd);
+ return(0);
+}
+
+/**
+ * wpe_write_folder_open - Open a folder below an open folder, one component at a time, never through a link.
+ * @rootfd: the workspace's folder, open; @rel_dir: the folders below it ("gen/new"), "" for @rootfd itself.
+ * Return: the descriptor (the caller closes it), or -1 with errno set: ELOOP or ENOTDIR for a part that is a
+ * link or not a folder, ENOENT for one that is not there.
+ *
+ * What the user gets: the folder a hook's file is written into is the one the editor judged, and the
+ * write then goes through this descriptor (wpe_write_restore_text_at), the way the folders were made.
+ */
+int wpe_write_folder_open(int rootfd, const char *rel_dir)
+{
+ char comp[WPE_PATH_SIZE];
+ const char *p = rel_dir, *end;
+ int fd = dup(rootfd), next;
+
+ if (fd < 0)
+  return(-1);
+ while (*p)
+ {
+  end = strchr(p, '/');
+  if (!end)
+   end = p + strlen(p);
+  if (end == p || (size_t)(end - p) >= sizeof comp)
+  {
+   close(fd);
+   errno = EINVAL;
+   return(-1);
+  }
+  memcpy(comp, p, (size_t)(end - p));
+  comp[end - p] = '\0';
+  next = write_folder_enter(fd, comp);
+  close(fd);
+  if (next < 0)
+   return(-1);
+  fd = next;
+  p = *end ? end + 1 : end;
+ }
+ return(fd);
+}
+
+/**
+ * wpe_write_unlink_at - Take away a file named in an open folder, never what a link there leads to.
+ * @dirfd: the folder, open; @leaf: the name in it (no slash).
+ * Return: 0 when the name is gone (it may not have been there), -1 with errno set.
+ *
+ * What the user gets: an apply that is put back removes a file it made through the folder it opened and
+ * judged, so a folder swapped for a link meanwhile is not followed.
+ */
+int wpe_write_unlink_at(int dirfd, const char *leaf)
+{
+ if (unlinkat(dirfd, leaf, 0) != 0 && errno != ENOENT)
+  return(-1);
+ return(0);
+}
+
+/**
+ * wpe_write_folders_remove - Take away the folders wpe_write_folders_make made, deepest first.
+ * @rootfd: the workspace's folder, open; @made/@n: what the make recorded.
+ * Return: how many were removed.  A folder that is not empty any more, or no longer there, is left.
+ *
+ * What the user gets: an apply that is put back leaves no new folder behind, and a folder that has
+ * meanwhile received a file of the user's is never emptied.
+ */
+int wpe_write_folders_remove(int rootfd, char made[][WPE_PATH_SIZE], int n)
+{
+ int i, gone = 0;
+
+ for (i = n - 1; i >= 0; i--)
+ {
+  char parent[WPE_PATH_SIZE];
+  const char *slash = strrchr(made[i], '/'), *name = slash ? slash + 1 : made[i];
+  char *comp, *save;
+  int fd = dup(rootfd), next;
+
+  if (fd < 0)
+   continue;
+  if (slash && (size_t)(slash - made[i]) < sizeof parent)
+  {
+   memcpy(parent, made[i], (size_t)(slash - made[i]));
+   parent[slash - made[i]] = '\0';
+   for (comp = strtok_r(parent, "/", &save); comp && fd >= 0; comp = strtok_r(NULL, "/", &save))
+   {
+    next = write_folder_enter(fd, comp);
+    close(fd);
+    fd = next;
+   }
+  }
+  if (fd >= 0 && unlinkat(fd, name, AT_REMOVEDIR) == 0)
+   gone++;
+  if (fd >= 0)
+   close(fd);
+ }
+ return(gone);
 }
 
 /**

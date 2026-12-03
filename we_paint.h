@@ -91,6 +91,7 @@ void wpe_paint_modal_leave(void);
 int  wpe_paint_modal_depth(void);
 int  wpe_paint_modal_getch(void);
 int  wpe_paint_ask_settle(WpeAsk *ask);
+void wpe_paint_ask_again(WpeAsk *ask);
 int  wpe_paint_ask_key(WpeAsk *ask);
 int  wpe_paint_box_key(WpeAsk *ask);
 int  wpe_paint_ask_dropped(const WpeAsk *ask);
