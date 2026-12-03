@@ -524,3 +524,121 @@ def test_the_section_box_moves_in_and_redraws_after_a_resize(xwpe):
     assert after_resize[2] < opened[2], \
         "the section box stayed at column %d instead of moving left to %d" % (
             opened[2], after_resize[2])
+
+
+def _frame_crop(image, placed):
+    """The complete pixels of an owner-placed frame, with no menu inset."""
+    _, _, left, top, width, height = placed
+    return image.crop((left * CELL_W, top * CELL_H,
+                       (left + width) * CELL_W, (top + height) * CELL_H))
+
+
+# @scenario SC-box-04
+@pytest.mark.parametrize("xwpe", [TRACED], indirect=True)
+def test_the_colour_editor_is_drawn_again_after_a_resize(xwpe, tmp_path):
+    """The resized colour editor, including its example preview, is pixel for
+    pixel the editor opened fresh on the smaller screen."""
+    _let_the_window_be_sized(xwpe)
+    try:
+        _size(xwpe, FULL_W, FULL_H)
+        xwpe.key("alt+o", "a", "e", delay=0.8)
+        _sleep(SETTLE_S)
+        opened_image = xwpe.screenshot()
+        _size(xwpe, 480, SMALL_H)
+        resized = xwpe.screenshot()
+        xwpe.key("Escape", delay=0.8)
+        _sleep(SETTLE_S)
+        closed_image = xwpe.screenshot()
+        xwpe.key("alt+o", "a", "e", delay=0.8)
+        _sleep(SETTLE_S)
+        fresh = xwpe.screenshot()
+        xwpe.key("Escape", delay=0.8)
+    finally:
+        _size(xwpe, START_W, START_H)
+    placed = _placements(xwpe, "the colour editor")
+    assert len(placed) >= 3, "the owner did not place the colour editor three times: %r" % placed
+    opened, after_resize, reopened = placed[-3:]
+    assert after_resize == reopened == (60, 32, 0, 1, 60, 23), \
+        "the colour editor was not centred and clipped afresh: %r" % (placed,)
+    resized_box = _frame_crop(resized, after_resize)
+    fresh_box = _frame_crop(fresh, reopened)
+    opened_image.save(tmp_path / "opened.png")
+    closed_image.save(tmp_path / "closed.png")
+    resized_box.save(tmp_path / "resized.png")
+    fresh_box.save(tmp_path / "fresh.png")
+    assert changed_pixels(resized_box, fresh_box) == 0, \
+        "%d pixels differ between the resized colour editor and a fresh one, within %s" % (
+            changed_pixels(resized_box, fresh_box), _where(resized_box, fresh_box))
+    assert after_resize[:2] != opened[:2], "the colour editor did not move: %r" % placed
+
+
+# @scenario SC-box-04
+@pytest.mark.parametrize("xwpe", [TRACED], indirect=True)
+def test_the_nested_colour_picker_follows_its_parent_after_a_resize(xwpe):
+    """The owner redraws the editor and then its picker after a resize.  The
+    nested frame and the parent behind it match a freshly opened pair."""
+    _let_the_window_be_sized(xwpe)
+    try:
+        _size(xwpe, FULL_W, FULL_H)
+        xwpe.key("alt+o", "a", "e", "Return", delay=0.8)
+        _sleep(SETTLE_S)
+        _size(xwpe, 640, SMALL_H)
+        resized = xwpe.screenshot()
+        xwpe.key("Escape", "Escape", delay=0.8)
+        _sleep(SETTLE_S)
+        xwpe.key("alt+o", "a", "e", "Return", delay=0.8)
+        _sleep(SETTLE_S)
+        fresh = xwpe.screenshot()
+        xwpe.key("Escape", "Escape", delay=0.8)
+    finally:
+        _size(xwpe, START_W, START_H)
+    parents = _placements(xwpe, "the colour editor")
+    pickers = _placements(xwpe, "the colour picker")
+    assert len(parents) >= 3 and len(pickers) >= 3, \
+        "the owner did not place both nested boxes three times: %r %r" % (parents, pickers)
+    assert parents[-2] == parents[-1] == (80, 32, 0, 4, 80, 23), \
+        "the parent did not follow the new screen: %r" % (parents,)
+    assert pickers[-2] == pickers[-1] == (80, 32, 36, 5, 28, 20), \
+        "the picker did not follow its parent's new corner: %r" % (pickers,)
+    resized_box = _frame_crop(resized, pickers[-2])
+    fresh_box = _frame_crop(fresh, pickers[-1])
+    assert changed_pixels(resized_box, fresh_box) == 0, \
+        "%d pixels differ between the resized picker and a fresh one, within %s" % (
+            changed_pixels(resized_box, fresh_box), _where(resized_box, fresh_box))
+
+
+AI_TRACED = {"XWPE_UI_TRACE": TRACE_NAME, "XWPE_AI_ENABLE": "1",
+             "XWPE_AI_BACKEND": "mock"}
+
+
+# @scenario SC-box-04
+@pytest.mark.parametrize("xwpe", [AI_TRACED], indirect=True)
+def test_the_model_picker_is_drawn_again_after_a_resize(xwpe):
+    """The assistant's model picker is placed by the owner again after a
+    resize, and the resized box is pixel for pixel the one opened fresh."""
+    _let_the_window_be_sized(xwpe)
+    try:
+        _size(xwpe, FULL_W, FULL_H)
+        xwpe.key("alt+o", "i", delay=0.8)
+        xwpe.key("alt+m", delay=0.8)
+        _sleep(SETTLE_S)
+        _size(xwpe, 640, SMALL_H)
+        resized = xwpe.screenshot()
+        xwpe.key("Escape", "Escape", delay=0.8)
+        _sleep(SETTLE_S)
+        xwpe.key("alt+o", "i", delay=0.8)
+        xwpe.key("alt+m", delay=0.8)
+        _sleep(SETTLE_S)
+        fresh = xwpe.screenshot()
+        xwpe.key("Escape", "Escape", delay=0.8)
+    finally:
+        _size(xwpe, START_W, START_H)
+    placed = _placements(xwpe, "the model picker")
+    assert len(placed) >= 3, "the owner did not place the model picker three times: %r" % (placed,)
+    assert placed[-2] == placed[-1], \
+        "the resized picker was not placed as a fresh one is: %r" % (placed,)
+    resized_box = _frame_crop(resized, placed[-2])
+    fresh_box = _frame_crop(fresh, placed[-1])
+    assert changed_pixels(resized_box, fresh_box) == 0, \
+        "%d pixels differ between the resized model picker and a fresh one, within %s" % (
+            changed_pixels(resized_box, fresh_box), _where(resized_box, fresh_box))

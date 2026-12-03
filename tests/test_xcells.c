@@ -227,7 +227,7 @@ int (*fk_u_locate)(int x, int y);
 int (*fk_u_cursor)(int x);
 int (*fk_u_putchar)(int c);
 int (*u_bioskey)(void);
-int (*e_frb_u_menue)(int sw, int xa, int ya, FENSTER *f, int md);
+int (*e_frb_u_menue)(int sw, struct WpeBox *parent, FENSTER *f, int md);
 COLOR (*e_s_u_clr)(int f, int b);
 COLOR (*e_n_u_clr)(int fb);
 void (*e_pr_u_col_kasten)(int xa, int ya, int x, int y, FENSTER *f, int sw);
@@ -290,9 +290,9 @@ int e_fd_watch(int fd, int events, wpe_fd_callback cb, void *data,
 	return 0;
 }
 void e_firstl(FENSTER *f, int sw) { (void)f; (void)sw; }
-int e_frb_x_menue(int sw, int xa, int ya, FENSTER *f, int md)
+int e_frb_x_menue(int sw, struct WpeBox *parent, FENSTER *f, int md)
 {
-	(void)sw; (void)xa; (void)ya; (void)f; (void)md;
+	(void)sw; (void)parent; (void)f; (void)md;
 	return 0;
 }
 void e_free_view(PIC **pp) { (void)pp; }

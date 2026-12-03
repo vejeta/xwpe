@@ -124,6 +124,9 @@ void        wpe_box_move(WpeBox *box, int dx, int dy);
 /* Draw an open box again where it is: a picker that floated over a dialog
    has gone, and the dialog must be whole again without being placed anew. */
 WpeBoxDrawn wpe_box_redraw(WpeBox *box);
+/* Place an open box by its rule again, its size having followed its state,
+   and draw it; the loop has put the old background back first. */
+WpeBoxDrawn wpe_box_replace(WpeBox *box);
 /* Say which window a CENTRED_WINDOW box sits on (the owner of the place
    rules is the only code that builds a WpeBoxRect). */
 void        wpe_box_within(WpeBoxPlace *place, int left, int top, int right,

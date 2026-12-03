@@ -37,7 +37,9 @@ we_ai_ui.c:ai_web_notice:* 2 dialog field editing
 we_ai_ui.c:e_ai_opt_advanced:* 10 dialog field editing
 we_ai_ui.c:e_ai_options:* 23 dialog field editing
 we_ai_ui.c:e_ai_opt_pick_model:* 1 dialog field editing
-we_ai_ui.c:e_ai_pick:* 6 dialog field editing
+we_ai_ui.c:e_ai_pick:* 5 dialog field editing
+we_ai_ui.c:ai_mp_key:* 1 dialog field editing
+we_ai_ui.c:ai_pick_move:* 4 dialog field editing
 we_ai_ui.c:e_ai_prompt:* 10 dialog field editing
 we_ai_ws.c:ws_review_answer:* 2 dialog field editing
 we_ai_ws.c:ws_ask_file_by_file:* 2 AI pane text keys
@@ -53,6 +55,7 @@ we_buffer.c:e_buffer_pos_set_col:* 1 dialog field editing
 we_debug.c:e_d_add_watch:* 2 dialog field editing
 we_debug.c:e_deb_options:* 19 dialog field editing
 we_debug.c:e_d_show_source:* 1 dialog field editing
+we_debug.c:e_lsp_cursor_popup:* 1 dialog field editing
 we_debug.c:e_d_pty_type:* 1 dialog field editing
 we_debug.c:e_lsp_after_bulk_edit:* 1 dialog field editing
 we_debug.c:e_lsp_on_edit:* 1 dialog field editing
@@ -91,9 +94,9 @@ we_opt.c:e_ad_colors:* 1 dialog field editing
 we_opt.c:e_ad_colors_md:* 1 dialog field editing
 we_opt.c:e_add_arguments:* 6 dialog field editing
 we_opt.c:e_clear_desk:* 1 dialog field editing
-we_opt.c:e_dif_colors:* 2 dialog field editing
+we_opt.c:e_dif_colors:* 5 dialog field editing
 we_opt.c:e_edt_options:* 24 dialog field editing
-we_opt.c:e_frb_x_menue:* 7 dialog field editing
+we_opt.c:e_frb_x_menue:* 9 dialog field editing
 we_opt.c:e_get_opt_sw:* 12 dialog field editing
 we_opt.c:e_get_opt_sw_spatial:* 4 dialog field editing
 we_opt.c:e_get_opt_sw_tab:* 1 dialog field editing
@@ -146,7 +149,7 @@ we_progn.c:e_p_beautify:* 11 dialog field editing
 we_progn.c:e_pr_c_line:* 3 dialog field editing
 we_progn.c:e_program_opt:* 10 dialog field editing
 we_progn.c:e_sh_def:* 1 dialog field editing
-we_unix.c:e_frb_t_menue:* 5 dialog field editing
+we_unix.c:e_frb_t_menue:* 7 dialog field editing
 we_wind.c:e_ed_zoom:* 1 dialog field editing
 we_wind.c:e_end_confirm:* 1 dialog field editing
 we_wind.c:e_error_read_answer:* 1 dialog field editing

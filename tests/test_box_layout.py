@@ -646,6 +646,67 @@ def test_the_section_box_moves_in_and_redraws_after_a_resize(tmp_path):
             "the Editor Colors choice did not run after the section box moved"
 
 
+# ---- the colour editor and its nested picker --------------------------------
+
+PLACED_RE = re.compile(
+    r"layout placed (.+?) at (\d+),(\d+) (\d+)x(\d+)")
+
+
+def _placed(trace, what):
+    """The owner's rectangles for one named box, in placement order."""
+    found = []
+    for line in trace.read_text().splitlines():
+        match = PLACED_RE.search(line)
+        if match and match.group(1) == what:
+            found.append(tuple(int(match.group(i)) for i in range(2, 6)))
+    return found
+
+
+# @scenario SC-box-04
+def test_the_colour_editor_is_drawn_again_after_a_resize(tmp_path):
+    """The centred editor and its preview move together when the screen
+    narrows, and every colour choice is still visible and usable."""
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), SEED, filename="t.c", cols=100, rows=40,
+                    env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
+        w.menu(ALT.OPTIONS, "a", delay=0.8)
+        w.key("e", delay=0.8)
+        w.resize(60, 30, delay=1.0)
+        shown = w.display()
+        assert _placed(trace, "the colour editor")[-1] == (0, 1, 60, 23)
+        border = next((i for i, text in enumerate(shown) if "Border" in text), None)
+        assert border is not None and shown[border].index("Border") == 48, \
+            "the colour choices did not follow the resized editor:\n%s" % _screen(shown)
+        assert "Filename" in shown[2] and shown[2].index("Filename") == 12, \
+            "the example preview stayed at its old fixed position:\n%s" % _screen(shown)
+        w.key(ENTER, delay=0.8)
+        assert _placed(trace, "the colour picker"), \
+            "the colour editor did not accept Return after its resize"
+
+
+# @scenario SC-box-04
+def test_the_nested_colour_picker_follows_its_parent_after_a_resize(tmp_path):
+    """A resize lays out the parent first and the colour picker at its
+    parent-relative corner; closing the picker leaves the parent whole."""
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), SEED, filename="t.c", cols=100, rows=40,
+                    env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
+        w.menu(ALT.OPTIONS, "a", delay=0.8)
+        w.key("e", ENTER, delay=0.8)
+        w.resize(80, 30, delay=1.0)
+        shown = w.display()
+        assert _placed(trace, "the colour editor")[-1] == (0, 3, 80, 23)
+        assert _placed(trace, "the colour picker")[-1] == (36, 4, 28, 20)
+        assert "Colors" in shown[4] and shown[4].index("Colors") == 46, \
+            "the nested picker did not follow its parent:\n%s" % _screen(shown)
+        assert "Filename" in shown[4] and shown[4].index("Filename") == 12, \
+            "the parent's preview did not move under the picker:\n%s" % _screen(shown)
+        w.key(ESC, delay=0.8)
+        shown = w.display()
+        assert "Adjust Colors" in _screen(shown) and "Border" in _screen(shown), \
+            "closing the nested picker did not redraw its parent"
+
+
 # ---- every frame is opened by the owner -------------------------------------
 
 MODAL_ENTER = re.compile(r"modal enter depth=(\d+) (.*)$")
@@ -688,8 +749,8 @@ def test_the_boxes_on_the_owner_open_no_frame_outside_its_path(tmp_path):
     """The trace names every frame opened while no box's draw was running,
     and the box that was open then.  The dropdowns, dialogs, the About and
     System Info boxes and the error box, with a resize under each, write none.
-    The colour editor is the positive control: it still opens outside the
-    owner until P14c, so entering it must add a trace line."""
+    Every box now opens through the owner, so no frame is outside it at all;
+    the owner's own trace lines show the trace is live."""
     trace = tmp_path / "ui.trace"
     (tmp_path / "victim").mkdir()
     for name in CTRL_C_NAMES:
@@ -718,12 +779,114 @@ def test_the_boxes_on_the_owner_open_no_frame_outside_its_path(tmp_path):
     around ={b: n for b, n in _outside_frames_by_box(trace).items() if b in OWNER_BOXES}
     assert not around, "a box opened its frame around the owner: %r\n%s" % (
         around, open(trace).read())
-    before_control = sum(_outside_frames_by_box(trace).values())
-    with WpeSession(str(tmp_path), SEED, filename="t.c", cols=80, rows=30,
-                    env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
-        w.menu(ALT.OPTIONS, "a", delay=0.8)
-        w.key("e", delay=0.8)
-        assert "Editor Colors" in _screen(w.display())
-        assert sum(_outside_frames_by_box(trace).values()) > before_control, \
-            "the colour editor control did not fire the outside-owner rule"
+    assert not _outside_frames_by_box(trace), \
+        "a frame was opened around the owner: %r" % _outside_frames_by_box(trace)
+    # The trace is live: the owner's own lines are in it, so the absence of
+    # an outside frame above is a result, not a blind trace.  The rule that
+    # a frame opened outside a draw is counted and written is checked on its
+    # own in tests/test_layout.c (test_frames_outside_the_path).
+    assert "layout placed" in trace.read_text(), \
+        "the trace holds no line of the owner's: it cannot show an outside frame"
+
+
+# ---- the assistant's pickers and review box ---------------------------------
+
+REVIEW_TITLE = "Proposed change"
+MODEL_TITLE = "Model"
+
+
+def _ai_env(trace, **extra):
+    env = dict(AI_ENV)
+    env["XWPE_UI_TRACE"] = str(trace)
+    env.update(extra)
+    return env
+
+
+# @scenario SC-box-04
+def test_the_model_picker_is_placed_again_after_a_resize(tmp_path):
+    """The model picker is a box of the owner: a resize centres it by its rule
+    at the new size, and it stays on the screen where it can be used."""
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), SEED, filename="t.c", cols=100, rows=40,
+                    env_extra=_ai_env(trace)) as w:
+        w.menu(ALT.OPTIONS, "i", delay=0.8)           # the assistant's dialog
+        w.key("\033m", delay=1.0)                      # its model picker
+        first = _placed(trace, "the model picker")
+        assert first, "the model picker did not open through the owner"
+        w.resize(60, 20, delay=1.2)
+        shown = w.display()
+        last = _placed(trace, "the model picker")[-1]
+        assert last != first[-1], "the owner did not place the picker again"
+        assert last[0] + last[2] <= 60 and last[1] + last[3] <= 19, \
+            "the picker was placed outside the 60x20 screen: %r" % (last,)
+        assert MODEL_TITLE in _screen(shown), \
+            "the picker is not drawn after the resize:\n%s" % _screen(shown)
         w.key(ESC, delay=0.6)
+        w.key(ESC, delay=0.6)
+        assert w.alive()
+
+
+# @scenario SC-box-04
+def test_the_review_box_is_placed_again_after_a_resize(tmp_path):
+    """The assistant's review box is a box of the owner: after a resize it is
+    placed by its rule at the new size, still showing the change."""
+    trace = tmp_path / "ui.trace"
+    seed = "int a = 1;\nint b = 2;\nint c = 3;\n"
+    reply = "int a = 1;\nint b = 22;\nint c = 3;\n"
+    env = _ai_env(trace, XWPE_AI_MOCK_REPLY=reply)
+    with WpeSession(str(tmp_path), seed, filename="t.c", cols=100, rows=40,
+                    env_extra=env) as w:
+        w.key(ALT.AI, delay=0.4)
+        w.key("e", delay=0.4)
+        w.key("do it", delay=0.3)
+        w.key(ENTER, delay=1.5)
+        assert REVIEW_TITLE in _screen(w.display()), "no review box"
+        first = _placed(trace, "the review box")
+        assert first, "the review box did not open through the owner"
+        w.resize(60, 24, delay=1.2)
+        shown = w.display()
+        last = _placed(trace, "the review box")[-1]
+        assert last[0] + last[2] <= 60 and last[1] + last[3] <= 23, \
+            "the review box was placed outside the 60x24 screen: %r" % (last,)
+        assert REVIEW_TITLE in _screen(shown), \
+            "the review box is not drawn after the resize:\n%s" % _screen(shown)
+        assert "b = 22" in _screen(shown), \
+            "the change is not shown after the resize:\n%s" % _screen(shown)
+        w.key("n", delay=0.6)
+        assert w.alive()
+
+
+# @scenario SC-box-04
+def test_the_language_server_tooltip_is_placed_again_after_a_resize(tmp_path):
+    """The hover tooltip stays on the screen, beside the cursor, when the
+    terminal is resized; it used to be closed by the resize."""
+    import shutil
+    from test_clangd_lsp import ALT_Q, HOVER_PROG, _find
+    if shutil.which("clangd") is None:
+        pytest.skip("clangd is not installed")
+    (tmp_path / "compile_flags.txt").write_text("-std=c++17\n")
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), HOVER_PROG, filename="demo.cpp", wait=2.0,
+                    cols=100, rows=40,
+                    env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
+        w._drain(2.0)
+        w.key(ALT_Q, delay=0.4)
+        w.key("e", delay=8.0)
+        w._drain(2.0)
+        _find(w, "compute")
+        w.key(ALT_Q, delay=0.4)
+        w.key("h", delay=3.0)
+        w._drain(1.0)
+        if not any("Hover" in r for r in w.display()):
+            pytest.skip("clangd returned no hover yet (cold start)")
+        before = len(_placed(trace, "the language-server tooltip"))
+        w.resize(60, 30, delay=1.5)
+        shown = w.display()
+        placed = _placed(trace, "the language-server tooltip")
+        assert len(placed) > before, \
+            "the tooltip was not placed again by the resize:\n%s" % _screen(shown)
+        assert any("Hover" in r for r in shown), \
+            "the resize closed the tooltip:\n%s" % _screen(shown)
+        w.key(ESC, delay=0.8)
+        assert not any("Hover" in r for r in w.display()), \
+            "the tooltip did not close on a key after the resize"

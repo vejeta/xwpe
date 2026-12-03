@@ -13,6 +13,7 @@
 #include "we_dap.h"
 #include "we_bsp.h"
 #include "we_lsp.h"
+#include "we_layout.h"
 #include "we_debprompt.h"
 #include "we_debpath.h"
 #include "we_debsess.h"
@@ -32160,6 +32161,8 @@ static void e_lsp_ui_trace(const char *fmt, ...)
  * it.                                                                          */
 
 #define LSP_TIP_MAXLINES 12                  /* cap a long hover blurb          */
+#define LSP_TIP_FRAME_COLS 4                 /* frame plus one space padding    */
+#define LSP_TIP_FRAME_ROWS 2                 /* top and bottom border           */
 
 /* A comfortable tooltip text width: about 55% of the screen, clamped to a
    readable range, so a long hover WRAPS onto several lines instead of running off
@@ -32247,60 +32250,108 @@ static int e_lsp_is_prefix_key(FENSTER *f, int k)
         == WPE_ACT_LSP_PREFIX);
 }
 
+/* The tooltip's own state: the text split into lines and the window whose
+   cursor it sits beside. */
+typedef struct
+{
+ FENSTER *f;
+ const char *title;
+ const char *hint;
+ char *tln[LSP_TIP_MAXLINES];
+ int n;                                        /* lines of text                   */
+ int w;                                        /* widest line, title and legend   */
+ WpeBox box;
+} e_lsp_tip;
+
+/**
+ * e_lsp_tip_refresh - Say where the tooltip wants to be: beside the cursor now.
+ * @box: the tooltip's box.
+ *
+ * The cursor's screen cell is read afresh on every placement, so after a
+ * resize that moved the window or its text the tooltip is still beside the
+ * cursor and is not left where the cursor used to be.
+ */
+static void e_lsp_tip_refresh(WpeBox *box)
+{
+ e_lsp_tip *t = box->self;
+ FENSTER *f = t->f;
+ BUFFER *b = e_window_text(f);
+ SCHIRM *s = e_window_screen(f);
+
+ box->place.anchor = WPE_BOX_AT_TEXT;
+ box->place.x_hint = f->a.x + b->b.x - s->c.x + 1;   /* cursor's screen column */
+ box->place.y_hint = f->a.y + b->b.y - s->c.y + 1;   /* cursor's screen row    */
+ box->place.w = t->w + LSP_TIP_FRAME_COLS;
+ box->place.h = t->n + LSP_TIP_FRAME_ROWS;
+ wpe_box_within(&box->place, f->a.x, f->a.y, f->e.x, f->e.y, 0);
+}
+
+/**
+ * e_lsp_tip_draw - Draw the tooltip's frame, its lines and its key legend.
+ * @box: the tooltip's box, placed.
+ *
+ * The user reads the same text after a resize as before it, in the new place.
+ */
+static WpeBoxDrawn e_lsp_tip_draw(WpeBox *box)
+{
+ e_lsp_tip *t = box->self;
+ FENSTER *f = t->f;
+ int i;
+
+ if (wpe_box_frame(box, (char *)t->title, f->fb->nr.fb, f->fb->nt.fb,
+                   f->fb->ne.fb) != 0)
+  return(WPE_BOX_NO_MEMORY);
+ for (i = 0; i < t->n && box->at.bx_top + 1 + i < box->at.bx_bottom; i++)
+  e_pr_str(box->at.bx_left + 2, box->at.bx_top + 1 + i, t->tln[i],
+           f->fb->nt.fb, 0, 0, 0, 0);
+ if (t->hint && *t->hint)                      /* a key legend in the bottom border, */
+ {                                             /* Borland-style (like the title above) */
+  int hl = (int)strlen(t->hint);
+  int hx = box->at.bx_left + (box->at.bx_right - box->at.bx_left - hl) / 2;
+  if (hx < box->at.bx_left + 1)
+   hx = box->at.bx_left + 1;
+  e_pr_str(hx, box->at.bx_bottom, (char *)t->hint, f->fb->nr.fb, 0, 0, 0, 0);
+ }
+ e_refresh();
+ return(WPE_BOX_DRAWN);
+}
+
 static int e_lsp_cursor_popup(FENSTER *f, const char *title, const char *text,
                               const char *hint)
 {
- BUFFER *b = e_window_text(f);
- SCHIRM *s = e_window_screen(f);
- char *tln[LSP_TIP_MAXLINES];
- int n, w, i, c, cx, cy, xa, ya, xe, ye;
- PIC *pic;
+ e_lsp_tip t;
+ int c;
 
  if (!text || !*text)
   return(0);
- n = e_lsp_tip_split(text, tln, LSP_TIP_MAXLINES, e_lsp_tip_width(), &w);
- if (n <= 0)
+ memset(&t, 0, sizeof t);
+ t.n = e_lsp_tip_split(text, t.tln, LSP_TIP_MAXLINES, e_lsp_tip_width(), &t.w);
+ if (t.n <= 0)
   return(0);
- if (w < (int)strlen(title))
-  w = (int)strlen(title);                      /* keep the title readable         */
- if (hint && (int)strlen(hint) > w)
-  w = (int)strlen(hint);                       /* ...and the footer legend too    */
-
- cx = f->a.x + b->b.x - s->c.x + 1;            /* cursor's screen column (approx) */
- cy = f->a.y + b->b.y - s->c.y + 1;            /* cursor's screen row             */
- xa = cx - 1;
- xe = xa + w + 3;                              /* frame + one space padding       */
- if (xe > MAXSCOL - 1)
- {  xe = MAXSCOL - 1;  xa = xe - (w + 3);  }
- if (xa < 0)
- {  xa = 0;  xe = w + 3;  if (xe > MAXSCOL - 1) xe = MAXSCOL - 1;  }
- ya = cy + 1;                                  /* prefer just below the cursor    */
- ye = ya + n + 1;
- if (ye > MAXSLNS - 2 || ya >= f->e.y)         /* no room below (screen or the    */
- {  ye = cy - 1;  ya = ye - (n + 1);  }        /* editor window) -> flip above    */
- if (ya < 1)
- {  ya = 1;  ye = ya + n + 1;  }
+ if (t.w < (int)strlen(title))
+  t.w = (int)strlen(title);                    /* keep the title readable         */
+ if (hint && (int)strlen(hint) > t.w)
+  t.w = (int)strlen(hint);                     /* ...and the footer legend too    */
+ t.f = f;
+ t.title = title;
+ t.hint = hint;
+ t.box.what = "the language-server tooltip";
+ t.box.self = &t;
+ t.box.refresh = e_lsp_tip_refresh;
+ t.box.draw = e_lsp_tip_draw;
 
  fk_cursor(0);
- pic = e_std_kst(xa, ya, xe, ye, (char *)title, 1,
-                 f->fb->nr.fb, f->fb->nt.fb, f->fb->ne.fb);
- if (!pic)
+ if (wpe_box_open(&t.box) != WPE_BOX_DRAWN)
  {  fk_cursor(1);  return(0);  }
- for (i = 0; i < n; i++)
-  e_pr_str(xa + 2, ya + 1 + i, tln[i], f->fb->nt.fb, 0, 0, 0, 0);
- if (hint && *hint)                            /* a key legend in the bottom border, */
- {                                             /* Borland-style (like the title above) */
-  int hl = (int)strlen(hint);
-  int hx = xa + (xe - xa - hl) / 2;
-  if (hx < xa + 1)
-   hx = xa + 1;
-  e_pr_str(hx, ye, (char *)hint, f->fb->nr.fb, 0, 0, 0, 0);
- }
- e_refresh();
 
- c = wpe_paint_modal_getch();                  /* any key dismisses (consumed)     */
+ do
+  c = wpe_paint_modal_getch();                 /* any key dismisses (consumed)     */
+ while (c == WPE_RESIZE);                      /* a resize only places it again    */
 
- e_close_view(pic, 1);                         /* restore what the box covered     */
+ if (t.box.pic)
+  e_close_view((PIC *)t.box.pic, 1);           /* restore what the box covered     */
+ t.box.pic = NULL;
+ wpe_box_close(&t.box);
  fk_cursor(1);
  e_cursor(f, 0);
  return(c);

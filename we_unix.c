@@ -6,10 +6,12 @@
 /* GNU General Public License, see the file COPYING.      */
 
 #include "model.h"		/* exchange for D.S.  */
+#include "messages.h"
 #include "edit.h"
 #include "we_rowread.h"
 #include "we_buffer.h"
 #include "we_menus.h"
+#include "we_layout.h"
 
 #ifdef XWPE_DLL
 #include <dlfcn.h>
@@ -121,7 +123,7 @@ int (*fk_u_locate)(int x, int y);
 int (*fk_u_cursor)(int x);
 int (*fk_u_putchar)(int c);
 int (*u_bioskey)(void);
-int (*e_frb_u_menue)(int sw, int xa, int ya, FENSTER *f, int md);
+int (*e_frb_u_menue)(int sw, struct WpeBox *parent, FENSTER *f, int md);
 COLOR (*e_s_u_clr)(int f, int b);
 COLOR (*e_n_u_clr)(int fb);
 void (*e_pr_u_col_kasten)(int xa, int ya, int x, int y, FENSTER *f, int sw);
@@ -1846,38 +1848,148 @@ int e_recover(ECNT *cn)
  return(0);
 }
 
-int e_frb_t_menue(int sw, int xa, int ya, FENSTER *f, int md)
+#define E_T_COLOR_PICKER_W 15
+#define E_T_COLOR_PICKER_H 9
+#define E_T_COLOR_PICKER_FROM_PARENT 41
+#define E_T_COLOR_PICKER_TOP 2
+#define E_T_COLOR_PREVIEW_INSET 1
+
+typedef struct
+{
+ WpeBox *parent;
+ FENSTER *f;
+ int md;
+ int sw;
+ int fb;
+} E_T_COLOR_PICKER;
+
+/**
+ * e_t_color_refresh - Derive the terminal picker's corner from its parent.
+ * @box: the nested picker, placed after the parent on every resize.
+ *
+ * Keeping the request relative to the parent preserves the original picker
+ * layout while preventing coordinates from the old screen from being reused.
+ */
+static void e_t_color_refresh(WpeBox *box)
+{
+ E_T_COLOR_PICKER *s = box->self;
+
+ box->place.x_hint = s->parent->at.bx_right - E_T_COLOR_PICKER_FROM_PARENT;
+ box->place.y_hint = s->parent->at.bx_top + E_T_COLOR_PICKER_TOP;
+}
+
+/**
+ * e_t_color_paint - Paint terminal attributes and the parent's live example.
+ * @box: the placed picker.
+ */
+static void e_t_color_paint(WpeBox *box)
+{
+ E_T_COLOR_PICKER *s = box->self;
+
+ e_pr_t_col_kasten(box->at.bx_left, box->at.bx_top,
+                   s->fb, s->fb, s->f, 1);
+ e_pr_ed_beispiel(s->parent->at.bx_left + E_T_COLOR_PREVIEW_INSET,
+                  s->parent->at.bx_top + E_T_COLOR_PREVIEW_INSET,
+                  s->f, s->sw, s->md);
+}
+
+/**
+ * e_t_color_draw - Draw the terminal picker and save its current background.
+ * @box: the picker placed by the owner.
+ * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY.
+ */
+static WpeBoxDrawn e_t_color_draw(WpeBox *box)
+{
+ E_T_COLOR_PICKER *s = box->self;
+
+ if (wpe_box_frame(box, "Colors", s->f->fb->fs.fb, s->f->fb->fs.fb,
+                   s->f->fb->fs.fb) != 0)
+  return WPE_BOX_NO_MEMORY;
+ e_t_color_paint(box);
+ return WPE_BOX_DRAWN;
+}
+
+/**
+ * e_t_color_close - Restore the terminal picker and leave the owner's stack.
+ * @box: the picker; its background is restored only if still current.
+ */
+static void e_t_color_close(WpeBox *box)
+{
+ if (box->pic != NULL)
+  e_close_view(box->pic, 1);
+ box->pic = NULL;
+ wpe_box_close(box);
+}
+
+/**
+ * e_frb_t_menue - Choose a terminal attribute in the colour editor.
+ * @sw: the selected entry; @parent: the editor underneath; @f: its window;
+ * @md: the colour section.
+ *
+ * A resize redraws the editor and then this picker, so neither the attribute
+ * list nor the parent's example remains at its old fixed screen position.
+ */
+int e_frb_t_menue(int sw, struct WpeBox *parent, FENSTER *f, int md)
 {
  COLOR *frb = &(f->fb->er);
- int i, j, y, c=1, fb, fsv;
+ E_T_COLOR_PICKER s;
+ WpeBox box;
+ int i, j, y, c=1, fsv;
 
  if (md == 1) sw += 11;
  else if (md == 2) sw += 16;
  else if (md == 3) sw += 32;
  else if (md == COLOR_MODE_AI) sw += COLOR_AI_FIRST_ENTRY;
- fsv = fb = frb[sw].fb;
- if (fb == 0) y = 0;
+ fsv = frb[sw].fb;
+ memset(&s, 0, sizeof s);
+ memset(&box, 0, sizeof box);
+ s.parent = parent;
+ s.f = f;
+ s.md = md;
+ s.sw = sw;
+ s.fb = fsv;
+ if (s.fb == 0) y = 0;
  else
-  for (y = 1, j = fb; j > 1; y++)
+  for (y = 1, j = s.fb; j > 1; y++)
    j /= 2;
+ box.what = "the colour picker";
+ box.self = &s;
+ box.refresh = e_t_color_refresh;
+ box.draw = e_t_color_draw;
+ box.place.anchor = WPE_BOX_HINTED;
+ box.place.w = E_T_COLOR_PICKER_W;
+ box.place.h = E_T_COLOR_PICKER_H;
+ if (wpe_box_open(&box) != WPE_BOX_DRAWN)
+ {
+  e_error(e_msg[ERR_LOWMEM], 1, f->fb);
+  return fsv;
+ }
  do
  {
-  if (c == CDO) y = y < 6 ? y + 1 : 0;
+  if (c == WPE_RESIZE)
+  {
+   c = 0;
+   continue;
+  }
+  if (box.open == WPE_BOX_GONE_OPEN)
+   c = WPE_ESC;
+  else if (c == CDO) y = y < 6 ? y + 1 : 0;
   else if (c == CUP) y = y > 0 ? y - 1 : 6;
-  if (y == 0) fb = 0;
+  if (y == 0) s.fb = 0;
   else
-   for (i = 1, fb = 1; i < y; i++)
-    fb *= 2;
-  frb[sw] = e_n_clr(fb);
-  e_pr_t_col_kasten(xa, ya, fb, fb, f, 1);
-  e_pr_ed_beispiel(1, 2, f, sw, md);
+   for (i = 1, s.fb = 1; i < y; i++)
+    s.fb *= 2;
+  frb[sw] = e_n_clr(s.fb);
+  e_t_color_paint(&box);
 #if  MOUSE
-  if ((c=wpe_paint_modal_getch()) == -1) c = e_opt_ck_mouse(xa, ya, md);
+  if ((c=wpe_paint_modal_getch()) == -1)
+   c = e_opt_ck_mouse(box.at.bx_left, box.at.bx_top, md);
 #else
   c = wpe_paint_modal_getch();
 #endif
  } while (c != WPE_ESC && c != WPE_CR && c > -2);
  if (c == WPE_ESC || c < -1) frb[sw] = e_n_clr(fsv);
+ e_t_color_close(&box);
  return(frb[sw].fb);
 }
 
@@ -1891,7 +2003,8 @@ void e_pr_t_col_kasten(int xa, int ya, int x, int y, FENSTER * f, int sw)
   for (rfrb = x, y = 1; rfrb > 1; y++)
    rfrb /= 2;
  rfrb = sw == 0 ? f->fb->nt.fb : f->fb->fs.fb;
- e_std_rahmen(xa, ya, xe, ye, "Colors", 0, rfrb, 0);
+ if (sw == 0)
+  e_std_rahmen(xa, ya, xe, ye, "Colors", 0, rfrb, 0);
 /*     e_pr_str((xa+xe-8)/2, ya, "Colors", rfrb, 0, 1, 
                                         f->fb->ms.f+16*(rfrb/16), 0);
 */

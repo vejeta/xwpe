@@ -103,11 +103,11 @@ FMT|we_ai_ui.c|ai_identity_text|2|move
 FMT|we_ai_ui.c|ai_input_put_row|1|move
 FMT|we_ai_ui.c|ai_landing_clause|1|move
 FMT|we_ai_ui.c|ai_listing_report|1|move
-FMT|we_ai_ui.c|ai_listing_wait_open|2|move
+FMT|we_ai_ui.c|ai_listing_wait_line|2|move
 FMT|we_ai_ui.c|ai_mp_apply|1|move
 FMT|we_ai_ui.c|ai_mp_listed|1|move
-FMT|we_ai_ui.c|ai_mp_paint_failed|1|move
-FMT|we_ai_ui.c|ai_mp_paint_list|1|move
+FMT|we_ai_ui.c|ai_mp_failed_line|1|move
+FMT|we_ai_ui.c|ai_mp_list_draw|1|move
 FMT|we_ai_ui.c|ai_mp_start|1|move
 FMT|we_ai_ui.c|ai_mp_take_names|2|move
 FMT|we_ai_ui.c|ai_op_drop_stale|1|move
@@ -167,7 +167,7 @@ FMT|we_ai_ui.c|e_ai_menu_items|4|move
 FMT|we_ai_ui.c|e_ai_menu_read_folders|1|move
 FMT|we_ai_ui.c|e_ai_opt_pick_model|1|move
 FMT|we_ai_ui.c|e_ai_opt_pick_provider|1|move
-FMT|we_ai_ui.c|e_ai_pick|1|move
+FMT|we_ai_ui.c|ai_pick_draw|1|move
 FMT|we_ai_ui.c|e_ai_prompt1|1|move
 FMT|we_ai_ui.c|e_ai_prompt|1|move
 FMT|we_ai_ui.c|host_ask_marked_write|2|move

@@ -612,86 +612,210 @@ int e_ad_colors(FENSTER *f)
  return(e_ad_colors_md(f, n));
 }
 
-int e_ad_colors_md(FENSTER *f, int md)
-{
- int sw = 0, xa = 0, ya = 1, xe = xa + 79, ye = ya + 22;
- PIC *pic;
+#define E_COLOR_FRAME_W 80
+#define E_COLOR_FRAME_H 23
+#define E_COLOR_LIST_RIGHT 13
+#define E_COLOR_PICKER_LEFT 28
+#define E_COLOR_PREVIEW_INSET 1
 
- pic = e_std_kst(xa, ya, xe, ye, "Adjust Colors", 1, f->fb->er.fb,
-   f->fb->et.fb, f->fb->es.fb);
- if (pic == NULL)
- {
-  e_error(e_msg[ERR_LOWMEM], 1, f->fb);
-  return(WPE_ESC);
- }
- sw = e_dif_colors(sw, xe-13, ya+1, f, md);
- e_close_view(pic, 1);
- e_repaint_desk(f);
- return(sw);
+typedef struct
+{
+ FENSTER *f;
+ int md;
+ int sw;
+ int bg;
+ int num;
+} E_COLOR_BOX;
+
+/**
+ * e_color_list_at - Find the option list in the current colour-editor frame.
+ * @box: the editor, already placed by the layout owner; @xa: @ya: receive
+ * the option-list corner.
+ *
+ * Every repaint uses the current placement, so the choices and their mouse
+ * targets stay inside the editor after its centred frame moves on a resize.
+ */
+static void e_color_list_at(WpeBox *box, int *xa, int *ya)
+{
+ *xa = box->at.bx_right - E_COLOR_LIST_RIGHT;
+ *ya = box->at.bx_top + 1;
 }
 
-/*   install/execute color adjustments */
-int e_dif_colors(int sw, int xa, int ya, FENSTER *f, int md)
+/**
+ * e_color_draw - Draw the colour editor, its choices and its live preview.
+ * @box: the centred editor.
+ *
+ * The preview belongs to this box, not to fixed screen coordinates: when the
+ * user resizes the editor, the example and all colour controls move together.
+ * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY if the frame cannot be saved.
+ */
+static WpeBoxDrawn e_color_draw(WpeBox *box)
 {
- COLOR *frb = &(f->fb->er);
- int c = 0, bg, num;
+ E_COLOR_BOX *s = box->self;
+ COLOR *frb = &s->f->fb->er;
+ int xa, ya;
 
+ if (wpe_box_frame(box, "Adjust Colors", s->f->fb->er.fb,
+                   s->f->fb->et.fb, s->f->fb->es.fb) != 0)
+  return WPE_BOX_NO_MEMORY;
+ e_color_list_at(box, &xa, &ya);
+ e_pr_dif_colors(s->sw, xa, ya, s->f, 1, s->md);
+ e_pr_col_kasten(xa - E_COLOR_PICKER_LEFT, ya + 1,
+                 frb[s->sw + s->bg].f, frb[s->sw + s->bg].b, s->f, 0);
+ e_pr_ed_beispiel(box->at.bx_left + E_COLOR_PREVIEW_INSET,
+                  box->at.bx_top + E_COLOR_PREVIEW_INSET,
+                  s->f, s->sw, s->md);
+ return WPE_BOX_DRAWN;
+}
+
+/**
+ * e_color_mode - Select the colour table and number of choices for an editor.
+ * @s: receives the table offset and choice count; @md: the editor section.
+ */
+static void e_color_mode(E_COLOR_BOX *s, int md)
+{
  if (md == 1)
  {
-  bg = 11;
-  num = 5;
+  s->bg = 11;
+  s->num = 5;
  }
  else if (md == 2)
  {
-  bg = 16;
-  num = 15;
+  s->bg = 16;
+  s->num = 15;
  }
  else if (md == 3)
  {
-  bg = 32;
-  num = 5;
+  s->bg = 32;
+  s->num = 5;
  }
  else if (md == COLOR_MODE_AI)
  {
-  bg = COLOR_AI_FIRST_ENTRY;
-  num = COLOR_AI_ENTRIES;
+  s->bg = COLOR_AI_FIRST_ENTRY;
+  s->num = COLOR_AI_ENTRIES;
  }
  else
  {
-  bg = 0;
-  num = 11;
+  s->bg = 0;
+  s->num = 11;
  }
+}
+
+/**
+ * e_color_close - Restore the editor's current background and leave the stack.
+ * @box: the editor, whose saved view may have been replaced by a resize.
+ */
+static void e_color_close(WpeBox *box)
+{
+ if (box->pic != NULL)
+  e_close_view(box->pic, 1);
+ box->pic = NULL;
+ wpe_box_close(box);
+}
+
+/**
+ * e_color_after_picker - Repaint the desk and redraw the editor where it is.
+ * @box: the editor beneath a picker that has just closed.
+ *
+ * Reopening would centre the editor again and lose its place.  Redrawing in
+ * place also gives its next saved view the desk that is actually underneath.
+ * Return: the draw verdict, so the caller can report an allocation failure.
+ */
+static WpeBoxDrawn e_color_after_picker(WpeBox *box)
+{
+ E_COLOR_BOX *s = box->self;
+
+ e_repaint_desk(s->f);
+ return wpe_box_redraw(box);
+}
+
+/*   install/execute color adjustments */
+static int e_dif_colors(WpeBox *box)
+{
+ E_COLOR_BOX *s = box->self;
+ COLOR *frb = &s->f->fb->er;
+ int c = 0, xa, ya;
+
  while (c != WPE_ESC && c > -2)
  {
-  e_pr_dif_colors(sw, xa, ya, f, 1, md);
-  e_pr_col_kasten(xa-28, ya+1, frb[sw+bg].f, frb[sw+bg].b , f, 0);
-  e_pr_ed_beispiel(1, 2, f, sw, md);
+  e_color_list_at(box, &xa, &ya);
+  e_pr_dif_colors(s->sw, xa, ya, s->f, 1, s->md);
+  e_pr_col_kasten(xa - E_COLOR_PICKER_LEFT, ya + 1,
+                  frb[s->sw + s->bg].f, frb[s->sw + s->bg].b, s->f, 0);
+  e_pr_ed_beispiel(box->at.bx_left + E_COLOR_PREVIEW_INSET,
+                   box->at.bx_top + E_COLOR_PREVIEW_INSET,
+                   s->f, s->sw, s->md);
 #if  MOUSE
   if ((c = wpe_paint_modal_getch()) == -1)
-   c = e_opt_cw_mouse(xa, ya, md);
+   c = e_opt_cw_mouse(xa, ya, s->md);
 #else
   c = wpe_paint_modal_getch();
 #endif
-  if (c >= 375 && c <= 393)
+  if (c == WPE_RESIZE)
+   continue;
+  if (box->open == WPE_BOX_GONE_OPEN)
+   c = WPE_ESC;
+  else if (c >= 375 && c <= 393)
   {
-   sw = c-375;
-   if (sw >= num) sw = num - 1;
+   s->sw = c-375;
+   if (s->sw >= s->num) s->sw = s->num - 1;
   }
   else if (c == 326)
-   sw = 0;
+   s->sw = 0;
   else if (c == 334)
-   sw = num-1;
+   s->sw = s->num-1;
   else if (c == 327)
-   sw = (sw == 0) ? num-1 : sw-1;
+   s->sw = (s->sw == 0) ? s->num-1 : s->sw-1;
   else if (c == 335)
-   sw = (sw == num-1) ? 0 : sw+1;
+   s->sw = (s->sw == s->num-1) ? 0 : s->sw+1;
   else if (c == WPE_CR || c == 285 || c == 330)
   {
-   e_pr_dif_colors(sw, xa, ya, f, 0, md);
-   *(frb+sw+bg) = e_n_clr(e_frb_menue(sw, xa-28, ya+1, f, md));
+   e_pr_dif_colors(s->sw, xa, ya, s->f, 0, s->md);
+   *(frb+s->sw+s->bg) = e_n_clr(e_frb_menue(s->sw, box, s->f, s->md));
+   if (e_color_after_picker(box) != WPE_BOX_DRAWN)
+   {
+    e_error(e_msg[ERR_LOWMEM], 1, s->f->fb);
+    c = WPE_ESC;
+   }
   }
  }
  return(c);
+}
+
+/**
+ * e_ad_colors_md - Let the user adjust one section of the editor's colours.
+ * @f: the window whose colour table is edited; @md: the colour section.
+ *
+ * The layout owner centres the complete editor and redraws it after a resize;
+ * a smaller screen clips it at the usable top-left, as the other large boxes
+ * are clipped.  Return: the key that closed the editor.
+ */
+int e_ad_colors_md(FENSTER *f, int md)
+{
+ E_COLOR_BOX s;
+ WpeBox box;
+ int sw;
+
+ memset(&s, 0, sizeof s);
+ memset(&box, 0, sizeof box);
+ s.f = f;
+ s.md = md;
+ e_color_mode(&s, md);
+ box.what = "the colour editor";
+ box.self = &s;
+ box.draw = e_color_draw;
+ box.place.anchor = WPE_BOX_CENTRED_SCREEN;
+ box.place.w = E_COLOR_FRAME_W;
+ box.place.h = E_COLOR_FRAME_H;
+ if (wpe_box_open(&box) != WPE_BOX_DRAWN)
+ {
+  e_error(e_msg[ERR_LOWMEM], 1, f->fb);
+  return WPE_ESC;
+ }
+ sw = e_dif_colors(&box);
+ e_color_close(&box);
+ e_repaint_desk(f);
+ return sw;
 }
 
 char *text[] = {  "Border", "Bord. Bt.", "Text", "Txt Mrk.1", "Txt Mrk.2",
@@ -752,39 +876,141 @@ void e_pr_dif_colors(int sw, int xa, int ya, FENSTER *f, int sw2, int md)
 }
 
 /*    color menu  */
-int e_frb_x_menue(int sw, int xa, int ya, FENSTER *f, int md)
+#define E_X_COLOR_PICKER_W 28
+#define E_X_COLOR_PICKER_H 20
+#define E_X_COLOR_PICKER_FROM_PARENT 43
+#define E_X_COLOR_PICKER_TOP 1
+
+typedef struct
+{
+ WpeBox *parent;
+ FENSTER *f;
+ int md;
+ int sw;
+ int x;
+ int y;
+} E_X_COLOR_PICKER;
+
+/**
+ * e_color_picker_refresh - Keep a graphical picker's requested corner on its parent.
+ * @box: the picker; its state names the open colour editor underneath.
+ *
+ * The owner places the parent before this box on a resize.  Deriving the hint
+ * again here makes the nested picker follow that parent instead of remaining
+ * at a corner saved from the old screen.
+ */
+static void e_color_picker_refresh(WpeBox *box)
+{
+ E_X_COLOR_PICKER *s = box->self;
+
+ box->place.x_hint = s->parent->at.bx_right - E_X_COLOR_PICKER_FROM_PARENT;
+ box->place.y_hint = s->parent->at.bx_top + E_X_COLOR_PICKER_TOP;
+}
+
+/**
+ * e_color_picker_paint - Paint the current palette selection and parent preview.
+ * @box: the placed picker.
+ *
+ * Both drawing systems use the boxes' current rectangles, so the example in
+ * the parent changes colour without jumping back to its original screen cell.
+ */
+static void e_color_picker_paint(WpeBox *box)
+{
+ E_X_COLOR_PICKER *s = box->self;
+
+ e_pr_x_col_kasten(box->at.bx_left + 2, box->at.bx_top + 1,
+                   s->x, s->y, s->f, 1);
+ e_pr_ed_beispiel(s->parent->at.bx_left + E_COLOR_PREVIEW_INSET,
+                  s->parent->at.bx_top + E_COLOR_PREVIEW_INSET,
+                  s->f, s->sw, s->md);
+}
+
+/**
+ * e_color_picker_draw - Draw a graphical picker over its colour editor.
+ * @box: the picker placed by the owner.
+ * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY.
+ */
+static WpeBoxDrawn e_color_picker_draw(WpeBox *box)
+{
+ E_X_COLOR_PICKER *s = box->self;
+
+ if (wpe_box_frame(box, "Colors", s->f->fb->fs.fb, s->f->fb->fs.fb,
+                   s->f->fb->fs.fb) != 0)
+  return WPE_BOX_NO_MEMORY;
+ e_color_picker_paint(box);
+ return WPE_BOX_DRAWN;
+}
+
+/**
+ * e_frb_x_menue - Choose a palette colour in the graphical colour editor.
+ * @sw: the selected entry; @parent: the editor beneath the picker; @f: its
+ * window; @md: the colour section.
+ *
+ * The picker survives a resize at its parent-relative corner and restores its
+ * own background on return; the caller then redraws the parent in place.
+ */
+int e_frb_x_menue(int sw, struct WpeBox *parent, FENSTER *f, int md)
 {
  COLOR *frb = &(f->fb->er);
- int c = 1, fsv = frb[sw].fb, x, y;
+ E_X_COLOR_PICKER s;
+ WpeBox box;
+ int c = 1, fsv;
 
  if (md == 1) sw += 11;
  else if (md == 2) sw += 16;
  else if (md == 3) sw += 32;
  else if (md == COLOR_MODE_AI) sw += COLOR_AI_FIRST_ENTRY;
- y = frb[sw].b;
- x = frb[sw].f;
+ fsv = frb[sw].fb;
+ memset(&s, 0, sizeof s);
+ memset(&box, 0, sizeof box);
+ s.parent = parent;
+ s.f = f;
+ s.md = md;
+ s.sw = sw;
+ s.y = frb[sw].b;
+ s.x = frb[sw].f;
+ box.what = "the colour picker";
+ box.self = &s;
+ box.refresh = e_color_picker_refresh;
+ box.draw = e_color_picker_draw;
+ box.place.anchor = WPE_BOX_HINTED;
+ box.place.w = E_X_COLOR_PICKER_W;
+ box.place.h = E_X_COLOR_PICKER_H;
+ if (wpe_box_open(&box) != WPE_BOX_DRAWN)
+ {
+  e_error(e_msg[ERR_LOWMEM], 1, f->fb);
+  return fsv;
+ }
  do
  {
-  if (c == CRI && y < 7) y++;
-  else if (c == CLE && y > 0) y--;
-  else if (c == CUP && x > 0) x--;
-  else if (c == CDO && x < 15) x++;
+  if (c == WPE_RESIZE)
+  {
+   c = 0;
+   continue;
+  }
+  if (box.open == WPE_BOX_GONE_OPEN)
+   c = WPE_ESC;
+  else if (c == CRI && s.y < 7) s.y++;
+  else if (c == CLE && s.y > 0) s.y--;
+  else if (c == CUP && s.x > 0) s.x--;
+  else if (c == CDO && s.x < 15) s.x++;
   else if (c >= 1000 && c < 1256)
   {
-   x = (c-1000)/16;
-   y = (c-1000)%16;
+   s.x = (c-1000)/16;
+   s.y = (c-1000)%16;
   }
-  e_pr_x_col_kasten(xa, ya, x, y, f, 1);
-  frb[sw] = e_s_clr(x, y);
-  e_pr_ed_beispiel(1, 2, f, sw, md);
+  frb[sw] = e_s_clr(s.x, s.y);
+  e_color_picker_paint(&box);
 #if  MOUSE
-  if ((c = wpe_paint_modal_getch()) == -1) c = e_opt_ck_mouse(xa, ya, md);
+  if ((c = wpe_paint_modal_getch()) == -1)
+   c = e_opt_ck_mouse(box.at.bx_left + 2, box.at.bx_top + 1, md);
 #else
   c = wpe_paint_modal_getch();
 #endif
  } while (c != WPE_ESC && c != WPE_CR && c > -2);
  if (c == WPE_ESC || c < -1)
   frb[sw] = e_n_clr(fsv);
+ e_color_close(&box);
  return(frb[sw].fb);
 }
 
@@ -795,7 +1021,8 @@ void e_pr_x_col_kasten(int xa, int ya, int x, int y, FENSTER *f, int sw)
 
  rfrb = sw == 0 ? f->fb->nt.fb : f->fb->fs.fb;
  ffrb = rfrb % 16;
- e_std_rahmen(xa-2, ya-1, xe, ye, "Colors", 0, rfrb, 0);
+ if (sw == 0)
+  e_std_rahmen(xa-2, ya-1, xe, ye, "Colors", 0, rfrb, 0);
 /*     e_pr_str((xa+xe-8)/2, ya-1, "Colors", rfrb, 0, 1, 
                                         f->fb->ms.f+16*(rfrb/16), 0);
 */

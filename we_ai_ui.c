@@ -25,6 +25,7 @@
 #include "we_contain.h"
 #include "we_waitline.h"
 #include "we_pmsg.h"
+#include "we_layout.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -6642,6 +6643,9 @@ typedef struct {
 /* Border columns around the rows: the frame on the left and on the right,
    plus the cell the title row's glyphs need. */
 #define AI_BOX_BORDER_COLS 3
+/* The frame's top and bottom rows; a row of text is the box's width less this. */
+#define AI_BOX_FRAME_ROWS 2
+#define AI_BOX_ROW_INSET 2
 /* Bit 0 of the mouse layer's button mask is the left button. */
 #define AI_MOUSE_LEFT 1
 
@@ -6650,7 +6654,7 @@ typedef struct {
  * @rt/@nrows: the rows; @title/@hint: the caption lines.
  *
  * Return: columns of the widest row, title or hint; the frame is added by
- * ai_box_frame_fit, and a wider screen never changes it.
+ * ai_review_fit_frame, and a wider screen never changes it.
  */
 static int ai_box_content_width(char **rt, int nrows, const char *title, const char *hint)
 {
@@ -6662,57 +6666,8 @@ static int ai_box_content_width(char **rt, int nrows, const char *title, const c
  return maxw;
 }
 
-/**
- * ai_box_frame_fit - Lay the box out for the screen as it is right now.
- * @f: the window the box is about; @anchor_row: the screen row of the hunk's
- * first line (0 for a box about no line); @nrows: rows to show;
- * @content_width: from ai_box_content_width; @fr: receives the frame.
- *
- * What the user gains: the same layout rule places the box when it opens and
- * after a resize, so a box on a 60-column screen is 60 columns wide at most and
- * one next to a hunk stays inside the file window (ai_box_place_in_window),
- * whatever the screen was when it first opened.
- */
-static void ai_box_frame_fit(const FENSTER *f, int anchor_row, int nrows,
-                             int content_width, ai_box_frame *fr)
-{
- fr->boxw = content_width + AI_BOX_BORDER_COLS;
- if (fr->boxw > MAXSCOL - AI_BOX_SIDE_MARGIN) fr->boxw = MAXSCOL - AI_BOX_SIDE_MARGIN;
- fr->xa = (MAXSCOL - fr->boxw) / 2;
- if (fr->xa < 1) fr->xa = 1;
- fr->xe = fr->xa + fr->boxw;
- if (anchor_row > 0)
-  ai_box_place_in_window(f, anchor_row, nrows, &fr->ya, &fr->vis);
- else
-  ai_box_place_at_top(nrows, &fr->ya, &fr->vis);
- fr->ye = fr->ya + fr->vis + 1;
-}
-
 static void ai_scroll_line_into_view(FENSTER *f, int line);
 static int ai_line_screen_row(const FENSTER *f, int line);
-
-/**
- * ai_box_anchor_after_resize - Where the hunk's line is once the windows are relaid.
- * @f: the window the box is about; @anchor_row: the anchor the box opened with.
- *
- * What the user gains: after a resize the box is still next to the hunk it is
- * about.  The terminal layer relays every window and repaints the desk before
- * it reports WPE_RESIZE, so the line the review parked the cursor on may now
- * be drawn on another row or be out of view: it is brought into view again,
- * exactly as when the box opened, and its new row becomes the anchor.  A box
- * about no particular line (the Multi-file approval) keeps its anchor of 0.
- *
- * Return: the screen row to place the box next to, or 0.
- */
-static int ai_box_anchor_after_resize(FENSTER *f, int anchor_row)
-{
- int line;
- if (anchor_row <= 0)
-  return anchor_row;
- line = e_window_text(f)->b.y + 1;
- ai_scroll_line_into_view(f, line);
- return ai_line_screen_row(f, line);
-}
 
 /**
  * ai_box_scrolled_top - The first row shown after a page up or down.
@@ -6732,33 +6687,140 @@ static int ai_box_scrolled_top(int top, int delta, int nrows, int vis)
 }
 
 /**
- * ai_box_paint - Draw the box: its frame and title, the rows from @top, the hint.
- * @f: the window (for the colours); @fr: the frame; @rt/@ra/@nrows: the rows
- * and their colours; @top: the first row shown; @title/@hint: the captions.
- *
- * Return: the saved background to give back to e_close_view, or NULL when the
- * screen could not be saved.
+ * ai_review_box - The review box's own state: what it shows and where it
+ * sits, which the layout owner places by rule and draws again on a resize.
  */
-static PIC *ai_box_paint(FENSTER *f, const ai_box_frame *fr, char **rt, int *ra,
-                         int nrows, int top, const char *title, const char *hint)
+typedef struct {
+ FENSTER    *f;
+ char      **rt;
+ int        *ra;
+ int         nrows, top, width, ya_pref;
+ int         placed;           /* the first placement used the caller's anchor */
+ const char *title, *hint;
+ ai_box_frame fr;              /* the frame the owner's place was asked for  */
+ WpeBox      box;
+} ai_review_box;
+
+/**
+ * ai_review_follow_hunk - Keep the review box next to the hunk after a resize.
+ * @s: the review box's state, opened about a line (ya_pref above 0).
+ *
+ * The terminal layer relays every window and repaints the desk before it
+ * reports WPE_RESIZE, so the line the review parked the cursor on may now be
+ * drawn on another row or be out of view: it is brought into view again, as
+ * when the box opened, and its new row becomes the anchor.
+ */
+static void ai_review_follow_hunk(ai_review_box *s)
 {
- PIC *pic = e_std_kst(fr->xa, fr->ya, fr->xe, fr->ye, (char *)title, 1,
-                      f->fb->nr.fb, f->fb->nt.fb, f->fb->ne.fb);
+ int line = e_window_text(s->f)->b.y + 1;
+ ai_scroll_line_into_view(s->f, line);
+ s->ya_pref = ai_line_screen_row(s->f, line);
+}
+
+/**
+ * ai_review_fit_frame - Lay the review box out for the screen as it is now.
+ * @s: the review box's state; its frame is rewritten.
+ *
+ * The same rule places the box when it opens and after a resize, so a box on
+ * a 60-column screen is 60 columns wide at most and one next to a hunk stays
+ * inside the file window, whatever the screen was when it first opened.
+ */
+static void ai_review_fit_frame(ai_review_box *s)
+{
+ ai_box_frame *fr = &s->fr;
+ fr->boxw = s->width + AI_BOX_BORDER_COLS;
+ if (fr->boxw > MAXSCOL - AI_BOX_SIDE_MARGIN) fr->boxw = MAXSCOL - AI_BOX_SIDE_MARGIN;
+ fr->xa = (MAXSCOL - fr->boxw) / 2;
+ if (fr->xa < 1) fr->xa = 1;
+ fr->xe = fr->xa + fr->boxw;
+ if (s->ya_pref > 0)
+  ai_box_place_in_window(s->f, s->ya_pref, s->nrows, &fr->ya, &fr->vis);
+ else
+  ai_box_place_at_top(s->nrows, &fr->ya, &fr->vis);
+ fr->ye = fr->ya + fr->vis + 1;
+}
+
+/**
+ * ai_review_refresh - Say what size and anchor the review box asks for.
+ * @box: the review box's box.
+ *
+ * Called by the owner before every placement.  After the first, the
+ * hunk's line is brought into view again, as when the box opened, so a
+ * resize leaves the box next to the hunk it is about.
+ */
+static void ai_review_refresh(WpeBox *box)
+{
+ ai_review_box *s = box->self;
+ if (s->placed && s->ya_pref > 0)
+  ai_review_follow_hunk(s);
+ s->placed = 1;
+ ai_review_fit_frame(s);
+ s->top = ai_box_scrolled_top(s->top, 0, s->nrows, s->fr.vis);
+ box->place.anchor = WPE_BOX_TOP_CENTRED;
+ box->place.y_hint = s->fr.ya;
+ box->place.w = s->fr.boxw + 1;
+ box->place.h = s->fr.vis + AI_BOX_FRAME_ROWS;
+}
+
+/**
+ * ai_review_draw - Draw the box: its frame and title, the rows from top, the hint.
+ * @box: the review box's box, placed by the owner.
+ * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY when the screen could not be saved.
+ */
+static WpeBoxDrawn ai_review_draw(WpeBox *box)
+{
+ ai_review_box *s = box->self;
+ FENSTER *f = s->f;
+ int left = box->at.bx_left, top_row = box->at.bx_top;
+ int boxw = box->at.bx_right - left;
+ int vis = box->at.bx_bottom - top_row - 1;
  int j, hint_len, hint_x;
- if (!pic) return NULL;
- for (j = 0; j < fr->vis; j++) {
-  int row = top + j;
+ if (wpe_box_frame(box, (char *)s->title, f->fb->nr.fb, f->fb->nt.fb,
+                   f->fb->ne.fb) != 0)
+  return WPE_BOX_NO_MEMORY;
+ for (j = 0; j < vis; j++) {
+  int row = s->top + j;
   char line[600];
-  if (row >= nrows) break;
-  ai_box_row_text(line, sizeof line, rt[row], fr->boxw - 2);
-  e_pr_str(fr->xa + 1, fr->ya + 1 + j, line, ra[row], 0, 0, 0, 0);
+  if (row >= s->nrows) break;
+  ai_box_row_text(line, sizeof line, s->rt[row], boxw - AI_BOX_ROW_INSET);
+  e_pr_str(left + 1, top_row + 1 + j, line, s->ra[row], 0, 0, 0, 0);
  }
- hint_len = (int)strlen(hint);
- hint_x = fr->xa + (fr->xe - fr->xa - hint_len) / 2;
- if (hint_x < fr->xa + 1) hint_x = fr->xa + 1;
- e_pr_str(hint_x, fr->ye, (char *)hint, f->fb->nr.fb, 0, 0, 0, 0);
+ hint_len = (int)strlen(s->hint);
+ hint_x = left + (boxw - hint_len) / 2;
+ if (hint_x < left + 1) hint_x = left + 1;
+ e_pr_str(hint_x, box->at.bx_bottom, (char *)s->hint, f->fb->nr.fb, 0, 0, 0, 0);
  e_refresh();
- return pic;
+ return WPE_BOX_DRAWN;
+}
+
+/**
+ * ai_review_frame - The frame the box has on the screen now, for hit tests.
+ * @s: the review box, placed.  Return: its corners, width and body rows.
+ */
+static ai_box_frame ai_review_frame(const ai_review_box *s)
+{
+ ai_box_frame fr;
+ fr.xa = s->box.at.bx_left;
+ fr.ya = s->box.at.bx_top;
+ fr.xe = s->box.at.bx_right;
+ fr.ye = s->box.at.bx_bottom;
+ fr.boxw = fr.xe - fr.xa;
+ fr.vis = fr.ye - fr.ya - 1;
+ return fr;
+}
+
+/**
+ * ai_review_scroll - Scroll the box by a page and draw it again where it is.
+ * @s: the review box; @delta: rows to move, negative for up.
+ * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY.
+ */
+static WpeBoxDrawn ai_review_scroll(ai_review_box *s, int delta)
+{
+ ai_box_frame fr = ai_review_frame(s);
+ s->top = ai_box_scrolled_top(s->top, delta * fr.vis, s->nrows, fr.vis);
+ if (s->box.pic) e_close_view((PIC *)s->box.pic, 1);
+ s->box.pic = NULL;
+ return wpe_box_redraw(&s->box);
 }
 
 /**
@@ -6827,55 +6889,55 @@ static int ai_diff_box_show(FENSTER *f, char **rt, int *ra, int nrows,
                             const char *title, const char *hint, const char *accept,
                             int ya_pref)
 {
+ ai_review_box s;
  ai_box_frame fr;
- int width = ai_box_content_width(rt, nrows, title, hint);
- int top = 0, ret = WPE_ESC;
+ int ret = WPE_ESC;
  WpeAsk ask = WPE_ASK("diff-box");
- wpe_paint_modal_enter("the review box");   /* async paints wait for it */
 
- ai_box_frame_fit(f, ya_pref, nrows, width, &fr);
+ memset(&s, 0, sizeof s);
+ s.f = f; s.rt = rt; s.ra = ra; s.nrows = nrows;
+ s.title = title; s.hint = hint; s.ya_pref = ya_pref;
+ s.width = ai_box_content_width(rt, nrows, title, hint);
+ s.box.what = "the review box";   /* async paints wait for it */
+ s.box.self = &s;
+ s.box.refresh = ai_review_refresh;
+ s.box.draw = ai_review_draw;
+ if (wpe_box_open(&s.box) != WPE_BOX_DRAWN)
+  return ret;
  fk_cursor(0);
  for (;;) {
-  PIC *pic = ai_box_paint(f, &fr, rt, ra, nrows, top, title, hint);
   int c, decision;
-  if (!pic) break;
   ai_pane_ask_settle(f, &ask);          /* the box is drawn: what was typed before is no answer */
   c = wpe_paint_ask_key(&ask);
-  if (c == WPE_RESIZE) {
-   /* The terminal layer has relaid the windows and repainted the desk under
-      the box, so the background saved at the old size is dropped, not put
-      back; the box is then laid out again for the new screen. */
-   e_close_view(pic, 0);
-   ya_pref = ai_box_anchor_after_resize(f, ya_pref);
-   ai_box_frame_fit(f, ya_pref, nrows, width, &fr);
-   top = ai_box_scrolled_top(top, 0, nrows, fr.vis);
-   continue;
-  }
+  if (c == WPE_RESIZE)
+   continue;               /* the owner laid the box out again at the new size */
   if (c == BUP) {
-   top = ai_box_scrolled_top(top, -fr.vis, nrows, fr.vis);
-   e_close_view(pic, 1);
+   if (ai_review_scroll(&s, -1) != WPE_BOX_DRAWN)
+    break;
    continue;
   }
   if (c == BDO) {
-   top = ai_box_scrolled_top(top, fr.vis, nrows, fr.vis);
-   e_close_view(pic, 1);
+   if (ai_review_scroll(&s, 1) != WPE_BOX_DRAWN)
+    break;
    continue;
   }
+  fr = ai_review_frame(&s);
   if (c < 0 && ai_box_click_closes(&fr, c))
    decision = WPE_ESC;
   else if (c < 0)
    decision = 0;                                    /* a click elsewhere */
   else
    decision = ai_box_key_decision(c, accept);
-  e_close_view(pic, 1);
   if (decision == 0)
    continue;                                        /* ignore other keys */
   ret = decision;
   break;
  }
+ if (s.box.pic) e_close_view((PIC *)s.box.pic, 1);
+ s.box.pic = NULL;
+ wpe_box_close(&s.box);
  fk_cursor(1);
  e_cursor(f, 0);
- wpe_paint_modal_leave();
  return ret;
 }
 
@@ -8898,9 +8960,7 @@ static int ai_edit_reply_trusted(FENSTER *f, const char *filetext, const char *r
  ai_reply_confirm_question(question, sizeof question,
                            ai_text_line_count(reply),
                            ai_text_line_count(filetext));
- wpe_paint_modal_enter("a question");   /* async paints wait for the answer */
- answer = e_message(1, question, f);
- wpe_paint_modal_leave();
+ answer = e_message(1, question, f);   /* the message box enters the screen owner itself */
  return answer == 'Y';
 }
 
@@ -9888,71 +9948,148 @@ static void ai_launch_complete(FENSTER *f, const char *goal)
  * than truncated at the box's height.  Returns the chosen index in labels[0..n),
  * or -1 if cancelled. */
 #define AI_PICK_MAXW 44
+#define AI_PICK_HINT " Up/Dn move  PgUp/PgDn page  Enter ok  Esc cancel "
+#define AI_PICK_SIDE_COLS 4
+#define AI_PICK_MARGIN_ROWS 8
+#define AI_PICK_TOP_ROW 2
+#define AI_PICK_FRAME_ROWS 2
+
+/* The list picker's own state; the layout owner places and draws its box. */
+typedef struct {
+ FENSTER           *f;
+ const char        *title;
+ const char *const *labels;
+ int                n, sel, top, vis, maxw;
+ WpeBox             box;
+} ai_pick_box;
+
+/**
+ * ai_pick_refresh - Say what size the list picker asks for on this screen.
+ * @box: the picker's box.
+ *
+ * The rows shown follow the screen's height and the width its longest
+ * label, so after a resize the owner centres the same list at its new size.
+ */
+static void ai_pick_refresh(WpeBox *box)
+{
+ ai_pick_box *s = box->self;
+ int boxw = s->maxw + AI_PICK_SIDE_COLS;
+ if (boxw > MAXSCOL - AI_PICK_SIDE_COLS) boxw = MAXSCOL - AI_PICK_SIDE_COLS;
+ s->vis = s->n;
+ if (s->vis > MAXSLNS - AI_PICK_MARGIN_ROWS) s->vis = MAXSLNS - AI_PICK_MARGIN_ROWS;
+ if (s->vis < 1) s->vis = 1;
+ box->place.anchor = WPE_BOX_TOP_CENTRED;
+ box->place.y_hint = AI_PICK_TOP_ROW;
+ box->place.w = boxw + 1;
+ box->place.h = s->vis + AI_PICK_FRAME_ROWS;
+}
+
+/**
+ * ai_pick_keep_selection_shown - Scroll the list so the selection is in view.
+ * @s: the picker.
+ */
+static void ai_pick_keep_selection_shown(ai_pick_box *s)
+{
+ if (s->sel < s->top) s->top = s->sel;
+ if (s->sel >= s->top + s->vis) s->top = s->sel - s->vis + 1;
+ if (s->top > s->n - s->vis) s->top = s->n - s->vis;
+ if (s->top < 0) s->top = 0;
+}
+
+/**
+ * ai_pick_draw - Draw the list picker: frame, rows, the chosen one lit, hint.
+ * @box: the picker's box, placed by the owner.
+ * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY.
+ */
+static WpeBoxDrawn ai_pick_draw(WpeBox *box)
+{
+ ai_pick_box *s = box->self;
+ int left = box->at.bx_left, boxw = box->at.bx_right - left;
+ int j, hl, hx;
+ ai_pick_keep_selection_shown(s);
+ if (wpe_box_frame(box, (char *)s->title, s->f->fb->nr.fb, s->f->fb->nt.fb,
+                   s->f->fb->ne.fb) != 0)
+  return WPE_BOX_NO_MEMORY;
+ for (j = 0; j < s->vis; j++) {
+  int row = s->top + j, attr;
+  char line[600];
+  if (row >= s->n) break;
+  attr = s->f->fb->nt.fb;
+  if (row == s->sel) attr = s->f->fb->fz.fb;      /* highlight the choice */
+  snprintf(line, sizeof line, " %-*.*s", boxw - 3, boxw - 3,
+           s->labels[row] ? s->labels[row] : "");
+  e_pr_str(left + 1, box->at.bx_top + 1 + j, line, attr, 0, 0, 0, 0);
+ }
+ hl = (int)strlen(AI_PICK_HINT);
+ hx = left + (boxw - hl) / 2;
+ if (hx < left + 1) hx = left + 1;
+ e_pr_str(hx, box->at.bx_bottom, AI_PICK_HINT, s->f->fb->nr.fb, 0, 0, 0, 0);
+ e_refresh();
+ return WPE_BOX_DRAWN;
+}
+
+/**
+ * ai_pick_widest - The widest of the labels, the title and the hint.
+ * @s: the picker.  Return: that width, the labels cut at AI_PICK_MAXW.
+ */
+static int ai_pick_widest(const ai_pick_box *s)
+{
+ int i, maxw = 0;
+ for (i = 0; i < s->n; i++)
+  if (s->labels[i] && (int)strlen(s->labels[i]) > maxw) maxw = (int)strlen(s->labels[i]);
+ if (maxw > AI_PICK_MAXW) maxw = AI_PICK_MAXW;
+ if (maxw < (int)strlen(s->title)) maxw = (int)strlen(s->title);
+ if (maxw < (int)strlen(AI_PICK_HINT)) maxw = (int)strlen(AI_PICK_HINT);
+ return maxw;
+}
+
+/**
+ * ai_pick_move - Act on a movement key and draw the list again where it is.
+ * @s: the picker; @c: CUP, CDO, BUP or BDO.
+ * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY.
+ */
+static WpeBoxDrawn ai_pick_move(ai_pick_box *s, int c)
+{
+ if (c == CUP) { if (s->sel > 0) s->sel--; }
+ else if (c == CDO) { if (s->sel < s->n - 1) s->sel++; }
+ else if (c == BUP) { s->sel -= s->vis; if (s->sel < 0) s->sel = 0; }
+ else if (c == BDO) { s->sel += s->vis; if (s->sel > s->n - 1) s->sel = s->n - 1; }
+ if (s->box.pic) e_close_view((PIC *)s->box.pic, 1);
+ s->box.pic = NULL;
+ return wpe_box_redraw(&s->box);
+}
+
 static int e_ai_pick(FENSTER *f, const char *title, const char *const *labels,
                      int n, int cur)
 {
- int sel = (cur >= 0 && cur < n) ? cur : 0, top = 0;
- int i, maxw = 0, boxw, vis, xa, ya, xe, ye, ret = -1;
- const char *hint = " Up/Dn move  PgUp/PgDn page  Enter ok  Esc cancel ";
+ ai_pick_box s;
+ int ret = -1;
 
  if (n <= 0) return -1;
- for (i = 0; i < n; i++)
-  if (labels[i] && (int)strlen(labels[i]) > maxw) maxw = (int)strlen(labels[i]);
- if (maxw > AI_PICK_MAXW) maxw = AI_PICK_MAXW;
- if (maxw < (int)strlen(title)) maxw = (int)strlen(title);
- if (maxw < (int)strlen(hint)) maxw = (int)strlen(hint);
- boxw = maxw + 4;
- if (boxw > MAXSCOL - 4) boxw = MAXSCOL - 4;
- vis = n;
- if (vis > MAXSLNS - 8) vis = MAXSLNS - 8;
- if (vis < 1) vis = 1;
- xa = (MAXSCOL - boxw) / 2; if (xa < 1) xa = 1;
- xe = xa + boxw; ya = 2; ye = ya + vis + 1;
-
- wpe_paint_modal_enter("the list picker");   /* the box owns the screen until it closes */
+ memset(&s, 0, sizeof s);
+ s.f = f; s.title = title; s.labels = labels; s.n = n;
+ s.sel = (cur >= 0 && cur < n) ? cur : 0;
+ s.maxw = ai_pick_widest(&s);
+ s.box.what = "the list picker";   /* the box owns the screen until it closes */
+ s.box.self = &s;
+ s.box.refresh = ai_pick_refresh;
+ s.box.draw = ai_pick_draw;
+ if (wpe_box_open(&s.box) != WPE_BOX_DRAWN) return -1;
  fk_cursor(0);
  for (;;) {
-  PIC *pic;
-  int c, j;
-  if (sel < top) top = sel;                     /* keep the selection on screen */
-  if (sel >= top + vis) top = sel - vis + 1;
-  if (top > n - vis) top = n - vis;
-  if (top < 0) top = 0;
-  pic = e_std_kst(xa, ya, xe, ye, (char *)title, 1,
-                  f->fb->nr.fb, f->fb->nt.fb, f->fb->ne.fb);
-  if (!pic) break;
-  for (j = 0; j < vis; j++) {
-   int row = top + j, attr;
-   char line[600];
-   if (row >= n) break;
-   attr = (row == sel) ? f->fb->fz.fb : f->fb->nt.fb;   /* highlight the choice */
-   snprintf(line, sizeof line, " %-*.*s", boxw - 3, boxw - 3,
-            labels[row] ? labels[row] : "");
-   e_pr_str(xa + 1, ya + 1 + j, line, attr, 0, 0, 0, 0);
-  }
-  { int hl = (int)strlen(hint), hx = xa + (xe - xa - hl) / 2;
-    if (hx < xa + 1) hx = xa + 1;
-    e_pr_str(hx, ye, (char *)hint, f->fb->nr.fb, 0, 0, 0, 0); }
-  e_refresh();
-
-  c = wpe_paint_modal_getch();
-  if (c == CUP)      { if (sel > 0) sel--; e_close_view(pic, 1); continue; }
-  if (c == CDO)      { if (sel < n - 1) sel++; e_close_view(pic, 1); continue; }
-  if (c == BUP)      { sel -= vis; if (sel < 0) sel = 0; e_close_view(pic, 1); continue; }
-  if (c == BDO)      { sel += vis; if (sel > n - 1) sel = n - 1; e_close_view(pic, 1); continue; }
-  if (c == 13 || c == '\r' || c == '\n') { ret = sel; e_close_view(pic, 1); break; }
-  if (c == WPE_ESC)  { ret = -1; e_close_view(pic, 1); break; }
-  if (c == WPE_RESIZE) {
-   /* the desk was drawn again at the new size: what was saved behind the
-      box is the old screen's, so it is dropped and the box drawn again */
-   e_close_view(pic, 0);
+  int c = wpe_paint_modal_getch();
+  if (c == CUP || c == CDO || c == BUP || c == BDO) {
+   if (ai_pick_move(&s, c) != WPE_BOX_DRAWN) break;
    continue;
   }
-  e_close_view(pic, 1);                          /* ignore other keys, redraw */
+  if (c == 13 || c == '\r' || c == '\n') { ret = s.sel; break; }
+  if (c == WPE_ESC) break;
  }
+ if (s.box.pic) e_close_view((PIC *)s.box.pic, 1);
+ s.box.pic = NULL;
+ wpe_box_close(&s.box);
  fk_cursor(1);
  e_cursor(f, 0);
- wpe_paint_modal_leave();
  return ret;
 }
 
@@ -9972,35 +10109,22 @@ static int ai_listing_goes_online(int backend)
 }
 
 /**
- * ai_listing_wait_open - Show where the models are being listed from.
- * @f: the window whose colours the box takes.
+ * ai_listing_wait_line - Say where the models are being listed from.
+ * @line: @size: receives the waiting line.
  *
  * The listing waits for the server, so the user sees which host:port it asks
  * and that Esc abandons it, instead of a dialog that does not react.
- * Return: the box's saved background, closed with e_close_view when the
- * listing ends, or NULL when no box could be opened.
  */
-static PIC *ai_listing_wait_open(FENSTER *f)
+static void ai_listing_wait_line(char *line, size_t size)
 {
- char host[256], path[512], line[AI_LISTING_LINE_MAX];
- int port = 0, https = 0, w, xa, ya;
- PIC *pic;
+ char host[256], path[512];
+ int port = 0, https = 0;
  const char *url = e_ai_endpoint ? e_ai_endpoint : "";
  if (wpe_http_parse_url(url, host, sizeof host, &port, &https, path, sizeof path))
-  snprintf(line, sizeof line, " listing models ... (Esc cancels) ");
+  snprintf(line, size, " listing models ... (Esc cancels) ");
  else
-  snprintf(line, sizeof line, " listing models from %.40s:%d ... (Esc cancels) ",
+  snprintf(line, size, " listing models from %.40s:%d ... (Esc cancels) ",
            host, port);
- w = (int)strlen(line) + AI_LISTING_BOX_FRAME;
- xa = (MAXSCOL - w) / 2;
- ya = MAXSLNS / 2 - 1;
- pic = e_std_kst(xa, ya, xa + w - 1, ya + AI_LISTING_BOX_ROWS - 1, "Model", 1,
-                 f->fb->nr.fb, f->fb->nt.fb, f->fb->ne.fb);
- if (!pic)
-  return NULL;
- e_pr_str(xa + 1, ya + 1, line, f->fb->nt.fb, 0, 0, 0, 0);
- e_refresh();
- return pic;
 }
 
 /**
@@ -10044,7 +10168,7 @@ typedef struct {
  int             enter_early;             /* Enter came before the list        */
  char            title[AI_LISTING_LINE_MAX];
  char            why[AI_LISTING_LINE_MAX];
- PIC            *pic;                     /* the box on the screen, or NULL    */
+ WpeBox          box;                     /* the box the layout owner places   */
 } ai_model_picker;
 
 #define AI_MP_HINT       " Up/Dn move  PgUp/PgDn page  Enter ok  Esc cancel "
@@ -10053,6 +10177,7 @@ typedef struct {
 /* Rows the picker keeps clear of the screen's top and bottom. */
 #define AI_MP_SCREEN_MARGIN_ROWS 8
 #define AI_MP_TOP_ROW            2
+#define AI_MP_LIST_FRAME_ROWS    2   /* the list box's top and bottom frame rows */
 #define AI_MP_SIDE_COLS          4
 
 /**
@@ -10061,47 +10186,61 @@ typedef struct {
  */
 static void ai_mp_close_box(ai_model_picker *p)
 {
- if (!p->pic) return;
- e_close_view(p->pic, 1);
- p->pic = NULL;
+ if (!p->box.pic) return;
+ e_close_view((PIC *)p->box.pic, 1);
+ p->box.pic = NULL;
 }
 
 /**
- * ai_mp_paint_waiting - The box while the list is awaited: where it is asked.
- * @p: the picker.
+ * ai_mp_waiting_draw - Draw the box while the list is awaited: where it is asked.
+ * @p: the picker, placed by the owner.
+ * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY.
  */
-static void ai_mp_paint_waiting(ai_model_picker *p)
-{
- int w, xa, ya;
- p->pic = ai_listing_wait_open(p->f);
- if (!p->pic || !p->enter_early) return;
- w = (int)strlen(AI_MP_EARLY_LINE) + AI_LISTING_BOX_FRAME;
- xa = (MAXSCOL - w) / 2;
- ya = MAXSLNS / 2 - 1;
- e_pr_str(xa + 1, ya + AI_LISTING_BOX_ROWS - 1, AI_MP_EARLY_LINE,
-          p->f->fb->nr.fb, 0, 0, 0, 0);
-}
-
-/**
- * ai_mp_paint_failed - The box when the listing gave no model: why.
- * @p: the picker.
- */
-static void ai_mp_paint_failed(ai_model_picker *p)
+static WpeBoxDrawn ai_mp_waiting_draw(ai_model_picker *p)
 {
  char line[AI_LISTING_LINE_MAX];
- int w, xa, ya, hl;
- snprintf(line, sizeof line, " %.*s ", MAXSCOL - AI_LISTING_BOX_MARGIN, p->why);
- w = (int)strlen(line) + AI_LISTING_BOX_FRAME;
- if (w > MAXSCOL) w = MAXSCOL;
- xa = (MAXSCOL - w) / 2;
- ya = MAXSLNS / 2 - 1;
- p->pic = e_std_kst(xa, ya, xa + w - 1, ya + AI_LISTING_BOX_ROWS - 1, "Model", 1,
-                    p->f->fb->nr.fb, p->f->fb->nt.fb, p->f->fb->ne.fb);
- if (!p->pic) return;
- e_pr_str(xa + 1, ya + 1, line, p->f->fb->nt.fb, 0, 0, 0, 0);
- hl = (int)strlen(AI_MP_CLOSE_HINT);
- e_pr_str(xa + (w - hl) / 2, ya + AI_LISTING_BOX_ROWS - 1, AI_MP_CLOSE_HINT,
+ WpeBox *box = &p->box;
+ ai_listing_wait_line(line, sizeof line);
+ if (wpe_box_frame(box, "Model", p->f->fb->nr.fb, p->f->fb->nt.fb,
+                   p->f->fb->ne.fb) != 0)
+  return WPE_BOX_NO_MEMORY;
+ e_pr_str(box->at.bx_left + 1, box->at.bx_top + 1, line, p->f->fb->nt.fb,
+          0, 0, 0, 0);
+ if (p->enter_early)
+  e_pr_str(box->at.bx_left + 1, box->at.bx_bottom, AI_MP_EARLY_LINE,
+           p->f->fb->nr.fb, 0, 0, 0, 0);
+ return WPE_BOX_DRAWN;
+}
+
+/**
+ * ai_mp_failed_line - The reason line, cut to what the screen can show.
+ * @p: the picker; @line: @size: receives the line.
+ */
+static void ai_mp_failed_line(const ai_model_picker *p, char *line, size_t size)
+{
+ snprintf(line, size, " %.*s ", MAXSCOL - AI_LISTING_BOX_MARGIN, p->why);
+}
+
+/**
+ * ai_mp_failed_draw - Draw the box when the listing gave no model: why.
+ * @p: the picker, placed by the owner.
+ * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY.
+ */
+static WpeBoxDrawn ai_mp_failed_draw(ai_model_picker *p)
+{
+ char line[AI_LISTING_LINE_MAX];
+ WpeBox *box = &p->box;
+ int w = box->at.bx_right - box->at.bx_left + 1;
+ int hl = (int)strlen(AI_MP_CLOSE_HINT);
+ ai_mp_failed_line(p, line, sizeof line);
+ if (wpe_box_frame(box, "Model", p->f->fb->nr.fb, p->f->fb->nt.fb,
+                   p->f->fb->ne.fb) != 0)
+  return WPE_BOX_NO_MEMORY;
+ e_pr_str(box->at.bx_left + 1, box->at.bx_top + 1, line, p->f->fb->nt.fb,
+          0, 0, 0, 0);
+ e_pr_str(box->at.bx_left + (w - hl) / 2, box->at.bx_bottom, AI_MP_CLOSE_HINT,
           p->f->fb->nr.fb, 0, 0, 0, 0);
+ return WPE_BOX_DRAWN;
 }
 
 /**
@@ -10134,30 +10273,92 @@ static void ai_mp_keep_selection_shown(ai_model_picker *p)
 }
 
 /**
- * ai_mp_paint_list - The list, the selection highlighted.
+ * ai_mp_rows_shown - How many list rows the screen as it is now can hold.
  * @p: a picker with its list.
+ *
+ * Worked out on every placement, so a screen that has become shorter
+ * shows fewer rows and the selection stays in view.
  */
-static void ai_mp_paint_list(ai_model_picker *p)
+static void ai_mp_rows_shown(ai_model_picker *p)
 {
- int boxw = ai_mp_box_width(p), xa, xe, ya, ye, j, hl, hx;
+ p->vis = p->n;
+ if (p->vis > MAXSLNS - AI_MP_SCREEN_MARGIN_ROWS)
+  p->vis = MAXSLNS - AI_MP_SCREEN_MARGIN_ROWS;
+ if (p->vis < 1) p->vis = 1;
+}
+
+/**
+ * ai_mp_list_draw - Draw the list, the selection highlighted.
+ * @p: a picker with its list, placed by the owner.
+ * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY.
+ */
+static WpeBoxDrawn ai_mp_list_draw(ai_model_picker *p)
+{
+ WpeBox *box = &p->box;
+ int boxw = box->at.bx_right - box->at.bx_left, j, hl, hx;
  char line[600];
- xa = (MAXSCOL - boxw) / 2;
- if (xa < 1) xa = 1;
- xe = xa + boxw; ya = AI_MP_TOP_ROW; ye = ya + p->vis + 1;
  ai_mp_keep_selection_shown(p);
- p->pic = e_std_kst(xa, ya, xe, ye, p->title, 1,
-                    p->f->fb->nr.fb, p->f->fb->nt.fb, p->f->fb->ne.fb);
- if (!p->pic) return;
+ if (wpe_box_frame(box, p->title, p->f->fb->nr.fb, p->f->fb->nt.fb,
+                   p->f->fb->ne.fb) != 0)
+  return WPE_BOX_NO_MEMORY;
  for (j = 0; j < p->vis && p->top + j < p->n; j++) {
   int row = p->top + j, attr = p->f->fb->nt.fb;
   if (row == p->sel) attr = p->f->fb->fz.fb;          /* highlight the choice */
   snprintf(line, sizeof line, " %-*.*s", boxw - 3, boxw - 3, p->names[row]);
-  e_pr_str(xa + 1, ya + 1 + j, line, attr, 0, 0, 0, 0);
+  e_pr_str(box->at.bx_left + 1, box->at.bx_top + 1 + j, line, attr, 0, 0, 0, 0);
  }
  hl = (int)strlen(AI_MP_HINT);
- hx = xa + (xe - xa - hl) / 2;
- if (hx < xa + 1) hx = xa + 1;
- e_pr_str(hx, ye, AI_MP_HINT, p->f->fb->nr.fb, 0, 0, 0, 0);
+ hx = box->at.bx_left + (boxw - hl) / 2;
+ if (hx < box->at.bx_left + 1) hx = box->at.bx_left + 1;
+ e_pr_str(hx, box->at.bx_bottom, AI_MP_HINT, p->f->fb->nr.fb, 0, 0, 0, 0);
+ return WPE_BOX_DRAWN;
+}
+
+/**
+ * ai_mp_draw - Draw the picker as it stands now, whatever its state.
+ * @box: the picker's box; its state is the picker.
+ * Return: WPE_BOX_DRAWN, or WPE_BOX_NO_MEMORY.
+ *
+ * The one draw hook: the owner calls it at the first placement, after a
+ * resize and when the picker's own state changes.
+ */
+static WpeBoxDrawn ai_mp_draw(WpeBox *box)
+{
+ ai_model_picker *p = box->self;
+ if (p->state == AI_MP_LISTING) return ai_mp_waiting_draw(p);
+ if (p->state == AI_MP_LISTED) return ai_mp_list_draw(p);
+ return ai_mp_failed_draw(p);
+}
+
+/**
+ * ai_mp_refresh - Say what size and rule the picker's state asks for.
+ * @box: the picker's box.
+ *
+ * The waiting line and the reason are centred on the screen; the list sits
+ * at the top.  The owner calls this before every placement, so the same
+ * rule serves a change of state and a change of screen.
+ */
+static void ai_mp_refresh(WpeBox *box)
+{
+ ai_model_picker *p = box->self;
+ char line[AI_LISTING_LINE_MAX];
+ int w;
+ box->place.anchor = WPE_BOX_CENTRED_SCREEN;
+ box->place.h = AI_LISTING_BOX_ROWS;
+ if (p->state == AI_MP_LISTING) {
+  ai_listing_wait_line(line, sizeof line);
+  w = (int)strlen(line) + AI_LISTING_BOX_FRAME;
+ } else if (p->state == AI_MP_FAILED) {
+  ai_mp_failed_line(p, line, sizeof line);
+  w = (int)strlen(line) + AI_LISTING_BOX_FRAME;
+ } else {
+  ai_mp_rows_shown(p);
+  box->place.anchor = WPE_BOX_TOP_CENTRED;
+  box->place.y_hint = AI_MP_TOP_ROW;
+  box->place.h = p->vis + AI_MP_LIST_FRAME_ROWS;
+  w = ai_mp_box_width(p) + 1;
+ }
+ box->place.w = w;
 }
 
 /**
@@ -10170,13 +10371,10 @@ static void ai_mp_paint_list(ai_model_picker *p)
  */
 static void ai_mp_paint(ai_model_picker *p)
 {
+ if (p->box.open == WPE_BOX_CLOSED) return;
  ai_mp_close_box(p);
- if (p->state == AI_MP_LISTING)
-  ai_mp_paint_waiting(p);
- else if (p->state == AI_MP_LISTED)
-  ai_mp_paint_list(p);
- else
-  ai_mp_paint_failed(p);
+ if (wpe_box_replace(&p->box) != WPE_BOX_DRAWN)
+  wpe_ui_trace("model picker: no memory for its background");
  e_refresh();
 }
 
@@ -10277,6 +10475,7 @@ static int ai_mp_key_listed(ai_model_picker *p, int c)
  */
 static int ai_mp_key(ai_model_picker *p, int c)
 {
+ if (c == WPE_RESIZE) return AI_MP_GO_ON;      /* the owner has laid the box out again */
  if (p->state == AI_MP_LISTING) return ai_mp_key_listing(p, c);
  if (p->state == AI_MP_LISTED) return ai_mp_key_listed(p, c);
  return AI_MP_CLOSED;                          /* the reason box: any key closes */
@@ -10292,7 +10491,6 @@ static int ai_mp_key(ai_model_picker *p, int c)
 static int ai_mp_run(ai_model_picker *p)
 {
  int how;
- wpe_paint_modal_enter("the model picker");   /* other painters wait: the box is ours */
  fk_cursor(0);
  for (;;) {
   how = ai_mp_key(p, wpe_paint_modal_getch());
@@ -10300,10 +10498,30 @@ static int ai_mp_run(ai_model_picker *p)
   ai_mp_paint(p);
  }
  ai_mp_close_box(p);
+ wpe_box_close(&p->box);
  fk_cursor(1);
  e_cursor(p->f, 0);
- wpe_paint_modal_leave();
  return how;
+}
+
+/**
+ * ai_mp_open - Open the picker's box through the layout owner.
+ * @p: the picker, filled or waiting for its listing.
+ * Return: 0 when the box is open, -1 when there was no memory for it.
+ *
+ * The owner enters the screen owner's stack, so other painters wait and a
+ * resize lays the box out again at the new size.
+ */
+static int ai_mp_open(ai_model_picker *p)
+{
+ memset(&p->box, 0, sizeof p->box);
+ p->box.what = "the model picker";
+ p->box.self = p;
+ p->box.refresh = ai_mp_refresh;
+ p->box.draw = ai_mp_draw;
+ if (wpe_box_open(&p->box) != WPE_BOX_DRAWN) return -1;
+ e_refresh();
+ return 0;
 }
 
 /**
@@ -10369,7 +10587,11 @@ static int e_ai_pick_model_apply(FENSTER *f, int announce)
   ai_mp_free(&p);
   return 0;
  }
- ai_mp_paint(&p);
+ if (ai_mp_open(&p) < 0) {
+  e_error(e_msg[ERR_LOWMEM], 1, f->fb);
+  ai_mp_free(&p);
+  return 0;
+ }
  how = ai_mp_run(&p);
  if (how == AI_MP_CHOSEN)
   ai_mp_apply(f, p.names[p.sel], announce);

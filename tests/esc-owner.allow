@@ -42,7 +42,7 @@ K4|claim|the assistant's turn|we_ai_ui.c|AI_CLEAR_REFUSED_LINE|1|the refusal of 
 K4|loop|ai_complete_ud_free|we_ai_ui.c|ai_complete_ud_free|1|the completion review box: Esc discards
 K4|loop|ai_consent_gate|we_ai_ui.c|ai_consent_gate|1|the web-access consent box: Esc is not now
 K4|loop|ai_diff_confirm_write|we_ai_ui.c|ai_diff_confirm_write|1|the write confirmation box: Esc is deny
-K4|loop|ai_mp_key_listing|we_ai_ui.c|ai_listing_wait_open|2|the model list's own wait: Esc closes the list
+K4|loop|ai_mp_key_listing|we_ai_ui.c|ai_listing_wait_line|2|the model list's own wait: Esc closes the list
 K4|loop|ai_mp_key_listing|we_ai_ui.c|AI_MP_EARLY_LINE|1|the model list before it has anything to show
 K4|loop|ai_mp_key_listing|we_ai_ui.c|AI_MP_HINT|1|the model list's key hints
 K4|loop|ai_plan_choice|we_ai_ui.c|ai_plan_choice|1|the plan review box: Esc cancels
@@ -52,7 +52,7 @@ K4|loop|ai_diff_box_show|we_ai_ui.c|AI_SCOPE_BOX_HINT_ONCE|1|the folder scope bo
 K4|claim|the assistant's task|we_ai_ui.c|ai_spin_cb|1|the task's spinner in the pane
 K4|loop|ai_web_notice|we_ai_ui.c|AI_WEB_NOTICE_KEYS|1|the web notice box: Esc is not now
 K4|claim|the assistant's turn|we_ai_ui.c|e_ai_host|4|the hosted engine's own lines, one of which names the running task
-K4|loop|e_ai_pick|we_ai_ui.c|e_ai_pick|1|the assistant's list box: Esc closes it
+K4|loop|e_ai_pick|we_ai_ui.c|AI_PICK_HINT|1|the assistant's list box: Esc closes it
 K4|loop|e_ai_prompt1|we_ai_ui.c|e_ai_prompt1|1|the assistant's prompt box title
 K4|loop|host_ask_marked_write|we_ai_ui.c|host_ask_marked_write|1|the hosted engine's write box: Esc is deny
 K4|claim|the assistant's turn|we_ai_ui.c|host_turn_end_notice|2|what the pane says when a turn ended or was interrupted
@@ -144,9 +144,9 @@ K5|result|we_opt.c|e_ad_colors|1|returns the cancelled result code
 K5|result|we_opt.c|e_ad_colors_md|1|returns the cancelled result code
 K5|result|we_opt.c|e_add_arguments|4|a dialog's Cancel button code and its result
 K5|result|we_opt.c|e_clear_desk|1|reads a window close's result, not a key
-K5|loop|we_opt.c|e_dif_colors|1|a box of its own reads the key: Esc leaves it
+K5|loop|we_opt.c|e_dif_colors|3|a box of its own reads the key: Esc leaves it
 K5|result|we_opt.c|e_edt_options|2|a dialog's Cancel button code and its result
-K5|loop|we_opt.c|e_frb_x_menue|2|a box of its own reads the key: Esc leaves it
+K5|loop|we_opt.c|e_frb_x_menue|3|a box of its own reads the key: Esc leaves it
 K5|result|we_opt.c|e_keys_ask_box|1|a dialog's Cancel button code
 K5|loop|we_opt.c|e_opt_activate_button|2|the dialog's key router: Esc is its Cancel button
 K5|result|we_opt.c|e_opt_box_show|1|returns the box's result code
@@ -191,7 +191,7 @@ K5|word|we_term.c|e_t_decode_key|3|the reader decodes the byte into the key's co
 K5|word|we_term.c|e_t_getch|5|the reader tells a lone escape from the start of a sequence
 K5|word|we_term.c|fk_t_mouse|1|the reader's own answer for a mouse event
 K5|loop|we_unix.c|e_capture_cancel_asked|2|the short command wait takes the key without waiting: Esc stops it
-K5|loop|we_unix.c|e_frb_t_menue|2|a box of its own reads the key: Esc leaves it
+K5|loop|we_unix.c|e_frb_t_menue|3|a box of its own reads the key: Esc leaves it
 K5|result|we_wind.c|e_ed_zoom|1|returns the cancelled result code
 K5|result|we_wind.c|e_end_confirm|1|the save question's cancelled answer keeps the window
 K5|result|we_wind.c|e_error_read_answer|1|a click on the close box reads as the box's Cancel

@@ -584,10 +584,11 @@ when it opens and ends in @samp{...}, so its buttons are on the screen.
 The selected entry in the menu bar stays highlighted beneath its dropdown.
 A dropdown moves left when its old place would put its right edge off the
 screen, so every complete row stays available; one whose rows no longer
-fit under the menu bar closes.  The pickers are not laid out again yet.  A resize
-closes the language server popups (hover, signature help and the
-problem shown at a jump), the reason box of the model picker and the
-User Screen, and ends the wait for Enter after a command on the
+fit under the menu bar closes.  The Adjust Colors editor and its picker,
+the assistant's model picker (its waiting line, list and reason), its
+list boxes and its review box, and the language server's hover tooltip
+are placed again at the new size, the tooltip staying beside the
+cursor.  A resize closes the User Screen, and ends the wait for Enter after a command on the
 terminal.  When that wait ends, the editor comes back whole at the new
 size, with the status line on the last row: the picture of the screen
 saved before the command describes the old size and is not put back.

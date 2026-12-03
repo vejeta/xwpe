@@ -945,7 +945,6 @@ int e_ai_options(FENSTER *f);
 int e_repaint_desk(FENSTER *f);
 int e_sys_info(FENSTER *f);
 int e_ad_colors(FENSTER *f);
-int e_dif_colors(int sw, int xa, int ya, FENSTER *f, int md);
 void e_pr_dif_colors(int sw, int xa, int ya, FENSTER *f, int sw2, int md);
 void e_pr_x_col_kasten(int xa, int ya, int x, int y, FENSTER *f, int sw);
 void e_pr_ed_beispiel(int xa, int ya, FENSTER *f, int sw, int md);
@@ -1079,7 +1078,7 @@ int e_opt_kst_series(W_OPTSTR *o);
 int e_edt_options(FENSTER *f);
 int e_read_colors(FENSTER *f);
 int e_ad_colors_md(FENSTER *f, int md);
-int e_frb_x_menue(int sw, int xa, int ya, FENSTER *f, int md);
+int e_frb_x_menue(int sw, struct WpeBox *parent, FENSTER *f, int md);
 void e_pr_x_col_kasten(int xa, int ya, int x, int y, FENSTER *f, int sw);
 
 /*   we_wind.c   */
@@ -1130,6 +1129,7 @@ int e_pr_filetype(FENSTER *f);
 PIC *e_open_view(int xa, int ya, int xe, int ye, int col, int sw);
 int e_close_view(PIC *pic, int sw);
 void e_free_view(PIC **pp);
+void e_invalidate_area(int xa, int ya, int xe, int ye);
 void e_pr_line(int y, FENSTER *f);
 void e_std_rahmen(int xa, int ya, int xe, int ye, char *name, int sw,
   int frb, int fes);
@@ -1184,7 +1184,7 @@ struct dirfile *e_find_dir(char *sufile, int sw);
 char *e_file_info(const WpeFileLook *look, char *filen, char *str, size_t size, int *num, int sw);
 void ini_repaint(ECNT *cn);
 void end_repaint(void);
-int e_frb_t_menue(int sw, int xa, int ya, FENSTER *f, int md);
+int e_frb_t_menue(int sw, struct WpeBox *parent, FENSTER *f, int md);
 void e_pr_t_col_kasten(int xa, int ya, int x, int y, FENSTER *f, int sw);
 int e_ini_unix(int *argc, char **argv);
 int e_recover(ECNT *cn);
@@ -1194,7 +1194,7 @@ extern int (*fk_u_locate)(int x, int y);
 extern int (*fk_u_cursor)(int x);
 extern int (*fk_u_putchar)(int c);
 extern int (*u_bioskey)(void);
-extern int (*e_frb_u_menue)(int sw, int xa, int ya, FENSTER *f, int md);
+extern int (*e_frb_u_menue)(int sw, struct WpeBox *parent, FENSTER *f, int md);
 extern COLOR (*e_s_u_clr)(int f, int b);
 extern COLOR (*e_n_u_clr)(int fb);
 extern void (*e_pr_u_col_kasten)(int xa, int ya, int x, 

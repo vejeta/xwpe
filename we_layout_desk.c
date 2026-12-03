@@ -106,6 +106,24 @@ void e_layout_desk_ready(void)
 }
 
 /**
+ * e_layout_force_cells - Make the next refresh repaint every cell of a box.
+ * @box: a placed box about to draw its frame.
+ *
+ * The graphical displays keep the pixels of the scrollbars they paint over
+ * the cells, and a cell whose character and colour equal what the screen
+ * already holds is not painted again.  A box that draws the same character
+ * and colour over such a cell (a sample scrollbar over a window's own) would
+ * then show the window's pixels instead of its own.  Marking the cells and
+ * clearing their frame decorations before the box draws makes the box look
+ * the same whether it is opened fresh or placed again after a resize.
+ */
+static void e_layout_force_cells(const WpeBox *box)
+{
+ e_invalidate_area(box->at.bx_left, box->at.bx_top, box->at.bx_right,
+                   box->at.bx_bottom);
+}
+
+/**
  * wpe_box_frame - Draw a box's frame at the place the owner gave it, and keep
  * the background it covered.
  * @box: an open box.
@@ -120,7 +138,10 @@ void e_layout_desk_ready(void)
  */
 int wpe_box_frame(WpeBox *box, char *title, int fr, int ft, int fes)
 {
- PIC *pic = e_std_kst(box->at.bx_left, box->at.bx_top, box->at.bx_right,
+ PIC *pic;
+
+ e_layout_force_cells(box);
+ pic = e_std_kst(box->at.bx_left, box->at.bx_top, box->at.bx_right,
                       box->at.bx_bottom, title, 1, fr, ft, fes);
 
  if (pic == NULL)

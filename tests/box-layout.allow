@@ -7,19 +7,14 @@
 #
 # Rule 2: e_close_view(pic, 0) drops a background by hand; the owner's stamp
 # does it since P14a, so each goes with the box it belongs to.
-drops we_ai_ui.c 2 P14c
 # Rule 3: a box opens through wpe_box_open, which enters the screen owner
 # itself.  The prefixes and readers with no box (we_mouse.c, we_term.c,
 # we_prog.c) stay: P14c moves them onto the owner's no-box reader.
-modal we_ai_ui.c 4 P14c
 modal we_mouse.c 1 P14c
 modal we_prog.c 2 P14c
 modal we_term.c 2 P14c
 # Rule 5: an object that imports e_std_kst draws a frame by hand; a box's
 # frame goes through wpe_box_frame.  we_opt.o is the colour editor (P14c).
-stdkst we_ai_ui.o 1 P14c
-stdkst we_debug.o 1 P14c
-stdkst we_opt.o 1 P14c
 # Rule 5: e_open_view( calls per file.  The windows' own views (we_wind.c),
 # the desk's keep-view and the mouse drags are not boxes and stay; the
 # full-screen views of a command (we_prog.c, we_fl_unix.c) open through the

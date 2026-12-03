@@ -120,7 +120,7 @@ extern char *ctree[5];
 #define bioskey() (*u_bioskey)()
 #define e_sys_ini() (*e_u_sys_ini)()
 #define e_sys_end() (*e_u_sys_end)()
-#define e_frb_menue(sw, xa, ya, f, md) (*e_frb_u_menue)(sw, xa, ya, f, md)
+#define e_frb_menue(sw, parent, f, md) (*e_frb_u_menue)(sw, parent, f, md)
 #define e_pr_col_kasten(xa, ya, x, y, f, sw) \
 		(*e_pr_u_col_kasten)(xa, ya, x, y, f, sw)
 #define e_s_clr(f, b) (*e_s_u_clr)(f, b)

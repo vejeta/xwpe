@@ -429,6 +429,25 @@ WpeBoxDrawn wpe_box_redraw(WpeBox *box)
 }
 
 /**
+ * wpe_box_replace - Place an open box by its rule again and draw it.
+ * @box: an open box whose loop has put its old background back.
+ *
+ * For a box whose size follows its state (a picker that shows a waiting
+ * line, then a list, then a reason): the loop restores the old view and
+ * the owner places the new size by the same rule a resize uses, so a
+ * change of state and a change of screen go through one path.
+ * Return: what the draw said.
+ */
+WpeBoxDrawn wpe_box_replace(WpeBox *box)
+{
+ box->pic = NULL;
+ if (box->open == WPE_BOX_HIDDEN_OPEN)
+  box->open = WPE_BOX_OPEN;
+ wpe_box_put(box);
+ return wpe_box_draw(box);
+}
+
+/**
  * wpe_box_within - Say which window a box must sit on.
  * @place: the box's rule.
  * @left: @top: @right: @bottom: the window's cells.

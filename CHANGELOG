@@ -1863,8 +1863,14 @@ Changes
   a dropdown moves left at the right edge with every complete row usable.
   The About and System Info boxes vanished, and under Wayland no box was
   told of the resize, so the old box came back when it closed.  The
-  pickers are not laid out again yet, and a resize closes the language
-  server popups, the model picker's reason box and the User Screen.
+  Adjust Colors editor, with its example text and its colour picker, is
+  centred and drawn again at the new size, the picker staying beside the
+  editor.  The assistant's model picker (its waiting line, its list and
+  its reason), its other list boxes and its review box are laid out again
+  at the new size as well, and the model picker's reason box no longer
+  closes on a resize.  The language server's hover tooltip stays beside
+  the cursor when the screen is resized.  A resize still closes the User
+  Screen.
   Closing the window a language server was started from, then
   letting it publish its problems, could crash the editor; it no longer
   does.
