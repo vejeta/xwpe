@@ -144,6 +144,7 @@ static void overflow(const WpeNumberType *t)
 	parse("blanks around", " 8 ", t, t->max >= 8 && t->min <= 8 ? WPE_NUMBER_OK : WPE_NUMBER_RANGE, 8);
 }
 
+/* @scenario SC-number-fields-parse */
 static void every_kind(void)
 {
 	int k;

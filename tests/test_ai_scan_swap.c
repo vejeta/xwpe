@@ -103,6 +103,7 @@ static void remove_tree(void)
  rmdir(base);
 }
 
+/* @scenario SC-read-owner-40 */
 int main(void)
 {
  int truncated = 0, outward, failures = 0;

@@ -400,6 +400,7 @@ static POINT pnt(int x, int y)
 
 /* ---- the cases ---- */
 
+/* @scenario SC-buffer-03 */
 static void case_insert_above_a_mark(void)
 {
  STRING two[2];
@@ -421,6 +422,7 @@ static void case_insert_above_a_mark(void)
  fixture_free();
 }
 
+/* @scenario SC-buffer-03 */
 static void case_delete_above(void)
 {
  int row = 7;
@@ -434,6 +436,7 @@ static void case_delete_above(void)
  fixture_free();
 }
 
+/* @scenario SC-buffer-03 */
 static void case_delete_across_a_mark(void)
 {
  fixture(10, E_BUFFER_HISTORY_FULL);
@@ -448,6 +451,7 @@ static void case_delete_across_a_mark(void)
  fixture_free();
 }
 
+/* @scenario SC-buffer-04 */
 static void case_breakpoint_on_a_deleted_line(void)
 {
  int row = 5;
@@ -466,6 +470,7 @@ static void case_breakpoint_on_a_deleted_line(void)
  fixture_free();
 }
 
+/* @scenario SC-buffer-01 */
 static void case_changed_lines_keep_rows_and_marks(void)
 {
  STRING two[2];
@@ -485,6 +490,8 @@ static void case_changed_lines_keep_rows_and_marks(void)
  fixture_free();
 }
 
+/* @scenario SC-buffer-01 */
+/* @scenario SC-buffer-02 */
 static void case_line_record_round_trip(void)
 {
  char before[4096], after[4096];
@@ -513,6 +520,7 @@ static void case_line_record_round_trip(void)
  fixture_free();
 }
 
+/* @scenario SC-buffer-01 */
 static void case_a_step_is_one_undo(void)
 {
  char before[4096], after[4096];
@@ -541,6 +549,7 @@ static void case_a_step_is_one_undo(void)
  fixture_free();
 }
 
+/* @scenario SC-buffer-01 */
 static void case_covered_deletion_and_the_pocket(void)
 {
  Undo *rec;
@@ -571,6 +580,7 @@ static void case_covered_deletion_and_the_pocket(void)
  fixture_free();
 }
 
+/* @scenario SC-buffer-03 */
 static void case_detach_then_splice(void)
 {
  STRING out[3];
@@ -594,6 +604,7 @@ static void case_detach_then_splice(void)
  fixture_free();
 }
 
+/* @scenario SC-buffer-01 */
 static void case_replace_all_changes_only_the_middle(void)
 {
  int rows[2] = {1, 6};
@@ -627,6 +638,7 @@ static void load_text(const char *text)
  hooks_reset();
 }
 
+/* @scenario SC-buffer-01 */
 static void case_a_format_is_cut_into_hunks(void)
 {
  static const char old_text[] = "int f()\n{\n\ta = 1;\n\tfoo(a);\n\tbar(a);\n\tbaz(a);\n\treturn;\n}\n";
@@ -659,6 +671,7 @@ static void case_a_format_is_cut_into_hunks(void)
 /* Memory refused at any point of a swap of several hunks: either the swap
    is complete, or nothing changed (text, breakpoints, dirty mark, undo); no
    line is lost or freed twice (the sanitizer build proves the second). */
+/* @scenario SC-buffer-01 */
 static void case_a_refused_swap_changes_nothing(void)
 {
  static const char old_text[] = "int f()\n{\n\ta = 1;\n\tfoo(a);\n\tbar(a);\n\treturn;\n}\n";
@@ -695,6 +708,7 @@ static void case_a_refused_swap_changes_nothing(void)
    the rows below it, so the swap is cut into its two hunks (a line put in
    above, a line taken out), each measured where it stands, and the
    breakpoint stays on its line; nothing is recorded under the cover. */
+/* @scenario SC-buffer-01 */
 static void case_a_swap_inside_a_block_operation(void)
 {
  int rows[1] = {4};
@@ -715,6 +729,7 @@ static void case_a_swap_inside_a_block_operation(void)
 
 /* A swap of more lines than the diff will search for is one hunk, never a
    refusal and never a different text. */
+/* @scenario SC-buffer-01 */
 static void case_a_swap_beyond_the_bound_is_one_hunk(void)
 {
  enum { SWAP_LINES = E_BUFFER_DIFF_MAX / 2 + 10 };
@@ -763,6 +778,7 @@ static void fuzz_text(char *out, size_t size)
 
 /* Whatever two texts are, the swap gives the new one, one Undo gives the
    old one back and one Redo the new one again. */
+/* @scenario SC-buffer-01 */
 static void case_the_swap_is_exact_for_any_texts(void)
 {
  char old_text[1024], new_text[1024], before[1024];
@@ -793,6 +809,7 @@ static void case_the_swap_is_exact_for_any_texts(void)
  chk("11 400 random swaps, undone and redone, are exact", bad, 0);
 }
 
+/* @scenario SC-buffer-05 */
 static void case_syntax_states_move(void)
 {
  static const int want[6] = {STATE_PLAIN, STATE_COMMENT, STATE_COMMENT, STATE_COMMENT,
@@ -822,6 +839,7 @@ static void case_syntax_states_move(void)
  fixture_free();
 }
 
+/* @scenario SC-buffer-06 */
 static void case_a_view(void)
 {
  int row = 3;
@@ -840,6 +858,7 @@ static void case_a_view(void)
  fixture_free();
 }
 
+/* @scenario SC-buffer-06 */
 static void case_no_window(void)
 {
  fixture(5, E_BUFFER_HISTORY_FULL);
@@ -853,6 +872,7 @@ static void case_no_window(void)
  fixture_free();
 }
 
+/* @scenario SC-buffer-08 */
 static void case_no_memory_changes_nothing(void)
 {
  char before[4096];
@@ -903,6 +923,7 @@ static void case_no_memory_changes_nothing(void)
  fixture_free();
 }
 
+/* @scenario SC-buffer-06 */
 static void case_out_of_range(void)
 {
  fixture(4, E_BUFFER_HISTORY_FULL);
@@ -914,6 +935,7 @@ static void case_out_of_range(void)
  fixture_free();
 }
 
+/* @scenario SC-buffer-06 */
 static void case_zero_splice(void)
 {
  fixture(4, E_BUFFER_HISTORY_FULL);
@@ -922,6 +944,7 @@ static void case_zero_splice(void)
  fixture_free();
 }
 
+/* @scenario SC-buffer-01 */
 static void case_emptied_buffer(void)
 {
  int row = 0;
@@ -942,6 +965,7 @@ static void case_emptied_buffer(void)
 
 /* Undo of a buffer emptied, refused at each of its allocations in turn:
    the cursor stays where the user had it, with the text and both lists. */
+/* @scenario SC-buffer-01 */
 static void case_refused_undo_keeps_the_cursor(void)
 {
  int k, r = E_BUFFER_NOMEM;
@@ -977,6 +1001,7 @@ static void case_refused_undo_keeps_the_cursor(void)
    the window's margin. */
 #define POCKET_UNDO_ALLOCATIONS 19
 
+/* @scenario SC-buffer-04 */
 static void case_a_refused_undo_keeps_a_pocketed_breakpoint(void)
 {
  int k, r = E_BUFFER_NOMEM, row = 5;
@@ -1011,6 +1036,7 @@ static void case_a_refused_undo_keeps_a_pocketed_breakpoint(void)
 
 /* A row of a view may be wider than the buffer and is kept whole, with the
    line break it had; a row set as the open end of a wrapped line has none. */
+/* @scenario SC-buffer-09 */
 static void case_a_view_row_may_exceed_the_width(void)
 {
  char wide[2 * WIDTH + 1];
@@ -1038,6 +1064,7 @@ static void case_a_view_row_may_exceed_the_width(void)
 
 /* The user's number of undo steps counts the actions before the newest,
    as the original did: a setting of NUMUNDO undoes NUMUNDO + 1 actions. */
+/* @scenario SC-buffer-01 */
 static void case_the_undo_bound(void)
 {
  int i;
@@ -1065,6 +1092,7 @@ static void step_piece_push(void)
    inside one action, and a bound that walked the list on every record walked
    5e9 links: 15 s here and 101 s on CI for a change that takes a second.
    What the user would see go wrong: Change All over a long file hangs. */
+/* @scenario SC-buffer-01 */
 static void case_the_undo_bound_never_walks_the_open_step(void)
 {
  long walked_first, walked_second;
@@ -1098,6 +1126,7 @@ static void case_the_undo_bound_never_walks_the_open_step(void)
  fixture_free();
 }
 
+/* @scenario SC-buffer-06 */
 static void case_append_text(void)
 {
  fixture(1, E_BUFFER_HISTORY_FULL);
@@ -1111,6 +1140,7 @@ static void case_append_text(void)
 
 /* A compiler's line wider than the window stays one row, so the error walk
    reads its whole path; memory refused at any allocation changes nothing. */
+/* @scenario SC-buffer-09 */
 static void case_append_rows(void)
 {
  char wide[3 * WIDTH + 1], text[3 * WIDTH + 16], want[3 * WIDTH + 32];
@@ -1143,6 +1173,7 @@ static void case_append_rows(void)
  chk("24 after at least one refusal", k > 2, 1);
 }
 
+/* @scenario SC-buffer-09 */
 static void case_many_appends(void)
 {
  STRING l;
@@ -1168,6 +1199,7 @@ static void case_many_appends(void)
  fixture_free();
 }
 
+/* @scenario SC-buffer-01 */
 static void case_depth_guard(void)
 {
  fixture(3, E_BUFFER_HISTORY_FULL);
@@ -1194,6 +1226,7 @@ static WpeBufferPart part_of(const char *s)
 
 /* The lines a block move builds where two texts meet: wrapped where the
    file reader wraps, the last ending as the second run ends. */
+/* @scenario SC-buffer-09 */
 static void case_lines_from_parts(void)
 {
  static const char long_text[] =
@@ -1274,6 +1307,7 @@ static int a_move_of_the_block(void)
 /* Memory refused at every allocation of a block move in turn: the move is
    made whole, or the text, breakpoints, marks, modified mark and both undo
    lists are as they were and nobody was told of a line that moved. */
+/* @scenario SC-buffer-01 */
 static void case_a_refused_move_changes_nothing(void)
 {
  int rows[2] = {3, 4};
@@ -1324,6 +1358,7 @@ static int a_line_can_be_made(void)
    that enters its point, from the armed allocation on, for that action
    only, and once: memory is back when the action ends, a nested entry of
    the same point keeps it, and no later action meets it again. */
+/* @scenario SC-buffer-08 */
 static void case_the_fault_hook_fires_once(void)
 {
  int outer, inner;
@@ -1411,6 +1446,7 @@ static int view_matches_buffer(char texts[][WIDTH + 2], const int *rows, int n)
 /* The view reads lines the items so far would put in, with the breakpoints
    they would leave, before anything is made: a changed row keeps the one
    below it, an inserted row has none, a replayed line has the record's. */
+/* @scenario SC-buffer-06 */
 static void case_the_view_reads_pending_lines(void)
 {
  char texts[VIEW_ROWS][WIDTH + 2];
@@ -1482,6 +1518,7 @@ static void case_the_view_reads_pending_lines(void)
 
 /* A change of more splices than a transaction holds inline (a format's
    Undo has one per hunk) grows, and is still whole or not at all. */
+/* @scenario SC-buffer-01 */
 static void case_a_transaction_grows_past_its_inline_slots(void)
 {
  STRING *lines[GROW_ITEMS];
@@ -1535,6 +1572,7 @@ static void case_a_transaction_grows_past_its_inline_slots(void)
 
 /* A shell is made of the owner's memory, so a test that starves the owner
    reaches it, and a record's text is too. */
+/* @scenario SC-buffer-06 */
 static void case_a_shell_is_an_owner_allocation(void)
 {
  BUFFER *shell = NULL;
@@ -1575,6 +1613,7 @@ static void case_a_shell_is_an_owner_allocation(void)
 
 /* A change refused inside a shell is counted there and said nowhere: the
    step it belongs to is refused whole and says so once. */
+/* @scenario SC-buffer-08 */
 static void case_a_shell_counts_its_refusals(void)
 {
  BUFFER *shell;
@@ -2832,6 +2871,7 @@ static void case_an_action_refused_on_its_shell_changes_nothing_and_says_so_once
  fixture_free();
 }
 
+/* @scenario SC-buffer-10 */
 /* Memory refused at each allocation of the action in turn: refused, the
    user's text, breakpoints, lists and cursor as they were and said once;
    from the last allocation on, whole. */

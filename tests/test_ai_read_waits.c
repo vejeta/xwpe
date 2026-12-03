@@ -117,6 +117,7 @@ static int path_protected(void)
  return wpe_path_is_protected(base, file);
 }
 
+/* @scenario SC-read-owner-28 */
 /* A pipe where the repository's git config belongs: the judge answers and goes on. */
 static void row_git_config_is_a_pipe(void)
 {

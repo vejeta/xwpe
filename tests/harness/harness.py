@@ -111,6 +111,7 @@ import.
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -626,6 +627,77 @@ def known_incoherence_text(known):
     return known.startswith(KNOWN_XFAIL_PREFIX) and bool(known[len(KNOWN_XFAIL_PREFIX):].strip())
 
 
+def extract_scenario_tags(c_file_path):
+    """Extract @scenario tags from a C test file.
+
+    Returns a set of scenario IDs found in @scenario tags.
+    """
+    import re
+    tags = set()
+    if not os.path.exists(c_file_path):
+        return tags
+    with open(c_file_path, encoding="utf-8") as fh:
+        content = fh.read()
+    # A tag is "@scenario SC-<name>-<nn>", alone in its comment, followed by
+    # a colon and a sentence, or inside a block comment's " * " lines.
+    for match in re.finditer(r'@scenario\s+(SC-[A-Za-z0-9-]*[A-Za-z0-9])', content):
+        tags.add(match.group(1))
+    return tags
+
+
+def c_unit_scenario_tag_problems(manifests):
+    """Check that every c-unit scenario id appears as an @scenario tag in its C test file.
+
+    For every c-unit entry in a manifest, its id must appear as an @scenario
+    tag in tests/<test>.c. Report 'scenario id <id> of <test> has no @scenario
+    tag in tests/<test>.c' as a problem when mismatched.
+
+    Only applies to C test files (not shell scripts which don't have @scenario tags).
+    """
+    problems = []
+    # Group c-unit scenarios by test name to avoid reading the same C file multiple times
+    test_to_scenarios = {}
+    for capability, manifest in sorted(manifests.items()):
+        for scenario in manifest["scenarios"]:
+            if scenario["layer"] == "c-unit":
+                test_name = scenario.get("test")
+                if test_name:
+                    if test_name not in test_to_scenarios:
+                        test_to_scenarios[test_name] = []
+                    test_to_scenarios[test_name].append((capability, scenario["id"]))
+
+    for test_name, scenarios in sorted(test_to_scenarios.items()):
+        # Skip shell scripts - they don't have @scenario tags in C files
+        if test_name.startswith("tests/") or test_name.endswith(".sh"):
+            continue
+        source = c_unit_test_source(test_name)
+        scenario_tags = extract_scenario_tags(os.path.join(TOP, source))
+        for capability, scenario_id in scenarios:
+            if scenario_id not in scenario_tags:
+                problems.append(
+                    "scenario id %s of %s has no @scenario tag in %s"
+                    % (scenario_id, test_name, source)
+                )
+    return problems
+
+
+def c_unit_test_source(test_name):
+    """The C file that holds a c-unit test's cases: the first tests/ source
+    Makefile.am lists for it, so a program built twice from one file (the
+    copy and refuse variants of the row finder, the loop variant of the
+    descriptor test) is read where its cases are; tests/<test>.c when
+    Makefile.am names none."""
+    sources = re.compile(r"^%s_SOURCES\s*=\s*(.*)$" % re.escape(test_name))
+    with open(os.path.join(TOP, "Makefile.am"), encoding="utf-8") as fh:
+        for line in fh:
+            match = sources.match(line)
+            if match:
+                for word in match.group(1).split():
+                    if word.startswith("tests/") and word.endswith(".c"):
+                        return word
+    return os.path.join("tests", test_name + ".c")
+
+
 def known_problems(manifests):
     """The rows whose ``known`` text is not one a skip may carry.
 
@@ -749,6 +821,7 @@ def cmd_check():
                     problems.append("%s: %s -> %s does not collect" % (entry, scenario["id"], test_id))
     problems.extend(needs_drift(manifests, node_needs, base_tools()))
     problems.extend(known_problems(manifests))
+    problems.extend(c_unit_scenario_tag_problems(manifests))
     problems.extend(tree_fit_problems())
     allowed = unmapped_allowed()
     for path in ai_test_files():

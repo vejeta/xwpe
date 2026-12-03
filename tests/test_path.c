@@ -52,6 +52,7 @@ static char *run(char c, size_t len)
 	return s;
 }
 
+/* @scenario SC-platform-03 */
 static void test_limits(void)
 {
 #ifdef PATH_MAX

@@ -653,6 +653,7 @@ static void run_cell(Obj which, int nofollow, Face face, BoundMode bm)
  }
 }
 
+/* @scenario SC-read-owner-10 */
 /**
  * run_matrix - Every object, link policy, face and bound.
  */

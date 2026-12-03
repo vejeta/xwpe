@@ -85,6 +85,7 @@ static int consume(enum ai_tool_step step, char *text)
  return 1;
 }
 
+/* @scenario SC-ai-agent-107 */
 int main(void)
 {
  char *text;

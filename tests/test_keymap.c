@@ -444,6 +444,7 @@ static void test_bound_sequences_give_the_key_that_sends_them(void)
 	chk("no sequence", wpe_key_from_sequence(NULL, 0, NULL, NULL), 0);
 }
 
+/* @scenario SC-debug-62 */
 /* A report of either protocol through the owner, before the fold to the
    legacy keys, so a distinct code can be told from the plain key. */
 static int via_report(const char *tail)

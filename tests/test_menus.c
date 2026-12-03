@@ -127,6 +127,7 @@ static int rows_in(int menu, int style, int blocks, int prog, int xwin, int ai)
 	return count;
 }
 
+/* @scenario SC-config-03 */
 /* How many rows every menu had, in every mode, before the table. */
 static void test_row_counts(void)
 {

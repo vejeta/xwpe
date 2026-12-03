@@ -68,6 +68,7 @@ static void make_link(const char *rel, const char *target)
  if (symlink(target, p) != 0) { perror(p); exit(2); }
 }
 
+/* @scenario SC-ai-agent-71 */
 /* One case: @rel is the model's path below base, @want OUTSIDE or INSIDE,
    @real_rel the place it must resolve to below base, or NULL to not check. */
 static void expect(const char *name, const char *rel, int want, const char *real_rel)

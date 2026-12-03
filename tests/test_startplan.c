@@ -13,6 +13,12 @@
  * whose command line holds a word the plan did not show is refused; only
  * where the user is expands from the environment.
  */
+/* The whole file proves these three scenarios: every case is a start plan
+ * shown before a folder's values run, built from words and never shell
+ * text, and the lines of a debugger's start said from the plan. */
+/* @scenario SC-compile-29 */
+/* @scenario SC-compile-30 */
+/* @scenario SC-debug-138 */
 #include <dirent.h>
 #include <errno.h>
 #include <signal.h>

@@ -346,6 +346,7 @@ static void table_fill_now(WpeCkRecord *r, const char *w, int then)
  wpe_ckrec_complete(r, WPE_CK_NOW, root);
 }
 
+/* @scenario SC-ai-checkpoint-20 */
 static void row_table(void)
 {
  size_t i;

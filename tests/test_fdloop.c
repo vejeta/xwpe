@@ -54,6 +54,7 @@ static int eof_pipe(void)
  return p[0];
 }
 
+/* @scenario SC-debug-59 */
 /* A callback fd at EOF is dispatched (reaped) once, then the loop is quiet. */
 static int test_callback_fd_reaped_on_hup(void)
 {
@@ -71,6 +72,7 @@ static int test_callback_fd_reaped_on_hup(void)
  return 0;
 }
 
+/* @scenario SC-debug-78 */
 /* A wake-only fd (NULL callback, like stdin/X11) that hangs up is dropped,
  * not left to spin. */
 static int test_wakeonly_fd_dropped_on_hup(void)

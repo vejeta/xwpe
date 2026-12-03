@@ -164,6 +164,7 @@ static void test_insert_set(void)
   free_list(df);
 }
 
+/* @scenario SC-list-entry-11 */
 static void test_remove(void)
 {
   struct dirfile *df = sealed_with("a", "b");

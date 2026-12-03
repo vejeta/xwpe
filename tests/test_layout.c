@@ -584,6 +584,7 @@ static void test_move_redraw_and_refresh(void)
 	screen_cols = 80;
 }
 
+/* @scenario SC-box-09 */
 /* ---- a frame opened outside the path is reported ---- */
 
 static unsigned frames_from_draw;

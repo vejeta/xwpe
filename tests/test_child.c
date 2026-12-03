@@ -2193,6 +2193,7 @@ static void test_a_slow_capture_is_named_with_its_deadline(void)
 	chk_true("named with its deadline", !strcmp(said, SLOW_SAYS));
 }
 
+/* @scenario SC-screen-08 */
 /* 27: on a display that has a cancel key, the user who presses it while a
  * short command runs ends the command at once; the display is served first,
  * and the console, which sets no such key, waits as before. */

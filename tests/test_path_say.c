@@ -42,6 +42,7 @@ static void chk_num(const char *what, long got, long want)
 	}
 }
 
+/* @scenario SC-read-owner-11 */
 /* The sentence of a refused read, one row per kind of refusal the owner of
    reading names: the shape is "Cannot open <what> <path>: <reason>." and
    "<What> not found: <path>." for a missing name only. */

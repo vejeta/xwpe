@@ -223,6 +223,7 @@ static void test_idle_paints_at_once(void)
 	chk_str("idle: it ran once", order, "A");
 }
 
+/* @scenario SC-screen-01 */
 static void test_under_a_box_the_paint_waits_for_the_key_loop(void)
 {
 	reset();
@@ -306,6 +307,7 @@ static void test_a_paint_that_opens_a_box_leaves_the_rest_for_later(void)
 	chk_str("B and C run once A's box is gone, in order", order, "ABC");
 }
 
+/* @scenario SC-screen-03 */
 static void test_a_box_inside_a_box_keeps_the_screen(void)
 {
 	reset();
@@ -487,6 +489,7 @@ static void test_nothing_is_idle_before_the_desk_is_known(void)
 	    wpe_paint_take_key(WPE_PAINT_ANY_KEY), 0);
 }
 
+/* @scenario SC-screen-07 */
 /* The one key peek: what is asked for reaches the display unchanged, its
    answer comes back, and it opens no box (nothing is waited for). */
 static void test_a_key_taken_without_waiting_is_the_displays(void)
@@ -586,6 +589,7 @@ static void callback_asks_then_the_screen_is_back(int fd, void *data)
 	text_on_top = 1;
 }
 
+/* @scenario SC-screen-02 */
 static void test_what_a_callback_kept_is_drawn_when_it_returns_idle(void)
 {
 	reset();
@@ -641,6 +645,7 @@ static void timer_asks_then_the_screen_is_back(void *data)
 	text_on_top = 1;
 }
 
+/* @scenario SC-screen-05 */
 static void test_a_timer_is_a_callback_too(void)
 {
 	reset();

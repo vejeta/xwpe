@@ -138,6 +138,7 @@ static void case_printable(void)
  expect_str("printable cut on a whole escape", out, "ab");
 }
 
+/* @scenario SC-compile-28 */
 static void case_round_trip(void)
 {
  drop_store();

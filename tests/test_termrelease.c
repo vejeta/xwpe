@@ -49,6 +49,7 @@ static void chk_int(const char *what, size_t got, size_t want)
 	}
 }
 
+/* @scenario SC-term-05 */
 /* @c SC-term-05 xterm-256color: eighty-nine bytes, the alternate screen last. */
 static void xterm_gives_all_of_it(void)
 {

@@ -1897,6 +1897,7 @@ static void compare_case(const char *text, unsigned sw, const unsigned char *tmp
  free(before);
 }
 
+/* @scenario SC-edit-model-56 */
 static void differential(int iterations, int long_rows)
 {
  int it;

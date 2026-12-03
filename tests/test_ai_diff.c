@@ -16,6 +16,7 @@ int main(void)
 {
  char *d;
 
+ /* @scenario SC-ai-edit-35 */
  /* identical texts -> only context (space) lines, no +/- */
  d = wpe_ai_diff("a\nb\nc\n", "a\nb\nc\n");
  check(d != NULL, "identical: non-null");
