@@ -73,6 +73,7 @@ through gdb, jdb and pdb.
 %autosetup
 
 %build
+autoreconf -fi
 %configure --enable-ai --with-wayland
 %make_build
 

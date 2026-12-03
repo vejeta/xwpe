@@ -3,6 +3,8 @@
 
 EAPI=8
 
+inherit autotools
+
 DESCRIPTION="Borland-style programming environment and editor for console and X11"
 HOMEPAGE="https://codeberg.org/mendezr/xwpe"
 # Source tarball is placed in DISTDIR by CI; emerge unpacks from there.
@@ -38,7 +40,8 @@ BDEPEND="
 
 src_prepare() {
 	default
-	# eautoreconf not needed: tree already has configure
+	# The tarball comes from git archive: configure.ac, no configure.
+	eautoreconf
 }
 
 src_configure() {

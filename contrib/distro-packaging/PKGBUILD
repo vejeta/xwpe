@@ -34,6 +34,8 @@ sha256sums=('SKIP')
 
 build() {
   cd "$pkgname-$pkgver"
+  # A tarball made by git archive holds configure.ac, not configure.
+  autoreconf -fi
   ./configure --prefix=/usr --enable-ai --with-wayland
   make
 }

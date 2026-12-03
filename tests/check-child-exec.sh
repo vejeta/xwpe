@@ -181,11 +181,14 @@ compile() {
 # there every indirect call is "call __llvm_retpoline_r11" and a canary needs
 # no flag; elsewhere the thunk canary is compiled with the flag so the thunk
 # rule of indirect_calls is proved on any x86-64 system whose compiler has one.
-# Each candidate is tried on an empty source and kept only when accepted.
+# Each candidate is tried on a source with a function and kept only when
+# accepted.  A compiler that turns -fcf-protection on by default (Gentoo's
+# GCC) refuses -mindirect-branch only once a function is compiled, so the
+# probe has one, and the second candidate turns that protection off.
 find_thunk_flag() {
   THUNK_FLAG=
-  printf 'int canary_probe;\n' > "$WORK/thunk-probe.c"
-  for cand in -mindirect-branch=thunk -mretpoline; do
+  printf 'void canary_probe(void (*f)(void)) { f(); }\n' > "$WORK/thunk-probe.c"
+  for cand in -mindirect-branch=thunk "-mindirect-branch=thunk -fcf-protection=none" -mretpoline; do
     # shellcheck disable=SC2086
     if $MAINT_CC $cand -c "$WORK/thunk-probe.c" -o "$WORK/thunk-probe.o" > /dev/null 2>&1; then
       THUNK_FLAG=$cand

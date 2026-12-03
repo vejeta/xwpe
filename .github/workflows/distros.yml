@@ -96,6 +96,8 @@ jobs:
           # Create source tarball from checked-out tree (pointing at the tree, not a download)
           git archive --prefix=xwpe-${VERSION}/ -o ~/rpmbuild/SOURCES/xwpe-${VERSION}.tar.gz HEAD
           # Build the RPM using --define for version
+          # The spec's build requirements the source build did not need
+          zypper --non-interactive install -y appstream-glib desktop-file-utils
           rpmbuild --define "version ${VERSION}" -ba ~/rpmbuild/SPECS/opensuse-xwpe.spec
 
       - name: Install the RPM and drive wpe
@@ -288,6 +290,8 @@ jobs:
           # Create source tarball from checked-out tree
           git archive --prefix=xwpe-${VERSION}/ -o ~/rpmbuild/SOURCES/xwpe-${VERSION}.tar.gz HEAD
           # Build the RPM using --define for version
+          # The spec's build requirements, resolved by what provides them
+          dnf builddep -y --define "version ${VERSION}" ~/rpmbuild/SPECS/xwpe.spec
           rpmbuild --define "version ${VERSION}" -ba ~/rpmbuild/SPECS/xwpe.spec
 
       - name: Install the RPM and drive wpe
