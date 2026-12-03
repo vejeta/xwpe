@@ -775,14 +775,16 @@ Not covered: a @code{core.hooksPath} set in your global git config, or
 in a file the repository's config includes (@code{[include]},
 @code{[includeIf]}), is not followed, and neither is a repository whose
 top is above the workspace; the hooks folder those name is protected
-only if it is @file{.git}, @file{.husky} or another name above.  Also not
-covered yet, and planned: a folder's
-@code{IncludePath} widens what the assistant may read.
+only if it is @file{.git}, @file{.husky} or another name above.
 
 @item Reads
 @code{read_file}, @code{list_dir}, @code{grep} and @code{glob} run unasked
-inside the workspace, below the directories of the project's
-@samp{System-Include-Path} (Project Options), below the roots you wrote into
+inside the workspace, below the directories of your own
+@samp{System-Include-Path} (only a value set before you started in a project
+folder, from your own options file or Options @result{} Programming, counts:
+one that a project folder's @file{xwperc} sets does not, and neither does one
+you type into Options @result{} Programming while a folder's values are in
+force), below the roots you wrote into
 @file{xwperc} as @code{AIReadRoots} (colon separated, in the
 @samp{[Programming]} section; the editor keeps the line when it rewrites the
 file and never adds a root itself), and below folders you opened in this

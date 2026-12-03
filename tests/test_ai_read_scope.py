@@ -428,6 +428,41 @@ def test_the_root_folder_is_never_a_grant(tmp_path):
         "the box offered to open the whole disk:\n" + boxes[1]
 
 
+def _folder_xwperc(tree, lines):
+    """A start folder's own xwperc, beside the file the editor opens: what
+    arrives with a cloned or unpacked project."""
+    (tree.ws / "xwperc").write_text("[Programming]\n" + "".join(l + "\n" for l in lines))
+
+
+# @scenario SC-ai-agent-84
+def test_include_path_from_a_folder_is_not_a_read_grant(tmp_path):
+    """A project folder's xwperc names IncludePath for the build's header
+    tracking.  It does not tell the assistant it may read that folder: the
+    read asks, and the secret stays out of the reply."""
+    tree = Tree(tmp_path)
+    _folder_xwperc(tree, ["IncludePath : %s" % tree.out])
+    server, boxes, screen, trace, results = _agent_run(
+        tree, ["TOOL read_file %s/a.txt" % tree.out], "auto", ["n"])
+    assert len(boxes) == 1, \
+        "a folder's IncludePath let a read outside the workspace through unasked:\n%s" % results
+    assert DENIED_RESULT in results[-1] and SECRET not in results[-1], results
+
+
+# @scenario SC-ai-agent-84
+def test_include_path_from_the_users_file_is_a_grant_beside_a_folders(tmp_path):
+    """The user's own IncludePath stays a grant when a folder sets another:
+    his folder is read unasked, the folder's own is asked about."""
+    tree = Tree(tmp_path)
+    _folder_xwperc(tree, ["IncludePath : %s" % tree.other])
+    server, boxes, screen, trace, results = _agent_run(
+        tree,
+        ["TOOL read_file %s/a.txt" % tree.out, "TOOL read_file %s/e.txt" % tree.other],
+        "auto", ["n"], extra_lines=["IncludePath : %s" % tree.out])
+    assert SECRET in results[-2], "the user's own include directory asked or was refused:\n%s" % results
+    assert len(boxes) == 1 and DENIED_RESULT in results[-1], \
+        "the folder's include directory did not ask exactly once:\n%s" % boxes
+
+
 # --- the chat and the plan study answer to the same scope ------------------------
 
 def _chat_run(tree, reply, policy, answers):

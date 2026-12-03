@@ -6,7 +6,6 @@
 #
 # "count" is the number of matching lines' matches in the function; it may
 # only fall.  "pass" is the pass that moves the function into a plan:
-#   P0c-4   the assistant's read grants (IncludePath)
 #   plan    converted: the function hands its words and paths to its
 #           action's plan (wpe_startplan_start takes only words the judged plan
 #           holds; wpe_startplan_remove removes only what it allows), or it
@@ -67,9 +66,6 @@ we_debug.c|e_d_jdb_vm_plan|1|keep|the program's own child (jdb's VM) runs in the
 we_debug.c|e_d_bsp_plan_make|1|keep|the build server is not a debugger
 we_debug.c|e_lsp_plan_make|1|keep|the language server is not a debugger
 we_dap.c|dap_plan_of|1|keep|the fixed plan of a C test with no planner
-
-# --- the assistant's read grants (P0c-4) ---
-we_ai_ws.c|ws_collect_read_grants|1|P0c-4|a folder's IncludePath widens the assistant's reads
 
 # --- not starts ---
 we_prog.c|e_add_arg|1|keep|the definition

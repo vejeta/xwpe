@@ -261,8 +261,9 @@ once per folder too (@pxref{Language servers}).  What the program, the
 @file{Makefile} or the build then does is the folder's own code, which
 no box vets.  Open a folder you do not trust without running it.
 
-Not covered yet, and planned: a folder's @code{IncludePath} widening
-what the assistant may read.
+A folder's @code{IncludePath} serves the build's header tracking only.
+It does not widen what the assistant may read: only the
+@code{IncludePath} of your own configuration does (@pxref{AI assistant}).
 
 A path the folder's file or project file sets (@code{Exedir}, the
 object and program names, @code{FILES}, @code{LIBNAME}) always reaches

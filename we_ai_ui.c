@@ -13268,8 +13268,8 @@ enum ai_scope_verdict {
  * The one conversation about a read beyond the workspace, shared by the
  * editor's own tools and by the hosted engine's, so both ask the same
  * question in the same words and keep the same grants.  A path inside the
- * workspace, below a folder the project declares as an include directory,
- * below a root the user wrote into xwperc or below a folder allowed in this
+ * workspace, below an include directory from the user's own options (a
+ * folder's IncludePath is not one), below a root the user wrote into xwperc or below a folder allowed in this
  * session is not asked about, at any dial.  Any other path asks with the read
  * box, at any dial: "this read only" lets it through, "this folder" lets it
  * through and keeps the folder open for the session (the status shows it and
@@ -17964,8 +17964,8 @@ static const wpe_host_events g_host_ev = {
  * host_start_session - Start the hosted engine, told which folders it may already read.
  * @err/@errsz: receive the reason when it cannot start.
  *
- * The folders the user allowed (the project's include directories, the roots
- * in xwperc, the folders granted so far) go to the engine as --add-dir, so it
+ * The folders the user allowed (the include directories of his own options,
+ * never a folder's IncludePath; the roots in xwperc, the folders granted so far) go to the engine as --add-dir, so it
  * does not ask the editor about a read the editor would let through.  A folder
  * granted after the session started is not known to the engine, which then
  * asks, and the editor answers from the same list.  The engine starts in the

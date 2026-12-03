@@ -151,6 +151,8 @@
   {"id": "SC-compile-29", "requirement": "A start plan is shown before a folder's values run", "layer": "x11", "test": "tests/x11/test_startplan_debug.py::test_startplan_folder_debugger_and_its_startup_file_ask_once", "status": "new", "needs": ["gcc", "python3"]},
   {"id": "SC-compile-29", "requirement": "A start plan is shown before a folder's values run", "layer": "x11", "test": "tests/x11/test_startplan_debug.py::test_startplan_program_gdb_script_use_mine_stops_it", "status": "new", "needs": ["gcc", "gdb"]},
   {"id": "SC-compile-29", "requirement": "A start plan is shown before a folder's values run", "layer": "wayland", "test": "tests/wayland/test_startplan_debug.py::test_startplan_folder_debugger_and_its_startup_file_ask_once", "status": "new", "needs": ["gcc", "python3"]},
-  {"id": "SC-compile-29", "requirement": "A start plan is shown before a folder's values run", "layer": "wayland", "test": "tests/wayland/test_startplan_debug.py::test_startplan_program_gdb_script_use_mine_stops_it", "status": "new", "needs": ["gcc", "gdb"]}
+  {"id": "SC-compile-29", "requirement": "A start plan is shown before a folder's values run", "layer": "wayland", "test": "tests/wayland/test_startplan_debug.py::test_startplan_program_gdb_script_use_mine_stops_it", "status": "new", "needs": ["gcc", "gdb"]},
+  {"id": "SC-compile-29", "requirement": "A start plan is shown before a folder's values run", "layer": "x11", "test": "tests/x11/test_startplan.py::test_startplan_exedir_outside_never_removes", "status": "new"},
+  {"id": "SC-compile-29", "requirement": "A start plan is shown before a folder's values run", "layer": "wayland", "test": "tests/wayland/test_startplan.py::test_startplan_exedir_outside_never_removes", "status": "new"}
  ]
 }

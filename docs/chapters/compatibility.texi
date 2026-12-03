@@ -838,8 +838,11 @@ option or a response file.  Run and Make still run the folder's own
 program and @file{Makefile}; the next entry covers their
 @code{Arguments}.
 
-Not covered yet, and planned: a folder's @code{IncludePath} widening
-what the assistant may read.
+The assistant, which the original did not have, does not treat a
+folder's @code{IncludePath} as a place it may read: the original used
+that key only to find headers, and this keeps it to that job, so a
+project that arrives with a folder named in it cannot open the folder to
+the assistant.
 
 @item Run, Make, Execute and the language servers
 @cindex Run, folder Arguments

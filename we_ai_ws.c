@@ -2885,11 +2885,14 @@ static const char *ws_absolute_unfolded(const char *path, char *buf, size_t sz)
 }
 
 /* ---- the read grants: directories beyond the workspace the assistant may read ---
- * Three sources, one list for the judge: the include directories the project
- * already declares (Project Options, "System-Include-Path"), the roots the user
- * wrote into xwperc (AIReadRoots, never written by the editor on its own),
- * and the folders the user answered "Yes for this folder" for in this session.
- * Only the last kind is kept here; it ends with the session. */
+ * Three sources, one list for the judge: the include directories from the
+ * user's own options (an IncludePath he set before a folder's xwperc was
+ * applied; a folder's own IncludePath only feeds the build and is never a read
+ * grant, so opening a stranger's folder cannot widen what the assistant reads),
+ * the roots the user wrote into xwperc (AIReadRoots, never written by the
+ * editor on its own), and the folders the user answered "Yes for this folder"
+ * for in this session.  Only the last kind is kept here; it ends with the
+ * session. */
 #define WS_GRANT_MAX WPE_AI_GRANTS_MAX
 static char *ws_session_grants[WS_GRANT_MAX];
 static int   ws_session_ngrants;
@@ -3003,12 +3006,17 @@ static void ws_push_path_list(char ***l, int *n, int *cap, const char *text)
 /**
  * ws_collect_read_grants - Every folder outside the workspace the assistant may read.
  * @l/@n: receive a malloc'd list of malloc'd absolute paths (free with wpe_ai_free_list).
+ *
+ * The include path is the user's own: a project folder's xwperc that names an
+ * IncludePath serves the build's header tracking only, so a project that
+ * arrives with a folder such as ~/.ssh in it does not make that folder
+ * readable by the assistant without a question.
  */
 static void ws_collect_read_grants(char ***l, int *n)
 {
  int cap = 0, i;
  *l = NULL; *n = 0;
- ws_push_path_list(l, n, &cap, e_prog.sys_include);
+ ws_push_path_list(l, n, &cap, e_opt_own_value(E_OPT_INCLUDE_PATH_KEY));
  ws_push_path_list(l, n, &cap, e_ai_read_roots);
  for (i = 0; i < ws_session_ngrants; i++)
   ws_list_push(l, n, &cap, ws_strdup(ws_session_grants[i]));
@@ -3207,7 +3215,8 @@ static int ws_ask_git_about_write(const char *rroot, const char *rpath);
  * same root the scope list and the checkpoint use.  Links are followed on
  * both sides (we_ai_path.c), so a vendored directory or a link the model made
  * with a command, pointing out of the tree, no longer passes unseen.  A read
- * is also let through below the project's include directories, the roots the
+ * is also let through below the include directories of the user's own options
+ * (not a folder's IncludePath), the roots the
  * user wrote into xwperc and the folders granted in this session; a write is
  * never widened by any of them.
  *

@@ -1028,6 +1028,7 @@ void e_opt_value_typed_in(const char *scope, const char *key, const char *value,
                           const char *folder);
 int e_opt_field_is_his(const char *scope, const char *key, const char *value,
                        const char *folder);
+#define E_OPT_INCLUDE_PATH_KEY "IncludePath"
 const char *e_opt_own_value(const char *key);
 int e_opt_named_debugger(void);
 void e_opt_debugger_chosen(int type);

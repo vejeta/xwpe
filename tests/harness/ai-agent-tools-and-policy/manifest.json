@@ -1254,6 +1254,20 @@
    "status": "new"
   },
   {
+   "id": "SC-ai-agent-84",
+   "requirement": "One scope for every tool",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_scope.py::test_include_path_from_a_folder_is_not_a_read_grant",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-84",
+   "requirement": "One scope for every tool",
+   "layer": "ncurses",
+   "test": "tests/test_ai_read_scope.py::test_include_path_from_the_users_file_is_a_grant_beside_a_folders",
+   "status": "new"
+  },
+  {
    "id": "SC-ai-agent-85",
    "requirement": "One scope for every tool",
    "layer": "ncurses",

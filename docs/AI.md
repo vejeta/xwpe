@@ -642,7 +642,10 @@ project that leads out counts as outside) and judges where a path really lands:
   and the Multi-file dialog marks such a file with the same words. Reading them
   asks nothing.
 - `read_file`, `list_dir`, `grep` and `glob` run unasked inside the workspace,
-  below the project's `System-Include-Path` directories, below the roots in
+  below your own `System-Include-Path` directories (only a value set before
+  you started in a project folder counts; one a folder's xwperc sets, or one
+  typed into Options > Programming while a folder's values are in force, does
+  not), below the roots in
   `AIReadRoots` (xwperc, colon separated, written by hand, never added by the
   editor) and below folders opened in this session. Anywhere else they ask, at
   every dial, *auto* included, because a read followed by a web fetch is a way to

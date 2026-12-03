@@ -1698,8 +1698,10 @@ Changes
   into another file of your choosing writes every key there.  A long
   option-file path or compiler line no longer corrupts memory when the
   dialog that shows it opens.
-  Not covered yet, and planned: a folder's IncludePath widening what the
-  assistant may read.
+  A folder's IncludePath no longer widens what the assistant may read: a
+  project that names a folder of yours there serves the build's header
+  tracking only, and a read of that folder asks as any other outside the
+  workspace.  Your own IncludePath is still read unasked.
 
 * Starting a debugger in a folder now shows what the folder makes it
   run.  When the program's folder holds a file the debugger runs at its
