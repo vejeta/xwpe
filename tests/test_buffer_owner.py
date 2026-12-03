@@ -99,8 +99,26 @@ def _trace_has(tmp_path, needle):
     return p.exists() and needle in p.read_text()
 
 
+# The review box keeps its accepting keys closed until every changed line has
+# been on the screen; its key row then reads "N lines not shown: PgDn".
+NOT_SHOWN = "not shown: PgDn"
+PGDN = "\033[6~"
+PAGES_MAX = 30
+
+
+def _page_review_open(s):
+    """Page the review box down until its key row offers the accepting keys,
+    as a user reads a change taller than the box before answering."""
+    for _ in range(PAGES_MAX):
+        if NOT_SHOWN not in "\n".join(s.display()):
+            return
+        s.key(PGDN, delay=0.4)
+    assert NOT_SHOWN not in "\n".join(s.display()), "the review box never opened its keys"
+
+
 def _accept_edit(s, tmp_path, instr="do it"):
-    """Ask for an Edit, wait for its review box and accept its one hunk."""
+    """Ask for an Edit, wait for its review box, read it to its end and
+    accept its one hunk."""
     s.key(ALT.AI)
     s.key("e")
     s._drain(0.4)
@@ -111,6 +129,7 @@ def _accept_edit(s, tmp_path, instr="do it"):
         if SHRINK_QUESTION in "\n".join(s.display(drain=0.0)):
             s.key("y", delay=0.6)          # a reply much shorter than the file
     assert BOX in "\n".join(s.display()), "no review box:\n" + "\n".join(s.display())
+    _page_review_open(s)
     s.key("y", delay=0.8)
     end = time.time() + TURN_S
     while time.time() < end and not _trace_has(tmp_path, "edit applied"):

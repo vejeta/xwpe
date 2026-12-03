@@ -199,6 +199,37 @@ def _command_facts_ok(facts, want_fd0):
     return probs
 
 
+# The first process of a sandbox is a session leader of its own, and as the
+# first process of a fresh process-id space it is pid 1 there.
+SANDBOX_SESSION = 1
+TERMINAL_DEVICES = ("/dev/pts/", "/dev/tty")
+
+
+def _sandboxed_facts_ok(facts):
+    """What a user needs of a program the editor runs inside its sandbox (the
+    post-edit hook, the git calls): it leads no session of the editor's and
+    holds no terminal.  Its session is its own or its parent's, or the
+    sandbox's own (pid 1 of the sandbox leads it); stdin is /dev/null; stdout
+    and stderr are a pipe, a file of the sandbox or /dev/null, never a
+    terminal.  For the PROCFACTS format."""
+    d = _facts_fields(facts)
+    pid_sid = next(l for l in facts.splitlines() if l.startswith("pid="))
+    pid = int(pid_sid.split()[0].split("=")[1])
+    sid = int(pid_sid.split()[1].split("=")[1])
+    ppid = int(pid_sid.split()[2].split("=")[1])
+    probs = []
+    if sid not in (pid, ppid, SANDBOX_SESSION):
+        probs.append("not its own session: pid=%d sid=%d ppid=%d" % (pid, sid, ppid))
+    if "tty" in d and "not a tty" not in d["tty"]:
+        probs.append("has a terminal: %s" % d["tty"])
+    if "/dev/null" not in d.get("fd0", ""):
+        probs.append("fd0=%s" % d.get("fd0"))
+    for fd in ("fd1", "fd2"):
+        if any(t in d.get(fd, "") for t in TERMINAL_DEVICES):
+            probs.append("%s=%s" % (fd, d.get(fd)))
+    return probs
+
+
 def _host_facts_ok(facts, want_fd0):
     """Like _command_facts_ok but for HOST_MOCK's own facts format
     ("pid=X sid=Y", no ppid token and no tty line): the hosted engine is a
@@ -315,13 +346,15 @@ def test_claudecli_spawn_is_its_own_session_with_no_terminal(tmp_path):
 
 
 # @scenario SC-ai-agent-47
-def test_hook_and_git_checkpoint_spawns_are_their_own_session(tmp_path):
+def test_hook_and_git_checkpoint_spawns_are_their_own_session(tmp_path, tmp_path_factory):
     hookfacts = str(tmp_path / "hook.facts")
     gitfacts = str(tmp_path / "git.facts")
     hook = tmp_path / "hook.sh"
     hook.write_text("#!/bin/sh\n" + (PROCFACTS % {"out": hookfacts}))
     hook.chmod(0o755)
-    bindir = _stub_git(str(tmp_path), gitfacts)
+    # The editor pins its git and never takes one from the workspace: the
+    # recording stub sits in a folder of its own beside the workspace on PATH.
+    bindir = _stub_git(str(tmp_path_factory.mktemp("gitstub")), gitfacts)
     _seed_xwperc(tmp_path, ["AIEditHook : %s" % hook])
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
            "XWPE_AI_MOCK_REPLY": "TOOL write_file a.txt\nAAA\n@@END@@TURN@@DONE ok",
@@ -336,8 +369,10 @@ def test_hook_and_git_checkpoint_spawns_are_their_own_session(tmp_path):
     gf = open(gitfacts).read() if os.path.exists(gitfacts) else ""
     assert hf, "the hook never ran"
     assert gf, "git was never spawned for the checkpoint"
-    assert not _command_facts_ok(hf, "/dev/null"), _command_facts_ok(hf, "/dev/null")
-    assert not _command_facts_ok(gf, "/dev/null"), _command_facts_ok(gf, "/dev/null")
+    assert not _sandboxed_facts_ok(hf), _sandboxed_facts_ok(hf)
+    # A file may hold several spawns (the editor asks git more than once).
+    for one in ("\n" + gf).split("\npid=")[1:]:
+        assert not _sandboxed_facts_ok("pid=" + one), _sandboxed_facts_ok("pid=" + one)
 
 
 def _assert_web_denied(argv):

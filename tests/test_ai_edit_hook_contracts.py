@@ -16,6 +16,7 @@ backend drives the agent and the Edit; no model or network is involved.
 """
 import os
 import stat
+from pathlib import Path
 import time
 import subprocess
 import pytest
@@ -232,8 +233,10 @@ LONG_HOOK_FOLDER = 1300
 def test_hook_gets_the_whole_path_of_a_long_folder_never_a_prefix(tmp_path):
     held(str(tmp_path), LONG_HOOK_FOLDER + 80)
     folder = folder_of_length(tmp_path, LONG_HOOK_FOLDER)
-    record = str(tmp_path / "argument.txt")
-    hook = _hook_script(tmp_path, 'printf %%s "$1" > %s; printf %s >> "$1"' % (record, MARK))
+    # The hook runs in a sandbox that sees the workspace, not its parent: the
+    # script and the record it writes are inside the long folder itself.
+    record = os.path.join(folder, "argument.txt")
+    hook = _hook_script(Path(folder), 'printf %%s "$1" > %s; printf %s >> "$1"' % (record, MARK))
     home = _home_with_hook(tmp_path, hook)
     env = _edit_env(home, EDIT_NEW, tmp_path / "e.trace")
     with WpeSession(folder, EDIT_ORIG, env_extra=env, filename="t.c") as s:
