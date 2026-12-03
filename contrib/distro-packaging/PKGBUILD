@@ -9,7 +9,7 @@ arch=('x86_64')
 url="https://codeberg.org/mendezr/xwpe"
 license=('GPL-2.0-only')
 depends=('ncurses' 'libx11' 'libxft' 'cairo' 'pango' 'gpm' 'libvterm' 'json-c' 'zlib' 'wayland' 'libxkbcommon')
-makedepends=('texinfo' 'autoconf' 'automake' 'libtool' 'pkgconf')
+makedepends=('wayland-protocols' 'texinfo' 'autoconf' 'automake' 'libtool' 'pkgconf')
 optdepends=(
   'gcc: C/C++ compiling (F9) and gdb debugging'
   'gdb: source-level debugging; also Rust via DAP'

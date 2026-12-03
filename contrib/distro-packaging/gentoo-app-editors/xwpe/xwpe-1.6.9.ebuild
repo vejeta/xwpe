@@ -30,6 +30,8 @@ RDEPEND="
 "
 DEPEND="${RDEPEND}"
 BDEPEND="
+	dev-libs/wayland-protocols
+	dev-util/wayland-scanner
 	virtual/pkgconfig
 	sys-apps/texinfo
 "
