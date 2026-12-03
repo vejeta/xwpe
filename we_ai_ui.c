@@ -9682,9 +9682,17 @@ static void ai_conv_next_turn(ai_async_op *op)
  for (i = 0; i < n; i++) { msgs[i].role = op->ml.role[i]; msgs[i].content = op->ml.content[i]; }
  req.model = NULL; req.msgs = msgs; req.nmsgs = n;
  err[0] = '\0';
+ /* Opening the stream can wait in the loop (a CLI backend's containment
+  * probe), and the heartbeat fires meanwhile: the task's waiting line is
+  * bound and its clock started before that, so the task the heartbeat sees
+  * is whole. */
+ op->start = time(NULL);
+ op->paused = 0;
+ op->spin = ai_spin_begin(op->f, op->label);
  op->st = wpe_ai_stream_start(&req, err, sizeof err);
  free(msgs);
  if (!op->st) {
+  ai_spin_end(&op->spin, op->cn);   /* the error line takes the waiting line's place */
   if (e_window_is_open(op->cn, op->f)) {
    char l[360]; snprintf(l, sizeof l, "%s: %s", op->label, err[0] ? err : "stream failed");
    ai_pane(op->f, l, AI_ROLE_ERROR, 0);
@@ -9693,13 +9701,10 @@ static void ai_conv_next_turn(ai_async_op *op)
   return;
  }
  op->fd = wpe_ai_stream_fd(op->st);
- op->start = time(NULL);
- op->paused = 0;
  op->acc_len = 0;
  if (op->acc) op->acc[0] = '\0';
  free(op->err_msg);
  op->err_msg = NULL;
- op->spin = ai_spin_begin(op->f, op->label);
  ai_stream_watch(op->fd, op->st, ai_conv_fd_cb, op);
 }
 
