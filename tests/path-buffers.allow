@@ -90,6 +90,7 @@ PATHFN|we_contain.c|contain_real|0|the folder to resolve
 PATHFN|we_contain.c|contain_folder_next|1|receives a folder of AIContainPathAllow
 PATHFN|we_ai_ws.c|ws_read_file|0|the file to read
 PATHFN|we_ai_ws.c|wpe_ai_window_hook_copy|1|receives the copy's path
+QUOTE|we_ai_quote.c|wpe_ai_shell_quote_dup|the buffer is allocated at four bytes a byte of the argument and the ends, so the quoter cuts nothing
 PATHFN|we_ai_ws.c|ws_state_folder_make|2|receives the state folder's path
 ARRAY|we_debug.c|(file scope)|e_d_tty|a terminal's device name (ttyname_r, a pty slave), set by two readers: e_d_program_tty_name refuses a name that does not fit, and e_d_read_tty_name (we_debpath.c) reads the helper script's name and refuses one the array cannot hold
 

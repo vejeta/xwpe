@@ -1,0 +1,112 @@
+/* we_ai_toolcall.h -- the owner of the bytes of a model's tool line.
+ *
+ * A model asks for a tool with one line, "TOOL <name> <argument>".  The
+ * argument is a command, a path, a pattern, a URL or a query, and it must
+ * reach what acts on it exactly as the model wrote it, or not at all.  This
+ * file is the one place that takes such a line into memory of its own, whole,
+ * up to one stated bound; every loop of the assistant (chat, agent, plan)
+ * takes its line here and never copies it into an array of its own.
+ *
+ * Plain C over libc and we_fmt.h, so a unit test builds it alone.
+ */
+#ifndef WE_AI_TOOLCALL_H
+#define WE_AI_TOOLCALL_H
+
+#include <stddef.h>
+#include "we_fmt.h"
+
+/* The bytes of a tool line, "TOOL " and the argument included, without its
+   newline and without the blanks that end it.  Sixteen paths of PATH_MAX fit.
+   The longest real line measured is 1394 bytes; the old bound was 1099.  A
+   unit may lower it with -D to reach a refusal with a short text. */
+#ifndef WPE_TOOL_LINE_MAX
+#define WPE_TOOL_LINE_MAX 65536
+#endif
+
+/* The bytes of a shell command the editor builds from a line (a quote of the
+   argument is written as four bytes, so a line under the first bound can
+   build a command over this one; it is then refused, not started cut).  The
+   smallest single-word limit of the systems the project builds on is 131071
+   (Linux's MAX_ARG_STRLEN), so a command of this size always starts. */
+#ifndef WPE_TOOL_COMMAND_MAX
+#define WPE_TOOL_COMMAND_MAX 131071
+#endif
+
+/* The words that start a tool line, and how many bytes that is. */
+#define WPE_TOOL_MARKER     "TOOL "
+#define WPE_TOOL_MARKER_LEN (sizeof WPE_TOOL_MARKER - 1)
+
+/* How taking a text of the model's ended.  There is no "cut". */
+enum wpe_tool_take {
+  WPE_TOOL_TAKE_WHOLE = 0,   /* every byte is held                            */
+  WPE_TOOL_TAKE_TOO_LONG,    /* over the bound: nothing is held               */
+  WPE_TOOL_TAKE_NO_MEMORY    /* nothing is held                               */
+};
+
+/* One tool line, in memory of its own. */
+typedef struct {
+  char       *text;   /* the line after "TOOL ", NUL ended; NULL unless WHOLE */
+  char       *tool;   /* the name, inside text, a trailing ':' dropped        */
+  char       *arg;    /* the argument, inside text; "" when there is none     */
+  size_t      bytes;  /* the line's bytes in the reply, also when refused     */
+  const char *end;    /* the newline that ended it in the reply, or NULL      */
+} WpeToolLine;
+
+/**
+ * wpe_tool_line_at - Does a tool line start at @at?
+ * The loops find the line with this one test, so "TOOL " is judged in one
+ * place and a reply's tool line is never mistaken for an answer.
+ * Return: 1 when @at starts with the marker, 0 otherwise.
+ */
+int wpe_tool_line_at(const char *at);
+
+/**
+ * wpe_tool_line_take - Take the tool line that starts at @at, whole.
+ * The user's command, path, pattern, URL or query then reaches its tool
+ * exactly as the model wrote it.  A line over WPE_TOOL_LINE_MAX is not
+ * taken: the caller says so in the pane and to the model and runs nothing.
+ * The argument ends before the blanks, tabs and carriage return that end the
+ * line, in every loop alike.
+ */
+enum wpe_tool_take wpe_tool_line_take(const char *at, WpeToolLine *tl)
+  WPE_FMT_MUST_READ;
+
+/** wpe_tool_line_free - Give back what a take holds (safe on a refusal). */
+void wpe_tool_line_free(WpeToolLine *tl);
+
+/**
+ * wpe_tool_line_peek - Where the name and the argument of a line are, for a
+ * line that is only shown (the chat's status while a reply streams).  No byte
+ * is copied: the results point into @at, which holds @len bytes.
+ */
+void wpe_tool_line_peek(const char *at, size_t len, const char **tool,
+                        size_t *tool_len, const char **arg, size_t *arg_len);
+
+/* What a refusal says, so the pane and the model read the same fact. */
+typedef struct {
+  const char *tool;   /* "run_command"                                        */
+  const char *what;   /* "line", "command"                                    */
+  const char *verb;   /* "runs": the editor <verb> a text up to the limit     */
+  const char *done;   /* "run": Nothing was <done>                            */
+  const char *hint;   /* what to send instead, or NULL                        */
+  size_t      limit;  /* the bound that was passed                            */
+} WpeToolRefusal;
+
+/**
+ * wpe_tool_refusal_result - What the model reads for a text that was not
+ * taken: "TOOL ERROR: the <what> is <bytes> bytes, more than the <limit> the
+ * editor <verb>. Nothing was <done>. <hint>"  (free it)
+ */
+char *wpe_tool_refusal_result(enum wpe_tool_take how, const WpeToolRefusal *r,
+                              size_t bytes);
+
+/**
+ * wpe_tool_refusal_shown - The same fact as the pane's one sentence,
+ * "<lead> <tool> not <done>: the <what> is <bytes> bytes, more than the
+ * <limit> the editor <verb>", in @out of @n bytes.
+ */
+void wpe_tool_refusal_shown(char *out, size_t n, const char *lead,
+                            enum wpe_tool_take how, const WpeToolRefusal *r,
+                            size_t bytes);
+
+#endif

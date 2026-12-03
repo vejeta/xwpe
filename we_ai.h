@@ -163,6 +163,9 @@ void  wpe_ai_shell_quote(char *dst, size_t sz, const char *src);
 /* The same, but 0 only when all of src fits in dst; -1 and nothing cut when
  * it does not. */
 int   wpe_ai_shell_quote_whole(char *dst, size_t sz, const char *src);
+/* One shell word of any length, in memory of its own (free it); NULL when
+ * memory ran out. */
+char *wpe_ai_shell_quote_dup(const char *src);
 /* The room a path of any length the editor holds needs once quoted for the
  * shell: a quote inside it is written as four bytes, and the closing quote
  * and the end of the text come on top.  Every command that names a path

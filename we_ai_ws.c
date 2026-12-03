@@ -60,27 +60,8 @@ static char *ws_strdup(const char *s)
  return p;
 }
 
-/**
- * wpe_ai_shell_quote - Single-quote one argument for /bin/sh.
- * @dst/@sz: the quoted result; @src: the argument as the user knows it.
- *
- * Every path the assistant hands to a shell goes through this, so a file
- * called "a b.c" or "it's.c" reaches the command as that one file instead of
- * being split at the space or ending the quote early.  An embedded single
- * quote is written as '\'' , the only way to carry one inside single quotes.
- */
-void wpe_ai_shell_quote(char *dst, size_t sz, const char *src)
-{
- size_t o = 0;
- if (sz < 3) { if (sz) dst[0] = '\0'; return; }
- dst[o++] = '\'';
- for (; *src && o + 5 < sz; src++) {
-  if (*src == '\'') { memcpy(dst + o, "'\\''", 4); o += 4; }
-  else dst[o++] = *src;
- }
- dst[o++] = '\'';
- dst[o] = '\0';
-}
+/* wpe_ai_shell_quote and wpe_ai_shell_quote_dup, the quoter, are in
+   we_ai_quote.c, so a unit test can build them without the review code. */
 
 static void ws_list_push(char ***l, int *n, int *cap, char *s)
 {

@@ -20,6 +20,17 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The assistant no longer runs a shortened copy of the line a model writes
+  to ask for a command, a file read or a search.  A tool line of up to 65536
+  bytes now reaches its tool exactly as written, apart from the blanks that
+  end the line (a command ending in an escaped blank, "touch a\ ", runs as
+  "touch a\") (it was cut at 1099 bytes, so
+  a long command ran without its last words and a long path named another
+  file); a longer one is not run, and the pane and the model each read one
+  sentence with its size and the limit.  A plan no longer keeps a carriage
+  return at the end of its line as part of the file name, and the chat's
+  status line ends a very long path in "..." instead of stopping where its
+  array did.
 * A breakpoint, Go to cursor or the start of a session in a file whose name
   the debugger would split (a comma, a colon or a blank before a keyword for
   gdb, a comma in the folder for pdb, a blank for xdb, sdb and a jdb class, a

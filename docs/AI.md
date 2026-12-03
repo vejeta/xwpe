@@ -333,6 +333,16 @@ cannot run (a web tool with the switch off, an invented name) is answered, not
 dropped: the pane says which tool was not run and why, and the answer follows.
 `XWPE_AI_WEB=0|1` overrides the switch for one session.
 
+A model's tool line (`TOOL run_command ...`, `TOOL read_file ...`) is taken
+whole, up to 65536 bytes, in the chat, the agent and a plan alike: the command,
+path or pattern reaches its tool exactly as written, apart from blanks and a
+carriage return at the end of the line (a command that ends in an escaped
+blank, `touch a\ `, or in a blank inside an open quote, loses that last blank
+too: it runs as `touch a\`). A longer line is never shortened and
+never run; the pane and the model each read one sentence with its size and the
+limit, and the run goes on. A `grep`, `glob` or `list_dir` whose command would
+pass 131071 bytes once quoted is refused the same way.
+
 When a [language server](LSP.md) is running, the errors and warnings it reports
 for the current file (the ones you see underlined) are folded into the prompt for
 Ask, Edit, and the agent -- so "fix this" works without pasting the message.

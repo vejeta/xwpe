@@ -101,6 +101,7 @@ tests/test_ai_slash.py WS=1
 tests/test_ai_tls.py WS=2
 tests/test_ai_tool_children.py WD=1 WS=14
 tests/test_ai_tool_feedback.py WS=1
+tests/test_ai_tool_line.py WD=1 WF=1
 tests/test_ai_workspace_links.py WS=3
 tests/test_ai_workspace_protected.py WS=3
 tests/test_algol68.py WS=1

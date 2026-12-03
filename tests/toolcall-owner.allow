@@ -1,0 +1,147 @@
+# toolcall-owner.allow -- what tests/check-toolcall-owner.sh lets stand.
+#
+# rule|file|function|name|count|kind|why
+#
+# T2 is a raw store into a char array the function (or the file) declares,
+# T3 a raw store through a char * parameter, T4 a taker whose outcome is
+# dropped, T6 a hand comparison of the tool marker.  count is how many the
+# function holds; it may only fall, and a line the scan no longer finds is
+# stale and fails.
+#
+# kind: sized (the destination was made at the source's length in the same
+# function), fixed (the source is a literal or a number of known width),
+# checked (the length is tested against the room and a longer source is
+# refused, never cut), display (T6: the function decides what the pane shows)
+# or open: a site that exists in the tree and has no kind yet.  An open line
+# is a finding, not a verdict: the pass that classifies the site changes its
+# kind or removes the store, and no new open line is added.  There is no kind
+# for "cut".  T6 has no line today: the marker is read in we_ai_toolcall.c
+# only (the stream's first-line decider and its hider ask wpe_tool_line_at).
+T3|we_ai_box.c|box_clean_one|out|6|open|unclassified
+T3|we_ai_box.c|box_row_close|buf|1|open|unclassified
+T3|we_ai.c|ai_add_workspace_header|hdrs|1|open|unclassified
+T3|we_ai.c|ai_bytes_no_nul|p|1|open|unclassified
+T3|we_ai.c|ai_endpoint_prefix|out|1|open|unclassified
+T3|we_ai.c|ai_headers|hdrs|5|open|unclassified
+T2|we_ai.c|ai_listing_got|why|1|open|unclassified
+T2|we_ai.c|ai_read_first_line|line|1|open|unclassified
+T2|we_ai.c|ai_stream_advance_open|why|1|open|unclassified
+T3|we_ai.c|wpe_ai_ensure_model_now|errbuf|1|open|unclassified
+T3|we_ai.c|wpe_ai_list_models_start|errbuf|1|open|unclassified
+T3|we_ai.c|wpe_ai_web_fetch_start|errbuf|1|open|unclassified
+T3|we_ai_ckrec.c|ckrec_spell|out|2|open|unclassified
+T3|we_ai_ckrec.c|ck_say|out|1|open|unclassified
+T3|we_ai_ckrec.c|wpe_ckrec_sentence|out|3|open|unclassified
+T2|we_ai_ckrec.c|wpe_ckrec_unreached|reason|1|open|unclassified
+T3|we_ai_host.c|wpe_host_start|err|1|open|unclassified
+T2|we_ai_http.c|ai_http_begin|host|1|open|unclassified
+T2|we_ai_http.c|ai_http_get_advance|why|1|open|unclassified
+T2|we_ai_http.c|ai_http_get_end|phrase|1|open|unclassified
+T2|we_ai_http.c|ai_http_reach_on_fd|why|1|open|unclassified
+T3|we_ai_http.c|ai_http_seterr|buf|2|open|unclassified
+T3|we_ai_http.c|wpe_http_parse_url|host|2|open|unclassified
+T3|we_ai_http.c|wpe_http_parse_url|path|2|open|unclassified
+T3|we_ai_http.c|wpe_http_stream_status_reason|out|3|open|unclassified
+T2|we_ai_ownnames.c|own_resolved_name|real|1|open|unclassified
+T3|we_ai_ownnames.c|own_resolved_name|out|3|open|unclassified
+T2|we_ai_ownnames.c|wpe_own_begin|own_repo_root|2|open|unclassified
+T2|we_ai_ownnames.c|wpe_own_made|dir|2|open|unclassified
+T2|we_ai_ownnames.c|wpe_own_path_passes|dir|3|open|unclassified
+T2|we_ai_path.c|path_follow_link|out|2|open|unclassified
+T2|we_ai_path.c|path_follow_link|rest|1|open|unclassified
+T2|we_ai_path.c|path_follow_link|target|1|open|unclassified
+T3|we_ai_path.c|path_next_component|comp|2|open|unclassified
+T3|we_ai_path.c|path_pop|out|2|open|unclassified
+T2|we_ai_path.c|path_reads_as_git|kept|1|open|unclassified
+T2|we_ai_path.c|path_step|out|1|open|unclassified
+T3|we_ai_path.c|path_trim_line_end|s|1|open|unclassified
+T3|we_ai_path.c|wpe_path_fold_key|key|4|open|unclassified
+T3|we_ai_path.c|wpe_path_look_name|real|1|open|unclassified
+T3|we_ai_path.c|wpe_path_look_write|real|1|open|unclassified
+T2|we_ai_path.c|wpe_path_resolve|rest|1|open|unclassified
+T3|we_ai_path.c|wpe_path_resolve|out|3|open|unclassified
+T3|we_ai_path.c|wpe_path_resolve_for_read|real|1|open|unclassified
+T3|we_ai_path.c|wpe_scope_classify|real|2|open|unclassified
+T3|we_ai_quote.c|wpe_ai_shell_quote|dst|6|open|unclassified
+T2|we_ai_ui.c|ai_agent_fetch_as_text|werr|1|open|unclassified
+T3|we_ai_ui.c|ai_box_closed_row|out|1|open|unclassified
+T3|we_ai_ui.c|ai_build_command|out|3|open|unclassified
+T2|we_ai_ui.c|ai_chat_forget_header|g_ai_header_shown|1|open|unclassified
+T2|we_ai_ui.c|ai_chat_type_char|u8|1|open|unclassified
+T3|we_ai_ui.c|ai_compose_trim_end|text|1|open|unclassified
+T2|we_ai_ui.c|ai_conv_next_turn|err|1|open|unclassified
+T3|we_ai_ui.c|ai_copy_bounded|dst|2|open|unclassified
+T3|we_ai_ui.c|ai_diag_block|buf|1|open|unclassified
+T3|we_ai_ui.c|ai_diff_add_row|text|1|open|unclassified
+T2|we_ai_ui.c|ai_edit_launch|err|1|open|unclassified
+T2|we_ai_ui.c|ai_enqueue|goal|2|open|unclassified
+T2|we_ai_ui.c|ai_header_text_shown|g_ai_header_shown|2|open|unclassified
+T3|we_ai_ui.c|ai_hook_command|cmd|2|open|unclassified
+T3|we_ai_ui.c|ai_html_add_space|out|1|open|unclassified
+T3|we_ai_ui.c|ai_html_decode_entity|out|1|open|unclassified
+T3|we_ai_ui.c|ai_html_mark_cut|out|1|open|unclassified
+T2|we_ai_ui.c|ai_in_cut|g_ai_input|2|open|unclassified
+T2|we_ai_ui.c|ai_in_insert|g_ai_input|3|open|unclassified
+T2|we_ai_ui.c|ai_input_clear|g_ai_input|1|open|unclassified
+T3|we_ai_ui.c|ai_mp_start|why|1|open|unclassified
+T2|we_ai_ui.c|ai_pane|seg|2|open|unclassified
+T2|we_ai_ui.c|ai_pane_multiline|buf|2|open|unclassified
+T2|we_ai_ui.c|ai_ready_model_step|why|1|open|unclassified
+T2|we_ai_ui.c|ai_say_history_cut|g_ai_history_cut_said|1|open|unclassified
+T3|we_ai_ui.c|ai_scope_ask_read|folder|1|open|unclassified
+T2|we_ai_ui.c|ai_set_endpoint|buf|1|open|unclassified
+T2|we_ai_ui.c|ai_set_typed_key|buf|1|open|unclassified
+T2|we_ai_ui.c|ai_sr_missing|snip|2|open|unclassified
+T2|we_ai_ui.c|ai_status_text|reads|1|open|unclassified
+T3|we_ai_ui.c|ai_strip_blanks|s|2|open|unclassified
+T2|we_ai_ui.c|ai_todo_add|g_ai_plan|1|open|unclassified
+T2|we_ai_ui.c|ai_trace_history_heads|head|2|open|unclassified
+T3|we_ai_ui.c|ai_url_encode|out|5|open|unclassified
+T3|we_ai_ui.c|ai_url_host|out|2|open|unclassified
+T2|we_ai_ui.c|ai_wait_box_body_paint|row|2|open|unclassified
+T2|we_ai_ui.c|e_ai_agent|goal|1|open|unclassified
+T3|we_ai_ui.c|e_ai_compose|out|1|open|unclassified
+T2|we_ai_ui.c|e_ai_edit|instr|1|open|unclassified
+T2|we_ai_ui.c|e_ai_host|err|1|open|unclassified
+T2|we_ai_ui.c|e_ai_host|task|1|open|unclassified
+T2|we_ai_ui.c|e_ai_plan|task|1|open|unclassified
+T3|we_ai_ui.c|e_ai_prompt|out|2|open|unclassified
+T2|we_ai_ui.c|wpe_ai_flash|buf|2|open|unclassified
+T2|we_ai_ws.c|ck_clear|ck_alt_objects|1|open|unclassified
+T2|we_ai_ws.c|ck_clear|ck_leaf|1|open|unclassified
+T2|we_ai_ws.c|ck_clear|ck_priv_index|1|open|unclassified
+T2|we_ai_ws.c|ck_clear|ck_priv_objects|1|open|unclassified
+T2|we_ai_ws.c|ck_clear|ck_ref|1|open|unclassified
+T2|we_ai_ws.c|wpe_ai_apply_replay_workspace|ws_replay_root|2|open|unclassified
+T3|we_ai_ws.c|wpe_ai_scope_folder_of|dir|3|open|unclassified
+T3|we_ai_ws.c|wpe_ai_scope_judge|real|1|open|unclassified
+T3|we_ai_ws.c|wpe_ai_window_hook_copy|tmp|1|open|unclassified
+T2|we_ai_ws.c|ws_apply_folders_name|so_far|4|open|unclassified
+T3|we_ai_ws.c|ws_apply_item_dir|dir|2|open|unclassified
+T2|we_ai_ws.c|ws_apply_journal_write|journal|2|open|unclassified
+T2|we_ai_ws.c|ws_apply_old_read|old_sha|1|open|unclassified
+T3|we_ai_ws.c|ws_apply_ref_ask|id|3|open|unclassified
+T2|we_ai_ws.c|ws_checkpoint_snapshot|ck_snapdir|1|open|unclassified
+T2|we_ai_ws.c|ws_checkpoint_try_git|ck_alt_objects|1|open|unclassified
+T2|we_ai_ws.c|ws_checkpoint_try_git|ck_priv_index|1|open|unclassified
+T2|we_ai_ws.c|ws_checkpoint_try_git|ck_priv_objects|1|open|unclassified
+T2|we_ai_ws.c|ws_checkpoint_try_git|ck_ref|1|open|unclassified
+T3|we_ai_ws.c|ws_commit_seam|buf|1|open|unclassified
+T3|we_ai_ws.c|ws_git_expand|out|3|open|unclassified
+T3|we_ai_ws.c|ws_git_fmt|cmd|1|open|unclassified
+T2|we_ai_ws.c|ws_git_stash_ref|ck_alt_objects|2|open|unclassified
+T2|we_ai_ws.c|ws_git_stash_ref|ck_priv_index|2|open|unclassified
+T2|we_ai_ws.c|ws_git_stash_ref|ck_priv_objects|2|open|unclassified
+T2|we_ai_ws.c|ws_git_stash_ref|ck_ref|1|open|unclassified
+T2|we_ai_ws.c|ws_hook_blob_next|line|2|open|unclassified
+T3|we_ai_ws.c|ws_line_value|value|2|open|unclassified
+T3|we_ai_ws.c|ws_output_reason|buf|2|open|unclassified
+T3|we_ai_ws.c|ws_present_summary_line|out|1|open|unclassified
+T2|we_ai_ws.c|ws_record_root|ck_rdir|2|open|unclassified
+T2|we_ai_ws.c|ws_root_forget|ck_rdir|1|open|unclassified
+T2|we_ai_ws.c|ws_say_text_line|line|2|open|unclassified
+T3|we_ai_ws.c|ws_stage_make|bad|1|open|unclassified
+T2|we_ai_ws.c|ws_stage_put_link|target|1|open|unclassified
+T3|we_ai_ws.c|ws_state_folder_make|path|1|open|unclassified
+T3|we_ai_ws.c|ws_strip_name_slash|out|2|open|unclassified
+T3|we_ai_ws.c|ws_strip_slash|d|1|open|unclassified

@@ -152,9 +152,9 @@ CAIRO_SOURCES   = we_render_cairo.c
 GPM_SOURCES     = we_gpm.c
 VTERM_SOURCES   = we_vterm.c
 WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c
-AI_SOURCES      = we_ai.c we_ai_http.c we_ai_ui.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_gitscan.c we_gitwatch.c we_journal.c we_gitfacts.c we_runmark.c we_runhash.c
+AI_SOURCES      = we_ai.c we_ai_http.c we_ai_ui.c we_ai_toolcall.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_gitscan.c we_gitwatch.c we_journal.c we_gitfacts.c we_runmark.c we_runhash.c
 AI_HOST_SOURCES = we_ai_host.c
-AI_TESTS        = test_ai_http test_ai_diff test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_journal
+AI_TESTS        = test_ai_http test_ai_diff test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_shell_quote test_journal
 AI_TLS_CHECK    = test_ai_tls_live
 
 if HAVE_X11
@@ -344,6 +344,7 @@ noinst_HEADERS = \
   we_ai_ckrec.h \
   we_ai_ownnames.h \
   we_ai_step.h \
+  we_ai_toolcall.h \
   we_ai_path.h \
   we_ai_box.h \
   we_ai_http.h \
@@ -1247,6 +1248,13 @@ TESTS += tests/check-contain-sites.sh
 # old marker.  Offenders still to go are in tests/ai-tool-step.allow.
 TESTS += tests/check-ai-tool-step.sh
 
+# One owner of a model's tool line (we_ai_toolcall.c).
+# tests/check-toolcall-owner.sh fails when the words the owner replaced come
+# back, when a function fills a fixed array or a char * parameter by hand, when
+# the outcome of a take is dropped, or when the tool marker is compared outside
+# the owner.  Sites still to be classified are in tests/toolcall-owner.allow.
+TESTS += tests/check-toolcall-owner.sh
+
 # One owner of a file's line endings (we_lineend.c): no second reader or
 # writer of the bytes of a line break.  Offenders still to go are in
 # tests/line-ends.allow.
@@ -1752,6 +1760,22 @@ test_ai_box_CFLAGS = $(TEST_CFLAGS)
 # it links nothing of the editor.
 test_ai_tool_step_SOURCES = tests/test_ai_tool_step.c we_ai_step.h
 test_ai_tool_step_CFLAGS = $(TEST_CFLAGS) -O2
+# The owner of a model's tool line (we_ai_toolcall.c): the take at every size
+# around the old and the new bound, the shapes of a line, the refusal words.
+# The second build lowers the bound with -D so the refusal is reached with a
+# short text.  Without a linker that has --wrap (Apple's ld) the no-memory
+# row is reported as SKIP.
+test_ai_toolcall_SOURCES = tests/test_ai_toolcall.c we_ai_toolcall.c we_fmt.c
+test_ai_toolcall_CFLAGS = $(TEST_CFLAGS)
+if HAVE_LD_WRAP
+test_ai_toolcall_CFLAGS += -DWPE_TEST_LD_WRAP=1
+test_ai_toolcall_LDFLAGS = -Wl,--wrap=malloc
+endif
+test_ai_toolcall_low_SOURCES = tests/test_ai_toolcall.c we_ai_toolcall.c we_fmt.c
+test_ai_toolcall_low_CFLAGS = $(TEST_CFLAGS) -DWPE_TOOL_LINE_MAX=64
+# The quoter's heap face (we_ai_quote.c) against /bin/sh itself.
+test_ai_shell_quote_SOURCES = tests/test_ai_shell_quote.c we_ai_quote.c
+test_ai_shell_quote_CFLAGS = $(TEST_CFLAGS)
 # Live TLS smoke: built with the TLS backend but kept out of TESTS (it needs the
 # network); run by hand, e.g. ./test_ai_tls_live https://api.github.com /zen
 if WPE_AI_TLS
@@ -1834,6 +1858,11 @@ EXTRA_DIST = \
   tests/check-ai-tool-step.sh \
   tests/ai-tool-step.allow \
   tests/test_ai_tool_step.c \
+  tests/check-toolcall-owner.sh \
+  tests/toolcall-owner.allow \
+  tests/test_ai_toolcall.c \
+  tests/test_ai_shell_quote.c \
+  tests/test_ai_tool_line.py \
   tests/test_ai_tool_step.py \
   tests/check-line-ends.sh \
   tests/line-ends.allow \

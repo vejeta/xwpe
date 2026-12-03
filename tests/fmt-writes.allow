@@ -142,8 +142,6 @@ FMT|we_ai_ui.c|ai_sr_replace_first|1|move
 FMT|we_ai_ui.c|ai_status_text|3|move
 FMT|we_ai_ui.c|ai_tool_error_alloc|1|move
 FMT|we_ai_ui.c|ai_tool_error_reason|1|move
-FMT|we_ai_ui.c|ai_tool_shell_command|3|move
-FMT|we_ai_ui.c|ai_tool_status|1|move
 FMT|we_ai_ui.c|ai_transcript_absolute|1|move
 FMT|we_ai_ui.c|ai_transcript_sentence|2|move
 FMT|we_ai_ui.c|ai_web_notice|1|move

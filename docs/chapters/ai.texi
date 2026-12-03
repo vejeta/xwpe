@@ -627,6 +627,19 @@ run; ask again with a shorter command}).  A question that was put can end the
 same way, unanswered, when keys typed ahead pushed its first row out of the
 pane, when the pane was resized, or when the view no longer shows all of it.
 
+The line a model writes to ask for a tool (@samp{TOOL run_command @dots{}},
+@samp{TOOL read_file @dots{}}) is taken whole, up to 65536 bytes, in the chat,
+the agent and a plan alike, and the command, path or pattern then reaches its
+tool exactly as the model wrote it, apart from blanks and a carriage return at
+the end of the line (a command that ends in an escaped blank, @samp{touch a\ },
+or in a blank inside an open quote, loses that last blank too: it runs as
+@samp{touch a\}).  A longer line is never shortened and never run: the pane
+says one sentence with its size and the limit (@samp{run_command not run: the
+line is 70012 bytes, more than the 65536 the editor runs}), the model reads
+the same fact and may send a shorter line, and the run goes on.  A
+@code{grep}, @code{glob} or @code{list_dir} whose command would pass 131071
+bytes once quoted is refused the same way.
+
 The dial decides how much you are asked about work @emph{inside} the
 workspace.  It never widens the workspace: a read or a write beyond it asks at
 every position, @code{auto} included.  The same holds for a write to a file

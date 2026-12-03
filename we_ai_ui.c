@@ -23,6 +23,7 @@
 #include "we_ai_host.h"
 #include "we_startcmd.h"
 #include "we_ai_step.h"
+#include "we_ai_toolcall.h"
 #include "we_contain.h"
 #include "we_waitline.h"
 #include "we_pmsg.h"
@@ -122,10 +123,8 @@ enum ai_reply_kind {
  AI_REPLY_TOOL            /* a TOOL investigation: shown as a dim status, the
                              raw protocol line is NOT echoed as "AI:"         */
 };
-/* The protocol line a model opens a tool call with, and the room the dim
-   status line that stands in for it gets. */
-#define AI_TOOL_PREFIX     "TOOL "
-#define AI_TOOL_PREFIX_LEN (sizeof AI_TOOL_PREFIX - 1)
+/* The room the dim status line that stands in for a tool line gets; the
+   marker itself belongs to we_ai_toolcall.c. */
 #define AI_TOOL_STATUS_MAX 640
 /* The session-log line a tool's output is fed back under. */
 #define AI_TOOL_RESULT_HEAD "TOOL RESULT:\n"
@@ -489,11 +488,14 @@ static char *ai_read_file_bounded(FENSTER *f, const char *path);
 static char *ai_tool_error_alloc(const char *reason);
 /* A tool's command runs on the loop like a web tool's page: the step answers
    AI_STEP_WAITS and the task named by ai_page_owner goes on when it is done. */
-static void  ai_page_owner(struct ai_async_op *op,
+static int   ai_page_owner(struct ai_async_op *op,
                            void (*done)(struct ai_async_op *op, char *result,
                                         const char *tool, const char *arg),
                            const char *tool, const char *arg);
+static char *ai_page_no_memory(void);
 static void  ai_page_forget(void);
+/* What the model reads when the editor had no memory to keep its request. */
+#define AI_PAGE_NO_MEMORY "out of memory: the tool was not run, send the line again"
 static enum ai_tool_step ai_tool_command_start(const char *cmd, int report_timeout,
                                                int with_git, char **text);
 
@@ -2595,8 +2597,6 @@ static ai_spin ai_spin_begin(FENSTER *f, const char *label)
  return sp;
 }
 
-static void ai_split_tool(char *action, char **tool, char **arg);   /* defined below */
-
 /**
  * ai_tool_result_nonempty - Make an empty tool result explicit.
  * @result: a malloc'd tool output (or NULL, no text).
@@ -2617,6 +2617,36 @@ static char *ai_tool_result_nonempty(char *result)
 }
 
 /**
+ * ai_tool_name_is - Is the @len bytes at @name exactly the tool @word?
+ * The status line words a few tools in plain English and leaves the rest
+ * under their own name.
+ */
+static int ai_tool_name_is(const char *name, size_t len, const char *word)
+{
+ return strlen(word) == len && !strncmp(name, word, len);
+}
+
+/* The most a status line holds before its mark: the pane shows one row of it
+   and clips what is past its width, so a long path or pattern ends in "..."
+   where a wide terminal still shows it, not in a clipped name. */
+#define AI_TOOL_STATUS_SHOWN_MAX 120
+
+/**
+ * ai_tool_status_say - Write "  . <verb> <arg>" as the chat's status line.
+ * @out/@n: the status and its room; @verb/@verb_len, @arg/@arg_len: the words.
+ *
+ * An argument that does not fit ends in "..." where a character ends, so the
+ * user reads that the path or pattern goes on instead of a name that stops
+ * where the row does.
+ */
+static void ai_tool_status_say(char *out, size_t n, const char *verb, size_t verb_len,
+                               const char *arg, size_t arg_len)
+{
+ if (n > AI_TOOL_STATUS_SHOWN_MAX) n = AI_TOOL_STATUS_SHOWN_MAX;
+ (void)wpe_fmt_shown(out, n, "  . %.*s %.*s", (int)verb_len, verb, (int)arg_len, arg);
+}
+
+/**
  * ai_tool_status - Word a "TOOL <name> <arg>" protocol line as a status.
  * @line: the protocol line, not necessarily NUL-terminated at @len.
  * @out: the status, "  . reading <arg>"; @n: its room.
@@ -2626,20 +2656,17 @@ static char *ai_tool_result_nonempty(char *result)
  */
 static void ai_tool_status(const char *line, size_t len, char *out, size_t n)
 {
- char first[600], *tool, *arg;
- const char *pretty;
- size_t l;
- if (len >= sizeof first) len = sizeof first - 1;
- memcpy(first, line, len); first[len] = '\0';
- l = strlen(first);
- while (l && (first[l-1] == ' ' || first[l-1] == '\r' || first[l-1] == '\n'))
-  first[--l] = '\0';
- ai_split_tool(first, &tool, &arg);
- pretty = !strcmp(tool, "read_file") ? "reading"
-        : !strcmp(tool, "grep")      ? "searching for"
-        : !strcmp(tool, "list_dir")  ? "listing"
-        : tool;
- snprintf(out, n, "  . %s %.560s", pretty, arg);
+ const char *tool, *arg;
+ size_t tool_len, arg_len;
+ wpe_tool_line_peek(line, len, &tool, &tool_len, &arg, &arg_len);
+ if (ai_tool_name_is(tool, tool_len, "read_file"))
+  ai_tool_status_say(out, n, "reading", strlen("reading"), arg, arg_len);
+ else if (ai_tool_name_is(tool, tool_len, "grep"))
+  ai_tool_status_say(out, n, "searching for", strlen("searching for"), arg, arg_len);
+ else if (ai_tool_name_is(tool, tool_len, "list_dir"))
+  ai_tool_status_say(out, n, "listing", strlen("listing"), arg, arg_len);
+ else
+  ai_tool_status_say(out, n, tool, tool_len, arg, arg_len);
 }
 
 /**
@@ -2738,9 +2765,9 @@ static void ai_chat_show_leading_tool(ai_chat_session *s, const char *nl)
 static int ai_chat_decide_first_line(ai_chat_session *s)
 {
  const char *nl = memchr(s->full, '\n', s->flen);
- if (s->flen < AI_TOOL_PREFIX_LEN && !nl)
+ if (s->flen < WPE_TOOL_MARKER_LEN && !nl)
   return 0;                                         /* wait: could be "TOOL " */
- if (!strncmp(s->full, AI_TOOL_PREFIX, AI_TOOL_PREFIX_LEN)) {
+ if (wpe_tool_line_at(s->full)) {
   ai_chat_show_leading_tool(s, nl);
   return 1;
  }
@@ -2813,8 +2840,8 @@ static int ai_chat_paint_char(ai_chat_session *s, FENSTER *wf, char c)
 {
  if (!ai_chat_pending_append(s, c))
   return 0;
- if (!s->hide_tool && s->plen == AI_TOOL_PREFIX_LEN &&
-     !strncmp(s->pending, AI_TOOL_PREFIX, AI_TOOL_PREFIX_LEN))
+ if (!s->hide_tool && s->plen == WPE_TOOL_MARKER_LEN &&
+     wpe_tool_line_at(s->pending))
   s->hide_tool = 1;                        /* this fresh line is a tool call */
  if (!s->hide_tool)
   ai_stream_wrap(s, wf);                   /* soft-wrap at the pane width */
@@ -4205,40 +4232,16 @@ static const char *ai_scan_tool_line(const char *reply)
 {
  const char *scan;
  for (scan = reply; scan; ) {
-  if (!strncmp(scan, AI_TOOL_PREFIX, AI_TOOL_PREFIX_LEN)) return scan;
+  if (wpe_tool_line_at(scan)) return scan;
   scan = strchr(scan, '\n');
   if (scan) scan++;
  }
  return NULL;
 }
 
-/**
- * ai_split_tool - Split a "TOOL <name> <arg>" line into its name and argument.
- * @action: a mutable copy of the tool line (modified in place).
- * @tool:   out; the tool name, with a trailing ':' stripped.
- * @arg:    out; the argument text (empty string when absent).
- *
- * Tolerates the "TOOL read_file: /path" colon that models commonly write, so the
- * name still matches "read_file" instead of "read_file:".
- */
-static void ai_split_tool(char *action, char **tool, char **arg)
-{
- char *nm = action + AI_TOOL_PREFIX_LEN, *sp = strchr(nm, ' ');
- size_t l;
- if (sp) { *sp = '\0'; *arg = sp + 1; } else *arg = (char *)"";
- l = strlen(nm);
- if (l && nm[l - 1] == ':') nm[l - 1] = '\0';
- *tool = nm;
-}
-
-/* A TOOL line, and so a tool argument, is at most this long: every loop copies
-   the model's line into a buffer of this size before splitting it.  The shell
-   quoter writes an embedded quote as four bytes and adds the two enclosing
-   quotes, so the quoted form of a full-length argument needs four times the
-   line and a little; the command buffer adds room for the fixed command text. */
-#define AI_TOOL_LINE_MAX       1100
-#define AI_TOOL_ARG_QUOTED_MAX (4 * AI_TOOL_LINE_MAX + 4)
-#define AI_TOOL_CMD_MAX        (AI_TOOL_ARG_QUOTED_MAX + 64)
+/* The words a tool line is split into live in we_ai_toolcall.c: every loop
+   takes the model's line there, whole up to WPE_TOOL_LINE_MAX, and none copies
+   it into an array of its own. */
 
 /* The read-only tools that run a shell command (read_file reads the file itself). */
 #define AI_TOOL_LIST_DIR "list_dir"
@@ -4291,23 +4294,43 @@ static int ai_tool_is_shell_readonly(const char *tool)
 
 /**
  * ai_tool_quote_or - Quote the model's argument for the shell, or a default when it gave none.
- * @quoted/@n: receives the one shell word; @arg: the argument as the model
- * wrote it; @dflt: what an empty argument means for this tool.
+ * @arg: the argument as the model wrote it; @dflt: what an empty argument
+ * means for this tool.
  *
- * The quoting itself is wpe_ai_shell_quote's, unchanged: this only chooses
- * which text it quotes, so "TOOL list_dir" with nothing after it lists the
- * current directory as it always did.
+ * The quoting itself is the quoter's, unchanged: this only chooses which
+ * text it quotes, so "TOOL list_dir" with nothing after it lists the current
+ * directory as it always did.  The word is as long as the argument needs.
+ * Return: the one shell word (free it), NULL when memory ran out.
  */
-static void ai_tool_quote_or(char *quoted, size_t n, const char *arg, const char *dflt)
+static char *ai_tool_quote_or(const char *arg, const char *dflt)
 {
- if (arg[0]) wpe_ai_shell_quote(quoted, n, arg);
- else wpe_ai_shell_quote(quoted, n, dflt);
+ if (arg[0]) return wpe_ai_shell_quote_dup(arg);
+ return wpe_ai_shell_quote_dup(dflt);
 }
 
 /**
- * ai_tool_shell_command - Build the shell command for a read-only tool.
+ * ai_tool_command_text - The shell command line of a read-only tool around its quoted word.
+ * @tool: list_dir, grep or glob; @quoted: the argument as one shell word.
+ * Return: the command (free it), NULL when memory ran out.
+ */
+static char *ai_tool_command_text(const char *tool, const char *quoted)
+{
+ if (!strcmp(tool, AI_TOOL_LIST_DIR))
+  return wpe_fmt_dup("ls -la -- %s", quoted);   /* "--": a name that starts with "-" is a name, not an option */
+ if (!strcmp(tool, AI_TOOL_GLOB))
+  return wpe_fmt_dup("find . -name %s -not -path '*/.*' 2>/dev/null | head -200", quoted);
+ return wpe_fmt_dup("grep -rn -- %s .", quoted);
+}
+
+/**
+ * ai_tool_command_build - Build the shell command for a read-only tool, whole.
  * @tool: list_dir, grep or glob; @arg: the model's argument, exactly as it
- * wrote it (may be empty); @cmd/@sz: receives the command.
+ * wrote it (may be empty); @cmd: receives the command (free it);
+ * @bytes: receives the command's size, also when it is refused.
+ *
+ * A command over WPE_TOOL_COMMAND_MAX is refused, never started cut: the
+ * quoter writes a quote as four bytes, so a line under the line bound can
+ * still build one.
  *
  * The argument reaches /bin/sh as exactly one word, quoted with the same
  * quoter the hook path and the checkpoint use.  So "two words" is one grep
@@ -4318,27 +4341,90 @@ static void ai_tool_quote_or(char *quoted, size_t n, const char *arg, const char
  * The chat loop, the agent loop and plan mode all build their commands here,
  * so one site cannot be fixed and another left behind.
  *
- * Return: 1 when @tool is one of the three and @cmd is filled, 0 otherwise.
+ * Return: WPE_TOOL_TAKE_WHOLE with @cmd filled; TOO_LONG or NO_MEMORY with
+ * @cmd NULL.  The caller has checked that @tool is one of the three.
  */
-static int ai_tool_shell_command(const char *tool, const char *arg, char *cmd, size_t sz)
+static enum wpe_tool_take ai_tool_command_build(const char *tool, const char *arg,
+                                                char **cmd, size_t *bytes)
 {
- char quoted[AI_TOOL_ARG_QUOTED_MAX];
- if (!strcmp(tool, AI_TOOL_LIST_DIR)) {
-  ai_tool_quote_or(quoted, sizeof quoted, arg, AI_TOOL_LIST_DIR_DEFAULT);
-  snprintf(cmd, sz, "ls -la -- %s", quoted);   /* "--": a name that starts with "-" is a name, not an option */
-  return 1;
- }
- if (!strcmp(tool, AI_TOOL_GREP)) {
-  wpe_ai_shell_quote(quoted, sizeof quoted, arg);
-  snprintf(cmd, sz, "grep -rn -- %s .", quoted);
-  return 1;
- }
- if (!strcmp(tool, AI_TOOL_GLOB)) {
-  ai_tool_quote_or(quoted, sizeof quoted, arg, AI_TOOL_GLOB_DEFAULT);
-  snprintf(cmd, sz, "find . -name %s -not -path '*/.*' 2>/dev/null | head -200", quoted);
-  return 1;
- }
- return 0;
+ char *quoted;
+ *cmd = NULL;
+ *bytes = 0;
+ if (!strcmp(tool, AI_TOOL_LIST_DIR))
+  quoted = ai_tool_quote_or(arg, AI_TOOL_LIST_DIR_DEFAULT);
+ else if (!strcmp(tool, AI_TOOL_GLOB))
+  quoted = ai_tool_quote_or(arg, AI_TOOL_GLOB_DEFAULT);
+ else
+  quoted = ai_tool_quote_or(arg, "");
+ if (!quoted) return WPE_TOOL_TAKE_NO_MEMORY;
+ *cmd = ai_tool_command_text(tool, quoted);
+ free(quoted);
+ if (!*cmd) return WPE_TOOL_TAKE_NO_MEMORY;
+ *bytes = strlen(*cmd);
+ if (*bytes <= WPE_TOOL_COMMAND_MAX) return WPE_TOOL_TAKE_WHOLE;
+ free(*cmd);
+ *cmd = NULL;
+ return WPE_TOOL_TAKE_TOO_LONG;
+}
+
+/* Who speaks a pane line about a refused tool, per loop. */
+#define AI_LEAD_CHAT  "[AI]"
+#define AI_LEAD_AGENT "[agent]"
+/* Room for the pane's one refusal sentence (it is shown, cut with a mark). */
+#define AI_TOOL_REFUSAL_SHOWN_MAX 320
+/* What the model is told to send instead of a command that is too long. */
+#define AI_TOOL_COMMAND_HINT "Send a shorter pattern."
+#define AI_TOOL_LINE_HINT_AGENT \
+  "Send a shorter line, or write the script to a file and run the file."
+#define AI_TOOL_LINE_HINT_READ "Send a shorter line."
+
+/**
+ * ai_tool_refuse - Say aloud that a tool was not run because its text was not whole.
+ * @f: the window the pane belongs to; @lead: the loop's own prefix;
+ * @how: why; @r: the tool and the bound; @bytes: the size that was refused.
+ *
+ * The pane gets one sentence and the model the same fact as a TOOL ERROR
+ * result, so the user sees why nothing ran and the model can send a shorter
+ * line.  Nothing was run: the run goes on.
+ * Return: the malloc'd result the model reads (NULL: out of memory).
+ */
+static char *ai_tool_refuse(FENSTER *f, const char *lead, enum wpe_tool_take how,
+                            const WpeToolRefusal *r, size_t bytes)
+{
+ char line[AI_TOOL_REFUSAL_SHOWN_MAX];
+ wpe_tool_refusal_shown(line, sizeof line, lead, how, r, bytes);
+ ai_pane(f, line, AI_ROLE_ERROR, 0);
+ wpe_ai_trace("tool refused %s: %s", r->tool, line);
+ return wpe_tool_refusal_result(how, r, bytes);
+}
+
+/**
+ * ai_tool_command_refuse - Refuse a read-only tool's command that could not be built whole.
+ * @f/@lead: where the pane line goes; @tool: the tool; @how/@bytes: why.
+ * Return: the malloc'd result the model reads.
+ */
+static char *ai_tool_command_refuse(FENSTER *f, const char *lead, const char *tool,
+                                    enum wpe_tool_take how, size_t bytes)
+{
+ WpeToolRefusal r;
+ r.tool = tool;
+ r.what = "command";
+ r.verb = "runs";
+ r.done = "run";
+ r.hint = AI_TOOL_COMMAND_HINT;
+ r.limit = WPE_TOOL_COMMAND_MAX;
+ return ai_tool_refuse(f, lead, how, &r, bytes);
+}
+
+/**
+ * ai_readonly_gate_refused - The scope gate refused a command that was built: drop it, answer.
+ * @cmd: the built command (freed); @refused: what the model reads; @text: receives it.
+ * Return: AI_STEP_RESULT.
+ */
+static enum ai_tool_step ai_readonly_gate_refused(char *cmd, char *refused, char **text)
+{
+ free(cmd);
+ return ai_step_result(text, refused);
 }
 
 /**
@@ -4360,16 +4446,22 @@ static int ai_tool_shell_command(const char *tool, const char *arg, char *cmd, s
  * the command could not be started, the read was refused or @tool is not one
  * of the three (@text may be NULL there: out of memory).
  */
-static enum ai_tool_step ai_tool_run_readonly(FENSTER *f, const char *tool, const char *arg,
-                                              char **text)
+static enum ai_tool_step ai_tool_run_readonly(FENSTER *f, const char *lead, const char *tool,
+                                              const char *arg, char **text)
 {
- char cmd[AI_TOOL_CMD_MAX], *refused;
+ char *cmd, *refused;
+ size_t bytes;
+ enum wpe_tool_take how;
  enum ai_tool_step step;
- if (!ai_tool_shell_command(tool, arg, cmd, sizeof cmd))
+ if (!ai_tool_is_shell_readonly(tool))
   return ai_step_result(text, strdup(AI_TOOL_UNKNOWN_RESULT));
+ how = ai_tool_command_build(tool, arg, &cmd, &bytes);
+ if (how != WPE_TOOL_TAKE_WHOLE)
+  return ai_step_result(text, ai_tool_command_refuse(f, lead, tool, how, bytes));
  if (!ai_scope_read_gate(f, tool, arg, &refused))
-  return ai_step_result(text, refused);
+  return ai_readonly_gate_refused(cmd, refused, text);
  step = ai_tool_command_start(cmd, 0, 0, text);
+ free(cmd);
  if (step == AI_STEP_WAITS)
   ai_page_set_note(ai_scope_skipped_note(tool, arg));
  return step;
@@ -4403,28 +4495,44 @@ static int ai_tool_is_web(const char *tool)
 static enum ai_tool_step ai_chat_run_readonly(ai_chat_session *s, const char *tool,
                                               const char *arg, char **text)
 {
- ai_page_owner(s->op, ai_chat_command_done, tool, arg);
- return ai_tool_run_readonly(s->ref, tool, arg, text);
+ if (!ai_page_owner(s->op, ai_chat_command_done, tool, arg))
+  return ai_step_result(text, ai_page_no_memory());
+ return ai_tool_run_readonly(s->ref, AI_LEAD_CHAT, tool, arg, text);
 }
 
 /**
- * ai_tool_line_copy - Take the tool line of a reply as one tidy line.
- * @line: where the line starts in the reply; @action: receives it; @n: its room.
+ * ai_line_refuse - Refuse a tool line that was not taken whole, aloud.
+ * @f/@lead: where the pane line goes; @at: the line in the reply;
+ * @take: the take that failed; @hint: what the model should send instead.
  *
- * The line ends at the first newline, is cut to fit and loses the spaces and
- * the carriage return that trail it, so "TOOL grep x  \r" runs as "TOOL grep x"
- * and a tool name never carries stray blanks.
+ * Every loop refuses through here, so the user and the model read the same
+ * two sentences with the same two numbers whichever loop the line came to,
+ * and the run goes on: the model can send a shorter line.
+ * Return: the malloc'd result the model reads (NULL: out of memory).
  */
-static void ai_tool_line_copy(const char *line, char *action, size_t n)
+static char *ai_line_refuse(FENSTER *f, const char *lead, const char *at,
+                            const WpeToolLine *take_info, enum wpe_tool_take how,
+                            const char *hint)
 {
- const char *nl = strchr(line, '\n');
- size_t len = nl ? (size_t)(nl - line) : strlen(line);
- if (len >= n)
-  len = n - 1;
- memcpy(action, line, len);
- action[len] = '\0';
- while (len && (action[len - 1] == ' ' || action[len - 1] == '\r'))
-  action[--len] = '\0';
+ WpeToolRefusal r;
+ const char *tool, *arg;
+ size_t tool_len, arg_len, line_len;
+ char *name, *result;
+ const char *nl = strchr(at, '\n');
+ if (nl) line_len = (size_t)(nl - at);
+ else line_len = strlen(at);
+ wpe_tool_line_peek(at, line_len, &tool, &tool_len, &arg, &arg_len);
+ name = wpe_fmt_dup("%.*s", (int)tool_len, tool);
+ r.tool = name;
+ if (!name) r.tool = "";
+ r.what = "line";
+ r.verb = "runs";
+ r.done = "run";
+ r.hint = hint;
+ r.limit = WPE_TOOL_LINE_MAX;
+ result = ai_tool_refuse(f, lead, how, &r, take_info->bytes);
+ free(name);
+ return result;
 }
 
 /* Test-only hook, without effect when unset: with this word in XWPE_TEST_FAIL
@@ -4455,6 +4563,24 @@ static enum ai_tool_step ai_chat_read_file(ai_chat_session *s, const char *arg, 
 }
 
 /**
+ * ai_chat_run_line - Run the tool of a tool line taken whole for the chat.
+ * @s: the chat; @tl: the line; @text: receives the result when it came at once.
+ * Return: as ai_chat_tool_result.
+ */
+static enum ai_tool_step ai_chat_run_line(ai_chat_session *s, const WpeToolLine *tl,
+                                          char **text)
+{
+ if (!strcmp(tl->tool, "read_file"))
+  return ai_chat_read_file(s, tl->arg, text);
+ if (ai_tool_is_shell_readonly(tl->tool))
+  return ai_chat_run_readonly(s, tl->tool, tl->arg, text);
+ if (ai_tool_is_web(tl->tool))
+  return ai_chat_run_web_tool(s, tl->tool, tl->arg, text);
+ return ai_step_result(text, ai_chat_refuse_tool(s->ref, tl->tool, AI_CHAT_REFUSED_UNKNOWN,
+                                                 AI_CHAT_REFUSED_WHY_UNKNOWN));
+}
+
+/**
  * ai_chat_tool_result - Run the tool a chat reply asks for, or refuse it aloud.
  * @s: the chat; @reply: the model's whole reply.
  *
@@ -4473,20 +4599,19 @@ static enum ai_tool_step ai_chat_read_file(ai_chat_session *s, const char *arg, 
 static enum ai_tool_step ai_chat_tool_result(ai_chat_session *s, const char *reply,
                                              char **text)
 {
- char action[AI_TOOL_LINE_MAX], *tool, *arg;
  const char *line = ai_scan_tool_line(reply);
+ WpeToolLine tl;
+ enum wpe_tool_take how;
+ enum ai_tool_step step;
  if (!line)
   return ai_step_no_tool(text);
- ai_tool_line_copy(line, action, sizeof action);
- ai_split_tool(action, &tool, &arg);
- if (!strcmp(tool, "read_file"))
-  return ai_chat_read_file(s, arg, text);
- if (ai_tool_is_shell_readonly(tool))
-  return ai_chat_run_readonly(s, tool, arg, text);
- if (ai_tool_is_web(tool))
-  return ai_chat_run_web_tool(s, tool, arg, text);
- return ai_step_result(text, ai_chat_refuse_tool(s->ref, tool, AI_CHAT_REFUSED_UNKNOWN,
-                                                 AI_CHAT_REFUSED_WHY_UNKNOWN));
+ how = wpe_tool_line_take(line, &tl);
+ if (how != WPE_TOOL_TAKE_WHOLE)
+  return ai_step_result(text, ai_line_refuse(s->ref, AI_LEAD_CHAT, line, &tl, how,
+                                             AI_TOOL_LINE_HINT_READ));
+ step = ai_chat_run_line(s, &tl, text);
+ wpe_tool_line_free(&tl);
+ return step;
 }
 
 /* The bytes of stored conversation a turn sends (message contents summed),
@@ -12448,8 +12573,11 @@ static int ai_agent_approve(FENSTER *f, const char *what, int is_run, const char
  return answer == AI_ANSWER_YES;
 }
 
-/* Room for a pane line that quotes a whole tool argument after its words. */
-#define AI_AGENT_ARG_LINE_MAX (AI_TOOL_LINE_MAX + 32)
+/* Room for a pane line that quotes a tool argument after its words.  These
+   lines are shown, not acted on; the argument itself is held whole by the
+   tool line's owner (we_ai_toolcall.c). */
+#define AI_AGENT_SHOWN_ARG_MAX 1100
+#define AI_AGENT_ARG_LINE_MAX (AI_AGENT_SHOWN_ARG_MAX + 32)
 
 /**
  * ai_agent_deny - Record a refused tool everywhere it is read: model, pane, trace.
@@ -14615,17 +14743,44 @@ static char *ai_result_with_watch_notes(ai_async_op *op, char *result)
  * @op: the task; @done: how it goes on; @tool, @arg: the request.
  *
  * Set by the agent and the chat just before they run a tool, so the web
- * functions they share need not know which of the two asked.
+ * functions they share need not know which of the two asked.  The request is
+ * kept as two copies, so the line it came from may be freed at once.
+ * Return: 1 when the task is named; 0 when memory ran out for the copies, in
+ * which case no task is named and the caller answers the model with
+ * ai_page_no_memory instead of running the tool (the user reads a refusal,
+ * not a source line that is missing or a crash on a missing name).
  */
-static void ai_page_owner(ai_async_op *op, ai_page_done_fn done,
-                          const char *tool, const char *arg)
+static int ai_page_owner(ai_async_op *op, ai_page_done_fn done,
+                         const char *tool, const char *arg)
 {
- g_ai_page.op = op;
- g_ai_page.done = done;
+ char *tool_copy = strdup(tool ? tool : "");
+ char *arg_copy = strdup(arg ? arg : "");
+ if (!tool_copy || !arg_copy) {
+  free(tool_copy);
+  free(arg_copy);
+  ai_page_forget();
+  return 0;
+ }
  free(g_ai_page.tool);
  free(g_ai_page.arg);
- g_ai_page.tool = strdup(tool ? tool : "");
- g_ai_page.arg = strdup(arg ? arg : "");
+ g_ai_page.op = op;
+ g_ai_page.done = done;
+ g_ai_page.tool = tool_copy;
+ g_ai_page.arg = arg_copy;
+ return 1;
+}
+
+/**
+ * ai_page_no_memory - The result a tool is answered with when the editor
+ * could not keep its request.
+ *
+ * The model reads one TOOL ERROR line and may send the line again; nothing
+ * ran, so nothing is half done.
+ * Return: the malloc'd result (NULL when even that could not be made).
+ */
+static char *ai_page_no_memory(void)
+{
+ return ai_tool_error_alloc(AI_PAGE_NO_MEMORY);
 }
 
 /**
@@ -15218,7 +15373,8 @@ static enum ai_tool_step ai_chat_run_web_tool(ai_chat_session *s, const char *to
  if (answer == AI_WEB_NOT_NOW)
   return ai_step_result(text, ai_chat_refuse_tool(f, tool, AI_CHAT_REFUSED_WEB_NOT_NOW,
                                                   AI_CHAT_WHY_WEB_NOT_NOW));
- ai_page_owner(s->op, ai_chat_page_done, tool, arg);
+ if (!ai_page_owner(s->op, ai_chat_page_done, tool, arg))
+  return ai_step_result(text, ai_page_no_memory());
  if (!strcmp(tool, AI_TOOL_WEB_SEARCH))
   step = ai_agent_tool_web_search(f, arg, text);
  else
@@ -15310,7 +15466,7 @@ enum ai_agent_marker { AI_MARK_NONE = 0, AI_MARK_DONE, AI_MARK_TOOL };
  */
 static enum ai_agent_marker ai_agent_marker_at(const char *line)
 {
- if (!strncmp(line, AI_TOOL_PREFIX, AI_TOOL_PREFIX_LEN)) return AI_MARK_TOOL;
+ if (wpe_tool_line_at(line)) return AI_MARK_TOOL;
  if (!strncmp(line, AI_DONE_MARKER, AI_DONE_MARKER_LEN)) return AI_MARK_DONE;
  return AI_MARK_NONE;
 }
@@ -15495,7 +15651,7 @@ static enum ai_tool_step ai_agent_run_tool(ai_async_op *op, const char *tool, co
                                            const char *firstnl, char **text)
 {
  FENSTER *f = op->f;
- if (ai_tool_is_shell_readonly(tool)) return ai_tool_run_readonly(f, tool, arg, text);
+ if (ai_tool_is_shell_readonly(tool)) return ai_tool_run_readonly(f, AI_LEAD_AGENT, tool, arg, text);
  if (!strcmp(tool, AI_TOOL_READ_FILE)) return ai_step_result(text, ai_read_file_bounded(f, arg));
  if (!strcmp(tool, AI_TOOL_RUN_COMMAND)) return ai_agent_tool_run_command(f, arg, text);
  if (!strcmp(tool, AI_TOOL_WEB_FETCH)) return ai_agent_tool_web_fetch(f, arg, text);
@@ -15542,27 +15698,63 @@ static void ai_agent_feed_result(ai_async_op *op, char *result)
  */
 static void ai_agent_page_done(ai_async_op *op, char *result,
                                const char *tool, const char *arg);
+static int ai_agent_refuse_line(ai_async_op *op, const char *act, const WpeToolLine *tl,
+                                enum wpe_tool_take how);
+static int ai_agent_run_line(ai_async_op *op, WpeToolLine *tl);
 
 static int ai_agent_process(ai_async_op *op, char *reply)
 {
  FENSTER *f = op->f;
  enum ai_agent_marker kind;
- char *act, *firstnl, *tool, *arg, *result, action[AI_TOOL_LINE_MAX];
- enum ai_tool_step step;
- size_t len;
+ char *act;
+ WpeToolLine tl;
+ enum wpe_tool_take how;
 
  if (!e_window_is_open(op->cn, f)) return 1;
  act = ai_agent_find_marker(reply, &kind);
  if (kind != AI_MARK_TOOL) return ai_agent_end_with_answer(f, reply, kind);
  if (act > reply) ai_agent_show_preamble(f, reply, act);
- firstnl = strchr(act, '\n');
- if (firstnl) len = (size_t)(firstnl - act);
- else len = strlen(act);
- ai_copy_bounded(action, sizeof action, act, len);
- ai_split_tool(action, &tool, &arg);   /* shared parse: tolerates "read_file:" */
- ai_agent_show_tool(f, tool, arg);
- ai_page_owner(op, ai_agent_page_done, tool, arg);
- step = ai_agent_run_tool(op, tool, arg, firstnl, &result);
+ how = wpe_tool_line_take(act, &tl);
+ if (how != WPE_TOOL_TAKE_WHOLE)
+  return ai_agent_refuse_line(op, act, &tl, how);
+ return ai_agent_run_line(op, &tl);
+}
+
+/**
+ * ai_agent_refuse_line - A tool line that was not taken whole: say so, run nothing, go on.
+ * @op: the agent task; @act: the line in the reply; @tl: the failed take;
+ * @how: why.
+ *
+ * The pane and the model each get one sentence with the size and the bound,
+ * and the run goes on, so the model can send a shorter line or write the
+ * script to a file.
+ * Return: 0, the loop's "keep going".
+ */
+static int ai_agent_refuse_line(ai_async_op *op, const char *act, const WpeToolLine *tl,
+                                enum wpe_tool_take how)
+{
+ ai_agent_feed_result(op, ai_line_refuse(op->f, AI_LEAD_AGENT, act, tl, how,
+                                         AI_TOOL_LINE_HINT_AGENT));
+ return 0;
+}
+
+/**
+ * ai_agent_run_line - Record, run and answer a tool line taken whole.
+ * @op: the agent task; @tl: the line, freed here.
+ * Return: AI_PROCESS_WAITS while the tool's page is read on the loop, else 0.
+ */
+static int ai_agent_run_line(ai_async_op *op, WpeToolLine *tl)
+{
+ char *result;
+ enum ai_tool_step step;
+ ai_agent_show_tool(op->f, tl->tool, tl->arg);
+ if (!ai_page_owner(op, ai_agent_page_done, tl->tool, tl->arg)) {
+  wpe_tool_line_free(tl);
+  ai_agent_feed_result(op, ai_page_no_memory());
+  return 0;                                     /* nothing ran: the model may resend */
+ }
+ step =ai_agent_run_tool(op, tl->tool, tl->arg, tl->end, &result);
+ wpe_tool_line_free(tl);
  if (step == AI_STEP_WAITS)
   return AI_PROCESS_WAITS;                      /* the page goes on from the loop */
  ai_page_forget();                              /* the step answered: no task waits */
@@ -16142,47 +16334,64 @@ static enum ai_tool_step ai_plan_run_tool(ai_async_op *op, const char *tool, con
  if (!strcmp(tool, "read_file"))
   return ai_plan_read_file(op, arg, text);
  if (!strcmp(tool, AI_TOOL_LIST_DIR) || !strcmp(tool, AI_TOOL_GREP)) {
-  ai_page_owner(op, ai_plan_command_done, tool, arg);
-  return ai_tool_run_readonly(op->f, tool, arg, text);
+  if (!ai_page_owner(op, ai_plan_command_done, tool, arg))
+   return ai_step_result(text, ai_page_no_memory());
+  return ai_tool_run_readonly(op->f, AI_MULTIFILE_PREFIX, tool, arg, text);
  }
  return ai_step_result(text, strdup("(only read-only tools are allowed in plan mode)"));
 }
 
 /**
- * ai_plan_first_line - The first line of a plan reply, cut to fit.
- * @reply: the model's reply; @action: receives the line; @n: its room.
+ * ai_plan_show_first_line - Show the first line of a plan reply that is neither a tool call nor a plan.
+ * @f: the window; @reply: the model's reply.
  *
- * A plan turn is a tool call or text; the first line tells which.
+ * The line is shown whole, however long: the user reads what the model said.
  */
-static void ai_plan_first_line(const char *reply, char *action, size_t n)
+static void ai_plan_show_first_line(FENSTER *f, const char *reply)
 {
  const char *nl = strchr(reply, '\n');
- size_t len = nl ? (size_t)(nl - reply) : strlen(reply);
- if (len >= n)
-  len = n - 1;
- memcpy(action, reply, len);
- action[len] = '\0';
+ size_t len;
+ char *line;
+ if (nl) len = (size_t)(nl - reply);
+ else len = strlen(reply);
+ line = wpe_fmt_dup("%.*s", (int)len, reply);
+ if (!line) return;
+ ai_pane(f, line, AI_ROLE_ASSISTANT, 0);
+ free(line);
+}
+
+/**
+ * ai_plan_refuse_line - A plan's tool line that was not taken whole: say so, run nothing, go on.
+ * @op: the plan task; @reply: the reply (the line is its first);
+ * @tl/@how: the failed take.
+ * Return: 0, to keep going.
+ */
+static int ai_plan_refuse_line(ai_async_op *op, const char *reply, const WpeToolLine *tl,
+                               enum wpe_tool_take how)
+{
+ ai_plan_feed_result(op, ai_line_refuse(op->f, AI_MULTIFILE_PREFIX, reply, tl, how,
+                                        AI_TOOL_LINE_HINT_READ));
+ return 0;
 }
 
 /**
  * ai_plan_take_tool_turn - Run the study tool a plan turn asked for.
- * @op: the plan task; @call: the tool and its argument, after "TOOL ",
- * writable.
+ * @op: the plan task; @tl: the line, taken whole, freed here.
  *
  * The pane names the tool, the tool runs, and its result becomes the next
  * turn's input; a list_dir or grep runs on the loop, so a search over a large
  * tree leaves the editor taking keys and the plan goes on when it is done.
  * Return: AI_PROCESS_WAITS while a command runs, else 0 to keep going.
  */
-static int ai_plan_take_tool_turn(ai_async_op *op, char *call)
+static int ai_plan_take_tool_turn(ai_async_op *op, WpeToolLine *tl)
 {
- char *tool = call, *arg = strchr(tool, ' '), *result, paneln[640];
+ char *result, paneln[640];
  enum ai_tool_step step;
- if (arg) { *arg = '\0'; arg++; } else arg = (char *)"";
- snprintf(paneln, sizeof paneln, AI_MULTIFILE_PREFIX " %s %s", tool, arg);
+ snprintf(paneln, sizeof paneln, AI_MULTIFILE_PREFIX " %s %s", tl->tool, tl->arg);
  ai_pane(op->f, paneln, AI_ROLE_MACHINERY, 0);
- wpe_ai_trace("plan tool=%s arg=%s", tool, arg);
- step = ai_plan_run_tool(op, tool, arg, &result);
+ wpe_ai_trace("plan tool=%s arg=%s", tl->tool, tl->arg);
+ step = ai_plan_run_tool(op, tl->tool, tl->arg, &result);
+ wpe_tool_line_free(tl);
  if (step == AI_STEP_WAITS)
   return AI_PROCESS_WAITS;                    /* the command goes on from the loop */
  ai_page_forget();                            /* the step answered: no task waits */
@@ -16197,16 +16406,20 @@ static int ai_plan_process(ai_async_op *op, char *reply)
 {
  ai_plan_data *pd = op->ud;
  FENSTER *f = op->f;
- char action[AI_TOOL_LINE_MAX];
+ WpeToolLine tl;
+ enum wpe_tool_take how;
  int done;
 
  if (!e_window_is_open(op->cn, f)) return 1;
  done = ai_plan_parse(reply, pd->props, &pd->np);
- ai_plan_first_line(reply, action, sizeof action);
- if (!done && !strncmp(action, "TOOL ", 5))
-  return ai_plan_take_tool_turn(op, action + 5);
+ if (!done && wpe_tool_line_at(reply)) {
+  how = wpe_tool_line_take(reply, &tl);
+  if (how != WPE_TOOL_TAKE_WHOLE)
+   return ai_plan_refuse_line(op, reply, &tl, how);
+  return ai_plan_take_tool_turn(op, &tl);
+ }
  if (!done && pd->np == 0) {
-  ai_pane(f, action, AI_ROLE_ASSISTANT, 0);   /* neither a tool nor a plan: final text */
+  ai_plan_show_first_line(f, reply);          /* neither a tool nor a plan: final text */
   return 1;
  }
  return done ? 1 : 0;

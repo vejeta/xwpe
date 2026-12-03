@@ -7,5 +7,5 @@
 we_dap.c|DAP_CMD_MAX|1|the name of a DAP request ("launch"), never a line to a debugger
 we_dap_sync.c|SYNC_CMD_MAX|1|the name of a DAP request, as DAP_CMD_MAX
 we_debug.c|E_D_COMPILE_CMD_MAX|1|the compiler's command line, which is not a debugger's
-we_ai_ui.c|AI_TOOL_CMD_MAX|1|the assistant's tool call, which no debugger reads
+we_ai_toolcall.h|WPE_TOOL_COMMAND_MAX|1|the assistant's tool call, which no debugger reads
 tests/test_dap.c|CALL_CMD_MAX|1|the unit test's own record of a DAP request's name
