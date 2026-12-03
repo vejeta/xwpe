@@ -52,6 +52,7 @@ Exit: 0 clean, 1 findings or a wrong canary, 77 no .github (a source tarball).
 import argparse
 import ast
 import glob
+import importlib.util
 import json
 import os
 import re
@@ -125,6 +126,10 @@ SUITE_JOB_FORBIDDEN = ("tests/x11", "tests/wayland", "-n ", "--reruns",
                        "--basetemp", "faulthandler_timeout", "-m pytest")
 MANIFESTS = os.path.join("tests", "harness", "*", "manifest.json")
 EXPECTED_VARIABLE = "XWPE_TEST_TOOLS_EXPECTED"
+# Where a display layer's gate keeps its tools, and the lists in it that the
+# skip guard reads.
+GATE_FILE = "conftest.py"
+GATE_LISTS = ("REQUIRED_BINS", "LAYER_TOOLS")
 KINDS = ("apt", "layer", "built", "base", "image", "absent", "condition")
 # The kinds the job installs itself: a row that skips for one of them is a
 # failure of the image, and the job's XWPE_TEST_TOOLS_EXPECTED names it.
@@ -317,6 +322,7 @@ def check_tree(root):
             command = run_command(record[need][2])
             if command and command not in text:
                 problems.append("job %s: %s needs the command '%s'" % (job, need, command))
+        problems.extend(layer_tool_findings(root, job, text, expected))
     for need in sorted(installed - seen_in_a_job):
         if record[need][1] == BUILT_KIND:
             problems.append("%s: no job that sets %s runs the command that "
@@ -328,6 +334,67 @@ def check_tree(root):
     problems.extend(plan_findings(root))
     problems.extend(foreign_cut_findings(root))
     problems.extend(uncut_step_findings(root))
+    return problems
+
+
+def gate_tool_choices(root, layer):
+    """The tools the gate of display layer @layer asks for, as a list of
+    alternative sets (a gate's "a|b" entry is satisfied by either), read from
+    the lists tests/<layer>/conftest.py hands to its skip guard.
+
+    The gate is the one list of what a layer needs, so a job whose
+    XWPE_TEST_TOOLS_EXPECTED lacks one of them is caught here the day the gate
+    grows a tool, and not by a layer that silently skips whole in CI."""
+    path = os.path.join(root, "tests", layer, GATE_FILE)
+    with open(path, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read(), path)
+    names = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            if any(isinstance(t, ast.Name) and t.id in GATE_LISTS for t in node.targets):
+                names.extend(n.value for n in ast.walk(node.value)
+                             if isinstance(n, ast.Constant) and isinstance(n.value, str))
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+              and node.func.attr == "append" and isinstance(node.func.value, ast.Name)
+              and node.func.value.id in GATE_LISTS):
+            names.extend(a.value for a in node.args
+                         if isinstance(a, ast.Constant) and isinstance(a.value, str))
+    return [frozenset(name.split("|")) for name in dict.fromkeys(names)]
+
+
+def planned_display_layers(root):
+    """The display layers the planner shards (suite_plan.DISPLAY_LAYERS).  The
+    suite job runs one shard per planned layer, so it runs all of them."""
+    spec = importlib.util.spec_from_file_location(
+        "suite_plan_for_ci_tools", os.path.join(root, PLANNER))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return tuple(module.DISPLAY_LAYERS)
+
+
+def job_layers(root, job_name, job_text):
+    """The display layers @job_name runs: every planned one for the suite job,
+    and for any other job the layers whose test directory a non-comment line of
+    it names (x11-core runs tests/x11).  A job that runs a layer must expect
+    that layer's tools, or the layer skips whole on an image that lacks them."""
+    layers = planned_display_layers(root)
+    if job_name == SUITE_JOB:
+        return list(layers)
+    code = without_comments(job_text)
+    return [layer for layer in layers if "tests/%s/" % layer in code]
+
+
+def layer_tool_findings(root, job_name, job_text, expected):
+    """One finding per tool of a layer @job_name runs that the job's @expected
+    set does not name, so a job cannot drop a layer's tool unnoticed."""
+    problems = []
+    for layer in job_layers(root, job_name, job_text):
+        for choices in gate_tool_choices(root, layer):
+            if not choices & expected:
+                problems.append("job %s: runs layer %s, whose gate needs %s, but %s "
+                                "does not expect it" % (job_name, layer,
+                                                        "|".join(sorted(choices)),
+                                                        EXPECTED_VARIABLE))
     return problems
 
 
@@ -836,6 +903,10 @@ CANARIES = (
      "        # include: ${{ fromJSON(needs.build.outputs.shards) }}\n"
      "        index: ${{ fromJSON(needs.build.outputs.shards) }}",
      "a matrix key of its own (`index`)"),
+    ("layer-tool-missing-x11", WORKFLOW,
+     "        Xvfb xdotool xwd xlogo xwininfo matchbox-window-manager magick xwdtopnm\n",
+     "        Xvfb xdotool xwd xlogo xwininfo matchbox-window-manager magick\n",
+     "job x11-core: runs layer x11, whose gate needs xwdtopnm"),
     ("job-limit-commented-out", WORKFLOW,
      "    timeout-minutes: ${{ matrix.job_min }}\n",
      "    # timeout-minutes: ${{ matrix.job_min }}\n    timeout-minutes: 400\n",
@@ -961,6 +1032,11 @@ def selftest(root):
         # The planner, so that rule C5 runs the copy's own self-test and a
         # canary planted in it is seen.
         shutil.copy(os.path.join(root, PLANNER), os.path.join(base, PLANNER))
+        # The display layers' gates, whose tool lists rule L1 reads.
+        for layer in planned_display_layers(root):
+            os.makedirs(os.path.join(base, "tests", layer))
+            shutil.copy(os.path.join(root, "tests", layer, GATE_FILE),
+                        os.path.join(base, "tests", layer, GATE_FILE))
         clean = check_tree(base)
         if clean:
             sys.stderr.write("check_ci_tools: the tree itself is refused:\n  %s\n"
