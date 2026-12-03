@@ -34276,10 +34276,12 @@ static int e_lsp_ui_run(FENSTER *f, int action)
 
 /* Alt-Q: the language-server command prefix, in the Borland spirit of Ctrl-K for
    blocks -- the menu (Alt-B / a click) is the discoverable path, the prefix is
-   the silent fast one.  Read the action key and dispatch it. */
+   the silent fast one.  Read the action key and dispatch it.  A resize that
+   arrives while the prefix waits is not the letter (wpe_paint_letter_getch),
+   so it does not open the action menu. */
 int e_lsp_ui_key(FENSTER *f)
 {
- int c = wpe_paint_modal_getch();
+ int c = wpe_paint_letter_getch();
 
  e_lsp_ui_trace("e_lsp_ui_key c=%d '%c'", c, (c >= 32 && c < 127) ? c : '?');
  return(e_lsp_ui_dispatch(f, c));

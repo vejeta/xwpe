@@ -655,6 +655,16 @@ def xwpe(xserver, gui_owner, tmp_path, request):
         (tmp_path / "help.xwpe").write_text(help_text)
         (tmp_path / "xwperc").write_text(options or "[General]\n")
         param["XWPE_LIB"] = str(tmp_path)
+    # XWPE_TEST_LONG_CONFIG: the byte length of the configuration folder the
+    # row's own folder holds (XDG_CONFIG_HOME), for a row about a path far
+    # longer than the screen.  The row skips where the system holds no path
+    # that long.
+    long_config = param.pop("XWPE_TEST_LONG_CONFIG", None)
+    if long_config is not None:
+        import deep_folder
+        deep_folder.held(tmp_path, long_config)
+        param["XDG_CONFIG_HOME"] = str(
+            deep_folder.folder_of_length(tmp_path / "cfg", long_config))
     # XWPE_TEST_DETACHED: start the editor as a desktop launcher would, a
     # session leader with no controlling terminal (present means detached).
     detached = param.pop("XWPE_TEST_DETACHED", None) is not None

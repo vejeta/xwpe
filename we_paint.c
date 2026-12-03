@@ -317,6 +317,26 @@ int wpe_paint_modal_getch(void)
 }
 
 /**
+ * wpe_paint_letter_getch - Read the letter a prefix key waits for.
+ *
+ * A new window size that arrives while a prefix (Alt-Q) waits is the
+ * display's notice, not the letter: the desk is laid out already, so the
+ * read goes on and the user's next key is the letter.  Without this the
+ * notice was taken for an unknown letter and the action menu opened under
+ * a window that had only been resized.
+ * Return: the letter, or 0 for a notice that was thrown away.
+ */
+int wpe_paint_letter_getch(void)
+{
+ int c;
+
+ do
+  c = wpe_paint_modal_getch();
+ while (c == WPE_RESIZE);
+ return c;
+}
+
+/**
  * wpe_paint_ask_trace_drop - Write what a question's first read ignored.
  * @ask: the question.
  *

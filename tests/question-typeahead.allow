@@ -43,7 +43,6 @@ keeps|e_lsp_cursor_popup|a peek that changes nothing; . and , walk the diagnosti
 keeps|e_lsp_hover_show|the letter after Alt-Q in a peek
 keeps|e_lsp_signature_show|the letter after Alt-Q in a peek
 keeps|e_lsp_ui_jump_diag|the letter after Alt-Q in a peek
-keeps|e_lsp_ui_key|the Alt-Q prefix letter
 
 # ---- readers for others ---------------------------------------------------------
 # The dialog engine runs a box the user types or moves in (a dialog, a picker)
