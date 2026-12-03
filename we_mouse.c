@@ -657,9 +657,9 @@ static int e_scroll_pixel_to_pos(int px, int track_start, int track_end,
  * shown once the drag is over, alike on X11 and Wayland (whose drag waits
  * on the editor's loop and so runs its callbacks meanwhile).
  */
-static void e_scroll_drag_begin(void)
+static void e_scroll_drag_begin(const WpeLoop *drag)
 {
- wpe_paint_modal_enter("a scrollbar drag");
+ wpe_paint_loop_enter(drag);
  wpe_scroll_dragging = 1;
  fk_u_grab_pointer(1);
 }
@@ -667,46 +667,149 @@ static void e_scroll_drag_begin(void)
 /**
  * e_scroll_drag_end - The button is let go: the pointer, the text cursor
  * and the screen are the editor's again.
- * @f: the window dragged; @saved_cur_on: the cursor's state before the drag.
+ * @drag: the loop that was entered; @f: the window dragged;
+ * @saved_cur_on: the cursor's state before the drag.
  */
-static void e_scroll_drag_end(FENSTER *f, int saved_cur_on)
+static void e_scroll_drag_end(const WpeLoop *drag, FENSTER *f, int saved_cur_on)
 {
  fk_u_grab_pointer(0);
  wpe_scroll_dragging = 0;
  cur_on = saved_cur_on;
  e_scroll_drag_end_cursor(f);
- wpe_paint_modal_leave();
+ wpe_paint_loop_leave(drag);
+}
+
+/* The axis a drag moves along. */
+#define E_SCROLL_AXIS_H 0
+#define E_SCROLL_AXIS_V 1
+
+/* The thumb's track, in window pixels, the text's size and the part of it
+   that shows, as the drag of one window keeps them: what a resize changes. */
+typedef struct
+{
+ FENSTER *f;
+ int axis;       /* E_SCROLL_AXIS_H or E_SCROLL_AXIS_V */
+ int track_a;    /* the track's first pixel */
+ int track_b;    /* and its last */
+ int total;      /* the text's size along the axis */
+ int visible;    /* how much of it the window shows */
+ int old_pos;    /* where the view was last put */
+ int usable;     /* the track still has a range to drag over */
+} EScrollDrag;
+
+/**
+ * e_scroll_drag_track - Work out the track of the window dragged, now.
+ * @d: the drag; its window and axis are set.
+ *
+ * Done before the drag and again after every resize, so the thumb goes on
+ * following the pointer on the track the window has now.  When the window
+ * has no range left (too small, or all of the text shows) the drag is
+ * marked unusable and ends.
+ */
+static void e_scroll_drag_track(EScrollDrag *d)
+{
+ FENSTER *f = d->f;
+
+ if (d->axis == E_SCROLL_AXIS_H)
+ {
+  d->track_a = (f->a.x + 20) * WpeRender.font_width;
+  d->track_b = (f->e.x - 3) * WpeRender.font_width;
+  d->total = e_window_text(f)->mx.x;
+  d->visible = f->e.x - f->a.x - 1;
+  d->old_pos = e_window_text(f)->b.x;
+ }
+ else
+ {
+  d->track_a = (f->a.y + 2) * WpeRender.font_height;
+  d->track_b = (f->e.y - 1) * WpeRender.font_height;
+  d->total = e_window_text(f)->mxlines;
+  d->visible = f->e.y - f->a.y - 1;
+  d->old_pos = e_window_text(f)->b.y;
+ }
+ d->usable = (d->track_b - d->track_a >= 1 && d->total > d->visible);
+}
+
+/** e_scroll_drag_resized - The desk was laid out for a new size: the drag
+ * takes the new track.  @self: the EScrollDrag. */
+static void e_scroll_drag_resized(void *self)
+{
+ EScrollDrag *d = (EScrollDrag *)self;
+
+ e_scroll_drag_track(d);
+ wpe_ui_trace("drag track %d-%d", d->track_a, d->track_b);
+}
+
+/**
+ * e_scroll_drag_step - Move the view to where the pointer is on the track.
+ * @d: the drag; @px, @py: the pointer in window pixels.
+ */
+static void e_scroll_drag_step(EScrollDrag *d, int px, int py)
+{
+ int pointer = px;
+ int pos;
+
+ if (d->axis == E_SCROLL_AXIS_V)
+  pointer = py;
+ pos = e_scroll_pixel_to_pos(pointer, d->track_a, d->track_b, d->total,
+                             d->visible);
+ if (pos == d->old_pos)
+  return;
+ if (d->axis == E_SCROLL_AXIS_H)
+  e_scroll_render_h(d->f, pos);
+ else
+ {
+  e_window_screen(d->f)->c.y = pos;
+  e_schirm(d->f, 0);
+  e_cursor_pos_only(d->f);
+  e_refresh();
+ }
+ d->old_pos = pos;
+}
+
+/**
+ * e_scroll_drag_run - Follow the pointer with the view until the button is
+ * let go.
+ * @f: the window; @axis: E_SCROLL_AXIS_H or E_SCROLL_AXIS_V.
+ *
+ * A window resized meanwhile is laid out at once and the thumb goes on
+ * following the pointer on the new track, on X11 and Wayland alike; a window
+ * that has no range left after it ends the drag.
+ */
+static void e_scroll_drag_run(FENSTER *f, int axis)
+{
+ EScrollDrag d;
+ WpeLoop drag;
+ int saved_cur_on = cur_on;
+
+ d.f = f;
+ d.axis = axis;
+ e_scroll_drag_track(&d);
+ if (!d.usable)
+  return;
+ drag.what = "a scrollbar drag";
+ drag.resized = e_scroll_drag_resized;
+ drag.self = &d;
+ e_scroll_drag_begin(&drag);
+ for (;;)
+ {
+  int px, py, rc;
+
+  wpe_paint_loop_resized(&drag);
+  if (!d.usable)
+   break;
+  rc = fk_u_drag_next(&px, &py);
+  if (rc == 0) break;
+  if (rc < 0) continue;
+  e_scroll_drag_step(&d, px, py);
+ }
+ e_scroll_drag_end(&drag, f, saved_cur_on);
 }
 #endif  /* NO_XWINDOWS */
 
 void e_scroll_drag_h(FENSTER *f)
 {
 #ifndef NO_XWINDOWS
- int fw = WpeRender.font_width;
- int track_l = (f->a.x + 20) * fw;
- int track_r = (f->e.x - 3) * fw;
- int max_x = e_window_text(f)->mx.x;
- int visible = f->e.x - f->a.x - 1;
- int old_bx = e_window_text(f)->b.x;
-
- if (track_r - track_l < 1 || max_x <= visible)
-  return;
-
- e_scroll_drag_begin();
- for (;;)
- {
-  int px, py, new_bx, rc;
-  rc = fk_u_drag_next(&px, &py);
-  if (rc == 0) break;
-  if (rc < 0) continue;
-
-  new_bx = e_scroll_pixel_to_pos(px, track_l, track_r, max_x, visible);
-  if (new_bx == old_bx) continue;
-
-  e_scroll_render_h(f, new_bx);
-  old_bx = new_bx;
- }
- e_scroll_drag_end(f, cur_on);
+ e_scroll_drag_run(f, E_SCROLL_AXIS_H);
 #endif
 }
 
@@ -737,34 +840,7 @@ static void e_scroll_drag_end_cursor(FENSTER *f)
 void e_scroll_drag_v(FENSTER *f)
 {
 #ifndef NO_XWINDOWS
- int fh = WpeRender.font_height;
- int track_t = (f->a.y + 2) * fh;
- int track_b = (f->e.y - 1) * fh;
- int total = e_window_text(f)->mxlines;
- int visible = f->e.y - f->a.y - 1;
- int old_by = e_window_text(f)->b.y;
-
- if (track_b - track_t < 1 || total <= visible)
-  return;
-
- e_scroll_drag_begin();
- for (;;)
- {
-  int px, py, new_by, rc;
-  rc = fk_u_drag_next(&px, &py);
-  if (rc == 0) break;
-  if (rc < 0) continue;
-
-  new_by = e_scroll_pixel_to_pos(py, track_t, track_b, total, visible);
-  if (new_by == old_by) continue;
-
-  e_window_screen(f)->c.y = new_by;
-  e_schirm(f, 0);
-  e_cursor_pos_only(f);
-  e_refresh();
-  old_by = new_by;
- }
- e_scroll_drag_end(f, cur_on);
+ e_scroll_drag_run(f, E_SCROLL_AXIS_V);
 #endif
 }
 

@@ -76,12 +76,11 @@ we_xterm.o XK_ 52 keep the dead-key compose table: text, not keys
 # e_t_push_back; the four calls left are the termcap build's own reader
 # (e_t_getch under #else, e_find_key), compiled on no system that has ncurses.
 we_term.o term_raw_read 4 keep the termcap build's reader and its escape-sequence search
-# Two reads of fd 0 by number go around the reader: the termcap build's
-# e_t_kbhit, and the User Screen's wait for a key (e_t_wait_for_any_key),
-# where the editor has given up its screen and ncurses cannot read without
-# taking it back.  That wait takes one byte, so the rest of a cursor or
-# function key pressed there is typed into the text afterwards.
-we_term.o read(0 2 keep e_t_kbhit (termcap) and the User Screen's one-byte wait
+# One read of fd 0 by number goes around the reader: the termcap build's
+# e_t_kbhit.  The User Screen's wait for a key reads through the screen
+# owner's handed read, so a cursor or function key pressed there is taken
+# whole.
+we_term.o read(0 1 keep e_t_kbhit (termcap)
 # A display spells no key it reads.  The seven left are what it writes to the
 # terminal: the bracketed-paste switches and the User Screen's clear and video
 # attributes.

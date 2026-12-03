@@ -299,7 +299,8 @@ static void e_w_repaint_resized(void)
  * The frame owner fits the buffer to the compositor's configure and answers
  * it.  When the cell grid changed, the layout owner lays the windows and
  * every box out again here (see e_w_repaint_resized for the repaint), at the
- * top of the input loop and never from inside a paint.  The owner is not
+ * top of the input loop, or from e_w_take_noted_resize for a loop that reads
+ * no keys, and never from inside a paint or a callback.  The owner is not
  * re-entrant: the relayout's repaint can poll the pointer, but that pump
  * only queues the surface's events, so no second application starts under
  * the first.  (X11 handles ConfigureNotify at a single point of its event
@@ -1733,6 +1734,24 @@ static int e_w_key_take(int want)
 }
 
 /**
+ * e_w_take_noted_resize - Take the newest configure for a loop that reads no
+ * keys (a program's run, a scrollbar drag).
+ *
+ * The compositor's pending events are read without waiting, then the size is
+ * taken as the key reader takes it at its top.  What the user gets: the
+ * window of a running program or of a drag follows the window the moment it
+ * is resized, not when the loop ends.
+ * Return: non-zero when the desk was laid out for a new size.
+ */
+static int e_w_take_noted_resize(void)
+{
+ if (!WpeWl.display)
+  return 0;
+ wl_pump_once(0);
+ return wl_apply_pending_resize();
+}
+
+/**
  * wl_keys_queued - How many keys wait in the key ring.
  */
 static int wl_keys_queued(void)
@@ -1819,9 +1838,12 @@ static int e_w_getch(void)
  for (;;)
  {
   wl_conn_dispatch(0);
-  /* The ONE place a pending resize is applied: the top of the input loop, never
-     from inside a pump/repaint (see wl_pump_once).  A configure read by any
-     nested pump waits on the frame owner's queue for the next pass here. */
+  /* The place a pending resize is applied for a reader of keys: the top of
+     the input loop, never from inside a pump/repaint (see wl_pump_once).  A
+     configure read by any nested pump waits on the frame owner's queue for
+     the next pass here.  The one other caller is e_w_take_noted_resize, for
+     the loops that read no keys (a run, a drag); it too is never called
+     inside a paint or a callback (wpe_paint_loop_resized). */
   if (wl_apply_pending_resize())
   {
    e_input_was_char = 0;
@@ -2257,6 +2279,7 @@ int WpeWaylandInit(int *argc, char **argv)
  fk_u_grab_pointer = fk_w_grab_pointer;
  fk_u_drag_next    = fk_w_drag_next;
  e_u_key_take      = e_w_key_take;
+ e_u_take_resize   = e_w_take_noted_resize;
  e_u_type_ahead_drop = e_w_type_ahead_drop;
  e_u_palette_rgb   = wpe_render_wayland_palette_rgb;
  e_u_serve_display = e_w_serve_display;

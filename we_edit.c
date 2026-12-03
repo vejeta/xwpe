@@ -1455,6 +1455,27 @@ static int e_paint_take_key(int want)
 }
 
 /**
+ * e_paint_handed_key - The display's blocking read while the screen is
+ * handed to a command; NULL when the display has none.
+ */
+static int e_paint_handed_key(void)
+{
+ if (!e_u_handed_key)
+  return(0);
+ return((*e_u_handed_key)());
+}
+
+/**
+ * e_paint_take_resize - The display's take of a size it only noted.
+ */
+static int e_paint_take_resize(void)
+{
+ if (!e_u_take_resize)
+  return(0);
+ return((*e_u_take_resize)());
+}
+
+/**
  * e_paint_box_opens - A box takes the screen: a status line kept until the
  * next key gives way, or it would come back on the box's bottom row.
  */
@@ -1626,7 +1647,8 @@ void e_paint_desk_ready(void)
  static const WpePaintDesk desk = {
   e_paint_text_on_top, e_paint_read_key, e_paint_box_opens, e_paint_say_lost,
   e_paint_take_key, e_paint_top_count, e_paint_settle_and_drop,
-  e_paint_paste_streaming, e_paint_question_begins, e_paint_question_ends
+  e_paint_paste_streaming, e_paint_question_begins, e_paint_question_ends,
+  e_paint_handed_key, e_paint_take_resize
  };
 
  wpe_paint_desk_set(&desk);

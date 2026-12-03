@@ -1258,6 +1258,15 @@ extern int (*e_u_system)(struct WpeStartPlan *plan);
 /* The key the user typed, taken without waiting: the first one for
    WPE_PAINT_ANY_KEY, else only @want, the others left queued.  0 for none. */
 extern int (*e_u_key_take)(int want);
+/* A size the display only noted (a window system's configure), taken and
+   the desk laid out for it; for a loop that reads no keys.  1 when the desk
+   was laid out, 0 for none.  NULL on the terminal, whose decoder takes its
+   size inside every read. */
+extern int (*e_u_take_resize)(void);
+/* One blocking read that serves nothing and draws nothing, for the wait
+   while the screen is handed to a command; NULL where no display waits so
+   (X11, Wayland: the command has a window of its own). */
+extern int (*e_u_handed_key)(void);
 /* The display's part of "a question is answered only by a key pressed after
    it was shown": let what the editor sent finish, then drop every key and
    click typed before, setting *pasted when pasted text went.  Returns how

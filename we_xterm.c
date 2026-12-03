@@ -51,6 +51,7 @@ void e_setlastpic(PIC *pic);
 int e_make_xr_rahmen(int xa, int ya, int xe, int ye, int sw);
 int e_x_kbhit(void);
 static int e_x_key_take(int want);
+static int e_x_take_noted_resize(void);
 static int e_x_type_ahead_drop(int *pasted);
 
 #include <X11/Xlib.h>
@@ -166,6 +167,7 @@ int WpeDllInit(int *argc, char **argv)
  e_clip_os_set = e_clip_x_set;   /* ^C / ^Ins -> PRIMARY + CLIPBOARD (UTF-8) */
  e_clip_os_get = e_clip_x_get;   /* ^V <- the OS selection when another app owns it */
  e_u_key_take = e_x_key_take;
+ e_u_take_resize = e_x_take_noted_resize;
  e_u_type_ahead_drop = e_x_type_ahead_drop;
  e_u_palette_rgb = e_x_palette_rgb;
  e_u_serve_display = e_x_serve_display;
@@ -1538,9 +1540,12 @@ static void e_x_answer_configure(XEvent *report)
 /**
  * e_x_apply_pending_resize - Take a size noted while the editor was busy.
  *
- * Called first thing in the key reader, before anything is refreshed: the
- * grid and buffers change, the window shows the back buffer, and the layout
- * owner lays the windows and every box out again.  A size noted before the
+ * Called first thing in the key reader, before anything is refreshed, and by
+ * the loops that read no keys between two events (e_x_take_noted_resize, for
+ * a program's run and a scrollbar drag): the grid and buffers change, the
+ * window shows the back buffer, and the layout owner lays the windows and
+ * every box out again.  The loops call it only outside a callback of the
+ * editor's loop (wpe_paint_loop_resized), so no paint is running.  A size noted before the
  * server went away is not taken after it: the pending size stays noted, which
  * costs one refusal line per key read and no request.
  * Return: non-zero when the grid changed (the reader returns the resize
@@ -1584,6 +1589,24 @@ static void e_x_serve_display(void)
   else if (report.type == ConfigureNotify)
    e_x_answer_configure(&report);
  }
+}
+
+/**
+ * e_x_take_noted_resize - Take a size the window's events have noted, for a
+ * loop that reads no keys (a program's run, a scrollbar drag).
+ *
+ * The queued configure and expose events are answered, then the size is
+ * taken as the key reader takes it at its top.  What the user gets: the
+ * window of a running program or of a drag follows the window the moment it
+ * is resized, not when the loop ends.
+ * Return: non-zero when the desk was laid out for a new size.
+ */
+static int e_x_take_noted_resize(void)
+{
+ e_x_serve_display();
+ if (e_x_apply_pending_resize() || wpe_layout_run_pending())
+  return 1;
+ return 0;
 }
 
 typedef struct {
@@ -2711,6 +2734,12 @@ int fk_x_drag_next(int *px, int *py)
     what it gave up. */
  if (!e_x_conn_usable("the drag's next event"))
   return(0);
+ /* The window's own repaint and size events are answered first, so a resize
+    during the drag is noted for the drag's loop (wpe_paint_loop_resized)
+    and not dropped with the other events the drag has no use for. */
+ e_x_serve_display();
+ if (!XPending(WpeXInfo.display))
+  return(-1);
  XNextEvent(WpeXInfo.display, &ev);
  if (ev.type == ButtonRelease)
   return(0);

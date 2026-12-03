@@ -105,6 +105,7 @@ static void e_t_private_modes_on(void);
 static void e_t_private_modes_off(void);
 static void e_t_install_suspend_handler(void);
 static int e_t_read_key(int mode);
+static int e_t_handed_key(void);
 static void e_t_terminal_hand_over(void);
 static void e_t_terminal_take_back(void);
 static void e_t_terminal_release(void);
@@ -323,6 +324,7 @@ int WpeDllInit(int *argc, char **argv)
  e_u_switch_screen = e_t_switch_screen;
  e_u_deb_out = e_t_deb_out;
  e_u_key_take = e_t_key_take;
+ e_u_handed_key = e_t_handed_key;
  e_u_type_ahead_drop = e_t_type_ahead_drop;
  e_u_s_sys_end = e_s_sys_end;
  e_u_s_sys_ini = e_s_sys_ini;
@@ -1874,6 +1876,10 @@ static void e_t_terminal_take_back(void)
 #endif
  e_t_private_modes_on();     /* then the modes, emitted last */
  fk_locate(0, 0);
+ /* A resize taken while the terminal was handed (e_t_take_resize) is laid
+    out now that drawing is allowed again: the user comes back to a desk
+    that fits the window. */
+ wpe_layout_run_pending();
 }
 
 /**
@@ -1965,6 +1971,36 @@ int e_t_kbhit()
 }
 
 /**
+ * e_t_handed_key - The one blocking read of a wait while the terminal is
+ * handed to a command.
+ *
+ * What the screen owner calls for a Hit CR wait or the User Screen: it
+ * serves nothing and draws nothing, so the command's output stays up.  A
+ * resize that arrives is decoded and taken (see e_t_take_resize: while
+ * handed, the grid is taken and the desk's layout is noted for the
+ * take-back) and answered as WPE_RESIZE, for the owner to read again.  On
+ * ncurses a read that finds the input gone gives 0 and the wait ends; the
+ * termcap console has no such end, so its read is made once.
+ * Return: the key, WPE_RESIZE, or 0 when the input is gone.
+ */
+#ifdef NCURSES
+static int e_t_handed_key(void)
+{
+ int key;
+
+ do
+  key = e_t_read_key(E_T_READ_BLOCK);
+ while (key == 0 && !e_t_input_is_gone());
+ return(key);
+}
+#else
+static int e_t_handed_key(void)
+{
+ return(e_t_read_key(E_T_READ_BLOCK));
+}
+#endif
+
+/**
  * e_t_wait_for_enter_on_raw_terminal - Hold the screen until the user has
  * read it and pressed a key.
  *
@@ -1980,13 +2016,11 @@ int e_t_kbhit()
  */
 void e_t_wait_for_enter_on_raw_terminal(void)
 {
- int key;
+ static const WpeLoop wait = { "a Hit CR wait", NULL, NULL };
 
- wpe_paint_modal_enter("a Hit CR wait");
- do
-  key = e_t_read_key(E_T_READ_BLOCK);
- while (key == 0 && !e_t_input_is_gone());
- wpe_paint_modal_leave();
+ wpe_paint_loop_enter(&wait);
+ wpe_paint_loop_user_key(&wait, WPE_LOOP_READ_HANDED);
+ wpe_paint_loop_leave(&wait);
 }
 
 /**
@@ -2711,6 +2745,21 @@ static void e_t_drain_resizes(void)
 }
 
 /**
+ * e_t_keep_handed_output - Keep a command's output on screen across a resize.
+ *
+ * Curses marks its screen as changed when it resizes, and its next read
+ * would put the blank alternate screen over what the command printed.  The
+ * marks are cleared so a Hit CR wait or the User Screen keeps the output
+ * until the user goes on.
+ */
+static void e_t_keep_handed_output(void)
+{
+ untouchwin(stdscr);
+ clearok(stdscr, FALSE);
+ clearok(curscr, FALSE);
+}
+
+/**
  * e_t_take_resize - Take the terminal's new size for the editor.
  *
  * ncurses has already called resizeterm() and updated LINES and COLS.  The
@@ -2718,13 +2767,30 @@ static void e_t_drain_resizes(void)
  * layout owner lay the desk out again.  If memory is refused the editor stays
  * at the size it had, with its text, and the owner's notice is said at the
  * next key read.
+ *
+ * Contract of the key owner while the screen is handed to a program (a Hit
+ * CR wait, the User Screen): the grid is taken, but the desk is not laid
+ * out.  The layout's walk draws the editor's desk into curses' screen, and
+ * curses would put that over the command's output at its next read.  The
+ * walk is only noted (wpe_layout_note_resize) and runs when the terminal is
+ * taken back (e_t_terminal_take_back), where drawing is allowed again.
+ * Curses itself marks its screen as changed when it resizes, and its next
+ * read would then put the alternate screen back, blank, over the command's
+ * output; the marks are cleared before that read, so the wait reads on and
+ * the output stays until the user goes on.
  */
 static void e_t_take_resize(void)
 {
  int old_scol, old_slns;
 
+ if (e_t_term_state == E_T_TERM_HANDED)
+  e_t_keep_handed_output();
  e_t_drain_resizes();
- if (e_screen_take(COLS, LINES, &old_scol, &old_slns) == WPE_GRID_CHANGED)
+ if (e_screen_take(COLS, LINES, &old_scol, &old_slns) != WPE_GRID_CHANGED)
+  return;
+ if (e_t_term_state == E_T_TERM_HANDED)
+  wpe_layout_note_resize(old_scol, old_slns);
+ else
   wpe_layout_screen_resized(old_scol, old_slns);
 }
 
@@ -3327,10 +3393,9 @@ int e_t_deb_out(FENSTER *f)
  * leave the screen would end the editor with no save, Ctrl-Z would stop it
  * and Ctrl-S would freeze the screen.  The modes found are put back.
  */
-static void e_t_wait_for_any_key(void)
+static void e_t_wait_for_any_key(const WpeLoop *wait)
 {
  struct termios old, raw;
- char c;
 
  tcgetattr(0, &old);
  raw = old;
@@ -3339,10 +3404,10 @@ static void e_t_wait_for_any_key(void)
  raw.c_cc[VMIN] = 1;
  raw.c_cc[VTIME] = 0;
  tcsetattr(0, TCSANOW, &raw);
- /* A signal that interrupts the wait does not end it; the end of the input
-    or any other failure does. */
- while (read(0, &c, 1) < 0 && errno == EINTR)
-  ;
+ /* The screen owner reads the key (a signal that interrupts the wait does
+    not end it, a resize is read past, and a cursor key is taken whole, not
+    left in the text); the end of the input ends the wait. */
+ wpe_paint_loop_user_key(wait, WPE_LOOP_READ_HANDED);
  tcsetattr(0, TCSANOW, &old);
 }
 
@@ -3365,6 +3430,7 @@ int e_t_user_screen(FENSTER *f)
  extern char *e_d_prog_output;
  extern int e_d_prog_output_len;
  extern void e_d_pty_drain(void);
+ static const WpeLoop wait = { "the User Screen", NULL, NULL };
  int i;
  (void)f;
 
@@ -3397,9 +3463,9 @@ int e_t_user_screen(FENSTER *f)
  fputs("\033[0m\r\n\033[7m xwpe: press any key to return to the editor \033[0m",
    stderr);
  fflush(stderr);
- wpe_paint_modal_enter("the User Screen");
- e_t_wait_for_any_key();
- wpe_paint_modal_leave();
+ wpe_paint_loop_enter(&wait);
+ e_t_wait_for_any_key(&wait);
+ wpe_paint_loop_leave(&wait);
  e_t_terminal_take_back();
  return(0);
 }

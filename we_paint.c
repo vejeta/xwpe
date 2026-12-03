@@ -26,6 +26,12 @@ typedef struct
 static WpePaintDesk  paint_desk;
 static int           paint_desk_known = 0;
 static int           paint_depth = 0;
+/* What owns each depth: a box (0) or a loop (1), and its name.  Kept per
+   slot so a box opened inside a loop is a box, not the loop. */
+static int           paint_slot_loop[WPE_PAINT_DEPTH_MAX + 1];
+/* How many callbacks of the loop were running when a loop took its slot. */
+static int           paint_slot_callbacks[WPE_PAINT_DEPTH_MAX + 1];
+static const char   *paint_slot_what[WPE_PAINT_DEPTH_MAX + 1];
 static int           paint_running = 0;
 static int           paint_chrome_off = 0;
 static int           paint_callbacks = 0;
@@ -158,13 +164,21 @@ int wpe_paint_idle(void)
 /**
  * wpe_paint_depth_up - One box more owns the screen.
  * @what: names it in the trace.
+ * @is_loop: non-zero when the box owns a loop of its own that reads keys or
+ *           the mouse (a drag, a wait); such a slot is told of a resize.
  */
-static void wpe_paint_depth_up(const char *what)
+static void wpe_paint_depth_up(const char *what, int is_loop)
 {
  paint_depth++;
  if (paint_depth > WPE_PAINT_DEPTH_MAX)
   wpe_paint_trace("modal depth over %d at %s", WPE_PAINT_DEPTH_MAX,
                   wpe_paint_label(what));
+ else
+ {
+  paint_slot_loop[paint_depth] = is_loop;
+  paint_slot_what[paint_depth] = what;
+  paint_slot_callbacks[paint_depth] = paint_callbacks;
+ }
  wpe_paint_trace("modal enter depth=%d %s", paint_depth,
                  wpe_paint_label(what));
 }
@@ -180,7 +194,61 @@ void wpe_paint_modal_enter(const char *what)
 {
  if (paint_desk_known && paint_desk.box_opens)
   paint_desk.box_opens();
- wpe_paint_depth_up(what);
+ wpe_paint_depth_up(what, 0);
+}
+
+/**
+ * wpe_paint_loop_innermost - The loop that is the innermost owner, or NULL.
+ *
+ * Only a loop's own name is kept; the answer is the name, which is all the
+ * trace needs.  A box opened inside the loop is the innermost owner, and the
+ * loop's reader is then not being read around.
+ */
+static const char *wpe_paint_loop_innermost(void)
+{
+ if (paint_depth < 1 || paint_depth > WPE_PAINT_DEPTH_MAX)
+  return NULL;
+ if (!paint_slot_loop[paint_depth])
+  return NULL;
+ return wpe_paint_label(paint_slot_what[paint_depth]);
+}
+
+/**
+ * wpe_paint_loop_callbacks - How many callbacks were running when the
+ * innermost loop started.
+ *
+ * A program's run that follows a build is started by the build's end, which
+ * is a callback; the loop's own reads are not "inside a callback" for that
+ * reason.  Only a callback that started under the loop is one.
+ */
+static int wpe_paint_loop_callbacks(void)
+{
+ int depth = paint_depth;
+
+ if (depth > WPE_PAINT_DEPTH_MAX)
+  depth = WPE_PAINT_DEPTH_MAX;
+ while (depth > 0 && !paint_slot_loop[depth])
+  depth--;
+ if (depth == 0)
+  return 0;
+ return paint_slot_callbacks[depth];
+}
+
+/**
+ * wpe_paint_loop_check_read - Say when a loop's stretch reads on its own.
+ *
+ * A loop that owns the screen without a box must read through the owner's
+ * loop calls, or a resize reaches nobody: the user would see the window
+ * keep its old size until the loop ends.  Reading through the box's reader
+ * or the plain take while a loop is the innermost owner is written to the
+ * trace, where a test holds it.
+ */
+static void wpe_paint_loop_check_read(void)
+{
+ const char *what = wpe_paint_loop_innermost();
+
+ if (what)
+  wpe_paint_trace("loop %s read around its reader", what);
 }
 
 /**
@@ -233,7 +301,8 @@ int wpe_paint_modal_getch(void)
  unsigned long top_before = wpe_paint_top_count();
  int c = 0;
 
- wpe_paint_depth_up("a key read by a box");
+ wpe_paint_loop_check_read();
+ wpe_paint_depth_up("a key read by a box", 0);
  if (paint_desk_known && paint_desk.read_key)
   c = paint_desk.read_key();
  wpe_paint_modal_leave();
@@ -418,9 +487,153 @@ int wpe_paint_ask_pasted(const WpeAsk *ask)
  */
 int wpe_paint_take_key(int want)
 {
+ if (want == WPE_PAINT_ANY_KEY)
+  wpe_paint_loop_check_read();
  if (!paint_desk_known || !paint_desk.take_key)
   return 0;
  return paint_desk.take_key(want);
+}
+
+/**
+ * wpe_paint_loop_enter - A loop takes the screen without a box.
+ * @loop: the loop; its name is the trace's.
+ *
+ * Once for the whole stretch, like a box's enter: paints wait and a kept
+ * status line gives way.  Until wpe_paint_loop_leave the loop reads through
+ * wpe_paint_loop_key or wpe_paint_loop_user_key, so a window resized while
+ * the loop runs is laid out again, on the terminal, X11 and Wayland alike.
+ */
+void wpe_paint_loop_enter(const WpeLoop *loop)
+{
+ if (paint_desk_known && paint_desk.box_opens)
+  paint_desk.box_opens();
+ wpe_paint_depth_up(loop->what, 1);
+}
+
+/**
+ * wpe_paint_loop_leave - The loop gives the screen back.
+ * @loop: the loop that was entered.
+ *
+ * Nothing is drawn here, as with a box: the key loop draws what waited.
+ */
+void wpe_paint_loop_leave(const WpeLoop *loop)
+{
+ (void)loop;
+ wpe_paint_modal_leave();
+}
+
+/**
+ * wpe_paint_loop_after_walk - The desk was laid out for a new size: the loop
+ * draws what it owns and recomputes what it kept.
+ * @loop: the loop.
+ */
+static void wpe_paint_loop_after_walk(const WpeLoop *loop)
+{
+ if (loop->resized)
+  loop->resized(loop->self);
+ wpe_paint_trace("loop resized %s", wpe_paint_label(loop->what));
+}
+
+/**
+ * wpe_paint_loop_resized - Take a size the display only noted.
+ * @loop: the loop that is running.
+ *
+ * A window system tells the editor its new size when its reader runs; a loop
+ * that does not read keys between two events (a drag, a program's run) would
+ * show the old size until it ended.  The display's own take lays the desk out
+ * once; the loop is then told so it can draw and recompute.  Nothing is done
+ * inside a callback that started after the loop did, or while a walk is
+ * running: the size is taken at the next read, not under a paint.  A loop
+ * that was itself started by a callback (a program's run after a build ends
+ * in the loop's callback) is not inside one that started under it.
+ * Return: 1 when the desk was laid out for a new size, 0 for none.
+ */
+int wpe_paint_loop_resized(const WpeLoop *loop)
+{
+ if (paint_callbacks > wpe_paint_loop_callbacks())
+  return 0;
+ if (!paint_desk_known || !paint_desk.take_resize)
+  return 0;
+ if (!paint_desk.take_resize())
+  return 0;
+ wpe_paint_loop_after_walk(loop);
+ return 1;
+}
+
+/**
+ * wpe_paint_loop_fold - What a loop's read gives, with the notices a loop
+ * has no use for thrown away.
+ * @loop: the loop.
+ * @c: what the display returned.
+ *
+ * A resize the display decoded inside its read is laid out already; the loop
+ * is told so here.  The top-window notice is thrown away, as a box throws it.
+ * Return: the key, WPE_RESIZE, or 0.
+ */
+static int wpe_paint_loop_fold(const WpeLoop *loop, int c)
+{
+ if (c == WPE_RESIZE)
+ {
+  wpe_paint_loop_after_walk(loop);
+  return WPE_RESIZE;
+ }
+ if (c == WPE_TOP_CHANGED)
+  return 0;
+ return c;
+}
+
+/**
+ * wpe_paint_loop_key - One key for a loop that keeps geometry of its own.
+ * @loop: the loop that is running.
+ * @how: WPE_LOOP_READ_TAKE for a key already typed, WPE_LOOP_READ_HANDED for
+ * one blocking read while the screen is handed to a command.
+ *
+ * A size that arrived is laid out first and answered as WPE_RESIZE, so the
+ * loop recomputes what it kept (a drag's track) before it goes on.
+ * Return: a key, 0 for none, or WPE_RESIZE.
+ */
+int wpe_paint_loop_key(const WpeLoop *loop, WpeLoopRead how)
+{
+ int c = 0;
+
+ if (how == WPE_LOOP_READ_TAKE)
+ {
+  if (wpe_paint_loop_resized(loop))
+   return WPE_RESIZE;
+  if (paint_desk_known && paint_desk.take_key)
+   c = paint_desk.take_key(WPE_PAINT_ANY_KEY);
+  return wpe_paint_loop_fold(loop, c);
+ }
+ if (!paint_desk_known || !paint_desk.handed_key)
+  return 0;
+ c = paint_desk.handed_key();
+ return wpe_paint_loop_fold(loop, c);
+}
+
+/**
+ * wpe_paint_loop_user_key - One key for a loop with nothing to recompute.
+ * @loop: the loop that is running.
+ * @how: as for wpe_paint_loop_key.
+ *
+ * Never WPE_RESIZE: a wait for a key reads again after a resize, so the
+ * command's output stays up and the next Return is still the wait's; a take
+ * answers 0 for it.  A display with no handed read answers 0 at once, so the
+ * wait cannot spin.
+ * Return: a key, or 0 for none.
+ */
+int wpe_paint_loop_user_key(const WpeLoop *loop, WpeLoopRead how)
+{
+ int c = wpe_paint_loop_key(loop, how);
+
+ if (how == WPE_LOOP_READ_TAKE)
+ {
+  if (c == WPE_RESIZE)
+   return 0;
+  return c;
+ }
+ while (c == WPE_RESIZE)
+  c = wpe_paint_loop_key(loop, how);
+ return c;
 }
 
 /**

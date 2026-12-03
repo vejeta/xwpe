@@ -150,6 +150,8 @@ read(0
 STDIN_FILENO we_term.c
 fileno(stdin) we_term.c
 e_u_key_take we_term.c we_xterm.c we_wayland.c we_unix.c we_edit.c
+e_u_handed_key we_term.c we_unix.c we_edit.c
+e_u_take_resize we_xterm.c we_wayland.c we_unix.c we_edit.c
 e_kbhit we_term.c we_xterm.c we_wayland.c
 e_t_kbhit we_term.c
 e_x_kbhit we_xterm.c
@@ -873,9 +875,10 @@ if obj=$(named_object we_paint.o wpe_paint_modal_getch); then
   defined_names "$obj" | grep -qx wpe_paint_modal_getch ||
     problem "canary: wpe_paint_modal_getch not seen defined in we_paint.o (the deleted-symbol scan is blind)"
 fi
-for taker in we_prog.o we_unix.o; do
-  canary_import $taker wpe_paint_take_key "a key is taken without waiting some other way"
-done
+canary_import we_unix.o wpe_paint_take_key "a key is taken without waiting some other way"
+# The Run loops take the user's keys through the screen owner's loop read, which
+# also hears of a resize for them; the plain take is no longer theirs.
+canary_import we_prog.o wpe_paint_loop_user_key "the Run loop takes a key without the owner's loop read"
 # The terminal's mode owner: the Run loop turns the mouse reports off and on
 # through the terminal session, which writes them only while the terminal is
 # the editor's.  A loop that goes back to the mouse module's own calls has
@@ -978,6 +981,8 @@ FILLS=$(echo fk_u_locate fk_u_cursor fk_u_putchar u_bioskey e_frb_u_menue \
 cat > "$WORK/fillexcept" <<'EOF'
 graphical e_u_screen_reset read under WpeIsXwin (we_opt.c) and by the X11 backend
 graphical e_u_setlastpic read under WpeIsXwin (we_wind.c) and by the X11 backend
+console e_u_handed_key read by the screen owner's wait while the terminal is handed to a command; the graphical displays run a command in a window of its own
+graphical e_u_take_resize read by the screen owner's loops; the terminal's decoder takes its size inside every read
 console e_u_s_sys_ini read under !WpeIsXwin (we_fl_unix.c) and from e_system (we_prog.c)
 console e_u_s_sys_end read under !WpeIsXwin (we_fl_unix.c) and from e_system (we_prog.c)
 none e_paste_end_hook not a display slot: the hook the paste owner sets

@@ -28,6 +28,17 @@
 #  5. Frames are the owner's.  An object that imports e_std_kst (a box's
 #     frame) and is not we_layout_desk.o is counted; so are the calls of
 #     e_open_view( per file outside we_layout*.c.
+#  6. Loops read through the owner.  A source that starts a loop that owns
+#     the screen without a box (wpe_paint_loop_enter) must also read through
+#     one of the owner's loop calls (wpe_paint_loop_key, _user_key,
+#     _resized); the one blocking read of a handed terminal
+#     (E_T_READ_BLOCK) is used only by the function the owner calls
+#     (e_t_handed_key) and the reader that serves it.
+#  7. The same, by symbols: an object that imports wpe_paint_loop_enter does
+#     not also import wpe_paint_take_key, wpe_paint_modal_enter or
+#     wpe_paint_modal_getch, nor e_u_key_take (the terminal's own object
+#     assigns that slot, so it is exempt for it alone).  A canary compiles a
+#     stand-in object with the offence and the rule must name it.
 #
 # Default mode lets the offenders named in the allow file stand, each with
 # its count: the count may only fall, and a line that matches nothing is an
@@ -130,6 +141,55 @@ printf '%s\n' 'void f(ECNT *c) { e_relayout_windows(c, 1, 1); }' > "$WORK/canary
 [ "$(count_in "$WORK/canary.c" "$RELAYOUT_CALL")" -eq 1 ] ||
   problem "canary: the relayout scan does not see a call (it is blind)"
 
+# Rule 6's two source patterns: a loop started, and a loop read through the
+# owner.  A stand-in with the start alone must be named; one with both not.
+LOOP_START='wpe_paint_loop_enter\('
+LOOP_READ='wpe_paint_loop_(key|user_key|resized)\('
+loop_without_read() {
+  [ "$(count_in "$1" "$LOOP_START")" -gt 0 ] &&
+    [ "$(count_in "$1" "$LOOP_READ")" -eq 0 ]
+}
+printf '%s\n' 'void f(const WpeLoop *l) { wpe_paint_loop_enter(l); }' > "$WORK/canary.c"
+loop_without_read "$WORK/canary.c" ||
+  problem "canary: the loop scan does not name a loop that never reads through the owner (it is blind)"
+printf '%s\n' 'void f(const WpeLoop *l) { wpe_paint_loop_enter(l); wpe_paint_loop_user_key(l, 0); }' > "$WORK/canary.c"
+loop_without_read "$WORK/canary.c" &&
+  problem "canary: the loop scan names a loop that reads through the owner (it is too eager)"
+
+# E_T_READ_BLOCK outside the handed read: the lines of a source that name it,
+# not in a #define, and not in e_t_handed_key or in e_t_read_key (which
+# serves the mode).  Prints one "line:function" per offender.
+read_block_strays() {
+  awk '
+    /^[a-z][a-zA-Z0-9_ \*]*[ \*][a-z_0-9]+\(/ && !/;[ \t]*$/ {
+      s = $0; sub(/\(.*/, "", s); n = split(s, w, /[ \*]+/); fn = w[n]
+    }
+    /E_T_READ_BLOCK/ && !/^#[ \t]*define/ {
+      if (fn != "e_t_handed_key" && fn != "e_t_read_key") print NR ":" fn
+    }' "$1"
+}
+printf '%s\n' 'int e_t_stray(void)' '{' ' return e_t_read_key(E_T_READ_BLOCK);' '}' > "$WORK/canary.c"
+[ -n "$(read_block_strays "$WORK/canary.c")" ] ||
+  problem "canary: the blocking-read scan does not name a read outside the handed one (it is blind)"
+
+# Any other read of the terminal between wpe_paint_loop_enter( and
+# wpe_paint_loop_leave( in a source, whatever its mode (wait, no-wait, poll)
+# or spelling (e_t_read_key or curses' getch): a loop that owns the screen
+# reads through the owner's calls, or a resize at its wait is never taken.
+# Prints one "line" per offender; a function's start ends the stretch.
+read_in_loop_strays() {
+  awk '
+    /^[a-z][a-zA-Z0-9_ \*]*[ \*][a-z_0-9]+\(/ && !/;[ \t]*$/ { inloop = 0 }
+    /wpe_paint_loop_leave\(/ { inloop = 0 }
+    inloop && /(e_t_read_key|getch)[ \t]*\(/ { print NR }
+    /wpe_paint_loop_enter\(/ { inloop = 1 }' "$1"
+}
+printf '%s\n' 'int e_t_stray(void)' '{' ' wpe_paint_loop_enter(&w);' \
+  ' while (e_t_read_key(E_T_READ_WAIT) == 0);' ' wpe_paint_loop_leave(&w);' \
+  ' return 0;' '}' > "$WORK/canary2.c"
+[ -n "$(read_in_loop_strays "$WORK/canary2.c")" ] ||
+  problem "canary: the in-loop read scan does not name a read between the loop's enter and leave (it is blind)"
+
 # --- rule 1: places are the owner's (no allow lines)
 for f in $SOURCES; do
   case $f in we_layout.c) continue ;; esac
@@ -153,6 +213,19 @@ for f in $SOURCES; do
   [ "$n" -eq 0 ] || echo "modal $f $n" >> "$WORK/found"
 done
 
+# --- rule 6, sources: a loop that starts reads through the owner
+for f in $SOURCES; do
+  case $f in we_paint.c) continue ;; esac
+  loop_without_read "$WORK/stripped/$f" &&
+    problem "loop: $f starts a loop that owns the screen and never reads through wpe_paint_loop_key, _user_key or _resized"
+  strays=$(read_block_strays "$WORK/stripped/$f")
+  [ -z "$strays" ] ||
+    problem "loop: $f reads the handed terminal outside e_t_handed_key ($strays)"
+  strays=$(read_in_loop_strays "$WORK/stripped/$f")
+  [ -z "$strays" ] ||
+    problem "loop: $f reads the terminal itself between a loop's enter and leave (line $strays)"
+done
+
 # --- rule 4, sources: the windows are laid out by the owner's hook only
 for f in $SOURCES; do
   case $f in we_layout_desk.c) continue ;; esac
@@ -173,8 +246,37 @@ normalise() { nm_undefined_source_names | awk '{ sub(/@.*/, ""); print }'; }
 defined_names() {
   "$NMTOOL" -g "$1" 2>/dev/null | nm_defined_names
 }
+# loop_reads_around IMPORTS BASE - the symbols through which an object that
+# starts a loop reads around the owner's loop calls, "" when it does not.
+# The terminal's own object assigns the e_u_key_take slot, which is not a read.
+loop_reads_around() {
+  grep -qx wpe_paint_loop_enter "$1" || return 0
+  for sym in wpe_paint_take_key wpe_paint_modal_enter wpe_paint_modal_getch e_u_key_take; do
+    case "$2:$sym" in we_term.o:e_u_key_take) continue ;; esac
+    grep -qx "$sym" "$1" && printf '%s ' "$sym"
+  done
+  return 0
+}
 if command -v "$NMTOOL" >/dev/null 2>&1 && [ "$NMTOOL" != ":" ]; then
   seen_displays=0
+  # Rule 7's canary: an object that starts a loop and also takes a key on its
+  # own, compiled here, must be named; one that only reads through the owner
+  # must not.
+  printf '%s\n' 'void wpe_paint_loop_enter(const void *); int wpe_paint_take_key(int);' \
+    'void f(void) { wpe_paint_loop_enter(0); wpe_paint_take_key(0); }' > "$WORK/canary7.c"
+  printf '%s\n' 'void wpe_paint_loop_enter(const void *); int wpe_paint_loop_key(const void *, int);' \
+    'void f(void) { wpe_paint_loop_enter(0); wpe_paint_loop_key(0, 0); }' > "$WORK/canary7ok.c"
+  if ${CC:-cc} -c -o "$WORK/canary7.o" "$WORK/canary7.c" 2>/dev/null &&
+     ${CC:-cc} -c -o "$WORK/canary7ok.o" "$WORK/canary7ok.c" 2>/dev/null; then
+    "$NMTOOL" -u "$WORK/canary7.o" 2>/dev/null | normalise > "$WORK/canary7.imports"
+    "$NMTOOL" -u "$WORK/canary7ok.o" 2>/dev/null | normalise > "$WORK/canary7ok.imports"
+    [ -n "$(loop_reads_around "$WORK/canary7.imports" canary7.o)" ] ||
+      problem "canary: the loop symbol scan does not name an object that starts a loop and takes a key on its own (it is blind)"
+    [ -z "$(loop_reads_around "$WORK/canary7ok.imports" canary7ok.o)" ] ||
+      problem "canary: the loop symbol scan names an object that reads through the owner (it is too eager)"
+  else
+    problem "canary: no compiler to plant the loop offender with (set CC)"
+  fi
   for obj in $OBJECTS; do
     [ -f "$obj" ] || continue
     base=$(basename "$obj")
@@ -194,7 +296,13 @@ if command -v "$NMTOOL" >/dev/null 2>&1 && [ "$NMTOOL" != ":" ]; then
         *) echo "stdkst $base 1" >> "$WORK/found" ;;
       esac
     fi
+    around=$(loop_reads_around "$WORK/imports" "$base")
+    [ -z "$around" ] ||
+      problem "loop: $base starts a loop and also imports $around(a loop reads through the owner's loop calls)"
     case $base in
+      we_paint.o)
+        grep -qx wpe_paint_loop_key "$WORK/defined" ||
+          problem "canary: wpe_paint_loop_key not seen defined in we_paint.o (the loop symbol scan is blind)" ;;
       we_layout.o)
         grep -qx wpe_box_close "$WORK/defined" ||
           problem "canary: wpe_box_close not seen defined in we_layout.o (the deleted-symbol scan is blind)"

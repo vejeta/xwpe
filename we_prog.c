@@ -1266,9 +1266,9 @@ static int e_run_program_key(int c)
  * that stopped reading) is queued on the loop and the editor's keys go on
  * working.
  */
-static void e_run_serve_key(int pty_master)
+static void e_run_serve_key(int pty_master, const WpeLoop *run)
 {
- int c = wpe_paint_take_key(WPE_PAINT_ANY_KEY);
+ int c = wpe_paint_loop_user_key(run, WPE_LOOP_READ_TAKE);
 
  if (c == CtrlC || e_run_interrupted)
  {
@@ -1285,6 +1285,33 @@ static void e_run_serve_key(int pty_master)
    runs, Messages and the keyboard are the program's. */
 #define E_RUN_OWNS_SCREEN "the program's run"
 
+/* Messages as the run keeps it: what its resize hook draws again. */
+typedef struct
+{
+ BUFFER *b;
+ FENSTER *mf;
+} ERunView;
+
+/**
+ * e_run_show_messages - Show the end of the program's output in Messages,
+ * with the cursor in it.
+ * @self: the ERunView of the run.
+ *
+ * Called when the run starts and again after a resize has laid the desk out
+ * again, so the user sees the program's last lines in the new window and can
+ * go on typing to the program there.
+ */
+static void e_run_show_messages(void *self)
+{
+ ERunView *view = (ERunView *)self;
+
+ e_view_cursor_to_output_end(view->b);
+ fk_cursor(1);
+ e_cursor(view->mf, 1);
+ e_schirm(view->mf, 1);
+ e_refresh();
+}
+
 /**
  * e_run_loop - Show the program's output in Messages and pass it the user's
  * typing until it ends.
@@ -1296,11 +1323,12 @@ static void e_run_serve_key(int pty_master)
  * program wrote before it ended is read before the loop returns.
  * Return: the program's exit code (see e_run_status_code).
  */
-static int e_run_loop(int pty_master, BUFFER *b, FENSTER *mf)
+static int e_run_loop(int pty_master, BUFFER *b, FENSTER *mf,
+                      const WpeLoop *run)
 {
  int code;
 
- wpe_paint_modal_enter(E_RUN_OWNS_SCREEN);
+ wpe_paint_loop_enter(run);
  for (;;)
  {
   e_run_drain_pty(pty_master, b, mf);
@@ -1309,9 +1337,9 @@ static int e_run_loop(int pty_master, BUFFER *b, FENSTER *mf)
   wpe_fd_poll(WPE_FD_POLL_MS);
   if (e_run_prog.ended)
    continue;
-  e_run_serve_key(pty_master);
+  e_run_serve_key(pty_master, run);
  }
- wpe_paint_modal_leave();
+ wpe_paint_loop_leave(run);
  code = e_run_status_code(e_run_prog.status);
  return(code);
 }
@@ -1327,6 +1355,8 @@ static int e_run_with_pty(WpeStartPlan *plan, BUFFER *b, FENSTER *mf)
 {
  int pty_master, ret;
  struct sigaction old_int;
+ ERunView view;
+ WpeLoop run;
 
  /* Start a fresh capture so the Alt-F5 User Screen shows only this run. */
  e_d_prog_output_reset();
@@ -1339,15 +1369,17 @@ static int e_run_with_pty(WpeStartPlan *plan, BUFFER *b, FENSTER *mf)
  e_view_cursor_to_output_end(b);
  if (!WpeIsXwin())
   e_t_mouse_tracking_pause();
- fk_cursor(1);
- e_cursor(mf, 1);
- e_schirm(mf, 1);
- e_refresh();
+ view.b = b;
+ view.mf = mf;
+ run.what = E_RUN_OWNS_SCREEN;
+ run.resized = e_run_show_messages;
+ run.self = &view;
+ e_run_show_messages(&view);
 
  e_fd_watch(pty_master, POLLIN, NULL, NULL, "the program's output");
 
  e_run_catch_sigint(&old_int);
- ret = e_run_loop(pty_master, b, mf);
+ ret = e_run_loop(pty_master, b, mf, &run);
  e_run_release_sigint(&old_int);
  wpe_fd_close(pty_master);
  if (!WpeIsXwin())
@@ -1454,9 +1486,9 @@ static void e_run_text_on_readable(int fd, void *data)
  * e_run_text_serve_key - Stop the program on Ctrl-C; the other keys are
  * dropped, since a program with no terminal has no input to give them to.
  */
-static void e_run_text_serve_key(void)
+static void e_run_text_serve_key(const WpeLoop *run)
 {
- int c = wpe_paint_take_key(WPE_PAINT_ANY_KEY);
+ int c = wpe_paint_loop_user_key(run, WPE_LOOP_READ_TAKE);
 
  if (c == CtrlC || e_run_interrupted)
  {
@@ -1475,15 +1507,17 @@ static void e_run_text_serve_key(void)
  */
 static void e_run_text_loop(void)
 {
- wpe_paint_modal_enter(E_RUN_OWNS_SCREEN);
+ static const WpeLoop run = { E_RUN_OWNS_SCREEN, NULL, NULL };
+
+ wpe_paint_loop_enter(&run);
  while (!e_run_prog.ended)
  {
   wpe_fd_poll(WPE_FD_POLL_MS);
   if (e_run_prog.ended)
    break;
-  e_run_text_serve_key();
+  e_run_text_serve_key(&run);
  }
- wpe_paint_modal_leave();
+ wpe_paint_loop_leave(&run);
 }
 
 /**

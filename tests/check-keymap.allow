@@ -320,6 +320,9 @@ we_menue.c:WpeHandleSubmenu_run:POS1 1 menu navigation
 we_menue.c:WpeHandleSubmenu_run:WPE_CR 2 menu navigation
 we_menue.c:WpeHandleSubmenu_run:WPE_ESC 9 menu navigation
 we_menue.c:WpeHandleSubmenu_run:WPE_RESIZE 1 menu navigation
+we_paint.c:wpe_paint_loop_fold:WPE_RESIZE 2 the screen owner reads for a loop
+we_paint.c:wpe_paint_loop_key:WPE_RESIZE 1 the screen owner reads for a loop
+we_paint.c:wpe_paint_loop_user_key:WPE_RESIZE 2 the screen owner reads for a loop
 
 # ---- the AI pane's own keys and the assistant's messages -------------------
 we_ai.c:wpe_ai_web_fetch_cancel:* 1 AI pane text keys

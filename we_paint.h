@@ -56,7 +56,32 @@ typedef struct
     presses and, when @pasted is set, pasted text. */
  void (*question_begins)(const char *what, int dropped, int pasted);
  void (*question_ends)(void);
+ /* One blocking read that serves nothing and draws nothing, for a wait while
+    the screen is handed to a command (NULL where no display waits so). */
+ int  (*handed_key)(void);
+ /* Take a size the display only noted (a window system's configure); 1 when
+    the desk was laid out for it, 0 for none or none to take (the terminal's
+    decoder takes its size inside every read). */
+ int  (*take_resize)(void);
 } WpePaintDesk;
+
+/* How a loop that owns the screen without a box reads. */
+typedef enum
+{
+ WPE_LOOP_READ_TAKE,    /* only a key already typed (take_key) */
+ WPE_LOOP_READ_HANDED   /* one blocking read, nothing served or drawn */
+} WpeLoopRead;
+
+/* A loop that owns the screen without a box: a program's run, a scrollbar
+   drag, the wait after a command, the User Screen. */
+typedef struct WpeLoop
+{
+ const char *what;               /* the trace's name */
+ void (*resized)(void *self);    /* after the desk was laid out for a new
+                                    size: draw what the loop owns, recompute
+                                    what it kept; NULL for none */
+ void *self;
+} WpeLoop;
 
 /* One question put to the user; a new question is a new WpeAsk, made with
    WPE_ASK.  Only we_paint.c writes its fields.  The struct is tagged so a
@@ -98,6 +123,11 @@ int  wpe_paint_ask_dropped(const WpeAsk *ask);
 int  wpe_paint_ask_pasted(const WpeAsk *ask);
 int  wpe_paint_ask_shown(const WpeAsk *ask);
 int  wpe_paint_take_key(int want);
+void wpe_paint_loop_enter(const WpeLoop *loop);
+void wpe_paint_loop_leave(const WpeLoop *loop);
+int  wpe_paint_loop_resized(const WpeLoop *loop);
+int  wpe_paint_loop_key(const WpeLoop *loop, WpeLoopRead how);
+int  wpe_paint_loop_user_key(const WpeLoop *loop, WpeLoopRead how);
 
 WpePaintVerdict wpe_paint_request(WpePaintReplay fn, void *data,
                                   const char *what);

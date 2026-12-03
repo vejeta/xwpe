@@ -588,7 +588,22 @@ fit under the menu bar closes.  The Adjust Colors editor and its picker,
 the assistant's model picker (its waiting line, list and reason), its
 list boxes and its review box, and the language server's hover tooltip
 are placed again at the new size, the tooltip staying beside the
-cursor.  A resize closes the User Screen, and ends the wait for Enter after a command on the
-terminal.  When that wait ends, the editor comes back whole at the new
-size, with the status line on the last row: the picture of the screen
-saved before the command describes the old size and is not put back.
+cursor.
+
+@cindex resize, while a program runs
+@cindex resize, wait for Enter
+@cindex resize, User Screen
+A resize does not end the waits that hold the screen after a command.  On
+the terminal, the wait for Enter after a command and the User Screen stay
+as they are, with the command's output on the screen, until you press a
+key; the editor then comes back whole at the new size, with the status
+line on the last row: the picture of the screen saved before the command
+describes the old size and is not put back.  A cursor or function key
+pressed to leave the User Screen is taken whole and leaves nothing in the
+text.  A program run from the editor (@kbd{Alt-U}) keeps its place in
+Messages through a resize: the windows are laid out for the new size while
+it runs, on the terminal, on X11 and on Wayland, and what you type
+afterwards still goes to the program.  A scrollbar thumb being dragged
+goes on following the pointer on the track the resized window has.  One
+difference remains: the graphical User Screen (the program's own screen
+shown in a window) still closes when the window is resized.

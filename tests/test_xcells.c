@@ -244,6 +244,8 @@ int (*e_u_deb_out)(FENSTER *f);
 int (*e_u_palette_rgb)(int idx, unsigned char rgb[3]);
 int (*e_u_system)(struct WpeStartPlan *plan);
 int (*e_u_key_take)(int want);
+int (*e_u_take_resize)(void);
+int (*e_u_handed_key)(void);
 int (*e_u_type_ahead_drop)(int *pasted);
 void (*WpeMouseChangeShape)(WpeMouseShape new_shape);
 void (*WpeMouseRestoreShape)(void);
