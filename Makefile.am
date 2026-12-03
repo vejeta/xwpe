@@ -1289,6 +1289,13 @@ TESTS += test_rowread tests/check-brk-bounds.sh
 # lines are in tests/debug-command.allow, each with its reason.
 TESTS += tests/check-debug-command.sh
 
+# One owner of a file name in a command to a debugger: e_d_cmd_place
+# (we_debpath.c).  tests/check-debug-place.sh fails when a source that sends to
+# a debugger writes a place by hand, gives a name a place is made of to a
+# format of its own, or ignores the owner's refusal; what it keeps (rows shown
+# to the user) is in tests/debug-place.allow, each with its reason.
+TESTS += tests/check-debug-place.sh
+
 # One owner of the bytes of a line of gdb's machine interface: we_gdbmi.c.
 # tests/check-gdbmi-record.sh fails when a site holds such a line in an array
 # sized by the owner's names, when a ceiling the owner removed comes back, or
@@ -1865,6 +1872,10 @@ EXTRA_DIST = \
   tests/test_ai_session.c \
   tests/test_fileop.c \
   tests/check-debug-command.sh \
+  tests/check-debug-place.sh \
+  tests/debug-place.allow \
+  tests/test_debugger_command_path.py \
+  tests/debpath_place.c \
   tests/check-gdbmi-record.sh \
   tests/check-stack-rows.sh \
   tests/debug-command.allow \

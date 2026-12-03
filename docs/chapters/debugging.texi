@@ -324,6 +324,23 @@ of the colour section of @file{xwperc}, written as the other keys are
 keeps the default.  @samp{Options}, @samp{Adjust Colors}, @samp{Editor
 Colors} shows it as the sample line @samp{An unconfirmed Breakpoint}.
 
+@cindex breakpoints, file names
+@cindex file names a debugger splits
+Each debugger reads a file name in a breakpoint its own way, and xwpe
+writes it the way that debugger keeps it whole: gdb is given a name with a
+colon, a comma, a blank or a leading @samp{-} in double quotes, pdb the
+path as it is (quoted, pdb does not find the file), and dbx a name in
+quotes.  A name that no form keeps whole is not sent: the breakpoint stays
+hollow and the status row says, as @samp{Breakpoint at line 8 not set: gdb
+cannot be told a file name with a quote and a blank, colon or comma:
+a,"b.c}.  That holds for gdb (a quote together with a blank, a colon or a
+comma, or a blank at the end), pdb (a comma in the path, two semicolons in
+a row, a blank at its start or end), dbx (a quote or a semicolon), jdb (a
+class name with a blank or another byte a class name never holds), and xdb
+and sdb (a blank or other byte that ends a name).  Go to cursor says the same
+and leaves the program where it is stopped; the first run says it and goes
+on to run.  A line break in a name is never sent to any of them.
+
 @cindex breakpoints, in a project
 With a project open, the breakpoints are saved in the project file
 (@code{BREAKPOINTS=}) when the project closes or the editor quits.

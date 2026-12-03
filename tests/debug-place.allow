@@ -1,0 +1,24 @@
+# tests/check-debug-place.sh: statements of a source that sends to a debugger
+# that rules 1 and 2 name and that are not a place in a command.  The key is
+# the statement with its blanks taken out.  The count may only fall; a line
+# that matches nothing fails as stale.
+#
+# rule|file|key|count|reason
+R1|we_debug.c|char*line=wpe_fmt_dup("%s:%s",e_d_swtchs[l],E_D_WATCH_LATER);|1|a watch's expression and its marker, not a file
+R1|we_debug.c|if(text[0])strcat(text,);|1|joins words of a dialog's text, no file
+R1|we_debug.c|snprintf(buf,sizeof(buf),"%s:%d:%d:%s:%s",e_d_dap_basename(g_lsp_file),line+1,ch+1,kind,msg?msg:"");|1|a compiler message row shown to the user, not a command
+R1|we_debug.c|snprintf(line,sizeof(line),"%s:%d:%d",a->rows[i].path?e_d_dap_basename(a->rows[i].path):"?",a->rows[i].line+1,a->rows[i].character+1);|1|a row of the language server's list shown to the user
+R1|we_debug.c|snprintf(line,sizeof(line),"%s%s:%d:%d",a->rows[i].name?a->rows[i].name:"?",a->rows[i].path?e_d_dap_basename(a->rows[i].path):"?",a->rows[i].line+1,a->rows[i].character+1);|1|a row of the language server's list shown to the user
+R1|we_debug.c|snprintf(row,n,"%c%d%sat%s:%d",E_D_FRAME_ROW_MARK,index,fr->func,base,fr->line);|1|a row of the Stack window, shown to the user
+R1|we_debug.c|snprintf(rows[m],sizeof(rows[m]),"%s-%s:%d",r->name?r->name:"?",base,r->line+1);|1|a row of the references list shown to the user
+R1|we_debug.c|strcat(row,wpe_row_text(b,i,0));|1|a row of text drawn for the user, no file
+R1|we_debug.c|strcat(text,p->word[i].text);|1|joins words of a dialog's text, no file
+R1|we_debug.c|wpe_fmt_shown(out,n,"%s:%d",file,line);|1|the place shown in a stack row, shown to the user
+R1|we_debug.c|wpe_fmt_shown(out,n,"%s:%d",fr->file,fr->line);|1|the place shown in a stack row, shown to the user
+R4|we_debug.c|for(i=0;i<e_d_brk_ngone;i++)(void)e_d_jdb_send_live(cn,0,e_d_brk_gone[i].file,e_d_brk_gone[i].line);|1|a clear jdb cannot be told is of a breakpoint it never held: nothing to remove, nothing to report
+R2|we_debug.c|snprintf(cmd,n,E_D_GJ_CLEAR_IN_FMT,cls,e_get_start_symbol());|1|jdb's clear of the start method: a class and the user's own start symbol, not a file and line
+R2|we_debug.c|snprintf(cmd,n,E_D_GJ_STOP_IN_FMT,cls,e_get_start_symbol());|1|jdb's stop in the start method: a class and the user's own start symbol, not a file and line
+R2|we_debug.c|if(wpe_fmt_whole(cmd,n,fmt,place)==WPE_FMT_OK)return(1);|1|the verb builder itself (e_d_place_verb): its place comes from the owner
+R2|we_debug.c|snprintf(line,sizeofline,E_D_JDB_NO_SOURCE_FMT,cls);|1|a message to the user naming a class, not a command
+R2|we_debug.c|snprintf(path,WPE_PATH_SIZE,"%s/%s",e_tmp_dir,E_D_DEBUGGER_PID_FILE);|1|the editor's own pid file in its temporary folder, not a debugger's place
+R2|we_debug.c|wpe_fmt_shown(out,n,"%s:%d",fr->file,fr->line);|1|the place shown in a stack row, shown to the user

@@ -20,6 +20,15 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A breakpoint, Go to cursor or the start of a session in a file whose name
+  the debugger would split (a comma, a colon or a blank before a keyword for
+  gdb, a comma in the folder for pdb, a blank for xdb, sdb and a jdb class, a
+  quote for dbx) is now sent in the form that debugger keeps whole, so it
+  stops in that file and line instead of being set elsewhere or refused by the
+  debugger.  A name no form keeps whole is not sent at all: the breakpoint
+  stays hollow and the status row says which debugger cannot be told which
+  file name; Go to cursor then leaves the program stopped.  One function
+  writes every such place for every debugger.
 * Typing, Backspace, Del, Enter, Tab and the Borland deletion keys in a
   read-only file, Help, Messages or the clipboard viewer now say once why the
   text is unchanged; a bracketed paste says once for the whole paste.  Help

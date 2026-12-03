@@ -907,6 +907,21 @@ project file or an option file that the system itself cannot open (longer
 than 4096 bytes) is refused with a box that names it, or skipped and said.
 The reason: a cut path names another file.
 
+@item A file name a debugger would split
+@cindex breakpoints, file names
+@cindex debugger commands, file names
+The original put the file name straight into the command it sent the
+debugger (@code{b @var{file}:@var{line}}), so a breakpoint in a file called
+@file{a,b.c} or @file{a:b.c} was read by gdb as a function or a file
+@samp{a}, a breakpoint in a folder with a comma was read by pdb as a
+condition, and xdb, sdb and dbx put it in whatever file or place they
+split the name at.  xwpe writes the name in the form that debugger keeps
+whole (quoted for gdb and dbx, as it is for pdb), and a name no form keeps
+whole is not sent: the status row says that debugger cannot be told that
+file name, and the breakpoint stays hollow.  The reason: a command the
+debugger reads as other words sets a breakpoint somewhere else, or runs a
+part of the name as a command.
+
 @item A name that is not a regular file
 @cindex pipe, named as a file
 @cindex terminal, named as a file

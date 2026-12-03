@@ -250,7 +250,6 @@ FMT|we_debug.c|e_d_a68g_cursor_brk_cmd|2|move
 FMT|we_debug.c|e_d_act_goto|2|move
 FMT|we_debug.c|e_d_act_push|2|move
 FMT|we_debug.c|e_d_brk_gone_add|1|move
-FMT|we_debug.c|e_d_brk_line_cmd|4|move
 FMT|we_debug.c|e_d_brk_numbered_verdict|1|move
 FMT|we_debug.c|e_d_brk_path_of|1|move
 FMT|we_debug.c|e_d_brk_say_refusal|2|move
@@ -275,9 +274,8 @@ FMT|we_debug.c|e_d_dap_pause_pick|1|move
 FMT|we_debug.c|e_d_dap_plan|1|move
 FMT|we_debug.c|e_d_dap_start|1|move
 FMT|we_debug.c|e_d_dap_sync_file_live|1|move
-FMT|we_debug.c|e_d_dbx_brk_add_cmd|1|move
-FMT|we_debug.c|e_d_dbx_brk_remove_cmd|2|move
-FMT|we_debug.c|e_d_dbx_cursor_brk_cmd|2|move
+FMT|we_debug.c|e_d_dbx_brk_remove_cmd|1|move
+FMT|we_debug.c|e_d_dbx_cursor_brk_cmd|1|move
 FMT|we_debug.c|e_d_dbx_start_brk_cmd|1|move
 FMT|we_debug.c|e_d_debugger_missing|1|move
 FMT|we_debug.c|e_d_debugger_pid_path|1|move
@@ -301,7 +299,6 @@ FMT|we_debug.c|e_d_ga_go_step|1|move
 FMT|we_debug.c|e_d_ga_notice|1|move
 FMT|we_debug.c|e_d_ga_send|1|move
 FMT|we_debug.c|e_d_ga_waiting_line|1|move
-FMT|we_debug.c|e_d_gb_add_cmd|1|move
 FMT|we_debug.c|e_d_gb_first_words|1|move
 FMT|we_debug.c|e_d_gb_number_line|1|move
 FMT|we_debug.c|e_d_gb_start_cmd|1|move
@@ -312,12 +309,11 @@ FMT|we_debug.c|e_d_gc_step_place|1|move
 FMT|we_debug.c|e_d_gc_stop_place|1|move
 FMT|we_debug.c|e_d_gc_t_cmd|1|move
 FMT|we_debug.c|e_d_gc_t_row|1|move
-FMT|we_debug.c|e_d_gdb_brk_add_cmd|1|move
-FMT|we_debug.c|e_d_gdb_brk_remove_cmd|2|move
+FMT|we_debug.c|e_d_gdb_brk_remove_cmd|1|move
 FMT|we_debug.c|e_d_gdbmi_line_of|3|move
 FMT|we_debug.c|e_d_gdbmi_pick|1|move
-FMT|we_debug.c|e_d_gdb_run_to_line|2|move
-FMT|we_debug.c|e_d_gdb_start_break|2|move
+FMT|we_debug.c|e_d_gdb_run_to_line|1|move
+FMT|we_debug.c|e_d_gdb_start_break|1|move
 FMT|we_debug.c|e_d_gdb_start_brk_cmd|1|move
 FMT|we_debug.c|e_d_gdb_stop_place|1|move
 FMT|we_debug.c|e_d_gg_run_not_sent|1|move
@@ -330,8 +326,7 @@ FMT|we_debug.c|e_d_gj_threads_cmd|1|move
 FMT|we_debug.c|e_d_gj_thread_where_cmd|1|move
 FMT|we_debug.c|e_d_gj_up_cmd|1|move
 FMT|we_debug.c|e_d_gm_async_cmd|1|move
-FMT|we_debug.c|e_d_gm_brk_add_cmd|1|move
-FMT|we_debug.c|e_d_gm_brk_remove_cmd|2|move
+FMT|we_debug.c|e_d_gm_brk_remove_cmd|1|move
 FMT|we_debug.c|e_d_gm_confirm_cmd|1|move
 FMT|we_debug.c|e_d_gm_feature_missing|1|move
 FMT|we_debug.c|e_d_gm_features_cmd|1|move
@@ -340,7 +335,7 @@ FMT|we_debug.c|e_d_gm_refused_words|1|move
 FMT|we_debug.c|e_d_gm_say_signal|1|move
 FMT|we_debug.c|e_d_gm_say_too_old|1|move
 FMT|we_debug.c|e_d_gm_stack_cmd|2|move
-FMT|we_debug.c|e_d_gm_start_brk_cmd|3|move
+FMT|we_debug.c|e_d_gm_start_brk_cmd|1|move
 FMT|we_debug.c|e_d_gm_stop_ended|1|move
 FMT|we_debug.c|e_d_gm_take_stop|1|move
 FMT|we_debug.c|e_d_gm_tty_cmd|1|move
@@ -359,7 +354,7 @@ FMT|we_debug.c|e_d_gp_stop_finished|1|move
 FMT|we_debug.c|e_d_gp_up_cmd|1|move
 FMT|we_debug.c|e_d_gp_where_cmd|1|move
 FMT|we_debug.c|e_d_gs_below_cmd|1|move
-FMT|we_debug.c|e_d_gsdb_file_first|2|move
+FMT|we_debug.c|e_d_gsdb_file_first|1|move
 FMT|we_debug.c|e_d_gsdb_start_cmd|1|move
 FMT|we_debug.c|e_d_gsdb_which_file_cmd|1|move
 FMT|we_debug.c|e_d_gs_flush_cmd|1|move
@@ -382,10 +377,8 @@ FMT|we_debug.c|e_d_gu_set_up_failed|1|move
 FMT|we_debug.c|e_d_gu_tty_cmd|1|move
 FMT|we_debug.c|e_d_gx_move_cmd|2|move
 FMT|we_debug.c|e_d_gx_set_up_cmd|1|move
-FMT|we_debug.c|e_d_jdb_brk_add_cmd|1|move
-FMT|we_debug.c|e_d_jdb_brk_remove_cmd|2|move
+FMT|we_debug.c|e_d_jdb_brk_remove_cmd|1|move
 FMT|we_debug.c|e_d_jdb_class_file|1|move
-FMT|we_debug.c|e_d_jdb_cursor_brk_cmd|2|move
 FMT|we_debug.c|e_d_jdb_exit_line|4|move
 FMT|we_debug.c|e_d_jdb_frame_source|1|move
 FMT|we_debug.c|e_d_jdb_note_cleared|1|move
@@ -399,9 +392,6 @@ FMT|we_debug.c|e_d_jdb_vm_prepare|2|move
 FMT|we_debug.c|e_d_own_text|2|move
 FMT|we_debug.c|e_d_own_tty_name|1|move
 FMT|we_debug.c|e_d_pdb_answer_place|1|move
-FMT|we_debug.c|e_d_pdb_brk_add_cmd|1|move
-FMT|we_debug.c|e_d_pdb_brk_remove_cmd|1|move
-FMT|we_debug.c|e_d_pdb_cursor_brk_cmd|2|move
 FMT|we_debug.c|e_d_pdb_pause_note_script|1|move
 FMT|we_debug.c|e_d_pdb_settle_cmd_for|1|move
 FMT|we_debug.c|e_d_plan_approved|1|move
@@ -421,9 +411,8 @@ FMT|we_debug.c|e_d_watch_command|4|move
 FMT|we_debug.c|e_d_watch_refused|1|move
 FMT|we_debug.c|e_d_window_path_of|2|move
 FMT|we_debug.c|e_d_write_cmd|1|move
-FMT|we_debug.c|e_d_xdb_brk_add_cmd|1|move
 FMT|we_debug.c|e_d_xdb_brk_remove_cmd|2|move
-FMT|we_debug.c|e_d_xdb_cursor_brk_cmd|2|move
+FMT|we_debug.c|e_d_xdb_cursor_brk_cmd|1|move
 FMT|we_debug.c|e_d_xdb_start_brk_cmd|1|move
 FMT|we_debug.c|e_edit_watches|1|move
 FMT|we_debug.c|e_find_supported_jdk|1|move

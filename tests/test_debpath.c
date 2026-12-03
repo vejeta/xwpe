@@ -271,8 +271,108 @@ static void test_a_terminal_name_that_does_not_fit_is_refused(void)
 	tty_row(TTY_SIZE + 1, 0, -1);
 }
 
+/* ---- a place in a command to a debugger ---- */
+
+#define PLACE_ROOM 256
+#define PLACE_WHY  256
+#define NO_PLACE   NULL
+
+static void place_row(E_D_SYNTAX syntax, const char *file, int line,
+                      const char *want)
+{
+	char out[PLACE_ROOM];
+	char why[PLACE_WHY];
+	int rc = e_d_cmd_place(syntax, file, line, out, sizeof out, why,
+	                       sizeof why);
+
+	if (want == NO_PLACE) {
+		if (rc != 0 || out[0] != '\0' || why[0] == '\0' ||
+		    strstr(why, file) == NULL) {
+			printf("FAIL: syntax %d %s should be refused with a sentence "
+			       "naming it; rc %d out '%s' why '%s'\n",
+			       (int)syntax, file, rc, out, why);
+			fails++;
+		}
+		return;
+	}
+	if (rc != 1 || strcmp(out, want) != 0) {
+		printf("FAIL: syntax %d %s: got rc %d '%s' want '%s'\n",
+		       (int)syntax, file, rc, out, want);
+		fails++;
+	}
+}
+
+static void test_gdb_plain_quoted_and_bare_names(void)
+{
+	place_row(E_D_SYNTAX_GDB, "p.c", 6, "p.c:6");
+	place_row(E_D_SYNTAX_GDB, "a b.c", 6, "\"a b.c\":6");
+	place_row(E_D_SYNTAX_GDB, "a,b.c", 6, "\"a,b.c\":6");
+	place_row(E_D_SYNTAX_GDB, "a:b.c", 6, "\"a:b.c\":6");
+	place_row(E_D_SYNTAX_GDB, "a if b.c", 6, "\"a if b.c\":6");
+	place_row(E_D_SYNTAX_GDB, "-x.c", 6, "\"-x.c\":6");
+	place_row(E_D_SYNTAX_GDB, "q\"x.c", 6, "q\"x.c:6");
+	place_row(E_D_SYNTAX_GDB, "q'x.c", 6, "q'x.c:6");
+	place_row(E_D_SYNTAX_GDB, "a,\"b.c", 6, NO_PLACE);
+	place_row(E_D_SYNTAX_GDB, "a b.c ", 6, NO_PLACE);
+	place_row(E_D_SYNTAX_GDB, "a\nb.c", 6, NO_PLACE);
+	place_row(E_D_SYNTAX_GDB, "a\rb.c", 6, NO_PLACE);
+	place_row(E_D_SYNTAX_GDB, "", 6, NO_PLACE);
+}
+
+static void test_gdb_mi_places_sit_inside_an_mi_string(void)
+{
+	place_row(E_D_SYNTAX_GDB_MI, "p.c", 6, "p.c:6");
+	place_row(E_D_SYNTAX_GDB_MI, "a,b.c", 6, "\\\"a,b.c\\\":6");
+	place_row(E_D_SYNTAX_GDB_MI, "q\"x.c", 6, "q\\\"x.c:6");
+	place_row(E_D_SYNTAX_GDB_MI, "a,\"b.c", 6, NO_PLACE);
+}
+
+static void test_pdb_never_quotes_and_refuses_a_comma_and_double_semicolon(void)
+{
+	place_row(E_D_SYNTAX_PDB, "/x/a b/p.py", 3, "/x/a b/p.py:3");
+	place_row(E_D_SYNTAX_PDB, "/x/a:b/p.py", 3, "/x/a:b/p.py:3");
+	place_row(E_D_SYNTAX_PDB, "/x/a\"b/p.py", 3, "/x/a\"b/p.py:3");
+	place_row(E_D_SYNTAX_PDB, "/x/a;b/p.py", 3, "/x/a;b/p.py:3");
+	place_row(E_D_SYNTAX_PDB, "/x/a,b/p.py", 3, NO_PLACE);
+	place_row(E_D_SYNTAX_PDB, "/x/c;;d/p.py", 3, NO_PLACE);
+	place_row(E_D_SYNTAX_PDB, " /x/p.py", 3, NO_PLACE);
+	place_row(E_D_SYNTAX_PDB, "/x/p.py ", 3, NO_PLACE);
+}
+
+static void test_the_legacy_debuggers_and_jdb(void)
+{
+	place_row(E_D_SYNTAX_DBX, "a b.c", 3, "\"a b.c\":3");
+	place_row(E_D_SYNTAX_DBX, "a\"b.c", 3, NO_PLACE);
+	place_row(E_D_SYNTAX_DBX, "a;b.c", 3, NO_PLACE);
+	place_row(E_D_SYNTAX_JDB, "pkg.Main", 3, "pkg.Main:3");
+	place_row(E_D_SYNTAX_JDB, "a b", 3, NO_PLACE);
+	place_row(E_D_SYNTAX_XDB, "p.c", 3, "p.c:3");
+	place_row(E_D_SYNTAX_XDB, "a b.c", 3, NO_PLACE);
+	place_row(E_D_SYNTAX_SDB, "p.c", E_D_PLACE_NO_LINE, "p.c");
+	place_row(E_D_SYNTAX_SDB, "a b.c", E_D_PLACE_NO_LINE, NO_PLACE);
+}
+
+static void test_a_place_that_does_not_fit_is_refused_whole(void)
+{
+	char out[8];
+	char why[PLACE_WHY];
+
+	/* "p.c:6" is five bytes and its terminator. */
+	chk("fits exactly", e_d_cmd_place(E_D_SYNTAX_GDB, "p.c", 6, out, 6, why,
+	                                  sizeof why), 1);
+	chk("one byte short", e_d_cmd_place(E_D_SYNTAX_GDB, "p.c", 6, out, 5, why,
+	                                    sizeof why), 0);
+	chk("short leaves it empty", out[0], '\0');
+	chk("short says why", why[0] != '\0', 1);
+}
+
 int main(void)
 {
+	test_gdb_plain_quoted_and_bare_names();
+	test_gdb_mi_places_sit_inside_an_mi_string();
+	test_pdb_never_quotes_and_refuses_a_comma_and_double_semicolon();
+	test_the_legacy_debuggers_and_jdb();
+	test_a_place_that_does_not_fit_is_refused_whole();
 	test_copy_that_fits_is_whole();
 	test_copy_one_byte_too_long_is_refused();
 	test_copy_into_a_small_buffer();

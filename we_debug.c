@@ -493,25 +493,6 @@ static int e_d_gdbmi_word_of(const char *line, const char **mi)
 }
 
 /**
- * e_d_gdbmi_quote - Copy @in into @out as the inside of an MI string:
- * quotes and backslashes escaped.
- * @out, @n: where it goes; E_D_GDBMI_QUOTED_MAX holds any command the
- * request engine takes, so a command is never cut here.
- */
-static void e_d_gdbmi_quote(char *out, size_t n, const char *in)
-{
- size_t w = 0;
-
- for (; *in && w + 2 < n; in++)
- {
-  if (*in == '"' || *in == '\\')
-   out[w++] = '\\';
-  out[w++] = *in;
- }
- out[w] = '\0';
-}
-
-/**
  * e_d_gdbmi_line_of - One line of the editor's command, numbered, as MI
  * takes it.
  * @line: the line, no line end; @token: its number; @out, @n: the MI line,
@@ -1634,6 +1615,7 @@ static const E_D_RUN_OPS *e_d_dap_run_ops(void);   /* the adapters' (below) */
 static const E_D_RUN_OPS *e_d_gdbmi_run_ops(void); /* gdb over MI (below) */
 static int e_d_run_to_cursor_line(FENSTER *f, int line);   /* Go to cursor */
 static int e_d_ga_run_to_cursor(FENSTER *f, int line);     /* pdb's, jdb's */
+static int e_d_cursor_brk_told(void);                      /* (below) */
 static int e_d_cursor_brk_pending(void);
 static int e_d_jdb_run_started(FENSTER *f, int start_brk);
 static const char *e_d_jdb_continue_command(void);   /* cont or resume */
@@ -5994,6 +5976,54 @@ static void e_d_brk_set_state(int i, int state, const char *msg)
   e_d_brk_msg[i][0] = '\0';
 }
 
+/* Why the last place was refused, in the words the status row shows: one
+   buffer for the engine, filled by e_d_place_of and read by the one site
+   that handles each refusal. */
+static char e_d_place_why[E_D_BRK_MSG_MAX];
+#define E_D_PLACE_NO_ROOM_FMT "a command holding %s is longer than the debugger takes"
+
+/**
+ * e_d_place_of - A file and a line as one place the debugger reads whole,
+ * written by the one owner of that (e_d_cmd_place).
+ * @syntax: which debugger; @file, @line: the place (E_D_PLACE_NO_LINE for
+ * the file alone); @place, @n: where it goes.
+ *
+ * Every command that names a file goes through here, so a debugger is never
+ * given a name it would split; the user gets the breakpoint in the file, or
+ * the sentence in e_d_place_why saying that debugger cannot be told it.
+ * Return: 1, or 0 when refused.
+ */
+static int e_d_place_of(E_D_SYNTAX syntax, const char *file, int line,
+                        char *place, size_t n)
+{
+ return(e_d_cmd_place(syntax, file, line, place, n, e_d_place_why,
+                      sizeof e_d_place_why));
+}
+
+/**
+ * e_d_place_verb - A command that is a verb and a place: @fmt with the
+ * place of @file and @line in it.
+ * @fmt: the verb, one "%s"; @cmd, @n: the command.
+ *
+ * The one builder of "b place", "clear place", "stop at place" for every
+ * debugger, so the verbs stay short and the place is never spelled twice.
+ * Return: 1, or 0 when the debugger cannot be told the file (the sentence
+ * is in e_d_place_why and @cmd is empty).
+ */
+static int e_d_place_verb(const char *fmt, E_D_SYNTAX syntax, const char *file,
+                          int line, char *cmd, size_t n)
+{
+ char place[E_D_REQ_CMD_MAX];
+
+ cmd[0] = '\0';
+ if (!e_d_place_of(syntax, file, line, place, sizeof place))
+  return(0);
+ if (wpe_fmt_whole(cmd, n, fmt, place) == WPE_FMT_OK)
+  return(1);
+ WPE_FMT_SHOWN(e_d_place_why, E_D_PLACE_NO_ROOM_FMT, place);
+ return(0);
+}
+
 /**
  * e_d_brk_take_answer - Record a debugger's reply on list entry @i.
  * @ans: the reply read; E_D_BRK_ASKED leaves the entry as it is, for an
@@ -6142,6 +6172,7 @@ static void e_d_brk_say_refusal(FENSTER *f, int i)
  else
   return;
  e_d_refusal_said = 1;
+ wpe_ui_trace("breakpoint said%s", line);   /* the whole sentence: the row crops it */
  e_status_say_until_key(f, line);
 }
 
@@ -6318,15 +6349,17 @@ int e_remove_breakpoints(FENSTER *f)
  * A user who types their own symbol keeps a symbol breakpoint: the special case
  * is recognised by the value, not by the language, so the setting still means
  * what it says.
+ * Return: 1, or 0 when gdb cannot be told the source file's name (the
+ * sentence is in e_d_place_why).
  */
-static void e_d_gdb_start_break(char *out, size_t n)
+static int e_d_gdb_start_break(char *out, size_t n)
 {
  const char *sym = e_get_start_symbol();
 
  if (sym && !strcmp(sym, GA68_ENTRY_SYMBOL) && e_d_file[0])
-  snprintf(out, n, "b %s:1\n", e_d_file);
- else
-  snprintf(out, n, "b %s\n", sym);
+  return(e_d_place_verb("b %s\n", E_D_SYNTAX_GDB, e_d_file, 1, out, n));
+ snprintf(out, n, "b %s\n", sym);
+ return(1);
 }
 
 /* Grow the three parallel breakpoint arrays (source file name, source line,
@@ -17396,33 +17429,45 @@ static void e_d_brk_jdb_class(const char *file, char *out, size_t size)
  wpe_progname_stem(out, size, file);
 }
 
+/* What e_d_brk_line_cmd says of the command it was asked for. */
+#define E_D_LINE_CMD_NONE     0
+#define E_D_LINE_CMD_OK       1
+#define E_D_LINE_CMD_REFUSED  (-1)
+
 /**
  * e_d_brk_line_cmd - Write the command that sets (@set 1) or clears (@set 0)
  * the breakpoint on @line of @file, for a debugger that names a breakpoint
  * by its line: pdb and jdb (a68g is told on the fd loop, e_d_ga68_*).
  * @path: the file's full path, which pdb is given; @out, @size: the command.
- * Return: 1 when the selected debugger has such a command.
+ * Return: E_D_LINE_CMD_OK when the selected debugger has such a command and
+ * it is in @out; E_D_LINE_CMD_NONE when it has none; E_D_LINE_CMD_REFUSED
+ * when it cannot be told the file (the sentence is in e_d_place_why).
  */
 static int e_d_brk_line_cmd(int set, const char *file, const char *path,
                             int line, char *out, size_t size)
 {
  char cls[WPE_PATH_SIZE];
+ int told;
 
  if (e_deb_type == DEB_PDB && set)
-  snprintf(out, size, "b %s:%d\n", path, line);
+  told = e_d_place_verb("b %s\n", E_D_SYNTAX_PDB, path, line, out, size);
  else if (e_deb_type == DEB_PDB)
-  snprintf(out, size, "clear %s:%d\n", path, line);
+  told = e_d_place_verb("clear %s\n", E_D_SYNTAX_PDB, path, line, out, size);
+ else if (e_deb_type == DEB_JDB && set)
+ {
+  e_d_brk_jdb_class(file, cls, sizeof(cls));
+  told = e_d_place_verb("stop at %s\n", E_D_SYNTAX_JDB, cls, line, out, size);
+ }
  else if (e_deb_type == DEB_JDB)
  {
   e_d_brk_jdb_class(file, cls, sizeof(cls));
-  if (set)
-   snprintf(out, size, "stop at %s:%d\n", cls, line);
-  else
-   snprintf(out, size, "clear %s:%d\n", cls, line);
+  told = e_d_place_verb("clear %s\n", E_D_SYNTAX_JDB, cls, line, out, size);
  }
  else
-  return(0);
- return(1);
+  return(E_D_LINE_CMD_NONE);
+ if (!told)
+  return(E_D_LINE_CMD_REFUSED);
+ return(E_D_LINE_CMD_OK);
 }
 
 /* What a68g, pdb and jdb say of a breakpoint they take no more than that. */
@@ -17759,20 +17804,38 @@ static int e_d_brk_disarm(ECNT *cn, const char *file, int line, int id)
  * jdb's answer comes in the run's output and is read there
  * (e_d_jdb_note_live_answers); one that has not come by the next stop is
  * taken back by that stop's first request (e_d_jdb_owed).
+ * Return: 1 when the command went out; 0 when there was none, or when jdb
+ * cannot be told the class (the sentence is in e_d_place_why, and nothing
+ * was sent).
  */
-static void e_d_jdb_send_live(ECNT *cn, int set, const char *file, int line)
+static int e_d_jdb_send_live(ECNT *cn, int set, const char *file, int line)
 {
  char path[WPE_PATH_SIZE], cmd[E_D_BRK_CMD_MAX];
 
  e_d_brk_path_of(cn, file, path, sizeof(path));
- if (!e_d_brk_line_cmd(set, file, path, line, cmd, sizeof(cmd)))
-  return;
+ if (e_d_brk_line_cmd(set, file, path, line, cmd, sizeof(cmd))
+     != E_D_LINE_CMD_OK)
+  return(0);
  if (set)
   e_d_jdb_forget_cleared(file, line);
  else
   e_d_jdb_note_cleared(file, line);
  e_d_send_cmd(cmd);
  e_d_jdb_owe_one();
+ return(1);
+}
+
+/**
+ * e_d_jdb_refuse_live - jdb cannot be told list entry @i's class: the mark
+ * turns hollow with the sentence and the entry gets no number, so it is
+ * never taken for one jdb holds.
+ * @i: the entry.
+ */
+static void e_d_jdb_refuse_live(int i)
+{
+ e_d_nrbrpts[i] = 0;
+ e_d_brk_set_state(i, E_D_BRK_REFUSED, e_d_place_why);
+ e_d_brk_say_refusal(WpeEditor->f[WpeEditor->mxedt], i);
 }
 
 /**
@@ -17791,13 +17854,17 @@ static int e_d_jdb_sync_live(ECNT *cn)
  int i;
 
  for (i = 0; i < e_d_brk_ngone; i++)
-  e_d_jdb_send_live(cn, 0, e_d_brk_gone[i].file, e_d_brk_gone[i].line);
+  (void)e_d_jdb_send_live(cn, 0, e_d_brk_gone[i].file, e_d_brk_gone[i].line);  /* a clear jdb cannot be told is of a breakpoint it never held */
  e_d_brk_gone_free();
  for (i = 0; i < e_d_nbrpts; i++)
  {
   if (!e_d_brk_unsent(i))
    continue;
-  e_d_jdb_send_live(cn, 1, e_d_sbrpts[i], e_d_ybrpts[i]);
+  if (!e_d_jdb_send_live(cn, 1, e_d_sbrpts[i], e_d_ybrpts[i]))
+  {
+   e_d_jdb_refuse_live(i);
+   continue;
+  }
   e_d_nrbrpts[i] = i + 1;          /* sent: the answer decides its state */
  }
  return(0);
@@ -18058,6 +18125,8 @@ static int e_d_ga_run_to_cursor(FENSTER *f, int line)
  if (!e_d_user_brk_on(e_d_goto_target.file, line))
  {
   e_d_cursor_brk_aim(line);
+  if (!e_d_cursor_brk_told())
+   return(0);                  /* the program is not resumed */
   e_d_cursor_brk.wanted = 1;
  }
  return(e_deb_run(f));
@@ -18127,8 +18196,14 @@ static int e_d_gdb_run_to_line(FENSTER *f, int line)
  char str[E_D_LINE_MAX + WPE_PATH_SIZE];
 
  if (e_d_goto_target.file[0])
-  snprintf(str, sizeof(str), "advance \"%s\":%d\n",
-           e_d_goto_target.file, line);
+ {
+  if (!e_d_place_verb("advance %s\n", E_D_SYNTAX_GDB, e_d_goto_target.file,
+                      line, str, sizeof(str)))
+  {
+   e_d_ga_notice(e_d_place_why, NULL);     /* the program is not resumed */
+   return(0);
+  }
+ }
  else
   snprintf(str, sizeof(str), "advance %d\n", line);
  return(e_d_gdb_run_command(f, str));
@@ -18628,9 +18703,9 @@ static int e_d_gdb_run_never_started(FENSTER *f)
 #define E_D_GDB_FLUSH       "call (void)fflush(0)"
 #define E_D_GDB_WHERE       "where"
 #define E_D_GDB_BT          "bt"
-#define E_D_GDB_BREAK_FMT   "b %s:%d"
+#define E_D_GDB_BREAK_FMT   "b %s"          /* the place is e_d_cmd_place's */
 #define E_D_GDB_DELETE_FMT  "d %d"
-#define E_D_GDB_CLEAR_FMT   "clear %s:%d"   /* every breakpoint on a line */
+#define E_D_GDB_CLEAR_FMT   "clear %s"      /* every breakpoint on a line */
 #define E_D_GDB_TBREAK_MAIN "tbreak main"
 #define E_D_GDB_CONTINUE    "c\n"
 #define E_D_GDB_UP_FMT      "up %d"
@@ -18675,10 +18750,16 @@ struct e_d_ga_backend
                                    stream is the program's own */
  int says_run_lines;            /* a run is answered with a line the run's
                                    reader takes ("Starting program") */
+ /* How a place is written for it (e_d_cmd_place): the one rule for every
+    file name put in a command. */
+ E_D_SYNTAX syntax;
  /* The command that sets list entry @i, and the one that takes out a
-    breakpoint the list no longer has. */
- void (*brk_add_cmd)(int i, char *cmd, size_t n);
- void (*brk_remove_cmd)(const E_D_BRK_GONE *g, char *cmd, size_t n);
+    breakpoint the list no longer has.  Each returns 1 with a command in
+    @cmd, or 0 when the debugger cannot be told the file (the sentence is
+    in e_d_place_why and @cmd is empty): the engine then refuses the entry
+    and sends nothing. */
+ int (*brk_add_cmd)(int i, char *cmd, size_t n);
+ int (*brk_remove_cmd)(const E_D_BRK_GONE *g, char *cmd, size_t n);
  /* Its answer to a breakpoint set: the number it gave it, 0 when it
     refused; then what the list entry keeps of that answer. */
  int  (*brk_set_id)(const E_D_ANSWER *ans);
@@ -18692,10 +18773,11 @@ struct e_d_ga_backend
  int  (*ends_in_prompt)(const E_D_ANSWER *ans, size_t *prompt_len);
  /* The command that sets the editor's start breakpoint (no line end), for
     a debugger told of it before the first run; NULL for none. */
- void (*start_brk_cmd)(char *cmd, size_t n);
+ int (*start_brk_cmd)(char *cmd, size_t n);
  /* The command that sets (@set 1) or clears Go to cursor's own breakpoint,
-    for a debugger without "advance"; NULL for gdb, which has it. */
- void (*cursor_brk_cmd)(int set, char *cmd, size_t n);
+    for a debugger without "advance"; NULL for gdb, which has it.  Returns
+    as brk_add_cmd does. */
+ int (*cursor_brk_cmd)(int set, char *cmd, size_t n);
  /* A debugger that reports events in the middle of answers (jdb): which
     lines are no answer's, what they say, what came when nothing was
     asked, whether it is still writing an event with nothing asked (its
@@ -21429,13 +21511,28 @@ static void e_d_gb_remove_refused(const char *cmd)
  e_d_ga_notice(end.words, NULL);
 }
 
+/**
+ * e_d_gb_remove_unnamed - A removal whose place the debugger cannot be told
+ * is forgotten: the breakpoint it names was refused when it was set, so the
+ * debugger holds none there and nothing is sent.
+ */
+static void e_d_gb_remove_unnamed(void)
+{
+ e_d_gb_gone_drop_id(e_d_gb_removing_id);
+ e_d_gb_removing_id = 0;
+}
+
 static int e_d_gb_remove_cmd(char *cmd, size_t n, void *ctx)
 {
  (void)ctx;
  while (e_d_brk_ngone > 0)
  {
   e_d_gb_removing_id = e_d_brk_gone[0].id;
-  e_d_ga.be->brk_remove_cmd(&e_d_brk_gone[0], cmd, n);
+  if (!e_d_ga.be->brk_remove_cmd(&e_d_brk_gone[0], cmd, n))
+  {
+   e_d_gb_remove_unnamed();
+   continue;
+  }
   if (e_d_req_cmd_fits(e_d_ga.be->name, cmd))
    return(1);
   e_d_gb_remove_refused(cmd);
@@ -21448,13 +21545,15 @@ static int e_d_gb_remove_cmd(char *cmd, size_t n, void *ctx)
  * list no longer has: "d N" by the number gdb gave it, or "clear file:line"
  * for one whose number was never read.
  * @g: the removal; @cmd, @n: the command.
+ * Return: 1, or 0 when gdb cannot be told the file.
  */
-static void e_d_gdb_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
+static int e_d_gdb_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
 {
  if (g->id == E_D_GB_ID_UNKNOWN)
-  snprintf(cmd, n, E_D_GDB_CLEAR_FMT, g->file, g->line);
- else
-  snprintf(cmd, n, E_D_GDB_DELETE_FMT, g->id);
+  return(e_d_place_verb(E_D_GDB_CLEAR_FMT, E_D_SYNTAX_GDB, g->file, g->line,
+                        cmd, n));
+ snprintf(cmd, n, E_D_GDB_DELETE_FMT, g->id);
+ return(1);
 }
 
 /**
@@ -21530,27 +21629,48 @@ static int e_d_gb_next_unsent(void)
  return(-1);
 }
 
+static void e_d_gb_refuse_entry(int i, const char *reason);   /* (below) */
+
+/**
+ * e_d_gb_note_asked - Note which entry the command just built sets, so a
+ * late answer or a given-up wait is read against it.
+ * @i: the entry.
+ */
+static void e_d_gb_note_asked(int i)
+{
+ if (WPE_FMT_WHOLE(e_d_gb_late.file, "%s", e_d_sbrpts[i]) != WPE_FMT_OK)
+  e_d_gb_late.file[0] = '\0';
+ e_d_gb_late.line = e_d_ybrpts[i];
+ e_d_gb_late.asked = 1;
+}
+
 static int e_d_gb_add_cmd(char *cmd, size_t n, void *ctx)
 {
  int i = e_d_gb_next_unsent();
 
  (void)ctx;
- if (i < 0)
-  return(0);
- snprintf(e_d_gb_late.file, sizeof e_d_gb_late.file, "%s", e_d_sbrpts[i]);
- e_d_gb_late.line = e_d_ybrpts[i];
- e_d_gb_late.asked = 1;
- e_d_ga.be->brk_add_cmd(i, cmd, n);
- return(1);
+ while (i >= 0)
+ {
+  if (e_d_ga.be->brk_add_cmd(i, cmd, n))
+  {
+   e_d_gb_note_asked(i);
+   return(1);
+  }
+  e_d_gb_refuse_entry(i, e_d_place_why);   /* nothing is sent for it */
+  i = e_d_gb_next_unsent();
+ }
+ return(0);
 }
 
 /**
- * e_d_gdb_brk_add_cmd - gdb's "b file:line" for list entry @i.
+ * e_d_gdb_brk_add_cmd - gdb's "b place" for list entry @i.
  * @cmd, @n: the command.
+ * Return: 1, or 0 when gdb cannot be told the file.
  */
-static void e_d_gdb_brk_add_cmd(int i, char *cmd, size_t n)
+static int e_d_gdb_brk_add_cmd(int i, char *cmd, size_t n)
 {
- snprintf(cmd, n, E_D_GDB_BREAK_FMT, e_d_sbrpts[i], e_d_ybrpts[i]);
+ return(e_d_place_verb(E_D_GDB_BREAK_FMT, E_D_SYNTAX_GDB, e_d_sbrpts[i],
+                       e_d_ybrpts[i], cmd, n));
 }
 
 /**
@@ -22825,7 +22945,11 @@ static int e_d_gg_start_cmd(char *cmd, size_t n, void *ctx)
   return(0);
  if (!e_d_ga.be->start_brk_cmd)
   return(0);
- e_d_ga.be->start_brk_cmd(cmd, n);
+ if (!e_d_ga.be->start_brk_cmd(cmd, n))
+ {
+  e_d_ga_notice(e_d_place_why, NULL);    /* nothing is sent for the start */
+  return(0);
+ }
  return(1);
 }
 
@@ -22833,17 +22957,20 @@ static int e_d_gg_start_cmd(char *cmd, size_t n, void *ctx)
  * e_d_gdb_start_brk_cmd - gdb's command that stops the first run at the
  * program's start (e_d_gdb_start_break, without its line end).
  * @cmd, @n: the command.
+ * Return: 1, or 0 when gdb cannot be told the source file's name.
  */
-static void e_d_gdb_start_brk_cmd(char *cmd, size_t n)
+static int e_d_gdb_start_brk_cmd(char *cmd, size_t n)
 {
  char line[E_D_GO_CMD_MAX];
  size_t len;
 
- e_d_gdb_start_break(line, sizeof line);
+ if (!e_d_gdb_start_break(line, sizeof line))
+  return(0);
  len = strlen(line);
  if (len > 0 && line[len - 1] == '\n')
   line[len - 1] = '\0';
  snprintf(cmd, n, "%s", line);
+ return(1);
 }
 
 /**
@@ -23252,8 +23379,8 @@ static void e_d_gdb_remove_all(ECNT *cn)
 #define E_D_PDB_SETTLE_FMT   "p '%s'"   /* the same, for a numbered marker */
 #define E_D_GP_WHERE         "where"
 #define E_D_GP_UP_FMT        "up %d"
-#define E_D_GP_BREAK_FMT     "b %s:%d"
-#define E_D_GP_CLEAR_FMT     "clear %s:%d"   /* every breakpoint on a line */
+#define E_D_GP_BREAK_FMT     "b %s"          /* the place is e_d_cmd_place's */
+#define E_D_GP_CLEAR_FMT     "clear %s"      /* every breakpoint on a line */
 /* pdb names a breakpoint by its place: any number stands for one it set. */
 #define E_D_GP_ID_SET        1
 
@@ -23273,13 +23400,15 @@ static void e_d_gp_place_of(const char *file, char *out, size_t n)
 /**
  * e_d_pdb_brk_add_cmd - pdb's "b path:line" for list entry @i.
  * @cmd, @n: the command.
+ * Return: 1, or 0 when pdb cannot be told the path (a comma or ";;" in it).
  */
-static void e_d_pdb_brk_add_cmd(int i, char *cmd, size_t n)
+static int e_d_pdb_brk_add_cmd(int i, char *cmd, size_t n)
 {
- char place[WPE_PATH_SIZE];
+ char path[WPE_PATH_SIZE];
 
- e_d_gp_place_of(e_d_sbrpts[i], place, sizeof place);
- snprintf(cmd, n, E_D_GP_BREAK_FMT, place, e_d_ybrpts[i]);
+ e_d_gp_place_of(e_d_sbrpts[i], path, sizeof path);
+ return(e_d_place_verb(E_D_GP_BREAK_FMT, E_D_SYNTAX_PDB, path, e_d_ybrpts[i],
+                       cmd, n));
 }
 
 /**
@@ -23287,13 +23416,15 @@ static void e_d_pdb_brk_add_cmd(int i, char *cmd, size_t n)
  * list no longer has.  pdb clears a line by its place, so a breakpoint whose
  * answer was given up on is cleared the same way as any other.
  * @g: the removal; @cmd, @n: the command.
+ * Return: 1, or 0 when pdb cannot be told the path.
  */
-static void e_d_pdb_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
+static int e_d_pdb_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
 {
- char place[WPE_PATH_SIZE];
+ char path[WPE_PATH_SIZE];
 
- e_d_gp_place_of(g->file, place, sizeof place);
- snprintf(cmd, n, E_D_GP_CLEAR_FMT, place, g->line);
+ e_d_gp_place_of(g->file, path, sizeof path);
+ return(e_d_place_verb(E_D_GP_CLEAR_FMT, E_D_SYNTAX_PDB, path, g->line, cmd,
+                       n));
 }
 
 /**
@@ -23445,13 +23576,15 @@ static void e_d_pdb_settle_cmd_for(const char *marker, char *cmd, size_t n)
  * e_d_pdb_cursor_brk_cmd - pdb's command that sets (@set 1) or clears Go to
  * cursor's own breakpoint, by the path pdb is given.
  * @cmd, @n: the command.
+ * Return: 1, or 0 when pdb cannot be told the path.
  */
-static void e_d_pdb_cursor_brk_cmd(int set, char *cmd, size_t n)
+static int e_d_pdb_cursor_brk_cmd(int set, char *cmd, size_t n)
 {
  if (set)
-  snprintf(cmd, n, E_D_GP_BREAK_FMT, e_d_cursor_brk.path, e_d_cursor_brk.line);
- else
-  snprintf(cmd, n, E_D_GP_CLEAR_FMT, e_d_cursor_brk.path, e_d_cursor_brk.line);
+  return(e_d_place_verb(E_D_GP_BREAK_FMT, E_D_SYNTAX_PDB, e_d_cursor_brk.path,
+                        e_d_cursor_brk.line, cmd, n));
+ return(e_d_place_verb(E_D_GP_CLEAR_FMT, E_D_SYNTAX_PDB, e_d_cursor_brk.path,
+                       e_d_cursor_brk.line, cmd, n));
 }
 
 /* step: Go to cursor's own breakpoint goes at the first stop after it.
@@ -23469,8 +23602,7 @@ static int e_d_gp_cursor_clear_cmd(char *cmd, size_t n, void *ctx)
  e_d_cursor_brk.set = 0;
  if (e_d_user_brk_on(e_d_cursor_brk.file, e_d_cursor_brk.line))
   return(0);
- e_d_pdb_cursor_brk_cmd(0, cmd, n);
- return(1);
+ return(e_d_pdb_cursor_brk_cmd(0, cmd, n));
 }
 
 /* The answers of a stop the user is shown: the interrupts' prompts first,
@@ -23970,9 +24102,28 @@ static int e_d_ga_cursor_set_cmd(char *cmd, size_t n, void *ctx)
  if (!e_d_cursor_brk.wanted)
   return(0);
  e_d_cursor_brk.wanted = 0;
+ if (!e_d_ga.be->cursor_brk_cmd(1, cmd, n))
+  return(E_D_STEP_CMD_STOP);  /* nothing was sent, so nothing is to be cleared */
  e_d_cursor_brk.set = 1;      /* cleared at the stop, answered or not */
- e_d_ga.be->cursor_brk_cmd(1, cmd, n);
  return(1);
+}
+
+/**
+ * e_d_cursor_brk_told - Can the debugger that runs be told Go to cursor's
+ * place?  Asked before the program is resumed, so a name it would split
+ * leaves the program where it is stopped and says so, and not run on past
+ * the cursor.
+ *
+ * Return: 1, or 0 with the sentence on the status row.
+ */
+static int e_d_cursor_brk_told(void)
+{
+ char cmd[E_D_REQ_CMD_MAX];
+
+ if (e_d_ga.be->cursor_brk_cmd(1, cmd, sizeof cmd))
+  return(1);
+ e_d_ga_notice(e_d_place_why, NULL);
+ return(0);
 }
 
 /* step: Finish needs the frames, to know the function has a caller */
@@ -24100,8 +24251,8 @@ static int e_d_ga_sets_cursor_brk(void)
 #define E_D_GJ_THREADS        "threads"
 #define E_D_GJ_THREAD_FMT     "thread %s"
 #define E_D_GJ_UP_FMT         "up %d"
-#define E_D_GJ_STOP_AT_FMT    "stop at %s:%d"
-#define E_D_GJ_CLEAR_AT_FMT   "clear %s:%d"
+#define E_D_GJ_STOP_AT_FMT    "stop at %s"     /* the place is e_d_cmd_place's */
+#define E_D_GJ_CLEAR_AT_FMT   "clear %s"
 #define E_D_GJ_STOP_IN_FMT    "stop in %s.%s"
 #define E_D_GJ_CLEAR_IN_FMT   "clear %s.%s"
 /* jdb's print: its answer ends with " EXPR = value", after the lines of
@@ -24154,13 +24305,16 @@ static void e_d_jdb_start_class(char *out, size_t n)
 /**
  * e_d_jdb_brk_add_cmd - jdb's "stop at Class:line" for list entry @i.
  * @cmd, @n: the command.
+ * Return: 1, or 0 when jdb cannot be told the class (a blank or other byte
+ * a class name never holds).
  */
-static void e_d_jdb_brk_add_cmd(int i, char *cmd, size_t n)
+static int e_d_jdb_brk_add_cmd(int i, char *cmd, size_t n)
 {
  char cls[WPE_PATH_SIZE];
 
  e_d_brk_jdb_class(e_d_sbrpts[i], cls, sizeof cls);
- snprintf(cmd, n, E_D_GJ_STOP_AT_FMT, cls, e_d_ybrpts[i]);
+ return(e_d_place_verb(E_D_GJ_STOP_AT_FMT, E_D_SYNTAX_JDB, cls,
+                       e_d_ybrpts[i], cmd, n));
 }
 
 /**
@@ -24169,8 +24323,9 @@ static void e_d_jdb_brk_add_cmd(int i, char *cmd, size_t n)
  * whose answer was given up on, or "clear Class.main" for the editor's
  * start breakpoint, which has no file.
  * @g: the removal; @cmd, @n: the command.
+ * Return: 1, or 0 when jdb cannot be told the class.
  */
-static void e_d_jdb_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
+static int e_d_jdb_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
 {
  char cls[WPE_PATH_SIZE];
 
@@ -24178,39 +24333,44 @@ static void e_d_jdb_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
  {
   e_d_jdb_start_class(cls, sizeof cls);
   snprintf(cmd, n, E_D_GJ_CLEAR_IN_FMT, cls, e_get_start_symbol());
-  return;
+  return(1);
  }
  e_d_brk_jdb_class(g->file, cls, sizeof cls);
- snprintf(cmd, n, E_D_GJ_CLEAR_AT_FMT, cls, g->line);
+ return(e_d_place_verb(E_D_GJ_CLEAR_AT_FMT, E_D_SYNTAX_JDB, cls, g->line,
+                       cmd, n));
 }
 
 /**
  * e_d_jdb_start_brk_cmd - jdb's "stop in Class.main", the editor's start
  * breakpoint when the user has none of his own.
  * @cmd, @n: the command.
+ * Return: 1 (the start symbol is the user's own word, not a place).
  */
-static void e_d_jdb_start_brk_cmd(char *cmd, size_t n)
+static int e_d_jdb_start_brk_cmd(char *cmd, size_t n)
 {
  char cls[WPE_PATH_SIZE];
 
  e_d_jdb_start_class(cls, sizeof cls);
  snprintf(cmd, n, E_D_GJ_STOP_IN_FMT, cls, e_get_start_symbol());
+ return(1);
 }
 
 /**
  * e_d_jdb_cursor_brk_cmd - jdb's command that sets (@set 1) or clears Go
  * to cursor's own breakpoint, by the class of the file it was pressed in.
  * @cmd, @n: the command.
+ * Return: 1, or 0 when jdb cannot be told the class.
  */
-static void e_d_jdb_cursor_brk_cmd(int set, char *cmd, size_t n)
+static int e_d_jdb_cursor_brk_cmd(int set, char *cmd, size_t n)
 {
  char cls[WPE_PATH_SIZE];
 
  e_d_brk_jdb_class(e_d_cursor_brk.file, cls, sizeof cls);
  if (set)
-  snprintf(cmd, n, E_D_GJ_STOP_AT_FMT, cls, e_d_cursor_brk.line);
- else
-  snprintf(cmd, n, E_D_GJ_CLEAR_AT_FMT, cls, e_d_cursor_brk.line);
+  return(e_d_place_verb(E_D_GJ_STOP_AT_FMT, E_D_SYNTAX_JDB, cls,
+                        e_d_cursor_brk.line, cmd, n));
+ return(e_d_place_verb(E_D_GJ_CLEAR_AT_FMT, E_D_SYNTAX_JDB, cls,
+                       e_d_cursor_brk.line, cmd, n));
 }
 
 /* ---- where an answer ends, and the events in the middle of it ---- */
@@ -24775,8 +24935,7 @@ static int e_d_gj_cursor_clear_cmd(char *cmd, size_t n, void *ctx)
  if (!e_d_cursor_brk.set)
   return(0);
  e_d_cursor_brk.set = 0;
- e_d_jdb_cursor_brk_cmd(0, cmd, n);
- return(1);
+ return(e_d_jdb_cursor_brk_cmd(0, cmd, n));
 }
 
 /* step: the editor's start breakpoint goes at the first stop, by the
@@ -24790,8 +24949,7 @@ static int e_d_gj_start_clear_cmd(char *cmd, size_t n, void *ctx)
   return(0);
  memset(&start, 0, sizeof start);
  start.file = "";
- e_d_jdb_brk_remove_cmd(&start, cmd, n);
- return(1);
+ return(e_d_jdb_brk_remove_cmd(&start, cmd, n));
 }
 
 /* The answers of a stop the user is shown: the owed answers first, then
@@ -25266,10 +25424,12 @@ static const E_D_STEP e_d_jdb_go_steps[] =
  * e_d_a68g_brk_add_cmd - a68g's "breakpoint N" for list entry @i: a68g
  * debugs one source, so the line is all it is told.
  * @cmd, @n: the command.
+ * Return: 1 (it is told no file, so there is no name to refuse).
  */
-static void e_d_a68g_brk_add_cmd(int i, char *cmd, size_t n)
+static int e_d_a68g_brk_add_cmd(int i, char *cmd, size_t n)
 {
  snprintf(cmd, n, E_D_A68G_BREAK_FMT, e_d_ybrpts[i]);
+ return(1);
 }
 
 /**
@@ -25278,24 +25438,28 @@ static void e_d_a68g_brk_add_cmd(int i, char *cmd, size_t n)
  * the program there no more; the user's are set again after it
  * (e_d_ga68_tell_again).
  * @g: the removal (unused); @cmd, @n: the command.
+ * Return: 1.
  */
-static void e_d_a68g_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
+static int e_d_a68g_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
 {
  (void)g;
  snprintf(cmd, n, "%s", E_D_A68G_CLEAR_ALL);
+ return(1);
 }
 
 /**
  * e_d_a68g_cursor_brk_cmd - a68g's command that sets (@set 1) Go to
  * cursor's own breakpoint, or clears it with every other one.
  * @cmd, @n: the command.
+ * Return: 1.
  */
-static void e_d_a68g_cursor_brk_cmd(int set, char *cmd, size_t n)
+static int e_d_a68g_cursor_brk_cmd(int set, char *cmd, size_t n)
 {
  if (set)
   snprintf(cmd, n, E_D_A68G_BREAK_FMT, e_d_cursor_brk.line);
  else
   snprintf(cmd, n, "%s", E_D_A68G_CLEAR_ALL);
+ return(1);
 }
 
 /**
@@ -25365,8 +25529,7 @@ static int e_d_ga68_reset_cmd(char *cmd, size_t n, void *ctx)
  (void)ctx;
  if (e_d_brk_ngone <= 0)
   return(0);
- e_d_ga.be->brk_remove_cmd(&e_d_brk_gone[0], cmd, n);
- return(1);
+ return(e_d_ga.be->brk_remove_cmd(&e_d_brk_gone[0], cmd, n));
 }
 
 static int e_d_ga68_reset_answered(E_D_REQ_END how, E_D_ANSWER *ans,
@@ -25670,11 +25833,11 @@ static const E_D_STEP e_d_a68g_go_steps[] =
 #define E_D_SDB_DELETE_FMT    "%d d"
 #define E_D_SDB_START_BRK     "b"           /* at the current function's start */
 #define E_D_SDB_START_LINE    ':'           /* "breakpoint 1 at main:7" */
-#define E_D_DBX_BREAK_FMT     "stop at \"%s\":%d"
+#define E_D_DBX_BREAK_FMT     "stop at %s"       /* the place is e_d_cmd_place's */
 #define E_D_DBX_START_FMT     "stop in %s"
 #define E_D_DBX_DELETE_FMT    "delete %d"
-#define E_D_DBX_CLEAR_FMT     "clear \"%s\":%d"   /* every breakpoint on a line */
-#define E_D_XDB_BREAK_FMT     "b %s:%d"
+#define E_D_DBX_CLEAR_FMT     "clear %s"   /* every breakpoint on a line */
+#define E_D_XDB_BREAK_FMT     "b %s"
 #define E_D_XDB_START_FMT     "b %s"
 #define E_D_XDB_DELETE_FMT    "db %d"
 #define E_D_XDB_DELETE_ALL    "db *"
@@ -25855,21 +26018,29 @@ static void e_d_gsdb_forget(void)
  * the "e file" that makes it the current file, unless sdb has just answered
  * that one, whose turn is then over.
  * @cmd, @n: the command, when one is to go first.
- * Return: 1 when @cmd holds the "e file" to send now, 0 when the command
- * on the line goes now.
+ * Return: E_D_GSDB_FILE_NOW when @cmd holds the "e file" to send now,
+ * E_D_GSDB_FILE_DONE when the command on the line goes now, and
+ * E_D_GSDB_FILE_REFUSED when sdb cannot be told the file (the sentence is in
+ * e_d_place_why): no "e file" goes, so no "N b" follows it into whatever file
+ * sdb is in.
  */
+#define E_D_GSDB_FILE_NOW      1
+#define E_D_GSDB_FILE_DONE     0
+#define E_D_GSDB_FILE_REFUSED  (-1)
 static int e_d_gsdb_file_first(const char *file, char *cmd, size_t n)
 {
  if (e_d_gsdb.told && !strcmp(e_d_gsdb.file, file))
  {
   e_d_gsdb.told = 0;
-  return(0);
+  return(E_D_GSDB_FILE_DONE);
  }
+ if (!e_d_place_verb(E_D_SDB_FILE_FMT, E_D_SYNTAX_SDB, file,
+                     E_D_PLACE_NO_LINE, cmd, n))
+  return(E_D_GSDB_FILE_REFUSED);
  snprintf(e_d_gsdb.file, sizeof e_d_gsdb.file, "%s", file);
  e_d_gsdb.asked = 1;
  e_d_gsdb.told = 0;
- snprintf(cmd, n, E_D_SDB_FILE_FMT, file);
- return(1);
+ return(E_D_GSDB_FILE_NOW);
 }
 
 /**
@@ -25903,42 +26074,58 @@ static const char *e_d_gsdb_gone_file(const E_D_BRK_GONE *g)
  * e_d_sdb_brk_add_cmd - sdb's "N b" for list entry @i, once sdb has been
  * told its file.
  * @cmd, @n: the command.
+ * Return: 1 (the file was told by "e file", which is the one that is
+ * refused).
  */
-static void e_d_sdb_brk_add_cmd(int i, char *cmd, size_t n)
+static int e_d_sdb_brk_add_cmd(int i, char *cmd, size_t n)
 {
  snprintf(cmd, n, E_D_SDB_BREAK_FMT, e_d_ybrpts[i]);
+ return(1);
 }
 
 /**
  * e_d_sdb_brk_remove_cmd - sdb's "N d" for a breakpoint the list no longer
  * has, once sdb has been told its file: sdb takes it off by its line.
  * @g: the removal; @cmd, @n: the command.
+ * Return: 1.
  */
-static void e_d_sdb_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
+static int e_d_sdb_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
 {
  snprintf(cmd, n, E_D_SDB_DELETE_FMT, g->line);
+ return(1);
 }
 
 /**
  * e_d_sdb_cursor_brk_cmd - sdb's command that sets (@set 1) or clears Go to
  * cursor's own breakpoint, once sdb has been told its file.
  * @cmd, @n: the command.
+ * Return: 1, or 0 when sdb cannot be told the file Go to cursor is in: the
+ * check is made here as well, so the program is not resumed past a cursor
+ * whose "e file" would be refused.
  */
-static void e_d_sdb_cursor_brk_cmd(int set, char *cmd, size_t n)
+static int e_d_sdb_cursor_brk_cmd(int set, char *cmd, size_t n)
 {
+ char probe[E_D_REQ_CMD_MAX];
+
+ if (set && !e_d_place_of(E_D_SYNTAX_SDB, e_d_cursor_brk.file,
+                          E_D_PLACE_NO_LINE, probe, sizeof probe))
+  return(0);
  if (set)
   snprintf(cmd, n, E_D_SDB_BREAK_FMT, e_d_cursor_brk.line);
  else
   snprintf(cmd, n, E_D_SDB_DELETE_FMT, e_d_cursor_brk.line);
+ return(1);
 }
 
 /**
  * e_d_dbx_brk_add_cmd - dbx's stop at "file":line for list entry @i.
  * @cmd, @n: the command.
+ * Return: 1, or 0 when dbx cannot be told the file.
  */
-static void e_d_dbx_brk_add_cmd(int i, char *cmd, size_t n)
+static int e_d_dbx_brk_add_cmd(int i, char *cmd, size_t n)
 {
- snprintf(cmd, n, E_D_DBX_BREAK_FMT, e_d_sbrpts[i], e_d_ybrpts[i]);
+ return(e_d_place_verb(E_D_DBX_BREAK_FMT, E_D_SYNTAX_DBX, e_d_sbrpts[i],
+                       e_d_ybrpts[i], cmd, n));
 }
 
 /**
@@ -25946,46 +26133,53 @@ static void e_d_dbx_brk_add_cmd(int i, char *cmd, size_t n)
  * list no longer has: "delete N" by the number dbx gave it, or clear
  * "file":line for one whose number was never read.
  * @g: the removal; @cmd, @n: the command.
+ * Return: 1, or 0 when dbx cannot be told the file.
  */
-static void e_d_dbx_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
+static int e_d_dbx_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
 {
  if (g->id == E_D_GB_ID_UNKNOWN)
-  snprintf(cmd, n, E_D_DBX_CLEAR_FMT, g->file, g->line);
- else
-  snprintf(cmd, n, E_D_DBX_DELETE_FMT, g->id);
+  return(e_d_place_verb(E_D_DBX_CLEAR_FMT, E_D_SYNTAX_DBX, g->file, g->line,
+                        cmd, n));
+ snprintf(cmd, n, E_D_DBX_DELETE_FMT, g->id);
+ return(1);
 }
 
 /**
  * e_d_dbx_start_brk_cmd - dbx's breakpoint on the program's start symbol,
  * for a first run when the user has none of his own.
  * @cmd, @n: the command.
+ * Return: 1 (the symbol is the user's own word, not a place).
  */
-static void e_d_dbx_start_brk_cmd(char *cmd, size_t n)
+static int e_d_dbx_start_brk_cmd(char *cmd, size_t n)
 {
  snprintf(cmd, n, E_D_DBX_START_FMT, e_get_start_symbol());
+ return(1);
 }
 
 /**
  * e_d_dbx_cursor_brk_cmd - dbx's command that sets (@set 1) or clears Go to
  * cursor's own breakpoint.
  * @cmd, @n: the command.
+ * Return: 1, or 0 when dbx cannot be told the file.
  */
-static void e_d_dbx_cursor_brk_cmd(int set, char *cmd, size_t n)
+static int e_d_dbx_cursor_brk_cmd(int set, char *cmd, size_t n)
 {
  if (set)
-  snprintf(cmd, n, E_D_DBX_BREAK_FMT, e_d_cursor_brk.file,
-           e_d_cursor_brk.line);
- else
-  snprintf(cmd, n, E_D_DBX_DELETE_FMT, e_d_cursor_brk.id);
+  return(e_d_place_verb(E_D_DBX_BREAK_FMT, E_D_SYNTAX_DBX,
+                        e_d_cursor_brk.file, e_d_cursor_brk.line, cmd, n));
+ snprintf(cmd, n, E_D_DBX_DELETE_FMT, e_d_cursor_brk.id);
+ return(1);
 }
 
 /**
  * e_d_xdb_brk_add_cmd - xdb's "b file:line" for list entry @i.
  * @cmd, @n: the command.
+ * Return: 1, or 0 when xdb cannot be told the file.
  */
-static void e_d_xdb_brk_add_cmd(int i, char *cmd, size_t n)
+static int e_d_xdb_brk_add_cmd(int i, char *cmd, size_t n)
 {
- snprintf(cmd, n, E_D_XDB_BREAK_FMT, e_d_sbrpts[i], e_d_ybrpts[i]);
+ return(e_d_place_verb(E_D_XDB_BREAK_FMT, E_D_SYNTAX_XDB, e_d_sbrpts[i],
+                       e_d_ybrpts[i], cmd, n));
 }
 
 /**
@@ -25994,36 +26188,41 @@ static void e_d_xdb_brk_add_cmd(int i, char *cmd, size_t n)
  * only by its number, so one whose number was never read goes with all the
  * others ("db *"), and the user's are set again (e_d_gx_remove_answered).
  * @g: the removal; @cmd, @n: the command.
+ * Return: 1 (it names a number or nothing, never a file).
  */
-static void e_d_xdb_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
+static int e_d_xdb_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
 {
  if (g->id == E_D_GB_ID_UNKNOWN)
   snprintf(cmd, n, "%s", E_D_XDB_DELETE_ALL);
  else
   snprintf(cmd, n, E_D_XDB_DELETE_FMT, g->id);
+ return(1);
 }
 
 /**
  * e_d_xdb_start_brk_cmd - xdb's breakpoint on the program's start symbol.
  * @cmd, @n: the command.
+ * Return: 1 (the symbol is the user's own word, not a place).
  */
-static void e_d_xdb_start_brk_cmd(char *cmd, size_t n)
+static int e_d_xdb_start_brk_cmd(char *cmd, size_t n)
 {
  snprintf(cmd, n, E_D_XDB_START_FMT, e_get_start_symbol());
+ return(1);
 }
 
 /**
  * e_d_xdb_cursor_brk_cmd - xdb's command that sets (@set 1) or clears Go to
  * cursor's own breakpoint.
  * @cmd, @n: the command.
+ * Return: 1, or 0 when xdb cannot be told the file.
  */
-static void e_d_xdb_cursor_brk_cmd(int set, char *cmd, size_t n)
+static int e_d_xdb_cursor_brk_cmd(int set, char *cmd, size_t n)
 {
  if (set)
-  snprintf(cmd, n, E_D_XDB_BREAK_FMT, e_d_cursor_brk.file,
-           e_d_cursor_brk.line);
- else
-  snprintf(cmd, n, E_D_XDB_DELETE_FMT, e_d_cursor_brk.id);
+  return(e_d_place_verb(E_D_XDB_BREAK_FMT, E_D_SYNTAX_XDB,
+                        e_d_cursor_brk.file, e_d_cursor_brk.line, cmd, n));
+ snprintf(cmd, n, E_D_XDB_DELETE_FMT, e_d_cursor_brk.id);
+ return(1);
 }
 
 /**
@@ -26123,12 +26322,19 @@ static void e_d_gsdb_brk_verdict(int i, int id, const E_D_ANSWER *ans)
 static int e_d_gsdb_add_cmd(char *cmd, size_t n, void *ctx)
 {
  int i = e_d_gb_next_unsent();
+ int first;
 
- if (i < 0)
-  return(0);
- if (e_d_gsdb_file_first(e_d_sbrpts[i], cmd, n))
-  return(1);
- return(e_d_gb_add_cmd(cmd, n, ctx));
+ while (i >= 0)
+ {
+  first = e_d_gsdb_file_first(e_d_sbrpts[i], cmd, n);
+  if (first == E_D_GSDB_FILE_NOW)
+   return(1);
+  if (first == E_D_GSDB_FILE_DONE)
+   return(e_d_gb_add_cmd(cmd, n, ctx));
+  e_d_gb_refuse_entry(i, e_d_place_why);   /* no "e file", so no "N b" */
+  i = e_d_gb_next_unsent();
+ }
+ return(0);
 }
 
 static int e_d_gsdb_add_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
@@ -26177,11 +26383,19 @@ static int e_d_gsdb_add_failed(const E_D_STEP_END *end, void *ctx)
 
 static int e_d_gsdb_remove_cmd(char *cmd, size_t n, void *ctx)
 {
- if (e_d_brk_ngone <= 0)
-  return(0);
- if (e_d_gsdb_file_first(e_d_gsdb_gone_file(&e_d_brk_gone[0]), cmd, n))
-  return(1);
- return(e_d_gb_remove_cmd(cmd, n, ctx));
+ int first;
+
+ while (e_d_brk_ngone > 0)
+ {
+  first = e_d_gsdb_file_first(e_d_gsdb_gone_file(&e_d_brk_gone[0]), cmd, n);
+  if (first == E_D_GSDB_FILE_NOW)
+   return(1);
+  if (first == E_D_GSDB_FILE_DONE)
+   return(e_d_gb_remove_cmd(cmd, n, ctx));
+  e_d_gb_removing_id = e_d_brk_gone[0].id;
+  e_d_gb_remove_unnamed();    /* it was refused when set: sdb holds none */
+ }
+ return(0);
 }
 
 static int e_d_gsdb_remove_answered(E_D_REQ_END how, E_D_ANSWER *ans,
@@ -26199,11 +26413,18 @@ static int e_d_gsdb_remove_answered(E_D_REQ_END how, E_D_ANSWER *ans,
 static int e_d_gsdb_start_cmd(char *cmd, size_t n, void *ctx)
 {
  E_D_GA_GO *go = ctx;
+ int first;
 
  if (go->how != E_D_GO_START || e_d_gg_start_entry() < 0)
   return(0);
- if (e_d_gsdb_file_first(e_get_start_symbol(), cmd, n))
+ first = e_d_gsdb_file_first(e_get_start_symbol(), cmd, n);
+ if (first == E_D_GSDB_FILE_NOW)
   return(1);
+ if (first == E_D_GSDB_FILE_REFUSED)
+ {
+  e_d_ga_notice(e_d_place_why, NULL);   /* nothing is sent for the start */
+  return(0);
+ }
  snprintf(cmd, n, "%s", E_D_SDB_START_BRK);
  return(1);
 }
@@ -26265,10 +26486,18 @@ static int e_d_gc_cursor_set_answered(E_D_REQ_END how, E_D_ANSWER *ans,
 
 static int e_d_gsdb_cursor_set_cmd(char *cmd, size_t n, void *ctx)
 {
+ int first;
+
  if (!e_d_cursor_brk.wanted)
   return(0);
- if (e_d_gsdb_file_first(e_d_cursor_brk.file, cmd, n))
+ first = e_d_gsdb_file_first(e_d_cursor_brk.file, cmd, n);
+ if (first == E_D_GSDB_FILE_NOW)
   return(1);
+ if (first == E_D_GSDB_FILE_REFUSED)
+ {
+  e_d_cursor_brk.wanted = 0;
+  return(E_D_STEP_CMD_STOP);       /* no "e file", so no "N b" */
+ }
  return(e_d_ga_cursor_set_cmd(cmd, n, ctx));
 }
 
@@ -26296,8 +26525,7 @@ static int e_d_gx_remove_cmd(char *cmd, size_t n, void *ctx)
  if (e_d_brk_gone[0].id != E_D_GB_ID_UNKNOWN)
   return(e_d_gb_remove_cmd(cmd, n, ctx));
  e_d_gx_clearing_all = 1;
- e_d_ga.be->brk_remove_cmd(&e_d_brk_gone[0], cmd, n);
- return(1);
+ return(e_d_ga.be->brk_remove_cmd(&e_d_brk_gone[0], cmd, n));
 }
 
 static int e_d_gx_remove_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
@@ -27047,7 +27275,7 @@ static const E_D_CLI *e_d_cli_of(int type)
 #define E_D_GDBMI_ROW_WIDTH   "-gdb-set width 0"
 #define E_D_GDBMI_PAGE_HEIGHT "-gdb-set height 0"
 #define E_D_GDBMI_TTY_FMT     "-inferior-tty-set %s"
-#define E_D_GDBMI_BREAK_FMT   "-break-insert \"%s:%d\""
+#define E_D_GDBMI_BREAK_FMT   "-break-insert \"%s\""   /* the place is e_d_cmd_place's */
 #define E_D_GDBMI_BREAK_AT    "-break-insert \"%s\""
 #define E_D_GDBMI_DELETE_FMT  "-break-delete %d"
 /* The innermost frames only, as many as the session keeps: a deep
@@ -27315,26 +27543,29 @@ static int e_d_gm_refused_words(const E_D_ANSWER *ans, char *words, size_t n)
 /**
  * e_d_gm_brk_add_cmd - -break-insert for list entry @i.  Without -f: a
  * place gdb cannot find is refused with gdb's reason, as under the line
- * interface, and not kept pending in silence.
+ * interface, and not kept pending in silence.  The place is written for
+ * the inside of an MI string, so gdb reads the name whole.
+ * Return: 1, or 0 when gdb cannot be told the file.
  */
-static void e_d_gm_brk_add_cmd(int i, char *cmd, size_t n)
+static int e_d_gm_brk_add_cmd(int i, char *cmd, size_t n)
 {
- char file[E_D_GDBMI_QUOTED_MAX];
-
- e_d_gdbmi_quote(file, sizeof file, e_d_sbrpts[i]);
- snprintf(cmd, n, E_D_GDBMI_BREAK_FMT, file, e_d_ybrpts[i]);
+ return(e_d_place_verb(E_D_GDBMI_BREAK_FMT, E_D_SYNTAX_GDB_MI, e_d_sbrpts[i],
+                       e_d_ybrpts[i], cmd, n));
 }
 
 /**
  * e_d_gm_brk_remove_cmd - -break-delete by the number gdb gave it, or the
- * console's clear by place for one whose number was never read.
+ * console's clear by place for one whose number was never read (console
+ * text: the transport quotes it once, so the place is the line interface's).
+ * Return: 1, or 0 when gdb cannot be told the file.
  */
-static void e_d_gm_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
+static int e_d_gm_brk_remove_cmd(const E_D_BRK_GONE *g, char *cmd, size_t n)
 {
  if (g->id == E_D_GB_ID_UNKNOWN)
-  snprintf(cmd, n, E_D_GDB_CLEAR_FMT, g->file, g->line);
- else
-  snprintf(cmd, n, E_D_GDBMI_DELETE_FMT, g->id);
+  return(e_d_place_verb(E_D_GDB_CLEAR_FMT, E_D_SYNTAX_GDB, g->file, g->line,
+                        cmd, n));
+ snprintf(cmd, n, E_D_GDBMI_DELETE_FMT, g->id);
+ return(1);
 }
 
 /**
@@ -27389,19 +27620,19 @@ static void e_d_gm_brk_verdict(int i, int id, const E_D_ANSWER *ans)
 /**
  * e_d_gm_start_brk_cmd - The breakpoint that stops the first run at the
  * program's start, as e_d_gdb_start_break places it.
+ * Return: 1, or 0 when gdb cannot be told the source file's name.
  */
-static void e_d_gm_start_brk_cmd(char *cmd, size_t n)
+static int e_d_gm_start_brk_cmd(char *cmd, size_t n)
 {
  const char *sym = e_get_start_symbol();
- char where[WPE_PATH_SIZE];
  char quoted[E_D_GDBMI_QUOTED_MAX];
 
  if (sym && !strcmp(sym, GA68_ENTRY_SYMBOL) && e_d_file[0])
-  snprintf(where, sizeof where, "%s:1", e_d_file);
- else
-  snprintf(where, sizeof where, "%s", sym ? sym : "");
- e_d_gdbmi_quote(quoted, sizeof quoted, where);
+  return(e_d_place_verb(E_D_GDBMI_BREAK_AT, E_D_SYNTAX_GDB_MI, e_d_file, 1,
+                        cmd, n));
+ e_d_gdbmi_quote(quoted, sizeof quoted, sym ? sym : "");
  snprintf(cmd, n, E_D_GDBMI_BREAK_AT, quoted);
+ return(1);
 }
 
 /* ---- the set-up after the banner ---- */
@@ -28481,6 +28712,7 @@ static const E_D_GA_BACKEND e_d_ga_gdbmi_backend =
  NULL,
  0,
  1,
+ E_D_SYNTAX_GDB_MI,
  e_d_gm_brk_add_cmd,
  e_d_gm_brk_remove_cmd,
  e_d_gm_brk_set_id,
@@ -28521,6 +28753,7 @@ static const E_D_GA_BACKEND e_d_ga_gdb_backend =
  E_D_GDB_SETTLE_MARK,
  1,
  1,
+ E_D_SYNTAX_GDB,
  e_d_gdb_brk_add_cmd,
  e_d_gdb_brk_remove_cmd,
  e_d_gdb_brk_set_id,
@@ -28561,6 +28794,7 @@ static const E_D_GA_BACKEND e_d_ga_pdb_backend =
  E_D_PDB_SETTLE_MARK,
  0,
  0,
+ E_D_SYNTAX_PDB,
  e_d_pdb_brk_add_cmd,
  e_d_pdb_brk_remove_cmd,
  e_d_place_brk_set_id,
@@ -28604,6 +28838,7 @@ static const E_D_GA_BACKEND e_d_ga_jdb_backend =
  E_D_JDB_SETTLE_MARK,
  0,
  0,
+ E_D_SYNTAX_JDB,
  e_d_jdb_brk_add_cmd,
  e_d_jdb_brk_remove_cmd,
  e_d_place_brk_set_id,
@@ -28647,6 +28882,7 @@ static const E_D_GA_BACKEND e_d_ga_a68g_backend =
  E_D_A68G_SETTLE_MARK,
  0,
  0,
+ E_D_SYNTAX_NONE,
  e_d_a68g_brk_add_cmd,
  e_d_a68g_brk_remove_cmd,
  e_d_place_brk_set_id,
@@ -28692,6 +28928,7 @@ static const E_D_GA_BACKEND e_d_ga_sdb_backend =
  E_D_CLI_SETTLE_MARK,
  1,
  0,
+ E_D_SYNTAX_SDB,
  e_d_sdb_brk_add_cmd,
  e_d_sdb_brk_remove_cmd,
  e_d_gsdb_brk_set_id,
@@ -28732,6 +28969,7 @@ static const E_D_GA_BACKEND e_d_ga_dbx_backend =
  E_D_CLI_SETTLE_MARK,
  1,
  0,
+ E_D_SYNTAX_DBX,
  e_d_dbx_brk_add_cmd,
  e_d_dbx_brk_remove_cmd,
  e_d_gc_brk_set_id,
@@ -28772,6 +29010,7 @@ static const E_D_GA_BACKEND e_d_ga_xdb_backend =
  E_D_CLI_SETTLE_MARK,
  1,
  0,
+ E_D_SYNTAX_XDB,
  e_d_xdb_brk_add_cmd,
  e_d_xdb_brk_remove_cmd,
  e_d_gc_brk_set_id,
