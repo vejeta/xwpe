@@ -263,7 +263,7 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Install build dependencies
-        timeout-minutes: 10
+        timeout-minutes: 25
         run: |
           dnf install -y \
             gcc make autoconf automake libtool pkgconfig texinfo \

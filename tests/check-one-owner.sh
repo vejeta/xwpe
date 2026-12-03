@@ -257,15 +257,15 @@ EOF
 # in a display is a counted line of the allow file with its reason.
 
 # normalise: the name as the source spells it.  One leading "_" (Mach-O),
-# a "$..." suffix (macOS versioned names), "@..." (versioned ELF), and the
-# fortified "__poll_chk" form.  Reads imports on stdin, prints names.
+# a "$..." suffix (macOS versioned names) and "@..." (versioned ELF).  The
+# fortified "__poll_chk" form is folded to "poll" by nm_undefined_names in
+# tests/objsyms.sh.  Reads imports on stdin, prints names.
 normalise() {
   nm_undefined_names | awk '
     {
       n = $0
       sub(/@.*/, "", n)
       sub(/\$.*/, "", n)
-      if (n ~ /^__.*_chk$/) { sub(/^__/, "", n); sub(/_chk$/, "", n) }
       print n
       if (n ~ /^_/) { m = n; sub(/^_/, "", m); print m }
     }'

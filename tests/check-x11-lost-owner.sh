@@ -104,6 +104,7 @@ SRCDIR=${srcdir:-.}
 NMTOOL=${NM:-nm}
 OBJECTS=
 HERE=$(dirname "$0")
+. "$HERE/objsyms.sh"
 BAD=1
 SKIP=77
 
@@ -1028,7 +1029,7 @@ fi
 for obj in $OBJECTS; do
   [ -f "$obj" ] || continue
   src=$(basename "$obj" .o).c
-  "$NMTOOL" -u "$obj" 2>/dev/null | awk '{ print $NF }' |
+  "$NMTOOL" -u "$obj" 2>/dev/null | nm_undefined_names |
     grep -E '^(X[A-Z]|Xft|XRender|cairo_|pango_cairo_)' | sort -u > "$WORK/sym-$src"
   [ -s "$WORK/sym-$src" ] || continue
   awk -v src="$src" -v obj="$obj" -v symfile="$WORK/sym-$src" '

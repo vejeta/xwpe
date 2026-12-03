@@ -14,7 +14,12 @@
 #   nm_undefined_names < output of nm -u
 #
 # Prints one symbol per line, as nm spelt it (versions are the caller's to
-# strip).  A "file.o:" header line is skipped.
+# strip).  A "file.o:" header line is skipped.  A fortified import
+# (__realpath_chk, which -D_FORTIFY_SOURCE=2 makes the compiler call in place
+# of realpath) is printed as nm spelt it and then once more as the call the C
+# source makes (realpath), so a check that looks for the call finds it under
+# the distribution hardening flags.  The "_2" spellings (__open_2) are not
+# folded: nothing in the tree asks for them by the plain name.
 #
 #   nm_undefined_source_names < output of nm -u
 #
@@ -82,8 +87,17 @@ function objsyms_section_kind(s) {
 nm_undefined_names() {
   awk '
     /:$/ { next }
-    NF == 1 { print $1; next }
-    NF >= 2 && $(NF-1) == "U" { print $NF }'
+    NF == 1 { emit($1); next }
+    NF >= 2 && $(NF-1) == "U" { emit($NF) }
+    function emit(n,   p) {
+      print n
+      if (n ~ /^__[A-Za-z0-9_]+_chk(@.*)?$/) {
+        p = n
+        sub(/^__/, "", p)
+        sub(/_chk(@.*)?$/, "", p)
+        print p
+      }
+    }'
 }
 
 nm_undefined_source_names() {

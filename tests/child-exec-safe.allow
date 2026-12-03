@@ -76,4 +76,4 @@ environ|RUNTIME|the C library's variable: an assistant child's environment, buil
 __memcpy_chk|SAFE|memcpy with a length check against the destination's size, under _FORTIFY_SOURCE|optional
 __open_2|SAFE|open with a check that no mode was needed, under _FORTIFY_SOURCE|optional
 errno_location|RUNTIME|the address of the thread's errno (spelt __errno_location on glibc and musl, __error on FreeBSD and macOS, __errno on OpenBSD and NetBSD): reads thread-local storage, takes no lock
-__stack_chk_fail|RUNTIME|ends the process on a smashed stack, which is what a child that cannot trust its stack must do|defined(__SSP_STRONG__) + defined(__SSP_ALL__) > 0
+__stack_chk_fail|RUNTIME|ends the process on a smashed stack, which is what a child that cannot trust its stack must do|defined(__SSP__) + defined(__SSP_STRONG__) + defined(__SSP_ALL__) > 0
