@@ -1884,6 +1884,7 @@ static size_t facts_add(char *buf, size_t at, const char *origin, const char *ke
 	return at;
 }
 
+/* @scenario SC-ai-contain-128 */
 /* @scenario SC-ai-contain-r5-facts-c: replaces the old reading of a config by the editor itself.
    Old SC-ai-contain-128 asserted: an include by ".." names the workspace's file folded (here: the
    include is a place git reads), an inactive include is offered (here: read as a place too), a quoted

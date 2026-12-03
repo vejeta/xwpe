@@ -1,6 +1,7 @@
 /* Unit test: the rows of the question box (we_ai_box.c).  No screen, no keyboard.
  *
  * @scenario SC-ai-contain-d185-box
+ * @scenario SC-ai-contain-d185-box-c
  * What it pins: a long line is wrapped and never cut, a wide character is not split at the edge, a
  * control byte and an invalid byte are made visible, a source line is shown only when every one of its
  * rows has been painted (on one page or on two), a new layout keeps a shown line and forgets the rows of
