@@ -13,9 +13,10 @@ The wayland twin runs this same body.
 """
 import pytest
 
-from conftest import _sleep
+from conftest import changed_pixels, wait_for
 
-SETTLE_S = 1.5
+PAINT_WAIT_S = 20           # a key's effect, or a frame that has stopped changing
+SAVE_WAIT_S = 20            # the saved file holding the replaced text
 NAME_BYTES = 200            # a name over the 127 the old buffers held
 NAME_MAX_BYTES = 255        # the longest name the system allows
 ENTRY_BYTES = 120           # typed into a field that is 128 wide
@@ -32,6 +33,49 @@ TREE_SESSION = {"XWPE_TEST_FILE": TREE_NAME + "/s1/s2/s3/s4/t.c",
 
 def _alive(xwpe, what):
     assert xwpe.proc.poll() is None, "xwpe died: " + what
+
+
+def _frame_is_still(xwpe):
+    """An event for wait_for: the screen, once two looks in a row are equal.
+
+    The editor draws a dialog or a list over more than one frame; a row that
+    types into it as soon as the first pixel changed types into a half-drawn
+    dialog.  Returns the still frame (true) or None while it moves."""
+    seen = []
+
+    def look():
+        frame = xwpe.screenshot()
+        if seen and changed_pixels(seen[-1], frame) == 0:
+            return frame
+        seen.append(frame)
+        return None
+    return look
+
+
+def _settled(xwpe, what):
+    """Wait until the editor has painted and stopped changing; return the frame."""
+    return wait_for(_frame_is_still(xwpe), what + ": a still frame", PAINT_WAIT_S)
+
+
+def _after(xwpe, what, send):
+    """Run send(), which presses the keys, then wait for the screen to change
+    because of them and to stop changing; return the still frame.
+
+    The row goes on as soon as the editor has drawn the effect of the key, at
+    any speed of the machine, instead of after a delay chosen for one."""
+    before = xwpe.screenshot()
+    send()
+    wait_for(lambda: changed_pixels(before, xwpe.screenshot()) > 0 or None,
+             what + ": the screen changing", PAINT_WAIT_S)
+    return _settled(xwpe, what)
+
+
+def _read_saved(xwpe):
+    """The saved text, or "" while the file is not there yet."""
+    try:
+        return xwpe.saved_text()
+    except OSError:
+        return ""
 
 
 @pytest.fixture
@@ -54,10 +98,10 @@ def tree_folder(tmp_path):
 # @scenario SC-path-buffers-01x
 def test_x11_file_manager_opens_a_file_with_a_long_name(long_named_file, xwpe):
     """F3, Enter, Enter on a file whose name is 255 bytes opens it."""
-    _sleep(SETTLE_S)
-    xwpe.key("F3", delay=1.5)
-    xwpe.key("Return", delay=1.0)
-    xwpe.key("Return", delay=2.5)
+    _settled(xwpe, "start")
+    _after(xwpe, "F3 opens the file manager", lambda: xwpe.key("F3"))
+    _after(xwpe, "Return in the file manager", lambda: xwpe.key("Return"))
+    _after(xwpe, "Return opens the file", lambda: xwpe.key("Return"))
     _alive(xwpe, "F3, Enter, Enter on a 255-byte name")
 
 
@@ -65,8 +109,8 @@ def test_x11_file_manager_opens_a_file_with_a_long_name(long_named_file, xwpe):
 @pytest.mark.parametrize("xwpe", [TREE_SESSION], indirect=True)
 def test_x11_file_manager_draws_a_tree_with_a_long_folder_name(tree_folder, xwpe):
     """F3 in a folder four levels under a 250-byte name draws its tree."""
-    _sleep(SETTLE_S)
-    xwpe.key("F3", delay=3.0)
+    _settled(xwpe, "start")
+    _after(xwpe, "F3 draws the tree", lambda: xwpe.key("F3"))
     _alive(xwpe, "F3 under a 250-byte folder name")
 
 
@@ -74,24 +118,31 @@ def test_x11_file_manager_draws_a_tree_with_a_long_folder_name(tree_folder, xwpe
 @pytest.mark.parametrize("xwpe", [SHDEF_SESSION], indirect=True)
 def test_x11_show_definition_in_a_window_with_a_long_name(xwpe):
     """Ctrl-O S on a symbol in a window whose name is 200 bytes."""
-    _sleep(SETTLE_S)
-    xwpe.key("ctrl+o", delay=0.6)
-    xwpe.key("s", delay=1.2)
-    xwpe.type("ZZ", delay=0.6)
-    xwpe.key("Return", delay=2.5)
+    _settled(xwpe, "start")
+    # Ctrl-O is a prefix: nothing is drawn until the letter after it.
+    _after(xwpe, "Ctrl-O s opens Show Definition",
+           lambda: xwpe.key("ctrl+o", "s"))
+    _after(xwpe, "ZZ typed", lambda: xwpe.type("ZZ"))
+    _after(xwpe, "Return shows the definition", lambda: xwpe.key("Return"))
     _alive(xwpe, "Show Definition in a 200-byte window")
 
 
 # @scenario SC-path-buffers-07x
 def test_x11_find_file_field_takes_what_was_typed(xwpe):
     """File > Find with 120 bytes in File:, then the dialog again."""
-    _sleep(SETTLE_S)
-    xwpe.menu("f", "f", delay=1.2)
-    xwpe.type("q" * ENTRY_BYTES, delay=1.0)
-    xwpe.key("Return", delay=2.5)
+    _settled(xwpe, "start")
+    _after(xwpe, "File > Find opens", lambda: xwpe.menu("f", "f"))
+    _after(xwpe, "the long entry typed", lambda: xwpe.type("q" * ENTRY_BYTES))
+    _after(xwpe, "Return runs the find", lambda: xwpe.key("Return"))
     _alive(xwpe, "File > Find with %d bytes in File:" % ENTRY_BYTES)
-    xwpe.key("Escape", delay=1.0)
-    xwpe.menu("f", "f", delay=1.5)
+    # The run's dialog has closed by itself, so Escape has nothing to change:
+    # it only has to leave the editor with no dialog and a still screen.
+    xwpe.key("Escape")
+    _settled(xwpe, "Escape")
+    # The find's result window is on screen and keeps it as it is: the menu
+    # draws nothing new, so the row asks only that the screen is still.
+    xwpe.menu("f", "f")
+    _settled(xwpe, "File > Find again")
     _alive(xwpe, "File > Find opened again")
 
 
@@ -101,15 +152,18 @@ def test_x11_replace_changes_all_of_a_wide_search_text(xwpe):
     """Replace with 110 bytes in Text to Find and a short New Text, Change
     All: the search text read as 80 bytes plus the New Text before."""
     target = "a" * WIDE_TEXT_BYTES
-    _sleep(SETTLE_S)
-    xwpe.menu("s", "r", delay=1.2)
-    xwpe.type(target, delay=1.0)
-    xwpe.key("alt+n", delay=0.5)
-    xwpe.type("NEW", delay=0.5)
-    xwpe.key("alt+p", delay=0.5)
-    xwpe.key("alt+a", delay=2.0)
-    xwpe.key("Return", delay=1.0)
+    _settled(xwpe, "start")
+    _after(xwpe, "Replace opens", lambda: xwpe.menu("s", "r"))
+    _after(xwpe, "the search text typed", lambda: xwpe.type(target))
+    _after(xwpe, "alt+n moves to New Text", lambda: xwpe.key("alt+n"))
+    _after(xwpe, "NEW typed", lambda: xwpe.type("NEW"))
+    _after(xwpe, "alt+p moves to Change All", lambda: xwpe.key("alt+p"))
+    _after(xwpe, "alt+a changes all", lambda: xwpe.key("alt+a"))
+    _after(xwpe, "Return closes the report", lambda: xwpe.key("Return"))
     xwpe.save()
+    wait_for(lambda: _read_saved(xwpe).startswith("NEW"),
+             "the saved file holding the replaced text", SAVE_WAIT_S,
+             state_fn=lambda: _read_saved(xwpe)[:200])
     _alive(xwpe, "Replace with %d bytes" % WIDE_TEXT_BYTES)
     saved = xwpe.saved_text().strip()
     # The synthetic keyboard under a compositor sometimes drops a typed
