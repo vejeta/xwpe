@@ -1927,6 +1927,18 @@ int WpeReadProgramming(ECNT *cn, char *section, char *option, char *value)
   e_ai_tool_timeout = wpe_ai_tool_timeout_from_text(value);
  } else if (WpeStrccmp("AIAnswerTimeout", option) == 0) {
   e_ai_answer_timeout = wpe_ai_answer_timeout_from_text(value);
+ } else if (WpeStrccmp("AIStallLimit", option) == 0) {
+  e_ai_stall_limit = wpe_ai_stall_limit_from_text(value);
+ } else if (WpeStrccmp("AIContextTokens", option) == 0) {
+  e_ai_context_tokens = wpe_ai_tokens_from_text(value, 0);
+ } else if (WpeStrccmp("AIMaxOutputTokens", option) == 0) {
+  e_ai_max_output = wpe_ai_tokens_from_text(value, WPE_AI_OUTPUT_DEFAULT);
+ } else if (WpeStrccmp("AIKeepAlive", option) == 0) {
+  free(e_ai_keep_alive);
+  e_ai_keep_alive = (value && *value) ? WpeStrdup(value) : NULL;
+ } else if (WpeStrccmp("AITemperature", option) == 0) {
+  free(e_ai_temperature);
+  e_ai_temperature = (value && *value) ? WpeStrdup(value) : NULL;
  } else if (WpeStrccmp("AIProjectInstructions", option) == 0) {
   e_ai_project_scope = wpe_ai_project_scope_from_name(value);
  } else if (WpeStrccmp("AIProjectInstructionsMax", option) == 0) {
@@ -1990,6 +2002,20 @@ int WpeWriteProgramming(ECNT *cn, char *section, FILE *opt_file)
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_ANSWER_TIMEOUT) != WPE_AI_ANSWER_TIMEOUT_DEFAULT)
   fprintf(opt_file, "AIAnswerTimeout : %d\n",
           wpe_ai_cfg_int_to_save(WPE_AI_CFG_ANSWER_TIMEOUT));
+ /* The wait between bytes of a reply that has begun: written only when set. */
+ if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_LIMIT) != WPE_AI_STALL_DEFAULT)
+  fprintf(opt_file, "AIStallLimit : %d\n",
+          wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_LIMIT));
+ /* The window, the reply's room, the keep-alive and the temperature follow the
+    same rule: written only when the user set them. */
+ if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_CONTEXT_TOKENS) > 0)
+  fprintf(opt_file, "AIContextTokens : %d\n", wpe_ai_cfg_int_to_save(WPE_AI_CFG_CONTEXT_TOKENS));
+ if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_MAX_OUTPUT) != WPE_AI_OUTPUT_DEFAULT)
+  fprintf(opt_file, "AIMaxOutputTokens : %d\n", wpe_ai_cfg_int_to_save(WPE_AI_CFG_MAX_OUTPUT));
+ if (*wpe_ai_cfg_str_to_save(WPE_AI_CFG_KEEP_ALIVE))
+  fprintf(opt_file, "AIKeepAlive : %s\n", wpe_ai_cfg_str_to_save(WPE_AI_CFG_KEEP_ALIVE));
+ if (*wpe_ai_cfg_str_to_save(WPE_AI_CFG_TEMPERATURE))
+  fprintf(opt_file, "AITemperature : %s\n", wpe_ai_cfg_str_to_save(WPE_AI_CFG_TEMPERATURE));
  /* The same for where the project instructions go and how much of the file the
     prompt carries: written only when the user moved them off the defaults. */
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_PROJECT_SCOPE) != WPE_AI_PROJECT_AGENT)

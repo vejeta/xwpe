@@ -90,6 +90,19 @@ extern int e_ai_tool_timeout;
  * and the reachability probe allows 3 s. */
 #define WPE_AI_ANSWER_TIMEOUT_DEFAULT 600
 extern int e_ai_answer_timeout;
+/* How long a reply that has begun may go without a byte before the request
+ * ends, in seconds; 0 (the default) means never, so a slow local model is not
+ * cut off and Esc stays the user's say.  AIStallLimit in the options file
+ * sets it, XWPE_AI_STALL_LIMIT overrides that for one session.  The line
+ * that ends a stalled request names the key.  It bounds the HTTP backends
+ * only: a command-line backend's silence is its child's to explain. */
+#define WPE_AI_STALL_DEFAULT 0
+/* The largest limit accepted, a day: a longer value is a typing slip. */
+#define WPE_AI_STALL_MAX 86400
+extern int e_ai_stall_limit;
+/* A value that is not all digits, or is above WPE_AI_STALL_MAX, keeps the
+ * default. */
+int   wpe_ai_stall_limit_from_text(const char *text);
 /* The model listing's own deadline (connect, handshake and the whole reply). */
 #define WPE_AI_LIST_DEADLINE_MS   5000
 /* The reachability check before a request: a TCP connect only, no TLS. */
@@ -100,6 +113,86 @@ int   wpe_ai_answer_timeout_from_text(const char *text);
 /* The seconds a configuration value names; a value that is not a positive
  * number gives the default, so a mistyped key never removes the bound. */
 int   wpe_ai_tool_timeout_from_text(const char *text);
+
+/* ----- the model's window and the room it may answer in ------------------- */
+/* The window a request to a local model is sized for when neither the model
+ * nor AIContextTokens says otherwise (tokens).  Ollama's own default is 4096,
+ * which silently cuts a prompt the assistant composed for a larger one. */
+#define WPE_AI_CTX_DEFAULT        32768
+/* The most tokens one reply may run to unless AIMaxOutputTokens says otherwise. */
+#define WPE_AI_OUTPUT_DEFAULT     4096
+/* The room left for the reply's own framing when the window is split between
+ * the prompt and the answer (tokens). */
+#define WPE_AI_CTX_SAFETY         1024
+/* The smallest AIContextTokens that is used (tokens); a smaller value is
+ * ignored, as is one that leaves no input room beside AIMaxOutputTokens. */
+#define WPE_AI_CTX_MIN            2048
+/* The least an Edit or a completion may be given to answer in (tokens). */
+#define WPE_AI_OUTPUT_FLOOR       256
+/* How long the server keeps the model loaded after the last request. */
+#define WPE_AI_KEEP_ALIVE_DEFAULT "30m"
+/* Bytes per token the room for an answer is estimated with, before a reply
+ * has taught the real figure. */
+#define WPE_AI_BYTES_PER_TOKEN    3
+/* The most a reply may be given to run to when a cut one is asked again, and
+ * how many times one turn, and one run, may ask again before the run ends
+ * saying the task is too large for the window. */
+#define WPE_AI_OUTPUT_MAX         16384
+#define WPE_AI_CUT_RETRIES_TURN   2
+#define WPE_AI_CUT_RETRIES_RUN    3
+/* AIContextTokens, AIMaxOutputTokens: tokens; 0 for the context means "the
+ * model's own window, or WPE_AI_CTX_DEFAULT". */
+extern int   e_ai_context_tokens;
+extern int   e_ai_max_output;
+/* AIKeepAlive and AITemperature as typed ("30m", "300", "-1", "0.2"); NULL, or
+ * a value the server would not accept, means the default (and, for the
+ * temperature, the one that suits the kind of request). */
+extern char *e_ai_keep_alive;
+extern char *e_ai_temperature;
+int   wpe_ai_tokens_from_text(const char *text, int fallback);
+/* The window one request is sized for: the smaller of the model's own (known
+ * once wpe_ai_profile_start answered) and AIContextTokens, or the default.
+ * Every mode sends this same value, so the server never reloads the model. */
+int   wpe_ai_window_tokens(void);
+/* True when a header should name the window: Ollama always, any other
+ * backend only when the user set AIContextTokens. */
+int   wpe_ai_window_known(void);
+/* "32k" for a window of 32768 tokens, into @buf. */
+void  wpe_ai_tokens_short(int tokens, char *buf, size_t n);
+
+/* What the server told about one reply: the tokens the prompt and the answer
+ * took, how many of the prompt it already had cached, and why it stopped
+ * ("stop", "length", ... or "" when it did not say). */
+typedef struct {
+ int  have;                 /* the server gave a figure at all                */
+ long in, out, cached;
+ long eval_ns;              /* the time the server spent producing the answer */
+ char reason[24];
+} wpe_ai_usage;
+
+/* How long a task waits for the server to tell the model's window before it
+ * starts without it.  A server answers in a few milliseconds; one that does
+ * not must not hold the user's request, and keys typed during the wait would
+ * miss the prompt.  When the wait runs out the model is sized with
+ * AIContextTokens or the default for the rest of the session: the window is
+ * read once per model and never changes afterwards, because a server reloads a
+ * model whose window changes. */
+#define WPE_AI_PROFILE_WAIT_MS    250
+/* The model's own facts, read once from the server before the first request. */
+typedef void (*wpe_ai_profile_fn)(int window, const char *why, void *ud);
+typedef struct wpe_ai_profile_get wpe_ai_profile_get;
+/* Ask an Ollama server for the window of the current model (POST /api/show)
+ * on the editor's loop.  done(window, why, ud) is called once, from the loop:
+ * window is the model's context length in tokens or 0 when it did not say.
+ * Another backend, or a model already asked about, calls done at once and
+ * returns NULL.  Return: the pending ask, or NULL. */
+wpe_ai_profile_get *wpe_ai_profile_start(wpe_ai_profile_fn done, void *ud);
+void  wpe_ai_profile_cancel(wpe_ai_profile_get *p);
+/* After a reply: is the model held partly on the CPU?  Reads GET /api/ps once
+ * per model; done(size, size_vram, ud) is called once, from the loop, only
+ * when the server gave both figures. */
+typedef void (*wpe_ai_placement_fn)(long size, long size_vram, void *ud);
+void  wpe_ai_placement_check(wpe_ai_placement_fn done, void *ud);
 
 /* Where the project's instructions file (.xwpe-ai.md, else AGENTS.md, in the
  * working directory) is folded into the prompt: the AIProjectInstructions key,
@@ -286,6 +379,11 @@ enum wpe_ai_cfg_key {
   WPE_AI_CFG_PROJECT_SCOPE,   /* AIProjectInstructions <- XWPE_AI_PROJECT_INSTRUCTIONS (int) */
   WPE_AI_CFG_PROJECT_MAX,     /* AIProjectInstructionsMax <- XWPE_AI_PROJECT_INSTRUCTIONS_MAX (int) */
   WPE_AI_CFG_WEB,             /* AIWeb         <- XWPE_AI_WEB          (int)    */
+  WPE_AI_CFG_CONTEXT_TOKENS,  /* AIContextTokens <- XWPE_AI_CONTEXT_TOKENS (int) */
+  WPE_AI_CFG_MAX_OUTPUT,      /* AIMaxOutputTokens <- XWPE_AI_MAX_OUTPUT_TOKENS (int) */
+  WPE_AI_CFG_KEEP_ALIVE,      /* AIKeepAlive   <- XWPE_AI_KEEP_ALIVE   (string) */
+  WPE_AI_CFG_TEMPERATURE,     /* AITemperature <- XWPE_AI_TEMPERATURE  (string) */
+  WPE_AI_CFG_STALL_LIMIT,     /* AIStallLimit <- XWPE_AI_STALL_LIMIT (int)      */
   WPE_AI_CFG_KEYS
 };
 /* The value Save Options writes for a key (int keys / string keys; a string
@@ -312,10 +410,17 @@ void wpe_ai_trace(const char *fmt, ...) WPE_FMT_PRINTF(1, 2);
 
 /* ----- chat request model ------------------------------------------------ */
 typedef struct { const char *role; const char *content; } wpe_ai_msg;
+/* What a request is for: it picks the sampling temperature (a chat may wander,
+ * a tool turn or an edit must not) and the room the answer is given (an Edit
+ * returns the whole file). */
+enum { WPE_AI_REQ_CHAT = 0, WPE_AI_REQ_TOOL, WPE_AI_REQ_EDIT, WPE_AI_REQ_COMPLETE };
 typedef struct {
  const char       *model;      /* NULL/"" => use e_ai_model                    */
  const wpe_ai_msg *msgs;       /* conversation so far (system first, then turns)*/
  int               nmsgs;
+ int               mode;       /* WPE_AI_REQ_*                                 */
+ int               max_output; /* tokens the reply may run to; 0 = AIMaxOutputTokens
+                                  (a run that asked again after a cut raises it) */
 } wpe_ai_req;
 
 /* ----- reachability / models (zero-config plug-and-play) ----------------- */
@@ -401,6 +506,8 @@ int   wpe_ai_stream_events(wpe_ai_stream *st);
 /* True once the server let the deadline (connect, handshake, first byte) pass
  * without a byte: the next pump fails with "no answer from host:port ...". */
 int   wpe_ai_stream_overdue(wpe_ai_stream *st);
+/* 1 when the stream ended because AIStallLimit seconds passed without a byte. */
+int   wpe_ai_stream_stalled(const wpe_ai_stream *st);
 /* Why the open or the wait failed (host:port and the reason), or NULL when
  * the stream failed some other way (the peer hung up mid-answer). */
 const char *wpe_ai_stream_transport_error(wpe_ai_stream *st);
@@ -414,6 +521,17 @@ int   wpe_ai_stream_pump(wpe_ai_stream *st,
                          void (*cb)(const char *delta, void *ud), void *ud,
                          int *done);
 int   wpe_ai_stream_http_status(wpe_ai_stream *st);
+/* What the finished stream's server said about the reply (the three backends
+ * differ in where it sits).  *u is cleared first; u->have is 0 when the server
+ * gave no figure.  Read it before the stream is freed. */
+void  wpe_ai_stream_usage(const wpe_ai_stream *st, wpe_ai_usage *u);
+/* True when the server stopped the reply at the output limit ("length" from
+ * Ollama and OpenAI, "max_tokens" from Claude): what came is not the whole
+ * answer and must never be acted on. */
+int   wpe_ai_usage_is_cut(const wpe_ai_usage *u);
+/* The room to ask a cut reply again with: twice @current (0 = AIMaxOutputTokens),
+ * at most WPE_AI_OUTPUT_MAX; 0 when there is no more room to give. */
+int   wpe_ai_output_room_after_cut(int current);
 /* Human message if the finished stream carried an HTTP error; NULL when OK. */
 char *wpe_ai_stream_error_message(wpe_ai_stream *st);
 /* True when a completed stream reported a backend failure rather than a reply

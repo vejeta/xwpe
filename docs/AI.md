@@ -275,7 +275,9 @@ then stays where you left it while a reply lands, also after you have clicked
 into the file window to work there; typing any character in the input row
 returns the view to the prompt so the next key lands in the input. The pane's
 first lines are a header,
-`[AI: <backend> | model: <model> | policy: <dial>]` (`| web` is appended
+`[AI: <backend> | model: <model> | ctx: <window> | policy: <dial>]` (`ctx: 32k`
+names the window every request is sized for; it shows for Ollama, and for
+another backend once `AIContextTokens` is set; `| web` is appended
 while web access is on, and the line ends with `| contained` while the
 commands run in a sandbox, `| contained (partial)` while the engine in use (the
 `claude` backend, a hosted engine) is not in one yet, and `| UNCONTAINED` while
@@ -409,12 +411,21 @@ chosen. A web page the agent or the chat reads is read the same way. A chat,
 Edit, completion or agent turn opens its connection on the editor's
 loop: the connect has 3 s; the TLS handshake, the request and the first byte of
 the answer share one deadline, 600 s by default (`AIAnswerTimeout` in `xwperc`, or
-`XWPE_AI_TIMEOUT` for one session). Only that first byte is bounded: once the
-answer streams there is no deadline at all, so a slow model may take its time
-between tokens and Esc is the user's say. The default is sized for a local
+`XWPE_AI_TIMEOUT` for one session). Once the answer streams, nothing ends it
+unless you set `AIStallLimit` (whole seconds, at most 86400, `XWPE_AI_STALL_LIMIT`
+for one session; 0, the default, means never; a value with a unit such as `1m`
+is ignored and keeps the default): then a reply that goes that long without
+a byte ends with `no bytes from host:port for N s (AIStallLimit)`, nothing
+applied (`agent end reason=stall` in the trace), and the editor has taken keys
+throughout. The bound applies to the HTTP backends only: the command-line
+backends (the claude CLI) have no byte stream the editor can time, and a child
+that stops answering is reported when it exits. With the key unset a slow
+model may take its time between tokens and Esc is the user's say. The default is sized for a local
 model, which loads its weights and reads the whole prompt before it emits
-anything. Meanwhile the waiting line shows with the seconds elapsed, the editor
-takes keys and Esc cancels. A server that lets the deadline pass ends the
+anything. Meanwhile the waiting line shows with the seconds elapsed (an agent
+or plan turn adds `out 1.2k tok  ctx 21k/32k`: the answer so far and how full
+the window was after the last turn, from the counts the server reports), the
+editor takes keys and Esc cancels. A server that lets the deadline pass ends the
 request with `no answer from host:port within N s (AIAnswerTimeout)`, naming the
 key that sets the wait. The model
 list (Alt-M) has its own 5 s deadline; the picker opens at once and says
@@ -423,6 +434,20 @@ Up/Down/PgUp/PgDn typed meanwhile move the selection once it is there, and
 Esc abandons it with `listing cancelled`. Host names are looked up before the deadline starts: a
 numeric address or `localhost` resolves at once, other names are bounded by
 the system resolver.
+
+**A reply cut by the output limit.** When the server says it stopped at the
+limit (`length`; Claude's `max_tokens`), the reply is never acted on and never
+joins the conversation. An agent or plan run asks the same turn again with
+twice the room (up to 16384 tokens, kept for the rest of the run) and says
+`[agent] the reply was cut (length) - retrying with more output room`; a turn
+asks again at most twice and a run at most three times, then the run ends with
+`[AI] the reply was cut again - the task is too large for this window`
+(`agent end reason=cut` in the trace). The room never passes 16384 tokens, and
+that cap usually ends a run first: from the default 4096 the room goes 8192,
+16384 and then cannot grow, so a run asks again twice; the third retry is
+reachable only from a smaller `AIMaxOutputTokens`, and with 16384 or more the
+first cut already ends the run. An Edit or a completion whose reply was
+cut changes nothing: `[AI edit] the reply was cut (length) - nothing applied`.
 
 **How errors read.** Every failure names host:port and the reason:
 
@@ -962,10 +987,15 @@ fixed setup:
 | `XWPE_AI_CONTAIN_PATH_ALLOW` | folders (colon separated) an engine's `PATH` may keep although they lie inside the workspace (`AIContainPathAllow`) |
 | `XWPE_AI_HOST_ENV` | names the hosted command of your own keeps (`AIHostEnv`, comma separated) |
 | `XWPE_AI_CONTAIN_FSIZE` | the file-size limit of an assistant command, in bytes (K, M or G allowed); default 8 GiB, 0 for none |
-| `XWPE_AI_TIMEOUT` | seconds a request waits for the server's first byte: connect, TLS handshake and that byte (`AIAnswerTimeout`, default 600). Once the answer streams there is no deadline; Esc ends it |
+| `XWPE_AI_TIMEOUT` | seconds a request waits for the server's first byte: connect, TLS handshake and that byte (`AIAnswerTimeout`, default 600). Once the answer streams, `XWPE_AI_STALL_LIMIT` is the only bound |
+| `XWPE_AI_STALL_LIMIT` | whole seconds a reply that has begun may go without a byte before the request ends, naming `AIStallLimit` (`AIStallLimit`, default 0 = never; HTTP backends only) |
 | `XWPE_AI_PROJECT_INSTRUCTIONS` | where the project instructions file is folded in: `agent` (default), `all` or `off` (`AIProjectInstructions`) |
 | `XWPE_AI_PROJECT_INSTRUCTIONS_MAX` | bytes of the project instructions file the prompt carries (`AIProjectInstructionsMax`, default 4095, at most 65536) |
-| `XWPE_AI_TRACE=path` | append a diagnostic trace (prompt built, tool run, ...) |
+| `XWPE_AI_CONTEXT_TOKENS` | the window, in tokens, every request is sized for (`AIContextTokens`; digits or digits and `k`, `32k` = 32768; below 2048, or leaving no room beside `AIMaxOutputTokens` and 1024, it is ignored). Unset: the Modelfile's `num_ctx`, else 32768, never above what the model reports; a server that does not tell the model's window within a quarter of a second leaves the model on the default window for the whole session, so the window never changes between tasks. Ollama's own default of 4096 cuts a longer prompt silently, so xwpe sends this value with every request (and turns the server's cutting off); the header shows `ctx: 32k`; a model held partly on the CPU is named after its first reply |
+| `XWPE_AI_MAX_OUTPUT_TOKENS` | most tokens one chat or agent reply may run to (`AIMaxOutputTokens`, default 4096); an Edit or a completion gets what the window leaves |
+| `XWPE_AI_KEEP_ALIVE` | how long Ollama keeps the model loaded after the last request (`AIKeepAlive`, default `30m`; a duration like `5m` or `1h30m`, or seconds: `300`, `0` unloads, `-1` keeps; anything else means the default) |
+| `XWPE_AI_TEMPERATURE` | sampling temperature 0 to 2 (`AITemperature`; `.5` and `+0.5` are sent as `0.5`); unset: 0.7 for the chat, 0.2 for agent turns, Edit and completion |
+| `XWPE_AI_TRACE=path` | append a diagnostic trace (prompt built, tool run, one `agent turn=` line per agent turn with the tokens the server counted and why it stopped, one `agent end` line per run, ...) |
 
 **An `xwperc` in the start folder.** The editor reads an `xwperc` it finds in
 the folder it is started in, and a project you cloned, or the assistant, can

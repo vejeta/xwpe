@@ -99,7 +99,6 @@ COPY|we_ai.c|ai_mock_open|1|text|the fixed word mock into a host name array
 COPY|we_ai_http.c|wpe_http_parse_url|1|checked|the path part is tested against the array's size first
 COPY|we_ai_http.c|ai_http_seterr|1|checked|cut at the buffer's size, a message
 COPY|we_ai_http.c|ai_http_begin|1|checked|a host name cut at its array's size, not a path
-COPY|we_ai_http.c|wpe_http_get_start|1|sized|the destination is allocated at its sources' length just before
 COPY|we_ai_ui.c|ai_header_text_shown|1|text|a header text cut at its array's size
 COPY|we_ai_ui.c|e_ai_compose|1|sized|the destination is allocated at its sources' length just before
 COPY|we_ai_ui.c|ai_enqueue|1|checked|the goal text cut at its array's size, not a path

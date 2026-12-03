@@ -148,6 +148,15 @@ wpe_http_get *wpe_http_get_start(const char *url, const char *path,
                                  const char *const *headers, int deadline_ms,
                                  size_t maxbytes, wpe_http_got_fn done, void *ud,
                                  char *errbuf, size_t errsz);
+/* The same, for any one request that answers whole: @method is "GET" or
+ * "POST" and @body (copied; NULL for none) is sent with it.  A server's
+ * "tell me about this model" question is a POST, and asking it here keeps
+ * the editor live while the answer comes. */
+wpe_http_get *wpe_http_request_start(const char *method, const char *url,
+                                     const char *path, const char *body,
+                                     const char *const *headers, int deadline_ms,
+                                     size_t maxbytes, wpe_http_got_fn done,
+                                     void *ud, char *errbuf, size_t errsz);
 /* Give the GET up: its socket is closed, its timer removed, and @done is
  * not called. */
 void wpe_http_get_cancel(wpe_http_get *g);

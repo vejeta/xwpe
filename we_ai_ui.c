@@ -554,6 +554,7 @@ static void ai_pane_note_question_head(FENSTER *wf, int head);   /* defined belo
    heartbeat spins, the end of a turn, and the queue a second request joins. */
 static void ai_chat_op_begin(ai_chat_session *s);
 static void ai_chat_turn_over(ai_chat_session *s);
+static void ai_placement_ask(FENSTER *f);
 static void ai_chat_wait_begin(ai_chat_session *s);
 static void ai_chat_wait_end(ai_chat_session *s);
 static void ai_enqueue(FENSTER *f, void (*launch)(FENSTER *, const char *),
@@ -2556,7 +2557,51 @@ typedef struct {
  const char *label;
  int i;
  int open;        /* the pane's stream line is this task's waiting line */
+ long out_tok;    /* tokens of the answer so far (estimated from its bytes), 0 = none yet */
+ long ctx_tok;    /* tokens the window held after the last turn, 0 = not known yet        */
+ int  win_tok;    /* the window the run is sized for, 0 = not shown                        */
 } ai_spin;
+
+/* Room for the gauge after the seconds: "  out 1.2k tok  ctx 21k/32k". */
+#define AI_SPIN_GAUGE_MAX 64
+/* One thousand tokens, for the short forms in the gauge. */
+#define AI_TOKENS_K 1000L
+
+/**
+ * ai_tokens_k - A token count in thousands with one decimal: 1234 -> "1.2k".
+ * @tokens: the count; @buf: destination; @n: its size.
+ */
+static void ai_tokens_k(long tokens, char *buf, size_t n)
+{
+ wpe_fmt_shown(buf, n, "%ld.%ldk", tokens / AI_TOKENS_K,
+               (tokens % AI_TOKENS_K) / (AI_TOKENS_K / 10));
+}
+
+/**
+ * ai_spin_gauge - The waiting line's gauge: the answer so far and how full the window is.
+ * @sp: the spinner; @buf: destination; @n: its size.
+ *
+ * The user waiting on a slow local model sees it is producing tokens and how
+ * close the conversation is to the window before the server has to cut it.
+ * Empty until there is something to say.
+ */
+static void ai_spin_gauge(const ai_spin *sp, char *buf, size_t n)
+{
+ char part[AI_SPIN_GAUGE_MAX], win[16], used[16];
+ char out_part[AI_SPIN_GAUGE_MAX], ctx_part[AI_SPIN_GAUGE_MAX];
+ out_part[0] = '\0';
+ ctx_part[0] = '\0';
+ if (sp->out_tok > 0) {
+  ai_tokens_k(sp->out_tok, part, sizeof part);
+  WPE_FMT_SHOWN(out_part, "  out %s tok", part);
+ }
+ if (sp->ctx_tok > 0 && sp->win_tok > 0) {
+  wpe_ai_tokens_short(sp->win_tok, win, sizeof win);
+  WPE_FMT_SHOWN(used, "%ldk", (sp->ctx_tok + AI_TOKENS_K / 2) / AI_TOKENS_K);
+  WPE_FMT_SHOWN(ctx_part, "  ctx %s/%s", used, win);
+ }
+ wpe_fmt_shown(buf, n, "%s%s", out_part, ctx_part);
+}
 
 /**
  * ai_spin_cb - Turn the spinner one frame, if its waiting line is still open.
@@ -2572,12 +2617,13 @@ static void ai_spin_cb(void *ud, int elapsed_s)
  ai_spin *sp = ud;
  FENSTER *wf;
  static const char frames[] = "-\\|/";
- char line[120];
+ char line[160], gauge[AI_SPIN_GAUGE_MAX * 2];
  if (!sp->open) return;
  wf = ai_pane_win(sp->f);
  if (!wf) return;
- snprintf(line, sizeof line, "%s %c  %ds  (Esc cancels)",
-          sp->label, frames[sp->i & 3], elapsed_s);
+ ai_spin_gauge(sp, gauge, sizeof gauge);
+ snprintf(line, sizeof line, "%s %c  %ds%s  (Esc cancels)",
+          sp->label, frames[sp->i & 3], elapsed_s, gauge);
  sp->i++;
  ai_pane_set_last(wf, line);
 }
@@ -2590,6 +2636,7 @@ static ai_spin ai_spin_begin(FENSTER *f, const char *label)
  ai_spin sp;
  FENSTER *wf = ai_pane_win(f);
  sp.f = f; sp.label = label; sp.i = 0; sp.open = 0;
+ sp.out_tok = 0; sp.ctx_tok = 0; sp.win_tok = 0;
  if (wf && ai_pane_commit(wf) == E_BUFFER_OK) {
   ai_pane_set_last_as(wf, label, AI_ROLE_MACHINERY);
   sp.open = 1;
@@ -3250,6 +3297,31 @@ static int ai_chat_end_cut_reply(ai_chat_session *s)
 }
 
 /**
+ * ai_chat_note_turn - Trace what the server said about a chat turn, and check
+ * where the model sits.
+ * @s: the chat whose stream just completed.
+ *
+ * `chat turn tokens_in= tokens_out= reason=` lets a test or a user see how big
+ * the conversation sent was; -1 when the server gave no figure.
+ */
+static void ai_chat_note_turn(ai_chat_session *s)
+{
+ wpe_ai_usage u;
+ long in = -1, out = -1;
+ const char *reason = "unknown";
+ wpe_ai_stream_usage(s->st, &u);
+ if (u.have) {
+  in = u.in;
+  out = u.out;
+ }
+ if (u.reason[0])
+  reason = u.reason;
+ wpe_ai_trace("chat turn tokens_in=%ld tokens_out=%ld ctx=%d reason=%s",
+              in, out, wpe_ai_window_tokens(), reason);
+ ai_placement_ask(s->ref);
+}
+
+/**
  * ai_chat_reply_done - The stream has ended: close the turn or take the next.
  * @s: the chat.
  *
@@ -3292,6 +3364,7 @@ static void ai_fd_cb(int fd, void *data)
   return;
  }
  if (done) {
+  ai_chat_note_turn(s);
   ai_chat_reply_done(s);
   return;
  }
@@ -3337,6 +3410,27 @@ static int ai_engine_in_use(void)
 /* Room for the containment notice: the report line and the words after it. */
 #define AI_CONTAIN_NOTICE_MAX 700
 
+/* Room for the header's window field: " | ctx: 32k". */
+#define AI_STATUS_CTX_MAX 24
+
+/**
+ * ai_status_ctx_text - The header's window field, or nothing.
+ * @buf: destination; @n: its size.
+ *
+ * The user sees at a glance how large a conversation the model is sized for
+ * (" | ctx: 32k") without opening Options.  A backend whose window the editor
+ * does not set (the hosted engines) shows no field.
+ */
+static void ai_status_ctx_text(char *buf, size_t n)
+{
+ char win[16];
+ buf[0] = '\0';
+ if (!wpe_ai_window_known())
+  return;
+ wpe_ai_tokens_short(wpe_ai_window_tokens(), win, sizeof win);
+ wpe_fmt_shown(buf, n, " | ctx: %s", win);
+}
+
 /**
  * ai_status_text - One-line "who am I talking to" indicator for the pane header:
  * the active backend, model and permission policy, and how many folders the
@@ -3355,16 +3449,17 @@ static void ai_status_text(char *buf, size_t n)
  const char *pol = wpe_ai_policy_name(e_ai_policy);
  const char *model = (e_ai_model && *e_ai_model) ? e_ai_model : "(default)";
  const char *word = wpe_contain_word(ai_engine_in_use());
- char reads[AI_STATUS_READS_MAX];
+ char reads[AI_STATUS_READS_MAX], ctx[AI_STATUS_CTX_MAX];
  int grants = wpe_ai_scope_grant_count();
  reads[0] = '\0';
+ ai_status_ctx_text(ctx, sizeof ctx);
  if (grants > 0)
   snprintf(reads, sizeof reads, " | reads: %d folder%s", grants, grants == 1 ? "" : "s");
  if (wpe_ai_web_state() == WPE_AI_WEB_ON) {
-  snprintf(buf, n, "[AI: %s | model: %s | policy: %s | web%s | %s]", be, model, pol, reads, word);
+  snprintf(buf, n, "[AI: %s | model: %s%s | policy: %s | web%s | %s]", be, model, ctx, pol, reads, word);
   return;
  }
- snprintf(buf, n, "[AI: %s | model: %s | policy: %s%s | %s]", be, model, pol, reads, word);
+ snprintf(buf, n, "[AI: %s | model: %s%s | policy: %s%s | %s]", be, model, ctx, pol, reads, word);
 }
 
 static void ai_contain_flash_once(FENSTER *f);
@@ -4758,6 +4853,8 @@ static void ai_chat_next_turn(ai_chat_session *s)
     model (req.model overrides e_ai_model for this request only). */
  req.model = s->fell_back ? e_ai_model_fallback : NULL;
  req.msgs = msgs; req.nmsgs = 1 + np;
+ req.mode = WPE_AI_REQ_CHAT;
+ req.max_output = 0;
  err[0] = '\0';
  s->st = wpe_ai_stream_start(&req, err, sizeof err);
  free(sys);
@@ -8558,6 +8655,19 @@ struct ai_async_op {
  char    *sent_text;        /* Edit, Complete: the whole text of the window when
                                the request left, to tell a reply that came after
                                the text changed                                 */
+ /* What the server said about the turns of a multi-turn run (Agent, Plan). */
+ wpe_ai_usage usage;        /* the turn that just finished                      */
+ long     tokens_in, tokens_out;   /* the run's totals so far                    */
+ long     ctx_last;         /* prompt + answer tokens of the last turn: how full
+                               the window was                                   */
+ int      turns, tool_calls;       /* turns answered, and those that ran a tool  */
+ time_t   run_start;        /* when the first turn left                         */
+ const char *end_reason;    /* why the run ended, for the trace; NULL = done    */
+ long     turn_start_ms;    /* when the turn in flight left                     */
+ int      max_output;       /* the room replies are given once one was cut; 0 =
+                               AIMaxOutputTokens                                */
+ int      cut_turn, cut_run; /* times the turn in flight, and the run, asked again
+                               after a cut reply                                */
 };
 
 static ai_async_op *g_ai_op = NULL;
@@ -8685,6 +8795,25 @@ static void ai_op_end_if_overdue(ai_async_op *op)
   wpe_fd_dispatch(wpe_ai_stream_fd(st));
 }
 
+static long ai_op_tokens_of_reply(const ai_async_op *op);
+
+/**
+ * ai_op_feed_gauge - Hand the spinner what its gauge shows, for a run with turns.
+ * @op: the running task.
+ *
+ * Only the Agent and the Plan keep run figures; any other waiting line keeps
+ * its seconds and nothing more.  The window is shown only when the backend
+ * has one to name.
+ */
+static void ai_op_feed_gauge(ai_async_op *op)
+{
+ if (!op->run_start)
+  return;
+ op->spin.out_tok = ai_op_tokens_of_reply(op);
+ op->spin.ctx_tok = op->ctx_last;
+ op->spin.win_tok = wpe_ai_window_known() ? wpe_ai_window_tokens() : 0;
+}
+
 /* animate the in-flight op's spinner (called from the heartbeat) -- but not
  * while it is paused (a modal approval / review is on the pane) -- and end
  * the task when its server let the deadline pass. */
@@ -8692,6 +8821,7 @@ static void ai_op_tick(void)
 {
  if (!g_ai_op || g_ai_op->paused)
   return;
+ ai_op_feed_gauge(g_ai_op);
  ai_spin_cb(&g_ai_op->spin, (int)(time(NULL) - g_ai_op->start));
  ai_op_end_if_overdue(g_ai_op);
 }
@@ -8719,6 +8849,115 @@ static void ai_op_capture_failure(ai_async_op *op)
  op->had_error = wpe_ai_stream_had_error(op->st);
  free(op->err_msg);
  op->err_msg = wpe_ai_stream_error_message(op->st);
+}
+
+/* Why a run ended, as the trace's end line names it. */
+#define AI_END_DONE       "done"
+#define AI_END_STEP_LIMIT "step-limit"
+#define AI_END_ERROR      "error"
+#define AI_END_TRANSPORT  "transport"
+#define AI_END_CANCELLED  "cancelled"
+#define AI_END_CUT        "cut"
+#define AI_END_STALL      "stall"
+/* Room for the pane line that says a reply was cut. */
+#define AI_CUT_LINE_MAX   160
+
+/* Milliseconds in a second, and nanoseconds in a millisecond. */
+#define AI_MS_PER_SEC 1000L
+#define AI_NS_PER_MS  1000000L
+
+/** ai_now_ms - A steady clock in milliseconds, for the duration of a turn. */
+static long ai_now_ms(void)
+{
+ struct timespec ts;
+ clock_gettime(CLOCK_MONOTONIC, &ts);
+ return (long)ts.tv_sec * AI_MS_PER_SEC + ts.tv_nsec / AI_NS_PER_MS;
+}
+
+/**
+ * ai_op_capture_usage - Keep what the server said about the turn that just finished.
+ * @op: the multi-turn task whose stream just completed.
+ *
+ * Read while the stream is still there, like the failure: the figures feed
+ * the trace of the turn, the run's totals and the window gauge, so the user
+ * and a test can see how full the window was.
+ */
+static void ai_op_capture_usage(ai_async_op *op)
+{
+ wpe_ai_stream_usage(op->st, &op->usage);
+}
+
+/**
+ * ai_ml_bytes - The bytes of a conversation: what the next request weighs.
+ * @m: the messages.  Return: the sum of their sizes.
+ */
+static size_t ai_ml_bytes(const struct ai_mlist *m)
+{
+ size_t total = 0;
+ int i;
+ for (i = 0; i < m->n; i++)
+  total += strlen(m->content[i]);
+ return total;
+}
+
+/**
+ * ai_op_note_turn - Count a finished turn: the trace line and the run's totals.
+ * @op: the multi-turn task (Agent, Plan); called before the reply joins the
+ * conversation, so the estimate is of what was sent.
+ *
+ * The line `agent turn=N tokens_in= tokens_out= ctx= est_before= reason= ms=`
+ * is how a run is read afterwards: how big each request was, how full the
+ * window got and why the turn stopped.  tokens are -1 when the server did not
+ * say.
+ */
+static void ai_op_note_turn(ai_async_op *op)
+{
+ const wpe_ai_usage *u = &op->usage;
+ const char *reason = "unknown";
+ long in = -1, out = -1;
+ op->turns++;
+ ai_placement_ask(op->f);
+ if (u->have) {
+  in = u->in;
+  out = u->out;
+  op->tokens_in += in;
+  op->tokens_out += out;
+  op->ctx_last = in + out;
+ }
+ if (op->had_error)
+  reason = "error";
+ else if (u->reason[0])
+  reason = u->reason;
+ wpe_ai_trace("agent turn=%d tokens_in=%ld tokens_out=%ld ctx=%d est_before=%zu "
+              "reason=%s ms=%ld fold=0 cached=%ld",
+              op->turns, in, out, wpe_ai_window_tokens(),
+              ai_ml_bytes(&op->ml) / WPE_AI_BYTES_PER_TOKEN, reason,
+              ai_now_ms() - op->turn_start_ms, u->cached);
+}
+
+/**
+ * ai_op_trace_end - Say in the trace why a multi-turn run ended and what it cost.
+ * @op: the task; @reason: done, step-limit, error, transport or cancelled.
+ *
+ * One line per run: `agent end reason= turns= tool_calls= tokens_in=
+ * tokens_out= wall_s=`, so a run is judged from its trace alone.
+ */
+static void ai_op_trace_end(const ai_async_op *op, const char *reason)
+{
+ if (!op->turns && !op->run_start)
+  return;
+ wpe_ai_trace("agent end reason=%s turns=%d tool_calls=%d tokens_in=%ld tokens_out=%ld wall_s=%ld",
+              reason, op->turns, op->tool_calls, op->tokens_in, op->tokens_out,
+              (long)(time(NULL) - op->run_start));
+}
+
+/**
+ * ai_op_tokens_of_reply - The answer's tokens so far, estimated from its bytes.
+ * @op: the running task.  Return: tokens (0 while nothing has streamed).
+ */
+static long ai_op_tokens_of_reply(const ai_async_op *op)
+{
+ return (long)(op->acc_len / WPE_AI_BYTES_PER_TOKEN);
 }
 
 /**
@@ -8977,6 +9216,49 @@ static void ai_pane_open_spinner_line(FENSTER *f)
   ai_pane_commit(wf);   /* refused for memory: the status row says so, the stream line stays */
 }
 
+/* Room for the notice that the model is partly on the CPU. */
+#define AI_PLACEMENT_LINE_MAX 300
+/* The desktop whose assistant pane gets the notice that the model is partly on
+   the CPU: the pane is looked up when the answer comes, so no window is kept. */
+static ECNT *g_ai_placement_cn = NULL;
+
+/**
+ * ai_placement_report - The server told where the model sits: warn when it is split.
+ * @size: the model's bytes in memory; @size_vram: those held on the GPU; @ud: unused.
+ *
+ * What the user gains: a reply that comes slowly because the model spilled
+ * onto the CPU is explained, and the setting that fixes it is named, instead
+ * of the editor just looking hung.
+ */
+static void ai_placement_report(long size, long size_vram, void *ud)
+{
+ char line[AI_PLACEMENT_LINE_MAX], win[16];
+ const char *model = e_ai_model ? e_ai_model : "the model";
+ FENSTER *pane = NULL;
+ (void)ud;
+ if (size_vram >= size || !g_ai_placement_cn)
+  return;
+ pane = e_window_pane_open(g_ai_placement_cn, WPE_PANE_ASSISTANT);
+ if (!pane)
+  return;                           /* the pane was closed meanwhile: nobody to tell */
+ wpe_ai_tokens_short(wpe_ai_window_tokens(), win, sizeof win);
+ WPE_FMT_SHOWN(line,
+                "[AI] %s is partly on the CPU at ctx %s - expect it slow; lower AIContextTokens",
+                model, win);
+ ai_pane(pane, line, AI_ROLE_MACHINERY, 1);
+ ai_pane_open_spinner_line(pane);
+}
+
+/**
+ * ai_placement_ask - After a reply, find out once per model where it is held.
+ * @f: the window whose pane would carry the notice.
+ */
+static void ai_placement_ask(FENSTER *f)
+{
+ g_ai_placement_cn = f->ed;
+ wpe_ai_placement_check(ai_placement_report, NULL);
+}
+
 /**
  * ai_enqueue - Queue `goal` to be launched by `launch` when the running task
  * ends.  @f is the window it belongs to.  Replaces an already-queued request.
@@ -9030,6 +9312,7 @@ void wpe_ai_cancel(void)
  kind = op->kind ? op->kind : "task";
  alive = e_window_is_open(op->cn, f);
  wpe_ai_trace("%s cancelled", kind);
+ ai_op_trace_end(op, AI_END_CANCELLED);
  ai_op_detach(op);
  if (alive) ai_pane(f, "[AI] cancelled", AI_ROLE_MACHINERY, 0);
  ai_op_free(op);
@@ -9061,6 +9344,8 @@ enum { AI_READY_STEP_READY = 0, AI_READY_STEP_WAITS, AI_READY_STEP_FAILED };
 typedef struct {
  wpe_ai_reach         *reach;      /* the reachability connect still out, or NULL */
  wpe_ai_listing       *listing;    /* the model listing still out, or NULL        */
+ wpe_ai_profile_get   *profile;    /* the model's window being read, or NULL      */
+ int                   profile_inline;  /* the profile callback runs inside its start */
  ai_launch_fn          launch;     /* the task to start once it is settled        */
  char                 *goal;       /* its goal, as the user typed it              */
  const ai_ready_words *words;      /* how the task words a failure                */
@@ -9087,6 +9372,7 @@ static void ai_ready_wait_free(void *ud)
  if (!w) return;
  wpe_ai_preflight_cancel(w->reach);
  wpe_ai_list_models_cancel(w->listing);
+ wpe_ai_profile_cancel(w->profile);
  free(w->goal);
  free(w);
 }
@@ -9163,6 +9449,49 @@ static void ai_ready_label(ai_ready_wait *w, const char *doing)
 }
 
 /**
+ * ai_ready_profiled - The server told the model's window (or could not).
+ * @window: the model's context length, 0 when unknown; @why: the reason when
+ * it did not answer; @ud: the check's task.
+ *
+ * A server that does not answer never stops the task: the window then comes
+ * from AIContextTokens or the default.  Called inside wpe_ai_profile_start
+ * when nothing needed asking (the step then goes on by itself).
+ */
+static void ai_ready_profiled(int window, const char *why, void *ud)
+{
+ ai_async_op *op = ud;
+ ai_ready_wait *w = op->ud;
+ (void)window;
+ (void)why;
+ if (w->profile_inline)
+  return;
+ w->profile = NULL;
+ ai_op_reply_complete(op, ai_ready_deliver);
+}
+
+/**
+ * ai_ready_profile_step - The model is chosen: read its window before the task starts.
+ * @op: the check's task.
+ *
+ * What the user gains: the window the task is sized for is known before the
+ * pane header is written and before the first request, so the header says
+ * "ctx: 32k" truthfully and no request is sent for a window the model lacks.
+ * Return: AI_READY_STEP_READY when nothing had to be asked, else _WAITS (the
+ * check goes on from ai_ready_profiled).
+ */
+static int ai_ready_profile_step(ai_async_op *op)
+{
+ ai_ready_wait *w = op->ud;
+ w->profile_inline = 1;
+ w->profile = wpe_ai_profile_start(ai_ready_profiled, op);
+ w->profile_inline = 0;
+ if (!w->profile)
+  return AI_READY_STEP_READY;
+ ai_ready_label(w, "reading the model's window from");
+ return AI_READY_STEP_WAITS;
+}
+
+/**
  * ai_ready_listed - The model listing answered (or failed).
  * @n, @names: the models; @why: the reason when n < 0; @ud: the check's task.
  */
@@ -9174,6 +9503,8 @@ static void ai_ready_listed(int n, char **names, const char *why, void *ud)
  snprintf(w->why, sizeof w->why, "%s", why ? why : "");
  w->ready = (wpe_ai_take_model(names, n, w->why, sizeof w->why) == 0);
  wpe_ai_trace("model chosen=%d %s", w->ready, w->ready ? e_ai_model : w->why);
+ if (w->ready && ai_ready_profile_step(op) == AI_READY_STEP_WAITS)
+  return;                           /* the model's window is being read */
  ai_op_reply_complete(op, ai_ready_deliver);
 }
 
@@ -9193,7 +9524,7 @@ static int ai_ready_model_step(ai_async_op *op)
  rc = wpe_ai_ensure_model_now(w->why, sizeof w->why);
  if (rc == 0) {
   w->ready = 1;
-  return AI_READY_STEP_READY;
+  return ai_ready_profile_step(op);
  }
  if (rc != WPE_AI_LIST_ONLINE)
   return AI_READY_STEP_FAILED;
@@ -9653,6 +9984,24 @@ static void ai_edit_show_applied(FENSTER *f)
  e_refresh();
 }
 
+/**
+ * ai_report_cut_reply - Tell the user a single-turn reply stopped at the limit.
+ * @op: the finished Edit or Complete task; @who: the pane's prefix.
+ *
+ * What the user benefits from: half a file never reaches the review or the
+ * buffer, and the line says why nothing happened so they can ask for a smaller
+ * change or enlarge the window.  Frees @op.
+ */
+static void ai_report_cut_reply(ai_async_op *op, const char *who)
+{
+ char line[AI_CUT_LINE_MAX];
+ WPE_FMT_SHOWN(line, "%s the reply was cut (%s) - nothing applied", who,
+               op->usage.reason);
+ ai_pane(op->f, line, AI_ROLE_ERROR, 0);
+ wpe_ai_trace("%s cut (not applied)", op->kind ? op->kind : "edit");
+ ai_op_free(op);
+}
+
 /* Stream done: reconstruct the file, review the diff, apply.  Runs from the fd
  * callback but only after ai_op_detach() has removed the AI fds. */
 static void ai_edit_done(ai_async_op *op)
@@ -9683,6 +10032,10 @@ static void ai_edit_done(ai_async_op *op)
   ai_pane(f, l, AI_ROLE_ERROR, 1);
   wpe_ai_trace("edit error (not applied)");
   ai_op_free(op);
+  return;
+ }
+ if (wpe_ai_usage_is_cut(&op->usage)) {
+  ai_report_cut_reply(op, "[AI edit]");
   return;
  }
  if (op->acc_len == 0) {
@@ -9786,6 +10139,7 @@ static void ai_edit_fd_cb(int fd, void *data)
  }
  if (done) {
   ai_op_capture_failure(op);                /* before the stream goes */
+  ai_op_capture_usage(op);
   ai_op_reply_complete(op, ai_edit_deliver);
   return;
  }
@@ -9817,7 +10171,12 @@ static void ai_conv_next_turn(ai_async_op *op)
  if (!msgs) { ai_conv_finish(op); return; }
  for (i = 0; i < n; i++) { msgs[i].role = op->ml.role[i]; msgs[i].content = op->ml.content[i]; }
  req.model = NULL; req.msgs = msgs; req.nmsgs = n;
+ req.mode = WPE_AI_REQ_TOOL;
+ req.max_output = op->max_output;
  err[0] = '\0';
+ if (!op->run_start)
+  op->run_start = time(NULL);
+ op->turn_start_ms = ai_now_ms();
  /* Opening the stream can wait in the loop (a CLI backend's containment
   * probe), and the heartbeat fires meanwhile: the task's waiting line is
   * bound and its clock started before that, so the task the heartbeat sees
@@ -9833,6 +10192,7 @@ static void ai_conv_next_turn(ai_async_op *op)
    char l[360]; snprintf(l, sizeof l, "%s: %s", op->label, err[0] ? err : "stream failed");
    ai_pane(op->f, l, AI_ROLE_ERROR, 0);
   }
+  op->end_reason = AI_END_ERROR;
   ai_conv_finish(op);
   return;
  }
@@ -9861,6 +10221,86 @@ static void ai_conv_report_backend_error(ai_async_op *op)
  ai_pane(op->f, l, AI_ROLE_ERROR, 0);
 }
 
+/**
+ * ai_conv_room_to_ask_again - The room a cut turn may be asked again with.
+ * @op: the run whose reply the output limit cut.
+ *
+ * A turn asks again at most WPE_AI_CUT_RETRIES_TURN times and a run at most
+ * WPE_AI_CUT_RETRIES_RUN, and never past WPE_AI_OUTPUT_MAX, so a task too
+ * large for the window ends instead of looping on a model that always runs
+ * out of room.
+ * Return: the tokens to ask with, 0 when the run must stop.
+ */
+static int ai_conv_room_to_ask_again(const ai_async_op *op)
+{
+ if (op->cut_turn >= WPE_AI_CUT_RETRIES_TURN)
+  return 0;
+ if (op->cut_run >= WPE_AI_CUT_RETRIES_RUN)
+  return 0;
+ return wpe_ai_output_room_after_cut(op->max_output);
+}
+
+/**
+ * ai_conv_ask_cut_turn_again - Send the turn again with more room to answer.
+ * @op: the run; @room: tokens the new request may answer in.
+ *
+ * The user benefits because a file the model could not finish in 4096 tokens
+ * is asked for again in 8192 without a word from them, and the half they
+ * would have got is never written.  The cut reply never joined the
+ * conversation, so the model sees the same request.  The room stays raised
+ * for the rest of the run.
+ */
+static void ai_conv_ask_cut_turn_again(ai_async_op *op, int room)
+{
+ char line[AI_CUT_LINE_MAX];
+ op->cut_turn++;
+ op->cut_run++;
+ op->max_output = room;
+ wpe_ai_trace("agent cut reason=%s retry=%d num_predict=%d", op->usage.reason,
+              op->cut_turn, room);
+ if (e_window_is_open(op->cn, op->f)) {
+  WPE_FMT_SHOWN(line, "[agent] the reply was cut (%s) - retrying with more output room",
+                op->usage.reason);
+  ai_pane(op->f, line, AI_ROLE_MACHINERY, 0);
+ }
+ ai_conv_next_turn(op);
+}
+
+/**
+ * ai_conv_end_on_cut - End a run whose reply was cut again and again.
+ * @op: the run.
+ *
+ * What the user gets is the reason in words they can act on: the task does
+ * not fit one answer in this window, so they split it or enlarge the window.
+ * Nothing from the cut reply was applied; the review still opens for what
+ * earlier turns wrote.
+ */
+static void ai_conv_end_on_cut(ai_async_op *op)
+{
+ wpe_ai_trace("agent cut reason=%s retry=none (stopped)", op->usage.reason);
+ if (e_window_is_open(op->cn, op->f))
+  ai_pane(op->f, "[AI] the reply was cut again - the task is too large for this window",
+          AI_ROLE_ERROR, 0);
+ op->end_reason = AI_END_CUT;
+ ai_conv_finish(op);
+}
+
+/**
+ * ai_conv_on_cut - A turn's reply stopped at the output limit: never act on it.
+ * @op: the run.
+ *
+ * Runs before the reply joins the conversation, so a half-written file or a
+ * tool line without its end is neither applied nor remembered.
+ */
+static void ai_conv_on_cut(ai_async_op *op)
+{
+ int room = ai_conv_room_to_ask_again(op);
+ if (room > 0)
+  ai_conv_ask_cut_turn_again(op, room);
+ else
+  ai_conv_end_on_cut(op);
+}
+
 /* A turn's reply is complete: hand it to process(), then continue or finish. */
 static void ai_conv_on_reply(ai_async_op *op)
 {
@@ -9868,15 +10308,22 @@ static void ai_conv_on_reply(ai_async_op *op)
  op->paused = 1;                    /* no spinner while process() may go modal   */
  ai_spin_end(&op->spin, op->cn);    /* what process() writes takes the line's place */
  ai_op_stream_close(op);            /* leave the loop before any modal review    */
+ ai_op_note_turn(op);               /* before the reply joins the conversation   */
  /* A backend failure (e.g. the claude CLI not logged in) is not a turn to act
     on: do NOT feed it to process(), which could run a tool call or apply an
     edit parsed from an error string.  Report and stop. */
  if (op->had_error) {
   ai_conv_report_backend_error(op);
   wpe_ai_trace("conv error (stopped)");
+  op->end_reason = AI_END_ERROR;
   ai_conv_finish(op);
   return;
  }
+ if (wpe_ai_usage_is_cut(&op->usage)) {
+  ai_conv_on_cut(op);
+  return;
+ }
+ op->cut_turn = 0;                  /* a whole reply: the next turn may ask again */
  ai_ml_add(&op->ml, "assistant", op->acc ? op->acc : "");
  r = op->process ? op->process(op, op->acc ? op->acc : "") : 1;
  if (r == AI_PROCESS_WAITS)
@@ -9894,14 +10341,34 @@ static void ai_conv_on_reply(ai_async_op *op)
 static void ai_conv_after_process(ai_async_op *op, int r)
 {
  op->iter++;
+ if (r == 0)
+  op->tool_calls++;
  if (r != 0 || op->iter >= op->max_iter) {
-  if (op->iter >= op->max_iter && r == 0 && e_window_is_open(op->cn, op->f))
-   ai_pane(op->f, "[AI] reached the step limit - Alt-G g to continue the task",
-           AI_ROLE_MACHINERY, 0);
+  if (op->iter >= op->max_iter && r == 0) {
+   op->end_reason = AI_END_STEP_LIMIT;
+   if (e_window_is_open(op->cn, op->f))
+    ai_pane(op->f, "[AI] reached the step limit - Alt-G g to continue the task",
+            AI_ROLE_MACHINERY, 0);
+  }
   ai_conv_finish(op);
   return;
  }
  ai_conv_next_turn(op);             /* keep going */
+}
+
+/**
+ * ai_conv_failure_reason - The end reason for a run whose stream failed.
+ * @st: the failed stream, still open.
+ *
+ * A reply that AIStallLimit ended reads `stall` in the trace, so a user or an
+ * unattended runner tells a silent server from a broken connection.
+ * Return: AI_END_STALL or AI_END_TRANSPORT.
+ */
+static const char *ai_conv_failure_reason(const wpe_ai_stream *st)
+{
+ if (wpe_ai_stream_stalled(st))
+  return AI_END_STALL;
+ return AI_END_TRANSPORT;
 }
 
 static void ai_conv_fd_cb(int fd, void *data)
@@ -9913,17 +10380,20 @@ static void ai_conv_fd_cb(int fd, void *data)
   FENSTER *f = op->f;
   ECNT *cn = op->cn;
   char line[AI_OP_FAILURE_LINE_MAX];
+  const char *reason = ai_conv_failure_reason(op->st);
   ai_op_failure_line(op->st, "[AI]", line, sizeof line);
   ai_op_stream_close(op);
   ai_spin_end(&op->spin, cn);       /* the error line takes the waiting line's place */
   if (e_window_is_open(cn, f)) ai_pane(f, line, AI_ROLE_ERROR, 0);
   op->transport_failed = 1;         /* the run stops on this line, no follow-up */
   wpe_ai_trace("conv transport error (stopped)");
+  op->end_reason = reason;
   ai_conv_finish(op);
   return;
  }
  if (done) {
   ai_op_capture_failure(op);        /* before stream_close */
+  ai_op_capture_usage(op);
   ai_op_reply_complete(op, ai_conv_on_reply);
   return;
  }
@@ -9932,6 +10402,7 @@ static void ai_conv_fd_cb(int fd, void *data)
 
 static void ai_conv_finish(ai_async_op *op)
 {
+ ai_op_trace_end(op, op->end_reason ? op->end_reason : AI_END_DONE);
  ai_op_stream_close(op);
  ai_spin_end(&op->spin, op->cn);    /* nothing waits any more: finish() writes here */
  ai_hb_release();                   /* stop the heartbeat before finish() modals */
@@ -10022,6 +10493,8 @@ static void ai_edit_launch(FENSTER *f, const char *instr)
  msgs[0].role = "system"; msgs[0].content = sys;
  msgs[1].role = "user";   msgs[1].content = user ? user : instr;
  req.model = NULL; req.msgs = msgs; req.nmsgs = 2;
+ req.mode = WPE_AI_REQ_EDIT;
+ req.max_output = 0;
 
  wpe_ai_trace("edit instr=%s", instr);
  err[0] = '\0';
@@ -10343,6 +10816,22 @@ static void ai_complete_review(FENSTER *f, ai_async_op *op, wpe_ai_seg *segs, in
 }
 
 /**
+ * ai_complete_ended_on_cut - Drop a completion whose reply stopped at the limit.
+ * @op: the finished Complete task.
+ *
+ * The user gets a line saying nothing was inserted, instead of the first half
+ * of a suggestion in the review box.  Frees @op when it returns 1.
+ * Return: 1 when the reply was cut and @op is gone, 0 when it is whole.
+ */
+static int ai_complete_ended_on_cut(ai_async_op *op)
+{
+ if (!wpe_ai_usage_is_cut(&op->usage))
+  return 0;
+ ai_report_cut_reply(op, "[AI complete]");
+ return 1;
+}
+
+/**
  * ai_complete_done - A completion has arrived: review it, then insert or drop it.
  * @op: the finished Complete task.
  *
@@ -10362,6 +10851,7 @@ static void ai_complete_done(ai_async_op *op)
  if (!e_window_is_open(op->cn, f)) { ai_op_free(op); return; }
  if (ai_op_target_changed(op)) { ai_op_drop_stale(op, "[AI complete]"); return; }
  if (op->had_error) { ai_pane(f, "[AI complete] backend error", AI_ROLE_ERROR, 1); ai_op_free(op); return; }
+ if (ai_complete_ended_on_cut(op)) return;
  if (op->acc_len == 0) { ai_pane(f, "[AI complete] no suggestion", AI_ROLE_MACHINERY, 0); ai_op_free(op); return; }
  clean = ai_completion_text(op->acc);
  if (!clean || !c) { free(clean); ai_op_free(op); return; }
@@ -10408,6 +10898,7 @@ static void ai_complete_fd_cb(int fd, void *data)
  }
  if (done) {
   ai_op_capture_failure(op);
+  ai_op_capture_usage(op);
   ai_op_reply_complete(op, ai_complete_deliver);
   return;
  }
@@ -10543,6 +11034,8 @@ static int e_ai_complete(FENSTER *f)
  msgs[0].role = "system"; msgs[0].content = sys;
  msgs[1].role = "user";   msgs[1].content = user;
  req.model = NULL; req.msgs = msgs; req.nmsgs = 2;
+ req.mode = WPE_AI_REQ_COMPLETE;
+ req.max_output = 0;
 
  for (wi = 1; wi <= cn->mxedt; wi++) if (cn->f[wi] == f) { save_id = cn->edt[wi]; break; }
 

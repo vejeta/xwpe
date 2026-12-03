@@ -20,6 +20,41 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A reply the output limit cut is no longer taken for a whole one.  When the
+  server says it stopped at the limit, the assistant does not write the half
+  file or run the half tool call: an agent or plan run asks the turn again
+  with twice the room (up to 16384 tokens), at most twice a turn and three
+  times a run (the 16384 cap usually ends it first: from the default 4096 a
+  run asks twice), says so in the pane and the trace, and after that ends with
+  "the reply was cut again - the task is too large for this window"; an Edit
+  or a completion whose reply was cut changes nothing.  A new key,
+  AIStallLimit (XWPE_AI_STALL_LIMIT, whole seconds, default 0 = never), ends a
+  reply that has begun and then goes silent, naming the key and ending the
+  run with reason=stall; a slow model is still left alone unless you set it,
+  a value such as "1m" is ignored, and the command-line backends are not
+  timed.
+* The assistant no longer lets a local model silently cut what it was asked.
+  Ollama answers with a 4096-token window unless told otherwise and drops the
+  start of a longer prompt without a word; every chat, Edit, completion and
+  agent request now carries the window (AIContextTokens, default the model's
+  own up to 32768), the room the answer may take (AIMaxOutputTokens, default
+  4096; an Edit or a completion gets what the window leaves), the temperature
+  (AITemperature; 0.7 for the chat, 0.2 for agent turns and edits) and how
+  long the model stays loaded (AIKeepAlive, default 30m), and the server's own
+  cutting is off, so a prompt that does not fit is an error.  AIContextTokens
+  reads "32k" as 32768 (anything it cannot read, a value below 2048 or one
+  with no room beside AIMaxOutputTokens is ignored), AIKeepAlive takes a
+  duration (5m) or seconds (-1 keeps the model) and is sent with the right
+  type, AITemperature ".5" is sent as a valid number, and a model whose window
+  the server was too slow to tell keeps the default for the whole session, so
+  the window never changes between two tasks and the model is not reloaded.  The pane header
+  names the window ("ctx: 32k"); an agent or plan turn's waiting line shows
+  the answer so far and how full the window is ("out 1.2k tok  ctx 21k/32k");
+  a model held partly on the CPU is named after its first reply with the key
+  to lower.  The server's token counts and stop reason are read for Ollama,
+  the OpenAI-compatible and the Claude backends, and every agent turn and run
+  ends in the trace with them.  The Claude backend now sends every system
+  message, not only the first.  Each key also has an XWPE_AI_ variable.
 * The assistant no longer runs a shortened copy of the line a model writes
   to ask for a command, a file read or a search.  A tool line of up to 65536
   bytes now reaches its tool exactly as written, apart from the blanks that

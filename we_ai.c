@@ -21,6 +21,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <errno.h>
+#include <limits.h>
 #include <time.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -53,8 +54,14 @@ char *e_ai_search_url = NULL;          /* web_search URL template ("%s" = query)
                                           NULL => the built-in keyless default      */
 int   e_ai_answer_timeout = WPE_AI_ANSWER_TIMEOUT_DEFAULT;  /* seconds a request
                                          waits for the server's first byte */
+int   e_ai_stall_limit = WPE_AI_STALL_DEFAULT;  /* seconds a begun reply may go
+                                         without a byte; 0 = never */
 int   e_ai_tool_timeout = WPE_AI_TOOL_TIMEOUT_DEFAULT;  /* seconds a tool command
                                           may run before the editor ends it         */
+int   e_ai_context_tokens = 0;         /* the window the user sizes requests for; 0 = the model's */
+int   e_ai_max_output = WPE_AI_OUTPUT_DEFAULT;  /* tokens one reply may run to        */
+char *e_ai_keep_alive = NULL;          /* how long the server keeps the model loaded   */
+char *e_ai_temperature = NULL;         /* sampling temperature as typed; NULL = by mode */
 int   e_ai_project_scope = WPE_AI_PROJECT_AGENT;  /* where the project instructions
                                           are folded in: the modes that act, every
                                           mode, or nowhere                          */
@@ -1097,6 +1104,11 @@ static const struct ai_cfg_binding g_ai_cfg_bind[WPE_AI_CFG_KEYS] = {
  { &e_ai_project_scope, NULL },             /* WPE_AI_CFG_PROJECT_SCOPE */
  { &e_ai_project_max,  NULL },              /* WPE_AI_CFG_PROJECT_MAX   */
  { &e_ai_web,          NULL },              /* WPE_AI_CFG_WEB           */
+ { &e_ai_context_tokens, NULL },            /* WPE_AI_CFG_CONTEXT_TOKENS */
+ { &e_ai_max_output,   NULL },              /* WPE_AI_CFG_MAX_OUTPUT    */
+ { NULL,               &e_ai_keep_alive },  /* WPE_AI_CFG_KEEP_ALIVE    */
+ { NULL,               &e_ai_temperature }, /* WPE_AI_CFG_TEMPERATURE   */
+ { &e_ai_stall_limit, NULL },               /* WPE_AI_CFG_STALL_LIMIT */
 };
 
 /**
@@ -1167,6 +1179,8 @@ static void ai_config_bake_defaults(void)
   e_ai_model = ai_strdup("");
 }
 
+static void ai_config_apply_env_sizes(void);
+
 /**
  * ai_config_apply_env - Let the XWPE_AI_* variables override the file for this run.
  *
@@ -1227,6 +1241,10 @@ static void ai_config_apply_env(void)
   e_ai_answer_timeout = wpe_ai_answer_timeout_from_text(e);
   ai_file_shadow(WPE_AI_CFG_ANSWER_TIMEOUT);
  }
+ if ((e = getenv("XWPE_AI_STALL_LIMIT"))) {
+  e_ai_stall_limit = wpe_ai_stall_limit_from_text(e);
+  ai_file_shadow(WPE_AI_CFG_STALL_LIMIT);
+ }
  if ((e = getenv("XWPE_AI_PROJECT_INSTRUCTIONS"))) {
   e_ai_project_scope = wpe_ai_project_scope_from_name(e);
   ai_file_shadow(WPE_AI_CFG_PROJECT_SCOPE);
@@ -1234,6 +1252,37 @@ static void ai_config_apply_env(void)
  if ((e = getenv("XWPE_AI_PROJECT_INSTRUCTIONS_MAX"))) {
   e_ai_project_max = wpe_ai_project_max_from_text(e);
   ai_file_shadow(WPE_AI_CFG_PROJECT_MAX);
+ }
+ ai_config_apply_env_sizes();
+}
+
+/**
+ * ai_config_apply_env_sizes - Let the environment size the window and the reply.
+ *
+ * XWPE_AI_CONTEXT_TOKENS, XWPE_AI_MAX_OUTPUT_TOKENS, XWPE_AI_KEEP_ALIVE and
+ * XWPE_AI_TEMPERATURE replace the file's values for this session only, so a
+ * test or a one-off run can size a request without touching the user's file.
+ */
+static void ai_config_apply_env_sizes(void)
+{
+ const char *e;
+ if ((e = getenv("XWPE_AI_CONTEXT_TOKENS"))) {
+  e_ai_context_tokens = wpe_ai_tokens_from_text(e, 0);
+  ai_file_shadow(WPE_AI_CFG_CONTEXT_TOKENS);
+ }
+ if ((e = getenv("XWPE_AI_MAX_OUTPUT_TOKENS"))) {
+  e_ai_max_output = wpe_ai_tokens_from_text(e, WPE_AI_OUTPUT_DEFAULT);
+  ai_file_shadow(WPE_AI_CFG_MAX_OUTPUT);
+ }
+ if ((e = getenv("XWPE_AI_KEEP_ALIVE"))) {
+  free(e_ai_keep_alive);
+  e_ai_keep_alive = *e ? ai_strdup(e) : NULL;
+  ai_file_shadow(WPE_AI_CFG_KEEP_ALIVE);
+ }
+ if ((e = getenv("XWPE_AI_TEMPERATURE"))) {
+  free(e_ai_temperature);
+  e_ai_temperature = *e ? ai_strdup(e) : NULL;
+  ai_file_shadow(WPE_AI_CFG_TEMPERATURE);
  }
 }
 
@@ -1257,6 +1306,28 @@ int wpe_ai_answer_timeout_from_text(const char *text)
  int seconds = text ? atoi(text) : 0;
  if (seconds <= 0) return WPE_AI_ANSWER_TIMEOUT_DEFAULT;
  return seconds;
+}
+
+/**
+ * wpe_ai_stall_limit_from_text - The seconds an AIStallLimit value names.
+ * @text: the key's or variable's value.
+ *
+ * Zero means no bound.  Only a whole string of digits not above
+ * WPE_AI_STALL_MAX counts: "1m" or "-1" or "99999999" keeps the default, so a
+ * mistyped key never starts ending replies after a second the user did not
+ * mean, and a user who wrote "1m" is not silently given one second.
+ * Return: the seconds a begun reply may go without a byte, 0 for never.
+ */
+int wpe_ai_stall_limit_from_text(const char *text)
+{
+ long seconds = 0;
+ if (!text || !*text) return WPE_AI_STALL_DEFAULT;
+ for (; *text; text++) {
+  if (*text < '0' || *text > '9') return WPE_AI_STALL_DEFAULT;
+  seconds = seconds * 10 + (*text - '0');
+  if (seconds > WPE_AI_STALL_MAX) return WPE_AI_STALL_DEFAULT;
+ }
+ return (int)seconds;
 }
 
 /**
@@ -1620,6 +1691,414 @@ static int ai_headers(int backend, char *hdrs[], int max)
  return n;
 }
 
+/* ----- the window and the room to answer in ------------------------------- */
+/* What was learnt about each model asked about this session: its name, the
+   window it reported (0 when none) and the window its Modelfile gave it (its
+   num_ctx, 0 when none).  An entry is made once and never changed, so a model's
+   window cannot differ between two tasks; switching models and back keeps both. */
+#define AI_PROFILES_MAX 8
+struct ai_profile_entry {
+ char *model;
+ int   window;
+ int   num_ctx;
+};
+static struct ai_profile_entry g_profiles[AI_PROFILES_MAX];
+static int g_profiles_used = 0;
+static int g_profiles_next = 0;
+
+/**
+ * ai_profile_find - The entry of @model, if it was asked about.
+ * Return: the entry, or NULL.
+ */
+static struct ai_profile_entry *ai_profile_find(const char *model)
+{
+ int i;
+ for (i = 0; i < g_profiles_used; i++)
+  if (!strcmp(g_profiles[i].model, model))
+   return &g_profiles[i];
+ return NULL;
+}
+
+/**
+ * ai_profile_remember - Record @model's window and Modelfile window, once.
+ * @model: its name; @window: what the server reported (0: nothing);
+ * @num_ctx: what its Modelfile sets (0: nothing).
+ *
+ * A model already recorded keeps its first entry.  When the table is full the
+ * oldest entry makes room.
+ */
+static void ai_profile_remember(const char *model, int window, int num_ctx)
+{
+ struct ai_profile_entry *e = ai_profile_find(model);
+ if (e)
+  return;
+ if (g_profiles_used < AI_PROFILES_MAX)
+  e = &g_profiles[g_profiles_used++];
+ else {
+  e = &g_profiles[g_profiles_next];
+  g_profiles_next = (g_profiles_next + 1) % AI_PROFILES_MAX;
+  free(e->model);
+ }
+ e->model = ai_strdup(model);
+ e->window = window;
+ e->num_ctx = num_ctx;
+}
+
+/* One k in a token count is 1024 tokens, as the pane header writes it. */
+#define AI_TOKENS_PER_K 1024
+
+/**
+ * wpe_ai_tokens_from_text - A token count as the settings and the header write it.
+ * @text: plain digits ("32768") or digits and k ("32k" = 32768), then only blanks.
+ * @fallback: what to return when @text is anything else.
+ *
+ * Anything else, such as "lots", "32 k" or "1e5", is refused instead of read
+ * as its leading digits: "32k" read as 32 tokens would give the model a window
+ * it cannot hold a prompt in.
+ * Return: the tokens (always above zero), or @fallback.
+ */
+int wpe_ai_tokens_from_text(const char *text, int fallback)
+{
+ char *end = NULL;
+ long v;
+ if (!text || *text < '0' || *text > '9')
+  return fallback;
+ v = strtol(text, &end, 10);
+ if (v > INT_MAX)
+  return fallback;
+ if (*end == 'k' || *end == 'K') {
+  v *= AI_TOKENS_PER_K;
+  end++;
+ }
+ while (*end == ' ' || *end == '\t' || *end == '\n' || *end == '\r')
+  end++;
+ if (*end || v <= 0 || v > INT_MAX)
+  return fallback;
+ return (int)v;
+}
+
+/**
+ * ai_configured_window_usable - Whether AIContextTokens can size a request.
+ *
+ * A window below WPE_AI_CTX_MIN holds no useful prompt, and one that does not
+ * exceed the answer room (AIMaxOutputTokens) plus WPE_AI_CTX_SAFETY leaves no
+ * room for the input at all; such a value is ignored, so the model's own or
+ * the default window is used and the assistant still works.
+ * Return: 1 when e_ai_context_tokens is a window to send, else 0.
+ */
+static int ai_configured_window_usable(void)
+{
+ long input_room;
+ if (e_ai_context_tokens < WPE_AI_CTX_MIN)
+  return 0;
+ input_room = (long)e_ai_context_tokens - (long)e_ai_max_output - WPE_AI_CTX_SAFETY;
+ return input_room > 0;
+}
+
+/**
+ * ai_window_of - The window requests to @model are sized for.
+ * @model: the model's name, or NULL for the configured one.
+ *
+ * AIContextTokens (else the default) capped by the window the model itself
+ * reported.  One value per model for chat, Edit, completion and agent alike:
+ * a server reloads a model whose window changes, and the user waits for that.
+ * Return: tokens.
+ */
+static int ai_window_of(const char *model)
+{
+ int w = WPE_AI_CTX_DEFAULT;
+ const struct ai_profile_entry *known;
+ if (!model || !*model)
+  model = e_ai_model ? e_ai_model : "";
+ known = ai_profile_find(model);
+ if (ai_configured_window_usable())
+  w = e_ai_context_tokens;
+ else if (known && known->num_ctx > 0)
+  w = known->num_ctx;
+ if (known && known->window > 0 && known->window < w)
+  w = known->window;
+ return w;
+}
+
+int wpe_ai_window_tokens(void)
+{
+ return ai_window_of(NULL);
+}
+
+int wpe_ai_window_known(void)
+{
+ if (e_ai_backend == WPE_AI_OLLAMA)
+  return 1;
+ return ai_configured_window_usable();
+}
+
+void wpe_ai_tokens_short(int tokens, char *buf, size_t n)
+{
+ wpe_fmt_shown(buf, n, "%dk", (tokens + 512) / 1024);
+}
+
+/** Bytes in a request's messages: what its input is estimated from. */
+static size_t ai_req_bytes(const wpe_ai_req *req)
+{
+ size_t total = 0;
+ int i;
+ for (i = 0; i < req->nmsgs; i++)
+  if (req->msgs[i].content)
+   total += strlen(req->msgs[i].content);
+ return total;
+}
+
+/**
+ * ai_req_num_predict - The most tokens the reply to @req may run to.
+ * @req: the request.
+ *
+ * A chat or tool turn gets AIMaxOutputTokens.  An Edit or a completion
+ * returns the whole file or window, so it gets what the window leaves after
+ * the input and a safety margin: a fixed 4096 would cut a long file mid-way
+ * and the user would apply half of it.
+ * Return: tokens, at least WPE_AI_OUTPUT_FLOOR.
+ */
+static int ai_req_num_predict(const wpe_ai_req *req)
+{
+ long room;
+ if (req->mode != WPE_AI_REQ_EDIT && req->mode != WPE_AI_REQ_COMPLETE)
+  return req->max_output > 0 ? req->max_output : e_ai_max_output;
+ room = (long)ai_window_of(req->model) -
+        (long)(ai_req_bytes(req) / WPE_AI_BYTES_PER_TOKEN) - WPE_AI_CTX_SAFETY;
+ if (room < WPE_AI_OUTPUT_FLOOR)
+  room = WPE_AI_OUTPUT_FLOOR;
+ return (int)room;
+}
+
+/* The sampling temperatures by kind of request (text, so the body carries the
+   digits as written). */
+#define AI_TEMPERATURE_CHAT "0.7"
+#define AI_TEMPERATURE_EXACT "0.2"
+#define AI_TEMPERATURE_MAX 2.0
+#define AI_TEMPERATURE_TEXT_MAX 16
+#define AI_TEMPERATURE_MILLI 1000L
+
+/**
+ * ai_temperature_format - Write @v as a plain decimal JSON number.
+ * @v: 0 to AI_TEMPERATURE_MAX; @buf, @n: where the text goes.
+ *
+ * Three decimals, trailing zeros dropped, built from integers so no locale
+ * can put a comma in it: whatever the user typed (".5", "+0.5", "0x1p-1"),
+ * the request body holds a number every JSON reader accepts.
+ */
+static void ai_temperature_format(double v, char *buf, size_t n)
+{
+ long milli = (long)(v * AI_TEMPERATURE_MILLI + 0.5);
+ size_t len;
+ wpe_fmt_shown(buf, n, "%ld.%03ld", milli / AI_TEMPERATURE_MILLI,
+               milli % AI_TEMPERATURE_MILLI);
+ len = strlen(buf);
+ while (len > 2 && buf[len - 1] == '0' && buf[len - 2] != '.')
+  buf[--len] = '\0';
+}
+
+/**
+ * ai_req_temperature - The sampling temperature for @req, as text.
+ * @req: the request.
+ *
+ * AITemperature wins when it names a number between 0 and 2; otherwise a chat
+ * may wander (0.7) while a tool turn, an Edit and a completion stay exact
+ * (0.2), so the same instruction gives the same edit.
+ * Return: a string valid until AITemperature changes.
+ */
+static const char *ai_req_temperature(const wpe_ai_req *req)
+{
+ static char text[AI_TEMPERATURE_TEXT_MAX];
+ char *end = NULL;
+ double v;
+ if (e_ai_temperature && *e_ai_temperature) {
+  v = strtod(e_ai_temperature, &end);
+  if (end && !*end && v >= 0 && v <= AI_TEMPERATURE_MAX) {
+   ai_temperature_format(v, text, sizeof text);
+   return text;
+  }
+ }
+ if (req->mode == WPE_AI_REQ_CHAT)
+  return AI_TEMPERATURE_CHAT;
+ return AI_TEMPERATURE_EXACT;
+}
+
+/**
+ * ai_duration_valid - Whether @text is a duration the server's parser reads.
+ * @text: digits with optional fraction, each followed by ns, us, ms, s, m or h,
+ * one or more times ("5m", "1h30m"), after an optional sign.
+ * Return: 1 when it is, else 0.
+ */
+static int ai_duration_valid(const char *text)
+{
+ static const char *const units[] = { "ns", "us", "ms", "s", "m", "h", NULL };
+ int i, parts = 0;
+ if (*text == '-' || *text == '+')
+  text++;
+ while (*text) {
+  int digits = 0;
+  while ((*text >= '0' && *text <= '9') || *text == '.') {
+   text++;
+   digits++;
+  }
+  if (!digits)
+   return 0;
+  for (i = 0; units[i]; i++)
+   if (!strncmp(text, units[i], strlen(units[i])))
+    break;
+  if (!units[i])
+   return 0;
+  text += strlen(units[i]);
+  parts++;
+ }
+ return parts > 0;
+}
+
+/**
+ * ai_keep_alive_seconds - Whether @text is a whole number of seconds.
+ * @text: AIKeepAlive; "300", "0" (unload now) and "-1" (keep for ever) are.
+ * Return: 1 when it is, else 0.
+ */
+static int ai_keep_alive_seconds(const char *text)
+{
+ if (*text == '-')
+  text++;
+ if (!*text)
+  return 0;
+ while (*text >= '0' && *text <= '9')
+  text++;
+ return *text == '\0';
+}
+
+/**
+ * ai_keep_alive_text - How long the server keeps the model after this request.
+ *
+ * AIKeepAlive when the server would accept it (a duration such as 5m, or a
+ * number of seconds, -1 meaning for ever); otherwise the default, so a
+ * mistyped value never makes the server refuse every request.
+ * Return: the text to send.
+ */
+static const char *ai_keep_alive_text(void)
+{
+ if (e_ai_keep_alive && *e_ai_keep_alive &&
+     (ai_keep_alive_seconds(e_ai_keep_alive) || ai_duration_valid(e_ai_keep_alive)))
+  return e_ai_keep_alive;
+ return WPE_AI_KEEP_ALIVE_DEFAULT;
+}
+
+/**
+ * ai_add_keep_alive - Add keep_alive with the JSON type the server expects.
+ * @root: the request body.
+ *
+ * A number of seconds goes as a JSON number and a duration as a string: a
+ * string without a unit is not a duration, so "-1" (keep the model for ever)
+ * and "0" (unload it now) only mean what they say as numbers.
+ */
+static void ai_add_keep_alive(struct json_object *root)
+{
+ const char *text = ai_keep_alive_text();
+ if (ai_keep_alive_seconds(text))
+  json_object_object_add(root, "keep_alive", json_object_new_int64(atoll(text)));
+ else
+  json_object_object_add(root, "keep_alive", json_object_new_string(text));
+}
+
+/**
+ * ai_add_number_text - Add a JSON number written from @text's value.
+ * @o: the object; @key: the field; @text: a number in plain decimal form.
+ */
+static void ai_add_number_text(struct json_object *o, const char *key, const char *text)
+{
+ json_object_object_add(o, key, json_object_new_double_s(atof(text), text));
+}
+
+/**
+ * ai_body_ollama_options - Size the request for the model: window, answer, warmth.
+ * @root: the request body; @req: the request.
+ *
+ * num_ctx is the same on every request to a model, so the server never
+ * reloads it and never silently cuts a prompt to its own 4096 default
+ * (truncate and shift are off, so an over-long prompt is an error the
+ * assistant can act on).  keep_alive spares the user a reload between
+ * questions.
+ */
+static void ai_body_ollama_options(struct json_object *root, const wpe_ai_req *req)
+{
+ struct json_object *opt = json_object_new_object();
+ json_object_object_add(opt, "num_ctx", json_object_new_int(ai_window_of(req->model)));
+ json_object_object_add(opt, "num_predict", json_object_new_int(ai_req_num_predict(req)));
+ ai_add_number_text(opt, "temperature", ai_req_temperature(req));
+ json_object_object_add(root, "options", opt);
+ ai_add_keep_alive(root);
+ json_object_object_add(root, "truncate", json_object_new_boolean(0));
+ json_object_object_add(root, "shift", json_object_new_boolean(0));
+}
+
+/**
+ * ai_body_openai_options - Cap the answer and ask for the token counts.
+ * @root: the request body; @req: the request.
+ */
+static void ai_body_openai_options(struct json_object *root, const wpe_ai_req *req)
+{
+ struct json_object *so = json_object_new_object();
+ json_object_object_add(root, "max_tokens", json_object_new_int(ai_req_num_predict(req)));
+ ai_add_number_text(root, "temperature", ai_req_temperature(req));
+ json_object_object_add(so, "include_usage", json_object_new_boolean(1));
+ json_object_object_add(root, "stream_options", so);
+}
+
+/**
+ * ai_message_json - One role/content message.
+ * @role, @content: its parts.  Return: the new JSON object.
+ */
+static struct json_object *ai_message_json(const char *role, const char *content)
+{
+ struct json_object *m = json_object_new_object();
+ json_object_object_add(m, "role", json_object_new_string(role));
+ json_object_object_add(m, "content", json_object_new_string(content));
+ return m;
+}
+
+/**
+ * ai_claude_system_text - Every system message of @req as one text.
+ * @req: the request.
+ *
+ * Claude takes one system field; keeping only the first dropped the identity,
+ * the open files and the diagnostics the editor composed after it.
+ * Return: a malloc'd text, or NULL when there is no system message.
+ */
+static char *ai_claude_system_text(const wpe_ai_req *req)
+{
+ static const char sep[] = "\n\n";
+ size_t cap = 1, at = 0, len;
+ char *text;
+ int i, any = 0;
+ for (i = 0; i < req->nmsgs; i++)
+  if (!strcmp(req->msgs[i].role, "system"))
+   cap += strlen(req->msgs[i].content) + sizeof sep - 1;
+ text = malloc(cap);
+ if (!text)
+  return NULL;
+ for (i = 0; i < req->nmsgs; i++) {
+  if (strcmp(req->msgs[i].role, "system"))
+   continue;
+  if (any) {
+   memcpy(text + at, sep, sizeof sep - 1);
+   at += sizeof sep - 1;
+  }
+  len = strlen(req->msgs[i].content);
+  memcpy(text + at, req->msgs[i].content, len);
+  at += len;
+  any = 1;
+ }
+ text[at] = '\0';
+ if (!any) {
+  free(text);
+  return NULL;
+ }
+ return text;
+}
+
 static char *ai_build_body(int backend, const wpe_ai_req *req)
 {
  struct json_object *root = json_object_new_object();
@@ -1633,40 +2112,148 @@ static char *ai_build_body(int backend, const wpe_ai_req *req)
  json_object_object_add(root, "stream", json_object_new_boolean(1));
 
  if (backend == WPE_AI_CLAUDE) {
-  struct json_object *sys = NULL;
-  json_object_object_add(root, "max_tokens", json_object_new_int(4096));
+  char *sys = ai_claude_system_text(req);
+  json_object_object_add(root, "max_tokens", json_object_new_int(ai_req_num_predict(req)));
+  ai_add_number_text(root, "temperature", ai_req_temperature(req));
   for (i = 0; i < req->nmsgs; i++) {
-   if (!strcmp(req->msgs[i].role, "system")) {
-    if (!sys) sys = json_object_new_string(req->msgs[i].content);
-    continue;
-   }
-   {
-    struct json_object *m = json_object_new_object();
-    json_object_object_add(m, "role", json_object_new_string(req->msgs[i].role));
-    json_object_object_add(m, "content", json_object_new_string(req->msgs[i].content));
-    json_object_array_add(arr, m);
-   }
+   if (strcmp(req->msgs[i].role, "system"))
+    json_object_array_add(arr, ai_message_json(req->msgs[i].role, req->msgs[i].content));
   }
-  if (sys) json_object_object_add(root, "system", sys);
+  if (sys) json_object_object_add(root, "system", json_object_new_string(sys));
+  free(sys);
   json_object_object_add(root, "messages", arr);
  } else {
-  for (i = 0; i < req->nmsgs; i++) {
-   struct json_object *m = json_object_new_object();
-   json_object_object_add(m, "role", json_object_new_string(req->msgs[i].role));
-   json_object_object_add(m, "content", json_object_new_string(req->msgs[i].content));
-   json_object_array_add(arr, m);
-  }
+  for (i = 0; i < req->nmsgs; i++)
+   json_object_array_add(arr, ai_message_json(req->msgs[i].role, req->msgs[i].content));
   json_object_object_add(root, "messages", arr);
+  if (backend == WPE_AI_OLLAMA)
+   ai_body_ollama_options(root, req);
+  else
+   ai_body_openai_options(root, req);
  }
  out = ai_strdup(json_object_to_json_string_ext(root, JSON_C_TO_STRING_PLAIN));
  json_object_put(root);
  return out;
 }
 
+/**
+ * ai_json_long - A JSON number field as a long.
+ * @o: the object; @key: the field.  Return: its value, or -1 when it is absent.
+ */
+static long ai_json_long(struct json_object *o, const char *key)
+{
+ struct json_object *v;
+ if (!json_object_object_get_ex(o, key, &v))
+  return -1;
+ return (long)json_object_get_int64(v);
+}
+
+/* The stop reason a reply the output limit cut carries, in the one vocabulary
+   ai_usage_set_reason writes. */
+#define AI_REASON_CUT "length"
+
+/**
+ * ai_usage_set_reason - Keep why the server stopped, in one vocabulary.
+ * @u: the usage; @why: the server's word ("stop", "length", "end_turn",
+ * "max_tokens", ...).
+ *
+ * The three backends say it three ways; the trace and the cut handling read
+ * "stop" for a finished reply and "length" for one the output limit cut.
+ */
+static void ai_usage_set_reason(wpe_ai_usage *u, const char *why)
+{
+ if (!why || !*why)
+  return;
+ if (!strcmp(why, "max_tokens"))
+  why = "length";
+ else if (!strcmp(why, "end_turn") || !strcmp(why, "stop_sequence"))
+  why = "stop";
+ WPE_FMT_SHOWN(u->reason, "%s", why);
+ u->have = 1;
+}
+
+/**
+ * ai_usage_set_long - Store a figure the server gave, when it gave one.
+ * @slot: where it goes; @v: the figure, -1 when absent.
+ */
+static void ai_usage_set_long(wpe_ai_usage *u, long *slot, long v)
+{
+ if (v < 0)
+  return;
+ *slot = v;
+ u->have = 1;
+}
+
+/**
+ * ai_usage_read_ollama - Take the final line's counts: Ollama gives them flat.
+ * @o: a streamed line; @u: the usage to fill.
+ */
+static void ai_usage_read_ollama(struct json_object *o, wpe_ai_usage *u)
+{
+ struct json_object *r;
+ ai_usage_set_long(u, &u->in, ai_json_long(o, "prompt_eval_count"));
+ ai_usage_set_long(u, &u->out, ai_json_long(o, "eval_count"));
+ ai_usage_set_long(u, &u->cached, ai_json_long(o, "prompt_eval_cached_count"));
+ ai_usage_set_long(u, &u->eval_ns, ai_json_long(o, "eval_duration"));
+ if (json_object_object_get_ex(o, "done_reason", &r))
+  ai_usage_set_reason(u, json_object_get_string(r));
+}
+
+/**
+ * ai_usage_read_openai - Take the counts of an OpenAI-shaped line.
+ * @o: a streamed line; @c0: its first choice or NULL; @u: the usage to fill.
+ *
+ * The reason sits on the last choice and the counts on the extra chunk
+ * stream_options asks for, so both are read wherever they come.
+ */
+static void ai_usage_read_openai(struct json_object *o, struct json_object *c0,
+                                 wpe_ai_usage *u)
+{
+ struct json_object *fin, *use, *det;
+ if (c0 && json_object_object_get_ex(c0, "finish_reason", &fin) &&
+     json_object_get_type(fin) == json_type_string)
+  ai_usage_set_reason(u, json_object_get_string(fin));
+ if (!json_object_object_get_ex(o, "usage", &use) ||
+     json_object_get_type(use) != json_type_object)
+  return;
+ ai_usage_set_long(u, &u->in, ai_json_long(use, "prompt_tokens"));
+ ai_usage_set_long(u, &u->out, ai_json_long(use, "completion_tokens"));
+ if (json_object_object_get_ex(use, "prompt_tokens_details", &det))
+  ai_usage_set_long(u, &u->cached, ai_json_long(det, "cached_tokens"));
+}
+
+/**
+ * ai_usage_read_claude - Take the counts of a Claude event.
+ * @o: the event; @type: its type; @u: the usage to fill.
+ *
+ * message_start carries the prompt's tokens, message_delta the answer's and
+ * the stop reason ("max_tokens" is a reply the output limit cut).
+ */
+static void ai_usage_read_claude(struct json_object *o, const char *type,
+                                 wpe_ai_usage *u)
+{
+ struct json_object *msg, *use, *d, *sr;
+ if (type && !strcmp(type, "message_start") &&
+     json_object_object_get_ex(o, "message", &msg) &&
+     json_object_object_get_ex(msg, "usage", &use)) {
+  ai_usage_set_long(u, &u->in, ai_json_long(use, "input_tokens"));
+  ai_usage_set_long(u, &u->cached, ai_json_long(use, "cache_read_input_tokens"));
+ }
+ if (type && !strcmp(type, "message_delta")) {
+  if (json_object_object_get_ex(o, "usage", &use))
+   ai_usage_set_long(u, &u->out, ai_json_long(use, "output_tokens"));
+  if (json_object_object_get_ex(o, "delta", &d) &&
+      json_object_object_get_ex(d, "stop_reason", &sr))
+   ai_usage_set_reason(u, json_object_get_string(sr));
+ }
+}
+
 /* Parse one streamed body line.  On assistant text, *delta = malloc'd copy
- * (caller frees).  Sets *done when the stream signals completion. */
+ * (caller frees).  Sets *done when the stream signals completion; whatever
+ * the line says about tokens and the stop reason goes into *usage. */
 static void ai_parse_line(int backend, const char *line, size_t len,
-                          char **delta, char **think, int *done)
+                          char **delta, char **think, int *done,
+                          wpe_ai_usage *usage)
 {
  const char *p = line;
  struct json_object *o, *tmp;
@@ -1692,13 +2279,14 @@ static void ai_parse_line(int backend, const char *line, size_t len,
    if (think && json_object_object_get_ex(tmp, "thinking", &c))
     *think = ai_strdup(json_object_get_string(c));
   }
+  ai_usage_read_ollama(o, usage);
   if (json_object_object_get_ex(o, "done", &tmp) && json_object_get_boolean(tmp))
    *done = 1;
  } else if (backend == WPE_AI_OPENAI) {
   struct json_object *ch;
   if (json_object_object_get_ex(o, "choices", &ch) &&
       json_object_array_length(ch) > 0) {
-   struct json_object *c0 = json_object_array_get_idx(ch, 0), *d, *cont, *fin, *rsn;
+   struct json_object *c0 = json_object_array_get_idx(ch, 0), *d, *cont, *rsn;
    if (json_object_object_get_ex(c0, "delta", &d)) {
     if (json_object_object_get_ex(d, "content", &cont)) {
      const char *s = json_object_get_string(cont);
@@ -1714,14 +2302,20 @@ static void ai_parse_line(int backend, const char *line, size_t len,
      if (s && *s) *think = ai_strdup(s);
     }
    }
-   if (json_object_object_get_ex(c0, "finish_reason", &fin) &&
-       json_object_get_type(fin) != json_type_null)
-    *done = 1;
+   ai_usage_read_openai(o, c0, usage);
+   /* The finish reason alone does not end the turn: the counts ride a chunk
+      after it (stream_options), so the turn ends at that chunk, at [DONE] or
+      at the end of the body, whichever comes first. */
+  } else {
+   ai_usage_read_openai(o, NULL, usage);
+   if (usage->reason[0] && (usage->in > 0 || usage->out > 0))
+    *done = 1;                              /* the counts chunk: nothing follows but [DONE] */
   }
  } else if (backend == WPE_AI_CLAUDE) {
   struct json_object *ty;
   if (json_object_object_get_ex(o, "type", &ty)) {
    const char *t = json_object_get_string(ty);
+   ai_usage_read_claude(o, t, usage);
    if (t && !strcmp(t, "content_block_delta")) {
     struct json_object *d, *txt;
     if (json_object_object_get_ex(o, "delta", &d) &&
@@ -1834,6 +2428,7 @@ void wpe_ai_web_fetch_cancel(wpe_ai_fetch *f)
 
 /* The words that tell the user which key lengthens the wait. */
 #define AI_ANSWER_TIMEOUT_KEY " (AIAnswerTimeout)"
+#define AI_STALL_LIMIT_KEY    " (AIStallLimit)"
 
 /**
  * ai_append_shown - Add @tail to the sentence already in @buf.
@@ -2192,6 +2787,275 @@ void wpe_ai_list_models_cancel(wpe_ai_listing *l)
  free(l);
 }
 
+/* ===================== the model's own facts ============================== */
+/* The deadline of the side questions asked of the server that nobody waits
+   for (where the model sits, its version). */
+#define AI_PROFILE_DEADLINE_MS WPE_AI_LIST_DEADLINE_MS
+#define AI_CONTEXT_LENGTH_SUFFIX ".context_length"
+#define AI_NUM_CTX_PARAM "num_ctx"
+
+struct wpe_ai_profile_get {
+ wpe_http_get     *get;
+ wpe_ai_profile_fn done;
+ void             *ud;
+ char             *model;
+};
+
+/**
+ * ai_profile_context_length - The model's window out of an /api/show answer.
+ * @body: the JSON.  Return: the context length in tokens, or 0.
+ *
+ * Ollama names the field after the architecture ("qwen3.context_length"), so
+ * the field is found by its ending.
+ */
+static int ai_profile_context_length(struct json_object *o)
+{
+ struct json_object *info;
+ int found = 0;
+ if (!json_object_object_get_ex(o, "model_info", &info) ||
+     json_object_get_type(info) != json_type_object)
+  return 0;
+ json_object_object_foreach(info, key, val) {
+  size_t kl = strlen(key), sl = strlen(AI_CONTEXT_LENGTH_SUFFIX);
+  if (kl >= sl && !strcmp(key + kl - sl, AI_CONTEXT_LENGTH_SUFFIX))
+   found = (int)json_object_get_int64(val);
+ }
+ return found;
+}
+
+/**
+ * ai_profile_modelfile_ctx - The num_ctx the model's Modelfile sets, from /api/show.
+ * @o: the JSON.  Return: tokens, or 0 when the Modelfile sets none.
+ */
+static int ai_profile_modelfile_ctx(struct json_object *o)
+{
+ struct json_object *params;
+ const char *p;
+ if (!json_object_object_get_ex(o, "parameters", &params))
+  return 0;
+ p = json_object_get_string(params);
+ while (p && *p) {
+  while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+  if (!strncmp(p, AI_NUM_CTX_PARAM, sizeof AI_NUM_CTX_PARAM - 1) &&
+      (p[sizeof AI_NUM_CTX_PARAM - 1] == ' ' || p[sizeof AI_NUM_CTX_PARAM - 1] == '\t'))
+   return wpe_ai_tokens_from_text(p + sizeof AI_NUM_CTX_PARAM, 0);
+  while (*p && *p != '\n') p++;
+ }
+ return 0;
+}
+
+/**
+ * ai_version_got - /api/version answered: record the server's version.
+ * @got: the answer; @ud: unused.
+ *
+ * The version goes in the trace, so a report of a cut or a reload names the
+ * server it happened on (older servers ignore the request fields sent for
+ * the window).
+ */
+static void ai_version_got(const wpe_http_got *got, void *ud)
+{
+ struct json_object *o, *v;
+ (void)ud;
+ if (got->how != WPE_HTTP_GOT_DONE || got->status != 200)
+  return;
+ o = json_tokener_parse(got->body);
+ if (!o)
+  return;
+ if (json_object_object_get_ex(o, "version", &v))
+  wpe_ai_trace("ollama version=%s", json_object_get_string(v));
+ json_object_put(o);
+}
+
+/**
+ * ai_version_ask - Ask the server for its version, once the profile is known.
+ */
+static void ai_version_ask(void)
+{
+ char *hdrs[AI_LIST_HEADERS_MAX + 1], err[AI_LISTING_WHY_MAX], path[600];
+ int i, nh = ai_headers(e_ai_backend, hdrs, AI_LIST_HEADERS_MAX);
+ hdrs[nh] = NULL;
+ err[0] = '\0';
+ ai_make_path(e_ai_backend, "/api/version", path, sizeof path);
+ wpe_http_get_start(e_ai_endpoint, path, (const char *const *)hdrs,
+                    AI_PROFILE_DEADLINE_MS, 0, ai_version_got, NULL, err, sizeof err);
+ for (i = 0; i < nh; i++) free(hdrs[i]);
+}
+
+/**
+ * ai_profile_pin_unknown - The server gave no profile in time: size this model without it.
+ * @model: the model's name.
+ *
+ * The model then keeps the window AIContextTokens or the default gives for the
+ * rest of the session, and the server is not asked again: asking at every task
+ * would size one task with the default and the next with the Modelfile's
+ * num_ctx once a slow server caught up, and the server would reload the model
+ * each time the window changed.
+ */
+static void ai_profile_pin_unknown(const char *model)
+{
+ ai_profile_remember(model, 0, 0);
+}
+
+/**
+ * ai_profile_got - /api/show answered: remember the window, tell the owner.
+ * @got: the answer; @ud: the pending ask.
+ */
+static void ai_profile_got(const wpe_http_got *got, void *ud)
+{
+ struct wpe_ai_profile_get *p = ud;
+ struct json_object *o = NULL;
+ int window = 0, num_ctx;
+ char why[AI_LISTING_WHY_MAX];
+ why[0] = '\0';
+ if (got->how == WPE_HTTP_GOT_DONE && got->status == 200)
+  o = json_tokener_parse(got->body);
+ if (o) {
+  window = ai_profile_context_length(o);
+  num_ctx = ai_profile_modelfile_ctx(o);
+  json_object_put(o);
+  ai_profile_remember(p->model, window, num_ctx);
+  wpe_ai_trace("profile model=%s window=%d modelfile_ctx=%d effective=%d",
+               p->model, window, num_ctx, wpe_ai_window_tokens());
+  ai_version_ask();
+ } else {
+  if (got->why && *got->why)
+   WPE_FMT_SHOWN(why, "%s", got->why);
+  else
+   WPE_FMT_SHOWN(why, "no answer");
+  ai_profile_pin_unknown(p->model);
+  wpe_ai_trace("profile model=%s unavailable: %s", p->model, why);
+ }
+ p->get = NULL;
+ p->done(window, why, p->ud);
+ free(p->model);
+ free(p);
+}
+
+wpe_ai_profile_get *wpe_ai_profile_start(wpe_ai_profile_fn done, void *ud)
+{
+ struct wpe_ai_profile_get *p;
+ const char *model = e_ai_model ? e_ai_model : "";
+ char *hdrs[AI_LIST_HEADERS_MAX + 1], *body, err[AI_LISTING_WHY_MAX], path[600];
+ struct json_object *b;
+ int i, nh;
+ const struct ai_profile_entry *known = ai_profile_find(model);
+ if (known) {
+  done(known->window, "", ud);            /* already asked about this model */
+  return NULL;
+ }
+ if (e_ai_backend != WPE_AI_OLLAMA || !*model) {
+  done(0, "", ud);                        /* nothing to ask the server */
+  return NULL;
+ }
+ p = calloc(1, sizeof *p);
+ if (!p) { done(0, "out of memory", ud); return NULL; }
+ p->done = done;
+ p->ud = ud;
+ p->model = ai_strdup(model);
+ b = json_object_new_object();
+ json_object_object_add(b, "model", json_object_new_string(model));
+ body = ai_strdup(json_object_to_json_string_ext(b, JSON_C_TO_STRING_PLAIN));
+ json_object_put(b);
+ nh = ai_headers(e_ai_backend, hdrs, AI_LIST_HEADERS_MAX);
+ hdrs[nh] = NULL;
+ err[0] = '\0';
+ ai_make_path(e_ai_backend, "/api/show", path, sizeof path);
+ p->get = wpe_http_request_start("POST", e_ai_endpoint, path, body,
+                                 (const char *const *)hdrs, WPE_AI_PROFILE_WAIT_MS, 0,
+                                 ai_profile_got, p, err, sizeof err);
+ free(body);
+ for (i = 0; i < nh; i++) free(hdrs[i]);
+ if (!p->get) {
+  ai_profile_pin_unknown(model);
+  wpe_ai_trace("profile model=%s unavailable: %s", model, err);
+  done(0, err, ud);
+  free(p->model);
+  free(p);
+  return NULL;
+ }
+ return p;
+}
+
+void wpe_ai_profile_cancel(wpe_ai_profile_get *p)
+{
+ if (!p)
+  return;
+ wpe_http_get_cancel(p->get);
+ free(p->model);
+ free(p);
+}
+
+/* The model whose placement was already read, so the server is asked once. */
+static char *g_placement_model = NULL;
+
+struct ai_placement_ask {
+ wpe_ai_placement_fn done;
+ void               *ud;
+ char               *model;
+};
+
+/**
+ * ai_placement_got - /api/ps answered: find the model, hand over its sizes.
+ * @got: the answer; @ud: the ask.
+ */
+static void ai_placement_got(const wpe_http_got *got, void *ud)
+{
+ struct ai_placement_ask *a = ud;
+ struct json_object *o = NULL, *arr, *it, *nm;
+ int i, len;
+ if (got->how == WPE_HTTP_GOT_DONE && got->status == 200)
+  o = json_tokener_parse(got->body);
+ if (o && json_object_object_get_ex(o, "models", &arr)) {
+  len = json_object_array_length(arr);
+  for (i = 0; i < len; i++) {
+   it = json_object_array_get_idx(arr, i);
+   if (json_object_object_get_ex(it, "name", &nm) &&
+       !strcmp(json_object_get_string(nm), a->model)) {
+    long size = ai_json_long(it, "size"), vram = ai_json_long(it, "size_vram");
+    wpe_ai_trace("placement model=%s size=%ld size_vram=%ld", a->model, size, vram);
+    if (size >= 0 && vram >= 0)
+     a->done(size, vram, a->ud);
+    break;
+   }
+  }
+ }
+ if (o)
+  json_object_put(o);
+ free(a->model);
+ free(a);
+}
+
+void wpe_ai_placement_check(wpe_ai_placement_fn done, void *ud)
+{
+ const char *model = e_ai_model ? e_ai_model : "";
+ struct ai_placement_ask *a;
+ char *hdrs[AI_LIST_HEADERS_MAX + 1], err[AI_LISTING_WHY_MAX], path[600];
+ int i, nh;
+ if (e_ai_backend != WPE_AI_OLLAMA || !*model ||
+     (g_placement_model && !strcmp(g_placement_model, model)))
+  return;
+ a = calloc(1, sizeof *a);
+ if (!a)
+  return;
+ a->done = done;
+ a->ud = ud;
+ a->model = ai_strdup(model);
+ nh = ai_headers(e_ai_backend, hdrs, AI_LIST_HEADERS_MAX);
+ hdrs[nh] = NULL;
+ err[0] = '\0';
+ ai_make_path(e_ai_backend, "/api/ps", path, sizeof path);
+ if (wpe_http_get_start(e_ai_endpoint, path, (const char *const *)hdrs,
+                        AI_PROFILE_DEADLINE_MS, 0, ai_placement_got, a,
+                        err, sizeof err)) {
+  free(g_placement_model);
+  g_placement_model = ai_strdup(model);
+ } else {
+  free(a->model);
+  free(a);
+ }
+ for (i = 0; i < nh; i++) free(hdrs[i]);
+}
+
 /* Case-insensitive substring test (strcasestr is not portable). */
 static int ai_name_has(const char *hay, const char *needle)
 {
@@ -2324,7 +3188,8 @@ struct wpe_ai_stream {
  WpeChild        child;        /* the claude CLI, on the children's owner      */
  int             out_fd;       /* child stdout (subprocess transport)          */
  int             had_error;    /* backend reported a failure, not a real reply */
- char           *err_msg;      /* error text from an in-stream {"error":...} event
+ wpe_ai_usage    usage;        /* tokens and stop reason the server reported    */
+ char           *err_msg;     /* error text from an in-stream {"error":...} event
                                   (HTTP 200 + SSE error, as a failing bridge sends) */
  /* Ollama reasoning models (qwen3, deepseek-r1) stream their chain of thought
     in a separate "thinking" field and can finish a turn with "content" empty.
@@ -2346,8 +3211,10 @@ struct wpe_ai_stream {
  char           *req_hdrs[AI_STREAM_MAX_HEADERS + 1];   /* NULL-terminated */
  int             req_nh;
  long            deadline;     /* wpe_http_now_ms() by which a byte must come   */
+ long            last_byte_ms; /* wpe_http_now_ms() when the last byte came     */
  char           *transport_err; /* why the open or the wait failed, or NULL     */
  int             abandoned;    /* the editor could not watch it: pump fails    */
+ int             stalled;      /* AIStallLimit seconds without a byte ended it  */
  /* The test backend's late reply: held here until its timer fires, while the
     descriptor the editor watches is a pipe nobody writes to. */
  char           *mock_reply;
@@ -2721,6 +3588,21 @@ void wpe_ai_mock_hold(const char *point)
 }
 
 /**
+ * ai_mock_put - Write the test backend's text into a descriptor of its own making.
+ * @fd: a file or a pipe; @text: what the editor will read from it.
+ *
+ * The one place the test backend writes, so the files and the pipes it makes
+ * to look like a server stay a single site for the editor's one-owner check.
+ * Return: 0 when written, -1 when not.
+ */
+static int ai_mock_put(int fd, const char *text)
+{
+ if (write(fd, text, strlen(text)) < 0)
+  return -1;
+ return 0;
+}
+
+/**
  * ai_mock_reply_file - The test backend's whole HTTP response in a file.
  * @resp: the response.
  *
@@ -2733,7 +3615,7 @@ static int ai_mock_reply_file(const char *resp)
  int fd = mkstemp(tmpl);
  if (fd < 0) return -1;
  unlink(tmpl);
- if (write(fd, resp, strlen(resp)) < 0) { close(fd); return -1; }
+ if (ai_mock_put(fd, resp) < 0) { close(fd); return -1; }
  lseek(fd, 0, SEEK_SET);
  return fd;
 }
@@ -2788,6 +3670,36 @@ static int ai_mock_open_late(struct wpe_ai_stream *st, char *resp)
 }
 
 /**
+ * ai_mock_open_silent - Set up a test reply that begins and then goes silent.
+ * @st: the stream; @resp: the response, taken over; its last line, the counts,
+ * is left out so the reply never completes.
+ *
+ * The first line of the reply is written into a pipe whose write end stays
+ * open, so the editor reads a first byte and then waits, like a server that
+ * died mid-answer or a model stuck between tokens.  The write end is closed
+ * with the stream.
+ * Return: 0, or -1 when the pipe could not be made.
+ */
+static int ai_mock_open_silent(struct wpe_ai_stream *st, char *resp)
+{
+ int p[2];
+ char *usage_line = strrchr(resp, '\n');
+ if (usage_line && usage_line > resp)
+  *usage_line = '\0';
+ usage_line = strrchr(resp, '\n');
+ if (usage_line)
+  usage_line[1] = '\0';
+ if (pipe(p) < 0) { free(resp); return -1; }
+ fcntl(p[0], F_SETFL, fcntl(p[0], F_GETFL, 0) | O_NONBLOCK);
+ if (ai_mock_put(p[1], resp) < 0)
+  wpe_ai_trace("mock reply could not be written");
+ free(resp);
+ st->conn.fd = p[0];
+ st->mock_hold = p[1];
+ return 0;
+}
+
+/**
  * ai_mock_forget - Drop a late test reply that never came.
  * @st: the stream being freed.
  */
@@ -2802,16 +3714,68 @@ static void ai_mock_forget(struct wpe_ai_stream *st)
  st->mock_hold = -1;
 }
 
-static int ai_mock_open(struct wpe_ai_stream *st)
+/**
+ * ai_mock_turn_listed - Does the named variable list the stream being opened?
+ * @name: XWPE_AI_MOCK_CUT or XWPE_AI_MOCK_STALL, a comma-separated list of
+ * turn numbers counted from 1.
+ *
+ * Called after ai_mock_segment has counted this stream, so a test scripts "the
+ * first reply stops at the output limit" without touching the reply text.
+ * Return: 1 when this stream's number is in the list.
+ */
+static int ai_mock_turn_listed(const char *name)
+{
+ const char *p = getenv(name);
+ while (p && *p) {
+  char *end;
+  long n = strtol(p, &end, 10);
+  if (end == p)
+   return 0;
+  if (n == g_mock_turn)
+   return 1;
+  if (*end != ',')
+   return 0;
+  p = end + 1;
+ }
+ return 0;
+}
+
+/**
+ * ai_mock_usage_text - The counts line the deterministic backend ends a reply with.
+ * @req: the request; @reply_bytes: the scripted reply's size; @out: destination.
+ *
+ * Counts are derived from sizes (WPE_AI_BYTES_PER_TOKEN) so a test can predict
+ * them, or fixed with XWPE_AI_MOCK_USAGE="<in>,<out>" to put the window gauge
+ * where the test needs it.  A reply listed in XWPE_AI_MOCK_CUT ends with the
+ * stop reason "length", as a model stopped by the output limit does.
+ */
+static void ai_mock_usage_text(const wpe_ai_req *req, size_t reply_bytes,
+                               char *out, size_t n)
+{
+ const char *reason = ai_mock_turn_listed("XWPE_AI_MOCK_CUT") ? AI_REASON_CUT : "stop";
+ long in = (long)((ai_req_bytes(req) + WPE_AI_BYTES_PER_TOKEN - 1) / WPE_AI_BYTES_PER_TOKEN);
+ long gen = (long)((reply_bytes + WPE_AI_BYTES_PER_TOKEN - 1) / WPE_AI_BYTES_PER_TOKEN);
+ const char *fixed = getenv("XWPE_AI_MOCK_USAGE");
+ if (fixed && sscanf(fixed, "%ld,%ld", &in, &gen) != 2) {
+  in = 0;
+  gen = 0;
+ }
+ if (wpe_fmt_whole(out, n, "{\"done\":true,\"done_reason\":\"%s\",\"prompt_eval_count\":%ld,"
+                   "\"eval_count\":%ld}", reason, in, gen) != WPE_FMT_OK)
+  out[0] = '\0';                    /* never: the line is far shorter than its room */
+}
+
+static int ai_mock_open(struct wpe_ai_stream *st, const wpe_ai_req *req)
 {
  char *reply = ai_mock_segment();
  struct json_object *o, *m;
  const char *body1;
- char *resp;
+ char *resp, usage[160];
  size_t need;
  int fd;
 
  if (!reply) return -1;
+ ai_mock_usage_text(req, strlen(reply), usage, sizeof usage);
  o = json_object_new_object();
  m = json_object_new_object();
  json_object_object_add(m, "role", json_object_new_string("assistant"));
@@ -2821,18 +3785,20 @@ static int ai_mock_open(struct wpe_ai_stream *st)
  json_object_object_add(o, "done", json_object_new_boolean(0));
  body1 = json_object_to_json_string_ext(o, JSON_C_TO_STRING_PLAIN);
 
- need = strlen(body1) + 128;
+ need = strlen(body1) + strlen(usage) + 128;
  resp = malloc(need);
  if (!resp) { json_object_put(o); return -1; }
  snprintf(resp, need,
           "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\n\r\n"
-          "%s\n{\"done\":true}\n", body1);
+          "%s\n%s\n", body1, usage);
  json_object_put(o);
 
  memset(&st->conn, 0, sizeof st->conn);
  st->conn.is_tls = 0;
  strncpy(st->conn.host, "mock", sizeof st->conn.host - 1);
  wpe_http_stream_init(&st->hs);
+ if (ai_mock_turn_listed("XWPE_AI_MOCK_STALL"))
+  return ai_mock_open_silent(st, resp);
  if (ai_mock_delay_ms() > 0)
   return ai_mock_open_late(st, resp);
  fd = ai_mock_reply_file(resp);
@@ -2895,6 +3861,9 @@ static void ai_mock_trace_request(const wpe_ai_req *req)
  if (!req || !req->msgs)
   return;
  wpe_ai_trace("mock history tool-results=%d", ai_mock_count_tool_results(req));
+ wpe_ai_trace("mock options num_ctx=%d num_predict=%d temperature=%s keep_alive=%s",
+              ai_window_of(req->model), ai_req_num_predict(req),
+              ai_req_temperature(req), ai_keep_alive_text());
  for (i = req->nmsgs - 1; i >= 0; i--)
   if (req->msgs[i].role && !strcmp(req->msgs[i].role, "user") && req->msgs[i].content)
   {
@@ -2915,7 +3884,7 @@ wpe_ai_stream *wpe_ai_stream_start(const wpe_ai_req *req, char *errbuf, size_t e
  st->mock_timer = WPE_TIMER_NONE;
 
  if (st->backend == WPE_AI_MOCK) {
-  if (ai_mock_open(st) != 0) {
+  if (ai_mock_open(st, req) != 0) {
    if (errbuf) snprintf(errbuf, errsz, "mock backend setup failed");
    free(st);
    return NULL;
@@ -2974,21 +3943,56 @@ static int ai_stream_connect_overdue(const struct wpe_ai_stream *st, long now)
 }
 
 /**
+ * ai_stream_stalled - Has a reply that began gone too long without a byte?
+ * @st: an HTTP stream whose first byte has come; @now: wpe_http_now_ms().
+ *
+ * Only AIStallLimit decides, and 0 (the default) never ends a reply: a
+ * model that thinks for minutes between tokens is left alone.  A user who
+ * set the key gets a request that cannot hang for ever on a server that died
+ * mid-answer.
+ * Return: 1 when the silence has lasted AIStallLimit seconds.
+ */
+static int ai_stream_stalled(const struct wpe_ai_stream *st, long now)
+{
+ if (e_ai_stall_limit <= 0 || st->done)
+  return 0;
+ return now - st->last_byte_ms >= (long)e_ai_stall_limit * AI_MS_PER_S;
+}
+
+/**
+ * wpe_ai_stream_stalled - Did this stream end because AIStallLimit ran out?
+ * @st: a stream, NULL allowed.
+ *
+ * The run's trace then says `reason=stall` instead of a transport failure,
+ * so a user reading it sees the silence they bounded, not a broken network.
+ * Return: 1 when the limit ended the stream.
+ */
+int wpe_ai_stream_stalled(const wpe_ai_stream *st)
+{
+ return st ? st->stalled : 0;
+}
+
+/**
  * ai_stream_overdue - Must the request end now for lack of progress?
  * @st: an HTTP stream.
  *
  * The connect is bounded by the reachability deadline, a send by the time
  * the socket may go without taking a byte, and the wait before the first
  * byte of the answer by AIAnswerTimeout.  Once the answer streams, a slow
- * model may take its time between tokens, and Esc is the user's say.
+ * model may take its time between tokens and Esc is the user's say, unless
+ * the user set AIStallLimit: then a reply that goes that long without a
+ * byte ends too.  Command-line backends are never measured: their child's
+ * silence is explained by its own exit, not by a clock.
  * Return: 1 when the request must end now.
  */
 static int ai_stream_overdue(const struct wpe_ai_stream *st)
 {
  long now;
- if (st->is_subproc || st->eof || st->hs.raw_len > 0)
+ if (st->is_subproc || st->eof)
   return 0;
  now = wpe_http_now_ms();
+ if (st->hs.raw_len > 0)
+  return ai_stream_stalled(st, now);
  if (ai_stream_connect_overdue(st, now))
   return 1;
  if (st->sending && wpe_http_send_stalled(&st->conn, now))
@@ -3157,6 +4161,39 @@ static int ai_stream_advance_open(struct wpe_ai_stream *st)
 }
 
 /**
+ * ai_stream_take_bytes - Give the framer what the socket returned and note when.
+ * @st: the stream; @buf, @n: the bytes just read.
+ *
+ * The time of the last byte is what AIStallLimit measures the silence from.
+ * Return: the framer's answer, negative when it has no room.
+ */
+static int ai_stream_take_bytes(struct wpe_ai_stream *st, const char *buf, size_t n)
+{
+ st->last_byte_ms = wpe_http_now_ms();
+ return wpe_http_stream_push(&st->hs, buf, n);
+}
+
+/**
+ * ai_stall_text - The line that says a reply stopped coming, and which key bounds it.
+ * @st: the stream; @why, @n: where the line goes.
+ *
+ * "no bytes from host:port for N s (AIStallLimit)": the line names the
+ * key, so the user who reads it knows what to lengthen when a slow model
+ * was still working.  The test backend has no port and is named alone.
+ * Return: @why.
+ */
+static char *ai_stall_text(const struct wpe_ai_stream *st, char *why, size_t n)
+{
+ if (st->conn.port > 0)
+  wpe_fmt_shown(why, n, "no bytes from %s:%d for %d s%s", st->conn.host,
+                st->conn.port, e_ai_stall_limit, AI_STALL_LIMIT_KEY);
+ else
+  wpe_fmt_shown(why, n, "no bytes from %s for %d s%s", st->conn.host,
+                e_ai_stall_limit, AI_STALL_LIMIT_KEY);
+ return why;
+}
+
+/**
  * ai_stream_fail_overdue - End a request whose server sent nothing in time.
  * @st: the stream.
  *
@@ -3171,6 +4208,12 @@ static int ai_stream_fail_overdue(struct wpe_ai_stream *st)
 {
  char why[AI_STREAM_WHY_MAX];
  long now = wpe_http_now_ms();
+ if (st->hs.raw_len > 0) {
+  ai_stall_text(st, why, sizeof why);
+  st->stalled = 1;
+  wpe_ai_trace("stream stalled: %s", why);
+  return ai_stream_fail(st, why);
+ }
  if (ai_stream_connect_overdue(st, now)) {
   wpe_http_describe_timeout(&st->conn, WPE_AI_REACH_DEADLINE_MS, why, sizeof why);
   ai_unreachable_hint(st->backend, why, sizeof why);
@@ -3308,6 +4351,7 @@ static int ai_stream_turn_complete(const struct wpe_ai_stream *st)
 {
  if (st->done) return 1;
  if (wpe_http_stream_framed(&st->hs)) return 1;
+ if (st->usage.reason[0] && st->eof) return 1;    /* a reason, then the body ended */
  if (wpe_http_stream_status(&st->hs) >= AI_HTTP_ERROR_STATUS && st->eof) return 1;
  if (ai_stream_error_event_received(st)) return 1;
  return 0;
@@ -3394,14 +4438,14 @@ int wpe_ai_stream_pump(wpe_ai_stream *st,
  }
  for (;;) {
   ssize_t r = wpe_http_read(&st->conn, buf, sizeof buf);
-  if (r > 0) { if (wpe_http_stream_push(&st->hs, buf, (size_t)r) < 0) return -1; }
+  if (r > 0) { if (ai_stream_take_bytes(st, buf, (size_t)r) < 0) return -1; }
   else if (r == 0) break;                    /* nothing more available now   */
   else { st->eof = 1; wpe_http_stream_eof(&st->hs); break; }  /* EOF/error    */
  }
  while (wpe_http_stream_next_line(&st->hs, &line, &llen)) {
   char *delta = NULL, *think = NULL;
   int d = 0;
-  ai_parse_line(st->backend, line, llen, &delta, &think, &d);
+  ai_parse_line(st->backend, line, llen, &delta, &think, &d, &st->usage);
   if (!st->err_msg) {                          /* an in-stream error event (HTTP 200) */
    char *em = ai_line_error_message(st->backend, line);
    if (em) { st->err_msg = em; st->had_error = 1; }
@@ -3434,6 +4478,45 @@ int wpe_ai_stream_pump(wpe_ai_stream *st,
  if (complete) ai_stream_hand_over_thinking(st, cb, ud);
  *done = complete;
  return 0;
+}
+
+void wpe_ai_stream_usage(const wpe_ai_stream *st, wpe_ai_usage *u)
+{
+ memset(u, 0, sizeof *u);
+ if (st)
+  *u = st->usage;
+}
+
+/**
+ * wpe_ai_usage_is_cut - Did the server stop the reply at the output limit?
+ * @u: what the server said about the reply.
+ *
+ * The user benefits because half a file is never taken for a whole one:
+ * every caller that would act on a reply asks this first.
+ * Return: 1 for a cut reply, 0 for a finished one or when the server said nothing.
+ */
+int wpe_ai_usage_is_cut(const wpe_ai_usage *u)
+{
+ return u && !strcmp(u->reason, AI_REASON_CUT);
+}
+
+/**
+ * wpe_ai_output_room_after_cut - The room to ask a cut reply again with.
+ * @current: the room the cut reply had; 0 means AIMaxOutputTokens.
+ *
+ * Twice as much, never more than WPE_AI_OUTPUT_MAX, so a task that fits in a
+ * larger answer is finished and one that does not is stopped instead of asked
+ * again for ever.
+ * Return: the new room in tokens, or 0 when @current already is the most.
+ */
+int wpe_ai_output_room_after_cut(int current)
+{
+ int room = current > 0 ? current : e_ai_max_output;
+ if (room >= WPE_AI_OUTPUT_MAX)
+  return 0;
+ if (room > WPE_AI_OUTPUT_MAX / 2)
+  return WPE_AI_OUTPUT_MAX;
+ return room * 2;
 }
 
 /**

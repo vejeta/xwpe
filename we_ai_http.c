@@ -856,6 +856,8 @@ struct wpe_http_get {
  wpe_http_conn   conn;
  wpe_http_stream hs;
  char           *path;
+ const char     *method;      /* "GET" or "POST" (a static string)             */
+ char           *body;        /* the POST body, copied, or NULL                */
  char           *hdrs;        /* the caller's headers, copied, '\0'-separated */
  int             nhdrs;
  int             deadline_ms;
@@ -881,6 +883,7 @@ static void ai_http_get_free(wpe_http_get *g)
  wpe_http_close(&g->conn);
  wpe_http_stream_free(&g->hs);
  free(g->path);
+ free(g->body);
  free(g->hdrs);
  free(g);
 }
@@ -966,7 +969,7 @@ static int ai_http_get_send(wpe_http_get *g)
  if (!list)
   return WPE_HTTP_SEND_FAILED;
  ai_http_get_headers(g, list);
- rc = wpe_http_send_begin(&g->conn, "GET", g->path, list, NULL);
+ rc = wpe_http_send_begin(&g->conn, g->method, g->path, list, g->body);
  free(list);
  if (rc < 0)
   return WPE_HTTP_SEND_FAILED;
@@ -1100,14 +1103,23 @@ static void ai_http_get_refused(wpe_http_get *g, char *errbuf, size_t errsz)
  ai_http_get_free(g);
 }
 
-wpe_http_get *wpe_http_get_start(const char *url, const char *path,
-                                 const char *const *headers, int deadline_ms,
-                                 size_t maxbytes, wpe_http_got_fn done, void *ud,
-                                 char *errbuf, size_t errsz)
+wpe_http_get *wpe_http_request_start(const char *method, const char *url,
+                                     const char *path, const char *body,
+                                     const char *const *headers, int deadline_ms,
+                                     size_t maxbytes, wpe_http_got_fn done,
+                                     void *ud, char *errbuf, size_t errsz)
 {
  wpe_http_get *g = calloc(1, sizeof *g);
  if (!g) {
   ai_http_seterr(errbuf, errsz, "out of memory");
+  return NULL;
+ }
+ g->method = method;
+ if (body)
+  g->body = strdup(body);
+ if (body && !g->body) {
+  ai_http_seterr(errbuf, errsz, "out of memory");
+  free(g);
   return NULL;
  }
  g->conn.fd = -1;
@@ -1116,13 +1128,12 @@ wpe_http_get *wpe_http_get_start(const char *url, const char *path,
  g->maxbytes = maxbytes;
  g->done = done;
  g->ud = ud;
- g->path = malloc(strlen(path ? path : "") + 1);
+ g->path = strdup(path ? path : "");
  if (!g->path || ai_http_get_copy_headers(g, headers) < 0) {
   ai_http_seterr(errbuf, errsz, "out of memory");
   ai_http_get_free(g);
   return NULL;
  }
- strcpy(g->path, path ? path : "");
  if (wpe_http_open_begin(url, &g->conn, errbuf, errsz) == WPE_HTTP_OPEN_FAILED) {
   ai_http_get_free(g);
   return NULL;
@@ -1138,6 +1149,15 @@ wpe_http_get *wpe_http_get_start(const char *url, const char *path,
   return NULL;
  }
  return g;
+}
+
+wpe_http_get *wpe_http_get_start(const char *url, const char *path,
+                                 const char *const *headers, int deadline_ms,
+                                 size_t maxbytes, wpe_http_got_fn done, void *ud,
+                                 char *errbuf, size_t errsz)
+{
+ return wpe_http_request_start("GET", url, path, NULL, headers, deadline_ms,
+                               maxbytes, done, ud, errbuf, errsz);
 }
 
 void wpe_http_get_cancel(wpe_http_get *g)

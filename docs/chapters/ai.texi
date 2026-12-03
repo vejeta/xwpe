@@ -223,6 +223,55 @@ taking keys, and @key{Esc} ends the task.  The host name itself is looked up
 before the deadline starts: a numeric address or @code{localhost} resolves at
 once, and any other name is bounded by the system resolver.
 
+@cindex AI, window gauge
+@cindex AI, token counts
+While an agent or plan turn waits, its line reads @samp{[agent] working -
+42s  out 1.2k tok  ctx 21k/32k  (Esc cancels)}: the answer so far in tokens
+(estimated from its length) and how full the window was after the last turn,
+out of the window the request is sized for (@code{AIContextTokens}).  The
+figures come from the server's own answer (Ollama's @code{prompt_eval_count}
+and @code{eval_count}, the OpenAI-compatible @code{usage} chunk, Claude's
+@code{usage} and @code{stop_reason}); the gauge shows only once a turn has
+reported them.  The trace (@env{XWPE_AI_TRACE}) records every agent turn
+(@samp{agent turn=@var{n} tokens_in= tokens_out= ctx= est_before= reason=
+ms=}; @code{reason} is @samp{stop}, or @samp{length} for a reply the output
+limit cut) and the end of the run (@samp{agent end reason=@var{why}
+turns= tool_calls= tokens_in= tokens_out= wall_s=}).
+
+@cindex AI, reply cut by the output limit
+@cindex AI, stalled reply
+A reply the output limit cut (@samp{length} from Ollama and the
+OpenAI-compatible servers, @samp{max_tokens} from Claude) is never acted on and
+never joins the conversation: half a file is not a file.  An agent or plan run
+asks the same turn again with twice the room, up to 16384 tokens, keeps the
+larger room for the rest of the run, and says
+@samp{[agent] the reply was cut (length) - retrying with more output room};
+the trace records @samp{agent cut reason=length retry=@var{n} num_predict=@var{m}}.
+A turn asks again at most twice and a run at most three times; the 16384 cap
+usually ends a run first (from the default 4096 the room goes 8192, 16384 and
+cannot grow, so a run asks again twice; a third retry needs a smaller
+@code{AIMaxOutputTokens}, and with 16384 or more the first cut ends the run).
+When no more room can be given the
+run ends with @samp{[AI] the reply was cut again - the task is too large for
+this window} (@samp{agent end reason=cut}), the review opens for what earlier
+turns wrote, and the remedy is a smaller task or a larger
+@code{AIMaxOutputTokens}.  An Edit or a completion whose reply was cut changes
+nothing and says @samp{[AI edit] the reply was cut (length) - nothing applied}.
+A reply that has begun and then stops coming is left alone by default: a slow
+local model may think for minutes between tokens and @key{Esc} is yours.  Set
+@code{AIStallLimit} (or @env{XWPE_AI_STALL_LIMIT} for a session) to a whole
+number of seconds, at most 86400, and a reply that goes that long without a
+byte ends with
+@samp{no bytes from @var{host}:@var{port} for @var{N} s (AIStallLimit)}
+(@samp{agent end reason=stall} in the trace),
+nothing applied; the editor takes keys the whole time.  A value with a unit,
+such as @samp{1m}, is ignored and keeps the default.  The bound applies to the
+HTTP backends only: a command-line backend such as the claude CLI gives the
+editor no byte stream to time, and a child that stops answering is reported
+when it exits.  The waiting line's
+liveness notice and the choice to retry with less context belong to a later
+change.
+
 @cindex AI, error lines
 Every failure names where it happened and why:
 @itemize @bullet
@@ -338,7 +387,9 @@ pane instead of ending cut at the border, and a reply that wraps over
 several rows is copied as the one line it is.
 
 The pane opens with a header line, @samp{[AI: <backend> | model: <model> |
-policy: <dial>]} (with @samp{| web} appended while web access is on, and
+ctx: <window> | policy: <dial>]} (the @samp{ctx:} field, for instance
+@samp{ctx: 32k}, names the window every request is sized for; it is shown for
+Ollama, and for another backend once @code{AIContextTokens} is set; @samp{| web} is appended while web access is on, and
 ending with @samp{| contained} while the commands run in a sandbox,
 @samp{| contained (partial)} while the engine in use is not in one yet, and
 @samp{| UNCONTAINED} while the commands are not held,
@@ -1524,6 +1575,54 @@ bound ends the command's process group; a command that detaches itself from it
 (@command{setsid}, @command{nohup @dots{} &}) is beyond it.  A value that is not
 a positive number means the default; the key is written to @file{xwperc} only
 when it differs from the default.
+@item AIContextTokens
+The window, in tokens, every request to a model is sized for; also settable
+with @env{XWPE_AI_CONTEXT_TOKENS}, for one session.  Write plain digits
+(@samp{32768}) or digits and @samp{k} (@samp{32k} is 32768, the form the pane
+header uses).  Anything else (@samp{lots}, @samp{32 k}, @samp{1e5}), a value
+below 2048, or one that does not exceed @code{AIMaxOutputTokens} plus 1024 (it
+would leave no room for the prompt) is ignored, as if unset.  Unset it is the
+window the model's Modelfile sets, else 32768, and never
+more than the model itself reports (the editor asks an Ollama server once,
+before the first request, and the pane header says @samp{ctx: 32k}; a server
+that does not answer within a quarter of a second does not hold the task, which
+starts with the default window, and that model keeps that window for the rest
+of the session, so it is never reloaded because a later answer differed).  Every
+chat, Edit, completion and agent turn sends the same value, because a server
+reloads a model whose window changes.  Ollama's own default is 4096, which
+cuts a longer prompt without a word; the editor sends the window with each
+request and turns off the server's cutting (@code{truncate} and @code{shift}),
+so a prompt that does not fit is an error, not a lost question.  After the
+first reply the editor asks the server once where the model is held; a model
+partly on the CPU is named in the pane with this key as the remedy
+(@samp{[AI] qwen is partly on the CPU at ctx 32k - expect it slow; lower
+AIContextTokens}).  Written to @file{xwperc} only when set.
+@item AIMaxOutputTokens
+The most tokens one reply of a chat or an agent turn may run to; default 4096.
+Also @env{XWPE_AI_MAX_OUTPUT_TOKENS}.  An Edit or a completion returns the
+whole file or window, so it is given what the window leaves after the prompt
+(less a safety margin) instead.  The OpenAI-compatible and Claude backends
+receive the same figure as @code{max_tokens}.  Written to @file{xwperc} only
+when it differs from the default.
+@item AIStallLimit
+The whole seconds (at most 86400) a reply that has begun may go without a byte
+before the request ends, naming this key; default 0, which never ends it.  A
+value with a unit or above the maximum keeps the default.  HTTP backends only.
+Also @env{XWPE_AI_STALL_LIMIT}.  Written to @file{xwperc} only when set.
+@item AIKeepAlive
+How long an Ollama server keeps the model loaded after the last request
+(@samp{30m} by default), so the next question does not wait
+for a reload.  Write a duration with units (@samp{5m}, @samp{1h30m},
+@samp{500ms}) or a number of seconds (@samp{300}; @samp{0} unloads at once and
+@samp{-1} keeps the model for ever); a number is sent to the server as a
+number and a duration as text.  Anything else means the default.  Also
+@env{XWPE_AI_KEEP_ALIVE}.
+@item AITemperature
+The sampling temperature, a number from 0 to 2 (@samp{0.5}, @samp{.5} and
+@samp{+0.5} are all accepted and sent as plain @samp{0.5}); also
+@env{XWPE_AI_TEMPERATURE}.
+Unset, a chat uses 0.7 and an agent turn, an Edit and a completion use 0.2, so
+the same instruction gives the same edit.  Any other value is ignored.
 @item AIProjectInstructions
 Where the project instructions file (@file{.xwpe-ai.md}, else @file{AGENTS.md})
 is folded into the prompt: @code{agent} (the default: the Agent, the Multi-file
@@ -1657,7 +1756,11 @@ also when the file already existed with a wider mode.
 
 @env{XWPE_AI_TIMEOUT} sets, in seconds, how long a request waits for the
 server: the connect, the TLS handshake and the first byte of the answer
-(default 120; a value that is not a positive number keeps the default).
+(default 600; a value that is not a positive number keeps the default).
+@env{XWPE_AI_STALL_LIMIT} sets, in whole seconds, how long a reply that has begun
+may go without a byte; 0, the default, never ends it, and a value that is not
+all digits (@samp{1m}) or is above 86400 keeps the default.  It applies to the
+HTTP backends only.
 
 @cindex AI, current file in the prompt
 A chat sends the current file with the question.  When the file is longer than
