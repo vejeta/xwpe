@@ -8658,7 +8658,10 @@ static int e_d_script_connect(FENSTER *f)
   return(-1);
  }
  took = e_d_read_tty_name(wfildes[0], e_d_tty, sizeof e_d_tty);
- close(wfildes[0]);
+ /* By the owner, which forgets the number: a refused start closes the
+    session's descriptors again, and a number the loop has given to something
+    else while the box was up must not be closed with it. */
+ e_d_close_fd(&wfildes[0]);
  if (took != 0)
  {
   e_error(e_p_msg[ERR_PIPEOPEN], 0, f->fb);

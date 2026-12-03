@@ -2381,9 +2381,365 @@ static int test_a_queue_the_loop_closes_has_no_owner_when_its_number_is_lost(voi
  return 0;
 }
 
+/* --- wpe_fd_read_line: one line, whole or not at all, within a deadline --- */
+
+#define LINE_BUF        8      /* the room the rows read into */
+#define LINE_FILL       'x'    /* what the buffer holds before a read */
+#define LINE_DEADLINE_MS 200L  /* a deadline short enough to wait out */
+#define LINE_SLACK_MS    3000L /* what a loaded machine may add to it */
+#define LINE_QUICK_MS    1000L /* "at once" for a descriptor that cannot wait */
+#define LINE_EARLY_MS    20L   /* how early a deadline may come, for rounding */
+#define LINE_PING_MS     5     /* the interval of the signal source */
+#define LINE_PINGS_BETWEEN 3   /* signals between the two halves of a line */
+#define LINE_ROWS_GUARD_S 30   /* all the rows of the reader, at most */
+
+/** line_pipe - A pipe holding @data; the write end is closed when @eof. */
+static int line_pipe(int fds[2], const char *data, size_t n, int eof)
+{
+ if (pipe(fds) != 0) return 1;
+ if (n > 0 && write(fds[1], data, n) != (ssize_t)n) return 1;
+ if (eof) { close(fds[1]); fds[1] = -1; }
+ return 0;
+}
+
+/** line_close - Close both ends of a pipe a row made, whichever are open. */
+static void line_close(int fds[2])
+{
+ if (fds[0] >= 0) close(fds[0]);
+ if (fds[1] >= 0) close(fds[1]);
+}
+
+/**
+ * line_check - One row's answer: the ending, the line and the bytes taken.
+ * Return: 0 when all three are as wanted, else 1 after saying which.
+ */
+static int line_check(const char *row, int got, int want, const char *out,
+                      const char *want_out, size_t taken, size_t want_taken)
+{
+ if (got != want)
+ { printf("FAIL: %s: ended as %d, want %d\n", row, got, want); return 1; }
+ if (strcmp(out, want_out) != 0)
+ { printf("FAIL: %s: line \"%s\", want \"%s\"\n", row, out, want_out); return 1; }
+ if (taken != want_taken)
+ { printf("FAIL: %s: took %zu bytes, want %zu\n", row, taken, want_taken); return 1; }
+ return 0;
+}
+
+/** line_read - wpe_fd_read_line into a filled buffer, delimiter '\n'. */
+static int line_read(int fd, char *out, size_t n, long deadline_ms, size_t *taken)
+{
+ memset(out, LINE_FILL, n);
+ return wpe_fd_read_line(fd, out, n, '\n', deadline_ms, taken);
+}
+
+/* @scenario SC-platform-09 */
+/* The line ends at its delimiter and what follows stays for its own reader. */
+static int test_read_line_whole_leaves_the_rest(void)
+{
+ int p[2];
+ char out[LINE_BUF], next;
+ size_t taken = 0;
+ int got, rc;
+
+ if (line_pipe(p, "abc\nrest", 8, 0)) return 1;
+ got = line_read(p[0], out, sizeof out, LINE_DEADLINE_MS, &taken);
+ rc = line_check("whole", got, WPE_FD_LINE_WHOLE, out, "abc", taken, 4);
+ if (rc == 0 && (read(p[0], &next, 1) != 1 || next != 'r'))
+ { printf("FAIL: whole: the byte after the line was taken\n"); rc = 1; }
+ line_close(p);
+ return rc;
+}
+
+/* A NUL ends the line too, and n - 1 bytes then the delimiter are whole. */
+static int test_read_line_nul_and_the_exact_limit(void)
+{
+ int p[2];
+ char out[LINE_BUF];
+ size_t taken = 0;
+ int got, rc;
+
+ if (line_pipe(p, "ab\0cd\n", 6, 0)) return 1;
+ got = line_read(p[0], out, sizeof out, LINE_DEADLINE_MS, &taken);
+ rc = line_check("nul", got, WPE_FD_LINE_WHOLE, out, "ab", taken, 3);
+ line_close(p);
+ if (rc) return rc;
+ if (line_pipe(p, "abc\n", 4, 0)) return 1;
+ got = line_read(p[0], out, 4, LINE_DEADLINE_MS, &taken);
+ rc = line_check("exact limit", got, WPE_FD_LINE_WHOLE, out, "abc", taken, 4);
+ line_close(p);
+ return rc;
+}
+
+/* A line that does not fit is cut: empty, and the byte that showed it is gone. */
+static int test_read_line_cut_when_it_does_not_fit(void)
+{
+ int p[2];
+ char out[LINE_BUF];
+ size_t taken = 0;
+ int got, rc;
+
+ if (line_pipe(p, "abcd\n", 5, 0)) return 1;
+ got = line_read(p[0], out, 4, LINE_DEADLINE_MS, &taken);
+ rc = line_check("cut", got, WPE_FD_LINE_CUT, out, "", taken, 4);
+ line_close(p);
+ return rc;
+}
+
+/* The writer closing ends the line: what came, or nothing. */
+static int test_read_line_eof_with_bytes_and_without(void)
+{
+ int p[2];
+ char out[LINE_BUF];
+ size_t taken = 0;
+ int got, rc;
+
+ if (line_pipe(p, "abc", 3, 1)) return 1;
+ got = line_read(p[0], out, sizeof out, LINE_DEADLINE_MS, &taken);
+ rc = line_check("eof with bytes", got, WPE_FD_LINE_EOF, out, "abc", taken, 3);
+ line_close(p);
+ if (rc) return rc;
+ if (line_pipe(p, "", 0, 1)) return 1;
+ got = line_read(p[0], out, sizeof out, LINE_DEADLINE_MS, &taken);
+ rc = line_check("eof empty", got, WPE_FD_LINE_EOF, out, "", taken, 0);
+ line_close(p);
+ return rc;
+}
+
+/* A writer that goes silent after "ab" costs the deadline, not for ever. */
+static int test_read_line_deadline_with_a_silent_writer(void)
+{
+ int p[2];
+ char out[LINE_BUF];
+ size_t taken = 0;
+ int64_t t0, spent;
+ int got, rc;
+
+ if (line_pipe(p, "ab", 2, 0)) return 1;
+ t0 = wpe_clock_ms();
+ got = line_read(p[0], out, sizeof out, LINE_DEADLINE_MS, &taken);
+ spent = wpe_clock_ms() - t0;
+ rc = line_check("deadline", got, WPE_FD_LINE_DEADLINE, out, "", taken, 2);
+ if (rc == 0 && spent < LINE_DEADLINE_MS - LINE_EARLY_MS)
+ { printf("FAIL: deadline: came early (%ld ms)\n", (long)spent); rc = 1; }
+ if (rc == 0 && spent > LINE_DEADLINE_MS + LINE_SLACK_MS)
+ { printf("FAIL: deadline: came late (%ld ms)\n", (long)spent); rc = 1; }
+ line_close(p);
+ return rc;
+}
+
+/* A deadline of 0 is "what is there now": no wait. */
+static int test_read_line_zero_deadline_answers_at_once(void)
+{
+ int p[2];
+ char out[LINE_BUF];
+ size_t taken = 0;
+ int64_t t0, spent;
+ int got, rc;
+
+ if (line_pipe(p, "", 0, 0)) return 1;
+ t0 = wpe_clock_ms();
+ got = line_read(p[0], out, sizeof out, 0L, &taken);
+ spent = wpe_clock_ms() - t0;
+ rc = line_check("deadline 0", got, WPE_FD_LINE_DEADLINE, out, "", taken, 0);
+ if (rc == 0 && spent > LINE_QUICK_MS)
+ { printf("FAIL: deadline 0: waited %ld ms\n", (long)spent); rc = 1; }
+ line_close(p);
+ if (rc) return rc;
+ if (line_pipe(p, "ok\n", 3, 0)) return 1;
+ got = line_read(p[0], out, sizeof out, 0L, &taken);
+ rc = line_check("deadline 0 with a line there", got, WPE_FD_LINE_WHOLE, out,
+                 "ok", taken, 3);
+ line_close(p);
+ return rc;
+}
+
+/* A closed number is EBADF at once, not a spin until the deadline; bad
+   arguments, and a wait with no end, are EINVAL. */
+static int test_read_line_errors(void)
+{
+ int p[2];
+ char out[LINE_BUF];
+ size_t taken = 0;
+ int64_t t0, spent;
+ int got;
+
+ if (line_pipe(p, "", 0, 0)) return 1;
+ close(p[0]);
+ t0 = wpe_clock_ms();
+ got = line_read(p[0], out, sizeof out, LINE_SLACK_MS, &taken);
+ spent = wpe_clock_ms() - t0;
+ if (got != WPE_FD_LINE_ERROR || errno != EBADF || out[0] != '\0')
+ { printf("FAIL: closed number: ended %d errno %d\n", got, errno); return 1; }
+ if (spent > LINE_QUICK_MS)
+ { printf("FAIL: closed number: took %ld ms\n", (long)spent); return 1; }
+ p[0] = -1;
+ line_close(p);
+ if (line_pipe(p, "a\n", 2, 0)) return 1;
+ got = line_read(p[0], out, sizeof out, WPE_WAIT_FOREVER, &taken);
+ if (got != WPE_FD_LINE_ERROR || errno != EINVAL)
+ { printf("FAIL: no deadline: ended %d errno %d\n", got, errno); return 1; }
+ got = wpe_fd_read_line(p[0], out, 0, '\n', LINE_DEADLINE_MS, &taken);
+ if (got != WPE_FD_LINE_ERROR || errno != EINVAL)
+ { printf("FAIL: n == 0: ended %d errno %d\n", got, errno); return 1; }
+ got = wpe_fd_read_line(p[0], NULL, sizeof out, '\n', LINE_DEADLINE_MS, &taken);
+ if (got != WPE_FD_LINE_ERROR || errno != EINVAL)
+ { printf("FAIL: no buffer: ended %d errno %d\n", got, errno); return 1; }
+ line_close(p);
+ return 0;
+}
+
+/* A non-blocking descriptor answers as a blocking one does. */
+static int test_read_line_on_a_nonblocking_descriptor(void)
+{
+ int p[2];
+ char out[LINE_BUF];
+ size_t taken = 0;
+ int got, rc;
+
+ if (line_pipe(p, "abc\n", 4, 0)) return 1;
+ fcntl(p[0], F_SETFL, fcntl(p[0], F_GETFL) | O_NONBLOCK);
+ got = line_read(p[0], out, sizeof out, LINE_DEADLINE_MS, &taken);
+ rc = line_check("non-blocking whole", got, WPE_FD_LINE_WHOLE, out, "abc", taken, 4);
+ if (rc == 0)
+ {
+  got = line_read(p[0], out, sizeof out, LINE_DEADLINE_MS, &taken);
+  rc = line_check("non-blocking silent", got, WPE_FD_LINE_DEADLINE, out, "", taken, 0);
+ }
+ line_close(p);
+ return rc;
+}
+
+static int ping_fds[2];
+
+/** ping_handler - A handler without SA_RESTART: one byte for the writer. */
+static void ping_handler(int sig)
+{
+ int saved = errno;
+ char one = 1;
+ ssize_t sent;
+
+ (void)sig;
+ sent = write(ping_fds[1], &one, 1);
+ (void)sent;
+ errno = saved;
+}
+
+/**
+ * ping_start - Interrupt this process every LINE_PING_MS without restarting
+ * what it is doing.  The source is a child sending SIGUSR1, because the
+ * watchdog of this test owns SIGALRM.
+ * Return: the child's pid, or -1.
+ */
+static pid_t ping_start(void)
+{
+ struct sigaction sa;
+ pid_t parent = getpid(), pid;
+
+ if (pipe(ping_fds) != 0) return -1;
+ memset(&sa, 0, sizeof sa);
+ sa.sa_handler = ping_handler;
+ sigemptyset(&sa.sa_mask);
+ if (sigaction(SIGUSR1, &sa, NULL) != 0) return -1;
+ pid = fork();
+ if (pid == 0)
+ {
+  struct pollfd none;
+
+  none.fd = -1;
+  none.events = 0;
+  for (;;)
+  {
+   poll(&none, 1, LINE_PING_MS);
+   if (kill(parent, SIGUSR1) != 0) _exit(0);
+  }
+ }
+ return pid;
+}
+
+/** ping_stop - End the source by its exact pid and ignore a late signal. */
+static void ping_stop(pid_t pid)
+{
+ kill(pid, SIGTERM);
+ waitpid(pid, NULL, 0);
+ signal(SIGUSR1, SIG_IGN);
+ close(ping_fds[0]);
+ close(ping_fds[1]);
+}
+
+/* @scenario SC-platform-09 */
+/* Signals in the middle of a line do not end it: both halves come whole. */
+static int test_read_line_survives_signals_between_two_halves(void)
+{
+ int p[2];
+ char out[LINE_BUF], one;
+ size_t taken = 0;
+ pid_t pinger, writer;
+ int got, rc, k;
+
+ if (line_pipe(p, "", 0, 0)) return 1;
+ pinger = ping_start();
+ if (pinger < 0) return 1;
+ writer = fork();
+ if (writer == 0)
+ {
+  if (write(p[1], "ab", 2) != 2) _exit(1);
+  for (k = 0; k < LINE_PINGS_BETWEEN; k++)
+   if (read(ping_fds[0], &one, 1) != 1) _exit(1);
+  if (write(p[1], "c\n", 2) != 2) _exit(1);
+  _exit(0);
+ }
+ got = line_read(p[0], out, sizeof out, LINE_SLACK_MS, &taken);
+ ping_stop(pinger);
+ kill(writer, SIGKILL);     /* a reader that gave up early leaves it waiting */
+ waitpid(writer, NULL, 0);
+ rc = line_check("signals, two halves", got, WPE_FD_LINE_WHOLE, out, "abc", taken, 4);
+ line_close(p);
+ return rc;
+}
+
+/* A signal every few milliseconds for the whole deadline neither ends the
+   wait early nor stretches it. */
+static int test_read_line_deadline_holds_under_a_storm_of_signals(void)
+{
+ int p[2];
+ char out[LINE_BUF];
+ size_t taken = 0;
+ int64_t t0, spent;
+ pid_t pinger;
+ int got, rc;
+
+ if (line_pipe(p, "", 0, 0)) return 1;
+ pinger = ping_start();
+ if (pinger < 0) return 1;
+ t0 = wpe_clock_ms();
+ got = line_read(p[0], out, sizeof out, LINE_DEADLINE_MS, &taken);
+ spent = wpe_clock_ms() - t0;
+ ping_stop(pinger);
+ rc = line_check("signals for the deadline", got, WPE_FD_LINE_DEADLINE, out, "", taken, 0);
+ if (rc == 0 && spent < LINE_DEADLINE_MS - LINE_EARLY_MS)
+ { printf("FAIL: storm: came early (%ld ms)\n", (long)spent); rc = 1; }
+ if (rc == 0 && spent > LINE_DEADLINE_MS + LINE_SLACK_MS)
+ { printf("FAIL: storm: came late (%ld ms)\n", (long)spent); rc = 1; }
+ line_close(p);
+ return rc;
+}
+
 int main(void)
 {
  int rc = 0;
+ /* A reader that never gives up is a failure of its row, named, not a hang. */
+ test_watchdog_case("test_fdloop: wpe_fd_read_line rows", LINE_ROWS_GUARD_S);
+ rc |= test_read_line_whole_leaves_the_rest();
+ rc |= test_read_line_nul_and_the_exact_limit();
+ rc |= test_read_line_cut_when_it_does_not_fit();
+ rc |= test_read_line_eof_with_bytes_and_without();
+ rc |= test_read_line_deadline_with_a_silent_writer();
+ rc |= test_read_line_zero_deadline_answers_at_once();
+ rc |= test_read_line_errors();
+ rc |= test_read_line_on_a_nonblocking_descriptor();
+ rc |= test_read_line_survives_signals_between_two_halves();
+ rc |= test_read_line_deadline_holds_under_a_storm_of_signals();
+ test_watchdog_disarm();
  /* a poll that never wakes fails the test, by name, not the build */
  test_watchdog_case("test_fdloop: a poll that never wakes", HANG_GUARD_S);
  rc |= test_callback_fd_reaped_on_hup();

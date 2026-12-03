@@ -88,6 +88,13 @@ pseudoterminal of its own and reads its output through it, so a session
 starts even when the editor has no terminal, as when it is started from a
 desktop launcher.  The editor's terminal is used only when no
 pseudoterminal could be opened.
+
+@item The wait for the debugger's terminal
+@cindex debugger, terminal window of its own
+The original waited for ever for the helper script of a debugger started
+in a terminal window of its own to say which terminal it had opened.  xwpe
+gives up after ten seconds and answers @samp{Can't open Pipe},
+because an editor that never answers is worse than a refused start.
 @end table
 
 @section Keys

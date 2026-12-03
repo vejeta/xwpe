@@ -8,6 +8,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "we_debpath.h"
+#include "we_fdloop.h"
 #include "we_fmt.h"
 
 int e_d_copy_arg(char *out, size_t n, const char *src)
@@ -31,40 +32,16 @@ int e_d_debuggee_path(char *out, size_t n, const char *dir, const char *name)
 	return (0);
 }
 
-/**
- * tty_name_ends - Whether a byte the script sent ends the terminal's name.
- * @byte: the byte just read off the pipe.
- *
- * The script writes the name with `tty` or `echo`, so a line break ends it; a
- * NUL ends it too, as it ends every other name the editor holds.
- */
-static int tty_name_ends(char byte)
-{
-	return (byte == '\n' || byte == '\0');
-}
-
 int e_d_read_tty_name(int fd, char *out, size_t n)
 {
-	char byte;
-	size_t i;
+	int how;
 
-	/* One byte a read, and only while room is left for the terminator: the
-	   debugger's own output follows the name on the same pipe, so a read that
-	   took more than the name would swallow its first bytes. */
-	for (i = 0; i + 1 < n; i++) {
-		if (read(fd, &byte, 1) != 1 || tty_name_ends(byte))
-			break;           /* the script sent no more, or the name ends here */
-		out[i] = byte;
-	}
-	/* Every byte but the last one holds a name byte, so one more byte says
-	   whether the name ends there or goes on.  A name that goes on is refused
-	   whole: cut short it would be the name of some other file. */
-	if (i + 1 == n && read(fd, &byte, 1) == 1 && !tty_name_ends(byte)) {
-		out[0] = '\0';
-		return (-1);
-	}
-	out[i] = '\0';
-	return (0);
+	/* The line is read by the one owner of a bounded, signal-proof read: a
+	   name cut by a signal, or never sent, must not be taken for the name. */
+	how = wpe_fd_read_line(fd, out, n, '\n', E_D_TTY_NAME_WAIT_MS, NULL);
+	if (how == WPE_FD_LINE_WHOLE || how == WPE_FD_LINE_EOF)
+		return (0);
+	return (-1);
 }
 
 /* ---- a place in a command to a debugger ---- */

@@ -957,7 +957,7 @@ test_debprompt_CFLAGS = $(TEST_CFLAGS)
 # its array: the rows drive a pipe with a name of exactly the array's size and
 # one byte over, which is what read one byte past it.  Worth building under
 # asan as well: that read is only visible there.
-test_debpath_SOURCES = tests/test_debpath.c we_debpath.c we_fmt.c
+test_debpath_SOURCES = tests/test_debpath.c we_debpath.c we_fmt.c we_fdloop.c
 test_debpath_CFLAGS = $(TEST_CFLAGS)
 
 # Debugger session state unit test: we_debsess.c only, no editor, no
@@ -1353,6 +1353,15 @@ TESTS += tests/check-esc-owner.sh
 # bracket its append, when a handle is made or written by hand, when a
 # deleted function comes back or when a waiter names no claim.
 TESTS += test_waitline tests/check-waitline-owner.sh test_pmsg
+
+# One owner of a blocking read of a line or a name (wpe_fd_read_line in
+# we_fdloop.c): tests/check-fd-reads.sh fails when a function reads a
+# descriptor and tests/fd-reads.allow does not classify it, when a loop line
+# could wait, when a read of one byte is made by hand, when a second function
+# calls the line reader, when the owner loses its poll, its retry on a signal
+# or its refusal of a wait without end, or when a session descriptor is closed
+# and its number kept.
+TESTS += tests/check-fd-reads.sh
 
 # One owner of how long a path the editor holds may be (we_path.h) and of a
 # dialog field's way out (we_fieldtake.h): tests/check-path-buffers.sh fails
@@ -1886,6 +1895,8 @@ EXTRA_DIST = \
   tests/check-esc-owner.sh \
   tests/esc-owner.allow \
   tests/check-waitline-owner.sh \
+  tests/check-fd-reads.sh \
+  tests/fd-reads.allow \
   tests/waitline-owner.allow \
   tests/test_waitline.c \
   tests/test_pmsg.c \

@@ -16,8 +16,12 @@
 #include <errno.h>
 #include <limits.h>
 #include "linebuf.h"
+#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "../we_debpath.h"
@@ -271,6 +275,235 @@ static void test_a_terminal_name_that_does_not_fit_is_refused(void)
 	tty_row(TTY_SIZE + 1, 0, -1);
 }
 
+/* --- the terminal's name while signals arrive, and a script that stops --- */
+
+/* How often the timer interrupts the reader (ms), and how many ticks the
+   writer waits for between the halves of the name: the reader is certain to
+   have been interrupted in the middle, whatever the machine's speed. */
+#define TICK_MS          5
+#define TICKS_BETWEEN    3
+#define MS_PER_S         1000L
+/* Slack for a loaded machine, on top of the deadline the reader owes. */
+#define DEADLINE_SLACK_MS 5000L
+
+static int tick_fds[2];
+
+/**
+ * tick_handler - A signal handler without SA_RESTART that tells the writer
+ * the reader was interrupted: one byte down the tick pipe.
+ */
+static void tick_handler(int sig)
+{
+	int saved = errno;
+	char one = 1;
+	ssize_t sent;
+
+	(void)sig;
+	sent = write(tick_fds[1], &one, 1);
+	(void)sent;
+	errno = saved;
+}
+
+static pid_t ticker;
+
+/**
+ * ticker_child - The signal source: a child that sends SIGUSR1 to @parent
+ * every TICK_MS until the parent is gone or it is ended.
+ */
+static void ticker_child(pid_t parent)
+{
+	struct pollfd none;
+
+	none.fd = -1;
+	none.events = 0;
+	for (;;) {
+		poll(&none, 1, TICK_MS);
+		if (kill(parent, SIGUSR1) != 0)
+			_exit(0);
+	}
+}
+
+/**
+ * tick_start - Install the handler (no SA_RESTART) and start the child that
+ * interrupts this process every TICK_MS.  A child, not a timer of this
+ * process, so the test sets no alarm of its own.
+ * Return: 0 on success.
+ */
+static int tick_start(void)
+{
+	struct sigaction sa;
+	pid_t parent = getpid();
+
+	memset(&sa, 0, sizeof sa);
+	sa.sa_handler = tick_handler;
+	sigemptyset(&sa.sa_mask);
+	if (sigaction(SIGUSR1, &sa, NULL) != 0)
+		return (-1);
+	ticker = fork();
+	if (ticker == 0)
+		ticker_child(parent);
+	if (ticker < 0)
+		return (-1);
+	return (0);
+}
+
+/** tick_stop - End the source by its exact pid and ignore what is late. */
+static void tick_stop(void)
+{
+	kill(ticker, SIGKILL);
+	waitpid(ticker, NULL, 0);
+	signal(SIGUSR1, SIG_IGN);
+}
+
+/**
+ * writer_child - The script: send @first, wait until the reader has been
+ * interrupted TICKS_BETWEEN times, send @second and close.
+ */
+static void writer_child(int data_wr, int tick_rd, const char *first,
+                         size_t n1, const char *second, size_t n2)
+{
+	char one;
+	int k;
+
+	if (write(data_wr, first, n1) != (ssize_t)n1)
+		_exit(1);
+	for (k = 0; k < TICKS_BETWEEN; k++)
+		if (read(tick_rd, &one, 1) != 1)
+			_exit(1);
+	if (write(data_wr, second, n2) != (ssize_t)n2)
+		_exit(1);
+	_exit(0);
+}
+
+/**
+ * signal_row - Read a name sent in two halves while a timer interrupts the
+ * reader without restarting it.  The user gets the whole name or a refusal,
+ * never the first half taken for the name.
+ */
+static void signal_row(const char *first, size_t n1, const char *second,
+                       size_t n2, int want_rc, const char *want_name)
+{
+	int data[2];
+	pid_t pid;
+	int got;
+
+	if (pipe(data) != 0 || pipe(tick_fds) != 0) {
+		printf("FAIL: pipe: %s\n", strerror(errno));
+		fails++;
+		return;
+	}
+	pid = fork();
+	if (pid == 0) {
+		close(data[0]);
+		close(tick_fds[1]);
+		writer_child(data[1], tick_fds[0], first, n1, second, n2);
+	}
+	close(data[1]);
+	close(tick_fds[0]);
+	memset(tty, TTY_FILL, sizeof tty);
+	if (tick_start() != 0) {
+		printf("FAIL: the timer did not start\n");
+		fails++;
+	}
+	got = e_d_read_tty_name(data[0], tty, sizeof tty);
+	tick_stop();
+	chk("the reader's answer with signals", got, want_rc);
+	chk("the name with signals", strcmp(tty, want_name), 0);
+	close(data[0]);
+	close(tick_fds[1]);
+	waitpid(pid, NULL, 0);
+}
+
+/* @scenario SC-debug-139 */
+static void test_a_signal_during_the_read_gets_the_whole_name(void)
+{
+	signal_row("/dev/pts/", 9, "12\n", 3, 0, "/dev/pts/12");
+}
+
+static void test_a_signal_at_the_probe_still_refuses_a_name_that_does_not_fit(void)
+{
+	char whole[TTY_SIZE + 2];
+
+	memcpy(whole, tty_of(TTY_SIZE), TTY_SIZE);
+	whole[TTY_SIZE] = '\n';
+	signal_row(whole, TTY_SIZE - 1, whole + TTY_SIZE - 1, 2, -1, "");
+}
+
+/** now_ms - Milliseconds on the monotonic clock. */
+static long now_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec * MS_PER_S + ts.tv_nsec / (1000000L);
+}
+
+/**
+ * silent_reader - In a child: read the name from a pipe whose writer holds
+ * it open and sends nothing.  Exits 0 when the reader refused, empty.
+ */
+static void silent_reader(int fd)
+{
+	char name[TTY_SIZE];
+	int got;
+
+	memset(name, TTY_FILL, sizeof name);
+	got = e_d_read_tty_name(fd, name, sizeof name);
+	if (got == -1 && name[0] == '\0')
+		_exit(0);
+	_exit(1);
+}
+
+/**
+ * test_a_script_that_stops_writing_ends_at_the_deadline - The editor gives up
+ * on a script that holds the pipe and writes nothing once the wait the
+ * reader owes has passed, and says so with a refusal; it does not stay
+ * frozen.  The reader runs in a child so a reader that never returns is
+ * ended by this test, by its exact pid, and reported.
+ */
+static void test_a_script_that_stops_writing_ends_at_the_deadline(void)
+{
+	int data[2];
+	pid_t pid;
+	long start, elapsed;
+	int status = 0, done = 0;
+
+	if (pipe(data) != 0) {
+		printf("FAIL: pipe: %s\n", strerror(errno));
+		fails++;
+		return;
+	}
+	start = now_ms();
+	pid = fork();
+	if (pid == 0)
+		silent_reader(data[0]);
+	do {
+		if (waitpid(pid, &status, WNOHANG) == pid)
+			done = 1;
+		else {
+			struct pollfd none;
+
+			none.fd = -1;
+			none.events = 0;
+			poll(&none, 1, TICK_MS);
+		}
+		elapsed = now_ms() - start;
+	} while (!done && elapsed < E_D_TTY_NAME_WAIT_MS + DEADLINE_SLACK_MS);
+	if (!done) {
+		kill(pid, SIGKILL);
+		waitpid(pid, NULL, 0);
+		printf("FAIL: a silent script held the reader past its deadline\n");
+		fails++;
+	} else {
+		chk("the silent script is refused, name empty",
+		    WIFEXITED(status) && WEXITSTATUS(status) == 0, 1);
+		chk("it did not give up early",
+		    elapsed >= E_D_TTY_NAME_WAIT_MS - TICK_MS * 2, 1);
+	}
+	close(data[0]);
+	close(data[1]);
+}
+
 /* ---- a place in a command to a debugger ---- */
 
 #define PLACE_ROOM 256
@@ -382,6 +615,9 @@ int main(void)
 	test_an_ordinary_terminal_name_is_whole();
 	test_a_terminal_name_that_fits_is_whole();
 	test_a_terminal_name_that_does_not_fit_is_refused();
+	test_a_signal_during_the_read_gets_the_whole_name();
+	test_a_signal_at_the_probe_still_refuses_a_name_that_does_not_fit();
+	test_a_script_that_stops_writing_ends_at_the_deadline();
 
 	if (fails) {
 		printf("%d failure(s)\n", fails);

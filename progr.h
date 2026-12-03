@@ -104,7 +104,6 @@ int e_make_error_list(FENSTER *f);
 int e_set_error_list(int n, char **files, int *lines, int *ys, char **texts);
 int e_previous_error(FENSTER *f);
 int e_next_error(FENSTER *f);
-int e_line_read(int n, char *s, int max);
 int e_arguments(FENSTER *f);
 int e_check_c_file(char *name);
 int e_prj_ob_file(FENSTER *f);

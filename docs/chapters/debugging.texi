@@ -752,6 +752,13 @@ terminal, and the editor's own terminal is used only when no pty could
 be opened.  With neither, the session is refused with the message
 @samp{No terminal for the program}.
 
+When the debugger is started in a terminal window of its own, the editor
+reads the name of that terminal from the helper script that opens it.  A
+signal arriving while it reads does not cut the name short, and a helper
+that sends nothing for ten seconds is given up on: the editor answers
+@samp{Can't open Pipe}, as for any other failure of that start, instead of
+waiting for ever.
+
 After each step, xwpe sends @code{call (void)fflush(0)} to gdb to
 flush the program's stdout buffer.  This ensures output is available
 immediately, even if the program uses buffered I/O.

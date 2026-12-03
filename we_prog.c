@@ -5338,21 +5338,6 @@ int e_d_pane_takes_key(FENSTER *f, int c)
  return(0);
 }
 
-int e_line_read(int n, char *s, int max)
-{
- int i, ret = 0;
-
- for (i = 0; i < max - 1; i++)
-  if ((ret = read(n, s + i, 1)) != 1 || s[i] == '\n'|| s[i] == '\0')
-   break;
- if (ret != 1 && i == 0)
-  return(-1);
- if (i == max - 1)
-  i--;
- s[i+1] = '\0';
- return(0);
-}
-
 int e_arguments(FENSTER *f)
 {
  char str[E_ARG_FIELD_MAX + 1];  /* the dialog's field writes back this much */

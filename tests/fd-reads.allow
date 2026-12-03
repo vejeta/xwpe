@@ -1,0 +1,78 @@
+# fd-reads.allow -- who may read a descriptor, and why that read cannot hold
+# the editor.  Checked by tests/check-fd-reads.sh.
+#
+# file|function|count|kind|witness|reason
+#
+# count is how many read calls the function holds; it may only fall, and a
+# line whose function no longer reads is stale and fails.  kind:
+#   owner      the one reader of lines (wpe_fd_read_line, byte by byte after
+#              poll, within a deadline, asked again after a signal) and the
+#              one reader of files (we_read.c)
+#   child      the children's owner (we_child.c): it asks again on EINTR
+#   loop       a descriptor that does not wait, read when the main loop says
+#              it is readable, "nothing" sending the function back to the
+#              loop; the witness is the function that makes the descriptor
+#              non-blocking (empty when the function itself does)
+#   file       a regular file
+#   keyboard   the terminal's keys (the keyboard has one reader per display)
+#   handshake  a helper process's own channel, outside the editor
+#   pass:NAME  an exception that is to go, with what brings it back
+# A witness is checked to exist and to set O_NONBLOCK; that it set it on this
+# very descriptor is what the review of the line holds.
+
+# --- the owners ---
+we_fdloop.c|fd_line_byte|1|owner||one byte after poll said it will not wait; asked again after EINTR, EAGAIN goes back to poll
+we_read.c|read_all_bounded|1|owner||the files owner: retries, bounded, on a descriptor it opened itself
+we_child.c|wpe_child_channel_status|1|child||the children's owner reads its supervision channel and retries on EINTR
+we_child.c|wpe_child_report_serve|1|child||the children's owner reads the helper's report records and retries on EINTR
+
+# --- descriptors that do not wait (read from the loop) ---
+we_ai.c|ai_capture_read_ready|1|loop|wpe_child_fd_private|a child's output pipe, made private and non-blocking by the children's owner
+we_ai.c|wpe_ai_stream_pump|1|loop|wpe_child_fd_private|a child's output pipe, as above
+we_ai_host.c|wpe_host_pump|1|loop|wpe_child_fd_private|the agent host's output pipe, as above
+we_ai_http.c|wpe_http_read|1|loop|ai_http_set_nonblocking|a socket made non-blocking when it is connected
+we_bsp.c|e_bsp_read_now|1|loop|wpe_child_fd_private|the server's output pipe, as above
+we_child.c|wpe_child_wake_drain|1|loop|wpe_child_fd_private|the wake pipe, both ends private and non-blocking
+we_child.c|wpe_capture_read|1|loop|wpe_child_fd_private|a captured child's output pipe, as above
+we_dap.c|e_dap_drain_output|1|loop|wpe_child_fd_private|the adapter's pty master, made private and non-blocking
+we_dap.c|dap_read_once|1|loop|dap_socket_nonblocking|the adapter's socket, made non-blocking at connect (its pipe is private)
+we_dap.c|e_dap_discard_input|1|loop|dap_socket_nonblocking|as dap_read_once
+we_dap.c|e_dap_start_pump|1|loop|dap_socket_nonblocking|as dap_read_once
+we_debug.c|e_d_pty_drain|1|loop|wpe_child_fd_private|the program's pty master, made private and non-blocking
+we_debug.c|e_d_pty_read_to_messages|1|loop|wpe_child_fd_private|the program's pty master, as above
+we_debug.c|e_d_pty_flush_to_messages|1|loop|wpe_child_fd_private|the program's pty master, as above
+we_debug.c|e_d_step_reply_read|1|loop|e_d_set_nonblock|the debugger's output pipe, non-blocking from the start
+we_debug.c|e_d_ga_on_answer|1|loop|e_d_set_nonblock|the debugger's output pipe, as above
+we_debug.c|e_d_ga_on_errors|1|loop|e_d_set_nonblock|the debugger's error pipe, as above
+we_debug.c|e_d_ga_errors_waiting|1|loop|e_d_set_nonblock|the debugger's error pipe, as above
+we_debug.c|e_d_gm_read_now|1|loop||sets O_NONBLOCK itself and restores the flags it found
+we_lsp.c|e_lsp_poll|1|loop|wpe_child_fd_private|the server's output pipe, as above
+we_lsp.c|lsp_discard_on_readable|1|loop|wpe_child_fd_private|the server's output pipe, as above
+we_prog.c|e_run_drain_pty|1|loop|wpe_child_fd_private|the run's pty master, as above
+we_prog.c|e_run_text_drain|1|loop|wpe_child_fd_private|the run's pty master, as above
+we_prog.c|e_p_pump_fd|1|loop|e_build_watch_stream|a build's pipes, made non-blocking when the loop is told to watch them
+we_unix.c|wpe_end_on_wake|1|loop|wpe_child_fd_private|the end request's wake pipe, both ends private and non-blocking
+we_wayland.c|wl_repeat_fire|1|loop|wl_repeat_open|the key-repeat timer, created TFD_NONBLOCK
+
+# --- regular files ---
+we_ai_ws.c|ws_ident_digest_fd|1|file||a regular file the review holds open
+we_ai_ws.c|ws_file_run_facts|1|file||the first bytes of a file opened O_NONBLOCK
+we_gitwatch.c|gw_slurp|1|file||a file opened O_NOFOLLOW and O_NONBLOCK, read whole
+we_gitwatch.c|gw_copy_out|1|file||a file opened O_NOFOLLOW and O_NONBLOCK, copied
+we_runhash.c|rh_hash_file|1|file||a regular file hashed in blocks
+we_startplan.c|startplan_starts_with|1|file||the first bytes of a file the plan looks at
+we_startplan.c|startplan_elf_read|1|file||a pread of a file's header
+we_write.c|wpe_write_copy_fd|1|file||a regular file copied for a backup
+
+# --- the keyboard ---
+we_term.c|e_t_kbhit|1|keyboard||the terminal's key, one byte, non-blocking while it asks
+we_term.c|e_t_wait_for_any_key|1|keyboard||the terminal's key, one byte, asked again after EINTR
+
+# --- a helper outside the editor ---
+xwpe-contain.c|helper_order|1|handshake||the helper reads the one order its supervisor sends on its channel
+
+# --- exceptions that are to go ---
+we_debug.c|e_d_err_skip_rest|1|pass:errline||the error stream is non-blocking and drained from the loop: "not 1" is "nothing more now"; it hands a line out in pieces when it arrives in pieces. Back: that reader is next changed, or a warning is shown as two
+we_debug.c|e_e_line_read|1|pass:errline||as e_d_err_skip_rest
+we_debug.c|e_d_nb_fill|1|pass:nbfill||sets O_NONBLOCK on the debugger's output and then clears it (flags & ~O_NONBLOCK) instead of restoring the flags it found, which undoes the standing state for every later reader of that descriptor; e_d_gm_read_now restores. Back: a reader of that pipe that waits, or the next change of this function
+we_wayland.c|clip_pipe_drain|1|pass:paste||end of file on one descriptor while serving another is the loop's work; poll is never restarted and a signal ends the paste with what had come. Back: the loop's rework of the paste

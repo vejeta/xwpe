@@ -29,6 +29,11 @@ int e_d_copy_arg(char *out, size_t n, const char *src);
  */
 int e_d_debuggee_path(char *out, size_t n, const char *dir, const char *name);
 
+/* How long the script has to send the terminal's name once it holds the pipe
+   (ms): it writes the name at once, so ten seconds is a script that hung, and
+   the refusal box beats an editor that never answers. */
+#define E_D_TTY_NAME_WAIT_MS 10000L
+
 /**
  * e_d_read_tty_name - Read the terminal's device name the debugger's helper
  * script sends.
@@ -40,8 +45,11 @@ int e_d_debuggee_path(char *out, size_t n, const char *dir, const char *name);
  * that follows and the refusal box from reading the bytes past the array, and
  * a name with no room for its terminator is refused whole instead of cut: cut
  * short it would name some other file, and the debugger would run on a
- * terminal that is not the program's.
- * Return: 0 on success, -1 when the name does not fit in @n (@out is empty).
+ * terminal that is not the program's.  A signal that interrupts the read does
+ * not end the name, and a script that sends nothing for E_D_TTY_NAME_WAIT_MS
+ * is refused, so the editor is never left waiting for ever.
+ * Return: 0 on success, -1 when the name does not fit in @n, the script was
+ * silent too long, or the read failed (@out is then empty).
  */
 int e_d_read_tty_name(int fd, char *out, size_t n);
 

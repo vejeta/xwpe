@@ -1626,6 +1626,172 @@ int wpe_fd_readable_now(int fd)
  return WPE_FD_NOT_READABLE;
 }
 
+/* What fd_line_wait and fd_line_byte say to wpe_fd_read_line. */
+#define FD_LINE_READY   0   /* a read will not wait */
+#define FD_LINE_LATE    1   /* the deadline came */
+#define FD_LINE_FAILED  2   /* poll failed; errno says why */
+#define FD_LINE_GOT     1   /* one byte came */
+#define FD_LINE_ENDED   0   /* end of file */
+#define FD_LINE_BROKE   (-1) /* read failed; errno says why */
+#define FD_LINE_AGAIN   2   /* nothing was there after all: poll again */
+
+/**
+ * fd_line_wait - Wait until a read on @fd will not block, or the deadline.
+ * @fd: the descriptor; @start: when wpe_fd_read_line began; @deadline_ms:
+ * how long it may take from then.
+ *
+ * Asked again when a signal interrupts it, with the time that is left, so a
+ * storm of signals can neither end the wait early nor stretch it.  A closed
+ * number is a failure at once (EBADF) instead of a poll that spins.
+ * Return: FD_LINE_READY (data, end of file or an error is there to read),
+ * FD_LINE_LATE or FD_LINE_FAILED.
+ */
+static int fd_line_wait(int fd, int64_t start, long deadline_ms)
+{
+ struct pollfd pfd;
+ int64_t left;
+ int n;
+
+ for (;;)
+ {
+  left = deadline_ms - (wpe_clock_ms() - start);
+  if (left < 0)
+   left = 0;
+  if (left > INT_MAX)
+   left = INT_MAX;
+  pfd.fd = fd;
+  pfd.events = POLLIN;
+  pfd.revents = 0;
+  n = poll(&pfd, 1, (int)left);
+  if (n < 0 && errno == EINTR)
+   continue;
+  if (n < 0)
+   return FD_LINE_FAILED;
+  if (n > 0 && (pfd.revents & POLLNVAL))
+  {
+   errno = EBADF;
+   return FD_LINE_FAILED;
+  }
+  if (n > 0)
+   return FD_LINE_READY;
+  if (wpe_clock_ms() - start >= deadline_ms)
+   return FD_LINE_LATE;
+ }
+}
+
+/**
+ * fd_line_byte - Read one byte that fd_line_wait said is there.
+ * @fd: the descriptor; @c: receives the byte.
+ *
+ * One byte, never more: what follows the line belongs to its own reader. A
+ * read a signal interrupts is asked again, so the line is never ended by one.
+ * Return: FD_LINE_GOT, FD_LINE_ENDED, FD_LINE_BROKE, or FD_LINE_AGAIN when a
+ * non-blocking descriptor had nothing after all.
+ */
+static int fd_line_byte(int fd, char *c)
+{
+ ssize_t r;
+
+ do
+  r = read(fd, c, 1);
+ while (r < 0 && errno == EINTR);
+ if (r == 1)
+  return FD_LINE_GOT;
+ if (r == 0)
+  return FD_LINE_ENDED;
+ if (errno == EAGAIN || errno == EWOULDBLOCK)
+  return FD_LINE_AGAIN;
+ return FD_LINE_BROKE;
+}
+
+/**
+ * fd_line_end - Close the answer of wpe_fd_read_line.
+ * @out: the caller's buffer; @len: bytes kept in it; @answer: how it ended;
+ * @taken: bytes consumed from the descriptor; @taken_out: caller's, or NULL.
+ *
+ * Only a whole line or what the writer sent before it closed is handed out:
+ * a cut line, a late one or a failed read leaves @out empty, so a caller that
+ * ignores the answer never uses a shorter name than the one sent.  errno is
+ * left as the failing call set it.
+ * Return: @answer.
+ */
+static int fd_line_end(char *out, size_t len, int answer, size_t taken,
+                       size_t *taken_out)
+{
+ if (answer == WPE_FD_LINE_WHOLE || answer == WPE_FD_LINE_EOF)
+  out[len] = '\0';
+ else
+  out[0] = '\0';
+ if (taken_out)
+  *taken_out = taken;
+ return answer;
+}
+
+/**
+ * wpe_fd_read_line - Read one line from a descriptor, whole or not at all,
+ * within a deadline.
+ * @fd: the descriptor; @out: receives the line; @n: its size; @delim: the
+ * byte that ends the line (a NUL always does too); @deadline_ms: how long
+ * the whole line may take, 0 meaning only what is there now; @taken: bytes
+ * consumed from @fd, or NULL.
+ *
+ * The editor reads a name a helper writes (the terminal of a program being
+ * debugged) in the middle of a start, so it cannot return to the loop for
+ * it; this gives it the answer without a signal cutting the name short and
+ * without a silent helper holding the editor for ever.  One byte a read,
+ * after poll says one will not wait, so what follows the line stays for its
+ * own reader and the deadline holds on a blocking descriptor too.  The
+ * deadline is measured once, on the monotonic clock.  At most @n - 1 bytes
+ * are kept: one more byte that is not the delimiter is CUT, and it is
+ * consumed (@taken is @n).  Bytes without a delimiter are kept only at end of
+ * file, where the writer itself ended.  The descriptor must have no other
+ * reader: one that took the byte between the poll and the read would leave
+ * this read to wait without the deadline on a blocking descriptor.
+ * Return: WPE_FD_LINE_WHOLE, _CUT, _EOF, _DEADLINE, or _ERROR (errno says
+ * why: EINVAL for @n == 0, no @out, or a negative deadline such as
+ * WPE_WAIT_FOREVER, EBADF for a closed number).
+ */
+int wpe_fd_read_line(int fd, char *out, size_t n, int delim,
+                     long deadline_ms, size_t *taken)
+{
+ int64_t start;
+ size_t len = 0, count = 0;
+ char c;
+ int w, b;
+
+ if (out == NULL || n == 0 || deadline_ms < 0)
+ {
+  errno = EINVAL;
+  if (out != NULL && n > 0)
+   out[0] = '\0';
+  if (taken)
+   *taken = 0;
+  return WPE_FD_LINE_ERROR;
+ }
+ start = wpe_clock_ms();
+ for (;;)
+ {
+  w = fd_line_wait(fd, start, deadline_ms);
+  if (w == FD_LINE_LATE)
+   return fd_line_end(out, len, WPE_FD_LINE_DEADLINE, count, taken);
+  if (w == FD_LINE_FAILED)
+   return fd_line_end(out, len, WPE_FD_LINE_ERROR, count, taken);
+  b = fd_line_byte(fd, &c);
+  if (b == FD_LINE_AGAIN)
+   continue;
+  if (b == FD_LINE_BROKE)
+   return fd_line_end(out, len, WPE_FD_LINE_ERROR, count, taken);
+  if (b == FD_LINE_ENDED)
+   return fd_line_end(out, len, WPE_FD_LINE_EOF, count, taken);
+  count++;
+  if (c == (char)delim || c == '\0')
+   return fd_line_end(out, len, WPE_FD_LINE_WHOLE, count, taken);
+  if (len + 1 >= n)
+   return fd_line_end(out, len, WPE_FD_LINE_CUT, count, taken);
+  out[len++] = c;
+ }
+}
+
 /* What the innermost wpe_fd_wait_for is waiting for, for a status line. */
 static const char *wpe_wait_what = NULL;
 

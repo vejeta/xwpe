@@ -58,6 +58,15 @@ void wpe_loop_hooks_set(wpe_loop_hook before, wpe_loop_hook after);
 #define WPE_FD_INVALID      (-1)
 int  wpe_fd_readable_now(int fd);
 
+/* How wpe_fd_read_line ended. */
+#define WPE_FD_LINE_WHOLE     0   /* the delimiter came */
+#define WPE_FD_LINE_CUT       1   /* n - 1 bytes came and the line goes on */
+#define WPE_FD_LINE_EOF       2   /* the writer closed before a delimiter */
+#define WPE_FD_LINE_DEADLINE  3   /* the deadline came before a delimiter */
+#define WPE_FD_LINE_ERROR   (-1)  /* poll or read failed, or bad arguments */
+int  wpe_fd_read_line(int fd, char *out, size_t n, int delim,
+                      long deadline_ms, size_t *taken);
+
 /* wpe_fd_wait_for: no deadline; and how it ended. */
 #define WPE_WAIT_FOREVER (-1L)
 #define WPE_WAIT_TIMEOUT 0
