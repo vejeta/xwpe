@@ -30,6 +30,9 @@ base, image, absent:R, condition).  Three things must agree with it, offline:
       limits are the plan's own expressions, and it names no layer, no test
       path and no pytest option: which rows run in which shard, and with which
       options, is the plan's answer, written into that shard's args file;
+  C7  a job that runs a display layer expects every tool of kind layer that
+      a manifest row of that layer needs, so a tool dropped from the image
+      fails here instead of the layer skipping whole on the runner;
   F1  no foreign cut: `timeout` and `gtimeout` are not the command of any
       line of a workflow or of tests/*.sh, nor the first word of an argument
       list in tests/**/*.py (tracked files only).  The cut program of an image
@@ -323,6 +326,7 @@ def check_tree(root):
             if command and command not in text:
                 problems.append("job %s: %s needs the command '%s'" % (job, need, command))
         problems.extend(layer_tool_findings(root, job, text, expected))
+        problems.extend(c7_findings(root, {job: text}, record))
     for need in sorted(installed - seen_in_a_job):
         if record[need][1] == BUILT_KIND:
             problems.append("%s: no job that sets %s runs the command that "
@@ -395,6 +399,48 @@ def layer_tool_findings(root, job_name, job_text, expected):
                                 "does not expect it" % (job_name, layer,
                                                         "|".join(sorted(choices)),
                                                         EXPECTED_VARIABLE))
+    return problems
+
+
+def layer_manifest_needs(root, record):
+    """{layer: {need: [capability, ...]}} of manifest rows whose layer is a
+    display layer the planner shards and whose need's record kind is
+    'layer'."""
+    display_layers = set(planned_display_layers(root))
+    layer_needs = {}
+    for path in sorted(glob.glob(os.path.join(root, MANIFESTS))):
+        capability = os.path.basename(os.path.dirname(path))
+        with open(path, encoding="utf-8") as fh:
+            manifest = json.load(fh)
+        for scenario in manifest["scenarios"]:
+            layer = scenario.get("layer")
+            if layer not in display_layers:
+                continue
+            for need in scenario.get("needs") or []:
+                entry = record.get(need)
+                if entry and entry[1] == "layer":
+                    layer_needs.setdefault(layer, {}).setdefault(need, set()).add(capability)
+    return layer_needs
+
+
+def c7_findings(root, jobs, record):
+    """C7: each job running a display layer has that layer's manifest-declared
+    'layer'-kind tools in its XWPE_TEST_TOOLS_EXPECTED."""
+    problems = []
+    layer_needs = layer_manifest_needs(root, record)
+    if not layer_needs:
+        return problems
+    for job, text in sorted(jobs.items()):
+        expected = expected_tools(text)
+        if expected is None:
+            continue
+        for layer in job_layers(root, job, text):
+            for need, capabilities in sorted(layer_needs.get(layer, {}).items()):
+                if need not in expected:
+                    problems.append("job %s: runs layer %s, whose manifest needs %s "
+                                    "(kind layer), but %s does not expect %s"
+                                    % (job, layer, ", ".join(sorted(capabilities)),
+                                       EXPECTED_VARIABLE, need))
     return problems
 
 
@@ -907,6 +953,10 @@ CANARIES = (
      "        Xvfb xdotool xwd xlogo xwininfo matchbox-window-manager magick xwdtopnm\n",
      "        Xvfb xdotool xwd xlogo xwininfo matchbox-window-manager magick\n",
      "job x11-core: runs layer x11, whose gate needs xwdtopnm"),
+    ("c7-layer-manifest-tool-missing", WORKFLOW,
+     "        Xvfb xdotool xwd xlogo xwininfo matchbox-window-manager magick xwdtopnm\n",
+     "        Xvfb xwd xlogo xwininfo matchbox-window-manager magick xwdtopnm\n",
+     "job x11-core: runs layer x11, whose manifest needs"),
     ("job-limit-commented-out", WORKFLOW,
      "    timeout-minutes: ${{ matrix.job_min }}\n",
      "    # timeout-minutes: ${{ matrix.job_min }}\n    timeout-minutes: 400\n",
