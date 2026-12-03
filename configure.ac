@@ -1209,6 +1209,31 @@ WPE_FACT([NO_NEW_PRIVS],
   [test "x$ac_cv_have_decl_PR_SET_NO_NEW_PRIVS" = xyes || test "x$ac_cv_have_decl_PROC_NO_NEW_PRIVS_CTL" = xyes],
   [the system lets a child give up the right to gain privileges])
 
+# --- The helper's own restrictions: Landlock and seccomp-bpf ---
+# The assistant's sandbox helper (xwpe-contain) restricts itself with the
+# Linux calls landlock_create_ruleset and friends and a seccomp-bpf filter.
+# The headers that declare the filter's structures, and prctl, are what the
+# helper's source needs; Landlock's constants are spelled in the helper's
+# own file, because an older header lacks the newer ones.  Without them the
+# helper applies nothing and the report says so.
+AC_CHECK_HEADERS([sys/syscall.h linux/seccomp.h linux/filter.h linux/audit.h])
+AC_CHECK_DECLS([PR_SET_SECCOMP], [], [],
+  [[#ifdef HAVE_SYS_PRCTL_H
+#include <sys/prctl.h>
+#endif]])
+xwpe_lock_syscalls=no
+AS_IF([test "x$ac_cv_header_sys_syscall_h" = xyes &&
+       test "x$ac_cv_header_linux_seccomp_h" = xyes &&
+       test "x$ac_cv_header_linux_filter_h" = xyes &&
+       test "x$ac_cv_header_linux_audit_h" = xyes &&
+       test "x$ac_cv_have_decl_PR_SET_SECCOMP" = xyes],
+  [xwpe_lock_syscalls=yes])
+AS_IF([test "x$xwpe_lock_syscalls" = xyes],
+  [xwpe_say_lock_syscalls="Landlock and seccomp-bpf (the helper restricts itself)"],
+  [xwpe_say_lock_syscalls="none (an assistant command is held by the namespaces alone)"])
+WPE_FACT([LOCK_SYSCALLS], [test "x$xwpe_lock_syscalls" = xyes],
+  [the system has the calls the sandbox helper restricts itself with])
+
 # --- Optional: WPE_TRACE debug logging (off by default, zero-cost) ---
 AC_ARG_ENABLE([trace],
   [AS_HELP_STRING([--enable-trace],
@@ -1285,6 +1310,32 @@ AS_IF([test "x$enable_ai" = "xyes"], [
   ])
 ])
 AM_CONDITIONAL([WPE_AI_AGENT_HOST], [test "x$have_ai_agent_host" = "xyes"])
+
+# --- Optional: libseccomp, for the helper's system call filter ---
+# xwpe-contain refuses io_uring, foreign system call numbers and the calls that
+# undo its file rules with a seccomp filter.  With libseccomp the filter is
+# built by the library, which knows each architecture's differences; without it
+# the helper loads a table of its own (x86-64, aarch64, i386 and arm) and says
+# "table" in its report.  --without-libseccomp builds the table on purpose.
+AC_ARG_WITH([libseccomp],
+  [AS_HELP_STRING([--without-libseccomp],
+     [build the helper's system call filter from its own table, not libseccomp (default: use libseccomp when found)])],
+  [], [with_libseccomp=check])
+SECCOMP_CFLAGS=
+SECCOMP_LIBS=
+AS_IF([test "x$with_libseccomp" != xno], [
+  PKG_CHECK_MODULES([SECCOMP], [libseccomp],
+    [SECCOMP_CFLAGS="$SECCOMP_CFLAGS -DWPE_HAVE_LIBSECCOMP"
+     xwpe_say_seccomp=libseccomp],
+    [AS_IF([test "x$with_libseccomp" = xyes],
+       [AC_MSG_ERROR([--with-libseccomp given but libseccomp was not found])])
+     SECCOMP_CFLAGS=
+     SECCOMP_LIBS=
+     xwpe_say_seccomp=table])
+], [xwpe_say_seccomp=table])
+AC_SUBST([SECCOMP_CFLAGS])
+AC_SUBST([SECCOMP_LIBS])
+AC_MSG_NOTICE([the helper's system call filter: $xwpe_say_seccomp])
 
 # --- Optional: the xdb debugger backend (off by default) ---
 # xdb ships with HP-UX and runs nowhere else: it is not in Debian and there is
@@ -1404,6 +1455,7 @@ AC_MSG_RESULT([
       library feature macros: $xwpe_say_libmacros
       parent-death signal: $xwpe_say_pdeath
       no new privileges: $xwpe_say_no_new_privs
+      helper restrictions: $xwpe_say_lock_syscalls
       memfd_create:      $xwpe_say_memfd
       close_range:       $xwpe_say_close_range
       closefrom:         $xwpe_say_closefrom

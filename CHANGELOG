@@ -854,6 +854,43 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* A command the assistant runs is held by a second wall inside its sandbox.
+  The sandbox's first process (xwpe-contain) now restricts itself before it
+  starts the command, with Landlock and a system call filter, so the command
+  cannot open a file outside the places the sandbox shows even if it got out
+  of a namespace, cannot connect to an abstract socket or signal a process
+  outside, and cannot make an io_uring (it answers ENOSYS, so Node and
+  libuv carry on), use another architecture's system call table (the 32-bit
+  table or x32: the process is ended), or use ptrace, mount, unshare or a new
+  namespace.  strace, gdb and nested sandboxes therefore do not run inside an
+  assistant command.  Without bubblewrap, a tool's command and the post-edit
+  hook are no longer left with your files and your network when the kernel
+  has Landlock 6 (Linux 6.12) or later: the same helper holds them alone (the
+  bar says "contained: landlock, net off").  That step has a floor, a list of
+  holds a command needs before it runs (no file outside the view, the
+  repository's own folder unchanged, no network, no host socket or shared
+  memory, no signal to your other programs, no terminal, the filter, no new
+  privileges, nothing left running after the command), and the helper proves
+  each on a child of its own before every start.  A start that cannot hold its
+  floor is refused with a row that says what is missing; it is never run with
+  less.  Older kernels, a build with no filter and a start that finds a
+  terminal on the standard descriptors are such starts: they need bubblewrap
+  or user namespaces.  The command is given five device files (not the /dev
+  folder, so none of your terminals can be written), a scratch folder of its
+  own (TMPDIR) instead of the host's /tmp, /var/tmp and /dev/shm, and no
+  socket but unix, internet and netlink ones, the internet ones only TCP and
+  UDP.  The repository's own folder, its hooks and configuration are read-only
+  to the command, and so is a repository already inside a subfolder, which
+  costs this step the top of the workspace and the folders on the way to such
+  a repository: no new name and no rename there, and no git add or git commit
+  by a command (the editor's own git still works).  A workspace holding your
+  credentials folder is refused, saying why.  The command's own processes,
+  even one that started a session of its own, end with the command.  The
+  report names signal= and dev=.  A kernel older than the one that gave a
+  Landlock right inside bubblewrap's sandbox loses only the rights its version
+  lacks and the report names them (landlock=2(lacks truncate,tcp,...)).  The
+  filter is built with libseccomp when configure finds it, and from a table of
+  its own otherwise (--without-libseccomp).
 * A file with both CR LF and LF breaks is read as LF and shows ^M where a
   line had CR LF.  Giving it CR LF with File > Line breaks now folds that ^M
   into the new break, so Save writes CR LF instead of CR CR LF.

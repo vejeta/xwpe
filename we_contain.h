@@ -25,6 +25,7 @@
 
 #include <stddef.h>
 #include "we_child.h"
+#include "we_contain_lock.h"
 #include "we_path.h"
 
 /* Room for the sentence that explains an engine's refusal: the fixed words
@@ -139,6 +140,20 @@ extern const WpeContainProfile wpe_contain_host_command;  /* the hosted engine, 
 #define WPE_CONTAIN_FORCE_NONE      "none"
 #define WPE_CONTAIN_FORCE_NO_PASTA  "no-pasta"
 #define WPE_CONTAIN_FORCE_NAIVE_PID1 "naive-pid1"
+/* "no-bwrap": the system without bubblewrap, so the second layer alone (the
+   helper's Landlock and seccomp, on the host's own paths) is what holds the
+   command.  "abi=N": the helper uses no more of Landlock than version N, as an
+   older kernel would: it masks what this kernel has, it is not an older
+   kernel.  "landlock=none" and "seccomp=none": the helper loads no Landlock
+   rules, or no system call filter, as on a build or a kernel without them.
+   "start-abi=N": only the start of a command (not the helper's probe of the
+   system) is capped at version N, so the helper meets a system the editor
+   did not expect.  Words are comma separated: "no-bwrap,abi=5". */
+#define WPE_CONTAIN_FORCE_NO_BWRAP   "no-bwrap"
+#define WPE_CONTAIN_FORCE_ABI        "abi="
+#define WPE_CONTAIN_FORCE_START_ABI  "start-abi="
+#define WPE_CONTAIN_FORCE_NO_LANDLOCK "landlock=none"
+#define WPE_CONTAIN_FORCE_NO_FILTER  "seccomp=none"
 
 /* The file-size limit: large enough for a big link or a debug build, small
    enough to stop `yes > f`.  0 given by the user means no limit. */
@@ -164,6 +179,7 @@ const char *wpe_contain_keep_names_file(void);        /* what the file said, for
 const char *wpe_contain_host_names_file(void);
 unsigned long long wpe_contain_fsize_from_text(const char *text, int *ok);
 
+#define WPE_CONTAIN_LANDLOCK_TEXT 96
 /* What a profile holds on this system, printable: the same struct the status
    line, the notice and the tests read. */
 typedef struct {
@@ -178,12 +194,19 @@ typedef struct {
  char pass[96];                  /* the PASS_ENV prefixes in force, or "" */
  char refused[96];               /* the PASS_ENV prefixes the builder refused, or "" */
  char forced[32];                /* the test seam's word when set, or "" */
- char why[200];                  /* why the files are not held on this system (the
+ char why[320];                  /* why the files are not held on this system (the
                                     sysctl, the missing package), or "" */
  int held;                       /* 1 when the files and the network are both held */
  const char *git;                /* "" | rw (git work) | ro (a repository is read-only as a whole) */
+ char landlock_buf[WPE_CONTAIN_LANDLOCK_TEXT]; /* what `landlock` points at when the helper reports a version:
+                                    "11", or "2(lacks truncate,ioctl-dev,...)" for an older kernel */
  char dns[80];                   /* "blocked" with the first name server when every one is in a
                                     blackholed range on the open network, else "" */
+ const char *signal;             /* ns | landlock-scope | none: who stops a command signalling the user's programs */
+ const char *dev;                /* own | minimal | host: the device files a command sees */
+ char holds[WPE_HOLDS_TEXT_MAX]; /* the holds this start has, measured by the helper (we_contain_proto.h), "" when none */
+ char net_buf[40];               /* what `net` points at for the step without bubblewrap */
+ char ipc_buf[24];               /* ... and `ipc` */
 } WpeContainReport;
 
 /* The first name server of the system when every one of them is inside the
@@ -301,7 +324,22 @@ typedef struct WpeContainView {
  int room_used_before;           /* ... and whether an earlier start had already been given it */
  WpeContainList rooms_ro;        /* ... and the stores and held rooms it was given to read, by room folder */
  unsigned hook_caches;           /* the hooks' form: one bit for each cache of the table that was shown to it */
+ int lock;                       /* WPE_CONTAIN_LOCK_*: the helper restricts itself, and the command, to these places */
+ int lock_net_off;               /* ... and refuses the network (a view with no network namespace of its own) */
+ int lock_no_unix;               /* ... and refuses unix sockets by system call (the kernel has no rule for them) */
+ int lock_abi_cap;               /* ... and uses no more of Landlock than this version (a test seam), 0: no cap */
+ int lock_no_landlock;           /* ... loads no Landlock rules (a test seam) */
+ int lock_no_filter;             /* ... loads no system call filter (a test seam) */
+ WpeContainList protect;        /* helper alone: places inside a writable one that must stay unchanged (the helper tries to change them) */
+ WpeContainList additive_ro;     /* ... the folders on the way to them, shown to read and run only */
+ WpeContainList additive_rw;     /* ... and each other entry of those folders as "DEV:INO:PATH", granted only while it is that entry */
+ WpeContainList additive_roots;  /* ... the writable places that were rewritten that way (not granted whole) */
+ char scratch[WPE_PATH_SIZE];    /* helper alone: the command's own scratch folder instead of the host's /tmp, "" for none */
 } WpeContainView;
+/* What the helper's own restrictions are made from. */
+#define WPE_CONTAIN_LOCK_NONE 0   /* the helper is given none (a view the tests build) */
+#define WPE_CONTAIN_LOCK_NS   1   /* the places as the command sees them inside the namespaces */
+#define WPE_CONTAIN_LOCK_HOST 2   /* the places on the host: there is no namespace (no bubblewrap) */
 void wpe_contain_view_free(WpeContainView *v);
 
 /* The vector that runs @program inside @v: NULL-terminated, each string
@@ -311,6 +349,10 @@ void wpe_contain_view_free(WpeContainView *v);
    last every mask, so a workspace that is the home folder still hides what
    the table hides.  NULL on out of memory. */
 char **wpe_contain_ns_argv(const WpeContainView *v, char *const *program);
+/* The vector that runs @program under the helper alone, with no namespace (no
+   bubblewrap): the helper restricts itself to the view's places on the host.
+   Same kind of vector; NULL on out of memory or without a helper in @v. */
+char **wpe_contain_host_argv(const WpeContainView *v, char *const *program);
 
 /* What this system can give.  Probed at the first assistant command of the
    session and kept; asked again when bwrap or pasta changed on disk. */
@@ -319,6 +361,20 @@ typedef struct WpeContainSystem {
  int pasta;                      /* pasta can give a network namespace the outside world */
  int supervised;                 /* the helper is there: the sandbox ends as it should */
  int naive_pid1;                 /* the test seam: the command is the first process, without the helper */
+ int lock;                       /* the helper answered --probe: it restricts the command itself */
+ unsigned lock_held;             /* the holds (we_contain_proto.h) the helper measured on itself; the step
+                                    without bubblewrap is offered only when the judge finds none missing */
+ int lock_abi_cap;               /* the test seam's cap on the version the helper uses, 0 for none */
+ int lock_probe_key;             /* what the helper's answer was measured under (the seam's words: a change asks again) */
+ int lock_start_cap;             /* the seam's cap on the start alone, 0 for none */
+ int lock_no_landlock;           /* the seam: the helper loads no Landlock rules */
+ int lock_no_filter;             /* the seam: the helper loads no system call filter */
+ char lock_seccomp[16];          /* "libseccomp", "table" or "none", as the helper reports */
+ char lock_landlock[16];         /* the Landlock version as the helper wrote it, for the report only */
+ char lock_net[40];              /* how the helper holds the network, as it wrote it */
+ char lock_ipc[24];              /* ... and the host's sockets */
+ char lock_lacks[WPE_LOCK_LOST_MAX];     /* ... the rights its version lacks for a profile that asks no network ("" for none) */
+ char lock_lacks_ns[WPE_LOCK_LOST_MAX];  /* ... and for one whose network is a namespace's business */
  char bwrap[WPE_PATH_SIZE];
  char pasta_path[WPE_PATH_SIZE];
  char helper[WPE_PATH_SIZE];

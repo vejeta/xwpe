@@ -447,6 +447,35 @@ static void wpe_child_channel_release(WpeChild *c)
  c->ctl_fd = WPE_CHILD_NO_FD;
 }
 
+static WpeChildRefusedFn wpe_child_refused_fn;
+
+/** wpe_child_refused_set - See we_child.h. */
+void wpe_child_refused_set(WpeChildRefusedFn fn)
+{
+ wpe_child_refused_fn = fn;
+}
+
+/**
+ * wpe_child_channel_take - Read what the helper wrote as the command's end.
+ * @raw: the int the helper wrote; @status: receives the wait status.
+ *
+ * A refusal is a value no wait status can be (we_contain_proto.h): the helper
+ * did not run the command.  It is shown as exit 126, the way a shell says a
+ * command could not be run, and the owner of the containment is told which
+ * holds were missing, so what it learned about this system is asked again.
+ * A command that merely exits 126 is a command: it never reaches this branch.
+ */
+static void wpe_child_channel_take(int raw, int *status)
+{
+ if (!(raw & WPE_CONTAIN_REFUSED_FLAG)) {
+  *status = raw;
+  return;
+ }
+ *status = WPE_CONTAIN_HELPER_LOCK_FAILED << WPE_CHILD_STATUS_SHIFT;
+ if (wpe_child_refused_fn)
+  wpe_child_refused_fn((unsigned)raw & WPE_CONTAIN_REFUSED_HOLDS_MASK);
+}
+
 /**
  * wpe_child_channel_status - Take the exact wait status the helper wrote.
  * @c: a child whose end was just reported; @status: replaced when the helper
@@ -469,7 +498,7 @@ static void wpe_child_channel_status(WpeChild *c, int *status)
   n = read(c->ctl_fd, &raw, sizeof raw);
  while (n < 0 && errno == EINTR);
  if (n == (ssize_t)sizeof raw)
-  *status = raw;
+  wpe_child_channel_take(raw, status);
  wpe_child_channel_release(c);
 }
 

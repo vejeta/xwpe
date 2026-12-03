@@ -26,7 +26,7 @@ we_read.c|read_all_bounded|1|owner||the files owner: retries, bounded, on a desc
 we_child.c|wpe_child_channel_status|1|child||the children's owner reads its supervision channel and retries on EINTR
 we_child.c|wpe_child_report_serve|1|child||the children's owner reads the helper's report records and retries on EINTR
 
-# --- descriptors that do not wait (read from the loop) ---
+we_contain_lock.c|lock_measure_twin|1|handshake||the helper reads the one answer of its own measuring child from a pipe it made, after the child is made; the child writes it whole and ends, and the read is not asked again
 we_ai.c|ai_capture_read_ready|1|loop|wpe_child_fd_private|a child's output pipe, made private and non-blocking by the children's owner
 we_ai.c|wpe_ai_stream_pump|1|loop|wpe_child_fd_private|a child's output pipe, as above
 we_ai_host.c|wpe_host_pump|1|loop|wpe_child_fd_private|the agent host's output pipe, as above

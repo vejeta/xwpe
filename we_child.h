@@ -237,6 +237,13 @@ typedef struct {
    ladder gave up on.  @c->pid is 0 already. */
 typedef void (*WpeChildEndedFn)(WpeChild *c, int status, int how, void *data);
 
+/* The owner of the containment is told when a helper refused to run a command
+   (it could not hold it): @missing are the holds it lacked.  Only the helper's
+   own message on the channel calls it, never a command's exit status. */
+typedef void (*WpeChildRefusedFn)(unsigned missing);
+void wpe_child_refused_set(WpeChildRefusedFn fn);
+#define WPE_CHILD_STATUS_SHIFT 8     /* where a wait status keeps the exit number */
+
 int  wpe_child_start(const WpeChildSpec *spec, WpeChild *c,
                      WpeChildEndedFn ended, void *data);
 int  wpe_child_pty_make(int *master, int *slave, char *name, size_t n);

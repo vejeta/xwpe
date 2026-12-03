@@ -373,6 +373,12 @@ The assistant is a configure-time option, **off by default**:
 HTTP and need none of it. A plain `./configure` produces the classic editor with
 zero AI code.
 
+An `--enable-ai` build also builds and installs the sandbox's helper,
+`xwpe-contain`. It uses libseccomp for its system call filter when configure
+finds it (`libseccomp-dev` on Debian and Ubuntu) and a table of its own
+otherwise, or when you pass `--without-libseccomp`; the helper's report says
+which (`seccomp=libseccomp` or `seccomp=table`).
+
 ## Turn it on
 
 Enable it at runtime in **Options > AI** (tick "Enable AI assistant"), or set
@@ -885,17 +891,98 @@ project that leads out counts as outside) and judges where a path really lands:
   helper, `xwpe-contain`, found in the editor's libexec folder or beside the
   editor: it passes the editor's polite end to the command, reaps what it
   leaves, and reports how it ended.
+- **A second wall inside the sandbox.** Before it starts the command the
+  helper restricts itself, and so the command and everything it starts, and
+  nothing can lift it: Landlock (the kernel's own file and socket rules)
+  allows only the places the sandbox shows, refuses sockets and signals that
+  reach outside, and a system call filter (seccomp) refuses what would undo
+  that: a new `io_uring` (it answers `ENOSYS`, so libuv and Node take their
+  ordinary path), a system call of another architecture's table (the 32-bit
+  table, x32: the process is ended), `ptrace`, `mount`, `unshare`, a new
+  namespace through `clone`, kernel keys and modules. So `strace`, `gdb`,
+  `bwrap`, `unshare` and nested containers do not work inside an assistant
+  command. The filter is built with libseccomp when the build found it
+  (`./configure --without-libseccomp` builds the helper's own table instead).
+  Inside the sandbox a kernel older than the one that gave a Landlock right
+  loses only that right, and the containment report names it
+  (`landlock=2(lacks truncate,tcp,ioctl-dev,...)`); this wall is then a
+  second one behind the namespaces, which are the first.
+- **Without bubblewrap, with Landlock.** Where the sandbox cannot be made (no
+  bubblewrap, a system that refuses a user namespace, a container) but the
+  kernel has Landlock version 6 or later (Linux 6.12; the first line of
+  `xwpe-contain --probe` says `landlock=N`) and the helper has a system call
+  filter, a tool's command and the post-edit hook are still held, by the
+  helper alone. This step has a *floor*: the holds a command needs before it
+  may run there. The helper proves each on a child of its own before every
+  start (it tries to break it; a try that works is a hold that is missing). A
+  start holds its floor or is refused with a row that names what is missing;
+  it never runs with less. The holds: `outside` (no file outside the folders
+  shown can be read, written, created, truncated, renamed or linked),
+  `inside-ro` (a place shown read-only inside a writable one cannot be changed
+  by any name), `net-off`, `host-ipc` (no host unix socket, shared memory or
+  message queue), `signal` (no signal to a process that is not the command's
+  own), `terminal` (none can be opened, none is held), `filter`, `nnp`, and
+  `lifetime` (the helper ends every process of the command's own when it ends,
+  even one that started a session of its own). `xwpe-contain --probe` prints
+  what it measured (`held=`); `--probe --canaries` lists each attempt.
+  The places are the host's (the system read-only, the workspace writable,
+  your granted folders read-only), but the devices are five files (`null`,
+  `zero`, `full`, `random`, `urandom`) and not the folder, so none of your
+  terminals can be written; the host's `/tmp`, `/var/tmp` and `/dev/shm` are
+  not given (other programs' files and sockets are there): the command has a
+  scratch folder of its own and `TMPDIR` names it. The network is off by
+  Landlock where the kernel has the rule (TCP from version 4, UDP from 10) and
+  by the filter for the rest; the filter refuses every socket that is not
+  unix, internet or netlink, and every internet one that is not TCP or UDP
+  (SCTP, ping, raw, VSOCK, Bluetooth, ...). The bar says `contained: landlock,
+  net off`; the report adds `signal=landlock-scope` and `dev=minimal`.
+  A repository's own folder (`.git`, with hooks and configuration, and the
+  hooks folder its configuration names) and the editor's own programs, when
+  they lie inside the workspace, are read-only for the command. Landlock only
+  allows, so the top of the workspace is opened up entry by entry: the command
+  can change and make files below the existing folders and rewrite the files at
+  the top, but it can make no new name at the top, rename nothing there, and
+  so cannot `git add` or `git commit` (the editor's own git can). A link at the
+  top is never followed and a file with other names is only read. More than
+  4096 entries beside such a place refuses the start with a sentence that says
+  so. The files your tools run later (Makefile, `xwperc`, CI files) stay
+  writable: the review of the run marks them, as it marks the edit tool's own
+  writes. A `.git` folder that is already inside a subfolder (a repository of
+  its own below the top) is held like the top one: the folders on the way to
+  it are opened up entry by entry too, so they take no new name either, and
+  neither does the folder of a linked worktree inside the workspace. Not held, and said: a `.git` folder
+  the command makes itself (in a workspace that is no repository, or in a new
+  folder), which your shell's git would run, and `/proc`, whose command lines of your other programs of the same user can be
+  read. What a namespace gave that this does not: your other processes are
+  visible, the home folder is not shown (apart from the toolchain folders), and
+  a workspace that holds a credentials folder (it is your home, say) is refused
+  with a sentence that says so, since Landlock grants a folder whole and cannot
+  hide `~/.ssh` inside it. The git of the checkpoint and the review, and the
+  engines, are not held by this step.
+  A system that cannot hold the floor (Landlock before version 6, no Landlock
+  or no filter, a terminal on the standard descriptors) is not run lower: the
+  command is not run and the row says `[AI] not started: without bubblewrap
+  this system cannot hold ...`. A kernel older than 6.12 can still have
+  bubblewrap and user namespaces, which hold the floor another way.
 - **Not contained yet:** the engines. The `claude` backend and the hosted
   engines still run with your files and your network, and the header says
-  `contained (partial)` while one of them is in use. Where the sandbox cannot
-  be made (no bubblewrap, a system that refuses a user namespace, a
-  container) the commands have your files and your network too, the header
-  says `UNCONTAINED`, and the first run of a session says in the error colour
-  what is held, what is not and why (the missing package, or the setting that
-  refused). `AIContain : strict` refuses every start of a profile the system
-  cannot hold, saying so; `standard` (the default) runs the commands with what
-  is held and says what is not; `off` keeps only the environment list.
-  `XWPE_AI_CONTAIN_FORCE` (tests only) makes the system answer with less.
+  `contained (partial)` while one of them is in use. On Linux with the
+  helper, a system that has neither the sandbox nor the floor of the step
+  without bubblewrap does not run the assistant's commands at all (the row
+  says what is missing). Where there is no helper (a system without Linux's
+  Landlock and seccomp calls) or with `AIContain : off`, the commands have
+  your files and your network too, the header says `UNCONTAINED`, and the
+  first run of a session says in the error colour what is held, what is not
+  and why (the missing package, or the setting that refused). `AIContain : strict` refuses every start of a profile
+  the system cannot hold, saying so; `standard` (the default) runs the
+  commands with what is held and says what is not; `off` keeps only the
+  environment list. `XWPE_AI_CONTAIN_FORCE` (tests only; words separated by
+  commas) makes the system answer with less: `none` (no sandbox and no
+  helper restrictions), `no-bwrap` (the helper alone), `abi=N` (Landlock no
+  newer than version N: it masks what the kernel has, it is not an older
+  kernel), `landlock=none` and `seccomp=none` (the helper loads no Landlock
+  rules, or no filter), `start-abi=N` (the cap applies to the start only, not to
+  the helper's probe), `no-pasta`, `naive-pid1`.
   The scope judges the paths tools name, not what is inside a command line.
 - **What a sandboxed command still can do, and what the limits cost.** It can
   use the workspace and what you granted, the network when the web switch is
@@ -1126,6 +1213,8 @@ connections") does not make the model refuse the editor's own web search.
   ranges while the web switch is on), and its environment carries none of your
   provider keys, agent sockets or desktop variables. The pane header says
   `contained`. The `claude` backend and the hosted engines are not in the
-  sandbox yet (the header then says `contained (partial)`), and where the
-  sandbox cannot be made the commands have your files and your network and the
-  header says `UNCONTAINED`.
+  sandbox yet (the header then says `contained (partial)`). Without
+  bubblewrap, a kernel with Landlock still holds a tool's command and the
+  hook (files, network, sockets, signals; not the git of the checkpoint), and
+  where neither can be had the commands have your files and your network and
+  the header says `UNCONTAINED`.

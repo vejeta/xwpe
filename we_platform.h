@@ -34,6 +34,15 @@
 # include <sys/wait.h>      /* P_PID, the idtype procctl takes */
 # include <sys/procctl.h>
 #endif
+#if WPE_HAS_LOCK_SYSCALLS
+# include <sys/syscall.h>     /* the system call numbers the helper's filter names */
+# include <linux/audit.h>     /* AUDIT_ARCH_*: which table a call came through */
+# include <linux/filter.h>    /* the filter's instructions */
+# include <linux/seccomp.h>   /* the filter's verdicts and the data it is given */
+# ifdef WPE_HAVE_LIBSECCOMP   /* set by configure for the helper only */
+#  include <seccomp.h>
+# endif
+#endif
 #if WPE_HAS_TIMERFD
 # include <sys/timerfd.h>
 #endif

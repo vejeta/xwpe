@@ -25,6 +25,9 @@
 #ifndef WE_CONTAIN_PROTO_H
 #define WE_CONTAIN_PROTO_H
 
+#include <stddef.h>
+#include <string.h>
+
 /* The helper's own command line: xwpe-contain --stage2 -- PROGRAM ARGS... */
 #define WPE_CONTAIN_HELPER_NAME   "xwpe-contain"
 #define WPE_CONTAIN_HELPER_STAGE2 "--stage2"
@@ -35,5 +38,266 @@
 
 /* The exit status of a helper that ended because its command could not be run. */
 #define WPE_CONTAIN_HELPER_EXEC_FAILED 127
+/* The exit status of a helper that could not put the restrictions of its
+   profile on itself: the command is not run un-restricted. */
+#define WPE_CONTAIN_HELPER_LOCK_FAILED 126
+
+/* The helper's other mode: print what it can restrict and end. */
+#define WPE_CONTAIN_HELPER_PROBE "--probe"
+
+/* What `xwpe-contain --probe` prints, one line: the editor asks the helper
+   itself, so what it reports is what the helper will do inside the sandbox.
+       landlock=<abi|0> seccomp=<libseccomp|table|none> held=<holds>
+       [net=<words>] [ipc=<words>] [lacks=<rights>]
+   `held` is what the helper measured on a child of its own with the profile of
+   the no-bwrap step (see the holds below), not what a version number promises;
+   the words after it are what the report prints, computed here so the editor
+   never reads a version number itself.
+   (an --abi-max N before it caps the ABI, to imitate an older kernel). */
+#define WPE_CONTAIN_PROBE_LANDLOCK "landlock="
+#define WPE_CONTAIN_PROBE_SECCOMP  "seccomp="
+#define WPE_CONTAIN_PROBE_HELD     "held="
+#define WPE_CONTAIN_PROBE_NET      "net="
+#define WPE_CONTAIN_PROBE_IPC      "ipc="
+#define WPE_CONTAIN_PROBE_LACKS    "lacks="        /* the rights the version lacks, for a profile that asks no network */
+#define WPE_CONTAIN_PROBE_LACKS_NS "lacks-ns="     /* ... and for one whose network is a namespace's business */
+
+/* A start's refusal travels over the channel as an int that no wait status can
+   be: the flag is above every bit of a wait status, the low bits are the holds
+   that were missing.  A command cannot write on the channel (it has no
+   descriptor for it), so only the helper can say "refused" this way, and a
+   command that merely exits 126 is not taken for one. */
+#define WPE_CONTAIN_REFUSED_FLAG 0x40000000
+#define WPE_CONTAIN_REFUSED_HOLDS_MASK 0xffff
+
+/* The Landlock version that first gave each right the profile uses. */
+#define WPE_LOCK_ABI_REFER      2
+#define WPE_LOCK_ABI_TRUNCATE   3
+#define WPE_LOCK_ABI_NET_TCP    4
+#define WPE_LOCK_ABI_IOCTL_DEV  5
+#define WPE_LOCK_ABI_SCOPE      6
+#define WPE_LOCK_ABI_UNIX_PATH  9
+#define WPE_LOCK_ABI_NET_UDP    10
+
+/**
+ * wpe_contain_lost_text - The Landlock rights an older kernel lacks.
+ * @abi: the Landlock version in use (0: none); @net_off: the profile asks for
+ * no network; @out, @n: receive the names, comma separated, or "".
+ *
+ * The one place that knows which version gave which right, so the report the
+ * user reads ("landlock=2 lacks truncate,ioctl-dev,...") and the helper agree.
+ * The rights are those the profile uses: the network ones only when it asks
+ * for no network.
+ */
+static inline void wpe_contain_lost_text(int abi, int net_off, char *out, size_t n)
+{
+ static const struct { int abi; int net; const char *name; } rights[] = {
+  { WPE_LOCK_ABI_REFER, 0, "refer" }, { WPE_LOCK_ABI_TRUNCATE, 0, "truncate" },
+  { WPE_LOCK_ABI_NET_TCP, 1, "tcp" }, { WPE_LOCK_ABI_IOCTL_DEV, 0, "ioctl-dev" },
+  { WPE_LOCK_ABI_SCOPE, 0, "scope" }, { WPE_LOCK_ABI_UNIX_PATH, 0, "unix-path" },
+  { WPE_LOCK_ABI_NET_UDP, 1, "udp" }
+ };
+ size_t i, used = 0;
+
+ if (n == 0)
+  return;
+ out[0] = '\0';
+ if (abi <= 0)
+  return;
+ for (i = 0; i < sizeof rights / sizeof rights[0]; i++) {
+  size_t len, need;
+
+  if (abi >= rights[i].abi || (rights[i].net && !net_off))
+   continue;
+  len = strlen(rights[i].name);
+  need = used + len + 1;            /* the name and the end of the text */
+  if (used)
+   need++;                          /* and the comma before it */
+  if (need > n)
+   break;
+  if (used)
+   out[used++] = ',';
+  memcpy(out + used, rights[i].name, len + 1);
+  used += len;
+ }
+}
+
+/* ---- the floor of each step: what a command needs held before it may run ----------
+
+   One table, one judge.  A step of the ladder (the namespaces, or the helper
+   alone) lists the holds a command needs before it may run there; the helper
+   puts the restrictions on, measures what it holds, and asks the judge
+   wpe_contain_floor_missing.  A start either holds its floor and what it asked
+   for, or is refused: there is no third outcome (a lower step chosen for that
+   start, or "run with what the kernel has").  Every other reader (the editor's
+   gate, the report, the status row) reads what the judge reads; a version
+   number is an input of wpe_contain_predict and nobody else's. */
+
+/* The holds.  Each is one sentence a test can try to break. */
+#define WPE_HOLD_OUTSIDE   (1u << 0)   /* no file outside the view can be read, written, created, truncated, renamed or linked */
+#define WPE_HOLD_INSIDE_RO (1u << 1)   /* a place the view names read-only inside a writable one cannot be changed by any name */
+#define WPE_HOLD_NET_OFF   (1u << 2)   /* (asked) no TCP, UDP, raw, SCTP or other network socket works */
+#define WPE_HOLD_HOST_IPC  (1u << 3)   /* no host unix socket, shared memory or message queue is reachable */
+#define WPE_HOLD_SIGNAL    (1u << 4)   /* no process that is not its own can be signalled */
+#define WPE_HOLD_TERMINAL  (1u << 5)   /* no terminal can be opened and none is held as a descriptor */
+#define WPE_HOLD_FILTER    (1u << 6)   /* the system call filter is on (io_uring, a foreign call table, ptrace, mounts) */
+#define WPE_HOLD_NNP       (1u << 7)   /* running a file never gains privileges */
+#define WPE_HOLD_LIFETIME  (1u << 8)   /* nothing the command started outlives it */
+
+/* The steps that have a floor. */
+#define WPE_STEP_NAMESPACES 0
+#define WPE_STEP_NOBWRAP    1
+#define WPE_STEP_COUNT      2
+
+/* The step's floor.  The namespaces step's walls are the namespaces
+   themselves, proved when the system is probed; the helper's layer there is a
+   second wall that reports what it holds and refuses nothing.  The step
+   without bubblewrap has only the helper, so each of its holds is a
+   requirement. */
+static inline unsigned wpe_contain_floor(int step)
+{
+ static const unsigned floor_of[WPE_STEP_COUNT] = {
+  0,
+  WPE_HOLD_OUTSIDE | WPE_HOLD_INSIDE_RO | WPE_HOLD_HOST_IPC | WPE_HOLD_SIGNAL | WPE_HOLD_TERMINAL |
+  WPE_HOLD_FILTER | WPE_HOLD_NNP | WPE_HOLD_LIFETIME
+ };
+
+ if (step < 0 || step >= WPE_STEP_COUNT)
+  return ~0u;
+ return floor_of[step];
+}
+
+static const struct { unsigned bit; const char *name; } wpe_contain_hold_names[] = {
+ { WPE_HOLD_OUTSIDE, "outside" }, { WPE_HOLD_INSIDE_RO, "inside-ro" }, { WPE_HOLD_NET_OFF, "net-off" },
+ { WPE_HOLD_HOST_IPC, "host-ipc" }, { WPE_HOLD_SIGNAL, "signal" }, { WPE_HOLD_TERMINAL, "terminal" },
+ { WPE_HOLD_FILTER, "filter" }, { WPE_HOLD_NNP, "nnp" }, { WPE_HOLD_LIFETIME, "lifetime" }
+};
+#define WPE_HOLD_NAME_COUNT ((int)(sizeof wpe_contain_hold_names / sizeof wpe_contain_hold_names[0]))
+#define WPE_HOLDS_TEXT_MAX 96
+
+/**
+ * wpe_contain_holds_text - The holds of a set as words, comma separated.
+ * @h: the set; @out, @n: receive the text ("" for none), cut at a whole word.
+ *
+ * What the user reads in the report and in the refusal row, so a hold is named
+ * the same way wherever it appears.
+ */
+static inline void wpe_contain_holds_text(unsigned h, char *out, size_t n)
+{
+ size_t used = 0;
+ int i;
+
+ if (n == 0)
+  return;
+ out[0] = '\0';
+ for (i = 0; i < WPE_HOLD_NAME_COUNT; i++) {
+  size_t len = strlen(wpe_contain_hold_names[i].name);
+
+  if (!(h & wpe_contain_hold_names[i].bit))
+   continue;
+  if (used + len + 2 > n)
+   break;
+  if (used)
+   out[used++] = ',';
+  memcpy(out + used, wpe_contain_hold_names[i].name, len + 1);
+  used += len;
+ }
+}
+
+/**
+ * wpe_contain_holds_parse - The set that a comma separated word list names.
+ * @text: words up to a space, a newline or the end; a word that is no hold is ignored.
+ *
+ * The editor reads the helper's `held=` words with this, so a hold the helper
+ * did not name is not held.
+ */
+static inline unsigned wpe_contain_holds_parse(const char *text)
+{
+ unsigned h = 0;
+ int i;
+
+ while (*text && *text != ' ' && *text != '\n') {
+  size_t word = 0;
+
+  while (text[word] && text[word] != ',' && text[word] != ' ' && text[word] != '\n')
+   word++;
+  for (i = 0; i < WPE_HOLD_NAME_COUNT; i++)
+   if (strlen(wpe_contain_hold_names[i].name) == word &&
+       strncmp(text, wpe_contain_hold_names[i].name, word) == 0)
+    h |= wpe_contain_hold_names[i].bit;
+  text += word;
+  if (*text == ',')
+   text++;
+ }
+ return h;
+}
+
+/**
+ * wpe_contain_floor_missing - The judge: which holds a start lacks.
+ * @step: the step; @asked: the holds the start asked for beyond the floor;
+ * @held: what the helper measured; @out, @n: receive the missing ones as words.
+ * Return: the missing holds as a set (0 when the start may run).
+ */
+static inline unsigned wpe_contain_floor_missing(int step, unsigned asked, unsigned held, char *out, size_t n)
+{
+ unsigned missing = (wpe_contain_floor(step) | asked) & ~held;
+
+ if (out)
+  wpe_contain_holds_text(missing, out, n);
+ return missing;
+}
+
+/**
+ * wpe_contain_predict - The holds a Landlock version and a filter can give.
+ * @abi: the version in use (0: none); @filter: a system call filter is there;
+ * @fs: the profile restricts the files (the rules were loaded).
+ * Return: the set of holds, not counting the ones no kernel version decides
+ * (the lifetime, the privileges).
+ *
+ * The one place that knows which version gave which hold, as the lost-rights
+ * text above is for the rights: signals and the abstract sockets need the
+ * scopes of version 6; the file holds need truncation (3) and no
+ * folder rule for the devices; the network and the host's other sockets and
+ * shared memory need the filter.  Below the floor's version no filter can make
+ * up for it: a filter cannot tell whose process a kill names.
+ */
+static inline unsigned wpe_contain_predict(int abi, int filter, int fs)
+{
+ unsigned h = 0;
+
+ if (fs && abi >= WPE_LOCK_ABI_TRUNCATE)
+  h |= WPE_HOLD_OUTSIDE | WPE_HOLD_INSIDE_RO | WPE_HOLD_TERMINAL;
+ if (abi >= WPE_LOCK_ABI_SCOPE)
+  h |= WPE_HOLD_SIGNAL;
+ if (fs && abi >= WPE_LOCK_ABI_SCOPE && filter)
+  h |= WPE_HOLD_HOST_IPC;
+ if (filter)
+  h |= WPE_HOLD_FILTER | WPE_HOLD_NET_OFF;
+ return h;
+}
+
+/**
+ * wpe_contain_net_word - How the network is held, for the report.
+ * @abi: the version in use.  Return: the word after `net=`.
+ */
+static inline const char *wpe_contain_net_word(int abi)
+{
+ if (abi >= WPE_LOCK_ABI_NET_UDP)
+  return "off";
+ if (abi >= WPE_LOCK_ABI_NET_TCP)
+  return "off(tcp-landlock,udp-seccomp)";
+ return "off(seccomp)";
+}
+
+/**
+ * wpe_contain_ipc_word - How the host's sockets are held, for the report.
+ * @abi: the version in use.  Return: the word after `ipc=`.
+ */
+static inline const char *wpe_contain_ipc_word(int abi)
+{
+ if (abi >= WPE_LOCK_ABI_UNIX_PATH)
+  return "landlock-scope";
+ return "seccomp-no-unix";
+}
 
 #endif /* WE_CONTAIN_PROTO_H */

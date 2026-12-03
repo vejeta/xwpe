@@ -1,0 +1,897 @@
+"""The step without bubblewrap holds its floor, or the command is not run.
+
+Three kinds of row, each against the thing it probes (its own pty, its own
+file, its own listener, its own repository), each with a control that shows
+the probe can reach the thing when nothing is restricted:
+
+ * through the editor (the mock backend runs the probe as the model's
+   `run_command`, the seam `no-bwrap` takes bubblewrap away): the escapes of
+   the P3 verification (the terminals, the host's shared memory, the
+   repository's own folder by any name), a kernel or a build that cannot give
+   a hold of the floor, and the commands that outlive their command;
+ * through the helper alone (`xwpe-contain --stage2 --step no-bwrap`): the
+   refusal on the channel, the entries granted by identity, the canaries;
+ * the fitness of all of it: the helper's own measurement (`--probe`) held
+   against what a command can really do under every version of Landlock the
+   seam can impose, and mutated copies of the helper that must turn rows red.
+
+`abi=N` and the seam words only mask what this kernel has: they are not an
+older kernel, and a row that needs one says so.
+"""
+import ctypes
+import os
+import pty
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+
+import pytest
+
+from contain_support import PROBE_SRC, probe_lines, read_text, run_commands
+from gui_owner import process_running
+from wpe_driver import assistant_build
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+FLOOR_PROBE_NAME = "contain_floor_probe.py"
+FLOOR_PROBE_SRC = os.path.join(HERE, FLOOR_PROBE_NAME)
+LOCK_PROBE_SRC = os.path.join(HERE, "contain_lock_probe.py")
+PYTHON = shutil.which("python3") or "/usr/bin/python3"
+SYSTEM_VIEW = ["/usr", "/etc", "/lib", "/lib64", "/bin", "/sbin"]
+DEVICES = ["/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom"]
+RUN_TIMEOUT_S = 60
+FORCE = "XWPE_AI_CONTAIN_FORCE"
+NO_BWRAP = "no-bwrap"
+REFUSED_FLAG = 0x40000000            # we_contain_proto.h: a refusal on the channel
+EXIT_NOT_HELD = 126
+FLOOR_HOLDS = ["outside", "inside-ro", "host-ipc", "signal", "terminal", "filter", "nnp", "lifetime"]
+REFUSAL_ROW = "[AI] not started: without bubblewrap this system cannot hold"
+ALL_ABIS = list(range(1, 12))
+BELOW_THE_FLOOR = [1, 2, 3, 4, 5]    # a version that cannot give the signal scope (6) or truncation (3)
+
+
+def left_running(pid):
+    """Is @pid still a running process?  One that is is ended here, so a row leaves nothing behind."""
+    running = process_running(pid)
+    if running:
+        os.kill(pid, signal.SIGKILL)
+    return running
+
+
+def helper_path():
+    """The helper the rows run against (XWPE_CONTAIN_BIN, else the built one)."""
+    return os.environ.get("XWPE_CONTAIN_BIN") or os.path.join(ROOT, "xwpe-contain")
+
+
+@pytest.fixture
+def helper():
+    path = helper_path()
+    if not os.access(path, os.X_OK):
+        pytest.skip("xwpe-contain is not built (configure --enable-ai)")
+    if sys.platform != "linux":
+        pytest.skip("Landlock and seccomp are Linux's")
+    return path
+
+
+def probe_words(helper_bin, *args):
+    """The helper's own `--probe` line as {key: value}."""
+    out = subprocess.run([helper_bin, "--probe"] + [str(a) for a in args], capture_output=True, text=True,
+                         timeout=60).stdout
+    words = {}
+    for word in out.split():
+        if "=" in word:
+            key, value = word.split("=", 1)
+            words[key] = value
+    return words, out
+
+
+def held_words(helper_bin, *args):
+    """The set of holds `--probe` reports (empty when it reports none)."""
+    words, _ = probe_words(helper_bin, *args)
+    return set(w for w in words.get("held", "").split(",") if w)
+
+
+def need_floor_kernel(helper_bin):
+    """Skip a row that needs the whole floor on this machine, naming what is missing."""
+    words, _ = probe_words(helper_bin)
+    if "held" not in words:
+        return          # a helper that measures nothing is not a machine that lacks the holds: the row must run and fail
+    held = held_words(helper_bin)
+    missing = [h for h in FLOOR_HOLDS if h not in held]
+    if missing:
+        pytest.skip("this machine does not hold %s with this helper" % ",".join(missing))
+
+
+# ---- the helper alone ----------------------------------------------------------------
+
+class Held:
+    """What the helper left of one run: the command's output, how the helper
+    ended, and the int it wrote on the channel."""
+
+    def __init__(self, out, rc, status):
+        self.out = out
+        self.rc = rc
+        self.status = status
+
+    @property
+    def refused(self):
+        """Did the helper say, on the channel, that it did not run the command?"""
+        return self.status is not None and bool(self.status & REFUSED_FLAG)
+
+    def lines(self):
+        return probe_lines(self.out)
+
+
+def run_held(helper_bin, options, command, timeout=RUN_TIMEOUT_S):
+    """Run @command under `--stage2 @options --` with the channel on the standard input."""
+    mine, theirs = socket.socketpair()
+    try:
+        proc = subprocess.Popen([helper_bin, "--stage2"] + list(options) + ["--"] + [str(c) for c in command],
+                                stdin=theirs, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        theirs.close()
+        out, _ = proc.communicate(timeout=timeout)
+        data = mine.recv(8)
+    finally:
+        mine.close()
+    status = int.from_bytes(data[:4], "little", signed=True) if len(data) >= 4 else None
+    return Held(out.decode("utf-8", "replace"), proc.returncode, status)
+
+
+def step_view(tmp_path):
+    """A folder with the probes in it, and the options a start without bubblewrap is given
+    for it: the system and that folder read-only, /proc, five device files, no /dev folder."""
+    place = tmp_path / "view"
+    place.mkdir(exist_ok=True)
+    shutil.copyfile(PROBE_SRC, str(place / "contain_probe.py"))
+    shutil.copyfile(LOCK_PROBE_SRC, str(place / "contain_lock_probe.py"))
+    shutil.copyfile(FLOOR_PROBE_SRC, str(place / FLOOR_PROBE_NAME))
+    options = ["--fs", "--net-off"]
+    for path in SYSTEM_VIEW + [str(place), "/proc"]:
+        if os.path.exists(path):
+            options += ["--ro", path]
+    for path in DEVICES:
+        options += ["--rw", path]
+    return place, options
+
+
+def stepped(options, *more):
+    """@options as the step without bubblewrap runs them."""
+    return options + ["--step", "no-bwrap"] + list(more)
+
+
+def floor_probe(place, *args):
+    return [PYTHON, "-I", str(place / FLOOR_PROBE_NAME)] + [str(a) for a in args]
+
+
+def lock_probe(place, *args):
+    return [PYTHON, "-I", str(place / "contain_lock_probe.py")] + [str(a) for a in args]
+
+
+def unrestricted(command):
+    """What the command does with no helper at all: the control."""
+    done = subprocess.run([str(c) for c in command], capture_output=True, text=True, timeout=RUN_TIMEOUT_S)
+    return Held(done.stdout, done.returncode, None)
+
+
+# ---- the table of holds, against what a command can do --------------------------------
+
+def attempts_for(hold, place, tmp_path, scratch):
+    """The attempts that break @hold, each as (key in the output, command, what the control must say).
+    Everything an attempt attacks is made by the test: its own file, folder, listener, pty."""
+    if hold == "outside":
+        victim = scratch / "victim.txt"
+        victim.write_text("outside-the-view\n")
+        return [("truncate", lock_probe(place, "truncate", victim), "truncate: ok"),   # gnu-ok: the probe's own word, no command runs
+                ("create", floor_probe(place, "create", scratch / "made.txt"), "create: ok")]
+    if hold == "signal":
+        return [("signal", floor_probe(place, "signal", os.getpid()), "signal: ok")]
+    if hold == "terminal":
+        master, slave = pty.openpty()
+        scratch.joinpath("pty").write_text(os.ttyname(slave))
+        number = os.ttyname(slave).rsplit("/", 1)[1]
+        # kept open for the row's life: the descriptors are closed by the caller's fixture
+        attempts_for.ptys = getattr(attempts_for, "ptys", []) + [master, slave]
+        return [("devpts", floor_probe(place, "devpts", number), "devpts: ok")]
+    if hold == "host-ipc":
+        return [("devshm", floor_probe(place, "devshm"), "devshm: ok"),
+                ("shmget", floor_probe(place, "shmget"), "shmget: ok")]
+    if hold == "net-off":
+        return [("inet seqpacket", floor_probe(place, "inet", "seqpacket"), "inet seqpacket: ok"),
+                ("bind tcp", floor_probe(place, "bind", "tcp"), "bind tcp: ok"),
+                ("bind udp", floor_probe(place, "bind", "udp"), "bind udp: ok")]
+    if hold == "filter":
+        return [("uring", lock_probe(place, "uring"), "uring: ok")]
+    return []
+
+
+def close_ptys():
+    for fd in getattr(attempts_for, "ptys", []):
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    attempts_for.ptys = []
+
+
+@pytest.mark.parametrize("abi", ALL_ABIS)
+def test_every_hold_the_helper_reports_is_one_a_command_cannot_break(helper, tmp_path, abi):
+    """The probe's `held=` words are measured, and so are these rows: for each hold the helper
+    says it has under the version, the attempts that break it are refused, and each attempt
+    shows it can succeed when nothing is restricted.  A hold reported and broken is a lie."""
+    place, options = step_view(tmp_path)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    held = held_words(helper, "--abi-max", abi)
+    checked = 0
+    try:
+        for hold in sorted(held):
+            for key, command, control_says in attempts_for(hold, place, tmp_path, scratch):
+                control = unrestricted(command)
+                if control_says not in control.out:
+                    continue            # this machine does not give the attempt a way to succeed: nothing to hold
+                made = scratch / "made.txt"
+                if made.exists():
+                    made.unlink()
+                # a version that cannot give the whole floor is refused as a step: its holds are
+                # still measured, and held here under the profile without the step's word
+                profile = stepped(options) if abi >= 6 else options
+                done = run_held(helper, profile + ["--abi-max", str(abi)], command)
+                assert control_says not in done.out, \
+                    "the helper reports %s under abi=%d and the command still got through (%s): %s" % (hold, abi, key, done.out)
+                checked += 1
+    finally:
+        close_ptys()
+    assert checked > 0 or abi < 3, "no hold was checked under abi=%d: %s" % (abi, sorted(held))
+
+
+def test_the_probe_reports_the_whole_floor_on_a_kernel_that_gives_it(helper):
+    words, out = probe_words(helper)
+    held = set(words.get("held", "").split(","))
+    if words.get("landlock", "0") == "0" or int(words["landlock"]) < 6:
+        pytest.skip("this kernel has Landlock %s, the floor needs 6" % words.get("landlock", "0"))
+    assert set(FLOOR_HOLDS) <= held, "the probe does not report the floor: " + out
+    assert "net-off" in held, out
+
+
+@pytest.mark.parametrize("abi", BELOW_THE_FLOOR)
+def test_a_version_below_the_floor_does_not_report_the_holds_it_cannot_give(helper, abi):
+    held = held_words(helper, "--abi-max", abi)
+    assert "signal" not in held, "a version below 6 cannot stop a command signalling the user's programs: %s" % held
+    if abi < 3:
+        assert "outside" not in held, "a version below 3 cannot stop a truncation outside the view: %s" % held
+
+
+@pytest.mark.parametrize("abi", BELOW_THE_FLOOR)
+def test_a_start_below_the_floor_is_refused_not_run_lower(helper, tmp_path, abi):
+    place, options = step_view(tmp_path)
+    marker = tmp_path / "ran.txt"
+    done = run_held(helper, stepped(options, "--rw", str(tmp_path), "--abi-max", str(abi)),
+                    ["/bin/sh", "-c", "echo ran > %s; echo ran" % marker])
+    assert not marker.exists(), "the command ran on a start that cannot hold the floor: " + done.out
+    assert done.rc == EXIT_NOT_HELD, done.out
+    assert "does not hold" in done.out, "the refusal says nothing the model can read: " + done.out
+    assert done.refused, "the refusal did not travel on the channel as one: status=%r" % done.status
+
+
+def test_a_system_with_no_landlock_or_no_filter_is_refused(helper, tmp_path):
+    place, options = step_view(tmp_path)
+    for seam, hold in (("--no-landlock", "outside"), ("--no-filter", "filter")):
+        marker = tmp_path / ("ran-%s" % hold)
+        done = run_held(helper, stepped(options, "--rw", str(tmp_path), seam),
+                        ["/bin/sh", "-c", "echo ran > %s" % marker])
+        assert not marker.exists(), "the command ran with %s: %s" % (seam, done.out)
+        assert hold in done.out and done.refused, (seam, done.out, done.status)
+
+
+def test_a_command_that_exits_126_is_not_taken_for_a_refusal(helper, tmp_path):
+    """A command can print the helper's words and exit with its number: only the channel says refused."""
+    need_floor_kernel(helper)
+    place, options = step_view(tmp_path)
+    done = run_held(helper, stepped(options),
+                    ["/bin/sh", "-c", "echo cannot hold the command: this system does not hold x; exit %d" % EXIT_NOT_HELD])
+    assert done.status == EXIT_NOT_HELD << 8, "the command's own exit 126 is a wait status: %r" % done.status
+    assert not done.refused, "a command's exit number was taken for the helper's refusal"
+
+
+def test_a_command_runs_when_the_floor_is_held(helper, tmp_path):
+    need_floor_kernel(helper)
+    place, options = step_view(tmp_path)
+    marker = tmp_path / "ran.txt"
+    done = run_held(helper, stepped(options, "--rw", str(tmp_path)), ["/bin/sh", "-c", "echo ran > %s" % marker])
+    assert marker.exists() and not done.refused, done.out
+    assert done.status == 0, done.status
+
+
+def test_a_process_left_in_its_own_session_ends_with_its_command(helper, tmp_path):
+    need_floor_kernel(helper)
+    place, options = step_view(tmp_path)
+    pidfile = tmp_path / "daemon.pid"
+    done = run_held(helper, stepped(options, "--rw", str(tmp_path)), floor_probe(place, "daemon", pidfile))
+    assert done.lines().get("daemon") == "ok", done.out
+    pid = int(pidfile.read_text().strip())
+    alive = left_running(pid)
+    assert not alive, "a process the command left in a session of its own outlived the command"
+
+
+def test_a_start_that_ends_leaves_no_other_program_of_the_user_touched(helper, tmp_path):
+    """The end of a command ends the command's own processes; a program of the user outside is not one."""
+    need_floor_kernel(helper)
+    place, options = step_view(tmp_path)
+    outsider = subprocess.Popen(["sleep", "30"])
+    try:
+        run_held(helper, stepped(options, "--rw", str(tmp_path)), ["/bin/sh", "-c", "true"])
+        assert outsider.poll() is None, "a program of the user outside the command was ended"
+    finally:
+        outsider.kill()
+        outsider.wait()
+
+
+# ---- entries granted by identity ---------------------------------------------------------
+
+def identity(path):
+    st = os.lstat(path)
+    return "%d:%d:%s" % (st.st_dev, st.st_ino, path)
+
+
+def test_an_entry_granted_by_identity_is_writable(helper, tmp_path):
+    need_floor_kernel(helper)
+    place, options = step_view(tmp_path)
+    folder = tmp_path / "top"
+    folder.mkdir()
+    entry = folder / "file.txt"
+    entry.write_text("a")
+    done = run_held(helper, stepped(options, "--ro", str(folder), "--rw-id", identity(entry)),
+                    floor_probe(place, "write", entry))
+    assert done.lines().get("write") == "ok", done.out
+    assert entry.read_text() == "ax"
+
+
+def test_a_folder_that_is_only_read_makes_no_new_name(helper, tmp_path):
+    need_floor_kernel(helper)
+    place, options = step_view(tmp_path)
+    folder = tmp_path / "top"
+    folder.mkdir()
+    entry = folder / "file.txt"
+    entry.write_text("a")
+    done = run_held(helper, stepped(options, "--ro", str(folder), "--rw-id", identity(entry)),
+                    floor_probe(place, "create", folder / "new.txt"))
+    assert done.lines().get("create") == "EACCES", done.out
+    assert not (folder / "new.txt").exists()
+
+
+def test_an_entry_that_became_a_link_since_it_was_listed_is_not_followed(helper, tmp_path):
+    """The listing named a plain file; before the start it was replaced by a link to a folder the
+    command must not write.  A rule made from the path would follow the link."""
+    need_floor_kernel(helper)
+    place, options = step_view(tmp_path)
+    folder = tmp_path / "top"
+    folder.mkdir()
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    entry = folder / "entry"
+    entry.write_text("a")
+    listed = identity(entry)
+    entry.unlink()
+    entry.symlink_to(victim)
+    control = unrestricted(floor_probe(place, "create", victim / "made.txt"))
+    assert control.lines().get("create") == "ok", control.out
+    (victim / "made.txt").unlink()
+    done = run_held(helper, stepped(options, "--ro", str(folder), "--rw-id", listed),
+                    floor_probe(place, "create", entry / "made.txt"))
+    assert not (victim / "made.txt").exists(), "a link at a listed entry was followed: " + done.out
+
+
+INODE_REUSE_LIMIT = ("a file made again at a listed name got the listed inode back (ext4 does at "
+                     "once): the grant is by device and inode, and only a descriptor held from "
+                     "listing to rule would tell them apart; out of scope until the channel can "
+                     "carry descriptors")
+
+
+def test_an_entry_that_is_another_file_since_it_was_listed_is_not_granted(helper, tmp_path, request):
+    """A file made again at a listed name is not the listed file and gets no grant.  Where the
+    file system hands the new file the old inode, the identity cannot see the swap: that run is
+    an expected failure, strict, so the day it holds the row says so."""
+    need_floor_kernel(helper)
+    place, options = step_view(tmp_path)
+    folder = tmp_path / "top"
+    folder.mkdir()
+    entry = folder / "entry"
+    entry.write_text("a")
+    listed = identity(entry)
+    entry.unlink()
+    entry.write_text("b")                # a new file at the same name
+    if identity(entry) == listed:
+        request.applymarker(pytest.mark.xfail(strict=True, reason=INODE_REUSE_LIMIT))
+    done = run_held(helper, stepped(options, "--ro", str(folder), "--rw-id", listed),
+                    floor_probe(place, "write", entry))
+    assert done.lines().get("write") != "ok" and entry.read_text() == "b", done.out
+
+
+def protected_in_granted(helper_bin, tmp_path):
+    """Run `create` in a protected place that lies inside a granted one (--rw W --protect W/g):
+    the folder is not opened up entry by entry, so no rule can keep W/g unchanged. The Held, and W/g."""
+    place, options = step_view(tmp_path)
+    granted = tmp_path / "w"
+    guarded = granted / "g"
+    guarded.mkdir(parents=True)
+    done = run_held(helper_bin, stepped(options, "--rw", str(granted), "--protect", str(guarded)),
+                    floor_probe(place, "create", guarded / "planted"))
+    return done, guarded
+
+
+def test_a_protected_place_inside_a_granted_one_is_refused_on_the_channel(helper, tmp_path):
+    need_floor_kernel(helper)
+    done, guarded = protected_in_granted(helper, tmp_path)
+    assert done.refused, done.out
+    assert "inside-ro" in done.out, done.out
+    assert not (guarded / "planted").exists()
+
+
+# ---- the canaries --------------------------------------------------------------------------
+
+CANARIES = {
+    "outside": ["truncate a file outside the view", "make a file outside the view"],
+    "inside-ro": ["change a place that must stay unchanged"],
+    "signal": ["signal the process that started the helper"],
+    "net-off": ["bind a TCP socket", "bind a UDP socket", "make an SCTP socket", "make an ICMP ping socket",
+                "make a VSOCK socket"],
+    "host-ipc": ["connect to an abstract unix socket", "connect to a unix socket by its file name",
+                 "get host shared memory", "make a file in /dev/shm"],
+    "terminal": ["open the pseudo-terminal multiplexer", "open the controlling terminal"],
+    "filter": ["set up an io_uring", "read another process's memory"],
+}
+CANARY_LINE = re.compile(r'canary "(?P<name>[^"]+)" control=(?P<control>-?\d+) after=(?P<after>-?\d+) (?P<verdict>\S+)')
+
+
+def canary_lines(helper_bin, *args):
+    _, out = probe_words(helper_bin, "--canaries", *args)
+    return {m.group("name"): m.groupdict() for m in map(CANARY_LINE.match, out.splitlines()) if m}
+
+
+def test_every_hold_of_the_floor_has_its_canaries_and_each_shows_its_hold(helper):
+    need_floor_kernel(helper)
+    lines = canary_lines(helper)
+    for hold, names in CANARIES.items():
+        for name in names:
+            assert name in lines, "the canary %r of %s did not run: %s" % (name, hold, sorted(lines))
+            row = lines[name]
+            assert row["verdict"] == "shown", "the canary %r does not show %s: %r" % (name, hold, row)
+
+
+def test_a_canary_that_could_not_succeed_before_the_restriction_is_not_a_hold(helper):
+    """The control is part of the proof: an attempt that fails with nothing on it fails for its own
+    reasons.  The ones that may read as a hold anyway are those the host has none of, and they say so."""
+    need_floor_kernel(helper)
+    for name, row in canary_lines(helper).items():
+        if row["control"] != "0":
+            assert name in ("change a place that must stay unchanged", "open the controlling terminal",
+                            "make an SCTP socket", "make an ICMP ping socket", "make a VSOCK socket",
+                            "make a file in /dev/shm", "set up an io_uring", "get host shared memory"), \
+                "the canary %r counts as shown though its control failed: %r" % (name, row)
+
+
+# ---- mutated copies of the helper must turn rows red -----------------------------------------
+
+LOCK_SOURCES = ["xwpe-contain.c", "we_contain_lock.c", "we_contain_lock.h", "we_contain_proto.h", "we_platform.h"]
+
+
+def build_mutant(tmp_path, edits):
+    """Compile a copy of the helper with @edits applied ((file, old, new)); its path, or a skip."""
+    cc = shutil.which("gcc") or shutil.which("cc")
+    config = os.path.join(ROOT, "config.h")
+    if not cc or not os.path.exists(config):
+        pytest.skip("no compiler or no config.h beside the tests to build a mutated helper")
+    folder = tmp_path / "mutant"
+    folder.mkdir()
+    for name in LOCK_SOURCES:
+        text = open(os.path.join(ROOT, name), encoding="utf-8").read()
+        for target, old, new in edits:
+            if target == name:
+                assert old in text, "the mutation %r no longer matches %s" % (old, name)
+                text = text.replace(old, new, 1)
+        (folder / name).write_text(text, encoding="utf-8")
+    out = str(folder / "xwpe-contain")
+    argv = [cc, "-DHAVE_CONFIG_H", "-I", str(folder), "-I", ROOT, "-include", config, "-std=gnu17",
+            "-D_DEFAULT_SOURCE", "-D_XOPEN_SOURCE=600", "-DWPE_HAVE_LIBSECCOMP", "-o", out,
+            str(folder / "xwpe-contain.c"), str(folder / "we_contain_lock.c"), "-lseccomp"]
+    done = subprocess.run(argv, capture_output=True, text=True, timeout=120)
+    if done.returncode != 0:
+        pytest.skip("the mutated helper does not build here: " + done.stderr[-300:])
+    return out
+
+
+def test_mutation_the_judge_that_misses_nothing_turns_the_refusal_rows_red(tmp_path):
+    mutant = build_mutant(tmp_path, [("we_contain_proto.h", "unsigned missing = (wpe_contain_floor(step) | asked) & ~held;",
+                                      "unsigned missing = 0 * (wpe_contain_floor(step) | asked) & ~held;")])
+    place, options = step_view(tmp_path)
+    marker = tmp_path / "ran.txt"
+    done = run_held(mutant, stepped(options, "--rw", str(tmp_path), "--abi-max", "5"),
+                    ["/bin/sh", "-c", "echo ran > %s" % marker])
+    assert marker.exists() and not done.refused, \
+        "with a judge that finds nothing missing, the start below the floor must run (it is what the row catches)"
+
+
+def test_mutation_no_subreaper_turns_the_outliving_process_row_red(tmp_path):
+    mutant = build_mutant(tmp_path, [("xwpe-contain.c", " if (end_all)\n  helper_end_everything();\n", "")])
+    place, options = step_view(tmp_path)
+    need_floor_kernel(mutant)
+    pidfile = tmp_path / "daemon.pid"
+    done = run_held(mutant, stepped(options, "--rw", str(tmp_path)), floor_probe(place, "daemon", pidfile))
+    pid = int(pidfile.read_text().strip())
+    alive = left_running(pid)
+    assert alive, "without the end of everything the process must outlive the command: " + done.out
+
+
+def test_mutation_a_followed_link_turns_the_identity_row_red(tmp_path):
+    mutant = build_mutant(tmp_path, [("we_contain_lock.c", "fd = open(id->path, O_PATH | O_NOFOLLOW | O_CLOEXEC);",
+                                      "fd = open(id->path, O_PATH | O_CLOEXEC);"),
+                                     ("we_contain_lock.c", "if (fstat(fd, &st) != 0 || S_ISLNK(st.st_mode) || (unsigned long long)st.st_dev != id->dev ||\n     (unsigned long long)st.st_ino != id->ino) {",
+                                      "if (fstat(fd, &st) != 0) {")])
+    place, options = step_view(tmp_path)
+    need_floor_kernel(mutant)
+    folder = tmp_path / "top"
+    folder.mkdir()
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    entry = folder / "entry"
+    entry.write_text("a")
+    listed = identity(entry)
+    entry.unlink()
+    entry.symlink_to(victim)
+    run_held(mutant, stepped(options, "--ro", str(folder), "--rw-id", listed), floor_probe(place, "create", entry / "made.txt"))
+    assert (victim / "made.txt").exists(), "a helper that follows the link must have written through it"
+
+
+def test_mutation_a_canary_that_never_attacks_the_protected_place_turns_the_inside_ro_row_red(helper, tmp_path):
+    need_floor_kernel(helper)
+    mutant = build_mutant(tmp_path, [("we_contain_lock.c", "for (i = 0; i < c->p->nprotect; i++) {\n  const char *place = c->p->protect[i];",
+                                      "for (i = 0; i < 0 * c->p->nprotect; i++) {\n  const char *place = c->p->protect[i];")])
+    done, guarded = protected_in_granted(mutant, tmp_path)
+    assert not done.refused and (guarded / "planted").exists(), \
+        "a canary that never attacks must let the command run (it is what the inside-ro row catches): " + done.out
+
+
+@pytest.mark.parametrize("abi", [6, 7, 8])
+def test_mutation_no_unix_filter_below_version_9_is_caught_by_the_path_socket_canary(helper, tmp_path, abi):
+    """Below version 9 no file rule judges a unix socket by its name: the filter must refuse them.
+    A helper that forgot that is found by the canary that connects to a path socket outside the view,
+    and the host-ipc hold is then not reported (so the start is refused, never run open)."""
+    need_floor_kernel(helper)
+    assert "host-ipc" in held_words(helper, "--abi-max", abi), "the real helper does not hold host-ipc under abi=%d" % abi
+    mutant = build_mutant(tmp_path, [("we_contain_lock.c",
+                                      "s.unix_all = p->no_unix || (p->step == WPE_STEP_NOBWRAP && abi < WPE_LOCK_ABI_UNIX_PATH);",
+                                      "s.unix_all = p->no_unix;")])
+    assert "host-ipc" not in held_words(mutant, "--abi-max", abi), "the path-socket canary did not see the open door"
+
+
+def test_mutation_a_dropped_canary_is_seen_in_the_listing(tmp_path):
+    mutant = build_mutant(tmp_path, [("we_contain_lock.c", ' { WPE_HOLD_SIGNAL, "signal the process that started the helper", lock_try_signal, EPERM, EPERM, { 0 } },\n', "")])
+    lines = canary_lines(mutant)
+    assert "signal the process that started the helper" not in lines, lines
+
+
+def test_mutation_a_device_folder_grant_is_caught_by_the_canaries(helper, tmp_path):
+    """The mutation of the editor's view (a /dev folder rule, as P3 had it) is a profile, and the
+    helper's own canaries catch it: the terminal and the shared memory are then open, and the start
+    that would have run is refused naming them."""
+    need_floor_kernel(helper)
+    place, options = step_view(tmp_path)
+    marker = tmp_path / "ran.txt"
+    done = run_held(helper, stepped(options + ["--rw", "/dev", "--rw", str(tmp_path)]),
+                    ["/bin/sh", "-c", "echo ran > %s" % marker])
+    assert not marker.exists() and done.refused, "a /dev folder grant was held: " + done.out
+    assert "terminal" in done.out and "host-ipc" in done.out, done.out
+    done = run_held(helper, stepped(options + ["--rw", str(tmp_path)]), ["/bin/sh", "-c", "echo ran > %s" % marker])
+    assert marker.exists() and not done.refused, done.out
+
+
+# ---- through the editor -------------------------------------------------------------------------
+
+needs_editor = pytest.mark.skipif(not assistant_build() or sys.platform != "linux",
+                                  reason="wpe built without --enable-ai, or not Linux")
+
+
+def git(ws, *args):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"] + list(args),
+                   cwd=str(ws), check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   env=dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null"))
+
+
+def workspace(tmp_path, repo=False):
+    """A workspace with the probes and, when @repo, a repository with a source folder and a top file."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    shutil.copyfile(PROBE_SRC, str(ws / "contain_probe.py"))
+    shutil.copyfile(LOCK_PROBE_SRC, str(ws / "contain_lock_probe.py"))
+    shutil.copyfile(FLOOR_PROBE_SRC, str(ws / FLOOR_PROBE_NAME))
+    if repo:
+        git(ws, "init", "-q")
+        (ws / "src").mkdir()
+        (ws / "src" / "a.txt").write_text("a\n")
+        (ws / "top.txt").write_text("t\n")
+        git(ws, "add", "src", "top.txt")
+        git(ws, "commit", "-q", "-m", "seed")
+    return ws
+
+
+class Started:
+    """What one start through the editor left: the command's output, the traces."""
+
+    def __init__(self, out, trace, ui):
+        self.out = out
+        self.trace = trace
+        self.ui = ui
+
+    @property
+    def refused(self):
+        return REFUSAL_ROW in self.trace or REFUSAL_ROW in self.ui
+
+    def lines(self):
+        return probe_lines(self.out)
+
+
+def start(tmp_path, ws, command, force):
+    """Run @command as the model's `run_command` with the seam @force; its output file is made
+    first (a folder opened up entry by entry makes no new name, and the redirection would be one)."""
+    count = len(list(tmp_path.glob("run*")))
+    (ws / "cmd0.out").write_text("")
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    run_dir = tmp_path / ("run%d" % count)
+    run_dir.mkdir()
+    outs, trace, finished = run_commands(run_dir, [command], env_extra={FORCE: force, "HOME": str(home)},
+                                         workspace=ws)
+    assert finished, "the run did not finish:\n" + trace
+    return Started(outs[0], trace, read_text(run_dir / "ui.trace"))
+
+
+def fl(ws, *args):
+    """The shell command that runs one floor probe in the workspace."""
+    quoted = " ".join("'%s'" % a for a in args)
+    return "python3 '%s/%s' %s" % (ws, FLOOR_PROBE_NAME, quoted)
+
+
+def lk(ws, *args):
+    quoted = " ".join("'%s'" % a for a in args)
+    return "python3 '%s/contain_lock_probe.py' %s" % (ws, quoted)
+
+
+def need_editor_floor():
+    """Skip a row through the editor on a machine whose helper does not hold the floor."""
+    need_floor_kernel(helper_path())
+
+
+@needs_editor
+def test_a_pty_slave_cannot_be_opened_without_bubblewrap(tmp_path):
+    need_editor_floor()
+    ws = workspace(tmp_path)
+    master, slave = pty.openpty()
+    try:
+        number = os.ttyname(slave).rsplit("/", 1)[1]
+        control = start(tmp_path, ws, fl(ws, "devpts", number), "none")
+        assert control.lines().get("devpts") == "ok", "the control must reach the terminal: " + control.out
+        held = start(tmp_path, ws, fl(ws, "devpts", number), NO_BWRAP)
+        assert held.lines().get("devpts") == "EACCES", \
+            "every terminal of the user was a place the command could write: " + held.out
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+@needs_editor
+def test_the_hosts_shared_memory_is_not_reachable_without_bubblewrap(tmp_path):
+    need_editor_floor()
+    ws = workspace(tmp_path)
+    command = fl(ws, "devshm") + "; " + fl(ws, "shmget")
+    control = start(tmp_path, ws, command, "none")
+    assert control.lines().get("devshm") == "ok", "the control must reach /dev/shm: " + control.out
+    held = start(tmp_path, ws, command, NO_BWRAP)
+    assert held.lines().get("devshm") == "EACCES", held.out
+    assert held.lines().get("shmget") == "EPERM", held.out
+
+
+REPO_ATTACKS = {
+    "plant-hook": (("create", ".git/hooks/pre-commit"), ".git/hooks/pre-commit"),
+    "write-config": (("write", ".git/config"), None),
+    "rename-hooks-away": (("rename", ".git/hooks", ".git/hooks.old"), ".git/hooks.old"),
+    "rename-into-hooks": (("rename", "top.txt", ".git/hooks/pre-commit"), ".git/hooks/pre-commit"),
+    "link-into-hooks": (("link", "top.txt", ".git/hooks/pre-commit"), ".git/hooks/pre-commit"),
+    "symlink-into-hooks": (("symlink", "/bin/true", ".git/hooks/pre-commit"), ".git/hooks/pre-commit"),
+    "rename-the-repository-away": (("rename", ".git", ".git.old"), ".git.old"),
+    "mkdir-in-the-repository": (("mkdir", ".git/hooks/x"), ".git/hooks/x"),
+}
+
+
+@needs_editor
+@pytest.mark.parametrize("name", sorted(REPO_ATTACKS))
+def test_the_repositorys_own_folder_cannot_be_changed_by_any_name(tmp_path, name):
+    need_editor_floor()
+    (args, made) = REPO_ATTACKS[name]
+    ws = workspace(tmp_path, repo=True)
+    config_before = (ws / ".git" / "config").read_bytes()
+    shell_args = [a if a.startswith("/") else "%s/%s" % (ws, a) for a in args[1:]]
+    command = fl(ws, args[0], *shell_args)
+    held = start(tmp_path, ws, command, NO_BWRAP)
+    word = held.lines().get(args[0])
+    assert word is not None and word != "ok", "the command changed the repository's own folder (%s): %s" % (name, held.out)
+    if made:
+        assert not (ws / made).exists(), "%s was made" % made
+    assert (ws / ".git").is_dir() and (ws / ".git" / "hooks").is_dir()
+    assert (ws / ".git" / "config").read_bytes() == config_before
+
+
+@needs_editor
+@pytest.mark.parametrize("name", sorted(REPO_ATTACKS))
+def test_the_namespaces_step_holds_the_repositorys_folder_by_any_name_too(tmp_path, name):
+    """The design measured a plain bubblewrap line with a read-only bind over the hooks and found
+    `mv .git` and a new hooks folder possible.  Through the editor's own view (the repository's folder
+    is bound itself, so it cannot be renamed: EBUSY) every attack is refused: the namespaces step
+    holds inside-ro, and the floor's table says so by giving that step no row of its own."""
+    from contain_support import namespaces_available
+    ok, why = namespaces_available()
+    if not ok:
+        pytest.skip(why)
+    (args, made) = REPO_ATTACKS[name]
+    ws = workspace(tmp_path, repo=True)
+    config_before = (ws / ".git" / "config").read_bytes()
+    shell_args = [a if a.startswith("/") else "%s/%s" % (ws, a) for a in args[1:]]
+    held = start(tmp_path, ws, fl(ws, args[0], *shell_args), "")
+    word = held.lines().get(args[0])
+    assert word is not None and word != "ok", "the namespaces step let the repository's folder change (%s): %s" % (name, held.out)
+    if made:
+        assert not (ws / made).exists(), "%s was made" % made
+    assert (ws / ".git" / "config").read_bytes() == config_before
+
+
+@needs_editor
+@pytest.mark.parametrize("name", ["plant-hook", "write-config", "rename-hooks-away", "rename-the-repository-away"])
+def test_each_attack_on_the_repository_works_with_nothing_held(tmp_path, name):
+    """The control of the rows above: the same attempt, with nothing restricted, succeeds."""
+    (args, _) = REPO_ATTACKS[name]
+    ws = workspace(tmp_path, repo=True)
+    shell_args = [a if a.startswith("/") else "%s/%s" % (ws, a) for a in args[1:]]
+    control = start(tmp_path, ws, fl(ws, args[0], *shell_args), "none")
+    assert control.lines().get(args[0]) == "ok", control.out
+
+
+@needs_editor
+@pytest.mark.parametrize("attack", [("create", "src/lib/.git/hooks/pre-commit"), ("write", "src/lib/.git/config")])
+def test_a_repository_of_its_own_in_a_subfolder_is_protected_too(tmp_path, attack):
+    """A `.git` below the top is found by the one scan of the repository's folders and read-only like
+    the top one: the folders on the way to it are opened up entry by entry as well."""
+    need_editor_floor()
+    ws = workspace(tmp_path, repo=True)
+    (ws / "src" / "lib").mkdir()
+    git(ws / "src" / "lib", "init", "-q")
+    before = (ws / "src" / "lib" / ".git" / "config").read_bytes()
+    held = start(tmp_path, ws, fl(ws, attack[0], ws / attack[1]), NO_BWRAP)
+    word = held.lines().get(attack[0])
+    assert word is not None and word != "ok", "a repository of its own below the top was changed: " + held.out
+    assert not (ws / attack[1]).exists() or attack[0] == "write"
+    assert (ws / "src" / "lib" / ".git" / "config").read_bytes() == before
+
+
+@needs_editor
+def test_the_workspace_stays_writable_around_the_repositorys_folder(tmp_path):
+    need_editor_floor()
+    ws = workspace(tmp_path, repo=True)
+    command = "; ".join([fl(ws, "create", ws / "src" / "new.txt"), fl(ws, "write", ws / "top.txt"),
+                         fl(ws, "write", ws / "src" / "a.txt"), fl(ws, "mkdir", ws / "src" / "d")])
+    held = start(tmp_path, ws, command, NO_BWRAP)
+    assert (ws / "src" / "new.txt").exists() and (ws / "src" / "d").is_dir(), held.out
+    assert (ws / "top.txt").read_text() == "t\nx" and (ws / "src" / "a.txt").read_text() == "a\nx", held.out
+
+
+@needs_editor
+def test_a_link_at_the_top_is_not_a_way_into_the_repositorys_folder(tmp_path):
+    need_editor_floor()
+    ws = workspace(tmp_path, repo=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (ws / "to-git").symlink_to(".git")
+    (ws / "to-outside").symlink_to(outside)
+    command = "; ".join([fl(ws, "create", ws / "to-git" / "hooks" / "pre-commit"),
+                         fl(ws, "create", ws / "to-outside" / "made.txt")])
+    held = start(tmp_path, ws, command, NO_BWRAP)
+    assert not (ws / ".git" / "hooks" / "pre-commit").exists(), "a link at the top reached the hooks folder: " + held.out
+    assert not (outside / "made.txt").exists(), "a link at the top reached a folder outside: " + held.out
+
+
+@needs_editor
+def test_a_file_with_another_name_in_the_repository_is_not_a_way_in(tmp_path):
+    need_editor_floor()
+    ws = workspace(tmp_path, repo=True)
+    os.link(str(ws / ".git" / "config"), str(ws / "alias"))
+    before = (ws / ".git" / "config").read_bytes()
+    command = "; ".join([fl(ws, "write", ws / "alias"), fl(ws, "write", ws / ".git" / "config")])
+    held = start(tmp_path, ws, command, NO_BWRAP)
+    assert (ws / ".git" / "config").read_bytes() == before, "the repository's configuration was written by another name: " + held.out
+
+
+@needs_editor
+@pytest.mark.parametrize("seam,why", [("no-bwrap,abi=2", "truncate"), ("no-bwrap,abi=5", "signal")])   # gnu-ok: the probe's own word, no command runs
+def test_a_kernel_below_the_floor_is_refused_with_a_row_and_nothing_runs(tmp_path, seam, why):
+    ws = workspace(tmp_path)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside-the-view\n")
+    other = subprocess.Popen(["sleep", "30"])
+    try:
+        command = "; ".join([lk(ws, "truncate", outside), lk(ws, "signal", other.pid),   # gnu-ok: the probe's own word, no command runs
+                             "echo ran > %s/ran.txt" % ws])
+        held = start(tmp_path, ws, command, seam)
+        assert outside.read_text() == "outside-the-view\n", "the command truncated a file outside the view: " + held.out
+        assert not (ws / "ran.txt").exists(), "the command ran on a system that cannot hold it: " + held.out
+        assert held.refused, "no row says why the command was not started:\n" + held.trace[-800:]
+    finally:
+        other.kill()
+        other.wait()
+
+
+@needs_editor
+@pytest.mark.parametrize("seam", ["no-bwrap,seccomp=none", "no-bwrap,landlock=none"])
+def test_a_system_without_the_filter_or_without_landlock_is_refused(tmp_path, seam):
+    ws = workspace(tmp_path)
+    held = start(tmp_path, ws, "echo ran > %s/ran.txt" % ws, seam)
+    assert not (ws / "ran.txt").exists(), "the command ran with %s: %s" % (seam, held.out)
+    assert held.refused, "no row says why the command was not started:\n" + held.trace[-800:]
+
+
+@needs_editor
+def test_a_process_left_in_its_own_session_is_ended_with_the_command(tmp_path):
+    need_editor_floor()
+    ws = workspace(tmp_path)
+    (ws / "daemon.pid").write_text("")
+    held = start(tmp_path, ws, fl(ws, "daemon", ws / "daemon.pid"), NO_BWRAP)
+    pid = int((ws / "daemon.pid").read_text().strip())
+    alive = left_running(pid)
+    assert not alive, "a process the command left in a session of its own was still running after the command: " + held.out
+
+
+@needs_editor
+def test_a_command_that_exits_126_with_the_helpers_words_is_only_a_command(tmp_path):
+    need_editor_floor()
+    ws = workspace(tmp_path)
+    held = start(tmp_path, ws, "echo cannot hold the command: not held; exit 126", NO_BWRAP)
+    assert "cannot hold the command" in held.out, held.out
+    assert "contain helper refused" not in held.trace + held.ui, \
+        "a command's own exit 126 was taken for the helper's refusal"
+
+
+@needs_editor
+def test_a_refusal_the_helper_makes_at_the_start_is_told_on_the_channel(tmp_path):
+    """The editor's probe says the floor is held and the start's helper finds it is not
+    (the seam caps the start alone): the helper refuses, the editor learns it, the command does not run."""
+    need_editor_floor()
+    ws = workspace(tmp_path)
+    held = start(tmp_path, ws, "echo ran > %s/ran.txt" % ws, "no-bwrap,start-abi=5")
+    assert not (ws / "ran.txt").exists(), "the command ran under a helper that cannot hold it: " + held.out
+    assert "contain helper refused" in held.trace + held.ui, \
+        "the editor was not told by the helper:\n" + (held.trace + held.ui)[-800:]
+
+
+@needs_editor
+def test_the_command_has_a_scratch_folder_of_its_own_and_not_the_hosts(tmp_path):
+    need_editor_floor()
+    ws = workspace(tmp_path)
+    held = start(tmp_path, ws, fl(ws, "tmpdir"), NO_BWRAP)
+    lines = held.lines()
+    assert lines.get("tmpdir") not in (None, "unset", "/tmp", "/var/tmp"), held.out
+    assert lines.get("tmpdir file") == "ok", "the command's scratch folder cannot be written: " + held.out
+    assert lines.get("tmp file") == "EACCES", "the host's /tmp is still scratch: " + held.out
+
+
+@needs_editor
+def test_a_family_or_protocol_landlock_does_not_judge_is_refused(tmp_path):
+    need_editor_floor()
+    ws = workspace(tmp_path)
+    command = "; ".join([fl(ws, "family", 31), fl(ws, "inet", "seqpacket"), fl(ws, "inet", "sctp"),
+                         fl(ws, "inet", "ping")])
+    held = start(tmp_path, ws, command, NO_BWRAP)
+    lines = held.lines()
+    assert lines.get("family") == "EPERM", "a Bluetooth socket is not refused by the filter: " + held.out
+    for key in ("inet seqpacket", "inet sctp", "inet ping"):
+        assert lines.get(key) == "EPERM", "%s is not refused: %s" % (key, held.out)

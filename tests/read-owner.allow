@@ -17,6 +17,9 @@
 
 # The sandbox's view of what it must show (we_contain.c): the owner of the
 # containment links without the read owner (the C test links it alone).
+we_contain_lock.c|r22b:lock_grant|1|keep|opens a place of the helper's profile with O_PATH only, to name it in a Landlock rule; nothing is read through the descriptor
+we_contain_lock.c|r22b:lock_grant_id|1|keep|opens an entry the editor listed with O_PATH and O_NOFOLLOW only, to name it in a Landlock rule if it is still that entry; nothing is read through the descriptor
+we_contain.c|r22c:contain_additive_dir|1|keep|lists a folder of the workspace once, with lstat of each entry, to grant the entries to the helper by identity; the folder is the user's own workspace and its names reach no reader
 we_contain.c|r22a:contain_sysctl_text|1|keep|a fixed system file under /proc/sys, read to name the setting that refused a namespace
 we_contain.c|r22c:contain_mask_probe_make|1|keep|lists the user's home for ~/.claude* names to find what the masks hide; opens no file
 we_gitscan.c|r22a:gs_first_line|1|keep|a `.git` or `commondir` file of a workspace, read only after lstat says it is a regular file (a pipe or device is never opened), one short line

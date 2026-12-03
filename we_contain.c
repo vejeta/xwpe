@@ -25,6 +25,7 @@
 
 #include "we_fdloop.h"
 #include "we_fmt.h"
+#include "we_gitfacts.h"
 #include "we_gitscan.h"
 #include "we_gitwatch.h"
 #include "we_journal.h"
@@ -36,6 +37,7 @@
 #include "we_seen.h"
 #include "we_startplan.h"
 #include "we_contain.h"
+#include "we_contain_lock.h"
 #include "we_contain_proto.h"
 
 extern char **environ;
@@ -44,6 +46,11 @@ static const char *contain_workspace_of(const WpeChildSpec *spec, char *buf, siz
 static int contain_components(const char *path);
 static int contain_view_check(const WpeContainView *v, const WpeContainProfile *p);
 static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSystem *sys);
+static int contain_in_landlock(const WpeContainProfile *p, const WpeContainSystem *sys);
+static int contain_force_abi(void);
+static int contain_force_start_abi(void);
+static int contain_force_is(const char *word);
+static int contain_probe_key(void);
 static char **contain_env_build(const WpeContainProfile *p, char *const *from,
                                 const char *workspace, int in_sandbox);
 static int contain_env_add_extras(char **vec, size_t *n, const WpeContainProfile *p,
@@ -1285,6 +1292,10 @@ void wpe_contain_view_free(WpeContainView *v)
  wpe_contain_list_free(&v->links);
  wpe_contain_list_free(&v->link_targets);
  wpe_contain_list_free(&v->rooms_ro);
+ wpe_contain_list_free(&v->protect);
+ wpe_contain_list_free(&v->additive_ro);
+ wpe_contain_list_free(&v->additive_rw);
+ wpe_contain_list_free(&v->additive_roots);
 }
 
 /* ---- what the assistant tells this file ---------------------------------------- */
@@ -1656,25 +1667,274 @@ static int contain_argv_places(ContainVec *a, const WpeContainView *v)
  return contain_argv_links(a, v);
 }
 
-/** contain_argv_program - The helper as the sandbox's first process, then the command. */
-static int contain_argv_program(ContainVec *a, const WpeContainView *v, char *const *program)
+/* ---- the helper's own restrictions, as options on its command line ----------------- */
+
+#define CONTAIN_LOCK_DEV      "/dev"
+#define CONTAIN_LOCK_PROC     "/proc"
+#define CONTAIN_LOCK_RUN      "/run"
+#define CONTAIN_LOCK_CAP_MAX  16
+
+/* The scratch folders of a command in namespaces: its own tmpfs. */
+static const char *const contain_lock_scratch[] = { "/tmp", "/var/tmp", NULL };
+
+/* The device files a command without namespaces is given, each one a file: no
+   terminal, no pseudo-terminal, no shared memory, no folder rule. */
+static const char *const contain_lock_devices[] = {
+ "/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", NULL
+};
+
+/**
+ * contain_lock_holds_mask - Does @place hold a path the view must hide?
+ * @v: the view; @place: a place the command would be given.
+ *
+ * Landlock only adds: a folder it grants is granted whole, so a credential
+ * folder inside it cannot be hidden the way a namespace hides it by putting an
+ * empty folder over it.  The view lists only the masks that lie inside
+ * something it shows.
+ */
+static int contain_lock_holds_mask(const WpeContainView *v, const char *place)
 {
  size_t i;
 
+ for (i = 0; i < v->mask_dirs.n; i++)
+  if (contain_inside(v->mask_dirs.v[i], place))
+   return 1;
+ for (i = 0; i < v->mask_files.n; i++)
+  if (contain_inside(v->mask_files.v[i], place))
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_lock_add_each - Append @opt and each path of @l to the helper's options.
+ * @v: the view; @drop_masked: leave out a place that holds a path to hide.
+ *
+ * A place the command only reads is left out when it holds a hidden path and
+ * there is no namespace to hide it: the toolchain folder that holds a
+ * credentials file is then not shown, rather than shown with the credential.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_lock_add_each(ContainVec *a, const WpeContainView *v, const char *opt,
+                                 const WpeContainList *l, int drop_masked)
+{
+ size_t i;
+
+ for (i = 0; i < l->n; i++) {
+  if (drop_masked && contain_lock_holds_mask(v, l->v[i]))
+   continue;
+  if (contain_vec_add2(a, opt, l->v[i]))
+   return -1;
+ }
+ return 0;
+}
+
+/** contain_lock_places_ro - The places the command may read and run programs from. */
+static int contain_lock_places_ro(ContainVec *a, const WpeContainView *v)
+{
+ int host = v->lock == WPE_CONTAIN_LOCK_HOST;
+
+ if (contain_lock_add_each(a, v, WPE_LOCK_OPT_RO, &v->system, host) ||
+     contain_lock_add_each(a, v, WPE_LOCK_OPT_RO, &v->grants, host) ||
+     contain_lock_add_each(a, v, WPE_LOCK_OPT_RO, &v->ro, host))
+  return -1;
+ if (host && contain_lock_add_each(a, v, WPE_LOCK_OPT_RO, &v->overlays, host))
+  return -1;
+ return contain_vec_add2(a, WPE_LOCK_OPT_RO, CONTAIN_LOCK_PROC);
+}
+
+/**
+ * contain_lock_add_scratch - The folders every command may use for scratch files.
+ *
+ * In namespaces, the command's own tmpfs.  Without them the host's /tmp is
+ * not scratch but a place full of other programs' files of the same user
+ * (ticket caches, the editor's own rooms): the command is given a folder of
+ * its own that the editor made (v->scratch) and told about by TMPDIR, or none.
+ */
+static int contain_lock_add_scratch(ContainVec *a, const WpeContainView *v)
+{
+ int i;
+
+ if (v->lock == WPE_CONTAIN_LOCK_HOST)
+  return v->scratch[0] ? contain_vec_add2(a, WPE_LOCK_OPT_RW, v->scratch) : 0;
+ for (i = 0; contain_lock_scratch[i]; i++)
+  if (contain_vec_add2(a, WPE_LOCK_OPT_RW, contain_lock_scratch[i]))
+   return -1;
+ if (v->lock == WPE_CONTAIN_LOCK_NS && contain_vec_add2(a, WPE_LOCK_OPT_RW, CONTAIN_LOCK_RUN))
+  return -1;
+ return 0;
+}
+
+/**
+ * contain_lock_add_writable - Append the places of @l the command may write,
+ * except those the view also names read-only: as in the namespaces' binds, a
+ * read-only mention wins over a writable one.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_lock_add_writable(ContainVec *a, const WpeContainView *v, const WpeContainList *l)
+{
+ size_t i, k;
+ int named_ro;
+
+ for (i = 0; i < l->n; i++) {
+  named_ro = 0;
+  for (k = 0; k < v->grants.n; k++)
+   if (strcmp(v->grants.v[k], l->v[i]) == 0)
+    named_ro = 1;
+  for (k = 0; k < v->ro.n; k++)
+   if (strcmp(v->ro.v[k], l->v[i]) == 0)
+    named_ro = 1;
+  for (k = 0; k < v->additive_roots.n; k++)
+   if (strcmp(v->additive_roots.v[k], l->v[i]) == 0)
+    named_ro = 1;
+  for (k = 0; k < v->protect.n; k++)
+   if (contain_inside(l->v[i], v->protect.v[k]) ||
+       (strcmp(l->v[i], v->protect.v[k]) != 0 && contain_inside(v->protect.v[k], l->v[i])))
+    named_ro = 1;       /* a folder on the way to a protected place is opened entry by entry, never granted whole */
+  if (!named_ro && contain_vec_add2(a, WPE_LOCK_OPT_RW, l->v[i]))
+   return -1;
+ }
+ return 0;
+}
+
+/**
+ * contain_lock_add_protected - The places that must stay unchanged inside a writable one,
+ * and the entries of the folders that were opened up one by one (see contain_view_additive).
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_lock_add_protected(ContainVec *a, const WpeContainView *v)
+{
+ size_t i;
+
+ if (contain_lock_add_each(a, v, WPE_LOCK_OPT_RO, &v->additive_ro, 0) ||
+     contain_lock_add_each(a, v, WPE_LOCK_OPT_PROTECT, &v->protect, 0))
+  return -1;
+ for (i = 0; i < v->additive_rw.n; i++)
+  if (contain_vec_add2(a, WPE_LOCK_OPT_RW_ID, v->additive_rw.v[i]))
+   return -1;
+ return 0;
+}
+
+/**
+ * contain_lock_add_devices - The few device files every command may use.
+ *
+ * Never the folder: /dev holds every terminal of the user (a command that can
+ * write one types into it) and the host's shared memory, which is a place no
+ * view names.  The command is given the files programs need and no more.
+ */
+static int contain_lock_add_devices(ContainVec *a)
+{
+ int i;
+
+ for (i = 0; contain_lock_devices[i]; i++)
+  if (contain_vec_add2(a, WPE_LOCK_OPT_RW, contain_lock_devices[i]))
+   return -1;
+ return 0;
+}
+
+/** contain_lock_places_rw - The places the command may write: the workspace and its own scratch. */
+static int contain_lock_places_rw(ContainVec *a, const WpeContainView *v)
+{
+ if (contain_lock_add_writable(a, v, &v->roots) || contain_lock_add_writable(a, v, &v->rw) ||
+     contain_lock_add_each(a, v, WPE_LOCK_OPT_RW, &v->sockets, 0))
+  return -1;
+ if (contain_lock_add_protected(a, v))
+  return -1;
+ if (v->lock == WPE_CONTAIN_LOCK_NS && contain_lock_add_each(a, v, WPE_LOCK_OPT_RW, &v->overlays, 0))
+  return -1;
+ if (v->lock == WPE_CONTAIN_LOCK_NS && v->home[0] && contain_vec_add2(a, WPE_LOCK_OPT_RW, v->home))
+  return -1;
+ if (contain_lock_add_scratch(a, v))
+  return -1;
+ if (v->lock == WPE_CONTAIN_LOCK_HOST)
+  return contain_lock_add_devices(a);
+ return contain_vec_add2(a, WPE_LOCK_OPT_RW, CONTAIN_LOCK_DEV);
+}
+
+/**
+ * contain_argv_lock - The restrictions the helper puts on itself, as its options.
+ *
+ * Built from the same view that decides what the namespaces show, so the
+ * second layer allows exactly the places the first one does and a command
+ * that gets past one meets the other.  Nothing when the view carries none.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_argv_lock(ContainVec *a, const WpeContainView *v)
+{
+ char cap[CONTAIN_LOCK_CAP_MAX];
+
+ if (v->lock == WPE_CONTAIN_LOCK_NONE)
+  return 0;
+ if (contain_vec_add(a, WPE_LOCK_OPT_FS) || contain_lock_places_ro(a, v) || contain_lock_places_rw(a, v))
+  return -1;
+ if (v->lock == WPE_CONTAIN_LOCK_HOST && contain_vec_add2(a, WPE_LOCK_OPT_STEP, WPE_LOCK_STEP_NOBWRAP))
+  return -1;
+ if (v->lock_net_off && contain_vec_add(a, WPE_LOCK_OPT_NET_OFF))
+  return -1;
+ if (v->lock_no_unix && contain_vec_add(a, WPE_LOCK_OPT_NO_UNIX))
+  return -1;
+ if (v->lock_no_landlock && contain_vec_add(a, WPE_LOCK_OPT_NO_LANDLOCK))
+  return -1;
+ if (v->lock_no_filter && contain_vec_add(a, WPE_LOCK_OPT_NO_FILTER))
+  return -1;
+ if (v->lock_abi_cap > 0) {
+  if (WPE_FMT_WHOLE(cap, "%d", v->lock_abi_cap) != WPE_FMT_OK)
+   return -1;
+  return contain_vec_add2(a, WPE_LOCK_OPT_ABI_MAX, cap);
+ }
+ return 0;
+}
+
+/** contain_argv_helper - The helper and the restrictions it puts on itself, up to the command. */
+static int contain_argv_helper(ContainVec *a, const WpeContainView *v)
+{
+ return contain_vec_add(a, v->helper) || contain_vec_add(a, WPE_CONTAIN_HELPER_STAGE2) ||
+        contain_argv_lock(a, v) || contain_vec_add(a, WPE_CONTAIN_HELPER_SEP);
+}
+
+/** contain_argv_command - The command's own words, last. */
+static int contain_argv_command(ContainVec *a, char *const *program)
+{
+ size_t i;
+
+ for (i = 0; program[i]; i++)
+  if (contain_vec_add(a, program[i]))
+   return -1;
+ return 0;
+}
+
+/** contain_argv_program - The helper as the sandbox's first process, then the command. */
+static int contain_argv_program(ContainVec *a, const WpeContainView *v, char *const *program)
+{
  if (v->helper && v->helper[0] && contain_vec_add3(a, CONTAIN_BW_RO, v->helper, v->helper))
   return -1;
  if (v->chdir[0] && contain_vec_add2(a, CONTAIN_BW_CHDIR, v->chdir))
   return -1;
  if (contain_vec_add(a, CONTAIN_BW_END))
   return -1;
- if (v->helper && v->helper[0] &&
-     (contain_vec_add(a, v->helper) || contain_vec_add(a, WPE_CONTAIN_HELPER_STAGE2) ||
-      contain_vec_add(a, WPE_CONTAIN_HELPER_SEP)))
+ if (v->helper && v->helper[0] && contain_argv_helper(a, v))
   return -1;
- for (i = 0; program[i]; i++)
-  if (contain_vec_add(a, program[i]))
-   return -1;
- return 0;
+ return contain_argv_command(a, program);
+}
+
+/**
+ * wpe_contain_host_argv - The vector that runs @program under the helper alone,
+ * with no namespace: the system without bubblewrap.
+ * @v: the view, with its helper and lock set; @program: the command.
+ *
+ * The helper restricts itself to the view's places as the host has them, and
+ * then runs the command.  The user gets the files, the network and the sockets
+ * of the profile held on a system where the namespaces cannot be made.
+ * Return: the NULL-terminated vector (wpe_contain_env_free's kind), NULL out of memory.
+ */
+char **wpe_contain_host_argv(const WpeContainView *v, char *const *program)
+{
+ ContainVec a = { NULL, 0, 0 };
+
+ if (!v->helper || !v->helper[0] || contain_argv_helper(&a, v) || contain_argv_command(&a, program)) {
+  wpe_contain_env_free(a.v);
+  return NULL;
+ }
+ return a.v;
 }
 
 /**
@@ -1791,6 +2051,8 @@ static const char *const contain_wrapper_dirs[] = { "/usr/bin", "/bin", "/usr/sb
 #define CONTAIN_TRUE_PROGRAM "/usr/bin/true"
 #define CONTAIN_PROBE_MS    8000L      /* a namespace that takes longer than this is not one */
 #define CONTAIN_PROBE_OUT   512
+#define CONTAIN_PROBE_NOTHING "-"       /* what the probe prints for a list with nothing in it */
+#define CONTAIN_PROBE_ARGV_MAX 8      /* the helper, --probe, a cap and its number, two seam flags, the end */
 #define CONTAIN_SYSCTL_ROOM 16
 
 /* The package a missing wrapper is named by. */
@@ -1798,6 +2060,8 @@ static const char *const contain_wrapper_dirs[] = { "/usr/bin", "/bin", "/usr/sb
 #define CONTAIN_WHY_NO_PASTA "pasta is not installed (install passt): the network can only be off"
 #define CONTAIN_WHY_NO_IP    "ip is not installed (install iproute2): the network can only be off"
 #define CONTAIN_WHY_FORCED   "forced off by XWPE_AI_CONTAIN_FORCE"
+#define CONTAIN_WHY_NO_BWRAP_FORCED "no namespaces (forced by XWPE_AI_CONTAIN_FORCE): the helper's own restrictions alone"
+#define CONTAIN_FORCE_WORD_MAX 32
 #define CONTAIN_WHY_USERNS   "the system refused a user namespace"
 
 /** contain_wrapper_find - Find a wrapper in the fixed folders.
@@ -1981,6 +2245,80 @@ static int contain_probe_run(const char *bwrap, const char *pasta, const char *i
  return ok;
 }
 
+/** contain_probe_word - Copy the word after @key in the helper's probe line into @buf ("" when absent). */
+static void contain_probe_word(const char *out, const char *key, char *buf, size_t n)
+{
+ const char *at = strstr(out, key);
+ size_t len = 0;
+
+ buf[0] = '\0';
+ if (!at)
+  return;
+ at += strlen(key);
+ while (at[len] && at[len] != ' ' && at[len] != '\n')
+  len++;
+ if (len + 1 > n)
+  return;
+ memcpy(buf, at, len);
+ buf[len] = '\0';
+}
+
+/**
+ * contain_lock_probe - Ask the helper itself what it restricts on this system.
+ * @s: the system, whose helper is set; receives lock, lock_abi and lock_seccomp.
+ *
+ * Asked of the real helper, run as the editor runs it, so the Landlock version
+ * and the filter the report names are what the helper will do for a command,
+ * not what a header or a version number promises.
+ */
+static void contain_lock_probe(WpeContainSystem *s)
+{
+ char capword[CONTAIN_LOCK_CAP_MAX];
+ char *argv[CONTAIN_PROBE_ARGV_MAX] = { s->helper, (char *)WPE_LOCK_OPT_PROBE, NULL };
+ char *const env[] = { (char *)"PATH=/usr/bin:/bin", NULL };
+ char out[CONTAIN_PROBE_OUT];
+ char held[WPE_HOLDS_TEXT_MAX];
+ WpeChildContain c;
+ int status = 0, ran, n = 2, cap = contain_force_abi();
+
+ s->lock = 0;
+ s->lock_held = 0;
+ s->lock_seccomp[0] = s->lock_landlock[0] = s->lock_net[0] = s->lock_ipc[0] = '\0';
+ if (cap > 0 && WPE_FMT_WHOLE(capword, "%d", cap) == WPE_FMT_OK) {
+  argv[n++] = (char *)WPE_LOCK_OPT_ABI_MAX;
+  argv[n++] = capword;
+ }
+ if (contain_force_is(WPE_CONTAIN_FORCE_NO_LANDLOCK))
+  argv[n++] = (char *)WPE_LOCK_OPT_NO_LANDLOCK;
+ if (contain_force_is(WPE_CONTAIN_FORCE_NO_FILTER))
+  argv[n++] = (char *)WPE_LOCK_OPT_NO_FILTER;
+ argv[n] = NULL;
+ memset(&c, 0, sizeof c);
+ c.name = wpe_contain_probe.name;
+ c.prog = s->helper;
+ c.envp = env;
+ c.argv = argv;
+ c.core_zero = 1;
+ ran = wpe_child_probe_contained(&c, argv, out, sizeof out, CONTAIN_PROBE_MS, &status,
+                                 "the helper probe");
+ if (!wpe_capture_succeeded(ran, status))
+  return;
+ s->lock = 1;
+ contain_probe_word(out, WPE_CONTAIN_PROBE_LANDLOCK, s->lock_landlock, sizeof s->lock_landlock);
+ contain_probe_word(out, WPE_CONTAIN_PROBE_SECCOMP, s->lock_seccomp, sizeof s->lock_seccomp);
+ contain_probe_word(out, WPE_CONTAIN_PROBE_HELD, held, sizeof held);
+ contain_probe_word(out, WPE_CONTAIN_PROBE_NET, s->lock_net, sizeof s->lock_net);
+ contain_probe_word(out, WPE_CONTAIN_PROBE_IPC, s->lock_ipc, sizeof s->lock_ipc);
+ contain_probe_word(out, WPE_CONTAIN_PROBE_LACKS, s->lock_lacks, sizeof s->lock_lacks);
+ contain_probe_word(out, WPE_CONTAIN_PROBE_LACKS_NS, s->lock_lacks_ns, sizeof s->lock_lacks_ns);
+ if (strcmp(s->lock_lacks, CONTAIN_PROBE_NOTHING) == 0)
+  s->lock_lacks[0] = '\0';
+ if (strcmp(s->lock_lacks_ns, CONTAIN_PROBE_NOTHING) == 0)
+  s->lock_lacks_ns[0] = '\0';
+ s->lock_held = wpe_contain_holds_parse(held);
+ s->lock_probe_key = contain_probe_key();
+}
+
 /**
  * contain_system_probe - Ask the system what it can give, for real.
  * @s: receives the answer.
@@ -1996,12 +2334,14 @@ static void contain_system_probe(WpeContainSystem *s)
  int have_ip;
 
  memset(s, 0, sizeof *s);
+ if (contain_helper_find(s->helper, sizeof s->helper)) {
+  s->supervised = 1;
+  contain_lock_probe(s);
+ }
  if (!contain_wrapper_find(CONTAIN_BWRAP_NAME, s->bwrap, sizeof s->bwrap)) {
   WPE_FMT_SHOWN(s->why, "%s", CONTAIN_WHY_NO_BWRAP);
   return;
  }
- if (contain_helper_find(s->helper, sizeof s->helper))
-  s->supervised = 1;
  s->namespaces = contain_probe_run(s->bwrap, NULL, NULL);
  if (!s->namespaces) {
   contain_userns_note(s->why, sizeof s->why);
@@ -2016,12 +2356,78 @@ static void contain_system_probe(WpeContainSystem *s)
   s->pasta = contain_probe_run(s->bwrap, s->pasta_path, s->ip_path);
 }
 
-/** contain_force_is - Does the test seam say @word? */
-static int contain_force_is(const char *word)
+/**
+ * contain_force_word - The seam's word that starts with @prefix.
+ * @prefix: a word, or the start of one ("abi=").  Return: the text after the
+ * prefix, in @buf, and 1; or 0 when no comma-separated word begins that way.
+ */
+static int contain_force_word(const char *prefix, char *buf, size_t n)
 {
  const char *e = getenv(WPE_CONTAIN_ENV_FORCE);
+ size_t len = strlen(prefix);
 
- return e && strcmp(e, word) == 0;
+ while (e && *e) {
+  size_t word = strcspn(e, ",");
+
+  if (word >= len && strncmp(e, prefix, len) == 0 && word - len + 1 <= n) {
+   memcpy(buf, e + len, word - len);
+   buf[word - len] = '\0';
+   return 1;
+  }
+  e += word;
+  if (*e == ',')
+   e++;
+ }
+ return 0;
+}
+
+/** contain_force_is - Does the test seam say @word (one of its comma-separated words, whole)? */
+static int contain_force_is(const char *word)
+{
+ char rest[CONTAIN_FORCE_WORD_MAX];
+
+ return contain_force_word(word, rest, sizeof rest) && rest[0] == '\0';
+}
+
+/** contain_force_abi - The version the seam caps Landlock at ("abi=5"), 0 for no cap. */
+static int contain_force_abi(void)
+{
+ char rest[CONTAIN_FORCE_WORD_MAX];
+
+ if (!contain_force_word(WPE_CONTAIN_FORCE_ABI, rest, sizeof rest))
+  return 0;
+ return (int)strtol(rest, NULL, 10);
+}
+
+/** contain_force_start_abi - The version the seam caps a start alone at ("start-abi=5"), 0 for no cap. */
+static int contain_force_start_abi(void)
+{
+ char rest[CONTAIN_FORCE_WORD_MAX];
+
+ if (!contain_force_word(WPE_CONTAIN_FORCE_START_ABI, rest, sizeof rest))
+  return 0;
+ return (int)strtol(rest, NULL, 10);
+}
+
+#define CONTAIN_PROBE_KEY_NO_LANDLOCK 100000    /* the seam's flags, above any version number */
+#define CONTAIN_PROBE_KEY_NO_FILTER   200000
+
+/**
+ * contain_probe_key - What the seam asks of the helper's probe, as one number.
+ *
+ * The helper's answer is kept for the session; a test that changes the seam's
+ * words (a version cap, no Landlock, no filter) gets a new measurement, never
+ * the answer measured under the old ones.
+ */
+static int contain_probe_key(void)
+{
+ int key = contain_force_abi();
+
+ if (contain_force_is(WPE_CONTAIN_FORCE_NO_LANDLOCK))
+  key += CONTAIN_PROBE_KEY_NO_LANDLOCK;
+ if (contain_force_is(WPE_CONTAIN_FORCE_NO_FILTER))
+  key += CONTAIN_PROBE_KEY_NO_FILTER;
+ return key;
 }
 
 /**
@@ -2063,12 +2469,25 @@ void wpe_contain_system(WpeContainSystem *s)
   contain_system_probe(&contain_sys);
   contain_system_keep();
  }
+ if (contain_sys.supervised && contain_sys.lock_probe_key != contain_probe_key())
+  contain_lock_probe(&contain_sys);
  *s = contain_sys;
  if (contain_force_is(WPE_CONTAIN_FORCE_NONE)) {
   s->namespaces = 0;
   s->pasta = 0;
+  s->lock = 0;
+  s->lock_held = 0;
   WPE_FMT_SHOWN(s->why, "%s", CONTAIN_WHY_FORCED);
  }
+ if (contain_force_is(WPE_CONTAIN_FORCE_NO_BWRAP)) {
+  s->namespaces = 0;
+  s->pasta = 0;
+  WPE_FMT_SHOWN(s->why, "%s", CONTAIN_WHY_NO_BWRAP_FORCED);
+ }
+ s->lock_abi_cap = contain_force_abi();
+ s->lock_start_cap = contain_force_start_abi();
+ s->lock_no_landlock = contain_force_is(WPE_CONTAIN_FORCE_NO_LANDLOCK);
+ s->lock_no_filter = contain_force_is(WPE_CONTAIN_FORCE_NO_FILTER);
  if (contain_force_is(WPE_CONTAIN_FORCE_NO_PASTA))
   s->pasta = 0;
  if (contain_force_is(WPE_CONTAIN_FORCE_NAIVE_PID1)) {
@@ -3212,6 +3631,45 @@ static void contain_home_resolve(WpeContainView *v)
 }
 
 /**
+ * contain_lock_has_places - Is @p a command of the assistant's tools or hook?
+ * Return: 1 when the helper restricts its files to the view's places.  The
+ * editor's own git (rooms and layers of its own) and the engines (their
+ * logins) have views the places list does not describe; the helper still
+ * applies its filter and its socket and signal scope to them.
+ */
+static int contain_lock_has_places(const WpeContainProfile *p)
+{
+ if (p->git_form != WPE_CONTAIN_FORM_NONE)
+  return 0;
+ return p->view == WPE_CONTAIN_VIEW_TOOL || p->view == WPE_CONTAIN_VIEW_HOOK;
+}
+
+/**
+ * contain_view_lock - Say what the helper is to restrict in itself for this view.
+ * @v: the view, its helper set; @p: the profile; @sys: what the system gives.
+ *
+ * Inside namespaces the helper restricts to the places the namespaces show (a
+ * second wall behind the first).  With no namespace it is the only wall: it
+ * restricts to the same places on the host and refuses the network; which
+ * kernel rule or filter does each is the helper's to decide (and to measure),
+ * not this function's.
+ */
+static void contain_view_lock(WpeContainView *v, const WpeContainProfile *p, const WpeContainSystem *sys)
+{
+ if (!sys->supervised || !sys->lock || !contain_lock_has_places(p))
+  return;
+ v->lock_abi_cap = sys->lock_start_cap ? sys->lock_start_cap : sys->lock_abi_cap;
+ v->lock_no_landlock = sys->lock_no_landlock;
+ v->lock_no_filter = sys->lock_no_filter;
+ if (!contain_in_landlock(p, sys)) {
+  v->lock = WPE_CONTAIN_LOCK_NS;
+  return;
+ }
+ v->lock = WPE_CONTAIN_LOCK_HOST;
+ v->lock_net_off = 1;
+}
+
+/**
  * contain_view_make -What a profile's command is shown on this system.
  * @v: receives the view (free it with wpe_contain_view_free); @p: the profile;
  * @sys: what the system gives; @spec: the start.
@@ -3229,6 +3687,7 @@ static int contain_view_make(WpeContainView *v, const WpeContainProfile *p,
  v->ip = v->net == WPE_CONTAIN_NET_OPEN ? sys->ip_path : NULL;
  v->helper = sys->supervised ? sys->helper : NULL;
  v->as_pid1 = sys->supervised || sys->naive_pid1;
+ contain_view_lock(v, p, sys);
  if (wpe_user_home(v->home, sizeof v->home) != 0)
   v->home[0] = '\0';
  contain_home_resolve(v);
@@ -4099,6 +4558,8 @@ static void contain_report_namespaces(const WpeContainProfile *p, const WpeConta
  r->fs = "namespaces";
  r->net = contain_net_in_force(p, sys) == WPE_CONTAIN_NET_OPEN ? "open" : "off";
  r->ipc = "netns";
+ r->signal = "ns";
+ r->dev = "own";
  r->pid = sys->supervised ? "ns" : "ns(unsupervised)";
  r->credentials = "none";
  r->held = 1;
@@ -4109,6 +4570,124 @@ static void contain_report_namespaces(const WpeContainProfile *p, const WpeConta
   if (wpe_contain_dns_blocked(server, sizeof server))
    WPE_FMT_SHOWN(r->dns, "blocked(%s)", server);
  }
+}
+
+/**
+ * contain_in_landlock - Is the helper alone the step of @p's command on this
+ * system (no namespace can be made, and the helper is there)?
+ * @p: the profile; @sys: what the system gives.
+ * Return: 1 for a command of the assistant's tools or hook when the mode
+ * allows containment and bubblewrap cannot give a namespace.  Whether that
+ * step holds its floor is a separate question (contain_floor_missing): a start
+ * in this step either holds it or is refused, it never runs lower.  The
+ * editor's own git and the engines keep their views for the namespaces only.
+ */
+static int contain_in_landlock(const WpeContainProfile *p, const WpeContainSystem *sys)
+{
+ if (!contain_lock_has_places(p))
+  return 0;
+ if (wpe_contain_mode() == WPE_CONTAIN_MODE_OFF || sys->namespaces)
+  return 0;
+ return sys->supervised && sys->lock;
+}
+
+/**
+ * contain_floor_missing - The holds the step without bubblewrap lacks here.
+ * @sys: the system, with what the helper measured; @out, @n: receive them as words.
+ * Return: the missing holds as a set, 0 when the step may be offered.
+ *
+ * The one reader of the judge in the editor: the gate of the step, the
+ * report and the refusal row all ask here, so none of them can say "held" for
+ * what the helper did not measure.
+ */
+static unsigned contain_floor_missing(const WpeContainSystem *sys, char *out, size_t n)
+{
+ return wpe_contain_floor_missing(WPE_STEP_NOBWRAP, WPE_HOLD_NET_OFF, sys->lock_held, out, n);
+}
+
+#define CONTAIN_NO_LANDLOCK "0"     /* what the probe prints for a kernel with no Landlock */
+
+/* The sentence for a start the step without bubblewrap cannot hold. */
+#define CONTAIN_FLOOR_REFUSAL \
+ "[AI] not started: without bubblewrap this system cannot hold %s for a command (Landlock %s, seccomp %s). " \
+ "Install bubblewrap or allow user namespaces; until then the assistant's commands are not run."
+
+/**
+ * contain_floor_refusal - The row the user and the model read when the step cannot be held.
+ * @sys: the system; @missing: the words of the missing holds; @out, @n: where it goes.
+ */
+static void contain_floor_refusal(const WpeContainSystem *sys, const char *missing, char *out, size_t n)
+{
+ WpeFmtText text;
+ const char *landlock = sys->lock_landlock[0] ? sys->lock_landlock : "none";
+ const char *seccomp = sys->lock_seccomp[0] ? sys->lock_seccomp : "none";
+
+ wpe_fmt_begin_shown(&text, out, n);
+ wpe_fmt_add(&text, CONTAIN_FLOOR_REFUSAL, missing, landlock, seccomp);
+ if (wpe_fmt_end(&text, NULL) == WPE_FMT_FAILED && n)
+  out[0] = '\0';
+}
+
+/**
+ * contain_report_lock - What the helper's own restrictions add to the report.
+ * @sys: the system; @net_off: the profile's network rights are Landlock's
+ * (no namespace holds it); @r: the report.
+ *
+ * Names the Landlock version and the filter the helper reported, and the
+ * rights an older version lacks, so a kernel that gives less says so instead of
+ * claiming the version number alone.
+ */
+static void contain_report_lock(const WpeContainSystem *sys, int net_off, WpeContainReport *r)
+{
+ const char *lost = net_off ? sys->lock_lacks : sys->lock_lacks_ns;
+
+ if (!sys->lock)
+  return;
+ if (strcmp(sys->lock_seccomp, WPE_LOCK_SECCOMP_LIB) == 0)
+  r->seccomp = WPE_LOCK_SECCOMP_LIB;
+ else if (strcmp(sys->lock_seccomp, WPE_LOCK_SECCOMP_TABLE) == 0)
+  r->seccomp = WPE_LOCK_SECCOMP_TABLE;
+ if (strcmp(sys->lock_landlock, CONTAIN_NO_LANDLOCK) == 0)
+  return;
+ if (lost[0])
+  WPE_FMT_SHOWN(r->landlock_buf, "%s(lacks %s)", sys->lock_landlock, lost);
+ else
+  WPE_FMT_SHOWN(r->landlock_buf, "%s", sys->lock_landlock);
+ r->landlock = r->landlock_buf;
+}
+
+/**
+ * contain_report_landlock - The report of a command held by the helper alone.
+ * @sys: the system; @r: the report.
+ *
+ * Says only what the helper measured on itself: a step whose floor is not held
+ * reports nothing as held (and the reason, as the refusal row).  What a
+ * namespace gave that this does not is said: no process hiding, and a folder
+ * inside the workspace (a repository's own) is read-only as a whole, which the
+ * command can read but not change.
+ */
+static void contain_report_landlock(const WpeContainSystem *sys, WpeContainReport *r)
+{
+ char missing[WPE_HOLDS_TEXT_MAX];
+
+ if (contain_floor_missing(sys, missing, sizeof missing)) {
+  contain_floor_refusal(sys, missing, r->why, sizeof r->why);
+  contain_report_lock(sys, 1, r);
+  return;
+ }
+ r->fs = "landlock";
+ WPE_FMT_SHOWN(r->net_buf, "%s", sys->lock_net);
+ r->net = r->net_buf;
+ WPE_FMT_SHOWN(r->ipc_buf, "%s", sys->lock_ipc);
+ r->ipc = r->ipc_buf;
+ r->signal = "landlock-scope";
+ r->dev = "minimal";
+ r->pid = "none";
+ r->credentials = "none";
+ r->git = "ro";
+ r->held = 1;
+ wpe_contain_holds_text(sys->lock_held, r->holds, sizeof r->holds);
+ contain_report_lock(sys, 1, r);
 }
 
 /**
@@ -4133,6 +4712,8 @@ void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r)
  r->net = "uncontrolled";
  r->ipc = "none";
  r->pid = "none";
+ r->signal = "none";
+ r->dev = "host";
  r->landlock = "none";
  r->seccomp = "none";
  r->privs = "none";
@@ -4141,8 +4722,11 @@ void wpe_contain_report(const WpeContainProfile *p, WpeContainReport *r)
   r->privs = "nonewprivs";
 #endif
  r->credentials = (p->engine == WPE_CONTAIN_ENGINE_NONE) ? "reachable(files)" : "inside(env)";
- if (contain_in_namespaces(p, &sys))
+ if (contain_in_namespaces(p, &sys)) {
   contain_report_namespaces(p, &sys, r);
+  contain_report_lock(&sys, 0, r);
+ } else if (contain_in_landlock(p, &sys))
+  contain_report_landlock(&sys, r);
  else if (p->view != WPE_CONTAIN_VIEW_NONE && wpe_contain_mode() != WPE_CONTAIN_MODE_OFF)
   WPE_FMT_SHOWN(r->why, "%s", sys.why);
  if (forced && *forced)
@@ -4162,8 +4746,8 @@ void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n)
  wpe_contain_report(p, &r);
  snprintf(env, sizeof env, "whitelist%s%s%s%s%s", r.pass[0] ? "+pass:" : "", r.pass,
           r.refused[0] ? " (refused:" : "", r.refused, r.refused[0] ? ")" : "");
- snprintf(buf, n, "fs=%s net=%s ipc=%s pid=%s env=%s privs=%s landlock=%s seccomp=%s credentials=%s%s%s%s%s%s%s",
-          r.fs, r.net, r.ipc, r.pid, env, r.privs, r.landlock, r.seccomp, r.credentials,
+ snprintf(buf, n, "fs=%s net=%s ipc=%s pid=%s signal=%s dev=%s env=%s privs=%s landlock=%s seccomp=%s credentials=%s%s%s%s%s%s%s",
+          r.fs, r.net, r.ipc, r.pid, r.signal, r.dev, env, r.privs, r.landlock, r.seccomp, r.credentials,
           r.git && r.git[0] ? " git=" : "", r.git ? r.git : "",
           r.dns[0] ? " dns=" : "", r.dns, r.forced[0] ? " forced=" : "", r.forced);
 }
@@ -4453,6 +5037,433 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
  return 0;
 }
 
+/* The sentence for a command the helper alone cannot hold. */
+#define CONTAIN_HOST_MASKED_REFUSAL \
+ "[AI] this command is not run: a folder the assistant must not read (your credentials) lies inside " \
+ "the workspace, and without bubblewrap this system cannot hide it. Install bubblewrap, or work in a folder that does not hold it."
+
+/**
+ * contain_host_masked - Does a place the command may write hold a path to hide?
+ * @v: the view.
+ * Return: 1 when the workspace (or another writable place) holds one: Landlock
+ * grants a folder whole and cannot cut a credential folder out of it.
+ */
+static int contain_host_masked(const WpeContainView *v)
+{
+ size_t i;
+
+ for (i = 0; i < v->roots.n; i++)
+  if (contain_lock_holds_mask(v, v->roots.v[i]))
+   return 1;
+ for (i = 0; i < v->rw.n; i++)
+  if (contain_lock_holds_mask(v, v->rw.v[i]))
+   return 1;
+ for (i = 0; i < v->sockets.n; i++)
+  if (contain_lock_holds_mask(v, v->sockets.v[i]))
+   return 1;
+ return 0;
+}
+
+/* ---- read-only inside a writable place, without a mount -------------------------------- */
+
+/* Landlock only allows, and a rule on a folder covers everything below it, so
+   a place inside the workspace (the repository's own folder, the programs the
+   editor runs) cannot be made read-only under a writable folder.  It can be
+   left out: every folder on the way from the writable place down to it is
+   given read and run rights only, and each other entry of those folders is
+   given the writable ones.  What the command gives up is the top of the
+   workspace: it can change what is there and below it, but make no new name
+   and rename nothing at that level (nor in the folder of a protected place on
+   the way), and so cannot move or replace the folder that holds the place. */
+#define CONTAIN_ADDITIVE_ENTRIES_MAX 4096   /* the most entries listed at the top; past it the start is refused */
+#define CONTAIN_ADD_OK      0
+#define CONTAIN_ADD_REFUSED 1               /* the folder cannot be opened up entry by entry */
+#define CONTAIN_ADD_MEMORY  (-1)
+#define CONTAIN_SCRATCH_SUB "scratch"       /* below the run's own folder */
+
+/* The sentence for a workspace the step without bubblewrap cannot open up that way. */
+#define CONTAIN_ADDITIVE_REFUSAL \
+ "[AI] this command is not run: the top of the workspace is fixed on this system (no bubblewrap), " \
+ "and this workspace is too large to open up around the repository's own folder (more than 4096 entries " \
+ "beside it, or too many folders to look in). Install bubblewrap, or work in a smaller folder."
+
+/** contain_protect_add - Add @path to the places that must stay unchanged when it exists. */
+static int contain_protect_add(WpeContainList *prot, const char *path)
+{
+ struct stat st;
+
+ if (lstat(path, &st) != 0)
+  return CONTAIN_ADD_OK;
+ return wpe_contain_list_add(prot, path) == 0 ? CONTAIN_ADD_OK : CONTAIN_ADD_MEMORY;
+}
+
+/**
+ * contain_protect_git - The repository's own folders under @root, from the one owner of "where git is".
+ * @root: a writable place; @prot: receives them.
+ * Return: CONTAIN_ADD_OK, CONTAIN_ADD_REFUSED when the scan could not look at everything (a repository
+ * it did not see would be left writable) or CONTAIN_ADD_MEMORY.
+ *
+ * The scan (we_gitscan.c) finds every git folder, git file and link below the workspace, a repository of
+ * its own in a subfolder included, and the folder objects and refs are shared in.  What git runs from
+ * the places the repository's configuration names (a hooks folder elsewhere in the workspace) is the
+ * review's question to git (we_gitfacts.h): when its answer for this workspace is kept, the places git
+ * runs are protected too.
+ */
+static int contain_protect_git(const char *root, WpeContainList *prot)
+{
+ WpeGitScan scan;
+ const WpeGitFacts *facts;
+ size_t i;
+ int rc = CONTAIN_ADD_OK;
+
+ if (wpe_git_scan(root, &scan) != 0) {
+  wpe_git_scan_free(&scan);
+  return CONTAIN_ADD_MEMORY;
+ }
+ if (scan.partial)
+  rc = CONTAIN_ADD_REFUSED;
+ for (i = 0; i < scan.n && rc == CONTAIN_ADD_OK; i++) {
+  const WpeGitEntry *e = &scan.v[i];
+
+  if (contain_inside(e->path, root) && contain_protect_add(prot, e->path) != CONTAIN_ADD_OK)
+   rc = CONTAIN_ADD_MEMORY;
+  if (rc == CONTAIN_ADD_OK && e->gitdir[0] && contain_inside(e->gitdir, root) &&
+      contain_protect_add(prot, e->gitdir) != CONTAIN_ADD_OK)
+   rc = CONTAIN_ADD_MEMORY;
+  if (rc == CONTAIN_ADD_OK && e->common[0] && contain_inside(e->common, root) &&
+      contain_protect_add(prot, e->common) != CONTAIN_ADD_OK)
+   rc = CONTAIN_ADD_MEMORY;
+ }
+ wpe_git_scan_free(&scan);
+ facts = wpe_gitfacts_cache_get(root);
+ for (i = 0; facts && rc == CONTAIN_ADD_OK && i < facts->n; i++)
+  if (facts->v[i].runs && facts->v[i].real && contain_inside(facts->v[i].real, root) &&
+      strcmp(facts->v[i].real, root) != 0 && contain_protect_add(prot, facts->v[i].real) != CONTAIN_ADD_OK)
+   rc = CONTAIN_ADD_MEMORY;
+ return rc;
+}
+
+/**
+ * contain_protect_collect - The places inside @root that must stay unchanged.
+ * @v: the view; @root: a writable place; @prot: receives them.
+ * Return: CONTAIN_ADD_OK, CONTAIN_ADD_REFUSED or CONTAIN_ADD_MEMORY.
+ *
+ * What the view names read-only inside it (the one list both steps are built
+ * from), the repository's own folders (contain_protect_git), and the programs
+ * of the editor itself when they are run from there (the helper falls back to
+ * the editor's folder): a command that could change one of them would have the
+ * next start run without the walls.
+ */
+static int contain_protect_collect(const WpeContainView *v, const char *root, WpeContainList *prot)
+{
+ char self[WPE_PATH_SIZE];
+ size_t i;
+ int rc;
+
+ for (i = 0; i < v->ro.n; i++)
+  if (strcmp(v->ro.v[i], root) != 0 && contain_inside(v->ro.v[i], root) &&
+      contain_protect_add(prot, v->ro.v[i]) != CONTAIN_ADD_OK)
+   return CONTAIN_ADD_MEMORY;
+ rc = contain_protect_git(root, prot);
+ if (rc != CONTAIN_ADD_OK)
+  return rc;
+ if (v->helper && v->helper[0] && contain_inside(v->helper, root) && contain_protect_add(prot, v->helper) != CONTAIN_ADD_OK)
+  return CONTAIN_ADD_MEMORY;
+ if (realpath(CONTAIN_SELF_EXE, self) && contain_inside(self, root) &&
+     contain_protect_add(prot, self) != CONTAIN_ADD_OK)
+  return CONTAIN_ADD_MEMORY;
+ return CONTAIN_ADD_OK;
+}
+
+/** contain_protect_named - Is @path one of the protected places? */
+static int contain_protect_named(const WpeContainList *prot, const char *path)
+{
+ size_t i;
+
+ for (i = 0; i < prot->n; i++)
+  if (strcmp(prot->v[i], path) == 0)
+   return 1;
+ return 0;
+}
+
+/** contain_protect_below - Does a protected place lie strictly under @dir? */
+static int contain_protect_below(const WpeContainList *prot, const char *dir)
+{
+ size_t i;
+
+ for (i = 0; i < prot->n; i++)
+  if (strcmp(prot->v[i], dir) != 0 && contain_inside(prot->v[i], dir))
+   return 1;
+ return 0;
+}
+
+/**
+ * contain_additive_entry - Grant one entry of an opened-up folder, if it is one a command may change.
+ * @v: the view; @path: the entry; @st: what lstat said of it.
+ * Return: CONTAIN_ADD_OK or CONTAIN_ADD_MEMORY.
+ *
+ * A link is never granted: a rule made from a path follows it, and an entry
+ * that points at the repository's folder or the user's keys would hand over
+ * its target.  A file with other names is not granted either: the grant is on
+ * the file itself, so every other name of it (one inside a protected place)
+ * would be as writable.  The entry is granted by identity (device and inode):
+ * the helper opens it again without following a link and refuses one that is
+ * not that file any more.  Left out, an entry is only read, which is the safe
+ * side.
+ */
+static int contain_additive_entry(WpeContainView *v, const char *path, const struct stat *st)
+{
+ char id[WPE_PATH_SIZE + 2 * WPE_FMT_DIGITS(unsigned long long) + 4];
+
+ if (S_ISLNK(st->st_mode) || (S_ISREG(st->st_mode) && st->st_nlink > 1))
+  return CONTAIN_ADD_OK;
+ if (WPE_FMT_WHOLE(id, "%llu:%llu:%s", (unsigned long long)st->st_dev, (unsigned long long)st->st_ino, path) !=
+     WPE_FMT_OK)
+  return CONTAIN_ADD_OK;
+ return wpe_contain_list_add(&v->additive_rw, id) == 0 ? CONTAIN_ADD_OK : CONTAIN_ADD_MEMORY;
+}
+
+static int contain_additive_dir(WpeContainView *v, const char *dir, const WpeContainList *prot, size_t *entries);
+
+/**
+ * contain_additive_one - Judge one entry of an opened-up folder.
+ * @v, @dir, @prot, @entries: as contain_additive_dir; @name: the entry.
+ */
+static int contain_additive_one(WpeContainView *v, const char *dir, const WpeContainList *prot, size_t *entries,
+                                const char *name)
+{
+ char path[WPE_PATH_SIZE];
+ struct stat st;
+
+ if (wpe_path_join(path, sizeof path, dir, name) != 0)
+  return CONTAIN_ADD_REFUSED;
+ if (contain_protect_named(prot, path) || lstat(path, &st) != 0)
+  return CONTAIN_ADD_OK;
+ if (S_ISDIR(st.st_mode) && contain_protect_below(prot, path))
+  return contain_additive_dir(v, path, prot, entries);
+ return contain_additive_entry(v, path, &st);
+}
+
+/**
+ * contain_additive_dir - Open @dir up entry by entry: it is read and run only, each entry is granted.
+ * @v: the view; @dir: a folder with a protected place below it; @prot: the
+ * protected places; @entries: how many entries were listed so far in all.
+ * Return: CONTAIN_ADD_OK, CONTAIN_ADD_REFUSED (too many entries, or a folder
+ * that cannot be read) or CONTAIN_ADD_MEMORY.
+ */
+static int contain_additive_dir(WpeContainView *v, const char *dir, const WpeContainList *prot, size_t *entries)
+{
+ struct dirent *e;
+ DIR *d;
+ int rc = CONTAIN_ADD_OK;
+
+ if (wpe_contain_list_add(&v->additive_ro, dir) != 0)
+  return CONTAIN_ADD_MEMORY;
+ d = opendir(dir);
+ if (!d)
+  return CONTAIN_ADD_REFUSED;
+ while (rc == CONTAIN_ADD_OK && (e = readdir(d)) != NULL) {
+  if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+   continue;
+  if (++*entries > CONTAIN_ADDITIVE_ENTRIES_MAX)
+   rc = CONTAIN_ADD_REFUSED;
+  else
+   rc = contain_additive_one(v, dir, prot, entries, e->d_name);
+ }
+ closedir(d);
+ return rc;
+}
+
+/**
+ * contain_view_additive - Make the writable places of a view that hold a place to protect
+ * into folders opened up entry by entry (the one decision, called where the
+ * masks are judged).
+ * @v: the view, of the helper alone.
+ * Return: CONTAIN_ADD_OK, CONTAIN_ADD_REFUSED or CONTAIN_ADD_MEMORY.
+ *
+ * A place with nothing to protect inside it stays granted whole.  A hidden
+ * place (a credential folder inside the workspace) is not this function's: it
+ * is refused by contain_host_masked.
+ */
+static int contain_view_additive(WpeContainView *v)
+{
+ size_t i, k, entries;
+ int rc = CONTAIN_ADD_OK;
+
+ for (i = 0; i < v->roots.n && rc == CONTAIN_ADD_OK; i++) {
+  WpeContainList prot;
+
+  memset(&prot, 0, sizeof prot);
+  rc = contain_protect_collect(v, v->roots.v[i], &prot);
+  entries = 0;
+  if (rc == CONTAIN_ADD_OK && prot.n > 0)
+   rc = contain_additive_dir(v, v->roots.v[i], &prot, &entries);
+  if (rc == CONTAIN_ADD_OK && prot.n > 0 && wpe_contain_list_add(&v->additive_roots, v->roots.v[i]) != 0)
+   rc = CONTAIN_ADD_MEMORY;
+  for (k = 0; rc == CONTAIN_ADD_OK && k < prot.n; k++)
+   if (wpe_contain_list_add(&v->protect, prot.v[k]) != 0)
+    rc = CONTAIN_ADD_MEMORY;
+  wpe_contain_list_free(&prot);
+ }
+ return rc;
+}
+
+/**
+ * contain_view_scratch - Make the command's own scratch folder, instead of the host's /tmp.
+ * @v: the view, of the helper alone.
+ *
+ * The host's /tmp holds other programs' files of the same user (ticket caches,
+ * the editor's own rooms): as scratch it was a read and a write outside the
+ * view.  The editor's own run folder is private to this run and goes away with it.
+ */
+static void contain_view_scratch(WpeContainView *v)
+{
+ WpeOwnDir d;
+ WpeWriteOutcome o;
+ char real[WPE_PATH_SIZE];
+
+ v->scratch[0] = '\0';
+ if (wpe_own_dir(WPE_OWN_RUN, CONTAIN_SCRATCH_SUB, WPE_OWN_MAKE, &d, &o) != 0 || !realpath(d.path, real))
+  return;
+ if (wpe_path_copy(v->scratch, sizeof v->scratch, real) != 0)
+  v->scratch[0] = '\0';
+}
+
+#define CONTAIN_TMPDIR_ENTRY "TMPDIR="
+
+/**
+ * contain_plan_tmpdir - Tell the command where its scratch folder is.
+ * @plan: the plan, whose environment is built; @scratch: the folder, "" for none.
+ * Return: 0, or -1 out of memory.
+ *
+ * The user's own TMPDIR (usually /tmp) names a folder the command is not
+ * given, so a program that honours it would fail on its first temporary file.
+ * It is replaced by the command's own folder; with none, it is dropped.
+ */
+static int contain_plan_tmpdir(WpeContainPlan *plan, const char *scratch)
+{
+ size_t i, key = strlen(CONTAIN_TMPDIR_ENTRY);
+ char *entry = NULL;
+
+ if (scratch[0]) {
+  entry = malloc(key + strlen(scratch) + 1);
+  if (!entry)
+   return -1;
+  memcpy(entry, CONTAIN_TMPDIR_ENTRY, key);
+  memcpy(entry + key, scratch, strlen(scratch) + 1);
+ }
+ for (i = 0; plan->vec[i]; i++) {
+  if (strncmp(plan->vec[i], CONTAIN_TMPDIR_ENTRY, key) != 0)
+   continue;
+  free(plan->vec[i]);
+  if (entry) {
+   plan->vec[i] = entry;
+   return 0;
+  }
+  for (; plan->vec[i]; i++)
+   plan->vec[i] = plan->vec[i + 1];
+  return 0;
+ }
+ if (entry) {
+  plan->vec[i] = entry;
+  plan->vec[i + 1] = NULL;
+ }
+ return 0;
+}
+
+/**
+ * contain_host_prepare - Decide whether the view can be held, and finish it.
+ * @v: the view; @sys: what the system gives; @plan: receives the refusal row.
+ * Return: CONTAIN_ADD_OK (go on), CONTAIN_ADD_REFUSED (@plan has the row) or CONTAIN_ADD_MEMORY.
+ *
+ * In this order: the step's floor (the judge: the helper measured that it
+ * holds what a command needs here, or the start is refused), a credential
+ * folder that cannot be hidden, then the scratch folder and the opened-up
+ * places.  A start is refused with a row that names why; it is never run with less.
+ */
+static int contain_host_prepare(WpeContainView *v, const WpeContainSystem *sys, WpeContainPlan *plan)
+{
+ char missing[WPE_HOLDS_TEXT_MAX];
+ int rc;
+
+ if (contain_floor_missing(sys, missing, sizeof missing)) {
+  contain_floor_refusal(sys, missing, plan->refusal, sizeof plan->refusal);
+  return CONTAIN_ADD_REFUSED;
+ }
+ if (contain_host_masked(v)) {
+  WPE_FMT_SHOWN(plan->refusal, "%s", CONTAIN_HOST_MASKED_REFUSAL);
+  return CONTAIN_ADD_REFUSED;
+ }
+ contain_view_scratch(v);
+ rc = contain_view_additive(v);
+ if (rc == CONTAIN_ADD_REFUSED)
+  WPE_FMT_SHOWN(plan->refusal, "%s", CONTAIN_ADDITIVE_REFUSAL);
+ return rc;
+}
+
+/**
+ * contain_plan_host - Have the child run under the helper alone, no namespace.
+ * @plan: the plan being made; @p: the profile; @sys: what the system gives;
+ * @spec: the start.
+ *
+ * The program the editor execs is the helper; the command is the end of its
+ * vector.  A start the helper cannot hold is refused (said in the plan): the
+ * floor missing here, a credential folder inside the workspace, a workspace
+ * too large to open up; never run with less.
+ * Return: 0, or -1 out of memory.
+ */
+static int contain_plan_host(WpeContainPlan *plan, const WpeContainProfile *p,
+                             const WpeContainSystem *sys, const WpeChildSpec *spec)
+{
+ WpeContainView v;
+ char **program = contain_program_vector(plan, spec);
+ int rc = -1, prepared;
+
+ if (!program)
+  return -1;
+ if (contain_view_make(&v, p, sys, spec) == 0) {
+  prepared = contain_host_prepare(&v, sys, plan);
+  if (prepared == CONTAIN_ADD_REFUSED)
+   plan->child.refusal = plan->refusal;
+  if (prepared != CONTAIN_ADD_MEMORY) {
+   plan->wrap = wpe_contain_host_argv(&v, program);
+   plan->wrapper = strdup(sys->helper);
+   rc = (plan->wrap && plan->wrapper) ? 0 : -1;
+  }
+  if (rc == 0)
+   rc = contain_plan_tmpdir(plan, v.scratch);
+ }
+ wpe_contain_view_free(&v);
+ free(program);
+ if (rc != 0)
+  return -1;
+ plan->child.prog = plan->wrapper;
+ plan->child.argv = plan->wrap;
+ plan->child.supervised = 1;
+ return 0;
+}
+
+#define CONTAIN_TRACE_REFUSED "contain helper refused"
+
+/**
+ * contain_on_helper_refused - The helper itself said it would not run a command.
+ * @missing: the holds it lacked.
+ *
+ * What the editor learned about this system (what the helper holds) was
+ * wrong for this start, so it asks again at the next one, and the next start
+ * is judged on what the helper measures now.  Only the helper's own message on
+ * the channel arrives here: a command that exits 126 does not.
+ */
+static void contain_on_helper_refused(unsigned missing)
+{
+ char words[WPE_HOLDS_TEXT_MAX], line[WPE_HOLDS_TEXT_MAX + sizeof CONTAIN_TRACE_REFUSED];
+
+ wpe_contain_holds_text(missing, words, sizeof words);
+ if (WPE_FMT_SHOWN(line, "%s %s", CONTAIN_TRACE_REFUSED, words) == WPE_FMT_OK)
+  wpe_child_trace_note(line);
+ wpe_contain_system_forget();
+}
+
 /**
  * wpe_contain_plan_make - Prepare how the child of @spec is held.
  * @plan: receives it (to free with wpe_contain_plan_free); @p: the profile;
@@ -4489,6 +5500,14 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
   wpe_contain_plan_free(plan);
   errno = ENOMEM;
   return -1;
+ }
+ if (!in_sandbox && contain_in_landlock(p, &sys) && plan->prog[0]) {
+  wpe_child_refused_set(contain_on_helper_refused);
+  if (contain_plan_host(plan, p, &sys, spec) != 0) {
+   wpe_contain_plan_free(plan);
+   errno = ENOMEM;
+   return -1;
+  }
  }
  if (contain_workspace_too_long(workspace)) {
   wpe_path_say_too_long(plan->refusal, sizeof plan->refusal, "workspace");

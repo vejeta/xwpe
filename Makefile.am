@@ -253,7 +253,9 @@ we_SOURCES += $(AI_SOURCES)
 # through bwrap): installed beside the editor's other helpers, and found beside
 # the editor itself in a build tree.
 pkglibexec_PROGRAMS = xwpe-contain
-xwpe_contain_SOURCES = xwpe-contain.c we_contain_proto.h
+xwpe_contain_SOURCES = xwpe-contain.c we_contain_lock.c we_contain_lock.h we_contain_proto.h
+xwpe_contain_CFLAGS = $(AM_CFLAGS) $(SECCOMP_CFLAGS)
+xwpe_contain_LDADD = $(SECCOMP_LIBS)
 if WPE_AI_TLS
 AM_CFLAGS += $(AITLS_CFLAGS)
 we_LDADD += $(AITLS_LIBS)
@@ -298,6 +300,7 @@ noinst_HEADERS = \
   we_runmark.h \
   we_runhash.h \
   we_contain_proto.h \
+  we_contain_lock.h \
   we_startcmd.h \
   we_startplan.h \
   we_path.h \
@@ -1215,6 +1218,18 @@ TESTS += tests/check-start-plan.sh
 # question is built or measured by hand, or when a display lacks the entry.
 TESTS += tests/check-question-typeahead.sh
 
+# One owner of the helper's own restrictions (Landlock and seccomp):
+# we_contain_lock.c.  tests/check-contain-lock.sh fails when another source
+# file names those system calls, when the architecture check does not come
+# before the table, or when the helper forks before it restricts itself.
+TESTS += tests/check-contain-lock.sh
+
+# One table of floor holds per step, one judge, the enforcer in the helper
+# (we_contain_proto.h).  tests/check-contain-floor.sh fails when the editor
+# reads a Landlock version, when the floor is written a second time, or when
+# the helper refuses with an exit number a command can choose.
+TESTS += tests/check-contain-floor.sh
+
 # One owner of how the assistant quotes a word for /bin/sh:
 # wpe_ai_shell_quote.  tests/check-shell-quote.sh fails when a string in
 # we_ai*.c holds a hand-written '%s'.
@@ -1860,6 +1875,14 @@ EXTRA_DIST = \
   tests/check-ci-versions.sh \
   tests/ci-versions.txt \
   tests/check-contain-sites.sh \
+  tests/check-contain-lock.sh \
+  tests/check-contain-floor.sh \
+  tests/contain_lock_probe.py \
+  tests/contain_floor_probe.py \
+  tests/test_ai_contain_stage2.py \
+  tests/test_ai_contain_stage2_editor.py \
+  tests/test_ai_contain_floor.py \
+  tests/test_ai_contain_floor_review.py \
   tests/check-ai-tool-step.sh \
   tests/ai-tool-step.allow \
   tests/test_ai_tool_step.c \

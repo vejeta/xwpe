@@ -35,6 +35,7 @@
 #include "../edit.h"
 #include "../we_child.h"
 #include "../we_contain.h"
+#include "../we_contain_lock.h"
 #include "../we_fdloop.h"
 #include "../we_gitscan.h"
 #include "../we_gitfacts.h"
@@ -1658,6 +1659,291 @@ static void test_the_wrapper_vector_has_the_one_bind_order_the_masks_need(void)
 	chk_true("and no pasta", at(a, "/usr/bin/pasta", 0) < 0);
 	wpe_contain_env_free(a);
 	wpe_contain_view_free(&v);
+}
+
+/** lock_view - The made-up view with the helper told to restrict itself too. */
+static void lock_view(WpeContainView *v, int mode)
+{
+	a_view(v, WPE_CONTAIN_NET_OFF, 1);
+	v->lock = mode;
+	wpe_contain_list_add(&v->overlays, "/home/u/ws/.git/lfs");
+}
+
+/* @scenario SC-ai-contain-stage2-view-places */
+static void test_the_helper_is_given_the_places_the_namespaces_show(void)
+{
+	WpeContainView v;
+	char *prog[] = { "/bin/sh", "-c", "echo hi", NULL };
+	char **a;
+	int stage, sep;
+
+	lock_view(&v, WPE_CONTAIN_LOCK_NS);
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("a vector is made", a != NULL);
+	if (!a) {
+		wpe_contain_view_free(&v);
+		return;
+	}
+	stage = at(a, "--stage2", 0);
+	sep = at(a, "--", stage);
+	chk_true("the restrictions sit between --stage2 and the --", stage > 0 && sep > stage + 1);
+	chk_true("the files are restricted", at(a, "--fs", stage) > stage && at(a, "--fs", stage) < sep);
+	chk_true("the system, a grant and a toolchain are read-only places",
+	         at_pair(a, "--ro", "/usr") > stage && at_pair(a, "--ro", "/etc") > stage &&
+	         at_pair(a, "--ro", "/data/granted") > stage && at_pair(a, "--ro", "/home/u/.cargo") > stage &&
+	         at_pair(a, "--ro", "/proc") > stage);
+	chk_true("the workspace, the git folder, the agent's socket and the empty home are writable",
+	         at_pair(a, "--rw", "/home/u/ws") > stage && at_pair(a, "--rw", "/run/agent.sock") > stage &&
+	         at_pair(a, "--rw", "/home/u") > stage);
+	chk_true("a folder with a private layer over it is writable inside (its writes are dropped)",
+	         at_pair(a, "--rw", "/home/u/ws/.git/lfs") > stage);
+	chk_true("the command's own /tmp, /var/tmp, /run and /dev are writable, as scratch only on a host",
+	         at_pair(a, "--rw", "/tmp") > stage && at_pair(a, "--rw", "/var/tmp") > stage &&
+	         at_pair(a, "--rw", "/run") > stage && at_pair(a, "--rw", "/dev") > stage &&
+	         count_of(a, "--scratch") == 0);
+	chk_true("the network is a namespace's business: no --net-off, no --no-unix",
+	         count_of(a, "--net-off") == 0 && count_of(a, "--no-unix") == 0);
+	chk_true("the command is last, after the --", at(a, "echo hi", sep) > sep);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+
+	a_view(&v, WPE_CONTAIN_NET_OFF, 1);
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("a view with no restrictions keeps the helper's line as it was: --stage2 then --",
+	         a && at(a, "--fs", 0) < 0 && strcmp(a[at(a, "--stage2", 0) + 1], "--") == 0);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+}
+
+/* @scenario SC-ai-contain-stage2-host-places */
+static void test_without_namespaces_the_helper_alone_is_given_the_hosts_places(void)
+{
+	WpeContainView v;
+	char *prog[] = { "/bin/sh", "-c", "echo hi", NULL };
+	char **a;
+	int sep;
+
+	lock_view(&v, WPE_CONTAIN_LOCK_HOST);
+	v.lock_net_off = 1;
+	v.lock_no_unix = 1;
+	v.lock_abi_cap = 5;
+	wpe_contain_list_add(&v.ro, "/home/u/ws/.git");        /* named read-only as well as writable */
+	wpe_contain_list_add(&v.mask_files, "/home/u/.cargo/credentials");
+	a = wpe_contain_host_argv(&v, prog);
+	chk_true("a vector is made", a != NULL);
+	if (!a) {
+		wpe_contain_view_free(&v);
+		return;
+	}
+	chk_true("it starts with the helper itself, no bwrap", strcmp(a[0], "/opt/xwpe/xwpe-contain") == 0 &&
+	         count_of(a, "--ro-bind") == 0 && strcmp(a[1], "--stage2") == 0);
+	sep = at(a, "--", 0);
+	chk_true("the command is the end of it", sep > 0 && strcmp(a[sep + 1], "/bin/sh") == 0);
+	chk_true("the network is refused, unix sockets by system call, and the version capped",
+	         count_of(a, "--net-off") == 1 && count_of(a, "--no-unix") == 1 &&
+	         at_pair(a, "--abi-max", "5") > 0);
+	chk_true("the host's /tmp and /var/tmp are not given at all, as scratch or otherwise: other programs' files are there",
+	         at_pair(a, "--scratch", "/tmp") < 0 && at_pair(a, "--scratch", "/var/tmp") < 0 &&
+	         at_pair(a, "--rw", "/tmp") < 0 && at_pair(a, "--rw", "/var/tmp") < 0 && at_pair(a, "--rw", "/run") < 0);
+	chk_true("the devices are five files and no folder: no terminal, no shared memory",
+	         at_pair(a, "--rw", "/dev") < 0 && at_pair(a, "--rw", "/dev/null") > 0 &&
+	         at_pair(a, "--rw", "/dev/urandom") > 0 && at_pair(a, "--rw", "/dev/pts") < 0 &&
+	         at_pair(a, "--rw", "/dev/shm") < 0);
+	chk_true("the step is named, so the helper holds a floor and refuses what it cannot hold",
+	         at_pair(a, "--step", "no-bwrap") > 0);
+	chk_true("a read-only mention wins over a writable one, as in the binds",
+	         at_pair(a, "--rw", "/home/u/ws/.git") < 0 && at_pair(a, "--ro", "/home/u/ws/.git") > 0);
+	chk_true("a toolchain folder that holds a credential is left out: nothing can hide it",
+	         at_pair(a, "--ro", "/home/u/.cargo") < 0);
+	chk_true("the layered folder is read-only (there is no layer to drop its writes)",
+	         at_pair(a, "--ro", "/home/u/ws/.git/lfs") > 0 && at_pair(a, "--rw", "/home/u/ws/.git/lfs") < 0);
+	chk_true("the home is not shown", at_pair(a, "--rw", "/home/u") < 0);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+
+	a_view(&v, WPE_CONTAIN_NET_OFF, 0);
+	v.lock = WPE_CONTAIN_LOCK_HOST;
+	chk_true("without a helper there is nothing to run", wpe_contain_host_argv(&v, prog) == NULL);
+	wpe_contain_view_free(&v);
+}
+
+/* @scenario SC-ai-contain-stage2-lost-rights */
+static void test_the_rights_an_older_version_lacks_are_named(void)
+{
+	char lost[WPE_LOCK_LOST_MAX];
+
+	wpe_contain_lost_text(11, 1, lost, sizeof lost);
+	chk_true("a kernel with everything lacks nothing", lost[0] == '\0');
+	wpe_contain_lost_text(2, 1, lost, sizeof lost);
+	chk_true("version 2 lacks truncate, tcp, ioctl, scope, unix path and udp, in the order they came",
+	         strcmp(lost, "truncate,tcp,ioctl-dev,scope,unix-path,udp") == 0); /* gnu-ok: a Landlock right's name, no command runs */
+	wpe_contain_lost_text(2, 0, lost, sizeof lost);
+	chk_true("the network rights are named only for a profile whose network Landlock holds",
+	         strcmp(lost, "truncate,ioctl-dev,scope,unix-path") == 0); /* gnu-ok: a Landlock right's name, no command runs */
+	wpe_contain_lost_text(9, 1, lost, sizeof lost);
+	chk_true("version 9 lacks only udp", strcmp(lost, "udp") == 0);
+	wpe_contain_lost_text(0, 1, lost, sizeof lost);
+	chk_true("no Landlock names no rights (the report says none)", lost[0] == '\0');
+	wpe_contain_lost_text(2, 1, lost, 9);
+	chk_true("a buffer that fits one name and its end holds that name", strcmp(lost, "truncate") == 0);
+	wpe_contain_lost_text(2, 1, lost, 12);
+	chk_true("a name and its comma that do not fit are left out whole",
+	         strcmp(lost, "truncate") == 0); /* gnu-ok: a Landlock right's name, no command runs */
+	wpe_contain_lost_text(2, 1, lost, 13);
+	chk_true("one that fits is kept", strcmp(lost, "truncate,tcp") == 0);
+	wpe_contain_lost_text(2, 1, lost, 8);
+	chk_true("a buffer too short for the first name holds none", lost[0] == '\0');
+}
+
+/* What each hold needs, written down again here as the sentences of the design, so the table
+   in we_contain_proto.h is held against a second statement and not against itself. */
+static unsigned expected_holds(int abi, int filter, int fs)
+{
+	unsigned h = 0;
+
+	if (fs && abi >= 3)
+		h |= WPE_HOLD_OUTSIDE | WPE_HOLD_INSIDE_RO | WPE_HOLD_TERMINAL;
+	if (abi >= 6)
+		h |= WPE_HOLD_SIGNAL;
+	if (fs && abi >= 6 && filter)
+		h |= WPE_HOLD_HOST_IPC;
+	if (filter)
+		h |= WPE_HOLD_FILTER | WPE_HOLD_NET_OFF;
+	return h;
+}
+
+/* @scenario SC-ai-contain-floor-table */
+static void test_the_floor_of_each_step_is_one_table_and_one_judge(void)
+{
+	char words[WPE_HOLDS_TEXT_MAX], again[WPE_HOLDS_TEXT_MAX];
+	unsigned always = WPE_HOLD_NNP | WPE_HOLD_LIFETIME;
+	int abi, filter, fs;
+
+	for (abi = 0; abi <= 12; abi++)
+		for (filter = 0; filter <= 1; filter++)
+			for (fs = 0; fs <= 1; fs++) {
+				unsigned held = wpe_contain_predict(abi, filter, fs);
+				unsigned missing = wpe_contain_floor_missing(WPE_STEP_NOBWRAP, 0, held | always, words, sizeof words);
+				int whole = abi >= 6 && filter && fs;
+
+				if (held != expected_holds(abi, filter, fs)) {
+					chk_true("the predicted holds are the design's sentences", 0);
+					printf("  abi=%d filter=%d fs=%d: %x, wanted %x\n", abi, filter, fs, held, expected_holds(abi, filter, fs));
+				}
+				if ((missing == 0) != whole) {
+					chk_true("the step without bubblewrap is held exactly from version 6 with a filter and rules", 0);
+					printf("  abi=%d filter=%d fs=%d: missing=%s\n", abi, filter, fs, words);
+				}
+			}
+	chk_true("a version below 6 never reports the signal hold, whatever the filter: a filter cannot tell whose process a kill names",
+	         (wpe_contain_predict(5, 1, 1) & WPE_HOLD_SIGNAL) == 0);
+	chk_true("a version below 3 never reports the file holds (truncation)", (wpe_contain_predict(2, 1, 1) & WPE_HOLD_OUTSIDE) == 0);
+	chk_true("the namespaces step has no floor of its own: its walls are the namespaces", wpe_contain_floor(WPE_STEP_NAMESPACES) == 0);
+	chk_true("a step that does not exist has every hold as its floor, so nothing passes it",
+	         wpe_contain_floor(WPE_STEP_COUNT) == ~0u);
+	chk_true("what a start asked beyond the floor is part of what it must hold",
+	         wpe_contain_floor_missing(WPE_STEP_NOBWRAP, WPE_HOLD_NET_OFF, wpe_contain_floor(WPE_STEP_NOBWRAP), words, sizeof words) ==
+	         WPE_HOLD_NET_OFF && strcmp(words, "net-off") == 0);
+	wpe_contain_holds_text(WPE_HOLD_OUTSIDE | WPE_HOLD_LIFETIME, words, sizeof words);
+	chk_true("holds are named in the table's order", strcmp(words, "outside,lifetime") == 0);
+	chk_true("and read back from the words the helper prints",
+	         wpe_contain_holds_parse("outside,lifetime nnp") == (WPE_HOLD_OUTSIDE | WPE_HOLD_LIFETIME));
+	chk_true("a word that is no hold is nobody's", wpe_contain_holds_parse("outsid,,x") == 0);
+	wpe_contain_holds_text(wpe_contain_floor(WPE_STEP_NOBWRAP), words, sizeof words);
+	snprintf(again, sizeof again, "%s", words);
+	chk_true("the floor survives a round trip through its words",
+	         wpe_contain_holds_parse(again) == wpe_contain_floor(WPE_STEP_NOBWRAP));
+	wpe_contain_holds_text(wpe_contain_floor(WPE_STEP_NOBWRAP), words, 12);
+	chk_true("a buffer too short for the next name keeps whole names only", strcmp(words, "outside") == 0);
+	chk_true("a refusal is a value no wait status can be",
+	         (WPE_CONTAIN_REFUSED_FLAG & 0xffff) == 0 && WPE_CONTAIN_REFUSED_FLAG > 0xffff);
+}
+
+/* @scenario SC-ai-contain-floor-no-version-reads */
+static void test_the_editor_reads_no_version_number_to_decide_a_step(void)
+{
+	/* The grep that holds this for good is tests/check-contain-floor.sh; this row is the one that
+	   a start without bubblewrap on a version below the floor is not offered, whatever it says. */
+	WpeContainSystem sys;
+
+	unsetenv(WPE_CONTAIN_ENV_FORCE);
+	setenv(WPE_CONTAIN_ENV_FORCE, "no-bwrap,abi=5", 1);
+	wpe_contain_system_forget();
+	wpe_contain_system(&sys);
+	if (sys.supervised && sys.lock) {
+		chk_true("a start capped below the floor is missing holds in the judge's own words",
+		         wpe_contain_floor_missing(WPE_STEP_NOBWRAP, WPE_HOLD_NET_OFF, sys.lock_held, NULL, 0) != 0);
+		chk_true("the signal hold in particular", (sys.lock_held & WPE_HOLD_SIGNAL) == 0);
+	} else
+		printf("SKIP: the helper is not beside the test\n");
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	wpe_contain_system_forget();
+}
+
+/** helper_reports - Does this system give a helper that answered --probe?  Names why not. */
+static int helper_reports(const char *what)
+{
+	WpeContainSystem sys;
+
+	unsetenv(WPE_CONTAIN_ENV_FORCE);
+	wpe_contain_system_forget();
+	wpe_contain_system(&sys);
+	if (sys.supervised && sys.lock && wpe_contain_floor_missing(WPE_STEP_NOBWRAP, WPE_HOLD_NET_OFF, sys.lock_held, NULL, 0) == 0)
+		return 1;
+	printf("SKIP: %s: the helper %s\n", what, sys.supervised ? "does not hold the floor of the step here" : "is not beside the test");
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	return 0;
+}
+
+/* @scenario SC-ai-contain-stage2-report */
+static void test_a_system_without_bwrap_says_what_the_helper_alone_holds(void)
+{
+	char line[512];
+	WpeContainReport r;
+	WpeContainSystem sys;
+
+	if (!helper_reports("the helper alone"))
+		return;
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NO_BWRAP, 1);
+	wpe_contain_report(&wpe_contain_tool, &r);
+	chk_true("the files are held by Landlock", strcmp(r.fs, "landlock") == 0);
+	chk_true("the network is off, by the kernel's rules or by the filter", strncmp(r.net, "off", 3) == 0);
+	chk_true("there are no processes to hide", strcmp(r.pid, "none") == 0);
+	chk_true("a folder inside the workspace is read-only as a whole (the top is fixed): the report says so",
+	         strcmp(r.git, "ro") == 0);
+	chk_true("signals and devices are named: the scope hides the user's programs, the devices are files",
+	         strcmp(r.signal, "landlock-scope") == 0 && strcmp(r.dev, "minimal") == 0);
+	chk_true("what is held is the helper's measured words, floor first",
+	         strstr(r.holds, "outside") != NULL && strstr(r.holds, "signal") != NULL &&
+	         strstr(r.holds, "lifetime") != NULL);
+	chk_true("the report names the version and the filter",
+	         r.landlock[0] >= '1' && r.landlock[0] <= '9' &&
+	         (strcmp(r.seccomp, "libseccomp") == 0 || strcmp(r.seccomp, "table") == 0));
+	chk_true("it counts as held", r.held == 1);
+	wpe_contain_report(&wpe_contain_cli_text, &r);
+	chk_true("an engine's view is still the namespaces' business: nothing held without them",
+	         strcmp(r.fs, "none") == 0);
+	setenv(WPE_CONTAIN_ENV_FORCE, "no-bwrap,abi=5", 1);
+	wpe_contain_report(&wpe_contain_tool, &r);
+	wpe_contain_report_line(&wpe_contain_tool, line, sizeof line);
+	chk_true("a kernel with version 5 says what it lacks",
+	         strstr(line, "landlock=5(lacks scope,unix-path,udp)") != NULL);
+	chk_true("and holds nothing: below the floor the step is refused, the report does not claim a wall",
+	         strstr(line, "fs=none") != NULL && r.held == 0 && strstr(r.why, "not started") != NULL);
+	chk_true("and the row names the holds that are missing",
+	         strstr(r.why, "signal") != NULL);
+	chk_true("the seam is named", strstr(line, "forced=no-bwrap,abi=5") != NULL);
+	setenv(WPE_CONTAIN_ENV_FORCE, "no-bwrap,abi=2", 1);
+	wpe_contain_report_line(&wpe_contain_tool, line, sizeof line);
+	chk_true("version 2 says it lacks truncate", strstr(line, "lacks truncate,tcp,ioctl-dev") != NULL);
+	chk_true("and holds nothing", strstr(line, "fs=none") != NULL);
+	setenv(WPE_CONTAIN_ENV_FORCE, "abi=5", 1);
+	wpe_contain_system(&sys);
+	chk_true("a cap alone leaves the namespaces and caps the version: the helper measured no signal scope",
+	         sys.lock_abi_cap == 5 && !(sys.lock_held & WPE_HOLD_SIGNAL));
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	wpe_contain_system(&sys);
+	chk_true("the seam none takes the helper's restrictions away too", sys.lock == 0 && sys.lock_held == 0);
 }
 
 /* @scenario SC-ai-contain-96 */
@@ -3790,6 +4076,12 @@ int main(int argc, char **argv)
 	test_a_name_cut_short_never_keeps_the_variable_it_begins_with();
 	test_a_workspace_no_system_could_open_refuses_the_start();
 	test_the_wrapper_vector_has_the_one_bind_order_the_masks_need();
+	test_the_helper_is_given_the_places_the_namespaces_show();
+	test_without_namespaces_the_helper_alone_is_given_the_hosts_places();
+	test_the_rights_an_older_version_lacks_are_named();
+	test_the_floor_of_each_step_is_one_table_and_one_judge();
+	test_the_editor_reads_no_version_number_to_decide_a_step();
+	test_a_system_without_bwrap_says_what_the_helper_alone_holds();
 	test_a_workspace_that_is_the_home_still_has_its_masks_after_the_workspace();
 	test_a_place_is_bound_once_and_a_link_name_is_made_after_the_masks();
 	test_the_scan_finds_every_git_entry_a_workspace_holds();

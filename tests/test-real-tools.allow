@@ -14,6 +14,8 @@ tests/contain_support.py T1 1 bwrap run once with the namespaces the editor asks
 tests/test_ai_contain_credentials.py T1 1 prlimit around a nested pytest of the same file, started with the machine's environment (the inner row starts its editor through the owner)
 tests/test_ai_contain_d185_hooks_more.py T1 2 pgrep -x of the unique name of a copy of sleep the row's own hook made, read-only: it finds what the stopped hooks left running
 tests/test_ai_contain_d185_hooks_trust.py T1 1 pgrep -x of the unique name of a copy of sleep the row's own hook made, read-only: it finds what the stopped hooks left running
+tests/test_ai_contain_stage2.py T1 7 the sandbox helper under test, started the way the editor starts it (its channel a socket pair on its standard input, which the owner cannot give), the probe scripts of this tree it runs with and without it, and a stand-in sleep as the process to signal; no engine and no tool of the farm
+tests/test_ai_contain_floor.py T1 5 the sandbox helper under test and the mutated copies of it the row compiles (its channel a socket pair on its standard input, which the owner cannot give), the probe scripts of this tree it runs with and without it, a stand-in sleep as the process to signal or to leave alone, and git init in a scratch folder to make the repository the rows attack; no engine and no tool of the farm
 tests/test_ai_fix_build_quoting.py T1 1 sh -c with PATH "fakebin:/usr/bin:/bin"; no engine in /usr/bin here, other machines may differ (a later pass moves it onto run_tool)
 tests/test_ai_plan_live.py T1 1 runs the program the live row's own build made
 tests/test_debugger_command_length.py T1 1 runs a program the row compiled
