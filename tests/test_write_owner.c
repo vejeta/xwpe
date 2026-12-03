@@ -342,8 +342,46 @@ static void *keep(void *p)
  return(p);
 }
 
+/* Every window make_window built: each is ended through the window owner
+   at the end, so the block it holds its text in is returned the way a
+   closed window returns it. */
+#define WINDOWS_MAX 512             /* more than the rows ever make */
+static FENSTER *windows_made[WINDOWS_MAX];
+static int windows_made_n;
+
+/**
+ * note_window - Remember a window so the end of the run closes it.
+ * @f: a window made by make_window.
+ *
+ * What the user gains: the run proves that a window which is made and
+ * closed leaves nothing behind, so a leak in the owner's end is not
+ * hidden by a test that never closed its windows.
+ */
+static void note_window(FENSTER *f)
+{
+ if (windows_made_n == WINDOWS_MAX)
+ {
+  printf("FAIL: no room to remember a window a row made\n");
+  exit(2);
+ }
+ windows_made[windows_made_n++] = f;
+}
+
+/**
+ * end_windows - End every window the rows made, through the owner's drop.
+ *
+ * What the user gains: the same call a closing window makes frees the held
+ * block, so the leak check sees the product's own release.
+ */
+static void end_windows(void)
+{
+ while (windows_made_n > 0)
+  e_window_drop(windows_made[--windows_made_n]);
+}
+
 static void free_garbage(void)
 {
+ end_windows();
  while (garbage_n > 0)
   free(garbage[--garbage_n]);
  free(garbage);
@@ -360,6 +398,7 @@ static FENSTER *make_window(void)
 {
  FENSTER *f = keep(calloc(1, sizeof *f));
 
+ note_window(f);
  window_reads_nothing = 0;
  question_saw_xfsz_ignored = 0;
  question_changes_rows = NULL;
