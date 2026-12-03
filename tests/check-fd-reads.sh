@@ -337,6 +337,8 @@ aggregate() {
 # nm_net OBJECTLIST ALLOWTSV - rule R1, the second net: an object that imports
 # a read symbol has an allow line for its source.  Reads the imports of each
 # object through nm; the names are normalised as the source spells them.
+# The shared reader gives a fortified import under both its names, so each
+# read name is printed once.
 nm_read_names() {
   nm_undefined_names | awk '
     {
@@ -346,7 +348,7 @@ nm_read_names() {
       if (n ~ /^_[^_]/) sub(/^_/, "", n)
       if (n ~ /^__.*_chk$/) { sub(/^__/, "", n); sub(/_chk$/, "", n) }
       sub(/64$/, "", n)
-      if (n ~ /^(read|pread|readv|recv|recvfrom|recvmsg)$/) print n
+      if (n ~ /^(read|pread|readv|recv|recvfrom|recvmsg)$/ && !seen[n]++) print n
     }'
 }
 
