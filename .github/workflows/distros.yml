@@ -89,8 +89,8 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
         run: |
-          # Prepare rpmbuild directories
-          rpmdev-setuptree
+          # Prepare rpmbuild directories (rpmdevtools is not installed)
+          mkdir -p ~/rpmbuild/BUILD ~/rpmbuild/RPMS ~/rpmbuild/SOURCES ~/rpmbuild/SPECS ~/rpmbuild/SRPMS
           # Copy our spec
           cp contrib/distro-packaging/opensuse-xwpe.spec ~/rpmbuild/SPECS/
           # Create source tarball from checked-out tree (pointing at the tree, not a download)
@@ -158,6 +158,9 @@ jobs:
           # which the graphical build links.  A package the binhost lacks
           # with these flags is built from source, hence the longer limit.
           echo 'USE="X"' >> /etc/portage/make.conf
+          # pango needs freetype with harfbuzz, which stage3 leaves off.
+          mkdir -p /etc/portage/package.use
+          echo 'media-libs/freetype harfbuzz' >> /etc/portage/package.use/xwpe
           # Enable the official Gentoo binhost for dependencies (only xwpe compiled)
           echo 'FEATURES="getbinpkg binpkg-request-signature"' >> /etc/portage/make.conf
           echo 'PORTAGE_BINHOST="https://distfiles.gentoo.org/releases/amd64/binpackages/23.0/x86-64/"' >> /etc/portage/make.conf
@@ -278,8 +281,8 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
         run: |
-          # Prepare rpmbuild directories
-          rpmdev-setuptree
+          # Prepare rpmbuild directories (rpmdevtools is not installed)
+          mkdir -p ~/rpmbuild/BUILD ~/rpmbuild/RPMS ~/rpmbuild/SOURCES ~/rpmbuild/SPECS ~/rpmbuild/SRPMS
           # Copy our spec (Fedora uses the same spec unless it needs changes)
           cp contrib/distro-packaging/opensuse-xwpe.spec ~/rpmbuild/SPECS/xwpe.spec
           # Create source tarball from checked-out tree
@@ -372,9 +375,9 @@ jobs:
           cd /build
           # Create source tarball from checked-out tree
           git -C "$GITHUB_WORKSPACE" archive --prefix=xwpe-${VERSION}/ -o /build/xwpe-${VERSION}.tar.gz HEAD
-          # Update sha256sums in PKGBUILD using Python (no sed)
-          SHA256=$(sha256sum /build/xwpe-${VERSION}.tar.gz | cut -d' ' -f1)
-          python3 -c 'import re; txt=open("PKGBUILD").read(); txt=re.sub(r"sha256sums=\(.*\)", "sha256sums=(' + SHA256 + ')", txt); open("PKGBUILD","w").write(txt)'
+          # The PKGBUILD's sha256sums is SKIP: the tarball is made here from
+          # the checked-out tree, so a sum would prove nothing.
+          chown -R builder:builder /build
           # Build as non-root user
           sudo -u builder makepkg -s --noconfirm
 
