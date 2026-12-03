@@ -9401,16 +9401,23 @@ QUIET_SYNC_GDB_PROG = (
     "{\n"
     "  long n = 0;\n"
     "  for (;;) {\n"
-    "    sleep(30);\n"
+    "    pause();\n"
     "    n++;\n"
     "  }\n"
     "}\n"
 )
+# No clock of the program's own decides how long the window is quiet: the C
+# program waits in pause(), for a signal that never comes, and stops inside
+# libc where gdb has no source line to show; a gate line there would be a
+# long source line the interrupt's stop redraws, which the byte bound below
+# does not allow for.  The Python program waits on an event nobody sets, which
+# an interrupt does not end (signal.pause() would return and reach the line
+# the row toggles).
 QUIET_SYNC_PY_PROG = (
-    "import time\n"
+    "import threading\n"
     "n = 0\n"
     "while True:\n"
-    "    time.sleep(30)\n"
+    "    threading.Event().wait()\n"
     "    n += 1\n"
 )
 # the breakpoint the program first stops on, the line toggled while it runs
@@ -12352,16 +12359,16 @@ def test_pdb_esc_during_a_second_settle_round_keeps_answers_in_step(
 
 # pdb's "clear file:line" takes every breakpoint off the line, so Go to
 # cursor's own breakpoint and one of the user's on the same line must not
-# take each other away.  The script sleeps on its way to the cursor's line,
-# with room to toggle the user's breakpoint while it runs.
-PY_CURSOR_SLEEP_S = 6
+# take each other away.  The script waits at a gate (tests/program_gate.py)
+# on its way to the cursor's line, with room to toggle the user's breakpoint
+# while it runs; the row lets each pass go when it has done so.
 PY_CURSOR_LOOP_PROG = (
-    "import time\n"
+    "import os, time\n"
     "n = 0\n"
     "while n < 3:\n"
-    "    time.sleep(%d)\n"
+    "    " + program_gate.MARKER + "\n"
     "    n += 1\n"
-    "print('END', n)\n" % PY_CURSOR_SLEEP_S
+    "print('END', n)\n"
 )
 PY_CURSOR_START_LINE = 2
 PY_CURSOR_LINE = 5
@@ -12373,13 +12380,17 @@ def test_pdb_go_to_cursor_leaves_the_users_breakpoint_on_its_line(tmp_path):
     his own while the program runs.  At the stop Go to cursor's breakpoint
     goes, the user's stays: the next pass stops on that line again."""
     _need("python3")
-    with WpeSession(str(tmp_path), PY_CURSOR_LOOP_PROG, filename="p.py",
-                    wait=1.5) as w:
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill(PY_CURSOR_LOOP_PROG, "py"),
+                    filename="p.py", wait=1.5) as w:
         _stop_on_a_breakpoint_at(w, PY_CURSOR_START_LINE, START_TIMEOUT_S)
         _go_to_line(w, PY_CURSOR_LINE)
         w.key(F4, delay=0.8)
+        assert gate.arrived(w, 1), \
+            "the program should be held at its first pass:\n%s" % _screen(w)
         w.key(CTRL_G, "b", delay=0.8)
         assert PY_CURSOR_LINE in _breakpoint_lines(w), _screen(w)
+        gate.open(1)
         assert _wait_for(w, lambda: _mark_line(w) == PY_CURSOR_LINE,
                          LIVE_STOP_TIMEOUT_S), \
             "Go to cursor should stop on line %d (mark on %s):\n%s" \
@@ -12387,6 +12398,7 @@ def test_pdb_go_to_cursor_leaves_the_users_breakpoint_on_its_line(tmp_path):
         w.key(CTRL_G, "r", delay=0.5)
         assert _wait_for(w, lambda: _mark_line(w) is None, STEP_TIMEOUT_S), \
             "Ctrl-G R should run on:\n%s" % _screen(w)
+        gate.open(2)
         assert _wait_for(w, lambda: _mark_line(w) == PY_CURSOR_LINE,
                          LIVE_STOP_TIMEOUT_S), \
             "the user's breakpoint on line %d should stop the next pass " \
@@ -12398,14 +12410,18 @@ def test_pdb_users_breakpoint_off_keeps_go_to_cursors_on_its_line(tmp_path):
     """While Go to cursor runs, the user sets a breakpoint on the cursor's
     line and takes it off again: Go to cursor still stops there."""
     _need("python3")
-    with WpeSession(str(tmp_path), PY_CURSOR_LOOP_PROG, filename="p.py",
-                    wait=1.5) as w:
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path), gate.fill(PY_CURSOR_LOOP_PROG, "py"),
+                    filename="p.py", wait=1.5) as w:
         _stop_on_a_breakpoint_at(w, PY_CURSOR_START_LINE, START_TIMEOUT_S)
         _go_to_line(w, PY_CURSOR_LINE)
         w.key(F4, delay=0.8)
+        assert gate.arrived(w, 1), \
+            "the program should be held at its first pass:\n%s" % _screen(w)
         w.key(CTRL_G, "b", delay=0.8)
         w.key(CTRL_G, "b", delay=0.8)
         assert PY_CURSOR_LINE not in _breakpoint_lines(w), _screen(w)
+        gate.open(1)
         assert _wait_for(w, lambda: _mark_line(w) == PY_CURSOR_LINE,
                          LIVE_STOP_TIMEOUT_S), \
             "Go to cursor should still stop on line %d (mark on %s):\n%s" \
@@ -12774,22 +12790,22 @@ def test_jdb_breakpoint_given_up_is_not_set_twice(tmp_path):
         _quit_and_see_the_session_gone(w)
 
 
-# A program that sleeps on its way to a breakpoint: Pause pressed meanwhile
-# sends jdb "suspend", which the stand-in holds until the program has
-# stopped on the breakpoint by itself, so the suspend meets jdb at that
-# stop, as when the breakpoint wins the race against a Pause.
-JDB_PAUSE_RACE_SLEEP_MS = 3000
+# A program that waits at a gate (tests/program_gate.py) on its way to a
+# breakpoint: Pause pressed meanwhile sends jdb "suspend", which the stand-in
+# holds until the row lets the program go and it has stopped on the
+# breakpoint by itself, so the suspend meets jdb at that stop, as when the
+# breakpoint wins the race against a Pause.
 JDB_PAUSE_RACE_PROG = (
     "public class P {\n"
     "    public static void main(String[] a) throws Exception {\n"
     "        int x = 7;\n"
-    "        Thread.sleep(%d);\n"
+    + program_gate.MARKER + "\n"
     "        x = x + 1;\n"
     "        System.out.println(\"X \" + x);\n"
     "    }\n"
-    "}\n" % JDB_PAUSE_RACE_SLEEP_MS
+    "}\n"
 )
-JDB_PAUSE_RACE_FIRST_LINE = 4     # Thread.sleep(...);  x is 7
+JDB_PAUSE_RACE_FIRST_LINE = 4     # the gate line;  x is 7
 JDB_PAUSE_RACE_STOP_LINE = 5      # x = x + 1;  reached after the sleep
 JDB_PAUSE_RACE_X = 7
 JDB_SUSPEND_ASKED = "suspend"     # jdb's command for Pause
@@ -12803,8 +12819,10 @@ def test_jdb_pause_that_meets_a_stop_is_taken_back(tmp_path):
     commands: the watch shows its own value, not jdb's words on the
     suspend."""
     _need("jdb", "javac")
-    with WpeSession(str(tmp_path), JDB_PAUSE_RACE_PROG, filename="P.java",
-                    wait=1.5,
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path),
+                    gate.fill(JDB_PAUSE_RACE_PROG, "java", fixed_pass=1),
+                    filename="P.java", wait=1.5,
                     env_extra=_jdb_stub_env(JDB_SUSPEND_ASKED)) as w:
         _stop_java_on(w, JDB_PAUSE_RACE_FIRST_LINE)
         _add_watch(w, JDB_WATCH)
@@ -12816,6 +12834,7 @@ def test_jdb_pause_that_meets_a_stop_is_taken_back(tmp_path):
         w.key(CTRL_G, "r", delay=0.5)
         w.key(*CTRL_G_I, delay=0.3)
         _jdb_stub_holds(w, tmp_path, JDB_SUSPEND_ASKED)
+        gate.open(1)
         assert _wait_for(w, lambda: _mark_line(w) == JDB_PAUSE_RACE_STOP_LINE,
                          LIVE_STOP_TIMEOUT_S), \
             "the program should stop on line %d (mark on %s):\n%s" \
@@ -12980,8 +12999,10 @@ def test_jdb_continue_after_a_pause_that_met_a_stop_runs_on(tmp_path):
     then lets the program run to its end, instead of leaving it held while
     the editor says it runs."""
     _need("jdb", "javac")
-    with WpeSession(str(tmp_path), JDB_PAUSE_RACE_PROG, filename="P.java",
-                    wait=1.5,
+    gate = program_gate.ProgramGate(tmp_path)
+    with WpeSession(str(tmp_path),
+                    gate.fill(JDB_PAUSE_RACE_PROG, "java", fixed_pass=1),
+                    filename="P.java", wait=1.5,
                     env_extra=_jdb_stub_env(JDB_SUSPEND_ASKED)) as w:
         _stop_java_on(w, JDB_PAUSE_RACE_FIRST_LINE)
         _source_window_on_top(w)
@@ -12990,6 +13011,7 @@ def test_jdb_continue_after_a_pause_that_met_a_stop_runs_on(tmp_path):
         w.key(CTRL_G, "r", delay=0.5)
         w.key(*CTRL_G_I, delay=0.3)
         _jdb_stub_holds(w, tmp_path, JDB_SUSPEND_ASKED)
+        gate.open(1)
         assert _wait_for(w, lambda: _mark_line(w) == JDB_PAUSE_RACE_STOP_LINE,
                          LIVE_STOP_TIMEOUT_S), \
             "the program should stop on line %d (mark on %s):\n%s" \

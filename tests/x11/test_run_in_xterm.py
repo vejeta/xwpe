@@ -13,8 +13,10 @@ from host_tools import needs
 
 from conftest import _sleep, changed_pixels, xtool_env
 
-SCRIPT_SECONDS = 14
-SCRIPT = "#!/bin/sh\nsleep %d\n" % SCRIPT_SECONDS
+# The script stays at a gate line (tests/program_gate.py) the row never
+# opens; the fixture fills it in and ends it when the row is over.
+STAY_MARKER = "@@STAY@@"
+SCRIPT = "#!/bin/sh\n" + STAY_MARKER + "\n"
 XTERM_UP_S = 2.5
 REPAINT_S = 2.0
 XTERM_CLASS = "XTerm"
@@ -44,6 +46,7 @@ def _hide_the_xterm():
 
 @needs("xterm")
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": SCRIPT,
+                                   "XWPE_TEST_GATE": "sh",
                                    "XWPE_TEST_FILE": "t.sh"}],
                          indirect=True)
 # @scenario SC-debug-86

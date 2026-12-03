@@ -114,7 +114,7 @@ tests/test_debug_prefix_after_end.py WS=2
 tests/test_debugger_chain_outcome.py WD=1
 tests/test_debugger_dies_with_editor.py WD=1 WS=3
 tests/test_debugger_ends.py WS=5
-tests/test_debugger_integration.py WD=9 WE=2 WF=15 WS=12
+tests/test_debugger_integration.py WD=9 WE=2 WF=11 WS=12
 tests/test_debugger_watchdog.py WE=2 WS=12
 tests/test_describe_children.py WS=3
 tests/test_empty_desktop.py WS=3
@@ -202,7 +202,6 @@ tests/wayland/test_surface_bound.py WE=1 WS=6
 tests/x11/conftest.py WS=1
 tests/x11/test_ai_options.py WS=3
 tests/x11/test_ai_resize.py WS=3
-tests/x11/test_box_layout.py WF=1
 tests/x11/test_breakpoint_hollow.py WS=2
 tests/x11/test_child_exec.py WS=2
 tests/x11/test_clipboard.py WS=11
@@ -233,7 +232,6 @@ tests/x11/test_palette_display.py WS=2
 tests/x11/test_popup_close_button.py WS=1
 tests/x11/test_program_name.py WS=2
 tests/x11/test_resize.py WS=4
-tests/x11/test_run_in_xterm.py WF=1
 tests/x11/test_run_typing.py WS=2
 tests/x11/test_screen_owner.py WS=2
 tests/x11/test_screen_owner_callbacks.py WS=2

@@ -31,8 +31,11 @@ SMALL_W, SMALL_H = 800, 560
 DROPDOWN_SMALL_W = 560
 CELL_W, CELL_H = 8, 17
 SETTLE_S = 1.5
-SCRIPT_SECONDS = 6
-SCRIPT = "#!/bin/sh\nsleep %d\n" % SCRIPT_SECONDS
+# The script holds at a gate line (tests/program_gate.py) until the row opens
+# pass 1, then ends and asks for Return; the fixture fills the line in.
+GATE_MARKER = "@@GATE@@"
+SCRIPT = "#!/bin/sh\n" + GATE_MARKER + "\n"
+SCRIPT_PASS = 1
 XTERM_UP_S = 2.5
 
 
@@ -61,6 +64,14 @@ def _let_the_window_be_sized(xwpe):
     _xdo("windowmap", "--sync", xwpe.win)
     _sleep(SETTLE_S)
     xwpe.focus()
+
+
+def _let_the_script_end(xwpe):
+    """Open the pass the script holds at and wait until it has gone through,
+    so the row goes on when the script has ended and not after a guess of
+    how long it takes."""
+    xwpe.gate.open(SCRIPT_PASS)
+    assert xwpe.gate.seen(SCRIPT_PASS), "the script never left its gate"
 
 
 def _answer_the_xterm():
@@ -121,6 +132,7 @@ def test_a_window_closed_after_a_resize_leaves_the_desk_drawn_afresh(xwpe):
 
 @needs("xterm")
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": SCRIPT,
+                                   "XWPE_TEST_GATE": "sh",
                                    "XWPE_TEST_FILE": "t.sh"}],
                          indirect=True)
 # @scenario SC-box-06
@@ -141,7 +153,7 @@ def test_a_command_window_does_not_bring_back_the_old_screen(xwpe):
         xwpe.key("ctrl+F9", delay=0.5)
         _sleep(XTERM_UP_S)
         _size(xwpe, SMALL_W, SMALL_H)
-        _sleep(SCRIPT_SECONDS)                    # the script ends, then asks for Return
+        _let_the_script_end(xwpe)                 # it ends, then asks for Return
         _answer_the_xterm()
         _sleep(SETTLE_S)
         assert xwpe.proc.poll() is None, "xwpe died after the command"
@@ -157,6 +169,7 @@ def test_a_command_window_does_not_bring_back_the_old_screen(xwpe):
 @needs("xterm")
 @pytest.mark.parametrize("how", ["ctrl+F9", "the Run menu"])
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": SCRIPT,
+                                   "XWPE_TEST_GATE": "sh",
                                    "XWPE_TEST_FILE": "t.sh"}],
                          indirect=True)
 # @scenario SC-box-06
@@ -182,7 +195,7 @@ def test_growing_the_window_while_a_command_runs_leaves_the_desk_afresh(
             xwpe.menu("r", "r")
         _sleep(XTERM_UP_S)
         _size(xwpe, FULL_W, FULL_H)
-        _sleep(SCRIPT_SECONDS)
+        _let_the_script_end(xwpe)
         _answer_the_xterm()
         xwpe.focus()
         _sleep(SETTLE_S)
