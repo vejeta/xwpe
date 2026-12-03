@@ -1539,6 +1539,146 @@
    "layer": "c-unit",
    "test": "test_ai_tool_step",
    "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-108",
+   "requirement": "The permission dial",
+   "layer": "ncurses",
+   "test": "tests/test_ai_approval_in_view.py::test_keys_typed_ahead_do_not_push_the_question_out_before_y",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-108",
+   "requirement": "The permission dial",
+   "layer": "ncurses",
+   "test": "tests/test_ai_approval_in_view.py::test_a_wide_character_command_is_counted_by_columns",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-108",
+   "requirement": "The permission dial",
+   "layer": "ncurses",
+   "test": "tests/test_ai_approval_in_view.py::test_a_resize_that_pushes_the_question_out_ends_it_unanswered",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-108",
+   "requirement": "The permission dial",
+   "layer": "ncurses",
+   "test": "tests/test_ai_approval_in_view.py::test_a_browsed_chat_pane_is_brought_back_to_a_question",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-108",
+   "requirement": "The permission dial",
+   "layer": "ncurses",
+   "test": "tests/test_ai_approval_in_view.py::test_a_command_holding_the_question_words_is_not_taken_for_the_question",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-108",
+   "requirement": "The permission dial",
+   "layer": "ncurses",
+   "test": "tests/test_ai_approval_in_view.py::test_a_two_byte_character_command_is_asked_whole_and_runs",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-108",
+   "requirement": "The permission dial",
+   "layer": "ncurses",
+   "test": "tests/test_ai_approval_in_view.py::test_a_wide_character_command_that_fits_is_drawn_whole",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-108",
+   "requirement": "The permission dial",
+   "layer": "ncurses",
+   "test": "tests/test_ai_approval_in_view.py::test_a_pane_made_narrower_and_wider_again_still_shows_the_question",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-108",
+   "requirement": "The permission dial",
+   "layer": "ncurses",
+   "test": "tests/test_ai_approval_in_view.py::test_combining_marks_in_a_command_are_written_out_in_the_question",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-108",
+   "requirement": "The permission dial",
+   "layer": "ncurses",
+   "test": "tests/test_ai_approval_in_view.py::test_text_in_a_script_of_long_characters_keeps_its_rows_across_a_resize",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-108",
+   "requirement": "The permission dial",
+   "layer": "ncurses",
+   "test": "tests/test_ai_approval_in_view.py::test_a_streamed_row_of_wide_characters_never_ends_inside_one",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-109",
+   "requirement": "The permission dial",
+   "layer": "ncurses",
+   "test": "tests/test_ai_approval_whole.py::test_a_command_that_fits_the_pane_is_asked_and_runs_on_y",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-109",
+   "requirement": "The permission dial",
+   "layer": "ncurses",
+   "test": "tests/test_ai_approval_whole.py::test_a_command_starting_above_the_pane_is_refused_and_nothing_runs",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-109",
+   "requirement": "The permission dial",
+   "layer": "ncurses",
+   "test": "tests/test_ai_approval_whole.py::test_a_tail_the_question_hid_is_not_run_by_y",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-109",
+   "requirement": "The permission dial",
+   "layer": "ncurses",
+   "test": "tests/test_ai_approval_whole.py::test_a_refused_command_does_not_wait_for_a_key",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-109",
+   "requirement": "The permission dial",
+   "layer": "ncurses",
+   "test": "tests/test_ai_approval_whole.py::test_a_write_under_ask_still_shows_its_box_not_the_refusal",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-110",
+   "requirement": "The permission dial",
+   "layer": "x11",
+   "test": "tests/x11/test_ai_approval_in_view.py::test_a_command_runs_only_when_its_question_was_whole",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-110",
+   "requirement": "The permission dial",
+   "layer": "x11",
+   "test": "tests/x11/test_ai_approval_in_view.py::test_a_size_fills_the_pane_exactly",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-110",
+   "requirement": "The permission dial",
+   "layer": "wayland",
+   "test": "tests/wayland/test_ai_approval_in_view.py::test_a_command_runs_only_when_its_question_was_whole",
+   "status": "new"
+  },
+  {
+   "id": "SC-ai-agent-110",
+   "requirement": "The permission dial",
+   "layer": "wayland",
+   "test": "tests/wayland/test_ai_approval_in_view.py::test_a_size_fills_the_pane_exactly",
+   "status": "new"
   }
  ]
 }
