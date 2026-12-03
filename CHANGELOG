@@ -786,6 +786,18 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* XWPE_BACKEND=wayland is now an order.  When the graphical xwpe is started
+  with it and no Wayland compositor can be reached (or xwpe was built
+  without the Wayland backend), it says so on the error output -- "xwpe:
+  XWPE_BACKEND=wayland but no Wayland compositor is reachable; unset it or
+  set XWPE_BACKEND=auto" -- and ends with a failure status, instead of
+  opening a window on the X display as before (the 1.6.8 note below that
+  promised a window in every case no longer holds for this setting).  With
+  the variable unset, "auto" or "x11" nothing changes.  With XWPE_UI_TRACE
+  set, the Wayland editor also writes "wl configure WxH" and "wl keymap N"
+  lines, and a debugger stop that is shown writes "stop shown line N", for
+  scripts that need to wait for those events.
+
 * What a program leaves running when it ends is now decided by who chose the
   program, and said.  A command the assistant ran that ends by itself and
   leaves a job in the background (`server &`) used to leave it running for

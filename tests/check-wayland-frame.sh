@@ -152,7 +152,7 @@ scan() {
       return (name == "xdg_surface_configure" || name == "xdg_toplevel_configure")
     }
     function allowed_in_listener(id) {
-      return (id == "wpe_wlframe_note_configure" || id == "wpe_wlframe_note_toplevel" || id == "if" || id == "while" || id == "for" || id == "return" || id == "sizeof" || id == "switch")
+      return (id == "wpe_wlframe_note_configure" || id == "wpe_wlframe_note_toplevel" || id == "wpe_ui_trace" || id == "if" || id == "while" || id == "for" || id == "return" || id == "sizeof" || id == "switch")
     }
     function address_of(at,   j) {
       j = at - 1

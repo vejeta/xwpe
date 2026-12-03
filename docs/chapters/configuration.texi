@@ -730,6 +730,30 @@ xwpe*color1: #000000
 
 Apply with @command{xrdb -merge ~/.Xresources} before starting xwpe.
 
+@section Choosing the graphical backend
+
+@cindex backend, graphical
+@cindex Wayland, forcing the backend
+@vindex XWPE_BACKEND
+The graphical binaries choose between the native Wayland backend and X11
+when they start.  The environment variable @env{XWPE_BACKEND} overrides the
+choice:
+
+@table @code
+@item x11
+Always use X11 (XWayland on a Wayland desktop).
+@item wayland
+Always use the native Wayland backend.  If no compositor can be reached,
+or xwpe was built without the Wayland backend, xwpe prints
+@samp{XWPE_BACKEND=wayland but no Wayland compositor is reachable} on the
+error output and ends with a failure status.  It never opens a window on
+an X display instead, so a session or a test that names Wayland is never
+silently moved to another display server.
+@item auto
+Unset, empty or any other value: use Wayland when @env{WAYLAND_DISPLAY} is
+set and fall back to X11 if no compositor answers.
+@end table
+
 @section Font recommendations
 
 @cindex fonts

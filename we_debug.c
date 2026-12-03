@@ -18485,6 +18485,21 @@ static void e_d_say_source_refused(FENSTER *f, const char *file, const WpeReadOu
 }
 
 /**
+ * e_d_stop_shown_trace - Say in $XWPE_UI_TRACE that a stop is on the screen.
+ * @line: the source line of the stop; @asked: who asked for the source.
+ *
+ * Writes "stop shown line N" only for a stop of the program, not for a
+ * source the user picked, so a test waits for the stop to be drawn instead
+ * of sleeping a fixed time.
+ */
+static void e_d_stop_shown_trace(int line, int asked)
+{
+ if (asked != E_D_SOURCE_STOP)
+  return;
+ wpe_ui_trace("stop shown line %d", line);
+}
+
+/**
  * e_d_show_source - Show a source line of the program: the window of the
  * file on top, the cursor and the debugger's mark on the line.
  * @file, @line: the place; @f: the window the command came from;
@@ -18548,6 +18563,7 @@ static int e_d_show_source(char *file, int line, FENSTER *f, int asked)
  e_schirm(f, 1);
  e_cursor(f, 1);
  e_d_show_stop_position(f);
+ e_d_stop_shown_trace(line, asked);
  e_d_pty_flush_to_messages(f);
  e_raise_editor();
  return(0);

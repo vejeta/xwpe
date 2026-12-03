@@ -7,6 +7,12 @@ run directly on a Wayland compositor (wl_surface + xdg-shell, wl_shm buffers,
 wl_keyboard / wl_pointer via xkbcommon, wl_data_device clipboard) with no X
 server and no XWayland.  It is selected automatically when WAYLAND_DISPLAY is
 set; force the X11 path with `xwpe -display :0` or an unset WAYLAND_DISPLAY.
+XWPE_BACKEND=wayland forces the native path: with no compositor reachable
+xwpe prints why and exits non-zero instead of opening an X11 window, so a
+test that names Wayland never runs on another backend.  XWPE_BACKEND=x11
+forces X11; unset or "auto" choose from WAYLAND_DISPLAY and fall back.  With
+XWPE_UI_TRACE set the editor writes "wl configure WxH", "wl keymap N" and
+"stop shown line N" to that file, events a test can wait for.
 
 This file covers how the backend is tested: what the automated suite checks,
 and the short manual checklist for the things a headless runner cannot.

@@ -100,7 +100,8 @@ on a plain console, or in any terminal emulator.
   [docs/AI.md](docs/AI.md).
 - **Mouse** everywhere &mdash; terminal emulators (xterm protocol), the bare
   Linux console (GPM), X11, and a **native Wayland** backend (`wl_surface`,
-  auto-detected from `WAYLAND_DISPLAY`; falls back to XWayland when needed).
+  auto-detected from `WAYLAND_DISPLAY`; falls back to XWayland when needed,
+  unless `XWPE_BACKEND=wayland` demands it, which then fails with a message).
 
 <p align="center">
   <img src="docs/demos/gifs/c/tour.gif" width="760" alt="A tour of xwpe's LSP features on a C/C++ file via clangd: hover shows the signature, Alt-Q Y reveals inferred inlay-hint types, Alt-Q U highlights every use of the symbol, references list in Messages, the file outline pops up, and Alt-Q N renames a symbol across the whole file -- then Ctrl-U undoes the entire refactor.">

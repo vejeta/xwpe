@@ -200,7 +200,8 @@ int e_palette_rgb_unknown(int idx, unsigned char rgb[3])
    exposes WAYLAND_DISPLAY, otherwise X11.  X11 also covers XWayland, so the
    user running `xwpe` on any desktop gets a window with no flag.  Console mode
    (`wpe`) never reaches here.  When xwpe was built without the Wayland backend
-   this always returns X11, so a forced "wayland" still opens via XWayland. */
+   this always returns X11; a forced "wayland" is then refused by
+   e_gfx_start_x11(), never answered with a window on another display. */
 static WpeGfxBackend e_pick_gfx_backend(void)
 {
 #ifdef HAVE_WAYLAND
@@ -215,6 +216,49 @@ static WpeGfxBackend e_pick_gfx_backend(void)
   return WPE_GFX_WAYLAND;
 #endif
  return WPE_GFX_X11;
+}
+
+#define E_BACKEND_ENV "XWPE_BACKEND"
+#define E_BACKEND_WAYLAND "wayland"
+#define E_BACKEND_WAYLAND_REFUSED \
+ "xwpe: XWPE_BACKEND=wayland but no Wayland compositor is reachable; " \
+ "unset it or set XWPE_BACKEND=auto\n"
+
+/**
+ * e_gfx_wayland_forced - Tell whether the user insisted on the Wayland backend.
+ *
+ * True only when XWPE_BACKEND is exactly "wayland".  Unset, "auto", "x11" and
+ * anything else keep the automatic choice.  The user benefits because a
+ * session or a test that names Wayland is never silently moved to another
+ * display server.
+ */
+static int e_gfx_wayland_forced(void)
+{
+ const char *force = getenv(E_BACKEND_ENV);
+
+ return force != NULL && !strcmp(force, E_BACKEND_WAYLAND);
+}
+
+/**
+ * e_gfx_start_x11 - Open the X11 window, unless Wayland was demanded.
+ * @argc: argument count of the editor
+ * @argv: arguments of the editor
+ *
+ * The one place a graphical start falls to X11.  When XWPE_BACKEND=wayland
+ * the Wayland start failed (no compositor, or a build without it), so the
+ * editor says so on stderr and ends with a non-zero status instead of
+ * opening a window on whatever X display is around.  Otherwise it starts X11
+ * as before, which is also the path XWayland sessions use.
+ */
+static void e_gfx_start_x11(int *argc, char **argv)
+{
+ if (e_gfx_wayland_forced())
+ {
+  fputs(E_BACKEND_WAYLAND_REFUSED, stderr);
+  exit(EXIT_FAILURE);
+ }
+ e_gfx_backend = WPE_GFX_X11;
+ WpeXtermInit(argc, argv);
 }
 #endif /* !NO_XWINDOWS */
 
@@ -490,16 +534,14 @@ int e_ini_unix(int *argc, char **argv)
   /* Native Wayland first; if no compositor is reachable (or the native
      backend is not yet up for this build), WpeWaylandInit() returns non-zero
      and we fall back to X11 -- which transparently uses XWayland on a Wayland
-     session -- so `xwpe` always opens a window. */
+     session -- unless XWPE_BACKEND=wayland demanded it, which ends the start
+     with an error (e_gfx_start_x11). */
   if (e_gfx_backend == WPE_GFX_WAYLAND && WpeWaylandInit(argc, argv) == 0)
    ;
   else
-  {
-   e_gfx_backend = WPE_GFX_X11;
-   WpeXtermInit(argc, argv);
-  }
+   e_gfx_start_x11(argc, argv);
 #else
-  WpeXtermInit(argc, argv);
+  e_gfx_start_x11(argc, argv);
 #endif
  }
  else

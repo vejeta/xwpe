@@ -14,7 +14,9 @@
  * compositor, wl_shm, xdg-shell toplevel) and paints a frame.  The renderer
  * (we_render_wayland.c) and the keyboard/pointer pumps arrive next; until the
  * native surface is interactive, WpeWaylandInit() returns non-zero so the
- * caller falls back to the X11/XWayland backend and `xwpe` stays fully usable.
+ * caller falls back to the X11/XWayland backend and `xwpe` stays fully usable,
+ * unless the user forced XWPE_BACKEND=wayland: then the start is refused
+ * with the reason (we_unix.c, e_gfx_start_x11).
  */
 
 #ifdef HAVE_WAYLAND
@@ -45,6 +47,7 @@
 #include "we_layout.h"
 #include "we_clip.h"        /* e_clip_os_set / e_clip_os_get function pointers */
 #include "we_trace.h"
+#include "we_paint.h"       /* wpe_ui_trace */
 #include "we_keymap.h"      /* the key table: keysyms to editor keys */
 
 extern int e_codepoint_to_utf8(int cp, unsigned char *out);  /* we_edit.c */
@@ -358,6 +361,7 @@ static void xdg_toplevel_configure(void *data, struct xdg_toplevel *tl,
                                    int32_t w, int32_t h, struct wl_array *states)
 {
  (void)data; (void)tl;
+ wpe_ui_trace("wl configure %dx%d", (int)w, (int)h);
  wpe_wlframe_note_toplevel(w, h, states);
 }
 static void xdg_toplevel_close(void *data, struct xdg_toplevel *tl)
@@ -711,6 +715,22 @@ static void wl_repeat_fire(int fd, void *data)
  wl_key_push(g_repeat_code, g_repeat_was_char);
 }
 
+/* How many keymaps the compositor has sent this run, for the trace. */
+static int g_wl_keymaps_seen;
+
+/**
+ * wl_keymap_trace - Say in $XWPE_UI_TRACE that a keymap arrived.
+ *
+ * Writes "wl keymap <n>", n counting the keymaps of this run, so a test that
+ * changed the compositor's layout waits for the count to rise before it types
+ * instead of sleeping.
+ */
+static void wl_keymap_trace(void)
+{
+ g_wl_keymaps_seen++;
+ wpe_ui_trace("wl keymap %d", g_wl_keymaps_seen);
+}
+
 static void kbd_keymap(void *data, struct wl_keyboard *kbd, uint32_t format,
                        int fd, uint32_t size)
 {
@@ -729,6 +749,7 @@ static void kbd_keymap(void *data, struct wl_keyboard *kbd, uint32_t format,
  close(fd);
  if (WpeWl.xkb_keymap)
   WpeWl.xkb_state = xkb_state_new(WpeWl.xkb_keymap);
+ wl_keymap_trace();
 }
 
 static void kbd_enter(void *data, struct wl_keyboard *kbd, uint32_t serial,
@@ -2189,7 +2210,8 @@ static void wl_keytest(void)
 /* WpeWaylandInit - entry point from we_unix.c.  Returns 0 once the native
    surface drives the editor, non-zero to fall back to X11/XWayland.
    During bring-up the native editor path is gated behind XWPE_WL_NATIVE and
-   the rest falls back, so `xwpe` always opens a window. */
+   the rest falls back, so `xwpe` opens a window unless XWPE_BACKEND=wayland
+   was forced, which refuses the start instead of falling back. */
 int WpeWaylandInit(int *argc, char **argv)
 {
  const char *selftest;
