@@ -209,6 +209,16 @@ jobs:
             tests/test_fmt_sites.py tests/test_ai_formatted_requests.py \
             tests/test_debugger_command_length.py
 
+      - name: make check under the sanitizers (every C unit, leaks on)
+        # Every unit of make check, built with AddressSanitizer and UBSan and
+        # run with leak detection on, in a copy of the sources (.asan-check).
+        # Allowed to fail until the leaks it reports (held_make in
+        # we_winkind.c from the window units, see the step log) are fixed;
+        # then remove continue-on-error so a new leak fails the job.
+        continue-on-error: true
+        timeout-minutes: 40
+        run: tests/run-tests.sh --asan-check
+
       - name: Set up the pytest venv
         run: sh tests/ci-venv.sh
 

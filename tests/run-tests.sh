@@ -48,6 +48,9 @@ cd "$top"
 # sharing the tree then fails for a reason that has nothing to do with the code
 # under test.
 asan_src="$top/.asan-build"
+# asan_skip - the paths the copy leaves out.  The binary build needs no tests;
+# the full check run (--asan-check) needs them, so it empties the tests part.
+asan_skip='^(tests/|docs/demos/)'
 
 # asan_tree_configure_args - the configure options this tree was configured
 # with.  The sanitizer binary carries the same features as the tree it tests,
@@ -72,7 +75,7 @@ asan_dir_configure_args() {
 asan_source_list() {
   if git -C "$top" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     git -C "$top" ls-files -c -o --exclude-standard |
-      grep -v -E '^(tests/|docs/demos/)'
+      grep -v -E "$asan_skip"
     return
   fi
   # An unpacked release tarball has no git: list what configure and make read
@@ -155,6 +158,39 @@ build_asan_binary() {
   ln -sfn we-asan "$top/xwpe-asan" # and the graphical rows need the graphical name
 }
 
+# asan_check - run the whole of `make check` (every C unit and every check
+# script) on a build made with AddressSanitizer and UBSan, leak detection on,
+# in .asan-check, a copy of the sources that is not this tree: this tree is
+# configured in place, which a separate build folder cannot be, and the
+# default build stays untouched.  A leak, an overflow or undefined behaviour in
+# any unit fails that unit instead of passing unseen; UB is made fatal because
+# the default only prints it and the unit still passes.  -k so one failing
+# unit does not hide the rest; the failures are listed in test-suite.log.
+asan_check() {
+  # The copy lives outside this repository: a build folder inside a git work
+  # tree makes the assistant's git-work rule (test_ai_contain) and the shell
+  # folder owner's checks see a different surrounding than a real build has.
+  # XWPE_ASAN_CHECK_DIR keeps it between runs for an incremental rebuild.
+  if [ -n "${XWPE_ASAN_CHECK_DIR:-}" ]; then
+    asan_src="$XWPE_ASAN_CHECK_DIR"
+  else
+    asan_src=$(mktemp -d "${TMPDIR:-/tmp}/xwpe-asan-check.XXXXXX") # workdir: a build folder is kept for its logs, this is no check script
+  fi
+  echo "== build folder: $asan_src =="
+  asan_skip='^docs/demos/'
+  echo "== make check under AddressSanitizer and UBSan (leaks on) =="
+  asan_copy_sources
+  asan_bootstrap || { echo "run-tests.sh: asan_bootstrap failed" >&2; return 1; }
+  asan_configure || { echo "run-tests.sh: asan_configure failed" >&2; return 1; }
+  (cd "$asan_src" &&
+   ASAN_OPTIONS="detect_leaks=1:abort_on_error=0" \
+   UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1" \
+   XWPE_UNDER_SANITIZER=1 \
+   make -k check \
+     CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer" \
+     LDFLAGS="-fsanitize=address,undefined")
+}
+
 # asan_run_unit NAME CFLAGS LIBS SOURCES... - build one C unit with
 # AddressSanitizer and UBSan and run it.  The units that write text into
 # storage hold guard bytes after every storage, so a plain build already fails
@@ -187,6 +223,7 @@ mode=functional
 case "${1:-}" in
   ""|--functional) mode=functional ;;
   --asan-units)    mode=asan-units ;;
+  --asan-check)    mode=asan-check ;;
   --asan)          mode=asan ;;
   --asan-build)    mode=asan-build ;;
   --x11)           mode=x11 ;;
@@ -197,6 +234,7 @@ case "${1:-}" in
     echo "  --asan    build we-asan and run the pyte suite under AddressSanitizer"
     echo "  --asan-build  only build we-asan (in .asan-build, ./we untouched), for the harness"
     echo "  --asan-units  ONLY the C units that need a sanitizer under ASan+UBSan"
+    echo "  --asan-check  ALL of make check (units and check scripts) under ASan+UBSan, leaks on"
     echo "  --x11     ONLY the headless X11 GUI suite (./xwpe under Xvfb+matchbox)"
     echo "  --wayland ONLY the native Wayland GUI suite (./xwpe under Xvfb+weston)"
     echo "The pyte tests honour \$WPE_BIN (default ../wpe); X11/Wayland honour \$XWPE_BIN."
@@ -245,6 +283,10 @@ asan-build)
 
 asan-units)
   asan_units
+  ;;
+
+asan-check)
+  asan_check || exit $?
   ;;
 
 asan)

@@ -1199,7 +1199,14 @@ static void test_sixty_refused_steps_run_in_one_frame(void)
 	feed(&w.rq, &w.io, "ok\n" PROMPT);
 	chk_int("D3: finished once", ch.finished_calls, 1);
 	chk_int("D3: ended well", ch.finished_ok, 1);
+#ifdef __SANITIZE_ADDRESS__
+	/* Skipped under AddressSanitizer: it moves locals of each call onto a
+	   fake stack, so the addresses of two builders say nothing about
+	   whether the chain nested.  The plain build keeps the check. */
+	printf("SKIP: D3: one frame (stack addresses are not real under ASan)\n");
+#else
 	chk_int("D3: one frame", ch.frame_high - ch.frame_low < FRAME_SLACK, 1);
+#endif
 	chk_int("D3: nothing said", w.f.nnotice, 0);
 	e_d_req_free(&w.rq);
 }
