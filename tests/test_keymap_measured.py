@@ -92,15 +92,11 @@ def test_save_with_keep_leaves_a_file_read_without_a_final_newline_as_it_was(tmp
 
 
 @pytest.mark.parametrize("rc", [PLAIN_RC, KEEP_RC])
-def test_save_after_ctrl_y_on_the_only_line_and_typing_writes_no_line_break(tmp_path, rc):
-    """Measured: the row that is left after the only line went is a row
-    that goes on, so Save writes its text with no line break, with the box
-    clear as well.  The configuration chapter says that with the box clear
-    Save always ends the file on a line break; see the next row."""
-    assert _saved(tmp_path, b"a\n", rc, [ctrl("y"), "x"]) == b"x"
+def test_save_after_ctrl_y_on_the_only_line_and_typing_keeps_the_line_break(tmp_path, rc):
+    """The last line always has its break: the row left after the only
+    line went is written with a line break, with the box set or clear."""
+    assert _saved(tmp_path, b"a\n", rc, [ctrl("y"), "x"]) == b"x\n"
 
 
-@pytest.mark.xfail(strict=True, reason="Save with Keep Final newline clear should "
-                   "always end the file on a line break (configuration chapter)")
 def test_save_with_keep_clear_always_ends_the_file_on_a_line_break(tmp_path):
     assert _saved(tmp_path, b"a\n", PLAIN_RC, [ctrl("y"), "x"]) == b"x\n"

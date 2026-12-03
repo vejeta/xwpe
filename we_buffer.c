@@ -2174,6 +2174,25 @@ static Undo *buffer_line_record_new(int n_del, int rows_out)
  return(rec);
 }
 
+/**
+ * buffer_canon_new - Make the line a buffer keeps when a splice empties it.
+ * @out: receives the line: no text, and its line break.
+ *
+ * The last line of a text always has its line break, so Ctrl-Y on the only
+ * line of a file, and every other deletion of the whole text, leaves an
+ * empty line the file saves as one newline and a character typed on it a
+ * line of its own, not a row that goes on.
+ * Return: E_BUFFER_OK or E_BUFFER_NOMEM.
+ */
+static int buffer_canon_new(BUFFER *b, STRING *out)
+{
+ if (e_buffer_line_new(b, out) != E_BUFFER_OK)
+  return(E_BUFFER_NOMEM);
+ out->s[0] = WPE_WR;
+ buffer_line_measure(out);
+ return(E_BUFFER_OK);
+}
+
 /* Take the memory of one splice of n_del lines over n_ins, the buffer
    holding lines_now lines when it commits: the table's growth, the
    canonical line of a buffer emptied, the record, and room for rows_out
@@ -2192,7 +2211,7 @@ static int buffer_splice_take(BUFFER *b, int lines_now, int n_del, int n_ins, in
   n_total = 1;
  if (buffer_grow(b, lines_now - n_del + n_total) != E_BUFFER_OK)
   return(E_BUFFER_NOMEM);
- if (m->need_canon && e_buffer_line_new(b, &m->canon) != E_BUFFER_OK)
+ if (m->need_canon && buffer_canon_new(b, &m->canon) != E_BUFFER_OK)
   return(E_BUFFER_NOMEM);
  if (records && !detach)
  {

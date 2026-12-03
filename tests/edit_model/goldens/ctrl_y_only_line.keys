@@ -1,0 +1,11 @@
+# Ctrl-Y on the only line of a file: the last line of a text always has its
+# line break, so one empty line with its break is left; Ctrl-U brings the
+# deleted line back and Ctrl-R deletes it again.
+file t.txt
+seed b"hello\n"
+rc none
+delete_line
+type b"x"
+undo
+undo
+redo

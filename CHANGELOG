@@ -783,6 +783,11 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* The last line of a text always has its line break.  Ctrl-Y on the only
+  line of a file (or any other deletion of the whole text) used to leave an
+  empty row that went on, so the file saved then was empty and a character
+  typed on it was saved without a newline; it now leaves one empty line, the
+  file saves as one newline, and what you type there is a line of its own.
 * XWPE_BACKEND=wayland is now an order.  When the graphical xwpe is started
   with it and no Wayland compositor can be reached (or xwpe was built
   without the Wayland backend), it says so on the error output -- "xwpe:

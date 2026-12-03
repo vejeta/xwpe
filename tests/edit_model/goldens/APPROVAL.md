@@ -72,11 +72,19 @@ Ctrl-U, so it does not show that.
 - `one$ two two$ three$`, cursor in `two two` at column 2. Ctrl-Y: `two two`
   goes, the cursor stays at column 2 of `three`.
 - Ctrl-Y: `three` goes (it was the last line), the cursor goes up to `one`.
-- Ctrl-Y on the only line: the window is empty, cursor at the start.
-- Typing `x`: `x`.
+- Ctrl-Y on the only line: one empty line with its line break, cursor at
+  the start.
+- Typing `x`: `x$`.
 
-To decide: after the only line went, the row left has no line break, so
-saving now writes `x` with no newline at the end of the file.
+Decided: the last line of the text always has its line break, so
+saving now writes `x` and a newline.
+
+## ctrl_y_only_line (plain text)
+
+- `hello$`. Ctrl-Y: one empty line with its break (`$`), cursor at the
+  start. Typing `x`: `x$`.
+- Ctrl-U brings back the empty line, a second Ctrl-U brings back `hello$`;
+  Ctrl-R deletes it again and leaves the empty line with its break.
 
 ## tab_autoindent (the manual and the code disagree)
 
@@ -199,10 +207,7 @@ These are not traces: the file on disk is what they show.
 - save_new_file_as_typed (on): a new file in which `q` was typed is saved
   as `q`. Off: `q\n`.
 
-## ctrl_y, and the only line (D94 task 1.0, not done in this pass)
+## ctrl_y, and the only line
 
-Not re-recorded: it needs the rule "the last line of the text always has its
-line break" in the line owner (Ctrl-Y on the only line must leave an empty
-line with its break, not a row that goes on). That is a change to the
-editing rule of every mode, not to the selection mode, and it is listed in
-the report of this pass.
+Done: the line owner keeps the break of the last line (see ctrl_y and
+ctrl_y_only_line above).

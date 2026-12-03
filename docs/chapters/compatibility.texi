@@ -405,7 +405,10 @@ follow the same rule.
 @item Ctrl-Y on the only line
 The original cleared the only line of a file without recording it, so
 @kbd{Ctrl-U} could not bring it back.  It is now undoable like any other
-deleted line.
+deleted line.  It also left a row without a line break, so the file saved
+empty and a character typed there was saved without a newline; the last
+line of a text now always keeps its line break, so the file saves as one
+newline, because a line is what ends in a line break.
 
 @item Breakpoints on deleted or joined lines
 @cindex breakpoints, undo

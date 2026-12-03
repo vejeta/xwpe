@@ -250,8 +250,9 @@ _rule("ctrl_y_only_line", SOURCE_CHAPTER, COMPAT + ":265-268",
 _rule("ctrl_y_cursor", SOURCE_CODE, "we_edit.c:1250-1255",
       "After Ctrl-Y the cursor stays on its row (the one above at the end).",
       (F_CURSOR,))
-_rule("only_line_emptied", SOURCE_CODE, "we_buffer.c:991-996",
-      "Deleting the only line leaves one empty soft row.", (F_TEXT,))
+_rule("only_line_emptied", SOURCE_CODE, "we_buffer.c buffer_canon_new",
+      "Deleting the only line leaves one empty line with its break: the last "
+      "line of a text always has its line break.", (F_TEXT,))
 _rule("open_row_past_text", SOURCE_CODE, "we_buffer.c e_buffer_open_row; we_edit.c e_char_row_missing",
       "Text put at the row just past the text (where a deletion of the last "
       "row left it) goes on a new empty soft last row; nothing put there "
@@ -857,10 +858,11 @@ class Rows:
         self.count(SAVE_PER_LINE)
 
     def delete_line(self, y):
-        """e_buffer_delete_lines(y, 1): the only line becomes one empty row."""
+        """e_buffer_delete_lines(y, 1): the only line becomes one empty line
+        with its break."""
         self.st.fired.append("owner_marks_rows")
         if self.nlines == 1:
-            self.bufs[0] = self._buf(b"", False)
+            self.bufs[0] = self._buf(b"", True)
             self.ids[0] = self.new_ident()
             self.st.fired.append("only_line_emptied")
             self._splice_marks(0, 1, 1, 0)

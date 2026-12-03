@@ -357,6 +357,30 @@ def test_ctrl_y_on_the_only_line_is_undone_by_ctrl_u(tmp_path):
         assert s.alive(), "wpe died"
 
 
+# @scenario SC-buffer-01
+def test_ctrl_y_on_the_only_line_leaves_the_line_with_its_break(tmp_path):
+    """The last line of a text always has its line break: Ctrl-Y on a file
+    of one line leaves one empty line, so the file saved then is one
+    newline, and what is typed on it is a line with its break."""
+    with WpeSession(str(tmp_path), "hello\n") as s:
+        s.key(CTRL_Y, delay=0.6)
+        assert _saved(s) == "\n", "the only line went without its break: %r" % s.text()
+        s.key("x", delay=0.4)
+        assert _saved(s) == "x\n", "the typed line has no break: %r" % s.text()
+        assert s.alive(), "wpe died"
+
+
+# @scenario SC-buffer-01
+def test_deleting_the_whole_text_as_a_block_leaves_one_line_with_its_break(tmp_path):
+    """Ctrl-K X marks the whole text, Ctrl-K Y: the text is
+    gone and the one line left has its line break, as after Ctrl-Y."""
+    with WpeSession(str(tmp_path), "one\ntwo\n") as s:
+        s.key(CTRL_K + "x", delay=0.4)
+        s.key(CTRL_K + "y", delay=0.6)
+        assert _saved(s) == "\n", "the emptied text has no break: %r" % s.text()
+        assert s.alive(), "wpe died"
+
+
 # @scenario SC-buffer-02
 def test_save_then_ctrl_u_of_a_ctrl_y_marks_the_window_modified(tmp_path):
     """Ctrl-Y, save, Ctrl-U: the window differs from the file again, so it
