@@ -13,6 +13,14 @@
 # published by the Open Source Initiative.
 
 
+# No link-time optimisation.  Two of the tree's own checks read what the
+# compiler produced object by object: check-one-owner.sh lists the undefined
+# symbols of each object (an LTO object has none, so the scan is blind and
+# says so), and test_ai_scan_swap wraps a function with ld --wrap (inlined
+# across files, the wrapper is never called).  A package built with LTO
+# passes neither.
+%global _lto_cflags %{nil}
+
 Name:           xwpe
 Version:        1.7.0
 Release:        0
@@ -31,6 +39,7 @@ BuildRequires:  /usr/bin/appstream-util
 BuildRequires:  gpm-devel
 BuildRequires:  pkgconfig(cairo)
 BuildRequires:  pkgconfig(json-c)
+BuildRequires:  pkgconfig(openssl)
 BuildRequires:  pkgconfig(ncursesw)
 BuildRequires:  pkgconfig(pango)
 BuildRequires:  pkgconfig(vterm)
@@ -74,7 +83,11 @@ through gdb, jdb and pdb.
 
 %build
 autoreconf -fi
-%configure --enable-ai --with-wayland
+# The same features the CI job's source build configures and expects
+# (WPE_EXPECT_BUILT): tests/check-build-config.sh in %check compares the
+# binary with that list.  --enable-ai-tls fails the configure, instead of
+# quietly dropping HTTPS, when the TLS library is missing from the build root.
+%configure --enable-ai --enable-ai-agent-host --enable-ai-tls --with-wayland
 %make_build
 
 %install
@@ -88,7 +101,9 @@ appstream-util validate-relax --nonet \
     %{buildroot}%{_datadir}/metainfo/io.codeberg.mendezr.xwpe.metainfo.xml
 
 %check
-make check
+# When a test fails the build log must say why: the per-test logs live in
+# the build directory, which is gone when the job ends.
+make check || { cat test-suite.log; for f in $(grep -l '^FAIL\|^ERROR' test_*.log tests/*.log 2>/dev/null); do echo "=== $f"; cat "$f"; done; exit 1; }
 
 %files
 %license COPYING
