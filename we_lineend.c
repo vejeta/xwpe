@@ -944,6 +944,23 @@ int e_eol_other(const BUFFER *b)
 }
 
 /**
+ * eol_row_drop_last - Give row @y its own text less its last byte.
+ * @b: the buffer; @y: the row; @len: the row's length now.
+ *
+ * The row owner hands a copy of the row and takes the shorter text back,
+ * so the line break, the marks and the breakpoint on the row stay.
+ */
+static void eol_row_drop_last(BUFFER *b, int y, int len)
+{
+ STRING copy;
+
+ if (e_buffer_row_copy(b, y, &copy) != E_BUFFER_OK)
+  return;
+ e_buffer_set_line(b, y, (const char *)copy.s, len - 1);
+ free(copy.s);
+}
+
+/**
  * eol_fold_break_cr - Drop the CR a line keeps right before its break.
  * @b: the buffer about to get CR LF breaks.
  *
@@ -958,12 +975,12 @@ static void eol_fold_break_cr(BUFFER *b)
  int y;
 
  e_buffer_cover_begin(b, NULL);
- for (y = 0; y < b->mxlines; y++)
+ for (y = 0; wpe_row_has(b, y); y++)
  {
-  int len = b->bf[y].len;
+  int len = wpe_row_len(b, y);
 
-  if (len > 0 && b->bf[y].s[len - 1] == '\r' && b->bf[y].s[len] == WPE_WR)
-   e_buffer_set_line(b, y, (const char *)b->bf[y].s, len - 1);
+  if (len > 0 && wpe_row_byte(b, y, len - 1) == '\r' && wpe_row_ends_line(b, y))
+   eol_row_drop_last(b, y, len);
  }
  e_buffer_cover_end(b);
 }
