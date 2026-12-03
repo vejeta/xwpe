@@ -16,7 +16,9 @@ IUSE="X gpm"
 RDEPEND="
 	dev-libs/json-c:=
 	dev-libs/libvterm
+	dev-libs/wayland
 	sys-libs/ncurses:=
+	x11-libs/libxkbcommon
 	virtual/zlib
 	X? (
 		x11-libs/cairo

@@ -60,10 +60,13 @@ jobs:
         timeout-minutes: 10
         run: |
           zypper --non-interactive refresh
-          zypper --non-interactive install -y \
+          # The image's busybox-gawk conflicts with the gawk rpm-build needs;
+          # --force-resolution takes the real gawk.
+          zypper --non-interactive install -y --force-resolution \
             gcc make autoconf automake libtool pkg-config texinfo \
             ncurses-devel libjson-c-devel libvterm-devel zlib-devel \
             cairo-devel pango-devel libX11-devel libXft-devel freetype-devel \
+            wayland-devel libxkbcommon-devel \
             gpm-devel libopenssl-devel \
             python3 python3-pytest python3-pyte python3-wcwidth \
             rpm-build
@@ -149,13 +152,14 @@ jobs:
         run: |
           # Enable the official Gentoo binhost for dependencies (only xwpe compiled)
           echo 'FEATURES="getbinpkg binpkg-request-signature"' >> /etc/portage/make.conf
-          echo 'PORTAGE_BINHOST="https://gentoo.osuosl.org/distfiles/packages/amd64/23.0/"' >> /etc/portage/make.conf
+          echo 'PORTAGE_BINHOST="https://distfiles.gentoo.org/releases/amd64/binpackages/23.0/x86-64/"' >> /etc/portage/make.conf
           # Sync and install build dependencies from binhost
           emerge --verbose --getbinpkg --noreplace \
             sys-devel/autoconf sys-devel/automake sys-devel/libtool \
             dev-util/pkgconfig app-text/texinfo \
             sys-libs/ncurses dev-libs/json-c dev-libs/libvterm sys-libs/zlib \
             x11-libs/cairo x11-libs/pango x11-libs/libX11 x11-libs/libXft media-libs/freetype \
+            dev-libs/wayland x11-libs/libxkbcommon \
             sys-libs/gpm dev-libs/openssl \
             dev-python/pytest dev-python/pyte dev-python/wcwidth
 
@@ -242,6 +246,7 @@ jobs:
             gcc make autoconf automake libtool pkgconfig texinfo \
             ncurses-devel json-c-devel libvterm-devel zlib-devel \
             cairo-devel pango-devel libX11-devel libXft-devel freetype-devel \
+            wayland-devel libxkbcommon-devel \
             gpm-devel openssl-devel \
             python3 python3-pytest python3-pyte python3-wcwidth \
             rpm-build
@@ -309,7 +314,7 @@ jobs:
           pacman -Sy --noconfirm \
             base-devel git \
             ncurses json-c libvterm zlib \
-            cairo pango libx11 libxft freetype2 \
+            cairo pango libx11 libxft freetype2 wayland libxkbcommon \
             gpm openssl \
             python python-pytest python-pyte python-wcwidth
 

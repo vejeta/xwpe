@@ -34,8 +34,11 @@ BuildRequires:  pkgconfig(json-c)
 BuildRequires:  pkgconfig(ncursesw)
 BuildRequires:  pkgconfig(pango)
 BuildRequires:  pkgconfig(vterm)
+BuildRequires:  pkgconfig(wayland-client)
+BuildRequires:  pkgconfig(wayland-cursor)
 BuildRequires:  pkgconfig(x11)
 BuildRequires:  pkgconfig(xft)
+BuildRequires:  pkgconfig(xkbcommon)
 BuildRequires:  pkgconfig(zlib)
 BuildRequires:  autoconf
 BuildRequires:  automake
