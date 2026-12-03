@@ -106,8 +106,10 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.VERSION }}
         run: |
-          # Install the built RPM
-          rpm -i ~/rpmbuild/RPMS/x86_64/xwpe-${VERSION}-*.rpm
+          # Install the built RPM with zypper, which installs what it
+          # requires (rpm -i only refuses a missing requirement), as the
+          # Fedora job does with dnf.
+          zypper --non-interactive install --allow-unsigned-rpm ~/rpmbuild/RPMS/x86_64/xwpe-${VERSION}-*.rpm
           # Drive wpe under a pty
           python3 contrib/distro-packaging/drive-wpe.py /usr/bin/wpe /tmp/test-wpe.c
 
