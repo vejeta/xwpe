@@ -188,7 +188,20 @@ asan_check() {
    XWPE_UNDER_SANITIZER=1 \
    make -k check \
      CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer" \
-     LDFLAGS="-fsanitize=address,undefined")
+     LDFLAGS="-fsanitize=address,undefined") && return 0
+  asan_show_failed_logs
+  return 1
+}
+
+# asan_show_failed_logs - print the tail of the log of every test that failed.
+# A runner keeps nothing of the build folder, so without this a failure that
+# does not happen on a development machine names the test and nothing else.
+asan_show_failed_logs() {
+  for asan_trs in $(grep -lE '^:test-result: (FAIL|ERROR)' "$asan_src"/*.trs "$asan_src"/tests/*.trs 2>/dev/null); do
+    asan_log="${asan_trs%.trs}.log"
+    echo "== $asan_log (last 60 lines) =="
+    tail -n 60 "$asan_log"
+  done
 }
 
 # asan_run_unit NAME CFLAGS LIBS SOURCES... - build one C unit with
