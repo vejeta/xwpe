@@ -35,6 +35,9 @@ int wpe_pmsg_pending(void);
    box owns the screen.  @data is unused. */
 void wpe_pmsg_replay(void *data);
 
+/* Let go of @f as the window the kept lines were said with, when it ends. */
+void wpe_pmsg_window_closing(FENSTER *f);
+
 /* Forget the kept lines @is_dropped answers 1 for. */
 void wpe_pmsg_drop(int (*is_dropped)(const char *line));
 

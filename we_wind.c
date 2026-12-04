@@ -12,6 +12,7 @@
 #include "we_rowread.h"
 #include "we_testdump.h"
 #include "we_paint.h"
+#include "we_pmsg.h"
 #include "we_layout.h"
 #include "we_startcmd.h"
 #include "we_startplan.h"
@@ -3000,6 +3001,7 @@ static void e_end_notices(FENSTER *f)
  e_lsp_window_closing(f);
 #endif
  e_msg_window_closing(f);
+ wpe_pmsg_window_closing(f);
 #ifdef DEBUGGER
  /* The Stack window's kept rows end with its listing. */
  e_d_stack_window_closing(f);

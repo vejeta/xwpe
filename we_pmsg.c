@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "edit.h"
+#include "we_fmt.h"
 #include "we_paint.h"
 #include "we_pmsg.h"
 
@@ -35,6 +36,21 @@ static struct {
 int wpe_pmsg_pending(void)
 {
  return(g_held.count);
+}
+
+/**
+ * pmsg_drop_lines - Let go of kept lines that no window is left to show.
+ * @lines: the lines taken from the store; @count: how many.
+ *
+ * Used when every window closed while a box held the lines back: there is
+ * nowhere to write them, and nothing of them may stay allocated.
+ */
+static void pmsg_drop_lines(char **lines, int count)
+{
+ int i;
+
+ for (i = 0; i < count; i++)
+  FREE(lines[i]);
 }
 
 /**
@@ -67,6 +83,11 @@ void wpe_pmsg_replay(void *data)
  g_held.count = 0;
  g_held.lost = 0;
  top = cn->mxedt >= 1 ? cn->f[cn->mxedt] : g_held.window;
+ if (!top)
+ {
+  pmsg_drop_lines(lines, count);
+  return;
+ }
  for (i = 0; i < count; i++)
  {
   say(lines[i], top, sw[i]);
@@ -77,6 +98,21 @@ void wpe_pmsg_replay(void *data)
   snprintf(tail, sizeof tail, "(%d more messages were not shown)", lost);
   say(tail, top, 0);
  }
+}
+
+/**
+ * wpe_pmsg_window_closing - Forget the window the kept lines were said with
+ * when that window ends.
+ * @f: the window that is ending.
+ *
+ * What the user gets: lines kept behind a box are never written through a
+ * window closed in the meantime.  The replay then uses the window on top of
+ * the desktop, and writes nothing when the desktop is empty.
+ */
+void wpe_pmsg_window_closing(FENSTER *f)
+{
+ if (g_held.window == f)
+  g_held.window = NULL;
 }
 
 /**
@@ -134,7 +170,7 @@ void wpe_pmsg_keep(const char *str, FENSTER *f, int sw, WpePmsgSay say)
  if (room > PMSG_LINE_MAX)
   room = PMSG_LINE_MAX;
  copy = MALLOC(room);
- snprintf(copy, room, "%s", str);
+ wpe_fmt_shown(copy, room, "%s", str);
  g_held.cn = f->ed;
  g_held.window = f;
  g_held.say = say;

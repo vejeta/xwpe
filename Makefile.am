@@ -642,7 +642,7 @@ test_waitline_CFLAGS = $(TEST_CFLAGS)
 # played by recorders: the order they come out in, the count of the ones
 # that did not fit, and a checklist drawn twice behind one box coming out once.
 check_PROGRAMS += test_pmsg
-test_pmsg_SOURCES = tests/test_pmsg.c we_pmsg.c
+test_pmsg_SOURCES = tests/test_pmsg.c we_pmsg.c we_fmt.c
 test_pmsg_CFLAGS = $(TEST_CFLAGS)
 
 # The owner of writing the user's text (we_write.c), the editor's side

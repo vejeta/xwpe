@@ -181,13 +181,20 @@ def test_user_screen_has_no_scrollbar_bleed(xwpe):
         "blank band; expected ~0)" % bleed
 
 
+# The size the window is given in the resize row, and how long each step of
+# it may take on an idle machine.
+RESIZE_W = 800
+RESIZE_H = 560
+RESIZE_WAIT_S = 10.0
+
+
 def test_a_resize_on_the_user_screen_keeps_the_next_key(xwpe):
     """A window resize while the User Screen is up must not eat a key.  The
     resize ends the screen and the editor is laid out again; the two keys
     typed afterwards both reach the text, so the saved file starts `zq`.  A
     reader that waits on past the resize spends the `z` on closing the
     screen and the file starts `q`."""
-    from conftest import _xdo
+    from conftest import _xdo, _window_size, wait_for
     sess = xwpe
     win = getattr(sess, "win", None) or getattr(sess, "wid", None)
     if getattr(sess, "win", None) is not None:
@@ -197,13 +204,18 @@ def test_a_resize_on_the_user_screen_keeps_the_next_key(xwpe):
         _xdo("set_window", "--overrideredirect", "1", win)
         _xdo("windowunmap", "--sync", win)
         _xdo("windowmap", "--sync", win)
-        time.sleep(1.5)
+        wait_for(lambda: _window_size(win) is not None,
+                 "the unmanaged window to be mapped again", RESIZE_WAIT_S)
         sess.focus()
     _run_program(sess)
+    editor = sess.screenshot()
     sess.key("alt+F5")
-    time.sleep(1.0)
-    _xdo("windowsize", win, "800", "560")
-    time.sleep(1.5)
+    wait_for(lambda: changed_pixels(editor, sess.screenshot()) > 3000,
+             "Alt-F5 to put the program's screen up", RESIZE_WAIT_S)
+    _xdo("windowsize", win, str(RESIZE_W), str(RESIZE_H))
+    wait_for(lambda: _window_size(win) == (RESIZE_W, RESIZE_H),
+             "the window to take the size %dx%d" % (RESIZE_W, RESIZE_H),
+             RESIZE_WAIT_S, state_fn=lambda: _window_size(win))
     assert sess.proc.poll() is None, "xwpe died on a resize in the User Screen"
     sess.key("z")
     sess.key("q")
