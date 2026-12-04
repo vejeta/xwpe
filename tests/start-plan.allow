@@ -98,7 +98,7 @@ we_dap.c|dap_plan_of/adapter|1|keep|the fixed plan of a C test with no planner
 # manager's, the debug session's own fifos and scripts, the man page's copy
 # and the assistant's workspace.
 we_debug.c|e_d_debugger_pid_forget/remove|1|keep|the debug session's own pid file
-we_debug.c|e_d_quit_basic/remove|5|keep|the debug session's own fifos
+we_debug.c|e_d_quit_state/remove|5|keep|the debug session's own fifos
 we_debug.c|e_d_fifos_make/remove|1|keep|the debug session's own fifo, made again
 we_debug.c|e_d_start_in_script/remove|1|keep|the debug session's own start script
 we_fl_unix.c|WpePrintFile/remove|1|keep|the print's copy of the file

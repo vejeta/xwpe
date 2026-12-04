@@ -20,6 +20,13 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A debugger that ends while a question box is open (the assistant's
+  approval, say) no longer clears the screen under it: the session ends at
+  once, and its end line, the bars and the source are drawn when the box
+  closes, so the answer you give is to the box you see.  A debugger that both
+  stops writing and ends under the box says so in one line, and the end of a
+  session is said before a new session started from the File Manager says
+  its own start.
 * A message said while a question box is on the screen waits until the box
   closes, whoever says it, and a message said by a command a menu runs, or by
   a running program's own loop, is drawn at once.  A line the editor says on

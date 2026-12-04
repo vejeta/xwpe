@@ -288,6 +288,8 @@ def run(first):
     if not first and CONTINUE_RUNS_ON:
         run_on()
         return
+    if not first:
+        time.sleep(CONTINUE_DELAY_S)   # the dying modes die after it too
     if not first and CONTINUE_DIES_HOLDING:
         die_holding_output()
     if not first and CONTINUE_CLOSES_OUTPUT:
@@ -295,8 +297,6 @@ def run(first):
     if not first and CONTINUE_DIES:
         say(HALF_LINE)
         os._exit(0)
-    if not first:
-        time.sleep(CONTINUE_DELAY_S)
     if first and BACKEND in ("dbx", "xdb"):
         line("Running: p.e")
     stop = next_stop()

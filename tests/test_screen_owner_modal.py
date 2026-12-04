@@ -153,13 +153,11 @@ def _looping_program_under_the_approval_box(tmp_path):
 
 # @scenario SC-debug-80
 @pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
-@pytest.mark.xfail(strict=True, reason="turns green in M2: the end of the "
-                   "session is drawn after the box, not under it")
 def test_a_debugger_killed_while_the_approval_box_waits_leaves_the_box_whole(
         tmp_path):
     """The debugger ends while the question box is open: the box is still on
-    the screen whole and no stray is traced.  Today the end of the session
-    redraws the screen without the box, and the net only traces it."""
+    the screen whole and no stray is traced.  The end of the session is drawn
+    after the box closes; before, it redrew the screen without the box."""
     integration._need("gcc", "gdb")
     w, pid = _looping_program_under_the_approval_box(tmp_path)
     try:
@@ -173,3 +171,161 @@ def test_a_debugger_killed_while_the_approval_box_waits_leaves_the_box_whole(
         assert STRAY_LINE not in _trace(tmp_path), _trace(tmp_path)
     finally:
         w.__exit__(None, None, None)
+
+
+STUB_END_DELAY_S = 6        # the stand-in answers its continue this late
+STUB_GONE_S = 20
+DIED_STATUS = 3
+DIED_LINE = "sdb ended unexpectedly"
+STOPPED_LINE = "sdb stopped answering"    # the window cuts the rest
+HOLDER_PID_FILE = "holder.pid"
+
+
+def _stub_under_the_approval_box(w, tmp_path):
+    """The stand-in debugger runs its continue, which it answers late, and
+    the assistant's question box opens over the editor before it does."""
+    w.key(legacy.CTRL_G, "r", delay=0.5)
+    w.key(ALT.AI)
+    w.key(AGENT_KEY, delay=0.6)
+    w.key("go")
+    w.key("\r", delay=1.0)
+    wait_until(w, lambda: "APPROVE?" in _screen(w)
+               or APPROVAL_SETTLED in _trace(tmp_path, "ai.trace"),
+               TURN_POLL_S, what="the question")
+    assert BOX_TITLE in _screen(w), _screen(w)
+
+
+def _end_under_the_box_then_answer(tmp_path, stub_env, continue_dies=False):
+    """Run the stand-in so that its end comes while the question box is
+    open.  Returns (screen under the box, trace under the box, Messages once
+    the box was answered, the screen row texts after it)."""
+    cmd = _command(tmp_path, 784)
+    reply = "TOOL run_command %s@@TURN@@DONE ok" % cmd
+    extra = _env(tmp_path, reply)
+    extra.update(stub_env)
+    holder = tmp_path / HOLDER_PID_FILE
+    extra["XWPE_STUB_HOLDER_PID"] = str(holder)
+    pid = None
+    try:
+        with legacy._session(tmp_path, SDB, continue_delay_s=STUB_END_DELAY_S,
+                             continue_dies=continue_dies, extra=extra) as w:
+            legacy._start_session(w, tmp_path, SDB)
+            pid = _stub_pid(tmp_path)
+            assert pid, "the stand-in wrote no PID"
+            _stub_under_the_approval_box(w, tmp_path)
+            assert legacy._wait_for(w, lambda: procinfo.run_state(pid) in
+                                    (procinfo.GONE, procinfo.ZOMBIE),
+                                    STUB_GONE_S), "the stand-in did not end"
+            w._drain(2 * WAIT_SCALE)
+            under = _screen(w)
+            traced = _trace(tmp_path)
+            w.key("n", delay=1.0)
+            w._drain(2 * WAIT_SCALE)
+            return under, traced, legacy._messages(w), _screen(w)
+    finally:
+        if holder.exists() and holder.read_text().strip().isdigit():
+            try:
+                os.kill(int(holder.read_text().strip()), signal.SIGKILL)
+            except OSError:
+                pass
+
+
+def _said_once(messages, line):
+    """How often Messages, without the status row that repeats it, says it."""
+    return "\n".join(messages.split("\n")[:-1]).count(line)
+
+
+# @scenario SC-debug-80
+def test_a_debugger_whose_process_ends_first_is_said_after_the_box(tmp_path):
+    """The stand-in dies holding its output open: no end of file ever comes,
+    only the owner's report of its end.  The box stays whole, nothing is
+    painted over it, and when it closes Messages says once how the debugger
+    ended."""
+    under, traced, messages, _after = _end_under_the_box_then_answer(
+        tmp_path, {"XWPE_STUB_CONTINUE_DIES_HOLDING": str(DIED_STATUS)})
+    assert BOX_TITLE in under, "the box is gone:\n" + under
+    assert STRAY_LINE not in traced, traced
+    assert DIED_LINE not in under, "said under the box:\n" + under
+    assert _said_once(messages, DIED_LINE) == 1, messages
+
+
+# @scenario SC-debug-80
+def test_a_debugger_whose_output_ends_first_is_said_after_the_box(tmp_path):
+    """The stand-in closes its output and runs on: the end of file comes
+    first, the editor ends it, and its end is reported after.  The box stays
+    whole and Messages says once, when it closes, that the debugger stopped
+    answering."""
+    under, traced, messages, _after = _end_under_the_box_then_answer(
+        tmp_path, {"XWPE_STUB_CONTINUE_CLOSES_OUTPUT": "1"})
+    assert BOX_TITLE in under, "the box is gone:\n" + under
+    assert STRAY_LINE not in traced, traced
+    assert STOPPED_LINE not in under, "said under the box:\n" + under
+    assert _said_once(messages, STOPPED_LINE) == 1, messages
+
+
+# @scenario SC-debug-80
+def test_both_reports_of_one_end_under_a_box_are_one_end_line(tmp_path):
+    """The stand-in dies half way through a line: its end of file and its end
+    both come while the box is open.  They are one end, kept once: the box is
+    whole, and when it closes Messages says once that the debugger ended."""
+    under, traced, messages, _after = _end_under_the_box_then_answer(
+        tmp_path, {}, continue_dies=True)
+    assert BOX_TITLE in under, "the box is gone:\n" + under
+    assert STRAY_LINE not in traced, traced
+    assert _said_once(messages, DIED_LINE) == 1, messages
+    assert END_LINE not in messages, messages
+
+
+FILE_MANAGER = "\033OR"     # F3
+F8 = "\033[19~"
+STUB_DIES_S = 3             # the stand-in dies this long after the continue
+START_LINE = "Start Debugger"
+
+
+def _die_behind_the_file_manager_then_start(tmp_path):
+    """Stop on line 8, continue (the stand-in dies 3 s later), open the File
+    Manager before it dies, and after it died press F8 in the File Manager,
+    which starts a new session.  Returns Messages once the File Manager is
+    closed, and the screen."""
+    with legacy._session(tmp_path, SDB, continue_delay_s=STUB_DIES_S,
+                         continue_dies=True, extra=_env(tmp_path)) as w:
+        legacy._start_session(w, tmp_path, SDB)
+        w.key(legacy.CTRL_G, "r", delay=0.5)
+        w.key(FILE_MANAGER, delay=0.5)
+        w._drain((STUB_DIES_S + 4) * WAIT_SCALE)
+        w.key(F8, delay=1.0)
+        w._drain(2 * WAIT_SCALE)
+        w.key("\033", delay=1.0)
+        w._drain(2 * WAIT_SCALE)
+        return legacy._messages(w), _screen(w), _mark_after_start(w), \
+            _screen(w)
+
+
+def _mark_after_start(w):
+    """The line the new session's mark is on, once its stop has come."""
+    legacy._wait_for(w, lambda: legacy._mark_line(w) == legacy.C_BREAK_LINE,
+                     legacy.START_TIMEOUT_S)
+    return legacy._mark_line(w)
+
+
+# @scenario SC-debug-80
+def test_a_new_session_does_not_say_the_end_of_the_last_one_after_its_start(
+        tmp_path):
+    """The debugger dies while the File Manager is open and F8 there starts a
+    new session: Messages says how the first one ended before it says the
+    second one started, the order they happened in."""
+    messages = _die_behind_the_file_manager_then_start(tmp_path)[0]
+    assert DIED_LINE in messages, messages
+    assert START_LINE in messages, messages
+    assert messages.index(DIED_LINE) < messages.index(START_LINE), messages
+
+
+# @scenario SC-debug-80
+def test_the_end_of_the_last_session_does_not_touch_the_new_one(tmp_path):
+    """The new session that the File Manager's F8 started stops on line 8:
+    its mark is there and the bottom row has the debugger's keys, so what
+    the last session's end drew did not remove them."""
+    _messages, _screen_a, mark, screen = \
+        _die_behind_the_file_manager_then_start(tmp_path)
+    assert mark == legacy.C_BREAK_LINE, screen
+    assert "F8 Step" in screen, screen

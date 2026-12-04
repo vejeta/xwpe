@@ -79,11 +79,17 @@ static struct {
  int status_known;
  int say_later;      /* the session ended before the end was reported: the
                         line that it died is said when it is */
- int held;           /* it ended behind a dialog: the session ends after */
- int in_fd;          /* its input, open until it ends, so the quit queued
+ int in_fd;         /* its input, open until it ends, so the quit queued
                         behind a debugger slow to read still reaches it */
  char label[E_D_DIED_LABEL_MAX];   /* its name, for a line said later */
-} e_d_dbg = { { 0 }, 0, 0, 0, 0, 0, 0, 0, 0, -1, "" };
+} e_d_dbg = { { 0 }, 0, 0, 0, 0, 0, 0, 0, -1, "" };
+
+/* Counts the debugging sessions that have ended (or are about to start).
+   Everything the editor keeps to show later, behind a box (the end of a
+   session, a stop, the bars), is stamped with the number it was asked under
+   and shows nothing when the number has moved, so what a session left is
+   never drawn into the next one. */
+static unsigned long e_d_session_serial = 0;
 
 /* Set while the program runs under the run controller (e_d_run_begin) and
    cleared at its stop or at the end of the session.  The key router, the
@@ -1402,12 +1408,17 @@ static void e_d_brk_state_reserve(int n);         /* their state (below) */
 static void e_d_brk_forget_session(void);
 static int  e_d_brk_sync_at_stop(ECNT *cn);       /* applied at a stop */
 static int  e_d_brk_changed_while_running(void);  /* anything to apply? */
-static void e_d_watches_after_session(ECNT *cn);  /* watches (below) */
+static int e_d_watches_take_waiting(void);        /* watches (below) */
+static void e_d_watches_redraw_after_session(ECNT *cn);  /* watches (below) */
+static void e_d_delbreak_state(ECNT *cn);         /* (below) */
 static int  e_d_jdb_sync_live(ECNT *cn);          /* applied at once (below) */
 static int  e_d_dap_sync_live(ECNT *cn);
 /* Set when the debugger's word on a breakpoint arrived while the program
    runs (jdb, the adapters), so the windows are drawn again with its mark. */
 static int  e_d_brk_live_changed;
+static unsigned long e_d_brk_live_serial;   /* the session serial it was
+                                               asked under (see
+                                               e_d_session_serial) */
 /* The offset in jdb's run answer up to which its words on breakpoints sent
    while the program runs are read, so each is acted on once. */
 static int  e_d_jdb_live_scanned;
@@ -2961,10 +2972,15 @@ static void e_d_run_on_gone(void)
  */
 static void e_d_run_deliver_held_stop(void *data);
 
+/* The session serial a kept stop was held under: the newest hold's, since
+   the replay is kept once whatever the number of holds. */
+static unsigned long e_d_run_stop_serial = 0;
+
 static void e_d_run_hold_stop(void)
 {
  wpe_fd_del(e_d_run.ops->answer_fd());
  e_d_run.stop_held = 1;
+ e_d_run_stop_serial = e_d_session_serial;
  wpe_paint_request(e_d_run_deliver_held_stop, NULL, "the program's stop");
 }
 
@@ -2986,6 +3002,8 @@ static void e_d_run_deliver_held_stop(void *data)
  (void)data;
  if (!e_d_run.stop_held || !e_d_run_going())
   return;
+ if (e_d_run_stop_serial != e_d_session_serial)
+  return;
  e_d_run_release_hold();
  e_d_run_on_stop();
 }
@@ -3000,7 +3018,24 @@ static void e_d_brk_repaint_live_answers(void *data)
  if (!e_d_brk_live_changed)
   return;
  e_d_brk_live_changed = 0;
+ if (e_d_brk_live_serial != e_d_session_serial)
+  return;               /* the session it was asked under is over */
  e_d_run_repaint_margin((ECNT *)data);
+}
+
+/**
+ * e_d_brk_live_ask - Ask the owner of the screen to draw the margin again
+ * with the debugger's word on the breakpoints, now or when the box that is
+ * open has closed.
+ * @cn: the editor.
+ *
+ * A margin kept behind a box is never drawn into a later session.
+ */
+static void e_d_brk_live_ask(ECNT *cn)
+{
+ e_d_brk_live_serial = e_d_session_serial;
+ wpe_paint_request(e_d_brk_repaint_live_answers, cn,
+                   "a breakpoint's answer");
 }
 
 /**
@@ -3015,8 +3050,7 @@ static void e_d_run_show_live_answers(void)
 {
  if (!e_d_brk_live_changed)
   return;
- wpe_paint_request(e_d_brk_repaint_live_answers, e_d_run.cn,
-                   "a breakpoint's answer");
+ e_d_brk_live_ask(e_d_run.cn);
 }
 
 /**
@@ -4077,7 +4111,32 @@ static void e_d_debugger_end(int sig)
  e_d_debugger_end_by_editor(sig);
 }
 
-int e_d_quit_basic(FENSTER *f)
+/**
+ * e_d_quit_terminal_leave - Give the terminal back after a full screen
+ * debugger: the cursor goes to the last row and the attributes are reset.
+ *
+ * The user of the full screen mode sees the shell's prompt line start on a
+ * fresh row when the debugger is gone.  It writes to the terminal, so it
+ * is the end's show that does it, never a callback under a box.
+ */
+static void e_d_quit_terminal_leave(void)
+{
+ e_d_switch_out(1);
+ fk_locate(MAXSCOL, MAXSLNS);
+ e_putp("\r\n");
+ e_putp(att_no);
+ e_d_switch_out(0);
+}
+
+/**
+ * e_d_quit_state - End the debugger and drop everything the editor kept of
+ * the session, drawing and writing nothing to the terminal.
+ * @f: the window on top.
+ *
+ * Return: 1 when the full screen mode still owes the terminal its leave
+ * (e_d_quit_terminal_leave), 0 when nothing is owed.
+ */
+static int e_d_quit_state(FENSTER *f)
 {
  int i, kbdflgs, end_sig;
 
@@ -4139,15 +4198,22 @@ int e_d_quit_basic(FENSTER *f)
  {
   if (efildes[1] >= 0)
   {  close(efildes[1]);  efildes[1] = -1;  }
-  if (e_deb_mode)
-  {
-   e_d_switch_out(1);
-   fk_locate(MAXSCOL, MAXSLNS);
-   e_putp("\r\n");
-   e_putp(att_no);
-   e_d_switch_out(0);
-  }
+  return(e_deb_mode != 0);
  }
+ return 0;
+}
+
+/**
+ * e_d_quit_basic - End the debugger and its session's state, and give the
+ * terminal back at once.  For the caller that restarts the debugger and so
+ * has nothing under a box to protect; a session that ends goes through
+ * e_d_quit, which keeps the terminal for the end's show.
+ * @f: the window on top.
+ */
+int e_d_quit_basic(FENSTER *f)
+{
+ if (e_d_quit_state(f))
+  e_d_quit_terminal_leave();
  return 0;
 }
 
@@ -4324,6 +4390,24 @@ static int e_d_died_line(char *out, size_t n)
 }
 
 /**
+ * e_d_debugger_died_words - The line that says how the debugger of an ended
+ * session went, once the system has reported its end.
+ * @out, @n: receives it.
+ *
+ * A debugger the editor had to kill because it closed its output but ran on
+ * is said to have stopped answering, not to have ended with the editor's
+ * signal.
+ */
+static void e_d_debugger_died_words(char *out, size_t n)
+{
+ if (e_d_debugger_stopped_answering())
+  snprintf(out, n, E_D_OUTPUT_CLOSED_FMT, e_d_dbg.label);
+ else
+  e_d_died_line_of(out, n, e_d_dbg.label, e_d_dbg.status_known,
+                   e_d_dbg.status);
+}
+
+/**
  * e_d_debugger_say_died - Say, now that the system reported it, how the
  * debugger of a session that is already over ended.
  *
@@ -4339,13 +4423,26 @@ static void e_d_debugger_say_died(void)
  char line[E_D_DIED_LINE_MAX];
 
  e_d_dbg.say_later = 0;
- if (e_d_debugger_stopped_answering())
-  snprintf(line, sizeof line, E_D_OUTPUT_CLOSED_FMT, e_d_dbg.label);
- else
-  e_d_died_line_of(line, sizeof line, e_d_dbg.label, e_d_dbg.status_known,
-                   e_d_dbg.status);
+ e_d_debugger_died_words(line, sizeof line);
  e_d_p_message(line, top, 1);
  e_status_say(top, line);
+}
+
+/**
+ * e_d_debugger_say_died_replay - The paint that says how the debugger of an
+ * ended session went, for the screen's owner to draw now or once the box
+ * that is open has closed.
+ * @data: unused.
+ *
+ * Says nothing when the line was said meanwhile (by the end's show, or by a
+ * new session that let the debugger go).
+ */
+static void e_d_debugger_say_died_replay(void *data)
+{
+ (void)data;
+ if (!e_d_dbg.say_later || !e_d_dbg.ended)
+  return;
+ e_d_debugger_say_died();
 }
 
 /* Set only while a start that never became a session is being torn down; see
@@ -4385,10 +4482,64 @@ static void e_d_say_session_end(const char *died, FENSTER *f)
   e_d_p_message(e_d_msg[ERR_ENDDEBUG], f, 1);
 }
 
-int e_d_quit(FENSTER *f)
+/* How the owner of the screen names the end's show in its trace and on the
+   status row. */
+#define E_D_END_SHOW_WHAT "the debugger's end"
+
+/* What the session's end left to draw, kept by e_d_session_end for
+   e_d_session_end_show.  One record, so the user reads one end line: the
+   debugger's output ending and its process ending are two reports of one
+   end, and the second only adds the status line the show reads. */
+static struct {
+ int kept;            /* the show is asked and has not run: the end's words
+                         are read when it does, so e_d_on_debugger_ended
+                         asks for nothing */
+ int ran;             /* a session the user saw ended: it has an end line */
+ int kind;            /* E_D_END_NORMAL, _DIED or _DIED_LATER */
+ char died[E_D_DIED_LINE_MAX];   /* the line of E_D_END_DIED */
+ int terminal_owed;   /* the full screen mode still owes the terminal */
+ int watches_owed;    /* the watches still wait for a stop that never comes */
+ unsigned long serial;/* the session serial after the end */
+} e_d_end_show = { 0, 0, E_D_END_NORMAL, "", 0, 0, 0 };
+
+/**
+ * e_d_end_show_take - Start the record of an end that is to be shown.
+ * @ran: a session the user saw ended; @kind: how it ended; @died: the line
+ * of E_D_END_DIED; @terminal, @watches: what the end still owes.
+ *
+ * One end is kept at a time.  A second end under the same box cannot come:
+ * the session's state and every watch on the debugger are dropped at the
+ * first (e_d_quit_state), and a key is read by the box or window in front
+ * before it can quit a session.  What the debugger's process ending adds
+ * to an end already kept is its status line, which the show reads when it
+ * runs (e_d_end_show_words).
+ */
+static void e_d_end_show_take(int ran, int kind, const char *died,
+                              int terminal, int watches)
 {
- ECNT *cn = f->ed;
- int i, ran = e_d_session_opened(), end;
+ e_d_end_show.ran = ran;
+ e_d_end_show.kind = kind;
+ e_d_end_show.died[0] = '\0';
+ if (kind == E_D_END_DIED)
+  wpe_fmt_shown(e_d_end_show.died, WPE_FMT_ARRAY_SIZE(e_d_end_show.died),
+                "%s", died);
+ e_d_end_show.terminal_owed = terminal;
+ e_d_end_show.watches_owed = watches;
+}
+
+/**
+ * e_d_session_end - The debugging session ends: the debugger is ended and
+ * everything the editor kept of the session is dropped, now.  Nothing is
+ * drawn and the terminal is not written to; what the user is to see is left
+ * in the end's record for e_d_session_end_show.
+ * @f: the window on top.
+ *
+ * Whatever box is open stays whole: a session that ends under the question
+ * box of the assistant has no screen to draw on until the box closes.
+ */
+static void e_d_session_end(FENSTER *f)
+{
+ int ran = e_d_session_opened(), end, terminal;
  char died[E_D_DIED_LINE_MAX];
 
  jdb_trace("e_d_quit: CALLED, e_d_swtch=%d, e_deb_type=%d\n",
@@ -4404,31 +4555,176 @@ int e_d_quit(FENSTER *f)
  e_d_start_forget();  /* an adapter start stops being watched before it closes */
  if (e_d_dap_active())
   e_d_dap_quit(f);   /* disconnect the adapter; common cleanup runs below */
- e_d_quit_basic(f);
+ terminal = e_d_quit_state(f);
  /* A start that failed opened no session, so there is none to end: the user
     reads only the reason it failed, not an end that never began.  A
-    debugger whose exit status is not known yet has it said when it is. */
+    debugger whose exit status is not known yet has it said when it is: this
+    is the one place that marks the line as owed (say_later). */
  if (ran && end == E_D_END_DIED_LATER)
   e_d_dbg.say_later = 1;
- else if (ran)
-  e_d_say_session_end(died, f);
- WpeMouseChangeShape(WpeEditingShape);
- e_d_delbreak(f);
- e_d_watches_after_session(cn);
- /* Switch back to the source file, not Messages.
-    The user expects to continue editing after quitting the debugger. */
+ e_d_delbreak_state(f->ed);
+ e_d_end_show_take(ran, end, died, terminal, e_d_watches_take_waiting());
+ e_d_end_show.kept = 1;
+ e_d_end_show.serial = e_d_session_serial;
+}
+
+/**
+ * e_d_end_line_known_late - Has the status of a debugger that ended before
+ * it was reported come, and its line is owed?  Takes the line.
+ * @out, @n: receives it.
+ *
+ * Return: 1 when @out holds the line, which is then not owed any more.
+ */
+static int e_d_end_line_known_late(char *out, size_t n)
+{
+ if (e_d_end_show.kind != E_D_END_DIED_LATER)
+  return(0);
+ if (!e_d_dbg.say_later || !e_d_dbg.ended)
+  return(0);
+ e_d_debugger_died_words(out, n);
+ e_d_dbg.say_later = 0;
+ return(1);
+}
+
+/**
+ * e_d_end_show_words - The words of the end line, read when it is drawn.
+ * @out, @n: receives the line of a debugger that died, "" for a normal end
+ * or a status not known yet.
+ *
+ * Return: 1 when an end line is to be said at all, 0 for none (a start that
+ * never opened a session, or a debugger whose status is still unknown).
+ */
+static int e_d_end_show_words(char *out, size_t n)
+{
+ out[0] = '\0';
+ if (e_d_end_show.kind == E_D_END_DIED)
+ {
+  wpe_fmt_shown(out, n, "%s", e_d_end_show.died);
+  e_d_dbg.say_later = 0;
+  return(e_d_end_show.ran);
+ }
+ if (e_d_end_line_known_late(out, n))
+  return(e_d_end_show.ran);
+ if (e_d_end_show.kind == E_D_END_DIED_LATER)
+  return(0);
+ return(e_d_end_show.ran);
+}
+
+/**
+ * e_d_switch_to_source - Put the first source window forward: the user
+ * expects to continue editing after quitting the debugger, not to be left
+ * in Messages.
+ * @cn: the editor.
+ */
+static void e_d_switch_to_source(ECNT *cn)
+{
+ int i;
+
  for (i = cn->mxedt; i > 0; i--)
   if (e_check_c_file(cn->f[i]->datnam) || e_d_dap_source_ext(cn->f[i]->datnam))
   {
    e_switch_window(cn->edt[i], cn->f[cn->mxedt]);
    break;
   }
+}
+
+/**
+ * e_d_session_end_show - Draw how the session ended: the line in Messages,
+ * the windows without the debugger's marks, the source window forward, the
+ * editing keys on the bottom row and, for a debugger that died, its line on
+ * the status row.
+ * @data: unused.
+ *
+ * Run by the screen's owner: at once when a session is ended from a key or a
+ * menu, and when the box that was open has closed when it ended under one.
+ * The windows are looked up now, not when the session ended.  When a new
+ * session has begun since, only the end line is said.
+ */
+static void e_d_session_end_show(void *data)
+{
+ ECNT *cn = WpeEditor;
+ FENSTER *top = cn->f[cn->mxedt];
+ char died[E_D_DIED_LINE_MAX];
+ int say, fresh;
+
+ (void)data;
+ if (!e_d_end_show.kept)
+  return;       /* already drawn, by the start of the next session */
+ say = e_d_end_show_words(died, sizeof died);
+ fresh = (e_d_end_show.serial == e_d_session_serial);
+ e_d_end_show.kept = 0;
+ if (e_d_end_show.terminal_owed)
+  e_d_quit_terminal_leave();
+ e_d_end_show.terminal_owed = 0;
+ if (say)
+  e_d_say_session_end(died, top);
+ if (!fresh)
+  return;
+ WpeMouseChangeShape(WpeEditingShape);
+ e_d_delbreak(top);
+ if (e_d_end_show.watches_owed)
+  e_d_watches_redraw_after_session(cn);
+ e_d_end_show.watches_owed = 0;
+ e_d_switch_to_source(cn);
  /* The editing keys come back on the bottom row; painted before the line
     below so a debugger that died still has the last word. */
  e_refresh_editor_bars(cn);
  if (died[0])
   e_status_say(cn->f[cn->mxedt], died);
+}
+
+/**
+ * e_d_end_show_give_up - The end could not be queued to be drawn (too many
+ * paints wait): the record is dropped so nothing is kept for ever.
+ *
+ * The user sees no end line and no bars redrawn for this end; the terminal
+ * is still given back, and a debugger whose exit status comes late says its
+ * line when it does, as it would for a session with no kept show.
+ */
+static void e_d_end_show_give_up(void)
+{
+ if (e_d_end_show.terminal_owed)
+  e_d_quit_terminal_leave();
+ e_d_end_show.terminal_owed = 0;
+ e_d_end_show.kept = 0;
+}
+
+/**
+ * e_d_quit - End the debugging session.
+ * @f: the window on top.
+ *
+ * The state ends at once; what the user sees (the end line, the source
+ * window, the bars) is drawn at once from a key or a menu, and once the box
+ * has closed when a callback ends the session under one (the debugger was
+ * killed while a question waited), so the box is never painted over.
+ * Return: 0.
+ */
+int e_d_quit(FENSTER *f)
+{
+ e_d_session_end(f);
+ if (wpe_paint_show(e_d_session_end_show, NULL, E_D_END_SHOW_WHAT)
+     == WPE_PAINT_REFUSED)
+  e_d_end_show_give_up();
  return(0);
+}
+
+/**
+ * e_d_session_start_begin - A debugging session is about to start: the end
+ * of the last one is drawn first, and nothing of the last session can be
+ * drawn over the new one.
+ *
+ * When the last session ended under a window that could not be drawn on (the
+ * File Manager), its end line is still waiting.  Started from the user's key,
+ * the user then reads it in Messages before "Start Debugger", in the order
+ * things happened.  Started from a callback (the gdb restart timer) the
+ * screen's owner draws it when it can, as the end line only, and never over
+ * a box.
+ */
+static void e_d_session_start_begin(void)
+{
+ if (e_d_end_show.kept)
+  wpe_paint_show(e_d_session_end_show, NULL, E_D_END_SHOW_WHAT);
+ e_d_session_serial++;
 }
 
 /* What the status row says when a value with a line break was not sent to
@@ -4865,8 +5161,22 @@ static int e_d_watches_window_open(ECNT *cn)
 }
 
 /**
- * e_d_watches_after_session - The session has ended: redraw the watches
- * that were waiting for a stop.
+ * e_d_watches_take_waiting - The session has ended: were the watches
+ * waiting for a stop?  Forgets that they were.
+ *
+ * Return: 1 when they were, so their redraw after the session is owed.
+ */
+static int e_d_watches_take_waiting(void)
+{
+ int waiting = e_d_watches_shown_waiting;
+
+ e_d_watches_shown_waiting = 0;
+ return(waiting);
+}
+
+/**
+ * e_d_watches_redraw_after_session - The session has ended: redraw the
+ * watches that were waiting for a stop.
  * @cn: the editor.
  *
  * A program that ends, or a session the user quits, while watches wait for
@@ -4875,11 +5185,8 @@ static int e_d_watches_window_open(ECNT *cn)
  * value that never comes.  Watches that show the last stop's values keep
  * them, as they always did.
  */
-static void e_d_watches_after_session(ECNT *cn)
+static void e_d_watches_redraw_after_session(ECNT *cn)
 {
- if (!e_d_watches_shown_waiting)
-  return;
- e_d_watches_shown_waiting = 0;
  if (e_d_nwtchs < 1 || !e_d_watches_window_open(cn))
   return;
  e_d_p_watches(cn->f[cn->mxedt], 0);
@@ -8336,7 +8643,6 @@ static int e_d_debugger_start(WpeStartPlan *plan, const WpeStartIo *io)
  e_d_dbg.ended = 0;
  e_d_dbg.status_known = 0;
  e_d_dbg.say_later = 0;
- e_d_dbg.held = 0;
  return(0);
 }
 
@@ -12195,8 +12501,6 @@ static int e_d_start_holds_left(void)
   return(1);
  if (e_scala_setup_lsp.held || e_scala_setup_dap.held)
   return(1);
- if (e_d_dbg.held && e_d_dbg.live)
-  return(1);
  if (e_d_dbg.say_later && e_d_dbg.ended)
   return(1);
  return(e_d_start.active && e_d_start.held);
@@ -12240,7 +12544,8 @@ static void e_d_start_deliver_later(void)
  *
  * A start still waiting for the debugger's answer ends with the line its
  * end deserves; a session ends with the line that names the debugger and
- * its exit status.
+ * its exit status.  The session's state ends at once, even with a box
+ * open; only what is drawn waits for the box (e_d_quit).
  */
 static void e_d_debugger_session_end(void)
 {
@@ -12250,29 +12555,35 @@ static void e_d_debugger_session_end(void)
    e_d_start_end();
   return;
  }
- if (!wpe_paint_idle())
- {
-  e_d_dbg.held = 1;
-  e_d_start_deliver_later();
-  return;
- }
- e_d_dbg.held = 0;
  e_d_quit(WpeEditor->f[WpeEditor->mxedt]);
 }
 
 /**
- * e_d_debugger_deliver_held - End a session whose debugger ended behind a
- * dialog, or say how the debugger of an ended session went.  Run by the
- * screen's owner once the dialog has closed.
+ * e_d_debugger_deliver_held - Say how the debugger of an ended session went
+ * when its end came behind a dialog.  Run by the screen's owner once the
+ * dialog has closed.  It can no longer end a session: that is done at once.
  */
 static void e_d_debugger_deliver_held(void)
 {
  if (!wpe_paint_idle())
   return;
- if (e_d_dbg.held && e_d_dbg.live)
-  e_d_debugger_session_end();
- if (e_d_dbg.say_later && e_d_dbg.ended)
+ if (e_d_dbg.say_later && e_d_dbg.ended && !e_d_end_show.kept)
   e_d_debugger_say_died();
+}
+
+/**
+ * e_d_debugger_say_died_when_shown - The status of a debugger whose session
+ * ended before it was reported has come: say how it went, when the screen
+ * is free.
+ *
+ * While the end's show is still kept it asks for nothing: the show reads the
+ * status when it runs, and says one line, not two.
+ */
+static void e_d_debugger_say_died_when_shown(void)
+{
+ if (e_d_end_show.kept)
+  return;
+ wpe_paint_show(e_d_debugger_say_died_replay, NULL, "how the debugger ended");
 }
 
 /**
@@ -12298,10 +12609,7 @@ static void e_d_on_debugger_ended(WpeChild *c, int status, int how,
  e_d_debugger_close_input();
  if (e_d_dbg.say_later)
  {
-  if (wpe_paint_idle())
-   e_d_debugger_say_died();
-  else
-   e_d_start_deliver_later();
+  e_d_debugger_say_died_when_shown();
   return;
  }
  if (!e_d_dbg.live || e_d_dbg.end_expected)
@@ -12323,7 +12631,6 @@ static void e_d_debugger_let_go(void)
  if (e_d_dbg.say_later)
   e_d_debugger_say_died();
  e_d_dbg.live = 0;
- e_d_dbg.held = 0;
  if (e_d_dbg.child.pid > 0)
   wpe_child_end_detached(&e_d_dbg.child, SIGTERM);
  e_d_debugger_close_input();
@@ -13361,6 +13668,18 @@ static int e_d_start_planned(ECNT *cn, FENSTER *f, int type)
  return(e_exec_deb(f, estr));
 }
 
+/**
+ * e_d_start_dap_session - Start a debugging session through an adapter,
+ * after the end of the last one is drawn.
+ * @f: the source window.
+ * Return: as e_d_dap_start.
+ */
+static int e_d_start_dap_session(FENSTER *f)
+{
+ e_d_session_start_begin();
+ return(e_d_dap_start(f));
+}
+
 int e_start_debug(FENSTER *f)
 {
  ECNT *cn = f->ed;
@@ -13391,10 +13710,13 @@ int e_start_debug(FENSTER *f)
     .go session into the gdb path.  Find a .go window explicitly and debug it. */
  for (i = cn->mxedt; i > 0; i--)
   if (e_d_dap_lang_for(cn->f[i]))
-   return(e_d_dap_start(cn->f[i]));
+   return(e_d_start_dap_session(cn->f[i]));
  if (!e_d_build_done)
   return(e_d_build_first(f));
  e_d_build_done = 0;
+ /* After the build, which empties Messages: the last session's end line is
+    drawn first, then the start's own. */
+ e_d_session_start_begin();
  /* Full path (e_check_c_file_w), not bare datnam: the dialect sniff must open
     the source so e_s_prog matches what e_p_make just built.  With a bare name
     for a file outside the cwd the sniff fails, e_s_prog falls back to a68g
@@ -13772,6 +14094,7 @@ static int e_d_pdb_is_file(const char *file, void *ctx)
  */
 static void e_d_session_forget(void)
 {
+ e_d_session_serial++;
  e_ds_reset(&e_d_session);
  e_ds_set_file_probe(&e_d_session, e_d_pdb_is_file, NULL);
 }
@@ -20016,8 +20339,7 @@ static void e_d_dr_show_breakpoint_answers(void)
 {
  if (!e_d_brk_live_changed || e_d_run_going() || e_d_dr.chain != E_D_GA_NONE)
   return;
- wpe_paint_request(e_d_brk_repaint_live_answers, WpeEditor,
-                   "a breakpoint's answer");
+ e_d_brk_live_ask(WpeEditor);
 }
 
 /**
@@ -29099,14 +29421,26 @@ static void e_d_ga_remove_all(ECNT *cn)
  e_d_ga_this()->remove_all(cn);
 }
 
-int e_d_delbreak(FENSTER *f)
+/**
+ * e_d_delbreak_state - Every text window forgets the line the debugger's
+ * mark was on.  Draws nothing; the next repaint shows the windows without
+ * the mark.
+ * @cn: the editor.
+ */
+static void e_d_delbreak_state(ECNT *cn)
 {
- ECNT *cn = f->ed;
  int i;
 
  for (i = cn->mxedt; i >= 0; i--)
   if (DTMD_ISTEXT(cn->f[i]->dtmd))
    e_window_screen(cn->f[i])->da.y = -1;
+}
+
+int e_d_delbreak(FENSTER *f)
+{
+ ECNT *cn = f->ed;
+
+ e_d_delbreak_state(cn);
  e_rep_win_tree(cn);
  e_refresh();
  return(0);

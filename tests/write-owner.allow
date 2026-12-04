@@ -109,7 +109,7 @@ we_journal.c|r8:journal_side_remove|2|keep|removes the regular files of a record
 we_ai_ws.c|r8:ws_remove_name|1|keep|takes away the link name a restore puts back, as a name
 we_debug.c|r8:e_d_debugger_pid_forget|1|keep|the debugger's own pid file
 we_debug.c|r8:e_d_fifos_make|1|keep|the debugger's own pipes
-we_debug.c|r8:e_d_quit_basic|5|keep|the debugger's own pipes and scripts
+we_debug.c|r8:e_d_quit_state|5|keep|the debugger's own pipes and scripts
 we_debug.c|r8:e_d_script_write|1|keep|the script handed to the debugger
 we_debug.c|r8:e_d_start_in_script|1|keep|the script handed to the debugger
 we_fl_fkt.c|r8:e_mkdir_path|1|keep|the folders of an unpacked help archive

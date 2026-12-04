@@ -113,8 +113,6 @@ site|we_debug.c|e_d_messages_place_cursor|e_refresh|1|M2|reached from a callback
 site|we_debug.c|e_d_messages_redraw|e_ed_rahmen|1|M2|reached from a callback
 site|we_debug.c|e_d_messages_redraw|e_refresh|1|M2|reached from a callback
 site|we_debug.c|e_d_messages_redraw|e_schirm|1|M2|reached from a callback
-site|we_debug.c|e_d_quit|e_refresh_editor_bars|1|M2|reached from a callback
-site|we_debug.c|e_d_quit|e_switch_window|1|M2|reached from a callback
 site|we_debug.c|e_d_run_mark_going|e_refresh_editor_bars|1|M2|reached from a callback
 site|we_debug.c|e_d_run_repaint_margin|e_refresh|1|M2|reached from a callback
 site|we_debug.c|e_d_run_repaint_margin|e_schirm|1|M2|reached from a callback
