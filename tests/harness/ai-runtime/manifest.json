@@ -84,6 +84,21 @@
   {"id": "SC-ai-runtime-37", "requirement": "A reply that goes silent ends when AIStallLimit is set", "layer": "ncurses", "test": "tests/test_ai_agent_local_cut.py::test_the_key_in_the_options_file_sets_the_same_bound", "status": "new"},
   {"id": "SC-ai-runtime-37", "requirement": "A reply that goes silent ends when AIStallLimit is set", "layer": "ncurses", "test": "tests/test_ai_agent_local_cut.py::test_no_bound_is_set_by_default_so_a_slow_model_is_never_ended", "status": "new"},
   {"id": "SC-ai-runtime-37", "requirement": "A reply that goes silent ends when AIStallLimit is set", "layer": "ncurses", "test": "tests/test_ai_agent_local_cut.py::test_a_limit_with_a_unit_is_not_read_as_seconds_so_it_ends_nothing", "status": "new"},
-  {"id": "SC-ai-runtime-37", "requirement": "A reply that goes silent ends when AIStallLimit is set", "layer": "ncurses", "test": "tests/test_ai_agent_local_cut.py::test_a_real_server_that_stops_mid_reply_is_named_by_host_and_port", "status": "new"}
+  {"id": "SC-ai-runtime-37", "requirement": "A reply that goes silent ends when AIStallLimit is set", "layer": "ncurses", "test": "tests/test_ai_agent_local_cut.py::test_a_real_server_that_stops_mid_reply_is_named_by_host_and_port", "status": "new"},
+  {"id": "SC-ai-runtime-38", "requirement": "An Edit runs in the background while the editor stays usable", "layer": "live", "test": "tests/test_ai_async_live.py::test_ai_edit_is_background", "status": "covered"},
+  {"id": "SC-ai-runtime-39", "requirement": "The Claude backend sends the workspace ID when configured", "layer": "ncurses", "test": "tests/test_ai_claude_workspace_header.py::test_workspace_id_from_environment_is_sent", "status": "new"},
+  {"id": "SC-ai-runtime-39", "requirement": "The Claude backend sends the workspace ID when configured", "layer": "ncurses", "test": "tests/test_ai_claude_workspace_header.py::test_workspace_id_from_file_is_sent", "status": "new"},
+  {"id": "SC-ai-runtime-39", "requirement": "The Claude backend sends the workspace ID when configured", "layer": "ncurses", "test": "tests/test_ai_claude_workspace_header.py::test_no_workspace_id_sends_no_header", "status": "new"},
+  {"id": "SC-ai-runtime-39", "requirement": "The Claude backend sends the workspace ID when configured", "layer": "ncurses", "test": "tests/test_ai_claude_workspace_header.py::test_workspace_id_with_line_break_is_not_sent", "status": "new"},
+  {"id": "SC-ai-runtime-40", "requirement": "Live chat over a real OpenAI-compatible endpoint works", "layer": "live", "test": "tests/test_ai_live.py::test_ai_live_openai_compatible", "status": "covered"},
+  {"id": "SC-ai-runtime-40", "requirement": "Live chat over a real OpenAI-compatible endpoint works", "layer": "live", "test": "tests/test_ai_live.py::test_ai_live_claude", "status": "covered"},
+  {"id": "SC-ai-runtime-41", "requirement": "Live chat against a real local Ollama works", "layer": "live", "test": "tests/test_ai_ollama_live.py::test_ai_ollama_chat", "status": "covered"},
+  {"id": "SC-ai-runtime-41", "requirement": "Live chat against a real local Ollama works", "layer": "live", "test": "tests/test_ai_ollama_live.py::test_ai_ollama_edit_fixes_bug", "status": "covered"},
+  {"id": "SC-ai-runtime-42", "requirement": "Ollama reasoning models show thinking when content is empty", "layer": "ncurses", "test": "tests/test_ai_ollama_thinking.py::test_thinking_only_turn_shows_the_thinking", "status": "new"},
+  {"id": "SC-ai-runtime-42", "requirement": "Ollama reasoning models show thinking when content is empty", "layer": "ncurses", "test": "tests/test_ai_ollama_thinking.py::test_content_turn_hides_the_thinking", "status": "new"},
+  {"id": "SC-ai-runtime-43", "requirement": "Live Claude CLI chat and agent tool protocol work", "layer": "live", "test": "tests/test_ai_claudecli_live.py::test_ai_claudecli_chat", "status": "covered"},
+  {"id": "SC-ai-runtime-43", "requirement": "Live Claude CLI chat and agent tool protocol work", "layer": "live", "test": "tests/test_ai_claudecli_live.py::test_ai_claudecli_agent_uses_tool_protocol", "status": "covered"},
+  {"id": "SC-ai-runtime-44", "requirement": "OpenAI over TLS with a trusted certificate streams", "layer": "ncurses", "test": "tests/test_ai_tls.py::test_openai_over_tls_trusted_cert_streams", "status": "new", "needs": ["openssl"]},
+  {"id": "SC-ai-runtime-44", "requirement": "OpenAI over TLS with a trusted certificate streams", "layer": "ncurses", "test": "tests/test_ai_tls.py::test_openai_over_tls_untrusted_cert_rejected", "status": "new", "needs": ["openssl"]}
  ]
 }

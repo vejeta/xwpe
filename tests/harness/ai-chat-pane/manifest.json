@@ -764,6 +764,10 @@
    "layer": "ncurses",
    "test": "tests/test_ai_read_windows.py::test_a_read_or_search_with_no_argument_is_answered_in_the_chat[glob]",
    "status": "new"
-  }
+  },
+  {"id": "SC-ai-chat-68", "requirement": "A multi-line chat prompt reaches the backend whole", "layer": "ncurses", "test": "tests/test_ai_compose.py::test_ai_compose_multiline", "status": "new"},
+  {"id": "SC-ai-chat-69", "requirement": "The model is told which backend/model is serving this turn", "layer": "ncurses", "test": "tests/test_ai_identity.py::test_ai_identity_names_active_backend", "status": "new"},
+  {"id": "SC-ai-chat-70", "requirement": "Resizing with the AI pane open re-lays-out and never crashes under X11", "layer": "x11", "test": "tests/x11/test_ai_resize.py::test_ai_pane_survives_resize_x11", "status": "new"},
+  {"id": "SC-ai-chat-70", "requirement": "Resizing with the AI pane open re-lays-out and never crashes under Wayland", "layer": "wayland", "test": "tests/wayland/test_ai_resize.py::test_ai_pane_survives_resize_wayland", "status": "new"}
  ]
 }
