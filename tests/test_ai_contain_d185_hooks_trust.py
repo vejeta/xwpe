@@ -16,7 +16,7 @@ import subprocess
 import time
 
 import pytest
-from host_tools import needs
+from host_tools import needs, named_process_lines
 from mode_premise import folder_mode_is_obeyed
 from wpe_driver import WpeSession, wait_until, WAIT_SCALE
 from contain_support import must_have_sandbox
@@ -143,8 +143,9 @@ def test_x4_an_unlisted_file_edited_during_the_hooks_is_not_offered(tmp_path):
 
 # ---- 5: nothing of the hooks runs on after Esc or the limit -------------------------------------
 def _spin_hook(name):
-    return ("#!/bin/sh\ncp /bin/sleep /tmp/%s\n( trap '' TERM HUP INT; exec /tmp/%s 301 ) </dev/null >/dev/null 2>&1 &\n"
-            "trap '' TERM HUP INT\n/tmp/%s 300\n") % (name, name, name)
+    return ("#!/bin/sh\n" + named_process_lines(name) +
+            ("( trap '' TERM HUP INT; exec /tmp/%s 301 ) </dev/null >/dev/null 2>&1 &\n"
+             "trap '' TERM HUP INT\n/tmp/%s 300\n") % (name, name))
 
 
 # @scenario SC-ai-contain-d185-t-x5

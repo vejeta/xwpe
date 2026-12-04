@@ -520,3 +520,67 @@ def test_every_session_log_starts_with_the_facts_of_its_machine(tmp_path):
     text, _ = run_child(tmp_path)
     for name in FACT_NAMES:
         assert "\n  %s: " % name in text, text
+
+
+NAMED_PROCESS = "zzowner34"
+NO_PRIVATE_TMP = 97
+SIGNAL_NUMBERS_IGNORED = {"HUP": 1, "INT": 2, "TERM": 15}
+
+
+def named_process_room_script(name):
+    """A shell script that makes a private /tmp, ignores TERM HUP INT, starts
+    the process named_process_lines makes, and reports its pid once `pgrep -x`
+    finds it.  It then waits for a line on its input, says whether the process
+    is still alive, and ends it by its exact pid."""
+    import host_tools
+    head = ("mount -t tmpfs tmpfs /tmp || exit %d\n"
+            "trap '' TERM HUP INT\n" % NO_PRIVATE_TMP)
+    tail = ("/tmp/%s 60 </dev/null &\n"
+            "pid=$!\n"
+            "until pgrep -x %s >/dev/null; do kill -0 $pid || exit 98; done\n"
+            "echo $pid\n"
+            "read go\n"
+            "if kill -0 $pid; then echo alive; else echo gone; fi\n"
+            "kill -KILL $pid\n") % (name, name)
+    return head + host_tools.named_process_lines(name) + tail
+
+
+def ignored_signal_names(pid):
+    """The names among HUP, INT and TERM that process @pid ignores, read from
+    its /proc status."""
+    with open("/proc/%d/status" % pid) as fh:
+        mask = [int(l.split()[1], 16) for l in fh if l.startswith("SigIgn:")][0]
+    return sorted(n for n, number in SIGNAL_NUMBERS_IGNORED.items() if mask & (1 << (number - 1)))
+
+
+# @scenario SC-platform-host-tools-05
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="private /tmp: the namespaces are Linux's")
+def test_the_named_process_is_found_by_its_name_and_outlives_ignored_signals():
+    """The process of named_process_lines is found by `pgrep -x NAME`, and the
+    TERM, HUP and INT the shell ignored before the start do not end it."""
+    import signal
+    import shutil
+    if not shutil.which("unshare"):
+        pytest.skip("no unshare on this host")
+    script = named_process_room_script(NAMED_PROCESS)
+    room = subprocess.Popen(["unshare", "-Urm", "/bin/sh", "-c", script], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        first = room.stdout.readline().strip()
+        if not first:
+            code = room.wait(timeout=RUN_TIMEOUT_S)
+            if code == NO_PRIVATE_TMP:
+                pytest.skip("a private /tmp cannot be made here: unshare -Urm refused the mount")
+            pytest.fail("the room ended (%s) before the process was found: %s" % (code, room.stderr.read()))
+        pid = int(first)
+        found = subprocess.run(["pgrep", "-x", NAMED_PROCESS], capture_output=True, text=True).stdout.split()
+        assert str(pid) in found, (pid, found)
+        assert ignored_signal_names(pid) == ["HUP", "INT", "TERM"], ignored_signal_names(pid)
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            os.kill(pid, sig)
+        room.stdin.write("go\n")
+        room.stdin.flush()
+        assert room.stdout.readline().strip() == "alive", "the named process ended on an ignored signal"
+    finally:
+        room.kill()
+        room.wait()

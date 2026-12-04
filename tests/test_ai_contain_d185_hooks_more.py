@@ -13,7 +13,7 @@ import signal
 import time
 
 import pytest
-from host_tools import needs
+from host_tools import needs, named_process_lines
 from wpe_driver import WpeSession, wait_until
 from contain_support import must_have_sandbox
 from procinfo import cpu_seconds
@@ -114,8 +114,8 @@ def test_h_esc_then_the_room_is_gone_after_the_run_ended(tmp_path):
     """A hook that ignores the end signal: the room is not removed under it, and is gone after it."""
     ws = tmp_path / "ws"
     name = "zzroom34"
-    _hooks(ws, {"pre-commit": "#!/bin/sh\ncp /bin/sleep /tmp/%s\n: > \"$WS_OUT/alive\"\ntrap '' TERM HUP INT\n/tmp/%s 20\n"
-                % (name, name)})
+    _hooks(ws, {"pre-commit": "#!/bin/sh\n" + named_process_lines(name) +
+                ": > \"$WS_OUT/alive\"\ntrap '' TERM HUP INT\n/tmp/%s 20\n" % name})
     seen = {"early": False}
 
     def hook_processes():
@@ -196,7 +196,7 @@ def test_h_sigterm_during_the_hooks_leaves_nothing(tmp_path):
     """The editor is told to end while the hooks run: no process of theirs, no room and no record is left."""
     ws = tmp_path / "ws"
     name = "zzsig34"
-    _hooks(ws, {"pre-commit": "#!/bin/sh\ncp /bin/sleep /tmp/%s\nexec /tmp/%s 300\n" % (name, name)})
+    _hooks(ws, {"pre-commit": "#!/bin/sh\n" + named_process_lines(name) + "exec /tmp/%s 300\n" % name})
     before = _head(ws, tmp_path)
     env, trace = _env(tmp_path, RUN_EDIT)
 

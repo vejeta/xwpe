@@ -1045,17 +1045,22 @@ def sigstate_program(tmp_path):
     A test that asks whether a program the editor started inherited an
     ignored or blocked signal runs this as that program, on any system, by
     names instead of the mask bits a /proc status shows (only Linux has them,
-    and bit numbers differ).  `make check` builds it beside the sources;
-    when it is missing it is compiled into @tmp_path with the build's
-    config.h, and the row skips by name when there is no C compiler."""
+    and bit numbers differ).  The path is always inside @tmp_path, because a
+    command the assistant runs is contained and sees the row's own folders,
+    not the build tree.  `make check` builds a copy beside the sources and
+    that copy is taken into @tmp_path; when it is missing the program is
+    compiled into @tmp_path with the build's config.h, and the row skips by
+    name when there is no C compiler."""
     import pytest
     tests = os.path.dirname(os.path.abspath(__file__))
     top = os.path.join(tests, "..")
     built = os.path.join(top, "sigstate")
     source = os.path.join(tests, SIGSTATE_SOURCE)
-    if os.path.exists(built) and os.path.getmtime(built) >= os.path.getmtime(source):
-        return built
     out = str(tmp_path / "sigstate")
+    if os.path.exists(built) and os.path.getmtime(built) >= os.path.getmtime(source):
+        shutil.copyfile(built, out)
+        os.chmod(out, 0o755)
+        return out
     cmd = shlex.split(os.environ.get("CC") or "cc") + ["-o", out]
     config_h = os.path.join(top, "config.h")
     if os.path.exists(config_h):

@@ -335,6 +335,35 @@ def report_line():
     return "host tools switched off by %s: %s" % (TOOLS_OFF_VARIABLE, " ".join(off))
 
 
+def named_process_lines(name):
+    """Shell lines that make /tmp/@name a program a hook can start under its own name.
+
+    A row that must find the hook's process by name (`pgrep -x @name`) and see
+    it live until it is signalled cannot copy a system binary: on a host whose
+    coreutils is one multicall program, a copy of `sleep` under another name
+    ends at once.  These lines write a script instead.  Its first line names
+    the system python3 by absolute path (/usr/bin or /bin, the folders the
+    sandbox shows) and its body waits argv[1] seconds.  The kernel names a
+    process started from a script after the script, so the process is @name,
+    and a signal the hook ignored before the start stays ignored, as with a
+    real `sleep`.  The caller keeps its own `trap`, `exec` and seconds lines.
+    CPython also ignores PIPE and XFSZ in the script's process; no row depends on it.
+
+    Raises RuntimeError when the image has no python3 there: an image defect,
+    not a skip."""
+    python3 = None
+    for folder in ("/usr/bin", "/bin"):
+        candidate = os.path.join(folder, "python3")
+        if os.access(candidate, os.X_OK):
+            python3 = candidate
+            break
+    if python3 is None:
+        raise RuntimeError("no python3 in /usr/bin or /bin: the hooks' room cannot make a named process")
+    return ("cat > /tmp/%s <<'XWPE_NAMED_EOF'\n#!%s\nimport select, sys\n"
+            "select.select([], [], [], float(sys.argv[1]) if sys.argv[1:] else 300.0)\n"
+            "XWPE_NAMED_EOF\nchmod +x /tmp/%s\n") % (name, python3, name)
+
+
 # ---------------------------------------------------------------------------
 # Host facts: what a row may lean on of the machine beside its tools.
 #

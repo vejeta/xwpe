@@ -21,7 +21,7 @@ tests/test_debugger_command_length.py T1 1 runs a program the row compiled
 tests/test_gui_owner.py T1 8 the owner's own canaries start stand-ins of their own
 tests/test_gui_owner.py T4 1 canary path /nonexistent/agent, a file that does not exist
 tests/test_keymap_docs.py T1 1 the keymap dump tool built from this tree
-tests/test_host_tools.py T1 1 /bin/sh with `trap - PIPE XFSZ` as the parent of the facts script: the fact reads its parent's signal sets, so the row needs a shell of its own that reset them; no engine and no tool of the farm
+tests/test_host_tools.py T1 3 three sites, no engine and no tool of the farm: `unshare -Urm /bin/sh` as the private /tmp the named process is written into and `pgrep -x NAME`, the very lookup the unit row of named_process_lines proves; and /bin/sh with `trap - PIPE XFSZ` as the parent of the facts script: the fact reads its parent's signal sets, so the row needs a shell of its own that reset them; no engine and no tool of the farm
 tests/test_modern_keys.py T1 1 the modern-keys dump tool built from this tree
 tests/test_procinfo.py T1 7 stand-ins of the process-table rows
 tests/test_procwitness.py T1 2 the witness the rows start, and the recorder, which runs the system's own ps, lsof, fstat and procstat and so needs the machine's PATH and not the farm's

@@ -19,11 +19,19 @@ of the user-namespace switches, or an inline read of the signal sets of
 /proc/self/status.  The step runs `python3 tests/host_tools.py --facts`
 instead, so there is one copy of each question.
 
-Rules 1 (a system tool copied under another name), 3 (git identity has one
-source), 4 (a host fact asked outside the owner) and 6 (only declarable facts
-are declared) of the design belong to the passes that move those sites
-(P3, P4, P1); they are added here when their pass lands, with their own
-canaries.
+Rule 1: a system binary copied to run under another name.  `cp` or `ln` in
+shell text, shutil.copy*, os.link or os.symlink whose source is a file under
+/bin, /usr/bin, /sbin or /usr/sbin (a literal, or the result of
+shutil.which) and whose destination has another basename.  On a host whose
+coreutils is one multicall program the copy ends at once.  A copy that keeps
+the name is not an offence, and tests/host_tools.py is exempt: it holds the
+probe that asks the machine.  A row that needs a process under a name of its
+own uses host_tools.named_process_lines.
+
+Rules 3 (git identity has one source), 4 (a host fact asked outside the
+owner) and 6 (only declarable facts are declared) of the design belong to the
+passes that move those sites (P4, P1); they are added here when their pass
+lands, with their own canaries.
 
 The sites that remain are counted per file and rule in
 tests/host-assumptions.allow (`file rule count reason`); a count may only
@@ -47,7 +55,8 @@ import tempfile
 
 RULE_PROBE = "H2"
 RULE_WORKFLOW = "H5"
-RULES = (RULE_PROBE, RULE_WORKFLOW)
+RULE_COPY = "1"
+RULES = (RULE_PROBE, RULE_WORKFLOW, RULE_COPY)
 NAME = "check-host-assumptions"
 
 PROBE_GLOB = os.path.join("tests", "contain*_probe.py")
@@ -66,6 +75,14 @@ WORKFLOW_PATTERNS = (
                r"|max_user_namespaces"),
     re.compile(r"(SigIgn|SigBlk|SigCgt).*/proc/self/status|/proc/self/status.*Sig(Ign|Blk|Cgt)"),
 )
+
+SYSTEM_DIR = r"/(?:usr/)?s?bin/"
+COPY_SHELL = re.compile(r"(?:(?<=\\n)|\b)(?:cp|ln)\b(?:\s+-\S+)*\s+" + SYSTEM_DIR + r"([\w.+-]+)\s+(\S+)")
+COPY_PYTHON = re.compile(r"\b(?:shutil\.copy\w*|os\.link|os\.symlink)\(\s*(?:str\()?"
+                         r"(?:[\"']" + SYSTEM_DIR + r"(?P<literal>[\w.+-]+)[\"']"
+                         r"|shutil\.which\(\s*[\"'](?P<which>[\w.+-]+)[\"']\s*\))\)?\s*,\s*(?P<rest>.*)")
+COPY_EXEMPT = (os.path.join("tests", "host_tools.py"),
+               os.path.join("tests", "check_host_assumptions.py"))
 
 # The shapes of HEAD, planted by the self-test.  The text is a string, so this
 # file holds no offence itself.
@@ -122,6 +139,33 @@ WORKFLOW_CANARIES = {
                   '  # unshare -Ur and /proc/self/status are named in a comment only\n'
                   '  - run: python3 tests/host_tools.py --facts\n', False),
 }
+COPY_CANARIES = {
+    "copy_shell.py": ('def hook(name):\n'
+                      '    return "#!/bin/sh\\ncp /bin/sleep /tmp/%s\\nexec /tmp/%s 300\\n" % (name, name)\n', True),
+    "copy_python.py": ('import shutil\n'
+                       'def make(folder):\n'
+                       '    shutil.copy("/usr/bin/true", str(folder / "t.e"))\n', True),
+    "copy_which.py": ('import shutil\n'
+                      'def make(dst):\n'
+                      '    shutil.copyfile(shutil.which("sleep"), dst)\n', True),
+    "copy_same_name.py": ('import shutil\n'
+                          'def make(tmp):\n'
+                          '    shutil.copyfile(shutil.which("sleep"), tmp + "/sleep")\n'
+                          '    return "cp /bin/sleep /tmp/sleep"\n', False),
+    "copy_none.py": ('import shutil\n'
+                     'def make(src, dst):\n'
+                     '    shutil.copy(src, dst)\n', False),
+    "copy_quoted.sh": ('#!/bin/sh\ncp /bin/sleep "/tmp/zz"\n', True),
+    "copy_quoted_variable.sh": ('#!/bin/sh\ncp /bin/sleep "$D/zz"\n', True),
+    "copy_quoted_same_name.sh": ('#!/bin/sh\ncp /bin/sleep "$D/sleep"\n', False),
+    # the owner's probe is exempt at its own path only (see COPY_EXEMPT)
+    "host_tools.py": ('import shutil\n'
+                      'def ask(copy):\n'
+                      '    shutil.copy("/bin/sleep", copy)\n', True),
+}
+COPY_EXEMPT_CANARY = ('import shutil\n'
+                      'def ask(copy):\n'
+                      '    shutil.copy("/bin/sleep", copy)\n')
 
 
 def _dotted(node):
@@ -226,6 +270,36 @@ def workflow_offences(text):
     return found
 
 
+def _shell_dest_name(text):
+    """The basename of the destination word of a shell copy, cut at a literal
+    newline escape or a quote; '' for a folder (the copy keeps the name)."""
+    word = re.split(r"\\n|[\"';)]", text.lstrip("\"'"))[0]
+    return os.path.basename(word)
+
+
+def _python_keeps_name(name, rest):
+    """True when the destination text @rest of a python copy ends in "/@name"."""
+    return re.search(r"/" + re.escape(name) + r"[\"']", rest) is not None
+
+
+def copy_offences(text):
+    """The lines of @text that copy a system binary under another name."""
+    found = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.strip().startswith("#"):
+            continue
+        for match in COPY_SHELL.finditer(line):
+            dest = _shell_dest_name(match.group(2))
+            if dest and dest != match.group(1):
+                found.append(number)
+        match = COPY_PYTHON.search(line)
+        if match:
+            name = match.group("literal") or match.group("which")
+            if not _python_keeps_name(name, match.group("rest")):
+                found.append(number)
+    return sorted(set(found))
+
+
 def _read(path):
     with open(path, encoding="utf-8", errors="replace") as fh:
         return fh.read()
@@ -245,6 +319,14 @@ def scan(root):
             lines = workflow_offences(_read(path))
             if lines:
                 found[(rel, RULE_WORKFLOW)] = lines
+    for path in sorted(glob.glob(os.path.join(root, "tests", "**", "*.py"), recursive=True)
+                       + glob.glob(os.path.join(root, "tests", "**", "*.sh"), recursive=True)):
+        rel = os.path.relpath(path, root)
+        if rel in COPY_EXEMPT or "/.venv/" in path:
+            continue
+        lines = copy_offences(_read(path))
+        if lines:
+            found[(rel, RULE_COPY)] = lines
     return found
 
 
@@ -297,9 +379,14 @@ def selftest():
     with tempfile.TemporaryDirectory() as root:
         _plant(root, "tests", PROBE_CANARIES)
         _plant(root, os.path.join(".github", "workflows"), WORKFLOW_CANARIES)
+        _plant(root, os.path.join("tests", "copies"), COPY_CANARIES)
+        _plant(root, "tests", {"host_tools.py": (COPY_EXEMPT_CANARY, False)})
         found = scan(root)
+    if (os.path.join("tests", "host_tools.py"), RULE_COPY) in found:
+        blind.append("selftest: the scan named the exempt tests/host_tools.py")
     plan = ((os.path.join("tests"), PROBE_CANARIES, RULE_PROBE),
-            (os.path.join(".github", "workflows"), WORKFLOW_CANARIES, RULE_WORKFLOW))
+            (os.path.join(".github", "workflows"), WORKFLOW_CANARIES, RULE_WORKFLOW),
+            (os.path.join("tests", "copies"), COPY_CANARIES, RULE_COPY))
     for folder, canaries, rule in plan:
         for name, (_text, bad) in canaries.items():
             rel = os.path.join(folder, name)
