@@ -49,6 +49,8 @@
 #include "we_trace.h"
 #include "we_paint.h"       /* wpe_ui_trace */
 #include "we_keymap.h"      /* the key table: keysyms to editor keys */
+#include "we_wlkeys.h"      /* the one owner of the keys the compositor delivered */
+#include "we_fmt.h"         /* the owner of a sentence written into storage */
 
 extern int e_codepoint_to_utf8(int cp, unsigned char *out);  /* we_edit.c */
 /* The display's own flushes show what is already on the screen: they are not
@@ -469,51 +471,15 @@ static const struct wl_registry_listener registry_listener = {
   Keyboard (wl_keyboard + xkbcommon)
 \* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
-#define WL_KEYQ_LEN ((int)(sizeof WpeWl.key_q / sizeof WpeWl.key_q[0]))
-
 /* Set by keysym_to_xwpe for the code it just produced: 1 when it decoded a
    character (a Unicode codepoint), 0 for a key code.  Captured into the key
-   queue at push time so e_w_getch can restore e_input_was_char when the code is
-   later popped -- the code alone cannot say, since xwpe key codes overlap the
-   Unicode range. */
+   queue (we_wlkeys.c) when the key is added so e_w_getch can restore
+   e_input_was_char when the code is later taken -- the code alone cannot say,
+   since xwpe key codes overlap the Unicode range.  A key is decoded when the
+   compositor delivers it, not when it is read: the xkb state moves with every
+   modifier event and libwayland keeps no raw event to look at later, which
+   X11 does not need (Xlib keeps the event). */
 static int g_wl_last_was_char = 0;
-
-static void wl_key_push(int code, int is_char)
-{
- int next = (WpeWl.key_tail + 1) % WL_KEYQ_LEN;
- if (code == 0 || next == WpeWl.key_head)   /* drop unmapped keys / on overflow */
-  return;
- WpeWl.key_q[WpeWl.key_tail] = code;
- WpeWl.key_char_q[WpeWl.key_tail] = is_char;
- WpeWl.key_tail = next;
-}
-
-static int wl_key_pop(int *is_char)
-{
- int code;
- if (WpeWl.key_head == WpeWl.key_tail)
-  return 0;
- code = WpeWl.key_q[WpeWl.key_head];
- if (is_char)
-  *is_char = WpeWl.key_char_q[WpeWl.key_head];
- WpeWl.key_head = (WpeWl.key_head + 1) % WL_KEYQ_LEN;
- return code;
-}
-
-/** wl_key_remove_at - Take slot @i out of the key queue, the rest kept in order. */
-static void wl_key_remove_at(int i)
-{
- int next = (i + 1) % WL_KEYQ_LEN;
-
- while (next != WpeWl.key_tail)
- {
-  WpeWl.key_q[i] = WpeWl.key_q[next];
-  WpeWl.key_char_q[i] = WpeWl.key_char_q[next];
-  i = next;
-  next = (next + 1) % WL_KEYQ_LEN;
- }
- WpeWl.key_tail = i;
-}
 
 /**
  * wl_key_take - Take the key code @want out of the queue if it was typed.
@@ -540,21 +506,26 @@ static int wl_fold_key(int code)
  return(wpe_binding_fold(code, wpe_binding_style(edopt), WPE_CTX_EDIT));
 }
 
+/**
+ * wl_key_is_wanted - Whether a queued key is the one a loop asked for.
+ * @code: @is_char: the queued key.
+ * @arg: points to the wanted key code (an int).
+ *
+ * The queue holds what the decoder gave (Ctrl+[ is a code of its own); the
+ * key the user asked for is the one the editor reads after the fold.
+ */
+static int wl_key_is_wanted(int code, int is_char, void *arg)
+{
+ int want = *(int *)arg;
+
+ return !is_char && wl_fold_key(code) == want;
+}
+
 static int wl_key_take(int want)
 {
- int i;
-
- for (i = WpeWl.key_head; i != WpeWl.key_tail; i = (i + 1) % WL_KEYQ_LEN)
- {
-  /* The queue holds what the decoder gave (Ctrl+[ is a code of its own);
-     the key the user asked for is the one the editor reads after the fold. */
-  if (!WpeWl.key_char_q[i] && wl_fold_key(WpeWl.key_q[i]) == want)
-  {
-   wl_key_remove_at(i);
-   return want;
-  }
- }
- return 0;
+ if (wpe_wlkeys_take(wl_key_is_wanted, &want) == 0)
+  return 0;
+ return want;
 }
 
 /**
@@ -743,7 +714,12 @@ static void wl_repeat_fire(int fd, void *data)
  (void)data;
  if (read(fd, &expirations, sizeof expirations) != (ssize_t)sizeof expirations)
   return;
- wl_key_push(g_repeat_code, g_repeat_was_char);
+ /* One key per service of the loop, whatever the expiry count says.  The
+    repeat is the client's on Wayland (the X server sends it as more key
+    events), and after a stall the timer's backlog added all at once would
+    outlast the release the compositor sent in the same burst: the cursor
+    would run on after the user let go. */
+ wpe_wlkeys_add(g_repeat_code, g_repeat_was_char);
 }
 
 /* How many keymaps the compositor has sent this run, for the trace. */
@@ -817,7 +793,7 @@ static void kbd_key(void *data, struct wl_keyboard *kbd, uint32_t serial,
                            wl_chord_codepoint(code));
   WPE_TRACE("wayland", "kbd_key sym=0x%x u8len=%d ctrl=%d shift=%d alt=%d -> %d\n",
             (unsigned)sym, u8len, ctrl, shift, alt, xwc);
-  wl_key_push(xwc, g_wl_last_was_char);
+  wpe_wlkeys_add(xwc, g_wl_last_was_char);
   /* Hold-to-repeat: arm for keys xkb marks repeatable (arrows, letters, ...),
      never for modifiers/locks.  A new repeatable key replaces the previous. */
   if (xwc && WpeWl.xkb_keymap && xkb_keymap_key_repeats(WpeWl.xkb_keymap, code))
@@ -1485,6 +1461,7 @@ static void wl_teardown(void)
  if (WpeWl.wm_base)       xdg_wm_base_destroy(WpeWl.wm_base);
  if (WpeWl.display)       wl_display_disconnect(WpeWl.display);
  g_wl_conn_armed = 0;
+ wpe_wlkeys_end();
  memset(&WpeWl, 0, sizeof WpeWl);
  wpe_wlframe_forget_buffer();
 }
@@ -1749,7 +1726,7 @@ static int e_w_refresh(void)
 static int e_w_take_next(void)
 {
  int is_char = 0;
- int code = wl_key_pop(&is_char);
+ int code = wpe_wlkeys_next(&is_char);
 
  if (code != 0)
  {
@@ -1804,14 +1781,6 @@ static int e_w_take_noted_resize(void)
 }
 
 /**
- * wl_keys_queued - How many keys wait in the key ring.
- */
-static int wl_keys_queued(void)
-{
- return (WpeWl.key_tail - WpeWl.key_head + WL_KEYQ_LEN) % WL_KEYQ_LEN;
-}
-
-/**
  * e_w_type_ahead_drop - Wayland's part of a question: drop what was typed
  * before it.
  * @pasted: not set; a paste on Wayland is a key the question drops.
@@ -1819,7 +1788,7 @@ static int wl_keys_queued(void)
  * What the user gets: keys and clicks typed before a question was shown are
  * not its answer.  The editor's output is sent and the compositor has
  * answered it (the roundtrip), and what the user did before that sits in
- * the key ring by then, so the ring and the pending click are emptied.
+ * the key queue by then, so the queue and the pending click are emptied.
  * One thing differs from the other displays: a held key repeats from the
  * editor's own timer here, so the timer is disarmed and the held key stops
  * repeating until it is pressed again.  A resize or a close stays with the
@@ -1835,8 +1804,7 @@ static int e_w_type_ahead_drop(int *pasted)
   return 0;
  e_refresh();
  wl_conn_roundtrip();
- dropped = wl_keys_queued();
- WpeWl.key_head = WpeWl.key_tail;
+ dropped = wpe_wlkeys_drop_all();
  if (g_mouse_pending < 0)
   dropped++;
  g_mouse_pending = 0;
@@ -1855,6 +1823,48 @@ static void wl_watch_display(void)
 {
  g_wl_keyboard_watched = (e_fd_watch(wl_display_get_fd(WpeWl.display), POLLIN, NULL, NULL,
                                      "the keyboard") == 0);
+}
+
+/**
+ * wl_tell_refused_keys - Tell the user, once, that typed keys were lost.
+ *
+ * The key queue (we_wlkeys.c) refuses a key only at its ceiling or when the
+ * system gave it no memory, and it never paints, because it can be asked to
+ * store a key from inside a repaint.  The reader says it here, at its next
+ * turn: the user learns that some of what was typed did not arrive, instead
+ * of finding the text short.  Nothing is said when nothing was refused.
+ */
+static void wl_tell_refused_keys(void)
+{
+ char line[128];
+ int refused = wpe_wlkeys_refused_take();
+
+ if (refused == 0)
+  return;
+ WPE_FMT_SHOWN(line,
+               "%d keys were typed faster than the editor could take them and are lost",
+               refused);
+ e_status_say_when_free(line);
+}
+
+/**
+ * wl_trace_key_counts - Write the key queue's counters to the trace.
+ *
+ * Called when the reader finds no key waiting, so a test that waits on the
+ * trace sees the line once the burst is taken; only when a counter moved
+ * since the last line.  Nothing is written when XWPE_UI_TRACE is unset.
+ */
+static void wl_trace_key_counts(void)
+{
+ static long last_added = -1;
+ long added, taken, refused, dropped;
+
+ wpe_wlkeys_counts(&added, &taken, &refused, &dropped);
+ if (added == last_added)
+  return;
+ last_added = added;
+ wpe_ui_trace("wl keys added=%ld taken=%ld refused=%ld dropped=%ld",
+              added, taken, refused, dropped);
 }
 
 /* Blocking key read: pump the Wayland fd through xwpe's shared poll loop (so
@@ -1902,9 +1912,11 @@ static int e_w_getch(void)
    return WPE_RESIZE;
   }
 
+  wl_tell_refused_keys();
+
   {
    int is_char = 0;
-   code = wl_key_pop(&is_char);
+   code = wpe_wlkeys_next(&is_char);
    if (code != 0)
    {
     e_input_was_char = is_char;     /* character vs key code, decided at decode */
@@ -1912,6 +1924,7 @@ static int e_w_getch(void)
     return code;
    }
   }
+  wl_trace_key_counts();
   if (g_mouse_pending != 0)        /* a button press (-bit) or wheel step */
   {
    code = g_mouse_pending;

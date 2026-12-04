@@ -175,3 +175,14 @@ things the emulated pipeline does not cover:
       windows laid out side by side and a drag between their rows.  The
       refusal itself is asserted at the C level by tests/test_path.c (a
       4000 byte folder joined with a 200 byte name).
+  [ ] Keys refused by the key queue: stop the editor (kill -STOP on its
+      pid) and type or paste more than 65536 keys, for instance a held key
+      for an hour, then continue it (kill -CONT).  The first 65536 keys are
+      applied in order, and the bottom row says once "N keys were typed
+      faster than the editor could take them and are lost" with N the keys
+      past the ceiling.  Not automated: the sentence needs a refused key, and
+      the editor reads no fault variable to make one cheaply; the row waits
+      for the pass that gives the test fault grammar one owner.  The queue's
+      counting of a refusal is asserted at the C level by tests/test_wlkeys.c,
+      and a burst that is kept whole by tests/x11/test_key_burst.py and its
+      Wayland twin.

@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The native Wayland editor no longer drops keys typed faster than it reads
+  them.  It kept at most 63 waiting keys and threw away the rest without a
+  word, so a paste, a burst of typing or a held key while the editor was busy
+  came out short.  The keys now wait in a queue that grows, as Xlib's does on
+  X11, up to 65536; past that (or when the system gives no memory) a key is
+  refused, counted, and the bottom row says once how many were lost.
 * The editor's temporary folder (the debugger's pipes, a print copy, the
   assistant's scratch folders) is now made below $TMPDIR, as vim and nano
   do, and in /tmp only when $TMPDIR is not set.  A $TMPDIR that is relative,

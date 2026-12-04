@@ -67,15 +67,9 @@ typedef struct WpeWlInfo {
  struct xkb_keymap  *xkb_keymap;
  struct xkb_state   *xkb_state;
 
- /* Decoded xwpe key codes waiting for e_w_getch.  One wl_keyboard key event
-    yields at most one code; a small ring decouples Wayland event dispatch
-    from the blocking getch caller (like the X11 path returning one key). */
- int key_q[64];
- int key_char_q[64];           /* parallel to key_q: 1 if that code is a decoded
-                                  character (not a key code), for e_input_was_char */
- int key_head;
- int key_tail;
- int kbd_focus;                /* surface currently has keyboard focus       */
+ /* The decoded keys waiting for the reader are the key queue's own state
+    (we_wlkeys.c); nothing here holds them. */
+ int kbd_focus;               /* surface currently has keyboard focus       */
 
  /* Lifecycle flags (what has been configured and shown is the frame
     owner's state: wpe_wlframe_pending, wpe_wlframe_shown). */
