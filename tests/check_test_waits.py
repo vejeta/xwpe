@@ -628,18 +628,39 @@ def _docstring_nodes(tree):
 
 _DURATIONS = []
 
+# The pieces of gui_owner.py that decide which names are durations.
+_OWNER_ASSIGNS = ("PRODUCT_NAME_SUFFIXES", "_PRODUCT_NAMES")
+_OWNER_FUNCTIONS = ("_scan_names", "product_duration_names")
+
+
+def _owner_duration_names():
+    """The duration names of gui_owner.product_duration_names, computed from
+    the owner's source without importing it: gui_owner imports the test
+    framework, and a check script must run where only the standard library
+    is installed.  Only the owner's own definitions are run, so the rule
+    stays written in one place."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "gui_owner.py"), encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    keep = []
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name in _OWNER_FUNCTIONS:
+            keep.append(node)
+        elif (isinstance(node, ast.Assign) and len(node.targets) == 1
+              and isinstance(node.targets[0], ast.Name)
+              and node.targets[0].id in _OWNER_ASSIGNS):
+            keep.append(node)
+    scope = {"os": os, "re": re, "HERE": here, "TOP": os.path.dirname(here)}
+    exec(compile(ast.Module(body=keep, type_ignores=[]), "gui_owner.py", "exec"), scope)
+    return scope["product_duration_names"]()
+
 
 def _duration_names():
     """The environment variables and options of the product that hold a
     duration, read from the sources by the owner (gui_owner), once."""
     if _DURATIONS:
         return _DURATIONS[0]
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    try:
-        import gui_owner
-        names = set(gui_owner.product_duration_names())
-    finally:
-        sys.path.pop(0)
+    names = set(_owner_duration_names())
     top = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     with open(os.path.join(top, "we_opt.c"), encoding="utf-8", errors="replace") as fh:
         names.update(re.findall(r'"(\w+Timeout)"', fh.read()))

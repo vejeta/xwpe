@@ -58,6 +58,16 @@ static int have_tools(void)
                "command -v cargo >/dev/null 2>&1'") == 0;
 }
 
+/** have_working_server - Tell a real rust-analyzer from the rustup proxy that
+ * carries its name when the component is not installed.  The proxy is on PATH
+ * but prints an error and exits, so the test would fail for want of a server,
+ * not for a defect of the editor.  A server that answers --version is real;
+ * one that then fails the handshake is still a failure. */
+static int have_working_server(void)
+{
+ return system("sh -c 'rust-analyzer --version >/dev/null 2>&1'") == 0;
+}
+
 static int fail(const char *m) { printf("FAIL: %s\n", m); return 1; }
 
 static int write_file(const char *path, const char *body)
@@ -84,6 +94,10 @@ int main(void)
  if (!have_tools())
  {  printf("SKIP: rust-analyzer and cargo are required "
            "(apt install rust-analyzer cargo)\n");
+    return 77;  }
+ if (!have_working_server())
+ {  printf("SKIP: rust-analyzer is on PATH but does not answer --version "
+           "(a rustup proxy without the rust-analyzer component)\n");
     return 77;  }
  test_watchdog_arm("test_lsp_rust (rust-analyzer session)", MAIN_GUARD_S);
  if (!mkdtemp(dir))

@@ -55,6 +55,7 @@ cobc|-|absent:not installed here|
 fpc|-|absent:not installed here|
 gfortran|-|absent:not installed here|
 hypothesis|-|absent:not installed in the pytest venv|
+openssl|-|image|the runner image ships the openssl command; the TLS rows of test_ai_tls make their certificates with it
 #
 # Locale.
 de_DE.UTF-8|locales|apt|2.43-2ubuntu2.4, main. run: sudo locale-gen de_DE.UTF-8
