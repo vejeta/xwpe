@@ -7,10 +7,9 @@ tests/edit_model/cdriver.py T1 1 compiler command of the C model's own build
 tests/harness/job_cut.py T1 1 the job's cut tool starts the command it cuts (the run under cut, run by the workflow and by the rows of tests/test_job_cut.py, never a tool of a row)
 tests/harness/suite_plan.py T1 3 the CI planner, run by the workflow and never by a row: pytest --collect-only with the suite's own interpreter (argv built from a list, so not a literal), and two read-only `gh api` calls for the newest timing record with the job's own token
 tests/inner_job_cut.py T1 1 a child of the commands tests/test_job_cut.py cuts, started in a session of its own to stand for what an owner starts
-tests/host_tools.py T1 1 runs `<tool> --version` for a baseline tool only (a name outside the baseline is checked for presence, never run)
+tests/host_tools.py T1 4 the owner of the host's tools and facts: `<tool> --version` for a baseline tool only (a name outside the baseline is checked for presence, never run), an exit status with all output dropped, one stdout line kept only when it has a known shape, and bwrap run once with the namespaces the editor asks for to learn whether this machine can give a sandbox; none starts an engine
 tests/maintainability.py T1 2 compiler of the maintainability scan
 tests/procinfo.py T1 3 ps and tool probes of the process-table owner
-tests/contain_support.py T1 1 bwrap run once with the namespaces the editor asks for, at collection time before any row has an owner, to learn whether this machine can give a sandbox (a row that needs one then skips by name); it starts no engine
 tests/test_ai_contain_credentials.py T1 1 prlimit around a nested pytest of the same file, started with the machine's environment (the inner row starts its editor through the owner)
 tests/test_ai_contain_d185_hooks_more.py T1 2 pgrep -x of the unique name of a copy of sleep the row's own hook made, read-only: it finds what the stopped hooks left running
 tests/test_ai_contain_d185_hooks_trust.py T1 1 pgrep -x of the unique name of a copy of sleep the row's own hook made, read-only: it finds what the stopped hooks left running
@@ -22,6 +21,7 @@ tests/test_debugger_command_length.py T1 1 runs a program the row compiled
 tests/test_gui_owner.py T1 8 the owner's own canaries start stand-ins of their own
 tests/test_gui_owner.py T4 1 canary path /nonexistent/agent, a file that does not exist
 tests/test_keymap_docs.py T1 1 the keymap dump tool built from this tree
+tests/test_host_tools.py T1 1 /bin/sh with `trap - PIPE XFSZ` as the parent of the facts script: the fact reads its parent's signal sets, so the row needs a shell of its own that reset them; no engine and no tool of the farm
 tests/test_modern_keys.py T1 1 the modern-keys dump tool built from this tree
 tests/test_procinfo.py T1 7 stand-ins of the process-table rows
 tests/test_procwitness.py T1 2 the witness the rows start, and the recorder, which runs the system's own ps, lsof, fstat and procstat and so needs the machine's PATH and not the farm's

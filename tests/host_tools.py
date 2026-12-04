@@ -36,14 +36,22 @@ has it, the tool farm gives it to the rows (a layer that ran where the farm
 denies its tool would error every row at setup) and it runs, and a layer
 conftest never calls `which` itself.
 """
+import collections
+import ipaddress
 import os
 import re
 import shutil
 import subprocess
-
-import pytest
+import sys
+import tempfile
 
 import engine_guard
+
+# This module imports neither pytest at its top nor contain_support nor
+# wpe_driver (contain_support imports this module, never the reverse), so
+# `python3 tests/host_tools.py --facts` runs on a bare runner before the
+# suite's virtual environment exists.  pytest is imported inside the four
+# functions that use it.
 
 TOOLS_OFF_VARIABLE = "XWPE_TEST_TOOLS_OFF"
 NOT_EXERCISED = "not exercised by this job"   # the reason's tail; the harness reads it
@@ -188,6 +196,7 @@ def needs(*tools):
     Use as `pytestmark = needs("gcc", "gdb")` or as a decorator.  The row
     skips, naming the tool, where it is missing, broken or switched off.
     """
+    import pytest
     return pytest.mark.wpe_needs(*tools)
 
 
@@ -198,6 +207,7 @@ def require(*tools):
     only while running (a tool chosen by a parameter or by a helper's
     argument).  A row that knows its tools up front uses needs().
     """
+    import pytest
     reason = unmet(tools)
     if reason:
         pytest.skip(reason)
@@ -209,6 +219,7 @@ def require_absent(*tools):
     For the rows that need a debugger or a compiler to be MISSING (the editor
     must name the one it cannot start).  The skip names the tool, as the
     others do."""
+    import pytest
     for tool in tools:
         if shutil.which(tool) is not None:
             pytest.skip("%s is installed on this host" % tool)
@@ -303,6 +314,7 @@ def fail_the_session_on_expected(layer, missing):
     this job installed.  Called by a display layer's gate before it skips
     the layer: a skip is right on a host without the tool and wrong on a job
     that installed it, where it hides that the whole layer never ran."""
+    import pytest
     installed = expected_among(missing)
     if installed:
         pytest.exit("%s: %s installed by this job but not usable (%s)"
@@ -321,3 +333,348 @@ def report_line():
     if not off:
         return None
     return "host tools switched off by %s: %s" % (TOOLS_OFF_VARIABLE, " ".join(off))
+
+
+# ---------------------------------------------------------------------------
+# Host facts: what a row may lean on of the machine beside its tools.
+#
+# A fact is defined by what the host DOES, asked the way a row would lean on
+# it, never by a product name or a version list.  Every answer is a short
+# string chosen here: a probe's own output (its stderr, an error message, an
+# account or host name, an address) never reaches an answer, so the report a
+# CI log keeps names nobody.  The one exception is the last line of bubblewrap
+# when it refuses, which the sandbox skip has always quoted.
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+CONTAIN_HELPER = os.path.join(ROOT, "xwpe-contain")   # the helper of the built tree
+RESOLV_CONF = "/etc/resolv.conf"
+PROC_ROOT = "/proc"
+PROC_SYS = "/proc/sys"
+IDENTITY_VARIABLES = ("EMAIL",)   # read by git, not passed by the sandbox
+MOUNTS_FILE = "/proc/mounts"
+WRAPPER_DIRS = ("/usr/bin", "/bin")      # where the sandbox's programs are looked for
+PRIVILEGED_IP = "/usr/sbin/ip"
+TRUE_PROGRAM = "/usr/bin/true"
+SYSTEM_BINDS = ("/usr", "/etc", "/bin", "/lib", "/lib64", "/sbin")
+FACT_TIMEOUT_S = 20
+YES = "yes"
+NO = "no"
+GIT_VERSION_LINE = re.compile(r"git version \S+")
+WESTON_VERSION_LINE = re.compile(r"weston \d[\w.+-]*")
+LANDLOCK_WORD = re.compile(r"landlock=\d+")
+WAYLAND_LAYER_TOOLS = ("Xvfb", "xdotool", "weston")
+UNKNOWN_FORMAT = "unknown (%s)"
+
+Fact = collections.namedtuple("Fact", "ask tells")
+_fact_answers = {}
+
+
+def _wrapper(name):
+    """The sandbox's program @name in the folders the sandbox shows, or None."""
+    for folder in WRAPPER_DIRS:
+        path = os.path.join(folder, name)
+        if os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def _run_status(argv, env=None):
+    """The exit status of @argv with its output thrown away, or None when it
+    did not start or took too long.  Nothing it says is kept."""
+    try:
+        return subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              stdin=subprocess.DEVNULL, env=env,
+                              timeout=FACT_TIMEOUT_S).returncode
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _first_line_of(argv, shape):
+    """The first stdout line of @argv when it matches the regular expression
+    @shape completely, else None.  Only a line of a known shape is kept."""
+    try:
+        done = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              stdin=subprocess.DEVNULL, timeout=FACT_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = done.stdout.decode("utf-8", "replace").splitlines()
+    if done.returncode == 0 and lines and shape.fullmatch(lines[0].strip()):
+        return lines[0].strip()
+    return None
+
+
+def _sysctl_note():
+    """The sysctl that explains a refused namespace, when one of them does."""
+    for name in ("kernel/unprivileged_userns_clone",
+                 "kernel/apparmor_restrict_unprivileged_userns",
+                 "user/max_user_namespaces"):
+        try:
+            with open(os.path.join(PROC_SYS, name)) as fh:
+                value = fh.read().strip()
+        except OSError:
+            continue
+        if (name.endswith("clone") and value == "0") or \
+           (name.endswith("userns") and value == "1") or \
+           (name.endswith("namespaces") and value == "0"):
+            return " (%s = %s)" % (name.replace("/", "."), value)
+    return ""
+
+
+def _ask_namespaces():
+    """`yes`, or `no: <why>`: bubblewrap started the way the editor starts it."""
+    bwrap = _wrapper("bwrap")
+    if not bwrap:
+        return "no: bubblewrap is not installed"
+    argv = [bwrap, "--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
+            "--unshare-net", "--die-with-parent", "--cap-drop", "ALL"]
+    for folder in SYSTEM_BINDS:
+        if os.path.exists(folder):
+            argv += ["--ro-bind", folder, folder]
+    argv += ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", TRUE_PROGRAM]
+    try:
+        done = subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                              timeout=FACT_TIMEOUT_S, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return "no: bwrap did not run"
+    if done.returncode == 0:
+        return YES
+    why = done.stderr.decode("utf-8", "replace").strip().splitlines()
+    return "no: bwrap refused a user namespace%s: %s" % (
+        _sysctl_note(), why[-1] if why else "no message")
+
+
+def _ask_open_network():
+    """`yes`, or `no: <why>`: pasta and ip are installed."""
+    if not _wrapper("pasta"):
+        return "no: pasta is not installed (passt)"
+    if not _wrapper("ip") and not os.access(PRIVILEGED_IP, os.X_OK):
+        return "no: ip is not installed (iproute2)"
+    return YES
+
+
+def _ask_landlock_abi():
+    """`landlock=N` as the built helper measures it, or why there is none."""
+    if not os.access(CONTAIN_HELPER, os.X_OK):
+        return "no helper built"
+    line = _first_line_of([CONTAIN_HELPER, "--probe"], re.compile(r"landlock=\d+ .*"))
+    found = LANDLOCK_WORD.match(line) if line else None
+    return found.group(0) if found else UNKNOWN_FORMAT % "unexpected output"
+
+
+def _ask_plain_userns():
+    """`yes` or `no`: `unshare -Ur true`, which a runner may refuse while bubblewrap works."""
+    unshare = shutil.which("unshare")
+    if not unshare:
+        return "no unshare on this host"
+    return YES if _run_status([unshare, "-Ur", "true"]) == 0 else NO
+
+
+def _ask_renamed_tool_runs():
+    """`yes` or `no`: a copy of the system `sleep` under another name, run with 0.
+
+    A multicall program picks its job from its own name, so the copy of one
+    ends at once with an error where a plain program would simply run."""
+    sleep = shutil.which("sleep")
+    if not sleep:
+        return MISSING_FORMAT % "sleep"
+    folder = tempfile.mkdtemp(prefix="xwpe-fact-")
+    try:
+        copy = os.path.join(folder, "xwpe-renamed-tool")
+        shutil.copy(sleep, copy)
+        return YES if _run_status([copy, "0"]) == 0 else NO
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _is_loopback(word):
+    """True for a loopback address, False for another one, None for a word that is none."""
+    try:
+        return ipaddress.ip_address(word.split("%")[0]).is_loopback
+    except ValueError:
+        return None
+
+
+def _ask_resolver():
+    """`direct`, `loopback-only` or `none`: the shape of the resolver file.
+    The addresses themselves are never kept."""
+    try:
+        with open(RESOLV_CONF) as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return "none"
+    seen = [_is_loopback(parts[1]) for parts in (line.split() for line in lines)
+            if len(parts) >= 2 and parts[0] == "nameserver"]
+    seen = [loopback for loopback in seen if loopback is not None]
+    if not seen:
+        return "none"
+    return "loopback-only" if all(seen) else "direct"
+
+
+def _ask_git_guessed_identity():
+    """`guessed` or `refused`: whether git invents a commit identity for an
+    account with no configuration (an empty home, no GIT_* variable).  The
+    identity itself is never read."""
+    git = shutil.which("git")
+    if not git:
+        return MISSING_FORMAT % "git"
+    home = tempfile.mkdtemp(prefix="xwpe-fact-")
+    try:
+        # The sandbox passes git only the GIT_* identity names and no EMAIL
+        # (we_contain.c, contain_git_identity), so neither may reach this probe.
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("GIT_") and k not in IDENTITY_VARIABLES}
+        env.update(HOME=home, XDG_CONFIG_HOME=home, GIT_CONFIG_NOSYSTEM="1",
+                   GIT_CONFIG_GLOBAL=os.devnull)
+        status = _run_status([git, "var", "GIT_COMMITTER_IDENT"], env)
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+    return "guessed" if status == 0 else "refused"
+
+
+def _ask_inherited_signals():
+    """The ignored and blocked signal sets of the process that started this one, as hex.
+
+    The parent's, not our own: the interpreter sets SIGPIPE and SIGXFSZ to
+    ignored for itself at startup, so its own status always shows them.  The
+    parent is the step's shell under --facts and the launching shell under
+    pytest, which is the state a row's child inherits."""
+    found = {}
+    with open(os.path.join(PROC_ROOT, str(os.getppid()), "status")) as fh:
+        for line in fh:
+            key, _, value = line.partition(":")
+            if key in ("SigIgn", "SigBlk") and re.fullmatch(r"[0-9a-fA-F]+", value.strip()):
+                found[key] = value.strip()
+    return "SigIgn=%s SigBlk=%s" % (found["SigIgn"], found["SigBlk"])
+
+
+def _ask_kernel():
+    """The kernel release, as `uname -r` prints it."""
+    return os.uname().release
+
+
+def _mount_point(raw):
+    """A mount point as /proc/mounts writes it (a space is \\040)."""
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), raw)
+
+
+def _ask_tmp_filesystem():
+    """The filesystem type holding the temporary folder this session uses."""
+    where = os.path.realpath(tempfile.gettempdir())
+    best, kind = "", None
+    with open(MOUNTS_FILE) as fh:
+        for line in fh:
+            parts = line.split()
+            if len(parts) < 3:
+                continue
+            point = _mount_point(parts[1])
+            inside = where == point or where.startswith(point.rstrip("/") + "/")
+            if inside and len(point) > len(best):
+                best, kind = point, parts[2]
+    return kind or UNKNOWN_FORMAT % "no mount found"
+
+
+def _ask_compositor():
+    """The compositor's version, asked only where the Wayland layer can run."""
+    if layer_unmet("Wayland GUI layer", WAYLAND_LAYER_TOOLS):
+        return "not asked (the Wayland layer cannot run here)"
+    line = _first_line_of(["weston", "--version"], WESTON_VERSION_LINE)
+    return line or UNKNOWN_FORMAT % "unexpected output"
+
+
+def _ask_git():
+    """The git version line, or why there is none."""
+    if not shutil.which("git"):
+        return MISSING_FORMAT % "git"
+    return _first_line_of(["git", "--version"], GIT_VERSION_LINE) or UNKNOWN_FORMAT % "unexpected output"
+
+
+# In report order.  A fact a row may declare (needs("fact:...")) has its skip
+# sentence in DECLARABLE; every other fact is supplied by the harness or only
+# reported, and a row may not skip for it.
+FACTS = collections.OrderedDict([
+    ("namespaces", Fact(_ask_namespaces, "the editor's bubblewrap starts here")),
+    ("open-network", Fact(_ask_open_network, "pasta and ip are installed for a network-open sandbox")),
+    ("landlock-abi", Fact(_ask_landlock_abi, "the Landlock level the built helper measures")),
+    ("plain-userns", Fact(_ask_plain_userns, "an unprivileged `unshare -Ur` runs (reported only)")),
+    ("renamed-tool-runs", Fact(_ask_renamed_tool_runs, "a copied system tool runs under another name")),
+    ("resolver", Fact(_ask_resolver, "the shape of the resolver file")),
+    ("git-guessed-identity", Fact(_ask_git_guessed_identity, "git invents an identity for a bare account")),
+    ("inherited-signals", Fact(_ask_inherited_signals, "the signals a step starts with ignored or blocked")),
+    ("kernel", Fact(_ask_kernel, "the kernel release")),
+    ("tmp-filesystem", Fact(_ask_tmp_filesystem, "the filesystem of the temporary folder")),
+    ("compositor", Fact(_ask_compositor, "the Wayland compositor's version")),
+    ("git", Fact(_ask_git, "the git version")),
+])
+DECLARABLE = {
+    "namespaces": "this host gives no namespaces: %s",
+    "open-network": "this host gives no open network: %s",
+}
+
+
+def fact(name):
+    """The answer of fact @name, asked once per session, as a short string.
+
+    Never raises: a probe that fails answers `unknown (<exception class>)`,
+    which is itself a line of the report.  The exception's message is dropped
+    because it may carry a path, an account or a host name."""
+    if name not in _fact_answers:
+        try:
+            answer = FACTS[name].ask()
+        except Exception as exc:
+            answer = UNKNOWN_FORMAT % type(exc).__name__
+        _fact_answers[name] = answer
+    return _fact_answers[name]
+
+
+def fact_reason(name):
+    """None when the declarable fact @name holds, else the sentence a skip says.
+
+    The sentence names the fact and its value ("this host gives no
+    namespaces: bwrap refused a user namespace ...").  Only a fact of
+    DECLARABLE has one: the others are supplied or reported, and a row never
+    skips for them."""
+    if name not in DECLARABLE:
+        raise ValueError("fact %s is reported only; a row cannot declare it" % name)
+    answer = fact(name)
+    if answer == YES:
+        return None
+    return DECLARABLE[name] % answer.split(": ", 1)[-1]
+
+
+def namespaces_available():
+    """(True, "") when this machine starts a sandbox the way the editor asks
+    for one, else (False, why).  The fact `namespaces`, asked once."""
+    reason = fact_reason("namespaces")
+    return (True, "") if reason is None else (False, fact("namespaces").split(": ", 1)[-1])
+
+
+def pasta_available():
+    """(True, "") when pasta and ip are installed, else (False, why).  The fact `open-network`."""
+    reason = fact_reason("open-network")
+    return (True, "") if reason is None else (False, fact("open-network").split(": ", 1)[-1])
+
+
+def facts_report():
+    """Every fact as "name: answer", in table order."""
+    return ["%s: %s" % (name, fact(name)) for name in FACTS]
+
+
+def facts_header():
+    """The lines a session log starts with so a red row is read against the
+    facts of the machine that ran it."""
+    return ["host facts:"] + ["  " + line for line in facts_report()]
+
+
+def main(argv):
+    """`--facts` prints the report and exits 0 whatever it found; 2 for anything else."""
+    if argv[1:] != ["--facts"]:
+        print("usage: host_tools.py --facts")
+        return 2
+    for line in facts_report():
+        print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

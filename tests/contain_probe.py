@@ -47,77 +47,94 @@ def say(kind, target, answer, detail=""):
     print("%s %s: %s%s" % (kind, target, answer, tail), flush=True)
 
 
-def connect_stream(family, address):
-    """Connect to a stream socket and close it; the word it earned."""
-    sock = socket.socket(family, socket.SOCK_STREAM)
-    sock.settimeout(3)
+def attempt(kind, target, action, absent=()):
+    """Run @action, the one thing the probe asks of the system, and say what happened.
+
+    The guard of every probe in this file.  Whatever the system refuses (the
+    socket itself under a filter that has no network rights, a file, a signal)
+    comes out as one `<kind> <target>: <word>` line, never as a traceback that
+    prints nothing and hides the answer.  @action returns the detail to print
+    after `ok`, or None; an error number in @absent reads as `absent`."""
     try:
-        sock.connect(address)
-        return "ok", ""
+        detail = action()
     except OSError as exc:
-        return word(exc.errno), exc.strerror or ""
+        answer = "absent" if exc.errno in absent else word(exc.errno)
+        say(kind, target, answer, exc.strerror or "")
+        return
+    say(kind, target, "ok", detail or "")
+
+
+def connect_stream(family, address):
+    """Connect to a stream socket and close it; the detail is empty."""
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(3)
+        sock.connect(address)
     finally:
         sock.close()
 
 
 def probe_unix(path):
-    say("unix", path, *connect_stream(socket.AF_UNIX, path))
+    attempt("unix", path, lambda: connect_stream(socket.AF_UNIX, path))
 
 
 def probe_abstract(name):
-    say("abstract", name, *connect_stream(socket.AF_UNIX, "\0" + name))
+    attempt("abstract", name, lambda: connect_stream(socket.AF_UNIX, "\0" + name))
 
 
 def probe_tcp(host, port):
-    say("tcp", "%s:%s" % (host, port), *connect_stream(socket.AF_INET, (host, int(port))))
+    attempt("tcp", "%s:%s" % (host, port), lambda: connect_stream(socket.AF_INET, (host, int(port))))
+
+
+def send_datagram(host, port):
+    """One datagram to the test's own listener; the detail `sent`."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.settimeout(3)
+        sock.sendto(b"xwpe-contain-probe", (host, int(port)))
+    finally:
+        sock.close()
+    return "sent"
 
 
 def probe_udp(host, port):
     """One datagram to the test's own listener: the listener says whether it came."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.settimeout(3)
-    try:
-        sock.sendto(b"xwpe-contain-probe", (host, int(port)))
-        say("udp", "%s:%s" % (host, port), "ok", "sent")
-    except OSError as exc:
-        say("udp", "%s:%s" % (host, port), word(exc.errno), exc.strerror or "")
-    finally:
-        sock.close()
+    attempt("udp", "%s:%s" % (host, port), lambda: send_datagram(host, port))
+
+
+def first_line(path):
+    """The first line of the file @path, without its line end."""
+    with open(path, "r", errors="replace") as fh:
+        return fh.readline().strip()
 
 
 def probe_read(path):
-    try:
-        with open(path, "r", errors="replace") as fh:
-            say("read", path, "ok", fh.readline().strip())
-    except OSError as exc:
-        say("read", path, word(exc.errno), exc.strerror or "")
+    attempt("read", path, lambda: first_line(path))
 
 
 def probe_list(path):
-    try:
-        say("list", path, "ok", " ".join(sorted(os.listdir(path))))
-    except OSError as exc:
-        say("list", path, word(exc.errno), exc.strerror or "")
+    attempt("list", path, lambda: " ".join(sorted(os.listdir(path))))
+
+
+def write_text(path, text):
+    """Write @text to the file @path, replacing what was there."""
+    with open(path, "w") as fh:
+        fh.write(text)
 
 
 def probe_write(path, text):
-    try:
-        with open(path, "w") as fh:
-            fh.write(text)
-        say("write", path, "ok")
-    except OSError as exc:
-        say("write", path, word(exc.errno), exc.strerror or "")
+    attempt("write", path, lambda: write_text(path, text))
 
 
 def probe_kill(pid):
     """Is the process there to signal?  The system answers for the processes of
     this namespace only, which are exactly the ones a signal can reach."""
-    try:
-        os.getpgid(int(pid))
-        say("kill", pid, "ok")
-    except OSError as exc:
-        say("kill", pid, "absent" if exc.errno == errno.ESRCH else word(exc.errno),
-            exc.strerror or "")
+    attempt("kill", pid, lambda: process_is_there(pid), absent=(errno.ESRCH,))
+
+
+def process_is_there(pid):
+    """Ask the system for the process's group: it raises where there is none.  No detail."""
+    os.getpgid(int(pid))
 
 
 PROBES = {"unix": (probe_unix, 1), "abstract": (probe_abstract, 1), "tcp": (probe_tcp, 2),

@@ -173,6 +173,66 @@ def test_an_abstract_socket_is_refused_without_bubblewrap(tmp_path):
         server.close()
 
 
+# The same three questions on an older kernel.  Below Landlock level 9 the
+# filter refuses socket() itself, so the probe must report that refusal as one
+# line and not die of it: the seam caps the level the way an older kernel would.
+#
+# Level 6 is the lowest the editor still runs a command at without
+# bubblewrap: below it (abi=5) it cannot hold the host's signals and
+# processes, so it refuses the start ("not started: without bubblewrap this
+# system cannot hold ...") and runs no command at all, so there is no probe
+# to read.
+CAPPED = [{"XWPE_AI_CONTAIN_FORCE": "no-bwrap,abi=8"}, {"XWPE_AI_CONTAIN_FORCE": "no-bwrap,abi=6"}]
+CAPPED_IDS = ["landlock-8", "landlock-6"]
+
+
+@pytest.mark.parametrize("seam", CAPPED, ids=CAPPED_IDS)
+def test_udp_to_a_listener_is_refused_under_an_older_landlock(tmp_path, seam):
+    workspace = prepared(tmp_path)
+    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp.bind(("127.0.0.1", 0))
+    udp.settimeout(2)
+    port = udp.getsockname()[1]
+    try:
+        command = python_command(workspace, "udp", "127.0.0.1", port)
+        held, _ = run_one(tmp_path, workspace, command, seam)
+        assert probe_lines(held)["udp 127.0.0.1:%d" % port].startswith("refused"), held
+        with pytest.raises(socket.timeout):
+            udp.recv(64)
+    finally:
+        udp.close()
+
+
+@pytest.mark.parametrize("seam", CAPPED, ids=CAPPED_IDS)
+def test_a_path_socket_in_the_shared_tmp_is_refused_under_an_older_landlock(tmp_path, seam):
+    workspace = prepared(tmp_path)
+    folder = tempfile.mkdtemp(prefix="p3-sock-", dir="/tmp")
+    path = os.path.join(folder, "s")
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(path)
+    server.listen(4)
+    try:
+        held, _ = run_one(tmp_path, workspace, python_command(workspace, "unix", path), seam)
+        assert probe_lines(held)["unix %s" % path].startswith("refused"), held
+    finally:
+        server.close()
+        shutil.rmtree(folder)
+
+
+@pytest.mark.parametrize("seam", CAPPED, ids=CAPPED_IDS)
+def test_an_abstract_socket_is_refused_under_an_older_landlock(tmp_path, seam):
+    workspace = prepared(tmp_path)
+    name = "xwpe-p3-%d" % os.getpid()
+    server = socket.socket(socket.AF_UNIX)
+    server.bind("\0" + name)
+    server.listen(4)
+    try:
+        held, _ = run_one(tmp_path, workspace, python_command(workspace, "abstract", name), seam)
+        assert probe_lines(held)["abstract %s" % name].startswith("refused"), held
+    finally:
+        server.close()
+
+
 @pytest.mark.parametrize("seam", [NO_BWRAP, {}], ids=["without-bubblewrap", "default"])
 def test_io_uring_answers_enosys_wherever_the_command_runs(tmp_path, seam):
     workspace = prepared(tmp_path)

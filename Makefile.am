@@ -1652,6 +1652,13 @@ TESTS += tests/check-test-threads.sh
 # that is not in tests/test-real-tools.allow.
 TESTS += tests/check-test-real-tools.sh
 
+# One owner of what the host gives a row: tests/host_tools.py.  A probe
+# program a row runs cannot die of a refusal (every call that can raise
+# OSError sits inside its guard), and a workflow asks the owner for the facts
+# instead of a second copy of the question.  tests/check-host-assumptions.sh
+# fails on a site that is not in tests/host-assumptions.allow.
+TESTS += tests/check-host-assumptions.sh
+
 # One owner of how long a wait lasts: tests/gui_owner.py reads
 # XWPE_TEST_WAIT_SCALE and tests/wpe_driver.py turns a row's seconds into a
 # deadline (wait_screen, wait_until, wait_deadline).  tests/check-test-waits.sh
@@ -2068,6 +2075,9 @@ EXTRA_DIST = \
   tests/test-threads.allow \
   tests/check-test-real-tools.sh \
   tests/check_test_real_tools.py \
+  tests/check-host-assumptions.sh \
+  tests/check_host_assumptions.py \
+  tests/host-assumptions.allow \
   tests/check-test-waits.sh \
   tests/check_test_waits.py \
   tests/check-ci-tools.sh \

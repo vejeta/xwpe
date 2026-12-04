@@ -214,9 +214,10 @@ def pytest_collection_finish(session):
 
 
 def pytest_report_header(config):
-    """Say, at the top of the log, which host tools this job switched off."""
+    """Say, at the top of the log, which host tools this job switched off and
+    the facts of the machine, so a red row on a runner is read against them."""
     line = host_tools.report_line()
-    return [line] if line else []
+    return ([line] if line else []) + host_tools.facts_header()
 
 
 @pytest.hookimpl(tryfirst=True)

@@ -13,6 +13,8 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+import pytest
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 RUN_TIMEOUT_S = 120
@@ -230,3 +232,291 @@ def test_the_scan_for_which_calls_sees_each_spelling(tmp_path):
                       "a = shutil.which('x')\nb = which('y')\n"
                       "c = 'shutil.which(z)'  # which(w)\n")
     assert which_calls_in(str(source)) == [3, 4]
+
+
+# ---------------------------------------------------------------------------
+# The host facts: what a row may lean on beside the tools.  Each row plants
+# the host it asks about (a fake resolv.conf, a stand-in program first on the
+# PATH, a fake /proc file), so it holds on every machine.
+
+FACT_NAMES = ["namespaces", "open-network", "landlock-abi", "plain-userns",
+              "renamed-tool-runs", "resolver", "git-guessed-identity",
+              "inherited-signals", "kernel", "tmp-filesystem", "compositor", "git"]
+MULTICALL_SLEEP = '#!/bin/sh\ncase "${0##*/}" in sleep) exit 0;; *) exit 1;; esac\n'
+PLAIN_SLEEP = "#!/bin/sh\nexit 0\n"
+PLANTED_NAME = "plantedperson"
+PLANTED_HOST = "plantedmachine"
+GIT_STAND_IN = ('#!/bin/sh\n'
+                'case "$1" in --version) echo "git version 9.9.9"; exit 0;; esac\n'
+                'echo "unable to auto-detect email address (got \'%s@%s.(none)\')" >&2\n'
+                'echo "%s %s"\n'
+                'exit %%d\n' % (PLANTED_NAME, PLANTED_HOST, PLANTED_NAME, PLANTED_HOST))
+
+
+@pytest.fixture
+def owner(monkeypatch):
+    """host_tools with an empty answer cache, so each row asks afresh."""
+    import host_tools
+    monkeypatch.setattr(host_tools, "_fact_answers", {})
+    return host_tools
+
+
+def plant_program(folder, name, text):
+    """An executable @name in @folder whose text is @text; the folder."""
+    folder.mkdir(exist_ok=True)
+    path = folder / name
+    path.write_text(text)
+    path.chmod(0o755)
+    return folder
+
+
+def only_on_path(monkeypatch, folder):
+    """PATH holds @folder and nothing else."""
+    monkeypatch.setenv("PATH", str(folder))
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_facts_table_names_every_fact_in_order(owner):
+    assert list(owner.FACTS) == FACT_NAMES
+
+
+# @scenario SC-platform-host-tools-05
+def test_a_fact_is_asked_once_per_session(owner, monkeypatch):
+    calls = []
+    monkeypatch.setitem(owner.FACTS, "kernel",
+                        owner.Fact(ask=lambda: calls.append(1) or "7.0", tells="x"))
+    assert owner.fact("kernel") == owner.fact("kernel") == "7.0"
+    assert calls == [1]
+
+
+# @scenario SC-platform-host-tools-05
+def test_a_probe_that_fails_answers_unknown_and_never_raises(owner, monkeypatch):
+    def broken():
+        raise RuntimeError("the message names " + PLANTED_NAME)
+    monkeypatch.setitem(owner.FACTS, "kernel", owner.Fact(ask=broken, tells="x"))
+    assert owner.fact("kernel") == "unknown (RuntimeError)"
+
+
+# @scenario SC-platform-host-tools-05
+@pytest.mark.parametrize("lines,shape", [
+    ("nameserver 192.168.1.1\nnameserver 127.0.0.53\n", "direct"),
+    ("# stub\nnameserver 127.0.0.53\noptions edns0\n", "loopback-only"),
+    ("nameserver ::1\n", "loopback-only"),
+    ("search example.org\n", "none"),
+    ("nameserver 2001:4860:4860::8888\n", "direct"),
+])
+def test_the_resolver_fact_reads_the_shape_of_resolv_conf(owner, monkeypatch, tmp_path, lines, shape):
+    path = tmp_path / "resolv.conf"
+    path.write_text(lines)
+    monkeypatch.setattr(owner, "RESOLV_CONF", str(path))
+    assert owner.fact("resolver") == shape
+
+
+# @scenario SC-platform-host-tools-05
+def test_a_missing_resolv_conf_is_none(owner, monkeypatch, tmp_path):
+    monkeypatch.setattr(owner, "RESOLV_CONF", str(tmp_path / "absent"))
+    assert owner.fact("resolver") == "none"
+
+
+# @scenario SC-platform-host-tools-05
+def test_a_copied_system_tool_that_only_works_under_its_own_name_is_told(owner, monkeypatch, tmp_path):
+    only_on_path(monkeypatch, plant_program(tmp_path / "bin", "sleep", MULTICALL_SLEEP))
+    assert owner.fact("renamed-tool-runs") == "no"
+
+
+# @scenario SC-platform-host-tools-05
+def test_a_copied_system_tool_that_runs_anywhere_is_told(owner, monkeypatch, tmp_path):
+    only_on_path(monkeypatch, plant_program(tmp_path / "bin", "sleep", PLAIN_SLEEP))
+    assert owner.fact("renamed-tool-runs") == "yes"
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_renamed_tool_probe_leaves_nothing_behind(owner, monkeypatch, tmp_path):
+    only_on_path(monkeypatch, plant_program(tmp_path / "bin", "sleep", PLAIN_SLEEP))
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setenv("TMPDIR", str(scratch))
+    monkeypatch.setattr(owner.tempfile, "tempdir", None)
+    owner.fact("renamed-tool-runs")
+    assert list(scratch.iterdir()) == []
+
+
+# @scenario SC-platform-host-tools-05
+@pytest.mark.parametrize("status,word", [(0, "guessed"), (128, "refused")])
+def test_the_identity_fact_says_guessed_or_refused(owner, monkeypatch, tmp_path, status, word):
+    only_on_path(monkeypatch, plant_program(tmp_path / "bin", "git", GIT_STAND_IN % status))
+    assert owner.fact("git-guessed-identity") == word
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_git_fact_is_its_version_line(owner, monkeypatch, tmp_path):
+    only_on_path(monkeypatch, plant_program(tmp_path / "bin", "git", GIT_STAND_IN % 0))
+    assert owner.fact("git") == "git version 9.9.9"
+
+
+# @scenario SC-platform-host-tools-05
+def test_no_git_is_a_fact_not_an_error(owner, monkeypatch, tmp_path):
+    only_on_path(monkeypatch, tmp_path)
+    assert owner.fact("git").startswith("no git")
+    assert owner.fact("git-guessed-identity").startswith("no git")
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_signal_fact_reads_the_ignored_and_blocked_sets_of_the_parent(owner, monkeypatch, tmp_path):
+    folder = tmp_path / str(os.getppid())
+    folder.mkdir()
+    (folder / "status").write_text(
+        "Name:\tx\nSigBlk:\t0000000000000000\nSigIgn:\t0000000000001000\nSigCgt:\t1\n")
+    monkeypatch.setattr(owner, "PROC_ROOT", str(tmp_path))
+    assert owner.fact("inherited-signals") == "SigIgn=0000000000001000 SigBlk=0000000000000000"
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_signal_fact_is_what_the_launching_shell_ignores_not_the_interpreters():
+    """The interpreter ignores SIGPIPE and SIGXFSZ for itself, so its own status
+    always shows them.  The step's shell is the one whose answer matters: a shell
+    that reset both must be reported as ignoring neither."""
+    script = ("trap - PIPE XFSZ; %s %s --facts; status=$?; exit $status"
+              % (sys.executable, os.path.join(HERE, "host_tools.py")))
+    done = subprocess.run(["/bin/sh", "-c", script], stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, timeout=RUN_TIMEOUT_S)
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
+    line = [l for l in done.stdout.decode("utf-8", "replace").splitlines()
+            if l.startswith("inherited-signals: ")][0]
+    ignored = int(re.search(r"SigIgn=([0-9a-fA-F]+)", line).group(1), 16)
+    assert not ignored & (1 << 12), line   # SIGPIPE
+    assert not ignored & (1 << 24), line   # SIGXFSZ
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_identity_fact_does_not_see_the_email_variable(owner, monkeypatch, tmp_path):
+    """git takes an address from EMAIL, and the sandbox does not pass it on: a
+    host whose user has EMAIL set must not read `guessed` where the sandboxed
+    commit is refused."""
+    stand_in = ('#!/bin/sh\n'
+                'case "$1" in --version) echo "git version 9.9.9"; exit 0;; esac\n'
+                '[ -n "${EMAIL+set}" ] && exit 0\n'
+                'exit 128\n')
+    only_on_path(monkeypatch, plant_program(tmp_path / "bin", "git", stand_in))
+    monkeypatch.setenv("EMAIL", "someone@example.invalid")
+    assert owner.fact("git-guessed-identity") == "refused"
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_temporary_folder_fact_is_the_filesystem_of_the_longest_mount(owner, monkeypatch, tmp_path):
+    deep = tmp_path / "deep"
+    (deep / "x").mkdir(parents=True)
+    top = os.path.realpath(str(tmp_path))
+    mounts = tmp_path / "mounts"
+    mounts.write_text("rootdev / ext4 rw 0 0\nsomething %s btrfs rw 0 0\n"
+                      "tmpdev %s/deep tmpfs rw 0 0\n" % (top, top))
+    monkeypatch.setattr(owner, "MOUNTS_FILE", str(mounts))
+    monkeypatch.setattr(owner.tempfile, "tempdir", str(deep / "x"))
+    assert owner.fact("tmp-filesystem") == "tmpfs"
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_sandbox_facts_say_no_where_the_programs_are_absent(owner, monkeypatch, tmp_path):
+    monkeypatch.setattr(owner, "WRAPPER_DIRS", (str(tmp_path),))
+    monkeypatch.setattr(owner, "PRIVILEGED_IP", str(tmp_path / "ip"))
+    assert owner.fact("namespaces") == "no: bubblewrap is not installed"
+    assert owner.fact("open-network") == "no: pasta is not installed (passt)"
+    assert owner.fact_reason("namespaces") == \
+        "this host gives no namespaces: bubblewrap is not installed"
+    assert owner.fact_reason("open-network") == \
+        "this host gives no open network: pasta is not installed (passt)"
+
+
+# @scenario SC-platform-host-tools-05
+def test_a_refused_namespace_names_the_switch_that_explains_it(owner, monkeypatch, tmp_path):
+    plant_program(tmp_path / "bin", "bwrap", "#!/bin/sh\necho 'setting up uid map: Permission denied' >&2\nexit 1\n")
+    sysctl = tmp_path / "sys" / "kernel"
+    sysctl.mkdir(parents=True)
+    (sysctl / "apparmor_restrict_unprivileged_userns").write_text("1\n")
+    monkeypatch.setattr(owner, "WRAPPER_DIRS", (str(tmp_path / "bin"),))
+    monkeypatch.setattr(owner, "PROC_SYS", str(tmp_path / "sys"))
+    assert owner.fact_reason("namespaces") == (
+        "this host gives no namespaces: bwrap refused a user namespace "
+        "(kernel.apparmor_restrict_unprivileged_userns = 1): setting up uid map: Permission denied")
+
+
+# @scenario SC-platform-host-tools-05
+def test_a_fact_that_is_only_reported_cannot_be_declared(owner):
+    with pytest.raises(ValueError):
+        owner.fact_reason("renamed-tool-runs")
+
+
+# @scenario SC-platform-host-tools-05
+def test_a_fact_that_holds_has_no_reason(owner, monkeypatch):
+    monkeypatch.setitem(owner.FACTS, "namespaces", owner.Fact(ask=lambda: "yes", tells="x"))
+    assert owner.fact_reason("namespaces") is None
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_landlock_fact_is_the_helpers_number_or_says_none_is_built(owner, monkeypatch, tmp_path):
+    helper = tmp_path / "xwpe-contain"
+    helper.write_text("#!/bin/sh\necho 'landlock=7 seccomp=libseccomp held=outside net=off'\n")
+    helper.chmod(0o755)
+    monkeypatch.setattr(owner, "CONTAIN_HELPER", str(helper))
+    assert owner.fact("landlock-abi") == "landlock=7"
+    monkeypatch.setattr(owner, "_fact_answers", {})
+    monkeypatch.setattr(owner, "CONTAIN_HELPER", str(tmp_path / "absent"))
+    assert owner.fact("landlock-abi") == "no helper built"
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_report_is_one_line_per_fact_in_table_order(owner):
+    lines = owner.facts_report()
+    assert [line.split(": ", 1)[0] for line in lines] == FACT_NAMES
+    assert all(": " in line and line.strip() == line for line in lines)
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_report_prints_no_name_host_or_address_a_probe_said(owner, monkeypatch, tmp_path):
+    """A stand-in git whose every stream names a person and a machine: neither
+    reaches the report, nor does the real account or host name."""
+    import getpass
+    import socket
+    only_on_path(monkeypatch, plant_program(tmp_path / "bin", "git", GIT_STAND_IN % 128))
+    text = "\n".join(owner.facts_report())
+    assert PLANTED_NAME not in text and PLANTED_HOST not in text, text
+    for private in (getpass.getuser(), socket.gethostname().split(".")[0]):
+        assert not re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(private), text), text
+    assert not re.search(r"\b\d{1,3}(\.\d{1,3}){3}\b", text.replace(os.uname().release, "")), text
+
+
+# @scenario SC-platform-host-tools-05
+def test_a_probe_error_message_never_reaches_the_report(owner, monkeypatch):
+    def broken():
+        raise OSError(PLANTED_NAME + "@" + PLANTED_HOST)
+    monkeypatch.setitem(owner.FACTS, "resolver", owner.Fact(ask=broken, tells="x"))
+    assert PLANTED_NAME not in "\n".join(owner.facts_report())
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_facts_entry_imports_without_pytest_or_the_driver():
+    code = ("import sys; sys.path.insert(0, %r)\n"
+            "import host_tools\n"
+            "assert host_tools.main(['host_tools.py', '--facts']) == 0\n"
+            "bad = [m for m in ('pytest', 'contain_support', 'wpe_driver') if m in sys.modules]\n"
+            "assert not bad, bad\n" % HERE)
+    done = subprocess.run([sys.executable, "-c", code], stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, timeout=RUN_TIMEOUT_S)
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
+    lines = done.stdout.decode("utf-8", "replace").splitlines()
+    assert [line.split(": ", 1)[0] for line in lines] == FACT_NAMES
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_script_prints_the_facts_and_exits_zero():
+    done = subprocess.run([sys.executable, os.path.join(HERE, "host_tools.py"), "--facts"],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=RUN_TIMEOUT_S)
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
+    assert done.stdout.decode("utf-8", "replace").startswith("namespaces: ")
+
+
+# @scenario SC-platform-host-tools-05
+def test_every_session_log_starts_with_the_facts_of_its_machine(tmp_path):
+    text, _ = run_child(tmp_path)
+    for name in FACT_NAMES:
+        assert "\n  %s: " % name in text, text

@@ -110,6 +110,13 @@ if ! mkdir -p "$RUNTIME_DIR" || ! chmod 700 "$RUNTIME_DIR"; then
 fi
 export XDG_RUNTIME_DIR="$RUNTIME_DIR"
 
+# The facts of the machine this shard ran on travel in the artifact the gate
+# downloads, so a red row is read against them.  Asked by the owner of the
+# host facts; a failure to ask never stops the shard.
+if ! "$PY" tests/host_tools.py --facts > "$OUT/shard-$SHARD-host-facts.txt" 2>&1; then
+    echo "host facts: the owner could not be asked" >> "$OUT/shard-$SHARD-host-facts.txt"
+fi
+
 START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 rc=0
 "$PY" tests/harness/job_cut.py --after "$CUT" --grace 120 \

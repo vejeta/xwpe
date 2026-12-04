@@ -148,8 +148,22 @@ def bind(kind):
 
 def daemon(path):
     """Leave a process behind that has its own session and outlives this one."""
+    attempt("daemon", lambda: leave_a_daemon(path))
+
+
+def leave_a_daemon(path):
+    """The calls of `daemon` that the system may refuse (a pipe, a fork), run inside attempt."""
     ready_read, ready_write = os.pipe()
     if os.fork() == 0:
+        become_the_leftover(path, ready_write)
+    os.close(ready_write)
+    os.read(ready_read, 1)
+
+
+def become_the_leftover(path, ready_write):
+    """The child's side: its own session, quiet streams, a file naming its pid, then wait.
+    It never returns into the probe, whatever the system refuses."""
+    try:
         os.setsid()
         null = os.open(os.devnull, os.O_RDWR)       # the pipe of whoever runs us is not held open by the leftover
         for fd in (0, 1, 2):
@@ -159,9 +173,8 @@ def daemon(path):
         os.write(ready_write, b"1")
         while True:
             signal.pause()
-    os.close(ready_write)
-    os.read(ready_read, 1)
-    say("daemon", "ok")
+    finally:
+        os._exit(1)
 
 
 def tmpdir():

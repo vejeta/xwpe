@@ -11,9 +11,9 @@ its own folder with a marker file) and asserts the command cannot reach it.
 """
 import os
 import shutil
-import subprocess
 import sys
 
+from host_tools import namespaces_available, pasta_available   # the host facts' owner asks, once
 from wpe_driver import WpeSession, ALT, assistant_build, wait_until
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -23,69 +23,7 @@ GIT_MARK = "[git] "                        # a command marked as git work starts
 SEED = "int main(void){return 0;}\n"
 RUN_TIMEOUT_S = 25      # on an idle machine; wait_until stretches it
 MARKER = "xwpe-sandbox-marker-6d2f"
-WRAPPER_DIRS = ("/usr/bin", "/bin")
-TRUE_PROGRAM = "/usr/bin/true"
-SYSTEM_BINDS = ("/usr", "/etc", "/bin", "/lib", "/lib64", "/sbin")
 FORCE_VARIABLE = "XWPE_TEST_CONTAIN_FORCE"   # the suite's own word for the editor's seam
-
-
-def _wrapper(name):
-    for d in WRAPPER_DIRS:
-        path = os.path.join(d, name)
-        if os.access(path, os.X_OK):
-            return path
-    return None
-
-
-def namespaces_available():
-    """(True, "") when this machine starts a sandbox the way the editor asks
-    for one, else (False, why)."""
-    bwrap = _wrapper("bwrap")
-    if not bwrap:
-        return False, "bubblewrap is not installed"
-    argv = [bwrap, "--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
-            "--unshare-net", "--die-with-parent", "--cap-drop", "ALL"]
-    for d in SYSTEM_BINDS:
-        if os.path.exists(d):
-            argv += ["--ro-bind", d, d]
-    argv += ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", TRUE_PROGRAM]
-    try:
-        done = subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                              timeout=20, check=False)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return False, "bwrap did not run: %s" % exc
-    if done.returncode != 0:
-        why = done.stderr.decode("utf-8", "replace").strip().splitlines()
-        sysctl = _sysctl_note()
-        return False, "bwrap refused a user namespace%s: %s" % (
-            sysctl, why[-1] if why else "no message")
-    return True, ""
-
-
-def _sysctl_note():
-    """The sysctl that explains a refused namespace, when one of them does."""
-    for path in ("/proc/sys/kernel/unprivileged_userns_clone",
-                 "/proc/sys/kernel/apparmor_restrict_unprivileged_userns",
-                 "/proc/sys/user/max_user_namespaces"):
-        try:
-            with open(path) as fh:
-                value = fh.read().strip()
-        except OSError:
-            continue
-        if (path.endswith("clone") and value == "0") or \
-           (path.endswith("userns") and value == "1") or \
-           (path.endswith("namespaces") and value == "0"):
-            return " (%s = %s)" % (path.replace("/proc/sys/", "").replace("/", "."), value)
-    return ""
-
-
-def pasta_available():
-    """(True, "") when pasta and ip are installed, else (False, why)."""
-    if not _wrapper("pasta"):
-        return False, "pasta is not installed (passt)"
-    if not _wrapper("ip") and not os.access("/usr/sbin/ip", os.X_OK):
-        return False, "ip is not installed (iproute2)"
-    return True, ""
 
 
 def sandbox_word_expected():
@@ -156,9 +94,22 @@ def run_commands(tmp_path, commands, env_extra=None, workspace=None, session=Non
     return [read_text(o) for o in outs], read_text(trace), finished
 
 
+class ProbeAnswers(dict):
+    """The probe's answers; asking for a line it did not print fails the row
+    with the probe's whole output, so a probe that died of a refusal (a
+    traceback, no line at all) is read at once and not as a bare KeyError."""
+
+    def __init__(self, text):
+        super().__init__()
+        self.text = text
+
+    def __missing__(self, key):
+        raise AssertionError("the probe printed no line for %r; it printed:\n%s" % (key, self.text))
+
+
 def probe_lines(text):
     """The probe's answers in @text as {"kind target": "word detail"}."""
-    answers = {}
+    answers = ProbeAnswers(text)
     for line in text.splitlines():
         if ": " not in line:
             continue

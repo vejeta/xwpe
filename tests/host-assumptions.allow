@@ -1,0 +1,4 @@
+# file rule count reason
+# The sites that reach the machine outside a probe's guard (rule H2) or ask it
+# inside a workflow (rule H5), exact counts; a count may only fall.
+tests/contain_lock_probe.py H2 2 clean-up of what the guarded call just made: os.close of the descriptor io_uring_setup returned and os.waitpid of the child the probe itself started; neither can be refused

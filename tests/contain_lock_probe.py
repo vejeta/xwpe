@@ -108,8 +108,26 @@ def probe_x32(_args):
     say("x32", "ok" if ret == os.getpid() else answer(ret))
 
 
+def guarded(name, action):
+    """The value of @action, a call the system may refuse.  A refusal (an
+    OSError) is said as one line, the error's name, and the answer is None:
+    the probe ends with its line instead of a traceback that prints none."""
+    try:
+        return action()
+    except OSError as exc:
+        say(name, errno.errorcode.get(exc.errno, "errno %s" % exc.errno))
+        return None
+
+
+def map_executable_page():
+    """A writable and executable page: a policy that forbids W^X refuses it."""
+    return mmap.mmap(-1, mmap.PAGESIZE, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
+
+
 def probe_i386(_args):
-    page = mmap.mmap(-1, mmap.PAGESIZE, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
+    page = guarded("i386", map_executable_page)
+    if page is None:
+        return
     page.write(I386_GETPID_CODE)
     addr = ctypes.addressof(ctypes.c_char.from_buffer(page))
     func = ctypes.CFUNCTYPE(ctypes.c_int)(addr)
