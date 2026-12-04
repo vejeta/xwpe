@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <ftw.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -239,6 +240,138 @@ static int own_remove_entry(const char *path, const struct stat *st, int flag, s
  return remove(path);
 }
 
+/** own_expect_trace - One path must be hidden (@want 1) or a row (@want 0) through both predicates. */
+static void own_expect_trace(const char *workspace, const char *rel, int want, const char *what)
+{
+ checks++;
+ if (wpe_own_path_passes(workspace, rel) != want) {
+  failures++;
+  printf("FAIL: trace %s: wpe_own_path_passes(%s) is not %d\n", what, rel, want);
+ }
+}
+
+/** own_trace_battery - The editor's own trace files, set by environment, are never a row of the review. */
+static void own_trace_battery(void)
+{
+ static const char *const vars[] = { "XWPE_AI_TRACE", "XWPE_UI_TRACE", "XWPE_LSP_TRACE", "XWPE_WL_FRAME_TRACE" };
+ char workspace[OWN_TEST_PATH], absolute[OWN_TEST_PATH], old_cwd[OWN_TEST_PATH];
+ size_t i;
+
+ own_folder(workspace, sizeof workspace);
+ wpe_own_begin(workspace);
+ own_put_file(workspace, "ai.trace");
+ own_put_file(workspace, "other.trace");
+ own_put_file(workspace, "one/ui.trace");
+ own_path(absolute, sizeof absolute, workspace, "one/ui.trace");
+ own_expect_trace(workspace, "ai.trace", 0, "unset");
+ for (i = 0; i < sizeof vars / sizeof vars[0]; i++) {
+  setenv(vars[i], absolute, 1);
+  wpe_own_begin(workspace);
+  own_expect_trace(workspace, "one/ui.trace", 1, vars[i]);
+  own_expect_trace(workspace, "ai.trace", 0, vars[i]);
+  unsetenv(vars[i]);
+ }
+ if (!getcwd(old_cwd, sizeof old_cwd) || chdir(workspace) != 0) {
+  failures++;
+  printf("FAIL: cannot enter %s\n", workspace);
+  return;
+ }
+ setenv("XWPE_AI_TRACE", "ai.trace", 1);
+ wpe_own_begin(workspace);
+ own_expect_trace(workspace, "ai.trace", 1, "relative");
+ own_expect_trace(workspace, "other.trace", 0, "relative look-alike");
+ unsetenv("XWPE_AI_TRACE");
+ if (chdir(old_cwd) != 0) failures++;
+ wpe_own_begin(workspace);
+ own_expect_trace(workspace, "ai.trace", 0, "unset again");
+}
+
+/** own_trace_begin - A run begins in @workspace with XWPE_AI_TRACE naming @rel inside it. */
+static void own_trace_begin(const char *workspace, const char *rel)
+{
+ char absolute[OWN_TEST_PATH];
+
+ own_path(absolute, sizeof absolute, workspace, rel);
+ setenv("XWPE_AI_TRACE", absolute, 1);
+ wpe_own_begin(workspace);
+}
+
+/** own_link_path - Make a symbolic (@hard 0) or hard (@hard 1) link at @rel pointing at @from_rel. */
+static void own_link_path(const char *workspace, const char *from_rel, const char *rel, int hard)
+{
+ char from[OWN_TEST_PATH], at[OWN_TEST_PATH];
+ int rc;
+
+ own_path(from, sizeof from, workspace, from_rel);
+ own_path(at, sizeof at, workspace, rel);
+ rc = hard ? link(from, at) : symlink(from, at);
+ if (rc != 0) {
+  failures++;
+  printf("FAIL: link %s: %s\n", at, strerror(errno));
+ }
+}
+
+/** own_trace_unlink - Remove one path of the test workspace. */
+static void own_trace_unlink(const char *workspace, const char *rel)
+{
+ char path[OWN_TEST_PATH];
+
+ own_path(path, sizeof path, workspace, rel);
+ if (unlink(path) != 0 && rmdir(path) != 0) {
+  failures++;
+  printf("FAIL: remove %s: %s\n", path, strerror(errno));
+ }
+}
+
+/** own_trace_hostile_battery - A trace name that the run turned into something else, or a folder, is a row. */
+static void own_trace_hostile_battery(void)
+{
+ char workspace[OWN_TEST_PATH];
+
+ own_folder(workspace, sizeof workspace);
+ own_put_file(workspace, "src/main.c");
+ own_put_file(workspace, "logs/ai.trace");
+ own_trace_begin(workspace, "logs/ai.trace");
+ own_expect_trace(workspace, "logs/ai.trace", 1, "plain file");
+ /* the run replaces the file by a folder holding a file of its own */
+ own_trace_unlink(workspace, "logs/ai.trace");
+ own_make_folder(workspace, "logs/ai.trace");
+ own_put_file(workspace, "logs/ai.trace/evil.sh");
+ own_expect_trace(workspace, "logs/ai.trace", 0, "folder at the name");
+ own_expect_trace(workspace, "logs/ai.trace/evil.sh", 0, "file under the folder");
+ own_trace_unlink(workspace, "logs/ai.trace/evil.sh");
+ own_trace_unlink(workspace, "logs/ai.trace");
+ /* a symbolic link, then a hard link, at the name */
+ own_link_path(workspace, "src/main.c", "logs/ai.trace", 0);
+ own_expect_trace(workspace, "logs/ai.trace", 0, "symbolic link");
+ own_trace_unlink(workspace, "logs/ai.trace");
+ own_link_path(workspace, "src/main.c", "logs/ai.trace", 1);
+ own_expect_trace(workspace, "logs/ai.trace", 0, "hard link");
+ own_trace_unlink(workspace, "logs/ai.trace");
+ /* a variable that names a folder hides nothing under it */
+ own_trace_begin(workspace, "src");
+ own_expect_trace(workspace, "src", 0, "variable names a folder");
+ own_expect_trace(workspace, "src/main.c", 0, "file under that folder");
+ unsetenv("XWPE_AI_TRACE");
+}
+
+/** own_trace_swap_battery - The run swapping a parent folder for a link does not move the hidden name. */
+static void own_trace_swap_battery(void)
+{
+ char workspace[OWN_TEST_PATH];
+
+ own_folder(workspace, sizeof workspace);
+ own_put_file(workspace, "src/main.c");
+ own_put_file(workspace, "logs/ai.trace");
+ own_trace_begin(workspace, "logs/ai.trace");
+ own_trace_unlink(workspace, "logs/ai.trace");
+ own_trace_unlink(workspace, "logs");
+ own_link_path(workspace, "src", "logs", 0);
+ own_put_file(workspace, "src/ai.trace");
+ own_expect_trace(workspace, "src/ai.trace", 0, "parent swapped for a link");
+ unsetenv("XWPE_AI_TRACE");
+}
+
 int main(void)
 {
  if (test_dir_make(test_root, sizeof test_root, "ownnames") != 0) {
@@ -248,6 +381,9 @@ int main(void)
  own_name_battery();
  own_made_battery();
  own_entry_predicates();
+ own_trace_battery();
+ own_trace_hostile_battery();
+ own_trace_swap_battery();
  (void)nftw(test_root, own_remove_entry, 16, FTW_DEPTH | FTW_PHYS);
  failures += test_dir_failures;
  printf("test_ai_ownnames: %d checks, %d failed\n", checks, failures);

@@ -1,7 +1,9 @@
 /* we_ai_ownnames.h -- the names the editor itself made in a workspace.
 
    One owner of "what the review hides".  A name is hidden when the editor
-   made it, where it made it, and for no other reason:
+   made it, where it made it, and for no other reason (the trace files are
+   the one case the editor writes to a name the user chose, and they are
+   hidden under the conditions given below):
      .git                the git folder of the workspace's repository, only
                          directly in the folder the run's checkpoint recorded
                          as that repository's root.  A `.git` anywhere else
@@ -10,8 +12,19 @@
                          folder would read its config: it is a row, and `r`
                          takes it away;
      .ai-hook-<pid>-<n>  the copy the post-edit hook works on, removed after;
-     .xwpe-held.<n>      a folder the git watch set aside beside its place.
-   The last two are hidden only by the exact path the editor wrote them at
+     .xwpe-held.<n>      a folder the git watch set aside beside its place;
+     the trace files     the targets of XWPE_AI_TRACE, XWPE_UI_TRACE,
+                         XWPE_LSP_TRACE and XWPE_WL_FRAME_TRACE, by the path
+                         each resolved to when the run began
+                         (wpe_own_begin), so a folder the run swaps for a
+                         link moves nothing.  Only while the name holds
+                         nothing or a regular file with one name: a folder,
+                         a link or a hard link at that name is a row, and
+                         nothing under a folder is hidden.  The frame dumps
+                         (XWPE_X_DUMP, XWPE_WL_DUMP, XWPE_WL_UIDUMP) are not
+                         in this list: the GUI harness keeps them outside
+                         the workspace.
+   The hook and held names are hidden only by the exact path the editor wrote them at
    (wpe_own_made): a file the run made under such a name is a normal row.
    Every other dot path (.envrc, a workflow, a hook folder) is a file the run
    wrote like any other: the checkpoint's record keeps it as a row, `r`
@@ -53,7 +66,10 @@ void wpe_own_made(const char *path);
  * wpe_own_is_hidden - Is this name, in this folder, one the editor made?
  * @dir: the folder as the walk spells it; @name: the name in it.
  * Return: 1 for the git folder at the recorded repository root and for a
- * path the editor noted with wpe_own_made; 0 for everything else.
+ * path the editor noted with wpe_own_made, and for the plain file (or
+ * nothing yet) at a trace variable's target as it resolved at
+ * wpe_own_begin; 0 for everything else, a folder, link or hard link at a
+ * trace name included.
  */
 int wpe_own_is_hidden(const char *dir, const char *name);
 

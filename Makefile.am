@@ -1952,6 +1952,7 @@ EXTRA_DIST = \
   tests/test_ai_contain_d185.py \
   tests/test_ai_contain_d185_commit.py \
   tests/test_ai_contain_d185_apply.py \
+  tests/test_ai_contain_d185_owntrace.py \
   tests/test_ai_contain_d185_box.py \
   tests/test_ai_contain_d185_box_callers.py \
   tests/test_ai_changeset_record.py \

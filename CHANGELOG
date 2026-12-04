@@ -887,6 +887,11 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* The review of your hooks' changes no longer lists the editor's own trace
+  file (XWPE_AI_TRACE, XWPE_UI_TRACE, XWPE_LSP_TRACE, XWPE_WL_FRAME_TRACE)
+  when you point it inside the workspace, so the question stays short and
+  `a` applies at once.
+
 * A command the assistant runs is held by a second wall inside its sandbox.
   The sandbox's first process (xwpe-contain) now restricts itself before it
   starts the command, with Landlock and a system call filter, so the command
