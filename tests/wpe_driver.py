@@ -722,6 +722,23 @@ def box_text(disp, name):
     return " ".join(line for line in lines if line)
 
 
+def box_says(disp, name, phrase):
+    """Whether the box titled ``name`` on screen ``disp`` contains ``phrase``
+    once all whitespace is removed from both.  Returns False when no box
+    titled ``name`` is open (uses title_row).  A row benefits from this when
+    the test folder's name makes the path inside the box long enough to wrap
+    a word at the box edge (e.g. 'b.prj' split as 'b.pr' / 'j was not opened.');
+    the flat screen string then never has the whole phrase."""
+    y = title_row(disp, name)
+    if y < 0:
+        return False
+    text = box_text(disp, name)
+    # Remove all whitespace from both the box text and the phrase
+    text_compact = re.sub(r'\s+', '', text)
+    phrase_compact = re.sub(r'\s+', '', phrase)
+    return phrase_compact in text_compact
+
+
 def click_into_pane(session, name=PANE_NAME):
     """Give the pane the focus with a mouse click (SGR 1006 press and
     release, 1-based cells) on its first transcript row, so PgUp/PgDn reach
