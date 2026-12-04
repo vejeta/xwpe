@@ -31,6 +31,7 @@ import procinfo
 from host_tools import require, require_absent
 from mode_premise import file_mode_is_obeyed
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE, server_program, wait_until,
+                        stop_waits_behind_notice,
                         CURRENT_LINE_BG, BREAKPOINT_BG,
                         UNCONFIRMED_BREAKPOINT_FG, incoherence,
                         late_reader_c_program, paste_text, end_paste_until,
@@ -247,6 +248,12 @@ def _source_rows(w):
 
 def _rows_with_bg(w, bg):
     return w.rows_with_bg(bg)
+
+
+# The save typed while a window of the debugger is on top opens this notice
+# ("Messages is read-only", "Watches is read-only"); a stop whose answer
+# comes meanwhile waits behind it.
+READ_ONLY_NOTICE_WORDS = "is read-only"
 
 
 def _mark_line(w):
@@ -10990,8 +10997,9 @@ def test_gdb_keys_reach_the_editor_while_it_answers(tmp_path):
             "a key typed while gdb answered landed in the file:\n%s" \
             % _screen(w)
         _gdb_stub_release(tmp_path)
-        assert _wait_for(w, lambda: _mark_line(w) == GDB_GLOBAL_BREAK_LINE,
-                         STEP_TIMEOUT_S), \
+        stop_waits_behind_notice(w, READ_ONLY_NOTICE_WORDS,
+                                 GDB_GLOBAL_BREAK_LINE, STEP_TIMEOUT_S)
+        assert _mark_line(w) == GDB_GLOBAL_BREAK_LINE, \
             "once gdb answers the stop should be marked (mark on %s):\n%s" \
             % (_mark_line(w), _screen(w))
 
@@ -12607,8 +12615,9 @@ def test_jdb_keys_reach_the_editor_while_it_answers(tmp_path):
             "a key typed while jdb answered landed in the file:\n%s" \
             % _screen(w)
         _jdb_stub_release(tmp_path)
-        assert _wait_for(w, lambda: _mark_line(w) == JDB_STEPS_NEXT_LINE,
-                         STEP_TIMEOUT_S), \
+        stop_waits_behind_notice(w, READ_ONLY_NOTICE_WORDS,
+                                 JDB_STEPS_NEXT_LINE, STEP_TIMEOUT_S)
+        assert _mark_line(w) == JDB_STEPS_NEXT_LINE, \
             "once jdb answers the stop should be marked (mark on %s):\n%s" \
             % (_mark_line(w), _screen(w))
 
@@ -13144,8 +13153,9 @@ def test_a68g_keys_reach_the_editor_while_it_answers(tmp_path):
             "a key typed while a68g answered landed in the file:\n%s" \
             % _screen(w)
         _a68g_stub_release(tmp_path)
-        assert _wait_for(w, lambda: _mark_line(w) == A68G_STEPS_NEXT_LINE,
-                         STEP_TIMEOUT_S), \
+        stop_waits_behind_notice(w, READ_ONLY_NOTICE_WORDS,
+                                 A68G_STEPS_NEXT_LINE, STEP_TIMEOUT_S)
+        assert _mark_line(w) == A68G_STEPS_NEXT_LINE, \
             "once a68g answers the stop should be marked (mark on %s):\n%s" \
             % (_mark_line(w), _screen(w))
 

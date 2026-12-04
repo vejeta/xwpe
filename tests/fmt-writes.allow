@@ -348,7 +348,7 @@ FMT|we_debug.c|e_d_gp_pause_finished|1|move
 FMT|we_debug.c|e_d_gp_pause_saved_place|1|move
 FMT|we_debug.c|e_d_gp_place_from_frame|1|move
 FMT|we_debug.c|e_d_gp_stop_ask|1|move
-FMT|we_debug.c|e_d_gp_stop_finished|1|move
+FMT|we_debug.c|e_d_gp_stop_show|1|move
 FMT|we_debug.c|e_d_gp_up_cmd|1|move
 FMT|we_debug.c|e_d_gp_where_cmd|1|move
 FMT|we_debug.c|e_d_gs_below_cmd|1|move
@@ -356,7 +356,7 @@ FMT|we_debug.c|e_d_gsdb_file_first|1|move
 FMT|we_debug.c|e_d_gsdb_start_cmd|1|move
 FMT|we_debug.c|e_d_gsdb_which_file_cmd|1|move
 FMT|we_debug.c|e_d_gs_flush_cmd|1|move
-FMT|we_debug.c|e_d_gs_follow_finished|1|move
+FMT|we_debug.c|e_d_gs_follow_show|1|move
 FMT|we_debug.c|e_d_gs_frame_cmd|1|move
 FMT|we_debug.c|e_d_gs_mark|1|move
 FMT|we_debug.c|e_d_gs_move_cmd|2|move
@@ -365,7 +365,7 @@ FMT|we_debug.c|e_d_gs_plain_cmd|1|move
 FMT|we_debug.c|e_d_gs_settle_cmd|1|move
 FMT|we_debug.c|e_d_gs_settle_next_marker|1|move
 FMT|we_debug.c|e_d_gs_stack_cmd|1|move
-FMT|we_debug.c|e_d_gs_stop_finished|1|move
+FMT|we_debug.c|e_d_gs_stop_draw|1|move
 FMT|we_debug.c|e_d_gs_tbreak_cmd|1|move
 FMT|we_debug.c|e_d_gs_watch_cmd|1|move
 FMT|we_debug.c|e_d_gs_where_cmd|1|move

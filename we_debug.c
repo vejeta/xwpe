@@ -91,6 +91,90 @@ static struct {
    never drawn into the next one. */
 static unsigned long e_d_session_serial = 0;
 
+/* ---- a stop whose answers are in, waiting to be drawn ---- */
+
+/* Which backend's stop is kept; a stop of one backend is never drawn by the
+   replay of another. */
+enum
+{
+ E_D_STOP_KEPT_NONE,
+ E_D_STOP_KEPT_GDB,
+ E_D_STOP_KEPT_A68G,
+ E_D_STOP_KEPT_PDB,
+ E_D_STOP_KEPT_JDB,
+ E_D_STOP_KEPT_JDB_PAUSE,
+ E_D_STOP_KEPT_FOLLOW,       /* the frame the user picked in Stack */
+ E_D_STOP_KEPT_DAP
+};
+
+/* What the trace and the status row call a kept stop. */
+#define E_D_STOP_WHAT "the program's stop"
+
+/* What the trace and the status row call the bars that give the debugger's
+   keys back. */
+#define E_D_KEYS_WHAT "the debugger's keys"
+
+/* The one stop the debugger has answered and the screen has not shown yet.
+   Its words stay in the backend's context (e_d_gs, or e_d_dc for DAP). */
+static struct
+{
+ int kind;                   /* E_D_STOP_KEPT_* */
+ ECNT *cn;                   /* the editor */
+ unsigned long serial;       /* the session it belongs to */
+} e_d_stop_kept = { E_D_STOP_KEPT_NONE, NULL, 0 };
+
+/**
+ * e_d_stop_keep - Note that the answers of a stop are in and its drawing is
+ * asked of the screen's owner.
+ * @kind: E_D_STOP_KEPT_*; @cn: the editor.
+ *
+ * The user sees the stop marked at once when no box is open, and when the
+ * box that is open has closed otherwise; the box is never drawn over.
+ */
+static void e_d_stop_keep(int kind, ECNT *cn)
+{
+ e_d_stop_kept.kind = kind;
+ e_d_stop_kept.cn = cn;
+ e_d_stop_kept.serial = e_d_session_serial;
+}
+
+/**
+ * e_d_stop_take - Claim the kept stop for its drawing.
+ * @kind: the backend whose replay asks; @cn: set to the editor.
+ *
+ * A stop of a session that has ended since, or that a newer stop of the
+ * debugger has replaced, is not drawn: the user never sees the mark of a
+ * dead session.
+ * Return: 1 when the stop is to be drawn now, else 0.
+ */
+static int e_d_stop_take(int kind, ECNT **cn)
+{
+ int mine = e_d_stop_kept.kind == kind;
+
+ if (!mine)
+  return(0);
+ e_d_stop_kept.kind = E_D_STOP_KEPT_NONE;
+ if (e_d_stop_kept.serial != e_d_session_serial)
+  return(0);
+ *cn = e_d_stop_kept.cn;
+ return(1);
+}
+
+/**
+ * e_d_stop_forget - Drop the kept stop of a backend that could not be queued
+ * to be drawn.
+ * @kind: the backend.
+ *
+ * Nothing is drawn for it and the replay that never came cannot claim it
+ * later.
+ */
+static void e_d_stop_forget(int kind)
+{
+ ECNT *cn;
+
+ (void)e_d_stop_take(kind, &cn);
+}
+
 /* Set while the program runs under the run controller (e_d_run_begin) and
    cleared at its stop or at the end of the session.  The key router, the
    cursor hooks of the terminal and X11 backends and the refusal of debugger
@@ -2960,8 +3044,9 @@ static void e_d_run_on_gone(void)
 }
 
 /**
- * e_d_run_hold_stop - The program stopped while a box or a non-text window
- * is in front: keep the stop for the editor's key loop.
+ * e_d_run_hold_stop - The program stopped: hand the stop to the screen's
+ * owner, which shows it at once when a source window is in front and
+ * keeps it for the editor's key loop while a box or a non-text window is.
  *
  * Showing it now would switch to the source over a menu, a dialog, the File
  * Manager or the Window list, whose own key loop would then go on reading
@@ -3069,10 +3154,8 @@ static void e_d_run_on_answer(int fd, void *data)
  fed = e_d_run.ops->feed(e_d_run_window(e_d_run.cn));
  if (fed == E_D_FEED_GOING)
   e_d_run_show_live_answers();
- if (fed == E_D_FEED_STOPPED && !wpe_paint_idle())
-  e_d_run_hold_stop();
- else if (fed == E_D_FEED_STOPPED)
-  e_d_run_on_stop();
+ if (fed == E_D_FEED_STOPPED)
+  e_d_run_hold_stop();         /* the owner shows it now, or after the box */
  else if (fed == E_D_FEED_GONE)
   e_d_run_on_gone();
 }
@@ -3146,10 +3229,7 @@ static void e_d_run_process_ended(void)
 {
  if (!e_d_run_going())
   return;
- if (!wpe_paint_idle())
-  e_d_run_hold_stop();
- else
-  e_d_run_on_stop();
+ e_d_run_hold_stop();         /* the owner shows it now, or after the box */
 }
 
 /**
@@ -20541,6 +20621,7 @@ static void e_d_dc_free(E_D_DAP_CTX *st)
 static void e_d_dc_reset(E_D_DAP_CTX *st, ECNT *cn)
 {
  e_d_dc_free(st);
+ e_d_stop_kept.kind = E_D_STOP_KEPT_NONE;   /* the words it drew from are gone */
  memset(st, 0, sizeof(*st));
  st->cn = cn;
  if (e_d_nwtchs <= 0)
@@ -20664,6 +20745,26 @@ static void e_d_dap_stop_tail(ECNT *cn, int shown)
 }
 
 /**
+ * e_d_dc_stop_show - The screen's owner draws the adapter's stop: the mark
+ * and the windows, now when no box is open, else once the box has closed.
+ * @data: unused.
+ */
+static void e_d_dc_stop_show(void *data)
+{
+ E_D_DAP_CTX *st = &e_d_dc;
+ ECNT *cn;
+
+ (void)data;
+ if (!e_d_stop_take(E_D_STOP_KEPT_DAP, &cn))
+  return;
+ e_d_dap_show_stop(cn->f[cn->mxedt], st->values, st->nvalues);
+ if (st->pause)
+  e_d_nstack = st->pause_frame;
+ e_d_dc_free(st);
+ e_d_dap_stop_tail(cn, 1);
+}
+
+/**
  * e_d_dc_stop_finished - The adapter has answered everything the stop
  * asks: the user sees the stop marked and the windows filled.
  * @ok: 0 when an answer was given up on (the status row already says
@@ -20686,11 +20787,15 @@ static void e_d_dc_stop_finished(const E_D_CHAIN_END *end, void *ctx)
   e_d_dap_stop_tail(cn, 0);
   return;
  }
- e_d_dap_show_stop(cn->f[cn->mxedt], st->values, st->nvalues);
- if (st->pause)
-  e_d_nstack = st->pause_frame;
+ e_d_stop_keep(E_D_STOP_KEPT_DAP, cn);
+ if (wpe_paint_request(e_d_dc_stop_show, NULL, E_D_STOP_WHAT)
+     != WPE_PAINT_REFUSED)
+  return;
+ /* Too many paints wait: the stop is not drawn, and the keys kept for
+    it are dropped as for a stop that was given up on. */
+ e_d_stop_forget(E_D_STOP_KEPT_DAP);
+ e_d_ga_actions_drop();
  e_d_dc_free(st);
- e_d_dap_stop_tail(cn, 1);
 }
 
 /**
@@ -21387,12 +21492,29 @@ static void e_d_gs_free(E_D_GA_CTX *st)
 }
 
 /**
+ * e_d_gs_stop_refused - The screen's owner could not queue a stop's drawing
+ * (too many paints wait).
+ * @kind: E_D_STOP_KEPT_* of the stop.
+ *
+ * The stop is not drawn: what it kept is given back and the keys kept for it
+ * are dropped, as for a stop given up on, so the debugger's keys are not left
+ * waiting for a stop that never comes.
+ */
+static void e_d_gs_stop_refused(int kind)
+{
+ e_d_stop_forget(kind);
+ e_d_ga_actions_drop();
+ e_d_gs_free(&e_d_gs);
+}
+
+/**
  * e_d_gs_reset - Start a new context: one sequence of requests at a time.
  * @st: the context; @cn: the editor.
  */
 static void e_d_gs_reset(E_D_GA_CTX *st, ECNT *cn)
 {
  e_d_gs_free(st);
+ e_d_stop_kept.kind = E_D_STOP_KEPT_NONE;   /* the words it drew from are gone */
  st->cn = cn;
  st->line = -1;
  if (e_d_nwtchs > 0)
@@ -22484,26 +22606,17 @@ static int e_d_gs_mark(char *file, int line, int asked)
 }
 
 /**
- * e_d_gs_stop_finished - gdb has answered everything the stop asks: the
- * user sees the stop marked, the windows filled, the breakpoints' words,
- * and how a Pause ended; then the next kept key runs.
- * @ok: 0 when an answer was given up on (the status row already says
- * which): nothing is drawn, and the kept keys are dropped.
- * @ctx: the context.
+ * e_d_gs_stop_draw - Draw the stop gdb has answered.
+ * @cn: the editor; @st: the context, given back here.
+ *
+ * The user sees the stop marked, the windows filled, the breakpoints'
+ * words, and how a Pause ended; then the next kept key runs.
  */
-static void e_d_gs_stop_finished(const E_D_CHAIN_END *end, void *ctx)
+static void e_d_gs_stop_draw(ECNT *cn, E_D_GA_CTX *st)
 {
- E_D_GA_CTX *st = ctx;
- ECNT *cn = st->cn;
  char file[E_D_LINE_MAX];
  int line = st->line;
 
- if (!e_d_ga_chain_ended() || !end->ok)
- {
-  e_d_ga_actions_drop();
-  e_d_gs_free(st);
-  return;
- }
  if (st->no_stack ||
      (st->need_where && st->where_rows == 0 && !st->unreadable) ||
      e_d_gs_show_windows(st) < 0)
@@ -22520,6 +22633,47 @@ static void e_d_gs_stop_finished(const E_D_CHAIN_END *end, void *ctx)
  e_refresh();
  e_d_run_stop_tail(cn, e_d_run.ops);
  e_d_act_schedule();
+}
+
+/**
+ * e_d_gs_stop_show - The screen's owner draws gdb's stop: now when no box
+ * is open, else once the box has closed.
+ * @data: unused.
+ */
+static void e_d_gs_stop_show(void *data)
+{
+ ECNT *cn;
+
+ (void)data;
+ if (e_d_stop_take(E_D_STOP_KEPT_GDB, &cn))
+  e_d_gs_stop_draw(cn, &e_d_gs);
+}
+
+/**
+ * e_d_gs_stop_finished - gdb has answered everything the stop asks: the
+ * user sees the stop marked, the windows filled, the breakpoints' words,
+ * and how a Pause ended; then the next kept key runs.
+ * @ok: 0 when an answer was given up on (the status row already says
+ * which): nothing is drawn, and the kept keys are dropped.
+ * @ctx: the context.
+ *
+ * The drawing is asked of the screen's owner, so a stop that comes while a
+ * box is open never lands on the box.
+ */
+static void e_d_gs_stop_finished(const E_D_CHAIN_END *end, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+
+ if (!e_d_ga_chain_ended() || !end->ok)
+ {
+  e_d_ga_actions_drop();
+  e_d_gs_free(st);
+  return;
+ }
+ e_d_stop_keep(E_D_STOP_KEPT_GDB, st->cn);
+ if (wpe_paint_request(e_d_gs_stop_show, NULL, E_D_STOP_WHAT)
+     == WPE_PAINT_REFUSED)
+  e_d_gs_stop_refused(E_D_STOP_KEPT_GDB);
 }
 
 /**
@@ -22840,22 +22994,21 @@ static const E_D_STEP e_d_gdb_follow_steps[] =
 };
 
 /**
- * e_d_gs_follow_finished - The frame followed is gdb's selected one: the
- * watches read its locals, and its line is shown.
- * @ok: 0 when an answer was given up on; @ctx: the context.
+ * e_d_gs_follow_show - The screen's owner draws the frame the user picked in
+ * the Stack window: the watches of its locals and its line, now when no box
+ * is open, else once the box has closed.
+ * @data: unused.
  */
-static void e_d_gs_follow_finished(const E_D_CHAIN_END *end, void *ctx)
+static void e_d_gs_follow_show(void *data)
 {
- E_D_GA_CTX *st = ctx;
+ E_D_GA_CTX *st = &e_d_gs;
+ ECNT *cn;
  char file[E_D_LINE_MAX];
  int line = st->line;
 
- if (!e_d_ga_chain_ended() || !end->ok)
- {
-  e_d_ga_actions_drop();
-  e_d_gs_free(st);
+ (void)data;
+ if (!e_d_stop_take(E_D_STOP_KEPT_FOLLOW, &cn))
   return;
- }
  if (e_d_gs_show_windows(st) < 0)
  {
   e_d_gs_say_no_stack(st);
@@ -22866,6 +23019,27 @@ static void e_d_gs_follow_finished(const E_D_CHAIN_END *end, void *ctx)
  e_d_gs_free(st);
  if (!e_d_gs_mark(file, line, E_D_SOURCE_ASKED))
   e_d_act_schedule();
+}
+
+/**
+ * e_d_gs_follow_finished - The frame followed is gdb's selected one: the
+ * watches read its locals, and its line is shown.
+ * @ok: 0 when an answer was given up on; @ctx: the context.
+ */
+static void e_d_gs_follow_finished(const E_D_CHAIN_END *end, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+
+ if (!e_d_ga_chain_ended() || !end->ok)
+ {
+  e_d_ga_actions_drop();
+  e_d_gs_free(st);
+  return;
+ }
+ e_d_stop_keep(E_D_STOP_KEPT_FOLLOW, st->cn);
+ if (wpe_paint_request(e_d_gs_follow_show, NULL, E_D_STOP_WHAT)
+     == WPE_PAINT_REFUSED)
+  e_d_gs_stop_refused(E_D_STOP_KEPT_FOLLOW);
 }
 
 /**
@@ -23530,6 +23704,23 @@ static void e_d_gg_drop_start_brk(void)
   }
 }
 
+/* The session a kept bottom bar was asked under. */
+static unsigned long e_d_gg_bars_serial = 0;
+
+/**
+ * e_d_gg_bars_show - The screen's owner draws the bottom bar with the
+ * stepping keys again, now when no box is open, else once it has closed.
+ * @data: the editor.
+ *
+ * A bar kept behind a box is never drawn into a later session.
+ */
+static void e_d_gg_bars_show(void *data)
+{
+ if (e_d_gg_bars_serial != e_d_session_serial)
+  return;
+ e_refresh_editor_bars((ECNT *)data);
+}
+
 /**
  * e_d_gg_given_up - An answer the resume waited for was given up on: the
  * program stays where it stopped, and the keys kept are dropped.
@@ -23543,7 +23734,9 @@ static void e_d_gg_given_up(E_D_GA_GO *go)
  if (go->how != E_D_GO_ON)
   return;
  e_d_async_pending = 0;
- e_refresh_editor_bars(go->cn);    /* stopped: the stepping keys again */
+ e_d_gg_bars_serial = e_d_session_serial;
+ /* The program stays stopped: the stepping keys come back. */
+ wpe_paint_request(e_d_gg_bars_show, go->cn, E_D_KEYS_WHAT);
 }
 
 /**
@@ -23984,6 +24177,30 @@ static void e_d_gp_show_stop(ECNT *cn, char *file, int line, int start_brk)
 }
 
 /**
+ * e_d_gp_stop_show - The screen's owner draws pdb's stop: now when no box
+ * is open, else once the box has closed.
+ * @data: unused.
+ */
+static void e_d_gp_stop_show(void *data)
+{
+ E_D_GA_CTX *st = &e_d_gs;
+ ECNT *cn;
+ char file[E_D_LINE_MAX];
+ int line, start_brk;
+
+ (void)data;
+ if (!e_d_stop_take(E_D_STOP_KEPT_PDB, &cn))
+  return;
+ line = st->line;
+ start_brk = st->start_brk;
+ if (line > 0)
+  e_d_gs_show_windows(st);
+ snprintf(file, sizeof file, "%s", st->file);
+ e_d_gs_free(st);
+ e_d_gp_show_stop(cn, file, line, start_brk);
+}
+
+/**
  * e_d_gp_stop_finished - The answers of a pdb stop have come: show it.
  * @ok: 0 when an answer was given up on (the status row already says
  * which): nothing is drawn, and the kept keys are dropped.
@@ -23992,9 +24209,6 @@ static void e_d_gp_show_stop(ECNT *cn, char *file, int line, int start_brk)
 static void e_d_gp_stop_finished(const E_D_CHAIN_END *end, void *ctx)
 {
  E_D_GA_CTX *st = ctx;
- ECNT *cn = st->cn;
- char file[E_D_LINE_MAX];
- int line = st->line, start_brk = st->start_brk;
 
  if (!e_d_ga_chain_ended() || !end->ok)
  {
@@ -24002,11 +24216,10 @@ static void e_d_gp_stop_finished(const E_D_CHAIN_END *end, void *ctx)
   e_d_gs_free(st);
   return;
  }
- if (line > 0)
-  e_d_gs_show_windows(st);
- snprintf(file, sizeof file, "%s", st->file);
- e_d_gs_free(st);
- e_d_gp_show_stop(cn, file, line, start_brk);
+ e_d_stop_keep(E_D_STOP_KEPT_PDB, st->cn);
+ if (wpe_paint_request(e_d_gp_stop_show, NULL, E_D_STOP_WHAT)
+     == WPE_PAINT_REFUSED)
+  e_d_gs_stop_refused(E_D_STOP_KEPT_PDB);
 }
 
 /**
@@ -25334,6 +25547,30 @@ static void e_d_gj_show_stop(ECNT *cn, const char *stop)
 }
 
 /**
+ * e_d_gj_stop_show - The screen's owner draws jdb's stop: now when no box
+ * is open, else once the box has closed.
+ * @data: unused.
+ */
+static void e_d_gj_stop_show(void *data)
+{
+ E_D_GA_CTX *st = &e_d_gs;
+ ECNT *cn;
+ char *stop;
+
+ (void)data;
+ if (!e_d_stop_take(E_D_STOP_KEPT_JDB, &cn))
+  return;
+ stop = st->stop;
+ st->stop = NULL;
+ if (st->line > 0)
+  e_d_gs_show_windows(st);
+ e_d_gs_free(st);
+ e_d_gj_show_stop(cn, stop);
+ if (stop)
+  FREE(stop);
+}
+
+/**
  * e_d_gj_stop_finished - The answers of a jdb stop have come: show it.
  * @ok: 0 when an answer was given up on (the status row already says
  * which): nothing is drawn, and the kept keys are dropped.
@@ -25342,24 +25579,17 @@ static void e_d_gj_show_stop(ECNT *cn, const char *stop)
 static void e_d_gj_stop_finished(const E_D_CHAIN_END *end, void *ctx)
 {
  E_D_GA_CTX *st = ctx;
- ECNT *cn = st->cn;
- char *stop = st->stop;
 
- st->stop = NULL;
  if (!e_d_ga_chain_ended() || !end->ok)
  {
   e_d_ga_actions_drop();
-  e_d_gs_free(st);
-  if (stop)
-   FREE(stop);
+  e_d_gs_free(st);      /* gives back the stop line it holds */
   return;
  }
- if (st->line > 0)
-  e_d_gs_show_windows(st);
- e_d_gs_free(st);
- e_d_gj_show_stop(cn, stop);
- if (stop)
-  FREE(stop);
+ e_d_stop_keep(E_D_STOP_KEPT_JDB, st->cn);
+ if (wpe_paint_request(e_d_gj_stop_show, NULL, E_D_STOP_WHAT)
+     == WPE_PAINT_REFUSED)
+  e_d_gs_stop_refused(E_D_STOP_KEPT_JDB);
 }
 
 /**
@@ -25621,6 +25851,20 @@ static void e_d_gj_pause_shown(ECNT *cn, E_D_GA_CTX *st)
 }
 
 /**
+ * e_d_gj_pause_show - The screen's owner draws the line a Pause stopped
+ * jdb at: now when no box is open, else once the box has closed.
+ * @data: unused.
+ */
+static void e_d_gj_pause_show(void *data)
+{
+ ECNT *cn;
+
+ (void)data;
+ if (e_d_stop_take(E_D_STOP_KEPT_JDB_PAUSE, &cn))
+  e_d_gj_pause_shown(cn, &e_d_gs);
+}
+
+/**
  * e_d_gj_pause_finished - The answers of a Pause's stop have come.
  * @ok: 0 when an answer was given up on: nothing is drawn; @ctx: the
  * context.
@@ -25636,7 +25880,10 @@ static void e_d_gj_pause_finished(const E_D_CHAIN_END *end, void *ctx)
   e_d_gs_free(st);
   return;
  }
- e_d_gj_pause_shown(cn, st);
+ e_d_stop_keep(E_D_STOP_KEPT_JDB_PAUSE, cn);
+ if (wpe_paint_request(e_d_gj_pause_show, NULL, E_D_STOP_WHAT)
+     == WPE_PAINT_REFUSED)
+  e_d_gs_stop_refused(E_D_STOP_KEPT_JDB_PAUSE);
 }
 
 /**
@@ -25975,6 +26222,27 @@ static void e_d_ga68_show_stop(E_D_GA_CTX *st)
 }
 
 /**
+ * e_d_ga68_stop_show - The screen's owner draws a68g's stop: the mark, how
+ * a Pause ended, then the next kept key runs.  Now when no box is open,
+ * else once the box has closed.
+ * @data: unused.
+ */
+static void e_d_ga68_stop_show(void *data)
+{
+ ECNT *cn;
+
+ (void)data;
+ if (!e_d_stop_take(E_D_STOP_KEPT_A68G, &cn))
+  return;
+ e_d_ga68_show_stop(&e_d_gs);
+ e_d_gs_free(&e_d_gs);
+ _messages_activated = 0;
+ e_refresh();
+ e_d_run_stop_tail(cn, e_d_run.ops);
+ e_d_act_schedule();
+}
+
+/**
  * e_d_ga68_stop_finished - The answers of an a68g stop have come: show it,
  * say how a Pause ended, then run the next kept key.
  * @ok: 0 when an answer was given up on (the status row already says
@@ -25986,7 +26254,6 @@ static void e_d_ga68_show_stop(E_D_GA_CTX *st)
 static void e_d_ga68_stop_finished(const E_D_CHAIN_END *end, void *ctx)
 {
  E_D_GA_CTX *st = ctx;
- ECNT *cn = st->cn;
 
  if (!e_d_ga_chain_ended())
  {
@@ -26001,12 +26268,10 @@ static void e_d_ga68_stop_finished(const E_D_CHAIN_END *end, void *ctx)
   e_d_gs_free(st);
   return;
  }
- e_d_ga68_show_stop(st);
- e_d_gs_free(st);
- _messages_activated = 0;
- e_refresh();
- e_d_run_stop_tail(cn, e_d_run.ops);
- e_d_act_schedule();
+ e_d_stop_keep(E_D_STOP_KEPT_A68G, st->cn);
+ if (wpe_paint_request(e_d_ga68_stop_show, NULL, E_D_STOP_WHAT)
+     == WPE_PAINT_REFUSED)
+  e_d_gs_stop_refused(E_D_STOP_KEPT_A68G);
 }
 
 /**

@@ -432,6 +432,36 @@ def wait_until(session, ready, tmo=12, what="the awaited state"):
     return False
 
 
+# Turns the editor is read after a held answer is released, before the row
+# says the stop has not been drawn over the notice that is up.
+STOP_BEHIND_NOTICE_TURNS = 3
+
+
+def stop_waits_behind_notice(session, notice, line, tmo=12):
+    """After a held answer is released with a notice window on top, check that
+    the stop is kept behind the notice and shown once it closes.
+
+    The editor is read for a few turns (a drain, not a sleep).  The notice
+    must still be on the screen and no stop mark may be shown: a stop drawn
+    over the notice, or one that closed it, fails here.  Enter then closes
+    the notice, and the mark must come on ``line``.  Returns the mark's line
+    (None if it never came) so the caller's message can name it."""
+    assert wait_screen(session, notice, tmo), \
+        "the notice %r should be up:\n%s" % (notice, "\n".join(session.display()))
+    for _ in range(STOP_BEHIND_NOTICE_TURNS):
+        session._read_for(TURN_S, SETTLE_S * WAIT_SCALE)
+    shown = "\n".join(session.display(drain=0))
+    assert notice in shown, \
+        "the stop must wait behind the notice, which is gone:\n%s" % shown
+    assert session.mark_line() is None, \
+        "the stop was drawn while the notice was up (mark on %s):\n%s" \
+        % (session.mark_line(), shown)
+    session.key("\r", delay=0.5)
+    wait_until(session, lambda: session.mark_line() == line, tmo,
+               what="the stop marked on line %d" % line)
+    return session.mark_line()
+
+
 def row_with(session, needle):
     """The first screen row containing ``needle``, or "" if none does.  For
     reading one widget's row (a field, a radio line) without pinning where

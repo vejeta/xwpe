@@ -37,7 +37,8 @@ import pytest
 import gui_owner
 import procinfo
 from host_tools import require
-from wpe_driver import WpeSession, ALT, WAIT_SCALE, wait_until
+from wpe_driver import (WpeSession, ALT, WAIT_SCALE, wait_until,
+                        stop_waits_behind_notice)
 
 CTRL_G = "\x07"         # debugger command prefix
 DOWN = "\033OB"
@@ -914,6 +915,9 @@ def _watch_held_at_a_step(w, tmp_path, backend):
     _stub_holds(w, tmp_path, backend, WATCH_ASKED[backend])
 
 
+READ_ONLY_NOTICE = "Watches is read-only"
+
+
 def _keys_reach_the_editor_while_it_answers(tmp_path, backend):
     with _session(tmp_path, backend, stall=WATCH_ASKED[backend],
                   stall_nth=2) as w:
@@ -934,8 +938,11 @@ def _keys_reach_the_editor_while_it_answers(tmp_path, backend):
             "a key typed while %s answered landed in the file:\n%s" \
             % (backend, _screen(w))
         _release(tmp_path, backend)
-        assert _wait_for(w, lambda: _mark_line(w) == C_LATER_LINE,
-                         STEP_TIMEOUT_S), \
+        # The save typed with the Watches window on top opened its notice:
+        # the stop waits behind it and is marked once it is closed.
+        stop_waits_behind_notice(w, READ_ONLY_NOTICE, C_LATER_LINE,
+                                 STEP_TIMEOUT_S)
+        assert _mark_line(w) == C_LATER_LINE, \
             "once %s answers the stop should be marked (mark on %s):\n%s" \
             % (backend, _mark_line(w), _screen(w))
 

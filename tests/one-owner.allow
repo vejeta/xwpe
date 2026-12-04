@@ -118,7 +118,7 @@ we_edit.o e_getch 2 keep the main loop's read and the owner's key hook (e_paint_
 # on with work that draws, is a counted line.  Each moves onto the owner's one
 # decision (wpe_paint_show or wpe_paint_request) in the pass named; the count
 # may only fall.  A line that stays is a permanent exception with its reason.
-we_debug.o wpe_paint_idle 16 M5 the debugger's draw and hold tests move onto the owner's decision, the end of a session and the stop chains first
+we_debug.o wpe_paint_idle 14 M5 the debugger's draw and hold tests move onto the owner's decision, the end of a session and the stop chains first
 we_prog.o wpe_paint_idle 3 M5 the build's hold tests and the Messages replay
 we_hfkt.o wpe_paint_idle 2 M5 the kept status line's test and the cursor text under a box
 we_ai_ui.o wpe_paint_idle 2 M4 the assistant's reply and heartbeat tests

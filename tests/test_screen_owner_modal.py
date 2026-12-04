@@ -30,6 +30,8 @@ BOX_TITLE = "Allow this command?"
 KEPT_MESSAGE = "paint show kept a message for Messages"
 SHOWN_MESSAGE = "paint show now a message for Messages"
 STRAY_LINE = "paint stray under"
+KEPT_STOP = "paint deferred the program's stop"
+STOP_SHOWN = "stop shown line"       # the trace line of a stop's drawing
 APPROVAL_SETTLED = "box approve settled"
 SDB = "sdb"
 
@@ -329,3 +331,111 @@ def test_the_end_of_the_last_session_does_not_touch_the_new_one(tmp_path):
         _die_behind_the_file_manager_then_start(tmp_path)
     assert mark == legacy.C_BREAK_LINE, screen
     assert "F8 Step" in screen, screen
+
+
+# ---- a stop whose answers come while a box is open ----
+
+GDB_STOP_LINE = integration.GDB_GLOBAL_BREAK_LINE
+GDB_DIED_LINE = "gdb ended unexpectedly"    # how a killed gdb is said
+
+
+def _gdb_stop_held_then_box_opened(tmp_path):
+    """gdb stops the program at its breakpoint and the stand-in holds its
+    answer to `where`; the assistant's question box opens meanwhile.
+    Returns the session."""
+    cmd = _command(tmp_path, 784)
+    reply = "TOOL run_command %s@@TURN@@DONE ok" % cmd
+    extra = _env(tmp_path, reply)
+    extra.update(integration._gdb_stub_env("where"))
+    w = WpeSession(str(tmp_path), integration.GDB_GLOBAL_PROG,
+                   filename="p.c", wait=1.5, env_extra=extra)
+    w.__enter__()
+    integration._go_to_line(w, GDB_STOP_LINE)
+    w.key(legacy.CTRL_G, "b", delay=0.4)
+    w.key(legacy.CTRL_G, "r", delay=1.0)
+    integration._gdb_stub_holds(w, tmp_path, "where")
+    w.key(ALT.AI)
+    w.key(AGENT_KEY, delay=0.6)
+    w.key("go")
+    w.key("\r", delay=1.0)
+    wait_until(w, lambda: "APPROVE?" in _screen(w)
+               or APPROVAL_SETTLED in _trace(tmp_path, "ai.trace"),
+               TURN_POLL_S, what="the question")
+    return w
+
+
+# @scenario SC-debug-80
+@pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+def test_a_stop_whose_answers_come_under_the_approval_box_is_shown_when_it_closes(
+        tmp_path):
+    """gdb answers a stop while the question box is open: the box stays on
+    the screen, the stop is kept, and the stop is marked once the box is
+    answered.  Before, the source window was drawn over the box.  (The
+    waiting line gdb's answer takes off the status row is a separate
+    drawing, so the row does not claim an empty stray trace.)"""
+    integration._need("gcc", "gdb")
+    w = _gdb_stop_held_then_box_opened(tmp_path)
+    try:
+        integration._gdb_stub_release(tmp_path)
+        w._drain(2 * WAIT_SCALE)
+        screen = _screen(w)
+        assert BOX_TITLE in screen, \
+            "the box is gone from the screen:\n" + screen
+        assert KEPT_STOP in _trace(tmp_path), _trace(tmp_path)
+        w.key("n", delay=1.0)
+        assert legacy._wait_for(
+            w, lambda: legacy._mark_line(w) == GDB_STOP_LINE,
+            legacy.START_TIMEOUT_S), \
+            "the stop is not marked after the box closed:\n" + _screen(w)
+    finally:
+        w.__exit__(None, None, None)
+
+
+# @scenario SC-debug-80
+@pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+def test_a_stop_kept_under_a_box_is_not_shown_after_its_session_ended(
+        tmp_path):
+    """gdb answers a stop while the question box is open and is killed
+    before the box closes: when the box is answered the end of the session is
+    shown, not the mark of the stop of a session that is gone.  A new session
+    then marks its own stop."""
+    integration._need("gcc", "gdb")
+    w = _gdb_stop_held_then_box_opened(tmp_path)
+    try:
+        pids = integration._children(w, "gdb")
+        assert len(pids) == 1, "the editor's one gdb: %s" % pids
+        integration._gdb_stub_release(tmp_path)
+        assert legacy._wait_for(w, lambda: KEPT_STOP in _trace(tmp_path),
+                                legacy.START_TIMEOUT_S), \
+            "the stop was not kept under the box:\n" + _trace(tmp_path)
+        os.kill(pids[0], signal.SIGKILL)
+        legacy._wait_for(w, lambda: procinfo.run_state(pids[0]) in
+                         (procinfo.GONE, procinfo.ZOMBIE), 6)
+        w._drain(2 * WAIT_SCALE)
+        assert BOX_TITLE in _screen(w), \
+            "the box is gone from the screen:\n" + _screen(w)
+        w.key("n", delay=1.0)
+        w._drain(2 * WAIT_SCALE)
+        assert GDB_DIED_LINE in legacy._messages(w), \
+            "the end of the session is not shown:\n" + _screen(w)
+        assert legacy._mark_line(w) is None, \
+            "the stop of the dead session is marked:\n" + _screen(w)
+        # The end of the session erases a mark drawn before it, so the
+        # screen alone cannot say whether the stale stop was drawn; the
+        # trace line of a stop's drawing can.
+        assert STOP_SHOWN not in _trace(tmp_path), \
+            "the stop of the dead session was drawn:\n" + _trace(tmp_path)
+        w.key(legacy.CTRL_G, "r", delay=1.0)
+        assert legacy._wait_for(
+            w, lambda: integration._gdb_stub_log(tmp_path).count(
+                "STALL where") == 2, legacy.START_TIMEOUT_S), \
+            "the new session's gdb does not hold `where`:\n" + _screen(w)
+        assert legacy._mark_line(w) is None, \
+            "the new session shows a mark before its stop:\n" + _screen(w)
+        integration._gdb_stub_release(tmp_path)
+        assert legacy._wait_for(
+            w, lambda: legacy._mark_line(w) == GDB_STOP_LINE,
+            legacy.START_TIMEOUT_S), \
+            "the new session does not mark its own stop:\n" + _screen(w)
+    finally:
+        w.__exit__(None, None, None)

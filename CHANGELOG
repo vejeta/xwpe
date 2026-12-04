@@ -27,6 +27,13 @@ Bugs fixed in 1.6.x:
   stops writing and ends under the box says so in one line, and the end of a
   session is said before a new session started from the File Manager says
   its own start.
+* A program that stops under a debugger while a question box is open (the
+  assistant's approval, say) no longer draws its source, windows and marks
+  over the box: the stop is shown when the box closes, and a stop that
+  arrives with no box open is shown at once, as before.  This holds for gdb,
+  the Java, Python and Algol 68 debuggers, the debug adapters and the frame
+  picked in the Stack window.  A stop kept behind a box is dropped if that
+  debugging session ends first.
 * A message said while a question box is on the screen waits until the box
   closes, whoever says it, and a message said by a command a menu runs, or by
   a running program's own loop, is drawn at once.  A line the editor says on

@@ -88,8 +88,6 @@ site|we_ai_ui.c|wpe_ai_wait_box_close|e_close_view|1|M4|reached from ai_agent_fi
 site|we_ai_ui.c|wpe_ai_wait_box_say|e_refresh|1|M4|reached from ai_agent_finish
 site|we_closed.c|wpe_closed_reason_over|e_pr_uul|1|M5|reached from ai_complete_fd_cb
 site|we_closed.c|wpe_closed_reason_over|e_refresh|1|M5|reached from ai_complete_fd_cb
-site|we_debug.c|e_d_a68g_goto|e_schirm|1|M2|reached from e_d_ga68_stop_finished
-site|we_debug.c|e_d_a68g_goto|e_switch_window|1|M2|reached from e_d_ga68_stop_finished
 site|we_debug.c|e_d_bsp_waiting_clear|e_pr_uul|1|M2|reached from e_d_bsp_on_readable
 site|we_debug.c|e_d_bsp_waiting_clear|e_refresh|1|M2|reached from e_d_bsp_on_readable
 site|we_debug.c|e_d_dap_start_close_messages|e_switch_window|1|M2|reached from e_d_start_on_output
@@ -99,15 +97,9 @@ site|we_debug.c|e_d_delbreak|e_refresh|1|M2|reached from e_d_ga_finish_now
 site|we_debug.c|e_d_delbreak|e_rep_win_tree|1|M2|reached from e_d_ga_finish_now
 site|we_debug.c|e_d_frames_put_in_window|e_rep_win_tree|1|M2|reached from e_d_ga_frames_show_stack
 site|we_debug.c|e_d_frames_put_in_window|e_switch_window|1|M2|reached from e_d_ga_frames_show_stack
-site|we_debug.c|e_d_ga68_stop_finished|e_refresh|1|M2|reached from e_d_ga68_stop_finished
 site|we_debug.c|e_d_ga_waiting_clear|e_pr_uul|1|M2|reached from e_d_gs_follow_finished
 site|we_debug.c|e_d_ga_waiting_clear|e_refresh|1|M2|reached from e_d_gs_follow_finished
-site|we_debug.c|e_d_gg_given_up|e_refresh_editor_bars|1|M2|reached from e_d_gg_finished
-site|we_debug.c|e_d_gj_pause_shown|e_refresh|1|M2|reached from e_d_gj_pause_finished
-site|we_debug.c|e_d_gj_show_stop|e_refresh|1|M2|reached from e_d_gj_stop_finished
-site|we_debug.c|e_d_gp_show_stop|e_refresh|1|M2|reached from e_d_gp_stop_finished
 site|we_debug.c|e_d_gp_sync_finished|e_refresh_editor_bars|1|M2|reached from e_d_gp_sync_finished
-site|we_debug.c|e_d_gs_stop_finished|e_refresh|1|M2|reached from e_d_gs_stop_finished
 site|we_debug.c|e_d_gs_sync_finished|e_refresh_editor_bars|1|M2|reached from e_d_gs_sync_finished
 site|we_debug.c|e_d_messages_place_cursor|e_refresh|1|M2|reached from e_d_gdb_stopped
 site|we_debug.c|e_d_messages_redraw|e_ed_rahmen|1|M2|reached from e_d_gdb_stopped
