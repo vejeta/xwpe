@@ -229,7 +229,7 @@ FAKE_GCC_SH = ("#!/bin/sh\n"
                "exec %s \"$@\"\n")
 
 
-# @scenario SC-compile-08
+# @scenario SC-debug-141
 def test_build_compiler_starts_with_sigint_and_sigpipe_default(tmp_path):
     """The compiler F9 runs inherits neither SIGINT nor SIGPIPE as ignored."""
     _need("gcc")
@@ -250,7 +250,7 @@ def test_build_compiler_starts_with_sigint_and_sigpipe_default(tmp_path):
     _assert_interrupt_signals_default("the compiler", masks.read_text())
 
 
-# @scenario SC-compile-03
+# @scenario SC-debug-142
 def test_run_program_starts_with_sigint_and_sigpipe_default(tmp_path):
     """The program Ctrl-F9 runs inherits neither SIGINT nor SIGPIPE as
     ignored."""
@@ -273,7 +273,7 @@ LOOP_PROG = ('#include <stdio.h>\n#include <unistd.h>\n'
              + program_gate.STAY_MARKER + '\nreturn 0;}\n')
 
 
-# @scenario SC-compile-03
+# @scenario SC-debug-143
 def test_ctrl_c_stops_the_program_ctrl_f9_runs(tmp_path):
     """The run says "Ctrl-C to stop": Ctrl-C ends a program that waits."""
     _need("gcc")
