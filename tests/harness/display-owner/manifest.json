@@ -556,6 +556,254 @@
    "test": "tests/x11/test_session_owner.py::test_a_detached_editor_runs_the_pdb_start_shape",
    "status": "new",
    "needs": ["Xvfb", "xdotool", "xwd", "python3"]
+  },
+  {
+   "id": "SC-harness-owner-70",
+   "requirement": "Each lost display line form is found by the owner",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner_log.py::test_each_lost_display_line_form_is_found",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-70",
+   "requirement": "A clean log and lines that only mention an error are clean",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner_log.py::test_a_clean_log_and_lines_that_only_mention_an_error_are_clean",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-70",
+   "requirement": "Several display error lines come back in order",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner_log.py::test_several_lines_come_back_in_order",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-70",
+   "requirement": "A session takes one more variable only when it names it",
+   "layer": "ncurses",
+   "test": "tests/test_wpe_driver_env.py::test_a_session_takes_one_more_variable_only_when_it_names_it",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-71",
+   "requirement": "The exit rule flags crashes and failure codes only",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner_log.py::test_the_exit_rule_flags_crashes_and_failure_codes_only",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-71",
+   "requirement": "A session row can remove the key style",
+   "layer": "ncurses",
+   "test": "tests/test_wpe_driver_env.py::test_a_session_row_can_remove_the_key_style",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-72",
+   "requirement": "A protocol line in the editor's log fails the row",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner_log.py::test_a_protocol_line_in_the_editors_log_fails_the_row",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-72",
+   "requirement": "A declared display loss passes",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner_log.py::test_a_declared_display_loss_passes",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-72",
+   "requirement": "A clean log passes",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner_log.py::test_a_clean_log_passes",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-72",
+   "requirement": "The gdb interface a row asks for reaches its session editor",
+   "layer": "ncurses",
+   "test": "tests/test_wpe_driver_env.py::test_the_gdb_interface_a_row_asks_for_reaches_its_session_editor",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-73",
+   "requirement": "A child line in the editor's log is the editor's",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner_log.py::test_a_child_line_in_the_editors_log_is_the_editors",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-73",
+   "requirement": "A session that left something does not hide the row's own failure",
+   "layer": "ncurses",
+   "test": "tests/test_wpe_driver_env.py::test_a_session_that_left_something_does_not_hide_the_rows_own_failure",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-74",
+   "requirement": "A crash the row did not ask for fails it",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner_log.py::test_a_crash_the_row_did_not_ask_for_fails_it",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-74",
+   "requirement": "A failure exit fails unless declared",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner_log.py::test_a_failure_exit_fails_unless_declared",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-74",
+   "requirement": "A quiet exit and a row sent SIGTERM pass",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner_log.py::test_a_quiet_exit_and_a_row_sent_sigterm_pass",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-74",
+   "requirement": "Process gone counts an orphan pytest adopted but not a zombie of the editor",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_process_gone_counts_an_orphan_pytest_adopted_but_not_a_zombie_of_the_editor",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-75",
+   "requirement": "A second end after a failed one does nothing",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner_log.py::test_a_second_end_after_a_failed_one_does_nothing",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-75",
+   "requirement": "A declaration never accepts a signal",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner_log.py::test_a_declaration_never_accepts_a_signal",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-75",
+   "requirement": "A death by another signal fails the row",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner_log.py::test_a_death_by_another_signal_fails_the_row",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-75",
+   "requirement": "A crash while the owner ends the editor fails the row",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner_log.py::test_a_crash_while_the_owner_ends_the_editor_fails_the_row",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-75",
+   "requirement": "Group running ignores members that have ended",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_group_running_ignores_members_that_have_ended",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-76",
+   "requirement": "A trace the machine asks for reaches the editor and the row's own wins",
+   "layer": "ncurses",
+   "test": "tests/test_wpe_driver_env.py::test_a_trace_the_machine_asks_for_reaches_the_editor_and_the_rows_own_wins",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-77",
+   "requirement": "A session with the real login gets the links and no key",
+   "layer": "ncurses",
+   "test": "tests/test_wpe_driver_env.py::test_a_session_with_the_real_login_gets_the_links_and_no_key",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-78",
+   "requirement": "Every byte an editor writes when ended reaches the driver's callback",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_every_byte_an_editor_writes_when_ended_reaches_the_drivers_callback",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-79",
+   "requirement": "A callback that raises does not leave the editor or escape the end",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_a_callback_that_raises_does_not_leave_the_editor_or_escape_the_end",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-80",
+   "requirement": "A dump an editor writes as it leaves reaches the edit session",
+   "layer": "ncurses",
+   "test": "tests/test_wpe_driver_env.py::test_a_dump_an_editor_writes_as_it_leaves_reaches_the_edit_session",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-81",
+   "requirement": "A grandchild that keeps the terminal costs the final read its bound only",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_a_grandchild_that_keeps_the_terminal_costs_the_final_read_its_bound_only",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-82",
+   "requirement": "A final read with no grandchild ends with the stream not the deadline",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_a_final_read_with_no_grandchild_ends_with_the_stream_not_the_deadline",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-83",
+   "requirement": "A stand-in that died before the release does not hang the end",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_a_stand_in_that_died_before_the_release_does_not_hang_the_end",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-84",
+   "requirement": "Tree close marks on the kernel start clock without CLOCK_BOOTTIME",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_tree_close_marks_on_the_kernel_start_clock_without_clock_boottime",
+   "status": "new",
+   "needs": ["pidfd"]
+  },
+  {
+   "id": "SC-harness-owner-85",
+   "requirement": "Tree close makes no mark where start times are not ticks",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_tree_close_makes_no_mark_where_start_times_are_not_ticks",
+   "status": "new",
+   "needs": ["pidfd"]
   }
  ]
 }
