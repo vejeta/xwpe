@@ -5,9 +5,8 @@ behaviour that makes the modernized top-right [X] worth keeping: clicking it
 dismisses the dialog, exactly like pressing Esc.  We locate the close glyph by
 its red colour (so the test does not hard-code font metrics) and click it.
 """
-import time
-
 from conftest import changed_pixels
+from gui_owner import wait_for
 
 
 def _find_close_x(img):
@@ -30,6 +29,24 @@ def _find_close_x(img):
             sum(p[1] for p in pts) // len(pts))
 
 
+# Pixels a frame may differ from the editor's own and still be the editor.
+SAME_AS_EDITOR_PIXELS = 1500
+# Seconds (times the wait scale) the dialog is given to close after the click.
+CLOSE_WAIT_S = 10
+
+
+def _shot_back_to(xwpe, editor):
+    """A screenshot that shows the editor again, or None while it does not.
+
+    The click's effect is read from the frames, not after a guessed delay:
+    the row goes on at the first frame that matches the editor, and fails
+    with the owner's message when none does in time."""
+    shot = xwpe.screenshot()
+    if changed_pixels(editor, shot) < SAME_AS_EDITOR_PIXELS:
+        return shot
+    return None
+
+
 # @scenario SC-dialog-engine-17
 def test_clicking_close_box_dismisses_dialog(xwpe):
     """Click the dialog's [X] -> the Editor-Options dialog closes (back to editor)."""
@@ -42,9 +59,10 @@ def test_clicking_close_box_dismisses_dialog(xwpe):
     spot = _find_close_x(opened)
     assert spot, "could not locate the red close [X] on the dialog title bar"
     xwpe.click(spot[0], spot[1])
-    time.sleep(0.5)
-    closed = xwpe.screenshot()
+    closed = wait_for(lambda: _shot_back_to(xwpe, editor),
+                      "the dialog to close and the editor to come back",
+                      CLOSE_WAIT_S)
 
     assert xwpe.proc.poll() is None, "xwpe died clicking the close box"
-    assert changed_pixels(editor, closed) < 1500, \
+    assert changed_pixels(editor, closed) < SAME_AS_EDITOR_PIXELS, \
         "clicking [X] should dismiss the dialog and restore the editor"

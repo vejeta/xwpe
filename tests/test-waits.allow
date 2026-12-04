@@ -237,7 +237,6 @@ tests/x11/test_menu_status_bar.py WS=2
 tests/x11/test_mouse_menu.py WS=1
 tests/x11/test_mouse_scroll.py WS=4
 tests/x11/test_palette_display.py WS=2
-tests/x11/test_popup_close_button.py WS=1
 tests/x11/test_program_name.py WS=2
 tests/x11/test_resize.py WS=4
 tests/x11/test_run_typing.py WS=2
