@@ -1648,6 +1648,44 @@ static void case_debug_dir_left_behind(void)
  }
 }
 
+/* A debug folder below a $TMPDIR whose ancestors are the user's own: a folder with a
+   repository and a module file lies above it.  gdb, pdb and jdb, the debuggers that
+   start apart, read nothing of a parent of their folder, so nothing above it reaches
+   them; a tool that walks up (dlv) is never started apart (case_rows lists it).
+   Revisit trigger: a debugger that walks up becomes one that starts apart. */
+/* @scenario SC-run-folder-22 */
+static void case_debug_dir_below_a_tmpdir_with_a_repository_above(void)
+{
+ char above[PATH_ROOM], tmp[PATH_ROOM], path[PATH_ROOM], old[PATH_ROOM] = "", *a;
+ const char *was = getenv("TMPDIR");
+
+ under_base(above, sizeof above, "walk");
+ under_base(tmp, sizeof tmp, "walk/tmp");
+ make_dir(above);
+ make_dir(tmp);
+ file_in(path, sizeof path, above, ".git");
+ make_dir(path);
+ file_in(path, sizeof path, above, "go.mod");
+ write_file(path, "module walk\n");
+ if (was)
+  snprintf(old, sizeof old, "%s", was);
+ setenv("TMPDIR", tmp, 1);
+ wpe_startplan_debug_base_set(NULL);
+ a = wpe_startplan_debug_dir_new(NULL);
+ expect_int("a debug folder is made below TMPDIR", a != NULL && strncmp(a, tmp, strlen(tmp)) == 0, 1);
+ if (a)
+ {
+  expect_int("it is empty: nothing of the folders above it is in it", dir_entries(a), 0);
+  expect_int("and it is ended as any other", wpe_startplan_debug_dir_end(a), 0);
+ }
+ free(a);
+ if (was)
+  setenv("TMPDIR", old, 1);
+ else
+  unsetenv("TMPDIR");
+ wpe_startplan_debug_base_set(dbgbase);
+}
+
 /* What one encoder gives for one path. */
 static void expect_enc(const char *name, int (*enc)(char *, size_t, const char *),
                        const char *path, int want_rc, const char *want)
@@ -3182,6 +3220,7 @@ int main(void)
  case_folder_chose_program();
  case_carry();
  case_debug_dir();
+ case_debug_dir_below_a_tmpdir_with_a_repository_above();
  case_debug_dir_left_behind();
  case_encoders();
  case_rows();

@@ -174,7 +174,7 @@
 #     (wpe_own_dir, wpe_write_own_bytes in we_write.c), never through a link;
 #     where the user's home, state and configuration are is decided in
 #     we_places.c.  Strings are kept and comments blanked, names bounded by
-#     word.  Each clause has its own tag in the allow file (r25a to r25h):
+#     word.  Each clause has its own tag in the allow file (r25a to r25l):
 #     a. wpe_write_text(, wpe_write_stream_open(, _flags( and _own( appear outside
 #        we_write.c only in the functions the allow file lists, each with how
 #        the user named the path.
@@ -191,6 +191,14 @@
 #        (we_write.c), wpe_crash_path_init (we_unix.c) and startcmd_state_dir
 #        (we_startcmd.c, whose unit tests link no write owner).  No allow line.
 #     e. a literal that starts with /tmp/ ends in XXXXXX (a template).
+#     j. the literal "/tmp", and a literal that starts with "/tmp/", appear
+#        outside we_places.c (wpe_tmp_base) only in the places the allow file
+#        lists, each with its reason (the sandbox's own tmpfs, the crash file
+#        that must outlive the editor).
+#     k. getenv("TMPDIR"), and a macro defined as that name, appear only in
+#        we_places.c.  No allow line.
+#     l. the name e_tmp_dir appears nowhere: the run folder's path is asked
+#        of wpe_run_dir or wpe_run_path.  No allow line.
 #     f. e_ai_resume_session and e_ai_last_session_id are assigned only in
 #        wpe_ai_resume_id_take.  No allow line.
 #     g. wpe_write_own_bytes( and wpe_write_own_remove( take a WPE_OWN_ kind as
@@ -664,7 +672,13 @@ scan() {
     #   r25g  wpe_write_own_bytes( or wpe_write_own_remove( whose first
     #         argument does not start with WPE_OWN_ (a kind, never a variable)
     #   r25i  getenv("HOME") or getpwuid( outside we_places.c
+    #   r25j  the literal "/tmp" or one that starts with "/tmp/" outside we_places.c
+    #   r25k  getenv("TMPDIR") outside we_places.c
+    #   r25l  the name e_tmp_dir anywhere (the old global: the path of the run
+    #         folder is asked of wpe_run_dir and wpe_run_path)
     function note25(s, m,   t, p, a, lit) {
+      t = m
+      while (match(t, /(^|[^A-Za-z0-9_])e_tmp_dir([^A-Za-z0-9_]|$)/)) { note("r25l", 1); t = substr(t, RSTART + RLENGTH - 1) }
       if (file == "we_places.c" || file == "we_places.h") return
       t = m
       while (match(t, /(^|[^A-Za-z0-9_.>])wpe_write_bytes[ \t]*[(]/)) { note("r25h", 1); t = substr(t, RSTART + RLENGTH) }
@@ -711,6 +725,10 @@ scan() {
         if (lit !~ /XXXXXX"$/) note("r25e", 1)
         t = substr(t, RSTART + RLENGTH)
       }
+      t = s
+      while (match(t, "\"/tmp[\"/]")) { note("r25j", 1); t = substr(t, RSTART + RLENGTH) }
+      t = s
+      while (match(t, /(^|[^A-Za-z0-9_.>])(secure_)?getenv[ \t]*[(][ \t]*"TMPDIR"[ \t]*[)]/)) { note("r25k", 1); t = substr(t, RSTART + RLENGTH) }
       t = m
       while (match(t, /(^|[^A-Za-z0-9_.>])(e_ai_resume_session|e_ai_last_session_id)[ \t]*=[^=]/)) {
         if (fn != "wpe_ai_resume_id_take") note("r25f", 1)
@@ -718,11 +736,15 @@ scan() {
       }
     }
     # the same tokens on a preprocessor line, where a macro may carry them
-    function note25_pp(raw) {
+    function note25_pp(raw,   t) {
+      t = raw
+      while (match(t, /(^|[^A-Za-z0-9_])e_tmp_dir([^A-Za-z0-9_]|$)/)) { note("r25l", 1); t = substr(t, RSTART + RLENGTH - 1) }
       if (file == "we_places.c" || file == "we_places.h") return
       while (match(raw, /XDG_(STATE|CONFIG)_HOME/)) { note("r25b", 1); raw = substr(raw, RSTART + RLENGTH) }
       while (match(raw, "[.]local/state")) { note("r25b", 1); raw = substr(raw, RSTART + RLENGTH) }
       while (match(raw, "[\"/][.]config")) { note("r25b", 1); raw = substr(raw, RSTART + RLENGTH) }
+      while (match(raw, "\"/tmp[\"/]")) { note("r25j", 1); raw = substr(raw, RSTART + RLENGTH) }
+      if (raw ~ /^[ \t]*#[ \t]*define[ \t]+[A-Za-z_0-9]+[ \t]+"TMPDIR"[ \t]*$/) note("r25k", 1)
     }
     function statement(s,   t, p, q, e, rest, name, v, c, m, ident) {
       # a test source is held to rule 24 only (clauses d and e)
@@ -1503,6 +1525,23 @@ int fake_tmp(void)
  char *d = "/tmp";
  return(mkdtemp(t) != NULL);
 }
+int fake_old_tmp_dir(void)
+{
+ e_tmp_dir = strdup("/tmp/xwpe_XXXXXX");
+ return(mkdtemp(e_tmp_dir) != NULL);
+}
+int fake_not_the_name(void)
+{
+ return(my_e_tmp_dir_2 != NULL);
+}
+int fake_tmpdir(void)
+{
+ const char *t = getenv("TMPDIR");
+ const char *u = getenv(FAKE_TMPDIR_NAME);
+ const char *v = "TMPDIR in a string";
+ return(t != NULL);
+}
+#define FAKE_TMPDIR_NAME "TMPDIR"
 int fake_resume(const char *s)
 {
  e_ai_resume_session = ws_strdup(s);
@@ -1534,9 +1573,12 @@ int wpe_state_dir(char *buf, size_t n)
  const char *h = getenv("HOME");
  struct passwd *pw = getpwuid(geteuid());
  const char *home = ".";
+ const char *t = getenv("TMPDIR");
+ const char *d = "/tmp";
  snprintf(buf, n, "%s/.local/state/xwpe", x);
  return(wpe_state_dir(buf, n));
 }
+#define FAKE_TMPDIR_NAME "TMPDIR"
 EOF
   mkdir "$WORK/r25w" || exit $BAD
   cat > "$WORK/r25w/we_write.c" <<'EOF'
@@ -1741,6 +1783,9 @@ EOF
               "r25c we_fake_r25.c fake_ternary 1" "r25c we_fake_r25.c fake_strcpy 2" \
               "r25i we_fake_r25.c fake_home 1" "r25i we_fake_r25.c fake_home_env 3" \
               "r25d we_fake_r25.c fake_state 1" "r25e we_fake_r25.c fake_tmp 1" \
+              "r25j we_fake_r25.c fake_tmp 3" "r25k we_fake_r25.c fake_tmpdir 1" \
+              "r25l we_fake_r25.c fake_old_tmp_dir 2" "r25j we_fake_r25.c fake_old_tmp_dir 1" \
+              "r25k we_fake_r25.c (preprocessor) 1" \
               "r25f we_fake_r25.c fake_resume 2" "r25g we_fake_r25.c fake_own 2" \
               "r25b we_fake_r25.c (preprocessor) 1" \
               "r25d we_write.c write_other 1" "r25d we_startcmd.c startcmd_other 1" \
@@ -1783,7 +1828,7 @@ EOF
   fi
   # rule 25: the owners (we_places.c, and in we_write.c and we_unix.c the one
   # function that asks for the state folder) and the shapes that are no offence
-  if grep -Eq "^r25[a-i] we_places.c |^r25d we_write.c write_own_base |^r25a we_write.c |^r25g we_write.c |^r25d we_unix.c |^r25d we_startcmd.c startcmd_state_dir |^r25c we_fake_r25.c fake_no_getenv |^r25c we_fake_r25.c fake_plain_ternary |^r25i we_fake_r25.c fake_no_getenv |^r25f we_fake_r25.c wpe_ai_resume_id_take " "$WORK/fake.found"; then
+  if grep -Eq "^r25[a-k] we_places.c |^r25d we_write.c write_own_base |^r25a we_write.c |^r25g we_write.c |^r25d we_unix.c |^r25d we_startcmd.c startcmd_state_dir |^r25c we_fake_r25.c fake_no_getenv |^r25c we_fake_r25.c fake_plain_ternary |^r25i we_fake_r25.c fake_no_getenv |^r25f we_fake_r25.c wpe_ai_resume_id_take " "$WORK/fake.found"; then
     echo "check-write-owner: FAIL (selftest: an owner or a shape rule 25 allows was counted; it found:)"
     cat "$WORK/fake.found"
     exit $BAD
@@ -2006,6 +2051,12 @@ awk -F'|' '
         print "offender: " $1 " " $2 ": wpe_state_dir is called outside we_places.c, write_own_base (we_write.c), wpe_crash_path_init (we_unix.c) and startcmd_state_dir (we_startcmd.c).  A feature asks wpe_own_dir for its folder, which judges it, and never builds the path itself.  No allow line"
       else if (rule == "r25e")
         print "offender: " $1 " " $2 ": a literal that starts with /tmp/ and is not a mkstemp or mkdtemp template (ending in XXXXXX) is a fixed name in a folder others can write.  A site still to move is a line of the allow file with its pass"
+      else if (rule == "r25j")
+        print "offender: " $1 " " $2 ": the literal \"/tmp\" outside we_places.c.  Where the editor'"'"'s temporary files go has one owner: ask wpe_tmp_base (or wpe_tmp_fallback), which reads TMPDIR.  A place that must be the system'"'"'s /tmp itself (the sandbox'"'"'s own tmpfs, the crash file that must outlive the editor) is a line of the allow file with that reason"
+      else if (rule == "r25k")
+        print "offender: " $1 " " $2 ": getenv(\"TMPDIR\") (or a macro defined as that name) outside we_places.c.  The rule for TMPDIR (absolute, a folder of the user'"'"'s, safe to share, else /tmp) is one function: ask wpe_tmp_base.  No allow line"
+      else if (rule == "r25l")
+        print "offender: " $1 " " $2 ": the name e_tmp_dir.  The editor'"'"'s temporary folder is made once, by wpe_run_folder_begin, and its path is asked of wpe_run_dir or wpe_run_path: a global of the folder'"'"'s name, or a second mkdtemp, brings back the sites that ignored TMPDIR.  No allow line"
       else if (rule == "r25f")
         print "offender: " $1 " " $2 ": e_ai_resume_session or e_ai_last_session_id is assigned outside wpe_ai_resume_id_take.  The word after --resume is an id or nothing: go through the setter.  No allow line"
       else if (rule == "r25g")

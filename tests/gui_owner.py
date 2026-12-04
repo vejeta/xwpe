@@ -52,12 +52,14 @@ import atexit
 import ctypes
 import errno
 import fcntl
+import functools
 import os
 import pwd
 import re
 import resource
 import select
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -85,6 +87,7 @@ PR_SET_CHILD_SUBREAPER = 36
 PR_GET_CHILD_SUBREAPER = 37
 
 PROC_ROOT = "/proc"
+PROC_SELF_FD = "/proc/self/fd"      # an open handle's own path, to change its mode
 # Fields of /proc/<pid>/stat after the command name: the state is the first
 # (field 3 of the whole line), then ppid, pgrp and session.
 STAT_STATE, STAT_PPID, STAT_PGRP, STAT_SESSION = 0, 1, 2, 3
@@ -131,9 +134,16 @@ FONT_SIZE = "10"
 WL_WIDTH, WL_HEIGHT = "1024", "768"
 BACKENDS = ("x11", "wayland")
 
+# Where each editor's own TMPDIR is made (below the session's basetemp) and
+# the start of the name of the temporary folder the editor makes inside it.
+EDITOR_TMP_DIR = "edtmp"
+EDITOR_TMP_MODE = 0o700
+EDITOR_RUN_FOLDER_PREFIX = "xwpe_"
+
 # Passed through from the machine when set: where the tools are, and the
 # options of a sanitizer build.  Nothing else of the machine's environment
-# reaches a process this owner starts.
+# reaches a process this owner starts.  TMPDIR stays here for services, tools
+# and nested runs; an editor never gets the machine's value (Owner.editor_tmp).
 PASS_THROUGH = ("PATH", "TMPDIR", "RUSTUP_HOME", "CARGO_HOME", "JAVA_HOME",
                 "GOPATH", "GOMODCACHE", "LD_LIBRARY_PATH", "ASAN_OPTIONS",
                 "UBSAN_OPTIONS", "LSAN_OPTIONS")
@@ -1591,6 +1601,9 @@ class Owner:
         self._row_env_node = None
         self._row_leaks = []
         self._row_errors = []
+        self._edtmps = []
+        self._edtmp_next = 0
+        self.run_folder_notes = []
         self.sweep_enabled = _sweep_enabled()
 
     # -- session lifetime ---------------------------------------------------
@@ -1613,16 +1626,32 @@ class Owner:
             late.extend(owned.end_collect())
         late.extend(self._final_sweep())
         farm_error = self._collect_stray_hits_held()
-        self._remove_farm()
-        self._remove_runtime_dirs()
-        self._remove_tool_home()
+        removal_error = self._remove_everything_made()
         if self._begun:
             _release_subreaper()
             self._begun = False
         self.write_leak_file()
         if farm_error is not None:
             raise farm_error
+        if removal_error is not None:
+            raise removal_error
         return [leak for leak in late if not leak.declared]
+
+    def _remove_everything_made(self):
+        """Run every removal of the session's end, one after another.  A
+        removal that fails does not stop the ones after it, so a folder that
+        cannot be removed leaves only itself behind.  Return the first error,
+        or None."""
+        removals = (functools.partial(self._remove_editor_tmps, everything=True),
+                    self._remove_farm, self._remove_runtime_dirs,
+                    self._remove_tool_home)
+        first = None
+        for remove in removals:
+            try:
+                remove()
+            except OSError as error:
+                first = first if first is not None else error
+        return first
 
     def _collect_stray_hits_held(self):
         """Collect the stray hits and return the FarmGone that stopped it, or
@@ -1636,8 +1665,9 @@ class Owner:
         return None
 
     def write_leak_file(self):
-        """Write tests/harness/out/leaks-<ts>.txt when anything leaked."""
-        if not self.leaks:
+        """Write tests/harness/out/leaks-<ts>.txt when anything leaked, or an
+        editor left its temporary folder behind (a note, not yet a failure)."""
+        if not self.leaks and not self.run_folder_notes:
             return None
         os.makedirs(self.out_dir, exist_ok=True)
         path = os.path.join(self.out_dir, "leaks-%s.txt"
@@ -1645,6 +1675,8 @@ class Owner:
         with open(path, "w", encoding="utf-8") as fh:
             for leak in self.leaks:
                 fh.write(leak.describe() + "\n")
+            for note in self.run_folder_notes:
+                fh.write(note + "\n")
         return path
 
     # -- displays -----------------------------------------------------------
@@ -1857,6 +1889,7 @@ class Owner:
                 errors.append(exit_error)
         errors.extend(self._row_errors)
         self._row_errors = []
+        self._remove_editor_tmps()
         self._raise_engine_hits()
         if errors:
             raise errors[0]
@@ -1900,6 +1933,62 @@ class Owner:
                                     dir=self._farm_base or _short_tmp_base())
             self._farm = engine_guard.ToolFarm(root, self._machine)
         return self._farm
+
+    # -- the editor's own TMPDIR ----------------------------------------------
+
+    def editor_tmp(self):
+        """A new private folder to be one editor's TMPDIR.
+
+        The editor makes its temporary folder (and the rooms, the debugger's
+        pipes, the compiler's files) below it, so nothing an editor of a test
+        makes lies in the machine's /tmp, even when it is killed.  It is
+        <session basetemp>/edtmp/<n>: a sibling of the row's folder and not
+        inside it, because the row's folder is the editor's working folder
+        and its HOME, and a folder of the editor's inside it would show in
+        the workspace's lists.  With no basetemp noted (a script) it is made
+        below the farm, which the owner removes."""
+        base = self._farm_base or self._farm_made().root
+        parent = os.path.join(base, EDITOR_TMP_DIR)
+        os.makedirs(parent, mode=EDITOR_TMP_MODE, exist_ok=True)
+        while True:
+            self._edtmp_next += 1
+            path = os.path.join(parent, str(self._edtmp_next))
+            try:
+                os.mkdir(path, EDITOR_TMP_MODE)
+                return path
+            except FileExistsError:
+                continue
+
+    def note_editor_tmp(self, owned, path):
+        """Remember that @path is the TMPDIR of the editor @owned, to be
+        looked at and removed when the row ends it."""
+        self._edtmps.append((owned, path))
+
+    def _remove_editor_tmps(self, everything=False):
+        """Judge and remove the TMPDIR of every editor that has ended, or of
+        all of them when @everything (the session ends).  It runs after the
+        row's processes were ended and swept, never before: a child still
+        running could write into the folder being removed."""
+        kept = []
+        for owned, path in self._edtmps:
+            if everything or owned.ended:
+                self._note_leftover_run_folder(owned, path)
+                _remove_tree_forced(path)
+            else:
+                kept.append((owned, path))
+        self._edtmps = kept
+
+    def _note_leftover_run_folder(self, owned, path):
+        """Write a note when an editor that ended by its own end left its
+        temporary folder behind.  Only that folder is looked at: debuggers
+        and language servers write their own files in the same TMPDIR.  An
+        editor ended by SIGKILL, or one the row made crash, has no end to
+        remove it."""
+        if owned.abrupt or owned.crash_declared is not None:
+            return
+        for name in _run_folders_in(path):
+            self.run_folder_notes.append(
+                "%s left its temporary folder %s" % (owned.describe(), name))
 
     def _remove_farm(self):
         """Remove the farm, if one was made, by its exact path."""
@@ -2077,12 +2166,85 @@ def _remove_tree(path):
     nothing left to remove."""
     if not os.path.lexists(path):
         return
+    if os.path.islink(path):
+        os.unlink(path)
+        return
     for root, dirs, files in os.walk(path, topdown=False):
         for name in files:
             os.unlink(os.path.join(root, name))
         for name in dirs:
-            os.rmdir(os.path.join(root, name))
+            _remove_folder_or_link(os.path.join(root, name))
     os.rmdir(path)
+
+
+def _remove_folder_or_link(path):
+    """Remove one entry os.walk listed as a folder: a link to a folder (an
+    overlay copy of a repository, a tool's output) is unlinked and never
+    followed, a real folder was emptied already and is removed."""
+    if os.path.islink(path):
+        os.unlink(path)
+    else:
+        os.rmdir(path)
+
+
+def _run_folders_in(tmp):
+    """The temporary folders an editor made directly in @tmp, which is its
+    own TMPDIR (nobody else writes the folder's name there)."""
+    try:
+        names = os.listdir(tmp)
+    except OSError:
+        return []
+    return [name for name in sorted(names)
+            if name.startswith(EDITOR_RUN_FOLDER_PREFIX)]
+
+
+def _chmod_real_folder(folder):
+    """Give the user the bits on @folder when it is a folder, never when it is
+    a link: the path is opened with O_NOFOLLOW (a link is refused) and the
+    mode is set through that open handle, so a link put in its place after
+    the check leads nowhere.  False when it is not a folder or cannot be
+    opened."""
+    flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        handle = os.open(folder, flags)
+    except OSError:
+        return False
+    try:
+        mode = os.fstat(handle).st_mode
+        os.chmod("%s/%d" % (PROC_SELF_FD, handle), mode | stat.S_IRWXU)
+    except OSError:
+        return False
+    finally:
+        os.close(handle)
+    return True
+
+
+def _give_owner_bits(folder):
+    """Give the user the bits on every folder below @folder, itself included.
+
+    The kernel makes the work folder of an overlay with no permission at all
+    and an ended editor's tools may leave read-only folders; neither can be
+    listed or emptied until the owner has its bits.  A link, at the top or
+    below, is never followed: its target is not ours to change."""
+    if not _chmod_real_folder(folder):
+        return
+    try:
+        entries = list(os.scandir(folder))
+    except OSError:
+        return
+    for entry in entries:
+        if entry.is_dir(follow_symlinks=False):
+            _give_owner_bits(entry.path)
+
+
+def _remove_tree_forced(path):
+    """Remove a folder this owner made, by its exact path, also what holds
+    folders with no permission bits.  A folder that is gone has nothing to
+    remove."""
+    if not os.path.lexists(path):
+        return
+    _give_owner_bits(path)
+    _remove_tree(path)
 
 
 def _stream_args(stdio, stdin_fd, log):
@@ -2760,6 +2922,8 @@ class Editor:
         if dump is not False:
             _add_dump(env, backend, dump or os.path.join(log_dir, "frame.ppm"))
         _inherit(owner, env, inherit, log_dir)
+        edtmp = owner.editor_tmp()
+        env["TMPDIR"] = edtmp
         _apply_extra(env, extra_env)
         env["XWPE_BACKEND"] = backend
         _refuse_undeclared_self_crash(env, expect_crash, "xwpe", label)
@@ -2769,6 +2933,7 @@ class Editor:
                              detached_from_terminal=detached_from_terminal,
                              stdio=stdio,
                              core_limit=_core_limit_for(expect_crash))
+        owner.note_editor_tmp(owned, edtmp)
         _declare_crash(owned, expect_crash)
         owned.env = env
         return owned
@@ -2825,13 +2990,15 @@ def set_pty_size(master_fd, cols, rows):
     fcntl.ioctl(master_fd, termios.TIOCSWINSZ, winsize)
 
 
-def _terminal_editor_env(owner, home, log_dir, extra_env, inherit):
+def _terminal_editor_env(owner, home, log_dir, extra_env, inherit, tmp):
     """The environment of an editor with no display: the whitelist, the
-    terminal's own variables, what the row inherited, then the row's own."""
+    terminal's own variables, what the row inherited, the editor's own TMPDIR
+    (@tmp, never the machine's), then the row's own."""
     merged = owner.merged_env(extra_env)
     _check_extra_displays(owner, merged)
     env = _terminal_env(_base_env(home, owner.x_runtime_dir()))
     _inherit(owner, env, inherit, log_dir)
+    env["TMPDIR"] = tmp
     _pass_traces(env, merged)
     return _apply_extra(env, merged)
 
@@ -2882,7 +3049,9 @@ class Terminal:
         A row that needs one more variable of the machine names it in
         inherit."""
         log_dir = log_dir or home
-        env = _terminal_editor_env(owner, home, log_dir, extra_env, inherit)
+        edtmp = owner.editor_tmp()
+        env = _terminal_editor_env(owner, home, log_dir, extra_env, inherit,
+                                   edtmp)
         set_pty_size(master_fd, *size)
         _refuse_undeclared_self_crash(env, expect_crash, "wpe", label)
         owned = owner.launch([binary] + list(args), env, cwd, log_dir, "wpe",
@@ -2891,6 +3060,7 @@ class Terminal:
                              stdio=slave_fd, stdin_fd=stdin_fd,
                              controlling_tty=True,
                              core_limit=_core_limit_for(expect_crash))
+        owner.note_editor_tmp(owned, edtmp)
         _declare_crash(owned, expect_crash)
         owned.env = env
         owned.add_drain_source(master_fd, on_output)
@@ -2906,10 +3076,12 @@ class Terminal:
         whose stderr is what the editor wrote to its log.  A run that
         outlives its deadline is ended and the row fails naming it."""
         home = home or owner.tool_home()
-        env = _terminal_editor_env(owner, home, home, extra_env, inherit)
+        edtmp = owner.editor_tmp()
+        env = _terminal_editor_env(owner, home, home, extra_env, inherit,
+                                   edtmp)
         return _run_bounded(owner, [binary] + list(args), env, cwd, home,
                             "wpe-run", label or os.path.basename(binary),
-                            timeout, input, False)
+                            timeout, input, False, edtmp=edtmp)
 
 
 def tool_env(display=None, inherit=(), home=None, extra_env=None):
@@ -2930,12 +3102,17 @@ def tool_env(display=None, inherit=(), home=None, extra_env=None):
 
 
 def _run_bounded(owner, argv, env, cwd, log_dir, kind, label, timeout, input,
-                 check):
+                 check, edtmp=None):
     """Start argv as an owned process, wait for it at most timeout (scaled),
     end it and return what it printed.  A tool that outlives its deadline is
     ended and the row fails naming the tool and the deadline; one that left
-    a process behind errors the row, as an editor does."""
+    a process behind errors the row, as an editor does.  @edtmp is the
+    TMPDIR of an editor run: it is removed when the row ends, after the
+    row's process sweep, so a child of the run that outlives it never writes
+    into a folder that is being removed."""
     owned = owner.launch(argv, env, cwd, log_dir, kind, label, stdio=PIPES)
+    if edtmp is not None:
+        owner.note_editor_tmp(owned, edtmp)
     deadline = scaled(timeout)
     try:
         out, _ = owned.proc.communicate(input=input, timeout=deadline)

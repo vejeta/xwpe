@@ -19,7 +19,7 @@
 #include "we_lineend.h"
 #include "we_read.h"
 #include "we_testdump.h"
-#include "we_startplan.h"   /* where the debugger's own folders are made */
+#include "we_rundir.h"      /* the editor's temporary folder of this run */
 
 #ifdef UNIX
 #include <sys/types.h>
@@ -33,7 +33,6 @@
 
 /* externals */
 extern char *info_file;
-extern char *e_tmp_dir;
 extern char *e_hlp_str[];
 
 extern int col_num;
@@ -470,16 +469,11 @@ int main(int argc, char **argv)
  e_read_help_str();
  e_hlp = e_hlp_str[0];
  if (!(user_shell = getenv("SHELL"))) user_shell = DEF_SHELL;
- e_tmp_dir = strdup("/tmp/xwpe_XXXXXX");
- if (e_tmp_dir == NULL || mkdtemp(e_tmp_dir) == NULL)
+ if (wpe_run_folder_begin() != 0)
  {
   perror("Xwpe: ");
   return 1;
  }
- /* A debugger the editor starts runs in a folder of its own under the
-    editor's temporary folder, which goes with the editor. */
- wpe_startplan_debug_base_set(e_tmp_dir);
- wpe_run_dir_set(e_tmp_dir);     /* the editor's own folder of this run (wpe_own_dir) */
 
  for (i = 1; i < argc; i++)
  {

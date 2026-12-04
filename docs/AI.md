@@ -930,7 +930,9 @@ project that leads out counts as outside) and judges where a path really lands:
   `zero`, `full`, `random`, `urandom`) and not the folder, so none of your
   terminals can be written; the host's `/tmp`, `/var/tmp` and `/dev/shm` are
   not given (other programs' files and sockets are there): the command has a
-  scratch folder of its own and `TMPDIR` names it. The network is off by
+  scratch folder of its own, made inside the editor's temporary folder (below
+  your `TMPDIR`, else `/tmp`), and `TMPDIR` names it for the command. The
+  network is off by
   Landlock where the kernel has the rule (TCP from version 4, UDP from 10) and
   by the filter for the rest; the filter refuses every socket that is not
   unix, internet or netlink, and every internet one that is not TCP or UDP

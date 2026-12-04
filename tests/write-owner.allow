@@ -117,7 +117,7 @@ we_fl_fkt.c|r8:e_tmp_remove_entry|1|keep|the editor's own temporary folder
 we_fl_fkt.c|r8:e_unpack_to_file|1|keep|the editor's own help archive
 we_fl_unix.c|r8:e_ed_man|5|keep|the temporary output of the man command
 we_fl_unix.c|r8:e_man_give_up|2|keep|the temporary output of the man command
-we_fl_unix.c|r8:WpePrintFile|1|keep|the print copy, the write owner's temporary
+we_fl_unix.c|r8:e_print_hand_over|1|keep|the print copy, the write owner's temporary
 we_opt.c|r8:e_save_opt|1|keep|the options file's folder
 we_unix.c|r8:wpe_crash_dir_make|1|keep|the state folder of the crash file, made 0700 only when a crash happens and judged by lstat
 we_startcmd.c|r8:startcmd_dir_trusted|1|keep|the start command's own private folder
@@ -245,6 +245,14 @@ we_prog.c|r25a:e_prj_write_open|2|keep|the open project's file, held: one asked 
 # such places.
 we_fl_unix.c|r25i:fm_stand_at_home|1|keep|a chdir to the home folder when the working folder or the folder asked for cannot be entered; nothing is written there
 we_write.c|r25i:write_user_words|1|keep|getpwuid of the owner's uid, for the name in a sentence; not a home
+# r25j: the literal "/tmp" outside we_places.c (wpe_tmp_base), each a place that must
+# be the system's own /tmp and not the user's TMPDIR.  r25k has no line: getenv("TMPDIR")
+# is never allowed outside we_places.c.
+we_contain.c|r25j:contain_argv_places|1|keep|the sandbox's own tmpfs: a command in namespaces has a /tmp of its own, whatever TMPDIR the editor has
+we_contain.c|r25j:contain_argv_system|1|keep|the scratch folders of a command in namespaces: its own tmpfs
+we_contain_lock.c|r25j:lock_enforce|1|keep|the canary folder must lie outside every profile, so it is the system's /tmp and never below the run folder
+we_unix.c|r25j:(preprocessor)|1|keep|the crash file must outlive the editor: it goes to the system's /tmp when there is no state folder, never into a folder the editor removes
+we_wlframe.c|r25j:wlf_anon_file|1|keep|a shared-memory file for the compositor, unlinked as soon as it is made: it is not a file of the run
 
 # kept
 we_seen.c|r8:seen_read_link_text|1|keep|reads a link's target text to word a sentence; nothing is made, moved or removed

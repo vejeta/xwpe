@@ -3244,8 +3244,6 @@ int wpe_startplan_tool_reads_known(const char *tool)
 
 /* The folder the owner makes for one debug start. */
 #define STARTPLAN_DEBUG_DIR_NAME   "xwpe_debug_XXXXXX"
-#define STARTPLAN_DEFAULT_BASE     "/tmp"
-#define STARTPLAN_TMPDIR_ENV       "TMPDIR"
 
 /* One line the editor writes for a start, and where it goes. */
 #define STARTPLAN_LK_INPUT  0   /* a line to the debugger's input                       */
@@ -3468,7 +3466,8 @@ static const startplan_row *startplan_row_of(const WpeStartPlan *p)
 
 /**
  * wpe_startplan_debug_base_set - Where the debug folders are made.
- * @base: the editor's own temporary folder, or NULL for $TMPDIR, else /tmp.
+ * @base: the editor's own temporary folder, or NULL for the places owner's
+ * temporary base ($TMPDIR when it is usable, else /tmp).
  */
 void wpe_startplan_debug_base_set(const char *base)
 {
@@ -3479,19 +3478,20 @@ void wpe_startplan_debug_base_set(const char *base)
 /**
  * startplan_debug_base - The folder a debug folder is made in.
  * @base: what the caller named, or NULL.
+ * Return: the folder; without a name, the temporary folder's place (the
+ * places owner's rule for $TMPDIR); NULL when that does not fit.
  */
 static const char *startplan_debug_base_of(const char *base)
 {
- const char *tmp;
+ static char tmp[WPE_PATH_SIZE];
 
  if (base && *base)
   return base;
  if (startplan_debug_base)
   return startplan_debug_base;
- tmp = getenv(STARTPLAN_TMPDIR_ENV);
- if (tmp && *tmp)
-  return tmp;
- return STARTPLAN_DEFAULT_BASE;
+ if (wpe_tmp_base(tmp, sizeof tmp) < 0)
+  return NULL;
+ return tmp;
 }
 
 /**
@@ -3543,8 +3543,11 @@ static int startplan_is_debug_dir(const char *dir)
 char *wpe_startplan_debug_dir_new(const char *base)
 {
  char tmpl[WPE_STARTPLAN_PATH_MAX], real[WPE_PATH_SIZE];
+ const char *where = startplan_debug_base_of(base);
 
- if (WPE_FMT_WHOLE(tmpl, "%s%c%s", startplan_debug_base_of(base), STARTPLAN_SEP,
+ if (where == NULL)
+  return NULL;
+ if (WPE_FMT_WHOLE(tmpl, "%s%c%s", where, STARTPLAN_SEP,
                     STARTPLAN_DEBUG_DIR_NAME) != WPE_FMT_OK)
   return NULL;
  if (!mkdtemp(tmpl))

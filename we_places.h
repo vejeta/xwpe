@@ -82,10 +82,34 @@ int wpe_config_dir(char *buf, size_t n);
 #define WPE_XDG_BASES  4
 int wpe_xdg_base(int which, const char *home, int use_env, char *buf, size_t n);
 
+/* The folder the editor makes its temporary folder in: $TMPDIR, with its links
+   resolved, when it is absolute and every folder on the way is a folder of
+   this user or root and safe to share (not writable by others, or by a group
+   other than the user's private one, without the sticky bit); else /tmp.
+   0 for $TMPDIR taken or none set,
+   WPE_TMP_BASE_REFUSED with /tmp when a set $TMPDIR was given up, -1 when it
+   does not fit. */
+#define WPE_TMP_BASE_TAKEN   0
+#define WPE_TMP_BASE_REFUSED 1
+int wpe_tmp_base(char *buf, size_t n);
+/* The same, and when the answer is WPE_TMP_BASE_REFUSED *why gets one of these
+   words, or the system's own text (strerror) when it could not look at a
+   folder (the check that refused; never a path).  @why may be NULL. */
+#define WPE_TMP_WHY_RELATIVE     "relative path"
+#define WPE_TMP_WHY_TOO_LONG     "too long"
+#define WPE_TMP_WHY_NOT_FOLDER   "not a folder"
+#define WPE_TMP_WHY_OWNER        "owner is neither you nor root"
+#define WPE_TMP_WHY_OTHERS_WRITE "others can write"
+#define WPE_TMP_WHY_GROUP_WRITE  "a group can write"
+#define WPE_TMP_WHY_NOT_WRITABLE "not writable"
+int wpe_tmp_base_why(char *buf, size_t n, const char **why);
+int wpe_tmp_fallback(char *buf, size_t n);   /* the folder of last resort ("/tmp"): 0, or -1 */
+
 /* The editor's private folder of this run (made new at every start, 0700,
-   and removed at the end).  The main program names it once after it made it;
-   nothing resolves it from the environment.  wpe_run_dir_set copies @path;
-   wpe_run_dir gives it back: 0, or -1 when none was named. */
+   below wpe_tmp_base, and removed at the end).  we_rundir.c makes it and names
+   it once; nothing else resolves it.  wpe_run_dir_set copies @path (called by
+   we_rundir.c and by the unit tests only); wpe_run_dir gives it back: 0, or
+   -1 when none was named. */
 void wpe_run_dir_set(const char *path);
 int wpe_run_dir(char *buf, size_t n);
 

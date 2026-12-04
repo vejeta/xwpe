@@ -215,7 +215,8 @@ ECNT *WpeEditor;
 static ECNT stub_editor;
 struct mouse e_mouse;
 char *ctree[5];
-char *e_tmp_dir;
+/* The temporary folder's owner is not linked: no run folder was made. */
+int wpe_run_path(char *buf, size_t n, const char *leaf) { (void)buf; (void)n; (void)leaf; return -1; }
 PIC *e_X_l_pic;
 int cur_x, cur_y;
 int e_input_was_char;

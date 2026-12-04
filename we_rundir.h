@@ -1,0 +1,31 @@
+/* we_rundir.h -- the one owner of the editor's temporary folder of a run.
+
+   Made at the start below $TMPDIR (else /tmp), named once for the rest of the
+   editor, and the single place the answer to "where do the editor's scratch
+   files go" comes from.  Everything the editor writes for its own use during
+   a run (the debugger's pipes and script, a print copy, a man page, the
+   sandbox's rooms) lies below it.
+
+   Plain C with the trace and the places owner only, so a unit test links it
+   with we_places.c, we_path.c and a stand-in for the trace. */
+#ifndef WE_RUNDIR_H
+#define WE_RUNDIR_H
+
+#include <stddef.h>
+#include <sys/types.h>
+
+/* Make the folder (mode 0700, a fresh name), name it for wpe_run_dir and for
+   the debug folders, and say "run folder <path>" in the UI trace.  A $TMPDIR
+   that is unusable or unsafe is not an error: the folder is made below /tmp
+   and the trace says why.  0, or -1 when no folder could be made (the start
+   fails). */
+int wpe_run_folder_begin(void);
+
+/* "<run folder>/<leaf>" into @buf.  0, or -1 when there is no folder (before
+   the begin, or in a test that made none) or the path does not fit. */
+int wpe_run_path(char *buf, size_t n, const char *leaf);
+
+/* The process that made the folder, or 0 when none was made. */
+pid_t wpe_run_folder_maker(void);
+
+#endif

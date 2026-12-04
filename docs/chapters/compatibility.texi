@@ -1100,6 +1100,21 @@ one, or one made by make or by hand) is removed and made anew from the objects
 xwpe built, so a member that is not one of the project's files is dropped.  A Makefile build keeps make's rule, and the
 classes javac reads from the class path are the compiler's.  The reason: a
 clone can ship a built program that is not the program of its sources.
+
+@item Where the temporary folder is made
+@cindex temporary folder
+@cindex TMPDIR, the editor's temporary folder
+The original made its temporary folder, @file{xwpe_@var{XXXXXX}}, directly
+in @file{/tmp}, whatever @env{TMPDIR} said (a build without @code{mkdtemp}
+used @file{/tmp/we_@var{pid}}, which ignored it too).  It is now made below
+@env{TMPDIR} when that is an absolute folder that you can write, and when
+that folder and every folder on the way to it belong to you or to root and
+cannot be written by others, or by a group other than yours alone, without
+the sticky bit.  Otherwise it is made below @file{/tmp}, with the editor
+starting as before, and the trace says why.  The reason: a user who points @env{TMPDIR} elsewhere (a
+disk with room, a folder of their own) expects the editor's scratch files
+there, and a place that others could rename a folder into is not a place to
+run a script from.
 @end table
 
 @section Project lists

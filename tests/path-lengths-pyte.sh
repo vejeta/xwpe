@@ -33,7 +33,11 @@
 # makes, its output too, is in that one folder and is removed when the script
 # ends; a failing run prints the first lines of each failure's assertion.
 # HOME and XDG_STATE_HOME stay short: the lane is about the test folder, not
-# about where the editor keeps its state.  The suites of tests/x11 and
+# about where the editor keeps its state.  Each editor of the suite gets a
+# TMPDIR of its own below the long basetemp (BASE/pt/edtmp/<n>), and the
+# temporary folder the editor makes is below that, so the editor's own files
+# (the debugger's pipes, the print copy, a manual page, the assistant's
+# rooms) are made at a long path too.  The suites of tests/x11 and
 # tests/wayland run at the same length from their own CI step once a display
 # is there (tests/run-tests.sh --x11 with PYTEST_ADDOPTS="--basetemp=...").
 #

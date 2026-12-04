@@ -16,7 +16,6 @@ Two classes, each with its rows:
 
 A row asserts on the HOST (the disk, git) and not on the screen alone.
 """
-import glob
 import os
 import shutil
 import signal
@@ -42,7 +41,6 @@ pytestmark = [
 
 RUN_EDIT = "printf 'int x;\\n' > t.c && echo ok"
 RUN_EDIT_U = "printf 'int u2;\\n' > u.c && echo ok"
-RUN_FOLDER_GLOB = "/tmp/xwpe_*"       # the folder the editor makes for its own run
 DAMAGED_SENTENCE = "from before the run is damaged"
 FLIP_SEAM = "XWPE_TEST_STORE_FLIP"
 TOKEN = "xwpe-d185-token"
@@ -114,8 +112,11 @@ def _press_c(s, trace, ends):
     s._drain(1.0)
 
 
-def _run_folders():
-    return set(glob.glob(RUN_FOLDER_GLOB))
+def _own_run_folders(s):
+    """The run folder of the editor of session @s, by what the editor said in
+    its trace (else the one folder in its own TMPDIR): a list of one, or none."""
+    folder = s.run_folder()
+    return [folder] if folder else []
 
 
 def _entries_named(folders, names):
@@ -160,11 +161,10 @@ def test_v1_a_hook_leaves_nothing_in_the_run_folder(tmp_path):
     ws = tmp_path / "ws"
     _hooks(ws, {"pre-commit": TOKEN_EVERYWHERE})
     env, trace = _env(tmp_path, [RUN_EDIT])
-    before = _run_folders()
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _open_review(s, trace, "run it", 1)
         _press_c(s, trace, 1)
-        mine = _run_folders() - before
+        mine = _own_run_folders(s)
         left = _entries_named(mine, {TOKEN})
         s.key("\033", delay=0.8)
     assert mine, "no run folder of this editor was found"
@@ -241,11 +241,10 @@ def test_l_nothing_of_the_copy_is_left_after_c(tmp_path):
     ws = tmp_path / "ws"
     _hooks(ws, {"pre-commit": "#!/bin/sh\nprintf 'x\\n' > hook-wrote\nexit 0\n"})
     env, trace = _env(tmp_path, [RUN_EDIT])
-    before = _run_folders()
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _open_review(s, trace, "run it", 1)
         _press_c(s, trace, 1)
-        mine = _run_folders() - before
+        mine = _own_run_folders(s)
         left = _entries_named(mine, {"upper", "work", "hook-wrote"})
         s.key("\033", delay=0.8)
     assert mine, "no run folder of this editor was found"

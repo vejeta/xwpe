@@ -1,0 +1,150 @@
+"""Where the editor makes its temporary folder, and what it says about it.
+
+At every start the editor makes a folder of its own for the files of the run
+(the debugger's pipes, a print copy, the rooms of the assistant).  It goes
+below $TMPDIR, and the editor says where in its trace ("run folder <path>"),
+which is how a row finds the folder of its own editor without looking through
+a shared /tmp.  A $TMPDIR that cannot hold the folder (missing, relative,
+writable by others without the sticky bit) never stops the editor from
+starting: the folder is made in /tmp and the trace says why.
+"""
+import contextlib
+import os
+import shutil
+import stat
+
+import pytest
+
+from wpe_driver import WpeSession, wait_until
+
+TRACE_NAME = "ui.trace"
+# How long the editor is given to make its folder and say so (before the
+# wait scale).
+FOLDER_DEADLINE_S = 10
+RUN_FOLDER_MODE = 0o700
+SEED = "x\n"
+PAINTED = "t.c"
+QUIT = "\033x"
+QUIT_DEADLINE_S = 10
+WORLD_WRITABLE = 0o777
+READ_ONLY = 0o500
+REFUSED_LINE = "run folder: TMPDIR refused"
+
+
+def trace_text(path):
+    """What the editor has written to its trace so far."""
+    try:
+        with open(path, errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def wait_for_run_folder(w):
+    """The folder the editor says it made, waited for."""
+    wait_until(w, w.run_folder, FOLDER_DEADLINE_S, what="the editor's run folder")
+    return w.run_folder()
+
+
+@contextlib.contextmanager
+def editor(tmp_path, env_extra=None):
+    """An editor with a trace of its own; yields (session, trace path)."""
+    trace = str(tmp_path / TRACE_NAME)
+    extra = {"XWPE_UI_TRACE": trace}
+    extra.update(env_extra or {})
+    with WpeSession(str(tmp_path), SEED, filename="t.c", env_extra=extra) as w:
+        yield w, trace
+
+
+def remove_by_exact_path(path):
+    """Remove the folder a row's editor made in a shared place, by its exact
+    path, when the row failed before the editor could remove it."""
+    if path and os.path.isdir(path):
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def quit_editor(w):
+    """End the editor by its own quit key and wait for it."""
+    w.key(QUIT)
+    w.ended_within(QUIT_DEADLINE_S, "the editor to quit")
+
+
+# @scenario SC-run-folder-00
+def test_the_editor_says_where_its_run_folder_is(tmp_path):
+    with editor(tmp_path) as (w, trace):
+        folder = wait_for_run_folder(w)
+        assert folder, "the editor said no run folder:\n" + trace_text(trace)
+        assert os.path.isdir(folder)
+        assert stat.S_IMODE(os.stat(folder).st_mode) == RUN_FOLDER_MODE
+        assert ("run folder %s" % folder) in trace_text(trace).splitlines()
+        assert os.path.dirname(folder) == w.owned.env["TMPDIR"], (
+            "the folder is not below the editor's TMPDIR: " + folder)
+
+
+# @scenario SC-run-folder-02
+def test_the_run_folder_is_made_under_TMPDIR(tmp_path, tmp_path_factory):
+    tm = tmp_path_factory.mktemp("tm")
+    with editor(tmp_path, {"TMPDIR": str(tm)}) as (w, trace):
+        folder = wait_for_run_folder(w)
+        assert folder, "the editor said no run folder:\n" + trace_text(trace)
+        assert os.path.dirname(folder) == str(tm)
+        assert [p.name for p in tm.iterdir() if p.name.startswith("xwpe_")]
+
+
+def fall_back_and_start(tmp_path, bad_tmpdir):
+    """Start with a TMPDIR the editor cannot use and check what the user
+    gets: the editor paints, the folder is in /tmp (not under the bad value),
+    the trace says the TMPDIR was refused, and a quit removes the folder."""
+    folder = None
+    try:
+        with editor(tmp_path, {"TMPDIR": bad_tmpdir}) as (w, trace):
+            folder = wait_for_run_folder(w)
+            assert folder, "the editor said no run folder:\n" + trace_text(trace)
+            assert os.path.dirname(folder) == "/tmp"
+            assert not folder.startswith(bad_tmpdir)
+            assert REFUSED_LINE in trace_text(trace)
+            assert PAINTED in "\n".join(w.display()), "the editor did not paint"
+            quit_editor(w)
+        assert not os.path.exists(folder), "the quit left " + folder
+    finally:
+        remove_by_exact_path(folder)
+
+
+# @scenario SC-run-folder-03
+def test_an_unusable_TMPDIR_falls_back_and_the_editor_starts(tmp_path):
+    fall_back_and_start(tmp_path, str(tmp_path / "no-such-folder"))
+
+
+# @scenario SC-run-folder-03
+def test_a_relative_TMPDIR_falls_back_and_the_editor_starts(tmp_path):
+    fall_back_and_start(tmp_path, "relative/tmp")
+
+
+# @scenario SC-run-folder-03
+def test_a_TMPDIR_others_can_write_without_the_sticky_bit_falls_back(
+        tmp_path, tmp_path_factory):
+    shared = tmp_path_factory.mktemp("shared")
+    os.chmod(str(shared), WORLD_WRITABLE)
+    fall_back_and_start(tmp_path, str(shared))
+    assert not list(shared.iterdir()), "the editor made something in it"
+
+
+# @scenario SC-run-folder-03
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write a folder with no write bit")
+def test_a_TMPDIR_the_user_cannot_write_falls_back_and_the_editor_starts(
+        tmp_path, tmp_path_factory):
+    locked = tmp_path_factory.mktemp("locked")
+    os.chmod(str(locked), READ_ONLY)
+    try:
+        fall_back_and_start(tmp_path, str(locked))
+    finally:
+        os.chmod(str(locked), RUN_FOLDER_MODE)
+
+
+# @scenario SC-run-folder-04
+def test_a_quit_removes_the_run_folder(tmp_path):
+    with editor(tmp_path) as (w, trace):
+        folder = wait_for_run_folder(w)
+        assert folder, "the editor said no run folder:\n" + trace_text(trace)
+        quit_editor(w)
+    assert not os.path.exists(folder), "the quit left " + folder

@@ -57,6 +57,35 @@ def ui_trace_tail(path):
         TRACE_TAIL_LINES, path, "\n".join(lines[-TRACE_TAIL_LINES:]))
 
 
+RUN_FOLDER_TRACE_WORDS = "run folder "
+RUN_FOLDER_PREFIX = "xwpe_"
+
+
+def run_folder_from_trace(path):
+    """The temporary folder the editor says it made, from the trace file at
+    @path ("run folder <path>"), or None when it has said nothing."""
+    if not path:
+        return None
+    try:
+        with open(path, errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return None
+    found = [line[len(RUN_FOLDER_TRACE_WORDS):] for line in lines
+             if line.startswith(RUN_FOLDER_TRACE_WORDS)]
+    return found[-1] if found else None
+
+
+def run_folder_in_tmpdir(tmpdir):
+    """The one temporary folder in @tmpdir, the editor's own TMPDIR that
+    nobody else writes to, or None when there is none or more than one."""
+    if not tmpdir or not os.path.isdir(tmpdir):
+        return None
+    found = [os.path.join(tmpdir, name) for name in sorted(os.listdir(tmpdir))
+             if name.startswith(RUN_FOLDER_PREFIX)]
+    return found[0] if len(found) == 1 else None
+
+
 def sweep_cuts(one, last_cut, whole="whole"):
     """Run @one(n) for the cuts n = 1, 2, ... up to @last_cut, one after
     another, and stop after the first cut whose outcome is @whole.
@@ -1438,6 +1467,15 @@ class WpeSession(procinfo.ChildAsker):
 
     def exit_code(self):
         return self.proc.poll()
+
+    def run_folder(self):
+        """The temporary folder this editor made for its run, as it said it in
+        its own trace when the session writes one, else the one folder in the
+        editor's own TMPDIR.  None before the editor has made it."""
+        found = run_folder_from_trace(self.ui_trace)
+        if found:
+            return found
+        return run_folder_in_tmpdir(self.owned.env.get("TMPDIR"))
 
     def close(self):
         """End the editor through the owner and return its exit status as it

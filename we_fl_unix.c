@@ -15,6 +15,7 @@
 #include "we_rowfind.h"
 #include "we_child.h"
 #include "we_startcmd.h"
+#include "we_rundir.h"
 #include "we_startplan.h"
 #include "we_fileop.h"
 #include "we_manpat.h"
@@ -28,7 +29,6 @@
 #include <errno.h>
 
 struct dirfile *e_make_win_list(FENSTER * f);
-extern char    *e_tmp_dir;
 
 #ifdef NOSYMLINKS
 #define lstat(x,y)  stat(x,y)
@@ -3464,18 +3464,38 @@ static int e_print_approve(FENSTER *f)
 static int WpePrintMakeCopy(FENSTER *f)
 {
  WpeWriteOutcome o;
- char           *path = e_mkfilename(e_tmp_dir, f->datnam);
+ char            path[WPE_PATH_SIZE];
  int             window_ins = f->ins, rc;
 
- if (path == NULL)
+ if (wpe_run_path(path, sizeof path, f->datnam) != 0)
   return(-1);
  f->ins = 0;
  rc = wpe_write_range(f, path, 0, 0, E_BUFFER_ROW_END(e_window_text(f)), e_window_text(f)->mxlines - 1, 0, &o);
  f->ins = window_ins;
- FREE(path);
  if (rc != 0)
   wpe_write_say(f, &o, WPE_WRITE_THEN_NO_PRINT);
  return(rc);
+}
+
+/**
+ * e_print_hand_over - Give the copy of the window to the print command, then
+ * remove the copy.
+ * @f: the window that was printed; its copy is in the editor's temporary
+ * folder.
+ *
+ * The user sees an error box when the print command is not installed or the
+ * copy cannot be removed.
+ */
+static void e_print_hand_over(FENSTER *f)
+{
+ char dir[WPE_PATH_SIZE], copy[WPE_PATH_SIZE];
+
+ if (wpe_run_dir(dir, sizeof dir) != 0 || wpe_run_path(copy, sizeof copy, f->datnam) != 0)
+  return;
+ if (e_print_run(dir, f->ed->print_cmd, f->datnam) == E_PRINT_FAILED)
+  e_error(e_msg[ERR_NOTINSTALL], 0, f->fb);
+ if (remove(copy))
+  e_error(e_msg[ERR_DELFILE], 0, f->ed->fb);
 }
 
 int WpePrintFile(FENSTER *f)
@@ -3511,17 +3531,7 @@ int WpePrintFile(FENSTER *f)
  if (WpePrintMakeCopy(f) != 0)
   return(0);
 
- if (e_print_run(e_tmp_dir, f->ed->print_cmd, f->datnam) == E_PRINT_FAILED)
-  e_error(e_msg[ERR_NOTINSTALL], 0, f->fb);
-
- size = strlen(e_tmp_dir) + strlen(f->datnam) + 2;
- if ((str = MALLOC(size)) == NULL)
-  e_error(e_msg[ERR_LOWMEM], 1, f->ed->fb);
- snprintf(str, size, "%s/%s", e_tmp_dir, f->datnam);
- if (remove(str))
-  e_error(e_msg[ERR_DELFILE], 0, f->ed->fb);
-
- FREE(str);
+ e_print_hand_over(f);
  return(0);
 }
 #else
@@ -3868,7 +3878,7 @@ static int e_man_outfile(char *tstr, size_t size, const char *str)
   for(n = 0; *str && n + 1 < sizeof name; str++, n++)
     name[n] = (*str == '/') ? '_' : *str;
   name[n] = '\0';
-  return(wpe_path_join(tstr, size, e_tmp_dir, name));
+  return(wpe_run_path(tstr, size, name));
 }
 
 /**

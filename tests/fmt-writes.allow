@@ -276,7 +276,6 @@ FMT|we_debug.c|e_d_dbx_brk_remove_cmd|1|move
 FMT|we_debug.c|e_d_dbx_cursor_brk_cmd|1|move
 FMT|we_debug.c|e_d_dbx_start_brk_cmd|1|move
 FMT|we_debug.c|e_d_debugger_missing|1|move
-FMT|we_debug.c|e_d_debugger_pid_path|1|move
 FMT|we_debug.c|e_d_debugger_died_words|1|move
 FMT|we_debug.c|e_d_died_line|1|move
 FMT|we_debug.c|e_d_died_line_of|2|move
@@ -397,7 +396,6 @@ FMT|we_debug.c|e_d_plan_arguments|1|move
 FMT|we_debug.c|e_d_program_tty_name|1|move
 FMT|we_debug.c|e_d_run_keep_command|1|move
 FMT|we_debug.c|e_d_say_program_exited|2|move
-FMT|we_debug.c|e_d_script_write|1|move
 FMT|we_debug.c|e_d_sdb_brk_add_cmd|1|move
 FMT|we_debug.c|e_d_sdb_brk_remove_cmd|1|move
 FMT|we_debug.c|e_d_sdb_cursor_brk_cmd|2|move
@@ -490,7 +488,7 @@ FMT|we_fl_unix.c|e_prj_add_file_unique|1|move
 FMT|we_fl_unix.c|fm_progress|2|move
 FMT|we_fl_unix.c|WpeOverwriteBitsLine|2|move
 FMT|we_fl_unix.c|WpeOverwriteQuestion|1|move
-FMT|we_fl_unix.c|WpePrintFile|2|move
+FMT|we_fl_unix.c|WpePrintFile|1|move
 FMT|we_lineend.c|e_eol_nul_sentence|2|move
 FMT|we_lsp.c|e_lsp_diagnostics_watch|2|move
 FMT|we_lsp.c|e_lsp_did_change|2|move

@@ -932,3 +932,33 @@ window that was reopened from it.  Opening the file in an ordinary
 session (@command{wpe t.c}), closing that window or quitting never deletes
 an @file{.ESV} left by an earlier session: it stays until you recover it
 or delete it yourself.
+
+@section The temporary folder
+
+@cindex temporary folder
+@cindex TMPDIR
+
+At every start the editor makes a folder of its own, @file{xwpe_@var{XXXXXX}},
+for the files of the run: the debugger's pipes and helper script, the copy a
+print command reads, a manual page being shown, and the assistant's scratch
+folders.  Only you can enter it.  It is made directly below @env{TMPDIR}
+when that names an absolute folder that exists, can be written, and is safe:
+the folder and every folder on the way to it, with links followed, are yours
+or the system's, and none of them can be written by other users, or by a
+group other than your own private one, unless it has the sticky bit, as
+@file{/tmp} has.  The folder is made on the path with the links resolved.
+Otherwise, and when @env{TMPDIR} is not set, it is made below @file{/tmp}.
+A @env{TMPDIR} that cannot be used never stops the editor from
+starting.  The editor says where the folder is in the file
+@env{XWPE_UI_TRACE} names (the line @samp{run folder @var{path}}), and
+when it gave up your @env{TMPDIR}, why, in a few words and never a folder's name (the line
+@samp{run folder: TMPDIR refused (@var{reason}), using /tmp}).  The folder
+is removed when you quit from the menu or the key.
+
+Inside a sandbox where @file{/} or the system's folders belong to a user
+the sandbox does not know (bubblewrap, Flatpak, @command{unshare -r}), the
+editor cannot tell that owner from another user, so every @env{TMPDIR} is
+refused (the reason is that the owner is neither you nor root) and the
+folder is made below @file{/tmp}, as when @env{TMPDIR} is not set.  Rootless
+containers that map the container's root are not affected.  The @file{/tmp}
+fallback itself is not judged.

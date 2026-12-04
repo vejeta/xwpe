@@ -15,6 +15,7 @@ import re
 import select
 import shlex
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -259,7 +260,7 @@ def _standin_env_names():
 # it was set up.  Every other variable is recorded by name only.
 RECORD_SHOWN = ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "HOME",
                 "XWPE_BACKEND", "XDG_CONFIG_HOME", "TERM",
-                "XWPE_GDB_INTERFACE", "XWPE_KEYS")
+                "XWPE_GDB_INTERFACE", "XWPE_KEYS", "TMPDIR")
 STAT_TTY_NR = 4         # field of /proc/<pid>/stat after the state: tty_nr
 WINCH_LINE = "winch"
 
@@ -1527,6 +1528,133 @@ def test_a_row_env_reaches_the_editor_under_the_rows_own_extra_env(
     owned, master, rec = _start_terminal_standin(
         owner, other, request, extra_env={"XWPE_GDB_INTERFACE": "cli"})
     assert rec["values"]["XWPE_GDB_INTERFACE"] == "cli"
+
+
+MACHINE_TMPDIR = "/machines/own/tmp"
+EDITOR_TMP_PART = os.sep + gui_owner.EDITOR_TMP_DIR + os.sep
+
+
+def _editor_tmpdirs(owner, tmp_path, request, monkeypatch):
+    """The TMPDIR of a terminal editor, of a second one and of a graphical
+    one, while the machine's own TMPDIR is set to MACHINE_TMPDIR."""
+    monkeypatch.setenv("TMPDIR", MACHINE_TMPDIR)
+    first, _master, rec_first = _start_terminal_standin(owner, tmp_path, request)
+    other = tmp_path / "second"
+    other.mkdir()
+    second, _master, rec_second = _start_terminal_standin(owner, other, request)
+    records = tmp_path / "graphical"
+    _start_standin(owner, tmp_path / "gfx", request, ["--record", str(records)])
+    return (rec_first["values"]["TMPDIR"], rec_second["values"]["TMPDIR"],
+            _wait_record(records)["values"]["TMPDIR"])
+
+
+# @scenario SC-run-folder-21
+def test_an_editor_gets_a_TMPDIR_of_its_own(owner, tmp_path, request,
+                                            monkeypatch):
+    """No editor gets the machine's TMPDIR: each gets a folder of its own
+    below the owner's base, so what it makes there never lies in /tmp."""
+    (tmp_path / "gfx").mkdir()
+    first, second, graphical = _editor_tmpdirs(owner, tmp_path, request,
+                                               monkeypatch)
+    assert MACHINE_TMPDIR not in (first, second, graphical)
+    for value in (first, second, graphical):
+        assert EDITOR_TMP_PART in value, value
+        assert os.path.isdir(value)
+    assert len({first, second, graphical}) == 3, "two editors share a TMPDIR"
+
+
+# @scenario SC-run-folder-21
+def test_the_machines_TMPDIR_still_reaches_a_tool_and_a_row_may_name_its_own(
+        owner, tmp_path, monkeypatch):
+    monkeypatch.setenv("TMPDIR", MACHINE_TMPDIR)
+    home = tmp_path / "home"
+    home.mkdir()
+    before = owner.ledger.pids()
+    tool = gui_owner.run_tool(STANDIN + ["--print-env", "TMPDIR"], READY_S)
+    assert tool.stdout.decode().split("\n")[0] == "TMPDIR=" + MACHINE_TMPDIR
+    own = gui_owner.Terminal.run(
+        owner, sys.executable, ["-E", "-s", THIS, "--print-env", "TMPDIR"],
+        READY_S, extra_env={"TMPDIR": "/the/rows/own"}, home=str(home))
+    assert own.stdout.decode().split("\n")[0] == "TMPDIR=/the/rows/own"
+    run = gui_owner.Terminal.run(
+        owner, sys.executable, ["-E", "-s", THIS, "--print-env", "TMPDIR"],
+        READY_S, home=str(home))
+    value = run.stdout.decode().split("\n")[0]
+    assert value.startswith("TMPDIR=") and EDITOR_TMP_PART in value
+    edtmp = value[len("TMPDIR="):]
+    assert os.path.isdir(edtmp), "the run's TMPDIR went before the row's process sweep"
+    owner.end_since(before)
+    assert not os.path.exists(edtmp), "a finished run left its TMPDIR after the row's end"
+
+
+# @scenario SC-run-folder-31
+def test_removing_a_tmpdir_unlinks_a_link_to_a_folder_and_never_follows_it(tmp_path):
+    """An editor's TMPDIR holds overlay copies and tool output, where a link
+    to a folder is normal: it is unlinked, what it leads to is left alone."""
+    kept = tmp_path / "kept"
+    kept.mkdir()
+    (kept / "file").write_text("x")
+    tmpdir = tmp_path / "edtmp"
+    (tmpdir / "xwpe_AbCdEf" / "inner").mkdir(parents=True)
+    os.symlink(str(kept), str(tmpdir / "xwpe_AbCdEf" / "inner" / "to-folder"))
+    os.symlink(str(kept), str(tmpdir / "top-link"))
+    gui_owner._remove_tree_forced(str(tmpdir))
+    assert not os.path.lexists(str(tmpdir))
+    assert (kept / "file").read_text() == "x"
+    os.symlink(str(kept), str(tmp_path / "whole-link"))
+    gui_owner._remove_tree_forced(str(tmp_path / "whole-link"))
+    assert not os.path.lexists(str(tmp_path / "whole-link"))
+    assert (kept / "file").read_text() == "x"
+
+
+# @scenario SC-run-folder-31
+def test_giving_owner_bits_never_changes_the_mode_of_what_a_link_leads_to(tmp_path):
+    """A link at the top or inside a tree to a folder of someone else's, with
+    a mode the harness must not change, leaves that folder's mode alone."""
+    kept = tmp_path / "kept"
+    kept.mkdir()
+    kept.chmod(0o500)
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    os.symlink(str(kept), str(tree / "inside"))
+    os.symlink(str(kept), str(tmp_path / "top"))
+    try:
+        gui_owner._give_owner_bits(str(tmp_path / "top"))
+        gui_owner._give_owner_bits(str(tree))
+        assert stat.S_IMODE(kept.stat().st_mode) == 0o500
+        gui_owner._remove_tree_forced(str(tmp_path / "top"))
+        gui_owner._remove_tree_forced(str(tree))
+        assert stat.S_IMODE(kept.stat().st_mode) == 0o500
+    finally:
+        kept.chmod(0o700)
+
+
+class _EndRemovals:
+    """The removals of a session's end, one of which fails."""
+
+    def __init__(self):
+        self.called = []
+
+    def _remove_editor_tmps(self, everything=False):
+        self.called.append("editor tmps")
+        raise OSError("a folder that cannot be removed")
+
+    def _remove_farm(self):
+        self.called.append("farm")
+
+    def _remove_runtime_dirs(self):
+        self.called.append("runtime dirs")
+
+    def _remove_tool_home(self):
+        self.called.append("tool home")
+
+
+# @scenario SC-run-folder-32
+def test_one_failed_removal_at_the_sessions_end_does_not_stop_the_others():
+    ends = _EndRemovals()
+    error = gui_owner.Owner._remove_everything_made(ends)
+    assert ends.called == ["editor tmps", "farm", "runtime dirs", "tool home"]
+    assert isinstance(error, OSError)
 
 
 class _FakeRow:

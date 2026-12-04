@@ -3879,6 +3879,9 @@ static int ai_mock_put(int fd, const char *text)
  return 0;
 }
 
+/** The name of the test backend's reply file; unlinked as soon as it is open. */
+#define AI_MOCK_REPLY_LEAF "xwpe_ai_mockXXXXXX"
+
 /**
  * ai_mock_reply_file - The test backend's whole HTTP response in a file.
  * @resp: the response.
@@ -3888,8 +3891,11 @@ static int ai_mock_put(int fd, const char *text)
  */
 static int ai_mock_reply_file(const char *resp)
 {
- char tmpl[] = "/tmp/xwpe_ai_mockXXXXXX";
- int fd = mkstemp(tmpl);
+ char base[WPE_PATH_SIZE], tmpl[WPE_PATH_SIZE];
+ int fd;
+ if (wpe_tmp_base(base, sizeof base) < 0) return -1;
+ if (wpe_path_join(tmpl, sizeof tmpl, base, AI_MOCK_REPLY_LEAF) != 0) return -1;
+ fd = mkstemp(tmpl);
  if (fd < 0) return -1;
  unlink(tmpl);
  if (ai_mock_put(fd, resp) < 0) { close(fd); return -1; }

@@ -20,6 +20,18 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The editor's temporary folder (the debugger's pipes, a print copy, the
+  assistant's scratch folders) is now made below $TMPDIR, as vim and nano
+  do, and in /tmp only when $TMPDIR is not set.  A $TMPDIR that is relative,
+  does not exist, cannot be written, or lies in a folder (itself or any
+  folder on the way to it) that other users, or a group of others, can write
+  without the sticky bit is not used: the folder is made in /tmp and the
+  editor starts as before.  A group that is yours alone does not count as
+  others.  The UI trace ($XWPE_UI_TRACE) says where the folder is ("run
+  folder <path>") and, when $TMPDIR was not used, why.  Inside a sandbox
+  where / belongs to an unknown user (bubblewrap, Flatpak, unshare -r)
+  every $TMPDIR is refused and the folder is made in /tmp.  The assistant's sandbox refuses to show a workspace, a
+  granted folder or a system folder that holds this folder.
 * A debugger that ends while a question box is open (the assistant's
   approval, say) no longer clears the screen under it: the session ends at
   once, and its end line, the bars and the source are drawn when the box

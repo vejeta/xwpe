@@ -1,9 +1,12 @@
 /* we_places.c -- where the editor's own places are (see we_places.h).
 
    Plain C, no editor header: the unit tests link it with we_path.c. */
+#include <grp.h>
 #include <pwd.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -18,6 +21,10 @@
 /** The variables the XDG Base Directory specification names. */
 #define PLACES_XDG_STATE_ENV  "XDG_STATE_HOME"
 #define PLACES_XDG_CONFIG_ENV "XDG_CONFIG_HOME"
+
+/** The variable and the folder of last resort for the temporary folder. */
+#define PLACES_TMPDIR_ENV     "TMPDIR"
+#define PLACES_TMP_FALLBACK   "/tmp"
 
 static char places_run_dir[WPE_PATH_SIZE];      /* "" until the main program names it */
 
@@ -225,6 +232,192 @@ int wpe_xdg_base(int which, const char *home, int use_env, char *buf, size_t n)
  if (!places_is_absolute(home))
   return -1;
  return wpe_path_join(buf, n, home, places_xdg_bases[which].below);
+}
+
+/**
+ * places_group_is_private - Is this group the user's own, with nobody else in it?
+ * @gid: the group of a folder.
+ *
+ * True for the user's primary group when no other account is a member of it
+ * and no other account has it as its primary group (the "one group per user"
+ * layout of most distributions).  Letting such a group write a folder lets
+ * nobody but the user in, so a machine whose umask is 0002 keeps using the
+ * folder the user made for their temporary files.
+ */
+static int places_group_is_private(gid_t gid)
+{
+ struct passwd *pw;
+ struct group *gr;
+ uid_t me = geteuid();
+ int others = 0;
+
+ if (gid != getegid() || (gr = getgrgid(gid)) == NULL)
+  return 0;
+ if (gr->gr_mem != NULL && gr->gr_mem[0] != NULL)
+  return 0;
+ setpwent();
+ while (!others && (pw = getpwent()) != NULL)
+  others = pw->pw_gid == gid && pw->pw_uid != me;
+ endpwent();
+ return !others;
+}
+
+/**
+ * places_folder_refusal - Why may somebody else rename inside this folder?
+ * @st: the folder's status.
+ * Return: NULL when nobody but the user (and root) can, else the reason word
+ * (WPE_TMP_WHY_*) of the first check that failed.
+ *
+ * Owned by this user or by root.  When others, or a group that is not the
+ * user's private one, can write it, only with the sticky bit set, which is
+ * what keeps another user from renaming the editor's 0700 folder and
+ * planting one of their own where the editor runs and opens files.  The
+ * reason is one fixed word, so the trace tells the user which check refused
+ * their $TMPDIR without naming anybody else's folder.
+ */
+static const char *places_folder_refusal(const struct stat *st)
+{
+ if (!S_ISDIR(st->st_mode))
+  return WPE_TMP_WHY_NOT_FOLDER;
+ if (st->st_uid != geteuid() && st->st_uid != 0)
+  return WPE_TMP_WHY_OWNER;
+ if ((st->st_mode & S_ISVTX) != 0)
+  return NULL;
+ if ((st->st_mode & S_IWOTH) != 0)
+  return WPE_TMP_WHY_OTHERS_WRITE;
+ if ((st->st_mode & S_IWGRP) != 0 && !places_group_is_private(st->st_gid))
+  return WPE_TMP_WHY_GROUP_WRITE;
+ return NULL;
+}
+
+/**
+ * places_path_refusal - Why is the folder at this path not safe to share?
+ * @path: a folder without a link in its path.
+ * Return: NULL when it is safe, else the reason word.
+ */
+static const char *places_path_refusal(const char *path)
+{
+ struct stat st;
+
+ if (stat(path, &st) != 0)
+  return strerror(errno);
+ return places_folder_refusal(&st);
+}
+
+/**
+ * places_chain_refusal - Why is a folder from the root down to this one not safe?
+ * @real: an absolute path with no link in it (the answer of realpath).
+ * Return: NULL when every folder is safe, else the reason word of the first
+ * one that is not.
+ *
+ * A safe folder below one that another user can rename in is not safe: they
+ * move it aside and put their own under the same name.  So the root, each
+ * folder on the way and the last one are all judged.
+ */
+static const char *places_chain_refusal(const char *real)
+{
+ char walk[WPE_PATH_SIZE];
+ size_t i, len = strlen(real);
+ const char *why = places_path_refusal("/");
+
+ if (wpe_path_copy(walk, sizeof walk, real) != 0)
+  return WPE_TMP_WHY_TOO_LONG;
+ for (i = 1; why == NULL && i <= len; i++)
+ {
+  char kept = walk[i];
+
+  if (kept != '/' && kept != '\0')
+   continue;
+  walk[i] = '\0';
+  why = places_path_refusal(walk);
+  walk[i] = kept;
+ }
+ return why;
+}
+
+/**
+ * places_tmp_refusal - Why may the editor not make its folder inside this one?
+ * @path: the folder $TMPDIR names.
+ * @real/@n: receive the folder with every link resolved.
+ * Return: NULL when it may, else the reason word.
+ *
+ * Judged on the resolved path, folder by folder (see places_chain_refusal),
+ * and the caller makes its folder on the resolved path too, so a link that
+ * is swapped afterwards leads nowhere.  The last folder must also be one the
+ * user can write.
+ */
+static const char *places_tmp_refusal(const char *path, char *real, size_t n)
+{
+ char resolved[WPE_PATH_SIZE];
+ const char *why;
+
+ if (realpath(path, resolved) == NULL)
+  return strerror(errno);
+ why = places_chain_refusal(resolved);
+ if (why != NULL)
+  return why;
+ if (access(resolved, W_OK | X_OK) != 0)
+  return WPE_TMP_WHY_NOT_WRITABLE;
+ return wpe_path_copy(real, n, resolved) == 0 ? NULL : WPE_TMP_WHY_TOO_LONG;
+}
+
+/**
+ * wpe_tmp_base_why - wpe_tmp_base, and the reason when $TMPDIR is given up.
+ * @buf/@n: receive the folder.
+ * @why: receives NULL, or the reason word (WPE_TMP_WHY_*) when the answer is
+ *   WPE_TMP_BASE_REFUSED.  May be NULL.
+ * Return: as wpe_tmp_base.
+ *
+ * Lets the trace tell a user why their $TMPDIR was not used (for example a
+ * sandbox whose system folders belong to an unknown user) in one fixed word,
+ * never the name of a folder that is somebody else's.
+ */
+int wpe_tmp_base_why(char *buf, size_t n, const char **why)
+{
+ const char *env = getenv(PLACES_TMPDIR_ENV);
+ const char *refusal;
+
+ if (why != NULL)
+  *why = NULL;
+ if (env == NULL || env[0] == '\0')
+  return wpe_tmp_fallback(buf, n);
+ refusal = places_is_absolute(env) ? places_tmp_refusal(env, buf, n) : WPE_TMP_WHY_RELATIVE;
+ if (refusal == NULL)
+  return WPE_TMP_BASE_TAKEN;
+ if (wpe_tmp_fallback(buf, n) != 0)
+  return -1;
+ if (why != NULL)
+  *why = refusal;
+ return WPE_TMP_BASE_REFUSED;
+}
+
+/**
+ * wpe_tmp_base - The folder the editor makes its temporary folder in.
+ * @buf/@n: receive it.
+ * Return: WPE_TMP_BASE_TAKEN (0) with $TMPDIR (links resolved) in @buf, or the fallback when
+ * none is set; WPE_TMP_BASE_REFUSED (1) with the fallback in @buf when $TMPDIR is set but
+ * is relative, too long, missing, not writable or not safe to share (see
+ * places_tmp_refusal); -1 when even the fallback does not fit.
+ *
+ * A user who sets $TMPDIR gets the editor's scratch files there, as with vim
+ * and nano, and a stale value never stops the editor from starting.
+ */
+int wpe_tmp_base(char *buf, size_t n)
+{
+ return wpe_tmp_base_why(buf, n, NULL);
+}
+
+/**
+ * wpe_tmp_fallback - The folder of last resort for the temporary folder.
+ * @buf/@n: receive it.
+ * Return: 0, or -1 when it does not fit.
+ *
+ * What the editor falls back to when $TMPDIR cannot hold its folder, so that
+ * no other file names the system's temporary folder itself.
+ */
+int wpe_tmp_fallback(char *buf, size_t n)
+{
+ return wpe_path_copy(buf, n, PLACES_TMP_FALLBACK);
 }
 
 /** wpe_run_dir_set - Name the private folder this run made at its start. */

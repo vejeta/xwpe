@@ -14,6 +14,7 @@
 #include "we_clip.h"
 #include "we_keymap.h"
 #include "we_layout.h"
+#include "we_rundir.h"
 #include "we_startplan.h"
 #include <X11/Xatom.h>
 #include <poll.h>
@@ -99,7 +100,6 @@ static XftFont *e_xft_fallback_font(int rune);
 
 #define BUFSIZE 80
 
-extern char *e_tmp_dir;
 
 /*  global constants  */
 
@@ -2517,7 +2517,7 @@ static int e_x_system_script(char *file, size_t sz)
 {
  FILE *fp;
 
- if (wpe_path_join(file, sz, e_tmp_dir, E_X_SYSTEM_NAME) != 0)
+ if (wpe_run_path(file, sz, E_X_SYSTEM_NAME) != 0)
  {
   char msg[WPE_PATH_MSG_MAX];
 

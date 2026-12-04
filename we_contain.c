@@ -4065,6 +4065,29 @@ static int contain_check_state_hidden(const WpeContainView *v)
  return -1;
 }
 
+/**
+ * contain_check_run_hidden - The editor's temporary folder is not inside a place the view shows.
+ * @v: the view.
+ *
+ * What the user gets: the helper script, the pipes and the rooms of the run lie in the temporary
+ * folder, and $TMPDIR is the user's to place.  When it lies inside a workspace or a folder the
+ * user granted, a command that could see it could rewrite a script the editor then runs, or a
+ * room.  Such a view is refused instead of shown (what lies inside the run folder, the rooms
+ * and the scratch folder the view binds on purpose, is not the folder itself and stays: a folder
+ * the user grants that lies inside the run folder is shown, as the rooms are).  The system
+ * folders the view shows read-only (/usr, /etc, /opt, a store) count too: Linux lets a write
+ * open of a pipe through a read-only bind, so a command could write into a pipe there.
+ * Return: 0, or -1 when the run folder is inside something the view binds.
+ */
+static int contain_check_run_hidden(const WpeContainView *v)
+{
+ char run[WPE_PATH_SIZE], real[WPE_PATH_SIZE];
+
+ if (wpe_run_dir(run, sizeof run) != 0 || !realpath(run, real))
+  return 0;
+ return contain_bound_any(v, real) ? -1 : 0;
+}
+
 /** contain_check_sockets - A socket is bound only for the commit that signs. */
 static int contain_check_sockets(const WpeContainView *v, const WpeContainProfile *p)
 {
@@ -4079,13 +4102,15 @@ static int contain_check_sockets(const WpeContainView *v, const WpeContainProfil
  * what the empty home hides); no bind destination is a link; no folder or file
  * is bound under two names; every mask hides something bound; every git
  * folder of the workspace has one of its two forms, the writable one only for
- * a command flagged as git work; a socket is bound only for a signing commit.
+ * a command flagged as git work; a socket is bound only for a signing commit;
+ * the editor's temporary folder is inside no place shown.
  * Return: 0, or -1 so the start is refused.
  */
 static int contain_view_check(const WpeContainView *v, const WpeContainProfile *p)
 {
  return contain_check_place_names(v) || contain_check_once(v) || contain_check_masks_bound(v) ||
-        contain_check_state_hidden(v) || contain_check_git(v, p) || contain_check_git_form(v, p) ||
+        contain_check_state_hidden(v) || contain_check_run_hidden(v) ||
+        contain_check_git(v, p) || contain_check_git_form(v, p) ||
         contain_check_git_writable(v, p) || contain_check_sockets(v, p) ? -1 : 0;
 }
 

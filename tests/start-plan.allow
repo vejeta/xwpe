@@ -101,7 +101,7 @@ we_debug.c|e_d_debugger_pid_forget/remove|1|keep|the debug session's own pid fil
 we_debug.c|e_d_quit_state/remove|5|keep|the debug session's own fifos
 we_debug.c|e_d_fifos_make/remove|1|keep|the debug session's own fifo, made again
 we_debug.c|e_d_start_in_script/remove|1|keep|the debug session's own start script
-we_fl_unix.c|WpePrintFile/remove|1|keep|the print's copy of the file
+we_fl_unix.c|e_print_hand_over/remove|1|keep|the print's copy of the file
 we_fl_unix.c|e_man_give_up/remove|1|keep|the man page's copy
 we_fl_unix.c|e_ed_man/remove|2|keep|the man page's copy
 we_xterm.c|e_x_system/remove|1|keep|the script file of the command's own terminal

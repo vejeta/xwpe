@@ -20,5 +20,4 @@ R2|we_debug.c|snprintf(cmd,n,E_D_GJ_CLEAR_IN_FMT,cls,e_get_start_symbol());|1|jd
 R2|we_debug.c|snprintf(cmd,n,E_D_GJ_STOP_IN_FMT,cls,e_get_start_symbol());|1|jdb's stop in the start method: a class and the user's own start symbol, not a file and line
 R2|we_debug.c|if(wpe_fmt_whole(cmd,n,fmt,place)==WPE_FMT_OK)return(1);|1|the verb builder itself (e_d_place_verb): its place comes from the owner
 R2|we_debug.c|snprintf(line,sizeofline,E_D_JDB_NO_SOURCE_FMT,cls);|1|a message to the user naming a class, not a command
-R2|we_debug.c|snprintf(path,WPE_PATH_SIZE,"%s/%s",e_tmp_dir,E_D_DEBUGGER_PID_FILE);|1|the editor's own pid file in its temporary folder, not a debugger's place
 R2|we_debug.c|wpe_fmt_shown(out,n,"%s:%d",fr->file,fr->line);|1|the place shown in a stack row, shown to the user

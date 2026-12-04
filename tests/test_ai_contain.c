@@ -66,6 +66,7 @@ int e_eol_write(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_fi
 
 #define HANG_SECONDS    30
 #define OUT_MAX         8192
+#define SYSTEM_SHARE_FOLDER "/usr/share"   /* below a system folder every view shows */
 #define LINE_MAX_TRACE  160
 #define END_WAIT_MS     test_scaled_ms(10000)
 /* The limit a child gets by default: the 8 GiB default, or the hard limit this
@@ -3228,6 +3229,121 @@ static void test_a_view_that_shows_the_state_folder_is_refused_and_git_work_need
 	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
 }
 
+/* @scenario SC-run-folder-12 */
+static void test_a_view_that_shows_the_run_folder_is_refused(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], ws[PATH_MAX], inner[PATH_MAX], out[OUT_MAX];
+	Run r;
+	int rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	snprintf(inner, sizeof inner, "%s/ws/tmp-in-workspace", root);
+	make_dir(inner);
+	wpe_run_dir_set(inner);
+	memset(&r, 0, sizeof r);
+	spec_sh(&spec, argv, "echo x", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &r.c, on_ended, &r);
+	chk("a workspace that holds the run folder shows it, so the start is refused", rc, -1);
+	wpe_run_dir_set(root);
+	memset(&r, 0, sizeof r);
+	spec_sh(&spec, argv, "echo x", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &r.c, on_ended, &r);
+	chk("a workspace beside the run folder starts", rc, 0);
+	wait_for_end(&r, "the command beside the run folder");
+	read_all(&r, out, sizeof out);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
+/* @scenario SC-run-folder-29 */
+static void test_a_view_that_shows_the_run_folder_as_a_system_folder_is_refused(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], ws[PATH_MAX], out[OUT_MAX];
+	Run r;
+	int rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	wpe_run_dir_set(SYSTEM_SHARE_FOLDER);
+	memset(&r, 0, sizeof r);
+	spec_sh(&spec, argv, "echo x", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &r.c, on_ended, &r);
+	chk("a run folder inside a system folder the view shows is refused", rc, -1);
+	wpe_run_dir_set(root);
+	memset(&r, 0, sizeof r);
+	spec_sh(&spec, argv, "echo x", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &r.c, on_ended, &r);
+	chk("with the run folder elsewhere the command starts", rc, 0);
+	wait_for_end(&r, "the command with the run folder elsewhere");
+	read_all(&r, out, sizeof out);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
+static char granted_folder[PATH_MAX];
+
+/** one_grant - The user's one granted folder of the row, for the view. */
+static int one_grant(char ***dirs)
+{
+	*dirs = malloc(sizeof **dirs);
+	if (*dirs == NULL)
+		return 0;
+	(*dirs)[0] = strdup(granted_folder);
+	return (*dirs)[0] != NULL;
+}
+
+/**
+ * start_with_grant - Start a command whose view grants @granted and whose run folder is @run.
+ * Return: the start's result; the command, when it started, is waited for.
+ */
+static int start_with_grant(const char *granted, const char *run, const char *ws)
+{
+	WpeChildSpec spec;
+	char *argv[4], out[OUT_MAX];
+	Run r;
+	int rc;
+
+	snprintf(granted_folder, sizeof granted_folder, "%s", granted);
+	wpe_contain_grants_set(one_grant);
+	wpe_run_dir_set(run);
+	memset(&r, 0, sizeof r);
+	spec_sh(&spec, argv, "echo x", ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &r.c, on_ended, &r);
+	wpe_contain_grants_set(NULL);
+	if (rc == 0) {
+		wait_for_end(&r, "the command with a grant");
+		read_all(&r, out, sizeof out);
+	}
+	return rc;
+}
+
+/* @scenario SC-run-folder-30 */
+static void test_a_grant_that_shows_the_run_folder_is_refused(void)
+{
+	char ws[PATH_MAX], parent[PATH_MAX], tmpdir[PATH_MAX], run[PATH_MAX], beside[PATH_MAX];
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	snprintf(parent, sizeof parent, "%s/gp", root);
+	snprintf(tmpdir, sizeof tmpdir, "%s/gp/gt", root);
+	snprintf(run, sizeof run, "%s/gp/gt/run1", root);
+	snprintf(beside, sizeof beside, "%s/gp/beside", root);
+	make_dir(parent);
+	make_dir(tmpdir);
+	make_dir(run);
+	make_dir(beside);
+	chk("a grant of the TMPDIR that holds the run folder is refused", start_with_grant(tmpdir, run, ws), -1);
+	chk("a grant of the folder above the TMPDIR is refused", start_with_grant(parent, run, ws), -1);
+	chk("a grant of the run folder itself is refused", start_with_grant(run, run, ws), -1);
+	chk("a grant of a folder beside the TMPDIR starts", start_with_grant(beside, run, ws), 0);
+	wpe_run_dir_set(root);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
 /* ---- the rooms of the editor's git (pass 3.1) -------------------------------------------- */
 
 #define ROOM_WORD_FOREIGN "git-rw-foreign"
@@ -4120,6 +4236,9 @@ int main(int argc, char **argv)
 	test_the_list_of_branches_a_rebase_moves_names_only_branches();
 	test_the_labels_of_a_rebase_are_let_through_only_while_one_is_on();
 	test_a_view_that_shows_the_state_folder_is_refused_and_git_work_needs_one();
+	test_a_view_that_shows_the_run_folder_is_refused();
+	test_a_view_that_shows_the_run_folder_as_a_system_folder_is_refused();
+	test_a_grant_that_shows_the_run_folder_is_refused();
 	test_the_report_says_whether_git_may_write();
 	test_a_digest_made_in_steps_is_the_digest_made_at_once();
 	test_the_stage_of_a_held_room_is_written_below_folder_descriptors();

@@ -100,6 +100,7 @@ we_SOURCES = \
   we_startplan.c \
   we_path.c \
   we_places.c \
+  we_rundir.c \
   we_seen.c \
   we_read.c \
   we_number.c \
@@ -305,6 +306,7 @@ noinst_HEADERS = \
   we_startplan.h \
   we_path.h \
   we_places.h \
+  we_rundir.h \
   we_ai_session.h \
   we_seen.h \
   we_read.h \
@@ -585,6 +587,13 @@ test_number_parse_CFLAGS = $(AM_CFLAGS)
 # does not fit its destination is refused, never written past it.
 test_fieldtake_SOURCES = tests/test_fieldtake.c
 test_fieldtake_CFLAGS = $(TEST_CFLAGS)
+
+# Where the editor's temporary folder goes ($TMPDIR when usable and safe, else
+# /tmp) and how it is made and named: the owner's rows, the editor's trace and
+# the debug folders' owner played by stand-ins.
+check_PROGRAMS += test_rundir
+test_rundir_SOURCES = tests/test_rundir.c we_rundir.c we_places.c we_path.c we_fmt.c
+test_rundir_CFLAGS = $(TEST_CFLAGS)
 
 # The pattern Function Index looks for in every MANPATH folder
 # (we_manpat.h): built through the path owner, whole or refused.
@@ -1167,7 +1176,7 @@ TESTS += tests/check-one-owner.sh
 TESTS += tests/check-maintainability.sh
 
 # The expanding array's size check (tests/test_exparr.c).
-TESTS += test_exparr
+TESTS += test_exparr test_rundir
 
 # The test hang guard and the per-test deadline runner (see test_watchdog).
 TESTS += test_watchdog tests/check-with-deadline.sh
@@ -1291,6 +1300,10 @@ TESTS += tests/check-line-ends.sh
 # of a save, or spells the old message.  Offenders still to go are in
 # tests/write-owner.allow, each with the pass that moves it.
 TESTS += tests/check-write-owner.sh
+
+# Every door that starts an editor in a test gives it a TMPDIR of its own, so
+# its temporary folder never lies in the machine's: tests/check-editor-tmpdir.sh.
+TESTS += tests/check-editor-tmpdir.sh
 
 # One owner of reading a file or a folder by a name the editor did not
 # choose (we_read.c): the only code that opens such a name.
@@ -1925,6 +1938,7 @@ EXTRA_DIST = \
   tests/check-window-kind.sh \
   we_ai_agent.c \
   tests/check-write-owner.sh \
+  tests/check-editor-tmpdir.sh \
   tests/check-read-owner.sh \
   tests/read-owner.allow \
   tests/check-checkpoint-record.sh \
@@ -1934,6 +1948,7 @@ EXTRA_DIST = \
   tests/dot_name_cases.h \
   tests/test_ai_box.c \
   tests/test_journal.c \
+  tests/test_rundir.c \
   tests/test_ai_contain_d185.py \
   tests/test_ai_contain_d185_commit.py \
   tests/test_ai_contain_d185_apply.py \

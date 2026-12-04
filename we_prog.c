@@ -142,7 +142,6 @@ int e_save_pid;
 struct dirfile **e_p_df;
 
 extern BUFFER *e_p_m_buffer;
-extern char *e_tmp_dir;
 #ifdef DEBUGGER
 extern int e_d_swtch;
 #endif

@@ -50,6 +50,7 @@ NAME_BYTES = 200            # a name over the 128 bytes Move offered
 INFO_FOLDER_BYTES = 200     # an Info-Path over the 128 bytes its entry took
 XDG_OVER_OLD = 1105         # over the 1023 bytes the config folder was kept in
 NAME_FIELD_BYTES = 70       # what New Project's Name field takes (79) minus ".prj"
+LONG_TMPDIR = 700           # a TMPDIR the temporary folder and a page's file fit below
 
 
 def _screen(w):
@@ -76,6 +77,16 @@ def _intact(w, what):
     assert w.alive(), "the editor died: %s\n%s" % (what, _text(w))
     assert SANITIZER not in bytes(w.raw).decode("utf-8", "replace"), \
         "sanitizer report: %s" % what
+
+
+def _make_private(top, leaf):
+    """Give every folder from @leaf up to @top (both included) the mode 0700."""
+    path = str(leaf)
+    while True:
+        os.chmod(path, 0o700)
+        if path == str(top):
+            return
+        path = os.path.dirname(path)
 
 
 def _path_no_system_holds(base):
@@ -399,15 +410,52 @@ def test_info_path_longer_than_the_old_field_is_offered(tmp_path):
 # @scenario SC-path-cuts-12
 @needs("man")
 def test_manual_page_opens_from_its_temporary_file(tmp_path):
-    """Topic Search on `printf` shows the page.  A control, not a red row:
-    the page's file is built by the path owner now, but a build with mkdtemp
-    (this one) always puts the editor's temporary folder under /tmp, so a
-    long TMPDIR cannot reach it here; only a build with tempnam can."""
+    """Topic Search on `printf` shows the page.  A control: the page's file is
+    built by the path owner inside the editor's temporary folder, which lies
+    below the owner's TMPDIR of this editor (whatever length the test's own
+    folder has)."""
     with WpeSession(str(tmp_path), "printf\n", filename="t.c", wait=2.0, cols=140, rows=40,
                     env_extra=ASAN_ENV) as w:
         w.key(CTRL_F1, delay=6.0)
         text = _text(w)
         _intact(w, "Topic Search on printf")
+    assert "PRINTF" in text and "No manual entry" not in text, text
+
+
+# The page's file lies below $TMPDIR now, so a long $TMPDIR reaches it.
+# @scenario SC-path-cuts-12
+@needs("man")
+def test_manual_page_opens_below_a_long_TMPDIR(tmp_path):
+    """A TMPDIR of 700 bytes holds the editor's temporary folder and the
+    page's file below it, whole: Topic Search shows the page.  Every folder
+    of it is the user's alone (a machine whose umask lets the group write
+    would otherwise send the editor to /tmp), and the row asserts the
+    editor's folder lies below it, so a fall back to /tmp fails the row."""
+    top = tmp_path / "tmp"
+    tmpdir = folder_of_length(top, LONG_TMPDIR)
+    _make_private(top, tmpdir)
+    with WpeSession(str(tmp_path), "printf\n", filename="t.c", wait=2.0, cols=140, rows=40,
+                    env_extra=dict(ASAN_ENV, TMPDIR=tmpdir)) as w:
+        w.key(CTRL_F1, delay=6.0)
+        text = _text(w)
+        _intact(w, "Topic Search below a long TMPDIR")
+        run = w.run_folder()
+    assert run is not None and run.startswith(os.path.realpath(tmpdir) + os.sep), (
+        "the editor's folder is not below the long TMPDIR: %r" % (run,))
+    assert "PRINTF" in text and "No manual entry" not in text, text
+
+
+# A TMPDIR the system cannot hold is not the editor's temporary folder: it
+# falls back to /tmp, and the page opens all the same.
+# @scenario SC-path-cuts-12
+@needs("man")
+def test_manual_page_opens_when_TMPDIR_is_longer_than_the_system_allows(tmp_path):
+    tmpdir = _path_no_system_holds(tmp_path)
+    with WpeSession(str(tmp_path), "printf\n", filename="t.c", wait=2.0, cols=140, rows=40,
+                    env_extra=dict(ASAN_ENV, TMPDIR=tmpdir)) as w:
+        w.key(CTRL_F1, delay=6.0)
+        text = _text(w)
+        _intact(w, "Topic Search with a TMPDIR the system cannot hold")
     assert "PRINTF" in text and "No manual entry" not in text, text
 
 

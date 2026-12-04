@@ -1098,7 +1098,8 @@ writable, the folders you granted read-only), but the devices are five files
 not the folder, so no terminal of yours can be written; the host's @file{/tmp},
 @file{/var/tmp} and @file{/dev/shm} are not given at all (they hold other
 programs' files and sockets): the command has a scratch folder of its own, made
-for the run, and @env{TMPDIR} names it.  The network is off by Landlock's rules
+for the run inside the editor's temporary folder (below your @env{TMPDIR}, else
+@file{/tmp}), and @env{TMPDIR} names it for the command.  The network is off by Landlock's rules
 where the kernel has them (TCP from version 4, UDP from 10) and by the filter
 for the rest, and the filter refuses every socket that is not a unix, internet
 or netlink one, and every internet socket that is not TCP or UDP (SCTP, ping,

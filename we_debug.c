@@ -21,6 +21,7 @@
 #include "we_lineend.h"
 #include "we_read.h"
 #include "we_startcmd.h"
+#include "we_rundir.h"
 #include "we_startplan.h"
 #include "we_waitline.h"
 
@@ -397,7 +398,6 @@ extern struct termios otermio, ntermio, ttermio;
 extern struct e_s_prog e_sv_prog;
 extern BUFFER *e_p_w_buffer;
 extern char *att_no;
-extern char *e_tmp_dir;
 extern int e_algol68_use_ga68_in(const char *dir, const char *name);
 extern int e_check_c_file_w(FENSTER *fw);
 
@@ -2088,10 +2088,15 @@ static int e_d_line_output_fd(void)
  * e_d_debugger_pid_path - The file the debugger's PID is recorded in under
  * the graphical editors.
  * @path: WPE_PATH_SIZE bytes for the answer.
+ * Return: 0, or -1 with @path empty when the temporary folder is too long to
+ * hold it (the path is refused, never cut).
  */
-static void e_d_debugger_pid_path(char *path)
+static int e_d_debugger_pid_path(char *path)
 {
- snprintf(path, WPE_PATH_SIZE, "%s/%s", e_tmp_dir, E_D_DEBUGGER_PID_FILE);
+ if (wpe_run_path(path, WPE_PATH_SIZE, E_D_DEBUGGER_PID_FILE) == 0)
+  return(0);
+ path[0] = '\0';
+ return(-1);
 }
 
 /**
@@ -2104,7 +2109,8 @@ static void e_d_debugger_pid_forget(void)
 
  if (!WpeIsXwin())
   return;
- e_d_debugger_pid_path(path);
+ if (e_d_debugger_pid_path(path) != 0)
+  return;
  unlink(path);
 }
 
@@ -2119,7 +2125,8 @@ static pid_t e_d_debugger_pid_read(void)
  FILE *fp;
  long pid = 0;
 
- e_d_debugger_pid_path(path);
+ if (e_d_debugger_pid_path(path) != 0)
+  return(0);
  fp = fopen(path, "r");
  if (!fp)
   return(0);
@@ -8315,7 +8322,7 @@ static void e_d_script_command(FILE *fp, char **argv)
  char pidfile[WPE_PATH_SIZE];
  int i;
 
- e_d_debugger_pid_path(pidfile);
+ e_d_debugger_pid_path(pidfile);   /* e_d_script_write refused a folder too long for it */
  fputs("sh -c 'echo $$ > \"$1\"; shift; exec \"$@\"' sh ", fp);
  e_d_script_word(fp, pidfile);
  fputc(' ', fp);
@@ -8341,7 +8348,7 @@ static void e_d_script_forget_pid(FILE *fp)
 {
  char pidfile[WPE_PATH_SIZE];
 
- e_d_debugger_pid_path(pidfile);
+ e_d_debugger_pid_path(pidfile);   /* e_d_script_write refused a folder too long for it */
  fputs("rm -f ", fp);
  e_d_script_word(fp, pidfile);
  fputc('\n', fp);
@@ -8778,6 +8785,30 @@ static int e_d_start_on_pipes(FENSTER *f, WpeStartPlan *plan)
    (e_d_script_carrier). */
 #define E_D_FIFO_N     5
 
+/** The helper script that runs the debugger on the named pipes. */
+#define E_D_SCRIPT_NAME    "we_sys"
+
+/** The longest name of one of the named pipes, its end mark included. */
+#define E_D_FIFO_LEAF_SIZE 24
+
+/**
+ * e_d_fifo_path_dup - The path of one named pipe, in the editor's temporary
+ * folder.
+ * @i: the pipe's number.
+ * Return: the path in memory of its own (free it), or NULL when it does not
+ * fit or memory ran out.
+ */
+static char *e_d_fifo_path_dup(int i)
+{
+ char leaf[E_D_FIFO_LEAF_SIZE], path[WPE_PATH_SIZE];
+
+ if (WPE_FMT_WHOLE(leaf, "we_pipe%d", i) != WPE_FMT_OK)
+  return(NULL);
+ if (wpe_run_path(path, sizeof path, leaf) != 0)
+  return(NULL);
+ return(wpe_fmt_dup("%s", path));
+}
+
 /**
  * e_d_fifos_make - The named pipes the helper script and the editor talk on.
  * Return: 0, or -1 when one could not be made.
@@ -8790,7 +8821,7 @@ static int e_d_fifos_make(void)
  {
   if (npipe[i])
    FREE(npipe[i]);
-  npipe[i] = wpe_fmt_dup("%s/we_pipe%d", e_tmp_dir, i);
+  npipe[i] = e_d_fifo_path_dup(i);
   if (!npipe[i])
    return(-1);
   remove(npipe[i]);
@@ -8816,8 +8847,12 @@ static int e_d_fifos_make(void)
 static int e_d_script_write(char *file, size_t n, char **argv)
 {
  FILE *fp;
+ char pidfile[WPE_PATH_SIZE];
 
- snprintf(file, n, "%s/we_sys", e_tmp_dir);
+ if (wpe_run_path(file, n, E_D_SCRIPT_NAME) != 0)
+  return(-1);
+ if (e_d_debugger_pid_path(pidfile) != 0)
+  return(-1);
  fp = fopen(file, "w+");
  if (!fp)
   return(-1);

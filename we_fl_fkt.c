@@ -18,6 +18,7 @@
 #endif
 #include "we_child.h"
 #include "we_startplan.h"
+#include "we_rundir.h"
 #include "we_fdloop.h"
 #include "we_helpbuf.h"
 #include <ftw.h>
@@ -36,7 +37,6 @@ int e_read_help();
 int e_read_info();
 
 char *info_file = NULL;
-char *e_tmp_dir = NULL;
 
 /* create complete file name: the folder, one separator unless it ends in one,
    the name, on the heap at their real length (the path owner's join) */
@@ -131,6 +131,21 @@ static void e_tmp_remove(const char *dir)
  nftw(dir, e_tmp_remove_entry, E_TMP_WALK_FDS, FTW_DEPTH | FTW_PHYS);
 }
 
+/**
+ * e_tmp_remove_run_folder - Remove the folder the editor made at its start,
+ * under the name its owner (we_rundir.c) gave it.
+ *
+ * The user's temporary files go with the editor when it is quit by the
+ * menu or the key.
+ */
+static void e_tmp_remove_run_folder(void)
+{
+ char dir[WPE_PATH_SIZE];
+
+ if (wpe_run_dir(dir, sizeof dir) == 0)
+  e_tmp_remove(dir);
+}
+
 /*	terminate edit session */
 int e_quit(FENSTER *f)
 {
@@ -159,7 +174,7 @@ int e_quit(FENSTER *f)
 #ifdef WPE_AI
  wpe_contain_rooms_drop_all();     /* the private copies of the assistant's git go first: the walk below cannot enter what the kernel closed */
 #endif
- e_tmp_remove(e_tmp_dir);
+ e_tmp_remove_run_folder();
 #endif
  wpe_rowfind_release();
 #if  MOUSE
@@ -615,7 +630,7 @@ IFILE *e_i_fopen(char *path, char *stat)
  FREE(tmp2);
  return(NULL);
 #else
- extern char *e_tmp_dir;
+ char run[WPE_PATH_SIZE];
  char *tmp;
  int len;
  IFILE *fp = MALLOC(sizeof(IFILE));
@@ -661,13 +676,19 @@ IFILE *e_i_fopen(char *path, char *stat)
    }
   }
  }
- if (!(tmp = MALLOC((strlen(path)+(len=strlen(e_tmp_dir))+2)*sizeof(char)))) 
+ if (wpe_run_dir(run, sizeof run) != 0)
  {
   FREE(fp);
   FREE(tmp2);
   return(NULL);
  }
- strcpy(tmp, e_tmp_dir);
+ if (!(tmp = MALLOC((strlen(path)+(len=strlen(run))+2)*sizeof(char))))
+ {
+  FREE(fp);
+  FREE(tmp2);
+  return(NULL);
+ }
+ strcpy(tmp, run);
  if (path[0] != DIRC) {  tmp[len] = DIRC;  tmp[len+1] = '\0';  }
  strcat(tmp, path);
  if ((fp->fp = e_i_open_judged(tmp)))
