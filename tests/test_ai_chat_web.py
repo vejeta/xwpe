@@ -195,7 +195,8 @@ def test_unavailable_tool_is_answered_never_silent(tmp_path):
             "no line names the refused tool and why:\n" + text
         assert "AI: ANSWER FROM WORKSPACE" in text, "the turn ended without an answer:\n" + text
         assert "chat tool refused web_search" in trace, trace
-        assert "you may use read_file, grep, list_dir, glob" in trace, \
+        assert ("you may use read_file, read_files, read_result, grep, grep_in, "
+                "list_dir, glob;") in trace, \
             "the model was not told which tools it may use:\n" + trace
         assert "web_search, web_fetch" not in trace.split("chat tool refused")[1].split("\n")[0], \
             "the refusal offered the web tools while the web is off:\n" + trace
