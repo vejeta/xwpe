@@ -19,7 +19,9 @@ import sys
 
 import pytest
 
+import engine_guard
 import gui_owner
+import host_tools
 import inner_row_clock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -98,6 +100,9 @@ def shard_command(tmp_path, plan_dir, cut, extra_env=None):
            "PLAN_DIR": str(plan_dir), "SHARD_OUT": str(out), "SHARD_CUT": cut,
            "SHARD_LOGS_OUT": str(tmp_path / LOGS_OUT_NAME),
            gui_owner.ROW_BUDGET_VAR: LONG_BUDGET_S,
+           # The shard asks the host facts before its rows; their programs
+           # are the machine's, declared to the tool farm.
+           engine_guard.TOOLS_VAR: " ".join(host_tools.FACT_TOOLS),
            "XWPE_INNER_COUNT_FILE": str(tmp_path / "count"),
            "XWPE_INNER_STARTED_FILE": str(tmp_path / "started"),
            "XWPE_INNER_CLOSED_FILE": str(tmp_path / "closed"),

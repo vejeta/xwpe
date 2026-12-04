@@ -358,6 +358,10 @@ PRIVILEGED_IP = "/usr/sbin/ip"
 TRUE_PROGRAM = "/usr/bin/true"
 SYSTEM_BINDS = ("/usr", "/etc", "/bin", "/lib", "/lib64", "/sbin")
 FACT_TIMEOUT_S = 20
+# The programs the facts start by their name on PATH.  A row that runs a CI
+# script asking the facts (tests/ci-shard.sh) under the tool farm declares
+# them, so the facts are the machine's and the farm does not refuse them.
+FACT_TOOLS = ("unshare", "sleep", "git")
 YES = "yes"
 NO = "no"
 GIT_VERSION_LINE = re.compile(r"git version \S+")
