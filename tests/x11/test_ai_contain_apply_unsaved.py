@@ -9,11 +9,11 @@ trace, because the box is pixels.  The same module runs under the native Wayland
 tests/wayland/test_ai_contain_apply_unsaved.py.  Self-skips if the X11 harness, git or --enable-ai is missing.
 """
 import os
-import shutil
 import subprocess
 import sys
 
 import pytest
+from host_tools import needs
 from conftest import wait_for, XWPE_BIN
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -21,6 +21,8 @@ sys.path.insert(0, os.path.dirname(HERE))
 from test_ai_contain_git_escapes import _git, _host, _repo               # noqa: E402,F401
 from test_ai_contain_round13 import _hooks                                # noqa: E402
 from test_ai_contain_round11 import IDENT_ENV                             # noqa: E402
+
+pytestmark = needs("git")
 
 TRACE_WAIT_S = 60.0
 TRACE_NAME = "ai.trace"
@@ -96,7 +98,6 @@ def _run_to_the_question(xwpe, folder, edit_window):
 
 # @scenario SC-ai-contain-d185-apply-unsaved
 @pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
-@pytest.mark.skipif(shutil.which("git") is None, reason="git is missing")
 @pytest.mark.parametrize("xwpe", [_env()], indirect=True)
 def test_a_an_open_unsaved_file_is_not_applied_under_x11(repo, xwpe):
     _run_to_the_question(xwpe, repo, True)
@@ -108,7 +109,6 @@ def test_a_an_open_unsaved_file_is_not_applied_under_x11(repo, xwpe):
 
 # @scenario SC-ai-contain-d185-apply-saved
 @pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
-@pytest.mark.skipif(shutil.which("git") is None, reason="git is missing")
 @pytest.mark.parametrize("xwpe", [_env()], indirect=True)
 def test_a_an_open_saved_file_is_applied_under_x11(repo, xwpe):
     _run_to_the_question(xwpe, repo, False)

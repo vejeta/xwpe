@@ -23,7 +23,6 @@ import glob
 import os
 import re
 import shutil
-import subprocess
 import sys
 
 import pytest
@@ -49,26 +48,10 @@ REQUIRED = ["qemu-system-x86_64", "gcc", "cpio"]
 # The device the VM is given to run on.  A row of tests/test_console_layer.py
 # names another file to run the layer without the machine's own.
 KVM_DEVICE = os.environ.get("XWPE_TEST_KVM_DEVICE", "/dev/kvm")
-QEMU_PROBE_SECONDS = 10     # qemu --version answers at once; a denied binary fails at once
 # The tools the layer cannot use, each with its reason (the machine has none,
-# the tool farm does not give it, it does not run).
+# the tool farm does not give it, it does not run).  qemu is one of them, so
+# a qemu the farm denies or that does not start is said here once.
 _MISSING = host_tools.layer_unmet("console layer", REQUIRED)
-
-
-def _qemu_runnable():
-    """Return True if qemu-system-x86_64 can actually start (not just on PATH).
-
-    The tool farm may deny the binary even when it exists.  Run it once with
-    --version under a short timeout to check it is actually executable here.
-    """
-    path = shutil.which("qemu-system-x86_64")
-    if path is None:
-        return True     # missing is said by the layer's tool list already
-    try:
-        result = gui_owner.run_tool([path, "--version"], QEMU_PROBE_SECONDS)
-        return result.returncode == 0
-    except (OSError, subprocess.SubprocessError, gui_owner.OwnerTimeout):
-        return False
 
 
 def _kernel_image():
@@ -91,8 +74,6 @@ if _KERNEL is None:
     _MISSING.append("readable kernel image (/boot/vmlinuz-*, or XWPE_TEST_KERNEL)")
 if not _kvm_usable():
     _MISSING.append("%s (usable by this user)" % KVM_DEVICE)
-if not _qemu_runnable():
-    _MISSING.append("qemu-system-x86_64 exists but cannot start (tool farm denies it)")
 if not os.access(SRC, os.R_OK):
     _MISSING.append("we_gpm.c (is this a build with GPM?)")
 

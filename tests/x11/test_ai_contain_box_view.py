@@ -8,17 +8,19 @@ module runs under the native Wayland backend through tests/wayland/test_ai_conta
 the X11 harness, git or --enable-ai is missing.
 """
 import os
-import shutil
 import subprocess
 import sys
 
 import pytest
+from host_tools import needs
 from conftest import wait_for, XWPE_BIN, _xdo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from test_ai_contain_round13 import _hooks                                # noqa: E402
 from test_ai_contain_round11 import IDENT_ENV                             # noqa: E402
+
+pytestmark = needs("git")
 
 TRACE_WAIT_S = 60.0
 TRACE_NAME = "ai.trace"
@@ -112,7 +114,6 @@ def _page_through(xwpe):
 
 # @scenario SC-ai-contain-d185-box-gate-x11
 @pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
-@pytest.mark.skipif(shutil.which("git") is None, reason="git is missing")
 @pytest.mark.parametrize("xwpe", [_env()], indirect=True)
 def test_a_is_not_taken_before_the_whole_change_was_shown_under_x11(repo, xwpe):
     _to_the_question(xwpe, repo)
@@ -127,7 +128,6 @@ def test_a_is_not_taken_before_the_whole_change_was_shown_under_x11(repo, xwpe):
 
 # @scenario SC-ai-contain-d185-box-resize-x11
 @pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
-@pytest.mark.skipif(shutil.which("git") is None, reason="git is missing")
 @pytest.mark.parametrize("xwpe", [_env()], indirect=True)
 def test_a_resize_keeps_what_was_shown_under_x11(repo, xwpe):
     """The window is made narrower than the box, so the box lays its rows out again at a new width.
@@ -153,7 +153,6 @@ def test_a_resize_keeps_what_was_shown_under_x11(repo, xwpe):
 
 # @scenario SC-ai-contain-d185-box-typeahead-x11
 @pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
-@pytest.mark.skipif(shutil.which("git") is None, reason="git is missing")
 @pytest.mark.parametrize("xwpe", [_env()], indirect=True)
 def test_a_typed_with_the_last_pgdn_answers_nothing_under_x11(repo, xwpe):
     """`Next Next a` typed in one burst: the display's own settle drops the a that was typed before the last
