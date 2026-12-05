@@ -1954,6 +1954,9 @@ EXTRA_DIST = \
   tests/test_ai_contain_stage2_editor.py \
   tests/test_ai_contain_floor.py \
   tests/test_ai_contain_floor_review.py \
+  tests/test_ai_contain_words.py \
+  tests/test_ai_contain_names.py \
+  tests/stub_resolver.py \
   tests/check-ai-tool-step.sh \
   tests/ai-tool-step.allow \
   tests/test_ai_tool_step.c \

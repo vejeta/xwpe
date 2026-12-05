@@ -5490,6 +5490,100 @@ static void contain_on_helper_refused(unsigned missing)
  wpe_contain_system_forget();
 }
 
+#define CONTAIN_TRACE_NORUN "contain start norun errno="
+#define CONTAIN_TRACE_UNSTARTED "contain start unstarted"
+#define CONTAIN_TRACE_LOST "contain end word missing"
+#define CONTAIN_SAY_UNSTARTED "[AI] this command was not run: the sandbox could not be started\n"
+#define CONTAIN_TRACE_ARG_MAX 16
+
+/**
+ * contain_say_not_held - The sentence of a start the helper would not hold.
+ * @missing: the holds it lacked (0: the restrictions could not be put on);
+ * @buf, @n: receive the sentence.
+ *
+ * What the model reads when a system cannot give a command the floor of its
+ * step: which wall is missing, so a refusal is not taken for the command's
+ * own failure.  The words are the ones the helper says by hand
+ * (we_contain_proto.h), written here from the holds on the channel.
+ */
+static void contain_say_not_held(unsigned missing, char *buf, size_t n)
+{
+ char words[WPE_HOLDS_TEXT_MAX];
+
+ if (missing == 0) {
+  wpe_fmt_shown(buf, n, "%s", WPE_CONTAIN_SAY_NO_LOCK);
+  return;
+ }
+ wpe_contain_holds_text(missing, words, sizeof words);
+ wpe_fmt_shown(buf, n, "%s%s%s", WPE_CONTAIN_SAY_NOT_HELD, words, WPE_CONTAIN_SAY_NOT_HELD_END);
+}
+
+/**
+ * contain_trace_outcome - Put one line about a start's outcome in the trace.
+ * @head: the line's fixed words; @arg: a number to add, or a negative number for none.
+ */
+static void contain_trace_outcome(const char *head, int arg)
+{
+ char line[sizeof CONTAIN_TRACE_NORUN + CONTAIN_TRACE_ARG_MAX];
+
+ if (arg < 0)
+  WPE_FMT_SHOWN(line, "%s", head);
+ else
+  WPE_FMT_SHOWN(line, "%s%d", head, arg);
+ wpe_child_trace_note(line);
+}
+
+/**
+ * contain_say_unstarted - The sentence of a start no helper answered.
+ * @buf, @n: receive it.
+ *
+ * The network or namespace wrapper failed before the helper ran, so what
+ * this system gives is not what the editor learned: the next start is judged
+ * on a fresh probe, as after a refusal.
+ */
+static void contain_say_unstarted(char *buf, size_t n)
+{
+ contain_trace_outcome(CONTAIN_TRACE_UNSTARTED, -1);
+ wpe_contain_system_forget();
+ wpe_fmt_shown(buf, n, "%s", CONTAIN_SAY_UNSTARTED);
+}
+
+/**
+ * wpe_contain_outcome_text - The sentence for a start that did not run the command.
+ * @c: a supervised child whose end was reported; @prog: the program it was
+ * to run; @buf, @n: receive the sentence.
+ * Return: 1 when the command was not run and @buf holds the sentence (the
+ * whole result of the start: the command wrote nothing), 0 when it ran or
+ * nothing is known, and @buf is left alone.
+ *
+ * What the user gets: a result that says, in the editor's own words, that
+ * the command was never run and why (a program that cannot be executed, a
+ * floor this system does not hold, a sandbox that could not be started), and
+ * never a sentence a sandbox program wrote.  A command the editor ended
+ * (a deadline, Esc) is never taken for one that did not run.
+ */
+int wpe_contain_outcome_text(const WpeChild *c, const char *prog, char *buf, size_t n)
+{
+ switch (c->outcome) {
+ case WPE_CHILD_OUTCOME_NORUN:
+  contain_trace_outcome(CONTAIN_TRACE_NORUN, c->outcome_arg);
+  wpe_fmt_shown(buf, n, "%s%s%s%s\n", WPE_CONTAIN_SAY_NO_RUN, prog, WPE_CONTAIN_SAY_NO_RUN_END,
+                strerror(c->outcome_arg));
+  return 1;
+ case WPE_CHILD_OUTCOME_REFUSED:
+  contain_say_not_held((unsigned)c->outcome_arg, buf, n);
+  return 1;
+ case WPE_CHILD_OUTCOME_UNSTARTED:
+  contain_say_unstarted(buf, n);
+  return 1;
+ case WPE_CHILD_OUTCOME_LOST:
+  contain_trace_outcome(CONTAIN_TRACE_LOST, -1);
+  return 0;
+ default:
+  return 0;
+ }
+}
+
 /**
  * wpe_contain_plan_make - Prepare how the child of @spec is held.
  * @plan: receives it (to free with wpe_contain_plan_free); @p: the profile;

@@ -13,10 +13,13 @@
  *                    here, never a signal to the wrapper, because a signal to
  *                    the wrapper ends the sandbox at once and the command
  *                    never gets to catch it.
- *  helper -> editor: when the command ended, its raw wait status, as one int.
- *                    The wrapper's own exit status says "exit 139" for a
- *                    command that died of a segmentation fault; this one says
- *                    "killed by signal 11".
+ *  helper -> editor: ints.  STARTED once the program was executed, then when
+ *                    the command ended its raw wait status.  The wrapper's own
+ *                    exit status says "exit 139" for a command that died of a
+ *                    segmentation fault; this one says "killed by signal 11".
+ *                    A start that did not run the command is told by one word
+ *                    instead (NORUN with an errno, or REFUSED with the missing
+ *                    holds), below.
  *  the editor closes its end (it died, or gave the command up): the helper
  *                    ends the command's group with SIGKILL and exits.
  *
@@ -69,6 +72,35 @@
    command that merely exits 126 is not taken for one. */
 #define WPE_CONTAIN_REFUSED_FLAG 0x40000000
 #define WPE_CONTAIN_REFUSED_HOLDS_MASK 0xffff
+
+/* The two other words only the helper writes, each above every wait status
+   and below the refused flag:
+
+     STARTED  the command's program was executed.  Written once, before the
+              command's wait status, so a channel that holds a status but no
+              STARTED cannot be a command that ran, and a channel that holds
+              STARTED but no status is a command that ran and whose end was
+              not seen (the helper was killed).
+     NORUN    the helper could not execute the program (or fork for it).  The
+              low bits are the errno.  Written instead of STARTED.
+
+   The editor reads the words after the helper has ended and writes the
+   sentence of a start that did not run the command itself
+   (wpe_contain_outcome_text): the helper's own sentences below go to the
+   helper's stream, never into what a command's result holds. */
+#define WPE_CONTAIN_STARTED_FLAG 0x10000000
+#define WPE_CONTAIN_NORUN_FLAG   0x20000000
+#define WPE_CONTAIN_NORUN_ERRNO_MASK 0xffff
+
+/* The helper's sentences about a command it did not run.  One text: the
+   helper says them on its own stream, the editor builds the result of a start
+   that did not run the command from them, and a child the editor starts
+   without a sandbox says "cannot run" with the same words. */
+#define WPE_CONTAIN_SAY_NO_LOCK "cannot hold the command: the restrictions could not be put on it, so it is not run\n"
+#define WPE_CONTAIN_SAY_NOT_HELD "cannot hold the command: this system does not hold "
+#define WPE_CONTAIN_SAY_NOT_HELD_END " for it (the sandbox's floor), so it is not run\n"
+#define WPE_CONTAIN_SAY_NO_RUN "cannot run "
+#define WPE_CONTAIN_SAY_NO_RUN_END ": "
 
 /* The Landlock version that first gave each right the profile uses. */
 #define WPE_LOCK_ABI_REFER      2

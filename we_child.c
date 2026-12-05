@@ -58,8 +58,9 @@ extern char **environ;           /* a contained child's environment replaces it 
 #define WPE_CHILD_TTY_WITHOUT_POST " runs without a controlling terminal: "
 #define WPE_CHILD_DIR_FAILED_PRE   "cannot enter "
 #define WPE_CHILD_DIR_FAILED_POST  ": "
-#define WPE_CHILD_RUN_FAILED_PRE   "cannot run "
-#define WPE_CHILD_RUN_FAILED_POST  ": "
+#define WPE_CHILD_RUN_FAILED_PRE   WPE_CONTAIN_SAY_NO_RUN
+#define WPE_CHILD_RUN_FAILED_POST  WPE_CONTAIN_SAY_NO_RUN_END
+#define WPE_CHILD_CHANNEL_WORDS    4   /* the most words the helper writes: STARTED and the end, or one */
 #define WPE_CHILD_SAID_END         "\r\n"
 #define WPE_CHILD_REASON_FALLBACK  "error "   /* an errno with no prepared text */
 #define WPE_CHILD_LINE_MAX    128        /* a line for the status row */
@@ -456,8 +457,8 @@ void wpe_child_refused_set(WpeChildRefusedFn fn)
 }
 
 /**
- * wpe_child_channel_take - Read what the helper wrote as the command's end.
- * @raw: the int the helper wrote; @status: receives the wait status.
+ * wpe_child_channel_refused - The helper would not hold the command.
+ * @c: the child; @raw: the word the helper wrote; @status: receives exit 126.
  *
  * A refusal is a value no wait status can be (we_contain_proto.h): the helper
  * did not run the command.  It is shown as exit 126, the way a shell says a
@@ -465,40 +466,96 @@ void wpe_child_refused_set(WpeChildRefusedFn fn)
  * holds were missing, so what it learned about this system is asked again.
  * A command that merely exits 126 is a command: it never reaches this branch.
  */
-static void wpe_child_channel_take(int raw, int *status)
+static void wpe_child_channel_refused(WpeChild *c, int raw, int *status)
 {
- if (!(raw & WPE_CONTAIN_REFUSED_FLAG)) {
-  *status = raw;
-  return;
- }
+ c->outcome = WPE_CHILD_OUTCOME_REFUSED;
+ c->outcome_arg = raw & WPE_CONTAIN_REFUSED_HOLDS_MASK;
  *status = WPE_CONTAIN_HELPER_LOCK_FAILED << WPE_CHILD_STATUS_SHIFT;
  if (wpe_child_refused_fn)
-  wpe_child_refused_fn((unsigned)raw & WPE_CONTAIN_REFUSED_HOLDS_MASK);
+  wpe_child_refused_fn((unsigned)c->outcome_arg);
+}
+
+/**
+ * wpe_child_channel_norun - The helper could not execute the program.
+ * @c: the child; @raw: the word (NORUN and the errno); @status: receives
+ * exit 127, as a shell says a command that cannot be found.
+ */
+static void wpe_child_channel_norun(WpeChild *c, int raw, int *status)
+{
+ c->outcome = WPE_CHILD_OUTCOME_NORUN;
+ c->outcome_arg = raw & WPE_CONTAIN_NORUN_ERRNO_MASK;
+ *status = WPE_CONTAIN_HELPER_EXEC_FAILED << WPE_CHILD_STATUS_SHIFT;
+}
+
+/**
+ * wpe_child_channel_words - Keep what the helper wrote, as a typed outcome.
+ * @c: the child, whose channel was just read; @words, @count: the words, in
+ * the order the helper wrote them; @by_editor: the editor ended the child
+ * (a deadline, Esc): a channel with nothing on it then is the editor's doing.
+ * @status: replaced by the command's own wait status when there is one.
+ *
+ * What the user gets: a command that was never run is told as that, in the
+ * editor's own sentence, and one that did run is never taken for one.  A wait
+ * status with no STARTED before it is still a command that ran; a STARTED with
+ * no status is a command whose end the helper could not report.  No word at
+ * all means a wrapper (the network's, the namespaces') failed before the
+ * helper ran, so the wrapper's status stands.
+ */
+static void wpe_child_channel_words(WpeChild *c, const int *words, int count,
+                                    int by_editor, int *status)
+{
+ int i, started = 0, ended = 0;
+
+ for (i = 0; i < count; i++)
+ {
+  if (words[i] & WPE_CONTAIN_REFUSED_FLAG)
+   wpe_child_channel_refused(c, words[i], status);
+  else if (words[i] & WPE_CONTAIN_NORUN_FLAG)
+   wpe_child_channel_norun(c, words[i], status);
+  else if (words[i] & WPE_CONTAIN_STARTED_FLAG)
+   started = 1;
+  else
+  {
+   *status = words[i];
+   ended = 1;
+  }
+ }
+ if (c->outcome != WPE_CHILD_OUTCOME_NONE)
+  return;
+ if (ended)
+  c->outcome = WPE_CHILD_OUTCOME_RAN;
+ else if (by_editor)
+  c->outcome = WPE_CHILD_OUTCOME_ENDED;
+ else if (started)
+  c->outcome = WPE_CHILD_OUTCOME_LOST;
+ else
+  c->outcome = WPE_CHILD_OUTCOME_UNSTARTED;
 }
 
 /**
  * wpe_child_channel_status - Take the exact wait status the helper wrote.
  * @c: a child whose end was just reported; @status: replaced when the helper
- * wrote one.
+ * wrote one; @by_editor: the editor ended the child.
  *
  * The wrapper's own status says "exit 139" for a command that died of a
  * segmentation fault; the helper saw the real wait status and says "killed by
  * signal 11".  The helper is gone, so the read answers at once.  Nothing is
  * replaced when the helper wrote nothing (it never ran: the wrapper failed
- * first), so the wrapper's status stands.
+ * first), so the wrapper's status stands.  The words also become the child's
+ * typed outcome (c->outcome).
  */
-static void wpe_child_channel_status(WpeChild *c, int *status)
+static void wpe_child_channel_status(WpeChild *c, int *status, int by_editor)
 {
- int raw;
+ int words[WPE_CHILD_CHANNEL_WORDS];
  ssize_t n;
 
  if (c->ctl_fd == WPE_CHILD_NO_FD)
   return;
  do
-  n = read(c->ctl_fd, &raw, sizeof raw);
+  n = read(c->ctl_fd, words, sizeof words);
  while (n < 0 && errno == EINTR);
- if (n == (ssize_t)sizeof raw)
-  wpe_child_channel_take(raw, status);
+ wpe_child_channel_words(c, words, n > 0 ? (int)(n / (ssize_t)sizeof words[0]) : 0,
+                         by_editor || c->killed_by_end, status);
  wpe_child_channel_release(c);
 }
 
@@ -1669,7 +1726,7 @@ static void wpe_child_deliver(WpeChildSlot *w)
  wpe_child_slot_close(w, stage, due_ms);
  if (c)
  {
-  wpe_child_channel_status(c, &status);
+  wpe_child_channel_status(c, &status, stage != WPE_CHILD_END_NONE);
   wpe_child_stop_ladder(c);
   c->pid = 0;
   if (ended)

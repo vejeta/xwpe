@@ -46,6 +46,31 @@ def agent_env(tmp_path, reply, **extra):
     return env
 
 
+# What the helper writes on its channel (we_contain_proto.h): one int per word.
+CHANNEL_WORD_BYTES = 4
+CHANNEL_READ_MAX = 16               # STARTED and the end word, with room
+STARTED_FLAG = 0x10000000           # the program was executed
+NORUN_FLAG = 0x20000000             # it could not be: the low bits are the errno
+REFUSED_FLAG = 0x40000000           # the restrictions could not be held: the low bits are the holds
+NORUN_ERRNO_MASK = 0xffff
+
+
+def channel_words(data):
+    """The words in the bytes the helper wrote, in order."""
+    return [int.from_bytes(data[i:i + CHANNEL_WORD_BYTES], "little", signed=True)
+            for i in range(0, len(data) - CHANNEL_WORD_BYTES + 1, CHANNEL_WORD_BYTES)]
+
+
+def channel_status(data):
+    """The helper's last word on the channel: the command's wait status, or the
+    refused or not-run word.  None when it wrote nothing, or only that the
+    command started (the helper was ended before it could say how it ended)."""
+    words = channel_words(data)
+    if not words or words[-1] & STARTED_FLAG:
+        return None
+    return words[-1]
+
+
 def read_text(path):
     try:
         return path.read_text()
@@ -82,7 +107,16 @@ def run_commands(tmp_path, commands, env_extra=None, workspace=None, session=Non
     turns = ["TOOL run_command %s(%s) > %s 2>&1" % ((GIT_MARK, c[len(GIT_MARK):], o)
                                                     if c.startswith(GIT_MARK) else ("", c, o))
              for c, o in zip(commands, outs)]
-    turns.append("DONE ran %d commands" % len(commands))
+    trace, finished = run_turns(tmp_path, turns, env_extra, workspace, session)
+    return [read_text(o) for o in outs], trace, finished
+
+
+def run_turns(tmp_path, turns, env_extra, workspace, session=None):
+    """Run the mock agent through @turns (tool lines) and then DONE.
+
+    Returns (the AI trace's text, whether the run finished).  The one place a
+    session of run_commands and run_for_results is made."""
+    turns = list(turns) + ["DONE ran %d commands" % len(turns)]
     env = agent_env(tmp_path, "@@TURN@@".join(turns), **(env_extra or {}))
     trace = tmp_path / "ai.trace"
     with WpeSession(str(workspace), SEED, env_extra=env) as s:
@@ -91,7 +125,53 @@ def run_commands(tmp_path, commands, env_extra=None, workspace=None, session=Non
         finished = wait_until_done(s, trace)
         if session:
             session(s)
-    return [read_text(o) for o in outs], read_text(trace), finished
+    return read_text(trace), finished
+
+
+TOOL_RESULT_HEAD = "last=TOOL RESULT:"
+MOCK_REQUEST_HEAD = "mock request bytes="
+
+
+def unescape_trace(text):
+    """Undo the trace's one-line escaping ("\\\\" and "\\n")."""
+    out = []
+    i = 0
+    while i < len(text):
+        if text[i] == "\\" and i + 1 < len(text):
+            out.append("\n" if text[i + 1] == "n" else text[i + 1])
+            i += 2
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+def tool_results(trace):
+    """What each command's tool result said to the model, from the AI trace.
+
+    The mock backend traces the last message of every request whole on one
+    line, so the result a command gave the model is read as the editor built
+    it: the sentence after "TOOL RESULT:", in the order the commands ran."""
+    results = []
+    for line in trace.splitlines():
+        if MOCK_REQUEST_HEAD in line and TOOL_RESULT_HEAD in line:
+            body = unescape_trace(line.split(TOOL_RESULT_HEAD, 1)[1])
+            results.append(body[1:] if body.startswith("\n") else body)
+    return results
+
+
+def run_for_results(tmp_path, commands, env_extra=None, workspace=None):
+    """Run each shell command as the model's `run_command` and return what the
+    model was told of each (the tool result), the AI trace and whether the run finished.
+
+    Unlike run_commands, the command's streams are not redirected: the result is
+    what the editor's capture holds, which is where a sandbox program's own
+    words would show up."""
+    workspace = workspace or tmp_path
+    turns = ["TOOL run_command %s%s" % ((GIT_MARK, c[len(GIT_MARK):]) if c.startswith(GIT_MARK) else ("", c))
+             for c in commands]
+    trace, finished = run_turns(tmp_path, turns, env_extra, workspace)
+    return tool_results(trace), trace, finished
 
 
 class ProbeAnswers(dict):

@@ -558,4 +558,12 @@ void wpe_contain_plan_free(WpeContainPlan *plan);
 int  wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *c,
                        WpeChildEndedFn ended, void *data);
 
+/* The sentence for a start whose command was not run (the helper could not
+   execute it, would not hold it, or never answered): the whole result of that
+   start, written by the editor from the channel's typed words, never from
+   what a sandbox program said.  1 with @buf filled, 0 when the command ran or
+   nothing is known.  Traces the outcome, and makes the next start probe
+   afresh when no helper answered. */
+int  wpe_contain_outcome_text(const WpeChild *c, const char *prog, char *buf, size_t n);
+
 #endif /* WE_CONTAIN_H */

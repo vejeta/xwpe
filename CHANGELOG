@@ -910,6 +910,15 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* A command the sandbox could not start no longer gives the model whatever a
+  sandbox program happened to write on the way.  The sandbox's helper now
+  tells the editor, in words of its own, whether the program was executed, and
+  the editor writes the one sentence the model reads: "cannot run <program>:
+  <reason>" for a program that could not be executed, the same refusal as
+  before for a system that cannot hold the command, and "this command was not
+  run: the sandbox could not be started" when the wrapper in front of the
+  helper failed.  A command that ran is never taken for one that did not.
+
 * The review of your hooks' changes no longer lists the editor's own trace
   file (XWPE_AI_TRACE, XWPE_UI_TRACE, XWPE_LSP_TRACE, XWPE_WL_FRAME_TRACE)
   when you point it inside the workspace, so the question stays short and

@@ -47,12 +47,9 @@
 
 #define HELPER_USAGE "usage: xwpe-contain --stage2 [--fs] [--ro PATH]... [--rw PATH]... [--net-off] [--no-unix] -- PROGRAM [ARGUMENT...]\n" \
                      "       xwpe-contain --probe\n"
-#define HELPER_NO_LOCK "cannot hold the command: the restrictions could not be put on it, so it is not run\n"
-#define HELPER_NOT_HELD "cannot hold the command: this system does not hold "
-#define HELPER_NOT_HELD_END " for it (the sandbox's floor), so it is not run\n"
 #define HELPER_STATUS_SHIFT 8           /* where a wait status keeps the exit number */
-#define HELPER_NO_RUN "cannot run "
-#define HELPER_NO_RUN_END ": "
+#define HELPER_REPORT_RD 0              /* the exec report pipe: the helper's end */
+#define HELPER_REPORT_WR 1              /* ... and the command process's end */
 #define HELPER_SIGNAL_EXIT_BASE 128     /* a shell's exit number for a command ended by a signal */
 #define HELPER_READ_MAX 32              /* control bytes read at once */
 #define HELPER_PROBE_LINE_MAX 512       /* the probe's one line */
@@ -86,21 +83,43 @@ static void helper_write_all(int fd, const char *text, size_t len)
 }
 
 /**
- * helper_say_no_run - Say on the command's output why it could not be run.
+ * helper_say - The one place the helper writes its own words.
+ * @text: a sentence of the helper's (a usage line, why a command was not run).
+ *
+ * These words are the helper's, not the command's: on a start the editor
+ * makes, the editor learns what happened from the channel (typed words, see
+ * we_contain_proto.h) and writes the sentence of the result itself.  What
+ * lands here is for whoever runs the helper by hand.
+ */
+static void helper_say(const char *text)
+{
+ helper_write_all(STDERR_FILENO, text, strlen(text));
+}
+
+/**
+ * helper_tell - Put one typed word on the channel to the editor.
+ * @word: STARTED, NORUN|errno or REFUSED|holds (we_contain_proto.h), or a
+ * command's wait status.
+ */
+static void helper_tell(int word)
+{
+ helper_write_all(WPE_CONTAIN_CHANNEL_FD, (const char *)&word, sizeof word);
+}
+
+/**
+ * helper_say_no_run - Say why the command could not be run.
  * @prog: the program; @err: the errno.
  *
- * The same words the editor's own children use, so the model reads
- * "cannot run X: No such file or directory" whether or not a sandbox is there.
+ * The same words the editor's own children use, so whoever runs the helper
+ * by hand reads "cannot run X: No such file or directory".
  */
 static void helper_say_no_run(const char *prog, int err)
 {
- const char *reason = strerror(err);
-
- helper_write_all(STDERR_FILENO, HELPER_NO_RUN, strlen(HELPER_NO_RUN));
- helper_write_all(STDERR_FILENO, prog, strlen(prog));
- helper_write_all(STDERR_FILENO, HELPER_NO_RUN_END, strlen(HELPER_NO_RUN_END));
- helper_write_all(STDERR_FILENO, reason, strlen(reason));
- helper_write_all(STDERR_FILENO, "\n", 1);
+ helper_say(WPE_CONTAIN_SAY_NO_RUN);
+ helper_say(prog);
+ helper_say(WPE_CONTAIN_SAY_NO_RUN_END);
+ helper_say(strerror(err));
+ helper_say("\n");
 }
 
 /**
@@ -119,14 +138,17 @@ static void helper_no_new_privs(void)
 
 /**
  * helper_run_command - In the new process: become the command.
- * @argv: the command and its arguments; @orig: the signal mask to restore.
+ * @argv: the command and its arguments; @orig: the signal mask to restore;
+ * @report: the write end of the exec report pipe (close-on-exec).
  *
  * Its own process group, no input (the editor's channel is not the command's
- * stdin), the default signals; then exec.  Does not return.
+ * stdin), the default signals; then exec.  A successful exec closes @report,
+ * which is how the helper learns the command started; a failed one writes
+ * the errno on it first.  Does not return.
  */
-static void helper_run_command(char **argv, const sigset_t *orig)
+static void helper_run_command(char **argv, const sigset_t *orig, int report)
 {
- int nul;
+ int nul, err;
 
  setpgid(0, 0);
  signal(SIGCHLD, SIG_DFL);
@@ -140,8 +162,77 @@ static void helper_run_command(char **argv, const sigset_t *orig)
  }
  helper_no_new_privs();
  execv(argv[0], argv);
- helper_say_no_run(argv[0], errno);
+ err = errno;
+ helper_write_all(report, (const char *)&err, sizeof err);   /* first: independent of what fd 2 is */
+ helper_say_no_run(argv[0], err);
  _exit(WPE_CONTAIN_HELPER_EXEC_FAILED);
+}
+
+/**
+ * helper_exec_errno - Learn from the report pipe whether the exec worked.
+ * @report: the helper's end, read until the command process closes its end.
+ * Return: 0 when the command was executed (the pipe closed with nothing on
+ * it), else the errno the failed exec wrote.
+ */
+static int helper_exec_errno(int report)
+{
+ int err = 0;
+ ssize_t n;
+
+ do
+  n = read(report, &err, sizeof err);
+ while (n < 0 && errno == EINTR);
+ if (n != (ssize_t)sizeof err)
+  return 0;
+ return err;
+}
+
+/**
+ * helper_report_open - Make the pipe on which the command process reports a
+ * failed exec.
+ * @report: receives both ends, each close-on-exec.
+ * Return: 0, or the errno of the failure.
+ */
+static int helper_report_open(int report[2])
+{
+ if (pipe(report) < 0)
+  return errno;
+ fcntl(report[HELPER_REPORT_RD], F_SETFD, FD_CLOEXEC);
+ fcntl(report[HELPER_REPORT_WR], F_SETFD, FD_CLOEXEC);
+ return 0;
+}
+
+/**
+ * helper_command_started - After the fork: become the command, or learn
+ * whether it was executed.
+ * @command: what fork() returned; @report: the exec report pipe; @argv: the
+ * command and its arguments; @orig: the signal mask outside the wait.
+ * Return: 0 when the command is running, else the errno of the failed fork or
+ * exec (the failed command process is reaped here).  In the new process it
+ * does not return.
+ */
+static int helper_command_started(pid_t command, const int report[2], char **argv, const sigset_t *orig)
+{
+ int err, st;
+
+ if (command < 0) {
+  err = errno;
+  close(report[HELPER_REPORT_RD]);
+  close(report[HELPER_REPORT_WR]);
+  return err;
+ }
+ if (command == 0) {
+  close(report[HELPER_REPORT_RD]);
+  helper_run_command(argv, orig, report[HELPER_REPORT_WR]);
+ }
+ close(report[HELPER_REPORT_WR]);
+ setpgid(command, command);   /* both sides: the group exists before any order */
+ err = helper_exec_errno(report[HELPER_REPORT_RD]);
+ close(report[HELPER_REPORT_RD]);
+ if (err)
+  while (waitpid(command, &st, 0) < 0 && errno == EINTR)
+   ;
+ return err;
 }
 
 /**
@@ -294,9 +385,9 @@ static int helper_read_profile(int argc, char **argv, WpeLockProfile *lock, int 
  */
 static void helper_say_not_held(const char *missing)
 {
- helper_write_all(STDERR_FILENO, HELPER_NOT_HELD, strlen(HELPER_NOT_HELD));
- helper_write_all(STDERR_FILENO, missing, strlen(missing));
- helper_write_all(STDERR_FILENO, HELPER_NOT_HELD_END, strlen(HELPER_NOT_HELD_END));
+ helper_say(WPE_CONTAIN_SAY_NOT_HELD);
+ helper_say(missing);
+ helper_say(WPE_CONTAIN_SAY_NOT_HELD_END);
 }
 
 /**
@@ -315,7 +406,7 @@ static int helper_restrict(const WpeLockProfile *lock, WpeLockResult *result)
  if (rc == WPE_LOCK_NOT_HELD)
   helper_say_not_held(result->missing_text);
  else
-  helper_write_all(STDERR_FILENO, HELPER_NO_LOCK, strlen(HELPER_NO_LOCK));
+  helper_say(WPE_CONTAIN_SAY_NO_LOCK);
  return -1;
 }
 
@@ -327,13 +418,12 @@ static int helper_restrict(const WpeLockProfile *lock, WpeLockResult *result)
  * exit number 126: a command that exits 126 is a command, and the editor must
  * be able to tell it from a start that was refused, so that only a real
  * refusal makes it forget what it learned about this system.  The reason was
- * already said on stderr, which the model reads as the tool's result.
+ * already said on the helper's stream; the editor writes the sentence of the
+ * result from the holds on the channel.
  */
 static int helper_give_up(unsigned missing)
 {
- int status = WPE_CONTAIN_REFUSED_FLAG | (int)(missing & WPE_CONTAIN_REFUSED_HOLDS_MASK);
-
- helper_write_all(WPE_CONTAIN_CHANNEL_FD, (const char *)&status, sizeof status);
+ helper_tell(WPE_CONTAIN_REFUSED_FLAG | (int)(missing & WPE_CONTAIN_REFUSED_HOLDS_MASK));
  return WPE_CONTAIN_HELPER_LOCK_FAILED;
 }
 
@@ -365,13 +455,13 @@ int main(int argc, char **argv)
  WpeLockProfile lock;
  WpeLockResult held;
  pid_t command;
- int status, first = 0, end_all;
+ int status, first = 0, end_all, err, report[2];
 
  if (argc >= 2 && strcmp(argv[1], WPE_LOCK_OPT_PROBE) == 0)
   return helper_probe(argc, argv);
  if (argc < 4 || strcmp(argv[1], WPE_CONTAIN_HELPER_STAGE2) != 0 ||
      helper_read_profile(argc, argv, &lock, &first) != 0) {
-  helper_write_all(STDERR_FILENO, HELPER_USAGE, strlen(HELPER_USAGE));
+  helper_say(HELPER_USAGE);
   return 2;
  }
  /* The command runs as the same user: it must not be able to read this
@@ -390,17 +480,19 @@ int main(int argc, char **argv)
  sigaddset(&block, SIGCHLD);
  sigprocmask(SIG_BLOCK, &block, &orig);
  wpe_lock_profile_free(&lock);
- command = fork();
- if (command < 0) {
-  helper_say_no_run(argv[first], errno);
+ err = helper_report_open(report);
+ if (err == 0) {
+  command = fork();
+  err = helper_command_started(command, report, argv + first, &orig);
+ }
+ if (err != 0) {
+  helper_tell(WPE_CONTAIN_NORUN_FLAG | (err & WPE_CONTAIN_NORUN_ERRNO_MASK));
   return WPE_CONTAIN_HELPER_EXEC_FAILED;
  }
- if (command == 0)
-  helper_run_command(argv + first, &orig);
- setpgid(command, command);   /* both sides: the group exists before any order */
+ helper_tell(WPE_CONTAIN_STARTED_FLAG);
  status = helper_wait(command, &orig);
  if (end_all)
   helper_end_everything();
- helper_write_all(WPE_CONTAIN_CHANNEL_FD, (const char *)&status, sizeof status);
+ helper_tell(status);
  return helper_exit_code(status);
 }

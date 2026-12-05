@@ -40,6 +40,7 @@ import collections
 import ipaddress
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -503,6 +504,100 @@ def _ask_plain_userns():
     return YES if _run_status([unshare, "-Ur", "true"]) == 0 else NO
 
 
+# The stub host: the machine most desktops are, made on purpose.  A user, a
+# network, a mount and a process namespace in which /etc/resolv.conf lists one
+# loopback stub resolver (as systemd-resolved's), a stand-in server answers
+# on it, and a dummy uplink gives a default route.  The editor is started
+# inside it by a script named `wpe` (the program's name chooses its mode), so a
+# row sees what the editor does on such a host whatever the machine it runs on.
+STUB_ADDRESS = "127.0.0.53"
+STUB_UPLINK = "10.77.0.2/24"
+STUB_GATEWAY = "10.77.0.1"
+STUB_UPLINK_NAME = "up0"
+STUB_EDITOR_NAME = "wpe"
+STUB_SETUP_NAME = "stub-setup.sh"
+STUB_RESOLV_NAME = "stub-resolv.conf"
+STUB_READY_NAME = "stub-ready"
+STUB_RESOLVER_SCRIPT = os.path.join(HERE, "stub_resolver.py")
+STUB_SETUP_TEXT = """#!/bin/sh
+# Runs as the stub host's own root, then becomes the program it is given.
+%(ip)s link set lo up || exit 1
+%(ip)s link add %(link)s type dummy || exit 1
+%(ip)s addr add %(uplink)s dev %(link)s || exit 1
+%(ip)s link set %(link)s up || exit 1
+%(ip)s route add default via %(gateway)s dev %(link)s || exit 1
+%(mount)s --bind %(resolv)s /etc/resolv.conf || exit 1
+%(python)s %(resolver)s %(address)s %(ready)s &
+read ready < %(ready)s
+exec "$@"
+"""
+STUB_EDITOR_TEXT = """#!/bin/sh
+exec %(unshare)s -Urnmpf --kill-child --mount-proc %(setup)s %(real)s "$@"
+"""
+STUB_NAME = "stub.test"          # the one name the stand-in server answers
+STUB_ANSWER = "203.0.113.7"      # ... and what it answers
+STUB_PROGRAMS = ("unshare", "ip", "mount", "python3")
+StubHost = collections.namedtuple("StubHost", "editor name answer address")
+
+
+def _stub_program(name):
+    """The absolute path of @name, or None; the scripts name every program by path."""
+    return shutil.which(name)
+
+
+def _write_stub_script(path, text):
+    """Write @text to @path as an executable script."""
+    with open(path, "w") as fh:
+        fh.write(text)
+    os.chmod(path, 0o755)
+
+
+def stub_host(folder, real):
+    """Make a stub host in @folder and return it.
+
+    @folder: a folder the row owns; @real: the program to start inside it
+    (the editor, named wpe).  The StubHost's `editor` is a script named `wpe`
+    in @folder that starts @real inside a fresh stub host each time it runs.
+    Raises RuntimeError naming the missing program when the machine lacks one;
+    a row declares fact stub-host first (stub_host_available) so it never gets here.
+    """
+    paths = {name: _stub_program(name) for name in STUB_PROGRAMS}
+    missing = [name for name, path in paths.items() if path is None]
+    if missing:
+        raise RuntimeError("no %s on this host" % ", ".join(missing))
+    folder = str(folder)
+    resolv = os.path.join(folder, STUB_RESOLV_NAME)
+    ready = os.path.join(folder, STUB_READY_NAME)
+    setup = os.path.join(folder, STUB_SETUP_NAME)
+    editor = os.path.join(folder, STUB_EDITOR_NAME)
+    with open(resolv, "w") as fh:
+        fh.write("nameserver %s\n" % STUB_ADDRESS)
+    if not os.path.exists(ready):
+        os.mkfifo(ready)
+    quoted = {key: shlex.quote(value) for key, value in dict(
+        ip=paths["ip"], mount=paths["mount"], python=paths["python3"], unshare=paths["unshare"],
+        resolv=resolv, ready=ready, setup=setup, real=real,
+        resolver=STUB_RESOLVER_SCRIPT, address=STUB_ADDRESS, link=STUB_UPLINK_NAME,
+        uplink=STUB_UPLINK, gateway=STUB_GATEWAY).items()}
+    _write_stub_script(setup, STUB_SETUP_TEXT % quoted)
+    _write_stub_script(editor, STUB_EDITOR_TEXT % quoted)
+    return StubHost(editor, STUB_NAME, STUB_ANSWER, STUB_ADDRESS)
+
+
+def _ask_stub_host():
+    """`yes`, or `no: <why>`: a stub host starts here and its stand-in server answers."""
+    folder = tempfile.mkdtemp(prefix="xwpe-fact-")
+    try:
+        try:
+            host = stub_host(folder, TRUE_PROGRAM)
+        except RuntimeError as exc:
+            return "no: %s" % exc
+        status = _run_status([host.editor])
+        return YES if status == 0 else "no: the stub host did not start"
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def _ask_renamed_tool_runs():
     """`yes` or `no`: a copy of the system `sleep` under another name, run with 0.
 
@@ -630,6 +725,7 @@ FACTS = collections.OrderedDict([
     ("open-network", Fact(_ask_open_network, "pasta and ip are installed for a network-open sandbox")),
     ("landlock-abi", Fact(_ask_landlock_abi, "the Landlock level the built helper measures")),
     ("plain-userns", Fact(_ask_plain_userns, "an unprivileged `unshare -Ur` runs")),
+    ("stub-host", Fact(_ask_stub_host, "a stub host (loopback resolver, own namespaces) can be made")),
     ("renamed-tool-runs", Fact(_ask_renamed_tool_runs, "a copied system tool runs under another name")),
     ("resolver", Fact(_ask_resolver, "the shape of the resolver file")),
     ("git-guessed-identity", Fact(_ask_git_guessed_identity, "git invents an identity for a bare account")),
@@ -643,6 +739,7 @@ DECLARABLE = {
     "namespaces": "this host gives no namespaces: %s",
     "open-network": "this host gives no open network: %s",
     "plain-userns": "this host refuses a plain user namespace (unshare -Ur): %s",
+    "stub-host": "this host cannot make a stub host (a loopback resolver in namespaces of its own): %s",
 }
 
 
@@ -681,6 +778,12 @@ def namespaces_available():
     for one, else (False, why).  The fact `namespaces`, asked once."""
     reason = fact_reason("namespaces")
     return (True, "") if reason is None else (False, fact("namespaces").split(": ", 1)[-1])
+
+
+def stub_host_available():
+    """(True, "") when a stub host can be made here, else (False, why).  The fact `stub-host`."""
+    reason = fact_reason("stub-host")
+    return (True, "") if reason is None else (False, fact("stub-host").split(": ", 1)[-1])
 
 
 def pasta_available():

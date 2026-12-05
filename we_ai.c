@@ -318,6 +318,7 @@ int wpe_ai_web_state(void)
 #define AI_CAPTURE_WHAT_GIT  "the git command"
 /* What the caller reads for a command that could not be started. */
 #define AI_CAPTURE_NOT_STARTED "(could not run command)"
+#define AI_CAPTURE_NOT_RUN_MAX 512   /* room for the sentence of a start that did not run the command */
 #define AI_CAPTURE_NO_MEMORY   "(out of memory)"
 /* Exit status of a child whose shell could not be executed, the convention
  * every shell uses for "command not found". */
@@ -833,19 +834,45 @@ char *wpe_ai_tool_result_mark_cut(char *result, size_t len)
 }
 
 /**
+ * ai_capture_not_run_result - The result of a start whose command was never run.
+ * @c: the settled run.
+ * Return: the malloc'd sentence, or NULL when the command ran (or nothing is
+ * known about it), or when it was ended by the deadline.
+ *
+ * What the user gets: when the sandbox could not run a command, the model
+ * reads one sentence of the editor's own saying why, instead of whatever a
+ * sandbox program wrote on the way.  The command wrote nothing, so the
+ * sentence is the whole result.
+ */
+static char *ai_capture_not_run_result(struct wpe_ai_capture *c)
+{
+ char sentence[AI_CAPTURE_NOT_RUN_MAX];
+
+ if (c->timed_out) return NULL;
+ if (!wpe_contain_outcome_text(&c->child, WPE_STARTPLAN_SHELL, sentence, sizeof sentence))
+  return NULL;
+ return ai_strdup(sentence);
+}
+
+/**
  * ai_capture_take_result - Turn what was read into the result the model gets.
  * @c: the settled run; its output buffer is handed over.
  *
- * A command that ran out of time answers the timeout line; a cut result ends
- * with the cut note; an untouched one is returned as read.
+ * A command that ran out of time answers the timeout line; one the sandbox
+ * never ran answers the editor's sentence for that; a cut result ends with
+ * the cut note; an untouched one is returned as read.
  * Return: the malloc'd result, never NULL (a short note out of memory).
  */
 static char *ai_capture_take_result(struct wpe_ai_capture *c)
 {
  char *out = c->out;
+ char *not_run = ai_capture_not_run_result(c);
 
  c->out = NULL;
- if (c->timed_out && !c->tail) {
+ if (not_run) {
+  free(out);
+  out = not_run;
+ } else if (c->timed_out && !c->tail) {
   free(out);
   out = ai_capture_timeout_result(c->timeout_s);
  } else if (c->keep_all) {

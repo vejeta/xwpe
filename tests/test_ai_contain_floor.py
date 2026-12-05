@@ -31,7 +31,8 @@ import tempfile
 
 import pytest
 
-from contain_support import PROBE_SRC, probe_lines, read_text, run_commands
+from contain_support import (CHANNEL_READ_MAX, PROBE_SRC, channel_status, probe_lines, read_text,
+                             run_commands)
 from gui_owner import process_running
 from wpe_driver import assistant_build
 
@@ -134,11 +135,10 @@ def run_held(helper_bin, options, command, timeout=RUN_TIMEOUT_S):
                                 stdin=theirs, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         theirs.close()
         out, _ = proc.communicate(timeout=timeout)
-        data = mine.recv(8)
+        data = mine.recv(CHANNEL_READ_MAX)
     finally:
         mine.close()
-    status = int.from_bytes(data[:4], "little", signed=True) if len(data) >= 4 else None
-    return Held(out.decode("utf-8", "replace"), proc.returncode, status)
+    return Held(out.decode("utf-8", "replace"), proc.returncode, channel_status(data))
 
 
 def step_view(tmp_path):

@@ -22,7 +22,7 @@ import sys
 
 import pytest
 
-from contain_support import PROBE_SRC, probe_lines
+from contain_support import CHANNEL_READ_MAX, PROBE_SRC, channel_status, probe_lines
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -100,11 +100,10 @@ def run_held(helper_path, options, command, timeout=RUN_TIMEOUT_S):
                                 stdin=theirs, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         theirs.close()
         out, _ = proc.communicate(timeout=timeout)
-        data = mine.recv(8)
+        data = mine.recv(CHANNEL_READ_MAX)
     finally:
         mine.close()
-    status = int.from_bytes(data[:4], "little") if len(data) >= 4 else None
-    return Held(out.decode("utf-8", "replace"), proc.returncode, status)
+    return Held(out.decode("utf-8", "replace"), proc.returncode, channel_status(data))
 
 
 def view(tmp_path, *extra_ro):

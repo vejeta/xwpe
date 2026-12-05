@@ -239,7 +239,7 @@ def test_the_scan_for_which_calls_sees_each_spelling(tmp_path):
 # the host it asks about (a fake resolv.conf, a stand-in program first on the
 # PATH, a fake /proc file), so it holds on every machine.
 
-FACT_NAMES = ["namespaces", "open-network", "landlock-abi", "plain-userns",
+FACT_NAMES = ["namespaces", "open-network", "landlock-abi", "plain-userns", "stub-host",
               "renamed-tool-runs", "resolver", "git-guessed-identity",
               "inherited-signals", "kernel", "tmp-filesystem", "compositor", "git"]
 MULTICALL_SLEEP = '#!/bin/sh\ncase "${0##*/}" in sleep) exit 0;; *) exit 1;; esac\n'

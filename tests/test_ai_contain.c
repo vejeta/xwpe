@@ -4125,6 +4125,166 @@ static void test_the_stage_of_a_held_room_is_written_below_folder_descriptors(vo
 	wpe_contain_room_drop(&start);
 }
 
+/* ---- what the helper's channel says about a start: a typed outcome ------------ */
+
+#define OUTCOME_TEXT_MAX 512
+#define BAD_INTERPRETER_SCRIPT "#!/nonexistent/interpreter\n"
+#define FAKE_HELPER_SHELL "/bin/sh"
+/* The words of the channel as a shell prints them (octal, little endian):
+   STARTED is 0x10000000, NORUN|ENOENT is 0x20000002, a wait status of exit 3
+   is 0x300, REFUSED is 0x40000000 and the low bits the holds. */
+#define FAKE_STARTED    "\\000\\000\\000\\020"
+#define FAKE_EXIT_3     "\\000\\003\\000\\000"
+#define FAKE_NORUN_ENOENT "\\002\\000\\000\\040"
+#define FAKE_REFUSED_NO_LOCK "\\000\\000\\000\\100"
+#define FAKE_REFUSED_HOST_IPC "\\010\\000\\000\\100"
+
+typedef struct {
+	const char *what;      /* the row's name */
+	const char *script;    /* what the stand-in helper does on its channel */
+	int outcome;           /* WPE_CHILD_OUTCOME_* it must be read as */
+	int arg;               /* its argument (errno, holds) */
+	int says;              /* wpe_contain_outcome_text returns 1 */
+	const char *text;      /* a text that must be in the sentence, or NULL */
+	int exit_code;         /* the exit number the owner reports for the child */
+} ChannelCase;
+
+#define EXIT_RAN_3      3
+#define EXIT_NOT_RUN    127   /* a shell's number for a command that cannot be run */
+#define EXIT_NOT_HELD   126   /* ... and for one that could not be held */
+#define EXIT_WRAPPER_1  1     /* the wrapper's own status stands when the helper said nothing */
+
+static const ChannelCase channel_cases[] = {
+	{ "a start and its wait status is a command that ran",
+	  "printf '" FAKE_STARTED FAKE_EXIT_3 "' >&0; exit 3", WPE_CHILD_OUTCOME_RAN, 0, 0, NULL, EXIT_RAN_3 },
+	{ "a wait status with no start before it is still a command that ran",
+	  "printf '" FAKE_EXIT_3 "' >&0; exit 3", WPE_CHILD_OUTCOME_RAN, 0, 0, NULL, EXIT_RAN_3 },
+	{ "a program the helper could not execute is not run, with its errno",
+	  "printf '" FAKE_NORUN_ENOENT "' >&0; exit 127", WPE_CHILD_OUTCOME_NORUN, ENOENT, 1,
+	  "cannot run " FAKE_HELPER_SHELL ": No such file or directory\n", EXIT_NOT_RUN },
+	{ "a refusal that names holds is told with them",
+	  "printf '" FAKE_REFUSED_HOST_IPC "' >&0; exit 126", WPE_CHILD_OUTCOME_REFUSED, 8, 1,
+	  "does not hold host-ipc for it", EXIT_NOT_HELD },
+	{ "a refusal with no holds is the restrictions that could not be put on",
+	  "printf '" FAKE_REFUSED_NO_LOCK "' >&0; exit 126", WPE_CHILD_OUTCOME_REFUSED, 0, 1,
+	  "the restrictions could not be put on it", EXIT_NOT_HELD },
+	{ "no word at all is a wrapper that failed before the helper ran",
+	  "exit 1", WPE_CHILD_OUTCOME_UNSTARTED, 0, 1, "the sandbox could not be started", EXIT_WRAPPER_1 },
+	{ "a start with no end word is a command that ran and whose end was not seen",
+	  "printf '" FAKE_STARTED "' >&0; exit 1", WPE_CHILD_OUTCOME_LOST, 0, 0, NULL, EXIT_WRAPPER_1 }
+};
+
+/** make_script_with - A file with @text as its content, executable. */
+static void make_script_with(const char *path, const char *text)
+{
+	FILE *f = fopen(path, "w");
+
+	if (!f) {
+		printf("FAIL: make %s: %s\n", path, strerror(errno));
+		fails++;
+		return;
+	}
+	fputs(text, f);
+	fclose(f);
+	chmod(path, 0755);
+}
+
+/** run_fake_helper - Start a stand-in for the helper that writes @script's words on the channel.
+    Return: the start's result; @r holds the child once it ended. */
+static int run_fake_helper(const char *script, Run *r)
+{
+	extern char **environ;
+	WpeChildSpec spec;
+	WpeChildContain fake;
+	char *argv[4];
+	char *const shell[] = { FAKE_HELPER_SHELL, "-c", (char *)script, NULL };
+	int rc;
+
+	memset(r, 0, sizeof *r);
+	spec_sh(&spec, argv, script, root);
+	memset(&fake, 0, sizeof fake);
+	fake.name = "the stand-in helper";
+	fake.prog = FAKE_HELPER_SHELL;
+	fake.envp = environ;
+	fake.argv = shell;
+	fake.supervised = 1;
+	spec.origin = WPE_CHILD_ORIGIN_AI;
+	spec.rest = wpe_contain_tool.rest;
+	spec.reach = wpe_contain_tool.reach;
+	spec.contain = &fake;
+	rc = wpe_child_start(&spec, &r->c, on_ended, r);
+	if (rc == 0)
+		wait_for_end(r, "the stand-in helper's end");
+	return rc;
+}
+
+/* @scenario SC-ai-contain-words-outcome */
+static void test_the_channels_words_become_one_typed_outcome_and_one_sentence(void)
+{
+	char text[OUTCOME_TEXT_MAX];
+	size_t i;
+	Run r;
+
+	for (i = 0; i < sizeof channel_cases / sizeof channel_cases[0]; i++) {
+		const ChannelCase *c = &channel_cases[i];
+		int says;
+
+		reset_notes();
+		text[0] = '\0';
+		chk(c->what, run_fake_helper(c->script, &r), 0);
+		chk("its outcome", r.c.outcome, c->outcome);
+		chk("and the exit number it is reported with", WIFEXITED(r.status) ? WEXITSTATUS(r.status) : -1, c->exit_code);
+		chk("and the argument of it", r.c.outcome_arg, c->arg);
+		says = wpe_contain_outcome_text(&r.c, FAKE_HELPER_SHELL, text, sizeof text);
+		chk("the sentence is written when the command did not run", says, c->says);
+		if (c->text)
+			chk_true("and says why in the editor's words", strstr(text, c->text) != NULL);
+		if (c->outcome == WPE_CHILD_OUTCOME_NORUN)
+			chk_true("a start that did not run is traced with its errno",
+			         strstr(traced, "contain start norun errno=2") != NULL);
+		if (c->outcome == WPE_CHILD_OUTCOME_UNSTARTED)
+			chk_true("a start no helper answered is traced", strstr(traced, "contain start unstarted") != NULL);
+		if (c->outcome == WPE_CHILD_OUTCOME_LOST)
+			chk_true("a missing end word is traced", strstr(traced, "contain end word missing") != NULL);
+		if (r.c.out_fd != WPE_CHILD_NO_FD) {
+			close(r.c.out_fd);
+			r.c.out_fd = WPE_CHILD_NO_FD;
+		}
+	}
+}
+
+/* @scenario SC-ai-contain-words-norun */
+static void test_a_program_the_helper_cannot_execute_is_told_as_not_run_with_its_errno(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], *bad[2], ws[PATH_MAX], prog[PATH_MAX], text[OUTCOME_TEXT_MAX], want[PATH_MAX + OUTCOME_TEXT_MAX];
+	char out[OUT_MAX];
+	Run r;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(ws, sizeof ws, "%s/ws", root);
+	snprintf(prog, sizeof prog, "%s/ws/badinterp", root);
+	make_script_with(prog, BAD_INTERPRETER_SCRIPT);
+	memset(&r, 0, sizeof r);
+	reset_notes();
+	spec_sh(&spec, argv, "", ws);
+	bad[0] = prog;
+	bad[1] = NULL;
+	spec.argv = bad;
+	chk("the start is made", wpe_contain_start(&wpe_contain_tool, &spec, &r.c, on_ended, &r), 0);
+	wait_for_end(&r, "the end of a command the helper could not execute");
+	read_all(&r, out, sizeof out);
+	chk("the helper told the channel it did not run it", r.c.outcome, WPE_CHILD_OUTCOME_NORUN);
+	chk("with the errno of the exec", r.c.outcome_arg, ENOENT);
+	chk("so the child ends as a command that cannot run (127)", WIFEXITED(r.status) ? WEXITSTATUS(r.status) : -1, 127);
+	chk("the editor writes the sentence", wpe_contain_outcome_text(&r.c, prog, text, sizeof text), 1);
+	snprintf(want, sizeof want, "cannot run %s: No such file or directory\n", prog);
+	chk_true("it is the one 'cannot run' text with the program and the reason", strcmp(text, want) == 0);
+	chk_true("and the trace has the errno", strstr(traced, "contain start norun errno=2") != NULL);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
 int main(int argc, char **argv)
 {
 	char self[PATH_MAX];
@@ -4244,6 +4404,8 @@ int main(int argc, char **argv)
 	test_the_stage_of_a_held_room_is_written_below_folder_descriptors();
 	test_the_polite_end_reaches_the_command_and_the_kill_ends_the_sandbox();
 	test_a_command_sees_the_workspace_and_not_the_machines_tmp_or_home();
+	test_the_channels_words_become_one_typed_outcome_and_one_sentence();
+	test_a_program_the_helper_cannot_execute_is_told_as_not_run_with_its_errno();
 	test_a_lower_inherited_hard_limit_is_kept_not_raised();   /* last: the limit cannot be raised again */
 
 	drop_root();

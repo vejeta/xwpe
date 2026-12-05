@@ -230,7 +230,21 @@ typedef struct {
                                     status 137 then reports is the editor's;
                                     kept after the report, until the next
                                     start */
+ int outcome;                    /* WPE_CHILD_OUTCOME_*: what the helper's channel said
+                                    about the start, set when the end is reported */
+ int outcome_arg;                /* NORUN: the errno; REFUSED: the missing holds */
 } WpeChild;
+
+/* What a supervised child's channel said about its start (we_contain_proto.h),
+   told once the end is reported.  A child with no helper has no channel and
+   its outcome stays NONE: nothing is known, nothing is said. */
+#define WPE_CHILD_OUTCOME_NONE      0   /* no channel, or the report has not been made */
+#define WPE_CHILD_OUTCOME_RAN       1   /* started, and its wait status came */
+#define WPE_CHILD_OUTCOME_NORUN     2   /* the helper could not execute the program (outcome_arg: errno) */
+#define WPE_CHILD_OUTCOME_REFUSED   3   /* the helper would not hold the command (outcome_arg: holds) */
+#define WPE_CHILD_OUTCOME_UNSTARTED 4   /* the helper said nothing: a wrapper failed before it ran */
+#define WPE_CHILD_OUTCOME_LOST      5   /* started, and no end word: the helper was killed */
+#define WPE_CHILD_OUTCOME_ENDED     6   /* the editor ended it (a deadline, Esc): never "not run" */
 
 /* The end of a child started with wpe_child_start: reported once, from the
    fd loop.  @how is WPE_CHILD_ENDED, or WPE_CHILD_ENDED_UNKNOWN for one the
