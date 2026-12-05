@@ -8,6 +8,7 @@
 #include "edit.h"
 #include "we_lsp.h"           /* e_lsp_sem_slot_rgb: semantic-token truecolor */
 #include "we_keymap.h"        /* the key table: curses codes and escape tails to editor keys */
+#include "we_testseam.h"      /* the crash a test asked for */
 #ifdef UNIX
 
 #include <errno.h>
@@ -2937,9 +2938,10 @@ static int e_t_decode_key(int c, int mode)
 /**
  * e_t_test_crash_hook - Crash once, after the first screen, when a test asks.
  *
- * XWPE_TEST_CRASH=1 raises SIGSEGV the first time the editor waits for a
- * key, so a test can see what the terminal is left in when the editor dies:
- * the keyboard protocol, paste and mouse must all be off again.
+ * A test run that asked for a crash (we_testseam.h) raises SIGSEGV the first
+ * time the editor waits for a key on a terminal, so a test can see what the
+ * terminal is left in when the editor dies: the keyboard protocol, paste and
+ * mouse must all be off again.
  */
 static void e_t_test_crash_hook(void)
 {
@@ -2948,7 +2950,7 @@ static void e_t_test_crash_hook(void)
  if (checked)
   return;
  checked = 1;
- if (getenv("XWPE_TEST_CRASH") != NULL)
+ if (wpe_test_crash_wanted())
   raise(SIGSEGV);
 }
 

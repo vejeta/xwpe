@@ -379,7 +379,8 @@ void   e_buffer_test_fail_allocs(int n);
 long   e_buffer_test_trim_walked(int reset);
 
 /* Tests only: memory refused inside one action of the running editor.  A
-   point is armed once at startup ($XWPE_TEST_FAULT, "<name>:<n>"); the first
+   point is armed once at startup (the test seam owner, we_testseam.h,
+   reads "<name>:<n>" from the environment); the first
    action that enters it has every owner allocation from its n-th on refused,
    until it leaves; then memory is back and the point never fires again. */
 #define E_BUFFER_FAULT_NONE        0
@@ -396,7 +397,7 @@ long   e_buffer_test_trim_walked(int reset);
 #define E_BUFFER_FAULT_REPLACE    11   /* "replace": typing, Enter, Tab, Delete or Backspace over a selection */
 #define E_BUFFER_FAULT_FIRED       1   /* the token of the action that fired it */
 
-int    e_buffer_test_fault_point(const char *name);
+void   e_buffer_test_fault_arm_from_owner(void);
 void   e_buffer_test_fault_arm(int point, int n);
 void   e_buffer_test_fault_arm_at(int point, int n, int k);
 int    e_buffer_test_fault_enter(int point);

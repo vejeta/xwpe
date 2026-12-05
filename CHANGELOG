@@ -32,6 +32,11 @@ Bugs fixed in 1.6.x:
   longer thrown away.  The drag leaves them in the queue and the editor
   reads them, in order, once the button is let go, as the Wayland editor
   already did.
+* A stray XWPE_TEST_FAULT or XWPE_TEST_CRASH left in the environment no
+  longer changes the editor.  Both are meant for the test suite, and the
+  editor now honours them only when the suite also sets XWPE_TEST_SEAMS=1.
+  Before, one forgotten variable made Ctrl-U say "out of memory", or made
+  the editor kill itself at its first screen.
 * The native Wayland editor no longer drops keys typed faster than it reads
   them.  It kept at most 63 waiting keys and threw away the rest without a
   word, so a paste, a burst of typing or a held key while the editor was busy

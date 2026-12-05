@@ -1365,8 +1365,6 @@ static void case_the_fault_hook_fires_once(void)
 
  fixture(3, E_BUFFER_HISTORY_FULL);
  fault_traced = 0;
- chk("25 a name it knows", e_buffer_test_fault_point("block-move"), E_BUFFER_FAULT_BLOCK_MOVE);
- chk("25 a name it does not know", e_buffer_test_fault_point("blockmove"), E_BUFFER_FAULT_NONE);
  e_buffer_test_fault_arm(E_BUFFER_FAULT_BLOCK_MOVE, 2);
  outer = e_buffer_test_fault_enter(E_BUFFER_FAULT_UNDO);
  chk("25 another point does not fire it", outer, 0);

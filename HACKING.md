@@ -423,6 +423,29 @@ Three mechanisms prevent crashes and artifacts:
 | `we_opt.c` | Options dialogs |
 | `WeSyntax.c` | Syntax highlighting engine |
 | `we_testdump.c` | The state channel tests read (`XWPE_TEST_DUMP_FD`) |
+| `we_testseam.c` | The one reader of the fault and crash a test asks for (`XWPE_TEST_FAULT`, `XWPE_TEST_CRASH`, guard `XWPE_TEST_SEAMS`) |
+
+## The faults a test asks for (`XWPE_TEST_FAULT`, `XWPE_TEST_CRASH`)
+
+A test of the running editor can refuse memory at a named point
+(`XWPE_TEST_FAULT=<name>:<N>`, or `<name>:<N>@<k>` for the k-th action that
+enters a point of the text's owner) or make a terminal editor crash at its
+first wait for a key (`XWPE_TEST_CRASH=1`).  Both are for the test suite and
+do nothing alone: they are honoured only when `XWPE_TEST_SEAMS=1` is set
+too, which the test harness does for every editor it starts
+(`tests/gui_owner.py`).  With the guard, a value the editor cannot read (an
+unknown name, a count that is not a number from 1 to 1000000, an `@k` on a
+fault that takes none, a fault whose code this build lacks) stops the
+editor at start with one line on stderr and status 2, so a row never runs
+against an editor that has no fault.  `XWPE_TEST_CRASH` is honoured by the
+terminal editor only.
+
+`we_testseam.c` reads the three variables once, in one function, and holds
+the one table of fault names (`WPE_TEST_FAULTS` in `we_testseam.h`).  A seam
+asks it for its count (`wpe_test_fault_count`) and keeps its own counter and
+its own effect.  `tests/check-test-seams.sh` fails when another file names
+these variables, when a fault has no seam or no row, and when the owner
+reads a number without an end pointer.
 
 ## The state channel for tests (`XWPE_TEST_DUMP_FD`)
 

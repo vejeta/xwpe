@@ -134,6 +134,7 @@ we_SOURCES = \
   we_layout_desk.c \
   we_grid.c \
   we_grid_desk.c \
+  we_testseam.c \
   we_testdump.c \
   we_trace.c \
   we_features.c \
@@ -329,6 +330,7 @@ noinst_HEADERS = \
   we_paint.h \
   we_layout.h \
   we_grid.h \
+  we_testseam.h \
   we_testdump.h \
   we_buffer.h \
   we_waitline.h \
@@ -640,13 +642,13 @@ test_startcmd_CFLAGS = $(TEST_CFLAGS)
 # stubbed by the test).  Marks and breakpoints move with their lines, Undo
 # and Redo give back exactly the text in one key per action, a refused
 # allocation changes nothing, a view keeps no undo.
-test_splice_SOURCES = tests/test_splice.c we_buffer.c we_winkind.c tests/stub_write_window.c
+test_splice_SOURCES = tests/test_splice.c we_buffer.c we_testseam.c we_fmt.c we_winkind.c tests/stub_write_window.c
 test_splice_CFLAGS = $(TEST_CFLAGS)
 
 # The owner of a file's line endings: we_lineend.c on the buffer's owner.
 # A file's bytes become rows and rows become bytes, in both styles, and
 # what the buffer made goes back into it as it was.
-test_lineend_SOURCES = tests/test_lineend.c we_buffer.c we_lineend.c we_winkind.c tests/stub_write_window.c
+test_lineend_SOURCES = tests/test_lineend.c we_buffer.c we_testseam.c we_fmt.c we_lineend.c we_winkind.c tests/stub_write_window.c
 test_lineend_CFLAGS = $(TEST_CFLAGS)
 
 # The owner of the waiting lines at the foot of Messages (we_waitline.c) on
@@ -654,7 +656,7 @@ test_lineend_CFLAGS = $(TEST_CFLAGS)
 # Esc ends them, output above the foot, a clear that keeps the lines, a row
 # the user rewrote left alone.
 check_PROGRAMS += test_waitline
-test_waitline_SOURCES = tests/test_waitline.c we_waitline.c we_buffer.c we_lineend.c we_winkind.c we_fmt.c tests/stub_write_window.c
+test_waitline_SOURCES = tests/test_waitline.c we_waitline.c we_buffer.c we_testseam.c we_lineend.c we_winkind.c we_fmt.c tests/stub_write_window.c
 test_waitline_CFLAGS = $(TEST_CFLAGS)
 
 # The lines kept behind a box until it closes (we_pmsg.c), the editor's side
@@ -731,7 +733,7 @@ test_read_owner_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 
 # The same owner behind a line protocol, for the edit model's walks
 # (tests/edit_model/cdriver.py).  Built by `make check`, not run by it.
-edit_driver_SOURCES = tests/edit_driver.c we_buffer.c we_winkind.c tests/stub_write_window.c
+edit_driver_SOURCES = tests/edit_driver.c we_buffer.c we_testseam.c we_fmt.c we_winkind.c tests/stub_write_window.c
 edit_driver_CFLAGS = $(TEST_CFLAGS)
 
 # The screen's owner: we_paint.c with the fd loop only (the desk is given
@@ -1574,6 +1576,20 @@ TESTS += test_wlkeys
 test_wlkeys_SOURCES = tests/test_wlkeys.c we_wlkeys.c
 test_wlkeys_CFLAGS = $(TEST_CFLAGS) -DWPE_WLKEYS_TEST_ENTRY
 
+# One owner of the seams a test arms through the environment
+# (we_testseam.c): XWPE_TEST_FAULT and XWPE_TEST_CRASH are read only there,
+# and only when the test harness also sets XWPE_TEST_SEAMS=1, so a stray
+# variable in a user's shell does nothing.  tests/check-test-seams.sh fails
+# when another file names those variables, when a private test variable is
+# added beside them, when a fault has no seam or no row, and when the owner
+# parses without an end pointer.  test_testseam links the owner (and we_fmt.c) and
+# holds its grammar, its bounds and the answers before and without a guard.
+TESTS += tests/check-test-seams.sh
+check_PROGRAMS += test_testseam
+TESTS += test_testseam
+test_testseam_SOURCES = tests/test_testseam.c we_testseam.c we_fmt.c
+test_testseam_CFLAGS = $(TEST_CFLAGS)
+
 # One exec site, one close step, one closer: tests/check-child-fds.sh fails
 # on an exec outside the owner, on a child start that can skip the step that
 # closes what the editor inherited, and on a close_range or closefrom
@@ -2072,6 +2088,11 @@ EXTRA_DIST = \
   tests/wayland-frame.allow \
   tests/check-wayland-keys.sh \
   tests/test_wlkeys.c \
+  tests/check-test-seams.sh \
+  tests/test_testseam.c \
+  tests/test_test_seams.py \
+  tests/x11/test_test_seams.py \
+  tests/wayland/test_test_seams.py \
   tests/test_key_burst.py \
   tests/x11/test_key_burst.py \
   tests/wayland/test_key_burst.py \

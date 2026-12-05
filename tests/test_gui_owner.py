@@ -262,7 +262,7 @@ def _standin_env_names():
 # it was set up.  Every other variable is recorded by name only.
 RECORD_SHOWN = ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "HOME",
                 "XWPE_BACKEND", "XDG_CONFIG_HOME", "TERM",
-                "XWPE_GDB_INTERFACE", "XWPE_KEYS", "TMPDIR")
+                "XWPE_GDB_INTERFACE", "XWPE_KEYS", "TMPDIR", "XWPE_TEST_SEAMS")
 STAT_TTY_NR = 4         # field of /proc/<pid>/stat after the state: tty_nr
 WINCH_LINE = "winch"
 
@@ -566,7 +566,7 @@ def test_the_editor_gets_the_whitelist_and_the_owners_display(owner, tmp_path, r
     pinned = {"LC_ALL", "LANG", "SHELL", "HOME", "XDG_CONFIG_HOME",
               "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "DISPLAY", "XWPE_BACKEND",
               "XWPE_LIB", "XWPE_FONT_SIZE", "XWPE_LSP_NO_EAGER", "XWPE_X_DUMP",
-              "XWPE_KEYS"}
+              "XWPE_KEYS", "XWPE_TEST_SEAMS"}
     # The interpreter may add its own (LC_CTYPE when it coerces a locale).
     interpreter_own = {"LC_CTYPE"}
     assert names - pinned - interpreter_own - set(gui_owner.PASS_THROUGH) == set()
@@ -1080,7 +1080,7 @@ CANARY_VALUES = {"DISPLAY": ":99", "WAYLAND_DISPLAY": "wayland-9",
 # of the stand-in's launcher adds by itself.
 EDITOR_PINNED = {"LC_ALL", "LANG", "SHELL", "HOME", "XDG_CONFIG_HOME",
                  "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XWPE_LIB",
-                 "XWPE_LSP_NO_EAGER", "XWPE_KEYS", "TERM"}
+                 "XWPE_LSP_NO_EAGER", "XWPE_KEYS", "TERM", "XWPE_TEST_SEAMS"}
 LAUNCHER_OWN = {"LC_CTYPE", "PWD", "OLDPWD", "SHLVL", "_"} | set(
     gui_owner.TRACE_PASS_THROUGH)
 INNER_START_S = 90.0
@@ -2850,6 +2850,32 @@ def test_a_host_that_refuses_the_netlink_socket_is_named_and_the_row_skips(monke
         with gui_owner.skipping_when_refused():
             gui_owner._unix_diag(1)
     assert "netlink" in str(skipped.value) and "EPERM" in str(skipped.value)
+
+
+# @scenario SC-test-seams-12
+def test_every_door_gives_the_editor_the_test_seams_guard(owner, tmp_path, request, monkeypatch):
+    """The editor honours the test fault and crash variables only with
+    XWPE_TEST_SEAMS=1.  A graphical start, a terminal start and a terminal
+    run each give it, and the machine's own value never reaches the editor,
+    so the fault rows of every suite keep running and a stray variable of
+    the machine does nothing."""
+    monkeypatch.setenv("XWPE_TEST_SEAMS", "0")
+    monkeypatch.setenv("XWPE_TEST_FAULT", "undo:1")
+    editor = _start_standin(owner, tmp_path, request, ["--env-names"])
+    _env_lines(editor)
+    assert editor.env["XWPE_TEST_SEAMS"] == "1"
+    assert "XWPE_TEST_FAULT" not in editor.env
+    editor.end()
+    (tmp_path / "t").mkdir()
+    owned, master, rec = _start_terminal_standin(owner, tmp_path / "t", request)
+    assert rec["values"]["XWPE_TEST_SEAMS"] == "1"
+    assert "XWPE_TEST_FAULT" not in rec["names"]
+    home = tmp_path / "run-home"
+    home.mkdir()
+    run = gui_owner.Terminal.run(
+        owner, sys.executable, ["-E", "-s", THIS, "--print-env", "XWPE_TEST_SEAMS"],
+        READY_S, home=str(home))
+    assert run.stdout.decode().split("\n")[0] == "XWPE_TEST_SEAMS=1"
 
 
 if __name__ == "__main__":

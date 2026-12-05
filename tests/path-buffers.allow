@@ -46,7 +46,6 @@ NUMBER|E_DS_NAME_MAX|a function, a signal or a class of a debug session
 NUMBER|E_D_JDB_EXCEPTION_NAME_MAX|the name of an exception class in jdb's words
 NUMBER|E_D_FRAME_NAME_MAX|a function's name in the Stack window
 NUMBER|E_LSP_NAME_MAX|the name of a language server's menu entry
-NUMBER|E_BUFFER_FAULT_NAME_MAX|the name of a buffer fault in the trace
 NUMBER|E_COPY_MIN_NAME_MAX|the shortest file name limit that can hold an .ASV or .ESV name
 
 # --- SENTENCE: another owner's words about a path's length ---

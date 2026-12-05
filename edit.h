@@ -780,7 +780,6 @@ char *e_mkfilename(char *dr, char *fn);
 struct WpeEolInfo;
 int e_read_file_into(FILE *fp, BUFFER *b, int x, int y, int manpage,
                      struct WpeEolInfo *info, POINT *end);
-void wpe_buffer_fault_from_env(void);
 int e_new(FENSTER *f);
 int e_m_save(FENSTER *f);
 int e_save(FENSTER *f);

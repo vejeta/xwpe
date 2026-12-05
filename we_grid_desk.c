@@ -14,11 +14,11 @@
 #include "edit.h"
 #include "we_fmt.h"
 #include "we_paint.h"
+#include "we_testseam.h"
 
-/* XWPE_TEST_FAULT=grid:N refuses the first allocator request of the Nth
-   take that allocates.  Unset, or another fault name, arms nothing.  The
-   grammar is the one the picture-memory fault reads (name:N). */
-#define GRID_FAULT_NAME "grid"
+/* The test fault "grid:N" (the test seam owner, we_testseam.h) refuses the
+   first allocator request of the Nth take that allocates.  No such fault
+   arms nothing. */
 #define GRID_NOTICE_SIZE 160
 
 static int grid_fault_take;       /* the take to refuse, 0 for none */
@@ -61,14 +61,9 @@ static void e_screen_arm_fault(void)
  static const WpeGridAlloc faulty = {
   e_screen_fault_alloc, e_screen_fault_release, e_screen_fault_begin_take
  };
- const char *spec = getenv("XWPE_TEST_FAULT");
- size_t len = strlen(GRID_FAULT_NAME);
 
  grid_ready = 1;
- if (spec == NULL || strncmp(spec, GRID_FAULT_NAME, len) != 0 ||
-     spec[len] != ':')
-  return;
- grid_fault_take = atoi(spec + len + 1);
+ grid_fault_take = wpe_test_fault_count(WPE_TEST_FAULT_GRID);
  if (grid_fault_take > 0)
   wpe_grid_use_alloc(&faulty);
 }

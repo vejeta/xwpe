@@ -12,9 +12,11 @@
 
    The file is pure by its imports: memory and string functions of the C
    library and the five seam functions of we_buffer.h, nothing else of the
-   editor, so the C test links it alone. */
+   editor and the test seam owner (we_testseam.c, libc only), so the C test
+   links it with that file alone. */
 
 #include "we_buffer.h"
+#include "we_testseam.h"
 
 /* tests only: 0, or how many allocations from now the first refusal is */
 static int buffer_fail_from = 0;
@@ -39,30 +41,56 @@ static int buffer_fault_n = 0;
 /* How many entries of the armed point still run before it fires. */
 static int buffer_fault_skip = 0;
 
-/* The names $XWPE_TEST_FAULT gives the points, indexed by E_BUFFER_FAULT_*. */
-static const char *const buffer_fault_names[] = {
- "none", "block-move", "undo", "redo", "block-copy", "read", "indent", "enter", "shift",
- "help-marks", "change-all", "replace"
-};
-#define BUFFER_FAULT_POINTS ((int)(sizeof buffer_fault_names / sizeof buffer_fault_names[0]))
+/* The points of this owner are the first rows of the test seam table
+   (we_testseam.h), in the order of E_BUFFER_FAULT_*, NONE excluded: the
+   table's id is the point minus one.  The names a trace prints come from
+   the table. */
+#define BUFFER_FAULT_POINTS (E_BUFFER_FAULT_REPLACE + 1)
+#define BUFFER_FAULT_TIE(point, id) \
+ _Static_assert((point) == (int)(id) + 1, "buffer fault point and test seam id differ")
+BUFFER_FAULT_TIE(E_BUFFER_FAULT_BLOCK_MOVE, WPE_TEST_FAULT_BLOCK_MOVE);
+BUFFER_FAULT_TIE(E_BUFFER_FAULT_UNDO, WPE_TEST_FAULT_UNDO_ACTION);
+BUFFER_FAULT_TIE(E_BUFFER_FAULT_REDO, WPE_TEST_FAULT_REDO);
+BUFFER_FAULT_TIE(E_BUFFER_FAULT_BLOCK_COPY, WPE_TEST_FAULT_BLOCK_COPY);
+BUFFER_FAULT_TIE(E_BUFFER_FAULT_READ, WPE_TEST_FAULT_READ);
+BUFFER_FAULT_TIE(E_BUFFER_FAULT_INDENT, WPE_TEST_FAULT_INDENT);
+BUFFER_FAULT_TIE(E_BUFFER_FAULT_ENTER, WPE_TEST_FAULT_ENTER);
+BUFFER_FAULT_TIE(E_BUFFER_FAULT_SHIFT, WPE_TEST_FAULT_SHIFT);
+BUFFER_FAULT_TIE(E_BUFFER_FAULT_HELP_MARKS, WPE_TEST_FAULT_HELP_MARKS);
+BUFFER_FAULT_TIE(E_BUFFER_FAULT_CHANGE_ALL, WPE_TEST_FAULT_CHANGE_ALL);
+BUFFER_FAULT_TIE(E_BUFFER_FAULT_REPLACE, WPE_TEST_FAULT_REPLACE);
 
 /**
- * e_buffer_test_fault_point - The fault point a test names.
- * @name: "block-move", "undo", "redo", "block-copy", "read", "indent",
- * "enter", "shift", "help-marks", "change-all" or "replace".
+ * buffer_fault_name - The name a trace line gives a fault point.
+ * @point: E_BUFFER_FAULT_*, NONE excluded.
  *
- * Lets a test of the running editor say which action runs out of memory.
- * Return: E_BUFFER_FAULT_*, or E_BUFFER_FAULT_NONE for a name it does not
- * know.
+ * Return: the test seam table's name for it, byte for byte.
  */
-int e_buffer_test_fault_point(const char *name)
+static const char *buffer_fault_name(int point)
 {
- int p;
+ return wpe_test_fault_name((WpeTestFault)(point - 1));
+}
 
- for (p = E_BUFFER_FAULT_NONE + 1; p < BUFFER_FAULT_POINTS; p++)
-  if (strcmp(name, buffer_fault_names[p]) == 0)
-   return(p);
- return(E_BUFFER_FAULT_NONE);
+/**
+ * e_buffer_test_fault_arm_from_owner - Arm the point a test asked for.
+ *
+ * Called once at startup, after the test seam owner has read the
+ * environment.  The point whose fault the test named is armed with its
+ * count and its entry; without a test run (or for another fault) nothing is
+ * armed.  A test of the running editor uses it to show that an action
+ * refused for want of memory leaves the user's text as it was.
+ */
+void e_buffer_test_fault_arm_from_owner(void)
+{
+ int point;
+ WpeTestFault id;
+
+ for (point = E_BUFFER_FAULT_NONE + 1; point < BUFFER_FAULT_POINTS; point++)
+ {
+  id = (WpeTestFault)(point - 1);
+  if (wpe_test_fault_count(id) != 0)
+   e_buffer_test_fault_arm_at(point, wpe_test_fault_count(id), wpe_test_fault_entry(id));
+ }
 }
 
 /**
@@ -114,13 +142,13 @@ int e_buffer_test_fault_enter(int point)
  if (buffer_fault_skip > 0)
  {
   buffer_fault_skip--;
-  wpe_buffer_trace("buffer fault %s passed, %d to go", buffer_fault_names[point],
+  wpe_buffer_trace("buffer fault %s passed, %d to go", buffer_fault_name(point),
                    buffer_fault_skip);
   return(0);
  }
  buffer_fail_from = buffer_fault_n;
  buffer_fault_armed = E_BUFFER_FAULT_NONE;
- wpe_buffer_trace("buffer fault %s armed n=%d", buffer_fault_names[point], buffer_fault_n);
+ wpe_buffer_trace("buffer fault %s armed n=%d", buffer_fault_name(point), buffer_fault_n);
  return(E_BUFFER_FAULT_FIRED);
 }
 

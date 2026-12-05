@@ -19,6 +19,7 @@
 #include "we_lineend.h"
 #include "we_read.h"
 #include "we_testdump.h"
+#include "we_testseam.h"
 #include "we_rundir.h"      /* the editor's temporary folder of this run */
 
 #ifdef UNIX
@@ -405,6 +406,29 @@ static void e_open_named_arg(ECNT *cn, char *name, int *as_messages)
  e_open_named_file(cn, name);
 }
 
+/**
+ * e_test_seams_start - Decide whether this run is a test run, before the
+ * screen is taken.
+ * @program: argv[0].
+ *
+ * A stray test variable in the user's environment changes nothing.  With the
+ * test guard, a value that means nothing stops the editor here, on the
+ * shell's own terminal, with the reason on stderr.  What the run was asked
+ * for goes to the trace file, so a test can read it back.
+ *
+ * Return: 0, or the status the editor leaves with.
+ */
+static int e_test_seams_start(const char *program)
+{
+ const char *note;
+ int n;
+ int status = wpe_test_seams_begin(program);
+
+ for (n = 0; (note = wpe_test_seams_note(n)) != NULL; n++)
+  wpe_ui_trace("%s", note);
+ return status;
+}
+
 int main(int argc, char **argv)
 {
  FARBE *fb;
@@ -448,6 +472,8 @@ int main(int argc, char **argv)
   fprintf(stderr, "%s: unknown key style '%s' (borland or modern)\n", argv[0], bad_keys);
   return 2;
  }
+ if (e_test_seams_start(argv[0]) != 0)
+  return WPE_TEST_SEAMS_EXIT;
  new_profile = e_profile_is_new();   /* before anything makes the configuration folder */
 
  if ((cn = (ECNT *)MALLOC(sizeof(ECNT))) == NULL) {
@@ -462,7 +488,7 @@ int main(int argc, char **argv)
  fb = e_ini_farbe();
  WpeEditor = cn;
  cn->fb = fb;
- wpe_buffer_fault_from_env();
+ e_buffer_test_fault_arm_from_owner();
  wpe_test_dump_from_env();
 
  info_file = e_info_search_path(INFO_DIR);   /* our infodir first, then the system dirs */

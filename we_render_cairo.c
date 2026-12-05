@@ -9,6 +9,7 @@
 #include "edit.h"
 #include "we_child.h"
 #include "we_startplan.h"
+#include "we_testseam.h"         /* the picture memory fault a test asked for */
 #include <cairo.h>
 #include <cairo-xlib.h>
 #include <cairo-ft.h>
@@ -1103,39 +1104,13 @@ static void cr_ix_blit(int sx, int sy, int dx, int dy, int w, int h)
  cr_ix_touch(dx, dy, w, h);
 }
 
-/* The test fault $XWPE_TEST_FAULT names for the indexed route,
-   "palette-image:<n>": the n-th picture memory the route asks for is
-   refused, as on a machine out of memory. */
-#define CR_IX_FAULT_NAME "palette-image"
-#define CR_IX_FAULT_UNREAD (-1)
-#define CR_IX_FAULT_NONE 0
-static int cr_ix_fault_n = CR_IX_FAULT_UNREAD;
+/* The test fault "palette-image:<n>" (the test seam owner, we_testseam.h)
+   refuses the n-th picture memory the indexed route asks for, as on a
+   machine out of memory.  A test of the running editor arms it to show that
+   a window whose picture memory is refused stays alive, draws nothing, says
+   so once, and draws again after the next resize. */
 /* How many times the route has asked for picture memory. */
 static int cr_ix_image_asks;
-
-/**
- * cr_ix_fault_from_env - Read which picture memory a test refuses.
- *
- * Read once, at the first request.  A test of the running editor arms it to
- * show that a window whose picture memory is refused stays alive, draws
- * nothing, says so once, and draws again after the next resize.  Unset, or
- * naming another fault point, arms nothing.
- *
- * Return: the request to refuse, counting from 1, or CR_IX_FAULT_NONE.
- */
-static int cr_ix_fault_from_env(void)
-{
- const char *spec;
- size_t len = strlen(CR_IX_FAULT_NAME);
-
- if (cr_ix_fault_n != CR_IX_FAULT_UNREAD)
-  return cr_ix_fault_n;
- cr_ix_fault_n = CR_IX_FAULT_NONE;
- spec = getenv("XWPE_TEST_FAULT");
- if (spec && strncmp(spec, CR_IX_FAULT_NAME, len) == 0 && spec[len] == ':')
-  cr_ix_fault_n = atoi(spec + len + 1);
- return cr_ix_fault_n;
-}
 
 /**
  * cr_ix_image_memory - The memory for the picture the presents send.
@@ -1147,7 +1122,7 @@ static int cr_ix_fault_from_env(void)
 static char *cr_ix_image_memory(int bytes_per_line, int pixel_h)
 {
  cr_ix_image_asks++;
- if (cr_ix_image_asks == cr_ix_fault_from_env())
+ if (cr_ix_image_asks == wpe_test_fault_count(WPE_TEST_FAULT_PALETTE_IMAGE))
   return NULL;
  return calloc((size_t)bytes_per_line, (size_t)pixel_h);
 }

@@ -25,6 +25,7 @@ TESTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if TESTS not in sys.path:
     sys.path.insert(0, TESTS)
 
+import build_config  # noqa: E402
 import gui_owner as owner_api  # noqa: E402
 from gui_owner import wait_for  # noqa: E402  (the gui_owner fixture is the conftest's)
 
@@ -422,7 +423,37 @@ def test_the_frame_dump_on_an_8_bit_display_is_what_the_window_shows(
         % (differing, len(a) // 3)
 
 
+# @scenario SC-test-seams-02
+@build_config.requires("cairo", "pango")
+def test_a_stray_picture_fault_without_the_guard_does_not_refuse_the_picture(
+        gui_owner, tmp_path, request):
+    """The pair of the row below: the same fault without the test guard is
+    only noted in the trace, and the window draws with its picture memory."""
+    display = _start_8_bit_display(gui_owner, tmp_path, request)
+    editor = _start_editor(gui_owner, display, tmp_path, request, [],
+                           {"XWPE_TEST_FAULT": FAULT_RESIZE_IMAGE,
+                            "XWPE_TEST_SEAMS": None})
+    _assert_alive_after_start(editor, tmp_path)
+    window = _editor_window(gui_owner, display, tmp_path, request)
+    _wait_picture_settled(editor, tmp_path,
+                          "the editor to finish painting its first picture")
+    desk, black = _shares(_capture(gui_owner, display, tmp_path, request,
+                                   window))
+
+    assert editor.running(), "the editor ended: %s" % editor.log_text()
+    assert "test seams off: XWPE_TEST_FAULT ignored" in _trace(tmp_path)
+    assert ROUTE_INDEXED in _trace(tmp_path), _trace(tmp_path)
+    assert REFUSED_LINE not in _trace(tmp_path), _trace(tmp_path)
+    assert OUT_OF_MEMORY not in editor.log_text(), editor.log_text()
+    assert desk >= DESK_MIN_SHARE, \
+        "the window was not drawn: desk %.1f%%, black %.1f%%" \
+        % (100 * desk, 100 * black)
+
+
 # @scenario SC-display-05
+# The fault names a seam that exists only with Cairo and Pango: a build
+# without them refuses the value at start, so the row skips there.
+@build_config.requires("cairo", "pango")
 def test_a_window_without_picture_memory_stays_alive_and_draws_after_a_resize(
         gui_owner, tmp_path, request):
     """When there is no memory for the picture the indexed route sends, the

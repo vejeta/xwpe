@@ -1472,6 +1472,12 @@ def _check_socket_name(socket):
                            "owner's runtime folder" % socket)
 
 
+# The variable that makes the editor honour the test fault and crash
+# variables, and the one value it takes.
+TEST_SEAMS_GUARD_VAR = "XWPE_TEST_SEAMS"
+TEST_SEAMS_GUARD_ON = "1"
+
+
 def _apply_extra(env, extra_env):
     """The row's own variables last, never the terminal size ones.  A value
     of None removes the variable (a row that asks the first-run question)."""
@@ -1498,6 +1504,10 @@ def _common_editor_env(env):
     """What every editor gets, graphical or on a terminal: the checkout's
     data and no eager language server."""
     env.update(XWPE_LIB=TOP, XWPE_LSP_NO_EAGER="1")
+    # Every editor a row starts is a test run: the editor honours the fault
+    # and crash variables only with this guard (we_testseam.h), so a stray
+    # one of the machine's never reaches a row and a row's own does.
+    env[TEST_SEAMS_GUARD_VAR] = TEST_SEAMS_GUARD_ON
     # A row starts in an empty HOME, a new profile, which is asked which keys
     # it wants; nobody answers there, so rows run the Borland keys unless the
     # row's own environment names another style (or removes this variable).
@@ -2892,8 +2902,12 @@ def _declare_crash(owned, expect_crash):
 def _refuse_undeclared_self_crash(env, expect_crash, kind, label):
     """Refuse to start an editor told to crash itself by a row that did not
     declare the crash, so a self-crash can never leave a core nobody
-    expected."""
-    if env.get(SELF_CRASH_VAR) and expect_crash is None:
+    expected.  The editor crashes only when the test guard is set too, so a
+    row that sets the variable without the guard (it checks that a stray one
+    does nothing) is let through."""
+    armed = (env.get(SELF_CRASH_VAR)
+             and env.get(TEST_SEAMS_GUARD_VAR) == TEST_SEAMS_GUARD_ON)
+    if armed and expect_crash is None:
         raise OwnerRefused("%s for %s: %s makes the editor crash itself; "
                            "the row must start it with expect_crash="
                            % (kind, label, SELF_CRASH_VAR))
