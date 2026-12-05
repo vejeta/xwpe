@@ -629,7 +629,7 @@ FACTS = collections.OrderedDict([
     ("namespaces", Fact(_ask_namespaces, "the editor's bubblewrap starts here")),
     ("open-network", Fact(_ask_open_network, "pasta and ip are installed for a network-open sandbox")),
     ("landlock-abi", Fact(_ask_landlock_abi, "the Landlock level the built helper measures")),
-    ("plain-userns", Fact(_ask_plain_userns, "an unprivileged `unshare -Ur` runs (reported only)")),
+    ("plain-userns", Fact(_ask_plain_userns, "an unprivileged `unshare -Ur` runs")),
     ("renamed-tool-runs", Fact(_ask_renamed_tool_runs, "a copied system tool runs under another name")),
     ("resolver", Fact(_ask_resolver, "the shape of the resolver file")),
     ("git-guessed-identity", Fact(_ask_git_guessed_identity, "git invents an identity for a bare account")),
@@ -642,6 +642,7 @@ FACTS = collections.OrderedDict([
 DECLARABLE = {
     "namespaces": "this host gives no namespaces: %s",
     "open-network": "this host gives no open network: %s",
+    "plain-userns": "this host refuses a plain user namespace (unshare -Ur): %s",
 }
 
 

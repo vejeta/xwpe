@@ -554,14 +554,38 @@ def ignored_signal_names(pid):
 
 
 # @scenario SC-platform-host-tools-05
+def test_a_host_that_refuses_a_plain_user_namespace_gives_a_reason(owner, monkeypatch):
+    monkeypatch.setitem(owner.FACTS, "plain-userns", owner.Fact(ask=lambda: "no", tells="x"))
+    assert owner.fact_reason("plain-userns") == \
+        "this host refuses a plain user namespace (unshare -Ur): no"
+    monkeypatch.setitem(owner.FACTS, "plain-userns", owner.Fact(ask=lambda: "yes", tells="x"))
+    monkeypatch.setattr(owner, "_fact_answers", {})
+    assert owner.fact_reason("plain-userns") is None
+
+
+# @scenario SC-platform-host-tools-05
+def test_the_named_process_row_skips_by_the_plain_userns_fact(monkeypatch):
+    """The row asks the owner before `unshare -Ur...`: with the fact faked as
+    refused, its run skips with the owner's reason instead of failing."""
+    import host_tools
+    monkeypatch.setattr(host_tools, "_fact_answers", {"plain-userns": "no"})
+    with pytest.raises(pytest.skip.Exception, match="refuses a plain user namespace"):
+        test_the_named_process_is_found_by_its_name_and_outlives_ignored_signals()
+
+
+# @scenario SC-platform-host-tools-05
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="private /tmp: the namespaces are Linux's")
 def test_the_named_process_is_found_by_its_name_and_outlives_ignored_signals():
     """The process of named_process_lines is found by `pgrep -x NAME`, and the
     TERM, HUP and INT the shell ignored before the start do not end it."""
     import signal
     import shutil
+    import host_tools
     if not shutil.which("unshare"):
         pytest.skip("no unshare on this host")
+    why = host_tools.fact_reason("plain-userns")
+    if why:
+        pytest.skip(why)
     script = named_process_room_script(NAMED_PROCESS)
     room = subprocess.Popen(["unshare", "-Urm", "/bin/sh", "-c", script], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)

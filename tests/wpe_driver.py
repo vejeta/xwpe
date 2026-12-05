@@ -1147,6 +1147,9 @@ class WpeSession(procinfo.ChildAsker):
         # The trace the editor was given (the row's, else the machine's);
         # None: there is no trace to read.
         self.ui_trace = self.owned.env.get("XWPE_UI_TRACE")
+        # A trace the row named is this editor's alone; the machine's (a CI
+        # shard's) is shared by every editor of the run.
+        self.ui_trace_is_own = "XWPE_UI_TRACE" in owner.merged_env(extra_env)
         # The PATH the editor's execvp searches (None: the row removed it),
         # which running(name) looks a program up on.
         self.exec_path = self.owned.env.get("PATH")
@@ -1471,10 +1474,14 @@ class WpeSession(procinfo.ChildAsker):
     def run_folder(self):
         """The temporary folder this editor made for its run, as it said it in
         its own trace when the session writes one, else the one folder in the
-        editor's own TMPDIR.  None before the editor has made it."""
-        found = run_folder_from_trace(self.ui_trace)
-        if found:
-            return found
+        editor's own TMPDIR.  None before the editor has made it.
+
+        A trace shared with other editors (the machine's, one file for a whole
+        shard) is never read: its last line may be another row's editor."""
+        if self.ui_trace_is_own:
+            found = run_folder_from_trace(self.ui_trace)
+            if found:
+                return found
         return run_folder_in_tmpdir(self.owned.env.get("TMPDIR"))
 
     def close(self):

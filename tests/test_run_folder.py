@@ -148,3 +148,21 @@ def test_a_quit_removes_the_run_folder(tmp_path):
         assert folder, "the editor said no run folder:\n" + trace_text(trace)
         quit_editor(w)
     assert not os.path.exists(folder), "the quit left " + folder
+
+
+# @scenario SC-run-folder-00
+def test_a_trace_shared_with_other_editors_does_not_name_another_editors_folder(
+        tmp_path, tmp_path_factory, monkeypatch):
+    """A CI shard gives every editor of the run one trace file.  The folder a
+    session reports is its own editor's, not the last one any editor in that
+    file said (the editor of the row beside it)."""
+    shared = str(tmp_path_factory.mktemp("shared") / TRACE_NAME)
+    monkeypatch.setenv("XWPE_UI_TRACE", shared)
+    first_dir = tmp_path_factory.mktemp("first")
+    second_dir = tmp_path_factory.mktemp("second")
+    with WpeSession(str(first_dir), SEED, filename="t.c") as first:
+        wait_until(first, first.run_folder, FOLDER_DEADLINE_S, what="the first editor's run folder")
+        with WpeSession(str(second_dir), SEED, filename="t.c") as second:
+            wait_until(second, second.run_folder, FOLDER_DEADLINE_S, what="the second editor's run folder")
+            assert os.path.dirname(first.run_folder()) == first.owned.env["TMPDIR"], first.run_folder()
+            assert os.path.dirname(second.run_folder()) == second.owned.env["TMPDIR"], second.run_folder()
