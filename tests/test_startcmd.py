@@ -429,6 +429,16 @@ def test_exedir_response_file_reaches_gcc_unasked(tmp_path):
 
 QUOTED_RUST_NAME = "a';touch pwned;'.rs"
 DEBUG_COMPILE_LINE = "Compiling for debug"
+# rustc refuses this name as a crate name at once, so the compile may be over
+# before its waiting line is drawn; rustc's own last line proves it ran.
+RUSTC_GAVE_UP = "aborting due to"
+
+
+def _debug_compile_seen(s):
+    """The compile for debug is running or has run: its waiting line, or
+    the compiler's own output in Messages."""
+    screen = _screen(s)
+    return DEBUG_COMPILE_LINE in screen or RUSTC_GAVE_UP in screen
 
 
 # @scenario SC-compile-28
@@ -441,7 +451,7 @@ def test_a_file_name_never_runs_at_the_compile_for_debug(tmp_path):
     marker = folder.ws / "pwned"
     with folder.session(filename=QUOTED_RUST_NAME, seed="fn main(){}\n") as s:
         s.key(CTRL_G, "r", delay=1.0)
-        assert wait_screen(s, DEBUG_COMPILE_LINE, tmo=BOX_WAIT), _screen(s)
+        assert _wait(lambda: _debug_compile_seen(s), BOX_WAIT), _screen(s)
         ran = _wait(marker.exists, BUILD_WAIT)
         screen = _screen(s)
     assert not ran, "a file name ran a command at the compile for debug:\n" + screen
