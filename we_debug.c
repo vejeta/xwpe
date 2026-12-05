@@ -33192,13 +33192,27 @@ static int e_lsp_declined_here(FENSTER *f)
  return(g_lsp_declined[0] && strcmp(g_lsp_declined, dir) == 0);
 }
 
+/**
+ * e_lsp_ensure - Make sure a language server is running for @f, so the
+ * Alt-Q action the user just pressed can go to it.
+ * @f: the window the action was pressed in.
+ *
+ * A server that has ended is cleared away first, so the Alt-Q action the
+ * user just pressed starts a fresh server instead of answering "Could not
+ * ask the language server".
+ * Return: 0 when the server is ready, -1 when the action must wait or
+ * cannot go on (the user has been told why).
+ */
 static int e_lsp_ensure(FENSTER *f)
 {
- const char *lang = e_lsp_lang_for(f);
+ const char *lang;
  static e_lsp_host host;
- const e_lsp_server *srv = e_lsp_server_for(lang);
+ const e_lsp_server *srv;
  char dir[WPE_PATH_SIZE], path[WPE_PATH_SIZE];
 
+ e_lsp_reap_if_dead(f);
+ lang = e_lsp_lang_for(f);
+ srv = e_lsp_server_for(lang);
  if (!lang || !srv)
  {  e_error("Language server: unsupported file type.", 0, f->fb);  return(-1);  }
  if (e_lsp_is_dep_source(f))

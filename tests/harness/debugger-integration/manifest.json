@@ -413,6 +413,7 @@
   {"id": "SC-debug-77", "requirement": "One owner of input, of children, of writes and of keys", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_typing_goes_on_when_gdb_stops_reading", "status": "new", "needs": ["gcc", "gdb", "linux"]},
   {"id": "SC-debug-77", "requirement": "One owner of input, of children, of writes and of keys", "layer": "ncurses", "test": "tests/test_debugger_integration.py::test_typing_goes_on_when_the_debug_adapter_stops_reading", "status": "new", "needs": ["rustc", "lldb-dap", "linux"]},
   {"id": "SC-debug-78", "requirement": "One owner of input, of children, of writes and of keys", "layer": "ncurses", "test": "tests/test_child_writes.py::test_a_language_server_that_closes_its_input_is_reported_and_ended", "status": "new"},
+  {"id": "SC-debug-78", "requirement": "One owner of input, of children, of writes and of keys", "layer": "ncurses", "test": "tests/test_child_writes.py::test_alt_q_restarts_a_server_that_closed_its_input", "status": "new"},
   {"id": "SC-debug-78", "requirement": "One owner of input, of children, of writes and of keys", "layer": "c-unit", "test": "test_fdloop", "status": "new"},
   {"id": "SC-debug-78", "requirement": "One owner of input, of children, of writes and of keys", "layer": "c-unit", "test": "test_dap", "status": "new"},
   {"id": "SC-debug-57", "requirement": "One owner of input, of children, of writes and of keys", "layer": "ncurses", "test": "tests/test_debugger_ends.py::test_the_editors_exit_ends_the_debugger_and_its_program", "status": "new", "needs": ["gcc"]},

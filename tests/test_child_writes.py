@@ -34,6 +34,9 @@ STUB_LOG = "lsp-stub.log"
 STUB_RELEASE = "lsp-stub.release"
 STOPPED_NOTE = "STOPPED"
 CLOSED_NOTE = "CLOSED"
+STARTED_NOTE = "STARTED"
+HOVER_TEXT = "HOVER-TEXT-OK"
+ASK_FAILED_LINE = "Could not ask the language server."
 RELEASE_LINE = b"go\n"
 NOT_READING_LINE = "the language server is not reading its input"
 INPUT_LOST_LINE = "Language server stopped reading its input"
@@ -55,8 +58,10 @@ def note(text):
 
 with open(os.path.join(here, %(pid)r), "w") as fh:
     fh.write(str(os.getpid()))
+note(%(started)r)
 release_path = os.path.join(here, %(release)r)
-os.mkfifo(release_path)
+if not os.path.exists(release_path):
+    os.mkfifo(release_path)
 release = os.open(release_path, os.O_RDWR | os.O_NONBLOCK)
 
 def answer(rid, result):
@@ -78,6 +83,28 @@ def message():
     return json.loads(inp.read(length)) if length else {}
 
 first = message()
+def serve_until_hover(first):
+    """Answer everything; after the first hover close the input and say so.
+    True when the input was closed, False when the editor ended it first."""
+    answer(first["id"], {"capabilities": {"hoverProvider": True}})
+    while True:
+        msg = message()
+        if msg is None:
+            return False
+        if msg.get("method") == "textDocument/hover":
+            answer(msg["id"], {"contents": {"kind": "plaintext",
+                                            "value": %(hover)r}})
+            os.close(0)
+            note(%(closed)r)
+            return True
+        if "id" in msg and "method" in msg:
+            answer(msg["id"], None)
+
+if mode == "late" and serve_until_hover(first):
+@@STAY@@
+    sys.exit(0)
+if mode == "late":
+    sys.exit(0)
 if mode == "close":
     os.close(0)
     note(%(closed)r)
@@ -149,6 +176,8 @@ def _server_env(tmp_path, mode):
                              "log": STUB_LOG, "pid": STUB_PID,
                              "release": STUB_RELEASE,
                              "stopped": STOPPED_NOTE,
+                             "started": STARTED_NOTE,
+                             "hover": HOVER_TEXT,
                              "closed": CLOSED_NOTE}
     _write_executable(str(bindir / "clangd"),
                       gate.fill_markers(standin, "py"))
@@ -244,6 +273,56 @@ def test_a_language_server_that_closes_its_input_is_reported_and_ended(
                              GONE_S), \
                 "the server (pid %d) should be ended: %s" \
                 % (pid, procinfo.run_state(pid))
+            assert w.alive(), "the editor ended"
+    finally:
+        _end_the_stub(tmp_path)
+
+
+def _starts_seen(tmp_path):
+    return _stub_log(tmp_path).count(STARTED_NOTE)
+
+
+def _ask_hover(w):
+    w.key(ALT_Q, delay=0.4)
+    w.key("h", delay=0.1)
+
+
+# @scenario SC-debug-78
+def test_alt_q_restarts_a_server_that_closed_its_input(tmp_path):
+    """A server answers one hover, then closes its input and stays alive.
+    The next Alt-Q action cannot reach it and says so once; the action
+    after that starts a fresh server instead of saying "Could not ask the
+    language server" again.
+
+    The key that opens the action already reaps a dead session in
+    e_lsp_on_edit, so this row is green on a tree without the reap at the
+    top of e_lsp_ensure.  It guards that reap: with both e_lsp_on_edit
+    reaps made a bare return it still passes, and with the e_lsp_ensure
+    reap removed as well it fails."""
+    try:
+        with WpeSession(str(tmp_path), SMALL_SEED, filename="a.c", wait=1.5,
+                        env_extra=_server_env(tmp_path, "late")) as w:
+            w.key(ALT_Q, delay=0.4)
+            w.key("e", delay=0.1)
+            assert _wait_for(w, lambda: _starts_seen(tmp_path) == 1,
+                             SERVER_START_S), "the server should start"
+            _ask_hover(w)
+            assert _wait_for(w, lambda: CLOSED_NOTE in _stub_log(tmp_path),
+                             SERVER_START_S), \
+                "the server should answer a hover and close its input:\n%s" \
+                % _screen(w)
+            w.key("\033", delay=0.6)
+            _ask_hover(w)
+            assert _wait_for(w, lambda: ASK_FAILED_LINE in _screen(w),
+                             SAID_S), \
+                "the action should say it could not ask:\n%s" % _screen(w)
+            w.key("\r", delay=0.6)
+            _ask_hover(w)
+            assert _wait_for(w, lambda: _starts_seen(tmp_path) == 2,
+                             SERVER_START_S), \
+                "the next action should start a fresh server:\n%s" % _screen(w)
+            assert ASK_FAILED_LINE not in _screen(w), \
+                "no second 'could not ask':\n%s" % _screen(w)
             assert w.alive(), "the editor ended"
     finally:
         _end_the_stub(tmp_path)
