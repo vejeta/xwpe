@@ -629,6 +629,8 @@ ESC = "\033"
 RUN_IT = "\033r"              # Alt-R: Run it, in the box a folder's value asks
 BOX_WAIT = 20                   # seconds a box or a stand-in compiler has to show
 ASK_COMPILE = "startcmd ask debug-compile/Rust"
+ASK_ADAPTER = "startcmd ask adapter/gdb"
+USE_MINE = "\033u"            # Alt-U: Use mine
 FAILED_LINE = "Compilation failed"
 CUT_LINE = "the compiler said more"
 
@@ -985,13 +987,16 @@ def test_esc_ends_a_running_debug_compile_and_nothing_starts_after_it(tmp_path):
 # A Go start from a folder with an outside Exedir is not the compile's business.
 # @scenario SC-program-name-58
 def test_a_go_debug_with_a_folders_exedir_outside_asks_nothing(tmp_path):
-    """P3d's control: it cannot fail under P3c, which does not touch the
-    adapter's plan.  It pins that the adapter plan stays clean for Go when
-    the adapter plan takes the program.  Go's adapter builds its own program, so a folder's Exedir
-    outside the folder gives the debug adapter's plan nothing to ask about
-    (judged clean, no box), with a stand-in dlv that does nothing."""
+    """The control of the adapter's program: the adapter plan holds the
+    program it loads, and Go's is the source folder itself, a path no
+    folder's Exedir chose.  The file lies outside the start folder and the
+    start folder's xwperc sets an Exedir, so a program given the folder's
+    origin would be asked about; it is judged clean, no box (a stand-in dlv
+    that does nothing).  It goes red when the origin is set from Exedir
+    before the compile-first branch."""
     ws = tmp_path / "work"
     ws.mkdir()
+    (tmp_path / "other").mkdir()
     (tmp_path / "elsewhere").mkdir()
     (ws / "xwperc").write_text("[Programming]\nExedir : ../elsewhere\n")
     bindir = tmp_path / "bin"
@@ -1003,8 +1008,8 @@ def test_a_go_debug_with_a_folders_exedir_outside_asks_nothing(tmp_path):
     home.mkdir()
     env = {"PATH": str(bindir) + ":" + os.environ.get("PATH", ""),
            "HOME": str(home), "XWPE_UI_TRACE": str(trace)}
-    with WpeSession(str(ws), "package main\nfunc main() {}\n", filename="main.go",
-                    wait=1.5, env_extra=env) as s:
+    with WpeSession(str(ws), "package main\nfunc main() {}\n",
+                    filename="../other/main.go", wait=1.5, env_extra=env) as s:
         s.key(CTRL_G, "r", delay=0.2)
         assert _until(s, lambda: trace.exists() and "startplan judge adapter/dlv" in
                       trace.read_text(), BOX_WAIT), \
@@ -1014,6 +1019,129 @@ def test_a_go_debug_with_a_folders_exedir_outside_asks_nothing(tmp_path):
     traced = trace.read_text()
     assert "startplan judge adapter/dlv 1" in traced, traced
     assert "startcmd ask" not in traced, traced
+
+
+def _adapter_asked(d):
+    """Did the stand-in gdb adapter get any request?"""
+    from test_signal_save import ADAPTER_LOG
+    return (d.tmp / ADAPTER_LOG).exists()
+
+
+# The adapter loads what the compile wrote: the folder's Exedir is asked about again.
+# @scenario SC-program-name-63
+def test_a_debug_adapter_asks_before_loading_a_program_a_folder_placed_outside(tmp_path):
+    """Folder Exedir ../elsewhere; Run it on the compile's box, then the
+    adapter's box lists the binary the compile wrote as a path the folder put
+    outside.  Esc on it starts no adapter.  The adapter's plan held no
+    program, so it judged clean and loaded the binary with no question."""
+    d = RustDebug(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (d.ws / "xwperc").write_text("[Programming]\nExedir : ../elsewhere\n")
+    with d.session() as s:
+        s.key(CTRL_G, "r", delay=0.2)
+        assert _until(s, lambda: ASK_COMPILE in d.traced(), BOX_WAIT), d.traced()
+        s.key(RUN_IT, delay=1.0)
+        assert _until(s, lambda: ASK_ADAPTER in d.traced(), BOX_WAIT), \
+            d.traced() + _text(s)
+        shown = _text(s)
+        s.key(ESC, delay=0.8)
+        assert _until(s, lambda: "startcmd answer adapter/gdb cancel" in d.traced(),
+                      BOX_WAIT), d.traced()
+        s._drain(1.5)
+        _intact(s, "Esc on the adapter's box")
+    assert "startplan judge debug-compile/Rust 4" in d.traced(), d.traced()
+    assert d.binary_arg() == os.path.realpath(str(elsewhere / "a.dbg")), d.args()
+    assert str(elsewhere) in shown or "a.dbg" in shown, shown
+    assert not _adapter_asked(d), "the adapter ran after Esc"
+
+
+def _adapter_judged_clean_without_a_box(d, what):
+    """Ctrl-G r, then the adapter's plan is judged clean and nothing asked."""
+    with d.session() as s:
+        s.key(CTRL_G, "r", delay=0.2)
+        assert _until(s, lambda: "startplan judge adapter/gdb" in d.traced(), BOX_WAIT), \
+            d.traced() + _text(s)
+        s._drain(1.0)
+        _intact(s, what)
+    assert "startplan judge adapter/gdb 1" in d.traced(), d.traced()
+    assert "startcmd ask" not in d.traced(), d.traced()
+
+
+# An Exedir inside the folder is not asked about again.
+# @scenario SC-program-name-64
+def test_a_debug_adapter_asks_nothing_for_a_program_inside_the_folder(tmp_path):
+    """Exedir sub in the folder's xwperc: the compile and the adapter are
+    judged clean and the adapter loads <folder>/sub/a.dbg with no box."""
+    d = RustDebug(tmp_path)
+    (d.ws / "sub").mkdir()
+    (d.ws / "xwperc").write_text("[Programming]\nExedir : sub\n")
+    _adapter_judged_clean_without_a_box(d, "Ctrl-G r with an Exedir inside")
+
+
+# The user's own Exedir is his, wherever it points.
+# @scenario SC-program-name-66
+def test_a_debug_adapter_asks_nothing_for_a_program_in_the_users_own_exedir(tmp_path):
+    """No folder xwperc, the user's own Exedir ../elsewhere: the adapter
+    loads <elsewhere>/a.dbg with no box."""
+    d = RustDebug(tmp_path)
+    (tmp_path / "elsewhere").mkdir()
+    d.own_config("[Programming]\nExedir : ../elsewhere\n")
+    _adapter_judged_clean_without_a_box(d, "Ctrl-G r with the user's own Exedir")
+
+
+# The adapter's answer is kept for the start folder.
+# @scenario SC-program-name-67
+def test_a_debug_adapters_answer_is_kept_for_the_start_folder(tmp_path):
+    """Folder Exedir ../elsewhere: the first editor asks at the compile and
+    at the adapter and both are answered Run it; a second editor in the same
+    folder compiles and loads the binary with no new question, because the
+    adapter's answer is kept in the start folder's xwperc."""
+    d = RustDebug(tmp_path)
+    (tmp_path / "elsewhere").mkdir()
+    (d.ws / "xwperc").write_text("[Programming]\nExedir : ../elsewhere\n")
+    with d.session() as s:
+        s.key(CTRL_G, "r", delay=0.2)
+        assert _until(s, lambda: ASK_COMPILE in d.traced(), BOX_WAIT), d.traced()
+        s.key(RUN_IT, delay=1.0)
+        assert _until(s, lambda: ASK_ADAPTER in d.traced(), BOX_WAIT), d.traced() + _text(s)
+        s.key(RUN_IT, delay=1.0)
+        assert _until(s, lambda: "startcmd answer adapter/gdb" in d.traced(), BOX_WAIT), \
+            d.traced()
+        s._drain(1.5)
+    first = d.traced().count("startcmd ask ")
+    assert first == 2, d.traced()
+    d.forget_args()
+    with d.session() as s:
+        s.key(CTRL_G, "r", delay=0.2)
+        assert _until(s, lambda: d.traced().count("startplan judge adapter/gdb") >= 2,
+                      BOX_WAIT), d.traced() + _text(s)
+        s._drain(1.5)
+    assert d.traced().count("startcmd ask ") == first, d.traced()
+
+
+# Use mine on the compile's box: the adapter carries the answer that ran.
+# @scenario SC-program-name-65
+def test_a_debug_adapter_follows_the_users_own_exedir_after_use_mine(tmp_path):
+    """Folder Exedir ../elsewhere, the user's own Exedir ../mine; Use mine on
+    the compile's box writes <mine>/a.dbg, and the adapter loads it with no
+    box: the origin is the one of the plan that ran, not the folder's."""
+    d = RustDebug(tmp_path)
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "mine").mkdir()
+    (d.ws / "xwperc").write_text("[Programming]\nExedir : ../elsewhere\n")
+    d.own_config("[Programming]\nExedir : ../mine\n")
+    with d.session() as s:
+        s.key(CTRL_G, "r", delay=0.2)
+        assert _until(s, lambda: ASK_COMPILE in d.traced(), BOX_WAIT), d.traced()
+        s.key(USE_MINE, delay=1.0)
+        assert _until(s, lambda: "startplan judge adapter/gdb" in d.traced(), BOX_WAIT), \
+            d.traced() + _text(s)
+        s._drain(1.0)
+        _intact(s, "Use mine on the debug compile's box")
+    assert d.binary_arg() == os.path.realpath(str(tmp_path / "mine" / "a.dbg")), d.args()
+    assert "startplan judge adapter/gdb 1" in d.traced(), d.traced()
+    assert "startcmd ask adapter/gdb" not in d.traced(), d.traced()
 
 
 # ---- What the build trusts as current: only what this editor built here ----

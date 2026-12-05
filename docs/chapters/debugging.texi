@@ -685,8 +685,11 @@ loaded from.  The binary that Rust is compiled to for a debug session
 (@file{@var{name}.dbg}) is written under @code{Exedir} the same way.  When
 the start folder's @file{xwperc} puts @code{Exedir} outside the folder, a
 box asks first, together with the compiler line the folder names, and
-@key{Esc} compiles nothing.  The compiler's messages go to Messages when the
-compile fails; no file is written for them.
+@key{Esc} compiles nothing.  The debug adapter that then loads the binary
+(gdb or lldb-dap speaking DAP) asks the same way before it starts, listing
+the binary as a path the folder put outside; the answer is remembered for
+that folder.  The compiler's messages go to Messages when the compile fails;
+no file is written for them.
 
 @section Choosing the start symbol
 

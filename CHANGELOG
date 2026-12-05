@@ -28,11 +28,14 @@ Bugs fixed in 1.6.x:
   a start folder names, which an earlier "yes" for the compile line covered
   under another key, is asked about once more in that folder.  The
   compiler's messages no longer pass through a file at all: they come back
-  through a pipe, and Messages shows them when the compile fails.
+  through a pipe, and Messages shows them when the compile fails.  The debug
+  adapter that loads that binary (gdb or lldb-dap) now asks as well before
+  it starts, when the folder's Exedir put the binary outside the folder;
+  it used to load it with no question.
 * A program the editor starts by name (the compiler of F9, make, ar, a
-  debugger) is now found on PATH by the editor's own lookup before it is
-  started, so a PATH entry the system calls too long for a name no longer
-  stops the build: the exec's own search gave up at that entry and the
+  debugger) is now tried in each PATH entry in turn, as the system's own
+  search does, but a PATH entry the system calls too long for a name is
+  passed over.  Before, the exec's own search gave up at that entry and the
   program never ran.
 * When the Wayland compositor goes away, the editor saves what it had applied
   at once and the line "xwpe: connection to the Wayland compositor lost: ..."

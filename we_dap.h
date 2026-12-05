@@ -146,9 +146,12 @@ e_dap_session *e_dap_open_tcp(const char *host, int port, const char *program,
  * plan the user answered for (we_startplan.h), whose words the adapter is
  * started with, or NULL, and then nothing starts.  The editor sets it (gdb
  * and lldb-dap read a start-up file from the folder they run in); a test
- * may leave it unset, and the command then runs as given. */
+ * may leave it unset, and the command then runs as given.  @program is the
+ * program the session debugs, the one its launch request names, so the
+ * plan holds the path the adapter is given (NULL when the session has none). */
 struct WpeStartPlan;
-typedef struct WpeStartPlan *(*e_dap_plan_fn)(char *const argv[], const char *cwd);
+typedef struct WpeStartPlan *(*e_dap_plan_fn)(char *const argv[], const char *cwd,
+                                              const char *program);
 void e_dap_set_planner(e_dap_plan_fn fn);
 e_dap_session *e_dap_start(char *const argv[], const char *program,
                            const char *entry_func, const char *cwd,

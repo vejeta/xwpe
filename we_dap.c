@@ -1982,18 +1982,20 @@ void e_dap_set_planner(e_dap_plan_fn fn)
 
 /**
  * dap_plan_of - The answered start plan of an adapter's command line.
- * @argv: the command; @cwd: its directory.
+ * @argv: the command; @cwd: its directory; @program: what it debugs.
  *
- * The editor's planner lists what the adapter reads from its folder and
- * asks; with no planner (a C test) the test's command runs as given.
+ * The editor's planner lists what the adapter reads from its folder and the
+ * program it loads, and asks; with no planner (a C test) the test's command
+ * runs as given.
  * Return: the plan (freed by the caller), or NULL when nothing may start.
  */
-static WpeStartPlan *dap_plan_of(char *const argv[], const char *cwd)
+static WpeStartPlan *dap_plan_of(char *const argv[], const char *cwd,
+                                 const char *program)
 {
  WpeStartPlan *plan;
 
  if (dap_planner)
-  return dap_planner(argv, cwd);
+  return dap_planner(argv, cwd, program);
  plan = wpe_startplan_fixed(WPE_START_DEBUG_ADAPTER, argv[0], argv);
  if (plan && cwd)
   wpe_startplan_set_cwd(plan, cwd);
@@ -2026,7 +2028,7 @@ static void dap_adapter_io(WpeStartIo *io)
 static int dap_adapter_start(e_dap_session *s, char *const argv[], const char *cwd,
                              const WpeStartIo *io)
 {
- WpeStartPlan *plan = dap_plan_of(argv, cwd);
+ WpeStartPlan *plan = dap_plan_of(argv, cwd, s->program);
  int rc = -1;
 
  if (plan && wpe_startplan_running(plan))

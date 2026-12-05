@@ -10581,14 +10581,55 @@ static const char *e_d_dap_row_program(const char *program)
 }
 
 /**
+ * e_d_dap_set_program_origin - Say whose the program the adapter loads is.
+ * @lang: the language of the session.
+ *
+ * A compile-first language loads the binary its compile wrote, and the
+ * origin is the one of the plan that compile ran under (the folder's
+ * Exedir, or the user's own after "Use mine"), so the adapter carries the
+ * same answer as the compile.  A language whose adapter builds its own
+ * program (Go, Scala) loads a path no folder's value chose: the user's.
+ */
+static void e_d_dap_set_program_origin(const e_d_dap_lang *lang)
+{
+ e_d_prog_origin = WPE_FROM_USER;
+ if (lang->compile)
+  e_d_prog_origin = e_d_compile.names.binary_from;
+}
+
+/**
+ * e_d_dap_plan_file - Name the folder file a debug adapter's answer is kept
+ * for.
+ * @p: the plan.
+ *
+ * The start folder's xwperc when it placed the program the adapter loads, so
+ * the answer is remembered for that folder; else the start-up file the
+ * adapter's working folder holds, as before.
+ */
+static void e_d_dap_plan_file(WpeStartPlan *p)
+{
+ const WpeStartPath *reads = e_d_plan_reads_first(p);
+
+ if (e_d_prog_origin == WPE_FROM_FOLDER && e_opt_start_folder())
+  wpe_startplan_set_file(p, E_STARTCMD_XWPERC, e_opt_start_folder());
+ else if (reads && p->cwd)
+  wpe_startplan_set_file(p, reads->path, p->cwd);
+}
+
+/**
  * e_d_dap_plan_make - The plan of a debug adapter's start.
- * @argv: its command line, the editor's; @cwd: the program's folder.
+ * @argv: its command line, the editor's; @cwd: the program's folder;
+ * @program: the program the adapter loads, or NULL.
+ *
+ * The program is a path of the plan with the origin of the value that placed
+ * it, so one a folder's Exedir put outside that folder is asked about before
+ * the adapter loads it, as the debugger's own start asks.
  * Return: the plan, or NULL out of memory.
  */
-static WpeStartPlan *e_d_dap_plan_make(char *const argv[], const char *cwd)
+static WpeStartPlan *e_d_dap_plan_make(char *const argv[], const char *cwd,
+                                       const char *program)
 {
  const char *tool = e_d_dap_tool(argv[0]);
- const WpeStartPath *reads;
  WpeStartPlan *p = wpe_startplan_new(WPE_START_DEBUG_ADAPTER, tool);
  int i;
 
@@ -10599,9 +10640,11 @@ static WpeStartPlan *e_d_dap_plan_make(char *const argv[], const char *cwd)
  wpe_startplan_word(p, argv[0], WPE_WORD_PROGRAM, WPE_FROM_USER, NULL);
  for (i = 1; argv[i]; i++)
   wpe_startplan_word(p, argv[i], WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL);
+ if (program && program[0])
+  wpe_startplan_path(p, program, WPE_PATH_INPUT, e_d_prog_origin, E_D_PLAN_SOURCE_PROG,
+                     NULL);
  wpe_startplan_tool_reads(p, tool);
- if ((reads = e_d_plan_reads_first(p)) != NULL && p->cwd)
-  wpe_startplan_set_file(p, reads->path, p->cwd);
+ e_d_dap_plan_file(p);
  p->honest = 1;
  return(p);
 }
@@ -10609,7 +10652,8 @@ static WpeStartPlan *e_d_dap_plan_make(char *const argv[], const char *cwd)
 /**
  * e_d_dap_plan - Plan an adapter's start, and ask when it runs a start-up
  * file the program's folder holds (we_dap.c calls it).
- * @argv: the adapter's command line; @cwd: where it runs.
+ * @argv: the adapter's command line; @cwd: where it runs; @program: what it
+ * loads.
  *
  * gdb speaking DAP reads ./.gdbinit as gdb does, and lldb-dap ./.lldbinit:
  * a folder holding one is shown first.  dlv reads nothing from its folder,
@@ -10618,11 +10662,12 @@ static WpeStartPlan *e_d_dap_plan_make(char *const argv[], const char *cwd)
  * their "Use mine".
  * Return: the plan answered for (we_dap.c frees it), or NULL to start nothing.
  */
-static WpeStartPlan *e_d_dap_plan(char *const argv[], const char *cwd)
+static WpeStartPlan *e_d_dap_plan(char *const argv[], const char *cwd,
+                                  const char *program)
 {
  char what[E_D_PLAN_WHAT_MAX];
  E_STARTPLAN_SHOW show;
- WpeStartPlan *p = e_d_dap_plan_make(argv, cwd);
+ WpeStartPlan *p = e_d_dap_plan_make(argv, cwd, program);
  char *shown;
  int verdict;
 
@@ -11371,6 +11416,7 @@ static int e_d_dap_start(FENSTER *f)
  }
  else
   program = dir;
+ e_d_dap_set_program_origin(lang);
  if (lang->bsp)
  {
   /* JVM/Scala: drive the BSP bootstrap (Bloop via scala-cli) to get a DAP

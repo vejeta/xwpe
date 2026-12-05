@@ -1446,7 +1446,9 @@ The compiler's messages for a debug session come back through a pipe and
 are shown in Messages when the compile fails.  No file is written for them:
 the original wrote @file{@var{program}.dbgerr} beside the source, so a file of
 that name was overwritten and removed.  The binary of that compile is
-written under @code{Exedir}, where F9 writes a program.
+written under @code{Exedir}, where F9 writes a program, and the debug
+adapter that loads it asks first when a folder's @code{Exedir} put it outside
+that folder, as the debugger's own start does.
 @end table
 
 @section The file manager's Copy, Move, Link and Remove
