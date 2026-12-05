@@ -21,7 +21,6 @@
 #include "we_rundir.h"
 #include "we_fdloop.h"
 #include "we_helpbuf.h"
-#include <ftw.h>
 #ifdef UNIX
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -101,51 +100,6 @@ int e_saveall(FENSTER *f)
  return(ret);
 }
 
-/** The most directories nftw holds open while it walks the temp folder. */
-#define E_TMP_WALK_FDS 16
-
-/** e_tmp_remove_entry - nftw's callback: remove one entry, links as links. */
-static int e_tmp_remove_entry(const char *path, const struct stat *sb,
-                              int type, struct FTW *ftw)
-{
- (void)sb;
- (void)type;
- (void)ftw;
- remove(path);
- return(0);
-}
-
-/**
- * e_tmp_remove - Remove the editor's temp folder and what is in it, when
- * the editor ends.
- * @dir: the folder the editor made at start-up.
- *
- * Needs no shell, and the editor's exit stays as fast as the folder is
- * small.  A link inside it is removed as a link: nothing it points at,
- * inside or outside the folder, is touched.
- */
-static void e_tmp_remove(const char *dir)
-{
- if (!dir || !dir[0])
-  return;
- nftw(dir, e_tmp_remove_entry, E_TMP_WALK_FDS, FTW_DEPTH | FTW_PHYS);
-}
-
-/**
- * e_tmp_remove_run_folder - Remove the folder the editor made at its start,
- * under the name its owner (we_rundir.c) gave it.
- *
- * The user's temporary files go with the editor when it is quit by the
- * menu or the key.
- */
-static void e_tmp_remove_run_folder(void)
-{
- char dir[WPE_PATH_SIZE];
-
- if (wpe_run_dir(dir, sizeof dir) == 0)
-  e_tmp_remove(dir);
-}
-
 /*	terminate edit session */
 int e_quit(FENSTER *f)
 {
@@ -171,10 +125,6 @@ int e_quit(FENSTER *f)
 #ifdef UNIX
  if (WpeQuitWastebasket(cn->f[0]))
   return(0);
-#ifdef WPE_AI
- wpe_contain_rooms_drop_all();     /* the private copies of the assistant's git go first: the walk below cannot enter what the kernel closed */
-#endif
- e_tmp_remove_run_folder();
 #endif
  wpe_rowfind_release();
 #if  MOUSE

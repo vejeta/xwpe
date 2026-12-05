@@ -1142,7 +1142,11 @@ the sticky bit.  Otherwise it is made below @file{/tmp}, with the editor
 starting as before, and the trace says why.  The reason: a user who points @env{TMPDIR} elsewhere (a
 disk with room, a folder of their own) expects the editor's scratch files
 there, and a place that others could rename a folder into is not a place to
-run a script from.
+run a script from.  The original removed the folder only when you quit
+by the menu or the key; it is now removed as well when a signal or a lost
+display ends the editor, and after the debugger and the other helpers have
+been ended.  The reason: a closed terminal window or a @command{kill} left
+a folder in @file{/tmp} every time.
 @end table
 
 @section Project lists

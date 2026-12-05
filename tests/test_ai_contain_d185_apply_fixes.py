@@ -17,6 +17,7 @@ import platform
 import shutil
 
 import pytest
+import gui_owner
 import wpe_driver
 from wpe_driver import WpeSession, wait_until
 from contain_support import must_have_sandbox
@@ -53,6 +54,7 @@ def _under_gdb(tmp_path, monkeypatch, cmds_text):
     """Start the row's editor under gdb with @cmds_text (the binary keeps its name wpe)."""
     if not shutil.which("gdb"):
         pytest.skip("no gdb")
+    gui_owner.current().editors_ended_by_a_tool()   # gdb kills or ends the editor: no end of its own runs
     real = os.path.abspath(wpe_driver.WPE_BIN)
     wrap = tmp_path / "wrap"
     wrap.mkdir()

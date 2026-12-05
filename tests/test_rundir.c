@@ -31,6 +31,7 @@
 #include "../we_path.h"
 #include "../we_places.h"
 #include "../we_rundir.h"
+#include "../we_write.h"
 
 #define LEAF_PREFIX      "xwpe_"
 #define RUN_MODE         0700
@@ -57,6 +58,24 @@ void wpe_ui_trace(const char *fmt, ...)
 	vsnprintf(said + used, sizeof said - used, fmt, ap);
 	va_end(ap);
 	strncat(said, "\n", sizeof said - strlen(said) - 1);
+}
+
+/* The write owner is linked only so that the row for the sandbox's exit
+   handler can ask it for a folder of the run after the end; the editor's side
+   it calls for windows and messages is never reached by that row. */
+void (*WpeMouseChangeShape)(int s) = NULL;
+void (*WpeMouseRestoreShape)(void) = NULL;
+int e_emergency_save_running(void) { return 0; }
+void e_switch_window(int num, void *f) { (void)num; (void)f; }
+void e_status_say_until_key(void *f, const char *t) { (void)f; (void)t; }
+int e_message(int sw, char *s, void *f) { (void)sw; (void)s; (void)f; return 0; }
+void e_eol_nul_sentence(int count, char *buf, size_t size) { (void)count; (void)buf; (void)size; }
+char *e_mkfilename(char *dr, char *fn) { (void)dr; (void)fn; return NULL; }
+char *e_bakfilename(char *s) { (void)s; return NULL; }
+int e_eol_write(FILE *fp, void *b, int ya, int xa, int ye, int xe, int keep_final)
+{
+	(void)fp; (void)b; (void)ya; (void)xa; (void)ye; (void)xe; (void)keep_final;
+	return 0;
 }
 
 /* The debug folders' owner is not linked: it only learns where its folders go. */
@@ -413,8 +432,118 @@ static void test_the_folder_is_made_below_tmpdir_and_named(void)
 	chk("the expected path is joined", test_path_join(want, sizeof want, run, "we_sys"), 0);
 	chk_str("below the folder", path, want);
 	chk("a path that does not fit is refused", wpe_run_path(path, 8, "we_sys"), -1);
-	rmdir(run);
+	wpe_run_folder_end();
 	rmdir(made);
+}
+
+/** begin_below_root - Make the run folder below a fresh folder of the test.
+ * @name: the fresh folder's name; @run: receives the run folder's path.
+ * Return: 0, or -1 (and a failure counted) when the folder could not be made. */
+static int begin_below_root(const char *name, char *run, size_t n)
+{
+	char made[TEST_DIR_PATH_SIZE];
+
+	if (make_sub(made, sizeof made, name, OWNER_ONLY) != 0)
+		return -1;
+	setenv("TMPDIR", made, 1);
+	if (wpe_run_folder_begin() != 0 || wpe_run_dir(run, n) != 0) {
+		chk("the folder is made for the end rows", -1, 0);
+		return -1;
+	}
+	return 0;
+}
+
+/** put_in_folder - Make a file, or a folder with no permission, below @dir. */
+static void put_in_folder(const char *dir, const char *leaf, int as_locked_folder)
+{
+	char path[WPE_PATH_SIZE];
+	int fd;
+
+	if (test_path_join(path, sizeof path, dir, leaf) != 0)
+		return;
+	if (as_locked_folder) {
+		mkdir(path, 0);
+		return;
+	}
+	fd = open(path, O_WRONLY | O_CREAT, 0600);
+	if (fd >= 0)
+		close(fd);
+}
+
+/* @scenario SC-run-folder-24 */
+static void test_the_end_removes_the_folder_with_what_a_command_left_in_it(void)
+{
+	char run[WPE_PATH_SIZE], below[WPE_PATH_SIZE], path[WPE_PATH_SIZE];
+	struct stat st;
+
+	if (begin_below_root("end-all", run, sizeof run) != 0)
+		return;
+	put_in_folder(run, "we_sys", 0);
+	put_in_folder(run, "overlay-work", 1);
+	if (test_path_join(below, sizeof below, run, "rooms") == 0 && mkdir(below, OWNER_ONLY) == 0)
+		put_in_folder(below, "r.1", 0);
+	wpe_run_folder_end();
+	chk("the folder and all that was in it are gone", lstat(run, &st) == 0, 0);
+	chk("the name is cleared", wpe_run_dir(path, sizeof path), -1);
+	chk("so a path inside it is refused", wpe_run_path(path, sizeof path, "we_sys"), -1);
+	chk("and nobody is the maker", (long)wpe_run_folder_maker(), 0);
+	chk("the owner of the editor's own folders cannot make one after the end (the exit handler of the sandbox runs here)",
+	    wpe_own_dir(WPE_OWN_RUN, "rooms", WPE_OWN_MAKE, &(WpeOwnDir){{0}}, &(WpeWriteOutcome){0}), -1);
+	wpe_run_folder_end();
+	chk("a second end changes nothing", lstat(run, &st) == 0, 0);
+}
+
+/* @scenario SC-run-folder-25 */
+static void test_a_forked_child_never_removes_its_parents_folder(void)
+{
+	char run[WPE_PATH_SIZE];
+	struct stat st;
+	pid_t pid;
+	int status = 0;
+
+	if (begin_below_root("end-child", run, sizeof run) != 0)
+		return;
+	pid = fork();
+	if (pid == 0) {
+		wpe_run_folder_end();
+		wpe_run_folder_end_from_handler();
+		_exit(0);
+	}
+	if (pid < 0 || waitpid(pid, &status, 0) != pid) {
+		chk("the child ran", -1, 0);
+		return;
+	}
+	chk("the folder is still there after the child's end", lstat(run, &st), 0);
+	wpe_run_folder_end();
+	chk("the maker's end removes it", lstat(run, &st) == 0, 0);
+}
+
+/* @scenario SC-run-folder-26 */
+static void test_the_handler_form_removes_an_empty_folder_and_leaves_a_full_one(void)
+{
+	char run[WPE_PATH_SIZE];
+	struct stat st;
+
+	if (begin_below_root("end-handler-empty", run, sizeof run) != 0)
+		return;
+	wpe_run_folder_end_from_handler();
+	chk("an empty folder is removed", lstat(run, &st) == 0, 0);
+	wpe_run_folder_end();
+	if (begin_below_root("end-handler-full", run, sizeof run) != 0)
+		return;
+	put_in_folder(run, "left", 0);
+	wpe_run_folder_end_from_handler();
+	chk("a folder with a file in it is left for the sweep", lstat(run, &st), 0);
+	wpe_run_folder_end();
+	chk("the orderly end removes it", lstat(run, &st) == 0, 0);
+}
+
+/* @scenario SC-run-folder-27 */
+static void test_the_handler_form_before_the_begin_does_nothing(void)
+{
+	wpe_run_folder_end_from_handler();
+	wpe_run_folder_end();
+	chk("no folder was made, nobody is the maker", (long)wpe_run_folder_maker(), 0);
 }
 
 /* @scenario SC-run-folder-20 */
@@ -431,7 +560,7 @@ static void test_a_tmpdir_that_cannot_hold_it_falls_back_and_says_so(void)
 	chk_true("below /tmp", strncmp(run, "/tmp/" LEAF_PREFIX, strlen("/tmp/" LEAF_PREFIX)) == 0);
 	chk_true("and the trace says the TMPDIR was refused, and why, without its path",
 	        strstr(said, "TMPDIR refused (No such file or directory), using /tmp") != NULL);
-	rmdir(run);
+	wpe_run_folder_end();
 }
 
 /* @scenario SC-run-folder-23 */
@@ -630,7 +759,7 @@ static void test_a_safe_tmpdir_too_deep_for_the_folder_falls_back_and_says_so(vo
 	chk("with a folder", wpe_run_dir(run, sizeof run), 0);
 	chk_true("below /tmp, as its name does not fit below the deep one", strncmp(run, "/tmp/" LEAF_PREFIX, strlen("/tmp/" LEAF_PREFIX)) == 0);
 	chk_true("and the trace says the base could not hold it", strstr(said, "cannot hold it") != NULL);
-	rmdir(run);
+	wpe_run_folder_end();
 	remove_deep(leaf, stop);
 }
 
@@ -665,7 +794,11 @@ int main(void)
 	test_the_base_without_a_usable_tmpdir_is_tmp();
 	test_a_tmpdir_that_is_too_long_is_refused();
 	test_a_run_that_made_no_folder_has_no_path();
+	test_the_handler_form_before_the_begin_does_nothing();
 	run_rows_that_need_a_safe_chain();
+	test_the_end_removes_the_folder_with_what_a_command_left_in_it();
+	test_a_forked_child_never_removes_its_parents_folder();
+	test_the_handler_form_removes_an_empty_folder_and_leaves_a_full_one();
 	test_a_tmpdir_that_is_a_file_is_refused();
 	test_a_tmpdir_owned_by_nobody_in_a_user_namespace_is_refused();
 	test_a_tmpdir_that_cannot_hold_it_falls_back_and_says_so();

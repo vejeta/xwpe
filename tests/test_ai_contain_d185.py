@@ -275,6 +275,57 @@ def test_l_nothing_is_left_after_a_quit(tmp_path):
     assert not stands, "the run folder stands after the editor ended: %s" % run_folder
 
 
+# A hook that is still running, and writing into its private copy below the run folder, when the editor
+# ends.  The rows using it guard that the folder is gone afterwards and that no "could not be removed"
+# line is printed.  That the folder goes after the teardown is guarded by check-session-end.sh (C9).
+HOOK_WRITES_ON = ("#!/bin/sh\ntouch \"$(git rev-parse --git-dir)/hook-started\"\n"
+                  "n=0\nwhile :; do n=$((n+1)); mkdir -p \"spin/$n\" && : > \"spin/$n/f\"; done\n")
+STAYED_SENTENCE = b"temporary folder could not be removed"
+END_DEADLINE_S = 30
+
+
+def _end_while_a_hook_runs(tmp_path, end):
+    """Start the hooks of `c` with a hook that is still running, end the editor with @end(session), and
+    return (the run folder's path, what the editor printed) once the editor is gone."""
+    ws = tmp_path / "ws"
+    _hooks(ws, {"pre-commit": HOOK_WRITES_ON})
+    env, trace = _env(tmp_path, [RUN_EDIT])
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
+        _open_review(s, trace, "run it", 1)
+        s.key("c", delay=1.2)
+        s.key("\r", delay=1.2)
+        wait_until(s, lambda: bool(_room_journals(tmp_path)[0]), 60, what="the hooks' room journal")
+        journals, _folder = _room_journals(tmp_path)
+        room = _room_path_in(journals[0])
+        assert room and os.path.isdir(room), "the hook's room is not there: %r" % room
+        run_folder = os.path.dirname(os.path.dirname(room))
+        end(s)
+        wait_until(s, lambda: s.exit_code() is not None, END_DEADLINE_S, what="the editor to end")
+        printed = bytes(s.raw)
+    return run_folder, printed
+
+
+def _no_run_folder_after(tmp_path, end):
+    run_folder, printed = _end_while_a_hook_runs(tmp_path, end)
+    stands = os.path.exists(run_folder)
+    if stands:
+        _remove_by_exact_path(run_folder)
+    assert not stands, "the run folder stands after the editor ended while a hook ran: %s" % run_folder
+    assert STAYED_SENTENCE not in printed, "the editor said something of the folder stayed:\n" + printed[-400:].decode(errors="replace")
+
+
+# @scenario SC-run-folder-08
+def test_l_a_signal_end_with_a_hook_running_removes_the_run_folder(tmp_path):
+    """The run folder is gone after a SIGTERM that arrives while a hook still runs, and the editor says
+    nothing of a folder that stayed.  The order (folder last) is guarded by check-session-end.sh C9."""
+    _no_run_folder_after(tmp_path, lambda s: os.kill(s.proc.pid, signal.SIGTERM))
+
+
+# @scenario SC-run-folder-08
+def test_l_a_quit_with_a_hook_running_removes_the_run_folder(tmp_path):
+    _no_run_folder_after(tmp_path, lambda s: s.key(QUIT_KEYS, delay=1.0))
+
+
 def _journal_folder(tmp_path):
     return tmp_path / "state" / "xwpe" / "ai-watch"
 

@@ -53,6 +53,7 @@ we_treedrop.c|r24a:tree_own_bits|1|keep|the device of the open folder, compared 
 we_treedrop.c|r24a:tree_entry|1|keep|compares the device of an entry with the walk's, so the walk never leaves the folder's file system
 we_treedrop.c|r24a:tree_open_child|1|keep|the device of a folder just opened, compared with the walk's: a mount inside the tree is never entered
 we_contain.c|r24a:contain_room_rec_new|2|keep|the room's identity taken when it is made, compared by the drop with the folder at its name; kept with the record the editor holds for the room's whole life
+we_treedrop.c|r24a:wpe_tree_identity|2|keep|the device and inode of the folder just made, taken with no link followed, kept for the walk that removes it at the editor's end
 we_treedrop.c|r24a:wpe_tree_drop|2|keep|the folder at the name, opened without following a link, compared with the identity the editor took when it made it
 we_treedrop.c|r8:tree_open_up|1|keep|gives the user back the bits of a folder of the user's own that the walk may not enter, by its name below the parent's descriptor, never through a link
 we_treedrop.c|r8:tree_own_bits|1|keep|gives the user back the bits of a folder of the user's own that the walk has open, through its descriptor: a read-only folder of a hook's copy does not keep the copy
@@ -113,7 +114,7 @@ we_debug.c|r8:e_d_quit_state|5|keep|the debugger's own pipes and scripts
 we_debug.c|r8:e_d_script_write|1|keep|the script handed to the debugger
 we_debug.c|r8:e_d_start_in_script|1|keep|the script handed to the debugger
 we_fl_fkt.c|r8:e_mkdir_path|1|keep|the folders of an unpacked help archive
-we_fl_fkt.c|r8:e_tmp_remove_entry|1|keep|the editor's own temporary folder
+we_rundir.c|r8:wpe_run_folder_end_from_handler|1|keep|takes away the editor's own temporary folder when it is empty, from a signal handler: no text of the user's is touched
 we_fl_fkt.c|r8:e_unpack_to_file|1|keep|the editor's own help archive
 we_fl_unix.c|r8:e_ed_man|5|keep|the temporary output of the man command
 we_fl_unix.c|r8:e_man_give_up|2|keep|the temporary output of the man command

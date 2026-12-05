@@ -658,12 +658,112 @@ c8_object_scan() {
     echo "C8: canary: we_fdloop.o is not among the objects (an empty object list)"
 }
 
-# The allow file: no clause of this pass reads one, so a line is refused.
+# The C9 facts of one source file (the text of the program is in front of
+# AWK_COMMON and the blanker): one line per fact, printed for the shell to
+# judge.  "exits FILE N": how many exit, _exit or _Exit calls the file has.
+# "end FILE FN LINE" and "handler FILE FN": a call of wpe_run_folder_end and
+# of wpe_run_folder_end_from_handler.  "teardown FILE FN LINE": a call of
+# e_exit_teardown.  "handlercall NAME": a call other than rmdir or getpid
+# inside wpe_run_folder_end_from_handler (we_rundir.c).
+C9_AWK='
+BEGIN { blank_incom = 0; fn = ""; exits = 0 }
+{
+  line = blank_c($0, 0)
+  if (is_header(line)) fn = header_name(line)
+  scan_calls(line, "exit");  n = call_n
+  scan_calls(line, "_exit"); n += call_n
+  scan_calls(line, "_Exit"); n += call_n
+  exits += n
+  if (base_name != "we_rundir.c") {
+    scan_calls(line, "wpe_run_folder_end")
+    if (call_n > 0) print "end " base_name " " fn " " FNR
+    scan_calls(line, "wpe_run_folder_end_from_handler")
+    if (call_n > 0) print "handler " base_name " " fn
+    scan_calls(line, "e_exit_teardown")
+    if (call_n > 0) print "teardown " base_name " " fn " " FNR
+  } else if (fn == "wpe_run_folder_end_from_handler") {
+    rest = line
+    while (match(rest, /[A-Za-z_][A-Za-z0-9_]*[ \t]*\(/)) {
+      nm = substr(rest, RSTART, RLENGTH); sub(/[ \t]*\(/, "", nm)
+      if (nm != "wpe_run_folder_end_from_handler" && nm != "rmdir" && nm != "getpid" && nm != "if")
+        print "handlercall " nm
+      rest = substr(rest, RSTART + RLENGTH)
+    }
+  }
+}
+END { print "exits " base_name " " exits }
+'
+
+# The functions of we_unix.c that run in a signal handler or in a display
+# library's error handler, and end the editor without the orderly end: each
+# must take away an empty run folder.
+C9_HANDLER_ENDS="WpeSignalUnknown wpe_end_now e_display_lost e_display_lost_exit"
+
+# The C9 allow lines of $ALLOW: FILE COUNT, one per line.
+c9_allowed() { awk -F'|' '$1 == "C9" { print $2, $3 }' "${C9_ALLOW:-$ALLOW}"; }
+
+# C9, the run folder's end.  c9_scan DIR prints one line per offender:
+#  (a) wpe_run_folder_end is called once in the product sources, in
+#      e_exit_session of we_unix.c, after its call of e_exit_teardown;
+#  (b) wpe_run_folder_end_from_handler is called in each function of
+#      C9_HANDLER_ENDS and nowhere else, and calls only rmdir and getpid;
+#  (c) every exit, _exit or _Exit call of the editor's C files is counted per
+#      file in the allow file (C9|file|count|reason|revisit): a file with
+#      more is an offender, a file with fewer has a stale line.  A new way
+#      out of the editor must either be in the table of the handler ends or
+#      be named here with its reason.
+c9_scan() {
+  dir=$1
+  facts=$WORK/c9.facts
+  : > "$facts"
+  for need in we_unix.c we_rundir.c; do
+    [ -f "$dir/$need" ] || { echo "C9: $need not found under $dir (the scan is blind)"; return; }
+  done
+  grep -q 'wpe_run_folder_end_from_handler' "$dir/we_rundir.c" ||
+    echo "C9: wpe_run_folder_end_from_handler is not in we_rundir.c (the scan is blind)"
+  for path in "$dir"/*.c; do
+    [ -f "$path" ] || continue
+    awk -v base_name="$(basename "$path")" "$BLANK_C$AWK_COMMON$C9_AWK" "$path" >> "$facts"
+  done
+  ends=$(grep -c '^end ' "$facts")
+  [ "$ends" -eq 1 ] || echo "C9: wpe_run_folder_end is called $ends times (once, in e_exit_session)"
+  grep -q '^end we_unix.c e_exit_session ' "$facts" ||
+    echo "C9: wpe_run_folder_end is not called in e_exit_session of we_unix.c"
+  end_line=$(awk '$1 == "end" && $3 == "e_exit_session" { print $4 }' "$facts" | head -1)
+  tear_line=$(awk '$1 == "teardown" && $3 == "e_exit_session" { print $4 }' "$facts" | head -1)
+  if [ -n "$end_line" ]; then
+    if [ -z "$tear_line" ] || [ "$end_line" -le "$tear_line" ]; then
+      echo "C9: wpe_run_folder_end is not after e_exit_teardown in e_exit_session: the teardown still writes below the folder"
+    fi
+  fi
+  for fn in $C9_HANDLER_ENDS; do
+    grep -q "^handler we_unix.c $fn\$" "$facts" ||
+      echo "C9: $fn does not call wpe_run_folder_end_from_handler"
+  done
+  awk -v ok="$C9_HANDLER_ENDS" 'BEGIN { n = split(ok, a, " "); for (i = 1; i <= n; i++) good[a[i]] = 1 }
+    $1 == "handler" && !($2 == "we_unix.c" && ($3 in good)) {
+      print "C9: " $3 " in " $2 " calls wpe_run_folder_end_from_handler: only the handler ends of we_unix.c may" }' "$facts"
+  awk '$1 == "handlercall" { print "C9: wpe_run_folder_end_from_handler calls " $2 ": only rmdir and getpid are safe in a handler" }' "$facts"
+  c9_allowed > "$WORK/c9.allow"
+  awk -v allowfile="$WORK/c9.allow" 'FILENAME == allowfile { allowed[$1] = $2; next }
+       $1 == "exits" {
+         seen[$2] = 1
+         if ($3 > 0 && !($2 in allowed)) print "C9: " $2 " has " $3 " exit call(s) and no C9 line in the allow file"
+         else if ($3 > allowed[$2]) print "C9: " $2 " has " $3 " exit call(s), the allow file says " allowed[$2] ": a new way out of the editor"
+         else if ($2 in allowed && $3 < allowed[$2]) print "C9: the allow line of " $2 " says " allowed[$2] " and the file has " $3 ": lower it (stale line)"
+       }
+       END { for (f in allowed) if (!(f in seen)) print "C9: the allow line of " f " names a file that is not scanned (stale line)" }' \
+    "$WORK/c9.allow" "$facts"
+}
+
+# The allow file: lines read by C9 (C9|file|count|reason|revisit); a line of
+# another clause, or one that is not whole, is refused.
 check_allow() {
   [ -f "$ALLOW" ] || { problem "no allow file at $ALLOW"; return; }
   awk -F'|' '
     /^#/ || /^[ \t]*$/ { next }
-    { print "check-session-end: allow line " NR " is not read by any clause yet: " $0; bad = 1 }
+    $1 == "C9" && NF == 5 && $2 ~ /^[A-Za-z0-9_.-]+\.c$/ && $3 ~ /^[0-9]+$/ && $4 != "" && $5 != "" { next }
+    { print "check-session-end: allow line " NR " is not read by any clause or is not whole: " $0; bad = 1 }
     END { exit bad }' "$ALLOW" >> "$WORK/problems" || :
 }
 
@@ -1230,6 +1330,7 @@ selftest() {
   selftest_c6
   selftest_c8_source
   selftest_c8_objects
+  selftest_c9
 }
 
 # The C6 canaries: the clean loop passes; each bypass is named.
@@ -1382,6 +1483,123 @@ selftest_c8_objects() {
     problem "canary C8 missing-object: not named (the clause is blind)"
 }
 
+# ---- the fixtures of C9 ----------------------------------------------------
+
+# emit_c9_unix [swapped|nohandler] - a we_unix.c with the functions C9 reads.
+# "swapped" ends the run folder before the teardown; "nohandler" leaves
+# wpe_end_now without its handler end.
+emit_c9_unix() {
+  variant=${1:-clean}
+  echo 'void WpeSignalUnknown(int sig)'
+  echo '{'
+  echo ' wpe_run_folder_end_from_handler();'
+  echo ' /*PLANT:signal*/'
+  echo '}'
+  echo 'static void wpe_end_now(int sig)'
+  echo '{'
+  [ "$variant" = nohandler ] || echo ' wpe_run_folder_end_from_handler();'
+  echo '}'
+  echo 'void e_display_lost(const char *what, const char *why)'
+  echo '{'
+  echo ' wpe_run_folder_end_from_handler();'
+  echo ' exit(1);'
+  echo '}'
+  echo 'void e_display_lost_exit(void)'
+  echo '{'
+  echo ' wpe_run_folder_end_from_handler();'
+  echo ' exit(1);'
+  echo '}'
+  echo 'static void e_exit_session(int keep_work)'
+  echo '{'
+  if [ "$variant" = swapped ]; then
+    echo ' wpe_run_folder_end();'
+    echo ' e_exit_teardown();'
+  else
+    echo ' e_exit_teardown();'
+    echo ' wpe_run_folder_end();'
+  fi
+  echo '}'
+  echo 'void e_exit(int n)'
+  echo '{'
+  echo ' /*PLANT:exit*/'
+  echo ' exit(n);'
+  echo '}'
+}
+
+emit_c9_rundir() {
+  echo 'void wpe_run_folder_end(void)'
+  echo '{'
+  echo '}'
+  echo 'void wpe_run_folder_end_from_handler(void)'
+  echo '{'
+  echo ' if (getpid() != 1)'
+  echo '  return;'
+  echo ' rmdir(path);'
+  echo ' /*PLANT:body*/'
+  echo '}'
+}
+
+emit_c9_other() {
+  echo 'void other_function(void)'
+  echo '{'
+  echo ' /*PLANT:other*/'
+  echo '}'
+}
+
+# c9_fixture_tree DIR [VARIANT] - the clean fixture files in DIR.
+c9_fixture_tree() {
+  rm -rf "$1"; mkdir -p "$1"
+  emit_c9_unix "$2" > "$1/we_unix.c"
+  emit_c9_rundir > "$1/we_rundir.c"
+  emit_c9_other > "$1/we_other.c"
+}
+
+# c9_canary NAME MARKER TEXT WORD [ALLOW-COUNT] - the clean tree with the
+# marker replaced by TEXT must be named by C9 with WORD.  The allow file
+# says what the clean tree has (three exits in we_unix.c) unless a count is
+# given.
+c9_canary() {
+  name=$1; marker=$2; text=$3; word=$4; count=${5:-3}
+  canaries_run=$((canaries_run + 1))
+  c9_fixture_tree "$WORK/fx9-case" "${C9_VARIANT:-clean}"
+  for path in "$WORK/fx9-case"/*.c; do
+    awk -v m="/*PLANT:$marker*/" -v t="$text" 'index($0, m) { print t; next } { print }' "$path" > "$path.new"
+    mv "$path.new" "$path"
+  done
+  printf 'C9|we_unix.c|%s|the fixture|never\n' "$count" > "$WORK/fx9-allow"
+  C9_ALLOW=$WORK/fx9-allow c9_scan "$WORK/fx9-case" > "$WORK/fx9-case.out"
+  grep -q -F "$word" "$WORK/fx9-case.out" ||
+    problem "canary C9 $name: not named with \"$word\" (the clause is blind)"
+}
+
+selftest_c9() {
+  CLAUSE=C9
+  c9_fixture_tree "$WORK/fx9-clean"
+  printf 'C9|we_unix.c|3|the fixture|never\n' > "$WORK/fx9-allow"
+  C9_ALLOW=$WORK/fx9-allow c9_scan "$WORK/fx9-clean" > "$WORK/fx9-clean.out"
+  if [ -s "$WORK/fx9-clean.out" ]; then
+    problem "selftest: the clean C9 fixtures are named (the clause is noisy):"
+    cat "$WORK/fx9-clean.out" >> "$WORK/problems"
+  fi
+  c9_canary second-end other ' wpe_run_folder_end();' "called 2 times"
+  c9_canary end-from-a-handler signal ' wpe_run_folder_end();' "called 2 times"
+  c9_canary handler-end-elsewhere other ' wpe_run_folder_end_from_handler();' "other_function in we_other.c calls wpe_run_folder_end_from_handler"
+  c9_canary walk-in-the-handler body ' wpe_tree_drop(path);' "calls wpe_tree_drop"
+  c9_canary free-in-the-handler body ' free(path);' "calls free"
+  c9_canary new-exit-in-a-file other ' exit(2);' "we_other.c has 1 exit call(s) and no C9 line"
+  c9_canary new-exit-in-the-listed-file exit ' _exit(3);' "we_unix.c has 4 exit call(s)"
+  c9_canary stale-allow-line other '' "stale line" 4
+  C9_VARIANT=swapped c9_canary end-before-the-teardown other '' "not after e_exit_teardown"
+  C9_VARIANT=nohandler c9_canary handler-end-dropped other '' "wpe_end_now does not call"
+  # A scan that cannot find what it checks must fail, not pass.
+  canaries_run=$((canaries_run + 1))
+  c9_fixture_tree "$WORK/fx9-blind"
+  rm "$WORK/fx9-blind/we_rundir.c"
+  C9_ALLOW=$WORK/fx9-allow c9_scan "$WORK/fx9-blind" > "$WORK/fx9-case.out"
+  grep -q -F "we_rundir.c not found" "$WORK/fx9-case.out" ||
+    problem "canary C9 file-missing: not named (the clause is blind)"
+}
+
 # What this run could not do: said at the end with status 77, never passed.
 SKIPPED=
 
@@ -1399,7 +1617,7 @@ real_objects() {
 check_allow
 
 if [ -z "$SELFTEST_ONLY" ]; then
-  { c5_scan "$SRCDIR"; c6_scan "$SRCDIR"; c8_source_scan "$SRCDIR"; real_objects; } > "$WORK/real.out"
+  { c5_scan "$SRCDIR"; c6_scan "$SRCDIR"; c8_source_scan "$SRCDIR"; c9_scan "$SRCDIR"; real_objects; } > "$WORK/real.out"
   cat "$WORK/real.out" >> "$WORK/problems"
 fi
 selftest
@@ -1413,5 +1631,5 @@ if [ -n "$SKIPPED" ]; then
   echo "check-session-end: SKIP,$SKIPPED the source halves and their canaries passed"
   exit $SKIP
 fi
-echo "check-session-end: ok (C5, C6, C8, $canaries_run canaries)"
+echo "check-session-end: ok (C5, C6, C8, C9, $canaries_run canaries)"
 exit 0

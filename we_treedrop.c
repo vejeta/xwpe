@@ -212,6 +212,23 @@ static int tree_unlink_name(const char *path, char *lost, size_t lostn)
 }
 
 /**
+ * wpe_tree_identity - See we_treedrop.h.
+ *
+ * What the user gets: the folder the editor made at its start is removed at its end only if the name
+ * still leads to that same folder, so this takes the identity once, at the making.
+ */
+int wpe_tree_identity(const char *path, dev_t *dev, ino_t *ino)
+{
+ struct stat st;
+
+ if (lstat(path, &st) != 0 || !S_ISDIR(st.st_mode))
+  return -1;
+ *dev = st.st_dev;
+ *ino = st.st_ino;
+ return 0;
+}
+
+/**
  * wpe_tree_drop - See we_treedrop.h.
  *
  * What the user gets: a folder is removed only when the name still leads to the folder the editor

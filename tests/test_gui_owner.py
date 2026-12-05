@@ -1589,6 +1589,62 @@ def test_the_machines_TMPDIR_still_reaches_a_tool_and_a_row_may_name_its_own(
     assert not os.path.exists(edtmp), "a finished run left its TMPDIR after the row's end"
 
 
+class _EndedEditor:
+    """What the owner asks of an editor it has seen end."""
+
+    def __init__(self, abrupt=False, crash=None, early=None):
+        self.ended = True
+        self.abrupt = abrupt
+        self.crash_declared = crash
+        self.early_returncode = early
+        self.final_returncode = early
+
+    def describe(self):
+        return "a stand-in editor"
+
+
+def _leave_a_run_folder(owner, tmp_path, editor):
+    """Note a TMPDIR of @editor that holds a run folder, as an editor that
+    ended and left its folder would."""
+    edtmp = tmp_path / "edtmp-left"
+    (edtmp / "xwpe_AbCdEf").mkdir(parents=True)
+    owner.note_editor_tmp(editor, str(edtmp))
+    return edtmp
+
+
+# @scenario SC-run-folder-35
+def test_an_editor_that_ended_and_left_its_run_folder_fails_the_row(owner, tmp_path):
+    edtmp = _leave_a_run_folder(owner, tmp_path, _EndedEditor())
+    with pytest.raises(gui_owner.LeakedFolder, match="xwpe_AbCdEf"):
+        owner._remove_editor_tmps()
+    assert not edtmp.exists(), "the leftover was not removed"
+    owner.run_folder_notes.clear()
+
+
+# @scenario SC-run-folder-35
+def test_an_editor_the_row_killed_is_excused_but_a_sigterm_end_is_judged(owner, tmp_path):
+    import signal
+    _leave_a_run_folder(owner, tmp_path, _EndedEditor(early=-signal.SIGKILL))
+    owner._remove_editor_tmps()
+    other = tmp_path / "second"
+    other.mkdir()
+    _leave_a_run_folder(owner, other, _EndedEditor(early=-signal.SIGTERM))
+    with pytest.raises(gui_owner.LeakedFolder):
+        owner._remove_editor_tmps()
+    owner.run_folder_notes.clear()
+
+
+# @scenario SC-run-folder-35
+def test_a_killed_or_crashed_editor_is_not_failed_for_its_run_folder(owner, tmp_path):
+    _leave_a_run_folder(owner, tmp_path, _EndedEditor(abrupt=True))
+    owner._remove_editor_tmps()
+    other = tmp_path / "second"
+    other.mkdir()
+    _leave_a_run_folder(owner, other, _EndedEditor(crash=11))
+    owner._remove_editor_tmps()
+    assert not owner.run_folder_notes
+
+
 # @scenario SC-run-folder-31
 def test_removing_a_tmpdir_unlinks_a_link_to_a_folder_and_never_follows_it(tmp_path):
     """An editor's TMPDIR holds overlay copies and tool output, where a link

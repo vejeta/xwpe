@@ -55,6 +55,11 @@ Bugs fixed in 1.6.x:
   where / belongs to an unknown user (bubblewrap, Flatpak, unshare -r)
   every $TMPDIR is refused and the folder is made in /tmp.  The assistant's sandbox refuses to show a workspace, a
   granted folder or a system folder that holds this folder.
+* The editor's temporary folder is now removed however the editor ends: a
+  quit, a kill (SIGTERM), a logout or a closed terminal window (SIGHUP), a
+  lost display.  It goes last, after the debugger, the language server and
+  the assistant's commands were ended.  A crash or a second signal removes
+  it only when it is empty; a kill -9 or a power loss leaves it.
 * A debugger that ends while a question box is open (the assistant's
   approval, say) no longer clears the screen under it: the session ends at
   once, and its end line, the bars and the source are drawn when the box

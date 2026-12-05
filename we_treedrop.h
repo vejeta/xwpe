@@ -31,6 +31,13 @@
 int wpe_tree_drop(const char *path, dev_t dev, ino_t ino, mode_t mode, long bound, char *lost, size_t lostn);
 
 /**
+ * wpe_tree_identity - The identity of a folder just made, to give wpe_tree_drop later.
+ * @path: the folder; @dev, @ino: receive its device and inode, taken with no link followed.
+ * Return: 0, or -1 when the name is not a folder.
+ */
+int wpe_tree_identity(const char *path, dev_t *dev, ino_t *ino);
+
+/**
  * wpe_tree_drop_below - Remove everything below the open folder @rootfd and keep the folder itself.
  * @rootfd: the folder (not closed here); @dev: its device, which the walk never leaves.
  * @bound, @lost: as for wpe_tree_drop.

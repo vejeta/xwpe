@@ -67,6 +67,8 @@ def _under_gdb(tmp_path, monkeypatch, cmds_text):
     """Start the row's editor under gdb with @cmds_text (the binary keeps its name wpe)."""
     if not shutil.which("gdb"):
         pytest.skip("no gdb")
+    import gui_owner
+    gui_owner.current().editors_ended_by_a_tool()   # gdb ends the editor: no end of its own runs
     real = os.path.abspath(wpe_driver.WPE_BIN)
     wrap = tmp_path / "wrap"
     wrap.mkdir()

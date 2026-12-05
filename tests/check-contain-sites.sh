@@ -424,9 +424,9 @@ scan_room_remove() {
   scan_outside '(^|[^A-Za-z0-9_])contain_room_remove[[:space:]]*[(]' 'wpe_contain_room_drop[(]|contain_room_run_over[(]|wpe_contain_rooms_drop_all[(]'
 }
 # Rule 38 (the walk): the walk that removes a folder of the editor's own is called only by the
-# room's removal and the room's seal (we_contain.c).  The run folder's end joins them when it exists.
+# room's removal and the room's seal (we_contain.c) and by the run folder's end (we_rundir.c).
 scan_tree_drop() {
-  scan_outside '(^|[^A-Za-z0-9_])wpe_tree_drop(_below)?[[:space:]]*[(]' 'contain_room_remove_path[(]|wpe_contain_room_seal[(]'
+  scan_outside '(^|[^A-Za-z0-9_])wpe_tree_drop(_below)?[[:space:]]*[(]' 'contain_room_remove_path[(]|wpe_contain_room_seal[(]|wpe_run_folder_end[(]'
 }
 # Rule 37: who is still running is decided by the journal primitive alone, and a record is put on
 # the disk whole only by it (and a room's `in/` file by the room's own writer).

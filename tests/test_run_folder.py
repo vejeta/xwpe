@@ -11,6 +11,7 @@ starting: the folder is made in /tmp and the trace says why.
 import contextlib
 import os
 import shutil
+import signal
 import stat
 
 import pytest
@@ -29,6 +30,10 @@ QUIT_DEADLINE_S = 10
 WORLD_WRITABLE = 0o777
 READ_ONLY = 0o500
 REFUSED_LINE = "run folder: TMPDIR refused"
+# How long an editor is given to end after a signal, and how long a save
+# that cannot finish is watched to show that it waits (before the scale).
+SIGNAL_END_DEADLINE_S = 10
+HUNG_SAVE_WATCH_S = 1.5
 
 
 def trace_text(path):
@@ -148,6 +153,80 @@ def test_a_quit_removes_the_run_folder(tmp_path):
         assert folder, "the editor said no run folder:\n" + trace_text(trace)
         quit_editor(w)
     assert not os.path.exists(folder), "the quit left " + folder
+
+
+def wait_for_end(w, seconds):
+    """The exit code, or None when the editor still runs after @seconds.
+    The screen is read meanwhile, so the editor's last output never fills
+    the pty and holds it up."""
+    wait_until(w, lambda: w.proc.poll() is not None, seconds, what="the editor to end")
+    return w.proc.poll()
+
+
+def end_by_signal_and_expect_no_folder(tmp_path, sig):
+    """Send @sig to the editor, wait for it to end by it, and check that the
+    folder it made is gone (the exact path it said in its own trace)."""
+    folder = None
+    try:
+        with editor(tmp_path) as (w, trace):
+            folder = wait_for_run_folder(w)
+            assert folder and os.path.isdir(folder), "no run folder to begin with"
+            os.kill(w.proc.pid, sig)
+            code = wait_for_end(w, SIGNAL_END_DEADLINE_S)
+            assert code == -sig, "the editor should end killed by the signal, got %r" % code
+        assert not os.path.exists(folder), "the signal's end left " + folder
+    finally:
+        remove_by_exact_path(folder)
+
+
+# @scenario SC-run-folder-01
+def test_a_sigterm_end_removes_the_run_folder(tmp_path):
+    end_by_signal_and_expect_no_folder(tmp_path, signal.SIGTERM)
+
+
+# @scenario SC-run-folder-01
+def test_a_sighup_end_removes_the_run_folder(tmp_path):
+    end_by_signal_and_expect_no_folder(tmp_path, signal.SIGHUP)
+
+
+# @scenario SC-run-folder-09
+def test_a_second_signal_removes_an_empty_folder(tmp_path):
+    """The emergency save hangs (a test seam stops it as a dead disk would);
+    the first SIGTERM starts it, the second ends the editor at once, from the
+    signal handler, which can only take away an empty folder."""
+    folder = None
+    try:
+        extra = {"XWPE_TEST_FAIL": "emergency-save-hangs"}
+        with editor(tmp_path, extra) as (w, trace):
+            folder = wait_for_run_folder(w)
+            w.key("typed", delay=0.6)
+            os.kill(w.proc.pid, signal.SIGTERM)
+            assert wait_for_end(w, HUNG_SAVE_WATCH_S) is None, "the save should be waiting"
+            assert os.path.isdir(folder), "the folder went before the end finished"
+            os.kill(w.proc.pid, signal.SIGTERM)
+            code = wait_for_end(w, SIGNAL_END_DEADLINE_S)
+            assert code == -signal.SIGTERM, code
+        assert not os.path.exists(folder), "the second signal's end left " + folder
+    finally:
+        remove_by_exact_path(folder)
+
+
+# @scenario SC-run-folder-10
+def test_a_crash_leaves_no_empty_folder(tmp_path):
+    folder = None
+    try:
+        extra = {"XDG_STATE_HOME": str(tmp_path / "state")}
+        trace = str(tmp_path / TRACE_NAME)
+        extra["XWPE_UI_TRACE"] = trace
+        with WpeSession(str(tmp_path), SEED, filename="t.c", env_extra=extra,
+                        expect_crash=signal.SIGSEGV) as w:
+            folder = wait_for_run_folder(w)
+            os.kill(w.proc.pid, signal.SIGSEGV)
+            code = wait_for_end(w, SIGNAL_END_DEADLINE_S)
+            assert code == -signal.SIGSEGV, code
+        assert not os.path.exists(folder), "the crash left " + folder
+    finally:
+        remove_by_exact_path(folder)
 
 
 # @scenario SC-run-folder-00

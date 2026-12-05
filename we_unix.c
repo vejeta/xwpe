@@ -54,6 +54,7 @@ void wpe_render_cairo_start_threads(void);
 #endif
 #include "we_dap.h"
 #include "we_startplan.h"
+#include "we_rundir.h"
 #include "we_keymap.h"
 #include "we_fmt.h"
 
@@ -790,6 +791,7 @@ void WpeSignalUnknown(int sig)
   close(fd);
  }
  (*WpeDisplayReleaseFromHandler)();
+ wpe_run_folder_end_from_handler();
  signal(sig, SIG_DFL);
  raise(sig);
 }
@@ -842,6 +844,7 @@ static void wpe_end_now(int sig)
 {
  wpe_end_children_from_handler();
  (*WpeDisplayReleaseFromHandler)();
+ wpe_run_folder_end_from_handler();
  signal(sig, SIG_DFL);
  raise(sig);
 }
@@ -1068,6 +1071,7 @@ void e_display_lost(const char *what, const char *why)
  {
   e_display_lost_line();
   wpe_end_children_from_handler();
+  wpe_run_folder_end_from_handler();
   exit(1);
  }
  wpe_end_signal = WPE_END_DISPLAY_LOST;
@@ -1319,6 +1323,7 @@ static void e_exit_session(int keep_work)
  if (keep_work)
   e_err_save();
  e_exit_teardown();
+ wpe_run_folder_end();    /* last: the teardown above still writes below it */
 }
 
 void e_exit(int n)
@@ -1414,6 +1419,7 @@ void e_display_lost_exit(void)
  if (!e_exit_started && wpe_end_signal != WPE_END_NONE)
   wpe_end_run(wpe_end_signal);
  wpe_child_end_from_handler();
+ wpe_run_folder_end_from_handler();
  exit(1);
 }
 

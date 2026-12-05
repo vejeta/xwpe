@@ -25,6 +25,18 @@ int wpe_run_folder_begin(void);
    the begin, or in a test that made none) or the path does not fit. */
 int wpe_run_path(char *buf, size_t n, const char *leaf);
 
+/* Remove the folder and everything in it, and clear its name.  Called once,
+   as the last step of the editor's end (e_exit_session in we_unix.c), after
+   the teardown.  Does nothing in a process that did not make the folder, when
+   none was made, or when it already ran.  The sandbox owner's exit handler
+   (contain_at_exit) runs after this and finds no run folder: the name is
+   cleared. */
+void wpe_run_folder_end(void);
+
+/* The same for a signal handler: rmdir of the folder when it is empty, and
+   nothing else.  Async-signal-safe. */
+void wpe_run_folder_end_from_handler(void);
+
 /* The process that made the folder, or 0 when none was made. */
 pid_t wpe_run_folder_maker(void);
 

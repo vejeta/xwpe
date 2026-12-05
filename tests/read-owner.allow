@@ -50,8 +50,6 @@ we_debug.c|r22c:e_find_supported_jdk|1|keep|lists fixed system folders for a JDK
 we_debug.o|r22k:glob|1|keep|e_find_supported_jdk
 we_gitscan.o|r22k:opendir|1|keep|the git enumerator walks the workspace for .git entries (gs_walk); no file is opened by those names
 we_contain.o|r22k:opendir|1|keep|the sandbox's view lists the user's home and PATH folders for names to show or hide (contain_hook_make, contain_mask_claude, contain_path_folder_add); no file is opened by those names
-we_fl_fkt.c|r22c:e_tmp_remove|1|keep|removes the editor's own temporary folder without following links
-we_fl_fkt.o|r22k:nftw|1|keep|e_tmp_remove
 we_opt.c|r22f:e_opt_read_line|1|keep|its stream is the owner's memory stream of at most 1 MiB
 we_ai_ws.c|r22g:ws_ident_take|1|keep|a listed file is digested a block at a time from its descriptor, a file of any size with constant memory, judged by the owner and a link at the name refused
 we_ai_ws.c|r22g:ws_stage_put_file|1|keep|a listed file is copied from its descriptor into the stage with constant memory, and the owner's size is compared with the stage's limit before a byte is copied

@@ -10,6 +10,7 @@ so, and the editor starts.
 """
 import os
 import shutil
+import signal
 import stat
 
 import pytest
@@ -59,6 +60,23 @@ def test_the_window_editor_makes_its_run_folder_below_its_TMPDIR(xwpe):
         "the folder is not below the editor's TMPDIR: " + folder)
     quit_from_the_menu(xwpe)
     assert not os.path.exists(folder), "the quit left " + folder
+
+
+# @scenario SC-run-folder-01
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP])
+@pytest.mark.parametrize("xwpe", [TRACED], indirect=True)
+def test_a_signal_end_removes_the_window_editors_run_folder(xwpe, sig):
+    """A kill or a logout ends a window editor the way it ends the terminal
+    one: the folder is removed after the teardown, before the signal's end."""
+    folder = folder_said(xwpe)
+    try:
+        assert folder, "the editor said no run folder:\n" + trace_text(xwpe)
+        xwpe.proc.send_signal(sig)
+        xwpe.proc.wait(timeout=EXIT_DEADLINE_S)
+        assert not os.path.exists(folder), "the signal's end left " + folder
+    finally:
+        if folder and os.path.isdir(folder):
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 # @scenario SC-run-folder-34

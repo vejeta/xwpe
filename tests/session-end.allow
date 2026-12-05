@@ -1,9 +1,29 @@
-# Functions excused from a clause of tests/check-session-end.sh, one line each:
+# What tests/check-session-end.sh excuses, one line each:
 #
-#   Cn|file|function|reason|revisit
+#   C9|file|count|reason|revisit
 #
-# The clause C5 (a request is registered after a good send) has no excuse
-# and reads no line.  The clauses that do (the whole-table ends and the
-# writers of a child's input) land with the pass that moves their callers
-# onto the owner, and each line there fails as stale once its function no
-# longer needs it.  Until then a line in this file is refused.
+# C9 (the editor's ways out).  Every exit, _exit and _Exit call of a C file of
+# the editor is counted here per file.  The editor's own end is
+# e_exit_session (we_unix.c), which removes the run folder last; the handler
+# ends of we_unix.c (WpeSignalUnknown, wpe_end_now, e_display_lost and
+# e_display_lost_exit) take away an empty run folder before they leave.  The
+# calls below are the others, and why none of them needs the folder removed:
+# they run before the folder is made, in a child that was forked and has not
+# run its program, or in a self-test that never opens an editor.  A file with
+# MORE calls than its line is refused until its new call is shown to be one
+# of those or to remove the folder; a line that says more than the file has
+# is stale and must be lowered.  The count may only fall.
+#
+# we_unix.c: the start-up refusal (259), the two version and help exits
+# (514, 524), e_display_lost (1075), e_exit (1337), wpe_end_by_default's
+# last resort (1357), wpe_end_run after a lost display (1375) and
+# e_display_lost_exit (1423).  The folder is removed by e_exit_session before
+# 1337, 1357 and 1375, by the handler form before 1075 and 1423, and does not
+# exist yet at 259, 514 and 524.
+C9|we_unix.c|8|start-up exits run before the folder is made; the others are the end itself or call the handler form first|a new exit here needs its own answer
+C9|we_term.c|3|terminal start-up (965, 997) runs before the folder is made; e_exitm (3535) runs for errors before it exists|none
+C9|WeXterm.c|5|X start-up (display not opened, no memory for the first grid, colours) runs inside WpeXInit, before the folder is made|none
+C9|we_wayland.c|6|self-test branches (1548, 1580, 1667, 2297) and the self-test key loop (1941, 1983) end the process of a test run, not an editing session|a row that runs one of them after the folder exists and leaves it
+C9|we_child.c|4|a child forked by the editor that could not run its program: it never owns the folder (only the maker removes it)|none
+C9|we_contain_lock.c|2|a forked helper of the lock, which never owns the folder|none
+C9|xwpe-contain.c|1|the sandbox helper is a separate program, not the editor|none

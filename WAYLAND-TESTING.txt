@@ -199,3 +199,7 @@ things the emulated pipeline does not cover:
       counting of a refusal is asserted at the C level by tests/test_wlkeys.c,
       and a burst that is kept whole by tests/x11/test_key_burst.py and its
       Wayland twin.
+  - The run folder's handler end at the two display-lost exits of we_unix.c
+    (e_display_lost with no wait possible, e_display_lost_exit) has no row
+    that reaches it; only the C9 clause of tests/check-session-end.sh checks
+    that both call it.

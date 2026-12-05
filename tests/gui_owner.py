@@ -259,6 +259,11 @@ class LeakedProcesses(OwnerFailure):
     """A row ended and left processes behind; the sweep ended them."""
 
 
+class LeakedFolder(OwnerFailure):
+    """An editor that ended in an orderly way left its temporary folder
+    behind; the owner removed it."""
+
+
 def is_account_data(path):
     """True when the realpath of @path is the home folder of the account
     running the tests (what the password file says) or inside it: the user's
@@ -1615,6 +1620,7 @@ class Owner:
         self._row_errors = []
         self._edtmps = []
         self._edtmp_next = 0
+        self._tool_ends_editors = False
         self.run_folder_notes = []
         self.sweep_enabled = _sweep_enabled()
 
@@ -1678,7 +1684,8 @@ class Owner:
 
     def write_leak_file(self):
         """Write tests/harness/out/leaks-<ts>.txt when anything leaked, or an
-        editor left its temporary folder behind (a note, not yet a failure)."""
+        editor left its temporary folder behind (the row it belonged to failed
+        with LeakedFolder when it ended)."""
         if not self.leaks and not self.run_folder_notes:
             return None
         os.makedirs(self.out_dir, exist_ok=True)
@@ -1901,7 +1908,12 @@ class Owner:
                 errors.append(exit_error)
         errors.extend(self._row_errors)
         self._row_errors = []
-        self._remove_editor_tmps()
+        folder_error = None
+        try:
+            self._remove_editor_tmps()
+        except LeakedFolder as error:
+            folder_error = error
+        self._tool_ends_editors = False
         self._raise_engine_hits()
         if errors:
             raise errors[0]
@@ -1909,6 +1921,8 @@ class Owner:
             raise LeakedProcesses("the row left %d process(es) behind, now "
                                   "ended:\n  %s" % (len(leaks), "\n  ".join(
                                       leak.describe() for leak in leaks)))
+        if folder_error is not None:
+            raise folder_error
 
     # -- the tool farm (engine_guard.py) -------------------------------------
 
@@ -1980,27 +1994,49 @@ class Owner:
         """Judge and remove the TMPDIR of every editor that has ended, or of
         all of them when @everything (the session ends).  It runs after the
         row's processes were ended and swept, never before: a child still
-        running could write into the folder being removed."""
+        running could write into the folder being removed.
+
+        A folder an editor left after its own end fails the row (LeakedFolder),
+        raised after every folder was removed.  At the session's end
+        (@everything) it is a note only: the row that owned the editor was
+        judged when it ended."""
         kept = []
+        leftovers = []
         for owned, path in self._edtmps:
             if everything or owned.ended:
-                self._note_leftover_run_folder(owned, path)
+                leftovers.extend(self._note_leftover_run_folder(owned, path))
                 _remove_tree_forced(path)
             else:
                 kept.append((owned, path))
         self._edtmps = kept
+        if leftovers and not everything:
+            raise LeakedFolder("an editor left its temporary folder behind "
+                               "after it ended (removed now):\n  %s"
+                               % "\n  ".join(leftovers))
+
+    def editors_ended_by_a_tool(self):
+        """Say that the editors of the running row are started under a tool
+        (a debugger wrapper) that kills them or ends them without the
+        editor's own end: their temporary folder is not judged.  Lasts until
+        the row ends."""
+        self._tool_ends_editors = True
 
     def _note_leftover_run_folder(self, owned, path):
-        """Write a note when an editor that ended by its own end left its
-        temporary folder behind.  Only that folder is looked at: debuggers
-        and language servers write their own files in the same TMPDIR.  An
+        """Note, and return, what an editor that ended by its own end left of
+        its temporary folder.  Only that folder is looked at: debuggers and
+        language servers write their own files in the same TMPDIR.  An
         editor ended by SIGKILL, or one the row made crash, has no end to
-        remove it."""
+        remove it, so it leaves nothing to report."""
         if owned.abrupt or owned.crash_declared is not None:
-            return
-        for name in _run_folders_in(path):
-            self.run_folder_notes.append(
-                "%s left its temporary folder %s" % (owned.describe(), name))
+            return []
+        if self._tool_ends_editors:
+            return []
+        if -signal.SIGKILL in (owned.early_returncode, owned.final_returncode):
+            return []        # killed (by the row, or by a tool it ran): no end ran
+        found = ["%s left its temporary folder %s" % (owned.describe(), name)
+                 for name in _run_folders_in(path)]
+        self.run_folder_notes.extend(found)
+        return found
 
     def _remove_farm(self):
         """Remove the farm, if one was made, by its exact path."""

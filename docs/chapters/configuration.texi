@@ -957,7 +957,16 @@ starting.  The editor says where the folder is in the file
 @env{XWPE_UI_TRACE} names (the line @samp{run folder @var{path}}), and
 when it gave up your @env{TMPDIR}, why, in a few words and never a folder's name (the line
 @samp{run folder: TMPDIR refused (@var{reason}), using /tmp}).  The folder
-is removed when you quit from the menu or the key.
+is removed, with everything in it, however the editor ends: a quit from the
+menu or the key, a @command{kill}, a logout or a closed terminal window
+(@samp{SIGTERM} and @samp{SIGHUP}), a lost display, and a crash or a second
+signal that arrives while the first is still being handled (these can only
+take away an empty folder, so one with files in it stays).  It is removed
+last, after the debugger, the language server and the assistant's commands
+have been ended.  A @command{kill -9}, a power loss or the system's
+out-of-memory killer leaves the folder, and nothing in the editor removes it
+afterwards.  If something in the folder cannot be removed, the editor says so
+on the terminal as it ends.
 
 Inside a sandbox where @file{/} or the system's folders belong to a user
 the sandbox does not know (bubblewrap, Flatpak, @command{unshare -r}), the
