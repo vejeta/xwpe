@@ -21,8 +21,14 @@ The default run executes all three layers.  Its X11 step self-skips when the
 headless X stack (see below) or Pillow is missing, so the default stays green
 on a text-only buildd; `--x11` runs just that layer.
 
-It uses a system pyte/pytest if installed (e.g. `python3-pyte`,
-`python3-pytest`), otherwise it bootstraps a venv under `tests/.venv`.
+The python is `PY=/path/to/python` when set (it must import pyte and pytest,
+or the run stops with status 2), else an existing `tests/.venv`, else a
+system pyte/pytest (e.g. `python3-pyte`, `python3-pytest`).  With none of
+these the run stops with status 2 and names the packages.  It reaches the
+network only when you run it with `XWPE_TEST_BOOTSTRAP=1`, which creates
+`tests/.venv` and installs pyte, pytest and hypothesis (and Pillow for
+`--x11` and `--wayland`).  `--asan-build`, `--asan-units` and `--asan-check`
+run no pytest and need no python.
 
 ## Dependencies (Debian/Ubuntu package names)
 
@@ -32,7 +38,8 @@ The two functional layers add the following; a test for a tool that is
 absent **skips** rather than fails, so you only need what you want to cover.
 
 **pyte layer** (`./wpe`, ncurses):
-- `python3-pyte`, `python3-pytest` -- else `run-tests.sh` bootstraps a venv
+- `python3-pyte`, `python3-pytest` -- else `run-tests.sh` stops, unless run
+  with `XWPE_TEST_BOOTSTRAP=1`, which bootstraps a venv
 - compilers/debuggers the F9 / Ctrl-F10 tests drive: `gcc`, `g++`,
   `gfortran`, `fp-compiler` (Pascal), `gdb`
 

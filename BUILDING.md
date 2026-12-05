@@ -121,7 +121,8 @@ when its stack is absent. On macOS the X11 harness needs a few extra tools:
 ```sh
 brew install xdotool xclip netpbm imagemagick                    # X11 test harness
 # XQuartz already provides Xvfb, xwd and twm; no separate install needed.
-# Pillow + pytest + pyte are auto-bootstrapped into tests/.venv on first run.
+# Pillow + pytest + pyte: install python3-pil python3-pytest python3-pyte, or
+# run once with XWPE_TEST_BOOTSTRAP=1 to create tests/.venv from the network.
 ```
 
 `tests/run-tests.sh --x11` self-skips with a precise reason if any of these are

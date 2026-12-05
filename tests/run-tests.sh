@@ -25,9 +25,20 @@
 # that has nothing to do with the code under test.  The sanitizer build is
 # therefore started through the wpe-asan link, never as we-asan.
 #
-# pyte/pytest: a system install (python3-pyte, python3-pytest) is used if
-# present (e.g. in a Debian autopkgtest with no network); otherwise a local
-# venv is bootstrapped under tests/.venv.
+# pyte/pytest: the interpreter is chosen in this order, and nothing is ever
+# downloaded unless you ask for it.
+#   1. PY=/path/to/python in the environment, used as is.  It must import
+#      pyte and pytest; if it does not the run stops with status 2.  An
+#      explicit PY is never replaced and never bootstrapped over.
+#   2. an existing tests/.venv whose python imports pyte and pytest.
+#   3. the system python3 when it imports them (python3-pyte, python3-pytest,
+#      e.g. in a Debian autopkgtest with no network).
+#   4. XWPE_TEST_BOOTSTRAP=1: create tests/.venv and pip install pyte, pytest
+#      and hypothesis into it (and Pillow for --x11/--wayland).  This is the
+#      only path that reaches the network.
+#   5. otherwise the run stops with status 2 and says what to install.
+# The modes that only build a binary or run C units (--asan-build,
+# --asan-units, --asan-check) never run pytest and choose no interpreter.
 #
 # The --x11 suite additionally needs a headless X stack -- on Debian:
 #   xvfb matchbox-window-manager xdotool x11-utils imagemagick python3-pil
@@ -252,24 +263,83 @@ case "${1:-}" in
     echo "  --wayland ONLY the native Wayland GUI suite (./xwpe under Xvfb+weston)"
     echo "The pyte tests honour \$WPE_BIN (default ../wpe); X11/Wayland honour \$XWPE_BIN."
     echo "The default X11 step self-skips when the X stack is missing."
+    echo "PY=/path/to/python picks the interpreter (needs pyte and pytest, else status 2)."
+    echo "XWPE_TEST_BOOTSTRAP=1 lets the run create tests/.venv from the network."
     exit 0 ;;
   *) echo "run-tests.sh: unknown option '$1' (try --help)" >&2; exit 2 ;;
 esac
 
 # --- pyte/pytest interpreter -------------------------------------------------
-if python3 -c "import pyte, pytest" 2>/dev/null; then
-  PY=python3
-else
-  VENV="$here/.venv"
-  if [ ! -x "$VENV/bin/python" ]; then
-    echo "== bootstrapping tests/.venv (pyte + pytest + hypothesis) =="
-    python3 -m venv "$VENV"
-    # hypothesis is for the edit model's stateful machine; without it
-    # (python3-hypothesis on Debian) that one test skips, nothing else does.
-    "$VENV/bin/pip" install --quiet pyte==0.8.2 pytest hypothesis
+VENV="$here/.venv"
+
+# python_has_pytest PYTHON - Say whether PYTHON can run the terminal rows.
+# Lets the runner refuse an interpreter that would report every row as
+# uncollectable, instead of finding out one traceback at a time.
+python_has_pytest() {
+  "$1" -c "import pyte, pytest" >/dev/null 2>&1
+}
+
+# bootstrap_venv - Create tests/.venv and install the test packages into it.
+# Only for a developer who asked for it with XWPE_TEST_BOOTSTRAP=1: it is the
+# one place this script reaches the network.
+bootstrap_venv() {
+  echo "== bootstrapping tests/.venv (pyte + pytest + hypothesis) =="
+  [ -x "$VENV/bin/python" ] || python3 -m venv "$VENV"
+  # hypothesis is for the edit model's stateful machine; without it
+  # (python3-hypothesis on Debian) that one test skips, nothing else does.
+  "$VENV/bin/pip" install --quiet pyte==0.8.2 pytest hypothesis
+}
+
+# refuse_no_python - Stop with status 2 and name what to install.
+# A run that cannot import pyte and pytest tests nothing, so it says so before
+# any build starts.
+refuse_no_python() {
+  echo "run-tests.sh: no python with pyte and pytest found." >&2
+  echo "  install python3-pyte python3-pytest python3-hypothesis" >&2
+  echo "  (python3-pil too for --x11 and --wayland), or point PY at a python" >&2
+  echo "  that has them, or run once with XWPE_TEST_BOOTSTRAP=1 to create" >&2
+  echo "  tests/.venv from the network." >&2
+  exit 2
+}
+
+# choose_python - Set PY to the interpreter that runs the pytest rows.
+# An explicit PY is checked and kept; otherwise an existing tests/.venv, then
+# the system python3; the network is used only when XWPE_TEST_BOOTSTRAP=1.
+choose_python() {
+  if [ -n "${PY:-}" ]; then
+    if ! python_has_pytest "$PY"; then
+      echo "run-tests.sh: PY=$PY cannot import pyte and pytest" >&2
+      exit 2
+    fi
+    return 0
   fi
-  PY="$VENV/bin/python"
-fi
+  if [ -x "$VENV/bin/python" ] && python_has_pytest "$VENV/bin/python"; then
+    PY="$VENV/bin/python"
+  elif python_has_pytest python3; then
+    PY=python3
+  elif [ "${XWPE_TEST_BOOTSTRAP:-}" = 1 ]; then
+    bootstrap_venv
+    PY="$VENV/bin/python"
+  else
+    refuse_no_python
+  fi
+}
+
+# need_pillow MODE - Make sure PY can import Pillow, which the graphical suites
+# need to load their test modules.  Installed into a bootstrapped venv only on
+# request; otherwise the run says which package to install.
+need_pillow() {
+  "$PY" -c "import PIL" >/dev/null 2>&1 && return 0
+  case "$PY:${XWPE_TEST_BOOTSTRAP:-}" in
+    "$VENV/bin/python":1) "$VENV/bin/pip" install --quiet Pillow ;;
+    *) echo "run-tests.sh --$1 needs Pillow (Debian: python3-pil)" >&2; exit 2 ;;
+  esac
+}
+
+case "$mode" in
+  asan-build|asan-units|asan-check) ;;
+  *) choose_python ;;
+esac
 
 # --- run ---------------------------------------------------------------------
 case "$mode" in
@@ -337,12 +407,7 @@ x11)
   # asserts on screenshots (see tests/x11/conftest.py).  The suite itself
   # skips cleanly if Xvfb/matchbox/xdotool/xwd/convert are missing, but we
   # still need Pillow in the interpreter to import the test module.
-  if ! "$PY" -c "import PIL" 2>/dev/null; then
-    case "$PY" in
-      */.venv/bin/python) "$here/.venv/bin/pip" install --quiet Pillow ;;
-      *) echo "run-tests.sh --x11 needs Pillow (Debian: python3-pil)" >&2; exit 2 ;;
-    esac
-  fi
+  need_pillow x11
   [ -x "$top/xwpe" ] || make
   echo "== X11 GUI suite (XWPE_BIN=./xwpe) =="
   XWPE_BIN="$top/xwpe" "$PY" -m pytest -q "$here/x11"
@@ -354,12 +419,7 @@ wayland)
   # PPM dumps (see tests/wayland/conftest.py).  The suite self-skips if
   # weston / wl-clipboard are missing, but Pillow must be importable to load
   # the test module.
-  if ! "$PY" -c "import PIL" 2>/dev/null; then
-    case "$PY" in
-      */.venv/bin/python) "$here/.venv/bin/pip" install --quiet Pillow ;;
-      *) echo "run-tests.sh --wayland needs Pillow (Debian: python3-pil)" >&2; exit 2 ;;
-    esac
-  fi
+  need_pillow wayland
   [ -x "$top/xwpe" ] || make
   echo "== native Wayland GUI suite (XWPE_BIN=./xwpe) =="
   XWPE_BIN="$top/xwpe" "$PY" -m pytest -q "$here/wayland"

@@ -1229,6 +1229,12 @@ TESTS += tests/check-start-plan.sh
 # what is tracked on purpose and not shipped is in tests/dist-files.allow.
 TESTS += tests/check-dist-files.sh
 
+# The suite's runner picks its python from PY, an existing tests/.venv or the
+# system, and reaches the network only when XWPE_TEST_BOOTSTRAP=1 asks it to.
+# tests/check-run-tests-python.sh runs a copy of it against a stand-in python3
+# and pip and fails when a run installs something nobody asked for.
+TESTS += tests/check-run-tests-python.sh
+
 # One owner of which keys may answer a question: wpe_paint_ask_key
 # (we_paint.c) drops what was typed before the question was shown, through the
 # display's one table entry.  tests/check-question-typeahead.sh fails when a
@@ -2962,6 +2968,7 @@ EXTRA_DIST = \
   tests/x11/test_window_zoom_redraw.py \
   tests/x11/test_write_owner.py \
   tests/check-dist-files.sh \
+  tests/check-run-tests-python.sh \
   tests/dist-files.allow \
   BUILDING.md \
   HACKING.md \
