@@ -941,6 +941,13 @@ Changes
   run: the sandbox could not be started" when the wrapper in front of the
   helper failed.  A command that ran is never taken for one that did not.
 
+* What a command's result holds is now only what the command wrote.  The
+  programs the sandbox puts in front of it (the network wrapper, bubblewrap,
+  the helper) used to share the result's stream, so a wrapper's warning, such
+  as "Couldn't get any nameserver address" on a machine whose resolver is a
+  local stub, led the output the model read.  They now write on a stream of
+  their own that the editor puts in its trace, a line each, bounded.
+
 * The review of your hooks' changes no longer lists the editor's own trace
   file (XWPE_AI_TRACE, XWPE_UI_TRACE, XWPE_LSP_TRACE, XWPE_WL_FRAME_TRACE)
   when you point it inside the workspace, so the question stays short and

@@ -149,12 +149,16 @@ extern const WpeContainProfile wpe_contain_host_command;  /* the hosted engine, 
    rules, or no system call filter, as on a build or a kernel without them.
    "start-abi=N": only the start of a command (not the helper's probe of the
    system) is capped at version N, so the helper meets a system the editor
-   did not expect.  Words are comma separated: "no-bwrap,abi=5". */
+   did not expect.  Words are comma separated: "no-bwrap,abi=5".
+   "helper-word" (or "helper-word=N"): the helper writes one (N) fixed line on
+   its own stream before the command starts, so a row can tell the words of the
+   sandbox's programs from the command's output. */
 #define WPE_CONTAIN_FORCE_NO_BWRAP   "no-bwrap"
 #define WPE_CONTAIN_FORCE_ABI        "abi="
 #define WPE_CONTAIN_FORCE_START_ABI  "start-abi="
 #define WPE_CONTAIN_FORCE_NO_LANDLOCK "landlock=none"
 #define WPE_CONTAIN_FORCE_NO_FILTER  "seccomp=none"
+#define WPE_CONTAIN_FORCE_HELPER_WORD "helper-word"
 
 /* The file-size limit: large enough for a big link or a debug build, small
    enough to stop `yes > f`.  0 given by the user means no limit. */
@@ -336,7 +340,14 @@ typedef struct WpeContainView {
  WpeContainList additive_rw;     /* ... and each other entry of those folders as "DEV:INO:PATH", granted only while it is that entry */
  WpeContainList additive_roots;  /* ... the writable places that were rewritten that way (not granted whole) */
  char scratch[WPE_PATH_SIZE];    /* helper alone: the command's own scratch folder instead of the host's /tmp, "" for none */
+ int streams;                    /* WPE_CONTAIN_STREAMS_*: what the command's standard error is made, the sandbox's own
+                                    words staying on descriptor 2 (the helper stream) */
+ long marks;                     /* the seam helper-word: lines the helper writes on the helper stream before the command */
 } WpeContainView;
+/* What the last stage of the sandbox makes of the command's standard error. */
+#define WPE_CONTAIN_STREAMS_MERGED 0   /* nothing: the command keeps descriptor 2 (a view the tests build) */
+#define WPE_CONTAIN_STREAMS_OUT    1   /* a copy of its standard output: the one stream a result reads */
+#define WPE_CONTAIN_STREAMS_NULL   2   /* /dev/null */
 /* What the helper's own restrictions are made from. */
 #define WPE_CONTAIN_LOCK_NONE 0   /* the helper is given none (a view the tests build) */
 #define WPE_CONTAIN_LOCK_NS   1   /* the places as the command sees them inside the namespaces */

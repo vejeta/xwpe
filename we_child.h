@@ -117,6 +117,12 @@ typedef struct WpeChildContain {
                                     the other end of (we_contain_proto.h), so a polite
                                     end reaches the command and its exact wait
                                     status comes back */
+ int words_apart;                /* the programs the sandbox puts before the command write on
+                                    the child's standard error, which the owner reads apart
+                                    and sends to the trace (the helper stream, see
+                                    we_contain_proto.h); the command's own standard error is
+                                    made by the sandbox's last stage, so the spec's
+                                    stderr_to_stdout / stderr_to_null name what it becomes */
 } WpeChildContain;
 
 typedef struct {
@@ -233,6 +239,9 @@ typedef struct {
  int outcome;                    /* WPE_CHILD_OUTCOME_*: what the helper's channel said
                                     about the start, set when the end is reported */
  int outcome_arg;                /* NORUN: the errno; REFUSED: the missing holds */
+ int helper_stream;              /* err_fd is the owner's, not the caller's: the sandbox's
+                                    own words, read at the child's end into the trace and
+                                    closed there; the caller never reads or closes it */
 } WpeChild;
 
 /* What a supervised child's channel said about its start (we_contain_proto.h),

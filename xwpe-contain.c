@@ -45,7 +45,7 @@
 #include "we_contain_proto.h"
 #include "we_platform.h"
 
-#define HELPER_USAGE "usage: xwpe-contain --stage2 [--fs] [--ro PATH]... [--rw PATH]... [--net-off] [--no-unix] -- PROGRAM [ARGUMENT...]\n" \
+#define HELPER_USAGE "usage: xwpe-contain --stage2 [--fs] [--ro PATH]... [--rw PATH]... [--net-off] [--no-unix] [--err-out|--err-null] -- PROGRAM [ARGUMENT...]\n" \
                      "       xwpe-contain --probe\n"
 #define HELPER_STATUS_SHIFT 8           /* where a wait status keeps the exit number */
 #define HELPER_REPORT_RD 0              /* the exec report pipe: the helper's end */
@@ -53,8 +53,25 @@
 #define HELPER_SIGNAL_EXIT_BASE 128     /* a shell's exit number for a command ended by a signal */
 #define HELPER_READ_MAX 32              /* control bytes read at once */
 #define HELPER_PROBE_LINE_MAX 512       /* the probe's one line */
+#define HELPER_NULL_DEVICE "/dev/null"
+#define HELPER_KEPT_MIN 3               /* the kept copy of the helper stream lies above the standard three */
+#define HELPER_MARKS_MAX 100000         /* the most lines --say-mark writes */
+#define HELPER_WORDS_STDERR (-1)        /* the helper's words go to the descriptor 2 it was started with */
+#define HELPER_WORDS_NONE (-2)          /* ... or nowhere: the stream could not be kept apart from the command */
+
+/* What the command's standard error is made. */
+#define HELPER_ERR_KEEP 0               /* as it was started with (a helper run by hand) */
+#define HELPER_ERR_OUT  1               /* a copy of its standard output */
+#define HELPER_ERR_NULL 2               /* /dev/null */
+
+/* The options of the helper's own streams (we_contain_proto.h). */
+typedef struct {
+ int err;                               /* HELPER_ERR_* */
+ long marks;                            /* lines --say-mark writes on the helper stream */
+} HelperStreams;
 
 static volatile sig_atomic_t helper_child_ended;
+static int helper_words_fd = HELPER_WORDS_STDERR;   /* where helper_say writes: see helper_command_streams */
 
 /** helper_on_child - SIGCHLD: wake the wait; the status is read in the loop. */
 static void helper_on_child(int sig)
@@ -89,11 +106,71 @@ static void helper_write_all(int fd, const char *text, size_t len)
  * These words are the helper's, not the command's: on a start the editor
  * makes, the editor learns what happened from the channel (typed words, see
  * we_contain_proto.h) and writes the sentence of the result itself.  What
- * lands here is for whoever runs the helper by hand.
+ * lands here is the helper stream: the editor reads it apart from the
+ * command's output and puts it in its trace, and whoever runs the helper by
+ * hand reads it on their terminal.  In the command's own process the stream
+ * is the copy helper_command_streams kept, not descriptor 2 (which by then
+ * is the command's).
  */
 static void helper_say(const char *text)
 {
- helper_write_all(STDERR_FILENO, text, strlen(text));
+ if (helper_words_fd == HELPER_WORDS_NONE)
+  return;
+ helper_write_all(helper_words_fd == HELPER_WORDS_STDERR ? STDERR_FILENO : helper_words_fd,
+                  text, strlen(text));
+}
+
+/**
+ * helper_say_marks - Say the fixed test line @count times on the helper stream.
+ * @count: how many lines (the seam of a test that proves the sandbox's own
+ * words stay out of a result; 0 says nothing).
+ *
+ * Written before the command starts, by the helper itself, so a row can tell
+ * the stream the editor reads apart from the command's output.
+ */
+static void helper_say_marks(long count)
+{
+ long i;
+
+ for (i = 0; i < count; i++)
+  helper_say(WPE_CONTAIN_MARK_LINE);
+}
+
+
+/**
+ * helper_command_streams - In the command's own process, before it becomes the
+ * program: keep the helper stream apart and give the command its standard error.
+ * @streams: the options the editor gave.
+ *
+ * What the user gets: the command's result holds what the command and its own
+ * processes wrote, never a word of the network wrapper, the namespaces or the
+ * helper.  The helper stream (descriptor 2 as the helper was started) is kept
+ * as a close-on-exec copy, so the program never has it and a failed exec is
+ * still said on it; the command's descriptor 2 is then the copy of its output
+ * (--err-out) or /dev/null (--err-null).  With neither option nothing changes.
+ * Only this function and helper_say write descriptor 2.
+ */
+static void helper_command_streams(const HelperStreams *streams)
+{
+ int kept, sink;
+
+ if (streams->err == HELPER_ERR_KEEP)
+  return;
+ kept = fcntl(STDERR_FILENO, F_DUPFD, HELPER_KEPT_MIN);
+ if (kept >= 0 && fcntl(kept, F_SETFD, FD_CLOEXEC) == 0) {
+  helper_words_fd = kept;
+ } else {
+  if (kept >= 0)
+   close(kept);
+  helper_words_fd = HELPER_WORDS_NONE;
+ }
+ sink = streams->err == HELPER_ERR_NULL ? open(HELPER_NULL_DEVICE, O_WRONLY) : STDOUT_FILENO;
+ if (sink < 0)
+  close(STDERR_FILENO);          /* no /dev/null: no standard error, never the helper stream */
+ else
+  dup2(sink, STDERR_FILENO);
+ if (sink > STDERR_FILENO)
+  close(sink);
 }
 
 /**
@@ -139,14 +216,17 @@ static void helper_no_new_privs(void)
 /**
  * helper_run_command - In the new process: become the command.
  * @argv: the command and its arguments; @orig: the signal mask to restore;
- * @report: the write end of the exec report pipe (close-on-exec).
+ * @report: the write end of the exec report pipe (close-on-exec);
+ * @streams: what the command's standard error is made.
  *
  * Its own process group, no input (the editor's channel is not the command's
- * stdin), the default signals; then exec.  A successful exec closes @report,
- * which is how the helper learns the command started; a failed one writes
- * the errno on it first.  Does not return.
+ * stdin), the default signals, its own standard error (the helper stream goes
+ * aside first); then exec.  A successful exec closes @report, which is how the
+ * helper learns the command started; a failed one writes the errno on it
+ * first.  Does not return.
  */
-static void helper_run_command(char **argv, const sigset_t *orig, int report)
+static void helper_run_command(char **argv, const sigset_t *orig, int report,
+                               const HelperStreams *streams)
 {
  int nul, err;
 
@@ -161,6 +241,7 @@ static void helper_run_command(char **argv, const sigset_t *orig, int report)
    close(nul);
  }
  helper_no_new_privs();
+ helper_command_streams(streams);
  execv(argv[0], argv);
  err = errno;
  helper_write_all(report, (const char *)&err, sizeof err);   /* first: independent of what fd 2 is */
@@ -206,12 +287,14 @@ static int helper_report_open(int report[2])
  * helper_command_started - After the fork: become the command, or learn
  * whether it was executed.
  * @command: what fork() returned; @report: the exec report pipe; @argv: the
- * command and its arguments; @orig: the signal mask outside the wait.
+ * command and its arguments; @orig: the signal mask outside the wait;
+ * @streams: what the command's standard error is made.
  * Return: 0 when the command is running, else the errno of the failed fork or
  * exec (the failed command process is reaped here).  In the new process it
  * does not return.
  */
-static int helper_command_started(pid_t command, const int report[2], char **argv, const sigset_t *orig)
+static int helper_command_started(pid_t command, const int report[2], char **argv, const sigset_t *orig,
+                                  const HelperStreams *streams)
 {
  int err, st;
 
@@ -223,7 +306,7 @@ static int helper_command_started(pid_t command, const int report[2], char **arg
  }
  if (command == 0) {
   close(report[HELPER_REPORT_RD]);
-  helper_run_command(argv, orig, report[HELPER_REPORT_WR]);
+  helper_run_command(argv, orig, report[HELPER_REPORT_WR], streams);
  }
  close(report[HELPER_REPORT_WR]);
  setpgid(command, command);   /* both sides: the group exists before any order */
@@ -368,19 +451,55 @@ static int helper_probe(int argc, char **argv)
 }
 
 /**
+ * helper_streams_option - Read one of the helper's own stream options.
+ * @streams: receives it; @argv, @argc: the command line; @i: where the word
+ * is, moved past what was read.
+ * Return: 1 when the word was one (and was read), 0 when it is not one of
+ * these, -1 for one with a missing or bad number.
+ */
+static int helper_streams_option(HelperStreams *streams, char **argv, int argc, int *i)
+{
+ char *end;
+ long marks;
+
+ if (strcmp(argv[*i], WPE_CONTAIN_OPT_ERR_OUT) == 0 || strcmp(argv[*i], WPE_CONTAIN_OPT_ERR_NULL) == 0) {
+  streams->err = strcmp(argv[*i], WPE_CONTAIN_OPT_ERR_OUT) == 0 ? HELPER_ERR_OUT : HELPER_ERR_NULL;
+  (*i)++;
+  return 1;
+ }
+ if (strcmp(argv[*i], WPE_CONTAIN_OPT_SAY_MARK) != 0)
+  return 0;
+ if (*i + 1 >= argc)
+  return -1;
+ marks = strtol(argv[*i + 1], &end, 10);
+ if (*end != '\0' || marks < 0 || marks > HELPER_MARKS_MAX)
+  return -1;
+ streams->marks = marks;
+ *i += 2;
+ return 1;
+}
+
+/**
  * helper_read_profile - Read the restrictions that precede the "--".
- * @argc, @argv: the command line; @lock: receives the profile; @first:
- * receives the index of the command's first word.
+ * @argc, @argv: the command line; @lock: receives the profile; @streams:
+ * receives the stream options; @first: receives the index of the command's
+ * first word.
  * Return: 0, or -1 for a word that is no option or a missing command.
  */
-static int helper_read_profile(int argc, char **argv, WpeLockProfile *lock, int *first)
+static int helper_read_profile(int argc, char **argv, WpeLockProfile *lock, HelperStreams *streams,
+                               int *first)
 {
- int i = 2;
+ int i = 2, mine;
 
  memset(lock, 0, sizeof *lock);
- while (i < argc && strcmp(argv[i], WPE_CONTAIN_HELPER_SEP) != 0)
-  if (wpe_lock_option(lock, argv, argc, &i) <= 0)
+ memset(streams, 0, sizeof *streams);
+ while (i < argc && strcmp(argv[i], WPE_CONTAIN_HELPER_SEP) != 0) {
+  mine = helper_streams_option(streams, argv, argc, &i);
+  if (mine < 0)
    return -1;
+  if (mine == 0 && wpe_lock_option(lock, argv, argc, &i) <= 0)
+   return -1;
+ }
  if (i + 1 >= argc)
   return -1;
  *first = i + 1;
@@ -465,13 +584,14 @@ int main(int argc, char **argv)
  sigset_t block, orig;
  WpeLockProfile lock;
  WpeLockResult held;
+ HelperStreams streams;
  pid_t command;
  int status, first = 0, end_all, err, report[2];
 
  if (argc >= 2 && strcmp(argv[1], WPE_LOCK_OPT_PROBE) == 0)
   return helper_probe(argc, argv);
  if (argc < 4 || strcmp(argv[1], WPE_CONTAIN_HELPER_STAGE2) != 0 ||
-     helper_read_profile(argc, argv, &lock, &first) != 0) {
+     helper_read_profile(argc, argv, &lock, &streams, &first) != 0) {
   helper_say(HELPER_USAGE);
   return 2;
  }
@@ -483,6 +603,7 @@ int main(int argc, char **argv)
   return helper_give_up(held.missing);
  end_all = lock.step == WPE_STEP_NOBWRAP && (held.held & WPE_HOLD_SIGNAL) && (held.held & WPE_HOLD_LIFETIME);
  signal(SIGPIPE, SIG_IGN);   /* an editor that is gone must not end the report half-written */
+ helper_say_marks(streams.marks);
  memset(&sa, 0, sizeof sa);
  sa.sa_handler = helper_on_child;
  sigemptyset(&sa.sa_mask);
@@ -494,7 +615,7 @@ int main(int argc, char **argv)
  err = helper_report_open(report);
  if (err == 0) {
   command = fork();
-  err = helper_command_started(command, report, argv + first, &orig);
+  err = helper_command_started(command, report, argv + first, &orig, &streams);
  }
  if (err != 0) {
   helper_tell(WPE_CONTAIN_NORUN_FLAG | (err & WPE_CONTAIN_NORUN_ERRNO_MASK));

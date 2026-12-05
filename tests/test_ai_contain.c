@@ -1768,6 +1768,69 @@ static void test_without_namespaces_the_helper_alone_is_given_the_hosts_places(v
 	wpe_contain_view_free(&v);
 }
 
+/* @scenario SC-ai-contain-words-argv */
+static void test_the_last_stage_is_told_what_the_commands_errors_become(void)
+{
+	WpeContainView v;
+	char *prog[] = { "/bin/sh", "-c", "echo hi", NULL };
+	char **a;
+	int sep, shell;
+
+	lock_view(&v, WPE_CONTAIN_LOCK_NS);
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("a view that asks no parting leaves the helper's line as it was",
+	         a && count_of(a, "--err-out") == 0 && count_of(a, "--err-null") == 0 &&
+	         count_of(a, "--say-mark") == 0);
+	wpe_contain_env_free(a);
+	v.streams = WPE_CONTAIN_STREAMS_OUT;
+	a = wpe_contain_ns_argv(&v, prog);
+	sep = at(a, "--", at(a, "--stage2", 0));
+	chk_true("errors with the output: the helper is told --err-out, before the command",
+	         a && count_of(a, "--err-out") == 1 && at(a, "--err-out", 0) > at(a, "--stage2", 0) &&
+	         at(a, "--err-out", 0) < sep && count_of(a, "--err-null") == 0);
+	wpe_contain_env_free(a);
+	v.streams = WPE_CONTAIN_STREAMS_NULL;
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("errors dropped: --err-null, once, and no --err-out",
+	         a && count_of(a, "--err-null") == 1 && count_of(a, "--err-out") == 0);
+	wpe_contain_env_free(a);
+	v.marks = 3;
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("the seam's lines are asked of the helper with their number, before the command",
+	         a && at_pair(a, "--say-mark", "3") > 0 && at_pair(a, "--say-mark", "3") < at(a, "--", at(a, "--stage2", 0)));
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+
+	a_view(&v, WPE_CONTAIN_NET_OFF, 0);
+	v.streams = WPE_CONTAIN_STREAMS_OUT;
+	a = wpe_contain_ns_argv(&v, prog);
+	shell = at(a, "sh", 0);
+	chk_true("without a helper the command is run by the shell that makes its errors the output",
+	         a && shell > 0 && strcmp(a[shell - 1], "exec \"$@\" 2>&1") == 0 &&
+	         strcmp(a[shell - 2], "-c") == 0 && strcmp(a[shell + 1], "/bin/sh") == 0 &&
+	         count_of(a, "--err-out") == 0);
+	wpe_contain_env_free(a);
+	v.streams = WPE_CONTAIN_STREAMS_NULL;
+	a = wpe_contain_ns_argv(&v, prog);
+	shell = at(a, "sh", 0);
+	chk_true("... or nothing",
+	         a && shell > 0 && strcmp(a[shell - 1], "exec \"$@\" 2>/dev/null") == 0);
+	wpe_contain_env_free(a);
+	v.streams = WPE_CONTAIN_STREAMS_MERGED;
+	a = wpe_contain_ns_argv(&v, prog);
+	chk_true("a view that asks no parting has no shell before the command",
+	         a && at(a, "exec \"$@\" 2>&1", 0) < 0 && at(a, "exec \"$@\" 2>/dev/null", 0) < 0);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+
+	lock_view(&v, WPE_CONTAIN_LOCK_HOST);
+	v.streams = WPE_CONTAIN_STREAMS_OUT;
+	a = wpe_contain_host_argv(&v, prog);
+	chk_true("the helper alone is told too", a && count_of(a, "--err-out") == 1);
+	wpe_contain_env_free(a);
+	wpe_contain_view_free(&v);
+}
+
 /* @scenario SC-ai-contain-stage2-lost-rights */
 static void test_the_rights_an_older_version_lacks_are_named(void)
 {
@@ -4354,6 +4417,7 @@ int main(int argc, char **argv)
 	test_the_wrapper_vector_has_the_one_bind_order_the_masks_need();
 	test_the_helper_is_given_the_places_the_namespaces_show();
 	test_without_namespaces_the_helper_alone_is_given_the_hosts_places();
+	test_the_last_stage_is_told_what_the_commands_errors_become();
 	test_the_rights_an_older_version_lacks_are_named();
 	test_the_floor_of_each_step_is_one_table_and_one_judge();
 	test_the_editor_reads_no_version_number_to_decide_a_step();

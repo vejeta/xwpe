@@ -728,6 +728,14 @@ project that leads out counts as outside) and judges where a path really lands:
   Tailscale resolver (100.100.100.100) a lookup fails and only numeric
   addresses work. The pane says so at the first command after the switch goes
   on, and the containment report carries `dns=blocked`.
+  A command's result holds only what the command and its own programs wrote,
+  its errors with its output. What the programs the sandbox puts in front of
+  it (`pasta`, `bwrap`, the helper) write goes to the trace, one
+  `contain helper said:` line for each of their lines, the first 4096 bytes
+  and then `contain helper words dropped=<n>`; it never reaches the model.
+  A command that was not run is told by the editor's own sentence: `cannot run
+  <program>: <reason>`, the floor sentence, or `[AI] this command was not run:
+  the sandbox could not be started`.
   git runs with no hook and no file system monitor program whatever the
   repository's config says. The one exception is the check `c` makes in the
   review: it runs your own hooks (a pre-commit in `.git/hooks`, husky, the
@@ -984,7 +992,9 @@ project that leads out counts as outside) and judges where a path really lands:
   newer than version N: it masks what the kernel has, it is not an older
   kernel), `landlock=none` and `seccomp=none` (the helper loads no Landlock
   rules, or no filter), `start-abi=N` (the cap applies to the start only, not to
-  the helper's probe), `no-pasta`, `naive-pid1`.
+  the helper's probe), `no-pasta`, `naive-pid1`, `helper-word` (the helper
+  writes one fixed line of its own before the command, `helper-word=N` writes
+  N; it shows that the sandbox's words stay out of the result).
   The scope judges the paths tools name, not what is inside a command line.
 - **What a sandboxed command still can do, and what the limits cost.** It can
   use the workspace and what you granted, the network when the web switch is

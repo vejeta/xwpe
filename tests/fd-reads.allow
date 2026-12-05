@@ -25,6 +25,7 @@ we_fdloop.c|fd_line_byte|1|owner||one byte after poll said it will not wait; ask
 we_read.c|read_all_bounded|1|owner||the files owner: retries, bounded, on a descriptor it opened itself
 we_child.c|wpe_child_channel_status|1|child||the children's owner reads its supervision channel and retries on EINTR
 we_child.c|wpe_child_report_serve|1|child||the children's owner reads the helper's report records and retries on EINTR
+we_child.c|wpe_child_helper_stream_take|1|child||the children's owner reads the sandbox programs' stream (made private and non-blocking by wpe_child_keep_end) once the child ended, retries on EINTR, stops on "nothing" and at a fixed bound
 
 we_contain_lock.c|lock_measure_twin|1|handshake||the helper reads the one answer of its own measuring child from a pipe it made, after the child is made; the child writes it whole and ends, and the read is not asked again
 we_ai.c|ai_capture_read_ready|1|loop|wpe_child_fd_private|a child's output pipe, made private and non-blocking by the children's owner

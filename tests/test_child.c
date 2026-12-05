@@ -516,6 +516,132 @@ static void test_release_leaves_no_callback_and_the_owner_still_follows_the_chil
 		close_ends(&runs[i]);
 }
 
+/* A child of the sandbox: its standard error is the stream of the sandbox's own
+ * words (words_apart) and its standard input the channel to a helper
+ * (supervised), both ends of which the owner keeps for the child. */
+#define SANDBOX_CHILD_SCRIPT "sleep 0.3; exit 0"
+#define REUSE_PIPES 3                   /* more pipes than the two numbers a released child gave back */
+
+static int start_sandbox_child(Run *r)
+{
+	static WpeChildContain contain;
+	WpeChildSpec spec;
+	char *argv[4];
+
+	memset(r, 0, sizeof *r);
+	spec_sh(&spec, argv, SANDBOX_CHILD_SCRIPT);
+	memset(&contain, 0, sizeof contain);
+	contain.name = "the test sandbox";
+	contain.prog = "/bin/sh";
+	contain.envp = environ;
+	contain.supervised = 1;
+	contain.words_apart = 1;
+	spec.contain = &contain;
+	return wpe_child_start(&spec, &r->c, on_ended, r);
+}
+
+static int fd_is_open(int fd)
+{
+	return fd >= 0 && fcntl(fd, F_GETFD) >= 0;
+}
+
+/* After wpe_child_release the owner follows the child in a record of its own.
+ * That record must hold none of the descriptors the caller's record held (the
+ * helper's channel, the stream of the sandbox's words): they are closed with
+ * the release, and the numbers belong to whoever the system gives them to
+ * next.  A record that kept them would read and close a pipe of some other
+ * part of the editor when the child ends. */
+static void test_a_released_sandbox_child_leaves_no_descriptor_to_its_record(void)
+{
+	static Run r;
+	int mine[REUSE_PIPES][2], i, ctl, stream, flags;
+	char byte;
+
+	chk("start", start_sandbox_child(&r), 0);
+	ctl = r.c.ctl_fd;
+	stream = r.c.err_fd;
+	chk_true("the owner holds the channel and the stream", ctl >= 0 && stream >= 0);
+	wpe_child_release(&r.c);
+	chk_true("the channel is closed with the release", !fd_is_open(ctl));
+	chk_true("the stream is closed with the release", !fd_is_open(stream));
+	close_ends(&r);
+	for (i = 0; i < REUSE_PIPES; i++) {
+		chk("a pipe", pipe(mine[i]), 0);
+		flags = fcntl(mine[i][0], F_GETFL, 0);
+		fcntl(mine[i][0], F_SETFL, flags | O_NONBLOCK);
+		chk("a byte in it", (int)write(mine[i][1], "x", 1), 1);
+	}
+	loop_for(SLACK_BASE_MS);            /* the child ends; its record is delivered */
+	for (i = 0; i < REUSE_PIPES; i++) {
+		chk_true("the pipe's two ends are still open", fd_is_open(mine[i][0]) && fd_is_open(mine[i][1]));
+		chk("its byte was not read by the owner", (int)read(mine[i][0], &byte, 1), 1);
+		close(mine[i][0]);
+		close(mine[i][1]);
+	}
+}
+
+/* ... and the same where no record can follow the child: it is ended at once,
+ * and the descriptors are closed all the same. */
+static void test_a_released_sandbox_child_nobody_follows_closes_its_descriptors(void)
+{
+	static Run r;
+	int ctl, stream;
+
+	chk("start", start_sandbox_child(&r), 0);
+	ctl = r.c.ctl_fd;
+	stream = r.c.err_fd;
+	wpe_child_detached_fill_for_test(1);
+	wpe_child_release(&r.c);
+	wpe_child_detached_fill_for_test(0);
+	chk_true("the channel is closed", !fd_is_open(ctl));
+	chk_true("the stream is closed", !fd_is_open(stream));
+	close_ends(&r);
+	loop_for(LOOP_SLICE_MS * 5);
+}
+
+/* A child the owner follows for its caller (wpe_child_end_detached) keeps the
+ * helper's channel and the stream of the sandbox's words in the record that
+ * follows it: the polite end still reaches the command through the channel and
+ * the stream is read at the end.  The caller's record holds neither, and the
+ * numbers are closed when the follower's end is delivered. */
+static void test_an_ended_detached_sandbox_child_moves_its_descriptors_to_the_follower(void)
+{
+	static Run r;
+	int ctl, stream;
+
+	chk("start", start_sandbox_child(&r), 0);
+	ctl = r.c.ctl_fd;
+	stream = r.c.err_fd;
+	chk_true("ED: the owner holds the channel and the stream", ctl >= 0 && stream >= 0);
+	wpe_child_end_detached(&r.c, SIGTERM);
+	chk_true("ED: caller record holds no channel", r.c.ctl_fd == WPE_CHILD_NO_FD);
+	chk_true("ED: caller record holds no stream", r.c.err_fd == WPE_CHILD_NO_FD && !r.c.helper_stream);
+	chk_true("ED: the follower still holds the channel and the stream", fd_is_open(ctl) && fd_is_open(stream));
+	close_ends(&r);
+	loop_for(SLACK_BASE_MS * 2);
+	chk_true("ED: the channel is closed when the follower ends", !fd_is_open(ctl));
+	chk_true("ED: the stream is closed when the follower ends", !fd_is_open(stream));
+}
+
+/* ... and where no record can follow the child it is ended at once, and the
+ * descriptors are closed with it. */
+static void test_an_ended_detached_sandbox_child_nobody_follows_closes_its_descriptors(void)
+{
+	static Run r;
+	int ctl, stream;
+
+	chk("start", start_sandbox_child(&r), 0);
+	ctl = r.c.ctl_fd;
+	stream = r.c.err_fd;
+	wpe_child_detached_fill_for_test(1);
+	wpe_child_end_detached(&r.c, SIGTERM);
+	wpe_child_detached_fill_for_test(0);
+	chk_true("EDU: the channel is closed", !fd_is_open(ctl));
+	chk_true("EDU: the stream is closed", !fd_is_open(stream));
+	close_ends(&r);
+	loop_for(LOOP_SLICE_MS * 5);
+}
+
 /* A child released while it runs is still the editor's to end: the end of the
  * editor itself (its handlers) kills it and the group it leads, as it kills
  * any child, so closing a session never leaves a program the editor lost. */
@@ -2810,6 +2936,12 @@ int main(int argc, char **argv)
 	test_signal_between_reap_and_report_reaches_nobody();
 	test_release_leaves_no_callback_and_the_owner_still_follows_the_child();
 	test_a_released_child_is_still_ended_by_the_editors_end();
+	test_watchdog_case("test_child (a sandbox child let go of or ended detached): "
+	                   "a child's end never came", HANG_SECONDS);
+	test_a_released_sandbox_child_leaves_no_descriptor_to_its_record();
+	test_a_released_sandbox_child_nobody_follows_closes_its_descriptors();
+	test_an_ended_detached_sandbox_child_moves_its_descriptors_to_the_follower();
+	test_an_ended_detached_sandbox_child_nobody_follows_closes_its_descriptors();
 	test_no_slot_fails_the_start_with_nothing_left_running();
 	test_a_full_loop_fails_the_start_with_nothing_left_open();
 	test_the_group_not_only_the_shell_is_ended();

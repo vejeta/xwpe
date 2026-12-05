@@ -1288,6 +1288,14 @@ TESTS += tests/check-ci-versions.sh
 # that took none, or an exec appears outside we_child.c.
 TESTS += tests/check-contain-sites.sh
 
+# One owner of what a command's result holds: the programs the sandbox puts in
+# front of the command write on a stream the editor reads apart (the trace),
+# never on the command's own.  tests/check-contain-words.sh fails when the
+# helper writes descriptor 2 or runs the command outside the two functions
+# that own them, when the stream is read outside the child owner's one reader,
+# or when the stream options or the shell form are spelled in a second place.
+TESTS += tests/check-contain-words.sh
+
 # One owner of how a tool step of the assistant ended (we_ai_step.h): the
 # outcome is an enum, the text travels through an out-parameter, and no code
 # tells a waiting step from a finished one by the identity of a pointer.
@@ -1963,6 +1971,7 @@ EXTRA_DIST = \
   tests/check-ci-versions.sh \
   tests/ci-versions.txt \
   tests/check-contain-sites.sh \
+  tests/check-contain-words.sh \
   tests/check-contain-lock.sh \
   tests/check-contain-floor.sh \
   tests/contain_lock_probe.py \

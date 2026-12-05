@@ -1885,11 +1885,59 @@ static int contain_argv_lock(ContainVec *a, const WpeContainView *v)
  return 0;
 }
 
+/**
+ * contain_argv_streams - What the helper makes of the command's standard error,
+ * and the seam's lines on its own stream.
+ * @a: the vector; @v: the view.
+ * Return: 0, or -1 out of memory.
+ *
+ * What the user gets: the result holds the command's output and nothing the
+ * sandbox's programs say.  The one place the helper's stream options are named.
+ */
+static int contain_argv_streams(ContainVec *a, const WpeContainView *v)
+{
+ char count[CONTAIN_LOCK_CAP_MAX];
+
+ if (v->streams == WPE_CONTAIN_STREAMS_OUT && contain_vec_add(a, WPE_CONTAIN_OPT_ERR_OUT))
+  return -1;
+ if (v->streams == WPE_CONTAIN_STREAMS_NULL && contain_vec_add(a, WPE_CONTAIN_OPT_ERR_NULL))
+  return -1;
+ if (v->marks <= 0)
+  return 0;
+ if (WPE_FMT_WHOLE(count, "%ld", v->marks) != WPE_FMT_OK)
+  return -1;
+ return contain_vec_add2(a, WPE_CONTAIN_OPT_SAY_MARK, count);
+}
+
 /** contain_argv_helper - The helper and the restrictions it puts on itself, up to the command. */
 static int contain_argv_helper(ContainVec *a, const WpeContainView *v)
 {
  return contain_vec_add(a, v->helper) || contain_vec_add(a, WPE_CONTAIN_HELPER_STAGE2) ||
-        contain_argv_lock(a, v) || contain_vec_add(a, WPE_CONTAIN_HELPER_SEP);
+        contain_argv_lock(a, v) || contain_argv_streams(a, v) || contain_vec_add(a, WPE_CONTAIN_HELPER_SEP);
+}
+
+/* The last stage of a sandbox that has no helper (the namespace step without one): the shell that
+   makes the command's standard error before it becomes the command, so what the programs before
+   it write on descriptor 2 stays the sandbox's own stream. */
+#define CONTAIN_SHELL_ERR_OUT  "exec \"$@\" 2>&1"
+#define CONTAIN_SHELL_ERR_NULL "exec \"$@\" 2>/dev/null"
+
+/**
+ * contain_argv_shell_streams - The shell that gives the command its standard
+ * error, for a sandbox with no helper.
+ * @a: the vector; @v: the view.
+ * Return: 0, or -1 out of memory.  Nothing is added for a view that asks no
+ * parting or that has a helper (the helper does it).
+ */
+static int contain_argv_shell_streams(ContainVec *a, const WpeContainView *v)
+{
+ const char *script;
+
+ if (v->streams == WPE_CONTAIN_STREAMS_MERGED || (v->helper && v->helper[0]))
+  return 0;
+ script = v->streams == WPE_CONTAIN_STREAMS_NULL ? CONTAIN_SHELL_ERR_NULL : CONTAIN_SHELL_ERR_OUT;
+ return contain_vec_add(a, CONTAIN_SHELL) || contain_vec_add(a, "-c") ||
+        contain_vec_add(a, script) || contain_vec_add(a, "sh");
 }
 
 /** contain_argv_command - The command's own words, last. */
@@ -1913,6 +1961,8 @@ static int contain_argv_program(ContainVec *a, const WpeContainView *v, char *co
  if (contain_vec_add(a, CONTAIN_BW_END))
   return -1;
  if (v->helper && v->helper[0] && contain_argv_helper(a, v))
+  return -1;
+ if (contain_argv_shell_streams(a, v))
   return -1;
  return contain_argv_command(a, program);
 }
@@ -2205,6 +2255,7 @@ static int contain_probe_view(WpeContainView *v, const char *bwrap, const char *
  v->pasta = pasta;
  v->ip = ip;
  v->net = pasta ? WPE_CONTAIN_NET_OPEN : WPE_CONTAIN_NET_OFF;
+ v->streams = WPE_CONTAIN_STREAMS_OUT;      /* all the probe's output is the sandbox's own words: the trace has them */
  return contain_view_system(v);
 }
 
@@ -2239,6 +2290,7 @@ static int contain_probe_run(const char *bwrap, const char *pasta, const char *i
  c.envp = env;
  c.argv = argv;
  c.core_zero = 1;
+ c.words_apart = 1;     /* the probe's argv has the shell form: what pasta and bwrap say goes to the trace */
  ran = wpe_child_probe_contained(&c, argv, out, sizeof out, CONTAIN_PROBE_MS, &status,
                                  "the sandbox probe");
  ok = wpe_capture_succeeded(ran, status);
@@ -3670,6 +3722,46 @@ static void contain_view_lock(WpeContainView *v, const WpeContainProfile *p, con
  v->lock_net_off = 1;
 }
 
+#define CONTAIN_MARKS_MAX 100000          /* the most lines the seam asks (the helper takes no more) */
+
+/**
+ * contain_spec_streams - What the command's standard error is made, from what the
+ * caller asked of its start.
+ * @spec: the start.
+ * Return: WPE_CONTAIN_STREAMS_OUT (errors with the output: the one stream a result
+ * reads) or _NULL (errors dropped), or _MERGED for a start that asks for a
+ * stream of its own, which a sandbox cannot give: its descriptor 2 is the
+ * sandbox's own stream.
+ */
+static int contain_spec_streams(const WpeChildSpec *spec)
+{
+ if (spec->stderr_to_stdout)
+  return WPE_CONTAIN_STREAMS_OUT;
+ if (spec->stderr_to_null)
+  return WPE_CONTAIN_STREAMS_NULL;
+ return WPE_CONTAIN_STREAMS_MERGED;
+}
+
+/**
+ * contain_seam_marks - How many lines of its own the seam makes the helper say.
+ * Return: 0 for none (the seam word is absent), 1 for "helper-word", N for
+ * "helper-word=N", cut to CONTAIN_MARKS_MAX.
+ */
+static long contain_seam_marks(void)
+{
+ char rest[CONTAIN_LOCK_CAP_MAX];
+ long n;
+
+ if (!contain_force_word(WPE_CONTAIN_FORCE_HELPER_WORD, rest, sizeof rest))
+  return 0;
+ if (rest[0] != '=')
+  return 1;
+ n = strtol(rest + 1, NULL, 10);
+ if (n < 0)
+  return 0;
+ return n > CONTAIN_MARKS_MAX ? CONTAIN_MARKS_MAX : n;
+}
+
 /**
  * contain_view_make -What a profile's command is shown on this system.
  * @v: receives the view (free it with wpe_contain_view_free); @p: the profile;
@@ -3688,6 +3780,8 @@ static int contain_view_make(WpeContainView *v, const WpeContainProfile *p,
  v->ip = v->net == WPE_CONTAIN_NET_OPEN ? sys->ip_path : NULL;
  v->helper = sys->supervised ? sys->helper : NULL;
  v->as_pid1 = sys->supervised || sys->naive_pid1;
+ v->streams = contain_spec_streams(spec);
+ v->marks = contain_seam_marks();
  contain_view_lock(v, p, sys);
  if (wpe_user_home(v->home, sizeof v->home) != 0)
   v->home[0] = '\0';
@@ -5048,6 +5142,7 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
   plan->wrap = wpe_contain_ns_argv(&v, program);
   plan->wrapper = strdup(v.net == WPE_CONTAIN_NET_OPEN ? sys->pasta_path : sys->bwrap);
   rc = (plan->wrap && plan->wrapper) ? 0 : -1;
+  plan->child.words_apart = v.streams != WPE_CONTAIN_STREAMS_MERGED;
   if (rc == 0 && p->git_form == WPE_CONTAIN_FORM_HOOKS && contain_plan_env_hook_caches(plan, &v) != 0)
    rc = -1;
  }
@@ -5455,6 +5550,7 @@ static int contain_plan_host(WpeContainPlan *plan, const WpeContainProfile *p,
    plan->wrap = wpe_contain_host_argv(&v, program);
    plan->wrapper = strdup(sys->helper);
    rc = (plan->wrap && plan->wrapper) ? 0 : -1;
+   plan->child.words_apart = v.streams != WPE_CONTAIN_STREAMS_MERGED;
   }
   if (rc == 0)
    rc = contain_plan_tmpdir(plan, v.scratch);
@@ -5584,6 +5680,26 @@ int wpe_contain_outcome_text(const WpeChild *c, const char *prog, char *buf, siz
  }
 }
 
+#define CONTAIN_TRACE_OWN_STDERR "contain start refused: its standard error cannot be a stream of its own"
+#define CONTAIN_OWN_STDERR_REFUSAL \
+ "[AI] not started: the standard error of a command in the sandbox is its output or nothing, never a stream of its own."
+
+/**
+ * contain_refuse_own_stderr - Refuse a sandboxed start that asks for a standard
+ * error stream of its own.
+ * @plan: the plan being made.
+ *
+ * The descriptor 2 a sandboxed child is started with is the sandbox's own
+ * stream (we_contain_proto.h); no caller needs a second one today, and one that
+ * does gets a design for it, not a word of the sandbox in its stream.
+ */
+static void contain_refuse_own_stderr(WpeContainPlan *plan)
+{
+ wpe_child_trace_note(CONTAIN_TRACE_OWN_STDERR);
+ WPE_FMT_SHOWN(plan->refusal, "%s", CONTAIN_OWN_STDERR_REFUSAL);
+ plan->child.refusal = plan->refusal;
+}
+
 /**
  * wpe_contain_plan_make - Prepare how the child of @spec is held.
  * @plan: receives it (to free with wpe_contain_plan_free); @p: the profile;
@@ -5635,6 +5751,8 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
  } else if (!plan->prog[0] &&
      wpe_contain_engine_note(p, spec->argv[0], workspace, plan->refusal, sizeof plan->refusal))
   plan->child.refusal = plan->refusal;
+ if (plan->wrap && !plan->child.words_apart)
+  contain_refuse_own_stderr(plan);
  if (contain_strict_refuses(p)) {
   snprintf(plan->refusal, sizeof plan->refusal, "%s", CONTAIN_STRICT_REFUSAL);
   plan->child.refusal = plan->refusal;

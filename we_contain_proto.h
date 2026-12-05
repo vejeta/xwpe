@@ -102,6 +102,24 @@
 #define WPE_CONTAIN_SAY_NO_RUN "cannot run "
 #define WPE_CONTAIN_SAY_NO_RUN_END ": "
 
+/* The helper's own streams.  Every program the sandbox puts before the command
+   (the network wrapper, the route shell, bubblewrap, the helper) writes its
+   words on the descriptor 2 it was started with: the helper stream, which the
+   editor reads apart and sends to its trace.  The command's own standard error
+   is put somewhere else by the helper's last step before the program runs:
+
+     --err-out   a copy of its standard output (the one stream a result reads)
+     --err-null  /dev/null
+
+   Neither option: the command keeps the descriptor 2 it was started with (a
+   helper run by hand).  --say-mark N makes the helper write N fixed lines on
+   its own stream before the command starts: the test seam that shows words
+   of the sandbox stay out of a result. */
+#define WPE_CONTAIN_OPT_ERR_OUT   "--err-out"
+#define WPE_CONTAIN_OPT_ERR_NULL  "--err-null"
+#define WPE_CONTAIN_OPT_SAY_MARK  "--say-mark"
+#define WPE_CONTAIN_MARK_LINE     "xwpe-contain: a word of the sandbox's own\n"
+
 /* The Landlock version that first gave each right the profile uses. */
 #define WPE_LOCK_ABI_REFER      2
 #define WPE_LOCK_ABI_TRUNCATE   3

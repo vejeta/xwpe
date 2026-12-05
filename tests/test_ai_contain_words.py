@@ -132,6 +132,97 @@ def test_a_command_the_editor_runs_has_only_the_three_standard_descriptors(tmp_p
     assert results[0].split() == STANDARD_DESCRIPTORS, "the command holds descriptors: %r" % results[0]
 
 
+BOTH_STREAMS = "echo out; echo err >&2"
+MARK_LINE = "xwpe-contain: a word of the sandbox's own\n"     # WPE_CONTAIN_MARK_LINE
+HELPER_SAID = "contain helper said: "
+HELPER_DROPPED = "contain helper words dropped="
+MARKS_FOR_ONE_LINE = "helper-word"
+MARKS_PAST_THE_BOUND = "helper-word=2000"        # about 86000 bytes: more than the helper stream's bound and its pipe
+WORDS_KEPT_MAX = 4096                            # WPE_CHILD_HELPER_STREAM_MAX
+
+
+# @scenario SC-ai-contain-words-helper-streams
+def test_the_helper_gives_the_command_its_errors_as_its_output(helper):
+    said = run_helper(helper, ["--err-out"], ["/bin/sh", "-c", BOTH_STREAMS])
+    assert said.out == "out\nerr\n", "the command's two streams are %r" % said.out
+    assert said.err == "", "the command's errors reached the helper's stream: %r" % said.err
+
+
+# @scenario SC-ai-contain-words-helper-streams
+def test_the_helper_can_give_the_command_no_errors_at_all(helper):
+    said = run_helper(helper, ["--err-null"], ["/bin/sh", "-c", BOTH_STREAMS])
+    assert said.out == "out\n", "the command's output is %r" % said.out
+    assert said.err == "", "the command's errors reached the helper's stream: %r" % said.err
+
+
+# @scenario SC-ai-contain-words-helper-streams
+def test_the_helpers_own_words_stay_on_its_own_stream(helper):
+    said = run_helper(helper, ["--err-out", "--say-mark", "3"], ["/bin/sh", "-c", BOTH_STREAMS])
+    assert said.err == MARK_LINE * 3, "the helper stream holds %r" % said.err
+    assert said.out == "out\nerr\n", "a word of the helper is in the command's output: %r" % said.out
+
+
+# @scenario SC-ai-contain-words-helper-streams
+def test_a_program_that_cannot_be_run_is_said_on_the_helper_stream_and_not_in_the_output(helper):
+    said = run_helper(helper, ["--err-out"], ["/nonexistent/xwpe-program"])
+    assert said.words == [NORUN_FLAG | errno.ENOENT], "the channel says %r" % said.words
+    assert said.out == "", "a sentence of the helper is in the command's output: %r" % said.out
+    assert said.err.startswith("cannot run /nonexistent/xwpe-program: "), "the helper stream says %r" % said.err
+
+
+# @scenario SC-ai-contain-words-descriptors
+@pytest.mark.parametrize("option", ["--err-out", "--err-null"])
+def test_the_kept_helper_stream_does_not_reach_the_command(helper, option):
+    """The helper keeps its own stream as a descriptor above the three standard ones: the
+    command must not inherit it, or it could write what a result would then hold."""
+    said = run_helper(helper, [option], ["/bin/sh", "-c", LIST_DESCRIPTORS])
+    assert said.out.split() == STANDARD_DESCRIPTORS, "the command holds descriptors: %r" % said.out
+
+
+# @scenario SC-ai-contain-words-helper-streams
+@pytest.mark.parametrize("count", ["x", "-1", "100001", "3x"])
+def test_a_bad_mark_count_is_a_usage_error(helper, count):
+    said = run_helper(helper, ["--say-mark", count], ["/bin/sh", "-c", "exit 0"])
+    assert said.rc == 2 and said.words == [], "rc=%r words=%r" % (said.rc, said.words)
+    assert said.err.startswith("usage: "), said.err
+
+
+# @scenario SC-ai-contain-words-result
+def test_helper_words_stay_out_of_the_result(tmp_path):
+    """Through the editor: the helper writes a line of its own before the command starts.  The
+    result is what the command wrote and nothing else; the line is in the trace."""
+    need_editor_floor()
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    results, trace, done = run_for_results(tmp_path, [BOTH_STREAMS],
+                                           env_extra={FORCE: MARKS_FOR_ONE_LINE, "HOME": str(home)}, workspace=ws)
+    assert done, trace
+    assert results[0] == "out\nerr\n", "the result is not what the command wrote: %r" % results[0]
+    ui = read_text(tmp_path / "ui.trace")
+    assert HELPER_SAID + MARK_LINE.rstrip("\n") in trace + ui, (trace + ui)[-800:]
+
+
+# @scenario SC-ai-contain-words-bound
+def test_the_sandbox_words_the_editor_keeps_are_bounded_and_the_command_still_ends(tmp_path):
+    need_editor_floor()
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    results, trace, done = run_for_results(tmp_path, [BOTH_STREAMS],
+                                           env_extra={FORCE: MARKS_PAST_THE_BOUND, "HOME": str(home)}, workspace=ws)
+    assert done, trace
+    assert results[0] == "out\nerr\n", "the result is not what the command wrote: %r" % results[0]
+    seen = read_text(tmp_path / "ui.trace")
+    starts = seen.count(HELPER_DROPPED)          # every contained start of the run (the git questions too) says the seam's lines
+    assert starts > 0, "the trace does not say words were dropped: " + seen[-800:]
+    said = seen.count(HELPER_SAID + MARK_LINE.rstrip("\n"))
+    per_start = WORDS_KEPT_MAX // len(MARK_LINE) + 1
+    assert 0 < said <= per_start * starts, "the trace holds %d lines of the stream for %d starts" % (said, starts)
+
+
 # @scenario SC-ai-contain-words-refusal-result
 def test_a_refusal_the_helper_makes_is_one_sentence_in_the_result(tmp_path):
     """Through the editor: the seam caps the start alone, so the helper finds it cannot hold the

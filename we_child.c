@@ -559,6 +559,135 @@ static void wpe_child_channel_status(WpeChild *c, int *status, int by_editor)
  wpe_child_channel_release(c);
 }
 
+/* ---- the helper stream: the sandbox's own words ----------------------------- */
+
+#define WPE_CHILD_HELPER_STREAM_MAX   4096   /* the first bytes kept; the rest only counted */
+#define WPE_CHILD_HELPER_STREAM_STEP  4096   /* what one read takes */
+#define WPE_CHILD_HELPER_STREAM_LIMIT (1024 * 1024)   /* the most read at the end, so it always ends */
+#define WPE_CHILD_HELPER_LINE_MAX     200    /* a line of the stream, cut to this in the trace */
+#define WPE_CHILD_HELPER_SAID         "contain helper said: "
+#define WPE_CHILD_HELPER_DROPPED      "contain helper words dropped="
+#define WPE_CHILD_HELPER_CONTROL_MAX  0x1f   /* the bytes up to this one, and DEL, are not shown */
+#define WPE_CHILD_HELPER_DEL          0x7f
+#define WPE_CHILD_HELPER_REPLACEMENT  '?'
+
+/**
+ * wpe_child_helper_stream_take - Read what the sandbox's programs wrote.
+ * @fd: the editor's end of the helper stream, non-blocking; @buf, @max:
+ * receive the first bytes; @dropped: receives how many more there were.
+ * Return: how many bytes @buf holds.
+ *
+ * What is there when the child has ended, and no more: a program that still
+ * holds the stream open makes the read answer "nothing yet", never wait.  The
+ * bound keeps the editor's memory and time the same for a sandbox program that
+ * writes without end.
+ */
+static size_t wpe_child_helper_stream_take(int fd, char *buf, size_t max, size_t *dropped)
+{
+ char step[WPE_CHILD_HELPER_STREAM_STEP];
+ size_t kept = 0, seen = 0, room;
+ ssize_t n;
+
+ *dropped = 0;
+ while (seen < WPE_CHILD_HELPER_STREAM_LIMIT)
+ {
+  n = read(fd, step, sizeof step);
+  if (n < 0 && errno == EINTR)
+   continue;
+  if (n <= 0)
+   break;
+  seen += (size_t)n;
+  room = max - kept;
+  if ((size_t)n > room)
+  {
+   memcpy(buf + kept, step, room);
+   kept += room;
+   *dropped += (size_t)n - room;
+  }
+  else
+  {
+   memcpy(buf + kept, step, (size_t)n);
+   kept += (size_t)n;
+  }
+ }
+ return(kept);
+}
+
+/**
+ * wpe_child_helper_stream_line - Put one line of the helper stream in the trace.
+ * @text, @len: the line, without its newline.
+ *
+ * Cut to a fixed length, control bytes shown as "?", so a sandbox program
+ * cannot make a line of the trace of its own.  An empty line says nothing.
+ */
+static void wpe_child_helper_stream_line(const char *text, size_t len)
+{
+ char line[sizeof WPE_CHILD_HELPER_SAID + WPE_CHILD_HELPER_LINE_MAX];
+ size_t head = sizeof WPE_CHILD_HELPER_SAID - 1, i;
+ unsigned char byte;
+
+ if (len == 0)
+  return;
+ if (len > WPE_CHILD_HELPER_LINE_MAX)
+  len = WPE_CHILD_HELPER_LINE_MAX;
+ memcpy(line, WPE_CHILD_HELPER_SAID, head);
+ for (i = 0; i < len; i++)
+ {
+  byte = (unsigned char)text[i];
+  line[head + i] = (byte <= WPE_CHILD_HELPER_CONTROL_MAX || byte == WPE_CHILD_HELPER_DEL)
+                   ? WPE_CHILD_HELPER_REPLACEMENT : (char)byte;
+ }
+ line[head + len] = '\0';
+ wpe_child_trace_note(line);
+}
+
+/**
+ * wpe_child_helper_stream_trace - Send the sandbox's own words to the trace.
+ * @c: a child whose end was reported; its err_fd is the helper stream.
+ *
+ * What the user gets: a network wrapper that complains, or a helper that says
+ * why a start failed, is in the trace for whoever looks, one line per line
+ * ("contain helper said: ..."), and never in what the command printed.  At
+ * most WPE_CHILD_HELPER_STREAM_MAX bytes are kept; a count of the rest follows
+ * ("contain helper words dropped=N").  The stream is closed afterwards.
+ */
+static void wpe_child_helper_stream_trace(WpeChild *c)
+{
+ char buf[WPE_CHILD_HELPER_STREAM_MAX];
+ char note[sizeof WPE_CHILD_HELPER_DROPPED + 24];
+ size_t kept, dropped, start = 0, i;
+
+ if (!c->helper_stream || c->err_fd == WPE_CHILD_NO_FD)
+  return;
+ kept = wpe_child_helper_stream_take(c->err_fd, buf, sizeof buf, &dropped);
+ for (i = 0; i < kept; i++)
+  if (buf[i] == '\n')
+  {
+   wpe_child_helper_stream_line(buf + start, i - start);
+   start = i + 1;
+  }
+ wpe_child_helper_stream_line(buf + start, kept - start);
+ if (dropped > 0)
+ {
+  WPE_FMT_SHOWN(note, "%s%lu", WPE_CHILD_HELPER_DROPPED, (unsigned long)dropped);
+  wpe_child_trace_note(note);
+ }
+}
+
+/**
+ * wpe_child_helper_stream_close - Let go of the helper stream.
+ * @c: the child, ended, given up on or released.
+ */
+static void wpe_child_helper_stream_close(WpeChild *c)
+{
+ if (!c->helper_stream)
+  return;
+ if (c->err_fd != WPE_CHILD_NO_FD)
+  close(c->err_fd);
+ c->err_fd = WPE_CHILD_NO_FD;
+ c->helper_stream = 0;
+}
+
 /**
  * wpe_child_channel_signal - Ask a supervised child's helper to send @sig to
  * the command's group.
@@ -1727,6 +1856,8 @@ static void wpe_child_deliver(WpeChildSlot *w)
  if (c)
  {
   wpe_child_channel_status(c, &status, stage != WPE_CHILD_END_NONE);
+  wpe_child_helper_stream_trace(c);
+  wpe_child_helper_stream_close(c);
   wpe_child_stop_ladder(c);
   c->pid = 0;
   if (ended)
@@ -1835,9 +1966,28 @@ static void wpe_child_pipes_close(int (*p)[2], int n)
 #define WPE_CHILD_P_ERR 2
 #define WPE_CHILD_P_N   3
 
+/**
+ * wpe_child_spec_parts_stderr - Is the child's standard error the sandbox's own
+ * stream, read apart from the command's output?
+ * @spec: the child.
+ *
+ * What the user gets: a command held in a sandbox puts programs before it (the
+ * network wrapper, the namespaces, the helper); what they write must never be
+ * taken for what the command wrote.  The command's own standard error is made
+ * by the last stage of the sandbox (we_contain_proto.h), so the spec's
+ * stderr_to_stdout and stderr_to_null say what it becomes, not what the
+ * child's descriptor 2 is.
+ */
+static int wpe_child_spec_parts_stderr(const WpeChildSpec *spec)
+{
+ return(spec->contain && spec->contain->words_apart);
+}
+
 /** wpe_child_spec_wants_err_pipe - Does stderr get a pipe of its own? */
 static int wpe_child_spec_wants_err_pipe(const WpeChildSpec *spec)
 {
+ if (wpe_child_spec_parts_stderr(spec))
+  return(1);
  return(!spec->stderr_to_stdout && !spec->stderr_to_null &&
         !spec->stderr_inherit);
 }
@@ -2677,13 +2827,15 @@ static void wpe_child_io_pipes(const WpeChildSpec *spec, int (*p)[2],
   wpe_child_stdout_to_file(spec->stdout_path, w);
  else
   dup2(p[WPE_CHILD_P_OUT][WPE_CHILD_PIPE_WR], STDOUT_FILENO);
- if (spec->stderr_to_stdout)
+ if (wpe_child_spec_parts_stderr(spec))
+  dup2(p[WPE_CHILD_P_ERR][WPE_CHILD_PIPE_WR], STDERR_FILENO);
+ else if (spec->stderr_to_stdout)
   dup2(STDOUT_FILENO, STDERR_FILENO);
  else if (spec->stderr_to_null)
   wpe_child_dup_null(STDERR_FILENO, O_WRONLY);
  else if (!spec->stderr_inherit)
   dup2(p[WPE_CHILD_P_ERR][WPE_CHILD_PIPE_WR], STDERR_FILENO);
- if (spec->stderr_nonblocking)
+ if (spec->stderr_nonblocking || wpe_child_spec_parts_stderr(spec))
   fcntl(STDERR_FILENO, F_SETFL,
         fcntl(STDERR_FILENO, F_GETFL, 0) | O_NONBLOCK);
 }
@@ -3247,8 +3399,9 @@ static int wpe_child_keep_end(int mine, int theirs)
  * wpe_child_take_ends - In the parent: the editor's ends of the pipes.
  * @c: the child; @p: the pipes, all closed or handed over afterwards.
  */
-static void wpe_child_take_ends(WpeChild *c, int (*p)[2])
+static void wpe_child_take_ends(WpeChild *c, int (*p)[2], const WpeChildSpec *spec)
 {
+ c->helper_stream = wpe_child_spec_parts_stderr(spec);
  c->in_fd = wpe_child_keep_end(p[WPE_CHILD_P_IN][WPE_CHILD_PIPE_WR],
                                p[WPE_CHILD_P_IN][WPE_CHILD_PIPE_RD]);
  c->out_fd = wpe_child_keep_end(p[WPE_CHILD_P_OUT][WPE_CHILD_PIPE_RD],
@@ -3593,7 +3746,7 @@ int wpe_child_start(const WpeChildSpec *spec, WpeChild *c,
  }
  if (spec->group == WPE_CHILD_OWN_GROUP)
   setpgid(pid, pid);   /* both sides: the group exists before any signal */
- wpe_child_take_ends(c, p);
+ wpe_child_take_ends(c, p, spec);
  wpe_child_take_pty(c, &t);
  c->ctl_fd = sv[0];
  if (sv[1] != WPE_CHILD_NO_FD)
@@ -3740,6 +3893,7 @@ static void wpe_child_give_up(WpeChild *c)
  c->end_stage = WPE_CHILD_END_GIVEN_UP;
  c->pid = 0;
  wpe_child_channel_release(c);
+ wpe_child_helper_stream_close(c);
  wpe_child_say(WPE_CHILD_DID_NOT_END_FMT, wpe_child_named(what));
  if (ended)
   ended(c, 0, WPE_CHILD_ENDED_UNKNOWN, data);
@@ -4059,6 +4213,26 @@ void wpe_child_rest_open_for_test(int id, int want)
 #endif /* WPE_CHILD_MECHANICS_TEST */
 
 /**
+ * wpe_child_move_descriptors - The record that follows a child now owns the
+ * descriptors the owner keeps for it; the original gives them up.
+ * @c: the original, whose whole record was just copied.
+ *
+ * The helper's channel (the polite signal and the exact end) and the stream
+ * of the sandbox's own words belong to the owner, not to the caller, and are
+ * read and closed through the record the owner follows.  Left in @c as well,
+ * the same numbers would be a second owner's: after they close, they name
+ * whatever the system opens next.
+ */
+static void wpe_child_move_descriptors(WpeChild *c)
+{
+ c->ctl_fd = WPE_CHILD_NO_FD;
+ if (!c->helper_stream)
+  return;
+ c->err_fd = WPE_CHILD_NO_FD;
+ c->helper_stream = 0;
+}
+
+/**
  * wpe_child_detach - Move a child into one of the owner's own records.
  * @c: the child, its slot's.  SIGCHLD held.
  * Return: the record now followed in its place, or NULL when @c is not
@@ -4075,6 +4249,7 @@ static WpeChild *wpe_child_detach(WpeChild *c)
  if (!d)
   return(NULL);
  *d = *c;
+ wpe_child_move_descriptors(c);
  w->child = d;
  w->child_ended = wpe_child_detached_ended;
  w->child_data = NULL;
@@ -4116,6 +4291,8 @@ static void wpe_child_kill_unfollowed(WpeChild *c)
   wpe_child_rest_kill_now(r);
  WpeChildSignalRestore(&saved);
  wpe_child_stop_ladder(c);
+ wpe_child_channel_release(c);
+ wpe_child_helper_stream_close(c);
  c->pid = 0;
 }
 
@@ -4128,7 +4305,11 @@ static void wpe_child_kill_unfollowed(WpeChild *c)
  * opens another file, the build server's at the end of a Scala debug
  * session): the end goes on in a record of the owner's, on the same ladder,
  * and nobody is called back; "<what> did not end" is still said.  @c holds
- * no process afterwards; its descriptors are the caller's to close.
+ * no process afterwards.  The helper's channel and the stream of the sandbox's
+ * words go with the record that follows the child (the polite signal still
+ * reaches the command, and the stream is read into the trace at the end), so
+ * @c holds none of them; the pipes of the child's own input and output are
+ * the caller's to close.
  */
 void wpe_child_end_detached(WpeChild *c, int polite_sig)
 {
@@ -4406,6 +4587,11 @@ void wpe_child_release(WpeChild *c)
 
  if (c->pid <= 0)
   return;
+ /* The descriptors go first: the record that follows the child (a copy of
+    @c) must carry none, or it would later read or close a number that by
+    then belongs to someone else. */
+ wpe_child_channel_release(c);
+ wpe_child_helper_stream_close(c);
  WpeChildSignalBlock(&saved);
  w = wpe_child_find(c->pid);
  d = wpe_child_detach(c);
@@ -4418,7 +4604,6 @@ void wpe_child_release(WpeChild *c)
   return;
  }
  c->pid = 0;
- wpe_child_channel_release(c);
  c->end_stage = WPE_CHILD_END_NONE;
  wpe_child_ladder_rearm();
 }

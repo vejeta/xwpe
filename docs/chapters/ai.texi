@@ -903,6 +903,18 @@ router on your LAN or a Tailscale resolver (100.100.100.100) a lookup fails and
 only numeric addresses work.  The pane says so at the first command after the
 switch goes on, and the containment report carries @samp{dns=blocked}.
 
+@strong{What a command's result holds.}  Only what the command and the
+programs it started wrote, its errors with its output.  The programs the
+sandbox puts in front of the command (@command{pasta}, @command{bwrap}, the
+helper) write on a stream of their own, which the editor reads apart and puts
+in the trace (@env{XWPE_UI_TRACE}, one @samp{contain helper said:} line for
+each of their lines, the first 4096 bytes, then @samp{contain helper words
+dropped=}@var{n}); none of their words reaches the model.  A command that was
+not run is told in the editor's own sentence: @samp{cannot run @var{program}:
+@var{reason}} for a program that could not be executed, the floor sentence for a system
+that cannot hold the command, and @samp{[AI] this command was not run: the
+sandbox could not be started} when a wrapper in front of the helper failed.
+
 git runs with no hook and no file system monitor program whatever the
 repository's config says (the one exception is the check @kbd{c} makes in the
 review: it runs your own hooks inside the sandbox, whatever the run changed, in
@@ -1160,7 +1172,9 @@ helper restrictions), @samp{no-bwrap} (the helper alone), @samp{abi=N}
 older kernel), @samp{landlock=none} and @samp{seccomp=none} (the helper loads
 no Landlock rules, or no filter), @samp{start-abi=N} (the cap applies to the
 start only, not to the helper's probe of the system), @samp{no-pasta},
-@samp{naive-pid1}.
+@samp{naive-pid1}, @samp{helper-word} (the helper writes one fixed line of
+its own before the command; @samp{helper-word=@var{n}} writes @var{n}), which
+shows that the sandbox's words stay out of the result.
 
 @strong{What a sandboxed command still can do, and what the limits cost.}  It
 can use the workspace and what you granted, the network when the web switch is
