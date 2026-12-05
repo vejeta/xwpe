@@ -39,6 +39,23 @@ program or of a stand-in script a row runs, and that text may hold no sleep
 and read no clock: the program runs the same at every scale while the row's
 wait stretches, so a program that times itself is a race no row can see.
 
+Rule WS also reaches a delay helper, with no list of names:
+  R-a  a name bound to a clock (`_real_sleep = time.sleep`) is a clock name
+       of that file.
+  R-b  a function of a file under tests/ that sleeps (a clock sleep, a
+       select with a timeout, a call of a delay helper) outside a wait loop
+       is a delay helper, whatever it is called, to a fixed point (a function
+       that calls one is one).  A wait loop is a loop with an exit (break,
+       return, raise, or a while test that is not a constant) whose
+       condition reads something other than the clock and the loop's own
+       counter.  So `while True: sleep`, `for _ in range(n): sleep` and
+       `while time.time() < end: sleep` are delays, and a loop that leaves
+       when a predicate holds is a wait.
+  R-c  a call of a delay helper is a site of rule WS in the file of the
+       call, however the name came (from-import, module attribute).
+A method of a class (a session's focus()) is not reached: a sleep behind a
+method is the owner's next sweep, with the `delay=` arguments.
+
 The files of tests/eval/ are not scanned (another session's experiments);
 nor is this file, which holds the names.
 
@@ -379,6 +396,139 @@ CANARIES = {
                  'wait_screen(s, "x", PLAIN_S)\n', None),
 }
 
+# Rule WS, R-a to R-c: delay helpers.  Each file is planted below tests/ and
+# the self-test wants exactly the lines named (a clock of the file's own and a
+# call of a delay helper), so a call that must not be named is in the list by
+# its absence.
+HELPER_CANARIES = {
+    # A helper file: nap is a delay, wait_flag is a wait (its loop tests flag).
+    "helper_wrapper.py": ('import time\n'
+                          'def nap(s):\n'
+                          '    time.sleep(s)\n'
+                          'def wait_flag(flag):\n'
+                          '    while not flag():\n'
+                          '        time.sleep(0.1)\n', [3, 6]),
+    "uses_helper.py": ('from helper_wrapper import nap, wait_flag\n'
+                       'def t(f):\n'
+                       '    nap(1)\n'
+                       '    wait_flag(f)\n', [3]),
+    "uses_helper_module.py": ('import helper_wrapper as hw\n'
+                              'def t():\n'
+                              '    hw.nap(1)\n', [3]),
+    # The shape of the suites' conftest: a name bound to the clock (R-a), a
+    # function that calls it (R-b), a row that imports that (R-c).
+    os.path.join("x11", "conftest.py"): ('import time\n'
+                                         '_real_sleep = time.sleep\n'
+                                         'def _sleep(seconds):\n'
+                                         '    _real_sleep(seconds * 2)\n', [2, 4]),
+    os.path.join("x11", "test_uses_conftest.py"): ('from conftest import _sleep\n'
+                                                   'def t():\n'
+                                                   '    _sleep(1)\n', [3]),
+    "shape_bound_name.py": ('import time\n'
+                            'snooze = time.sleep\n'
+                            'def f():\n'
+                            '    snooze(1)\n', [2, 4]),
+    # Delays: a constant test, a counter, a clock test, a clock-only exit.
+    "shape_while_true.py": ('import time\n'
+                            'def spin(n):\n'
+                            '    while True:\n'
+                            '        time.sleep(n)\n'
+                            'def t():\n'
+                            '    spin(1)\n', [4, 6]),
+    "shape_for_range.py": ('import time\n'
+                           'def spin():\n'
+                           '    for _ in range(3):\n'
+                           '        time.sleep(1)\n'
+                           'def t():\n'
+                           '    spin()\n', [4, 6]),
+    "shape_counter_loop.py": ('import time\n'
+                              'def spin():\n'
+                              '    n = 0\n'
+                              '    while n < 3:\n'
+                              '        n += 1\n'
+                              '        time.sleep(1)\n'
+                              'def t():\n'
+                              '    spin()\n', [6, 8]),
+    "shape_clock_loop.py": ('import time\n'
+                            'def spin(end):\n'
+                            '    while time.time() < end:\n'
+                            '        time.sleep(0.1)\n'
+                            'def t():\n'
+                            '    spin(5)\n', [3, 4, 6]),
+    "shape_clock_exit.py": ('import time\n'
+                            'def spin(end):\n'
+                            '    while True:\n'
+                            '        if time.time() > end:\n'
+                            '            raise TimeoutError\n'
+                            '        time.sleep(0.1)\n'
+                            'def t():\n'
+                            '    spin(5)\n', [4, 6, 8]),
+    "shape_try_delay.py": ('import time\n'
+                           'def spin():\n'
+                           '    for _ in range(3):\n'
+                           '        try:\n'
+                           '            time.sleep(1)\n'
+                           '            break\n'
+                           '        except OSError:\n'
+                           '            pass\n'
+                           'def t():\n'
+                           '    spin()\n', [5, 10]),
+    "shape_chain.py": ('import time\n'
+                       'def a():\n'
+                       '    time.sleep(1)\n'
+                       'def b():\n'
+                       '    a()\n'
+                       'def t():\n'
+                       '    b()\n', [3, 5, 7]),
+    # Waits: the loop leaves on a predicate, and its call is not named.
+    "shape_wait_exit.py": ('import time\n'
+                           'def poll(pred):\n'
+                           '    while True:\n'
+                           '        if pred():\n'
+                           '            return True\n'
+                           '        time.sleep(0.1)\n'
+                           'def t(f):\n'
+                           '    poll(f)\n', [6]),
+    "shape_wait_test.py": ('import time\n'
+                           'def poll(pred):\n'
+                           '    while not pred():\n'
+                           '        time.sleep(0.1)\n'
+                           'def t(f):\n'
+                           '    poll(f)\n', [4]),
+    "shape_wait_break.py": ('import time\n'
+                            'def poll(pred):\n'
+                            '    for _ in range(40):\n'
+                            '        if pred():\n'
+                            '            break\n'
+                            '        time.sleep(0.1)\n'
+                            'def t(f):\n'
+                            '    poll(f)\n', [6]),
+    "shape_wait_and_clock.py": ('import time\n'
+                                'def poll(flag, end):\n'
+                                '    while time.time() < end and not flag():\n'
+                                '        time.sleep(0.1)\n'
+                                'def t(f):\n'
+                                '    poll(f, 3)\n', [3, 4]),
+    # A select on no descriptor is a sleep, on a descriptor it is a wait.
+    "shape_select_sleep.py": ('import select\n'
+                              'def nap():\n'
+                              '    select.select([], [], [], 1)\n'
+                              'def t():\n'
+                              '    nap()\n', [3, 5]),
+    "shape_select_wait.py": ('import select\n'
+                             'def wait_fd(fd):\n'
+                             '    select.select([fd], [], [], 1)\n'
+                             'def t(fd):\n'
+                             '    wait_fd(fd)\n', [3]),
+    # A method is not reached: a session's focus() is the next sweep's.
+    "shape_method.py": ('import time\n'
+                        'class S:\n'
+                        '    def focus(self):\n'
+                        '        time.sleep(1)\n'
+                        'def t(s):\n'
+                        '    s.focus()\n', [4]),
+}
+
 # Rule WP: a reader of the scale that is not one of SCALE_READERS, and the
 # clean side of the rule (the two owners, a write into a child's environment,
 # a comment, a failure message).  Planted by the self-test in a scratch tree.
@@ -545,7 +695,39 @@ def _time_aliases(tree):
                     names.update({clock: clock for clock in CLOCK_NAMES})
                 elif alias.name in CLOCK_NAMES:
                     names[alias.asname or alias.name] = alias.name
+    _bind_clock_names(tree, modules, names)
     return modules, names
+
+
+def _clock_bound_by(value, modules, names):
+    """The clock name @value stands for (`time.sleep`, a name already bound
+    to one, `__import__("time").sleep`), or None."""
+    if isinstance(value, ast.Attribute) and value.attr in CLOCK_NAMES:
+        if isinstance(value.value, ast.Name) and value.value.id in modules:
+            return value.attr
+        if _imports_time_by_name(value.value):
+            return value.attr
+    if isinstance(value, ast.Name):
+        return names.get(value.id)
+    return None
+
+
+def _bind_clock_names(tree, modules, names):
+    """Rule R-a: add to @names every name the file binds to a clock
+    (`_real_sleep = time.sleep`, and a name bound to such a name), whatever
+    it is called, until no new name is found."""
+    grew = True
+    while grew:
+        grew = False
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Assign) and len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Name)):
+                continue
+            clock = _clock_bound_by(node.value, modules, names)
+            target = node.targets[0].id
+            if clock is not None and names.get(target) != clock:
+                names[target] = clock
+                grew = True
 
 
 def _select_aliases(tree):
@@ -764,8 +946,242 @@ def _is_end_read_assert(node, ended=frozenset()):
     return any(_reads_the_end(sub) for sub in ast.walk(node.test))
 
 
-def _extra_offences(tree, rel, found, durations):
-    """Rules WS, WD, WE and WF over @tree, added to @found."""
+# ---- Rule WS, R-b and R-c: the delay helpers -----------------------------
+
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+# What a function's own names read as, apart from the state a loop waits on.
+_PLAIN_NAMES = frozenset({"range", "len", "True", "False", "None"})
+
+
+class _Facts:
+    """What one parsed file tells the helper rules: its tree, the clock
+    names it binds, the parent of each node."""
+
+    def __init__(self, rel, tree):
+        self.rel = rel
+        self.tree = tree
+        self.modules, self.names = _time_aliases(tree)
+        self.selects = _select_aliases(tree)
+        self.parents = {id(child): parent for parent in ast.walk(tree)
+                        for child in ast.iter_child_nodes(parent)}
+
+
+def _own_nodes(func):
+    """Every node of @func's body that is not inside a nested function, class
+    or lambda: what the function itself does."""
+    pending = list(ast.iter_child_nodes(func))
+    while pending:
+        node = pending.pop()
+        if isinstance(node, _SCOPES):
+            continue
+        yield node
+        pending.extend(ast.iter_child_nodes(node))
+
+
+def _mentions_clock(node, facts, clockish):
+    """True when @node reads a clock or a name that holds a time read."""
+    for sub in ast.walk(node):
+        if _is_clock_reference(sub, facts.modules, facts.names, facts.selects):
+            return True
+        if isinstance(sub, ast.Name) and sub.id in clockish:
+            return True
+    return False
+
+
+def _counters_and_clock_names(func, facts):
+    """(names that only count, names that hold a time read) of @func: a name
+    set from a number or stepped by `+=`, or the target of a `for`, only
+    counts; a name set from an expression that reads a clock holds a time."""
+    counters, clockish = set(), set()
+    for node in _own_nodes(func):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                and isinstance(node.targets[0], ast.Name):
+            name = node.targets[0].id
+            if isinstance(node.value, ast.Constant) \
+                    and isinstance(node.value.value, (int, float)):
+                counters.add(name)
+            if _mentions_clock(node.value, facts, set()):
+                clockish.add(name)
+        elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
+            counters.add(node.target.id)
+        elif isinstance(node, ast.For):
+            counters.update(_names_in(node.target))
+    return counters, clockish
+
+
+def _reads_state(test, facts, counters, clockish):
+    """True when the condition @test reads something other than a clock and a
+    counter of the loop: a name outside the comparisons that read a clock
+    and outside the clock's own names."""
+    skip = set()
+    for sub in ast.walk(test):
+        if isinstance(sub, ast.Compare) and _mentions_clock(sub, facts, clockish):
+            skip.update(id(n) for n in ast.walk(sub))
+    plain = (set(facts.modules) | set(facts.names) | counters | clockish
+             | _PLAIN_NAMES)
+    return any(isinstance(sub, ast.Name) and id(sub) not in skip
+               and sub.id not in plain for sub in ast.walk(test))
+
+
+def _exit_guards(loop):
+    """For each exit of @loop (return, raise, and a break of this loop), the
+    conditions it sits under inside the loop: the `if` tests."""
+    exits = []
+
+    def walk(node, guards, inner):
+        if isinstance(node, ast.If):
+            groups = [(node.body + node.orelse, guards + [node.test])]
+        else:
+            groups = [(list(ast.iter_child_nodes(node)), guards)]
+        for children, under in groups:
+            for child in children:
+                if isinstance(child, _SCOPES):
+                    continue
+                if isinstance(child, (ast.Return, ast.Raise)) or (
+                        isinstance(child, ast.Break) and not inner):
+                    exits.append(under)
+                walk(child, under, inner or isinstance(child, (ast.For, ast.While)))
+
+    walk(loop, [], False)
+    return exits
+
+
+def _is_wait_loop(loop, facts, counters, clockish):
+    """True when @loop leaves on a condition that reads something other than
+    the clock and the loop's own counter (rule R-b)."""
+    if isinstance(loop, ast.While) and not isinstance(loop.test, ast.Constant) \
+            and _reads_state(loop.test, facts, counters, clockish):
+        return True
+    for guards in _exit_guards(loop):
+        if any(_reads_state(g, facts, counters, clockish) for g in guards):
+            return True
+    return False
+
+
+def _in_wait_loop(call, func, facts, counters, clockish):
+    """True when @call sits in a loop of @func that is a wait loop."""
+    node = facts.parents.get(id(call))
+    while node is not None and node is not func:
+        if isinstance(node, (ast.While, ast.For)) \
+                and _is_wait_loop(node, facts, counters, clockish):
+            return True
+        node = facts.parents.get(id(node))
+    return False
+
+
+def _is_clock_sleep(node, facts):
+    """True for a call of time.sleep (any alias, any name bound to it) and
+    for a select that waits on no descriptor (a sleep by another name)."""
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    if isinstance(func, ast.Attribute) and func.attr == "sleep":
+        if isinstance(func.value, ast.Name) and func.value.id in facts.modules:
+            return True
+        if _imports_time_by_name(func.value):
+            return True
+    if isinstance(func, ast.Name) and facts.names.get(func.id) == "sleep":
+        return True
+    if isinstance(func, ast.Name) and func.id == "getattr":
+        return False
+    return _is_clock_reference(node, facts.modules, facts.names,
+                               facts.selects) and _waits_on_nothing(node)
+
+
+def _waits_on_nothing(select_call):
+    """True for a select whose three descriptor lists are empty literals: it
+    waits for no descriptor and only lets the timeout pass.  A select on a
+    descriptor (a pidfd, a pipe) waits for that event, and a timeout of 0 is
+    a look."""
+    lists = select_call.args[:3]
+    return len(lists) == 3 and all(
+        isinstance(item, (ast.List, ast.Tuple)) and not item.elts for item in lists)
+
+
+def _file_stem(rel):
+    return os.path.splitext(os.path.basename(rel))[0]
+
+
+def _helper_names(facts, index, by_stem):
+    """(names the file calls as delay helpers, {module alias: helper names
+    of that module}): its own, and those it imports from a file of the tree
+    by `from m import f`, `import m as x` or `from pkg import m`."""
+    plain = set(index.get(facts.rel, ()))
+    modules = {}
+    for node in ast.walk(facts.tree):
+        if isinstance(node, ast.ImportFrom):
+            stem = (node.module or "").split(".")[-1]
+            for alias in node.names:
+                local = alias.asname or alias.name
+                if any(alias.name in index.get(r, ()) for r in by_stem.get(stem, ())):
+                    plain.add(local)
+                found = set()
+                for rel in by_stem.get(alias.name, ()):
+                    found |= index.get(rel, set())
+                if found:
+                    modules.setdefault(local, set()).update(found)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if not alias.asname:
+                    continue
+                found = set()
+                for rel in by_stem.get(alias.name.split(".")[-1], ()):
+                    found |= index.get(rel, set())
+                if found:
+                    modules.setdefault(alias.asname, set()).update(found)
+    return plain, modules
+
+
+def _is_helper_call(node, helpers):
+    """True for a call of a delay helper: by name, or `module.name`."""
+    if not isinstance(node, ast.Call):
+        return False
+    plain, modules = helpers
+    func = node.func
+    if isinstance(func, ast.Name):
+        return func.id in plain
+    return (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
+            and func.attr in modules.get(func.value.id, ()))
+
+
+def _sleeps_blind(func, facts, helpers):
+    """True when @func sleeps, or calls a delay helper, outside a wait loop."""
+    counters, clockish = _counters_and_clock_names(func, facts)
+    for node in _own_nodes(func):
+        if (_is_clock_sleep(node, facts) or _is_helper_call(node, helpers)) \
+                and not _in_wait_loop(node, func, facts, counters, clockish):
+            return True
+    return False
+
+
+def helper_index(files):
+    """Rule R-b over {rel: _Facts}: ({rel: names of its delay helpers},
+    {file stem: [rel, ...]}), to a fixed point."""
+    by_stem = {}
+    for rel in files:
+        by_stem.setdefault(_file_stem(rel), []).append(rel)
+    index = {rel: set() for rel in files}
+    changed = True
+    while changed:
+        changed = False
+        for rel, facts in files.items():
+            helpers = _helper_names(facts, index, by_stem)
+            for func in facts.tree.body:
+                if isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                        and func.name not in index[rel] \
+                        and _sleeps_blind(func, facts, helpers):
+                    index[rel].add(func.name)
+                    changed = True
+    return index, by_stem
+
+
+def _parse_facts(source, rel, name):
+    return _Facts(rel, ast.parse(source, filename=name))
+
+
+def _extra_offences(tree, rel, found, durations, helpers=((), {})):
+    """Rules WS, WD, WE and WF over @tree, added to @found.  @helpers is
+    what the file calls as delay helpers (_helper_names)."""
     modules, names = _time_aliases(tree)
     selects = _select_aliases(tree)
     ended = _ended_names(tree)
@@ -780,6 +1196,8 @@ def _extra_offences(tree, rel, found, durations):
         if not owns_clock and _is_duration_keyword(node, durations):
             found[RULE_DURATION].append(line)
         if not owns_clock and _is_clock_reference(node, modules, names, selects):
+            found[RULE_CLOCK].append(line)
+        if not owns_clock and _is_helper_call(node, helpers):
             found[RULE_CLOCK].append(line)
         if not owns_clock and _is_end_read_assert(node, ended):
             found[RULE_END].append(line)
@@ -798,11 +1216,18 @@ def _extra_offences(tree, rel, found, durations):
             found[RULE_DURATION].append(line)
 
 
-def offences(source, rel, name="<source>"):
-    """{rule: [line, ...]} for the Python @source of the file @rel."""
-    tree = ast.parse(source, filename=name)
+def offences(source, rel, name="<source>", tree_helpers=None):
+    """{rule: [line, ...]} for the Python @source of the file @rel.
+
+    @tree_helpers is helper_index's answer for the whole tree; without it
+    the file is read alone, so only its own delay helpers are known."""
+    facts = _parse_facts(source, rel, name)
+    tree = facts.tree
+    if tree_helpers is None:
+        tree_helpers = helper_index({rel: facts})
+    helpers = _helper_names(facts, *tree_helpers)
     found = {rule: [] for rule in RULES}
-    _extra_offences(tree, rel, found, _duration_names())
+    _extra_offences(tree, rel, found, _duration_names(), helpers)
     aliases = _import_aliases(tree)
     stretched = _stretched_names(tree, aliases)
     owns_scale = rel == SCALE_OWNER
@@ -884,12 +1309,17 @@ def c_offences(root):
 def scan(root):
     """{(file, rule): [line, ...]} of the offences in the tree at @root."""
     found = {}
+    sources = {}
     for rel in sorted(_python_files(root)):
         if rel == SELF_FILE:
             continue
         with open(os.path.join(root, rel), encoding="utf-8",
                   errors="replace") as fh:
-            hits = offences(fh.read(), rel, rel)
+            sources[rel] = fh.read()
+    tree_helpers = helper_index({rel: _parse_facts(text, rel, rel)
+                                 for rel, text in sources.items()})
+    for rel, text in sorted(sources.items()):
+        hits = offences(text, rel, rel, tree_helpers)
         for rule, lines in hits.items():
             if lines:
                 found[(rel, rule)] = sorted(set(lines))
@@ -960,7 +1390,23 @@ def _canaries():
     planted = {os.path.join("tests", name): canary
                for name, canary in CANARIES.items()}
     planted.update(SCALE_CANARIES)
+    planted.update({os.path.join("tests", name): (text, RULE_CLOCK)
+                    for name, (text, _lines) in HELPER_CANARIES.items()})
     return planted
+
+
+def _helper_canaries_ok(found):
+    """True when each file of HELPER_CANARIES is named for rule WS at exactly
+    the lines listed: a delay helper's call is named, a wait's is not."""
+    ok = True
+    for name, (_text, want) in sorted(HELPER_CANARIES.items()):
+        rel = os.path.join("tests", name)
+        have = found.get((rel, RULE_CLOCK), [])
+        if have != want:
+            sys.stderr.write("check_test_waits: helper canary %s named lines %s, "
+                             "want %s\n" % (rel, have, want))
+            ok = False
+    return ok
 
 
 def selftest():
@@ -973,6 +1419,7 @@ def selftest():
         for rel, (text, _rule) in planted.items():
             _plant(root, rel, text)
         found = scan(root)
+        ok = _helper_canaries_ok(found)
         for rel, (_text, rule) in sorted(planted.items()):
             hit = {r for (f, r) in found if f == rel}
             if rule is None and hit:

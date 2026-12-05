@@ -112,6 +112,9 @@ WL_WIDTH, WL_HEIGHT = int(owner_api.WL_WIDTH), int(owner_api.WL_HEIGHT)
 WINDOW_S = 20.0
 TOOL_S = 30.0
 DUMP_STOP_S = 10.0
+# xdotool's pause between two typed keys (milliseconds) when a row types for
+# a seed: short, because the row waits on the editor's word, not on a time.
+TYPE_NOW_DELAY_MS = "5"
 
 import hashlib
 
@@ -356,6 +359,19 @@ class WaylandSession(procinfo.ChildAsker):
         wait_frame_quiet(self.dump, floor=delay)
         return self
 
+    def type_now(self, text):
+        """Type @text with no settle after it, for a caller that waits on the
+        editor's own word (gui_owner.seed_text): xdotool's own pause between
+        two keys is the only one."""
+        self._note_children()
+        _xdo("type", "--window", self.wid, "--clearmodifiers",
+             "--delay", TYPE_NOW_DELAY_MS, text)
+
+    def key_now(self, key):
+        """Send one key with no settle after it (see type_now)."""
+        self._note_children()
+        self._key(key)
+
     def click(self, px, py, delay=0.5, button=1, hold=None):
         """Click at (px,py) with `button` (1 left, 2 middle, 3 right).  `hold`
         names a modifier key (an xdotool key name such as "alt") kept down
@@ -516,7 +532,8 @@ def frame_dump_path(workdir):
 
 
 def launch_editor(owner, workdir, request, args, extra_env=None,
-                  detached_from_terminal=False, terminal_fd=None):
+                  detached_from_terminal=False, terminal_fd=None,
+                  state_dump=False):
     """Start the native-Wayland xwpe with `args` on this run's compositor,
     in `workdir`, which is also its HOME, and return the owner's record.
 
@@ -524,7 +541,8 @@ def launch_editor(owner, workdir, request, args, extra_env=None,
     that fails to start it, or never sees its first frame, still ends it.
     The row's id is kept so the next row can name it if it leaves an editor
     behind.  The owner sets the window size; the frame dump goes beside the
-    workspace, not into it."""
+    workspace, not into it.  With state_dump the editor's state dump is read
+    by the owner (gui_owner.Editor.start)."""
     _require_clean_compositor(owner)
     _SERVED["row"] = request.node.nodeid
     return owner_api.Editor.start(
@@ -532,7 +550,8 @@ def launch_editor(owner, workdir, request, args, extra_env=None,
         str(workdir), extra_env=extra_env, label=request.node.nodeid,
         request=request, dump=frame_dump_path(workdir),
         detached_from_terminal=detached_from_terminal,
-        stdio=owner_api.LOG if terminal_fd is None else terminal_fd)
+        stdio=owner_api.LOG if terminal_fd is None else terminal_fd,
+        state_dump=state_dump)
 
 
 def _window_size(wid):
@@ -668,6 +687,10 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     # XWPE_TEST_DETACHED: start the editor as a desktop launcher would, a
     # session leader with no controlling terminal (present means detached).
     detached = param.pop("XWPE_TEST_DETACHED", None) is not None
+    # XWPE_TEST_STATE_DUMP: the owner reads the editor's state dump, so the
+    # row can seed text and wait on the editor's own count of the keys it
+    # took (gui_owner.seed_text, keys_taken).
+    state_dump = bool(param.pop("XWPE_TEST_STATE_DUMP", False))
     # XWPE_TEST_PTY: the editor's standard streams are a pty the test reads,
     # as when xwpe is started from a terminal; every byte it writes to that
     # terminal is then visible (session.pty_master).
@@ -684,7 +707,7 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     try:
         owned = launch_editor(gui_owner, tmp_path, request, also_args + [str(src)], param,
                               detached_from_terminal=detached,
-                              terminal_fd=pty_slave)
+                              terminal_fd=pty_slave, state_dump=state_dump)
     finally:
         if pty_slave is not None:
             os.close(pty_slave)

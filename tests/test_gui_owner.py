@@ -17,11 +17,13 @@ import shlex
 import signal
 import stat
 import struct
+import socket
 import subprocess
 import sys
 import termios
 import threading
 import time
+import types
 
 import pytest
 
@@ -2527,6 +2529,327 @@ def test_tree_close_makes_no_mark_where_start_times_are_not_ticks(monkeypatch):
     tree = gui_owner.Tree(os.getpid(), "bsd")
     tree.close()
     assert tree.closed_at is None, "a mark was made where no start time exists"
+
+
+# ---------------------------------------------------------------------------
+# A held editor, and the seed helpers that wait on the editor's own state
+
+STOPPED = "T"
+SEED_TEXT = "one\ntwo\n"
+SEED_KEY_COUNT = len(SEED_TEXT)      # a key a letter and a Return a line end
+SHORT_SEED_WAIT_S = 0.3
+# The bytes of one record a stand-in sends for a socket's sender to fill up.
+FILLER = b"x" * 48
+
+
+def _process_state(pid):
+    """The kernel's one-letter state of @pid ("T" stopped), or None."""
+    fields = gui_owner._stat_fields(pid)
+    return fields[gui_owner.STAT_STATE] if fields else None
+
+
+# @scenario SC-harness-owner-04
+def test_the_end_continues_an_editor_a_row_left_stopped(owner, tmp_path, request):
+    """A stopped process acts on no signal but SIGKILL.  The end continues it
+    first, so an editor left held by a failing row ends by SIGTERM, not as an
+    abrupt kill after the whole grace."""
+    editor = _start_standin(owner, tmp_path, request, ["--sleeper"])
+    editor.watch.signal(signal.SIGSTOP)
+    gui_owner.wait_for(lambda: _process_state(editor.pid) == STOPPED,
+                       "the stand-in to stop", READY_S,
+                       state_fn=lambda: _process_state(editor.pid))
+    editor.end()
+    assert not editor.abrupt, "the stopped editor was killed after the grace"
+
+
+# @scenario SC-harness-owner-04
+def test_held_continues_the_editor_when_the_body_fails(owner, tmp_path, request):
+    """The editor is stopped in the body of held() and running after a body
+    that raised."""
+    editor = _start_standin(owner, tmp_path, request, ["--sleeper"])
+    session = types.SimpleNamespace(owned=editor)
+    with pytest.raises(RuntimeError, match="the body failed"):
+        with gui_owner.held(session):
+            gui_owner.wait_for(lambda: _process_state(editor.pid) == STOPPED,
+                               "the stand-in to stop", READY_S,
+                               state_fn=lambda: _process_state(editor.pid))
+            raise RuntimeError("the body failed")
+    gui_owner.wait_for(lambda: _process_state(editor.pid) not in (STOPPED, None),
+                       "the stand-in to run again", READY_S,
+                       state_fn=lambda: _process_state(editor.pid))
+
+
+# One whole dump, as the editor writes it (we_testdump.h): the first window is
+# not the top one, and the text of the top one has a hard line, a line that
+# holds an escaped byte and a space, and a soft row.
+DUMP_TOP_TEXT = (b"S 7 ctx=edit top=2 autosaved=0 says=0\n"
+                 b"W 1 a.c ro=0 mx=80\n"
+                 b"L 1 H other\n"
+                 b"W 2 t.c ro=0 mx=80\n"
+                 b"L 2 H one\n"
+                 b"L 2 H t\\x77o x\\x5cy\n"
+                 b"L 2 S wrapped\n"
+                 b"L 2 H \n"
+                 b"E 7\n")
+DUMP_TOP_WANTS = b"one\ntwo x\\y\nwrapped\n"
+
+
+def _state_dump():
+    """A StateDump on a pipe nobody writes, fed by the row."""
+    read_fd, write_fd = os.pipe()
+    os.close(write_fd)
+    return gui_owner.StateDump(read_fd)
+
+
+# @scenario SC-harness-owner-04
+@pytest.mark.parametrize("piece", [len(DUMP_TOP_TEXT), 7, 1])
+def test_the_state_dump_reader_gives_the_top_windows_text_whole(piece):
+    """The reader keeps the key count and the top window's text of the newest
+    whole dump, however its bytes arrive."""
+    state = _state_dump()
+    try:
+        for at in range(0, len(DUMP_TOP_TEXT), piece):
+            state.feed(DUMP_TOP_TEXT[at:at + piece])
+        assert (state.keys, state.dumps) == (7, 1)
+        assert state.text == DUMP_TOP_WANTS, state.text
+    finally:
+        state.close()
+
+
+# @scenario SC-harness-owner-04
+def test_the_state_dump_reader_keeps_only_the_newest_whole_dump():
+    """A dump that has begun is not the newest until it ends; a later one
+    replaces the earlier, and a top that is no text window leaves no text."""
+    state = _state_dump()
+    try:
+        state.feed(DUMP_TOP_TEXT)
+        state.feed(b"S 8 ctx=edit top=2 autosaved=0 says=0\nL 2 H newer\n")
+        assert (state.keys, state.text) == (7, DUMP_TOP_WANTS)
+        state.feed(b"E 8\n")
+        assert (state.keys, state.text) == (8, b"newer\n")
+        state.feed(b"S 9 ctx=menu top=-1 autosaved=0 says=0\nE 9\n")
+        assert (state.keys, state.text, state.dumps) == (9, None, 3)
+    finally:
+        state.close()
+
+
+class _TakesFewKeys:
+    """A stand-in for a graphical editor session that takes the first
+    @takes keys it is sent and says what it holds in a dump after each, as the
+    editor does; a key it did not take is lost."""
+
+    def __init__(self, takes):
+        read_fd, self.write_fd = os.pipe()
+        self.owned = types.SimpleNamespace(state=gui_owner.StateDump(read_fd))
+        self.takes = takes
+        self.keys = 0
+        self.typed = ""
+
+    def _take(self, character):
+        if self.keys < self.takes:
+            self.typed += character
+            self.keys += 1
+        lines = "".join("L 1 H %s\n" % line for line in self.typed.split("\n"))
+        dump = "S %d ctx=edit top=1 autosaved=0 says=0\n%sE %d\n" % (
+            self.keys, lines, self.keys)
+        os.write(self.write_fd, dump.encode())
+
+    def type_now(self, text):
+        for character in text:
+            self._take(character)
+
+    def key_now(self, key):
+        assert key == "Return", key
+        self._take("\n")
+
+    def close(self):
+        os.close(self.write_fd)
+        self.owned.state.close()
+
+
+@pytest.fixture
+def stand_in_editor(request):
+    """A factory of _TakesFewKeys, each closed when the row ends."""
+    made = []
+
+    def make(takes):
+        editor = _TakesFewKeys(takes)
+        made.append(editor)
+        return editor
+    yield make
+    for editor in made:
+        editor.close()
+
+
+# @scenario SC-harness-owner-04
+def test_seed_text_returns_once_the_editor_shows_the_text(owner, stand_in_editor):
+    """An editor that takes every key shows the text, and the helper returns
+    the count the editor reports."""
+    editor = stand_in_editor(SEED_KEY_COUNT)
+    taken = gui_owner.seed_text(editor, SEED_TEXT.rstrip("\n") + "\n")
+    assert taken == SEED_KEY_COUNT, taken
+
+
+# @scenario SC-harness-owner-04
+def test_seed_text_names_the_keys_lost_and_the_line_that_differs(owner, stand_in_editor):
+    """An editor that took fewer keys than were sent fails the wait with both
+    counts and the first line that differs: whose fault it is shows at once."""
+    lost = SEED_KEY_COUNT - 4
+    editor = stand_in_editor(lost)
+    with pytest.raises(gui_owner.OwnerTimeout) as raised:
+        gui_owner.seed_text(editor, SEED_TEXT, timeout=SHORT_SEED_WAIT_S)
+    message = str(raised.value)
+    assert "counted %d keys of the %d sent" % (lost, SEED_KEY_COUNT) in message, message
+    assert "line 2 is '', wanted 'two'" in message, message
+
+
+# @scenario SC-harness-owner-04
+def test_keys_taken_waits_for_the_editors_count(owner, stand_in_editor):
+    """A count the editor reaches returns; one it does not reach names the
+    count it stopped at."""
+    editor = stand_in_editor(3)
+    editor.type_now("abc")
+    assert gui_owner.keys_taken(editor, 3) == 3
+    with pytest.raises(gui_owner.OwnerTimeout) as raised:
+        gui_owner.keys_taken(editor, 4, timeout=SHORT_SEED_WAIT_S)
+    assert "counted 3 keys" in str(raised.value), str(raised.value)
+
+
+# @scenario SC-harness-owner-04
+def test_seed_text_refuses_an_editor_started_without_the_state_dump(owner):
+    """The state is the only event: an editor with none is refused with the
+    way to ask for it, never waited on."""
+    editor = types.SimpleNamespace(owned=types.SimpleNamespace(state=None))
+    with pytest.raises(gui_owner.OwnerRefused, match="XWPE_TEST_STATE_DUMP"):
+        gui_owner.seed_text(editor, SEED_TEXT)
+
+
+# @scenario SC-harness-owner-04
+def test_a_sender_that_cannot_send_more_is_seen_in_the_kernels_own_count():
+    """The held editor's socket gathers a burst until the compositor's end is
+    out of memory for it.  Read from sock_diag, that state is false while the
+    end can send, true when its send ran into the limit, and false again once
+    the reader has taken the bytes."""
+    reader, sender = socket.socketpair()
+    hold = gui_owner.Hold(None)
+    hold.fd = reader.fileno()
+    sender.setblocking(False)
+    try:
+        assert hold.queued_bytes() == 0 and not hold.sender_is_full()
+        sent = 0
+        while True:
+            try:
+                sent += sender.send(FILLER)
+            except BlockingIOError:
+                break
+        assert hold.queued_bytes() == sent, "the queue is what was sent"
+        assert hold.sender_is_full(), "the sender ran into its limit"
+        while hold.queued_bytes():
+            reader.recv(65536)
+        assert not hold.sender_is_full(), "the reader has taken what was sent"
+    finally:
+        hold.fd = None
+        reader.close()
+        sender.close()
+
+
+WAIT_KEYS = 5
+SHORT_QUEUE_WAIT_S = 0.3
+
+
+@pytest.fixture
+def socket_hold():
+    """A Hold on one end of a socket pair (the editor's X11 socket), the
+    other end the row sends from, never blocking."""
+    reader, sender = socket.socketpair()
+    sender.setblocking(False)
+    hold = gui_owner.Hold(types.SimpleNamespace(backend="x11"))
+    hold.fd = reader.fileno()
+    yield hold, sender
+    hold.fd = None
+    reader.close()
+    sender.close()
+
+
+# @scenario SC-harness-owner-04
+def test_wait_queued_wants_the_bytes_of_every_key(owner, socket_hold):
+    """One key short of the burst is not the burst: the wait runs out naming
+    the bytes queued, and the last key's bytes end it."""
+    hold, sender = socket_hold
+    per_key = gui_owner.KEY_BYTES["x11"]
+    sender.send(b"x" * (per_key * (WAIT_KEYS - 1)))
+    with pytest.raises(gui_owner.OwnerTimeout) as raised:
+        hold.wait_queued(WAIT_KEYS, timeout=SHORT_QUEUE_WAIT_S)
+    assert "%d bytes queued" % (per_key * (WAIT_KEYS - 1)) in str(raised.value)
+    sender.send(b"x" * per_key)
+    hold.wait_queued(WAIT_KEYS, timeout=SHORT_QUEUE_WAIT_S)
+
+
+# @scenario SC-harness-owner-04
+def test_wait_queued_ends_when_the_sender_is_full(owner, socket_hold):
+    """A burst the socket cannot hold ends the wait once the sender is full,
+    and not before."""
+    hold, sender = socket_hold
+    sender.send(FILLER)
+    with pytest.raises(gui_owner.OwnerTimeout):
+        hold.wait_queued(WAIT_KEYS * 100000, timeout=SHORT_QUEUE_WAIT_S)
+    while True:
+        try:
+            sender.send(FILLER)
+        except BlockingIOError:
+            break
+    hold.wait_queued(WAIT_KEYS * 100000, timeout=SHORT_QUEUE_WAIT_S)
+
+
+class _RefusingLibc:
+    """A C library whose syscall is refused with @code, as a host that
+    forbids ptrace access refuses pidfd_getfd."""
+
+    def __init__(self, code):
+        self.code = code
+
+    def syscall(self, *_args):
+        ctypes.set_errno(self.code)
+        return -1
+
+
+# @scenario SC-harness-owner-04
+@pytest.mark.parametrize("code", [errno.EPERM, errno.EACCES, errno.ENOSYS])
+def test_a_host_that_refuses_pidfd_getfd_is_named_and_the_row_skips(monkeypatch, code):
+    """The refusal names the call and the errno, and a row inside
+    skipping_when_refused skips with those words."""
+    monkeypatch.setattr(gui_owner, "_LIBC", _RefusingLibc(code))
+    with pytest.raises(gui_owner.OwnerRefused) as raised:
+        gui_owner._pidfd_getfd(0, 0)
+    assert "pidfd_getfd" in str(raised.value) and errno.errorcode[code] in str(raised.value)
+    with pytest.raises(pytest.skip.Exception) as skipped:
+        with gui_owner.skipping_when_refused():
+            gui_owner._pidfd_getfd(0, 0)
+    assert errno.errorcode[code] in str(skipped.value)
+
+
+# @scenario SC-harness-owner-04
+def test_a_gone_descriptor_is_not_a_refusal(monkeypatch):
+    """EBADF is a descriptor that went away: no copy, no refusal."""
+    monkeypatch.setattr(gui_owner, "_LIBC", _RefusingLibc(errno.EBADF))
+    assert gui_owner._pidfd_getfd(0, 0) is None
+
+
+# @scenario SC-harness-owner-04
+def test_a_host_that_refuses_the_netlink_socket_is_named_and_the_row_skips(monkeypatch):
+    """sock_diag's netlink socket refused: the same words and the same skip."""
+    real = socket.socket
+
+    def refuse(family, *args, **kwargs):
+        if family == socket.AF_NETLINK:
+            raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
+        return real(family, *args, **kwargs)
+
+    monkeypatch.setattr(gui_owner.socket, "socket", refuse)
+    with pytest.raises(pytest.skip.Exception) as skipped:
+        with gui_owner.skipping_when_refused():
+            gui_owner._unix_diag(1)
+    assert "netlink" in str(skipped.value) and "EPERM" in str(skipped.value)
 
 
 if __name__ == "__main__":

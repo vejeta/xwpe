@@ -106,6 +106,9 @@ WM_START_S = 20.0
 WINDOW_S = 10.0
 GEOMETRY_S = 10.0
 WINDOW_GONE_S = 10.0
+# xdotool's pause between two typed keys (milliseconds) when a row types for
+# a seed: short, because the row waits on the editor's word, not on a time.
+TYPE_NOW_DELAY_MS = "5"
 # twm announces nothing when it is ready (it sets no window manager
 # property), so the macOS fallback gets one fixed, scaled settle.
 TWM_SETTLE_S = 1.5
@@ -323,6 +326,21 @@ class XwpeSession(procinfo.ChildAsker):
             _KEYS_SENT.update(keystroke.split("+"))
             _xdo("key", "--window", self.win, "--clearmodifiers", keystroke)
             _sleep(delay)
+
+    def type_now(self, text):
+        """Type @text with no settle after it, for a caller that waits on the
+        editor's own word (gui_owner.seed_text): xdotool's own pause between
+        two keys is the only one."""
+        self._note_children()
+        _xdo("type", "--window", self.win, "--clearmodifiers",
+             "--delay", TYPE_NOW_DELAY_MS, text)
+
+    def key_now(self, key):
+        """Send one key with no settle after it (see type_now)."""
+        self._note_children()
+        keystroke = _to_keycodes(key)
+        _KEYS_SENT.update(keystroke.split("+"))
+        _xdo("key", "--window", self.win, "--clearmodifiers", keystroke)
 
     def click(self, px, py, delay=0.5, button=1, hold=None):
         """Click at (px,py) with `button` (1 left, 2 middle, 3 right).  `hold`
@@ -567,14 +585,16 @@ def _require_windows_gone():
 
 
 def launch_editor(owner, workdir, request, args, extra_env=None,
-                  detached_from_terminal=False, terminal_fd=None):
+                  detached_from_terminal=False, terminal_fd=None,
+                  state_dump=False):
     """Start xwpe with `args` on the suite's display, in `workdir`, which is
     also its HOME, and return the owner's record of it.
 
     Its end is registered with the row before anything waits on it, so a
     row that fails to start it, or never sees its window, still ends it.
     The row's id is kept so the next row can name it if it leaves a
-    window behind."""
+    window behind.  With state_dump the editor's state dump is read by the
+    owner (gui_owner.Editor.start)."""
     _require_clean_display(owner)
     _SERVED["row"] = request.node.nodeid
     return owner_api.Editor.start(
@@ -582,7 +602,8 @@ def launch_editor(owner, workdir, request, args, extra_env=None,
         str(workdir), extra_env=extra_env, label=request.node.nodeid,
         request=request, dump=False,
         detached_from_terminal=detached_from_terminal,
-        stdio=owner_api.LOG if terminal_fd is None else terminal_fd)
+        stdio=owner_api.LOG if terminal_fd is None else terminal_fd,
+        state_dump=state_dump)
 
 
 def launch_client(owner, workdir, request, argv):
@@ -697,6 +718,10 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     # XWPE_TEST_DETACHED: start the editor as a desktop launcher would, a
     # session leader with no controlling terminal.
     detached = param.pop("XWPE_TEST_DETACHED", None) is not None
+    # XWPE_TEST_STATE_DUMP: the owner reads the editor's state dump, so the
+    # row can seed text and wait on the editor's own count of the keys it
+    # took (gui_owner.seed_text, keys_taken).
+    state_dump = bool(param.pop("XWPE_TEST_STATE_DUMP", False))
     # XWPE_TEST_PTY: the editor's standard streams are a pty the test reads,
     # as when xwpe is started from a terminal; every byte it writes to that
     # terminal is then visible (session.pty_master).
@@ -708,7 +733,7 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     try:
         owned = launch_editor(gui_owner, tmp_path, request, also_args + [str(src)], param,
                               detached_from_terminal=detached,
-                              terminal_fd=pty_slave)
+                              terminal_fd=pty_slave, state_dump=state_dump)
     finally:
         if pty_slave is not None:
             os.close(pty_slave)

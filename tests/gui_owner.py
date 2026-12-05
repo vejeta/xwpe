@@ -49,6 +49,7 @@ Only /proc/<pid>/stat and /proc/<pid>/cwd of other processes are read,
 never their command lines or environments.
 """
 import atexit
+import contextlib
 import ctypes
 import errno
 import fcntl
@@ -59,6 +60,7 @@ import re
 import resource
 import select
 import signal
+import socket
 import stat
 import struct
 import subprocess
@@ -2498,6 +2500,13 @@ class OwnedProcess:
         self.crash_declared = None
         self.early_returncode = None
         self.final_returncode = None
+        # What a graphical editor adds (Editor.start): its backend, the end
+        # of its display socket a held editor's queue is read from, and the
+        # reader of its state dump (StateDump), none for a row that did not
+        # ask for it.
+        self.backend = None
+        self.display_peer = None
+        self.state = None
 
     def expect_display_loss(self):
         """Declare that this row ends the editor's display on purpose.
@@ -2685,7 +2694,12 @@ class OwnedProcess:
                 return True
 
     def _ladder(self):
-        """SIGTERM, the grace, then SIGKILL; True when SIGKILL was needed."""
+        """SIGTERM, the grace, then SIGKILL; True when SIGKILL was needed.
+
+        An editor a row left stopped (held) is continued first: a stopped
+        process acts on no signal but SIGKILL, so SIGTERM would wait out the
+        grace and every end would be called abrupt."""
+        self.watch.signal(signal.SIGCONT)
         self.watch.signal(signal.SIGTERM)
         if self._wait_ended(scaled(self.ladder_s)):
             return False
@@ -2714,6 +2728,8 @@ class OwnedProcess:
         finally:
             self.watch.close()
             self.owner.ledger.forget(self.pid)
+            if self.state is not None:
+                self.state.close()
         self.reap_zombies()
         leaks = _sweep(self.owner, tree, self.daemons)
         tree.close()
@@ -2890,8 +2906,21 @@ class Editor:
     def start(owner, binary, args, backend, display, cwd, home, log_dir=None,
               extra_env=None, label="", request=None, daemons=None, dump=None,
               detached_from_terminal=False, stdio=LOG, inherit=(),
-              expect_crash=None):
+              expect_crash=None, state_dump=False):
         """Start the editor on a display this owner started.
+
+        With state_dump the editor's state dump (we_testdump.c) is handed
+        a pipe the owner reads (OwnedProcess.state, a StateDump): the row
+        then knows from the editor's own word how many keys it has taken and
+        what its text is (seed_text, keys_taken) and never waits a time for
+        a typed text to arrive.  The owner reads it only inside the seed
+        helpers (seed_text, wait_text, keys_taken) and while the editor is
+        ended.  The editor writes one dump for every key it takes and blocks
+        in that write when the pipe is full, so a row that asks for the dump
+        and then stops calling the helpers can stall its editor once the pipe
+        is full.  The pipe is asked to hold STATE_PIPE_BYTES (1 MiB), else
+        the host's pipe-max-size; the size it got is
+        `owned.state.pipe_bytes`, and the seed failure line says it.
 
         expect_crash (a signal) declares that the row makes the editor die
         of it; the editor is then started with no core file allowed, and the
@@ -2927,16 +2956,505 @@ class Editor:
         _apply_extra(env, extra_env)
         env["XWPE_BACKEND"] = backend
         _refuse_undeclared_self_crash(env, expect_crash, "xwpe", label)
-        owned = owner.launch([binary] + list(args), env, cwd, log_dir, "xwpe",
-                             label, request=request, daemons=daemons,
-                             ladder_s=editor_end_ladder_s(),
-                             detached_from_terminal=detached_from_terminal,
-                             stdio=stdio,
-                             core_limit=_core_limit_for(expect_crash))
+        state_pipe = _open_state_pipe() if state_dump else None
+        if state_pipe is not None:
+            env[STATE_DUMP_VAR] = str(state_pipe[1])
+        try:
+            owned = owner.launch([binary] + list(args), env, cwd, log_dir,
+                                 "xwpe", label, request=request,
+                                 daemons=daemons,
+                                 ladder_s=editor_end_ladder_s(),
+                                 pass_fds=() if state_pipe is None else (state_pipe[1],),
+                                 detached_from_terminal=detached_from_terminal,
+                                 stdio=stdio,
+                                 core_limit=_core_limit_for(expect_crash))
+        except BaseException:
+            _close_state_pipe(state_pipe, both=True)
+            raise
+        _close_state_pipe(state_pipe, both=False)
         owner.note_editor_tmp(owned, edtmp)
         _declare_crash(owned, expect_crash)
         owned.env = env
+        owned.backend = backend
+        owned.display_peer = _display_peer(owner, backend, display)
+        if state_pipe is not None:
+            owned.state = StateDump(state_pipe[0])
+            owned.add_drain_source(state_pipe[0], owned.state.feed)
         return owned
+
+
+# ---------------------------------------------------------------------------
+# What the editor says it has taken, and an editor held still
+
+STATE_DUMP_VAR = "XWPE_TEST_DUMP_FD"
+# The pipe the dump is written to holds this much, so a row that looks late
+# still leaves the editor room for hundreds of dumps.
+STATE_PIPE_BYTES = 1 << 20
+F_SETPIPE_SZ = getattr(fcntl, "F_SETPIPE_SZ", 1031)
+F_GETPIPE_SZ = getattr(fcntl, "F_GETPIPE_SZ", 1032)
+PIPE_MAX_SIZE_FILE = "/proc/sys/fs/pipe-max-size"
+SEED_WAIT_S = 20.0
+HOLD_QUEUE_WAIT_S = 10.0
+# What one typed key puts on the editor's display socket, measured: Wayland
+# sends the press and the release, 24 bytes each; X sends the press only (32
+# bytes), because the editor does not ask for key releases.
+KEY_BYTES = {"wayland": 2 * 24, "x11": 32}
+# pidfd_getfd(2): the same number on every architecture with pidfd_open.
+SYS_PIDFD_GETFD = 438
+# What a host answers when it forbids a call for the whole process: not a
+# descriptor that went away.
+HOST_REFUSES_ERRNOS = (errno.EPERM, errno.EACCES, errno.ENOSYS)
+# The kernel's socket diagnosis (linux/sock_diag.h, linux/unix_diag.h,
+# linux/sock_diag.h's SK_MEMINFO_*): which socket, what to show, and where the
+# answer's parts are.
+NETLINK_SOCK_DIAG = 4
+SOCK_DIAG_BY_FAMILY = 20
+NLM_F_REQUEST = 1
+NLMSG_HEADER_BYTES = 16
+UNIX_DIAG_MSG_BYTES = 16
+RTA_HEADER_BYTES = 4
+RTA_ALIGN = 4
+DIAG_REPLY_MAX = 8192
+UDIAG_ALL_STATES = 0xFFFFFFFF
+UDIAG_NO_COOKIE = 0xFFFFFFFF
+UDIAG_SHOW_PEER = 0x04
+UDIAG_SHOW_MEMINFO = 0x20
+UNIX_DIAG_PEER = 2
+UNIX_DIAG_MEMINFO = 5
+SK_MEMINFO_WMEM_ALLOC = 2
+SK_MEMINFO_SNDBUF = 3
+LINE_END_HARD = "H"
+# The editor ends the last line of a window with a line break, which is the
+# one a saved file gets: typed text "a\nb" is the window text "a\nb\n".
+LAST_LINE_BREAK = "\n"
+SHOWN_BYTES = 60
+
+# The records of a dump that a seed reads (the format is in we_testdump.h).
+_DUMP_START, _DUMP_LINE, _DUMP_END = b"S ", b"L ", b"E "
+
+
+def _open_state_pipe():
+    """(read end, write end) of the pipe the editor's dump goes to, made
+    large: STATE_PIPE_BYTES, or when the host refuses that (a pipe-max-size
+    below it, the user's pipe memory used up) the host's own largest
+    (/proc/sys/fs/pipe-max-size).  The size it got is StateDump.pipe_bytes."""
+    read_fd, write_fd = os.pipe()
+    for size in (STATE_PIPE_BYTES, _host_pipe_max()):
+        try:
+            fcntl.fcntl(write_fd, F_SETPIPE_SZ, size)
+            break
+        except (OSError, TypeError):
+            continue
+    return read_fd, write_fd
+
+
+def _host_pipe_max():
+    """The largest pipe the host allows an ordinary process, or 0."""
+    try:
+        with open(PIPE_MAX_SIZE_FILE, encoding="ascii") as fh:
+            return int(fh.read())
+    except (OSError, ValueError):
+        return 0
+
+
+def _close_state_pipe(pipe, both):
+    """Close the editor's end of @pipe once it was started (and the owner's
+    too when the start failed)."""
+    if pipe is None:
+        return
+    os.close(pipe[1])
+    if both:
+        os.close(pipe[0])
+
+
+def _display_peer(owner, backend, display):
+    """The end of the path the editor's display socket is connected to: what
+    a held editor's socket is found by."""
+    if backend == "wayland":
+        return "/" + owner.wayland_display(display).socket
+    return "/.X11-unix/X" + owner.x_display(display).name.lstrip(":")
+
+
+def _unescape(text):
+    """The bytes a dump field stands for (\\xHH back to the byte)."""
+    out = bytearray()
+    raw = text
+    at = 0
+    while at < len(raw):
+        if raw[at:at + 2] == b"\\x" and at + 4 <= len(raw):
+            out.append(int(raw[at + 2:at + 4], 16))
+            at += 4
+        else:
+            out.append(raw[at])
+            at += 1
+    return bytes(out)
+
+
+def _window_text(lines):
+    """The text a window of the dump holds: each line, and its line break
+    where the dump says it ends hard."""
+    out = bytearray()
+    for end, data in lines:
+        out += data
+        if end == LINE_END_HARD:
+            out += b"\n"
+    return bytes(out)
+
+
+class StateDump:
+    """The reader of the editor's state dump (we_testdump.c).
+
+    The editor writes, each time it is about to read a key, how many keys it
+    has taken and the text of its windows.  This keeps the newest whole dump:
+    `keys` (how many keys the editor has taken since it started), `dumps`
+    (how many whole dumps came) and `text` (the bytes of the top window, or
+    None while there is none).  A row that asks the editor whether it has
+    taken what the row typed reads it here and waits for no time."""
+
+    def __init__(self, read_fd):
+        self.fd = read_fd
+        os.set_blocking(read_fd, False)
+        try:
+            self.pipe_bytes = fcntl.fcntl(read_fd, F_GETPIPE_SZ)
+        except OSError:
+            self.pipe_bytes = 0
+        self.pending = b""
+        self.keys = 0
+        self.dumps = 0
+        self.text = None
+        self._seq = 0
+        self._top = None
+        self._windows = {}
+
+    def feed(self, data):
+        """Take the bytes of the pipe: each whole dump updates the newest."""
+        self.pending += data
+        *lines, self.pending = self.pending.split(b"\n")
+        for line in lines:
+            self._record(line)
+
+    def _record(self, line):
+        """One line of a dump."""
+        if line.startswith(_DUMP_START):
+            head = line.decode("latin-1").split(" ")
+            self._seq = int(head[1])
+            fields = dict(f.split("=", 1) for f in head[2:] if "=" in f)
+            self._top = int(fields.get("top", "-1"))
+            self._windows = {}
+        elif line.startswith(_DUMP_LINE):
+            number, rest = line[2:].split(b" ", 1)
+            self._windows.setdefault(int(number), []).append(
+                (chr(rest[0]), _unescape(rest[2:])))
+        elif line.startswith(_DUMP_END):
+            self.keys = self._seq
+            self.dumps += 1
+            lines = self._windows.get(self._top)
+            self.text = None if lines is None else _window_text(lines)
+
+    def pump(self):
+        """Read what the pipe holds now, without waiting."""
+        while self.fd is not None:
+            try:
+                data = os.read(self.fd, TERMINAL_READ_CHUNK)
+            except (BlockingIOError, InterruptedError):
+                return
+            except OSError:
+                return
+            if not data:
+                return
+            self.feed(data)
+
+    def close(self):
+        """Release the pipe; calling it again does nothing."""
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+
+
+def _state_of(editor):
+    """The StateDump of @editor's owned process, or a refusal that names the
+    way to ask for one."""
+    state = getattr(getattr(editor, "owned", None), "state", None)
+    if state is None:
+        raise OwnerRefused("the editor was started without its state dump: "
+                           "ask for it (the XWPE_TEST_STATE_DUMP parameter of "
+                           "the xwpe fixture, or state_dump=True)")
+    return state
+
+
+def _cut(data):
+    """@data for a failure line: cut, and as text."""
+    shown = data[:SHOWN_BYTES].decode("utf-8", "replace")
+    return repr(shown + ("..." if len(data) > SHOWN_BYTES else ""))
+
+
+def first_difference(got, want):
+    """Where the text @got first differs from @want, in words for a failure
+    line: the line number and both lines."""
+    got_lines, want_lines = got.split(b"\n"), want.split(b"\n")
+    for number, (one, two) in enumerate(zip(got_lines, want_lines), 1):
+        if one != two:
+            return "line %d is %s, wanted %s" % (number, _cut(one), _cut(two))
+    return "the editor has %d line(s), wanted %d" % (len(got_lines), len(want_lines))
+
+
+def _seed_report(state, want, sent):
+    """The state of a seed that has not arrived: the editor's count against
+    the keys sent, and where its text differs.  The count says whose fault
+    it is: short of the keys sent, the editor did not take them; all taken,
+    the row's seed is not what the editor holds."""
+    state.pump()
+    pipe = "; dump pipe %d bytes" % state.pipe_bytes
+    if state.text is None:
+        return ("no dump with a text window yet; the editor counted %d keys of "
+                "the %d sent%s" % (state.keys, sent, pipe))
+    return "the editor counted %d keys of the %d sent; %s%s" % (
+        state.keys, sent, first_difference(state.text, want), pipe)
+
+
+def _type_lines(editor, state, text):
+    """Type @text a line at a time through the session's own calls (a Return
+    key for each line end: xdotool's type gives the editor no Return for a
+    newline), reading the editor's dump between them so it is never held in
+    a write.  Returns how many keys were sent."""
+    lines = text.split("\n")
+    sent = 0
+    for number, line in enumerate(lines):
+        if line:
+            editor.type_now(line)
+            sent += len(line)
+        if number < len(lines) - 1:
+            editor.key_now("Return")
+            sent += 1
+        state.pump()
+    return sent
+
+
+def seed_text(editor, text, what="the seed", expected=None, timeout=SEED_WAIT_S):
+    """Type @text into the editor and return once the editor shows it.
+
+    What the row gains: it goes on when the editor has taken the last key and
+    its window holds the text, however loaded the machine is, and it never
+    sleeps a guessed time.  The event is the editor's own state dump (see
+    Editor.start, state_dump): the top window's text equals @text and the
+    last line break the editor ends its last line with (LAST_LINE_BREAK),
+    which is what it saves; @expected names another text for a window that
+    held a text before.  The window must start empty.  On the deadline the
+    error says how many keys the editor counted against how many were sent
+    and the first line that differs: an editor that took fewer keys lost
+    them, one that took them all shows a text the row did not expect.
+    Returns the number of keys the editor has taken."""
+    state = _state_of(editor)
+    sent = _type_lines(editor, state, text)
+    return wait_text(editor, text + LAST_LINE_BREAK if expected is None else expected,
+                     what, sent, timeout)
+
+
+def wait_text(editor, text, what="the text", sent=0, timeout=SEED_WAIT_S):
+    """Return once the editor's top window holds exactly @text, by the
+    editor's own state dump: for a row that has sent its keys another way
+    (a burst typed while the editor was held) and waits for the editor to
+    take them.  @sent (keys sent) only goes into the failure line.  Returns
+    the number of keys the editor has taken."""
+    state = _state_of(editor)
+    want = text.encode("utf-8")
+
+    def shown():
+        state.pump()
+        return state.text == want
+
+    wait_for(shown, "the editor to show %s" % what, timeout,
+             state_fn=lambda: _seed_report(state, want, sent))
+    return state.keys
+
+
+def keys_taken(editor, count, what="the keys", timeout=SEED_WAIT_S):
+    """Return once the editor says it has taken @count keys since it started
+    (the count of its newest dump), for a seed that is not text, such as a
+    run of cursor keys.  Returns the count the editor reports."""
+    state = _state_of(editor)
+
+    def taken():
+        state.pump()
+        return state.dumps > 0 and state.keys >= count
+
+    wait_for(taken, "the editor to take %s (%d keys)" % (what, count), timeout,
+             state_fn=lambda: "the editor counted %d keys in %d dumps"
+             % (state.keys, state.dumps))
+    return state.keys
+
+
+def _pidfd_getfd(pidfd, target_fd):
+    """A copy of descriptor @target_fd of the process @pidfd names, or None
+    for a descriptor that is gone.  A host that forbids the call (ptrace
+    access: the yama scope, a seccomp profile, an old kernel) is refused in
+    words, so a row that needs it skips with the reason (skipping_when_refused)
+    and does not fail for a socket it could not look at."""
+    ctypes.set_errno(0)
+    copy = _LIBC.syscall(ctypes.c_long(SYS_PIDFD_GETFD), ctypes.c_int(pidfd),
+                         ctypes.c_int(target_fd), ctypes.c_uint(0))
+    if copy >= 0:
+        return copy
+    code = ctypes.get_errno()
+    if code in HOST_REFUSES_ERRNOS:
+        raise OwnerRefused("pidfd_getfd was refused by this host: %s (%s); the "
+                           "editor's descriptors cannot be read (ptrace access: "
+                           "yama scope, seccomp, kernel)"
+                           % (errno.errorcode.get(code, code), os.strerror(code)))
+    return None
+
+
+@contextlib.contextmanager
+def skipping_when_refused():
+    """Skip the running row, with the host's reason, when the body is
+    refused by the host (OwnerRefused from the held editor's socket reads),
+    as host_tools.require skips for a missing tool."""
+    try:
+        yield
+    except OwnerRefused as error:
+        pytest.skip(str(error))
+
+
+def _is_peer(fd, suffix):
+    """True when @fd is a Unix socket connected to a path that ends in
+    @suffix."""
+    try:
+        with socket.fromfd(fd, socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            peer = sock.getpeername()
+    except OSError:
+        return False
+    if isinstance(peer, bytes):
+        peer = peer.decode("latin-1").lstrip("\0")
+    return isinstance(peer, str) and peer.endswith(suffix)
+
+
+def _copy_display_socket(owned):
+    """A copy of the editor's socket to its display, or a refusal.  Found
+    among the editor's own descriptors by where each socket is connected."""
+    if not IS_LINUX or not isinstance(owned.watch, _PidfdWatch):
+        raise OwnerRefused("holding an editor reads its display socket through "
+                           "pidfd_getfd, which this host does not give")
+    folder = "%s/%d/fd" % (PROC_ROOT, owned.pid)
+    for name in os.listdir(folder):
+        try:
+            if not os.readlink("%s/%s" % (folder, name)).startswith("socket:"):
+                continue
+        except OSError:
+            continue
+        copy = _pidfd_getfd(owned.watch.fd, int(name))
+        if copy is None:
+            continue
+        if _is_peer(copy, owned.display_peer):
+            return copy
+        os.close(copy)
+    raise OwnerFailure("no socket of %s is connected to its display (%s)"
+                       % (owned.describe(), owned.display_peer))
+
+
+def _unix_diag(inode):
+    """{attribute type: payload} the kernel's socket diagnosis (sock_diag)
+    gives for the Unix socket with inode number @inode: its peer's inode and
+    its memory use.  Empty when there is no such socket."""
+    request = struct.pack("=BBHIIIII", socket.AF_UNIX, 0, 0, UDIAG_ALL_STATES,
+                          inode, UDIAG_SHOW_PEER | UDIAG_SHOW_MEMINFO,
+                          UDIAG_NO_COOKIE, UDIAG_NO_COOKIE)
+    header = struct.pack("=IHHII", NLMSG_HEADER_BYTES + len(request),
+                         SOCK_DIAG_BY_FAMILY, NLM_F_REQUEST, 1, 0)
+    try:
+        with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW,
+                           NETLINK_SOCK_DIAG) as nl:
+            nl.send(header + request)
+            data = nl.recv(DIAG_REPLY_MAX)
+    except OSError as error:
+        raise OwnerRefused("the netlink socket for sock_diag was refused by this "
+                           "host: %s (%s)" % (errno.errorcode.get(error.errno,
+                                                                  error.errno),
+                                              error.strerror)) from error
+    length, kind = struct.unpack_from("=IH", data, 0)
+    if kind != SOCK_DIAG_BY_FAMILY:
+        return {}
+    attributes = {}
+    at = NLMSG_HEADER_BYTES + UNIX_DIAG_MSG_BYTES
+    while at + RTA_HEADER_BYTES <= length:
+        size, number = struct.unpack_from("=HH", data, at)
+        attributes[number] = data[at + RTA_HEADER_BYTES:at + size]
+        at += (size + RTA_ALIGN - 1) & ~(RTA_ALIGN - 1)
+    return attributes
+
+
+class Hold:
+    """An editor held still: reads the bytes its display has queued for it.
+
+    A held editor reads nothing, so the compositor's or server's events for
+    the keys a row types wait in the socket.  What is queued is the event a
+    row needs before it lets the editor go: a release too early splits the
+    burst the row means to send as one."""
+
+    def __init__(self, owned):
+        self.owned = owned
+        self.fd = None
+
+    def _socket(self):
+        if self.fd is None:
+            self.fd = _copy_display_socket(self.owned)
+        return self.fd
+
+    def queued_bytes(self):
+        """How many bytes wait unread on the editor's display socket."""
+        answer = fcntl.ioctl(self._socket(), termios.FIONREAD, struct.pack("i", 0))
+        return struct.unpack("i", answer)[0]
+
+    def sender_is_full(self):
+        """True when the other end of the editor's display socket cannot
+        send more: its memory for sent bytes the editor has not read is used
+        up (the compositor then keeps the rest in its own buffer and sends it
+        as the editor reads).  Read from the kernel's own count of that
+        socket (sock_diag), never from a time."""
+        mine = _unix_diag(os.fstat(self._socket()).st_ino)
+        peer = struct.unpack("=I", mine[UNIX_DIAG_PEER])[0]
+        memory = _unix_diag(peer).get(UNIX_DIAG_MEMINFO, b"")
+        counts = struct.unpack("=%dI" % (len(memory) // 4), memory)
+        return counts[SK_MEMINFO_WMEM_ALLOC] >= counts[SK_MEMINFO_SNDBUF]
+
+    def wait_queued(self, keys, timeout=HOLD_QUEUE_WAIT_S):
+        """Wait until the socket holds the events of @keys keys at least (the
+        bytes a key puts on the backend's socket, measured: KEY_BYTES), or
+        until the sender cannot send more: a compositor's socket to a client
+        that reads nothing holds about 140 typed keys, the rest waits in the
+        compositor and is sent as the client reads, in order."""
+        want = keys * KEY_BYTES[self.owned.backend]
+        wait_for(lambda: self.queued_bytes() >= want or self.sender_is_full(),
+                 "the held editor's display socket to hold %d bytes (%d keys) "
+                 "or its sender to be full" % (want, keys), timeout,
+                 state_fn=lambda: "%d bytes queued" % self.queued_bytes())
+
+    def close(self):
+        """Release the copy of the socket."""
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+
+
+@contextlib.contextmanager
+def held(editor, keys=None):
+    """The editor stopped for the body, and continued however the body ends.
+
+    What the row gains: it can type a burst while the editor reads nothing
+    and be sure the editor comes back to all of it.  The stop and the
+    continue go through the owner's watch on the editor's exact process.
+    With @keys the editor is not continued until its display socket holds the
+    events of that many keys (an event, not a time).  The body gets a Hold,
+    which says how many bytes are queued."""
+    owned = editor.owned
+    owned.watch.signal(signal.SIGSTOP)
+    hold = Hold(owned)
+    try:
+        yield hold
+        if keys is not None:
+            hold.wait_queued(keys)
+    finally:
+        owned.watch.signal(signal.SIGCONT)
+        hold.close()
 
 
 class Client:
