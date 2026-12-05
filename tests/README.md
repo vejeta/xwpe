@@ -444,8 +444,9 @@ apt-get list, the `locale-gen` of the German locale, and the job's
 whose tool is in that list and missing stops the session with exit status 6
 instead of skipping the whole layer.
 
-Layers `run.sh` runs: `ncurses`, `asan`, `x11`, `wayland`, `console` and
-`c-unit`. A manifest row may also say `config-file` (a pyte test that seeds
+Layers `run.sh` runs: `ncurses`, `asan`, `x11`, `wayland`, `console`,
+`c-unit`, `macos` and `macos-gui` (the last two are described in the section
+"The macos and macos-gui layers" below). A manifest row may also say `config-file` (a pyte test that seeds
 `xwperc` before launch) or `live` (a real provider, never a gate); the
 `config-file` rows run with the `ncurses` and `asan` layers. Tests
 that press a terminal function key run in `ncurses` with the rest: the hosted
@@ -460,6 +461,74 @@ and a `tests/**/test_ai_*.py` file that is in no manifest
 and not listed in `tests/harness/UNMAPPED.txt`. Run it with the interpreter the
 suite uses, because a `python3` without pyte collects nothing and every row then
 reads as drift.
+
+## The macos and macos-gui layers
+
+Two layers of `tests/harness/run.sh` belong to the `macos-platform`
+capability (`tests/harness/macos-platform/manifest.json`, one row per
+scenario `SC-macos-01` to `SC-macos-29`). They run a standalone smoke script
+in a subprocess, not pytest, because the pytest and pyte harness has a
+macOS-only pty race. The script prints `[PASS]`, `[FAIL]` or `[SKIP]` and a
+check name; `tests/harness/macos_junit.py` turns each line into a junit case
+named by the check's text (lower case, other characters turned into one
+hyphen) and the manifest row names the same case. A renamed check turns its
+row MISSING.
+
+| layer | command | hardware | script | rows |
+|---|---|---|---|---|
+| `ncurses`, `asan`, `x11`, `wayland`, `c-unit` | `tests/harness/run.sh macos-platform <layer>` | this Linux host | the pytest rows of `tests/test_macos_platform.py` and the others the manifest names | the rows that need no Mac (`SC-macos-03`, `06` to `11`, `14`, `15`, `18`, `26`) |
+| `macos` | `tests/harness/run.sh macos-platform macos` | a Mac, terminal only, no XQuartz | `tests/test_macos_smoke.py` (or the script `MACOS_SMOKE` names) | `SC-macos-01` to `04`, `09`, `12`, `14`, `15` |
+| `macos-gui` | `tests/harness/run.sh macos-platform macos-gui <variant>` | a Mac with a window server session | `tests/macos_gui_smoke.py <variant>` (or `MACOS_GUI_SMOKE`), against the `xwpe` named by `XWPE_BIN` | `SC-macos-28`, one row per variant |
+
+The variant is `libx11-compat` (the shim build, configured with
+`--with-libx11-compat`) or `xquartz` (the build against XQuartz). Each variant
+is a separate run with its own `xwpe` and its own junit file, and a manifest
+row says which variant it binds in its `variant` field: `libx11-compat` or
+`xquartz` for one, `all` or `gui` for a row of every run. The rows
+`SC-macos-13`, `17` and `19` to `25` are graphical rows of the shim build that
+need a person, a display or a monitor setup: they stay `blocked` in the
+manifest with "Mac only, not run" and their reason, and no run marks one
+passed. `SC-macos-18` and `26` (variant `xquartz`) run on Xvfb here;
+`SC-macos-27` waits for an XQuartz run of the suite. `SC-macos-05`, `16` and
+`29` are documentation or process rows, read in review.
+
+A skip is never a pass.
+
+- On a host that is not Darwin both layers run no smoke. They write one
+  skipped junit case for every row they would have run, each saying "needs a
+  Darwin host", and the rows read `BLOCKED` (they declare `"needs":
+  ["darwin"]`), never `PASS`.
+- On a Mac a `[SKIP]` line from the smoke is a skipped case whose message does
+  not name the host, so its row reads `FAIL`. A missing `xwpe` for a variant is
+  a `FAIL` line. The graphical driver is not written yet, so a Mac run of
+  `SC-macos-28` reads `FAIL` today.
+- A smoke that dies before its `totals:` line fails `SC-macos-14` (the smoke
+  ran to completion) and leaves the checks it never printed `MISSING`.
+- `tests/check-macos-layer.sh` (part of `make check`) proves the three cases
+  above with scratch smokes, and that a planted `FAIL` line turns its row red.
+
+### Runner contract
+
+The Mac needs no Darwin-specific reader on the host side. A run writes, into
+`$HARNESS_OUT` (default `tests/harness/out/`):
+
+    macos-platform-macos-<stamp>.{xml,json,smoke.log}
+    macos-platform-macos-gui-<variant>-<stamp>.{xml,json,smoke.log}
+
+`.xml` is junit (classname `tests.test_macos_smoke` or
+`tests.macos_gui_smoke`, case names as above, a graphical name ending in
+`[<variant>]`), `.json` is the verdict object `harness.py report` printed, and
+`.smoke.log` is the script's own output. To read the Mac's result anywhere:
+copy the `.xml` files back and run
+
+    tests/.venv/bin/python tests/harness/harness.py report macos-platform macos <file>.xml
+    tests/.venv/bin/python tests/harness/harness.py report macos-platform macos-gui <x>.xml,<y>.xml
+
+`report` takes several junit files, comma separated, so the two variants read
+together. `--variant <name>` (anywhere on the line) limits a report to the rows
+of that variant plus the rows of every variant; without it every row is read,
+and a variant that was not run reads `MISSING`. `harness.py check` and the
+spec drift tools read the manifests only, so they need nothing from Darwin.
 
 ## Test files
 

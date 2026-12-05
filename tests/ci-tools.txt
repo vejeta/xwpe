@@ -93,6 +93,7 @@ man|-|image|man-db on the runner image
 # Facts about the host or the build, not programs.
 /proc|-|condition|
 linux|-|condition|
+darwin|-|condition|a macOS host; the macos and macos-gui layers of tests/harness/run.sh skip without it
 pidfd|-|condition|
 started no thread|-|condition|
 primary selection|-|condition|

@@ -1757,6 +1757,12 @@ check-path-lengths-quick:
 # same script holds the flag rows: an implicit declaration is an error, the
 # -Wno- flags are known to the compiler, nm -u is read in every system's format.
 TESTS += tests/check-platform.sh
+
+# The macos and macos-gui layers of tests/harness/run.sh never read a skip as
+# a pass: tests/check-macos-layer.sh drives them with scratch smokes (a
+# planted FAIL line, a smoke that dies, a host that is not a Mac) and reads
+# the verdict files.
+TESTS += tests/check-macos-layer.sh
 AM_TESTS_ENVIRONMENT = NM='$(NM)'; export NM; \
   CC='$(CC)'; export CC; NCURSESW_CFLAGS='$(NCURSESW_CFLAGS)'; export NCURSESW_CFLAGS; \
   KEYMAP_TEXI='$(top_builddir)/tools/keymap-texi$(EXEEXT)'; export KEYMAP_TEXI; \
@@ -1969,6 +1975,8 @@ EXTRA_DIST = \
   tests/line-ends.allow \
   tests/test_lineend.c \
   tests/check-platform.sh \
+  tests/check-macos-layer.sh \
+  tests/macos_gui_smoke.py \
   tests/objsyms.sh \
   tests/compiler.sh \
   tests/workdir.sh \
@@ -2423,6 +2431,8 @@ EXTRA_DIST = \
   tests/harness/help-buffers/manifest.json \
   tests/harness/line-endings/manifest.json \
   tests/harness/list-entry/manifest.json \
+  tests/harness/macos-platform/manifest.json \
+  tests/harness/macos_junit.py \
   tests/harness/modern-keymap/manifest.json \
   tests/harness/number-fields/manifest.json \
   tests/harness/option-codec/manifest.json \

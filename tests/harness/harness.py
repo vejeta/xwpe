@@ -20,10 +20,17 @@ Each capability has a manifest, ``tests/harness/<capability>/manifest.json``::
       ]
     }
 
+A row may also carry ``"variant"``: which graphical build it binds
+(``libx11-compat``, ``xquartz``, or ``all``/``gui`` for every one).  Only the
+macos-gui layer runs per variant; ``report ... --variant V`` reads the rows of
+V and of every variant.  The macos and macos-gui layers run a standalone smoke
+and read its lines through tests/harness/macos_junit.py; the files they
+write, and where, are in tests/README.md ("The macos and macos-gui layers").
+
 ``status`` is ``covered`` (an existing test), ``new`` (written for the
 scenario) or ``blocked`` (cannot be asserted in that layer; ``reason`` says
 why).  ``layer`` is one of ncurses, x11, wayland, asan, config-file, c-unit,
-live.  The test id uses pytest's node-id form for Python tests and the automake
+live, console, macos, macos-gui (the last three run only on their hardware).  The test id uses pytest's node-id form for Python tests and the automake
 test program name for C tests.
 
 Tests that press a terminal function key run in the ``ncurses`` layer like any
@@ -163,7 +170,19 @@ def load_manifest(capability):
         return json.load(fh)
 
 
-def scenarios_for_layer(manifest, layer):
+def row_is_of_variant(scenario, variant):
+    """Does a run of @variant answer this row?
+
+    A row with no ``variant`` field, or one that says ``all`` or ``gui``,
+    belongs to every variant's run.  A row that names one (``libx11-compat``,
+    ``xquartz``) belongs to that variant's run only.  With no variant given
+    every row is answered, which is what every layer but macos-gui wants."""
+    if variant is None:
+        return True
+    return scenario.get("variant", "all") in ("all", "gui", variant)
+
+
+def scenarios_for_layer(manifest, layer, variant=None):
     """The scenarios a run of this layer is responsible for."""
     wanted = {layer}
     if layer in ("ncurses", "asan"):
@@ -171,7 +190,8 @@ def scenarios_for_layer(manifest, layer):
         # they run with the ncurses binary.  The sanitizer run re-executes the
         # same scenarios under we-asan.
         wanted.update(("ncurses", "config-file"))
-    return [s for s in manifest["scenarios"] if s["layer"] in wanted]
+    return [s for s in manifest["scenarios"]
+            if s["layer"] in wanted and row_is_of_variant(s, variant)]
 
 
 def test_file(test_id):
@@ -525,7 +545,8 @@ def gates_the_run(scenario):
     return not test_id or suite_plan.gates(test_id)
 
 
-def cmd_report(capability, layer, source, plan_path=None, status_dir=None):
+def cmd_report(capability, layer, source, plan_path=None, status_dir=None,
+               variant=None):
     manifest = load_manifest(capability)
     skip_reasons = {}
     skip_kinds = {}
@@ -542,7 +563,7 @@ def cmd_report(capability, layer, source, plan_path=None, status_dir=None):
     # the scenario's verdict is the worst of them, never the last one listed.
     report = {}
     gating = set()
-    for scenario in scenarios_for_layer(manifest, layer):
+    for scenario in scenarios_for_layer(manifest, layer, variant):
         result = lookup(scenario["test"]) if scenario.get("test") else None
         reasons = junit_skip_reasons(skip_reasons, scenario["test"]) if scenario.get("test") else []
         kinds = junit_skip_kinds(skip_kinds, scenario["test"]) if scenario.get("test") else []
@@ -892,13 +913,15 @@ def take_option(argv, name):
 def main(argv):
     plan_path, argv = take_option(argv, "--plan")
     status_dir, argv = take_option(argv, "--status")
+    variant, argv = take_option(argv, "--variant")
     if len(argv) >= 3 and argv[0] == "coverage":
         return cmd_coverage(argv[1], argv[2])
     if len(argv) >= 3 and argv[0] == "files":
         return cmd_files(argv[1], argv[2]) or 0
     if len(argv) >= 4 and argv[0] == "report":
         try:
-            return cmd_report(argv[1], argv[2], argv[3], plan_path, status_dir)
+            return cmd_report(argv[1], argv[2], argv[3], plan_path, status_dir,
+                              variant)
         except PlanUnreadable as err:
             sys.stderr.write("%s\n" % err)
             return 2

@@ -3,8 +3,11 @@
 # per-scenario verdict file.
 #
 # Usage:
-#   tests/harness/run.sh <capability> [layer]
-#     layer: ncurses (default) | asan | x11 | wayland | c-unit
+#   tests/harness/run.sh <capability> [layer [variant]]
+#     layer: ncurses (default) | asan | x11 | wayland | console | c-unit
+#            | macos | macos-gui
+#     variant: macos-gui only, libx11-compat or xquartz (see tests/README.md,
+#     "The macos and macos-gui layers", for what these two layers need)
 #
 # The capability's manifest (tests/harness/<capability>/manifest.json) names
 # the test for every scenario; harness.py turns the manifest into the file list
@@ -29,8 +32,16 @@ cd "$top"
 
 cap=${1:-}
 layer=${2:-ncurses}
-[ -n "$cap" ] || { echo "usage: tests/harness/run.sh <capability> [layer]" >&2; exit 2; }
+variant=${3:-}
+[ -n "$cap" ] || { echo "usage: tests/harness/run.sh <capability> [layer [variant]]" >&2; exit 2; }
 [ -f "$here/$cap/manifest.json" ] || { echo "run.sh: no manifest for '$cap'" >&2; exit 2; }
+# Only macos-gui takes a variant: which graphical build the run is of.
+case "$layer:$variant" in
+  macos-gui:libx11-compat|macos-gui:xquartz) ;;
+  macos-gui:*) echo "run.sh: macos-gui needs a variant: libx11-compat or xquartz" >&2; exit 2 ;;
+  *:) ;;
+  *) echo "run.sh: layer '$layer' takes no variant" >&2; exit 2 ;;
+esac
 
 # Same interpreter choice as tests/run-tests.sh: a system pyte/pytest if
 # present, else the venv that run-tests.sh bootstraps under tests/.venv.
@@ -48,9 +59,37 @@ PY=${PY:-$(pick_python)}
 out=${HARNESS_OUT:-$here/out}
 mkdir -p "$out"
 stamp=$(date +%Y%m%dT%H%M%S)
-base="$out/$cap-$layer-$stamp"
+base="$out/$cap-$layer${variant:+-$variant}-$stamp"
 
 files=$("$PY" "$here/harness.py" files "$cap" "$layer")
+
+# run_smoke_layer <junit classname> <variant or -> <smoke script> <explicit> <script args...>
+#
+# The macos layers run a standalone smoke script in a subprocess (the pytest
+# and pyte harness has a macOS-only pty race) and turn its [PASS]/[FAIL]/[SKIP]
+# lines into the junit file the report reads.  On a host that is not Darwin the
+# layer cannot run: it writes one skipped case for every row it would have run,
+# each saying so, and runs nothing.  <explicit> is non-empty when the caller
+# named the smoke script itself (MACOS_SMOKE, MACOS_GUI_SMOKE); a named script
+# runs on any host, which is how a scratch smoke proves a FAIL line becomes a
+# failure without a Mac.  The verdicts come from the report afterwards, so
+# this function always returns 0.
+run_smoke_layer() {
+  classname=$1; smoke_variant=$2; smoke=$3; explicit=$4; shift 4
+  if [ -z "$explicit" ] && [ "$(uname -s)" != Darwin ]; then
+    why="needs a Darwin host, this is $(uname -s): $cap/$layer did not run"
+    echo "run.sh: $why" >&2
+    "$PY" "$here/macos_junit.py" skipped "$cap" "$layer" "$smoke_variant" "$why" "$base.xml"
+    return 0
+  fi
+  smoke_log="$base.smoke.log"
+  "$PY" "$smoke" "$@" > "$smoke_log" 2>&1
+  smoke_rc=$?
+  cat "$smoke_log"
+  "$PY" "$here/macos_junit.py" from-smoke "$classname" "$smoke_variant" \
+      "$smoke_log" "$smoke_rc" "$base.xml"
+  return 0
+}
 
 run_pytest() {
   # $1 = binary env assignment, remaining = files
@@ -94,6 +133,20 @@ case "$layer" in
     # inside the VM and asserts on what it prints to the serial port.
     run_pytest "WPE_BIN=${WPE_BIN:-$top/wpe}" $files
     ;;
+  macos)
+    # tests/test_macos_smoke.py on a Mac, as a subprocess; see run_smoke_layer.
+    WPE_BIN=${WPE_BIN:-$top/wpe}; export WPE_BIN
+    run_smoke_layer tests.test_macos_smoke - \
+        "${MACOS_SMOKE:-$top/tests/test_macos_smoke.py}" "${MACOS_SMOKE:-}"
+    ;;
+  macos-gui)
+    # tests/macos_gui_smoke.py against the xwpe of the variant's build: one
+    # run, one junit, per variant (libx11-compat, xquartz).  XWPE_BIN names
+    # that build's xwpe.
+    XWPE_BIN=${XWPE_BIN:-$top/xwpe}; export XWPE_BIN
+    run_smoke_layer tests.macos_gui_smoke "$variant" \
+        "${MACOS_GUI_SMOKE:-$top/tests/macos_gui_smoke.py}" "${MACOS_GUI_SMOKE:-}" "$variant"
+    ;;
   c-unit)
     make check TESTS="$(echo "$files" | tr '\n' ' ')"
     ;;
@@ -107,7 +160,7 @@ if [ "$layer" = c-unit ]; then
   "$PY" "$here/harness.py" report "$cap" "$layer" "$top" > "$base.json"
 else
   [ -f "$base.xml" ] || { echo "run.sh: pytest wrote no junit file" >&2; exit "${rc:-1}"; }
-  "$PY" "$here/harness.py" report "$cap" "$layer" "$base.xml" > "$base.json"
+  "$PY" "$here/harness.py" report "$cap" "$layer" "$base.xml" ${variant:+--variant "$variant"} > "$base.json"
 fi
 report_rc=$?
 
