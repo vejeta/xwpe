@@ -251,7 +251,11 @@ keys are bound to something else.
 @item @kbd{Ctrl-End} @tab Go to last row of window @tab @kbd{Alt-Ctrl-N}
 @end multitable
 
-(Documented since v1.4.)
+(Documented since v1.4.)  This table is the Borland style.  In the Modern
+style @kbd{Ctrl-Home} and @kbd{Ctrl-End} go to the first and the last
+position of the text, as in VS Code, and @kbd{Ctrl-Page Up} and
+@kbd{Ctrl-Page Down} still do the same; the generated key tables below give
+every key of both styles.
 
 @subsection Editing keys
 

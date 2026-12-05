@@ -183,6 +183,12 @@
 #define WPE_CTRL_PERIOD 1137
 #define WPE_CTRL_EQUAL 1138
 #define WPE_CTRL_MINUS 1139
+/* Ctrl-Backspace and Ctrl-Shift-Space.  A legacy terminal sends Backspace's
+   byte for the first and Ctrl-Space's NUL for the second, so only a keyboard
+   protocol or a graphical display tells them from the plain keys.  Where the
+   style binds nothing to Ctrl-Backspace it erases, as Backspace does. */
+#define WPE_CTRL_BACKSPACE 1140
+#define WPE_CTRL_SHIFT_SPACE 1141
 #define WPE_CA_FIRST 1160
 #define WPE_CA_A 1160
 #define WPE_CA_LAST 1185

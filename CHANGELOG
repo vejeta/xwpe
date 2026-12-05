@@ -1325,6 +1325,22 @@ Changes
   F2, Ctrl-F6) or nothing.  What each terminal sends was measured and is
   recorded in docs/chapters/keys-delivery.txt.
 
+* More of the Modern keys: Ctrl-Home and Ctrl-End go to the start and the end
+  of the text, Ctrl-Delete, Ctrl-Backspace (where the terminal reports it) and
+  Alt-Backspace delete a word, Ctrl-Shift-K deletes the line, Ctrl-K Ctrl-K
+  deletes to the end of the row, Ctrl-K Ctrl-W closes every window, Ctrl-K
+  Ctrl-F formats the block, Ctrl-K Ctrl-I shows the hover, Ctrl-N opens a new
+  window, Ctrl-Shift-S saves under another name, Ctrl-Shift-F searches the
+  files of a folder, Shift-F3 finds the previous match, Ctrl-] and Ctrl-[
+  indent and unindent the block, Ctrl-B shows the project window, Ctrl-`
+  shows the user screen, Ctrl-. offers the code actions and Ctrl-Shift-Space
+  the signature.  The NUL byte a terminal sends for Ctrl-Space is now that key
+  (completion in the Modern style) and no longer dropped unseen.  Ctrl-Page Up
+  with the cursor on the first row now also goes to the first column, in both
+  styles (it did nothing there before); no other Borland key changed.  The arrows, Home, End, the page and word moves
+  and Insert are rows of the key table now, so they are in the generated key
+  reference.
+
 * The menus are the same in both key sets; the key beside each item is the
   key of the set in use.  Block > Mark Word marks the word under the cursor
   (Ctrl-D with Modern keys) and is in the menu with the Modern keys and in the

@@ -201,6 +201,25 @@ prefix, so Ctrl-K is the only one left: a letter after it is a WordStar block
 command, and a control letter after it is a chord of its own, not the letter.
 The Borland style is unchanged.  A key means one thing in a style.
 
+@item Word, line and file keys in the Modern style
+@cindex Ctrl-Home, Ctrl-End
+@cindex Ctrl-Backspace
+@cindex Ctrl-Space, NUL
+The original made @kbd{Ctrl-Home} and @kbd{Ctrl-End} the first and last row of
+the window, @kbd{Ctrl-Delete} delete the block and @kbd{Alt-Backspace} undo.
+In the Modern style they go to the start and the end of the text, delete the
+word to the right and delete the word to the left, as in VS Code;
+@kbd{Ctrl-Backspace} deletes the word to the left in a terminal that reports it
+apart from Backspace (xterm sends the Backspace byte for it, so there only
+@kbd{Alt-Backspace} does).  @kbd{Ctrl-Shift-K} deletes the line, @kbd{Ctrl-K
+Ctrl-K} deletes to the end of the row, @kbd{Ctrl-K Ctrl-W} closes every window,
+@kbd{Ctrl-K Ctrl-F} formats the block and @kbd{Ctrl-K Ctrl-I} shows the hover.
+In both styles @kbd{Ctrl-Page Up} on the first row now also moves to the first
+column, as Borland's Top of file does; the original did nothing there.  No
+other Borland key changed.  The NUL byte a terminal sends for
+@kbd{Ctrl-Space} is now that key, so in the Modern style it asks for
+completion; the original left it out and no style typed it.
+
 @item Menus in the Modern key set
 @cindex menus, key styles
 The original had one key set and one set of menus, with the keys written into

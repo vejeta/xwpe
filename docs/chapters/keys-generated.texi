@@ -19,7 +19,7 @@ cell with no key means the style binds none.
 @item Escape @tab Leave the Messages list; nothing in a file window @tab @kbd{Esc} @tab @kbd{Esc} @tab
 @item Menu bar @tab Open the menu bar @tab @kbd{F10}, @kbd{Alt-Space} @tab @kbd{F10}, @kbd{Alt-Space} @tab Alt-letter opens a menu; Alt-Space
 @item List all windows @tab Open the window list @tab @kbd{Alt-0} @tab @kbd{Alt-0} @tab
-@item User screen @tab Show the screen of the program that was run @tab @kbd{Alt-F5} @tab @kbd{Alt-F5} @tab
+@item User screen @tab Show the screen of the program that was run @tab @kbd{Alt-F5} @tab @kbd{Alt-F5}, @kbd{Ctrl-`} @tab Alt-F5
 @item Size/Move @tab Move or resize the window with the cursor keys @tab @kbd{Alt-F2}, @kbd{Ctrl-F5} @tab @kbd{Alt-F2} @tab
 @item File manager @tab Open the file manager @tab @kbd{F3}, @kbd{Sun Open} @tab @kbd{Ctrl-O}, @kbd{Sun Open} @tab
 @item Close window @tab Close the window @tab @kbd{Ctrl-W} @tab @kbd{Ctrl-W}, @kbd{Ctrl-F4} @tab
@@ -53,6 +53,9 @@ These keys work in wpe and xwpe, the programming modes, and not in we.
 @item Format @tab Format the file @tab @tab @kbd{Ctrl-Shift-I} @tab Alt-Q f
 @item Outline @tab List the symbols of the file @tab @tab @kbd{Ctrl-Shift-O} @tab Alt-Q o
 @item Workspace symbols @tab Search the symbols of the project @tab @tab @kbd{Ctrl-T} @tab Alt-Q w
+@item Signature help @tab Show the signature of the call @tab @tab @kbd{Ctrl-Shift-Space} @tab Alt-Q s
+@item Code actions @tab Offer the code actions at the cursor @tab @tab @kbd{Ctrl-.} @tab Alt-Q a
+@item Project window @tab Bring the project window to the front @tab @tab @kbd{Ctrl-B} @tab Window menu
 @end multitable
 
 @subsection Debugger
@@ -81,9 +84,9 @@ These keys work in wpe and xwpe, the programming modes, and not in we.
 @item Editing commands @tab Ctrl-O starts an editing command @tab @kbd{Ctrl-O} @tab @tab
 @item Go to line @tab Jump to a line number @tab @kbd{Alt-G} @tab @kbd{Alt-G}, @kbd{Ctrl-G} @tab
 @item Show buffer @tab Show the paste buffer @tab @kbd{Ctrl-F10}, @kbd{Alt-Y} @tab @kbd{Ctrl-F10}, @kbd{Alt-Y} @tab
-@item Delete block @tab Delete the marked block @tab @kbd{Ctrl-Del} @tab @kbd{Ctrl-Del} @tab
-@item Undo @tab Undo the last change @tab @kbd{Sun Undo}, @kbd{Alt-Backspace}, @kbd{Ctrl-U} @tab @kbd{Sun Undo}, @kbd{Alt-Backspace}, @kbd{Ctrl-Z}, @kbd{Ctrl-U} @tab
-@item Redo @tab Redo the change that was undone @tab @kbd{Sun Again}, @kbd{Alt-Shift-Backspace}, @kbd{Ctrl-R} @tab @kbd{Sun Again}, @kbd{Alt-Shift-Backspace}, @kbd{Ctrl-Y}, @kbd{Ctrl-Shift-Z} @tab Ctrl-Y
+@item Delete block @tab Delete the marked block @tab @kbd{Ctrl-Del} @tab @tab
+@item Undo @tab Undo the last change @tab @kbd{Sun Undo}, @kbd{Alt-Backspace}, @kbd{Ctrl-U} @tab @kbd{Sun Undo}, @kbd{Ctrl-Z}, @kbd{Ctrl-U} @tab
+@item Redo @tab Redo the change that was undone @tab @kbd{Sun Again}, @kbd{Alt-Shift-Backspace}, @kbd{Ctrl-R} @tab @kbd{Sun Again}, @kbd{Ctrl-Y}, @kbd{Ctrl-Shift-Z} @tab Ctrl-Y
 @item Cut @tab Cut the block to the clipboard @tab @kbd{Sun Cut}, @kbd{Shift-Del}, @kbd{Ctrl-X} @tab @kbd{Sun Cut}, @kbd{Shift-Del}, @kbd{Ctrl-X} @tab
 @item Paste @tab Paste the clipboard @tab @kbd{Sun Paste}, @kbd{Shift-Ins}, @kbd{Alt-Ins}, @kbd{Ctrl-V} @tab @kbd{Sun Paste}, @kbd{Shift-Ins}, @kbd{Alt-Ins}, @kbd{Ctrl-V} @tab
 @item Copy @tab Copy the block to the clipboard @tab @kbd{Sun Copy}, @kbd{Ctrl-Ins}, @kbd{Alt-Del}, @kbd{Ctrl-C} @tab @kbd{Sun Copy}, @kbd{Ctrl-Ins}, @kbd{Alt-Del}, @kbd{Ctrl-C} @tab
@@ -94,6 +97,12 @@ These keys work in wpe and xwpe, the programming modes, and not in we.
 @item Mark whole text @tab Mark the whole text as a block @tab @tab @kbd{Ctrl-A} @tab
 @item Mark line @tab Mark the cursor's line as a block @tab @tab @kbd{Ctrl-L} @tab
 @item Select word @tab Select the word at the cursor @tab @tab @kbd{Ctrl-D} @tab
+@item New @tab Open a new empty window @tab @tab @kbd{Ctrl-N} @tab
+@item Save as @tab Write the file under another name @tab @tab @kbd{Ctrl-Shift-S} @tab File menu (Alt-F A)
+@item Find previous @tab Repeat the last search backwards @tab @tab @kbd{Shift-F3} @tab
+@item Grep @tab Search the files of a folder for text @tab @tab @kbd{Ctrl-Shift-F} @tab File menu (Alt-F G)
+@item Move block right @tab Indent the block @tab @tab @kbd{Ctrl-]} @tab Ctrl-K I
+@item Move block left @tab Unindent the block @tab @tab @kbd{Ctrl-[} @tab Ctrl-K U
 @end multitable
 
 @subsection After Ctrl-K
@@ -104,7 +113,7 @@ These keys work in wpe and xwpe, the programming modes, and not in we.
 @item Begin mark @tab Mark the start of a block @tab @kbd{Ctrl-K B} @tab @kbd{Ctrl-K B} @tab
 @item Copy block @tab Copy the block to the cursor @tab @kbd{Ctrl-K C} @tab @kbd{Ctrl-K C} @tab
 @item Change case @tab Change the case of the block @tab @kbd{Ctrl-K D} @tab @kbd{Ctrl-K D} @tab
-@item Beautify block @tab Format the block @tab @kbd{Ctrl-K F} @tab @kbd{Ctrl-K F} @tab
+@item Beautify block @tab Format the block @tab @kbd{Ctrl-K F} @tab @kbd{Ctrl-K F}, @kbd{Ctrl-K Ctrl-F} @tab
 @item Hide block @tab Hide the block marks @tab @kbd{Ctrl-K H} @tab @kbd{Ctrl-K H} @tab
 @item Move block right @tab Indent the block @tab @kbd{Ctrl-K I} @tab @kbd{Ctrl-K I} @tab
 @item End mark @tab Mark the end of a block @tab @kbd{Ctrl-K K} @tab @kbd{Ctrl-K K} @tab
@@ -117,6 +126,9 @@ These keys work in wpe and xwpe, the programming modes, and not in we.
 @item Delete block @tab Delete the marked block @tab @kbd{Ctrl-K Y} @tab @kbd{Ctrl-K Y} @tab
 @item Go to block end @tab Move the cursor to the end of the block @tab @kbd{Ctrl-K Z} @tab @kbd{Ctrl-K Z} @tab
 @item Set marker @tab Set marker 0 to 9 at the cursor @tab @kbd{Ctrl-K 0..9} @tab @kbd{Ctrl-K 0..9} @tab
+@item Delete to end of line @tab Delete from the cursor to the end of the line @tab @tab @kbd{Ctrl-K Ctrl-K} @tab
+@item Close all windows @tab Close every window @tab @tab @kbd{Ctrl-K Ctrl-W} @tab
+@item Hover @tab Show the type and documentation of the symbol @tab @tab @kbd{Ctrl-K Ctrl-I} @tab Alt-Q h
 @end multitable
 
 @subsection After Ctrl-O
@@ -257,16 +269,43 @@ These keys are read by the window or dialog named, not by an editor window.
 
 @multitable @columnfractions .16 .26 .18 .18 .22
 @headitem Action @tab What it does @tab Borland style @tab Modern style @tab Where a terminal keeps the Modern key
-@item Cursor up @tab Move the cursor up one line @tab @kbd{Ctrl-P} @tab @tab
-@item Cursor down @tab Move the cursor down one line @tab @kbd{Ctrl-N} @tab @tab
-@item Cursor left @tab Move the cursor left one character @tab @kbd{Ctrl-B} @tab @tab
-@item Cursor right @tab Move the cursor right one character @tab @kbd{Ctrl-F} @tab @tab
-@item Start of line @tab Move the cursor to the start of the line @tab @kbd{Ctrl-A} @tab @tab
-@item End of line @tab Move the cursor to the end of the line @tab @kbd{Ctrl-E} @tab @tab
-@item Delete word right @tab Delete from the cursor to the start of the next word @tab @kbd{Ctrl-T} @tab @tab
+@item Cursor up @tab Move the cursor up one line @tab @kbd{Ctrl-P}, @kbd{Up}, @kbd{Shift-Up} @tab @kbd{Up}, @kbd{Shift-Up} @tab
+@item Cursor down @tab Move the cursor down one line @tab @kbd{Ctrl-N}, @kbd{Down}, @kbd{Shift-Down} @tab @kbd{Down}, @kbd{Shift-Down} @tab
+@item Cursor left @tab Move the cursor left one character @tab @kbd{Ctrl-B}, @kbd{Left}, @kbd{Shift-Left} @tab @kbd{Left}, @kbd{Shift-Left} @tab
+@item Cursor right @tab Move the cursor right one character @tab @kbd{Ctrl-F}, @kbd{Right}, @kbd{Shift-Right} @tab @kbd{Right}, @kbd{Shift-Right} @tab
+@item Start of line @tab Move the cursor to the start of the line @tab @kbd{Ctrl-A}, @kbd{Home}, @kbd{Shift-Home} @tab @kbd{Home}, @kbd{Shift-Home} @tab
+@item End of line @tab Move the cursor to the end of the line @tab @kbd{Ctrl-E}, @kbd{End}, @kbd{Shift-End} @tab @kbd{End}, @kbd{Shift-End} @tab
+@item Delete word right @tab Delete from the cursor to the start of the next word @tab @kbd{Ctrl-T} @tab @kbd{Ctrl-Del} @tab
 @item Delete to end of line @tab Delete from the cursor to the end of the line @tab @kbd{Ctrl-Z} @tab @tab
-@item Delete line @tab Delete the cursor's line @tab @kbd{Ctrl-Y} @tab @tab
+@item Delete line @tab Delete the cursor's line @tab @kbd{Ctrl-Y} @tab @kbd{Ctrl-Shift-K} @tab Ctrl-L, then Ctrl-X
 @item Delete character @tab Delete the character at the cursor @tab @kbd{Ctrl-D} @tab @tab
+@item Word left @tab Move the cursor to the start of the word before it @tab @kbd{Ctrl-Left}, @kbd{Ctrl-Shift-Left} @tab @kbd{Ctrl-Left}, @kbd{Ctrl-Shift-Left} @tab
+@item Word right @tab Move the cursor to the start of the next word @tab @kbd{Ctrl-Right}, @kbd{Ctrl-Shift-Right} @tab @kbd{Ctrl-Right}, @kbd{Ctrl-Shift-Right} @tab
+@item Page down @tab Move the cursor down one screen @tab @kbd{PgDn}, @kbd{Shift-PgDn} @tab @kbd{PgDn}, @kbd{Shift-PgDn} @tab
+@item Page up @tab Move the cursor up one screen @tab @kbd{PgUp}, @kbd{Shift-PgUp} @tab @kbd{PgUp}, @kbd{Shift-PgUp} @tab
+@item End of file @tab Move the cursor to the end of the text @tab @kbd{Ctrl-PgDn}, @kbd{Ctrl-Shift-PgDn} @tab @kbd{Ctrl-PgDn}, @kbd{Ctrl-Shift-PgDn}, @kbd{Ctrl-End}, @kbd{Ctrl-Shift-End} @tab
+@item Start of file @tab Move the cursor to the first character of the text @tab @kbd{Ctrl-PgUp}, @kbd{Ctrl-Shift-PgUp} @tab @kbd{Ctrl-PgUp}, @kbd{Ctrl-Shift-PgUp}, @kbd{Ctrl-Home}, @kbd{Ctrl-Shift-Home} @tab
+@item Insert/Overwrite @tab Switch between inserting and overwriting @tab @kbd{Ins}, @kbd{Alt-I} @tab @kbd{Ins}, @kbd{Alt-I} @tab
+@item Special characters @tab Switch the special-character insert mode @tab @kbd{Alt-J} @tab @kbd{Alt-J} @tab
+@item Top of window @tab Move the cursor to the first row shown in the window @tab @kbd{Ctrl-Home}, @kbd{Ctrl-Shift-Home} @tab @tab
+@item Bottom of window @tab Move the cursor to the last row shown in the window @tab @kbd{Ctrl-End}, @kbd{Ctrl-Shift-End} @tab @tab
+@item Delete word left @tab Delete from the cursor back to the start of the word @tab @tab @kbd{Ctrl-Backspace}, @kbd{Alt-Backspace} @tab Alt-Backspace
+@end multitable
+
+@subsection Move mode
+
+@multitable @columnfractions .16 .26 .18 .18 .22
+@headitem Action @tab What it does @tab Borland style @tab Modern style @tab Where a terminal keeps the Modern key
+@item Move window left @tab Move the window one column to the left @tab @kbd{Left} @tab @kbd{Left} @tab
+@item Move window right @tab Move the window one column to the right @tab @kbd{Right} @tab @kbd{Right} @tab
+@item Move window up @tab Move the window one row up @tab @kbd{Up} @tab @kbd{Up} @tab
+@item Move window down @tab Move the window one row down @tab @kbd{Down} @tab @kbd{Down} @tab
+@item Narrower @tab Take a column off the right edge of the window @tab @kbd{Shift-Left}, @kbd{Ctrl-Left} @tab @kbd{Shift-Left}, @kbd{Ctrl-Left} @tab
+@item Wider @tab Add a column to the right edge of the window @tab @kbd{Shift-Right}, @kbd{Ctrl-Right} @tab @kbd{Shift-Right}, @kbd{Ctrl-Right} @tab
+@item Shorter @tab Take a row off the bottom edge of the window @tab @kbd{Shift-Up}, @kbd{PgUp} @tab @kbd{Shift-Up}, @kbd{PgUp} @tab
+@item Taller @tab Add a row to the bottom edge of the window @tab @kbd{Shift-Down}, @kbd{PgDn} @tab @kbd{Shift-Down}, @kbd{PgDn} @tab
+@item Done @tab Keep the window where it is @tab @kbd{Enter} @tab @kbd{Enter} @tab
+@item Leave @tab Leave the move mode @tab @kbd{Esc} @tab @kbd{Esc} @tab
 @end multitable
 
 @subsection Which terminals deliver the Modern keys
@@ -281,14 +320,23 @@ send is docs/chapters/keys-delivery.txt in the source.
 @item @kbd{Alt-1..9} @tab always @tab yes @tab no @tab yes @tab yes @tab yes @tab yes @tab yes
 @item @kbd{F1} @tab always @tab yes @tab no @tab yes @tab yes @tab yes @tab yes @tab yes
 @item @kbd{F10} @tab always @tab yes @tab no @tab yes @tab yes @tab yes @tab yes @tab yes
+@item @kbd{Ctrl-`} @tab protocol @tab yes @tab no @tab yes @tab yes @tab yes @tab no @tab no
 @item @kbd{Ctrl-Tab} @tab protocol @tab yes @tab no @tab no @tab no @tab yes @tab no @tab no
 @item @kbd{Alt-F4} @tab always @tab no @tab no @tab no @tab no @tab yes @tab yes @tab no
 @item @kbd{Ctrl-Shift-B} @tab protocol @tab yes @tab no @tab no @tab yes @tab yes @tab no @tab no
-@item @kbd{Ctrl-Space} @tab protocol @tab yes @tab no @tab yes @tab yes @tab yes @tab no @tab no
 @item @kbd{Ctrl-Shift-I} @tab protocol @tab yes @tab no @tab no @tab yes @tab yes @tab no @tab no
 @item @kbd{Ctrl-Shift-O} @tab protocol @tab yes @tab no @tab no @tab yes @tab yes @tab no @tab no
+@item @kbd{Ctrl-Shift-Space} @tab protocol @tab yes @tab no @tab no @tab yes @tab yes @tab no @tab no
+@item @kbd{Ctrl-.} @tab protocol @tab yes @tab no @tab yes @tab yes @tab yes @tab no @tab no
+@item @kbd{Ctrl-B} @tab always @tab yes @tab yes @tab yes @tab yes @tab no @tab yes @tab yes
 @item @kbd{F11} @tab always @tab yes @tab no @tab yes @tab yes @tab yes @tab yes @tab yes
 @item @kbd{Ctrl-Shift-Z} @tab protocol @tab yes @tab no @tab no @tab yes @tab yes @tab no @tab no
 @item @kbd{Ctrl-S} @tab always @tab yes @tab yes @tab yes @tab yes @tab yes @tab no @tab yes
 @item @kbd{Ctrl-H} @tab protocol @tab yes @tab no @tab yes @tab yes @tab yes @tab no @tab no
+@item @kbd{Ctrl-Shift-S} @tab protocol @tab yes @tab no @tab no @tab yes @tab yes @tab no @tab no
+@item @kbd{Ctrl-Shift-F} @tab protocol @tab yes @tab no @tab no @tab yes @tab yes @tab no @tab no
+@item @kbd{Ctrl-]} @tab protocol @tab yes @tab no @tab yes @tab yes @tab yes @tab no @tab no
+@item @kbd{Ctrl-[} @tab protocol @tab yes @tab no @tab yes @tab yes @tab yes @tab no @tab no
+@item @kbd{Ctrl-Backspace} @tab protocol @tab no @tab no @tab yes @tab yes @tab yes @tab no @tab no
+@item @kbd{Ctrl-Shift-K} @tab protocol @tab yes @tab no @tab no @tab yes @tab yes @tab no @tab no
 @end multitable

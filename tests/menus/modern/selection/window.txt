@@ -9,5 +9,5 @@
  9|x                                                   x User Screen      Alt F5 x
 10|x                                                   x Watches                 x
 11|x                                                   x Messages                x
-12|x                                                   x Project                 x
+12|x                                                   x Project              ^B x
 13|x                                                   mqqqqqqqqqqqqqqqqqqqqqqqqqj

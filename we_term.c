@@ -102,6 +102,7 @@ static void e_t_truecolor_detect(void);
 #define E_T_WAIT_BLOCK   (-1)
 /* What e_t_next_byte returns when no byte came. */
 #define E_T_NO_BYTE      ERR
+#define E_T_NUL_BYTE     0       /* the byte a terminal sends for Ctrl-Space */
 /* "unknown": a reply the terminal has not given. */
 #define E_T_KEYS_UNKNOWN (-1)
 
@@ -2856,6 +2857,11 @@ static int e_t_decode_key(int c, int mode)
     from the resize and the top-window notice that share their numbers. */
  if (wpe_key_is_synthetic(c))
   return(c);
+ /* A terminal sends NUL for Ctrl-Space (and for Ctrl-` and Ctrl-@, which
+    it cannot tell apart).  It is the key Ctrl-Space, not a character to
+    type and not "no key". */
+ if (c == E_T_NUL_BYTE && !e_input_was_char)
+  return(WPE_CTRL_SPACE);
  if (c > KEY_CODE_YES && !e_input_was_char)
  {
   switch (c)

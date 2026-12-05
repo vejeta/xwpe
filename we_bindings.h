@@ -44,6 +44,7 @@ typedef enum {
  WPE_CTX_DIALOG_MOVE,   /* a dialog or drop-down: the key that starts the move mode */
  WPE_CTX_CURSOR,        /* the control letters that move the cursor or delete a word, a line */
  WPE_CTX_BOX,           /* a dialog, menu or message box: binds no key, so every distinct key folds */
+ WPE_CTX_MOVE_MODE,     /* a window being moved or resized with the keys (Size/Move) */
  WPE_CTX_COUNT
 } WpeContext;
 
@@ -196,7 +197,33 @@ typedef enum {
  X(DELETE_WORD_RIGHT, "Delete word right", "Delete from the cursor to the start of the next word") \
  X(DELETE_LINE, "Delete line", "Delete the cursor's line") \
  X(SELECT_WORD, "Select word", "Select the word at the cursor") \
- X(DELETE_CHAR, "Delete character", "Delete the character at the cursor")
+ X(DELETE_CHAR, "Delete character", "Delete the character at the cursor") \
+ X(FILE_START, "Start of file", "Move the cursor to the first character of the text") \
+ X(FILE_END, "End of file", "Move the cursor to the end of the text") \
+ X(WINDOW_TOP, "Top of window", "Move the cursor to the first row shown in the window") \
+ X(WINDOW_BOTTOM, "Bottom of window", "Move the cursor to the last row shown in the window") \
+ X(WORD_LEFT, "Word left", "Move the cursor to the start of the word before it") \
+ X(WORD_RIGHT, "Word right", "Move the cursor to the start of the next word") \
+ X(PAGE_UP, "Page up", "Move the cursor up one screen") \
+ X(PAGE_DOWN, "Page down", "Move the cursor down one screen") \
+ X(INSERT_TOGGLE, "Insert/Overwrite", "Switch between inserting and overwriting") \
+ X(SPECIAL_CHAR_TOGGLE, "Special characters", "Switch the special-character insert mode") \
+ X(NEW_FILE, "New", "Open a new empty window") \
+ X(SAVE_AS, "Save as", "Write the file under another name") \
+ X(GREP, "Grep", "Search the files of a folder for text") \
+ X(PROJECT_WINDOW, "Project window", "Bring the project window to the front") \
+ X(CLOSE_ALL, "Close all windows", "Close every window") \
+ X(SEARCH_PREVIOUS, "Find previous", "Repeat the last search backwards") \
+ X(MOVE_LEFT, "Move window left", "Move the window one column to the left") \
+ X(MOVE_RIGHT, "Move window right", "Move the window one column to the right") \
+ X(MOVE_UP, "Move window up", "Move the window one row up") \
+ X(MOVE_DOWN, "Move window down", "Move the window one row down") \
+ X(NARROW_WINDOW, "Narrower", "Take a column off the right edge of the window") \
+ X(WIDEN_WINDOW, "Wider", "Add a column to the right edge of the window") \
+ X(SHORTEN_WINDOW, "Shorter", "Take a row off the bottom edge of the window") \
+ X(LENGTHEN_WINDOW, "Taller", "Add a row to the bottom edge of the window") \
+ X(MOVE_ACCEPT, "Done", "Keep the window where it is") \
+ X(MOVE_CANCEL, "Leave", "Leave the move mode")
 
 typedef enum {
 #define WPE_ACT_ENUM(id, name, text) WPE_ACT_##id,
@@ -220,6 +247,7 @@ typedef enum {
 #define WPE_ROW_CTRL   0x08u  /* a letter row: the letter's control code also matches */
 #define WPE_ROW_NO_SESSION 0x10u  /* only while no debugger session is open (F10 opens the menu) */
 #define WPE_ROW_IN_SESSION 0x20u  /* only while a debugger session is open (F10 steps over) */
+#define WPE_ROW_EXTENDS 0x40u     /* a cursor move with Shift held: the move also extends the selection */
 
 /** One binding.  A key code, or the range @code..@code_last, in the styles of
     @styles, in @context, does @action. */
@@ -274,6 +302,15 @@ int wpe_binding_style(int edopt);
  * Return: the action, WPE_ACT_NONE when the key is not bound there.
  */
 WpeAction wpe_binding_action(int code, int style, int context);
+
+/**
+ * wpe_binding_extends_selection - Does this cursor key also grow the selection?
+ * @code: a cursor key; @style: WPE_STYLE_*.
+ * Return: 1 for the Shift form of a cursor move (Shift-Right, Shift-End,
+ * Ctrl-Shift-Home), where the cursor moves and the block follows it; 0 for
+ * the plain move and for every key the cursor context does not bind.
+ */
+int wpe_binding_extends_selection(int code, int style);
 
 /**
  * wpe_binding_prefix_folds_control - Does Ctrl-K B read as Ctrl-K Ctrl-B?

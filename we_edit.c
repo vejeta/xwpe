@@ -320,6 +320,8 @@ static void e_selection_break(FENSTER *f);
 static void e_selection_delete(FENSTER *f);
 static int e_selection_tab(FENSTER *f);
 static int e_key_is_delete_char_letter(int c, int edopt);
+static void e_delete_to_eol_command(FENSTER *f);
+extern int e_lsp_ui_direct(FENSTER *f, int action);   /* a language-server action on its own key (we_debug.c) */
 static int e_auto_indent_pending_row(BUFFER *b);
 static void e_auto_indent_take_off(BUFFER *b, SCHIRM *s);
 
@@ -2277,22 +2279,25 @@ static int e_key_is_delete_char_letter(int c, int edopt)
  return(wpe_binding_action(c, wpe_binding_style(edopt), WPE_CTX_CURSOR) == WPE_ACT_DELETE_CHAR);
 }
 
+static void e_delete_word_left(BUFFER *b, SCHIRM *s);
+
 /**
  * e_cursor_letter_deletes - Run the delete a control letter stands for.
  * @f: the window; @action: what the table says the letter does.
  *
  * Ctrl-T (to the next word), Ctrl-Z (to the end of the row) and Ctrl-Y (the
- * line) in the Borland style.  Nothing in a window whose text the user may not
- * change.
- * Return: 1 when @action was one of the three, so the key is used.
+ * line) in the Borland style; Ctrl-Delete (the next word), Ctrl-Backspace and
+ * Alt-Backspace (the word before the cursor) and Ctrl-Shift-K (the line) in
+ * the Modern style.  Nothing in a window whose text the user may not change.
+ * Return: 1 when @action was one of these, so the key is used.
  */
 static int e_cursor_letter_deletes(FENSTER *f, int action)
 {
  BUFFER *b;
  SCHIRM *s;
 
- if (action != WPE_ACT_DELETE_WORD_RIGHT && action != WPE_ACT_DELETE_TO_EOL &&
-     action != WPE_ACT_DELETE_LINE)
+ if (action != WPE_ACT_DELETE_WORD_RIGHT && action != WPE_ACT_DELETE_WORD_LEFT &&
+     action != WPE_ACT_DELETE_TO_EOL && action != WPE_ACT_DELETE_LINE)
   return(0);
  f = e_edit_window(f, wpe_action_name(action));
  if (f == NULL)
@@ -2301,6 +2306,8 @@ static int e_cursor_letter_deletes(FENSTER *f, int action)
  s = e_window_screen(f);
  if (action == WPE_ACT_DELETE_WORD_RIGHT)
   e_delete_word_right(b, s);
+ else if (action == WPE_ACT_DELETE_WORD_LEFT)
+  e_delete_word_left(b, s);
  else if (action == WPE_ACT_DELETE_TO_EOL)
   e_delete_to_end_of_row(b, s);
  else
@@ -2310,161 +2317,215 @@ static int e_cursor_letter_deletes(FENSTER *f, int action)
 }
 
 /**
- * e_cursor_letter_key - The cursor-block key a control letter stands for.
- * @c: the key; @edopt: the editor's options.
- *
- * Ctrl-P, N, B, F, A and E move the cursor in the Borland style (as the
- * arrows, Home and End do); in the Modern style they are other commands and
- * the table binds them to none of these, so the key comes back unchanged.
- * Return: CUP, CDO, CLE, CRI, POS1 or ENDE, or @c.
+ * e_cursor_page_down - Page down: a screenful toward the end of the text,
+ * keeping the column the user last chose.
  */
-static int e_cursor_letter_key(int c, int edopt)
+static void e_cursor_page_down(FENSTER *f, BUFFER *b)
 {
- switch (wpe_binding_action(c, wpe_binding_style(edopt), WPE_CTX_CURSOR))
+ e_buffer_cursor_set_col(b, b->b.y + NUM_LINES_ON_SCREEN - 2, b->clsv);
+ e_schirm(f, 1);
+ e_cursor(f, 1);
+}
+
+/**
+ * e_cursor_page_up - Page up: a screenful toward the start of the text,
+ * keeping the column the user last chose.
+ */
+static void e_cursor_page_up(FENSTER *f, BUFFER *b)
+{
+ e_buffer_cursor_set_col(b, b->b.y - f->e.y + f->a.y + 2, b->clsv);
+ e_schirm(f, 1);
+ e_cursor(f, 1);
+}
+
+/**
+ * e_cursor_file_end - The end of the text: the last character of the last
+ * row, however far down the window is.
+ */
+static void e_cursor_file_end(FENSTER *f, BUFFER *b)
+{
+ e_buffer_cursor_set(b, b->mxlines - 1, wpe_row_len(b, b->mxlines - 1));
+ e_schirm(f, 1);
+}
+
+/**
+ * e_cursor_file_start - The start of the text: the first column of the first
+ * row, also when the cursor is already on the first row.
+ */
+static void e_cursor_file_start(FENSTER *f, BUFFER *b)
+{
+ e_buffer_cursor_set(b, 0, 0);
+ e_schirm(f, 1);
+}
+
+/**
+ * e_cursor_moves - Run the cursor move an action names.
+ * @f: the window; @action: what the table says the key does.
+ *
+ * The same moves for the Borland and the Modern keys: the table decides which
+ * key is which move (Ctrl-Home is the top of the window in one style and the
+ * start of the text in the other).
+ * Return: 1 when @action was a move and it ran, 0 for any other action.
+ */
+static int e_cursor_moves(FENSTER *f, int action)
+{
+ BUFFER *b = e_window_text(f);
+ SCHIRM *s = e_window_screen(f);
+
+ switch (action)
  {
   case WPE_ACT_CURSOR_UP:
-   return(CUP);
+   e_cursor_up(b);
+   return(1);
   case WPE_ACT_CURSOR_DOWN:
-   return(CDO);
+   e_cursor_down(b);
+   return(1);
   case WPE_ACT_CURSOR_LEFT:
-   return(CLE);
+   e_cursor_left(b);
+   return(1);
   case WPE_ACT_CURSOR_RIGHT:
-   return(CRI);
+   e_cursor_right(b);
+   return(1);
+  case WPE_ACT_WORD_LEFT:
+   e_cursor_word_left(b);
+   return(1);
+  case WPE_ACT_WORD_RIGHT:
+   e_cursor_word_right(b);
+   return(1);
+  case WPE_ACT_PAGE_DOWN:
+   e_cursor_page_down(f, b);
+   return(1);
+  case WPE_ACT_PAGE_UP:
+   e_cursor_page_up(f, b);
+   return(1);
+  case WPE_ACT_FILE_END:
+   e_cursor_file_end(f, b);
+   return(1);
+  case WPE_ACT_FILE_START:
+   e_cursor_file_start(f, b);
+   return(1);
+  case WPE_ACT_WINDOW_BOTTOM:
+   e_cursor_screen_bottom_end(f);
+   return(1);
+  case WPE_ACT_WINDOW_TOP:
+   e_buffer_cursor_set(b, s->c.y, 0);
+   return(1);
   case WPE_ACT_LINE_START:
-   return(POS1);
+   e_buffer_cursor_set(b, b->b.y, 0);
+   return(1);
   case WPE_ACT_LINE_END:
-   return(ENDE);
+   e_buffer_cursor_set(b, b->b.y, wpe_row_len(b, b->b.y));
+   return(1);
+  default:
+   return(0);
+ }
+}
+
+/**
+ * e_cursor_flip_mode_bit - Switch one of the window's two insert modes.
+ * @f: the window; @bit: 1 for insert/overwrite, 2 for special characters.
+ *
+ * The title bar shows the new mode at once.
+ */
+static void e_cursor_flip_mode_bit(FENSTER *f, int bit)
+{
+ if (f->ins & bit)
+  f->ins &= ~bit;
+ else
+  f->ins |= bit;
+#ifdef NEWSTYLE
+ e_ed_rahmen(f, 1);
+#else
+ e_pr_filetype(f);
+#endif
+}
+
+/**
+ * e_cursor_toggles_mode - Run Insert or Alt-J, the keys that switch an insert
+ * mode instead of moving the cursor.
+ * @f: the window; @c: the key; @action: what the table says it does.
+ *
+ * A window the user may not change keeps its mode; in the debugger's watch
+ * window Insert adds a watch.
+ * Return: 1 when @action was one of the two, so the key is used.
+ */
+static int e_cursor_toggles_mode(FENSTER *f, int c, int action)
+{
+ if (action == WPE_ACT_INSERT_TOGGLE)
+ {
+  if (wpe_window_read_only(f))
+  {
+#ifdef DEBUGGER
+   if (WpeIsProg())
+    e_d_is_watch(c, f);
+#endif
+   return(1);
+  }
+  e_cursor_flip_mode_bit(f, 1);
+  return(1);
+ }
+ if (action == WPE_ACT_SPECIAL_CHAR_TOGGLE)
+ {
+  if (!wpe_window_read_only(f))
+   e_cursor_flip_mode_bit(f, 2);
+  return(1);
+ }
+ return(0);
+}
+
+/**
+ * e_cursor_help_key - Run the Help viewer's next-link and previous-link keys.
+ * @c: the key; @f: the window.
+ * Return: 0 when the key moved to a link, else @c, for the caller to go on.
+ */
+static int e_cursor_help_key(int c, FENSTER *f)
+{
+ switch (wpe_binding_action(c, wpe_binding_style(f->ed->edopt), WPE_CTX_HELP))
+ {
+  case WPE_ACT_HELP_PREV:
+   if (f->dtmd != DTMD_HELP || !wpe_window_read_only(f))
+    return(c);
+   e_help_next(f, 0);
+   return(0);
+  case WPE_ACT_HELP_NEXT:
+   if (f->dtmd != DTMD_HELP || !wpe_window_read_only(f))
+    return(c);
+   e_help_next(f, 1);
+   return(0);
   default:
    return(c);
  }
 }
 
-/*              Interpretation of cursor keys
-                     ( Primitive editor )                    */
+/**
+ * e_tst_cur - The cursor keys, in either key style.
+ * @c: the key; @e: the editor.
+ *
+ * What the user gets: the arrows, Home, End, the page and word moves, the
+ * deletes that stand on a key of their own and the insert-mode switches do
+ * what the key table says for the style, and a move with Shift held extends
+ * the selection instead of dropping it.
+ * Return: 0 when the key was one of these, else the key.
+ */
 int e_tst_cur(int c, ECNT *e)
 {
    FENSTER *f = e->f[e->mxedt];
    BUFFER *b = e_window_text(f);
    SCHIRM *s = e_window_screen(f);
-   int moved = 1;              /* the key moved the cursor: it ends a selection */
+   int style = wpe_binding_style(e->edopt);
+   int action = wpe_binding_action(c, style, WPE_CTX_CURSOR);
 
-   if (e_cursor_letter_deletes(f, wpe_binding_action(c, wpe_binding_style(e->edopt), WPE_CTX_CURSOR)))
+   if (e_cursor_letter_deletes(f, action))
       return(0);
-   c = e_cursor_letter_key(c, e->edopt);
-   switch (c)
-   {  case CUP:
-      case CUP+512:
-	 e_cursor_up(b);
-	 break;
-      case CDO:
-      case CDO+512:
-	 e_cursor_down(b);
-	 break;
-      case CLE:
-      case CLE+512:
-	 e_cursor_left(b);
-	 break;
-      case CRI:
-      case CRI+512:
-	 e_cursor_right(b);
-	 break;
-
-      case CCLE:
-      case CCLE+512:
-	 e_cursor_word_left(b);
-	 break;
-      case CCRI:
-      case CCRI+512:
-	 e_cursor_word_right(b);
-	 break;
-      case BDO:
-      case BDO+512:
-	 e_buffer_cursor_set_col(b, b->b.y + NUM_LINES_ON_SCREEN - 2, b->clsv);
-	 e_schirm(f, 1);
-	 e_cursor(f, 1);
-	 break;
-      case BUP:
-      case BUP+512:
-	 e_buffer_cursor_set_col(b, b->b.y - f->e.y + f->a.y + 2, b->clsv);
-	 e_schirm(f, 1);
-	 e_cursor(f, 1);
-	 break;
-      case CBDO:
-      case CBDO+512:
-	 e_buffer_cursor_set(b, b->mxlines - 1, wpe_row_len(b, b->mxlines - 1));
-	 e_schirm(f, 1);
-	 break;
-      case CBUP:
-      case CBUP+512:
-	 if(b->b.y != 0)
-	 {  e_buffer_cursor_set(b, 0, 0);
-	    e_schirm(f, 1);  }
-	 break;
-      case CEND:
-      case CEND+512:
-	 e_cursor_screen_bottom_end(f);
-	 break;
-      case CPS1:
-      case CPS1+512:
-	 e_buffer_cursor_set(b, s->c.y, 0);
-	 break;
-      case AltI:
-      case EINFG:
-	 moved = 0;
-	 if (wpe_window_read_only(f)) {
-#ifdef DEBUGGER
-	    if (WpeIsProg()) e_d_is_watch(c, f);
-#endif
-	    break;  }
-	 if(f->ins & 1) f->ins &= ~1;
-	 else f->ins |= 1;
-#ifdef NEWSTYLE
-	 e_ed_rahmen(f, 1);
-#else
-	 e_pr_filetype(f);
-#endif
-	 break;
-      case AltJ:
-	 moved = 0;
-	 if (wpe_window_read_only(f)) break;
-	 if(f->ins & 2) f->ins &= ~2;
-	 else f->ins |= 2;
-#ifdef NEWSTYLE
-	 e_ed_rahmen(f, 1);
-#else
-	 e_pr_filetype(f);
-#endif
-	 break;
-      case POS1:
-      case POS1+512:
-	 e_buffer_cursor_set(b, b->b.y, 0);
-	 break;
-      case ENDE:
-      case ENDE+512:
-	 e_buffer_cursor_set(b, b->b.y, wpe_row_len(b, b->b.y));
-	 break;
-      default:
-	 moved = 0;
-	 switch (wpe_binding_action(c, wpe_binding_style(f->ed->edopt), WPE_CTX_HELP))
-	 {
-	    case WPE_ACT_HELP_PREV:
-	       if(f->dtmd != DTMD_HELP || !wpe_window_read_only(f)) return(c);
-	       e_help_next(f, 0);
-	       break;
-	    case WPE_ACT_HELP_NEXT:
-	       if(f->dtmd != DTMD_HELP || !wpe_window_read_only(f)) return(c);
-	       e_help_next(f, 1);
-	       break;
-	    default:
-	       return(c);
-	 }
-	 break;
-   }
-   if(c >= 512 )
+   if (e_cursor_toggles_mode(f, c, action))
+      return(0);
+   if (!e_cursor_moves(f, action))
+      return(e_cursor_help_key(c, f));
+   if (wpe_binding_extends_selection(c, style))
    {  e_shift_extend_block(b, s);
       e_schirm(f, 1);
    }
-   else if (moved)
+   else
       e_selection_collapse(f);
    return(0);
 }
@@ -2566,6 +2627,24 @@ int e_tst_fkt(int c, ECNT *e)
    break;
   case WPE_ACT_SEARCH_AGAIN:
    e_rep_search(f);
+   break;
+  case WPE_ACT_SEARCH_PREVIOUS:
+   e_rep_search_previous(f);
+   break;
+  case WPE_ACT_NEW_FILE:
+   e_new(f);
+   break;
+  case WPE_ACT_SAVE_AS:
+   WpeSaveAsManager(f);
+   break;
+  case WPE_ACT_GREP:
+   WpeGrepWindow(f);
+   break;
+  case WPE_ACT_BLOCK_INDENT:
+   e_blck_to_right(f);
+   break;
+  case WPE_ACT_BLOCK_UNINDENT:
+   e_blck_to_left(f);
    break;
   case WPE_ACT_BLOCK_ALL:
    e_buffer_block_all(e_window_text(f));
@@ -2684,6 +2763,18 @@ int e_ctrl_k(FENSTER *f)
   case WPE_ACT_MARKER_SET:
    e_buffer_marker_set(b, c - '0');
    e_schirm(f, 1);
+   break;
+  case WPE_ACT_DELETE_TO_EOL:    /* Ctrl-K Ctrl-K, the Modern style's chord */
+   e_delete_to_eol_command(f);
+   break;
+  case WPE_ACT_CLOSE_ALL:        /* Ctrl-K Ctrl-W */
+   e_clear_desk(f);
+   break;
+  case WPE_ACT_LSP_HOVER:        /* Ctrl-K Ctrl-I: only where the language server is */
+#ifdef PROG
+   if (WpeIsProg())
+    e_lsp_ui_direct(f, WPE_ACT_LSP_HOVER);
+#endif
    break;
   default:
    break;

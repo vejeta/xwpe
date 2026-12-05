@@ -34,6 +34,14 @@
 #define LETTER(act, ch, ctx, fl) KEY(act, ch, BOTH, ctx, fl, NULL)
 /* Ctrl-Shift-letter, a key of its own only under a keyboard protocol. */
 #define CS(ch) (WPE_CS_FIRST + ((ch) - 'A'))
+#define EXT WPE_ROW_EXTENDS
+/* The code of a cursor key with Shift held: the plain code plus 512, as
+   we_keymap.h's WPE_KEY_SHIFT_OFFSET says. */
+#define SHIFTED(code) ((code) + 512)
+/* A cursor move and its Shift form, which also extends the selection. */
+#define MOVE(act, code, st, nm, shifted_nm) \
+ KEY(act, code, st, WPE_CTX_CURSOR, 0, nm), \
+ KEY(act, SHIFTED(code), st, WPE_CTX_CURSOR, EXT, shifted_nm)
 
 /* The rows are in the order the reference prints them, and within one action
    in the order a menu names the keys.  The order of the contexts is the order
@@ -52,6 +60,7 @@ static const WpeBinding wpe_bindings[] = {
  KEY(MENU_BAR, AltBl, BOTH, WPE_CTX_WINDOW, 0, "Alt-Space"),
  KEY(LIST_WINDOWS, Alt0, BOTH, WPE_CTX_WINDOW, M, "Alt-0"),
  KEY(USER_SCREEN, AF5, BOTH, WPE_CTX_WINDOW, M, "Alt-F5"),
+ KEYF(USER_SCREEN, WPE_CTRL_BACKQUOTE, MO, WPE_CTX_WINDOW, 0, "Ctrl-`", "Alt-F5"),
  /* the Modern style */
  KEY(SIZE_MOVE, AF2, MO, WPE_CTX_WINDOW, M, "Alt-F2"),
  KEY(FILE_MANAGER, CtrlO, MO, WPE_CTX_WINDOW, B | M, "Ctrl-O"),
@@ -113,6 +122,9 @@ static const WpeBinding wpe_bindings[] = {
  KEYF(LSP_FORMAT, CS('I'), MO, WPE_CTX_PROGRAM, M, "Ctrl-Shift-I", "Alt-Q f"),
  KEYF(LSP_OUTLINE, CS('O'), MO, WPE_CTX_PROGRAM, M, "Ctrl-Shift-O", "Alt-Q o"),
  KEYF(LSP_WORKSPACE_SYMBOLS, CtrlT, MO, WPE_CTX_PROGRAM, M, "Ctrl-T", "Alt-Q w"),
+ KEYF(LSP_SIGNATURE, WPE_CTRL_SHIFT_SPACE, MO, WPE_CTX_PROGRAM, M, "Ctrl-Shift-Space", "Alt-Q s"),
+ KEYF(LSP_CODE_ACTIONS, WPE_CTRL_PERIOD, MO, WPE_CTX_PROGRAM, M, "Ctrl-.", "Alt-Q a"),
+ KEYF(PROJECT_WINDOW, CtrlB, MO, WPE_CTX_PROGRAM, M, "Ctrl-B", "Window menu"),
 
  /* ---- WPE_CTX_DEBUG ---- */
  KEY(DEBUG_TRACE, F7, BO, WPE_CTX_DEBUG, B | M, "F7"),
@@ -143,13 +155,13 @@ static const WpeBinding wpe_bindings[] = {
  KEY(GOTO_LINE, CtrlG, MO, WPE_CTX_EDIT, M, "Ctrl-G"),
  KEY(SHOW_CLIPBOARD, CF10, BOTH, WPE_CTX_EDIT, 0, "Ctrl-F10"),
  KEY(SHOW_CLIPBOARD, AltY, BOTH, WPE_CTX_EDIT, M, "Alt-Y"),
- KEY(BLOCK_DELETE, CtrlDel, BOTH, WPE_CTX_EDIT, M, "Ctrl-Del"),
+ KEY(BLOCK_DELETE, CtrlDel, BO, WPE_CTX_EDIT, M, "Ctrl-Del"),
  KEY(EDIT_UNDO, UNDO, BOTH, WPE_CTX_EDIT, 0, "Sun Undo"),
- KEY(EDIT_UNDO, AltBS, BOTH, WPE_CTX_EDIT, 0, "Alt-Backspace"),
+ KEY(EDIT_UNDO, AltBS, BO, WPE_CTX_EDIT, 0, "Alt-Backspace"),
  KEY(EDIT_UNDO, CtrlZ, MO, WPE_CTX_EDIT, M, "Ctrl-Z"),
  KEY(EDIT_UNDO, CtrlU, BOTH, WPE_CTX_EDIT, M, "Ctrl-U"),
  KEY(EDIT_REDO, AGAIN, BOTH, WPE_CTX_EDIT, 0, "Sun Again"),
- KEY(EDIT_REDO, SABS, BOTH, WPE_CTX_EDIT, 0, "Alt-Shift-Backspace"),
+ KEY(EDIT_REDO, SABS, BO, WPE_CTX_EDIT, 0, "Alt-Shift-Backspace"),
  KEY(EDIT_REDO, CtrlY, MO, WPE_CTX_EDIT, M, "Ctrl-Y"),
  KEYF(EDIT_REDO, CS('Z'), MO, WPE_CTX_EDIT, 0, "Ctrl-Shift-Z", "Ctrl-Y"),
  KEY(EDIT_REDO, CtrlR, BO, WPE_CTX_EDIT, M, "Ctrl-R"),
@@ -175,6 +187,12 @@ static const WpeBinding wpe_bindings[] = {
  KEY(BLOCK_ALL, CtrlA, MO, WPE_CTX_EDIT, M, "Ctrl-A"),
  KEY(BLOCK_LINE, CtrlL, MO, WPE_CTX_EDIT, M, "Ctrl-L"),
  KEY(SELECT_WORD, CtrlD, MO, WPE_CTX_EDIT, M, "Ctrl-D"),
+ KEY(NEW_FILE, CtrlN, MO, WPE_CTX_EDIT, M, "Ctrl-N"),
+ KEYF(SAVE_AS, CS('S'), MO, WPE_CTX_EDIT, M, "Ctrl-Shift-S", "File menu (Alt-F A)"),
+ KEY(SEARCH_PREVIOUS, SF3, MO, WPE_CTX_EDIT, M, "Shift-F3"),
+ KEYF(GREP, CS('F'), MO, WPE_CTX_EDIT, M, "Ctrl-Shift-F", "File menu (Alt-F G)"),
+ KEYF(BLOCK_INDENT, WPE_CTRL_RBRACKET, MO, WPE_CTX_EDIT, 0, "Ctrl-]", "Ctrl-K I"),
+ KEYF(BLOCK_UNINDENT, WPE_CTRL_LBRACKET, MO, WPE_CTX_EDIT, 0, "Ctrl-[", "Ctrl-K U"),
  /* the Borland style */
  KEY(SAVE, F2, BO, WPE_CTX_EDIT, B | M, "F2"),
  KEY(FIND, FID, BO, WPE_CTX_EDIT, 0, "Sun Find"),
@@ -201,6 +219,12 @@ static const WpeBinding wpe_bindings[] = {
  LETTER(BLOCK_DELETE, 'Y', WPE_CTX_PREFIX_K, M),
  LETTER(BLOCK_GOTO_END, 'Z', WPE_CTX_PREFIX_K, M),
  RANGE(MARKER_SET, '0', '9', BOTH, WPE_CTX_PREFIX_K, M, NULL),
+ /* the Modern style's chords: Ctrl-K and a control letter.  The Borland style
+    reads that control letter as the letter, so these rows are Modern's. */
+ KEY(DELETE_TO_EOL, CtrlK, MO, WPE_CTX_PREFIX_K, 0, "Ctrl-K Ctrl-K"),
+ KEY(CLOSE_ALL, CtrlW, MO, WPE_CTX_PREFIX_K, 0, "Ctrl-K Ctrl-W"),
+ KEY(BLOCK_BEAUTIFY, CtrlF, MO, WPE_CTX_PREFIX_K, 0, "Ctrl-K Ctrl-F"),
+ KEYF(LSP_HOVER, CtrlI, MO, WPE_CTX_PREFIX_K, 0, "Ctrl-K Ctrl-I", "Alt-Q h"),
 
  /* ---- WPE_CTX_PREFIX_O: the letter after Ctrl-O (Borland only: Ctrl-O opens a file in Modern) ---- */
 #undef LETTER
@@ -310,7 +334,52 @@ static const WpeBinding wpe_bindings[] = {
  KEY(DELETE_WORD_RIGHT, CtrlT, BO, WPE_CTX_CURSOR, 0, "Ctrl-T"),
  KEY(DELETE_TO_EOL, CtrlZ, BO, WPE_CTX_CURSOR, 0, "Ctrl-Z"),
  KEY(DELETE_LINE, DGZ, BO, WPE_CTX_CURSOR, 0, "Ctrl-Y"),
- KEY(DELETE_CHAR, CtrlD, BO, WPE_CTX_CURSOR, 0, "Ctrl-D")
+ KEY(DELETE_CHAR, CtrlD, BO, WPE_CTX_CURSOR, 0, "Ctrl-D"),
+ /* the cursor block, and each move with Shift held, which extends the selection */
+ MOVE(CURSOR_UP, CUP, BOTH, "Up", "Shift-Up"),
+ MOVE(CURSOR_DOWN, CDO, BOTH, "Down", "Shift-Down"),
+ MOVE(CURSOR_LEFT, CLE, BOTH, "Left", "Shift-Left"),
+ MOVE(CURSOR_RIGHT, CRI, BOTH, "Right", "Shift-Right"),
+ MOVE(WORD_LEFT, CCLE, BOTH, "Ctrl-Left", "Ctrl-Shift-Left"),
+ MOVE(WORD_RIGHT, CCRI, BOTH, "Ctrl-Right", "Ctrl-Shift-Right"),
+ MOVE(PAGE_DOWN, BDO, BOTH, "PgDn", "Shift-PgDn"),
+ MOVE(PAGE_UP, BUP, BOTH, "PgUp", "Shift-PgUp"),
+ MOVE(FILE_END, CBDO, BOTH, "Ctrl-PgDn", "Ctrl-Shift-PgDn"),
+ MOVE(FILE_START, CBUP, BOTH, "Ctrl-PgUp", "Ctrl-Shift-PgUp"),
+ MOVE(LINE_START, POS1, BOTH, "Home", "Shift-Home"),
+ MOVE(LINE_END, ENDE, BOTH, "End", "Shift-End"),
+ KEY(INSERT_TOGGLE, EINFG, BOTH, WPE_CTX_CURSOR, 0, "Ins"),
+ KEY(INSERT_TOGGLE, AltI, BOTH, WPE_CTX_CURSOR, 0, "Alt-I"),
+ KEY(SPECIAL_CHAR_TOGGLE, AltJ, BOTH, WPE_CTX_CURSOR, 0, "Alt-J"),
+ /* Ctrl-Home and Ctrl-End: the window's first and last row in the Borland
+    style, the text's first and last in the Modern style (VS Code) */
+ MOVE(WINDOW_TOP, CPS1, BO, "Ctrl-Home", "Ctrl-Shift-Home"),
+ MOVE(WINDOW_BOTTOM, CEND, BO, "Ctrl-End", "Ctrl-Shift-End"),
+ MOVE(FILE_START, CPS1, MO, "Ctrl-Home", "Ctrl-Shift-Home"),
+ MOVE(FILE_END, CEND, MO, "Ctrl-End", "Ctrl-Shift-End"),
+ /* the Modern style's deletes: a word to the right, a word to the left, the
+    line (Borland has Ctrl-T, Ctrl-O T and Ctrl-Y for these) */
+ KEY(DELETE_WORD_RIGHT, CtrlDel, MO, WPE_CTX_CURSOR, 0, "Ctrl-Del"),
+ KEYF(DELETE_WORD_LEFT, WPE_CTRL_BACKSPACE, MO, WPE_CTX_CURSOR, 0, "Ctrl-Backspace",
+      "Alt-Backspace"),
+ KEY(DELETE_WORD_LEFT, AltBS, MO, WPE_CTX_CURSOR, 0, "Alt-Backspace"),
+ KEYF(DELETE_LINE, CS('K'), MO, WPE_CTX_CURSOR, 0, "Ctrl-Shift-K", "Ctrl-L, then Ctrl-X"),
+
+ /* ---- WPE_CTX_MOVE_MODE: Size/Move, the cursor keys move or resize the window ---- */
+ KEY(MOVE_LEFT, CLE, BOTH, WPE_CTX_MOVE_MODE, 0, "Left"),
+ KEY(MOVE_RIGHT, CRI, BOTH, WPE_CTX_MOVE_MODE, 0, "Right"),
+ KEY(MOVE_UP, CUP, BOTH, WPE_CTX_MOVE_MODE, 0, "Up"),
+ KEY(MOVE_DOWN, CDO, BOTH, WPE_CTX_MOVE_MODE, 0, "Down"),
+ KEY(NARROW_WINDOW, SCLE, BOTH, WPE_CTX_MOVE_MODE, 0, "Shift-Left"),
+ KEY(NARROW_WINDOW, CCLE, BOTH, WPE_CTX_MOVE_MODE, 0, "Ctrl-Left"),
+ KEY(WIDEN_WINDOW, SCRI, BOTH, WPE_CTX_MOVE_MODE, 0, "Shift-Right"),
+ KEY(WIDEN_WINDOW, CCRI, BOTH, WPE_CTX_MOVE_MODE, 0, "Ctrl-Right"),
+ KEY(SHORTEN_WINDOW, SCUP, BOTH, WPE_CTX_MOVE_MODE, 0, "Shift-Up"),
+ KEY(SHORTEN_WINDOW, BUP, BOTH, WPE_CTX_MOVE_MODE, 0, "PgUp"),
+ KEY(LENGTHEN_WINDOW, SCDO, BOTH, WPE_CTX_MOVE_MODE, 0, "Shift-Down"),
+ KEY(LENGTHEN_WINDOW, BDO, BOTH, WPE_CTX_MOVE_MODE, 0, "PgDn"),
+ KEY(MOVE_ACCEPT, WPE_CR, BOTH, WPE_CTX_MOVE_MODE, 0, "Enter"),
+ KEY(MOVE_CANCEL, WPE_ESC, BOTH, WPE_CTX_MOVE_MODE, 0, "Esc")
 };
 
 #undef BO
@@ -322,6 +391,9 @@ static const WpeBinding wpe_bindings[] = {
 #undef CT
 #undef NOS
 #undef INS
+#undef EXT
+#undef SHIFTED
+#undef MOVE
 #undef KEY
 #undef KEYF
 #undef RANGE
@@ -356,12 +428,13 @@ static const char *const wpe_context_names[WPE_CTX_COUNT] = {
  "File manager lists",
  "Dialog move",
  "Cursor keys",
- "Boxes"
+ "Boxes",
+ "Move mode"
 };
 
 static const char *const wpe_context_prefixes[WPE_CTX_COUNT] = {
  NULL, NULL, NULL, NULL, "Ctrl-K", "Ctrl-O", "Ctrl-G", "Alt-Q", "Alt-G",
- NULL, NULL, NULL, NULL, NULL, NULL
+ NULL, NULL, NULL, NULL, NULL, NULL, NULL
 };
 
 /** The control code of a lower-case letter: 'p' gives 16. */
@@ -433,6 +506,17 @@ WpeAction wpe_binding_action(int code, int style, int context)
  return(WPE_ACT_NONE);
 }
 
+int wpe_binding_extends_selection(int code, int style)
+{
+ size_t i;
+
+ for (i = 0; i < WPE_BINDING_COUNT; i++)
+  if ((wpe_bindings[i].flags & WPE_ROW_EXTENDS) &&
+      wpe_row_matches(&wpe_bindings[i], code, style, WPE_CTX_CURSOR))
+   return(1);
+ return(0);
+}
+
 int wpe_binding_prefix_folds_control(int style)
 {
  return(style == WPE_STYLE_BORLAND);
@@ -470,6 +554,10 @@ static int wpe_legacy_key(int code)
  case WPE_CTRL_M:        return(CtrlM);
  case WPE_CTRL_LBRACKET: return(WPE_ESC);
  case WPE_CTRL_TAB:      return(WPE_TAB);   /* a legacy terminal sends Tab */
+ case WPE_CTRL_BACKSPACE: return(CtrlH);    /* a legacy terminal sends Backspace */
+ case WPE_CTRL_SPACE:            /* a legacy terminal sends NUL, which 1.6 dropped: no key */
+ case WPE_CTRL_SHIFT_SPACE:
+  return(0);
  default:                break;
  }
  if (code >= WPE_CS_FIRST && code <= WPE_CS_LAST)
@@ -536,10 +624,18 @@ static const WpeDelivery wpe_deliveries[] = {
    "documented: find in GNOME Terminal" },
  { WPE_CTRL_TAB, WPE_CTRL_TAB, WPE_DELIVER_PROTOCOL, EMU(WPE_EMU_KONSOLE) | EMU(WPE_EMU_KITTY) | EMU(WPE_EMU_VTE),
    "measured in Konsole: next tab; documented in kitty and GNOME Terminal" },
- { WPE_CTRL_BACKQUOTE, WPE_CTRL_SPACE, WPE_DELIVER_PROTOCOL, 0,
-   "measured: the legacy bytes are NUL for Ctrl-` and Ctrl-Space, so the distinct key exists only under a protocol" },
+ { WPE_CTRL_BACKQUOTE, WPE_CTRL_BACKQUOTE, WPE_DELIVER_PROTOCOL, 0,
+   "measured: a legacy terminal sends NUL for Ctrl-`, which the editor reads as Ctrl-Space, so only a protocol tells the two apart" },
  { WPE_CTRL_H, WPE_CTRL_H, WPE_DELIVER_PROTOCOL, 0,
    "measured: the legacy byte is 0x08, Backspace" },
+ { WPE_CTRL_LBRACKET, WPE_CTRL_RBRACKET, WPE_DELIVER_PROTOCOL, 0,
+   "measured: the legacy bytes are the escape byte for Ctrl-[ and 0x1d for Ctrl-], which the editor reads as nothing" },
+ { WPE_CTRL_PERIOD, WPE_CTRL_PERIOD, WPE_DELIVER_PROTOCOL, 0,
+   "measured: a legacy terminal sends a plain period, with no trace of Ctrl" },
+ { WPE_CTRL_BACKSPACE, WPE_CTRL_BACKSPACE, WPE_DELIVER_PROTOCOL, EMU(WPE_EMU_XTERM),
+   "measured: xterm sends 0x08 for Ctrl-Backspace even under modifyOtherKeys; Konsole and kitty report it" },
+ { WPE_CTRL_SHIFT_SPACE, WPE_CTRL_SHIFT_SPACE, WPE_DELIVER_PROTOCOL, EMU(WPE_EMU_KONSOLE),
+   "measured: Konsole keeps Ctrl-Shift-Space for itself; a legacy terminal sends NUL, the same as Ctrl-Space" },
  /* a legacy byte or a plain CSI, but a terminal keeps it */
  { CBUP, CBDO, WPE_DELIVER_ALWAYS, EMU(WPE_EMU_VTE),
    "documented: GNOME Terminal and xfce4-terminal switch tabs with Ctrl-PgUp and Ctrl-PgDn" },

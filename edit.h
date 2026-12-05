@@ -560,6 +560,7 @@ int e_blck_to_right(FENSTER *f);
 int e_blck_read(FENSTER *f);
 int e_blck_write(FENSTER *f);
 int e_rep_search(FENSTER *f);
+int e_rep_search_previous(FENSTER *f);
 int e_find_next(BUFFER *b, SCHIRM *s, FIND *fd);
 void e_find_resume_check(BUFFER *b);
 

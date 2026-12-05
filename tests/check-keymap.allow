@@ -191,32 +191,6 @@ we_edit.c:e_key_edits_text:ENTF 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_key_edits_text:WPE_CR 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_key_edits_text:WPE_DC 1 not yet in the table, context editing (K-d1)
 we_edit.c:e_key_edits_text:WPE_TAB 2 not yet in the table, context editing (K-d1)
-we_edit.c:e_tst_cur:AltI 1 not yet in the table, context editing (K-d1)
-we_edit.c:e_tst_cur:AltJ 1 not yet in the table, context editing (K-d1)
-we_edit.c:e_tst_cur:BDO 2 not yet in the table, context editing (K-d1)
-we_edit.c:e_tst_cur:BUP 2 not yet in the table, context editing (K-d1)
-we_edit.c:e_tst_cur:CBDO 2 not yet in the table, context editing (K-d1)
-we_edit.c:e_tst_cur:CBUP 2 not yet in the table, context editing (K-d1)
-we_edit.c:e_tst_cur:CCLE 2 not yet in the table, context editing (K-d1)
-we_edit.c:e_tst_cur:CCRI 2 not yet in the table, context editing (K-d1)
-we_edit.c:e_tst_cur:CDO 2 not yet in the table, context editing (K-d1)
-we_edit.c:e_tst_cur:CEND 2 not yet in the table, context editing (K-d1)
-we_edit.c:e_tst_cur:CLE 2 not yet in the table, context editing (K-d1)
-we_edit.c:e_tst_cur:CPS1 2 not yet in the table, context editing (K-d1)
-we_edit.c:e_tst_cur:CRI 2 not yet in the table, context editing (K-d1)
-we_edit.c:e_cursor_letter_key:CDO 1 not yet in the table, context editing (K-d1)
-we_edit.c:e_cursor_letter_key:CLE 1 not yet in the table, context editing (K-d1)
-we_edit.c:e_cursor_letter_key:CRI 1 not yet in the table, context editing (K-d1)
-we_edit.c:e_cursor_letter_key:CUP 1 not yet in the table, context editing (K-d1)
-we_edit.c:e_cursor_letter_key:ENDE 1 not yet in the table, context editing (K-d1)
-we_edit.c:e_cursor_letter_key:POS1 1 not yet in the table, context editing (K-d1)
-we_edit.c:e_tst_cur:CUP 2 not yet in the table, context editing (K-d1)
-we_edit.c:e_tst_cur:EINFG 1 not yet in the table, context editing (K-d1)
-we_edit.c:e_tst_cur:ENDE 2 not yet in the table, context editing (K-d1)
-we_edit.c:e_tst_cur:POS1 2 not yet in the table, context editing (K-d1)
-
-# ---- not yet in the table: the move mode of a window -----------------------
-we_wind.c:e_size_move:* 14 not yet in the table, context window move (K-d1)
 
 # ---- not yet in the table: the file manager (context filemanager) ----------
 we_fl_fkt.c:e_file_window:* 19 not yet in the table, context filemanager (K-d1)
@@ -351,19 +325,19 @@ we_edit.c:-:* 54 compose
 we_edit.c:e_key_is_program_text:* 2 compose
 we_edit.c:e_pty_key_bytes:* 5 compose
 we_edit.c:e_pty_sequence_bytes:* 1 compose
-we_keymap.c:-:* 82 compose
+we_keymap.c:-:* 83 compose
 we_keymap.c:wpe_alt_key_code:* 62 compose
 we_keymap.c:wpe_ctrl_alt_code:* 1 compose
 we_keymap.c:wpe_ctrl_letter_code:* 3 compose
 we_keymap.c:wpe_key_code_char:* 2 compose
-we_keymap.c:wpe_key_code_ctrl:* 1 compose
+we_keymap.c:wpe_key_code_ctrl:* 2 compose
 we_keymap.c:wpe_key_code_tab:* 3 compose
 we_prog.c:e_run_program_key:* 1 compose
 we_prog.c:e_run_serve_key:* 1 compose
 we_prog.c:e_run_text_serve_key:* 1 compose
 we_term.c:e_find_key:* 74 compose
 we_term.c:e_t_csi_paste_marker:* 2 compose
-we_term.c:e_t_decode_key:* 11 compose
+we_term.c:e_t_decode_key:* 12 compose
 we_term.c:e_t_drop_one_byte:* 1 compose
 we_term.c:e_t_type_ahead_drop:* 2 compose
 we_term.c:e_t_getch:* 11 compose

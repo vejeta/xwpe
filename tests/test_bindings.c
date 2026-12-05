@@ -862,6 +862,41 @@ static void test_modern_table(void)
 		fail("Modern Ctrl-H in the editor is its own key", 0, "folded", "kept");
 	if (wpe_binding_fold(WPE_CTRL_H, WPE_STYLE_BORLAND, WPE_CTX_EDIT) != CtrlH)
 		fail("Borland Ctrl-H in the editor is Backspace", 0, "kept", "Ctrl-H");
+	/* Ctrl-Backspace: delete word left in Modern, Backspace everywhere else */
+	if (wpe_binding_fold(WPE_CTRL_BACKSPACE, WPE_STYLE_MODERN, WPE_CTX_EDIT) != WPE_CTRL_BACKSPACE)
+		fail("Modern Ctrl-Backspace in the editor is its own key", 0, "folded", "kept");
+	if (wpe_binding_fold(WPE_CTRL_BACKSPACE, WPE_STYLE_BORLAND, WPE_CTX_EDIT) != CtrlH)
+		fail("Borland Ctrl-Backspace erases", 0, "kept", "Ctrl-H");
+	if (wpe_binding_fold(WPE_CTRL_BACKSPACE, WPE_STYLE_MODERN, WPE_CTX_BOX) != CtrlH)
+		fail("Ctrl-Backspace in a box erases", 0, "kept", "Ctrl-H");
+	/* Ctrl-Space (a legacy NUL) and Ctrl-Shift-Space: no key where the style binds nothing */
+	if (wpe_binding_fold(WPE_CTRL_SPACE, WPE_STYLE_MODERN, WPE_CTX_BOX) != 0 ||
+	    wpe_binding_fold(WPE_CTRL_SPACE, WPE_STYLE_BORLAND, WPE_CTX_BOX) != 0 ||
+	    wpe_binding_fold(WPE_CTRL_SPACE, WPE_STYLE_BORLAND, WPE_CTX_EDIT) != 0 ||
+	    wpe_binding_fold(WPE_CTRL_SHIFT_SPACE, WPE_STYLE_BORLAND, WPE_CTX_BOX) != 0)
+		fail("unbound Ctrl-Space gives no key", 0, "kept", "0");
+	if (wpe_binding_fold(WPE_CTRL_SPACE, WPE_STYLE_MODERN, WPE_CTX_EDIT) != WPE_CTRL_SPACE)
+		fail("Modern Ctrl-Space in the editor stays", 0, "folded", "kept");
+	/* Ctrl-Home and Ctrl-End: the corners of the window in Borland, of the text in Modern */
+	if (wpe_binding_action(CPS1, WPE_STYLE_BORLAND, WPE_CTX_CURSOR) != WPE_ACT_WINDOW_TOP ||
+	    wpe_binding_action(CPS1, WPE_STYLE_MODERN, WPE_CTX_CURSOR) != WPE_ACT_FILE_START ||
+	    wpe_binding_action(CEND, WPE_STYLE_BORLAND, WPE_CTX_CURSOR) != WPE_ACT_WINDOW_BOTTOM ||
+	    wpe_binding_action(CEND, WPE_STYLE_MODERN, WPE_CTX_CURSOR) != WPE_ACT_FILE_END)
+		fail("Ctrl-Home and Ctrl-End by style", 0, "wrong action", "window corner or text end");
+	/* the Shift form of a move extends the selection; the plain move does not */
+	if (!wpe_binding_extends_selection(CPS1 + 512, WPE_STYLE_MODERN) ||
+	    wpe_binding_extends_selection(CPS1, WPE_STYLE_MODERN) ||
+	    wpe_binding_extends_selection(CtrlP, WPE_STYLE_BORLAND))
+		fail("only a Shift move extends the selection", 0, "wrong", "Shift forms only");
+	/* the chords after Ctrl-K belong to Modern alone */
+	if (wpe_binding_action(CtrlK, WPE_STYLE_MODERN, WPE_CTX_PREFIX_K) != WPE_ACT_DELETE_TO_EOL ||
+	    wpe_binding_action(CtrlK, WPE_STYLE_BORLAND, WPE_CTX_PREFIX_K) != WPE_ACT_NONE)
+		fail("Ctrl-K Ctrl-K by style", 0, "wrong action", "Modern only");
+	/* Ctrl-Delete deletes a word in Modern and the block in Borland */
+	if (wpe_binding_action(CtrlDel, WPE_STYLE_MODERN, WPE_CTX_CURSOR) != WPE_ACT_DELETE_WORD_RIGHT ||
+	    wpe_binding_action(CtrlDel, WPE_STYLE_BORLAND, WPE_CTX_EDIT) != WPE_ACT_BLOCK_DELETE ||
+	    wpe_binding_action(CtrlDel, WPE_STYLE_MODERN, WPE_CTX_EDIT) != WPE_ACT_NONE)
+		fail("Ctrl-Delete by style", 0, "wrong action", "word in Modern, block in Borland");
 }
 
 /* ------------------------------------------------------------------ */

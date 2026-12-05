@@ -239,7 +239,12 @@ int e_prog_switch(FENSTER *f, int c)
   case WPE_ACT_LSP_FORMAT:
   case WPE_ACT_LSP_OUTLINE:
   case WPE_ACT_LSP_WORKSPACE_SYMBOLS:
+  case WPE_ACT_LSP_SIGNATURE:
+  case WPE_ACT_LSP_CODE_ACTIONS:
    e_lsp_ui_direct(f, action);   /* the Modern style's single keys for what Alt-Q letters do */
+   break;
+  case WPE_ACT_PROJECT_WINDOW:   /* Ctrl-B: the same command as Window > Project */
+   e_show_project(f);
    break;
   case WPE_ACT_LSP_PREFIX:   /*  language-server prefix: the letter after it runs
                                  the action directly (silent, no flicker); ? (or any

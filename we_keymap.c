@@ -61,9 +61,11 @@ const WpeKeyRow wpe_key_table[] = {
  { WPE_KEY_DELETE, NONE, ENTF  }, { WPE_KEY_DELETE, CTRL, CENTF  }, { WPE_KEY_DELETE, ALT, AltDel },
  { WPE_KEY_DELETE, CTRL | SHFT, CENTF }, { WPE_KEY_DELETE, ALT | SHFT, ShiftDel },
 
- /* Alt-Backspace undoes and Shift-Alt-Backspace redoes, as in Turbo C. */
+ /* Alt-Backspace undoes and Shift-Alt-Backspace redoes, as in Turbo C.
+    Ctrl-Backspace is a key of its own where the display can say so; where a
+    key set binds nothing to it the key table folds it back to Backspace. */
  { WPE_KEY_BACKSPACE, NONE, CtrlH }, { WPE_KEY_BACKSPACE, ALT, AltBS },
- { WPE_KEY_BACKSPACE, ALT | SHFT, SABS },
+ { WPE_KEY_BACKSPACE, ALT | SHFT, SABS }, { WPE_KEY_BACKSPACE, CTRL, WPE_CTRL_BACKSPACE },
 
  { WPE_KEY_TAB, NONE, WPE_TAB }, { WPE_KEY_TAB, SHFT, WPE_BTAB },
 
@@ -853,6 +855,8 @@ static int wpe_key_code_ctrl(int cp, unsigned mods)
    return(WPE_CS_FIRST + index);
   return(wpe_ctrl_letter_code(index));
  }
+ if (cp == ' ' && (mods & WPE_MOD_SHIFT) && !(mods & WPE_MOD_ALT))
+  return(WPE_CTRL_SHIFT_SPACE);
  if (mods & (WPE_MOD_SHIFT | WPE_MOD_ALT))
   return(0);
  return(wpe_ctrl_punct_code(cp));

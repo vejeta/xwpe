@@ -20,15 +20,15 @@ items that are not always there.
 @multitable @columnfractions .27 .07 .24 .24 .18
 @headitem Item @tab Letter @tab Borland keys @tab Modern keys @tab In
 @item File-Manager @tab @kbd{M} @tab @kbd{F3} @tab @kbd{Ctrl-O} @tab 
-@item New @tab @kbd{N} @tab  @tab  @tab 
+@item New @tab @kbd{N} @tab  @tab @kbd{Ctrl-N} @tab 
 @item Save @tab @kbd{S} @tab @kbd{F2} @tab @kbd{Ctrl-S} @tab 
-@item Save As @tab @kbd{A} @tab  @tab  @tab 
+@item Save As @tab @kbd{A} @tab  @tab @kbd{Ctrl-Shift-S} @tab 
 @item Save aLl @tab @kbd{L} @tab  @tab  @tab 
 @item Line Breaks @tab @kbd{B} @tab  @tab  @tab 
 @item Execute @tab @kbd{E} @tab  @tab  @tab 
 @item SHell @tab @kbd{H} @tab  @tab  @tab 
 @item Find @tab @kbd{F} @tab  @tab  @tab 
-@item Grep @tab @kbd{G} @tab  @tab  @tab 
+@item Grep @tab @kbd{G} @tab  @tab @kbd{Ctrl-Shift-F} @tab 
 @item Print File @tab @kbd{P} @tab  @tab  @tab 
 @item Quit @tab @kbd{Q} @tab @kbd{Alt-X} @tab @kbd{Ctrl-Q}, @kbd{Alt-X} @tab 
 @end multitable
@@ -40,7 +40,7 @@ items that are not always there.
 @item Copy @tab @kbd{C} @tab @kbd{Ctrl-Ins}, @kbd{Ctrl-C} @tab @kbd{Ctrl-Ins}, @kbd{Ctrl-C} @tab 
 @item Paste @tab @kbd{P} @tab @kbd{Shift-Ins}, @kbd{Ctrl-V} @tab @kbd{Shift-Ins}, @kbd{Ctrl-V} @tab 
 @item Show Buffer @tab @kbd{S} @tab @kbd{Alt-Y} @tab @kbd{Alt-Y} @tab 
-@item Delete @tab @kbd{D} @tab @kbd{Ctrl-Del} @tab @kbd{Ctrl-Del} @tab 
+@item Delete @tab @kbd{D} @tab @kbd{Ctrl-Del} @tab  @tab 
 @item Undo @tab @kbd{U} @tab @kbd{Ctrl-U} @tab @kbd{Ctrl-Z}, @kbd{Ctrl-U} @tab 
 @item Redo @tab @kbd{R} @tab @kbd{Ctrl-R} @tab @kbd{Ctrl-Y} @tab 
 @end multitable
@@ -151,7 +151,7 @@ items that are not always there.
 @item User Screen @tab @kbd{U} @tab @kbd{Alt-F5} @tab @kbd{Alt-F5} @tab terminal only
 @item Watches @tab @kbd{W} @tab  @tab  @tab programming editor
 @item Messages @tab @kbd{M} @tab  @tab  @tab programming editor
-@item Project @tab @kbd{P} @tab  @tab  @tab programming editor
+@item Project @tab @kbd{P} @tab  @tab @kbd{Ctrl-B} @tab programming editor
 @end multitable
 
 @subheading Help menu

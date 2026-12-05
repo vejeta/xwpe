@@ -29,6 +29,22 @@ KEYS = [
     ("ctrl+z", "Undo"),
     ("ctrl+Tab", "Next window"),
     ("ctrl+q", "Quit"),
+    ("ctrl+Home", "Start of file"),
+    ("ctrl+End", "End of file"),
+    ("ctrl+Delete", "Delete word right"),
+    ("ctrl+BackSpace", "Delete word left"),
+    ("alt+BackSpace", "Delete word left"),
+    ("ctrl+shift+k", "Delete line"),
+    ("ctrl+n", "New"),
+    ("ctrl+shift+s", "Save as"),
+    ("ctrl+shift+f", "Grep"),
+    ("shift+F3", "Find previous"),
+    ("ctrl+bracketright", "Move block right"),
+    ("ctrl+bracketleft", "Move block left"),
+    ("ctrl+b", "Project window"),
+    ("ctrl+grave", "User screen"),
+    ("ctrl+shift+space", "Signature help"),
+    ("ctrl+period", "Code actions"),
 ]
 
 

@@ -45,14 +45,16 @@ fi
 # control-letter cursor keys, which were code in the editor and are table rows
 # now.  Any other line that appears, goes or changes fails here.
 "$TOOL" --dump borland > "$WORK/borland-all.txt" || exit $BAD
-grep -v '^Cursor keys | ' "$WORK/borland-all.txt" > "$WORK/borland-old.txt"
+grep -v -e '^Cursor keys | ' -e '^Move mode | ' "$WORK/borland-all.txt" > "$WORK/borland-old.txt"
 if ! diff -u "$SRCDIR/docs/chapters/keys-borland-1.6.txt" "$WORK/borland-old.txt" > "$WORK/borland.diff"; then
   echo "check-keymap-docs: FAIL, the Borland column differs from the frozen 1.6 dump:"
   cat "$WORK/borland.diff"
   status=$BAD
 fi
 # The control-letter rows themselves are what the editor did in 1.6 with
-# these letters, one by one, so they are held to that list too.
+# these letters, one by one, so they are held to that list too, and so are the
+# cursor block's rows (the arrows, Home, End, the page and word moves, Insert,
+# Alt-I and Alt-J, each also with Shift), which were a switch in the editor.
 grep '^Cursor keys | ' "$WORK/borland-all.txt" > "$WORK/borland-cursor.txt"
 printf '%s\n' \
   'Cursor keys | 16 | Ctrl-P | Cursor up' \
@@ -64,10 +66,65 @@ printf '%s\n' \
   'Cursor keys | 20 | Ctrl-T | Delete word right' \
   'Cursor keys | 26 | Ctrl-Z | Delete to end of line' \
   'Cursor keys | 25 | Ctrl-Y | Delete line' \
-  'Cursor keys | 4 | Ctrl-D | Delete character' > "$WORK/borland-cursor-1.6.txt"
+  'Cursor keys | 4 | Ctrl-D | Delete character' \
+  'Cursor keys | 327 | Up | Cursor up' \
+  'Cursor keys | 839 | Shift-Up | Cursor up' \
+  'Cursor keys | 335 | Down | Cursor down' \
+  'Cursor keys | 847 | Shift-Down | Cursor down' \
+  'Cursor keys | 330 | Left | Cursor left' \
+  'Cursor keys | 842 | Shift-Left | Cursor left' \
+  'Cursor keys | 332 | Right | Cursor right' \
+  'Cursor keys | 844 | Shift-Right | Cursor right' \
+  'Cursor keys | 370 | Ctrl-Left | Word left' \
+  'Cursor keys | 882 | Ctrl-Shift-Left | Word left' \
+  'Cursor keys | 371 | Ctrl-Right | Word right' \
+  'Cursor keys | 883 | Ctrl-Shift-Right | Word right' \
+  'Cursor keys | 336 | PgDn | Page down' \
+  'Cursor keys | 848 | Shift-PgDn | Page down' \
+  'Cursor keys | 328 | PgUp | Page up' \
+  'Cursor keys | 840 | Shift-PgUp | Page up' \
+  'Cursor keys | 373 | Ctrl-PgDn | End of file' \
+  'Cursor keys | 885 | Ctrl-Shift-PgDn | End of file' \
+  'Cursor keys | 387 | Ctrl-PgUp | Start of file' \
+  'Cursor keys | 899 | Ctrl-Shift-PgUp | Start of file' \
+  'Cursor keys | 326 | Home | Start of line' \
+  'Cursor keys | 838 | Shift-Home | Start of line' \
+  'Cursor keys | 334 | End | End of line' \
+  'Cursor keys | 846 | Shift-End | End of line' \
+  'Cursor keys | 337 | Ins | Insert/Overwrite' \
+  'Cursor keys | 278 | Alt-I | Insert/Overwrite' \
+  'Cursor keys | 291 | Alt-J | Special characters' \
+  'Cursor keys | 374 | Ctrl-Home | Top of window' \
+  'Cursor keys | 886 | Ctrl-Shift-Home | Top of window' \
+  'Cursor keys | 372 | Ctrl-End | Bottom of window' \
+  'Cursor keys | 884 | Ctrl-Shift-End | Bottom of window' > "$WORK/borland-cursor-1.6.txt"
 if ! diff -u "$WORK/borland-cursor-1.6.txt" "$WORK/borland-cursor.txt" > "$WORK/cursor.diff"; then
   echo "check-keymap-docs: FAIL, the Borland control-letter rows differ from what 1.6 did:"
   cat "$WORK/cursor.diff"
+  status=$BAD
+fi
+# The keys of the Size/Move mode were a switch in the window code; each does
+# what it did in 1.6 (the cursor keys move the window, Shift or Ctrl with them
+# and the page keys resize it, Enter and Esc end the mode).
+grep '^Move mode | ' "$WORK/borland-all.txt" > "$WORK/borland-move.txt"
+printf '%s\n' \
+  'Move mode | 330 | Left | Move window left' \
+  'Move mode | 332 | Right | Move window right' \
+  'Move mode | 327 | Up | Move window up' \
+  'Move mode | 335 | Down | Move window down' \
+  'Move mode | 842 | Shift-Left | Narrower' \
+  'Move mode | 370 | Ctrl-Left | Narrower' \
+  'Move mode | 844 | Shift-Right | Wider' \
+  'Move mode | 371 | Ctrl-Right | Wider' \
+  'Move mode | 839 | Shift-Up | Shorter' \
+  'Move mode | 328 | PgUp | Shorter' \
+  'Move mode | 847 | Shift-Down | Taller' \
+  'Move mode | 336 | PgDn | Taller' \
+  'Move mode | 13 | Enter | Done' \
+  'Move mode | 27 | Esc | Leave' > "$WORK/borland-move-1.6.txt"
+if ! diff -u "$WORK/borland-move-1.6.txt" "$WORK/borland-move.txt" > "$WORK/move.diff"; then
+  echo "check-keymap-docs: FAIL, the Borland move-mode rows differ from what 1.6 did:"
+  cat "$WORK/move.diff"
   status=$BAD
 fi
 

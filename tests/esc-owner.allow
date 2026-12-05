@@ -77,7 +77,7 @@ K4|loop|host_ask_marked_write|we_ai_ui.c|host_ask_marked_write|2|the hosted engi
 K4|claim|the assistant's turn|we_ai_ui.c|host_turn_end_notice|2|what the pane says when a turn ended or was interrupted
 K4|claim|the assistant's task|we_ai_ui.c|wpe_ai_report_window_locked|1|the line a locked window says when it refuses a key
 K4|word|ws_say_kept_unseen|we_ai_ws.c|ws_say_kept_unseen|1|a report of what Esc did, not a promise
-K4|word|KEY|we_bindings.c|-|2|the key table's own names for the key
+K4|word|KEY|we_bindings.c|-|3|the key table's own names for the key
 K4|word|E_CANCEL_KEY_CLICK|we_cancel.c|E_CANCEL_KEY_CLICK|1|the owner's trace tag for an Esc taken from a click, not a promise
 K4|word|E_CANCEL_KEY_ESC|we_cancel.c|E_CANCEL_KEY_ESC|1|the owner's trace tag for an Esc taken from the key, not a promise
 K4|loop|e_capture_cancel_asked|we_child.c|WPE_CAPTURE_STOPPED_FMT|1|the short command wait: Esc stops waiting for the child
@@ -113,7 +113,7 @@ K5|result|we_ai_ui.c|e_ai_prompt|2|reads the prompt box's result, not a key
 K5|loop|we_ai_ws.c|ws_ask_file_by_file|2|the file-by-file review reads its keys: Esc leaves it
 K5|result|we_ai_ws.c|ws_hook_ask_each|1|file by file: Esc stops asking, the files not yet answered are no
 K5|loop|we_ai_ws.c|ws_review_answer|1|the review's key reader: Esc is its answer
-K5|word|we_bindings.c|-|3|the key table's own rows name the key
+K5|word|we_bindings.c|-|4|the key table's own rows name the key
 K5|word|we_bindings.c|wpe_legacy_key|1|folds Ctrl-[ to the key it is, under a key protocol
 K5|result|we_block.c|e_blck_read|1|returns the cancelled result code
 K5|result|we_block.c|e_changecase_dialog|2|a dialog's Cancel button code and its result
@@ -220,7 +220,6 @@ K5|result|we_wind.c|e_error_read_answer|1|a click on the close box reads as the 
 K5|loop|we_wind.c|e_error_run|1|the error box's own key loop: Esc leaves it
 K5|result|we_wind.c|e_message_box|3|a dialog's Cancel button code and its result
 K5|loop|we_wind.c|e_opt_sec_box|3|a box of its own reads the key: Esc leaves it
-K5|loop|we_wind.c|e_size_move|1|the window's own size and move loop: Esc leaves it
 K5|result|we_wind.c|e_startcmd_add_buttons|3|a dialog's Cancel button code
 K5|loop|we_wind.c|e_sv_window|1|the window list's own key loop: Esc leaves it
 K5|result|we_winkind.c|e_window_close_top|1|reads a window close's result, not a key

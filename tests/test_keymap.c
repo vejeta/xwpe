@@ -637,10 +637,14 @@ static void test_every_protocol_spelling_gives_the_legacy_code(void)
 	chk("kitty Backspace", via_report("127u"), CtrlH);
 	chk("kitty Alt-Backspace", via_report("127;3u"), AltBS);
 	chk("kitty Shift-Backspace erases, as its legacy byte did", via_report("127;2u"), CtrlH);
-	chk("kitty Ctrl-Backspace erases", via_report("127;5u"), CtrlH);
+	chk("kitty Ctrl-Backspace is a key of its own", via_report("127;5u"), WPE_CTRL_BACKSPACE);
 	chk("kitty Ctrl-Shift-Backspace erases", via_report("127;6u"), CtrlH);
 	chk("mok Shift-Backspace erases", via_report("27;2;127~"), CtrlH);
-	chk("mok Ctrl-Backspace erases", via_report("27;5;8~"), CtrlH);
+	chk("mok Ctrl-Backspace is a key of its own", via_report("27;5;8~"), WPE_CTRL_BACKSPACE);
+	chk("mok Ctrl-Backspace as DEL", via_report("27;5;127~"), WPE_CTRL_BACKSPACE);
+	chk("Ctrl-Shift-Space is a key of its own",
+	    wpe_key_code_char(' ', WPE_MOD_CTRL | WPE_MOD_SHIFT), WPE_CTRL_SHIFT_SPACE);
+	chk("mok Ctrl-Shift-Space", via_report("27;6;32~"), WPE_CTRL_SHIFT_SPACE);
 	chk("kitty Alt-Shift-Backspace keeps its code", via_report("127;4u"), SABS);
 	chk("kitty Ctrl-\\ is not Shift-Tab", via_report("92;5u"), WPE_CTRL_BACKSLASH);
 }

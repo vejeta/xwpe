@@ -769,6 +769,29 @@ def test_run_sends_the_cursor_keys_to_the_program(tmp_path):
     assert ok, "the program did not read ESC [ A for Up:\n%s" % shown
 
 
+# @scenario SC-keymap-10
+@pytest.mark.parametrize("ctrl_backspace", ["\x1b[127;5u", "\x1b[27;5;127~"],
+                         ids=["kitty", "mok"])
+def test_run_sends_ctrl_backspace_to_the_program_as_the_erase_byte(tmp_path, ctrl_backspace):
+    """Ctrl-Backspace is a key of its own to the editor, but a program has one
+    erase key: it reads the byte 127, as it does for Backspace."""
+    _need("gcc")
+    prog = ('#include <stdio.h>\n#include <unistd.h>\n#include <termios.h>\n'
+            'int main(void){struct termios t;tcgetattr(0,&t);'
+            't.c_lflag&=~(ICANON|ECHO);tcsetattr(0,TCSANOW,&t);'
+            'puts("RAWREADY");fflush(stdout);'
+            'unsigned char b[16];int n=read(0,b,sizeof b);'
+            'printf("N=%d B1=%d\\n",n,b[0]);'
+            'return 0;}\n')
+    with WpeSession(str(tmp_path), prog, filename="k.c", wait=1.5) as w:
+        w.key(RUN_CTRL_F9, delay=0.5)
+        assert wait_screen(w, "RAWREADY", RUN_WAIT_S), "Run never started it"
+        w.key(ctrl_backspace, delay=0.5)
+        ok = wait_screen(w, "N=1 B1=127", RUN_WAIT_S)
+        shown = "\n".join(w.display())
+    assert ok, "the program did not read the erase byte for Ctrl-Backspace:\n%s" % shown
+
+
 # @scenario SC-keymap-15
 def test_the_keypad_enter_is_enter_in_a_terminal(tmp_path):
     """xterm in application keypad mode sends the keypad's Enter as "ESC O M",

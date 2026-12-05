@@ -147,15 +147,15 @@ static const WpeMenuRow wpe_rows[] = {
  WORDS(WPE_MENU_SYSTEM, "Delete Wastebasket", 0, 'D', WpeDelWastebasket),
  /* File */
  BOUND(WPE_MENU_FILE, "File-Manager", 0, 'M', WpeManager, FILE_MANAGER, WPE_CTXM_MENU),
- WORDS(WPE_MENU_FILE, "New", 0, 'N', e_new),
+ BOUND(WPE_MENU_FILE, "New", 0, 'N', e_new, NEW_FILE, WPE_CTXM_MENU),
  BOUND(WPE_MENU_FILE, "Save", 0, 'S', e_m_save, SAVE, WPE_CTXM_MENU),
- WORDS(WPE_MENU_FILE, "Save As", 5, 'A', WpeSaveAsManager),
+ BOUND(WPE_MENU_FILE, "Save As", 5, 'A', WpeSaveAsManager, SAVE_AS, WPE_CTXM_MENU),
  WORDS(WPE_MENU_FILE, "Save aLl", 6, 'L', e_saveall),
  WORDS(WPE_MENU_FILE, "Line Breaks", 5, 'B', e_window_eol_toggle),
  WORDS(WPE_MENU_FILE, "Execute", 0, 'E', WpeExecuteManager),
  WORDS(WPE_MENU_FILE, "SHell", 1, 'H', WpeShell),
  WORDS(WPE_MENU_FILE, "Find", 0, 'F', WpeFindWindow),
- WORDS(WPE_MENU_FILE, "Grep", 0, 'G', WpeGrepWindow),
+ BOUND(WPE_MENU_FILE, "Grep", 0, 'G', WpeGrepWindow, GREP, WPE_CTXM_MENU),
  WORDS(WPE_MENU_FILE, "Print File", 0, 'P', WpePrintFile),
  BOUND(WPE_MENU_FILE, "Quit", 0, 'Q', e_quit, QUIT, WPE_CTXM_MENU),
  /* Edit: Cut, Copy and Paste talk to the OS clipboard directly (we_clip.c),
@@ -260,7 +260,7 @@ static const WpeMenuRow wpe_rows[] = {
  WORDS_IF(WPE_MENU_WINDOW, "Watches", 0, 'W', WPE_WHERE_PROG, e_p_show_watches),
 #endif
  WORDS_IF(WPE_MENU_WINDOW, "Messages", 0, 'M', WPE_WHERE_PROG, e_p_show_messages),
- WORDS_IF(WPE_MENU_WINDOW, "Project", 0, 'P', WPE_WHERE_PROG, e_show_project),
+ BOUND_IF(WPE_MENU_WINDOW, "Project", 0, 'P', e_show_project, PROJECT_WINDOW, WPE_CTXM_MENU, WPE_WHERE_PROG),
  /* Help */
  BOUND(WPE_MENU_HELP, "Editor", 0, 'E', e_help, HELP_EDITOR, WPE_CTXM_MENU),
  BOUND(WPE_MENU_HELP, "Topic Search", 0, 'T', e_topic_search, TOPIC_SEARCH, WPE_CTXM_MENU),

@@ -2475,6 +2475,8 @@ static void e_find_say_not_found(FENSTER *f)
   e_message(0, e_msg[ERR_GETSTRING], f);
 }
 
+static void e_find_step_off_turned_hit(BUFFER *b, const FIND *fd);
+
 /*   find again   */
 int e_rep_search(FENSTER *f)
 {
@@ -2487,6 +2489,7 @@ int e_rep_search(FENSTER *f)
  if (f == NULL)
   return(0);
  b = e_window_text(f);  s = e_window_screen(f);
+ e_find_step_off_turned_hit(b, fd);
  if (e_find_next(b, s, fd))
  {
   if (!(fd->sw & 1))
@@ -2619,6 +2622,58 @@ static int e_find_goes_on(BUFFER *b, const FIND *fd)
 
  e_find_cursor_place(b, &y, &x);
  return(wpe_rowfind_resumes_at(y, x, (fd->sw & E_FIND_BACKWARDS) != 0));
+}
+
+/**
+ * e_find_step_off_turned_hit - When the search turns round, put the cursor on
+ * the other side of the last hit.
+ * @b: the buffer; @fd: the search, in the direction it is about to go.
+ *
+ * A search leaves the cursor behind the hit it found (in front of it
+ * searching back).  When the next search goes the other way, from there it
+ * would find the same hit again, so the cursor first goes to the hit's other
+ * end.  This is what makes Find next after Find previous (and the reverse)
+ * reach the next match at once.  Nothing happens when the last hit was found
+ * in the same direction, or when the cursor was moved since the hit.
+ */
+static void e_find_step_off_turned_hit(BUFFER *b, const FIND *fd)
+{
+ FIND last = *fd;
+ int going_back = (fd->sw & E_FIND_BACKWARDS) != 0;
+
+ last.sw ^= E_FIND_BACKWARDS;      /* the direction the hit was found in */
+ if (!e_find_goes_on(b, &last))
+  return;
+ if (going_back && b->b.x >= fd->sn)
+  e_buffer_cursor_set(b, b->b.y, b->b.x - fd->sn);
+ else if (!going_back)
+  e_buffer_cursor_set(b, b->b.y, b->b.x + fd->sn);
+}
+
+/**
+ * e_rep_search_previous - Find previous: repeat the last search in the
+ * opposite direction.
+ * @f: the window.
+ *
+ * What the user gets: after Find (or Find next) found a match, one key goes
+ * back to the match before it, as in VS Code, and the search direction the
+ * Find dialog chose is left as it was, so the next Find next goes on the way
+ * it always did.
+ * Return: 1 when a match was found, else 0.
+ */
+int e_rep_search_previous(FENSTER *f)
+{
+ FIND *fd = &(f->ed->fd);
+ int chosen = fd->sw;
+ int found;
+
+ f = e_blk_text_window(f, wpe_action_name(WPE_ACT_SEARCH_PREVIOUS));
+ if (f == NULL)
+  return(0);
+ fd->sw ^= E_FIND_BACKWARDS;
+ found = e_rep_search(f);
+ fd->sw = chosen;
+ return(found);
 }
 
 /**

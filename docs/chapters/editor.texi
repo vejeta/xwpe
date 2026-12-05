@@ -32,6 +32,11 @@ search and replace, and the file manager.
 @item Bottom of window @tab @kbd{Ctrl-End} @tab @kbd{Alt-Ctrl-N}
 @end multitable
 
+With the Modern keys @kbd{Ctrl-Home} and @kbd{Ctrl-End} go to the start and
+the end of the text instead, and @kbd{Ctrl-Delete}, @kbd{Ctrl-Backspace} and
+@kbd{Alt-Backspace} delete a word (@kbd{Ctrl-Backspace} only in a terminal that
+reports it apart from Backspace).
+
 @section Basic editing
 
 @cindex insert mode

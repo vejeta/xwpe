@@ -75,6 +75,14 @@
    "needs": ["gcc"]
   },
   {
+   "id": "SC-keymap-10",
+   "requirement": "The cursor keys reach the program Run started as xterm sequences",
+   "layer": "ncurses",
+   "test": "tests/test_keymap_terminal.py::test_run_sends_ctrl_backspace_to_the_program_as_the_erase_byte",
+   "status": "covered",
+   "needs": ["gcc"]
+  },
+  {
    "id": "SC-keymap-11",
    "requirement": "The screen harness consumes the private key-protocol sequences",
    "layer": "ncurses",
@@ -318,6 +326,202 @@
    "test": "tests/wayland/test_modern_keys.py::test_the_modern_key_reaches_its_action_on_the_graphical_display",
    "status": "covered",
    "needs": ["weston"]
+  },
+  {
+   "id": "SC-modern-keymap-13",
+   "requirement": "Ctrl-Home and Ctrl-End go to the start and end of the text in Modern and stay the window corners in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_end_and_ctrl_home_go_to_the_end_and_start_of_the_text_in_modern",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-13",
+   "requirement": "Ctrl-Home and Ctrl-End go to the start and end of the text in Modern and stay the window corners in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_home_and_ctrl_end_stay_the_window_corners_in_borland",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-13",
+   "requirement": "Ctrl-Home and Ctrl-End go to the start and end of the text in Modern and stay the window corners in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_shift_end_selects_to_the_end_of_the_text_in_modern",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-13",
+   "requirement": "Ctrl-Home and Ctrl-End go to the start and end of the text in Modern and stay the window corners in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_page_up_on_the_first_row_goes_to_the_first_column",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-19",
+   "requirement": "Ctrl-` shows the User Screen and the legacy NUL byte is Ctrl-Space, completion in Modern and no text in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_space_in_a_dialog_field_gives_no_key_in_both_styles",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-14",
+   "requirement": "Ctrl-Delete, Ctrl-Backspace, Alt-Backspace and Ctrl-Shift-K delete a word or the line in Modern, and Borland keeps what they did",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_delete_deletes_the_word_to_the_right_in_modern",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-14",
+   "requirement": "Ctrl-Delete, Ctrl-Backspace, Alt-Backspace and Ctrl-Shift-K delete a word or the line in Modern, and Borland keeps what they did",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_delete_still_deletes_the_marked_block_in_borland",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-14",
+   "requirement": "Ctrl-Delete, Ctrl-Backspace, Alt-Backspace and Ctrl-Shift-K delete a word or the line in Modern, and Borland keeps what they did",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_backspace_deletes_the_word_to_the_left_in_modern",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-14",
+   "requirement": "Ctrl-Delete, Ctrl-Backspace, Alt-Backspace and Ctrl-Shift-K delete a word or the line in Modern, and Borland keeps what they did",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_backspace_still_erases_one_character_in_borland",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-14",
+   "requirement": "Ctrl-Delete, Ctrl-Backspace, Alt-Backspace and Ctrl-Shift-K delete a word or the line in Modern, and Borland keeps what they did",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_alt_backspace_deletes_the_word_to_the_left_in_modern",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-14",
+   "requirement": "Ctrl-Delete, Ctrl-Backspace, Alt-Backspace and Ctrl-Shift-K delete a word or the line in Modern, and Borland keeps what they did",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_alt_backspace_still_undoes_in_borland",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-14",
+   "requirement": "Ctrl-Delete, Ctrl-Backspace, Alt-Backspace and Ctrl-Shift-K delete a word or the line in Modern, and Borland keeps what they did",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_shift_k_deletes_the_line_in_modern",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Ctrl-K Ctrl-K and Ctrl-K Ctrl-W are chords in Modern and the letter commands in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_k_ctrl_k_deletes_to_the_end_of_the_row_in_modern",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Ctrl-K Ctrl-K and Ctrl-K Ctrl-W are chords in Modern and the letter commands in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_k_ctrl_k_deletes_nothing_in_borland",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Ctrl-K Ctrl-K and Ctrl-K Ctrl-W are chords in Modern and the letter commands in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_k_ctrl_w_closes_every_window_in_modern",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Ctrl-K Ctrl-K and Ctrl-K Ctrl-W are chords in Modern and the letter commands in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_k_ctrl_w_does_not_close_the_window_in_borland",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-16",
+   "requirement": "Ctrl-Shift-S, Ctrl-N, Ctrl-Shift-F and Ctrl-B reach Save As, New, Grep and the project window in Modern; Ctrl-N and Ctrl-B still move the cursor in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_shift_s_opens_save_as_and_ctrl_n_a_new_window_in_modern",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-16",
+   "requirement": "Ctrl-Shift-S, Ctrl-N, Ctrl-Shift-F and Ctrl-B reach Save As, New, Grep and the project window in Modern; Ctrl-N and Ctrl-B still move the cursor in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_shift_f_opens_grep_in_modern",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-16",
+   "requirement": "Ctrl-Shift-S, Ctrl-N, Ctrl-Shift-F and Ctrl-B reach Save As, New, Grep and the project window in Modern; Ctrl-N and Ctrl-B still move the cursor in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_n_and_ctrl_b_still_move_the_cursor_in_borland",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-16",
+   "requirement": "Ctrl-Shift-S, Ctrl-N, Ctrl-Shift-F and Ctrl-B reach Save As, New, Grep and the project window in Modern; Ctrl-N and Ctrl-B still move the cursor in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_b_shows_the_project_window_in_modern",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-17",
+   "requirement": "Ctrl-] and Ctrl-[ indent and unindent the selection in Modern and do nothing in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_bracket_indents_and_unindents_the_selection_in_modern",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-17",
+   "requirement": "Ctrl-] and Ctrl-[ indent and unindent the selection in Modern and do nothing in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_bracket_does_nothing_in_borland",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-18",
+   "requirement": "Shift-F3 finds the match before the last one in Modern and F3 then goes on forward",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_shift_f3_finds_the_match_before_the_last_one_in_modern",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-18",
+   "requirement": "Shift-F3 finds the match before the last one in Modern and F3 then goes on forward",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_f3_after_shift_f3_goes_on_forward_in_modern",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-19",
+   "requirement": "Ctrl-` shows the User Screen and the legacy NUL byte is Ctrl-Space, completion in Modern and no text in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_ctrl_backquote_shows_the_user_screen_as_alt_f5_does_in_modern",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-19",
+   "requirement": "Ctrl-` shows the User Screen and the legacy NUL byte is Ctrl-Space, completion in Modern and no text in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_the_nul_byte_is_ctrl_space_and_asks_for_completion_in_modern",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-19",
+   "requirement": "Ctrl-` shows the User Screen and the legacy NUL byte is Ctrl-Space, completion in Modern and no text in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_the_nul_byte_types_nothing_in_borland",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-20",
+   "requirement": "The cursor block moves as it did in both key styles, now from the key table",
+   "layer": "ncurses",
+   "test": "tests/test_modern_keys.py::test_the_cursor_block_moves_as_before_in_both_styles",
+   "status": "covered"
   },
   {
    "id": "SC-menus-01",

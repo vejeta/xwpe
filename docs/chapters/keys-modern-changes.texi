@@ -16,8 +16,11 @@
 @item @kbd{F5} @tab Toggle breakpoint @tab Run/Continue
 @item @kbd{Ctrl-F5} @tab Make watch @tab Run
 @item @kbd{Ctrl-O} @tab Editing commands @tab File manager
+@item @kbd{Ctrl-Del} @tab Delete block @tab Delete word right
+@item @kbd{Alt-Backspace} @tab Undo @tab Delete word left
 @item @kbd{Ctrl-R} @tab Redo @tab Replace
 @item @kbd{Alt-F2} @tab Save @tab Size/Move
+@item @kbd{Shift-F3} @tab Replace @tab Find previous
 @end multitable
 
 @subsection Keys that do nothing now
@@ -29,6 +32,6 @@
 @item @kbd{Shift-F4} @tab Cascade @tab its menu entry
 @item @kbd{Shift-F6} @tab Zoom @tab its menu entry
 @item @kbd{Ctrl-F3} @tab Show stack @tab its menu entry
+@item @kbd{Alt-Shift-Backspace} @tab Redo @tab its menu entry
 @item @kbd{Alt-F3} @tab Find @tab its menu entry
-@item @kbd{Shift-F3} @tab Replace @tab its menu entry
 @end multitable

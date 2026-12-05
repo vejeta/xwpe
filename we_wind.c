@@ -2631,42 +2631,44 @@ int e_size_move(FENSTER *f)
 {
  int xa = f->a.x, ya = f->a.y, xe = f->e.x, ye = f->e.y;
  int c = 0, xmin = 26, ymin = 3;
+ int style = wpe_binding_style(f->ed->edopt);
+ int action;
 
  e_ed_rahmen(f, 0);
  if (f->dtmd == DTMD_FILEDROPDOWN)
   xmin = 15;
  else if (!DTMD_ISTEXT(f->dtmd))
   ymin = 9;
- while ((c = wpe_paint_modal_getch()) != WPE_ESC && c != WPE_CR)
+ for (;;)
  {
-  switch (c)
+  c = wpe_paint_modal_getch();
+  action = wpe_binding_action(c, style, WPE_CTX_MOVE_MODE);
+  if (action == WPE_ACT_MOVE_ACCEPT || action == WPE_ACT_MOVE_CANCEL)
+   break;
+  switch (action)
   {
-   case CLE:
+   case WPE_ACT_MOVE_LEFT:
     if (xa > 0) {  xa--; xe--;  }
     break;
-   case CRI:
+   case WPE_ACT_MOVE_RIGHT:
     if (xe < MAXSCOL-1) {  xa++; xe++;  }
     break;
-   case CUP:
+   case WPE_ACT_MOVE_UP:
     if (ya > 1) {  ya--; ye--;  }
     break;
-   case CDO:
+   case WPE_ACT_MOVE_DOWN:
     if (ye < MAXSLNS-2) {  ya++; ye++;  }
     break;
-   case SCLE:
-   case CCLE:
+   case WPE_ACT_NARROW_WINDOW:
     if ((xe - xa) > xmin) xe--;
     break;
-   case SCRI:
-   case CCRI:
+   case WPE_ACT_WIDEN_WINDOW:
     if (xe < MAXSCOL-1) xe++;
     break;
-   case SCUP:
-   case BUP:
+   case WPE_ACT_SHORTEN_WINDOW:
     if ((ye - ya) > ymin) ye--;
     break;
-   case SCDO:
-   case BDO:
+   case WPE_ACT_LENGTHEN_WINDOW:
     if (ye < MAXSLNS-2) ye++;
     break;
   }
