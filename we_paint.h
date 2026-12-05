@@ -67,6 +67,11 @@ typedef struct
     Every content flush of the editor (e_refresh) goes through the owner
     and ends here. */
  int  (*flush)(void);
+ /* The key reader of a list window (the project list, the window list): a
+    window of its own that reads the style's window and program keys.  A list
+    that belongs to a box (the field history dropdown) reads as the box does.
+    NULL where the display has none; the box's reader then serves. */
+ int  (*read_window_key)(void);
 } WpePaintDesk;
 
 /* How a loop that owns the screen without a box reads. */
@@ -119,6 +124,7 @@ void wpe_paint_modal_enter(const char *what);
 void wpe_paint_modal_leave(void);
 int  wpe_paint_modal_depth(void);
 int  wpe_paint_modal_getch(void);
+int  wpe_paint_window_getch(void);
 int  wpe_paint_letter_getch(void);
 int  wpe_paint_ask_settle(WpeAsk *ask);
 void wpe_paint_ask_again(WpeAsk *ask);

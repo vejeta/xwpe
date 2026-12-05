@@ -240,6 +240,23 @@ int e_fl_sel_len(FLWND *fw)
  */
 #define WPE_TYPEAHEAD_MAX WPE_PATH_MAX
 
+/**
+ * e_file_window_key - Read the next key of a list.
+ * @fw: the list.
+ *
+ * What the user gets: a list that is a window of its own (the project list,
+ * the window list) answers the style's window keys (in the Modern style
+ * Ctrl-Space completes, and says why when the list holds no text).  A list
+ * that belongs to a box (a panel of the File Manager, the history dropdown
+ * of a field) reads its keys as the box does.
+ * Return: the key, or a mouse code below zero.
+ */
+static int e_file_window_key(FLWND *fw)
+{
+   if(fw->f->dtmd == DTMD_DATA) return(wpe_paint_window_getch());
+   return(wpe_paint_modal_getch());
+}
+
 int e_file_window(int sw, FLWND *fw, int ft, int fz)
 {
    int i, c, nsu = 0;
@@ -261,9 +278,9 @@ int e_file_window(int sw, FLWND *fw, int ft, int fz)
    while (1)
    {  e_pr_file_window(fw, 1, 1, ft, fz, 0);
 #if  MOUSE
-      if((c = wpe_paint_modal_getch()) < 0) c = fl_wnd_mouse(sw, c, fw);
+      if((c = e_file_window_key(fw)) < 0) c = fl_wnd_mouse(sw, c, fw);
 #else
-      c = wpe_paint_modal_getch();
+      c = e_file_window_key(fw);
 #endif
       /* Empty list: there is nothing to navigate, but still hand the key
          back so commands like Add (AltA) work on a new, empty project. */

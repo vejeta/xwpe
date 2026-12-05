@@ -329,3 +329,36 @@ def test_x11_a_chat_turn_leaves_a_file_named_ai_to_its_user(xwpe):
     assert file_text(user_file(xwpe, "AI")) == "X" + USER_NOTES, \
         "the transcript was written into, or the save refused for, the user's file named AI"
     assert file_text(xwpe.srcfile) == DEFAULT_SOURCE
+
+
+# --- the Modern style's Ctrl-Space under the Project window ---------------
+
+MODERN_TRACED = {"XWPE_KEYS": "modern", "XWPE_UI_TRACE": "ui.trace"}
+COMPLETE_REFUSAL = "say Complete needs a text window"
+
+
+def traced_lines(xwpe):
+    """What the editor wrote to its own trace so far ("" when nothing)."""
+    path = os.path.join(workdir(xwpe), MODERN_TRACED["XWPE_UI_TRACE"])
+    try:
+        with open(path) as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+@pytest.mark.parametrize("xwpe", [MODERN_TRACED], indirect=True)
+def test_x11_ctrl_space_under_the_project_window_says_why_in_modern(xwpe):
+    """Ctrl-Space is Complete in the Modern style.  The Project window holds
+    no text, so the key says so on the status row and changes nothing: the
+    editor writes the refusal to its trace, and neither file gains a key."""
+    project_folder(xwpe)
+    open_project_window(xwpe)
+    xwpe.key("ctrl+space", delay=1.0)
+    assert wait_for(lambda: COMPLETE_REFUSAL in traced_lines(xwpe),
+                    "the refusal Complete says", timeout=10.0,
+                    proc=xwpe.proc), traced_lines(xwpe)
+    assert xwpe.proc.poll() is None, "xwpe died on Ctrl-Space"
+    assert crash_reports(xwpe) == [], \
+        "xwpe wrote a crash report: %s" % crash_reports(xwpe)
+    sources_unchanged(xwpe, "Ctrl-Space changed a file")

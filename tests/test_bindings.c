@@ -877,6 +877,16 @@ static void test_modern_table(void)
 		fail("unbound Ctrl-Space gives no key", 0, "kept", "0");
 	if (wpe_binding_fold(WPE_CTRL_SPACE, WPE_STYLE_MODERN, WPE_CTX_EDIT) != WPE_CTRL_SPACE)
 		fail("Modern Ctrl-Space in the editor stays", 0, "folded", "kept");
+	/* a list window keeps what the window and program contexts bind and folds what only text binds */
+	if (wpe_binding_fold(WPE_CTRL_SPACE, WPE_STYLE_MODERN, WPE_CTX_LIST) != WPE_CTRL_SPACE ||
+	    wpe_binding_fold(WPE_CTRL_TAB, WPE_STYLE_MODERN, WPE_CTX_LIST) != WPE_CTRL_TAB ||
+	    wpe_binding_fold(WPE_CS_FIRST + 'B' - 'A', WPE_STYLE_MODERN, WPE_CTX_LIST) != WPE_CS_FIRST + 'B' - 'A')
+		fail("a list window keeps the window and program keys", 0, "folded", "kept");
+	if (wpe_binding_fold(WPE_CTRL_LBRACKET, WPE_STYLE_MODERN, WPE_CTX_LIST) != WPE_ESC ||
+	    wpe_binding_fold(WPE_CTRL_H, WPE_STYLE_MODERN, WPE_CTX_LIST) != CtrlH ||
+	    wpe_binding_fold(WPE_CTRL_BACKSPACE, WPE_STYLE_MODERN, WPE_CTX_LIST) != CtrlH ||
+	    wpe_binding_fold(WPE_CTRL_SPACE, WPE_STYLE_BORLAND, WPE_CTX_LIST) != 0)
+		fail("a list window folds what only text binds", 0, "kept", "Esc, Backspace, no key");
 	/* Ctrl-Home and Ctrl-End: the corners of the window in Borland, of the text in Modern */
 	if (wpe_binding_action(CPS1, WPE_STYLE_BORLAND, WPE_CTX_CURSOR) != WPE_ACT_WINDOW_TOP ||
 	    wpe_binding_action(CPS1, WPE_STYLE_MODERN, WPE_CTX_CURSOR) != WPE_ACT_FILE_START ||

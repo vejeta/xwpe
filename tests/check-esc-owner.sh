@@ -328,7 +328,7 @@ function finish_file(   i, line, fn, in_def, def_name, mentions, numeric,
     hold = holder[i]
     m_count[hold] += mentions + numeric
     m_numeric[hold] += numeric
-    if (line ~ /(e_getch|wpe_paint_ask_key|wpe_paint_modal_getch|WpeGetch|wpe_field_take)[ \t]*\(/)
+    if (line ~ /(e_getch|wpe_paint_ask_key|wpe_paint_modal_getch|wpe_paint_window_getch|WpeGetch|wpe_field_take)[ \t]*\(/)
       m_reads[hold] = 1
     if (line ~ /[A-Za-z_][A-Za-z0-9_]*[ \t]*\([^;]*\)[ \t]*(==|!=)[ \t]*WPE_ESC/ ||
         line ~ /return[ \t]*\(?[ \t]*WPE_ESC/)

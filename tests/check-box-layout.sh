@@ -251,7 +251,7 @@ defined_names() {
 # The terminal's own object assigns the e_u_key_take slot, which is not a read.
 loop_reads_around() {
   grep -qx wpe_paint_loop_enter "$1" || return 0
-  for sym in wpe_paint_take_key wpe_paint_modal_enter wpe_paint_modal_getch e_u_key_take; do
+  for sym in wpe_paint_take_key wpe_paint_modal_enter wpe_paint_modal_getch wpe_paint_window_getch e_u_key_take; do
     case "$2:$sym" in we_term.o:e_u_key_take) continue ;; esac
     grep -qx "$sym" "$1" && printf '%s ' "$sym"
   done

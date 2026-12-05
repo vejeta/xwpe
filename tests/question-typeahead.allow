@@ -20,7 +20,7 @@
 
 # ---- menus, prefixes, the File Manager, pickers -----------------------------
 keeps|WpeMenuGetch|the menu bar and its dropdowns: arrows and letters
-keeps|e_file_window|the File Manager: its keys are movement and type-ahead into the name
+keeps|e_file_window_key|the File Manager: its keys are movement and type-ahead into the name
 keeps|e_ai_pick|the assistant's pickers (models, scopes): the Down typed before one opens moves it
 keeps|ai_mp_run|the model picker
 keeps|e_dif_colors|a colour picker

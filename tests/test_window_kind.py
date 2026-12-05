@@ -810,6 +810,176 @@ def test_a_modern_single_key_under_a_window_without_text_says_why(
         assert (tmp_path / MAIN_C).read_text() == SOURCE
 
 
+# --- the Modern style's keys of its own in a list window ------------------
+# A terminal with a keyboard protocol reports these apart from the legacy key
+# they stand for (modifyOtherKeys, "27;modifiers;code~").
+
+CTRL_SHIFT_O = "\x1b[27;6;79~"   # Modern: Outline (and Ctrl-O is the File Manager)
+CTRL_SHIFT_I = "\x1b[27;6;73~"   # Modern: Format
+CTRL_SHIFT_B = "\x1b[27;6;66~"   # Modern: Make
+CTRL_TAB = "\x1b[27;5;9~"        # Modern: the next window
+CTRL_LBRACKET = "\x1b[27;5;91~"  # Esc, where the style binds nothing else
+F6 = "\033[17~"                  # the next window
+
+LIST_LSP_KEYS = [
+    pytest.param(CTRL_SHIFT_O, "Outline", id="Ctrl-Shift-O-outline"),
+    pytest.param(CTRL_SHIFT_I, "Format", id="Ctrl-Shift-I-format"),
+]
+
+
+@pytest.mark.parametrize("opener,on_top", [
+    pytest.param(open_project_window, project_window_on_top, id="project"),
+    pytest.param(open_window_list, window_list_on_top, id="window-list"),
+])
+@pytest.mark.parametrize("key,action", LIST_LSP_KEYS)
+def test_a_modern_language_key_in_a_list_window_says_why_and_opens_no_box(
+        tmp_path, key, action, opener, on_top):
+    """Ctrl-Shift-O is Outline and Ctrl-Shift-I is Format in the Modern style.
+    A list window holds no text, so each says its own sentence on the status
+    row and changes nothing.  Read as the box key it stands for, Ctrl-Shift-O
+    was Ctrl-O and opened the File Manager over the list."""
+    project_folder(tmp_path)
+    with session_in(tmp_path, env_extra=dict(MODERN)) as w:
+        opener(w)
+        w.key(key, delay=0.8)
+        if on_top is project_window_on_top:
+            assert wait_screen(w, needs_text(action), tmo=KEY_WAIT_S), \
+                screen_text(w)
+            assert refusal_on_the_status_row(w, action), screen_text(w)
+        assert on_top(w), screen_text(w)
+        assert not file_manager_on_top(w), screen_text(w)
+        assert w.alive(), "the editor died on %s" % action
+    project_files_unchanged(tmp_path, "%s changed a file" % action)
+
+
+def test_ctrl_shift_b_in_the_project_window_runs_make_in_modern(tmp_path):
+    """Ctrl-Shift-B is Make in the Modern style, in the Project window as
+    anywhere: the project builds and its program is left in the folder."""
+    require("gcc")
+    project_folder(tmp_path)
+    with session_in(tmp_path, env_extra=dict(MODERN)) as w:
+        open_project_window(w)
+        w.key(CTRL_SHIFT_B, delay=0.6)
+        assert wait_until(w, lambda: (tmp_path / "demo").exists(),
+                          tmo=BUILD_WAIT_S, what="the project's program"), \
+            screen_text(w)
+        assert w.alive(), "the editor died on Ctrl-Shift-B"
+
+
+@pytest.mark.parametrize("key", [
+    pytest.param(CTRL_TAB, id="Ctrl-Tab"),
+    pytest.param(F6, id="F6"),
+])
+def test_ctrl_tab_in_the_window_list_goes_to_the_next_window_as_f6_does(
+        tmp_path, key):
+    """Ctrl-Tab is the next window in the Modern style, so in the window list
+    it leaves the list the way F6 does."""
+    with session_in(tmp_path, env_extra=dict(MODERN)) as w:
+        open_window_list(w)
+        w.key(key, delay=0.8)
+        assert wait_until(w, lambda: not window_list_on_top(w),
+                          tmo=KEY_WAIT_S, what="the window list left"), \
+            screen_text(w)
+        assert w.alive(), "the editor died on the key"
+
+
+@pytest.mark.parametrize("opener,on_top", [
+    pytest.param(open_project_window, project_window_on_top, id="project"),
+    pytest.param(open_window_list, window_list_on_top, id="window-list"),
+])
+def test_ctrl_left_bracket_closes_a_list_window_in_modern(tmp_path, opener, on_top):
+    """Ctrl-[ does what Esc does where the style binds nothing else to it.
+    Only text can be unindented, so in a list window it closes the list."""
+    project_folder(tmp_path)
+    with session_in(tmp_path, env_extra=dict(MODERN)) as w:
+        opener(w)
+        w.key(CTRL_LBRACKET, delay=0.8)
+        assert wait_until(w, lambda: not on_top(w), tmo=KEY_WAIT_S,
+                          what="the list closed by Ctrl-["), screen_text(w)
+        assert w.alive(), "the editor died on Ctrl-["
+
+
+CURSOR_DOWN = "\033[B"
+CLOSE_MARK = "✕"     # the close box a frame carries
+
+
+def history_dropdown_open(w):
+    """The File Manager's frame and the dropdown's frame each carry a close
+    box, so two of them are on screen while the dropdown is up."""
+    return screen_text(w).count(CLOSE_MARK) == 2
+
+
+def history_dropdown_open_in_find(w):
+    """The remembered searches are listed in a frame of their own."""
+    text = screen_text(w)
+    return "x abz" in text and "x abd" in text and "x aaa" in text
+
+
+def test_ctrl_left_bracket_closes_the_field_history_dropdown_in_modern(tmp_path):
+    """Ctrl-[ closes the history dropdown of the File Manager's Name field,
+    and the File Manager stays."""
+    project_folder(tmp_path)
+    with session_in(tmp_path, env_extra=dict(MODERN)) as w:
+        open_file_manager_modern(w)
+        w.key(CURSOR_DOWN, delay=0.8)
+        assert wait_until(w, lambda: history_dropdown_open(w), tmo=KEY_WAIT_S,
+                          what="the history dropdown"), screen_text(w)
+        w.key(CTRL_LBRACKET, delay=0.8)
+        assert wait_until(w, lambda: not history_dropdown_open(w),
+                          tmo=KEY_WAIT_S, what="the dropdown closed"), \
+            screen_text(w)
+        assert file_manager_on_top(w), screen_text(w)
+        assert w.alive(), "the editor died on Ctrl-["
+
+
+CTRL_F = "\x06"           # Modern: Find
+FIND_FIELD_LABEL = "Text to Find:"
+
+
+def find_field(w):
+    """The text of the Find dialog's Text to Find field."""
+    for row in w.display(drain=0):
+        if FIND_FIELD_LABEL in row:
+            words = row.split(FIND_FIELD_LABEL, 1)[1].split()
+            return words[0] if words else ""
+    return ""
+
+
+def remember_search(w, text):
+    """Search for @text, so the Find field's history holds it; the "not
+    found" box is dismissed."""
+    w.key(CTRL_F, delay=0.8)
+    w.key(text, ENTER, delay=0.8)
+    w.key(ENTER, delay=0.6)
+
+
+def test_ctrl_space_in_the_field_history_dropdown_keeps_the_type_ahead(tmp_path):
+    """The history dropdown of a field belongs to its dialog, so it reads a
+    key as the dialog does: Ctrl-Space is no key there and what was typed to
+    find a name stays.  A list window of its own reads Ctrl-Space as the
+    Complete key, which would start the search over.
+
+    The Find field's history lists aaa, abd and abz (the newest search first)
+    and the field reads aaa.  Typing ab, Ctrl-Space and c keeps the search
+    "abc", whose first match is abd; if Ctrl-Space started it over, the
+    search would be "c" and pick the last name, abz."""
+    project_folder(tmp_path)
+    with session_in(tmp_path, env_extra=dict(MODERN)) as w:
+        remember_search(w, "abz")
+        remember_search(w, "abd")
+        remember_search(w, "aaa")
+        w.key(CTRL_F, delay=0.8)
+        w.key(CURSOR_DOWN, delay=0.8)
+        assert wait_until(w, lambda: history_dropdown_open_in_find(w),
+                          tmo=KEY_WAIT_S, what="the history dropdown"), \
+            screen_text(w)
+        w.key("ab", CTRL_SPACE, "c", ENTER, delay=0.8)
+        assert wait_until(w, lambda: not history_dropdown_open_in_find(w),
+                          tmo=KEY_WAIT_S, what="the text picked"), \
+            screen_text(w)
+        assert find_field(w) == "abd", screen_text(w)
+
+
 # --- a typed character that shares a notice's number --------------------
 
 TYPED_TOP_CHANGED = "\u07d8"     # U+07D8: the number of the top-window notice

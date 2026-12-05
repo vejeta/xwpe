@@ -91,7 +91,7 @@ OWNER=we_paint.c
 OWNER_HEADER=we_paint.h
 DESK_ENTRY_FILE=we_edit.c
 DESK_ENTRY=e_paint_settle_and_drop
-READERS='wpe_paint_modal_getch wpe_paint_letter_getch wpe_paint_box_key e_opt_getch e_opt_read_key'
+READERS='wpe_paint_modal_getch wpe_paint_window_getch wpe_paint_letter_getch wpe_paint_box_key e_opt_getch e_opt_read_key'
 
 . "$(dirname "$0")/workdir.sh"
 work_dir question-typeahead $BAD
@@ -395,6 +395,7 @@ else
     cat "$WORK/real.out" >> "$WORK/problems"
   fi
   canary A we_ai_ui.c 'static int planted_reader(void)\n{\n return wpe_paint_modal_getch();\n}'
+  canary A we_ai_ui.c 'static int planted_window_reader(void)\n{\n return wpe_paint_window_getch();\n}'
   canary A we_ai_ui.c 'static int planted_box_key(void)\n{\n return wpe_paint_box_key(0);\n}'
   canary A we_opt.c 'static int planted_dialog_key(void)\n{\n return e_opt_getch();\n}'
   canary B we_ai_ui.c 'static int planted_yes_no(WpeAsk *ask)\n{\n int c = ask ? e_prefix_read_letter(0) : wpe_paint_take_key(0);\n return c;\n}'

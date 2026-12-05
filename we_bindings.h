@@ -40,7 +40,8 @@ typedef enum {
  WPE_CTX_PREFIX_AI,     /* the letter after Alt-G: the assistant */
  WPE_CTX_WATCHES,       /* the Watches window's own keys */
  WPE_CTX_HELP,          /* the Help viewer's page keys */
- WPE_CTX_LIST,          /* the file manager's list windows: the key that closes one */
+ WPE_CTX_LIST,          /* a list window (Project, Window list): the key that closes one,
+                           and the fold its keys are read with */
  WPE_CTX_DIALOG_MOVE,   /* a dialog or drop-down: the key that starts the move mode */
  WPE_CTX_CURSOR,        /* the control letters that move the cursor or delete a word, a line */
  WPE_CTX_BOX,           /* a dialog, menu or message box: binds no key, so every distinct key folds */
@@ -347,7 +348,10 @@ int wpe_binding_window_number(int code);
  * (Ctrl-letter).  The display decoders return the distinct code; the editor
  * folds it once, where it takes a key, so a dialog, a menu and the file
  * manager read the same code as the editor.  Ctrl-Alt-letter and the Ctrl
- * punctuation codes have no legacy form and pass through.
+ * punctuation codes have no legacy form and pass through.  A window that
+ * reads text keys (WPE_CTX_EDIT) keeps what the editing contexts bind; a list
+ * window (WPE_CTX_LIST) keeps only what the window, program, debug and list
+ * contexts bind, so Ctrl-[ is Esc there and Ctrl-H is Backspace.
  * Return: the code the readers see.
  */
 int wpe_binding_fold(int code, int style, int context);

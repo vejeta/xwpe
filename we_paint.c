@@ -326,6 +326,8 @@ int wpe_paint_modal_depth(void)
  return paint_depth;
 }
 
+static int paint_modal_read(int (*desk_key)(void));
+
 /**
  * wpe_paint_modal_getch - Read one key for a box that is on the screen.
  *
@@ -344,13 +346,43 @@ int wpe_paint_modal_depth(void)
  */
 int wpe_paint_modal_getch(void)
 {
+ return paint_modal_read(paint_desk_known ? paint_desk.read_key : NULL);
+}
+
+/**
+ * wpe_paint_window_getch - Read one key for a list window that is on the
+ * screen.
+ *
+ * What the user gets: the project list answers the window keys of the style
+ * (Ctrl-Space completes, Ctrl-Shift-I formats) as an editor window does,
+ * where a box's field gives such a key no meaning.  The wait is the same as
+ * a box's, so output and replies still wait behind it.
+ * Return: the key, or 0 for a notice that was thrown away.
+ */
+int wpe_paint_window_getch(void)
+{
+ int (*desk_key)(void) = NULL;
+
+ if (paint_desk_known)
+  desk_key = paint_desk.read_window_key ? paint_desk.read_window_key
+                                        : paint_desk.read_key;
+ return paint_modal_read(desk_key);
+}
+
+/**
+ * paint_modal_read - The wait both readers share: one key through the
+ * desk's reader, with the screen's owner holding output back for the wait.
+ * @desk_key: the desk's reader for this kind of key, or NULL for none.
+ */
+static int paint_modal_read(int (*desk_key)(void))
+{
  unsigned long top_before = wpe_paint_top_count();
  int c = 0;
 
  wpe_paint_loop_check_read();
  wpe_paint_depth_up("a key read by a box", PAINT_SLOT_READ);
- if (paint_desk_known && paint_desk.read_key)
-  c = paint_desk.read_key();
+ if (desk_key)
+  c = desk_key();
  wpe_paint_modal_leave();
  if (wpe_paint_top_count() != top_before)
   wpe_paint_trace("a box's key read saw the window on top change");

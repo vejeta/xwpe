@@ -565,20 +565,40 @@ static int wpe_legacy_key(int code)
  return(code);
 }
 
+/** Does any of the @n contexts in @contexts bind @code? */
+static int wpe_bound_in_any(int code, int style, const int *contexts, size_t n)
+{
+ size_t i;
+ int bound = 0;
+
+ wpe_trace_paused++;
+ for (i = 0; i < n && !bound; i++)
+  bound = wpe_binding_action(code, style, contexts[i]) != WPE_ACT_NONE;
+ wpe_trace_paused--;
+ return(bound);
+}
+
 /** Does any of the contexts an editor window reads bind @code? */
 static int wpe_bound_in_editor(int code, int style)
 {
  static const int contexts[] = {
   WPE_CTX_WINDOW, WPE_CTX_PROGRAM, WPE_CTX_DEBUG, WPE_CTX_EDIT, WPE_CTX_CURSOR
  };
- size_t i;
- int bound = 0;
 
- wpe_trace_paused++;
- for (i = 0; i < sizeof(contexts) / sizeof(contexts[0]) && !bound; i++)
-  bound = wpe_binding_action(code, style, contexts[i]) != WPE_ACT_NONE;
- wpe_trace_paused--;
- return(bound);
+ return(wpe_bound_in_any(code, style, contexts,
+                         sizeof(contexts) / sizeof(contexts[0])));
+}
+
+/** Does any of the contexts a list window reads bind @code?  A list holds no
+    text, so the editing contexts (EDIT, CURSOR) are not among them. */
+static int wpe_bound_in_list_window(int code, int style)
+{
+ static const int contexts[] = {
+  WPE_CTX_WINDOW, WPE_CTX_PROGRAM, WPE_CTX_DEBUG, WPE_CTX_LIST
+ };
+
+ return(wpe_bound_in_any(code, style, contexts,
+                         sizeof(contexts) / sizeof(contexts[0])));
 }
 
 int wpe_binding_fold(int code, int style, int context)
@@ -587,6 +607,8 @@ int wpe_binding_fold(int code, int style, int context)
 
  if (context == WPE_CTX_EDIT) {
   bound = wpe_bound_in_editor(code, style);
+ } else if (context == WPE_CTX_LIST) {
+  bound = wpe_bound_in_list_window(code, style);
  } else {
   wpe_trace_paused++;
   bound = wpe_binding_action(code, style, context) != WPE_ACT_NONE;
