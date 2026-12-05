@@ -1915,9 +1915,10 @@ class Owner:
 
     def entries_since(self, pids):
         """The owned processes that are not in pids (a set taken from
-        ledger.pids() before a row): what the row started."""
+        ledger.pids() before a row): what the row started, except what the
+        session holds (hold_for_session)."""
         return [owned for owned in self.ledger.entries()
-                if owned.pid not in pids]
+                if owned.pid not in pids and not owned.session_held]
 
     def end_since(self, pids):
         """End every process the row started since pids was taken, and error
@@ -2575,6 +2576,9 @@ class OwnedProcess:
         # judge_service_exit), and the X server it dies with, if any.
         self.service_judged = False
         self.service_server = None
+        # True for a service that lives as long as the session, not the row
+        # (see hold_for_session).
+        self.session_held = False
         self.exit_declared = False
         self.exit_code_declared = None
         self.crash_declared = None
@@ -2620,6 +2624,16 @@ class OwnedProcess:
         the service dies with it by design and is not judged."""
         self.service_judged = True
         self.service_server = server
+
+    def hold_for_session(self):
+        """Mark this process as one the session keeps across rows (the
+        display cycle's X server and window manager).
+
+        The row that happens to start it, because it found the one before
+        dead, must not end it with its own processes: the rows after it
+        would find a dead server again and every one would error.  The
+        owner ends it when the session ends."""
+        self.session_held = True
 
     def expect_crash(self, sig):
         """Declare that this editor is made to die of the signal sig.

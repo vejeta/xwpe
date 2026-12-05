@@ -552,7 +552,15 @@ class DisplayState:
         self.wm = None
         self.last_label = None
         self._named_dead = False
+        self._loss_expected = False
         self._start_servers()
+
+    def expect_server_loss(self):
+        """Declare that the row now running ends the session's X server on
+        purpose.  The end of that row does not name the loss as an error and
+        the next row, which finds a new server, is not blamed for it: it is
+        how a row about a lost session proves the rows after it run clean."""
+        self._loss_expected = True
 
     # -- the servers ----------------------------------------------------
 
@@ -562,6 +570,7 @@ class DisplayState:
         self.x_display = owner_api.start_x_server(
             self.owner, self.request, self.log_dir, noreset=True)
         self.x_display.server.judge_service_exit()
+        self.x_display.server.hold_for_session()
         self._start_window_manager()
 
     def _start_window_manager(self):
@@ -571,6 +580,7 @@ class DisplayState:
         self.wm = self.start_wm(self.owner, self.request, self.x_display,
                                 self.log_dir)
         self.wm.judge_service_exit(server=self.x_display.server)
+        self.wm.hold_for_session()
 
     def _dead_services(self):
         """The (name, process) pairs among server and window manager that
@@ -617,8 +627,11 @@ class DisplayState:
 
         Used by the fixture of each graphical suite, so a row never writes
         it: the row starts from a proven display and a row that leaves
-        something behind is the row named.  A failure of the body is not
-        replaced by what the end finds; those are written to the note file."""
+        something behind is the row named.  What the end finds is raised
+        when the body did not fail; when it did, it is written to the note
+        file.  A pytest fixture's teardown never sees the body's exception,
+        so a row whose body failed there gets both its failure and the
+        errors of the end, on the same row."""
         label = label or request.node.nodeid
         entry = RowDisplay(label, None, None, None, None)
         try:
@@ -726,6 +739,8 @@ class DisplayState:
         compositor = entry.wayland.compositor
         if compositor.ended:
             return []
+        if self._loss_expected:
+            compositor.service_judged = False     # it died with its server
         leaks, error = compositor.end_and_judge()
         found = [] if error is None else [self._named_for(entry, error)]
         if leaks:
@@ -766,10 +781,12 @@ class DisplayState:
         row that did it."""
         found = []
         for name, owned in self._dead_services():
-            found.append(self._death_error(name, owned,
-                                           "during %s" % entry.label))
+            if not self._loss_expected:
+                found.append(self._death_error(name, owned,
+                                               "during %s" % entry.label))
             owned.service_judged = False
             self._named_dead = True
+        self._loss_expected = False
         return found
 
     def _judge_input(self, entry):

@@ -32,6 +32,12 @@ whitelisted environment and only this suite's display and socket, each wait
 is for an event, and an editor a failed row leaves behind is ended and
 reported as an error of that row.  A row asks for the display by
 display_name(), never by a constant.
+
+What a row starts from is owned by tests/display_state.py: the X server
+stays for the session, and weston is born with each row and ended with it,
+so nothing inside the compositor (its output size, its pointer mapping, its
+keyboard state) is ever inherited from the row before.  Every synthetic key
+and pointer event of the session helpers goes through the owner's door.
 """
 import contextlib
 import os
@@ -50,6 +56,8 @@ import host_tools  # noqa: E402
 import procinfo  # noqa: E402
 from gui_owner import gui_owner, wait_for  # noqa: E402,F401  (the fixture)
 from gui_owner import PreviousRowLeft  # noqa: E402,F401  (rows import it from here)
+import display_state  # noqa: E402
+from display_state import DisplayState, Door, OWNED_VERBS  # noqa: E402
 
 REQUIRED_BINS = ["Xvfb", "xdotool", "weston"]
 # The tools the layer cannot use, each with its reason (the machine has none,
@@ -131,6 +139,11 @@ def _sleep(seconds):
 # row that last started an editor: served by the xserver fixture once the
 # servers are up, and by serve_display() alone.
 _SERVED = {"display": None, "row": None}
+
+# The door of the row's cycle, by the compositor the cycle started for the
+# row.  A row that serves a compositor of its own (it ends its weston itself)
+# has none, and gets a door of its own in _door_of.
+_ROW_DOORS = {}
 
 
 @contextlib.contextmanager
@@ -215,8 +228,26 @@ def _run_tool(argv):
     return owner_api.run_tool(argv, TOOL_S, display=_served_display())
 
 
+def _only_the_door_sends(args):
+    """True for a call the door's own refusals must judge: a verb that is
+    not one only a Door method sends, and without the modifier reset.  What
+    is left (a press, a release, a resize, the reset) is still sent here
+    until the rows that use them move onto the door, and each of those rows
+    is counted by the display-state rules."""
+    return (args[0] not in OWNED_VERBS
+            and display_state.RESET_MODIFIERS not in args)
+
+
 def _xdo(*args):
-    """One xdotool call against this run's display."""
+    """One xdotool call against this run's display.
+
+    A click sent to the window (it aborts the compositor) and the other
+    refusals of the door apply to every call that is not one of the owned
+    verbs, so a row cannot get around them through this helper."""
+    if _only_the_door_sends(args):
+        door = _door_of(owner_api.current(), _served_display())
+        door.tool(args[0], *args[1:])
+        return
     _run_tool(["xdotool", *args])
 
 
@@ -312,7 +343,7 @@ class WaylandSession(procinfo.ChildAsker):
     process is alive).  ``exec_path`` is the PATH the editor was started
     with."""
 
-    def __init__(self, proc, env, wid, dump, owned=None):
+    def __init__(self, proc, env, wid, dump, owned=None, door=None):
         self.proc = proc
         self.env = env
         if env is not None:
@@ -320,6 +351,7 @@ class WaylandSession(procinfo.ChildAsker):
         self.wid = wid          # the weston X11 window (xdotool target)
         self.dump = dump        # XWPE_WL_DUMP path (continuously refreshed PPM)
         self.owned = owned      # the owner's record of the editor
+        self.door = door        # the one sender of synthetic input
 
     def _note_children(self):
         """Tell the owner what the editor has started so far.
@@ -339,11 +371,11 @@ class WaylandSession(procinfo.ChildAsker):
             self.owned.reap_zombies()
 
     def _key(self, k):
-        _xdo("key", "--window", self.wid, "--clearmodifiers", _to_keycodes(k))
+        self.door.key(_to_keycodes(k), window=self.wid)
 
     def focus(self):
-        _xdo("windowfocus", self.wid)
-        _xdo("windowactivate", self.wid)
+        self.door.focus(self.wid)
+        self.door.tool("windowactivate", self.wid)
         _sleep(0.3)
 
     def key(self, *keys, delay=0.5):
@@ -355,7 +387,7 @@ class WaylandSession(procinfo.ChildAsker):
 
     def type(self, text, delay=0.4):
         self._note_children()
-        _xdo("type", "--window", self.wid, "--clearmodifiers", text)
+        self.door.type(text, window=self.wid)
         wait_frame_quiet(self.dump, floor=delay)
         return self
 
@@ -364,8 +396,7 @@ class WaylandSession(procinfo.ChildAsker):
         editor's own word (gui_owner.seed_text): xdotool's own pause between
         two keys is the only one."""
         self._note_children()
-        _xdo("type", "--window", self.wid, "--clearmodifiers",
-             "--delay", TYPE_NOW_DELAY_MS, text)
+        self.door.type(text, window=self.wid, delay_ms=TYPE_NOW_DELAY_MS)
 
     def key_now(self, key):
         """Send one key with no settle after it (see type_now)."""
@@ -377,18 +408,23 @@ class WaylandSession(procinfo.ChildAsker):
         names a modifier key (an xdotool key name such as "alt") kept down
         for the click, so a test can drive Alt-click."""
         self._note_children()
-        _xdo("mousemove", "--window", self.wid, str(px), str(py))
+        self.door.pointer(px, py, window=self.wid)
         _sleep(0.15)
-        _xdo("mousemove", "--window", self.wid, str(px + 1), str(py))  # real motion
+        self.door.pointer(px + 1, py, window=self.wid)  # real motion
         _sleep(0.1)
         if hold:
-            _xdo("keydown", hold)
-            _sleep(0.1)
-        _xdo("click", str(button))
-        if hold:
-            _xdo("keyup", hold)
+            self._click_holding(hold, button)
+        else:
+            self.door.click(button)
         wait_frame_quiet(self.dump, floor=delay)
         return self
+
+    def _click_holding(self, modifier, button):
+        """Click @button with @modifier held down for the click and let go
+        of it afterwards, also when the click fails."""
+        with self.door.held_key(modifier):
+            _sleep(0.1)
+            self.door.click(button)
 
     def drag(self, x1, y1, x2, y2, steps=12, delay=0.6):
         """Press button 1 at (x1,y1), move to (x2,y2) over `steps`, release.
@@ -397,28 +433,31 @@ class WaylandSession(procinfo.ChildAsker):
         motion* -> RELEASE) so the scrollbar-thumb drag (e_scroll_drag_v/h)
         runs end to end -- the mirror of the X11 suite's drag()."""
         self._note_children()
-        _xdo("mousemove", "--window", self.wid, str(x1), str(y1))
+        self.door.pointer(x1, y1, window=self.wid)
         _sleep(0.15)
-        _xdo("mousedown", "1")
-        _sleep(0.1)
+        with self.door.held_button(1):
+            _sleep(0.1)
+            self._drag_moves(x1, y1, x2, y2, steps)
+            _sleep(0.1)
+        wait_frame_quiet(self.dump, floor=delay)
+        return self
+
+    def _drag_moves(self, x1, y1, x2, y2, steps):
+        """The pointer moves of a drag, in @steps equal steps from (x1,y1)
+        to (x2,y2), with the button the caller holds."""
         for i in range(1, steps + 1):
             ix = x1 + (x2 - x1) * i // steps
             iy = y1 + (y2 - y1) * i // steps
-            _xdo("mousemove", "--window", self.wid, str(ix), str(iy))
+            self.door.pointer(ix, iy, window=self.wid)
             _sleep(0.03)
-        _sleep(0.1)
-        _xdo("mouseup", "1")
-        wait_frame_quiet(self.dump, floor=delay)
-        return self
 
     def wheel(self, direction, count=3, px=512, py=300, delay=0.4):
         """Scroll the wheel `count` steps at (px,py). button 4 = up, 5 = down."""
         self._note_children()
-        _xdo("mousemove", "--window", self.wid, str(px), str(py))
+        self.door.pointer(px, py, window=self.wid)
         _sleep(0.1)
-        btn = "4" if direction == "up" else "5"
         for _ in range(count):
-            _xdo("click", btn)
+            self.door.wheel(direction)
             _sleep(0.05)
         wait_frame_quiet(self.dump, floor=delay)
         return self
@@ -476,33 +515,59 @@ class WaylandSession(procinfo.ChildAsker):
 
 
 @pytest.fixture(scope="session")
-def xserver(gui_owner, tmp_path_factory, request):
-    """Start Xvfb + weston (x11-backend) once for the whole test session.
+def x_session(gui_owner, tmp_path_factory, request):
+    """The session's display state: Xvfb, started once by the owner on a
+    display number it picked itself and kept for every row, and the cycle
+    each row runs on it (tests/display_state.py).
 
-    Both are started by the owner: the X server on a display number it
-    picked itself, weston on that display with a socket in a folder the
-    owner made.  The owner ends them, the compositor first, when the
-    session ends, so a failed start leaves nothing running and nothing of
-    another run, or of the desktop, is touched.  The compositor's reasons
-    (kiosk-shell, the x11 backend) are in owner_api.start_compositor."""
+    The owner ends the server when the session ends, so a failed start
+    leaves nothing running and nothing of another run, or of the desktop,
+    is touched.  The compositor is not started here: it is born with each
+    row (display_row)."""
     log_dir = str(tmp_path_factory.mktemp("wayland-session"))
-    x_display = owner_api.start_x_server(gui_owner, request, log_dir, SCREEN)
-    compositor = owner_api.start_compositor(gui_owner, request, x_display,
-                                            log_dir, WL_WIDTH, WL_HEIGHT)
-    with serve_display(compositor):
-        yield compositor
+    return DisplayState(gui_owner, request, log_dir, "wayland")
+
+
+@pytest.fixture
+def display_row(x_session, request):
+    """The cycle of one row: what the row starts from is proven, and what it
+    leaves is judged (RowDisplay: .wayland, .door, .window, .x_display).
+
+    The platform difference with the X11 suite: there the window xdotool
+    addresses is the editor's own and is born with the row; here it is
+    weston's output window, which would outlive the row.  So weston is the
+    row's too: its output size, pointer mapping and keyboard state cannot be
+    read from outside, so none of it is inherited.  The editor is ended
+    before this fixture ends the compositor, because the editor's fixture
+    depends on this one and so is torn down first."""
+    with x_session.row(request) as row:
+        with serve_display(row.wayland):
+            _ROW_DOORS[row.wayland] = row.door
+            try:
+                yield row
+            finally:
+                _ROW_DOORS.pop(row.wayland, None)
+
+
+@pytest.fixture
+def xserver(display_row):
+    """The row's compositor (the owner's WaylandDisplay).  A module whose
+    rows end their own weston shadows this fixture with one of its own."""
+    return display_row.wayland
+
+
+def _door_of(owner, compositor):
+    """The door of the cycle that started @compositor, or a door of its own
+    for a compositor a row started and serves itself."""
+    door = _ROW_DOORS.get(compositor)
+    if door is not None:
+        return door
+    return Door(owner, compositor.x_display, wayland=True)
 
 
 def pytest_configure(config):
     """Refuse --reruns: a row that fails under load must fail."""
     owner_api.reject_reruns(config)
-
-
-def _weston_window():
-    """The id of weston's X window (the xdotool target), or None before it
-    exists.  Under the kiosk shell it is the one window of the output."""
-    ids = _run_tool(["xdotool", "search", "--class", "weston"]).stdout.decode().split()
-    return ids[-1] if ids else None
 
 
 def _require_clean_compositor(owner):
@@ -555,30 +620,15 @@ def launch_editor(owner, workdir, request, args, extra_env=None,
 
 
 def _window_size(wid):
-    """(width, height) of weston's X window as xdotool reports it, or None."""
+    """(width, height) of weston's X window as xdotool reports it, or None.
+    Rows still import it (the X11 module test_user_screen runs here); it
+    goes with them onto the door."""
     out = _run_tool(["xdotool", "getwindowgeometry", "--shell", wid])
     values = dict(line.split("=", 1) for line in out.stdout.decode().split()
                   if "=" in line)
     if "WIDTH" not in values or "HEIGHT" not in values:
         return None
     return int(values["WIDTH"]), int(values["HEIGHT"])
-
-
-def _force_output_size():
-    """Give weston's output window the size every editor of the suite is
-    started for, and wait until the server reports it.
-
-    A resize row leaves the output at another size.  An editor commits a
-    surface of WL_WIDTH x WL_HEIGHT, and a fullscreen surface larger than
-    the output makes the compositor disconnect it with a protocol error, so
-    the next row would get an editor that dies at once.  The fixture owns
-    the output's state, not each resize row (as the X11 fixture does for its
-    window)."""
-    wid = wait_for(_weston_window, "weston's window to exist", WINDOW_S)
-    _xdo("windowsize", wid, str(WL_WIDTH), str(WL_HEIGHT))
-    wait_for(lambda: _window_size(wid) == (WL_WIDTH, WL_HEIGHT),
-             "weston's window to be %dx%d" % (WL_WIDTH, WL_HEIGHT), WINDOW_S,
-             state_fn=lambda: _window_size(wid))
 
 
 def _dump_has_stopped(dump):
@@ -703,7 +753,7 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     # (and so fully reaped it): the last frame is complete before the row
     # is over.
     request.addfinalizer(lambda: _wait_dump_stopped(dump))
-    _force_output_size()
+    door = _door_of(gui_owner, xserver)
     try:
         owned = launch_editor(gui_owner, tmp_path, request, also_args + [str(src)], param,
                               detached_from_terminal=detached,
@@ -713,11 +763,11 @@ def xwpe(xserver, gui_owner, tmp_path, request):
             os.close(pty_slave)
     # Wait for the weston X window (the xdotool target) and the first frame
     # dump, then for the first paint to settle.
-    wid = wait_for(lambda: _weston_window() if os.path.exists(dump) else None,
+    wid = wait_for(lambda: door.weston_window() if os.path.exists(dump) else None,
                    "weston's window and the first frame of the editor",
                    WINDOW_S, state_fn=owned.log_text)
     wait_frame_quiet(dump, floor=0.1)
-    session = WaylandSession(owned.proc, owned.env, wid, dump, owned)
+    session = WaylandSession(owned.proc, owned.env, wid, dump, owned, door)
     session.srcfile = str(src)
     session.gate = gate
     session.pty_master = pty_master
