@@ -429,13 +429,20 @@ class Door:
             return None
         return int(values["WIDTH"]), int(values["HEIGHT"])
 
-    def resize(self, window, width, height):
+    def resize(self, window, width, height, wait=True):
         """Give @window the size and wait until the server reports it.  With
         a button held on a compositor's output the row's pointer is marked
-        unproven (see _require_pointer)."""
+        unproven (see _require_pointer).
+
+        @wait is False for a window the window manager keeps at a size of
+        its own (the X11 suite's managed editor window): the request is still
+        sent, and the row asserts what the editor does with it, not that the
+        size took."""
         if self.wayland and self._held_buttons:
             self._resized_while_held = True
         self._run("windowsize", str(window), str(width), str(height))
+        if not wait:
+            return
         wait_for(lambda: self.geometry(window) == (width, height),
                  "window %s to be %dx%d" % (window, width, height), GEOMETRY_S,
                  state_fn=lambda: self.geometry(window))
@@ -509,6 +516,18 @@ class Door:
         if state.pointer != HOME:
             raise DisplayStateUnproven("the pointer is at %s, not at the home "
                                        "place %s" % (state.pointer, HOME))
+
+
+def door_on(display_name, wayland=False):
+    """A Door on the X display named @display_name, which this run's owner
+    started.
+
+    For a row that has no cycle door at hand (a module of the X11 suite, or a
+    helper that is given only the display's name) and still must send its
+    input through the one sender.  The owner refuses a display it did not
+    start, so a row cannot reach the user's session by this way."""
+    owner = owner_api.current()
+    return Door(owner, owner.x_display(display_name), wayland=wayland)
 
 
 # ---------------------------------------------------------------------------

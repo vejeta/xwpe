@@ -194,17 +194,19 @@ def test_a_resize_on_the_user_screen_keeps_the_next_key(xwpe):
     typed afterwards both reach the text, so the saved file starts `zq`.  A
     reader that waits on past the resize spends the `z` on closing the
     screen and the file starts `q`."""
-    from conftest import _xdo, _window_size, wait_for
+    from conftest import display_name, wait_for
+    from display_state import door_on
     sess = xwpe
     win = getattr(sess, "win", None) or getattr(sess, "wid", None)
+    door = getattr(sess, "door", None) or door_on(display_name())
     if getattr(sess, "win", None) is not None:
         # The X11 harness's window manager puts any size but full-screen
         # back at once; a window it does not manage keeps the size it is
         # given, as the user's would.
-        _xdo("set_window", "--overrideredirect", "1", win)
-        _xdo("windowunmap", "--sync", win)
-        _xdo("windowmap", "--sync", win)
-        wait_for(lambda: _window_size(win) is not None,
+        door.tool("set_window", "--overrideredirect", "1", win)
+        door.tool("windowunmap", "--sync", win)
+        door.tool("windowmap", "--sync", win)
+        wait_for(lambda: door.geometry(win) is not None,
                  "the unmanaged window to be mapped again", RESIZE_WAIT_S)
         sess.focus()
     _run_program(sess)
@@ -212,10 +214,7 @@ def test_a_resize_on_the_user_screen_keeps_the_next_key(xwpe):
     sess.key("alt+F5")
     wait_for(lambda: changed_pixels(editor, sess.screenshot()) > 3000,
              "Alt-F5 to put the program's screen up", RESIZE_WAIT_S)
-    _xdo("windowsize", win, str(RESIZE_W), str(RESIZE_H))
-    wait_for(lambda: _window_size(win) == (RESIZE_W, RESIZE_H),
-             "the window to take the size %dx%d" % (RESIZE_W, RESIZE_H),
-             RESIZE_WAIT_S, state_fn=lambda: _window_size(win))
+    door.resize(win, RESIZE_W, RESIZE_H)       # and waits for the size
     assert sess.proc.poll() is None, "xwpe died on a resize in the User Screen"
     sess.key("z")
     sess.key("q")

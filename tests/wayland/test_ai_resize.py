@@ -10,7 +10,7 @@ asserts xwpe survives with the pane present.
 import time
 import subprocess
 import pytest
-from conftest import XWPE_BIN, _xdo
+from conftest import XWPE_BIN
 
 
 def _has_ai():
@@ -39,13 +39,13 @@ def test_ai_pane_survives_resize_wayland(xwpe):
     assert xwpe.proc.poll() is None, "xwpe died opening the AI pane"
     for rep in range(2):
         for w in range(1000, 380, -16):        # shrink deep (bottom bar overflows)
-            _xdo("windowsize", xwpe.wid, str(w), str(int(w * 0.75)))
+            xwpe.door.resize(xwpe.wid, w, int(w * 0.75))
             time.sleep(0.03)
         for w in range(380, 1000, 16):
-            _xdo("windowsize", xwpe.wid, str(w), str(int(w * 0.75)))
+            xwpe.door.resize(xwpe.wid, w, int(w * 0.75))
             time.sleep(0.03)
         assert xwpe.proc.poll() is None, \
             "xwpe died resizing with the AI pane open (rep %d)" % rep
-    _xdo("windowsize", xwpe.wid, "1000", "750")
+    xwpe.door.resize(xwpe.wid, 1000, 750)
     time.sleep(0.4)
     assert xwpe.proc.poll() is None, "xwpe died after the AI-pane resize sweep"

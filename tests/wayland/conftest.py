@@ -56,8 +56,7 @@ import host_tools  # noqa: E402
 import procinfo  # noqa: E402
 from gui_owner import gui_owner, wait_for  # noqa: E402,F401  (the fixture)
 from gui_owner import PreviousRowLeft  # noqa: E402,F401  (rows import it from here)
-import display_state  # noqa: E402
-from display_state import DisplayState, Door, OWNED_VERBS  # noqa: E402
+from display_state import DisplayState, Door  # noqa: E402
 
 REQUIRED_BINS = ["Xvfb", "xdotool", "weston"]
 # The tools the layer cannot use, each with its reason (the machine has none,
@@ -220,37 +219,6 @@ def wait_frame_quiet(dump, floor, quiet=0.3, cap=3.0):
             return
 
 
-def _run_tool(argv):
-    """Run a short tool (xdotool, xmodmap) against this run's display, bounded,
-    on the owner's ledger; return its CompletedProcess.  Its standard output
-    is the CompletedProcess's; its errors go to the row's log, which the
-    owner keeps in the row's folder."""
-    return owner_api.run_tool(argv, TOOL_S, display=_served_display())
-
-
-def _only_the_door_sends(args):
-    """True for a call the door's own refusals must judge: a verb that is
-    not one only a Door method sends, and without the modifier reset.  What
-    is left (a press, a release, a resize, the reset) is still sent here
-    until the rows that use them move onto the door, and each of those rows
-    is counted by the display-state rules."""
-    return (args[0] not in OWNED_VERBS
-            and display_state.RESET_MODIFIERS not in args)
-
-
-def _xdo(*args):
-    """One xdotool call against this run's display.
-
-    A click sent to the window (it aborts the compositor) and the other
-    refusals of the door apply to every call that is not one of the owned
-    verbs, so a row cannot get around them through this helper."""
-    if _only_the_door_sends(args):
-        door = _door_of(owner_api.current(), _served_display())
-        door.tool(args[0], *args[1:])
-        return
-    _run_tool(["xdotool", *args])
-
-
 _FKEY_KEYCODE = {}
 
 
@@ -265,7 +233,8 @@ def _fkey_keycodes():
     the resolver and lands the true function key.  Cached after first lookup."""
     if _FKEY_KEYCODE:
         return _FKEY_KEYCODE
-    out = _run_tool(["xmodmap", "-pke"]).stdout.decode()
+    out = owner_api.run_tool(["xmodmap", "-pke"], TOOL_S,
+                             display=_served_display()).stdout.decode()
     for line in out.splitlines():
         parts = line.split()
         if len(parts) >= 4 and parts[0] == "keycode" and parts[2] == "=":
@@ -617,18 +586,6 @@ def launch_editor(owner, workdir, request, args, extra_env=None,
         detached_from_terminal=detached_from_terminal,
         stdio=owner_api.LOG if terminal_fd is None else terminal_fd,
         state_dump=state_dump)
-
-
-def _window_size(wid):
-    """(width, height) of weston's X window as xdotool reports it, or None.
-    Rows still import it (the X11 module test_user_screen runs here); it
-    goes with them onto the door."""
-    out = _run_tool(["xdotool", "getwindowgeometry", "--shell", wid])
-    values = dict(line.split("=", 1) for line in out.stdout.decode().split()
-                  if "=" in line)
-    if "WIDTH" not in values or "HEIGHT" not in values:
-        return None
-    return int(values["WIDTH"]), int(values["HEIGHT"])
 
 
 def _dump_has_stopped(dump):

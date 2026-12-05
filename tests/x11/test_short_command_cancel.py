@@ -11,13 +11,12 @@ command runs; tests/test_short_commands.py pins that.
 """
 import os
 import stat
-import subprocess
 import sys
 import time
 
 import pytest
 
-from conftest import _sleep, xtool_env
+from conftest import _sleep
 
 # The Wayland twin runs this module under its own conftest, which does not
 # put tests/ on the path.
@@ -86,27 +85,13 @@ def test_esc_ends_a_short_command_the_editor_waits_for(slow_man, xwpe):
     assert xwpe.proc.poll() is None, "xwpe died ending the command"
 
 
-@pytest.fixture
-def esc_released():
-    """Release Esc on the X server after a row whose editor quits on it.
-
-    xdotool sends each half of a key to the window it names only while that
-    window has the focus, and through the server otherwise.  An editor that
-    quits between Esc's press and its release has no window left, so the
-    release never reaches the server: Esc stays down there, and the next
-    editor on the shared display is never told of an Esc again."""
-    yield
-    subprocess.run(["xdotool", "keyup", "Escape"],
-                   env=xtool_env(),
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
 # @scenario SC-screen-08
-def test_a_key_typed_before_esc_is_still_read_by_the_editor(slow_man, xwpe,
-                                                             esc_released):
+def test_a_key_typed_before_esc_is_still_read_by_the_editor(slow_man, xwpe):
     """While the editor waits for `man`, the user types Alt-X and then Esc.
     Esc ends the command and only Esc is taken: the Alt-X typed before it
-    is read by the editor afterwards, which then quits."""
+    is read by the editor afterwards, which then quits.  An Esc whose release
+    never reached the server (the editor quit between the two halves) is
+    lifted by the display's own cycle at the end of the row."""
     xwpe.menu("h", "t", delay=0.2)
     pid_file = slow_man / "man.pid"
     assert _wait(pid_file.exists, WAIT_STARTS_S), "help never ran man"

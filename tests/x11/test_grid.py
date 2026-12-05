@@ -37,8 +37,9 @@ import pytest
 
 import gui_owner as owner_api
 from conftest import (SCREEN, SCREEN_W, SCREEN_H, XwpeSession,
-                      _find_xwpe_window, _window_size, _xdo, launch_editor,
+                      _find_xwpe_window, display_name, launch_editor,
                       serve_display, wait_for)
+from display_state import door_on
 
 TRACE = "ui.trace"
 # Deadlines, in seconds before XWPE_TEST_WAIT_SCALE: how long a row waits for
@@ -50,7 +51,7 @@ FLOOR_GRID = "grid 30x6 taken"
 CLAMP_NOTICE = "grid notice Screen cut to"
 HUGE_GEOMETRY = "30000x30000"
 HUGE_ASKED = "(asked 30000 x 30000)"
-TINY_PIXELS = "5"
+TINY_PIXELS = 5
 # What the layout owner writes when the grid has no cell.
 ZERO_LAYOUT = "to 0x"
 SOURCE = "int main(void){return 0;}\n"
@@ -59,12 +60,12 @@ SOURCE = "int main(void){return 0;}\n"
 # the pixel sizes the window is then asked for: a grow the seam refuses, a
 # plain move that changes nothing, and a later grow the seam leaves alone.
 START_GEOMETRY = "100x30"
-GROW_WIDTH = "1000"
-GROW_HEIGHT = "700"
+GROW_WIDTH = 1000
+GROW_HEIGHT = 700
 MOVE_X = "10"
 MOVE_Y = "10"
-REGROW_WIDTH = "900"
-REGROW_HEIGHT = "650"
+REGROW_WIDTH = 900
+REGROW_HEIGHT = 650
 # The seam's grammar: refuse the Nth take that asks for memory.  A start is
 # the first of them, the grow after it the second.
 FAULT_FIRST_TAKE = "grid:1"
@@ -135,8 +136,10 @@ def _session(owned, tmp_path):
 
 
 def _size(win, width, height):
-    """Ask the server for a window size, as a drag of the window's edge does."""
-    _xdo("windowsize", win, width, height)
+    """Ask the server for a window size, as a drag of the window's edge does.
+    The editor answers it in its own time and each row waits on the editor's
+    trace for that, so the door does not wait for the size as well."""
+    door_on(display_name()).resize(win, width, height, wait=False)
 
 
 def _wait_out(event_fn, what, seconds):
@@ -240,7 +243,7 @@ def test_geometry_larger_than_the_screen_starts_at_the_screen(
              "the notice of the clamped geometry", TRACE_S,
              state_fn=lambda: _trace(tmp_path))
     assert HUGE_ASKED in _trace(tmp_path)
-    width, height = _window_size(win)
+    width, height = door_on(display_name()).geometry(win)
     assert width <= SCREEN_W and height <= SCREEN_H, \
         "the window is %dx%d on a %dx%d screen" % (width, height, SCREEN_W,
                                                     SCREEN_H)
@@ -257,7 +260,7 @@ def test_a_window_below_one_cell_keeps_the_floor(bare_display, gui_owner,
     owned = _start(gui_owner, tmp_path, request, [])
     win = _find_xwpe_window()
     assert win, "the editor's window did not appear"
-    _xdo("windowsize", win, TINY_PIXELS, TINY_PIXELS)
+    _size(win, TINY_PIXELS, TINY_PIXELS)
     wait_for(lambda: FLOOR_GRID in _trace(tmp_path) or
              ZERO_LAYOUT in _trace(tmp_path),
              "the editor to take the tiny window's size", TRACE_S,
@@ -291,7 +294,7 @@ def test_a_refused_grow_keeps_the_editor_and_its_text(
     assert len(NOTICE_REFUSED.findall(trace)) == 1, \
         "the refusal was not said exactly once:\n" + trace
     walks = trace.count(LAYOUT_WALK)
-    _xdo("windowmove", session.win, MOVE_X, MOVE_Y)
+    door_on(display_name()).tool("windowmove", session.win, MOVE_X, MOVE_Y)
     _wait_out(lambda: _a_move_changed_something(tmp_path, walks),
               "a move of the window to walk the layout or say the refusal "
               "again", SETTLE_S)

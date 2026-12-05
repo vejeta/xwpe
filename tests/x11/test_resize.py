@@ -18,7 +18,8 @@ import time
 
 import pytest
 
-from conftest import HERE, _xdo, wait_for
+from conftest import HERE, display_name, wait_for
+from display_state import door_on
 
 # A fontconfig configuration with no font directory: Xft finds nothing, and
 # the editor falls back to the core font.  Given to the editor only (the
@@ -36,7 +37,9 @@ BLACK_LEVEL = 24
 
 
 def _size(win, w, h):
-    _xdo("windowsize", win, str(w), str(h))
+    # The window manager keeps a managed window full-screen: the request is
+    # what the row sends, not a size to wait for.
+    door_on(display_name()).resize(win, w, h, wait=False)
 
 
 def _sweep(xwpe):

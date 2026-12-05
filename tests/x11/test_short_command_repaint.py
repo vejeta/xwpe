@@ -6,7 +6,6 @@ be drawn again at once, not left blank until the command ends.
 """
 import os
 import stat
-import subprocess
 import time
 
 import pytest
@@ -14,7 +13,8 @@ from host_tools import needs
 
 import procinfo
 import program_gate  # noqa: E402  (the tests/ directory is added just above)
-from conftest import changed_pixels, launch_client, xtool_env
+from conftest import changed_pixels, display_name, launch_client
+from display_state import door_on
 
 # The slow command is a gate stay (tests/program_gate.py): the program
 # waits at the gate, so its own clock never races the row's wait.
@@ -34,10 +34,12 @@ CORNER = (0, 0, 480, 160)
 REPAINT_TOLERANCE_PX = 200
 
 
-def _xdo(*args):
-    return subprocess.run(["xdotool", *args], env=xtool_env(),
-                          stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL).stdout.decode()
+def _uncover():
+    """Unmap every window of the cover client, so it no longer covers the
+    editor's."""
+    door = door_on(display_name())
+    for win in door.window_ids("--class", COVER_CLASS):
+        door.tool("windowunmap", win)
 
 
 def _alive(pid):
@@ -82,8 +84,7 @@ def test_the_window_is_drawn_again_while_a_manual_page_is_made(
     covered = changed_pixels(reference, xwpe.screenshot().crop(CORNER))
     assert covered > REPAINT_TOLERANCE_PX, \
         "the other window did not cover the editor's: the row proves nothing"
-    for win in _xdo("search", "--class", COVER_CLASS).split():
-        _xdo("windowunmap", win)
+    _uncover()
     time.sleep(REPAINT_S)
     pid = int((slow_man / "man.pid").read_text().strip())
     assert _alive(pid), "man ended before the check: the row proves nothing"

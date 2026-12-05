@@ -11,9 +11,9 @@ The Wayland twin (tests/wayland/test_screen_owner_boxes.py) runs the same
 body.
 """
 import os
-import subprocess
 
-from conftest import changed_pixels, _sleep, xtool_env
+from conftest import changed_pixels, _sleep, display_name
+from display_state import door_on
 
 # Two sizes below every size a row starts at (the harness's screen, or the
 # size the compositor's output kept from an earlier row); the smaller one
@@ -32,11 +32,11 @@ BOXES = {
 }
 
 
-def _xdo(*args):
-    """xdotool on the display the editor's window is on (the X server, or
-    the one the compositor's window is on)."""
-    subprocess.run(["xdotool", *args], env=xtool_env(),
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def _door(xwpe):
+    """The door the row sends its input through, on the display the editor's
+    window is on: the session's own where it has one (the Wayland suite), a
+    door on the run's X display otherwise."""
+    return getattr(xwpe, "door", None) or door_on(display_name())
 
 
 def _window(xwpe):
@@ -45,7 +45,7 @@ def _window(xwpe):
 
 
 def _size(xwpe, w, h):
-    _xdo("windowsize", _window(xwpe), str(w), str(h))
+    _door(xwpe).resize(_window(xwpe), w, h)
     _sleep(SETTLE_S)
 
 
@@ -57,9 +57,10 @@ def _let_the_window_be_sized(xwpe):
     if getattr(xwpe, "win", None) is None:
         xwpe.key("Escape", delay=SETTLE_S)   # Wayland: the editor is up
         return
-    _xdo("set_window", "--overrideredirect", "1", xwpe.win)
-    _xdo("windowunmap", "--sync", xwpe.win)
-    _xdo("windowmap", "--sync", xwpe.win)
+    door = _door(xwpe)
+    door.tool("set_window", "--overrideredirect", "1", xwpe.win)
+    door.tool("windowunmap", "--sync", xwpe.win)
+    door.tool("windowmap", "--sync", xwpe.win)
     _sleep(SETTLE_S)
     xwpe.focus()
 

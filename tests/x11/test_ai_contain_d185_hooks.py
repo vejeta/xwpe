@@ -114,21 +114,22 @@ def test_h_a_resize_during_the_hooks_is_taken_and_esc_still_stops_them_under_x11
     waits for something else is taken by its key reader, where nothing is being drawn (we_xterm.c), so the
     box keeps the grid it was painted for while the hooks run; the editor stays up, Esc still stops the
     hooks, and the new size is taken at once after, the panes laid out for it."""
-    from conftest import _xdo
+    from test_box_layout import _door
     folder = _repo_with_hook(xwpe, HANG)
     win = getattr(xwpe, "win", None) or xwpe.wid
+    door = _door(xwpe)
     if hasattr(xwpe, "win"):
         # The harness's window manager keeps an application window full-screen; a window it does not
         # manage keeps the size it is given, as for a user.
-        _xdo("set_window", "--overrideredirect", "1", win)
-        _xdo("windowunmap", "--sync", win)
-        _xdo("windowmap", "--sync", win)
+        door.tool("set_window", "--overrideredirect", "1", win)
+        door.tool("windowunmap", "--sync", win)
+        door.tool("windowmap", "--sync", win)
         time.sleep(1.5)
         xwpe.focus()
     _start_commit(xwpe, folder)
     reflows = _trace(folder).count("pane reflow")
     for width in (640, 1000):
-        _xdo("windowsize", win, str(width), str(int(width * 0.75)))
+        door.resize(win, width, int(width * 0.75))
         time.sleep(1.5)
         assert xwpe.proc.poll() is None, "the editor ended in the resize during the hooks"
     xwpe.key("Escape", delay=1.0)
@@ -157,10 +158,10 @@ def test_h_a_window_covered_during_the_hooks_is_drawn_again(xwpe, request, tmp_p
     conftest.launch_client(request.getfixturevalue("gui_owner"), tmp_path, request, ["xlogo"])
     time.sleep(1.5)
     assert conftest.changed_pixels(reference, xwpe.screenshot().crop(corner)) > 200, "the cover did not cover"
-    found = subprocess.run(["xdotool", "search", "--class", "XLogo"], env=conftest.xtool_env(),
-                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode().split()
-    for win in found:
-        conftest._xdo("windowunmap", win)
+    from test_box_layout import _door
+    door = _door(xwpe)
+    for win in door.window_ids("--class", "XLogo"):
+        door.tool("windowunmap", win)
     time.sleep(1.5)
     assert conftest.changed_pixels(reference, xwpe.screenshot().crop(corner)) < 200, "the window was not drawn again"
     xwpe.key("Escape", delay=1.0)

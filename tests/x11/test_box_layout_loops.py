@@ -15,8 +15,8 @@ import re
 import pytest
 
 import gui_owner as owner_api
-from conftest import _sleep, xtool_env
-from test_box_layout import (_size, _xdo, _window, _let_the_window_be_sized,
+from conftest import _sleep
+from test_box_layout import (_size, _door, _window, _let_the_window_be_sized,
                              TRACE_NAME,
                              TRACED, FULL_W, FULL_H, SMALL_W, SMALL_H,
                              START_W, START_H, SETTLE_S)
@@ -109,12 +109,12 @@ def _seed(xwpe):
     win = _window(xwpe)
     text = "".join("L%03dxxxx\n" % i for i in range(DRAG_LINES))
     taken = owner_api.seed_text(xwpe, text)
-    _xdo("key", "--window", win, "--repeat", str(UP_KEYS), "Up")
+    _door(xwpe).tool("key", "--window", win, "--repeat", str(UP_KEYS), "Up")
     owner_api.keys_taken(xwpe, taken + UP_KEYS, "the cursor keys")
 
 
 def _pointer(xwpe, x, y):
-    _xdo("mousemove", "--window", _window(xwpe), str(x), str(y))
+    _door(xwpe).pointer(x, y, window=_window(xwpe))
     _sleep(POINTER_MOVE_S)
 
 
@@ -137,16 +137,15 @@ def test_a_scrollbar_drag_follows_a_resize_and_the_view_the_new_track(xwpe):
         _size(xwpe, START_W, START_H)
         _seed(xwpe)
         _pointer(xwpe, THUMB_X, THUMB_Y)
-        _xdo("mousedown", "1")
-        _sleep(BUTTON_DOWN_S)
-        _pointer(xwpe, THUMB_X, THUMB_Y + 40)
-        before = len(_trace(xwpe))
-        _size(xwpe, SMALL_W, SMALL_H)
-        _pointer(xwpe, SMALL_W - 5, BELOW_THE_TRACK_Y - 20)
-        lines = _trace(xwpe)[before:]
-        held = _has(_trace(xwpe), lambda l: DRAG_HELD in l)
-        _pointer(xwpe, SMALL_W - 5, BELOW_THE_TRACK_Y)
-        _xdo("mouseup", "1")
+        with _door(xwpe).held_button(1):
+            _sleep(BUTTON_DOWN_S)
+            _pointer(xwpe, THUMB_X, THUMB_Y + 40)
+            before = len(_trace(xwpe))
+            _size(xwpe, SMALL_W, SMALL_H)
+            _pointer(xwpe, SMALL_W - 5, BELOW_THE_TRACK_Y - 20)
+            lines = _trace(xwpe)[before:]
+            held = _has(_trace(xwpe), lambda l: DRAG_HELD in l)
+            _pointer(xwpe, SMALL_W - 5, BELOW_THE_TRACK_Y)
         _sleep(SETTLE_S)
         assert held, "the drag never took the screen"
         assert _has(lines, lambda l: RESIZED_LAYOUT.search(l) is not None), \

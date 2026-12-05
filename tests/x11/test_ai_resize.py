@@ -9,7 +9,8 @@ bottom bar no longer fits -- and asserts xwpe survives with the pane present.
 import time
 import subprocess
 import pytest
-from conftest import XWPE_BIN, _xdo
+from conftest import XWPE_BIN, display_name
+from display_state import door_on
 
 
 def _has_ai():
@@ -36,15 +37,18 @@ def test_ai_pane_survives_resize_x11(xwpe):
     xwpe.type("hello")
     xwpe.key("Return", delay=1.5)     # pane docked at the bottom with a reply
     assert xwpe.proc.poll() is None, "xwpe died opening the AI pane"
+    door = door_on(display_name())
+    # The window manager keeps a managed window full-screen: each resize is
+    # the request the row sends, not a size to wait for.
     for rep in range(2):
         for w in range(1000, 380, -24):        # shrink deep (bottom bar overflows)
-            _xdo("windowsize", xwpe.win, str(w), str(int(w * 0.75)))
+            door.resize(xwpe.win, w, int(w * 0.75), wait=False)
             time.sleep(0.03)
         for w in range(380, 1000, 24):
-            _xdo("windowsize", xwpe.win, str(w), str(int(w * 0.75)))
+            door.resize(xwpe.win, w, int(w * 0.75), wait=False)
             time.sleep(0.03)
         assert xwpe.proc.poll() is None, \
             "xwpe died resizing with the AI pane open (rep %d)" % rep
-    _xdo("windowsize", xwpe.win, "1000", "750")
+    door.resize(xwpe.win, 1000, 750, wait=False)
     time.sleep(0.4)
     assert xwpe.proc.poll() is None, "xwpe died after the AI-pane resize sweep"

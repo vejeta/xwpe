@@ -13,7 +13,8 @@ import sys
 
 import pytest
 from host_tools import needs
-from conftest import wait_for, XWPE_BIN, _xdo
+from conftest import wait_for, XWPE_BIN
+from test_box_layout import _door
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -139,10 +140,11 @@ def test_a_resize_keeps_what_was_shown_under_x11(repo, xwpe):
     _to_the_question(xwpe, repo)
     _page_through(xwpe)
     window = getattr(xwpe, "win", None) or xwpe.wid         # the X11 window, or the weston one under Wayland
-    _xdo("windowsize", window, str(NARROW_W), str(NARROW_H))
+    # The X11 window is managed, so the size is a request and not one to wait for.
+    _door(xwpe).resize(window, NARROW_W, NARROW_H, wait=False)
     xwpe.key("Next", delay=1.0)
     reached = RESIZED in _ui_trace(repo)
-    _xdo("windowsize", window, "1000", "750")
+    _door(xwpe).resize(window, 1000, 750, wait=False)
     xwpe.key("a", delay=1.0)
     _wait_trace(repo, COMMIT_END)
     if getattr(xwpe, "win", None) is None:
@@ -162,7 +164,7 @@ def test_a_typed_with_the_last_pgdn_answers_nothing_under_x11(repo, xwpe):
     for _ in range(PAGES):
         refused = _trace(repo).count(REFUSED_A)
         settled = _ui_trace(repo).count(SETTLED)
-        _xdo("key", "--window", window, "--clearmodifiers", "--delay", "0", "Next", "Next", "a")   # one burst
+        _door(xwpe).key("--delay", "0", "Next", "Next", "a", window=window)   # one burst
         wait_for(lambda: _trace(repo).count(REFUSED_A) > refused or _ui_trace(repo).count(SETTLED) > settled,
                  "the burst's a to be refused, or the box to settle again", TRACE_WAIT_S)
         if _trace(repo).count(REFUSED_A) == refused:

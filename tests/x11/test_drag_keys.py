@@ -18,7 +18,7 @@ import os
 import pytest
 
 import gui_owner as owner_api
-from test_box_layout import TRACE_NAME, _xdo, _window
+from test_box_layout import TRACE_NAME, _door, _window
 
 DRAG_LINES = 50
 UP_KEYS = DRAG_LINES + 20
@@ -45,24 +45,22 @@ def _seed(xwpe):
     """DRAG_LINES numbered lines, the cursor on the first, every key taken."""
     text = "".join("L%02dxxxx\n" % i for i in range(DRAG_LINES))
     taken = owner_api.seed_text(xwpe, text)
-    _xdo("key", "--window", _window(xwpe), "--repeat", str(UP_KEYS), "Up")
+    _door(xwpe).tool("key", "--window", _window(xwpe), "--repeat",
+                     str(UP_KEYS), "Up")
     owner_api.keys_taken(xwpe, taken + UP_KEYS, "the cursor keys")
 
 
-def _take_the_thumb(xwpe):
-    """Press on the vertical thumb, move a little, and return once the editor
-    says a drag holds the screen."""
-    _xdo("mousemove", "--window", _window(xwpe), str(THUMB_X), str(THUMB_Y))
-    _xdo("mousedown", "1")
-    _xdo("mousemove", "--window", _window(xwpe), str(THUMB_X), str(THUMB_MOVE_Y))
+def _move_onto_the_thumb(xwpe):
+    """Put the pointer on the vertical thumb, where the press will take it."""
+    _door(xwpe).pointer(THUMB_X, THUMB_Y, window=_window(xwpe))
+
+
+def _drag_a_little(xwpe):
+    """With the thumb pressed, move a little and return once the editor says
+    a drag holds the screen."""
+    _door(xwpe).pointer(THUMB_X, THUMB_MOVE_Y, window=_window(xwpe))
     owner_api.wait_for(lambda: DRAG_HELD in _trace_text(xwpe),
                        "the drag to take the screen", DRAG_WAIT_S)
-
-
-def _type_with_the_button_held(xwpe, word):
-    """Type @word with no --clearmodifiers: that option of xdotool lets the
-    pointer button go, which would end the drag the row is about."""
-    _xdo("type", "--window", _window(xwpe), word)
 
 
 def _text_holds(xwpe, word):
@@ -77,9 +75,10 @@ def test_keys_typed_during_a_scrollbar_drag_arrive_after_it_in_order(xwpe):
     """Type a word with the thumb held and let go: the word is in the text,
     whole, and what the editor saves holds it."""
     _seed(xwpe)
-    _take_the_thumb(xwpe)
-    _type_with_the_button_held(xwpe, KEPT)
-    _xdo("mouseup", "1")
+    _move_onto_the_thumb(xwpe)
+    with _door(xwpe).held_button(1):
+        _drag_a_little(xwpe)
+        _door(xwpe).type(KEPT, window=_window(xwpe))
     owner_api.wait_for(lambda: _text_holds(xwpe, KEPT),
                        "the editor to take the keys typed during the drag",
                        KEYS_WAIT_S)

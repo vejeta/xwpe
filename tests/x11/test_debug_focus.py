@@ -18,13 +18,13 @@ tests/wayland/test_screen_owner.py drives a debug stop there).  Both rows skip
 by name when the window manager sets no _NET_ACTIVE_WINDOW (twm).
 """
 import os
-import subprocess
 import sys
 
 import pytest
 from host_tools import needs
 
-from conftest import _sleep, launch_client, xtool_env
+from conftest import _sleep, display_name, launch_client
+from display_state import door_on
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_menu_debug import BLOCKED_PROG, BREAK_LINE, RUN_TIMEOUT_S, _gdb, _wait  # noqa: E402
@@ -36,8 +36,7 @@ XLOGO_WAIT_S = 10
 
 def _xdo_out(*args):
     """What an xdotool query printed, or None when it failed."""
-    done = subprocess.run(["xdotool", *args], env=xtool_env(),
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    done = door_on(display_name()).tool(*args)
     if done.returncode != 0:
         return None
     return done.stdout.decode().strip()

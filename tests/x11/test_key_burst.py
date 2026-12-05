@@ -26,8 +26,7 @@ import pytest
 
 import conftest
 import gui_owner as owner_api
-from conftest import _xdo
-from test_box_layout import _window, TRACED, TRACE_NAME
+from test_box_layout import _door, _window, TRACED, TRACE_NAME
 
 LINES = 40
 KEYS_SENT = LINES * 5      # "kNNx" and a Return per line
@@ -40,9 +39,11 @@ TYPE_DELAY_MS = "5"        # xdotool's pause between two keys
 def _type_numbered_lines(xwpe):
     """LINES lines of "kNNx", each ended with a real Return key."""
     win = _window(xwpe)
+    door = _door(xwpe)
     for i in range(LINES):
-        _xdo("type", "--window", win, "--delay", TYPE_DELAY_MS, "k%02dx" % i)
-        _xdo("key", "--window", win, "Return")
+        door.tool("type", "--window", win, "--delay", TYPE_DELAY_MS,
+                  "k%02dx" % i)
+        door.tool("key", "--window", win, "Return")
 
 
 def _groups_kept(text):

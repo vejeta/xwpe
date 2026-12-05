@@ -6,12 +6,12 @@ it, it is drawn again at once, instead of staying a blank rectangle until
 the xterm is closed.
 """
 import os
-import subprocess
 
 import pytest
 from host_tools import needs
 
-from conftest import _sleep, changed_pixels, xtool_env
+from conftest import _sleep, changed_pixels, display_name
+from display_state import door_on
 
 # The script stays at a gate line (tests/program_gate.py) the row never
 # opens; the fixture fills it in and ends it when the row is over.
@@ -28,19 +28,13 @@ CORNER = (0, 0, 480, 160)
 REPAINT_TOLERANCE_PX = 200
 
 
-def _xdo(*args):
-    return subprocess.run(["xdotool", *args],
-                          env=xtool_env(),
-                          stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL).stdout.decode()
-
-
 def _hide_the_xterm():
     """Unmap the xterm's window (its script goes on running), so it no
     longer covers the editor's."""
-    ids = _xdo("search", "--class", XTERM_CLASS).split()
+    door = door_on(display_name())
+    ids = door.window_ids("--class", XTERM_CLASS)
     for win in ids:
-        _xdo("windowunmap", win)
+        door.tool("windowunmap", win)
     return ids
 
 

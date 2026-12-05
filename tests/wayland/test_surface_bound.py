@@ -49,7 +49,8 @@ import time
 import pytest
 
 import gui_owner as owner_api
-from conftest import XWPE_BIN, WINDOW_S, _load_ppm, _xdo, wait_for
+from conftest import XWPE_BIN, WINDOW_S, _load_ppm, wait_for
+from display_state import Door
 
 # The compositor's output in the small-output row.
 OUTPUT_W, OUTPUT_H = 1000, 750
@@ -234,14 +235,14 @@ def test_shrink_sweep_commits_within_bounds(xwpe, gui_owner, tmp_path):
         xwpe.type("int main(){ return 0; }")
         for rep in range(2):
             for i, w in enumerate(range(1000, 400, -20)):
-                _xdo("windowsize", xwpe.wid, str(w), str(int(w * 0.72)))
-                _xdo("mousemove", "--window", xwpe.wid,
-                     str(20 + (i % 30) * 8), str(40 + (i % 10) * 8))
+                xwpe.door.resize(xwpe.wid, w, int(w * 0.72))
+                xwpe.door.pointer(20 + (i % 30) * 8, 40 + (i % 10) * 8,
+                                  window=xwpe.wid)
                 time.sleep(0.02)
             for i, w in enumerate(range(400, 1000, 20)):
-                _xdo("windowsize", xwpe.wid, str(w), str(int(w * 0.72)))
-                _xdo("mousemove", "--window", xwpe.wid,
-                     str(30 + (i % 25) * 8), str(50 + (i % 8) * 8))
+                xwpe.door.resize(xwpe.wid, w, int(w * 0.72))
+                xwpe.door.pointer(30 + (i % 25) * 8, 50 + (i % 8) * 8,
+                                  window=xwpe.wid)
                 time.sleep(0.02)
             assert xwpe.proc.poll() is None, "the editor ended in the sweep (rep %d)" % rep
         time.sleep(1.0)
@@ -306,15 +307,13 @@ class RoomyEditor:
     resize then reaches the editor as a configure alone, with no pointer
     enter or leave to wake its pump."""
 
-    def __init__(self, owned, compositor, wid, srcfile):
+    def __init__(self, owned, compositor, wid, srcfile, door):
         self.owned = owned
         self.proc = owned.proc
         self.compositor = compositor
         self.wid = wid
         self.srcfile = srcfile
-
-    def xdo(self, *args):
-        owner_api.run_tool(["xdotool"] + list(args), 30, display=self.compositor)
+        self.door = door
 
     def log(self):
         return self.owned.log_text()
@@ -326,7 +325,7 @@ class RoomyEditor:
         return max(acked_serials(self.log()), default=0)
 
     def grow_by_a_few_pixels(self):
-        self.xdo("windowsize", self.wid, str(STEP_W), str(STEP_H))
+        self.door.resize(self.wid, STEP_W, STEP_H)
 
 
 @pytest.fixture
@@ -345,11 +344,10 @@ def roomy_editor(gui_owner, tmp_path, request):
         label=request.node.nodeid, request=request)
     wait_for(lambda: os.path.exists(dump), "the editor's first frame", WINDOW_S,
              state_fn=owned.log_text)
-    editor = RoomyEditor(owned, compositor, None, str(src))
-    out = owner_api.run_tool(["xdotool", "search", "--class", "weston"], 30,
-                             display=compositor).stdout.decode().split()
-    editor.wid = out[-1]
-    editor.xdo("windowfocus", editor.wid)
+    door = Door(gui_owner, x_display, wayland=True)
+    editor = RoomyEditor(owned, compositor, door.weston_window(), str(src),
+                         door)
+    door.focus(editor.wid)
     wait_quiet_log(editor.log)
     return editor
 
@@ -377,7 +375,7 @@ def test_sigterm_after_a_subcell_configure_saves_the_work(roomy_editor):
     editor and its unsaved window is in the .ESV file."""
     editor = roomy_editor
     typed = "qqqq"
-    editor.xdo("type", "--window", editor.wid, "--clearmodifiers", typed)
+    editor.door.type(typed, window=editor.wid)
     wait_quiet_log(editor.log)
     editor.park_for_a_lone_configure()
     editor.grow_by_a_few_pixels()

@@ -18,12 +18,11 @@ The Wayland twin (tests/wayland/test_box_layout.py) runs the same body.
 """
 import os
 import re
-import subprocess
-
 import pytest
 from host_tools import needs
 
-from conftest import changed_pixels, _sleep, xtool_env
+from conftest import changed_pixels, _sleep, display_name
+from display_state import door_on
 
 START_W, START_H = 1024, 768      # the size every graphical row starts at
 FULL_W, FULL_H = 880, 620
@@ -39,9 +38,10 @@ SCRIPT_PASS = 1
 XTERM_UP_S = 2.5
 
 
-def _xdo(*args):
-    subprocess.run(["xdotool", *args], env=xtool_env(),
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def _door(xwpe=None):
+    """The door the row sends its input through: the session's own where it
+    has one (the Wayland suite), a door on the run's display otherwise."""
+    return getattr(xwpe, "door", None) or door_on(display_name())
 
 
 def _window(xwpe):
@@ -49,7 +49,7 @@ def _window(xwpe):
 
 
 def _size(xwpe, w, h):
-    _xdo("windowsize", _window(xwpe), str(w), str(h))
+    _door(xwpe).resize(_window(xwpe), w, h)
     _sleep(SETTLE_S)
 
 
@@ -59,9 +59,10 @@ def _let_the_window_be_sized(xwpe):
     if getattr(xwpe, "win", None) is None:
         xwpe.key("Escape", delay=SETTLE_S)   # Wayland: the editor is up
         return
-    _xdo("set_window", "--overrideredirect", "1", xwpe.win)
-    _xdo("windowunmap", "--sync", xwpe.win)
-    _xdo("windowmap", "--sync", xwpe.win)
+    door = _door(xwpe)
+    door.tool("set_window", "--overrideredirect", "1", xwpe.win)
+    door.tool("windowunmap", "--sync", xwpe.win)
+    door.tool("windowmap", "--sync", xwpe.win)
     _sleep(SETTLE_S)
     xwpe.focus()
 
@@ -77,14 +78,12 @@ def _let_the_script_end(xwpe):
 def _answer_the_xterm():
     """Press Return in the xterm the script runs in: it ends there, and the
     editor's window is the one the user sees again."""
-    found = subprocess.run(["xdotool", "search", "--class", "XTerm"],
-                           env=xtool_env(),
-                           stdout=subprocess.PIPE,
-                           stderr=subprocess.DEVNULL).stdout.decode().split()
+    door = _door()
+    found = door.window_ids("--class", "XTerm")
     assert found, "the script's xterm is not there"
-    _xdo("windowfocus", found[0])
+    door.tool("windowfocus", found[0])
     _sleep(0.3)
-    _xdo("key", "Return")
+    door.tool("key", "Return")
     _sleep(SETTLE_S)
 
 

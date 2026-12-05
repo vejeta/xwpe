@@ -10,22 +10,20 @@ and checks xwpe survives and the dumped buffer tracks the window both ways.
 """
 import time
 
-from conftest import _xdo
-
 
 def test_resize_refits_grid(xwpe):
     xwpe.type("resize regression content")
     before = xwpe.screenshot()
     assert before is not None, "no initial frame"
 
-    _xdo("windowsize", xwpe.wid, "640", "400")   # shrink -- the old crash case
+    xwpe.door.resize(xwpe.wid, 640, 400)   # shrink -- the old crash case
     time.sleep(1.2)
     assert xwpe.proc.poll() is None, "xwpe died shrinking the window"
     small = xwpe.screenshot()
     assert small is not None, "no frame after shrink"
     assert small.size[0] < before.size[0], "buffer did not shrink with the window"
 
-    _xdo("windowsize", xwpe.wid, "1000", "700")  # grow again
+    xwpe.door.resize(xwpe.wid, 1000, 700)  # grow again
     time.sleep(1.2)
     assert xwpe.proc.poll() is None, "xwpe died growing the window"
     big = xwpe.screenshot()
@@ -43,9 +41,9 @@ def test_deep_shrink_survives(xwpe):
     xwpe.type("int main(){ return 0; }")
     for _ in range(2):
         for w in range(1000, 380, -16):        # shrink deep, to ~48 columns
-            _xdo("windowsize", xwpe.wid, str(w), str(int(w * 0.75)))
+            xwpe.door.resize(xwpe.wid, w, int(w * 0.75))
             time.sleep(0.03)
         for w in range(380, 1000, 16):
-            _xdo("windowsize", xwpe.wid, str(w), str(int(w * 0.75)))
+            xwpe.door.resize(xwpe.wid, w, int(w * 0.75))
             time.sleep(0.03)
     assert xwpe.proc.poll() is None, "xwpe died shrinking the bottom bar past the grid"

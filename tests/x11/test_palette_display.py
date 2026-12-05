@@ -27,6 +27,7 @@ if TESTS not in sys.path:
 
 import build_config  # noqa: E402
 import gui_owner as owner_api  # noqa: E402
+from display_state import Door  # noqa: E402
 from gui_owner import wait_for  # noqa: E402  (the gui_owner fixture is the conftest's)
 
 import conftest  # noqa: E402
@@ -143,12 +144,11 @@ def _run_client(owner, display, tmp_path, request, argv, what):
 
 def _editor_window(owner, display, tmp_path, request):
     """The id of the editor's window, once it exists."""
-    found = _run_client(owner, display, tmp_path, request,
-                        ["xdotool", "search", "--sync", "--classname",
-                         conftest.WINDOW_CLASS],
-                        "xdotool to find the editor's window")
-    ids = [word for word in found.log_text().split() if word.isdigit()]
-    assert ids, "no editor window: %r" % found.log_text()
+    found = Door(owner, display).tool("search", "--sync", "--classname",
+                                      conftest.WINDOW_CLASS)
+    text = found.stdout.decode()
+    ids = [word for word in text.split() if word.isdigit()]
+    assert ids, "no editor window: %r" % text
     return ids[0]
 
 
@@ -301,20 +301,16 @@ def test_a_typed_character_sends_a_few_cells_on_an_8_bit_display(
     editor = _start_editor(gui_owner, display, tmp_path, request,
                            ["-geometry", FULL_SCREEN_GEOMETRY])
     window = _editor_window(gui_owner, display, tmp_path, request)
-    geometry = _run_client(gui_owner, display, tmp_path, request,
-                           ["xdotool", "getwindowgeometry", window],
-                           "xdotool to measure the editor's window")
-    size = GEOMETRY_LINE.search(geometry.log_text())
+    door = Door(gui_owner, display)
+    geometry = door.tool("getwindowgeometry", window).stdout.decode()
+    size = GEOMETRY_LINE.search(geometry)
     assert size and int(size.group(1)) >= FULL_SCREEN_MIN_WIDTH, \
-        "the window is not full-screen: %r" % geometry.log_text()
-    _run_client(gui_owner, display, tmp_path, request,
-                ["xdotool", "mousemove", POINTER_X, POINTER_Y],
-                "xdotool to put the pointer on the editor")
+        "the window is not full-screen: %r" % geometry
+    door.pointer(POINTER_X, POINTER_Y)
     _wait_picture_settled(editor, tmp_path,
                           "the editor to finish painting its first picture")
     before = len(_presented_bytes(_trace(tmp_path)))
-    _run_client(gui_owner, display, tmp_path, request,
-                ["xdotool", "key", "x"], "xdotool to type one character")
+    door.tool("key", "x")                       # one character
     wait_for(lambda: len(_presented_bytes(_trace(tmp_path))) > before,
              "the editor to send the typed character", FRAME_S,
              state_fn=lambda: _trace(tmp_path))
@@ -470,9 +466,7 @@ def test_a_window_without_picture_memory_stays_alive_and_draws_after_a_resize(
     _wait_picture_settled(editor, tmp_path,
                           "the editor to finish its first refresh")
     assert editor.running(), "the editor ended: %s" % editor.log_text()
-    _run_client(gui_owner, display, tmp_path, request,
-                ["xdotool", "windowsize", window, RESIZED_W, RESIZED_H],
-                "xdotool to resize the editor's window")
+    Door(gui_owner, display).resize(window, RESIZED_W, RESIZED_H, wait=False)
     wait_for(lambda: PRESENT_WORD in _after_refusal(_trace(tmp_path))
              or not editor.running(),
              "the editor to draw after a resize", FRAME_S,

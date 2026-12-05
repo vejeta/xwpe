@@ -45,7 +45,7 @@ import re
 
 import pytest
 
-from conftest import WL_HEIGHT, WL_WIDTH, _xdo, wait_for
+from conftest import WL_HEIGHT, WL_WIDTH, wait_for
 
 TRACE = "ui.trace"
 SOURCE = "int main(void){return 0;}\n"
@@ -57,15 +57,15 @@ KEY_S = 0.6
 # at the smallest output this suite's compositor answers (a smaller one
 # produced no configure at all), and runs at a point size whose cell is wide
 # enough that even that output holds fewer columns and rows than the floor.
-SHRINK_WIDTH = "800"
-SHRINK_HEIGHT = "600"
+SHRINK_WIDTH = 800
+SHRINK_HEIGHT = 600
 FLOOR_FONT_SIZE = "30"
-FLOOR_DESCENT = (("600", "400"), ("450", "250"), ("300", "150"))
-GROW_WIDTH = str(WL_WIDTH)
-GROW_HEIGHT = str(WL_HEIGHT)
+FLOOR_DESCENT = ((600, 400), (450, 250), (300, 150))
+GROW_WIDTH = WL_WIDTH
+GROW_HEIGHT = WL_HEIGHT
 # A size asked for after a refusal: the seam refuses one take only.
-REGROW_WIDTH = "900"
-REGROW_HEIGHT = "700"
+REGROW_WIDTH = 900
+REGROW_HEIGHT = 700
 # The seam's grammar: refuse the Nth take that asks for memory.  A start is
 # the first of them; the shrink a refused-grow row makes is the second, so the
 # grow back is the third.
@@ -228,9 +228,9 @@ def _kept_grow(xwpe, tmp_path):
     first configure, the shrink, and then the grow, which is the one that
     leaves the editor with the grid it had."""
     _wait_takes(tmp_path, 1)
-    _xdo("windowsize", xwpe.wid, SHRINK_WIDTH, SHRINK_HEIGHT)
+    xwpe.door.resize(xwpe.wid, SHRINK_WIDTH, SHRINK_HEIGHT)
     _wait_takes(tmp_path, 2)
-    _xdo("windowsize", xwpe.wid, GROW_WIDTH, GROW_HEIGHT)
+    xwpe.door.resize(xwpe.wid, GROW_WIDTH, GROW_HEIGHT)
     _wait_refused(tmp_path)
     _said_without_a_key(tmp_path)
     return _kept_cells(tmp_path)
@@ -248,7 +248,7 @@ def test_a_refused_grow_keeps_the_editor_and_its_text(xwpe, tmp_path):
     assert len(NOTICE_REFUSED.findall(trace)) == 1, \
         "the refusal was not said exactly once:\n" + trace
     _answer_the_box_type_and_save(xwpe)
-    _xdo("windowsize", xwpe.wid, REGROW_WIDTH, REGROW_HEIGHT)
+    xwpe.door.resize(xwpe.wid, REGROW_WIDTH, REGROW_HEIGHT)
     wait_for(lambda: _a_larger_grid_was_taken(tmp_path, kept_cells),
              "a later size to be taken", TRACE_S,
              state_fn=lambda: _trace(tmp_path))
@@ -336,12 +336,12 @@ def test_a_window_below_the_floor_keeps_it(xwpe, tmp_path):
     its own no longer runs the layout for a grid of no cell."""
     _wait_takes(tmp_path, 1)
     for width, height in FLOOR_DESCENT:
-        _xdo("windowsize", xwpe.wid, width, height)
+        xwpe.door.resize(xwpe.wid, width, height)
     wait_for(lambda: FLOOR_GRID in _trace(tmp_path),
              "the editor to keep the grid's floor", TRACE_S,
              state_fn=lambda: _trace(tmp_path))
     assert xwpe.proc.poll() is None, "the editor ended on a tiny window"
-    _xdo("windowsize", xwpe.wid, REGROW_WIDTH, REGROW_HEIGHT)
+    xwpe.door.resize(xwpe.wid, REGROW_WIDTH, REGROW_HEIGHT)
     wait_for(lambda: _a_larger_grid_was_taken(tmp_path, FLOOR_CELLS),
              "the editor to take the grown window", TRACE_S,
              state_fn=lambda: _trace(tmp_path))

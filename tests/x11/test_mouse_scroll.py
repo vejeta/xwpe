@@ -10,23 +10,17 @@ A dragged vertical thumb also pulls the cursor into the new viewport
 ground-truth check stronger than a screenshot diff.
 """
 import os
-import subprocess
 
 import pytest
 
 import gui_owner as owner_api
-from conftest import changed_pixels, xtool_env
+from conftest import changed_pixels
 
 # An editor that starts with an empty window and reports its own state, which
 # is what gui_owner.seed_text and keys_taken wait on.
 STATE_ROW = {"XWPE_TEST_SOURCE": "", "XWPE_TEST_STATE_DUMP": True}
 UP_KEYS_TO_TOP = 70
 LEFT_KEYS_TO_COLUMN_0 = 400
-
-
-def _xdo(*a):
-    subprocess.run(["xdotool", *a], env=xtool_env(),
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def _seed_lines(xwpe, n=50):

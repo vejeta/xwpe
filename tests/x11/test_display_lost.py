@@ -40,6 +40,7 @@ test_x_server_end_inside_a_scrollbar_drag_refuses_the_repaint
     before the owner of the X11 connection: the drag's end let go of the
     pointer and repainted on a server that was gone.
 """
+import contextlib
 import os
 import signal
 import subprocess
@@ -49,8 +50,9 @@ import pytest
 from host_tools import needs
 
 import gui_owner as owner_api
-from conftest import (SCREEN, _WAIT_SCALE, _start_window_manager, _xdo,
-                      serve_display)
+from conftest import (SCREEN, _WAIT_SCALE, _start_window_manager,
+                      display_name, serve_display)
+from display_state import door_on
 from test_debug_answer_wait import (
     DBX_BREAK_LINE, DBX_STUB_ENV, DBX_STUB_LOG, MIN_BAR_PIXELS, STOP_GREEN,
     STOP_TIMEOUT_S, _count, _go_to_line, _wait, dbx_stub)
@@ -173,25 +175,28 @@ def _numbered_lines():
     return "".join("L%02dxxxx\n" % i for i in range(DRAG_LINES))
 
 
-def _fill_and_drag_the_thumb(xwpe):
+@contextlib.contextmanager
+def _dragging_the_thumb(xwpe):
     """Type DRAG_LINES numbered lines, put the scrollbar's thumb at the top,
-    take it and drag it down.
+    take it and drag it down, and hold it for the body.
 
     The editor is then inside the drag loop, which it leaves only for the
-    button's release or for a display that is gone, and no release is sent
-    here: what ends the drag is the row's next step.  The row must start an
-    editor with STATE_ROW."""
+    button's release or for a display that is gone.  The body ends the
+    display; the button is let go when the body is over, unless the display
+    went with it.  The row must start an editor with STATE_ROW."""
     taken = owner_api.seed_text(xwpe, _numbered_lines(), "the numbered lines")
     for _ in range(DRAG_LINES + 20):        # the thumb is at the top
         xwpe.key_now("Up")
     owner_api.keys_taken(xwpe, taken + DRAG_LINES + 20, "the Up keys")
-    _xdo("mousemove", "--window", xwpe.win, str(THUMB_X), str(THUMB_Y))
+    door = door_on(display_name())
+    door.pointer(THUMB_X, THUMB_Y, window=xwpe.win)
     time.sleep(0.2)
-    _xdo("mousedown", "1")
-    time.sleep(0.1)
-    for y in range(THUMB_Y + 10, THUMB_Y + 230, 20):
-        _xdo("mousemove", "--window", xwpe.win, str(THUMB_X), str(y))
-        time.sleep(0.03)
+    with door.held_button(1):
+        time.sleep(0.1)
+        for y in range(THUMB_Y + 10, THUMB_Y + 230, 20):
+            door.pointer(THUMB_X, y, window=xwpe.win)
+            time.sleep(0.03)
+        yield
 
 
 @pytest.mark.parametrize("xwpe", [STATE_ROW], indirect=True)
@@ -266,12 +271,13 @@ def test_x_server_end_with_a_button_held_saves_and_exits(xserver, xwpe, where):
     else:
         owner_api.seed_text(xwpe, TYPED)
     px, py = HELD_AT[where]
-    _xdo("mousemove", "--window", xwpe.win, str(px), str(py))
+    door = door_on(display_name())
+    door.pointer(px, py, window=xwpe.win)
     time.sleep(0.2)
-    _xdo("mousedown", "1")
-    time.sleep(1.0)
-    xserver.server.end()
-    code = _wait_exit(xwpe)
+    with door.held_button(1):
+        time.sleep(1.0)
+        xserver.server.end()
+        code = _wait_exit(xwpe)
     assert code is not None, "xwpe still running %ds after its X server ended" % EXIT_DEADLINE_S
     assert code == 1, "exit code %r, wanted 1" % code
     line = _lost_line(xwpe)
@@ -288,10 +294,10 @@ def test_x_server_end_during_a_scrollbar_drag_saves_and_exits(xserver, xwpe):
     and no line."""
     xwpe.owned.expect_display_loss()
     xwpe.owned.expect_exit(code=1)
-    _fill_and_drag_the_thumb(xwpe)
-    time.sleep(0.3)
-    xserver.server.end()
-    code = _wait_exit(xwpe)
+    with _dragging_the_thumb(xwpe):
+        time.sleep(0.3)
+        xserver.server.end()
+        code = _wait_exit(xwpe)
     assert code is not None, "xwpe still running %ds after its X server ended" % EXIT_DEADLINE_S
     assert code == 1, "exit code %r, wanted 1 (a crash is %r)" % (code, code)
     line = _lost_line(xwpe)
@@ -385,13 +391,13 @@ def test_x_server_end_inside_a_scrollbar_drag_refuses_the_repaint(xserver, xwpe)
     """
     xwpe.owned.expect_display_loss()
     xwpe.owned.expect_exit(code=1)
-    _fill_and_drag_the_thumb(xwpe)
-    _wait_screen_quiet(xwpe)                # the drag painted the last motion
-    held = _trace_lines(xwpe)
-    assert any(DRAG_HELD_LINE in line for line in held), held[-3:]
-    assert not any(DRAG_LEFT_LINE in line for line in held), held[-3:]
-    xserver.server.end()
-    code = _wait_exit(xwpe)
+    with _dragging_the_thumb(xwpe):
+        _wait_screen_quiet(xwpe)            # the drag painted the last motion
+        held = _trace_lines(xwpe)
+        assert any(DRAG_HELD_LINE in line for line in held), held[-3:]
+        assert not any(DRAG_LEFT_LINE in line for line in held), held[-3:]
+        xserver.server.end()
+        code = _wait_exit(xwpe)
     assert code == 1, "exit code %r, wanted 1 (a crash is %r)" % (code, code)
     left = _trace_lines(xwpe)
     leave = _at(left, DRAG_LEFT_LINE)

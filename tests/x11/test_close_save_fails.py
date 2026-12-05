@@ -8,12 +8,9 @@ the file on disk then holds the edit.  No and a working save still close.
 """
 import os
 import stat
-import subprocess
 import time
 
 import pytest
-
-from conftest import xtool_env
 
 
 def _lock(xwpe):
@@ -40,22 +37,15 @@ def _ask(xwpe, how):
         xwpe.menu("f", "q")
 
 
-def _release(letter):
-    """The editor ends on the answer's key press: the server may keep that
-    key down (auto-repeat) into the next session's window, so lift it."""
-    subprocess.run(["xdotool", "keyup", letter],
-                   env=xtool_env(),
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
-def _ended(xwpe, letter, wait=4.0):
+def _ended(xwpe, wait=4.0):
+    """True once the editor has ended.  It ends on the answer's key press, and
+    the server may keep that key down (auto-repeat) into the next session's
+    window: the display's own cycle lifts it at the end of the row."""
     end = time.time() + wait
     while time.time() < end:
         if xwpe.proc.poll() is not None:
-            _release(letter)
             return True
         time.sleep(0.2)
-    _release(letter)
     return False
 
 
@@ -84,7 +74,7 @@ def test_declined_save_still_closes(xwpe, how):
     _ask(xwpe, how)
     xwpe.key("n")
     if how == "quit":
-        assert _ended(xwpe, "n"), "Quit with No should end the editor"
+        assert _ended(xwpe), "Quit with No should end the editor"
     else:
         xwpe.key("F2")                      # nothing left to save
     assert _bytes(xwpe) == original
@@ -97,4 +87,4 @@ def test_working_save_still_closes(xwpe, how):
     xwpe.key("y")
     assert _bytes(xwpe).startswith(b"X"), "the save did not happen"
     if how == "quit":
-        assert _ended(xwpe, "y"), "Quit after a good save should end the editor"
+        assert _ended(xwpe), "Quit after a good save should end the editor"

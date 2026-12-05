@@ -16,13 +16,13 @@ There is no Wayland twin: a Wayland compositor keeps the buffer the editor
 committed, so an uncovered window never asks for its picture again
 (we_wlframe.c owns that buffer).
 """
-import subprocess
 import time
 
 import pytest
 from host_tools import needs
 
-from conftest import changed_pixels, launch_client, xtool_env
+from conftest import changed_pixels, display_name, launch_client
+from display_state import door_on
 from test_resize import NO_FONT_ENV, PAINTED_MIN_PIXELS, _painted_pixels
 
 COVER_UP_S = 1.5
@@ -40,10 +40,12 @@ STATES = [pytest.param(None, id="as-built"),
           pytest.param(NO_FONT_ENV, id="core-font")]
 
 
-def _xdo(*args):
-    return subprocess.run(["xdotool", *args], env=xtool_env(),
-                          stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL).stdout.decode()
+def _uncover():
+    """Unmap every window of the cover client, so it no longer covers the
+    editor's."""
+    door = door_on(display_name())
+    for win in door.window_ids("--class", COVER_CLASS):
+        door.tool("windowunmap", win)
 
 
 @pytest.fixture
@@ -68,8 +70,7 @@ def test_the_window_is_drawn_again_when_it_is_uncovered(xwpe, request):
     covered = changed_pixels(reference, xwpe.screenshot().crop(CORNER))
     assert covered > REPAINT_TOLERANCE_PX, \
         "the other window did not cover the editor's: the row proves nothing"
-    for win in _xdo("search", "--class", COVER_CLASS).split():
-        _xdo("windowunmap", win)
+    _uncover()
     time.sleep(REPAINT_S)
     differ = changed_pixels(reference, xwpe.screenshot().crop(CORNER))
     assert differ < REPAINT_TOLERANCE_PX, \

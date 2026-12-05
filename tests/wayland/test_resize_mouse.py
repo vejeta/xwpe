@@ -8,21 +8,20 @@ combination that crashed on a real kwin session (and under ASAN headless).
 """
 import time
 
-from conftest import _xdo
-
 
 def test_resize_with_pointer_motion(xwpe):
+    door = xwpe.door
     xwpe.type("int main(){ return 0; }")
     for rep in range(3):
         for i, w in enumerate(range(1000, 400, -20)):
-            _xdo("windowsize", xwpe.wid, str(w), str(int(w * 0.72)))
-            _xdo("mousemove", "--window", xwpe.wid,
-                 str(20 + (i % 30) * 8), str(40 + (i % 10) * 8))
+            door.resize(xwpe.wid, w, int(w * 0.72))
+            door.pointer(20 + (i % 30) * 8, 40 + (i % 10) * 8,
+                         window=xwpe.wid)
             time.sleep(0.02)
         for i, w in enumerate(range(400, 1000, 20)):
-            _xdo("windowsize", xwpe.wid, str(w), str(int(w * 0.72)))
-            _xdo("mousemove", "--window", xwpe.wid,
-                 str(30 + (i % 25) * 8), str(50 + (i % 8) * 8))
+            door.resize(xwpe.wid, w, int(w * 0.72))
+            door.pointer(30 + (i % 25) * 8, 50 + (i % 8) * 8,
+                         window=xwpe.wid)
             time.sleep(0.02)
         assert xwpe.proc.poll() is None, \
             "xwpe died resizing with pointer motion (rep %d)" % rep

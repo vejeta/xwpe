@@ -46,7 +46,7 @@ import pytest
 from host_tools import needs
 
 import gui_owner as owner_api
-from conftest import (SCREEN, WL_HEIGHT, WL_WIDTH, _WAIT_SCALE, _xdo,
+from conftest import (SCREEN, WL_HEIGHT, WL_WIDTH, _WAIT_SCALE,
                       serve_display)
 from test_debug_answer_wait import (
     DBX_BREAK_LINE, DBX_STUB_ENV, DBX_STUB_LOG, MIN_BAR_PIXELS, STOP_GREEN,
@@ -232,12 +232,12 @@ def test_compositor_end_with_a_button_held_saves_and_exits(xserver, xwpe, where)
     xwpe.owned.expect_exit(code=1)
     owner_api.seed_text(xwpe, _numbered_lines(), "the numbered lines")
     px, py = HELD_AT[where]
-    _xdo("mousemove", "--window", xwpe.wid, str(px), str(py))
+    xwpe.door.pointer(px, py, window=xwpe.wid)
     time.sleep(0.2)
-    _xdo("mousedown", "1")
-    time.sleep(0.4)
-    xserver.compositor.end()
-    code = _wait_exit(xwpe)
+    with xwpe.door.held_button(1):
+        time.sleep(0.4)
+        xserver.compositor.end()
+        code = _wait_exit(xwpe)
     assert code is not None, "xwpe still running %ds after its compositor ended" % EXIT_DEADLINE_S
     assert code == 1, "exit code %r, wanted 1" % code
     line = _lost_line(xwpe)
@@ -256,16 +256,16 @@ def test_compositor_end_during_a_scrollbar_drag_saves_and_exits(xserver, xwpe):
     for _ in range(DRAG_LINES + 20):        # the thumb is at the top
         xwpe.key_now("Up")
     owner_api.keys_taken(xwpe, taken + DRAG_LINES + 20, "the Up keys")
-    _xdo("mousemove", "--window", xwpe.wid, str(THUMB_X), str(THUMB_Y))
+    xwpe.door.pointer(THUMB_X, THUMB_Y, window=xwpe.wid)
     time.sleep(0.2)
-    _xdo("mousedown", "1")
-    time.sleep(0.1)
-    for y in range(THUMB_Y + 10, THUMB_Y + 230, 20):
-        _xdo("mousemove", "--window", xwpe.wid, str(THUMB_X), str(y))
-        time.sleep(0.03)
-    time.sleep(0.3)
-    xserver.compositor.end()
-    code = _wait_exit(xwpe)
+    with xwpe.door.held_button(1):
+        time.sleep(0.1)
+        for y in range(THUMB_Y + 10, THUMB_Y + 230, 20):
+            xwpe.door.pointer(THUMB_X, y, window=xwpe.wid)
+            time.sleep(0.03)
+        time.sleep(0.3)
+        xserver.compositor.end()
+        code = _wait_exit(xwpe)
     assert code is not None, "xwpe still running %ds after its compositor ended" % EXIT_DEADLINE_S
     assert code == 1, "exit code %r, wanted 1" % code
     line = _lost_line(xwpe)
