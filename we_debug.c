@@ -14,7 +14,6 @@
 #include "we_bsp.h"
 #include "we_lsp.h"
 #include "we_layout.h"
-#include "we_debprompt.h"
 #include "we_debpath.h"
 #include "we_debsess.h"
 #include "we_buffer.h"
@@ -12557,7 +12556,6 @@ static int e_d_start_sets_up_later(ECNT *cn, e_d_resume_fn cmd, int arg)
 {
  if (!e_d_ga_backend_of(e_deb_type) || e_d_start.dap)
   return(0);
- e_deb_prompt_reset();
  e_d_ga_set_up(cn, cmd, arg);
  return(1);
 }

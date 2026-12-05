@@ -97,7 +97,6 @@ ceiling we_closed.c 18 2 0 0 2
 ceiling we_dap.c 38 3 1 3 1
 ceiling we_dap_proto.c 48 4 0 0 0
 ceiling we_debpath.c 11 2 0 0 0
-ceiling we_debprompt.c 35 3 0 0 3
 ceiling we_debreq.c 46 3 0 0 0
 ceiling we_debsess.c 35 3 0 0 0
 ceiling we_debug.c 135 6 2 46 107

@@ -1,0 +1,21 @@
+# dist-files.allow -- files git tracks on purpose and the tarball does not
+# carry.  tests/check-dist-files.sh reads it.  One entry per line: a path, or
+# a folder ending in "/", then the reason.  An entry without a reason is
+# refused.
+
+Makefile.am shipped by automake itself
+configure.ac shipped by automake itself
+AUTHORS shipped by automake itself
+COPYING shipped by automake itself
+INSTALL shipped by automake itself
+README shipped by automake itself
+.gitignore only meaningful in a git checkout
+build-aux/.gitkeep keeps an empty folder in git; autoreconf fills it
+.github/ the project's CI workflows are not part of a release
+.xwpe-ai.md instructions for the editor's assistant when run from the git tree
+docs/demos/ demo recording scripts and recordings, not part of a release
+screenshots/ images for the repository front page
+contrib/distro-packaging/ downstream packaging recipes, kept in their own repositories
+contrib/homebrew/ the Homebrew formulae, kept in their own repositories
+contrib/opensuse-test/ a developer's VM recipe
+contrib/gentoo-test/ a developer's VM recipe
