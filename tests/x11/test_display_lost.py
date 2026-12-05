@@ -64,6 +64,10 @@ LOST_LINE = "xwpe: connection to the X server lost"
 # (the geometry of tests/x11/test_mouse_scroll.py).
 DRAG_LINES = 50
 THUMB_X, THUMB_Y = 1019, 70
+# An editor that starts with an empty window and reports its own state, which
+# is what gui_owner.seed_text and keys_taken wait on.
+STATE_ROW = {"XWPE_TEST_SOURCE": "", "XWPE_TEST_STATE_DUMP": True}
+TRACED_STATE_ROW = dict(STATE_ROW, XWPE_UI_TRACE="ui.trace")
 # Where button 1 is held when the display ends (window pixels): the menu bar,
 # the text, and the scrollbar's track below the thumb.
 HELD_AT = {"menu": (30, 5), "text": (300, 250), "track": (THUMB_X, 400)}
@@ -164,20 +168,23 @@ def _trace_lines(editor):
         return []
 
 
+def _numbered_lines():
+    """DRAG_LINES short numbered lines, enough for a vertical scrollbar."""
+    return "".join("L%02dxxxx\n" % i for i in range(DRAG_LINES))
+
+
 def _fill_and_drag_the_thumb(xwpe):
     """Type DRAG_LINES numbered lines, put the scrollbar's thumb at the top,
     take it and drag it down.
 
     The editor is then inside the drag loop, which it leaves only for the
     button's release or for a display that is gone, and no release is sent
-    here: what ends the drag is the row's next step."""
-    for i in range(DRAG_LINES):
-        _xdo("type", "--window", xwpe.win, "L%02dxxxx" % i)
-        _xdo("key", "--window", xwpe.win, "Return")
-    _wait_screen_quiet(xwpe)
+    here: what ends the drag is the row's next step.  The row must start an
+    editor with STATE_ROW."""
+    taken = owner_api.seed_text(xwpe, _numbered_lines(), "the numbered lines")
     for _ in range(DRAG_LINES + 20):        # the thumb is at the top
-        xwpe.key("Up", delay=0.0)
-    _wait_screen_quiet(xwpe)
+        xwpe.key_now("Up")
+    owner_api.keys_taken(xwpe, taken + DRAG_LINES + 20, "the Up keys")
     _xdo("mousemove", "--window", xwpe.win, str(THUMB_X), str(THUMB_Y))
     time.sleep(0.2)
     _xdo("mousedown", "1")
@@ -187,12 +194,13 @@ def _fill_and_drag_the_thumb(xwpe):
         time.sleep(0.03)
 
 
+@pytest.mark.parametrize("xwpe", [STATE_ROW], indirect=True)
 def test_x_server_end_saves_and_exits(xserver, xwpe):
     """End the X server under an editor with typed, unsaved text: it exits 1
     within the deadline, says the X server is gone, and t.c.ESV holds the text."""
     xwpe.owned.expect_display_loss()
     xwpe.owned.expect_exit(code=1)
-    xwpe.type(TYPED, delay=0.8)
+    owner_api.seed_text(xwpe, TYPED)
     xserver.server.end()
     code = _wait_exit(xwpe)
     assert code is not None, "xwpe still running %ds after its X server ended" % EXIT_DEADLINE_S
@@ -205,7 +213,6 @@ def test_x_server_end_saves_and_exits(xserver, xwpe):
         assert TYPED in fh.read()
 
 
-STATE_ROW = {"XWPE_TEST_SOURCE": "", "XWPE_TEST_STATE_DUMP": True}
 BURST_LINES = 24
 KEYS_PER_BURST_LINE = 5          # "kNNx" and a Return
 BURST_KEYS = BURST_LINES * KEYS_PER_BURST_LINE
@@ -239,6 +246,7 @@ def test_x_server_end_gives_no_count_of_keys_not_applied(xserver, xwpe):
     assert os.path.exists(xwpe.srcfile + ".ESV")
 
 
+@pytest.mark.parametrize("xwpe", [STATE_ROW], indirect=True)
 @pytest.mark.parametrize("where", sorted(HELD_AT), ids=sorted(HELD_AT))
 def test_x_server_end_with_a_button_held_saves_and_exits(xserver, xwpe, where):
     """The X server ends while button 1 is held down on the menu bar, in the
@@ -253,12 +261,10 @@ def test_x_server_end_with_a_button_held_saves_and_exits(xserver, xwpe, where):
     not reproduce the hang."""
     xwpe.owned.expect_display_loss()
     xwpe.owned.expect_exit(code=1)
-    xwpe.type(TYPED, delay=0.5)
     if where == "track":
-        for i in range(DRAG_LINES):
-            _xdo("type", "--window", xwpe.win, "L%02dxxxx" % i)
-            _xdo("key", "--window", xwpe.win, "Return")
-        time.sleep(0.4)
+        owner_api.seed_text(xwpe, TYPED + "\n" + _numbered_lines(), "the text")
+    else:
+        owner_api.seed_text(xwpe, TYPED)
     px, py = HELD_AT[where]
     _xdo("mousemove", "--window", xwpe.win, str(px), str(py))
     time.sleep(0.2)
@@ -273,6 +279,7 @@ def test_x_server_end_with_a_button_held_saves_and_exits(xserver, xwpe, where):
     assert os.path.exists(xwpe.srcfile + ".ESV")
 
 
+@pytest.mark.parametrize("xwpe", [STATE_ROW], indirect=True)
 def test_x_server_end_during_a_scrollbar_drag_saves_and_exits(xserver, xwpe):
     """The X server ends while the scrollbar thumb is held down, the editor
     waiting inside the drag for the next pointer event: it exits 1, says so,
@@ -349,7 +356,7 @@ def _at(lines, text, start=0):
     return None
 
 
-@pytest.mark.parametrize("xwpe", [TRACED], indirect=["xwpe"])
+@pytest.mark.parametrize("xwpe", [TRACED_STATE_ROW], indirect=["xwpe"])
 def test_x_server_end_inside_a_scrollbar_drag_refuses_the_repaint(xserver, xwpe):
     """The X server ends while the editor is inside the scrollbar drag, and the
     drag then ends: no call of the four paths that follow may reach the server

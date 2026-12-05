@@ -203,8 +203,7 @@ tests/wayland/conftest.py WS=28
 tests/wayland/test_ai_resize.py WS=3
 tests/wayland/test_clipboard.py WS=13
 tests/wayland/test_debug_focus_trace.py WS=3
-tests/wayland/test_display_lost.py WD=1 WS=13
-tests/wayland/test_mouse_scroll.py WS=6
+tests/wayland/test_display_lost.py WD=1 WS=12
 tests/wayland/test_resize.py WS=4
 tests/wayland/test_resize_mouse.py WS=2
 tests/wayland/test_surface_bound.py WE=1 WS=6
@@ -230,7 +229,7 @@ tests/x11/test_debug_prefix_after_end.py WS=6
 tests/x11/test_debugger_chain_outcome.py WD=1 WS=4
 tests/x11/test_debugger_command_length.py WS=8
 tests/x11/test_debugger_ends.py WS=3
-tests/x11/test_display_lost.py WD=1 WS=16
+tests/x11/test_display_lost.py WD=1 WS=15
 tests/x11/test_empty_list_enter.py WS=1
 tests/x11/test_expose.py WS=2
 tests/x11/test_file_manager_close.py WS=1
@@ -249,7 +248,6 @@ tests/x11/test_menu_run.py WS=4
 tests/x11/test_menu_status_bar.py WS=2
 tests/x11/test_modern_keys.py WS=1
 tests/x11/test_mouse_menu.py WS=1
-tests/x11/test_mouse_scroll.py WS=8
 tests/x11/test_option_codec.py WS=1
 tests/x11/test_option_reader.py WS=1
 tests/x11/test_palette_display.py WS=2

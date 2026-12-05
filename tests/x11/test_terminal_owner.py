@@ -19,9 +19,13 @@ import subprocess
 
 import pytest
 
+import gui_owner as owner_api
 from conftest import _WAIT_SCALE, _sleep
 
 PTY = {"XWPE_TEST_PTY": True}
+# An editor that starts with an empty window and reports its own state, which
+# is what gui_owner.seed_text waits on.
+STATE_ROW = {"XWPE_TEST_SOURCE": "", "XWPE_TEST_STATE_DUMP": True}
 EXIT_DEADLINE_S = 10 * _WAIT_SCALE
 TYPED = "hello terminal"
 
@@ -65,12 +69,12 @@ def test_options_open_and_close_write_nothing_to_the_terminal(xwpe):
 
 
 # @scenario SC-term-11
-@pytest.mark.parametrize("xwpe", [PTY], indirect=True)
+@pytest.mark.parametrize("xwpe", [dict(PTY, **STATE_ROW)], indirect=True)
 def test_sigterm_writes_nothing_to_the_terminal(xwpe):
     """SIGTERM after an Options box was opened and closed: the unsaved work
     goes to the .ESV file and the launching terminal gets no byte, not even
     a reset."""
-    xwpe.type(TYPED, delay=0.8)
+    owner_api.seed_text(xwpe, TYPED)
     xwpe.key("alt+o", delay=0.7)
     xwpe.key("e", delay=1.0)
     xwpe.key("Escape", delay=1.0)

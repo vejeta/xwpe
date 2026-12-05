@@ -61,6 +61,9 @@ LOST_LINE = "xwpe: connection to the Wayland compositor lost"
 # (the geometry of tests/wayland/test_mouse_scroll.py).
 DRAG_LINES = 50
 THUMB_X, THUMB_Y = 1019, 70
+# An editor that starts with an empty window and reports its own state, which
+# is what gui_owner.seed_text and keys_taken wait on.
+STATE_ROW = {"XWPE_TEST_SOURCE": "", "XWPE_TEST_STATE_DUMP": True}
 # Where button 1 is held when the display ends (window pixels): the menu bar,
 # the text, and the scrollbar's track below the thumb.
 HELD_AT = {"menu": (30, 5), "text": (300, 250), "track": (THUMB_X, 400)}
@@ -140,13 +143,19 @@ def _lost_line(editor):
     return None
 
 
+def _numbered_lines():
+    """DRAG_LINES short numbered lines, enough for a vertical scrollbar."""
+    return "".join("L%02dxxxx\n" % i for i in range(DRAG_LINES))
+
+
+@pytest.mark.parametrize("xwpe", [STATE_ROW], indirect=True)
 def test_compositor_end_saves_and_exits(xserver, xwpe):
     """End the compositor under an editor with typed, unsaved text: it exits 1
     within the deadline, says the compositor is gone, and t.c.ESV holds the
     text."""
     xwpe.owned.expect_display_loss()
     xwpe.owned.expect_exit(code=1)
-    xwpe.type(TYPED, delay=0.8)
+    owner_api.seed_text(xwpe, TYPED)
     xserver.compositor.end()
     code = _wait_exit(xwpe)
     assert code is not None, "xwpe still running %ds after its compositor ended" % EXIT_DEADLINE_S
@@ -159,8 +168,7 @@ def test_compositor_end_saves_and_exits(xserver, xwpe):
         assert TYPED in fh.read()
 
 
-STATE_ROW = {"XWPE_TEST_SOURCE": "", "XWPE_TEST_STATE_DUMP": True}
-BURST_LINES = 24         # 120 keys: more than one read of the socket, fewer than it holds
+BURST_LINES = 24        # 120 keys: more than one read of the socket, fewer than it holds
 KEYS_PER_BURST_LINE = 5          # "kNNx" and a Return
 BURST_KEYS = BURST_LINES * KEYS_PER_BURST_LINE
 SEED_LINE = "seeded\n"
@@ -213,6 +221,7 @@ def test_compositor_end_counts_the_keys_it_did_not_apply(xserver, xwpe):
         % (len(applied_text), not_applied, BURST_KEYS))
 
 
+@pytest.mark.parametrize("xwpe", [STATE_ROW], indirect=True)
 @pytest.mark.parametrize("where", sorted(HELD_AT), ids=sorted(HELD_AT))
 def test_compositor_end_with_a_button_held_saves_and_exits(xserver, xwpe, where):
     """The compositor ends while button 1 is held down on the menu bar, in
@@ -221,10 +230,7 @@ def test_compositor_end_with_a_button_held_saves_and_exits(xserver, xwpe, where)
     be let go, because no release can come from a compositor that is gone."""
     xwpe.owned.expect_display_loss()
     xwpe.owned.expect_exit(code=1)
-    for i in range(DRAG_LINES):
-        _xdo("type", "--window", xwpe.wid, "L%02dxxxx" % i)
-        _xdo("key", "--window", xwpe.wid, "Return")
-    time.sleep(0.4)
+    owner_api.seed_text(xwpe, _numbered_lines(), "the numbered lines")
     px, py = HELD_AT[where]
     _xdo("mousemove", "--window", xwpe.wid, str(px), str(py))
     time.sleep(0.2)
@@ -239,19 +245,17 @@ def test_compositor_end_with_a_button_held_saves_and_exits(xserver, xwpe, where)
     assert os.path.exists(xwpe.srcfile + ".ESV")
 
 
+@pytest.mark.parametrize("xwpe", [STATE_ROW], indirect=True)
 def test_compositor_end_during_a_scrollbar_drag_saves_and_exits(xserver, xwpe):
     """The compositor ends while the scrollbar thumb is held down, the editor
     waiting inside the drag for the next pointer event: it exits 1, says so,
     and t.c.ESV holds the text."""
     xwpe.owned.expect_display_loss()
     xwpe.owned.expect_exit(code=1)
-    for i in range(DRAG_LINES):
-        _xdo("type", "--window", xwpe.wid, "L%02dxxxx" % i)
-        _xdo("key", "--window", xwpe.wid, "Return")
-    _wait_screen_quiet(xwpe)
+    taken = owner_api.seed_text(xwpe, _numbered_lines(), "the numbered lines")
     for _ in range(DRAG_LINES + 20):        # the thumb is at the top
-        xwpe.key("Up", delay=0.0)
-    _wait_screen_quiet(xwpe)
+        xwpe.key_now("Up")
+    owner_api.keys_taken(xwpe, taken + DRAG_LINES + 20, "the Up keys")
     _xdo("mousemove", "--window", xwpe.wid, str(THUMB_X), str(THUMB_Y))
     time.sleep(0.2)
     _xdo("mousedown", "1")

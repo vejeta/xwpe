@@ -11,9 +11,17 @@ ground-truth check stronger than a screenshot diff.
 """
 import os
 import subprocess
-import time
 
+import pytest
+
+import gui_owner as owner_api
 from conftest import changed_pixels, xtool_env
+
+# An editor that starts with an empty window and reports its own state, which
+# is what gui_owner.seed_text and keys_taken wait on.
+STATE_ROW = {"XWPE_TEST_SOURCE": "", "XWPE_TEST_STATE_DUMP": True}
+UP_KEYS_TO_TOP = 70
+LEFT_KEYS_TO_COLUMN_0 = 400
 
 
 def _xdo(*a):
@@ -23,23 +31,24 @@ def _xdo(*a):
 
 def _seed_lines(xwpe, n=50):
     """Type n short numbered lines (L00xxxx..) so the editor gets a vertical
-    scrollbar; lines stay short so a scroll changes a clear band of pixels."""
-    for i in range(n):
-        _xdo("type", "--window", xwpe.win, "L%02dxxxx" % i)
-        _xdo("key", "--window", xwpe.win, "Return")
-    time.sleep(0.4)
+    scrollbar; lines stay short so a scroll changes a clear band of pixels.
+    Returns when the editor shows them, with the number of keys it has taken."""
+    text = "".join("L%02dxxxx\n" % i for i in range(n))
+    return owner_api.seed_text(xwpe, text, "the numbered lines")
 
 
-def _to_top(xwpe):
-    for _ in range(70):
-        xwpe.key("Up", delay=0.0)
-    time.sleep(0.3)
+def _to_top(xwpe, taken):
+    """Move the cursor to the first line and return once the editor has taken
+    those keys (@taken: the keys it had taken before)."""
+    for _ in range(UP_KEYS_TO_TOP):
+        xwpe.key_now("Up")
+    return owner_api.keys_taken(xwpe, taken + UP_KEYS_TO_TOP, "the Up keys")
 
 
+@pytest.mark.parametrize("xwpe", [STATE_ROW], indirect=True)
 def test_wheel_scrolls_the_view(xwpe):
     """Mouse wheel down scrolls the view; wheel up scrolls back toward the top."""
-    _seed_lines(xwpe)
-    _to_top(xwpe)
+    _to_top(xwpe, _seed_lines(xwpe))
     top = xwpe.screenshot()
     xwpe.wheel("down", count=8, px=400, py=250)
     scrolled = xwpe.screenshot()
@@ -57,11 +66,11 @@ def test_wheel_scrolls_the_view(xwpe):
         "mouse wheel up should scroll back toward the top"
 
 
+@pytest.mark.parametrize("xwpe", [STATE_ROW], indirect=True)
 def test_vscrollbar_thumb_drag_scrolls(xwpe):
     """Dragging the vertical scrollbar thumb to the bottom moves the view and
     the cursor far down -- a typed marker lands near the end of the file."""
-    _seed_lines(xwpe)
-    _to_top(xwpe)
+    _to_top(xwpe, _seed_lines(xwpe))
     xwpe.drag(1019, 70, 1019, 480)         # vertical thumb: top -> bottom
     xwpe.type("ZMARK")
     xwpe.save()
@@ -74,15 +83,15 @@ def test_vscrollbar_thumb_drag_scrolls(xwpe):
     assert any("L00xxxx" in ln for ln in lines), "early content should be intact"
 
 
+@pytest.mark.parametrize("xwpe", [STATE_ROW], indirect=True)
 def test_hscrollbar_thumb_drag_scrolls(xwpe):
     """Dragging the horizontal scrollbar thumb right moves the view and cursor
     far right -- a typed marker lands at a high column.  (The line is all 'H',
     so it looks identical scrolled; the cursor column is the ground truth.)"""
-    _xdo("type", "--window", xwpe.win, "H" * 300)
-    time.sleep(0.4)
-    for _ in range(400):
-        xwpe.key("Left", delay=0.0)        # cursor -> column 0 (thumb at left)
-    time.sleep(0.3)
+    taken = owner_api.seed_text(xwpe, "H" * 300, "the long line")
+    for _ in range(LEFT_KEYS_TO_COLUMN_0):
+        xwpe.key_now("Left")               # cursor -> column 0 (thumb at left)
+    owner_api.keys_taken(xwpe, taken + LEFT_KEYS_TO_COLUMN_0, "the Left keys")
     xwpe.drag(220, 516, 850, 516)          # horizontal thumb: left -> right
     xwpe.type("HMARK")
     xwpe.save()

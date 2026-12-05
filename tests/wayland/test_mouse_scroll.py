@@ -8,30 +8,37 @@ pointer path (wl_pointer button PRESS -> motion* -> RELEASE) via the conftest
 drag() helper and assert on disk (saved_text) that the view+cursor moved -- and,
 crucially, that xwpe did NOT die during the drag.
 """
-import time
+import pytest
 
-from conftest import _xdo
+import gui_owner as owner_api
+
+# An editor that starts with an empty window and reports its own state, which
+# is what gui_owner.seed_text and keys_taken wait on.
+STATE_ROW = {"XWPE_TEST_SOURCE": "", "XWPE_TEST_STATE_DUMP": True}
+UP_KEYS_TO_TOP = 70
+LEFT_KEYS_TO_COLUMN_0 = 400
 
 
 def _seed_lines(xwpe, n=50):
-    """Type n short numbered lines so the editor gets a vertical scrollbar."""
-    for i in range(n):
-        _xdo("type", "--window", xwpe.wid, "L%02dxxxx" % i)
-        _xdo("key", "--window", xwpe.wid, "Return")
-    time.sleep(0.5)
+    """Type n short numbered lines so the editor gets a vertical scrollbar.
+    Returns when the editor shows them, with the number of keys it has taken."""
+    text = "".join("L%02dxxxx\n" % i for i in range(n))
+    return owner_api.seed_text(xwpe, text, "the numbered lines")
 
 
-def _to_top(xwpe):
-    for _ in range(70):
-        _xdo("key", "--window", xwpe.wid, "Up")
-    time.sleep(0.3)
+def _to_top(xwpe, taken):
+    """Move the cursor to the first line and return once the editor has taken
+    those keys (@taken: the keys it had taken before)."""
+    for _ in range(UP_KEYS_TO_TOP):
+        xwpe.key_now("Up")
+    return owner_api.keys_taken(xwpe, taken + UP_KEYS_TO_TOP, "the Up keys")
 
 
+@pytest.mark.parametrize("xwpe", [STATE_ROW], indirect=True)
 def test_vscrollbar_thumb_drag_scrolls(xwpe):
     """Dragging the vertical scrollbar thumb to the bottom moves the view and
     the cursor far down -- a typed marker lands near the end of the file."""
-    _seed_lines(xwpe)
-    _to_top(xwpe)
+    _to_top(xwpe, _seed_lines(xwpe))
     xwpe.drag(1019, 70, 1019, 480)          # vertical thumb: top -> bottom
     xwpe.type("ZMARK")
     xwpe.save()
@@ -44,14 +51,14 @@ def test_vscrollbar_thumb_drag_scrolls(xwpe):
     assert any("L00xxxx" in ln for ln in lines), "early content should be intact"
 
 
+@pytest.mark.parametrize("xwpe", [STATE_ROW], indirect=True)
 def test_hscrollbar_thumb_drag_scrolls(xwpe):
     """Dragging the horizontal scrollbar thumb right moves the view and cursor
     far right -- a typed marker lands at a high column."""
-    _xdo("type", "--window", xwpe.wid, "H" * 300)
-    time.sleep(0.4)
-    for _ in range(400):
-        _xdo("key", "--window", xwpe.wid, "Left")   # cursor -> column 0
-    time.sleep(0.3)
+    taken = owner_api.seed_text(xwpe, "H" * 300, "the long line")
+    for _ in range(LEFT_KEYS_TO_COLUMN_0):
+        xwpe.key_now("Left")                # cursor -> column 0
+    owner_api.keys_taken(xwpe, taken + LEFT_KEYS_TO_COLUMN_0, "the Left keys")
     xwpe.drag(220, 516, 850, 516)           # horizontal thumb: left -> right
     xwpe.type("HMARK")
     xwpe.save()
