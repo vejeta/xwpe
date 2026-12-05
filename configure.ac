@@ -1083,6 +1083,20 @@ AC_CACHE_CHECK([for renameatx_np with RENAME_EXCL], [xwpe_cv_renameatx_np_excl],
 AS_IF([test "x$xwpe_cv_renameatx_np_excl" = xyes],
   [AC_DEFINE([HAVE_RENAMEATX_NP_EXCL], [1], [Define if renameatx_np takes RENAME_EXCL])])
 
+# --- User and mount namespaces (tests/test_rundir.c, tests/test_treedrop.c) ---
+# Two C rows enter a user namespace (and one a mount namespace) to see a
+# folder of "nobody" or a second device.  Only Linux has unshare(2) with
+# CLONE_NEWUSER and CLONE_NEWNS and the five-argument mount(2); on macOS and
+# the BSDs those rows are reported as SKIP and the rest of each test runs.
+AC_CACHE_CHECK([for user and mount namespaces (unshare, CLONE_NEWUSER, CLONE_NEWNS)],
+  [xwpe_cv_user_mount_namespaces],
+  [AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <sched.h>
+#include <sys/mount.h>]], [[return unshare(CLONE_NEWUSER | CLONE_NEWNS)
+  + mount("tmpfs", "/", "tmpfs", 0, "mode=0700");]])],
+    [xwpe_cv_user_mount_namespaces=yes], [xwpe_cv_user_mount_namespaces=no])])
+AS_IF([test "x$xwpe_cv_user_mount_namespaces" = xyes],
+  [AC_DEFINE([HAVE_USER_MOUNT_NAMESPACES], [1], [Define if unshare takes CLONE_NEWUSER and CLONE_NEWNS and mount takes five arguments])])
+
 # --- The search over a row (we_rowfind.c) ---
 # REG_STARTEND lets the engine see the whole row and start inside it, so a
 # word boundary looks at the byte before the start; musl has no such flag and

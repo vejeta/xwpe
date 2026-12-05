@@ -2282,8 +2282,18 @@ def _chmod_real_folder(folder):
     a link: the path is opened with O_NOFOLLOW (a link is refused) and the
     mode is set through that open handle, so a link put in its place after
     the check leads nowhere.  False when it is not a folder or cannot be
-    opened."""
-    flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW
+    opened.
+
+    Where the system has O_PATH (Linux) the folder is opened with it, which
+    works at mode 000.  Where it has none (macOS, the BSDs) a folder with no
+    bits cannot be opened at all, so the change goes through the parent's
+    handle: the entry is looked at without following a link and changed with
+    the link flag set, so a link put in its place after the look is never
+    followed."""
+    o_path = getattr(os, "O_PATH", None)
+    if o_path is None:
+        return _chmod_real_folder_by_parent(folder)
+    flags = o_path | os.O_DIRECTORY | os.O_NOFOLLOW
     try:
         handle = os.open(folder, flags)
     except OSError:
@@ -2295,6 +2305,31 @@ def _chmod_real_folder(folder):
         return False
     finally:
         os.close(handle)
+    return True
+
+
+def _chmod_real_folder_by_parent(folder):
+    """_chmod_real_folder for a system without O_PATH: the folder is reached
+    as an entry of its parent's open handle, never by a path that a link could
+    redirect.  A link is refused by the look (lstat) and again by the change
+    (follow_symlinks=False, refused where the system cannot do it without
+    following).  False when it is not a folder or cannot be changed."""
+    parent, name = os.path.split(os.path.abspath(folder))
+    if not name:
+        return False
+    try:
+        parent_handle = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return False
+    try:
+        mode = os.stat(name, dir_fd=parent_handle, follow_symlinks=False).st_mode
+        if not stat.S_ISDIR(mode):
+            return False
+        os.chmod(name, mode | stat.S_IRWXU, dir_fd=parent_handle, follow_symlinks=False)
+    except (OSError, NotImplementedError):
+        return False
+    finally:
+        os.close(parent_handle)
     return True
 
 

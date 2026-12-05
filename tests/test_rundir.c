@@ -619,6 +619,7 @@ static void test_a_link_is_judged_where_it_leads_and_the_base_is_the_target(void
 	rmdir(safe);
 }
 
+#ifdef HAVE_USER_MOUNT_NAMESPACES
 /* How the child of the user-namespace row says it could not make its namespace. */
 #define NAMESPACE_UNAVAILABLE 77
 #define NAMESPACE_REFUSED_OK  0
@@ -686,10 +687,12 @@ static int run_namespace_child(void)
 		return -1;
 	return WEXITSTATUS(status);
 }
+#endif /* HAVE_USER_MOUNT_NAMESPACES */
 
 /* @scenario SC-run-folder-27 */
 static void test_a_tmpdir_owned_by_nobody_in_a_user_namespace_is_refused(void)
 {
+#ifdef HAVE_USER_MOUNT_NAMESPACES
 	struct stat st;
 	int verdict;
 
@@ -703,6 +706,9 @@ static void test_a_tmpdir_owned_by_nobody_in_a_user_namespace_is_refused(void)
 	                      "a user namespace cannot be made here"))
 		return;
 	chk("inside a user namespace a shared folder of the real root is refused, for its owner", verdict, NAMESPACE_REFUSED_OK);
+#else
+	test_observation(0, "a TMPDIR owned by nobody", "this platform has no user namespaces");
+#endif
 }
 
 /* Make folders below @start until the path is @target bytes long; the leaf's path goes to @out.  0, or -1 (counted). */

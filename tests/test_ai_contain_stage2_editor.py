@@ -20,10 +20,9 @@ import tempfile
 
 import pytest
 
-from contain_support import (probe_lines, python_command, run_commands, install_probe, HERE)
-from wpe_driver import assistant_build
+from contain_support import (probe_lines, python_command, run_commands, install_probe, must_have_sandbox, HERE)
 
-pytestmark = pytest.mark.skipif(not assistant_build(), reason="wpe built without --enable-ai")
+pytestmark = pytest.mark.skipif(must_have_sandbox() is not None, reason=must_have_sandbox() or "")
 
 LOCK_PROBE = os.path.join(HERE, "contain_lock_probe.py")
 LOCK_PROBE_NAME = "contain_lock_probe.py"

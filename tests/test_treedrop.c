@@ -318,6 +318,7 @@ static void test_a_link_to_the_made_folder_at_its_name_is_not_followed(void)
 	rmdir(moved);
 }
 
+#ifdef HAVE_USER_MOUNT_NAMESPACES
 #define MOUNT_MAP_SIZE   64
 #define MOUNT_UNAVAILABLE 77       /* the child's answer when the system refuses the namespace or the mount */
 #define MOUNT_BAD_DROP    1
@@ -373,10 +374,14 @@ static void mount_child(const char *tree, const struct stat *st)
 		_exit(MOUNT_BAD_LOST);
 	_exit(exists(file) ? MOUNT_ROWS_OK : MOUNT_BAD_FILE);
 }
+#endif /* HAVE_USER_MOUNT_NAMESPACES */
 
 /* A second device below the tree is never entered: the walk stops there, names it, and the file in it stays. */
 static void test_a_mount_below_the_tree_is_never_entered(void)
 {
+#ifndef HAVE_USER_MOUNT_NAMESPACES
+	test_observation(0, "treedrop: a mount below the tree", "this platform has no user and mount namespaces");
+#else
 	char tree[WPE_PATH_SIZE], mnt[WPE_PATH_SIZE];
 	struct stat st;
 	int status = 0;
@@ -399,6 +404,7 @@ static void test_a_mount_below_the_tree_is_never_entered(void)
 	}
 	rmdir(mnt);
 	rmdir(tree);
+#endif /* HAVE_USER_MOUNT_NAMESPACES */
 }
 
 #define RACE_FOLDERS   20
