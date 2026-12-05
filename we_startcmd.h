@@ -42,7 +42,6 @@
 /* The keys, as the store names them. */
 #define WPE_STARTCMD_KEY_PRINT    "PrintCmd"
 #define WPE_STARTCMD_KEY_DEBUGGER "Debugger"
-#define WPE_STARTCMD_KEY_COMPILER "Compiler/"   /* + the language's name     */
 #define WPE_STARTCMD_KEY_PROJECT  "Project/"    /* + the project file's name */
 
 /* Room for a key, a resolved folder and a store path. */

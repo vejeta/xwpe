@@ -2632,30 +2632,6 @@ static void e_opt_own_set(char **field, const char *value)
 }
 
 /**
- * e_opt_compiler_key - The answers' key for a language's compile line.
- * @language: its name; @out/@sz: receive "Compiler/<language>".
- */
-static void e_opt_compiler_key(const char *language, char *out, size_t sz)
-{
- snprintf(out, sz, "%s%s", WPE_STARTCMD_KEY_COMPILER, language);
-}
-
-/**
- * e_opt_note_own_lang - Count a language's compile line as the user's own.
- * @p: the entry.
- */
-static void e_opt_note_own_lang(const struct e_s_prog *p)
-{
- char key[WPE_STARTCMD_KEY_MAX];
- char *text = e_prog_command_text(p);
-
- e_opt_compiler_key(p->language, key, sizeof key);
- if (text)
-  wpe_startcmd_note_own(key, text);
- if (text) FREE(text);
-}
-
-/**
  * e_opt_own_field_key - The answers' key of one value the user counts as his.
  * @scope: a language's name, or E_OPT_SCOPE_PROGRAMMING; @key: the key;
  * @out/@sz: receive "own/<scope>/<key>".
@@ -2875,7 +2851,6 @@ static void e_opt_own_from_defaults(ECNT *cn)
   e_opt_own_set(&p->exe_name, e_prog.comp[i]->exe_name);
   p->comp_sw = e_prog.comp[i]->comp_sw;
   p->run_kind = e_run_kind_of(e_prog.comp[i]);
-  e_opt_note_own_lang(p);
   e_opt_built_add(e_prog.comp[i]);
  }
  e_opt_own_prog_from_defaults();
@@ -3083,14 +3058,8 @@ static void e_opt_say_project_refused(ECNT *cn)
  */
 static void e_opt_note_own_values(void)
 {
- int i;
-
  wpe_startcmd_note_own(WPE_STARTCMD_KEY_PRINT, e_opt_own_print);
  wpe_startcmd_note_own(WPE_STARTCMD_KEY_DEBUGGER, e_deb_type_name(e_opt_own_deb));
- for (i = 0; i < e_opt_own_nlang; i++)
- {
-  e_opt_note_own_lang(e_opt_own_lang[i]);
- }
  e_opt_note_own_prog();
 }
 

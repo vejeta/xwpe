@@ -1469,6 +1469,7 @@ static void e_d_after_build(FENSTER *f, int result, void *data);  /* (below) */
 static void e_d_resume_drop(void);              /* nothing runs again */
 static void e_d_compile_deliver_held(void);     /* compile for debug */
 static void e_d_compile_end_at_exit(void);
+static void e_d_compile_drop(void);
 static void e_d_debugger_deliver_held(void);    /* the debugger's end */
 static void e_d_start_deliver_held(void *data); /* all of the start's holds */
 static void e_d_start_deliver_later(void);      /* (below) */
@@ -9589,34 +9590,42 @@ void e_d_dap_end_at_exit(void)
 #define E_D_COMPILE_LINE           "Compiling for debug... (Esc cancels)"
 #define E_D_COMPILE_CANCELLED_LINE "compile for debug cancelled"
 #define E_D_COMPILE_FAILED_LINE    "Compilation failed -- see Messages."
-#define E_D_COMPILE_ARGC           7
-/* The compiler and its options, then the binary, the source and the error
-   file as the script's $1, $2 and $3: a file name is handed over as one
-   word, never read by the shell, whatever quotes or ';' it holds. */
-#define E_D_COMPILE_SCRIPT_FMT     "%s %s -o \"$1\" \"$2\" 2>\"$3\""
-#define E_D_COMPILE_SCRIPT_NAME    "sh"
-#define E_D_COMPILE_CMD_MAX        (4 * WPE_PATH_MAX)
 #define E_D_COMPILE_SOURCE_WHAT    "source"
 #define E_D_COMPILE_BINARY_WHAT    "program"
-#define E_D_COMPILE_ERRF_WHAT      "compiler error file"
-#define E_D_COMPILE_ERRF_LEAF      "dbgerr"      /* its name in the run folder */
-#define E_D_COMPILE_COMMAND_WHAT   "compiler command"
+#define E_D_COMPILE_OPT_OUTPUT     "-o"
+#define E_D_COMPILE_HERE           "."           /* Exedir's default: the folder itself */
+#define E_D_COMPILE_EXEDIR_SOURCE  "./xwperc: Exedir"
 #define E_D_COMPILE_ERR_LINE_MAX   512
+#define E_D_COMPILE_OUT_MAX        (64 * 1024)   /* the head of the compiler's output kept */
+#define E_D_COMPILE_OUT_CUT_LINE   "... (the compiler said more; the rest is not shown)"
+#define E_D_COMPILE_READ_MAX       4096
+#define E_D_COMPILE_NO_FD          (-1)
 #define E_D_COMPILE_DEFAULT_CC     "rustc"
 #define E_D_COMPILE_DEFAULT_FLAGS  "-g"
+
+/* The names a compile for debug writes and reads, for one Exedir, and whose
+   the binary's folder is (WPE_FROM_USER or WPE_FROM_FOLDER). */
+typedef struct {
+ char src[WPE_PATH_SIZE];             /* the file it compiles */
+ char binary[WPE_PATH_SIZE];          /* the program it writes */
+ int binary_from;                     /* whose the Exedir that placed it is */
+} e_d_compile_names;
 
 /* The one compile for debug that may run. */
 static struct {
  WpeChild child;
+ WpeStartPlan *plan;                   /* the plan answered for, until the compile ends */
+ e_d_compile_names names;              /* the names of the plan that runs */
  int running;                          /* started, its end not reported yet */
  int held;                             /* ended behind a dialog */
  int ok;                               /* it ended with exit status 0 */
+ int ended;                            /* the compiler's end was reported */
+ int fd;                               /* the read end of its output, or NO_FD */
  int compiled;                         /* the next start of the session uses binary */
- char cmd[E_D_COMPILE_CMD_MAX];
- char src[WPE_PATH_SIZE];             /* the file it compiles */
- char binary[WPE_PATH_SIZE];
- char errf[WPE_PATH_SIZE];             /* where the compiler's errors go */
-} e_d_compile;
+ char out[E_D_COMPILE_OUT_MAX + 1];    /* the head of what the compiler said */
+ size_t out_len;
+ int out_cut;                          /* it said more than out holds */
+} e_d_compile = { .fd = E_D_COMPILE_NO_FD };
 
 /* The compile's waiting line at the foot of Messages; it goes when the
    compile ends, so its "(Esc cancels)" is never left behind a finished one. */
@@ -9668,127 +9677,281 @@ static const char *e_d_exedir(void)
 }
 
 /**
- * e_d_compile_errors_place - Name the compiler's error file, in the editor's
- * own run folder.
- * @f: the source window.
+ * e_d_exedir_from - Whose value Exedir is: a start folder's xwperc, or the
+ * user's own.
  *
- * What the user gets: the compiler's messages never go to a file beside the
- * source, where a file of the user's own with that name (or a link a cloned
- * folder brought) would be overwritten and then removed.  They go to a
- * private folder of this run, and Messages shows them from there.
- * Return: 0, or -1 (said in a box).
+ * The program the debugger loads and the binary the compile for debug writes
+ * carry this one answer, so a folder that put Exedir outside itself is asked
+ * about before either is written or read there.
+ * Return: WPE_FROM_FOLDER or WPE_FROM_USER.
  */
-static int e_d_compile_errors_place(FENSTER *f)
+static int e_d_exedir_from(void)
 {
- WpeOwnDir d;
- WpeWriteOutcome o;
-
- if (wpe_own_dir(WPE_OWN_RUN, NULL, WPE_OWN_MAKE, &d, &o) != 0)
- {
-  wpe_write_say(f, &o, WPE_WRITE_THEN_NO_BUILD);
-  return(-1);
- }
- if (wpe_path_join(e_d_compile.errf, sizeof e_d_compile.errf, d.path, E_D_COMPILE_ERRF_LEAF))
- {
-  e_d_compile_too_long(f, E_D_COMPILE_ERRF_WHAT);
-  return(-1);
- }
- return(0);
+ return(e_opt_value_from(E_OPT_SCOPE_PROGRAMMING, E_D_PLAN_KEY_EXEDIR, e_d_exedir()));
 }
 
 /**
- * e_d_compile_errors_remove - Take the compiler's error file away when the
- * compile no longer needs it.
+ * e_d_output_folder - The folder the compile for debug writes its binary
+ * into: Exedir under the folder the compile runs in.
+ * @f: the source window; @exedir: Exedir as typed, possibly empty; @out/@n:
+ * receive the folder.
  *
- * Only the file of the run folder is removed, and only when it is a regular
- * file of the user's; nothing beside the source is ever touched.
+ * What the user gets: the debug binary goes where F9's program goes, so the
+ * debugger loads what a build of this file would write.
+ * Return: 0, or -1 when it does not fit.
  */
-static void e_d_compile_errors_remove(void)
+static int e_d_output_folder(FENSTER *f, const char *exedir, char *out, size_t n)
 {
- wpe_write_own_remove(WPE_OWN_RUN, NULL, E_D_COMPILE_ERRF_LEAF);
+ char *dir = e_build_dir(f);
+ int rc;
+
+ if (!dir)
+  dir = WpeStrdup(f->dirct ? f->dirct : "");
+ if (!exedir || !exedir[0] || strcmp(exedir, E_D_COMPILE_HERE) == 0)
+  rc = wpe_path_copy(out, n, dir);
+ else
+  rc = wpe_startplan_operand_in(out, n, dir, exedir);
+ FREE(dir);
+ return(rc ? -1 : 0);
 }
 
 /**
- * e_d_compile_paths - Name the source, the binary and the error file of the
- * compile for debug of @f.
- * @f: the source window.
+ * e_d_compile_names_of - Name the source and the binary of the compile for
+ * debug of @f.
+ * @f: the source window; @exedir: the output folder to place the binary in;
+ * @from: whose that folder is; @n: receives the names.
  *
- * The program-name owner names the binary, written beside the source, in the
- * source's folder, whatever Exedir says; the compiler's error file is in the
- * editor's run folder (e_d_compile_errors_place).  Each path is whole or the
- * compile does not start: a box names the one that does not fit.
+ * The program-name owner names the binary under the folder; each path is
+ * whole or the compile does not start: a box names the one that does not
+ * fit.
  * Return: 0, or -1 (said in a box).
  */
-static int e_d_compile_paths(FENSTER *f)
+static int e_d_compile_names_of(FENSTER *f, const char *exedir, int from,
+                                e_d_compile_names *n)
 {
  WpeProgramSource s;
+ char folder[WPE_PATH_SIZE];
 
- if (wpe_path_join(e_d_compile.src, sizeof e_d_compile.src, f->dirct, f->datnam))
+ n->binary_from = from;
+ if (wpe_path_join(n->src, sizeof n->src, f->dirct, f->datnam))
  {
   e_d_compile_too_long(f, E_D_COMPILE_SOURCE_WHAT);
   return(-1);
  }
- e_prog_source_of(&s, e_window_title_text(f), &e_s_prog, NULL, f->dirct);
- if (wpe_progname_debug_binary(e_d_compile.binary, sizeof e_d_compile.binary, &s))
+ if (e_d_output_folder(f, exedir, folder, sizeof folder))
  {
   e_d_compile_too_long(f, E_D_COMPILE_BINARY_WHAT);
   return(-1);
  }
- return(e_d_compile_errors_place(f));
-}
-
-/**
- * e_d_compile_script - Put the compiler and its options into the script the
- * shell runs.
- * @f: the source window; @cc, @flags: the compiler and its options, which an
- * option file of a cloned folder can make any length.
- *
- * A command cut in the middle is another command, so one that does not fit
- * is refused and said, never run shortened.
- * Return: 0, or -1 (said in a box).
- */
-static int e_d_compile_script(FENSTER *f, const char *cc, const char *flags)
-{
- if (WPE_FMT_WHOLE(e_d_compile.cmd, E_D_COMPILE_SCRIPT_FMT, cc, flags) != WPE_FMT_OK)
+ e_prog_source_of(&s, e_window_title_text(f), &e_s_prog, NULL, folder);
+ if (wpe_progname_debug_binary(n->binary, sizeof n->binary, &s))
  {
-  e_d_compile_too_long(f, E_D_COMPILE_COMMAND_WHAT);
+  e_d_compile_too_long(f, E_D_COMPILE_BINARY_WHAT);
   return(-1);
  }
  return(0);
 }
 
 /**
- * e_d_compile_command - Build the compiler's command line for @f.
+ * e_d_compile_plan_value - Say a folder's Exedir in the compile's box.
+ * @plan: the plan; @exedir: its value; @from: whose it is.
+ */
+static void e_d_compile_plan_value(WpeStartPlan *plan, const char *exedir, int from)
+{
+ if (from == WPE_FROM_FOLDER)
+  wpe_startplan_value(plan, E_STARTCMD_XWPERC, E_D_PLAN_KEY_EXEDIR, exedir, NULL);
+}
+
+/**
+ * e_d_compile_plan_words - The words of the compile for debug: the compiler
+ * and its options with the origin that chose each, "-o", the binary and the
+ * source.
+ * @plan: the plan; @entry/@base/@own: as e_build_compiler_words; @n: the names.
+ */
+static void e_d_compile_plan_words(WpeStartPlan *plan, const struct e_s_prog *entry,
+                                   const struct e_s_prog *base, int own,
+                                   const e_d_compile_names *n)
+{
+ e_build_compiler_words(plan, entry, base, own, E_D_COMPILE_DEFAULT_CC,
+                        E_D_COMPILE_DEFAULT_FLAGS);
+ wpe_startplan_word(plan, E_D_COMPILE_OPT_OUTPUT, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL);
+ wpe_startplan_word(plan, n->binary, WPE_WORD_OPERAND, n->binary_from,
+                    E_D_COMPILE_EXEDIR_SOURCE);
+ wpe_startplan_word(plan, n->src, WPE_WORD_OPERAND, WPE_FROM_USER, E_BUILD_SRC_WINDOW);
+}
+
+/**
+ * e_d_compile_plan_paths - The paths the compile for debug touches: the
+ * source it reads and the binary it writes.
+ * @plan: the plan; @exedir: the output folder as typed; @n: the names.
+ *
+ * What the user gets: a folder's Exedir that puts the binary outside the
+ * folder is what the box shows under "Writes outside this folder".
+ */
+static void e_d_compile_plan_paths(WpeStartPlan *plan, const char *exedir,
+                                   const e_d_compile_names *n)
+{
+ wpe_startplan_path(plan, n->src, WPE_PATH_INPUT, WPE_FROM_USER, E_BUILD_SRC_WINDOW, NULL);
+ wpe_startplan_path(plan, n->binary, WPE_PATH_WRITE, n->binary_from,
+                    E_D_COMPILE_EXEDIR_SOURCE, NULL);
+ wpe_startplan_mark_output(plan, WPE_OUTPUT_PRODUCT);
+ e_d_compile_plan_value(plan, exedir, n->binary_from);
+}
+
+/**
+ * e_d_compile_plan_make - The plan of the compile for debug of @f.
+ * @f: the source window; @entry: the language's entry (the folder's or the
+ * user's own); @base: the user's own entry for this file, or NULL; @exedir:
+ * the output folder; @own: 1 for the user's own plan; @n: receives the names
+ * the plan holds.
+ *
+ * Mirror of F9's plan: the compiler and the Exedir carry the origin of the
+ * value that chose them, so a start folder's choice is judged before the
+ * compiler runs or writes there.  The compile runs in the folder F9 builds
+ * in.
+ * Return: the plan, or NULL when a path does not fit (said in a box) or out
+ * of memory.
+ */
+static WpeStartPlan *e_d_compile_plan_make(FENSTER *f, const struct e_s_prog *entry,
+                                           const struct e_s_prog *base, const char *exedir,
+                                           int own, e_d_compile_names *n)
+{
+ WpeStartPlan *plan;
+ char *dir;
+ int from = WPE_FROM_USER;
+
+ if (!own)
+  from = e_d_exedir_from();
+ if (e_d_compile_names_of(f, exedir, from, n))
+  return(NULL);
+ if (!(plan = wpe_startplan_new(WPE_START_DEBUG_COMPILE, e_s_prog.language)))
+  return(NULL);
+ if (e_opt_start_folder())
+  wpe_startplan_set_file(plan, E_STARTCMD_XWPERC, e_opt_start_folder());
+ if ((dir = e_build_dir(f)) != NULL)
+ {
+  wpe_startplan_set_cwd(plan, dir);
+  FREE(dir);
+ }
+ e_d_compile_plan_words(plan, entry, base, own, n);
+ e_d_compile_plan_paths(plan, exedir, n);
+ return(plan);
+}
+
+/**
+ * e_d_compile_plan_free - Let the plan of the compile for debug go.
+ */
+static void e_d_compile_plan_free(void)
+{
+ wpe_startplan_free(e_d_compile.plan);
+ e_d_compile.plan = NULL;
+}
+
+/**
+ * e_d_compile_own_names - Take the names of the user's own plan, when "Use
+ * mine" was answered.
+ * @own: his names.
+ */
+static void e_d_compile_own_names(const e_d_compile_names *own)
+{
+ e_d_compile.names = *own;
+}
+
+/**
+ * e_d_compile_plan_approve - Show the plan of the compile for debug once, and
+ * keep the plan the user answered for.
+ * @f: the source window; e_s_prog holds the file's language entry.
+ *
+ * The folder's plan and the user's own are judged together: a compiler line
+ * or an output folder a start folder's xwperc chose is shown first, and
+ * "Use mine" puts his compiler and his Exedir in force.  The plan that runs
+ * is kept in e_d_compile.plan until the compile ends, and its names in
+ * e_d_compile.names.
+ * Return: 0 to go on, -1 when the user cancelled or nothing may run (said).
+ */
+static int e_d_compile_plan_approve(FENSTER *f)
+{
+ struct e_s_prog base;
+ e_d_compile_names own_names;
+ char what[E_PROG_WHAT_MAX];
+ char *shown, *own_text = NULL;
+ const char *language = "";
+ E_STARTPLAN_SHOW show;
+ WpeStartPlan *plan;
+ int verdict, has_base, rc = -1;
+
+ if (e_s_prog.language)
+  language = e_s_prog.language;
+ memset(&base, 0, sizeof base);
+ has_base = e_s_prog.language &&
+            e_opt_own_language_for(e_s_prog.language, &e_s_prog, &base) == 0;
+ if (!(plan = e_d_compile_plan_make(f, &e_s_prog, has_base ? &base : NULL,
+                                    e_prog.exedir, 0, &e_d_compile.names)))
+ {
+  e_prog_entry_free(&base);
+  return(-1);
+ }
+ if (has_base)
+ {
+  wpe_startplan_set_own(plan, e_d_compile_plan_make(f, &base, &base,
+                        e_opt_own_value(E_D_PLAN_KEY_EXEDIR), 1, &own_names));
+  own_text = e_prog_command_text(&base);
+ }
+ shown = e_prog_command_text(&e_s_prog);
+ WPE_FMT_SHOWN(what, E_PROG_WHAT_FMT, language);
+ show.who = E_STARTCMD_XWPERC_WHO;
+ show.what = what;
+ show.shown = shown ? shown : "";
+ show.own = own_text;
+ verdict = e_startplan_approve(f, plan, &show);
+ if (verdict == WPE_STARTCMD_USE_OWN && has_base)
+ {
+  e_prog_use_own(&base);
+  e_d_compile_own_names(&own_names);
+ }
+ if (verdict != WPE_STARTCMD_CANCEL && wpe_startplan_running(plan) &&
+     !(verdict == WPE_STARTCMD_USE_OWN && !has_base))
+  rc = 0;
+ if (shown) FREE(shown);
+ if (own_text) FREE(own_text);
+ e_prog_entry_free(&base);
+ if (rc == 0)
+  e_d_compile.plan = plan;
+ else
+  wpe_startplan_free(plan);
+ return(rc);
+}
+
+/**
+ * e_d_compile_command - Judge and approve the compile for debug of @f.
  * @f: the source window.
  *
- * The compiler and its flags come from the file's Options entry; the
- * binary is written beside the source, the errors into a file read once
- * the compiler has ended.  The three paths go to the shell as arguments
- * (e_d_compile_begin), so a file a cloned folder names with a quote or a
- * ';' in it is compiled as that file and never runs a command.
- * Return: 0, or -1 when the compiler is not on PATH (said in a box).
+ * The compiler and its flags come from the file's Options entry (rustc -g
+ * when it names none); the binary goes under Exedir.  The question is one
+ * box for the compiler line and the places the compile writes.  The program
+ * is looked for on PATH after the answer, so the one that runs is the one
+ * tested.
+ * Return: 0, or -1 when the user cancelled or the compiler is not on PATH
+ * (said in a box).
  */
 static int e_d_compile_command(FENSTER *f)
 {
  char m[160];
- const char *cc = E_D_COMPILE_DEFAULT_CC, *flags = E_D_COMPILE_DEFAULT_FLAGS;
+ const char *cc = E_D_COMPILE_DEFAULT_CC;
 
  e_check_c_file_w(f);                 /* set e_s_prog to this file's compiler */
- if (e_prog_approve_compile(f))
+ if (e_d_compile_plan_approve(f))
   return(-1);
  if (e_s_prog.compiler && e_s_prog.compiler[0])
   cc = e_s_prog.compiler;
- if (e_s_prog.comp_str && e_s_prog.comp_str[0])
-  flags = e_s_prog.comp_str;
  if (e_test_command(cc))
  {
   snprintf(m, sizeof m, "Compiler '%s' not in PATH.", cc);
   e_error(m, 0, f->fb);
+  e_d_compile_plan_free();
   return(-1);
  }
- if (e_d_compile_paths(f))
-  return(-1);
- return(e_d_compile_script(f, cc, flags));
+ return(0);
 }
 
 /**
@@ -9806,7 +9969,7 @@ static int e_d_compile_is_for(FENSTER *f)
   return(0);
  if (wpe_path_join(src, sizeof src, f->dirct, f->datnam))
   return(0);
- return(strcmp(src, e_d_compile.src) == 0);
+ return(strcmp(src, e_d_compile.names.src) == 0);
 }
 
 /**
@@ -9825,30 +9988,55 @@ static int e_d_compile_file_open(void)
 }
 
 /**
- * e_d_compile_show_errors - What the compiler said, one line in Messages
- * each, where build errors always appear.
- * @f: the window on top.
+ * e_d_compile_show_line - One line the compiler said, into Messages.
+ * @f: the window on top; @text/@len: the line, not terminated; a line longer
+ * than a message is shown in pieces.
  */
-static void e_d_compile_show_errors(FENSTER *f)
+static void e_d_compile_show_line(FENSTER *f, const char *text, size_t len)
 {
  char line[E_D_COMPILE_ERR_LINE_MAX];
- size_t l;
- FILE *fp = fopen(e_d_compile.errf, "r");
+ size_t part;
 
- while (fp && fgets(line, sizeof line, fp))
+ do
  {
-  l = strlen(line);
-  if (l && line[l - 1] == '\n')
-   line[l - 1] = '\0';
+  part = len < sizeof line - 1 ? len : sizeof line - 1;
+  memcpy(line, text, part);
+  line[part] = '\0';
   e_d_p_message(line, f, 1);
- }
- if (fp)
-  fclose(fp);
+  text += part;
+  len -= part;
+ } while (len > 0);
 }
 
 /**
- * e_d_compile_tell - The compile has ended: start the session the user
- * asked for, or show why it cannot start.
+ * e_d_compile_show_errors - What the compiler said, one line in Messages
+ * each, where build errors always appear.
+ * @f: the window on top.
+ *
+ * The first lines are the cause, so they are what is kept; when the
+ * compiler said more than fits, one line says the rest is not shown.  A last
+ * line with no newline is a line too.
+ */
+static void e_d_compile_show_errors(FENSTER *f)
+{
+ const char *p = e_d_compile.out, *end = e_d_compile.out + e_d_compile.out_len;
+ const char *nl;
+
+ while (p < end)
+ {
+  nl = memchr(p, '\n', (size_t)(end - p));
+  if (!nl)
+   nl = end;
+  e_d_compile_show_line(f, p, (size_t)(nl - p));
+  p = nl < end ? nl + 1 : end;
+ }
+ if (e_d_compile.out_cut)
+  e_d_p_message(E_D_COMPILE_OUT_CUT_LINE, f, 1);
+}
+
+/**
+ * e_d_compile_tell - The compile has ended and its output is read: start
+ * the session the user asked for, or show why it cannot start.
  *
  * A debug session the user started meanwhile is left alone, as after
  * scala-cli setup-ide; and nothing starts for a file closed meanwhile.
@@ -9858,15 +10046,14 @@ static void e_d_compile_tell(void)
  FENSTER *top = WpeEditor->f[WpeEditor->mxedt];
 
  e_d_compile.held = 0;
+ e_d_compile_plan_free();
  if (!e_d_compile.ok)
  {
   e_d_resume_drop();
   e_d_compile_show_errors(top);
-  e_d_compile_errors_remove();
   e_error(E_D_COMPILE_FAILED_LINE, 0, top->fb);
   return;
  }
- e_d_compile_errors_remove();
  if (e_d_swtch || e_d_start_busy() || !e_d_compile_file_open())
  {
   e_d_resume_drop();
@@ -9878,8 +10065,108 @@ static void e_d_compile_tell(void)
 }
 
 /**
- * e_d_compile_on_ended - The compiler ended: go on now, or once the dialog
+ * e_d_compile_close_stream - Stop watching the compiler's output and close
+ * it.
+ *
+ * The loop forgets the number before it is closed, so a number the system
+ * gives to another descriptor never reaches the output's callback.
+ */
+static void e_d_compile_close_stream(void)
+{
+ if (e_d_compile.fd == E_D_COMPILE_NO_FD)
+  return;
+ wpe_fd_close(e_d_compile.fd);
+ e_d_compile.fd = E_D_COMPILE_NO_FD;
+}
+
+/**
+ * e_d_compile_finish_when_read - Go on with the compile once the compiler
+ * has ended and everything it said is read.
+ *
+ * Run from whichever of the two came last, so its lines are never shown
+ * before the compiler's last line arrived.  Goes on now, or once the dialog
  * that is open closes.
+ */
+static void e_d_compile_finish_when_read(void)
+{
+ if (!e_d_compile.running || !e_d_compile.ended ||
+     e_d_compile.fd != E_D_COMPILE_NO_FD)
+  return;
+ e_d_compile.running = 0;
+ wpe_wait_end(&e_d_compile_wait);
+ e_d_compile.held = 1;
+ if (wpe_paint_idle())
+  e_d_compile_tell();
+ else
+  e_d_start_deliver_later();
+}
+
+/**
+ * e_d_compile_keep - Keep the head of what the compiler said.
+ * @buf/@n: the bytes just read.
+ *
+ * The first lines are the cause; what comes after the room is read and not
+ * kept, so the compiler never waits on a full pipe.
+ */
+static void e_d_compile_keep(const char *buf, size_t n)
+{
+ size_t room = E_D_COMPILE_OUT_MAX - e_d_compile.out_len;
+
+ if (n > room)
+ {
+  n = room;
+  e_d_compile.out_cut = 1;
+ }
+ memcpy(e_d_compile.out + e_d_compile.out_len, buf, n);
+ e_d_compile.out_len += n;
+}
+
+/**
+ * e_d_compile_on_output - The fd loop's callback for what the compiler says.
+ * @fd: the pipe; @data: unused.
+ *
+ * Its lines are kept for Messages, shown only when the compile fails.  At
+ * the end of the output the compile goes on if the compiler has ended too.
+ */
+static void e_d_compile_on_output(int fd, void *data)
+{
+ char buf[E_D_COMPILE_READ_MAX];
+ ssize_t n;
+
+ (void)data;
+ if (fd != e_d_compile.fd)
+  return;
+ n = read(fd, buf, sizeof buf);
+ if (n > 0)
+ {
+  e_d_compile_keep(buf, (size_t)n);
+  return;
+ }
+ if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+  return;
+ e_d_compile_close_stream();
+ e_d_compile_finish_when_read();
+}
+
+/**
+ * e_d_compile_watch - Hand the compiler's output to the fd loop.
+ * Return: 0, or -1 when the loop cannot watch it.
+ */
+static int e_d_compile_watch(void)
+{
+ int flags;
+
+ e_d_compile.fd = e_d_compile.child.out_fd;
+ flags = fcntl(e_d_compile.fd, F_GETFL, 0);
+ fcntl(e_d_compile.fd, F_SETFL, flags | O_NONBLOCK);
+ if (e_fd_watch(e_d_compile.fd, POLLIN, e_d_compile_on_output, NULL, E_D_COMPILE_WHAT) == 0)
+  return(0);
+ e_d_compile_close_stream();
+ return(-1);
+}
+
+/**
+ * e_d_compile_on_ended - The compiler ended: go on once its output is read.
  * @c: its process; @status: its wait status; @how: WPE_CHILD_ENDED or
  * WPE_CHILD_ENDED_UNKNOWN; @data: unused.
  */
@@ -9887,15 +10174,12 @@ static void e_d_compile_on_ended(WpeChild *c, int status, int how, void *data)
 {
  (void)c;
  (void)data;
- e_d_compile.running = 0;
- wpe_wait_end(&e_d_compile_wait);
+ if (!e_d_compile.running)
+  return;
  e_d_compile.ok = (how == WPE_CHILD_ENDED && WIFEXITED(status) &&
                    WEXITSTATUS(status) == 0);
- e_d_compile.held = 1;
- if (wpe_paint_idle())
-  e_d_compile_tell();
- else
-  e_d_start_deliver_later();
+ e_d_compile.ended = 1;
+ e_d_compile_finish_when_read();
 }
 
 /**
@@ -9909,64 +10193,72 @@ static void e_d_compile_deliver_held(void)
 }
 
 /**
- * e_d_compile_begin - Start the compiler for @f without waiting for it.
- * @f: the source window.
- * Return: 0, or -1 when it could not be started (said in a box).
- */
-/**
- * e_d_compile_plan - The plan of the compile for debug of the file
- * e_d_compile_command named.
+ * e_d_compile_io - How the compiler runs: its own session, no input, and
+ * its messages in the one pipe the editor reads.
+ * @io: filled in.
  *
- * The shell runs the editor's script, the compiler line the user answered
- * for (e_prog_approve_compile), and the three paths as its $1, $2 and $3:
- * a file name is one word, never shell text.
- * Return: the judged plan (the caller frees it), or NULL out of memory.
+ * Nothing is written to a file for the compiler's messages: they come back
+ * through the pipe, as F9's compile output does.
  */
-static WpeStartPlan *e_d_compile_plan(void)
+static void e_d_compile_io(WpeStartIo *io)
 {
- char *argv[E_D_COMPILE_ARGC + 1];
-
- argv[0] = WPE_STARTPLAN_SHELL;
- argv[1] = WPE_STARTPLAN_SHELL_OPT;
- argv[2] = e_d_compile.cmd;
- argv[3] = E_D_COMPILE_SCRIPT_NAME;
- argv[4] = e_d_compile.binary;
- argv[5] = e_d_compile.src;
- argv[6] = e_d_compile.errf;
- argv[7] = NULL;
- return(wpe_startplan_fixed(WPE_START_DEBUG_COMPILE, e_s_prog.language, argv));
+ memset(io, 0, sizeof *io);
+ io->io = WPE_CHILD_IO_PIPES;
+ io->group = WPE_CHILD_OWN_SESSION;
+ io->stdin_null = 1;
+ io->stderr_to_stdout = 1;
+ io->tty_fd = WPE_CHILD_NO_FD;
+ io->side_pty_slave = WPE_CHILD_NO_FD;
+ io->what = E_D_COMPILE_WHAT;
 }
 
+/**
+ * e_d_compile_state_reset - A compile is about to start: nothing of the
+ * last one is left.
+ */
+static void e_d_compile_state_reset(void)
+{
+ e_d_compile.held = 0;
+ e_d_compile.ok = 0;
+ e_d_compile.ended = 0;
+ e_d_compile.out_len = 0;
+ e_d_compile.out_cut = 0;
+ e_d_compile.fd = E_D_COMPILE_NO_FD;
+}
+
+/**
+ * e_d_compile_begin - Start the compiler for @f without waiting for it.
+ * @f: the source window.
+ *
+ * The compiler starts from the plan the user answered for; its messages are
+ * read on the loop while the editor keeps its keys.
+ * Return: 0, or -1 when it could not be started (said in a box).
+ */
 static int e_d_compile_begin(FENSTER *f)
 {
- WpeStartPlan *plan;
  WpeStartIo io;
  int rc;
 
  if (e_d_compile_command(f) < 0)
   return(-1);
- memset(&io, 0, sizeof io);
- io.io = WPE_CHILD_IO_PIPES;
- io.group = WPE_CHILD_OWN_SESSION;
- io.stdin_null = 1;
- io.stdout_to_null = 1;
- io.stderr_to_null = 1;
- io.tty_fd = WPE_CHILD_NO_FD;
- io.side_pty_slave = WPE_CHILD_NO_FD;
- io.what = E_D_COMPILE_WHAT;
- e_d_compile.held = 0;
- plan = e_d_compile_plan();
- rc = -1;
- if (plan)
-  rc = wpe_startplan_start_words(plan, &io, &e_d_compile.child, e_d_compile_on_ended, NULL);
- wpe_startplan_free(plan);
+ e_d_compile_io(&io);
+ e_d_compile_state_reset();
+ rc = wpe_startplan_start_words(e_d_compile.plan, &io, &e_d_compile.child,
+                                e_d_compile_on_ended, NULL);
  if (rc != 0)
  {
+  e_d_compile_plan_free();
   e_error(E_D_COMPILE_FAILED_LINE, 0, f->fb);
   return(-1);
  }
  e_d_compile.running = 1;
  e_d_wait_line_show(&e_d_compile_wait, E_D_COMPILE_LINE, f);
+ if (e_d_compile_watch() != 0)
+ {
+  e_d_compile_drop();
+  e_error(E_D_COMPILE_FAILED_LINE, 0, f->fb);
+  return(-1);
+ }
  return(0);
 }
 
@@ -9982,7 +10274,7 @@ static int e_d_dap_compile_first(FENSTER *f, char *binary, size_t binsz)
 {
  if (e_d_compile.compiled && e_d_compile_is_for(f))
  {
-  snprintf(binary, binsz, "%s", e_d_compile.binary);
+  snprintf(binary, binsz, "%s", e_d_compile.names.binary);
   return(0);
  }
  if (e_d_compile.running)
@@ -10011,12 +10303,13 @@ int e_d_compile_busy(void)
 static void e_d_compile_drop(void)
 {
  e_d_compile.held = 0;
+ e_d_compile_plan_free();
  if (!e_d_compile.running)
   return;
  e_d_compile.running = 0;
  wpe_wait_end(&e_d_compile_wait);
+ e_d_compile_close_stream();
  wpe_child_end_detached(&e_d_compile.child, SIGTERM);
- e_d_compile_errors_remove();
 }
 
 /**
@@ -13554,7 +13847,7 @@ static int e_d_pick_start_arg(ECNT *cn, FENSTER *f, char *estr, size_t n)
  int _fi;
 
  e_d_prog_origin = WPE_FROM_USER;
- if (e_opt_value_from(E_OPT_SCOPE_PROGRAMMING, E_D_PLAN_KEY_EXEDIR, e_d_exedir()) == WPE_FROM_FOLDER)
+ if (e_d_exedir_from() == WPE_FROM_FOLDER)
   e_d_prog_origin = WPE_FROM_FOLDER;
  if (exe && exe[0])
  {

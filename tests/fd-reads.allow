@@ -51,6 +51,7 @@ we_lsp.c|lsp_discard_on_readable|1|loop|wpe_child_fd_private|the server's output
 we_prog.c|e_run_drain_pty|1|loop|wpe_child_fd_private|the run's pty master, as above
 we_prog.c|e_run_text_drain|1|loop|wpe_child_fd_private|the run's pty master, as above
 we_prog.c|e_p_pump_fd|1|loop|e_build_watch_stream|a build's pipes, made non-blocking when the loop is told to watch them
+we_debug.c|e_d_compile_on_output|1|loop|e_d_compile_watch|the compile for a debug session's pipe, made non-blocking when the loop is told to watch it
 we_unix.c|wpe_end_on_wake|1|loop|wpe_child_fd_private|the end request's wake pipe, both ends private and non-blocking
 we_wayland.c|wl_repeat_fire|1|loop|wl_repeat_open|the key-repeat timer, created TFD_NONBLOCK
 

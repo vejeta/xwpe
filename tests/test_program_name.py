@@ -562,15 +562,186 @@ def test_fpc_program_is_loaded_from_the_build_folder_with_an_exedir(tmp_path):
     assert all(_same_file(build.ws, l, "a") for l in loads), loads
 
 
+LONG_PATH_ENTRY = 300           # a PATH entry over a file name's 255 bytes
+
+
+# A program started by name is found on a PATH that holds an entry too long.
+# @scenario SC-program-name-60
+@needs_sh
+def test_f9_finds_the_compiler_past_a_path_entry_too_long_for_a_name(tmp_path):
+    """PATH starts with a 300 byte entry, then the stand-in gcc's folder: F9
+    compiles and links with the stand-in.  The exec's own search stopped at
+    the first entry the system calls too long for a name, so the compiler
+    never ran and the build failed."""
+    build = Build(tmp_path)
+    front = "/" + "a" * LONG_PATH_ENTRY
+    env = {"PATH": "%s:%s:%s" % (front, build.bin, os.environ["PATH"])}
+    with build.session(env=env) as s:
+        s.key(F9, delay=2.0)
+        assert _until(s, lambda: build.links()), "the compiler never ran:\n" + _text(s)
+        _intact(s, "F9 with a long PATH entry")
+    assert build.compiles() and build.links(), build.lines()
+
+
+# A folder named like the compiler, earlier on PATH, is passed over.
+# @scenario SC-program-name-61
+@needs_sh
+def test_f9_goes_on_past_a_folder_named_like_the_compiler_on_path(tmp_path):
+    """A folder called gcc in the first PATH entry, the stand-in gcc in the
+    second: the exec's search goes on after the folder (EACCES) and F9 runs
+    the stand-in.  A lookup that took the folder for the compiler stopped
+    there and the build failed."""
+    build = Build(tmp_path)
+    front = tmp_path / "dirbin"
+    (front / "gcc").mkdir(parents=True)
+    env = {"PATH": "%s:%s:%s" % (front, build.bin, os.environ["PATH"])}
+    with build.session(env=env) as s:
+        s.key(F9, delay=2.0)
+        assert _until(s, lambda: build.links()), "the compiler never ran:\n" + _text(s)
+        _intact(s, "F9 with a folder named gcc first on PATH")
+    assert build.compiles() and build.links(), build.lines()
+
+
+# A relative PATH entry is looked at from the folder the compiler runs in.
+# @scenario SC-program-name-62
+def test_a_relative_path_entry_is_searched_from_the_compiles_folder(tmp_path):
+    """Ctrl-G r on work/sub/a.rs, PATH starting with the relative entry rel,
+    a compiler in work/rel only: the compile runs in the file's folder, so
+    the search that belongs to it is made there too.  A search made in the
+    editor's folder found work/rel/rustc and ran it from work/sub, where it
+    is not."""
+    from test_signal_save import DAP_RUST_PROG
+    d = RustDebug(tmp_path)
+    (d.ws / "sub").mkdir()
+    (d.ws / "rel").mkdir()
+    (d.ws / "rel" / "rustc").write_text((tmp_path / "bin" / "rustc").read_text())
+    (d.ws / "rel" / "rustc").chmod(0o755)
+    env = dict(d.env)
+    env["PATH"] = "rel:" + env["PATH"]
+    with WpeSession(str(d.ws), DAP_RUST_PROG, filename="sub/a.rs", wait=1.5,
+                    env_extra=env) as s:
+        s.key(CTRL_G, "r", delay=0.2)
+        assert _until(s, lambda: len(d.args()) >= 4, BOX_WAIT), _text(s)
+        _intact(s, "Ctrl-G r with a relative PATH entry")
+
+
+ESC = "\033"
+RUN_IT = "\033r"              # Alt-R: Run it, in the box a folder's value asks
+BOX_WAIT = 20                   # seconds a box or a stand-in compiler has to show
+ASK_COMPILE = "startcmd ask debug-compile/Rust"
+FAILED_LINE = "Compilation failed"
+CUT_LINE = "the compiler said more"
+
+# What the stand-in rustc does after it has recorded its arguments (one per
+# line in ARGS).  @TMP@ is the row's folder.
+DEFAULT_BODY = ('while [ $# -gt 0 ]; do\n'
+                '  if [ "$1" = -o ]; then : > "$2"; fi\n'
+                '  shift\n'
+                'done\n')
+FAILING_BODY = ('readlink /proc/self/fd/2 > "@TMP@/fd2.log"\n'
+                'echo "error: planted" >&2\n'
+                'exit 1\n')
+FLOODING_BODY = ('i=0\n'
+                 'while [ $i -lt 3000 ]; do\n'
+                 '  echo "error line $i xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" >&2\n'
+                 '  i=$((i+1))\n'
+                 'done\n'
+                 'exit 1\n')
+# A process the compiler leaves behind says its line once the row opens
+# late.fifo, after the compiler has exited: the row decides when, not a clock.
+LATE_BODY = ('( read go < "@TMP@/late.fifo"; echo "error: late" >&2 ) &\n'
+             ': > "@TMP@/exited"\n'
+             'exit 1\n')
+# A compiler that waits for the row to open hold.fifo (it never does, but at
+# the end of the row, so no process outlives it).
+HOLD_BODY = 'echo $$ > "@TMP@/hold.pid"\nread go < "@TMP@/hold.fifo"\n'
+
+
+def _alive(pid):
+    """Is the process @pid still running?"""
+    import gui_owner
+    return gui_owner.process_running(pid)
+
+
+def open_gate(fifo, wait=True):
+    """Let a stand-in that reads @fifo go on.  With @wait False nobody may be
+    reading any more: the open is then given up, not waited for."""
+    flags = os.O_WRONLY if wait else os.O_WRONLY | os.O_NONBLOCK
+    try:
+        fd = os.open(str(fifo), flags)
+    except OSError:
+        return
+    try:
+        os.write(fd, b"go\n")
+    finally:
+        os.close(fd)
+
+
+class RustDebug:
+    """A folder with a.rs, a stand-in rustc that records its arguments, a
+    stand-in adapter, a HOME of its own and the editor's UI trace."""
+
+    def __init__(self, tmp_path, rustc_body=None):
+        from test_path_debugger import ARGS_FILE, _recording_env
+        self.tmp = tmp_path
+        self.ws = tmp_path / "work"
+        self.ws.mkdir()
+        self.home = tmp_path / "home"
+        self.home.mkdir()
+        self.trace = tmp_path / "ui.trace"
+        self.args_file = tmp_path / ARGS_FILE
+        self.env = _recording_env(tmp_path, "")
+        self.env.update({"HOME": str(self.home), "XWPE_UI_TRACE": str(self.trace)})
+        rustc = tmp_path / "bin" / "rustc"
+        rustc.write_text(self.rustc_script(rustc_body or DEFAULT_BODY))
+        rustc.chmod(0o755)
+
+    def rustc_script(self, body):
+        """The stand-in compiler: its arguments, one per line, then @body."""
+        record = ('#!/bin/sh\nfor a in "$@"; do printf \'%%s\\n\' "$a" >> %s; done\n'
+                  % self.args_file)
+        return record + body.replace("@TMP@", str(self.tmp))
+
+    def own_config(self, text):
+        cfg = self.home / ".config" / "xwpe"
+        cfg.mkdir(parents=True, exist_ok=True)
+        (cfg / "xwperc").write_text(text)
+
+    def session(self):
+        from test_signal_save import DAP_RUST_PROG
+        return WpeSession(str(self.ws), DAP_RUST_PROG, filename="a.rs", wait=1.5,
+                          env_extra=self.env)
+
+    def traced(self):
+        try:
+            return self.trace.read_text()
+        except OSError:
+            return ""
+
+    def args(self):
+        try:
+            return self.args_file.read_text().splitlines()
+        except OSError:
+            return []
+
+    def forget_args(self):
+        if self.args_file.exists():
+            self.args_file.unlink()
+
+    def binary_arg(self):
+        """The file the compiler was told to write, as the system names it."""
+        args = self.args()
+        if "-o" not in args:
+            return None
+        return os.path.realpath(args[args.index("-o") + 1])
+
+
 # The Rust debug binary is written where F9's program goes.
 # @scenario SC-program-name-03
-@pytest.mark.xfail(strict=True, reason="the debug compile's plan must carry Exedir's origin first: DESIGN-debug-compile-origin pass P3c")
 def test_rust_debug_binary_goes_under_exedir(tmp_path):
-    """Exedir out.d, Ctrl-G r on a.rs: the compiler is told -o <folder>/out.d/a.dbg.
-    It was told <folder>/a.dbg.  Only the -o word is asserted: the compiler's
-    error file is in the editor's private folder of the run, not beside the
-    source, and goes to the shell as an argument the stand-in compiler does
-    not see."""
+    """The user's own Exedir out.d, Ctrl-G r on a.rs: the compiler is told
+    -o <folder>/out.d/a.dbg.  It was told <folder>/a.dbg, a place F9 never
+    writes its program to."""
     from test_path_debugger import _compiler_started, _recorded_arguments, _recording_env
     from test_signal_save import DAP_RUST_PROG
     folder = tmp_path / "work"
@@ -595,37 +766,254 @@ def test_rust_debug_binary_goes_under_exedir(tmp_path):
 # @scenario SC-program-name-15
 def test_a_folders_exedir_outside_never_gets_the_debug_compile_unasked(tmp_path):
     """The start folder's xwperc sets Exedir ../elsewhere, which holds an
-    a.dbgerr of its own; Ctrl-G r on a.rs.  The compile for debug writes its
-    binary beside the source and its error file in the editor's private
-    folder of the run, so nothing in ../elsewhere is written or removed unless
-    a question came first."""
-    from test_path_debugger import _compiler_started, _recorded_arguments, _recording_env
-    from test_signal_save import DAP_RUST_PROG
-    folder = tmp_path / "work"
-    folder.mkdir()
+    a.dbgerr of its own; Ctrl-G r on a.rs.  The compile for debug asks about
+    the binary it would write there, and Esc starts no compiler: nothing in
+    ../elsewhere is written or removed.  It judged the plan clean and wrote
+    the binary there, and removed the user's a.dbgerr, with no question."""
+    d = RustDebug(tmp_path)
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     victim = elsewhere / "a.dbgerr"
     victim.write_text("kept\n")
-    (folder / "xwperc").write_text("[Programming]\nExedir : ../elsewhere\n")
+    (d.ws / "xwperc").write_text("[Programming]\nExedir : ../elsewhere\n")
+    with d.session() as s:
+        s.key(CTRL_G, "r", delay=0.2)
+        asked = _until(s, lambda: ASK_COMPILE in d.traced(), BOX_WAIT)
+        s.key(ESC, delay=0.8)
+        answered = _until(s, lambda: "startcmd answer debug-compile/Rust cancel" in d.traced(),
+                          BOX_WAIT)
+        s._drain(2.0)
+        _intact(s, "Esc on the debug compile's box")
+    assert asked, d.traced()
+    assert answered, d.traced()
+    assert d.args() == [], "a compiler ran after Esc: %r" % d.args()
+    assert sorted(os.listdir(str(elsewhere))) == ["a.dbgerr"], os.listdir(str(elsewhere))
+    assert victim.read_text() == "kept\n"
+
+
+# Run it on that box: the binary goes where the folder said, and nothing else does.
+# @scenario SC-program-name-50
+def test_run_it_on_the_debug_compiles_box_writes_the_binary_under_the_folders_exedir(tmp_path):
+    """The same folder: Run it on the box compiles with -o <elsewhere>/a.dbg,
+    the answer is the plan's, and the user's a.dbgerr in ../elsewhere is
+    still what it was (the compile has no error file)."""
+    d = RustDebug(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "a.dbgerr").write_text("kept\n")
+    (d.ws / "xwperc").write_text("[Programming]\nExedir : ../elsewhere\n")
+    with d.session() as s:
+        s.key(CTRL_G, "r", delay=0.2)
+        assert _until(s, lambda: ASK_COMPILE in d.traced(), BOX_WAIT), d.traced()
+        s.key(RUN_IT, delay=1.0)
+        assert _until(s, lambda: len(d.args()) >= 4, BOX_WAIT), d.traced()
+        s._drain(2.0)
+        _intact(s, "Run it on the debug compile's box")
+    assert "startcmd answer debug-compile/Rust run" in d.traced(), d.traced()
+    assert d.binary_arg() == os.path.realpath(str(elsewhere / "a.dbg")), d.args()
+    assert (elsewhere / "a.dbgerr").read_text() == "kept\n"
+
+
+# An Exedir inside the folder is the folder's own place: no question.
+# @scenario SC-program-name-51
+def test_an_exedir_inside_the_folder_asks_nothing_for_the_debug_compile(tmp_path):
+    """The control of the rows above: Exedir sub, inside the folder, is
+    judged clean and the binary goes to <folder>/sub/a.dbg."""
+    d = RustDebug(tmp_path)
+    (d.ws / "sub").mkdir()
+    (d.ws / "xwperc").write_text("[Programming]\nExedir : sub\n")
+    with d.session() as s:
+        s.key(CTRL_G, "r", delay=0.2)
+        assert _until(s, lambda: len(d.args()) >= 4, BOX_WAIT), d.traced()
+        s._drain(1.0)
+        _intact(s, "Ctrl-G r with an Exedir inside the folder")
+    assert "startplan judge debug-compile/Rust 1" in d.traced(), d.traced()
+    assert "startcmd ask" not in d.traced(), d.traced()
+    assert d.binary_arg() == os.path.realpath(str(d.ws / "sub" / "a.dbg")), d.args()
+
+
+# The user's own Exedir is his: no question wherever it points.
+# @scenario SC-program-name-52
+def test_the_users_own_exedir_outside_asks_nothing_for_the_debug_compile(tmp_path):
+    """No folder xwperc, the user's own Exedir ../elsewhere: the compile
+    writes there without a question."""
+    d = RustDebug(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    d.own_config("[Programming]\nExedir : %s\n" % elsewhere)
+    with d.session() as s:
+        s.key(CTRL_G, "r", delay=0.2)
+        assert _until(s, lambda: len(d.args()) >= 4, BOX_WAIT), d.traced()
+        s._drain(1.0)
+        _intact(s, "Ctrl-G r with the user's own Exedir outside")
+    assert "startcmd ask" not in d.traced(), d.traced()
+    assert d.binary_arg() == os.path.realpath(str(elsewhere / "a.dbg")), d.args()
+
+
+# What the compiler says reaches Messages and nowhere else.
+# @scenario SC-program-name-53
+def test_the_debug_compiles_messages_come_through_a_pipe_into_messages(tmp_path):
+    """A compiler that fails with `error: planted` on stderr: the line is in
+    Messages and the failure is said.  The user's a.dbgerr beside the source
+    stays what it was, and the compiler's standard error was a pipe, not a
+    file the editor named."""
+    d = RustDebug(tmp_path, rustc_body=FAILING_BODY)
+    (d.ws / "a.dbgerr").write_text("kept\n")
+    with d.session() as s:
+        s.key(CTRL_G, "r", delay=0.2)
+        assert _until(s, lambda: FAILED_LINE in _text(s), BOX_WAIT), _text(s)
+        shown = _text(s)
+        _intact(s, "a failing debug compile")
+    assert "error: planted" in shown, shown
+    assert (d.ws / "a.dbgerr").read_text() == "kept\n"
+    assert (tmp_path / "fd2.log").read_text().startswith("pipe:"), \
+        (tmp_path / "fd2.log").read_text()
+
+
+# A compiler that floods its output never blocks and never overruns the editor.
+# @scenario SC-program-name-54
+def test_a_flooding_debug_compile_is_cut_and_the_editor_is_intact(tmp_path):
+    """200 KiB of lines on stderr, then exit 1: the head is shown, one line
+    says the rest is not, and the editor lives.  With no reader on the pipe
+    the compiler would block at its capacity and this wait would time out."""
+    d = RustDebug(tmp_path, rustc_body=FLOODING_BODY)
+    with d.session() as s:
+        s.key(CTRL_G, "r", delay=0.2)
+        assert _until(s, lambda: FAILED_LINE in _text(s), BOX_WAIT), _text(s)
+        _intact(s, "a flooding debug compile")
+        s.key(ENTER, delay=1.0)
+        shown = _text(s)
+    assert CUT_LINE in shown, shown
+
+
+# The compile ends when the compiler's last word is read, not before.
+# @scenario SC-program-name-55
+def test_a_late_line_of_the_debug_compile_is_shown(tmp_path):
+    """The compiler exits at once but a process it started says `error: late`
+    half a second later on the same pipe: the line is in Messages.  The
+    failure was told as soon as the compiler ended, before its last line."""
+    d = RustDebug(tmp_path, rustc_body=LATE_BODY)
+    os.mkfifo(str(tmp_path / "late.fifo"))
+    with d.session() as s:
+        s.key(CTRL_G, "r", delay=0.2)
+        assert _until(s, lambda: (tmp_path / "exited").exists(), BOX_WAIT), d.traced()
+        s._drain(1.5)                 # the editor has reaped the compiler by now
+        open_gate(tmp_path / "late.fifo")
+        assert _until(s, lambda: FAILED_LINE in _text(s), BOX_WAIT), _text(s)
+        shown = _text(s)
+        _intact(s, "a debug compile with a late line")
+    assert "error: late" in shown, shown
+
+
+# A folder's compiler line asks once, as the debug compile.
+# @scenario SC-program-name-56
+def test_a_folders_compiler_line_asks_once_as_the_debug_compile(tmp_path):
+    """The start folder's xwperc names rustc-folder as Rust's compiler (a
+    name on PATH: the debug compile looks a compiler up on PATH only).  The
+    first Ctrl-G r asks through the debug compile's key, one box for the
+    compiler line and its places; Run it compiles with that compiler.  A
+    second editor in the same folder asks nothing: the answer is kept."""
+    d = RustDebug(tmp_path)
+    chosen = tmp_path / "bin" / "rustc-folder"
+    chosen.write_text(d.rustc_script(DEFAULT_BODY))
+    chosen.chmod(0o755)
+    (d.ws / "xwperc").write_text("[Language/Rust]\nCompiler : rustc-folder\n")
+    with d.session() as s:
+        s.key(CTRL_G, "r", delay=0.2)
+        assert _until(s, lambda: ASK_COMPILE in d.traced(), BOX_WAIT), d.traced()
+        s.key(RUN_IT, delay=1.0)
+        assert _until(s, lambda: len(d.args()) >= 4, BOX_WAIT), d.traced()
+        s._drain(1.0)
+        _intact(s, "Run it on a folder's compiler line")
+    assert d.traced().count("startcmd ask ") == 1, d.traced()
+    assert "startcmd ask Compiler/" not in d.traced(), d.traced()
+    d.forget_args()
+    with d.session() as s:
+        s.key(CTRL_G, "r", delay=0.2)
+        assert _until(s, lambda: len(d.args()) >= 4, BOX_WAIT), d.traced()
+        s._drain(1.0)
+        _intact(s, "the same folder's second Ctrl-G r")
+    assert d.traced().count("startcmd ask ") == 1, d.traced()
+
+
+# A compiler with no options still gets the debug flag.
+# @scenario SC-program-name-57
+def test_a_rust_entry_with_no_options_still_compiles_with_debug_information(tmp_path):
+    """The user's own Rust entry names no CompilerOptions: the editor's -g is
+    the compile's own word, so the binary has the symbols the debugger needs."""
+    d = RustDebug(tmp_path)
+    d.own_config("[Language/Rust]\nCompilerOptions :\n")
+    with d.session() as s:
+        s.key(CTRL_G, "r", delay=0.2)
+        assert _until(s, lambda: "-o" in d.args(), BOX_WAIT), d.traced()
+        _intact(s, "a Rust entry with no options")
+    assert "-g" in d.args(), d.args()
+
+
+# Esc ends a compile that is waiting for its compiler, and its pipe with it.
+# @scenario SC-program-name-59
+def test_esc_ends_a_running_debug_compile_and_nothing_starts_after_it(tmp_path):
+    """A compiler that takes its time: Esc says the compile was cancelled, no
+    failure is told, the compiler process is gone, and a second Ctrl-G r
+    compiles again (the stand-in records its PID and its arguments)."""
+    d = RustDebug(tmp_path, rustc_body=HOLD_BODY)
+    os.mkfifo(str(tmp_path / "hold.fifo"))
+    pid_file = tmp_path / "hold.pid"
+    try:
+        with d.session() as s:
+            s.key(CTRL_G, "r", delay=0.2)
+            assert _until(s, lambda: len(d.args()) >= 4 and pid_file.exists(),
+                          BOX_WAIT), d.traced()
+            pid = int(pid_file.read_text())
+            s.key(ESC, delay=1.0)
+            assert _until(s, lambda: "compile for debug cancelled" in _text(s),
+                          BOX_WAIT), _text(s)
+            assert _until(s, lambda: not _alive(pid), BOX_WAIT), \
+                "the compiler (pid %d) outlived Esc" % pid
+            shown = _text(s)
+            first = len(d.args())
+            s.key(CTRL_G, "r", delay=0.2)
+            assert _until(s, lambda: len(d.args()) > first, BOX_WAIT), \
+                "a second Ctrl-G r did not compile:\n" + _text(s)
+            _intact(s, "Esc on a running debug compile, then again")
+    finally:
+        open_gate(tmp_path / "hold.fifo", wait=False)
+        open_gate(tmp_path / "hold.fifo", wait=False)
+    assert FAILED_LINE not in shown, shown
+
+
+# A Go start from a folder with an outside Exedir is not the compile's business.
+# @scenario SC-program-name-58
+def test_a_go_debug_with_a_folders_exedir_outside_asks_nothing(tmp_path):
+    """P3d's control: it cannot fail under P3c, which does not touch the
+    adapter's plan.  It pins that the adapter plan stays clean for Go when
+    the adapter plan takes the program.  Go's adapter builds its own program, so a folder's Exedir
+    outside the folder gives the debug adapter's plan nothing to ask about
+    (judged clean, no box), with a stand-in dlv that does nothing."""
+    ws = tmp_path / "work"
+    ws.mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    (ws / "xwperc").write_text("[Programming]\nExedir : ../elsewhere\n")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "dlv").write_text("#!/bin/sh\nexec cat > /dev/null\n")
+    (bindir / "dlv").chmod(0o755)
+    trace = tmp_path / "ui.trace"
     home = tmp_path / "home"
     home.mkdir()
-    trace = tmp_path / "ui.trace"
-    env = _recording_env(tmp_path, "")
-    env.update({"HOME": str(home), "XWPE_UI_TRACE": str(trace)})
-    with WpeSession(str(folder), DAP_RUST_PROG, filename="a.rs", wait=1.5,
-                    env_extra=env) as s:
+    env = {"PATH": str(bindir) + ":" + os.environ.get("PATH", ""),
+           "HOME": str(home), "XWPE_UI_TRACE": str(trace)}
+    with WpeSession(str(ws), "package main\nfunc main() {}\n", filename="main.go",
+                    wait=1.5, env_extra=env) as s:
         s.key(CTRL_G, "r", delay=0.2)
-        _compiler_started(s, tmp_path)
-        s._drain(3.0)
-        _intact(s, "Ctrl-G r on a.rs with a folder's Exedir outside")
-    traced = trace.read_text() if trace.exists() else ""
-    if "startcmd ask " in traced:
-        return
-    assert victim.exists() and victim.read_text() == "kept\n", \
-        "a file in the folder's Exedir was overwritten or removed unasked:\n" + traced
-    assert not (elsewhere / "a.dbg").exists(), \
-        "the compile for debug wrote outside the folder unasked:\n" + traced
+        assert _until(s, lambda: trace.exists() and "startplan judge adapter/dlv" in
+                      trace.read_text(), BOX_WAIT), \
+            trace.read_text() if trace.exists() else _text(s)
+        s._drain(1.0)
+        _intact(s, "Ctrl-G r on Go with a folder's Exedir outside")
+    traced = trace.read_text()
+    assert "startplan judge adapter/dlv 1" in traced, traced
+    assert "startcmd ask" not in traced, traced
 
 
 # ---- What the build trusts as current: only what this editor built here ----

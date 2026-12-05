@@ -1442,9 +1442,11 @@ opened and a box says so.  The reason: a cloned folder must not make the
 editor take another of your projects, and its conversation, for its own.
 
 @item The debug compile's messages
-The compiler's messages for a debug session go to a file in the editor's
-private folder of the run, not to @file{@var{program}.dbgerr} beside the
-source, so a file of that name is neither overwritten nor removed.
+The compiler's messages for a debug session come back through a pipe and
+are shown in Messages when the compile fails.  No file is written for them:
+the original wrote @file{@var{program}.dbgerr} beside the source, so a file of
+that name was overwritten and removed.  The binary of that compile is
+written under @code{Exedir}, where F9 writes a program.
 @end table
 
 @section The file manager's Copy, Move, Link and Remove

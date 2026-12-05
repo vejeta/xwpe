@@ -633,6 +633,7 @@ static void case_short_command(void)
  expect_int("a project's build is never a fixed plan", wpe_startplan_fixed(WPE_START_PROJECT, "echo", echo) == NULL, 1);
  expect_int("a debugger is never a fixed plan", wpe_startplan_fixed(WPE_START_DEBUGGER, "echo", echo) == NULL, 1);
  expect_int("a debuggee is never a fixed plan", wpe_startplan_fixed(WPE_START_DEBUGGEE, "echo", echo) == NULL, 1);
+ expect_int("a compile for a debug session is never a fixed plan", wpe_startplan_fixed(WPE_START_DEBUG_COMPILE, "echo", echo) == NULL, 1);
  expect_int("a run is never a fixed plan", wpe_startplan_fixed(WPE_START_RUN, "echo", echo) == NULL, 1);
  expect_int("a script is never a fixed plan", wpe_startplan_fixed(WPE_START_SCRIPT, "echo", echo) == NULL, 1);
  expect_int("make is never a fixed plan", wpe_startplan_fixed(WPE_START_MAKE, "echo", echo) == NULL, 1);

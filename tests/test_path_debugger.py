@@ -103,8 +103,8 @@ def _path_prefix(kind, base):
 # @scenario SC-path-debug-01
 def test_compile_for_debug_in_a_deep_folder_gives_the_compiler_whole_paths(tmp_path):
     """The compiler is started with the whole binary path, the whole source
-    path and an error file path, each the folder's own and 1100 bytes deep.
-    The three were kept in 1024 bytes each, so the compiler was told a cut
+    path, each the folder's own and 1100 bytes deep.
+    They were kept in 1024 bytes each, so the compiler was told a cut
     path and the binary was written nowhere the session looked.  A system
     that holds no path of that length cannot have the cut and the row skips."""
     deep_folder.held(tmp_path, DEEP_FOLDER)

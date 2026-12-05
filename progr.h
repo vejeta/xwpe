@@ -145,8 +145,22 @@ int e_java_vm_words(struct WpeStartPlan *p, const char *java, const char *agent,
                     const char *cls, int from);
 /* A language's compile and link line as the question shows it (malloc'd). */
 char *e_prog_command_text(const struct e_s_prog *p);
-/* Ask before a compile line a start-folder xwperc names runs: 0 to go on. */
-int e_prog_approve_compile(FENSTER *f);
+/* How a box and a plan name a language's compiler, and the window's own file
+   the user opened. */
+#define E_PROG_WHAT_MAX 160
+#define E_PROG_WHAT_FMT "%s compiler"
+#define E_BUILD_SRC_WINDOW "the window's file"
+/* The compiler and its options as the first words of a compile's plan, each
+   with the origin that chose it: F9's compile and the compile for a debug
+   session judge a folder's compiler line the same way.  @own is 1 for the
+   user's own plan; the defaults are the editor's words when the entry names
+   none (NULL for none). */
+struct WpeStartPlan;
+void e_build_compiler_words(struct WpeStartPlan *plan, const struct e_s_prog *entry,
+                            const struct e_s_prog *base, int own,
+                            const char *default_cc, const char *default_options);
+/* "Use mine" for a compile: the user's own line and output folder in force. */
+void e_prog_use_own(const struct e_s_prog *own);
 char *e_find_var(char *var);
 /* A project variable as its file writes it, before expansion ("" if unset). */
 const char *e_find_var_raw(const char *var);

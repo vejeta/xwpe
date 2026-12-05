@@ -20,6 +20,20 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The compile that starts a Rust debug session (Ctrl-G R) now writes its
+  binary under Exedir, where F9 writes a program, and asks before it does
+  when the start folder's xwperc sent Exedir outside the folder.  Before,
+  that binary went beside the source and no question came.  The question is
+  one box for the compiler line and the places it writes, so a Rust compiler
+  a start folder names, which an earlier "yes" for the compile line covered
+  under another key, is asked about once more in that folder.  The
+  compiler's messages no longer pass through a file at all: they come back
+  through a pipe, and Messages shows them when the compile fails.
+* A program the editor starts by name (the compiler of F9, make, ar, a
+  debugger) is now found on PATH by the editor's own lookup before it is
+  started, so a PATH entry the system calls too long for a name no longer
+  stops the build: the exec's own search gave up at that entry and the
+  program never ran.
 * When the Wayland compositor goes away, the editor saves what it had applied
   at once and the line "xwpe: connection to the Wayland compositor lost: ..."
   now ends with "; N typed keys were not applied" when keys had been

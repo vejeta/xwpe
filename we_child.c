@@ -2196,6 +2196,9 @@ typedef struct {
  size_t echo_len;
  char *failed;                   /* "<exec_failed> <command line>\n", or NULL */
  size_t failed_len;
+ char **candidates;              /* NULL-ended: "<entry>/<name>" for each PATH entry
+                                    that can name a file, in order, for a bare
+                                    program name; NULL for any other start */
  WpeChildSaid *said;             /* NULL for a child that says nothing */
  int fail_code;                  /* the exit of a command that cannot run */
  int report_wr;                  /* the child's end of the report pipe */
@@ -2306,6 +2309,22 @@ static WpeChildSaid *wpe_child_said_make(const WpeChildSpec *spec)
 }
 
 /**
+ * wpe_child_candidates_free - In the parent: let go of the list of paths a
+ * bare program name may be.
+ * @list: the NULL-ended list, or NULL.
+ */
+static void wpe_child_candidates_free(char **list)
+{
+ size_t i;
+
+ if (!list)
+  return;
+ for (i = 0; list[i]; i++)
+  free(list[i]);
+ free(list);
+}
+
+/**
  * wpe_child_words_free - In the parent: let go of what the child was handed.
  * @w: the words, empty afterwards.
  */
@@ -2314,8 +2333,103 @@ static void wpe_child_words_free(WpeChildWords *w)
  free(w->echo);
  free(w->failed);
  free(w->said);
+ wpe_child_candidates_free(w->candidates);
  w->echo = w->failed = NULL;
  w->said = NULL;
+ w->candidates = NULL;
+}
+
+/**
+ * wpe_child_candidate_make - In the parent: "<entry>/<name>" for one PATH
+ * entry ("./<name>" for an empty one).
+ * @entry/@len: the entry, not terminated; @name: the program.
+ * Return: the malloc'd path, or NULL when the entry is too long to join with
+ * the name (@skipped set to 1) or out of memory (@skipped 0).
+ */
+static char *wpe_child_candidate_make(const char *entry, size_t len, const char *name,
+                                      int *skipped)
+{
+ char joined[WPE_PATH_SIZE], dir[WPE_PATH_SIZE];
+
+ *skipped = 1;
+ if (len >= sizeof dir)
+  return(NULL);
+ memcpy(dir, entry, len);
+ dir[len] = '\0';
+ if (wpe_path_join(joined, sizeof joined, len ? dir : ".", name))
+  return(NULL);
+ *skipped = 0;
+ return(strdup(joined));
+}
+
+/**
+ * wpe_child_candidates_make - In the parent: the paths the exec's own search
+ * would try for a bare program name, in order.
+ * @path: the PATH; @name: the program; @out: receives the NULL-ended list.
+ * Return: 0, or -1 with errno ENOMEM and nothing held.
+ */
+static int wpe_child_candidates_make(const char *path, const char *name, char ***out)
+{
+ size_t room = 2, n = 0, len;
+ const char *entry, *end;
+ char **list, *one;
+ int skipped;
+
+ for (entry = path; *entry; entry++)
+  if (*entry == ':')
+   room++;
+ list = calloc(room, sizeof *list);
+ if (!list)
+  return(-1);
+ for (entry = path; ; entry = end + 1)
+ {
+  end = strchr(entry, ':');
+  len = end ? (size_t)(end - entry) : strlen(entry);
+  one = wpe_child_candidate_make(entry, len, name, &skipped);
+  if (!one && !skipped)
+  {
+   wpe_child_candidates_free(list);
+   errno = ENOMEM;
+   return(-1);
+  }
+  if (one)
+   list[n++] = one;
+  if (!end)
+   break;
+ }
+ if (n == 0)
+ {
+  wpe_child_candidates_free(list);        /* no entry can hold it: the exec says so */
+  list = NULL;
+ }
+ *out = list;
+ return(0);
+}
+
+/**
+ * wpe_child_program_find - In the parent, before the fork: list the paths a
+ * bare program name may be.
+ * @spec: the child; @w: receives the list in @w->candidates.
+ *
+ * What the user gets: a program started by name runs even when PATH holds an
+ * entry the system cannot hold (the exec's own search gives up at the first
+ * such entry); that entry is left out here.  Nothing is looked at: the child
+ * tries each path in turn, as the exec's search does, so a folder or a file
+ * that cannot run, and a relative entry, behave as they always did.  A name
+ * with a folder in it, a contained start (which resolves its own) and a start
+ * with no PATH are left as they are.
+ * Return: 0, or -1 with errno ENOMEM.
+ */
+static int wpe_child_program_find(const WpeChildSpec *spec, WpeChildWords *w)
+{
+ const char *path = getenv("PATH");
+
+ w->candidates = NULL;
+ if (spec->contain || !spec->argv || !spec->argv[0] || !spec->argv[0][0])
+  return(0);
+ if (strchr(spec->argv[0], '/') || !path)
+  return(0);
+ return(wpe_child_candidates_make(path, spec->argv[0], &w->candidates));
 }
 
 /**
@@ -2345,6 +2459,12 @@ static int wpe_child_words_make(const WpeChildSpec *spec, WpeChildWords *w)
   w->failed = wpe_child_line_make(spec->exec_failed, spec->argv, &w->failed_len);
  if (wpe_child_spec_says(spec))
   w->said = wpe_child_said_make(spec);
+ if (wpe_child_program_find(spec, w) < 0)
+ {
+  wpe_child_words_free(w);
+  errno = ENOMEM;
+  return(-1);
+ }
  if ((spec->echo_argv && !w->echo) || (spec->exec_failed && !w->failed) ||
      (wpe_child_spec_says(spec) && !w->said))
  {
@@ -2959,7 +3079,8 @@ static int wpe_child_contain_limits(const WpeChildContain *c)
  * slash, or is empty and then not found), so the exec searches nothing, and
  * gets the environment the parent built: it replaces the child's own copy of
  * the editor's.  Any other child runs its program as written, searched along
- * the PATH it inherited.  No allocation, one variable set.
+ * the PATH it inherited (a bare name the parent listed is tried path by path
+ * instead, in wpe_child_exec).  No allocation, one variable set.
  * Return: what execvp is given.
  */
 static const char *wpe_child_program(const WpeChildSpec *spec)
@@ -3001,6 +3122,44 @@ static void wpe_child_take_channel(int channel)
 }
 
 /**
+ * wpe_child_goes_on - In the child: may the search go on after a failed exec
+ * with @err?
+ *
+ * The errors the exec's own search goes on after (the path is not there, is
+ * not a folder, is not reachable, is not allowed), and the name a PATH entry
+ * is too long to make: that entry cannot hold the program, so the next one is
+ * tried.  Any other error is the program's own and ends the search.
+ */
+static int wpe_child_goes_on(int err)
+{
+ return(err == EACCES || err == ENOENT || err == ESTALE || err == ENOTDIR ||
+        err == ENODEV || err == ETIMEDOUT || err == ENAMETOOLONG);
+}
+
+/**
+ * wpe_child_target - In the child: what the @i-th exec is given.
+ * @w: the words; @i: 0 for the first try.
+ * Return: the @i-th path the parent listed, or the program as written.
+ */
+static const char *wpe_child_target(const WpeChildSpec *spec, const WpeChildWords *w, int i)
+{
+ if (w->candidates)
+  return(w->candidates[i]);
+ return(wpe_child_program(spec));
+}
+
+/**
+ * wpe_child_search_left - In the child: the error a search that tried every
+ * listed path leaves, as the exec's own search leaves it.
+ * @denied: 1 when one path was refused (EACCES).
+ * Return: EACCES when one was refused, else ENOENT.
+ */
+static int wpe_child_search_left(int denied)
+{
+ return(denied ? EACCES : ENOENT);
+}
+
+/**
  * wpe_child_exec - In the child: set it up as @spec says and run it.
  * @spec: the child; @p: the pipes; @t: the pty; @k: the descriptors it
  * keeps; @w: the bytes the parent prepared; @editor: the editor's process
@@ -3018,7 +3177,9 @@ static void wpe_child_take_channel(int channel)
  * Between the fork and the exec this calls only what takes no lock and
  * allocates nothing (system calls, the signal calls, memcpy, and execvp,
  * which only reads the environment and builds its paths on the stack, and
- * searches nothing for a contained child, whose path is resolved), reads
+ * searches nothing for a contained child, whose path is resolved, nor for a
+ * bare name the parent listed: that is tried path by path, each with a
+ * slash), reads
  * only @w and descriptors, and formats nothing: the command line and every
  * sentence are bytes the parent made.  A failure is also told to the editor
  * on the report pipe, as a stage and an errno.
@@ -3028,7 +3189,7 @@ wpe_child_exec(const WpeChildSpec *spec, int (*p)[2], WpeChildPty *t,
                const WpeChildKeep *k, const WpeChildWords *w, pid_t editor,
                int channel)
 {
- int exec_err;
+ int exec_err, i, denied = 0;
 
  wpe_child_default_signals();
  wpe_child_take_group(spec);
@@ -3044,7 +3205,20 @@ wpe_child_exec(const WpeChildSpec *spec, int (*p)[2], WpeChildPty *t,
   wpe_child_stop(w, WPE_CHILD_STAGE_LIMITS);
  if (w->echo)
   wpe_child_write_all(STDERR_FILENO, w->echo, w->echo_len);
- execvp(wpe_child_program(spec), wpe_child_words(spec));
+ /* A bare name the parent listed is tried path by path, as the search does. */
+ for (i = 0; ; i++)
+ {
+  execvp(wpe_child_target(spec, w, i), wpe_child_words(spec));
+  if (!w->candidates || !wpe_child_goes_on(errno))
+   break;
+  if (errno == EACCES)
+   denied = 1;
+  if (!w->candidates[i + 1])
+  {
+   errno = wpe_child_search_left(denied);
+   break;
+  }
+ }
  exec_err = errno;
  if (w->failed)
   wpe_child_write_all(STDERR_FILENO, w->failed, w->failed_len);

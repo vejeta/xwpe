@@ -43,12 +43,11 @@
 # BUILD_SERVER and LANGUAGE_SERVER only, read from the call's first argument
 # (on the call's line or the next; a kind that is not a literal is a
 # problem).  Any other kind counts under "<function>/fixed" and no allow line
-# is possible, but for the one fixed DEBUG_COMPILE plan the debug compile
-# builds today: we_debug.c e_d_compile_plan/fixed with pass P3c, deleted
-# when the debug compile gets its plan, so its count can only fall.
+# is possible, the debug compile's DEBUG_COMPILE included: it builds its plan
+# word by word, with the origin of each.
 # DEBUG_ADAPTER counts under "<function>/adapter" with its keep line.  The
-# owner refuses the same kinds (wpe_startplan_fixed, tests/test_startplan.c),
-# DEBUG_COMPILE excepted until that pass.
+# owner refuses the same kinds, DEBUG_COMPILE among them (wpe_startplan_fixed,
+# tests/test_startplan.c).
 #
 # Rule 2, the editor removes a file of a start only through
 # wpe_startplan_remove: unlink( and remove( count under "<function>/remove",
@@ -431,9 +430,8 @@ else
   problem "no allow file at $ALLOW"
 fi
 
-# Rule 1 has no allow line, but for the one fixed DEBUG_COMPILE plan the debug
-# compile builds today, with the pass that removes it.
-awk '$2 ~ /\/fixed$/ && !($1 == "we_debug.c" && $2 == "e_d_compile_plan/fixed" && $4 == "P3c") { print "no allow line is possible for a fixed plan of a build-like kind: " $1 " " $2 }' \
+# Rule 1 has no allow line.
+awk '$2 ~ /\/fixed$/ { print "no allow line is possible for a fixed plan of a build-like kind: " $1 " " $2 }' \
   "$WORK/allowed" >> "$WORK/problems"
 
 awk '

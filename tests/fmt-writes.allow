@@ -514,7 +514,6 @@ FMT|we_opt.c|e_info_wrap|1|move
 FMT|we_opt.c|e_keys_ask_box|10|move
 FMT|we_opt.c|e_keys_first_run|1|move
 FMT|we_opt.c|e_keys_notice_shown|2|move
-FMT|we_opt.c|e_opt_compiler_key|1|move
 FMT|we_opt.c|e_opt_line_is_user_only|1|move
 FMT|we_opt.c|e_opt_line_section|1|move
 FMT|we_opt.c|e_opt_merge_user_only|1|move
@@ -534,7 +533,7 @@ FMT|we_prog.c|e_arguments|1|move
 FMT|we_prog.c|e_build_note_up_to_date|1|move
 FMT|we_prog.c|e_build_plan_approve|1|move
 FMT|we_prog.c|e_build_plan_options|1|move
-FMT|we_prog.c|e_build_plan_words|1|move
+FMT|we_prog.c|e_build_plan_compiler|1|move
 FMT|we_prog.c|e_build_report_up_to_date|1|move
 FMT|we_prog.c|e_built_step_begin|1|move
 FMT|we_prog.c|e_d_prog_output_reset|1|move
@@ -550,9 +549,7 @@ FMT|we_prog.c|e_prj_say_write_refused|1|move
 FMT|we_prog.c|e_prj_setup|1|move
 FMT|we_prog.c|e_prj_status_label|1|move
 FMT|we_prog.c|e_prj_typed_scope|1|move
-FMT|we_prog.c|e_prog_approve_compile|2|move
 FMT|we_prog.c|e_prog_field_text|1|move
-FMT|we_prog.c|e_prog_note_typed_compile|1|move
 FMT|we_prog.c|e_prog_switch_text|1|move
 FMT|we_prog.c|e_run_note_choice|1|move
 FMT|we_prog.c|e_run_plan_vm|1|move

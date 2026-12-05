@@ -2632,10 +2632,6 @@ static void e_build_path_too_long(FENSTER *f, const char *what)
 
 /* The option that names the program a link writes, in a shown command. */
 #define E_PROG_OUTPUT_OPTION "-o"
-/* Room for what the question calls a language's compiler. */
-#define E_PROG_WHAT_MAX 160
-#define E_PROG_WHAT_FMT "%s compiler"
-
 /**
  * e_prog_text_add - Append one part of a command, a space before it.
  * @text: the command so far (malloc'd, may be NULL); @part: the part.
@@ -2728,64 +2724,9 @@ static void e_prog_take_own(const struct e_s_prog *own)
  e_s_prog.exe_name = WpeStrdup(own->exe_name);
 }
 
-/**
- * e_prog_approve_compile - Ask before the compile line a start-folder xwperc names runs.
- * @f: the window the build was asked from; e_s_prog holds the language's
- * entry for the file about to be compiled.
- *
- * The user's own line, the built-in one and a line answered for in this
- * folder run as they are; any other line is shown first.  "Use mine" puts
- * the user's own line in force.
- * Return: 0 to go on with e_s_prog, -1 when the user cancelled.
- */
-int e_prog_approve_compile(FENSTER *f)
-{
- char key[WPE_STARTCMD_KEY_MAX], what[E_PROG_WHAT_MAX];
- struct e_s_prog base;
- char *text, *own_text;
- E_STARTCMD c;
- int verdict, has_base;
-
- if (!e_opt_start_folder() || !e_s_prog.language)
-  return(0);
- has_base = e_opt_own_language_for(e_s_prog.language, &e_s_prog, &base) == 0;
- text = e_prog_command_text(&e_s_prog);
- own_text = has_base ? e_prog_command_text(&base) : NULL;
- if (text && own_text && strcmp(text, own_text) == 0)
- {
-  /* The line is the user's own for this file: nothing to ask. */
-  FREE(text);
-  FREE(own_text);
-  e_prog_entry_free(&base);
-  return(0);
- }
- snprintf(key, sizeof key, "%s%s", WPE_STARTCMD_KEY_COMPILER, e_s_prog.language);
- snprintf(what, sizeof what, E_PROG_WHAT_FMT, e_s_prog.language);
- c.folder = e_opt_start_folder();
- c.source = E_STARTCMD_XWPERC;
- c.who = E_STARTCMD_XWPERC_WHO;
- c.key = key;
- c.what = what;
- c.text = text;
- c.own = own_text;
- verdict = e_startcmd_approve(f, &c);
- if (verdict == WPE_STARTCMD_USE_OWN && has_base)
-  e_prog_take_own(&base);
- if (text) FREE(text);
- if (own_text) FREE(own_text);
- e_prog_entry_free(&base);
- if (verdict == WPE_STARTCMD_CANCEL)
-  return(-1);
- if (verdict == WPE_STARTCMD_USE_OWN && !has_base)
-  return(-1);              /* a language only the folder knows: none of his to run */
- return(0);
-}
-
 /* How the box and the plan name a start-folder xwperc's values. */
 #define E_BUILD_SRC_FMT "./xwperc: %s"
 #define E_BUILD_SRC_MAX 128
-/* What the plan calls the window's own file, which the user opened. */
-#define E_BUILD_SRC_WINDOW "the window's file"
 /* The literal options a build adds. */
 #define E_BUILD_OPT_COMPILE "-c"
 #define E_BUILD_OPT_OUTPUT  "-o"
@@ -2879,21 +2820,68 @@ static void e_build_plan_options(WpeStartPlan *plan, const e_build_values *v,
 }
 
 /**
- * e_build_plan_words - The words of a file's compile and link.
- * @plan: the plan; @v: the values.
+ * e_build_plan_compiler - The compiler and its options, as the first words of
+ * a plan, each with the origin that chose it.
+ * @plan: the plan; @v: the values; @default_cc, @default_options: what the
+ * editor puts there when the entry names none, or NULL for no default.
+ *
+ * F9's link and the compile for a debug session take their compiler words
+ * from here, so the two judge a folder's compiler line the same way.  A
+ * default is the editor's own word, never a folder's.
  */
-static void e_build_plan_words(WpeStartPlan *plan, const e_build_values *v)
+static void e_build_plan_compiler(WpeStartPlan *plan, const e_build_values *v,
+                                  const char *default_cc, const char *default_options)
 {
  char source[E_BUILD_SRC_MAX];
  int from = e_build_lang_from(v, "Compiler", v->compiler);
  const char *compiler = v->compiler;
 
- if (!compiler)
-  compiler = "";
- snprintf(source, sizeof source, E_BUILD_SRC_FMT, "Compiler");
- wpe_startplan_word(plan, compiler, WPE_WORD_PROGRAM, from, source);
- e_build_plan_value(plan, "Compiler", v->compiler, from);
- e_build_plan_options(plan, v, "CompilerOptions", v->comp_str);
+ if ((!compiler || !compiler[0]) && default_cc)
+ {
+  wpe_startplan_word(plan, default_cc, WPE_WORD_PROGRAM, WPE_FROM_EDITOR, NULL);
+ }
+ else
+ {
+  if (!compiler)
+   compiler = "";
+  snprintf(source, sizeof source, E_BUILD_SRC_FMT, "Compiler");
+  wpe_startplan_word(plan, compiler, WPE_WORD_PROGRAM, from, source);
+  e_build_plan_value(plan, "Compiler", v->compiler, from);
+ }
+ if ((!v->comp_str || !v->comp_str[0]) && default_options)
+  wpe_startplan_words(plan, default_options, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL);
+ else
+  e_build_plan_options(plan, v, "CompilerOptions", v->comp_str);
+}
+
+/**
+ * e_build_compiler_words - The compiler words of a compile for a debug
+ * session.
+ * @plan: the plan; @entry: the language's entry in force, or the user's own
+ * for his own plan; @base: the user's own entry for this file, or NULL;
+ * @own: 1 for the user's own plan; @default_cc, @default_options: the
+ * editor's words when the entry names none.
+ *
+ * What the user gets: a compiler line a start-folder xwperc set is asked
+ * about before the debug compile runs it, exactly as F9 asks.
+ */
+void e_build_compiler_words(WpeStartPlan *plan, const struct e_s_prog *entry,
+                            const struct e_s_prog *base, int own,
+                            const char *default_cc, const char *default_options)
+{
+ e_build_values v;
+
+ e_build_values_of(&v, entry, base, NULL, own);
+ e_build_plan_compiler(plan, &v, default_cc, default_options);
+}
+
+/**
+ * e_build_plan_words - The words of a file's compile and link.
+ * @plan: the plan; @v: the values.
+ */
+static void e_build_plan_words(WpeStartPlan *plan, const e_build_values *v)
+{
+ e_build_plan_compiler(plan, v, NULL, NULL);
  e_build_plan_options(plan, v, "Libraries", v->libraries);
  wpe_startplan_word(plan, E_BUILD_OPT_COMPILE, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL);
  wpe_startplan_word(plan, E_BUILD_OPT_OUTPUT, WPE_WORD_OPTION, WPE_FROM_EDITOR, NULL);
@@ -3034,6 +3022,21 @@ static void e_build_take_own_exedir(void)
 }
 
 /**
+ * e_prog_use_own - "Use mine" for a compile: the user's own line and his own
+ * output folder come into force.
+ * @own: his entry for the open file (e_opt_own_language_for).
+ *
+ * F9 and the compile for a debug session both end their question with it, so
+ * what he chose in either box is what every later build, run and debug of
+ * this session uses.
+ */
+void e_prog_use_own(const struct e_s_prog *own)
+{
+ e_prog_take_own(own);
+ e_build_take_own_exedir();
+}
+
+/**
  * e_build_plan_approve - Judge the plan of a file's build, and ask when a
  * start-folder xwperc decided something the user has not seen.
  * @f: the file's window; e_s_prog holds its language's entry.
@@ -3083,10 +3086,7 @@ static int e_build_plan_approve(FENSTER *f)
  show.own = own_text;
  verdict = e_startplan_approve(f, e_build_plan, &show);
  if (verdict == WPE_STARTCMD_USE_OWN && has_base)
- {
-  e_prog_take_own(&base);
-  e_build_take_own_exedir();
- }
+  e_prog_use_own(&base);
  if (shown) FREE(shown);
  if (own_text) FREE(own_text);
  e_prog_entry_free(&base);
@@ -6388,16 +6388,8 @@ static void e_prog_fields_of(e_prog_field fld[4], W_OPTSTR *o, const struct e_s_
  */
 static void e_prog_note_typed_compile(int his)
 {
- char key[WPE_STARTCMD_KEY_MAX];
- char *after;
-
  if (!his || !e_s_prog.language)
   return;
- after = e_prog_command_text(&e_s_prog);
- snprintf(key, sizeof key, "%s%s", WPE_STARTCMD_KEY_COMPILER, e_s_prog.language);
- if (after)
-  e_startcmd_typed(e_opt_start_folder(), key, after);
- if (after) FREE(after);
  e_opt_value_typed(e_s_prog.language, "Compiler", e_s_prog.compiler);
  e_opt_value_typed(e_s_prog.language, "CompilerOptions", e_s_prog.comp_str);
  e_opt_value_typed(e_s_prog.language, "Libraries", e_s_prog.libraries);

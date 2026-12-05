@@ -903,7 +903,7 @@ test_menus_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_MENU_TABLE_ONLY
 # by a start plan, so this one program is built with the refusal of
 # unplanned starts off (WPE_CHILD_MECHANICS_TEST); tests/check-start-plan.sh
 # fails if any other target or the editor names that switch.
-test_child_SOURCES = tests/test_child.c we_child.c we_fdloop.c we_fmt.c
+test_child_SOURCES = tests/test_child.c we_child.c we_path.c we_fdloop.c we_fmt.c
 test_child_CFLAGS = $(TEST_CFLAGS) -DWPE_CHILD_MECHANICS_TEST
 test_child_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_child_LDADD = $(UTIL_LIBS)
@@ -911,7 +911,7 @@ test_child_LDADD = $(UTIL_LIBS)
 # A read that waits survives the editor's SIGCHLD: the handler is installed
 # by the editor's own function, children end during a blocking read.  Also
 # the short commands' cases live in test_child.
-test_childsig_SOURCES = tests/test_childsig.c we_child.c we_fdloop.c we_fmt.c
+test_childsig_SOURCES = tests/test_childsig.c we_child.c we_path.c we_fdloop.c we_fmt.c
 test_childsig_CFLAGS = $(TEST_CFLAGS)
 test_childsig_LDADD = $(UTIL_LIBS)
 
@@ -921,10 +921,10 @@ test_childsig_LDADD = $(UTIL_LIBS)
 # the second build takes the descriptor-by-descriptor loop that macOS runs, on
 # any system, so Linux proves the loop and its ceiling, and it prints what the
 # close step cost.
-test_childfds_SOURCES = tests/test_childfds.c we_child.c we_fdloop.c we_fmt.c
+test_childfds_SOURCES = tests/test_childfds.c we_child.c we_path.c we_fdloop.c we_fmt.c
 test_childfds_CFLAGS = $(TEST_CFLAGS) -DWPE_CHILD_MECHANICS_TEST
 test_childfds_LDADD = $(UTIL_LIBS)
-test_childfds_loop_SOURCES = tests/test_childfds.c we_child.c we_fdloop.c we_fmt.c
+test_childfds_loop_SOURCES = tests/test_childfds.c we_child.c we_path.c we_fdloop.c we_fmt.c
 test_childfds_loop_CFLAGS = $(TEST_CFLAGS) -DWPE_CHILD_MECHANICS_TEST -DWPE_CHILD_CLOSE_LOOP_ONLY
 test_childfds_loop_LDADD = $(UTIL_LIBS)
 
@@ -935,7 +935,7 @@ test_childfds_loop_LDADD = $(UTIL_LIBS)
 # strerror) and around chdir, which a row uses to raise a signal inside the
 # child.  Without a linker that has --wrap (Apple's ld) the test is built
 # without those rows and reports them as SKIP.
-test_childsafe_SOURCES = tests/test_childsafe.c we_child.c we_fdloop.c we_fmt.c
+test_childsafe_SOURCES = tests/test_childsafe.c we_child.c we_path.c we_fdloop.c we_fmt.c
 test_childsafe_CFLAGS = $(TEST_CFLAGS) -DWPE_CHILD_MECHANICS_TEST
 test_childsafe_LDADD = $(UTIL_LIBS) $(PTHREAD_LIBS)
 if HAVE_LD_WRAP

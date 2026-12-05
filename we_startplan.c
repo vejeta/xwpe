@@ -2074,9 +2074,7 @@ int wpe_startplan_remove(WpeStartPlan *p, const char *path)
  * @kind: WPE_START_*.
  *
  * Such a start carries words and paths a folder chose, so it is planned
- * word by word and never as a fixed command.  DEBUG_COMPILE is not refused
- * yet: the debug compile still builds its plan as a fixed one, and the pass
- * that gives it a plan of its own removes this exception.
+ * word by word and never as a fixed command.
  * Return: 1 for a kind that may not be a fixed plan.
  */
 static int startplan_kind_needs_origins(int kind)
@@ -2087,6 +2085,7 @@ static int startplan_kind_needs_origins(int kind)
  case WPE_START_PROJECT:
  case WPE_START_DEBUGGER:
  case WPE_START_DEBUGGEE:
+ case WPE_START_DEBUG_COMPILE:
  case WPE_START_RUN:
  case WPE_START_SCRIPT:
  case WPE_START_MAKE:

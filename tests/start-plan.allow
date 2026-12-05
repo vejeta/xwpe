@@ -56,12 +56,14 @@ we_xterm.c|e_x_system|1|plan|the graphical editors' entry: a planned command beh
 we_debug.c|e_d_arguments|1|plan|reads Arguments once for the debugger's start plan and its run command
 we_debug.c|e_d_exedir|1|plan|the one reader of Exedir in the debugger: the program's folder for its name, its compile, and its origin in the debug plan
 we_debug.c|e_d_pick_start_arg|1|plan|the program's name, handed to the debugger's plan as its operand with its origin
+we_debug.c|e_d_compile_plan_approve|1|plan|hands Exedir to the plan of the compile for a debug session, as the build's plan reads it
 
 # --- the working folder of a plan that is not a debugger's start (wpe_startplan_set_cwd) ---
 # A debugger or an adapter gets its folder from wpe_startplan_contain.  These
 # four are not that start: a jdb VM is the program's own child, a build server
 # and a language server are not debuggers, and the last is the plan of a C test
 # that has no planner.
+we_debug.c|e_d_compile_plan_make|1|keep|the compile for a debug session runs in the folder F9 builds in; it is not a debugger's start
 we_debug.c|e_d_jdb_vm_plan|1|keep|the program's own child (jdb's VM) runs in the program's folder
 we_debug.c|e_d_bsp_plan_make|1|keep|the build server is not a debugger
 we_debug.c|e_lsp_plan_make|1|keep|the language server is not a debugger
@@ -83,12 +85,6 @@ we_progn.c|e_program_opt|12|keep|Programming-Options edits the values
 we_progn.c|e_find_def|1|keep|the editor reads headers along IncludePath for its own header tracking
 we_term.c|WpeDllInit|1|keep|the console fills its shell slot
 we_xterm.c|WpeDllInit|1|keep|the graphical editors fill their shell slot
-
-# --- the fixed plan of a kind that builds, runs or debugs (rule 1) ---
-# The one site left: the debug compile still plans its compile as a fixed
-# plan, so its words carry no origin.  Deleted with the pass that gives it a
-# plan of its own; no other line of this kind is possible.
-we_debug.c|e_d_compile_plan/fixed|1|P3c|removed when the debug compile gets its plan
 
 # --- fixed plans of a debug adapter (rule 1) ---
 we_dap.c|dap_plan_of/adapter|1|keep|the fixed plan of a C test with no planner
