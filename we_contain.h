@@ -27,6 +27,7 @@
 #include "we_child.h"
 #include "we_contain_lock.h"
 #include "we_path.h"
+#include "we_treedrop.h"
 
 /* Room for the sentence that explains an engine's refusal: the fixed words
    (about 170 characters), the program's name and a folder as long as a path
@@ -418,7 +419,7 @@ typedef struct {
  int layers;                     /* how many overlays made their layers in it */
 } WpeContainRoom;
 
-#define WPE_ROOM_DROP_MAX 200000     /* the most entries a drop removes; past it the room stays */
+#define WPE_ROOM_DROP_MAX WPE_TREE_DROP_MAX   /* the most entries a drop removes; past it the room stays */
 /* A test's way to lower that bound (0 or less puts it back), so the room that stays can be made
    with a few files.  Nothing of the editor calls it. */
 void wpe_contain_drop_bound_set(long entries);

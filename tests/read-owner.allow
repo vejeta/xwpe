@@ -30,7 +30,7 @@ we_gitwatch.c|r22c:gw_names|1|keep|lists a git folder or a workspace folder for 
 we_gitwatch.o|r22k:opendir|1|keep|the watch lists git's folders after a command (gw_names)
 we_journal.c|r22c:journal_side_remove|1|keep|lists a record's side folder, by its descriptor, to remove the regular files the editor put there; links never followed, no file opened
 we_gitscan.c|r22c:gs_visit|1|keep|walks the workspace for .git entries, with no depth limit and within a folder count, links never followed, opens no file
-we_contain.c|r22c:contain_drop_frame_push|1|keep|walks a room of the editor's own to remove what is in it, by names below an open folder's descriptor, links never followed; reads no file
+we_treedrop.c|r22c:tree_frame_push|1|keep|walks a folder of the editor's own to remove what is in it, by names below an open folder's descriptor, links never followed; reads no file
 we_contain.c|r22c:contain_git_deny_unknown|1|keep|lists a git folder for the names git does not write, to show each read-only; opens no file
 we_ai_ws.c|r22b:ws_file_run_facts|1|keep|the first two bytes of a file the run changed, to see whether it starts with #!; opened without following a link and not blocking, regular files only
 we_contain.c|r22c:contain_hook_make|1|keep|lists the user's home for .prettierrc* names to show read-only; opens no file

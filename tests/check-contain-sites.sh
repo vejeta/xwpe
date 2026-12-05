@@ -423,6 +423,11 @@ scan_room_remove_path() {
 scan_room_remove() {
   scan_outside '(^|[^A-Za-z0-9_])contain_room_remove[[:space:]]*[(]' 'wpe_contain_room_drop[(]|contain_room_run_over[(]|wpe_contain_rooms_drop_all[(]'
 }
+# Rule 38 (the walk): the walk that removes a folder of the editor's own is called only by the
+# room's removal and the room's seal (we_contain.c).  The run folder's end joins them when it exists.
+scan_tree_drop() {
+  scan_outside '(^|[^A-Za-z0-9_])wpe_tree_drop(_below)?[[:space:]]*[(]' 'contain_room_remove_path[(]|wpe_contain_room_seal[(]'
+}
 # Rule 37: who is still running is decided by the journal primitive alone, and a record is put on
 # the disk whole only by it (and a room's `in/` file by the room's own writer).
 scan_liveness() {
@@ -822,6 +827,8 @@ roommake|scan_room_make|rc = wpe_contain_room_make(&s->room, WPE_ROOM_HELD);|ws_
 roommake|scan_room_make|rc = wpe_contain_room_make(&w->room, WPE_ROOM_START);|ws_hook_wait_begin
 roomremovepath|scan_room_remove_path|rc = contain_room_remove_path(path, dev, ino, lost, n);|contain_room_replay
 roomremove|scan_room_remove|rc = contain_room_remove(rec);|contain_room_run_over
+treedrop|scan_tree_drop|rc = wpe_tree_drop(path, dev, ino, 0700, 0, lost, n);|contain_room_remove_path
+treedropbelow|scan_tree_drop|rc = wpe_tree_drop_below(fd, dev, 0, lost, n);|wpe_contain_room_seal
 recordwrite|scan_record_write|rc = wpe_write_record(path, text, len, &o);|wpe_journal_write_whole
 recordwrite|scan_record_write|rc = wpe_write_record(path, bytes, len, &o);|wpe_contain_room_write_in
 applywrite|scan_apply_write|rc = ws_restore_before_image(f, full, text, len);|ws_apply_item_write
@@ -1176,7 +1183,7 @@ report 29 "a git folder shown to an editor git outside contain_git_place:" \
 
 # Rule 30: the record and review spell no dot decision; every other directory
 # walker says what it walks.  Arithmetic leading-dot tests are behaviour's gate.
-DOT_WALK_FILES="we_contain.c we_gitwatch.c we_journal.c we_ai_path.c we_ai.c we_ai_ui.c"
+DOT_WALK_FILES="we_contain.c we_treedrop.c we_gitwatch.c we_journal.c we_ai_path.c we_ai.c we_ai_ui.c"
 # shellcheck disable=SC2086
 report 30 "a record or review file spells a dot decision outside its listed definition:" \
   "$(blank_keep we_ai_ckrec.c we_ai_ws.c we_gitscan.c | scan_dot_tokens)"
@@ -1211,6 +1218,9 @@ report 38 "a room's folder walked and removed outside the room's own removal, th
   "$(blank we_contain.c | scan_room_remove_path)"
 report 38 "a room removed outside the drop, the end of a start's run and the editor's end:" \
   "$(blank we_contain.c | scan_room_remove)"
+# shellcheck disable=SC2086
+report 38 "the folder walk (wpe_tree_drop, wpe_tree_drop_below) called outside the room's removal and seal:" \
+  "$(blank $(ls *.c | grep -v '^we_treedrop\.c$') | scan_tree_drop)"
 
 # Rules 40 and 41: the apply of the hooks' changes has one owner, and its journal kind one place.
 report 40 "a file written through ws_restore_before_image outside the revert and the apply plan:" \

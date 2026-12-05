@@ -101,6 +101,7 @@ we_SOURCES = \
   we_path.c \
   we_places.c \
   we_rundir.c \
+  we_treedrop.c \
   we_seen.c \
   we_read.c \
   we_number.c \
@@ -307,6 +308,7 @@ noinst_HEADERS = \
   we_path.h \
   we_places.h \
   we_rundir.h \
+  we_treedrop.h \
   we_ai_session.h \
   we_seen.h \
   we_read.h \
@@ -595,6 +597,13 @@ test_fieldtake_CFLAGS = $(TEST_CFLAGS)
 check_PROGRAMS += test_rundir
 test_rundir_SOURCES = tests/test_rundir.c we_rundir.c we_places.c we_path.c we_fmt.c
 test_rundir_CFLAGS = $(TEST_CFLAGS)
+
+# The walk that removes a folder of the editor's own with the folders a
+# command left unreadable (we_treedrop.c): the owner's rows, path owner only.
+# Must also run on the BSD VMs and the macOS mirror before the pass closes.
+check_PROGRAMS += test_treedrop
+test_treedrop_SOURCES = tests/test_treedrop.c we_treedrop.c we_path.c we_fmt.c
+test_treedrop_CFLAGS = $(TEST_CFLAGS)
 
 # The pattern Function Index looks for in every MANPATH folder
 # (we_manpat.h): built through the path owner, whole or refused.
@@ -1177,7 +1186,7 @@ TESTS += tests/check-one-owner.sh
 TESTS += tests/check-maintainability.sh
 
 # The expanding array's size check (tests/test_exparr.c).
-TESTS += test_exparr test_rundir
+TESTS += test_exparr test_rundir test_treedrop
 
 # The test hang guard and the per-test deadline runner (see test_watchdog).
 TESTS += test_watchdog tests/check-with-deadline.sh
@@ -1792,7 +1801,7 @@ test_ai_ownnames_CFLAGS = $(TEST_CFLAGS)
 # the limits and the report, and, through the owner of children (we_child.c,
 # with the refusal of an assistant start that names no profile on), what a
 # started child really gets.
-test_ai_contain_SOURCES = tests/test_ai_contain.c we_contain.c we_gitscan.c we_gitwatch.c we_journal.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c
+test_ai_contain_SOURCES = tests/test_ai_contain.c we_contain.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c
 test_ai_contain_CFLAGS = $(TEST_CFLAGS)
 test_ai_contain_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_ai_contain_LDADD = $(UTIL_LIBS)
@@ -1965,6 +1974,7 @@ EXTRA_DIST = \
   tests/test_ai_box.c \
   tests/test_journal.c \
   tests/test_rundir.c \
+  tests/test_treedrop.c \
   tests/test_ai_contain_d185.py \
   tests/test_ai_contain_d185_commit.py \
   tests/test_ai_contain_d185_apply.py \

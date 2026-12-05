@@ -36,6 +36,7 @@
 #include "we_platform.h"
 #include "we_seen.h"
 #include "we_startplan.h"
+#include "we_treedrop.h"
 #include "we_contain.h"
 #include "we_contain_lock.h"
 #include "we_contain_proto.h"
@@ -5794,16 +5795,14 @@ static int contain_journal_write(ContainRun *run)
 #define CONTAIN_ROOM_KIND      "room"
 #define CONTAIN_ROOM_VERSION   "1"
 #define CONTAIN_ROOMS_MAX      32                  /* rooms of this editor alive at once (a start, a store, a held one) */
-#define CONTAIN_DROP_DEPTH     256                 /* the deepest folder a drop walks into */
 #define CONTAIN_ROOM_DIR_MODE  0700
 #define CONTAIN_ROOM_BAD_LEAF  "a room's file is one name, not a path"
 #define CONTAIN_ROOM_LOST_FMT  "[AI] a private copy of your hooks' run could not be removed: %s"
 #define CONTAIN_ROOM_GONE_NOTE "[AI] a private copy of the hooks' run, left by an editor that ended, was removed."
 #define CONTAIN_RECORD_ROOM_TAG "room"
 
-#define CONTAIN_MODE_BITS      07777               /* the permission bits of a folder, with setuid, setgid and sticky */
-#define CONTAIN_ROOM_REMOVED   0                   /* contain_room_remove_path: the folder is gone */
-#define CONTAIN_ROOM_NOT_THERE 1                   /* nothing at the name is the folder that was made: nothing was touched */
+#define CONTAIN_ROOM_REMOVED   WPE_TREE_DROPPED    /* contain_room_remove_path: the folder is gone */
+#define CONTAIN_ROOM_NOT_THERE WPE_TREE_NOT_THERE  /* nothing at the name is the folder that was made: nothing was touched */
 #define CONTAIN_TRACE_DEFERRED "contain room drop deferred"
 #define CONTAIN_TRACE_DROPPED  "contain room dropped"
 #define CONTAIN_TRACE_LINE_MAX (WPE_PATH_SIZE + 64)
@@ -5981,17 +5980,6 @@ static ContainRoomRec *contain_room_rec_new(const char *path)
  return NULL;
 }
 
-/** contain_lost - Say where a removal stopped (cut when the name is too long); always -1. */
-static int contain_lost(char *lost, size_t n, const char *what)
-{
- if (wpe_path_copy(lost, n, what) != 0)
-  lost[0] = '\0';
- return -1;
-}
-
-/** contain_drop_walk_remove - Remove everything below an open folder.  See contain_room_remove_path. */
-static int contain_drop_walk_remove(int rootfd, dev_t dev, char *lost, size_t lostn);
-
 /**
  * contain_room_remove_path - Remove a room's folder from its path, if it is still the folder that was made.
  * @path: the room; @dev, @ino: its identity as it was made; @lost: receives the path that stopped the walk.
@@ -6003,211 +5991,7 @@ static int contain_drop_walk_remove(int rootfd, dev_t dev, char *lost, size_t lo
  */
 static int contain_room_remove_path(const char *path, dev_t dev, ino_t ino, char *lost, size_t lostn)
 {
- struct stat st;
- char parent[WPE_PATH_SIZE], *slash;
- int fd, pfd, rc;
-
- lost[0] = '\0';
- fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
- if (fd < 0)
-  return errno == ENOENT || errno == ELOOP || errno == ENOTDIR ? CONTAIN_ROOM_NOT_THERE : contain_lost(lost, lostn, path);
- if (fstat(fd, &st) != 0 || st.st_uid != geteuid() || (st.st_mode & 0777) != CONTAIN_ROOM_DIR_MODE ||
-     st.st_dev != dev || st.st_ino != ino) {
-  close(fd);
-  return CONTAIN_ROOM_NOT_THERE;             /* not the folder that was made: not ours to remove */
- }
- rc = contain_drop_walk_remove(fd, dev, lost, lostn);
- close(fd);
- if (rc != 0)
-  return -1;
- if (wpe_path_copy(parent, sizeof parent, path) != 0 || !(slash = strrchr(parent, '/')) || slash == parent)
-  return -1;
- *slash = '\0';
- pfd = open(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
- if (pfd < 0)
-  return -1;
- rc = unlinkat(pfd, slash + 1, AT_REMOVEDIR);
- close(pfd);
- if (rc != 0)
-  return contain_lost(lost, lostn, path);
- return CONTAIN_ROOM_REMOVED;
-}
-
-/** One folder of the walk: its open stream, and the name it has in its parent. */
-typedef struct { DIR *d; char name[WPE_NAME_SIZE]; } ContainDropFrame;
-
-/**
- * contain_drop_open_child - Open the folder @name of an open folder, never through a link, never across a device.
- * @parent: the open folder; @name: the entry; @dev: the device of the walk.
- * Return: the descriptor, -1 with errno EACCES for a folder it may not enter, -2 for a link or another device.
- */
-static int contain_drop_open_child(int parent, const char *name, dev_t dev)
-{
- struct stat st;
- int fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-
- if (fd < 0)
-  return -1;
- if (fstat(fd, &st) != 0 || st.st_dev != dev) {
-  close(fd);
-  return -2;
- }
- return fd;
-}
-
-/**
- * contain_drop_open_up - Give the user the bits on a folder the walk may not enter, by its name.
- * @parent: the open folder; @name: the entry; @dev: the device of the walk.
- * Return: 0 when the folder is the user's own, a folder, on that device and now has the user's bits, else -1.
- *
- * A link is never followed (the entry is read as it is, not through what it names), so only a
- * folder that lies in the room can be reached.
- */
-static int contain_drop_open_up(int parent, const char *name, dev_t dev)
-{
- struct stat st;
-
- if (fstatat(parent, name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() ||
-     st.st_dev != dev)
-  return -1;
- return fchmodat(parent, name, (st.st_mode & CONTAIN_MODE_BITS) | S_IRWXU, AT_SYMLINK_NOFOLLOW);
-}
-
-/**
- * contain_drop_own_bits - Make sure the user may enter, read and empty the open folder @fd.
- * @fd: the folder; @dev: the device of the walk.
- * Return: 0, or -1 when its bits cannot be given.
- *
- * What the user gets: a folder a hook made read-only in its private copy (a module cache is 0555) does not
- * keep the copy on the disk; only the user's own folders on the room's device are touched, never a file.
- */
-static int contain_drop_own_bits(int fd, dev_t dev)
-{
- struct stat st;
-
- if (fstat(fd, &st) != 0 || st.st_dev != dev)
-  return -1;
- if (st.st_uid != geteuid() || (st.st_mode & S_IRWXU) == S_IRWXU)
-  return 0;
- return fchmod(fd, (st.st_mode & CONTAIN_MODE_BITS) | S_IRWXU);
-}
-
-/** contain_drop_step_into - Open the folder entry @name for the walk, the user's bits on it first. */
-static int contain_drop_step_into(int parentfd, const char *name, dev_t dev)
-{
- int fd = contain_drop_open_child(parentfd, name, dev);
-
- if (fd == -1 && errno == EACCES && contain_drop_open_up(parentfd, name, dev) == 0)
-  fd = contain_drop_open_child(parentfd, name, dev);
- if (fd >= 0 && contain_drop_own_bits(fd, dev) != 0) {
-  close(fd);
-  return -1;
- }
- return fd;
-}
-
-/** contain_drop_frame_push - Start walking the folder open at @fd as @name of its parent. */
-static int contain_drop_frame_push(ContainDropFrame *frames, int *depth, int fd, const char *name)
-{
- ContainDropFrame *f = &frames[*depth];
-
- f->d = fdopendir(fd);
- if (!f->d) {
-  close(fd);
-  return -1;
- }
- if (wpe_path_copy(f->name, sizeof f->name, name) != 0)
-  return -1;
- (*depth)++;
- return 0;
-}
-
-/** contain_drop_entry - Remove one entry of the folder on top of the walk, or open it as the next folder. */
-static int contain_drop_entry(ContainDropFrame *frames, int *depth, dev_t dev, const char *name, char *lost, size_t lostn)
-{
- int parentfd = dirfd(frames[*depth - 1].d), fd;
- struct stat st;
-
- if (fstatat(parentfd, name, &st, AT_SYMLINK_NOFOLLOW) != 0)
-  return 0;                                  /* gone already */
- if (!S_ISDIR(st.st_mode))
-  return unlinkat(parentfd, name, 0) == 0 || errno == ENOENT ? 0 : contain_lost(lost, lostn, name);
- if (*depth >= CONTAIN_DROP_DEPTH || st.st_dev != dev)
-  return contain_lost(lost, lostn, name);
- fd = contain_drop_step_into(parentfd, name, dev);
- if (fd < 0 || contain_drop_frame_push(frames, depth, fd, name) != 0)
-  return contain_lost(lost, lostn, name);
- return 0;
-}
-
-/** contain_drop_pop - The folder on top is empty: close it and remove its name from its parent. */
-static int contain_drop_pop(ContainDropFrame *frames, int *depth, char *lost, size_t lostn)
-{
- ContainDropFrame *top = &frames[*depth - 1];
- char name[WPE_NAME_SIZE];
- int rc = 0;
-
- if (wpe_path_copy(name, sizeof name, top->name) != 0)
-  name[0] = '\0';
- closedir(top->d);
- (*depth)--;
- if (*depth > 0 && unlinkat(dirfd(frames[*depth - 1].d), name, AT_REMOVEDIR) != 0 && errno != ENOENT)
-  rc = contain_lost(lost, lostn, name);
- return rc;
-}
-
-/** contain_drop_has_entries - Does the folder on top still hold a name (after a rescan)? */
-static int contain_drop_has_entries(DIR *d)
-{
- struct dirent *e;
-
- rewinddir(d);
- while ((e = readdir(d)) != NULL)
-  if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0) {
-   rewinddir(d);                             /* the walk reads it again from its start */
-   return 1;
-  }
- return 0;
-}
-
-/**
- * contain_drop_walk_remove - Remove everything below the open folder @rootfd, iteratively.
- * @rootfd: the folder (not closed here); @dev: its device, which the walk never leaves; @lost: receives the
- * name that stopped the walk.
- * Return: 0 when the folder is empty, -1 when something stayed: a bound of WPE_ROOM_DROP_MAX entries or
- * CONTAIN_DROP_DEPTH folders, a folder that is not the user's own and cannot be entered, a mount.
- *
- * Every entry is a name opened or removed relative to the folder above it with no link followed, so
- * what is removed lies below the room whatever the room's folders held.  Each folder of the user's own
- * is given the user's bits before it is read (contain_drop_step_into).
- */
-static int contain_drop_walk_remove(int rootfd, dev_t dev, char *lost, size_t lostn)
-{
- ContainDropFrame frames[CONTAIN_DROP_DEPTH];
- struct dirent *e;
- long budget = contain_drop_bound;
- int depth = 0, rc = 0, dupfd = dup(rootfd);
-
- if (dupfd < 0 || contain_drop_frame_push(frames, &depth, dupfd, "") != 0)
-  return -1;
- while (depth > 0 && rc == 0) {
-  e = readdir(frames[depth - 1].d);
-  if (!e) {
-   if (!contain_drop_has_entries(frames[depth - 1].d))
-    rc = contain_drop_pop(frames, &depth, lost, lostn);
-   continue;
-  }
-  if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
-   continue;
-  if (--budget < 0) {
-   rc = contain_lost(lost, lostn, e->d_name);
-   break;
-  }
-  rc = contain_drop_entry(frames, &depth, dev, e->d_name, lost, lostn);
- }
- while (depth > 0)
-  closedir(frames[--depth].d);
- return rc;
+ return wpe_tree_drop(path, dev, ino, CONTAIN_ROOM_DIR_MODE, contain_drop_bound, lost, lostn);
 }
 
 /**
@@ -6473,7 +6257,7 @@ int wpe_contain_room_seal(WpeContainRoom *r)
  fd = open(layers, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
  if (fd < 0)
   return -1;
- rc = contain_drop_walk_remove(fd, rec->dev, lost, sizeof lost);
+ rc = wpe_tree_drop_below(fd, rec->dev, contain_drop_bound, lost, sizeof lost);
  close(fd);
  if (rc != 0) {
   contain_room_say_lost(lost);

@@ -13,8 +13,8 @@ we_contain.c|walker|contain_path_folder_add|one listed folder, to add its entrie
 we_contain.c|walker|contain_git_deny_unknown|the editor's private git folder, to deny names not explicitly allowed
 we_contain.c|walker|contain_hook_make|the hook's private copy, to prepare its files
 we_contain.c|walker|contain_additive_dir|a folder of the workspace with a place to protect below it, to give each of its other entries to the helper by identity: it hides nothing and lists no name to a user
-we_contain.c|walker|contain_drop_has_entries|a room of the editor's own run folder: is a folder of it empty
-we_contain.c|walker|contain_drop_walk_remove|a room of the editor's own run folder, removed whole
+we_treedrop.c|walker|tree_has_entries|a folder of the editor's own run folder: is a folder of it empty
+we_treedrop.c|walker|wpe_tree_drop_below|a folder of the editor's own run folder, removed whole
 we_gitwatch.c|walker|gw_names|the editor's git watch folder, for its own record names
 we_journal.c|walker|journal_side_remove|the side folder of one record, files only
 we_journal.c|walker|wpe_journal_replay_all|the records of one folder of the editor's own state
