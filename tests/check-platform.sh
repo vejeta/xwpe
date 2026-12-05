@@ -53,6 +53,8 @@
 # 14. The compiler is run as configure gave it, flags and all, only through
 #     tests/compiler.sh: no test quotes the variable, and the owner is proved
 #     on a CC with a flag, on CC=cc, and by two mutants that must fail.
+# 15. No file built on every platform calls ppoll (macOS has none);
+#     pselect is the POSIX call.  The scan has a canary.
 #
 # Exit: 0 clean, 1 a row failed, 2 the script could not run.
 
@@ -917,6 +919,37 @@ else
 	fi
 fi
 ROWS=$((ROWS + 1))
+
+# Row 15: macOS has no ppoll (Linux and the BSDs do).  Every program is built
+# on every platform, so none may call it, in a source or in a header's inline; pselect is the POSIX call with the
+# same atomic signal mask.  PPOLL_LINUX_ONLY lists the files that are Linux
+# only by construction (none today).  The canary shows the scan sees a call
+# in each spelling and not a longer name or pselect.
+PPOLL_LINUX_ONLY=""
+PPOLL_CALL='(^|[^A-Za-z0-9_])ppoll[[:space:]]*\('
+ppoll_hits() { # files...
+	grep -nE "$PPOLL_CALL" "$@" 2>/dev/null
+}
+printf 'int f(void) { return ppoll(&p, 1, 0, &m); }\n' > "$WORK/ppoll-a.c"
+printf 'int f(void) { return ppoll (&p, 1, 0, &m); }\n' > "$WORK/ppoll-b.c"
+printf 'int f(void) { return pselect(1, &r, 0, 0, 0, &m) + my_ppoll(1) + ppoll_ready; }\n' > "$WORK/ppoll-c.c"
+if [ -z "$(ppoll_hits "$WORK/ppoll-a.c")" ] || [ -z "$(ppoll_hits "$WORK/ppoll-b.c")" ]; then
+	fail "row 15: the ppoll scan misses a call: the row is blind"
+elif [ -n "$(ppoll_hits "$WORK/ppoll-c.c")" ]; then
+	fail "row 15: the ppoll scan flags pselect or a longer name"
+else
+	PPOLL_FILES=$(cd "$SRCDIR" && ls ./*.c ./*.h tools/*.c tools/*.h tests/*.c tests/*.h 2>/dev/null)
+	for f in $PPOLL_LINUX_ONLY; do
+		PPOLL_FILES=$(echo "$PPOLL_FILES" | grep -vxF "./$f")
+	done
+	PPOLLHITS=$(cd "$SRCDIR" && ppoll_hits $PPOLL_FILES)
+	if [ -n "$PPOLLHITS" ]; then
+		fail "a file built on every platform calls ppoll (use pselect, which is POSIX):"
+		echo "$PPOLLHITS"
+	else
+		ROWS=$((ROWS + 1))
+	fi
+fi
 
 # ROWS counts the rows that proved their claim; a SKIP line leaves its row
 # out.  The total is the "# Row N:" comments of this file, so it cannot drift.

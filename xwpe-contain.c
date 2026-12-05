@@ -32,12 +32,12 @@
  */
 #include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/select.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 
@@ -281,24 +281,35 @@ static int helper_reap(pid_t command, int *status)
  return done;
 }
 
+/* The channel is a fixed low descriptor, so it always fits a select set. */
+typedef char helper_channel_fits_select[WPE_CONTAIN_CHANNEL_FD < FD_SETSIZE ? 1 : -1];
+
 /**
  * helper_wait - Wait for the command, passing the editor's orders on.
  * @command: its process; @orig: the signal mask outside the wait.
  * Return: its wait status.
+ *
+ * The wait unblocks the signals of @orig only while it sleeps, so a child
+ * that ends or an order that arrives between the reap and the wait is never
+ * lost.  pselect is POSIX, so this runs on macOS and the BSDs as well.
+ * A closed channel is not put in the set: only a signal wakes the wait.
+ * Readable, hang-up and error all make the channel readable here, and
+ * helper_order reads which of them it was.
  */
 static int helper_wait(pid_t command, const sigset_t *orig)
 {
- struct pollfd pfd;
+ fd_set readable;
  int status = 0, open_channel = 1;
 
  for (;;) {
   helper_child_ended = 0;
   if (helper_reap(command, &status))
    return status;
-  pfd.fd = open_channel ? WPE_CONTAIN_CHANNEL_FD : -1;
-  pfd.events = POLLIN;
-  pfd.revents = 0;
-  if (ppoll(&pfd, 1, NULL, orig) > 0 && (pfd.revents & (POLLIN | POLLHUP | POLLERR)))
+  FD_ZERO(&readable);
+  if (open_channel)
+   FD_SET(WPE_CONTAIN_CHANNEL_FD, &readable);
+  if (pselect(WPE_CONTAIN_CHANNEL_FD + 1, &readable, NULL, NULL, NULL, orig) > 0
+      && open_channel && FD_ISSET(WPE_CONTAIN_CHANNEL_FD, &readable))
    helper_order(command, &open_channel);
  }
 }
