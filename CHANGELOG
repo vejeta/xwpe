@@ -2525,7 +2525,10 @@ Changes
   is named on the status row: "gdb is not reading its input (3 bytes
   waiting): Debug > Quit ends it".  A language server whose queue fills up,
   or that closes its input, is ended, with "Language server stopped reading
-  its input; it was ended. Alt-Q restarts it." in Messages.
+  its input; it was ended. Alt-Q restarts it." in Messages.  An Alt-Q action
+  that finds the server already gone shows that sentence in its box, not
+  "Could not ask the language server.", and the next Alt-Q starts a new
+  server.
 
 * Run (Ctrl-F9) and the commands you start from the editor no longer hold
   it still.  A program run from the editor reports its own exit code in

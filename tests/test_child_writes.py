@@ -290,15 +290,19 @@ def _ask_hover(w):
 # @scenario SC-debug-78
 def test_alt_q_restarts_a_server_that_closed_its_input(tmp_path):
     """A server answers one hover, then closes its input and stays alive.
-    The next Alt-Q action cannot reach it and says so once; the action
-    after that starts a fresh server instead of saying "Could not ask the
-    language server" again.
+    The next Alt-Q action cannot reach it and its box says the cause (the
+    server stopped reading its input), not "Could not ask the language
+    server"; the session is cleared after the box, so the action after
+    that starts a fresh server.
 
-    The key that opens the action already reaps a dead session in
-    e_lsp_on_edit, so this row is green on a tree without the reap at the
-    top of e_lsp_ensure.  It guards that reap: with both e_lsp_on_edit
-    reaps made a bare return it still passes, and with the e_lsp_ensure
-    reap removed as well it fails."""
+    Measured guards: the row fails when the gone branch of e_lsp_ask_sent
+    is off, when the box keeps the generic line, or when it always says
+    the server exited; it fails when the reap after the box is removed
+    (the Messages line below is then missing); and it fails with every
+    reap removed (both e_lsp_on_edit reaps a bare return, no reap at the
+    top of e_lsp_ensure, none after the box).  The e_lsp_ensure reap
+    alone has no failing variant of this row: the reap after the box or
+    the key's own reap clears the session first."""
     try:
         with WpeSession(str(tmp_path), SMALL_SEED, filename="a.c", wait=1.5,
                         env_extra=_server_env(tmp_path, "late")) as w:
@@ -313,10 +317,17 @@ def test_alt_q_restarts_a_server_that_closed_its_input(tmp_path):
                 % _screen(w)
             w.key("\033", delay=0.6)
             _ask_hover(w)
-            assert _wait_for(w, lambda: ASK_FAILED_LINE in _screen(w),
+            assert _wait_for(w, lambda: INPUT_LOST_LINE in _screen(w),
                              SAID_S), \
-                "the action should say it could not ask:\n%s" % _screen(w)
+                "the box should say why the server is gone:\n%s" % _screen(w)
+            assert ASK_FAILED_LINE not in _screen(w), \
+                "the box should name the cause, not 'could not ask':\n%s" \
+                % _screen(w)
             w.key("\r", delay=0.6)
+            assert _wait_for(w, lambda: INPUT_LOST_LINE in _screen(w),
+                             SAID_S), \
+                "the session should be cleared after the box, with its " \
+                "line in Messages:\n%s" % _screen(w)
             _ask_hover(w)
             assert _wait_for(w, lambda: _starts_seen(tmp_path) == 2,
                              SERVER_START_S), \

@@ -681,7 +681,9 @@ again.  After 5 seconds with nothing taken the status row says
 @samp{the language server is not reading its input (N bytes waiting)}.  A
 server that closes its input, or lets several megabytes pile up behind it,
 is ended, and Messages says @samp{Language server stopped reading its
-input; it was ended. Alt-Q restarts it.}
+input; it was ended. Alt-Q restarts it.}  When an @kbd{Alt-Q} action finds
+the server already gone, its box says the same sentence, not @samp{Could not
+ask the language server.}, and the next @kbd{Alt-Q} starts a new server.
 
 @cindex language server, carriage returns
 The server is sent one line per row of the window, each row ending in a line

@@ -31747,6 +31747,30 @@ static void e_lsp_ask_deliver(void);          /* fwd */
 #define E_LSP_INPUT_LOST_LINE \
  "Language server stopped reading its input; it was ended. Alt-Q restarts it."
 
+/** Where e_lsp_tell_end says it: a line in Messages, or a box. */
+#define E_LSP_TELL_MESSAGE 0
+#define E_LSP_TELL_BOX     1
+
+/**
+ * e_lsp_tell_end - Say why the language server is gone.
+ * @f: the window; @input_lost: nonzero when the server stopped reading its
+ * input, zero when it exited; @where: E_LSP_TELL_MESSAGE or E_LSP_TELL_BOX.
+ *
+ * The Messages line and the box of a refused Alt-Q action say the same
+ * sentence, so the user reads one cause wherever it is told.
+ */
+static void e_lsp_tell_end(FENSTER *f, int input_lost, int where)
+{
+ if (where == E_LSP_TELL_BOX && input_lost)
+  e_error(E_LSP_INPUT_LOST_LINE, 0, f->fb);
+ else if (where == E_LSP_TELL_BOX)
+  e_error(E_LSP_EXITED_LINE, 0, f->fb);
+ else if (input_lost)
+  e_d_p_message(E_LSP_INPUT_LOST_LINE, f, 0);
+ else
+  e_d_p_message(E_LSP_EXITED_LINE, f, 0);
+}
+
 static void e_lsp_reap_if_dead(FENSTER *f)
 {
  int input_lost;
@@ -31758,10 +31782,7 @@ static void e_lsp_reap_if_dead(FENSTER *f)
  g_lsp_file[0] = '\0';                    /* so the next Alt-Q starts a new session */
  if (!f)
   return;
- if (input_lost)
-  e_d_p_message(E_LSP_INPUT_LOST_LINE, f, 0);
- else
-  e_d_p_message(E_LSP_EXITED_LINE, f, 0);
+ e_lsp_tell_end(f, input_lost, E_LSP_TELL_MESSAGE);
 }
 
 /* What the screen's owner calls the server's later news in its trace. */
@@ -32443,6 +32464,26 @@ static e_lsp_ask_t *e_lsp_ask_begin(FENSTER *f, int kind)
 }
 
 /**
+ * e_lsp_ask_say_gone - An Alt-Q action found the server gone: say why.
+ * @f: the window.
+ *
+ * The box tells the cause (the server exited, or stopped reading its input)
+ * instead of "Could not ask the language server.", and the session is
+ * cleared after the box, so the next Alt-Q starts a fresh server.  A server
+ * the engine has not marked as ended keeps the generic sentence.
+ */
+static void e_lsp_ask_say_gone(FENSTER *f)
+{
+ if (!g_lsp || !e_lsp_dead(g_lsp))
+ {
+  e_error(E_LSP_ASK_FAILED_LINE, 0, f->fb);
+  return;
+ }
+ e_lsp_tell_end(f, e_lsp_input_lost(g_lsp), E_LSP_TELL_BOX);
+ e_lsp_reap_if_dead(f);
+}
+
+/**
  * e_lsp_ask_sent - The request was handed to the engine: watch the server
  * for its answer, or say it could not go out.
  * @f: the window; @a: its slot; @rc: what the engine said (E_D_SEND_*).
@@ -32450,6 +32491,12 @@ static e_lsp_ask_t *e_lsp_ask_begin(FENSTER *f, int kind)
  */
 static int e_lsp_ask_sent(FENSTER *f, e_lsp_ask_t *a, int rc)
 {
+ if (rc == E_D_SEND_GONE)
+ {
+  e_lsp_ask_free(a);
+  e_lsp_ask_say_gone(f);
+  return(0);
+ }
  if (rc != E_D_SEND_OK)
  {
   e_lsp_ask_free(a);
