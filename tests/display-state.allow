@@ -1,0 +1,65 @@
+# file rule count reason
+# The test files that still send input or start a display themselves,
+# exact counts per rule (see tests/check_display_state.py); a count may only fall.
+tests/check_test_real_tools.py D1 1 names the tool in a list of tools that may run, sends nothing
+tests/engine_guard.py D1 1 names the tool in the tool farm's list, sends nothing
+tests/frames_compare.py D1 6 sends or names the sender itself, to move onto the door
+tests/frames_compare.py D3 2 adds the modifier reset itself, to move onto the door
+tests/frames_compare.py D4 3 starts a display of its own or the suite's, counted
+tests/host_tools.py D1 2 names the tool for the layer gates, sends nothing
+tests/test_backend_forced.py D1 2 sends or names the sender itself, to move onto the door
+tests/test_backend_forced.py D4 1 starts a display of its own or the suite's, counted
+tests/test_display_state.py D1 2 the guard rows press around the door on purpose, and one starts a server to end it
+tests/test_display_state.py D2 3 the guard rows press around the door on purpose, and one starts a server to end it
+tests/test_display_state.py D4 1 the guard rows press around the door on purpose, and one starts a server to end it
+tests/test_gui_owner.py D1 2 sends or names the sender itself, to move onto the door
+tests/test_gui_owner.py D4 2 starts a display of its own or the suite's, counted
+tests/test_harness_verdicts.py D1 1 names the tool in a list of missing tools, sends nothing
+tests/wayland/conftest.py D1 4 sends or names the sender itself, to move onto the door
+tests/wayland/conftest.py D2 5 names a verb only the door sends, to move onto the door
+tests/wayland/conftest.py D3 3 adds the modifier reset itself, to move onto the door
+tests/wayland/conftest.py D4 2 starts a display of its own or the suite's, counted
+tests/wayland/test_ai_resize.py D2 3 names a verb only the door sends, to move onto the door
+tests/wayland/test_child_end_letgo_display.py D4 2 starts a display of its own or the suite's, counted
+tests/wayland/test_display_lost.py D2 2 names a verb only the door sends, to move onto the door
+tests/wayland/test_display_lost.py D4 2 starts a display of its own or the suite's, counted
+tests/wayland/test_grid.py D2 5 names a verb only the door sends, to move onto the door
+tests/wayland/test_resize.py D2 4 names a verb only the door sends, to move onto the door
+tests/wayland/test_resize_mouse.py D2 2 names a verb only the door sends, to move onto the door
+tests/wayland/test_surface_bound.py D1 2 sends or names the sender itself, to move onto the door
+tests/wayland/test_surface_bound.py D2 3 names a verb only the door sends, to move onto the door
+tests/wayland/test_surface_bound.py D3 1 adds the modifier reset itself, to move onto the door
+tests/wayland/test_surface_bound.py D4 2 starts a display of its own or the suite's, counted
+tests/x11/conftest.py D1 4 sends or names the sender itself, to move onto the door
+tests/x11/conftest.py D2 6 names a verb only the door sends, to move onto the door
+tests/x11/conftest.py D3 4 adds the modifier reset itself, to move onto the door
+tests/x11/conftest.py D4 1 starts a display of its own or the suite's, counted
+tests/x11/test_ai_contain_box_view.py D2 2 names a verb only the door sends, to move onto the door
+tests/x11/test_ai_contain_box_view.py D3 1 adds the modifier reset itself, to move onto the door
+tests/x11/test_ai_contain_d185_hooks.py D1 1 sends or names the sender itself, to move onto the door
+tests/x11/test_ai_contain_d185_hooks.py D2 1 names a verb only the door sends, to move onto the door
+tests/x11/test_ai_resize.py D2 3 names a verb only the door sends, to move onto the door
+tests/x11/test_box_layout.py D1 2 sends or names the sender itself, to move onto the door
+tests/x11/test_box_layout.py D2 1 names a verb only the door sends, to move onto the door
+tests/x11/test_box_layout_loops.py D2 2 names a verb only the door sends, to move onto the door
+tests/x11/test_child_end_letgo_display.py D4 1 starts a display of its own or the suite's, counted
+tests/x11/test_close_save_fails.py D1 1 sends or names the sender itself, to move onto the door
+tests/x11/test_close_save_fails.py D2 1 names a verb only the door sends, to move onto the door
+tests/x11/test_debug_focus.py D1 2 sends or names the sender itself, to move onto the door
+tests/x11/test_display_lost.py D2 2 names a verb only the door sends, to move onto the door
+tests/x11/test_display_lost.py D4 1 starts a display of its own or the suite's, counted
+tests/x11/test_drag_keys.py D2 2 names a verb only the door sends, to move onto the door
+tests/x11/test_expose.py D1 1 sends or names the sender itself, to move onto the door
+tests/x11/test_grid.py D2 2 names a verb only the door sends, to move onto the door
+tests/x11/test_grid.py D4 1 starts a display of its own or the suite's, counted
+tests/x11/test_mouse_scroll.py D1 1 sends or names the sender itself, to move onto the door
+tests/x11/test_palette_display.py D1 9 sends or names the sender itself, to move onto the door
+tests/x11/test_palette_display.py D2 1 names a verb only the door sends, to move onto the door
+tests/x11/test_resize.py D2 1 names a verb only the door sends, to move onto the door
+tests/x11/test_run_in_xterm.py D1 1 sends or names the sender itself, to move onto the door
+tests/x11/test_screen_owner_boxes.py D1 1 sends or names the sender itself, to move onto the door
+tests/x11/test_screen_owner_boxes.py D2 1 names a verb only the door sends, to move onto the door
+tests/x11/test_short_command_cancel.py D1 1 sends or names the sender itself, to move onto the door
+tests/x11/test_short_command_cancel.py D2 1 names a verb only the door sends, to move onto the door
+tests/x11/test_short_command_repaint.py D1 1 sends or names the sender itself, to move onto the door
+tests/x11/test_user_screen.py D2 1 names a verb only the door sends, to move onto the door

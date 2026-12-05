@@ -191,6 +191,8 @@ STAGE_CONTROLLING_TTY = b"t"
 
 SCREEN = "1024x768x24"
 SERVER_START_S = 20.0
+# The Xvfb option that keeps the server's state when its last client leaves.
+X_SERVER_NORESET = "-noreset"
 COMPOSITOR_START_S = 20.0
 # How many bytes the server's display-number pipe is read in.
 DISPLAY_LINE_MAX = 64
@@ -324,6 +326,17 @@ class DisplayProtocolError(OwnerFailure):
 
 class UnexpectedExit(OwnerFailure):
     """An editor ended by itself with a crash signal or a non-zero code."""
+
+
+class DisplayDied(OwnerFailure):
+    """A display server, compositor or window manager that a row's display
+    cycle (tests/display_state.py) judges was found dead when the row ended
+    it, or between two rows.  The message names the signal or code and the
+    last lines of the service's own log."""
+
+
+# How many lines of a dead service's log its failure message quotes.
+SERVICE_LOG_TAIL_LINES = 5
 
 
 # Lines that say an editor lost its display, as the display libraries and
@@ -1736,6 +1749,23 @@ class Owner:
         self._wayland[display.socket_path()] = display
         return display
 
+    def drop_wayland(self, display):
+        """Forget an ended compositor and remove its runtime folder.
+
+        A compositor born with its row (tests/display_state.py) leaves one
+        registration and one folder per row; this drops both when the row's
+        compositor has ended, so an ended compositor can never be served
+        again and a session of hundreds of rows keeps no folder of the rows
+        before.  Refuses a compositor still running or not registered here."""
+        self.wayland_display(display)
+        if not display.compositor.ended:
+            raise OwnerRefused("compositor %s is still running"
+                               % display.socket_path())
+        del self._wayland[display.socket_path()]
+        if display.runtime_dir in self._runtime_dirs:
+            self._runtime_dirs.remove(display.runtime_dir)
+            _remove_tree(display.runtime_dir)
+
     def x_display(self, display):
         """The XDisplay this owner started for display (object or name).
 
@@ -2541,6 +2571,10 @@ class OwnedProcess:
         self.drain_sources = []
         self.tree = Tree(self.pid, label)
         self.display_loss_expected = False
+        # A display service whose exit the display cycle judges (see
+        # judge_service_exit), and the X server it dies with, if any.
+        self.service_judged = False
+        self.service_server = None
         self.exit_declared = False
         self.exit_code_declared = None
         self.crash_declared = None
@@ -2572,6 +2606,20 @@ class OwnedProcess:
         that a crash or an exit nobody asked for still fails the row."""
         self.exit_declared = True
         self.exit_code_declared = code
+
+    def judge_service_exit(self, server=None):
+        """Have this display service's exit judged when the row ends it.
+
+        Only the services the display cycle (tests/display_state.py) starts
+        are marked: a server, compositor or window manager that a row starts
+        and ends on purpose (a row about a lost display) is never judged.
+        A judged service found dead before the owner ended it errors the
+        row with DisplayDied, naming the signal and the end of its log, so
+        the row that lost the display is the one that is named.  @server is
+        the X server this service lives on: when the owner ended that first
+        the service dies with it by design and is not judged."""
+        self.service_judged = True
+        self.service_server = server
 
     def expect_crash(self, sig):
         """Declare that this editor is made to die of the signal sig.
@@ -2837,9 +2885,12 @@ class OwnedProcess:
         (exit code 1), as a way of testing it, and no row has been audited
         for its exit codes.  Out of scope, its own class: auditing terminal
         rows for exit codes; revisit with the first terminal row that hides a
-        wrong exit code.  A process of any other kind is not judged."""
+        wrong exit code.  A process of any other kind is not judged, unless
+        a display cycle asked for it (judge_service_exit)."""
         if self.crash_declared is not None:
             return self._declared_crash_error()
+        if self.service_judged:
+            return self._service_exit_error()
         if self.kind == "xwpe":
             return self._graphical_exit_error()
         if self.kind == "wpe":
@@ -2858,6 +2909,40 @@ class OwnedProcess:
             what = unexpected_exit_text(self.early_returncode) or "exited by itself"
         return UnexpectedExit("%s: expected %s, the editor %s (log %s)"
                               % (self.label, wanted.name, what, self.log))
+
+    def _service_exit_error(self):
+        """The error when a judged display service was found dead before the
+        owner ended it, else None.  A declared exit (expect_exit) and a
+        service whose X server the owner ended first are not judged."""
+        if self.early_returncode is None or self.exit_declared:
+            return None
+        server = self.service_server
+        if server is not None and server.ended:
+            return None
+        return DisplayDied("%s: %s before the owner ended it (log %s)\n%s"
+                           % (self.label, self.death_phrase(),
+                              self.log, self.log_tail()))
+
+    def death_phrase(self):
+        """How the process was found dead, for a failure message: the signal
+        or the exit code.  A process the owner has not ended yet is asked
+        for its status now (poll), which collects it."""
+        code = self.early_returncode
+        if code is None:
+            code = self.proc.poll()
+        if code is None:
+            return "is still running"
+        if code < 0:
+            return "killed by %s" % signal.Signals(-code).name
+        return "exited with code %d" % code
+
+    def log_tail(self):
+        """The last lines of the log, for a failure message."""
+        try:
+            lines = self.log_text().splitlines()
+        except OSError:
+            return "(log unreadable)"
+        return "\n".join("  " + line for line in lines[-SERVICE_LOG_TAIL_LINES:])
 
     def _terminal_exit_error(self):
         """The error when a terminal editor died of a crash signal."""
@@ -3851,18 +3936,25 @@ def _display_name(fd, chunks):
     return ":%d" % int(text.strip())
 
 
-def start_x_server(owner, request, log_dir, screen=SCREEN):
+def start_x_server(owner, request, log_dir, screen=SCREEN, noreset=False):
     """Start Xvfb on the display number it picks; return the owner's record
     of that display.
 
     The server writes its number to the pipe once it is listening, so the
     read is the ready event: no fixed number, no lock file looked at or
-    removed, and two runs at once never meet on one display."""
+    removed, and two runs at once never meet on one display.
+
+    With noreset the server keeps the pointer, the buttons and the keys it
+    holds when its last client leaves, as a session server must between two
+    rows (tests/display_state.py): by default Xvfb regenerates itself then,
+    and every call between two rows would cost a reset and undo the pointer
+    the display cycle put at its home place."""
     read_fd, write_fd = os.pipe()
+    reset_args = [X_SERVER_NORESET] if noreset else []
     try:
         server = owner.start_service(
             ["Xvfb", "-displayfd", str(write_fd), "-screen", "0", screen,
-             "-nolisten", "tcp"],
+             "-nolisten", "tcp"] + reset_args,
             "Xvfb of the test run", log_dir, log_dir, kind="server",
             request=request, pass_fds=(write_fd,))
     finally:

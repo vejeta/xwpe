@@ -1683,6 +1683,13 @@ TESTS += tests/check-window-closed.sh
 # fails on one that is not in tests/test-processes.allow, with its pass.
 TESTS += tests/check-test-processes.sh
 
+# One owner of the display state a graphical row starts from:
+# tests/display_state.py.  Synthetic input is sent by its door only, and
+# a row never starts a display server or compositor of the suite itself;
+# tests/check-display-state.sh fails on a site that does otherwise and is
+# not counted in tests/display-state.allow, with its pass.
+TESTS += tests/check-display-state.sh
+
 # One owner of a core file a test child leaves: a child that dies by a core
 # signal on purpose gives up its core file first (test_child_dies_on_purpose
 # in tests/test_watchdog.h); tests/check-test-core-exits.sh fails on a C test
@@ -2144,6 +2151,10 @@ EXTRA_DIST = \
   tests/check-test-processes.sh \
   tests/check_test_processes.py \
   tests/test-processes.allow \
+  tests/check-display-state.sh \
+  tests/check_display_state.py \
+  tests/display-state.allow \
+  tests/display_state.py \
   tests/check-test-core-exits.sh \
   tests/check_test_core_exits.py \
   tests/test-core-exits.allow \
@@ -2707,6 +2718,7 @@ EXTRA_DIST = \
   tests/test_first_run.py \
   tests/test_gdbmi_probe.py \
   tests/test_gui_owner_log.py \
+  tests/test_display_state.py \
   tests/test_gui_owner.py \
   tests/test_harness_verdicts.py \
   tests/test_help_info.py \
