@@ -2690,14 +2690,48 @@ int fk_x_grab_pointer(int on)
 }
 
 /**
- * e_x_wait_for_event - Wait until an X event is queued, or the server is gone.
+ * e_x_is_not_a_key - Tell a key event from any other event in X's queue.
  *
- * Used by a drag, which blocks for the next pointer event.  XNextEvent would
- * wait inside Xlib, and if the server dies there Xlib's handlers run and
- * XNextEvent then crashes once they return.  So the wait is the editor's
- * own, in the shared loop (which also serves the end request): flush, wait
- * on the connection, and let XPending read it; the user whose server died
- * mid-drag gets the emergency save instead of a crash.  This is the one wait
+ * The test XCheckIfEvent runs on each queued event for a drag: it takes
+ * every event but the keys, so what the user types while the thumb is held
+ * stays queued for the editor's own reader.
+ * Return: True for an event that is not a key press or release.
+ */
+static Bool e_x_is_not_a_key(Display *dpy, XEvent *ev, XPointer arg)
+{
+ (void)dpy;
+ (void)arg;
+ return (ev->type != KeyPress && ev->type != KeyRelease) ? True : False;
+}
+
+/**
+ * e_x_probe_not_a_key - Tell that an event that is not a key is queued, and
+ * leave it queued.
+ *
+ * The test XCheckIfEvent runs on each queued event: it notes the first event
+ * that is not a key in @arg and says False, so nothing is taken from the
+ * queue.
+ */
+static Bool e_x_probe_not_a_key(Display *dpy, XEvent *ev, XPointer arg)
+{
+ if (e_x_is_not_a_key(dpy, ev, arg))
+  *(int *)arg = 1;
+ return False;
+}
+
+/**
+ * e_x_wait_for_event - Wait until an event that is not a key is queued, or
+ * the server is gone.
+ *
+ * Used by a drag, which blocks for the next pointer event.  Keys that wait
+ * in the queue do not end the wait: they are kept for the editor's reader
+ * and the drag sleeps on the connection until the pointer says something.
+ * XNextEvent would wait inside Xlib, and if the server dies there Xlib's
+ * handlers run and XNextEvent then crashes once they return.  So the wait is
+ * the editor's own, in the shared loop (which also serves the end request):
+ * flush, wait on the connection, and let the queue probe read it; the user
+ * whose server died mid-drag gets the emergency save instead of a crash.
+ * This is the one wait
  * that may touch a connection which may be gone, because it is the place that
  * finds out (wl_conn_dispatch is the model): it returns with WpeXInfo.lost
  * set, and the drag's end then runs with every request of its own refused.
@@ -2705,11 +2739,20 @@ int fk_x_grab_pointer(int on)
 static void e_x_wait_for_event(void)
 {
  int watched;
+ int found = 0;
+ XEvent ev;
 
  watched = (e_fd_watch(ConnectionNumber(WpeXInfo.display), POLLIN, NULL, NULL,
                        "the keyboard") == 0);
- while (!WpeXInfo.lost && !XPending(WpeXInfo.display))
+ /* XCheckIfEvent reads what the server has sent before it gives up, so a
+    motion still in the socket is found as well; the probe leaves every
+    event queued. */
+ while (!WpeXInfo.lost)
  {
+  XCheckIfEvent(WpeXInfo.display, &ev, e_x_probe_not_a_key,
+                (XPointer)&found);
+  if (found)
+   break;
   XFlush(WpeXInfo.display);
   if (WpeXInfo.lost)
    break;
@@ -2744,9 +2787,10 @@ int fk_x_drag_next(int *px, int *py)
     during the drag is noted for the drag's loop (wpe_paint_loop_resized)
     and not dropped with the other events the drag has no use for. */
  e_x_serve_display();
- if (!XPending(WpeXInfo.display))
+ /* Only the events that are not keys are taken: a key typed during the
+    drag waits in the queue and the editor reads it after the drag. */
+ if (!XCheckIfEvent(WpeXInfo.display, &ev, e_x_is_not_a_key, NULL))
   return(-1);
- XNextEvent(WpeXInfo.display, &ev);
  if (ev.type == ButtonRelease)
   return(0);
  if (ev.type != MotionNotify)

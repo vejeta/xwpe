@@ -350,9 +350,11 @@ int e_fd_watch(int fd, int events, wpe_fd_callback cb, void *data, const char *w
  * it could not be watched, the sleep is cut short so a key is still read
  * within a moment and the editor never stops answering the user.
  *
- * Every display calls this only when no key is waiting, so the breakpoints
- * the user changed in the keys just handled are told to a running debugger
- * here, as one net change, before the editor sleeps.
+ * A display calls this when no key is waiting for the editor's reader, or,
+ * during an X11 scrollbar drag, while keys wait in the queue on purpose for
+ * after the drag; so the breakpoints the user changed in the keys just
+ * handled are told to a running debugger here, as one net change, before the
+ * editor sleeps.
  */
 void e_fd_key_wait(int keyboard_watched)
 {

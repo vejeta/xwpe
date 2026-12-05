@@ -14,6 +14,7 @@ import re
 
 import pytest
 
+import gui_owner as owner_api
 from conftest import _sleep, xtool_env
 from test_box_layout import (_size, _xdo, _window, _let_the_window_be_sized,
                              TRACE_NAME,
@@ -97,15 +98,19 @@ BUTTON_DOWN_S = 0.2                     # the press is taken before the move
 FAR_DOWN = 125
 
 
+DRAG_ENV = dict(TRACED, XWPE_TEST_SOURCE="", XWPE_TEST_STATE_DUMP=True)
+UP_KEYS = DRAG_LINES + 20
+
+
 def _seed(xwpe):
-    """DRAG_LINES numbered lines in the buffer and the cursor on the first."""
+    """DRAG_LINES numbered lines in the buffer and the cursor on the first,
+    and the editor has taken every key of it: the drag starts on an editor
+    that has nothing left to read."""
     win = _window(xwpe)
-    for i in range(DRAG_LINES):
-        _xdo("type", "--window", win, "L%03dxxxx" % i)
-        _xdo("key", "--window", win, "Return")
-    _sleep(SETTLE_S)
-    _xdo("key", "--window", win, "--repeat", str(DRAG_LINES + 20), "Up")
-    _sleep(SETTLE_S)
+    text = "".join("L%03dxxxx\n" % i for i in range(DRAG_LINES))
+    taken = owner_api.seed_text(xwpe, text)
+    _xdo("key", "--window", win, "--repeat", str(UP_KEYS), "Up")
+    owner_api.keys_taken(xwpe, taken + UP_KEYS, "the cursor keys")
 
 
 def _pointer(xwpe, x, y):
@@ -121,7 +126,7 @@ def _marker_line(xwpe):
 
 
 # @scenario SC-box-10
-@pytest.mark.parametrize("xwpe", [TRACED], indirect=True)
+@pytest.mark.parametrize("xwpe", [DRAG_ENV], indirect=True)
 def test_a_scrollbar_drag_follows_a_resize_and_the_view_the_new_track(xwpe):
     """Take the vertical thumb, make the window smaller with the button still
     held, go on to the end of the new track and let go: the desk is laid out

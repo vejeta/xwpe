@@ -28,6 +28,10 @@ Bugs fixed in 1.6.x:
   the editor reads what the compositor sent last, so those keys are counted
   too.  The X11 line has no count (Xlib's queue cannot be counted
   once the connection is lost).
+* Under X11, keys typed while the thumb of a scrollbar is held down are no
+  longer thrown away.  The drag leaves them in the queue and the editor
+  reads them, in order, once the button is let go, as the Wayland editor
+  already did.
 * The native Wayland editor no longer drops keys typed faster than it reads
   them.  It kept at most 63 waiting keys and threw away the rest without a
   word, so a paste, a burst of typing or a held key while the editor was busy

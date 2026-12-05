@@ -148,6 +148,15 @@ bytes, and the cursor and function keys are the xterm sequences (the
 original dropped them).  Ctrl-C still stops the program, in every form a
 terminal sends it, so it is no longer typed into the program byte by byte.
 
+@item Keys typed while a scrollbar thumb is held
+@cindex scrollbar drag, keys typed during
+@cindex drag, keys typed during
+Under X11 the original threw away every key typed while the thumb of a
+scrollbar was held down, without a word.  They are now kept, as they
+always were on Wayland: the drag does not end on them, and the editor
+reads them in the order they were typed as soon as the button is let go.
+The reason is that a key the user typed should not vanish.
+
 @item Ctrl-\ in a terminal and under X
 @cindex Ctrl-backslash
 The original gave Shift-Tab the code 28, which is also the byte Ctrl-\
