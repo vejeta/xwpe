@@ -1002,18 +1002,42 @@ void WpeSignalTerm(int sig)
 #define E_DISPLAY_LOST_TEXT 160
 static char e_display_lost_what[E_DISPLAY_LOST_TEXT];
 static char e_display_lost_why[E_DISPLAY_LOST_TEXT];
+/* The typed keys the display had delivered and the editor did not apply. */
+static int e_display_lost_keys_unapplied = 0;
+
+/**
+ * e_display_lost_unapplied - Say how many typed keys were not applied.
+ * @keys: the keys received before the display went and left out of the save.
+ *
+ * What the user gets: the line that says the display is gone ends with the
+ * count, so a key typed just before the loss is never lost without a word.
+ * Only the Wayland backend can give it: its keys wait in the editor's own
+ * queue, where they can be counted.  Xlib's queue cannot be counted safely
+ * once the connection is lost, so the X11 line carries no count.  Zero or a
+ * negative number adds nothing to the line.
+ */
+void e_display_lost_unapplied(int keys)
+{
+ e_display_lost_keys_unapplied = keys > 0 ? keys : 0;
+}
 
 /**
  * e_display_lost_line - Print the one line that says the display is gone.
  *
  * It goes to the terminal the editor was started from, the only thing a
  * graphical editor prints there besides the .ESV lines, so the user who
- * comes back to that terminal learns why the window vanished.
+ * comes back to that terminal learns why the window vanished.  When keys
+ * were received and not applied, a clause after the reason gives their
+ * number.
  */
 static void e_display_lost_line(void)
 {
- fprintf(stderr, "xwpe: connection to %s lost: %s\n",
+ fprintf(stderr, "xwpe: connection to %s lost: %s",
    e_display_lost_what, e_display_lost_why);
+ if (e_display_lost_keys_unapplied > 0)
+  fprintf(stderr, "; %d typed keys were not applied",
+    e_display_lost_keys_unapplied);
+ fputc('\n', stderr);
 }
 
 /**

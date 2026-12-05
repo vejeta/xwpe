@@ -116,6 +116,19 @@ things the emulated pipeline does not cover:
       connection to the compositor was lost and the .ESV file is named;
       "xwpe -r" brings the text back.  A protocol error shows its interface
       and code in that line.
+  [ ] The read before the loss (a failed flush reads and delivers what the
+      compositor sent last, so those keys are counted in the line) is checked
+      by hand: no headless row can make the editor's first flush fail while
+      keys are still unread in its socket (the held row reads them first, and
+      a burst that fills the socket leaves the last key in the compositor).
+      Stop xwpe, type a few lines, end the compositor, let xwpe go on: the
+      count in "N typed keys were not applied" plus the keys in the .ESV
+      file is every key the compositor sent.
+  [ ] A click not yet taken when the compositor ends is dropped, not acted
+      on (no headless row can see it: the editor ends at its next wait
+      whether or not the click ran).  Stop xwpe, click a menu title, end the
+      compositor, let xwpe go on: no menu opens before the end, and the line
+      does not count the click.
   [ ] The X11 fallback of the lost-display end (libX11 before 1.7, no exit
       handler) is checked by hand: no committed row can force it, and none
       can tell whether its last step (ending the children of an end already

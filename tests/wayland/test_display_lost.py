@@ -21,6 +21,15 @@ test_compositor_end_saves_and_exits
     Red before the lost-display owner: the editor was alive after the
     deadline, with no .ESV file.
 
+test_compositor_end_counts_the_keys_it_did_not_apply
+    The editor is held while a burst is typed and the compositor ends: the
+    keys received and not applied are only counted, and the line says how
+    many ("; N typed keys were not applied").  Red before the count: the line
+    ended at the reason.  The read a failed flush makes before declaring the
+    loss has no headless row that goes red without it (the flush fails only
+    after the editor has read the burst); it is on the manual checklist in
+    WAYLAND-TESTING.txt.
+
 test_compositor_end_ends_the_debugger_and_saves
     The same while dbx (the stand-in of tests/stubs/legacy) holds the program
     at a breakpoint: the editor's end still tells the debugger to quit, the
@@ -28,6 +37,7 @@ test_compositor_end_ends_the_debugger_and_saves
     tests/x11/test_display_lost.py.
 """
 import os
+import re
 import signal
 import subprocess
 import time
@@ -147,6 +157,60 @@ def test_compositor_end_saves_and_exits(xserver, xwpe):
     assert os.path.exists(saved), sorted(os.listdir(os.path.dirname(saved)))
     with open(saved) as fh:
         assert TYPED in fh.read()
+
+
+STATE_ROW = {"XWPE_TEST_SOURCE": "", "XWPE_TEST_STATE_DUMP": True}
+BURST_LINES = 24         # 120 keys: more than one read of the socket, fewer than it holds
+KEYS_PER_BURST_LINE = 5          # "kNNx" and a Return
+BURST_KEYS = BURST_LINES * KEYS_PER_BURST_LINE
+SEED_LINE = "seeded\n"
+NOT_APPLIED = re.compile(r"; (\d+) typed keys were not applied$")
+
+
+def _burst_text():
+    """The text the held editor is typed: one line per BURST_LINES."""
+    return "".join("k%02dx\n" % i for i in range(BURST_LINES))
+
+
+def _type_burst(editor, hold):
+    """Type the burst into the held editor and wait until its socket holds
+    the keys (an event, not a time)."""
+    for i in range(BURST_LINES):
+        editor.type_now("k%02dx" % i)
+        editor.key_now("Return")
+    hold.wait_queued(BURST_KEYS)
+
+
+@pytest.mark.parametrize("xwpe", [STATE_ROW], indirect=True)
+def test_compositor_end_counts_the_keys_it_did_not_apply(xserver, xwpe):
+    """The editor is held while a burst is typed, the compositor ends, and the
+    editor is let go: the keys it had received and not applied are only
+    counted, never applied.  The line the user reads names the count, and the
+    count plus the keys the saved file holds is every key the compositor
+    sent.  Red before
+    the count: the line ended at the reason."""
+    xwpe.owned.expect_display_loss()
+    xwpe.owned.expect_exit(code=1)
+    owner_api.seed_text(xwpe, SEED_LINE)
+    with owner_api.skipping_when_refused():
+        with owner_api.held(xwpe) as hold:
+            _type_burst(xwpe, hold)
+            xserver.compositor.end()
+    code = _wait_exit(xwpe)
+    assert code == 1, "exit code %r, wanted 1" % code
+    line = _lost_line(xwpe)
+    assert line is not None and line.startswith(LOST_LINE), xwpe.owned.log_text()
+    found = NOT_APPLIED.search(line)
+    assert found, "the line has no count of the keys not applied: %r" % line
+    not_applied = int(found.group(1))
+    with open(xwpe.srcfile + ".ESV") as fh:
+        saved = fh.read()
+    assert saved.startswith(SEED_LINE), saved
+    applied_text = saved[len(SEED_LINE):-len(owner_api.LAST_LINE_BREAK)]
+    assert _burst_text().startswith(applied_text), saved
+    assert len(applied_text) + not_applied == BURST_KEYS, (
+        "%d keys applied and %d counted, %d typed"
+        % (len(applied_text), not_applied, BURST_KEYS))
 
 
 @pytest.mark.parametrize("where", sorted(HELD_AT), ids=sorted(HELD_AT))

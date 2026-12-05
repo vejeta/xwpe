@@ -20,6 +20,14 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* When the Wayland compositor goes away, the editor saves what it had applied
+  at once and the line "xwpe: connection to the Wayland compositor lost: ..."
+  now ends with "; N typed keys were not applied" when keys had been
+  received and not applied.  They are counted, never applied, and a click
+  not yet taken is dropped too.  Before a failed write is taken as the loss,
+  the editor reads what the compositor sent last, so those keys are counted
+  too.  The X11 line has no count (Xlib's queue cannot be counted
+  once the connection is lost).
 * The native Wayland editor no longer drops keys typed faster than it reads
   them.  It kept at most 63 waiting keys and threw away the rest without a
   word, so a paste, a burst of typing or a held key while the editor was busy

@@ -911,7 +911,11 @@ from; the lines about @file{.ESV} files are the only thing it prints
 there, with one more line when its display went away
 (@samp{xwpe: connection to the Wayland compositor lost: @dots{}} or
 @samp{@dots{} the X server lost: @dots{}}).  The editor then exits with
-code 1.
+code 1.  On Wayland the line ends with @samp{; N typed keys were not
+applied} when the compositor had delivered keys the editor had not yet
+applied; they are counted, not applied, and the save holds what was applied
+before.  The X11 line has no count, because Xlib's own queue cannot be
+counted once the connection is lost.
 
 During a session under a debug adapter (@command{dlv},
 @command{lldb-dap}, @command{gdb} in DAP mode) the save comes first, and

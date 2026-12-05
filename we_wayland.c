@@ -101,6 +101,7 @@ static uint32_t wl_umin(uint32_t a, uint32_t b) { return a < b ? a : b; }
 static void e_w_render_dirty_cells(int force);
 static void wl_selftest_fill_grid(void);
 static void wl_pump_once(int block);
+static void wl_repeat_disarm(void);
 
 /* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - *\
   The compositor connection: the only code that does libwayland I/O
@@ -113,6 +114,52 @@ static int g_wl_keyboard_watched = 0;
    old way out (the caller falls back to X11); after it a broken connection
    ends the editor through the lost-display owner. */
 static int g_wl_conn_armed = 0;
+
+/**
+ * wl_drop_unapplied_input - Drop the input the editor never applied and give
+ * the count of the typed keys to the line that says the display is gone.
+ *
+ * What the user gets: when the compositor goes away the editor saves what it
+ * has applied at once, and the line on the terminal says how many typed keys
+ * were not part of that, so no key vanishes unsaid.  The waiting keys and a
+ * click or wheel step not yet taken are dropped, never applied: nothing from
+ * a dead display is run through the editor.  A dropped click is not a typed
+ * key and is not counted, so the clause counts keys only.  The count is read
+ * here, before the teardown frees the queue and zeroes its counters.  (X11
+ * has no such count: Xlib's queue cannot be counted safely once the
+ * connection is lost.)
+ */
+static void wl_drop_unapplied_input(void)
+{
+ g_mouse_pending = 0;
+ e_display_lost_unapplied(wpe_wlkeys_drop_all());
+}
+
+/**
+ * wl_conn_read_deliver - Deliver, read the connection once, deliver again.
+ *
+ * What the user gets: every event the compositor has sent reaches the editor
+ * (keys, pointer, resize), and a broken connection is reported.  The first
+ * delivery matters because wpe_wlframe_read_events reads nothing while the
+ * default queue still holds events; the second one hands over what the read
+ * brought, even when the read found the connection broken, so the keys among
+ * those events are counted if the loss follows.  The one place that reads
+ * the connection, for the serving loop and for a failed flush alike.
+ * Return: -1 when the connection is broken, else 0.
+ */
+static int wl_conn_read_deliver(void)
+{
+ int broken = 0;
+
+ if (wl_display_dispatch_pending(WpeWl.display) < 0)
+  broken = -1;
+ if (wpe_fd_readable_now(wl_display_get_fd(WpeWl.display)) == WPE_FD_READABLE
+   && wpe_wlframe_read_events() < 0)
+  broken = -1;
+ if (wl_display_dispatch_pending(WpeWl.display) < 0)
+  broken = -1;
+ return broken;
+}
 
 /**
  * wl_conn_lost - The connection broke: end the editor without losing the
@@ -136,6 +183,8 @@ static void wl_conn_lost(void)
  if (WpeWl.lost || !g_wl_conn_armed)
   return;
  WpeWl.lost = 1;
+ wl_repeat_disarm();
+ wl_drop_unapplied_input();
  err = wl_display_get_error(WpeWl.display);
  if (err == EPROTO)
  {
@@ -162,7 +211,10 @@ void wpe_wl_conn_flush(void)
  if (!WpeWl.display || WpeWl.lost)
   return;
  if (wl_display_flush(WpeWl.display) < 0 && errno != EAGAIN)
+ {
+  (void)wl_conn_read_deliver();   /* the loss follows whatever it found */
   wl_conn_lost();
+ }
 }
 
 /**
@@ -209,13 +261,7 @@ static void wl_conn_dispatch(int block)
   e_fd_key_wait(g_wl_keyboard_watched);
  if (WpeWl.lost)
   return;
- if (wpe_fd_readable_now(wl_display_get_fd(WpeWl.display)) == WPE_FD_READABLE
-   && wpe_wlframe_read_events() < 0)
- {
-  wl_conn_lost();
-  return;
- }
- if (wl_display_dispatch_pending(WpeWl.display) < 0)
+ if (wl_conn_read_deliver() < 0)
   wl_conn_lost();
 }
 

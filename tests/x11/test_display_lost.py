@@ -21,6 +21,12 @@ test_x_server_end_saves_and_exits
     Red before the lost-display owner: the editor exited 1 with Xlib's own
     line and no .ESV file.
 
+test_x_server_end_gives_no_count_of_keys_not_applied
+    The editor is held while a burst is typed and the X server ends: the line
+    has no count of keys not applied.  The Wayland line has one (the
+    difference is the library's: Xlib's queue cannot be counted once the
+    connection is lost).
+
 test_x_server_end_ends_the_debugger_and_saves
     The same while dbx (the stand-in of tests/stubs/legacy) holds the program
     at a breakpoint: the editor's end still tells the debugger to quit, the
@@ -197,6 +203,40 @@ def test_x_server_end_saves_and_exits(xserver, xwpe):
     assert os.path.exists(saved), sorted(os.listdir(os.path.dirname(saved)))
     with open(saved) as fh:
         assert TYPED in fh.read()
+
+
+STATE_ROW = {"XWPE_TEST_SOURCE": "", "XWPE_TEST_STATE_DUMP": True}
+BURST_LINES = 24
+KEYS_PER_BURST_LINE = 5          # "kNNx" and a Return
+BURST_KEYS = BURST_LINES * KEYS_PER_BURST_LINE
+SEED_LINE = "seeded\n"
+NOT_APPLIED = "typed keys were not applied"
+
+
+@pytest.mark.parametrize("xwpe", [STATE_ROW], indirect=True)
+def test_x_server_end_gives_no_count_of_keys_not_applied(xserver, xwpe):
+    """The editor is held while a burst is typed, the X server ends, and the
+    editor is let go: the line the user reads names the server and the reason
+    and carries no count.  This is the one difference from the Wayland line
+    (tests/wayland/test_display_lost.py), forced by the library: the keys
+    wait in Xlib's own queue, which cannot be counted safely once the
+    connection is lost."""
+    xwpe.owned.expect_display_loss()
+    xwpe.owned.expect_exit(code=1)
+    owner_api.seed_text(xwpe, SEED_LINE)
+    with owner_api.skipping_when_refused():
+        with owner_api.held(xwpe) as hold:
+            for i in range(BURST_LINES):
+                xwpe.type_now("k%02dx" % i)
+                xwpe.key_now("Return")
+            hold.wait_queued(BURST_KEYS)
+            xserver.server.end()
+    code = _wait_exit(xwpe)
+    assert code == 1, "exit code %r, wanted 1" % code
+    line = _lost_line(xwpe)
+    assert line is not None and line.startswith(LOST_LINE), xwpe.owned.log_text()
+    assert NOT_APPLIED not in line, line
+    assert os.path.exists(xwpe.srcfile + ".ESV")
 
 
 @pytest.mark.parametrize("where", sorted(HELD_AT), ids=sorted(HELD_AT))

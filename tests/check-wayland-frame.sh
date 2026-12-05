@@ -31,9 +31,11 @@
 #     and a pointer to WpeWlInfo (an alias that would write them).
 #  4. The compositor connection has one owner: wl_display_dispatch,
 #     wl_display_dispatch_pending, wl_display_roundtrip and wl_display_flush
-#     occur only inside wl_conn_dispatch, wl_conn_roundtrip, wl_conn_flush and
-#     wpe_wl_conn_flush of we_wayland.c, so a broken connection is noticed in
-#     one place and every other function is inert after it.
+#     occur only inside wl_conn_dispatch, wl_conn_roundtrip, wl_conn_flush,
+#     wpe_wl_conn_flush and wl_conn_read_deliver (the one read of the
+#     connection, for the loop and for a failed flush) of we_wayland.c, so a
+#     broken connection is noticed by these and every other function is
+#     inert after it.
 #  5. The lost display has one owner: XSetIOErrorHandler occurs once, in
 #     WpeXInit of WeXterm.c, and e_display_lost is defined once (we_unix.c),
 #     declared once (edit.h) and called from exactly two functions
@@ -231,7 +233,7 @@ scan() {
       for (k in l3) r3[l3[k]] = 1
       split("wl_display_dispatch wl_display_dispatch_pending wl_display_roundtrip wl_display_flush", l4, " ")
       for (k in l4) r4[l4[k]] = 1
-      split("wl_conn_dispatch wl_conn_roundtrip wl_conn_flush wpe_wl_conn_flush", l4f, " ")
+      split("wl_conn_dispatch wl_conn_roundtrip wl_conn_flush wpe_wl_conn_flush wl_conn_read_deliver", l4f, " ")
       for (k in l4f) conn_ok[l4f[k]] = 1
       split("XSetIOErrorHandler e_display_lost", l5, " ")
       for (k in l5) r5[l5[k]] = 1
