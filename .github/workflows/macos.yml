@@ -470,6 +470,33 @@ jobs:
           cc -O2 -o /tmp/probe contrib/bsd-test/sgr_mouse_probe.c
           /tmp/probe ./we xterm-256color
 
+      - name: macOS smoke
+        if: always()    # its own verdict: run it even if a step above failed
+        timeout-minutes: 25
+        # The harness layer runs tests/test_macos_smoke.py against ./wpe and
+        # exits non-zero only when a row reads FAIL or MISSING; a BLOCKED row
+        # or a skipped case does not fail the step.
+        env:
+          HARNESS_OUT: ${{ runner.temp }}/macos-smoke
+          TERM: "xterm-256color"
+        run: |
+          [ -x /tmp/ptenv/bin/python ] || python3 -m venv /tmp/ptenv
+          /tmp/ptenv/bin/pip install --quiet pyte==0.8.2 pytest
+          export PY=/tmp/ptenv/bin/python
+          export WPE_BIN="$PWD/wpe"
+          export XWPE_LIB="$PWD"
+          tests/harness/run.sh macos-platform macos
+
+      - name: Upload macOS smoke results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-smoke-${{ matrix.runner }}
+          path: |
+            ${{ runner.temp }}/macos-smoke/*.xml
+            ${{ runner.temp }}/macos-smoke/*.json
+          if-no-files-found: warn
+
       - name: Upload test logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -559,6 +586,32 @@ jobs:
             tests/test_debugger_watchdog.py tests/test_make_output.py \
             tests/test_user_screen.py \
             -k "not _live"
+
+      - name: macOS smoke
+        if: always()    # its own verdict: run it even if a step above failed
+        timeout-minutes: 25
+        # Same layer as in the console job, run against this job's build; a
+        # BLOCKED row or a skipped case does not fail the step.
+        env:
+          HARNESS_OUT: ${{ runner.temp }}/macos-smoke
+          TERM: "xterm-256color"
+        run: |
+          [ -x /tmp/ptenv/bin/python ] || python3 -m venv /tmp/ptenv
+          /tmp/ptenv/bin/pip install --quiet pyte==0.8.2 pytest
+          export PY=/tmp/ptenv/bin/python
+          export WPE_BIN="$PWD/wpe"
+          export XWPE_LIB="$PWD"
+          tests/harness/run.sh macos-platform macos
+
+      - name: Upload macOS smoke results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-smoke-assistant-${{ matrix.runner }}
+          path: |
+            ${{ runner.temp }}/macos-smoke/*.xml
+            ${{ runner.temp }}/macos-smoke/*.json
+          if-no-files-found: warn
 
       - name: Upload test logs
         if: always()
