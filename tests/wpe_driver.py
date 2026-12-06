@@ -30,6 +30,7 @@ import re
 import select
 import shutil
 import time
+import tty
 
 import pytest
 import pyte
@@ -49,8 +50,7 @@ def ui_trace_tail(path):
     if not path:
         return "ui trace: the session writes none (XWPE_UI_TRACE is not set)"
     try:
-        with open(path, errors="replace") as fh:
-            lines = fh.read().splitlines()
+        lines = gui_owner.read_trace(path).splitlines()
     except OSError as exc:
         return "ui trace: %s cannot be read (%s)" % (path, exc.strerror)
     return "ui trace (last %d lines of %s):\n%s" % (
@@ -67,8 +67,7 @@ def run_folder_from_trace(path):
     if not path:
         return None
     try:
-        with open(path, errors="replace") as fh:
-            lines = fh.read().splitlines()
+        lines = gui_owner.read_trace(path).splitlines()
     except OSError:
         return None
     found = [line[len(RUN_FOLDER_TRACE_WORDS):] for line in lines
@@ -459,6 +458,53 @@ def wait_until(session, ready, tmo=12, what="the awaited state"):
         if ready():
             return True
     return False
+
+
+def wait_trace(session, path, needle, tmo=12, count=1):
+    """True once the editor's trace at @path holds @needle @count times,
+    False when @tmo seconds (stretched by the wait scale) run out.
+
+    @count counts occurrences of @needle in the trace's text, not lines.
+
+    The editor is read on every turn, as wait_until does: a terminal nobody
+    reads fills, and the editor then waits on its own write before the line
+    the row waits for.  A user's terminal is always read, so a wait that
+    sleeps instead of reading proves a stall no user would see."""
+    def needle_is_there():
+        return gui_owner.trace_text(path).count(needle) >= count
+    return wait_until(session, needle_is_there, tmo,
+                      what="%r in the trace" % needle)
+
+
+# The bytes the editor writes in one go while it paints (the
+# `write(1, buf, 69)` a stalled editor was found in): what pty_holds offers
+# at a time by default, so a row measures the pty the way the editor fills it.
+EDITOR_WRITE_BYTES = 69
+
+
+def pty_holds(write_bytes=EDITOR_WRITE_BYTES):
+    """How many bytes a pty takes from a writer that nobody reads, written
+    @write_bytes at a time, measured on this system.
+
+    Opens a pty, sets the slave raw and non-blocking, writes until the
+    kernel answers EAGAIN, closes both ends and returns the bytes taken.  A
+    row that needs the editor to write more than the terminal holds measures
+    it here instead of assuming a size: it differs between kernels and
+    systems."""
+    master, slave = pty.openpty()
+    try:
+        tty.setraw(slave)
+        os.set_blocking(slave, False)
+        taken = 0
+        chunk = b"x" * write_bytes
+        while True:
+            try:
+                taken += os.write(slave, chunk)
+            except BlockingIOError:
+                return taken
+    finally:
+        os.close(master)
+        os.close(slave)
 
 
 # Turns the editor is read after a held answer is released, before the row

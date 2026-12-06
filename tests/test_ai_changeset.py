@@ -16,11 +16,11 @@ import os
 import re
 import shutil
 import subprocess
-import time
 import pytest
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, pane_text_with_history, \
-    wait_deadline, wait_screen, wait_until, without_own_paths
+    pty_holds, wait_screen, wait_trace, wait_until, without_own_paths
+from gui_owner import trace_text
 from mode_premise import special_bits_settable, workdir_in_my_group
 from seen_premise import reports_birth_time
 from seen_reuse import fs_type, make_folder_with_number
@@ -150,22 +150,7 @@ def test_ai_changeset_esc_at_the_top_keeps_all(tmp_path):
 
 
 def _trace_text(path):
-    return path.read_text() if path.exists() else ""
-
-
-def _wait_trace(path, needle, tmo):
-    """Poll the trace until it holds `needle`.
-
-    The trace is the run's own record of having reached a step, so it says when
-    the review is waiting for its key without depending on which window the
-    screen has room for.
-    """
-    end = wait_deadline(tmo)
-    while time.time() < end:
-        if needle in _trace_text(path):
-            return True
-        time.sleep(0.2)
-    return False
+    return trace_text(path)
 
 
 def test_ai_changeset_revert_reports_a_file_it_could_not_restore(tmp_path):
@@ -195,11 +180,11 @@ def test_ai_changeset_revert_reports_a_file_it_could_not_restore(tmp_path):
         s.key("g")
         s.key("rewrite it")
         s.key("\r", delay=2.0)          # submit -> checkpoint -> run -> review
-        assert _wait_trace(trace, "changeset n=", 60), \
+        assert wait_trace(s, trace, "changeset n=", 60), \
             "the review never opened:\n" + _trace_text(trace)
         t.chmod(0o444)                  # the restore cannot write the file now
         s.key("r", delay=1.0)           # r = revert all
-        assert _wait_trace(trace, "changeset revert", 30), \
+        assert wait_trace(s, trace, "changeset revert", 30), \
             "the revert never ran:\n" + _trace_text(trace)
         pane = pane_text_with_history(s, ["could not restore",
                                           "Permission denied"])
@@ -286,11 +271,11 @@ def test_ai_changeset_revert_reports_a_git_restore_the_workspace_refused(tmp_pat
             s.key("g")
             s.key("rewrite it")
             s.key("\r", delay=2.0)           # submit -> checkpoint -> run -> review
-            assert _wait_trace(trace, "changeset n=", 60), \
+            assert wait_trace(s, trace, "changeset n=", 60), \
                 "the review never opened:\n" + _trace_text(trace)
             t.chmod(0o444)                   # the restore cannot write the file now
             s.key("r", delay=1.0)            # r = revert all
-            assert _wait_trace(trace, "changeset revert", 30), \
+            assert wait_trace(s, trace, "changeset revert", 30), \
                 "the revert never ran:\n" + _trace_text(trace)
             pane = pane_text_with_history(s, ["could not restore",
                                               "Permission denied"])
@@ -358,11 +343,11 @@ def test_ai_changeset_revert_reports_a_created_file_it_could_not_remove(tmp_path
             s.key("g")
             s.key("write a file")
             s.key("\r", delay=2.0)           # submit -> checkpoint -> run -> review
-            assert _wait_trace(trace, "changeset n=", 60), \
+            assert wait_trace(s, trace, "changeset n=", 60), \
                 "the review never opened:\n" + _trace_text(trace)
             os.chmod(tmp_path, 0o555)        # the file cannot be unlinked now
             s.key("r", delay=1.0)            # r = revert all
-            assert _wait_trace(trace, "changeset revert", 30), \
+            assert wait_trace(s, trace, "changeset revert", 30), \
                 "the revert never ran:\n" + _trace_text(trace)
             pane = pane_text_with_history(s, ["could not remove",
                                               "Permission denied"])
@@ -430,7 +415,7 @@ def _run_without_a_before_image(tmp_path):
         s.key("g")
         s.key("rewrite it")
         s.key("\r", delay=2.0)               # submit -> checkpoint -> run
-        assert _wait_trace(trace, "agent done", 60), \
+        assert wait_trace(s, trace, "agent done", 60), \
             "the run never finished:\n" + _trace_text(trace)
         pane = pane_text_with_history(s, ["could not create the folder",
                                           "Not a directory", "revertible",
@@ -509,7 +494,7 @@ def test_a_checkpoint_holds_its_workspace_folder_until_it_is_refused_or_ends(tmp
         s.key("g")
         s.key("rewrite it")
         s.key("\r", delay=2.0)
-        assert _wait_trace(refused_trace, "checkpoint refused", 60), \
+        assert wait_trace(s, refused_trace, "checkpoint refused", 60), \
             "the checkpoint was not refused:\n" + _trace_text(refused_trace)
         assert not _holds_folder_open(s, blocker), \
             "a refused checkpoint still holds its workspace folder open"
@@ -791,11 +776,11 @@ def _review_two_files(tmp_path, keys):
         s.key("g")
         s.key("change two files")
         s.key("\r", delay=1.0)               # submit -> checkpoint -> run -> review
-        assert _wait_trace(trace, "changeset n=", 60), \
+        assert wait_trace(s, trace, "changeset n=", 60), \
             "the review never opened:\n" + _trace_text(trace)
         for k in keys:
             s.key(k, delay=0.8)
-        ended = _wait_trace(trace, "changeset file-by-file", 20)
+        ended = wait_trace(s, trace, "changeset file-by-file", 20)
         messages = _messages_rows(s.display(drain=0))
         alive = s.alive()
     return messages, _trace_text(trace), alive, ended
@@ -894,11 +879,11 @@ def test_ai_changeset_commit_covers_the_reviewed_files_only(tmp_path):
         s.key("g")
         s.key("write two files")
         s.key("\r", delay=1.0)               # submit -> checkpoint -> run -> review
-        assert _wait_trace(trace, "changeset n=", 60), \
+        assert wait_trace(s, trace, "changeset n=", 60), \
             "the review never opened:\n" + _trace_text(trace)
         s.key("c", delay=0.8)                # commit, then take the default message
         s.key("\r", delay=1.0)
-        made = _wait_trace(trace, "changeset commit", 30)
+        made = wait_trace(s, trace, "changeset commit", 30)
         messages = _messages_rows(s.display(drain=0))
         alive = s.alive()
 
@@ -952,11 +937,11 @@ def test_ai_changeset_commit_leaves_the_users_staged_edit_in_the_index(tmp_path)
         s.key("g")
         s.key("rewrite it")
         s.key("\r", delay=1.0)
-        assert _wait_trace(trace, "changeset n=", 60), \
+        assert wait_trace(s, trace, "changeset n=", 60), \
             "the review never opened:\n" + _trace_text(trace)
         s.key("c", delay=0.8)
         s.key("\r", delay=1.0)
-        made = _wait_trace(trace, "changeset commit", 30)
+        made = wait_trace(s, trace, "changeset commit", 30)
         messages = _messages_rows(s.display(drain=0))
         alive = s.alive()
 
@@ -1063,11 +1048,11 @@ def test_a_refused_commit_stages_nothing_and_says_why(tmp_path):
         s.key("g")
         s.key("rewrite it")
         s.key("\r", delay=1.0)
-        assert _wait_trace(trace, "changeset n=", 60), \
+        assert wait_trace(s, trace, "changeset n=", 60), \
             "the review never opened:\n" + _trace_text(trace)
         s.key("c", delay=0.8)
         s.key("\r", delay=1.0)
-        refused = _wait_trace(trace, "changeset not committed", 30)
+        refused = wait_trace(s, trace, "changeset not committed", 30)
         pane = pane_text_with_history(
             s, ["could not commit the changeset: ", "Unable to create",
                 STAY_STAGED_LINE])
@@ -1154,7 +1139,7 @@ def _auto_run(tmp_path, workspace, reply, seed=ORIG, prepare=None, answer=None, 
         if during:
             during(trace, s)    # something outside the run, while the run's command waits
         if answer:
-            assert _wait_trace(trace, "agent write linked", 60), \
+            assert wait_trace(s, trace, "agent write linked", 60), \
                 "the write never asked about the file's names:\n" + _trace_text(trace)
             s.key(answer, delay=0.8)
         if answers:
@@ -1174,8 +1159,7 @@ def _wait_trace_drained(s, trace, needle, tmo):
     The review says its sentences one line at a time and repaints after each; a
     terminal nobody reads fills, and the editor then waits on its own write,
     before the line the row waits for.  A user's terminal is always read."""
-    return wait_until(s, lambda: needle in _trace_text(trace), tmo,
-                      what="the trace line '%s'" % needle)
+    return wait_trace(s, trace, needle, tmo)
 
 
 REVIEW_SETTLED = "changeset review settled"
@@ -1198,10 +1182,10 @@ def _answer_linked_then_changed(s, trace, answers):
     says the file was "changed or replaced since this window read it" and never
     "replaced on disk"."""
     first, second = answers
-    assert _wait_trace(trace, "agent write linked", 60), \
+    assert wait_trace(s, trace, "agent write linked", 60), \
         "the write never asked about the file's names:\n" + _trace_text(trace)
     s.key(first, delay=0.8)
-    assert _wait_trace(trace, "agent write replaced", 60), \
+    assert wait_trace(s, trace, "agent write replaced", 60), \
         "no second question about the file the window read:\n" + _trace_text(trace)
     assert wait_screen(s, CHANGED_WORDS, 30), \
         "the second box does not say changed or replaced:\n" + "\n".join(s.display())
@@ -1212,7 +1196,7 @@ def _answer_linked_then_changed(s, trace, answers):
 
 def _revert_all(s, trace):
     s.key("r", delay=1.0)
-    assert _wait_trace(trace, "changeset revert", REVERT_WAIT_S), \
+    assert wait_trace(s, trace, "changeset revert", REVERT_WAIT_S), \
         "the revert never ran:\n" + _trace_text(trace)
     s._drain(1.0)
 
@@ -1478,7 +1462,7 @@ def test_snapshot_revert_refuses_a_link_planted_at_the_name(tmp_path):
     reply = "TOOL run_command ln -sf %s t.c@@TURN@@DONE ok" % victim
     with _auto_run(tmp_path, "snapshot", reply) as (s, t, trace):
         s.key("r", delay=1.0)
-        assert _wait_trace(trace, "changeset revert", REVERT_WAIT_S), _trace_text(trace)
+        assert wait_trace(s, trace, "changeset revert", REVERT_WAIT_S), _trace_text(trace)
         pane = "\n".join(pane_text_with_history(s, ["could not restore", "link"]))
         shown = "\n".join(s.display(drain=0))
     assert victim.read_text() == "USER DATA\n", \
@@ -1570,11 +1554,11 @@ def _hold_command():
     return "TOOL run_command until [ -e %s ]; do :; done@@TURN@@DONE ok" % HOLD_FILE
 
 
-def _swap_root_then_release(trace, tmp_path, out):
+def _swap_root_then_release(s, trace, tmp_path, out):
     """While the run's command waits: move the workspace folder aside and put a
     link to `out` at its name, then let the command end (the `go` file is made in
     the moved folder, which the command's mount still is)."""
-    assert _wait_trace(trace, "agent tool=run_command", 60), \
+    assert wait_trace(s, trace, "agent tool=run_command", 60), \
         "the run's command never started:\n" + _trace_text(trace)
     aside = str(tmp_path) + ".x"
     os.rename(str(tmp_path), aside)
@@ -1610,7 +1594,7 @@ def test_snapshot_workspace_root_swapped_for_link(tmp_path):
     a link to a folder of the user's in its place.  The revert writes nothing
     and removes nothing there, and says why."""
     out = _outside_with_files(tmp_path)
-    during = lambda trace, _s: _swap_root_then_release(trace, tmp_path, out)
+    during = lambda trace, s: _swap_root_then_release(s, trace, tmp_path, out)
     with _auto_run(tmp_path, "snapshot", _hold_command(), during=during) as (s, t, trace):
         _revert_all(s, trace)
         pane = " ".join(pane_text_with_history(s, [ROOT_LINK_WORDS]))
@@ -1626,7 +1610,7 @@ def test_git_workspace_root_swapped_for_link(tmp_path):
     _git_repo(out)
     (out / "t.c").write_text("USER DATA\n")
     (out / "v.txt").write_text("VICTIM\n")
-    during = lambda trace, _s: _swap_root_then_release(trace, tmp_path, out)
+    during = lambda trace, s: _swap_root_then_release(s, trace, tmp_path, out)
     with _auto_run(tmp_path, "git", _hold_command(), during=during) as (s, t, trace):
         _revert_all(s, trace)
         pane = " ".join(pane_text_with_history(s, [ROOT_LINK_WORDS]))
@@ -1657,7 +1641,7 @@ def test_snapshot_workspace_link_retargeted(tmp_path):
         s.key("g")
         s.key("rewrite it")
         s.key("\r", delay=2.0)
-        assert _wait_trace(trace, "agent tool=run_command", 60), \
+        assert wait_trace(s, trace, "agent tool=run_command", 60), \
             "the run's command never started:\n" + _trace_text(trace)
         # retarget ln from outside the run, as someone outside the sandbox would
         # (in it the folders above the workspace are not there to change)
@@ -1770,3 +1754,88 @@ def test_a_workspace_folder_made_again_with_its_number_is_not_the_checkpoints(tm
     assert n.exists() and n.read_text() == OTHERS_TEXT, \
         "the revert removed a file of a folder that only had the checkpoint's number (%s):\n%s" \
         % (fs_type(tmp_path.parent), _trace_text(trace))
+
+
+# ---- A review that writes more than a pty holds ----------------------------
+
+# A gate sets this variable to 1: a row whose premise is not met then fails
+# with its numbers instead of skipping, so a skip cannot pass a gate.
+PREMISE_REQUIRED_VAR = "XWPE_TEST_REQUIRE_PREMISE"
+# How much more than the pty holds the review must have written for the row
+# to prove anything: a row that read less than this never filled the pty.
+PTY_HOLD_MARGIN = 2
+# The screen and the number of changed files that make the review write about
+# four times what a pty holds here (84 KB against 20 KB on Linux 7.3).  The
+# screen's size is what grows the output; files beyond what it lists add
+# little.
+FULL_PTY_COLS, FULL_PTY_ROWS = 400, 120
+FULL_PTY_FILES = 60
+# The wait under test, and the reading that follows it whatever it said: this
+# many drains of one second, read by the session itself so that the number of
+# bytes the review wrote does not depend on the wait under test.
+FULL_PTY_WAIT_S = 20
+FULL_PTY_READ_TURNS = 60
+
+
+def _read_until_reached(s, trace):
+    """Read the editor, a second at a time, until its trace holds the review's
+    line or FULL_PTY_READ_TURNS seconds have been read.
+
+    The session reads here, not the wait under test, so what the review wrote
+    is measured whatever that wait did."""
+    for _ in range(FULL_PTY_READ_TURNS):
+        if "changeset n=" in trace_text(trace):
+            return
+        s._drain(1.0)
+
+
+def _full_pty_repo(tmp_path):
+    """A git workspace with FULL_PTY_FILES committed files and the reply that
+    rewrites each of them; returns the names and the reply."""
+    _git_repo(tmp_path)
+    names = [tmp_path / ("f%02d.c" % n) for n in range(FULL_PTY_FILES)]
+    for name in names:
+        name.write_text(U_ORIG)
+    _git_commit(tmp_path, "many files")
+    turns = ["TOOL write_file %s\n%s@@END" % (name, U_NEW) for name in names]
+    return names, "@@TURN@@".join(turns + ["DONE changed the files"])
+
+
+# @scenario SC-harness-trace-wait-W1
+def test_a_wait_for_the_review_reads_the_terminal_the_review_fills(tmp_path):
+    """The row waits for `changeset n=` while the review writes more than a
+    pty holds, and the editor reaches that line.
+
+    The Enter is sent with no read after it, so the editor writes the review
+    into a terminal nobody reads.  A wait that only sleeps leaves the editor
+    blocked in its own write, before the line it waits for; a wait that reads,
+    as a user's terminal does, lets it go on.  The row measures what its own
+    pty holds and what the review wrote, and skips when the review did not
+    write enough to prove it (it fails instead when the gate sets
+    XWPE_TEST_REQUIRE_PREMISE=1)."""
+    held = pty_holds()
+    names, reply = _full_pty_repo(tmp_path)
+    trace = tmp_path.parent / (tmp_path.name + ".trace")
+    state = tmp_path.parent / (tmp_path.name + ".state")
+    env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
+           "XWPE_AI_MOCK_REPLY": reply, "XWPE_AI_POLICY": "auto",
+           "XWPE_AI_TRACE": str(trace), "XDG_STATE_HOME": str(state)}
+    with WpeSession(str(tmp_path), ORIG, env_extra=env,
+                    cols=FULL_PTY_COLS, rows=FULL_PTY_ROWS) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("change the files")
+        s.burst("\r", delay=0)               # no read after the Enter
+        before = len(s.raw)
+        reached = wait_trace(s, trace, "changeset n=", FULL_PTY_WAIT_S)
+        _read_until_reached(s, trace)
+        grown = len(s.raw) - before
+    if grown < PTY_HOLD_MARGIN * held:
+        unmet = ("premise not met: the review wrote %d bytes, the pty "
+                 "holds %d" % (grown, held))
+        if os.environ.get(PREMISE_REQUIRED_VAR) == "1":
+            pytest.fail(unmet, pytrace=False)
+        pytest.skip(unmet)
+    assert reached, \
+        "the wait never reached the review (wrote %d bytes, the pty holds %d):\n%s" \
+        % (grown, held, _trace_text(trace)[-500:])

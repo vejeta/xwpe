@@ -17,10 +17,10 @@ import subprocess
 import pytest
 from host_tools import needs
 from wpe_driver import (ALT, FRAME_HLINE_RUN, WPE_BIN, WpeSession, pane_rows,
-                        pane_text_with_history, title_row, wait_screen, wait_until,
-                        without_own_paths)
+                        pane_text_with_history, title_row, wait_screen, wait_trace,
+                        wait_until, without_own_paths)
 from test_ai_changeset import (CHANGED_LINE, ORIG, TEN_CHANGED, TWENTY, U_ORIG,
-                               _git_commit, _git_repo, _trace_text, _wait_trace,
+                               _git_commit, _git_repo, _trace_text,
                                _wait_trace_drained)
 
 
@@ -175,15 +175,15 @@ def _run_created_file(tmp_path, reply, cols=80, rows=30):
     env = _env(tmp_path, reply)
     with WpeSession(str(tmp_path), ORIG, env_extra=env, cols=cols, rows=rows) as s:
         _start_agent(s, "create a file")
-        assert _wait_trace(trace, "agent done", 90), \
+        assert wait_trace(s, trace, "agent done", 90), \
             "the run never finished:\n" + _trace_text(trace)
-        _wait_trace(trace, "changeset", 15)          # the review opens after it
+        wait_trace(s, trace, "changeset", 15)          # the review opens after it
         s._drain(1.0)
         review = _screen(s)
         waiting = any(PROMPT_LINE in r for r in review)
         if waiting:
             s.key("r", delay=1.5)
-            _wait_trace(trace, "changeset revert", 30)
+            wait_trace(s, trace, "changeset revert", 30)
         after = _screen(s)
         alive = s.alive()
     return review, after, _trace_text(trace), waiting, alive
@@ -238,7 +238,7 @@ def test_the_editors_own_state_directory_inside_the_workspace_is_not_a_change(tm
     env["XDG_STATE_HOME"] = str(tmp_path) + "/" + spelling   # inside the workspace
     with WpeSession(str(tmp_path), TWENTY, env_extra=env, cols=160, rows=40) as s:
         _start_agent(s, "rewrite it")
-        assert _wait_trace(trace, "changeset n=", 90), \
+        assert wait_trace(s, trace, "changeset n=", 90), \
             "the review never opened:\n" + _trace_text(trace)
         s._drain(1.0)
         review = _screen(s)
@@ -282,9 +282,9 @@ def test_a_symbolic_link_to_a_tree_outside_the_workspace_is_not_followed(tmp_pat
     env = _env(tmp_path, reply)
     with WpeSession(str(tmp_path), ORIG, env_extra=env) as s:
         _start_agent(s, "create a file")
-        assert _wait_trace(trace, "agent done", 90), \
+        assert wait_trace(s, trace, "agent done", 90), \
             "the run never finished:\n" + _trace_text(trace)
-        _wait_trace(trace, "changeset", 15)
+        wait_trace(s, trace, "changeset", 15)
         s._drain(1.0)
         review = _screen(s)
         waiting = any(PROMPT_LINE in r for r in review)
@@ -354,7 +354,7 @@ def test_a_workspace_beyond_the_watch_bound_is_said_in_the_pane(tmp_path):
     beyond = "a file the run creates beyond them %s" % WATCH_BOUND_WORDS
     with WpeSession(str(tmp_path), ORIG, env_extra=env) as s:
         _start_agent(s, "create a file")
-        assert _wait_trace(trace, "changeset n=", 90), \
+        assert wait_trace(s, trace, "changeset n=", 90), \
             "the review never opened:\n" + _trace_text(trace)
         s.key("a", delay=0.8)                # the review's loop eats PgUp: answer first
         pane = pane_text_with_history(s, [watches, beyond])
@@ -430,10 +430,10 @@ def test_a_revert_leaves_the_cursor_and_the_viewport_where_they_were(tmp_path):
         s.key("\r", delay=1.0)
         before = _screen(s)
         _start_agent(s, "change line thirty five")
-        assert _wait_trace(trace, "changeset n=", 90), \
+        assert wait_trace(s, trace, "changeset n=", 90), \
             "the review never opened:\n" + _trace_text(trace)
         s.key("r", delay=1.5)                  # revert all
-        assert _wait_trace(trace, "changeset revert", 30), \
+        assert wait_trace(s, trace, "changeset revert", 30), \
             "the revert never ran:\n" + _trace_text(trace)
         # the review left Messages active, and only the active window's frame
         # carries line:column, so Window -> Next until the file is active again
@@ -552,7 +552,7 @@ def test_a_refused_checkpoint_says_the_folder_and_promises_no_revert(tmp_path):
     env["XDG_STATE_HOME"] = str(blocker / "state")
     with WpeSession(str(tmp_path), ORIG, env_extra=env) as s:
         _start_agent(s, "rewrite it")
-        assert _wait_trace(trace, "agent done", 90), \
+        assert wait_trace(s, trace, "agent done", 90), \
             "the run never finished:\n" + _trace_text(trace)
         pane = pane_text_with_history(s, ["could not create the folder",
                                           "Not a directory", "revertible"])

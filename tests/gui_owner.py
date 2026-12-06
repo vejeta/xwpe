@@ -463,13 +463,35 @@ def wait_for(event_fn, what, timeout, poll=DEFAULT_POLL_S, state_fn=None):
     raise OwnerTimeout(_timeout_message(deadline_s, scale, what, state))
 
 
+def read_trace(path):
+    """The text of the trace file at @path (a str or a Path).
+
+    The one place a row opens an editor's trace, so a byte the editor wrote
+    that is not UTF-8 reads as a replacement character and never fails the
+    row.  Raises OSError when the file is not there."""
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        return fh.read()
+
+
+def trace_text(path):
+    """The trace's text at @path, "" while the editor has not made the file."""
+    try:
+        return read_trace(path)
+    except OSError:
+        return ""
+
+
+def trace_line(path, needle):
+    """The first line of the trace at @path that holds @needle, or ""."""
+    for line in trace_text(path).splitlines():
+        if needle in line:
+            return line
+    return ""
+
+
 def _trace_lines(path):
     """The lines of the trace file at @path, or none while it is not there."""
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            return fh.read().splitlines()
-    except OSError:
-        return []
+    return trace_text(path).splitlines()
 
 
 def trace_order(path, first, then, tmo, count=1, pump=None):

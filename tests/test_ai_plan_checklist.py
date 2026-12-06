@@ -27,8 +27,8 @@ import pytest
 from host_tools import needs
 from wpe_driver import (ALT, WAIT_SCALE, WPE_BIN, WpeSession, pane_rows,
                         pane_text_with_history, title_row, wait_deadline,
-                        wait_screen)
-from test_ai_changeset import _messages_rows, _trace_text, _wait_trace
+                        wait_screen, wait_trace)
+from test_ai_changeset import _messages_rows, _trace_text
 
 
 def _ai_build():
@@ -98,7 +98,7 @@ def _run_plan(tmp_path, reply, needles, policy="ask",
     env = _env(tmp_path, reply, policy)
     with WpeSession(str(tmp_path), SEED, env_extra=env, cols=cols, rows=rows) as s:
         _start_agent(s, "lay out a plan")
-        assert _wait_trace(trace, "agent done", 90), \
+        assert wait_trace(s, trace, "agent done", 90), \
             "the run never finished:\n" + _trace_text(trace)
         s._drain(1.5)
         scr = _screen(s)
@@ -482,7 +482,7 @@ def test_a_run_that_writes_nothing_to_messages_leaves_the_compile_output(tmp_pat
             "F9 never reached the link step:\n" + "\n".join(_screen(s))
         compiled = _settled_messages(s)
         _start_agent(s, "say nothing")
-        assert _wait_trace(trace, "agent done", 90), \
+        assert wait_trace(s, trace, "agent done", 90), \
             "the run never finished:\n" + _trace_text(trace)
         s._drain(1.5)
         after = _messages_rows(_screen(s))
@@ -531,7 +531,7 @@ def test_a_run_keeps_its_checklist_and_review_together_and_the_next_run_starts_c
     with WpeSession(str(tmp_path), SEED, env_extra=env,
                     cols=CHECK_COLS, rows=CHECK_ROWS) as s:
         _start_agent(s, "lay out a plan")
-        assert _wait_trace(trace, "changeset n=", 90), \
+        assert wait_trace(s, trace, "changeset n=", 90), \
             "the first run's review never opened:\n" + _trace_text(trace)
         first = _messages_rows(_screen(s))      # the review is waiting
         s.key("a", delay=1.0)                   # keep

@@ -33,6 +33,17 @@ is a bound the product keeps to itself, and moving one is a design and not a
 patch.  Writing the name into a child's environment (setenv, unsetenv,
 putenv) is not a read, as in rule WA.
 
+Rule WR: no file but the two owners sleeps inside a wait loop (a loop that
+leaves on a state, not on the clock).  A wait that sleeps reads nothing
+from the terminal of the editor it waits for, and an editor whose pty fills
+blocks in its own write before the line the row waits for.  The rule reads
+every scope that holds statements (the module, class bodies, functions at any
+depth) and counts a sleep once.  It is swept.  It does not see a sleep behind
+a method of a class, a recursion in place of a loop, or a driver that reads
+its own master in a loop of its own and neither sleeps nor calls the
+session's reader.  A wait asks wpe_driver.wait_until, wait_screen or
+wait_trace.
+
 Rules WS, WD, WE and WF are the swept ones: their sites are counted per file
 in tests/test-waits.allow and a count may only fall.  WF reads the text of a
 program or of a stand-in script a row runs, and that text may hold no sleep
@@ -82,8 +93,9 @@ RULE_DURATION = "WD"
 RULE_END = "WE"
 RULE_PROGRAM = "WF"
 RULE_PRODUCT = "WP"
+RULE_WAIT_READS = "WR"
 RULES = (RULE_READ, RULE_LOOP, RULE_DOUBLE, RULE_CLOCK, RULE_DURATION, RULE_END,
-         RULE_PROGRAM, RULE_PRODUCT)
+         RULE_PROGRAM, RULE_PRODUCT, RULE_WAIT_READS)
 # Rule WS: a reference to one of these of the time module is a clock of the
 # row's own, whatever it is called (alias, from-import, getattr).
 CLOCK_NAMES = ("sleep", "time", "monotonic", "perf_counter", "time_ns",
@@ -561,6 +573,64 @@ SCALE_CANARIES = {
                '// getenv("XWPE_TEST_WAIT_SCALE") in a line comment too\n'
                'static const char m[] = "XWPE_TEST_WAIT_SCALE=3 did not finish";\n',
                None),
+}
+
+# Rule WR: a clock sleep inside a wait loop, in any scope that holds
+# statements.  Planted below tests/; the self-test wants WR named for the
+# first group (a WS site too, which is allowed) and not named for the second,
+# which is WS's alone or clean.
+WAIT_READ_CANARIES = {
+    "wr_while.py": ('import time\n'
+                    'def f(end, needle, read):\n'
+                    '    while time.time() < end:\n'
+                    '        if needle in read():\n'
+                    '            return True\n'
+                    '        time.sleep(0.2)\n', RULE_WAIT_READS),
+    "wr_alias.py": ('from time import sleep as nap\n'
+                    'def f(done):\n'
+                    '    while not done():\n'
+                    '        nap(0.2)\n', RULE_WAIT_READS),
+    "wr_for.py": ('import time\n'
+                  'def f(done):\n'
+                  '    for _ in range(50):\n'
+                  '        if done():\n'
+                  '            break\n'
+                  '        time.sleep(0.1)\n', RULE_WAIT_READS),
+    "wr_select.py": ('import select\n'
+                     'def f(done):\n'
+                     '    while not done():\n'
+                     '        select.select([], [], [], 0.1)\n', RULE_WAIT_READS),
+    "wr_method.py": ('import time\n'
+                     'class C:\n'
+                     '    def f(self, done):\n'
+                     '        while not done():\n'
+                     '            time.sleep(0.1)\n', RULE_WAIT_READS),
+    "wr_nested.py": ('import time\n'
+                     'def outer():\n'
+                     '    def inner(done):\n'
+                     '        while not done():\n'
+                     '            time.sleep(0.1)\n'
+                     '    return inner\n', RULE_WAIT_READS),
+    "wr_module.py": ('import time\n'
+                     'while not done():\n'
+                     '    time.sleep(0.1)\n', RULE_WAIT_READS),
+    "wr_class_body.py": ('import time\n'
+                         'class C:\n'
+                         '    while not done():\n'
+                         '        time.sleep(0.1)\n', RULE_WAIT_READS),
+    # Not WR: a sleep outside any loop, and a delay loop with no exit on a
+    # state, are WS's alone; a wait the owner makes is neither.
+    "nowr_plain.py": ('import time\n'
+                      'def f():\n'
+                      '    time.sleep(1)\n', RULE_CLOCK),
+    "nowr_delay.py": ('import time\n'
+                      'def f():\n'
+                      '    for _ in range(3):\n'
+                      '        time.sleep(1)\n', RULE_CLOCK),
+    "nowr_owner.py": ('from wpe_driver import wait_until\n'
+                      'def f(s, needle, read):\n'
+                      '    return wait_until(s, lambda: needle in read(), 12)\n',
+                      None),
 }
 
 
@@ -1175,6 +1245,31 @@ def helper_index(files):
     return index, by_stem
 
 
+_STATEMENT_SCOPES = (ast.Module, ast.ClassDef, ast.FunctionDef,
+                     ast.AsyncFunctionDef)
+
+
+def _statement_scopes(tree):
+    """The module, every class body and every function of @tree at any
+    depth: each scope that holds statements."""
+    return [node for node in ast.walk(tree)
+            if isinstance(node, _STATEMENT_SCOPES)]
+
+
+def _sleeps_in_wait_loops(facts):
+    """The lines of the clock sleeps of @facts that sit inside a wait loop
+    (rule WR).  Every scope is read through _own_nodes, so a sleep is counted
+    once, in the scope that holds it."""
+    lines = []
+    for scope in _statement_scopes(facts.tree):
+        counters, clockish = _counters_and_clock_names(scope, facts)
+        for node in _own_nodes(scope):
+            if _is_clock_sleep(node, facts) and _in_wait_loop(
+                    node, scope, facts, counters, clockish):
+                lines.append(node.lineno)
+    return lines
+
+
 def _parse_facts(source, rel, name):
     return _Facts(rel, ast.parse(source, filename=name))
 
@@ -1228,6 +1323,8 @@ def offences(source, rel, name="<source>", tree_helpers=None):
     helpers = _helper_names(facts, *tree_helpers)
     found = {rule: [] for rule in RULES}
     _extra_offences(tree, rel, found, _duration_names(), helpers)
+    if rel not in CLOCK_OWNERS:
+        found[RULE_WAIT_READS].extend(_sleeps_in_wait_loops(facts))
     aliases = _import_aliases(tree)
     stretched = _stretched_names(tree, aliases)
     owns_scale = rel == SCALE_OWNER
@@ -1335,7 +1432,8 @@ def report(found):
 
 # The rules a sweep moves the sites of; their sites that are left are counted
 # in the allow file and the count may only fall.
-SWEPT_RULES = (RULE_CLOCK, RULE_DURATION, RULE_END, RULE_PROGRAM)
+SWEPT_RULES = (RULE_CLOCK, RULE_DURATION, RULE_END, RULE_PROGRAM,
+               RULE_WAIT_READS)
 
 
 def read_allow(root):
@@ -1390,6 +1488,8 @@ def _canaries():
     planted = {os.path.join("tests", name): canary
                for name, canary in CANARIES.items()}
     planted.update(SCALE_CANARIES)
+    planted.update({os.path.join("tests", name): canary
+                    for name, canary in WAIT_READ_CANARIES.items()})
     planted.update({os.path.join("tests", name): (text, RULE_CLOCK)
                     for name, (text, _lines) in HELPER_CANARIES.items()})
     return planted
@@ -1414,6 +1514,7 @@ def selftest():
     clean files are not."""
     ok = True
     planted = _canaries()
+    helper_rels = {os.path.join("tests", name) for name in HELPER_CANARIES}
     with tempfile.TemporaryDirectory(prefix="waits.") as root:
         os.makedirs(os.path.join(root, "tests"))
         for rel, (text, _rule) in planted.items():
@@ -1427,7 +1528,12 @@ def selftest():
                                  % (rel, sorted(hit)))
                 ok = False
             # A deadline built on time.time() is also a clock of its own (WS).
-            if rule is not None and (rule not in hit or hit - {rule} - {RULE_CLOCK}):
+            # The helper canaries hold waits that sleep, which are WR sites
+            # too; WAIT_READ_CANARIES say what is and is not WR.
+            also = {RULE_CLOCK}
+            if rel in helper_rels:
+                also.add(RULE_WAIT_READS)
+            if rule is not None and (rule not in hit or hit - {rule} - also):
                 sys.stderr.write("check_test_waits: canary %s named %s, want %s\n"
                                  % (rel, sorted(hit), rule))
                 ok = False

@@ -1,4 +1,4 @@
-# The sites of rules WS, WD, WE and WF (tests/check_test_waits.py) that a sweep
+# The sites of rules WS, WD, WE, WF and WR (tests/check_test_waits.py) that a sweep
 # has not moved onto the owner yet, counted per file: `file RULE=n ...`.
 #   WS  a clock or a sleep of the row's own (time.sleep, time.time, ...), a
 #       name bound to one, and a call of a delay helper (a function that
@@ -13,6 +13,12 @@
 #       tests/program_gate.py gate: the program runs the same at every scale
 #       while the row's own wait stretches, so a program that times itself
 #       leaves a race no row can see
+#   WR  a clock sleep inside a wait loop (a loop that leaves on a state), in a
+#       file that is not an owner: the wait reads nothing from the editor it
+#       waits for, so an editor whose terminal fills blocks in its own write
+#       before the line the row waits for.  The row waits with
+#       wpe_driver.wait_trace / wait_until / wait_screen instead.  Every WR
+#       site is also a WS site; the WR counts are the block at the end.
 # A count may only fall; a count above the measurement fails as stale.  The
 # check prints the current list with --list.
 tests/edit_model/oracle.py WS=11
@@ -42,7 +48,6 @@ tests/test_ai_approval_in_view.py WD=1
 tests/test_ai_async.py WD=2
 tests/test_ai_cancel.py WD=1
 tests/test_ai_capabilities_prompt.py WS=1
-tests/test_ai_changeset.py WS=2
 tests/test_ai_chat_error.py WS=2
 tests/test_ai_chat_history_window.py WS=3
 tests/test_ai_chat_input_contracts.py WS=2
@@ -282,3 +287,51 @@ tests/x11/test_user_screen.py WS=12
 tests/x11/test_window_kind.py WS=7
 tests/x11/test_window_zoom_redraw.py WS=13
 tests/x11/test_write_owner.py WS=1
+# Rule WR, measured on the tree.
+tests/test_ai_agent_dial_contracts.py WR=1
+tests/test_ai_agent_gaps.py WR=1
+tests/test_ai_agent_project_instructions.py WR=1
+tests/test_ai_chat_history_window.py WR=1
+tests/test_ai_chat_input_paste_limit.py WR=1
+tests/test_ai_chat_pane_contracts.py WR=1
+tests/test_ai_chat_short_reply.py WR=1
+tests/test_ai_chat_turn_contracts.py WR=1
+tests/test_ai_chat_web.py WR=1
+tests/test_ai_contain_d185_hooks_more.py WR=1
+tests/test_ai_pane_save_and_limit.py WR=1
+tests/test_ai_plan_checklist.py WR=1
+tests/test_ai_runtime.py WR=1
+tests/test_ai_tool_children.py WR=1
+tests/test_ai_workspace_links.py WR=1
+tests/test_ai_workspace_protected.py WR=1
+tests/test_child_ends.py WR=1
+tests/test_debugger_dies_with_editor.py WR=1
+tests/test_debugger_ends.py WR=1
+tests/test_debugger_integration.py WR=1
+tests/test_debugger_watchdog.py WR=2
+tests/test_describe_children.py WR=1
+tests/test_file_manager_copy.py WR=1
+tests/test_file_manager_folder.py WR=1
+tests/test_gui_owner.py WR=4
+tests/test_line_endings.py WR=1
+tests/test_procinfo.py WR=2
+tests/test_project_windows.py WR=1
+tests/test_scala_dap.py WR=1
+tests/test_signal_save.py WR=1
+tests/test_startcmd.py WR=1
+tests/test_startplan.py WR=1
+tests/test_startplan_debug.py WR=1
+tests/test_utf8_border.py WR=1
+tests/test_window_closed.py WR=1
+tests/wayland/conftest.py WR=2
+tests/wayland/test_display_lost.py WR=2
+tests/x11/test_ai_options.py WR=1
+tests/x11/test_close_save_fails.py WR=1
+tests/x11/test_debugger_ends.py WR=1
+tests/x11/test_display_lost.py WR=2
+tests/x11/test_file_manager_folder.py WR=1
+tests/x11/test_font_query.py WR=1
+tests/x11/test_lsp_positions.py WR=1
+tests/x11/test_menu_run.py WR=1
+tests/x11/test_user_screen.py WR=1
+tests/x11/test_window_kind.py WR=1
