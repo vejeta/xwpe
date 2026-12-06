@@ -237,8 +237,12 @@ def _ask_probe(tmp_path, cmd, size, words):
 
 
 def _approval_command(tmp_path, total):
-    head = "printf A > %s/HEADWORD" % tmp_path
-    tail = "; printf B > %s/ZQXTAIL" % tmp_path
+    # The markers are named relative to the workspace (the session's folder):
+    # with tmp_path in them the command's length, and so where the pane's
+    # 80-column wrap falls, changed with the temp path, and a 76-character
+    # path cut HEADWORD in two.
+    head = "printf A > HEADWORD"
+    tail = "; printf B > ZQXTAIL"
     return head + "; true" * ((total - len(head) - len(tail)) // 6) + tail
 
 
