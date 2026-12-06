@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The editor no longer freezes while a command the assistant runs floods its
+  output.  A command that wrote faster than the editor read (a loop that
+  prints without end) held the editor, keys and Esc included, until
+  AIToolTimeout ran out; the editor now takes a bounded amount of the output
+  each turn and serves keys, menus and timers in between.
 * The editor no longer freezes while the post-edit hook (AIEditHook) runs.
   After an agent write or an accepted Edit, Complete or multi-file change the
   hook runs in the background: keys, menus and Alt-G are served as usual, the

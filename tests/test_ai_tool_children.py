@@ -29,7 +29,7 @@ import time
 import pytest
 import gui_owner
 import program_gate
-from wpe_driver import WpeSession, ALT, WAIT_SCALE, WPE_BIN, assistant_build, wait_screen
+from wpe_driver import WpeSession, ALT, WAIT_SCALE, WPE_BIN, assistant_build, wait_screen, wait_until
 
 pytestmark = pytest.mark.skipif(not assistant_build(),
                                 reason="wpe built without --enable-ai")
@@ -149,6 +149,11 @@ def _seed_xwperc(tmp_path, lines):
     (cfg / "xwperc").write_text("[Programming]\n" + "".join(l + "\n" for l in lines))
 
 
+def _tool_limit_line():
+    """The xwperc line that gives a tool command TOOL_TIMEOUT_S seconds."""
+    return "AIToolTimeout : %d" % TOOL_TIMEOUT_S
+
+
 def _agent_env(tmp_path, reply):
     return {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
             "XWPE_AI_MOCK_REPLY": reply, "XWPE_AI_POLICY": "auto",
@@ -168,7 +173,7 @@ def test_a_tool_command_that_ignores_sigterm_ends_at_the_deadline_plus_the_grace
     gate = program_gate.ProgramGate(tmp_path)
     pidf = tmp_path / "cmd.pid"
     trace = tmp_path / "ai.trace"
-    _seed_xwperc(tmp_path, ["AIToolTimeout : %d" % TOOL_TIMEOUT_S])
+    _seed_xwperc(tmp_path, [_tool_limit_line()])
     # The command is a gate stay (tests/program_gate.py): it waits at the gate,
     # so its own clock never races the row's wait.
     reply = ("TOOL run_command %s"
@@ -241,6 +246,52 @@ def test_esc_during_a_tool_command_ends_it_and_the_turn(tmp_path):
     assert "agent done" not in txt, "the run went on after Esc:\n" + txt
     assert txt.count("stream start backend=mock") == 1, \
         "a second turn started after Esc:\n" + txt
+
+
+# A command that floods its output for FLOOD_S seconds.  The editor must stay
+# usable meanwhile: it reads a bounded amount of the output per turn of its
+# loop, so a key typed as it floods is served before the command ends.
+FLOOD_S = TOOL_TIMEOUT_S
+FLOOD_READS_PER_WAKE = 16      # the capture's bound: chunks one wake may take
+
+
+def _flood_menu_before_end(s, trace):
+    """Open the Alt-G menu as the flood runs; True when the menu is on the
+    screen while the trace has no "agent tool done" yet."""
+    os.write(s.master_fd, ALT.AI.encode())
+
+    def menu_or_end():
+        return (MENU_ROW in "\n".join(s.display(drain=0))
+                or "agent tool done" in _trace(trace))
+
+    wait_until(s, menu_or_end, FLOOD_S + 3, "the menu while a command floods")
+    return ("agent tool done" not in _trace(trace)
+            and MENU_ROW in "\n".join(s.display(drain=0)))
+
+
+# @scenario SC-ai-runtime-45
+def test_a_tool_command_that_floods_its_output_does_not_hold_the_editor(tmp_path):
+    trace = tmp_path / "ai.trace"
+    # `yes` writes until the tool limit ends it (the sandbox's PATH has no
+    # `timeout`), so the flood lasts FLOOD_S seconds plus the end's grace.
+    _seed_xwperc(tmp_path, [_tool_limit_line()])
+    reply = "TOOL run_command yes@@TURN@@DONE the flood is over"
+    with WpeSession(str(tmp_path), SEED, env_extra=_agent_env(tmp_path, reply)) as s:
+        s.key(ALT.AI); s.key("g")
+        s.key("flood"); s.key("\r", delay=0.2)
+        started = _wait_trace(s, trace, "agent auto-approve yes", START_LIMIT_S)
+        served = started and _flood_menu_before_end(s, trace)
+        s.key(ESC, delay=0.4)                          # closes the menu, not the run
+        ended = _wait_trace(s, trace, "agent tool done", FLOOD_S + 6 * WAIT_SCALE)
+        txt = _trace(trace)
+    assert started, "the command never ran:\n" + txt
+    assert served, "the menu waited for the flood to end:\n" + txt
+    assert ended, "the command never ended:\n" + txt
+    m = re.search(r"agent tool done status=\d+ timed_out=\d+ most_reads=(\d+)", txt)
+    assert m, "the end of the run did not say how much one wake took:\n" + txt
+    assert int(m.group(1)) == FLOOD_READS_PER_WAKE, \
+        "one wake took %s chunks, not the bound of %d:\n%s" % (
+            m.group(1), FLOOD_READS_PER_WAKE, txt)
 
 
 # ------------------------------------------------- the command-line backend --

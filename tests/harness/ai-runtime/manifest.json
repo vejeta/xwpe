@@ -99,6 +99,7 @@
   {"id": "SC-ai-runtime-43", "requirement": "Live Claude CLI chat and agent tool protocol work", "layer": "live", "test": "tests/test_ai_claudecli_live.py::test_ai_claudecli_chat", "status": "covered"},
   {"id": "SC-ai-runtime-43", "requirement": "Live Claude CLI chat and agent tool protocol work", "layer": "live", "test": "tests/test_ai_claudecli_live.py::test_ai_claudecli_agent_uses_tool_protocol", "status": "covered"},
   {"id": "SC-ai-runtime-44", "requirement": "OpenAI over TLS with a trusted certificate streams", "layer": "ncurses", "test": "tests/test_ai_tls.py::test_openai_over_tls_trusted_cert_streams", "status": "new", "needs": ["openssl"]},
-  {"id": "SC-ai-runtime-44", "requirement": "OpenAI over TLS with a trusted certificate streams", "layer": "ncurses", "test": "tests/test_ai_tls.py::test_openai_over_tls_untrusted_cert_rejected", "status": "new", "needs": ["openssl"]}
+  {"id": "SC-ai-runtime-44", "requirement": "OpenAI over TLS with a trusted certificate streams", "layer": "ncurses", "test": "tests/test_ai_tls.py::test_openai_over_tls_untrusted_cert_rejected", "status": "new", "needs": ["openssl"]},
+  {"id": "SC-ai-runtime-45", "requirement": "The task, the queue and the status", "layer": "ncurses", "test": "tests/test_ai_tool_children.py::test_a_tool_command_that_floods_its_output_does_not_hold_the_editor", "status": "new"}
  ]
 }

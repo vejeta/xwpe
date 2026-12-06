@@ -309,6 +309,7 @@ int wpe_ai_web_state(void)
 #define AI_CAPTURE_CUT_NOTE_ROOM 64
 /* One read() at a time, and the scratch buffer it reads into. */
 #define AI_CAPTURE_CHUNK 4096
+#define AI_CAPTURE_READS_PER_WAKE 16 /* chunks taken per wake: 64 KiB, then the loop runs */
 /* What the model reads when a command outlived its time limit. */
 #define AI_CAPTURE_TIMEOUT_FMT "TOOL ERROR: timed out after %d s"
 #define AI_CAPTURE_MS_PER_S 1000
@@ -337,6 +338,7 @@ struct wpe_ai_capture {
  size_t len;               /* bytes kept in out                                 */
  int    cut;               /* bytes past the bound were read and dropped        */
  int    out_open;          /* the output has not reached end of file            */
+ int    most_reads;        /* the most chunks one wake took, for the end's trace */
  int    ended;             /* the owner reported the shell's end                */
  int    status;            /* its status in a shell's terms, once ended         */
  int    timed_out;         /* the deadline passed before the command was done   */
@@ -718,17 +720,29 @@ static void ai_capture_close_output(struct wpe_ai_capture *c)
  * ai_capture_read_ready - Take what the command has written so far.
  * @c: the run, its output open.
  *
- * Reads all the way to end of file even once the result is full, so a chatty
- * command finishes its work instead of blocking on a pipe nobody empties.
- * The descriptor never blocks: the owner made it non-blocking.
+ * Reads on even once the result is full, so a chatty command finishes its
+ * work instead of blocking on a pipe nobody empties, but takes at most
+ * AI_CAPTURE_READS_PER_WAKE chunks and then returns: the loop wakes again
+ * for the rest.  A command that floods its output therefore never keeps the
+ * editor from reading a key or running a timer.  The descriptor never
+ * blocks: the owner made it non-blocking.
  */
 static void ai_capture_read_ready(struct wpe_ai_capture *c)
 {
  char buf[AI_CAPTURE_CHUNK];
+ int reads = 0;
 
  while (c->out_open) {
-  ssize_t n = read(c->child.out_fd, buf, sizeof buf);
-  if (n > 0) { ai_capture_store(c, buf, (size_t)n); continue; }
+  ssize_t n;
+
+  if (reads >= AI_CAPTURE_READS_PER_WAKE) return;
+  n = read(c->child.out_fd, buf, sizeof buf);
+  if (n > 0) {
+   reads++;
+   if (reads > c->most_reads) c->most_reads = reads;
+   ai_capture_store(c, buf, (size_t)n);
+   continue;
+  }
   if (n < 0 && errno == EINTR) continue;
   if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
   ai_capture_close_output(c);          /* end of file, or the pipe failed */
@@ -1016,7 +1030,7 @@ static void ai_capture_finish(struct wpe_ai_capture *c)
 {
  wpe_ai_captured_fn done = c->done;
  void *ud = c->ud;
- int status = c->status, timed_out = c->timed_out;
+ int status = c->status, timed_out = c->timed_out, most_reads = c->most_reads;
  char *result;
 
  if (c->timer != WPE_TIMER_NONE) wpe_timer_del(c->timer);
@@ -1025,7 +1039,8 @@ static void ai_capture_finish(struct wpe_ai_capture *c)
  ai_last_dropped = c->dropped;
  result = ai_capture_take_result(c);
  ai_capture_free(c);
- wpe_ai_trace("agent tool done status=%d timed_out=%d", status, timed_out);
+ wpe_ai_trace("agent tool done status=%d timed_out=%d most_reads=%d",
+              status, timed_out, most_reads);
  done(result, status, timed_out, ud);
 }
 
@@ -1345,11 +1360,6 @@ char *wpe_ai_run_capture_git_facts_status(const char *cmd, int *status, int user
  if (user_files)
   return ai_run_capture(cmd, WPE_AI_FACTS_TIMEOUT_S, status, NULL, &wpe_contain_git_facts_user);
  return ai_run_capture(cmd, WPE_AI_FACTS_TIMEOUT_S, status, NULL, &wpe_contain_git_facts);
-}
-
-char *wpe_ai_run_capture_git(const char *cmd)
-{
- return wpe_ai_run_capture_git_status(cmd, NULL);
 }
 
 char *wpe_ai_run_capture_git_commit_status(const char *cmd, int *status, int signing)

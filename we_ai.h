@@ -228,7 +228,7 @@ int          wpe_ai_project_max_from_text(const char *text);
  * One face per kind of command, because the kind decides what the command is
  * given (we_contain.h): its environment, its limits.  A caller names its kind
  * by the function it calls; there is no face that takes none.
- *   _git:         the checkpoint's and the review's git reads and reverts;
+ *   _git_status:  the checkpoint's and the review's git reads and reverts;
  *   _git_commit:  the review's stage and commit, hooks off; @signing
  *                 (WPE_CONTAIN_SIGN_*) shows the agent a signed commit
  *                 reaches: the ssh agent's socket, or gpg's folder and agent;
@@ -237,7 +237,6 @@ int          wpe_ai_project_max_from_text(const char *text);
  * The _status faces also hand back the command's exit status (0 = success, a
  * shell-style 128+signal when it was killed, 127 when it could not start),
  * for a caller that must know whether the command did its job. */
-char *wpe_ai_run_capture_git(const char *cmd);
 char *wpe_ai_run_capture_git_status(const char *cmd, int *status);
 /* The review's question to git, what it reads and runs: a short time limit, and
  * no override of the hooks folder.  @user_files: 1 outside any repository, to list
