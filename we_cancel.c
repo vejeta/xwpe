@@ -157,7 +157,7 @@ static const WpeCancelClaim wpe_cancel_claims[] = {
 #endif
 #ifdef WPE_AI
  { "the assistant's task", WPE_CANCEL_ESC, 0, 0,
-   wpe_ai_busy, NULL, wpe_ai_task_in_front, e_cancel_assistant_task },
+   wpe_ai_cancellable, NULL, wpe_ai_task_in_front, e_cancel_assistant_task },
  { "the assistant's turn", WPE_CANCEL_ESC, 0, 0,
    wpe_ai_host_turn_active, wpe_ai_host_interrupt_pending,
    wpe_ai_chat_pane_in_front, e_cancel_assistant_turn },

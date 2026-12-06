@@ -1126,6 +1126,11 @@ wpe_ai_capture *wpe_ai_capture_start_hooks(const char *cmd, int timeout_s, wpe_a
                               &wpe_contain_git_hooks);
 }
 
+wpe_ai_capture *wpe_ai_capture_start_hook(const char *cmd, int timeout_s, wpe_ai_captured_fn done, void *ud)
+{
+ return ai_capture_start(cmd, timeout_s, done, ud, &wpe_contain_hook);
+}
+
 wpe_ai_capture *wpe_ai_capture_start_tool(const char *cmd, int timeout_s, int with_git,
                                           wpe_ai_captured_fn done, void *ud)
 {
@@ -1150,7 +1155,7 @@ void wpe_ai_capture_cancel(wpe_ai_capture *c)
 }
 
 /* ---- a run whose caller needs the result before it returns ----
- * The edit hook, the checkpoint and the changeset review read the command's
+ * The checkpoint and the changeset review read the command's
  * answer inline (the review inside its own key loop), so they wait here, the
  * one bounded wait of this file: the output and the owner's wake pipe, until
  * the command is done or its time is up.  The end and its status still come
@@ -1354,11 +1359,6 @@ char *wpe_ai_run_capture_git_commit_status(const char *cmd, int *status, int sig
  if (signing == WPE_CONTAIN_SIGN_GPG)
   return ai_run_capture(cmd, e_ai_tool_timeout, status, NULL, &wpe_contain_git_commit_gpg);
  return ai_run_capture(cmd, e_ai_tool_timeout, status, NULL, &wpe_contain_git_commit);
-}
-
-char *wpe_ai_run_capture_hook_status(const char *cmd, int *status)
-{
- return ai_run_capture(cmd, e_ai_tool_timeout, status, NULL, &wpe_contain_hook);
 }
 
 int wpe_ai_enabled(void)

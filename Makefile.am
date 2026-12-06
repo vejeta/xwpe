@@ -2579,6 +2579,7 @@ EXTRA_DIST = \
   tests/test_ai_edit_entry_contracts.py \
   tests/test_ai_edit_error_guard.py \
   tests/test_ai_edit_hook_contracts.py \
+  tests/test_ai_edit_hook_loop.py \
   tests/test_ai_edit_hook.py \
   tests/test_ai_edit_hunks.py \
   tests/test_ai_edit_longline.py \

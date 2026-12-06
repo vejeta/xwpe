@@ -3304,59 +3304,110 @@ int wpe_ai_reload_open_window(FENSTER *f, const char *path)
 }
 
 /**
- * wpe_ai_open_window_buffer - The buffer of the window showing a file.
+ * wpe_ai_open_window - The window showing a file.
  * @f: any window of the editor; @path: the file, as the tool named it.
  *
- * The same lookup as wpe_ai_reload_open_window.  A caller that reloads the
- * file and then runs the post-edit hook on it opens one undo step on this
- * buffer around both, so the user takes back the write and its reformatting
- * with one Ctrl-U and nothing typed before them.  Return: the buffer, or
- * NULL when the file is not open.
+ * The same lookup as wpe_ai_reload_open_window.  The post-edit hook of an
+ * agent's write asks it twice: when it starts, to keep the window closed to
+ * the user's keys until the hook is over, and when it ends, because the
+ * window may have been closed meanwhile.  Return: the window, or NULL when
+ * the file is not open.
  */
-BUFFER *wpe_ai_open_window_buffer(FENSTER *f, const char *path)
+FENSTER *wpe_ai_open_window(FENSTER *f, const char *path)
+{
+ char abs[1200];
+ const char *full = ws_absolute_path(path, abs, sizeof abs);
+ return ws_find_window(f, full);
+}
+
+/**
+ * wpe_ai_open_window_snapshot - The text the file has on disk, for a window
+ * that shows it.
+ * @f: any window of the editor; @path: the file, as the tool named it.
+ *
+ * Taken right after an agent's write and before its post-edit hook runs, so
+ * a hook that fails or is stopped leaves the buffer showing what the agent
+ * wrote, never what a half-run formatter left on the disk.
+ * Return: the malloc'd text, or NULL when the file is not open or cannot be
+ * read.
+ */
+char *wpe_ai_open_window_snapshot(FENSTER *f, const char *path)
+{
+ char abs[1200];
+ const char *full = ws_absolute_path(path, abs, sizeof abs);
+
+ if (!ws_find_window(f, full)) return NULL;
+ return ws_read_file(full, WS_RELOAD_MAX);
+}
+
+/**
+ * wpe_ai_open_window_put_text - Show a window the text a snapshot kept, as
+ * one undo step.
+ * @f: any window of the editor; @path: the file; @text: the snapshot.
+ *
+ * Return: 1 when a window showed it, 0 when the file is no longer open.
+ */
+int wpe_ai_open_window_put_text(FENSTER *f, const char *path, const char *text)
 {
  char abs[1200];
  const char *full = ws_absolute_path(path, abs, sizeof abs);
  FENSTER *w = ws_find_window(f, full);
- if (!w) return NULL;
- return e_window_text(w);
-}
 
-/**
- * wpe_ai_window_take_file - Replace a window's text with a file's, no step of its own.
- * @w: the open window; @path: the file whose text the window takes.
- *
- * For the post-edit hook: the caller has opened the undo step the change and
- * its reformatting share, so the user undoes both with one Ctrl-U instead of
- * seeing a half-undone file after the first.  The caller shows the window.
- * Return: 1 when taken.
- */
-int wpe_ai_window_take_file(FENSTER *w, const char *path)
-{
- char *text = ws_read_file(path, WS_RELOAD_MAX);
- if (!text) return 0;
- ws_window_take_text(w, text, 0);
- free(text);
- return 1;
-}
-
-/**
- * wpe_ai_refresh_open_window - Re-read an open file after the hook rewrote it.
- * @f: any window of the editor; @path: the file, as the tool named it.
- *
- * The same lookup as wpe_ai_reload_open_window, but the buffer is refreshed
- * within the undo step its caller opened around the reload and the hook.
- * Return: 1 when refreshed.
- */
-int wpe_ai_refresh_open_window(FENSTER *f, const char *path)
-{
- char abs[1200];
- const char *full = ws_absolute_path(path, abs, sizeof abs);
- FENSTER *w = ws_find_window(f, full);
  if (!w) return 0;
- if (!wpe_ai_window_take_file(w, full)) return 0;
+ ws_window_take_text(w, text, 0);
  e_window_show_replaced_text(w);
  return 1;
+}
+
+/**
+ * wpe_ai_window_step_token - Note the step an accept has just closed.
+ * @w: the open window; @t: receives the buffer owner's token.
+ *
+ * Kept by the hook of an accepted change right after the accept, to know at
+ * the hook's end whether nothing but the accept changed the text.
+ */
+void wpe_ai_window_step_token(FENSTER *w, WpeStepToken *t)
+{
+ e_buffer_step_token(e_window_text(w), t);
+}
+
+/**
+ * wpe_ai_window_fold_file_into_last_step - Give a window the text a hook made
+ * of an accepted change, so one Ctrl-U still takes back both.
+ * @w: the open window; @path: the hook's copy; @t: the token of the accept's
+ * step.
+ *
+ * The accept put its text into the window as one undo step at once.  When the
+ * hook is done, the hook's text goes in as a change that joins that step, so
+ * one Ctrl-U goes back from the hook's text to the text before the accept,
+ * whatever keys were refused meanwhile.  An accept that changed nothing left
+ * no step of its own, and the hook's text goes in as a step of its own: it
+ * never joins the user's earlier one.  Nothing is done when the copy cannot
+ * be read, or when the window's text was changed by anything but the accept
+ * meanwhile: the window keeps the accepted text.  The caller shows the window.
+ * Return: WPE_AI_FOLD_JOINED, WPE_AI_FOLD_OWN_STEP or WPE_AI_FOLD_REFUSED.
+ */
+int wpe_ai_window_fold_file_into_last_step(FENSTER *w, const char *path, const WpeStepToken *t)
+{
+ BUFFER *b = e_window_text(w);
+ char *text = ws_read_file(path, WS_RELOAD_MAX);
+ int joined = WPE_AI_FOLD_JOINED;
+
+ if (!text) return WPE_AI_FOLD_REFUSED;
+ if (t->usable && !e_buffer_step_resume(b, t))
+  joined = WPE_AI_FOLD_REFUSED;
+ else if (!t->usable && t->serial != b->list_serial)
+  joined = WPE_AI_FOLD_REFUSED;
+ else if (!t->usable) {
+  e_buffer_step_begin(b);
+  joined = WPE_AI_FOLD_OWN_STEP;
+ }
+ if (joined != WPE_AI_FOLD_REFUSED) {
+  ws_window_take_text(w, text, 0);
+  e_buffer_step_end(b);
+ }
+ free(text);
+ return joined;
 }
 
 /**

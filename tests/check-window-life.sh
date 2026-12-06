@@ -78,6 +78,8 @@ we_ai_ui.c:g_ai_queue.f
 we_ai_ui.c:g_host_win
 we_ai_ui.c:ai_pick_box.f
 we_ai_ui.c:ai_ask_box.f
+we_ai_ui.c:ai_hook_run.locked
+we_ai_ui.c:ai_hook_run.pane
 we_ai_ui.c:wpe_ai_wait_box.f
 we_ai_ws.c:WsHookWait.f
 we_debug.c:E_D_A68G_SPILL.f
@@ -204,6 +206,8 @@ holder_route() {
       printf 'we_ai_ui.c wpe_ai_window_closing ai_queue_drop_for_window\n' ;;
     we_ai_ui.c:g_host_win)
       printf 'we_ai_ui.c wpe_ai_window_closing ai_host_drop_for_window\n' ;;
+    we_ai_ui.c:ai_hook_run.locked|we_ai_ui.c:ai_hook_run.pane)
+      printf 'we_ai_ui.c wpe_ai_window_closing ai_hook_drop_for_window\n' ;;
     we_ai_ui.c:g_ai_bg_win|we_ai_ui.c:g_ai_compose_win|we_ai_ui.c:g_ai_paste_owed)
       printf 'we_wind.c e_end_notices wpe_ai_window_closing\n' ;;
     we_debug.c:E_D_A68G_SPILL.f|we_debug.c:g_lsp_fenster|we_debug.c:g_lsp_pending_ws)

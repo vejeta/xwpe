@@ -245,7 +245,6 @@ char *wpe_ai_run_capture_git_status(const char *cmd, int *status);
 #define WPE_AI_FACTS_TIMEOUT_S 10
 char *wpe_ai_run_capture_git_facts_status(const char *cmd, int *status, int user_files);
 char *wpe_ai_run_capture_git_commit_status(const char *cmd, int *status, int signing);
-char *wpe_ai_run_capture_hook_status(const char *cmd, int *status);
 /* Append the "(output cut at N bytes)" line to a result that was cut at
  * WPE_AI_TOOL_OUT_MAX.  Takes the malloc'd result and its length; returns the
  * (possibly reallocated) result, or the input unchanged when memory is short. */
@@ -312,6 +311,10 @@ void wpe_ai_wait_box_close(struct wpe_ai_wait_box *b);
  * fell out of the ring are WPE_AI_HOOK_SAID_MAX's complement, said by wpe_ai_capture_dropped() inside @done. */
 #define WPE_AI_HOOK_SAID_MAX (256 * 1024)
 wpe_ai_capture *wpe_ai_capture_start_hooks(const char *cmd, int timeout_s, wpe_ai_captured_fn done, void *ud);
+/* The user's edit hook (AIEditHook) on a file, run on the loop: the editor takes keys while it runs.
+ * @done gets the first bytes of its output, its status and whether the bound fired, once; NULL when it
+ * could not be started.  wpe_ai_capture_cancel ends it and @done never comes. */
+wpe_ai_capture *wpe_ai_capture_start_hook(const char *cmd, int timeout_s, wpe_ai_captured_fn done, void *ud);
 size_t wpe_ai_capture_dropped(void);
 
 /* Effective config (defaults baked in so an EMPTY config file just works).
@@ -786,21 +789,32 @@ void  wpe_ai_messages_run_output_begins(struct FNST *f);
  * change is visible immediately, as one undo step.  Returns 1 when a window
  * showed the file, 0 when the path is not open (nothing happens). */
 int   wpe_ai_reload_open_window(struct FNST *f, const char *path);
-/* Refresh an open window from disk inside the caller's undo step: for the
- * post-edit hook's rewrite, which shares the step its caller opened around
- * the write, so one Ctrl-U reverts write and reformat together.  Returns 1
- * when refreshed. */
-int   wpe_ai_refresh_open_window(struct FNST *f, const char *path);
 /* The window's buffer written to a temporary copy beside its file (same
  * directory and extension), for a hook that must not touch the file itself
  * before the user saves.  Fills `tmp` with the copy's path; 1 on success. */
 int   wpe_ai_window_hook_copy(struct FNST *w, char *tmp, size_t sz);
-/* Replace the window's buffer with a file's text, inside the caller's undo
- * step (it takes none of its own). */
-int   wpe_ai_window_take_file(struct FNST *w, const char *path);
-/* The buffer of the window showing `path`, or NULL when it is not open: the
- * caller opens one undo step on it around a reload and its hook. */
-struct BFF *wpe_ai_open_window_buffer(struct FNST *f, const char *path);
+/* The hook's copy of an accepted change goes into the window in place of the
+ * accept's own undo step (`last`, the newest record the accept left), so one
+ * Ctrl-U takes back the change and its reformatting.  0 and nothing changed
+ * when the copy cannot be read or the text moved on meanwhile. */
+struct WpeStepToken;
+#define WPE_AI_FOLD_REFUSED  0   /* nothing applied: unreadable copy, or the text moved on */
+#define WPE_AI_FOLD_JOINED   1   /* the hook's text joined the accept's undo step */
+#define WPE_AI_FOLD_OWN_STEP 2   /* the accept left no step: the hook's text is a step of its own */
+int   wpe_ai_window_fold_file_into_last_step(struct FNST *w, const char *path, const struct WpeStepToken *t);
+void  wpe_ai_window_step_token(struct FNST *w, struct WpeStepToken *t);
+/* The window showing `path`, or NULL when it is not open: the post-edit hook
+ * of an agent's write keeps it closed to the user's keys until the hook ends. */
+struct FNST *wpe_ai_open_window(struct FNST *f, const char *path);
+/* The text `path` has on disk right after the agent's write, when a window
+ * shows it (malloc'd), else NULL; and the same text put back into that window
+ * as one undo step.  A hook that fails or is stopped leaves the window
+ * showing what the agent wrote. */
+char *wpe_ai_open_window_snapshot(struct FNST *f, const char *path);
+int   wpe_ai_open_window_put_text(struct FNST *f, const char *path, const char *text);
+/* A task is running, or the edit hook of an accepted change is running on the
+ * loop (its window is closed to the user's keys): what Esc can end. */
+int   wpe_ai_cancellable(void);
 /* Sessions tied to the workspace (claudecli session id and/or a transcript). */
 void  wpe_ai_session_load(struct FNST *f);
 void  wpe_ai_session_save(struct FNST *f);

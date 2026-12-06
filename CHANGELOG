@@ -20,6 +20,15 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The editor no longer freezes while the post-edit hook (AIEditHook) runs.
+  After an agent write or an accepted Edit, Complete or multi-file change the
+  hook runs in the background: keys, menus and Alt-G are served as usual, the
+  window the hook works on refuses typing (the status row says the assistant
+  is working on it) until the reformatted text is in, one Ctrl-U still
+  reverts the change and the reformatting together, and Esc, closing the
+  window or the end of the task stops a hook that hangs and leaves the text
+  the assistant wrote.  Before, no key, no repaint and no Esc were served
+  until the hook ended or AIToolTimeout ran out.
 * The compile that starts a Rust debug session (Ctrl-G R) now writes its
   binary under Exedir, where F9 writes a program, and asks before it does
   when the start folder's xwperc sent Exedir outside the folder.  Before,

@@ -101,7 +101,7 @@ we_xterm.c|r2:wpe_x_dump_ppm|1|keep|a test screen dump
 # rule 8: names of files that are not the user's files
 we_ai.c|r8:ai_mock_reply_file|1|keep|the mock backend's own reply file
 we_ai_path.c|r8:path_follow_link|1|keep|reads a link to judge a path, writes nothing
-we_ai_ui.c|r8:ai_hook_after_accept|1|keep|the hook's own marker file
+we_ai_ui.c|r8:ai_hook_copy_remove|1|keep|the hook's own marker file
 we_ai_ui.c|r8:wpe_ai_test_swap_at|3|keep|the test hook that puts a link where a file or folder was, unset in every real run
 we_ai_ws.c|r8:ws_take_away_snapshot|1|keep|the removal of a file the record proves the run created, which no before image holds
 we_ai_ws.c|r8:ws_restore_link|1|keep|puts back a link as git's copy of it holds it (a link has no inode to keep and no bits); nothing is written through a link

@@ -1233,8 +1233,9 @@ git are the editor's own helpers, not the model's: what they leave in the
 background is ended when they end, and the status row says so
 (@samp{the edit hook left programs running: ended}).  The
 read-only tools (@code{list_dir}, @code{grep}, @code{glob}) run the same way
-and share the limit; the post-edit hook shares the limit too, but xwpe waits
-for it, since its result is applied at once.  The web tools have their own,
+and share the limit; the post-edit hook shares the limit too and runs the
+same way: xwpe goes on taking keys while it runs, @kbd{Esc} ends it, and the
+window it works on refuses your keys until its result is in.  The web tools have their own,
 shorter time limit on the connection.  A tool result is bounded in size as well,
 and the model is told how to ask for the rest.
 
@@ -1852,10 +1853,13 @@ file (same directory and extension, so a formatter finds its configuration),
 the copy's text replaces the buffer within that same single undo step, and
 nothing is written to the file until you save.  A hook that exits non-zero is
 reported in the pane with its exit status and its output, and the buffer is
-left as the assistant left it.  The hook runs through the same function as a
+left as the assistant left it.  The hook runs on the editor's loop like a
 tool command and inherits its time limit (@code{AIToolTimeout}): a hook that
 hangs is ended after that many seconds and reported as failed, with the timeout
-as its output, instead of holding the editor.  The hook program must be on
+as its output, and meanwhile xwpe goes on taking keys.  The window the hook
+works on refuses your keys until the hook's result is in (the status row says
+the assistant is working on it); @kbd{Esc}, closing the window or the end of
+the task stops the hook and leaves the text the assistant wrote.  The hook program must be on
 @code{PATH}, in the workspace, or in a folder added with @code{AIContainRead};
 status 127 in the Messages window means the sandbox did not show it the
 program.

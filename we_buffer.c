@@ -1983,6 +1983,7 @@ static void buffer_undo_bound_keep(BUFFER *b, const Undo *rec)
    list bounded by the user's number of undo steps. */
 static void buffer_record_link(BUFFER *b, Undo *rec)
 {
+ b->list_serial++;          /* a token handed out before is stale */
  if (b->step_depth > 0)
  {
   if (b->step_pushed > 0)
@@ -2004,7 +2005,6 @@ static void buffer_record_link(BUFFER *b, Undo *rec)
  b->ud = rec;
  buffer_undo_bound_keep(b, rec);
 }
-
 /* Which list a record was pushed for, as the trace says it: a fresh change
    ("none"), or the inverse a Ctrl-U ("undo") or a Ctrl-R ("redo") left, so
    a test counts the user's own steps apart from what a replay pushes. */
@@ -5200,6 +5200,51 @@ void e_buffer_step_begin(BUFFER *b)
  b->step_depth++;
 }
 
+/**
+ * e_buffer_step_token - Note the step an action has just closed, to join a
+ * later change to it.
+ * @b: the buffer; @t: receives the token.
+ *
+ * Called right after e_buffer_step_end.  The token is usable only when that
+ * step added at least one record: an action that changed nothing leaves the
+ * user's own newest step on the list, which no later change may join.  It
+ * keeps the block as it was before the step.
+ */
+void e_buffer_step_token(BUFFER *b, WpeStepToken *t)
+{
+ t->usable = b->step_depth == 0 && b->step_pushed >= 1;
+ t->serial = b->list_serial;
+ t->blk[0] = b->step_blk[0];
+ t->blk[1] = b->step_blk[1];
+}
+
+/**
+ * e_buffer_step_resume - Open again the step an action just closed, so a
+ * change made later joins it.
+ * @b: the buffer; @t: the token e_buffer_step_token gave for that step.
+ *
+ * For a change that is applied in two moments with the user's keys refused
+ * in between (an accepted assistant change and the reformatting its hook
+ * makes when it ends): one Ctrl-U takes back both.  Nothing is kept open
+ * across the key loop, whose check closes a step left open; the step is
+ * opened here and closed by the caller in the same call.  The step keeps
+ * the block it had before the action, so a Ctrl-U that brings back no text
+ * gives the user that block.
+ * Return: 1 when the step is open again; 0 when the token is not usable,
+ * a record was linked or taken off since (anything else changed the text
+ * meanwhile) or a step is open, and nothing was done.
+ */
+int e_buffer_step_resume(BUFFER *b, const WpeStepToken *t)
+{
+ if (!t->usable || t->serial != b->list_serial || b->step_depth != 0)
+  return(0);
+ b->step_blk[0] = t->blk[0];
+ b->step_blk[1] = t->blk[1];
+ b->step_pushed = 1;
+ b->step_depth = 1;
+ return(1);
+}
+
 /* Does a step just closed on @b hold several pieces of the user's own
    action?  A replay's step and a shell's are not the user's: a replay
    carries the block of the step it replays, and a shell's records join
@@ -6385,6 +6430,7 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  int view;
  POINT view_at;
 
+ b->list_serial++;          /* records come off a list: a token handed out before is stale */
  if (*list == NULL)
   return(E_BUFFER_NOTHING);
  view = ((*list)->flags & E_UNDO_REDO_VIEW) != 0;
@@ -6441,6 +6487,7 @@ void e_buffer_history_drop(BUFFER *b)
  b->ud = NULL;
  b->rd = NULL;
  b->undo_steps = 0;
+ b->list_serial++;
 }
 
 /**

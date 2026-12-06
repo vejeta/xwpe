@@ -1044,8 +1044,9 @@ output is ended with it. The post-edit hook and git are the editor's
 own helpers: what they leave in the background is ended when they end
 (`the edit hook left programs running: ended`). The
 read-only tools (`list_dir`, `grep`, `glob`) run the
-same way and share the limit; the post-edit hook shares the limit, and the
-editor waits for it, since its result is applied at once.
+same way and share the limit; the post-edit hook shares the limit and runs
+the same way: the editor takes keys while it runs, `Esc` ends it, and the
+window it works on refuses your keys until its result is in.
 
 A tool result is bounded, and the model is told how to ask for the rest.
 `read_file` gives numbered lines, 200 unless the model names a range
@@ -1151,7 +1152,11 @@ edited, with the path appended and quoted. After an agent write it runs on the
 file on disk; after an accepted Edit, completion or multi-file change it runs
 on a temporary copy beside the file, so nothing reaches the disk before you
 save. Either way its rewrite joins the change's undo step: one `Ctrl-U` reverts
-the change and the reformatting together. A hook that exits non-zero is
+the change and the reformatting together. The hook runs while the editor goes
+on taking keys: the window it works on refuses yours (the status row says the
+assistant is working on it) until the rewrite is in, and `Esc`, closing the
+window or the task's end stops the hook and leaves the text the assistant
+wrote. A hook that exits non-zero is
 reported in the pane with its exit status, and the buffer is left as the
 assistant left it. The hook shares the tool time limit (`AIToolTimeout`): one
 that hangs is ended after that many seconds and reported as failed. The hook

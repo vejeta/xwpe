@@ -549,6 +549,101 @@ static void case_a_step_is_one_undo(void)
  fixture_free();
 }
 
+/* One step that changed the text, closed, with its token. */
+static void resume_closed_step(WpeStepToken *t)
+{
+ e_buffer_step_begin(&buf);
+ e_buffer_delete_lines(&buf, 1, 1, E_BUFFER_STEP_NEW);
+ e_buffer_insert_blank(&buf, 4, E_BUFFER_STEP_NEW);
+ e_buffer_step_end(&buf);
+ e_buffer_step_token(&buf, t);
+}
+
+/* @scenario SC-buffer-01 */
+static void case_a_closed_step_is_reopened_for_a_later_change(void)
+{
+ char before[4096];
+ WpeStepToken t;
+
+ fixture(8, E_BUFFER_HISTORY_FULL);
+ snprintf(before, sizeof before, "%s", text_of());
+ resume_closed_step(&t);
+ chk("63 a step that changed the text gives a usable token", t.usable, 1);
+ chk("63 the step is reopened", e_buffer_step_resume(&buf, &t), 1);
+ e_buffer_delete_lines(&buf, 2, 1, E_BUFFER_STEP_NEW);
+ e_buffer_step_end(&buf);
+ e_buffer_undo(&buf, &scr);
+ chk_str("63 one Undo takes back the step and the later change", text_of(), before);
+ chk("63 nothing left to undo", buf.ud == NULL, 1);
+ fixture_free();
+}
+
+/* @scenario SC-buffer-01 */
+static void case_a_step_is_not_reopened_after_the_list_moved(void)
+{
+ WpeStepToken t;
+
+ fixture(8, E_BUFFER_HISTORY_FULL);
+ resume_closed_step(&t);
+ e_buffer_delete_lines(&buf, 2, 1, E_BUFFER_STEP_NEW);
+ chk("64 refused after a new record", e_buffer_step_resume(&buf, &t), 0);
+ fixture_free();
+
+ fixture(8, E_BUFFER_HISTORY_FULL);
+ resume_closed_step(&t);
+ e_buffer_undo(&buf, &scr);
+ chk("64 refused after an undo", e_buffer_step_resume(&buf, &t), 0);
+ e_buffer_delete_lines(&buf, 2, 1, E_BUFFER_STEP_NEW);
+ chk("64 refused after an undo and a new record", e_buffer_step_resume(&buf, &t), 0);
+ fixture_free();
+
+ fixture(8, E_BUFFER_HISTORY_FULL);
+ resume_closed_step(&t);
+ e_buffer_step_begin(&buf);
+ chk("64 refused while a step is open", e_buffer_step_resume(&buf, &t), 0);
+ e_buffer_step_end(&buf);
+ fixture_free();
+}
+
+/* @scenario SC-buffer-01 */
+static void case_a_step_that_changed_nothing_is_never_reopened(void)
+{
+ WpeStepToken t;
+
+ fixture(8, E_BUFFER_HISTORY_FULL);
+ e_buffer_step_begin(&buf);
+ e_buffer_delete_lines(&buf, 1, 1, E_BUFFER_STEP_NEW);
+ e_buffer_step_end(&buf);                 /* the user's own newest step */
+ e_buffer_step_begin(&buf);
+ e_buffer_step_end(&buf);                 /* an action that changed nothing */
+ e_buffer_step_token(&buf, &t);
+ chk("65 no token for a step with no record", t.usable, 0);
+ chk("65 ... so the user's step is not joined", e_buffer_step_resume(&buf, &t), 0);
+ fixture_free();
+}
+
+/* @scenario SC-buffer-01 */
+static void case_a_reopened_step_gives_back_the_block_from_before(void)
+{
+ WpeStepToken t;
+
+ fixture(8, E_BUFFER_HISTORY_FULL);
+ scr.mark_begin = pnt(1, 3);
+ scr.mark_end = pnt(2, 6);
+ resume_closed_step(&t);
+ scr.mark_begin = pnt(0, 1);               /* the block moved on after the step */
+ scr.mark_end = pnt(0, 1);
+ e_buffer_step_begin(&buf);                /* a step that changes nothing takes the moved block */
+ e_buffer_step_end(&buf);
+ chk("66 reopened", e_buffer_step_resume(&buf, &t), 1);
+ e_buffer_delete_lines(&buf, 2, 1, E_BUFFER_STEP_NEW);
+ e_buffer_step_end(&buf);
+ chk("66 the step carries its block", (buf.ud->flags & E_UNDO_STEP_BLOCK) != 0, 1);
+ chk("66 the block before is the one from before the step",
+     buf.ud->blk_before[0].y * 100 + buf.ud->blk_before[0].x * 10 + buf.ud->blk_before[1].y, 3 * 100 + 10 + 6);
+ fixture_free();
+}
+
 /* @scenario SC-buffer-01 */
 static void case_covered_deletion_and_the_pocket(void)
 {
@@ -3530,6 +3625,10 @@ int main(void)
  case_changed_lines_keep_rows_and_marks();
  case_line_record_round_trip();
  case_a_step_is_one_undo();
+ case_a_closed_step_is_reopened_for_a_later_change();
+ case_a_step_is_not_reopened_after_the_list_moved();
+ case_a_step_that_changed_nothing_is_never_reopened();
+ case_a_reopened_step_gives_back_the_block_from_before();
  case_covered_deletion_and_the_pocket();
  case_detach_then_splice();
  case_replace_all_changes_only_the_middle();

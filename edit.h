@@ -265,6 +265,7 @@ typedef struct BFF {
  int step_depth;       /* step depth: records inside are one Ctrl-U */
  int step_pushed;      /* records pushed in the open step */
  int undo_steps;       /* actions on ud: the bound cuts when one more comes */
+ unsigned list_serial; /* counts every record linked or taken off, for step tokens */
  POINT step_blk[WPE_BLOCK_ENDS]; /* the block when the open step began */
  int replaying;        /* the list a replay's inverses go to (E_BUFFER_REPLAY_*) */
  Undo *pocket;         /* the outermost cover's record: rows a covered deletion removes */

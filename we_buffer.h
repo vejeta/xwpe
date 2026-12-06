@@ -334,6 +334,14 @@ void   e_buffer_cover_end(BUFFER *b);
 int    e_buffer_covered(BUFFER *b);
 void   e_buffer_step_begin(BUFFER *b);
 void   e_buffer_step_end(BUFFER *b);
+/* What the owner hands out when a step closes, to join a later change to it. */
+typedef struct WpeStepToken {
+ int      usable;              /* the step added at least one record */
+ unsigned serial;              /* the buffer's record count at that moment */
+ POINT    blk[WPE_BLOCK_ENDS]; /* the block as it was before the step */
+} WpeStepToken;
+void   e_buffer_step_token(BUFFER *b, WpeStepToken *t);   /* right after e_buffer_step_end */
+int    e_buffer_step_resume(BUFFER *b, const WpeStepToken *t);
 int    e_buffer_depth_check(BUFFER *b);
 
 Undo  *e_buffer_record_new(int kind);

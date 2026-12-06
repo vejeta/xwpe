@@ -6303,8 +6303,6 @@ static void ai_launch_chat(FENSTER *f, const char *goal)
 /* The exit status a hook returns when its work is done; any other status is a
    failure the user is told about, and the buffer is left as it was. */
 #define AI_HOOK_OK 0
-/* The status of a hook that was not started because its command would not fit. */
-#define AI_HOOK_REFUSED (-1)
 /* The room the hook's own words get beside the quoted path. */
 #define AI_HOOK_WORDS_ROOM 2048
 #define AI_HOOK_COMMAND_SIZE (WPE_AI_QUOTED_PATH_SIZE + AI_HOOK_WORDS_ROOM)
@@ -6424,73 +6422,414 @@ static void ai_hook_report_command_too_long(FENSTER *f, const char *shown)
  wpe_ai_trace("edit hook refused on %s: command too long", shown);
 }
 
+/* ---- the hook runs on the loop --------------------------------------------
+ * A formatter on a big file, or a hook that hangs, used to hold the editor:
+ * no key, no repaint and no Esc until it ended.  Now the hook is a command on
+ * the loop like a tool's: the editor takes keys while it runs, Esc ends it,
+ * and the window it works on refuses the user's keys until its result is in.
+ * Two kinds of run exist.  After an agent's write the file is already on
+ * disk, the step waits (AI_STEP_WAITS), and the continuation reloads the open
+ * window in one undo step and hands the model its result.  After an accepted
+ * Edit, Complete or multi-file change the buffer's text is in the hook's
+ * temporary copy; the accepted text is on screen at once as its own undo step,
+ * and the continuation puts the hook's text in that step's place, so one Ctrl-U
+ * reverts both and a key typed meanwhile cannot split them. */
+
+/** What the pane says of a hook that was ended before it finished. */
+#define AI_HOOK_STOPPED_LINE "[hook] stopped before it ended (buffer kept as the assistant left it)"
+/** What the pane says of a hook's result that was dropped: the text moved on, or its copy could not be read. */
+#define AI_HOOK_NOT_APPLIED_LINE "[hook] result not applied: the text changed meanwhile or the copy could not be read (the accepted text stays)"
+/** What a hook that could not be started is told as, in the pane's failure line. */
+#define AI_HOOK_NOT_STARTED_STATUS 127
+#define AI_HOOK_NOT_STARTED_OUTPUT "(could not run command)"
+
+typedef enum {
+ AI_HOOK_AFTER_WRITE,       /* an agent's write_file or apply_patch */
+ AI_HOOK_AFTER_ACCEPT       /* an accepted Edit, Complete or multi-file change */
+} ai_hook_kind;
+
+/** One hook on the loop, from its start to the continuation that ends it. */
+typedef struct ai_hook_run {
+ struct ai_hook_run *next;
+ ai_hook_kind        kind;
+ wpe_ai_capture     *capture;    /* the command, until its continuation runs  */
+ FENSTER            *pane;       /* where the hook's lines go                 */
+ ECNT               *cn;         /* pane's editor, to ask whether it is open  */
+ FENSTER            *locked;     /* the window closed to keys meanwhile, or NULL */
+ struct ai_async_op *op;         /* after a write: the task waiting for its result */
+ char               *path;       /* the file the hook works on                */
+ char               *shown;      /* the name the pane shows for it            */
+ char               *result;     /* after a write: what the model reads      */
+ char               *snapshot;   /* after a write: the agent's text in the open window */
+ WpeStepToken        accepted;   /* after an accept: the buffer owner's token for its step */
+} ai_hook_run;
+
+/* The runs on the loop.  A few at once at most: a multi-file accept starts one
+   per file, and an agent waits for one. */
+static ai_hook_run *g_ai_hooks;
+
+static void ai_hook_run_done(char *result, int status, int timed_out, void *ud);
+static void ai_page_answer(struct ai_async_op *op, char *result);
+static void ai_page_forget_for(struct ai_async_op *op);
+static void ai_agent_report_undo_hint(FENSTER *f, const char *path);
+
 /**
- * ai_hook_run_on_file - Run the hook on one file on disk.
- * @f: the window the pane belongs to; @path: the file handed to the hook;
- * @shown: the name the pane shows for it (the real file when the hook works
- * on a temporary copy).
- *
- * Return: the hook's exit status; AI_HOOK_OK when its result may be taken.
+ * ai_hook_run_new - Make a run, not yet started.
+ * @kind: what the hook follows; @pane: the window the hook's lines go to;
+ * @path: the file the hook works on; @shown: the name the pane shows for it.
+ * Return: the run, or NULL out of memory.
  */
-static int ai_hook_run_on_file(FENSTER *f, const char *path, const char *shown)
+static ai_hook_run *ai_hook_run_new(ai_hook_kind kind, FENSTER *pane, const char *path, const char *shown)
 {
- char cmd[AI_HOOK_COMMAND_SIZE], *out;
- int status = AI_HOOK_OK, built;
- ai_hook_announce(f, shown);
- built = ai_hook_command(cmd, sizeof cmd, path);
- if (built == AI_HOOK_COMMAND_TOO_LONG) {
-  ai_hook_report_command_too_long(f, shown);
-  return AI_HOOK_REFUSED;
- }
- if (built == AI_HOOK_PATH_TOO_LONG) {
-  ai_hook_report_too_long(f, shown);
-  return AI_HOOK_REFUSED;
- }
- out = wpe_ai_run_capture_hook_status(cmd, &status);
- if (status != AI_HOOK_OK) ai_hook_report_failure(f, shown, status, out);
- free(out);
- wpe_ai_trace("edit hook ran on %s status %d", shown, status);
- return status;
+ ai_hook_run *run = calloc(1, sizeof *run);
+
+ if (!run) return NULL;
+ run->kind = kind;
+ run->pane = pane;
+ run->cn = pane->ed;
+ run->path = strdup(path);
+ run->shown = strdup(shown);
+ if (run->path && run->shown) return run;
+ free(run->path);
+ free(run->shown);
+ free(run);
+ return NULL;
+}
+
+/** ai_hook_run_free - Free a run that is no longer on the list. */
+static void ai_hook_run_free(ai_hook_run *run)
+{
+ free(run->path);
+ free(run->shown);
+ free(run->result);
+ free(run->snapshot);
+ free(run);
+}
+
+/** ai_hook_unlink - Take a run off the list: its window is open to the user again. */
+static void ai_hook_unlink(ai_hook_run *run)
+{
+ ai_hook_run **at = &g_ai_hooks;
+
+ while (*at && *at != run)
+  at = &(*at)->next;
+ if (*at) *at = run->next;
 }
 
 /**
- * ai_run_edit_hook - Run the hook on a file the agent just wrote or patched.
- * @f: the window the pane belongs to; @path: the file, as the agent named it.
- *
- * The file is already on disk, so the hook works on it in place, and the open
- * window then takes the hook's result inside the undo step the caller opened
- * around the write: a
- * write and its reformatting are one change to the user, and one Ctrl-U puts
- * back the text from before the write.  A failed hook leaves the buffer
- * showing the agent's text.  A no-op without a hook.
+ * ai_hook_window_pending - Is a hook on the loop working on this window?
+ * @f: the window.  Return: 1 while the window must refuse the user's keys.
  */
-static void ai_run_edit_hook(FENSTER *f, const char *path)
+static int ai_hook_window_pending(const FENSTER *f)
 {
- if (!ai_hook_configured()) return;
- if (ai_hook_run_on_file(f, path, path) != AI_HOOK_OK) return;
- wpe_ai_refresh_open_window(f, path);
+ const ai_hook_run *run;
+
+ for (run = g_ai_hooks; run; run = run->next)
+  if (run->locked == f) return 1;
+ return 0;
+}
+
+/**
+ * ai_hook_accept_pending - Is a hook of an accepted change on the loop?
+ * Return: 1 when Esc has such a hook to end.
+ */
+static int ai_hook_accept_pending(void)
+{
+ const ai_hook_run *run;
+
+ for (run = g_ai_hooks; run; run = run->next)
+  if (run->kind == AI_HOOK_AFTER_ACCEPT) return 1;
+ return 0;
+}
+
+/**
+ * ai_hook_launch - Say which hook runs on which file, and start it.
+ * @run: the run, not on the list yet.
+ *
+ * The pane tells the user when the command is too long or could not start,
+ * and the text stays as the assistant left it.
+ * Return: 1 when the hook runs (the run is on the list), 0 when it does not.
+ */
+static int ai_hook_launch(ai_hook_run *run)
+{
+ char cmd[AI_HOOK_COMMAND_SIZE];
+ int built;
+
+ ai_hook_announce(run->pane, run->shown);
+ built = ai_hook_command(cmd, sizeof cmd, run->path);
+ if (built == AI_HOOK_COMMAND_TOO_LONG) {
+  ai_hook_report_command_too_long(run->pane, run->shown);
+  return 0;
+ }
+ if (built == AI_HOOK_PATH_TOO_LONG) {
+  ai_hook_report_too_long(run->pane, run->shown);
+  return 0;
+ }
+ run->capture = wpe_ai_capture_start_hook(cmd, e_ai_tool_timeout, ai_hook_run_done, run);
+ if (!run->capture) {
+  ai_hook_report_failure(run->pane, run->shown, AI_HOOK_NOT_STARTED_STATUS, AI_HOOK_NOT_STARTED_OUTPUT);
+  return 0;
+ }
+ run->next = g_ai_hooks;
+ g_ai_hooks = run;
+ return 1;
+}
+
+/**
+ * ai_hook_write_show - Show the open window what the agent's write became.
+ * @run: an after-write run, off the list; @formatted: 1 when the hook
+ * succeeded, so the disk holds its result.
+ *
+ * One undo step holds the write and the reformatting, so one Ctrl-U puts back
+ * the text from before the write and nothing typed before it.  A hook that
+ * failed or was stopped leaves the window showing the agent's text, never
+ * what a half-run formatter left on the disk.  A file that is not open, or
+ * was closed meanwhile, needs nothing.
+ */
+static void ai_hook_write_show(ai_hook_run *run, int formatted, const FENSTER *closing)
+{
+ FENSTER *w = wpe_ai_open_window(run->pane, run->path);
+ BUFFER *b;
+ int shown;
+
+ if (!w || w == closing) return;
+ b = e_window_text(w);
+ e_buffer_step_begin(b);
+ if (formatted || !run->snapshot)
+  shown = wpe_ai_reload_open_window(run->pane, run->path);
+ else
+  shown = wpe_ai_open_window_put_text(run->pane, run->path, run->snapshot);
+ e_buffer_step_end(b);
+ if (shown && run->pane != closing) ai_agent_report_undo_hint(run->pane, run->path);
+}
+
+/** ai_hook_copy_remove - Remove the temporary copy an accepted change's hook worked on. */
+static void ai_hook_copy_remove(const char *path)
+{
+ unlink(path);
+}
+
+/**
+ * ai_hook_accept_close - Let an accepted change's window go.
+ * @run: an after-accept run, off the list; @formatted: 1 when the hook
+ * succeeded, so its copy takes the accepted text's place; @closing: the
+ * window that is being freed, or NULL.
+ *
+ * The copy is removed either way; a failed or stopped hook changes nothing
+ * and the window keeps the accepted text.  The window is the user's again.
+ */
+static void ai_hook_accept_close(ai_hook_run *run, int formatted, const FENSTER *closing)
+{
+ FENSTER *w = run->locked;
+
+ if (formatted && w != closing
+     && wpe_ai_window_fold_file_into_last_step(w, run->path, &run->accepted) == WPE_AI_FOLD_REFUSED) {
+  ai_pane(run->pane, AI_HOOK_NOT_APPLIED_LINE, AI_ROLE_ERROR, 1);
+  wpe_ai_trace("edit hook result not applied on %s", run->shown);
+ }
+ ai_hook_copy_remove(run->path);
+ wpe_closed_reason_over(WPE_CLOSED_ASSISTANT);
+ if (w != closing) e_window_show_replaced_text(w);
+}
+
+/**
+ * ai_hook_run_done - The hook ended: take its result and let the window go.
+ * @result: its output, taken over; @status: its exit status; @timed_out,
+ * @ud: unused and the run.
+ *
+ * What the user sees: the "[hook] failed" line when the status is not 0, the
+ * window showing the reformatted text in one undo step, and, after an agent's
+ * write, the run going on with the model's result.
+ */
+static void ai_hook_run_done(char *result, int status, int timed_out, void *ud)
+{
+ ai_hook_run *run = ud;
+ int formatted = status == AI_HOOK_OK;
+
+ (void)timed_out;
+ run->capture = NULL;
+ ai_hook_unlink(run);
+ if (!formatted) ai_hook_report_failure(run->pane, run->shown, status, result);
+ free(result);
+ wpe_ai_trace("edit hook ran on %s status %d", run->shown, status);
+ if (run->kind == AI_HOOK_AFTER_ACCEPT) {
+  ai_hook_accept_close(run, formatted, NULL);
+  ai_hook_run_free(run);
+  return;
+ }
+ ai_hook_write_show(run, formatted, NULL);
+ result = run->result;
+ run->result = NULL;
+ ai_page_answer(run->op, result);
+ ai_hook_run_free(run);
+}
+
+/**
+ * ai_hook_stop - End a hook that is still running.
+ * @run: a run on the list; @closing: the window that is being freed, or NULL.
+ *
+ * Esc, a task that ends, a window that closes: the command is ended, its
+ * result never comes, the window shows the text the assistant left (without
+ * the hook's rewrite) and the pane says the hook was stopped.  Nothing is
+ * handed to a task: it is gone, or it is the one that ended.
+ */
+static void ai_hook_stop(ai_hook_run *run, const FENSTER *closing)
+{
+ int pane_open = run->pane != closing && e_window_is_open(run->cn, run->pane);
+
+ ai_hook_unlink(run);
+ wpe_ai_capture_cancel(run->capture);
+ run->capture = NULL;
+ wpe_ai_trace("edit hook stopped on %s", run->shown);
+ if (pane_open) ai_pane(run->pane, AI_HOOK_STOPPED_LINE, AI_ROLE_MACHINERY, 0);
+ if (run->kind == AI_HOOK_AFTER_ACCEPT)
+  ai_hook_accept_close(run, 0, closing);
+ else
+  ai_hook_write_show(run, 0, closing);
+ ai_hook_run_free(run);
+}
+
+/**
+ * ai_hook_drop_for_op - The task is ending: stop the hook it waits for.
+ * @op: the task being detached.
+ *
+ * Its write is on disk already; the open window is shown what the agent
+ * wrote and the model is told nothing, for the model is gone.
+ * Return: 1 when a hook was stopped.
+ */
+static int ai_hook_drop_for_op(struct ai_async_op *op)
+{
+ ai_hook_run *run = g_ai_hooks;
+
+ while (run && !(run->kind == AI_HOOK_AFTER_WRITE && run->op == op))
+  run = run->next;
+ if (!run) return 0;
+ ai_hook_stop(run, NULL);
+ return 1;
+}
+
+/**
+ * ai_hook_drop_for_window - A window is about to be freed.
+ * @closing: the window.
+ *
+ * A hook of an accepted change on it is stopped, and the window keeps the
+ * accepted text.  An agent's write hook whose pane is the window is stopped
+ * with its task (the file's window shows what the agent wrote); one whose
+ * file is the window only stops guarding it: the task goes on and finds the
+ * file closed.
+ */
+static void ai_hook_drop_for_window(FENSTER *closing)
+{
+ ai_hook_run *run, *next;
+ struct ai_async_op *op;
+
+ for (run = g_ai_hooks; run; run = next) {
+  next = run->next;
+  if (run->kind == AI_HOOK_AFTER_ACCEPT && run->locked == closing) {
+   ai_hook_stop(run, closing);
+  } else if (run->kind == AI_HOOK_AFTER_WRITE && run->pane == closing) {
+   op = run->op;
+   ai_hook_stop(run, closing);
+   ai_page_forget_for(op);
+  } else if (run->locked == closing) {
+   run->locked = NULL;
+  }
+ }
+}
+
+/**
+ * ai_hook_stop_window - Stop the hook that holds a window, if one does.
+ * @f: the window an accepted change is about to land in.
+ *
+ * A second accepted change cannot start while the first one's undo step is
+ * open: the first hook ends with its accepted text and the new change goes
+ * in its own step.
+ */
+static void ai_hook_stop_window(FENSTER *f)
+{
+ ai_hook_run *run;
+
+ for (run = g_ai_hooks; run; run = run->next)
+  if (run->locked == f && run->kind == AI_HOOK_AFTER_ACCEPT) {
+   ai_hook_stop(run, NULL);
+   return;
+  }
+}
+
+/**
+ * ai_hook_cancel_accepted - Esc: end the hooks of accepted changes.
+ *
+ * What the user gets: a hook that hangs on an accepted Edit is ended and the
+ * window is theirs again, with the accepted text in it.
+ */
+static void ai_hook_cancel_accepted(void)
+{
+ while (ai_hook_accept_pending()) {
+  ai_hook_run *run = g_ai_hooks;
+
+  while (run->kind != AI_HOOK_AFTER_ACCEPT)
+   run = run->next;
+  ai_hook_stop(run, NULL);
+ }
+}
+
+/**
+ * ai_hook_begin_write - Run the hook on a file the agent just wrote or patched.
+ * @op: the agent task; @f: the window the pane belongs to; @path: the file,
+ * as the agent named it; @result: what the model reads, malloc'd.
+ *
+ * The file is already on disk, so the hook works on it in place and the
+ * window showing it stays closed to keys until the hook is over.  A no-op
+ * without a hook.
+ * Return: 1 when the hook runs and took @result, 0 when the caller goes on.
+ */
+static int ai_hook_begin_write(struct ai_async_op *op, FENSTER *f, const char *path, char *result)
+{
+ ai_hook_run *run;
+
+ if (!ai_hook_configured()) return 0;
+ run = ai_hook_run_new(AI_HOOK_AFTER_WRITE, f, path, path);
+ if (!run) return 0;
+ run->op = op;
+ run->snapshot = wpe_ai_open_window_snapshot(f, path);
+ run->locked = wpe_ai_open_window(f, path);
+ run->result = result;
+ if (ai_hook_launch(run)) return 1;
+ run->result = NULL;
+ ai_hook_run_free(run);
+ return 0;
 }
 
 /**
  * ai_hook_after_accept - Run the hook on an accepted change, leaving disk alone.
- * @f: the window holding the accepted text.
+ * @f: the window holding the accepted text, its accept's undo step closed.
  *
  * An accepted Edit, completion or multi-file change lives in the buffer until
  * the user saves, and that holds with a hook set: the buffer's text goes to a
  * temporary copy beside the file, the hook runs on the copy, and the copy's
- * text replaces the buffer within the undo step the accept took, so one Ctrl-U
- * reverts both.  The copy is removed either way; a failed hook changes nothing.
+ * text takes the accepted text's place in the undo list, so one Ctrl-U
+ * reverts both.  The window refuses keys meanwhile.  The copy is removed
+ * either way; a failed hook changes nothing.
+ * Return: 1 when the hook runs, 0 when there is none to run.
  */
-static void ai_hook_after_accept(FENSTER *f)
+static int ai_hook_after_accept(FENSTER *f)
 {
  char tmp[WPE_PATH_SIZE], *shown;
- if (!ai_hook_configured()) return;
- if (!wpe_ai_window_hook_copy(f, tmp, sizeof tmp)) return;
+ ai_hook_run *run;
+
+ if (!ai_hook_configured()) return 0;
+ if (!wpe_ai_window_hook_copy(f, tmp, sizeof tmp)) return 0;
  shown = e_mkfilename(f->dirct, f->datnam);
- if (ai_hook_run_on_file(f, tmp, shown ? shown : tmp) == AI_HOOK_OK)
-  wpe_ai_window_take_file(f, tmp);
- unlink(tmp);
+ run = ai_hook_run_new(AI_HOOK_AFTER_ACCEPT, f, tmp, shown ? shown : tmp);
  free(shown);
+ if (run) {
+  run->locked = f;
+  wpe_ai_window_step_token(f, &run->accepted);
+  if (ai_hook_launch(run)) return 1;
+  ai_hook_run_free(run);
+ }
+ ai_hook_copy_remove(tmp);
+ return 0;
 }
 
 /* ======================= Edit mode ====================================== */
@@ -6504,16 +6843,22 @@ static void ai_hook_after_accept(FENSTER *f)
  * exactly like a code action, and the lines the change left alone keep their
  * breakpoints, block and colours.  With a post-edit hook set, its
  * reformatting lands inside that same step and the file on disk stays as it
- * was until the user saves.  The step is opened here, so it holds the change
- * and the hook's rewrite and nothing the user did before them.
+ * was until the user saves.  The step holds the change and nothing the user
+ * did before it, and the hook's rewrite takes its place in the undo list
+ * when the hook is done.  The hook runs on the loop: the accepted text is on
+ * screen at once, the window refuses keys until the hook's result is in, and
+ * Esc ends the hook.  The callers do not wait for it.
  */
 static void e_ai_apply_text(FENSTER *f, const char *newtext)
 {
- e_buffer_step_begin(e_window_text(f));
- if (e_eol_replace_all(e_window_text(f), newtext, E_BUFFER_STEP_NEW, E_EOL_ROWS) == E_BUFFER_NOMEM)
-  wpe_buffer_say_nomem(e_window_text(f), "the new text");
+ BUFFER *b = e_window_text(f);
+
+ ai_hook_stop_window(f);
+ e_buffer_step_begin(b);
+ if (e_eol_replace_all(b, newtext, E_BUFFER_STEP_NEW, E_EOL_ROWS) == E_BUFFER_NOMEM)
+  wpe_buffer_say_nomem(b, "the new text");
+ e_buffer_step_end(b);
  ai_hook_after_accept(f);
- e_buffer_step_end(e_window_text(f));
  e_window_show_replaced_text(f);
 }
 
@@ -8870,14 +9215,29 @@ static int ai_op_splices_its_window(const ai_async_op *op)
  * What the user gains: the text an Edit or a Complete is about to splice back
  * is still the text that was sent, so the change lands where it was meant to
  * and the review shows the model's work only -- never a hunk that undoes what
- * was typed during the wait.  Every other window stays fully editable.
+ * was typed during the wait.  A window an edit hook is rewriting is closed
+ * the same way, whatever task is running, so the hook's result cannot land
+ * over text typed meanwhile.  Every other window stays fully editable.
  */
 int wpe_ai_window_locked(const FENSTER *f)
 {
  ai_async_op *op = g_ai_op;
+ if (f && ai_hook_window_pending(f))
+  return 1;
  if (!op || !f || op->f != f)
   return 0;
  return ai_op_splices_its_window(op);
+}
+
+/**
+ * wpe_ai_cancellable - Is there an assistant activity Esc can end?
+ *
+ * A running task, or the edit hook of an accepted change: Esc then frees the
+ * window the hook holds, with the accepted text in it.
+ */
+int wpe_ai_cancellable(void)
+{
+ return g_ai_op != NULL || ai_hook_accept_pending();
 }
 
 /**
@@ -9474,7 +9834,10 @@ void wpe_ai_cancel(void)
  int alive;
  const char *kind;
  ai_queue_clear();                    /* a cancel discards any queued follow-up */
- if (!op) return;
+ if (!op) {
+  ai_hook_cancel_accepted();         /* no task: the hook of an accepted change */
+  return;
+ }
  f = op->f;
  kind = op->kind ? op->kind : "task";
  alive = e_window_is_open(op->cn, f);
@@ -14448,29 +14811,36 @@ static void ai_agent_report_undo_hint(FENSTER *f, const char *path)
 
 /**
  * ai_agent_show_written - Bring a written file into its window as one change.
- * @f: the window the pane belongs to; @path: the file, as the agent named it.
+ * @op: the agent task; @f: the window the pane belongs to; @path: the file,
+ * as the agent named it; @result: what the model reads, malloc'd.
  *
- * The open window reloads as one undo step, the post-edit hook (if any)
- * reformats inside that same step, and the pane says what Ctrl-U will do, so
- * a write and its reformatting read as one change the user can take back with
- * one key, and that key takes back nothing the user typed before the write.
- * A file that is not open is only written and run through the hook.
+ * With no hook the open window reloads as one undo step and the pane says
+ * what Ctrl-U will do, so a write reads as one change the user can take back
+ * with one key, and that key takes back nothing the user typed before the
+ * write.  With a post-edit hook the hook runs on the loop first, the editor
+ * takes keys meanwhile, and the reload, the reformatting and the hint come
+ * from its continuation in the same one step; the model's result is held
+ * until then.  A file that is not open is only written and run through the
+ * hook.
+ * Return: 1 when the hook runs and took @result (the step waits), 0 when
+ * the file is shown and the caller answers the model.
  */
-static void ai_agent_show_written(FENSTER *f, const char *path)
+static int ai_agent_show_written(ai_async_op *op, FENSTER *f, const char *path, char *result)
 {
- BUFFER *b = wpe_ai_open_window_buffer(f, path);
+ FENSTER *w;
+ BUFFER *b;
  int shown;
 
- if (b == NULL)
- {
-  ai_run_edit_hook(f, path);
-  return;
- }
+ if (ai_hook_begin_write(op, f, path, result))
+  return 1;
+ w = wpe_ai_open_window(f, path);
+ if (w == NULL) return 0;
+ b = e_window_text(w);
  e_buffer_step_begin(b);
  shown = wpe_ai_reload_open_window(f, path);
- ai_run_edit_hook(f, path);
  e_buffer_step_end(b);
  if (shown) ai_agent_report_undo_hint(f, path);
+ return 0;
 }
 
 /**
@@ -14966,17 +15336,21 @@ static int ai_agent_write_asking(FENSTER *f, const char *path, const char *real,
  * (ai_agent_judge_look), never on the model's name a second time.  A file
  * with several names asks at every dial (ai_agent_decide_write), and a file
  * replaced under an open window asks as Save does (ai_agent_write_asking).
- * Returns a malloc'd TOOL RESULT.
+ * @waits: set to 1 when the post-edit hook runs on the loop and holds the
+ * result, 0 otherwise.
+ * Returns a malloc'd TOOL RESULT, NULL when *@waits is 1 (the hook's
+ * continuation hands the model its result).
  */
 static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char *path,
-                                   const char *content)
+                                   const char *content, int *waits)
 {
  FENSTER *f = op->f;
- char real[WPE_PATH_RESOLVED_MAX], sentence[WPE_WRITE_SENTENCE_MAX];
+ char real[WPE_PATH_RESOLVED_MAX], sentence[WPE_WRITE_SENTENCE_MAX], *result;
  WpeWriteExpect look;
  WpeWriteOutcome o;
  int where, allow, looked, look_err, put, replaced, refused, boxed;
  WpeAiWindowFile window = WPE_AI_WINDOW_FILE_UNCHANGED;
+ *waits = 0;
  if (!content) return strdup("(no content)");
  ai_agent_ensure_checkpoint(op);
  looked = wpe_path_look_write(path, real, sizeof real, &look);
@@ -15004,9 +15378,11 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
   return ai_agent_report_write_failed(f, path, sentence);
  }
  ai_linked_yes_refresh(op, &look, &o.written);
- ai_agent_show_written(f, path);
+ result = ai_agent_written_result(f, &o);
  if (where == WPE_SCOPE_OUTSIDE) ai_agent_report_outside(f, path);
- return ai_agent_written_result(f, &o);
+ *waits = ai_agent_show_written(op, f, path, result);
+ if (*waits) return NULL;
+ return result;
 }
 
 /**
@@ -15739,6 +16115,11 @@ static void ai_page_forget(void)
  */
 static void ai_page_drop_for(ai_async_op *op)
 {
+ if (ai_hook_drop_for_op(op)) {
+  if (g_ai_page.op == op)
+   ai_page_forget();
+  return;
+ }
  if (g_ai_page.op != op)
   return;
  if (!g_ai_page.fetch && !g_ai_page.capture)
@@ -15864,6 +16245,41 @@ static char *ai_result_with_git_hint(ai_async_op *op, char *result, int status, 
   ai_pane(op->f, line, AI_ROLE_ERROR, 0);
  wpe_ai_trace("agent git refusal: %s", line);
  return ai_result_end_with(result, strdup(line));
+}
+
+/**
+ * ai_page_forget_for - The task's wait is over without an answer: drop what
+ * was kept for it.
+ * @op: the task; nothing is dropped when another task owns the page.
+ */
+static void ai_page_forget_for(ai_async_op *op)
+{
+ if (g_ai_page.op == op)
+  ai_page_forget();
+}
+
+/**
+ * ai_page_answer - A tool step that waited has its result: go on with the task.
+ * @op: the task the step belongs to; @result: what the model reads, taken over.
+ *
+ * Used by the edit hook after an agent's write, which waits on the loop like a
+ * command but is not one of the page owner's commands.  A task that is no
+ * longer the page's owner is gone, and the result is dropped.
+ */
+static void ai_page_answer(ai_async_op *op, char *result)
+{
+ ai_page_done_fn done = g_ai_page.done;
+ char *tool = g_ai_page.tool, *arg = g_ai_page.arg;
+
+ if (g_ai_page.op != op || !done) {
+  free(result);
+  return;
+ }
+ g_ai_page.tool = g_ai_page.arg = NULL;
+ ai_page_forget();
+ done(op, result, tool, arg);
+ free(tool);
+ free(arg);
 }
 
 /**
@@ -16493,15 +16909,20 @@ static void ai_agent_show_tool(FENSTER *f, const char *tool, const char *arg)
  * ai_agent_tool_write_file - Put the body of a write_file request through the write review.
  * @op: the running agent task; @path: the file; @firstnl: the newline that
  * ends the TOOL line, NULL when the request has no body.
- * Return: the malloc'd result the model reads.
+ * @text: receives the malloc'd result when the step answered at once.
+ * Return: AI_STEP_WAITS while the post-edit hook runs on the loop, else
+ * AI_STEP_RESULT.
  */
-static char *ai_agent_tool_write_file(ai_async_op *op, const char *path, const char *firstnl)
+static enum ai_tool_step ai_agent_tool_write_file(ai_async_op *op, const char *path,
+                                                  const char *firstnl, char **text)
 {
  char *content = NULL, *result;
+ int waits;
  if (firstnl) content = ai_tool_body_content(firstnl);   /* final newline included */
- result = ai_agent_commit_write(op, AI_TOOL_WRITE_FILE, path, content);
+ result = ai_agent_commit_write(op, AI_TOOL_WRITE_FILE, path, content, &waits);
  free(content);
- return result;
+ if (waits) return ai_step_waits(text);
+ return ai_step_result(text, result);
 }
 
 /**
@@ -16518,25 +16939,30 @@ static char *ai_agent_tool_write_file(ai_async_op *op, const char *path, const c
  * goes through the scope gate first (ai_scope_read_gate), at every dial, so
  * the model never learns whether an outside file exists, or what it holds,
  * before the user was asked.  The write review follows as for write_file.
- * Return: the malloc'd result the model reads.
+ * @text: receives the malloc'd result when the step answered at once.
+ * Return: AI_STEP_WAITS while the post-edit hook runs on the loop, else
+ * AI_STEP_RESULT.
  */
-static char *ai_agent_apply_patch(ai_async_op *op, const char *path, const char *firstnl)
+static enum ai_tool_step ai_agent_apply_patch(ai_async_op *op, const char *path,
+                                              const char *firstnl, char **text)
 {
  char *old, *newc = NULL, *result, perr[AI_PATCH_ERR_MAX], real[WPE_PATH_SIZE];
  WpeReadOutcome o;
+ int waits = 0;
  const char *place = ai_read_place(path, real, sizeof real);
- if (!ai_scope_read_gate(op->f, AI_TOOL_APPLY_PATCH, place, &result)) return result;
+ if (!ai_scope_read_gate(op->f, AI_TOOL_APPLY_PATCH, place, &result)) return ai_step_result(text, result);
  wpe_ai_test_swap_at(AI_TEST_SWAP_AFTER_READ_GATE);
- if (place == path) return strdup(AI_PATCH_NO_FILE_RESULT);
- if (!ai_read_place_unmoved(op->f, real)) return strdup(AI_TOOL_READ_MOVED_RESULT);
+ if (place == path) return ai_step_result(text, strdup(AI_PATCH_NO_FILE_RESULT));
+ if (!ai_read_place_unmoved(op->f, real)) return ai_step_result(text, strdup(AI_TOOL_READ_MOVED_RESULT));
  old = wpe_path_read_judged(real, WPE_AI_BEFORE_IMAGE_MAX, WPE_READ_WHOLE_OR_REFUSE, NULL, &o);
- if (!old) return ai_read_refusal_result(real, &o, AI_PATCH_NO_FILE_RESULT);
+ if (!old) return ai_step_result(text, ai_read_refusal_result(real, &o, AI_PATCH_NO_FILE_RESULT));
  if (!firstnl) result = strdup(AI_PATCH_NO_BLOCKS_RESULT);
  else if (!ai_apply_search_replace(old, firstnl + 1, &newc, perr, sizeof perr)) result = ai_tool_error_alloc(perr);
- else result = ai_agent_commit_write(op, AI_TOOL_APPLY_PATCH, path, newc);
+ else result = ai_agent_commit_write(op, AI_TOOL_APPLY_PATCH, path, newc, &waits);
  free(old);
  free(newc);
- return result;
+ if (waits) return ai_step_waits(text);
+ return ai_step_result(text, result);
 }
 
 /**
@@ -16586,10 +17012,8 @@ static enum ai_tool_step ai_agent_run_tool(ai_async_op *op, const char *tool, co
  if (!strcmp(tool, AI_TOOL_RUN_COMMAND)) return ai_agent_tool_run_command(f, arg, text);
  if (!strcmp(tool, AI_TOOL_WEB_FETCH)) return ai_agent_tool_web_fetch(f, arg, text);
  if (!strcmp(tool, AI_TOOL_WEB_SEARCH)) return ai_agent_tool_web_search(f, arg, text);
- if (!strcmp(tool, AI_TOOL_WRITE_FILE))
-  return ai_step_result(text, ai_agent_tool_write_file(op, arg, firstnl));
- if (!strcmp(tool, AI_TOOL_APPLY_PATCH))
-  return ai_step_result(text, ai_agent_apply_patch(op, arg, firstnl));
+ if (!strcmp(tool, AI_TOOL_WRITE_FILE)) return ai_agent_tool_write_file(op, arg, firstnl, text);
+ if (!strcmp(tool, AI_TOOL_APPLY_PATCH)) return ai_agent_apply_patch(op, arg, firstnl, text);
  if (!strcmp(tool, AI_TOOL_PLAN)) return ai_step_result(text, ai_agent_tool_plan(f, firstnl));
  if (!strcmp(tool, AI_TOOL_STEP_DONE)) return ai_step_result(text, ai_agent_tool_step_done(f, arg));
  return ai_step_result(text, strdup(AI_TOOL_UNKNOWN_RESULT));
@@ -19110,6 +19534,7 @@ static void ai_host_drop_for_window(FENSTER *closing)
  */
 void wpe_ai_window_closing(FENSTER *closing)
 {
+ ai_hook_drop_for_window(closing);
  ai_queue_drop_for_window(closing);
  ai_op_drop_for_window(closing);
  ai_chat_drop_for_window(closing);
