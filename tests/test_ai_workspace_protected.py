@@ -473,3 +473,86 @@ def test_a_hosted_write_to_a_git_hook_asks_under_auto(tmp_path):
     assert PROTECTED_WORD in screens[0], screens[0]
     assert '"behavior":"deny"' in resp.replace(" ", ""), resp
     assert "host write protected Write %s -> deny" % path in trace, trace
+
+
+OWN_PLACE_WORD = ("writes into the editor's own folders (its sessions, checkpoints, "
+                  "run records and approved commands)")
+
+
+WIDE_COLS = 200   # wide enough that the box shows the reason on one row, unwrapped
+
+
+STATE_STORE_REL = ".local/state/xwpe/start-commands"   # the store of the user's yes answers to a project's programs
+STATE_STORE_TEXT = "yes\tk\t/x\tcmd\n"
+
+
+def _agent_write_state_store(tmp_path, with_git, force):
+    """Under auto, with HOME (so the editor's state folder) inside the workspace,
+    have the agent write the store of approved start commands and answer `n`.
+
+    @with_git: the workspace is a repository, so the checkpoint is git's list.
+    @force: the value of XWPE_AI_CONTAIN_FORCE, or None for the host's own
+    containment.  Returns (the box screen or "", the store's path, the trace).
+    """
+    ws = tmp_path / "ws"
+    if with_git:
+        _real_repo(ws)
+        (ws / "t.c").write_text(SEED)       # a commit, or the checkpoint takes no git mode
+        subprocess.run(["git", "-C", str(ws), "-c", "user.name=t", "-c", "user.email=t@t",
+                        "-c", "commit.gpgsign=false", "add", "t.c"], check=True,
+                       env=_git_env(ws.parent / "home"), stdout=subprocess.DEVNULL)
+        subprocess.run(["git", "-C", str(ws), "-c", "user.name=t", "-c", "user.email=t@t",
+                        "-c", "commit.gpgsign=false", "commit", "-qm", "seed"], check=True,
+                       env=_git_env(ws.parent / "home"), stdout=subprocess.DEVNULL)
+    ws.mkdir(parents=True, exist_ok=True)
+    target = ws / STATE_STORE_REL
+    target.parent.mkdir(parents=True, exist_ok=True)
+    reply = "TOOL write_file %s\n%s@@END@@TURN@@DONE wrote it" % (target, STATE_STORE_TEXT)
+    env = _env(tmp_path, reply, "auto")
+    env["HOME"] = str(ws)
+    if force:
+        env["XWPE_AI_CONTAIN_FORCE"] = force
+    with WpeSession(str(ws), SEED, env_extra=env, cols=WIDE_COLS) as s:
+        s.key(ALT.AI); s.key("g")
+        s.key("write the store"); s.key("\r", delay=1.0)
+        boxed = _wait_for(s, " Write ", timeout=8)
+        box = "\n".join(s.display()) if boxed else ""
+        if boxed:
+            s.key("n", delay=0.8)
+        s._drain(1.5)
+        txt = _wait_run_done(tmp_path)
+    return box, target, txt
+
+
+# @scenario SC-ai-agent-105
+@pytest.mark.parametrize("force", [None, "none"], ids=["contained", "uncontained"])
+@pytest.mark.parametrize("with_git", [True, False], ids=["git", "snapshot"])
+def test_under_auto_a_write_to_the_editors_store_of_approved_commands_asks(tmp_path, with_git, force):
+    """The store of the user's yes answers to a project's programs lies in the
+    editor's state folder.  When that folder is inside the workspace, a write of
+    it under auto asks and says why, in a git workspace and in a plain one, with
+    or without the sandbox: an assistant cannot approve a program for itself."""
+    box, target, txt = _agent_write_state_store(tmp_path, with_git, force)
+    assert " Write " in box, "no write box under auto for the store of approved commands:\n%s\n%s" % (box, txt)
+    assert OWN_PLACE_WORD in box, "the box does not say why it asks:\n" + box
+    assert PROTECTED_WORD not in box, "the box gives the reason of a file that runs code:\n" + box
+    assert "agent write own place %s" % target in txt, txt
+    assert not target.exists(), "a refused write to the store landed"
+
+
+# @scenario SC-ai-agent-106
+@needs_host
+def test_a_hosted_write_to_the_editors_store_of_approved_commands_asks_under_auto(tmp_path):
+    """The hosted engine's Write of the store asks too, with the reason of the
+    editor's own folders, and the answer `n` is denied."""
+    tree = ScopeTree(tmp_path)
+    store = tree.ws / STATE_STORE_REL
+    store.parent.mkdir(parents=True, exist_ok=True)
+    screens, screen, resp, trace = _host_perm(
+        tree, "Write", '{"file_path": %r}' % str(store), "auto", ["n"], cols=WIDE_COLS)
+    assert screens and " Write " in screens[0], \
+        "no write box for a hosted Write of the store under auto:\n" + screen
+    assert OWN_PLACE_WORD in screens[0], screens[0]
+    assert PROTECTED_WORD not in screens[0], screens[0]
+    assert '"behavior":"deny"' in resp.replace(" ", ""), resp
+    assert "host write own place Write %s -> deny" % store in trace, trace

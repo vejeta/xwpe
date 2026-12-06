@@ -649,7 +649,12 @@ project that leads out counts as outside) and judges where a path really lands:
   `! changes how git, the editor or the engine runs code: <path>`, and `n`
   leaves the file as it was. The hosted engine's writes there ask the same way,
   and the Multi-file dialog marks such a file with the same words. Reading them
-  asks nothing.
+  asks nothing. A write into the editor's own state or run folder, when the
+  workspace holds it (a home folder inside the project), asks under `edits`
+  and `auto`, in a run that took a checkpoint (the folders are named with it),
+  with the reason `! writes into the editor's own folders (its sessions,
+  checkpoints, run records and approved commands): <path>`. Under `ask` every
+  write is asked with its diff and path, and the box has no reason row.
 - `read_file`, `read_files`, `read_result`, `list_dir`, `grep`, `grep_in`
   and `glob` run unasked inside the workspace, below your own
   `System-Include-Path` directories (only a value set before you started in

@@ -24,6 +24,14 @@
                          (XWPE_X_DUMP, XWPE_WL_DUMP, XWPE_WL_UIDUMP) are not
                          in this list: the GUI harness keeps them outside
                          the workspace.
+     the places          the folders the editor keeps its own files in (its
+                         state folder and its run folder), named by
+                         wpe_own_place and kept by the path each resolved to
+                         when the run began.  The folder and everything below
+                         it is hidden, only while the name holds a folder.
+                         The user's configuration folder is not one: its
+                         files are the user's own text and a change of them
+                         is a row.
    The hook and held names are hidden only by the exact path the editor wrote them at
    (wpe_own_made): a file the run made under such a name is a normal row.
    Every other dot path (.envrc, a workflow, a hook folder) is a file the run
@@ -52,6 +60,35 @@
  */
 void wpe_own_begin(const char *workspace);
 
+/* The most places one run keeps.  The review names two kinds today (the
+   state folder and the run folder); the rest is room, not a promise. */
+#define WPE_OWN_PLACES_MAX 4
+
+/**
+ * wpe_own_place - Note a folder the editor keeps its own files in.
+ * @folder: the folder as its owner judged it (absolute).
+ *
+ * What the user gets: the saved conversations, the checkpoint's copies, the
+ * records of running commands and the run folder are never listed as a change
+ * of the run, even when the workspace holds their folder.  The folder is
+ * resolved now and kept for the run: what the run later puts at that name (a
+ * link, a file, another folder) is a row like any other.  A folder that is
+ * not there now is not kept: the review then shows more, never less.  At
+ * most WPE_OWN_PLACES_MAX are kept; wpe_own_begin forgets them.
+ */
+void wpe_own_place(const char *folder);
+
+/**
+ * wpe_own_place_holds - Does this resolved path lie in a kept place?
+ * @rpath: where a write would really land, links followed.
+ * Return: 1 when @rpath is a kept place or lies below one.
+ *
+ * What the user gets: the files the editor trusts inside its own folders (the
+ * approved start commands among them) are never written by the assistant
+ * unasked, because the review no longer shows a change there.
+ */
+int wpe_own_place_holds(const char *rpath);
+
 /**
  * wpe_own_made - Note a path the editor itself made.
  * @path: the absolute path of the name, as the editor wrote it.
@@ -66,7 +103,8 @@ void wpe_own_made(const char *path);
  * wpe_own_is_hidden - Is this name, in this folder, one the editor made?
  * @dir: the folder as the walk spells it; @name: the name in it.
  * Return: 1 for the git folder at the recorded repository root and for a
- * path the editor noted with wpe_own_made, and for the plain file (or
+ * path the editor noted with wpe_own_made, for a folder noted with
+ * wpe_own_place (while the name still holds a folder), and for the plain file (or
  * nothing yet) at a trace variable's target as it resolved at
  * wpe_own_begin; 0 for everything else, a folder, link or hard link at a
  * trace name included.
@@ -79,6 +117,19 @@ int wpe_own_is_hidden(const char *dir, const char *name);
  * Return: 1 when some component, in its folder, is hidden.
  */
 int wpe_own_path_passes(const char *root, const char *rel);
+
+/**
+ * wpe_own_listed_passes - Does a name a tool listed lie below a name the editor made?
+ * @root: the folder the tool listed; @path: the listed name, spelled the same way.
+ * @whole: 1 to ask about every component, @path's last name included (a
+ * folder about to be entered); 0 to ask about the folders above it (a file,
+ * whose own name wpe_own_is_hidden answers).
+ * Return: 1 when a component below @root is hidden; 0 for a name outside @root.
+ *
+ * What the user gets: what the editor keeps in its own folders is never
+ * recorded as a change of the run, even when a tool such as git lists it.
+ */
+int wpe_own_listed_passes(const char *root, const char *path, int whole);
 
 /**
  * wpe_own_is_dot_entry - Is this name a "." or ".." directory entry?

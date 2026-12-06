@@ -789,8 +789,8 @@ static void ws_say_sentences(FENSTER *f)
 /**
  * ws_new_record - Make the record of a checkpoint.
  *
- * The walk's bound, its trace and its test seam are the editor's; the folder
- * the walks leave out is named before each walk (ws_leave_state_folder_out).
+ * The walk's bound, its trace and its test seam are the editor's.  The
+ * editor's own folders are the owner's (ws_name_own_places), not the record's.
  */
 static WpeCkRecord *ws_new_record(void)
 {
@@ -803,24 +803,37 @@ static WpeCkRecord *ws_new_record(void)
 }
 
 /**
- * ws_leave_state_folder_out - Tell the record which folder is the editor's own bookkeeping.
+ * ws_name_own_place - Tell the owner of the editor's own names about one folder of the editor's.
+ * @kind: which folder; @how: WPE_OWN_MAKE to make it when missing, WPE_OWN_LOOK to leave it.
  *
- * What the user gets: the session files and the checkpoint's copies the editor
- * writes in its state folder are never listed as the run's changes, even when
- * the workspace holds that folder.  The folder is looked at, never made: a walk
- * leaves nothing behind.  It is resolved, so "state/", "state//" and a path
- * through a link all name the one folder; one that is not there cannot be met
- * by the walk.
+ * A folder the editor cannot name (no home, a refusal) is not a place: the
+ * review then shows more, never less.
  */
-static void ws_leave_state_folder_out(void)
+static void ws_name_own_place(WpeOwnKind kind, WpeOwnHow how)
 {
- char real[WPE_PATH_SIZE];
  WpeOwnDir own;
  WpeWriteOutcome o;
- if (wpe_own_dir(WPE_OWN_STATE, NULL, WPE_OWN_LOOK, &own, &o) == 0 && realpath(own.path, real))
-  wpe_ckrec_set_skip(ck_rec, real);
- else
-  wpe_ckrec_set_skip(ck_rec, NULL);
+
+ if (wpe_own_dir(kind, NULL, how, &own, &o) == 0) wpe_own_place(own.path);
+}
+
+/**
+ * ws_name_own_places - Name the folders the editor keeps its own files in, once per run.
+ *
+ * What the user gets: the session files, the checkpoint's copies, the records
+ * of running commands and the run folder are never listed as the run's
+ * changes, in a git workspace or a plain one, contained or not, even when the
+ * workspace holds those folders (a HOME or a TMPDIR inside it).  The state
+ * folder is made now when missing, because the checkpoint puts its copies
+ * there; the run folder is made when the editor starts and only looked at.
+ * The configuration folder is not named: its files are the user's own text,
+ * and a change of them is a row.  Called straight after wpe_own_begin, before
+ * either side of the record is filled.
+ */
+static void ws_name_own_places(void)
+{
+ ws_name_own_place(WPE_OWN_STATE, WPE_OWN_MAKE);
+ ws_name_own_place(WPE_OWN_RUN, WPE_OWN_LOOK);
 }
 
 /**
@@ -842,7 +855,6 @@ static void ws_record_side(WpeCkSide side)
    return;
   }
  }
- ws_leave_state_folder_out();
  for (k = 0; k < ck_dirs_n; k++) wpe_ckrec_walk(ck_rec, side, ck_dirs[k]);
 }
 
@@ -1787,6 +1799,7 @@ int wpe_ai_checkpoint_create(FENSTER *f, char **scope, int nscope)
  }
  ws_strip_slash(ck_dir);
  wpe_own_begin(ck_dir);            /* the names the editor makes in this run are its own; a repository's .git only at this root */
+ ws_name_own_places();             /* and the folders it keeps its files in, wherever they lie */
  wpe_contain_root_set(ck_dir);     /* the sandboxed git works in this folder too */
  free(root);
  if (ws_record_root() != 0) return -1;
@@ -3200,6 +3213,26 @@ static int ws_protect_start_folder(int where, int access, const char *rpath)
  return where;
 }
 
+/**
+ * ws_protect_own_places - Mark a write inside the workspace that lands in a folder of the editor's own.
+ * @where: the scope's answer; @access: the access judged; @rpath: where the
+ * write really lands, or an empty string when it could not be told.
+ *
+ * The state folder holds the store of the user's yes answers to the programs
+ * a project names, and the sessions; the review does not list a change in
+ * these folders.  When the workspace holds them (a HOME inside it), a write
+ * there that nobody asked about would be neither asked nor shown, so under
+ * auto the assistant could approve a program for itself.  It asks instead.
+ * The places are named with the checkpoint, so this holds in a run that took one.
+ * Return: WPE_SCOPE_OWN_PLACE for such a write, else @where unchanged.
+ */
+static int ws_protect_own_places(int where, int access, const char *rpath)
+{
+ if (access != WPE_SCOPE_WRITE || where != WPE_SCOPE_INSIDE || !rpath[0]) return where;
+ if (wpe_own_place_holds(rpath)) return WPE_SCOPE_OWN_PLACE;
+ return where;
+}
+
 static int ws_ask_git_about_write(const char *rroot, const char *rpath);
 
 /**
@@ -3224,7 +3257,9 @@ static int ws_ask_git_about_write(const char *rroot, const char *rpath);
  * WPE_SCOPE_PROTECTED for a write inside the workspace to a file that
  * changes how git, the editor or the engine runs code, the user's own config
  * folder (ws_protect_user_config) and the protected files of the folder the
- * editor was started in (ws_protect_start_folder) included.  A path
+ * editor was started in (ws_protect_start_folder) included, and
+ * WPE_SCOPE_OWN_PLACE for a write into the editor's own state and run folders
+ * (ws_protect_own_places, in a run that took a checkpoint).  A path
  * that cannot be made absolute (too long, no working directory) is outside:
  * the tool would still be attempted, so the safe answer is to ask.  With no
  * root, or the root "/", nothing is outside.
@@ -3249,6 +3284,7 @@ int wpe_ai_scope_judge(FENSTER *f, const char *path, int access, char *real, siz
                             resolved, sizeof resolved);
  wpe_ai_free_list(grants, ngrants);
  where = ws_protect_user_config(where, access, resolved);
+ where = ws_protect_own_places(where, access, resolved);
  where = ws_protect_start_folder(where, access, resolved);
  lexical = ws_absolute_path(path, lexbuf, sizeof lexbuf);
  if (real && sz && resolved[0] && lexical && strcmp(resolved, lexical) != 0)
@@ -8566,12 +8602,18 @@ static void ws_hash_visit_attributes(const char *path, void *data)
   wpe_runhash_note(x->h, path, WPE_RUNHASH_STEERS);
 }
 
-/** ws_hash_visit_marked - Note a file git ignores when a tool of yours runs it (the table, or a place git runs). */
+/**
+ * ws_hash_visit_marked - Note a file git ignores when a tool of yours runs it (the table, or a place git runs).
+ *
+ * A file below a name the editor made (its own state folder in the workspace,
+ * say) is never noted: it would reach the review as a row of the run.
+ */
 static void ws_hash_visit_marked(const char *path, void *data)
 {
  WsHashCtx *x = data;
  const char *rel = ws_path_under_root(path, ck_dir);
 
+ if (wpe_own_listed_passes(ck_dir, path, 1)) return;
  if (wpe_runmark_by_name(rel) || wpe_gitfacts_mark(x->facts, path))
   wpe_runhash_note(x->h, path, WPE_RUNHASH_MARKED);
 }

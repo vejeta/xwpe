@@ -38,6 +38,18 @@ static char  own_repo_root[OWN_PATH_ROOM];
 static char *own_made[OWN_MADE_MAX];
 static int   own_nmade;
 
+/* The folders of the editor's own the run keeps (state, run), resolved when
+   the run began.  Four is room for the kinds the review names (two today). */
+static char own_place[WPE_OWN_PLACES_MAX][OWN_PATH_ROOM];
+static int  own_nplaces;
+
+/** own_last_name - The last component of a path ("" for a path with none). */
+static const char *own_last_name(const char *path)
+{
+ const char *slash = strrchr(path, '/');
+ return slash ? slash + 1 : path;
+}
+
 /** own_has_prefix - Does @name start with @prefix? */
 static int own_has_prefix(const char *name, const char *prefix)
 {
@@ -95,6 +107,7 @@ static void own_note_traces(void);
 void wpe_own_begin(const char *workspace)
 {
  own_forget_made();
+ own_nplaces = 0;
  own_note_traces();
  own_repo_root[0] = '\0';
  if (!workspace || !workspace[0] || !own_workspace_has_git(workspace)) return;
@@ -116,6 +129,51 @@ void wpe_own_made(const char *path)
  if (own_resolved_name(dir, slash + 1, full, sizeof full) != 0) return;
  own_made[own_nmade] = strdup(full);
  if (own_made[own_nmade]) own_nmade++;
+}
+
+/** wpe_own_place - See we_ai_ownnames.h. */
+void wpe_own_place(const char *folder)
+{
+ char real[OWN_PATH_ROOM];
+ struct stat st;
+ int i;
+
+ if (!folder || !folder[0] || own_nplaces >= WPE_OWN_PLACES_MAX) return;
+ if (!realpath(folder, real) || stat(real, &st) != 0 || !S_ISDIR(st.st_mode)) return;
+ if (strlen(real) <= 1) return;             /* the root of the file system is no place of ours */
+ for (i = 0; i < own_nplaces; i++)
+  if (strcmp(own_place[i], real) == 0) return;
+ if (wpe_path_copy(own_place[own_nplaces], sizeof own_place[own_nplaces], real) == 0) own_nplaces++;
+}
+
+/** own_is_place - Is this name, in this folder, a kept place that is still a folder? */
+static int own_is_place(const char *dir, const char *name)
+{
+ char full[OWN_PATH_ROOM];
+ struct stat st;
+ int i, same_name = 0;
+
+ for (i = 0; i < own_nplaces && !same_name; i++)
+  same_name = strcmp(own_last_name(own_place[i]), name) == 0;
+ if (!same_name || own_resolved_name(dir, name, full, sizeof full) != 0) return 0;
+ for (i = 0; i < own_nplaces; i++)
+  if (strcmp(own_place[i], full) == 0)
+   return lstat(full, &st) == 0 && S_ISDIR(st.st_mode);
+ return 0;
+}
+
+/** wpe_own_place_holds - See we_ai_ownnames.h. */
+int wpe_own_place_holds(const char *rpath)
+{
+ int i;
+
+ if (!rpath || !rpath[0]) return 0;
+ for (i = 0; i < own_nplaces; i++) {
+  size_t pl = strlen(own_place[i]);
+
+  if (strncmp(rpath, own_place[i], pl) == 0 && (rpath[pl] == '/' || rpath[pl] == '\0')) return 1;
+ }
+ return 0;
 }
 
 /** own_is_made - Did the editor note exactly this path? */
@@ -203,8 +261,13 @@ static int own_is_trace_target(const char *dir, const char *name)
 {
  char want[OWN_PATH_ROOM];
  size_t i;
+ int same_name = 0;
 
- if (own_resolved_name(dir, name, want, sizeof want) != 0) return 0;
+ /* The cost guard: a name is resolved (a realpath) only when it is the last
+    name of a kept trace file, so a run with no trace set pays nothing. */
+ for (i = 0; i < OWN_TRACE_COUNT && !same_name; i++)
+  same_name = own_trace_path[i][0] && strcmp(own_last_name(own_trace_path[i]), name) == 0;
+ if (!same_name || own_resolved_name(dir, name, want, sizeof want) != 0) return 0;
  for (i = 0; i < OWN_TRACE_COUNT; i++)
   if (own_trace_path[i][0] && strcmp(own_trace_path[i], want) == 0)
    return own_is_plain_trace_file(want);
@@ -215,12 +278,17 @@ static int own_is_trace_target(const char *dir, const char *name)
 int wpe_own_is_hidden(const char *dir, const char *name)
 {
  if (own_is_repo_git(dir, name)) return 1;
+ if (own_is_place(dir, name)) return 1;
  if (own_is_trace_target(dir, name)) return 1;
  return own_is_made(dir, name);
 }
 
-/** wpe_own_path_passes - See we_ai_ownnames.h. */
-int wpe_own_path_passes(const char *root, const char *rel)
+/**
+ * own_passes - Does some component of a path below a root pass the owner's question?
+ * @root: the workspace folder; @rel: the path below it; @whole: 1 to ask
+ * about every component, 0 to leave the last one out (the folders above a name).
+ */
+static int own_passes(const char *root, const char *rel, int whole)
 {
  char dir[OWN_PATH_ROOM], comp[OWN_PATH_ROOM];
  const char *p = rel;
@@ -230,11 +298,15 @@ int wpe_own_path_passes(const char *root, const char *rel)
  memcpy(dir, root, used + 1);
  while (*p) {
   size_t len = strcspn(p, "/");
+  const char *after = p + len;
+  int last;
 
+  while (*after == '/') after++;
+  last = *after == '\0';
   if (len && len < sizeof comp) {
    memcpy(comp, p, len);
    comp[len] = '\0';
-   if (wpe_own_is_hidden(dir, comp)) return 1;
+   if ((whole || !last) && wpe_own_is_hidden(dir, comp)) return 1;
    if (used + 1 + len >= sizeof dir) return 0;
    dir[used] = '/';
    memcpy(dir + used + 1, comp, len + 1);
@@ -244,6 +316,21 @@ int wpe_own_path_passes(const char *root, const char *rel)
   if (*p == '/') p++;
  }
  return 0;
+}
+
+/** wpe_own_path_passes - See we_ai_ownnames.h. */
+int wpe_own_path_passes(const char *root, const char *rel)
+{
+ return own_passes(root, rel, 1);
+}
+
+/** wpe_own_listed_passes - See we_ai_ownnames.h. */
+int wpe_own_listed_passes(const char *root, const char *path, int whole)
+{
+ size_t rl = root ? strlen(root) : 0;
+
+ if (!rl || !path || strncmp(path, root, rl) != 0 || path[rl] != '/') return 0;
+ return own_passes(root, path + rl + 1, whole);
 }
 
 /** wpe_own_is_dot_entry - See we_ai_ownnames.h. */

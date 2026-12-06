@@ -29,6 +29,18 @@ Bugs fixed in 1.6.x:
   window or the end of the task stops a hook that hangs and leaves the text
   the assistant wrote.  Before, no key, no repaint and no Esc were served
   until the hook ended or AIToolTimeout ran out.
+* The assistant can no longer write the editor's approved start commands for
+  itself.  When your home folder (so the editor's state folder) lies inside
+  the project, a write of that folder under auto was made with no question
+  and the review did not show it, so the assistant could approve a program
+  for itself; under edits and auto, in a run that took a checkpoint, it now
+  asks, and the box says "writes into the editor's own folders (its sessions,
+  checkpoints, run records and approved commands)".  Under ask every write
+  is asked with its diff and path, without that reason row.  The review also
+  no longer lists the editor's own state and run folders as changes of a run
+  when the project holds them, in a git project as in any other and with or
+  without the sandbox (a run that rewrote one file listed four rows and two
+  unread places).
 * The compile that starts a Rust debug session (Ctrl-G R) now writes its
   binary under Exedir, where F9 writes a program, and asks before it does
   when the start folder's xwperc sent Exedir outside the folder.  Before,

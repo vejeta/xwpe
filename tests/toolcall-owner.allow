@@ -46,7 +46,7 @@ T2|we_ai_ownnames.c|own_resolved_name|real|1|open|unclassified
 T3|we_ai_ownnames.c|own_resolved_name|out|3|open|unclassified
 T2|we_ai_ownnames.c|wpe_own_begin|own_repo_root|2|open|unclassified
 T2|we_ai_ownnames.c|wpe_own_made|dir|2|open|unclassified
-T2|we_ai_ownnames.c|wpe_own_path_passes|dir|3|open|unclassified
+T2|we_ai_ownnames.c|own_passes|dir|3|open|unclassified
 T2|we_ai_path.c|path_follow_link|out|2|open|unclassified
 T2|we_ai_path.c|path_follow_link|rest|1|open|unclassified
 T2|we_ai_path.c|path_follow_link|target|1|open|unclassified

@@ -778,6 +778,13 @@ included: the box shows the diff under @samp{! changes how git, the editor or
 the engine runs code: @var{path}}, and @kbd{n} leaves the file as it was.  The
 hosted engine's writes there ask the same way, and the Multi-file dialog marks
 such a file with the same words.  Reading these files asks nothing.
+A write into the editor's own state or run folder, when the workspace holds
+it (a home folder inside the project), asks under @code{edits} and
+@code{auto}, in a run that took a checkpoint (the folders are named with it),
+with the reason @samp{! writes into the editor's own folders (its sessions,
+checkpoints, run records and approved commands): @var{path}}.  Under
+@code{ask} every write is asked with its diff and path, and the box has no
+reason row.
 Not covered: a @code{core.hooksPath} set in your global git config, or
 in a file the repository's config includes (@code{[include]},
 @code{[includeIf]}), is not followed, and neither is a repository whose
@@ -948,7 +955,8 @@ press @kbd{c} again to review and commit.  A failed write puts every written
 file back.  Declining every fix writes nothing.  The review lists every changed file
 except the editor's own bookkeeping: @file{.git} at the repository's root, and
 the copies the editor itself made (@file{.ai-hook-@var{pid}-@var{name}},
-@file{.xwpe-held.@var{n}}).  Every other name is a row, dot paths such as
+@file{.xwpe-held.@var{n}}), and the editor's state and run folders when the
+project holds them (@pxref{Compatibility}).  Every other name is a row, dot paths such as
 @file{.envrc} or @file{.github/workflows} included, a name that merely looks
 like the editor's own and a @file{.git} in another folder too, and @kbd{r}
 restores or removes them.  For a file a git

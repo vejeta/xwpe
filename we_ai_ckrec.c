@@ -61,7 +61,6 @@ typedef struct {
 
 struct WpeCkRecord {
  WpeCkAsk      ask;
- char         *skip;
  CkSide        side[2];
  char         *tool_root[2]; /* the folder a tool listed, so a listed name's folders are known */
  char         *held_root;    /* the workspace folder: the caller holds it open and checks it itself */
@@ -339,13 +338,6 @@ static void ck_folder_refused(WpeCkRecord *r, WpeCkSide side, const char *dir, c
  ck_note_refusal(r, side, dir, o);
 }
 
-/** Does the walk leave this folder out (the editor's own state folder)? */
-static int ck_is_skipped(const WpeCkRecord *r, const char *path)
-{
- char real[WPE_PATH_SIZE];
- return r->skip && realpath(path, real) && !strcmp(real, r->skip);
-}
-
 /** The bound was reached: say it once per side. */
 static void ck_bound_reached(WpeCkRecord *r, WpeCkSide side, const char *root)
 {
@@ -426,7 +418,6 @@ static void ck_walk_entry(WpeCkRecord *r, WpeCkSide side, const char *path, cons
  mode_t kind = wpe_seen_kind(seen);
  CkSide *s = ck_side(r, side);
  if (kind == S_IFDIR) {
-  if (ck_is_skipped(r, path)) return;
   if (!ck_add_entry(r, side, path, seen, 0)) return;
   ck_subs_push(subs, nsubs, scap, path);
   return;
@@ -564,6 +555,37 @@ static int ck_root_still_the_one(WpeCkRecord *r, const char *root)
 }
 
 /**
+ * ck_tool_name_is_own - Does a name a tool listed lie below a name the editor made?
+ * @r: the record; @side: the moment; @p: the spelled path.
+ * @whole: 1 to ask about every component, @p's last name included (a folder
+ * the walk is about to enter); 0 to ask about the folders above it (a file,
+ * whose own name is the leaf check's).
+ * Return: 1 when some component below the tool's folder is hidden by the
+ * owner of the editor's own names; 0 with no tool folder or a name outside it.
+ */
+static int ck_tool_name_is_own(const WpeCkRecord *r, WpeCkSide side, const char *p, int whole)
+{
+ const char *root = r->tool_root[side];
+ if (!root) return 0;
+ return wpe_own_listed_passes(root, p, whole);
+}
+
+/**
+ * ck_admit_tool_name - May the record take a name a tool listed?
+ * @r: the record; @side: the moment; @p: the spelled path; @whole: as for
+ * ck_tool_name_is_own.
+ * Return: 1 to take the name, 0 when it lies below a name the editor made.
+ *
+ * What the user gets: the one door every name a tool lists comes in through.
+ * What the editor keeps in its own folders is never an entry, a row or a note
+ * of the run, even one a tool lists and the run has since removed.
+ */
+static int ck_admit_tool_name(const WpeCkRecord *r, WpeCkSide side, const char *p, int whole)
+{
+ return !ck_tool_name_is_own(r, side, p, whole);
+}
+
+/**
  * wpe_ckrec_walk - Fill one side from a watched folder.
  * @r: the record; @side: the checkpoint or the review; @folder: the root.
  *
@@ -578,6 +600,7 @@ void wpe_ckrec_walk(WpeCkRecord *r, WpeCkSide side, const char *folder)
  char root[WPE_PATH_SIZE];
  CkEntry *e;
  if (ckrec_spell(folder, root, sizeof root) != 0) return;
+ if (!ck_admit_tool_name(r, side, root, 1)) return;
  if (side == WPE_CK_NOW && !ck_root_still_the_one(r, root)) {
   wpe_ckrec_unreached(r, WPE_CK_NOW, WPE_CK_WHY_ROOT_REPLACED, root, NULL);
   return;
@@ -606,21 +629,6 @@ void wpe_ckrec_hold_root(WpeCkRecord *r, const char *root)
 }
 
 /**
- * wpe_ckrec_set_skip - Name the one folder the walks leave out, or none.
- * @r: the record; @skip: the editor's own state folder, resolved, or NULL.
- *
- * The session files and the checkpoint's copies the editor writes there are
- * its bookkeeping, never the run's changes.  The folder may be made after the
- * record was, so the caller names it before each walk.
- */
-void wpe_ckrec_set_skip(WpeCkRecord *r, const char *skip)
-{
- free(r->skip);
- r->skip = skip ? ckrec_strdup(skip) : NULL;
- r->ask.skip = r->skip;
-}
-
-/**
  * wpe_ckrec_new - Make the record of one checkpoint.
  * @ask: the bound, the trace sink and the test seam the walks use (copied).
  * Return: the record, NULL when memory ran out (the checkpoint is then not taken).
@@ -630,10 +638,6 @@ WpeCkRecord *wpe_ckrec_new(const WpeCkAsk *ask)
  WpeCkRecord *r = calloc(1, sizeof *r);
  if (!r) return NULL;
  r->ask = *ask;
- if (ask->skip) {
-  r->skip = ckrec_strdup(ask->skip);
-  r->ask.skip = r->skip;
- }
  return r;
 }
 
@@ -669,7 +673,6 @@ void wpe_ckrec_free(WpeCkRecord *r)
  ck_free_notes(r, WPE_CK_THEN);
  ck_free_notes(r, WPE_CK_NOW);
  free(r->v);
- free(r->skip);
  free(r->held_root);
  free(r->tool_root[WPE_CK_THEN]);
  free(r->tool_root[WPE_CK_NOW]);
@@ -786,6 +789,7 @@ void wpe_ckrec_listed(WpeCkRecord *r, WpeCkSide side, const char *path)
  char p[WPE_PATH_SIZE];
  WpeSeen seen;
  if (ckrec_spell(path, p, sizeof p) != 0) return;
+ if (!ck_admit_tool_name(r, side, p, 0)) return;
  if (wpe_seen_look_name(p, 0, &seen) != 0) {
   ck_listed_unlooked(r, side, p, errno);
   return;
@@ -818,6 +822,7 @@ void wpe_ckrec_unread(WpeCkRecord *r, WpeCkSide side, const char *folder)
 {
  char p[WPE_PATH_SIZE];
  if (ckrec_spell(folder, p, sizeof p) != 0) return;
+ if (!ck_admit_tool_name(r, side, p, 1)) return;
  if (!ck_look_folder_entry(r, side, p, 0, CK_F_UNREAD)) return;
  ck_add_tool_parents(r, side, p);
 }

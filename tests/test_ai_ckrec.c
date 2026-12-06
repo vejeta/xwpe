@@ -1459,6 +1459,230 @@ static void row_hidden_cap_and_unlooked(void)
  wpe_ckrec_free(r);
 }
 
+/* ---- the editor's own places ------------------------------------------------ */
+
+#define PLACE_NAME "st"
+
+/** A row's workspace with the editor's own folder in it: "st" holding st/f.txt, named a place, plus t.c. */
+static void place_workspace(char *w, size_t n)
+{
+ row_folder(w, n);
+ make_folder(w, PLACE_NAME);
+ put_file(w, PLACE_NAME "/f.txt", "own\n");
+ put_file(w, "t.c", "USER\n");
+ wpe_own_begin(w);
+ {
+  char p[NAME_MAX_TEST];
+  path_of(p, sizeof p, w, PLACE_NAME);
+  wpe_own_place(p);
+ }
+}
+
+/** A tool lists @rel on @side and the workspace is complete: the way git's list fills a side. */
+static void list_one(WpeCkRecord *r, WpeCkSide side, const char *w, const char *rel)
+{
+ char p[NAME_MAX_TEST];
+ path_of(p, sizeof p, w, rel);
+ wpe_ckrec_listed(r, side, p);
+}
+
+/** The checkpoint's side by a tool's list: t.c and the editor's own file, then the workspace complete. */
+static void place_then_by_tool(WpeCkRecord *r, const char *w)
+{
+ wpe_ckrec_tool_begin(r, WPE_CK_THEN, w);
+ list_one(r, WPE_CK_THEN, w, "t.c");
+ list_one(r, WPE_CK_THEN, w, PLACE_NAME "/f.txt");
+ wpe_ckrec_complete(r, WPE_CK_THEN, w);
+}
+
+/** A name a tool lists below a place is no entry and no verdict: present, or gone by the time it is looked at. */
+static void row_place_tool_names(void)
+{
+ char w[NAME_MAX_TEST];
+ const WpeCkNote *notes;
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ place_workspace(w, sizeof w);
+ place_then_by_tool(r, w);
+ put_file(w, PLACE_NAME "/g.txt", "new own\n");
+ put_file(w, "u.c", "NEW\n");
+ wpe_ckrec_now_begin(r);
+ wpe_ckrec_tool_begin(r, WPE_CK_NOW, w);
+ list_one(r, WPE_CK_NOW, w, "t.c");
+ list_one(r, WPE_CK_NOW, w, "u.c");
+ list_one(r, WPE_CK_NOW, w, PLACE_NAME "/f.txt");
+ list_one(r, WPE_CK_NOW, w, PLACE_NAME "/g.txt");
+ list_one(r, WPE_CK_NOW, w, PLACE_NAME "/room-1/journal");
+ list_one(r, WPE_CK_NOW, w, "gone.c");
+ wpe_ckrec_complete(r, WPE_CK_NOW, w);
+ expect_kind("place: a name listed below it, new", r, w, PLACE_NAME "/g.txt", ROW_NO_VERDICT);
+ expect_kind("place: a name listed below it, known", r, w, PLACE_NAME "/f.txt", ROW_NO_VERDICT);
+ expect_kind("place: a name listed below it, gone", r, w, PLACE_NAME "/room-1/journal", ROW_NO_VERDICT);
+ expect_kind("place: a file of the user's, new", r, w, "u.c", WPE_CK_CREATED);
+ expect_count("place: the names below it leave no note, the user's gone file one", "notes",
+              wpe_ckrec_notes(r, WPE_CK_NOW, &notes), 1);
+ wpe_ckrec_free(r);
+}
+
+/** What a tool says it ignored, and a folder it left unread, below a place: nothing is recorded. */
+static void row_place_ignored_and_unread(void)
+{
+ char w[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ place_workspace(w, sizeof w);
+ make_folder(w, PLACE_NAME "/sub");
+ wpe_ckrec_tool_begin(r, WPE_CK_THEN, w);
+ list_one(r, WPE_CK_THEN, w, "t.c");
+ {
+  char p[NAME_MAX_TEST];
+  path_of(p, sizeof p, w, PLACE_NAME "/sub");
+  wpe_ckrec_unread(r, WPE_CK_THEN, p);
+  path_of(p, sizeof p, w, PLACE_NAME "/f.txt");
+  wpe_ckrec_listed_ignored(r, WPE_CK_THEN, p);
+ }
+ wpe_ckrec_complete(r, WPE_CK_THEN, w);
+ put_file(w, PLACE_NAME "/sub/n.txt", "own\n");
+ wpe_ckrec_now_begin(r);
+ wpe_ckrec_tool_begin(r, WPE_CK_NOW, w);
+ list_one(r, WPE_CK_NOW, w, "t.c");
+ list_one(r, WPE_CK_NOW, w, PLACE_NAME "/sub/n.txt");
+ wpe_ckrec_complete(r, WPE_CK_NOW, w);
+ expect_kind("place: a file in a folder left unread below it", r, w, PLACE_NAME "/sub/n.txt", ROW_NO_VERDICT);
+ expect_count("place: an unread folder and an ignored file below it", "unseen", wpe_ckrec_unseen(r), 0);
+ expect_kind("place: the ignored file below it", r, w, PLACE_NAME "/f.txt", ROW_NO_VERDICT);
+ wpe_ckrec_free(r);
+}
+
+/** A tool's walk of a folder that is the place itself, or lies in it, enters nothing. */
+static void row_place_nested_walk(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ place_workspace(w, sizeof w);
+ path_of(p, sizeof p, w, PLACE_NAME);
+ wpe_ckrec_tool_begin(r, WPE_CK_THEN, w);
+ list_one(r, WPE_CK_THEN, w, "t.c");
+ wpe_ckrec_walk(r, WPE_CK_THEN, p);
+ wpe_ckrec_unread(r, WPE_CK_THEN, p);
+ wpe_ckrec_complete(r, WPE_CK_THEN, w);
+ put_file(w, PLACE_NAME "/x.txt", "own\n");
+ wpe_ckrec_now_begin(r);
+ wpe_ckrec_tool_begin(r, WPE_CK_NOW, w);
+ list_one(r, WPE_CK_NOW, w, "t.c");
+ wpe_ckrec_walk(r, WPE_CK_NOW, p);
+ wpe_ckrec_complete(r, WPE_CK_NOW, w);
+ expect_kind("place: a tool's walk of the place itself", r, w, PLACE_NAME "/x.txt", ROW_NO_VERDICT);
+ expect_count("place: nothing of the place is unseen", "unseen", wpe_ckrec_unseen(r), 0);
+ wpe_ckrec_free(r);
+}
+
+/** A folder git ignores that is the place itself is no unread folder of the record, even when the run removes it. */
+static void row_place_itself_unread(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ place_workspace(w, sizeof w);
+ path_of(p, sizeof p, w, PLACE_NAME);
+ wpe_ckrec_tool_begin(r, WPE_CK_THEN, w);
+ list_one(r, WPE_CK_THEN, w, "t.c");
+ wpe_ckrec_unread(r, WPE_CK_THEN, p);
+ wpe_ckrec_complete(r, WPE_CK_THEN, w);
+ remove_file(w, PLACE_NAME "/f.txt");
+ remove_entry_quiet(w, PLACE_NAME);
+ wpe_ckrec_now_begin(r);
+ wpe_ckrec_tool_begin(r, WPE_CK_NOW, w);
+ list_one(r, WPE_CK_NOW, w, "t.c");
+ wpe_ckrec_complete(r, WPE_CK_NOW, w);
+ expect_kind("place named unread then removed", r, w, PLACE_NAME, ROW_NO_VERDICT);
+ expect_count("place named unread then removed", "unseen", wpe_ckrec_unseen(r), 0);
+ wpe_ckrec_free(r);
+}
+
+/** The record's own walk meets the place as one hidden entry: nothing below it, no verdict, no sentence. */
+static void row_place_walk(void)
+{
+ char w[NAME_MAX_TEST];
+ const WpeCkNote *notes;
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ place_workspace(w, sizeof w);
+ make_folder(w, "other");
+ make_folder(w, "other/" PLACE_NAME);
+ put_file(w, "other/" PLACE_NAME "/b.txt", "USER\n");
+ walk_side(r, WPE_CK_THEN, w);
+ put_file(w, PLACE_NAME "/new.txt", "own\n");
+ put_file(w, "other/" PLACE_NAME "/new2.txt", "USER2\n");
+ walk_side(r, WPE_CK_NOW, w);
+ expect_kind("place: a file made below it", r, w, PLACE_NAME "/new.txt", ROW_NO_VERDICT);
+ expect_kind("place: the folder itself", r, w, PLACE_NAME, ROW_NO_VERDICT);
+ expect_kind("place: a look-alike folder elsewhere", r, w, "other/" PLACE_NAME "/new2.txt", WPE_CK_CREATED);
+ expect_count("place: the walk leaves no note", "notes", wpe_ckrec_notes(r, WPE_CK_NOW, &notes), 0);
+ wpe_ckrec_free(r);
+}
+
+/**
+ * The run moves the place and puts a new folder at its name, snapshot mode:
+ * the moved folder is the place's own object under a new name, so it is a
+ * MOVED row (a row `r` leaves alone and says so), what is in it cannot be
+ * said (the place was a hidden entry, never entered), and no revert may
+ * remove or restore a name in it.  The new folder at the place's name is the
+ * place: no row.
+ */
+static void row_place_moved_by_the_run(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkVerdict one;
+ int image;
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ place_workspace(w, sizeof w);
+ walk_side(r, WPE_CK_THEN, w);
+ rename_to(w, PLACE_NAME, "moved");
+ make_folder(w, PLACE_NAME);
+ walk_side(r, WPE_CK_NOW, w);
+ expect_kind("place moved, snapshot: the moved folder", r, w, "moved", WPE_CK_MOVED);
+ expect_kind("place moved, snapshot: a file in it", r, w, "moved/f.txt", WPE_CK_CANNOT_SAY);
+ expect_kind("place moved, snapshot: the new folder at the name", r, w, PLACE_NAME, ROW_NO_VERDICT);
+ rows++;
+ if (!wpe_ckrec_kind_is_kept(WPE_CK_MOVED)) say_fail("place moved", "a MOVED row is one a revert acts on");
+ path_of(p, sizeof p, w, "moved/f.txt");
+ rows++;
+ if (wpe_ckrec_may_remove(r, p, &one) || wpe_ckrec_may_restore(r, p, &image))
+  say_fail("place moved", "a revert may write a name in the moved place");
+ wpe_ckrec_free(r);
+}
+
+/**
+ * The same move, git's list: the record never saw below the place, so what
+ * is in the moved folder is new, as any file the run made.  Pinned so a
+ * change of this answer is a decision.
+ */
+static void row_place_moved_by_the_run_in_a_list(void)
+{
+ char w[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ place_workspace(w, sizeof w);
+ place_then_by_tool(r, w);
+ rename_to(w, PLACE_NAME, "moved");
+ make_folder(w, PLACE_NAME);
+ wpe_ckrec_now_begin(r);
+ wpe_ckrec_tool_begin(r, WPE_CK_NOW, w);
+ list_one(r, WPE_CK_NOW, w, "t.c");
+ list_one(r, WPE_CK_NOW, w, "moved/f.txt");
+ wpe_ckrec_complete(r, WPE_CK_NOW, w);
+ expect_kind("place moved, list: a file in the moved folder", r, w, "moved/f.txt", WPE_CK_CREATED);
+ wpe_ckrec_free(r);
+}
+
+/** The place rows. */
+static void row_places(void)
+{
+ row_place_tool_names();
+ row_place_ignored_and_unread();
+ row_place_nested_walk();
+ row_place_itself_unread();
+ row_place_walk();
+ row_place_moved_by_the_run();
+ row_place_moved_by_the_run_in_a_list();
+}
+
 /* ---- row 6: places that cannot be opened ------------------------------------ */
 
 static void row_refusals(void)
@@ -1777,6 +2001,7 @@ int main(void)
  row_new_dot_paths_are_created();
  row_dot_name_walk_battery();
  row_hidden_cap_and_unlooked();
+ row_places();
  row_words();
  remove_test_folder();
  fails += test_dir_failures;

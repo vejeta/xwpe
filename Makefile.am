@@ -2405,6 +2405,7 @@ EXTRA_DIST = \
   tests/deep_folder.py \
   tests/docs/picker-keyboard-investigation.md \
   tests/dot-names.allow \
+  tests/own-doors.allow \
   tests/edit_model/blocks.py \
   tests/edit_model/cdriver.py \
   tests/edit_model/covering.py \

@@ -1,0 +1,25 @@
+# The ways a name enters the checkpoint's record (we_ai_ckrec.c), and what judges it, one row each:
+#
+#   kind|function|what judges the names it takes
+#
+# kind door:  a public function a tool's names come in through.  Its first statement after the spelling of its
+#             argument asks ck_admit_tool_name, the one caller of ck_tool_name_is_own, which asks the owner of
+#             the editor's own names (we_ai_ownnames.h).
+# kind walk:  the walk of a folder.  It asks wpe_own_is_hidden before it hands an entry on, so a hidden name is
+#             kept as an identity source and never entered.
+# kind adder: a function that calls ck_put, ck_add_entry or ck_look_folder_entry (a door is one too, and needs
+#             no row of this kind).  A function that adds an entry and is not listed here fails tests/check-contain-sites.sh (rule 53); a row whose function no longer
+#             adds one fails as stale.  So this file only shrinks, and a new way into the record is a decision.
+door|wpe_ckrec_walk|ck_admit_tool_name with the whole path of the folder (the folder itself may be a place)
+door|wpe_ckrec_listed|ck_admit_tool_name with the folders above the name; its own name is the leaf check of ck_listed_is_hidden
+door|wpe_ckrec_unread|ck_admit_tool_name with the whole path (git can name a place itself as an ignored folder)
+walk|ck_walk_dir|wpe_own_is_hidden on every entry of the folder
+adder|ck_add_entry|its callers below
+adder|ck_look_folder_entry|a folder: the callers below judge it
+adder|ck_walk_hidden|a hidden entry of the walk: an identity source, never entered
+adder|ck_walk_entry|an entry the walk found after wpe_own_is_hidden said no
+adder|ck_add_tool_parents|a folder above a name a door admitted
+adder|ck_listed_unlooked|a name a door admitted whose look failed
+adder|wpe_ckrec_then_image|a file the user's scope named: the user put it in the scope, the review keeps it a row
+adder|wpe_ckrec_then_asked|a file the checkpoint asked for by name: the same
+adder|wpe_ckrec_complete|the root a tool listed whole, the folder the caller named

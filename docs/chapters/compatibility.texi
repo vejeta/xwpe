@@ -1449,6 +1449,24 @@ that name was overwritten and removed.  The binary of that compile is
 written under @code{Exedir}, where F9 writes a program, and the debug
 adapter that loads it asks first when a folder's @code{Exedir} put it outside
 that folder, as the debugger's own start does.
+
+@item The editor's own folders inside a project
+@cindex state folder in a project
+The assistant's review does not list what is in the editor's state folder
+(your saved conversations, the checkpoint's copies, the approved start
+commands) or in its run folder, when your project holds them (a home folder
+or a temporary folder inside the project).  This holds in a git project and
+in any other, with or without the sandbox.  The configuration folder is not
+one of them: a change of your @file{xwperc} is a row.  The reason: those
+files are the editor's bookkeeping, not the run's work.  So that this hides
+nothing a command could use: a command the sandbox holds cannot write those
+folders; a command that runs without the sandbox can write them, and the
+review does not show it, wherever the folder lies; and the assistant's own
+file tools ask before they write there, as they do for a file that changes
+how git or the editor runs code.  What the run puts at the folder's name
+(a link, a file, the folder moved and made again) is judged from the folder
+the editor kept when the run began, so a moved folder's files are listed.
+When the project is the state folder itself, nothing in it is left out.
 @end table
 
 @section The file manager's Copy, Move, Link and Remove

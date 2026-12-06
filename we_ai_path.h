@@ -37,13 +37,18 @@
 #define WPE_SCOPE_READ  0
 #define WPE_SCOPE_WRITE 1
 
-/* Where wpe_scope_classify finds a path. */
+/* Where a path lands.  wpe_scope_classify answers the first four values;
+   WPE_SCOPE_OWN_PLACE is made only by wpe_ai_scope_judge (we_ai_ws.c), which
+   knows the editor's own folders. */
 #define WPE_SCOPE_INSIDE  0   /* under the workspace root                       */
 #define WPE_SCOPE_GRANTED 1   /* outside it, under a directory granted for reads */
 #define WPE_SCOPE_OUTSIDE 2   /* anywhere else, or a path that cannot be told   */
 #define WPE_SCOPE_PROTECTED 3 /* a write under the workspace to a file that
                                  changes how git, the editor or the engine runs
                                  code (.git, xwperc, .claude, ...)              */
+#define WPE_SCOPE_OWN_PLACE 4 /* a write under the workspace into a folder of
+                                 the editor's own (its state or run folder),
+                                 which the review does not show              */
 
 /* Room for the "gitdir:" line of a .git file. */
 #define WPE_GITDIR_LINE_MAX 4096

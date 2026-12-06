@@ -701,7 +701,8 @@ int   wpe_ai_path_landing(struct FNST *f, const char *path, char *real, size_t s
  * workspace), WPE_SCOPE_GRANTED (outside, but a directory the user allowed
  * for reads) or WPE_SCOPE_OUTSIDE, and for a write inside the workspace to a
  * file that changes how git, the editor or the engine runs code,
- * WPE_SCOPE_PROTECTED.  @real receives the place the path really leads to
+ * WPE_SCOPE_PROTECTED, or into a folder of the editor's own (its state or
+ * run folder), WPE_SCOPE_OWN_PLACE.  @real receives the place the path really leads to
  * when that is not the place it names; may be NULL.  Constants are in
  * we_ai_path.h. */
 int   wpe_ai_scope_judge(struct FNST *f, const char *path, int access,

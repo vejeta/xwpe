@@ -372,6 +372,216 @@ static void own_trace_swap_battery(void)
  unsetenv("XWPE_AI_TRACE");
 }
 
+/** own_put_folder - Make a folder and the folders above it. */
+static void own_put_folder(const char *workspace, const char *rel)
+{
+ own_make_parents(workspace, rel);
+ own_make_folder(workspace, rel);
+}
+
+/** own_place_at - A run begins in @workspace and the editor names the folder at @rel its own place. */
+static void own_place_at(const char *workspace, const char *rel)
+{
+ char path[OWN_TEST_PATH];
+
+ own_path(path, sizeof path, workspace, rel);
+ wpe_own_place(path);
+}
+
+/** own_expect_hidden - A path below the workspace passes through a hidden name (@want 1) or not (@want 0). */
+static void own_expect_hidden(const char *workspace, const char *rel, int want, const char *what)
+{
+ checks++;
+ if (wpe_own_path_passes(workspace, rel) != want) {
+  failures++;
+  printf("FAIL: place %s: wpe_own_path_passes(%s) is not %d\n", what, rel, want);
+ }
+}
+
+/** own_expect_direct - The name at the end of @rel, asked in its own folder, is hidden (@want 1) or not. */
+static void own_expect_direct(const char *workspace, const char *rel, int want, const char *what)
+{
+ checks++;
+ if (own_direct_answer(workspace, rel) != want) {
+  failures++;
+  printf("FAIL: place %s: wpe_own_is_hidden(%s) is not %d\n", what, rel, want);
+ }
+}
+
+/** own_place_batt_hides - A place below the root, and everything below it, is hidden; look-alikes are rows. */
+static void own_place_batt_hides(void)
+{
+ char workspace[OWN_TEST_PATH];
+
+ own_folder(workspace, sizeof workspace);
+ own_put_file(workspace, ".local/state/xwpe/a/b/c.txt");
+ own_put_file(workspace, ".local/state/other/y");
+ own_put_file(workspace, ".local/share/x");
+ own_put_file(workspace, "xwpe/x.c");
+ own_put_file(workspace, "sub/.local/state/xwpe/notes.txt");
+ wpe_own_begin(workspace);
+ own_place_at(workspace, ".local/state/xwpe");
+ own_expect_hidden(workspace, ".local/state/xwpe", 1, "folder");
+ own_expect_direct(workspace, ".local/state/xwpe", 1, "folder, asked in its own folder");
+ own_expect_direct(workspace, "xwpe/x.c", 0, "look-alike file, asked in its own folder");
+ own_expect_direct(workspace, "sub/.local/state/xwpe", 0, "look-alike folder, asked in its own folder");
+ own_expect_hidden(workspace, ".local/state/xwpe/a", 1, "folder below it");
+ own_expect_hidden(workspace, ".local/state/xwpe/a/b/c.txt", 1, "file three levels below");
+ own_expect_hidden(workspace, ".local/state/other/y", 0, "a sibling folder");
+ own_expect_hidden(workspace, ".local/share/x", 0, "the dot is no reason");
+ own_expect_hidden(workspace, "xwpe/x.c", 0, "same last name at the root");
+ own_expect_hidden(workspace, "sub/.local/state/xwpe/notes.txt", 0, "same last name two levels down");
+}
+
+/** own_place_batt_root - A workspace inside the place, or equal to it, hides nothing. */
+static void own_place_batt_root(void)
+{
+ char workspace[OWN_TEST_PATH], place[OWN_TEST_PATH];
+
+ own_folder(workspace, sizeof workspace);
+ own_put_file(workspace, "state/a/b.txt");
+ own_path(place, sizeof place, workspace, "state");
+ wpe_own_begin(workspace);
+ wpe_own_place(place);
+ own_expect_trace(place, "a/b.txt", 0, "root below the place");
+ own_expect_trace(place, "", 0, "root equal to the place");
+}
+
+/** own_place_batt_names - A spelling with "//" or "./", and a link on the way, name the one folder. */
+static void own_place_batt_names(void)
+{
+ char workspace[OWN_TEST_PATH], spelled[OWN_TEST_PATH];
+
+ own_folder(workspace, sizeof workspace);
+ own_put_file(workspace, "real/f.txt");
+ own_put_file(workspace, "state/g.txt");
+ own_link_path(workspace, "real", "lnk", 0);
+ wpe_own_begin(workspace);
+ snprintf(spelled, sizeof spelled, "%s//./state/", workspace);
+ wpe_own_place(spelled);
+ own_expect_hidden(workspace, "state/g.txt", 1, "spelled with // and ./");
+ own_place_at(workspace, "lnk");
+ own_expect_hidden(workspace, "real", 1, "the folder a link leads to");
+ own_expect_hidden(workspace, "real/f.txt", 1, "a file below the folder a link leads to");
+ own_expect_hidden(workspace, "lnk", 0, "the link itself");
+}
+
+/** own_place_batt_run - What the run puts at the place's name is a row, and the place is not resolved again. */
+static void own_place_batt_run(void)
+{
+ char workspace[OWN_TEST_PATH];
+
+ own_folder(workspace, sizeof workspace);
+ own_put_file(workspace, "src/main.c");
+ own_put_file(workspace, "pl/inner.txt");
+ wpe_own_begin(workspace);
+ own_place_at(workspace, "pl");
+ own_trace_unlink(workspace, "pl/inner.txt");
+ own_trace_unlink(workspace, "pl");
+ own_put_file(workspace, "pl");
+ own_expect_hidden(workspace, "pl", 0, "a file at the place's name");
+ own_trace_unlink(workspace, "pl");
+ own_link_path(workspace, "src", "pl", 0);
+ own_expect_hidden(workspace, "pl", 0, "a link at the place's name");
+ own_expect_hidden(workspace, "src", 0, "the folder the name was pointed at");
+ own_expect_hidden(workspace, "src/main.c", 0, "a file in the folder the name was pointed at");
+}
+
+/** own_place_batt_moved - A place the run moves and replaces: the new folder is the place's name, the moved one is a row. */
+static void own_place_batt_moved(void)
+{
+ char workspace[OWN_TEST_PATH], from[OWN_TEST_PATH], to[OWN_TEST_PATH];
+
+ own_folder(workspace, sizeof workspace);
+ own_put_file(workspace, "pl/inner.txt");
+ wpe_own_begin(workspace);
+ own_place_at(workspace, "pl");
+ own_path(from, sizeof from, workspace, "pl");
+ own_path(to, sizeof to, workspace, "moved");
+ if (rename(from, to) != 0) {
+  failures++;
+  printf("FAIL: rename %s: %s\n", from, strerror(errno));
+ }
+ own_expect_hidden(workspace, "moved/inner.txt", 0, "the moved folder");
+ own_make_folder(workspace, "pl");
+ own_expect_hidden(workspace, "pl", 1, "a new folder at the place's name");
+}
+
+/** own_place_batt_kept - A folder that is not there is not kept; a new run forgets; five are too many. */
+static void own_place_batt_kept(void)
+{
+ char workspace[OWN_TEST_PATH], name[16];
+ int i;
+
+ own_folder(workspace, sizeof workspace);
+ wpe_own_begin(workspace);
+ own_place_at(workspace, "later");
+ own_make_folder(workspace, "later");
+ own_expect_hidden(workspace, "later", 0, "a folder that was not there at the begin");
+ own_put_folder(workspace, "kept");
+ own_place_at(workspace, "kept");
+ own_expect_hidden(workspace, "kept", 1, "before the next begin");
+ wpe_own_begin(workspace);
+ own_expect_hidden(workspace, "kept", 0, "after the next begin");
+ for (i = 1; i <= WPE_OWN_PLACES_MAX + 1; i++) {
+  snprintf(name, sizeof name, "p%d", i);
+  own_put_folder(workspace, name);
+  own_place_at(workspace, name);
+ }
+ for (i = 1; i <= WPE_OWN_PLACES_MAX + 1; i++) {
+  snprintf(name, sizeof name, "p%d", i);
+  own_expect_hidden(workspace, name, i <= WPE_OWN_PLACES_MAX, "the bound");
+ }
+}
+
+/** own_expect_holds - wpe_own_place_holds must answer @want for a resolved path. */
+static void own_expect_holds(const char *workspace, const char *rel, int want)
+{
+ char path[OWN_TEST_PATH];
+
+ own_path(path, sizeof path, workspace, rel);
+ checks++;
+ if (wpe_own_place_holds(path) != want) {
+  failures++;
+  printf("FAIL: wpe_own_place_holds(%s) is not %d\n", rel, want);
+ }
+}
+
+/** own_place_batt_holds - A write below a place is judged, a name that only starts like it is not. */
+static void own_place_batt_holds(void)
+{
+ char workspace[OWN_TEST_PATH];
+
+ own_folder(workspace, sizeof workspace);
+ own_put_folder(workspace, "state");
+ own_put_folder(workspace, "state2");
+ wpe_own_begin(workspace);
+ own_expect_holds(workspace, "state/start-commands", 0);
+ own_place_at(workspace, "state");
+ own_expect_holds(workspace, "state", 1);
+ own_expect_holds(workspace, "state/start-commands", 1);
+ own_expect_holds(workspace, "state/a/b/c", 1);
+ own_expect_holds(workspace, "state2/start-commands", 0);
+ own_expect_holds(workspace, "other", 0);
+ checks++;
+ if (wpe_own_place_holds(NULL) || wpe_own_place_holds("")) {
+  failures++;
+  printf("FAIL: wpe_own_place_holds answers for no path\n");
+ }
+}
+
+/** own_place_battery - The places the editor keeps its own files in. */
+static void own_place_battery(void)
+{
+ own_place_batt_hides();
+ own_place_batt_root();
+ own_place_batt_names();
+ own_place_batt_run();
+ own_place_batt_moved();
+ own_place_batt_kept();
+ own_place_batt_holds();
+}
+
 int main(void)
 {
  if (test_dir_make(test_root, sizeof test_root, "ownnames") != 0) {
@@ -384,6 +594,7 @@ int main(void)
  own_trace_battery();
  own_trace_hostile_battery();
  own_trace_swap_battery();
+ own_place_battery();
  (void)nftw(test_root, own_remove_entry, 16, FTW_DEPTH | FTW_PHYS);
  failures += test_dir_failures;
  printf("test_ai_ownnames: %d checks, %d failed\n", checks, failures);

@@ -109,7 +109,6 @@ typedef struct {
 
 /** What the walk needs from its caller: nothing else reaches the editor. */
 typedef struct {
- const char *skip;          /* the editor's state folder, resolved, or NULL */
  int         bound;         /* files per side before a walk stops; 0 is WPE_CK_WALK_MAX */
  void      (*trace)(const char *line);  /* a line for the run's trace, or NULL */
  /* A test seam: called before the walk enters the subfolders of a folder,
@@ -122,8 +121,6 @@ WpeCkRecord *wpe_ckrec_new(const WpeCkAsk *ask);
 /* The workspace folder the caller holds open and checks itself; every other
    watched root is checked after the run. */
 void         wpe_ckrec_hold_root(WpeCkRecord *r, const char *root);
-/* The folder the next walks leave out (the editor's state folder), or NULL. */
-void         wpe_ckrec_set_skip(WpeCkRecord *r, const char *skip);
 void         wpe_ckrec_free(WpeCkRecord *r);
 
 /* Fill one side: every watched folder is given to the walk. */

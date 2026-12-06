@@ -649,7 +649,7 @@ def test_apply_patch_in_a_granted_folder_skips_the_read_box_and_shows_the_write_
 
 # --- the hosted engine ------------------------------------------------------------
 
-def _host_perm(tree, tool, tool_input, policy, answers, filename="t.c", resp_dir=None):
+def _host_perm(tree, tool, tool_input, policy, answers, filename="t.c", resp_dir=None, cols=80):
     """One hosted turn in which the stub engine asks for `tool`; the editor's
     answer is read back from what the stub received, in the folder the stub
     ran in (`resp_dir`, the workspace by default)."""
@@ -663,7 +663,7 @@ def _host_perm(tree, tool, tool_input, policy, answers, filename="t.c", resp_dir
     resp = (resp_dir or tree.ws) / "perm_resp.txt"
     if resp.exists():
         resp.unlink()
-    with WpeSession(str(tree.ws), SEED, env_extra=env, filename=filename) as s:
+    with WpeSession(str(tree.ws), SEED, env_extra=env, filename=filename, cols=cols) as s:
         s._drain(0.5)
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("use the tool"); s.key("\r", delay=0.8)

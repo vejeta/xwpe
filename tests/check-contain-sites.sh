@@ -524,6 +524,75 @@ scan_journal_kind() {
     line ~ /(^|[^A-Za-z0-9_])wpe_journal_kind[[:space:]]*[(]/ { if (fn !~ /wpe_ai_contain_places_register[(]/ || seen) print $0 }'
 }
 
+# Rules 52 to 54: what the editor writes itself is never the run's change (we_ai_ownnames.h).
+# Rule 52: the record has one mechanism for the editor's own folders, the owner's.  The old second one (a
+# folder the walks skip) is spelled nowhere: not its setter, its test, nor a member of the record or its ask.
+scan_old_skip() {
+  grep -E '(^|[^A-Za-z0-9_])(wpe_ckrec_set_skip|ck_is_skipped)([^A-Za-z0-9_]|$)|(->|[.])skip([^A-Za-z0-9_]|$)'
+}
+# Rule 53: every door of the record asks the owner.  tests/own-doors.allow lists, for we_ai_ckrec.c:
+#   door|F    a public function a tool's names come in through: the first statement after its spelling is
+#             `if (!ck_admit_tool_name(`, and ck_admit_tool_name is the only caller of ck_tool_name_is_own
+#   walk|F    the walk of a folder: it asks wpe_own_is_hidden before it hands an entry to ck_walk_entry
+#   adder|F   a function that calls ck_put, ck_add_entry or ck_look_folder_entry (a name enters the record)
+# A function that adds an entry and is not listed is named, and so is a listed one that no longer does, so
+# the list only shrinks and a new way in is a decision.
+OWN_DOORS_ALLOW=${OWN_DOORS_ALLOW:-tests/own-doors.allow}
+scan_own_doors() {
+  awk -F: -v allow="$OWN_DOORS_ALLOW" '
+    BEGIN {
+      while ((getline row < allow) > 0) {
+        if (row ~ /^[[:space:]]*(#|$)/) continue
+        split(row, a, "|")
+        if (a[1] == "door") door[a[2]] = 1
+        if (a[1] == "walk") walk[a[2]] = 1
+        if (a[1] == "adder") adder[a[2]] = 1
+      }
+      close(allow)
+    }
+    { line = $0; sub(/^[^:]*:[0-9]+:/, "", line) }
+    line ~ /^[A-Za-z_][A-Za-z0-9_ \t*]*[ \t*][A-Za-z_][A-Za-z0-9_]*[ \t]*[(]/ && line !~ /;[ \t]*$/ {
+      head = line; sub(/[ \t]*[(].*$/, "", head); sub(/^.*[ \t*]/, "", head)
+      fn = head; seen[fn] = 1; after = 0
+      next
+    }
+    line ~ /^}/ { fn = ""; next }
+    line ~ /^[ \t]/ && line ~ /(^|[^A-Za-z0-9_])(ck_put|ck_add_entry|ck_look_folder_entry)[ \t]*[(]/ {
+      called[fn] = 1
+      if (!(fn in adder) && !(fn in door)) print $0 "  (adds an entry, not listed as an adder or a door)"
+    }
+    line ~ /^[ \t]/ && line ~ /(^|[^A-Za-z0-9_])ck_tool_name_is_own[ \t]*[(]/ && fn != "ck_admit_tool_name" {
+      print $0 "  (the owner is asked outside ck_admit_tool_name)"
+    }
+    (fn in door) && after == 1 {
+      after = 2
+      checked[fn] = 1
+      if (line !~ /^[ \t]*if \(!ck_admit_tool_name[ \t]*[(]/) print $0 "  (the first statement of a door is not its ask)"
+      next
+    }
+    (fn in door) && after == 0 && line ~ /ckrec_spell[ \t]*[(]/ { after = 1; next }
+    (fn in walk) && line ~ /(^|[^A-Za-z0-9_])wpe_own_is_hidden[ \t]*[(]/ { asked[fn] = 1 }
+    (fn in walk) && line ~ /^[ \t]/ && line ~ /(^|[^A-Za-z0-9_])ck_walk_entry[ \t]*[(]/ && !asked[fn] {
+      print $0 "  (an entry is handed on before the owner is asked)"
+    }
+    END {
+      for (f in door) {
+        if (!seen[f]) print "tests/own-doors.allow: the door " f " is not in the file (stale row)"
+        else if (!checked[f]) print "tests/own-doors.allow: the door " f " has no ask after its spelling"
+      }
+      for (f in walk) if (!seen[f]) print "tests/own-doors.allow: the walk " f " is not in the file (stale row)"
+      for (f in adder) if (!called[f]) print "tests/own-doors.allow: " f " adds no entry any more (stale row)"
+    }'
+}
+# Rule 54: the editor's own places are named by one function, from the owner of the folders (we_write.c);
+# the record asks the folders nothing.
+scan_own_place_call() {
+  scan_outside '(^|[^A-Za-z0-9_])wpe_own_place[[:space:]]*[(]' 'ws_name_own_place[(]'
+}
+scan_record_folders() {
+  grep -E '(^|[^A-Za-z0-9_])(wpe_own_dir|wpe_state_dir|wpe_run_dir|wpe_config_dir|wpe_legacy_dir|realpath)[[:space:]]*[(]'
+}
+
 # blank_keep FILE... : like blank, but the contents of literals stay.
 blank_keep() {
   for f in "$@"; do
@@ -579,12 +648,148 @@ selftest_dot_structure() {
   return $bad
 }
 
+# selftest_own_rules: the canaries of rules 52 to 54.  Each scan must name a planted offender and leave a
+# planted clean line alone.
+selftest_own_rules() {
+  t=$1
+  saved_doors=$OWN_DOORS_ALLOW
+  bad=0
+  OWN_DOORS_ALLOW=$t/own-doors.allow
+  printf '%s\n' 'door|wpe_ckrec_listed|x' 'walk|ck_walk_dir|x' 'adder|ck_add_entry|x' > "$OWN_DOORS_ALLOW"
+  # the clean shape of a door, a walk and an adder: nothing named
+  printf '%s\n' \
+    'static CkEntry *ck_add_entry(WpeCkRecord *r)' \
+    '{' \
+    ' return ck_put(r);' \
+    '}' \
+    'void wpe_ckrec_listed(WpeCkRecord *r, const char *path)' \
+    '{' \
+    ' char p[9];' \
+    ' if (ckrec_spell(path, p, sizeof p) != 0) return;' \
+    ' if (!ck_admit_tool_name(r, 0, p, 0)) return;' \
+    ' (void)ck_add_entry(r);' \
+    '}' \
+    'static int ck_walk_dir(WpeCkRecord *r)' \
+    '{' \
+    ' if (wpe_own_is_hidden(dir, name)) continue;' \
+    ' ck_walk_entry(r);' \
+    '}' \
+    'static int ck_admit_tool_name(const WpeCkRecord *r)' \
+    '{' \
+    ' return !ck_tool_name_is_own(r);' \
+    '}' \
+    'static void ck_walk_entry(WpeCkRecord *r)' \
+    '{' \
+    ' (void)ck_add_entry(r);' \
+    '}' > "$t/we_ai_ckrec.c"
+  # ck_walk_entry is not listed in this planted allow file: it is the one named, and only it
+  rows=$(blank "$t/we_ai_ckrec.c" | scan_own_doors)
+  if [ "$(printf '%s\n' "$rows" | grep -c 'ck_add_entry(r)')" != 1 ] || \
+     ! printf '%s\n' "$rows" | grep -q 'not listed as an adder'; then
+    echo 'check-contain-sites: the doors scan does not name exactly an unlisted adder' >&2
+    printf '%s\n' "$rows" >&2
+    bad=1
+  fi
+  printf '%s\n' 'adder|ck_walk_entry|x' >> "$OWN_DOORS_ALLOW"
+  if [ -n "$(blank "$t/we_ai_ckrec.c" | scan_own_doors)" ]; then
+    echo 'check-contain-sites: the doors scan names the clean shape' >&2
+    blank "$t/we_ai_ckrec.c" | scan_own_doors >&2
+    bad=1
+  fi
+  # a door whose ask is not the first statement after the spelling
+  printf '%s\n' \
+    'void wpe_ckrec_listed(WpeCkRecord *r, const char *path)' \
+    '{' \
+    ' if (ckrec_spell(path, p, sizeof p) != 0) return;' \
+    ' look(p);' \
+    ' if (!ck_admit_tool_name(r, 0, p, 0)) return;' \
+    '}' > "$t/we_ai_ckrec.c"
+  if ! blank "$t/we_ai_ckrec.c" | scan_own_doors | grep -q 'first statement of a door'; then
+    echo 'check-contain-sites: the doors scan does not see a door that asks late (blind)' >&2
+    bad=1
+  fi
+  # a door that never asks
+  printf '%s\n' \
+    'void wpe_ckrec_listed(WpeCkRecord *r, const char *path)' \
+    '{' \
+    ' if (ckrec_spell(path, p, sizeof p) != 0) return;' \
+    ' (void)ck_add_entry(r);' \
+    '}' > "$t/we_ai_ckrec.c"
+  if ! blank "$t/we_ai_ckrec.c" | scan_own_doors | grep -q 'first statement of a door'; then
+    echo 'check-contain-sites: the doors scan does not see a door with no ask (blind)' >&2
+    bad=1
+  fi
+  # the owner asked outside its one caller
+  printf '%s\n' \
+    'static void ck_other(WpeCkRecord *r)' \
+    '{' \
+    ' if (ck_tool_name_is_own(r, 0, p, 0)) return;' \
+    '}' > "$t/we_ai_ckrec.c"
+  if ! blank "$t/we_ai_ckrec.c" | scan_own_doors | grep -q 'outside ck_admit_tool_name'; then
+    echo 'check-contain-sites: the doors scan does not see the owner asked outside its caller (blind)' >&2
+    bad=1
+  fi
+  # a walk that hands an entry on before it asks
+  printf '%s\n' \
+    'static int ck_walk_dir(WpeCkRecord *r)' \
+    '{' \
+    ' ck_walk_entry(r);' \
+    ' if (wpe_own_is_hidden(dir, name)) continue;' \
+    '}' > "$t/we_ai_ckrec.c"
+  if ! blank "$t/we_ai_ckrec.c" | scan_own_doors | grep -q 'before the owner is asked'; then
+    echo 'check-contain-sites: the doors scan does not see a walk that asks late (blind)' >&2
+    bad=1
+  fi
+  # a stale row: the listed adder no longer adds
+  printf '%s\n' 'static void ck_quiet(void)' '{' ' return;' '}' > "$t/we_ai_ckrec.c"
+  if ! blank "$t/we_ai_ckrec.c" | scan_own_doors | grep -q 'stale row'; then
+    echo 'check-contain-sites: the doors scan does not see a stale row (blind)' >&2
+    bad=1
+  fi
+  OWN_DOORS_ALLOW=$saved_doors
+  # rule 52: the old skip, in each of its spellings, and not the names that only look like it
+  for planted in ' wpe_ckrec_set_skip(r, p);' ' if (ck_is_skipped(r, path)) return;' ' r->skip = x;' ' ask.skip = y;'; do
+    printf '%s\n' "$planted" > "$t/c.c"
+    if [ -z "$(blank "$t/c.c" | scan_old_skip)" ]; then
+      echo "check-contain-sites: the old-skip scan does not see a planted offender (blind): $planted" >&2
+      bad=1
+    fi
+  done
+  for planted in ' return wpe_own_scope_skips(name);' ' t->skipped++;' ' rd->skipping = 1;'; do
+    printf '%s\n' "$planted" > "$t/c.c"
+    if [ -n "$(blank "$t/c.c" | scan_old_skip)" ]; then
+      echo "check-contain-sites: the old-skip scan names a line that only looks like it: $planted" >&2
+      bad=1
+    fi
+  done
+  # rule 54: a place named outside its one function, and the record asking the folders
+  printf 'static void rogue(void)\n{\n wpe_own_place(p);\n}\n' > "$t/c.c"
+  if [ -z "$(blank "$t/c.c" | scan_own_place_call)" ]; then
+    echo 'check-contain-sites: the place scan does not see a place named in another function (blind)' >&2
+    bad=1
+  fi
+  printf 'static void ws_name_own_place(int kind)\n{\n wpe_own_place(own.path);\n}\nint wpe_own_place_holds(const char *p)\n{\n return 0;\n}\n' > "$t/c.c"
+  if [ -n "$(blank "$t/c.c" | scan_own_place_call)" ]; then
+    echo 'check-contain-sites: the place scan names the one function that names places' >&2
+    bad=1
+  fi
+  for planted in ' rc = wpe_own_dir(WPE_OWN_STATE, NULL, 0, &o, &w);' ' if (realpath(p, real)) return;' ' wpe_state_dir(d, n);'; do
+    printf '%s\n' "$planted" > "$t/c.c"
+    if [ -z "$(blank "$t/c.c" | scan_record_folders)" ]; then
+      echo "check-contain-sites: the record-folders scan does not see a planted offender (blind): $planted" >&2
+      bad=1
+    fi
+  done
+  return $bad
+}
+
 selftest() {
   . "$(dirname "$0")/workdir.sh"
   work_dir check-contain-sites 1
   T=$WORK
   bad=0
   selftest_dot_structure "$T" || bad=1
+  selftest_own_rules "$T" || bad=1
   # each: name|scan|planted offender
   while IFS='|' read -r name scan planted; do
     printf '%s\n' "$planted" > "$T/c.c"
@@ -1254,6 +1459,18 @@ report 51 "the clean form decides from status alone (it must ask ls-files -v, di
   "$(blank_keep we_ai_ws.c | scan_clean_form)"
 report 50 "a mode of the hooks' copy kept in a change (the commit's mode is the editor's own knowledge of the file):" \
   "$(blank we_ai_ws.c | scan_hook_modes)"
+
+# Rules 52 to 54: the editor's own places have one owner (we_ai_ownnames.h).
+# shellcheck disable=SC2086
+report 52 "the record's second mechanism for the editor's own folders is spelled (a folder the walks skip; the owner keeps places):" \
+  "$(blank $(ls *.c *.h) | scan_old_skip)"
+report 53 "a name enters the record around the owner, or tests/own-doors.allow is stale:" \
+  "$(blank we_ai_ckrec.c | scan_own_doors)"
+# shellcheck disable=SC2086
+report 54 "wpe_own_place called outside ws_name_own_place (the places are named once, after wpe_own_begin):" \
+  "$(blank $AI_FILES we_contain.c | scan_own_place_call)"
+report 54 "the record asks the folders of the editor (it is told nothing: the owner knows the places):" \
+  "$(blank we_ai_ckrec.c | scan_record_folders)"
 
 # Rule 7: the gate.
 gate=$(awk '/^wpe_child_unplanned|^static int wpe_child_unplanned|^static int wpe_child_uncontained/ { on = 1 }

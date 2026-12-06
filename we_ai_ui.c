@@ -8397,11 +8397,16 @@ static int ai_diff_review_hunk(FENSTER *f, wpe_ai_seg *segs, int nseg,
    hosted engine runs or obeys (a hook, git's config, xwperc, the project
    instructions, the engine's project settings): the words say why it asks. */
 #define AI_PROTECTED_WORD "changes how git, the editor or the engine runs code"
+/* The reason for a write into a folder of the editor's own (the scope judge's
+   WPE_SCOPE_OWN_PLACE): nothing there runs as code, but the review does not
+   show a change in it. */
+#define AI_OWN_PLACE_WORD "writes into the editor's own folders (its sessions, checkpoints, run records and approved commands)"
 
 /* What a write box marks on its first row. */
 #define AI_WRITE_MARK_NONE      0   /* an ordinary file inside the workspace */
 #define AI_WRITE_MARK_OUTSIDE   1   /* beyond the workspace                  */
 #define AI_WRITE_MARK_PROTECTED 2   /* inside, but a file that runs code     */
+#define AI_WRITE_MARK_OWN_PLACE 3   /* inside, in a folder of the editor's   */
 
 /* What else a write box warns of, as bits: it joins the box's mark, and a box
    with any warning takes only "y" as yes. */
@@ -8448,12 +8453,13 @@ static char *ai_landing_clause(FENSTER *f, const char *path)
 
 /**
  * ai_write_mark_word - The words a marked write box opens with.
- * @mark: AI_WRITE_MARK_OUTSIDE or AI_WRITE_MARK_PROTECTED.
- * Return: "outside the workspace", or why a protected file asks.
+ * @mark: AI_WRITE_MARK_OUTSIDE, AI_WRITE_MARK_PROTECTED or AI_WRITE_MARK_OWN_PLACE.
+ * Return: "outside the workspace", or why a protected file or a folder of the editor's asks.
  */
 static const char *ai_write_mark_word(int mark)
 {
  if (mark == AI_WRITE_MARK_PROTECTED) return AI_PROTECTED_WORD;
+ if (mark == AI_WRITE_MARK_OWN_PLACE) return AI_OWN_PLACE_WORD;
  return AI_PLAN_OUTSIDE_WORD;
 }
 
@@ -8549,7 +8555,8 @@ static void ai_diff_add_row(ai_diff_rows *rows, char *text, int attr)
 /**
  * ai_diff_add_mark_row - Put the box's mark at the top of a write box.
  * @rows: the box rows; @path: the file, as the model named it; @attr: the
- * deletion colour; @mark: AI_WRITE_MARK_OUTSIDE or AI_WRITE_MARK_PROTECTED.
+ * deletion colour; @mark: AI_WRITE_MARK_OUTSIDE, AI_WRITE_MARK_PROTECTED or
+ * AI_WRITE_MARK_OWN_PLACE.
  *
  * The first thing the user reads in the box is "! outside the workspace:
  * <path>", or "! changes how git, the editor or the engine runs code:
@@ -14847,7 +14854,8 @@ static int ai_agent_show_written(ai_async_op *op, FENSTER *f, const char *path, 
  * ai_agent_confirm_write - Show the agent's write as a diff and take a y/n.
  * @f: the window the pane belongs to; @path: the file, as the agent named it;
  * @content: the text the agent wants in it; @mark: AI_WRITE_MARK_OUTSIDE or
- * AI_WRITE_MARK_PROTECTED for the box's mark, AI_WRITE_MARK_NONE for none;
+ * AI_WRITE_MARK_PROTECTED or AI_WRITE_MARK_OWN_PLACE for the box's mark,
+ * AI_WRITE_MARK_NONE for none;
  * @warn: AI_WRITE_WARN_* bits for what else the box says; @links: how many
  * names the file has, for AI_WRITE_WARN_LINKED (else 0).
  *
@@ -14900,6 +14908,23 @@ static int ai_agent_ask_outside_write(FENSTER *f, const char *path, const char *
 {
  wpe_ai_trace("agent write outside workspace %s", path);
  return ai_agent_confirm_write(f, path, content, AI_WRITE_MARK_OUTSIDE, 0, 0);
+}
+
+/**
+ * ai_agent_ask_own_place_write - Ask about a write into a folder of the editor's own, whatever the dial.
+ * @f: the window the pane belongs to; @path: the file, as the agent named it;
+ * @content: its new text.
+ *
+ * The state folder holds the sessions, the checkpoint's copies and the
+ * user's approved start commands; the review does not list a change there,
+ * so under edits and auto too the user sees the diff in the marked box, with
+ * the reason, and decides.
+ * Return: 1 to allow, 0 to deny.
+ */
+static int ai_agent_ask_own_place_write(FENSTER *f, const char *path, const char *content)
+{
+ wpe_ai_trace("agent write own place %s", path);
+ return ai_agent_confirm_write(f, path, content, AI_WRITE_MARK_OWN_PLACE, 0, 0);
 }
 
 /**
@@ -15059,12 +15084,14 @@ static unsigned ai_write_warn_of_window(WpeAiWindowFile window)
 /**
  * ai_agent_where_mark - The box mark for where a write lands.
  * @where: the scope's answer.
- * Return: AI_WRITE_MARK_OUTSIDE, AI_WRITE_MARK_PROTECTED or AI_WRITE_MARK_NONE.
+ * Return: AI_WRITE_MARK_OUTSIDE, AI_WRITE_MARK_PROTECTED,
+ * AI_WRITE_MARK_OWN_PLACE or AI_WRITE_MARK_NONE.
  */
 static int ai_agent_where_mark(int where)
 {
  if (where == WPE_SCOPE_OUTSIDE) return AI_WRITE_MARK_OUTSIDE;
  if (where == WPE_SCOPE_PROTECTED) return AI_WRITE_MARK_PROTECTED;
+ if (where == WPE_SCOPE_OWN_PLACE) return AI_WRITE_MARK_OWN_PLACE;
  return AI_WRITE_MARK_NONE;
 }
 
@@ -15089,6 +15116,7 @@ static int ai_agent_ask_one_box(ai_async_op *op, int where, const char *path, co
  int allow, names = ai_agent_names_need_asking(op, look);
  if (where == WPE_SCOPE_OUTSIDE) wpe_ai_trace("agent write outside workspace %s", path);
  if (where == WPE_SCOPE_PROTECTED) wpe_ai_trace("agent write protected %s", path);
+ if (where == WPE_SCOPE_OWN_PLACE) wpe_ai_trace("agent write own place %s", path);
  if (names) {
   warn |= AI_WRITE_WARN_LINKED;
   wpe_ai_trace("agent write linked %s names=%lu", path, (unsigned long)look->nlink);
@@ -15129,6 +15157,9 @@ static int ai_agent_decide_write(ai_async_op *op, int where, const char *path, c
          (!names || ai_agent_ask_linked_write(op, path, content, look));
  if (where == WPE_SCOPE_PROTECTED)
   return ai_agent_ask_protected_write(f, path, content) &&
+         (!names || ai_agent_ask_linked_write(op, path, content, look));
+ if (where == WPE_SCOPE_OWN_PLACE)
+  return ai_agent_ask_own_place_write(f, path, content) &&
          (!names || ai_agent_ask_linked_write(op, path, content, look));
  if (names) return ai_agent_ask_linked_write(op, path, content, look);
  return ai_agent_approve_write(f, path, content);
@@ -17842,7 +17873,7 @@ static char *ai_plan_row(FENSTER *f, const ai_proposal *p, int *attr)
 
  exists = ai_plan_count_change(f, p, &plus, &minus);
  where = wpe_ai_scope_judge(f, p->path, WPE_SCOPE_WRITE, NULL, 0);
- marked = (where == WPE_SCOPE_OUTSIDE || where == WPE_SCOPE_PROTECTED);
+ marked = (where == WPE_SCOPE_OUTSIDE || where == WPE_SCOPE_PROTECTED || where == WPE_SCOPE_OWN_PLACE);
  if (marked) clause = ai_landing_clause(f, p->path);
  /* The row holds the whole path, however long: the box wraps it. */
  wpe_fmt_begin_heap(&t);
@@ -17852,6 +17883,7 @@ static char *ai_plan_row(FENSTER *f, const ai_proposal *p, int *attr)
  if (!exists) wpe_fmt_add(&t, "  [new file]");
  if (where == WPE_SCOPE_OUTSIDE) wpe_fmt_add(&t, "  " AI_PLAN_OUTSIDE_WORD);
  if (where == WPE_SCOPE_PROTECTED) wpe_fmt_add(&t, "  " AI_PROTECTED_WORD);
+ if (where == WPE_SCOPE_OWN_PLACE) wpe_fmt_add(&t, "  " AI_OWN_PLACE_WORD);
  if (clause) wpe_fmt_add(&t, "%s", clause);
  free(clause);
  if (marked) *attr = f->fb->db.fb;       /* the deletion colour: look twice   */
@@ -18655,6 +18687,8 @@ static void host_trace_marked_write(const char *name, const char *path, int mark
  if (allow) answer = "allow";
  if (mark == AI_WRITE_MARK_PROTECTED)
   wpe_ai_trace("host write protected %s %s -> %s", name, path, answer);
+ else if (mark == AI_WRITE_MARK_OWN_PLACE)
+  wpe_ai_trace("host write own place %s %s -> %s", name, path, answer);
  else
   wpe_ai_trace("host write outside workspace %s %s -> %s", name, path, answer);
 }
@@ -18663,7 +18697,8 @@ static void host_trace_marked_write(const char *name, const char *path, int mark
  * host_ask_marked_write - Ask about a hosted write the dial may not decide alone.
  * @f: the window the pane belongs to; @name: the CLI's tool; @path: the file;
  * @mark: AI_WRITE_MARK_OUTSIDE for a file beyond the workspace,
- * AI_WRITE_MARK_PROTECTED for a file inside it that runs code.
+ * AI_WRITE_MARK_PROTECTED for a file inside it that runs code,
+ * AI_WRITE_MARK_OWN_PLACE for a file in a folder of the editor's own.
  *
  * The same marked box the editor's own write gives: "! outside the
  * workspace: <path>" or "! changes how git, the editor or the engine runs
@@ -18711,8 +18746,9 @@ static int host_ask_marked_write(FENSTER *f, const char *name, const char *path,
  *
  * The scope is the same one the editor's own tools answer to: inside it, the
  * dial decides as it always did; beyond it, and for a write to a file inside
- * it that runs code (.git, xwperc, .claude, ...), the user is asked at every
- * dial, auto included.  A read asks with the read box and a write with the
+ * it that runs code (.git, xwperc, .claude, ...) or lies in a folder of the
+ * editor's own (WPE_SCOPE_PROTECTED, WPE_SCOPE_OWN_PLACE), the user is asked
+ * at every dial, auto included.  A read asks with the read box and a write with the
  * marked write box.  A command, and a tool the editor does not know that
  * names no path, is not judged here.
  * Return: HOST_SCOPE_DIAL, HOST_SCOPE_ALLOW or HOST_SCOPE_DENY.
@@ -18736,6 +18772,8 @@ static enum host_scope_answer host_scope_decide(FENSTER *f, const char *name,
    return host_ask_marked_write(f, name, target, AI_WRITE_MARK_OUTSIDE) ? HOST_SCOPE_ALLOW : HOST_SCOPE_DENY;
   if (where == WPE_SCOPE_PROTECTED)
    return host_ask_marked_write(f, name, target, AI_WRITE_MARK_PROTECTED) ? HOST_SCOPE_ALLOW : HOST_SCOPE_DENY;
+  if (where == WPE_SCOPE_OWN_PLACE)
+   return host_ask_marked_write(f, name, target, AI_WRITE_MARK_OWN_PLACE) ? HOST_SCOPE_ALLOW : HOST_SCOPE_DENY;
   return HOST_SCOPE_DIAL;
  }
  verdict = ai_scope_ask_read(f, name, target, folder, sizeof folder);
