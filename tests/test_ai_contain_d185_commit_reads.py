@@ -9,12 +9,12 @@ from test_ai_contain_d185_commit_fixes import _under_gdb, SNEAKY, _flat
 from test_ai_contain_d185_commit import RUN_EDIT, _session, _press_c, _end_of_commit, _out, _run_c
 from test_ai_contain_git_escapes import _repo, _git
 from test_ai_contain_round13 import _show, _head
-from contain_support import must_have_sandbox
+from host_tools import needs
 from test_ai_changeset import _ai_build
 
 pytestmark = [
     pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
-    pytest.mark.skipif(must_have_sandbox() is not None, reason=must_have_sandbox() or ""),
+    needs("fact:namespaces"),
 ]
 
 GDB_HEAD = """set pagination off

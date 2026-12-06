@@ -55,6 +55,7 @@ import engine_guard
 # functions that use it.
 
 TOOLS_OFF_VARIABLE = "XWPE_TEST_TOOLS_OFF"
+FACT_PREFIX = "fact:"    # a needs() spec that names a host fact, not a tool
 NOT_EXERCISED = "not exercised by this job"   # the reason's tail; the harness reads it
 MISSING_FORMAT = "no %s on this host"
 PROBE_TIMEOUT_S = 30
@@ -169,6 +170,10 @@ def unmet(tools):
     A tool the job switched off reads "<tool>: not exercised by this job";
     a tool that is absent or does not run reads "no <tool> on this host".  For
     alternatives ("a|b") the reason names all of them.
+
+    A spec "fact:<name>" asks the host fact of that name (see FACTS) instead
+    of a tool: the reason is the fact's sentence, led by the spec.  The job's
+    XWPE_TEST_TOOLS_OFF switches a fact off by its spec, as it does a tool.
     """
     off = switched_off()
     for spec in tools:
@@ -176,6 +181,11 @@ def unmet(tools):
         on = [n for n in names if n not in off]
         if not on:
             return "%s: %s" % ("|".join(names), NOT_EXERCISED)
+        if fact_spec_name(spec) is not None:
+            reason = fact_unmet(spec)
+            if reason:
+                return reason
+            continue
         if not any(_usable_once(n) for n in on):
             return MISSING_FORMAT % "|".join(on)
     return None
@@ -196,9 +206,26 @@ def needs(*tools):
 
     Use as `pytestmark = needs("gcc", "gdb")` or as a decorator.  The row
     skips, naming the tool, where it is missing, broken or switched off.
+
+    A spec "fact:<name>" declares a host fact instead (needs("fact:namespaces")):
+    the row skips with the fact's sentence where the host does not give it.
+    Only a fact of DECLARABLE may be declared; any other is refused here, at
+    collection, because the harness supplies it or the report only prints it.
     """
     import pytest
+    refuse_undeclarable(tools)
     return pytest.mark.wpe_needs(*tools)
+
+
+def refuse_undeclarable(tools):
+    """Raise ValueError when a spec of @tools names a fact a row may not declare."""
+    for spec in tools:
+        name = fact_spec_name(spec)
+        if name is not None and name not in FACTS:
+            raise ValueError("%s: no such fact: %s" % (spec, name))
+        if name is not None and name not in DECLARABLE:
+            raise ValueError("%s: fact %s is supplied by the harness or only reported, "
+                             "not declarable" % (spec, name))
 
 
 def require(*tools):
@@ -209,6 +236,7 @@ def require(*tools):
     argument).  A row that knows its tools up front uses needs().
     """
     import pytest
+    refuse_undeclarable(tools)
     reason = unmet(tools)
     if reason:
         pytest.skip(reason)
@@ -559,7 +587,7 @@ def stub_host(folder, real):
     (the editor, named wpe).  The StubHost's `editor` is a script named `wpe`
     in @folder that starts @real inside a fresh stub host each time it runs.
     Raises RuntimeError naming the missing program when the machine lacks one;
-    a row declares fact stub-host first (stub_host_available) so it never gets here.
+    a row declares needs("fact:stub-host") first so it never gets here.
     """
     paths = {name: _stub_program(name) for name in STUB_PROGRAMS}
     missing = [name for name, path in paths.items() if path is None]
@@ -765,6 +793,8 @@ def fact_reason(name):
     namespaces: bwrap refused a user namespace ...").  Only a fact of
     DECLARABLE has one: the others are supplied or reported, and a row never
     skips for them."""
+    if name not in FACTS:
+        raise ValueError("no such fact: %s" % name)
     if name not in DECLARABLE:
         raise ValueError("fact %s is reported only; a row cannot declare it" % name)
     answer = fact(name)
@@ -773,23 +803,29 @@ def fact_reason(name):
     return DECLARABLE[name] % answer.split(": ", 1)[-1]
 
 
-def namespaces_available():
-    """(True, "") when this machine starts a sandbox the way the editor asks
-    for one, else (False, why).  The fact `namespaces`, asked once."""
-    reason = fact_reason("namespaces")
-    return (True, "") if reason is None else (False, fact("namespaces").split(": ", 1)[-1])
+def fact_holds(name):
+    """True when the declarable fact @name holds on this host.
+
+    For code that BUILDS something from the answer (the pane word a
+    sandboxed editor shows, the choice of a parameter list), never to decide
+    a skip: a skip is declared with needs("fact:<name>")."""
+    return fact_reason(name) is None
 
 
-def stub_host_available():
-    """(True, "") when a stub host can be made here, else (False, why).  The fact `stub-host`."""
-    reason = fact_reason("stub-host")
-    return (True, "") if reason is None else (False, fact("stub-host").split(": ", 1)[-1])
+def fact_spec_name(spec):
+    """The fact a spec of needs() names ("fact:namespaces" gives "namespaces"),
+    or None when the spec names a tool."""
+    return spec[len(FACT_PREFIX):] if spec.startswith(FACT_PREFIX) else None
 
 
-def pasta_available():
-    """(True, "") when pasta and ip are installed, else (False, why).  The fact `open-network`."""
-    reason = fact_reason("open-network")
-    return (True, "") if reason is None else (False, fact("open-network").split(": ", 1)[-1])
+def fact_unmet(spec):
+    """The skip reason of the fact spec @spec, or None when the fact holds.
+
+    The reason starts with the spec ("fact:namespaces: this host gives no
+    namespaces: ..."), so a harness matcher that looks for the declared need
+    in the skip text finds it, as it does for a tool."""
+    reason = fact_reason(fact_spec_name(spec))
+    return None if reason is None else "%s: %s" % (spec, reason)
 
 
 def facts_report():

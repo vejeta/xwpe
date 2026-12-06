@@ -18,7 +18,6 @@ import signal
 import pytest
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_until
-from contain_support import must_have_sandbox
 from test_ai_changeset import _ai_build, _trace_text, ORIG
 from test_ai_contain_git_escapes import _git, _host, _repo
 from test_ai_contain_round11 import QUESTION, KEY_APPLY, KEY_WITHOUT
@@ -29,8 +28,7 @@ from test_ai_contain_d185 import _journal_folder
 
 pytestmark = [
     pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
-    pytest.mark.skipif(must_have_sandbox() is not None, reason=must_have_sandbox() or ""),
-    needs("git"),
+    needs("git", "fact:namespaces"),
 ]
 
 BOX_OPENED = "box review-hook-apply open"

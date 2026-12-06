@@ -28,7 +28,7 @@ sudo apt-get install -y --no-install-recommends \
   libwayland-dev wayland-protocols libwayland-bin libxkbcommon-dev \
   xvfb x11-utils x11-xserver-utils xauth xdotool x11-apps netpbm \
   matchbox-window-manager imagemagick weston wl-clipboard \
-  gdb lldb-20 scala ga68 algol68g locales \
+  gdb lldb-20 scala ga68 algol68g locales bubblewrap passt \
   python3 python3-pip python3-venv python3-pil
 sudo locale-gen de_DE.UTF-8
 

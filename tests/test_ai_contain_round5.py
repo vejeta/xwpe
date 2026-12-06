@@ -17,12 +17,13 @@ import signal
 import subprocess
 
 import pytest
-from contain_support import GIT_MARK, must_have_sandbox, run_commands, agent_env, wait_until, SEED
+from build_config import requires
+from contain_support import GIT_MARK, run_commands, agent_env, wait_until, SEED
+from host_tools import needs
 from test_ai_contain_git_escapes import _git, _host, _repo, _run
 from wpe_driver import WpeSession, ALT
 
-pytestmark = pytest.mark.skipif(must_have_sandbox() is not None,
-                                reason=must_have_sandbox() or "")
+pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
 DEEP = "/".join("d%d" % i for i in range(1, 15))     # fourteen folders: past every old bound
 

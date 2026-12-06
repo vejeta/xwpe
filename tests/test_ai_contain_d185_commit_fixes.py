@@ -16,7 +16,7 @@ import pytest
 import wpe_driver
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_until
-from contain_support import must_have_sandbox, SEED
+from contain_support import SEED
 from test_ai_changeset import _ai_build, _trace_text, _wait_trace_drained, ORIG
 from test_ai_contain_git_escapes import _git, _host, _repo
 from test_ai_contain_round13 import _hooks, _show, _head
@@ -25,8 +25,7 @@ from test_ai_contain_d185_commit import (RUN_EDIT, _env, _screen, _session, _run
 
 pytestmark = [
     pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
-    pytest.mark.skipif(must_have_sandbox() is not None, reason=must_have_sandbox() or ""),
-    needs("git"),
+    needs("git", "fact:namespaces"),
 ]
 
 SNEAKY = "int s1;\nint s2;\nint s3;\n"

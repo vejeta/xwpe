@@ -16,12 +16,12 @@ import fcntl
 import os
 
 import pytest
-from contain_support import (python_command, install_probe, run_commands, probe_lines,
-                             must_have_sandbox)
+from contain_support import python_command, install_probe, run_commands, probe_lines
+from build_config import requires
+from host_tools import needs
 from wpe_driver import wait_until
 
-pytestmark = pytest.mark.skipif(must_have_sandbox() is not None,
-                                reason=must_have_sandbox() or "")
+pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
 LOCK_NAME = "bg.lock"
 LOCK_WAIT_S = 6

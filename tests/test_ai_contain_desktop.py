@@ -18,10 +18,11 @@ import uuid
 
 import pytest
 from contain_support import (python_command, install_probe, run_commands, probe_lines,
-                             must_have_sandbox, MARKER)
+                             MARKER)
+from build_config import requires
+from host_tools import needs
 
-pytestmark = pytest.mark.skipif(must_have_sandbox() is not None,
-                                reason=must_have_sandbox() or "")
+pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
 X_SOCKET_DIR = "/tmp/.X11-unix"
 

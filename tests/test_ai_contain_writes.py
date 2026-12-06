@@ -19,12 +19,13 @@ import uuid
 
 import pytest
 from contain_support import (agent_env, install_probe, python_command, run_commands,
-                             must_have_sandbox, read_text, SEED)
+                             read_text, SEED)
+from build_config import requires
+from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_screen, wait_until
 from test_ai_contain_round11 import KEY_WITHOUT as KEY_WITHOUT_HOOK_CHANGES
 
-pytestmark = pytest.mark.skipif(must_have_sandbox() is not None,
-                                reason=must_have_sandbox() or "")
+pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
 REVIEW_PROMPT = "a = keep all"
 FOLLOWUP_LINE = "type a follow-up"

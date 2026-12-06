@@ -15,6 +15,7 @@ import os
 import subprocess
 import pytest
 from conftest import changed_pixels, wait_for, XWPE_BIN
+from host_tools import needs
 
 TRACE_WAIT_S = 20.0
 PANE_MIN_PIXELS = 1500
@@ -112,19 +113,9 @@ def test_strict_stops_the_assistants_command_before_the_fork_under_x11(xwpe):
         "the command ran although Strict was asked for"
 
 
-def _can_give_a_sandbox():
-    """Can this machine give the namespaces the editor asks for?  The rows
-    of the held header need it; the support module asks the way the editor does."""
-    try:
-        import contain_support
-        return contain_support.namespaces_available()[0]
-    except Exception:
-        return False
-
-
 # @scenario SC-ai-contain-75
 @pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
-@pytest.mark.skipif(not _can_give_a_sandbox(), reason="this machine gives no namespaces")
+@needs("fact:namespaces")
 @pytest.mark.parametrize("xwpe", [SANDBOX_ENV], indirect=True)
 def test_a_held_header_and_the_bar_flash_are_said_once_under_x11(xwpe):
     before = xwpe.screenshot()

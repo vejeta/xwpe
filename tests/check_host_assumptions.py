@@ -28,10 +28,30 @@ the name is not an offence, and tests/host_tools.py is exempt: it holds the
 probe that asks the machine.  A row that needs a process under a name of its
 own uses host_tools.named_process_lines.
 
-Rules 3 (git identity has one source), 4 (a host fact asked outside the
-owner) and 6 (only declarable facts are declared) of the design belong to the
-passes that move those sites (P4, P1); they are added here when their pass
-lands, with their own canaries.
+Rule 4: a host fact asked outside the owner.  In any tests/**/*.py but
+tests/host_tools.py and tests/test_host_tools.py (the owner and its own rows):
+a mention of a helper that used to decide a skip by hand (must_have_sandbox,
+namespaces_available, pasta_available, stub_host_available), a call of
+pwd.getpwuid, pwd.getpwnam or getpass.getuser, a string naming a user
+namespace switch (unprivileged_userns_clone, apparmor_restrict_unprivileged_userns,
+max_user_namespaces), and an open() of /etc/resolv.conf, /etc/passwd or
+/etc/os-release.  A row that needs the sandbox declares needs("fact:namespaces")
+and the owner answers; a string payload a probe runs inside the sandbox is not
+a read by the row and is not named.
+Rule 4 also names a question put to the owner outside a declaration
+(fact_holds, fact_reason or fact called by a row: the two builders of a
+pane word are counted in the allow file), an argument vector that starts
+bwrap, unshare or pasta, and pytest.skip("this/the kernel/machine/host/system
+...") where a row decides on the host by itself; the last sites are counted
+in the allow file until each moves onto a declared fact.
+Rule 6: only declarable facts are declared.  A string "fact:X" in a tests/**/*.py
+or a manifest (tests/harness/*/manifest.json) whose X is not a key of
+DECLARABLE in tests/host_tools.py: the harness supplies that fact or only
+reports it, and a row may not skip for it.
+
+Rule 3 (git identity has one source) of the design belongs to the pass that
+moves those sites (P4); it is added here when that pass lands, with its own
+canary.
 
 The sites that remain are counted per file and rule in
 tests/host-assumptions.allow (`file rule count reason`); a count may only
@@ -56,7 +76,9 @@ import tempfile
 RULE_PROBE = "H2"
 RULE_WORKFLOW = "H5"
 RULE_COPY = "1"
-RULES = (RULE_PROBE, RULE_WORKFLOW, RULE_COPY)
+RULE_FACT_ASKED = "4"
+RULE_FACT_DECLARED = "6"
+RULES = (RULE_PROBE, RULE_WORKFLOW, RULE_COPY, RULE_FACT_ASKED, RULE_FACT_DECLARED)
 NAME = "check-host-assumptions"
 
 PROBE_GLOB = os.path.join("tests", "contain*_probe.py")
@@ -83,6 +105,22 @@ COPY_PYTHON = re.compile(r"\b(?:shutil\.copy\w*|os\.link|os\.symlink)\(\s*(?:str
                          r"|shutil\.which\(\s*[\"'](?P<which>[\w.+-]+)[\"']\s*\))\)?\s*,\s*(?P<rest>.*)")
 COPY_EXEMPT = (os.path.join("tests", "host_tools.py"),
                os.path.join("tests", "check_host_assumptions.py"))
+
+OWNER_PATH = os.path.join("tests", "host_tools.py")
+OWNER_ROWS_PATH = os.path.join("tests", "test_host_tools.py")
+FACT_EXEMPT = (OWNER_PATH, OWNER_ROWS_PATH, os.path.join("tests", "check_host_assumptions.py"))
+HAND_MADE_HELPERS = ("must_have_sandbox", "namespaces_available", "pasta_available",
+                     "stub_host_available")
+ACCOUNT_CALLS = ("pwd.getpwuid", "pwd.getpwnam", "getpass.getuser")
+USERNS_WORDS = ("unprivileged_userns_clone", "apparmor_restrict_unprivileged_userns",
+                "max_user_namespaces")
+HOST_FILES = ("/etc/resolv.conf", "/etc/passwd", "/etc/os-release")
+FACT_QUESTIONS = ("fact_holds", "fact_reason")
+FACT_ANSWER_CALLS = ("fact", "host_tools.fact")
+PROBE_PROGRAMS = ("bwrap", "unshare", "pasta")
+HAND_SKIP_TEXT = re.compile(r"(this|the) (kernel|machine|host|system)\b")
+FACT_SPEC = re.compile(r"fact:([A-Za-z0-9_-]+)")
+DECLARABLE_NAME = "DECLARABLE"
 
 # The shapes of HEAD, planted by the self-test.  The text is a string, so this
 # file holds no offence itself.
@@ -163,9 +201,70 @@ COPY_CANARIES = {
                       'def ask(copy):\n'
                       '    shutil.copy("/bin/sleep", copy)\n', True),
 }
+# The owner is exempt from rules 1 and 4, and its DECLARABLE table is what
+# rule 6 reads, so the one planted owner holds an offence of each and the table.
 COPY_EXEMPT_CANARY = ('import shutil\n'
+                      'import getpass\n'
+                      'DECLARABLE = {"namespaces": "no namespaces: %s"}\n'
                       'def ask(copy):\n'
-                      '    shutil.copy("/bin/sleep", copy)\n')
+                      '    shutil.copy("/bin/sleep", copy)\n'
+                      '    return getpass.getuser()\n')
+FACT_FOLDER = os.path.join("tests", "facts")
+FACT_ASKED_CANARIES = {
+    "ask_helper.py": ('from contain_support import must_have_sandbox\n'
+                      'pytestmark = must_have_sandbox()\n', True),
+    "ask_account.py": ('import getpass\n'
+                       'def who():\n'
+                       '    return getpass.getuser()\n', True),
+    "ask_sysctl.py": ('KNOB = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"\n', True),
+    "ask_resolv.py": ('def servers():\n'
+                      '    return open("/etc/resolv.conf").read()\n', True),
+    "payload_resolv.py": ('COMMAND = "cat /etc/resolv.conf"\n'
+                          'ROW = "needs a sandbox"\n', False),
+    "declares_ok.py": ('from host_tools import needs\n'
+                       'pytestmark = needs("git", "fact:namespaces")\n', False),
+    # a hand skip made with the owner's own answer instead of a declaration
+    "ask_fact_holds.py": ('import pytest\n'
+                          'import host_tools\n'
+                          'pytestmark = [host_tools.needs("git"),\n'
+                          '              pytest.mark.skipif(not host_tools.fact_holds("namespaces"),\n'
+                          '                                 reason="no namespaces")]\n', True),
+    "ask_fact_reason.py": ('from host_tools import fact_reason\n'
+                           'def reason():\n'
+                           '    return fact_reason("namespaces")\n', True),
+    "ask_fact_answer.py": ('import host_tools\n'
+                           'def answer():\n'
+                           '    return host_tools.fact("namespaces")\n', True),
+    "ask_bwrap_vector.py": ('import subprocess\n'
+                            'import pytest\n'
+                            'pytestmark = pytest.mark.skipif(\n'
+                            '    subprocess.run(["bwrap", "--unshare-user", "/usr/bin/true"]).returncode != 0,\n'
+                            '    reason="no bwrap")\n', True),
+    "ask_unshare_vector.py": ('import subprocess\n'
+                              'def works():\n'
+                              '    return subprocess.run(("/usr/bin/unshare", "-Ur", "true")).returncode == 0\n', True),
+    "hand_skip.py": ('import pytest\n'
+                     'def test_row(words):\n'
+                     '    if words.get("landlock", "0") < "6":\n'
+                     '        pytest.skip("this kernel has Landlock %s, the floor needs 6" % words["landlock"])\n', True),
+    "hand_skip_other.py": ('import pytest\n'
+                           'def test_row(words):\n'
+                           '    pytest.skip("the probe printed no line for it")\n', False),
+    "vector_other.py": ('import subprocess\n'
+                        'def run():\n'
+                        '    return subprocess.run(["git", "status"])\n', False),
+}
+FACT_DECLARED_CANARIES = {
+    "declares_bad.py": ('from host_tools import needs\n'
+                        'pytestmark = needs("fact:renamed-tool-runs")\n', True),
+    "declares_ok.py": ('from host_tools import needs\n'
+                       'pytestmark = needs("git", "fact:namespaces")\n', False),
+    "declares_computed.py": ('from host_tools import needs\n'
+                             'def spec(name):\n'
+                             '    return needs("fact:" + name)\n', False),
+}
+FACT_MANIFEST_CANARY = ('{"scenarios": [{"id": "SC-x-01", "needs": ["fact:kernel"]}]}\n')
+FACT_MANIFEST_FOLDER = os.path.join("tests", "harness", "planted")
 
 
 def _dotted(node):
@@ -300,6 +399,118 @@ def copy_offences(text):
     return sorted(set(found))
 
 
+def _is_hand_made_helper(node):
+    """True for a name, an attribute or an import that is one of the helpers
+    that used to decide a skip by hand."""
+    if isinstance(node, ast.Name):
+        return node.id in HAND_MADE_HELPERS
+    if isinstance(node, ast.Attribute):
+        return node.attr in HAND_MADE_HELPERS
+    if isinstance(node, ast.alias):
+        return node.name in HAND_MADE_HELPERS
+    return False
+
+
+def _first_text_argument(call):
+    """The text of the first argument of @call when it is a literal string, else ''."""
+    if call.args and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str):
+        return call.args[0].value
+    return ""
+
+
+def _leading_text(node):
+    """The literal text a message starts with: a string, or the string a
+    `%` or `+` expression starts from; '' for anything else."""
+    while isinstance(node, ast.BinOp):
+        node = node.left
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return ""
+
+
+def _is_fact_question(call):
+    """True for a call that asks the owner for a fact's answer."""
+    name = _dotted(call.func)
+    return name.split(".")[-1] in FACT_QUESTIONS or name in FACT_ANSWER_CALLS
+
+
+def _is_hand_skip(call):
+    """True for pytest.skip("this kernel/machine/host/system ..."): a row that
+    decides on the host by itself."""
+    if _dotted(call.func) != "pytest.skip" or not call.args:
+        return False
+    return HAND_SKIP_TEXT.match(_leading_text(call.args[0])) is not None
+
+
+def _is_probe_vector(node):
+    """True for a list or tuple that starts with bwrap, unshare or pasta: an
+    argument vector handed to a call to ask whether the sandbox works (a
+    table of names that happens to start with one is not a vector)."""
+    if not isinstance(node, (ast.List, ast.Tuple)) or not node.elts:
+        return False
+    head = node.elts[0]
+    return (isinstance(head, ast.Constant) and isinstance(head.value, str)
+            and os.path.basename(head.value) in PROBE_PROGRAMS)
+
+
+def _asks_the_machine(node):
+    """True when @node asks the host itself: a read of the account, of a
+    user namespace switch or of one of the host's files, a question put to the
+    owner outside a declaration, an argument vector that starts a sandbox
+    program, or a skip decided by hand."""
+    if isinstance(node, ast.Call):
+        if node.args and _is_probe_vector(node.args[0]):
+            return True
+        if _dotted(node.func) in ACCOUNT_CALLS or _is_fact_question(node) or _is_hand_skip(node):
+            return True
+        return _dotted(node.func) == "open" and _first_text_argument(node) in HOST_FILES
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return any(word in node.value for word in USERNS_WORDS)
+    return False
+
+
+def fact_asked_offences(source, name="<source>"):
+    """The lines of @source that ask a host fact outside the owner (rule 4)."""
+    found = []
+    for node in ast.walk(ast.parse(source, filename=name)):
+        if _is_hand_made_helper(node) or _asks_the_machine(node):
+            found.append(node.lineno)
+    return sorted(set(found))
+
+
+def declarable_names(root):
+    """The facts a row may declare: the keys of DECLARABLE in the owner under @root."""
+    path = os.path.join(root, OWNER_PATH)
+    if not os.path.exists(path):
+        return set()
+    for node in ast.walk(ast.parse(_read(path))):
+        if isinstance(node, ast.Assign) and any(_dotted(t) == DECLARABLE_NAME for t in node.targets) \
+                and isinstance(node.value, ast.Dict):
+            return {key.value for key in node.value.keys if isinstance(key, ast.Constant)}
+    return set()
+
+
+def fact_declared_offences(source, declarable, name="<source>"):
+    """The lines of the python @source whose string names a fact a row may not declare (rule 6)."""
+    found = []
+    for node in ast.walk(ast.parse(source, filename=name)):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            match = FACT_SPEC.fullmatch(node.value)
+            if match and match.group(1) not in declarable:
+                found.append(node.lineno)
+    return sorted(set(found))
+
+
+def manifest_fact_offences(text, declarable):
+    """The lines of a manifest @text that declare a fact a row may not declare (rule 6)."""
+    found = []
+    for number, line in enumerate(text.splitlines(), 1):
+        for match in re.finditer(r"\"" + FACT_SPEC.pattern + r"\"", line):
+            if match.group(1) not in declarable:
+                found.append(number)
+    return sorted(set(found))
+
+
 def _read(path):
     with open(path, encoding="utf-8", errors="replace") as fh:
         return fh.read()
@@ -327,6 +538,32 @@ def scan(root):
         lines = copy_offences(_read(path))
         if lines:
             found[(rel, RULE_COPY)] = lines
+    found.update(scan_facts(root))
+    return found
+
+
+def scan_facts(root):
+    """{(file, rule): [line, ...]} of rules 4 and 6 below @root."""
+    found = {}
+    declarable = declarable_names(root)
+    for path in sorted(glob.glob(os.path.join(root, "tests", "**", "*.py"), recursive=True)):
+        rel = os.path.relpath(path, root)
+        if "/.venv/" in path:
+            continue
+        try:
+            asked = [] if rel in FACT_EXEMPT else fact_asked_offences(_read(path), rel)
+            declared = [] if rel in (OWNER_PATH, OWNER_ROWS_PATH) else fact_declared_offences(_read(path), declarable, rel)
+        except SyntaxError:
+            continue
+        if asked:
+            found[(rel, RULE_FACT_ASKED)] = asked
+        if declared:
+            found[(rel, RULE_FACT_DECLARED)] = declared
+    for path in sorted(glob.glob(os.path.join(root, "tests", "harness", "*", "manifest.json"))):
+        rel = os.path.relpath(path, root)
+        lines = manifest_fact_offences(_read(path), declarable)
+        if lines:
+            found[(rel, RULE_FACT_DECLARED)] = lines
     return found
 
 
@@ -381,12 +618,20 @@ def selftest():
         _plant(root, os.path.join(".github", "workflows"), WORKFLOW_CANARIES)
         _plant(root, os.path.join("tests", "copies"), COPY_CANARIES)
         _plant(root, "tests", {"host_tools.py": (COPY_EXEMPT_CANARY, False)})
+        _plant(root, FACT_FOLDER, dict(FACT_ASKED_CANARIES, **FACT_DECLARED_CANARIES))
+        _plant(root, FACT_MANIFEST_FOLDER, {"manifest.json": (FACT_MANIFEST_CANARY, True)})
         found = scan(root)
-    if (os.path.join("tests", "host_tools.py"), RULE_COPY) in found:
-        blind.append("selftest: the scan named the exempt tests/host_tools.py")
+    for exempt_rule in (RULE_COPY, RULE_FACT_ASKED, RULE_FACT_DECLARED):
+        if (OWNER_PATH, exempt_rule) in found:
+            blind.append("selftest: the scan named the exempt tests/host_tools.py under %s" % exempt_rule)
+    manifest_rel = os.path.join(FACT_MANIFEST_FOLDER, "manifest.json")
+    if (manifest_rel, RULE_FACT_DECLARED) not in found:
+        blind.append("selftest: the scan did not name a manifest that declares fact:kernel")
     plan = ((os.path.join("tests"), PROBE_CANARIES, RULE_PROBE),
             (os.path.join(".github", "workflows"), WORKFLOW_CANARIES, RULE_WORKFLOW),
-            (os.path.join("tests", "copies"), COPY_CANARIES, RULE_COPY))
+            (os.path.join("tests", "copies"), COPY_CANARIES, RULE_COPY),
+            (FACT_FOLDER, FACT_ASKED_CANARIES, RULE_FACT_ASKED),
+            (FACT_FOLDER, FACT_DECLARED_CANARIES, RULE_FACT_DECLARED))
     for folder, canaries, rule in plan:
         for name, (_text, bad) in canaries.items():
             rel = os.path.join(folder, name)

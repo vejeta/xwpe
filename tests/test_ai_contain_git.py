@@ -14,10 +14,11 @@ import os
 import subprocess
 
 import pytest
-from contain_support import GIT_MARK, must_have_sandbox, run_commands, SEED
+from build_config import requires
+from contain_support import GIT_MARK, run_commands, SEED
+from host_tools import needs
 
-pytestmark = pytest.mark.skipif(must_have_sandbox() is not None,
-                                reason=must_have_sandbox() or "")
+pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
 DENIED = ("denied", "Read-only", "busy", "Device or resource", "cross-device", "not permitted",
           "Operation not permitted", "No such", "cannot")

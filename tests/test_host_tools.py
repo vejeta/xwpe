@@ -452,6 +452,57 @@ def test_a_fact_that_holds_has_no_reason(owner, monkeypatch):
     assert owner.fact_reason("namespaces") is None
 
 
+# @scenario SC-platform-host-tools-06
+def test_a_declared_fact_that_does_not_hold_skips_with_the_facts_sentence(owner, monkeypatch, tmp_path):
+    monkeypatch.setattr(owner, "WRAPPER_DIRS", (str(tmp_path),))
+    assert owner.unmet(("fact:namespaces",)) == \
+        "fact:namespaces: this host gives no namespaces: bubblewrap is not installed"
+    assert owner.unmet(("git", "fact:namespaces")) == \
+        "fact:namespaces: this host gives no namespaces: bubblewrap is not installed"
+
+
+# @scenario SC-platform-host-tools-06
+def test_a_declared_fact_that_holds_does_not_skip(owner, monkeypatch):
+    monkeypatch.setitem(owner.FACTS, "open-network", owner.Fact(ask=lambda: "yes", tells="x"))
+    assert owner.unmet(("fact:open-network",)) is None
+    assert owner.fact_holds("open-network") is True
+
+
+# @scenario SC-platform-host-tools-06
+def test_a_declared_fact_that_does_not_hold_is_not_a_held_fact(owner, monkeypatch):
+    monkeypatch.setitem(owner.FACTS, "stub-host", owner.Fact(ask=lambda: "no: nothing", tells="x"))
+    assert owner.fact_holds("stub-host") is False
+
+
+# @scenario SC-platform-host-tools-06
+def test_the_job_switches_a_fact_off_by_its_spec(owner, monkeypatch):
+    monkeypatch.setenv(owner.TOOLS_OFF_VARIABLE, "fact:namespaces")
+    assert owner.unmet(("fact:namespaces",)) == "fact:namespaces: " + owner.NOT_EXERCISED
+
+
+# @scenario SC-platform-host-tools-06
+@pytest.mark.parametrize("name", ["renamed-tool-runs", "kernel", "git", "no-such-fact"])
+def test_a_row_cannot_declare_a_fact_the_harness_supplies_or_only_reports(owner, name):
+    with pytest.raises(ValueError):
+        owner.needs("fact:" + name)
+    with pytest.raises(ValueError):
+        owner.require("fact:" + name)
+
+
+# @scenario SC-platform-host-tools-06
+def test_a_misspelt_fact_name_says_there_is_no_such_fact(owner):
+    with pytest.raises(ValueError, match="no such fact: namespace$"):
+        owner.needs("fact:namespace")
+    with pytest.raises(ValueError, match="only reported"):
+        owner.needs("fact:kernel")
+
+
+# @scenario SC-platform-host-tools-06
+def test_a_row_can_declare_each_declarable_fact(owner):
+    for name in owner.DECLARABLE:
+        assert owner.needs("fact:" + name).name == "wpe_needs"
+
+
 # @scenario SC-platform-host-tools-05
 def test_the_landlock_fact_is_the_helpers_number_or_says_none_is_built(owner, monkeypatch, tmp_path):
     helper = tmp_path / "xwpe-contain"

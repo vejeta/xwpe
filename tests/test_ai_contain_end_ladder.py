@@ -24,12 +24,13 @@ import signal
 
 import gui_owner
 import pytest
-from contain_support import (agent_env, read_text, must_have_sandbox, pasta_available, SEED,
+from build_config import requires
+from contain_support import (agent_env, read_text, SEED,
                              wait_until_done)
+from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_until
 
-pytestmark = pytest.mark.skipif(must_have_sandbox() is not None,
-                                reason=must_have_sandbox() or "")
+pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
 TOOL_TIMEOUT_S = 2
 START_TIMEOUT_S = 25
@@ -129,6 +130,6 @@ def test_a_killed_editor_takes_a_sandboxed_command_with_it(tmp_path):
 
 
 # @scenario SC-ai-contain-71
-@pytest.mark.skipif(not pasta_available()[0], reason=pasta_available()[1])
+@needs("fact:open-network")
 def test_a_killed_editor_takes_a_command_behind_pasta_with_it(tmp_path):
     _editor_killed_ends_the_command(tmp_path, {"XWPE_AI_WEB": "1"})

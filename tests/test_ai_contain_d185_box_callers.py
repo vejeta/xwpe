@@ -8,7 +8,6 @@ import re
 
 import pytest
 from host_tools import needs
-from contain_support import must_have_sandbox
 from wpe_driver import WpeSession, ALT, wait_screen, wait_until
 from test_ai_changeset import _ai_build
 from test_ai_contain_round13 import _hooks
@@ -17,8 +16,7 @@ from test_ai_contain_d185_box import (_hook_session, _screen_whole, _page_to_ope
 
 pytestmark = [
     pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
-    pytest.mark.skipif(must_have_sandbox() is not None, reason=must_have_sandbox() or ""),
-    needs("git"),
+    needs("git", "fact:namespaces"),
 ]
 
 NAMES = 40

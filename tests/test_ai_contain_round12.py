@@ -16,7 +16,6 @@ alone.
 """
 import pytest
 from host_tools import needs
-from contain_support import must_have_sandbox
 from test_ai_changeset import _ai_build
 from test_ai_contain_git_escapes import _repo
 from test_ai_contain_round10 import _printf
@@ -24,8 +23,7 @@ from test_ai_contain_round11 import _review_then
 
 pytestmark = [
     pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
-    pytest.mark.skipif(must_have_sandbox() is not None, reason=must_have_sandbox() or ""),
-    needs("git"),
+    needs("git", "fact:namespaces"),
 ]
 
 

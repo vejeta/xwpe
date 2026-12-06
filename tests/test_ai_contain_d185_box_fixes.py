@@ -8,7 +8,6 @@ import re
 import pytest
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_until
-from contain_support import must_have_sandbox
 from test_ai_changeset import _ai_build, _trace_text, ORIG
 from test_ai_contain_round13 import _hooks, _head
 from contain_support import SEED
@@ -23,8 +22,7 @@ import test_ai_contain_d185_box_callers as callers
 
 pytestmark = [
     pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
-    pytest.mark.skipif(must_have_sandbox() is not None, reason=must_have_sandbox() or ""),
-    needs("git"),
+    needs("git", "fact:namespaces"),
 ]
 
 EACH_OPEN_TRACE = "box review-hook-each open"

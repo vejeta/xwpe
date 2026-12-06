@@ -18,11 +18,10 @@ import threading
 
 import pytest
 from host_tools import needs
-from contain_support import (python_command, install_probe, run_commands, probe_lines,
-                             must_have_sandbox, pasta_available)
+from contain_support import python_command, install_probe, run_commands, probe_lines
+from build_config import requires
 
-pytestmark = pytest.mark.skipif(must_have_sandbox() is not None,
-                                reason=must_have_sandbox() or "")
+pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
 DEFAULT_ROUTE_VIA = "192.0.2.1"
 OWN_ADDRESS = "192.0.2.2"
@@ -110,7 +109,7 @@ def test_with_the_network_off_the_machines_loopback_services_are_not_there(tmp_p
 
 
 # @scenario SC-ai-contain-73
-@pytest.mark.skipif(not pasta_available()[0], reason=pasta_available()[1])
+@needs("fact:open-network")
 def test_on_the_open_network_the_machines_own_addresses_are_blackholed(tmp_path):
     address = _machine_address()
     if address is None:
@@ -137,8 +136,7 @@ def test_on_the_open_network_the_machines_own_addresses_are_blackholed(tmp_path)
 
 
 # @scenario SC-ai-contain-74
-@pytest.mark.skipif(not pasta_available()[0], reason=pasta_available()[1])
-@needs("ip")
+@needs("ip", "fact:open-network")
 def test_the_open_network_has_its_own_address_and_blackholes_the_private_ranges(tmp_path):
     outs, trace, done = run_commands(tmp_path, ["ip -4 route", "ip -4 addr"],
                                      env_extra={"XWPE_AI_WEB": "1", "XWPE_TEST_TOOLS": "ip"})

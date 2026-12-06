@@ -15,10 +15,11 @@ import subprocess
 import tempfile
 
 import pytest
-from contain_support import GIT_MARK, must_have_sandbox, run_commands, SEED
+from build_config import requires
+from contain_support import GIT_MARK, run_commands, SEED
+from host_tools import needs
 
-pytestmark = pytest.mark.skipif(must_have_sandbox() is not None,
-                                reason=must_have_sandbox() or "")
+pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
 IDENT = ["-c", "user.name=p", "-c", "user.email=p@x", "-c", "commit.gpgsign=false"]
 EDIT_TO_STOP = ("#!/usr/bin/env python3\nimport sys\np = sys.argv[1]\n"

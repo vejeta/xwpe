@@ -3,4 +3,17 @@
 # inside a workflow (rule H5), exact counts; a count may only fall.
 tests/contain_lock_probe.py H2 2 clean-up of what the guarded call just made: os.close of the descriptor io_uring_setup returned and os.waitpid of the child the probe itself started; neither can be refused
 tests/test_debugger_chain_outcome.py 1 1 copies /usr/bin/true as t.e only for gdb to load as a file; gdb does not run it in that row (if it ever goes red, read renamed-tool-runs in the host facts first)
+tests/gui_owner.py 4 2 the real home folder of the account (the guard that keeps a row's HOME off it, and the shared server folder under it); the account's home is not a fact a row skips for
+tests/wpe_driver.py 4 1 contain_word builds the pane header's word from the namespaces fact: it builds a value, it does not decide a skip
+tests/contain_support.py 4 1 sandbox_word_expected builds the same word for the rows that compare it: a value, not a skip
+# The skips below are decided in the row (pytest.skip("this kernel/machine/host/system ...")).  Revisit trigger: each moves onto a declared fact when its pass comes; a control run in the row is the measurement for the io_uring and 32-bit ones.
+tests/test_ai_contain_floor.py 4 2 the helper's holds (line 108) and the Landlock level (line 256, the landlock-abi fact itself)
+tests/test_ai_contain_stage2.py 4 2 io_uring and 32-bit system calls: the row's own control run decides
+tests/test_ai_contain_stage2_editor.py 4 2 io_uring and 32-bit system calls: the row's own control run decides
+tests/test_ai_contain_host_services.py 4 1 the machine has no address but loopback for the listener
+tests/test_ai_contain_desktop.py 4 1 the machine has no XDG_RUNTIME_DIR to look for
+tests/test_ai_contain_path_sockets.py 4 1 the machine has no writable XDG_RUNTIME_DIR for the socket
+tests/test_terminfo.py 4 1 this host's rmcup has no title-stack pop
+tests/test_procinfo.py 4 1 this system has no /proc/self/mem
+tests/test_rowfind_fold_table.py 4 1 the host's Unicode version differs from the header's
 tests/ci-install.sh 1 1 a symlink that gives the CI image's versioned lldb-dap-20 the plain name lldb-dap the rows start; a link keeps the one real binary and lldb-dap is not a multicall program

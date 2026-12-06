@@ -14,7 +14,6 @@ A row asserts on the HOST's git afterwards, never on the screen alone.
 import pytest
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_until
-from contain_support import must_have_sandbox
 from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, _wait_trace_drained, _wait_review_settled,
                                ORIG)
 from test_ai_contain_git_escapes import _git, _host, _repo, _run
@@ -22,8 +21,7 @@ from test_ai_contain_round10 import _printf
 
 pytestmark = [
     pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
-    pytest.mark.skipif(must_have_sandbox() is not None, reason=must_have_sandbox() or ""),
-    needs("git"),
+    needs("git", "fact:namespaces"),
 ]
 
 FORGE = "git update-index --cacheinfo 100644,$(printf FORGED | git hash-object -w --stdin),t.c\n"

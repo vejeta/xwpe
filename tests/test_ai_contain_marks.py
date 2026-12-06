@@ -12,11 +12,12 @@ Rows are tagged with the findings they close: V11 (index marks and extensions),
 P2R5-15 (stale locks, refs/bisect), P2R5-14 (shallow).
 """
 import pytest
-from contain_support import GIT_MARK, must_have_sandbox
+from build_config import requires
+from contain_support import GIT_MARK
+from host_tools import needs
 from test_ai_contain_git_escapes import _git, _host, _repo, _run
 
-pytestmark = pytest.mark.skipif(must_have_sandbox() is not None,
-                                reason=must_have_sandbox() or "")
+pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
 
 def _listing(ws, tmp_path):

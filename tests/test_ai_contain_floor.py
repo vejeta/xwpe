@@ -34,6 +34,7 @@ import pytest
 from contain_support import (CHANNEL_READ_MAX, PROBE_SRC, channel_status, probe_lines, read_text,
                              run_commands)
 from gui_owner import process_running
+from host_tools import require
 from wpe_driver import assistant_build
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -731,10 +732,7 @@ def test_the_namespaces_step_holds_the_repositorys_folder_by_any_name_too(tmp_pa
     `mv .git` and a new hooks folder possible.  Through the editor's own view (the repository's folder
     is bound itself, so it cannot be renamed: EBUSY) every attack is refused: the namespaces step
     holds inside-ro, and the floor's table says so by giving that step no row of its own."""
-    from contain_support import namespaces_available
-    ok, why = namespaces_available()
-    if not ok:
-        pytest.skip(why)
+    require("fact:namespaces")
     (args, made) = REPO_ATTACKS[name]
     ws = workspace(tmp_path, repo=True)
     config_before = (ws / ".git" / "config").read_bytes()

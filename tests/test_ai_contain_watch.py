@@ -13,10 +13,11 @@ import os
 import subprocess
 
 import pytest
-from contain_support import GIT_MARK, must_have_sandbox, run_commands, SEED
+from build_config import requires
+from contain_support import GIT_MARK, run_commands, SEED
+from host_tools import needs
 
-pytestmark = pytest.mark.skipif(must_have_sandbox() is not None,
-                                reason=must_have_sandbox() or "")
+pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
 

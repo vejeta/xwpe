@@ -15,7 +15,6 @@ import time
 import pytest
 from host_tools import needs, named_process_lines
 from wpe_driver import WpeSession, wait_until
-from contain_support import must_have_sandbox
 from procinfo import cpu_seconds
 from test_ai_changeset import _ai_build, _trace_text, ORIG
 from test_ai_contain_round13 import _hooks, _show, _head
@@ -26,8 +25,7 @@ from test_ai_contain_d185 import _rooms_of, _journal_folder
 
 pytestmark = [
     pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
-    pytest.mark.skipif(must_have_sandbox() is not None, reason=must_have_sandbox() or ""),
-    needs("git"),
+    needs("git", "fact:namespaces"),
 ]
 
 OUTPUT_SETTLED = "box review-hook-output settled"

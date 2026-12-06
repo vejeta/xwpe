@@ -788,6 +788,30 @@ def needs_drift(manifests, node_needs, exempt=()):
     return problems
 
 
+def needs_stale(manifests, node_needs):
+    """The rows whose manifest lists a host fact the code no longer declares.
+
+    The other direction of needs_drift, for facts only: a row that still
+    names ``fact:namespaces`` after its tests stopped declaring it would read
+    BLOCKED for a skip that has another cause.  A fact need is stale when the
+    row covers collected tests and none of them declares it."""
+    problems = []
+    for capability, manifest in sorted(manifests.items()):
+        for scenario in manifest["scenarios"]:
+            test_id = scenario.get("test")
+            if not test_id or scenario["status"] == "blocked":
+                continue
+            covered = [tools for node, tools in node_needs.items() if row_covers(test_id, node)]
+            if not covered:
+                continue
+            declared = {tool for tools in covered for tool in tools}
+            for need in scenario.get("needs") or []:
+                if need.startswith("fact:") and need not in declared:
+                    problems.append("%s: %s -> %s lists %s and none of its tests declares it"
+                                    % (capability, scenario["id"], test_id, need))
+    return problems
+
+
 def ai_test_files():
     found = []
     for root, _dirs, files in os.walk(os.path.join(TOP, "tests")):
@@ -841,6 +865,7 @@ def cmd_check():
                 if not collects and not live_gated_test_exists(test_id):
                     problems.append("%s: %s -> %s does not collect" % (entry, scenario["id"], test_id))
     problems.extend(needs_drift(manifests, node_needs, base_tools()))
+    problems.extend(needs_stale(manifests, node_needs))
     problems.extend(known_problems(manifests))
     problems.extend(c_unit_scenario_tag_problems(manifests))
     problems.extend(tree_fit_problems())

@@ -17,13 +17,11 @@ import subprocess
 import pytest
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_until, pane_text_with_history
-from contain_support import must_have_sandbox
 from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, _wait_trace_drained, ORIG)
 
 pytestmark = [
     pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
-    pytest.mark.skipif(must_have_sandbox() is not None, reason=must_have_sandbox() or ""),
-    needs("git"),
+    needs("git", "fact:namespaces"),
 ]
 
 WIDE_COLS = 160

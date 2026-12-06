@@ -19,7 +19,6 @@ import pytest
 from host_tools import needs, named_process_lines
 from mode_premise import folder_mode_is_obeyed
 from wpe_driver import WpeSession, wait_until, WAIT_SCALE
-from contain_support import must_have_sandbox
 from test_ai_changeset import _ai_build, _trace_text, ORIG
 from test_ai_contain_git_escapes import _git, _repo
 from test_ai_contain_round13 import _hooks, _show, _head
@@ -31,8 +30,7 @@ from test_ai_contain_d185_box import _hook_session
 
 pytestmark = [
     pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
-    pytest.mark.skipif(must_have_sandbox() is not None, reason=must_have_sandbox() or ""),
-    needs("git"),
+    needs("git", "fact:namespaces"),
 ]
 
 ESC = "\033"

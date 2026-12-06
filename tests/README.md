@@ -106,6 +106,19 @@ server or a window when run bare is checked by presence alone.  One name may
 list alternatives: `needs("pyright-langserver|pylsp")` is met when either is
 usable.
 
+`needs()` also declares a fact of the host that is not a program:
+`needs("git", "fact:namespaces")`.  The facts a row may declare are the keys of
+`host_tools.DECLARABLE` (`namespaces`: the editor's bubblewrap starts here;
+`open-network`: pasta and ip are installed; `plain-userns`; `stub-host`).  The
+skip reads `fact:namespaces: this host gives no namespaces: <why>`, a job
+switches a fact off with `XWPE_TEST_TOOLS_OFF=fact:namespaces`, and
+`python3 tests/host_tools.py --facts` prints every fact of the machine.  A row
+never asks the machine itself: `tests/check-host-assumptions.sh` names a skip
+decided by hand (a helper such as `must_have_sandbox`), a read of the account,
+of a user namespace switch or of `/etc/resolv.conf`, and a `fact:` the harness
+supplies or only reports.  Code that builds something from the answer asks
+`host_tools.fact_holds("namespaces")`, never to decide a skip.
+
 The two skips both name the tool, and they say which of the two happened:
 
 ```

@@ -52,6 +52,26 @@ def test_the_same_skip_reads_fail_on_a_job_that_installed_the_tool():
     assert verdict == "FAIL"
 
 
+FACT_SKIP = "fact:namespaces: this host gives no namespaces: bubblewrap is not installed"
+
+
+def test_a_skip_for_a_declared_host_fact_reads_blocked_on_a_host_without_it():
+    row = scenario(needs=["fact:namespaces"])
+    assert harness.verdict(row, "SKIP", [FACT_SKIP], [SKIP]) == "BLOCKED"
+
+
+def test_the_same_fact_skip_reads_fail_on_a_job_that_expects_the_fact():
+    row = scenario(needs=["fact:namespaces"])
+    verdict = harness.verdict(row, "SKIP", [FACT_SKIP], [SKIP],
+                              expected=["fact:namespaces", "fact:open-network"])
+    assert verdict == "FAIL"
+
+
+def test_a_fact_skip_is_not_read_for_a_row_that_declares_no_fact():
+    row = scenario(needs=["gdb"])
+    assert harness.verdict(row, "SKIP", [FACT_SKIP], [SKIP]) == "FAIL"
+
+
 def test_an_installed_tool_of_another_row_does_not_fail_this_one():
     row = scenario(needs=["scala-cli"])
     verdict = harness.verdict(row, "SKIP", ["no scala-cli on this host"], [SKIP],
@@ -137,6 +157,15 @@ def test_the_junit_reading_keeps_an_xfail_apart_from_a_skip(tmp_path):
     assert kinds[("tests.t", "test_x")] == XFAIL
     assert kinds[("tests.t", "test_y")] == SKIP
     assert INCOHERENT in reasons[("tests.t", "test_x")]
+
+
+def test_a_manifest_row_that_lists_a_fact_the_code_no_longer_declares_is_named():
+    manifests = {"cap": {"scenarios": [
+        scenario(id="SC-a", test="tests/t.py::t", needs=["fact:namespaces", "gdb"]),
+        scenario(id="SC-b", test="tests/t.py::u", needs=["fact:namespaces"])]}}
+    node_needs = {"tests/t.py::t": ["gdb"], "tests/t.py::u": ["gdb", "fact:namespaces"]}
+    problems = harness.needs_stale(manifests, node_needs)
+    assert len(problems) == 1 and "SC-a" in problems[0] and "fact:namespaces" in problems[0], problems
 
 
 def test_a_row_whose_code_needs_a_tool_its_manifest_row_lacks_is_named():

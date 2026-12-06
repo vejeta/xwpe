@@ -373,8 +373,8 @@ def contain_word(engine=False):
     The answer is the editor's own question put the same way (the system's
     bwrap, run once with the namespaces the editor asks for)."""
     if not _CONTAIN_WORD:
-        import contain_support
-        _CONTAIN_WORD.append("contained" if contain_support.namespaces_available()[0]
+        import host_tools
+        _CONTAIN_WORD.append("contained" if host_tools.fact_holds("namespaces")
                              else "UNCONTAINED")
     word = _CONTAIN_WORD[0]
     if engine and word == "contained":

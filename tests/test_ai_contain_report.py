@@ -14,14 +14,14 @@ trace for the one-time statements.  The word depends on the machine, so each
 row that needs a sandbox skips by name where this machine gives none.
 """
 import pytest
-from contain_support import (agent_env, read_text, must_have_sandbox, pasta_available,
+from contain_support import (agent_env, read_text,
                              wait_until_done, SEED)
+from host_tools import needs
 from wpe_driver import WpeSession, ALT, pane_text_with_history, assistant_build
 
 pytestmark = pytest.mark.skipif(not assistant_build(), reason="wpe built without --enable-ai")
 
-needs_sandbox = pytest.mark.skipif(must_have_sandbox() is not None,
-                                   reason=must_have_sandbox() or "")
+needs_sandbox = needs("fact:namespaces")
 HEADER_START = "[AI: mock"
 
 
@@ -52,7 +52,7 @@ def test_the_header_says_contained_and_the_bar_names_what_holds_the_commands(tmp
 
 # @scenario SC-ai-contain-77
 @needs_sandbox
-@pytest.mark.skipif(not pasta_available()[0], reason=pasta_available()[1])
+@needs("fact:open-network")
 def test_with_the_web_on_the_bar_says_the_network_is_open(tmp_path):
     _, trace = _run(tmp_path, "DONE ok", {"XWPE_AI_WEB": "1"}, HEADER_START)
     assert "agent containment flash=contained: namespaces, net open" in trace, trace

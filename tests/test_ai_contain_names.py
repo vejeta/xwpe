@@ -23,14 +23,14 @@ import re
 import pytest
 
 import wpe_driver
-from contain_support import must_have_sandbox, pasta_available, read_text, run_for_results
-from host_tools import stub_host, stub_host_available
+from build_config import requires
+from contain_support import read_text, run_for_results
+from host_tools import needs, stub_host
 from wpe_driver import incoherence
 
 pytestmark = [
-    pytest.mark.skipif(must_have_sandbox() is not None, reason=must_have_sandbox() or ""),
-    pytest.mark.skipif(not pasta_available()[0], reason=pasta_available()[1]),
-    pytest.mark.skipif(not stub_host_available()[0], reason=stub_host_available()[1]),
+    requires("enable-ai"),
+    needs("fact:namespaces", "fact:open-network", "fact:stub-host"),
 ]
 
 WEB_ON = {"XWPE_AI_WEB": "1"}

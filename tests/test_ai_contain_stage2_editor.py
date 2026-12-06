@@ -20,9 +20,11 @@ import tempfile
 
 import pytest
 
-from contain_support import (probe_lines, python_command, run_commands, install_probe, must_have_sandbox, HERE)
+from contain_support import (probe_lines, python_command, run_commands, install_probe, HERE)
+from build_config import requires
+from host_tools import needs
 
-pytestmark = pytest.mark.skipif(must_have_sandbox() is not None, reason=must_have_sandbox() or "")
+pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
 LOCK_PROBE = os.path.join(HERE, "contain_lock_probe.py")
 LOCK_PROBE_NAME = "contain_lock_probe.py"

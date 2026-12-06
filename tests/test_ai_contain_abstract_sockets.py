@@ -15,11 +15,11 @@ import threading
 import uuid
 
 import pytest
-from contain_support import (python_command, install_probe, run_commands, probe_lines,
-                             must_have_sandbox, pasta_available)
+from contain_support import python_command, install_probe, run_commands, probe_lines
+from build_config import requires
+from host_tools import needs
 
-pytestmark = pytest.mark.skipif(must_have_sandbox() is not None,
-                                reason=must_have_sandbox() or "")
+pytestmark = [requires("enable-ai"), needs("fact:namespaces")]
 
 
 class AbstractListener:
@@ -69,7 +69,7 @@ def test_an_abstract_socket_of_the_machine_cannot_be_connected_to(tmp_path):
 
 
 # @scenario SC-ai-contain-49
-@pytest.mark.skipif(not pasta_available()[0], reason=pasta_available()[1])
+@needs("fact:open-network")
 def test_the_open_network_has_no_abstract_socket_of_the_machine_either(tmp_path):
     listener = AbstractListener()
     try:

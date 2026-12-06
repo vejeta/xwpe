@@ -1,20 +1,19 @@
 """What the sandbox rows share: a command run as the model's `run_command`,
-the probe program put where the command can read it, and the question whether
-this machine can give a namespace at all.
+and the probe program put where the command can read it.
 
-A row never trusts that the sandbox exists: `namespaces_available()` asks the
-way the editor does (bwrap from the system folders, run once), and a machine
-that cannot gives a skip that names why, never a pass.  A row that must be red
+A row never trusts that the sandbox exists: it declares needs("fact:namespaces")
+and the owner of the host facts (tests/host_tools.py) asks the way the editor
+does (bwrap from the system folders, run once).  A machine that cannot gives a
+skip that names why, never a pass.  A row that must be red
 on a tree without the sandbox is written so that the breach, not the refusal,
 is what makes it fail: each row creates the thing it probes (its own socket,
 its own folder with a marker file) and asserts the command cannot reach it.
 """
 import os
 import shutil
-import sys
 
-from host_tools import namespaces_available, pasta_available   # the host facts' owner asks, once
-from wpe_driver import WpeSession, ALT, assistant_build, wait_until
+from host_tools import fact_holds   # the host facts' owner asks, once
+from wpe_driver import WpeSession, ALT, wait_until
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROBE_SRC = os.path.join(HERE, "contain_probe.py")
@@ -28,8 +27,7 @@ FORCE_VARIABLE = "XWPE_TEST_CONTAIN_FORCE"   # the suite's own word for the edit
 
 def sandbox_word_expected():
     """The pane header's word on this machine for the mock backend."""
-    ok, _ = namespaces_available()
-    return "contained" if ok else "UNCONTAINED"
+    return "contained" if fact_holds("namespaces") else "UNCONTAINED"
 
 
 def agent_env(tmp_path, reply, **extra):
@@ -202,13 +200,3 @@ def python_command(workspace, *args):
     """The shell command that runs one probe."""
     quoted = " ".join("'%s'" % a for a in args)
     return "python3 '%s/%s' %s" % (workspace, PROBE_NAME, quoted)
-
-
-def must_have_sandbox():
-    """A skip reason when the rows that need a sandbox cannot run, else None."""
-    if not assistant_build():
-        return "wpe built without --enable-ai"
-    if sys.platform != "linux":
-        return "the namespaces are Linux's"
-    ok, why = namespaces_available()
-    return None if ok else why

@@ -25,7 +25,8 @@ import sys
 import pytest
 
 from contain_support import (CHANNEL_READ_MAX, NORUN_ERRNO_MASK, NORUN_FLAG, REFUSED_FLAG, STARTED_FLAG,
-                             channel_words, must_have_sandbox, read_text, run_for_results)
+                             channel_words, read_text, run_for_results)
+from host_tools import require
 from test_ai_contain_floor import FORCE, helper_path, need_editor_floor, step_view, stepped
 from wpe_driver import assistant_build
 
@@ -120,8 +121,7 @@ def test_a_command_started_by_the_helper_has_only_the_three_standard_descriptors
 
 # @scenario SC-ai-contain-words-descriptors
 def test_a_command_the_editor_runs_has_only_the_three_standard_descriptors(tmp_path):
-    if must_have_sandbox() is not None:
-        pytest.skip(must_have_sandbox())
+    require("fact:namespaces")
     ws = tmp_path / "ws"
     ws.mkdir()
     home = tmp_path / "home"

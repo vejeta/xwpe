@@ -72,6 +72,7 @@ env:
     gdb lldb-dap dlv scalac scala ga68 a68g de_DE.UTF-8
     Xvfb xdotool xwd xlogo xwininfo weston matchbox-window-manager
     magick xwdtopnm wl-clipboard wl-copy wl-paste
+    fact:namespaces fact:open-network
 
 jobs:
   build:
