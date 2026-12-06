@@ -2106,6 +2106,7 @@ EXTRA_DIST = \
   tests/x11/test_option_codec.py \
   tests/wayland/test_option_codec.py \
   tests/wayland/test_display_row.py \
+  tests/x11/test_display_row.py \
   tests/test_child_fds.py \
   tests/x11/test_child_fds.py \
   tests/wayland/test_child_fds.py \
