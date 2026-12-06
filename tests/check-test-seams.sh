@@ -72,7 +72,8 @@ BLANK_C=$(cat "$(dirname "$0")/blank-c.awk")
 # of their own, and how many times.  The passes that move them to the owner
 # lower these to nothing.
 BASELINE="we_ai_ui.c 4
-we_ai_ws.c 10
+we_ai_wait.c 1
+we_ai_ws.c 9
 we_child.c 1
 we_dap_sync.c 1
 we_fileop.c 1

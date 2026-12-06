@@ -146,7 +146,7 @@ def test_h_a_window_covered_during_the_hooks_is_drawn_again(xwpe, request, tmp_p
     uncovered window never asks for its picture again.
 
     Limit (rule 21): the editor's display wait also answers an Expose by itself, so dropping the serve of
-    ws_hook_wait_serve leaves this row green; it guards that the window is drawn again, whichever owner
+    ai_wait_serve leaves this row green; it guards that the window is drawn again, whichever owner
     does it."""
     if not hasattr(xwpe, "win"):
         pytest.skip("a Wayland compositor keeps the buffer the editor committed")

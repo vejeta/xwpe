@@ -48,8 +48,8 @@ we_ai_ws.c:ws_review_answer:* 1 dialog field editing
 we_ai_ws.c:ws_review_commit:* 1 dialog field editing
 we_ai_ws.c:ws_ask_file_by_file:* 2 AI pane text keys
 we_ai_ws.c:ws_hook_ask_each:* 1 AI pane text keys
-we_ai_ws.c:ws_hook_wait_keys:WPE_ESC 1 the cancel key has its own owner
-we_ai_ws.c:ws_hook_wait_keys:WPE_RESIZE 1 not yet in the table, context hooks wait (K-d1)
+we_ai_wait.c:ai_wait_keys:WPE_ESC 1 the cancel key has its own owner
+we_ai_wait.c:ai_wait_keys:WPE_RESIZE 1 not yet in the table, context assistant wait (K-d1)
 we_ai_ui.c:wpe_ai_pane_browse_key:* 4 AI pane text keys
 we_ai_ckrec.c:wpe_ckrec_header:* 2 AI pane text keys
 we_block.c:e_blck_read:* 1 dialog field editing

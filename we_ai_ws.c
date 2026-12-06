@@ -16,6 +16,7 @@
 #include "we_buffer.h"
 #include "we_lineend.h"
 #include "we_ai.h"
+#include "we_ai_wait.h"
 #include "we_ai_path.h"
 #include "we_ai_box.h"
 #include "we_ai_ckrec.h"
@@ -4897,55 +4898,43 @@ static void ws_hook_classify_end(WsHookRun *r, int status)
  else r->commit_failed = status;
 }
 
-/* ---- the wait: a box with its own Esc ----------------------------------------------------------------
-   The hooks run on the editor's loop; the editor waits for them in a box of three rows, takes the keys
-   itself (Esc stops the hooks, every other key is ignored), draws the seconds again once a second, serves
-   the display, and ends the wait by itself when the capture is done or the editor must end. */
+/* ---- the hooks' run: the words of its wait ------------------------------------------------------------
+   The hooks run on the editor's loop; the editor waits for them in the assistant's one wait
+   (we_ai_wait.c), which takes the keys (Esc stops the hooks), draws the seconds, serves the display and
+   ends the wait when the capture is done or the editor must end. */
 #define WS_HOOK_TIME_MIN      600       /* the shortest limit: seconds */
-#define WS_HOOK_TICK_MS       1000      /* the slice of one turn of the wait, at most */
-#define WS_HOOK_EMPTY_WAKES   2         /* input wakes in a row that took no key, before the rest of the slice is waited quietly */
-#define WS_HOOK_KEYS_PER_WAKE 64        /* the most keys taken in one turn */
-#define WS_HOOK_SLICE_SLACK_MS 50       /* a timeout this much short of its slice means the loop had nothing to wait on */
+#define WS_HOOK_TIME_ENV      "XWPE_TEST_HOOK_TIME"          /* the test seam: the limit in seconds */
 #define WS_HOOK_WAIT_WHAT     "the hooks"
 #define WS_HOOK_WAIT_TITLE    " Your hooks "
+#define WS_HOOK_WAIT_WORDS    "your hooks are running"
 #define WS_HOOK_WAIT_KEYS     " Esc stops them "
-#define WS_HOOK_TIME_ENV      "XWPE_TEST_HOOK_TIME"          /* the test seam: the limit in seconds */
-#define WS_HOOK_QUEUED_ENV    "XWPE_TEST_HOOK_KEY_QUEUED"    /* the test seam: one Esc handed over without a readable descriptor */
+#define WS_HOOK_WAIT_TRACE    "changeset hooks"
+
+/**
+ * ws_hook_words - Say the words of the hooks' box and of its trace lines.
+ * @out: receives them.
+ *
+ * What the user gets: a box that says "Your hooks" with the seconds, and Esc stopping them.
+ */
+static void ws_hook_words(WpeAiWaitWords *out)
+{
+ out->what = WS_HOOK_WAIT_WHAT;       /* what the loop waits for */
+ out->title = WS_HOOK_WAIT_TITLE;     /* the box's title */
+ out->words = WS_HOOK_WAIT_WORDS;     /* the body, before the seconds */
+ out->keys = WS_HOOK_WAIT_KEYS;       /* the key row */
+ out->trace = WS_HOOK_WAIT_TRACE;     /* the trace lines' prefix */
+}
 
 /** How a hooks' wait ended. */
 enum { WS_HOOKS_ENDED, WS_HOOKS_STOPPED, WS_HOOKS_TIMED_OUT };
 
 /** One wait for the hooks. */
 typedef struct {
- FENSTER                *f;
  WpeContainRoom          room;      /* the START room of the run */
  WsGitRoom              *use;       /* what its line reads and leaves */
- wpe_ai_capture         *cap;       /* the run, NULL once its done ran */
- struct wpe_ai_wait_box *box;
- int                     done;      /* the capture's done ran */
- char                   *said;     /* the tail of the output, from done */
- int                     status;
- int                     timed_out;
- size_t                  dropped;
- long                    start_ms;
- int                     ignored;   /* keys taken and ignored */
- int                     empty_wakes;   /* input wakes in a row that gave no key */
- int                     woke_for_input;/* the last wait ended because input was readable */
- int                     queued_esc;
- int                     laid_cols, laid_rows;   /* the screen size the box was last laid out for */
+ WpeAiWaitWords          words;     /* what the run's box says */
+ WpeAiWaitRun            run;       /* the command, and how its wait went */
 } WsHookWait;
-
-/** The wait in progress: the loop's predicate takes no argument, and `c` is modal, so there is one. */
-static WsHookWait *ws_hook_wait_now;
-
-/** ws_hook_now_ms - The monotonic clock, in milliseconds. */
-static long ws_hook_now_ms(void)
-{
- struct timespec ts;
-
- clock_gettime(CLOCK_MONOTONIC, &ts);
- return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 /**
  * ws_hook_time_limit - The seconds the hooks may run.
@@ -4960,25 +4949,6 @@ static int ws_hook_time_limit(void)
 
  if (seam && atoi(seam) > 0) return atoi(seam);
  return limit;
-}
-
-/** ws_hook_wait_done - The capture's done: keep what the run said, and how it ended. */
-static void ws_hook_wait_done(char *result, int status, int timed_out, void *ud)
-{
- WsHookWait *w = ud;
-
- w->said = result;
- w->status = status;
- w->timed_out = timed_out;
- w->dropped = wpe_ai_capture_dropped();
- w->cap = NULL;
- w->done = 1;
-}
-
-/** ws_hook_wait_over - The loop's predicate: the run is over, or the editor must end. */
-static int ws_hook_wait_over(void)
-{
- return !ws_hook_wait_now || ws_hook_wait_now->done || wpe_end_requested();
 }
 
 /**
@@ -4996,7 +4966,6 @@ static int ws_hook_wait_begin(WsHookWait *w, FENSTER *f, const char *cmd, const 
  char *line;
 
  memset(w, 0, sizeof *w);
- w->f = f;
  w->use = use;
  if (wpe_contain_room_make(&w->room, WPE_ROOM_START) != 0) return -1;
  line = ws_git_room_prepare(&w->room, use, 0) == 0 ? ws_git_line_make(&w->room, &stage->room, cmd, 0) : NULL;
@@ -5004,145 +4973,31 @@ static int ws_hook_wait_begin(WsHookWait *w, FENSTER *f, const char *cmd, const 
   ws_git_room_finish(&w->room, use, 0);          /* the room goes by its one function */
   return -1;
  }
- w->start_ms = ws_hook_now_ms();
+ ws_hook_words(&w->words);
+ wpe_ai_wait_run_init(&w->run, f, &w->words, WPE_AI_WAIT_VOICE_NOW);
  wpe_contain_start_gives(&w->room, read_only);
- ws_hook_wait_now = w;
- w->cap = wpe_ai_capture_start_hooks(line, ws_hook_time_limit(), ws_hook_wait_done, w);
+ w->run.cap = wpe_ai_capture_start_hooks(line, ws_hook_time_limit(), wpe_ai_wait_run_done, &w->run);
  wpe_contain_start_gives(NULL, NULL);
  free(line);
- if (!w->cap) {
-  ws_hook_wait_now = NULL;
+ if (!w->run.cap) {
   ws_git_room_finish(&w->room, use, 0);
   return -1;
  }
  return 0;
 }
 
-/** ws_hook_wait_body - The box's body row: the seconds since the start, from the clock, never a count of slices. */
-static void ws_hook_wait_body(const WsHookWait *w, char *out, size_t sz)
-{
- (void)wpe_fmt_shown(out, sz, "your hooks are running (%ld s)", (ws_hook_now_ms() - w->start_ms) / 1000);
-}
-
 /**
- * ws_hook_wait_open - Paint the box, and drop what was typed before it.
- * @w: the wait.
+ * wpe_ai_ws_hooks_box_settle - The hooks' waiting box is on the screen: drop what was typed before it.
+ * @f: any window of the editor.
  *
  * What the user gets: an Esc typed before the box was on the screen (with the Enter of the commit
  * message) does not stop the hooks; it is the question's key, not the box's.
  */
-static void ws_hook_wait_open(WsHookWait *w)
+void wpe_ai_ws_hooks_box_settle(FENSTER *f)
 {
  WpeAsk ask = WPE_ASK("hooks-wait");
- char body[64];
 
- ws_hook_wait_body(w, body, sizeof body);
- w->box = wpe_ai_wait_box_open(w->f, WS_HOOK_WAIT_TITLE, body, WS_HOOK_WAIT_KEYS);
- w->laid_cols = MAXSCOL;
- w->laid_rows = MAXSLNS;
- ws_ask_settle(w->f, &ask);
-}
-
-/** ws_hook_wait_paint - Say the seconds again. */
-static void ws_hook_wait_paint(WsHookWait *w)
-{
- char body[64];
-
- ws_hook_wait_body(w, body, sizeof body);
- wpe_ai_wait_box_say(w->box, body);
-}
-
-/**
- * ws_hook_wait_keys - Take what was typed.
- * @w: the wait; @resized: set to 1 when a resize was among the keys.
- * Return: 1 when Esc was among the keys.  Every other key and every click is ignored and counted.
- */
-static int ws_hook_wait_keys(WsHookWait *w, int *resized, int *taken)
-{
- int i;
-
- *taken = 0;
- if (w->queued_esc) {
-  w->queued_esc = 0;
-  return 1;
- }
- for (i = 0; i < WS_HOOK_KEYS_PER_WAKE; i++) {
-  int k = wpe_paint_take_key(WPE_PAINT_ANY_KEY);
-
-  if (k == 0) break;
-  (*taken)++;
-  if (k == WPE_ESC) return 1;
-  if (k == WPE_RESIZE) *resized = 1;
-  else w->ignored++;
- }
- return 0;
-}
-
-/** ws_hook_wait_serve - Serve the display, so a window that was covered is drawn again; 1 when the screen's size changed. */
-static int ws_hook_wait_serve(void)
-{
- int cols = MAXSCOL, rows = MAXSLNS;
-
- if (e_u_serve_display) (*e_u_serve_display)();
- return cols != MAXSCOL || rows != MAXSLNS;
-}
-
-/** ws_hook_wait_slice - The time to the next whole second since the start, at most WS_HOOK_TICK_MS. */
-static long ws_hook_wait_slice(const WsHookWait *w)
-{
- long into = (ws_hook_now_ms() - w->start_ms) % WS_HOOK_TICK_MS;
- long slice = WS_HOOK_TICK_MS - into;
-
- return slice < 1 ? 1 : slice;
-}
-
-/**
- * ws_hook_wait_stop - Stop the hooks: the run is ended on the owner's ladder and nobody is called back.
- * @w: the wait.
- */
-static void ws_hook_wait_stop(WsHookWait *w)
-{
- if (w->cap) wpe_ai_capture_cancel(w->cap);
- w->cap = NULL;
-}
-
-/**
- * ws_hook_wait_turn - One turn of the wait.
- * @w: the wait.
- * Return: WS_HOOKS_ENDED to go on waiting, or the outcome that ends it (WS_HOOKS_STOPPED).
- *
- * In this order: serve the display; take the keys (at every turn, so an Esc already queued waits a
- * second at most); lay the box out again after a resize; say the seconds; wait for the slice.  After
- * WS_HOOK_EMPTY_WAKES wakes in a row that took no key the rest of the slice is waited with every
- * unread descriptor muted, so an input that ended without a hang-up does not spin the editor.
- */
-static int ws_hook_wait_turn(WsHookWait *w)
-{
- int resized = ws_hook_wait_serve(), taken, esc, rc;
- long slice, t0;
-
- esc = ws_hook_wait_keys(w, &resized, &taken);
- if (esc) return WS_HOOKS_STOPPED;
- if (w->woke_for_input) w->empty_wakes = taken ? 0 : w->empty_wakes + 1;   /* an input wake that gave no key is empty */
- w->woke_for_input = 0;
- if (w->laid_cols != MAXSCOL || w->laid_rows != MAXSLNS) resized = 1;   /* the display's own wait may have taken the resize */
- if (resized) {
-  w->laid_cols = MAXSCOL;
-  w->laid_rows = MAXSLNS;
-  wpe_ai_wait_box_relayout(w->box);
-  wpe_ai_trace("changeset hooks wait relaid");
- }
- ws_hook_wait_paint(w);
- slice = ws_hook_wait_slice(w);
- t0 = ws_hook_now_ms();
- if (w->empty_wakes >= WS_HOOK_EMPTY_WAKES) rc = wpe_fd_wait_serving(ws_hook_wait_over, WS_HOOK_WAIT_WHAT, -1, NULL, slice);
- else                                       rc = wpe_fd_wait_for(ws_hook_wait_over, slice, WS_HOOK_WAIT_WHAT);
- w->woke_for_input = rc == WPE_WAIT_INPUT;
- if (rc == WPE_WAIT_TIMEOUT && ws_hook_now_ms() - t0 + WS_HOOK_SLICE_SLACK_MS < slice) {
-  wpe_ai_trace("changeset hooks lost");
-  return WS_HOOKS_STOPPED;
- }
- return WS_HOOKS_ENDED;
+ ws_ask_settle(f, &ask);
 }
 
 /**
@@ -5156,24 +5011,11 @@ static int ws_hook_wait_turn(WsHookWait *w)
  */
 static int ws_hook_wait_run(WsHookWait *w)
 {
- int how = WS_HOOKS_ENDED, step;
-
- w->queued_esc = getenv(WS_HOOK_QUEUED_ENV) != NULL;
- ws_hook_wait_open(w);              /* the box enters the screen owner's modal state itself */
- wpe_ai_trace("changeset hooks wait open");      /* a key sent after this line is the box's */
- for (;;) {
-  if (w->done) break;
-  if (wpe_end_requested()) { how = WS_HOOKS_STOPPED; break; }
-  step = ws_hook_wait_turn(w);
-  if (step == WS_HOOKS_STOPPED) { how = step; break; }
+ switch (wpe_ai_wait_run(&w->run)) {
+ case WPE_AI_WAIT_WHOLE: return WS_HOOKS_ENDED;
+ case WPE_AI_WAIT_LATE:  return WS_HOOKS_TIMED_OUT;
+ default:                return WS_HOOKS_STOPPED;
  }
- if (how == WS_HOOKS_STOPPED) ws_hook_wait_stop(w);
- else if (w->timed_out) how = WS_HOOKS_TIMED_OUT;
- wpe_ai_wait_box_close(w->box);
- w->box = NULL;
- wpe_ai_trace("changeset hooks wait ignored=%d", w->ignored);
- ws_hook_wait_now = NULL;
- return how;
 }
 
 /**
@@ -5250,12 +5092,12 @@ static int ws_hook_run(FENSTER *f, ws_change *c, int n, WsStage *stage, const ch
  }
  r->how = ws_hook_wait_run(&w);
  ws_hook_wait_end(&w, r->how);
- r->said = w.said ? w.said : ws_strdup("");
- r->dropped = w.dropped;
+ r->said = w.run.result ? w.run.result : ws_strdup("");
+ r->dropped = w.run.dropped;
  ws_hook_take_answers(r, answers);
  if (r->how != WS_HOOKS_ENDED) return -1;
  r->unanswered = ws_hook_room_changes(r) != 0;
- ws_hook_classify_end(r, w.status);
+ ws_hook_classify_end(r, w.run.status);
  if (r->commit_failed) return -1;
  return ws_hook_read_result(f, c, n, stage, r, typed);
 }

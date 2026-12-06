@@ -476,7 +476,7 @@ scan_room_drop() {
 # Rule 46: no function of the wait waits on a process; the capture's end is the one thing it waits for.
 scan_hook_wait_pid() {
   awk -F: '{ line = $0; sub(/^[^:]*:[0-9]+:/, "", line) }
-    line ~ /^(static|int|void|const|char)[^;]*\(/ && line !~ /;[[:space:]]*$/ { infn = (line ~ /ws_hook_wait_/); next }
+    line ~ /^(static|int|void|const|char)[^;]*\(/ && line !~ /;[[:space:]]*$/ { infn = (line ~ /(ws_hook_wait_|ai_wait_)/); next }
     infn && line ~ /(wpe_child_group_gone|waitpid|wpe_child_wait|(^|[^A-Za-z0-9_])wait[[:space:]]*[(]|(^|[^A-Za-z0-9_])kill[[:space:]]*[(])/ { print $0 }'
 }
 # Rule 47: where a manager's cache is on the host is asked by the view's own function and the plan's, which
@@ -1102,6 +1102,14 @@ EOF
       bad=1
     fi
   done
+  # The turn moved to the owner (we_ai_wait.c): its functions are named ai_wait_*, and are scanned too.
+  for call in 'rc = wpe_child_group_gone(pgid);' 'waitpid(pid, &st, 0);' 'kill(pid, SIGTERM);'; do
+    printf 'static int ai_wait_turn(WpeAiWaitRun *r)\n{\n %s\n}\n' "$call" > "$T/c.c"
+    if [ -z "$(blank "$T/c.c" | scan_hook_wait_pid)" ]; then
+      echo "check-contain-sites: the wait-on-a-process scan does not see the owner's turn: $call (blind)" >&2
+      bad=1
+    fi
+  done
   printf 'static int ws_hook_wait_stop(WsHookWait *w)\n{\n wpe_ai_capture_cancel(w->cap);\n}\nstatic int other(void)\n{\n waitpid(p, 0, 0);\n}\n' > "$T/c.c"
   if [ -n "$(blank "$T/c.c" | scan_hook_wait_pid)" ]; then
     echo "check-contain-sites: the wait-on-a-process scan names a clean wait or another function" >&2
@@ -1448,7 +1456,7 @@ report 44 "the hooks' line spells --literal-pathspecs (it exports GIT_LITERAL_PA
 report 45 "a room dropped outside ws_git_room_finish, ws_store_drop and ws_stage_drop:" \
   "$(blank $AI_FILES | scan_room_drop)"
 report 46 "a function of the hooks' wait waits on a process (the wait is for the capture's end alone):" \
-  "$(blank we_ai_ws.c | scan_hook_wait_pid)"
+  "$(blank we_ai_ws.c we_ai_wait.c | scan_hook_wait_pid)"
 report 47 "a manager's cache asked for outside the view that shows it and the plan that names it:" \
   "$(blank we_contain.c | scan_hook_cache_host)"
 report 48 "the old side of a change of the hooks set outside ws_hook_trust_old (the hooks' own copy must not decide it):" \
