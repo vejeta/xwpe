@@ -2037,10 +2037,17 @@ def test_a_server_that_takes_the_display_zero_is_ready(request):
 # @scenario SC-harness-owner-60
 def test_the_x11_conftest_takes_the_starters_from_the_owner():
     """The X11 suite keeps its names for the moved code, so a row that
-    imports PreviousRowLeft from it still gets the one class."""
+    imports PreviousRowLeft from it still gets the one class, and it starts
+    its X server only through the display state, which takes the starter
+    from the owner: the conftest names no starter and runs no process of its
+    own."""
     with open(os.path.join(gui_owner.HERE, "x11", "conftest.py"), encoding="utf-8") as fh:
         text = fh.read()
-    assert "owner_api.start_x_server(" in text
+    with open(os.path.join(gui_owner.HERE, "display_state.py"), encoding="utf-8") as fh:
+        state_text = fh.read()
+    assert "owner_api.start_x_server(" in state_text
+    assert "DisplayState(" in text
+    assert "start_x_server" not in text
     assert "from gui_owner import PreviousRowLeft" in text
     assert "subprocess.Popen" not in text
 
