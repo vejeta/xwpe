@@ -209,6 +209,19 @@ static void seam_unknown_name_line(char *buf, size_t size, const char *text)
 }
 
 /**
+ * seam_missing_part - What a build lacks for the fault a value names.
+ * @text: the whole value, whose name is known and not built.
+ *
+ * Return: the words that follow "no" in the refusal line.
+ */
+static const char *seam_missing_part(const char *text)
+{
+ if (seam_find_name(text, (size_t)(strchr(text, ':') - text)) == WPE_TEST_FAULT_KEYQ)
+  return "native Wayland backend";
+ return "Cairo with Pango";
+}
+
+/**
  * seam_reason_text - The words for a reason.
  * @buf: receives the words.
  * @size: its size.
@@ -229,8 +242,8 @@ static void seam_reason_text(char *buf, size_t size, const char *text, WpeTestFa
   seam_unknown_name_line(buf, size, text);
   break;
  case WPE_TEST_PARSE_NOT_BUILT:
-  wpe_fmt_shown(buf, size, "this build has no '%.*s' (no Cairo with Pango)",
-                (int)(strchr(text, ':') - text), text);
+  wpe_fmt_shown(buf, size, "this build has no '%.*s' (no %s)",
+                (int)(strchr(text, ':') - text), text, seam_missing_part(text));
   break;
  case WPE_TEST_PARSE_BAD_COUNT:
   wpe_fmt_shown(buf, size, "the count after ':' is not a number from %d to %d",

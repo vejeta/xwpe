@@ -32,13 +32,20 @@
 
 #include <stddef.h>
 
-/* Where a seam is built: always, or only with the Cairo palette route (which
-   is compiled with Cairo and Pango both, and so with X11). */
+/* Where a seam is built: always, only with the Cairo palette route (which
+   is compiled with Cairo and Pango both, and so with X11), or only with the
+   native Wayland backend. */
 #define WPE_SEAM_ALWAYS 1
 #if defined(HAVE_CAIRO) && defined(HAVE_PANGO)
 #define WPE_SEAM_CAIRO 1
 #else
 #define WPE_SEAM_CAIRO 0
+#endif
+/* ... or only with the native Wayland backend. */
+#ifdef HAVE_WAYLAND
+#define WPE_SEAM_WAYLAND 1
+#else
+#define WPE_SEAM_WAYLAND 0
 #endif
 
 /* The most a count or an entry may be, and the least. */
@@ -65,7 +72,8 @@
  X(CHANGE_ALL, "change-all", 1, WPE_SEAM_ALWAYS, "the first Search > Replace of all: allocations refused from the Nth on") \
  X(REPLACE, "replace", 1, WPE_SEAM_ALWAYS, "the first edit over a selection: allocations refused from the Nth on") \
  X(GRID, "grid", 0, WPE_SEAM_ALWAYS, "the Nth grid take that allocates, that one only") \
- X(PALETTE_IMAGE, "palette-image", 0, WPE_SEAM_CAIRO, "the Nth request for picture memory, that one only")
+ X(PALETTE_IMAGE, "palette-image", 0, WPE_SEAM_CAIRO, "the Nth request for picture memory, that one only") \
+ X(KEYQ, "keyq", 0, WPE_SEAM_WAYLAND, "the Nth growth of the Wayland key queue, and every one after it")
 
 /* WPE_TEST_FAULT_<ID>: the fault ids, from 0, in the table's order. */
 #define WPE_TEST_FAULT_ENUM_ROW(id, name, entry, built, what) WPE_TEST_FAULT_##id,

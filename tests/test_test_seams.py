@@ -226,6 +226,17 @@ def test_a_fault_whose_seam_this_build_lacks_is_refused_at_start():
 
 
 # @scenario SC-test-seams-05
+def test_the_key_queue_fault_is_refused_where_there_is_no_wayland_backend():
+    if build_config.built("with-wayland"):
+        pytest.skip("this build has the keyq seam")
+    done = _run_editor({FAULT: "keyq:1"})
+    err = done.stderr.decode("utf-8", "replace")
+    assert done.returncode == EXIT_REFUSED, (done.returncode, err)
+    assert "this build has no 'keyq'" in err, err
+    assert "no native Wayland backend" in err, err
+
+
+# @scenario SC-test-seams-05
 def test_a_fault_whose_seam_this_build_has_is_read():
     if not (build_config.built("cairo") and build_config.built("pango")):
         pytest.skip("this build lacks Cairo and Pango")

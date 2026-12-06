@@ -1585,7 +1585,7 @@ endif
 TESTS += tests/check-wayland-keys.sh
 check_PROGRAMS += test_wlkeys
 TESTS += test_wlkeys
-test_wlkeys_SOURCES = tests/test_wlkeys.c we_wlkeys.c
+test_wlkeys_SOURCES = tests/test_wlkeys.c we_wlkeys.c we_testseam.c we_fmt.c
 test_wlkeys_CFLAGS = $(TEST_CFLAGS) -DWPE_WLKEYS_TEST_ENTRY
 
 # One owner of the seams a test arms through the environment
@@ -2128,6 +2128,7 @@ EXTRA_DIST = \
   tests/test_key_burst.py \
   tests/x11/test_key_burst.py \
   tests/wayland/test_key_burst.py \
+  tests/wayland/test_key_queue.py \
   tests/check-x11-backbuf.sh \
   tests/check-x11-lost-owner.sh \
   tests/x11-lost-owner.allow \

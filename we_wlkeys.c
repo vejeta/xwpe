@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "we_testseam.h"
 #include "we_wlkeys.h"
 
 typedef struct
@@ -43,12 +44,27 @@ void wpe_wlkeys_refuse_growths_from_for_test(int nth)
 #endif
 
 /**
- * wlkeys_fault_refuses - Whether the unit test asked this growth to be
- * refused, as when the system has no memory left.
+ * wlkeys_fault_from - The first growth a test asked to be refused.
+ *
+ * The unit test's own entry wins; otherwise the fault owner's answer for
+ * XWPE_TEST_FAULT=keyq:N, which is 0 unless a test run armed it.
+ */
+static int wlkeys_fault_from(void)
+{
+ if (fault_from > 0)
+  return fault_from;
+ return wpe_test_fault_count(WPE_TEST_FAULT_KEYQ);
+}
+
+/**
+ * wlkeys_fault_refuses - Whether a test asked this growth to be refused, as
+ * when the system has no memory left.
  */
 static int wlkeys_fault_refuses(void)
 {
- return fault_from > 0 && growths_made + 1 >= fault_from;
+ int from = wlkeys_fault_from();
+
+ return from > 0 && growths_made + 1 >= from;
 }
 
 /**

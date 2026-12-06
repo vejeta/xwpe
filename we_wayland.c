@@ -1890,6 +1890,7 @@ static void wl_tell_refused_keys(void)
  WPE_FMT_SHOWN(line,
                "%d keys were typed faster than the editor could take them and are lost",
                refused);
+ wpe_ui_trace("keys refused notice %s", line);
  e_status_say_when_free(line);
 }
 

@@ -87,6 +87,8 @@ static void case_the_names_are_read_whole(void)
  {
   if (strcmp(wpe_test_fault_name((WpeTestFault)id), "palette-image") == 0 && !WPE_SEAM_CAIRO)
    continue;
+  if (strcmp(wpe_test_fault_name((WpeTestFault)id), "keyq") == 0 && !WPE_SEAM_WAYLAND)
+   continue;
   snprintf(value, sizeof value, "%s:3", wpe_test_fault_name((WpeTestFault)id));
   check(parses_to(value, (WpeTestFault)id, 3, 1), "names: a name of the table is read with its count");
  }
@@ -275,6 +277,16 @@ static void case_a_seam_this_build_lacks_is_refused(void)
  {
   check(refused_for("palette-image:2", WPE_TEST_PARSE_NOT_BUILT), "build: palette-image is refused without Cairo and Pango");
   check(wpe_test_seams_begin_from("wpe", "1", "palette-image:2", NULL) == WPE_TEST_SEAMS_EXIT, "build: the start stops on it");
+ }
+ if (WPE_SEAM_WAYLAND)
+  check(parses_to("keyq:2", WPE_TEST_FAULT_KEYQ, 2, 1), "build: keyq is read with the Wayland backend");
+ else
+ {
+  char line[640];
+
+  check(refused_for("keyq:2", WPE_TEST_PARSE_NOT_BUILT), "build: keyq is refused without the Wayland backend");
+  wpe_test_seams_reason_line(line, sizeof line, "wpe", "XWPE_TEST_FAULT", "keyq:2", WPE_TEST_PARSE_NOT_BUILT);
+  check(strstr(line, "no native Wayland backend") != NULL, "build: the keyq refusal names the Wayland backend");
  }
 }
 
