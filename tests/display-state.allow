@@ -17,13 +17,16 @@ tests/test_gui_owner.py D4 2 starts a display of its own or the suite's, counted
 tests/test_harness_verdicts.py D1 1 names the tool in a list of missing tools, sends nothing
 tests/wayland/conftest.py D1 1 REQUIRED_BINS names the tool for the layer gate, sends nothing
 tests/wayland/test_child_end_letgo_display.py D4 2 starts a display of its own or the suite's, counted
+tests/wayland/test_child_end_letgo_display.py D6 2 serves a display of its own without the row's cycle, counted
 tests/wayland/test_display_lost.py D4 2 starts a display of its own or the suite's, counted
+tests/wayland/test_display_lost.py D6 2 serves a display of its own without the row's cycle, counted
 tests/wayland/test_surface_bound.py D4 2 starts a display of its own or the suite's, counted
-tests/x11/conftest.py D1 4 sends or names the sender itself, to move onto the door
-tests/x11/conftest.py D2 6 names a verb only the door sends, to move onto the door
-tests/x11/conftest.py D3 4 adds the modifier reset itself, to move onto the door
-tests/x11/conftest.py D4 1 starts a display of its own or the suite's, counted
+tests/x11/conftest.py D1 1 REQUIRED_BINS names the tool for the layer gate, sends nothing
 tests/x11/test_child_end_letgo_display.py D4 1 starts a display of its own or the suite's, counted
+tests/x11/test_child_end_letgo_display.py D6 2 serves a display of its own without the row's cycle, counted
 tests/x11/test_debug_focus.py D1 1 names the tool in the rows' needs, sends nothing
 tests/x11/test_display_lost.py D4 1 starts a display of its own or the suite's, counted
+tests/x11/test_display_lost.py D6 2 serves a display of its own without the row's cycle, counted
 tests/x11/test_grid.py D4 1 starts a display of its own or the suite's, counted
+tests/x11/test_grid.py D6 1 serves a display of its own without the row's cycle, counted
+tests/x11/test_session_owner.py D6 2 serves a display of its own without the row's cycle, counted

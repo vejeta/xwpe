@@ -21,8 +21,7 @@ import re
 import pytest
 from host_tools import needs
 
-from conftest import changed_pixels, _sleep, display_name
-from display_state import door_on
+from conftest import changed_pixels, _sleep
 
 START_W, START_H = 1024, 768      # the size every graphical row starts at
 FULL_W, FULL_H = 880, 620
@@ -38,10 +37,9 @@ SCRIPT_PASS = 1
 XTERM_UP_S = 2.5
 
 
-def _door(xwpe=None):
-    """The door the row sends its input through: the session's own where it
-    has one (the Wayland suite), a door on the run's display otherwise."""
-    return getattr(xwpe, "door", None) or door_on(display_name())
+def _door(xwpe):
+    """The door the row sends its input through: the session's own."""
+    return xwpe.door
 
 
 def _window(xwpe):
@@ -75,10 +73,10 @@ def _let_the_script_end(xwpe):
     assert xwpe.gate.seen(SCRIPT_PASS), "the script never left its gate"
 
 
-def _answer_the_xterm():
+def _answer_the_xterm(xwpe):
     """Press Return in the xterm the script runs in: it ends there, and the
     editor's window is the one the user sees again."""
-    door = _door()
+    door = _door(xwpe)
     found = door.window_ids("--class", "XTerm")
     assert found, "the script's xterm is not there"
     door.tool("windowfocus", found[0])
@@ -153,7 +151,7 @@ def test_a_command_window_does_not_bring_back_the_old_screen(xwpe):
         _sleep(XTERM_UP_S)
         _size(xwpe, SMALL_W, SMALL_H)
         _let_the_script_end(xwpe)                 # it ends, then asks for Return
-        _answer_the_xterm()
+        _answer_the_xterm(xwpe)
         _sleep(SETTLE_S)
         assert xwpe.proc.poll() is None, "xwpe died after the command"
         after = xwpe.screenshot()
@@ -195,7 +193,7 @@ def test_growing_the_window_while_a_command_runs_leaves_the_desk_afresh(
         _sleep(XTERM_UP_S)
         _size(xwpe, FULL_W, FULL_H)
         _let_the_script_end(xwpe)
-        _answer_the_xterm()
+        _answer_the_xterm(xwpe)
         xwpe.focus()
         _sleep(SETTLE_S)
         assert xwpe.proc.poll() is None, "xwpe died after the command"

@@ -207,7 +207,7 @@ tests/wayland/test_display_lost.py WD=1 WS=12
 tests/wayland/test_resize.py WS=4
 tests/wayland/test_resize_mouse.py WS=2
 tests/wayland/test_surface_bound.py WE=1 WS=6
-tests/x11/conftest.py WS=20
+tests/x11/conftest.py WS=19
 tests/x11/test_ai_contain_d185_hooks.py WF=3 WS=4
 tests/x11/test_ai_options.py WS=3
 tests/x11/test_ai_resize.py WS=3

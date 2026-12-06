@@ -12,8 +12,7 @@ body.
 """
 import os
 
-from conftest import changed_pixels, _sleep, display_name
-from display_state import door_on
+from conftest import changed_pixels, _sleep
 
 # Two sizes below every size a row starts at (the harness's screen, or the
 # size the compositor's output kept from an earlier row); the smaller one
@@ -34,9 +33,8 @@ BOXES = {
 
 def _door(xwpe):
     """The door the row sends its input through, on the display the editor's
-    window is on: the session's own where it has one (the Wayland suite), a
-    door on the run's X display otherwise."""
-    return getattr(xwpe, "door", None) or door_on(display_name())
+    window is on: the session's own."""
+    return xwpe.door
 
 
 def _window(xwpe):

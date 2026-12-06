@@ -22,6 +22,11 @@ VALUE; docstrings, bare strings and comments are never offences):
       only while no button is down.
   D4  a call of start_compositor or start_x_server outside the owner (the
       definitions in tests/gui_owner.py are not calls).
+  D6  a fixture named xserver, display_row or x_session defined outside the
+      two suite conftests, a call of serve_display outside them, or the name
+      x_session used outside them and the two test_display_row.py files: a
+      module that serves a display without the row's cycle, whether or not it
+      starts a server of its own.
   D5  inside the owner itself: a button verb (mousedown, mouseup, click) in
       one argument list with "--window", which is how a button event is
       sent to a compositor's window and aborts it; and a "mousedown" outside
@@ -60,7 +65,9 @@ RULE_VERB = "D2"
 RULE_RESET = "D3"
 RULE_STARTER = "D4"
 RULE_OWNER = "D5"
-RULES = (RULE_SENDER, RULE_VERB, RULE_RESET, RULE_STARTER, RULE_OWNER)
+RULE_SKIP = "D6"
+RULES = (RULE_SENDER, RULE_VERB, RULE_RESET, RULE_STARTER, RULE_OWNER,
+         RULE_SKIP)
 
 SENDER = "xdotool"
 OWNED_VERBS = ("mousedown", "mouseup", "keydown", "keyup", "windowsize")
@@ -71,6 +78,16 @@ PRESS_VERB = "mousedown"
 STARTERS = ("start_compositor", "start_x_server")
 HELD_FUNCTIONS = ("held_button", "held_key")
 VERB_TABLE_NAMES = ("OWNED_VERBS",)
+# The fixtures that carry the row's cycle, the call that serves a display
+# without it, and the files that may define or use them.
+CYCLE_FIXTURES = ("xserver", "display_row", "x_session")
+SERVE_CALL = "serve_display"
+SESSION_NAME = "x_session"
+CYCLE_HOMES = (os.path.join("tests", "x11", "conftest.py"),
+               os.path.join("tests", "wayland", "conftest.py"))
+CYCLE_USERS = CYCLE_HOMES + (
+    os.path.join("tests", "x11", "test_display_row.py"),
+    os.path.join("tests", "wayland", "test_display_row.py"))
 
 OWNER_FILE = os.path.join("tests", "display_state.py")
 SELF_FILE = os.path.join("tests", "check_display_state.py")
@@ -82,6 +99,7 @@ REASONS = {
     RULE_RESET: "adds the modifier reset itself, to move onto the door",
     RULE_STARTER: "starts a display of its own or the suite's, counted",
     RULE_OWNER: "a press or a button event in the owner that is not allowed",
+    RULE_SKIP: "serves a display of its own without the row's cycle, counted",
 }
 # Files whose sites are not senders to move: they name the tool for the tool
 # gates, or press around the door on purpose to see the cycle name it.
@@ -118,6 +136,12 @@ CANARIES = (
      RULE_STARTER, False),
     ("starter_wl.py", 'start_compositor(owner, request, x, d, 1, 1)\n',
      RULE_STARTER, False),
+    ("shadow_fixture.py",
+     'def xserver(x_session):\n    with serve_display(x_session.x_display):\n'
+     '        yield 1\n', RULE_SKIP, False),
+    ("shadow_serve.py", 'serve_display(display)\n', RULE_SKIP, False),
+    ("shadow_session.py", 'def test_a(x_session):\n    return 1\n',
+     RULE_SKIP, False),
     ("owner_button_window.py",
      'def f(door):\n    door.run("mouseup", "--window", w)\n', RULE_OWNER, True),
     ("owner_click_window.py",
@@ -192,11 +216,32 @@ def _call_name(node):
     return getattr(func, "id", "")
 
 
-def _outside_owner_hits(tree, docstrings):
-    """{rule: [line]} of rules D1 to D4 in a file that is not the owner."""
+def _skips_the_cycle(node, name):
+    """True when @node, in the file @name, defines a cycle fixture or serves
+    a display where only the suite conftests may, or names the session
+    fixture where only they and the guard rows may."""
+    if name not in CYCLE_HOMES:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                and node.name in CYCLE_FIXTURES:
+            return True
+        if isinstance(node, ast.Call) and _call_name(node) == SERVE_CALL:
+            return True
+    if name not in CYCLE_USERS:
+        if isinstance(node, ast.arg) and node.arg == SESSION_NAME:
+            return True
+        if isinstance(node, ast.Name) and node.id == SESSION_NAME:
+            return True
+    return False
+
+
+def _outside_owner_hits(tree, docstrings, name=""):
+    """{rule: [line]} of rules D1 to D4 and D6 in a file that is not the
+    owner; @name is the file's path relative to the tree."""
     found = {rule: [] for rule in RULES}
     for node in ast.walk(tree):
         line = getattr(node, "lineno", None)
+        if _skips_the_cycle(node, name):
+            found[RULE_SKIP].append(line)
         if isinstance(node, ast.Call) and _call_name(node) in STARTERS:
             found[RULE_STARTER].append(line)
         if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
@@ -261,7 +306,7 @@ def offences(source, name="<source>", owner=False):
     docstrings = _docstring_nodes(tree)
     if owner:
         return _owner_hits(tree, docstrings)
-    return _outside_owner_hits(tree, docstrings)
+    return _outside_owner_hits(tree, docstrings, name)
 
 
 def _python_files(root):

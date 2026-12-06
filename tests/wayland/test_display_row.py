@@ -15,8 +15,9 @@ import signal
 import pytest
 
 import gui_owner as owner_api
-from conftest import WL_HEIGHT, WL_WIDTH
+from conftest import WL_HEIGHT, WL_WIDTH, _ROW_DOORS
 from display_state import HOME, OuterX
+from test_display_state import _key_down_around_the_door
 
 _COMPOSITOR = {}
 _SERVER = {}
@@ -26,6 +27,28 @@ DEATH_S = 10.0
 def _pointer_and_buttons(row):
     """What the row's X server holds now."""
     return OuterX.read(row.x_display.name)
+
+
+def test_an_editor_row_has_the_door_of_the_cycle(xwpe, xserver):
+    """The fixture every editor row uses hands it the door of the cycle that
+    started its compositor.  The row leaves the output shrunk, the pointer
+    away and a key down, for the row after it (which asks for another
+    fixture)."""
+    assert xwpe.door is _ROW_DOORS[xserver]
+    xwpe.door.resize(xwpe.wid, WL_WIDTH // 2, WL_HEIGHT // 2)
+    xwpe.door.pointer(300, 200)
+    _key_down_around_the_door(xserver.x_display)
+
+
+def test_a_row_that_asks_only_for_the_compositor_starts_from_a_proven_one(
+        xserver):
+    """A row that asks for the compositor alone gets one the cycle proved:
+    the editors' output size, nothing held down, the pointer at home."""
+    door = _ROW_DOORS[xserver]
+    held = OuterX.read(xserver.x_display.name)
+    assert held.idle(), held.describe()
+    assert held.pointer == HOME, held.pointer
+    assert door.geometry(door.weston_window()) == (WL_WIDTH, WL_HEIGHT)
 
 
 def test_a_row_starts_with_a_compositor_at_the_editors_output_size(display_row):

@@ -28,6 +28,14 @@ environment and only this suite's display; each wait is for an event, not
 for a number of seconds; and what an editor leaves running is found, ended
 and reported as an error of its row.  A row asks for the display by
 display_name(), never by a constant.
+
+What a row starts from is owned by tests/display_state.py: the X server and
+the window manager are started once and held by the session (the server
+with -noreset, so the pointer a cycle puts at its home place stays there),
+and every row runs a cycle around it that proves nothing is held down, no
+editor or editor window of an earlier row is there, and the servers live,
+then judges what the row left.  Every synthetic key and pointer event of
+the session helpers goes through the owner's door.
 """
 import contextlib
 import os
@@ -47,6 +55,7 @@ import host_tools  # noqa: E402
 import procinfo  # noqa: E402
 from gui_owner import gui_owner, wait_for  # noqa: E402,F401  (the fixture)
 from gui_owner import PreviousRowLeft  # noqa: E402,F401  (rows import it from here)
+from display_state import DisplayState, Door, OuterX  # noqa: E402
 
 # The window manager and the XWD-to-PNG converter are platform-dependent:
 # matchbox + convert (ImageMagick 6) on Debian/Ubuntu CI, twm + magick +
@@ -106,6 +115,7 @@ WM_START_S = 20.0
 WINDOW_S = 10.0
 GEOMETRY_S = 10.0
 WINDOW_GONE_S = 10.0
+WM_TOOL_S = 30.0
 # xdotool's pause between two typed keys (milliseconds) when a row types for
 # a seed: short, because the row waits on the editor's word, not on a time.
 TYPE_NOW_DELAY_MS = "5"
@@ -133,6 +143,11 @@ def _sleep(seconds):
 # The X display of this run: served by the xserver fixture once the server has
 # said which number it took, and by serve_display() alone.
 _SERVED = {"display": None, "row": None}
+
+# The door of the row's cycle, by the X display the cycle served for the row.
+# A row that serves a display of its own (it ends its X server itself) has
+# none, and gets a door of its own in _door_of.
+_ROW_DOORS = {}
 
 
 @contextlib.contextmanager
@@ -168,14 +183,27 @@ def display_name():
 
 
 def xtool_env():
-    """The environment for a short X tool (xdotool, xwd, xclip) a row runs:
+    """The environment for a short X tool (xwd, xclip, xmodmap) a row runs:
     the machine's, pointed at this run's display."""
     return {**os.environ, "DISPLAY": display_name()}
 
 
-def _xdo(*args):
-    subprocess.run(["xdotool", *args], env=xtool_env(),
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def _door_of(owner, x_display):
+    """The door of the cycle that served @x_display, or a door of its own for
+    a display a row started and serves itself."""
+    door = _ROW_DOORS.get(x_display)
+    if door is not None:
+        return door
+    return Door(owner, x_display)
+
+
+def _served_door():
+    """The door on the display this run serves now."""
+    served = _SERVED["display"]
+    if served is None:
+        raise RuntimeError("no X display yet: ask for it from a row that "
+                           "uses the xserver or xwpe fixture")
+    return _door_of(owner_api.current(), served)
 
 
 def _window_ids():
@@ -185,10 +213,7 @@ def _window_ids():
     WM_NAME): the Homebrew xdotool's name regex returns nothing even for
     `--name .` while xprop confirms WM_NAME is set, whereas --classname is
     reliable across builds."""
-    out = subprocess.run(["xdotool", "search", "--classname", WINDOW_CLASS],
-                         env=xtool_env(), stdout=subprocess.PIPE,
-                         stderr=subprocess.DEVNULL)
-    return out.stdout.decode().split()
+    return _served_door().window_ids("--classname", WINDOW_CLASS)
 
 
 def _find_xwpe_window(timeout=WINDOW_S):
@@ -202,18 +227,6 @@ def _find_xwpe_window(timeout=WINDOW_S):
         return None
 
 
-def _window_size(win):
-    """(width, height) of `win` as xdotool reports it, or None."""
-    out = subprocess.run(["xdotool", "getwindowgeometry", "--shell", win],
-                         env=xtool_env(), stdout=subprocess.PIPE,
-                         stderr=subprocess.DEVNULL)
-    values = dict(line.split("=", 1) for line in out.stdout.decode().split()
-                  if "=" in line)
-    if "WIDTH" not in values or "HEIGHT" not in values:
-        return None
-    return int(values["WIDTH"]), int(values["HEIGHT"])
-
-
 def _force_window_geometry(win, x=0, y=0, w=SCREEN_W, h=SCREEN_H):
     """Pin `win` at (x,y) with size (w,h) so screen-relative pixel scans match.
 
@@ -221,13 +234,9 @@ def _force_window_geometry(win, x=0, y=0, w=SCREEN_W, h=SCREEN_H):
     full-screen; twm (the macOS fallback) uses RandomPlacement, leaving the
     window at roughly +50+50 a few pixels smaller -- which throws off every
     scrollbar/dialog coordinate scan and the bottom-strip status-bar diff.
-    Forcing the geometry via xdotool makes both WMs equivalent for the suite.
-    It returns once the server reports the size."""
-    _xdo("windowmove", win, str(x), str(y))
-    _xdo("windowsize", win, str(w), str(h))
-    wait_for(lambda: _window_size(win) == (w, h),
-             "the window manager to give %s the size %dx%d" % (win, w, h),
-             GEOMETRY_S, state_fn=lambda: _window_size(win))
+    Forcing the geometry through the door makes both WMs equivalent for the
+    suite.  It returns once the server reports the size."""
+    _served_door().pin_window(win, x, y, w, h)
 
 
 _FKEY_KEYCODE = {}
@@ -289,12 +298,15 @@ class XwpeSession(procinfo.ChildAsker):
     ``running(name)`` finds a child of the editor by the program it is (a
     list of pids; ``owned.running()`` is the owner's bool for whether a
     process is alive).  ``exec_path`` is the PATH the editor was started
-    with."""
+    with.  ``door`` is the one sender of synthetic input on the editor's
+    display: the row's cycle door, or a door on the display the row serves
+    itself (a module that starts its own X server builds the session on it)."""
 
-    def __init__(self, proc, win, owned=None):
+    def __init__(self, proc, win, owned=None, door=None):
         self.proc = proc
         self.win = win
         self.owned = owned
+        self.door = door if door is not None else _served_door()
         if owned is not None and owned.env is not None:
             self.exec_path = owned.env.get("PATH")
 
@@ -316,15 +328,13 @@ class XwpeSession(procinfo.ChildAsker):
             self.owned.reap_zombies()
 
     def focus(self):
-        _xdo("windowfocus", self.win)
+        self.door.focus(self.win)
         _sleep(0.3)
 
     def key(self, *keys, delay=0.5):
         for k in keys:
             self._note_children()
-            keystroke = _to_keycodes(k)
-            _KEYS_SENT.update(keystroke.split("+"))
-            _xdo("key", "--window", self.win, "--clearmodifiers", keystroke)
+            self.door.key(_to_keycodes(k), window=self.win)
             _sleep(delay)
 
     def type_now(self, text):
@@ -332,66 +342,71 @@ class XwpeSession(procinfo.ChildAsker):
         editor's own word (gui_owner.seed_text): xdotool's own pause between
         two keys is the only one."""
         self._note_children()
-        _xdo("type", "--window", self.win, "--clearmodifiers",
-             "--delay", TYPE_NOW_DELAY_MS, text)
+        self.door.type(text, window=self.win, delay_ms=TYPE_NOW_DELAY_MS)
 
     def key_now(self, key):
         """Send one key with no settle after it (see type_now)."""
         self._note_children()
-        keystroke = _to_keycodes(key)
-        _KEYS_SENT.update(keystroke.split("+"))
-        _xdo("key", "--window", self.win, "--clearmodifiers", keystroke)
+        self.door.key(_to_keycodes(key), window=self.win)
 
     def click(self, px, py, delay=0.5, button=1, hold=None):
         """Click at (px,py) with `button` (1 left, 2 middle, 3 right).  `hold`
         names a modifier key (an xdotool key name such as "alt") kept down
         for the click, so a test can drive Alt-click."""
         self._note_children()
-        _xdo("mousemove", "--window", self.win, str(px), str(py))
+        self.door.pointer(px, py, window=self.win)
         _sleep(0.2)
         if hold:
-            _xdo("keydown", hold)
-            _sleep(0.1)
-        _xdo("click", str(button))
-        if hold:
-            _xdo("keyup", hold)
+            self._click_holding(hold, button)
+        else:
+            self.door.click(button)
         _sleep(delay)
+
+    def _click_holding(self, modifier, button):
+        """Click @button with @modifier held down for the click and let go
+        of it afterwards, also when the click fails."""
+        with self.door.held_key(modifier):
+            _sleep(0.1)
+            self.door.click(button)
 
     def drag(self, x1, y1, x2, y2, steps=12, delay=0.6):
         """Press button 1 at (x1,y1), move to (x2,y2) in steps, release.
         Drives the real X11 drag path (ButtonPress -> MotionNotify* ->
         ButtonRelease) -- e.g. a scrollbar-thumb drag."""
         self._note_children()
-        _xdo("mousemove", "--window", self.win, str(x1), str(y1))
+        self.door.pointer(x1, y1, window=self.win)
         _sleep(0.15)
-        _xdo("mousedown", "1")
-        _sleep(0.1)
+        with self.door.held_button(1):
+            _sleep(0.1)
+            self._drag_moves(x1, y1, x2, y2, steps)
+            _sleep(0.1)
+        _sleep(delay)
+
+    def _drag_moves(self, x1, y1, x2, y2, steps):
+        """The pointer moves of a drag, in @steps equal steps from (x1,y1)
+        to (x2,y2), with the button the caller holds."""
         for i in range(1, steps + 1):
             ix = x1 + (x2 - x1) * i // steps
             iy = y1 + (y2 - y1) * i // steps
-            _xdo("mousemove", "--window", self.win, str(ix), str(iy))
+            self.door.pointer(ix, iy, window=self.win)
             _sleep(0.03)
-        _sleep(0.1)
-        _xdo("mouseup", "1")
-        _sleep(delay)
 
     def wheel(self, direction, count=3, px=None, py=None, delay=0.4):
         """Spin the mouse wheel (button 4 = up, 5 = down) `count` times, over
         (px,py) if given.  Drives WPE_SCROLL_UP/DOWN."""
-        button = "4" if direction == "up" else "5"
         self._note_children()
         if px is not None:
-            _xdo("mousemove", "--window", self.win, str(px), str(py))
+            self.door.pointer(px, py, window=self.win)
             _sleep(0.1)
         for _ in range(count):
-            _xdo("click", button)
+            self.door.wheel(direction)
             _sleep(0.1)
         _sleep(delay)
 
     def type(self, text, delay=0.4):
         """Type a literal string (into a focused text field) via XTEST."""
         self._note_children()
-        _xdo("type", "--window", self.win, "--clearmodifiers", text)
+        self.door.type(text, window=self.win)
         _sleep(delay)
         return self
 
@@ -478,24 +493,41 @@ def _wm_argv(log_dir):
     return [_WM_BIN, "-f", twmrc]
 
 
-def _wm_is_ready():
-    """True once a window manager has announced itself on the root window."""
-    out = subprocess.run(["xprop", "-root", WM_CHECK_PROPERTY],
-                         env=xtool_env(), stdout=subprocess.PIPE,
-                         stderr=subprocess.DEVNULL).stdout.decode()
-    return WM_CHECK_SET in out
+def _check_window_named(display, *target):
+    """The window id that `xprop <target>` says is the supporting window of
+    the window manager, or None when the property is not set there (or the
+    window is not on the server)."""
+    out = owner_api.run_tool(["xprop", *target, WM_CHECK_PROPERTY],
+                             WM_TOOL_S, display=display).stdout.decode()
+    if WM_CHECK_SET not in out:
+        return None
+    return out.split()[-1]
 
 
-def _wait_wm_ready(wm):
-    """Wait until the window manager is managing the display.
+def _wm_is_ready(display):
+    """True once a window manager manages @display: the window the root
+    window names as the manager's check window exists, and names itself.
+
+    The root property outlives a manager that was killed, and a new matchbox
+    gets the same window id back, so the property alone says nothing about
+    the manager that runs now: its own check window must be there."""
+    named = _check_window_named(display, "-root")
+    if named is None:
+        return False
+    return _check_window_named(display, "-id", named) == named
+
+
+def _wait_wm_ready(wm, display):
+    """Wait until the window manager is managing @display.
 
     matchbox sets _NET_SUPPORTING_WM_CHECK on the root window when it is
     ready.  twm sets nothing, so it gets one scaled settle."""
     if _WM_BIN == "twm":
         _real_sleep(owner_api.scaled(TWM_SETTLE_S))
         return
-    wait_for(_wm_is_ready, "the window manager to announce itself on %s"
-             % display_name(), WM_START_S, state_fn=wm.log_text)
+    wait_for(lambda: _wm_is_ready(display),
+             "the window manager to announce itself on %s" % display.name,
+             WM_START_S, state_fn=wm.log_text)
 
 
 def _start_window_manager(owner, request, display, log_dir):
@@ -504,22 +536,51 @@ def _start_window_manager(owner, request, display, log_dir):
                              "suite", log_dir, log_dir, kind="wm",
                              extra_env={"DISPLAY": display.name},
                              request=request)
-    _wait_wm_ready(wm)
+    _wait_wm_ready(wm, display)
     return wm
 
 
 @pytest.fixture(scope="session")
-def xserver(gui_owner, tmp_path_factory, request):
-    """Start Xvfb + the window manager once for the whole test session.
+def x_session(gui_owner, tmp_path_factory, request):
+    """The session's display state: Xvfb and the window manager, started once
+    by the owner on a display number the server picked itself and held by the
+    session, and the cycle each row runs on them (tests/display_state.py).
 
-    Both are started by the owner, on a display number the server picked,
-    and ended by it when the session ends, so a failed start leaves nothing
-    running and nothing of another run is touched."""
+    The owner ends both when the session ends, so a failed start leaves
+    nothing running and nothing of another run is touched.  A service that
+    dies is replaced by the cycle, once, and the row that lost it is named."""
     log_dir = str(tmp_path_factory.mktemp("x11-session"))
-    display = owner_api.start_x_server(gui_owner, request, log_dir, SCREEN)
-    with serve_display(display):
-        _start_window_manager(gui_owner, request, display, log_dir)
-        yield display.name
+    return DisplayState(gui_owner, request, log_dir, "x11",
+                        start_wm=_start_window_manager,
+                        window_class=WINDOW_CLASS)
+
+
+@pytest.fixture
+def display_row(x_session, request):
+    """The cycle of one row: what the row starts from is proven, and what it
+    leaves is judged (RowDisplay: .door, .x_display).
+
+    The platform difference with the Wayland suite: there the window xdotool
+    addresses is the compositor's output window, which would outlive the row,
+    so the compositor is the row's too.  Here it is the editor's own window,
+    which is born and ends with the row's editor, so the servers stay for the
+    session and the cycle proves them idle instead.  The editor is ended
+    before this fixture's end steps run, because the editor's fixture depends
+    on this one and so is torn down first."""
+    with x_session.row(request) as row:
+        with serve_display(row.x_display):
+            _ROW_DOORS[row.x_display] = row.door
+            try:
+                yield row
+            finally:
+                _ROW_DOORS.pop(row.x_display, None)
+
+
+@pytest.fixture
+def xserver(display_row):
+    """The name of the row's X display.  A module whose rows end their own X
+    server shadows this fixture with one of its own."""
+    return display_row.x_display.name
 
 
 def pytest_configure(config):
@@ -536,32 +597,28 @@ def _previous_row():
     return _SERVED["row"] or "an earlier row"
 
 
-# The keys a synthetic keystroke may leave held.  A row that ends the editor
-# with a key (Alt-X) has the chord's release sent to a window that is gone,
-# so the server keeps Alt and x down: the next editor then gets Alt-x by
-# auto-repeat and quits at once (its window never appears), and a later Alt-x
-# is ignored because x is already down.
-HELD_KEY_NAMES = ("Alt_L", "Alt_R", "Control_L", "Control_R", "Shift_L",
-                  "Shift_R", "Meta_L", "Meta_R", "Super_L", "Super_R")
-# Every key name or code a row has sent since the last release.
-_KEYS_SENT = set()
+def _let_go_of_held_keys(door):
+    """Release every key the server shows held.
 
-
-def release_held_keys():
-    """Release every modifier and every key a row sent that a synthetic
-    keystroke may have left held on the display, so the next editor starts
-    from a keyboard with nothing down."""
-    names = list(HELD_KEY_NAMES) + sorted(_KEYS_SENT)
-    _KEYS_SENT.clear()
-    _xdo("keyup", *names)
+    A row that ends the editor with a key (Alt-X) has the chord's release
+    sent to a window that is gone, so the server keeps Alt and x down: the
+    next editor then gets Alt-x by auto-repeat and quits at once (its window
+    never appears).  The cycle does this between rows; a row that starts a
+    second editor itself needs it between the two.  The server is asked, no
+    list of keys is kept."""
+    door.release_keys(OuterX.read(door.x_display.name).keys)
 
 
 def _require_clean_display(owner):
     """Check the display holds no editor before a row starts its own.
 
     A leftover window or editor of the row before is named, with that
-    row's id, instead of letting this row find the old window by accident."""
-    release_held_keys()
+    row's id, instead of letting this row find the old window by accident.
+
+    Keys the server shows held are let go (see _let_go_of_held_keys); a
+    pointer button is not: a button down is the row's own doing, and the
+    cycle's end names it."""
+    _let_go_of_held_keys(_served_door())
     running = _running_editors(owner)
     if running:
         raise PreviousRowLeft("%s left an editor running: %s"
@@ -574,14 +631,6 @@ def _require_clean_display(owner):
     except owner_api.OwnerTimeout as error:
         raise PreviousRowLeft("%s left an xwpe window on the display: %s"
                               % (_previous_row(), error)) from error
-
-
-def _require_windows_gone():
-    """Wait, after a row's editor has ended, for its window to leave."""
-    release_held_keys()
-    wait_for(lambda: not _window_ids(),
-             "the ended editor's window to leave %s" % display_name(),
-             WINDOW_GONE_S, state_fn=_window_ids)
 
 
 def launch_editor(owner, workdir, request, args, extra_env=None,
@@ -620,11 +669,9 @@ def xwpe(xserver, gui_owner, tmp_path, request):
 
     The editor is started by the owner, with its end registered before the
     first wait, so a row that fails to start never leaves it running; the
-    display must be clean when the row starts and the ended editor's window
-    must be gone when it ends."""
+    display must be clean when the row starts (the cycle proves it) and the
+    ended editor's window must be gone when it ends (the cycle waits for it)."""
     assert os.path.exists(XWPE_BIN), "xwpe binary not found at %s (set XWPE_BIN)" % XWPE_BIN
-    # Registered first, so it runs last: after the editor has been ended.
-    request.addfinalizer(_require_windows_gone)
     src = tmp_path / "t.c"
     # Several lines so the block-marking tests have room to mark and re-mark.
     src.write_text(
@@ -741,7 +788,8 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     assert win, "xwpe window did not appear"
     _force_window_geometry(win)
     _sleep(1.0)
-    session = XwpeSession(owned.proc, win, owned)
+    session = XwpeSession(owned.proc, win, owned,
+                          _door_of(gui_owner, _SERVED["display"]))
     session.srcfile = str(src)
     session.gate = gate
     session.pty_master = pty_master

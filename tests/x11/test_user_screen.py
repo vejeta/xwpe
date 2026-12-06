@@ -194,11 +194,10 @@ def test_a_resize_on_the_user_screen_keeps_the_next_key(xwpe):
     typed afterwards both reach the text, so the saved file starts `zq`.  A
     reader that waits on past the resize spends the `z` on closing the
     screen and the file starts `q`."""
-    from conftest import display_name, wait_for
-    from display_state import door_on
+    from conftest import wait_for
     sess = xwpe
     win = getattr(sess, "win", None) or getattr(sess, "wid", None)
-    door = getattr(sess, "door", None) or door_on(display_name())
+    door = sess.door
     if getattr(sess, "win", None) is not None:
         # The X11 harness's window manager puts any size but full-screen
         # back at once; a window it does not manage keeps the size it is
