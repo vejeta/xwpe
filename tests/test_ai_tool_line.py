@@ -199,6 +199,14 @@ def test_L11_chat_status_line_marks_a_cut_path(tmp_path):
 
 # ---------------------------------------------- findings 4, 19: the approval --
 
+def _approval_asked(s, tmp_path):
+    """True once the approval question is up in either of its forms: the
+    APPROVE? row of a wide pane, or the box that has settled to read keys."""
+    if "box approve settled" in _trace(tmp_path):
+        return True
+    return "APPROVE?" in "\n".join(s.display(drain=0))
+
+
 def _ask_probe(tmp_path, cmd, size, words):
     """Ask under the `ask` dial; return (screen at the question, did the last
     word of the command run after `y`)."""
@@ -209,11 +217,17 @@ def _ask_probe(tmp_path, cmd, size, words):
         s.key(AGENT_KEY, delay=0.6)
         s.key("go")
         s.key("\r", delay=1.0)
-        wait_until(s, lambda: "APPROVE?" in "\n".join(s.display(drain=0)), TURN_POLL_S,
-                   what="APPROVE?")
+        # The question takes two forms: on a wide screen an APPROVE? row in
+        # the pane, on 80x30 a box titled "Allow this command?" that says
+        # "box approve settled" once it reads keys.  Wait for either.
+        asked = wait_until(s, lambda: _approval_asked(s, tmp_path), TURN_POLL_S,
+                           what="the approval question")
         screen = "\n".join(s.display(drain=0))
+        assert asked, "no approval box reading keys:\n" + screen
         s.key("y")
-        wait_until(s, lambda: "agent done" in _trace(tmp_path), TURN_POLL_S, what="agent done")
+        done = wait_until(s, lambda: "agent done" in _trace(tmp_path), TURN_POLL_S,
+                          what="agent done")
+        assert done, "the run did not end after y:\n" + _trace(tmp_path)[-2000:]
         s._drain(SETTLE_S)
         raw = bytes(s.raw)
     compact = "".join(screen.split())
