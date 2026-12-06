@@ -633,6 +633,21 @@ static void wpe_paint_loop_after_walk(const WpeLoop *loop)
 }
 
 /**
+ * wpe_paint_loop_may_take_resize - May a loop lay the desk out now?
+ *
+ * No when a callback that started after the loop did is running: the size is
+ * taken at the next read, not under a paint.  The one test for the display's
+ * take (wpe_paint_loop_resized) and for the terminal's pending walk of a held
+ * button's wait, so a hold inside a callback refuses a resize alike on the
+ * terminal, X11 and Wayland.
+ * Return: non-zero when the desk may be laid out.
+ */
+int wpe_paint_loop_may_take_resize(void)
+{
+ return paint_callbacks <= wpe_paint_loop_callbacks();
+}
+
+/**
  * wpe_paint_loop_resized - Take a size the display only noted.
  * @loop: the loop that is running.
  *
@@ -648,7 +663,7 @@ static void wpe_paint_loop_after_walk(const WpeLoop *loop)
  */
 int wpe_paint_loop_resized(const WpeLoop *loop)
 {
- if (paint_callbacks > wpe_paint_loop_callbacks())
+ if (!wpe_paint_loop_may_take_resize())
   return 0;
  if (!paint_desk_known || !paint_desk.take_resize)
   return 0;

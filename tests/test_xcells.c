@@ -235,6 +235,7 @@ void (*e_pr_u_col_kasten)(int xa, int ya, int x, int y, FENSTER *f, int sw);
 int (*fk_mouse)(int g[]);
 int (*fk_u_grab_pointer)(int on);
 int (*fk_u_drag_next)(int *px, int *py);
+EHoldWake (*fk_u_hold_wait)(int bound_ms);
 int (*e_u_refresh)(void);
 int (*e_u_getch)(void);
 int (*e_u_sys_ini)(void);
@@ -286,6 +287,7 @@ int e_codepoint_to_utf8(int cp, unsigned char *out)
 void e_cursor(FENSTER *f, int sw) { (void)f; (void)sw; }
 void e_d_place_cursor_in_messages(void) { }
 void e_fd_key_wait(int keyboard_watched) { (void)keyboard_watched; }
+void e_fd_hold_wait(int watched, int bound_ms) { (void)watched; (void)bound_ms; }
 int e_fd_watch(int fd, int events, wpe_fd_callback cb, void *data,
                const char *what)
 {

@@ -1,0 +1,357 @@
+/* we_hold.c -- the one owner of waiting while a mouse button is held.
+
+   Copyright (C) 2026 Juan Manuel Mendez Rey
+   This is free software; see the file COPYING (GPL-2).
+
+   See we_hold.h for what the owner guarantees.  The backends supply only
+   the sleep (fk_u_hold_wait) and the level read of the pointer (fk_mouse);
+   everything else, in particular the end of the hold and who draws after
+   it, is decided here, once. */
+
+#include "edit.h"
+#include "we_fdloop.h"
+
+/* What the trace and the status row call the desk's repaint a hold asks for. */
+#define E_HOLD_DESK_WHAT "the desk after a held button"
+
+/* fk_mouse's request for the held mask without moving the pointer's shape. */
+#define E_HOLD_LEVEL_READ 3
+/* What e_hold_step_for says when the wake makes no step: no reason to return,
+   which is not a reason the hold ended (the ends are E_HOLD_END_*). */
+#define E_HOLD_NO_STEP (-1)
+/* The position fk_mouse gives is in eighths of a cell. */
+#define E_HOLD_CELL_SUBDIV 8
+
+/**
+ * e_hold_level - Read where the pointer is and which buttons are down.
+ * @h: the hold; its mask is kept.
+ *
+ * One level read through the display's pointer slot; the cell is published
+ * in e_mouse for the caller's step.
+ * Return: the held mask, 0 when no button is down.
+ */
+static int e_hold_level(EHold *h)
+{
+ extern struct mouse e_mouse;
+ int g[4];
+
+ g[0] = E_HOLD_LEVEL_READ;
+ g[1] = 0;
+ g[2] = 0;
+ g[3] = 0;
+ fk_mouse(g);
+ e_mouse.x = g[2] / E_HOLD_CELL_SUBDIV;
+ e_mouse.y = g[3] / E_HOLD_CELL_SUBDIV;
+ h->buttons = g[1];
+ return g[1];
+}
+
+/**
+ * e_hold_wait - Sleep until the pointer, a stream or a timer speaks.
+ * @bound_ms: the longest wait, or -1.
+ *
+ * The display's own wait.  A display that has none (before the displays
+ * are set up) still sleeps in the editor's loop, so a hold never spins.
+ * Return: what woke the wait.
+ */
+static EHoldWake e_hold_wait(int bound_ms)
+{
+ if (!fk_u_hold_wait)
+ {
+  e_fd_hold_wait(0, bound_ms);
+  return E_HOLD_WAKE_NOTHING;
+ }
+ return fk_u_hold_wait(bound_ms);
+}
+
+/**
+ * e_hold_bound - How long the next wait may last.
+ * @h: the hold; @pace: how the caller steps.
+ * @now: the monotonic clock.
+ *
+ * Return: -1 for a hold that steps per pointer event, else the time left to
+ * the repeat deadline, 0 when it has passed.
+ */
+static int e_hold_bound(const EHold *h, EHoldPace pace, long now)
+{
+ long left;
+
+ if (pace == E_HOLD_ON_EVENT)
+  return -1;
+ left = h->tick_due_ms - now;
+ if (left < 0)
+  left = 0;
+ return (int)left;
+}
+
+/**
+ * e_hold_tick_due - Has the repeat deadline come? If so, set the next one.
+ * @h: the hold; @now: the monotonic clock.
+ *
+ * The next tick follows the last due time so the pace does not drift; a hold
+ * that fell a whole interval behind (the editor was busy) restarts from now,
+ * so the user never sees a burst of catch-up steps.
+ * Return: non-zero when a tick is due.
+ */
+static int e_hold_tick_due(EHold *h, long now)
+{
+ if (now < h->tick_due_ms)
+  return 0;
+ h->tick_due_ms += E_HOLD_REPEAT_MS;
+ if (h->tick_due_ms <= now)
+  h->tick_due_ms = now + E_HOLD_REPEAT_MS;
+ return 1;
+}
+
+/**
+ * e_hold_step_for - Does this wake make a step, and which one?
+ * @h: the hold; @pace: how the caller steps; @wake: what woke the wait;
+ * @now: the monotonic clock.
+ *
+ * A pointer event of a hold that steps per tick only updates e_mouse; it
+ * never makes a step.
+ * Return: the E_HOLD_STEP_* reason, or E_HOLD_NO_STEP when the turn goes
+ * round again.
+ */
+static int e_hold_step_for(EHold *h, EHoldPace pace, EHoldWake wake, long now)
+{
+ if (pace == E_HOLD_ON_EVENT)
+  return (wake == E_HOLD_WAKE_POINTER) ? E_HOLD_STEP_EVENT : E_HOLD_NO_STEP;
+ if (pace == E_HOLD_EVENT_OR_TICK && wake == E_HOLD_WAKE_POINTER)
+  return E_HOLD_STEP_EVENT;
+ if (e_hold_tick_due(h, now))
+  return E_HOLD_STEP_TICK;
+ return E_HOLD_NO_STEP;
+}
+
+/**
+ * e_hold_first_turn - The first step of a hold: no wait.
+ * @h: the hold.
+ *
+ * Return: the mask, 0 when the button is already up.
+ */
+static int e_hold_first_turn(EHold *h)
+{
+ int mask = e_hold_level(h);
+
+ if (!mask)
+ {
+  h->why = E_HOLD_END_RELEASE;
+  return 0;
+ }
+ h->why = E_HOLD_STEP_FIRST;
+ h->tick_due_ms = (long)wpe_clock_ms() + E_HOLD_REPEAT_MS;
+ return mask;
+}
+
+/**
+ * e_hold_over - Has the hold ended already?
+ * @h: the hold.
+ */
+static int e_hold_over(const EHold *h)
+{
+ return h->why >= E_HOLD_END_RELEASE;
+}
+
+/**
+ * e_hold_turn_ended - Does what a wake found end the hold?
+ * @h: the hold; @wake: what the wait reported.
+ *
+ * The checks run after every wake, also a wake for a stream or a timer,
+ * because a callback may have run in it: the display is gone, the desk was
+ * laid out (by the display's slot, or by the size the owner takes here), or
+ * another window is on top.
+ * Return: non-zero when the hold is over; the reason is in h->why.
+ */
+static int e_hold_turn_ended(EHold *h, EHoldWake wake)
+{
+ if (wake == E_HOLD_WAKE_LOST)
+ {
+  h->why = E_HOLD_END_LOST;
+  return 1;
+ }
+ if (wake == E_HOLD_WAKE_LAID_OUT || wpe_paint_loop_resized(&h->loop))
+ {
+  h->why = E_HOLD_END_LAID_OUT;
+  return 1;
+ }
+ if (e_window_top_count() != h->top)
+ {
+  h->why = E_HOLD_END_TOP;
+  return 1;
+ }
+ return 0;
+}
+
+/**
+ * e_hold_begin - A button is held: the hold owns the screen from here.
+ * @h: the hold, filled in; @what: names it in the trace, a string that lives
+ * as long as the editor.
+ *
+ * Paints that arrive meanwhile (a reply, a stop, program output) are kept and
+ * drawn after the hold, whichever display.  The pointer is grabbed so the
+ * release reaches the editor wherever the pointer is.
+ */
+void e_hold_begin(EHold *h, const char *what)
+{
+ h->loop.what = what;
+ h->loop.resized = NULL;           /* a hold ends on a resize, it does not re-track */
+ h->loop.self = NULL;
+ h->top = e_window_top_count();
+ h->buttons = 0;
+ h->why = E_HOLD_STEP_FIRST;
+ h->tick_due_ms = 0;
+ h->turns = 0;
+ wpe_paint_loop_enter(&h->loop);
+ fk_u_grab_pointer(1);
+}
+
+/**
+ * e_hold_next - The next step of a held button, or the end of the hold.
+ * @h: the hold; @pace: when a step is due.
+ *
+ * The first call returns at once with the mask when a button is down; each
+ * later call sleeps in the editor's loop (so the end request and every other
+ * stream are served) until the pointer spoke, the repeat deadline came or
+ * the hold is over.  The caller steps while this returns non-zero; the
+ * position is in e_mouse.  After 0 the caller asks e_hold_ended_by_release
+ * before it acts on the click.
+ * Return: the held button mask, 0 when the hold is over.
+ */
+int e_hold_next(EHold *h, EHoldPace pace)
+{
+ if (e_hold_over(h))
+  return 0;
+ if (h->turns++ == 0)
+  return e_hold_first_turn(h);
+ for (;;)
+ {
+  long now = (long)wpe_clock_ms();
+  EHoldWake wake = e_hold_wait(e_hold_bound(h, pace, now));
+  int mask;
+  int why;
+
+  if (e_hold_turn_ended(h, wake))
+   return 0;
+  mask = e_hold_level(h);
+  if (!mask)
+  {
+   h->why = E_HOLD_END_RELEASE;
+   return 0;
+  }
+  why = e_hold_step_for(h, pace, wake, (long)wpe_clock_ms());
+  if (why != E_HOLD_NO_STEP)
+  {
+   h->why = (EHoldWhy)why;
+   return mask;
+  }
+ }
+}
+
+/**
+ * e_hold_step_is_tick - Was the step e_hold_next just returned a repeat?
+ * @h: the hold.
+ *
+ * A caller that follows the pointer and also repeats tells its two steps
+ * apart by this.
+ */
+int e_hold_step_is_tick(const EHold *h)
+{
+ return h->why == E_HOLD_STEP_TICK;
+}
+
+/**
+ * e_hold_ended_by_release - Did the user let the button go?
+ * @h: the hold, after e_hold_next returned 0.
+ *
+ * A caller acts on the click (opens the file, chooses the menu entry,
+ * commits the move) only when this is true.  When another window came on
+ * top, the desk was laid out or the display was lost, the click is not the
+ * user's: the caller touches nothing of its window and returns what its
+ * handler returns for "nothing to do".
+ */
+int e_hold_ended_by_release(const EHold *h)
+{
+ return h->why == E_HOLD_END_RELEASE;
+}
+
+/**
+ * e_hold_wait_release - Wait, in the editor's loop, for the button to come up.
+ * @h: the hold whose button was not seen released.
+ *
+ * Used when the hold ended for another reason: the release is read before
+ * the grab is let go, so it never reaches another handler as a click.  A
+ * noted size is taken at each wake.
+ */
+static void e_hold_wait_release(EHold *h)
+{
+ while (e_hold_level(h))
+ {
+  if (e_hold_wait(-1) == E_HOLD_WAKE_LOST)
+   return;
+  wpe_paint_loop_resized(&h->loop);
+ }
+}
+
+/**
+ * e_hold_desk_replay - Draw the whole desk again, for the window on top.
+ * @data: unused.
+ *
+ * Asked at the end of a hold that another window or a new size cut short:
+ * the screen shows what the hold drew last, the owner draws the desk once
+ * the editor is back in its key loop.
+ */
+static void e_hold_desk_replay(void *data)
+{
+ ECNT *cn = WpeEditor;
+
+ (void)data;
+ if (cn && cn->mxedt > 0)
+  e_repaint_desk(cn->f[cn->mxedt]);
+}
+
+/**
+ * e_hold_end - The hold is over: give the pointer and the screen back.
+ * @h: the hold.
+ *
+ * In this order: when the hold was cut short, the release is read first (in
+ * the loop, so the end request is still served); then the grab is let go,
+ * because only now has the release been read; then, for a cut short hold,
+ * the desk's repaint is asked of the paint owner before the hold leaves the
+ * screen, so the key loop replays it with what else waited.
+ */
+void e_hold_end(EHold *h)
+{
+ int cut_short = (h->why == E_HOLD_END_TOP || h->why == E_HOLD_END_LAID_OUT);
+
+ if (cut_short)
+  e_hold_wait_release(h);
+ fk_u_grab_pointer(0);
+ if (cut_short)
+  wpe_paint_request(e_hold_desk_replay, NULL, E_HOLD_DESK_WHAT);
+ wpe_paint_loop_leave(&h->loop);
+}
+
+/**
+ * e_hold_until_release - Wait for the user to let the button go.
+ * @what: names the wait in the trace.
+ *
+ * For a click whose action comes after the release (a menu entry, a dialog
+ * button, a page jump on a scrollbar track).  What the user gets: a terminate
+ * request, a child's end or a reply is served while the button is down, and
+ * the editor never spins.
+ * Return: 1 when the release ended the wait (act on the click), 0 when the
+ * hold was cut short by another window, a new size or a lost display.
+ */
+int e_hold_until_release(const char *what)
+{
+ EHold h;
+ int released;
+
+ e_hold_begin(&h, what);
+ while (e_hold_next(&h, E_HOLD_ON_EVENT))
+  ;
+ released = e_hold_ended_by_release(&h);
+ e_hold_end(&h);
+ return released;
+}

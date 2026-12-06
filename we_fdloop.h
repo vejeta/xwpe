@@ -20,6 +20,7 @@
 \*-------------------------------------------------------------------------*/
 
 #include <stddef.h>
+#include <stdint.h>
 
 typedef void (*wpe_fd_callback)(int fd, void *data);
 typedef void (*wpe_timer_callback)(void *data);
@@ -41,6 +42,8 @@ void wpe_fd_unmute(int fd, int events);
 void wpe_fd_release(int fd);
 void wpe_fd_dispatch(int fd);
 int  wpe_fd_poll(int timeout_ms);
+int  wpe_fd_poll_held(int bound_ms);
+int64_t wpe_clock_ms(void);
 void wpe_fd_refusal(const char *what, int fd, char *line, size_t sz);
 int  wpe_timer_add(long interval_ms, int repeat, wpe_timer_callback cb, void *data);
 void wpe_timer_del(int id);
@@ -148,5 +151,6 @@ void wpe_loop_owe(void);
    loop spin (see e_fd_watch). */
 int  e_fd_watch(int fd, int events, wpe_fd_callback cb, void *data, const char *what);
 void e_fd_key_wait(int keyboard_watched);
+void e_fd_hold_wait(int watched, int bound_ms);
 
 #endif

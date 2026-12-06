@@ -4122,7 +4122,7 @@ int e_opt_sec_box(int xa, int ya, int num, OPTK *opt, FENSTER *f, int sw)
   return -2;
  }
 #if  MOUSE
- while (e_mshit() != 0);
+ e_hold_until_release("a click that opened a choice box");
 #endif
  while (c != WPE_ESC && c != WPE_CR)
  {

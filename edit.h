@@ -27,7 +27,8 @@
 #include <ctype.h>
 #include <limits.h>
 #include "we_paint.h"
-#include "we_path.h"        /* how long a path or a name the editor holds may be */
+#include "we_hold.h"        /* the one owner of waiting while a mouse button is held */
+#include "we_path.h"       /* how long a path or a name the editor holds may be */
 #include "we_fmt.h"         /* the one owner of a formatted text written into storage */
 #include "we_read.h"        /* the one owner of reading a file by a name the editor did not choose */
 #include "we_places.h"      /* where the user's home, state and configuration folders are */
@@ -1207,7 +1208,9 @@ extern void (*e_pr_u_col_kasten)(int xa, int ya, int x,
 extern int (*fk_mouse)(int g[]);
 /* Scrollbar fluid-drag pointer primitives, one implementation per backend
    (the Kruse function-pointer table).  fk_u_grab_pointer(on): begin (1) / end
-   (0) an exclusive pointer grab for the duration of a scrollbar-thumb drag --
+   (0) an exclusive pointer grab for the duration of a scrollbar-thumb drag or
+   of a held button (we_hold.h; the slot also tells the terminal and the
+   console a hold is running, and a display what to forget at its end) --
    X11 uses XGrabPointer, Wayland relies on its implicit button grab (no-op),
    the terminal has no pixel scrollbar (no-op).  fk_u_drag_next(&px,&py): wait
    for the next drag event and report the pointer position in PIXELS; returns 1
@@ -1394,6 +1397,11 @@ int e_d_reinit_watches(FENSTER *f,char * prj);
 #ifdef HAVE_LIBGPM
 int WpeGpmMouseInit(void);
 int WpeGpmMouse(int *g);
+int WpeGpmGrabPointer(int on);
+EHoldWake WpeGpmHoldWait(int bound_ms);
+/* we_term.c, for the console mouse's hold wait */
+int WpeTermGpmWatched(void);
+int WpeTermHoldWalkRan(void);
 #endif
 
 /* WeLinux.c: defined where configure found the Linux console ioctls

@@ -94,8 +94,7 @@ we_wayland.o XKB_KEY_ 38 keep the built-in keysym selftest's table of keys to fe
 we_term.o write 4 keep e_t_on_suspend's three writes of the modes and the signal handlers' one write of the release string, all to the terminal
 
 # console mouse, clipboard, display
-we_gpm.o poll 1 P9o the gpm handshake
-we_gpm.o STDIN_FILENO 2 keep isatty asks whether the terminal is the console; no read
+we_gpm.o STDIN_FILENO 4 keep isatty asks whether the terminal is the console, and a hold mutes and gives back the keyboard's descriptor in the loop; no read
 we_wayland.o poll 1 P9o the clipboard pipe
 we_xterm.o poll 1 P9o the paste wait for SelectionNotify
 

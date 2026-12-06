@@ -6,11 +6,11 @@
    Based on we_linux.c -- Created by Sebastiano Suraci */
 
 #include "edit.h"
+#include "we_fdloop.h"
 #include <gpm.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <string.h>
-#include <time.h>
+#include <unistd.h>
 #include <sys/ioctl.h>
 #define WPE_PLATFORM_WANTS_CONSOLE_IOCTLS   /* KDGETMODE, VT_GETSTATE */
 #include "we_platform.h"
@@ -181,6 +181,15 @@ int WpeGpmHandler(Gpm_Event *ep, void *data)
    input loop knows to return a mouse keycode (e_mouse is already filled). */
 int g_gpm_click_pending = 0;
 
+/* The last state the console reported, written by WpeGpmReadable (the loop's
+   callback for the descriptor) and read by WpeGpmMouse; and how many events
+   were read so far, which a hold's wait compares before and after. */
+static Gpm_Event s_gpm_last;
+static int s_gpm_have_last = 0;
+static unsigned long s_gpm_events = 0;
+/* What the keyboard's descriptor was watched for before a hold muted it. */
+static int s_gpm_kbd_events = -1;
+
 /* The gpm connection fd, for the terminal input loop to poll(). <0 when GPM
    is not connected (e.g. inside a terminal emulator), so the caller skips it. */
 int WpeGpmFd(void)
@@ -200,86 +209,45 @@ void WpeGpmReadable(int fd, void *data)
  (void) data;
  if (Gpm_GetEvent(&ev) > 0)
  {
+  s_gpm_last = ev;
+  s_gpm_have_last = 1;
+  s_gpm_events++;
   WpeGpmHandler(&ev, NULL);
   if (ev.buttons & GPM_BUTTON_MASK)
    g_gpm_click_pending = 1;
  }
 }
 
-/* Monotonic milliseconds, for the poll bound below.  The same clock the
-   language-server and the debugger reads use (we_lsp.c, we_bsp.c). */
-static long WpeGpmNowMs(void)
-{
- struct timespec ts;
-
- clock_gettime(CLOCK_MONOTONIC, &ts);
- return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 /**
- * WpeGpmMouse - The console's mouse state, within a bounded wait.
+ * WpeGpmMouse - The console's mouse state, without a wait.
  * @g: the drag-poll result: g[1] the button mask, g[2]/g[3] the position in
  *     eighths of a cell, exactly as the terminal backend publishes it.
  *
- * Waits at most GPM_POLL_MS for the console to report, so a menu or dialog loop
- * that polls once per iteration cannot lose the keyboard when no event is ever
- * going to arrive (SC-dialog-engine-46).  gpm_fd is polled before
- * Gpm_GetEvent because it is a blocking descriptor: that call is where the
- * unbounded wait used to be, and reaching libgpm's error reporting once per
- * attempt is what filled the system log while it lasted.
- *
- * Running out of time is NOT a button release.  A console in use reports at
- * once, so the bound is only reached when nothing has happened, and repeating
- * the last state is what keeps a drag on the bare console going until gpm says
- * the button came up.  With nothing ever reported there is no button held and
- * the position is the one the editor already has, so the pointer does not jump
- * to the corner.
+ * One snapshot per call, never one per turn of a loop: a console that cannot
+ * answer makes libgpm report through syslog on every attempt, and no time
+ * bound can cover a send() that blocks inside that report, so capping the
+ * attempts is what caps the rate.  The event the editor's loop read (the
+ * descriptor is watched there, WpeGpmReadable) is the fallback when the
+ * console cannot answer: running out of time is NOT a button release, and
+ * repeating the last state is what keeps a drag on the bare console going
+ * until gpm says the button came up.  With nothing ever reported there is no
+ * button held and the position is the one the editor already has, so the
+ * pointer does not jump to the corner.  The wait for the next event is the
+ * hold's (WpeGpmHoldWait), in the editor's loop.
  * Return: 1, as before.
  */
 int WpeGpmMouse(int *g)
 {
  extern struct mouse e_mouse;
- static Gpm_Event s_last;         /* the last state the console reported */
- static int s_have_last = 0;
  Gpm_Event e;
- struct pollfd pf;
- long deadline;
- int got = 0, n, left;
 
  memset(&e, 0, sizeof e);
- /* ONE snapshot attempt per poll, never one per turn of a loop.  A console that
-    cannot answer makes libgpm report through syslog on every attempt, and no
-    time bound can cover a send() that blocks inside that report -- capping the
-    number of attempts is what caps the rate, to the poll's own cadence. */
- n = Gpm_GetSnapshot(&e);
- if (n > 0)
-  got = 1;
- else if (n == 0)
+ if (Gpm_GetSnapshot(&e) > 0)
  {
-  deadline = WpeGpmNowMs() + GPM_POLL_MS;
-  while (!got)
-  {
-   left = (int)(deadline - WpeGpmNowMs());
-   if (left <= 0)
-    break;
-   pf.fd = gpm_fd;
-   pf.events = POLLIN;
-   pf.revents = 0;
-   if (poll(&pf, 1, left) <= 0)
-    break;
-   if (Gpm_GetEvent(&e) > 0)
-    got = 1;
-  }
+  s_gpm_last = e;
+  s_gpm_have_last = 1;
  }
- /* n < 0: the console could not answer this turn.  Fall through to the last
-    state it did report, which is what keeps a drag alive. */
-
- if (got)
- {
-  s_last = e;
-  s_have_last = 1;
- }
- else if (!s_have_last)
+ else if (!s_gpm_have_last)
  {
   g[1] = g[0] = 0;
   g[2] = e_mouse.x * 8;
@@ -287,12 +255,65 @@ int WpeGpmMouse(int *g)
   return(1);
  }
  else
-  e = s_last;
+  e = s_gpm_last;
 
  g[1] = g[0] = e.buttons;
  g[2] = e.x * 8;
  g[3] = e.y * 8;
  return(1);
+}
+
+/**
+ * WpeGpmHoldWait - Wait for the pointer while a button is held (console).
+ * @bound_ms: the longest wait, or -1.
+ *
+ * What the user gets: a button held on the bare console never stops the
+ * editor serving its loop, so the end request, a child's end and the
+ * debugger's stream are served while it is down.  The descriptor is watched
+ * by the loop with WpeGpmReadable as its callback, which stores the event;
+ * the console may report nothing, so the wait is bounded by GPM_POLL_MS.
+ * Return: E_HOLD_WAKE_POINTER when the console reported during the wait,
+ * E_HOLD_WAKE_LAID_OUT when the desk was laid out, else E_HOLD_WAKE_NOTHING.
+ */
+EHoldWake WpeGpmHoldWait(int bound_ms)
+{
+ unsigned long before = s_gpm_events;
+
+ if (bound_ms < 0 || bound_ms > GPM_POLL_MS)
+  bound_ms = GPM_POLL_MS;
+ if (WpeTermHoldWalkRan())
+  return(E_HOLD_WAKE_LAID_OUT);
+ e_fd_hold_wait(WpeTermGpmWatched(), bound_ms);
+ if (WpeTermHoldWalkRan())
+  return(E_HOLD_WAKE_LAID_OUT);
+ if (s_gpm_events != before)
+  return(E_HOLD_WAKE_POINTER);
+ return(E_HOLD_WAKE_NOTHING);
+}
+
+/**
+ * WpeGpmGrabPointer - A hold of a button begins (@on) or ends (console).
+ * @on: non-zero at the begin, 0 at the end.
+ *
+ * At the begin the keyboard's descriptor is muted in the loop: with the
+ * mouse out of band, a key typed during the hold would make stdin readable
+ * with nobody reading it, and every wait would return at once.  The keys
+ * wait for the main reader, as on X11.  At the end the keyboard is watched
+ * again, and a press or a motion that came during the hold is not given to
+ * the key reader after it.
+ * Return: 0.
+ */
+int WpeGpmGrabPointer(int on)
+{
+ if (on)
+ {
+  s_gpm_kbd_events = wpe_fd_mute(STDIN_FILENO);
+  return(0);
+ }
+ wpe_fd_unmute(STDIN_FILENO, s_gpm_kbd_events);
+ s_gpm_kbd_events = -1;
+ g_gpm_click_pending = 0;
+ return(0);
 }
 
 #endif

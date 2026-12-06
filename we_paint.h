@@ -137,6 +137,7 @@ int  wpe_paint_take_key(int want);
 void wpe_paint_loop_enter(const WpeLoop *loop);
 void wpe_paint_loop_leave(const WpeLoop *loop);
 int  wpe_paint_loop_resized(const WpeLoop *loop);
+int  wpe_paint_loop_may_take_resize(void);
 int  wpe_paint_loop_key(const WpeLoop *loop, WpeLoopRead how);
 int  wpe_paint_loop_user_key(const WpeLoop *loop, WpeLoopRead how);
 

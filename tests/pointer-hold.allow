@@ -1,0 +1,60 @@
+# What may still touch the pointer while a button is held, for
+# tests/check-pointer-hold.sh.  The owner is we_hold.c; every other use is a
+# line here, with a count that may only fall.  A line that matches nothing, or
+# whose count is above what is found, is stale and fails.
+#
+#   mshit|file|count                     e_mshit (the polling call), by file
+#   call|file|function|count             fk_mouse called
+#   backend|token|file|function|count    a display's pointer primitive
+#   poll|file|count                      E_T_READ_POLL (the 50 ms pointer read)
+#   import|symbol|object ...             the objects that may import it
+
+# ---- e_mshit: the loops that have not moved to the owner yet -----------------
+# The selection, the arrow buttons, the menus and the file-name drag move in
+# the passes that follow this one; the geometry loops after them.
+mshit|we_mouse.c|11
+mshit|we_menue.c|1
+
+# ---- fk_mouse called: the owner's level read first -------------------------------
+call|we_hold.c|e_hold_level|1
+# the polling call itself (until the geometry pass deletes it)
+call|we_mouse.c|e_mshit|1
+# geometry loops of the pass that deletes e_mshit
+call|we_mouse.c|e_eck_mouse|4
+call|we_mouse.c|e_opt_eck_mouse|4
+call|we_mouse.c|e_lst_mouse|10
+# one-shot hide and show of the pointer, no wait
+call|we_main.c|main|2
+call|we_fl_fkt.c|e_quit|1
+call|we_fl_unix.c|WpeHandleFileManager|2
+call|we_fl_unix.c|WpeShell|2
+call|we_opt.c|e_clear_desk|2
+call|we_opt.c|e_repaint_desk|3
+call|we_prog.c|e_system|2
+call|we_xterm.c|e_x_repaint_desk|3
+
+# ---- the displays' own pointer primitives ----------------------------------------
+backend|fk_x_mouse|we_xterm.c|(file)|1
+backend|fk_x_mouse|we_xterm.c|fk_x_mouse|1
+backend|fk_x_mouse|we_xterm.c|WpeDllInit|1
+backend|XQueryPointer|we_xterm.c|e_x_poll_buttons|1
+backend|XQueryPointer|we_xterm.c|fk_x_mouse|1
+backend|fk_w_mouse|we_wayland.c|fk_w_mouse|1
+backend|fk_w_mouse|we_wayland.c|WpeWaylandInit|1
+backend|fk_t_mouse|we_term.c|(file)|1
+backend|fk_t_mouse|we_term.c|fk_t_mouse|1
+backend|fk_t_mouse|we_term.c|WpeDllInit|1
+backend|WpeGpmMouse|we_term.c|WpeDllInit|1
+backend|WpeGpmMouse|we_gpm.c|WpeGpmMouse|1
+backend|Gpm_GetSnapshot|we_gpm.c|WpeGpmMouse|1
+backend|Gpm_GetEvent|we_gpm.c|WpeGpmReadable|1
+
+# ---- the terminal's 50 ms pointer read, until the geometry pass --------------------
+poll|we_term.c|2
+
+# ---- the second net: who may import the symbols ------------------------------------
+# fk_mouse: the owner, the displays that assign it, and the objects of the
+# one-shot calls above.  we_mouse.o leaves the list with the geometry pass.
+import|fk_mouse|we_hold.o we_term.o we_xterm.o we_wayland.o we_main.o we_fl_fkt.o we_fl_unix.o we_opt.o we_prog.o we_mouse.o
+import|e_mshit|we_menue.o
+import|fk_u_hold_wait|we_hold.o we_term.o we_xterm.o we_wayland.o

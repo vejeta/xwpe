@@ -211,7 +211,6 @@ K5|result|we_progn.c|e_program_opt|2|a dialog's Cancel button code and its resul
 K5|word|we_term.c|e_find_key|1|compares a function key's number with 27, not a key with the escape byte
 K5|word|we_term.c|e_t_decode_key|3|the reader decodes the byte into the key's code
 K5|word|we_term.c|e_t_getch|5|the reader tells a lone escape from the start of a sequence
-K5|word|we_term.c|fk_t_mouse|1|the reader's own answer for a mouse event
 K5|loop|we_unix.c|e_capture_cancel_asked|2|the short command wait takes the key without waiting: Esc stops it
 K5|loop|we_unix.c|e_frb_t_menue|3|a box of its own reads the key: Esc leaves it
 K5|result|we_wind.c|e_ed_zoom|1|returns the cancelled result code

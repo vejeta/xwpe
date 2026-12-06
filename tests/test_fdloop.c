@@ -163,6 +163,28 @@ static int test_repeating_fires_until_deleted(void)
  return 0;
 }
 
+/* A held button waits through wpe_fd_poll_held: with nothing registered and no
+   timer, wpe_fd_poll returns at once, which would make the hold turn without
+   sleeping.  The held wait sleeps its bound (the loop's own cadence for -1). */
+#define HELD_BOUND_MS 30
+static int test_poll_held_on_an_empty_table_waits_its_bound(void)
+{
+ long t0, took;
+
+ if (wpe_fd_poll(0) != 0) { printf("FAIL: the table is not empty for the held-wait row\n"); return 1; }
+ t0 = now_ms();
+ wpe_fd_poll_held(HELD_BOUND_MS);
+ took = now_ms() - t0;
+ if (took < HELD_BOUND_MS - TIMING_SLACK_MS) { printf("FAIL: wpe_fd_poll_held(%d) returned after %ld ms\n", HELD_BOUND_MS, took); return 1; }
+ if (took > NEVER_MS) { printf("FAIL: wpe_fd_poll_held(%d) slept %ld ms\n", HELD_BOUND_MS, took); return 1; }
+ t0 = now_ms();
+ wpe_fd_poll_held(-1);
+ took = now_ms() - t0;
+ if (took < WPE_FD_POLL_MS - TIMING_SLACK_MS) { printf("FAIL: wpe_fd_poll_held(-1) returned after %ld ms\n", took); return 1; }
+ if (took > NEVER_MS) { printf("FAIL: wpe_fd_poll_held(-1) slept %ld ms\n", took); return 1; }
+ return 0;
+}
+
 /* With no fd but a timer pending, poll(-1) sleeps until the timer: not at once, not forever. */
 static int test_poll_sleeps_until_the_timer(void)
 {
@@ -2747,6 +2769,7 @@ int main(void)
  rc |= test_one_shot_fires_once();
  rc |= test_repeating_fires_until_deleted();
  rc |= test_poll_sleeps_until_the_timer();
+ rc |= test_poll_held_on_an_empty_table_waits_its_bound();
  rc |= test_late_timer_does_not_burst();
  rc |= test_callback_deletes_itself_and_adds_another();
  rc |= test_timer_and_fd_in_one_poll();

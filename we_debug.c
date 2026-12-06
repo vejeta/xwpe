@@ -110,6 +110,17 @@ enum
 /* What the trace and the status row call a kept stop. */
 #define E_D_STOP_WHAT "the program's stop"
 
+/* What the trace and the status row call the watches and the stack an
+   answer fills in their windows. */
+#define E_D_WINDOWS_WHAT "the debugger's windows"
+
+/* What an answer kept for the screen's owner will fill (a context's
+   windows_held): the Watches window, or Ctrl-G K's Stack window.  Two kept
+   fills never mix, whatever the order the chains ran in. */
+#define E_D_WINDOWS_NONE      0
+#define E_D_WINDOWS_WATCHES   1
+#define E_D_WINDOWS_STACK     2
+
 /* What the trace and the status row call the bars that give the debugger's
    keys back. */
 #define E_D_KEYS_WHAT "the debugger's keys"
@@ -1729,6 +1740,9 @@ typedef struct
  int stop_held;             /* a stop arrived while a box or a non-text
                                 window was in front; shown by
                                 e_d_run_deliver_held_stop */
+ int gone_held;             /* the debugger went away while a box or a
+                                non-text window was in front; its end is
+                                shown by e_d_run_deliver_held_gone */
  int pause;                 /* E_D_PAUSE_*: Pause during this run */
  int interrupt_for;         /* E_D_INT_*: the interrupt in flight */
  int int_taken;             /* its stop was seen; the backend is still
@@ -2281,6 +2295,7 @@ int e_d_run_takes_typed_text(void)
 static void e_d_run_release_hold(void)
 {
  e_d_run.stop_held = 0;
+ e_d_run.gone_held = 0;
 }
 
 static void e_d_running_refusal_forget(void);   /* (below, the refusals) */
@@ -3050,6 +3065,46 @@ static void e_d_run_on_gone(void)
  e_d_quit(e_d_run_window(cn));
 }
 
+/* The session serial a kept end was held under. */
+static unsigned long e_d_run_gone_serial = 0;
+
+/**
+ * e_d_run_deliver_held_gone - End the session of a debugger that went
+ * away while a box, a button held down or a non-text window was in front.
+ * @data: unused.
+ *
+ * The screen's owner runs this once the editor is back in its key loop, so
+ * the debug windows close and the reason is said on the window the user
+ * then sees, never under a dialog or a held button.  The end of a run that
+ * has ended since is not shown.
+ */
+static void e_d_run_deliver_held_gone(void *data)
+{
+ (void)data;
+ if (!e_d_run.gone_held || !e_d_run_going())
+  return;
+ if (e_d_run_gone_serial != e_d_session_serial)
+  return;
+ e_d_run_release_hold();
+ e_d_run_on_gone();
+}
+
+/**
+ * e_d_run_hold_gone - The debugger went away while the program ran: hand
+ * the end to the screen's owner, which shows it now when a source window
+ * is in front and keeps it while a box or a held button owns the screen.
+ *
+ * The debugger's descriptor is no longer watched (it would report readable
+ * for ever); the run stays going until the end is shown.
+ */
+static void e_d_run_hold_gone(void)
+{
+ wpe_fd_del(e_d_run.ops->answer_fd());
+ e_d_run.gone_held = 1;
+ e_d_run_gone_serial = e_d_session_serial;
+ wpe_paint_request(e_d_run_deliver_held_gone, NULL, "the debugger's end");
+}
+
 /**
  * e_d_run_hold_stop - The program stopped: hand the stop to the screen's
  * owner, which shows it at once when a source window is in front and
@@ -3164,7 +3219,7 @@ static void e_d_run_on_answer(int fd, void *data)
  if (fed == E_D_FEED_STOPPED)
   e_d_run_hold_stop();         /* the owner shows it now, or after the box */
  else if (fed == E_D_FEED_GONE)
-  e_d_run_on_gone();
+  e_d_run_hold_gone();         /* likewise: the end closes windows */
 }
 
 /**
@@ -11606,19 +11661,38 @@ static void e_d_dap_on_program_output(int fd, void *data)
 }
 
 /**
+ * e_d_dap_say_run_failed - Tell the user the program never started under
+ * the adapter.
+ * @data: unused.
+ *
+ * Run by the screen's owner: at once when no box or held button owns the
+ * screen, else when the editor is back in its key loop, so the box never
+ * opens under a dialog or a drag.
+ */
+static void e_d_dap_say_run_failed(void *data)
+{
+ FENSTER *f = WpeEditor->f[WpeEditor->mxedt];
+
+ (void)data;
+ e_error(E_D_DAP_RUN_FAILED_LINE, 0, f->fb);
+}
+
+/**
  * e_d_dap_feed - Read what the adapter sent while the program runs.
  * @f: the window on top.
  *
  * The program's stop, and the end of the program, both end the run for
  * the backend's stopped function to tell; an adapter that went away
  * without the program ending ends the session.  One that went before the
- * program's first stop did not start it: a box says so.
+ * program's first stop did not start it: a box says so, through the
+ * screen's owner.
  * Return: E_D_FEED_*.
  */
 static int e_d_dap_feed(FENSTER *f)
 {
  int st = e_dap_run_pump(g_dap);
 
+ (void)f;                       /* the box is made by the owner's replay */
  if (st == E_DAP_RUN_STOPPED)
   return(E_D_FEED_STOPPED);
  if (st != E_DAP_RUN_ENDED)
@@ -11626,7 +11700,7 @@ static int e_d_dap_feed(FENSTER *f)
  if (e_dap_ended(g_dap))
   return(E_D_FEED_STOPPED);
  if (g_dap_run.first)
-  e_error(E_D_DAP_RUN_FAILED_LINE, 0, f->fb);
+  wpe_paint_show(e_d_dap_say_run_failed, NULL, "the program's failed start");
  return(E_D_FEED_GONE);
 }
 
@@ -20966,6 +21040,9 @@ typedef struct
  char **values;              /* each watch's value, or NULL */
  int nvalues;
  int watches_sw;             /* bring the Watches window to the top */
+ unsigned long windows_serial; /* the session they were answered in */
+ int windows_held;           /* the answered watches wait for the screen's
+                                owner to fill their window */
 } E_D_DAP_CTX;
 
 static E_D_DAP_CTX e_d_dc;
@@ -21194,14 +21271,46 @@ static void e_d_dap_stop_ask(FENSTER *f, int pause)
 }
 
 /**
+ * e_d_dc_watches_show - The screen's owner fills the Watches window with
+ * the adapter's answers, now when no box or held button is up, else once
+ * the editor is back in its key loop.
+ * @data: unused.
+ *
+ * A new chain that began meanwhile has reset the context and with it the
+ * flag, so a kept fill of an old answer is never drawn.
+ */
+static void e_d_dc_watches_show(void *data)
+{
+ E_D_DAP_CTX *st = &e_d_dc;
+ ECNT *cn = st->cn;
+
+ (void)data;
+ if (st->windows_held != E_D_WINDOWS_WATCHES)
+  return;
+ st->windows_held = E_D_WINDOWS_NONE;
+ if (st->windows_serial != e_d_session_serial)
+ {
+  e_d_dc_free(st);              /* the session they were asked in has ended */
+  return;
+ }
+ e_d_dap_watches_fill(cn->f[cn->mxedt], st->values, st->nvalues,
+                      st->watches_sw);
+ e_d_dc_free(st);
+ e_d_act_schedule();
+}
+
+/**
  * e_d_dc_watches_finished - The watches have been answered: fill their
  * window, then run the next kept key.
  * @ok: 0 when an answer was given up on; @ctx: the context.
+ *
+ * The window is filled by the screen's owner, so an answer that comes while
+ * the user holds a button or has a box open waits for the release or the
+ * close.
  */
 static void e_d_dc_watches_finished(const E_D_CHAIN_END *end, void *ctx)
 {
  E_D_DAP_CTX *st = ctx;
- ECNT *cn = st->cn;
 
  if (!e_d_dr_chain_ended() || !end->ok)
  {
@@ -21209,8 +21318,13 @@ static void e_d_dc_watches_finished(const E_D_CHAIN_END *end, void *ctx)
   e_d_dc_free(st);
   return;
  }
- e_d_dap_watches_fill(cn->f[cn->mxedt], st->values, st->nvalues,
-                      st->watches_sw);
+ st->windows_held = E_D_WINDOWS_WATCHES;
+ st->windows_serial = e_d_session_serial;
+ if (wpe_paint_request(e_d_dc_watches_show, NULL, E_D_WINDOWS_WHAT)
+     != WPE_PAINT_REFUSED)
+  return;
+ /* Too many paints wait: the window is not filled, the kept keys go on. */
+ st->windows_held = E_D_WINDOWS_NONE;
  e_d_dc_free(st);
  e_d_act_schedule();
 }
@@ -21766,19 +21880,20 @@ static void e_d_act_run(const E_D_ACT *a)
 }
 
 /**
- * e_d_act_on_timer - The loop is free: tell the debugger of the breakpoints
- * owed to it, then run the oldest kept key.
+ * e_d_act_run_next - The editor is back in its key loop: tell the debugger
+ * of the breakpoints owed to it, then run the oldest kept key.
  * @data: unused.
  *
  * Only once gdb is done and the program is stopped; a key that started a
- * run leaves the next one for after that run's stop.
+ * run leaves the next one for after that run's stop.  The key may open the
+ * source window, so the screen's owner runs this, never the timer while the
+ * user holds a button or has a box open.
  */
-static void e_d_act_on_timer(void *data)
+static void e_d_act_run_next(void *data)
 {
  E_D_ACT a;
 
  (void)data;
- e_d_ga.act_timer = E_D_GA_NO_TIMER;
  if ((!e_d_ga.live && !e_d_dap_active()) || !e_d_session_runs())
  {
   e_d_ga.nact = 0;
@@ -21795,6 +21910,21 @@ static void e_d_act_on_timer(void *data)
  e_d_act_run(&a);
  if (!e_d_run_going() && !e_d_ga_answering())
   e_d_act_schedule();
+}
+
+/**
+ * e_d_act_on_timer - The loop is free: ask the screen's owner to run the
+ * next kept key.
+ * @data: unused.
+ *
+ * The owner runs it now when no box or held button owns the screen, else
+ * when the editor is back in its key loop.
+ */
+static void e_d_act_on_timer(void *data)
+{
+ (void)data;
+ e_d_ga.act_timer = E_D_GA_NO_TIMER;
+ wpe_paint_request(e_d_act_run_next, NULL, "a kept debugger key");
 }
 
 /* ---- the answers of a stop ---- */
@@ -21821,6 +21951,10 @@ struct e_d_ga_ctx
  char **values;              /* the watches' answers */
  int nvalues;
  int watches_sw;             /* bring the Watches window to the top */
+ unsigned long windows_serial; /* the session they were answered in */
+ int windows_held;           /* the answered watches (or Ctrl-G K's stack)
+                                wait for the screen's owner to fill their
+                                window */
  int start_brk;              /* the start breakpoint (entry + 1) to delete */
  int frame;                  /* the frame to move to (Stack window) */
  int moved;                  /* that move was asked */
@@ -23240,9 +23374,45 @@ static int e_d_ga_ask_plain(ECNT *cn, const char *cmd)
 }
 
 /**
+ * e_d_gs_windows_show - The screen's owner fills the Watches and Stack
+ * windows with gdb's answers, now when no box or held button is up, else
+ * once the editor is back in its key loop.
+ * @data: unused.
+ *
+ * A new chain that began meanwhile has reset the context and with it the
+ * flag, so a kept fill of an old answer is never drawn.
+ */
+static void e_d_gs_windows_show(void *data)
+{
+ E_D_GA_CTX *st = &e_d_gs;
+
+ (void)data;
+ if (st->windows_held != E_D_WINDOWS_WATCHES)
+  return;
+ st->windows_held = E_D_WINDOWS_NONE;
+ if (st->windows_serial != e_d_session_serial)
+ {
+  e_d_gs_free(st);              /* the session they were asked in has ended */
+  return;
+ }
+ if (e_d_gs_show_windows(st) < 0)
+ {
+  e_d_gs_say_no_stack(st);
+  e_d_gs_free(st);
+  return;
+ }
+ e_d_gs_free(st);
+ e_d_act_schedule();
+}
+
+/**
  * e_d_gs_windows_finished - The watches, and the stack when it is open,
  * have been answered: fill their windows.
  * @ok: 0 when an answer was given up on; @ctx: the context.
+ *
+ * The windows are filled by the screen's owner, so an answer that comes
+ * while the user holds a button or has a box open waits for the release or
+ * the close.
  */
 static void e_d_gs_windows_finished(const E_D_CHAIN_END *end, void *ctx)
 {
@@ -23254,12 +23424,13 @@ static void e_d_gs_windows_finished(const E_D_CHAIN_END *end, void *ctx)
   e_d_gs_free(st);
   return;
  }
- if (e_d_gs_show_windows(st) < 0)
- {
-  e_d_gs_say_no_stack(st);
-  e_d_gs_free(st);
+ st->windows_held = E_D_WINDOWS_WATCHES;
+ st->windows_serial = e_d_session_serial;
+ if (wpe_paint_request(e_d_gs_windows_show, NULL, E_D_WINDOWS_WHAT)
+     != WPE_PAINT_REFUSED)
   return;
- }
+ /* Too many paints wait: the windows are not filled, the kept keys go on. */
+ st->windows_held = E_D_WINDOWS_NONE;
  e_d_gs_free(st);
  e_d_act_schedule();
 }
@@ -23292,19 +23463,23 @@ static const E_D_STEP e_d_gdb_stack_steps[] =
 };
 
 /**
- * e_d_gs_stack_finished - Ctrl-G K's "bt" has been answered: fill the Stack
- * window.
- * @ok: 0 when the answer was given up on; @ctx: the context.
+ * e_d_gs_stack_show - The screen's owner fills the Stack window with
+ * gdb's "bt", now when no box or held button is up, else once the editor
+ * is back in its key loop.
+ * @data: unused.
  */
-static void e_d_gs_stack_finished(const E_D_CHAIN_END *end, void *ctx)
+static void e_d_gs_stack_show(void *data)
 {
- E_D_GA_CTX *st = ctx;
+ E_D_GA_CTX *st = &e_d_gs;
  int ret;
 
- if (!e_d_ga_chain_ended() || !end->ok)
+ (void)data;
+ if (st->windows_held != E_D_WINDOWS_STACK)
+  return;
+ st->windows_held = E_D_WINDOWS_NONE;
+ if (st->windows_serial != e_d_session_serial)
  {
-  e_d_ga_actions_drop();
-  e_d_gs_free(st);
+  e_d_gs_free(st);              /* the session it was asked in has ended */
   return;
  }
  ret = e_d_ga.be->show_stack(st);
@@ -23313,6 +23488,36 @@ static void e_d_gs_stack_finished(const E_D_CHAIN_END *end, void *ctx)
  e_d_gs_free(st);
  if (ret == 0)
   e_d_act_schedule();
+}
+
+/**
+ * e_d_gs_stack_finished - Ctrl-G K's "bt" has been answered: fill the Stack
+ * window.
+ * @ok: 0 when the answer was given up on; @ctx: the context.
+ *
+ * The window is filled by the screen's owner, so an answer that comes
+ * while the user holds a button or has a box open waits for the release or
+ * the close.
+ */
+static void e_d_gs_stack_finished(const E_D_CHAIN_END *end, void *ctx)
+{
+ E_D_GA_CTX *st = ctx;
+
+ if (!e_d_ga_chain_ended() || !end->ok)
+ {
+  e_d_ga_actions_drop();
+  e_d_gs_free(st);
+  return;
+ }
+ st->windows_held = E_D_WINDOWS_STACK;
+ st->windows_serial = e_d_session_serial;
+ if (wpe_paint_request(e_d_gs_stack_show, NULL, E_D_WINDOWS_WHAT)
+     != WPE_PAINT_REFUSED)
+  return;
+ /* Too many paints wait: the window is not filled, the kept keys go on. */
+ st->windows_held = E_D_WINDOWS_NONE;
+ e_d_gs_free(st);
+ e_d_act_schedule();
 }
 
 /**
@@ -28782,11 +28987,14 @@ static struct
 } e_d_gm_restart;
 
 /**
- * e_d_gm_restart_on_timer - End the gdb found too old for MI and start
- * gdb again with its line interface, with the command the user pressed.
+ * e_d_gm_restart_show - End the gdb found too old for MI and start gdb
+ * again with its line interface, with the command the user pressed.
  * @data: unused.
+ *
+ * Run by the screen's owner: the new start opens windows, so it waits for
+ * the release of a held button or the close of a box.
  */
-static void e_d_gm_restart_on_timer(void *data)
+static void e_d_gm_restart_show(void *data)
 {
  ECNT *cn = e_d_gm_restart.cn ? e_d_gm_restart.cn : WpeEditor;
  FENSTER *f = cn->f[cn->mxedt];
@@ -28798,6 +29006,16 @@ static void e_d_gm_restart_on_timer(void *data)
  e_d_start_cmd = e_d_gm_restart.pressed;
  e_d_start_arg = e_d_gm_restart.arg;
  e_run_debug(f);
+}
+
+/**
+ * e_d_gm_restart_on_timer - Ask the screen's owner to start gdb again.
+ * @data: unused.
+ */
+static void e_d_gm_restart_on_timer(void *data)
+{
+ (void)data;
+ wpe_paint_request(e_d_gm_restart_show, NULL, "gdb's restart");
 }
 
 /**
@@ -28821,9 +29039,12 @@ static int e_d_gm_fell_back(E_D_GA_GO *go)
  /* Out of the answer's callback first, the way a kept key is run
     (e_d_act_schedule): this gdb's descriptors are closed and the new gdb's
     watched from the editor's loop, never from inside the loop's call for
-    the old ones.  A due timer runs in the same turn of the loop, before any
-    key is read, so no key is handled between the two gdbs; keys typed
-    during the new start are kept or refused as at any start. */
+    the old ones.  The timer asks the screen's owner for the restart: with
+    no box or held button it runs in the same turn of the loop, before any
+    key is read; behind a box or a hold it waits for the key loop, and the
+    keys of that box are handled between the two gdbs (the old gdb is still
+    the session's until then).  Keys typed during the new start are kept or
+    refused as at any start. */
  if (wpe_timer_add(0, 0, e_d_gm_restart_on_timer, NULL) <= 0)
   e_d_gm_restart_on_timer(NULL);
  return(1);

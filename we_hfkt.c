@@ -368,6 +368,31 @@ void e_fd_key_wait(int keyboard_watched)
 }
 
 /**
+ * e_fd_hold_wait - Sleep in the editor's loop while a mouse button is held,
+ * until the pointer, a stream or a timer wakes it, or @bound_ms passes.
+ * @watched: whether the loop watches the descriptor the pointer's events
+ * arrive on (the display's connection, the terminal's input).
+ * @bound_ms: the longest wait, or -1 for none but the timers'.
+ *
+ * What the user gets: a button held down never stops the editor serving the
+ * rest of its loop, so a terminate request, a child that ended or a reply
+ * that came is served within one wait, and the editor never turns without
+ * sleeping.  With the descriptor unwatched the wait is cut short, as for a
+ * key, so the pointer is still looked at within a moment.  The breakpoints
+ * the user changed are told to a running debugger here, as one net change,
+ * as before a key wait.
+ */
+void e_fd_hold_wait(int watched, int bound_ms)
+{
+#ifdef DEBUGGER
+ e_d_run_flush_live_sync();
+#endif
+ if (!watched && (bound_ms < 0 || bound_ms > WPE_FD_POLL_MS))
+  bound_ms = WPE_FD_POLL_MS;
+ wpe_fd_poll_held(bound_ms);
+}
+
+/**
  * e_status_bar_row_sync - Make the next refresh copy the whole bottom row.
  *
  * The incremental Xft refresh copies only the bounding box of cells whose

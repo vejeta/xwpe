@@ -83,6 +83,9 @@ static int g_wl_keys_seen;        /* keys returned to the editor so far         
 static int g_ptr_px, g_ptr_py;    /* last pointer position, pixels        */
 static int g_ptr_btn;             /* currently-held xwpe button mask      */
 static int g_mouse_pending;       /* a click/scroll code awaiting e_w_getch */
+static unsigned long g_ptr_events; /* pointer events heard so far: a held
+                                      button's wait compares it before and
+                                      after to tell the pointer woke it   */
 static const char *g_wl_mousetest;/* XWPE_WL_MOUSETEST: report first mouse code */
 static const char *g_wl_dump_path;/* XWPE_WL_DUMP: mirror each frame to this PPM */
 
@@ -941,6 +944,7 @@ static void ptr_motion(void *data, struct wl_pointer *p, uint32_t time,
                        wl_fixed_t sx, wl_fixed_t sy)
 {
  (void)data; (void)p; (void)time;
+ g_ptr_events++;
  g_ptr_px = wl_fixed_to_int(sx);
  g_ptr_py = wl_fixed_to_int(sy);
 }
@@ -952,6 +956,7 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
 
  (void)data; (void)p; (void)time;
  WpeWl.last_serial = serial;     /* freshest serial for set_selection */
+ g_ptr_events++;
  WPE_TRACE("wayland", "ptr_button button=%u state=%u bit=%d px=%d py=%d\n",
            button, state, bit, g_ptr_px, g_ptr_py);
  if (!bit)
@@ -981,6 +986,7 @@ static void ptr_axis(void *data, struct wl_pointer *p, uint32_t time,
                      uint32_t axis, wl_fixed_t value)
 {
  (void)data; (void)p; (void)time;
+ g_ptr_events++;
  if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL)
   return;
  if (value > 0)
@@ -2143,11 +2149,64 @@ static int fk_w_mouse(int *g)
 
 /* Wayland has no explicit pointer grab: between a button press and its release
    the compositor delivers every pointer event to the focused surface (an
-   implicit grab), so a scrollbar drag needs no XGrabPointer equivalent. */
+   implicit grab), so a scrollbar drag needs no XGrabPointer equivalent.  The
+   one job of the slot is the end of a hold: a press or a wheel step that came
+   while the editor was holding a button is not given to the key reader after
+   it (fk_w_mouse clears it the same way). */
 static int fk_w_grab_pointer(int on)
 {
- (void)on;
+ if (!on)
+  g_mouse_pending = 0;
  return 0;
+}
+
+/**
+ * wl_conn_hold_dispatch - Serve the compositor while a button is held: send,
+ * wait in the shared loop for at most @bound_ms, read, deliver.
+ * @bound_ms: the longest wait, or -1 for none but the timers'.
+ *
+ * What the user gets: the pointer reaches the held-button loop, and the end
+ * request, a child's end and the debugger's stream are served within one
+ * wait.  The wait is the editor's shared one (e_fd_hold_wait), never a
+ * loop of its own.  A compositor that is gone is noticed here, as in
+ * wl_conn_dispatch.
+ */
+static void wl_conn_hold_dispatch(int bound_ms)
+{
+ if (!WpeWl.display)
+  return;
+ wl_conn_flush();
+ e_fd_hold_wait(g_wl_keyboard_watched, bound_ms);
+ if (WpeWl.lost)
+  return;
+ if (wl_conn_read_deliver() < 0)
+  wl_conn_lost();
+}
+
+/**
+ * fk_w_hold_wait - Wait for the pointer while a button is held (Wayland).
+ * @bound_ms: the longest wait, or -1.
+ *
+ * Wayland has no synchronous pointer query, so the wait is the one place the
+ * connection is read: the listeners keep the held mask and the position
+ * (fk_w_mouse reports them).  A configure is only noted by the pump, and the
+ * hold's owner takes it at its one point.  Keys stay with the key owner's
+ * queue for after the hold.
+ * Return: E_HOLD_WAKE_POINTER when the pointer spoke, E_HOLD_WAKE_LOST when
+ * the compositor is gone, else E_HOLD_WAKE_NOTHING.
+ */
+static EHoldWake fk_w_hold_wait(int bound_ms)
+{
+ unsigned long before = g_ptr_events;
+
+ if (!WpeWl.display || WpeWl.lost)
+  return E_HOLD_WAKE_LOST;
+ wl_conn_hold_dispatch(bound_ms);
+ if (WpeWl.lost)
+  return E_HOLD_WAKE_LOST;
+ if (g_ptr_events != before)
+  return E_HOLD_WAKE_POINTER;
+ return E_HOLD_WAKE_NOTHING;
 }
 
 /* Wayland scrollbar-drag event step, mirroring fk_x_drag_next's contract:
@@ -2391,6 +2450,7 @@ int WpeWaylandInit(int *argc, char **argv)
  fk_mouse          = fk_w_mouse;
  fk_u_grab_pointer = fk_w_grab_pointer;
  fk_u_drag_next    = fk_w_drag_next;
+ fk_u_hold_wait    = fk_w_hold_wait;
  e_u_key_take      = e_w_key_take;
  e_u_take_resize   = e_w_take_noted_resize;
  e_u_type_ahead_drop = e_w_type_ahead_drop;

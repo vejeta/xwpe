@@ -19,7 +19,9 @@
 #  3. Expose is handled in one function, e_x_answer_expose of we_xterm.c: the
 #     words Expose, XExposeEvent and xexpose occur only there, except that the
 #     two dispatch sites (e_x_serve_display and e_x_getch) may name Expose to
-#     call e_x_answer_expose and nothing else.  Whole words only, so
+#     call e_x_answer_expose and nothing else, and e_x_hold_serves, which sorts
+#     the queued events of a held button by type, may name it in a list of
+#     types (followed by ||) and do nothing with it.  Whole words only, so
 #     GraphicsExpose, NoExpose and ExposureMask are not this rule's.
 #  4. Token pasting that builds an X name or an Expose name (a macro that
 #     would hide a banned identifier from rules 1 to 3).  A name pasted in a
@@ -106,6 +108,13 @@ scan() {
       }
       if (!banned_expose(id)) return
       if (base == "we_xterm.c" && fnname == "e_x_answer_expose") return
+      if (id == "Expose" && base == "we_xterm.c" && fnname == "e_x_hold_serves") {
+        # a held button classifies the queued events by type; it handles none
+        rest = follow(n, col)
+        if (rest ~ /^[ \t]*\|\|/) return
+        say(n, "r3", fnname, "Expose-classification-does-more")
+        return
+      }
       if (id == "Expose" && base == "we_xterm.c" && (fnname == "e_x_serve_display" || fnname == "e_x_getch")) {
         rest = follow(n, col)
         if (rest ~ /^[ \t]*[:)][ \t]*e_x_answer_expose[ \t]*\(/) return
@@ -256,6 +265,8 @@ canary r2-member WeXterm.h 'typedef struct { Pixmap backbuf; } S;' ' r2 - backbu
 # rule 3: handling Expose elsewhere, a second handler, a dispatch that does more
 canary r3-case we_xterm.c 'int e_x_getch(void) { switch (t) { case Expose: do_it(); break; } return 0; }' ' r3 e_x_getch Expose-dispatch-does-more' || blind=1
 canary r3-other we_xterm.c 'void other(void) { if (r.type == Expose) x(); }' ' r3 other Expose' || blind=1
+canary r3-classify-more we_xterm.c 'static Bool e_x_hold_serves(Display *d, XEvent *ev, XPointer a) { if (ev->type == Expose) repaint(); return True; }' ' r3 e_x_hold_serves Expose-classification-does-more' || blind=1
+canary clean-classify we_xterm.c 'static Bool e_x_hold_serves(Display *d, XEvent *ev, XPointer a) { return (ev->type == Expose || ev->type == ConfigureNotify) ? True : False; }' none || blind=1
 canary r3-event we_xterm.c 'void other(XEvent *e) { XExposeEvent *x = (XExposeEvent *)e; use(e->xexpose.x); }' ' r3 other XExposeEvent' || blind=1
 canary r3-other-file we_render_cairo.c 'void f(XEvent *e) { if (e->type == Expose) g(); }' ' r3 f Expose' || blind=1
 canary r3-macro c.c '#define IS_EXPOSE(e) ((e)->type == Expose)

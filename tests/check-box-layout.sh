@@ -180,15 +180,22 @@ printf '%s\n' 'int e_t_stray(void)' '{' ' return e_t_read_key(E_T_READ_BLOCK);' 
 read_in_loop_strays() {
   awk '
     /^[a-z][a-zA-Z0-9_ \*]*[ \*][a-z_0-9]+\(/ && !/;[ \t]*$/ { inloop = 0 }
-    /wpe_paint_loop_leave\(/ { inloop = 0 }
+    /(wpe_paint_loop_leave|e_hold_end)\(/ { inloop = 0 }
     inloop && /(e_t_read_key|getch)[ \t]*\(/ { print NR }
-    /wpe_paint_loop_enter\(/ { inloop = 1 }' "$1"
+    /(wpe_paint_loop_enter|e_hold_begin)\(/ { inloop = 1 }' "$1"
 }
 printf '%s\n' 'int e_t_stray(void)' '{' ' wpe_paint_loop_enter(&w);' \
   ' while (e_t_read_key(E_T_READ_WAIT) == 0);' ' wpe_paint_loop_leave(&w);' \
   ' return 0;' '}' > "$WORK/canary2.c"
 [ -n "$(read_in_loop_strays "$WORK/canary2.c")" ] ||
   problem "canary: the in-loop read scan does not name a read between the loop's enter and leave (it is blind)"
+# A held button's hold is a loop too: a read between e_hold_begin and e_hold_end
+# is the hold's reader going round the owner.
+printf '%s\n' 'int e_t_stray_hold(void)' '{' ' e_hold_begin(&h, "x");' \
+  ' while (e_t_read_key(E_T_READ_WAIT) == 0);' ' e_hold_end(&h);' \
+  ' return 0;' '}' > "$WORK/canary3.c"
+[ -n "$(read_in_loop_strays "$WORK/canary3.c")" ] ||
+  problem "canary: the in-loop read scan does not name a read between e_hold_begin and e_hold_end (it is blind)"
 
 # --- rule 1: places are the owner's (no allow lines)
 for f in $SOURCES; do

@@ -48,6 +48,8 @@ we_xbackbuf.c|bb_copy_to_window|1|below|the copy of a guarded present or restore
 
 # --- we_xterm.c: the glyph and box primitives behind e_x_refresh ---
 we_xterm.c|e_x_key_press_code|0|below|decodes one key through the guarded e_XLookupString; read by the key reader and the guarded e_x_kbhit
+we_xterm.c|e_x_hold_serve_queued|1|below|answers the selection requests of a held button's wait, which asks the owner of the connection before and after the wait (fk_x_hold_wait)
+we_xterm.c|e_x_hold_take_queued|1|below|takes and drops the pointer events of a held button's wait, behind the same two questions (fk_x_hold_wait)
 we_xterm.c|fk_show_cursor|6|below|the cursor cell of a guarded refresh, which the refresh also skips mid-way
 we_xterm.c|e_x_render_cell|9|below|one cell of the guarded refresh, whose cell loop stops at a loss
 we_xterm.c|e_xft_draw_hline|1|below|a box glyph of one cell

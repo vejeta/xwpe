@@ -938,16 +938,16 @@ void other(void) { plain_helper(); }' none || blind=1
   # calls are counted, and each of them sits after the test that ends the
   # wait, so a call added before that test is an offence too
   canary owner-ok '' \
-    'void e_x_wait_for_event(void) { while (!WpeXInfo.lost) { XCheckIfEvent(d, &r, p, a); if (found) break; XFlush(d); if (WpeXInfo.lost) break; wait(); } }' \
+    'void e_x_wait_for_event(int b) { if (WpeXInfo.lost) return; XCheckIfEvent(d, &r, p, a); if (found) return; XFlush(d); if (WpeXInfo.lost) return; wait(b); }' \
     none || blind=1
   canary owner-extra '' \
-    'void e_x_wait_for_event(void) { while (!WpeXInfo.lost) { XCheckIfEvent(d, &r, p, a); if (found) break; XFlush(d); wait(); } XBell(d, 0); }' \
+    'void e_x_wait_for_event(int b) { if (WpeXInfo.lost) return; XCheckIfEvent(d, &r, p, a); if (found) return; XFlush(d); if (WpeXInfo.lost) return; wait(b); XBell(d, 0); }' \
     'owner e_x_wait_for_event holds XBell' || blind=1
   canary owner-no-lost-test '' \
-    'void e_x_wait_for_event(void) { while (!XCheckIfEvent(d, &r, p, a)) { XFlush(d); wait(); } }' \
+    'void e_x_wait_for_event(int b) { XCheckIfEvent(d, &r, p, a); if (found) return; XFlush(d); wait(b); }' \
     'nothing in it asks the owner of the connection' || blind=1
   canary owner-count '' \
-    'void e_x_wait_for_event(void) { while (!WpeXInfo.lost) { XCheckIfEvent(d, &r, p, a); if (found) break; XFlush(d); XFlush(d); wait(); } }' \
+    'void e_x_wait_for_event(int b) { if (WpeXInfo.lost) return; XCheckIfEvent(d, &r, p, a); if (found) return; XFlush(d); XFlush(d); wait(b); }' \
     'owner e_x_wait_for_event holds 2 XFlush calls' || blind=1
   # the key reader asks the silent predicate through a helper of its own, so
   # the test that ends the wait is found through the call graph

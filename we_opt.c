@@ -230,8 +230,7 @@ static int e_opt_box_wait_key(WpeBox *box, WpeAsk *ask)
  int c;
 
 #if  MOUSE
- while (e_mshit() != 0)
-  ;
+ e_hold_until_release("a click that opened an information box");
 #endif
  while ((c = wpe_paint_ask_key(ask)) == WPE_RESIZE)
  {
@@ -239,8 +238,7 @@ static int e_opt_box_wait_key(WpeBox *box, WpeAsk *ask)
    return(WPE_ESC);
  }
 #if  MOUSE
- while (e_mshit() != 0)
-  ;
+ e_hold_until_release("a click while an information box shows");
 #endif
  return(c);
 }

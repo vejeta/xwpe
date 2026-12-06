@@ -188,6 +188,23 @@ things the emulated pipeline does not cover:
       windows laid out side by side and a drag between their rows.  The
       refusal itself is asserted at the C level by tests/test_path.c (a
       4000 byte folder joined with a 200 byte name).
+  [ ] The window manager's close with a button held (native Wayland): hold
+      button 1 on the scrollbar track, close the window from the compositor
+      (the title bar's close, or its keyboard shortcut), then let the button
+      go.  The editor ends after the release as it does when it is closed
+      with no button held (and asks to save when there is unsaved text), once.
+      Not automated: no harness sends xdg_toplevel.close.  Reading the code,
+      the handler (xdg_toplevel_close) only clears WpeWl.running; the hold
+      does not touch it, and the main reader (e_w_getch) sees the flag once
+      the hold is over and calls e_quit on the top window, as the X11
+      ClientMessage does.
+  [ ] A button held on a bare Linux console (GPM): hold button 1 in the text
+      and, from another console, `kill` the editor: it ends and the .ESV file
+      is written.  Type a key with the button down: the editor uses no CPU
+      (top) and the key is read after the release, once.  Not automated: the
+      console mouse needs a bare console; the code shape is held by
+      tests/check-pointer-hold.sh and the terminal rows of
+      tests/test_hold_end.py.
   [ ] Keys refused by the key queue: stop the editor (kill -STOP on its
       pid) and type or paste more than 65536 keys, for instance a held key
       for an hour, then continue it (kill -CONT).  The first 65536 keys are

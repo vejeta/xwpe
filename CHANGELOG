@@ -20,6 +20,22 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The editor now ends when it is asked to (SIGTERM, SIGHUP, the terminal
+  going away) while a mouse button is held down.  A click on a scrollbar
+  track, on a dialog, on a list or on a window frame used to wait for the
+  release with a loop that served nothing, so the request waited for the
+  button, a build that ended or a reply that came was not shown until it was
+  let go, and the editor used a whole core meanwhile.  Every such wait now
+  sleeps in the editor's own loop: the editor serves the end request, the
+  debugger and the assistant, uses no CPU, and a key typed while the button
+  is down is read after it, once.  On X11 another program asking for the
+  selected text is answered while a button is held, and a close request from
+  the window manager waits for the release.  A debugger answer, a kept debugger
+  key or an assistant reply that arrives during such a hold is drawn once the
+  button is up instead of over it.
+* On a terminal, Esc typed while a mouse button was held made the editor use
+  a whole core for ever: the release, a click and SIGTERM no longer ended it.
+  Esc now ends the hold like any other key and the editor stays idle.
 * The editor no longer freezes while a command the assistant runs floods its
   output.  A command that wrote faster than the editor read (a loop that
   prints without end) held the editor, keys and Esc included, until

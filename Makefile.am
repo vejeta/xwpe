@@ -95,6 +95,7 @@ we_SOURCES = \
   we_bindings.c \
   we_bars.c \
   we_mouse.c \
+  we_hold.c \
   we_opt.c \
   we_startcmd.c \
   we_startplan.c \
@@ -325,6 +326,7 @@ noinst_HEADERS = \
   we_wlframe.h \
   we_wlkeys.h \
   we_fdloop.h \
+  we_hold.h \
   we_paint.h \
   we_layout.h \
   we_grid.h \
@@ -1338,6 +1340,15 @@ TESTS += tests/check-editor-tmpdir.sh
 # are in tests/read-owner.allow, each with the pass that moves it.
 TESTS += tests/check-read-owner.sh
 
+# One owner of waiting for the pointer while a mouse button is held
+# (we_hold.c): tests/check-pointer-hold.sh fails when a loop polls the
+# pointer itself (e_mshit, a bare fk_mouse), reads a display's pointer
+# primitive outside its display, takes fk_mouse as a value, waits through
+# fk_u_hold_wait anywhere but the owner, or when an object imports one of
+# those symbols and tests/pointer-hold.allow does not name it.  The loops
+# still to move are in that file, each with a count that may only fall.
+TESTS += tests/check-pointer-hold.sh
+
 # One owner of what the assistant's checkpoint knows about each path
 # (we_ai_ckrec.c, tested by test_ai_ckrec): the only code that says a path was
 # created, removed, moved, replaced or stayed, or that nobody can say.
@@ -1535,6 +1546,14 @@ endif
 if HAVE_X11
 check_PROGRAMS += test_xcells
 TESTS += test_xcells
+
+# The order of a held button's end (we_hold.c alone, the display and the paint
+# owner played by stubs): the pointer grab is let go only after the release
+# was read, which is what delivers a release let go outside the window.
+check_PROGRAMS += test_hold
+TESTS += test_hold
+test_hold_SOURCES = tests/test_hold.c we_hold.c
+test_hold_CFLAGS = $(AM_CFLAGS)
 test_xcells_SOURCES = tests/test_xcells.c we_xterm.c we_grid.c we_path.c we_fmt.c
 test_xcells_CFLAGS = $(AM_CFLAGS)
 test_xcells_LDADD = $(X_LIBS) $(XFT_LIBS) $(LIBM)
@@ -2014,6 +2033,8 @@ EXTRA_DIST = \
   tests/check-editor-tmpdir.sh \
   tests/check-read-owner.sh \
   tests/read-owner.allow \
+  tests/check-pointer-hold.sh \
+  tests/pointer-hold.allow \
   tests/check-checkpoint-record.sh \
   tests/checkpoint-record.allow \
   tests/test_ai_ckrec.c \
@@ -2136,6 +2157,7 @@ EXTRA_DIST = \
   tests/x11-lost-owner.allow \
   tests/test_xbackbuf.c \
   tests/test_xcells.c \
+  tests/test_hold.c \
   tests/test_grid.c \
   tests/check-grid-size.sh \
   tests/grid-size.allow \
@@ -2274,6 +2296,9 @@ EXTRA_DIST = \
   tests/test_scrollbar.py \
   tests/test_compile.py \
   tests/test_make_output.py \
+  tests/hold_rows.py \
+  tests/test_hold_end.py \
+  tests/test_hold_callbacks.py \
   tests/test_build_cwd.py \
   tests/test_dialog_resize.py \
   tests/test_esc_key.py \
@@ -2857,6 +2882,7 @@ EXTRA_DIST = \
   tests/wayland/test_file_manager_folder.py \
   tests/wayland/test_gdb_long_record.py \
   tests/wayland/test_legacy_debuggers.py \
+  tests/wayland/test_hold_end.py \
   tests/wayland/test_line_endings.py \
   tests/wayland/test_list_entry.py \
   tests/wayland/test_lsp_positions.py \
@@ -2938,6 +2964,8 @@ EXTRA_DIST = \
   tests/x11/test_file_manager_folder.py \
   tests/x11/test_font_query.py \
   tests/x11/test_gdb_long_record.py \
+  tests/x11/test_hold_end.py \
+  tests/x11/test_hold_end_display.py \
   tests/x11/test_legacy_debuggers.py \
   tests/x11/test_line_endings.py \
   tests/x11/test_list_entry.py \

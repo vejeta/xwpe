@@ -7726,8 +7726,8 @@ static int ai_box_click_closes(const ai_box_frame *fr, int c)
  if (!(buttons & AI_MOUSE_LEFT)) return 0;
  if (e_mouse.y != fr->ya) return 0;
  if (e_mouse.x != fr->xe - AI_BOX_CLOSE_FROM_RIGHT) return 0;
- while (e_mshit() != 0)
-  ;
+ if (!e_hold_until_release("a click on the assistant box's close glyph"))
+  return 0;
  return 1;
 #else
  (void)fr; (void)c;
@@ -9822,15 +9822,34 @@ static void ai_enqueue(FENSTER *f, void (*launch)(FENSTER *, const char *),
  ai_pane_open_spinner_line(f);
 }
 
-/** ai_queue_run - Launch the queued request, if any, now nothing is running. */
-static void ai_queue_run(void)
+/**
+ * ai_queue_launch - The screen's owner launches the queued request.
+ * @data: unused.
+ *
+ * The launch opens the task's pane, so it runs when no box or held button
+ * owns the screen: at once, or once the editor is back in its key loop.
+ */
+static void ai_queue_launch(void *data)
 {
  void (*launch)(FENSTER *, const char *) = g_ai_queue.launch;
  FENSTER *f = g_ai_queue.f;
+ (void)data;
  if (!g_ai_queue.pending) return;
  g_ai_queue.pending = 0;                 /* clear before launching (re-entrancy) */
  if (launch && e_window_is_open(g_ai_queue.cn, f))
   launch(f, g_ai_queue.goal);
+}
+
+/**
+ * ai_queue_run - Launch the queued request, if any, now nothing is running.
+ *
+ * A request that failed while the user holds a button or has a box open
+ * starts after the release or the close, not over it.
+ */
+static void ai_queue_run(void)
+{
+ if (!g_ai_queue.pending) return;
+ wpe_paint_request(ai_queue_launch, NULL, "the queued request");
 }
 
 /* Cancel whatever background op is running (user asked, or a new action starts).*/
@@ -18447,6 +18466,38 @@ static void host_bring_pane_to_front(FENSTER *f)
   if (cn->f[wi] == wf) { e_switch_window(cn->edt[wi], wf); return; }
 }
 
+/* The editor whose pane a kept "session ended" brings to the front. */
+static ECNT *g_host_front_cn;
+
+/**
+ * host_front_show - The screen's owner brings the agent's pane to the top.
+ * @data: unused.
+ *
+ * Run at once when no box or held button owns the screen, else once the
+ * editor is back in its key loop, so the pane never jumps over a dialog or
+ * a drag.  A pane closed meanwhile is not brought.
+ */
+static void host_front_show(void *data)
+{
+ ECNT *cn = g_host_front_cn;
+ FENSTER *wf;
+ (void)data;
+ g_host_front_cn = NULL;
+ if (!cn) return;
+ wf = ai_pane_existing(cn);
+ if (wf) host_bring_pane_to_front(wf);
+}
+
+/**
+ * host_bring_pane_later - Ask the screen's owner to bring the pane to the top.
+ * @cn: the editor the session was anchored to.
+ */
+static void host_bring_pane_later(ECNT *cn)
+{
+ g_host_front_cn = cn;
+ wpe_paint_show(host_front_show, NULL, "the agent's pane");
+}
+
 static void e_ai_host_end(const char *why)
 {
  host_deadline_disarm();
@@ -18456,7 +18507,7 @@ static void e_ai_host_end(const char *why)
  wpe_ai_trace("host end notice=%s", why ? why : "(none)");
  if (g_host_win && why) {
   ai_pane(g_host_win, why, AI_ROLE_MACHINERY, 1);
-  host_bring_pane_to_front(g_host_win);
+  host_bring_pane_later(g_host_win->ed);
  }
  g_host_win = NULL; g_host_cn = NULL; g_host_turn = 0;
  free(g_host_root); g_host_root = NULL;

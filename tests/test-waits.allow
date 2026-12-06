@@ -18,6 +18,11 @@
 tests/edit_model/oracle.py WS=11
 tests/frames_compare.py WS=1
 tests/harness/job_cut.py WS=5
+# The rows of a held mouse button measure the editor's CPU time over a window
+# of real time (the owner has no call for "stay idle for n seconds"), and
+# let it reach the hold's wait before they send the signal; the sites are the
+# new rows' own, named here as a raise of this pass.
+tests/hold_rows.py WS=3
 tests/live_ai.py WS=2
 tests/test_ai_agent_answer.py WS=2
 tests/test_ai_agent_dial_contracts.py WD=1 WS=5
@@ -139,6 +144,7 @@ tests/test_go_dap.py WS=5
 tests/test_gopls_lsp.py WS=4
 tests/test_gui_owner.py WS=15
 tests/test_help_info.py WS=3
+tests/test_hold_end.py WS=5
 tests/test_input_eof.py WS=10
 tests/test_keymap_terminal.py WS=5
 tests/test_keys_modified.py WS=11
@@ -237,6 +243,8 @@ tests/x11/test_file_manager_folder.py WS=6
 tests/x11/test_font_query.py WS=3
 tests/x11/test_help_buffers.py WS=1
 tests/x11/test_help_paint.py WS=3
+tests/x11/test_hold_end.py WS=7
+tests/x11/test_hold_end_display.py WS=11
 tests/x11/test_keymap.py WS=5
 tests/x11/test_legacy_debuggers.py WS=5
 tests/x11/test_list_entry.py WS=4

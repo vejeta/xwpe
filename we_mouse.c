@@ -224,8 +224,8 @@ int e_er_mouse(int x, int y, int xx, int yy)
 {
  extern struct mouse e_mouse;
 
- while (e_mshit() != 0)
-  ;
+ if (!e_hold_until_release("a click on an error box"))
+  return(0);
  if (y == e_mouse.y && x == e_mouse.x) return (WPE_CR);
  if (yy == e_mouse.y && xx-1 <= e_mouse.x && xx+4 >= e_mouse.x)
   return (WPE_CR);
@@ -237,8 +237,8 @@ int e_msg_mouse(int x, int y, int x1, int x2, int yy)
 {
  extern struct mouse e_mouse;
 
- while (e_mshit() != 0)
-  ;
+ if (!e_hold_until_release("a click on a message box"))
+  return(0);
  if (y == e_mouse.y && x == e_mouse.x) return (WPE_CR);
  if (yy == e_mouse.y)
  {
@@ -279,8 +279,8 @@ int e_rahmen_mouse(FENSTER *f)
  else if (e_mouse.y == f->a.y && e_mouse.x > f->a.x && e_mouse.x < f->e.x)
   e_eck_mouse(f, 0);
  else c = 0;
- while (e_mshit() != 0)
-  ;
+ if (!e_hold_until_release("a click on a window frame"))
+  return(0);
  return(c);
 }
 
@@ -303,7 +303,8 @@ int WpeMngMouseInFileManager(FENSTER * f)
       if(e_mouse.x >= cn->f[i]->a.x && e_mouse.x <= cn->f[i]->e.x
          && e_mouse.y >= cn->f[i]->a.y && e_mouse.y <= cn->f[i]->e.y)
       {
-        while(e_mshit() != 0);
+        if (!e_hold_until_release("a click on another window"))
+          return(0);
         return(cn->edt[i] < 10 ? Alt1 - 1 + cn->edt[i] : 1014 + cn->edt[i]);
       }
     }
@@ -393,7 +394,8 @@ int WpeMngMouseInFileManager(FENSTER * f)
             && e_mouse.x >= b->dw->xa && e_mouse.x <= b->dw->xe)
       c = AltT;
   }
-  while(e_mshit() != 0);
+  if(!e_hold_until_release("a click in the file manager"))
+    return(0);
   return(c);
 }
 
@@ -591,8 +593,9 @@ int fl_wnd_mouse(sw, k, fw)
 	    else return(WPE_CR);
 	 }
       }
-      else {  while (e_mshit() != 0);
-	      fw->nf = e_mouse.y - fw->ya + fw->ia;  return(0);  }
+      else {  if (e_hold_until_release("a click on a list row"))
+	       fw->nf = e_mouse.y - fw->ya + fw->ia;
+	      return(0);  }
    }
    else return(MBKEY);
 }
@@ -845,6 +848,9 @@ void e_scroll_drag_v(FENSTER *f)
 #endif
 }
 
+/* What the trace calls the wait of a click on a scrollbar track. */
+#define E_LST_TRACK_CLICK "a click on a scrollbar track"
+
 /*   mouse slider bar control */
 int e_lst_mouse(x, y, n, sw, max, nf)
      int x;
@@ -901,11 +907,11 @@ int e_lst_mouse(x, y, n, sw, max, nf)
 	 }
 	 else if(nf < nret)
 	 {  nret = (nf+n > max) ? max : nf+n-1;
-	    while (e_mshit() != 0);
+	    if (!e_hold_until_release(E_LST_TRACK_CLICK)) nret = nf;
 	 }
 	 else
 	 {  nret = (nf-n < 0) ? 0 : nf-n+1;
-	    while (e_mshit() != 0);
+	    if (!e_hold_until_release(E_LST_TRACK_CLICK)) nret = nf;
 	 }
       }
    }
@@ -948,11 +954,11 @@ int e_lst_mouse(x, y, n, sw, max, nf)
 	 }
 	 else if(nf < nret)
 	 {  nret = (nf+n > max) ? max : nf+n-1;
-	    while (e_mshit() != 0);
+	    if (!e_hold_until_release(E_LST_TRACK_CLICK)) nret = nf;
 	 }
 	 else
 	 {  nret = (nf-n < 0) ? 0 : nf-n+1;
-	    while (e_mshit() != 0);
+	    if (!e_hold_until_release(E_LST_TRACK_CLICK)) nret = nf;
 	 }
       }
    }
@@ -1220,8 +1226,8 @@ int e_edt_mouse(int c, FENSTER *f)
    }
   }
  }
- while (e_mshit()!= 0)
-  ;
+ if (!e_hold_until_release("a click in a window"))
+  return(0);
  return(ret);
 }
 
@@ -1245,8 +1251,8 @@ int e_ccp_mouse(int c, FENSTER *f)
  BUFFER *b = e_window_text(f->ed->f[f->ed->mxedt]);
  SCHIRM *s = e_window_screen(f->ed->f[f->ed->mxedt]);
 
- while (e_mshit() != 0)
-  ;
+ if (!e_hold_until_release("a click for copy, cut or paste"))
+  return(0);
  if (c == -2)
  {
   e_mouse_cursor(b, s, f);
@@ -1558,7 +1564,8 @@ int e_data_ein_mouse(f)
    else if(kind == WPE_LISTKIND_PROJECT_FILES && e_mouse.y == f->e.y-10 && e_mouse.x >= f->e.x-9
 			&& e_mouse.x <= f->e.x-3) c = AltO;
    else c = AltF;
-   while (e_mshit() != 0);
+   if (!e_hold_until_release("a click on a list window"))
+    return(0);
    return(c);
 }
 
@@ -1694,11 +1701,16 @@ static int e_opt_pointer_on_close_box(W_OPTSTR *o)
 
 /**
  * e_mouse_wait_release - Swallow the rest of a press so the next key is clean.
+ *
+ * What the user gets: a click on a dialog acts when the button comes up, and
+ * the editor serves its loop (a terminate request, a build that ended) while
+ * it is down.
+ * Return: 1 when the button was let go, 0 when another window, a new size or
+ * a lost display ended the wait: the click is then not the user's.
  */
-static void e_mouse_wait_release(void)
+static int e_mouse_wait_release(void)
 {
- while (e_mshit())
-  ;
+ return e_hold_until_release("a click in a dialog");
 }
 
 /**
@@ -1727,7 +1739,8 @@ int e_opt_mouse(W_OPTSTR *o, int c)
  }
  if (e_opt_pointer_on_close_box(o))
  {
-  e_mouse_wait_release();
+  if (!e_mouse_wait_release())
+   return(-1);
   return(WPE_ESC);
  }
  if (e_opt_pointer_on_title_row(o))
@@ -1735,7 +1748,8 @@ int e_opt_mouse(W_OPTSTR *o, int c)
   e_opt_eck_mouse(o);
   return(-1);
  }
- e_mouse_wait_release();
+ if (!e_mouse_wait_release())
+  return(-1);
  c = e_get_opt_sw(0, e_mouse.x, e_mouse.y, o);
  if (c)
   return(c);

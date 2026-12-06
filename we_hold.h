@@ -1,0 +1,86 @@
+#ifndef WE_HOLD_H
+#define WE_HOLD_H
+/*-------------------------------------------------------------------------*\
+  <we_hold.h> -- the one owner of waiting while a mouse button is held
+
+  Copyright (C) 2026 Juan Manuel Mendez Rey
+  This is free software; see the file COPYING (GPL-2).
+
+  A loop that follows the pointer while a button is down (a text selection,
+  a window drag, a click on a scrollbar track, a menu) asks this owner for
+  its next step.  The wait is one wait in the editor's own fd loop, so the
+  end request, a child that ended, a timer and a reply are served while the
+  button is down, on every display; the screen is the paint owner's loop
+  (paints wait meanwhile); and a size or a top-window change ends the hold.
+
+  Invariants the owner keeps:
+   I1. Every wait while a button is held is one wpe_fd_poll_held.
+   I2. A hold is a WpeLoop: paints that arrive are kept and drawn after it.
+   I3. When e_hold_next returns non-zero the desk has the geometry and the
+       top window of the turn before.  A resize or a change of the top
+       window ends the hold; a caller never recomputes, it stops.
+   I4. The owner reads no key.  On X11, Wayland and the GPM console keys
+       stay queued for the main reader; on the terminal reports are in-band
+       so the one decoder runs, a key ends the hold and is given back whole.
+   I5. No hold spins: a turn that found nothing sleeps in the fd loop (with
+       nothing registered, for WPE_FD_POLL_MS).  A turn returns without
+       sleeping only when it took a pointer event, when a repeat deadline is
+       due, or when the hold is over.
+\*-------------------------------------------------------------------------*/
+
+#include "we_paint.h"
+
+/* The pace a repeating hold steps at (an arrow button held down). */
+#define E_HOLD_REPEAT_MS 50
+
+typedef enum
+{
+ E_HOLD_ON_EVENT,       /* a step per pointer event */
+ E_HOLD_REPEAT,         /* a step per E_HOLD_REPEAT_MS, whatever the pointer does */
+ E_HOLD_EVENT_OR_TICK   /* both: a selection that follows the pointer and
+                           scrolls while it rests at the edge */
+} EHoldPace;
+
+typedef enum                       /* why e_hold_next returned */
+{
+ E_HOLD_STEP_FIRST,                /* the hold goes on: the first step */
+ E_HOLD_STEP_EVENT,                /* ... the pointer said something */
+ E_HOLD_STEP_TICK,                 /* ... the repeat deadline came */
+ E_HOLD_END_RELEASE,               /* over: the button came up */
+ E_HOLD_END_TOP,                   /* over: another window is on top */
+ E_HOLD_END_LAID_OUT,              /* over: the desk has a new size */
+ E_HOLD_END_LOST                   /* over: the display is gone */
+} EHoldWhy;
+
+typedef enum                       /* what a backend's wait reports */
+{
+ E_HOLD_WAKE_NOTHING,              /* the bound passed, or the loop served
+                                      something that was not the pointer */
+ E_HOLD_WAKE_POINTER,              /* the pointer state may have changed */
+ E_HOLD_WAKE_LAID_OUT,             /* the desk was laid out inside the wait */
+ E_HOLD_WAKE_LOST                  /* the display is gone */
+} EHoldWake;
+
+typedef struct
+{
+ WpeLoop loop;
+ unsigned long top;                /* e_window_top_count() at begin */
+ int buttons;                      /* the mask at the last turn */
+ EHoldWhy why;
+ long tick_due_ms;                 /* monotonic; the next E_HOLD_STEP_TICK */
+ int turns;                        /* turns taken so far */
+} EHold;
+
+void e_hold_begin(EHold *h, const char *what);
+int  e_hold_next(EHold *h, EHoldPace pace);      /* the mask; 0: over */
+int  e_hold_step_is_tick(const EHold *h);
+int  e_hold_ended_by_release(const EHold *h);
+void e_hold_end(EHold *h);
+int  e_hold_until_release(const char *what);     /* 1: ended by the release */
+
+/* The backend's wait while a button is held: sleeps in the editor's loop for
+   at most @bound_ms (-1: no bound but the timers') and says what woke it.
+   One implementation per display (the function-pointer table). */
+extern EHoldWake (*fk_u_hold_wait)(int bound_ms);
+
+#endif /* WE_HOLD_H */

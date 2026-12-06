@@ -405,7 +405,7 @@ void wpe_fd_dispatch(int fd)
  * A timer measured on it keeps its pace when the user or NTP sets the wall
  * clock, so a waiting line never jumps and a deadline never fires early.
  */
-static int64_t wpe_clock_ms(void)
+int64_t wpe_clock_ms(void)
 {
  struct timespec ts;
 
@@ -1626,6 +1626,54 @@ int wpe_fd_poll(int timeout_ms)
  wpe_loop_work_begin();
  ready += wpe_fd_writers_say_due();
  wpe_loop_work_end();
+ return ready;
+}
+
+/**
+ * wpe_fd_has_work - Does the loop have anything to wait for?
+ *
+ * Return: non-zero when a descriptor or a writer is registered, a timer is
+ * pending or a call is owed: the cases where wpe_fd_poll waits.
+ */
+static int wpe_fd_has_work(void)
+{
+ struct pollfd pfd[WPE_FD_MAX + WPE_FD_WRITERS_MAX];
+ int map[WPE_FD_MAX];
+ int wmap[WPE_FD_WRITERS_MAX];
+ int n = wpe_fd_collect(pfd, map);
+ int nw = wpe_fd_collect_writers(pfd, n, wmap);
+
+ return n + nw != 0 || wpe_timer_pending() || wpe_loop_owed_pending();
+}
+
+/**
+ * wpe_fd_poll_held - The wait of a button held down: like wpe_fd_poll, but
+ * it never returns at once for want of anything to watch.
+ * @bound_ms: the longest wait, or -1 for WPE_FD_POLL_MS.
+ *
+ * wpe_fd_poll returns at once with nothing registered (a unit test, the
+ * start before the display registers).  A hold that waits through it would
+ * then turn without sleeping and use a whole core; here it sleeps in the
+ * loop's own poll with no descriptor, for the bound or WPE_FD_POLL_MS,
+ * whichever is shorter, and then runs what became due.  A bound of 0 (a
+ * repeat that is overdue) still runs one poll, so the end request is served
+ * on every turn.
+ * Return: as wpe_fd_poll.
+ */
+int wpe_fd_poll_held(int bound_ms)
+{
+ int wait = bound_ms;
+ int ready;
+
+ if (wpe_fd_has_work())
+  return wpe_fd_poll(bound_ms);
+ if (wait < 0 || wait > WPE_FD_POLL_MS)
+  wait = WPE_FD_POLL_MS;
+ ready = poll(NULL, 0, wait);
+ if (ready < 0)
+  return ready;
+ ready = wpe_timer_run_due();
+ ready += wpe_loop_owed_run();
  return ready;
 }
 

@@ -717,8 +717,8 @@ int e_schreib_leiste_lines(char *s, int x, int y, int n, int max, int ft,
       len = e_field_clipboard_len(1);
      else
       len = e_field_clipboard_len(0);
-     while (e_mshit())
-      ;
+     if (!e_hold_until_release("a click that pastes into a field"))
+      continue;          /* the click is not the user's: nothing is pasted */
      if (first == 1)
      {
       tmp[0] = '\0';

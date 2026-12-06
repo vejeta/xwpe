@@ -1017,7 +1017,7 @@ done
 # its fills before it is used.
 FILLS=$(echo fk_u_locate fk_u_cursor fk_u_putchar u_bioskey e_frb_u_menue \
   e_s_u_clr e_n_u_clr e_pr_u_col_kasten fk_mouse fk_u_grab_pointer \
-  fk_u_drag_next e_u_refresh e_u_getch e_u_sys_ini e_u_sys_end \
+  fk_u_drag_next fk_u_hold_wait e_u_refresh e_u_getch e_u_sys_ini e_u_sys_end \
   WpeMouseChangeShape WpeMouseRestoreShape e_u_d_switch_out \
   e_u_switch_screen e_u_deb_out e_u_system e_u_key_take e_u_type_ahead_drop WpeDisplayEnd \
   e_clip_os_set e_u_focus_editor e_u_raise_editor e_u_palette_rgb \
