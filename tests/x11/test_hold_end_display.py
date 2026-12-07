@@ -21,12 +21,12 @@ the screen's size, as the harness's matchbox does.  The order that matters,
 the grab let go only after the release was read, is held by the C row
 test_hold.c, which fails when e_hold_end ungrabs first.
 """
-import shutil
 import time
 
 import pytest
 
 import gui_owner as owner_api
+from host_tools import needs
 from test_box_layout import _door, _window
 from test_child_end_letgo_display import _close_as_the_window_manager
 from test_drag_keys import _seed, _text_holds, DRAG_ENV
@@ -82,7 +82,7 @@ def test_a_close_request_sent_during_a_hold_ends_the_editor_after_the_release(xw
 
 
 # @scenario SC-hold-end-22
-@pytest.mark.skipif(shutil.which("xclip") is None, reason="xclip is not installed")
+@needs("xclip")
 @pytest.mark.parametrize("xwpe", [HOLD_ENV], indirect=True)
 def test_another_clients_request_for_the_selection_is_answered_during_a_hold(xwpe):
     """The editor owns PRIMARY with some text; with a button held another
