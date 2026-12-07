@@ -140,10 +140,10 @@ def _gdb_runs_in(tmp_path, ws, interface):
     _gdb_canary(folder, seed)
     with folder.session(seed, "t.c", interface) as s:
         s.key(CTRL_G, "r", delay=1.0)
-        stopped = _wait(s,lambda: s.mark_line() is not None, STOP_S)
+        stopped = _wait(s, lambda: s.mark_line() is not None, STOP_S)
         screen = _screen(s)
         s.key(CTRL_G, "r", delay=1.0)
-        done = _wait(s,folder.cwd_file.exists, RAN_WAIT * 2)
+        done = _wait(s, folder.cwd_file.exists, RAN_WAIT * 2)
         s._drain(SETTLE)
     assert stopped, "gdb never stopped at the start:\n%s\n%s" % (folder.traced(), screen)
     assert done, "the program never reached its end:\n" + folder.traced()
@@ -178,10 +178,10 @@ def test_pdb_starts_in_a_folder_whose_move_is_wider_than_255(tmp_path, name):
     with folder.session(script, "t.py") as s:
         _break_in_the_script(s)
         s.key(CTRL_G, "r", delay=1.0)
-        stopped = _wait(s,lambda: _stopped(s), STOP_S)
+        stopped = _wait(s, lambda: _stopped(s), STOP_S)
         screen = _screen(s)
         s.key(CTRL_G, "r", delay=1.0)
-        done = _wait(s,folder.cwd_file.exists, RAN_WAIT * 2)
+        done = _wait(s, folder.cwd_file.exists, RAN_WAIT * 2)
     assert stopped, "pdb never stopped at the start:\n%s\n%s" % (folder.traced(), screen)
     assert done, "the script never reached its end:\n" + folder.traced()
     assert folder.cwd_file.read_text() == os.path.realpath(str(ws)), folder.cwd_file.read_text()
@@ -202,7 +202,7 @@ def test_gdb_history_is_moved_for_a_very_deep_folder(tmp_path):
     seed = CWD_C % folder.cwd_file
     with folder.session(seed, "t.c") as s:
         s.key(CTRL_G, "r", delay=1.0)
-        assert _wait(s,lambda: s.mark_line() is not None, STOP_S), \
+        assert _wait(s, lambda: s.mark_line() is not None, STOP_S), \
             "gdb never stopped at the start:\n%s\n%s" % (folder.traced(), _screen(s))
     real = os.path.realpath(str(ws))
     sends = _traced_sends(folder)
@@ -227,7 +227,7 @@ def test_jdb_run_it_is_offered_for_a_deep_folder(tmp_path):
     with folder.session() as s:
         _start_jdb(s, folder, title, RUN_IT)
         _run_on(s)
-        reached = _wait(s,lambda: s.mark_line() == JAVA_INI_LINE, STOP_S)
+        reached = _wait(s, lambda: s.mark_line() == JAVA_INI_LINE, STOP_S)
         screen = _screen(s)
     assert reached, "Run it did not load the listed jdb.ini:\n%s\n%s" % (folder.traced(), screen)
     reads = [x for x in _traced_sends(folder) if x.startswith("read ")]
@@ -247,7 +247,7 @@ def test_pdb_a_breakpoint_in_a_script_under_a_very_deep_folder_stops_there(tmp_p
     with folder.session(script, "t.py") as s:
         _break_in_the_script(s)
         s.key(CTRL_G, "r", delay=1.0)
-        stopped = _wait(s,lambda: _stopped(s), STOP_S)
+        stopped = _wait(s, lambda: _stopped(s), STOP_S)
         line = s.mark_line()
         screen = _screen(s)
     assert stopped, "pdb never stopped on the breakpoint:\n%s\n%s" % (folder.traced(), screen)
@@ -273,10 +273,10 @@ def test_pdb_go_to_cursor_in_a_script_under_a_very_deep_folder_stops_there(tmp_p
     with folder.session(script, "t.py") as s:
         _break_in_the_script(s)
         s.key(CTRL_G, "r", delay=1.0)
-        stopped = _wait(s,lambda: _stopped(s), STOP_S)
+        stopped = _wait(s, lambda: _stopped(s), STOP_S)
         s.key(DOWN, DOWN, delay=0.2)
         s.key(CTRL_G, "u", delay=1.0)
-        reached = _wait(s,lambda: s.mark_line() == GOTO_LINE, STOP_S)
+        reached = _wait(s, lambda: s.mark_line() == GOTO_LINE, STOP_S)
         line = s.mark_line()
         screen = _screen(s)
     assert stopped, "pdb never stopped on the breakpoint:\n%s\n%s" % (folder.traced(), screen)
@@ -309,7 +309,7 @@ def test_a_source_with_a_long_name_builds_and_the_program_runs(tmp_path, stem):
     program = folder.ws / (name + ".e")
     with folder.session(HELLO_C, name + ".c") as s:
         s.key(F9, delay=1.0)
-        made = _wait(s,program.exists, BUILD_WAIT)
+        made = _wait(s, program.exists, BUILD_WAIT)
         screen = _screen(s)
     assert made, "F9 made no program for a %d-byte name:\n%s\n%s" % (stem, folder.traced(), screen)
     assert _program_prints(program) == "linked\n"
@@ -340,7 +340,7 @@ def test_gdb_a_breakpoint_in_a_source_with_a_long_name_stops_there(tmp_path, ste
         s.key(DOWN, DOWN, DOWN, DOWN, delay=0.1)
         s.key(CTRL_G, "b", delay=0.4)
         s.key(CTRL_G, "r", delay=1.0)
-        reached = _wait(s,lambda: s.mark_line() == BRK_LINE, STOP_S)
+        reached = _wait(s, lambda: s.mark_line() == BRK_LINE, STOP_S)
         line = s.mark_line()
         screen = _screen(s)
     assert reached, ("the program did not stop on the breakpoint (at %s):\n%s\n%s" %

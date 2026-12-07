@@ -46,7 +46,7 @@ def _trace(tmp_path):
     return trace.read_text() if trace.exists() else ""
 
 
-def _traced_within(s, tmp_path,needle, timeout):
+def _traced_within(s, tmp_path, needle, timeout):
     """Wait until the trace holds `needle` or `timeout` seconds pass."""
     return wait_trace(s, tmp_path / "ai.trace", needle, timeout)
 
@@ -56,7 +56,7 @@ def _chat_screen_after(tmp_path, reply):
     with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, reply)) as s:
         s.key(ALT.AI); s.key("a", delay=0.6)
         s.key("hi"); s.key("\r", delay=1.0)
-        assert _traced_within(s, tmp_path,"chat done", TRACE_POLL_S), \
+        assert _traced_within(s, tmp_path, "chat done", TRACE_POLL_S), \
             "the chat turn never finished:\n" + _trace(tmp_path)
         s._drain(1.0)
         return s.display()

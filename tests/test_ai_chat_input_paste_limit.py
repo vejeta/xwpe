@@ -74,7 +74,7 @@ def _row_index(rows, needle):
     return next((i for i, r in enumerate(rows) if needle in r), -1)
 
 
-def _traced_within(s, tmp_path,needle, timeout):
+def _traced_within(s, tmp_path, needle, timeout):
     """Wait until the trace holds `needle` or `timeout` seconds pass."""
     return wait_trace(s, tmp_path / "ai.trace", needle, timeout)
 
@@ -132,7 +132,7 @@ def test_bracketed_paste_with_newlines_is_literal(tmp_path):
         y = _row_index(rows, "> first line")
 
         s.key("\r", delay=1.0)
-        assert _traced_within(s, tmp_path,"chat done", 10), _trace(tmp_path)
+        assert _traced_within(s, tmp_path, "chat done", 10), _trace(tmp_path)
         after = _screen(s)
     assert "chat prompt=" not in before_enter, \
         "the paste sent something before Enter:\n" + before_enter
@@ -164,7 +164,7 @@ def test_input_at_the_limit_is_announced(tmp_path):
         status = rows[-1]
 
         s.key("\r", delay=1.0)
-        assert _traced_within(s, tmp_path,"chat done", 10), _trace(tmp_path)
+        assert _traced_within(s, tmp_path, "chat done", 10), _trace(tmp_path)
         after = s.display()
     assert "Z" not in "".join(_interior(r) for r in rows), "the key past the limit was taken"
     assert LIMIT_WORDS in status, \

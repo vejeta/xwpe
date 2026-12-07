@@ -95,7 +95,7 @@ def _seen_within(s, needle, timeout):
     return False
 
 
-def _traced_within(s, tmp_path,needle, timeout):
+def _traced_within(s, tmp_path, needle, timeout):
     """Wait until the trace holds `needle` or `timeout` seconds pass."""
     return wait_trace(s, tmp_path / "ai.trace", needle, timeout)
 
@@ -203,9 +203,9 @@ def test_header_follows_the_dial(tmp_path):
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         s.key(ALT.AI); s.key("a", delay=0.6)
         _ask(s, "first", delay=1.0)
-        assert _traced_within(s, tmp_path,"chat done", TRACE_POLL_S), _trace(tmp_path)
+        assert _traced_within(s, tmp_path, "chat done", TRACE_POLL_S), _trace(tmp_path)
         s.key(ALT.AI); s.key("y", delay=0.6)           # ask -> edits
-        assert _traced_within(s, tmp_path,"policy set edits", TRACE_POLL_S), _trace(tmp_path)
+        assert _traced_within(s, tmp_path, "policy set edits", TRACE_POLL_S), _trace(tmp_path)
         _ask(s, "second", delay=1.0)
         assert _seen_within(s, "AI: two", TRACE_POLL_S), _screen(s)
         rows = s.display()
@@ -227,7 +227,7 @@ def test_closing_the_pane_ends_the_stream(tmp_path):
         _ask(s, "hi")
         assert _seen_within(s, GATHERING, 3), _screen(s)
         s.key(CTRL_W, delay=0.8)
-        assert _traced_within(s, tmp_path,"chat target gone", 3), \
+        assert _traced_within(s, tmp_path, "chat target gone", 3), \
             "closing the pane did not end the stream:\n" + _trace(tmp_path)
         s._drain(SLOW_MS / 1000.0 + 1.5)          # the mock's reply would land now
         rows = s.display()

@@ -139,8 +139,8 @@ def test_pdb_a_refused_line_of_the_pdbrc_is_said_and_the_start_goes_on(tmp_path)
     with folder.session() as s:
         _debug_box(s, "Command from ./.pdbrc")
         s.key(RUN_IT, delay=0.8)
-        said = _wait(s,lambda: _traced(folder, "debugger said"), PROMPT_S + STOP_S)
-        stopped = _wait(s,lambda: _stopped(s), STOP_S)
+        said = _wait(s, lambda: _traced(folder, "debugger said"), PROMPT_S + STOP_S)
+        stopped = _wait(s, lambda: _stopped(s), STOP_S)
         screen = _screen(s)
     assert said, "nothing said which line pdb refused:\n" + screen
     assert _traced(folder, "debugger said") == [
@@ -206,13 +206,13 @@ def test_pdb_left_at_another_prompt_at_a_stop_refuses_every_resume(tmp_path):
             s.key("\033OB", delay=0.1)
         s.key(CTRL_G, "b", delay=0.4)
         s.key(CTRL_G, "r", delay=1.0)
-        assert _wait(s,lambda: s.mark_line() == STOP_LINE, STOP_S), \
+        assert _wait(s, lambda: s.mark_line() == STOP_LINE, STOP_S), \
             "%s\n%s" % (_screen(s), s.process_report())
         pids = _pdb_pids(s)
         s.key(CTRL_G, "w", delay=1.0)
         s.key("f()", delay=0.3)
         s.key(ENTER, delay=1.0)
-        assert _wait(s,lambda: any("with its >>> prompt" in l
+        assert _wait(s, lambda: any("with its >>> prompt" in l
                                  for l in _traced(folder, "debugger said")), PROMPT_S), \
             _screen(s)
         gate.open(1)                       # f() answers at last
@@ -313,7 +313,7 @@ def test_gdb_a_program_without_debug_information_is_no_refusal(tmp_path):
         _debug_box(s, "Command from ./.gdbinit")
         shutil.copy("/usr/bin/true", str(folder.ws / "t.e"))
         s.key(USE_MINE, delay=0.8)
-        assert _wait(s,lambda: any(l.startswith("file ") for l in _traced_sends(folder)), STOP_S), \
+        assert _wait(s, lambda: any(l.startswith("file ") for l in _traced_sends(folder)), STOP_S), \
             folder.traced()
         s._drain(SETTLE)
         screen = _screen(s)
@@ -332,10 +332,10 @@ def test_gdb_a_refused_source_is_said_and_the_start_goes_on(tmp_path):
     with folder.session(SEED_C) as s:
         _debug_box(s, "Command from ./.gdbinit")
         s.key(RUN_IT, delay=0.8)
-        said = _wait(s,lambda: _traced(folder, "debugger said"), PROMPT_S + STOP_S)
+        said = _wait(s, lambda: _traced(folder, "debugger said"), PROMPT_S + STOP_S)
         screen = _screen(s)
         s.key(CTRL_G, "r", delay=1.0)
-        stopped = _wait(s,lambda: _stopped(s), STOP_S)
+        stopped = _wait(s, lambda: _stopped(s), STOP_S)
         later = _screen(s)
     assert said, "the status row did not say gdb refused the file:\n" + screen
     sentence = _traced(folder, "debugger said")[0]
@@ -356,7 +356,7 @@ def test_gdb_a_warning_is_no_refusal(tmp_path):
     with folder.session(SEED_C) as s:
         _debug_box(s, "Command from ./.gdbinit")
         s.key(RUN_IT, delay=0.8)
-        assert _wait(s,lambda: any(l.startswith("file ") for l in _traced_sends(folder)), STOP_S), \
+        assert _wait(s, lambda: any(l.startswith("file ") for l in _traced_sends(folder)), STOP_S), \
             folder.traced()
         s._drain(SETTLE)
         screen = _screen(s)

@@ -73,7 +73,7 @@ def _ask(s, tmp_path, text, turn):
     s.key(PASTE_BEG + text + PASTE_END, delay=0.8)
     s._drain(0.3)
     s.key("\r", delay=0.8)
-    assert _wait_done(s, tmp_path, turn),"turn %d did not finish:\n%s" % (
+    assert _wait_done(s, tmp_path, turn), "turn %d did not finish:\n%s" % (
         turn, _trace(tmp_path)[-2000:])
 
 
