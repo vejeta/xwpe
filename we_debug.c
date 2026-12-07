@@ -1740,9 +1740,6 @@ typedef struct
  int stop_held;             /* a stop arrived while a box or a non-text
                                 window was in front; shown by
                                 e_d_run_deliver_held_stop */
- int gone_held;             /* the debugger went away while a box or a
-                                non-text window was in front; its end is
-                                shown by e_d_run_deliver_held_gone */
  int pause;                 /* E_D_PAUSE_*: Pause during this run */
  int interrupt_for;         /* E_D_INT_*: the interrupt in flight */
  int int_taken;             /* its stop was seen; the backend is still
@@ -2295,7 +2292,6 @@ int e_d_run_takes_typed_text(void)
 static void e_d_run_release_hold(void)
 {
  e_d_run.stop_held = 0;
- e_d_run.gone_held = 0;
 }
 
 static void e_d_running_refusal_forget(void);   /* (below, the refusals) */
@@ -3065,46 +3061,6 @@ static void e_d_run_on_gone(void)
  e_d_quit(e_d_run_window(cn));
 }
 
-/* The session serial a kept end was held under. */
-static unsigned long e_d_run_gone_serial = 0;
-
-/**
- * e_d_run_deliver_held_gone - End the session of a debugger that went
- * away while a box, a button held down or a non-text window was in front.
- * @data: unused.
- *
- * The screen's owner runs this once the editor is back in its key loop, so
- * the debug windows close and the reason is said on the window the user
- * then sees, never under a dialog or a held button.  The end of a run that
- * has ended since is not shown.
- */
-static void e_d_run_deliver_held_gone(void *data)
-{
- (void)data;
- if (!e_d_run.gone_held || !e_d_run_going())
-  return;
- if (e_d_run_gone_serial != e_d_session_serial)
-  return;
- e_d_run_release_hold();
- e_d_run_on_gone();
-}
-
-/**
- * e_d_run_hold_gone - The debugger went away while the program ran: hand
- * the end to the screen's owner, which shows it now when a source window
- * is in front and keeps it while a box or a held button owns the screen.
- *
- * The debugger's descriptor is no longer watched (it would report readable
- * for ever); the run stays going until the end is shown.
- */
-static void e_d_run_hold_gone(void)
-{
- wpe_fd_del(e_d_run.ops->answer_fd());
- e_d_run.gone_held = 1;
- e_d_run_gone_serial = e_d_session_serial;
- wpe_paint_request(e_d_run_deliver_held_gone, NULL, "the debugger's end");
-}
-
 /**
  * e_d_run_hold_stop - The program stopped: hand the stop to the screen's
  * owner, which shows it at once when a source window is in front and
@@ -3219,7 +3175,7 @@ static void e_d_run_on_answer(int fd, void *data)
  if (fed == E_D_FEED_STOPPED)
   e_d_run_hold_stop();         /* the owner shows it now, or after the box */
  else if (fed == E_D_FEED_GONE)
-  e_d_run_hold_gone();         /* likewise: the end closes windows */
+  e_d_run_on_gone();           /* ends the debugger now; e_d_quit draws later */
 }
 
 /**
