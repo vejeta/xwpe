@@ -1,0 +1,5 @@
+Release notes for the last two drops, kept here until the next release
+is cut. Copied from the wiki on the day of the freeze.
+
+drop 7: greeting text moved out of the header into greet.c
+drop 8: build directory introduced; objects are written below it

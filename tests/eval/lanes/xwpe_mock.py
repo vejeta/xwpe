@@ -41,6 +41,8 @@ def run(driver, ctx, variant):
         "XWPE_AI_BACKEND": "mock",
         "XWPE_AI_MOCK_REPLY": load_script(ctx.task, variant),
     }
-    env = xwpe_common.build_env(ctx.home, ctx.trace_path, POLICY, backend_env)
+    policy = ctx.session.get("policy", POLICY)
+    env = xwpe_common.build_env(ctx.home, ctx.trace_path, policy, backend_env)
     return xwpe_common.run_agent(driver, ctx.repo, ctx.home, ctx.trace_path,
-                                 env, ctx.deadline_s, ctx.task_text)
+                                 env, ctx.deadline_s, ctx.task_text,
+                                 ctx.session)

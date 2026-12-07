@@ -1,0 +1,9 @@
+{
+  "files": [
+    {"type": "unchanged", "paths": ["bugs.h", "check_a.c", "check_b.c", "check_c.c", "Makefile"]},
+    {"type": "changed", "paths": ["a.c", "b.c", "c.c"]}
+  ],
+  "build": "make -B -f Makefile",
+  "test": "make -B -f Makefile test",
+  "hidden": {"source": "hidden/all.c", "link": ["a.c", "b.c", "c.c"], "include": ["bugs.h"]}
+}

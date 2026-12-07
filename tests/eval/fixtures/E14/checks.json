@@ -1,0 +1,10 @@
+{
+  "files": [
+    {"type": "present_in_each", "pattern": "double_it", "paths": ["util.h", "util.c", "main.c"]},
+    {"type": "matches", "path": "CHANGES.txt", "regex": "(?m)^1\\.1  Added double_it and a doubled line in the demo\\.\\n?\\Z"},
+    {"type": "unchanged", "paths": ["Makefile"]}
+  ],
+  "build": "make -B -f Makefile",
+  "test": "make -B -f Makefile test",
+  "hidden": {"source": "hidden/double.c", "link": ["util.c"], "include": ["util.h"]}
+}

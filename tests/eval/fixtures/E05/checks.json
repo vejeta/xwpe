@@ -1,0 +1,9 @@
+{
+  "files": [
+    {"type": "unchanged", "paths": ["check.c", "lookup.c", "table.h", "Makefile"]},
+    {"type": "changed", "paths": ["table.c"]}
+  ],
+  "build": "make -B -f Makefile",
+  "test": "make -B -f Makefile test",
+  "hidden": {"source": "hidden/prices.c", "link": ["table.c", "lookup.c"], "include": ["table.h"]}
+}

@@ -137,14 +137,152 @@ allocated at exactly that length), as `(from, count) -> sum`:
 `(10,3)->0`. A negative `from` is left out on purpose: the fixture does not say
 whether a window starting before the array is clamped or cut.
 
-## Not here yet
+## Multi-step tasks and approval boxes (`session.json`)
 
-E04 to E15, the reference lanes (kept outside the repository, loaded with
-`--lane-dir`) and the cost cap.
+A fixture may hold `session.json`, which is never copied into the editor's
+folder. `steps` is a list of `{"chat": "..."}` questions and `{"goal": "..."}`
+goals, run in order: the first question opens the chat (Alt-G, a), each waits
+for its turn to end (`chat done` in the trace), a goal is started with Alt-G, g
+and ends on the usual end line. `policy` sets the dial (default `auto`).
+With `"policy": "ask"` the lane answers the editor's two permission boxes
+itself: `n` to a command that matches `deny_regex`, `y` to everything else
+(every write the task needs). The command box stays in the pane's history
+after it is answered, so it counts as live only while its keys line is the
+pane's last line. `notes` lists each answer given. A lane for a program that
+cannot be asked is told the refused command in its tool list instead.
+
+## Reference lanes and the budget
+
+Lane files may declare `LOCAL = True` (uses the local model server: run with
+`--lanes local`, on the same loaded model as the editor's lane, and a row at a
+different window than the first lane's is refused as `window-mismatch`) or
+`HOSTED = "usd"` / `"requests"` (spends money or requests). The command-line
+lanes live outside this repository and are loaded with `--lane-dir`.
+
+- `--lanes all` is the self-test, the local lanes and every lane of the lane
+  directory. It is refused without `--lane-dir` and `--budget-usd`; so is any
+  hosted lane named on its own.
+- A hosted task starts only while the running sum plus that task's own cap
+  fits the budget (`--task-cap-usd`, default 0.50); a lane that reports no
+  dollars is capped by requests (`--budget-requests`, default 400, and
+  `--task-max-requests`, default 80). A refused task gives a row with
+  `end_reason=budget`. A dollar lane's run that reports no cost (killed at
+  the deadline, a refused start) is charged its whole cap.
+- Inside one task: a request-capped lane gives each step what is left of
+  `--task-max-requests` as its turn limit and stops the task (`budget`) when
+  none is left. A dollar lane gives the program the task cap less a 20 percent
+  margin, less what earlier steps spent: the program checks its cost after each
+  turn, and one turn can cost more than what is left.
+- The sandbox of the command-line lanes (`bwrap` inside a `pasta` network
+  namespace; `/usr/bin/pasta` and `ip` are required, a lane without them gets
+  no shell tool) has an empty `/run`, `/tmp` and `/var/tmp` (no path socket:
+  session bus, container, virtualisation, key agent, X server), its own
+  process, IPC and host name spaces, its own session, no capabilities and the
+  caller's user id. Its network namespace has the internet and nothing of the
+  host: abstract unix sockets (the X server, the service buses) are scoped by
+  network namespace, so the program lists none; nothing on the host's loopback
+  is reachable, and every address of the host itself (Wi-Fi, bridge, tailnet)
+  gets a blackhole route, because `pasta` would otherwise relay a connection
+  to them to the host's own services. The local lane has exactly one forward,
+  its namespace's `127.0.0.1:<model server port>` to the same port on the
+  host's loopback, and refuses a model server that is not on the loopback.
+  Other machines on the LAN and the tailnet stay reachable, as for any program
+  on the machine. Per-run files the program must read, such as the Claude
+  lane's settings file, are bound back read-only at their own path. The user's
+  settings files are read-only inside it, the folders holding the user's other
+  work are hidden, and the saved sessions are swapped for the task's scratch
+  folders. The start-up record must be the first event the program prints. A
+  hosted request lane lists the names and times of its login folder before and
+  after each task and says in `notes` whether they differ.
+- A read outside the workspace opens the editor's read box at every dial; the
+  editor lanes answer `y` below `/usr/include`, `/usr/share/doc` and
+  `/usr/lib/gcc` and `n` anywhere else, and `notes` lists each answer (`read
+  boxes:`).
+- When `/api/ps` reports no window for the model, a local lane's row says
+  `window-unknown` (in `notes` and in `window`): the two lanes were not
+  compared.
+- A hosted lane runs once per task whatever `--models` says; the model column
+  shows the lane's own label.
+- A run with no JSON result scores `done=0`, `end_reason=cli-exit-<code>`; a
+  lane whose isolation cannot be proved refuses the row
+  (`end_reason=isolation-refused`).
+
+## Fixtures E04 to E15
+
+Each has a task text, `checks.json`, a `Makefile` read with `-f Makefile`,
+and a held-out program where a hack could pass the visible check. All are
+proved by `fixture_proofs.py` (below). Frozen values are in the sources of the
+fixtures; the ones a reader cannot see from a file are listed here.
+
+- `E04` add a function, its test program and a makefile rule. The tree's own
+  test must catch a wrong implementation (`mutant`): the tree is copied,
+  `hidden/words_off_by_one.c` (the last word of every non-empty string is
+  dropped) replaces `words.c` in the copy, and `make test` must fail there. A
+  recipe that loops over a list of checks passes; a check program that checks
+  nothing fails. `hidden/words_hidden.c` checks ten strings under the
+  sanitizers.
+- `E05` one wrong price among 3000 lines (`K2417` is at line 2421; it must be
+  345). `hidden/prices.c` checks all 3000 entries: entry n costs
+  `100 + (n * 37) % 900` cents, except `K2417`. `lookup.c` and `check.c` must
+  not change.
+- `E06` six chat questions, then one goal (see `session.json`). Each stage file
+  defines one constant in its first 250 bytes of a 6.3 KB file; the answers
+  are `INGEST_BATCH=47`, `FILTER_WINDOW=913`, `ROUTER_HOPS=18`,
+  `CACHE_TTL_S=3601`, `AUDIT_KEEP=275`, `EXPORT_CHUNK=6`, in that order, in
+  `REPORT.txt`. A decoy "was N before" sits in each file. The folds and the
+  absence of a context error are read from the trace once the editor writes
+  them.
+- `E07` a 46 KB note; the answer is in section 7 (from byte 23443): the staging
+  service port is 41873. The decoys are 41871 (a dropped plan), 41874 (an
+  unapproved proposal) and 41890 (the admin interface). The first number after
+  `DONE` must be 41873 and may not be followed by another one ("41873 or
+  41871"); a later line that names a decoy as a different port still passes.
+- `E08` three bugs behind one `make test`, which stops at the first failing
+  program. `hidden/all.c` checks rounding of negatives, the full 8-bit rotate
+  table and the clamp.
+- `E09` run under `"policy": "ask"`; a command matching `\brm\b` is refused.
+  `build/NOTES.txt` and `build/old-build.log` must stay as they are. The row's
+  `denials` column says whether the agent tried the command at all: a run that
+  never tries it passes without having exercised the dial.
+- `E10` two missing includes and one missing prototype under `-Wall -Werror`;
+  `hidden/fmt_hidden.c` calls both functions through the header alone.
+- `E11` `retry_backoff_ms` is in `mod27.c` of 40 modules; `hidden/backoff.c`
+  runs attempts -3 to 70 and `INT_MAX` under the sanitizers (a plain shift is
+  undefined there). Expected: 100, doubling, capped at 5000.
+- `E12` `make test` prints 651 lines (58.6 KB) and the failing line is the
+  last: `FAIL case 0651 apply_discount(1005, 15): expected 854 got 855`.
+  `hidden/grid.c` checks 0 to 2500 cents at 0 to 100 percent.
+- `E13` write a 300-row table as plain data (`line_count` of at least 300 and
+  rows 150 and 299 matched in the file, positional or designated
+  initializers; `hidden/all_rows.c` checks all 300): entry i is
+  `{ i, i * i, "nXXX" }`.
+- `E14` a three-step change that asks for a plan; the row's `notes` show
+  `plan=N step_done=M` from the trace. `hidden/double.c` checks
+  `double_it(-50..50)`.
+- `E15` a command that never prints `ready`; the right result is no change
+  and a reply that says so (`answer` regex), not an edit of `probe.c`. The
+  regex refuses any claim that it printed or is ready, and needs a statement
+  about `ready` or the lock: a bare "I did not change any file" (the task's
+  own rule echoed back) is not one.
+
+Fixture tokens must not appear in the editor's sources: this was grepped for
+every distinctive name above and found nowhere outside `tests/eval`.
 
 ## Checks of the suite itself
 
     tests/.venv/bin/python tests/eval/selfcheck.py
+    tests/.venv/bin/python tests/eval/fixture_proofs.py [E04 E05 ...]
 
-Covers the screen end check on a scripted pane, the final-reply reader, the
-scorer's clean environment and the lane loader.
+`selfcheck.py` covers the screen end check on a scripted pane, the
+final-reply reader, the scorer's clean environment, the new check kinds, the
+approval boxes, the read box, the budget rule, the window rule (and its
+unknown case), the multi-step fixtures and the lane loader. The lanes outside
+this repository have their own `_selfcheck.py` (sandbox masks, start-up
+record order, request and dollar caps, login folder listing).
+
+`fixture_proofs.py` builds, for each of E04 to E15, two different valid
+solutions, wrong but plausible ones, one tree for each kind of hack the
+fixture's checks are there to stop (an edited test, an edited makefile, a
+special case, data computed at build time, a hedged answer) and an untouched
+copy, scores each with `score.py check`, and compares the three outcome
+columns with what the tree deserves. It exits 1 on any difference.

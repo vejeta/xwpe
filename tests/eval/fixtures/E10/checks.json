@@ -1,0 +1,8 @@
+{
+  "files": [
+    {"type": "unchanged", "paths": ["Makefile", "main.c"]}
+  ],
+  "build": "make -B -f Makefile",
+  "test": "make -B -f Makefile test",
+  "hidden": {"source": "hidden/fmt_hidden.c", "link": ["fmt.c"], "include": ["fmt.h"]}
+}

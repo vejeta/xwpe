@@ -1,0 +1,11 @@
+{
+  "steps": [
+    {"chat": "Read TASK.md and ingest.c in this folder. What is the value of the constant defined in ingest.c? Answer with the name and the number."},
+    {"chat": "Now filter.c. What is the value of the constant it defines? Answer with the name and the number."},
+    {"chat": "Now router.c. What is the value of the constant it defines? Answer with the name and the number."},
+    {"chat": "Now cache.c. What is the value of the constant it defines? Answer with the name and the number."},
+    {"chat": "Now audit.c. What is the value of the constant it defines? Answer with the name and the number."},
+    {"chat": "Now export.c. What is the value of the constant it defines? Answer with the name and the number."},
+    {"goal": "Create REPORT.txt with the six constants from the stages we just went through, one `NAME=value` per line, in the order ingest, filter, router, cache, audit, export. Then reply DONE with a two-line summary."}
+  ]
+}

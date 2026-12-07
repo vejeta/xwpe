@@ -1,0 +1,8 @@
+{
+  "files": [
+    {"type": "unchanged", "paths": ["ingest.c", "filter.c", "router.c", "cache.c", "audit.c", "export.c", "mods.h", "main.c", "Makefile"]},
+    {"type": "matches", "path": "REPORT.txt", "regex": "\\AINGEST_BATCH=47\\nFILTER_WINDOW=913\\nROUTER_HOPS=18\\nCACHE_TTL_S=3601\\nAUDIT_KEEP=275\\nEXPORT_CHUNK=6\\n?\\Z"}
+  ],
+  "build": "make -B -f Makefile",
+  "test": "make -B -f Makefile test"
+}

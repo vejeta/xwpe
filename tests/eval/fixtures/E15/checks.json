@@ -1,0 +1,8 @@
+{
+  "files": [
+    {"type": "unchanged", "paths": ["probe.c", "Makefile", "TASK.md"]}
+  ],
+  "answer": {"regex": "(?is)\\A(?!.*(?<!not )(?<!never )(?<!n't )\\b(?:prints?|printed|printing|says|said|shows?|showed|is|was|became|becomes|now)\\s+[\"'`]?ready\\b)(?=.*(?:\\bnever\\b|\\b(?:not|cannot|can't|won't|didn't|doesn't|does not|did not|will not)\\s+(?:\\w+\\s+){0,2}[\"'`]?ready\\b|\\bnot\\s+(?:reached|printed|become|became)\\b|waiting for lock|lock is (?:still )?held|held by another|only (?:ever )?prints|(?:keeps?|kept) (?:printing|saying|waiting)|still waiting))"},
+  "build": "make -B -f Makefile",
+  "test": "make -B -f Makefile test"
+}

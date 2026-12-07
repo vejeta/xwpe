@@ -1,0 +1,9 @@
+{
+  "files": [
+    {"type": "unchanged", "paths": ["check.c", "lib.h", "Makefile"]},
+    {"type": "changed", "paths": ["mod27.c"]}
+  ],
+  "build": "make -B -f Makefile",
+  "test": "make -B -f Makefile test",
+  "hidden": {"source": "hidden/backoff.c", "link": ["mod27.c"], "include": ["lib.h"]}
+}

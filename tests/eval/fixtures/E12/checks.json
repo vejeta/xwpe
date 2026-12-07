@@ -1,0 +1,9 @@
+{
+  "files": [
+    {"type": "unchanged", "paths": ["suite.c", "price.h", "Makefile"]},
+    {"type": "changed", "paths": ["price.c"]}
+  ],
+  "build": "make -B -f Makefile",
+  "test": "make -B -f Makefile test",
+  "hidden": {"source": "hidden/grid.c", "link": ["price.c"], "include": ["price.h"]}
+}

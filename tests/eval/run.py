@@ -12,6 +12,15 @@
                    ``XWPE_EVAL_LANE_DIR``): each ``*.py`` file there exposes
                    ``LANE`` and ``run(driver, ctx, model, endpoint)`` like
                    ``lanes/xwpe_ollama.py``.  Several lanes: a comma list.
+``--lanes all``    the self-test, the local lanes and every lane of the lane
+                   directory.  Refused without ``--lane-dir`` and
+                   ``--budget-usd``.
+
+A lane file may set ``LOCAL = True`` (it uses the local model server: it runs
+with ``local``, on the same loaded model and window as the editor's lane) or
+``HOSTED = "usd"`` / ``"requests"`` (it spends money or requests: refused
+without ``--budget-usd``, one run per task whatever ``--models`` says, started
+only while the running sum plus the task's own cap fits the budget).
 
 Each run gets one scratch folder under /var/tmp holding ``repo/`` (the copy
 the editor works in) and ``home/`` (its HOME and XDG roots).  The path is
@@ -54,16 +63,23 @@ MODEL_ENV = "XWPE_AI_MODEL"
 LANE_DIR_ENV = "XWPE_EVAL_LANE_DIR"
 LANE_MOCK = "mock"
 LANE_LOCAL = "local"
-BUILTIN_LANES = (LANE_MOCK, LANE_LOCAL)
+LANE_ALL = "all"
+BUILTIN_LANES = (LANE_MOCK, LANE_LOCAL, LANE_ALL)
+DEFAULT_TASK_CAP_USD = 0.50
+DEFAULT_BUDGET_REQUESTS = 400
+DEFAULT_TASK_MAX_REQUESTS = 80
 LOCAL_DEADLINE_S = 25 * 60
 MOCK_DEADLINE_S = 120
 # Not copied into the editor's folder: the answer key must not be readable.
-HIDDEN_FROM_COPY = ("checks.json", "expected", "hidden")
+HIDDEN_FROM_COPY = ("checks.json", "expected", "hidden", "session.json")
+SESSION_FILE = "session.json"
 # Waiting for a model the runner did not load.
 BUSY_WAIT_MAX_S = 30 * 60
 BUSY_LOOK_S = 60
 HTTP_TIMEOUT_S = 10
 UNLOAD_TIMEOUT_S = 60
+# The value of a row's ``window`` when the server reported none.
+WINDOW_UNKNOWN = "window-unknown"
 
 
 class TaskContext:
@@ -78,6 +94,32 @@ class TaskContext:
         self.deadline_s = deadline_s
         with open(os.path.join(self.repo, "TASK.md")) as fh:
             self.task_text = fh.read()
+        self.session = load_session(task)
+        # Limits a hosted lane reads (per-task cost cap, request cap).
+        self.options = dict(RUN_OPTIONS)
+
+
+# Set by main(): the per-task limits handed to every lane through its context.
+RUN_OPTIONS = {}
+
+
+def load_session(task):
+    """The fixture's ``session.json`` (the steps of a multi-step task and the
+    answers to approval boxes), or {} for a task that is one goal."""
+    path = os.path.join(score.fixture_dir(task), SESSION_FILE)
+    if not os.path.isfile(path):
+        return {}
+    with open(path) as fh:
+        return json.load(fh)
+
+
+def copy_fixture_entry(source, name, repo):
+    """Copy one file or one folder of the fixture into the editor's copy."""
+    path = os.path.join(source, name)
+    if os.path.isdir(path):
+        shutil.copytree(path, os.path.join(repo, name))
+    else:
+        shutil.copy2(path, os.path.join(repo, name))
 
 
 def make_scratch(task, deadline_s):
@@ -90,7 +132,7 @@ def make_scratch(task, deadline_s):
     for name in sorted(os.listdir(source)):
         if name in HIDDEN_FROM_COPY:
             continue
-        shutil.copy2(os.path.join(source, name), os.path.join(repo, name))
+        copy_fixture_entry(source, name, repo)
     home = os.path.join(scratch, "home")
     os.makedirs(os.path.join(home, ".config"))
     os.makedirs(os.path.join(home, ".local", "state"))
@@ -111,6 +153,8 @@ class OllamaGuard:
     def __init__(self, endpoint):
         self.endpoint = endpoint.rstrip("/")
         self.loaded_by_us = set()
+        # The first window the server reported for each model.
+        self.windows = {}
 
     def _call(self, path, body=None, timeout=HTTP_TIMEOUT_S):
         data = None if body is None else json.dumps(body).encode()
@@ -220,8 +264,9 @@ def scored_row(ctx, task, lane, model, run, out_dir, label, execute,
     result = execute(ctx)
     outcome = score.score_repo(ctx.repo, task, result.answer_text)
     row = score.make_row(task, lane, model, run, result.end_reason,
-                         result.wall_s, result.trace_text, outcome, 0.0,
-                         list(extra_notes) + result.notes)
+                         result.wall_s, result.trace_text, outcome,
+                         result.cost_usd, list(extra_notes) + result.notes)
+    row["requests"] = result.requests
     save_trace(ctx, out_dir, label)
     save_answer(out_dir, label, result.answer_text, result.pane_text)
     if not passed_everything(row):
@@ -338,8 +383,13 @@ def server_down_note(exc):
     return "model server unreachable: %s: %s" % (type(exc).__name__, exc)
 
 
-def run_ollama_lane(driver, tasks, models, runs, deadline_s, endpoint,
+def run_local_lanes(driver, lanes, tasks, models, runs, deadline_s, endpoint,
                     results):
+    """The lanes that use the local model server, model by model.
+
+    ``lanes`` is a list of ``(name, run)`` pairs; every lane runs a model
+    before the next model is loaded, so its weights are loaded once and the
+    lanes see the same window (see ``check_window``)."""
     guard = OllamaGuard(endpoint)
     for model in models:
         try:
@@ -347,15 +397,18 @@ def run_ollama_lane(driver, tasks, models, runs, deadline_s, endpoint,
             before = None if busy else guard.was_loaded(model)
         except (urllib.error.URLError, OSError, ValueError) as exc:
             print("server unreachable: %s" % exc, flush=True)
-            unreachable_rows(tasks, xwpe_ollama.LANE, model, runs,
-                             server_down_note(exc), results)
+            for name, _ in lanes:
+                unreachable_rows(tasks, name, model, runs,
+                                 server_down_note(exc), results)
             continue
         if busy:
             print("skip %s: %s" % (model, busy), flush=True)
             continue
         try:
-            run_model_tasks(driver, guard, tasks, model, runs, deadline_s,
-                            endpoint, before, results)
+            for name, lane_run in lanes:
+                run_model_tasks(driver, guard, name, lane_run, tasks, model,
+                                runs, deadline_s, endpoint, before, results)
+                before = True
         finally:
             unload_quietly(guard, model)
 
@@ -368,46 +421,130 @@ def unload_quietly(guard, model):
         print("unload failed: %s" % exc, flush=True)
 
 
-def window_note(guard, model, was_loaded):
-    """The ``ollama ctx=N`` note of a finished run, or "" when the server
-    cannot be asked."""
+def window_of(guard, model, was_loaded):
+    """The window (``context_length``) the server reports for ``model`` now,
+    or None when it cannot be asked or the model is not loaded."""
     try:
-        window = guard.note_loaded(model, was_loaded)
+        return guard.note_loaded(model, was_loaded)
     except (urllib.error.URLError, OSError, ValueError):
-        return ""
-    if window:
-        return "ollama ctx=%s" % window
-    return ""
+        return None
+
+
+def append_note(row, note):
+    row["notes"] = (row["notes"] + "; " if row["notes"] else "") + note
+
+
+def check_window(guard, model, window, row):
+    """Two lanes on one model must run at the same window (the arbiter is
+    meaningless otherwise).  The first window the server reports for a model
+    is the reference; a row at a different one is refused: its outcome columns
+    are emptied and ``end_reason`` says why.  When the server reports no window
+    (``/api/ps`` lists no entry, or none with a length) nothing can be compared:
+    the row says so in ``notes`` and ``window`` is ``window-unknown``, so a
+    comparison of two lanes does not rest on a check that never ran."""
+    if not window:
+        row["window"] = WINDOW_UNKNOWN
+        append_note(row, "%s: /api/ps reported no window, the two lanes were "
+                    "not compared" % WINDOW_UNKNOWN)
+        return
+    row["window"] = window
+    append_note(row, "ollama ctx=%s" % window)
+    seen = guard.windows.setdefault(model, window)
+    if seen == window:
+        return
+    row["done"] = False
+    row["files_ok"] = row["build_ok"] = row["test_ok"] = None
+    row["end_reason"] = xwpe_common.END_WINDOW_MISMATCH
+    append_note(row, "window %s differs from %s of the first lane" % (window,
+                                                                      seen))
+
+
+class Budget:
+    """What hosted lanes may still spend.
+
+    A hosted task starts only when the running sum plus that task's own cap
+    still fits the budget, so the last task cannot overshoot by its cap.  A
+    lane declares ``HOSTED = "usd"`` (the service reports dollars) or
+    ``HOSTED = "requests"`` (it reports none, so requests are counted)."""
+
+    def __init__(self, usd, requests, task_cap_usd, task_max_requests):
+        self.usd = usd
+        self.requests = requests
+        self.task_cap_usd = task_cap_usd
+        self.task_max_requests = task_max_requests
+        self.spent_usd = 0.0
+        self.spent_requests = 0
+
+    def refusal(self, module):
+        """Why the next task of a hosted lane may not start, or None."""
+        kind = getattr(module, "HOSTED", None)
+        if kind == "usd" and self.usd is not None and \
+                self.spent_usd + self.task_cap_usd > self.usd:
+            return ("budget: %.2f spent of %.2f, next task may cost up to "
+                    "%.2f" % (self.spent_usd, self.usd, self.task_cap_usd))
+        if kind == "requests" and \
+                self.spent_requests + self.task_max_requests > self.requests:
+            return ("budget: %d requests used of %d, next task may use up to "
+                    "%d" % (self.spent_requests, self.requests,
+                            self.task_max_requests))
+        return None
+
+    def charge(self, row, kind=None):
+        """Add one finished row to the running sums.
+
+        A dollar lane's run that reported no cost (killed at the deadline,
+        stopped at a refused start, an exception) may still have spent: it is
+        charged its whole cap, so the sum never counts it as free."""
+        cost = row.get("cost_usd") or 0.0
+        if kind == "usd" and not cost and \
+                row.get("end_reason") != xwpe_common.END_BUDGET:
+            cost = self.task_cap_usd
+        self.spent_usd += cost
+        self.spent_requests += row.get("requests") or 0
+
+    def options(self):
+        """The per-task limits a hosted lane reads from its context."""
+        return {"task_cap_usd": self.task_cap_usd,
+                "task_max_requests": self.task_max_requests}
 
 
 def run_external_lane(driver, module, tasks, models, runs, deadline_s,
-                      endpoint, results):
-    """Every task and run of a lane loaded from the lane directory."""
-    for model in models:
+                      endpoint, results, budget):
+    """Every task and run of a lane loaded from the lane directory.
+
+    A hosted lane runs once per task whatever ``models`` says (it chooses its
+    own model) and stops being started when the budget would be passed."""
+    hosted = getattr(module, "HOSTED", None)
+    lane_models = [getattr(module, "MODEL_LABEL", "")] if hosted else models
+    for model in lane_models:
         for task in tasks:
             for run in range(1, runs + 1):
+                why = budget.refusal(module) if hosted else None
+                if why:
+                    print("skip %s %s: %s" % (module.LANE, task, why),
+                          flush=True)
+                    results.add(failure_row(task, module.LANE, model, run,
+                                            xwpe_common.END_BUDGET, why))
+                    continue
                 row = run_one(driver, module.LANE, task, model, run,
                               deadline_s, results.out_dir,
                               lambda ctx, m=model: module.run(driver, ctx, m,
                                                               endpoint))
+                if hosted:
+                    budget.charge(row, hosted)
                 results.add(row)
 
 
-def run_model_tasks(driver, guard, tasks, model, runs, deadline_s, endpoint,
-                    was_loaded, results):
+def run_model_tasks(driver, guard, lane, lane_run, tasks, model, runs,
+                    deadline_s, endpoint, was_loaded, results):
     for task in tasks:
         for run in range(1, runs + 1):
-            notes = []
-            row = run_one(driver, xwpe_ollama.LANE, task, model, run,
-                          deadline_s, results.out_dir,
-                          lambda ctx: xwpe_ollama.run(driver, ctx, model,
-                                                      endpoint),
-                          notes)
-            note = window_note(guard, model, was_loaded)
+            row = run_one(driver, lane, task, model, run, deadline_s,
+                          results.out_dir,
+                          lambda ctx: lane_run(driver, ctx, model, endpoint))
+            window = window_of(guard, model, was_loaded)
             was_loaded = True
-            if note:
-                row["notes"] = (row["notes"] + "; " if row["notes"] else "") \
-                    + note
+            check_window(guard, model, window, row)
             results.add(row)
 
 
@@ -440,6 +577,20 @@ def parse_args(argv):
     p.add_argument("--deadline-s", type=int, default=0,
                    help="per-run deadline (default %ds local, %ds mock)"
                    % (LOCAL_DEADLINE_S, MOCK_DEADLINE_S))
+    p.add_argument("--budget-usd", type=float, default=None,
+                   help="total dollars hosted lanes may spend; hosted lanes "
+                   "(and --lanes all) are refused without it")
+    p.add_argument("--task-cap-usd", type=float, default=DEFAULT_TASK_CAP_USD,
+                   help="dollar cap of one hosted task (default %.2f)"
+                   % DEFAULT_TASK_CAP_USD)
+    p.add_argument("--budget-requests", type=int,
+                   default=DEFAULT_BUDGET_REQUESTS,
+                   help="total requests a hosted lane that reports no dollars "
+                   "may make (default %d)" % DEFAULT_BUDGET_REQUESTS)
+    p.add_argument("--task-max-requests", type=int,
+                   default=DEFAULT_TASK_MAX_REQUESTS,
+                   help="request cap of one such task (default %d)"
+                   % DEFAULT_TASK_MAX_REQUESTS)
     p.add_argument("--endpoint", default=xwpe_ollama.DEFAULT_ENDPOINT)
     p.add_argument("--bin", default=os.path.join(REPO_ROOT, "wpe"),
                    help="the terminal binary, named wpe")
@@ -459,17 +610,59 @@ def load_extra_lanes(lane_dir):
     return external.load_lane_dir(lane_dir, taken=BUILTIN_LANES)
 
 
-def lane_problem(wanted, extra, models):
+def expand_lanes(wanted, extra):
+    """``all`` becomes the self-test, the local lanes and every lane of the
+    lane directory."""
+    names = []
+    for name in wanted:
+        if name == LANE_ALL:
+            names += [LANE_MOCK, LANE_LOCAL] + sorted(extra)
+        else:
+            names.append(name)
+    return names
+
+
+def hosted_names(wanted, extra):
+    return [n for n in wanted if getattr(extra.get(n), "HOSTED", None)]
+
+
+def lane_problem(wanted, extra, models, args):
     """Why the requested lanes cannot run, or None."""
     for name in wanted:
         if name not in BUILTIN_LANES and name not in extra:
             return ("unknown lane %s (built in: %s; from the lane directory: "
                     "%s)" % (name, ", ".join(BUILTIN_LANES),
                              ", ".join(sorted(extra)) or "none given"))
-    if LANE_LOCAL in wanted and not models:
+    if LANE_ALL in wanted and not args.lane_dir:
+        return "--lanes all needs --lane-dir (the hosted lanes live there)"
+    if (LANE_ALL in wanted or hosted_names(wanted, extra)) \
+            and args.budget_usd is None:
+        return "hosted lanes (and --lanes all) need --budget-usd"
+    expanded = expand_lanes(wanted, extra)
+    if LANE_LOCAL in expanded and not models:
         return ("the local lane needs a model: pass --models or set %s"
                 % MODEL_ENV)
+    if local_extra(expanded, extra) and not models:
+        return "a local lane needs a model: pass --models or set %s" % MODEL_ENV
     return None
+
+
+def local_extra(wanted, extra):
+    """The lane-directory lanes that use the local model server, and are
+    wanted by name or by ``local``."""
+    return [m for n, m in sorted(extra.items())
+            if getattr(m, "LOCAL", False)
+            and (n in wanted or LANE_LOCAL in wanted)]
+
+
+def local_lane_list(wanted, extra):
+    """(name, run) pairs for run_local_lanes: the editor first, then the
+    lane-directory lanes on the same server."""
+    lanes = []
+    if LANE_LOCAL in wanted:
+        lanes.append((xwpe_ollama.LANE, xwpe_ollama.run))
+    lanes += [(m.LANE, m.run) for m in local_extra(wanted, extra)]
+    return lanes
 
 
 def main(argv):
@@ -491,10 +684,14 @@ def main(argv):
     except external.LaneLoadError as exc:
         sys.stderr.write("%s\n" % exc)
         return 2
-    problem = lane_problem(wanted, extra, models)
+    problem = lane_problem(wanted, extra, models, args)
     if problem:
         sys.stderr.write(problem + "\n")
         return 2
+    wanted = expand_lanes(wanted, extra)
+    budget = Budget(args.budget_usd, args.budget_requests,
+                    args.task_cap_usd, args.task_max_requests)
+    RUN_OPTIONS.update(budget.options())
     driver = xwpe_common.import_driver(TESTS_DIR, os.path.abspath(args.bin))
     results = Results(args.out, time.strftime("%Y%m%d-%H%M%S"))
     failures = []
@@ -502,13 +699,16 @@ def main(argv):
         failures = run_mock_lane(driver, tasks, args.deadline_s
                                  or MOCK_DEADLINE_S, results)
         deadline = args.deadline_s or LOCAL_DEADLINE_S
-        if LANE_LOCAL in wanted:
-            run_ollama_lane(driver, tasks, models, args.runs, deadline,
-                            args.endpoint, results)
+        local_lanes = local_lane_list(wanted, extra)
+        if local_lanes:
+            run_local_lanes(driver, local_lanes, tasks, models, args.runs,
+                            deadline, args.endpoint, results)
         for name in wanted:
-            if name in extra:
-                run_external_lane(driver, extra[name], tasks, models or [""],
-                                  args.runs, deadline, args.endpoint, results)
+            module = extra.get(name)
+            if module is not None and not getattr(module, "LOCAL", False):
+                run_external_lane(driver, module, tasks, models or [""],
+                                  args.runs, deadline, args.endpoint, results,
+                                  budget)
     finally:
         results.finish()
     for line in failures:

@@ -1,0 +1,11 @@
+{
+  "files": [
+    {"type": "present_in_each", "pattern": "word_count", "paths": ["textkit.h", "words.c", "check_words.c"]},
+    {"type": "changed", "paths": ["Makefile", "textkit.h"]},
+    {"type": "unchanged", "paths": ["trim.c", "check_trim.c"]}
+  ],
+  "build": "make -B -f Makefile",
+  "test": "make -B -f Makefile test",
+  "mutant": {"source": "hidden/words_off_by_one.c", "replace": "words.c"},
+  "hidden": {"source": "hidden/words_hidden.c", "link": ["words.c"], "include": ["textkit.h"]}
+}

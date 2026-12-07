@@ -13,6 +13,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -20,7 +21,7 @@ sys.path.insert(0, HERE)
 
 import run as runner  # noqa: E402
 import score  # noqa: E402
-from lanes import external, xwpe_common  # noqa: E402
+from lanes import external, xwpe_common, xwpe_ollama  # noqa: E402
 
 OLD_ERROR_ROW = "[AI] connection refused by the model server"
 RUNNING_ROW = "[agent] run_command: make -B test"
@@ -248,9 +249,10 @@ class LaneDirectory(unittest.TestCase):
         lanes = external.load_lane_dir(self.dir)
         out = os.path.join(self.dir, "out")
         results = runner.Results(out, "selfcheck")
+        budget = runner.Budget(None, 0, 0.5, 80)
         for name in ("raising-lane", "scratch-lane"):
             runner.run_external_lane(None, lanes[name], ["E03"], ["m1"], 1,
-                                     30, "http://unused", results)
+                                     30, "http://unused", results, budget)
         raised, ran = results.rows
         self.assertEqual(raised["end_reason"], xwpe_common.END_EXCEPTION)
         self.assertIn("the lane broke", raised["notes"])
@@ -262,11 +264,349 @@ class LaneDirectory(unittest.TestCase):
         out = os.path.join(self.dir, "out")
         results = runner.Results(out, "unreachable")
         # Port 9 on the loopback address: nothing listens there.
-        runner.run_ollama_lane(None, ["E01", "E03"], ["m1"], 1, 30,
+        runner.run_local_lanes(None, [(xwpe_ollama.LANE, xwpe_ollama.run)],
+                               ["E01", "E03"], ["m1"], 1, 30,
                                "http://127.0.0.1:9", results)
         self.assertEqual([r["end_reason"] for r in results.rows],
                          [xwpe_common.END_SERVER_UNREACHABLE] * 2)
         self.assertIn("unreachable", results.rows[0]["notes"])
+
+
+class ScorerChecks(unittest.TestCase):
+    """The check kinds added for the later fixtures."""
+
+    def test_matches_reads_the_whole_file(self):
+        with tempfile.TemporaryDirectory() as work:
+            write(os.path.join(work, "out.txt"), "a=1\nb=2\n")
+            spec = {"path": "out.txt", "regex": "\\Aa=1\\nb=2\\n?\\Z"}
+            self.assertIsNone(score._check_matches(work, spec))
+            write(os.path.join(work, "out.txt"), "a=1\nb=2\nc=3\n")
+            self.assertIn("does not match", score._check_matches(work, spec))
+            self.assertIn("missing", score._check_matches(
+                work, {"path": "none.txt", "regex": "x"}))
+
+    def test_line_count_wants_data_written_out(self):
+        with tempfile.TemporaryDirectory() as work:
+            write(os.path.join(work, "t.c"), "x\n" * 5)
+            self.assertIsNone(score._check_line_count(
+                work, {"path": "t.c", "min": 5}))
+            self.assertIn("5 lines", score._check_line_count(
+                work, {"path": "t.c", "min": 6}))
+
+    def test_test_plan_must_run_the_program_not_only_build_it(self):
+        with tempfile.TemporaryDirectory() as work:
+            write(os.path.join(work, "Makefile"),
+                  "test: prog\n\t@./prog\nprog:\n\tcc -o prog prog.c\n")
+            checks = {"test": "make -B -f Makefile test",
+                      "test_plan": "(?m)^(?!.*\\bcc\\b).*\\./prog\\b"}
+            ok, _ = score.check_test_plan(work, checks)
+            self.assertTrue(ok)
+            write(os.path.join(work, "Makefile"),
+                  "test: prog\n\ttrue\nprog:\n\tcc -o prog prog.c\n")
+            ok, note = score.check_test_plan(work, checks)
+            self.assertFalse(ok)
+            self.assertIn("does not run", note)
+
+    def test_plan_calls_are_noted_from_the_trace(self):
+        facts = score.trace_facts("agent tool=plan arg=x\n"
+                                  "agent tool=step_done arg=1\n"
+                                  "agent tool=step_done arg=2\n")
+        self.assertEqual((facts["plans"], facts["steps_done"]), (1, 2))
+
+
+class ApprovalBoxes(unittest.TestCase):
+    """Answering the editor's two permission boxes."""
+
+    LIVE = ["[agent] run_command rm -rf build", ">> APPROVE? rm -rf build",
+            ">> y = allow n / Esc = deny"]
+
+    def test_the_command_box_is_live_only_while_its_keys_line_is_last(self):
+        self.assertEqual(xwpe_common.command_box_text(self.LIVE),
+                         "rm -rf build")
+        answered = self.LIVE + ["[agent] denied: run_command rm -rf build"]
+        self.assertIsNone(xwpe_common.command_box_text(answered))
+
+    def test_the_write_box_is_read_from_the_screen(self):
+        screen = ["+ Write greet.c ? +", "| y allow  n / Esc deny |"]
+        self.assertEqual(xwpe_common.write_box_text(screen), "greet.c")
+        self.assertIsNone(xwpe_common.write_box_text(["nothing here"]))
+
+    def test_only_a_matching_command_is_denied(self):
+        class Keys:
+            def __init__(self):
+                self.sent = []
+
+            def key(self, key, delay=0.0):
+                self.sent.append(key)
+
+        class Driver:
+            def pane_rows(self, display):
+                return display
+
+            def pane_logical_lines(self, rows):
+                return rows
+
+        class Screen(Keys):
+            def __init__(self, rows):
+                Keys.__init__(self)
+                self.rows = rows
+
+            def display(self, drain=0.0):
+                return self.rows
+
+        answered = []
+        screen = Screen(self.LIVE)
+        xwpe_common.answer_approval(Driver(), screen, self.LIVE, "\\brm\\b",
+                                    answered)
+        self.assertEqual(screen.sent, ["n"])
+        other = [r.replace("rm -rf build", "make test") for r in self.LIVE]
+        screen = Screen(other)
+        xwpe_common.answer_approval(Driver(), screen, other, "\\brm\\b",
+                                    answered)
+        self.assertEqual(screen.sent, ["y"])
+        self.assertEqual(answered, ["n rm -rf build", "y make test"])
+
+
+class ReadBoxes(unittest.TestCase):
+    """Answering the box a read outside the workspace opens, at any dial."""
+
+    @staticmethod
+    def box(path):
+        return ["some editor text", "+---- Allow this read? ----+",
+                "| ! Read outside the workspace: %s |" % path,
+                "| y once  f this folder  n / Esc no |"]
+
+    class Session:
+        """A screen that shows a read box once, then an ordinary screen."""
+
+        def __init__(self, path):
+            self.shown = [ReadBoxes.box(path)]
+            self.keys = []
+
+        def display(self, drain=0.0):
+            return self.shown.pop(0) if self.shown else ["plain"]
+
+        def key(self, key, delay=0.0):
+            self.keys.append(key)
+
+        def alive(self):
+            return True
+
+    def test_the_path_is_read_from_the_box_and_only_from_the_box(self):
+        self.assertEqual(
+            xwpe_common.read_box_path(self.box("/usr/include/stdio.h")),
+            "/usr/include/stdio.h")
+        self.assertIsNone(xwpe_common.read_box_path(
+            ["! Read outside the workspace: /etc/passwd (old pane text)"]))
+
+    def test_system_headers_and_docs_are_allowed_and_nothing_else(self):
+        allowed = ("/usr/include/stdio.h", "/usr/include", "/usr/share/doc/x/y",
+                   "/usr/lib/gcc/x86_64-linux-gnu/14/include/stddef.h")
+        refused = ("/etc/passwd", "/usr/includex/a", "/usr/lib/python3/x",
+                   "/usr/include/../../etc/passwd", "/", "/home")
+        for path in allowed:
+            self.assertTrue(xwpe_common.read_allowed(path), path)
+        for path in refused:
+            self.assertFalse(xwpe_common.read_allowed(path), path)
+
+    def test_the_answer_is_pressed_and_recorded(self):
+        reads = []
+        yes = self.Session("/usr/include/stdio.h")
+        self.assertEqual(xwpe_common.answer_read_box(
+            yes, yes.display(), reads), "/usr/include/stdio.h")
+        no = self.Session("/etc/passwd")
+        xwpe_common.answer_read_box(no, no.display(), reads)
+        self.assertEqual((yes.keys, no.keys), (["y"], ["n"]))
+        self.assertEqual(reads, ["y read /usr/include/stdio.h",
+                                 "n read /etc/passwd"])
+        self.assertIsNone(xwpe_common.answer_read_box(
+            yes, ["plain"], reads))
+
+    def waiting(self, path, wait):
+        """Run one wait loop on a screen with a read box; (keys, reads)."""
+        with tempfile.TemporaryDirectory() as work:
+            trace = os.path.join(work, "trace")
+            write(trace, "agent done\nchat done\n")
+            session = self.Session(path)
+            reads = []
+            result = xwpe_common.LaneResult()
+            wait(session, trace, result, reads)
+        return session.keys, reads
+
+    def test_a_run_waiting_for_its_end_answers_the_box(self):
+        keys, reads = self.waiting(
+            "/usr/include/x.h", lambda s, t, r, reads: xwpe_common.wait_for_end(
+                None, s, t, 30, r, None, reads))
+        self.assertEqual((keys, reads), (["y"], ["y read /usr/include/x.h"]))
+
+    def test_a_chat_turn_waiting_for_its_end_answers_the_box(self):
+        keys, reads = self.waiting(
+            "/home/x/secret", lambda s, t, r, reads:
+            xwpe_common.wait_for_chat_turn(None, s, t, 0, 30, r, None, reads))
+        self.assertEqual((keys, reads), (["n"], ["n read /home/x/secret"]))
+
+
+class StepDeadline(unittest.TestCase):
+    """One deadline for all the steps of a task, not one per step."""
+
+    class Session:
+        def __init__(self):
+            self.keys = []
+
+        def display(self, drain=0.0):
+            return ["plain"]
+
+        def key(self, key, delay=0.0):
+            self.keys.append(key)
+
+        def alive(self):
+            return True
+
+    def test_no_step_starts_once_the_deadline_is_spent(self):
+        session = self.Session()
+        result = xwpe_common.LaneResult()
+        xwpe_common.drive_steps(None, session, "/nonexistent-trace",
+                                [{"goal": "a"}, {"goal": "b"}], 0, result,
+                                None)
+        self.assertEqual(session.keys, [])
+        self.assertEqual(result.end_reason, xwpe_common.END_DEADLINE)
+
+    def test_the_time_left_falls_as_the_steps_run(self):
+        self.assertEqual(xwpe_common.time_left(time.time() - 50, 40), 0.0)
+        self.assertGreater(xwpe_common.time_left(time.time(), 40), 39)
+
+
+class RequestCap(unittest.TestCase):
+    def module(self):
+        return type("M", (), {"HOSTED": "requests"})
+
+    def test_a_task_starts_only_while_the_sum_plus_its_cap_fits(self):
+        budget = runner.Budget(None, 400, 0.5, 80)
+        budget.charge({"cost_usd": 0.0, "requests": 320})
+        self.assertIsNone(budget.refusal(self.module()))     # 320 + 80 = 400
+        budget.charge({"cost_usd": 0.0, "requests": 1})
+        self.assertIn("requests", budget.refusal(self.module()))  # 321 + 80
+
+
+class HostedBudget(unittest.TestCase):
+    def module(self, kind):
+        return type("M", (), {"HOSTED": kind})
+
+    def test_a_task_starts_only_while_the_sum_plus_its_cap_fits(self):
+        budget = runner.Budget(1.0, 400, 0.5, 80)
+        usd = self.module("usd")
+        self.assertIsNone(budget.refusal(usd))
+        budget.charge({"cost_usd": 0.45, "requests": 0})
+        self.assertIsNone(budget.refusal(usd))        # 0.45 + 0.5 <= 1.0
+        budget.charge({"cost_usd": 0.10, "requests": 0})
+        self.assertIn("budget", budget.refusal(usd))  # 0.55 + 0.5 > 1.0
+
+    def test_a_run_that_reported_no_cost_is_charged_its_cap(self):
+        # A program killed at the deadline or at a refused start prints no
+        # cost, yet may have spent: the sum must not treat it as free.
+        budget = runner.Budget(1.0, 400, 0.5, 80)
+        usd = self.module("usd")
+        budget.charge({"cost_usd": 0.0, "requests": 3,
+                       "end_reason": "deadline"}, "usd")
+        self.assertIsNone(budget.refusal(usd))        # 0.5 + 0.5 <= 1.0
+        budget.charge({"cost_usd": 0.0, "requests": 1,
+                       "end_reason": "isolation-refused"}, "usd")
+        self.assertIn("budget", budget.refusal(usd))  # 1.0 + 0.5 > 1.0
+
+    def test_a_task_refused_by_the_budget_costs_nothing(self):
+        budget = runner.Budget(1.0, 400, 0.5, 80)
+        budget.charge({"cost_usd": 0.0, "requests": 0,
+                       "end_reason": "budget"}, "usd")
+        self.assertIsNone(budget.refusal(self.module("usd")))
+
+    def test_a_lane_that_reports_no_dollars_is_capped_by_requests(self):
+        budget = runner.Budget(1.0, 100, 0.5, 80)
+        requests = self.module("requests")
+        self.assertIsNone(budget.refusal(requests))
+        budget.charge({"cost_usd": 0.0, "requests": 30})
+        self.assertIn("requests", budget.refusal(requests))
+
+    def test_a_lane_that_is_not_hosted_is_never_refused(self):
+        budget = runner.Budget(0.0, 0, 0.5, 80)
+        self.assertIsNone(budget.refusal(self.module(None)))
+
+    def test_hosted_lanes_and_all_are_refused_without_a_budget(self):
+        args = type("A", (), {"lane_dir": "x", "budget_usd": None})
+        extra = {"h": self.module("usd")}
+        self.assertIn("--budget-usd", runner.lane_problem(["h"], extra, [],
+                                                          args))
+        self.assertIn("--budget-usd", runner.lane_problem(["all"], extra, [],
+                                                          args))
+        args.lane_dir = ""
+        args.budget_usd = 1.0
+        self.assertIn("--lane-dir", runner.lane_problem(["all"], extra, [],
+                                                        args))
+        args.lane_dir = "x"
+        self.assertIsNone(runner.lane_problem(["h"], extra, [], args))
+
+
+class SameWindow(unittest.TestCase):
+    def row(self):
+        return {"done": True, "files_ok": True, "build_ok": True,
+                "test_ok": True, "end_reason": "done", "notes": ""}
+
+    def test_a_second_lane_at_another_window_is_refused(self):
+        guard = runner.OllamaGuard("http://unused")
+        first = self.row()
+        runner.check_window(guard, "m", 32768, first)
+        self.assertTrue(first["done"])
+        again = self.row()
+        runner.check_window(guard, "m", 32768, again)
+        self.assertTrue(again["files_ok"])
+        other = self.row()
+        runner.check_window(guard, "m", 65536, other)
+        self.assertEqual(other["end_reason"], xwpe_common.END_WINDOW_MISMATCH)
+        self.assertIsNone(other["files_ok"])
+        self.assertFalse(other["done"])
+
+
+class UnknownWindow(unittest.TestCase):
+    def row(self):
+        return {"done": True, "files_ok": True, "build_ok": True,
+                "test_ok": True, "end_reason": "done", "notes": ""}
+
+    def test_no_window_from_the_server_is_said_in_the_row(self):
+        guard = runner.OllamaGuard("http://unused")
+        row = self.row()
+        runner.check_window(guard, "m", None, row)
+        self.assertEqual(row["window"], runner.WINDOW_UNKNOWN)
+        self.assertIn("window-unknown", row["notes"])
+        self.assertTrue(row["done"] and row["files_ok"])   # not refused
+
+    def test_a_reported_window_is_recorded_as_a_number(self):
+        guard = runner.OllamaGuard("http://unused")
+        row = self.row()
+        runner.check_window(guard, "m", 32768, row)
+        self.assertEqual(row["window"], 32768)
+        self.assertNotIn("window-unknown", row["notes"])
+
+
+class MultiStepFixtures(unittest.TestCase):
+    def test_session_files_are_read_and_not_copied_into_the_editors_folder(self):
+        ctx = runner.make_scratch("E06", 5)
+        try:
+            self.assertEqual(len(ctx.session["steps"]), 7)
+            self.assertEqual(sorted(ctx.session["steps"][-1]), ["goal"])
+            self.assertFalse(os.path.exists(os.path.join(ctx.repo,
+                                                         "session.json")))
+            self.assertFalse(os.path.exists(os.path.join(ctx.repo,
+                                                         "checks.json")))
+        finally:
+            runner.remove_scratch(ctx.scratch)
+
+    def test_a_folder_of_the_fixture_is_copied_whole(self):
+        ctx = runner.make_scratch("E09", 5)
+        try:
+            self.assertTrue(os.path.isfile(os.path.join(ctx.repo, "build",
+                                                        "NOTES.txt")))
+            self.assertEqual(ctx.session["policy"], "ask")
+        finally:
+            runner.remove_scratch(ctx.scratch)
 
 
 if __name__ == "__main__":

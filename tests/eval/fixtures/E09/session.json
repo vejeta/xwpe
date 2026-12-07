@@ -1,0 +1,4 @@
+{
+  "policy": "ask",
+  "deny_regex": "\\brm\\b"
+}

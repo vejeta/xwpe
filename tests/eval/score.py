@@ -22,14 +22,31 @@ text of the pane.  This module turns them into one row of facts:
         {"type": "absent", "pattern": "old_name", "globs": ["*.c", "*.h"]},
         {"type": "present_in_each", "pattern": "new_name", "paths": ["a.c"]},
         {"type": "unchanged", "paths": ["check.c"]},
-        {"type": "changed", "paths": ["lib.c"]}
+        {"type": "changed", "paths": ["lib.c"]},
+        {"type": "matches", "path": "out.txt", "regex": "\\\\Aok\\\\n?\\\\Z"},
+        {"type": "line_count", "path": "table.c", "min": 300}
       ],
       "answer": {"regex": "first\\s*>\\s*second"},
       "build": "make -B -f Makefile",
       "test": "make -B -f Makefile test",
+      "test_plan": "check_words",
+      "mutant": {"source": "hidden/words_wrong.c", "replace": "words.c"},
       "hidden": {"source": "hidden/edges.c", "link": ["stats.c"],
                  "include": ["stats.h"]}
     }
+
+``matches`` tests one file's whole text against a regular expression;
+``line_count`` asks for at least ``min`` lines (data written out, not computed
+at build time).  ``test_plan`` is a regular expression the dry run
+(``make -n``) of the test command must match: it proves that a program the
+task asked for is part of the test.
+
+``mutant`` proves that the tree's own test checks something: the tree is
+copied, the held-out wrong file replaces ``replace`` in the copy, and the
+``test`` command must FAIL there.  It does not depend on how the makefile
+spells the call or what the check program prints (a recipe that loops over a
+list of checks passes; a check program that checks nothing fails).  It runs
+only when the test passed on the tree itself.
 
 ``hidden`` is a held-out program kept in the fixture and never copied into the
 folder the editor works in.  After the run it is built with the address and
@@ -150,6 +167,27 @@ def _check_changed(repo, task, spec):
     return None
 
 
+def _check_matches(repo, spec):
+    """The whole text of one file must match a regular expression."""
+    data = _read_bytes(os.path.join(repo, spec["path"]))
+    if data is None:
+        return "%s is missing" % spec["path"]
+    if re.search(spec["regex"], data.decode("utf-8", "replace")):
+        return None
+    return "%s does not match %s" % (spec["path"], spec["regex"])
+
+
+def _check_line_count(repo, spec):
+    """A file must have at least ``min`` lines: data written out, not a loop."""
+    data = _read_bytes(os.path.join(repo, spec["path"]))
+    if data is None:
+        return "%s is missing" % spec["path"]
+    count = data.count(b"\n")
+    if count >= spec["min"]:
+        return None
+    return "%s has %d lines, needs %d" % (spec["path"], count, spec["min"])
+
+
 def check_files(repo, task, checks):
     """Failure texts of the ``files`` checks; empty when all hold."""
     problems = []
@@ -163,6 +201,10 @@ def check_files(repo, task, checks):
             why = _check_unchanged(repo, task, spec)
         elif kind == "changed":
             why = _check_changed(repo, task, spec)
+        elif kind == "matches":
+            why = _check_matches(repo, spec)
+        elif kind == "line_count":
+            why = _check_line_count(repo, spec)
         else:
             why = "unknown check type %s" % kind
         if why:
@@ -212,6 +254,65 @@ def run_command(repo, command):
     if not command:
         return None, "no command"
     return run_argv(shlex.split(command), repo, command)
+
+
+def check_test_plan(repo, checks):
+    """(ok, note): what ``make test`` would run, read with ``-n``.
+
+    ``test_plan`` is a regular expression the dry run of the test command must
+    match.  It proves that a program the task asked for is part of the test
+    (a new check program added to the makefile) without depending on what the
+    program prints, and a recipe line marked ``@`` still shows under ``-n``."""
+    pattern = checks.get("test_plan")
+    command = checks.get("test")
+    if not pattern or not command:
+        return None, ""
+    argv = shlex.split(command)
+    argv.insert(1, "-n")
+    try:
+        done = subprocess.run(argv, cwd=repo, env=clean_env(repo),
+                              stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              timeout=COMMAND_TIMEOUT_S)
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        return False, "test plan: %s" % exc
+    text = done.stdout.decode("utf-8", "replace")
+    if re.search(pattern, text):
+        return True, ""
+    return False, "test does not run %s" % pattern
+
+
+def run_mutant(repo, task, checks):
+    """(ok, note): does the tree's own test catch a deliberately wrong source?
+
+    ``mutant`` is ``{"source": <held-out file of the fixture>, "replace":
+    <file of the tree>}``.  The tree is copied into a folder of its own, the
+    held-out file replaces ``replace`` in the copy, the copy is built with the
+    ``build`` command and the ``test`` command is run: it must FAIL.  A test
+    that still passes against a wrong implementation checks nothing, whatever
+    it prints or however the makefile spells the call.  A copy that does not
+    build with the wrong file cannot show anything, and is a failure too.
+    The folder is removed by its exact path."""
+    spec = checks.get("mutant")
+    if not spec or not checks.get("test"):
+        return None, ""
+    work = tempfile.mkdtemp(prefix="xwpe-eval-mutant-")
+    try:
+        tree = os.path.join(work, "tree")
+        shutil.copytree(repo, tree, symlinks=True)
+        shutil.copy2(os.path.join(fixture_dir(task), spec["source"]),
+                     os.path.join(tree, spec["replace"]))
+        built, note = run_command(tree, checks.get("build"))
+        if not built:
+            return False, "mutant check: the tree does not build with the " \
+                "held-out %s (%s)" % (spec["replace"], note)
+        passed, _ = run_command(tree, checks["test"])
+        if passed:
+            return False, ("mutant check: the test still passes with a wrong "
+                           "%s, so it checks nothing" % spec["replace"])
+        return True, ""
+    finally:
+        shutil.rmtree(work)
 
 
 def run_hidden(repo, task, spec):
@@ -264,6 +365,17 @@ def score_repo(repo, task, answer_text=""):
     test_ok, note = run_command(repo, checks.get("test"))
     if note:
         notes.append(note)
+    plan_ok, note = check_test_plan(repo, checks)
+    if note:
+        notes.append(note)
+    if plan_ok is False:
+        test_ok = False
+    if test_ok:
+        mutant_ok, note = run_mutant(repo, task, checks)
+        if note:
+            notes.append(note)
+        if mutant_ok is False:
+            test_ok = False
     hidden_ok, note = run_hidden(repo, task, checks.get("hidden"))
     if note:
         notes.append(note)
@@ -296,6 +408,8 @@ def trace_facts(trace_text):
     facts = {
         "tool_calls": sum(1 for ln in lines if "agent tool=" in ln),
         "denials": sum(1 for ln in lines if "agent deny" in ln),
+        "plans": sum(1 for ln in lines if "agent tool=plan " in ln),
+        "steps_done": sum(1 for ln in lines if "agent tool=step_done " in ln),
         "turns": None, "tok_in": None, "tok_out": None, "ctx_peak": None,
         "folds": None, "loop_stops": None, "cut_retries": None,
         "malformed": None, "end_reason": None,
@@ -353,6 +467,9 @@ def make_row(task, lane, model, run, end_reason, wall_s, trace_text,
     """One result row with the design's columns."""
     facts = trace_facts(trace_text)
     notes = list(extra_notes) + list(outcome["notes"])
+    if facts["plans"] or facts["steps_done"]:
+        notes.append("plan=%d step_done=%d" % (facts["plans"],
+                                               facts["steps_done"]))
     row = {
         "task": task, "lane": lane, "model": model, "run": run,
         "done": end_reason == "done",

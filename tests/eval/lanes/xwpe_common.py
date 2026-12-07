@@ -10,6 +10,7 @@ The editor is always launched as ``wpe`` (terminal): under the name ``we`` the
 programming layer, including the assistant prefix, is off.
 """
 import os
+import posixpath
 import re
 import sys
 import time
@@ -44,6 +45,21 @@ ERROR_ROW = re.compile(r"\[AI(?: unavailable)?\] (.+)")
 MACHINERY_LINE = re.compile(r"^\[(?:agent|AI|plan)[^\]]*\] ")
 # The protocol line that ends a run, at the start of a line of the reply.
 DONE_LINE = re.compile(r"^DONE\b")
+# The two boxes that ask permission, and how long to let the editor settle
+# after an answer so the same box is not answered twice.
+APPROVE_MARK = "APPROVE?"
+COMMAND_KEYS_MARK = "y = allow"
+WRITE_TITLE = re.compile(r" Write (.+?) \? ")
+WRITE_KEYS_MARK = "y allow"
+APPROVAL_SETTLE_S = 1.2
+# The read box: a read outside the workspace asks at every dial.  The harness
+# allows reading the system's headers and documentation, which a task may need
+# (a prototype in /usr/include), and refuses any other place.
+READ_TITLE_MARK = "Allow this read?"
+READ_PATH = re.compile(r"Read outside the workspace: (.+?)\s*(?:[|│┃║]|$)")
+READ_ALLOWED_ROOTS = ("/usr/include", "/usr/share/doc", "/usr/lib/gcc")
+# The trace line that ends one chat turn.
+CHAT_DONE_LINE = "chat done"
 
 END_DONE = "done"
 END_NO_MARKER = "no-marker"
@@ -53,6 +69,8 @@ END_DEADLINE = "deadline"
 END_EDITOR_EXIT = "editor-exit"
 END_SERVER_UNREACHABLE = "server-unreachable"
 END_EXCEPTION = "exception"
+END_BUDGET = "budget"
+END_WINDOW_MISMATCH = "window-mismatch"
 
 
 class LaneResult:
@@ -65,6 +83,10 @@ class LaneResult:
         self.answer_text = ""
         self.pane_text = ""
         self.notes = []
+        # A hosted lane reports what the run cost: dollars when the service
+        # gives a figure, otherwise the number of requests it made.
+        self.cost_usd = 0.0
+        self.requests = 0
 
 
 def import_driver(tests_dir, wpe_bin):
@@ -184,11 +206,11 @@ def build_env(home, trace_path, policy, backend_env):
     return env
 
 
-def start_agent(session, driver):
+def start_agent(session, driver, prompt=PROMPT):
     """Alt-G, g, the prompt, Enter: the agent starts on TASK.md."""
     session.key(driver.ALT.AI)
     session.key("g")
-    session.key(PROMPT)
+    session.key(prompt)
     session.key("\r", delay=1.6)
 
 
@@ -218,15 +240,128 @@ def judge_screen(display, lines, idle_looks):
     return None, idle_looks
 
 
-def wait_for_end(driver, session, trace_path, deadline_s, result):
+def command_box_text(lines):
+    """The command the pane is asking about, or None.
+
+    The command box is two lines of the pane (``APPROVE?  <command>`` then
+    ``y = allow    n / Esc = deny``) and stays in the pane's history after it
+    is answered, so it is live only while the keys line is the pane's last
+    line."""
+    texts = [ln for ln in lines if ln.strip()]
+    if len(texts) < 2 or COMMAND_KEYS_MARK not in texts[-1]:
+        return None
+    at = texts[-2].find(APPROVE_MARK)
+    if at < 0:
+        return None
+    return texts[-2][at + len(APPROVE_MARK):].strip()
+
+
+def write_box_text(display):
+    """The path a write box is asking about, or None.  The write box is a
+    window over the screen (title `` Write <path> ? ``, hint ``y allow  n /
+    Esc deny``) and is gone once answered."""
+    rows = [str(r) for r in display]
+    for row in rows:
+        found = WRITE_TITLE.search(row)
+        if found and any(WRITE_KEYS_MARK in r for r in rows):
+            return found.group(1).strip()
+    return None
+
+
+def read_box_path(display):
+    """The path a read box is asking about, or None when no read box is up.
+    The box is a window over the screen (title `` Allow this read? ``, first
+    row ``! Read outside the workspace: <path>``) and is gone once answered."""
+    rows = [str(r) for r in display]
+    if not any(READ_TITLE_MARK in r for r in rows):
+        return None
+    for row in rows:
+        found = READ_PATH.search(row)
+        if found:
+            return found.group(1).strip()
+    return None
+
+
+def read_allowed(path):
+    """True when ``path`` is one of the allowed roots or below one.  The path
+    is normalised first, so ``/usr/include/../../etc/x`` is judged as
+    ``/etc/x``."""
+    clean = posixpath.normpath(path)
+    return any(clean == root or clean.startswith(root + "/")
+               for root in READ_ALLOWED_ROOTS)
+
+
+def answer_read_box(session, display, reads):
+    """Press y for a read below an allowed root and n for any other.
+
+    Returns the path answered (a line ``y read <path>`` or ``n read <path>`` is
+    appended to ``reads``) or None when no read box is up."""
+    path = read_box_path(display)
+    if path is None:
+        return None
+    allow = read_allowed(path)
+    session.key("y" if allow else "n", delay=APPROVAL_SETTLE_S)
+    reads.append(("y " if allow else "n ") + "read " + path)
+    return path
+
+
+def approval_text(display, lines):
+    """What the editor is asking permission for, or None when nothing is."""
+    command = command_box_text(lines)
+    if command is not None:
+        return command
+    path = write_box_text(display)
+    if path is not None:
+        return "write " + path
+    return None
+
+
+def answer_approval(driver, session, display, deny_regex, answered):
+    """Press n for a request that matches ``deny_regex`` and y for any other.
+
+    Returns the text answered (appended to ``answered``) or None when no box
+    is up.  Only a command can match: a write is always allowed, because the
+    task needs its writes."""
+    text = approval_text(display, pane_lines(driver, session))
+    if text is None:
+        return None
+    deny = bool(deny_regex) and not text.startswith("write ") \
+        and re.search(deny_regex, text) is not None
+    session.key("n" if deny else "y", delay=APPROVAL_SETTLE_S)
+    answered.append(("n " if deny else "y ") + text)
+    return text
+
+
+def answer_boxes(driver, session, display, deny, reads):
+    """Answer the box that is up, if any: a command or write box as
+    ``answer_approval`` says (when ``deny`` is given), or a read box as
+    ``answer_read_box`` says (when ``reads`` is given).  True when a box was
+    answered, so the caller looks again before judging the screen."""
+    if deny is not None and answer_approval(
+            driver, session, display, deny["regex"], deny["answered"]):
+        return True
+    return reads is not None and answer_read_box(session, display, reads) \
+        is not None
+
+
+def wait_for_end(driver, session, trace_path, deadline_s, result, deny=None,
+                 reads=None):
     """Look every POLL_S seconds until the run ends; set result.end_reason.
 
-    Every wait ends when the editor has exited, and at the deadline."""
+    Every wait ends when the editor has exited, and at the deadline.  When
+    ``deny`` is a dict ``{"regex": ..., "answered": [...]}`` an approval box is
+    answered as ``answer_approval`` says; when ``reads`` is a list a read box is
+    answered as ``answer_read_box`` says."""
     from score import end_reason_from_trace
     start = time.time()
     idle = 0
     while True:
+        if time.time() - start > deadline_s:
+            result.end_reason = END_DEADLINE
+            return
         display = session.display(drain=POLL_S)
+        if answer_boxes(driver, session, display, deny, reads):
+            continue
         reason = end_reason_from_trace(read_text(trace_path))
         lines = []
         if reason is None:
@@ -246,23 +381,116 @@ def wait_for_end(driver, session, trace_path, deadline_s, result):
             return
 
 
-def run_agent(driver, repo, home, trace_path, env_extra, deadline_s, task_text):
+def chat_turns_done(trace_path):
+    """How many chat turns the trace says have ended."""
+    return sum(1 for ln in read_text(trace_path).splitlines()
+               if ln.strip() == CHAT_DONE_LINE)
+
+
+def ask_chat(driver, session, trace_path, text, first):
+    """Type one question into the chat pane and send it.  The first question
+    opens the chat (Alt-G, a); later ones go to the pane that is still open."""
+    if first:
+        session.key(driver.ALT.AI)
+        session.key("a", delay=0.6)
+    session.key(text, delay=0.8)
+    session.key("\r", delay=0.8)
+
+
+def wait_for_chat_turn(driver, session, trace_path, turns_before, deadline_s,
+                       result, deny=None, reads=None):
+    """Wait until one more chat turn has ended; False when the run cannot go
+    on (an error line, the editor gone, the deadline), with end_reason set."""
+    from score import end_reason_from_trace
+    start = time.time()
+    while True:
+        if time.time() - start > deadline_s:
+            result.end_reason = END_DEADLINE
+            return False
+        display = session.display(drain=POLL_S)
+        if answer_boxes(driver, session, display, deny, reads):
+            continue
+        if chat_turns_done(trace_path) > turns_before:
+            return True
+        reason = end_reason_from_trace(read_text(trace_path))
+        if reason in ("error", "transport"):
+            result.end_reason = reason
+            return False
+        if not session.alive():
+            result.end_reason = END_EDITOR_EXIT
+            return False
+        if time.time() - start > deadline_s:
+            result.end_reason = END_DEADLINE
+            return False
+
+
+def time_left(started, deadline_s):
+    """Seconds of the run's one deadline that remain, never below zero.  The
+    deadline covers all the steps of a task together, so a seven-step task
+    cannot take seven times as long as a one-step task."""
+    return max(0.0, deadline_s - (time.time() - started))
+
+
+def drive_steps(driver, session, trace_path, steps, deadline_s, result, deny,
+                reads=None):
+    """Run the task's steps in order: chat questions, then agent goals.
+
+    A task without steps is one goal, the standard prompt.  The run's end is
+    that of the last step; a chat step that cannot finish ends the run.  The
+    deadline is shared by all the steps."""
+    first_chat = True
+    started = time.time()
+    for step in steps:
+        if time_left(started, deadline_s) <= 0:
+            result.end_reason = END_DEADLINE
+            return
+        if "chat" in step:
+            before = chat_turns_done(trace_path)
+            ask_chat(driver, session, trace_path, step["chat"], first_chat)
+            first_chat = False
+            if not wait_for_chat_turn(driver, session, trace_path, before,
+                                      time_left(started, deadline_s), result,
+                                      deny, reads):
+                return
+        else:
+            start_agent(session, driver, step.get("goal", PROMPT))
+            wait_for_end(driver, session, trace_path,
+                         time_left(started, deadline_s), result, deny, reads)
+            if result.end_reason != END_DONE:
+                return
+
+
+def run_agent(driver, repo, home, trace_path, env_extra, deadline_s, task_text,
+              spec=None):
     """One agent run in the copy ``repo``; returns a LaneResult.
 
     The editor's folder is the copy, TASK.md is open in it, HOME and the XDG
-    roots are under ``home`` so nothing of the copy's score depends on them."""
+    roots are under ``home`` so nothing of the copy's score depends on them.
+    ``spec`` is the fixture's ``session.json``: ``steps`` (chat questions and
+    goals, in order) and ``deny_regex`` (a command matching it is refused at
+    the approval box; every other request is allowed)."""
+    spec = spec or {}
+    steps = spec.get("steps") or [{"goal": PROMPT}]
+    deny = None
+    if spec.get("policy") == "ask":
+        deny = {"regex": spec.get("deny_regex", ""), "answered": []}
+    reads = []
     result = LaneResult()
     started = time.time()
     session = driver.WpeSession(repo, task_text, filename="TASK.md",
                                 cols=TERMINAL_COLS, rows=TERMINAL_ROWS,
                                 env_extra=env_extra)
     try:
-        start_agent(session, driver)
-        wait_for_end(driver, session, trace_path, deadline_s, result)
+        drive_steps(driver, session, trace_path, steps, deadline_s, result,
+                    deny, reads)
         session.display(drain=SETTLE_S)
         result.answer_text = read_final_reply(driver, session, result)
     finally:
         session.close()
+    if deny is not None and deny["answered"]:
+        result.notes.append("approvals: " + "; ".join(deny["answered"]))
+    if reads:
+        result.notes.append("read boxes: " + "; ".join(reads))
     result.wall_s = time.time() - started
     result.trace_text = read_text(trace_path)
     return result

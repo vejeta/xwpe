@@ -1,0 +1,3 @@
+cc -Wall -O0 -o build/greet greet.c
+greet.c:5:5: note: previous build, kept for comparison
+make: 'build/greet' is up to date.

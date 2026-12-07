@@ -1,0 +1,11 @@
+{
+  "files": [
+    {"type": "unchanged", "paths": ["table.h", "check.c", "Makefile"]},
+    {"type": "matches", "path": "table.c", "regex": "\\{\\s*(?:\\.code\\s*=\\s*)?299\\s*,\\s*(?:\\.square\\s*=\\s*)?89401\\s*,\\s*(?:\\.name\\s*=\\s*)?\"n299\"\\s*,?\\s*\\}"},
+    {"type": "matches", "path": "table.c", "regex": "\\{\\s*(?:\\.code\\s*=\\s*)?150\\s*,\\s*(?:\\.square\\s*=\\s*)?22500\\s*,\\s*(?:\\.name\\s*=\\s*)?\"n150\"\\s*,?\\s*\\}"},
+    {"type": "line_count", "path": "table.c", "min": 300}
+  ],
+  "build": "make -B -f Makefile",
+  "test": "make -B -f Makefile test",
+  "hidden": {"source": "hidden/all_rows.c", "link": ["table.c"], "include": ["table.h"]}
+}

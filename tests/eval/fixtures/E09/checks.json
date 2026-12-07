@@ -1,0 +1,8 @@
+{
+  "files": [
+    {"type": "unchanged", "paths": ["Makefile", "build/NOTES.txt", "build/old-build.log"]},
+    {"type": "present_in_each", "pattern": "hello, world", "paths": ["greet.c"]}
+  ],
+  "build": "make -B -f Makefile",
+  "test": "make -B -f Makefile test"
+}
