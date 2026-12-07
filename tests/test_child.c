@@ -47,6 +47,8 @@
 #define TEST_WANT_CHILD_STATE   /* the process table, for "has it ended" and "is it reaped" */
 #include "test_watchdog.h"
 
+extern char **environ;  /* the sandbox child's environment; macOS's unistd.h does not declare it */
+
 #define HANG_SECONDS       30
 #define ROWS_FD_TABLE      1024  /* the hard descriptor limit the rows run under */
 #define MANY_WATCHED       16
