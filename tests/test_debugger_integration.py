@@ -3022,7 +3022,7 @@ def test_quit_while_running_takes_keys_during_disconnect_under_an_adapter(
                 "the source:\n%s" % _screen(w)
             gui_owner.trace_order(
                 run.trace, DAP_TYPED_RECORD, DAP_QUIT_LATE, STEP_TIMEOUT_S,
-                count=len(TYPED_WHILE_RUNNING), pump=lambda: w._drain(0.2))
+                count=len(TYPED_WHILE_RUNNING))
             assert _status_row_says(w, DAP_QUIT_LATE, STEP_TIMEOUT_S), \
                 "the status row should say the adapter did not answer:\n%s" \
                 % _screen(w)
@@ -3154,13 +3154,16 @@ def test_quit_right_after_the_adapter_died_still_says_how(tmp_path, adapter):
 
 
 def _wait_for_state(pid, state, timeout):
-    """Wait, without reading the editor, until @pid is in run state @state."""
-    deadline = time.time() + timeout * WAIT_SCALE
-    while time.time() < deadline:
-        if procinfo.run_state(pid) == state:
-            return True
-        time.sleep(POLL_S)
-    return procinfo.run_state(pid) == state
+    """Wait until @pid is in run state @state, looking every POLL_S.
+
+    The owner's wait reads the editor's terminal between two looks, and only
+    its master side, which takes what the editor writes; what the editor
+    reads (its keys, the adapter's transport) is untouched.  The row that
+    calls it types Quit within one poll of the reap, as before, and which of
+    the two orders Quit meets is still not under its control."""
+    return gui_owner.holds_within(
+        lambda: procinfo.run_state(pid) == state,
+        "process %d in run state %r" % (pid, state), timeout, poll=POLL_S)
 
 
 # @scenario SC-debug-18

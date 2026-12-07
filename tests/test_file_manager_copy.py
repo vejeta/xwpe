@@ -314,11 +314,10 @@ def test_a_pipe_as_the_source_is_refused_at_once(tmp_path):
         _open_files_panel(s)
         _typed(s, "fifolink")
         _op_to(s, ALT_O, "out.bin")
-        deadline = time.time() + PIPE_WAIT_S
+        gui_owner.holds_within(lambda: "isnotafile" in _squash(s),
+                               "the refusal on the screen", PIPE_WAIT_S,
+                               poll=0.3)
         screen = _squash(s)
-        while "isnotafile" not in screen and time.time() < deadline:
-            time.sleep(0.3)
-            screen = _squash(s)
         assert "isnotafile" in screen, "\n".join(s.display())
         assert s.alive()
         assert not os.path.exists(os.path.join(wd, "out.bin"))

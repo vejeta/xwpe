@@ -404,7 +404,7 @@ LEFT_BEHIND_PROGS = {
                 "}\n"},
 }
 DOWN = "\033[B"
-PROGRAM_GONE_S = 10 * WAIT_SCALE
+PROGRAM_GONE_S = 10     # seconds on an idle machine; the owner stretches them
 RUNNING_SETTLE_S = 3
 
 
@@ -422,10 +422,9 @@ def pid_alive(pid):
 
 
 def wait_program_gone(pid):
-    deadline = time.time() + PROGRAM_GONE_S
-    while time.time() < deadline and pid_alive(pid):
-        time.sleep(0.1)
-    return not pid_alive(pid)
+    return gui_owner.holds_within(lambda: not pid_alive(pid),
+                                  "process %d to be gone" % pid,
+                                  PROGRAM_GONE_S, poll=0.1)
 
 
 def end_left_program(pid):

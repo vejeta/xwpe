@@ -18,6 +18,7 @@ import pytest
 
 pytest.importorskip("pyte")
 
+import gui_owner  # noqa: E402
 from edit_model.oracle import ENTER, ESC, F2, EditSession, alt, ctrl  # noqa: E402
 from wpe_driver import XWPE_LIB_DIR  # noqa: E402
 
@@ -420,15 +421,22 @@ UP = "\033[A"
 
 def _messages_rows_with(s, needles, timeout=10):
     """The rows of Messages that hold one of @needles, once each has come."""
-    deadline = time.monotonic() + timeout
     rows = []
-    while time.monotonic() < deadline:
+
+    def each_needle_is_there():
+        """One look: a key, so the editor answers, and the rows that hold a
+        needle."""
+        nonlocal rows
         got = s.send([UP])
         rows = [data for w in got.windows.values() if w.name == "Messages"
                 for _, data in w.lines if any(n in data for n in needles)]
-        if len(rows) >= len(needles):
-            break
-        time.sleep(0.3)
+        return len(rows) >= len(needles)
+
+    try:
+        gui_owner.wait_for(each_needle_is_there, "the rows of Messages",
+                           timeout, poll=0.3)
+    except gui_owner.OwnerTimeout:
+        pass            # the caller asserts on the rows it got
     return rows
 
 

@@ -66,7 +66,7 @@ tests/test_ai_contain_credentials.py WD=1 WS=6
 tests/test_ai_contain_d185.py WF=1
 tests/test_ai_contain_d185_box_fixes.py WF=1
 tests/test_ai_contain_d185_hooks.py WF=3
-tests/test_ai_contain_d185_hooks_more.py WF=2 WS=3
+tests/test_ai_contain_d185_hooks_more.py WF=2
 tests/test_ai_contain_d185_hooks_trust.py WF=2 WS=2
 tests/test_ai_contain_end_ladder.py WF=3
 tests/test_ai_diagnostics.py WS=2
@@ -112,7 +112,7 @@ tests/test_ai_review_box_contracts.py WS=1
 tests/test_ai_runtime.py WD=6 WS=24
 tests/test_ai_slash.py WS=1
 tests/test_ai_tls.py WS=2
-tests/test_ai_tool_children.py WD=1 WS=14
+tests/test_ai_tool_children.py WD=1 WS=9
 tests/test_ai_tool_feedback.py WS=1
 tests/test_ai_tool_line.py WD=1 WF=1
 tests/test_algol68.py WS=1
@@ -121,7 +121,7 @@ tests/test_block.py WS=3
 tests/test_block_asan.py WS=3
 tests/test_bsp_start.py WS=2
 tests/test_buffer_owner.py WS=9
-tests/test_child_ends.py WE=3 WS=8
+tests/test_child_ends.py WE=3 WS=5
 tests/test_child_signals.py WS=4
 tests/test_child_writes.py WS=2
 tests/test_clangd_blanklines.py WS=2
@@ -131,15 +131,14 @@ tests/test_compile_and_messages.py WS=4
 tests/test_crash_file.py WS=2
 tests/test_debug_prefix_after_end.py WS=2
 tests/test_debugger_chain_outcome.py WD=1
-tests/test_debugger_dies_with_editor.py WD=1 WS=3
-tests/test_debugger_ends.py WS=5
-tests/test_debugger_integration.py WD=9 WE=2 WF=11 WS=14
-tests/test_debugger_watchdog.py WE=2 WS=12
-tests/test_describe_children.py WS=3
+tests/test_debugger_dies_with_editor.py WD=1
+tests/test_debugger_ends.py WS=2
+tests/test_debugger_integration.py WD=9 WE=2 WF=11 WS=11
+tests/test_debugger_watchdog.py WE=2 WS=8
 tests/test_empty_desktop.py WS=3
 tests/test_error_patterns.py WS=1
 tests/test_esc_key.py WS=3
-tests/test_file_manager_copy.py WS=25
+tests/test_file_manager_copy.py WS=22
 tests/test_file_manager_folder.py WS=20
 tests/test_file_manager_layout.py WS=4
 tests/test_find_regex_owner.py WS=2
@@ -154,7 +153,6 @@ tests/test_input_eof.py WS=10
 tests/test_keymap_terminal.py WS=5
 tests/test_keys_modified.py WS=11
 tests/test_legacy_debuggers.py WD=2 WS=2
-tests/test_line_endings.py WS=3
 tests/test_lsp_menu.py WS=3
 tests/test_lsp_on_the_loop.py WS=2
 tests/test_lsp_positions.py WS=2
@@ -175,10 +173,9 @@ tests/test_overwrite_question.py WS=17
 tests/test_popup_close_button.py WS=5
 tests/test_position_writers.py WS=4
 tests/test_private_modes.py WE=1 WS=4
-tests/test_procinfo.py WS=6
 tests/test_program_name.py WS=7
 tests/test_project_persist.py WS=3
-tests/test_project_windows.py WE=1 WS=4
+tests/test_project_windows.py WE=1 WS=3
 tests/test_python_lsp.py WS=4
 tests/test_readonly_marker.py WS=3
 tests/test_run_ends.py WS=4
@@ -186,7 +183,7 @@ tests/test_run_kind.py WS=1
 tests/test_rust_dap.py WS=1
 tests/test_rust_lsp.py WS=2
 tests/test_save_identity.py WS=9
-tests/test_scala_dap.py WS=6
+tests/test_scala_dap.py WS=3
 tests/test_scala_lsp.py WS=1
 tests/test_scala_lsp_complete.py WS=1
 tests/test_screen_owner.py WS=2
@@ -194,7 +191,7 @@ tests/test_screen_owner_boxes.py WD=1 WS=4
 tests/test_screen_owner_callbacks.py WD=1 WS=2
 tests/test_scrollbar_glyphs.py WS=1
 tests/test_short_commands.py WE=2 WS=8
-tests/test_signal_save.py WE=1 WS=11
+tests/test_signal_save.py WE=1 WS=8
 tests/test_startplan.py WS=2
 tests/test_syntax_algol68.py WS=3
 tests/test_terminal_modes.py WS=2
@@ -204,7 +201,7 @@ tests/test_user_screen.py WS=3
 tests/test_utf8_border.py WS=5
 tests/test_wait_owner.py WD=4 WS=1
 tests/test_window_close_button.py WS=3
-tests/test_window_closed.py WD=2 WS=3
+tests/test_window_closed.py WD=2
 tests/test_window_menu.py WS=3
 tests/test_window_views.py WS=3
 tests/test_write_owner.py WS=6
@@ -212,7 +209,7 @@ tests/wayland/conftest.py WS=28
 tests/wayland/test_ai_resize.py WS=3
 tests/wayland/test_clipboard.py WS=13
 tests/wayland/test_debug_focus_trace.py WS=3
-tests/wayland/test_display_lost.py WD=1 WS=12
+tests/wayland/test_display_lost.py WD=1 WS=9
 tests/wayland/test_resize.py WS=4
 tests/wayland/test_resize_mouse.py WS=2
 tests/wayland/test_surface_bound.py WE=1 WS=6
@@ -237,13 +234,11 @@ tests/x11/test_debug_no_ctty.py WS=9
 tests/x11/test_debug_prefix_after_end.py WS=6
 tests/x11/test_debugger_chain_outcome.py WD=1 WS=4
 tests/x11/test_debugger_command_length.py WS=8
-tests/x11/test_debugger_ends.py WS=3
-tests/x11/test_display_lost.py WD=1 WS=15
+tests/x11/test_display_lost.py WD=1 WS=12
 tests/x11/test_empty_list_enter.py WS=1
 tests/x11/test_expose.py WS=2
 tests/x11/test_file_manager_close.py WS=1
 tests/x11/test_file_manager_folder.py WS=6
-tests/x11/test_font_query.py WS=3
 tests/x11/test_help_buffers.py WS=1
 tests/x11/test_help_paint.py WS=3
 tests/x11/test_hold_end.py WS=7
@@ -285,32 +280,24 @@ tests/x11/test_user_screen.py WS=12
 tests/x11/test_window_kind.py WS=7
 tests/x11/test_window_zoom_redraw.py WS=13
 tests/x11/test_write_owner.py WS=1
-# Rule WR, measured on the tree.
-tests/test_ai_contain_d185_hooks_more.py WR=1
-tests/test_ai_tool_children.py WR=1
-tests/test_child_ends.py WR=1
-tests/test_debugger_dies_with_editor.py WR=1
-tests/test_debugger_ends.py WR=1
-tests/test_debugger_integration.py WR=1
-tests/test_debugger_watchdog.py WR=2
-tests/test_describe_children.py WR=1
-tests/test_file_manager_copy.py WR=1
+# Rule WR, measured on the tree.  What stays, and why:
+#   tests/test_gui_owner.py: the stand-ins the owner's own tests wait on, which
+#     are the owner's subject and read nothing by design.
+#   tests/test_utf8_border.py: a raw pty of its own that the row reads in its
+#     loop (it starts the editor through the owner's Terminal and reads the
+#     master itself), so it has no session to hand the wait to.
+#   tests/wayland/ and tests/x11/: a GUI editor has no terminal for a wait to
+#     read, and registers no drain source, so a sleep in a wait there stalls
+#     no pty.  Each waits on a file, a pid, a process or a screenshot of its
+#     own; they move onto the owner's waits with the GUI sweep.
 tests/test_gui_owner.py WR=4
-tests/test_line_endings.py WR=1
-tests/test_procinfo.py WR=2
-tests/test_project_windows.py WR=1
-tests/test_scala_dap.py WR=1
-tests/test_signal_save.py WR=1
 tests/test_utf8_border.py WR=1
-tests/test_window_closed.py WR=1
 tests/wayland/conftest.py WR=2
-tests/wayland/test_display_lost.py WR=2
+tests/wayland/test_display_lost.py WR=1
 tests/x11/test_ai_options.py WR=1
 tests/x11/test_close_save_fails.py WR=1
-tests/x11/test_debugger_ends.py WR=1
-tests/x11/test_display_lost.py WR=2
+tests/x11/test_display_lost.py WR=1
 tests/x11/test_file_manager_folder.py WR=1
-tests/x11/test_font_query.py WR=1
 tests/x11/test_lsp_positions.py WR=1
 tests/x11/test_menu_run.py WR=1
 tests/x11/test_user_screen.py WR=1

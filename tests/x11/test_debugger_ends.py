@@ -12,7 +12,6 @@ the same result.  The Wayland twin runs the same body.
 """
 import os
 import signal
-import time
 
 import pytest
 from host_tools import needs
@@ -64,9 +63,8 @@ def test_the_editors_exit_ends_the_debugger_and_its_program(dbx_stub, xwpe):
     try:
         xwpe.proc.send_signal(signal.SIGTERM)
         xwpe.proc.wait(timeout=EXIT_DEADLINE_S)
-        deadline = time.time() + GONE_S
-        while time.time() < deadline and not _gone(pid):
-            time.sleep(0.1)
+        owner_api.holds_within(lambda: _gone(pid), "dbx to be gone", GONE_S,
+                               poll=0.1)
         assert _gone(pid), "dbx (pid %d) was left running" % pid
         with open(os.path.join(home, DBX_STUB_LOG)) as fh:
             log = fh.read()

@@ -442,6 +442,23 @@ def wait_screen(session, needle, tmo=12):
 TURN_S = 0.4
 
 
+def _rest_of_turn(session, started):
+    """Let what is left of a turn go by when the session's terminal can be
+    read no more.
+
+    A session whose terminal is closed (the editor ended, or closed its
+    side) answers a read at once, so a wait that only looks again would spin
+    for its whole length, looking hundreds of thousands of times.  The state
+    a row waits for (a file, a trace) can still come from elsewhere, so the
+    wait goes on, one turn at a time.  A session with no terminal of its own
+    (a stand-in that only keeps a clock) has no such end."""
+    if not getattr(session, "master_closed", False):
+        return
+    left = TURN_S - (time.time() - started)
+    if left > 0:
+        time.sleep(left)
+
+
 def wait_until(session, ready, tmo=12, what="the awaited state"):
     """Drain the editor, one turn of 0.4 s at a time, until ``ready()`` is
     true; False when ``tmo`` seconds (stretched by the wait scale) run out.
@@ -454,9 +471,12 @@ def wait_until(session, ready, tmo=12, what="the awaited state"):
     gui_owner.ROW_CLOCK.note_wait(what)
     while time.time() < end:
         gui_owner.ROW_CLOCK.check()
+        started = time.time()
         session._read_for(TURN_S, SETTLE_S * WAIT_SCALE)
+        gui_owner.read_waited_sources()
         if ready():
             return True
+        _rest_of_turn(session, started)
     return False
 
 
@@ -1091,6 +1111,10 @@ class WpeSession(procinfo.ChildAsker):
     credentials, settings and transcripts.  A test with a stub CLI never needs
     it."""
 
+    # Set once a read of the terminal found its end (the editor left, or
+    # closed its side); a wait then lets its turn go by (_rest_of_turn).
+    master_closed = False
+
     @staticmethod
     def _refuse_account_login(login_home):
         """Refuse to link a login file that is, by its realpath, in this
@@ -1209,7 +1233,8 @@ class WpeSession(procinfo.ChildAsker):
             self.master_fd, slave_fd, (cols, rows), stdin_fd=stdin_arg,
             extra_env=extra_env, inherit=inherit,
             label="%s %s" % (os.path.basename(workdir), filename),
-            on_output=self._take_output, expect_crash=expect_crash)
+            on_output=self._take_output, expect_crash=expect_crash,
+            read_in_waits=True)
         self.proc = self.owned.proc
         # The trace the editor was given (the row's, else the machine's);
         # None: there is no trace to read.
@@ -1274,6 +1299,7 @@ class WpeSession(procinfo.ChildAsker):
         a second is not missed between two looks on a slow machine."""
         deadline = time.time() + seconds
         last_output = None
+        self._answer_server_box()       # a box the owner's reads painted
         while time.time() < deadline:
             gui_owner.ROW_CLOCK.check()
             poll = DRAIN_POLL_S
@@ -1287,11 +1313,11 @@ class WpeSession(procinfo.ChildAsker):
                 try:
                     data = os.read(self.master_fd, 65536)
                 except OSError:
-                    break
+                    data = b""
                 if not data:
+                    self.master_closed = True
                     break
-                self.raw.extend(data)
-                self.stream.feed(data.decode("utf-8", "replace"))
+                self._take_output(data)
                 last_output = time.time()
                 self._answer_server_box()
 
@@ -1521,7 +1547,10 @@ class WpeSession(procinfo.ChildAsker):
                 raise gui_owner.OwnerTimeout(
                     "waited %.1f s (scale %.1f) for %s; the editor is still running"
                     % (tmo * WAIT_SCALE, WAIT_SCALE, what))
+            started = time.time()
             self._read_for(TURN_S, SETTLE_S * WAIT_SCALE)
+            gui_owner.read_waited_sources()
+            _rest_of_turn(self, started)
         return self.proc.returncode
 
     def process_report(self):

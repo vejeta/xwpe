@@ -521,10 +521,9 @@ def test_quit_with_a_refused_project_list_keeps_the_editor_and_the_text(tmp_path
         w.key(KEY_ALT_X, delay=2.0)         # the file takes the list now
         question = _screen_text(w)
         w.key('n', delay=2.0)
-        for _ in range(20):                 # the editor takes a moment to leave
-            if not w.alive():
-                break
-            time.sleep(0.5)
+        # the editor takes a moment to leave
+        gui_owner.holds_within(lambda: not w.alive(), "the editor to leave",
+                               10, poll=0.5)
         ended = not w.alive()
     assert 'Cannot write' in box and 'still in its window' in box, box
     assert 'NOT saved' not in box, box

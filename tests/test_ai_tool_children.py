@@ -29,7 +29,8 @@ import time
 import pytest
 import gui_owner
 import program_gate
-from wpe_driver import WpeSession, ALT, WAIT_SCALE, WPE_BIN, assistant_build, wait_screen, wait_until
+from wpe_driver import (WpeSession, ALT, WAIT_SCALE, WPE_BIN, assistant_build,
+                        wait_screen, wait_trace, wait_until)
 
 pytestmark = pytest.mark.skipif(not assistant_build(),
                                 reason="wpe built without --enable-ai")
@@ -44,8 +45,13 @@ TIMEOUT_RESULT = "TOOL ERROR: timed out after %d s" % TOOL_TIMEOUT_S
 # The trace line of the pane's "timed out" report: the pane itself is halved
 # by the end-of-run review and wraps the line, the trace does not.
 TIMED_OUT_TRACE = "agent tool timed out:"
-START_LIMIT_S = 8 * WAIT_SCALE
-GONE_LIMIT_S = CHILD_GRACE_S + 3 * WAIT_SCALE
+# Seconds on an idle machine: the owner's waits stretch what they are handed.
+START_LIMIT_S = 8
+GONE_LIMIT_S = CHILD_GRACE_S + 3
+# The latest a child may be gone after its end began: the product's grace as
+# it is, and only the slack stretched.  The owner's wait stretches the sum, so
+# _gone_within holds the product's grace to this itself.
+GONE_LATEST_S = CHILD_GRACE_S + 3 * WAIT_SCALE
 
 
 # ---------------------------------------------------------------- helpers --
@@ -55,21 +61,16 @@ def _trace(path):
 
 
 def _wait_trace(s, path, needle, limit):
-    end = time.time() + limit
-    while time.time() < end:
-        if needle in _trace(path):
-            return True
-        s._drain(0.1)
-    return needle in _trace(path)
+    """True once the trace at @path holds @needle; @limit is the seconds the
+    wait takes on an idle machine, which the owner stretches."""
+    return wait_trace(s, str(path), needle, limit)
 
 
 def _wait_file(s, path, limit):
-    end = time.time() + limit
-    while time.time() < end:
-        if path.exists() and path.read_text().strip():
-            return True
-        s._drain(0.1)
-    return False
+    """True once the file at @path holds text; @limit as for _wait_trace."""
+    def holds_text():
+        return path.exists() and bool(path.read_text().strip())
+    return wait_until(s, holds_text, limit, what="%s to hold text" % path.name)
 
 
 def _pids_from(path):
@@ -110,15 +111,17 @@ def _group_alive(pgid):
 
 
 def _gone_within(s, pid, limit):
-    end = time.time() + limit
-    while time.time() < end:
-        if not _alive(pid) and not _group_alive(pid):
-            return True
-        if s is not None:
-            s._drain(0.1)
-        else:
-            time.sleep(0.1)
-    return not _alive(pid) and not _group_alive(pid)
+    """True when the process @pid and its group are gone within @limit seconds
+    (what the wait takes on an idle machine, stretched once by the owner).  A
+    limit that holds the product's grace is also held to GONE_LATEST_S, so a
+    child that outlives its grace by the scale does not pass."""
+    started = time.monotonic()
+    gone = gui_owner.holds_within(
+        lambda: not _alive(pid) and not _group_alive(pid),
+        "process %d and its group to be gone" % pid, limit, poll=0.1)
+    if limit != GONE_LIMIT_S:
+        return gone
+    return gone and time.monotonic() - started <= GONE_LATEST_S
 
 
 def _end_group(pgid):
@@ -282,7 +285,7 @@ def test_a_tool_command_that_floods_its_output_does_not_hold_the_editor(tmp_path
         started = _wait_trace(s, trace, "agent auto-approve yes", START_LIMIT_S)
         served = started and _flood_menu_before_end(s, trace)
         s.key(ESC, delay=0.4)                          # closes the menu, not the run
-        ended = _wait_trace(s, trace, "agent tool done", FLOOD_S + 6 * WAIT_SCALE)
+        ended = _wait_trace(s, trace, "agent tool done", FLOOD_S + 6)
         txt = _trace(trace)
     assert started, "the command never ran:\n" + txt
     assert served, "the menu waited for the flood to end:\n" + txt
@@ -296,8 +299,8 @@ def test_a_tool_command_that_floods_its_output_does_not_hold_the_editor(tmp_path
 
 # ------------------------------------------------- the command-line backend --
 
-# How long the row waits for the CLI's answer, stretched with the scale.
-CLI_ANSWER_LIMIT_S = 12 * WAIT_SCALE
+# How long the row waits for the CLI's answer on an idle machine.
+CLI_ANSWER_LIMIT_S = 12
 # The instructions file, near the 65536 bytes the prompt may carry of it, so
 # with the rest of the prompt more than a pipe holds (64 KiB on Linux).
 PROMPT_FILE_BYTES = 65000

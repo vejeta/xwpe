@@ -21,6 +21,7 @@ import time
 
 import pytest
 
+import gui_owner
 import procinfo
 import program_gate
 from wpe_driver import ALT, WpeSession, WAIT_SCALE
@@ -66,10 +67,9 @@ def _gone(pid):
 
 
 def _wait_gone(pid, seconds=GONE_S):
-    deadline = time.time() + seconds * WAIT_SCALE
-    while time.time() < deadline and not _gone(pid):
-        time.sleep(0.1)
-    return _gone(pid)
+    return gui_owner.holds_within(lambda: _gone(pid),
+                                  "process %d to be gone" % pid, seconds,
+                                  poll=0.1)
 
 
 def _end_if_left(pid):

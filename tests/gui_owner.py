@@ -465,9 +465,106 @@ def wait_for(event_fn, what, timeout, poll=DEFAULT_POLL_S, state_fn=None):
             return value
         if time.monotonic() - start >= deadline_s:
             break
-        time.sleep(poll)
+        _pass_turn(poll)
     state = state_fn() if state_fn is not None else repr(value)
     raise OwnerTimeout(_timeout_message(deadline_s, scale, what, state))
+
+
+def holds_within(event_fn, what, timeout, poll=DEFAULT_POLL_S):
+    """True once event_fn is true, False when timeout * scale run out.
+
+    For a row that goes on to assert the state itself (with its own message)
+    and does not want a timeout to raise first.  It waits as wait_for does,
+    so the terminals that asked to be read are read meanwhile."""
+    try:
+        wait_for(event_fn, what, timeout, poll=poll)
+    except OwnerTimeout:
+        return False
+    return True
+
+
+def _waited_processes():
+    """The owned processes whose terminals are read while a row waits: those
+    that asked for it (Terminal.start read_in_waits) and have not ended.
+
+    The owner is read, never made: a wait in a row that owns nothing has
+    nothing to read."""
+    if _CURRENT is None:
+        return []
+    return [owned for owned in _CURRENT.ledger.entries()
+            if owned.read_in_waits and not owned.ended]
+
+
+def _pass_turn(seconds):
+    """Let @seconds go by in a wait, reading the terminals that asked to be
+    read (see _waited_processes).
+
+    With none, a sleep, as a wait for a process that has no terminal.  With
+    some, it does what the end's wait does (_wait_ended_reading): read what
+    is ready from each, then one select over all their descriptors for what
+    is left of @seconds, so an editor that writes more than a terminal holds
+    is never blocked in its own write while the row waits for the line it
+    writes after.  A row that runs out of its budget while reading is cut at
+    the wait's next ROW_CLOCK.check, never inside the read."""
+    processes = _waited_processes()
+    if not processes:
+        time.sleep(seconds)
+        return
+    deadline = time.monotonic() + seconds
+    while True:
+        for owned in processes:
+            owned._read_waited(deadline)
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return
+        fds = [fd for owned in processes for fd in owned._waited_fds()]
+        if not fds:
+            time.sleep(left)
+            return
+        try:
+            select.select(fds, [], [], left)
+        except (OSError, ValueError):
+            pass        # a closed descriptor: the next read drops its source
+
+
+# TIOCGPTN on Linux: the number of the pty a master descriptor holds.  Every
+# pty master is /dev/ptmx to fstat, so two masters differ only by this number.
+PTY_NUMBER_IOCTL = 0x80045430
+
+
+def descriptor_identity(fd):
+    """What the descriptor number @fd names now: (device, inode, rdev, pty
+    number or None), or None when it is not open.
+
+    A drain source is kept by number.  A row that closes an editor's terminal
+    itself leaves the number in the owner's list, and the next descriptor the
+    row opens may take it; comparing this identity with the one taken when the
+    source was added tells the two apart, so the owner never reads another
+    pipe into an editor's screen.  Two terminals that are the same pty number
+    in turn (the first closed, a second opened at once with the same number)
+    are not told apart; no row does that."""
+    try:
+        info = os.fstat(fd)
+    except OSError:
+        return None
+    try:
+        raw = fcntl.ioctl(fd, PTY_NUMBER_IOCTL, b"\0" * 4)
+        number = struct.unpack("I", raw)[0]
+    except OSError:
+        number = None
+    return (info.st_dev, info.st_ino, info.st_rdev, number)
+
+
+def read_waited_sources():
+    """Read once, with no wait, what the terminals that asked to be read hold.
+
+    A driver's own wait (wpe_driver.wait_until, ended_within) calls it after
+    reading its own session, so a row with two editors that waits on one
+    does not leave the other blocked in a write.  The look is bounded by
+    TERMINAL_DRAIN_POLL_S, so a flood cannot hold the wait."""
+    deadline = time.monotonic() + TERMINAL_DRAIN_POLL_S
+    for owned in _waited_processes():
+        owned._read_waited(deadline)
 
 
 def read_trace(path):
@@ -533,7 +630,7 @@ def _trace_lines(path):
     return trace_text(path).splitlines()
 
 
-def trace_order(path, first, then, tmo, count=1, pump=None):
+def trace_order(path, first, then, tmo, count=1):
     """Prove from the editor's trace that @first happened at least @count
     times before the first line holding @then.
 
@@ -542,12 +639,10 @@ def trace_order(path, first, then, tmo, count=1, pump=None):
     ordered record, so the order is read from it.  Waits, stretched by the
     wait scale, until a line holding @then is in the trace; then raises
     AssertionError, naming the positions of both, unless @count lines holding
-    @first come before it.  @pump, when given, is called on every look (a
-    terminal row hands its drain, so the editor's output is read meanwhile).
+    @first come before it.  The wait reads the terminals that asked to be
+    read (Terminal.start read_in_waits), so a terminal row hands nothing.
     Returns the line numbers (0-based) of the @first lines before @then."""
     def then_is_there():
-        if pump is not None:
-            pump()
         return any(then in line for line in _trace_lines(path))
 
     wait_for(then_is_there, "%r in the trace %s" % (then, path), tmo,
@@ -2669,6 +2764,10 @@ class OwnedProcess:
         # master side of the terminal an editor runs on first (Terminal.start).
         # The callback gets every chunk, so no byte is thrown away.
         self.drain_sources = []
+        # True for a terminal whose driver asked (Terminal.start) to have its
+        # sources read while a row waits through the owner, not only while
+        # the process ends.
+        self.read_in_waits = False
         self.tree = Tree(self.pid, label)
         self.display_loss_expected = False
         # A display service whose exit the display cycle judges (see
@@ -2810,8 +2909,13 @@ class OwnedProcess:
 
     def add_drain_source(self, fd, on_output=None):
         """Have fd read, and each chunk handed to on_output (when given),
-        while the process is ended."""
-        self.drain_sources.append([fd, on_output])
+        while the process is ended and while a row waits (read_in_waits).
+
+        The source is the descriptor as it is now (descriptor_identity): a
+        row that closes the editor's terminal itself, and then opens
+        another descriptor that gets the same number, is not read as if it
+        were the editor's terminal."""
+        self.drain_sources.append([fd, on_output, descriptor_identity(fd)])
 
     def _hand_over(self, source, data):
         """Give a chunk to the source's callback.  A callback that raises is
@@ -2838,6 +2942,8 @@ class OwnedProcess:
             left = deadline - time.monotonic()
             if left <= 0:
                 return True
+            if descriptor_identity(source[0]) != source[2]:
+                return False        # closed, or the number is another one's now
             try:
                 ready = select.select([source[0]], [], [],
                                       left if to_end else 0)[0]
@@ -2864,6 +2970,23 @@ class OwnedProcess:
         self.drain_sources = [
             source for source in self.drain_sources
             if self._drain_source(source, deadline, to_end)]
+
+    def _read_waited(self, deadline):
+        """Read what the sources that have a sink hold, until the deadline.
+
+        The reading of a wait the row passes through the owner (_pass_turn,
+        read_waited_sources): a source with no sink is left alone, because
+        its bytes would be thrown away.  A source that cannot be read any
+        more is dropped, as _drain_terminal drops it."""
+        self.drain_sources = [
+            source for source in self.drain_sources
+            if source[1] is None or self._drain_source(source, deadline)]
+
+    def _waited_fds(self):
+        """The descriptors a wait reads for this process: its sources that
+        have a sink."""
+        return [source[0] for source in self.drain_sources
+                if source[1] is not None]
 
     def _drain_last(self):
         """Read each source once more, now that the process has ended.
@@ -3869,9 +3992,16 @@ class Terminal:
               size=(COLS, ROWS), stdin_fd=None, extra_env=None, inherit=(),
               label="", request=None, daemons=None, log_dir=None,
               pass_fds=(), on_output=None, extra_drains=(),
-              expect_crash=None):
+              expect_crash=None, read_in_waits=False):
         """Start the editor on the pty (master_fd, slave_fd) and return the
         owned process; its .proc is the Popen a driver exposes.
+
+        read_in_waits makes every wait the row passes through the owner
+        (wait_for, a driver's wait_until) read the sources that have a sink,
+        as a user's terminal is always read: an editor that writes more than
+        a terminal holds is not left blocked in its own write while the row
+        sleeps.  It needs on_output, because a source with no sink would have
+        its bytes thrown away.
 
         expect_crash (a signal) declares that the row makes the editor die
         of it: the editor is started with no core file allowed (the machine
@@ -3896,6 +4026,9 @@ class Terminal:
         debugger, a shell, a terminal window) can reach the user's session.
         A row that needs one more variable of the machine names it in
         inherit."""
+        if read_in_waits and on_output is None:
+            raise OwnerRefused("a terminal read in waits needs on_output: "
+                               "its bytes would be thrown away")
         log_dir = log_dir or home
         edtmp = owner.editor_tmp()
         env = _terminal_editor_env(owner, home, log_dir, extra_env, inherit,
@@ -3915,6 +4048,7 @@ class Terminal:
         owned.add_drain_source(master_fd, on_output)
         for fd, callback in extra_drains:
             owned.add_drain_source(fd, callback)
+        owned.read_in_waits = read_in_waits
         return owned
 
     @staticmethod

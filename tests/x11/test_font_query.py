@@ -8,7 +8,6 @@ children's owner with a deadline, and the editor falls back to "monospace".
 import os
 import stat
 import sys
-import time
 
 import pytest
 
@@ -66,9 +65,8 @@ def test_the_window_opens_while_the_font_setting_does_not_answer(
     assert _find_xwpe_window(timeout=WINDOW_S) is not None
     assert pid_file.exists(), "the editor never asked the desktop for its font"
     pid = int(pid_file.read_text().strip())
-    deadline = time.time() + GONE_S
-    while time.time() < deadline and _pid_alive(pid):
-        time.sleep(0.2)
+    owner_api.holds_within(lambda: not _pid_alive(pid),
+                           "the font query to be gone", GONE_S, poll=0.2)
     assert not _pid_alive(pid), \
         "the font query (pid %d) was left running: %s" % (pid, _state(pid))
     assert xwpe.proc.poll() is None, "xwpe died"

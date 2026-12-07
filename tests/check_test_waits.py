@@ -20,9 +20,13 @@ suffix), and no deadline written as time.time() + tmo (with or without a
 factor).  A file asks wpe_driver.wait_screen, or takes its deadline from
 wpe_driver.wait_deadline.
 
-Rule WC: no call of wait_screen passes a time that is already stretched (an
-argument that names WAIT_SCALE or calls scaled()): the owner stretches it,
-so the wait would last the scale twice.
+Rule WC: no call of one of the owner's waits (OWNER_WAITS: wait_screen,
+wait_until, wait_for, holds_within, wait_trace, wait_box_keys, trace_order,
+ended_within) passes a time that is already stretched (an argument that names
+WAIT_SCALE or calls scaled(), or a name defined so, in the file or imported from
+a file of the tree): the owner stretches it, so the wait would last the scale
+twice.  A helper whose parameter reaches one of those waits is followed, so a
+stretched time handed to the helper is named at the call of the helper.
 
 Rule WP: the C side has one reader of the scale in the product and one in
 the tests.  we_dap_sync.c stretches a wait for an adapter's answer and
@@ -182,7 +186,23 @@ C_COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 SCALING_CALLS = ("scaled", "wait_scale")
 WAIT_SCREEN = "wait_screen"
 # The owner's waits: each stretches the time it is given.
-OWNER_WAITS = (WAIT_SCREEN, "wait_until", "wait_deadline")
+# {name: (parameters in call order, the ones that are the time)}.
+OWNER_WAIT_TIMES = {
+    WAIT_SCREEN: (["session", "needle", "tmo"], {"tmo"}),
+    "wait_until": (["session", "ready", "tmo", "what"], {"tmo"}),
+    "wait_deadline": (["tmo"], {"tmo"}),
+    "wait_for": (["event_fn", "what", "timeout"], {"timeout"}),
+    "holds_within": (["event_fn", "what", "timeout"], {"timeout"}),
+    "wait_trace": (["session", "path", "needle", "tmo"], {"tmo"}),
+    "wait_box_keys": (["session", "path", "line", "tmo"], {"tmo"}),
+    "trace_order": (["path", "first", "then", "tmo"], {"tmo"}),
+    "ended_within": (["tmo"], {"tmo"}),
+}
+OWNER_WAITS = tuple(OWNER_WAIT_TIMES)
+# A method of this name is the standard library's (Popen.wait(timeout=...),
+# Event.wait), which takes real seconds, so a call of it is never followed as a
+# helper even when a class of the tree has a method of the same name.
+NOT_WAIT_HELPERS = ("wait",)
 # wait_screen, _wait_screen and the "_text" copy of it; a name that merely
 # starts with it (a wait for the screen to go quiet) is another wait.
 WAIT_SCREEN_DEF = re.compile(r"^_?wait_screen(_text)?$")
@@ -238,6 +258,63 @@ CANARIES = {
                                    'wait_screen(s, "x", LIMIT_S)\n', RULE_DOUBLE),
     "double_deadline.py": ('A_S = scaled(2)\n'
                            'end = wait_deadline(A_S)\n', RULE_DOUBLE),
+    # The other owner waits, the way each takes its time.
+    "double_wait_for.py": ('LIMIT_S = 10 * WAIT_SCALE\n'
+                           'wait_for(event, "x", LIMIT_S)\n', RULE_DOUBLE),
+    "double_holds_within.py": ('from gui_owner import holds_within, scaled\n'
+                               'holds_within(event, "x", timeout=scaled(10))\n',
+                               RULE_DOUBLE),
+    "double_wait_trace.py": ('wait_trace(s, path, "x", tmo=3 * WAIT_SCALE)\n',
+                             RULE_DOUBLE),
+    "double_wait_box_keys.py": ('B_S = 2 * WAIT_SCALE\n'
+                                'wait_box_keys(s, path, line, B_S)\n', RULE_DOUBLE),
+    "double_trace_order.py": ('trace_order(path, "a", "b", 5 * WAIT_SCALE)\n',
+                              RULE_DOUBLE),
+    "double_ended_within.py": ('s.ended_within(6 * WAIT_SCALE)\n', RULE_DOUBLE),
+    # A helper that hands its parameter to an owner wait: the call of the
+    # helper is named, also through a helper of a helper.
+    "double_helper.py": ('G_S = 10 * WAIT_SCALE\n'
+                         'def gone_canary(pid, limit):\n'
+                         '    return holds_within(lambda: pid, "x", limit)\n'
+                         'def gone_canary_twice(pid, limit):\n'
+                         '    return gone_canary(pid, limit)\n'
+                         'def row():\n'
+                         '    gone_canary_twice(1, G_S)\n', RULE_DOUBLE),
+    # A helper another file of the tree defines.
+    "double_helper_defs.py": ('def far_canary(pid, limit):\n'
+                              '    return holds_within(lambda: pid, "x", limit)\n',
+                              None),
+    "double_helper_use.py": ('from double_helper_defs import far_canary\n'
+                             'FAR_S = 5 * WAIT_SCALE\n'
+                             'far_canary(1, FAR_S)\n', RULE_DOUBLE),
+    # A constant another file of the tree defines as stretched.
+    "double_const_defs.py": ('CROSS_S = 10 * WAIT_SCALE\n', None),
+    "double_const_use.py": ('from double_const_defs import CROSS_S\n'
+                            'wait_for(event, "x", CROSS_S)\n', RULE_DOUBLE),
+    # Clean: a stretched time handed to a helper that does not pass it to a
+    # wait, a method named wait (the standard library's takes real seconds),
+    # and unstretched seconds handed to the owner and to a helper.
+    "clean_stretched_helper.py": ('S_S = 3 * WAIT_SCALE\n'
+                                  'def plain_canary(pid, limit):\n'
+                                  '    return limit + pid\n'
+                                  'plain_canary(1, S_S)\n', None),
+    "clean_popen_wait.py": ('class Gate:\n'
+                            '    def wait(self, timeout):\n'
+                            '        return wait_for(f, "x", timeout)\n'
+                            'def row(proc):\n'
+                            '    proc.wait(timeout=2 * WAIT_SCALE)\n', None),
+    "clean_unstretched.py": ('def unit_canary(pid, limit):\n'
+                             '    return holds_within(f, "x", limit)\n'
+                             'unit_canary(1, 10)\n'
+                             'wait_for(f, "x", 5)\n', None),
+    # Clean: a helper of the file's own that waits on a clock of its own is
+    # no helper, whatever a helper of the same name in another file does.
+    "clean_own_loop_defs.py": ('def shared_canary(s, limit):\n'
+                               '    return holds_within(f, "x", limit)\n', None),
+    "clean_own_loop_use.py": ('LIM_S = 8 * WAIT_SCALE\n'
+                              'def shared_canary(s, limit):\n'
+                              '    return limit > 0\n'
+                              'shared_canary(s, LIM_S)\n', None),
     "clock_alias.py": ('from time import monotonic as m\n'
                        'x = m()\n', RULE_CLOCK),
     "clock_module_alias.py": ('import time as t\n'
@@ -794,16 +871,17 @@ def _is_scaling(node, stretched, aliases):
     return isinstance(node, ast.Call) and _called_name(node) in calls
 
 
-def _stretched_names(tree, aliases):
+def _stretched_names(tree, aliases, imported=frozenset()):
     """The names the file gives a time it has already multiplied by the
-    scale (`LIMIT_S = 10 * WAIT_SCALE`, and a name built from one): handing
-    one to the owner stretches it twice."""
+    scale (`LIMIT_S = 10 * WAIT_SCALE`, and a name built from one, and the
+    @imported names that another file of the tree defines so): handing one to
+    the owner stretches it twice."""
     assigned = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and len(node.targets) == 1 \
                 and isinstance(node.targets[0], ast.Name):
             assigned[node.targets[0].id] = node.value
-    stretched = set()
+    stretched = set(imported)
     grew = True
     while grew:
         grew = False
@@ -815,13 +893,114 @@ def _stretched_names(tree, aliases):
     return stretched
 
 
-def _passes_stretched_time(node, stretched, aliases):
-    """True for a call of the owner's wait with a stretched time in its
-    arguments."""
-    if not isinstance(node, ast.Call) or _called_name(node) not in OWNER_WAITS:
+def _own_params(func):
+    """The names of the parameters of @func in call order, without self and
+    cls."""
+    names = [a.arg for a in func.args.posonlyargs + func.args.args]
+    return [n for n in names if n not in ("self", "cls")]
+
+
+def _stretched_arguments(node, spec):
+    """The argument expressions of the call @node that land in a time
+    parameter of @spec, (parameters in call order, time parameters)."""
+    params, times = spec
+    args = [arg for i, arg in enumerate(node.args)
+            if i < len(params) and params[i] in times]
+    return args + [kw.value for kw in node.keywords if kw.arg in times]
+
+
+def _forwarded_params(func, table):
+    """The parameters of @func that appear in the time argument of a call, in
+    @func, of a name of @table: where a time handed to @func ends up."""
+    reaching = set()
+    params = set(_own_params(func)) | {a.arg for a in func.args.kwonlyargs}
+    for node in ast.walk(func):
+        if isinstance(node, ast.Call) and _called_name(node) in table:
+            for arg in _stretched_arguments(node, table[_called_name(node)]):
+                reaching |= _names_in(arg) & params
+    return reaching
+
+
+def wait_helper_index(files):
+    """{name: (parameters in call order, time parameters)}: OWNER_WAITS, and
+    every function of {rel: _Facts} that passes one of its parameters on as
+    the time of one of those, or of another such function, to a fixed point.
+    Calls are matched by name, as the rest of the scan does."""
+    table = dict(OWNER_WAIT_TIMES)
+    changed = True
+    while changed:
+        changed = False
+        for facts in files.values():
+            for func in ast.walk(facts.tree):
+                if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                        or func.name in OWNER_WAIT_TIMES \
+                        or func.name in NOT_WAIT_HELPERS \
+                        or func.name.startswith("test_"):
+                    continue
+                reaching = _forwarded_params(func, table)
+                known = table.get(func.name)
+                if reaching and (known is None or not reaching <= known[1]):
+                    merged = reaching | (known[1] if known else set())
+                    table[func.name] = (_own_params(func), merged)
+                    changed = True
+    return table
+
+
+def file_wait_helpers(facts, table):
+    """@table (wait_helper_index) as @facts reads it: a function the file
+    defines itself is read by its own body, so another file's helper of the
+    same name does not stand in for it, and a local one that has a loop of its
+    own (its time is a clock, not a parameter handed on) is no helper."""
+    local = dict(table)
+    funcs = [f for f in ast.walk(facts.tree)
+             if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+             and f.name not in OWNER_WAIT_TIMES and f.name not in NOT_WAIT_HELPERS]
+    for func in funcs:
+        local.pop(func.name, None)
+    for _ in range(2):
+        for func in funcs:
+            reaching = _forwarded_params(func, local)
+            if reaching:
+                local[func.name] = (_own_params(func), reaching)
+    return local
+
+
+def _passes_stretched_time(node, stretched, aliases, helpers=None):
+    """True for a call of one of OWNER_WAITS, or of a helper (@helpers,
+    wait_helper_index), with a stretched time in the argument that is its
+    time."""
+    if not isinstance(node, ast.Call):
         return False
-    args = list(node.args) + [kw.value for kw in node.keywords]
-    return any(_is_scaling(sub, stretched, aliases) for arg in args for sub in ast.walk(arg))
+    spec = (helpers or OWNER_WAIT_TIMES).get(_called_name(node))
+    if spec is None:
+        return False
+    return any(_is_scaling(sub, stretched, aliases)
+               for arg in _stretched_arguments(node, spec) for sub in ast.walk(arg))
+
+
+def stretched_index(files):
+    """{rel: names of the file that hold a time already stretched by the
+    scale} for {rel: _Facts}, a name another file imports included."""
+    by_stem = {}
+    for rel in files:
+        by_stem.setdefault(_file_stem(rel), []).append(rel)
+    index = {rel: set() for rel in files}
+    changed = True
+    while changed:
+        changed = False
+        for rel, facts in files.items():
+            imported = set()
+            for node in ast.walk(facts.tree):
+                if isinstance(node, ast.ImportFrom):
+                    stem = (node.module or "").split(".")[-1]
+                    for alias in node.names:
+                        if any(alias.name in index[r] for r in by_stem.get(stem, ())):
+                            imported.add(alias.asname or alias.name)
+            have = _stretched_names(facts.tree, _import_aliases(facts.tree), imported)
+            if not have <= index[rel]:
+                index[rel] |= have
+                changed = True
+    return index
 
 
 def _time_aliases(tree):
@@ -1618,14 +1797,19 @@ def _extra_offences(tree, rel, found, durations, helpers=((), {})):
             found[RULE_DURATION].append(line)
 
 
-def offences(source, rel, name="<source>", tree_helpers=None, box_index=None):
+def offences(source, rel, name="<source>", tree_helpers=None, box_index=None,
+             wait_index=None):
     """{rule: [line, ...]} for the Python @source of the file @rel.
 
-    @tree_helpers is helper_index's answer for the whole tree and @box_index
-    _box_index's; without them the file is read alone, so only its own delay
-    helpers, constants and key functions are known."""
+    @tree_helpers is helper_index's answer for the whole tree, @box_index
+    _box_index's and @wait_index the pair (wait_helper_index's, the file's
+    stretched_index entry); without them the file is read alone, so only its
+    own delay helpers, constants, key functions and wait helpers are known."""
     facts = _parse_facts(source, rel, name)
     tree = facts.tree
+    if wait_index is None:
+        wait_index = (wait_helper_index({rel: facts}),
+                      stretched_index({rel: facts})[rel])
     if tree_helpers is None:
         tree_helpers = helper_index({rel: facts})
     if box_index is None:
@@ -1638,7 +1822,9 @@ def offences(source, rel, name="<source>", tree_helpers=None, box_index=None):
         found[RULE_BOX_KEYS].extend(
             _box_key_sites(facts, *box_index, tree_helpers[1]))
     aliases = _import_aliases(tree)
-    stretched = _stretched_names(tree, aliases)
+    wait_helpers, stretched = wait_index
+    wait_helpers = file_wait_helpers(facts, wait_helpers)
+    stretched = stretched | _stretched_names(tree, aliases)
     owns_scale = rel == SCALE_OWNER
     owns_wait = rel in (SCALE_OWNER, WAIT_OWNER)
     for node in ast.walk(tree):
@@ -1649,7 +1835,7 @@ def offences(source, rel, name="<source>", tree_helpers=None, box_index=None):
             found[RULE_READ].append(line)
         if not owns_wait and (_is_wait_screen_def(node) or _is_own_deadline(node)):
             found[RULE_LOOP].append(line)
-        if _passes_stretched_time(node, stretched, aliases):
+        if _passes_stretched_time(node, stretched, aliases, wait_helpers):
             found[RULE_DOUBLE].append(line)
     return found
 
@@ -1728,8 +1914,11 @@ def scan(root):
     files = {rel: _parse_facts(text, rel, rel) for rel, text in sources.items()}
     tree_helpers = helper_index(files)
     box_index = _box_index(files, tree_helpers[1])
+    wait_helpers = wait_helper_index(files)
+    stretched = stretched_index(files)
     for rel, text in sorted(sources.items()):
-        hits = offences(text, rel, rel, tree_helpers, box_index)
+        hits = offences(text, rel, rel, tree_helpers, box_index,
+                        (wait_helpers, stretched[rel]))
         for rule, lines in hits.items():
             if lines:
                 found[(rel, rule)] = sorted(set(lines))

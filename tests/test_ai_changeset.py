@@ -21,7 +21,7 @@ from host_tools import needs
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, pane_text_with_history, \
     pty_holds, wait_box_keys, wait_screen, wait_trace, wait_until, \
     without_own_paths
-from gui_owner import REVIEW_SETTLED, trace_text
+from gui_owner import REVIEW_SETTLED, OwnerTimeout, trace_text, wait_for
 from mode_premise import special_bits_settable, workdir_in_my_group
 from seen_premise import reports_birth_time
 from seen_reuse import fs_type, make_folder_with_number
@@ -1779,18 +1779,18 @@ def _full_pty_repo(tmp_path):
     return names, "@@TURN@@".join(turns + ["DONE changed the files"])
 
 
-# @scenario SC-harness-trace-wait-W1
-def test_a_wait_for_the_review_reads_the_terminal_the_review_fills(tmp_path):
-    """The row waits for `changeset n=` while the review writes more than a
-    pty holds, and the editor reaches that line.
+def _full_pty_review(tmp_path, wait):
+    """Run a review that writes more than a pty holds, and wait for its
+    `changeset n=` line with @wait(session, trace).
 
     The Enter is sent with no read after it, so the editor writes the review
     into a terminal nobody reads.  A wait that only sleeps leaves the editor
     blocked in its own write, before the line it waits for; a wait that reads,
-    as a user's terminal does, lets it go on.  The row measures what its own
-    pty holds and what the review wrote, and skips when the review did not
-    write enough to prove it (it fails instead when the gate sets
-    XWPE_TEST_REQUIRE_PREMISE=1)."""
+    as a user's terminal does, lets it go on.  @wait returns when the line is
+    there and may raise an OwnerTimeout when it is not; the session then reads
+    to the line anyway, so what the review wrote is measured whatever the wait
+    did.  Returns (the OwnerTimeout or None, the bytes the review wrote after
+    the Enter, the bytes the pty holds, the trace's path)."""
     held = pty_holds()
     names, reply = _full_pty_repo(tmp_path)
     trace = tmp_path.parent / (tmp_path.name + ".trace")
@@ -1805,15 +1805,67 @@ def test_a_wait_for_the_review_reads_the_terminal_the_review_fills(tmp_path):
         s.key("change the files")
         s.burst("\r", delay=0)               # no read after the Enter
         before = len(s.raw)
-        reached = wait_trace(s, trace, "changeset n=", FULL_PTY_WAIT_S)
+        error = None
+        try:
+            wait(s, trace)
+        except OwnerTimeout as timeout:
+            error = timeout
         _read_until_reached(s, trace)
         grown = len(s.raw) - before
+    return error, grown, held, trace
+
+
+def _require_the_pty_premise(grown, held):
+    """Skip, or fail when the gate sets XWPE_TEST_REQUIRE_PREMISE=1, when the
+    review wrote less than PTY_HOLD_MARGIN times what the pty holds: such a
+    run never filled the pty and proves nothing."""
     if grown < PTY_HOLD_MARGIN * held:
         unmet = ("premise not met: the review wrote %d bytes, the pty "
                  "holds %d" % (grown, held))
         if os.environ.get(PREMISE_REQUIRED_VAR) == "1":
             pytest.fail(unmet, pytrace=False)
         pytest.skip(unmet)
-    assert reached, \
+
+
+def _wait_for_the_review_with_wait_trace(s, trace):
+    """The trace wait of a driver's wait_until: it reads the session itself."""
+    if not wait_trace(s, trace, "changeset n=", FULL_PTY_WAIT_S):
+        raise OwnerTimeout("the trace wait never reached the review")
+
+
+def _wait_for_the_review_with_the_owner(s, trace):
+    """The owner's wait (wait_for), which a row with no session to hand it
+    uses: it reads the terminals that asked to be read."""
+    wait_for(lambda: "changeset n=" in trace_text(trace),
+             "`changeset n=` in the trace", FULL_PTY_WAIT_S)
+
+
+# @scenario SC-harness-trace-wait-W1
+def test_a_wait_for_the_review_reads_the_terminal_the_review_fills(tmp_path):
+    """The row waits for `changeset n=` while the review writes more than a
+    pty holds, and the editor reaches that line.  The row measures what its
+    own pty holds and what the review wrote, and skips when the review did
+    not write enough to prove it (it fails instead when the gate sets
+    XWPE_TEST_REQUIRE_PREMISE=1)."""
+    error, grown, held, trace = _full_pty_review(
+        tmp_path, _wait_for_the_review_with_wait_trace)
+    _require_the_pty_premise(grown, held)
+    assert error is None, \
         "the wait never reached the review (wrote %d bytes, the pty holds %d):\n%s" \
         % (grown, held, _trace_text(trace)[-500:])
+
+
+# @scenario SC-harness-trace-wait-W3
+def test_the_owners_wait_reads_the_terminal_the_review_fills(tmp_path):
+    """The same review, waited for with `gui_owner.wait_for`: the owner reads
+    the editor's terminal while it waits, so the editor is not left blocked
+    in its write.  Red (an OwnerTimeout) when the owner's turn only sleeps
+    (M2, M3), with the premise met."""
+    error, grown, held, trace = _full_pty_review(
+        tmp_path, _wait_for_the_review_with_the_owner)
+    _require_the_pty_premise(grown, held)
+    if error is not None:
+        raise AssertionError(
+            "the owner's wait never reached the review (wrote %d bytes, the "
+            "pty holds %d): %s\n%s" % (grown, held, error,
+                                       _trace_text(trace)[-500:])) from error

@@ -20,6 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+import gui_owner  # noqa: E402
 from build_config import requires  # noqa: E402
 from edit_model.oracle import (BACKSPACE, CTRL_DEL, DELETE, DOWN, ENTER, ESC, HOME,
                                INSERT, SHIFT_INS, SHIFT_RIGHT, TAB, EditSession,
@@ -107,11 +108,11 @@ def test_the_assistant_line_goes_when_the_reply_lands(tmp_path):
         s.send(list("do it"))
         s.send([ENTER])
         s.send(["Q"])
-        deadline = time.monotonic() + 20
-        while not any("Proposed change" in r for r in s.display()):
-            assert time.monotonic() < deadline, s.display()
-            time.sleep(0.2)
-            s._drain_screen_now()      # the reply paints with no key sent
+        # The reply paints with no key sent; the owner's wait reads it.
+        gui_owner.wait_for(
+            lambda: any("Proposed change" in r for r in s.display()),
+            "the proposed change on the screen", 20, poll=0.2,
+            state_fn=lambda: "\n".join(s.display()))
         assert ASSISTANT_LINE not in _status_row(s), s.display()
 
 

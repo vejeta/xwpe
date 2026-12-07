@@ -20,6 +20,7 @@ import time
 
 import pytest
 
+import gui_owner
 import procinfo
 import program_gate
 from host_tools import needs
@@ -326,16 +327,20 @@ def _fake_table(monkeypatch, args, comm, state="S"):
     return FAKE_PID
 
 
-def _until(read, done):
-    """read() until done(value) holds or CHILD_ARGV_WAIT_S passes; the last
-    value.  A child that has just been exec'd shows an empty command line for
-    an instant, so a row that needs the line waits for it."""
-    deadline = time.time() + CHILD_ARGV_WAIT_S
-    value = read()
-    while not done(value) and time.time() < deadline:
-        time.sleep(GRANDCHILD_POLL_S)
-        value = read()
-    return value
+def _until(read, done, wait_s=CHILD_ARGV_WAIT_S):
+    """read() until done(value) holds or @wait_s seconds pass (the owner
+    stretches them); the last value.  A child that has just been exec'd shows
+    an empty command line for an instant, so a row that needs the line waits
+    for it."""
+    seen = []
+
+    def settled():
+        seen.append(read())
+        return done(seen[-1])
+
+    gui_owner.holds_within(settled, "the child to show what the row reads",
+                           wait_s, poll=GRANDCHILD_POLL_S)
+    return seen[-1]
 
 
 def test_a_script_is_the_program_whatever_interpreter_runs_it(tmp_path):
@@ -498,11 +503,8 @@ def test_children_running_leaves_out_a_grandchild_that_runs_the_program(tmp_path
                              start_new_session=True)
     try:
         prog = procinfo.program("sleep", path=str(tmp_path / "bin"))
-        deadline = time.time() + GRANDCHILD_WAIT_S
-        below = procinfo.descendants_running(os.getpid(), prog)
-        while not below and time.time() < deadline:
-            time.sleep(GRANDCHILD_POLL_S)
-            below = procinfo.descendants_running(os.getpid(), prog)
+        below = _until(lambda: procinfo.descendants_running(os.getpid(), prog),
+                       bool, GRANDCHILD_WAIT_S)
         direct = procinfo.children_running(os.getpid(), prog)
     finally:
         os.killpg(child.pid, signal.SIGKILL)

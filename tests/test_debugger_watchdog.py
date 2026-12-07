@@ -16,6 +16,7 @@ import os
 import signal
 import time
 
+import gui_owner
 import procinfo
 from wpe_driver import WpeSession, WAIT_SCALE
 
@@ -151,9 +152,9 @@ def test_sigterm_to_the_editor_ends_a_running_build(tmp_path):
             while w.proc.poll() is None and time.time() < deadline:
                 w._drain(0.2)
             assert w.proc.poll() is not None, "SIGTERM should end the editor"
-            deadline = time.time() + QUIT_TIMEOUT_S
-            while _live_fakes(tmp_path) and time.time() < deadline:
-                time.sleep(0.2)
+            gui_owner.holds_within(lambda: not _live_fakes(tmp_path),
+                                   "the build the editor started to be gone",
+                                   QUIT_TIMEOUT_S, poll=0.2)
             assert not _live_fakes(tmp_path), \
                 "the build the editor started outlived its SIGTERM"
     finally:
@@ -176,7 +177,10 @@ def _drive_the_flood(tmp_path, env_extra):
         # under the sanitizer): the window scales like every other wait.
         for _ in range(int(20 * WAIT_SCALE)):
             c0 = _cpu_ticks(pid)
-            time.sleep(1.0)
+            # One real second, reading the editor's terminal throughout: an
+            # editor blocked in its own write to a terminal nobody reads
+            # looks idle, which is the stall and not the recovery.
+            w._read_for(1.0, 0)
             c1 = _cpu_ticks(pid)
             if w.proc.poll() is not None:
                 responsive = True            # exited cleanly -- not hung

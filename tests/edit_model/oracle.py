@@ -335,6 +335,7 @@ class EditSession:
             extra_env=extra_env, pass_fds=(dump_w,),
             on_output=self._feed_screen,
             extra_drains=((dump_r, self.reader.feed),),
+            read_in_waits=True,
             label="%s %s" % (os.path.basename(workdir), filename))
         self.proc = self.owned.proc
         os.close(slave_fd)

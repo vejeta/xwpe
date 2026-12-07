@@ -13,6 +13,7 @@ import signal
 import time
 
 import pytest
+import gui_owner
 from host_tools import needs, named_process_lines
 from wpe_driver import WpeSession, wait_until
 from procinfo import cpu_seconds
@@ -211,9 +212,9 @@ def test_h_sigterm_during_the_hooks_leaves_nothing(tmp_path):
         rooms = _rooms_of(tmp_path)
         s.proc.send_signal(signal.SIGTERM)
         s.ended_within(60, what="the editor to end after SIGTERM")
-        deadline = time.time() + 20
-        while (hook_processes() or any(os.path.exists(r) for r in rooms)) and time.time() < deadline:
-            time.sleep(0.3)
+        gui_owner.holds_within(
+            lambda: not (hook_processes() or any(os.path.exists(r) for r in rooms)),
+            "the hook's processes and rooms to be gone", 20, poll=0.3)
     assert not hook_processes(), "a process of the hooks is still running"
     assert rooms and not any(os.path.exists(r) for r in rooms), "a room is left: %s" % rooms
     left = [n for n in os.listdir(_journal_folder(tmp_path))] if os.path.isdir(_journal_folder(tmp_path)) else []

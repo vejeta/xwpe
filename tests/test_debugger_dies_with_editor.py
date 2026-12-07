@@ -22,6 +22,7 @@ import time
 
 import pytest
 
+import gui_owner
 import procinfo
 import program_gate
 from wpe_driver import WpeSession, WAIT_SCALE
@@ -45,12 +46,9 @@ def _is_gone(pid):
 
 
 def _wait_gone(pid):
-    deadline = time.time() + GONE_WITHIN_S * WAIT_SCALE
-    while time.time() < deadline:
-        if _is_gone(pid):
-            return True
-        time.sleep(POLL_S)
-    return _is_gone(pid)
+    return gui_owner.holds_within(lambda: _is_gone(pid),
+                                  "process %d to be gone" % pid,
+                                  GONE_WITHIN_S, poll=POLL_S)
 
 
 def _kill_editor_and_check(w, debugger_name):

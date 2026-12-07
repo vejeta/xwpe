@@ -362,13 +362,12 @@ def test_a_language_server_that_ignores_sigterm_does_not_outlive_the_editor(
 
 
 def _wait_for_gone(pids, timeout):
-    """Wait, without the editor, until every one of @pids is gone."""
-    deadline = time.time() + timeout * WAIT_SCALE
-    while time.time() < deadline:
-        if all(_gone(pid) for pid in pids):
-            return True
-        time.sleep(POLL_S)
-    return all(_gone(pid) for pid in pids)
+    """Wait until every one of @pids is gone; @timeout is the seconds on an
+    idle machine, which the owner stretches.  The owner reads the terminals
+    that asked to be read (an editor of the row among them) while it waits."""
+    return gui_owner.holds_within(lambda: all(_gone(pid) for pid in pids),
+                                  "pids %s to be gone" % list(pids), timeout,
+                                  poll=POLL_S)
 
 
 # A stand-in `metals` that, as Metals does through scala-cli, starts a shared

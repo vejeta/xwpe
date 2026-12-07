@@ -1,6 +1,8 @@
 """The owner's APIs for durations (tests/gui_owner.py): what a row hands the
 product, how a measured time is bounded, how a file time is made."""
 import os
+import pty
+import shutil
 
 import pytest
 
@@ -214,3 +216,161 @@ def test_the_box_wait_takes_the_three_settle_forms(monkeypatch, clock, tmp_path,
     trace = tmp_path / "t"
     trace.write_text(line + "\n")
     wpe_driver.wait_box_keys(clock, trace, line, BOX_WAIT_SECONDS)
+
+
+# ---- the owner's turn reads the terminals that asked to be read ------------
+
+STAND_IN_WORDS = b"what the other editor wrote"
+STAND_IN_SECONDS = "30"
+OTHER_EDITOR_WAIT_S = 5
+LOOKS_OF_A_CLOSED_TERMINAL_CAP = 50
+CLOSED_WAIT_S = 1.0
+REUSED_NUMBER_WAIT_S = 1.0
+
+
+def _pty_for(request):
+    """A pty whose two ends are closed with the row."""
+    master, slave = pty.openpty()
+    request.addfinalizer(lambda: _close_quietly(master))
+    request.addfinalizer(lambda: _close_quietly(slave))
+    return master, slave
+
+
+def _close_quietly(fd):
+    """Close @fd; closing it twice is not an error."""
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+
+
+def _stand_in_on_a_terminal(request, tmp_path, on_output, read_in_waits):
+    """Start `sleep` on a pty through the owner, the way a driver starts an
+    editor; return the pty's slave end, which the row writes to as the
+    editor would."""
+    master, slave = _pty_for(request)
+    home = tmp_path / "home"
+    home.mkdir()
+    gui_owner.Terminal.start(
+        gui_owner.current(), shutil.which("sleep"), [STAND_IN_SECONDS],
+        str(tmp_path), str(home), master, slave, label=request.node.nodeid,
+        request=request, on_output=on_output, read_in_waits=read_in_waits)
+    return slave
+
+
+# @scenario SC-harness-trace-wait-W4
+def test_a_wait_on_one_session_reads_the_terminal_of_another_editor(
+        request, clock, tmp_path):
+    """A row with two editors that waits on one reads the other: what the
+    other writes reaches its driver during the wait, so it is never left
+    blocked in a write.  Red when `wait_until` does not read the other
+    terminals the owner holds (M10)."""
+    chunks = []
+    slave = _stand_in_on_a_terminal(request, tmp_path, chunks.append, True)
+    os.write(slave, STAND_IN_WORDS)
+    assert wpe_driver.wait_until(
+        clock, lambda: STAND_IN_WORDS in b"".join(chunks),
+        OTHER_EDITOR_WAIT_S, what="the other editor's words"), \
+        "the wait on one session never read the other: %r" % chunks
+
+
+def test_a_terminal_that_did_not_ask_is_not_read_by_a_wait(
+        request, clock, tmp_path):
+    """The opt-in is the driver's: a terminal started without it is read only
+    while its editor ends, as before."""
+    chunks = []
+    slave = _stand_in_on_a_terminal(request, tmp_path, chunks.append, False)
+    os.write(slave, STAND_IN_WORDS)
+    assert not wpe_driver.wait_until(
+        clock, lambda: bool(chunks), 1.0, what="a read nobody asked for")
+
+
+def test_a_terminal_read_in_waits_needs_its_sink(request, tmp_path):
+    """A source with no sink would have its bytes thrown away, so the owner
+    refuses it at the start."""
+    with pytest.raises(gui_owner.OwnerRefused, match="on_output"):
+        _stand_in_on_a_terminal(request, tmp_path, None, True)
+
+
+# @scenario SC-harness-trace-wait-D1
+def test_a_number_the_row_reused_after_closing_the_terminal_is_not_read(
+        request, clock, tmp_path):
+    """A row that closes the editor's terminal itself, and then opens another
+    descriptor that takes the same number, is not read as the editor: the
+    bytes written to the other descriptor never reach the editor's driver, and
+    the source is dropped.  Red when a source is read by number alone."""
+    chunks = []
+    master, slave = _pty_for(request)
+    home = tmp_path / "home"
+    home.mkdir()
+    owned = gui_owner.Terminal.start(
+        gui_owner.current(), shutil.which("sleep"), [STAND_IN_SECONDS],
+        str(tmp_path), str(home), master, slave, label=request.node.nodeid,
+        request=request, on_output=chunks.append, read_in_waits=True)
+    os.close(master)
+    other, writer = os.pipe()
+    request.addfinalizer(lambda: _close_quietly(writer))
+    if other != master:                 # else the pipe already has the number
+        os.dup2(other, master)          # the number is another pipe's now
+        os.close(other)
+    os.write(writer, STAND_IN_WORDS)
+    assert not wpe_driver.wait_until(
+        clock, lambda: bool(chunks), REUSED_NUMBER_WAIT_S,
+        what="bytes of a pipe that is not the editor's terminal"), \
+        "the owner read another descriptor as the editor's terminal: %r" % chunks
+    assert owned.drain_sources == []
+
+
+def _session_with_a_pty(request):
+    """A WpeSession with a terminal and no editor behind it: what the
+    session reads is the row's, so a row can say what arrives and when.
+    Returns the session and the slave end; the session's input is a pipe
+    the row reads back."""
+    session = wpe_driver.WpeSession.__new__(wpe_driver.WpeSession)
+    session.screen = wpe_driver.SafeScreen(80, 30)
+    session.stream = wpe_driver._RepStream(session.screen)
+    session.raw = bytearray()
+    session.master_fd, slave = _pty_for(request)
+    answers, session.input_fd = os.pipe()
+    request.addfinalizer(lambda: _close_quietly(answers))
+    request.addfinalizer(lambda: _close_quietly(session.input_fd))
+    session.answer_server_start = True
+    return session, slave, answers
+
+
+# @scenario SC-harness-trace-wait-W5
+def test_a_server_box_the_owner_read_is_answered_at_the_next_read(request):
+    """The bytes that paint the language server's start box reach the session
+    through `_take_output` (the owner's reading while a row waits); the
+    session's next read, with no new output, writes the answer.  Red when
+    `_read_for` looks for the box only after a chunk it read itself (M9)."""
+    session, _, answers = _session_with_a_pty(request)
+    session._take_output(wpe_driver.SERVER_START_HEADING.encode())
+    os.set_blocking(answers, False)
+    with pytest.raises(BlockingIOError):
+        os.read(answers, 16)            # nothing is answered by the owner's read
+    session._read_for(0.05, 0)
+    assert os.read(answers, 16) == wpe_driver.SERVER_START_RUN_IT.encode()
+
+
+# @scenario SC-harness-trace-wait-W6
+def test_a_wait_on_a_closed_terminal_looks_once_a_turn(
+        monkeypatch, request, tmp_path):
+    """With the editor's terminal closed a read answers at once; the wait
+    must still let its turn go by instead of looking hundreds of thousands
+    of times in its length.  Red when the turn does not rest (the spin)."""
+    session, slave, _ = _session_with_a_pty(request)
+    os.close(slave)                     # the last writer left: reads give EIO
+    real = gui_owner.trace_text
+    looks = []
+
+    def trace_text(path):
+        looks.append(path)
+        assert len(looks) <= LOOKS_OF_A_CLOSED_TERMINAL_CAP, \
+            "%d looks in under %s s: the wait spins" % (len(looks), CLOSED_WAIT_S)
+        return real(path)
+
+    monkeypatch.setattr(gui_owner, "trace_text", trace_text)
+    assert wpe_driver.wait_trace(session, tmp_path / "t", "never",
+                                 CLOSED_WAIT_S) is False
+    assert len(looks) >= 2

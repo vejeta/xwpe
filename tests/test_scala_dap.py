@@ -18,6 +18,7 @@ import time
 
 import pytest
 
+import gui_owner
 import procinfo
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE, SERVER_JDK_KEY,
                         server_program)
@@ -151,14 +152,10 @@ def _drain_until(w, predicate, seconds):
 
 
 def _wait_until(predicate, seconds):
-    """Wait, without the editor, until predicate() holds or the scaled time
-    ends."""
-    deadline = time.time() + seconds * WAIT_SCALE
-    while time.time() < deadline:
-        if predicate():
-            return True
-        time.sleep(POLL_S)
-    return predicate()
+    """Wait until predicate() holds or the scaled time ends, looking every
+    POLL_S; the owner reads the editor's terminal between two looks."""
+    return gui_owner.holds_within(predicate, "the awaited state", seconds,
+                                  poll=POLL_S)
 
 
 def _stopped_with_its_program(w, workdir):

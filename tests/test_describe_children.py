@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import time
 
+import gui_owner
 import procinfo
 
 STARTED_WAIT_S = 5
@@ -28,11 +29,12 @@ def _sleep_child(env=None):
     """A sleeping child, returned once the process table shows its command
     line: for an instant after exec it shows an empty one."""
     child = subprocess.Popen(["sleep", SLEEP_S], env=env)
-    deadline = time.time() + STARTED_WAIT_S
-    facts = procinfo.child_facts(child.pid)
-    while not (facts and facts.argv) and time.time() < deadline:
-        time.sleep(STARTED_POLL_S)
+    def argv_is_shown():
         facts = procinfo.child_facts(child.pid)
+        return bool(facts and facts.argv)
+
+    gui_owner.holds_within(argv_is_shown, "the child's command line",
+                           STARTED_WAIT_S, poll=STARTED_POLL_S)
     return child
 
 
