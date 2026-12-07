@@ -19,7 +19,7 @@ import subprocess
 import pytest
 from host_tools import needs
 import gui_owner
-from wpe_driver import WpeSession, ALT, wait_until, wait_box_keys
+from wpe_driver import WpeSession, ALT, wait_until, wait_box_keys, pane_logical_lines, pane_rows
 from test_ai_changeset import _ai_build, _trace_text, _messages_rows, ORIG
 from test_ai_contain_git_escapes import _repo, _host, _git
 
@@ -132,9 +132,10 @@ def _wait_words(s, text, tmo=15, what=None):
 QUIET_MS = 1000                              # WPE_AI_WAIT_QUIET_MS: a wait shorter than this says nothing
 
 
-def _open_after_ms(trace):
-    """The round's box opened this many ms after its level began (the editor's "wait open after=" line), or None."""
-    found = re.search(r"changeset round wait open after=(-?\d+)", trace)
+def _open_after_ms(trace, prefix="changeset round"):
+    """The box of the family whose trace lines start with @prefix opened this many ms after its level began
+    (the editor's "wait open after=" line), or None."""
+    found = re.search(re.escape(prefix) + r" wait open after=(-?\d+)", trace)
     return int(found.group(1)) if found else None
 
 
@@ -148,8 +149,9 @@ def quiet_hold_fifo(tmp_path):
     return fifo
 
 
-def quiet_hold_spec(fifo):
-    return "round-wait-quiet=%s" % fifo
+def quiet_hold_spec(fifo, hold="round-wait"):
+    """The XWPE_UI_HOLD entry that holds the quiet second of the box named @hold (the review's round by default)."""
+    return "%s-quiet=%s" % (hold, fifo)
 
 
 def quiet_release(fifo):
@@ -702,4 +704,248 @@ def test_a_build_started_before_goes_on_while_the_checkpoints_git_is_held(tmp_pa
         assert wait_until(s, lambda: (ws / "marker").exists(), BUILD_SEEN_S, what="the build to end during the hold"), \
             "the build was starved while git was held:\n" + _trace_text(trace)[-400:]
         assert not gui_owner.process_gone(held_pid), "git was let go before the build ended"
+        standin.release()
+
+
+# ---- the checkpoint's own wait: its box, its Esc, its limit ------------------------------------------------
+# The run's replies carry no command here: the only gits are the checkpoint's, so the first start is the
+# checkpoint's first git by the order of events, and a later one would be a git started after the stop.
+CK_WORDS = "taking the checkpoint"
+CK = "checkpoint"                            # the prefix of the checkpoint box's trace lines
+CK_OPEN = CK + " wait open"
+CK_HOLD = "checkpoint-wait"
+CK_QUIET_HELD = CK + " wait quiet held"
+CK_CLOSED = CK + " wait ignored="
+CK_STOPPED_TRACE = "checkpoint stopped"
+LAUNCH_STOPPED = "agent launch stopped"      # the editor's line: the task that asked for the checkpoint was not started
+STEP_STOPPED = "agent step stopped"          # the editor's line: the run's step that asked for it was cancelled
+HOST_STOPPED = "host start stopped"          # the editor's line: the hosted session that asked for it was ended
+STOPPED_FIRST_HALF = "stopped while the checkpoint was taken"
+NOTHING_STARTED = "nothing was started"
+SENTENCE_ESC_LAUNCH = "[agent] %s; %s" % (STOPPED_FIRST_HALF, NOTHING_STARTED)
+SENTENCE_ESC_WRITE = "[agent] %s; the file was not written" % STOPPED_FIRST_HALF
+SENTENCE_ESC_HOST = "[agent] %s; the session was not started" % STOPPED_FIRST_HALF
+SENTENCE_LIMIT_LAUNCH = "[agent] the checkpoint was not taken: git did not answer in time; %s" % NOTHING_STARTED
+CK_LIMIT_S = 2                               # the tool limit of the row that never lets git go
+CK_LIMIT_BOUND_S = 4                         # the checkpoint is over this long after the launch at the latest
+DONE_ONLY = "DONE nothing to do"
+ALT_WINDOW_1 = "\0331"                       # Alt-1: the file's window, where the kept keys went
+REVIEW_EMPTY = "changeset empty"            # the editor's line: the run is over and the review has nothing to show; keys reach the text again
+
+
+def _ck_session_env(tmp_path, standin, more=None):
+    """The environment of a launch whose run has nothing to run: the dial is raised, so the checkpoint is the
+    launch's own first step."""
+    return _env(tmp_path, standin, RUN_EDIT, more={"XWPE_AI_MOCK_REPLY": DONE_ONLY, **(more or {})})
+
+
+def _ck_seconds(s):
+    """The seconds the checkpoint's box shows (`taking the checkpoint (N s)`), or -1 when it is not there."""
+    found = re.search(CK_WORDS + r" \((\d+) s\)", " ".join(_screen(s).split()))
+    return int(found.group(1)) if found else -1
+
+
+def _pane_says(s, sentence):
+    """Wait until the assistant's pane holds @sentence whole, whatever width the pane wrapped it at."""
+    def said():
+        return any(sentence in line for line in pane_logical_lines(pane_rows(s.display(drain=0))))
+    assert wait_until(s, said, 15, what="the pane's sentence %r" % sentence), _screen(s)
+
+
+def _ck_first_git(s, trace):
+    """Wait for the checkpoint's first git and return its pid: nothing else of the editor's is started."""
+    assert wait_until(s, lambda: len(_starts(trace)) >= 1, 60, what="the checkpoint's first git"), _trace_text(trace)[-400:]
+    return int(_starts(trace)[0])
+
+
+def _stopped_ms(trace, how):
+    """The ms the checkpoint's wait lasted when it was stopped (`checkpoint stopped by=<how> after=N`), or None."""
+    found = re.search(CK_STOPPED_TRACE + r" by=" + how + r" after=(\d+)", trace)
+    return int(found.group(1)) if found else None
+
+
+# @scenario SC-ai-capture-wait-2
+def test_a_checkpoint_held_past_the_quiet_second_shows_its_box_with_the_seconds(tmp_path):
+    """The launch's first git is held: after the quiet second the box says it is taking the checkpoint, with
+    the seconds of the clock (a later look says more seconds, never a count of turns)."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    standin = Standin(tmp_path)
+    env, trace = _ck_session_env(tmp_path, standin)
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
+        standin.hold()
+        _launch(s)
+        _ck_first_git(s, trace)
+        assert wait_until(s, lambda: _ck_seconds(s) >= 1, 30, what="the box 'taking the checkpoint (N s)'"), _screen(s)
+        after = _open_after_ms(_trace_text(trace), CK)
+        assert after is not None and after >= QUIET_MS, "the box opened %r ms after the level began:\n%s" % (after, _trace_text(trace)[-400:])
+        assert wait_until(s, lambda: _ck_seconds(s) >= 2, 30, what="the seconds to go on from the clock"), _screen(s)
+        standin.release()
+
+
+# @scenario SC-ai-capture-wait-3c
+def test_keys_typed_in_the_checkpoints_quiet_second_are_kept_and_one_typed_while_its_box_is_up_is_not(tmp_path):
+    """abc typed while the launch's checkpoint waits in its quiet second (held by the test, through a fifo the
+    loop watches) are in the text, in order, after the box closed; a Z typed while the box was up is not."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    standin = Standin(tmp_path)
+    fifo = quiet_hold_fifo(tmp_path)
+    env, trace = _ck_session_env(tmp_path, standin, {"XWPE_UI_HOLD": quiet_hold_spec(fifo, CK_HOLD),
+                                                     **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", LATE_REPLY_MS)})
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
+        standin.hold()
+        _launch(s)
+        assert wait_until(s, lambda: CK_QUIET_HELD in _trace_text(trace), 60, what="the quiet second to be held"), _trace_text(trace)[-400:]
+        s.burst("a", "b", "c", delay=0.1)
+        assert CK_OPEN not in _trace_text(trace), "the box opened while its quiet second was held"
+        quiet_release(fifo)
+        _wait_words(s, CK_WORDS, what="the checkpoint's box")
+        s.key("Z", delay=0.6)
+        standin.release()
+        assert wait_until(s, lambda: CK_CLOSED in _trace_text(trace), 30, what="the box to close"), _trace_text(trace)[-400:]
+        assert wait_until(s, lambda: REVIEW_EMPTY in _trace_text(trace), 60, what="the run's end and its empty review"), _trace_text(trace)[-400:]
+        s.key(ALT_WINDOW_1, delay=0.6)             # the review left the focus in Messages: the keys went to t.c, so save that window
+        s.save()
+        text = s.text()
+        screen = _screen(s)
+    holds = _ui(tmp_path, "keys hold " + CK_HOLD)
+    assert holds and "kept=3 refused=0 stop=0" in holds[0], _ui(tmp_path, "keys")
+    assert "abc" in text, "the kept keys are not in the text, in order: %r\n%s\n%s" % (text, screen, _ui(tmp_path, ""))
+    assert "Z" not in text, "the key typed while the box was up arrived: %r" % text
+    assert CK + " wait ignored=1" in _trace_text(trace), "Z was not counted as ignored"
+
+
+# @scenario SC-ai-capture-wait-4
+def test_esc_in_the_checkpoints_box_stops_it_and_the_task_is_not_started(tmp_path):
+    """Esc with the box up at the launch: the held git is gone, no later git starts, the run does not start
+    ("[agent] working" is never there) and the pane says it was stopped and that nothing was started."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    standin = Standin(tmp_path)
+    env, trace = _ck_session_env(tmp_path, standin)
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
+        standin.hold()
+        _launch(s)
+        held_pid = _ck_first_git(s, trace)
+        _wait_words(s, CK_WORDS, what="the checkpoint's box")
+        s.key(ESC, delay=0.8)
+        assert wait_until(s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to be stopped"), \
+            "Esc did not stop the held git (pid %d)" % held_pid
+        assert wait_until(s, lambda: LAUNCH_STOPPED in _trace_text(trace), GONE_S, what="the launch to be stopped"), _trace_text(trace)[-400:]
+        _pane_says(s, SENTENCE_ESC_LAUNCH)
+        assert "[agent] working" not in " ".join(_screen(s).split()), _screen(s)
+        text = _trace_text(trace)
+        standin.release()
+    assert len(_starts(trace)) == 1, "git was started after Esc:\n" + text[-600:]
+    assert CK_STOPPED_TRACE in text and "checkpoint snapshot" not in text, text[-600:]
+    assert "agent turn=" not in text, "the run started:\n" + text[-600:]
+
+
+# @scenario SC-ai-capture-wait-5
+def test_esc_in_the_checkpoint_a_write_asked_for_mid_run_cancels_the_run_and_writes_nothing(tmp_path):
+    """The dial is raised while the first reply is out: the write that comes takes the checkpoint first, and
+    Esc in its box stops it.  The file is not written, the run is cancelled as an Esc on a run cancels it, and
+    the task driver never takes a step under the wait."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    standin = Standin(tmp_path)
+    turns = "@@TURN@@".join(["TOOL write_file out.txt\nhello\n@@END", "DONE wrote"])
+    env, trace = _env(tmp_path, standin, RUN_EDIT, more={"XWPE_AI_MOCK_REPLY": turns, "XWPE_AI_POLICY": "ask",
+                                                          **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", 6000)})
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
+        standin.hold()                              # the dial is ask: no git is started until the dial is raised
+        _launch(s)
+        s.key(ALT.AI)
+        s.key("y", delay=0.8)                       # ask -> edits, while the reply is out
+        assert wait_until(s, lambda: "policy set edits" in _trace_text(trace), 15, what="the dial to be raised"), _trace_text(trace)[-400:]
+        held_pid = _ck_first_git(s, trace)
+        _wait_words(s, CK_WORDS, what="the checkpoint's box")
+        s.key(ESC, delay=0.8)
+        assert wait_until(s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to be stopped")
+        assert wait_until(s, lambda: STEP_STOPPED in _trace_text(trace), GONE_S, what="the step to be stopped"), _trace_text(trace)[-400:]
+        _pane_says(s, SENTENCE_ESC_WRITE)
+        _pane_says(s, "[AI] cancelled")
+        text = _trace_text(trace)
+        standin.release()
+    assert not (ws / "out.txt").exists(), "the file was written after the checkpoint was stopped"
+    assert "task step under a kept wait" not in text, text[-600:]
+    assert len(_starts(trace)) == 1, "git was started after Esc:\n" + text[-600:]
+
+
+HOST_WAITS_STUB = "import sys\nsys.stdin.read()\n"          # an engine that stays until its input is closed
+
+
+# @scenario SC-ai-capture-wait-6
+@pytest.mark.skipif(not _host_build(), reason="built without --enable-ai-agent-host")
+def test_esc_in_the_checkpoint_of_a_hosted_sessions_start_ends_the_session_unstarted(tmp_path):
+    """Esc in the box of the checkpoint a hosted session takes at its start: the session is ended with the
+    sentence that says it was not started, and nothing is sent to the engine."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    stub = tmp_path / "engine.py"
+    stub.write_text(HOST_WAITS_STUB)
+    standin = Standin(tmp_path)
+    env, trace = _env(tmp_path, standin, RUN_EDIT,
+                      more={"XWPE_AI_AGENT_ENGINE": "claude-code", "XWPE_AI_HOST_CMD": "python3 %s" % stub})
+    env.pop("XWPE_AI_BACKEND", None)
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
+        standin.hold()
+        _launch(s)
+        held_pid = _ck_first_git(s, trace)
+        _wait_words(s, CK_WORDS, what="the checkpoint's box")
+        s.key(ESC, delay=0.8)
+        assert wait_until(s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to be stopped")
+        assert wait_until(s, lambda: HOST_STOPPED in _trace_text(trace), GONE_S, what="the session to be ended"), _trace_text(trace)[-400:]
+        _pane_says(s, SENTENCE_ESC_HOST)
+        text = _trace_text(trace)
+        assert s.alive(), "the editor ended"
+        standin.release()
+    assert "host start policy" not in text and "host send" not in text, text[-600:]
+    assert len(_starts(trace)) == 1, "git was started after Esc:\n" + text[-600:]
+
+
+# @scenario SC-ai-capture-wait-10
+def test_a_checkpoint_whose_git_never_ends_stops_the_launch_at_the_tool_limit(tmp_path):
+    """The launch's git never answers and the tool limit is two seconds: the pane gives the limit's sentence,
+    the run is not started, one git was started, the snapshot is not taken in its place, and the editor's own
+    clock says it was over inside the bound."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    standin = Standin(tmp_path)
+    env, trace = _ck_session_env(tmp_path, standin, gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", CK_LIMIT_S))
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
+        standin.hold()
+        _launch(s)
+        _ck_first_git(s, trace)
+        assert wait_until(s, lambda: LAUNCH_STOPPED in _trace_text(trace), 60, what="the launch to be stopped"), _trace_text(trace)[-400:]
+        _pane_says(s, SENTENCE_LIMIT_LAUNCH)
+        assert "[agent] working" not in " ".join(_screen(s).split()), _screen(s)
+        text = _trace_text(trace)
+        standin.release()
+    assert len(_starts(trace)) == 1, "a git was started after the limit:\n" + text[-600:]
+    assert CK_STOPPED_TRACE in text and "checkpoint snapshot" not in text, text[-600:]
+    took = _stopped_ms(text, "limit")
+    assert took is not None and took < gui_owner.scaled(CK_LIMIT_BOUND_S) * 1000, "the checkpoint took %r ms:\n%s" % (took, text[-400:])
+
+
+# @scenario SC-ai-capture-wait-11-launch
+def test_sigterm_with_the_launchs_checkpoint_held_ends_the_editor_and_leaves_no_git(tmp_path):
+    """SIGTERM while the launch's checkpoint waits for a held git: the editor ends within the usual bound and
+    the held git goes with it.
+
+    A guard: the end pipe's callback runs inside any wait that serves the loop and ends every child, so taking
+    die_with_editor away alone leaves this green.  It goes red when the end is held off while a wait is up and
+    the wait owner's own end check is removed: the checkpoint's wait must give way to the editor's end."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    standin = Standin(tmp_path)
+    env, trace = _ck_session_env(tmp_path, standin)
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
+        standin.hold()
+        _launch(s)
+        held_pid = _ck_first_git(s, trace)
+        s.proc.send_signal(15)
+        assert s.ended_within(END_S), "the editor outlived SIGTERM while the launch's checkpoint was held"
+        assert wait_until(s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to go with the editor")
         standin.release()

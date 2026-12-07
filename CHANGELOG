@@ -36,6 +36,17 @@ Bugs fixed in 1.6.x:
   (SIGTERM, hangup) during that check, the check is not lost: the next editor
   that starts does it and says so.  Esc stops your commit hooks even in the
   rare case the editor could not draw the hooks' box.
+* The checkpoint the assistant takes before a run that may write is a wait
+  you can stop.  When git is slow the box "taking the checkpoint" shows the
+  seconds after one second, and Esc stops it: the run does not start (a
+  hosted session is not started, and a write asked for in the middle of a
+  run is not made and the run is cancelled), and the pane says that it was
+  stopped while the checkpoint was taken and what was not done.  A git that
+  never answers is cut at the tool limit with its own sentence ("the
+  checkpoint was not taken: git did not answer in time"), and the run does
+  not go on without a checkpoint.  What you type in the first second of the
+  wait is kept and given back after it, as for the other boxes.  The same on
+  the terminal, X11 and Wayland.
 * What you type before the assistant's box that waits for your commit hooks
   is no longer thrown away.  Keys typed with the Enter of the commit message,
   before the box was drawn, are kept and read by the editor's next reader once

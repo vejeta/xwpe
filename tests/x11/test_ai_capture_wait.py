@@ -52,9 +52,11 @@ class Rig:
     """What a row needs from its own folder before the editor starts: the stand-in git, the traces and the
     state folder beside the workspace.  The fixture calls it with the row's folder (XWPE_TEST_ENV_FOR)."""
 
-    def __init__(self, late, quiet_hold=False):
+    def __init__(self, late, quiet_hold=False, reply=None, hold="round-wait"):
         self.late = late
         self.quiet_hold = quiet_hold
+        self.reply = reply            # the model's whole reply, "@@TURN@@" between turns; the run's command and its end by default
+        self.hold = hold              # the name of the box whose quiet second the test holds
         self.quiet_fifo = None
         self.standin = None
         self.ai_path = None
@@ -65,7 +67,7 @@ class Rig:
         beside = tmp_path.parent / tmp_path.name
         self.ai_path = beside.with_name(tmp_path.name + ".ai.trace")
         self.ui_path = beside.with_name(tmp_path.name + ".ui.trace")
-        reply = "@@TURN@@".join(["TOOL run_command %s" % RUN_EDIT, "DONE ran it"])
+        reply = self.reply or "@@TURN@@".join(["TOOL run_command %s" % RUN_EDIT, "DONE ran it"])
         env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": reply,
                "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(self.ai_path), "XWPE_UI_TRACE": str(self.ui_path),
                "XDG_STATE_HOME": str(beside.with_name(tmp_path.name + ".state"))}
@@ -75,7 +77,7 @@ class Rig:
         env.update(self.standin.env())
         if self.quiet_hold:
             self.quiet_fifo = terminal.quiet_hold_fifo(beside.with_name(tmp_path.name + ".qh"))
-            env["XWPE_UI_HOLD"] = terminal.quiet_hold_spec(self.quiet_fifo)
+            env["XWPE_UI_HOLD"] = terminal.quiet_hold_spec(self.quiet_fifo, self.hold)
         return env
 
     def ai(self):
@@ -245,3 +247,77 @@ def test_esc_does_not_cut_the_end_of_a_commit_under_x11(xwpe, request):
     wait_for(lambda: "changeset commit end" in rig.ai(), "the end of the commit", WAIT_S)
     xwpe.key("a", delay=0.8)
     assert _host(folder, "rev-parse", "HEAD").strip() != before, "the commit was not made:\n" + rig.ai()[-600:]
+
+
+def _ck_param(**kwargs):
+    """The row's parameter for a launch whose run has nothing to run: the checkpoint is its first step."""
+    return {"XWPE_TEST_ENV_FOR": Rig(reply=terminal.DONE_ONLY, **kwargs), "XWPE_TEST_SOURCE": SEED}
+
+
+def _ck_held(xwpe, rig):
+    """The launch's first git is held; returns its pid.  Nothing else of the editor's is started before it, so
+    the first start is the checkpoint's by the order of events."""
+    _seed_repo(xwpe)
+    rig.standin.hold()
+    _launch(xwpe)
+    wait_for(lambda: rig.starts(), "the checkpoint's first git", WAIT_S)
+    return int(rig.starts()[0])
+
+
+# @scenario SC-ai-capture-wait-2-x11
+@pytest.mark.parametrize("xwpe", [_ck_param(late=False)], indirect=True)
+def test_a_checkpoint_held_past_the_quiet_second_opens_its_box_under_x11(xwpe, request):
+    """The launch's first git is held: the checkpoint's box opens only after the quiet second (the seconds it
+    shows are read from the screen in the terminal row; here the editor's own line says how long it waited)."""
+    rig = _rig_of(request)
+    _ck_held(xwpe, rig)
+    wait_for(lambda: terminal.CK_OPEN in rig.ai(), "the checkpoint's box", WAIT_S)
+    after = terminal._open_after_ms(rig.ai(), terminal.CK)
+    assert after is not None and after >= terminal.QUIET_MS, "the box opened %r ms after the level began:\n%s" % (after, rig.ai()[-600:])
+    wait_for(lambda: rig.ui_lines("keys hold " + terminal.CK_HOLD), "the box's hold", WAIT_S)
+    rig.standin.release()
+
+
+# @scenario SC-ai-capture-wait-3c-x11
+@pytest.mark.parametrize("xwpe", [_ck_param(late=True, quiet_hold=True, hold=terminal.CK_HOLD)], indirect=True)
+def test_keys_typed_in_the_checkpoints_quiet_second_are_kept_and_one_typed_while_its_box_is_up_is_not_under_x11(xwpe, request):
+    """abc typed while the launch's checkpoint waits in its quiet second (held by the test) are in the text, in
+    order, after the box closed; a Z typed while the box was up is not."""
+    rig = _rig_of(request)
+    _ck_held(xwpe, rig)
+    wait_for(lambda: terminal.CK_QUIET_HELD in rig.ai(), "the quiet second to be held", WAIT_S)
+    xwpe.type("abc", delay=0.0)
+    assert terminal.CK_OPEN not in rig.ai(), "the box opened while its quiet second was held"
+    terminal.quiet_release(rig.quiet_fifo)
+    wait_for(lambda: terminal.CK_OPEN in rig.ai(), "the checkpoint's box", WAIT_S)
+    xwpe.key("z", delay=0.6)
+    rig.standin.release()
+    wait_for(lambda: terminal.CK_CLOSED in rig.ai(), "the box to close", WAIT_S)
+    wait_for(lambda: terminal.REVIEW_EMPTY in rig.ai(), "the run's end and its empty review", WAIT_S)
+    xwpe.key("alt+1", delay=0.6)                 # the review left the focus in Messages: the keys went to the file's window
+    xwpe.save()
+    text = xwpe.saved_text()
+    holds = rig.ui_lines("keys hold " + terminal.CK_HOLD)
+    assert holds and "kept=3 refused=0 stop=0" in holds[0], rig.ui_lines("keys")
+    assert "abc" in text, "the kept keys are not in the text, in order: %r" % text
+    assert "z" not in text, "the key typed while the box was up arrived: %r" % text
+    assert terminal.CK + " wait ignored=1" in rig.ai(), "the key typed while the box was up was not counted as ignored"
+
+
+# @scenario SC-ai-capture-wait-4-x11
+@pytest.mark.parametrize("xwpe", [_ck_param(late=False)], indirect=True)
+def test_esc_in_the_checkpoints_box_stops_it_and_the_task_is_not_started_under_x11(xwpe, request):
+    """Esc with the box up at the launch: the held git is gone, no later git starts, the run does not start and
+    the editor says it was stopped and that nothing was started."""
+    rig = _rig_of(request)
+    held_pid = _ck_held(xwpe, rig)
+    wait_for(lambda: terminal.CK_OPEN in rig.ai(), "the checkpoint's box", WAIT_S)
+    xwpe.key("Escape", delay=0.8)
+    wait_for(lambda: gui_owner.process_gone(held_pid), "the held git to be stopped", GONE_S)
+    wait_for(lambda: terminal.LAUNCH_STOPPED in rig.ai(), "the launch to be stopped", GONE_S)
+    text = rig.ai()
+    assert terminal.SENTENCE_ESC_LAUNCH in text, text[-600:]
+    assert len(rig.starts()) == 1, "git was started after Esc:\n" + text[-600:]
+    assert terminal.CK_STOPPED_TRACE in text and "checkpoint snapshot" not in text, text[-600:]
+    assert "agent turn=" not in text, "the run started:\n" + text[-600:]
+    rig.standin.release()

@@ -229,7 +229,7 @@ void wpe_ai_wait_run_done(char *result, int status, int timed_out, void *ud)
 /** The test's hold of the quiet second (see ai_wait_quiet_arm): none, held, released and not yet seen, seen. */
 enum { AI_QUIET_NONE, AI_QUIET_HOLDING, AI_QUIET_RELEASED, AI_QUIET_DONE };
 static int ai_wait_quiet_state = AI_QUIET_NONE;
-static int ai_wait_quiet_checked;              /* the variable is read once per run of the editor */
+static int ai_wait_quiet_checked;              /* a box's quiet second was held by the test: the hold is used once per run of the editor */
 
 /** ai_wait_over - The loop's predicate: the run is over, stopped by a key, the editor must end, or the test lifted its hold. */
 static int ai_wait_over(void)
@@ -328,8 +328,8 @@ static void ai_wait_quiet_released(void)
 static void ai_wait_quiet_arm(const WpeAiWaitScope *owner)
 {
  if (ai_wait_quiet_checked) return;
+ if (!wpe_paint_hold_watch(owner->words->hold, ai_wait_quiet_released)) return;   /* the test named another box: this one is not held, and a later one still can be */
  ai_wait_quiet_checked = 1;
- if (!wpe_paint_hold_watch(owner->words->hold, ai_wait_quiet_released)) return;
  ai_wait_quiet_state = AI_QUIET_HOLDING;
  wpe_ai_trace("%s wait quiet held", owner->words->trace);
 }

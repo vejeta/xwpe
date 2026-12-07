@@ -612,6 +612,17 @@ checkpoint the launch would have taken (the pane shows the same
 files is not taken; the pane says what failed and then `[AI] no checkpoint:
 this run cannot be reverted from the review`.
 
+Taking the checkpoint is a wait you can stop. When git is slow, a box says
+`taking the checkpoint` with the seconds after one second, and Esc stops it. The
+run does not go on without its checkpoint: a launch is not started, a hosted
+session is not started, and a write asked for in the middle of a run is not made
+and the run is cancelled. The pane says `[agent] stopped while the checkpoint
+was taken` and what was not done. A git that never answers is cut at the tool
+limit (`AIToolTimeout`) and the pane says `[agent] the checkpoint was not taken:
+git did not answer in time`. What you type in the first second is kept and
+reaches the editor after the box closes; what you type while the box is up is
+ignored.
+
 Whatever the dial, the argument of `list_dir`, `grep` and `glob` is passed to
 the shell as a single word: a pattern with spaces is one pattern, and no
 character in it is a command.

@@ -46,6 +46,9 @@ we_ai_ws.c|e:ws_commit_finish_held|2|keep|the commit's last steps as a level of 
 we_ai_ws.c|a:wpe_ai_apply_replay|2|keep|the replay of an apply as a level of the one wait
 we_ai_ws.c|b:wpe_ai_apply_replay|2|keep|the replay of an apply as a level of the one wait
 we_ai_ws.c|e:wpe_ai_apply_replay|2|keep|the replay of an apply as a level of the one wait
+we_ai_ws.c|a:wpe_ai_checkpoint_create|2|keep|the checkpoint's own level of the one wait (box and stop); the checkpoint itself is ws_checkpoint_build
+we_ai_ws.c|b:wpe_ai_checkpoint_create|2|keep|the checkpoint's own level of the one wait (box and stop); the checkpoint itself is ws_checkpoint_build
+we_ai_ws.c|e:wpe_ai_checkpoint_create|2|keep|the checkpoint's own level of the one wait (box and stop); the checkpoint itself is ws_checkpoint_build
 we_ai_ws.c|a:ws_stage_put_file|1|keep|copies a listed file into the stage of a held room; the room's copy takes away only the half file of a copy that failed
 we_ai_ws.c|a:ws_apply_folders_make|1|keep|makes the folders a hook's new file goes into, beneath the workspace's open folder, through the write owner; the apply plan is not the checkpoint
 we_ai_ws.c|a:ws_apply_journal_write|3|keep|writes the apply's own record and the old bytes beside it, and takes them away when the record cannot be made; files of the editor's own state folder

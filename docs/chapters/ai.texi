@@ -714,7 +714,20 @@ under @code{ask}.  A checkpoint that could hold no copy of your files is not
 taken: the pane says what failed (the folder that could not be made, the copy
 that could not be saved) and then @samp{[AI] no checkpoint: this run cannot
 be reverted from the review}, so you can stop the run or lower the dial
-before anything is written.  With the @code{claudecli} backend the built-in agent runs the
+before anything is written.
+
+Taking the checkpoint is a wait you can stop.  When git is slow, a box says
+@samp{taking the checkpoint} with the seconds after one second, and @key{Esc}
+stops it.  The run does not go on without its checkpoint: a launch is not
+started, a hosted session is not started, and a write asked for in the middle
+of a run is not made and the run is cancelled.  The pane says @samp{[agent]
+stopped while the checkpoint was taken} and what was not done.  A git that
+never answers is cut at the tool limit (@code{AIToolTimeout}) and the pane
+says @samp{[agent] the checkpoint was not taken: git did not answer in time}.
+What you type in the first second is kept and reaches the editor after the box
+closes; what you type while the box is up is ignored.
+
+With the @code{claudecli} backend the built-in agent runs the
 CLI text-only: the model answers with the editor's own tool protocol, and the
 CLI is told not to use its own writing or shell tools (@code{Write},
 @code{Edit}, @code{MultiEdit}, @code{NotebookEdit}, @code{Bash}), with its two

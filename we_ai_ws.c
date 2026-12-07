@@ -1695,7 +1695,8 @@ static int ws_checkpoint_try_git(FENSTER *f, char *q, size_t qsz)
    ws_say_notes(f, WPE_CK_THEN, "checkpoint");
    return 1;
   }
-  ws_say_checkpoint_fell_back(f, q);
+  if (!wpe_ai_wait_scope_over())    /* a stopped git is not a git that failed: the stop is said by the caller */
+   ws_say_checkpoint_fell_back(f, q);
  }
  wpe_ckrec_then_begin(ck_rec);
  ck_ref[0] = '\0';
@@ -1787,12 +1788,35 @@ static int ws_checkpoint_snapshot(FENSTER *f, char **scope, int nscope)
  return 0;
 }
 
-int wpe_ai_checkpoint_create(FENSTER *f, char **scope, int nscope)
+/* The checkpoint is one family the user waits for: its gits share one box, one Esc and one limit
+   (we_ai_wait.c).  Its words are with every other family's, further down. */
+static const WpeAiWaitWords ws_words_checkpoint;
+
+#define WS_MS_PER_SECOND 1000
+#define WS_NS_PER_MS     1000000
+
+/** ws_now_ms - The monotonic clock, in milliseconds: how long a stopped checkpoint had waited. */
+static long ws_now_ms(void)
+{
+ struct timespec ts;
+
+ clock_gettime(CLOCK_MONOTONIC, &ts);
+ return (long)ts.tv_sec * WS_MS_PER_SECOND + ts.tv_nsec / WS_NS_PER_MS;
+}
+
+/**
+ * ws_checkpoint_build - Take the checkpoint inside its wait: the git one, else the snapshot.
+ * @f: any window of the editor; @scope/@nscope: the files the run may touch.
+ * Return: 0 when it is built, -1 when it is not (refusals that exist today are said in the pane).
+ *
+ * A wait that was stopped or ran out of time is not a reason to fall to the snapshot: the caller says
+ * the stop and clears whatever was built, so the run does not go on with a checkpoint nobody asked for.
+ */
+static int ws_checkpoint_build(FENSTER *f, char **scope, int nscope)
 {
  char *root = ws_root(f);
  char q[1100];
 
- ck_clear();
  if (wpe_path_copy(ck_dir, sizeof ck_dir, root)) {
   /* a workspace the system cannot hold: no checkpoint, rather than one of a
      cut folder */
@@ -1817,9 +1841,50 @@ int wpe_ai_checkpoint_create(FENSTER *f, char **scope, int nscope)
   ws_hash_record_then();
   return 0;
  }
+ if (wpe_ai_wait_scope_over()) return -1;     /* stopped or out of time: the snapshot is not taken in git's place */
  if (ws_checkpoint_snapshot(f, scope, nscope) != 0) return -1;
  ws_hash_record_then();
  return 0;
+}
+
+/**
+ * ws_checkpoint_stopped - Say how a checkpoint that did not finish its wait ended, in the trace.
+ * @how: WPE_AI_WAIT_STOPPED, _LATE or _ENDING; @began: ws_now_ms when it began.
+ * Return: WPE_AI_CK_LATE for the limit, else WPE_AI_CK_STOPPED (the editor's end too: nothing is said then).
+ */
+static int ws_checkpoint_stopped(int how, long began)
+{
+ const char *by = "key";
+
+ if (how == WPE_AI_WAIT_LATE) by = "limit";
+ else if (how == WPE_AI_WAIT_ENDING) by = "end";
+ wpe_ai_trace("checkpoint stopped by=%s after=%ld", by, ws_now_ms() - began);
+ return how == WPE_AI_WAIT_LATE ? WPE_AI_CK_LATE : WPE_AI_CK_STOPPED;
+}
+
+/**
+ * wpe_ai_checkpoint_create - Take the checkpoint a run is covered by, in a wait the user can stop.
+ * @f: any window of the editor; @scope/@nscope: the files the run may touch.
+ * Return: WPE_AI_CK_TAKEN, WPE_AI_CK_NOT_TAKEN (every refusal there ever was, said in the pane),
+ * WPE_AI_CK_STOPPED (Esc, or the editor's end) or WPE_AI_CK_LATE (git ran past the tool limit).
+ *
+ * What the user gets: a git that is slow shows "taking the checkpoint" after a second and one Esc stops
+ * it; a git that never answers is cut at the tool limit.  After either the checkpoint is not left half
+ * made and the caller does not go on without one: the run is not started, the write is not made.
+ */
+int wpe_ai_checkpoint_create(FENSTER *f, char **scope, int nscope)
+{
+ WpeAiWaitScope wait;
+ long began = ws_now_ms();
+ int built, how;
+
+ ck_clear();
+ wpe_ai_wait_scope_enter(&wait, &ws_words_checkpoint, 0);
+ built = ws_checkpoint_build(f, scope, nscope);
+ how = wpe_ai_wait_scope_leave(&wait);
+ if (how == WPE_AI_WAIT_WHOLE) return built == 0 ? WPE_AI_CK_TAKEN : WPE_AI_CK_NOT_TAKEN;
+ ck_clear();                                   /* whatever was built before the stop: a half checkpoint is none */
+ return ws_checkpoint_stopped(how, began);
 }
 
 /* ===================== the assistant's writes ============================ */
@@ -3071,6 +3136,9 @@ static int ws_marks_run(int op, const char *gitdir, const char *paths, size_t le
    seconds, one Esc, one time limit.  The words are what the box says, the key row, the prefix of its trace
    lines and the name its test hold answers to. */
 #define WS_WAIT_KEYS " Esc stops it "
+static const WpeAiWaitWords ws_words_checkpoint = {
+ "the checkpoint", " Checkpoint ", "taking the checkpoint", WS_WAIT_KEYS, "checkpoint", "checkpoint-wait"
+};
 static const WpeAiWaitWords ws_words_round = {
  "the changes", " Reading the changes ", "reading the changes", WS_WAIT_KEYS, "changeset round", "round-wait"
 };

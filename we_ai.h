@@ -761,9 +761,16 @@ int   wpe_ai_write_judged_file(struct FNST *f, const char *real, const char *tex
                                WpeWriteOutcome *o);
 /* Checkpoint before an edits/auto run: a git ref (stash create / HEAD) when
  * the workspace is a git tree, else snapshot copies of the scope files.
- * Returns 0 when the checkpoint is active, -1 when it was not taken because it
- * could hold no before image at all (the pane says why).  A caller must not
- * promise the user a revert on a -1: there would be nothing to revert to. */
+ * Returns WPE_AI_CK_TAKEN when the checkpoint is active, WPE_AI_CK_NOT_TAKEN
+ * when it was not taken because it could hold no before image at all (the pane
+ * says why; a caller must not promise the user a revert then: there would be
+ * nothing to revert to), WPE_AI_CK_STOPPED when Esc (or the editor's end)
+ * stopped the wait and WPE_AI_CK_LATE when git ran past the tool limit.  After
+ * the last two no checkpoint is held and the task that asked for it does not go on. */
+#define WPE_AI_CK_TAKEN       0
+#define WPE_AI_CK_NOT_TAKEN (-1)
+#define WPE_AI_CK_STOPPED   (-2)
+#define WPE_AI_CK_LATE      (-3)
 int   wpe_ai_checkpoint_create(struct FNST *f, char **scope, int nscope);
 int   wpe_ai_checkpoint_active(void);
 /* After the run: compute what changed on disk, write it to Messages as
