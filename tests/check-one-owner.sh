@@ -159,6 +159,7 @@ e_w_kbhit we_wayland.c
 wpe_fd_wait_for we_xterm.c we_wayland.c we_gpm.c we_fdloop.c
 wpe_fd_end_wait we_fdloop.c
 wpe_fd_wait_serving we_fdloop.c
+wpe_ai_wait_run we_ai_wait.c
 e_shell_run
 SYS_pidfd_open
 write we_fdloop.c we_unix.c we_child.c we_clip.c
@@ -1311,7 +1312,7 @@ for obj in $OBJECTS; do
     case $word in
       'read(0') n=$(count_uses_re "$READ_STDIN_RE" "$file") ;;
       'fileno(stdin)') n=$(count_uses "fileno[ \t]*[(][ \t]*stdin" "$file") ;;
-      wpe_fd_wait_for|wpe_fd_end_wait|wpe_fd_wait_serving|e_shell_run|write|fdopen|KEY_F|e_getch|e_lsp_units_make|wpe_paint_idle|wpe_paint_in_callback|wpe_paint_modal_depth) n=$(count_uses "$word" "$file") ;;
+      wpe_fd_wait_for|wpe_fd_end_wait|wpe_fd_wait_serving|wpe_ai_wait_run|e_shell_run|write|fdopen|KEY_F|e_getch|e_lsp_units_make|wpe_paint_idle|wpe_paint_in_callback|wpe_paint_modal_depth) n=$(count_uses "$word" "$file") ;;
       lsp_units_field) n=$(count_uses_re "$(lsp_units_rule_re)" "$file") ;;
       lsp_char_key) n=$(count_uses_re '"character"' "$(commented_source "$c")") ;;
       XK_|XKB_KEY_|e_x_) n=$(count_words "$word[A-Za-z0-9_]+" "$file") ;;

@@ -32,6 +32,8 @@
 #
 # ---- K4: every string that holds the word Esc -----------------------------
 K4|loop|ws_hook_words|we_ai_ws.c|WS_HOOK_WAIT_KEYS|1|the waiting box's key row: Esc stops the hooks
+K4|loop|ws_look_begin|we_ai_ws.c|WS_WAIT_KEYS|1|the key row of the review's families (a round, a revert, the commit's steps, a look): Esc stops the family
+K4|loop|ai_wait_open|we_ai_wait.c|AI_WAIT_KEYS_HELD|1|the waiting box's key row while a stretch holds Esc off: an Esc typed then is dropped, not read
 K4|loop|ws_hook_present|we_ai_ws.c|ws_hook_report_output|1|the output box's key row: Esc closes it
 K5|result|we_paint.c|paint_key_is_esc|1|says whether a key a display gave is the key that stops a waiting box, folded as every box's key is; a pasted byte never is
 K5|result|we_paint.c|wpe_paint_keys_wait_key|1|answers, once, at the box's first turn, the key a hold took out of the kept keys because it stops the wait

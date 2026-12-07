@@ -13,10 +13,39 @@ we_ai_ws.c|a:ws_remove_name|1|keep|takes away the link name a restore puts back,
 we_ai_ws.c|a:ws_before_enter|1|keep|the walk's test seam: renames a folder only when a test names the hook
 we_ai_ws.c|a:#define|4|keep|the commit line takes away its own index lock and puts the index back (rm, mv) when another git changed it, the ignore check hands each name to a git (xargs), and the hooks' line takes the removed paths out of the private copy (git rm): shell words of the editor's own lines in the start's room, never a file of the project
 we_ai_ws.c|a:ws_hook_wait_begin|1|keep|starts the user's hooks on the loop through the capture owner; the hooks' room is the start's and is dropped by its owner, not a walk of the checkpoint's record
-we_ai_ws.c|a:ws_hook_wait_run|1|keep|waits for the hooks in the assistant's shared wait, which closes the waiting box (putting back the screen it saved) and cancels the run on Esc; the screen and the run are not the checkpoint's record
-we_ai_ws.c|b:ws_hook_wait_run|1|keep|waits for the hooks in the assistant's shared wait, which closes the waiting box (putting back the screen it saved) and cancels the run on Esc; the screen and the run are not the checkpoint's record
+we_ai_ws.c|a:ws_hook_wait_run|3|keep|waits for the hooks in the assistant's shared wait, which closes the waiting box (putting back the screen it saved) and cancels the run on Esc; the screen and the run are not the checkpoint's record
+we_ai_ws.c|b:ws_hook_wait_run|2|keep|waits for the hooks in the assistant's shared wait, which closes the waiting box (putting back the screen it saved) and cancels the run on Esc; the screen and the run are not the checkpoint's record
 we_ai_ws.c|e:ws_hook_wait_begin|1|keep|starts the user's hooks on the loop through the capture owner; the hooks' room is the start's and is dropped by its owner, not a walk of the checkpoint's record
-we_ai_ws.c|e:ws_hook_wait_run|1|keep|waits for the hooks in the assistant's shared wait, which closes the waiting box (putting back the screen it saved) and cancels the run on Esc; the screen and the run are not the checkpoint's record
+we_ai_ws.c|e:ws_hook_wait_run|3|keep|waits for the hooks in the assistant's shared wait, which closes the waiting box (putting back the screen it saved) and cancels the run on Esc; the screen and the run are not the checkpoint's record
+# The families the user waits for are levels of the assistant's one wait: entering and leaving one closes
+# its box (putting back the screen it saved) and ends nothing of the checkpoint's record.
+we_ai_ws.c|a:ws_look_begin|1|keep|opens the level of a look in the assistant's one wait; no file or record is touched
+we_ai_ws.c|a:ws_look_end|1|keep|leaves the level of a look; no file or record is touched
+we_ai_ws.c|b:ws_look_begin|1|keep|opens the level of a look in the assistant's one wait; no file or record is touched
+we_ai_ws.c|b:ws_look_end|1|keep|leaves the level of a look; no file or record is touched
+we_ai_ws.c|e:ws_look_begin|1|keep|opens the level of a look in the assistant's one wait; no file or record is touched
+we_ai_ws.c|e:ws_look_end|1|keep|leaves the level of a look; no file or record is touched
+we_ai_ws.c|a:ws_revert_all|2|keep|the revert's level of the one wait (box and stop); the revert itself is ws_revert_path
+we_ai_ws.c|b:ws_revert_all|2|keep|the revert's level of the one wait (box and stop); the revert itself is ws_revert_path
+we_ai_ws.c|e:ws_revert_all|2|keep|the revert's level of the one wait (box and stop); the revert itself is ws_revert_path
+we_ai_ws.c|a:ws_revert_one_file|2|keep|one file's level of the one wait (box and stop); the revert itself is ws_revert_path
+we_ai_ws.c|b:ws_revert_one_file|2|keep|one file's level of the one wait (box and stop); the revert itself is ws_revert_path
+we_ai_ws.c|e:ws_revert_one_file|2|keep|one file's level of the one wait (box and stop); the revert itself is ws_revert_path
+we_ai_ws.c|a:ws_review_rows_read|2|keep|the round's level of the one wait; the rows are read by the owner as before
+we_ai_ws.c|b:ws_review_rows_read|2|keep|the round's level of the one wait; the rows are read by the owner as before
+we_ai_ws.c|e:ws_review_rows_read|2|keep|the round's level of the one wait; the rows are read by the owner as before
+we_ai_ws.c|a:ws_commit_stage_open|2|keep|the staging's level of the one wait (box and stop)
+we_ai_ws.c|b:ws_commit_stage_open|2|keep|the staging's level of the one wait (box and stop)
+we_ai_ws.c|e:ws_commit_stage_open|2|keep|the staging's level of the one wait (box and stop)
+we_ai_ws.c|a:ws_commit_apply_chosen|2|keep|the apply's level of the one wait, Esc held off
+we_ai_ws.c|b:ws_commit_apply_chosen|2|keep|the apply's level of the one wait, Esc held off
+we_ai_ws.c|e:ws_commit_apply_chosen|2|keep|the apply's level of the one wait, Esc held off
+we_ai_ws.c|a:ws_commit_finish_held|2|keep|the commit's last steps as a level of the one wait, Esc held off
+we_ai_ws.c|b:ws_commit_finish_held|2|keep|the commit's last steps as a level of the one wait, Esc held off
+we_ai_ws.c|e:ws_commit_finish_held|2|keep|the commit's last steps as a level of the one wait, Esc held off
+we_ai_ws.c|a:wpe_ai_apply_replay|2|keep|the replay of an apply as a level of the one wait
+we_ai_ws.c|b:wpe_ai_apply_replay|2|keep|the replay of an apply as a level of the one wait
+we_ai_ws.c|e:wpe_ai_apply_replay|2|keep|the replay of an apply as a level of the one wait
 we_ai_ws.c|a:ws_stage_put_file|1|keep|copies a listed file into the stage of a held room; the room's copy takes away only the half file of a copy that failed
 we_ai_ws.c|a:ws_apply_folders_make|1|keep|makes the folders a hook's new file goes into, beneath the workspace's open folder, through the write owner; the apply plan is not the checkpoint
 we_ai_ws.c|a:ws_apply_journal_write|3|keep|writes the apply's own record and the old bytes beside it, and takes them away when the record cannot be made; files of the editor's own state folder

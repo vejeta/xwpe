@@ -251,6 +251,29 @@ typedef void (*WpeContainWatchHook)(void *data);
    hears it when the editor starts. */
 void  wpe_contain_journals_replay(void);
 void  wpe_contain_watch_hook_set(WpeContainWatchHook fn, void *data);
+
+/* The look is the layer's check of what a command left: the watch's questions to git, before a
+   command (the index), after it (what it left) and for a record an ended editor left.  The
+   assistant says to the layer how to wait for it: one family, one stop, one time limit.  With no
+   waiter set (the layer's own tests) a look is never open and nothing is refused for one. */
+#define WPE_CONTAIN_LOOK_BEFORE  0     /* the index before a command */
+#define WPE_CONTAIN_LOOK_AFTER   1     /* what a command left */
+#define WPE_CONTAIN_LOOK_REPLAY  2     /* what an editor that ended left */
+#define WPE_CONTAIN_LOOK_LEAVING 3     /* what a command left, looked at while the editor leaves */
+
+#define WPE_CONTAIN_LOOK_NONE    0     /* no look is open */
+#define WPE_CONTAIN_LOOK_WHOLE   1     /* nobody stopped it and no question ran out of time */
+#define WPE_CONTAIN_LOOK_STOPPED 2     /* Esc, or the editor's end */
+#define WPE_CONTAIN_LOOK_LATE    3     /* a question ran out of time */
+
+typedef struct {
+ void (*look_begin)(int when);   /* a look begins: WPE_CONTAIN_LOOK_BEFORE .. _LEAVING */
+ int  (*look_end)(void);         /* leaves the innermost look; WHOLE, STOPPED or LATE */
+ int  (*look_state)(void);       /* the innermost look as it stands, not left; NONE when none is open */
+ int  (*look_own)(void);         /* non-zero: the start being made now is a question of the innermost look */
+} WpeContainLookWaiter;
+void wpe_contain_look_waiter_set(const WpeContainLookWaiter *w);
+
 /* The caller is about to let the command whose shell is @pid go (Esc, the end
    of the task, a wait that ran out): its end is on the owner's ladder with
    nobody called back, so the look at what it left runs from the loop as soon

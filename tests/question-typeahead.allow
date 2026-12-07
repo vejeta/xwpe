@@ -78,4 +78,4 @@ wraps|e_opt_run_button|reads one key for the focused button and routes it; the e
 # nothing: a function that calls one of the owner's three calls is listed here.
 waits|ai_wait_open|the assistant's waiting box is drawn: what was typed before it is kept
 waits|ai_wait_keys|the box reads Esc and drops every other key it is given
-waits|wpe_ai_wait_run|the box is closed and the keys typed before it are given back
+waits|ai_wait_box_close_owned|the box is closed with its family and the keys typed before it are given back

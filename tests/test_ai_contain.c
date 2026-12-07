@@ -3246,6 +3246,231 @@ static void test_the_commit_form_is_never_covered_by_the_watchs_token(void)
 	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
 }
 
+/* ---- the look: who waits for it, and what is held while it waits ------------------------------------ */
+
+/* The waiter of a look as a row makes it: how it answers is set by the row, and a look is open between its begin and its end. */
+static int look_answer = WPE_CONTAIN_LOOK_WHOLE;    /* how the open look stands, and how it ends */
+static int look_own_answer;                         /* 1: the start being made now is a question of the look */
+static int look_open_depth, look_begins;
+static void (*look_begin_extra)(int when);          /* what a row does inside a look that begins */
+
+static void look_test_begin(int when)
+{
+	look_begins++;
+	look_open_depth++;
+	if (look_begin_extra)
+		look_begin_extra(when);
+}
+
+static int look_test_end(void)
+{
+	if (look_open_depth > 0)
+		look_open_depth--;
+	return look_answer;
+}
+
+static int look_test_state(void)
+{
+	return look_open_depth > 0 ? look_answer : WPE_CONTAIN_LOOK_NONE;
+}
+
+static int look_test_own(void)
+{
+	return look_own_answer;
+}
+
+static const WpeContainLookWaiter look_test_waiter = {
+	.look_begin = look_test_begin,
+	.look_end   = look_test_end,
+	.look_state = look_test_state,
+	.look_own   = look_test_own
+};
+
+/** look_waiter_on - Set the row's waiter, open nothing, answer @answer and @own. */
+static void look_waiter_on(int answer, int own)
+{
+	look_answer = answer;
+	look_own_answer = own;
+	look_open_depth = 0;
+	look_begins = 0;
+	look_begin_extra = NULL;
+	wpe_contain_look_waiter_set(&look_test_waiter);
+}
+
+/** look_waiter_off - Take the row's waiter away: the layer behaves as it does with none. */
+static void look_waiter_off(void)
+{
+	wpe_contain_look_waiter_set(NULL);
+	look_begin_extra = NULL;
+	look_open_depth = 0;
+}
+
+/* @scenario SC-ai-capture-wait-look-holds-starts */
+static void test_a_start_that_is_no_question_of_the_open_look_is_refused(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], out[OUT_MAX], *notes;
+	Run first;
+	int rc;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(hook_ws, sizeof hook_ws, "%s/ws", root);
+	look_waiter_on(WPE_CONTAIN_LOOK_WHOLE, 0);
+	hook_ran = 0;
+	hook_rc = 1;
+	hook_errno = 0;
+	wpe_contain_watch_hook_set(hook_starts_a_git_run, NULL);
+	reset_notes();
+	free(wpe_contain_notes_take());
+	memset(&first, 0, sizeof first);
+	spec_sh(&spec, argv, "echo first", hook_ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &first.c, on_ended, &first);
+	chk("a command of the assistant starts", rc, 0);
+	wait_for_end(&first, "the command whose look tries a git of its own");
+	read_all(&first, out, sizeof out);
+	chk("a git that is no question of the open look is refused", hook_rc, -1);
+	chk("with EBUSY", hook_errno, EBUSY);
+	notes = wpe_contain_notes_take();
+	chk_true("and the refusal says the workspace is busy", notes != NULL && strstr(notes, "still ending in this workspace") != NULL);
+	free(notes);
+	wpe_contain_room_drop(&hook_room);
+
+	look_own_answer = 1;
+	hook_ran = 0;
+	hook_rc = 1;
+	memset(&first, 0, sizeof first);
+	spec_sh(&spec, argv, "echo again", hook_ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &first.c, on_ended, &first);
+	chk("the next command starts", rc, 0);
+	wait_for_end(&first, "the command whose look asks its own git");
+	read_all(&first, out, sizeof out);
+	chk("a start that is a question of the look is let through", hook_rc, 0);
+	if (hook_rc == 0) {
+		wait_for_end(&hook_run, "the look's own git");
+		read_all(&hook_run, out, sizeof out);
+	}
+	wpe_contain_room_drop(&hook_room);
+	wpe_contain_watch_hook_set(NULL, NULL);
+	look_waiter_off();
+	free(wpe_contain_notes_take());
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
+#define LOOK_FILL_PLACES 16           /* CONTAIN_RUNS_MAX: the places of the table of runs */
+static Run look_fill_runs[LOOK_FILL_PLACES];
+static WpeContainRoom look_fill_rooms[LOOK_FILL_PLACES];
+static int look_fill_started;
+
+/** look_fill_the_table - Inside the look before a command: starts that each take a place, as callbacks the loop runs during it do. */
+static void look_fill_the_table(int when)
+{
+	WpeChildSpec spec;
+	char *argv[4];
+	int i;
+
+	if (when != WPE_CONTAIN_LOOK_BEFORE || look_fill_started)
+		return;
+	look_fill_started = 1;
+	wpe_contain_mode_set(WPE_CONTAIN_MODE_OFF);          /* no sandbox: a start given a room has a run and no lease */
+	for (i = 0; i < LOOK_FILL_PLACES; i++) {
+		memset(&look_fill_runs[i], 0, sizeof look_fill_runs[i]);
+		spec_sh(&spec, argv, "sleep 2", hook_ws);          /* still running: a start that ended is looked at and frees its place */
+		if (wpe_contain_room_make(&look_fill_rooms[i], WPE_ROOM_START) != 0)
+			printf("FAIL: no room for filler %d\n", i);
+		wpe_contain_start_gives(&look_fill_rooms[i], NULL);
+		if (wpe_contain_start(&wpe_contain_git, &spec, &look_fill_runs[i].c, on_ended, &look_fill_runs[i]) != 0)
+			printf("FAIL: filler %d did not start\n", i);
+		wpe_contain_start_gives(NULL, NULL);
+	}
+	wpe_contain_mode_set(WPE_CONTAIN_MODE_STANDARD);
+}
+
+/* @scenario SC-ai-capture-wait-look-no-place */
+static void test_a_start_whose_place_was_taken_during_its_look_is_refused_not_written_past_the_table(void)
+{
+	WpeChildSpec spec;
+	char *argv[4], out[OUT_MAX];
+	Run watched;
+	int rc, i;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(hook_ws, sizeof hook_ws, "%s/ws", root);
+	look_waiter_on(WPE_CONTAIN_LOOK_WHOLE, 1);
+	look_fill_started = 0;
+	look_begin_extra = look_fill_the_table;
+	free(wpe_contain_notes_take());
+	memset(&watched, 0, sizeof watched);
+	spec_sh(&spec, argv, "echo watched", hook_ws);
+	rc = wpe_contain_start(&wpe_contain_tool, &spec, &watched.c, on_ended, &watched);
+	chk("a watched start whose place was taken while its look ran is refused", rc, -1);
+	chk("with EBUSY", errno, EBUSY);
+	chk("the look ran and the fillers started", look_fill_started, 1);
+	look_waiter_off();
+	for (i = 0; i < LOOK_FILL_PLACES; i++) {
+		wait_for_end(&look_fill_runs[i], "a filler's end");
+		read_all(&look_fill_runs[i], out, sizeof out);
+		wpe_contain_room_drop(&look_fill_rooms[i]);
+	}
+	free(wpe_contain_notes_take());
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
+/** look_record_plant - Put the record of an editor that is gone in the state folder @st: the check it never ran. */
+static void look_record_plant(const JFix *fx, const char *st, char *rec, size_t n)
+{
+	static char text[262144];
+	char dir[PATH_MAX];
+
+	snprintf(dir, sizeof dir, "%s/ai-watch", st);
+	mk_dir(st);
+	mk_dir(dir);
+	test_path_join(rec, n, dir, "j-2147483646-1");
+	if (jfile_read(fx->journal, text, sizeof text) < 0) {
+		printf("FAIL: read the journal to plant\n");
+		return;
+	}
+	jfile_write(rec, text, strlen(text));
+	jfile_set(rec, "pid", "2147483646");
+}
+
+/* @scenario SC-ai-capture-wait-kept-record */
+static void test_a_check_that_did_not_finish_keeps_its_record_for_the_next_editor(void)
+{
+	JFix fx;
+	char st[PATH_MAX], rec[PATH_MAX], again[PATH_MAX], other[PATH_MAX], *notes;
+	struct stat sb;
+
+	if (jfix_make(&fx))
+		return;
+	snprintf(st, sizeof st, "%s/st-kept", root);
+	snprintf(other, sizeof other, "%s/st-other", root);
+	snprintf(again, sizeof again, "%s/state", root);
+	chk("a journal", jfix_save(&fx), 0);
+	look_record_plant(&fx, st, rec, sizeof rec);
+	jfix_plant(&fx);
+	look_waiter_on(WPE_CONTAIN_LOOK_LATE, 1);
+	free(wpe_contain_notes_take());
+	wpe_contain_state_set(st);
+	wpe_contain_journals_replay();
+	chk_true("a check that ran out of time keeps the record of the ended editor", lstat(rec, &sb) == 0);
+	notes = wpe_contain_notes_take();
+	chk_true("and says it runs when the editor next starts", notes != NULL && strstr(notes, "runs when the editor next starts") != NULL);
+	free(notes);
+	look_answer = WPE_CONTAIN_LOOK_WHOLE;
+	wpe_contain_state_set(other);
+	wpe_contain_state_set(st);                      /* another state folder: its journals have not been looked at */
+	wpe_contain_journals_replay();
+	chk_true("a check that finished removes it", lstat(rec, &sb) != 0);
+	chk_true("and the check ran", jfix_planted(&fx) == 0);
+	look_waiter_off();
+	free(wpe_contain_notes_take());
+	rm_tree(fx.held);
+	jfix_drop(&fx);
+	wpe_contain_state_set(again);
+}
+
 /* @scenario SC-ai-contain-r5-g38s */
 static void test_a_view_that_shows_the_state_folder_is_refused_and_git_work_needs_one(void)
 {
@@ -4439,6 +4664,9 @@ int main(int argc, char **argv)
 	test_one_writable_view_runs_at_a_time();
 	test_the_watchs_own_git_run_starts_inside_the_look_and_the_look_runs_once();
 	test_the_commit_form_is_never_covered_by_the_watchs_token();
+	test_a_start_that_is_no_question_of_the_open_look_is_refused();
+	test_a_start_whose_place_was_taken_during_its_look_is_refused_not_written_past_the_table();
+	test_a_check_that_did_not_finish_keeps_its_record_for_the_next_editor();
 	test_the_journal_is_written_whole_and_its_editor_is_known_by_pid_start_and_boot();
 	test_a_journal_that_is_not_whole_is_said_and_nothing_moves();
 	test_the_temporary_journal_of_an_editor_that_is_gone_is_removed_and_one_that_runs_is_left();

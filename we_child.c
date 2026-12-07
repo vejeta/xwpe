@@ -4495,10 +4495,8 @@ void wpe_child_end_named(int pid, int polite_sig)
  * wpe_child_wake_fd - The descriptor that turns readable when a followed
  * child has ended.
  *
- * For the one wait that must hand its caller a short command's status before
- * it returns (the assistant's edit hook and workspace commands): it watches
- * this beside the command's output and lets wpe_fd_dispatch report the end,
- * so the status still comes only from the SIGCHLD handler.
+ * For a caller that reads it beside the command's output, so the status still
+ * comes only from the SIGCHLD handler, whose end the loop reports.
  * Return: the descriptor, or WPE_CHILD_NO_FD when none was made.
  */
 int wpe_child_wake_fd(void)
@@ -4606,50 +4604,6 @@ void wpe_child_release(WpeChild *c)
  c->pid = 0;
  c->end_stage = WPE_CHILD_END_NONE;
  wpe_child_ladder_rearm();
-}
-
-/**
- * wpe_child_take_end - Take the end of a child the handler has reaped, now,
- * for the one wait that reads a short command's status inline.
- * @c: the child; @status: receives its wait status when it ended.
- *
- * The end is delivered through the same body as the loop's, minus the
- * callback, so the child's slot is closed and what its group left running is
- * decided as for any other end: a background job of a command the review ran
- * is not lost because its status was read here.  Works while the wake pipe's
- * own callback is the one running.
- * Return: WPE_CHILD_ENDED with *status, WPE_CHILD_RUNS while it runs, or
- * WPE_CHILD_ENDED_UNKNOWN once its end has been reported.
- */
-int wpe_child_take_end(WpeChild *c, int *status)
-{
- WpeChildSlot *w;
- sigset_t saved;
- int how;
-
- if (c->pid <= 0)
-  return(WPE_CHILD_ENDED_UNKNOWN);
- WpeChildSignalBlock(&saved);
- w = wpe_child_find(c->pid);
- if (!w || w->child != c)
-  how = WPE_CHILD_ENDED_UNKNOWN;
- else if (!w->ended)
-  how = WPE_CHILD_RUNS;
- else
- {
-  how = WPE_CHILD_ENDED;
-  if (status)
-   *status = w->status;
-  w->child_ended = NULL;
- }
- WpeChildSignalRestore(&saved);
- if (how != WPE_CHILD_ENDED)
-  return(how);
- wpe_child_deliver(w);
- WpeChildSignalBlock(&saved);
- wpe_child_wake_off_when_idle();
- WpeChildSignalRestore(&saved);
- return(how);
 }
 
 /**

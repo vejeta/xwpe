@@ -2545,6 +2545,7 @@ EXTRA_DIST = \
   tests/test_ai_cancel.py \
   tests/test_ai_capabilities_prompt.py \
   tests/test_ai_capture_keys.py \
+  tests/test_ai_capture_wait.py \
   tests/test_ai_changeset_bounds.py \
   tests/test_ai_changeset_own_places.py \
   tests/test_ai_changeset_gitfacts.py \

@@ -20,6 +20,18 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The assistant's own git commands no longer freeze the editor silently while
+  you wait for them.  The checkpoint, the review's reading of the changes, a
+  revert, the steps of a commit and the check of what a command left now wait
+  on the editor's loop, so builds, the debugger and the editor's end go on
+  meanwhile (SIGTERM ends the editor at once and the command with it).  A
+  review's reading, a revert, the preparation of a commit and the finishing
+  of a commit show a box with the seconds after one second; Esc stops the
+  whole step (the files after the one a stopped revert was on stay as the run
+  wrote them, and one line says how many), and the end of a commit holds Esc
+  off, and says so, so it is never cut in the middle.  While the editor
+  checks what a command left, no other command of the assistant starts in
+  the workspace.
 * What you type before the assistant's box that waits for your commit hooks
   is no longer thrown away.  Keys typed with the Enter of the commit message,
   before the box was drawn, are kept and read by the editor's next reader once

@@ -21,8 +21,9 @@
 #     we_child.h.
 #  3. Every wpe_contain_start( call in we_ai*.c passes a profile: a
 #     &wpe_contain_<kind> or the name `profile`, never NULL or nothing.
-#  4. ai_capture_spawn( is called only by ai_capture_start and ai_run_capture,
-#     and each passes the `profile` it was given; ai_capture_start( and
+#  4. ai_capture_spawn( is called only by ai_capture_start_with, which is
+#     reached from ai_capture_start and the door ai_run_capture, and passes the
+#     `profile` it was given; ai_capture_start( and
 #     ai_run_capture( are called only by the capture faces, each with a
 #     &wpe_contain_<kind>; host_spawn( is called only by wpe_host_start, with
 #     host_profile( or a &wpe_contain_<kind>.
@@ -259,6 +260,51 @@ check_start_leases() {
     *contain_run_make*) ;;
     *) echo "we_contain.c: wpe_contain_start does not record the watch (contain_run_make)" ;;
   esac
+  case $body in
+    *contain_look_holds_start*) ;;
+    *) echo "we_contain.c: wpe_contain_start does not ask whether a look holds the start (contain_look_holds_start)" ;;
+  esac
+}
+# Rule 26, the look: the layer tells the assistant when a look begins and ends,
+# so the waiter sees every question of the watch as one family.  fn_body prints
+# a function defined in the first column of a file; first_line is the number of
+# the first line of its input that holds a text, or 0.
+fn_body() {
+  awk -v f="$1" '!on && $0 ~ "^(static )?[a-z][a-z_ ]*[ *]" f "\\(" && $0 !~ /;[[:space:]]*$/ { on = 1 } on { print } on && /^}/ { exit }' "$2"
+}
+first_line() {
+  awk -v t="$1" 'index($0, t) { print NR; found = 1; exit } END { if (!found) print 0 }'
+}
+# in_order FILE FUNCTION T1 T2 ... : the texts are all there and come in that order in the function.
+in_order() {
+  src=$1; fn=$2; shift 2
+  body=$(fn_body "$fn" "$src")
+  prev=0
+  for t in "$@"; do
+    at=$(printf '%s\n' "$body" | first_line "$t")
+    if [ "$at" = 0 ] || [ "$at" -le "$prev" ]; then
+      echo "$src: $fn does not have $t after what comes before it"
+    fi
+    prev=$at
+  done
+}
+check_look_brackets() {
+  in_order we_contain.c contain_run_finish 'contain_look_begin(' 'contain_token_take(' 'contain_token_drop(' 'contain_look_end('
+  in_order we_contain.c contain_journal_replay_all 'contain_look_begin(' 'wpe_journal_replay_all(' 'contain_look_end('
+}
+# The replay of a watch record is named only where its family is bracketed.
+scan_replay_watch_named() {
+  scan_outside '(^|[^A-Za-z0-9_])contain_replay_watch([^A-Za-z0-9_(]|[[:space:]]*[,)])' 'contain_(journal_replay_all|replay_watch)[(]'
+}
+# The waiter's answers are read in the layer's own readers alone.
+scan_look_own_read() {
+  scan_outside '(->|[.])look_own[[:space:]]*[)(]' 'contain_look_holds_start[(]'
+}
+scan_look_state_read() {
+  scan_outside '(->|[.])look_state[[:space:]]*[)(]' 'contain_look_state[(]'
+}
+scan_look_state_call() {
+  scan_outside '(^|[^A-Za-z0-9_])contain_look_state[[:space:]]*[(]' 'contain_look_(state|whole|holds_start)[(]'
 }
 # Rule 10: the contained probe, which asks the system what it can hold, is the owner's alone.
 scan_contained_probe() {
@@ -958,8 +1004,29 @@ EOF
     bad=1
   fi
   printf 'int wpe_contain_start(const WpeContainProfile *p)\n{\n if (contain_lease_held()) return -1;\n return contain_run_make(p) != 0;\n}\n' > "$T/g/we_contain.c"
+  if [ -z "$(cd "$T/g" && check_start_leases)" ]; then
+    echo "check-contain-sites: the lease scan does not see a start that skips the look's hold (blind)" >&2
+    bad=1
+  fi
+  printf 'int wpe_contain_start(const WpeContainProfile *p)\n{\n if (contain_look_holds_start()) return -1;\n if (contain_lease_held()) return -1;\n return contain_run_make(p) != 0;\n}\n' > "$T/g/we_contain.c"
   if [ -n "$(cd "$T/g" && check_start_leases)" ]; then
     echo "check-contain-sites: the lease scan names a start that takes it" >&2
+    bad=1
+  fi
+  # The look's brackets: the begin after the token is taken, the replay's family not bracketed.
+  printf 'static void contain_run_finish(ContainRun *run)\n{\n contain_token_take();\n contain_look_begin(1);\n contain_token_drop();\n contain_look_end();\n}\nstatic void contain_journal_replay_all(void)\n{\n contain_look_begin(2);\n wpe_journal_replay_all(d, s, 0);\n contain_look_end();\n}\n' > "$T/g/we_contain.c"
+  if [ -z "$(cd "$T/g" && check_look_brackets)" ]; then
+    echo "check-contain-sites: the look-bracket scan does not see a begin after the token is taken (blind)" >&2
+    bad=1
+  fi
+  printf 'static void contain_run_finish(ContainRun *run)\n{\n contain_look_begin(1);\n contain_token_take();\n contain_token_drop();\n contain_look_end();\n}\nstatic void contain_journal_replay_all(void)\n{\n wpe_journal_replay_all(d, s, 0);\n}\n' > "$T/g/we_contain.c"
+  if [ -z "$(cd "$T/g" && check_look_brackets)" ]; then
+    echo "check-contain-sites: the look-bracket scan does not see a replay with no bracket (blind)" >&2
+    bad=1
+  fi
+  printf 'static void contain_run_finish(ContainRun *run)\n{\n contain_look_begin(1);\n contain_token_take();\n contain_token_drop();\n contain_look_end();\n}\nstatic void contain_journal_replay_all(void)\n{\n contain_look_begin(2);\n wpe_journal_replay_all(d, s, 0);\n contain_look_end();\n}\n' > "$T/g/we_contain.c"
+  if [ -n "$(cd "$T/g" && check_look_brackets)" ]; then
+    echo "check-contain-sites: the look-bracket scan names a bracketed look" >&2
     bad=1
   fi
   printf 'static int contain_path_folder_add(WpeContainView *v)\n{\n return contain_place_gate(v);\n}\nstatic int contain_link_target_add(WpeContainView *v)\n{\n return contain_place_gate(v);\n}\nstatic int contain_view_make(WpeContainView *v)\n{\n return contain_view_check(v);\n}\n' > "$T/g/we_contain.c"
@@ -1022,6 +1089,10 @@ tokenuse|scan_token_use|contain_token_drop();|contain_replay_watch
 tokenassign|scan_token_assign|contain_lease_token++;|contain_token_take
 tokenassign|scan_token_assign|contain_lease_token = 1;|contain_token_drop
 tokenread|scan_token_read|if (contain_token_covers(p)) return 0;|wpe_contain_start
+replaywatch|scan_replay_watch_named|wpe_journal_kind("watch", contain_replay_watch);|contain_journal_replay_all
+lookownread|scan_look_own_read|if (contain_look_waiter->look_own()) return 0;|contain_look_holds_start
+lookstateread|scan_look_state_read|return contain_look_waiter->look_state();|contain_look_state
+lookstatecall|scan_look_state_call|int s = contain_look_state();|contain_look_whole
 gitcapture|scan_git_capture|out = wpe_ai_run_capture_git_status(cmd, &status);|ws_git_start
 gitplace|scan_git_place|rc = contain_git_form(v, dir, 1);|contain_git_place
 rwadd|scan_rw_adds|rc = contain_list_add_existing(&v->rw, scratch);|contain_git_room_make
@@ -1292,8 +1363,8 @@ spawn_calls=$(callers ai_capture_spawn)
 off=$(printf '%s\n' "$spawn_calls" | grep -vE 'ai_capture_spawn[[:space:]]*\([^;]*,[[:space:]]*profile[[:space:]]*\)' | grep -v '^$')
 report 4 "ai_capture_spawn called without the profile it was given:" "$off"
 n=$(printf '%s\n' "$spawn_calls" | grep -c .)
-if [ "$n" != 2 ]; then
-  report 4 "ai_capture_spawn must be called by ai_capture_start and ai_run_capture only (found $n calls):" "$spawn_calls"
+if [ "$n" != 1 ]; then
+  report 4 "ai_capture_spawn must be called by ai_capture_start_with only (found $n calls):" "$spawn_calls"
 fi
 off=$(callers ai_capture_start | grep -vE 'ai_capture_start[[:space:]]*\([^;]*&wpe_contain_[a-z_]+\)' | grep -v '^$')
 report 4 "ai_capture_start called without a &wpe_contain_<kind>:" "$off"
@@ -1382,6 +1453,14 @@ report 26 "the watch's lease token taken, set or read outside the watch:" \
   "$( { blank we_contain.c | scan_token_use; blank we_contain.c | scan_token_assign
         blank we_contain.c | scan_token_read
         blank $JOURNAL_OTHERS | grep -E 'contain_(lease_token|token_covers|token_take|token_drop)' ; } )"
+# Rule 26, the look: its brackets stand where the watch looks, and the waiter is read by the layer's own readers.
+report 26 "the look's brackets are not where the watch looks (begin before the token is taken, end after it is dropped):" \
+  "$(check_look_brackets)"
+report 26 "the replay of a watch record is named outside the function that brackets its family:" \
+  "$(blank we_contain.c | scan_replay_watch_named)"
+report 26 "the look waiter's answers are read outside the layer's own readers:" \
+  "$( { blank we_contain.c | scan_look_own_read; blank we_contain.c | scan_look_state_read
+        blank we_contain.c | scan_look_state_call; } )"
 
 # Rules 27 to 29: the editor's own git has one builder, one pinned program, one place for its folders.
 GIT_CAPTURE_USERS=$(for f in $AI_FILES; do case $f in (we_ai.c) ;; (*) echo "$f" ;; esac; done)

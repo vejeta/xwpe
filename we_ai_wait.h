@@ -5,7 +5,13 @@
    long it has lasted, reads the box's keys (Esc stops the wait, every other
    key is dropped) and ends the wait by itself when the command is done or
    the editor must end.  The command's room, its line and what its answers
-   mean stay with the caller. */
+   mean stay with the caller.
+
+   A family of commands the user waits for as one thing (a review's round, a
+   commit's staging, the look after a command) is a scope: a level on a stack.
+   The box, the clock and the stop belong to the family, not to one command.
+   Esc stops every open level; a time limit stops only the level of the
+   command that ran out of time; the editor's end stops them all. */
 #ifndef WE_AI_WAIT_H
 #define WE_AI_WAIT_H
 
@@ -13,16 +19,22 @@
 
 #include "we_ai.h"
 
-/** How a wait ended. */
+/** How a wait, or a level, ended. */
 enum {
- WPE_AI_WAIT_WHOLE,     /* the command's done ran */
- WPE_AI_WAIT_STOPPED,   /* Esc, or a loop with nothing left to wait on: the command was cancelled */
+ WPE_AI_WAIT_WHOLE,     /* nobody stopped it: the command's done ran */
+ WPE_AI_WAIT_STOPPED,   /* Esc, a window closed under it, or a loop with nothing left to wait on: the command was cancelled */
  WPE_AI_WAIT_LATE,      /* the command's own limit passed: its done ran with timed_out */
  WPE_AI_WAIT_ENDING     /* the editor must end: the command was cancelled */
 };
 
-/** The run's flags. */
-#define WPE_AI_WAIT_VOICE_NOW 1   /* the box opens at once, at the first wait */
+/** A level's flags. */
+#define WPE_AI_WAIT_VOICE_NOW 1   /* the box opens at once, at the first wait: the commit hooks */
+#define WPE_AI_WAIT_HOLD_STOP 2   /* Esc is not read while this level is open: the stretch is whole or not made */
+#define WPE_AI_WAIT_LOOK      4   /* entered by the containment layer's waiter: the check of a command's leavings */
+#define WPE_AI_WAIT_SILENT    8   /* opens no box, reads no key of its own and lends its words to no box */
+
+/** The quiet time: a wait shorter than this says nothing and reads no key. */
+#define WPE_AI_WAIT_QUIET_MS 1000
 
 /** The words of a wait's box and of its trace lines. */
 typedef struct {
@@ -34,13 +46,20 @@ typedef struct {
  const char *hold;     /* the name of the box's hold of the keys typed before it; a test's XWPE_UI_HOLD names it: "hooks-wait" */
 } WpeAiWaitWords;
 
+/** One family of commands the user waits for as one thing.  On the caller's stack, or the look's own array. */
+typedef struct WpeAiWaitLevel {
+ const WpeAiWaitWords      *words;      /* what the box says while this is the innermost level that speaks */
+ int                        flags;      /* WPE_AI_WAIT_* */
+ int                        outcome;    /* WPE_AI_WAIT_WHOLE until something stops it (the owner's) */
+ int                        depth;      /* the waits on the stack when it was entered (the owner's) */
+ long                       start_ms;   /* when it was entered (the owner's) */
+ struct FNST               *window;     /* the window it holds, or NULL: the level ends STOPPED when that window closes (the owner's) */
+ struct WpeAiWaitLevel     *under;      /* the level below it (the owner's) */
+} WpeAiWaitScope;
+
 /** One command the editor waits for.  Prepare it with wpe_ai_wait_run_init, start the command with
  *  wpe_ai_wait_run_done as its done and the run as its ud, put the capture in @cap, then wait. */
 typedef struct WpeAiWaitRun {
- struct FNST          *f;          /* a window of the editor, the box's anchor */
- const WpeAiWaitWords *words;
- int                   flags;
- long                  start_ms;   /* when the run began, from the monotonic clock */
  wpe_ai_capture       *cap;        /* the command; NULL once its done ran or it was cancelled */
  int                   done;       /* the capture's done ran */
  char                 *result;     /* what done handed over, malloc'd; the caller's once the wait is over */
@@ -50,19 +69,44 @@ typedef struct WpeAiWaitRun {
  int                   ignored;    /* keys taken and dropped (the owner's) */
  int                   empty_wakes;      /* input wakes in a row that gave no key (the owner's) */
  int                   woke_for_input;   /* the last wait ended because input was readable (the owner's) */
- int                   queued_esc;       /* the test seam's one Esc (the owner's) */
+ int                   stopped;          /* Esc or the editor's end marked it: it returns at its next turn (the owner's) */
+ WpeAiWaitScope       *level;     /* the level it was started in, or NULL outside every scope (the owner's) */
  struct WpeAiWaitRun  *under;      /* the wait below this one on the stack (the owner's) */
 } WpeAiWaitRun;
 
-/** wpe_ai_wait_run_init - Prepare @r, and start its clock. */
-void wpe_ai_wait_run_init(WpeAiWaitRun *r, struct FNST *f, const WpeAiWaitWords *words, int flags);
+/**
+ * wpe_ai_wait_scope_enter - Open a level: from here the commands the caller starts are one family.
+ * @s: the level; @words: what the box says; @flags: WPE_AI_WAIT_*; @window: the window the family works for, or NULL.
+ */
+void wpe_ai_wait_scope_enter(WpeAiWaitScope *s, const WpeAiWaitWords *words, int flags, struct FNST *window);
+
+/** wpe_ai_wait_scope_leave - Close the innermost level.  Return: how it ended, WPE_AI_WAIT_*. */
+int wpe_ai_wait_scope_leave(WpeAiWaitScope *s);
+
+/** wpe_ai_wait_scope_over - Is the level a start made now belongs to over (stopped, late or ending)? */
+int wpe_ai_wait_scope_over(void);
+
+/** wpe_ai_wait_start_refused - wpe_ai_wait_scope_over, traced: asked at the doors that start a command. */
+int wpe_ai_wait_start_refused(void);
+
+/** wpe_ai_wait_depth - The waits on the stack now. */
+int wpe_ai_wait_depth(void);
+
+/** wpe_ai_wait_in_look - Is the start being made now a question of the innermost look? */
+int wpe_ai_wait_in_look(void);
+
+/** wpe_ai_wait_look_outcome - How the innermost level that is a look stands now, WPE_AI_WAIT_*. */
+int wpe_ai_wait_look_outcome(void);
+
+/** wpe_ai_wait_run_init - Prepare @r. */
+void wpe_ai_wait_run_init(WpeAiWaitRun *r);
 
 /** wpe_ai_wait_run_done - The capture's done for a run that is waited for; @ud is the WpeAiWaitRun. */
 void wpe_ai_wait_run_done(char *result, int status, int timed_out, void *ud);
 
 /** wpe_ai_wait_run - Wait for @r: until its command is done, Esc, or the editor must end.
  *  Return: WPE_AI_WAIT_WHOLE, _LATE, _STOPPED or _ENDING.  After STOPPED and ENDING the command has
- *  been cancelled and its done will not come. */
+ *  been cancelled and its done will not come.  A run whose level is over returns at once, and is cancelled. */
 int wpe_ai_wait_run(WpeAiWaitRun *r);
 
 #endif

@@ -5789,6 +5789,7 @@ typedef struct ContainRun {
  void *data;
  WpeGitWatch *watch;        /* what was there when it started, or NULL */
  char journal[WPE_PATH_SIZE]; /* the file the start's record is in, "" when none */
+ char workspace[WPE_PATH_SIZE]; /* the folder the command started in, for the notes about its check */
  int finishing;             /* the watch is looking at this run now: a start inside it must not finish it again */
  pid_t pgid;                /* the shell: its group, to know it is gone */
  int leased;                /* this run holds the one writable view */
@@ -5938,6 +5939,73 @@ static int contain_token_covers(const WpeContainProfile *p)
 {
  return contain_lease_token > 0 && p && p->view != WPE_CONTAIN_VIEW_TOOL && p->view != WPE_CONTAIN_VIEW_NONE &&
         p->git_form != WPE_CONTAIN_FORM_COMMIT;        /* the commit form is never covered: it is watched */
+}
+
+/* ---- the look: the check of what a command left, and who waits for it ------------------------------ */
+
+/** The line that says a start was refused because another command's check or end holds the workspace. */
+#define CONTAIN_BUSY_NOTE "[AI] not started: another command of the assistant is still ending in this workspace."
+/** The lines that say a check did not finish and is kept for the editor's next start. */
+#define CONTAIN_KEPT_AFTER_FMT "[AI] the check of what the command left in %s did not finish; it runs when the editor next starts."
+#define CONTAIN_KEPT_REPLAY_NOTE "[AI] the check of what an earlier session left did not finish; it runs when the editor next starts."
+
+static const WpeContainLookWaiter *contain_look_waiter;     /* who waits for a look, or NULL (the layer's own tests) */
+
+/** wpe_contain_look_waiter_set - See we_contain.h. */
+void wpe_contain_look_waiter_set(const WpeContainLookWaiter *w)
+{
+ contain_look_waiter = w;
+}
+
+/** contain_look_after_kind - Which look follows a command now: while the editor leaves nothing is painted, so it is the silent one. */
+static int contain_look_after_kind(void)
+{
+ return contain_ending ? WPE_CONTAIN_LOOK_LEAVING : WPE_CONTAIN_LOOK_AFTER;
+}
+
+/** contain_look_begin - A look begins: the waiter opens its family.  With no waiter nothing happens. */
+static void contain_look_begin(int when)
+{
+ if (contain_look_waiter && contain_look_waiter->look_begin)
+  contain_look_waiter->look_begin(when);
+}
+
+/** contain_look_end - The innermost look is over.  Return: WPE_CONTAIN_LOOK_WHOLE, _STOPPED or _LATE (WHOLE with no waiter). */
+static int contain_look_end(void)
+{
+ if (!contain_look_waiter || !contain_look_waiter->look_end)
+  return WPE_CONTAIN_LOOK_WHOLE;
+ return contain_look_waiter->look_end();
+}
+
+/** contain_look_state - How the innermost look stands now, WPE_CONTAIN_LOOK_NONE when none is open (always so with no waiter). */
+static int contain_look_state(void)
+{
+ if (!contain_look_waiter || !contain_look_waiter->look_state)
+  return WPE_CONTAIN_LOOK_NONE;
+ return contain_look_waiter->look_state();
+}
+
+/** contain_look_whole - Has nobody stopped the look that is open, and no question of it run out of time?  Yes with no waiter. */
+static int contain_look_whole(void)
+{
+ if (!contain_look_waiter)
+  return 1;
+ return contain_look_state() == WPE_CONTAIN_LOOK_WHOLE;
+}
+
+/**
+ * contain_look_holds_start - Is a look open that the start being made now is no question of?
+ *
+ * What the user gets: while the editor checks what a command left, nothing else of the assistant starts
+ * in the workspace, so the check sees what the command left and nothing a second command did; the refused
+ * start says so.  With no waiter nothing is held.
+ */
+static int contain_look_holds_start(void)
+{
+ if (!contain_look_waiter || !contain_look_waiter->look_own)
+  return 0;
+ return contain_look_state() != WPE_CONTAIN_LOOK_NONE && !contain_look_waiter->look_own();
 }
 
 /** wpe_contain_watch_hook_set - See we_contain.h. */
@@ -6661,6 +6729,8 @@ static int contain_replay_watch(const char *path, char *text, size_t len, WpeJou
  contain_token_take();
  wpe_gitwatch_journal_replay_text(text, say, data, &held);
  contain_token_drop();
+ if (!contain_look_whole())
+  return WPE_JOURNAL_KEEP;   /* the check did not finish: the record stays for the next start, so no check is lost to Esc or a limit */
  return WPE_JOURNAL_DONE;
 }
 
@@ -6688,7 +6758,10 @@ static void contain_journal_replay_all(void)
  contain_journals_replayed = 1;
  wpe_journal_kind("watch", contain_replay_watch);
  wpe_journal_kind(CONTAIN_ROOM_KIND, contain_room_replay);
+ contain_look_begin(WPE_CONTAIN_LOOK_REPLAY);      /* every record of an ended editor is one family: one Esc, one limit */
  wpe_journal_replay_all(dir, contain_journal_say, NULL);
+ if (contain_look_end() != WPE_CONTAIN_LOOK_WHOLE && !contain_ending)
+  contain_notes_add(CONTAIN_KEPT_REPLAY_NOTE, NULL);
 }
 
 /** wpe_contain_journals_replay - See we_contain.h. */
@@ -6733,10 +6806,27 @@ static void contain_run_clear_marks(ContainRun *run)
 }
 
 /**
+ * contain_run_keep_record - The check of what a command left did not finish: its record stays.
+ * @run: the run whose look was stopped, or ran out of time, or was cut by the editor's end.
+ *
+ * What the user gets: no check is lost to Esc, a limit or the editor's end.  The next editor that starts
+ * does it (and says so), as it does for an editor that died.  The note is not said while the editor leaves.
+ */
+static void contain_run_keep_record(ContainRun *run)
+{
+ char note[WPE_PATH_SIZE + 128];
+
+ if (!contain_ending && WPE_FMT_WHOLE(note, CONTAIN_KEPT_AFTER_FMT, run->workspace) == WPE_FMT_OK)
+  contain_notes_add(note, NULL);
+ run->journal[0] = '\0';               /* contain_run_drop then leaves the file */
+}
+
+/**
  * contain_run_finish - The command is over: look, release the view, free the run.
  *
  * A start made by the watch itself during the look takes the lease token, so it
  * neither waits for this run's lease nor flushes (and so finishes) this run again.
+ * The look is one family for whoever waits for it: when it did not finish, the run's record is kept.
  */
 static void contain_run_finish(ContainRun *run)
 {
@@ -6744,12 +6834,15 @@ static void contain_run_finish(ContainRun *run)
   return;                               /* a start inside the look asked for the same end again */
  run->finishing = 1;
  if (run->watch) {
+  contain_look_begin(contain_look_after_kind());
   contain_token_take();
   wpe_gitwatch_end(run->watch, contain_notes_add, NULL);
   if (contain_watch_hook)
    contain_watch_hook(contain_watch_hook_data);
   contain_token_drop();
   contain_run_clear_marks(run);
+  if (contain_look_end() != WPE_CONTAIN_LOOK_WHOLE)
+   contain_run_keep_record(run);
  }
  contain_run_drop(run);
 }
@@ -6899,11 +6992,39 @@ static int contain_run_is_watched(const WpeContainProfile *p)
  return p->view == WPE_CONTAIN_VIEW_TOOL || p->git_form == WPE_CONTAIN_FORM_COMMIT;
 }
 
+/** Why contain_run_make refused a start. */
+enum {
+ CONTAIN_REFUSED_NONE,
+ CONTAIN_REFUSED_RECORD,        /* the record of the start could not be written */
+ CONTAIN_REFUSED_NO_PLACE       /* the table of runs filled while the look before the command ran the loop */
+};
+
+/** contain_refused_errno - The errno a start refused for @reason gives its caller. */
+static int contain_refused_errno(int reason)
+{
+ return reason == CONTAIN_REFUSED_NO_PLACE ? EBUSY : EIO;
+}
+
+/**
+ * contain_run_look_before - Record what is there before a command starts: the watch's first look.
+ * @run: the run, its place not taken yet; @p: the profile; @start: the workspace; @home/@held: as the watch asks.
+ *
+ * One look, so one family for whoever waits for it.  The command starts whatever the look answered: a look
+ * that could not read the index says so in the watch's own note.
+ */
+static void contain_run_look_before(ContainRun *run, const WpeContainProfile *p, const char *start,
+                                    const char *home, const char *held)
+{
+ contain_look_begin(WPE_CONTAIN_LOOK_BEFORE);
+ run->watch = wpe_gitwatch_begin(start, p->with_git || p->git_form == WPE_CONTAIN_FORM_COMMIT, home, held);
+ (void)contain_look_end();
+}
+
 /**
  * contain_run_make - Take the lease of the writable view, and record what is
  * there when a tool command starts.
- * @p: the profile; @spec: the start; @refused: set to 1 when the command must
- * not start because the record of its start could not be written.
+ * @p: the profile; @spec: the start; @refused: set to a CONTAIN_REFUSED_* reason when the command must
+ * not start: the record of its start could not be written, or the look before it left no place in the table.
  * Return: the run, or NULL when this profile has no writable view (or no room).
  *
  * The run holds the lease until the command's end is reported.  Only a tool
@@ -6931,16 +7052,24 @@ static ContainRun *contain_run_make(const WpeContainProfile *p, const WpeChildSp
   held[0] = '\0';
  if (wpe_user_home(home, sizeof home) != 0)
   home[0] = '\0';
+ if (wpe_path_copy(run->workspace, sizeof run->workspace, start) != 0)
+  run->workspace[0] = '\0';          /* a name that does not fit is left out of the notes */
  if (views && contain_run_is_watched(p))
-  run->watch = wpe_gitwatch_begin(start, p->with_git || p->git_form == WPE_CONTAIN_FORM_COMMIT, home, held);
+  contain_run_look_before(run, p, start, home, held);
  if (views && contain_run_is_watched(p) && contain_state[0] && contain_journal_write(run) != 0) {
   contain_notes_add(CONTAIN_JOURNAL_REFUSAL, NULL);
   contain_run_drop(run);
-  *refused = 1;
+  *refused = CONTAIN_REFUSED_RECORD;
+  return NULL;
+ }
+ slot = contain_run_slot();      /* the look before the command ran the loop: a callback may have taken the place that was free */
+ if (slot < 0) {
+  contain_notes_add(CONTAIN_BUSY_NOTE, NULL);
+  contain_run_drop(run);
+  *refused = CONTAIN_REFUSED_NO_PLACE;
   return NULL;
  }
  run->leased = views;
- slot = contain_run_slot();
  contain_runs[slot] = run;
  if (!contain_atexit_set) {
   contain_atexit_set = 1;
@@ -7047,8 +7176,12 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
  }
  if (rec && !contain_has_writable_view(p))
   wpe_contain_watch_flush();                 /* with no lease to ask for it, the runs that ended are still looked at before a start */
+ if (contain_has_writable_view(p) && contain_look_holds_start()) {
+  contain_notes_add(CONTAIN_BUSY_NOTE, NULL);
+  return contain_start_refused(EBUSY);       /* while a look waits, only its own questions start: it must see what the command left, nothing else */
+ }
  if (contain_has_writable_view(p) && !contain_token_covers(p) && contain_lease_held()) {
-  contain_notes_add("[AI] not started: another command of the assistant is still ending in this workspace.", NULL);
+  contain_notes_add(CONTAIN_BUSY_NOTE, NULL);
   return contain_start_refused(EBUSY);       /* one command in the workspace at a time: the caller says so */
  }
  if (p && wpe_contain_plan_make(&plan, p, spec) != 0)
@@ -7062,7 +7195,7 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
  if (refused) {
   wpe_contain_plan_free(&plan);
   spec->contain = NULL;
-  return contain_start_refused(EIO);         /* the record of the start could not be written: the command does not start */
+  return contain_start_refused(contain_refused_errno(refused));   /* the record could not be written, or no place was left: the command does not start */
  }
  if (run) {
   run->ended = ended;

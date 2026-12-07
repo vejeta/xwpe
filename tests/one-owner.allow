@@ -14,13 +14,15 @@
 # Each pass deletes the lines it clears; the last pass deletes the file.
 
 # the assistant's commands whose callers need the answer before they return
-# (the checkpoint, the changeset review inside its own key loop): one bounded
-# wait on the command's output and the owner's wake pipe
-# (ai_capture_wait_settled).  A tool step's command runs on the loop.  The
-# second site is the test backend's hold (ai_mock_hold_wait): it blocks on
-# the test's fifo and the end-request pipe only, with the mock backend and
-# XWPE_AI_MOCK_HOLD set.
-we_ai.o poll 2 P9s2 the bounded wait of the checkpoint and review commands (ai_capture_wait_settled); the test backend's hold (ai_mock_hold_wait)
+# (the checkpoint, the changeset review inside its own key loop) are waited
+# for on the loop by the assistant's one wait (we_ai_wait.c); the one wait is
+# started by one door, ai_run_capture, and by the commit hooks' own wait.  The
+# one poll left in we_ai.c is the test backend's hold (ai_mock_hold_wait): it
+# blocks on the test's fifo and the end-request pipe only, with the mock
+# backend and XWPE_AI_MOCK_HOLD set.
+we_ai.o poll 1 keep the test backend's hold (ai_mock_hold_wait): the test's fifo and the end-request pipe only, with the mock backend and XWPE_AI_MOCK_HOLD set
+we_ai.o wpe_ai_wait_run 1 keep ai_run_capture, the one door of the commands the assistant waits for
+we_ai_ws.o wpe_ai_wait_run 1 keep ws_hook_wait_run, the commit hooks' wait (their run is started with its room by the hooks' own function)
 # The test hold of a question (e_paint_test_hold): it blocks on the fifo a
 # test names in its own environment and the end-request pipe only, and only
 # with $XWPE_UI_TRACE set, so a user's session never reaches it.

@@ -31,6 +31,7 @@
 
 #include "we_ai.h"
 #include "we_ai_http.h"
+#include "we_ai_wait.h"  /* the one wait of the assistant for a command it ran for itself */
 #include "we_fmt.h"
 #include "we_ai_path.h"      /* a kept result is read back through the read owner */
 #include "we_ai_toolread.h"  /* the size of one window of lines */
@@ -354,8 +355,9 @@ struct wpe_ai_capture {
  size_t ring_len;          /* bytes in ring                                     */
  size_t max;               /* the most bytes kept                               */
  size_t dropped;           /* tail mode: bytes pushed out of the ring           */
- int    wake_watched;      /* the bounded wait still watches the owner's wake   */
- wpe_ai_captured_fn done;  /* the continuation; NULL for the bounded wait       */
+ int    waited;            /* the caller waits for it in the one wait: a limit finishes it at once */
+ int    deadline_owed;     /* the limit passed while the shell's end was known but not yet reported */
+ wpe_ai_captured_fn done;  /* the continuation                                  */
  void  *ud;
 };
 
@@ -946,6 +948,23 @@ static struct wpe_ai_capture *ai_capture_new_keeping(int timeout_s)
 }
 
 static void ai_capture_progress(struct wpe_ai_capture *c);
+static int ai_capture_time_out(struct wpe_ai_capture *c);
+
+/**
+ * ai_capture_pay_deadline - The shell's end is reported: pay a limit that passed while it was waiting to be.
+ * @c: the run, its end taken.
+ *
+ * What the user gets: a command that ended in time is answered with its own status; one whose output a
+ * background job still holds is ended at its limit, as it always was.
+ * Return: 1 when the run was finished and freed.
+ */
+static int ai_capture_pay_deadline(struct wpe_ai_capture *c)
+{
+ if (!c->deadline_owed) return 0;
+ c->deadline_owed = 0;
+ if (ai_capture_settled(c)) return 0;
+ return ai_capture_time_out(c);
+}
 
 /**
  * ai_capture_on_ended - The owner reports the shell's end.
@@ -958,6 +977,7 @@ static void ai_capture_on_ended(WpeChild *child, int wstatus, int how, void *dat
 
  (void)child;
  ai_capture_take_end(c, wstatus, how);
+ if (ai_capture_pay_deadline(c)) return;
  ai_capture_progress(c);
 }
 
@@ -1065,20 +1085,75 @@ static void ai_capture_on_output(int fd, void *data)
 }
 
 /**
+ * ai_capture_end_is_known - Did the shell end, with its end not yet handed to the run?
+ * @c: the run.
+ *
+ * Two states: the owner has set the child's pid to 0 and is running the layer's look before it calls the
+ * run back; or the owner's handler reaped the shell and its report waits behind another child's.
+ * What the user gets: a command that ended in time is never answered as timed out because the look after
+ * it ran past the limit.
+ */
+static int ai_capture_end_is_known(const struct wpe_ai_capture *c)
+{
+ if (c->ended) return 0;
+ if (c->child.pid <= 0) return 1;
+ return wpe_child_ended(&c->child, NULL) == WPE_CHILD_ENDED;
+}
+
+/**
+ * ai_capture_settle_late - The limit ran out on a command that is waited for: end it, answer now.
+ * @c: the run, freed here.
+ *
+ * The command is handed to the owner's ladder and the caller gets its answer
+ * now; one that had not ended counts as ended by the editor's SIGTERM, so a
+ * caller that checks the status never takes a command cut short for one
+ * that did its job.
+ */
+static void ai_capture_settle_late(struct wpe_ai_capture *c)
+{
+ ai_capture_let_go(c);
+ if (!c->ended) c->status = AI_CAPTURE_SIGNAL_BASE + SIGTERM;
+ ai_capture_finish(c);
+}
+
+/**
+ * ai_capture_time_out - The command's limit has passed: mark it and end it.
+ * @c: the run.
+ * Return: 1 when the run was finished and freed (a run that is waited for), 0 when it goes on to its end report.
+ *
+ * A run on the loop is ended on the ladder and its result comes with the owner's report; a run its caller
+ * waits for is answered at once.
+ */
+static int ai_capture_time_out(struct wpe_ai_capture *c)
+{
+ c->timed_out = 1;
+ wpe_ai_trace("agent tool deadline after %d s", c->timeout_s);
+ if (c->waited) {
+  ai_capture_settle_late(c);
+  return 1;
+ }
+ ai_capture_end_command(c);
+ return 0;
+}
+
+/**
  * ai_capture_on_deadline - AIToolTimeout ran out with the command not done.
  * @data: the run.
  *
- * The command is ended; the step's result comes when the owner reports the
- * end, at most its grace and the kill grace later.
+ * A command whose end is known but not yet reported is not late: the limit is owed until the report.
+ * Otherwise the command is ended; a step's result comes when the owner reports the end, at most its grace and
+ * the kill grace later, and a run that is waited for is answered at once.
  */
 static void ai_capture_on_deadline(void *data)
 {
  struct wpe_ai_capture *c = data;
 
  c->timer = WPE_TIMER_NONE;
- c->timed_out = 1;
- wpe_ai_trace("agent tool deadline after %d s", c->timeout_s);
- ai_capture_end_command(c);
+ if (ai_capture_end_is_known(c)) {
+  c->deadline_owed = 1;
+  return;
+ }
+ if (ai_capture_time_out(c)) return;
  ai_capture_progress(c);
 }
 
@@ -1170,145 +1245,9 @@ void wpe_ai_capture_cancel(wpe_ai_capture *c)
 }
 
 /* ---- a run whose caller needs the result before it returns ----
- * The checkpoint and the changeset review read the command's
- * answer inline (the review inside its own key loop), so they wait here, the
- * one bounded wait of this file: the output and the owner's wake pipe, until
- * the command is done or its time is up.  The end and its status still come
- * from the owner. */
-
-/**
- * ai_capture_take_own_end - Has the owner's handler reaped this shell?
- * @c: the run.
- *
- * Read from its slot, so the answer comes even when the wake pipe's callback
- * is the one running (a wait started inside another child's report); the
- * owner then closes the slot as it does for any end, so what the shell left
- * running in its group is still decided, and its report never comes.
- * Return: 1 when the end is now known.
- */
-static int ai_capture_take_own_end(struct wpe_ai_capture *c)
-{
- int wstatus = 0;
-
- if (c->ended) return 1;
- if (c->child.pid <= 0) return 0;
- if (wpe_child_take_end(&c->child, &wstatus) != WPE_CHILD_ENDED) return 0;
- ai_capture_take_end(c, wstatus, WPE_CHILD_ENDED);
- return 1;
-}
-
-/**
- * ai_capture_serve_wake - The wake pipe turned readable during the wait.
- * @c: the run.
- *
- * Its own end is taken from the slot; any other child's end is reported to
- * its owner as the loop would, which empties the pipe.  When the pipe cannot
- * be served here (its callback is the one running), the wait stops watching
- * it and learns this shell's end from the output's end of file instead.
- */
-static void ai_capture_serve_wake(struct wpe_ai_capture *c)
-{
- int wake = wpe_child_wake_fd();
-
- if (ai_capture_take_own_end(c)) return;
- wpe_fd_dispatch(wake);
- if (c->ended) return;
- if (wpe_fd_readable_now(wake) == WPE_FD_READABLE) c->wake_watched = 0;
-}
-
-/**
- * ai_capture_poll_set - What the bounded wait watches now.
- * @c: the run; @pfd: room for two entries.
- * Return: the entries filled.
- */
-static int ai_capture_poll_set(const struct wpe_ai_capture *c, struct pollfd *pfd)
-{
- int n = 0;
-
- if (c->out_open) {
-  pfd[n].fd = c->child.out_fd;
-  pfd[n].events = POLLIN;
-  pfd[n].revents = 0;
-  n++;
- }
- if (c->wake_watched && !c->ended) {
-  pfd[n].fd = wpe_child_wake_fd();
-  pfd[n].events = POLLIN;
-  pfd[n].revents = 0;
-  n++;
- }
- return n;
-}
-
-/**
- * ai_capture_done_waiting - Is the bounded wait over?
- * @c: the run.
- *
- * Done with the output's end and the shell's end; and also with the output's
- * end alone once the wake pipe could not be watched, the shell's status then
- * taken from its slot if the handler has reaped it.
- */
-static int ai_capture_done_waiting(struct wpe_ai_capture *c)
-{
- if (c->out_open) return 0;
- if (ai_capture_take_own_end(c)) return 1;
- return !c->wake_watched;
-}
-
-/**
- * ai_capture_wait_settled - Wait, bounded, for the command to be done.
- * @c: a started run; @deadline_ms: when its time is up (ai_now_ms clock).
- *
- * A poll() with the time left, never a sleep and never a loop that spins.  A
- * run whose time ran out is marked timed out and left to its caller to let go.
- */
-static void ai_capture_wait_settled(struct wpe_ai_capture *c, long deadline_ms)
-{
- struct pollfd pfd[2];
-
- c->wake_watched = wpe_child_wake_fd() != WPE_CHILD_NO_FD;
- while (!ai_capture_done_waiting(c)) {
-  long left = deadline_ms - ai_now_ms();
-  int n, r;
-  if (left <= 0) { c->timed_out = 1; return; }
-  n = ai_capture_poll_set(c, pfd);
-  r = poll(pfd, (nfds_t)n, (int)left);
-  if (r < 0 && errno == EINTR) continue;
-  if (r < 0) { c->timed_out = 1; return; }
-  if (c->out_open && pfd[0].revents) ai_capture_read_ready(c);
-  if (n > 0 && pfd[n - 1].fd == wpe_child_wake_fd() && pfd[n - 1].revents)
-   ai_capture_serve_wake(c);
- }
-}
-
-/**
- * ai_capture_settle_late - The bounded wait ran out: end the command, not wait.
- * @c: the run.
- *
- * The command is handed to the owner's ladder and the caller gets its answer
- * now; one that had not ended counts as ended by the editor's SIGTERM, so a
- * caller that checks the status never takes a command cut short for one
- * that did its job.
- */
-static void ai_capture_settle_late(struct wpe_ai_capture *c)
-{
- ai_capture_let_go(c);
- if (!c->ended) c->status = AI_CAPTURE_SIGNAL_BASE + SIGTERM;
-}
-
-/**
- * ai_capture_settle_unknown - The output ended and the shell's end could not
- * be learnt (the wake pipe was not served here): status unknown.
- * @c: the run.
- *
- * A shell whose output has ended is ending; should it run on, the owner's
- * ladder ends it after the grace, with nobody called back.
- */
-static void ai_capture_settle_unknown(struct wpe_ai_capture *c)
-{
- wpe_child_end_detached(&c->child, WPE_CHILD_NO_SIGNAL);
- c->status = AI_CAPTURE_NOEXEC;
-}
+ * The checkpoint, the changeset review and the look after a command read the command's answer inline, so
+ * they wait for it in the one wait of the assistant (we_ai_wait.c): the command runs on the loop like a
+ * tool step's, and the loop is served while the caller waits.  The end and its status come from the owner. */
 
 /**
  * ai_capture_report - Hand the caller the status and whether the bound fired.
@@ -1320,34 +1259,55 @@ static void ai_capture_report(int *status, int exited, int *timed_out, int fired
 }
 
 /**
+ * ai_capture_not_started - The answer of a command that was not started: its status is 127.
+ * @status/@timed_out: the caller's.
+ * Return: the malloc'd sentence of a start that failed.
+ */
+static char *ai_capture_not_started(int *status, int *timed_out)
+{
+ ai_capture_report(status, AI_CAPTURE_NOEXEC, timed_out, 0);
+ return ai_strdup(AI_CAPTURE_NOT_STARTED);
+}
+
+/**
+ * ai_capture_stopped - The answer of a command that Esc, the end of its family or the editor's end cut short.
+ * @status/@timed_out: the caller's.
+ * Return: the empty text, with the status of a command ended by SIGTERM and the timeout flag, as a command
+ * that ran out of time is answered, so every caller already knows the path.
+ */
+static char *ai_capture_stopped(int *status, int *timed_out)
+{
+ ai_capture_report(status, AI_CAPTURE_SIGNAL_BASE + SIGTERM, timed_out, 1);
+ return ai_strdup("");
+}
+
+/**
  * ai_run_capture - Run a command and wait for it on the loop, held as
  * @profile says.
  * @cmd: the command line; @timeout_s: the bound; @status, @timed_out: as
  * wpe_ai_run_capture_git_status (either may be NULL); @profile: the kind of
  * command it is.
  * Return: the malloc'd result (never NULL: a start that failed gives a note).
+ *
+ * The door of every command the assistant waits for: a start of a family that was stopped or ran out of
+ * time is refused before it spawns; the command otherwise runs on the loop and is waited for in the one wait.
  */
 static char *ai_run_capture(const char *cmd, int timeout_s, int *status,
                             int *timed_out, const WpeContainProfile *profile)
 {
- struct wpe_ai_capture *c = ai_capture_new(timeout_s);
- char *out;
+ WpeAiWaitRun run;
+ struct wpe_ai_capture *c;
 
- if (!c || ai_capture_spawn(c, cmd, profile) != 0) {
-  if (c) ai_capture_free(c);
-  ai_capture_report(status, AI_CAPTURE_NOEXEC, timed_out, 0);
-  return ai_strdup(AI_CAPTURE_NOT_STARTED);
- }
- ai_capture_wait_settled(c, ai_now_ms() + (long)timeout_s * AI_CAPTURE_MS_PER_S);
- if (c->timed_out)
-  ai_capture_settle_late(c);
- else if (!c->ended)
-  ai_capture_settle_unknown(c);
- ai_capture_close_output(c);
- ai_capture_report(status, c->status, timed_out, c->timed_out);
- out = ai_capture_take_result(c);
- ai_capture_free(c);
- return out;
+ if (wpe_ai_wait_start_refused()) return ai_capture_not_started(status, timed_out);
+ c = ai_capture_new(timeout_s);
+ if (c) c->waited = 1;
+ wpe_ai_wait_run_init(&run);
+ run.cap = ai_capture_start_with(c, cmd, wpe_ai_wait_run_done, &run, profile);
+ if (!run.cap) return ai_capture_not_started(status, timed_out);
+ wpe_ai_wait_run(&run);
+ if (!run.done) return ai_capture_stopped(status, timed_out);
+ ai_capture_report(status, run.status, timed_out, run.timed_out);
+ return run.result;
 }
 
 char *wpe_ai_run_capture_git_status(const char *cmd, int *status)

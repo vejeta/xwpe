@@ -7964,7 +7964,6 @@ int wpe_ai_box_ask(FENSTER *f, WpeBoxRows *rows, const char *title, const WpeBox
 #define AI_WAIT_BODY_COLS 40    /* the widest body row the box is made for */
 
 struct wpe_ai_wait_box {
- FENSTER      *f;
  ai_box_frame  fr;               /* the frame the owner's place was asked for */
  WpeBox        box;
  char          title[AI_BOX_KEY_ROW_MAX];
@@ -7973,17 +7972,34 @@ struct wpe_ai_wait_box {
 };
 
 /**
+ * ai_wait_box_window - The window the waiting box takes its colours from: the one on top now.
+ *
+ * The box keeps no window of its own: a window can be closed under the wait it voices, so it is asked
+ * for each time one is needed.  The desk's first slot is the clipboard, not a window the user sees.
+ * Return: the window, or NULL when none is open.
+ */
+static FENSTER *ai_wait_box_window(void)
+{
+ if (!WpeEditor || WpeEditor->mxedt < 1) return NULL;
+ return WpeEditor->f[WpeEditor->mxedt];
+}
+
+/**
  * ai_wait_box_body_paint - Write the body row over the old one, padded so a shorter text leaves nothing of the old.
  * @b: the waiting box, placed.
+ *
+ * With no window open the row is left as it is: nothing is drawn in colours that are not there.
  */
 static void ai_wait_box_body_paint(struct wpe_ai_wait_box *b)
 {
  char row[AI_WAIT_BODY_COLS + 1];
  int w = b->box.at.bx_right - b->box.at.bx_left - 1, i;
+ FENSTER *f = ai_wait_box_window();
 
+ if (!f) return;
  for (i = 0; i < w && i < AI_WAIT_BODY_COLS; i++) row[i] = i < (int)strlen(b->body) ? b->body[i] : ' ';
  row[i] = '\0';
- e_pr_str(b->box.at.bx_left + 1, b->box.at.bx_top + 1, row, b->f->fb->nt.fb, 0, 0, 0, 0);
+ e_pr_str(b->box.at.bx_left + 1, b->box.at.bx_top + 1, row, f->fb->nt.fb, 0, 0, 0, 0);
 }
 
 /**
@@ -7999,7 +8015,7 @@ static void ai_wait_box_refresh(WpeBox *box)
 
  if ((int)strlen(b->title) > width) width = (int)strlen(b->title);
  if ((int)strlen(b->hint) > width) width = (int)strlen(b->hint);
- ai_box_frame_fit(b->f, 0, 1, width, &b->fr);
+ ai_box_frame_fit(NULL, 0, 1, width, &b->fr);     /* placed at the top of the screen: no window is asked */
  box->place.anchor = WPE_BOX_TOP_CENTRED;
  box->place.y_hint = b->fr.ya;
  box->place.w = b->fr.boxw + 1;
@@ -8015,25 +8031,38 @@ static WpeBoxDrawn ai_wait_box_draw(WpeBox *box)
 {
  struct wpe_ai_wait_box *b = box->self;
  ai_box_frame fr;
+ FENSTER *f = ai_wait_box_window();
 
- if (wpe_box_frame(box, b->title, b->f->fb->nr.fb, b->f->fb->nt.fb, b->f->fb->ne.fb) != 0)
+ if (!f) return WPE_BOX_DRAWN;                    /* the last window closed under the wait: nothing to take colours from */
+ if (wpe_box_frame(box, b->title, f->fb->nr.fb, f->fb->nt.fb, f->fb->ne.fb) != 0)
   return WPE_BOX_NO_MEMORY;
  fr.xa = box->at.bx_left;
  fr.ya = box->at.bx_top;
  fr.xe = box->at.bx_right;
  fr.ye = box->at.bx_bottom;
  ai_wait_box_body_paint(b);
- ai_box_key_row_say(b->f, &fr, b->hint);
+ ai_box_key_row_say(f, &fr, b->hint);
  e_refresh();
  return WPE_BOX_DRAWN;
 }
 
-struct wpe_ai_wait_box *wpe_ai_wait_box_open(FENSTER *f, const char *title, const char *body, const char *hint)
+/**
+ * ai_wait_box_cursor_hidden - Hide the cursor while the box is up, as the owner's own drawing.
+ */
+static void ai_wait_box_cursor_hidden(void)
 {
- struct wpe_ai_wait_box *b = calloc(1, sizeof *b);
+ wpe_paint_owner_draws(1);
+ fk_cursor(0);
+ wpe_paint_owner_draws(0);
+}
 
+struct wpe_ai_wait_box *wpe_ai_wait_box_open(const char *title, const char *body, const char *hint)
+{
+ struct wpe_ai_wait_box *b;
+
+ if (!ai_wait_box_window()) return NULL;        /* no window to take colours from: the wait goes on without a box */
+ b = calloc(1, sizeof *b);
  if (!b) return NULL;
- b->f = f;
  WPE_FMT_SHOWN(b->title, "%s", title);
  WPE_FMT_SHOWN(b->hint, "%s", hint);
  WPE_FMT_SHOWN(b->body, "%s", body);
@@ -8041,7 +8070,7 @@ struct wpe_ai_wait_box *wpe_ai_wait_box_open(FENSTER *f, const char *title, cons
  b->box.self = b;
  b->box.refresh = ai_wait_box_refresh;
  b->box.draw = ai_wait_box_draw;
- fk_cursor(0);
+ ai_wait_box_cursor_hidden();
  if (wpe_box_open(&b->box) != WPE_BOX_DRAWN) {
   fk_cursor(1);
   free(b);
@@ -8050,6 +8079,13 @@ struct wpe_ai_wait_box *wpe_ai_wait_box_open(FENSTER *f, const char *title, cons
  return b;
 }
 
+/**
+ * wpe_ai_wait_box_say - Say the seconds again, in the box's own drawing.
+ * @b: the waiting box, or NULL; @body: the body row.
+ *
+ * The wait that voices this may have begun in a callback (a child's end report, a timer), so what the
+ * row writes is bracketed as the box's own drawing and no paint goes round it.
+ */
 void wpe_ai_wait_box_say(struct wpe_ai_wait_box *b, const char *body)
 {
  if (!b) return;
@@ -8058,8 +8094,10 @@ void wpe_ai_wait_box_say(struct wpe_ai_wait_box *b, const char *body)
   wpe_box_redraw(&b->box);
   return;
  }
+ wpe_paint_owner_draws(1);
  ai_wait_box_body_paint(b);                       /* the seconds only: the frame stays, nothing flickers */
  e_refresh();
+ wpe_paint_owner_draws(0);
 }
 
 /**
@@ -8074,14 +8112,25 @@ void wpe_ai_wait_box_relayout(struct wpe_ai_wait_box *b)
  (void)b;
 }
 
+/**
+ * wpe_ai_wait_box_close - Take the box off the screen and show the cursor again.
+ * @b: the waiting box, or NULL.
+ *
+ * What the user gets: the screen under the box is back whole.  The cursor goes back to the window on
+ * top now, not to the one the wait began in, which may be gone.
+ */
 void wpe_ai_wait_box_close(struct wpe_ai_wait_box *b)
 {
+ FENSTER *f = ai_wait_box_window();
+
  if (!b) return;
+ wpe_paint_owner_draws(1);
  if (b->box.pic) e_close_view((PIC *)b->box.pic, 1);
  b->box.pic = NULL;
  wpe_box_close(&b->box);
  fk_cursor(1);
- e_cursor(b->f, 0);
+ if (f) e_cursor(f, 0);
+ wpe_paint_owner_draws(0);
  free(b);
 }
 
@@ -19137,12 +19186,12 @@ int e_ai_host(FENSTER *f)
   }
   g_host_win = f; g_host_cn = f->ed;
   g_host_fd = wpe_host_fd(g_host);
+  ai_messages_start_run(f);        /* the session is the hosted engine's run */
+  host_take_checkpoint(f);         /* before the engine's descriptor is watched: the checkpoint waits on the loop, and nothing of the engine may run under that wait */
   if (e_fd_watch(g_host_fd, POLLIN, host_fd_cb, NULL, "the agent") < 0) {
    e_ai_host_end(HOST_UNWATCHED_LINE);
    return 0;
   }
-  ai_messages_start_run(f);        /* the session is the hosted engine's run */
-  host_take_checkpoint(f);
   { char l[160];
     snprintf(l, sizeof l, "[agent] engine: %.80s - session started (Esc at the prompt ends it)",
              host_engine_name());

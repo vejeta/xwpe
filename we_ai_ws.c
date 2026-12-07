@@ -1314,6 +1314,8 @@ static char *ws_git_run_with(const char *cmd, int *status, int kind, int signing
  int st = WS_GIT_ROOM_REFUSED;
 
  if (status) *status = st;
+ if (wpe_ai_wait_start_refused())          /* the family this start belongs to was stopped or ran out of time: no room, no start */
+  return ws_strdup("");
  if (wpe_contain_room_make(&room, WPE_ROOM_START) != 0)
   return ws_strdup("");
  line = ws_git_room_prepare(&room, use, with_store) == 0 ? ws_git_line_make(&room, held, cmd, with_store) : NULL;
@@ -3064,6 +3066,108 @@ int wpe_ai_scope_read_dirs(char ***out)
 
 static int ws_marks_run(int op, const char *gitdir, const char *paths, size_t len, char **out, size_t *outlen);
 
+/* ---- the families the user waits for: their words ---------------------------------------------------
+   Each family of the review is one level of the assistant's one wait (we_ai_wait.c): one box with the
+   seconds, one Esc, one time limit.  The words are what the box says, the key row, the prefix of its trace
+   lines and the name its test hold answers to. */
+#define WS_WAIT_KEYS " Esc stops it "
+static const WpeAiWaitWords ws_words_round = {
+ "the changes", " Reading the changes ", "reading the changes", WS_WAIT_KEYS, "changeset round", "round-wait"
+};
+static const WpeAiWaitWords ws_words_revert = {
+ "the revert", " Reverting ", "reverting", WS_WAIT_KEYS, "changeset revert", "revert-wait"
+};
+static const WpeAiWaitWords ws_words_stage = {
+ "the commit's files", " Committing ", "preparing the commit", WS_WAIT_KEYS, "changeset stage", "stage-wait"
+};
+static const WpeAiWaitWords ws_words_apply = {
+ "your hooks' changes", " Committing ", "applying your hooks' changes", WS_WAIT_KEYS, "changeset apply", "apply-wait"
+};
+static const WpeAiWaitWords ws_words_finish = {
+ "the commit", " Committing ", "finishing the commit", WS_WAIT_KEYS, "changeset finish", "finish-wait"
+};
+static const WpeAiWaitWords ws_words_replay_apply = {
+ "an earlier commit", " Finishing ", "finishing a commit an earlier session left", WS_WAIT_KEYS, "apply replay", "apply-replay-wait"
+};
+
+/* ---- the look after a command, as the assistant waits for it ----------------------------------------
+   The containment layer says when a look begins and ends; each is one family of commands for the user:
+   one Esc, one limit.  Looks nest (the clearing git is itself watched), so the levels are a small array. */
+#define WS_LOOK_NEST_MAX 8
+
+static const WpeAiWaitWords ws_look_words[] = {
+ { "the check before the command", " Checking ", "checking the index before the command",
+   WS_WAIT_KEYS, "look before", "look-before" },                       /* WPE_CONTAIN_LOOK_BEFORE */
+ { "the check of what the command left", " Checking ", "checking what the command left",
+   WS_WAIT_KEYS, "look after", "look-after" },                         /* WPE_CONTAIN_LOOK_AFTER */
+ { "the check of what an earlier session left", " Checking ", "checking what an earlier session left",
+   WS_WAIT_KEYS, "look replay", "look-replay" },                       /* WPE_CONTAIN_LOOK_REPLAY */
+ { "the check of what the command left", " Checking ", "checking what the command left",
+   WS_WAIT_KEYS, "look leaving", "look-leaving" }                      /* WPE_CONTAIN_LOOK_LEAVING */
+};
+
+static WpeAiWaitScope ws_looks[WS_LOOK_NEST_MAX];   /* the levels of the looks open, the innermost last */
+static int ws_look_depth;                           /* how many are open */
+static int ws_look_overflow;                        /* looks deeper than the array: counted, with no level */
+
+/** ws_look_map - The layer's word for how a look ended, from the owner's. */
+static int ws_look_map(int outcome)
+{
+ if (outcome == WPE_AI_WAIT_WHOLE) return WPE_CONTAIN_LOOK_WHOLE;
+ if (outcome == WPE_AI_WAIT_LATE) return WPE_CONTAIN_LOOK_LATE;
+ return WPE_CONTAIN_LOOK_STOPPED;
+}
+
+/**
+ * ws_look_begin - A look begins: its commands are one family the user waits for.
+ * @when: WPE_CONTAIN_LOOK_*.
+ *
+ * Every look is silent here: it opens no box of its own and lends its words to none.  A look deeper than the
+ * array is counted and gets no level: its questions are refused, the watch says it could not read, and the
+ * command goes on as it always did.
+ */
+static void ws_look_begin(int when)
+{
+ if (ws_look_depth >= WS_LOOK_NEST_MAX) {
+  ws_look_overflow++;
+  return;
+ }
+ wpe_ai_wait_scope_enter(&ws_looks[ws_look_depth++], &ws_look_words[when], WPE_AI_WAIT_LOOK | WPE_AI_WAIT_SILENT, NULL);
+}
+
+/** ws_look_end - The innermost look is over.  Return: WPE_CONTAIN_LOOK_WHOLE, _STOPPED or _LATE. */
+static int ws_look_end(void)
+{
+ if (ws_look_overflow > 0) {
+  ws_look_overflow--;
+  return WPE_CONTAIN_LOOK_WHOLE;
+ }
+ if (ws_look_depth == 0) return WPE_CONTAIN_LOOK_WHOLE;
+ return ws_look_map(wpe_ai_wait_scope_leave(&ws_looks[--ws_look_depth]));
+}
+
+/** ws_look_state - How the innermost look stands, WPE_CONTAIN_LOOK_NONE when none is open (a look past the array counts as whole). */
+static int ws_look_state(void)
+{
+ if (ws_look_overflow > 0) return WPE_CONTAIN_LOOK_WHOLE;
+ if (ws_look_depth == 0) return WPE_CONTAIN_LOOK_NONE;
+ return ws_look_map(wpe_ai_wait_look_outcome());
+}
+
+/** ws_look_own - Is the start being made now a question of the innermost look?  Never for a look past the array. */
+static int ws_look_own(void)
+{
+ if (ws_look_overflow > 0) return 0;
+ return wpe_ai_wait_in_look();
+}
+
+static const WpeContainLookWaiter ws_look_waiter = {
+ .look_begin = ws_look_begin,
+ .look_end   = ws_look_end,
+ .look_state = ws_look_state,
+ .look_own   = ws_look_own
+};
+
 /* The kind of journal record the apply of the hooks' changes writes (we_journal.h). */
 #define WS_APPLY_KIND "apply"
 
@@ -3085,6 +3189,7 @@ void wpe_ai_contain_places_register(void)
  (void)wpe_journal_kind(WS_APPLY_KIND, wpe_ai_apply_replay);
  wpe_contain_grants_set(wpe_ai_scope_read_dirs);
  wpe_gitwatch_index_runner_set(ws_marks_run);    /* the watch asks the editor's git about an index it cannot read */
+ wpe_contain_look_waiter_set(&ws_look_waiter);   /* ... and the layer says when a look begins and ends */
  /* made when missing: what a command leaves in git's places is held aside in it */
  if (wpe_own_dir(WPE_OWN_STATE, NULL, WPE_OWN_MAKE, &own, &o) == 0)
   wpe_contain_state_set(own.path);
@@ -4955,14 +5060,14 @@ static int ws_hook_time_limit(void)
 
 /**
  * ws_hook_wait_begin - Make the run's room and start the hooks on the loop.
- * @w: the wait; @f: any window; @cmd: the line (ws_hook_command); @stage: the stage the hooks start from;
+ * @w: the wait; @cmd: the line (ws_hook_command); @stage: the stage the hooks start from;
  * @use: the answers the run leaves.
  * Return: 0 when the hooks run, -1 when they could not be started (the room is dropped).
  *
  * The third maker of a room: the same steps as ws_git_run_with (prepare, line, give), the start made
  * on the loop and not waited for here.
  */
-static int ws_hook_wait_begin(WsHookWait *w, FENSTER *f, const char *cmd, const WsStage *stage, WsGitRoom *use)
+static int ws_hook_wait_begin(WsHookWait *w, const char *cmd, const WsStage *stage, WsGitRoom *use)
 {
  const WpeContainRoom *read_only[3] = { &stage->room, NULL, NULL };
  char *line;
@@ -4976,7 +5081,7 @@ static int ws_hook_wait_begin(WsHookWait *w, FENSTER *f, const char *cmd, const 
   return -1;
  }
  ws_hook_words(&w->words);
- wpe_ai_wait_run_init(&w->run, f, &w->words, WPE_AI_WAIT_VOICE_NOW);
+ wpe_ai_wait_run_init(&w->run);
  wpe_contain_start_gives(&w->room, read_only);
  w->run.cap = wpe_ai_capture_start_hooks(line, ws_hook_time_limit(), wpe_ai_wait_run_done, &w->run);
  wpe_contain_start_gives(NULL, NULL);
@@ -4990,16 +5095,23 @@ static int ws_hook_wait_begin(WsHookWait *w, FENSTER *f, const char *cmd, const 
 
 /**
  * ws_hook_wait_run - Wait for the hooks in the box, until they end, Esc, or the editor must end.
- * @w: the wait, begun.
+ * @w: the wait, begun; @f: any window of the editor, the one the family holds.
  * Return: WS_HOOKS_ENDED (the capture's done ran), WS_HOOKS_TIMED_OUT (its own limit passed) or WS_HOOKS_STOPPED
- * (Esc, an end request, or a loop with nothing left to wait on): the run is then cancelled.
+ * (Esc, an end request, a window closed under it, or a loop with nothing left to wait on): the run is then cancelled.
  *
  * What the user gets: a hook that hangs is stopped with one key; the box closes by itself when the
- * hooks end; nothing else typed meanwhile reaches the text.
+ * hooks end; nothing else typed meanwhile reaches the text.  The hooks are one family (one level) whose
+ * box opens at once.
  */
-static int ws_hook_wait_run(WsHookWait *w)
+static int ws_hook_wait_run(WsHookWait *w, FENSTER *f)
 {
- switch (wpe_ai_wait_run(&w->run)) {
+ WpeAiWaitScope scope;
+ int how;
+
+ wpe_ai_wait_scope_enter(&scope, &w->words, WPE_AI_WAIT_VOICE_NOW, f);
+ how = wpe_ai_wait_run(&w->run);
+ wpe_ai_wait_scope_leave(&scope);
+ switch (how) {
  case WPE_AI_WAIT_WHOLE: return WS_HOOKS_ENDED;
  case WPE_AI_WAIT_LATE:  return WS_HOOKS_TIMED_OUT;
  default:                return WS_HOOKS_STOPPED;
@@ -5074,11 +5186,11 @@ static int ws_hook_run(FENSTER *f, ws_change *c, int n, WsStage *stage, const ch
   return -1;
  }
  ws_hook_room_use(&use, answers, &ask, stage);
- if (ws_hook_wait_begin(&w, f, cmd, stage, &use) != 0) {
+ if (ws_hook_wait_begin(&w, cmd, stage, &use) != 0) {
   ws_say_failed(f, "run", "your hooks", "they could not be started");
   return -1;
  }
- r->how = ws_hook_wait_run(&w);
+ r->how = ws_hook_wait_run(&w, f);
  ws_hook_wait_end(&w, r->how);
  r->said = w.run.result ? w.run.result : ws_strdup("");
  r->dropped = w.run.dropped;
@@ -6984,12 +7096,18 @@ int wpe_ai_apply_replay(const char *path, char *text, size_t len, WpeJournalSay 
 {
  WsApplyRecord rec;
 
+ WpeAiWaitScope scope;
+ int rc;
+
  (void)len;
  if (ws_apply_record_read(text, &rec) != 0) {
   ws_apply_say(say, data, "[AI] a record of an apply of your hooks' changes could not be read and was removed.");
   return WPE_JOURNAL_DONE;
  }
- return ws_replay_decide(&rec, path, say, data);
+ wpe_ai_wait_scope_enter(&scope, &ws_words_replay_apply, 0, NULL);
+ rc = ws_replay_decide(&rec, path, say, data);
+ wpe_ai_wait_scope_leave(&scope);
+ return rc;
 }
 
 /* ---- the stage: the bytes the commit is made from -----------------------------------------
@@ -7736,13 +7854,13 @@ static void ws_hook_say_outcomes(FENSTER *f, const WsHookRun *r, const int *chos
 }
 
 /**
- * ws_commit_apply_chosen - Write the files the user chose, all or none.
+ * ws_commit_apply_steps - Write the files the user chose, all or none.
  * @f: any window of the editor; @r/@chosen: the run and the files chosen; @c/@n/@where: the rows and the head;
  * @plan: receives the way back for an accepted run; a refused run's completed plan is released here.
  * Return: 1 when the files are written, -1 when nothing is committed (whatever was written is put back).
  */
-static int ws_commit_apply_chosen(FENSTER *f, WsHookRun *r, const int *chosen, ws_change *c, int n,
-                                  const WsCommitWhere *where, WsApplyPlan *plan)
+static int ws_commit_apply_steps(FENSTER *f, WsHookRun *r, const int *chosen, ws_change *c, int n,
+                                 const WsCommitWhere *where, WsApplyPlan *plan)
 {
  if (ws_apply_plan_make(f, plan, r, chosen, c, n, where) != 0) return -1;
  if (ws_apply_plan_write(f, plan) != 0) {
@@ -7761,6 +7879,27 @@ static int ws_commit_apply_chosen(FENSTER *f, WsHookRun *r, const int *chosen, w
  }
  wpe_ai_trace("changeset commit applied hook changes n=%d", ws_hook_chosen_count(r, chosen));
  return 1;
+}
+
+/**
+ * ws_commit_apply_chosen - Write the files the user chose, all or none, with Esc held off.
+ * @f: any window of the editor; the rest as ws_commit_apply_steps.
+ * Return: as ws_commit_apply_steps.
+ *
+ * What the user gets: once the user chose to apply the hooks' changes, a key cannot leave half of them
+ * written: the box says Esc is held until this is done.  The time limit and the editor's end still end it,
+ * and the plan's journal puts the files back.
+ */
+static int ws_commit_apply_chosen(FENSTER *f, WsHookRun *r, const int *chosen, ws_change *c, int n,
+                                  const WsCommitWhere *where, WsApplyPlan *plan)
+{
+ WpeAiWaitScope scope;
+ int rc;
+
+ wpe_ai_wait_scope_enter(&scope, &ws_words_apply, WPE_AI_WAIT_HOLD_STOP, f);
+ rc = ws_commit_apply_steps(f, r, chosen, c, n, where, plan);
+ wpe_ai_wait_scope_leave(&scope);
+ return rc;
 }
 
 /**
@@ -7865,14 +8004,14 @@ static WsCommitWhere ws_review_where;
 static int ws_review_where_known;
 
 /**
- * ws_commit_stage_open - Check what `c` needs and make the stage from the files as they are now.
+ * ws_commit_stage_make - Check what `c` needs and make the stage from the files as they are now.
  * @f: any window of the editor; @c/@n: the rows; @stage: receives the stage; @where: receives the head.
  * Return: 0 when the stage is made, -1 when `c` makes no commit (said in Messages and the pane).
  *
  * What the user gets: before any hook runs, `c` is refused, with the file named, when the branch
  * moved, the run changed how git stores files, or a listed file is no longer what the review showed.
  */
-static int ws_commit_stage_open(FENSTER *f, ws_change *c, int n, WsStage *stage, WsCommitWhere *where)
+static int ws_commit_stage_make(FENSTER *f, ws_change *c, int n, WsStage *stage, WsCommitWhere *where)
 {
  char bad[WPE_PATH_SIZE];
  WsStageWhy why;
@@ -7896,6 +8035,80 @@ static int ws_commit_stage_open(FENSTER *f, ws_change *c, int n, WsStage *stage,
 }
 
 /**
+ * ws_commit_stage_open - Check what `c` needs and make the stage, as one family the user waits for.
+ * @f: any window of the editor; @c/@n: the rows; @stage: receives the stage; @where: receives the head.
+ * Return: 0 when the stage is made, -1 when `c` makes no commit (said in Messages and the pane).
+ *
+ * What the user gets: a slow git shows its box after a second and Esc stops the preparation, so nothing
+ * is committed.  The box is gone before the hooks' question, so it never counts the user's thinking.
+ */
+static int ws_commit_stage_open(FENSTER *f, ws_change *c, int n, WsStage *stage, WsCommitWhere *where)
+{
+ WpeAiWaitScope scope;
+ int rc;
+
+ wpe_ai_wait_scope_enter(&scope, &ws_words_stage, 0, f);
+ rc = ws_commit_stage_make(f, c, n, stage, where);
+ if (wpe_ai_wait_scope_leave(&scope) != WPE_AI_WAIT_WHOLE && rc == 0) {
+  ws_stage_drop(stage);                 /* stopped after the last git: nothing was committed */
+  rc = -1;
+ }
+ return rc;
+}
+
+/**
+ * ws_commit_finish_steps - The commit's last steps, after the user has decided: stage what was applied, publish the
+ * message, build the commit, check it.
+ * @f: any window of the editor; @stage/@where/@run/@msg/@chose/@plan: as ws_commit_from_stage.
+ * Return: 1 when the commit was made.
+ */
+static int ws_commit_finish_steps(FENSTER *f, WsStage *stage, const WsCommitWhere *where, const WsHookRun *run,
+                                  const char *msg, int chose, WsApplyPlan *plan)
+{
+ WsCommitMade made;
+
+ if (chose > 0 && ws_stage_take_applied(stage, plan) != 0) {
+  ws_say_failed(f, "stage", "the hooks' changes", "they could not be copied");
+  return 0;
+ }
+ if (ws_stage_publish(stage, run->msg_chosen && run->msg ? run->msg : msg) != 0) {   /* the message the user took, never one they did not */
+  ws_say_failed(f, "stage", "the commit message", "it could not be written");
+  return 0;
+ }
+ if (ws_commit_build(stage, where, &made) != 0) {
+  ws_commit_say_failure(f, &made);
+  return 0;
+ }
+ ws_commit_verify(f, &made, where);
+ e_d_p_message("[AI] committed", f, 0);
+ ws_apply_hold(WS_APPLY_HOLD_PUBLISHED);
+ return 1;
+}
+
+/**
+ * ws_commit_finish_held - Make the commit and end the apply plan, with Esc held off.
+ * @f: any window of the editor; the rest as ws_commit_finish_steps.
+ * Return: 1 when the commit was made.
+ *
+ * What the user gets: from the moment the user has decided, a key cannot cut the commit line in the middle
+ * (a ref may have moved) or the plan's end: the box says Esc is held until it is done.  The time limit and
+ * the editor's end still end it, and the journal covers both.  The plan's files stay when the commit was
+ * published, else they go back.
+ */
+static int ws_commit_finish_held(FENSTER *f, WsStage *stage, const WsCommitWhere *where, const WsHookRun *run,
+                                 const char *msg, int chose, WsApplyPlan *plan)
+{
+ WpeAiWaitScope scope;
+ int ok;
+
+ wpe_ai_wait_scope_enter(&scope, &ws_words_finish, WPE_AI_WAIT_HOLD_STOP, f);
+ ok = ws_commit_finish_steps(f, stage, where, run, msg, chose, plan);
+ ws_apply_plan_end(f, plan, ok);
+ wpe_ai_wait_scope_leave(&scope);
+ return ok;
+}
+
+/**
  * ws_commit_from_stage - Run the hooks, ask about their changes, and make the commit from the stage.
  * @f: any window of the editor; @c/@n: the rows; @msg: the commit message; @stage/@where: the stage and the head.
  * Return: 1 when the commit was made, 0 when it was not.
@@ -7903,7 +8116,6 @@ static int ws_commit_stage_open(FENSTER *f, ws_change *c, int n, WsStage *stage,
 static int ws_commit_from_stage(FENSTER *f, ws_change *c, int n, const char *msg, WsStage *stage, const WsCommitWhere *where)
 {
  WsHookRun run;
- WsCommitMade made;
  WsApplyPlan plan;
  int chose, ok = 0;
 
@@ -7924,26 +8136,13 @@ static int ws_commit_from_stage(FENSTER *f, ws_change *c, int n, const char *msg
  if (ws_say_text_block(f, run.said, WS_HOOK_SAID_LINES) == 0) e_d_p_message("[AI] your hooks ran", f, 0);
  chose = ws_commit_decide(f, &run, c, n, where, &plan);
  if (chose < 0 || run.refused) goto end;
- if (chose > 0 && ws_stage_take_applied(stage, &plan) != 0) {
-  ws_say_failed(f, "stage", "the hooks' changes", "they could not be copied");
-  goto end;
- }
- if (ws_stage_publish(stage, run.msg_chosen && run.msg ? run.msg : msg) != 0) {   /* the message the user took, never one they did not */
-  ws_say_failed(f, "stage", "the commit message", "it could not be written");
-  goto end;
- }
- if (ws_commit_build(stage, where, &made) != 0) {
-  ws_commit_say_failure(f, &made);
-  goto end;
- }
- ws_commit_verify(f, &made, where);
- e_d_p_message("[AI] committed", f, 0);
- ok = 1;
- ws_apply_hold(WS_APPLY_HOLD_PUBLISHED);
-end:
- ws_apply_plan_end(f, &plan, ok);          /* the files stay when the commit was published, else they go back */
+ ok = ws_commit_finish_held(f, stage, where, &run, msg, chose, &plan);
  ws_hook_run_free(&run);
  return ok;
+end:
+ ws_apply_plan_end(f, &plan, 0);           /* no commit: the files go back (no plan is active before the decision, so no git runs) */
+ ws_hook_run_free(&run);
+ return 0;
 }
 
 /**
@@ -8976,26 +9175,91 @@ static int ws_review_key(FENSTER *f, WpeAsk *ask)
 }
 
 /**
+ * ws_files_unreached - How many files a stopped revert never reached.
+ * @c/@n: the rows; @from: the row the loop stopped at; @seen/@ns: the files it had already handled.
+ *
+ * One file can carry several rows; a file handled earlier whose later row lies ahead is not counted.
+ * Return: the count of files.
+ */
+static int ws_files_unreached(ws_change *c, int n, int from, char **seen, int ns)
+{
+ int i;
+
+ for (i = from; i < n; i++)
+  if (!ws_list_has(seen, ns, c[i].path)) return ws_files_left(c, n, i, seen, ns);
+ return 0;
+}
+
+/**
+ * ws_say_not_reverted - Say how many files a stopped revert left as the run wrote them.
+ * @f: any window of the editor; @left: how many files were not reverted.
+ */
+static void ws_say_not_reverted(FENSTER *f, int left)
+{
+ char line[200];
+
+ if (left <= 0) return;
+ WPE_FMT_SHOWN(line, "[AI] stopped: %d file%s not reverted", left, left == 1 ? "" : "s");
+ e_d_p_message(line, f, 0);
+}
+
+/**
  * ws_revert_all - Revert every row of the review.
  * @f: any window of the editor; @c/@n: the rows; @unseen: the places not seen.
+ * Return: how many files were not reverted because Esc, a limit or the editor's end stopped it.
  *
- * One file is one count, whatever number of hunks it has.
+ * One file is one count, whatever number of hunks it has.  The reverts are one family the user waits for:
+ * Esc stops the loop at the file it is on, the files after it stay as the run wrote them, and one line says
+ * how many.  The review is then shown again.
  */
-static void ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen)
+static int ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen)
 {
- char **bad = NULL, **kept = NULL;
- int nb = 0, bc = 0, nk = 0, kc = 0, i;
+ WpeAiWaitScope scope;
+ char **bad = NULL, **kept = NULL, **seen = NULL;
+ int nb = 0, bc = 0, nk = 0, kc = 0, ns = 0, sc = 0, left = 0, i;
+
+ wpe_ai_wait_scope_enter(&scope, &ws_words_revert, 0, f);
  for (i = 0; i < n; i++) {
-  int rc = ws_revert_path(f, c[i].path, c[i].kind);
+  int rc;
+
+  if (wpe_ai_wait_scope_over()) {
+   left = ws_files_unreached(c, n, i, seen, ns);
+   break;
+  }
+  rc = ws_revert_path(f, c[i].path, c[i].kind);
+  if (!ws_list_has(seen, ns, c[i].path)) ws_list_push(&seen, &ns, &sc, ws_strdup(c[i].path));
   if (rc == WS_REVERT_KEPT && !ws_list_has(kept, nk, c[i].path))
    ws_list_push(&kept, &nk, &kc, ws_strdup(c[i].path));
   else if (rc != 0 && rc != WS_REVERT_KEPT && !ws_list_has(bad, nb, c[i].path))
    ws_list_push(&bad, &nb, &bc, ws_strdup(c[i].path));
  }
- ws_say_last_line(f, nb, nk, unseen);
+ wpe_ai_wait_scope_leave(&scope);
+ if (left > 0) ws_say_not_reverted(f, left);
+ if (left == 0 || nb > 0 || nk > 0) ws_say_last_line(f, nb, nk, unseen);     /* never "ALL changes reverted" over files a stop left */
  wpe_ai_free_list(bad, nb);
  wpe_ai_free_list(kept, nk);
- wpe_ai_trace("changeset revert all failed=%d kept=%d", nb, nk);
+ wpe_ai_free_list(seen, ns);
+ wpe_ai_trace("changeset revert all failed=%d kept=%d left=%d", nb, nk, left);
+ return left;
+}
+
+/**
+ * ws_revert_one_file - Revert one file the user answered "n" for, as a family of its own.
+ * @f: any window of the editor; @path/@kind: the file and what the record says about it.
+ * Return: as ws_revert_path.
+ *
+ * A question stands between the files of the file-by-file review, so each file is its own wait: an Esc
+ * for one file does not refuse the next one's question.
+ */
+static int ws_revert_one_file(FENSTER *f, const char *path, WpeCkVerdictKind kind)
+{
+ WpeAiWaitScope scope;
+ int rc;
+
+ wpe_ai_wait_scope_enter(&scope, &ws_words_revert, 0, f);
+ rc = ws_revert_path(f, path, kind);
+ wpe_ai_wait_scope_leave(&scope);
+ return rc;
 }
 
 /**
@@ -9044,7 +9308,7 @@ static int ws_ask_file_by_file(FENSTER *f, ws_change *c, int n, int unseen)
    int kk = ws_review_key(f, &ask);
    if (kk == 'Y' || kk == 13 || kk == '\r' || kk == '\n') { kept++; break; }
    if (kk == 'N') {
-    if (ws_revert_path(f, c[i].path, c[i].kind) != 0) bad++;
+    if (ws_revert_one_file(f, c[i].path, c[i].kind) != 0) bad++;
     break;
    }
    /* Esc backs out of the question the way it backs out of the review: the
@@ -9107,7 +9371,7 @@ static int ws_review_answer(FENSTER *f, ws_change *c, int n, int unseen, int *ke
    return WS_REVIEW_DONE;
   }
   if (k == 'R') {
-   ws_revert_all(f, c, n, unseen);
+   if (ws_revert_all(f, c, n, unseen) > 0) return WS_REVIEW_AGAIN;    /* stopped: the review is read and shown again */
    return WS_REVIEW_DONE;
   }
   if (k == 'F') {
@@ -9184,6 +9448,26 @@ static void ws_review_rows_settled(ws_change **c, int *n, int *unseen, const cha
 }
 
 /**
+ * ws_review_rows_read - Read what the review shows: its rows, the head `c` commits on and the rows' marks.
+ * @f: any window of the editor; @c/@n/@unseen/@marks/@facts_incomplete: as ws_review_rows_settled, the marks made
+ * here whenever there are rows.
+ *
+ * What the user gets: a slow git shows "reading the changes" after a second, and one Esc stops the whole
+ * round; the review then says the changes could not be read, as it does when git fails.  The box is gone
+ * before the first line of the review is shown.
+ */
+static void ws_review_rows_read(FENSTER *f, ws_change **c, int *n, int *unseen, const char ***marks, int *facts_incomplete)
+{
+ WpeAiWaitScope scope;
+
+ wpe_ai_wait_scope_enter(&scope, &ws_words_round, 0, f);
+ ws_review_rows_settled(c, n, unseen, marks, facts_incomplete);
+ if (ck_mode == WS_CK_GIT) ws_review_where_known = ws_commit_where(&ws_review_where) == 0;   /* the head `c` commits on: asked before any row is shown */
+ if (*n > 0 && !*marks) *marks = ws_mark_rows(*c, *n, facts_incomplete);
+ wpe_ai_wait_scope_leave(&scope);
+}
+
+/**
  * ws_review_build_and_show - Build the review's rows from the disk as it is now and show them with their keys.
  * @f: any window of the editor; @c/@n: receive the rows; @unseen: receives the places not seen.
  * Return: how many rows (none: nothing is shown but the empty review's words, and no keys).
@@ -9196,8 +9480,7 @@ static int ws_review_build_and_show(FENSTER *f, ws_change **c, int *n, int *unse
  const char **marks;
  int facts_incomplete = 0;
 
- ws_review_rows_settled(c, n, unseen, &marks, &facts_incomplete);
- if (ck_mode == WS_CK_GIT) ws_review_where_known = ws_commit_where(&ws_review_where) == 0;   /* the head `c` commits on: asked before any row is shown */
+ ws_review_rows_read(f, c, n, unseen, &marks, &facts_incomplete);
  ws_say_review_header(f, *n, *unseen);
  ws_say_attrs_ignored(f);
  if (*n == 0) {
@@ -9205,7 +9488,6 @@ static int ws_review_build_and_show(FENSTER *f, ws_change **c, int *n, int *unse
   ws_say_ignored_made(f, *c, 0);
   return 0;
  }
- if (!marks) marks = ws_mark_rows(*c, *n, &facts_incomplete);
  ws_sort_marked_first(*c, marks, *n);
  ws_say_run_summary(f, marks, *n);
  if (facts_incomplete) e_d_p_message(WS_GIT_FACTS_FAILED, f, 0);

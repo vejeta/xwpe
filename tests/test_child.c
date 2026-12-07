@@ -1065,54 +1065,6 @@ static void test_an_end_reaped_and_not_yet_reported_is_still_owed(void)
 	close_ends(&r);
 }
 
-/* The one wait that reads a short command's status inline: wpe_child_take_end
- * says "runs" while it does, hands over the status once the handler has reaped
- * it, and closes its slot as any end does, so nobody is called back and what
- * its group left running keeps its record. */
-static void test_take_end_delivers_the_end_without_a_callback(void)
-{
-	static Run r, q;
-	pid_t leader, member;
-	sigset_t saved;
-	int status = 0;
-
-	chk("start", start_sh(&r, "sleep 30"), 0);
-	chk("it runs", wpe_child_take_end(&r.c, &status), WPE_CHILD_RUNS);
-	chk_true("and keeps its pid", r.c.pid > 0);
-	wpe_child_end(&r.c, SIGKILL);
-	loop_until_ended(&r, 1, SLACK_MS);
-	close_ends(&r);
-
-	WpeChildSignalBlock(&saved);
-	chk("start", start_sh(&r, "exit 3"), 0);
-	until_exited(r.c.pid);
-	WpeChildSignalRestore(&saved);        /* the handler reaps it; the loop has not reported it */
-	chk("it is taken", wpe_child_take_end(&r.c, &status), WPE_CHILD_ENDED);
-	chk("with its own status", exit_code(status), 3);
-	chk("its record is let go", r.c.pid, 0);
-	chk("taken again, it is no longer followed",
-	    wpe_child_take_end(&r.c, &status), WPE_CHILD_ENDED_UNKNOWN);
-	loop_for(LOOP_SLICE_MS * 5);
-	chk("nobody is called back", r.calls, 0);
-	close_ends(&r);
-
-	trace_begin();
-	WpeChildSignalBlock(&saved);
-	chk("start", start_sh(&q, LEADER_GONE_MEMBER_DEAF), 0);
-	leader = q.c.pid;
-	member = read_pid(q.c.out_fd);
-	until_exited(leader);
-	WpeChildSignalRestore(&saved);
-	chk("the shell is taken", wpe_child_take_end(&q.c, &status), WPE_CHILD_ENDED);
-	chk("what it left running keeps its record", wpe_child_rest_gone(leader), 0);
-	chk_true("the owner traced that it keeps it", traced_rest(leader, "kept"));
-	kill_known(member);
-	until_gone(member);
-	chk("closed once nothing is left", wpe_child_rest_gone(leader), 1);
-	close_ends(&q);
-	trace_end();
-}
-
 /* When no record is free to follow a child whose owner lets go of it (it
  * cannot happen with live slots alone: a test makes it), the child and its
  * group are killed at once and the group's record stays open, kept in sight,
@@ -2956,7 +2908,6 @@ int main(int argc, char **argv)
 	test_an_end_reaped_and_not_yet_reported_is_still_owed();
 	test_a_helpers_end_is_owed_between_the_reap_and_the_report();
 	test_an_emptied_group_is_not_owed_between_the_reap_and_the_report();
-	test_take_end_delivers_the_end_without_a_callback();
 	test_a_child_no_record_can_follow_is_killed_and_its_group_followed();
 	test_a_reaped_leader_unfollowed_still_has_its_group_killed();
 	test_the_editors_end_looks_before_it_kills();

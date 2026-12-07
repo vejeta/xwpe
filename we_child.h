@@ -284,7 +284,6 @@ int  wpe_child_process_exists(long long pid);
 void wpe_child_end_named(int pid, int polite_sig);
 int  wpe_child_wake_fd(void);
 void wpe_child_release(WpeChild *c);
-int  wpe_child_take_end(WpeChild *c, int *status);
 int  wpe_child_ended(const WpeChild *c, int *status);
 int  wpe_child_ending(void);
 void wpe_child_say_set(void (*say)(const char *line));

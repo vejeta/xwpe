@@ -297,9 +297,10 @@ void  wpe_ai_capture_cancel(wpe_ai_capture *c);
 
 /* The waiting box (we_ai_ui.c): the title, one body row and the key row on the border, three rows in all.
  * It reads no key.  The caller says the body again as it changes, lays the box out again after a resize
- * and closes it, which puts the saved screen back.  open returns NULL when memory is short. */
+ * and closes it, which puts the saved screen back.  It keeps no window: the one on top is asked for each
+ * time.  open returns NULL when memory is short or no window is open. */
 struct wpe_ai_wait_box;
-struct wpe_ai_wait_box *wpe_ai_wait_box_open(struct FNST *f, const char *title, const char *body, const char *hint);
+struct wpe_ai_wait_box *wpe_ai_wait_box_open(const char *title, const char *body, const char *hint);
 void wpe_ai_wait_box_say(struct wpe_ai_wait_box *b, const char *body);
 void wpe_ai_wait_box_relayout(struct wpe_ai_wait_box *b);
 void wpe_ai_wait_box_close(struct wpe_ai_wait_box *b);
