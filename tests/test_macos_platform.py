@@ -19,7 +19,7 @@ import procinfo
 import terminfo
 import program_gate
 from host_tools import require
-from wpe_driver import WpeSession, WAIT_SCALE, ALT
+from wpe_driver import WpeSession, WAIT_SCALE, ALT, wait_until
 
 DEL = "\x7f"                 # what Terminal.app, iTerm2 and kitty send for Backspace
 ALT_A = "\033a"              # Run > Execute Make
@@ -91,13 +91,9 @@ def _assert_editor_idle(pid, what):
 
 
 def _wait_for(session, predicate, seconds):
-    """Drain the editor's output until predicate() is true or time is up."""
-    deadline = time.time() + seconds * WAIT_SCALE
-    while time.time() < deadline:
-        session._drain(0.3)
-        if predicate():
-            return True
-    return predicate()
+    """Read the editor until predicate() is true or time (scaled by the
+    owner) is up."""
+    return wait_until(session, predicate, seconds) or predicate()
 
 
 def _screen_text(session):

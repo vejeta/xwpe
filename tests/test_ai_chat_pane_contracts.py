@@ -36,6 +36,7 @@ from wpe_driver import (
     ALT,
     WPE_BIN,
     WpeSession,
+    wait_screen,
     wait_trace,
     pane_frame,
     pane_logical_lines,
@@ -87,13 +88,9 @@ def _traced_within(s, tmp_path, needle, timeout):
 
 
 def _seen_within(s, needle, timeout):
-    """Drain the screen until a row holds `needle` or `timeout` (scaled) passes."""
-    end = time.time() + timeout * WAIT_SCALE
-    while time.time() < end:
-        s._drain(0.25)
-        if needle in "\n".join(s.display(drain=0)):
-            return True
-    return False
+    """Read the editor until a row holds `needle` or `timeout` (scaled by
+    the owner) passes."""
+    return wait_screen(s, needle, timeout)
 
 
 def _row_index(rows, needle):

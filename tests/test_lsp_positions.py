@@ -39,7 +39,7 @@ import time
 
 import pytest
 
-from wpe_driver import WpeSession, WAIT_SCALE
+from wpe_driver import WpeSession, WAIT_SCALE, wait_until
 
 ALT_Q = "\033q"                   # the language server prefix
 ALT_S = "\033s"                   # the Search menu
@@ -287,12 +287,8 @@ def _screen(w):
 
 
 def _wait_for(w, predicate, timeout):
-    deadline = time.monotonic() + timeout * WAIT_SCALE
-    while time.monotonic() < deadline:
-        w._drain(POLL_S)
-        if predicate():
-            return True
-    return predicate()
+    """Read the editor until predicate() holds or the scaled timeout ends."""
+    return wait_until(w, predicate, timeout) or predicate()
 
 
 def _env(tmp_path, config):

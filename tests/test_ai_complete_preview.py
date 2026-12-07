@@ -21,9 +21,8 @@ every reply.
 """
 import os
 import subprocess
-import time
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN, WAIT_SCALE, wait_deadline, wait_screen
+from wpe_driver import WpeSession, ALT, WPE_BIN, WAIT_SCALE, wait_screen, wait_trace
 
 BOX = "Proposed completion"       # the completion review box title
 PROMPT = "AI agent task"          # the Alt-G g task prompt title
@@ -74,12 +73,7 @@ def _on_screen(s, needle):
 
 
 def _wait_trace(s, tmp_path, needle, tmo=10):
-    end = wait_deadline(tmo)
-    while time.time() < end:
-        s._drain(0.4)
-        if needle in _trace(tmp_path):
-            return True
-    return False
+    return wait_trace(s, tmp_path / "c.trace", needle, tmo)
 
 
 def _disk(s):

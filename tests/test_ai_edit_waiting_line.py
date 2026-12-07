@@ -15,12 +15,11 @@ line is really on screen, spinning, before the review opens.
 """
 import os
 import subprocess
-import time
 
 import pytest
 import gui_owner
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, \
-    wait_deadline, wait_screen
+    wait_screen, wait_trace
 
 ESC = "\033"
 ORIG = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 5;\n"
@@ -65,12 +64,7 @@ def _trace(tmp_path):
 
 
 def _wait_trace(s, tmp_path, needle, tmo):
-    end = wait_deadline(tmo)
-    while time.time() < end:
-        s._drain(0.4)
-        if needle in _trace(tmp_path):
-            return True
-    return False
+    return wait_trace(s, tmp_path / "ai.trace", needle, tmo)
 
 
 def _start_edit(s, tmp_path):

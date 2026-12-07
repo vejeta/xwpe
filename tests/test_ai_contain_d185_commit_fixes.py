@@ -15,10 +15,10 @@ import threading
 import pytest
 import wpe_driver
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until
+from wpe_driver import WpeSession, ALT, wait_box_keys, wait_trace, wait_until
 from gui_owner import box_settled
 from contain_support import SEED
-from test_ai_changeset import _ai_build, _trace_text, _wait_trace_drained, ORIG
+from test_ai_changeset import _ai_build, _trace_text, ORIG
 from test_ai_contain_git_escapes import _git, _host, _repo
 from test_ai_contain_round13 import _hooks, _show, _head
 from test_ai_contain_d185_commit import (RUN_EDIT, _env, _screen, _session, _run_c, _press_c, _end_of_commit,
@@ -370,7 +370,7 @@ def test_v10_a_new_ignored_file_is_named_even_when_nothing_else_changed(tmp_path
         s.key("g")
         s.key("run it")
         s.key("\r", delay=1.0)
-        _wait_trace_drained(s, trace, "changeset empty", 60)
+        wait_trace(s, trace, "changeset empty", 60)
         s._drain(1.0)
         shown = _screen(s)
     assert "[AI] not listed, ignored by your .gitignore: run.log" in _flat(shown), shown

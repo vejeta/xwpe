@@ -23,7 +23,7 @@ import time
 import pytest
 from host_tools import needs
 from wpe_driver import (WpeSession, ALT, WPE_BIN, title_row, pane_frame, pane_rows,
-                        pane_rows_with_history)
+                        pane_rows_with_history, wait_screen)
 
 KEY_F9 = "\033[20~"                 # Make (compile + link): opens Messages
 SEED = "int main(void){return 0;}\n"
@@ -58,12 +58,8 @@ def _env(tmp_path, reply):
 
 
 def _seen_within(s, needle, timeout):
-    end = time.time() + timeout
-    while time.time() < end:
-        s._drain(0.25)
-        if needle in "\n".join(s.display(drain=0)):
-            return True
-    return False
+    """Read the editor until `needle` shows or `timeout` seconds pass."""
+    return wait_screen(s, needle, timeout)
 
 
 def _pane_width(disp):

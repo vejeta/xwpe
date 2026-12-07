@@ -8,11 +8,10 @@ disk.  Every row reads the file with open(path, "rb").
 """
 import os
 import subprocess
-import time
 
 import pytest
 
-from wpe_driver import ALT, WPE_BIN, WpeSession, wait_deadline, wait_screen
+from wpe_driver import ALT, WPE_BIN, WpeSession, wait_screen, wait_trace
 
 
 def _ai_build():
@@ -135,12 +134,7 @@ def _trace(tmp_path):
 
 
 def _wait_trace(s, tmp_path, needle, tmo=20):
-    end = wait_deadline(tmo)
-    while time.time() < end:
-        s._drain(0.4)
-        if needle in _trace(tmp_path):
-            return True
-    return False
+    return wait_trace(s, tmp_path / "e.trace", needle, tmo)
 
 
 # @scenario SC-line-endings-31

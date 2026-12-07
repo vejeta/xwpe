@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 import gui_owner
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
-                        contain_word, wait_trace)
+                        contain_word, wait_screen, wait_trace, wait_until)
 
 SEED = "int main(void){return 0;}\n"
 ESC = "\033"
@@ -39,9 +39,8 @@ ESC = "\033"
 # rows assert.
 WEB_OFF_LINE = "[agent] web_fetch refused: web access is off (Options > AI turns it on)"
 
-WAIT_SCALE = gui_owner.wait_scale()
-TURN_POLL_S = 20 * WAIT_SCALE
-TURN_IDLE_S = 20    # unscaled: _traced_within's owner (wait_trace) scales it
+TURN_POLL_S = 20    # unscaled: the owner's waits (wait_screen, wait_until, wait_trace) scale it
+TURN_IDLE_S = 20
 
 HEADER_ASK = "[AI: mock | model: mock-model | policy: ask | %s]" % contain_word()
 HEADER_ASK_WEB = "[AI: mock | model: mock-model | policy: ask | web | %s]" % contain_word()
@@ -85,13 +84,8 @@ def _screen(s, drain=0.2):
 
 
 def _seen_within(s, needle, timeout):
-    """Drain the screen until `needle` shows or `timeout` seconds pass."""
-    end = time.time() + timeout
-    while time.time() < end:
-        s._drain(0.25)
-        if needle in "\n".join(s.display(drain=0)):
-            return True
-    return False
+    """Read the editor until `needle` shows or `timeout` seconds pass."""
+    return wait_screen(s, needle, timeout)
 
 
 def _traced_within(s, tmp_path, needle, timeout):
@@ -258,9 +252,8 @@ def _system_prompt(tmp_path, web):
         with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
             s.key(ALT.AI, delay=0.6); s.key("a", delay=0.6)
             _ask(s, "hi", delay=1.0)
-            end = time.time() + TURN_POLL_S
-            while time.time() < end and not captured:
-                s._drain(0.5)
+            wait_until(s, lambda: bool(captured), TURN_POLL_S,
+                       what="the chat's request at the model")
     finally:
         srv.shutdown()
         srv.server_close()

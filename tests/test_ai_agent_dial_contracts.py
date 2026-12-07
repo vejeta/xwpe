@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 import gui_owner
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
-                        contain_word, wait_trace)
+                        contain_word, wait_screen, wait_trace)
 
 SEED = "int main(void){return 0;}\n"
 
@@ -85,12 +85,9 @@ def _screen(s, drain=0.2):
 
 
 def _seen_within(s, needle, timeout):
-    end = time.time() + timeout
-    while time.time() < end:
-        s._drain(0.25)
-        if needle in "\n".join(s.display(drain=0)):
-            return True
-    return False
+    """Read the editor until the screen shows `needle`; the owner scales
+    `timeout`, so callers pass unscaled seconds."""
+    return wait_screen(s, needle, timeout)
 
 
 def _traced_within(s, tmp_path, needle, timeout):
@@ -229,11 +226,11 @@ def test_dial_lowered_mid_run_asks_for_the_next_write_and_still_reviews(tmp_path
         _start_agent(s, "write", delay=0.3)
         s.key(ALT.AI); s.key("y")                  # auto -> ask
         assert _traced_within(s, tmp_path, "policy set ask", 6), _trace(tmp_path)
-        got_box = _seen_within(s, " Write ", int(20 * WAIT_SCALE))
+        got_box = _seen_within(s, " Write ", 20)
         if got_box:
             s.key("y", delay=1.0)
-        assert _seen_within(s, REVIEW_PROMPT, int(20 * WAIT_SCALE)) or \
-            _seen_within(s, FOLLOWUP_LINE, int(5 * WAIT_SCALE)), _screen(s)
+        assert _seen_within(s, REVIEW_PROMPT, 20) or \
+            _seen_within(s, FOLLOWUP_LINE, 5), _screen(s)
         review = _screen(s)
         if REVIEW_PROMPT in review:
             s.key("a", delay=1.0)

@@ -21,7 +21,8 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history
+from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
+                        wait_screen)
 
 OUTSIDE_WORD = "outside the workspace"
 OUTSIDE_MARK = "!"
@@ -55,13 +56,8 @@ def _trace(tmp_path):
 
 
 def _wait_for(s, needle, timeout=15):
-    """Drain the screen until `needle` shows or `timeout` seconds pass."""
-    end = time.time() + timeout
-    while time.time() < end:
-        s._drain(0.5)
-        if needle in "\n".join(s.display()):
-            return True
-    return False
+    """Read the editor until `needle` shows or `timeout` seconds pass."""
+    return wait_screen(s, needle, timeout)
 
 
 def _injection_arg(marker):

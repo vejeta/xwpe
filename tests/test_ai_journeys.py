@@ -15,13 +15,12 @@ one on the loopback interface.
 import os
 import re
 import subprocess
-import time
 
 import pytest
 
-from wpe_driver import (WpeSession, ALT, WPE_BIN, WAIT_SCALE, wait_deadline,
+from wpe_driver import (WpeSession, ALT, WPE_BIN, WAIT_SCALE,
                         wait_screen, active_window_title, pane_text_with_history,
-                        contain_word, wait_box_keys)
+                        contain_word, wait_box_keys, wait_trace)
 from gui_owner import REVIEW_SETTLED
 from test_ai_agent_gaps import (_fault_server, _seed_openai_xwperc, _openai_env,
                                 SERVER_MESSAGE)
@@ -84,12 +83,7 @@ def _screen(s):
 
 
 def _wait_trace(s, trace, needle, tmo=TRACE_POLL_S):
-    end = wait_deadline(tmo)
-    while time.time() < end:
-        if needle in _trace(trace):
-            return True
-        s._drain(0.3)
-    return False
+    return wait_trace(s, trace, needle, tmo)
 
 
 def _disk(path):

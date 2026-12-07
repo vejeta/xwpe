@@ -17,7 +17,7 @@ import subprocess
 import pytest
 import gui_owner
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, \
-    wait_deadline, wait_screen
+    wait_deadline, wait_screen, wait_trace
 from mode_premise import special_bits_settable, workdir_in_my_group
 from seen_premise import reports_birth_time
 from seen_reuse import fs_type, make_file_with_number, reached_or_say
@@ -85,12 +85,7 @@ def _trace_text(trace):
 
 def _wait_trace(s, trace, needle, secs=WAIT_S):
     """Drain the editor until the trace holds `needle` (the run's own record of a step)."""
-    end = wait_deadline(secs)
-    while time.time() < end:
-        s._drain(0.4)
-        if needle in _trace_text(trace):
-            return True
-    return False
+    return wait_trace(s, trace, needle, secs)
 
 
 def _ask(s, prompt):

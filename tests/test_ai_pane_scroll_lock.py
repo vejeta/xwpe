@@ -19,7 +19,8 @@ import time
 
 import pytest
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN, title_row, pane_rows
+from wpe_driver import (WpeSession, ALT, WPE_BIN, title_row, pane_rows,
+                        wait_screen)
 
 SEED = "int main(void){return 0;}\n"
 PGUP = "\033[5~"
@@ -81,12 +82,9 @@ def _dump(s, drain=0.2):
 
 
 def _seen_within(s, needle, timeout):
-    end = time.time() + timeout * WAIT_SCALE
-    while time.time() < end:
-        s._drain(0.25)
-        if needle in "\n".join(s.display(drain=0)):
-            return True
-    return False
+    """Read the editor until `needle` shows or `timeout` seconds (scaled by
+    the owner) pass."""
+    return wait_screen(s, needle, timeout)
 
 
 def _top_line(s):

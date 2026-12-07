@@ -23,7 +23,8 @@ import time
 
 import pytest
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN, contain_word, wait_trace
+from wpe_driver import (WpeSession, ALT, WPE_BIN, contain_word, wait_screen,
+                        wait_trace)
 from test_ai_agent_gaps import _fault_server, _seed_openai_xwperc, _openai_env
 
 SEED = "int main(void){return 0;}\n"
@@ -49,7 +50,8 @@ TURN_POLL_S = 20
 # during the turn under the slower binary.
 WAIT_SCALE = gui_owner.wait_scale()
 SLOW_MS = int(4500 * WAIT_SCALE)
-QUEUE_MS = int(2500 * WAIT_SCALE)
+QUEUE_BASE_MS = 2500    # unscaled: wait_screen scales the wait that rides on it
+QUEUE_MS = int(QUEUE_BASE_MS * WAIT_SCALE)
 
 
 def _ai_build():
@@ -86,13 +88,8 @@ def _screen(s, drain=0.2):
 
 
 def _seen_within(s, needle, timeout):
-    """Drain the screen until `needle` shows or `timeout` seconds pass."""
-    end = time.time() + timeout
-    while time.time() < end:
-        s._drain(0.25)
-        if needle in "\n".join(s.display(drain=0)):
-            return True
-    return False
+    """Read the editor until `needle` shows or `timeout` seconds pass."""
+    return wait_screen(s, needle, timeout)
 
 
 def _traced_within(s, tmp_path, needle, timeout):
@@ -141,7 +138,7 @@ def test_second_question_is_queued_and_runs_after_the_turn(tmp_path):
         _ask(s, "second")
         assert _seen_within(s, QUEUED_LINE, 3), \
             "the pane did not say the second question was queued:\n" + _screen(s)
-        assert _seen_within(s, "REPLYTWO", TURN_POLL_S + 2 * QUEUE_MS / 1000.0), _screen(s)
+        assert _seen_within(s, "REPLYTWO", TURN_POLL_S + 2 * QUEUE_BASE_MS / 1000.0), _screen(s)
         s._drain(0.5)
         rows = s.display()
     txt = _trace(tmp_path)

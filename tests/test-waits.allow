@@ -1,4 +1,4 @@
-# The sites of rules WS, WD, WE, WF, WR and WK (tests/check_test_waits.py) that a sweep
+# The sites of rules WS, WD, WE, WF, WR, WK and WT (tests/check_test_waits.py) that a sweep
 # has not moved onto the owner yet, counted per file: `file RULE=n ...`.
 #   WS  a clock or a sleep of the row's own (time.sleep, time.time, ...), a
 #       name bound to one, and a call of a delay helper (a function that
@@ -25,6 +25,12 @@
 #       the question.  The row waits with wpe_driver.wait_box_keys on a line of
 #       gui_owner's vocabulary (REVIEW_SETTLED, box_settled, asked).  None is
 #       left, so no file is listed.
+#   WT  a call of a read primitive of the session (_drain, _read_for) inside
+#       a wait loop of the row's own: the loop reads the terminal but takes
+#       its turn by hand, so it does not read the sources the owner holds
+#       (a second session, a server's start box) and does not keep the
+#       owner's grain of looking.  The row waits with wpe_driver.wait_trace /
+#       wait_until / wait_screen instead.  The WT counts are the last block.
 # A count may only fall; a count above the measurement fails as stale.  The
 # check prints the current list with --list.
 tests/edit_model/oracle.py WS=11
@@ -37,31 +43,28 @@ tests/harness/job_cut.py WS=5
 tests/hold_rows.py WS=3
 tests/live_ai.py WS=2
 tests/test_ai_agent_answer.py WS=2
-tests/test_ai_agent_dial_contracts.py WD=1 WS=2
-tests/test_ai_agent_engine_contracts.py WS=2
-tests/test_ai_agent_gaps.py WD=2 WS=7
+tests/test_ai_agent_dial_contracts.py WD=1
+tests/test_ai_agent_gaps.py WD=2 WS=5
 tests/test_ai_agent_preview.py WS=2
-tests/test_ai_agent_project_instructions.py WD=2 WS=2
-tests/test_ai_agent_reply_modal.py WD=1 WS=1
-tests/test_ai_agent_run_contracts.py WD=1 WS=4
-tests/test_ai_agent_run_visibility.py WD=1 WS=6
+tests/test_ai_agent_project_instructions.py WD=2
+tests/test_ai_agent_reply_modal.py WD=1
+tests/test_ai_agent_run_contracts.py WD=1 WS=2
+tests/test_ai_agent_run_visibility.py WD=1 WS=2
 tests/test_ai_agent_screen_oracle.py WS=14
-tests/test_ai_agent_tool_contracts.py WS=7
-tests/test_ai_agent_tool_safety.py WS=4
-tests/test_ai_agent_write.py WD=2 WS=5
+tests/test_ai_agent_tool_contracts.py WS=5
+tests/test_ai_agent_tool_safety.py WS=2
+tests/test_ai_agent_write.py WD=2 WS=4
 tests/test_ai_apply_patch.py WS=4
 tests/test_ai_approval_in_view.py WD=1
 tests/test_ai_async.py WD=2
 tests/test_ai_cancel.py WD=1
 tests/test_ai_capabilities_prompt.py WS=1
 tests/test_ai_chat_error.py WS=2
-tests/test_ai_chat_input_contracts.py WS=2
-tests/test_ai_chat_pane_contracts.py WD=2 WS=2
+tests/test_ai_chat_pane_contracts.py WD=2
 tests/test_ai_chat_tool_preamble.py WS=1
-tests/test_ai_chat_turn_contracts.py WD=5 WS=4
-tests/test_ai_chat_web.py WS=4
+tests/test_ai_chat_turn_contracts.py WD=5 WS=2
 tests/test_ai_complete.py WS=4
-tests/test_ai_complete_preview.py WD=1 WS=1
+tests/test_ai_complete_preview.py WD=1
 tests/test_ai_contain_credentials.py WD=1 WS=6
 tests/test_ai_contain_d185.py WF=1
 tests/test_ai_contain_d185_box_fixes.py WF=1
@@ -71,17 +74,16 @@ tests/test_ai_contain_d185_hooks_trust.py WF=2 WS=2
 tests/test_ai_contain_end_ladder.py WF=3
 tests/test_ai_diagnostics.py WS=2
 tests/test_ai_diff_overlay.py WS=4
-tests/test_ai_edit_blocked_contracts.py WS=3
+tests/test_ai_edit_blocked_contracts.py WS=2
 tests/test_ai_edit_contracts.py WE=1 WS=4
 tests/test_ai_edit_entry_contracts.py WD=1 WS=2
 tests/test_ai_edit_error_guard.py WS=2
 tests/test_ai_edit_hook.py WS=2
-tests/test_ai_edit_hook_contracts.py WS=1
-tests/test_ai_edit_ollama_stream_end.py WS=4
-tests/test_ai_edit_pending_window.py WD=1 WS=1
-tests/test_ai_edit_reply_guard.py WE=1 WS=3
-tests/test_ai_edit_reply_modal.py WD=1 WS=1
-tests/test_ai_edit_waiting_line.py WD=1 WS=1
+tests/test_ai_edit_ollama_stream_end.py WS=2
+tests/test_ai_edit_pending_window.py WD=1
+tests/test_ai_edit_reply_guard.py WE=1 WS=2
+tests/test_ai_edit_reply_modal.py WD=1
+tests/test_ai_edit_waiting_line.py WD=1
 tests/test_ai_fix_build.py WS=2
 tests/test_ai_fix_build_quoting.py WS=2
 tests/test_ai_glob.py WS=1
@@ -89,26 +91,22 @@ tests/test_ai_host.py WS=6
 tests/test_ai_host_dial_and_interrupt.py WD=2 WS=2
 tests/test_ai_host_text.py WS=2
 tests/test_ai_input_utf8.py WS=1
-tests/test_ai_journeys.py WD=2 WS=1
-tests/test_ai_line_endings.py WS=1
+tests/test_ai_journeys.py WD=2
 tests/test_ai_menu_door_contracts.py WD=1
 tests/test_ai_menu_quick_rows.py WD=1
 tests/test_ai_menu_repaint.py WD=1
 tests/test_ai_model_fallback.py WS=1
 tests/test_ai_overlay_repaint.py WS=2
-tests/test_ai_pane_first_row.py WD=1 WS=2
-tests/test_ai_pane_reflow.py WS=2
-tests/test_ai_pane_scroll_lock.py WD=3 WS=2
+tests/test_ai_pane_first_row.py WD=1
+tests/test_ai_pane_scroll_lock.py WD=3
 tests/test_ai_pane_wrap_agent.py WS=2
-tests/test_ai_pending_lock.py WD=1 WS=1
+tests/test_ai_pending_lock.py WD=1
 tests/test_ai_plan.py WS=2
-tests/test_ai_plan_approval.py WS=1
 tests/test_ai_plan_checklist.py WS=1
 tests/test_ai_project_memory.py WS=11
 tests/test_ai_prompt_popup_contracts.py WD=1
 tests/test_ai_queue.py WD=2
 tests/test_ai_read_scope.py WS=8
-tests/test_ai_review_box_contracts.py WS=1
 tests/test_ai_runtime.py WD=6 WS=24
 tests/test_ai_slash.py WS=1
 tests/test_ai_tls.py WS=2
@@ -119,17 +117,14 @@ tests/test_algol68.py WS=1
 tests/test_autosave_copy.py WS=4
 tests/test_block.py WS=3
 tests/test_block_asan.py WS=3
-tests/test_bsp_start.py WS=2
 tests/test_buffer_owner.py WS=9
-tests/test_child_ends.py WE=3 WS=5
+tests/test_child_ends.py WE=3 WS=3
 tests/test_child_signals.py WS=4
-tests/test_child_writes.py WS=2
 tests/test_clangd_blanklines.py WS=2
 tests/test_clangd_lsp.py WS=20
 tests/test_compile.py WS=3
 tests/test_compile_and_messages.py WS=4
 tests/test_crash_file.py WS=2
-tests/test_debug_prefix_after_end.py WS=2
 tests/test_debugger_chain_outcome.py WD=1
 tests/test_debugger_dies_with_editor.py WD=1
 tests/test_debugger_ends.py WS=2
@@ -154,9 +149,7 @@ tests/test_keymap_terminal.py WS=5
 tests/test_keys_modified.py WS=11
 tests/test_legacy_debuggers.py WD=2 WS=2
 tests/test_lsp_menu.py WS=3
-tests/test_lsp_on_the_loop.py WS=2
-tests/test_lsp_positions.py WS=2
-tests/test_macos_platform.py WS=6
+tests/test_macos_platform.py WS=4
 tests/test_macos_smoke.py WS=12
 tests/test_maxcol_paste.py WS=3
 tests/test_menu_debug.py WS=5
@@ -178,7 +171,7 @@ tests/test_project_persist.py WS=3
 tests/test_project_windows.py WE=1 WS=3
 tests/test_python_lsp.py WS=4
 tests/test_readonly_marker.py WS=3
-tests/test_run_ends.py WS=4
+tests/test_run_ends.py WS=2
 tests/test_run_kind.py WS=1
 tests/test_rust_dap.py WS=1
 tests/test_rust_lsp.py WS=2
@@ -186,11 +179,10 @@ tests/test_save_identity.py WS=9
 tests/test_scala_dap.py WS=3
 tests/test_scala_lsp.py WS=1
 tests/test_scala_lsp_complete.py WS=1
-tests/test_screen_owner.py WS=2
-tests/test_screen_owner_boxes.py WD=1 WS=4
-tests/test_screen_owner_callbacks.py WD=1 WS=2
+tests/test_screen_owner_boxes.py WD=1 WS=2
+tests/test_screen_owner_callbacks.py WD=1
 tests/test_scrollbar_glyphs.py WS=1
-tests/test_short_commands.py WE=2 WS=8
+tests/test_short_commands.py WE=2 WS=4
 tests/test_signal_save.py WE=1 WS=8
 tests/test_startplan.py WS=2
 tests/test_syntax_algol68.py WS=3
@@ -238,7 +230,7 @@ tests/x11/test_display_lost.py WD=1 WS=12
 tests/x11/test_empty_list_enter.py WS=1
 tests/x11/test_expose.py WS=2
 tests/x11/test_file_manager_close.py WS=1
-tests/x11/test_file_manager_folder.py WS=6
+tests/x11/test_file_manager_folder.py WS=3
 tests/x11/test_help_buffers.py WS=1
 tests/x11/test_help_paint.py WS=3
 tests/x11/test_hold_end.py WS=7
@@ -297,8 +289,80 @@ tests/wayland/test_display_lost.py WR=1
 tests/x11/test_ai_options.py WR=1
 tests/x11/test_close_save_fails.py WR=1
 tests/x11/test_display_lost.py WR=1
-tests/x11/test_file_manager_folder.py WR=1
 tests/x11/test_lsp_positions.py WR=1
 tests/x11/test_menu_run.py WR=1
 tests/x11/test_user_screen.py WR=1
 tests/x11/test_window_kind.py WR=1
+# Rule WT, measured on the tree.  A loop of the row's own that reads by hand
+# (the private copies of _wait_trace, _seen_within and _wait_for) moves onto
+# the owner's waits; what is left is counted here.  tests/test_ai_changeset.py
+# stays: _read_until_reached reads with the session on purpose, so that the
+# bytes the review wrote are measured whatever the wait under test did.
+tests/live_ai.py WT=1
+tests/test_ai_agent_answer.py WT=1
+tests/test_ai_agent_gaps.py WT=1
+tests/test_ai_agent_preview.py WT=1
+tests/test_ai_agent_run_visibility.py WT=1
+tests/test_ai_agent_tool_contracts.py WT=1
+tests/test_ai_agent_tool_safety.py WT=1
+tests/test_ai_agent_write.py WT=3
+tests/test_ai_apply_patch.py WT=2
+tests/test_ai_changeset.py WT=1
+tests/test_ai_chat_investigate_live.py WT=1
+tests/test_ai_claude_workspace_header.py WT=1
+tests/test_ai_claudecli_live.py WT=2
+tests/test_ai_claudecli_stale_model.py WT=1
+tests/test_ai_claudecli_web.py WT=1
+tests/test_ai_complete.py WT=2
+tests/test_ai_contain_credentials.py WT=3
+tests/test_ai_contain_d185_box_fixes.py WT=1
+tests/test_ai_contain_d185_hooks_trust.py WT=1
+tests/test_ai_diagnostics.py WT=1
+tests/test_ai_diff_overlay.py WT=2
+tests/test_ai_edit_blocked_contracts.py WT=1
+tests/test_ai_edit_contracts.py WT=3
+tests/test_ai_edit_entry_contracts.py WT=1
+tests/test_ai_edit_error_guard.py WT=1
+tests/test_ai_edit_hook.py WT=1
+tests/test_ai_edit_reply_cleaning.py WT=1
+tests/test_ai_edit_reply_guard.py WT=1
+tests/test_ai_fix_build.py WT=1
+tests/test_ai_fix_build_quoting.py WT=1
+tests/test_ai_host.py WT=3
+tests/test_ai_host_nudge.py WT=1
+tests/test_ai_host_text.py WT=1
+tests/test_ai_overlay_repaint.py WT=1
+tests/test_ai_pane_wrap_agent.py WT=1
+tests/test_ai_plan.py WT=1
+tests/test_ai_plan_checklist.py WT=1
+tests/test_ai_queue.py WT=2
+tests/test_ai_read_scope.py WT=4
+tests/test_ai_runtime.py WT=4
+tests/test_ai_scroll.py WT=1
+tests/test_ai_tls.py WT=1
+tests/test_ai_tool_children.py WT=1
+tests/test_ai_tool_tty.py WT=1
+tests/test_ai_web_fetch.py WT=1
+tests/test_ai_web_search.py WT=1
+tests/test_autosave_copy.py WT=2
+tests/test_buffer_owner.py WT=3
+tests/test_child_signals.py WT=2
+tests/test_crash_file.py WT=1
+tests/test_debugger_integration.py WT=3
+tests/test_debugger_watchdog.py WT=5
+tests/test_error_patterns.py WT=1
+tests/test_go_dap.py WT=2
+tests/test_keymap_terminal.py WT=1
+tests/test_legacy_debuggers.py WT=1
+tests/test_other_child_signals.py WT=1
+tests/test_private_modes.py WT=2
+tests/test_program_name.py WT=1
+tests/test_run_ends.py WT=1
+tests/test_run_kind.py WT=1
+tests/test_scala_dap.py WT=1
+tests/test_short_commands.py WT=1
+tests/test_signal_save.py WT=4
+tests/test_startplan_run.py WT=1
+tests/test_terminal_modes.py WT=1
+tests/test_terminal_owner.py WT=2
+tests/test_write_owner.py WT=2

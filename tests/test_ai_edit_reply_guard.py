@@ -20,7 +20,7 @@ import os
 import time
 import subprocess
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_deadline, wait_screen
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen, wait_trace
 
 ORIG3 = "int a = 1;\nint b = 2;\nint c = 3;\n"
 BOX = "Proposed change"
@@ -62,12 +62,7 @@ def _status_row(s):
 
 
 def _wait_trace(s, workdir, needle, tmo=12):
-    end = wait_deadline(tmo)
-    while time.time() < end:
-        if needle in _trace(workdir):
-            return True
-        s._drain(0.4)
-    return False
+    return wait_trace(s, workdir / "e.trace", needle, tmo)
 
 
 def _start_edit(s, instr="do it"):

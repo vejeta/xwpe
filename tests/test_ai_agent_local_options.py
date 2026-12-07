@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 import gui_owner
 from wpe_driver import (WpeSession, ALT, WPE_BIN, contain_word, wait_screen,
-                        wait_until)
+                        wait_trace, wait_until)
 
 SEED = "int main(void){return 0;}\n"
 POLL_S = 20
@@ -147,8 +147,7 @@ def _trace(tmp_path):
 
 def _wait_trace(s, tmp_path, needle):
     """Drain the editor until the trace holds needle; False when POLL_S run out."""
-    return wait_until(s, lambda: needle in _trace(tmp_path), tmo=POLL_S,
-                      what="%r in the trace" % needle)
+    return wait_trace(s, tmp_path / "ai.trace", needle, POLL_S)
 
 
 def _wait_bodies(s, srv, count):

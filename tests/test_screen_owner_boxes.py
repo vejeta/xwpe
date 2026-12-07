@@ -14,7 +14,8 @@ import time
 import pytest
 
 import test_screen_owner as owner
-from wpe_driver import WpeSession, ALT, WAIT_SCALE, assistant_build
+from wpe_driver import (WpeSession, ALT, WAIT_SCALE, assistant_build,
+                        wait_until)
 
 ESC = "\033"
 F10 = "\033[21~"
@@ -44,12 +45,8 @@ def _read(path):
 
 
 def _wait_for(w, predicate, timeout):
-    deadline = time.time() + timeout * WAIT_SCALE
-    while time.time() < deadline:
-        w._drain(POLL_S)
-        if predicate():
-            return True
-    return predicate()
+    """Read the editor until predicate() holds or the scaled timeout ends."""
+    return wait_until(w, predicate, timeout) or predicate()
 
 
 def _need_assistant():

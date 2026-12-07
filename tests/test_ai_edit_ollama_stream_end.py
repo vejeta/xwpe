@@ -25,7 +25,7 @@ import threading
 import time
 
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN, WAIT_SCALE
+from wpe_driver import WpeSession, ALT, WPE_BIN, WAIT_SCALE, wait_trace
 
 BUGGY = ("#include <stdio.h>\nint main(void)\n{\n    int x = 40 + 2\n"
          "    printf(\"%d\\n\", x);\n    return 0;\n}\n")
@@ -139,12 +139,7 @@ def _trace(path):
 
 
 def _wait_trace(session, path, needle, budget=WAIT_S):
-    deadline = time.monotonic() + budget * WAIT_SCALE
-    while time.monotonic() < deadline:
-        session._drain(STEP_S)
-        if needle in _trace(path):
-            return True
-    return False
+    return wait_trace(session, path, needle, budget)
 
 
 def test_streamed_edit_reply_opens_a_traced_review(tmp_path):

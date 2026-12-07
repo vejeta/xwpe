@@ -18,10 +18,10 @@ import shlex
 
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_until
+from wpe_driver import WpeSession, ALT, wait_trace, wait_until
 from contain_support import GIT_MARK
 from gui_owner import REVERT_ALL_DONE, review_opened
-from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, _wait_trace_drained, ORIG)
+from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, ORIG)
 from test_ai_contain_git_escapes import _git, _host, _repo, _run
 
 pytestmark = [
@@ -41,7 +41,7 @@ def _wait_review(s, trace, until):
     written a second into a slow git, and the row would end the editor under
     the review."""
     if until is not None:
-        return _wait_trace_drained(s, trace, until, 60)
+        return wait_trace(s, trace, until, 60)
     return wait_until(s, lambda: review_opened(_trace_text(trace)), 60,
                       what="the review (a list or the empty line)")
 
@@ -70,7 +70,7 @@ def _review(tmp_path, ws, commands, env=None, keys=(), until=None, after=None):
         for k in keys:
             s.key(k, delay=1.2)
         if after:
-            _wait_trace_drained(s, trace, after, 30)
+            wait_trace(s, trace, after, 30)
         s.key("a", delay=0.8)
     return rows, _trace_text(trace)
 

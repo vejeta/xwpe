@@ -23,7 +23,8 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history
+from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
+                        wait_screen)
 
 SEED = "int main(void){return 0;}\n"
 TURN_POLL_S = 20
@@ -52,12 +53,8 @@ def _screen(s, drain=0.2):
 
 
 def _seen_within(s, needle, timeout):
-    end = time.time() + timeout
-    while time.time() < end:
-        s._drain(0.25)
-        if needle in "\n".join(s.display(drain=0)):
-            return True
-    return False
+    """Read the editor until `needle` shows or `timeout` seconds pass."""
+    return wait_screen(s, needle, timeout)
 
 
 def _seed_xwperc(tmp_path, lines):

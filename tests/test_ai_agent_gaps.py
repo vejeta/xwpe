@@ -47,7 +47,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 import gui_owner
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_rows, pane_logical_lines,
-                        wait_trace)
+                        wait_screen, wait_trace)
 
 SEED = "int main(void){return 0;}\n"
 CTRL_W = "\x17"
@@ -142,13 +142,8 @@ def _pane_text_with_review(rows, review):
 
 
 def _seen_within(s, needle, timeout):
-    """Drain the screen until `needle` shows or `timeout` seconds pass."""
-    end = time.time() + timeout
-    while time.time() < end:
-        s._drain(0.25)
-        if needle in "\n".join(s.display(drain=0)):
-            return True
-    return False
+    """Read the editor until `needle` shows or `timeout` seconds pass."""
+    return wait_screen(s, needle, timeout)
 
 
 def _traced_within(s, tmp_path, needle, timeout):

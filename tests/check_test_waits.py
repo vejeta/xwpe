@@ -48,7 +48,16 @@ its own master in a loop of its own and neither sleeps nor calls the
 session's reader.  A wait asks wpe_driver.wait_until, wait_screen or
 wait_trace.
 
-Rules WS, WD, WE and WF are the swept ones: their sites are counted per file
+Rule WT: no file but the two owners calls a read primitive of the session
+(READ_PRIMITIVES: _drain, _read_for) inside a wait loop of its own.  Such a
+loop reads the terminal, but it takes the turn by hand: the owner's
+wait_until / wait_trace / wait_screen also read the sources the owner holds
+(a second session, a server's start box) and stretch the grain of looking
+once.  It is swept.  The match is by attribute name, so a fake's own _drain
+is counted too.  A call outside a wait loop (a settle read after a key) is
+not WT.
+
+Rules WS, WD, WE, WF, WR, WK and WT are the swept ones: their sites are counted per file
 in tests/test-waits.allow and a count may only fall.  WF reads the text of a
 program or of a stand-in script a row runs, and that text may hold no sleep
 and read no clock: the program runs the same at every scale while the row's
@@ -99,8 +108,15 @@ RULE_PROGRAM = "WF"
 RULE_PRODUCT = "WP"
 RULE_WAIT_READS = "WR"
 RULE_BOX_KEYS = "WK"
+RULE_WAIT_TURN = "WT"
 RULES = (RULE_READ, RULE_LOOP, RULE_DOUBLE, RULE_CLOCK, RULE_DURATION, RULE_END,
-         RULE_PROGRAM, RULE_PRODUCT, RULE_WAIT_READS, RULE_BOX_KEYS)
+         RULE_PROGRAM, RULE_PRODUCT, RULE_WAIT_READS, RULE_BOX_KEYS,
+         RULE_WAIT_TURN)
+# The private methods of WpeSession that read the editor's terminal: the
+# session's own turn of a wait.  A loop of a row's own that calls one of them
+# reads the terminal, but takes its turn by hand (rule WT).  The self-test
+# fails unless this tuple is what the driver has.
+READ_PRIMITIVES = ("_drain", "_read_for")
 # Rule WS: a reference to one of these of the time module is a clock of the
 # row's own, whatever it is called (alias, from-import, getattr).
 CLOCK_NAMES = ("sleep", "time", "monotonic", "perf_counter", "time_ns",
@@ -782,6 +798,56 @@ BOX_KEY_CANARIES = {
     "nowk_other_line.py": ('def f(s, trace):\n'
                            '    wait_trace(s, trace, "changeset revert", 30)\n'
                            '    s.key("r")\n', None),
+}
+
+
+# Rule WT: a call of a read primitive inside a wait loop, in any scope that
+# holds statements.  The first group is named for WT; the second is clean.
+WAIT_TURN_CANARIES = {
+    "wt_while.py": ('def f(s, done):\n'
+                    '    while not done():\n'
+                    '        s._drain(0.2)\n', RULE_WAIT_TURN),
+    "wt_clock.py": ('import time\n'
+                    'def f(s, end, needle):\n'
+                    '    while time.time() < end:\n'
+                    '        if needle in s.text():\n'
+                    '            return True\n'
+                    '        s._drain(0.2)\n', RULE_WAIT_TURN),
+    "wt_read_for.py": ('def f(s, done):\n'
+                       '    while not done():\n'
+                       '        s._read_for(0.2, 0)\n', RULE_WAIT_TURN),
+    "wt_for.py": ('def f(s, done):\n'
+                  '    for _ in range(50):\n'
+                  '        if done():\n'
+                  '            break\n'
+                  '        s._drain(0.1)\n', RULE_WAIT_TURN),
+    "wt_self.py": ('class C:\n'
+                   '    def f(self, done):\n'
+                   '        while not done():\n'
+                   '            self._drain(0.1)\n', RULE_WAIT_TURN),
+    "wt_nested.py": ('def outer():\n'
+                     '    def inner(s, done):\n'
+                     '        while not done():\n'
+                     '            s._drain(0.1)\n'
+                     '    return inner\n', RULE_WAIT_TURN),
+    "wt_module.py": ('while not done():\n'
+                     '    s._drain(0.1)\n', RULE_WAIT_TURN),
+    # Not WT: one settle read outside any loop, a delay loop with no exit on
+    # a state, another method of the session in a wait loop, and a wait the
+    # owner makes.
+    "nowt_outside.py": ('def f(s):\n'
+                        '    s.key("x")\n'
+                        '    s._drain(0.5)\n', None),
+    "nowt_delay.py": ('def f(s):\n'
+                      '    for _ in range(3):\n'
+                      '        s._drain(1)\n', None),
+    "nowt_server_box.py": ('def f(self, done):\n'
+                           '    while not done():\n'
+                           '        self._answer_server_box()\n', None),
+    "nowt_owner.py": ('from wpe_driver import wait_until\n'
+                      'def f(s, needle):\n'
+                      '    return wait_until(s, lambda: needle in s.text(), 12)\n',
+                      None),
 }
 
 
@@ -1523,6 +1589,27 @@ def _sleeps_in_wait_loops(facts):
     return lines
 
 
+def _is_read_primitive_call(node):
+    """True for a call of a method of READ_PRIMITIVES (`s._drain(0.5)`,
+    `self._read_for(...)`), matched by the attribute name."""
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr in READ_PRIMITIVES)
+
+
+def _reads_in_wait_loops(facts):
+    """The lines of the calls of a read primitive of @facts that sit inside a
+    wait loop (rule WT).  Every scope is read through _own_nodes, so a call is
+    counted once, in the scope that holds it."""
+    lines = []
+    for scope in _statement_scopes(facts.tree):
+        counters, clockish = _counters_and_clock_names(scope, facts)
+        for node in _own_nodes(scope):
+            if _is_read_primitive_call(node) and _in_wait_loop(
+                    node, scope, facts, counters, clockish):
+                lines.append(node.lineno)
+    return lines
+
+
 # Rule WK: a wait for the line that says a box is open, then a key, with no
 # wait for the box to settle between them.  The open line is written before
 # the question settles and a key sent in between is dropped, correctly: it
@@ -1819,6 +1906,7 @@ def offences(source, rel, name="<source>", tree_helpers=None, box_index=None,
     _extra_offences(tree, rel, found, _duration_names(), helpers)
     if rel not in CLOCK_OWNERS:
         found[RULE_WAIT_READS].extend(_sleeps_in_wait_loops(facts))
+        found[RULE_WAIT_TURN].extend(_reads_in_wait_loops(facts))
         found[RULE_BOX_KEYS].extend(
             _box_key_sites(facts, *box_index, tree_helpers[1]))
     aliases = _import_aliases(tree)
@@ -1935,7 +2023,7 @@ def report(found):
 # The rules a sweep moves the sites of; their sites that are left are counted
 # in the allow file and the count may only fall.
 SWEPT_RULES = (RULE_CLOCK, RULE_DURATION, RULE_END, RULE_PROGRAM,
-               RULE_WAIT_READS, RULE_BOX_KEYS)
+               RULE_WAIT_READS, RULE_BOX_KEYS, RULE_WAIT_TURN)
 
 
 def read_allow(root):
@@ -1994,6 +2082,8 @@ def _canaries():
                     for name, canary in WAIT_READ_CANARIES.items()})
     planted.update({os.path.join("tests", name): canary
                     for name, canary in BOX_KEY_CANARIES.items()})
+    planted.update({os.path.join("tests", name): canary
+                    for name, canary in WAIT_TURN_CANARIES.items()})
     planted.update({os.path.join("tests", name): (text, RULE_CLOCK)
                     for name, (text, _lines) in HELPER_CANARIES.items()})
     return planted
@@ -2027,10 +2117,59 @@ def _typing_methods_ok():
     return True
 
 
+def _reading_methods(source):
+    """The private methods of class WpeSession in @source that read the
+    editor's terminal: one that selects on self.master_fd, or calls one that
+    does, to a fixed point."""
+    reading = set()
+    for cls in ast.parse(source).body:
+        if not (isinstance(cls, ast.ClassDef) and cls.name == "WpeSession"):
+            continue
+        funcs = [f for f in cls.body if isinstance(f, ast.FunctionDef)
+                 and f.name.startswith("_") and not f.name.startswith("__")]
+        selecting = {f.name for f in funcs
+                     if any(isinstance(n, ast.Call)
+                            and isinstance(n.func, ast.Attribute)
+                            and n.func.attr == "select"
+                            and any(isinstance(a, ast.Attribute)
+                                    and a.attr == "master_fd"
+                                    for a in ast.walk(n))
+                            for n in ast.walk(f))}
+        reading = set(selecting)
+        changed = True
+        while changed:
+            changed = False
+            for f in funcs:
+                if f.name in reading:
+                    continue
+                if any(isinstance(n, ast.Call)
+                       and isinstance(n.func, ast.Attribute)
+                       and n.func.attr in reading for n in ast.walk(f)):
+                    reading.add(f.name)
+                    changed = True
+    return tuple(sorted(reading))
+
+
+def _read_primitives_ok():
+    """True when READ_PRIMITIVES is the reading methods of the real driver,
+    so a rename or a third primitive is not missed by rule WT."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        os.path.basename(TYPING_DRIVER))
+    with open(path, encoding="utf-8") as fh:
+        have = _reading_methods(fh.read())
+    if have != tuple(sorted(READ_PRIMITIVES)):
+        sys.stderr.write("check_test_waits: WpeSession reads with %s, "
+                         "READ_PRIMITIVES says %s\n"
+                         % (list(have), list(READ_PRIMITIVES)))
+        return False
+    return True
+
+
 def selftest():
     """Plant the canaries; True when each is named for its rule and the
     clean files are not."""
     ok = _typing_methods_ok()
+    ok = _read_primitives_ok() and ok
     planted = _canaries()
     helper_rels = {os.path.join("tests", name) for name in HELPER_CANARIES}
     with tempfile.TemporaryDirectory(prefix="waits.") as root:

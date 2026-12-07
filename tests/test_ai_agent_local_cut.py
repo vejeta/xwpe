@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_trace, wait_until
 
 SEED = "int main(void){return 0;}\n"
 POLL_S = 25
@@ -54,8 +54,7 @@ def _trace(tmp_path):
 
 
 def _wait_trace(s, tmp_path, needle):
-    return wait_until(s, lambda: needle in _trace(tmp_path), tmo=POLL_S,
-                      what="%r in the trace" % needle)
+    return wait_trace(s, tmp_path / "ai.trace", needle, POLL_S)
 
 
 def _screen(s):

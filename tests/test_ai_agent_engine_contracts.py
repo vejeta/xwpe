@@ -26,7 +26,8 @@ import textwrap
 import time
 
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history
+from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
+                        wait_screen)
 
 SEED = "int main(void){return 0;}\n"
 FOLLOWUP_LINE = "type a follow-up"
@@ -102,12 +103,8 @@ def _screen(s, drain=0.2):
 
 
 def _seen_within(s, needle, timeout):
-    end = time.time() + timeout
-    while time.time() < end:
-        s._drain(0.25)
-        if needle in "\n".join(s.display(drain=0)):
-            return True
-    return False
+    """Read the editor until the screen shows `needle`; False on timeout."""
+    return wait_screen(s, needle, timeout)
 
 
 def _seed_xwperc(tmp_path, lines):

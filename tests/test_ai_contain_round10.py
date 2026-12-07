@@ -13,11 +13,10 @@ import shlex
 
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until
+from wpe_driver import WpeSession, ALT, wait_box_keys, wait_trace, wait_until
 from gui_owner import REVIEW_SETTLED, box_settled
 from contain_support import GIT_MARK
-from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, _wait_trace_drained,
-                               ORIG)
+from test_ai_changeset import _ai_build, _messages_rows, _trace_text, ORIG
 from test_ai_contain_git_escapes import _git, _host, _repo, _run
 
 pytestmark = [
@@ -66,7 +65,7 @@ def _commit_after(tmp_path, ws, command, answer=None):
         s.key("g")
         s.key("run it")
         s.key("\r", delay=1.0)
-        _wait_trace_drained(s, trace, "changeset n=", 60)
+        wait_trace(s, trace, "changeset n=", 60)
         wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
                    what="the Messages window of the review")
         wait_box_keys(s, trace, REVIEW_SETTLED)
@@ -75,7 +74,7 @@ def _commit_after(tmp_path, ws, command, answer=None):
         if answer:
             wait_box_keys(s, trace, box_settled("review-hook-apply"))
             s.key(answer, delay=1.0)
-        _wait_trace_drained(s, trace, "changeset commit end", 60)
+        wait_trace(s, trace, "changeset commit end", 60)
         rows = _messages_rows([r.rstrip() for r in s.display(drain=0)])
         s.key("a", delay=0.8)
     return rows, _trace_text(trace)

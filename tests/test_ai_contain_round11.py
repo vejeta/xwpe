@@ -13,10 +13,9 @@ A row asserts on the HOST's git afterwards, never on the screen alone.
 """
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until
+from wpe_driver import WpeSession, ALT, wait_box_keys, wait_trace, wait_until
 from gui_owner import REVIEW_SETTLED, box_settled
-from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, _wait_trace_drained,
-                               ORIG)
+from test_ai_changeset import _ai_build, _messages_rows, _trace_text, ORIG
 from test_ai_contain_git_escapes import _git, _host, _repo, _run
 from test_ai_contain_round10 import _printf
 
@@ -80,7 +79,7 @@ def _commit_answering(tmp_path, ws, command, answer, until="changeset commit che
         s.key("g")
         s.key("run it")
         s.key("\r", delay=1.0)
-        _wait_trace_drained(s, trace, "changeset n=", 60)
+        wait_trace(s, trace, "changeset n=", 60)
         wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
                    what="the Messages window of the review")
         wait_box_keys(s, trace, REVIEW_SETTLED)
@@ -89,12 +88,12 @@ def _commit_answering(tmp_path, ws, command, answer, until="changeset commit che
         if output_box:
             wait_box_keys(s, trace, box_settled("review-hook-output"))
             s.key("\033", delay=1.0)
-        _wait_trace_drained(s, trace, until, 60)
+        wait_trace(s, trace, until, 60)
         s._drain(0.8)
         asked = [r.rstrip() for r in s.display(drain=0)]       # the whole screen: the question is a box over it
         if answer is not None:
             s.key(answer, delay=1.0)
-        _wait_trace_drained(s, trace, "changeset commit end", 60)
+        wait_trace(s, trace, "changeset commit end", 60)
         s._drain(0.8)
         after = _messages_rows([r.rstrip() for r in s.display(drain=0)])
         s.key("a", delay=0.8)
@@ -121,7 +120,7 @@ def _review_then(tmp_path, ws, command, key="a"):
         rows = _messages_rows([r.rstrip() for r in s.display(drain=0)])
         s.key(key, delay=1.5)
         if key == "r":
-            _wait_trace_drained(s, trace, "changeset revert", 30)
+            wait_trace(s, trace, "changeset revert", 30)
         s._drain(1.0)
     return rows, _trace_text(trace)
 

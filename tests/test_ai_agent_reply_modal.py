@@ -18,11 +18,10 @@ tool call is held behind the prompt and only runs once the prompt closes.
 """
 import os
 import subprocess
-import time
 
 import pytest
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_deadline
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_trace
 
 SEED = "int main(void){return 0;}\n"
 PROMPT = "AI agent task"
@@ -54,12 +53,7 @@ def _trace(path):
 
 
 def _wait_trace(s, path, needle, tmo):
-    end = wait_deadline(tmo)
-    while time.time() < end:
-        s._drain(0.3)
-        if needle in _trace(path):
-            return True
-    return False
+    return wait_trace(s, path, needle, tmo)
 
 
 def _on_screen(s, needle):

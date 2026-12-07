@@ -23,7 +23,7 @@ import subprocess
 
 import pytest
 
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_deadline, wait_screen
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen, wait_trace
 from test_ai_agent_gaps import _fault_server, _seed_openai_xwperc, _openai_env
 
 ORIG = "int a = 1;\nint b = 2;\nint c = 3;\n"
@@ -82,12 +82,7 @@ def _screen(s):
 
 
 def _wait_trace(s, tmp_path, needle, tmo=12):
-    end = wait_deadline(tmo)
-    while time.time() < end:
-        if needle in _trace(tmp_path):
-            return True
-        s._drain(0.3)
-    return False
+    return wait_trace(s, tmp_path / "e.trace", needle, tmo)
 
 
 def _start_edit(s, instr="do it"):

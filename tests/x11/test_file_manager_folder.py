@@ -14,6 +14,7 @@ import time
 
 import pytest
 
+import gui_owner
 from mode_premise import special_bits_settable, workdir_in_my_group
 
 PTY = {"XWPE_TEST_PTY": True}
@@ -39,12 +40,9 @@ def _make_folders(wd):
 
 
 def _wait_for(predicate, what):
-    end = time.time() + WAIT_S
-    while time.time() < end:
-        if predicate():
-            return
-        time.sleep(0.2)
-    raise AssertionError("timed out waiting for " + what)
+    """Wait on the disk through the owner, which stretches WAIT_S by the wait
+    scale and fails with the event's name when it never happens."""
+    gui_owner.wait_for(predicate, what, WAIT_S)
 
 
 def _copy_folder(xwpe, wd, name, dest):

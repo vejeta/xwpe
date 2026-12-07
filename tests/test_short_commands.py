@@ -22,7 +22,8 @@ import pytest
 import gui_owner
 import program_gate
 from host_tools import needs
-from wpe_driver import WpeSession, WAIT_SCALE, WPE_BIN, XWPE_LIB_DIR, ALT
+from wpe_driver import (WpeSession, WAIT_SCALE, WPE_BIN, XWPE_LIB_DIR, ALT,
+                        wait_until)
 
 F1 = "\033OP"                      # Help
 CTRL_F9 = "\033[20;5~"             # Run
@@ -44,12 +45,8 @@ def _screen(w):
 
 
 def _wait_for(w, predicate, timeout):
-    deadline = time.monotonic() + timeout * WAIT_SCALE
-    while time.monotonic() < deadline:
-        w._drain(POLL_S)
-        if predicate():
-            return True
-    return predicate()
+    """Read the editor until predicate() holds or the scaled timeout ends."""
+    return wait_until(w, predicate, timeout) or predicate()
 
 
 def _read(path):
@@ -173,9 +170,7 @@ def test_exit_removes_the_temp_folder_and_not_what_a_link_points_at(tmp_path):
         with open(os.path.join(temp, "inside.txt"), "w") as fh:
             fh.write("gone\n")
         w.key("\033x", delay=0.5)              # Alt-X: Quit
-        deadline = time.monotonic() + ENDED_S * WAIT_SCALE
-        while time.monotonic() < deadline and w.alive():
-            w._drain(POLL_S)
+        wait_until(w, lambda: not w.alive(), ENDED_S, what="the editor to end")
         assert not w.alive(), "File > Quit should end the editor:\n%s" % _screen(w)
     assert not os.path.exists(temp), "the temp folder should be removed"
     assert (outside / "kept.txt").read_text() == "kept\n", \

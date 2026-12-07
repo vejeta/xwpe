@@ -32,7 +32,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 import procinfo
 from wpe_driver import (WpeSession, ALT, WPE_BIN, title_row, pane_rows,
-                        pane_logical_lines, pane_text_with_history)
+                        pane_logical_lines, pane_text_with_history,
+                        wait_screen, wait_until)
 
 import subprocess
 
@@ -99,29 +100,23 @@ def _screen(s):
 
 
 def _seen_within(s, needle, timeout):
-    """Drain the screen until `needle` shows or `timeout` seconds pass."""
-    end = time.time() + timeout
-    while time.time() < end:
-        s._drain(0.25)
-        if needle in "\n".join(s.display(drain=0)):
-            return True
-    return False
+    """Read the editor until `needle` shows or `timeout` seconds pass."""
+    return wait_screen(s, needle, timeout)
 
 
 def _pane_seen_within(s, needle, timeout):
-    """Drain until the pane holds `needle` in one of its logical lines or
-    `timeout` seconds pass.  The end-of-run review opens Messages beside
-    the pane and halves it, so a line that was one row a moment ago may be
-    two rows by the time it is read; the lines are joined back first."""
-    end = time.time() + timeout
-    while time.time() < end:
-        s._drain(0.25)
+    """Read the editor until the pane holds `needle` in one of its logical
+    lines or `timeout` seconds pass.  The end-of-run review opens Messages
+    beside the pane and halves it, so a line that was one row a moment ago
+    may be two rows by the time it is read; the lines are joined back
+    first."""
+    def pane_holds_needle():
         disp = s.display(drain=0)
         if title_row(disp, "AI") < 0:
-            continue
-        if needle in "\n".join(pane_logical_lines(pane_rows(disp))):
-            return True
-    return False
+            return False
+        return needle in "\n".join(pane_logical_lines(pane_rows(disp)))
+    return wait_until(s, pane_holds_needle, timeout,
+                      what="%r in the AI pane" % needle)
 
 
 def _seed_xwperc(tmp_path, lines):

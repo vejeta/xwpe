@@ -43,7 +43,7 @@ import time
 import pytest
 import gui_owner
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
-                        contain_word, wait_trace)
+                        contain_word, wait_screen, wait_trace)
 
 SEED = "int main(void){return 0;}\n"
 
@@ -102,9 +102,9 @@ FIRST_LINE_PAST_BOUND = "%04d" % (BOUND_SMALL // 5)
 # wait on the dial switch and the final review must grow with it too.
 WAIT_SCALE = gui_owner.wait_scale()
 SLOW_TURN_MS = int(8000 * WAIT_SCALE)
-TURN_POLL_S = int(25 * WAIT_SCALE)
-TRACE_POLL_S = int(6 * WAIT_SCALE)
-TRACE_IDLE_S = 6    # unscaled: _traced_within's owner (wait_trace) scales it
+TURN_POLL_S = 25    # unscaled: the owner's waits (wait_screen, wait_trace) scale it
+TRACE_POLL_S = 6
+TRACE_IDLE_S = 6
 
 
 def _ai_build():
@@ -135,13 +135,8 @@ def _trace(tmp_path):
 
 
 def _seen_within(s, needle, timeout):
-    """Drain the screen until `needle` shows or `timeout` seconds pass."""
-    end = time.time() + timeout
-    while time.time() < end:
-        s._drain(0.25)
-        if needle in "\n".join(s.display(drain=0)):
-            return True
-    return False
+    """Read the editor until `needle` shows or `timeout` seconds pass."""
+    return wait_screen(s, needle, timeout)
 
 
 def _traced_within(s, tmp_path, needle, timeout):

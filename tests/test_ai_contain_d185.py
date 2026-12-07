@@ -27,8 +27,7 @@ import program_gate
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_box_keys, wait_trace, wait_until
 from gui_owner import REVIEW_SETTLED
-from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, _wait_trace_drained,
-                               ORIG)
+from test_ai_changeset import _ai_build, _messages_rows, _trace_text, ORIG
 from test_ai_contain_git_escapes import _git, _host, _repo
 from test_ai_contain_round11 import IDENT_ENV, REVIEW_OPENED, _review_then
 from test_ai_contain_round13 import _hooks
@@ -149,7 +148,7 @@ def test_v1_a_hook_cannot_forge_what_a_later_r_restores(tmp_path):
         s.key("\033", delay=0.8)
         _open_review(s, trace, "again", 2)
         s.key("r", delay=1.5)
-        _wait_trace_drained(s, trace, "changeset revert", 30)
+        wait_trace(s, trace, "changeset revert", 30)
         s._drain(1.0)
     assert (ws / "u.c").read_text() == "int u;\n", \
         "r restored u.c from an object a hook at c planted: %r" % (ws / "u.c").read_text()
@@ -181,7 +180,7 @@ def test_v1_a_damaged_store_refuses_the_restore(tmp_path):
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _open_review(s, trace, "again", 1)
         s.key("r", delay=1.5)
-        _wait_trace_drained(s, trace, "changeset revert", 30)
+        wait_trace(s, trace, "changeset revert", 30)
         s._drain(1.0)
     text = _trace_text(trace)
     assert DAMAGED_SENTENCE in text, "r said nothing of a damaged copy:\n" + text[-600:]
@@ -914,7 +913,7 @@ def test_v1_a_filter_in_a_read_cannot_forge_a_restore(tmp_path):
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _open_review(s, trace, "again", 1)
         s.key("r", delay=1.5)
-        _wait_trace_drained(s, trace, "changeset revert", 30)
+        wait_trace(s, trace, "changeset revert", 30)
         s._drain(1.0)
     assert (ws / "u.c").read_text() == "int u;\n", "r restored u.c from a forged copy: %r" % (ws / "u.c").read_text()
 

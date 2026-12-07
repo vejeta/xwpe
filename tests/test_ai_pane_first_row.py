@@ -16,7 +16,7 @@ import time
 
 import pytest
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows
+from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, wait_screen
 
 SEED = "int main(void){return 0;}\n"
 HEADER = "[AI: mock"
@@ -45,12 +45,9 @@ def _env(tmp_path, **more):
 
 
 def _seen_within(s, needle, timeout):
-    end = time.time() + timeout * WAIT_SCALE
-    while time.time() < end:
-        s._drain(0.3)
-        if needle in "\n".join(s.display(drain=0)):
-            return True
-    return False
+    """Read the editor until `needle` shows or `timeout` seconds (scaled by
+    the owner) pass."""
+    return wait_screen(s, needle, timeout)
 
 
 def _first_row(s):

@@ -19,7 +19,7 @@ import time
 import pytest
 import gui_owner
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
-                        contain_word, without_own_paths)
+                        contain_word, without_own_paths, wait_screen)
 
 SEED = "int main(void){return 0;}\n"
 ESC = "\033"
@@ -76,13 +76,8 @@ def _screen(s, drain=0.2):
 
 
 def _seen_within(s, needle, timeout):
-    """Drain the screen until `needle` shows or `timeout` seconds pass."""
-    end = time.time() + timeout
-    while time.time() < end:
-        s._drain(0.25)
-        if needle in "\n".join(s.display(drain=0)):
-            return True
-    return False
+    """Read the editor until `needle` shows or `timeout` seconds pass."""
+    return wait_screen(s, needle, timeout)
 
 
 def _seed_xwperc(tmp_path, lines):

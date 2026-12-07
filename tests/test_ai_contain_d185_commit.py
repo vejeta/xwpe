@@ -15,11 +15,10 @@ import stat
 
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until
+from wpe_driver import WpeSession, ALT, wait_box_keys, wait_trace, wait_until
 from gui_owner import REVIEW_SETTLED
 from contain_support import SEED
-from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, _wait_trace_drained,
-                               ORIG)
+from test_ai_changeset import _ai_build, _messages_rows, _trace_text, ORIG
 from test_ai_contain_git_escapes import _git, _host, _repo
 from test_ai_contain_round11 import KEY_WITHOUT, IDENT_ENV
 from test_ai_contain_round13 import _hooks, _show, _head
@@ -63,7 +62,7 @@ def _open_review(s, trace):
     s.key("g")
     s.key("run it")
     s.key("\r", delay=1.0)
-    _wait_trace_drained(s, trace, "changeset n=", 60)
+    wait_trace(s, trace, "changeset n=", 60)
     wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
                what="the Messages window of the review")
     wait_box_keys(s, trace, REVIEW_SETTLED)

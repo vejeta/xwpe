@@ -1,11 +1,10 @@
 """Contract tests for the AI multi-file approval box (Alt-G f)."""
 import os
-import time
 import subprocess
 import pytest
 from mode_premise import file_mode_is_obeyed
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, wait_deadline, \
-    wait_screen, wait_until
+from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, \
+    wait_screen, wait_trace, wait_until
 
 ORIG = "int a = 1;\nint b = 2;\nint c = 3;\n"
 NEW = "int a = 1;\nint b = 22;\nint c = 3;\n"
@@ -204,12 +203,7 @@ def _trace(tmp_path):
 
 
 def _wait_trace(s, tmp_path, needle, tmo=12):
-    end = wait_deadline(tmo)
-    while time.time() < end:
-        s._drain(0.4)
-        if needle in _trace(tmp_path):
-            return True
-    return False
+    return wait_trace(s, tmp_path / "e.trace", needle, tmo)
 
 
 # @scenario SC-ai-edit-43

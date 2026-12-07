@@ -1141,18 +1141,9 @@ def _auto_run(tmp_path, workspace, reply, seed=ORIG, prepare=None, answer=None, 
         if review:
             wait_box_keys(s, trace, REVIEW_SETTLED)
         else:
-            assert _wait_trace_drained(s, trace, "changeset empty", 60), \
+            assert wait_trace(s, trace, "changeset empty", 60), \
                 "the run did not end with an empty review:\n" + _trace_text(trace)
         yield s, t, trace
-
-
-def _wait_trace_drained(s, trace, needle, tmo):
-    """Wait for `needle` in the trace while the editor's screen is read.
-
-    The review says its sentences one line at a time and repaints after each; a
-    terminal nobody reads fills, and the editor then waits on its own write,
-    before the line the row waits for.  A user's terminal is always read."""
-    return wait_trace(s, trace, needle, tmo)
 
 
 def _answer_linked_then_changed(s, trace, answers):

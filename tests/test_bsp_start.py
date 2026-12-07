@@ -20,7 +20,7 @@ import sys
 import time
 
 import procinfo
-from wpe_driver import WpeSession, WAIT_SCALE, write_user_store
+from wpe_driver import WpeSession, WAIT_SCALE, wait_until, write_user_store
 
 CTRL_G = "\x07"
 ESC = "\033"
@@ -107,12 +107,8 @@ def _screen(w):
 
 
 def _wait_for(w, predicate, timeout):
-    deadline = time.monotonic() + timeout * WAIT_SCALE
-    while time.monotonic() < deadline:
-        w._drain(POLL_S)
-        if predicate():
-            return True
-    return predicate()
+    """Read the editor until predicate() holds or the scaled timeout ends."""
+    return wait_until(w, predicate, timeout) or predicate()
 
 
 def _read(path):

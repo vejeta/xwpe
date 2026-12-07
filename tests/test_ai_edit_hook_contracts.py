@@ -17,12 +17,11 @@ backend drives the agent and the Edit; no model or network is involved.
 import os
 import stat
 from pathlib import Path
-import time
 import subprocess
 import pytest
 from deep_folder import folder_of_length, held
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, \
-    wait_deadline, wait_screen
+    wait_screen, wait_trace
 
 CTRL_U = "\x15"
 ESC = "\033"
@@ -76,12 +75,7 @@ def _trace(tmp_path, name):
 
 
 def _wait_trace(s, tmp_path, name, needle, tmo=15):
-    end = wait_deadline(tmo)
-    while time.time() < end:
-        s._drain(0.5)
-        if needle in _trace(tmp_path, name):
-            return True
-    return False
+    return wait_trace(s, tmp_path / name, needle, tmo)
 
 
 def _agent_env(home, filename, content, trace):

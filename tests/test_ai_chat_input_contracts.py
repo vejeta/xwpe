@@ -26,7 +26,7 @@ import subprocess
 import time
 
 import pytest
-from wpe_driver import ALT, WPE_BIN, WpeSession
+from wpe_driver import ALT, WPE_BIN, WpeSession, wait_screen
 
 SEED = "int main(void){return 0;}\n"
 REPLY = "REPLYONE"
@@ -67,13 +67,8 @@ def _rows_with(s, needle):
 
 
 def _seen_within(s, needle, timeout):
-    """Drain the screen until a row holds `needle` or `timeout` passes."""
-    end = time.time() + timeout
-    while time.time() < end:
-        s._drain(0.25)
-        if needle in "\n".join(s.display(drain=0)):
-            return True
-    return False
+    """Read the editor until a row holds `needle` or `timeout` passes."""
+    return wait_screen(s, needle, timeout)
 
 
 def _arm_chat(s):
