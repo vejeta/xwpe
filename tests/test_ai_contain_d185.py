@@ -509,6 +509,20 @@ def _start(pid):
         return None
 
 
+def _kill_if_same(pid, start):
+    """SIGKILL @pid only while it is still the process that started at @start.
+
+    The process can end between the start-time check and the kill; it is
+    then gone, which is what the caller wanted, so that end is not an
+    error.  A pid reused by another process is never signalled."""
+    if _start(pid) != start:
+        return
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
 def _alive(snapshot):
     """The pids of @snapshot ({pid: start}) that are still the same process."""
     return [p for p, st in snapshot.items() if st is not None and _start(p) == st]
@@ -687,8 +701,7 @@ def test_l_a_hooks_start_let_go_keeps_its_room_until_it_ended(tmp_path):
         wait_until(s, lambda: deferred in _ui_trace_text(ui) or dropped in _ui_trace_text(ui), 30,
                    what="the drop of the room to be deferred")
         for pid, start in seen["procs"].items():       # the exact processes seen at the start, if still the same
-            if _start(pid) == start:
-                os.kill(pid, signal.SIGKILL)
+            _kill_if_same(pid, start)
         wait_until(s, lambda: dropped in _ui_trace_text(ui), 15, what="the owner to drop the room")
         screen = "\n".join(s.display(drain=0))
         s.key("\033", delay=0.5)
