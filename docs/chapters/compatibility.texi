@@ -313,6 +313,21 @@ The same holds for the program a run starts and for what the loop brings
 (the build's output, a reply, a language server's news): the original had
 no such callbacks, and here none draws while a box or a run has the screen.
 A box drawn over is a box you can no longer read.
+
+@item Keys typed before a box that only waits
+@cindex waiting box, keys typed before it
+@cindex type-ahead, waiting box
+The original had no such box.  The assistant's box that counts the seconds
+while your commit hooks run is drawn as soon as the hooks start, and the
+keys you typed with the @key{Enter} of the commit message are already
+typed.  They are not thrown away by the box, on the terminal, under X11 and
+under Wayland alike.  An @kbd{Esc} among them stops the work, as an @kbd{Esc}
+in the box does (Esc always means stop), and is not passed on.  The other keys
+are kept, and the editor's next reader gets them once the box has closed, in
+the order you typed them, with what each carried (a character, a click's
+place, pasted text that is still pasted).  A key typed while the box is on the
+screen is ignored and never arrives, even if the work ends first.  A question
+that follows drops the kept keys as it drops any type-ahead and says so.
 @end table
 
 @section Where the boxes are drawn

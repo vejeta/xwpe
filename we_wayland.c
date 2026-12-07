@@ -1770,12 +1770,18 @@ static int e_w_refresh(void)
 }
 
 /**
- * e_w_take_next - The next key or click the compositor delivered, taken, or 0.
+ * e_w_take_next - The next key or click the compositor delivered, taken,
+ * with what it was.
+ * @key: receives the key, or a click as a negative code.
  *
- * As on X11, a click is a negative code and a wheel step is taken with
- * nothing returned for it: a loop that only wants typing sees neither.
+ * What the user gets: the one place the queue and the pending click are read
+ * for presses.  The queued keys come first, then the one click that is kept
+ * (the display keeps only the last), as the display has always given them; a
+ * wheel step is taken and answered as something that is no press, so a loop
+ * that only wants typing sees neither.
+ * Return: WPE_TYPED_NONE, WPE_TYPED_KEY or WPE_TYPED_OTHER.
  */
-static int e_w_take_next(void)
+static int e_w_take_next(int *key)
 {
  int is_char = 0;
  int code = wpe_wlkeys_next(&is_char);
@@ -1783,13 +1789,34 @@ static int e_w_take_next(void)
  if (code != 0)
  {
   e_input_was_char = is_char;
-  return code;
+  *key = code;
+  return WPE_TYPED_KEY;
  }
  code = g_mouse_pending;
  g_mouse_pending = 0;
  e_input_was_char = 0;
  if (code < 0)
-  return code;
+ {
+  *key = code;
+  return WPE_TYPED_KEY;
+ }
+ if (code > 0)
+  return WPE_TYPED_OTHER;
+ return WPE_TYPED_NONE;
+}
+
+/**
+ * e_w_take_press - The next key or click the compositor delivered, taken, or 0.
+ *
+ * As on X11, a click is a negative code and a wheel step is taken with
+ * nothing returned for it: a loop that only wants typing sees neither.
+ */
+static int e_w_take_press(void)
+{
+ int key = 0;
+
+ if (e_w_take_next(&key) == WPE_TYPED_KEY)
+  return key;
  return 0;
 }
 
@@ -1810,7 +1837,7 @@ static int e_w_key_take(int want)
   return 0;
  wl_pump_once(0);
  if (want == WPE_PAINT_ANY_KEY)
-  return e_w_take_next();
+  return e_w_take_press();
  return wl_key_take(want);
 }
 
@@ -1847,6 +1874,8 @@ static int e_w_take_noted_resize(void)
  * frame owner and is applied at the top of the key reader as always.
  * Return: how many key and button presses went.
  */
+static void e_w_settle_output(void);
+
 static int e_w_type_ahead_drop(int *pasted)
 {
  int dropped;
@@ -1854,14 +1883,53 @@ static int e_w_type_ahead_drop(int *pasted)
  (void)pasted;
  if (!WpeWl.display)
   return 0;
- e_refresh();
- wl_conn_roundtrip();
+ e_w_settle_output();
  dropped = wpe_wlkeys_drop_all();
  if (g_mouse_pending < 0)
   dropped++;
  g_mouse_pending = 0;
  wl_repeat_disarm();
  return dropped;
+}
+
+/**
+ * e_w_settle_output - Let what the editor sent finish on the compositor.
+ *
+ * What the user gets: the compositor has answered what the editor drew (the
+ * roundtrip), and what the user did before the words of the box sits in the
+ * key queue by then.  The one body both the question's drop and the waiting
+ * box's settle use.
+ */
+static void e_w_settle_output(void)
+{
+ if (!WpeWl.display)
+  return;
+ e_refresh();
+ wl_conn_roundtrip();
+}
+
+/** e_w_type_ahead_settle - Wayland's part of a waiting box: see e_u_type_ahead_settle. */
+static void e_w_type_ahead_settle(void)
+{
+ e_w_settle_output();
+}
+
+/**
+ * e_w_typed_take - Wayland's part of a waiting box: see e_u_typed_take.
+ * @key: receives the key, or a click as a negative code.
+ *
+ * What the user gets: a waiting box keeps what was typed before it.  The
+ * compositor's pending events are read first, then the queue is taken as the
+ * key taker takes it.  The repeat timer is left armed: a key held down goes
+ * on repeating, and its repeats are the box's.
+ * Return: a WPE_TYPED_* kind.
+ */
+static int e_w_typed_take(int *key)
+{
+ if (!WpeWl.display)
+  return WPE_TYPED_NONE;
+ wl_pump_once(0);
+ return e_w_take_next(key);
 }
 
 /**
@@ -2454,6 +2522,8 @@ int WpeWaylandInit(int *argc, char **argv)
  e_u_key_take      = e_w_key_take;
  e_u_take_resize   = e_w_take_noted_resize;
  e_u_type_ahead_drop = e_w_type_ahead_drop;
+ e_u_type_ahead_settle = e_w_type_ahead_settle;
+ e_u_typed_take = e_w_typed_take;
  e_u_palette_rgb   = wpe_render_wayland_palette_rgb;
  e_u_serve_display = e_w_serve_display;
  e_u_repaint_resized = e_w_repaint_resized;

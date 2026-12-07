@@ -180,17 +180,49 @@ static int e_t_paste_swallows_lf(int c)
  return (c == '\n' && after_cr);
 }
 
+/* Whether a paste is streaming, as the decoder sees the bytes.  The readers
+   of a paste (g_bracketed_paste) see this same value, except while keys a
+   waiting box kept are being given back: each of those carries the state it
+   had when it was typed, and the readers see that (e_t_paste_given_back). */
+static int s_t_decoder_paste = 0;
+/* A kept key is being taken (e_t_typed_take): a paste's end is then noted
+   and kept in its place among the keys, not acted on. */
+static int s_t_taking_typed = 0;
+static int s_t_paste_end_seen = 0;
+
 /**
- * e_t_paste_ended - The terminal's end-of-paste marker arrived.
+ * e_t_paste_decoding - Is a paste streaming, as the decoder sees the bytes?
  *
- * The paste is over: a reader that deferred its repaint paints once now, so
- * a long paste shows up whole at its end instead of being redrawn after
- * every byte.  A reader that asked for it gets the end as the key
- * WPE_PASTE_END; everyone else gets the next real key, as before.
- * @mode: the E_T_READ_* mode of the read that met the marker.
- * Return: the key for the caller of e_t_read_key.
+ * What the screen owner asks for a key it keeps: whether the key came inside
+ * a paste, not whether the readers' flag says so now.
  */
-static int e_t_paste_ended(int mode)
+int e_t_paste_decoding(void)
+{
+ return s_t_decoder_paste;
+}
+
+/**
+ * e_t_paste_set - The decoder met the start or the end of a paste.
+ * @on: 1 for a paste that starts, 0 for one that ends.
+ *
+ * The readers' flag follows at once unless keys a box kept are waiting to be
+ * given back: their own states set it as each is given.
+ */
+static void e_t_paste_set(int on)
+{
+ s_t_decoder_paste = on;
+ if (wpe_paint_keys_kept() == 0)
+  g_bracketed_paste = on;
+}
+
+/**
+ * e_t_paste_end_run - A paste's end is reached: act on it.
+ *
+ * A reader that deferred its repaint paints once now, so a long paste shows
+ * up whole at its end instead of being redrawn after every byte.
+ * Return: WPE_PASTE_END when a reader asked for the end as a key, else 0.
+ */
+static int e_t_paste_end_run(void)
 {
  void (*hook)(void) = e_paste_end_hook;
 
@@ -203,6 +235,32 @@ static int e_t_paste_ended(int mode)
   g_paste_end_wanted = 0;
   return(WPE_PASTE_END);
  }
+ return(0);
+}
+
+/**
+ * e_t_paste_ended - The terminal's end-of-paste marker arrived.
+ *
+ * The paste is over.  A reader that asked for it gets the end as the key
+ * WPE_PASTE_END; everyone else gets the next real key, as before.  While a
+ * waiting box takes its keys the end is only noted: it is kept in its place
+ * among the keys and acted on where they are given back.
+ * @mode: the E_T_READ_* mode of the read that met the marker.
+ * Return: the key for the caller of e_t_read_key.
+ */
+static int e_t_paste_ended(int mode)
+{
+ int key;
+
+ s_t_decoder_paste = 0;
+ if (s_t_taking_typed)
+ {
+  s_t_paste_end_seen = 1;
+  return(0);
+ }
+ key = e_t_paste_end_run();
+ if (key)
+  return(key);
  return(e_t_read_key(mode));
 }
 /* CLICKED events carry no following RELEASED; the press bit accumulated into
@@ -214,6 +272,9 @@ int e_t_initscr(void);
 int e_t_kbhit(void);
 static int e_t_key_take(int want);
 static int e_t_type_ahead_drop(int *pasted);
+static void e_t_type_ahead_settle(void);
+static int e_t_typed_take(int *key);
+static int e_t_paste_given_back(int state);
 int e_t_d_switch_out(int sw);
 int e_t_switch_screen(int sw);
 int e_t_deb_out(FENSTER *f);
@@ -337,6 +398,9 @@ int WpeDllInit(int *argc, char **argv)
  e_u_key_take = e_t_key_take;
  e_u_handed_key = e_t_handed_key;
  e_u_type_ahead_drop = e_t_type_ahead_drop;
+ e_u_type_ahead_settle = e_t_type_ahead_settle;
+ e_u_typed_take = e_t_typed_take;
+ e_u_paste_given_back = e_t_paste_given_back;
  e_u_s_sys_end = e_s_sys_end;
  e_u_s_sys_ini = e_s_sys_ini;
  e_u_refresh = e_t_refresh;
@@ -2138,12 +2202,105 @@ static int e_t_drop_one_byte(int c, int *pasted, int *resized)
   *resized = 1;
   return 0;
  }
- if (g_bracketed_paste)
+ if (s_t_decoder_paste)
  {
   *pasted = 1;
   return 0;
  }
  return e_t_press_counts(key, held_before);
+}
+
+/**
+ * e_t_settle_output - Let what the editor sent finish on the terminal.
+ *
+ * What the user gets: the words of the question or the box are on the
+ * terminal before anything typed is looked at, so a key typed after them is
+ * not taken for one typed before.  The one body both the question's drop and
+ * the waiting box's settle use.
+ */
+static void e_t_settle_output(void)
+{
+ e_refresh();
+ tcdrain(STDOUT_FILENO);
+}
+
+/** e_t_type_ahead_settle - The terminal's part of a waiting box: see e_u_type_ahead_settle. */
+static void e_t_type_ahead_settle(void)
+{
+ e_t_settle_output();
+}
+
+/**
+ * e_t_typed_kind - What a key the decoder gave is, for the screen owner.
+ * @decoded: what e_t_decode_key returned; @held_before: g_mouse_buttons before it;
+ * @key: receives the key for a press.
+ * Return: WPE_TYPED_KEY for a press, RESIZED for a new size, else OTHER.
+ */
+static int e_t_typed_kind(int decoded, int held_before, int *key)
+{
+ if (decoded == WPE_RESIZE && !e_input_was_char)
+  return WPE_TYPED_RESIZED;
+ if (!e_t_press_counts(decoded, held_before))
+  return WPE_TYPED_OTHER;
+ *key = decoded;
+ return WPE_TYPED_KEY;
+}
+
+/**
+ * e_t_typed_take - The terminal's take of one thing typed, without waiting.
+ * @key: receives the key for a press.
+ *
+ * What the user gets: a waiting box keeps what was typed before it.  Every
+ * byte is read through the one decoder, as the drop does, so a paste's
+ * markers, a resize and half a sequence are handled as everywhere else; a
+ * paste's end is not acted on here but answered as a kind of its own, to be
+ * kept where it came and acted on where it is given back.
+ * Return: a WPE_TYPED_* kind.
+ */
+static int e_t_typed_take(int *key)
+{
+ extern int g_mouse_buttons;
+ int held_before = g_mouse_buttons, c, decoded;
+
+ if (e_t_take_unread_key(&decoded))
+  return e_t_typed_kind(decoded, held_before, key);
+ c = e_t_read_raw(INPUT_NO_WAIT_MS);
+ if (c == E_T_NO_BYTE)
+  return WPE_TYPED_NONE;
+ s_t_taking_typed = 1;
+ s_t_paste_end_seen = 0;
+ decoded = e_t_decode_key(c, E_T_READ_NO_WAIT);
+ s_t_taking_typed = 0;
+ if (s_t_paste_end_seen)
+ {
+  s_t_paste_end_seen = 0;
+  return WPE_TYPED_PASTE_END;
+ }
+ return e_t_typed_kind(decoded, held_before, key);
+}
+
+/**
+ * e_t_paste_given_back - A kept key is given back: what the readers of the
+ * paste flag see.
+ * @state: WPE_PASTE_BACK_*.
+ *
+ * What the user gets: pasted text given back after a box is still pasted
+ * text (a one-line field still drops its line breaks), typed text is still
+ * typed, and the end of the paste runs its hook and answers a reader that
+ * asked for it, once, after the last pasted key.
+ * Return: WPE_PASTE_END when the end was asked for as a key, else 0.
+ */
+static int e_t_paste_given_back(int state)
+{
+ if (state == WPE_PASTE_BACK_END)
+  return e_t_paste_end_run();
+ if (state == WPE_PASTE_BACK_PASTED)
+  g_bracketed_paste = 1;
+ else if (state == WPE_PASTE_BACK_TYPED)
+  g_bracketed_paste = 0;
+ else
+  g_bracketed_paste = s_t_decoder_paste;
+ return 0;
 }
 
 /**
@@ -2165,8 +2322,7 @@ static int e_t_type_ahead_drop(int *pasted)
 {
  int dropped = 0, resized = 0, key, c;
 
- e_refresh();
- tcdrain(STDOUT_FILENO);
+ e_t_settle_output();
  if (e_t_take_unread_key(&key))
  {
   if (key == WPE_RESIZE && !e_input_was_char)
@@ -3015,14 +3171,14 @@ static int e_t_decode_key(int c, int mode)
     garbage in the editor); they only raise/lower g_bracketed_paste for the whole
     time the pasted bytes stream, and consumers that care (the dialog line editor)
     check that flag.  Fetch the next real key so callers never see the marker. */
- if (c == WPE_PASTE_BEG) { g_bracketed_paste = 1; s_t_paste_after_cr = 0; return e_t_read_key(mode); }
+ if (c == WPE_PASTE_BEG) { e_t_paste_set(1); s_t_paste_after_cr = 0; return e_t_read_key(mode); }
  if (c == WPE_PASTE_END) return e_t_paste_ended(mode);
  /* A paste carries verbatim LF newlines; map them to CR so the editor inserts
     real line breaks (a non-bracketed paste used to arrive as CR).  A single-line
     dialog field drops the CR itself while g_bracketed_paste is set.  The LF of
     a CR LF pair is one line ending with its CR, so it is not delivered at all. */
- if (g_bracketed_paste && e_t_paste_swallows_lf(c)) return e_t_read_key(mode);
- if (g_bracketed_paste && c == '\n') c = WPE_CR;
+ if (s_t_decoder_paste && e_t_paste_swallows_lf(c)) return e_t_read_key(mode);
+ if (s_t_decoder_paste && c == '\n') c = WPE_CR;
  return(c);
 }
 
@@ -3141,6 +3297,27 @@ static int e_t_read_key(int mode)
 static int e_t_type_ahead_drop(int *pasted)
 {
  (void)pasted;
+ return(0);
+}
+
+/* Nor does it settle or keep a paste; it takes the key it has, as its key taker does. */
+static void e_t_type_ahead_settle(void)
+{
+}
+
+static int e_t_typed_take(int *key)
+{
+ int c = e_t_kbhit();
+
+ if (c == 0)
+  return WPE_TYPED_NONE;
+ *key = c;
+ return WPE_TYPED_KEY;
+}
+
+static int e_t_paste_given_back(int state)
+{
+ (void)state;
  return(0);
 }
 

@@ -112,7 +112,7 @@ we_xterm.o poll 1 P9o the paste wait for SelectionNotify
 # the screen: every box, menu, prefix and dialog reads its keys through the
 # owner's bracket.  The main loop's read and the owner's key hook stay in
 # we_edit.c; the check allows no other line for the screen's names.
-we_edit.o e_getch 2 keep the main loop's read and the owner's key hook (e_paint_read_key)
+we_edit.o e_getch 1 keep the one display read (e_key_wait), behind the door of the keys a waiting box kept
 
 # who may draw: a site that asks "is the screen free" and then draws, or goes
 # on with work that draws, is a counted line.  Each moves onto the owner's one

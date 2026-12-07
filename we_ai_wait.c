@@ -19,7 +19,7 @@
 #define AI_WAIT_EMPTY_WAKES    2      /* input wakes in a row that took no key, before the rest of the slice is waited quietly */
 #define AI_WAIT_KEYS_PER_WAKE  64     /* the most keys taken in one turn */
 #define AI_WAIT_SLICE_SLACK_MS 50     /* a timeout this much short of its slice means the loop had nothing to wait on */
-#define AI_WAIT_QUEUED_ENV     "XWPE_TEST_HOOK_KEY_QUEUED"   /* the test seam: one Esc handed over without a readable descriptor */
+#define AI_WAIT_QUEUED_ENV     "XWPE_TEST_WAIT_KEY_QUEUED"   /* the test seam: one Esc handed over without a readable descriptor */
 
 /** The waits in progress, the innermost first.  The loop's predicate takes no argument. */
 static WpeAiWaitRun *ai_wait_top;
@@ -80,11 +80,12 @@ static void ai_wait_body(char *out, size_t sz)
 }
 
 /**
- * ai_wait_open - Paint the box, and drop what was typed before it.
+ * ai_wait_open - Paint the box, and keep what was typed before it.
  * @r: the run that opens it.
  *
- * What the user gets: an Esc typed before the box was on the screen (with the Enter of the commit
- * message) does not stop the wait; it is the question's key, not the box's.
+ * What the user gets: what was typed before the box was on the screen (with the Enter of the commit
+ * message) is kept and given back after the box closes; an Esc among it is not kept, it stops the
+ * wait at the first turn (Esc always means stop).
  */
 static void ai_wait_open(WpeAiWaitRun *r)
 {
@@ -95,7 +96,7 @@ static void ai_wait_open(WpeAiWaitRun *r)
  ai_wait_box = wpe_ai_wait_box_open(r->f, r->words->title, body, r->words->keys);
  ai_wait_laid_cols = MAXSCOL;
  ai_wait_laid_rows = MAXSLNS;
- wpe_ai_ws_hooks_box_settle(r->f);
+ wpe_paint_keys_hold(r->words->hold);
 }
 
 /** ai_wait_paint - Say the seconds again. */
@@ -122,7 +123,7 @@ static int ai_wait_keys(WpeAiWaitRun *r, int *resized, int *taken)
   return 1;
  }
  for (i = 0; i < AI_WAIT_KEYS_PER_WAKE; i++) {
-  int k = wpe_paint_take_key(WPE_PAINT_ANY_KEY);
+  int k = wpe_paint_keys_wait_key();
 
   if (k == 0) break;
   (*taken)++;
@@ -264,6 +265,7 @@ int wpe_ai_wait_run(WpeAiWaitRun *r)
  if (opened) {
   wpe_ai_wait_box_close(ai_wait_box);
   ai_wait_box = NULL;
+  r->ignored += wpe_paint_keys_release(r->words->hold);   /* what was typed while the box was up never arrives */
   wpe_ai_trace("%s wait ignored=%d", r->words->trace, r->ignored);
  }
  return how;

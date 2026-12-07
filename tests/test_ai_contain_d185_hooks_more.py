@@ -40,10 +40,12 @@ def _whole(s):
 
 
 # @scenario SC-ai-contain-d185-h-esc-before-box
-def test_h_an_esc_typed_before_the_box_does_not_stop_the_hooks(tmp_path):
-    """Esc sent with the Enter of the commit message, before the box is painted: the hooks run to their end."""
+def test_h_an_esc_typed_before_the_box_stops_the_hooks(tmp_path):
+    """Esc sent with the Enter of the commit message, before the box is painted: Esc always means stop, so the
+    hooks are stopped at the box's first turn and nothing is committed."""
     ws = tmp_path / "ws"
     _hooks(ws, {"pre-commit": "#!/bin/sh\nsleep 3\n"})
+    before = _head(ws, tmp_path)
 
     def steps(s, trace):
         s.key("c", delay=1.2)
@@ -51,8 +53,8 @@ def test_h_an_esc_typed_before_the_box_does_not_stop_the_hooks(tmp_path):
         _end_of_commit(s, trace)
 
     shown, trace = _session(tmp_path, ws, RUN_EDIT, steps)
-    assert "changeset hooks stopped" not in trace, trace[-600:]
-    assert _show(ws, tmp_path, "HEAD:t.c") == "int x;\n", shown
+    assert "changeset hooks stopped" in trace, trace[-600:]
+    assert _head(ws, tmp_path) == before
 
 
 # @scenario SC-ai-contain-d185-h-resize
@@ -267,5 +269,5 @@ def test_h_an_esc_already_queued_stops_the_hooks_within_two_seconds(tmp_path):
             _trace_text(trace)[-600:]
         _end_of_commit(s, trace)
 
-    shown, trace = _session(tmp_path, ws, RUN_EDIT, steps, more={"XWPE_TEST_HOOK_KEY_QUEUED": "1"})
+    shown, trace = _session(tmp_path, ws, RUN_EDIT, steps, more={"XWPE_TEST_WAIT_KEY_QUEUED": "1"})
     assert _head(ws, tmp_path) == before

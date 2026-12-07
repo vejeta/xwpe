@@ -931,7 +931,12 @@ repository: not the index, a ref, a reflog, a state file such as
 @file{MERGE_HEAD}, the stash or an object.  While they run a box shows the
 seconds: @kbd{Esc} stops them, other keys are ignored, and they are stopped
 after the tool limit or 600 seconds, whichever is longer
-(@code{AIToolTimeout} sets more).  What they print is kept in memory, the last
+(@code{AIToolTimeout} sets more).  An @kbd{Esc} typed before the box was
+shown (with the @key{Enter} of the commit message) stops them too and is not
+passed on.  The other keys typed before the box are not thrown away: they are
+kept, and the editor's next reader gets them, in the order you typed them,
+once the box is closed (a question that follows drops them, as it drops any
+type-ahead, and says so).  What they print is kept in memory, the last
 256 KiB, and shown as its last lines.  When hooks accept after changing
 files (a formatter), the review shows the diff and asks whether to apply the
 changes to your project and commit them (@kbd{a}, written by the editor itself)

@@ -1281,6 +1281,24 @@ extern int (*e_u_handed_key)(void);
    many key and button presses went.  Called only by the screen owner's
    desk entry (e_paint_settle_and_drop); every display assigns it. */
 extern int (*e_u_type_ahead_drop)(int *pasted);
+/* The display's part of a waiting box that keeps what was typed before it
+   (wpe_paint_keys_hold): let what the editor sent finish, and take the next
+   thing typed, without waiting, as one of the WPE_TYPED_* kinds (we_paint.h);
+   for a key *key is its code, e_input_was_char and a click's e_mouse are as
+   the display's own reader leaves them.  Called only by the screen owner's
+   desk entries (e_paint_settle_typed, e_paint_typed_take); every display
+   assigns both. */
+extern void (*e_u_type_ahead_settle)(void);
+extern int (*e_u_typed_take)(int *key);
+/* The console's part of a kept paste, called by the giving-back door only:
+   WPE_PASTE_BACK_* says which state the readers of the paste flag see for
+   the key now given back, or that the paste's end is reached (the hook runs,
+   and WPE_PASTE_END is returned when a reader asked for it).  Assigned by the
+   console only: a paste is plain keys on X11 and Wayland. */
+extern int (*e_u_paste_given_back)(int state);
+/* Whether a paste is streaming as the console's decoder sees it (we_term.c),
+   0 on the display that has no such decoder. */
+int e_t_paste_decoding(void);
 extern void (*WpeDisplayEnd)(void);
 /* The display's answer to a signal that ends the editor at once: give the
    terminal back, in a way a signal handler may run (write and tcsetattr

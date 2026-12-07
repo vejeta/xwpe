@@ -303,8 +303,6 @@ struct wpe_ai_wait_box *wpe_ai_wait_box_open(struct FNST *f, const char *title, 
 void wpe_ai_wait_box_say(struct wpe_ai_wait_box *b, const char *body);
 void wpe_ai_wait_box_relayout(struct wpe_ai_wait_box *b);
 void wpe_ai_wait_box_close(struct wpe_ai_wait_box *b);
-/* The hooks' waiting box is on the screen (we_ai_ws.c): drop what was typed before it and say so. */
-void wpe_ai_ws_hooks_box_settle(struct FNST *f);
 
 /* The user's hooks at `c`, in a private copy (see _git_hooks above), run on the loop as a tool step is.
  * Its output is kept as a ring of the LAST WPE_AI_HOOK_SAID_MAX bytes and never written to the disk;

@@ -11,11 +11,13 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "we_paint.h"
 #include "we_fdloop.h"
 #include "we_grid.h"       /* wpe_paint_cells, wpe_paint_writes */
 #include "keys.h"          /* WPE_TOP_CHANGED: the one code a box throws away */
+#include "unixkeys.h"      /* WPE_ESC: the key that stops a wait */
 
 typedef struct
 {
@@ -414,6 +416,341 @@ int wpe_paint_letter_getch(void)
  return c;
 }
 
+/* ---- the keys a waiting box keeps ---- */
+
+/* The kept keys, oldest first; the queue is storage from paint_kept_head
+   for paint_kept_n entries and doubles from WPE_PAINT_KEPT_START. */
+static WpeTypedKey *paint_kept;
+static int          paint_kept_cap;
+static int          paint_kept_head;
+static int          paint_kept_n;
+/* A resize was taken while the keys were kept: it is the first thing given back. */
+static int          paint_kept_resize;
+/* Holds made and not released; the keys are readable only at zero. */
+static int          paint_hold_depth;
+/* Keys the ceiling or the memory refused since the last release said so. */
+static int          paint_hold_refused;
+/* The hold ended inside a paste that still streams: its rest belongs to it. */
+static int          paint_hold_paste_open;
+/* An Esc was typed before the box: it is not kept, it stops the wait at the
+   box's first turn (Esc always means stop). */
+static int          paint_hold_esc;
+
+/**
+ * paint_key_is_esc - Is a taken key the Esc that stops a wait?
+ * @k: what the display gave.
+ *
+ * Folded as every box's key is, so a key the style binds to nothing counts as
+ * the Esc it stands for.  A pasted byte is text, never the key.
+ */
+static int paint_key_is_esc(const WpeTypedKey *k)
+{
+ int key = k->key;
+
+ if (k->pasted)
+  return 0;
+ if (paint_desk.fold_box_key)
+  key = paint_desk.fold_box_key(key);
+ return key == WPE_ESC;
+}
+
+/**
+ * paint_kept_room - Make room for one more kept key.
+ * Return: 1 when there is room, 0 at the ceiling or when memory was refused.
+ */
+static int paint_kept_room(void)
+{
+ WpeTypedKey *grown;
+ int cap;
+
+ if (paint_kept_head > 0 && paint_kept_head + paint_kept_n == paint_kept_cap)
+ {
+  memmove(paint_kept, paint_kept + paint_kept_head,
+          (size_t)paint_kept_n * sizeof *paint_kept);
+  paint_kept_head = 0;
+ }
+ if (paint_kept_head + paint_kept_n < paint_kept_cap)
+  return 1;
+ if (paint_kept_cap >= WPE_PAINT_KEPT_MAX)
+  return 0;
+ cap = paint_kept_cap ? paint_kept_cap * 2 : WPE_PAINT_KEPT_START;
+ if (cap > WPE_PAINT_KEPT_MAX)
+  cap = WPE_PAINT_KEPT_MAX;
+ grown = realloc(paint_kept, (size_t)cap * sizeof *paint_kept);
+ if (!grown)
+  return 0;
+ paint_kept = grown;
+ paint_kept_cap = cap;
+ return 1;
+}
+
+/**
+ * paint_kept_add - Keep one more thing the user did, after the older ones.
+ * @k: it.
+ *
+ * Nothing older is ever dropped to make room: past the ceiling, or when
+ * memory is refused, the newest is the one that is not kept.
+ */
+static void paint_kept_add(const WpeTypedKey *k)
+{
+ if (!paint_kept_room())
+ {
+  paint_hold_refused++;
+  return;
+ }
+ paint_kept[paint_kept_head + paint_kept_n] = *k;
+ paint_kept_n++;
+}
+
+/** paint_kept_pop - Take the oldest kept thing; 1 when there was one. */
+static int paint_kept_pop(WpeTypedKey *out)
+{
+ if (paint_kept_n == 0)
+  return 0;
+ *out = paint_kept[paint_kept_head];
+ paint_kept_head++;
+ paint_kept_n--;
+ if (paint_kept_n == 0)
+  paint_kept_head = 0;
+ return 1;
+}
+
+/**
+ * paint_kept_take_display - Take everything the display has typed into the queue.
+ *
+ * A display's take answers three things besides "nothing": a press, a thing
+ * that is no press (a wheel step, half a sequence) and a resize.  The loop
+ * goes on past the second, as the drop does, or the keys behind it would
+ * stay in the display and a box would read them as its own.
+ */
+static void paint_kept_take_display(void)
+{
+ WpeTypedKey k;
+ int kind;
+
+ paint_hold_paste_open = paint_desk.paste_streaming ? paint_desk.paste_streaming() : 0;
+ for (;;)
+ {
+  memset(&k, 0, sizeof k);
+  kind = paint_desk.typed_take(&k);
+  if (kind == WPE_TYPED_NONE)
+   return;
+  if (kind == WPE_TYPED_RESIZED)
+   paint_kept_resize = 1;
+  else if (kind == WPE_TYPED_PASTE_END)
+  {
+   k.paste_end = 1;
+   paint_kept_add(&k);
+   paint_hold_paste_open = 0;
+  }
+  else if (kind == WPE_TYPED_KEY && paint_key_is_esc(&k))
+   paint_hold_esc = 1;
+  else if (kind == WPE_TYPED_KEY)
+  {
+   paint_kept_add(&k);
+   paint_hold_paste_open = k.pasted;
+  }
+ }
+}
+
+/**
+ * wpe_paint_keys_hold - A waiting box is drawn: keep what was typed before it.
+ * @what: the box's name, for the trace and a test's hold.
+ *
+ * What the user gets: keys typed while a command ran (the next request, the
+ * Enter of a commit message) are not thrown away by the box that says the
+ * editor is waiting.  The display lets what the editor sent finish, then every
+ * key, click and pasted character it already has is taken out, in order,
+ * and kept.  An Esc among them is not kept: Esc always means stop, so it stops
+ * the wait at the box's first turn and is not passed on.  Holds nest by a count.
+ */
+void wpe_paint_keys_hold(const char *what)
+{
+ int before = paint_hold_refused;
+
+ paint_hold_depth++;
+ if (!paint_desk_known || !paint_desk.typed_take || !paint_desk.settle_typed)
+  return;
+ paint_desk.settle_typed(wpe_paint_label(what));
+ paint_kept_take_display();
+ wpe_paint_trace("keys hold %s kept=%d refused=%d stop=%d", wpe_paint_label(what),
+                 wpe_paint_keys_kept(), paint_hold_refused - before,
+                 paint_hold_esc);
+}
+
+/**
+ * paint_keys_wait_pasted - Keep what a paste that began before the hold goes on to type.
+ * @k: what the display gave; @kind: its WPE_TYPED_* kind (a key or a paste's end).
+ *
+ * Return: 1 when @k belonged to that paste and was kept.
+ */
+static int paint_keys_wait_pasted(WpeTypedKey *k, int kind)
+{
+ if (!paint_hold_paste_open)
+  return 0;
+ if (kind == WPE_TYPED_PASTE_END)
+ {
+  k->paste_end = 1;
+  paint_kept_add(k);
+  paint_hold_paste_open = 0;
+  return 1;
+ }
+ if (!k->pasted)
+  return 0;
+ paint_kept_add(k);
+ return 1;
+}
+
+/**
+ * wpe_paint_keys_wait_key - The waiting box's read at each turn, without waiting.
+ *
+ * Esc stops the wait, any other key is the box's to drop and count.  What was
+ * typed before the hold is never here: it was kept.  One exception keeps a
+ * paste whole: when the hold ended inside a paste that still streams, what
+ * arrives of it is added to the kept keys and nothing is answered, until the
+ * first key that is not part of it.
+ * Return: the key as a box reads it, WPE_RESIZE for a new size, or 0.
+ */
+int wpe_paint_keys_wait_key(void)
+{
+ WpeTypedKey k;
+ int kind;
+
+ if (!paint_desk_known || !paint_desk.typed_take || paint_hold_depth == 0)
+  return 0;
+ if (paint_hold_esc)
+ {
+  paint_hold_esc = 0;
+  return WPE_ESC;
+ }
+ for (;;)
+ {
+  memset(&k, 0, sizeof k);
+  kind = paint_desk.typed_take(&k);
+  if (kind == WPE_TYPED_NONE)
+   return 0;
+  if (kind == WPE_TYPED_RESIZED)
+   return WPE_RESIZE;
+  if (kind != WPE_TYPED_KEY && kind != WPE_TYPED_PASTE_END)
+   continue;
+  if (paint_keys_wait_pasted(&k, kind))
+   continue;
+  if (kind == WPE_TYPED_PASTE_END)
+   continue;
+  paint_hold_paste_open = 0;
+  return paint_desk.fold_box_key ? paint_desk.fold_box_key(k.key) : k.key;
+ }
+}
+
+/**
+ * wpe_paint_keys_release - The waiting box is closed and the screen under it is back.
+ * @what: the box's name, as given to the hold.
+ *
+ * What the user gets: a key typed while the box was on the screen never
+ * arrives, whether a turn of the box read it or the command ended first; the
+ * keys typed before it are given back, in order, to the editor's next
+ * reader.  The last release of nested holds does this.
+ * Return: how many presses the close dropped, for the box's "ignored" count.
+ */
+int wpe_paint_keys_release(const char *what)
+{
+ int dropped = 0, pasted = 0;
+
+ if (paint_hold_depth == 0)
+  return 0;
+ if (paint_hold_depth > 1)
+ {
+  paint_hold_depth--;
+  return 0;
+ }
+ /* Still held while the display drops: nothing kept is readable before what
+    was typed while the box was up is gone. */
+ if (paint_desk_known && paint_desk.settle_and_drop)
+  dropped = paint_desk.settle_and_drop(wpe_paint_label(what), &pasted);
+ paint_hold_depth = 0;
+ paint_hold_esc = 0;
+ if (paint_hold_refused > 0 && paint_desk_known && paint_desk.say_keys_lost)
+  paint_desk.say_keys_lost(paint_hold_refused);
+ paint_hold_refused = 0;
+ wpe_paint_trace("keys release %s dropped=%d back=%d", wpe_paint_label(what),
+                 dropped, wpe_paint_keys_kept());
+ return dropped;
+}
+
+/**
+ * wpe_paint_keys_kept - How many things are kept or waiting to be read.
+ */
+int wpe_paint_keys_kept(void)
+{
+ return paint_kept_n + (paint_kept_resize ? 1 : 0);
+}
+
+/**
+ * wpe_paint_keys_next - The oldest kept key that was released, taken.
+ * @out: what it carried.
+ *
+ * Called by the editor's readers only, through the one giving-back door in
+ * we_edit.c.  A resize taken while the keys were kept comes first.  Between a
+ * hold and its release nothing is given, except when no box and no wait is up
+ * any more: the keys are then never stranded, the trace says "keys hold left
+ * open" (a test's close check fails on it) and the hold is released.
+ * Return: 1 when @out was filled, 0 for none.
+ */
+int wpe_paint_keys_next(WpeTypedKey *out)
+{
+ if (paint_hold_depth > 0)
+ {
+  if (paint_depth > 0 || wpe_fd_waiting_for() != NULL)
+   return 0;
+  wpe_paint_trace("keys hold left open");
+  paint_hold_depth = 1;
+  wpe_paint_keys_release("left open");
+ }
+ if (paint_kept_resize)
+ {
+  paint_kept_resize = 0;
+  memset(out, 0, sizeof *out);
+  out->key = WPE_RESIZE;
+  return 1;
+ }
+ return paint_kept_pop(out);
+}
+
+/**
+ * paint_keys_drop_released - Drop what a hold gave back and no reader took yet.
+ * @pasted: set when pasted text was among it.
+ *
+ * What the user gets: a question is answered only by a key pressed after it
+ * was shown, so keys kept for the editor's next reader are type-ahead to it,
+ * as the display's are.  A resize stays for the next read.  A paste's end
+ * that is dropped still runs, so the reader that waits for it is not left
+ * waiting.
+ * Return: how many presses went.
+ */
+static int paint_keys_drop_released(int *pasted)
+{
+ WpeTypedKey k;
+ int dropped = 0;
+
+ if (paint_hold_depth > 0)
+  return 0;
+ while (paint_kept_pop(&k))
+ {
+  if (k.paste_end)
+  {
+   if (paint_desk.paste_back)
+    paint_desk.paste_back(WPE_PASTE_BACK_END);
+   continue;
+  }
+  dropped++;
+  if (k.pasted)
+   *pasted = 1;
+ }
+ if (paint_desk.paste_back)
+  paint_desk.paste_back(WPE_PASTE_BACK_DECODER);
+ return dropped;
+}
+
 /**
  * wpe_paint_ask_trace_drop - Write what a question's first read ignored.
  * @ask: the question.
@@ -453,6 +790,8 @@ int wpe_paint_ask_settle(WpeAsk *ask)
  if (paint_desk_known && paint_desk.settle_and_drop)
   ask->dropped = paint_desk.settle_and_drop(wpe_paint_label(ask->what),
                                             &pasted);
+ if (paint_desk_known)
+  ask->dropped += paint_keys_drop_released(&pasted);
  ask->pasted = pasted;
  wpe_paint_ask_trace_drop(ask);
  return ask->dropped;

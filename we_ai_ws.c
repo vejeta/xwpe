@@ -4909,6 +4909,7 @@ static void ws_hook_classify_end(WsHookRun *r, int status)
 #define WS_HOOK_WAIT_WORDS    "your hooks are running"
 #define WS_HOOK_WAIT_KEYS     " Esc stops them "
 #define WS_HOOK_WAIT_TRACE    "changeset hooks"
+#define WS_HOOK_WAIT_HOLD     "hooks-wait"
 
 /**
  * ws_hook_words - Say the words of the hooks' box and of its trace lines.
@@ -4923,6 +4924,7 @@ static void ws_hook_words(WpeAiWaitWords *out)
  out->words = WS_HOOK_WAIT_WORDS;     /* the body, before the seconds */
  out->keys = WS_HOOK_WAIT_KEYS;       /* the key row */
  out->trace = WS_HOOK_WAIT_TRACE;     /* the trace lines' prefix */
+ out->hold = WS_HOOK_WAIT_HOLD;       /* the hold of the keys typed before the box */
 }
 
 /** How a hooks' wait ended. */
@@ -4984,20 +4986,6 @@ static int ws_hook_wait_begin(WsHookWait *w, FENSTER *f, const char *cmd, const 
   return -1;
  }
  return 0;
-}
-
-/**
- * wpe_ai_ws_hooks_box_settle - The hooks' waiting box is on the screen: drop what was typed before it.
- * @f: any window of the editor.
- *
- * What the user gets: an Esc typed before the box was on the screen (with the Enter of the commit
- * message) does not stop the hooks; it is the question's key, not the box's.
- */
-void wpe_ai_ws_hooks_box_settle(FENSTER *f)
-{
- WpeAsk ask = WPE_ASK("hooks-wait");
-
- ws_ask_settle(f, &ask);
 }
 
 /**

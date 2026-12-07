@@ -61,6 +61,10 @@ int e_x_kbhit(void);
 static int e_x_key_take(int want);
 static int e_x_take_noted_resize(void);
 static int e_x_type_ahead_drop(int *pasted);
+static void e_x_type_ahead_settle(void);
+static int e_x_typed_take(int *key);
+static int e_x_take_press(int *key);
+static void e_x_settle_output(void);
 
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -177,6 +181,8 @@ int WpeDllInit(int *argc, char **argv)
  e_u_key_take = e_x_key_take;
  e_u_take_resize = e_x_take_noted_resize;
  e_u_type_ahead_drop = e_x_type_ahead_drop;
+ e_u_type_ahead_settle = e_x_type_ahead_settle;
+ e_u_typed_take = e_x_typed_take;
  e_u_palette_rgb = e_x_palette_rgb;
  e_u_serve_display = e_x_serve_display;
  e_u_repaint_resized = e_x_repaint_resized;
@@ -1945,8 +1951,7 @@ static int e_x_type_ahead_drop(int *pasted)
  (void)pasted;
  if (!e_x_conn_usable("the event queue"))
   return 0;
- e_refresh();
- XSync(WpeXInfo.display, False);
+ e_x_settle_output();
  while (XCheckMaskEvent(WpeXInfo.display, KeyPressMask | ButtonPressMask,
                         &report))
   dropped += e_x_press_counts(&report);
@@ -2283,23 +2288,36 @@ int e_x_getch()
  return(0);
 }
 
-int e_x_kbhit()
+/**
+ * e_x_take_press - Take one thing typed off X11's queue, without waiting.
+ * @key: receives the key for a press: a code, or a click as a negative
+ * button mask with the click's place in e_mouse.
+ *
+ * What the user gets: the one place the queue is read for presses.  A wheel
+ * step and a key with no code are taken and answered as something that is no
+ * press, so a caller that wants every key goes on past them and none is left
+ * behind in the queue.
+ * Return: WPE_TYPED_NONE, WPE_TYPED_KEY or WPE_TYPED_OTHER.
+ */
+static int e_x_take_press(int *key)
 {
  XEvent report;
  int c;
  unsigned int key_b;
 
  if (!e_x_conn_usable("the event queue"))
-  return(0);
- e_refresh();
+  return(WPE_TYPED_NONE);
  e_input_was_char = 0;               /* default; the UTF-8 decoders set it when a
                                         typed character is returned */
  c = e_x_next_pending_utf8();
  if (c > 0)
-  return c;
+ {
+  *key = c;
+  return(WPE_TYPED_KEY);
+ }
 
  if (XCheckMaskEvent(WpeXInfo.display, ButtonPressMask | KeyPressMask, &report) == False)
-  return(0);
+  return(WPE_TYPED_NONE);
 
  if (report.type == ButtonPress)
  {
@@ -2311,9 +2329,56 @@ int e_x_kbhit()
   if(report.xbutton.button == 1) c |= 1;
   if(report.xbutton.button == 2) c |= 2;
   if(report.xbutton.button == 3) c |= 4;
-  return(-c);
+  if (c == 0)
+   return(WPE_TYPED_OTHER);
+  *key = -c;
+  return(WPE_TYPED_KEY);
  }
- return(e_x_key_press_code(&report.xkey));
+ c = e_x_key_press_code(&report.xkey);
+ if (c == 0)
+  return(WPE_TYPED_OTHER);
+ *key = c;
+ return(WPE_TYPED_KEY);
+}
+
+/**
+ * e_x_settle_output - Let what the editor sent finish on X11.
+ *
+ * What the user gets: the server has answered what the editor drew (XSync)
+ * before the queue is read, so everything typed before the words of the box
+ * is in the queue and nothing typed after them is taken for it.  The one body
+ * both the question's drop and the waiting box's settle use.
+ */
+static void e_x_settle_output(void)
+{
+ if (!e_x_conn_usable("the event queue"))
+  return;
+ e_refresh();
+ XSync(WpeXInfo.display, False);
+}
+
+/** e_x_type_ahead_settle - X11's part of a waiting box: see e_u_type_ahead_settle. */
+static void e_x_type_ahead_settle(void)
+{
+ e_x_settle_output();
+}
+
+/** e_x_typed_take - X11's part of a waiting box: see e_u_typed_take. */
+static int e_x_typed_take(int *key)
+{
+ return(e_x_take_press(key));
+}
+
+int e_x_kbhit()
+{
+ int key = 0;
+
+ if (!e_x_conn_usable("the event queue"))
+  return(0);
+ e_refresh();
+ if (e_x_take_press(&key) == WPE_TYPED_KEY)
+  return(key);
+ return(0);
 }
 
 /* The editor keys a loop can ask for by name, with the X name of their key.

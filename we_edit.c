@@ -14,6 +14,7 @@
 #include "we_lineend.h"
 #include "we_numtext.h"
 #include "we_testdump.h"
+#include "we_fmt.h"      /* the owner of a sentence written into storage */
 #include "we_cancel.h"   /* the one owner of the key that ends an activity */
 #include "we_waitline.h" /* the one owner of the waiting lines of Messages */
 #include "we_ai.h"       /* the assistant's key hooks (guarded by WPE_AI) */
@@ -1438,11 +1439,122 @@ static int e_fold_box_key(int c)
  return(e_fold_key_for(c, WPE_CTX_BOX));
 }
 
-/** e_paint_read_folded - The display's next key, folded for @context: the
-    one read both desk readers share. */
+/**
+ * e_key_paste_back - Tell the console what the readers of the paste flag see.
+ * @state: WPE_PASTE_BACK_*.
+ * Return: WPE_PASTE_END when a kept paste's end was asked for as a key, else 0.
+ */
+static int e_key_paste_back(int state)
+{
+ if (!e_u_paste_given_back)
+  return(0);
+ return((*e_u_paste_given_back)(state));
+}
+
+/**
+ * e_key_set_click - Put a kept click's place back where the readers look for it.
+ * @k: the kept key, a click when its code is negative.
+ */
+static void e_key_set_click(const WpeTypedKey *k)
+{
+#if MOUSE
+ extern struct mouse e_mouse;
+
+ if (k->key >= 0)
+  return;
+ e_mouse.x = k->mouse_x;
+ e_mouse.y = k->mouse_y;
+ e_mouse.k = k->mouse_k;
+#else
+ (void)k;
+#endif
+}
+
+/**
+ * e_key_note_click - Note where the pointer was for a key just taken.
+ * @k: the kept key being filled; its place is kept for a click and ignored for a key.
+ *
+ * What the user gets: a click kept before a waiting box is acted on where it was
+ * made, not where the pointer is when the box closes (see e_key_set_click).
+ */
+static void e_key_note_click(WpeTypedKey *k)
+{
+#if MOUSE
+ extern struct mouse e_mouse;
+
+ k->mouse_x = e_mouse.x;
+ k->mouse_y = e_mouse.y;
+ k->mouse_k = e_mouse.k;
+#else
+ (void)k;
+#endif
+}
+
+/**
+ * e_key_given_back - The oldest key a waiting box kept, with what it carried.
+ * @c: receives the code.
+ *
+ * What the user gets: keys typed while a command ran, before the box that
+ * said the editor was waiting, are read by the next reader in the order they
+ * were typed: a character is still a character, a click still has its place
+ * and a pasted line is still pasted text.  The end of a kept paste is acted on
+ * here, after its last key.  The one door of the kept keys: every reader that
+ * can run after a wait asks here before it asks the display.
+ * Return: 1 when @c was filled, 0 when no kept key is left.
+ */
+static int e_key_given_back(int *c)
+{
+ WpeTypedKey k;
+ int end;
+
+ for (;;)
+ {
+  if (!wpe_paint_keys_next(&k))
+  {
+   e_key_paste_back(WPE_PASTE_BACK_DECODER);
+   return(0);
+  }
+  if (!k.paste_end)
+   break;
+  end = e_key_paste_back(WPE_PASTE_BACK_END);
+  if (end)
+  {
+   e_input_was_char = 0;
+   *c = end;
+   return(1);
+  }
+ }
+ e_input_was_char = k.was_char;
+ e_key_set_click(&k);
+ if (k.pasted)
+  e_key_paste_back(WPE_PASTE_BACK_PASTED);
+ else
+  e_key_paste_back(WPE_PASTE_BACK_TYPED);
+ *c = k.key;
+ wpe_test_dump_key_given_back(k.key);
+ return(1);
+}
+
+/**
+ * e_key_wait - The next key: one a waiting box kept, else the display's.
+ *
+ * Every box's read and the editor's key loop come through here, so a key
+ * typed before a waiting box is never passed over for one typed after it.
+ */
+static int e_key_wait(void)
+{
+ int c;
+
+ if (e_key_given_back(&c))
+  return(c);
+ return(e_getch());
+}
+
+/** e_paint_read_folded - The next key, folded for @context: the one read
+    both desk readers share. */
 static int e_paint_read_folded(int context)
 {
- return(e_fold_key_for(e_getch(), context));
+ return(e_fold_key_for(e_key_wait(), context));
 }
 
 /** e_paint_read_key - The display's key reader, for a box's key. */
@@ -1466,6 +1578,10 @@ static int e_paint_read_window_key(void)
  */
 static int e_paint_take_key(int want)
 {
+ int c;
+
+ if (want == WPE_PAINT_ANY_KEY && e_key_given_back(&c))
+  return(e_fold_box_key(c));
  if (!e_u_key_take)
   return(0);
  return(e_fold_box_key((*e_u_key_take)(want)));
@@ -1477,6 +1593,10 @@ static int e_paint_take_key(int want)
  */
 static int e_paint_handed_key(void)
 {
+ int c;
+
+ if (e_key_given_back(&c))
+  return(c);
  if (!e_u_handed_key)
   return(0);
  return((*e_u_handed_key)());
@@ -1601,6 +1721,64 @@ static int e_paint_settle_and_drop(const char *what, int *pasted)
 }
 
 /**
+ * e_paint_settle_typed - A waiting box is drawn: the display lets the
+ * editor's output finish, and nothing is dropped.
+ * @what: the box's name.
+ *
+ * The test hold stops the editor here, once, as for a question, so a row
+ * can type ahead of a waiting box by order of events on X11 and Wayland.
+ */
+static void e_paint_settle_typed(const char *what)
+{
+ e_paint_test_hold(what);
+ if (!e_u_type_ahead_settle)
+  return;
+ (*e_u_type_ahead_settle)();
+}
+
+/**
+ * e_paint_typed_take - The display's take of one thing typed, for the owner.
+ * @out: filled for a key: the code, whether it is a character, the click's
+ * place and whether it came inside a paste.
+ * Return: a WPE_TYPED_* kind.
+ */
+static int e_paint_typed_take(WpeTypedKey *out)
+{
+ int key = 0, kind;
+
+ if (!e_u_typed_take)
+  return(WPE_TYPED_NONE);
+ kind = (*e_u_typed_take)(&key);
+ if (kind != WPE_TYPED_KEY)
+  return(kind);
+ out->key = key;
+ out->was_char = e_input_was_char != 0;
+ out->pasted = e_t_paste_decoding() != 0;
+ e_key_note_click(out);
+ return(kind);
+}
+
+/** e_paint_paste_back - The owner gives a kept paste back: see e_u_paste_given_back. */
+static int e_paint_paste_back(int state)
+{
+ return(e_key_paste_back(state));
+}
+
+/**
+ * e_paint_say_keys_lost - Say once that keys typed before a wait were lost.
+ * @count: how many the queue refused.
+ *
+ * Only past the ceiling of the kept keys, or when the system gave no memory.
+ */
+static void e_paint_say_keys_lost(int count)
+{
+ char line[E_PAINT_LOST_MAX];
+
+ WPE_FMT_SHOWN(line, "%d keys typed before the wait were lost", count);
+ e_status_say_when_free(line);
+}
+
+/**
  * e_paint_paste_streaming - Is a terminal paste still arriving?
  *
  * Only the terminal says so; X11 and Wayland deliver a paste as keys.
@@ -1680,7 +1858,8 @@ void e_paint_desk_ready(void)
   e_paint_take_key, e_paint_top_count, e_paint_settle_and_drop,
   e_paint_paste_streaming, e_paint_question_begins, e_paint_question_ends,
   e_paint_handed_key, e_paint_take_resize, e_paint_flush,
-  e_paint_read_window_key
+  e_paint_read_window_key, e_paint_settle_typed, e_paint_typed_take,
+  e_paint_paste_back, e_paint_say_keys_lost, e_fold_box_key
  };
 
  wpe_paint_desk_set(&desk);
@@ -1910,7 +2089,7 @@ int e_eingabe(ECNT *e)
    e_buffer_marks_inside(e_window_text(f));   /* no mark or Shift anchor past a row's end */
    e_find_resume_check(e_window_text(f));   /* a cursor that left a search hit no longer goes on from it */
    wpe_closed_key_wait();         /* a refusal said while waiting always says */
-   c = e_getch();
+   c = e_key_wait();
    /* A build that ended while the editor waited for this key may have put
       another window on top.  The display says so with a code of its own and
       no physical key was consumed, so the loop simply goes round: its entry

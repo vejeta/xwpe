@@ -38,6 +38,34 @@ typedef enum
 /* What wpe_paint_take_key is asked for when any key will do. */
 #define WPE_PAINT_ANY_KEY     0
 
+/* The keys a waiting box keeps (wpe_paint_keys_hold): where the queue
+   starts, doubling, and its ceiling, the Wayland key queue's. */
+#define WPE_PAINT_KEPT_START  64
+#define WPE_PAINT_KEPT_MAX    65536
+
+/* What a display's take of one thing typed says. */
+#define WPE_TYPED_NONE        0   /* the display has nothing typed */
+#define WPE_TYPED_KEY         1   /* a key press, a click or a pasted character */
+#define WPE_TYPED_OTHER       2   /* something was taken that is no press (a wheel step, a release, half a sequence) */
+#define WPE_TYPED_RESIZED     3   /* a new size was taken and applied */
+#define WPE_TYPED_PASTE_END   4   /* the end of a bracketed paste was taken */
+
+/* The states e_u_paste_given_back and the desk's paste_back take. */
+#define WPE_PASTE_BACK_TYPED    0   /* the key given back was typed */
+#define WPE_PASTE_BACK_PASTED   1   /* the key given back was pasted */
+#define WPE_PASTE_BACK_DECODER  2   /* nothing kept is left: the decoder's own state */
+#define WPE_PASTE_BACK_END      3   /* the kept paste ends here */
+
+/* One thing the user did, as a display's reader gave it. */
+typedef struct WpeTypedKey
+{
+ int key;                         /* the code, not folded for any reader */
+ int mouse_x, mouse_y, mouse_k;   /* the click's place, for a click */
+ unsigned char was_char;          /* the code is a character, not a key code */
+ unsigned char pasted;            /* it came inside a paste */
+ unsigned char paste_end;         /* no key: the paste that was kept ends here */
+} WpeTypedKey;
+
 /* What the owner needs to know of the editor, given once at start. */
 typedef struct
 {
@@ -72,6 +100,24 @@ typedef struct
     that belongs to a box (the field history dropdown) reads as the box does.
     NULL where the display has none; the box's reader then serves. */
  int  (*read_window_key)(void);
+ /* A waiting box keeps what was typed before it: the display lets what the
+    editor sent finish (and a test may stop the editor here, once, by the
+    name @what), and nothing is dropped. */
+ void (*settle_typed)(const char *what);
+ /* The next thing typed, without waiting, as a WPE_TYPED_* kind; for a key
+    *out is filled (the code, whether it was a character, a click's place,
+    whether it came inside a paste). */
+ int  (*typed_take)(struct WpeTypedKey *out);
+ /* A kept paste is given back: WPE_PASTE_BACK_* says which state the readers
+    of the paste flag see, or that the paste's end is reached.  Returns
+    WPE_PASTE_END when a reader asked for the end as a key, else 0. */
+ int  (*paste_back)(int state);
+ /* Keys typed before a wait that the ceiling refused, said once on the
+    status row. */
+ void (*say_keys_lost)(int count);
+ /* The key a box reads: what a display reported, folded as every box's key
+    is (a key the style binds to nothing is the key it stands for). */
+ int  (*fold_box_key)(int raw);
 } WpePaintDesk;
 
 /* How a loop that owns the screen without a box reads. */
@@ -134,6 +180,12 @@ int  wpe_paint_ask_dropped(const WpeAsk *ask);
 int  wpe_paint_ask_pasted(const WpeAsk *ask);
 int  wpe_paint_ask_shown(const WpeAsk *ask);
 int  wpe_paint_take_key(int want);
+/* A waiting box keeps what was typed before it and gives it back. */
+void wpe_paint_keys_hold(const char *what);
+int  wpe_paint_keys_wait_key(void);
+int  wpe_paint_keys_release(const char *what);
+int  wpe_paint_keys_next(WpeTypedKey *out);
+int  wpe_paint_keys_kept(void);
 void wpe_paint_loop_enter(const WpeLoop *loop);
 void wpe_paint_loop_leave(const WpeLoop *loop);
 int  wpe_paint_loop_resized(const WpeLoop *loop);

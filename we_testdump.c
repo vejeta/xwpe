@@ -67,6 +67,7 @@ static DumpCtx dump_ctx[DUMP_CTX_MAX];
 static int dump_ctx_depth = 0;
 static int (*dump_real_getch)(void);
 static int (*dump_real_take)(int want);
+static int (*dump_real_typed)(int *key);
 static const OPTK *dump_menu_rows = NULL;   /* the open dropdown's rows, or NULL */
 static int dump_menu_bar = 0;               /* the bar entry it hangs from */
 static int dump_menu_count = 0;             /* how many rows it has */
@@ -566,6 +567,42 @@ static int dump_take_key(int want)
 }
 
 /**
+ * dump_typed_take - The display's take of one thing typed, with the same
+ * single dump as dump_take_key when it finds nothing for the keys counted so far.
+ * @key: as the display's take.
+ *
+ * A waiting box takes its keys here (and keeps the keys typed before it):
+ * the keys it takes are not counted, because they are not given to a reader.
+ * A key a hold kept is counted once, when it is given back
+ * (wpe_test_dump_key_given_back).
+ */
+static int dump_typed_take(int *key)
+{
+ int kind = dump_real_typed(key);
+
+ if (kind == WPE_TYPED_NONE && dump_fd != DUMP_FD_NONE && dump_last_seq != dump_keys)
+ {
+  if (e_u_refresh)
+   e_refresh();
+  dump_state(1);
+ }
+ return kind;
+}
+
+/**
+ * wpe_test_dump_key_given_back - A key a waiting box kept is given to a reader.
+ * @c: the key; e_input_was_char is as the reader will see it.
+ *
+ * It did not pass the display's reader, which is where a key the test sent
+ * is counted, so it is counted here, once.
+ */
+void wpe_test_dump_key_given_back(int c)
+{
+ if (dump_fd != DUMP_FD_NONE && dump_return_is_sent_key(c))
+  dump_keys++;
+}
+
+/**
  * dump_fd_is_the_display - Is @fd one of the editor's standard streams, or a
  * terminal?
  *
@@ -626,6 +663,11 @@ void wpe_test_dump_from_env(void)
  {
   dump_real_take = e_u_key_take;
   e_u_key_take = dump_take_key;
+ }
+ if (e_u_typed_take != NULL)
+ {
+  dump_real_typed = e_u_typed_take;
+  e_u_typed_take = dump_typed_take;
  }
 }
 

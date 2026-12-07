@@ -1,0 +1,193 @@
+"""What was typed before a waiting box is kept and given back after it (pass K).
+
+The hooks' box is the first waiting box.  Keys typed with the Enter of the commit message, before the box is
+drawn, are kept by the screen owner and read by the editor's next reader once the box is closed, in the order
+typed; a key typed while the box is up never arrives; an Esc typed before the box stops the hooks and is
+not passed on.
+After a commit whose hooks changed nothing, the next reader is the assistant's composer, so "what arrived"
+is read from its prompt (the AI trace's "chat prompt=" line once Enter sends it).  The X11 and Wayland rows
+are in tests/x11/test_ai_capture_keys.py (the same module runs under Wayland).
+"""
+import pathlib
+
+import pytest
+from host_tools import needs
+from wpe_driver import wait_until
+from test_ai_changeset import _ai_build, _trace_text
+from test_ai_contain_round13 import _hooks, _show, _head
+from test_ai_contain_d185_commit import RUN_EDIT, FORMAT_T, _session, _end_of_commit
+from test_ai_contain_d185_hooks import ESC, SLOW, _wait_box
+
+pytestmark = [
+    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    needs("git", "fact:namespaces"),
+]
+
+HOLD ="keys hold hooks-wait"
+RELEASE = "keys release hooks-wait"
+PASTE_BEG = "\x1b[200~"
+PASTE_END = "\x1b[201~"
+CLICK_ON_THE_TEXT = ("\x1b[<0;12;3M", "\x1b[<0;12;3m")      # SGR: the left button on the first text row
+CLICK_ON_THE_MENU = ("\x1b[<0;3;1M", "\x1b[<0;3;1m")        # SGR: the left button on the menu bar, made while the box is up
+
+
+def _ui(tmp_path):
+    """The screen owner's trace of the row's editor."""
+    return str(tmp_path / "ui.trace")
+
+
+def _ui_lines(tmp_path, needle):
+    p = pathlib.Path(_ui(tmp_path))
+    return [l for l in (p.read_text().splitlines() if p.exists() else []) if needle in l]
+
+
+def _run(tmp_path, ws, steps, command=RUN_EDIT, more=None):
+    env = {"XWPE_UI_TRACE": _ui(tmp_path)}
+    env.update(more or {})
+    return _session(tmp_path, ws, command, steps, more=env)
+
+
+def _prompts(trace):
+    return [l for l in trace.splitlines() if l.startswith("chat prompt=")]
+
+
+def _commit_with(s, trace, typed, *after_box):
+    """c, then the Enter of the message together with @typed (before the box), then the box, then what @after_box
+    sends while the box is up, and the end of the commit."""
+    s.key("c", delay=1.2)
+    s.burst("\r", *typed, delay=0.2)
+    _wait_box(s, trace)
+    for k in after_box:
+        s.key(k, delay=0.4)
+    _end_of_commit(s, trace)
+
+
+# @scenario SC-ai-capture-wait-k2-keys-kept
+def test_k2_an_esc_typed_before_the_hooks_box_stops_the_hooks_and_the_other_keys_are_kept(tmp_path):
+    """abc and an Esc typed with the Enter, before the box: Esc always means stop, so the hooks are stopped and
+    nothing is committed; the Esc is not kept (three keys are), and abc is given back."""
+    ws = tmp_path / "ws"
+    _hooks(ws, {"pre-commit": SLOW})
+    before = _head(ws, tmp_path)
+
+    def steps(s, trace):
+        _commit_with(s, trace, ("abc", ESC))
+
+    shown, trace = _run(tmp_path, ws, steps)
+    assert "changeset hooks stopped" in trace, trace[-600:]
+    assert _head(ws, tmp_path) == before
+    assert any("kept=3 refused=0 stop=1" in l for l in _ui_lines(tmp_path, HOLD)), _ui_lines(tmp_path, "keys")
+    assert any("dropped=0 back=3" in l for l in _ui_lines(tmp_path, RELEASE)), _ui_lines(tmp_path, "keys")
+
+
+# @scenario SC-ai-capture-wait-k2-esc-not-passed-on
+def test_k2_the_early_esc_is_not_passed_on_to_the_next_reader(tmp_path):
+    """abc and an Esc before the box: the hooks stop and the review is asked again, and what it drops as
+    type-ahead is the three kept keys, never four (the Esc was not kept, so it was not given on)."""
+    ws = tmp_path / "ws"
+    _hooks(ws, {"pre-commit": SLOW})
+
+    def steps(s, trace):
+        _commit_with(s, trace, ("abc", ESC))
+        assert wait_until(s, lambda: len(_ui_lines(tmp_path, "ask review dropped=")) >= 2, 60,
+                          what="the review asked again")      # before the session's own closing key
+
+    shown, trace = _run(tmp_path, ws, steps)
+    assert "changeset hooks stopped" in trace, trace[-600:]
+    asked = _ui_lines(tmp_path, "ask review dropped=")
+    assert asked and asked[-1].startswith("ask review dropped=3 "), asked
+
+
+# @scenario SC-ai-capture-wait-k2-order
+def test_k2_the_kept_keys_reach_the_next_reader_in_order_and_the_x_never_does(tmp_path):
+    """abc before the box, x while it is up, Enter after the commit: the composer sends exactly "abc"."""
+    ws = tmp_path / "ws"
+    _hooks(ws, {"pre-commit": SLOW})
+
+    def steps(s, trace):
+        _commit_with(s, trace, ("abc",), "x")
+        s.key("\r", delay=1.2)
+
+    shown, trace = _run(tmp_path, ws, steps)
+    assert any(p.strip() == "chat prompt=abc" or p.startswith("chat prompt=abc ") for p in _prompts(trace)), \
+        "\n".join(_prompts(trace)) + "\n" + trace[-600:]
+    assert not any("abcx" in p or "xabc" in p for p in _prompts(trace)), _prompts(trace)
+
+
+# @scenario SC-ai-capture-wait-k3-question-drops
+def test_k3_a_question_after_the_hooks_drops_the_kept_keys_and_says_so(tmp_path):
+    """The hooks reformat a file, so a question follows the box: the three kept keys are type-ahead to it, the
+    question counts them and says so, and none of them answers it."""
+    ws = tmp_path / "ws"
+    _hooks(ws, {"pre-commit": FORMAT_T})
+    seen = {}
+
+    def steps(s, trace):
+        s.key("c", delay=1.2)
+        s.burst("\r", "abc", delay=0.2)
+        assert wait_until(s, lambda: "box review-hook-apply settled" in _trace_text(trace), 60, what="the question")
+        s._drain(0.8)
+        seen["screen"] = "\n".join(r.rstrip() for r in s.display(drain=0))
+        s.key("w", delay=1.0)
+        _end_of_commit(s, trace)
+        seen["screen"] = " ".join(r.strip(" x│") for r in s.display(drain=0.6))
+
+    shown, trace = _run(tmp_path, ws, steps)
+    assert any("kept=3" in l for l in _ui_lines(tmp_path, HOLD)), _ui_lines(tmp_path, "keys")
+    assert _ui_lines(tmp_path, "ask review-hook-apply dropped=3"), _ui_lines(tmp_path, "ask")
+    assert "keys typed before this" in " ".join(seen["screen"].split()), seen["screen"]
+    assert "changeset hooks stopped" not in trace, trace[-600:]
+
+
+def _paste_before_the_box(tmp_path, steps_after):
+    ws = tmp_path / "ws"
+    _hooks(ws, {"pre-commit": SLOW})
+
+    def steps(s, trace):
+        _commit_with(s, trace, (PASTE_BEG + "  one\ntwo" + PASTE_END,))
+        steps_after(s, trace)
+
+    return _run(tmp_path, ws, steps)
+
+
+# @scenario SC-ai-capture-wait-k5-paste-stays-pasted
+def test_k5_a_paste_typed_before_the_box_is_still_pasted_text_after_it(tmp_path):
+    """Two lines pasted before the box and Enter after the commit: the composer holds both lines, Enter is the
+    send of the whole text and not of its first line (a pasted line break is part of the paste)."""
+    def after(s, trace):
+        s.key("\r", delay=1.2)
+
+    shown, trace = _paste_before_the_box(tmp_path, after)
+    assert trace.count("chat prompt=") == 1, trace[-800:]
+    assert "chat prompt=  one\ntwo" in trace, trace[-800:]
+
+
+# @scenario SC-ai-capture-wait-r2-4-paste-end
+def test_r2_4_the_end_of_a_kept_paste_runs_where_it_is_given_back(tmp_path):
+    """The composer paints its row once, when the paste ends (the hook the paste's end runs); a paste kept and
+    given back key by key must still end once, after its last key."""
+    def after(s, trace):
+        s.key("z", delay=0.8)
+
+    shown, trace = _paste_before_the_box(tmp_path, after)
+    assert trace.count("input paste painted once") == 1, trace[-800:]
+    assert any("keys release" in l and "back=" in l for l in _ui_lines(tmp_path, RELEASE))
+
+
+# @scenario SC-ai-capture-wait-k6-click
+def test_k6_a_click_typed_before_the_box_is_acted_on_where_it_was_made(tmp_path):
+    """A click on the text window before the box, another on the menu bar while the box is up (it is dropped, but
+    the pointer is there now): after the commit the first click is acted on where it was made, so the focus is
+    the text window's and a key typed then lands in the text, not in the menu the pointer ended on."""
+    ws = tmp_path / "ws"
+    _hooks(ws, {"pre-commit": SLOW})
+    seen = {}
+
+    def steps(s, trace):
+        _commit_with(s, trace, CLICK_ON_THE_TEXT, *CLICK_ON_THE_MENU)
+        s.key("zz", delay=0.6)
+        s.save()
+        seen["text"] = s.text()
+
+    shown, trace = _run(tmp_path, ws, steps)
+    assert seen["text"].startswith("zz"), seen["text"]

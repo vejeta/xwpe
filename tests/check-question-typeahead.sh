@@ -45,13 +45,33 @@
 #     ai_box_key_decision only by ai_box_answer_of, whose body counts the lines not shown
 #     (wpe_box_unshown) before it asks for a decision.
 #  f. An allow line is alive.  The function an allow line names still calls
-#     a reader.
+#     a reader (or, for kind waits, one of the owner's three calls of a
+#     waiting box).
+#  h. A waiting box keeps what was typed before it, and gives it back.
+#     1. Default deny.  wpe_paint_keys_hold, wpe_paint_keys_wait_key and
+#        wpe_paint_keys_release are called only in a function the allow file
+#        classifies as kind waits.
+#     2. A waiting box never settles: a function of kind waits holds no
+#        WpeAsk and calls no reader of rule a, wpe_paint_ask_settle,
+#        wpe_paint_ask_key or wpe_paint_take_key.  A question, in turn, cannot
+#        call the three waiting calls (rule b's set has them).
+#     3. The display's two entries have one caller each.
+#        e_u_type_ahead_settle and e_u_typed_take are called only by the desk
+#        entries e_paint_settle_typed and e_paint_typed_take (we_edit.c); the
+#        display functions (e_t_, e_x_, e_w_) are only assigned; a source
+#        that assigns e_u_key_take assigns both (rule e's form).
+#     4. No reader goes around the kept keys.  e_getch( appears only in
+#        e_key_wait and wpe_paint_keys_next only in e_key_given_back;
+#        e_paint_take_key and e_paint_handed_key ask e_key_given_back before
+#        their display call, and e_u_key_take and e_u_handed_key are called
+#        only there.
 #
 # The allow file, tests/question-typeahead.allow, has lines
 #   kind|function|reason
 # where kind is keeps (a place to type or move: it keeps its type-ahead),
 # wraps (reads for others; its callers are classified instead, or, at the end
-# of one engine's chain, the reader below says whose key it is) or pending (a
+# of one engine's chain, the reader below says whose key it is), waits (a box
+# the user waits in: it keeps what was typed before it) or pending (a
 # question that a later pass moves onto the owner; it leaves the file then).
 # A line that matches nothing is stale and fails.
 #
@@ -91,6 +111,10 @@ OWNER=we_paint.c
 OWNER_HEADER=we_paint.h
 DESK_ENTRY_FILE=we_edit.c
 DESK_ENTRY=e_paint_settle_and_drop
+KEPT_CALLS='wpe_paint_keys_hold wpe_paint_keys_wait_key wpe_paint_keys_release'
+DOOR_FILE=we_edit.c
+DOOR_GIVE=e_key_given_back
+DOOR_WAIT=e_key_wait
 READERS='wpe_paint_modal_getch wpe_paint_window_getch wpe_paint_letter_getch wpe_paint_box_key e_opt_getch e_opt_read_key'
 
 . "$(dirname "$0")/workdir.sh"
@@ -114,11 +138,17 @@ BLANK_C=$(cat "$HERE/blank-c.awk")
 scan_file() {
   awk -v file="$2" -v owner="$OWNER" -v owner_header="$OWNER_HEADER" \
       -v entry_file="$DESK_ENTRY_FILE" -v entry="$DESK_ENTRY" \
-      -v readers="$READERS" -v blist="$3" "$BLANK_C"'
+      -v readers="$READERS" -v blist="$3" -v waitfns="$WAIT_FNS" \
+      -v hlist="$H_LIST" -v kept="$KEPT_CALLS" -v door_file="$DOOR_FILE" \
+      -v door_give="$DOOR_GIVE" -v door_wait="$DOOR_WAIT" "$BLANK_C"'
     BEGIN {
       FS = " "
       n_a = split(readers, want_a, " ")
       n_b = split(blist, want_b, " ")
+      n_h = split(hlist, want_h, " ")
+      n_k = split(kept, want_k, " ")
+      n_w = split(waitfns, wf, " ")
+      for (wi = 1; wi <= n_w; wi++) wait_set[wf[wi]] = 1
       is_c = (substr(file, length(file)) == "c")
       is_owner = (file == owner)
       fn = ""
@@ -159,7 +189,20 @@ scan_file() {
       fns[fn] = 1
     }
 
-    # calls_of - call the handler (1 = reader, 2 = question call) for each
+    # note_wait_call - a call of a reader from the current function; an
+    # offence of rule h2 when the function is a waiting box.
+    function note_wait_call(pat) {
+      if (fn in wait_set)
+        print "H: " file ":" NR " " fn " is a waiting box and calls " pat " (a waiting box never settles or reads a question'"'"'s way)"
+    }
+
+    # note_kept_call - a call of the owner'"'"'s waiting-box calls (rule h1 and f facts).
+    function note_kept_call(pat) {
+      printf "W\t%s\t%d\t%s\t%s\n", file, NR, fn, pat
+    }
+
+    # calls_of - call the handler (1 = reader, 2 = question call, 3 = a
+    # waiting box'"'"'s forbidden call, 4 = a waiting-box call) for each
     # call of a name of LIST in the line, but not the definition of the
     # called function itself (own).
     function calls_of(line, want, n, own, handler,   j, pat, text, at, before, rest) {
@@ -170,6 +213,8 @@ scan_file() {
           rest = substr(text, at + length(pat))
           if (before !~ /[A-Za-z0-9_]/ && rest ~ /^[ \t]*\(/ && pat != own) {
             if (handler == 1) note_reader(pat, rest)
+            else if (handler == 3) note_wait_call(pat)
+            else if (handler == 4) note_kept_call(pat)
             else note_question_call(pat, rest)
           }
           text = substr(text, at + length(pat))
@@ -229,6 +274,35 @@ scan_file() {
     function rule_e_line(line) {
       if (line ~ /e_u_key_take[ \t]*=[ \t]*e_[a-z]_key_take/) is_display = 1
       if (line ~ /e_u_type_ahead_drop[ \t]*=[^=]/) has_drop = 1
+      if (line ~ /e_u_type_ahead_settle[ \t]*=[^=]/) has_settle = 1
+      if (line ~ /e_u_typed_take[ \t]*=[^=]/) has_typed = 1
+    }
+
+    # rule_h_line - a waiting box keeps what was typed before it.  h2: a waiting
+    # box holds no WpeAsk.  h3: the display'"'"'s two entries have one caller each.
+    # h4: no reader goes around the kept keys.
+    function rule_h_line(line,   entry_call, is_header) {
+      if ((fn in wait_set) && line ~ /(^|[^A-Za-z0-9_])WpeAsk[ \t*]/)
+        print "H: " file ":" NR " " fn " is a waiting box and holds a WpeAsk"
+      entry_call = line ~ /e_u_(type_ahead_settle|typed_take)\)?[ \t]*\(/ &&
+        line !~ /^[ \t]*(extern[ \t]+)?(int|void)[ \t]*\(\*e_u_/ && line !~ /e_u_(type_ahead_settle|typed_take)[ \t]*=[^=]/
+      if (entry_call && !(file == entry_file && (fn == "e_paint_settle_typed" || fn == "e_paint_typed_take")))
+        print "H: a display entry of the kept keys is called outside its desk entry: " file ":" NR
+      if (line ~ /e_[txw]_(type_ahead_settle|typed_take)[ \t]*\(/ &&
+          line !~ /^(static[ \t]+)?(int|void)[ \t]+e_[txw]_(type_ahead_settle|typed_take)[ \t]*\(/)
+        print "H: a display entry of the kept keys is called, not assigned to the table: " file ":" NR
+      if (line !~ /^[ \t]*#/ && line ~ /(^|[^A-Za-z0-9_])e_getch[ \t]*\(/ && !(file == door_file && fn == door_wait))
+        print "H: e_getch is called outside " door_wait ": " file ":" NR
+      if (!is_owner && line ~ /(^|[^A-Za-z0-9_])wpe_paint_keys_next[ \t]*\(/ && !(file == door_file && fn == door_give))
+        print "H: wpe_paint_keys_next is called outside " door_give ": " file ":" NR
+      if (file != door_file) return
+      is_header = line ~ /^(static[ \t]+)?int[ \t]/
+      if (!is_header && line ~ /(^|[^A-Za-z0-9_])e_key_given_back[ \t]*\(/ && !(fn in given_line)) given_line[fn] = NR
+      if (line ~ /e_u_(key_take|handed_key)\)?[ \t]*\(/ && line !~ /^[ \t]*(extern[ \t]+)?int[ \t]*\(\*e_u_/) {
+        if (fn != "e_paint_take_key" && fn != "e_paint_handed_key")
+          print "H: the display'"'"'s key reader is called outside the desk readers: " file ":" NR
+        else if (!(fn in disp_line)) disp_line[fn] = NR
+      }
     }
 
     {
@@ -238,10 +312,13 @@ scan_file() {
         if (!is_owner) {
           calls_of(line, want_a, n_a, own, 1)
           rule_b_line(line, own)
+          calls_of(line, want_k, n_k, own, 4)
+          calls_of(line, want_h, n_h, own, 3)
         }
         rule_c_line(line)
         rule_e_line(line)
         rule_g_line(line)
+        rule_h_line(line)
       }
       if (file != owner_header) rule_d_line(line)
     }
@@ -251,6 +328,20 @@ scan_file() {
         print "DISP\t" file
         if (!has_drop)
           print "E: " file " is a display (it assigns e_u_key_take) and does not assign e_u_type_ahead_drop"
+        if (!has_settle)
+          print "E: " file " is a display (it assigns e_u_key_take) and does not assign e_u_type_ahead_settle"
+        if (!has_typed)
+          print "E: " file " is a display (it assigns e_u_key_take) and does not assign e_u_typed_take"
+      }
+      if (file == door_file) {
+        split("e_paint_take_key e_paint_handed_key", doors, " ")
+        for (di = 1; di <= 2; di++) {
+          df = doors[di]
+          if (!(df in disp_line))
+            print "H: " df " has no display call: the scan is blind or the reader moved: " file
+          else if (!(df in given_line) || given_line[df] > disp_line[df])
+            print "H: " df " does not ask " door_give " before its display call: " file ":" disp_line[df]
+        }
       }
       for (g in fns) {
         if (!(g in holds)) continue
@@ -284,7 +375,7 @@ aggregate() {
     function add(rule, text) { out[rule, ++count[rule]] = text }
     BEGIN {
       while ((getline line < allowed) > 0) {
-        split(line, a, "\t"); known[a[1]] = 1
+        split(line, a, "\t"); known[a[1]] = 1; kind_of[a[1]] = a[2]
         ++nallow; allow_fn[nallow] = a[1]; allow_kind[nallow] = a[2]
       }
     }
@@ -294,15 +385,22 @@ aggregate() {
         add("A", "A: " $2 ":" $3 " " $4 " reads keys with " $5 " and the allow file does not say which kind it is")
       next
     }
+    $1 == "W" {
+      seen_w++; have[$4] = 1
+      if (kind_of[$4] != "waits")
+        add("H", "H: " $2 ":" $3 " " $4 " calls " $5 " and the allow file does not classify it as kind waits")
+      next
+    }
     $1 == "DISP" { displays++; next }
     { add(substr($0, 1, 1), $0) }
     END {
       if (seen == 0) add("A", "A: no reader call found outside the owner (the scan is blind)")
       if (displays < 3) add("E", "E: fewer than three displays found (the scan is blind)")
+      if (seen_w == 0) add("H", "H: no call of the waiting box'"'"'s owner found outside it (the scan is blind)")
       for (k = 1; k <= nallow; k++)
         if (!(allow_fn[k] in have))
           add("F", "F: stale allow line, delete it: " allow_kind[k] " " allow_fn[k])
-      nrules = split("A B C D E F G", order, " ")
+      nrules = split("A B C D E F G H", order, " ")
       for (r = 1; r <= nrules; r++)
         for (k = 1; k <= count[order[r]]; k++) print out[order[r], k]
     }' >> "$agg_out"
@@ -373,7 +471,7 @@ canary_cut() {
 if [ -f "$ALLOW" ]; then
   awk -F'|' -v out="$WORK/allow.tsv" '
     /^#/ || /^[ \t]*$/ { next }
-    ($1 == "keeps" || $1 == "wraps" || $1 == "pending") && NF >= 3 && $2 != "" && $3 != "" \
+    ($1 == "keeps" || $1 == "wraps" || $1 == "waits" || $1 == "pending") && NF >= 3 && $2 != "" && $3 != "" \
       { print $2 "\t" $1 > out; next }
     { print "bad line " NR " in the allow file: " $0 > "/dev/stderr"; bad = 1 }
     END { exit bad }' "$ALLOW" ||
@@ -382,9 +480,12 @@ else
   problem "no allow file at $ALLOW"
 fi
 
-# Rule b's list: the readers, the taker of the owner, and every function the
-# allow file classifies, whatever its kind.
-B_LIST="$READERS wpe_paint_take_key $(awk -F'\t' '{ print $1 }' "$WORK/allow.tsv" | tr '\n' ' ')"
+# Rule b's list: the readers, the taker of the owner, the three calls of a
+# waiting box and every function the allow file classifies, whatever its kind.
+B_LIST="$READERS wpe_paint_take_key $KEPT_CALLS $(awk -F'\t' '{ print $1 }' "$WORK/allow.tsv" | tr '\n' ' ')"
+# Rule h2's lists: the functions of kind waits, and what none of them may call.
+WAIT_FNS=$(awk -F'\t' '$2 == "waits" { print $1 }' "$WORK/allow.tsv" | tr '\n' ' ')
+H_LIST="$READERS wpe_paint_ask_settle wpe_paint_ask_key wpe_paint_take_key"
 
 if [ ! -f "$SRCDIR/$OWNER" ]; then
   problem "$OWNER not found under $SRCDIR (the scan is blind)"
@@ -411,6 +512,18 @@ else
   canary G we_ai_ui.c 'static int planted_decide(const WpeBoxAsk *ask)\n{\n return ai_box_key_decision(13, ask, 0);\n}'
   canary_cut E we_xterm.c 'e_u_type_ahead_drop[[:space:]]*='
   canary_cut E we_wayland.c 'e_u_type_ahead_drop[[:space:]]*='
+  canary_cut E we_xterm.c 'e_u_type_ahead_settle[[:space:]]*='
+  canary_cut E we_wayland.c 'e_u_typed_take[[:space:]]*='
+  # Rule h: a waiting box keeps what was typed before it.
+  canary H we_ai_ui.c 'static void planted_hold(void)\n{\n wpe_paint_keys_hold("planted");\n}'
+  canary H we_ai_wait.c 'static int ai_wait_keys(void)\n{\n WpeAsk ask = WPE_ASK("planted");\n (void)ask;\n return 0;\n}'
+  canary H we_ai_wait.c 'static void ai_wait_open(void)\n{\n WpeAsk later;\n wpe_paint_ask_settle(&later);\n}'
+  canary H we_ai_ui.c 'static void planted_entry(void)\n{\n int k;\n (*e_u_typed_take)(&k);\n}'
+  canary H we_term.c 'static void planted_display_call(void)\n{\n int k;\n e_t_typed_take(&k);\n}'
+  canary H we_edit.c 'static int planted_getch(void)\n{\n return e_getch();\n}'
+  canary H we_edit.c 'static void planted_next(WpeTypedKey *k)\n{\n wpe_paint_keys_next(k);\n}'
+  canary H we_edit.c 'static int planted_key(void)\n{\n return (*e_u_key_take)(0);\n}'
+  canary_cut H we_edit.c 'e_key_given_back\(&c\)'
   # A line of the allow file that matches nothing must be named as stale.
   cp "$WORK/allow.tsv" "$WORK/allow.stale"
   printf 'no_such_function_anywhere\tkeeps\n' >> "$WORK/allow.stale"
@@ -434,5 +547,5 @@ if [ -s "$WORK/problems" ]; then
   cat "$WORK/problems"
   exit $BAD
 fi
-echo "check-question-typeahead: ok (7 rules, 18 canaries)"
+echo "check-question-typeahead: ok (8 rules, 29 canaries)"
 exit 0

@@ -324,6 +324,13 @@ class DisplayProtocolError(OwnerFailure):
     """An editor's log holds a display protocol error or a lost-display line."""
 
 
+class KeysHoldLeftOpen(OwnerFailure):
+    """An editor's trace says a waiting box's hold of the keys typed before it
+    was never released ("keys hold left open"): the keys were stranded until a
+    reader found them, so the box that made the hold has a path that leaves it
+    without its release."""
+
+
 class UnexpectedExit(OwnerFailure):
     """An editor ended by itself with a crash signal or a non-zero code."""
 
@@ -2623,6 +2630,9 @@ class OwnedProcess:
         self.ended = False
         self.abrupt = False
         self.env = None
+        # Where the editor's own trace ended when it started (None: no trace
+        # was named), so the close reads only what this editor wrote.
+        self.trace_start = None
         # What is read while the editor is ended: (fd, callback) pairs, the
         # master side of the terminal an editor runs on first (Terminal.start).
         # The callback gets every chunk, so no byte is thrown away.
@@ -2940,7 +2950,38 @@ class OwnedProcess:
         first = not self.ended
         leaks = [leak for leak in self.end_collect() if not leak.declared]
         error = self.exit_error() if first else None
+        if first and error is None:
+            error = self.keys_hold_error()
         return leaks, error
+
+    def note_trace_start(self):
+        """Remember where the editor's trace ends now, so the close reads only
+        the lines this editor wrote.  Called once, right after the start."""
+        path = (self.env or {}).get("XWPE_UI_TRACE")
+        if not path:
+            return
+        try:
+            self.trace_start = os.path.getsize(path)
+        except OSError:
+            self.trace_start = 0
+
+    def keys_hold_error(self):
+        """The error when the editor's trace says a hold of the keys typed
+        before a waiting box was left open, else None.  Judged on an absolute
+        trace path only: a relative one is the editor's own folder's."""
+        path = (self.env or {}).get("XWPE_UI_TRACE")
+        if not path or self.trace_start is None or not os.path.isabs(path):
+            return None
+        try:
+            with open(path, "rb") as fh:
+                fh.seek(self.trace_start)
+                left = fh.read().count(b"keys hold left open")
+        except OSError:
+            return None
+        if left == 0:
+            return None
+        return KeysHoldLeftOpen("%s: the trace says \"keys hold left open\" %d time(s) (trace %s)"
+                                % (self.label, left, path))
 
     def exit_error(self):
         """The error for how this editor ended, or None when it ended well.
@@ -3181,6 +3222,7 @@ class Editor:
         owner.note_editor_tmp(owned, edtmp)
         _declare_crash(owned, expect_crash)
         owned.env = env
+        owned.note_trace_start()
         owned.backend = backend
         owned.display_peer = _display_peer(owner, backend, display)
         if state_pipe is not None:
@@ -3837,6 +3879,7 @@ class Terminal:
         owner.note_editor_tmp(owned, edtmp)
         _declare_crash(owned, expect_crash)
         owned.env = env
+        owned.note_trace_start()
         owned.add_drain_source(master_fd, on_output)
         for fd, callback in extra_drains:
             owned.add_drain_source(fd, callback)

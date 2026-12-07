@@ -1,0 +1,166 @@
+"""What was typed before the hooks' waiting box is kept and given back after it, under X11/Xft.
+
+The terminal rows are in tests/test_ai_capture_keys.py.  Here the editor is held, by the test backend's named
+hold ("hooks-wait", a fifo, honoured only with $XWPE_UI_TRACE set), at the point where the box is drawn and
+the keys typed before it are taken out of the queue.  The row types while it is held and then opens the fifo,
+so the keys are queued before the box by order of events and nothing waits for a time.  The same module runs
+under the native Wayland backend through tests/wayland/test_ai_capture_keys.py (a Wayland compositor gives
+the keys first and keeps only the last click: one click is typed here, as in the terminal rows).
+
+The traces and the fifo sit beside the row's folder (the editor starts in it, so "../" names them): a file the
+editor wrote inside the workspace while the hooks run would be seen by the hooks' copy as a change of their own.
+
+Declared terminal-only, with the reason: a bracketed paste exists only on the terminal (a graphical paste is
+plain keys, so there is nothing to keep whole), and the click's place cannot be read in a pixel-exact way
+without a screenshot search, so the click row asserts that the click was acted on where it was made (the focus
+went to the text although the pointer ended on the menu bar), not the cell.  Self-skips if the graphical
+harness or --enable-ai is missing.
+"""
+import errno
+import os
+import pathlib
+import subprocess
+
+import pytest
+from conftest import wait_for
+from test_ai_contain_d185_hooks import SLOW
+
+TRACE_NAME = "../capk-ai.trace"
+UI_NAME = "../capk-ui.trace"
+FIFO_NAME = "../capk-hold.fifo"
+IDENT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": TRACE_NAME,
+       "XWPE_UI_TRACE": UI_NAME, "XWPE_UI_HOLD": "hooks-wait=" + FIFO_NAME,
+       "XWPE_AI_MOCK_REPLY": "TOOL run_command printf 'int x;\\n' > t.c && echo ok@@TURN@@DONE ran it"}
+ENV.update(IDENT)
+WAIT_S = 60
+MENU_BAR_PX = (10, 6)           # a pixel on the menu bar's first row
+TEXT_PX = (300, 150)            # a pixel inside the text window
+
+
+def _git(folder, *args):
+    """Run git in @folder as the row's author, with its own home, and return what it printed."""
+    env = dict(os.environ)
+    env.update(IDENT)
+    env["HOME"] = str(folder.parent / "hosthome")
+    env.pop("GIT_DIR", None)
+    return subprocess.run(["git", "-C", str(folder), *args], env=env, check=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
+
+
+class Row:
+    """The row's folder and the files beside it."""
+
+    def __init__(self, xwpe):
+        self.folder = pathlib.Path(os.path.dirname(xwpe.srcfile))
+        self.ai_path = (self.folder / TRACE_NAME).resolve()
+        self.ui_path = (self.folder / UI_NAME).resolve()
+        self.fifo = (self.folder / FIFO_NAME).resolve()
+
+    def read(self, path):
+        return path.read_text() if path.exists() else ""
+
+    def ai(self):
+        return self.read(self.ai_path)
+
+    def ui(self):
+        return self.read(self.ui_path)
+
+
+def _repo_with_hook(xwpe, hook):
+    """The row's repository with @hook as its pre-commit; the review is opened and settled."""
+    row = Row(xwpe)
+    for path in (row.ai_path, row.ui_path, row.fifo):     # the folder beside the row's is shared by the module's rows
+        path.unlink(missing_ok=True)
+    os.mkfifo(row.fifo)
+    (row.folder.parent / "hosthome").mkdir(exist_ok=True)
+    _git(row.folder, "init", "-q")
+    (row.folder / ".husky").mkdir()
+    (row.folder / ".husky" / "pre-commit").write_text(hook)
+    (row.folder / ".husky" / "pre-commit").chmod(0o755)
+    _git(row.folder, "add", "t.c", ".husky")        # not xwpe.log: the harness writes it while the row runs
+    _git(row.folder, "commit", "-q", "--no-verify", "-m", "seed")
+    _git(row.folder, "config", "core.hooksPath", ".husky")
+    xwpe.key("alt+g")
+    xwpe.key("g", delay=0.6)
+    xwpe.type("run it")
+    xwpe.key("Return", delay=1.0)
+    wait_for(lambda: "changeset review settled" in row.ai(), "the review, with its question asked", WAIT_S)
+    return row
+
+
+def _start_commit_held(xwpe, row):
+    """c, then Enter on the default message, and wait until the editor is held at the hooks' box."""
+    xwpe.key("c", delay=1.5)
+    xwpe.key("Return", delay=0.5)
+    wait_for(lambda: "hold hooks-wait" in row.ui(), "the editor held at the hooks' box", WAIT_S)
+
+
+def _let_go(row):
+    """Open the hold's fifo for writing: the held editor reads it and goes on."""
+    def open_writer():
+        try:
+            return os.open(row.fifo, os.O_WRONLY | os.O_NONBLOCK)
+        except OSError as e:
+            if e.errno == errno.ENXIO:
+                return None
+            raise
+    fd = wait_for(open_writer, "the held editor to read its fifo", WAIT_S)
+    os.close(fd)
+    wait_for(lambda: "changeset hooks wait open" in row.ai(), "the hooks' box", WAIT_S)
+
+
+def _commit_ends(row):
+    wait_for(lambda: "changeset commit end" in row.ai(), "the end of the commit", WAIT_S)
+
+
+# @scenario SC-ai-capture-wait-k2-keys-kept-x11
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_k2_an_esc_typed_before_the_hooks_box_stops_the_hooks_and_the_other_keys_are_kept_under_x11(xwpe):
+    """abc and an Esc typed while the editor is held before the box: Esc always means stop, so the hooks are
+    stopped and nothing is committed; the Esc is not kept (three keys are) and abc is given back."""
+    row = _repo_with_hook(xwpe, SLOW)
+    head = _git(row.folder, "rev-parse", "HEAD").strip()
+    _start_commit_held(xwpe, row)
+    xwpe.type("abc")
+    xwpe.key("Escape", delay=0.4)
+    _let_go(row)
+    wait_for(lambda: "changeset hooks stopped" in row.ai(), "the hooks stopped", WAIT_S)
+    _commit_ends(row)
+    ui = row.ui()
+    assert _git(row.folder, "rev-parse", "HEAD").strip() == head
+    assert "keys hold hooks-wait kept=3 refused=0 stop=1" in ui, ui[-600:]
+    assert "keys release hooks-wait dropped=0 back=3" in ui, ui[-600:]
+
+
+# @scenario SC-ai-capture-wait-k2-order-x11
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_k2_the_kept_keys_reach_the_next_reader_in_order_and_the_x_never_does_under_x11(xwpe):
+    """abc before the box, x while it is up, Enter after the commit: the composer sends exactly "abc"."""
+    row = _repo_with_hook(xwpe, SLOW)
+    _start_commit_held(xwpe, row)
+    xwpe.type("abc")
+    _let_go(row)
+    xwpe.key("x", delay=0.4)
+    _commit_ends(row)
+    xwpe.key("Return", delay=1.2)
+    wait_for(lambda: "chat prompt=" in row.ai(), "the composer's prompt", WAIT_S)
+    prompts = [l for l in row.ai().splitlines() if l.startswith("chat prompt=")]
+    assert prompts == ["chat prompt=abc"], prompts
+
+
+# @scenario SC-ai-capture-wait-k6-click-x11
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_k6_a_click_typed_before_the_hooks_box_is_acted_on_where_it_was_made_under_x11(xwpe):
+    """A click on the text window made while the editor is held before the box, another on the menu bar while the
+    box is up (dropped, but the pointer is there now): after the commit the first click is acted on where it was
+    made, so a key typed then lands in the text, not in the menu the pointer ended on."""
+    row = _repo_with_hook(xwpe, SLOW)
+    _start_commit_held(xwpe, row)
+    xwpe.click(*TEXT_PX, delay=0.4)
+    _let_go(row)
+    xwpe.click(*MENU_BAR_PX, delay=0.4)
+    _commit_ends(row)
+    xwpe.key("z", delay=0.6)
+    xwpe.save()
+    assert "z" in xwpe.saved_text().replace("int x;", ""), xwpe.saved_text()

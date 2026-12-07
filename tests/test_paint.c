@@ -106,9 +106,17 @@ static char question_name[LOG_MAX];
 static int question_dropped = -1;
 static int question_pasted = -1;
 
+/* While the display drops, a test may ask whether a kept key is already readable. */
+static int probe_readable_in_drop = 0;
+static int readable_in_drop = 0;
+
 static int desk_settle_and_drop(const char *what, int *pasted)
 {
+	WpeTypedKey probe;
+
 	(void)what;
+	if (probe_readable_in_drop)
+		readable_in_drop = wpe_paint_keys_next(&probe);
 	settles++;
 	*pasted = paste_in_the_drop;
 	return DROPPED_BY_THE_DISPLAY;
@@ -135,11 +143,61 @@ static void desk_question_ends(void) { question_ended++; }
 
 static int desk_flush(void);
 
+/* What the display has typed, as a script: the kind and the key of each thing,
+   taken in order by the desk's typed_take; after the last the display has
+   nothing.  A key is pasted when its entry says so. */
+#define SCRIPT_MAX 70000
+static struct { int kind; int key; int pasted; } script[SCRIPT_MAX];
+static int script_n = 0, script_at = 0;
+static int typed_settles = 0;
+static char typed_settle_name[LOG_MAX];
+static int paste_back_log[SCRIPT_MAX / 8];
+static int paste_back_n = 0;
+static int keys_lost_said = 0;
+
+static void script_clear(void) { script_n = script_at = 0; }
+
+static void script_add(int kind, int key, int pasted)
+{
+	script[script_n].kind = kind;
+	script[script_n].key = key;
+	script[script_n].pasted = pasted;
+	script_n++;
+}
+
+static void desk_settle_typed(const char *what)
+{
+	typed_settles++;
+	snprintf(typed_settle_name, sizeof typed_settle_name, "%s", what);
+}
+
+static int desk_typed_take(WpeTypedKey *out)
+{
+	if (script_at >= script_n)
+		return WPE_TYPED_NONE;
+	out->key = script[script_at].key;
+	out->pasted = (unsigned char)script[script_at].pasted;
+	return script[script_at++].kind;
+}
+
+static int desk_paste_back(int state)
+{
+	if (paste_back_n < (int)(sizeof paste_back_log / sizeof paste_back_log[0]))
+		paste_back_log[paste_back_n++] = state;
+	return 0;
+}
+
+static void desk_say_keys_lost(int count) { keys_lost_said += count; }
+
+static int desk_fold_box_key(int raw) { return raw; }
+
 static const WpePaintDesk desk = {
 	desk_text_on_top, desk_read_key, desk_box_opens, desk_say_lost,
 	desk_take_key, desk_top_count, desk_settle_and_drop,
 	desk_paste_streaming, desk_question_begins, desk_question_ends,
-	NULL, NULL, desk_flush
+	NULL, NULL, desk_flush, NULL,
+	desk_settle_typed, desk_typed_take, desk_paste_back, desk_say_keys_lost,
+	desk_fold_box_key
 };
 
 /* ---- the paints: each appends its letter to the log ---- */
@@ -1083,6 +1141,248 @@ static void test_a_stray_under_a_box_a_callback_opened_is_counted_once(void)
 	wpe_paint_modal_leave();
 }
 
+/* ---- the keys a waiting box keeps (K1 to K6) ---- */
+
+static void drain_kept(void)
+{
+	WpeTypedKey k;
+
+	while (wpe_paint_keys_next(&k))
+		;
+}
+
+/* @scenario SC-ai-capture-wait-k1-owner */
+/* K1: what was typed before the box is kept in order, the box reads only
+   later keys, what the display drops at the close is the box's, and the kept
+   keys come back once, in order, with what they carried. */
+static void test_k1_a_hold_keeps_what_was_typed_and_gives_it_back_in_order(void)
+{
+	WpeTypedKey k;
+	int n;
+
+	reset();
+	script_clear();
+	script_add(WPE_TYPED_KEY, 'a', 0);
+	script_add(WPE_TYPED_KEY, 'b', 1);
+	script_add(WPE_TYPED_OTHER, 0, 0);       /* a wheel step: not kept, and the take goes on */
+	script_add(WPE_TYPED_KEY, 'c', 0);
+	script_add(WPE_TYPED_RESIZED, 0, 0);
+	typed_settles = 0;
+	wpe_paint_modal_enter("the waiting box");
+	wpe_paint_keys_hold("hooks-wait");
+	chk("the hold let the display settle once", typed_settles, 1);
+	chk_str("the hold named itself to the display", typed_settle_name, "hooks-wait");
+	chk("three keys and the resize are kept", wpe_paint_keys_kept(), 4);
+	chk("nothing is readable between hold and release", wpe_paint_keys_next(&k), 0);
+	script_clear();
+	script_add(WPE_TYPED_KEY, 'z', 0);
+	chk("the box reads only what came after the hold", wpe_paint_keys_wait_key(), 'z');
+	script_add(WPE_TYPED_KEY, 27, 0);
+	chk("the box reads Esc", wpe_paint_keys_wait_key(), 27);
+	chk("and still nothing is readable", wpe_paint_keys_next(&k), 0);
+	probe_readable_in_drop = 1;
+	readable_in_drop = -1;
+	n = wpe_paint_keys_release("hooks-wait");   /* the box is still up here, so a probe is not "left open" */
+	probe_readable_in_drop = 0;
+	wpe_paint_modal_leave();
+	chk("the release says what the display dropped", n, DROPPED_BY_THE_DISPLAY);
+	chk("no kept key was readable while the display dropped", readable_in_drop, 0);
+	chk("the resize comes back first", wpe_paint_keys_next(&k) && k.key == WPE_RESIZE, 1);
+	chk("then a", wpe_paint_keys_next(&k) && k.key == 'a' && !k.pasted, 1);
+	chk("then b, still pasted", wpe_paint_keys_next(&k) && k.key == 'b' && k.pasted, 1);
+	chk("then c", wpe_paint_keys_next(&k) && k.key == 'c', 1);
+	chk("and no more, nothing twice", wpe_paint_keys_next(&k), 0);
+	chk("nothing is kept now", wpe_paint_keys_kept(), 0);
+}
+
+/* K1: a second hold before the release keeps in front of nothing new and the
+   last release gives back. */
+static void test_k1_holds_nest_by_a_count(void)
+{
+	WpeTypedKey k;
+
+	reset();
+	script_clear();
+	script_add(WPE_TYPED_KEY, 'a', 0);
+	wpe_paint_modal_enter("outer");
+	wpe_paint_keys_hold("outer");
+	script_clear();
+	script_add(WPE_TYPED_KEY, 'b', 0);
+	wpe_paint_keys_hold("inner");
+	wpe_paint_keys_release("inner");
+	chk("the inner release gives nothing back", wpe_paint_keys_next(&k), 0);
+	wpe_paint_modal_leave();
+	wpe_paint_keys_release("outer");
+	chk("the outer release gives back the older key first", wpe_paint_keys_next(&k) && k.key == 'a', 1);
+	chk("then the one kept by the inner hold", wpe_paint_keys_next(&k) && k.key == 'b', 1);
+	drain_kept();
+}
+
+/* Esc always means stop: an Esc typed before the box is not kept, the box's first
+   turn reads it, and the keys around it keep their order. */
+static void test_k2_an_esc_typed_before_the_box_stops_the_wait_and_is_not_kept(void)
+{
+	WpeTypedKey k;
+
+	reset();
+	script_clear();
+	script_add(WPE_TYPED_KEY, 'a', 0);
+	script_add(WPE_TYPED_KEY, ESC_TYPED, 0);
+	script_add(WPE_TYPED_KEY, 'b', 0);
+	script_add(WPE_TYPED_KEY, ESC_TYPED, 1);      /* a pasted byte is text, not the key */
+	wpe_paint_modal_enter("the waiting box");
+	wpe_paint_keys_hold("esc");
+	chk("the Esc is not kept: a, b and the pasted byte are", wpe_paint_keys_kept(), 3);
+	chk("the box's first turn reads the Esc", wpe_paint_keys_wait_key(), ESC_TYPED);
+	chk("and only once", wpe_paint_keys_wait_key(), 0);
+	wpe_paint_keys_release("esc");
+	wpe_paint_modal_leave();
+	chk("a is given back", wpe_paint_keys_next(&k) && k.key == 'a', 1);
+	chk("then b: the Esc is not passed on", wpe_paint_keys_next(&k) && k.key == 'b', 1);
+	chk("then the pasted byte", wpe_paint_keys_next(&k) && k.key == ESC_TYPED && k.pasted, 1);
+	chk("and no Esc after", wpe_paint_keys_next(&k), 0);
+}
+
+/* An Esc a hold took out stops that wait only: a release with no turn in between
+   clears it, so the next box's first turn does not read a stale stop. */
+static void test_k2_the_release_clears_an_esc_nobody_read(void)
+{
+	reset();
+	script_clear();
+	script_add(WPE_TYPED_KEY, ESC_TYPED, 0);
+	wpe_paint_modal_enter("the waiting box");
+	wpe_paint_keys_hold("first");
+	wpe_paint_keys_release("first");             /* no turn read the Esc */
+	script_clear();
+	script_add(WPE_TYPED_KEY, 'a', 0);
+	wpe_paint_keys_hold("second");
+	chk("the next box does not read the old Esc", wpe_paint_keys_wait_key(), 0);
+	wpe_paint_keys_release("second");
+	wpe_paint_modal_leave();
+	drain_kept();
+}
+
+/* K6: asked with no box and no wait up, the keys are never stranded. */
+static void test_k6_a_hold_left_open_is_released_and_traced(void)
+{
+	WpeTypedKey k;
+
+	reset();
+	script_clear();
+	script_add(WPE_TYPED_KEY, 'q', 0);
+	unlink(TRACE_FILE);
+	setenv("XWPE_UI_TRACE", TRACE_FILE, 1);
+	wpe_paint_keys_hold("left");
+	chk("a key is asked for with no box up: given", wpe_paint_keys_next(&k) && k.key == 'q', 1);
+	chk("the trace says the hold was left open", trace_has("keys hold left open"), 1);
+	unsetenv("XWPE_UI_TRACE");
+	unlink(TRACE_FILE);
+}
+
+/* K5: the ceiling.  The newest is refused and counted, every older key is given
+   back, and the status row hears it once at the release. */
+static void test_k5_past_the_ceiling_the_newest_is_refused_and_said_once(void)
+{
+	WpeTypedKey k;
+	int i, got = 0, in_order = 1;
+
+	reset();
+	script_clear();
+	for (i = 0; i < WPE_PAINT_KEPT_MAX + 5; i++)
+		script_add(WPE_TYPED_KEY, 'a' + (i % 26), 0);
+	keys_lost_said = 0;
+	wpe_paint_modal_enter("the waiting box");
+	wpe_paint_keys_hold("ceiling");
+	chk("no more than the ceiling is kept", wpe_paint_keys_kept(), WPE_PAINT_KEPT_MAX);
+	script_clear();
+	wpe_paint_modal_leave();
+	wpe_paint_keys_release("ceiling");
+	chk("the status row heard of the five refused, once", keys_lost_said, 5);
+	while (wpe_paint_keys_next(&k)) {
+		if (k.key != 'a' + (got % 26))
+			in_order = 0;
+		got++;
+	}
+	chk("every older key is given back", got, WPE_PAINT_KEPT_MAX);
+	chk("in the order typed", in_order, 1);
+}
+
+/* R2-1: a paste kept ends where it is given back, as an entry of its own. */
+static void test_r2_1_a_kept_paste_keeps_its_end(void)
+{
+	WpeTypedKey k;
+
+	reset();
+	script_clear();
+	script_add(WPE_TYPED_KEY, 'x', 1);
+	script_add(WPE_TYPED_PASTE_END, 0, 0);
+	script_add(WPE_TYPED_KEY, 'y', 0);
+	wpe_paint_modal_enter("the waiting box");
+	wpe_paint_keys_hold("paste");
+	wpe_paint_modal_leave();
+	wpe_paint_keys_release("paste");
+	chk("the pasted key", wpe_paint_keys_next(&k) && k.key == 'x' && k.pasted && !k.paste_end, 1);
+	chk("then the paste's end, in its place", wpe_paint_keys_next(&k) && k.paste_end, 1);
+	chk("then the key typed after it", wpe_paint_keys_next(&k) && k.key == 'y' && !k.pasted, 1);
+	chk("and nothing more", wpe_paint_keys_next(&k), 0);
+}
+
+/* A paste that still streams when the box opens goes on being the paste's: what
+   arrives of it while the box is up is kept, not the box's. */
+static void test_a_paste_that_streams_into_the_box_stays_whole(void)
+{
+	WpeTypedKey k;
+
+	reset();
+	script_clear();
+	script_add(WPE_TYPED_KEY, 'a', 1);       /* the hold ends inside a paste */
+	wpe_paint_modal_enter("the waiting box");
+	wpe_paint_keys_hold("paste");
+	script_clear();
+	script_add(WPE_TYPED_KEY, 'b', 1);
+	script_add(WPE_TYPED_PASTE_END, 0, 0);
+	script_add(WPE_TYPED_KEY, 'z', 0);
+	chk("the rest of the paste is not the box's", wpe_paint_keys_wait_key(), 'z');
+	wpe_paint_modal_leave();
+	wpe_paint_keys_release("paste");
+	chk("a", wpe_paint_keys_next(&k) && k.key == 'a', 1);
+	chk("b joined it", wpe_paint_keys_next(&k) && k.key == 'b' && k.pasted, 1);
+	chk("the end follows", wpe_paint_keys_next(&k) && k.paste_end, 1);
+	chk("and nothing else", wpe_paint_keys_next(&k), 0);
+}
+
+/* K4: a question drops what was kept for the next reader, says how many, and a
+   resize that was kept stays; a series keeps them. */
+static void test_k4_a_question_drops_released_keys_as_type_ahead(void)
+{
+	WpeAsk ask = WPE_ASK("review");
+	WpeAsk series = WPE_ASK_SERIES("series");
+	WpeTypedKey k;
+	int dropped;
+
+	reset();
+	script_clear();
+	script_add(WPE_TYPED_KEY, 'a', 1);
+	script_add(WPE_TYPED_KEY, 'b', 0);
+	script_add(WPE_TYPED_RESIZED, 0, 0);
+	script_add(WPE_TYPED_PASTE_END, 0, 0);
+	wpe_paint_modal_enter("the waiting box");
+	wpe_paint_keys_hold("k4");
+	wpe_paint_modal_leave();
+	wpe_paint_keys_release("k4");
+	wpe_paint_ask_settle(&series);
+	chk("a series keeps what was kept", wpe_paint_keys_kept(), 4);
+	paste_back_n = 0;
+	dropped = wpe_paint_ask_settle(&ask);
+	chk("the question dropped the display's three and the two kept", dropped, DROPPED_BY_THE_DISPLAY + 2);
+	chk("it saw the paste", wpe_paint_ask_pasted(&ask), 1);
+	chk("the resize stays for the next read", wpe_paint_keys_kept(), 1);
+	chk("and it is first", wpe_paint_keys_next(&k) && k.key == WPE_RESIZE, 1);
+	chk("the paste's end ran and the readers' flag went back to the decoder's",
+	    paste_back_n >= 2 && paste_back_log[paste_back_n - 2] == WPE_PASTE_BACK_END
+	    && paste_back_log[paste_back_n - 1] == WPE_PASTE_BACK_DECODER, 1);
+}
+
 int main(void)
 {
 	test_nothing_is_idle_before_the_desk_is_known();
@@ -1131,6 +1431,15 @@ int main(void)
 	test_a_callback_that_writes_a_cell_under_a_box_is_a_stray();
 	test_the_callback_that_opened_the_box_is_not_a_stray();
 	test_a_stray_under_a_box_a_callback_opened_is_counted_once();
+	test_k1_a_hold_keeps_what_was_typed_and_gives_it_back_in_order();
+	test_k1_holds_nest_by_a_count();
+	test_k2_an_esc_typed_before_the_box_stops_the_wait_and_is_not_kept();
+	test_k2_the_release_clears_an_esc_nobody_read();
+	test_k6_a_hold_left_open_is_released_and_traced();
+	test_k5_past_the_ceiling_the_newest_is_refused_and_said_once();
+	test_r2_1_a_kept_paste_keeps_its_end();
+	test_a_paste_that_streams_into_the_box_stays_whole();
+	test_k4_a_question_drops_released_keys_as_type_ahead();
 	if (fails) {
 		printf("test_paint: %d failure(s)\n", fails);
 		return 1;

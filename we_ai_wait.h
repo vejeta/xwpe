@@ -31,6 +31,7 @@ typedef struct {
  const char *words;    /* the body's words, before the seconds: "your hooks are running" */
  const char *keys;     /* the key row on the border */
  const char *trace;    /* the prefix of the trace lines: "changeset hooks" */
+ const char *hold;     /* the name of the box's hold of the keys typed before it; a test's XWPE_UI_HOLD names it: "hooks-wait" */
 } WpeAiWaitWords;
 
 /** One command the editor waits for.  Prepare it with wpe_ai_wait_run_init, start the command with

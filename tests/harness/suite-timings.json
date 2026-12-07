@@ -666,7 +666,7 @@
 "tests/test_ai_contain_d185_hooks_more.py::test_h_a_closed_terminal_input_does_not_spin": [19.551, ""],
 "tests/test_ai_contain_d185_hooks_more.py::test_h_a_resize_during_the_hooks_lays_the_box_out_again": [27.105, ""],
 "tests/test_ai_contain_d185_hooks_more.py::test_h_an_esc_already_queued_stops_the_hooks_within_two_seconds": [22.393, ""],
-"tests/test_ai_contain_d185_hooks_more.py::test_h_an_esc_typed_before_the_box_does_not_stop_the_hooks": [21.3, ""],
+"tests/test_ai_contain_d185_hooks_more.py::test_h_an_esc_typed_before_the_box_stops_the_hooks": [21.3, ""],
 "tests/test_ai_contain_d185_hooks_more.py::test_h_esc_then_the_room_is_gone_after_the_run_ended": [22.612, ""],
 "tests/test_ai_contain_d185_hooks_more.py::test_h_hooks_have_no_network_with_the_web_on": [22.666, ""],
 "tests/test_ai_contain_d185_hooks_more.py::test_h_sigterm_during_the_hooks_leaves_nothing": [24.006, ""],

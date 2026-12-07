@@ -2462,6 +2462,7 @@ EXTRA_DIST = \
   tests/eval/selfcheck.py \
   tests/gui_owner.py \
   tests/harness/ai-agent-tools-and-policy/manifest.json \
+  tests/harness/ai-capture-wait/manifest.json \
   tests/harness/ai-chat-pane/manifest.json \
   tests/harness/ai-contain/manifest.json \
   tests/harness/ai-edit-and-patch/manifest.json \
@@ -2542,6 +2543,7 @@ EXTRA_DIST = \
   tests/test_ai_bottombar_click.py \
   tests/test_ai_cancel.py \
   tests/test_ai_capabilities_prompt.py \
+  tests/test_ai_capture_keys.py \
   tests/test_ai_changeset_bounds.py \
   tests/test_ai_changeset_own_places.py \
   tests/test_ai_changeset_gitfacts.py \
@@ -2853,6 +2855,7 @@ EXTRA_DIST = \
   tests/test_xdg.py \
   tests/wayland/test_ai_agent_write.py \
   tests/wayland/test_ai_approval_in_view.py \
+  tests/wayland/test_ai_capture_keys.py \
   tests/wayland/test_ai_contain_apply_unsaved.py \
   tests/wayland/test_ai_contain_box_view.py \
   tests/wayland/test_ai_contain_d185_commit_fixes.py \
@@ -2930,6 +2933,7 @@ EXTRA_DIST = \
   tests/x11/fontconfig-empty.conf \
   tests/x11/test_ai_agent_write.py \
   tests/x11/test_ai_approval_in_view.py \
+  tests/x11/test_ai_capture_keys.py \
   tests/x11/test_ai_contain_apply_unsaved.py \
   tests/x11/test_ai_contain_box_view.py \
   tests/x11/test_ai_contain_d185_commit_fixes.py \

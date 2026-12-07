@@ -70,3 +70,12 @@ wraps|e_opt_run_button|reads one key for the focused button and routes it; the e
 # and the other any-key boxes) and every message box the dialog engine runs
 # (close, save, overwrite, quit debugging) read their answer through the
 # owner, so no line names them.
+
+# ---- boxes the user waits in ----------------------------------------------------------
+# A waiting box keeps what was typed before it (wpe_paint_keys_hold) and gives
+# it back after it closes (wpe_paint_keys_release); the keys typed while it is
+# up are its own (wpe_paint_keys_wait_key).  It holds no WpeAsk and settles
+# nothing: a function that calls one of the owner's three calls is listed here.
+waits|ai_wait_open|the assistant's waiting box is drawn: what was typed before it is kept
+waits|ai_wait_keys|the box reads Esc and drops every other key it is given
+waits|wpe_ai_wait_run|the box is closed and the keys typed before it are given back

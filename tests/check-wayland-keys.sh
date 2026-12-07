@@ -298,7 +298,7 @@ static void f(void) { }' none || blind=1
 canary we_wayland.c 'static void kbd_key(void) { wpe_wlkeys_add(1, 0); }
 static void wl_repeat_fire(int fd, void *data) { wpe_wlkeys_add(2, 0); }
 static int e_w_getch(void) { return wpe_wlkeys_next(0); }
-static int e_w_take_next(void) { return wpe_wlkeys_next(0); }
+static int e_w_take_next(int *key) { return wpe_wlkeys_next(key); }
 static int wl_key_take(int w) { return wpe_wlkeys_take(is_it, &w); }' none || blind=1
 canary c.c 'void f(void) { /* key_head wlkeys_grow wpe_wlkeys_add(1, 0) */ }' none || blind=1
 canary c.c 'void f(void) { trace("key_head wlkeys_grow wpe_wlkeys_next"); }' none || blind=1

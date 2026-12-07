@@ -52,6 +52,7 @@ root|e_p_message_now|the replay of wpe_pmsg_say: the owner runs it when nothing 
 # ---- the test dump's readers of keys ----------------------------------------------
 root|dump_getch|the display's key reader of the test dump
 root|dump_take_key|the display's key look of the test dump
+root|dump_typed_take|the display's take of one thing typed, for a waiting box, of the test dump
 
 # ---- sites a callback reaches ------------------------------------------------------
 # The first run of --list, by file.  The pass is the one that moves the site onto

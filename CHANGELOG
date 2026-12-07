@@ -20,6 +20,15 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* What you type before the assistant's box that waits for your commit hooks
+  is no longer thrown away.  Keys typed with the Enter of the commit message,
+  before the box was drawn, are kept and read by the editor's next reader once
+  the box has closed, in the order typed (a character, a click's place and
+  pasted text stay what they were).  An Esc typed before the box stops the
+  hooks, as an Esc in the box does, and is not passed on.  A key typed while
+  the box is up is ignored and never arrives.  A question that follows the
+  box drops the kept keys as it drops any type-ahead, and
+  says so.  The same on the terminal, X11 and Wayland.
 * The editor now ends when it is asked to (SIGTERM, SIGHUP, the terminal
   going away) while a mouse button is held down.  A click on a scrollbar
   track, on a dialog, on a list or on a window frame used to wait for the
