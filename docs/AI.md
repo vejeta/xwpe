@@ -753,10 +753,11 @@ project that leads out counts as outside) and judges where a path really lands:
   other keys are ignored, and they are stopped after the tool limit or 600 s,
   whichever is longer (`AIToolTimeout` sets more). An Esc typed before the box
   was shown (with the Enter of the commit message) stops them too and is not
-  passed on. The other keys typed before the box are not thrown away: they are
-  kept, and the editor's next reader gets them, in the order you typed them,
-  once the box is closed (a question that follows drops them, as it drops any
-  type-ahead, and says so). What they print is kept in
+  passed on; Esc stops them even when the box itself could not be drawn. The
+  other keys typed before the box are not thrown away: they are kept, and the
+  editor's next reader gets them, in the order you typed them, once the box is
+  closed (a question that follows drops them, as it drops any type-ahead, and
+  says so). What they print is kept in
   memory, the last 256 KiB, and shown as its last lines. When hooks accept
   after changing files (a formatter such as lint-staged), the review shows the
   diff, made from the bytes themselves, and asks: `a` applies the changes to

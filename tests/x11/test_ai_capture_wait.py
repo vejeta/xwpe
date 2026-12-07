@@ -1,0 +1,216 @@
+"""The assistant's own git waits under X11/Xft: the box's quiet second, Esc, kept keys, the commit's end.
+
+The terminal rows are in tests/test_ai_capture_wait.py; these are their twins for the graphical editor, and
+the same module runs under the native Wayland backend through tests/wayland/test_ai_capture_wait.py.  The
+stand-in git (a git that waits while the row holds it) is the terminal file's own class, loaded from there.
+
+A graphical row cannot read the screen, so what the terminal rows read from the box's words is read here from
+the editor's traces: "changeset round wait open" is written when the box is on the screen (and not before its
+quiet second), "changeset round wait ignored=N" when it closes, and the owner's "keys hold" / "keys release"
+lines say what was kept.  The editor's own trace files, the stand-in and the state folder sit beside the row's
+folder, which is the editor's workspace: a file the editor wrote inside it would be seen by the review as a
+change of the run.
+
+Declared terminal-only, with the reason: the box's words ("reading the changes", "Esc is held") and its
+re-layout on a resize are read from the screen; a graphical row would need a pixel search for them.  The
+wait's opening and closing are proved here by the trace lines the same code writes when it draws and removes
+the box.  Self-skips if the graphical harness or --enable-ai is missing.
+"""
+import importlib.util
+import os
+import pathlib
+import subprocess
+
+import pytest
+from conftest import wait_for
+import gui_owner
+from test_ai_contain_git_escapes import SEED
+
+_TESTS_DIR = pathlib.Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("terminal_capture_wait", str(_TESTS_DIR / "test_ai_capture_wait.py"))
+terminal = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(terminal)
+
+IDENT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+WAIT_S = 60
+GONE_S = 6
+STOP_QUIET_S = 1.5              # how long a key that must change nothing is given to do it
+LATE_MS = 4000                  # the run's last turn comes this late, so git can be held before the review
+RUN_EDIT = terminal.RUN_EDIT
+PID = terminal.PID
+APPROVED = terminal.APPROVED
+ROUND_OPEN = "changeset round wait open"
+ROUND_CLOSED = "changeset round wait ignored="
+FINISH_OPEN = "changeset finish wait open"
+FINISH_CLOSED = "changeset finish wait ignored="
+
+
+class Rig:
+    """What a row needs from its own folder before the editor starts: the stand-in git, the traces and the
+    state folder beside the workspace.  The fixture calls it with the row's folder (XWPE_TEST_ENV_FOR)."""
+
+    def __init__(self, late):
+        self.late = late
+        self.standin = None
+        self.ai_path = None
+        self.ui_path = None
+
+    def __call__(self, tmp_path):
+        self.standin = terminal.Standin(tmp_path)
+        beside = tmp_path.parent / tmp_path.name
+        self.ai_path = beside.with_name(tmp_path.name + ".ai.trace")
+        self.ui_path = beside.with_name(tmp_path.name + ".ui.trace")
+        reply = "@@TURN@@".join(["TOOL run_command %s" % RUN_EDIT, "DONE ran it"])
+        env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": reply,
+               "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(self.ai_path), "XWPE_UI_TRACE": str(self.ui_path),
+               "XDG_STATE_HOME": str(beside.with_name(tmp_path.name + ".state"))}
+        if self.late:
+            env.update(gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", LATE_MS))
+        env.update(IDENT)
+        env.update(self.standin.env())
+        return env
+
+    def ai(self):
+        return self.ai_path.read_text() if self.ai_path.exists() else ""
+
+    def ui_lines(self, needle):
+        text = self.ui_path.read_text() if self.ui_path.exists() else ""
+        return [line for line in text.splitlines() if needle in line]
+
+    def starts(self):
+        return [line.split("=", 1)[1].strip() for line in self.ai().splitlines() if line.startswith(PID)]
+
+
+def _rig_of(request):
+    return request.node.callspec.params["xwpe"]["XWPE_TEST_ENV_FOR"]
+
+
+def _param(late):
+    return {"XWPE_TEST_ENV_FOR": Rig(late), "XWPE_TEST_SOURCE": SEED}
+
+
+def _host(folder, *args):
+    """Run the user's git on the host in @folder as the row's author, with its own home."""
+    env = dict(os.environ)
+    env.update(IDENT)
+    env["HOME"] = str(folder.parent / "hosthome")
+    env.pop("GIT_DIR", None)
+    return subprocess.run(["git", "-C", str(folder), *args], env=env, check=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
+
+
+def _seed_repo(xwpe):
+    """The row's folder as a repository with t.c committed; the files the harness keeps there are not added."""
+    folder = pathlib.Path(os.path.dirname(xwpe.srcfile))
+    (folder.parent / "hosthome").mkdir(exist_ok=True)
+    _host(folder, "init", "-q")
+    _host(folder, "add", "t.c")
+    _host(folder, "commit", "-q", "-m", "seed")
+    return folder
+
+
+def _launch(xwpe):
+    """Ask the assistant for the run."""
+    xwpe.key("alt+g")
+    xwpe.key("g", delay=0.6)
+    xwpe.type("run it")
+    xwpe.key("Return", delay=0.8)
+
+
+def _round_held(xwpe, rig):
+    """The run's command is done and the review round's first git is held; returns how many starts came before."""
+    _seed_repo(xwpe)
+    _launch(xwpe)
+    wait_for(lambda: APPROVED in rig.ai(), "the run's command to start", WAIT_S)
+    checkpoint = len(rig.starts())          # the checkpoint's gits are over; the next start is the command
+    wait_for(lambda: len(rig.starts()) > checkpoint, "the run's command to be started", WAIT_S)
+    before = len(rig.starts())              # the command is not a git: the next start is the round's
+    rig.standin.hold()
+    wait_for(lambda: len(rig.starts()) > before, "the round's first git", WAIT_S)
+    return before
+
+
+def _release_and_settle(xwpe, rig):
+    """Let git go and wait for the review's question to be asking for keys."""
+    rig.standin.release()
+    wait_for(lambda: gui_owner.REVIEW_SETTLED in rig.ai(), "the review, with its question asked", WAIT_S)
+
+
+def _close_review(xwpe, rig):
+    xwpe.key("a", delay=0.8)
+
+
+# @scenario SC-ai-capture-wait-3-x11
+@pytest.mark.parametrize("xwpe", [_param(late=True)], indirect=True)
+def test_the_box_waits_for_its_quiet_second_and_nothing_is_held_before_it_under_x11(xwpe, request):
+    """The round's first git is held: the box opens only after the quiet second.  The editor's "wait open" line
+    says how long after the level began the box opened (`after=` in ms), so the row holds under any load: load
+    only makes it larger, and a quiet time of 0 makes it about 0.  Once it is open the owner holds the keys."""
+    rig = _rig_of(request)
+    _round_held(xwpe, rig)
+    wait_for(lambda: terminal._open_after_ms(rig.ai()) is not None, "the box to open", WAIT_S)
+    after = terminal._open_after_ms(rig.ai())
+    assert after >= terminal.QUIET_MS, "the box opened %d ms after the level began, before the quiet second:\n%s" % (after, rig.ai()[-600:])
+    wait_for(lambda: rig.ui_lines("keys hold round-wait"), "the box's hold", WAIT_S)
+    _release_and_settle(xwpe, rig)
+    _close_review(xwpe, rig)
+
+
+# @scenario SC-ai-capture-wait-7-x11
+@pytest.mark.parametrize("xwpe", [_param(late=True)], indirect=True)
+def test_esc_in_a_review_rounds_wait_stops_the_round_under_x11(xwpe, request):
+    """The review's first git is held: once the box is open one Esc stops the round (the held git ends,
+    the box closes) and not one more git is started."""
+    rig = _rig_of(request)
+    before = _round_held(xwpe, rig)
+    held_pid = int(rig.starts()[before])
+    wait_for(lambda: ROUND_OPEN in rig.ai(), "the round's box", WAIT_S)
+    xwpe.key("Escape", delay=0.8)
+    wait_for(lambda: gui_owner.process_gone(held_pid), "the held git to be stopped", GONE_S)
+    wait_for(lambda: ROUND_CLOSED in rig.ai(), "the box to close", GONE_S)
+    assert len(rig.starts()) == before + 1, "git was started after Esc:\n" + rig.ai()[-600:]
+    rig.standin.release()
+
+
+# @scenario SC-ai-capture-wait-3w-x11
+@pytest.mark.parametrize("xwpe", [_param(late=True)], indirect=True)
+def test_keys_typed_before_a_rounds_box_are_kept_and_one_typed_while_it_is_up_is_not_under_x11(xwpe, request):
+    """abc typed while the round waits in its quiet second are held when the box opens and given back after
+    it: the review's question drops them as type-ahead and counts exactly three (x, typed while the box was
+    up, never arrives).  The round is not stopped."""
+    rig = _rig_of(request)
+    _round_held(xwpe, rig)
+    xwpe.type("abc", delay=0.0)
+    wait_for(lambda: ROUND_OPEN in rig.ai(), "the round's box", WAIT_S)
+    xwpe.key("x", delay=0.6)
+    _release_and_settle(xwpe, rig)
+    _close_review(xwpe, rig)
+    holds = rig.ui_lines("keys hold round-wait")
+    assert holds and "kept=3 refused=0 stop=0" in holds[0], rig.ui_lines("keys")
+    assert any("dropped=0 back=3" in line for line in rig.ui_lines("keys release round-wait")), rig.ui_lines("keys")
+    assert "changeset round wait ignored=1" in rig.ai(), "x was not counted as ignored"
+    assert any(line.startswith("ask review dropped=3") for line in rig.ui_lines("ask review")), rig.ui_lines("ask")
+
+
+# @scenario SC-ai-capture-wait-9-x11
+@pytest.mark.parametrize("xwpe", [_param(late=False)], indirect=True)
+def test_esc_does_not_cut_the_end_of_a_commit_under_x11(xwpe, request):
+    """The commit line is held at its commit-tree: the commit's box is open, Esc changes nothing (the box is
+    still open and the commit not ended), and once git is let go the commit is whole."""
+    rig = _rig_of(request)
+    folder = _seed_repo(xwpe)
+    before = _host(folder, "rev-parse", "HEAD").strip()
+    _launch(xwpe)
+    wait_for(lambda: gui_owner.REVIEW_SETTLED in rig.ai(), "the review, with its question asked", WAIT_S)
+    rig.standin.hold("commit-tree")
+    xwpe.key("c", delay=1.2)
+    xwpe.type("msg")
+    xwpe.key("Return", delay=0.5)
+    wait_for(lambda: FINISH_OPEN in rig.ai(), "the commit's box", WAIT_S)
+    xwpe.key("Escape", delay=STOP_QUIET_S)
+    assert FINISH_CLOSED not in rig.ai(), "Esc cut the commit's end:\n" + rig.ai()[-600:]
+    assert "changeset commit end" not in rig.ai(), rig.ai()[-600:]
+    rig.standin.release()
+    wait_for(lambda: "changeset commit end" in rig.ai(), "the end of the commit", WAIT_S)
+    xwpe.key("a", delay=0.8)
+    assert _host(folder, "rev-parse", "HEAD").strip() != before, "the commit was not made:\n" + rig.ai()[-600:]

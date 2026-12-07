@@ -12967,6 +12967,7 @@ static void e_d_start_answered(void)
   e_d_start_continue();
   return;
  }
+ wpe_ui_trace("debug start answered while the screen is held");
  e_d_start_heartbeat_stop();
  e_d_start.held = 1;
  e_d_start_deliver_later();
@@ -13707,6 +13708,7 @@ static void e_d_dap_start_close_messages(ECNT *cn)
  if (!e_d_start.opened_messages || !mf || !e_d_messages_empty(e_window_text(mf)))
   return;
  e_d_start.opened_messages = 0;
+ wpe_ui_trace("debug start closed its empty Messages window");
  e_window_close(mf);
  if (top == mf)
   return;

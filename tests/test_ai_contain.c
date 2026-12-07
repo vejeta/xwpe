@@ -3471,6 +3471,276 @@ static void test_a_check_that_did_not_finish_keeps_its_record_for_the_next_edito
 	wpe_contain_state_set(again);
 }
 
+/** watch_records - How many records of a command's check are in the state folder's watch folder. */
+static int watch_records(void)
+{
+	char dir[PATH_MAX];
+	struct dirent *e;
+	int n = 0;
+	DIR *d;
+
+	snprintf(dir, sizeof dir, "%s/state/ai-watch", root);
+	d = opendir(dir);
+	if (!d)
+		return 0;
+	while ((e = readdir(d)) != NULL)
+		if (strncmp(e->d_name, "j-", 2) == 0)
+			n++;
+	closedir(d);
+	return n;
+}
+
+/** watch_records_remove - Take the kept records of commands' checks away, each by its exact path. */
+static void watch_records_remove(void)
+{
+	char dir[PATH_MAX], path[PATH_MAX];
+	struct dirent *e;
+	DIR *d;
+
+	snprintf(dir, sizeof dir, "%s/state/ai-watch", root);
+	d = opendir(dir);
+	if (!d)
+		return;
+	while ((e = readdir(d)) != NULL) {
+		if (strncmp(e->d_name, "j-", 2) != 0)
+			continue;
+		test_path_join(path, sizeof path, dir, e->d_name);
+		unlink(path);
+	}
+	closedir(d);
+}
+
+/** a_command_ends_with_its_look - Start a command of profile @p in @ws, wait for its end (look included) and read it. */
+static void a_command_ends_with_its_look(const WpeContainProfile *p, const char *script, const char *ws)
+{
+	WpeChildSpec spec;
+	char *argv[4], out[OUT_MAX];
+	Run r;
+
+	memset(&r, 0, sizeof r);
+	spec_sh(&spec, argv, script, ws);
+	chk("a command of the assistant starts", wpe_contain_start(p, &spec, &r.c, on_ended, &r), 0);
+	wait_for_end(&r, "the command and the look after it");
+	read_all(&r, out, sizeof out);
+}
+
+/* @scenario SC-ai-capture-wait-kept-record-after */
+static void test_a_look_after_a_command_that_did_not_finish_keeps_its_record_and_says_so(void)
+{
+	char *notes;
+	int answer;
+	static const int unfinished[] = { WPE_CONTAIN_LOOK_LATE, WPE_CONTAIN_LOOK_STOPPED };
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(hook_ws, sizeof hook_ws, "%s/ws", root);
+	watch_records_remove();
+	for (answer = 0; answer < 2; answer++) {
+		look_waiter_on(unfinished[answer], 0);
+		free(wpe_contain_notes_take());
+		a_command_ends_with_its_look(&wpe_contain_tool, "echo kept", hook_ws);
+		chk("a look that ran out of time or was stopped keeps the command's record", watch_records(), 1);
+		notes = wpe_contain_notes_take();
+		chk_true("and says the check runs when the editor next starts",
+		         notes != NULL && strstr(notes, "did not finish; it runs when the editor next starts") != NULL);
+		free(notes);
+		watch_records_remove();
+	}
+	look_waiter_on(WPE_CONTAIN_LOOK_WHOLE, 0);
+	a_command_ends_with_its_look(&wpe_contain_tool, "echo whole", hook_ws);
+	chk("a look that finished leaves no record", watch_records(), 0);
+	look_waiter_off();
+	free(wpe_contain_notes_take());
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
+/* ---- a look that asks the editor's git: what may start while it waits ------------------------------- */
+
+#define MARKS_ENTRY_LEN 6                              /* "H a.c" and its NUL */
+#define MARKS_END_LISTING 2                            /* the second listing is the end's: the command set a mark */
+static const char marks_plain[MARKS_ENTRY_LEN] = { 'H', ' ', 'a', '.', 'c', '\0' };
+static const char marks_set[MARKS_ENTRY_LEN]   = { 'h', ' ', 'a', '.', 'c', '\0' };
+static char marks_ws[PATH_MAX];                        /* a workspace whose index the watch cannot read itself */
+static int marks_lists, marks_clears, marks_in_runner;
+static void (*marks_runner_extra)(int op);             /* what a row does inside the editor's git question */
+static int marks_start_made, marks_start_rc, marks_start_errno;
+static Run marks_started;
+
+/** marks_runner - The editor's git as a row makes it: lists the index (a mark appears at the end), clears it. */
+static int marks_runner(int op, const char *gitdir, const char *paths, size_t len, char **out, size_t *outlen)
+{
+	(void)gitdir;
+	(void)paths;
+	(void)len;
+	if (!marks_in_runner && marks_runner_extra) {
+		marks_in_runner = 1;
+		marks_runner_extra(op);
+		marks_in_runner = 0;
+	}
+	if (op == WPE_GITINDEX_CLEAR) {
+		marks_clears++;
+		return 0;
+	}
+	marks_lists++;
+	*out = malloc(MARKS_ENTRY_LEN);
+	if (!*out)
+		return -1;
+	memcpy(*out, marks_lists == MARKS_END_LISTING ? marks_set : marks_plain, MARKS_ENTRY_LEN);
+	*outlen = MARKS_ENTRY_LEN;
+	return 0;
+}
+
+/** marks_workspace_make - A workspace whose index is no index the watch can read, so its look asks the editor's git. */
+static void marks_workspace_make(void)
+{
+	char p[PATH_MAX];
+	struct stat sb;
+
+	snprintf(marks_ws, sizeof marks_ws, "%s/wsg", root);
+	if (lstat(marks_ws, &sb) == 0)
+		return;                                          /* made by an earlier row of this group */
+	mk_dir(marks_ws);
+	snprintf(p, sizeof p, "%s/.git", marks_ws);          mk_dir(p);
+	snprintf(p, sizeof p, "%s/.git/HEAD", marks_ws);     mk_file(p, "ref: refs/heads/main\n");
+	snprintf(p, sizeof p, "%s/.git/objects", marks_ws);  mk_dir(p);
+	snprintf(p, sizeof p, "%s/.git/refs", marks_ws);     mk_dir(p);
+	snprintf(p, sizeof p, "%s/.git/index", marks_ws);    mk_file(p, "not an index the watch can walk\n");
+}
+
+/** marks_try_a_tool_start - A callback of the loop starts a command of the assistant, as one may while a look waits. */
+static void marks_try_a_tool_start(void)
+{
+	WpeChildSpec spec;
+	char *argv[4];
+
+	marks_start_made++;
+	memset(&marks_started, 0, sizeof marks_started);
+	spec_sh(&spec, argv, "echo from-the-callback", marks_ws);
+	marks_start_rc = wpe_contain_start(&wpe_contain_tool, &spec, &marks_started.c, on_ended, &marks_started);
+	marks_start_errno = errno;
+}
+
+/** marks_started_finish - A start that was let through is waited for and read, so the row leaves nothing running. */
+static void marks_started_finish(void)
+{
+	char out[OUT_MAX];
+
+	if (marks_start_made && marks_start_rc == 0) {
+		wait_for_end(&marks_started, "the start the look should have refused");
+		read_all(&marks_started, out, sizeof out);
+	}
+}
+
+/** marks_row_begin - The state every row of the editor's git question begins from. */
+static void marks_row_begin(void (*extra)(int op))
+{
+	marks_workspace_make();
+	marks_lists = marks_clears = marks_start_made = marks_start_rc = marks_start_errno = 0;
+	marks_runner_extra = extra;
+	look_waiter_on(WPE_CONTAIN_LOOK_WHOLE, 0);
+	wpe_gitwatch_index_runner_set(marks_runner);
+	free(wpe_contain_notes_take());
+}
+
+/** marks_row_end - Give the editor's git question and the waiter back. */
+static void marks_row_end(void)
+{
+	wpe_gitwatch_index_runner_set(NULL);
+	marks_runner_extra = NULL;
+	look_waiter_off();
+	free(wpe_contain_notes_take());
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
+/** marks_start_during_the_clear - Inside the editor's clearing git, start a command of the assistant. */
+static void marks_start_during_the_clear(int op)
+{
+	if (op == WPE_GITINDEX_CLEAR)
+		marks_try_a_tool_start();
+}
+
+/* @scenario SC-ai-capture-wait-look-clear-start */
+static void test_a_tool_start_made_while_the_clearing_git_runs_is_refused(void)
+{
+	if (!a_sandbox_is_there())
+		return;
+	marks_row_begin(marks_start_during_the_clear);
+	a_command_ends_with_its_look(&wpe_contain_tool_git, "echo clearing", marks_ws);
+	chk("the look reached the clearing git", marks_clears, 1);
+	chk("a command of the assistant was started from inside it", marks_start_made, 1);
+	chk("and is refused", marks_start_rc, -1);
+	chk("with EBUSY", marks_start_errno, EBUSY);
+	marks_started_finish();
+	marks_row_end();
+}
+
+/** marks_start_before_the_command - Inside the first listing, the look before a command, start a command of the assistant. */
+static void marks_start_before_the_command(int op)
+{
+	if (op == WPE_GITINDEX_LIST && marks_lists == 0)
+		marks_try_a_tool_start();
+}
+
+/* @scenario SC-ai-capture-wait-look-before-start */
+static void test_a_tool_start_made_during_the_look_before_a_command_is_refused(void)
+{
+	if (!a_sandbox_is_there())
+		return;
+	marks_row_begin(marks_start_before_the_command);
+	a_command_ends_with_its_look(&wpe_contain_tool_git, "echo before", marks_ws);
+	chk("a command of the assistant was started from inside the look before a command", marks_start_made, 1);
+	chk("and is refused", marks_start_rc, -1);
+	chk("with EBUSY", marks_start_errno, EBUSY);
+	marks_started_finish();
+	marks_row_end();
+}
+
+/**
+ * marks_clearing_git_ends_then_a_tool_start - The clearing git of the look: it ends while a background job holds its
+ * output, and a command of the assistant starts then, with the run's lease already let go.
+ */
+static void marks_clearing_git_ends_then_a_tool_start(int op)
+{
+	WpeChildSpec spec;
+	char *argv[4], out[OUT_MAX];
+	Run *saved = waited;
+
+	if (op != WPE_GITINDEX_CLEAR)
+		return;
+	memset(&hook_run, 0, sizeof hook_run);
+	spec_sh(&spec, argv, "sleep 1 & echo clearing", marks_ws);
+	if (wpe_contain_room_make(&hook_room, WPE_ROOM_START) != 0)
+		printf("FAIL: the clearing git has no room\n");
+	wpe_contain_start_gives(&hook_room, NULL);
+	hook_rc = wpe_contain_start(&wpe_contain_git, &spec, &hook_run.c, on_ended, &hook_run);
+	wpe_contain_start_gives(NULL, NULL);
+	if (hook_rc != 0)
+		return;
+	wait_for_end(&hook_run, "the clearing git to be reported ended");
+	waited = saved;
+	look_own_answer = 0;              /* the git is over: what starts now is no question of the look */
+	marks_try_a_tool_start();
+	read_all(&hook_run, out, sizeof out);
+	wpe_contain_room_drop(&hook_room);
+}
+
+/* @scenario SC-ai-capture-wait-look-after-git-end */
+static void test_a_tool_start_made_after_the_clearing_git_ended_and_before_its_output_ended_is_refused(void)
+{
+	if (!a_sandbox_is_there())
+		return;
+	marks_row_begin(marks_clearing_git_ends_then_a_tool_start);
+	look_own_answer = 1;
+	hook_rc = 1;
+	a_command_ends_with_its_look(&wpe_contain_tool_git, "echo watched", marks_ws);
+	chk("the clearing git started", hook_rc, 0);
+	chk("a command of the assistant was started after the git was reported ended", marks_start_made, 1);
+	chk("and is refused while the look is open", marks_start_rc, -1);
+	chk("with EBUSY", marks_start_errno, EBUSY);
+	marks_started_finish();
+	marks_row_end();
+}
+
 /* @scenario SC-ai-contain-r5-g38s */
 static void test_a_view_that_shows_the_state_folder_is_refused_and_git_work_needs_one(void)
 {
@@ -4667,6 +4937,10 @@ int main(int argc, char **argv)
 	test_a_start_that_is_no_question_of_the_open_look_is_refused();
 	test_a_start_whose_place_was_taken_during_its_look_is_refused_not_written_past_the_table();
 	test_a_check_that_did_not_finish_keeps_its_record_for_the_next_editor();
+	test_a_look_after_a_command_that_did_not_finish_keeps_its_record_and_says_so();
+	test_a_tool_start_made_while_the_clearing_git_runs_is_refused();
+	test_a_tool_start_made_during_the_look_before_a_command_is_refused();
+	test_a_tool_start_made_after_the_clearing_git_ended_and_before_its_output_ended_is_refused();
 	test_the_journal_is_written_whole_and_its_editor_is_known_by_pid_start_and_boot();
 	test_a_journal_that_is_not_whole_is_said_and_nothing_moves();
 	test_the_temporary_journal_of_an_editor_that_is_gone_is_removed_and_one_that_runs_is_left();

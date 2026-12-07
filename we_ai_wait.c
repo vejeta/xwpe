@@ -11,6 +11,7 @@
 #include "we_ai_wait.h"
 #include "we_fdloop.h"
 #include "we_paint.h"
+#include "we_testseam.h"
 #include "we_fmt.h"
 #include <stdlib.h>
 #include <string.h>
@@ -141,27 +142,7 @@ static const WpeAiWaitWords *ai_wait_words_in_use(void)
  return ai_level_top ? ai_level_top->words : &ai_wait_outside_words;
 }
 
-/**
- * ai_wait_window_gone - Has a window a level holds been closed under the wait?
- *
- * What the user gets: a build that ends and closes the Messages window, or a debugger's answer, cannot leave
- * the review reading a window that is gone: the family is stopped and says so in the trace.
- * Return: 1 when one was, and every level is then stopped.
- */
-static int ai_wait_window_gone(void)
-{
- WpeAiWaitScope *s;
-
- for (s = ai_level_top; s; s = s->under) {
-  if (!s->window || e_window_is_open(WpeEditor, s->window)) continue;
-  wpe_ai_trace("%s window closed", s->words->trace);
-  ai_wait_mark_all(WPE_AI_WAIT_STOPPED);
-  return 1;
- }
- return 0;
-}
-
-void wpe_ai_wait_scope_enter(WpeAiWaitScope *s, const WpeAiWaitWords *words, int flags, struct FNST *window)
+void wpe_ai_wait_scope_enter(WpeAiWaitScope *s, const WpeAiWaitWords *words, int flags)
 {
  memset(s, 0, sizeof *s);
  s->words = words;
@@ -169,7 +150,6 @@ void wpe_ai_wait_scope_enter(WpeAiWaitScope *s, const WpeAiWaitWords *words, int
  s->outcome = WPE_AI_WAIT_WHOLE;
  s->depth = ai_wait_count;
  s->start_ms = ai_wait_now_ms();
- s->window = window;
  s->under = ai_level_top;
  ai_level_top = s;
 }
@@ -261,13 +241,29 @@ static void ai_wait_body(char *out, size_t sz)
 }
 
 /**
+ * ai_wait_box_make - Open the waiting box, or answer that it cannot be (no window to anchor it, no memory).
+ * @title, @body, @hint: what the box says.
+ *
+ * A test arms the "wait-box" fault of the test seams to make the box refuse, the one way to meet a box that
+ * cannot open on a machine that has memory and a window.
+ * Return: the box, or NULL.
+ */
+static struct wpe_ai_wait_box *ai_wait_box_make(const char *title, const char *body, const char *hint)
+{
+ if (wpe_test_fault_count(WPE_TEST_FAULT_WAIT_BOX) > 0) return NULL;
+ return wpe_ai_wait_box_open(title, body, hint);
+}
+
+/**
  * ai_wait_open - Paint the box, and keep what was typed before it.
  * @owner: the outermost level that speaks.
  *
  * What the user gets: what was typed before the box was on the screen (with the Enter of the commit
  * message) is kept and given back after the box closes; an Esc among it is not kept, it stops the
- * wait at the first turn (Esc always means stop).  With no window to anchor it the wait goes on without a box
- * and nothing is held: what was typed stays with the display.
+ * wait at the first turn (Esc always means stop).  A level that speaks only after its quiet second, with no
+ * window to anchor its box, goes on without a box and holds nothing: what was typed stays with the display.
+ * A level that asked for its box at once (the user's own hooks) still holds the keys and reads Esc, box or no box,
+ * so a hook that hangs can always be stopped.
  */
 static void ai_wait_open(WpeAiWaitScope *owner)
 {
@@ -276,8 +272,8 @@ static void ai_wait_open(WpeAiWaitScope *owner)
 
  ai_wait_box_start_ms = owner->start_ms;
  ai_wait_body(body, sizeof body);
- ai_wait_box = wpe_ai_wait_box_open(w->title, body, ai_level_holding() ? AI_WAIT_KEYS_HELD : w->keys);
- if (!ai_wait_box) {
+ ai_wait_box = ai_wait_box_make(w->title, body, ai_level_holding() ? AI_WAIT_KEYS_HELD : w->keys);
+ if (!ai_wait_box && !(owner->flags & WPE_AI_WAIT_VOICE_NOW)) {
   ai_wait_box_refused = owner;
   return;
  }
@@ -287,7 +283,7 @@ static void ai_wait_open(WpeAiWaitScope *owner)
  ai_wait_laid_cols = MAXSCOL;
  ai_wait_laid_rows = MAXSLNS;
  wpe_paint_keys_hold(w->hold);
- wpe_ai_trace("%s wait open", w->trace);   /* a key sent after this line is the box's */
+ wpe_ai_trace("%s wait open after=%ld", w->trace, ai_wait_now_ms() - owner->start_ms);   /* a key sent after this line is the box's; after= is the ms since the level began */
 }
 
 /**
@@ -312,7 +308,7 @@ static void ai_wait_box_close_owned(void)
  */
 static int ai_wait_box_due(const WpeAiWaitScope *owner)
 {
- if (ai_wait_box || ai_wait_box_refused == owner) return 0;
+ if (ai_wait_box_owner || ai_wait_box_refused == owner) return 0;
  if (owner->flags & WPE_AI_WAIT_VOICE_NOW) return 1;
  return ai_wait_now_ms() - owner->start_ms >= WPE_AI_WAIT_QUIET_MS;
 }
@@ -370,7 +366,7 @@ static long ai_wait_slice(void)
  WpeAiWaitScope *owner = ai_level_voicing();
  long now = ai_wait_now_ms(), slice = AI_WAIT_TICK_MS;
 
- if (ai_wait_box) {
+ if (ai_wait_box_owner) {
   slice = AI_WAIT_TICK_MS - (now - ai_wait_box_start_ms) % AI_WAIT_TICK_MS;
  } else if (owner && ai_wait_box_refused != owner) {
   long left = owner->start_ms + WPE_AI_WAIT_QUIET_MS - now;
@@ -425,16 +421,15 @@ static int ai_wait_turn(WpeAiWaitRun *r)
  WpeAiWaitScope *owner = ai_level_voicing();
  long slice, t0;
 
- if (ai_wait_window_gone()) return WPE_AI_WAIT_STOPPED;
  if (owner && ai_wait_box_due(owner)) ai_wait_open(owner);
- if (ai_wait_box && ai_wait_boxed(r, resized)) {
+ if (ai_wait_box_owner && ai_wait_boxed(r, resized)) {   /* the keys belong to the owner whether its box opened or not */
   ai_wait_mark_all(WPE_AI_WAIT_STOPPED);
   return WPE_AI_WAIT_STOPPED;
  }
  r->woke_for_input = 0;
  slice = ai_wait_slice();
  t0 = ai_wait_now_ms();
- if (!ai_wait_box || r->empty_wakes >= AI_WAIT_EMPTY_WAKES) rc = wpe_fd_wait_serving(ai_wait_over, ai_wait_words_in_use()->what, -1, NULL, slice);
+ if (!ai_wait_box_owner || r->empty_wakes >= AI_WAIT_EMPTY_WAKES) rc = wpe_fd_wait_serving(ai_wait_over, ai_wait_words_in_use()->what, -1, NULL, slice);
  else                                                       rc = wpe_fd_wait_for(ai_wait_over, slice, ai_wait_words_in_use()->what);
  r->woke_for_input = rc == WPE_WAIT_INPUT;
  if (rc == WPE_WAIT_TIMEOUT && ai_wait_now_ms() - t0 + AI_WAIT_SLICE_SLACK_MS < slice) {
@@ -524,11 +519,6 @@ int wpe_ai_wait_run(WpeAiWaitRun *r)
 
  r->level = ai_level_matching();
  if (!r->level) wpe_ai_trace(AI_WAIT_OUTSIDE_TRACE);
- if (ai_wait_level_over(r)) {
-  how = r->level->outcome;
-  ai_wait_end_run(r, how == WPE_AI_WAIT_LATE ? WPE_AI_WAIT_STOPPED : how);
-  return how;
- }
  ai_wait_push(r);
  how = ai_wait_loop(r);
  ai_wait_pop(r);

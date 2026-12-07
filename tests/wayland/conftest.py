@@ -678,6 +678,14 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     if param.pop("XWPE_TEST_UI_TRACE", False):
         ui_trace = str(tmp_path / "ui.trace")
         param["XWPE_UI_TRACE"] = ui_trace
+    # XWPE_TEST_ENV_FOR: a callable(tmp_path) returning the editor's
+    # environment entries that need the row's own folder (a stand-in git
+    # beside the workspace and the traces kept out of it).  A trace it names
+    # as XWPE_UI_TRACE is the session's ui_trace.
+    env_for = param.pop("XWPE_TEST_ENV_FOR", None)
+    if env_for is not None:
+        param.update(env_for(tmp_path))
+        ui_trace = ui_trace or param.get("XWPE_UI_TRACE")
     # XWPE_TEST_ALSO: files of the user's, {name: text}, opened before the
     # program, so a row can name one after one of the editor's own windows.
     # They are window 1 up, and the program is on top of them.

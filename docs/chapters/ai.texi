@@ -933,7 +933,8 @@ seconds: @kbd{Esc} stops them, other keys are ignored, and they are stopped
 after the tool limit or 600 seconds, whichever is longer
 (@code{AIToolTimeout} sets more).  An @kbd{Esc} typed before the box was
 shown (with the @key{Enter} of the commit message) stops them too and is not
-passed on.  The other keys typed before the box are not thrown away: they are
+passed on; @key{Esc} stops them even when the box itself could not be drawn.
+The other keys typed before the box are not thrown away: they are
 kept, and the editor's next reader gets them, in the order you typed them,
 once the box is closed (a question that follows drops them, as it drops any
 type-ahead, and says so).  What they print is kept in memory, the last

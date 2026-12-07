@@ -3132,7 +3132,7 @@ static void ws_look_begin(int when)
   ws_look_overflow++;
   return;
  }
- wpe_ai_wait_scope_enter(&ws_looks[ws_look_depth++], &ws_look_words[when], WPE_AI_WAIT_LOOK | WPE_AI_WAIT_SILENT, NULL);
+ wpe_ai_wait_scope_enter(&ws_looks[ws_look_depth++], &ws_look_words[when], WPE_AI_WAIT_LOOK | WPE_AI_WAIT_SILENT);
 }
 
 /** ws_look_end - The innermost look is over.  Return: WPE_CONTAIN_LOOK_WHOLE, _STOPPED or _LATE. */
@@ -5095,20 +5095,20 @@ static int ws_hook_wait_begin(WsHookWait *w, const char *cmd, const WsStage *sta
 
 /**
  * ws_hook_wait_run - Wait for the hooks in the box, until they end, Esc, or the editor must end.
- * @w: the wait, begun; @f: any window of the editor, the one the family holds.
+ * @w: the wait, begun.
  * Return: WS_HOOKS_ENDED (the capture's done ran), WS_HOOKS_TIMED_OUT (its own limit passed) or WS_HOOKS_STOPPED
- * (Esc, an end request, a window closed under it, or a loop with nothing left to wait on): the run is then cancelled.
+ * (Esc, an end request, or a loop with nothing left to wait on): the run is then cancelled.
  *
  * What the user gets: a hook that hangs is stopped with one key; the box closes by itself when the
  * hooks end; nothing else typed meanwhile reaches the text.  The hooks are one family (one level) whose
  * box opens at once.
  */
-static int ws_hook_wait_run(WsHookWait *w, FENSTER *f)
+static int ws_hook_wait_run(WsHookWait *w)
 {
  WpeAiWaitScope scope;
  int how;
 
- wpe_ai_wait_scope_enter(&scope, &w->words, WPE_AI_WAIT_VOICE_NOW, f);
+ wpe_ai_wait_scope_enter(&scope, &w->words, WPE_AI_WAIT_VOICE_NOW);
  how = wpe_ai_wait_run(&w->run);
  wpe_ai_wait_scope_leave(&scope);
  switch (how) {
@@ -5190,7 +5190,7 @@ static int ws_hook_run(FENSTER *f, ws_change *c, int n, WsStage *stage, const ch
   ws_say_failed(f, "run", "your hooks", "they could not be started");
   return -1;
  }
- r->how = ws_hook_wait_run(&w, f);
+ r->how = ws_hook_wait_run(&w);
  ws_hook_wait_end(&w, r->how);
  r->said = w.run.result ? w.run.result : ws_strdup("");
  r->dropped = w.run.dropped;
@@ -7104,7 +7104,7 @@ int wpe_ai_apply_replay(const char *path, char *text, size_t len, WpeJournalSay 
   ws_apply_say(say, data, "[AI] a record of an apply of your hooks' changes could not be read and was removed.");
   return WPE_JOURNAL_DONE;
  }
- wpe_ai_wait_scope_enter(&scope, &ws_words_replay_apply, 0, NULL);
+ wpe_ai_wait_scope_enter(&scope, &ws_words_replay_apply, 0);
  rc = ws_replay_decide(&rec, path, say, data);
  wpe_ai_wait_scope_leave(&scope);
  return rc;
@@ -7896,7 +7896,7 @@ static int ws_commit_apply_chosen(FENSTER *f, WsHookRun *r, const int *chosen, w
  WpeAiWaitScope scope;
  int rc;
 
- wpe_ai_wait_scope_enter(&scope, &ws_words_apply, WPE_AI_WAIT_HOLD_STOP, f);
+ wpe_ai_wait_scope_enter(&scope, &ws_words_apply, WPE_AI_WAIT_HOLD_STOP);
  rc = ws_commit_apply_steps(f, r, chosen, c, n, where, plan);
  wpe_ai_wait_scope_leave(&scope);
  return rc;
@@ -8047,7 +8047,7 @@ static int ws_commit_stage_open(FENSTER *f, ws_change *c, int n, WsStage *stage,
  WpeAiWaitScope scope;
  int rc;
 
- wpe_ai_wait_scope_enter(&scope, &ws_words_stage, 0, f);
+ wpe_ai_wait_scope_enter(&scope, &ws_words_stage, 0);
  rc = ws_commit_stage_make(f, c, n, stage, where);
  if (wpe_ai_wait_scope_leave(&scope) != WPE_AI_WAIT_WHOLE && rc == 0) {
   ws_stage_drop(stage);                 /* stopped after the last git: nothing was committed */
@@ -8101,7 +8101,7 @@ static int ws_commit_finish_held(FENSTER *f, WsStage *stage, const WsCommitWhere
  WpeAiWaitScope scope;
  int ok;
 
- wpe_ai_wait_scope_enter(&scope, &ws_words_finish, WPE_AI_WAIT_HOLD_STOP, f);
+ wpe_ai_wait_scope_enter(&scope, &ws_words_finish, WPE_AI_WAIT_HOLD_STOP);
  ok = ws_commit_finish_steps(f, stage, where, run, msg, chose, plan);
  ws_apply_plan_end(f, plan, ok);
  wpe_ai_wait_scope_leave(&scope);
@@ -9218,7 +9218,7 @@ static int ws_revert_all(FENSTER *f, ws_change *c, int n, int unseen)
  char **bad = NULL, **kept = NULL, **seen = NULL;
  int nb = 0, bc = 0, nk = 0, kc = 0, ns = 0, sc = 0, left = 0, i;
 
- wpe_ai_wait_scope_enter(&scope, &ws_words_revert, 0, f);
+ wpe_ai_wait_scope_enter(&scope, &ws_words_revert, 0);
  for (i = 0; i < n; i++) {
   int rc;
 
@@ -9256,7 +9256,7 @@ static int ws_revert_one_file(FENSTER *f, const char *path, WpeCkVerdictKind kin
  WpeAiWaitScope scope;
  int rc;
 
- wpe_ai_wait_scope_enter(&scope, &ws_words_revert, 0, f);
+ wpe_ai_wait_scope_enter(&scope, &ws_words_revert, 0);
  rc = ws_revert_path(f, path, kind);
  wpe_ai_wait_scope_leave(&scope);
  return rc;
@@ -9460,7 +9460,7 @@ static void ws_review_rows_read(FENSTER *f, ws_change **c, int *n, int *unseen, 
 {
  WpeAiWaitScope scope;
 
- wpe_ai_wait_scope_enter(&scope, &ws_words_round, 0, f);
+ wpe_ai_wait_scope_enter(&scope, &ws_words_round, 0);
  ws_review_rows_settled(c, n, unseen, marks, facts_incomplete);
  if (ck_mode == WS_CK_GIT) ws_review_where_known = ws_commit_where(&ws_review_where) == 0;   /* the head `c` commits on: asked before any row is shown */
  if (*n > 0 && !*marks) *marks = ws_mark_rows(*c, *n, facts_incomplete);

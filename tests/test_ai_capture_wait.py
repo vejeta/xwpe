@@ -10,6 +10,7 @@ and otherwise runs the real git; the row decides when it is held and when it is 
 for a clock.  Starts are counted from the editor's own trace (`agent tool pid=`).
 """
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -17,9 +18,10 @@ import subprocess
 import pytest
 from host_tools import needs
 import gui_owner
-from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until
+from wpe_driver import WpeSession, ALT, wait_until, wait_box_keys
 from test_ai_changeset import _ai_build, _trace_text, _messages_rows, ORIG
-from test_ai_contain_git_escapes import _repo, _host
+from test_ai_contain_git_escapes import _repo, _host, _git
+
 from test_ai_contain_round11 import IDENT_ENV
 from test_ai_contain_round13 import _head
 
@@ -29,7 +31,8 @@ pytestmark = [
 ]
 
 ESC = "\033"
-RUN_EDIT = "printf 'int x;\\n' > t.c && echo ok"
+HOOKS_RUNNING = "changeset hooks run=1"     # the commit's steps began: written by the editor whether or not a box opens
+RUN_EDIT ="printf 'int x;\\n' > t.c && echo ok"
 RUN_TWO = "printf 'int x;\\n' > t.c && printf 'int u2;\\n' > u.c && echo ok"
 PID = "agent tool pid="
 APPROVED = "agent auto-approve"      # the run's command is about to start; the checkpoint's gits are over
@@ -125,6 +128,15 @@ def _wait_words(s, text, tmo=15, what=None):
         "no %r on the screen:\n%s" % (text, _screen(s))
 
 
+QUIET_MS = 1000                              # WPE_AI_WAIT_QUIET_MS: a wait shorter than this says nothing
+
+
+def _open_after_ms(trace):
+    """The round's box opened this many ms after its level began (the editor's "wait open after=" line), or None."""
+    found = re.search(r"changeset round wait open after=(-?\d+)", trace)
+    return int(found.group(1)) if found else None
+
+
 class Held:
     """A session whose review round is held: the run's last turn comes late, git is held when the run's
     command is done, so the round's first git is the one held.  `self.n0` is the number of starts before it."""
@@ -161,14 +173,18 @@ class Held:
 
 # @scenario SC-ai-capture-wait-3
 def test_the_box_waits_for_its_quiet_second_and_nothing_is_held_before_it(tmp_path):
-    """The round's first git is held: right after it started the screen says nothing and the owner has held
-    no key (what is typed stays in the display for whoever reads next); after the second the box is there."""
+    """The round's first git is held: the box opens only after the quiet second, and not before.  The editor's
+    own "wait open" line says how long after the level began the box opened (`after=` in ms), so the row holds
+    under any load: load only makes it larger, and a quiet time of 0 makes it about 0.  Once it is open the
+    owner holds the keys and the box is on the screen."""
     with Held(tmp_path) as h:
         h.round_started()
-        early = " ".join(_screen(h.s).split())
-        assert "reading the changes" not in early, "the box was drawn before the quiet second:\n" + early
-        assert not _ui(tmp_path, "keys hold round-wait"), _ui(tmp_path, "keys")
-        _wait_words(h.s, "reading the changes", what="the box after the quiet second")
+        assert wait_until(h.s, lambda: _open_after_ms(_trace_text(h.trace)) is not None, 30, what="the box to open"), \
+            _trace_text(h.trace)[-400:]
+        after = _open_after_ms(_trace_text(h.trace))
+        assert after >= QUIET_MS, "the box opened %d ms after the level began, before the quiet second:\n%s" % (after, _trace_text(h.trace)[-400:])
+        assert wait_until(h.s, lambda: _ui(tmp_path, "keys hold round-wait"), 15, what="the box's hold"), _ui(tmp_path, "keys")
+        _wait_words(h.s, "reading the changes", what="the box")
         h.standin.release()
 
 
@@ -350,3 +366,281 @@ def test_a_resize_with_the_rounds_box_up_lays_the_box_out_again(tmp_path):
         h.standin.release()
 
 
+# @scenario SC-ai-capture-wait-f1-no-box
+def test_esc_stops_hooks_even_when_their_waiting_box_cannot_open(tmp_path):
+    """The hooks' box is refused (the test seam: no window, or no memory, on a real machine) while a hook never
+    ends: Esc still stops the hooks, no commit is made, and the pane says so.  A level that asked for its box at
+    once holds the keys and reads Esc whether or not a box came up."""
+    from test_ai_contain_d185_hooks import HANG
+    from test_ai_contain_d185_commit import _session, _press_c, _end_of_commit
+    from test_ai_contain_round13 import _hooks
+    ws = tmp_path / "ws"
+    _hooks(ws, {"pre-commit": HANG})
+    before = _head(ws, tmp_path)
+
+    def steps(s, trace):
+        _press_c(s)
+        assert wait_until(s, lambda: HOOKS_RUNNING in _trace_text(trace), 60, what="the hooks to be running"), _trace_text(trace)[-400:]
+        s._drain(0.6)
+        s.key(ESC, delay=1.0)
+        _end_of_commit(s, trace)
+
+    shown, trace = _session(tmp_path, ws, RUN_EDIT, steps, more={"XWPE_TEST_FAULT": "wait-box:1"})
+    assert _head(ws, tmp_path) == before
+    assert "changeset hooks stopped" in trace, trace[-600:]
+    assert "you stopped your hooks: not committed" in shown, shown
+
+
+GO_BUILD_LIMIT_S = 120
+RUN_NOTE ="printf 'note\\n' > note.txt && echo ok"
+CTRL_G = "\x07"
+DLV_WAITING = "starting dlv"
+GO_SRC = "package main\n\nfunc main() {\n    x := 3\n    _ = x\n}\n"
+
+
+def _go_repo(ws):
+    """A repository that holds one Go package (dlv builds the folder, so no C file may stand in it)."""
+    ws.mkdir(parents=True, exist_ok=True)
+    (ws.parent / "hosthome").mkdir(exist_ok=True)
+    (ws / "go.mod").write_text("module capwait\n\ngo 1.21\n")
+    (ws / "main.go").write_text(GO_SRC)
+    _git(ws, "init", "-q")
+    _git(ws, "add", "go.mod", "main.go")
+    _git(ws, "commit", "-q", "-m", "seed")
+
+
+def _go_env(tmp_path):
+    """The environment of a Go debug start: a `dlv` that waits on a fifo of the row's and then is the real one,
+    ahead of everything on PATH, and a Go toolchain that keeps to the row's folders.  Return: (env, the fifo)."""
+    held = tmp_path / "dlv.hold"
+    os.mkfifo(held)
+    bindir = tmp_path / "dlvbin"
+    bindir.mkdir()
+    (bindir / "dlv").write_text("#!/bin/sh\ngo build -gcflags='all=-N -l' -o /dev/null . >/dev/null 2>&1\nread _ < %s\nexec %s \"$@\"\n"
+                                  % (held, shutil.which("dlv")))     # the package is built first, so the answer is quick
+    (bindir / "dlv").chmod(0o755)
+    env = {"PATH": str(bindir) + ":" + os.environ.get("PATH", ""), "GOFLAGS": "-buildvcs=false"}
+    return env, held
+
+
+def _let_go(fifo):
+    """Let whatever waits on this fifo go on now or when it gets there: the line is left in the fifo for the
+    reader that has not opened it yet."""
+    fd = os.open(str(fifo), os.O_RDWR)
+    try:
+        os.write(fd, b"go\n")
+    finally:
+        os.close(fd)
+
+
+# @scenario SC-ai-capture-wait-n2-hold-debug-answer
+@needs("dlv", "go")
+def test_a_debug_answer_held_behind_the_checkpoint_is_replayed_after_it_and_the_task_ends(tmp_path):
+    """The hold of a debug start's answer while a wait is up.  The task is launched from the Messages window
+    while a debug adapter starts, and git is held at the checkpoint: the adapter's answer arrives during the
+    wait, the screen's owner holds it ("debug start answered while the screen is held") and replays it after
+    the wait, when it closes the empty Messages window; the task, whose own window is gone, ends and says so,
+    and the editor is alive.  The mutation `e_d_start_answered` continues at once when the screen is not idle
+    (we_debug.c) removes the held line, and under wpe-asan Messages is closed inside the checkpoint."""
+    ws = tmp_path / "ws"
+    _go_repo(ws)
+    standin = Standin(tmp_path)
+    go_env, dlv_fifo = _go_env(tmp_path)
+    env, trace = _env(tmp_path, standin, RUN_NOTE, more=go_env)
+    env["PATH"] = go_env["PATH"] + ":" + standin.env()["PATH"]
+    with WpeSession(str(ws), GO_SRC, filename="main.go", env_extra=env, cols=160, rows=40, wait=1.5) as s:
+        s.key(CTRL_G, "r", delay=1.5)
+        _wait_words(s, DLV_WAITING, what="the debug start's waiting line, in Messages")
+        standin.hold()
+        _launch(s)
+        assert wait_until(s, lambda: len(_starts(trace)) >= 1, 30, what="the checkpoint's first git"), _trace_text(trace)[-400:]
+        _let_go(dlv_fifo)
+        assert wait_until(s, lambda: _ui(tmp_path, "debug start answered while the screen is held"), 8,
+                          what="the adapter's answer, kept behind the wait"), s.process_report()
+        standin.release()
+        assert wait_until(s, lambda: _ui(tmp_path, "debug start closed its empty Messages window"), 30,
+                          what="the adapter's answer to close Messages"), s.process_report()
+        assert wait_until(s, lambda: "agent target gone" in _trace_text(trace), 30, what="the task to end"), \
+            _trace_text(trace)[-400:]
+        assert s.alive(), "the editor ended"
+
+
+GIT_MARK = "[git] "                  # a command that starts with it is watched, and its look asks git in a SHA-256 repository
+LIMIT_S = 3                          # the tool limit of the rows that cut a command or its look
+NEAR_END_S = 1.5                     # a command that is let go this long after its start ends well before the limit
+
+
+def _command_fifo(ws):
+    """A fifo in the workspace that a watched command reads before it ends: the row lets it go when it wants,
+    so the command's time is the row's and not a sleep's."""
+    fifo = ws / "cmd.release"
+    os.mkfifo(fifo)
+    return fifo
+
+
+def _sha_repo(ws):
+    """A SHA-256 repository: the look at what a watched command left reads its index through git, the one way
+    to hold the look with the stand-in git."""
+    ws.mkdir(parents=True, exist_ok=True)
+    (ws.parent / "hosthome").mkdir(exist_ok=True)
+    _git(ws, "init", "-q", "--object-format=sha256")
+    (ws / "t.c").write_text(ORIG)
+    _git(ws, "add", "t.c")
+    _git(ws, "commit", "-q", "-m", "seed")
+
+
+def _watched_session(tmp_path, command, more=None):
+    """Return (env, trace, standin) of a session whose only command is the watched @command, limit LIMIT_S."""
+    standin = Standin(tmp_path)
+    env, trace = _env(tmp_path, standin, GIT_MARK + command,
+                      more={**gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", LIMIT_S), **(more or {})})
+    return env, trace, standin
+
+
+def _dones_after_approval(trace):
+    """The `agent tool done` lines after the command's approval: the checkpoint's gits are before it."""
+    text = _trace_text(trace)
+    if APPROVED not in text:
+        return []
+    return [l for l in text.split(APPROVED, 1)[1].splitlines() if l.startswith("agent tool done")]
+
+
+# @scenario SC-ai-capture-wait-13
+def test_a_command_that_ended_before_its_limit_keeps_its_status_when_its_look_is_held_past_it(tmp_path):
+    """The command ends half a second before the tool limit and its look (git, held) runs past the limit: the
+    model reads the command's own status, not a timeout."""
+    ws = tmp_path / "ws"
+    _sha_repo(ws)
+    fifo = _command_fifo(ws)
+    env, trace, standin = _watched_session(tmp_path, "read _ < %s; echo ok > near.txt" % fifo)
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
+        _launch(s)
+        assert wait_until(s, lambda: APPROVED in _trace_text(trace), 60, what="the command to be approved"), _trace_text(trace)[-400:]
+        n0 = len(_starts(trace))                    # after the approval: the look before the command, then the command
+        assert wait_until(s, lambda: len(_starts(trace)) >= n0 + 2, 30, what="the command to start"), _trace_text(trace)[-400:]
+        standin.hold()                              # the look after the command is the next git
+        s._drain(NEAR_END_S)                        # the command ends a good while before the limit
+        _let_go(fifo)
+        assert wait_until(s, lambda: (ws / "near.txt").exists(), 30, what="the command to end"), _trace_text(trace)[-400:]
+        assert wait_until(s, lambda: len(_starts(trace)) >= n0 + 3, 30, what="the look's git"), _trace_text(trace)[-400:]
+        s._drain(LIMIT_S + 1.5)                     # the limit passes while the look is held
+        standin.release()
+        assert wait_until(s, lambda: len(_dones_after_approval(trace)) >= 3, 60, what="the command's result"), \
+            _trace_text(trace)[-600:]
+        done = _dones_after_approval(trace)
+        text = _trace_text(trace)
+    assert "agent tool timed out" not in text, "the command that ended in time was answered as timed out:\n" + text[-600:]
+    # the look before the command, the look after it, then the command's own end: the last one
+    assert done[2] == "agent tool done status=0 timed_out=0 most_reads=0", done
+
+
+HOST_STUB = "import sys\nsys.exit(0)\n"          # an engine that is gone as soon as it starts
+HOST_ENDED = "session ended"
+
+
+def _host_build():
+    from test_ai_host_dial_and_interrupt import _host_build as built
+    return built()
+
+
+# @scenario SC-ai-capture-wait-18
+@pytest.mark.skipif(not _host_build(), reason="built without --enable-ai-agent-host")
+def test_a_hosted_engine_that_exits_while_the_checkpoint_is_held_ends_the_session_after_it(tmp_path):
+    """The hosted engine exits while the session's first checkpoint git is held: the editor goes on waiting for
+    git, takes the checkpoint, and only then reads the engine's end and ends the session with its notice (a
+    sanitizer build aborts when the end is handled under the wait and the session is used after it).
+    The mutation `e_fd_watch` moved before `host_take_checkpoint` leaves it green, plain and under ASan: the
+    engine's end is kept behind the wait by the screen's owner, so the order is a second guard."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    stub = tmp_path / "engine.py"
+    stub.write_text(HOST_STUB)
+    standin = Standin(tmp_path)
+    env, trace = _env(tmp_path, standin, RUN_EDIT,
+                      more={"XWPE_AI_AGENT_ENGINE": "claude-code", "XWPE_AI_HOST_CMD": "python3 %s" % stub})
+    env.pop("XWPE_AI_BACKEND", None)
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
+        standin.hold()
+        _launch(s)
+        assert wait_until(s, lambda: len(_starts(trace)) >= 1, 60, what="the checkpoint's first git"), _trace_text(trace)[-400:]
+        s._drain(2.0)                               # the engine is gone long before git is let go
+        standin.release()
+        assert wait_until(s, lambda: HOST_ENDED in " ".join(_screen(s).split()), 60, what="the end notice"), _screen(s)
+        assert s.alive(), "the editor ended"
+
+
+REPLAY_NOTE = "the editor ended while an assistant command was running in"
+
+
+def _watch_records(tmp_path):
+    """The records of the check of what a command left, in the state folder the rows share."""
+    found = []
+    for root, _dirs, files in os.walk(str(tmp_path / "state")):
+        if os.path.basename(root) == "ai-watch":
+            found.extend(os.path.join(root, n) for n in files)
+    return found
+
+
+# @scenario SC-ai-capture-wait-23
+def test_sigterm_in_the_look_after_a_command_keeps_its_record_and_the_next_editor_does_the_check(tmp_path):
+    """The look after a watched command is held (git) and the editor is ended: it is gone within the usual bound,
+    the record of the check is still in the state folder, and the next editor that starts does the check and
+    says so before its first command."""
+    ws = tmp_path / "ws"
+    _sha_repo(ws)
+    fifo = _command_fifo(ws)
+    env, trace, standin = _watched_session(tmp_path, "read _ < %s; echo ok > left.txt" % fifo)
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
+        _launch(s)
+        assert wait_until(s, lambda: APPROVED in _trace_text(trace), 60, what="the command to be approved"), _trace_text(trace)[-400:]
+        n0 = len(_starts(trace))
+        assert wait_until(s, lambda: len(_starts(trace)) >= n0 + 2, 30, what="the command to start"), _trace_text(trace)[-400:]
+        standin.hold()
+        _let_go(fifo)
+        assert wait_until(s, lambda: len(_starts(trace)) >= n0 + 3, 30, what="the look's git"), _trace_text(trace)[-400:]
+        s.proc.send_signal(15)
+        assert s.ended_within(END_S), "the editor outlived SIGTERM while the look was held"
+        standin.release()
+    assert _watch_records(tmp_path), "the record of the check was removed unread: %r" % _watch_records(tmp_path)
+    trace2 = tmp_path / "trace2.txt"
+    env2 = {**env, "XWPE_AI_TRACE": str(trace2), "XWPE_UI_TRACE": str(tmp_path / "ui2.trace")}
+    with WpeSession(str(ws), ORIG, env_extra=env2, cols=160, rows=40) as s:
+        _launch(s)
+        assert wait_until(s, lambda: "agent tool done" in _trace_text(trace2) and REPLAY_NOTE in _trace_text(trace2), 60,
+                          what="the replay's note"), _trace_text(trace2)[-800:]
+    assert not _watch_records(tmp_path), "the record was kept after the check was done: %r" % _watch_records(tmp_path)
+
+
+ALT_A = "\033a"               # Make: runs the folder's makefile
+BUILD_SEEN_S = 5
+BUILD_FLOOD_LINES = 131072        # 64-byte lines: some eight megabytes
+MAKEFILE_FLOOD = ("all:\n\t@echo $$$$ > build.pid\n\t@read _ < go\n"
+                  "\t@yes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx | head -n %d\n"
+                  "\t@touch marker\n" % BUILD_FLOOD_LINES)
+
+
+# @scenario SC-ai-capture-wait-1
+def test_a_build_started_before_goes_on_while_the_checkpoints_git_is_held(tmp_path):
+    """A build the user started writes more than a pipe holds while the launch's first git is held: the editor
+    serves the build's output during the wait, so the build ends (its marker file is there) while the hold is
+    still on.  With the wait's call into the loop replaced by a sleep the build still ended and the held git was
+    gone, so the row went red for the git's sake and not for the build's: it is a guard of the sequence."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    (ws / "Makefile").write_text(MAKEFILE_FLOOD)
+    os.mkfifo(ws / "go")
+    standin = Standin(tmp_path)
+    env, trace = _env(tmp_path, standin, RUN_EDIT)
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
+        s.key(ALT_A, delay=0.5)
+        assert wait_until(s, lambda: (ws / "build.pid").exists(), 30, what="the build to start")
+        n0 = len(_starts(trace))
+        standin.hold()
+        _launch(s)
+        assert wait_until(s, lambda: len(_starts(trace)) > n0, 60, what="the checkpoint's first git"), _trace_text(trace)[-400:]
+        held_pid = int(_starts(trace)[n0])
+        _let_go(ws / "go")
+        assert wait_until(s, lambda: (ws / "marker").exists(), BUILD_SEEN_S, what="the build to end during the hold"), \
+            "the build was starved while git was held:\n" + _trace_text(trace)[-400:]
+        assert not gui_owner.process_gone(held_pid), "git was let go before the build ended"
+        standin.release()

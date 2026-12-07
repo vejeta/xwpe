@@ -2858,6 +2858,7 @@ EXTRA_DIST = \
   tests/wayland/test_ai_agent_write.py \
   tests/wayland/test_ai_approval_in_view.py \
   tests/wayland/test_ai_capture_keys.py \
+  tests/wayland/test_ai_capture_wait.py \
   tests/wayland/test_ai_contain_apply_unsaved.py \
   tests/wayland/test_ai_contain_box_view.py \
   tests/wayland/test_ai_contain_d185_commit_fixes.py \
@@ -2936,6 +2937,7 @@ EXTRA_DIST = \
   tests/x11/test_ai_agent_write.py \
   tests/x11/test_ai_approval_in_view.py \
   tests/x11/test_ai_capture_keys.py \
+  tests/x11/test_ai_capture_wait.py \
   tests/x11/test_ai_contain_apply_unsaved.py \
   tests/x11/test_ai_contain_box_view.py \
   tests/x11/test_ai_contain_d185_commit_fixes.py \

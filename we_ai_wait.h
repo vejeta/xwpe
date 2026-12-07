@@ -22,7 +22,7 @@
 /** How a wait, or a level, ended. */
 enum {
  WPE_AI_WAIT_WHOLE,     /* nobody stopped it: the command's done ran */
- WPE_AI_WAIT_STOPPED,   /* Esc, a window closed under it, or a loop with nothing left to wait on: the command was cancelled */
+ WPE_AI_WAIT_STOPPED,   /* Esc, or a loop with nothing left to wait on: the command was cancelled */
  WPE_AI_WAIT_LATE,      /* the command's own limit passed: its done ran with timed_out */
  WPE_AI_WAIT_ENDING     /* the editor must end: the command was cancelled */
 };
@@ -53,7 +53,6 @@ typedef struct WpeAiWaitLevel {
  int                        outcome;    /* WPE_AI_WAIT_WHOLE until something stops it (the owner's) */
  int                        depth;      /* the waits on the stack when it was entered (the owner's) */
  long                       start_ms;   /* when it was entered (the owner's) */
- struct FNST               *window;     /* the window it holds, or NULL: the level ends STOPPED when that window closes (the owner's) */
  struct WpeAiWaitLevel     *under;      /* the level below it (the owner's) */
 } WpeAiWaitScope;
 
@@ -76,9 +75,9 @@ typedef struct WpeAiWaitRun {
 
 /**
  * wpe_ai_wait_scope_enter - Open a level: from here the commands the caller starts are one family.
- * @s: the level; @words: what the box says; @flags: WPE_AI_WAIT_*; @window: the window the family works for, or NULL.
+ * @s: the level; @words: what the box says; @flags: WPE_AI_WAIT_*.
  */
-void wpe_ai_wait_scope_enter(WpeAiWaitScope *s, const WpeAiWaitWords *words, int flags, struct FNST *window);
+void wpe_ai_wait_scope_enter(WpeAiWaitScope *s, const WpeAiWaitWords *words, int flags);
 
 /** wpe_ai_wait_scope_leave - Close the innermost level.  Return: how it ended, WPE_AI_WAIT_*. */
 int wpe_ai_wait_scope_leave(WpeAiWaitScope *s);
