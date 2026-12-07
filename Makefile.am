@@ -2151,6 +2151,8 @@ EXTRA_DIST = \
   tests/test_key_burst.py \
   tests/x11/test_key_burst.py \
   tests/wayland/test_key_burst.py \
+  tests/wayland/test_edit_model.py \
+  tests/x11/test_edit_model.py \
   tests/wayland/test_key_queue.py \
   tests/check-x11-backbuf.sh \
   tests/check-x11-lost-owner.sh \
@@ -2436,6 +2438,7 @@ EXTRA_DIST = \
   tests/edit_model/cdriver.py \
   tests/edit_model/covering.py \
   tests/edit_model/golden.py \
+  tests/edit_model/gui_session.py \
   tests/edit_model/__init__.py \
   tests/edit_model/inventory.py \
   tests/edit_model/keymap.py \
@@ -2742,6 +2745,7 @@ EXTRA_DIST = \
   tests/test_edit_model_channel.py \
   tests/test_edit_model_covering.py \
   tests/test_edit_model_golden.py \
+  tests/test_edit_model_gui_keys.py \
   tests/test_edit_model_lockstep.py \
   tests/test_edit_model_machine.py \
   tests/test_edit_model_rows.py \
