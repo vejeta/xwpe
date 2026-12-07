@@ -496,6 +496,38 @@ def trace_line(path, needle):
     return ""
 
 
+# What the editor's traces say once a question is on the screen and has
+# dropped what was typed before it.  A line that only says the box is open
+# (`changeset n=`, `box <what> open`) is written before the question settles,
+# and a key sent after it but before the settle is dropped, correctly.
+REVIEW_SETTLED = "changeset review settled"
+
+
+def box_settled(what):
+    """The AI trace line of the box @what once it has settled."""
+    return "box %s settled" % what
+
+
+def asked(what):
+    """The start of the UI trace line of the question @what once it settled
+    (`ask <what> dropped=N pasted=N`)."""
+    return "ask %s dropped=" % what
+
+
+# A name may hold spaces ("error box"): the product names a question by a
+# string, some of them taken from data.
+_BOX_SETTLED_LINE = re.compile(r"box .+ settled")
+_ASKED_LINE = re.compile(r"ask .+ dropped=")
+
+
+def is_settle_line(line):
+    """True when @line is one of the three settle lines: REVIEW_SETTLED,
+    box_settled(what) or asked(what)."""
+    return (line == REVIEW_SETTLED
+            or _BOX_SETTLED_LINE.fullmatch(line) is not None
+            or _ASKED_LINE.fullmatch(line) is not None)
+
+
 def _trace_lines(path):
     """The lines of the trace file at @path, or none while it is not there."""
     return trace_text(path).splitlines()

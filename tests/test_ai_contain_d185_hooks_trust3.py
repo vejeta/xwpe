@@ -11,7 +11,8 @@ import os
 
 import pytest
 from host_tools import needs
-from wpe_driver import wait_until
+from wpe_driver import wait_box_keys, wait_until
+from gui_owner import box_settled
 from test_ai_changeset import _ai_build, _trace_text
 from test_ai_contain_git_escapes import _git
 from test_ai_contain_round13 import _hooks, _head
@@ -74,7 +75,7 @@ def test_z2_an_odd_unlisted_name_is_judged_and_runs_nothing(tmp_path, name):
 
     def steps(s, tr):
         _press_c(s)
-        assert wait_until(s, lambda: "box review-hook-apply settled" in _trace_text(tr), 60, what="q")
+        wait_box_keys(s, tr, box_settled("review-hook-apply"), 60)
         seen["disk_at_question"] = (ws / name).read_text()
         s._drain(0.6)
         _each_yes_all(s, tr, 2)

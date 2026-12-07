@@ -13,8 +13,9 @@ A row asserts on the HOST's git afterwards, never on the screen alone.
 """
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_until
-from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, _wait_trace_drained, _wait_review_settled,
+from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until
+from gui_owner import REVIEW_SETTLED, box_settled
+from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, _wait_trace_drained,
                                ORIG)
 from test_ai_contain_git_escapes import _git, _host, _repo, _run
 from test_ai_contain_round10 import _printf
@@ -82,11 +83,11 @@ def _commit_answering(tmp_path, ws, command, answer, until="changeset commit che
         _wait_trace_drained(s, trace, "changeset n=", 60)
         wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
                    what="the Messages window of the review")
-        _wait_review_settled(s, trace)
+        wait_box_keys(s, trace, REVIEW_SETTLED)
         s.key("c", delay=1.2)
         s.key("\r", delay=1.2)
         if output_box:
-            _wait_trace_drained(s, trace, "box review-hook-output settled", 60)
+            wait_box_keys(s, trace, box_settled("review-hook-output"))
             s.key("\033", delay=1.0)
         _wait_trace_drained(s, trace, until, 60)
         s._drain(0.8)
@@ -115,6 +116,8 @@ def _review_then(tmp_path, ws, command, key="a"):
                    what="the review (a list or the empty line)")
         wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
                    what="the Messages window of the review")
+        if "changeset n=" in _trace_text(trace):
+            wait_box_keys(s, trace, REVIEW_SETTLED)   # an empty review asks nothing, so it has no settle
         rows = _messages_rows([r.rstrip() for r in s.display(drain=0)])
         s.key(key, delay=1.5)
         if key == "r":

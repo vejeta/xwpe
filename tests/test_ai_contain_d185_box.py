@@ -16,7 +16,8 @@ import os
 
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, wait_until, wait_screen
+from wpe_driver import WpeSession, wait_box_keys, wait_until, wait_screen
+from gui_owner import box_settled
 from test_ai_changeset import _ai_build, _trace_text, ORIG
 from test_ai_contain_git_escapes import _git, _host
 from test_ai_contain_round13 import _hooks, _head
@@ -55,8 +56,7 @@ def _wait_box(s, trace):
     """Wait until the hooks' question is on the screen."""
     assert wait_until(s, lambda: TITLE in _screen_whole(s), 60, what="the hooks' question"), \
         "the hooks' question never came:\n" + _screen_whole(s)
-    assert wait_until(s, lambda: "box review-hook-apply settled" in _trace_text(trace), 30,
-                      what="the question to settle"), _trace_text(trace)[-400:]
+    wait_box_keys(s, trace, box_settled("review-hook-apply"), 30)
     s._drain(0.8)
 
 
@@ -265,8 +265,7 @@ def test_p_file_by_file_applies_only_the_yes(tmp_path):
         assert wait_until(s, lambda: "apply this file" in _screen_whole(s), 30, what="the first file's question"), \
             _screen_whole(s)
         s.key("y", delay=1.0)
-        assert wait_until(s, lambda: _trace_text(trace).count("box review-hook-each open") >= 2, 30,
-                          what="the second file's question"), _trace_text(trace)[-400:]
+        wait_box_keys(s, trace, box_settled("review-hook-each"), 30, count=2)
         s.key("n", delay=1.0)
         _finish(s, trace)
 

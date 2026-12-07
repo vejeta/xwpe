@@ -15,13 +15,14 @@ import threading
 import pytest
 import wpe_driver
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_until
+from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until
+from gui_owner import box_settled
 from contain_support import SEED
 from test_ai_changeset import _ai_build, _trace_text, _wait_trace_drained, ORIG
 from test_ai_contain_git_escapes import _git, _host, _repo
 from test_ai_contain_round13 import _hooks, _show, _head
 from test_ai_contain_d185_commit import (RUN_EDIT, _env, _screen, _session, _run_c, _press_c, _end_of_commit,
-                                         _out, _porcelain)
+                                         _out, _porcelain, _review_again)
 
 pytestmark = [
     pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
@@ -523,9 +524,8 @@ def test_v7b_cleanup_strip_empties_a_comment_message_and_the_review_comes_back(t
 
     def steps(s, trace):
         _press_c(s, "#only")
-        wait_until(s, lambda: "box review-hook-output settled" in _trace_text(trace), 60, what="the output box")
-        s.key("\033", delay=0.8)           # git refused the empty message in the copy: Esc closes what it said
-        _end_of_commit(s, trace)
+        _end_of_commit(s, trace)           # git refused the empty message in the copy: no box opens
+        _review_again(s, trace, 2)       # and the review comes back, with its keys
 
     shown, trace = _session(tmp_path, ws, RUN_EDIT, steps)
     assert _head(ws, tmp_path) == before

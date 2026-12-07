@@ -20,6 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from test_ai_contain_round13 import _hooks                                # noqa: E402
 from test_ai_contain_round11 import IDENT_ENV                             # noqa: E402
+from gui_owner import REVIEW_SETTLED, box_settled                         # noqa: E402
 
 pytestmark = needs("git")
 
@@ -36,8 +37,7 @@ LINES = 80
 U_SOURCE = "int u;\n"
 BIG = "".join("int v%d;\n" % i for i in range(1, LINES + 1))
 HOOK = "#!/bin/sh\nfor i in $(seq 1 %d); do echo \"int v$i;\"; done > u.c\ngit add u.c\n" % LINES
-REVIEW_SETTLED = "changeset review settled"
-BOX_OPEN = "box review-hook-apply open"
+BOX_SETTLED = box_settled("review-hook-apply")   # the hooks' question is drawn and has dropped what was typed before it
 COMMIT_END = "changeset commit end"
 PAGES = 20
 
@@ -105,7 +105,7 @@ def _to_the_question(xwpe, folder):
     _wait_trace(folder, REVIEW_SETTLED)      # `changeset n=` comes before the question settles: a key sent then is dropped
     xwpe.key("c", delay=1.5)
     xwpe.key("Return", delay=1.5)
-    _wait_trace(folder, BOX_OPEN)
+    _wait_trace(folder, BOX_SETTLED)         # a key sent at `box ... open` is dropped as well
 
 
 def _page_through(xwpe):

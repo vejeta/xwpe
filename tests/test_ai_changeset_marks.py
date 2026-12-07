@@ -8,8 +8,9 @@ others, and one line says how many there are.  Nothing is asked or blocked.
 """
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_until
-from test_ai_changeset import (_ai_build, _git_repo, _messages_rows, _trace_text, _wait_trace_drained,
+from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until
+from gui_owner import REVIEW_SETTLED
+from test_ai_changeset import (_ai_build, _git_repo, _messages_rows, _trace_text,
                                ORIG)
 
 pytestmark = [
@@ -36,8 +37,7 @@ def _run_writing(tmp_path, files):
         s.key("g")
         s.key("write them")
         s.key("\r", delay=1.0)
-        assert _wait_trace_drained(s, trace, "changeset n=", 60), \
-            "the review never opened:\n" + _trace_text(trace)
+        wait_box_keys(s, trace, REVIEW_SETTLED)
         wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
                    what="the Messages window of the review")
         rows = _messages_rows([r.rstrip() for r in s.display(drain=0)])

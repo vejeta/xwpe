@@ -17,11 +17,11 @@ import subprocess
 import pytest
 from host_tools import needs
 from wpe_driver import (ALT, FRAME_HLINE_RUN, WPE_BIN, WpeSession, pane_rows,
-                        pane_text_with_history, title_row, wait_screen, wait_trace,
-                        wait_until, without_own_paths)
+                        pane_text_with_history, title_row, wait_box_keys,
+                        wait_screen, wait_trace, wait_until, without_own_paths)
+from gui_owner import REVIEW_SETTLED
 from test_ai_changeset import (CHANGED_LINE, ORIG, TEN_CHANGED, TWENTY, U_ORIG,
-                               _git_commit, _git_repo, _trace_text,
-                               _wait_trace_drained)
+                               _git_commit, _git_repo, _trace_text)
 
 
 def _ai_build():
@@ -238,8 +238,7 @@ def test_the_editors_own_state_directory_inside_the_workspace_is_not_a_change(tm
     env["XDG_STATE_HOME"] = str(tmp_path) + "/" + spelling   # inside the workspace
     with WpeSession(str(tmp_path), TWENTY, env_extra=env, cols=160, rows=40) as s:
         _start_agent(s, "rewrite it")
-        assert wait_trace(s, trace, "changeset n=", 90), \
-            "the review never opened:\n" + _trace_text(trace)
+        wait_box_keys(s, trace, REVIEW_SETTLED, 90)
         s._drain(1.0)
         review = _screen(s)
         s.key("a", delay=0.8)
@@ -354,8 +353,7 @@ def test_a_workspace_beyond_the_watch_bound_is_said_in_the_pane(tmp_path):
     beyond = "a file the run creates beyond them %s" % WATCH_BOUND_WORDS
     with WpeSession(str(tmp_path), ORIG, env_extra=env) as s:
         _start_agent(s, "create a file")
-        assert wait_trace(s, trace, "changeset n=", 90), \
-            "the review never opened:\n" + _trace_text(trace)
+        wait_box_keys(s, trace, REVIEW_SETTLED, 90)
         s.key("a", delay=0.8)                # the review's loop eats PgUp: answer first
         pane = pane_text_with_history(s, [watches, beyond])
         alive = s.alive()
@@ -430,8 +428,7 @@ def test_a_revert_leaves_the_cursor_and_the_viewport_where_they_were(tmp_path):
         s.key("\r", delay=1.0)
         before = _screen(s)
         _start_agent(s, "change line thirty five")
-        assert wait_trace(s, trace, "changeset n=", 90), \
-            "the review never opened:\n" + _trace_text(trace)
+        wait_box_keys(s, trace, REVIEW_SETTLED, 90)
         s.key("r", delay=1.5)                  # revert all
         assert wait_trace(s, trace, "changeset revert", 30), \
             "the revert never ran:\n" + _trace_text(trace)
@@ -499,8 +496,7 @@ def test_the_review_names_the_changed_file_whatever_window_is_active(tmp_path):
         assert title_row(opened, "u.c") >= 0, \
             "the second file never opened:\n" + "\n".join(opened)
         _start_agent(s, "change line ten of t.c")
-        assert _wait_trace_drained(s, trace, "changeset n=", 90), \
-            "the review never opened:\n" + _trace_text(trace)
+        wait_box_keys(s, trace, REVIEW_SETTLED, 90)
         # The trace line says the review was reached; its row is painted a
         # moment later (the review's git runs in a sandbox), so it is waited for.
         wait_until(s, lambda: bool(_row_for(s.display(drain=0), "t.c")), 15,

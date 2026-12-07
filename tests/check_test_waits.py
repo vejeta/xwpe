@@ -94,8 +94,9 @@ RULE_END = "WE"
 RULE_PROGRAM = "WF"
 RULE_PRODUCT = "WP"
 RULE_WAIT_READS = "WR"
+RULE_BOX_KEYS = "WK"
 RULES = (RULE_READ, RULE_LOOP, RULE_DOUBLE, RULE_CLOCK, RULE_DURATION, RULE_END,
-         RULE_PROGRAM, RULE_PRODUCT, RULE_WAIT_READS)
+         RULE_PROGRAM, RULE_PRODUCT, RULE_WAIT_READS, RULE_BOX_KEYS)
 # Rule WS: a reference to one of these of the time module is a clock of the
 # row's own, whatever it is called (alias, from-import, getattr).
 CLOCK_NAMES = ("sleep", "time", "monotonic", "perf_counter", "time_ns",
@@ -631,6 +632,79 @@ WAIT_READ_CANARIES = {
                       'def f(s, needle, read):\n'
                       '    return wait_until(s, lambda: needle in read(), 12)\n',
                       None),
+}
+
+
+# Rule WK: a wait on an open line, then a key, with no settle wait between.
+# The first group is named for WK; the second is clean.
+BOX_KEY_CANARIES = {
+    "wk_review.py": ('def f(s, trace):\n'
+                     '    wait_trace(s, trace, "changeset n=", 60)\n'
+                     '    s.key("r")\n', RULE_BOX_KEYS),
+    "wk_box.py": ('def f(s, trace):\n'
+                  '    assert wait_trace(s, trace, "box diff-box open", 30)\n'
+                  '    s.burst("n")\n', RULE_BOX_KEYS),
+    "wk_name.py": ('BOX_OPEN = "box review-hook-apply open"\n'
+                   'def f(s, trace):\n'
+                   '    wait_until(s, lambda: BOX_OPEN in text(trace), 60)\n'
+                   '    s.key("a")\n', RULE_BOX_KEYS),
+    "wk_opened.py": ('REVIEW_OPENED = ("changeset n=", "changeset empty")\n'
+                     'def f(s, trace):\n'
+                     '    wait_until(s, lambda: any(t in text(trace)\n'
+                     '                              for t in REVIEW_OPENED), 60)\n'
+                     '    s.key("a")\n', RULE_BOX_KEYS),
+    "wk_helper.py": ('def press(s):\n'
+                     '    s.key("c")\n'
+                     'def f(s, trace):\n'
+                     '    wait_trace(s, trace, "changeset n=", 60)\n'
+                     '    press(s)\n', RULE_BOX_KEYS),
+    "wk_yield.py": ('def f(s, trace):\n'
+                    '    wait_trace(s, trace, "changeset n=", 60)\n'
+                    '    yield s\n', RULE_BOX_KEYS),
+    "wk_nested.py": ('def outer():\n'
+                     '    def inner(s, trace):\n'
+                     '        wait_trace(s, trace, "changeset n=", 60)\n'
+                     '        s.key("r")\n'
+                     '    return inner\n', RULE_BOX_KEYS),
+    "nowk_box_keys.py": ('def f(s, trace):\n'
+                         '    wait_trace(s, trace, "changeset n=", 60)\n'
+                         '    wait_box_keys(s, trace, REVIEW_SETTLED)\n'
+                         '    s.key("r")\n', None),
+    "nowk_settle_line.py": ('def f(s, trace):\n'
+                            '    wait_trace(s, trace, "box diff-box open", 30)\n'
+                            '    wait_until(s, lambda: "box diff-box settled" in text(trace), 30)\n'
+                            '    s.key("n")\n', None),
+    "nowk_asked.py": ('def f(s, ui):\n'
+                      '    wait_trace(s, ui, "box x open", 30)\n'
+                      '    wait_trace(s, ui, asked("x"), 30)\n'
+                      '    s.key("n")\n', None),
+    "wk_spaced.py": ('def f(s, trace):\n'
+                     '    wait_trace(s, trace, "box error box open", 30)\n'
+                     '    s.key("n")\n', RULE_BOX_KEYS),
+    "nowk_spaced.py": ('def f(s, ui):\n'
+                       '    wait_trace(s, ui, "box error box open", 30)\n'
+                       '    wait_trace(s, ui, "ask error box dropped=", 30)\n'
+                       '    s.key("n")\n', None),
+    "nowk_settler.py": ('def settled(s, trace):\n'
+                        '    wait_box_keys(s, trace, REVIEW_SETTLED)\n'
+                        'def f(s, trace):\n'
+                        '    wait_trace(s, trace, "changeset n=", 60)\n'
+                        '    settled(s, trace)\n'
+                        '    s.key("r")\n', None),
+    "wk_not_settler.py": ('def looks(s, trace):\n'
+                          '    return wait_trace(s, trace, "changeset revert", 60)\n'
+                          'def f(s, trace):\n'
+                          '    wait_trace(s, trace, "changeset n=", 60)\n'
+                          '    looks(s, trace)\n'
+                          '    s.key("r")\n', RULE_BOX_KEYS),
+    "nowk_no_key.py": ('def f(s, trace):\n'
+                       '    return wait_trace(s, trace, "changeset n=", 60)\n', None),
+    "nowk_key_first.py": ('def f(s, trace):\n'
+                          '    s.key("r")\n'
+                          '    wait_trace(s, trace, "changeset n=", 60)\n', None),
+    "nowk_other_line.py": ('def f(s, trace):\n'
+                           '    wait_trace(s, trace, "changeset revert", 30)\n'
+                           '    s.key("r")\n', None),
 }
 
 
@@ -1270,6 +1344,239 @@ def _sleeps_in_wait_loops(facts):
     return lines
 
 
+# Rule WK: a wait for the line that says a box is open, then a key, with no
+# wait for the box to settle between them.  The open line is written before
+# the question settles and a key sent in between is dropped, correctly: it
+# was typed before the question.  The settle waits are wpe_driver.wait_box_keys
+# (or a wait on a line of gui_owner's vocabulary).
+#
+# A site is read in one function (each function at any depth, the module, each
+# class body, through _own_nodes) in source order:
+#   1  a wait (a call whose name holds "wait", or trace_order) whose arguments
+#      hold an open line: a string `changeset n=...` or `box <what> open`, or
+#      a name or module attribute bound to one at the top of a file of the tree
+#      (a tuple of lines too: the REVIEW_OPENED of a review that may be empty);
+#   2  later, a key: a call of a method that types (KEY_METHODS) or of a
+#      function of the tree that calls one, to a fixed point, or a `yield` (a
+#      fixture hands the session to keys it cannot see);
+#   3  no settle wait between: a call of wait_box_keys, or a wait whose
+#      arguments hold a settle line (`changeset review settled`,
+#      `box <what> settled`, `ask <what> dropped=`; a name may hold spaces) or
+#      call box_settled or asked; or a call of a function of the tree that
+#      holds such a wait, by its plain name (to a fixed point).
+# Limits: a needle built at run time; a key typed by another function than the
+# one that waited (a callback handed to a helper); a function of the tree
+# called by a name that another function shares.
+KEY_METHODS = ("burst", "key", "paste")
+# A question's name may hold spaces ("error box"), so the names are `.+`.
+OPEN_LINE = re.compile(r"changeset n=|box .+? open\b")
+SETTLE_LINE = re.compile(r"changeset review settled|box .+ settled|ask .+ dropped=")
+SETTLE_CALLS = ("wait_box_keys", "box_settled", "asked")
+TYPING_DRIVER = os.path.join("tests", "wpe_driver.py")
+
+
+def _constant_strings(value):
+    """The strings of a constant: a str, or a tuple, list or set of them."""
+    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+        return [value.value]
+    if isinstance(value, (ast.Tuple, ast.List, ast.Set)):
+        return [e.value for e in value.elts
+                if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+    return []
+
+
+def _module_constants(tree):
+    """{name: [strings]} of the top-level `NAME = <str or tuple of str>`."""
+    found = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                and isinstance(node.targets[0], ast.Name):
+            strings = _constant_strings(node.value)
+            if strings:
+                found[node.targets[0].id] = strings
+    return found
+
+
+def _typing_methods(source):
+    """The public methods of class WpeSession in @source whose body writes to
+    self.input_fd: the calls that type into the editor."""
+    names = []
+    for cls in ast.parse(source).body:
+        if isinstance(cls, ast.ClassDef) and cls.name == "WpeSession":
+            for func in cls.body:
+                if isinstance(func, ast.FunctionDef) \
+                        and not func.name.startswith("_") \
+                        and any(isinstance(n, ast.Attribute)
+                                and n.attr == "input_fd"
+                                for n in ast.walk(func)):
+                    names.append(func.name)
+    return tuple(sorted(names))
+
+
+def _calls_a_key(func, keyers):
+    """True when @func's own nodes type a key (a call of a method of
+    KEY_METHODS) or call, by its plain name, a function of @keyers."""
+    return any(_is_key_call(node, keyers) for node in _own_nodes(func))
+
+
+def _is_key_call(node, keyers):
+    """True for a call that types: a method of KEY_METHODS, or a function of
+    the tree by its plain name (a method of another class is not one)."""
+    if not isinstance(node, ast.Call):
+        return False
+    if isinstance(node.func, ast.Attribute):
+        return node.func.attr in KEY_METHODS
+    return _called_name(node) in keyers
+
+
+def _key_functions(files):
+    """The names of the functions of the tree that type a key, to a fixed
+    point: one that calls a typing method, or one that calls such a function."""
+    keyers = set()
+    changed = True
+    while changed:
+        changed = False
+        for facts in files.values():
+            for scope in facts.tree.body:
+                if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                        and scope.name not in keyers \
+                        and _calls_a_key(scope, keyers):
+                    keyers.add(scope.name)
+                    changed = True
+    return keyers
+
+
+def _settle_functions(files, constants, by_stem):
+    """The names of the functions of the tree that wait for a box to settle,
+    to a fixed point: one whose own nodes hold a settle wait, or call such a
+    function by its plain name.  A row may call it where it would write the
+    wait."""
+    settlers = set()
+    known = {rel: _imported_constants(facts, constants, by_stem)
+             for rel, facts in files.items()}
+    changed = True
+    while changed:
+        changed = False
+        for rel, facts in files.items():
+            for scope in facts.tree.body:
+                if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                        and scope.name not in settlers \
+                        and any(_is_settle_wait(n, known[rel], settlers)
+                                for n in _own_nodes(scope)):
+                    settlers.add(scope.name)
+                    changed = True
+    return settlers
+
+
+def _box_index(files, by_stem):
+    """What rule WK needs of the whole tree: ({rel: {name: [strings]}} of the
+    top-level constants, the names of the functions that type a key, the names
+    of the functions that wait for a settle)."""
+    constants = {rel: _module_constants(facts.tree) for rel, facts in files.items()}
+    return (constants, _key_functions(files),
+            _settle_functions(files, constants, by_stem))
+
+
+def _imported_constants(facts, constants, by_stem):
+    """{name as the file spells it: [strings]}: its own top-level constants,
+    those it imports by `from m import NAME`, and `alias.NAME` for a module it
+    imports as a name (the key is "alias.NAME")."""
+    known = dict(constants.get(facts.rel, {}))
+    for node in ast.walk(facts.tree):
+        if isinstance(node, ast.ImportFrom):
+            stem = (node.module or "").split(".")[-1]
+            for alias in node.names:
+                local = alias.asname or alias.name
+                for rel in by_stem.get(stem, ()):
+                    if alias.name in constants.get(rel, {}):
+                        known[local] = constants[rel][alias.name]
+                for rel in by_stem.get(alias.name, ()):
+                    for name, strings in constants.get(rel, {}).items():
+                        known["%s.%s" % (local, name)] = strings
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                local = alias.asname or alias.name
+                for rel in by_stem.get(alias.name.split(".")[-1], ()):
+                    for name, strings in constants.get(rel, {}).items():
+                        known["%s.%s" % (local, name)] = strings
+    return known
+
+
+def _strings_in(node, known):
+    """Every string a node's subtree holds, a name or `module.NAME` that the
+    file binds to a constant counted as its strings."""
+    found = []
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+            found.append(sub.value)
+        elif isinstance(sub, ast.Name) and sub.id in known:
+            found.extend(known[sub.id])
+        elif isinstance(sub, ast.Attribute) and isinstance(sub.value, ast.Name):
+            found.extend(known.get("%s.%s" % (sub.value.id, sub.attr), ()))
+    return found
+
+
+def _is_wait_call(node):
+    """True for a call of a wait: a name that holds "wait", or trace_order."""
+    if not isinstance(node, ast.Call):
+        return False
+    name = _called_name(node)
+    return bool(name) and ("wait" in name.lower() or name == "trace_order")
+
+
+def _calls_named(node, names):
+    """True when @node's subtree calls one of @names."""
+    return any(isinstance(sub, ast.Call) and _called_name(sub) in names
+               for sub in ast.walk(node))
+
+
+def _is_settle_wait(node, known, settlers=frozenset()):
+    """True for a wait that ends on a settle line (rule WK, step 3), or for a
+    call, by its plain name, of a function of the tree that holds one."""
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+            and node.func.id in settlers:
+        return True
+    if not _is_wait_call(node):
+        return False
+    if _called_name(node) in SETTLE_CALLS or _calls_named(node, SETTLE_CALLS):
+        return True
+    return any(SETTLE_LINE.fullmatch(s) for s in _strings_in(node, known))
+
+
+def _is_open_wait(node, known, settlers=frozenset()):
+    """True for a wait whose arguments hold an open line (rule WK, step 1)."""
+    if not _is_wait_call(node) or _is_settle_wait(node, known, settlers):
+        return False
+    return any(OPEN_LINE.match(s) for s in _strings_in(node, known))
+
+
+def _position(node):
+    return (node.lineno, node.col_offset)
+
+
+def _box_key_sites(facts, constants, keyers, settlers, by_stem):
+    """The lines of the waits of @facts that end on an open line and are
+    followed by a key before any settle wait (rule WK)."""
+    known = _imported_constants(facts, constants, by_stem)
+    lines = []
+    for scope in _statement_scopes(facts.tree):
+        nodes = [n for n in _own_nodes(scope) if hasattr(n, "lineno")]
+        opens = [n for n in nodes if _is_open_wait(n, known, settlers)]
+        if not opens:
+            continue
+        settles = [_position(n) for n in nodes
+                   if _is_settle_wait(n, known, settlers)]
+        keys = [_position(n) for n in nodes
+                if isinstance(n, (ast.Yield, ast.YieldFrom))
+                or _is_key_call(n, keyers)]
+        for wait in opens:
+            at = _position(wait)
+            later = [k for k in keys if k > at]
+            if later and not any(at < s < min(later) for s in settles):
+                lines.append(wait.lineno)
+    return lines
+
+
 def _parse_facts(source, rel, name):
     return _Facts(rel, ast.parse(source, filename=name))
 
@@ -1311,20 +1618,25 @@ def _extra_offences(tree, rel, found, durations, helpers=((), {})):
             found[RULE_DURATION].append(line)
 
 
-def offences(source, rel, name="<source>", tree_helpers=None):
+def offences(source, rel, name="<source>", tree_helpers=None, box_index=None):
     """{rule: [line, ...]} for the Python @source of the file @rel.
 
-    @tree_helpers is helper_index's answer for the whole tree; without it
-    the file is read alone, so only its own delay helpers are known."""
+    @tree_helpers is helper_index's answer for the whole tree and @box_index
+    _box_index's; without them the file is read alone, so only its own delay
+    helpers, constants and key functions are known."""
     facts = _parse_facts(source, rel, name)
     tree = facts.tree
     if tree_helpers is None:
         tree_helpers = helper_index({rel: facts})
+    if box_index is None:
+        box_index = _box_index({rel: facts}, tree_helpers[1])
     helpers = _helper_names(facts, *tree_helpers)
     found = {rule: [] for rule in RULES}
     _extra_offences(tree, rel, found, _duration_names(), helpers)
     if rel not in CLOCK_OWNERS:
         found[RULE_WAIT_READS].extend(_sleeps_in_wait_loops(facts))
+        found[RULE_BOX_KEYS].extend(
+            _box_key_sites(facts, *box_index, tree_helpers[1]))
     aliases = _import_aliases(tree)
     stretched = _stretched_names(tree, aliases)
     owns_scale = rel == SCALE_OWNER
@@ -1413,10 +1725,11 @@ def scan(root):
         with open(os.path.join(root, rel), encoding="utf-8",
                   errors="replace") as fh:
             sources[rel] = fh.read()
-    tree_helpers = helper_index({rel: _parse_facts(text, rel, rel)
-                                 for rel, text in sources.items()})
+    files = {rel: _parse_facts(text, rel, rel) for rel, text in sources.items()}
+    tree_helpers = helper_index(files)
+    box_index = _box_index(files, tree_helpers[1])
     for rel, text in sorted(sources.items()):
-        hits = offences(text, rel, rel, tree_helpers)
+        hits = offences(text, rel, rel, tree_helpers, box_index)
         for rule, lines in hits.items():
             if lines:
                 found[(rel, rule)] = sorted(set(lines))
@@ -1433,7 +1746,7 @@ def report(found):
 # The rules a sweep moves the sites of; their sites that are left are counted
 # in the allow file and the count may only fall.
 SWEPT_RULES = (RULE_CLOCK, RULE_DURATION, RULE_END, RULE_PROGRAM,
-               RULE_WAIT_READS)
+               RULE_WAIT_READS, RULE_BOX_KEYS)
 
 
 def read_allow(root):
@@ -1490,6 +1803,8 @@ def _canaries():
     planted.update(SCALE_CANARIES)
     planted.update({os.path.join("tests", name): canary
                     for name, canary in WAIT_READ_CANARIES.items()})
+    planted.update({os.path.join("tests", name): canary
+                    for name, canary in BOX_KEY_CANARIES.items()})
     planted.update({os.path.join("tests", name): (text, RULE_CLOCK)
                     for name, (text, _lines) in HELPER_CANARIES.items()})
     return planted
@@ -1509,10 +1824,24 @@ def _helper_canaries_ok(found):
     return ok
 
 
+def _typing_methods_ok():
+    """True when KEY_METHODS is the typing methods of the real driver, so a
+    method added to WpeSession that writes to the editor is not missed."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        os.path.basename(TYPING_DRIVER))
+    with open(path, encoding="utf-8") as fh:
+        have = _typing_methods(fh.read())
+    if have != KEY_METHODS:
+        sys.stderr.write("check_test_waits: WpeSession types with %s, KEY_METHODS "
+                         "says %s\n" % (list(have), list(KEY_METHODS)))
+        return False
+    return True
+
+
 def selftest():
     """Plant the canaries; True when each is named for its rule and the
     clean files are not."""
-    ok = True
+    ok = _typing_methods_ok()
     planted = _canaries()
     helper_rels = {os.path.join("tests", name) for name in HELPER_CANARIES}
     with tempfile.TemporaryDirectory(prefix="waits.") as root:
@@ -1520,7 +1849,7 @@ def selftest():
         for rel, (text, _rule) in planted.items():
             _plant(root, rel, text)
         found = scan(root)
-        ok = _helper_canaries_ok(found)
+        ok = _helper_canaries_ok(found) and ok
         for rel, (_text, rule) in sorted(planted.items()):
             hit = {r for (f, r) in found if f == rel}
             if rule is None and hit:

@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 from test_ai_contain_git_escapes import _git, _host, _repo               # noqa: E402,F401
 from test_ai_contain_round13 import _hooks                                # noqa: E402
 from test_ai_contain_round11 import IDENT_ENV                             # noqa: E402
+from gui_owner import REVIEW_SETTLED, box_settled                         # noqa: E402
 
 pytestmark = needs("git")
 
@@ -31,7 +32,7 @@ FORMAT_U = "#!/bin/sh\nprintf 'int  u2 ;\\n' > u.c\ngit add u.c\n"
 U_SOURCE = "int u;\n"
 RUN_RESULT = "int u2;\n"
 FORMATTED = "int  u2 ;\n"
-BOX_OPEN = "box review-hook-apply open"
+BOX_SETTLED = box_settled("review-hook-apply")   # the hooks' question is drawn and has dropped what was typed before it
 COMMIT_END = "changeset commit end"
 
 
@@ -90,10 +91,10 @@ def _run_to_the_question(xwpe, folder, edit_window):
     xwpe.key("g", delay=0.6)
     xwpe.type("run it")
     xwpe.key("Return", delay=1.0)
-    _wait_trace(folder, "changeset review settled")     # a key sent at `changeset n=` is dropped: the question is not settled yet
+    _wait_trace(folder, REVIEW_SETTLED)     # a key sent at `changeset n=` is dropped: the question is not settled yet
     xwpe.key("c", delay=1.5)
     xwpe.key("Return", delay=1.5)
-    _wait_trace(folder, BOX_OPEN)
+    _wait_trace(folder, BOX_SETTLED)        # a key sent at `box ... open` is dropped as well
 
 
 # @scenario SC-ai-contain-d185-apply-unsaved

@@ -10,8 +10,9 @@ import subprocess
 
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_until
-from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, _wait_trace_drained, ORIG)
+from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until
+from gui_owner import REVIEW_SETTLED
+from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, ORIG)
 
 pytestmark = [
     pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
@@ -50,8 +51,7 @@ def _review_rows_after_a_contained_write(tmp_path, name, old_text):
         s.key("g")
         s.key("write it")
         s.key("\r", delay=1.0)
-        assert _wait_trace_drained(s, trace, "changeset n=", RUN_REVIEW_S), \
-            "the review never opened:\n" + _trace_text(trace) + "\n".join(s.display(drain=0))
+        wait_box_keys(s, trace, REVIEW_SETTLED, RUN_REVIEW_S)
         wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
                    what="the Messages window of the review")
         rows = _messages_rows([r.rstrip() for r in s.display(drain=0)])

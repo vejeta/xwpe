@@ -8,7 +8,8 @@ import re
 
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_screen, wait_until
+from wpe_driver import WpeSession, ALT, wait_box_keys, wait_screen, wait_until
+from gui_owner import box_settled
 from test_ai_changeset import _ai_build
 from test_ai_contain_round13 import _hooks
 from test_ai_contain_d185_box import (_hook_session, _screen_whole, _page_to_open, _finish, PGDN, OPEN_HINT, RUN_EDIT,
@@ -24,6 +25,7 @@ OLD = "int main(void){return 0;}\n"
 BIG_FILE = "".join("int v%d;\n" % i for i in range(60))
 WRITE_REPLY = "TOOL write_file t.c\n" + BIG_FILE + "@@END@@TURN@@DONE wrote it"
 WRITE_BOX_OPEN = "box diff-box open"
+WRITE_BOX_SETTLED = box_settled("diff-box")
 OPEN_WRITE_HINT = "y allow"
 SCOPE_SEGMENT = "d" * 120
 SCOPE_SEGMENTS = 5
@@ -100,7 +102,7 @@ def _write_session(tmp_path, key_steps):
         s._drain(0.5)
         s.key("write t.c")
         s.key("\r", delay=0.8)
-        assert _wait_btrace(s, tmp_path, WRITE_BOX_OPEN), _btrace(tmp_path)[-500:]
+        wait_box_keys(s, tmp_path / "b.trace", WRITE_BOX_SETTLED)
         s._drain(0.8)
         key_steps(s)
     return _btrace(tmp_path)
@@ -147,7 +149,7 @@ def _scope_session(tmp_path, key_steps):
         s._drain(0.5)
         s.key("read it")
         s.key("\r", delay=0.8)
-        assert _wait_btrace(s, tmp_path, WRITE_BOX_OPEN), _btrace(tmp_path)[-500:]
+        wait_box_keys(s, tmp_path / "b.trace", WRITE_BOX_SETTLED)
         s._drain(0.8)
         key_steps(s)
     return _btrace(tmp_path)

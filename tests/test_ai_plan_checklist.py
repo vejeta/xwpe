@@ -27,7 +27,8 @@ import pytest
 from host_tools import needs
 from wpe_driver import (ALT, WAIT_SCALE, WPE_BIN, WpeSession, pane_rows,
                         pane_text_with_history, title_row, wait_deadline,
-                        wait_screen, wait_trace)
+                        wait_box_keys, wait_screen, wait_trace)
+from gui_owner import REVIEW_SETTLED
 from test_ai_changeset import _messages_rows, _trace_text
 
 
@@ -531,8 +532,7 @@ def test_a_run_keeps_its_checklist_and_review_together_and_the_next_run_starts_c
     with WpeSession(str(tmp_path), SEED, env_extra=env,
                     cols=CHECK_COLS, rows=CHECK_ROWS) as s:
         _start_agent(s, "lay out a plan")
-        assert wait_trace(s, trace, "changeset n=", 90), \
-            "the first run's review never opened:\n" + _trace_text(trace)
+        wait_box_keys(s, trace, REVIEW_SETTLED, 90)
         first = _messages_rows(_screen(s))      # the review is waiting
         s.key("a", delay=1.0)                   # keep
         _start_agent(s, "lay out another plan")  # a second run, Alt-G g

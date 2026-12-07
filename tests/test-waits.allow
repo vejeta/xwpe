@@ -1,4 +1,4 @@
-# The sites of rules WS, WD, WE, WF and WR (tests/check_test_waits.py) that a sweep
+# The sites of rules WS, WD, WE, WF, WR and WK (tests/check_test_waits.py) that a sweep
 # has not moved onto the owner yet, counted per file: `file RULE=n ...`.
 #   WS  a clock or a sleep of the row's own (time.sleep, time.time, ...), a
 #       name bound to one, and a call of a delay helper (a function that
@@ -19,6 +19,12 @@
 #       before the line the row waits for.  The row waits with
 #       wpe_driver.wait_trace / wait_until / wait_screen instead.  Every WR
 #       site is also a WS site; the WR counts are the block at the end.
+#   WK  a wait for the line that says a box is open (`changeset n=`,
+#       `box <what> open`), then a key, with no wait for the box to settle
+#       between: the key is dropped, correctly, because it was typed before
+#       the question.  The row waits with wpe_driver.wait_box_keys on a line of
+#       gui_owner's vocabulary (REVIEW_SETTLED, box_settled, asked).  None is
+#       left, so no file is listed.
 # A count may only fall; a count above the measurement fails as stale.  The
 # check prints the current list with --list.
 tests/edit_model/oracle.py WS=11

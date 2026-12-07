@@ -7,7 +7,7 @@ import re
 
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_until
+from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until
 from test_ai_changeset import _ai_build, _trace_text, ORIG
 from test_ai_contain_round13 import _hooks, _head
 from contain_support import SEED
@@ -588,7 +588,7 @@ def _box_session(tmp_path, reply, steps, prompt="write it", policy="ask"):
         s._drain(0.5)
         s.key(prompt)
         s.key("\r", delay=0.8)
-        assert callers._wait_btrace(s, tmp_path, callers.WRITE_BOX_OPEN)
+        wait_box_keys(s, tmp_path / "b.trace", callers.WRITE_BOX_SETTLED)
         s._drain(0.8)
         steps(s)
     return callers._btrace(tmp_path)

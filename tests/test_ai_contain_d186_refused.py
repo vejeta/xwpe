@@ -8,7 +8,8 @@ import signal
 
 import pytest
 from host_tools import needs
-from wpe_driver import ALT, WpeSession, wait_until
+from wpe_driver import ALT, WpeSession, wait_box_keys, wait_until
+from gui_owner import box_settled
 from test_ai_changeset import ORIG, _ai_build, _trace_text
 from test_ai_contain_round13 import _hooks, _show, _head
 from test_ai_contain_d185 import _journal_folder
@@ -107,12 +108,11 @@ def test_d186_apply_each_applies_only_the_files_answered_yes(tmp_path):
 
     def steps(s, trace):
         _press_c(s)
-        assert wait_until(s, lambda: REFUSED_SETTLED in _trace_text(trace), 60,
-                          what="the refused fixes"), _trace_text(trace)[-600:]
+        wait_box_keys(s, trace, REFUSED_SETTLED, 60)
         s.key("f", delay=1.0)
-        wait_until(s, lambda: "box review-hook-each settled" in _trace_text(trace), 30, what="the first file")
+        wait_box_keys(s, trace, box_settled("review-hook-each"), 30)
         s.key("y", delay=1.0)
-        wait_until(s, lambda: _trace_text(trace).count("box review-hook-each settled") >= 2, 30, what="the second file")
+        wait_box_keys(s, trace, box_settled("review-hook-each"), 30, count=2)
         s.key("n", delay=1.0)
         _end_of_commit(s, trace)
         _review_again(s, trace, 2)
@@ -179,7 +179,7 @@ def test_d186_an_index_only_change_is_not_offered(tmp_path):
 
     def steps(s, trace):
         _press_c(s)
-        wait_until(s, lambda: "box review-hook-output settled" in _trace_text(trace), 60, what="the hook output")
+        wait_box_keys(s, trace, box_settled("review-hook-output"), 60)
         s.key(ESC, delay=1.0)
         _end_of_commit(s, trace)
         _review_again(s, trace, 2)

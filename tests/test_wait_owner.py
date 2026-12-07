@@ -145,3 +145,72 @@ def test_a_trace_wait_for_two_lines_is_not_met_by_one(monkeypatch, clock, tmp_pa
     assert wpe_driver.wait_trace(clock, trace, TRACE_NEEDLE, 1.0, count=2) is False
     trace.write_text(TRACE_NEEDLE + "1\n" + TRACE_NEEDLE + "2\n")
     assert wpe_driver.wait_trace(clock, trace, TRACE_NEEDLE, 1.0, count=2) is True
+
+
+# ---- wait_box_keys: the box reads keys once its settle line is there -------
+# Also on the fake clock, so no row takes real time.
+
+BOX_OPEN_LINE = "box diff-box open rows=3\n"
+BOX_SETTLED_LINE = gui_owner.box_settled("diff-box") + "\n"
+BOX_WAIT_SECONDS = 1.0
+
+
+# @scenario SC-harness-trace-wait-K1
+def test_the_box_wait_ends_on_the_settle_line_counted_not_on_the_open_line(
+        monkeypatch, clock, tmp_path):
+    """The open line alone does not end the wait, and `count` counts the
+    settle lines: one is not two, two are.  Red when the helper ignores
+    `count`; K3 is red when it takes any line."""
+    monkeypatch.setenv(gui_owner.WAIT_SCALE_VAR, "1")
+    trace = tmp_path / "t"
+    _cap_the_looks(monkeypatch)
+    trace.write_text(BOX_OPEN_LINE)
+    with pytest.raises(AssertionError):
+        wpe_driver.wait_box_keys(clock, trace, gui_owner.box_settled("diff-box"),
+                                 BOX_WAIT_SECONDS)
+    trace.write_text(BOX_OPEN_LINE + BOX_SETTLED_LINE)
+    with pytest.raises(AssertionError):
+        wpe_driver.wait_box_keys(clock, trace, gui_owner.box_settled("diff-box"),
+                                 BOX_WAIT_SECONDS, count=2)
+    wpe_driver.wait_box_keys(clock, trace, gui_owner.box_settled("diff-box"),
+                             BOX_WAIT_SECONDS)
+    trace.write_text(BOX_OPEN_LINE + BOX_SETTLED_LINE + BOX_SETTLED_LINE)
+    wpe_driver.wait_box_keys(clock, trace, gui_owner.box_settled("diff-box"),
+                             BOX_WAIT_SECONDS, count=2)
+
+
+# @scenario SC-harness-trace-wait-K2
+def test_the_box_wait_raises_with_the_trace_tail_when_the_line_never_comes(
+        monkeypatch, clock, tmp_path):
+    """It raises instead of returning False, so a row that forgets to read the
+    answer cannot send its key anyway, and the message holds the trace's
+    tail."""
+    monkeypatch.setenv(gui_owner.WAIT_SCALE_VAR, "1")
+    trace = tmp_path / "t"
+    trace.write_text("the last words of the trace\n")
+    _cap_the_looks(monkeypatch)
+    with pytest.raises(AssertionError, match="the last words of the trace"):
+        wpe_driver.wait_box_keys(clock, trace, gui_owner.REVIEW_SETTLED,
+                                 BOX_WAIT_SECONDS)
+
+
+# @scenario SC-harness-trace-wait-K3
+@pytest.mark.parametrize("line", ["changeset n=", "changeset n=1",
+                                  "box diff-box open", "agent done", ""])
+def test_the_box_wait_refuses_a_line_outside_the_vocabulary(clock, tmp_path, line):
+    """The open line `changeset n=` cannot be written as the line to wait for:
+    only the three settle forms are."""
+    with pytest.raises(ValueError, match="not a settle line"):
+        wpe_driver.wait_box_keys(clock, tmp_path / "t", line, BOX_WAIT_SECONDS)
+
+
+@pytest.mark.parametrize("line", [gui_owner.REVIEW_SETTLED,
+                                  gui_owner.box_settled("review-hook-each"),
+                                  gui_owner.asked("approve"),
+                                  gui_owner.asked("error box"),
+                                  gui_owner.box_settled("error box")])
+def test_the_box_wait_takes_the_three_settle_forms(monkeypatch, clock, tmp_path, line):
+    monkeypatch.setenv(gui_owner.WAIT_SCALE_VAR, "1")
+    trace = tmp_path / "t"
+    trace.write_text(line + "\n")
+    wpe_driver.wait_box_keys(clock, trace, line, BOX_WAIT_SECONDS)

@@ -476,6 +476,27 @@ def wait_trace(session, path, needle, tmo=12, count=1):
                       what="%r in the trace" % needle)
 
 
+def wait_box_keys(session, path, line, tmo=60, count=1):
+    """Wait until the box reads keys: the trace at @path holds the settle
+    @line @count times.  Raises AssertionError, with the trace's tail, when it
+    does not.
+
+    @line is one of the three settle lines of gui_owner (REVIEW_SETTLED,
+    box_settled(what), asked(what)); any other line, the open line
+    `changeset n=` among them, raises ValueError.  The open line is written
+    before the question settles, and a key sent between the two is dropped,
+    correctly, because it was typed before the question; a row that answers
+    the box waits here and not on the open line.  A wait that fails raises
+    instead of returning False, so a row that forgets to read the answer
+    cannot send its key anyway."""
+    if not gui_owner.is_settle_line(line):
+        raise ValueError("%r is not a settle line (REVIEW_SETTLED, "
+                         "box_settled(what), asked(what))" % line)
+    if not wait_trace(session, path, line, tmo, count):
+        raise AssertionError("%r never came %d time(s):\n%s"
+                             % (line, count, gui_owner.trace_text(path)[-500:]))
+
+
 # The bytes the editor writes in one go while it paints (the
 # `write(1, buf, 69)` a stalled editor was found in): what pty_holds offers
 # at a time by default, so a row measures the pty the way the editor fills it.

@@ -11,6 +11,7 @@ last page.  Self-skips if the graphical harness or --enable-ai is missing.
 """
 import pytest
 from conftest import wait_for
+from gui_owner import asked
 from test_question_typeahead import Held, WAIT_S, _env, _has_ai
 
 HEAD = "printf A > headword;"
@@ -35,7 +36,7 @@ def _env_for(size):
 
 
 def _settled(h):
-    wait_for(lambda: "ask approve dropped=" in h.ui(), "the question to settle", WAIT_S)
+    wait_for(lambda: asked("approve") in h.ui(), "the question to settle", WAIT_S)
 
 
 # @scenario SC-ai-tool-line-A1

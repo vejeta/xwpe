@@ -10,7 +10,8 @@ import os
 
 import pytest
 from host_tools import needs
-from wpe_driver import wait_until
+from wpe_driver import wait_box_keys, wait_until
+from gui_owner import box_settled
 from test_ai_changeset import _ai_build, _trace_text
 from test_ai_contain_git_escapes import _git, _repo
 from test_ai_contain_round13 import _hooks, _show, _head
@@ -206,7 +207,7 @@ def test_h_an_untracked_file_of_the_user_is_not_a_hook_change(tmp_path):
 
     def steps(s, trace):
         _press_c(s)
-        wait_until(s, lambda: "box review-hook-apply settled" in _trace_text(trace), 60, what="the question")
+        wait_box_keys(s, trace, box_settled("review-hook-apply"), 60)
         s._drain(0.6)
         asked["screen"] = "\n".join(r.rstrip() for r in s.display(drain=0))
         s.key("w", delay=1.0)
@@ -228,7 +229,7 @@ def test_h_the_last_lines_of_a_long_output_are_shown(tmp_path):
 
     def steps(s, trace):
         _press_c(s)
-        wait_until(s, lambda: "box review-hook-output settled" in _trace_text(trace), 60, what="the output box")
+        wait_box_keys(s, trace, box_settled("review-hook-output"), 60)
         s._drain(0.6)
         s.key("\033[H", delay=0.8)                       # Home: the first kept line
         seen["home"] = "\n".join(r.rstrip() for r in s.display(drain=0))
@@ -284,7 +285,7 @@ def _message_question(tmp_path, key):
 
     def steps(s, trace):
         _press_c(s, "my words")
-        wait_until(s, lambda: "box review-hook-apply settled" in _trace_text(trace), 60, what="the question")
+        wait_box_keys(s, trace, box_settled("review-hook-apply"), 60)
         s._drain(0.6)
         asked["screen"] = "\n".join(r.rstrip() for r in s.display(drain=0))
         s.key(key, delay=1.0)
@@ -317,7 +318,7 @@ def test_h_a_hook_cannot_say_accepted(tmp_path):
 
     def steps(s, trace):
         _press_c(s)
-        wait_until(s, lambda: "box review-hook-output settled" in _trace_text(trace), 60, what="the output box")
+        wait_box_keys(s, trace, box_settled("review-hook-apply"), 60)
         s.key(ESC, delay=0.8)
         _end_of_commit(s, trace)
 

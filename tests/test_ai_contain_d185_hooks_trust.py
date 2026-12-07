@@ -18,7 +18,8 @@ import time
 import pytest
 from host_tools import needs, named_process_lines
 from mode_premise import folder_mode_is_obeyed
-from wpe_driver import WpeSession, wait_until, WAIT_SCALE
+from wpe_driver import WpeSession, wait_box_keys, wait_until, WAIT_SCALE
+from gui_owner import box_settled
 from test_ai_changeset import _ai_build, _trace_text, ORIG
 from test_ai_contain_git_escapes import _git, _repo
 from test_ai_contain_round13 import _hooks, _show, _head
@@ -217,7 +218,7 @@ def test_x7_a_long_binary_output_is_kept_as_its_tail(tmp_path, nul):
 
     def steps(s, trace):
         _press_c(s)
-        assert wait_until(s, lambda: "box review-hook-output settled" in _trace_text(trace), 90, what="the output box")
+        wait_box_keys(s, trace, box_settled("review-hook-output"), 90)
         s._drain(0.6)
         s.key(ESC, delay=0.8)
         _end_of_commit(s, trace)

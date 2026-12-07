@@ -13,7 +13,8 @@ import subprocess
 
 import pytest
 from host_tools import needs
-from wpe_driver import ALT, WpeSession, wait_trace
+from wpe_driver import ALT, WpeSession, wait_box_keys
+from gui_owner import REVIEW_SETTLED
 from test_ai_changeset import ORIG, _git_repo, _trace_text
 from test_ai_changeset_bounds import (_ai_build, _messages, _screen, _start_agent, _trace_path,
                                       _env)
@@ -62,7 +63,7 @@ def test_a_file_a_tool_runs_below_the_editors_ignored_state_folder_is_not_a_chan
     env["XWPE_AI_CONTAIN_FORCE"] = "none"
     with WpeSession(str(tmp_path), ORIG, env_extra=env, cols=160, rows=40) as s:
         _start_agent(s, "change both")
-        assert wait_trace(s, trace, "changeset n=", 90), "the review never opened:\n" + _trace_text(trace)
+        wait_box_keys(s, trace, REVIEW_SETTLED, 90)
         s._drain(1.0)
         review = _screen(s)
         s.key("a", delay=0.8)

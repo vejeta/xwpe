@@ -15,9 +15,10 @@ import stat
 
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_until
+from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until
+from gui_owner import REVIEW_SETTLED
 from contain_support import SEED
-from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, _wait_trace_drained, _wait_review_settled,
+from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, _wait_trace_drained,
                                ORIG)
 from test_ai_contain_git_escapes import _git, _host, _repo
 from test_ai_contain_round11 import KEY_WITHOUT, IDENT_ENV
@@ -65,7 +66,7 @@ def _open_review(s, trace):
     _wait_trace_drained(s, trace, "changeset n=", 60)
     wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
                what="the Messages window of the review")
-    _wait_review_settled(s, trace)
+    wait_box_keys(s, trace, REVIEW_SETTLED)
 
 
 def _press_c(s, message=None):
@@ -103,7 +104,7 @@ def _review_again(s, trace, count):
     """Wait until the @count-th review of this run is on screen with its keys."""
     assert wait_until(s, lambda: _trace_text(trace).count("changeset n=") >= count, 60, what="the review again"), \
         _trace_text(trace)[-400:]
-    _wait_review_settled(s, trace, count=count)
+    wait_box_keys(s, trace, REVIEW_SETTLED, count=count)
     s._drain(1.0)
 
 

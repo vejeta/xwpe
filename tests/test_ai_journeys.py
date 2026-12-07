@@ -21,7 +21,8 @@ import pytest
 
 from wpe_driver import (WpeSession, ALT, WPE_BIN, WAIT_SCALE, wait_deadline,
                         wait_screen, active_window_title, pane_text_with_history,
-                        contain_word)
+                        contain_word, wait_box_keys)
+from gui_owner import REVIEW_SETTLED
 from test_ai_agent_gaps import (_fault_server, _seed_openai_xwperc, _openai_env,
                                 SERVER_MESSAGE)
 
@@ -315,10 +316,11 @@ def test_agent_under_edits_writes_then_the_review_reverts_all(tmp_path):
                XDG_STATE_HOME=str(tmp_path / "state"))
     with WpeSession(str(ws), orig, env_extra=env) as s:
         _start_agent(s, "rewrite it")
-        assert _wait_trace(s, trace, "changeset n=1", TURN_POLL_S), _trace(trace)
+        wait_box_keys(s, trace, REVIEW_SETTLED, TURN_POLL_S)
         s._drain(0.8)
         shown = _screen(s)
         txt = _trace(trace)
+        assert "changeset n=1" in txt, txt
         assert "agent policy=edits" in txt and "checkpoint snapshot" in txt, txt
         assert "agent auto-approve write" in txt, txt
         assert _disk(t) == "int main(void){return 99;}\n", "the write did not land on disk"

@@ -25,8 +25,9 @@ import pytest
 import gui_owner
 import program_gate
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_until
-from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, _wait_trace_drained, _wait_review_settled,
+from wpe_driver import WpeSession, ALT, wait_box_keys, wait_trace, wait_until
+from gui_owner import REVIEW_SETTLED
+from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, _wait_trace_drained,
                                ORIG)
 from test_ai_contain_git_escapes import _git, _host, _repo
 from test_ai_contain_round11 import IDENT_ENV, REVIEW_OPENED, _review_then
@@ -99,7 +100,7 @@ def _open_review(s, trace, prompt, count):
     wait_until(s, lambda: _trace_text(trace).count("changeset n=") >= count, 90, what="review %d" % count)
     wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
                what="the Messages window of review %d" % count)
-    _wait_review_settled(s, trace, count=count)
+    wait_box_keys(s, trace, REVIEW_SETTLED, count=count)
 
 
 def _press_c(s, trace, ends):
@@ -457,7 +458,7 @@ def test_l_a_running_editor_is_left_alone(tmp_path):
             s.key("g")
             s.key("run it")
             s.key("\r", delay=1.0)
-            wait_until(s, lambda: "changeset n=" in _trace_text(trace), 60, what="the assistant's run")
+            wait_trace(s, trace, "changeset n=", 60)
         assert room.is_dir() and journal.exists(), "the room of an editor that still runs was dropped"
     finally:
         sleeper.kill()
@@ -857,7 +858,7 @@ def test_73_a_running_older_editors_watch_journal_is_left_alone(tmp_path):
             s.key("g")
             s.key("run it")
             s.key("\r", delay=1.0)
-            wait_until(s, lambda: "changeset n=" in _trace_text(trace), 60, what="the assistant's run")
+            wait_trace(s, trace, "changeset n=", 60)
         assert journal.exists(), "the watch journal of an editor that still runs was removed"
     finally:
         sleeper.kill()

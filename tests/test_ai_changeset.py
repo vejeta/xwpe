@@ -19,8 +19,9 @@ import subprocess
 import pytest
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, pane_text_with_history, \
-    pty_holds, wait_screen, wait_trace, wait_until, without_own_paths
-from gui_owner import trace_text
+    pty_holds, wait_box_keys, wait_screen, wait_trace, wait_until, \
+    without_own_paths
+from gui_owner import REVIEW_SETTLED, trace_text
 from mode_premise import special_bits_settable, workdir_in_my_group
 from seen_premise import reports_birth_time
 from seen_reuse import fs_type, make_folder_with_number
@@ -180,8 +181,7 @@ def test_ai_changeset_revert_reports_a_file_it_could_not_restore(tmp_path):
         s.key("g")
         s.key("rewrite it")
         s.key("\r", delay=2.0)          # submit -> checkpoint -> run -> review
-        assert wait_trace(s, trace, "changeset n=", 60), \
-            "the review never opened:\n" + _trace_text(trace)
+        wait_box_keys(s, trace, REVIEW_SETTLED)
         t.chmod(0o444)                  # the restore cannot write the file now
         s.key("r", delay=1.0)           # r = revert all
         assert wait_trace(s, trace, "changeset revert", 30), \
@@ -271,8 +271,7 @@ def test_ai_changeset_revert_reports_a_git_restore_the_workspace_refused(tmp_pat
             s.key("g")
             s.key("rewrite it")
             s.key("\r", delay=2.0)           # submit -> checkpoint -> run -> review
-            assert wait_trace(s, trace, "changeset n=", 60), \
-                "the review never opened:\n" + _trace_text(trace)
+            wait_box_keys(s, trace, REVIEW_SETTLED)
             t.chmod(0o444)                   # the restore cannot write the file now
             s.key("r", delay=1.0)            # r = revert all
             assert wait_trace(s, trace, "changeset revert", 30), \
@@ -343,8 +342,7 @@ def test_ai_changeset_revert_reports_a_created_file_it_could_not_remove(tmp_path
             s.key("g")
             s.key("write a file")
             s.key("\r", delay=2.0)           # submit -> checkpoint -> run -> review
-            assert wait_trace(s, trace, "changeset n=", 60), \
-                "the review never opened:\n" + _trace_text(trace)
+            wait_box_keys(s, trace, REVIEW_SETTLED)
             os.chmod(tmp_path, 0o555)        # the file cannot be unlinked now
             s.key("r", delay=1.0)            # r = revert all
             assert wait_trace(s, trace, "changeset revert", 30), \
@@ -626,7 +624,7 @@ def _run_changed_line(tmp_path, git, cols=WIDE_COLS, rows=WIDE_ROWS):
         s.key("g")
         s.key("change line ten")
         s.key("\r", delay=1.0)               # submit -> checkpoint -> run -> review
-        assert _wait_trace_drained(s, trace, "changeset n=", 60), \
+        assert wait_trace(s, trace, "changeset n=", 60), \
             "the review never opened:\n" + _trace_text(trace)
         # The trace line is written before the review paints (its git runs in a
         # sandbox, a few milliseconds a step), so the row waits for the review's
@@ -635,7 +633,7 @@ def _run_changed_line(tmp_path, git, cols=WIDE_COLS, rows=WIDE_ROWS):
         assert _wait_review(s), _review_missing(s)
         wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])),
                    15, what="the Messages window of the review")
-        _wait_review_settled(s, trace)       # a key sent before the question settles is dropped
+        wait_box_keys(s, trace, REVIEW_SETTLED)   # a key sent before the question settles is dropped
         review = [r.rstrip() for r in s.display(drain=0)]
         s.key("a", delay=0.8)                # keep all, the review closes
         s.key(ALT_T, delay=0.8)              # the jump the row promises
@@ -776,8 +774,7 @@ def _review_two_files(tmp_path, keys):
         s.key("g")
         s.key("change two files")
         s.key("\r", delay=1.0)               # submit -> checkpoint -> run -> review
-        assert wait_trace(s, trace, "changeset n=", 60), \
-            "the review never opened:\n" + _trace_text(trace)
+        wait_box_keys(s, trace, REVIEW_SETTLED)
         for k in keys:
             s.key(k, delay=0.8)
         ended = wait_trace(s, trace, "changeset file-by-file", 20)
@@ -879,8 +876,7 @@ def test_ai_changeset_commit_covers_the_reviewed_files_only(tmp_path):
         s.key("g")
         s.key("write two files")
         s.key("\r", delay=1.0)               # submit -> checkpoint -> run -> review
-        assert wait_trace(s, trace, "changeset n=", 60), \
-            "the review never opened:\n" + _trace_text(trace)
+        wait_box_keys(s, trace, REVIEW_SETTLED)
         s.key("c", delay=0.8)                # commit, then take the default message
         s.key("\r", delay=1.0)
         made = wait_trace(s, trace, "changeset commit", 30)
@@ -937,8 +933,7 @@ def test_ai_changeset_commit_leaves_the_users_staged_edit_in_the_index(tmp_path)
         s.key("g")
         s.key("rewrite it")
         s.key("\r", delay=1.0)
-        assert wait_trace(s, trace, "changeset n=", 60), \
-            "the review never opened:\n" + _trace_text(trace)
+        wait_box_keys(s, trace, REVIEW_SETTLED)
         s.key("c", delay=0.8)
         s.key("\r", delay=1.0)
         made = wait_trace(s, trace, "changeset commit", 30)
@@ -1048,8 +1043,7 @@ def test_a_refused_commit_stages_nothing_and_says_why(tmp_path):
         s.key("g")
         s.key("rewrite it")
         s.key("\r", delay=1.0)
-        assert wait_trace(s, trace, "changeset n=", 60), \
-            "the review never opened:\n" + _trace_text(trace)
+        wait_box_keys(s, trace, REVIEW_SETTLED)
         s.key("c", delay=0.8)
         s.key("\r", delay=1.0)
         refused = wait_trace(s, trace, "changeset not committed", 30)
@@ -1145,8 +1139,7 @@ def _auto_run(tmp_path, workspace, reply, seed=ORIG, prepare=None, answer=None, 
         if answers:
             _answer_linked_then_changed(s, trace, answers)
         if review:
-            assert _wait_trace_drained(s, trace, "changeset n=", 60), \
-                "the review never opened:\n" + _trace_text(trace)
+            wait_box_keys(s, trace, REVIEW_SETTLED)
         else:
             assert _wait_trace_drained(s, trace, "changeset empty", 60), \
                 "the run did not end with an empty review:\n" + _trace_text(trace)
@@ -1160,20 +1153,6 @@ def _wait_trace_drained(s, trace, needle, tmo):
     terminal nobody reads fills, and the editor then waits on its own write,
     before the line the row waits for.  A user's terminal is always read."""
     return wait_trace(s, trace, needle, tmo)
-
-
-REVIEW_SETTLED = "changeset review settled"
-
-
-def _wait_review_settled(s, trace, tmo=60, count=1):
-    """Wait until the review's question is on the screen and has dropped what was typed before it.
-
-    `changeset n=` is written before the review's keys are painted and its question is settled, and a key
-    sent after that line but before the settle is dropped (correctly: it was typed before the question).
-    A row that answers the review waits for this line instead, so its key is read as the answer."""
-    assert wait_until(s, lambda: _trace_text(trace).count(REVIEW_SETTLED) >= count, tmo,
-                      what="the review's question to settle"), \
-        "the review's question never settled:\n" + _trace_text(trace)[-500:]
 
 
 def _answer_linked_then_changed(s, trace, answers):
@@ -1649,8 +1628,7 @@ def test_snapshot_workspace_link_retargeted(tmp_path):
         os.replace(str(tmp_path / "ln.new"), str(ln))
         with open(str(real / HOLD_FILE), "w"):
             pass
-        assert _wait_trace_drained(s, trace, "changeset n=", 60), \
-            "the review never opened:\n" + _trace_text(trace)
+        wait_box_keys(s, trace, REVIEW_SETTLED)
         _revert_all(s, trace)
         pane = " ".join(pane_text_with_history(s, [FOLDER_LINK_WORDS]))
     assert (out / "t.c").read_text() == "USER DATA\n", \
