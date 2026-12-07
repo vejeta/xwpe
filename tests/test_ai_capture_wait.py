@@ -17,8 +17,8 @@ import subprocess
 import pytest
 from host_tools import needs
 import gui_owner
-from wpe_driver import WpeSession, ALT, wait_until
-from test_ai_changeset import _ai_build, _trace_text, _wait_review_settled, _messages_rows, ORIG
+from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until
+from test_ai_changeset import _ai_build, _trace_text, _messages_rows, ORIG
 from test_ai_contain_git_escapes import _repo, _host
 from test_ai_contain_round11 import IDENT_ENV
 from test_ai_contain_round13 import _head
@@ -201,7 +201,7 @@ def test_keys_typed_before_a_rounds_box_are_kept_and_one_typed_while_it_is_up_is
         _wait_words(h.s, "reading the changes", what="the round's box")
         h.s.key("x", delay=0.6)
         h.standin.release()
-        _wait_review_settled(h.s, h.trace)
+        wait_box_keys(h.s, h.trace, gui_owner.REVIEW_SETTLED)
         h.s.key("a", delay=0.8)
     holds = _ui(tmp_path, "keys hold round-wait")
     assert holds and "kept=3 refused=0 stop=0" in holds[0], _ui(tmp_path, "keys")
@@ -239,8 +239,7 @@ def test_esc_in_a_reverts_wait_stops_it_and_the_review_is_shown_again(tmp_path):
     env, trace = _env(tmp_path, standin, RUN_TWO)
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _launch(s)
-        assert wait_until(s, lambda: "changeset n=" in _trace_text(trace), 60, what="the review")
-        _wait_review_settled(s, trace)
+        wait_box_keys(s, trace, gui_owner.REVIEW_SETTLED)
         n0 = len(_starts(trace))
         standin.hold()
         s.key("r", delay=0.5)
@@ -250,7 +249,7 @@ def test_esc_in_a_reverts_wait_stops_it_and_the_review_is_shown_again(tmp_path):
         s.key(ESC, delay=0.8)
         assert wait_until(s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to be stopped")
         standin.release()                  # the review is read again, with git free
-        assert wait_until(s, lambda: _trace_text(trace).count("changeset n=") >= 2, 30, what="the review again")
+        wait_box_keys(s, trace, gui_owner.REVIEW_SETTLED, 30, count=2)     # the review again
         s.key("a", delay=0.8)
     text = _trace_text(trace)
     assert "changeset revert all failed=1 kept=0 left=1" in text, text[-700:]     # the stopped file failed, the second was not reached
@@ -268,8 +267,7 @@ def test_esc_does_not_cut_the_end_of_a_commit_and_the_box_says_so(tmp_path):
     before = _head(ws, tmp_path)
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _launch(s)
-        assert wait_until(s, lambda: "changeset n=" in _trace_text(trace), 60, what="the review")
-        _wait_review_settled(s, trace)
+        wait_box_keys(s, trace, gui_owner.REVIEW_SETTLED)
         standin.hold("commit-tree")
         s.key("c", delay=1.2)
         s.key("msg", delay=0.4)
@@ -304,8 +302,7 @@ def test_sigterm_with_git_held_in_the_commit_ends_the_editor(tmp_path):
     env, trace = _env(tmp_path, standin, RUN_EDIT)
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _launch(s)
-        assert wait_until(s, lambda: "changeset n=" in _trace_text(trace), 60, what="the review")
-        _wait_review_settled(s, trace)
+        wait_box_keys(s, trace, gui_owner.REVIEW_SETTLED)
         standin.hold()
         s.key("c", delay=1.2)
         s.key("msg", delay=0.4)
@@ -327,8 +324,7 @@ def test_the_hooks_question_has_no_waiting_box_over_it(tmp_path):
     env, trace = _env(tmp_path, standin, RUN_EDIT)
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _launch(s)
-        assert wait_until(s, lambda: "changeset n=" in _trace_text(trace), 60, what="the review")
-        _wait_review_settled(s, trace)
+        wait_box_keys(s, trace, gui_owner.REVIEW_SETTLED)
         s.key("c", delay=1.2)
         s.key("msg", delay=0.4)
         s.key("\r", delay=0.5)
