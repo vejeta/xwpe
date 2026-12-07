@@ -57,7 +57,24 @@ once.  It is swept.  The match is by attribute name, so a fake's own _drain
 is counted too.  A call outside a wait loop (a settle read after a key) is
 not WT.
 
-Rules WS, WD, WE, WF, WR, WK and WT are the swept ones: their sites are counted per file
+Rule WU: no call of an owner wait that ends by returning a false value
+(RETURNING_WAITS: wait_until, wait_screen, wait_trace, holds_within) drops
+its value.  A wait that runs out returns False and the row goes on as if the
+event had happened: it passes while the editor never did the thing.  A call
+is a site when it stands alone as a statement (also behind `and` / `or` or
+a conditional expression whose value is the statement's), is bound to a name
+that nothing reads afterwards in that function, or is bound to `_`.  A call of
+a row's own function that returns one of these waits' value (`def _seen(s, n):
+return wait_screen(s, n)`, to a fixed point) is one too, by its plain name.  A call
+in an assert, an if or while test, a return, an argument, an operand or a
+name that is read later is read.  The waits that raise at the deadline
+(wait_for, wait_box_keys, wait_text) cannot be dropped silently and are not
+in the list; the self-test reads the two owners and fails unless the list is
+their module-level wait_* and holds_* functions that return False, or another
+such wait's value, at their deadline.  The match is by name or
+attribute name, so `s.wait_screen(...)` is counted too.  It is swept.
+
+Rules WS, WD, WE, WF, WR, WK, WT and WU are the swept ones: their sites are counted per file
 in tests/test-waits.allow and a count may only fall.  WF reads the text of a
 program or of a stand-in script a row runs, and that text may hold no sleep
 and read no clock: the program runs the same at every scale while the row's
@@ -109,9 +126,14 @@ RULE_PRODUCT = "WP"
 RULE_WAIT_READS = "WR"
 RULE_BOX_KEYS = "WK"
 RULE_WAIT_TURN = "WT"
+RULE_WAIT_VALUE = "WU"
 RULES = (RULE_READ, RULE_LOOP, RULE_DOUBLE, RULE_CLOCK, RULE_DURATION, RULE_END,
          RULE_PROGRAM, RULE_PRODUCT, RULE_WAIT_READS, RULE_BOX_KEYS,
-         RULE_WAIT_TURN)
+         RULE_WAIT_TURN, RULE_WAIT_VALUE)
+# The owner waits that return a false value when their time runs out, instead
+# of raising (rule WU).  The self-test fails unless this tuple is what the two
+# owners' source does.
+RETURNING_WAITS = ("holds_within", "wait_screen", "wait_trace", "wait_until")
 # The private methods of WpeSession that read the editor's terminal: the
 # session's own turn of a wait.  A loop of a row's own that calls one of them
 # reads the terminal, but takes its turn by hand (rule WT).  The self-test
@@ -848,6 +870,81 @@ WAIT_TURN_CANARIES = {
                       'def f(s, needle):\n'
                       '    return wait_until(s, lambda: needle in s.text(), 12)\n',
                       None),
+}
+
+
+# Rule WU: the value of a wait that returns False at its deadline is dropped.
+# The first group is named for WU; the second is clean.
+WAIT_VALUE_CANARIES = {
+    "wu_bare.py": ('from wpe_driver import wait_until\n'
+                   'def f(s):\n'
+                   '    wait_until(s, lambda: True, 5)\n', RULE_WAIT_VALUE),
+    "wu_bound.py": ('from wpe_driver import wait_screen\n'
+                    'def f(s):\n'
+                    '    ok = wait_screen(s, "x")\n'
+                    '    s.key("y")\n', RULE_WAIT_VALUE),
+    "wu_underscore.py": ('import wpe_driver\n'
+                         'def f(s):\n'
+                         '    _ = wpe_driver.wait_trace(s, "p", "n")\n',
+                         RULE_WAIT_VALUE),
+    "wu_method.py": ('def f(s):\n'
+                     '    s.wait_screen("x")\n', RULE_WAIT_VALUE),
+    "wu_attr.py": ('import wpe_driver\n'
+                   'def f(s):\n'
+                   '    wpe_driver.wait_until(s, lambda: True)\n',
+                   RULE_WAIT_VALUE),
+    "wu_holds.py": ('import gui_owner\n'
+                    'def f(e):\n'
+                    '    gui_owner.holds_within(e, "event", 5)\n',
+                    RULE_WAIT_VALUE),
+    "wu_nested.py": ('def outer(s):\n'
+                     '    def inner():\n'
+                     '        wait_screen(s, "x")\n'
+                     '    return inner\n', RULE_WAIT_VALUE),
+    "wu_and.py": ('def f(s, go):\n'
+                  '    go and wait_screen(s, "x")\n', RULE_WAIT_VALUE),
+    "wu_unread_early.py": ('def f(s):\n'
+                           '    ok = True\n'
+                           '    assert ok\n'
+                           '    ok = wait_screen(s, "x")\n', RULE_WAIT_VALUE),
+    # Not WU: a value that is asserted, tested, returned, passed, read later,
+    # a wait that raises left bare, and a name that only looks like a wait.
+    "nowu_assert.py": ('def f(s):\n'
+                       '    assert wait_screen(s, "x")\n', None),
+    "nowu_if.py": ('def f(s):\n'
+                   '    if not wait_until(s, lambda: True):\n'
+                   '        return 1\n', None),
+    "nowu_while.py": ('def f(s):\n'
+                      '    while wait_until(s, lambda: True):\n'
+                      '        break\n', None),
+    "nowu_return.py": ('def f(s):\n'
+                       '    return wait_trace(s, "p", "n")\n', None),
+    "nowu_read_later.py": ('def f(s):\n'
+                           '    ok = wait_screen(s, "x")\n'
+                           '    assert ok, "never"\n', None),
+    "nowu_argument.py": ('def f(s):\n'
+                         '    check(wait_screen(s, "x"))\n', None),
+    "nowu_raising.py": ('import gui_owner\n'
+                        'def f(e):\n'
+                        '    gui_owner.wait_for(lambda: 1, "event", 5)\n'
+                        '    wait_box_keys(e, "p", "line")\n', None),
+    "nowu_lambda.py": ('def f(s):\n'
+                       '    return lambda: wait_screen(s, "x")\n', None),
+    "nowu_tuple.py": ('def f(s):\n'
+                      '    seen[0] = wait_screen(s, "x")\n', None),
+    # A function of the file that returns a wait's value is one too.
+    "wu_wrapper.py": ('def _seen(s, n):\n'
+                      '    return wait_screen(s, n)\n'
+                      'def f(s):\n'
+                      '    _seen(s, "x")\n', RULE_WAIT_VALUE),
+    "wu_wrapper_or.py": ('def _seen(s, p):\n'
+                         '    return wait_until(s, p) or p()\n'
+                         'def f(s, p):\n'
+                         '    _seen(s, p)\n', RULE_WAIT_VALUE),
+    "nowu_wrapper_read.py": ('def _seen(s, n):\n'
+                             '    return wait_screen(s, n)\n'
+                             'def f(s):\n'
+                             '    assert _seen(s, "x")\n', None),
 }
 
 
@@ -1610,6 +1707,165 @@ def _reads_in_wait_loops(facts):
     return lines
 
 
+# Rule WU: the value of a wait that returns False at its deadline is dropped.
+# A site is read in one function (each scope through _own_nodes):
+#   - the call stands alone as a statement, or is the last operand of a
+#     `and` / `or` or a branch of a conditional expression that does;
+#   - the call is bound to `_`, or to names none of which is read (a Load of
+#     the name, in the function or in a function nested in it) on a later line.
+# A call stored in an attribute or an item, or bound by a tuple, is read: the
+# value went somewhere.  Limits: a name read only on an earlier line of a
+# loop body; a value handed on to a function that drops it.
+def _is_returning_wait_call(node, wrappers=frozenset()):
+    """True for a call of a wait of RETURNING_WAITS, by name or attribute, or
+    for a call by plain name of one of @wrappers (a function of the file that
+    returns a wait's value).  Plain names only for the wrappers, so a file's
+    own `_wait_for` never matches gui_owner.wait_for."""
+    if not isinstance(node, ast.Call):
+        return False
+    if _called_name(node) in RETURNING_WAITS:
+        return True
+    return isinstance(node.func, ast.Name) and node.func.id in wrappers
+
+
+def _value_goes_unused(node, parents):
+    """True when the value of the expression @node is the value of a
+    statement that drops it: an expression statement, reached through the last
+    operand of a BoolOp and the branches of an IfExp."""
+    parent = parents.get(id(node))
+    while True:
+        if isinstance(parent, ast.Expr):
+            return True
+        if isinstance(parent, ast.BoolOp) and parent.values[-1] is node:
+            pass
+        elif isinstance(parent, ast.IfExp) and node is not parent.test:
+            pass
+        else:
+            return False
+        node, parent = parent, parents.get(id(parent))
+
+
+def _bound_names(call, parents):
+    """The names a call's value is bound to when the call is the whole value
+    of an assignment whose targets are all plain names, else None."""
+    parent = parents.get(id(call))
+    if isinstance(parent, ast.Assign) and parent.value is call:
+        targets = parent.targets
+    elif isinstance(parent, (ast.AnnAssign, ast.AugAssign)) and parent.value is call:
+        targets = [parent.target]
+    else:
+        return None
+    if not all(isinstance(t, ast.Name) for t in targets):
+        return None
+    return {t.id for t in targets}
+
+
+def _is_read_after(scope, names, line):
+    """True when one of @names is read (a Load) after @line in @scope."""
+    return any(isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
+               and n.id in names and n.lineno > line
+               for n in ast.walk(scope))
+
+
+def _returns_a_wait(func, waits):
+    """True when @func returns the value of a call of @waits, alone or as an
+    operand of an `or` / `and` (`return wait_until(s, p) or p()`)."""
+    for node in _own_nodes(func):
+        if not isinstance(node, ast.Return) or node.value is None:
+            continue
+        value = node.value
+        operands = value.values if isinstance(value, ast.BoolOp) else [value]
+        if any(isinstance(o, ast.Call) and _called_name(o) in waits
+               for o in operands):
+            return True
+    return False
+
+
+def _wrapping_waits(tree):
+    """The names of the functions of @tree that hand a wait's value back: a
+    row's own `_seen(s, n)` that returns wait_screen(...), to a fixed point
+    (a function that returns one's value is one too)."""
+    funcs = [n for n in ast.walk(tree)
+             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    waits = set(RETURNING_WAITS)
+    changed = True
+    while changed:
+        changed = False
+        for func in funcs:
+            if func.name not in waits and _returns_a_wait(func, waits):
+                waits.add(func.name)
+                changed = True
+    return waits - set(RETURNING_WAITS)
+
+
+def _unread_waits(facts):
+    """The lines of the calls of a returning owner wait of @facts, or of a
+    function of the file that returns one's value, whose value is not read
+    (rule WU)."""
+    lines = []
+    wrappers = _wrapping_waits(facts.tree)
+    for scope in _statement_scopes(facts.tree):
+        for node in _own_nodes(scope):
+            if not _is_returning_wait_call(node, wrappers):
+                continue
+            names = _bound_names(node, facts.parents)
+            if names is None:
+                if _value_goes_unused(node, facts.parents):
+                    lines.append(node.lineno)
+            elif names == {"_"} or not _is_read_after(scope, names, node.lineno):
+                lines.append(node.lineno)
+    return lines
+
+
+def _returns_false_value(func, known):
+    """True when @func hands a false value back at its deadline: it returns a
+    constant False, or returns the call of a wait of @known."""
+    for node in _own_nodes(func):
+        if not isinstance(node, ast.Return) or node.value is None:
+            continue
+        value = node.value
+        if isinstance(value, ast.Constant) and value.value is False:
+            return True
+        if isinstance(value, ast.Call) and _called_name(value) in known:
+            return True
+    return False
+
+
+def _waits_in(func, waits):
+    """True when @func loops or calls a wait of @waits: a function that waits
+    (as against one that only says how long, wait_deadline)."""
+    return any(isinstance(n, (ast.While, ast.For))
+               or (isinstance(n, ast.Call) and _called_name(n) in waits)
+               for n in _own_nodes(func))
+
+
+def _returning_waits(source):
+    """The module-level waits of the owner @source that return a false value
+    at their deadline: a function named wait_* or holds_* that waits and
+    returns False, or returns the call of one that does, to a fixed point."""
+    funcs = [f for f in ast.parse(source).body
+             if isinstance(f, ast.FunctionDef)
+             and f.name.startswith(("wait_", "holds_"))]
+    waiting = set()
+    changed = True
+    while changed:
+        changed = False
+        for func in funcs:
+            if func.name not in waiting and _waits_in(func, waiting):
+                waiting.add(func.name)
+                changed = True
+    returning = set()
+    changed = True
+    while changed:
+        changed = False
+        for func in funcs:
+            if (func.name in waiting and func.name not in returning
+                    and _returns_false_value(func, returning)):
+                returning.add(func.name)
+                changed = True
+    return returning
+
+
 # Rule WK: a wait for the line that says a box is open, then a key, with no
 # wait for the box to settle between them.  The open line is written before
 # the question settles and a key sent in between is dropped, correctly: it
@@ -1904,6 +2160,7 @@ def offences(source, rel, name="<source>", tree_helpers=None, box_index=None,
     helpers = _helper_names(facts, *tree_helpers)
     found = {rule: [] for rule in RULES}
     _extra_offences(tree, rel, found, _duration_names(), helpers)
+    found[RULE_WAIT_VALUE].extend(_unread_waits(facts))
     if rel not in CLOCK_OWNERS:
         found[RULE_WAIT_READS].extend(_sleeps_in_wait_loops(facts))
         found[RULE_WAIT_TURN].extend(_reads_in_wait_loops(facts))
@@ -2023,7 +2280,7 @@ def report(found):
 # The rules a sweep moves the sites of; their sites that are left are counted
 # in the allow file and the count may only fall.
 SWEPT_RULES = (RULE_CLOCK, RULE_DURATION, RULE_END, RULE_PROGRAM,
-               RULE_WAIT_READS, RULE_BOX_KEYS, RULE_WAIT_TURN)
+               RULE_WAIT_READS, RULE_BOX_KEYS, RULE_WAIT_TURN, RULE_WAIT_VALUE)
 
 
 def read_allow(root):
@@ -2084,6 +2341,8 @@ def _canaries():
                     for name, canary in BOX_KEY_CANARIES.items()})
     planted.update({os.path.join("tests", name): canary
                     for name, canary in WAIT_TURN_CANARIES.items()})
+    planted.update({os.path.join("tests", name): canary
+                    for name, canary in WAIT_VALUE_CANARIES.items()})
     planted.update({os.path.join("tests", name): (text, RULE_CLOCK)
                     for name, (text, _lines) in HELPER_CANARIES.items()})
     return planted
@@ -2165,13 +2424,33 @@ def _read_primitives_ok():
     return True
 
 
+def _returning_waits_ok():
+    """True when RETURNING_WAITS is what the two owners' source does: the
+    waits that return a false value at their deadline, so a wait added to an
+    owner that returns instead of raising is not missed by rule WU."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    have = set()
+    for owner in (WAIT_OWNER, SCALE_OWNER):
+        with open(os.path.join(here, os.path.basename(owner)),
+                  encoding="utf-8") as fh:
+            have |= _returning_waits(fh.read())
+    if tuple(sorted(have)) != tuple(sorted(RETURNING_WAITS)):
+        sys.stderr.write("check_test_waits: the owners' waits that return a false "
+                         "value are %s, RETURNING_WAITS says %s\n"
+                         % (sorted(have), list(RETURNING_WAITS)))
+        return False
+    return True
+
+
 def selftest():
     """Plant the canaries; True when each is named for its rule and the
     clean files are not."""
     ok = _typing_methods_ok()
     ok = _read_primitives_ok() and ok
+    ok = _returning_waits_ok() and ok
     planted = _canaries()
     helper_rels = {os.path.join("tests", name) for name in HELPER_CANARIES}
+    value_rels = {os.path.join("tests", name) for name in WAIT_VALUE_CANARIES}
     with tempfile.TemporaryDirectory(prefix="waits.") as root:
         os.makedirs(os.path.join(root, "tests"))
         for rel, (text, _rule) in planted.items():
@@ -2180,6 +2459,10 @@ def selftest():
         ok = _helper_canaries_ok(found) and ok
         for rel, (_text, rule) in sorted(planted.items()):
             hit = {r for (f, r) in found if f == rel}
+            # The other rules' canaries wait with a bare call to keep to their
+            # own subject; only WAIT_VALUE_CANARIES say what WU names.
+            if rel not in value_rels:
+                hit.discard(RULE_WAIT_VALUE)
             if rule is None and hit:
                 sys.stderr.write("check_test_waits: clean file %s was named: %s\n"
                                  % (rel, sorted(hit)))

@@ -1,4 +1,4 @@
-# The sites of rules WS, WD, WE, WF, WR, WK and WT (tests/check_test_waits.py) that a sweep
+# The sites of rules WS, WD, WE, WF, WR, WK, WT and WU (tests/check_test_waits.py) that a sweep
 # has not moved onto the owner yet, counted per file: `file RULE=n ...`.
 #   WS  a clock or a sleep of the row's own (time.sleep, time.time, ...), a
 #       name bound to one, and a call of a delay helper (a function that
@@ -30,7 +30,14 @@
 #       its turn by hand, so it does not read the sources the owner holds
 #       (a second session, a server's start box) and does not keep the
 #       owner's grain of looking.  The row waits with wpe_driver.wait_trace /
-#       wait_until / wait_screen instead.  The WT counts are the last block.
+#       wait_until / wait_screen instead.  The WT counts are the block before
+#       the last.
+#   WU  a call of an owner wait that returns False at its deadline (wait_until,
+#       wait_screen, wait_trace, holds_within), or of a row's own function
+#       that returns one, whose value is dropped: the row
+#       goes on as if the event had happened and passes while the editor never
+#       did the thing.  The row asserts the value.  The WU counts are the last
+#       block.
 # A count may only fall; a count above the measurement fails as stale.  The
 # check prints the current list with --list.
 tests/edit_model/oracle.py WS=11
@@ -366,3 +373,78 @@ tests/test_startplan_run.py WT=1
 tests/test_terminal_modes.py WT=1
 tests/test_terminal_owner.py WT=2
 tests/test_write_owner.py WT=2
+# Rule WU, measured on the tree.  Each site calls an owner wait that returns
+# False when its time runs out (wait_until, wait_screen, wait_trace,
+# holds_within), or a row's own function that returns one, and drops the
+# value, so a row goes on as if the event had happened.  The sites stay for
+# now.  Moving one onto an assert (or a check of its value) may show a red the
+# editor really has, which is a finding with its own class and its own fix; so
+# each move is a pass of its own, and none is folded into the pass that added
+# the rule.  The counts of this pass name a raise over the first measurement
+# (141 sites in 56 files, now 162 in 62): the rule's reach grew to the row's
+# own functions that return a wait's value, and the new sites are counted, not
+# moved.  tests/wpe_driver.py is the owner's stop_waits_behind_notice, which
+# drops its last wait and returns the mark line; its four callers drop that
+# too and assert the mark line themselves.
+tests/test_ai_agent_engine_contracts.py WU=2
+tests/test_ai_agent_gaps.py WU=2
+tests/test_ai_agent_local_options.py WU=9
+tests/test_ai_agent_tool_contracts.py WU=1
+tests/test_ai_agent_tool_safety.py WU=1
+tests/test_ai_approval_in_view.py WU=1
+tests/test_ai_approval_whole.py WU=2
+tests/test_ai_changeset.py WU=1
+tests/test_ai_changeset_bounds.py WU=4
+tests/test_ai_changeset_gitfacts.py WU=1
+tests/test_ai_changeset_marks.py WU=1
+tests/test_ai_changeset_scope.py WU=1
+tests/test_ai_chat_web.py WU=1
+tests/test_ai_contain_d185.py WU=25
+tests/test_ai_contain_d185_apply.py WU=3
+tests/test_ai_contain_d185_apply_fixes.py WU=1
+tests/test_ai_contain_d185_commit.py WU=3
+tests/test_ai_contain_d185_commit_fixes.py WU=1
+tests/test_ai_contain_d185_hooks_more.py WU=1
+tests/test_ai_contain_d186_refused.py WU=4
+tests/test_ai_contain_end_ladder.py WU=1
+tests/test_ai_contain_floor_review.py WU=1
+tests/test_ai_contain_round10.py WU=3
+tests/test_ai_contain_round11.py WU=7
+tests/test_ai_contain_round5.py WU=4
+tests/test_ai_contain_round8.py WU=2
+tests/test_ai_contain_round9.py WU=3
+tests/test_ai_contain_writes.py WU=1
+tests/test_ai_formatted_requests.py WU=1
+tests/test_ai_host.py WU=1
+tests/test_ai_host_dial_and_interrupt.py WU=2
+tests/test_ai_read_windows.py WU=1
+tests/test_ai_runtime.py WU=14
+tests/test_ai_tool_children.py WU=1
+tests/test_ai_tool_line.py WU=3
+tests/test_ai_tool_line_asked.py WU=9
+tests/test_ai_workspace_links.py WU=1
+tests/test_ai_workspace_protected.py WU=1
+tests/test_debugger_integration.py WU=4
+tests/test_debugger_watchdog.py WU=1
+tests/test_describe_children.py WU=1
+tests/test_error_patterns.py WU=1
+tests/test_file_manager_copy.py WU=1
+tests/test_macos_platform.py WU=1
+tests/test_menu_console_mouse.py WU=1
+tests/test_pipe_window.py WU=1
+tests/test_procinfo.py WU=1
+tests/test_project_hold.py WU=7
+tests/test_project_windows.py WU=1
+tests/test_read_refused.py WU=1
+tests/test_row_readers.py WU=3
+tests/test_run_folder.py WU=4
+tests/test_scala_lsp_format.py WU=1
+tests/test_screen_owner_modal.py WU=3
+tests/test_short_commands.py WU=1
+tests/test_window_life_position.py WU=2
+tests/test_window_no_file.py WU=1
+tests/wayland/test_display_lost.py WU=1
+tests/wpe_driver.py WU=1
+tests/x11/test_debugger_ends.py WU=1
+tests/x11/test_display_lost.py WU=1
+tests/x11/test_font_query.py WU=1
