@@ -2338,8 +2338,8 @@ Changes
   its reason), its other list boxes and its review box are laid out again
   at the new size as well, and the model picker's reason box no longer
   closes on a resize.  The language server's hover tooltip stays beside
-  the cursor when the screen is resized.  A resize still closes the User
-  Screen.
+  the cursor when the screen is resized.  A resize still closes the
+  graphical User Screen.
   Closing the window a language server was started from, then
   letting it publish its problems, could crash the editor; it no longer
   does.
