@@ -137,15 +137,42 @@ def _open_after_ms(trace):
     return int(found.group(1)) if found else None
 
 
+QUIET_HELD = "changeset round wait quiet held"   # the editor's line: the box's quiet second is held until the fifo is written
+
+
+def quiet_hold_fifo(tmp_path):
+    """The fifo that holds the round's box in its quiet second (the editor watches it on its loop)."""
+    fifo = tmp_path.parent / (tmp_path.name + ".quiet")
+    os.mkfifo(fifo)
+    return fifo
+
+
+def quiet_hold_spec(fifo):
+    return "round-wait-quiet=%s" % fifo
+
+
+def quiet_release(fifo):
+    """Let the box's quiet second end: write to the fifo the editor reads.  The row has seen QUIET_HELD first."""
+    fd = os.open(fifo, os.O_RDWR)
+    try:
+        os.write(fd, b"x")
+    finally:
+        os.close(fd)
+
+
 class Held:
     """A session whose review round is held: the run's last turn comes late, git is held when the run's
     command is done, so the round's first git is the one held.  `self.n0` is the number of starts before it."""
 
-    def __init__(self, tmp_path, command=RUN_EDIT, repo=_repo, more=None):
+    def __init__(self, tmp_path, command=RUN_EDIT, repo=_repo, more=None, quiet_hold=False):
         self.tmp_path = tmp_path
         self.ws = tmp_path / "ws"
         repo(self.ws)
         self.standin = Standin(tmp_path)
+        self.quiet_fifo = None
+        if quiet_hold:
+            self.quiet_fifo = quiet_hold_fifo(tmp_path)
+            more = dict(more or {}, XWPE_UI_HOLD=quiet_hold_spec(self.quiet_fifo))
         self.env, self.trace = _env(tmp_path, self.standin, command, more, late=True)
         self.s = None
 
@@ -210,10 +237,15 @@ def test_esc_in_a_review_rounds_wait_stops_the_round(tmp_path):
 def test_keys_typed_before_a_rounds_box_are_kept_and_one_typed_while_it_is_up_is_not(tmp_path):
     """abc typed while the round waits in its quiet second are held when the box opens and given back after
     it: the review's question that comes next drops them as type-ahead and counts exactly three (x, typed
-    while the box was up, never arrives).  The round is not stopped."""
-    with Held(tmp_path) as h:
+    while the box was up, never arrives).  The round is not stopped.  The quiet second is held by the test
+    (the editor's loop watches a fifo), so the keys are typed in it by the order of events, under any load."""
+    with Held(tmp_path, quiet_hold=True) as h:
         h.round_started()
+        assert wait_until(h.s, lambda: QUIET_HELD in _trace_text(h.trace), 30, what="the quiet second to be held"), \
+            _trace_text(h.trace)[-400:]
         h.s.burst("a", "b", "c", delay=0.1)
+        assert "changeset round wait open" not in _trace_text(h.trace), "the box opened while its quiet second was held"
+        quiet_release(h.quiet_fifo)
         _wait_words(h.s, "reading the changes", what="the round's box")
         h.s.key("x", delay=0.6)
         h.standin.release()

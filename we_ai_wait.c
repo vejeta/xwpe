@@ -226,10 +226,16 @@ void wpe_ai_wait_run_done(char *result, int status, int timed_out, void *ud)
  r->done = 1;
 }
 
-/** ai_wait_over - The loop's predicate: the run is over, stopped by a key, or the editor must end. */
+/** The test's hold of the quiet second (see ai_wait_quiet_arm): none, held, released and not yet seen, seen. */
+enum { AI_QUIET_NONE, AI_QUIET_HOLDING, AI_QUIET_RELEASED, AI_QUIET_DONE };
+static int ai_wait_quiet_state = AI_QUIET_NONE;
+static int ai_wait_quiet_checked;              /* the variable is read once per run of the editor */
+
+/** ai_wait_over - The loop's predicate: the run is over, stopped by a key, the editor must end, or the test lifted its hold. */
 static int ai_wait_over(void)
 {
- return !ai_wait_top || ai_wait_top->done || ai_wait_top->stopped || wpe_end_requested();
+ return !ai_wait_top || ai_wait_top->done || ai_wait_top->stopped || wpe_end_requested()
+        || ai_wait_quiet_state == AI_QUIET_RELEASED;
 }
 
 /* ---- the box ------------------------------------------------------------------------------------ */
@@ -302,12 +308,41 @@ static void ai_wait_box_close_owned(void)
  wpe_ai_trace("%s wait ignored=%d", w->trace, ai_wait_box_ignored);
 }
 
+/* The test hold of the quiet second: $XWPE_UI_HOLD="<hold>-quiet=<fifo>" keeps the box from opening until the
+   test writes to the fifo, and the fifo is watched by the loop itself, so the editor goes on serving the loop
+   and keeping the keys typed meanwhile for as long as the test needs.  Nothing here waits for a time. */
+
+/** ai_wait_quiet_released - The test lifted its hold (called from the loop): the quiet second may end, and the wait is woken to see it. */
+static void ai_wait_quiet_released(void)
+{
+ ai_wait_quiet_state = AI_QUIET_RELEASED;
+}
+
+/**
+ * ai_wait_quiet_arm - Start the test's hold of the quiet second, when the test asked for one.
+ * @owner: the outermost level that speaks.
+ *
+ * What the test author gets: a round whose box stays closed, while the loop is served and typed keys stay
+ * queued, until the test writes to the fifo; the trace says "wait quiet held" when the editor is ready for it.
+ */
+static void ai_wait_quiet_arm(const WpeAiWaitScope *owner)
+{
+ if (ai_wait_quiet_checked) return;
+ ai_wait_quiet_checked = 1;
+ if (!wpe_paint_hold_watch(owner->words->hold, ai_wait_quiet_released)) return;
+ ai_wait_quiet_state = AI_QUIET_HOLDING;
+ wpe_ai_trace("%s wait quiet held", owner->words->trace);
+}
+
 /**
  * ai_wait_box_due - Is it time to open the box, and may it?
  * @owner: the outermost level that speaks.
  */
 static int ai_wait_box_due(const WpeAiWaitScope *owner)
 {
+ ai_wait_quiet_arm(owner);
+ if (ai_wait_quiet_state == AI_QUIET_HOLDING) return 0;
+ if (ai_wait_quiet_state == AI_QUIET_RELEASED) ai_wait_quiet_state = AI_QUIET_DONE;
  if (ai_wait_box_owner || ai_wait_box_refused == owner) return 0;
  if (owner->flags & WPE_AI_WAIT_VOICE_NOW) return 1;
  return ai_wait_now_ms() - owner->start_ms >= WPE_AI_WAIT_QUIET_MS;
@@ -368,6 +403,8 @@ static long ai_wait_slice(void)
 
  if (ai_wait_box_owner) {
   slice = AI_WAIT_TICK_MS - (now - ai_wait_box_start_ms) % AI_WAIT_TICK_MS;
+ } else if (ai_wait_quiet_state == AI_QUIET_HOLDING) {
+  /* the test holds the box: the fifo wakes the loop, so no shorter slice is needed */
  } else if (owner && ai_wait_box_refused != owner) {
   long left = owner->start_ms + WPE_AI_WAIT_QUIET_MS - now;
 

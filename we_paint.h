@@ -180,6 +180,8 @@ int  wpe_paint_ask_dropped(const WpeAsk *ask);
 int  wpe_paint_ask_pasted(const WpeAsk *ask);
 int  wpe_paint_ask_shown(const WpeAsk *ask);
 int  wpe_paint_take_key(int want);
+/* A hold a test lifts through a fifo the loop watches; @released runs from the loop (test only). */
+int  wpe_paint_hold_watch(const char *what, void (*released)(void));
 /* A waiting box keeps what was typed before it and gives it back. */
 void wpe_paint_keys_hold(const char *what);
 int  wpe_paint_keys_wait_key(void);

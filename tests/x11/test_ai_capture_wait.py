@@ -49,8 +49,10 @@ class Rig:
     """What a row needs from its own folder before the editor starts: the stand-in git, the traces and the
     state folder beside the workspace.  The fixture calls it with the row's folder (XWPE_TEST_ENV_FOR)."""
 
-    def __init__(self, late):
+    def __init__(self, late, quiet_hold=False):
         self.late = late
+        self.quiet_hold = quiet_hold
+        self.quiet_fifo = None
         self.standin = None
         self.ai_path = None
         self.ui_path = None
@@ -68,6 +70,9 @@ class Rig:
             env.update(gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", LATE_MS))
         env.update(IDENT)
         env.update(self.standin.env())
+        if self.quiet_hold:
+            self.quiet_fifo = terminal.quiet_hold_fifo(beside.with_name(tmp_path.name + ".qh"))
+            env["XWPE_UI_HOLD"] = terminal.quiet_hold_spec(self.quiet_fifo)
         return env
 
     def ai(self):
@@ -173,14 +178,18 @@ def test_esc_in_a_review_rounds_wait_stops_the_round_under_x11(xwpe, request):
 
 
 # @scenario SC-ai-capture-wait-3w-x11
-@pytest.mark.parametrize("xwpe", [_param(late=True)], indirect=True)
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_ENV_FOR": Rig(late=True, quiet_hold=True), "XWPE_TEST_SOURCE": SEED}], indirect=True)
 def test_keys_typed_before_a_rounds_box_are_kept_and_one_typed_while_it_is_up_is_not_under_x11(xwpe, request):
     """abc typed while the round waits in its quiet second are held when the box opens and given back after
     it: the review's question drops them as type-ahead and counts exactly three (x, typed while the box was
-    up, never arrives).  The round is not stopped."""
+    up, never arrives).  The round is not stopped.  The test holds the quiet second (the editor's loop
+    watches a fifo), so abc is typed in it by the order of events, under any load."""
     rig = _rig_of(request)
     _round_held(xwpe, rig)
+    wait_for(lambda: terminal.QUIET_HELD in rig.ai(), "the quiet second to be held", WAIT_S)
     xwpe.type("abc", delay=0.0)
+    assert ROUND_OPEN not in rig.ai(), "the box opened while its quiet second was held"
+    terminal.quiet_release(rig.quiet_fifo)
     wait_for(lambda: ROUND_OPEN in rig.ai(), "the round's box", WAIT_S)
     xwpe.key("x", delay=0.6)
     _release_and_settle(xwpe, rig)

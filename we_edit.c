@@ -1646,6 +1646,80 @@ static int e_paint_hold_matches(const char *what, const char **fifo)
  return(1);
 }
 
+/* The watched hold: $XWPE_UI_HOLD is "<what>-quiet=<fifo>"; the loop watches the fifo. */
+#define E_PAINT_HOLD_WATCH_SUFFIX "-quiet"
+#define E_PAINT_HOLD_DRAIN        16   /* bytes a test writes to release it; read and thrown away */
+static void (*e_paint_hold_released)(void);
+
+/**
+ * e_paint_hold_watch_matches - Does the test hold name this question with the watched suffix?
+ * @what: the question's name; @fifo: receives the fifo's path.
+ * Return: 1 when $XWPE_UI_HOLD is "<what>-quiet=<fifo>" and a trace is on, else 0.
+ */
+static int e_paint_hold_watch_matches(const char *what, const char **fifo)
+{
+ const char *spec = getenv(E_PAINT_HOLD_ENV);
+ size_t len = what ? strlen(what) : 0;
+ size_t suffix = strlen(E_PAINT_HOLD_WATCH_SUFFIX);
+
+ if (spec == NULL || len == 0 || getenv(E_PAINT_HOLD_TRACE_ENV) == NULL)
+  return(0);
+ if (strncmp(spec, what, len) != 0 ||
+     strncmp(spec + len, E_PAINT_HOLD_WATCH_SUFFIX, suffix) != 0 ||
+     spec[len + suffix] != E_PAINT_HOLD_SEP)
+  return(0);
+ *fifo = spec + len + suffix + 1;
+ return(1);
+}
+
+/**
+ * e_paint_hold_watch_on_fifo - The test wrote to the watched fifo: lift the hold.
+ * @fd: the fifo; @data: unused.
+ */
+static void e_paint_hold_watch_on_fifo(int fd, void *data)
+{
+ char drain[E_PAINT_HOLD_DRAIN];
+ void (*released)(void) = e_paint_hold_released;
+
+ (void)data;
+ if (read(fd, drain, sizeof drain) < 0)
+  drain[0] = 0;
+ wpe_fd_del(fd);
+ close(fd);
+ e_paint_hold_released = NULL;
+ if (released)
+  (*released)();
+}
+
+/**
+ * wpe_paint_hold_watch - Let a test hold a stretch of the editor without stopping it.
+ * @what: the stretch's name; @released: called from the loop when the test lifts the hold.
+ *
+ * What the test author gets: with $XWPE_UI_HOLD="<what>-quiet=<fifo>" (and a trace on) a stretch that would
+ * end by itself, such as the assistant's quiet second before its waiting box, goes on until the test writes to
+ * the fifo; the loop watches the fifo and goes on serving, so keys typed meanwhile are kept in order of events,
+ * never by a timer.  A user never sets the variable.
+ * Return: 1 when the hold is armed, 0 when the test asked for none.
+ */
+int wpe_paint_hold_watch(const char *what, void (*released)(void))
+{
+ const char *fifo;
+ int fd;
+
+ if (!e_paint_hold_watch_matches(what, &fifo))
+  return(0);
+ fd = open(fifo, O_RDONLY | O_NONBLOCK);
+ if (fd < 0)
+  return(0);
+ if (wpe_fd_add(fd, POLLIN, e_paint_hold_watch_on_fifo, NULL) != 0)
+ {
+  close(fd);
+  return(0);
+ }
+ e_paint_hold_released = released;
+ return(1);
+}
+
 /**
  * e_paint_hold_wait - Wait for the test's writer on a fifo, or for the end.
  * @fd: the fifo, open for reading without blocking.
