@@ -43,6 +43,9 @@ ROUND_OPEN = "changeset round wait open"
 ROUND_CLOSED = "changeset round wait ignored="
 FINISH_OPEN = "changeset finish wait open"
 FINISH_CLOSED = "changeset finish wait ignored="
+RUN_END = "agent end reason="               # the run is over: the gits after this line are the review's
+REVIEW_ASKED = "ask review dropped="         # the ui trace: the review's question settled
+DIALOG_PLACED = "layout placed a dialog"     # the ui trace: a dialog is on the screen (the commit message's)
 
 
 class Rig:
@@ -85,6 +88,24 @@ class Rig:
     def starts(self):
         return [line.split("=", 1)[1].strip() for line in self.ai().splitlines() if line.startswith(PID)]
 
+    def round_starts(self):
+        """The gits the editor started after the run ended (its "agent end" line): the review round's.  The
+        trace is an ordered record, so which start is which is read from where it stands against that line,
+        never from how many starts came before."""
+        lines = self.ai().splitlines()
+        ends = [i for i, line in enumerate(lines) if line.startswith(RUN_END)]
+        if not ends:
+            return []
+        return [line.split("=", 1)[1].strip() for line in lines[ends[0]:] if line.startswith(PID)]
+
+    def dialog_after_review_question(self):
+        """True once the editor placed a dialog after the review's question settled: the commit message's."""
+        lines = self.ui_path.read_text().splitlines() if self.ui_path.exists() else []
+        asked = [i for i, line in enumerate(lines) if line.startswith(REVIEW_ASKED)]
+        if not asked:
+            return False
+        return any(line.startswith(DIALOG_PLACED) for line in lines[asked[0]:])
+
 
 def _rig_of(request):
     return request.node.callspec.params["xwpe"]["XWPE_TEST_ENV_FOR"]
@@ -123,16 +144,17 @@ def _launch(xwpe):
 
 
 def _round_held(xwpe, rig):
-    """The run's command is done and the review round's first git is held; returns how many starts came before."""
+    """The run's command is approved and the review round's first git is held; returns that git's pid.
+
+    git is held from the approval on: the checkpoint's gits are over by then (the approval is traced after
+    them) and the command is not a git, so the first git held is the review's, which comes after the run's
+    last turn (LATE_MS later).  The held git is the first start after the "agent end" line."""
     _seed_repo(xwpe)
     _launch(xwpe)
     wait_for(lambda: APPROVED in rig.ai(), "the run's command to start", WAIT_S)
-    checkpoint = len(rig.starts())          # the checkpoint's gits are over; the next start is the command
-    wait_for(lambda: len(rig.starts()) > checkpoint, "the run's command to be started", WAIT_S)
-    before = len(rig.starts())              # the command is not a git: the next start is the round's
     rig.standin.hold()
-    wait_for(lambda: len(rig.starts()) > before, "the round's first git", WAIT_S)
-    return before
+    wait_for(lambda: rig.round_starts(), "the round's first git", WAIT_S)
+    return int(rig.round_starts()[0])
 
 
 def _release_and_settle(xwpe, rig):
@@ -167,13 +189,12 @@ def test_esc_in_a_review_rounds_wait_stops_the_round_under_x11(xwpe, request):
     """The review's first git is held: once the box is open one Esc stops the round (the held git ends,
     the box closes) and not one more git is started."""
     rig = _rig_of(request)
-    before = _round_held(xwpe, rig)
-    held_pid = int(rig.starts()[before])
+    held_pid = _round_held(xwpe, rig)
     wait_for(lambda: ROUND_OPEN in rig.ai(), "the round's box", WAIT_S)
     xwpe.key("Escape", delay=0.8)
     wait_for(lambda: gui_owner.process_gone(held_pid), "the held git to be stopped", GONE_S)
     wait_for(lambda: ROUND_CLOSED in rig.ai(), "the box to close", GONE_S)
-    assert len(rig.starts()) == before + 1, "git was started after Esc:\n" + rig.ai()[-600:]
+    assert len(rig.round_starts()) == 1, "git was started after Esc:\n" + rig.ai()[-600:]
     rig.standin.release()
 
 
@@ -212,8 +233,9 @@ def test_esc_does_not_cut_the_end_of_a_commit_under_x11(xwpe, request):
     _launch(xwpe)
     wait_for(lambda: gui_owner.REVIEW_SETTLED in rig.ai(), "the review, with its question asked", WAIT_S)
     rig.standin.hold("commit-tree")
-    xwpe.key("c", delay=1.2)
-    xwpe.type("msg")
+    xwpe.key_now("c")
+    wait_for(rig.dialog_after_review_question, "the commit message's dialog", WAIT_S)
+    xwpe.type("msg", delay=0.0)
     xwpe.key("Return", delay=0.5)
     wait_for(lambda: FINISH_OPEN in rig.ai(), "the commit's box", WAIT_S)
     xwpe.key("Escape", delay=STOP_QUIET_S)

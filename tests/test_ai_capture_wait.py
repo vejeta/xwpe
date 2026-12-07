@@ -9,6 +9,7 @@ A slow git is a stand-in first on PATH, beside the workspace, that waits while a
 and otherwise runs the real git; the row decides when it is held and when it is let go, so no row waits
 for a clock.  Starts are counted from the editor's own trace (`agent tool pid=`).
 """
+import errno
 import os
 import re
 import shutil
@@ -465,6 +466,32 @@ def _let_go(fifo):
         os.close(fd)
 
 
+def _command_at_its_read(s, fifo):
+    """Wait until the command is waiting on @fifo and return the end of it the row holds open.  A fifo can be
+    opened for writing without blocking only when a reader has it open: the command's own read is the event
+    that says it has started, so the row never infers it from how many programs the editor started."""
+    found = []
+
+    def open_writer():
+        try:
+            found.append(os.open(str(fifo), os.O_WRONLY | os.O_NONBLOCK))
+        except OSError as e:
+            if e.errno != errno.ENXIO:
+                raise
+        return bool(found)
+
+    assert wait_until(s, open_writer, 30, what="the command to wait on its fifo")
+    return found[0]
+
+
+def _release_command(writer):
+    """Let the command that waits on the fifo go on: write its line and close the row's end."""
+    try:
+        os.write(writer, b"go\n")
+    finally:
+        os.close(writer)
+
+
 # @scenario SC-ai-capture-wait-n2-hold-debug-answer
 @needs("dlv", "go")
 def test_a_debug_answer_held_behind_the_checkpoint_is_replayed_after_it_and_the_task_ends(tmp_path):
@@ -625,11 +652,11 @@ def test_sigterm_in_the_look_after_a_command_keeps_its_record_and_the_next_edito
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _launch(s)
         assert wait_until(s, lambda: APPROVED in _trace_text(trace), 60, what="the command to be approved"), _trace_text(trace)[-400:]
-        n0 = len(_starts(trace))
-        assert wait_until(s, lambda: len(_starts(trace)) >= n0 + 2, 30, what="the command to start"), _trace_text(trace)[-400:]
-        standin.hold()
-        _let_go(fifo)
-        assert wait_until(s, lambda: len(_starts(trace)) >= n0 + 3, 30, what="the look's git"), _trace_text(trace)[-400:]
+        reader = _command_at_its_read(s, fifo)      # the command is running: the look before it is over
+        standin.hold()                              # so the next git is the look after it
+        n_hold = len(_starts(trace))
+        _release_command(reader)
+        assert wait_until(s, lambda: len(_starts(trace)) > n_hold, 30, what="the look's git"), _trace_text(trace)[-400:]
         s.proc.send_signal(15)
         assert s.ended_within(END_S), "the editor outlived SIGTERM while the look was held"
         standin.release()
