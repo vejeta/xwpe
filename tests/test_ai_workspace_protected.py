@@ -17,10 +17,9 @@ itself wrote into, used to reach past the permission dial:
 """
 import os
 import subprocess
-import time
 
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
 from test_ai_agent_tool_safety import _ai_build, _env, _trace, _wait_for
 from test_ai_read_scope import Tree as ScopeTree, _host_perm, needs_host
 
@@ -35,14 +34,17 @@ EDIT_REPLY = ("TOOL write_file t.c\nint main(void){return 1;}\n@@END"
               "@@TURN@@DONE wrote it")
 
 
-def _wait_run_done(tmp_path):
-    """Wait until the trace says the run ended; return the trace."""
-    end = time.time() + WAIT_RUN_SECONDS
-    while time.time() < end:
-        txt = _trace(tmp_path)
-        if RUN_DONE in txt or "changeset" in txt:
-            return txt
-        time.sleep(0.3)
+def _run_is_over(tmp_path):
+    """True once the trace says the run ended or opened a review."""
+    txt = _trace(tmp_path)
+    return RUN_DONE in txt or "changeset" in txt
+
+
+def _wait_run_done(s, tmp_path):
+    """Read the editor until the run ended or opened a review; return the
+    trace."""
+    wait_until(s, lambda: _run_is_over(tmp_path), WAIT_RUN_SECONDS,
+               what="the run's end in the trace")
     return _trace(tmp_path)
 
 
@@ -73,7 +75,7 @@ def _agent_edit(ws, home, tmp_path):
         first = "\n".join(s.display())
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("rewrite t.c"); s.key("\r", delay=0.8)
-        _wait_run_done(tmp_path)
+        _wait_run_done(s, tmp_path)
         s.key("a", delay=0.5)                      # keep all, leave the review
         s._drain(0.5)
     return first, (ws / "t.c").read_text()
@@ -239,7 +241,7 @@ def _agent_write_protected(tmp_path, rel, answer):
         if boxed:
             s.key(answer, delay=0.8)
         s._drain(1.5)
-        txt = _wait_run_done(tmp_path)
+        txt = _wait_run_done(s, tmp_path)
     return box, target, txt
 
 
@@ -274,7 +276,7 @@ def _agent_write_from(tmp_path, start, filename, target, answer):
         if boxed:
             s.key(answer, delay=0.8)
         s._drain(1.5)
-        txt = _wait_run_done(tmp_path)
+        txt = _wait_run_done(s, tmp_path)
     return box, txt
 
 
@@ -333,7 +335,7 @@ def test_the_start_folder_stays_protected_after_the_file_manager_moves_the_edito
         if boxed:
             s.key("n", delay=0.8)
         s._drain(1.5)
-        _wait_run_done(tmp_path)
+        _wait_run_done(s, tmp_path)
     assert os.path.realpath(moved) == os.path.realpath(str(proj)), \
         "the File-Manager did not move the editor (it is in %s): the row proves nothing" % moved
     assert PROTECTED_WORD in box, "the start folder's instructions were written unasked:\n" + box
@@ -520,7 +522,7 @@ def _agent_write_state_store(tmp_path, with_git, force):
         if boxed:
             s.key("n", delay=0.8)
         s._drain(1.5)
-        txt = _wait_run_done(tmp_path)
+        txt = _wait_run_done(s, tmp_path)
     return box, target, txt
 
 

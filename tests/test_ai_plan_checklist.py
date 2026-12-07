@@ -431,15 +431,6 @@ def test_a_second_plan_replaces_the_checklist(tmp_path):
     assert alive, "a second plan ended the editor"
 
 
-def _wait_agent_done(trace, count, tmo):
-    """Wait until the trace holds `count` finished runs."""
-    for _ in range(int(tmo * 10)):
-        if _trace_text(trace).count("agent done") >= count:
-            return True
-        time.sleep(0.1)
-    return False
-
-
 KEY_F9 = "\033[20~"                 # Make (compile + link): opens Messages
 
 
@@ -536,7 +527,7 @@ def test_a_run_keeps_its_checklist_and_review_together_and_the_next_run_starts_c
         first = _messages_rows(_screen(s))      # the review is waiting
         s.key("a", delay=1.0)                   # keep
         _start_agent(s, "lay out another plan")  # a second run, Alt-G g
-        assert _wait_agent_done(trace, 2, 90), \
+        assert wait_trace(s, trace, "agent done", 90, count=2), \
             "the second run never finished:\n" + _trace_text(trace)
         s._drain(1.5)
         second = _messages_rows(_screen(s))

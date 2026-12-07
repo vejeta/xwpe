@@ -127,7 +127,7 @@ def _start_pdb(s, folder, title, key):
     _break_in_the_script(s)
     box = _debug_box(s, title)
     s.key(key, delay=0.8)
-    assert _wait(lambda: _stopped(s), STOP_S), \
+    assert _wait(s,lambda: _stopped(s), STOP_S), \
         "pdb never stopped at the start:\n%s\n%s" % (folder.traced(), _screen(s))
     s._drain(SETTLE)
     return box
@@ -143,7 +143,7 @@ def test_pdb_use_mine_loads_none_of_the_folders_files(tmp_path):
     _pdb_canary(folder)
     with folder.session() as s:
         box = _start_pdb(s, folder, title, USE_MINE)
-        home_ran = _wait(folder.home_ran.exists, RAN_WAIT)
+        home_ran = _wait(s,folder.home_ran.exists, RAN_WAIT)
     assert home_ran, "the user's own ~/.pdbrc did not run:\n" + folder.traced()
     assert not folder.ran.exists(), "pdb ran the folder's .pdbrc after Use mine"
     assert PDB_OWN in box, box
@@ -159,7 +159,7 @@ def test_pdb_run_it_loads_the_listed_file(tmp_path):
     _pdb_canary(folder)
     with folder.session() as s:
         _start_pdb(s, folder, title, RUN_IT)
-        ran = _wait(folder.ran.exists, RAN_WAIT)
+        ran = _wait(s,folder.ran.exists, RAN_WAIT)
         home_ran = folder.home_ran.exists()
     assert home_ran, "the user's own ~/.pdbrc did not run"
     assert ran, "Run it did not load the listed file:\n" + folder.traced()
@@ -191,7 +191,7 @@ def test_pdb_a_clean_start_does_not_read_the_folders_pdbrc_or_module(tmp_path):
     with folder.session() as s:
         _break_in_the_script(s)
         s.key(CTRL_G, "r", delay=1.0)
-        stopped = _wait(lambda: _stopped(s), STOP_S)
+        stopped = _wait(s,lambda: _stopped(s), STOP_S)
         screen = _screen(s)
     assert stopped, "pdb never stopped at the start:\n" + screen
     assert "startcmd ask" not in folder.traced(), folder.traced()
@@ -213,9 +213,9 @@ def test_pdb_the_program_runs_in_its_folder_and_imports_its_sibling(tmp_path):
     with folder.session(SEED_SIBLING % str(folder.ran)) as s:
         _break_in_the_script(s)
         s.key(CTRL_G, "r", delay=1.0)
-        assert _wait(lambda: _stopped(s), STOP_S), _screen(s)
+        assert _wait(s,lambda: _stopped(s), STOP_S), _screen(s)
         s.key(CTRL_G, "r", delay=1.0)
-        done = _wait(folder.ran.exists, RAN_WAIT * 2)
+        done = _wait(s,folder.ran.exists, RAN_WAIT * 2)
         s._drain(SETTLE)
     assert done, "the program never reached its end:\n" + _screen(s)
     cwd, value = folder.ran.read_text().split("\n")
@@ -260,7 +260,7 @@ def test_pdb_its_own_folder_is_empty_and_gone_after_the_session(tmp_path):
     with folder.session() as s:
         _break_in_the_script(s)
         s.key(CTRL_G, "r", delay=1.0)
-        assert _wait(lambda: _stopped(s), STOP_S), _screen(s)
+        assert _wait(s,lambda: _stopped(s), STOP_S), _screen(s)
         dirs = _debug_dirs(folder)
         during = [d for d in dirs if os.path.isdir(d)]
         empty = [d for d in during if not os.listdir(d)]
@@ -324,7 +324,7 @@ def test_pdb_a_commands_block_is_offered_but_use_mine_does_not_run_it(tmp_path):
         assert buttons and "Run it" in buttons[0], box
         assert "Run it is not offered:" not in box, box
         s.key(USE_MINE, delay=0.8)
-        assert _wait(lambda: _stopped(s), STOP_S), _screen(s)
+        assert _wait(s,lambda: _stopped(s), STOP_S), _screen(s)
     assert not folder.ran.exists(), "pdb ran the folder's .pdbrc after Use mine"
 
 
@@ -375,7 +375,7 @@ def test_pdb_an_answer_remembered_before_asks_once_more(tmp_path):
     with folder.session() as s:
         _break_in_the_script(s)
         s.key(CTRL_G, "r", delay=1.0)
-        assert _wait(lambda: _stopped(s), STOP_S), _screen(s)
+        assert _wait(s,lambda: _stopped(s), STOP_S), _screen(s)
     assert folder.traced().count("startcmd ask debug/pdb") == 1, \
         "the new answer was not kept:\n" + folder.traced()
 
@@ -447,7 +447,7 @@ def _start_jdb(s, folder, title, key):
     s.key(CTRL_G, "b", delay=0.4)
     box = _debug_box(s, title)
     s.key(key, delay=0.8)
-    assert _wait(lambda: s.mark_line() == JAVA_USER_LINE, STOP_S), \
+    assert _wait(s,lambda: s.mark_line() == JAVA_USER_LINE, STOP_S), \
         "jdb never stopped on line %d:\n%s\n%s" % (JAVA_USER_LINE, folder.traced(), _screen(s))
     s._drain(SETTLE)
     return box
@@ -487,7 +487,7 @@ def test_jdb_run_it_loads_the_listed_file(tmp_path):
     with folder.session() as s:
         _start_jdb(s, folder, title, RUN_IT)
         _run_on(s)
-        reached = _wait(lambda: s.mark_line() == JAVA_INI_LINE, STOP_S)
+        reached = _wait(s,lambda: s.mark_line() == JAVA_INI_LINE, STOP_S)
         screen = _screen(s)
     assert reached, "Run it did not load the listed jdb.ini:\n%s\n%s" % (folder.traced(), screen)
     ws = os.path.realpath(str(folder.ws))
@@ -508,10 +508,10 @@ def test_jdb_the_program_runs_in_its_folder_and_the_stop_line_is_found(tmp_path)
             s.key(DOWN, delay=0.1)
         s.key(CTRL_G, "b", delay=0.4)
         s.key(CTRL_G, "r", delay=1.0)
-        assert _wait(lambda: s.mark_line() == JAVA_USER_LINE, STOP_S), \
+        assert _wait(s,lambda: s.mark_line() == JAVA_USER_LINE, STOP_S), \
             "the stop on line %d was not marked:\n%s" % (JAVA_USER_LINE, _screen(s))
         _run_on(s)
-        done = _wait(folder.cwd_file.exists, RAN_WAIT * 2)
+        done = _wait(s,folder.cwd_file.exists, RAN_WAIT * 2)
     assert done, "the program never reached its end"
     assert folder.cwd_file.read_text() == os.path.realpath(str(folder.ws)), folder.cwd_file.read_text()
 
@@ -527,7 +527,7 @@ def test_jdb_its_own_folder_is_empty_and_gone_after_the_session(tmp_path):
             s.key(DOWN, delay=0.1)
         s.key(CTRL_G, "b", delay=0.4)
         s.key(CTRL_G, "r", delay=1.0)
-        assert _wait(lambda: s.mark_line() == JAVA_USER_LINE, STOP_S), _screen(s)
+        assert _wait(s,lambda: s.mark_line() == JAVA_USER_LINE, STOP_S), _screen(s)
         dirs = _debug_dirs(folder)
         during = [d for d in dirs if os.path.isdir(d)]
         empty = [d for d in during if not os.listdir(d)]
@@ -562,7 +562,7 @@ def test_jdb_a_refused_read_is_said_and_the_start_goes_on(tmp_path):
         _debug_box(s, title)
         (folder.ws / "jdb.ini").unlink()
         s.key(RUN_IT, delay=0.8)
-        stopped = _wait(lambda: s.mark_line() == JAVA_USER_LINE, STOP_S)
+        stopped = _wait(s,lambda: s.mark_line() == JAVA_USER_LINE, STOP_S)
         screen = _screen(s)
     said = _said(folder)
     assert stopped, "the start did not go on after jdb refused the read:\n" + screen
@@ -589,6 +589,6 @@ def test_jdb_a_folder_with_a_blank_has_no_run_it(tmp_path):
         assert buttons and "Run it" not in buttons[0], box
         assert "Run it is not offered:" in box, box
         s.key(USE_MINE, delay=0.8)
-        started = _wait(lambda: s.mark_line() == JAVA_USER_LINE, STOP_S)
+        started = _wait(s,lambda: s.mark_line() == JAVA_USER_LINE, STOP_S)
     assert started, folder.traced()
     assert "read " not in " ".join(_traced_sends(folder)), _traced_sends(folder)

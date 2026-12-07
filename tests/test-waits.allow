@@ -37,11 +37,11 @@ tests/harness/job_cut.py WS=5
 tests/hold_rows.py WS=3
 tests/live_ai.py WS=2
 tests/test_ai_agent_answer.py WS=2
-tests/test_ai_agent_dial_contracts.py WD=1 WS=5
+tests/test_ai_agent_dial_contracts.py WD=1 WS=2
 tests/test_ai_agent_engine_contracts.py WS=2
-tests/test_ai_agent_gaps.py WD=2 WS=10
+tests/test_ai_agent_gaps.py WD=2 WS=7
 tests/test_ai_agent_preview.py WS=2
-tests/test_ai_agent_project_instructions.py WD=2 WS=5
+tests/test_ai_agent_project_instructions.py WD=2 WS=2
 tests/test_ai_agent_reply_modal.py WD=1 WS=1
 tests/test_ai_agent_run_contracts.py WD=1 WS=4
 tests/test_ai_agent_run_visibility.py WD=1 WS=6
@@ -55,14 +55,11 @@ tests/test_ai_async.py WD=2
 tests/test_ai_cancel.py WD=1
 tests/test_ai_capabilities_prompt.py WS=1
 tests/test_ai_chat_error.py WS=2
-tests/test_ai_chat_history_window.py WS=3
 tests/test_ai_chat_input_contracts.py WS=2
-tests/test_ai_chat_input_paste_limit.py WS=3
-tests/test_ai_chat_pane_contracts.py WD=2 WS=5
-tests/test_ai_chat_short_reply.py WS=3
+tests/test_ai_chat_pane_contracts.py WD=2 WS=2
 tests/test_ai_chat_tool_preamble.py WS=1
-tests/test_ai_chat_turn_contracts.py WD=5 WS=7
-tests/test_ai_chat_web.py WS=7
+tests/test_ai_chat_turn_contracts.py WD=5 WS=4
+tests/test_ai_chat_web.py WS=4
 tests/test_ai_complete.py WS=4
 tests/test_ai_complete_preview.py WD=1 WS=1
 tests/test_ai_contain_credentials.py WD=1 WS=6
@@ -101,26 +98,23 @@ tests/test_ai_model_fallback.py WS=1
 tests/test_ai_overlay_repaint.py WS=2
 tests/test_ai_pane_first_row.py WD=1 WS=2
 tests/test_ai_pane_reflow.py WS=2
-tests/test_ai_pane_save_and_limit.py WS=3
 tests/test_ai_pane_scroll_lock.py WD=3 WS=2
 tests/test_ai_pane_wrap_agent.py WS=2
 tests/test_ai_pending_lock.py WD=1 WS=1
 tests/test_ai_plan.py WS=2
 tests/test_ai_plan_approval.py WS=1
-tests/test_ai_plan_checklist.py WS=2
+tests/test_ai_plan_checklist.py WS=1
 tests/test_ai_project_memory.py WS=11
 tests/test_ai_prompt_popup_contracts.py WD=1
 tests/test_ai_queue.py WD=2
 tests/test_ai_read_scope.py WS=8
 tests/test_ai_review_box_contracts.py WS=1
-tests/test_ai_runtime.py WD=6 WS=26
+tests/test_ai_runtime.py WD=6 WS=24
 tests/test_ai_slash.py WS=1
 tests/test_ai_tls.py WS=2
 tests/test_ai_tool_children.py WD=1 WS=14
 tests/test_ai_tool_feedback.py WS=1
 tests/test_ai_tool_line.py WD=1 WF=1
-tests/test_ai_workspace_links.py WS=3
-tests/test_ai_workspace_protected.py WS=3
 tests/test_algol68.py WS=1
 tests/test_autosave_copy.py WS=4
 tests/test_block.py WS=3
@@ -146,7 +140,7 @@ tests/test_empty_desktop.py WS=3
 tests/test_error_patterns.py WS=1
 tests/test_esc_key.py WS=3
 tests/test_file_manager_copy.py WS=25
-tests/test_file_manager_folder.py WS=23
+tests/test_file_manager_folder.py WS=20
 tests/test_file_manager_layout.py WS=4
 tests/test_find_regex_owner.py WS=2
 tests/test_ga68.py WS=2
@@ -201,9 +195,7 @@ tests/test_screen_owner_callbacks.py WD=1 WS=2
 tests/test_scrollbar_glyphs.py WS=1
 tests/test_short_commands.py WE=2 WS=8
 tests/test_signal_save.py WE=1 WS=11
-tests/test_startcmd.py WS=3
-tests/test_startplan.py WS=5
-tests/test_startplan_debug.py WS=3
+tests/test_startplan.py WS=2
 tests/test_syntax_algol68.py WS=3
 tests/test_terminal_modes.py WS=2
 tests/test_terminal_owner.py WE=5 WS=4
@@ -294,22 +286,8 @@ tests/x11/test_window_kind.py WS=7
 tests/x11/test_window_zoom_redraw.py WS=13
 tests/x11/test_write_owner.py WS=1
 # Rule WR, measured on the tree.
-tests/test_ai_agent_dial_contracts.py WR=1
-tests/test_ai_agent_gaps.py WR=1
-tests/test_ai_agent_project_instructions.py WR=1
-tests/test_ai_chat_history_window.py WR=1
-tests/test_ai_chat_input_paste_limit.py WR=1
-tests/test_ai_chat_pane_contracts.py WR=1
-tests/test_ai_chat_short_reply.py WR=1
-tests/test_ai_chat_turn_contracts.py WR=1
-tests/test_ai_chat_web.py WR=1
 tests/test_ai_contain_d185_hooks_more.py WR=1
-tests/test_ai_pane_save_and_limit.py WR=1
-tests/test_ai_plan_checklist.py WR=1
-tests/test_ai_runtime.py WR=1
 tests/test_ai_tool_children.py WR=1
-tests/test_ai_workspace_links.py WR=1
-tests/test_ai_workspace_protected.py WR=1
 tests/test_child_ends.py WR=1
 tests/test_debugger_dies_with_editor.py WR=1
 tests/test_debugger_ends.py WR=1
@@ -317,16 +295,12 @@ tests/test_debugger_integration.py WR=1
 tests/test_debugger_watchdog.py WR=2
 tests/test_describe_children.py WR=1
 tests/test_file_manager_copy.py WR=1
-tests/test_file_manager_folder.py WR=1
 tests/test_gui_owner.py WR=4
 tests/test_line_endings.py WR=1
 tests/test_procinfo.py WR=2
 tests/test_project_windows.py WR=1
 tests/test_scala_dap.py WR=1
 tests/test_signal_save.py WR=1
-tests/test_startcmd.py WR=1
-tests/test_startplan.py WR=1
-tests/test_startplan_debug.py WR=1
 tests/test_utf8_border.py WR=1
 tests/test_window_closed.py WR=1
 tests/wayland/conftest.py WR=2

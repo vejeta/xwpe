@@ -36,6 +36,7 @@ from wpe_driver import (
     ALT,
     WPE_BIN,
     WpeSession,
+    wait_trace,
     pane_frame,
     pane_logical_lines,
     pane_rows,
@@ -80,14 +81,9 @@ def _trace(tmp_path):
     return t.read_text() if t.exists() else ""
 
 
-def _traced_within(tmp_path, needle, timeout):
+def _traced_within(s, tmp_path,needle, timeout):
     """Poll the trace file until it holds `needle` or `timeout` (scaled) passes."""
-    end = time.time() + timeout * WAIT_SCALE
-    while time.time() < end:
-        if needle in _trace(tmp_path):
-            return True
-        time.sleep(0.2)
-    return needle in _trace(tmp_path)
+    return wait_trace(s, tmp_path / "ai.trace", needle, timeout)
 
 
 def _seen_within(s, needle, timeout):
@@ -230,7 +226,7 @@ def test_blank_lines_and_fences_are_shown_verbatim(tmp_path):
         _arm_chat(s)
         s.key("show")
         s.key("\r", delay=1.0)
-        assert _traced_within(tmp_path, "chat done", 10), _trace(tmp_path)
+        assert _traced_within(s, tmp_path,"chat done", 10), _trace(tmp_path)
         s._drain(1.0)
         disp = s.display()
 
@@ -264,7 +260,7 @@ def test_caret_parks_in_the_input_row_after_a_focused_reply(tmp_path):
         _arm_chat(s)
         s.key("hi")
         s.key("\r", delay=1.0)
-        assert _traced_within(tmp_path, "chat done", 10), _trace(tmp_path)
+        assert _traced_within(s, tmp_path,"chat done", 10), _trace(tmp_path)
         s._drain(0.5)
         disp = s.display()
         cy, cx = s.screen.cursor.y, s.screen.cursor.x
@@ -308,7 +304,7 @@ def test_caret_stays_in_the_file_window_while_a_background_edit_finishes(tmp_pat
         s.key("\r", delay=0.8)
         assert _seen_within(s, "[AI edit] working", 3), \
             "the edit never started:\n" + "\n".join(s.display())
-        assert _traced_within(tmp_path, "edit no-change", 10), _trace(tmp_path)
+        assert _traced_within(s, tmp_path,"edit no-change", 10), _trace(tmp_path)
         s._drain(0.3)
         s.key("Z")
         s._drain(0.3)
@@ -381,7 +377,7 @@ def test_three_hundred_turns_keep_every_line(tmp_path):
         for i in range(turns):
             s.key("m%d" % i, delay=0.03)
             s.key("\r", delay=0.08)
-        assert _traced_within(tmp_path, "chat done", 20), "turns not finishing"
+        assert _traced_within(s, tmp_path,"chat done", 20), "turns not finishing"
         s._drain(1.5)
         done = _trace(tmp_path).count("chat done")
         end_rows = s.display()

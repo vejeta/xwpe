@@ -46,7 +46,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, pane_logical_lines
+from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_rows, pane_logical_lines,
+                        wait_trace)
 
 SEED = "int main(void){return 0;}\n"
 CTRL_W = "\x17"
@@ -150,14 +151,9 @@ def _seen_within(s, needle, timeout):
     return False
 
 
-def _traced_within(tmp_path, needle, timeout):
+def _traced_within(s, tmp_path,needle, timeout):
     """Wait until the trace holds `needle` or `timeout` seconds pass."""
-    end = time.time() + timeout
-    while time.time() < end:
-        if needle in _trace(tmp_path):
-            return True
-        time.sleep(0.2)
-    return False
+    return wait_trace(s, tmp_path / "ai.trace", needle, timeout)
 
 
 def _seed_xwperc(tmp_path, lines):
@@ -506,7 +502,7 @@ def test_hosted_session_announces_its_checkpoint(tmp_path):
         s._drain(0.5)
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("look at t.c"); s.key("\r", delay=1.0)
-        assert _traced_within(tmp_path, "host result", TRACE_POLL_S), _trace(tmp_path)
+        assert _traced_within(s, tmp_path,"host result", TRACE_POLL_S), _trace(tmp_path)
         s._drain(1.0)
         rows = s.display()
     txt = _trace(tmp_path)

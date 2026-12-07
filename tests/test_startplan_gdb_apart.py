@@ -168,7 +168,7 @@ def _answer_box(s, folder, title, key):
     """Ctrl-G R, the box titled @title, then @key; returns the box's screen."""
     box = _debug_box(s, title)
     s.key(key, delay=0.8)
-    assert _wait(lambda: s.mark_line() is not None, STOP_S), \
+    assert _wait(s,lambda: s.mark_line() is not None, STOP_S), \
         "gdb never stopped at the start:\n%s\n%s" % (folder.traced(), _screen(s))
     s._drain(SETTLE)
     return box
@@ -195,7 +195,7 @@ def test_gdb_use_mine_loads_none_of_the_folders_files(tmp_path, interface, kind)
     folder, seed, title = _kind_folder(tmp_path, interface, kind)
     with folder.session(seed) as s:
         box = _answer_box(s, folder, title, USE_MINE)
-        home_ran = _wait(folder.home_ran.exists, RAN_WAIT)
+        home_ran = _wait(s,folder.home_ran.exists, RAN_WAIT)
         alive = s.proc.poll() is None
     assert alive, "the editor died starting gdb"
     assert home_ran, "the user's own ~/.gdbinit did not run:\n" + folder.traced()
@@ -213,7 +213,7 @@ def test_gdb_run_it_loads_the_listed_file(tmp_path, interface, kind):
     folder, seed, title = _kind_folder(tmp_path, interface, kind)
     with folder.session(seed) as s:
         _answer_box(s, folder, title, RUN_IT)
-        ran = _wait(folder.ran.exists, RAN_WAIT)
+        ran = _wait(s,folder.ran.exists, RAN_WAIT)
         home_ran = folder.home_ran.exists()
     assert home_ran, "the user's own ~/.gdbinit did not run"
     assert ran, "Run it did not load the listed file:\n" + folder.traced()
@@ -225,7 +225,7 @@ def _start_and_run_to_the_end(s, folder):
     """Ctrl-G R (build, start, stop at main), then Ctrl-G R once more: the
     program runs on and loads whatever it loads."""
     s.key(CTRL_G, "r", delay=1.0)
-    assert _wait(lambda: s.mark_line() is not None, STOP_S), \
+    assert _wait(s,lambda: s.mark_line() is not None, STOP_S), \
         "gdb never stopped at the start:\n%s\n%s" % (folder.traced(), _screen(s))
     s.key(CTRL_G, "r", delay=1.0)
     s._drain(SETTLE * 2)
@@ -246,7 +246,7 @@ def test_gdb_a_clean_start_loads_no_script_of_a_library(tmp_path, interface):
     with folder.session(seed) as s:
         _start_and_run_to_the_end(s, folder)
         asked = "startcmd ask" in folder.traced()
-        home_ran = _wait(folder.home_ran.exists, RAN_WAIT)
+        home_ran = _wait(s,folder.home_ran.exists, RAN_WAIT)
     assert not asked, "a start with nothing listed asked a question:\n" + folder.traced()
     assert home_ran, "the user's own ~/.gdbinit did not run"
     assert not folder.lib_beside.exists(), "gdb ran the library's script beside it"
@@ -267,7 +267,7 @@ def test_gdb_run_it_loads_what_is_listed_and_not_the_librarys(tmp_path, interfac
     with folder.session(seed) as s:
         _debug_box(s, "Command from ./.gdbinit")
         s.key(RUN_IT, delay=0.8)
-        assert _wait(lambda: s.mark_line() is not None, STOP_S), _screen(s)
+        assert _wait(s,lambda: s.mark_line() is not None, STOP_S), _screen(s)
         s.key(CTRL_G, "r", delay=1.0)
         s._drain(SETTLE * 2)
         ran = folder.ran.exists()
@@ -288,7 +288,7 @@ def test_gdb_gets_its_lines_in_order_and_the_pin_is_first(tmp_path, interface):
     folder = GdbFolder(tmp_path, interface)
     with folder.session(SEED_C) as s:
         s.key(CTRL_G, "r", delay=1.0)
-        assert _wait(lambda: _last_line_sent(folder), STOP_S + LOADED_S), folder.traced()
+        assert _wait(s,lambda: _last_line_sent(folder), STOP_S + LOADED_S), folder.traced()
         s._drain(SETTLE)
     sends = _traced_sends(folder)
     ws = os.path.realpath(str(folder.ws))
@@ -319,7 +319,7 @@ def test_gdb_history_the_user_placed_is_left_alone(tmp_path):
         init.write("set history filename %s\n" % (tmp_path / "my-history"))
     with folder.session(SEED_C) as s:
         s.key(CTRL_G, "r", delay=1.0)
-        assert _wait(lambda: _last_line_sent(folder), STOP_S + LOADED_S), folder.traced()
+        assert _wait(s,lambda: _last_line_sent(folder), STOP_S + LOADED_S), folder.traced()
     sends = _traced_sends(folder)
     assert "show history filename" in sends, sends
     assert not any(x.startswith("set history filename") for x in sends), sends
@@ -339,7 +339,7 @@ def test_gdb_its_own_folder_is_gone_after_the_session(tmp_path, interface):
     folder = GdbFolder(tmp_path, interface)
     with folder.session(SEED_C) as s:
         s.key(CTRL_G, "r", delay=1.0)
-        assert _wait(lambda: s.mark_line() is not None, STOP_S), _screen(s)
+        assert _wait(s,lambda: s.mark_line() is not None, STOP_S), _screen(s)
         dirs = _debug_dirs(folder)
         during = [d for d in dirs if os.path.isdir(d)]
         s.menu(ALT.DEBUG, "q", delay=0.5)
@@ -362,10 +362,10 @@ def test_gdb_forty_starts_leave_no_folder(tmp_path):
     with folder.session(SEED_C) as s:
         for n in range(FORTY):
             s.key(CTRL_G, "r", delay=0.6)
-            assert _wait(lambda: s.mark_line() is not None, STOP_S), \
+            assert _wait(s,lambda: s.mark_line() is not None, STOP_S), \
                 "start %d never stopped:\n%s" % (n, _screen(s))
             s.menu(ALT.DEBUG, "q", delay=0.3)
-            assert _wait(lambda: s.mark_line() is None, STOP_S), \
+            assert _wait(s,lambda: s.mark_line() is None, STOP_S), \
                 "start %d never ended" % n
     dirs = _debug_dirs(folder)
     left = [d for d in dirs if os.path.exists(d)]
@@ -386,7 +386,7 @@ def test_gdb_the_program_opens_a_file_by_a_relative_name(tmp_path, interface):
             ' return 0; }\n') % folder.ran
     with folder.session(seed) as s:
         _start_and_run_to_the_end(s, folder)
-        found = _wait(folder.ran.exists, RAN_WAIT)
+        found = _wait(s,folder.ran.exists, RAN_WAIT)
     assert found, "the program did not find data.txt: gdb's folder is not the program's"
 
 
@@ -414,11 +414,11 @@ def test_gdb_an_answer_remembered_before_asks_once_more(tmp_path):
     with folder.session(seed) as s:
         _debug_box(s, title)
         s.key(RUN_IT, delay=0.8)
-        assert _wait(lambda: s.mark_line() is not None, STOP_S), _screen(s)
+        assert _wait(s,lambda: s.mark_line() is not None, STOP_S), _screen(s)
     assert folder.traced().count("startcmd ask debug/gdb") == 1, folder.traced()
     with folder.session(seed) as s:
         s.key(CTRL_G, "r", delay=1.0)
-        assert _wait(lambda: s.mark_line() is not None, STOP_S), _screen(s)
+        assert _wait(s,lambda: s.mark_line() is not None, STOP_S), _screen(s)
     assert folder.traced().count("startcmd ask debug/gdb") == 1, \
         "the new answer was not kept:\n" + folder.traced()
 
@@ -439,7 +439,7 @@ def test_gdb_the_users_own_debugger_after_use_mine_is_contained(tmp_path):
         box = _debug_box(s, "Command from ./xwperc")
         rows = s.display()
         s.key(USE_MINE, delay=0.8)
-        assert _wait(lambda: "startplan send file " in folder.traced(), STOP_S), folder.traced()
+        assert _wait(s,lambda: "startplan send file " in folder.traced(), STOP_S), folder.traced()
     assert "your own debugger (gdb) with none of the folder's files" in _own_line_joined(rows), box
     assert "startplan contain gdb apart=1" in folder.traced(), folder.traced()
     assert not folder.ran.exists(), "the folder's .pdbrc ran after Use mine"
@@ -462,6 +462,6 @@ def test_gdb_a_folder_gdb_cannot_be_given_has_no_run_it(tmp_path):
         assert buttons and "Run it" not in buttons[0], box
         assert "Run it is not offered:" in box, box
         s.key(USE_MINE, delay=0.8)
-        assert _wait(lambda: _last_line_sent(folder), LOADED_S), folder.traced()
+        assert _wait(s,lambda: _last_line_sent(folder), LOADED_S), folder.traced()
         s._drain(SETTLE * 2)
     assert not folder.ran.exists(), "gdb ran the script beside the program after Use mine"

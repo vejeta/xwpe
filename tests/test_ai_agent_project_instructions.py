@@ -42,7 +42,8 @@ import time
 
 import pytest
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, contain_word
+from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
+                        contain_word, wait_trace)
 
 SEED = "int main(void){return 0;}\n"
 
@@ -142,14 +143,9 @@ def _seen_within(s, needle, timeout):
     return False
 
 
-def _traced_within(tmp_path, needle, timeout):
+def _traced_within(s, tmp_path,needle, timeout):
     """Wait until the trace holds `needle` or `timeout` seconds pass."""
-    end = time.time() + timeout
-    while time.time() < end:
-        if needle in _trace(tmp_path):
-            return True
-        time.sleep(0.2)
-    return False
+    return wait_trace(s, tmp_path / "ai.trace", needle, timeout)
 
 
 def _write_agents_md(tmp_path, size):
@@ -244,7 +240,7 @@ def test_chat_announces_project_instructions_once_per_session(tmp_path):
         s.key("hi"); s.key("\r", delay=1.0)
         assert _seen_within(s, "AI: " + CHAT_REPLY, TURN_POLL_S), "\n".join(s.display())
         s.key("again"); s.key("\r", delay=1.0)
-        assert _traced_within(tmp_path, "chat prompt=again", TRACE_POLL_S)
+        assert _traced_within(s, tmp_path,"chat prompt=again", TRACE_POLL_S)
         s._drain(1.5)
         rows = s.display()
     screen = "\n".join(rows)
@@ -309,7 +305,7 @@ def test_dial_raised_mid_run_takes_checkpoint_before_the_write(tmp_path):
         # Alt-G y twice while the run waits: ask -> edits -> auto.
         s.key(ALT.AI); s.key("y")
         s.key(ALT.AI); s.key("y")
-        assert _traced_within(tmp_path, "policy set auto", TRACE_POLL_S), \
+        assert _traced_within(s, tmp_path,"policy set auto", TRACE_POLL_S), \
             "Alt-G y did not reach the dial during the turn:\n" + _trace(tmp_path)
         assert _seen_within(s, REVIEW_PROMPT, TURN_POLL_S), \
             "no review at the end of a run raised to auto:\n" + "\n".join(s.display())
@@ -361,7 +357,7 @@ def test_dial_raised_mid_run_shows_the_new_header_only_after_the_done_line(tmp_p
         s.key("write a file"); s.key("\r", delay=0.3)
         s.key(ALT.AI); s.key("y")
         s.key(ALT.AI); s.key("y")
-        assert _traced_within(tmp_path, "policy set auto", TRACE_POLL_S), _trace(tmp_path)
+        assert _traced_within(s, tmp_path,"policy set auto", TRACE_POLL_S), _trace(tmp_path)
         assert _seen_within(s, REVIEW_PROMPT, TURN_POLL_S), "\n".join(s.display())
         s.key("a", delay=1.0)                                # keep all
         assert _seen_within(s, FOLLOWUP_LINE, TRACE_POLL_S), "\n".join(s.display())

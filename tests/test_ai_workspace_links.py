@@ -18,10 +18,9 @@ two rows at the end use a fake home, so nothing of the user's is ever read or
 written.
 """
 import os
-import time
 
 import pytest
-from wpe_driver import WpeSession, ALT, pane_text_with_history
+from wpe_driver import WpeSession, ALT, pane_text_with_history, wait_trace
 from test_ai_agent_tool_safety import _ai_build, _env, _trace, _wait_for, OUTSIDE_WORD
 
 pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
@@ -49,14 +48,9 @@ class Tree:
         os.symlink(str(target), str(self.ws / name))
 
 
-def _wait_run_done(tmp_path):
-    """Wait until the trace says the run ended; return the trace."""
-    end = time.time() + WAIT_RUN_SECONDS
-    while time.time() < end:
-        txt = _trace(tmp_path)
-        if RUN_DONE in txt:
-            return txt
-        time.sleep(0.3)
+def _wait_run_done(s, tmp_path):
+    """Read the editor until the trace says the run ended; return the trace."""
+    wait_trace(s, tmp_path / "ai.trace", RUN_DONE, WAIT_RUN_SECONDS)
     return _trace(tmp_path)
 
 
@@ -76,7 +70,7 @@ def _agent_write(tree, rel, answer):
         if boxed:
             s.key(answer, delay=0.8)
         s._drain(1.5)
-        txt = _wait_run_done(tree.root)
+        txt = _wait_run_done(s, tree.root)
         after = "\n".join(pane_text_with_history(s, [OUTSIDE_WORD]))
     return box, after, txt
 
@@ -184,7 +178,7 @@ def test_a_long_relative_path_that_climbs_out_still_asks(tmp_path):
         if boxed:
             s.key("n", delay=0.8)
         s._drain(1.5)
-        _wait_run_done(tmp_path)
+        _wait_run_done(s, tmp_path)
     assert " Write " in box, "a long path climbing out wrote without the box"
     assert OUTSIDE_WORD in box, "the write box carries no outside mark:\n" + box
     assert not (tmp_path / "out.txt").exists(), "the write landed outside unasked"
@@ -219,7 +213,7 @@ def _agent_write_in(workdir, root, rel, answer, **session_args):
         if boxed:
             s.key(answer, delay=0.8)
         s._drain(1.5)
-        txt = _wait_run_done(root)
+        txt = _wait_run_done(s, root)
     return box, txt
 
 

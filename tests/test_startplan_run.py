@@ -97,7 +97,7 @@ def test_startplan_run_arguments_reach_the_program_as_words(tmp_path):
         s.key(CTRL_F9, delay=0.8)
         assert wait_screen(s, "Command from ./xwperc", tmo=RUN_WAIT), _screen(s)
         s.key(RUN_IT, delay=0.8)
-        ran = _wait(lambda: _args_out(folder) is not None, RUN_WAIT)
+        ran = _wait(s,lambda: _args_out(folder) is not None, RUN_WAIT)
         s._drain(SETTLE)
     assert ran, "the program did not run after Run it"
     assert _args_out(folder) == "[%s]" % FOLDER_ARGS, _args_out(folder)
@@ -113,7 +113,7 @@ def test_startplan_run_users_own_arguments_stay_his_shell_text(tmp_path):
     folder.own_config("[Programming]\nArguments : 'one two' three\n")
     with folder.session(seed=ARGS_PROGRAM) as s:
         s.key(CTRL_F9, delay=0.8)
-        ran = _wait(lambda: _args_out(folder) is not None, RUN_WAIT)
+        ran = _wait(s,lambda: _args_out(folder) is not None, RUN_WAIT)
         screen = _screen(s)
         s._drain(SETTLE)
     assert ran, "the program did not run:\n" + screen
@@ -134,7 +134,7 @@ def test_startplan_run_file_name_is_not_shell(tmp_path):
     folder = Folder(tmp_path)
     with folder.session(filename=SEMI_NAME, seed=ARGS_PROGRAM) as s:
         s.key(CTRL_F9, delay=0.8)
-        ran = _wait(lambda: _args_out(folder) is not None, RUN_WAIT)
+        ran = _wait(s,lambda: _args_out(folder) is not None, RUN_WAIT)
         screen = _screen(s)
         s._drain(SETTLE)
     assert not (folder.ws / "pwned").exists(), "a file name ran as shell text"
@@ -149,7 +149,7 @@ def test_startplan_run_file_name_with_a_quote_runs(tmp_path):
     folder = Folder(tmp_path)
     with folder.session(filename=QUOTE_NAME, seed=ARGS_PROGRAM) as s:
         s.key(CTRL_F9, delay=0.8)
-        ran = _wait(lambda: _args_out(folder) is not None, RUN_WAIT)
+        ran = _wait(s,lambda: _args_out(folder) is not None, RUN_WAIT)
         screen = _screen(s)
         s._drain(SETTLE)
     assert ran, "the program built from the file did not run:\n" + screen
@@ -181,7 +181,7 @@ def test_startplan_execute_file_name_is_not_shell(tmp_path):
                 break
             s._drain(0.5)
         s.key(ALT_E, delay=1.5)            # the Execute button
-        done = _wait(lambda: (folder.ws / "executed.out").exists(), RUN_WAIT)
+        done = _wait(s,lambda: (folder.ws / "executed.out").exists(), RUN_WAIT)
         s.key(ENTER, delay=0.8)            # "Hit CR"
         s._drain(SETTLE)
     assert not (folder.ws / "pwned").exists(), "a file name ran as shell text"
@@ -208,7 +208,7 @@ def test_startplan_execute_absolute_name_runs_as_typed(tmp_path):
         s.key(ENTER, delay=1.5)            # the name is taken
         screen = _screen(s)
         s.key(ALT_E, delay=1.5)            # the Execute button
-        done = _wait(lambda: (folder.ws / "executed.out").exists(), RUN_WAIT)
+        done = _wait(s,lambda: (folder.ws / "executed.out").exists(), RUN_WAIT)
         s.key(ENTER, delay=0.8)            # "Hit CR"
         s._drain(SETTLE)
     assert done, "the program typed with its whole path did not run:\n" + screen
@@ -250,7 +250,7 @@ def test_startplan_make_with_the_users_own_arguments_is_silent(tmp_path):
     (folder.ws / "Makefile").write_text(MAKEFILE)
     with folder.session() as s:
         s.key(ALT_A, delay=0.8)
-        done = _wait(lambda: (folder.ws / "made.out").exists(), RUN_WAIT)
+        done = _wait(s,lambda: (folder.ws / "made.out").exists(), RUN_WAIT)
         screen = _screen(s)
         s._drain(SETTLE)
     assert done, "make did not run:\n" + screen
@@ -282,7 +282,7 @@ def test_startplan_install_lines_ask_once_and_all_run(tmp_path):
         s.key(ALT_L, delay=0.8)
         assert wait_screen(s, "Command from demo.prj", tmo=RUN_WAIT), _screen(s)
         s.key(RUN_IT, delay=0.8)
-        ran = _wait(lambda: one.exists() and two.exists(), RUN_WAIT)
+        ran = _wait(s,lambda: one.exists() and two.exists(), RUN_WAIT)
         s._drain(SETTLE)
     assert ran, "the install lines did not both run after Run it"
     one.unlink()
@@ -290,7 +290,7 @@ def test_startplan_install_lines_ask_once_and_all_run(tmp_path):
     with folder.session(filename="main.c") as s:
         _open_project(s)
         s.key(ALT_L, delay=0.8)
-        again = _wait(lambda: one.exists() and two.exists(), RUN_WAIT)
+        again = _wait(s,lambda: one.exists() and two.exists(), RUN_WAIT)
         screen = _screen(s)
         s._drain(SETTLE)
     assert again, "the remembered install lines did not run:\n" + screen
@@ -339,13 +339,13 @@ def test_startplan_language_server_that_builds_asks_once(tmp_path):
         s.key("e", delay=0.8)
         assert wait_screen(s, "Command from this folder", tmo=BOX_WAIT), _screen(s)
         s.key(RUN_IT, delay=0.8)
-        started = _wait(lambda: _starts(marker) == 1, SERVER_WAIT)
+        started = _wait(s,lambda: _starts(marker) == 1, SERVER_WAIT)
         s._drain(SETTLE)
     assert started, "the server did not start after Run it"
     with folder.session(filename="main.rs", seed=RUST_SEED, env=env) as s:
         s.key(ALT_Q, delay=0.4)
         s.key("e", delay=0.8)
-        again = _wait(lambda: _starts(marker) == 2, SERVER_WAIT)
+        again = _wait(s,lambda: _starts(marker) == 2, SERVER_WAIT)
         screen = _screen(s)
         s._drain(SETTLE)
     assert again, "the remembered server did not start:\n" + screen
@@ -377,7 +377,7 @@ def test_startplan_language_server_that_reads_starts_silently(tmp_path):
     with folder.session(env=env) as s:
         s.key(ALT_Q, delay=0.4)
         s.key("e", delay=0.8)
-        started = _wait(lambda: _starts(marker) == 1, SERVER_WAIT)
+        started = _wait(s,lambda: _starts(marker) == 1, SERVER_WAIT)
         screen = _screen(s)
         s._drain(SETTLE)
     assert started, "clangd did not start:\n" + screen

@@ -30,7 +30,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, contain_word
+from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
+                        contain_word, wait_trace)
 
 SEED = "int main(void){return 0;}\n"
 ESC = "\033"
@@ -92,14 +93,9 @@ def _seen_within(s, needle, timeout):
     return False
 
 
-def _traced_within(tmp_path, needle, timeout):
+def _traced_within(s, tmp_path,needle, timeout):
     """Wait until the trace holds `needle` or `timeout` seconds pass."""
-    end = time.time() + timeout
-    while time.time() < end:
-        if needle in _trace(tmp_path):
-            return True
-        time.sleep(0.2)
-    return False
+    return wait_trace(s, tmp_path / "ai.trace", needle, timeout)
 
 
 def _ask(s, question, delay=0.5):
@@ -168,7 +164,7 @@ def _chat(tmp_path, env, question, needles, keys_after=(), key_wait=None):
                 "the pane never showed %r:\n%s" % (key_wait, _screen(s))
             for k in keys_after:
                 s.key(k, delay=0.6)
-        assert _traced_within(tmp_path, "chat done", TURN_POLL_S), \
+        assert _traced_within(s, tmp_path,"chat done", TURN_POLL_S), \
             "the turn never ended:\n" + _trace(tmp_path) + "\n" + _screen(s)
         s._drain(0.8)
         return pane_text_with_history(s, needles)
@@ -397,7 +393,7 @@ def test_agent_web_tools_refuse_while_the_switch_is_off(tmp_path):
         with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
             s.key(ALT.AI); s.key("g", delay=0.6)
             s.key("do it", delay=0.1); s.key("\r", delay=1.0)
-            assert _traced_within(tmp_path, "agent done", TURN_POLL_S), _trace(tmp_path)
+            assert _traced_within(s, tmp_path,"agent done", TURN_POLL_S), _trace(tmp_path)
             s._drain(0.8)
             rows = pane_text_with_history(s, [WEB_OFF_LINE])
         text = "\n".join(rows)
@@ -424,7 +420,7 @@ def test_agent_web_tools_refuse_while_the_switch_is_unanswered(tmp_path):
         with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
             s.key(ALT.AI); s.key("g", delay=0.6)
             s.key("do it", delay=0.1); s.key("\r", delay=1.0)
-            assert _traced_within(tmp_path, "agent done", TURN_POLL_S), _trace(tmp_path)
+            assert _traced_within(s, tmp_path,"agent done", TURN_POLL_S), _trace(tmp_path)
             s._drain(0.8)
             rows = pane_text_with_history(s, [WEB_OFF_LINE])
         text = "\n".join(rows)

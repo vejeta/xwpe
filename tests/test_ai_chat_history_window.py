@@ -16,11 +16,10 @@ import json
 import os
 import re
 import subprocess
-import time
 from pathlib import Path
 
 import pytest
-from wpe_driver import ALT, WPE_BIN, WpeSession
+from wpe_driver import ALT, WPE_BIN, WpeSession, wait_trace
 
 SEED = "int main(void){return 0;}\n"
 REPLY = "noted"
@@ -58,18 +57,9 @@ def _trace(tmp_path):
     return t.read_text() if t.exists() else ""
 
 
-def _done_count(tmp_path):
-    return _trace(tmp_path).count("chat done")
-
-
-def _wait_done(tmp_path, count, timeout=20):
-    """Wait until the trace holds `count` finished chat turns."""
-    end = time.time() + timeout
-    while time.time() < end:
-        if _done_count(tmp_path) >= count:
-            return True
-        time.sleep(0.2)
-    return False
+def _wait_done(s, tmp_path, count, timeout=20):
+    """Read the editor until the trace holds `count` finished chat turns."""
+    return wait_trace(s, tmp_path / "ai.trace", "chat done", timeout, count=count)
 
 
 def _arm_chat(s):
@@ -83,7 +73,7 @@ def _ask(s, tmp_path, text, turn):
     s.key(PASTE_BEG + text + PASTE_END, delay=0.8)
     s._drain(0.3)
     s.key("\r", delay=0.8)
-    assert _wait_done(tmp_path, turn), "turn %d did not finish:\n%s" % (
+    assert _wait_done(s, tmp_path, turn),"turn %d did not finish:\n%s" % (
         turn, _trace(tmp_path)[-2000:])
 
 

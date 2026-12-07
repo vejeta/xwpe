@@ -31,7 +31,7 @@ pytest.importorskip("pyte")
 
 import procinfo                            # noqa: E402
 from mode_premise import special_bits_settable, workdir_in_my_group   # noqa: E402
-from wpe_driver import WpeSession          # noqa: E402
+from wpe_driver import WpeSession, wait_until   # noqa: E402
 from test_file_manager_copy import (        # noqa: E402
     ALT_L, ALT_M, ALT_O, ALT_R, CR, ESC, DEFAULT, DONT_OVERWRITE,
     OVERWRITE_ABSOLUTE, PROMPT_ASK_REMOVE, OPT_ALWAYS_SYMBOLIC,
@@ -47,15 +47,11 @@ WAIT_S = 8.0
 SETTLE_S = 0.6
 
 
-def _wait_for(predicate, what, timeout=WAIT_S):
-    """Poll the disk until `predicate()` holds: a folder operation has no
-    box to wait for any more."""
-    end = time.time() + timeout
-    while time.time() < end:
-        if predicate():
-            return
-        time.sleep(0.1)
-    raise AssertionError("timed out waiting for " + what)
+def _wait_for(s, predicate, what, timeout=WAIT_S):
+    """Read the editor until `predicate()` holds on the disk: a folder
+    operation has no box to wait for any more."""
+    if not wait_until(s, predicate, timeout, what=what):
+        raise AssertionError("timed out waiting for " + what)
 
 
 def _pass_boxes(s):
@@ -143,10 +139,10 @@ def test_a_folder_copy_is_whole_and_keeps_its_modes(tmp_path, hidden_and_odd):
         os.chmod(folder, mode)
     with WpeSession(wd, "int main;\n") as s:
         _folder_op(s, ALT_O, "sd", "sdcopy")
-        _wait_for(lambda: os.path.exists(os.path.join(wd, "sdcopy", "sub", "deep.txt")), "the first copy")
+        _wait_for(s, lambda: os.path.exists(os.path.join(wd, "sdcopy", "sub", "deep.txt")), "the first copy")
         _typed(s, "sg")
         _op_to(s, ALT_O, "sgcopy")
-        _wait_for(lambda: os.path.exists(os.path.join(wd, "sgcopy", "sub", "deep.txt")), "the second copy")
+        _wait_for(s, lambda: os.path.exists(os.path.join(wd, "sgcopy", "sub", "deep.txt")), "the second copy")
         time.sleep(SETTLE_S)
         assert s.alive()
     assert stat.S_IMODE(os.stat(os.path.join(wd, "sdcopy")).st_mode) == 0o777
@@ -178,7 +174,7 @@ def test_a_bit_the_system_refuses_is_named_on_the_status_row(tmp_path):
     env = {"XWPE_TEST_FAIL": "fileop-refuse-special"}
     with WpeSession(wd, "int main;\n", env_extra=env) as s:
         _folder_op(s, ALT_O, "sg", "sgcopy")
-        _wait_for(lambda: os.path.exists(os.path.join(wd, "sgcopy", "sub", "deep.txt")), "the copy")
+        _wait_for(s, lambda: os.path.exists(os.path.join(wd, "sgcopy", "sub", "deep.txt")), "the copy")
         time.sleep(SETTLE_S)
         screen = _squash(s)
         # longer than the status row: a box, which shows the whole sentence
@@ -206,7 +202,7 @@ def test_a_sentence_longer_than_the_status_row_keeps_its_start(tmp_path):
     env = {"XWPE_TEST_FAIL": "fileop-refuse-special"}
     with WpeSession(wd, "int main;\n", env_extra=env) as s:
         _folder_op(s, ALT_O, "sg", long_name)
-        _wait_for(lambda: os.path.exists(os.path.join(wd, long_name, "inner.c")), "the copy")
+        _wait_for(s, lambda: os.path.exists(os.path.join(wd, long_name, "inner.c")), "the copy")
         time.sleep(SETTLE_S)
         screen = _squash(s)
         assert "1entrycopied,butthesetgidbitwasnotkepton1entry(first:" in screen, "\n".join(s.display())
@@ -238,7 +234,7 @@ def test_ctrl_c_stops_a_folder_copy_and_says_how_far_it_got(tmp_path):
         s.key(ESC)
         _typed(s, "fifty")
         _op_to(s, ALT_O, "all")
-        _wait_for(lambda: os.path.isdir(os.path.join(wd, "all")) and len(os.listdir(os.path.join(wd, "all"))) == 50,
+        _wait_for(s, lambda: os.path.isdir(os.path.join(wd, "all")) and len(os.listdir(os.path.join(wd, "all"))) == 50,
                   "the copy of all fifty")
 
 
@@ -262,7 +258,7 @@ def test_remove_of_a_folder_never_enters_a_link_to_a_folder(tmp_path):
     _folder_with_a_link(wd)
     with WpeSession(wd, "int main;\n") as s:
         _folder_op(s, ALT_R, "rd")
-        _wait_for(lambda: not os.path.exists(os.path.join(wd, "rd", "a.txt")), "the files to go")
+        _wait_for(s, lambda: not os.path.exists(os.path.join(wd, "rd", "a.txt")), "the files to go")
         time.sleep(2 * SETTLE_S)
         assert s.alive()
     _expect_outside_untouched(wd, before)
@@ -283,7 +279,7 @@ def test_copy_of_a_folder_with_a_link_keeps_the_link_and_does_not_spin(tmp_path)
     with WpeSession(wd, "int main;\n") as s:
         cpu = procinfo.cpu_seconds(s.proc.pid)
         _folder_op(s, ALT_O, "rd", "rdcopy")
-        _wait_for(lambda: os.path.islink(os.path.join(wd, "rdcopy", "lnk")), "the link to be copied")
+        _wait_for(s, lambda: os.path.islink(os.path.join(wd, "rdcopy", "lnk")), "the link to be copied")
         time.sleep(SETTLE_S)
         spent = procinfo.cpu_seconds(s.proc.pid) - cpu
         assert spent < 1.5, "the copy spun: %.2f CPU s" % spent
@@ -303,7 +299,7 @@ def test_move_of_a_folder_with_a_link_moves_the_link(tmp_path):
     _folder_with_a_link(wd)
     with WpeSession(wd, "int main;\n") as s:
         _folder_op(s, ALT_M, "rd", "rdmoved")
-        _wait_for(lambda: os.path.islink(os.path.join(wd, "rdmoved", "lnk")), "the folder to move")
+        _wait_for(s, lambda: os.path.islink(os.path.join(wd, "rdmoved", "lnk")), "the folder to move")
         time.sleep(SETTLE_S)
     assert not os.path.exists(os.path.join(wd, "rd"))
     assert os.readlink(os.path.join(wd, "rdmoved", "lnk")) == "../precious"
@@ -324,7 +320,7 @@ def test_move_across_file_systems_of_a_folder_with_a_link_moves_the_link(tmp_pat
     try:
         with WpeSession(wd, "int main;\n") as s:
             _folder_op(s, ALT_M, "rd", dest)
-            _wait_for(lambda: os.path.islink(os.path.join(dest, "lnk")) and not os.path.exists(os.path.join(wd, "rd")),
+            _wait_for(s, lambda: os.path.islink(os.path.join(dest, "lnk")) and not os.path.exists(os.path.join(wd, "rd")),
                       "the folder to move across")
             time.sleep(SETTLE_S)
         assert os.readlink(os.path.join(dest, "lnk")) == "../precious"
@@ -350,7 +346,7 @@ def test_link_of_a_folder_is_a_folder_of_links(tmp_path, symbolic):
     _write(os.path.join(folder, "sub", "b.txt"), "B\n")
     with WpeSession(wd, "int main;\n") as s:
         _folder_op(s, ALT_L, "src", "links")
-        _wait_for(lambda: os.path.lexists(os.path.join(wd, "links", "sub", "b.txt")), "the links")
+        _wait_for(s, lambda: os.path.lexists(os.path.join(wd, "links", "sub", "b.txt")), "the links")
         time.sleep(SETTLE_S)
     for rel in ("a.txt", ".dot", os.path.join("sub", "b.txt")):
         made = os.path.join(wd, "links", rel)
@@ -381,7 +377,7 @@ def test_copy_into_an_existing_folder_merges_and_says_what_it_left(tmp_path):
     os.chmod(os.path.join(wd, "ex"), 0o700)
     with WpeSession(wd, "int main;\n") as s:
         _folder_op(s, ALT_O, "sg", "ex")
-        _wait_for(lambda: os.path.exists(os.path.join(wd, "ex", "sub", "deep.txt")), "the merge")
+        _wait_for(s, lambda: os.path.exists(os.path.join(wd, "ex", "sub", "deep.txt")), "the merge")
         time.sleep(SETTLE_S)
         screen = _squash(s)
         assert "2of3entrieswerecopied;1leftastheywere" in screen, "\n".join(s.display())
@@ -405,7 +401,7 @@ def test_a_folder_into_the_wastebasket_is_whole_and_never_over_an_earlier_one(tm
     _write(os.path.join(wd, "same", "sub", "b.c"), "B\n")
     with WpeSession(wd, "int main;\n") as s:
         _folder_op(s, ALT_R, "same")
-        _wait_for(lambda: os.path.isdir(os.path.join(_wastebasket(wd), "same.1")), "the folder in the wastebasket")
+        _wait_for(s, lambda: os.path.isdir(os.path.join(_wastebasket(wd), "same.1")), "the folder in the wastebasket")
         time.sleep(SETTLE_S)
     assert _read(os.path.join(_wastebasket(wd), "same", "EARLIER")) == "EARLIER\n"
     assert _read(os.path.join(_wastebasket(wd), "same.1", ".hidden")) == "ONE\n"
@@ -434,7 +430,7 @@ def test_remove_of_a_folder_takes_it_whole_after_the_dialog(tmp_path):
         assert "Delete Directory" in "\n".join(s.display()), "no dialog"
         s.key(ALT_D)
         s.key(ALT_OK)
-        _wait_for(lambda: not os.path.exists(folder), "the folder to go")
+        _wait_for(s, lambda: not os.path.exists(folder), "the folder to go")
         time.sleep(SETTLE_S)
         assert "Cannot" not in _squash(s)
 
@@ -468,7 +464,7 @@ def test_a_file_copied_onto_a_link_to_a_folder_goes_inside_the_folder(tmp_path):
         _open_files_panel(s)
         _typed(s, "src.txt")
         _op_to(s, ALT_O, "boxlink")
-        _wait_for(lambda: os.path.exists(os.path.join(wd, "box", "src.txt")), "the file inside the folder")
+        _wait_for(s, lambda: os.path.exists(os.path.join(wd, "box", "src.txt")), "the file inside the folder")
         time.sleep(SETTLE_S)
     assert _read(os.path.join(wd, "box", "src.txt")) == "SOURCE\n"
     assert os.path.islink(os.path.join(wd, "boxlink")), "the link was replaced"
@@ -637,6 +633,6 @@ def test_a_real_folder_where_a_folder_goes_is_merged_without_a_box(tmp_path):
     os.makedirs(os.path.join(wd, "dst", "sub"))
     with WpeSession(wd, "int main;\n") as s:
         _folder_op(s, ALT_O, "rd", "dst")
-        _wait_for(lambda: os.path.exists(os.path.join(wd, "dst", "sub", "deep.txt")), "the merge")
+        _wait_for(s, lambda: os.path.exists(os.path.join(wd, "dst", "sub", "deep.txt")), "the merge")
         time.sleep(SETTLE_S)
         assert "isnotafolder" not in _squash(s), "\n".join(s.display())

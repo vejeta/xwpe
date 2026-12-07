@@ -16,8 +16,9 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+from gui_owner import trace_line
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE, WPE_BIN, assistant_build,
-                        pane_text_with_history, wait_deadline, wait_screen)
+                        pane_text_with_history, wait_screen, wait_trace)
 
 # The pane's line that names the check, whole: the sentence goes on to quote
 # the file's path, which wraps over rows and scrolls this start above the view.
@@ -193,18 +194,6 @@ def typed_echo_delay(s, ch="Q", limit=15.0):
         if "\n".join(s.display(drain=0)).count(ch) > before:
             return time.time() - t0
     return limit
-
-
-def wait_trace(path, needle, tmo):
-    """Poll a trace file for needle; return the line holding it, or ''."""
-    end = wait_deadline(tmo)
-    while time.time() < end:
-        if path.exists():
-            for line in path.read_text().splitlines():
-                if needle in line:
-                    return line
-        time.sleep(0.1)
-    return ""
 
 
 def options_ai_env(tmp_path, endpoint, **extra):
@@ -504,7 +493,8 @@ def test_listing_on_silent_endpoint_says_it_waits_and_ends_at_its_deadline(tmp_p
             t0 = time.time()
             painted = first_paint_after(s, "\033m")
             waiting = screen(s, 0.2)
-            ended = wait_trace(trace, "MODELS", LISTING_DEADLINE_S + 4)
+            wait_trace(s, trace, "MODELS", LISTING_DEADLINE_S + 4)
+            ended = trace_line(trace, "MODELS")
             elapsed = time.time() - t0
     finally:
         srv.stop()
@@ -1080,7 +1070,7 @@ def test_a_late_test_reply_starts_no_process(tmp_path):
     with WpeSession(str(tmp_path), "plain text\n", filename="notes.txt", env_extra=env) as s:
         before = editor_children(s.proc.pid)
         ask_for(s, "e", "change it")
-        started = wait_trace(trace, "edit stream fd=", 5)
+        started = wait_trace(s, trace, "edit stream fd=", 5)
         during = editor_children(s.proc.pid)
         reply = wait_screen(s, "Proposed change", 10)
         s.key(ESC, delay=0.5)
@@ -1196,7 +1186,7 @@ def test_an_edit_reply_is_not_spliced_after_edit_undo_moved_its_lines(tmp_path):
         s.key(DOWN); s.key(DOWN)
         s.key(ALT.BLOCK, "e", delay=0.4)               # lines 3-4 marked
         ask_for(s, "e", "double them")
-        started = wait_trace(trace, "sel=2..3", 6)
+        started = wait_trace(s, trace, "sel=2..3", 6)
         s.menu(ALT.EDIT, "u")                          # Edit > Undo while the reply is out
         s._drain(0.6)
         shown = wait_screen(s, "Proposed change", 12)
@@ -1268,7 +1258,7 @@ def test_opening_the_chat_keeps_the_running_task_cancellable(tmp_path):
     try:
         with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
             ask_for(s, "e", "return 9")
-            started = wait_trace(trace, "edit stream fd=", 5)
+            started = wait_trace(s, trace, "edit stream fd=", 5)
             s.key(ALT.AI, delay=0.5); s.key("a", delay=1.5)   # the chat opens
             s.key(ESC, delay=0.8); s.key(ESC, delay=0.8)
             after_esc = screen(s)

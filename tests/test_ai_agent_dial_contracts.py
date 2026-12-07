@@ -17,7 +17,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, contain_word
+from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
+                        contain_word, wait_trace)
 
 SEED = "int main(void){return 0;}\n"
 
@@ -92,13 +93,9 @@ def _seen_within(s, needle, timeout):
     return False
 
 
-def _traced_within(tmp_path, needle, timeout):
-    end = time.time() + timeout
-    while time.time() < end:
-        if needle in _trace(tmp_path):
-            return True
-        time.sleep(0.2)
-    return False
+def _traced_within(s, tmp_path,needle, timeout):
+    """Read the editor until the AI trace holds `needle`; False on timeout."""
+    return wait_trace(s, tmp_path / "ai.trace", needle, timeout)
 
 
 def _read_xwperc(tmp_path):
@@ -231,7 +228,7 @@ def test_dial_lowered_mid_run_asks_for_the_next_write_and_still_reviews(tmp_path
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _start_agent(s, "write", delay=0.3)
         s.key(ALT.AI); s.key("y")                  # auto -> ask
-        assert _traced_within(tmp_path, "policy set ask", 6), _trace(tmp_path)
+        assert _traced_within(s, tmp_path,"policy set ask", 6), _trace(tmp_path)
         got_box = _seen_within(s, " Write ", int(20 * WAIT_SCALE))
         if got_box:
             s.key("y", delay=1.0)

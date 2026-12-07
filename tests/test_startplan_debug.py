@@ -24,10 +24,9 @@ Each folder file runs `touch` on a marker when the debugger runs it, so each
 row is red on an editor that starts the debugger without the question.
 """
 import os
-import time
 
 from host_tools import needs
-from wpe_driver import ALT, WAIT_SCALE, WpeSession, wait_screen
+from wpe_driver import ALT, WpeSession, wait_screen, wait_until
 
 CTRL_G = "\x07"            # the debugger prefix
 ESC = "\033"
@@ -87,13 +86,9 @@ def _screen(s):
     return "\n".join(s.display())
 
 
-def _wait(predicate, timeout):
-    end = time.time() + timeout * WAIT_SCALE
-    while time.time() < end:
-        if predicate():
-            return True
-        time.sleep(0.3)
-    return predicate()
+def _wait(s, predicate, timeout):
+    """True once `predicate()` holds, the editor read on every turn."""
+    return wait_until(s, predicate, timeout, what="the awaited state")
 
 
 def _plan_lines(folder):
@@ -140,7 +135,7 @@ def test_startplan_pdbrc_in_home_is_the_users(tmp_path):
     (folder.home / ".pdbrc").write_text("!open('%s','w').close()\n" % folder.ran)
     with folder.session("t.py", SEED_PY, workdir=folder.home) as s:
         s.key(CTRL_G, "r", delay=1.0)
-        ran = _wait(folder.ran.exists, RAN_WAIT)
+        ran = _wait(s, folder.ran.exists, RAN_WAIT)
         screen = _screen(s)
     assert "startcmd ask" not in folder.traced(), folder.traced()
     assert ran, "pdb did not start, or did not run the user's own .pdbrc:\n" + screen
@@ -157,12 +152,12 @@ def test_startplan_changed_startup_file_asks_again(tmp_path):
     with folder.session("t.py", SEED_PY) as s:
         _debug_box(s, "Command from ./.pdbrc")
         s.key(RUN_IT, delay=0.8)
-        ran = _wait(folder.ran.exists, RAN_WAIT)
+        ran = _wait(s, folder.ran.exists, RAN_WAIT)
     assert ran, "Run it did not start pdb on the folder's .pdbrc"
     folder.ran.unlink()
     with folder.session("t.py", SEED_PY) as s:
         s.key(CTRL_G, "r", delay=1.0)
-        again = _wait(folder.ran.exists, RAN_WAIT)
+        again = _wait(s, folder.ran.exists, RAN_WAIT)
         screen = _screen(s)
     asks_before_change = folder.traced().count("startcmd ask debug/pdb")
     assert again, "the answered .pdbrc did not run again:\n" + screen
@@ -226,9 +221,9 @@ def test_startplan_gdbinit_use_mine_leaves_it_alone(tmp_path):
     with folder.session("t.c", SEED_C) as s:
         _debug_box(s, "Command from ./.gdbinit")
         s.key(USE_MINE, delay=0.8)
-        started = _wait(lambda: "startplan judge debug/gdb" in folder.traced() and
+        started = _wait(s, lambda: "startplan judge debug/gdb" in folder.traced() and
                         "startcmd answer debug/gdb own" in folder.traced(), RAN_WAIT)
-        ran = _wait(folder.ran.exists, RAN_WAIT)
+        ran = _wait(s, folder.ran.exists, RAN_WAIT)
         alive = s.proc.poll() is None
     assert started, folder.traced()
     assert alive, "the editor died starting gdb"
@@ -281,8 +276,8 @@ def test_startplan_folder_debugger_use_mine_starts_the_users(tmp_path):
         box = _debug_box(s, "Command from ./xwperc")
         rows = s.display()
         s.key(USE_MINE, delay=0.8)
-        started = _wait(lambda: "startplan judge debug/gdb" in folder.traced(), RAN_WAIT)
-        ran = _wait(folder.ran.exists, 4)
+        started = _wait(s, lambda: "startplan judge debug/gdb" in folder.traced(), RAN_WAIT)
+        ran = _wait(s, folder.ran.exists, 4)
         alive = s.proc.poll() is None
     assert ("your own debugger (gdb) with none of the folder's files"
             in _own_line_joined(rows)), box
@@ -309,7 +304,7 @@ def test_startplan_program_gdb_script_is_shown(tmp_path):
     with folder.session("t.c", SEED_C) as s:
         box = _debug_box(s, "Command from ./t.e-gdb.py")
         s.key(ESC, delay=0.8)
-        ran = _wait(folder.ran.exists, 4)
+        ran = _wait(s, folder.ran.exists, 4)
     lines = _plan_lines(folder)
     assert "With Run it: ./t.e-gdb.py (1 line)" in lines, lines
     assert not any("gdb runs it only if" in l for l in lines), lines
@@ -332,8 +327,8 @@ def test_startplan_program_gdb_scripts_use_mine_stops_them(tmp_path):
     with folder.session("t.c", SEED_C) as s:
         _debug_box(s, "Command from ./t.e-gdb")
         s.key(USE_MINE, delay=0.8)
-        started = _wait(lambda: "startcmd answer debug/gdb own" in folder.traced(), RAN_WAIT)
-        ran = _wait(lambda: folder.ran.exists() or ran_gdb.exists(), RAN_WAIT)
+        started = _wait(s, lambda: "startcmd answer debug/gdb own" in folder.traced(), RAN_WAIT)
+        ran = _wait(s, lambda: folder.ran.exists() or ran_gdb.exists(), RAN_WAIT)
         alive = s.proc.poll() is None
     lines = _plan_lines(folder)
     assert "With Run it: ./t.e-gdb.gdb (1 line)" in lines, lines
@@ -375,7 +370,7 @@ def test_startplan_gdb_script_inside_the_program_is_shown(tmp_path):
     with folder.session("t.c", SEED_EMBEDDED) as s:
         box = _debug_box(s, EMBEDDED_TITLE)
         s.key(ESC, delay=0.8)
-        ran = _wait(folder.ran.exists, 4)
+        ran = _wait(s, folder.ran.exists, 4)
     lines = _plan_lines(folder)
     assert "With Run it: ./t.e (.debug_gdb_scripts) (2 lines)" in lines, lines
     assert not any("gdb runs it only if" in l for l in lines), lines
@@ -395,8 +390,8 @@ def test_startplan_gdb_script_inside_the_program_use_mine_stops_it(tmp_path):
     with folder.session("t.c", SEED_EMBEDDED) as s:
         _debug_box(s, EMBEDDED_TITLE)
         s.key(USE_MINE, delay=0.8)
-        started = _wait(lambda: "startcmd answer debug/gdb own" in folder.traced(), RAN_WAIT)
-        ran = _wait(folder.ran.exists, RAN_WAIT)
+        started = _wait(s, lambda: "startcmd answer debug/gdb own" in folder.traced(), RAN_WAIT)
+        ran = _wait(s, folder.ran.exists, RAN_WAIT)
         alive = s.proc.poll() is None
     assert started, folder.traced()
     assert alive, "the editor died starting gdb"
@@ -412,7 +407,7 @@ def test_startplan_gdb_script_inside_the_program_run_it_runs_it(tmp_path):
     with folder.session("t.c", SEED_EMBEDDED) as s:
         _debug_box(s, EMBEDDED_TITLE)
         s.key(RUN_IT, delay=0.8)
-        ran = _wait(folder.ran.exists, RAN_WAIT)
+        ran = _wait(s, folder.ran.exists, RAN_WAIT)
     assert ran, "Run it did not start gdb on the program's own script"
 
 
@@ -423,7 +418,7 @@ def test_startplan_a_program_without_the_section_has_no_embedded_line(tmp_path):
     folder = _embedded_folder(tmp_path)
     with folder.session("t.c", SEED_C) as s:
         s.key(CTRL_G, "r", delay=1.0)
-        started = _wait(lambda: "startplan judge debug/gdb" in folder.traced(), BOX_WAIT)
+        started = _wait(s, lambda: "startplan judge debug/gdb" in folder.traced(), BOX_WAIT)
         screen = _screen(s)
     assert started, folder.traced()
     assert ".debug_gdb_scripts" not in folder.traced(), folder.traced()
@@ -470,7 +465,7 @@ def test_startplan_a_folders_exedir_names_the_program_origin_and_asks(tmp_path):
     with folder.session("t.c", SEED_C) as s:
         _debug_box(s, "Command from ./xwperc")
         s.key(RUN_IT, delay=1.0)
-        asked = _wait(lambda: "startcmd ask debug/gdb" in folder.traced(), BOX_WAIT)
+        asked = _wait(s, lambda: "startcmd ask debug/gdb" in folder.traced(), BOX_WAIT)
         s.key(ESC, delay=0.8)
         s._drain(SETTLE)
     assert asked, folder.traced()
@@ -486,7 +481,7 @@ def test_startplan_without_a_folder_exedir_the_program_asks_nothing(tmp_path):
     folder = Folder(tmp_path)
     with folder.session("t.c", SEED_C) as s:
         s.key(CTRL_G, "r", delay=1.0)
-        judged = _wait(lambda: "startplan judge debug/gdb" in folder.traced(), BOX_WAIT)
+        judged = _wait(s, lambda: "startplan judge debug/gdb" in folder.traced(), BOX_WAIT)
         s._drain(SETTLE)
     assert judged, folder.traced()
     assert "startcmd ask" not in folder.traced(), folder.traced()
@@ -503,7 +498,7 @@ def test_startplan_a_folders_exedir_inside_the_folder_asks_nothing(tmp_path):
     (folder.ws / "xwperc").write_text("[Programming]\nExedir : sub\n")
     with folder.session("t.c", SEED_C) as s:
         s.key(CTRL_G, "r", delay=1.0)
-        judged = _wait(lambda: "startplan judge debug/gdb" in folder.traced(), BOX_WAIT)
+        judged = _wait(s, lambda: "startplan judge debug/gdb" in folder.traced(), BOX_WAIT)
         s._drain(SETTLE)
     assert judged, folder.traced()
     assert "startcmd ask" not in folder.traced(), folder.traced()
@@ -523,7 +518,7 @@ def test_startplan_a_folders_executable_outside_the_folder_asks(tmp_path):
     with folder.session("t.c", SEED_C) as s:
         _debug_box(s, "Command from ./xwperc")
         s.key(RUN_IT, delay=1.0)
-        judged = _wait(lambda: "startplan judge debug/gdb" in folder.traced(), BOX_WAIT)
+        judged = _wait(s, lambda: "startplan judge debug/gdb" in folder.traced(), BOX_WAIT)
         s.key(ESC, delay=0.8)
         s._drain(SETTLE)
     assert judged, folder.traced()
@@ -547,7 +542,7 @@ def test_startplan_a_folder_that_repeats_his_executable_asks_nothing(tmp_path):
     (folder.ws / "xwperc").write_text(line)
     with folder.session("t.c", SEED_C) as s:
         s.key(CTRL_G, "r", delay=1.0)
-        judged = _wait(lambda: "startplan judge debug/gdb" in folder.traced(), BOX_WAIT)
+        judged = _wait(s, lambda: "startplan judge debug/gdb" in folder.traced(), BOX_WAIT)
         s._drain(SETTLE)
     assert judged, folder.traced()
     assert "startcmd ask" not in folder.traced(), folder.traced()
@@ -569,7 +564,7 @@ def test_startplan_a_folder_executable_other_than_his_still_asks(tmp_path):
     with folder.session("t.c", SEED_C) as s:
         _debug_box(s, "Command from ./xwperc")
         s.key(RUN_IT, delay=1.0)
-        judged = _wait(lambda: "startplan judge debug/gdb" in folder.traced(), BOX_WAIT)
+        judged = _wait(s, lambda: "startplan judge debug/gdb" in folder.traced(), BOX_WAIT)
         s.key(ESC, delay=0.8)
         s._drain(SETTLE)
     assert judged, folder.traced()
@@ -589,7 +584,7 @@ def test_startplan_folder_arguments_reach_gdb_only_after_the_box(tmp_path):
     with folder.session("t.c", SEED_C) as s:
         _debug_box(s, "Command from ./xwperc")
         s.key(ESC, delay=0.8)
-        ran = _wait(folder.ran.exists, 4)
+        ran = _wait(s, folder.ran.exists, 4)
     lines = _plan_lines(folder)
     assert "Then runs: r x ; %s" % folder.touch_line() in lines, lines
     assert "From ./xwperc: Arguments = x ; %s" % folder.touch_line() in lines, lines
@@ -608,8 +603,8 @@ def test_startplan_a_program_named_like_an_option_is_a_file_to_gdb(tmp_path):
     (folder.ws / "x.e").write_text("shell %s\n" % folder.touch_line())
     with folder.session("./-command=x.c", SEED_C) as s:
         s.key(CTRL_G, "r", delay=1.0)
-        built = _wait((folder.ws / "-command=x.e").exists, BOX_WAIT)
-        ran = _wait(folder.ran.exists, RAN_WAIT)
+        built = _wait(s, (folder.ws / "-command=x.e").exists, BOX_WAIT)
+        ran = _wait(s, folder.ran.exists, RAN_WAIT)
         screen = _screen(s)
     assert built, "the program was not built:\n" + screen
     assert not ran, "gdb read the program's name as an option and ran x.e:\n" + screen
@@ -642,11 +637,11 @@ def test_startplan_a_project_watch_with_a_line_break_is_never_sent(tmp_path):
     (folder.ws / "demo.prj").write_text(PROJECT_WATCH % folder.touch_line())
     with folder.session("main.c", SEED_WATCHED) as s:
         _open_project(s)
-        refused = _wait(lambda: "debug not sent: a watch with a line break" in folder.traced(),
+        refused = _wait(s, lambda: "debug not sent: a watch with a line break" in folder.traced(),
                         RAN_WAIT)
         screen = _screen(s)
         s.key(CTRL_G, "r", delay=1.0)
-        ran = _wait(folder.ran.exists, RAN_WAIT)
+        ran = _wait(s, folder.ran.exists, RAN_WAIT)
     assert refused, "the project's watch was taken:\n" + screen
     assert "not sent: a watch with a line break" in screen, screen
     assert not ran, "a project's watch reached gdb as a command"
@@ -704,7 +699,7 @@ def _run_it_after_box(folder, title):
     with folder.session("t.py", SEED_PY) as s:
         box = _debug_box(s, title)
         s.key(RUN_IT, delay=0.8)
-        ran = _wait(folder.ran.exists, RAN_WAIT)
+        ran = _wait(s, folder.ran.exists, RAN_WAIT)
     return _run_it_button(box), ran
 
 
@@ -758,7 +753,7 @@ def test_startplan_a_pdb_separator_in_a_file_name_is_never_sent(tmp_path):
     with folder.session("a;;!open('ran','w').close();#.py", SEED_PY) as s:
         s.key(CTRL_G, "b", delay=1.0)
         s.key(CTRL_G, "r", delay=1.0)
-        ran = _wait(folder.ran.exists, RAN_WAIT)
+        ran = _wait(s, folder.ran.exists, RAN_WAIT)
         screen = _screen(s)
     assert "debug not sent: a file name with ;; in it" in folder.traced(), folder.traced()
     assert not ran, "a ;; in a file name reached pdb as a command:\n" + screen

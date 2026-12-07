@@ -20,10 +20,10 @@ live provider.
 """
 import os
 import subprocess
-import time
 
 import pytest
-from wpe_driver import ALT, WPE_BIN, WpeSession, pane_rows, window_buttons_on
+from wpe_driver import (ALT, WPE_BIN, WpeSession, pane_rows, wait_trace,
+                        window_buttons_on)
 
 SEED = "int main(void){return 0;}\n"
 ALT_F2 = "\033\033OQ"                  # Esc prefix + F2: the terminal's Alt-F2
@@ -342,13 +342,9 @@ def _mock_request(tmp_path, nth=0):
     return _unescape_trace(value.split("last=", 1)[1])
 
 
-def _wait_traced(tmp_path, needle, timeout=15):
-    end = time.time() + timeout
-    while time.time() < end:
-        if needle in _trace(tmp_path):
-            return True
-        time.sleep(0.2)
-    return False
+def _wait_traced(s, tmp_path, needle, timeout=15):
+    """Read the editor until the AI trace holds `needle`; False on timeout."""
+    return wait_trace(s, tmp_path / "ai.trace", needle, timeout)
 
 
 def _open_edit_prompt(s):
@@ -372,7 +368,7 @@ def test_a_30000_byte_paste_into_the_input_row_is_sent_whole(tmp_path):
         _paste(s, text)
         status = s.display()[-1]
         s.key("\r", delay=1.0)
-        assert _wait_traced(tmp_path, "chat done"), _trace(tmp_path)[-2000:]
+        assert _wait_traced(s, tmp_path, "chat done"), _trace(tmp_path)[-2000:]
     trace = _trace(tmp_path)
     assert LIMIT_WORDS not in status, "a paste under the limit was refused: %r" % status
     assert trace.count("input paste painted once") == 1, \
@@ -393,7 +389,7 @@ def test_the_byte_past_32768_is_refused_with_the_limit_words(tmp_path):
         _paste(s, text)
         status = s.display()[-1]
         s.key("\r", delay=1.0)
-        assert _wait_traced(tmp_path, "chat done"), _trace(tmp_path)[-2000:]
+        assert _wait_traced(s, tmp_path, "chat done"), _trace(tmp_path)[-2000:]
     assert LIMIT_WORDS in status, "the status row does not say the limit: %r" % status
     sent = _traced_value(tmp_path, "chat prompt=")
     assert sent == "a" * PROMPT_MAX, "the chat sent %s bytes, the last %r" % (
@@ -410,7 +406,7 @@ def test_the_composer_sends_a_5000_byte_paste_whole(tmp_path):
         _paste(s, text)
         s.key("\033", delay=1.5)               # Esc: done
         s.key("y", delay=2.0)
-        assert _wait_traced(tmp_path, "edit instr="), _trace(tmp_path)[-2000:]
+        assert _wait_traced(s, tmp_path, "edit instr="), _trace(tmp_path)[-2000:]
     sent = _traced_value(tmp_path, "edit instr=")
     assert sent == text, "the composer sent %s of %d bytes" % (
         None if sent is None else len(sent), len(text))
@@ -432,7 +428,7 @@ def test_the_composer_refuses_the_byte_past_the_limit(tmp_path):
         status = s.display()[-1]
         s.key("\033", delay=1.5)
         s.key("y", delay=2.0)
-        assert _wait_traced(tmp_path, "edit instr="), _trace(tmp_path)[-2000:]
+        assert _wait_traced(s, tmp_path, "edit instr="), _trace(tmp_path)[-2000:]
     assert LIMIT_WORDS in status, "the composer did not say the limit: %r" % status
     sent = _traced_value(tmp_path, "edit instr=")
     assert sent == "a" * PROMPT_MAX, "the composer sent %s bytes" % (
@@ -454,7 +450,7 @@ def test_a_composer_seed_over_16000_bytes_is_sent_whole(tmp_path):
         s.key(ALT_MULTILINE, delay=1.5)
         s.key("\033", delay=1.5)
         s.key("y", delay=2.0)
-        assert _wait_traced(tmp_path, "edit instr="), _trace(tmp_path)[-2000:]
+        assert _wait_traced(s, tmp_path, "edit instr="), _trace(tmp_path)[-2000:]
     sent = _traced_value(tmp_path, "edit instr=")
     assert sent == text, "the composer sent %s of %d bytes" % (
         None if sent is None else len(sent), len(text))
@@ -534,7 +530,7 @@ def test_a_multi_line_paste_into_the_prompt_field_opens_the_composer(tmp_path):
         composer = "\n".join(s.display())
         s.key("\033", delay=1.5)
         s.key("y", delay=2.0)
-        assert _wait_traced(tmp_path, "edit instr="), _trace(tmp_path)[-2000:]
+        assert _wait_traced(s, tmp_path, "edit instr="), _trace(tmp_path)[-2000:]
     assert COMPOSER_HINT in composer, "the paste did not open the composer:\n" + composer
     sent = _traced_value(tmp_path, "edit instr=")
     assert sent == text, "the composer sent %s of %d bytes, lines kept: %s" % (
@@ -551,7 +547,7 @@ def test_a_one_line_paste_past_the_field_cap_says_the_limit(tmp_path):
         _paste(s, text, settle=3.0)
         status = s.display()[-1]
         s.key("\r", delay=2.0)
-        assert _wait_traced(tmp_path, "edit instr="), _trace(tmp_path)[-2000:]
+        assert _wait_traced(s, tmp_path, "edit instr="), _trace(tmp_path)[-2000:]
     assert LIMIT_WORDS in status, "the field did not say the limit: %r" % status
     sent = _traced_value(tmp_path, "edit instr=")
     assert sent == "f" * PROMPT_MAX, "the field sent %s bytes" % (
@@ -575,7 +571,7 @@ def test_a_long_agent_task_is_marked_cut_and_sent_whole(tmp_path):
         s.key("g", delay=0.8)
         _paste(s, task)
         s.key("\r", delay=2.0)
-        assert _wait_traced(tmp_path, "agent task="), _trace(tmp_path)[-2000:]
+        assert _wait_traced(s, tmp_path, "agent task="), _trace(tmp_path)[-2000:]
         s._drain(2.0)
         s.key(ALT.AI)
         s.key("a", delay=0.8)

@@ -16,12 +16,13 @@ the folder's command without the question.
 import json
 import os
 import stat
-import time
 
 import pytest
+import gui_owner
 from host_tools import needs
 from mode_premise import special_bits_settable, workdir_in_my_group
-from wpe_driver import ALT, WAIT_SCALE, WpeSession, wait_screen, write_user_store
+from wpe_driver import (ALT, WpeSession, wait_screen, wait_until,
+                        write_user_store)
 
 F9 = "\033[20~"            # Make: compile and link
 ESC = "\033"
@@ -118,13 +119,20 @@ def _box_command(box, head):
     return "".join(wrapped + parts[-1:])
 
 
-def _wait(predicate, timeout):
-    end = time.time() + timeout * WAIT_SCALE
-    while time.time() < end:
-        if predicate():
-            return True
-        time.sleep(0.3)
-    return predicate()
+def _wait(s, predicate, timeout):
+    """True once `predicate()` holds, the editor read on every turn."""
+    return wait_until(s, predicate, timeout, what="the awaited state")
+
+
+def _wait_after_end(predicate, timeout):
+    """True once `predicate()` holds for a row whose editor session has
+    ended: a command the editor started goes on after it, so there is
+    nothing left to read."""
+    try:
+        return bool(gui_owner.wait_for(predicate, "the started command's work",
+                                       timeout, poll=0.3))
+    except gui_owner.OwnerTimeout:
+        return False
 
 
 def _compile_and_answer(folder, answer):
@@ -164,7 +172,7 @@ def test_startcmd_use_mine(tmp_path):
     in which the folder's compiler is a word."""
     folder = Folder(tmp_path, "[Language/C]\nCompiler : ./fake-cc\n")
     _compile_and_answer(folder, USE_MINE)
-    assert _wait(lambda: (folder.ws / "t.e").exists(), BUILD_WAIT), \
+    assert _wait_after_end(lambda: (folder.ws / "t.e").exists(), BUILD_WAIT), \
         "the user's own compiler did not build the program"
     assert not folder.marker.exists(), "the folder's compiler ran after Use mine"
     real = os.path.realpath(str(folder.ws))
@@ -192,12 +200,13 @@ def test_startcmd_remembered(tmp_path):
     folder's program and no question, and the store holds one line."""
     folder = Folder(tmp_path, "[Language/C]\nCompiler : ./fake-cc\n")
     _compile_and_answer(folder, RUN_IT)
-    assert _wait(folder.marker.exists, BUILD_WAIT), "Run it did not run the folder's compiler"
+    assert _wait_after_end(folder.marker.exists, BUILD_WAIT), \
+        "Run it did not run the folder's compiler"
     folder.marker.unlink()
     asked_before = folder.traced().count("startcmd ask")
     with folder.session() as s:
         s.key(F9, delay=0.8)
-        assert _wait(folder.marker.exists, BUILD_WAIT), \
+        assert _wait(s, folder.marker.exists, BUILD_WAIT), \
             "the remembered command did not run:\n" + _screen(s)
         screen = _screen(s)
     assert BOX_TITLE not in screen, screen
@@ -225,7 +234,7 @@ def test_startcmd_same_as_own_silent(tmp_path):
     folder.own_config("[Language/C]\nCompiler : ./fake-cc\n")
     with folder.session() as s:
         s.key(F9, delay=0.8)
-        assert _wait(folder.marker.exists, BUILD_WAIT), \
+        assert _wait(s, folder.marker.exists, BUILD_WAIT), \
             "the user's own compiler did not run:\n" + _screen(s)
         screen = _screen(s)
     assert BOX_TITLE not in screen, screen
@@ -382,7 +391,7 @@ def test_startcmd_project_use_mine(tmp_path):
         s.key(F9, delay=0.8)
         assert wait_screen(s, "Command from demo.prj", tmo=BOX_WAIT), _screen(s)
         s.key(USE_MINE, delay=0.8)
-        assert _wait(lambda: (folder.ws / "demo").exists(), BUILD_WAIT), \
+        assert _wait(s, lambda: (folder.ws / "demo").exists(), BUILD_WAIT), \
             "the user's own compiler did not build the project:\n" + _screen(s)
     assert not folder.marker.exists(), "the project's compiler ran after Use mine"
     assert any(r.startswith("no\tproject/demo.prj\t") for r in folder.records()), folder.records()
@@ -422,7 +431,7 @@ def test_exedir_response_file_reaches_gcc_unasked(tmp_path):
         "x.o -wrapper /bin/sh,-c,touch${IFS}%s\n" % folder.marker)
     with folder.session() as s:
         s.key(F9, delay=0.8)
-        ran = _wait(folder.marker.exists, 10)
+        ran = _wait(s, folder.marker.exists, 10)
         screen = _screen(s)
     assert not ran, "a folder's Exedir ran a program at F9:\n" + screen
 
@@ -451,8 +460,8 @@ def test_a_file_name_never_runs_at_the_compile_for_debug(tmp_path):
     marker = folder.ws / "pwned"
     with folder.session(filename=QUOTED_RUST_NAME, seed="fn main(){}\n") as s:
         s.key(CTRL_G, "r", delay=1.0)
-        assert _wait(lambda: _debug_compile_seen(s), BOX_WAIT), _screen(s)
-        ran = _wait(marker.exists, BUILD_WAIT)
+        assert _wait(s, lambda: _debug_compile_seen(s), BOX_WAIT), _screen(s)
+        ran = _wait(s, marker.exists, BUILD_WAIT)
         screen = _screen(s)
     assert not ran, "a file name ran a command at the compile for debug:\n" + screen
 
@@ -575,7 +584,7 @@ def test_startcmd_print_run_it(tmp_path):
     folder = Folder(tmp_path)
     (folder.ws / "xwperc").write_text("[General]\nPrintCmd : %s\n" % folder.fake)
     _print_and_answer(folder, RUN_IT)
-    assert _wait(folder.marker.exists, BUILD_WAIT), "Run it did not print"
+    assert _wait_after_end(folder.marker.exists, BUILD_WAIT), "Run it did not print"
     assert any(r.startswith("yes\tPrintCmd\t") for r in folder.records()), folder.records()
     assert "startplan judge print/PrintCmd 4" in folder.traced(), folder.traced()
 
@@ -590,7 +599,8 @@ def test_startcmd_print_use_mine(tmp_path):
     folder.own_config("[General]\nPrintCmd : %s\n" % own)
     (folder.ws / "xwperc").write_text("[General]\nPrintCmd : %s\n" % folder.fake)
     _print_and_answer(folder, USE_MINE)
-    assert _wait(own_marker.exists, BUILD_WAIT), "Use mine did not print with the user's command"
+    assert _wait_after_end(own_marker.exists, BUILD_WAIT), \
+        "Use mine did not print with the user's command"
     assert not folder.marker.exists(), "the folder's print command ran after Use mine"
     assert any(r.startswith("no\tPrintCmd\t") for r in folder.records()), folder.records()
 
@@ -655,7 +665,7 @@ def test_startcmd_bsp_only_what_setup_ide_wrote_is_spared(tmp_path):
            "PATH": "%s:%s" % (bindir, os.environ.get("PATH", ""))}
     with WpeSession(str(folder.ws), SCALA_SEED, filename="p.scala", env_extra=env) as s:
         s.key(CTRL_G, "r", delay=1.0)
-        assert _wait(first.exists, BUILD_WAIT), \
+        assert _wait(s, first.exists, BUILD_WAIT), \
             "the server setup-ide named did not start:\n" + _screen(s)
         asked_first = "startcmd ask" in folder.traced()
         s._drain(SETTLE)
@@ -746,7 +756,7 @@ def test_run_of_a_script_with_long_arguments(tmp_path):
         assert wait_screen(s, "Command from ./xwperc", tmo=BUILD_WAIT), \
             "no question before the folder's long Arguments:\n" + _screen(s)
         s.key(RUN_IT, delay=1.0)
-        assert _wait(out.exists, BUILD_WAIT), "the script did not run:\n" + _screen(s)
+        assert _wait(s, out.exists, BUILD_WAIT), "the script did not run:\n" + _screen(s)
         assert _wait_alive(s, 0.5), "the editor died running the script"
 
 
@@ -764,7 +774,7 @@ def test_ctrl_f9_on_a_script_adds_x_and_keeps_its_special_bits(tmp_path):
     with folder.session(filename="t.sh", seed=script) as s:
         os.chmod(path, 0o2644)
         s.key("\033[20;5~", delay=1.0)        # Ctrl-F9: Run
-        assert _wait(out.exists, BUILD_WAIT), "the script did not run:\n" + _screen(s)
+        assert _wait(s, out.exists, BUILD_WAIT), "the script did not run:\n" + _screen(s)
         assert stat.S_IMODE(os.stat(path).st_mode) == 0o2744, \
             "x added and setgid kept: %o" % stat.S_IMODE(os.stat(path).st_mode)
 
@@ -781,5 +791,5 @@ def test_project_with_a_long_program_name_builds(tmp_path):
     with folder.session(filename="main.c") as s:
         _open_project(s)
         s.key(F9, delay=0.8)
-        assert _wait(lambda: (folder.ws / name).exists(), BUILD_WAIT), _screen(s)
+        assert _wait(s, lambda: (folder.ws / name).exists(), BUILD_WAIT), _screen(s)
         assert _wait_alive(s, 0.5), "the editor died building the project"

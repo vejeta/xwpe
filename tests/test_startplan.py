@@ -17,7 +17,7 @@ import os
 import time
 
 import pytest
-from wpe_driver import ALT, WAIT_SCALE, WpeSession, wait_screen
+from wpe_driver import ALT, WpeSession, wait_screen, wait_until
 from host_tools import needs
 
 F9 = "\033[20~"            # Make: compile and link
@@ -80,13 +80,9 @@ def _screen(s):
     return "\n".join(s.display())
 
 
-def _wait(predicate, timeout):
-    end = time.time() + timeout * WAIT_SCALE
-    while time.time() < end:
-        if predicate():
-            return True
-        time.sleep(0.3)
-    return predicate()
+def _wait(s, predicate, timeout):
+    """True once `predicate()` holds, the editor read on every turn."""
+    return wait_until(s, predicate, timeout, what="the awaited state")
 
 
 def _open_project(s):
@@ -223,10 +219,10 @@ def test_startplan_project_outside_the_start_folder_is_not_opened_and_says_why(t
     (other / "main.c").write_text(SEED)
     folder.xwperc("[Programming]\nProject : %s\n" % prj)
     with folder.session() as s:
-        shown = _wait(lambda: "was not opened" in _screen(s), BUILD_WAIT)
+        shown = _wait(s, lambda: "was not opened" in _screen(s), BUILD_WAIT)
         screen = _screen(s)
         s.key(F9, delay=0.8)
-        built = _wait(lambda: (other / "demo").exists(), BUILD_WAIT)
+        built = _wait(s, lambda: (other / "demo").exists(), BUILD_WAIT)
     assert shown, "the refusal was never said:\n" + screen
     assert "xwperc names the project" in screen, screen
     assert "outside this folder" in screen, screen
@@ -254,7 +250,7 @@ def test_startplan_project_build_asks_once(tmp_path):
         _open_project(s)
         box = _f9_box(s, "Command from p.prj")
         s.key(RUN_IT, delay=0.8)
-        built = _wait(lambda: (folder.ws / "demo").exists(), BUILD_WAIT * 2)
+        built = _wait(s, lambda: (folder.ws / "demo").exists(), BUILD_WAIT * 2)
     assert built, "Run it did not build the project"
     assert folder.traced().count("startcmd ask") == 1, folder.traced()
     assert "%d files from p.prj, all inside this folder" % (MANY + 1) in _plan_lines(folder), \
@@ -265,7 +261,7 @@ def test_startplan_project_build_asks_once(tmp_path):
     with folder.session(filename="main.c") as s:
         _open_project(s)
         s.key(F9, delay=0.8)
-        rebuilt = _wait(lambda: (folder.ws / "demo").exists(), BUILD_WAIT)
+        rebuilt = _wait(s, lambda: (folder.ws / "demo").exists(), BUILD_WAIT)
     assert rebuilt, "the second F9 did not build"
     assert folder.traced().count("startcmd ask") == 1, "the second F9 asked again"
     assert len(folder.records()) == 1, folder.records()
@@ -284,7 +280,7 @@ def test_startplan_1995_project_inside_its_folder_does_not_ask(tmp_path):
     with folder.session(filename="main.c") as s:
         _open_project(s)
         s.key(F9, delay=0.8)
-        built = _wait(lambda: (folder.ws / "obj" / "demo").exists(), BUILD_WAIT)
+        built = _wait(s, lambda: (folder.ws / "obj" / "demo").exists(), BUILD_WAIT)
         screen = _screen(s)
     assert built, "the project did not build:\n" + screen
     assert "startcmd ask" not in folder.traced(), folder.traced()
@@ -330,7 +326,7 @@ def test_startplan_dropped_remove_is_said(tmp_path):
     with folder.session() as s:
         _f9_box(s, "Command from ./xwperc")
         s.key(RUN_IT, delay=0.8)
-        built = _wait(lambda: (elsewhere / "t.e").exists(), BUILD_WAIT)
+        built = _wait(s, lambda: (elsewhere / "t.e").exists(), BUILD_WAIT)
         screen = _screen(s)
     assert built, "the build did not run after Run it:\n" + screen
     assert "not removed: %s (outside this folder)" % os.path.realpath(str(stale)) in folder.traced(), \
@@ -354,7 +350,7 @@ def test_startplan_users_own_exedir_outside_removes_as_before(tmp_path):
     folder.own_config("[Programming]\nExedir : %s\n" % elsewhere)
     with folder.session() as s:
         s.key(F9, delay=0.8)
-        built = _wait(lambda: (elsewhere / "t.e").exists(), BUILD_WAIT)
+        built = _wait(s, lambda: (elsewhere / "t.e").exists(), BUILD_WAIT)
         screen = _screen(s)
     assert built, "the build did not run:\n" + screen
     assert "startcmd ask" not in folder.traced(), folder.traced()
@@ -401,7 +397,7 @@ def test_startplan_project_in_home_builds_and_rebuilds_its_program(tmp_path):
     with _home_project(folder, "demo") as s:
         _open_project(s)
         s.key(F9, delay=0.8)
-        built = _wait(demo.exists, BUILD_WAIT)
+        built = _wait(s, demo.exists, BUILD_WAIT)
         screen = _screen(s)
     assert built, "the project did not build:\n" + screen
     assert os.access(str(demo), os.X_OK), "the link did not make a program"
@@ -414,7 +410,7 @@ def test_startplan_project_in_home_builds_and_rebuilds_its_program(tmp_path):
                         workdir=folder.home) as s:
         _open_project(s)
         s.key(F9, delay=0.8)
-        rebuilt = _wait(lambda: os.path.getmtime(str(demo)) > time.time() - OLD / 2, BUILD_WAIT)
+        rebuilt = _wait(s, lambda: os.path.getmtime(str(demo)) > time.time() - OLD / 2, BUILD_WAIT)
         screen = _screen(s)
     assert rebuilt, "the second F9 did not link again:\n" + screen
     assert "startcmd ask" not in folder.traced(), folder.traced()
@@ -486,7 +482,7 @@ def test_startplan_make_starts_from_its_plan(tmp_path):
     (folder.ws / "Makefile").write_text("all:\n\ttouch made\n")
     with folder.session() as s:
         s.key(ALT_A, delay=0.8)
-        made = _wait(lambda: (folder.ws / "made").exists(), BUILD_WAIT)
+        made = _wait(s, lambda: (folder.ws / "made").exists(), BUILD_WAIT)
     assert made, "make did not run"
     assert "startplan judge make/make" in folder.traced(), folder.traced()
     assert "child unplanned" not in folder.traced(), folder.traced()
@@ -504,7 +500,7 @@ def test_startplan_saved_config_in_folder_is_silent(tmp_path):
                   "[Language/C]\nCompiler : gcc\nCompilerOptions : -g\n")
     with folder.session() as s:
         s.key(F9, delay=0.8)
-        built = _wait(lambda: (folder.ws / "t.e").exists(), BUILD_WAIT)
+        built = _wait(s, lambda: (folder.ws / "t.e").exists(), BUILD_WAIT)
         screen = _screen(s)
     assert built, "the build did not run:\n" + screen
     assert "startcmd ask" not in folder.traced(), folder.traced()
