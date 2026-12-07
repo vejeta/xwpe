@@ -149,6 +149,30 @@ def _standin_exits_on_release(count, ready, bulk_done, fifo):
     _wait_forever()
 
 
+def _standin_hands_the_terminal_on(ready, fifo):
+    """An editor that leaves at once when asked to end, after it has handed
+    the terminal to a child that writes LAST_MARK only when the row releases
+    it through the named pipe and then leaves.  The child holds the pipe open
+    for reading and writing itself, so the row's release never waits for it.
+    ``ready`` is created once the handler is in place."""
+    release = os.open(fifo, os.O_RDWR)
+    if os.fork() == 0:
+        # The editor leading the session ends first: its terminal's hang-up
+        # (SIGHUP) and the end's SIGTERM must not take the child with it.
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        os.read(release, 1)
+        _write_all(1, LAST_MARK)
+        os._exit(0)
+
+    def on_term(signum, frame):
+        os._exit(0)
+    signal.signal(signal.SIGTERM, on_term)
+    with open(ready, "w", encoding="utf-8") as fh:
+        fh.write(READY_LINE + "\n")
+    _wait_forever()
+
+
 def _standin_ignores_term_after_writing(ready):
     """An editor that writes a line when asked to end and then keeps
     running, so that only SIGKILL ends it."""
@@ -339,6 +363,8 @@ def _run_standin(argv):
         _standin_dump_editor(argv[1])
     elif argv[:1] == ["--exits-on-release"] and len(argv) == 5:
         _standin_exits_on_release(int(argv[1]), *argv[2:])
+    elif argv[:1] == ["--hands-terminal-on"] and len(argv) == 3:
+        _standin_hands_the_terminal_on(*argv[1:])
     elif argv[:1] == ["--ignores-term"] and len(argv) == 2:
         _standin_ignores_term_after_writing(argv[1])
     elif argv == ["--zombie-maker"]:
@@ -366,6 +392,7 @@ def _run_standin(argv):
                      "| --writes-on-term BYTES READY | --zombie-maker "
                      "| --dump-editor FIFO | --ignores-term READY | --exits "
                      "| --exits-on-release BYTES READY BULK_DONE FIFO "
+                     "| --hands-terminal-on READY FIFO "
                      "| --crasher COMM "
                      "| --crasher-apart COMM GO | --orphan-maker SEEN GO "
                      "| --orphan-in-group COMM "
@@ -2222,6 +2249,60 @@ def test_a_final_read_with_no_grandchild_ends_with_the_stream_not_the_deadline(
     owned.end_collect()
     assert final_read and final_read[0] <= gui_owner.scaled(FINAL_READ_CLEAN_MAX_S), \
         "the final read took %s s with nothing holding the terminal" % final_read
+
+
+def release_when_the_last_read_waits(owned, fifo):
+    """Make a writer's bytes come only once the owner's last read waits for
+    the end of the stream.
+
+    The owner's _drain_source is wrapped: the first time it is called to
+    read until the end (to_end, the last pass of _drain_last), the writer is
+    released through the named pipe, then the real read runs.  The pass
+    before it, which only takes what is already there, releases nothing, so
+    the bytes are on their way from the writer only while the end-of-stream
+    pass is the one reading: a final read that stops when nothing is ready
+    misses them."""
+    real = owned._drain_source
+    state = {"released": False}
+
+    def drain_source(source, deadline, to_end=False):
+        if to_end and not state["released"]:
+            state["released"] = True
+            fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+            try:
+                os.write(fd, b"x")
+            finally:
+                os.close(fd)
+        return real(source, deadline, to_end)
+    owned._drain_source = drain_source
+
+
+# @scenario SC-harness-owner-82
+def test_bytes_still_in_flight_when_the_last_read_starts_are_read_to_the_end(
+        owner, tmp_path, request):
+    """The editor is gone, a child it left holds the terminal and writes only
+    once the final read waits for the end of the stream (see
+    release_when_the_last_read_waits): the bytes are in flight, not in the
+    terminal, when that read starts, and it still hands them to the driver.
+    A final read that stops at "nothing ready" never releases the child and
+    gets nothing."""
+    master, slave = _pty_for_a_session(request)
+    ready, fifo = tmp_path / "ready", tmp_path / "go"
+    os.mkfifo(str(fifo))
+    home = tmp_path / "home"
+    home.mkdir()
+    chunks = []
+    owned = gui_owner.Terminal.start(
+        owner, sys.executable,
+        ["-E", "-s", THIS, "--hands-terminal-on", str(ready), str(fifo)],
+        str(tmp_path), str(home), master, slave, label=request.node.nodeid,
+        request=request, on_output=chunks.append)
+    os.close(slave)
+    gui_owner.wait_for(ready.exists, "the stand-in to be ready to end", READY_S)
+    release_when_the_last_read_waits(owned, str(fifo))
+    owned.end()
+    assert b"".join(chunks) == LAST_MARK, \
+        "the final read got %r, not the bytes in flight" % b"".join(chunks)
 
 
 # @scenario SC-harness-owner-83

@@ -22,7 +22,9 @@
 #         and its result is read: wpe_fd_flush_one passes it to
 #         wpe_fd_writer_fail_on_loop(w, r) on a later statement,
 #         wpe_fd_write_flush to wpe_fd_writer_fail_at_call(w) and returns it
-#         (return r;).  Neither holds a (void) cast;
+#         (return r;).  Neither holds a (void) cast, reads the flush twice,
+#         or writes to r after the read (r = ..., r |= ..., r++, &r; also
+#         inside an if without braces);
 #     (b) wpe_fd_writer_free is called only by wpe_fd_writer_finish,
 #         wpe_fd_writer_forget, wpe_fd_write and wpe_fd_writer_lost_number;
 #         free( is called only by wpe_fd_writer_free, and memset( only by
@@ -464,6 +466,17 @@ function only_called_from(s, ln, fn, name, list, why) {
   return call_n
 }
 
+# 1 when the statement S writes the local r: an assignment (also a compound
+# one, or one inside an if without braces), an increment, or its address
+# taken.  A comparison (r == X, r <= X, r != X) is a read.
+function writes_result(s) {
+  if (s ~ /(^|[^A-Za-z0-9_.>])r ?(<<|>>|[-+*\/%&|^])?=([^=]|$)/) return 1
+  if (s ~ /(\+\+|--) ?r([^A-Za-z0-9_]|$)/) return 1
+  if (s ~ /(^|[^A-Za-z0-9_.>])r ?(\+\+|--)/) return 1
+  if (s ~ /(^|[(,=]) ?&r([^A-Za-z0-9_]|$)/) return 1
+  return 0
+}
+
 BEGIN { blank_incom = 0 }
 { code[FNR] = blank_c($0, 0); total = FNR }
 
@@ -491,8 +504,14 @@ END {
           note(ln, "wpe_fd_writer_flush is called from " fn ", not from wpe_fd_flush_one or wpe_fd_write_flush")
         else if (s !~ /^(int )?r = wpe_fd_writer_flush ?\( ?w ?\) ?;$/)
           note(ln, "the result of wpe_fd_writer_flush is not read as the whole statement r = wpe_fd_writer_flush(w);")
+        else if (flush_at)
+          note(ln, "the result of wpe_fd_writer_flush is read twice in " fn ": the first result is overwritten")
         else flush_at = k
       }
+      # A write to the result after it was read (r = ..., r += ..., r++, &r)
+      # gives the failure paths a value the flush did not return.
+      if (among(fn, "wpe_fd_flush_one wpe_fd_write_flush") && k != flush_at && writes_result(s))
+        note(ln, "the result r of wpe_fd_writer_flush is written to in " fn ": a flush result is read, never overwritten")
       if (among(fn, "wpe_fd_flush_one wpe_fd_write_flush") && s ~ /\( ?void ?\)/)
         note(ln, "a (void) cast in " fn ": a failed queue must not be dropped unread")
       if (s ~ /wpe_fd_writer_fail_on_loop ?\( ?w ?, ?r ?\)/ && flush_at && k > flush_at) fail_loop_at = k
@@ -1352,6 +1371,12 @@ selftest_c6() {
   canary flush-from-another-function tell_loop ' r = wpe_fd_writer_flush(w);' "called from wpe_fd_tell_failures"
   canary flush-named-bare one_after ' int (*f)(wpe_fd_writer *) = wpe_fd_writer_flush;' "named without a call"
   canary flush-result-never-failed one_fail '' "never passes the result to wpe_fd_writer_fail_on_loop"
+  canary result-overwritten one_after ' if (r == WPE_FD_WRITE_CLOSED) r = WPE_FD_WRITE_QUEUED;' "is written to in wpe_fd_flush_one"
+  canary result-overwritten-plain one_after ' r = 0;' "is written to in wpe_fd_flush_one"
+  canary result-compound wflush_after ' r |= 1;' "is written to in wpe_fd_write_flush"
+  canary result-incremented wflush_after ' r++;' "is written to in wpe_fd_write_flush"
+  canary result-address-taken one_after ' wpe_fd_hide(&r);' "is written to in wpe_fd_flush_one"
+  canary result-read-twice one_after ' r = wpe_fd_writer_flush(w);' "is read twice in wpe_fd_flush_one"
   canary write-flush-void wflush_after ' (void)r;' "a (void) cast"
   canary write-flush-no-fail wflush_fail '' "never passes a failed queue to wpe_fd_writer_fail_at_call"
   canary write-flush-no-return wflush_fail '' "does not return the result"
