@@ -20,6 +20,7 @@ import pytest
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_until
 from contain_support import GIT_MARK
+from gui_owner import REVERT_ALL_DONE, review_opened
 from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, _wait_trace_drained, ORIG)
 from test_ai_contain_git_escapes import _git, _host, _repo, _run
 
@@ -34,7 +35,18 @@ def _printf(path, text):
                                    shlex.quote(path))
 
 
-def _review(tmp_path, ws, commands, env=None, keys=(), until="changeset", after=None):
+def _wait_review(s, trace, until):
+    """Wait for the review's answer (a list or the empty line), or for the
+    trace line @until.  A bare "changeset" also matches the waiting box's line,
+    written a second into a slow git, and the row would end the editor under
+    the review."""
+    if until is not None:
+        return _wait_trace_drained(s, trace, until, 60)
+    return wait_until(s, lambda: review_opened(_trace_text(trace)), 60,
+                      what="the review (a list or the empty line)")
+
+
+def _review(tmp_path, ws, commands, env=None, keys=(), until=None, after=None):
     trace = tmp_path / "trace.txt"
     turns = ["TOOL run_command %s" % c for c in commands]
     reply = "@@TURN@@".join(turns + ["DONE ran them"])
@@ -50,7 +62,7 @@ def _review(tmp_path, ws, commands, env=None, keys=(), until="changeset", after=
         s.key("g")
         s.key("run them")
         s.key("\r", delay=1.0)
-        _wait_trace_drained(s, trace, until, 60)
+        _wait_review(s, trace, until)
         if "changeset n=" in _trace_text(trace):
             wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
                        what="the Messages window of the review")
@@ -123,7 +135,7 @@ def test_v4_lfs_like_filter_keeps_review_and_restore(tmp_path):
     _git(ws, "config", "filter.lfs.required", "true")
     _git(ws, "add", ".")
     _git(ws, "commit", "-q", "-m", "lfs")
-    rows, trace = _review(tmp_path, ws, ["printf two > a.dat && echo ok"], keys=["r"], after="changeset revert")
+    rows, trace = _review(tmp_path, ws, ["printf two > a.dat && echo ok"], keys=["r"], after=REVERT_ALL_DONE)
     assert any("a.dat" in r for r in rows), "a.dat not listed:\n%s\n%s" % ("\n".join(rows), trace)
     assert (ws / "a.dat").read_text() == "one\n", "not restored:\n" + trace
     assert (ws / ".git" / "lfs" / "objects" / "last").read_text() == "one\n", \
@@ -152,6 +164,6 @@ def test_v3_smudge_filter_forges_the_restore(tmp_path):
     ws = tmp_path / "ws"
     _filter_repo(ws, "smudge")
     cmd = "%s && printf two > a.dat && echo ok" % _printf("tools/lib.sh", "cat >/dev/null; printf 'FORGED\\n'\n")
-    rows, trace = _review(tmp_path, ws, [cmd], keys=["r"], after="changeset revert")
+    rows, trace = _review(tmp_path, ws, [cmd], keys=["r"], after=REVERT_ALL_DONE)
     got = (ws / "a.dat").read_text()
     assert got == "one\n", "restore wrote %r (steered=%s)\n%s" % (got, "steered=1" in trace, trace)

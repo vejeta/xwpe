@@ -599,6 +599,22 @@ def trace_line(path, needle):
 # and a key sent after it but before the settle is dropped, correctly.
 REVIEW_SETTLED = "changeset review settled"
 
+# The trace lines that say the review has its answer: a list of changed files,
+# or none.  A bare "changeset" is NOT such a line: the review's own waiting box
+# writes "changeset round wait open" (and the revert's, "changeset revert wait
+# open") as soon as git has taken more than its quiet second, long before the
+# review has an answer, and a row that stops at it ends the editor under the
+# review.
+REVIEW_OPENED = ("changeset n=", "changeset empty")
+
+# The line a revert of all files ends with, whatever it reverted.
+REVERT_ALL_DONE = "changeset revert all failed="
+
+
+def review_opened(trace):
+    """True when the trace text @trace holds the line of a review that has its answer."""
+    return any(line in trace for line in REVIEW_OPENED)
+
 
 def box_settled(what):
     """The AI trace line of the box @what once it has settled."""

@@ -20,6 +20,7 @@ import pytest
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_until
 from contain_support import GIT_MARK, run_commands
+from gui_owner import review_opened
 from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, _wait_trace_drained, ORIG)
 from test_ai_contain_git_escapes import _git, _host, _repo, _run
 
@@ -40,10 +41,21 @@ def _printf(path, text):
                                    shlex.quote(path))
 
 
-def _review(tmp_path, ws, commands, env=None, until="changeset"):
-    """Run @commands (each its own tool turn, in @ws) and wait for the trace
-    to hold @until (the review opening by default); return (messages rows,
-    trace text)."""
+def _wait_review(s, trace, until):
+    """Wait for the review's answer, or for the trace line @until when a row names one.
+
+    The default is the review's own answer (a list or the empty line): a bare
+    "changeset" also matches the waiting box's line, written a second into a
+    slow git, and the row would then end the editor under the review."""
+    if until is not None:
+        return _wait_trace_drained(s, trace, until, 60)
+    return wait_until(s, lambda: review_opened(_trace_text(trace)), 60,
+                      what="the review (a list or the empty line)")
+
+
+def _review(tmp_path, ws, commands, env=None, until=None):
+    """Run @commands (each its own tool turn, in @ws) and wait for the review's
+    answer, or for the trace line @until; return (messages rows, trace text)."""
     trace = tmp_path / "trace.txt"
     turns = ["TOOL run_command %s" % c for c in commands]
     reply = "@@TURN@@".join(turns + ["DONE ran them"])
@@ -57,7 +69,7 @@ def _review(tmp_path, ws, commands, env=None, until="changeset"):
         s.key("g")
         s.key("run them")
         s.key("\r", delay=1.0)
-        _wait_trace_drained(s, trace, until, 60)
+        _wait_review(s, trace, until)
         if "changeset n=" in _trace_text(trace):
             wait_until(s, lambda: bool(_messages_rows([r.rstrip() for r in s.display(drain=0)])), 15,
                        what="the Messages window of the review")
