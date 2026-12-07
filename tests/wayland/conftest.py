@@ -658,13 +658,26 @@ def xwpe(xserver, gui_owner, tmp_path, request):
             assert gate is not None, "callable XWPE_TEST_SOURCE requires XWPE_TEST_GATE"
             source = source(gate)
         source = gate.fill_markers(source, gate_lang) if gate_lang is not None else source
-        src.write_text(source)
+        owner_api.write_source(src, source)
     # XWPE_TEST_FILE: the name the program is edited under, for a language
     # whose debugger is chosen by it (P.java for jdb).
     name = param.pop("XWPE_TEST_FILE", None)
     if name is not None:
         src = tmp_path / name
-        src.write_text(source or "")
+        owner_api.write_source(src, source or "")
+    # XWPE_TEST_FILE_MODE: the permission bits of the program's file (a
+    # read-only window); XWPE_TEST_XWPERC: the options file the editor starts
+    # with; XWPE_TEST_UI_TRACE: the editor's own trace in the row's folder
+    # (session.ui_trace).  The edit-model twins use all three.
+    file_mode = param.pop("XWPE_TEST_FILE_MODE", None)
+    if file_mode is not None:
+        os.chmod(src, file_mode)
+    if "XWPE_TEST_XWPERC" in param:
+        owner_api.write_xwperc(tmp_path, param.pop("XWPE_TEST_XWPERC"))
+    ui_trace = None
+    if param.pop("XWPE_TEST_UI_TRACE", False):
+        ui_trace = str(tmp_path / "ui.trace")
+        param["XWPE_UI_TRACE"] = ui_trace
     # XWPE_TEST_ALSO: files of the user's, {name: text}, opened before the
     # program, so a row can name one after one of the editor's own windows.
     # They are window 1 up, and the program is on top of them.
@@ -726,6 +739,7 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     wait_frame_quiet(dump, floor=0.1)
     session = WaylandSession(owned.proc, owned.env, wid, dump, owned, door)
     session.srcfile = str(src)
+    session.ui_trace = ui_trace
     session.gate = gate
     session.pty_master = pty_master
     session.focus()

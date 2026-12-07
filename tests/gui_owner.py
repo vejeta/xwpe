@@ -3296,6 +3296,31 @@ def _unescape(text):
     return bytes(out)
 
 
+def write_source(path, source):
+    """Write the program a row starts the editor on: text as UTF-8, bytes
+    as they are (a Latin-1 file, a file with CR LF ends, a file with a byte
+    no text can hold), with no end-of-line translation either way.
+
+    What the row gains: the seed of a file class is what the editor reads
+    from disk, byte for byte."""
+    if isinstance(source, str):
+        source = source.encode("utf-8")
+    with open(path, "wb") as fh:
+        fh.write(source)
+
+
+def write_xwperc(home, text):
+    """Write @text as the options file the editor reads at start
+    ($HOME/.config/xwpe/xwperc).  The folder exists even for no text: an
+    editor with a configuration folder is an existing profile, and a new
+    profile is asked which keys it wants, which no row is there to answer."""
+    folder = os.path.join(str(home), ".config", "xwpe")
+    os.makedirs(folder, exist_ok=True)
+    if text is not None:
+        with open(os.path.join(folder, "xwperc"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+
 def _window_text(lines):
     """The text a window of the dump holds: each line, and its line break
     where the dump says it ends hard."""
@@ -3331,13 +3356,38 @@ class StateDump:
         self._seq = 0
         self._top = None
         self._windows = {}
+        # None: the whole dumps are not kept.  keep_whole() makes it a list
+        # that takes each finished dump as its lines (text, latin-1), for a
+        # reader that wants every field (tests/edit_model/gui_session.py).
+        self.whole = None
+        self._raw = None
+
+    def keep_whole(self):
+        """Keep every whole dump from now on in `whole`, oldest first; the
+        caller takes them out as it reads them."""
+        if self.whole is None:
+            self.whole = []
 
     def feed(self, data):
         """Take the bytes of the pipe: each whole dump updates the newest."""
         self.pending += data
         *lines, self.pending = self.pending.split(b"\n")
         for line in lines:
+            self._keep_line(line)
             self._record(line)
+
+    def _keep_line(self, line):
+        """Add @line to the dump being read when whole dumps are kept."""
+        if self.whole is None:
+            return
+        text = line.decode("latin-1")
+        if line.startswith(_DUMP_START):
+            self._raw = [text]
+        elif self._raw is not None:
+            self._raw.append(text)
+            if line.startswith(_DUMP_END):
+                self.whole.append(self._raw)
+                self._raw = None
 
     def _record(self, line):
         """One line of a dump."""

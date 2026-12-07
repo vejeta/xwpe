@@ -892,6 +892,69 @@
    "layer": "ncurses",
    "test": "tests/test_dump_key_count.py::test_a_builds_own_notice_between_two_keys_is_not_counted_as_one",
    "status": "new"
+  },
+  {
+   "id": "SC-edit-model-58",
+   "requirement": "A seeded walk of the model on the X11 editor lists its disagreements by class",
+   "layer": "x11",
+   "test": "tests/x11/test_edit_model.py::test_a_walk_on_a_row_lists_its_disagreements_by_class",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-59",
+   "requirement": "The same, on the native Wayland editor",
+   "layer": "wayland",
+   "test": "tests/wayland/test_edit_model.py::test_a_walk_on_a_row_lists_its_disagreements_by_class",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-60",
+   "requirement": "A step the X11 editor does not do as the model says and the terminal editor does is listed",
+   "layer": "x11",
+   "test": "tests/x11/test_edit_model.py::test_the_graphical_editor_disagrees_with_the_model_where_the_terminal_does",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-61",
+   "requirement": "The same, for the native Wayland editor",
+   "layer": "wayland",
+   "test": "tests/wayland/test_edit_model.py::test_the_graphical_editor_disagrees_with_the_model_where_the_terminal_does",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-62",
+   "requirement": "Every key the model can send is a key a user presses on the graphical editors' keyboard",
+   "layer": "ncurses",
+   "test": "tests/test_edit_model_gui_keys.py::test_every_key_the_model_can_send_has_a_keyboard_key",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-63",
+   "requirement": "Each approved golden pressed on the X11 editor gives the approved states and the model predicts each step from the editor's own state",
+   "layer": "x11",
+   "test": "tests/x11/test_edit_model.py::test_the_graphical_editor_replays_each_approved_golden_and_the_model_agrees",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-64",
+   "requirement": "The same, on the native Wayland editor",
+   "layer": "wayland",
+   "test": "tests/wayland/test_edit_model.py::test_the_graphical_editor_replays_each_approved_golden_and_the_model_agrees",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-65",
+   "requirement": "Uppercase letters typed one at a time on the X11 editor are each counted and shown with no help (known failure X11-KEY-STRANDED, strict)",
+   "layer": "x11",
+   "test": "tests/x11/test_edit_model.py::test_an_uppercase_letter_is_not_held_by_the_x11_editor",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-66",
+   "requirement": "The same, on the native Wayland editor, where no key is held",
+   "layer": "wayland",
+   "test": "tests/wayland/test_edit_model.py::test_an_uppercase_letter_is_not_held_by_the_x11_editor",
+   "status": "new"
   }
  ]
 }

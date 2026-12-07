@@ -37,6 +37,10 @@ from edit_model.oracle import (ESC, ChannelMiscount, ChannelTimeout,  # noqa: E4
 from edit_model.render import render_disk, screen_disagreements  # noqa: E402
 
 FILENAME = "t.c"
+# The terminal a session runs on unless the walk is given another (the
+# EditSession default), and where the editor reads its keys in the text.
+TERMINAL_SIZE = (80, 30)
+CTX_EDIT = "edit"
 DEFAULT_STEPS = 50
 # A row this long (116 bytes) is four bytes short of the default width of
 # 120, so the fifth character typed at its end wraps.
@@ -247,6 +251,23 @@ def status_disagreements(pred, status, previous):
     return []
 
 
+def screenless_disagreements(pred, ctx, says):
+    """What the editor's dump alone says of the box and the status row, for a
+    session with no text screen: whether a box is open after the action
+    (@ctx is where the editor reads its next key: anything but ``edit`` is a
+    box, a menu or a prefix) against the box the model predicts, and whether
+    the editor said a status line (@says of them) against the status the
+    model predicts.  The words are the screen's; the dump says only that a
+    box was opened and how many lines were said.  [(field, wanted, got)]."""
+    out = []
+    opened = ctx != CTX_EDIT
+    if (pred.box is not None) != opened:
+        out.append((model.F_BOX, pred.box, ctx))
+    if pred.status is not None and says == 0:
+        out.append((model.F_STATUS, pred.status, "no status line said"))
+    return out
+
+
 def model_free_checks(before, w, seed_stray=frozenset()):
     """What the editor's own dumps alone can say about one step, with no
     model: the cursor and the marks inside the text, and the soft rule that
@@ -276,8 +297,17 @@ class Walk:
     prelude that brings the session to the row's state."""
 
     def __init__(self, base, style, seed, n_steps=DEFAULT_STEPS, seed_text=SEED,
-                 binary=None, row=None, weights=None, coverage=None):
+                 binary=None, row=None, weights=None, coverage=None,
+                 session_factory=None, size=TERMINAL_SIZE):
         self.base = base
+        # (columns, rows) of the terminal; the twins' comparison gives the
+        # grid whose window is the graphical window's size
+        self.size = size
+        self.start_view = None
+        # None: the terminal (an EditSession on a pty in a folder of its
+        # own).  A function of the walk that returns an open session of the
+        # same interface: the graphical twins (gui_session.GuiEditSession).
+        self.session_factory = session_factory
         self.row = row
         self.style = row.style if row is not None else style
         self.seed = seed
@@ -327,10 +357,10 @@ class Walk:
     def run(self):
         rc = self.row.xwperc() if self.row is not None else keymap.xwperc_for(self.style)
         mode = self.row.file_mode if self.row is not None else None
-        wd = tempfile.mkdtemp(dir=self.base)
+        wd = None if self.session_factory else tempfile.mkdtemp(dir=self.base)
         try:
-            with EditSession(wd, self.seed_text, filename=self.filename, xwperc=rc,
-                             binary=self.binary, file_mode=mode) as s:
+            with self.open_session(wd, rc, mode) as s:
+                self.start_view = s.last.win.view
                 st = model.state_from_window(s.last.win, model.Options.from_xwperc(rc),
                                              clip=s.last.windows.get(0))
                 self.state = st
@@ -347,8 +377,23 @@ class Walk:
                         break
                     i += 1
         finally:
-            shutil.rmtree(wd, ignore_errors=True)
+            if wd is not None:
+                shutil.rmtree(wd, ignore_errors=True)
         return self
+
+    def open_session(self, wd, rc, mode):
+        """The session this walk runs on: the factory's, or a terminal's."""
+        if self.session_factory:
+            return self.session_factory(self)
+        cols, rows = self.size
+        return EditSession(wd, self.seed_text, filename=self.filename, xwperc=rc,
+                           binary=self.binary, file_mode=mode, cols=cols, rows=rows)
+
+    def is_file_window(self, w):
+        """Is @w the window of the file the row edits?  The editor names a
+        window as it was given the file (a terminal row gives the bare name,
+        a graphical row the path), so the file's own name decides."""
+        return w is not None and os.path.basename(w.name) == self.filename
 
     def check_row_start(self, s):
         """Read the levels the session really has now that the prelude is done
@@ -360,7 +405,8 @@ class Walk:
             self.start_mismatch = [("window", "the file's window", d.ctx)]
             return
         self.start_observed = option_row.observed_levels(d.win, d.windows.get(0), s.display())
-        self.start_mismatch = option_row.start_mismatches(self.row, self.start_observed)
+        self.start_mismatch = option_row.start_mismatches(
+            self.row, self.start_observed, getattr(s, "has_screen", True))
 
     def step(self, s, st, i, forced=None):
         name, arg = forced if forced is not None else self.drawer.next(st)
@@ -380,21 +426,27 @@ class Walk:
         for line in position_trace_lines(s.trace_since_last()):
             self.position_traces.append((i, name, line))
         box = None
+        screen = getattr(s, "has_screen", True)
         status = status_row(s.display())
-        if d.ctx != "edit" or d.win is None or d.win.name != self.filename:
+        opened_ctx, says = d.ctx, getattr(s, "says", 0)
+        if d.ctx != "edit" or not self.is_file_window(d.win):
             box = box_text(s.display())
             ctx = d.ctx
             d = self.back_to_text(s)
             if d is None:
                 self.lose(i, name, "ctx=%s after the action: %s" % (ctx, box), st, s)
                 return False
-        if pred.box != _box_named(box, pred.box):
+        if screen and pred.box != _box_named(box, pred.box):
             self.note(i, action, model.F_BOX, pred.box, box, st, pred, d.win)
         found = check_typed_bytes_kept(st, action, d.win)
-        found += compare(pred, d, s, action, i % SCREEN_EVERY == 0, self.filename)
+        found += compare(pred, d, s, action, screen and i % SCREEN_EVERY == 0,
+                         self.filename)
         found += model_free_checks(st, d.win, self.seed_stray)
-        found += status_disagreements(pred, status, self.prev_status)
-        self.prev_status = pred.status
+        if screen:
+            found += status_disagreements(pred, status, self.prev_status)
+            self.prev_status = pred.status
+        else:
+            found += screenless_disagreements(pred, opened_ctx, says)
         for field, mine, theirs in found:
             self.note(i, action, field, mine, theirs, st, pred, d.win)
         here = [x["field"] for x in self.disagreements if x["step"] == i]
@@ -422,7 +474,7 @@ class Walk:
         dump of that moment, or None."""
         for _ in range(LEAVE_ESC_MAX):
             d = s.send([ESC])
-            if d.ctx == "edit" and d.win is not None and d.win.name == self.filename:
+            if d.ctx == "edit" and self.is_file_window(d.win):
                 return d
         return None
 

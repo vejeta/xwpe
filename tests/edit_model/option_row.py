@@ -446,11 +446,20 @@ def trusted_text():
     return "; ".join("%s (%s)" % (f, what) for f, what in TRUSTED_LEVELS)
 
 
-def start_mismatches(row, observed):
+# The levels only the text screen shows (the end-of-text mark, the width of a
+# tab).  A session with no text screen (the graphical editor's) takes them on
+# the row's word, like TRUSTED_LEVELS.
+SCREEN_LEVELS = ("endmark", "tabn")
+
+
+def start_mismatches(row, observed, screen=True):
     """[(factor, wanted, observed)] where a started session did not get its
-    row's label."""
+    row's label.  @screen is False for a session with no text screen: the
+    levels only a screen shows (SCREEN_LEVELS) are not checked."""
     out = []
     for f, want in sorted(expected_levels(row).items()):
+        if not screen and f in SCREEN_LEVELS:
+            continue
         got = observed.get(f)
         if got != want:
             out.append((f, want, got))
