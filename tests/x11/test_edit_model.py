@@ -64,24 +64,7 @@ def _walk_on_the_display(xwpe, row, seed, steps):
     def open_session(w):
         sessions.append(gui_session.GuiEditSession(xwpe, row.filename))
         return sessions[0]
-    w = lockstep.Walk(None, None, seed, steps, row=row, session_factory=open_session).run()
-    # the keys the editor held until the session woke it (see
-    # GuiEditSession._press_and_wait)
-    w.nudged = sessions[0].nudged if sessions else []
-    return w
-
-
-def _incoherent_when_keys_were_held(held):
-    """End a row that needed the session's wake-up as the incoherence it is.
-
-    The editor held @held keys (a list of (key number, key)); the wake-up
-    hid it from the row's assertions, so the row ends here, after them, as an
-    expected failure that names the finding and counts the keys.  A strict
-    row (test_an_uppercase_letter_is_not_held_by_the_x11_editor) fails the
-    day the editor stops holding keys, and this call goes with the wake-up."""
-    if held:
-        pytest.xfail("incoherence: %s: the editor held %d key(s) until another event "
-                     "arrived: %s" % (gui_session.STRANDED_FINDING, len(held), held))
+    return lockstep.Walk(None, None, seed, steps, row=row, session_factory=open_session).run()
 
 
 # The uppercase letters the strict row types: the keys the editor holds, one
@@ -96,24 +79,12 @@ UPPERCASE_ROW = {"XWPE_KEYS": None, "XWPE_TEST_SOURCE": b"", "XWPE_TEST_FILE": "
 @pytest.mark.parametrize("xwpe", [UPPERCASE_ROW], indirect=True)
 def test_an_uppercase_letter_is_not_held_by_the_x11_editor(xwpe):
     """Typing uppercase letters one at a time, each is counted and shown by
-    the editor with no help.  On X11 today some are held until another event
-    arrives (X11-KEY-STRANDED): the row is an expected failure, strict in the
-    other direction, so a fixed editor fails it and the wake-up of the
-    session (GuiEditSession._press_and_wait) is removed.  On Wayland a held
-    key is the session's own timeout."""
+    the editor with no help: a key the editor holds until another event
+    arrives is a ChannelTimeout of the session, and fails the row."""
     ses = gui_session.GuiEditSession(xwpe, "t.txt")
     for key in UPPERCASE_KEYS:
         ses.send([key])
     assert ses.last.win.lines[0][1].decode() == UPPERCASE_KEYS
-    if ses.backend != gui_session.BACKEND_X11:
-        assert ses.nudged == []
-        return
-    if ses.nudged:
-        pytest.xfail("incoherence: %s: the editor held %d of %d uppercase letters"
-                     % (gui_session.STRANDED_FINDING, len(ses.nudged), len(UPPERCASE_KEYS)))
-    pytest.fail("the X11 editor held none of %d uppercase letters: %s is fixed, remove the "
-                "session's wake-up and this row's expectation"
-                % (len(UPPERCASE_KEYS), gui_session.STRANDED_FINDING))
 
 
 # @scenario SC-edit-model-58
@@ -128,7 +99,6 @@ def test_a_walk_on_a_row_lists_its_disagreements_by_class(xwpe, row, seed):
     for x in w.disagreements:
         assert x["cls"] in CLASSES, x
     assert w.steps_run >= 1
-    _incoherent_when_keys_were_held(w.nudged)
 
 
 def _signature(w):
@@ -162,7 +132,6 @@ def test_the_graphical_editor_disagrees_with_the_model_where_the_terminal_does(
     only_here = sorted(_signature(here) - _signature(there))
     assert only_here == [], ("%d disagreement(s) only on the display:\n%s"
                              % (len(only_here), _describe(here, only_here)))
-    _incoherent_when_keys_were_held(here.nudged)
 
 
 def _describe(w, signatures):
@@ -209,8 +178,7 @@ def test_the_graphical_editor_replays_each_approved_golden_and_the_model_agrees(
     out), and the model predicts each step from the graphical editor's own
     state, with no second model."""
     want = golden.read_trace(script.trace_path)
-    held = []
-    got = gui_session.replay_golden(xwpe, script, held)
+    got = gui_session.replay_golden(xwpe, script)
     assert len(got) == len(want), (len(got), len(want))
     for i, ((label, lines), (_l, approved)) in enumerate(zip(got, want)):
         assert (gui_session.without_display_fields(lines, script.filename)
@@ -218,7 +186,6 @@ def test_the_graphical_editor_replays_each_approved_golden_and_the_model_agrees(
             "step %d (%s) differs from the approved golden" % (i, label)
     rows = golden.model_against_trace(script, got)
     assert rows == [], rows
-    _incoherent_when_keys_were_held(held)
 
 
 def test_the_state_dump_pipe_keeps_whole_dumps_for_the_reader():

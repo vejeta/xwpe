@@ -1085,10 +1085,15 @@ editor then ends as it does on SIGHUP, so the user keeps the work.
   loss is a row of them. The one call inside which Xlib found the loss cannot
   be guarded by anyone, only its next step.
   The two waits that read events are the places that find out, so they are
-  exempt call by call and not as whole functions: `e_x_wait_for_event` (which
-  the drag uses) flushes and waits in the shared loop until an event is queued
-  (`XPending`) or the display is lost, and `e_x_getch`'s loop may hold two
-  `XPending`, one `XFlush` and one `XNextEvent`, each of them after the test
+  exempt call by call and not as whole functions: `e_x_wait_for_event` (the
+  one X11 wait, used by the key reader, a drag and a held button) flushes
+  first, looks at the queue, and sleeps in the shared loop only when nothing
+  that wakes the caller is queued, or until the display is lost. The flush
+  comes first because libX11's flush reads the socket into Xlib's own queue:
+  a key that arrived between a look and the flush would sit there while the
+  editor slept on an empty socket. No other X11 code may reach the fd wait
+  (`tests/check-x11-lost-owner.sh` names it). `e_x_getch`'s loop may hold two
+  `XPending` and one `XNextEvent`, each of them after the test
   that ends the wait, and nothing else. Once lost, `e_x_getch` asks
   `e_x_wait_if_lost`, which serves the editor's own `e_fd_key_wait` and
   touches no Xlib call (`wl_conn_dispatch` is the model), so nothing of its

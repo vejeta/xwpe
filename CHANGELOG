@@ -29,6 +29,12 @@ Bugs fixed in 1.6.x:
   the box is up is ignored and never arrives.  A question that follows the
   box drops the kept keys as it drops any type-ahead, and
   says so.  The same on the terminal, X11 and Wayland.
+* On X11 a typed key could appear only when the next key or event came: a
+  letter that reached the editor in the moment before it went to sleep stayed
+  in the queue of the X library while the editor waited on an empty socket
+  (about one capital letter in twenty with a fast sender).  The editor now
+  flushes its requests first and sleeps only when no event is waiting, in
+  one place that the key reader, a scrollbar drag and a held button share.
 * The editor now ends when it is asked to (SIGTERM, SIGHUP, the terminal
   going away) while a mouse button is held down.  A click on a scrollbar
   track, on a dialog, on a list or on a window frame used to wait for the

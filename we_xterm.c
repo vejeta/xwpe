@@ -2146,6 +2146,15 @@ static void e_x_flush_painted(void)
  XFlush(WpeXInfo.display);
 }
 
+/* e_x_wait_for_event: no bound but what the loop's timers give. */
+#define E_X_WAIT_NO_BOUND (-1)
+/* e_x_wait_for_event: which events end the wait.  A hold or a drag keeps
+   the keys and the close request for the key reader; the key reader itself
+   is woken by every event. */
+#define E_X_WAKE_ON_POINTER 0
+#define E_X_WAKE_ON_ANY_EVENT 1
+static void e_x_wait_for_event(int bound_ms, int wake_on);
+
 int e_x_getch()
 {
  XEvent report;
@@ -2195,9 +2204,8 @@ int e_x_getch()
    extern void e_d_place_cursor_in_messages(void);
    if (e_d_async_pending)
     e_d_place_cursor_in_messages();
-   XFlush(WpeXInfo.display);
    top_before = e_window_top_count();
-   e_fd_key_wait(keyboard_watched);
+   e_x_wait_for_event(E_X_WAIT_NO_BOUND, E_X_WAKE_ON_ANY_EVENT);
    /* A build that ended while the editor waited can put another window on
       top.  No physical key was consumed, so the wait says so with a code of
       its own and the key loop leaves; a resize that arrived at the same time
@@ -2844,18 +2852,42 @@ static Bool e_x_probe_wakes_a_hold(Display *dpy, XEvent *ev, XPointer arg)
  return False;
 }
 
-/* e_x_wait_for_event: no bound but what the loop's timers give. */
-#define E_X_WAIT_NO_BOUND (-1)
+/**
+ * e_x_probe_wakes_a_key_wait - Tell that any event is queued, and leave it
+ * queued.
+ *
+ * The test XCheckIfEvent runs on each queued event: it notes the first one
+ * in @arg and says False, so nothing is taken from the queue.  The key
+ * reader is woken by every event, a key above all.
+ */
+static Bool e_x_probe_wakes_a_key_wait(Display *dpy, XEvent *ev, XPointer arg)
+{
+ (void)dpy;
+ (void)ev;
+ *(int *)arg = 1;
+ return False;
+}
 
 /**
- * e_x_wait_for_event - Wait until an event that is not kept for the key
- * reader is queued, @bound_ms passes, or the server is gone.
+ * e_x_wait_for_event - Wait until an event that wakes the caller is queued,
+ * @bound_ms passes, or the server is gone.
  * @bound_ms: the longest wait, or E_X_WAIT_NO_BOUND.
+ * @wake_on: E_X_WAKE_ON_ANY_EVENT for the key reader, E_X_WAKE_ON_POINTER
+ * for a drag and a held button.
  *
- * Used by a drag and by a held button, which block for the next pointer
- * event.  Keys and close requests that wait in the queue do not end the wait:
- * they are kept for the editor's reader and the wait sleeps on the connection
- * until the pointer says something.  XNextEvent would wait inside Xlib, and
+ * What the user gets: a key typed or a pointer event sent reaches the editor
+ * at once, never when the next event comes.  The wait flushes first and looks
+ * at the queue after, because Xlib's flush reads the socket into Xlib's own
+ * queue: an event that arrived between a look and a flush would sit there
+ * while the editor slept on a socket with nothing left in it.  It sleeps in
+ * the loop only when no event that wakes the caller is queued after the
+ * flush.  It is the one X11 wait: the key reader, a drag and a held button
+ * go through it (tests/check-x11-lost-owner.sh).
+ *
+ * A drag and a held button block for the next pointer
+ * event.  Keys and close requests that wait in the queue do not end their
+ * wait: they are kept for the editor's reader and the wait sleeps on the
+ * connection until the pointer says something.  XNextEvent would wait inside Xlib, and
  * if the server dies there Xlib's handlers run and XNextEvent then crashes
  * once they return.  So the wait is the editor's own, in the shared loop
  * (which also serves the end request): flush, wait on the connection once,
@@ -2867,25 +2899,29 @@ static Bool e_x_probe_wakes_a_hold(Display *dpy, XEvent *ev, XPointer arg)
  * WpeXInfo.lost set, and the caller's end then runs with every request of
  * its own refused.
  */
-static void e_x_wait_for_event(int bound_ms)
+static void e_x_wait_for_event(int bound_ms, int wake_on)
 {
  int watched;
  int found = 0;
  XEvent ev;
+ Bool (*probe)(Display *, XEvent *, XPointer) = e_x_probe_wakes_a_hold;
 
  if (WpeXInfo.lost)
   return;
+ if (wake_on == E_X_WAKE_ON_ANY_EVENT)
+  probe = e_x_probe_wakes_a_key_wait;
  watched = (e_fd_watch(ConnectionNumber(WpeXInfo.display), POLLIN, NULL, NULL,
                        "the keyboard") == 0);
- /* XCheckIfEvent reads what the server has sent before it gives up, so a
-    motion still in the socket is found as well; the probe leaves every
-    event queued. */
- XCheckIfEvent(WpeXInfo.display, &ev, e_x_probe_wakes_a_hold,
-               (XPointer)&found);
- if (found)
-  return;
+ /* The flush comes first: Xlib's flush reads the socket into its queue, so
+    whatever it read is looked at by the probe below and not slept on. */
  XFlush(WpeXInfo.display);
  if (WpeXInfo.lost)
+  return;
+ /* XCheckIfEvent reads what the server has sent before it gives up, so an
+    event still in the socket is found as well; the probe leaves every
+    event queued. */
+ XCheckIfEvent(WpeXInfo.display, &ev, probe, (XPointer)&found);
+ if (found)
   return;
  e_fd_hold_wait(watched, bound_ms);
 }
@@ -2960,7 +2996,7 @@ static EHoldWake fk_x_hold_wait(int bound_ms)
 {
  if (!e_x_conn_usable("a held button"))
   return E_HOLD_WAKE_LOST;
- e_x_wait_for_event(bound_ms);
+ e_x_wait_for_event(bound_ms, E_X_WAKE_ON_POINTER);
  /* The wait above is the place that finds the loss out. */
  if (!e_x_conn_usable("a held button"))
   return E_HOLD_WAKE_LOST;
@@ -2986,7 +3022,7 @@ int fk_x_drag_next(int *px, int *py)
 
  if (!e_x_conn_usable("the drag's next event"))
   return(0);
- e_x_wait_for_event(E_X_WAIT_NO_BOUND);
+ e_x_wait_for_event(E_X_WAIT_NO_BOUND, E_X_WAKE_ON_POINTER);
  /* The wait above is the place that finds the loss out, and XNextEvent that
     reads from a connection that broke ends in a crash once Xlib's exit
     handler has returned: the owner is asked again, so the drag ends and says

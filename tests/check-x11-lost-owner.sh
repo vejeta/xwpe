@@ -479,6 +479,51 @@ judge() {
       }
       return at
     }
+    # call_place(fn, id) - the first place (line:column) fn calls id, or "".
+    function call_place(fn, id,   n, i, a, p, at) {
+      at = ""
+      n = split(allpos[fn], a, "\034")
+      for (i = 1; i <= n; i++) {
+        if (a[i] == "") continue
+        p = index(a[i], "=")
+        if (substr(a[i], 1, p - 1) != id) continue
+        if (at == "" || pos_after(at, substr(a[i], p + 1))) at = substr(a[i], p + 1)
+      }
+      return at
+    }
+    # is_fd_wait(id) - is id a sleep in the editor loop on its descriptors?
+    function is_fd_wait(id) {
+      return id == "e_fd_key_wait" || id == "e_fd_hold_wait" ||
+             id == "wpe_fd_poll" || id == "wpe_fd_poll_held"
+    }
+    # check_fd_wait(fn) - fn may reach the fd wait only as the one X11 wait
+    # does, and the one wait flushes before it looks and looks before it
+    # sleeps.
+    function check_fd_wait(fn,   n, i, a, p, id, fl, ck, sl, lt) {
+      n = split(allpos[fn], a, "\034")
+      for (i = 1; i <= n; i++) {
+        if (a[i] == "") continue
+        p = index(a[i], "=")
+        id = substr(a[i], 1, p - 1)
+        if (!is_fd_wait(id)) continue
+        if (fn == "e_x_wait_for_event" && id == "e_fd_hold_wait") continue
+        if (fn == "e_x_wait_if_lost" && id == "e_fd_key_wait") {
+          # only after the loss test: before it the key reader would sleep
+          # while the server is there, with an event in the Xlib queue
+          lt = call_place(fn, "e_x_conn_step_usable")
+          if (lt == "" || !pos_after(substr(a[i], p + 1), lt))
+            print "e_x_wait_if_lost sleeps in e_fd_key_wait before it asks e_x_conn_step_usable: " fn
+          continue
+        }
+        print "X11 code reaches the fd wait " id " other than through e_x_wait_for_event: " fn
+      }
+      if (fn != "e_x_wait_for_event") return
+      fl = call_place(fn, "XFlush")
+      ck = call_place(fn, "XCheckIfEvent")
+      sl = call_place(fn, "e_fd_hold_wait")
+      if (fl == "" || ck == "" || sl == "" || pos_after(fl, ck) || pos_after(ck, sl))
+        print "owner e_x_wait_for_event must flush, then look at the queue, then sleep"
+    }
     # is_guarded(fn) - is the first if of fn the guard of the owner, with
     # nothing that can reach the server before it?
     function is_guarded(fn) {
@@ -604,7 +649,7 @@ judge() {
       owner_wire["e_x_io_error"] = ""
       owner_wire["e_x_io_exit"] = ""
       owner_wire["e_x_wait_for_event"] = "XCheckIfEvent:1 XFlush:1"
-      owner_wire["e_x_getch"] = "XPending:2 XFlush:1 XNextEvent:1"
+      owner_wire["e_x_getch"] = "XPending:2 XNextEvent:1"
       # The allow file: file|function|count|state|reason.
       while ((getline line < allowfile) > 0) {
         if (line ~ /^[ \t]*(#|$)/) continue
@@ -702,6 +747,12 @@ judge() {
                   " before the test that ends the wait, where its exemption does not reach"
         }
       }
+      # The one X11 wait: only e_x_wait_for_event sleeps in the fd loop on the
+      # connection of the display, and only after it flushed, so the key reader, a
+      # drag and a held button cannot sleep with an event in the Xlib queue.
+      # The lost-connection path of the key reader (e_x_wait_if_lost) makes no
+      # Xlib call and is the one other caller.
+      for (f in allpos) check_fd_wait(f)
       for (f in defined) if (is_guarded(f)) guardedf[f] = 1
       # A guard with something that can send before it guards nothing, whether
       # or not the function has a wire call of its own.
@@ -938,35 +989,65 @@ void other(void) { plain_helper(); }' none || blind=1
   # calls are counted, and each of them sits after the test that ends the
   # wait, so a call added before that test is an offence too
   canary owner-ok '' \
-    'void e_x_wait_for_event(int b) { if (WpeXInfo.lost) return; XCheckIfEvent(d, &r, p, a); if (found) return; XFlush(d); if (WpeXInfo.lost) return; wait(b); }' \
+    'void e_x_wait_for_event(int b) { if (WpeXInfo.lost) return; XFlush(d); if (WpeXInfo.lost) return; XCheckIfEvent(d, &r, p, a); if (found) return; e_fd_hold_wait(w, b); }' \
     none || blind=1
   canary owner-extra '' \
-    'void e_x_wait_for_event(int b) { if (WpeXInfo.lost) return; XCheckIfEvent(d, &r, p, a); if (found) return; XFlush(d); if (WpeXInfo.lost) return; wait(b); XBell(d, 0); }' \
+    'void e_x_wait_for_event(int b) { if (WpeXInfo.lost) return; XFlush(d); if (WpeXInfo.lost) return; XCheckIfEvent(d, &r, p, a); if (found) return; e_fd_hold_wait(w, b); XBell(d, 0); }' \
     'owner e_x_wait_for_event holds XBell' || blind=1
   canary owner-no-lost-test '' \
-    'void e_x_wait_for_event(int b) { XCheckIfEvent(d, &r, p, a); if (found) return; XFlush(d); wait(b); }' \
+    'void e_x_wait_for_event(int b) { XFlush(d); XCheckIfEvent(d, &r, p, a); if (found) return; e_fd_hold_wait(w, b); }' \
     'nothing in it asks the owner of the connection' || blind=1
   canary owner-count '' \
-    'void e_x_wait_for_event(int b) { if (WpeXInfo.lost) return; XCheckIfEvent(d, &r, p, a); if (found) return; XFlush(d); XFlush(d); wait(b); }' \
+    'void e_x_wait_for_event(int b) { if (WpeXInfo.lost) return; XFlush(d); XFlush(d); if (WpeXInfo.lost) return; XCheckIfEvent(d, &r, p, a); if (found) return; e_fd_hold_wait(w, b); }' \
     'owner e_x_wait_for_event holds 2 XFlush calls' || blind=1
+  # the one wait flushes first: a look at the queue before the flush is the
+  # defect (Xlib's flush reads the socket into the queue the wait then sleeps
+  # beside), and so is a flush with no look after it
+  canary owner-look-before-flush '' \
+    'void e_x_wait_for_event(int b) { if (WpeXInfo.lost) return; XCheckIfEvent(d, &r, p, a); if (found) return; XFlush(d); if (WpeXInfo.lost) return; e_fd_hold_wait(w, b); }' \
+    'must flush, then look at the queue, then sleep' || blind=1
+  canary owner-flush-after-sleep '' \
+    'void e_x_wait_for_event(int b) { if (WpeXInfo.lost) return; XCheckIfEvent(d, &r, p, a); if (found) return; e_fd_hold_wait(w, b); XFlush(d); }' \
+    'must flush, then look at the queue, then sleep' || blind=1
+  # no other X11 code sleeps in the fd loop: the key reader, a drag and a hold
+  # go through the one wait
+  canary fd-wait-key-reader '' \
+    'int e_x_getch(void) { if (e_x_wait_once_lost(0)) return 0; while (1) { if (!XPending(d)) { e_fd_key_wait(w); } if (!XPending(d)) continue; XNextEvent(d, &r); } }
+int e_x_wait_once_lost(int w) { if (e_x_conn_step_usable()) return 0; wait(); return 1; }' \
+    'reaches the fd wait e_fd_key_wait other than through e_x_wait_for_event: e_x_getch' || blind=1
+  canary lost-wait-ok '' \
+    'static int e_x_wait_if_lost(int k) { if (e_x_conn_step_usable()) return 0; e_fd_key_wait(k); return 1; }' \
+    none || blind=1
+  canary lost-wait-before-test '' \
+    'static int e_x_wait_if_lost(int k) { e_fd_key_wait(k); if (e_x_conn_step_usable()) return 0; return 1; }' \
+    'e_x_wait_if_lost sleeps in e_fd_key_wait before it asks e_x_conn_step_usable' || blind=1
+  canary lost-wait-no-test '' \
+    'static int e_x_wait_if_lost(int k) { e_fd_key_wait(k); return 1; }' \
+    'e_x_wait_if_lost sleeps in e_fd_key_wait before it asks e_x_conn_step_usable' || blind=1
+  canary fd-wait-hold '' \
+    'static void e_x_hold_nap(int b) { e_fd_hold_wait(w, b); }' \
+    'reaches the fd wait e_fd_hold_wait other than through e_x_wait_for_event: e_x_hold_nap' || blind=1
+  canary fd-wait-poll '' \
+    'static void e_x_nap(void) { wpe_fd_poll(-1); }' \
+    'reaches the fd wait wpe_fd_poll other than through e_x_wait_for_event: e_x_nap' || blind=1
   # the key reader asks the silent predicate through a helper of its own, so
   # the test that ends the wait is found through the call graph
   canary getch-ok '' \
-    'int e_x_getch(void) { if (e_x_wait_once_lost(0)) return 0; while (1) { if (!XPending(d)) { XFlush(d); wait(); } if (!XPending(d)) continue; XNextEvent(d, &r); } }
+    'int e_x_getch(void) { if (e_x_wait_once_lost(0)) return 0; while (1) { if (!XPending(d)) { e_x_wait_for_event(-1, 1); } if (!XPending(d)) continue; XNextEvent(d, &r); } }
 int e_x_wait_once_lost(int w) { if (e_x_conn_step_usable()) return 0; wait(); return 1; }' \
     none || blind=1
   canary getch-extra '' \
-    'int e_x_getch(void) { if (e_x_wait_once_lost(0)) return 0; while (1) { if (!XPending(d)) { XFlush(d); wait(); } if (!XPending(d)) continue; XNextEvent(d, &r); XQueryPointer(d, w); } }
+    'int e_x_getch(void) { if (e_x_wait_once_lost(0)) return 0; while (1) { if (!XPending(d)) { e_x_wait_for_event(-1, 1); } if (!XPending(d)) continue; XNextEvent(d, &r); XQueryPointer(d, w); } }
 int e_x_wait_once_lost(int w) { if (e_x_conn_step_usable()) return 0; wait(); return 1; }' \
     'owner e_x_getch holds XQueryPointer' || blind=1
   canary getch-early-read '' \
-    'int e_x_getch(void) { XNextEvent(d, &r); if (e_x_wait_once_lost(0)) return 0; while (1) { if (!XPending(d)) { XFlush(d); wait(); } if (!XPending(d)) continue; } }
+    'int e_x_getch(void) { XNextEvent(d, &r); if (e_x_wait_once_lost(0)) return 0; while (1) { if (!XPending(d)) { e_x_wait_for_event(-1, 1); } if (!XPending(d)) continue; } }
 int e_x_wait_once_lost(int w) { if (e_x_conn_step_usable()) return 0; wait(); return 1; }' \
     'owner e_x_getch calls XNextEvent before the test' || blind=1
-  canary getch-extra-wait '' \
-    'int e_x_getch(void) { if (e_x_wait_once_lost(0)) return 0; while (1) { if (!XPending(d)) { XFlush(d); wait(); } if (!XPending(d)) { XFlush(d); wait(); } XNextEvent(d, &r); } }
+  canary getch-own-flush '' \
+    'int e_x_getch(void) { if (e_x_wait_once_lost(0)) return 0; while (1) { if (!XPending(d)) { XFlush(d); e_x_wait_for_event(-1, 1); } if (!XPending(d)) continue; XNextEvent(d, &r); } }
 int e_x_wait_once_lost(int w) { if (e_x_conn_step_usable()) return 0; wait(); return 1; }' \
-    'owner e_x_getch holds 2 XFlush calls' || blind=1
+    'owner e_x_getch holds 1 XFlush calls|owner e_x_getch holds XFlush' || blind=1
   # a wire call hidden in a macro is counted against the macro
   canary macro 'canary.c|e_print_xrect|2|below|via fk_show_cursor: the box segments' \
     '#define e_print_xrect(x, y, n) XSetForeground(d, g, c); XDrawLine(d, w, g, x, y, x, y);

@@ -2151,6 +2151,7 @@ EXTRA_DIST = \
   tests/test_key_burst.py \
   tests/x11/test_key_burst.py \
   tests/wayland/test_key_burst.py \
+  tests/x11/test_key_stranded.py \
   tests/wayland/test_edit_model.py \
   tests/x11/test_edit_model.py \
   tests/wayland/test_key_queue.py \

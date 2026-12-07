@@ -43,13 +43,6 @@ SS3_FINAL = {"P": "F1", "Q": "F2", "R": "F3", "S": "F4"}
 MOD_SHIFT, MOD_ALT, MOD_CTRL = 1, 2, 4
 CSI = re.compile(r"^\x1b\[(\d*)(?:;(\d+))?([A-Za-z~])$")
 SS3 = re.compile(r"^\x1bO([PQRS])$")
-# How long a key may stay uncounted before the session wakes the editor with
-# a key of no effect (see _press_and_wait), and the key it wakes it with.
-NUDGE_AFTER_S = 2.0
-NUDGE_KEY = "shift"
-BACKEND_X11 = "x11"
-# The finding every nudge is an instance of (FINDINGS-open.md).
-STRANDED_FINDING = "X11-KEY-STRANDED"
 # The terminal grid that gives the file's window the view a graphical window
 # has: the editor's window is two thirds of the rows (measured: 30 rows give
 # a view ending at row 20, 45 give 30, 24 give 16, 40 give 26) and as wide as
@@ -209,12 +202,10 @@ def without_display_fields(lines, filename):
     return out
 
 
-def replay_golden(session, script, held=None):
+def replay_golden(session, script):
     """Press a golden script's keys on the graphical editor: [(label, lines)]
     in the golden's own form, where ``lines`` are the W and L lines of the
-    file's window after each action (and before the first).  The keys the
-    X11 editor held (see GuiEditSession._press_and_wait) are added to the
-    list @held when one is given."""
+    file's window after each action (and before the first)."""
     from . import golden, keymap
     ses = GuiEditSession(session, script.filename)
     # the name the editor gives the window: as it was started with the file
@@ -224,8 +215,6 @@ def replay_golden(session, script, held=None):
         d = ses.send(keymap.keys_for(keymap.STYLE_OLD, name, arg))
         label = name if arg is None else "type %r" % arg
         steps.append((label, golden.window_lines(d, path)))
-    if held is not None:
-        held.extend(ses.nudged)
     return steps
 
 
@@ -248,7 +237,6 @@ class GuiEditSession:
         self.state.keep_whole()
         self.keys_sent = 0
         self.backend = getattr(session.owned, "backend", None)
-        self.nudged = []          # (key number, key) the editor held: see _press_and_wait
         self.says = 0             # status lines the editor said since send() began
         self.answers_ms = []
         self.trace_offset = 0
@@ -306,32 +294,11 @@ class GuiEditSession:
             self.session.key_now(value)
 
     def _press_and_wait(self, key, timeout):
-        """Press @key and wait for the dump that counts it.
-
-        X11-KEY-STRANDED (a product defect, FINDINGS-open.md): the X11 key
-        reader flushes after it has looked for events, and the flush can read
-        a key into Xlib's own queue; the editor then sleeps on a socket with
-        nothing left, holding the key until another event arrives.  About
-        one shifted letter in twenty.  The editor has the key and gives
-        nothing back: no dump, no change of its count.
-
-        So that the walk can go on, on X11 only, the session wakes the editor
-        with a press of the Shift key alone (read and ignored) and lists the
-        key in ``nudged``.  Every user of ``nudged`` ends its row as an
-        incoherence that names the finding (``X11-KEY-STRANDED``), and the
-        row of tests/x11/test_edit_model.py that types uppercase letters
-        without help is strict, so the day the editor is fixed that row
-        fails and this wake-up is removed.  On Wayland a held key is the
-        editor's own timeout and raises ChannelTimeout, like on a terminal."""
+        """Press @key and wait for the dump that counts it.  A key the editor
+        holds until another event arrives raises ChannelTimeout: nothing here
+        wakes the editor."""
         self._press(key)
         self.keys_sent += 1
-        try:
-            return self._wait_for(self.keys_sent, NUDGE_AFTER_S)
-        except ChannelTimeout:
-            if self.backend != BACKEND_X11:
-                raise
-            self.nudged.append((self.keys_sent, key))
-        self.session.key_now(NUDGE_KEY)
         return self._wait_for(self.keys_sent, timeout)
 
     def send(self, keys, timeout=ANSWER_TIMEOUT_S):

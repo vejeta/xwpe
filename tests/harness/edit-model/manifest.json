@@ -944,7 +944,7 @@
   },
   {
    "id": "SC-edit-model-65",
-   "requirement": "Uppercase letters typed one at a time on the X11 editor are each counted and shown with no help (known failure X11-KEY-STRANDED, strict)",
+   "requirement": "Uppercase letters typed one at a time on the X11 editor are each counted and shown by the editor with no other key or event to wake it",
    "layer": "x11",
    "test": "tests/x11/test_edit_model.py::test_an_uppercase_letter_is_not_held_by_the_x11_editor",
    "status": "new"
@@ -954,6 +954,13 @@
    "requirement": "The same, on the native Wayland editor, where no key is held",
    "layer": "wayland",
    "test": "tests/wayland/test_edit_model.py::test_an_uppercase_letter_is_not_held_by_the_x11_editor",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-67",
+   "requirement": "Each of 300 uppercase letters sent to the X11 editor one at a time is counted by the editor's state dump within a bound, with nothing to wake it",
+   "layer": "x11",
+   "test": "tests/x11/test_key_stranded.py::test_every_uppercase_letter_is_taken_within_a_bound",
    "status": "new"
   }
  ]
