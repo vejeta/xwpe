@@ -2277,7 +2277,7 @@ def release_when_the_last_read_waits(owned, fifo):
     owned._drain_source = drain_source
 
 
-# @scenario SC-harness-owner-82
+# @scenario SC-harness-owner-92
 def test_bytes_still_in_flight_when_the_last_read_starts_are_read_to_the_end(
         owner, tmp_path, request):
     """The editor is gone, a child it left holds the terminal and writes only

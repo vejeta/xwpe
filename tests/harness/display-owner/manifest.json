@@ -782,6 +782,13 @@
    "needs": ["pidfd"]
   },
   {
+   "id": "SC-harness-owner-92",
+   "requirement": "Bytes still in flight when the last read starts are read to the end",
+   "layer": "ncurses",
+   "test": "tests/test_gui_owner.py::test_bytes_still_in_flight_when_the_last_read_starts_are_read_to_the_end",
+   "status": "new"
+  },
+  {
    "id": "SC-harness-owner-83",
    "requirement": "A stand-in that died before the release does not hang the end",
    "layer": "ncurses",
