@@ -7,10 +7,9 @@ up, and checks xwpe stays alive, the box can still be dismissed, and the buffer
 is intact -- i.e. an async paint under the modal does not wedge or crash it.
 """
 import os
-import time
 import subprocess
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen
 
 ORIG = "#include <stdio.h>\n\nint main(void)\n{\n    return 0;\n}\n"
 NEW = "#include <stdio.h>\n\nint main(void)\n{\n    return 7;\n}\n"
@@ -34,11 +33,8 @@ def test_diff_overlay_survives_resize(tmp_path):
     with WpeSession(str(tmp_path), ORIG, env_extra=env, filename="t.c") as s:
         s.key(ALT.AI); s.key("e"); s._drain(0.5)
         s.key("bump return"); s.key("\r", delay=0.8)
-        end = time.time() + 15
-        while time.time() < end:
-            s._drain(0.5)
-            if "Proposed change" in "\n".join(s.display()):
-                break
+        assert wait_screen(s, "Proposed change", 15), \
+            "the review overlay never opened:\n" + "\n".join(s.display())
         assert s.proc.poll() is None, "xwpe died opening the overlay"
         # async repaint under the modal overlay
         s.resize(70, 20)
