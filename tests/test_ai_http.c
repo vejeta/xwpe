@@ -390,6 +390,22 @@ static void test_header_text_bounds(void)
  check(guard_intact(mem, HDR_ROOM), "H1: nothing written past the room (header)");
 }
 
+/* A connect reason means the server is gone only when the other end refused
+ * it: a descriptor that could not be made, a hang-up with no answer, or no
+ * reason at all says nothing about the server. */
+static void test_only_a_refused_connect_is_refused(void)
+{
+ char why[256];
+
+ snprintf(why, sizeof why, WPE_HTTP_UNREACHABLE_HEAD " h:1 (%s)", strerror(ECONNREFUSED));
+ check(wpe_http_reason_is_refused(why) == 1, "refused: a refused connect");
+ snprintf(why, sizeof why, WPE_HTTP_UNREACHABLE_HEAD " h:1 (%s)", strerror(EMFILE));
+ check(wpe_http_reason_is_refused(why) == 0, "refused: no descriptor left is not refused");
+ check(wpe_http_reason_is_refused("no answer from h:1: nothing came back") == 0,
+       "refused: a hang-up with no answer is not refused");
+ check(wpe_http_reason_is_refused(NULL) == 0, "refused: no reason is not refused");
+}
+
 int main(void)
 {
  char *line;
@@ -397,6 +413,7 @@ int main(void)
  int got;
 
  test_header_text_bounds();
+ test_only_a_refused_connect_is_refused();
 
  /* --- non-chunked NDJSON, pushed in two fragments (reassembly) --- */
  {
