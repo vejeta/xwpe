@@ -5891,14 +5891,16 @@ def _dismiss_the_end_box(w):
 
 def _runs_to_the_end_past(w, line, ended, timeout):
     """Wait for @ended; False as soon as the mark lands on @line instead."""
-    deadline = time.time() + timeout * WAIT_SCALE
-    while time.time() < deadline:
-        w._drain(POLL_S)
-        if _mark_line(w) == line:
-            return False
-        if ended():
-            return True
-    return False
+    landed = {"on_line": False}
+
+    def line_marked_or_ended():
+        landed["on_line"] = _mark_line(w) == line
+        return landed["on_line"] or ended()
+
+    over = wait_until(w, line_marked_or_ended, timeout,
+                      what="the run to end past line %d" % line,
+                      turn_s=POLL_S)
+    return over and not landed["on_line"]
 
 
 def _toggle_and_remove_in_a_session(w, first, second, ended, start_timeout):
@@ -8952,12 +8954,9 @@ GDB_HOT_LOOP_QUIET_S = 3          # a quiet window after each pass
 
 def _never_marked_at(w, line, seconds):
     """True when the current-line mark stays off @line for @seconds."""
-    deadline = time.time() + seconds * WAIT_SCALE
-    while time.time() < deadline:
-        w._drain(POLL_S)
-        if _mark_line(w) == line:
-            return False
-    return True
+    return not wait_until(w, lambda: _mark_line(w) == line, seconds,
+                          what="the mark to land on line %d" % line,
+                          turn_s=POLL_S)
 
 
 # @scenario SC-debug-07

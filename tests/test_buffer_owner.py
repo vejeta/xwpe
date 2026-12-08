@@ -19,7 +19,8 @@ import pytest
 
 from host_tools import require
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN, sweep_cuts, wait_box_keys
+from wpe_driver import (WpeSession, ALT, WPE_BIN, sweep_cuts, wait_box_keys,
+                        wait_until)
 from edit_model.oracle import EditSession
 import test_ai_edit_hook_contracts as hook_contracts
 import test_debugger_integration as dbg
@@ -132,10 +133,9 @@ def _accept_edit(s, tmp_path, instr="do it"):
     assert BOX in "\n".join(s.display()), "no review box:\n" + "\n".join(s.display())
     _page_review_open(s)
     s.key("y", delay=0.8)
-    end = time.time() + TURN_S
-    while time.time() < end and not _trace_has(tmp_path, "edit applied"):
-        s._drain(0.3)
-    assert _trace_has(tmp_path, "edit applied"), "the Edit was not applied"
+    applied = wait_until(s, lambda: _trace_has(tmp_path, "edit applied"),
+                         TURN_S, what="the Edit to be applied")
+    assert applied, "the Edit was not applied"
     s._drain(0.6)
 
 
@@ -1075,7 +1075,7 @@ def test_a_file_inserted_from_the_file_manager_is_one_undo_and_marks_the_window(
 RATE_WARNINGS = 3400
 RATE_SEED = "#warning w\n" * RATE_WARNINGS + "int main(void) { return 0; }\n"
 RATE_COLS = 120
-RATE_POLL_S = 0.02
+RATE_POLL_S = gui_owner.DEFAULT_POLL_S   # the finest look a wait takes
 F9 = "\033[20~"                                    # Make
 # Seconds from the key to the build's count line, the compiler's own run
 # included.  Six runs before the lines went through the buffer owner took
@@ -1093,11 +1093,13 @@ def test_messages_output_rate_is_unchanged(tmp_path):
         done = "%d warnings" % RATE_WARNINGS
         start = time.time()
         s.key(F9, delay=0.02)
-        while time.time() - start < RATE_BUDGET_S * 2:
-            s._drain(RATE_POLL_S)
-            if done in "\n".join(s.display(drain=0)):
-                break
+        arrived = wait_until(
+            s, lambda: done in "\n".join(s.display(drain=0)),
+            RATE_BUDGET_S * 2, what="the build's count line in Messages",
+            turn_s=RATE_POLL_S)
         took = time.time() - start
+        assert arrived, \
+            "the build's count line never reached Messages in %.0f s" % took
         print("messages rate: %d warnings in %.2f s" % (RATE_WARNINGS, took))
         assert done in "\n".join(s.display(drain=0.3)), \
             "the build's count line never reached Messages in %.0f s" % took
