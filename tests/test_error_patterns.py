@@ -14,11 +14,9 @@ sanitizer build.  On both builds each row also checks that the compiler's
 output reached Messages and what F9 counted, so a row cannot pass because
 the build never ran.
 """
-import time
-
 import pytest
 
-from wpe_driver import WpeSession, wait_deadline, wait_screen
+from wpe_driver import WpeSession, wait_screen, wait_until
 
 F9 = "\033[20~"
 BUILD_WAIT = 5.0
@@ -40,14 +38,15 @@ def wait_build_end(w, marker, tmo):
     """Wait until ``marker`` is on screen with a count line somewhere below
     it: the build that printed ``marker`` has ended.  A timeout, never a
     sleep, ends a build that does not."""
-    end = wait_deadline(tmo)
-    while time.time() < end:
-        w._drain(0.4)
+    def marker_has_a_count_below():
         rows = w.display(drain=0)
         for i, row in enumerate(rows):
             if marker in row and any(COUNT_WORD in r for r in rows[i + 1:]):
                 return True
-    return False
+        return False
+
+    return wait_until(w, marker_has_a_count_below, tmo,
+                      what="the build of %r to end" % marker)
 
 
 def run_f9_with_pattern(tmp_path, pattern_line, output=(COMPILER_ROW,),

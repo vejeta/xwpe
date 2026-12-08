@@ -9,15 +9,15 @@ Run: tests/.venv/bin/python -m pytest -v tests/test_crash_file.py
 """
 import os
 import signal
-import time
 
 import pytest
 
 pytest.importorskip("pyte")
 
-from wpe_driver import WpeSession, WAIT_SCALE  # noqa: E402
+from wpe_driver import WpeSession, wait_until  # noqa: E402
 
-EXIT_DEADLINE_S = 10 * WAIT_SCALE
+EXIT_DEADLINE_S = 10
+EXIT_TURN_S = 0.1    # how often the end of the editor is looked for
 VICTIM_TEXT = "keep me\n"
 
 
@@ -28,13 +28,9 @@ def _state_env(tmp_path):
 
 
 def _wait_for_exit(w, seconds):
-    deadline = time.time() + seconds
-    while time.time() < deadline:
-        code = w.proc.poll()
-        if code is not None:
-            return code
-        w._drain(0.1)
-    return None
+    ended = wait_until(w, lambda: w.proc.poll() is not None, seconds,
+                       what="the editor to end", turn_s=EXIT_TURN_S)
+    return w.proc.poll() if ended else None
 
 
 def _crash(w):

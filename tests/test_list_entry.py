@@ -15,7 +15,7 @@ Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_list_entry.
 """
 import os
 
-from wpe_driver import WpeSession, ALT
+from wpe_driver import WpeSession, ALT, wait_until
 
 NO_ENTRY = "No entry in this list"
 
@@ -280,7 +280,7 @@ LEGACY_INSTALL = ("CMP=\tgcc\nEXENAME=\tp\nCMPSWTCH=\tgnu\n\nFILES=\tmain.c  \n"
                   "\n\ninstall:\n%s\t \n")
 INSTALL_ASKS = "Command from p.prj"
 ALT_INSTALL_RUN = "\033l"
-INSTALL_POLLS = 30
+INSTALL_WAIT_S = 15      # the build and the install question, on an idle host
 
 
 def _install_question(workdir, commands):
@@ -295,12 +295,14 @@ def _install_question(workdir, commands):
                     wait=2.0, env_extra=SANITIZER_ENV) as w:
         _open_project(w)
         w.key(ALT_INSTALL_RUN, delay=1.0)
-        for _ in range(INSTALL_POLLS):
-            w.key("", delay=0.5)
-            screen = _screen(w)
-            if INSTALL_ASKS in screen or "0 errors" in screen:
-                w.key("", delay=1.5)
-                break
+        def build_ended_or_asked():
+            shown = "\n".join(w.display(drain=0))
+            return INSTALL_ASKS in shown or "0 errors" in shown
+
+        build_ended = wait_until(w, build_ended_or_asked, INSTALL_WAIT_S,
+                                 what="the build to end")
+        assert build_ended, "the build never ended:\n" + _screen(w)
+        w.key("", delay=1.5)
         _assert_alive(w, "Alt-L")
         return _screen(w)
 

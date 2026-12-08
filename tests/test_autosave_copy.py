@@ -20,10 +20,11 @@ import pytest
 
 pytest.importorskip("pyte")
 
-from wpe_driver import WpeSession, WAIT_SCALE  # noqa: E402
+from wpe_driver import WpeSession, WAIT_SCALE, wait_until  # noqa: E402
 
 CTRL_W = "\x17"                    # Close the active window
-EXIT_DEADLINE_S = 10 * WAIT_SCALE  # the editor is gone this long after the signal
+EXIT_DEADLINE_S = 10               # the editor is gone this long after the signal
+EXIT_TURN_S = 0.1                  # how often the end of the editor is looked for
 AUTOSAVE_WAIT_S = 6 * WAIT_SCALE   # the longest an autosave is waited for
 WIDE = 150                        # wide enough for the whole status sentence
 PROGRAM = "#!/bin/sh\necho program\n"
@@ -71,13 +72,9 @@ def _says(text):
 
 def _wait_for_exit(w, seconds):
     """The exit code, or None when the editor is still running."""
-    deadline = time.time() + seconds
-    while time.time() < deadline:
-        code = w.proc.poll()
-        if code is not None:
-            return code
-        w._drain(0.1)
-    return None
+    ended = wait_until(w, lambda: w.proc.poll() is not None, seconds,
+                       what="the editor to end", turn_s=EXIT_TURN_S)
+    return w.proc.poll() if ended else None
 
 
 def _end_by_sigterm(w):
@@ -188,7 +185,8 @@ def test_an_earlier_sessions_esv_survives_quitting(tmp_path):
     esv = _an_earlier_sessions_esv(tmp_path)
     with WpeSession(str(tmp_path), "int x;\n") as w:
         w.key(ALT_X, delay=1.0)
-        _wait_for_exit(w, EXIT_DEADLINE_S)
+        code = _wait_for_exit(w, EXIT_DEADLINE_S)
+        assert code is not None, "wpe still running after Alt-X"
     assert esv.exists(), "quitting deleted a copy the window never wrote"
     assert esv.read_text() == OLD_SESSION_TEXT
 

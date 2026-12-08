@@ -30,7 +30,6 @@ and that choosing Dbx and Xdb starts "dbx -i" and "xdb -L" respectively.
 import os
 import re
 import sys
-import time
 
 import pytest
 
@@ -785,12 +784,8 @@ NOT_INTERRUPTED_S = 4      # longer than an interrupt and its stop take
 def _never_stopped(w, seconds):
     """True when no stop is marked for @seconds: the stub reports one only
     when it is interrupted."""
-    deadline = time.time() + seconds * WAIT_SCALE
-    while time.time() < deadline:
-        w._drain(0.2)
-        if _mark_line(w) is not None:
-            return False
-    return True
+    return not wait_until(w, lambda: _mark_line(w) is not None, seconds,
+                          what="a stop to be marked", turn_s=POLL_S)
 
 
 # @scenario SC-debug-07
