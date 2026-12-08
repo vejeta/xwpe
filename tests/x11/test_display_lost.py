@@ -35,8 +35,8 @@ test_x_server_end_ends_the_debugger_and_saves
 
 test_x_server_end_inside_a_scrollbar_drag_refuses_the_repaint
     The server ends while a scrollbar drag holds the screen, and the drag then
-    ends: from the editor's own trace, the pointer grab, both repaints, the
-    pointer poll and the display teardown are refused in that order.  Red
+    ends: from the editor's own trace, the pointer grab, both repaints and
+    the display teardown are refused in that order.  Red
     before the owner of the X11 connection: the drag's end let go of the
     pointer and repainted on a server that was gone.
 """
@@ -93,7 +93,6 @@ DRAG_LEFT_LINE = "modal leave"
 REFUSED_AFTER_LOSS = "after the loss"
 REFUSED_REFRESH = "refused the refresh after the loss"
 REFUSED_GRAB = "refused the pointer grab after the loss"
-REFUSED_POINTER = "refused the pointer state after the loss"
 REFUSED_TEARDOWN = "refused the display teardown after the loss"
 
 @pytest.fixture
@@ -371,16 +370,16 @@ def test_x_server_end_inside_a_scrollbar_drag_refuses_the_repaint(xserver, xwpe)
     ends, the drag's line is there and its leave is not, so the editor is
     inside the drag loop, which it leaves only for the button's release or the
     loss; no release is sent, so what ends the drag is the loss, and the leave
-    that then appears in the trace comes after it.  Four paths in three files
+    that then appears in the trace comes after it.  Three paths in three files
     then run against a display that is gone, and only an owner of the X11
-    connection refuses all four:
+    connection refuses all three (the key reader no longer asks the server
+    for the pointer: a press is reported once, from its own event):
 
     1. the drag's end (we_mouse.c): it lets go of the pointer and repaints, so
        "the pointer grab" and "the refresh" are refused before "modal leave";
     2. the key reader's entry (we_xterm.c e_x_getch): one more "the refresh"
        after "modal leave";
-    3. its pointer poll: "the pointer state";
-    4. the end itself (we_xterm.c e_x_display_end, reached from the exit
+    3. the end itself (we_xterm.c e_x_display_end, reached from the exit
        teardown): "the display teardown", the last refusal of the run.
 
     Without the owner these reach libXrender, and on an X stack that does not
@@ -411,10 +410,7 @@ def test_x_server_end_inside_a_scrollbar_drag_refuses_the_repaint(xserver, xwpe)
     second_paint = _at(left, REFUSED_REFRESH, leave + 1)
     assert second_paint is not None, \
         "the key reader still repainted after the drag gave the screen back: %r" % left[-3:]
-    pointer = _at(left, REFUSED_POINTER, second_paint + 1)
-    assert pointer is not None, \
-        "the key reader still asked the server for the pointer: %r" % left[-3:]
-    teardown = _at(left, REFUSED_TEARDOWN, pointer + 1)
+    teardown = _at(left, REFUSED_TEARDOWN, second_paint + 1)
     assert teardown is not None, \
         "the end still tore the display down on a server that is gone: %r" % left[-3:]
     refusals = [i for i, line in enumerate(left) if REFUSED_AFTER_LOSS in line]

@@ -296,6 +296,7 @@ selftest() {
   canary_source fk-mouse-value we_prog.c 'static int (*canary_c)(int *) = fk_mouse;'
   canary_source hold-wait-call we_prog.c 'static void canary_d(void) { fk_u_hold_wait(10); }'
   canary_source backend-call we_prog.c 'static void canary_e(int *g) { fk_x_mouse(g); }'
+  canary_source x11-level-read we_xterm.c 'static int canary_h(void) { return XQueryPointer(0, 0, 0, 0, 0, 0, 0, 0, 0); }'
   canary_source read-poll we_term.c 'static int canary_f(void) { return e_t_read_key(E_T_READ_POLL); }'
   # the object net: an object that builds the name with a macro
   mkdir -p "$WORK/canary/obj"

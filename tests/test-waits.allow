@@ -241,6 +241,7 @@ tests/x11/test_help_buffers.py WS=1
 tests/x11/test_help_paint.py WS=3
 tests/x11/test_hold_end.py WS=7
 tests/x11/test_hold_end_display.py WS=11
+tests/x11/test_hold_reentry.py WS=8
 tests/x11/test_keymap.py WS=5
 tests/x11/test_legacy_debuggers.py WS=5
 tests/x11/test_list_entry.py WS=4

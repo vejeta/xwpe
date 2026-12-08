@@ -37,7 +37,6 @@ call|we_xterm.c|e_x_repaint_desk|3
 backend|fk_x_mouse|we_xterm.c|(file)|1
 backend|fk_x_mouse|we_xterm.c|fk_x_mouse|1
 backend|fk_x_mouse|we_xterm.c|WpeDllInit|1
-backend|XQueryPointer|we_xterm.c|e_x_poll_buttons|1
 backend|XQueryPointer|we_xterm.c|fk_x_mouse|1
 backend|fk_w_mouse|we_wayland.c|fk_w_mouse|1
 backend|fk_w_mouse|we_wayland.c|WpeWaylandInit|1

@@ -172,8 +172,12 @@ assistant's reply) is shown once the button is up.  A key typed meanwhile is
 read after the hold, once; on a terminal any key, Esc included, ends the hold
 (it used to leave the editor spinning for good).  Under X11 another program's
 request for the selection is answered during the hold, and the window
-manager's close request is acted on after the release.  The reason is that a
-button held down is no reason to ignore the rest of the world.
+manager's close request is acted on after the release.  A click on the menu
+bar row, with a dropdown open or in the file manager and the lists, acts when
+the button is let go like every other click, and under X a press is reported
+once when it happens, where xwpe used to answer the same press at every turn
+while the button was down.  The reason is that a button held down is no
+reason to ignore the rest of the world.
 
 @item Ctrl-\ in a terminal and under X
 @cindex Ctrl-backslash
