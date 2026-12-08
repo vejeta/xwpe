@@ -1878,6 +1878,16 @@ The sampling temperature, a number from 0 to 2 (@samp{0.5}, @samp{.5} and
 @env{XWPE_AI_TEMPERATURE}.
 Unset, a chat uses 0.7 and an agent turn, an Edit and a completion use 0.2, so
 the same instruction gives the same edit.  Any other value is ignored.
+@item AIThink
+Whether an Ollama model that can think is asked to: @code{auto} (the default),
+@code{on} or @code{off}; also @env{XWPE_AI_THINK}.  With @code{auto} the model
+thinks for a chat and a Multi-file edit and does not for an agent turn, an Edit
+or a completion, where thinking first only makes each step slower.  @code{on}
+and @code{off} decide for every kind of request.  Whether a model can think is
+read once from the server (@samp{/api/show}, capability @samp{thinking}); a
+model that does not list it is never sent the field, whatever this key says.
+Any other value means @code{auto}.  Written to @file{xwperc} only when it is
+not @code{auto}.
 @item AIProjectInstructions
 Where the project instructions file (@file{.xwpe-ai.md}, else @file{AGENTS.md})
 is folded into the prompt: @code{agent} (the default: the Agent, the Multi-file

@@ -149,6 +149,15 @@ extern int   e_ai_max_output;
  * temperature, the one that suits the kind of request). */
 extern char *e_ai_keep_alive;
 extern char *e_ai_temperature;
+/* AIThink: whether a model that can think is asked to.  auto thinks for a chat
+ * and a multi-file plan and not for a tool turn, edit or completion (a tool
+ * turn that thinks first is slow and gains little); on and off force it.  A
+ * model that does not report the capability is never sent the field. */
+enum { WPE_AI_THINK_AUTO = 0, WPE_AI_THINK_ON = 1, WPE_AI_THINK_OFF = 2 };
+extern int   e_ai_think;
+/* The setting a name or an xwperc value stands for; anything unknown is auto. */
+int          wpe_ai_think_from_name(const char *name);
+const char  *wpe_ai_think_name(int think);
 int   wpe_ai_tokens_from_text(const char *text, int fallback);
 /* The window one request is sized for: the smaller of the model's own (known
  * once wpe_ai_profile_start answered) and AIContextTokens, or the default.
@@ -414,6 +423,7 @@ enum wpe_ai_cfg_key {
   WPE_AI_CFG_KEEP_ALIVE,      /* AIKeepAlive   <- XWPE_AI_KEEP_ALIVE   (string) */
   WPE_AI_CFG_TEMPERATURE,     /* AITemperature <- XWPE_AI_TEMPERATURE  (string) */
   WPE_AI_CFG_STALL_LIMIT,     /* AIStallLimit <- XWPE_AI_STALL_LIMIT (int)      */
+  WPE_AI_CFG_THINK,           /* AIThink <- XWPE_AI_THINK (int: WPE_AI_THINK_*) */
   WPE_AI_CFG_KEYS
 };
 /* The value Save Options writes for a key (int keys / string keys; a string
@@ -443,7 +453,8 @@ typedef struct { const char *role; const char *content; } wpe_ai_msg;
 /* What a request is for: it picks the sampling temperature (a chat may wander,
  * a tool turn or an edit must not) and the room the answer is given (an Edit
  * returns the whole file). */
-enum { WPE_AI_REQ_CHAT = 0, WPE_AI_REQ_TOOL, WPE_AI_REQ_EDIT, WPE_AI_REQ_COMPLETE };
+enum { WPE_AI_REQ_CHAT = 0, WPE_AI_REQ_TOOL, WPE_AI_REQ_EDIT, WPE_AI_REQ_COMPLETE,
+       WPE_AI_REQ_PLAN };
 typedef struct {
  const char       *model;      /* NULL/"" => use e_ai_model                    */
  const wpe_ai_msg *msgs;       /* conversation so far (system first, then turns)*/

@@ -11161,6 +11161,22 @@ static int ai_budget_make_room(ai_async_op *op)
  return 0;
 }
 
+/**
+ * ai_op_request_mode - What kind of request each turn of @op is.
+ * @op: the multi-turn task.
+ *
+ * A multi-file plan is laid out in prose first, so its turns are plan
+ * requests (a model that can think does, under AIThink auto); every other
+ * multi-turn task is a tool turn.
+ * Return: WPE_AI_REQ_PLAN or WPE_AI_REQ_TOOL.
+ */
+static int ai_op_request_mode(const ai_async_op *op)
+{
+ if (op->kind && !strcmp(op->kind, AI_KIND_PLAN))
+  return WPE_AI_REQ_PLAN;
+ return WPE_AI_REQ_TOOL;
+}
+
 static void ai_conv_next_turn(ai_async_op *op)
 {
  wpe_ai_msg *msgs;
@@ -11175,7 +11191,7 @@ static void ai_conv_next_turn(ai_async_op *op)
  if (!msgs) { ai_conv_finish(op); return; }
  for (i = 0; i < n; i++) { msgs[i].role = op->ml.role[i]; msgs[i].content = op->ml.content[i]; }
  req.model = op->model; req.msgs = msgs; req.nmsgs = n;
- req.mode = WPE_AI_REQ_TOOL;
+ req.mode = ai_op_request_mode(op);
  req.max_output = op->max_output;
  err[0] = '\0';
  if (!op->run_start)

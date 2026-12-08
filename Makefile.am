@@ -2534,6 +2534,7 @@ EXTRA_DIST = \
   tests/test_ai_agent_gaps.py \
   tests/test_ai_agent_local_cut.py \
   tests/test_ai_agent_local_options.py \
+  tests/test_ai_agent_local_think.py \
   tests/test_ai_agent_preview.py \
   tests/test_ai_agent_project_instructions.py \
   tests/test_ai_agent.py \

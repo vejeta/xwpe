@@ -100,6 +100,12 @@
   {"id": "SC-ai-runtime-43", "requirement": "Live Claude CLI chat and agent tool protocol work", "layer": "live", "test": "tests/test_ai_claudecli_live.py::test_ai_claudecli_agent_uses_tool_protocol", "status": "covered"},
   {"id": "SC-ai-runtime-44", "requirement": "OpenAI over TLS with a trusted certificate streams", "layer": "ncurses", "test": "tests/test_ai_tls.py::test_openai_over_tls_trusted_cert_streams", "status": "new", "needs": ["openssl"]},
   {"id": "SC-ai-runtime-44", "requirement": "OpenAI over TLS with a trusted certificate streams", "layer": "ncurses", "test": "tests/test_ai_tls.py::test_openai_over_tls_untrusted_cert_rejected", "status": "new", "needs": ["openssl"]},
-  {"id": "SC-ai-runtime-45", "requirement": "The task, the queue and the status", "layer": "ncurses", "test": "tests/test_ai_tool_children.py::test_a_tool_command_that_floods_its_output_does_not_hold_the_editor", "status": "new"}
+  {"id": "SC-ai-runtime-45", "requirement": "The task, the queue and the status", "layer": "ncurses", "test": "tests/test_ai_tool_children.py::test_a_tool_command_that_floods_its_output_does_not_hold_the_editor", "status": "new"},
+  {"id": "SC-ai-runtime-60", "requirement": "A model that can think is asked to by the kind of request", "layer": "ncurses", "test": "tests/test_ai_agent_local_think.py::test_auto_thinks_for_a_chat_and_not_for_a_tool_turn", "status": "new"},
+  {"id": "SC-ai-runtime-60", "requirement": "A model that can think is asked to by the kind of request", "layer": "ncurses", "test": "tests/test_ai_agent_local_think.py::test_auto_thinks_for_a_multi_file_plan", "status": "new"},
+  {"id": "SC-ai-runtime-61", "requirement": "A model that cannot think is never sent the field", "layer": "ncurses", "test": "tests/test_ai_agent_local_think.py::test_a_model_that_cannot_think_is_never_sent_the_field", "status": "new"},
+  {"id": "SC-ai-runtime-62", "requirement": "AIThink on and off decide for every request", "layer": "ncurses", "test": "tests/test_ai_agent_local_think.py::test_off_stops_a_model_that_thinks", "status": "new"},
+  {"id": "SC-ai-runtime-62", "requirement": "AIThink on and off decide for every request", "layer": "ncurses", "test": "tests/test_ai_agent_local_think.py::test_on_makes_a_tool_turn_think_too", "status": "new"},
+  {"id": "SC-ai-runtime-63", "requirement": "AIThink is read from xwperc and saved only when set", "layer": "ncurses", "test": "tests/test_ai_agent_local_think.py::test_the_key_is_read_from_xwperc_and_saved_back_only_when_set", "status": "new"}
  ]
 }

@@ -1217,6 +1217,7 @@ fixed setup:
 | `XWPE_AI_MAX_OUTPUT_TOKENS` | most tokens one chat or agent reply may run to (`AIMaxOutputTokens`, default 4096); an Edit or a completion gets what the window leaves |
 | `XWPE_AI_KEEP_ALIVE` | how long Ollama keeps the model loaded after the last request (`AIKeepAlive`, default `30m`; a duration like `5m` or `1h30m`, or seconds: `300`, `0` unloads, `-1` keeps; anything else means the default) |
 | `XWPE_AI_TEMPERATURE` | sampling temperature 0 to 2 (`AITemperature`; `.5` and `+0.5` are sent as `0.5`); unset: 0.7 for the chat, 0.2 for agent turns, Edit and completion |
+| `XWPE_AI_THINK` | whether an Ollama model that can think is asked to (`AIThink`: `auto` (default), `on` or `off`; auto thinks for a chat and a Multi-file edit, not for an agent turn, Edit or completion; a model that does not list the `thinking` capability is never sent the field) |
 | `XWPE_AI_TRACE=path` | append a diagnostic trace (prompt built, tool run, one `agent turn=` line per agent turn with the tokens the server counted and why it stopped, one `agent end` line per run, ...) |
 
 **An `xwperc` in the start folder.** The editor reads an `xwperc` it finds in
