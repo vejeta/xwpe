@@ -45,7 +45,7 @@ static int buffer_fault_skip = 0;
    (we_testseam.h), in the order of E_BUFFER_FAULT_*, NONE excluded: the
    table's id is the point minus one.  The names a trace prints come from
    the table. */
-#define BUFFER_FAULT_POINTS (E_BUFFER_FAULT_REPLACE + 1)
+#define BUFFER_FAULT_POINTS (E_BUFFER_FAULT_COMMENT + 1)
 #define BUFFER_FAULT_TIE(point, id) \
  _Static_assert((point) == (int)(id) + 1, "buffer fault point and test seam id differ")
 BUFFER_FAULT_TIE(E_BUFFER_FAULT_BLOCK_MOVE, WPE_TEST_FAULT_BLOCK_MOVE);
@@ -59,6 +59,7 @@ BUFFER_FAULT_TIE(E_BUFFER_FAULT_SHIFT, WPE_TEST_FAULT_SHIFT);
 BUFFER_FAULT_TIE(E_BUFFER_FAULT_HELP_MARKS, WPE_TEST_FAULT_HELP_MARKS);
 BUFFER_FAULT_TIE(E_BUFFER_FAULT_CHANGE_ALL, WPE_TEST_FAULT_CHANGE_ALL);
 BUFFER_FAULT_TIE(E_BUFFER_FAULT_REPLACE, WPE_TEST_FAULT_REPLACE);
+BUFFER_FAULT_TIE(E_BUFFER_FAULT_COMMENT, WPE_TEST_FAULT_COMMENT);
 
 /**
  * buffer_fault_name - The name a trace line gives a fault point.
@@ -2574,6 +2575,93 @@ int e_buffer_delete_lines(BUFFER *b, int y, int n, WpeBufferStep step)
  if (y >= b->mxlines && y > 0)
   return(E_BUFFER_RANGE);
  return(e_buffer_splice(b, y, n, NULL, 0, NULL, 0, step));
+}
+
+/**
+ * e_buffer_swap_runs - Let two runs of whole lines that follow each other
+ * trade places.
+ * @b: the buffer; @y: the first line of the first run; @n_first: its length;
+ * @n_second: the length of the run after it; @step: how it counts for Ctrl-U.
+ *
+ * What Alt-Up and Alt-Down do: a line moves past its neighbour, and each line
+ * keeps its breakpoint, which a change of the text under it would leave
+ * behind.  The lines are exchanged as one splice, so one Ctrl-U puts both
+ * runs back and the breakpoints with them.
+ * Return: as e_buffer_splice; E_BUFFER_RANGE for runs that are not there.
+ */
+int e_buffer_swap_runs(BUFFER *b, int y, int n_first, int n_second, WpeBufferStep step)
+{
+ int n = n_first + n_second, i, from, nbrk = 0, got, r;
+ int *brk, *brp;
+ STRING *lines, *swapped;
+
+ if (n_first <= 0 || n_second <= 0 || y < 0 || y + n > b->mxlines)
+  return(E_BUFFER_RANGE);
+ lines = e_buffer_lines_copy(b, y, n, b, &got);
+ if (lines == NULL)
+  return(E_BUFFER_NOMEM);
+ if (got != n)
+ {
+  e_buffer_lines_free(lines, got);
+  return(E_BUFFER_RANGE);
+ }
+ swapped = buffer_array(n, sizeof(STRING));
+ brk = buffer_array(n, sizeof(int));
+ if (swapped == NULL || brk == NULL)
+ {
+  free(swapped);
+  free(brk);
+  e_buffer_lines_free(lines, n);
+  return(E_BUFFER_NOMEM);
+ }
+ memcpy(swapped, lines + n_first, (size_t)n_second * sizeof(STRING));
+ memcpy(swapped + n_second, lines, (size_t)n_first * sizeof(STRING));
+ free(lines);
+ brp = buffer_brp(b);
+ for (i = 0; brp != NULL && i < n; i++)
+ {
+  from = (i < n_second) ? y + n_first + i : y + i - n_second;
+  if (brp_has(brp, from))
+   brk[nbrk++] = i;
+ }
+ /* no row of the span keeps its breakpoint by place: every line brings its own */
+ if (step == E_BUFFER_STEP_NEW && e_buffer_change_refused(b))
+  r = E_BUFFER_LOCKED;
+ else
+  r = buffer_splice(b, y, n, swapped, n, brk, nbrk, step, 1, NULL, NULL, NULL);
+ if (r != E_BUFFER_OK)
+  e_buffer_lines_free(swapped, n);
+ else
+  free(swapped);
+ free(brk);
+ return(r);
+}
+
+/**
+ * e_buffer_duplicate_lines - Put copies of @n lines, from line @from, in at
+ * line @at.
+ * @b: the buffer; @step: how it counts for Ctrl-U.
+ *
+ * What Duplicate Line does: the copies stand next to the originals and carry
+ * no breakpoint.  @at is a line of the buffer or the line past its last.
+ * Return: as e_buffer_splice.
+ */
+int e_buffer_duplicate_lines(BUFFER *b, int from, int n, int at, WpeBufferStep step)
+{
+ STRING *copies;
+ int got, r;
+
+ if (n <= 0 || from < 0 || from + n > b->mxlines || at < 0 || at > b->mxlines)
+  return(E_BUFFER_RANGE);
+ copies = e_buffer_lines_copy(b, from, n, b, &got);
+ if (copies == NULL)
+  return(E_BUFFER_NOMEM);
+ r = e_buffer_splice(b, at, 0, copies, got, NULL, 0, step);
+ if (r != E_BUFFER_OK)
+  e_buffer_lines_free(copies, got);
+ else
+  free(copies);
+ return(r);
 }
 
 /**

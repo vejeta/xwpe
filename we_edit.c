@@ -321,7 +321,6 @@ static void e_selection_break(FENSTER *f);
 static void e_selection_delete(FENSTER *f);
 static int e_selection_tab(FENSTER *f);
 static int e_key_is_delete_char_letter(int c, int edopt);
-static void e_delete_to_eol_command(FENSTER *f);
 extern int e_lsp_ui_direct(FENSTER *f, int action);   /* a language-server action on its own key (we_debug.c) */
 static int e_auto_indent_pending_row(BUFFER *b);
 static void e_auto_indent_take_off(BUFFER *b, SCHIRM *s);
@@ -2947,6 +2946,24 @@ int e_tst_fkt(int c, ECNT *e)
    e_select_word_at_cursor(e_window_text(f));
    e_schirm(f, 1);
    break;
+  case WPE_ACT_UNINDENT:
+   e_unindent(f);
+   break;
+  case WPE_ACT_COMMENT_TOGGLE:
+   e_comment_toggle(f);
+   break;
+  case WPE_ACT_MOVE_LINE_UP:
+   e_line_move_up(f);
+   break;
+  case WPE_ACT_MOVE_LINE_DOWN:
+   e_line_move_down(f);
+   break;
+  case WPE_ACT_DUPLICATE_LINE_UP:
+   e_line_duplicate_up(f);
+   break;
+  case WPE_ACT_DUPLICATE_LINE:
+   e_line_duplicate_down(f);
+   break;
   default:
    return(c);
  }
@@ -3058,6 +3075,12 @@ int e_ctrl_k(FENSTER *f)
    break;
   case WPE_ACT_CLOSE_ALL:        /* Ctrl-K Ctrl-W */
    e_clear_desk(f);
+   break;
+  case WPE_ACT_COMMENT_ADD:      /* Ctrl-K Ctrl-C */
+   e_comment_add(f);
+   break;
+  case WPE_ACT_COMMENT_REMOVE:   /* Ctrl-K Ctrl-U */
+   e_comment_remove(f);
    break;
   case WPE_ACT_LSP_HOVER:        /* Ctrl-K Ctrl-I: only where the language server is */
 #ifdef PROG
@@ -3223,19 +3246,20 @@ static void e_delete_word_left(BUFFER *b, SCHIRM *s)
  *
  * A closed window says why its text stays unchanged before the row is read.
  */
-static void e_delete_to_eol_command(FENSTER *f)
+int e_delete_to_eol_command(FENSTER *f)
 {
  BUFFER *b;
  SCHIRM *s;
 
  f = e_edit_window(f, wpe_action_name(WPE_ACT_DELETE_TO_EOL));
  if (f == NULL)
-  return;
+  return(0);
  b = e_window_text(f);
  s = e_window_screen(f);
  e_delete_to_end_of_row(b, s);
  e_schirm(f, 1);
  e_cursor(f, 1);
+ return(0);
 }
 
 /**
@@ -3243,19 +3267,72 @@ static void e_delete_to_eol_command(FENSTER *f)
  * @f: the window the prefix was pressed in.
  *
  * A closed window says why its text stays unchanged before the cursor moves.
+ * Return: 0.
  */
-static void e_delete_word_left_command(FENSTER *f)
+int e_delete_word_left_command(FENSTER *f)
 {
  BUFFER *b;
  SCHIRM *s;
 
  f = e_edit_window(f, wpe_action_name(WPE_ACT_DELETE_WORD_LEFT));
  if (f == NULL)
-  return;
+  return(0);
  b = e_window_text(f);
  s = e_window_screen(f);
  e_delete_word_left(b, s);
  e_schirm(f, 1);
+ return(0);
+}
+
+/**
+ * e_delete_word_right_command - Ctrl-Delete: delete from the cursor to the
+ * start of the next word.
+ * @f: the window the command came from.
+ * Return: 0.
+ */
+int e_delete_word_right_command(FENSTER *f)
+{
+ e_cursor_letter_deletes(f, WPE_ACT_DELETE_WORD_RIGHT);
+ return(0);
+}
+
+/**
+ * e_delete_line_command - Delete the cursor's line.
+ * @f: the window the command came from.
+ * Return: 0.
+ */
+int e_delete_line_command(FENSTER *f)
+{
+ e_cursor_letter_deletes(f, WPE_ACT_DELETE_LINE);
+ return(0);
+}
+
+/**
+ * e_cursor_window_top - Put the cursor on the first row the window shows.
+ * @f: the window the command came from.
+ *
+ * What the user gets where the style gives the key to the start of the text
+ * (the Modern style's Ctrl-Home): the command by name, in the palette.
+ * Return: 0.
+ */
+int e_cursor_window_top(FENSTER *f)
+{
+ e_buffer_cursor_set(e_window_text(f), e_window_screen(f)->c.y, 0);
+ e_schirm(f, 1);
+ return(0);
+}
+
+/**
+ * e_cursor_window_bottom - Put the cursor at the end of the last row the
+ * window shows.
+ * @f: the window the command came from.
+ * Return: 0.
+ */
+int e_cursor_window_bottom(FENSTER *f)
+{
+ e_cursor_screen_bottom_end(f);
+ e_schirm(f, 1);
+ return(0);
 }
 
 /**
@@ -3263,17 +3340,19 @@ static void e_delete_word_left_command(FENSTER *f)
  * @f: the window the prefix was pressed in.
  *
  * The closed-window refusal comes before the mark or a screen change.
+ * Return: 0.
  */
-static void e_help_page_end_command(FENSTER *f)
+int e_help_page_end_command(FENSTER *f)
 {
  BUFFER *b;
 
  f = e_edit_window(f, wpe_action_name(WPE_ACT_HELP_MARK_END));
  if (f == NULL)
-  return;
+  return(0);
  b = e_window_text(f);
  e_help_page_end_insert(b);
  e_schirm(f, 1);
+ return(0);
 }
 
 /**
@@ -3281,19 +3360,46 @@ static void e_help_page_end_command(FENSTER *f)
  * @f: the window the prefix was pressed in.
  *
  * A closed window says why its row stays unchanged before any mark is read.
+ * Return: 0.
  */
-static void e_help_marks_delete_command(FENSTER *f)
+int e_help_marks_delete_command(FENSTER *f)
 {
  BUFFER *b;
  SCHIRM *s;
 
  f = e_edit_window(f, wpe_action_name(WPE_ACT_HELP_MARKS_DELETE));
  if (f == NULL)
-  return;
+  return(0);
  b = e_window_text(f);
  s = e_window_screen(f);
  e_help_marks_delete(b, s);
  e_schirm(f, 1);
+ return(0);
+}
+
+/**
+ * e_help_mark_button - Ctrl-O U: make the block a help button.
+ * @f: the window the command came from.
+ * Return: 0.
+ */
+int e_help_mark_button(FENSTER *f)
+{
+ e_help_mark_block(f, HBG, WPE_ACT_HELP_MARK_BUTTON);
+ return(0);
+}
+
+/** e_help_mark_highlight - Ctrl-O M: make the block a help highlight.  Return: 0. */
+int e_help_mark_highlight(FENSTER *f)
+{
+ e_help_mark_block(f, HBB, WPE_ACT_HELP_MARK_LINE);
+ return(0);
+}
+
+/** e_help_mark_header - Ctrl-O H: make the block a help header.  Return: 0. */
+int e_help_mark_header(FENSTER *f)
+{
+ e_help_mark_block(f, HHD, WPE_ACT_HELP_MARK_HEADER);
+ return(0);
 }
 
 /**
@@ -3449,6 +3555,9 @@ int e_tst_dfkt(FENSTER *f, int c)
    break;
   case WPE_ACT_NEXT_WINDOW:
    e_ed_next(f);
+   break;
+  case WPE_ACT_PREV_WINDOW:
+   e_ed_prev(f);
    break;
   case WPE_ACT_QUIT:
    e_quit(f);

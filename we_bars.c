@@ -38,6 +38,9 @@ typedef struct {
 /* An action in the Borland style only. */
 #define BAR_B(action, stem, x) \
  { WPE_ACT_##action, STYLE_B, { (stem), (stem) }, { (x), (x) }, 0, 0, 0 }
+/* An action in the Modern style only. */
+#define BAR_C(action, stem, x) \
+ { WPE_ACT_##action, STYLE_C, { (stem), (stem) }, { (x), (x) }, 0, 0, 0 }
 /* A fixed entry in both styles with the same label and column. */
 #define FIX(text, x, hi, n, code) \
  { WPE_ACT_NONE, STYLE_BOTH, { (text), (text) }, { (x), (x) }, (hi), (n), (code) }
@@ -59,6 +62,7 @@ static const WpeBarSpec eblst_spec[] = {
  BAR2(CLOSE_WINDOW, "Close W.", 28, "Close", 27),
  BAR2(FIND, "Search", 45, "Find", 37),
  BAR2(SEARCH_AGAIN, "S.Again", 56, "Next", 46),
+ BAR_C(QUICK_OPEN, "Cmd", 55),
  BAR2(QUIT, "Quit", 68, "Quit", 67)
 };
 
@@ -66,14 +70,16 @@ static const WpeBarSpec eblst_spec[] = {
    C's bar said, so the bar names it.  "Close" and "Again" are shortened to
    keep every key on an 80-column row; the plain editor (we) has no F9 and
    keeps the bar above.  The Modern style names Alt-M for Make, and its
-   keys are shorter, so it has room for the entry too.  The Messages bar is
-   the one that offers Compile and Make by name. */
+   keys are shorter, so it has room for the entry too, and for "^P Cmd", the
+   key that opens the box where commands and files are found by name.  The
+   Messages bar is the one that offers Compile and Make by name. */
 static const WpeBarSpec eblst_prog_spec[] = {
  BAR2(HELP_EDITOR, "Help", 0, "Help", 0), BAR2(SAVE, "Save", 9, "Save", 9),
  BAR2(FILE_MANAGER, "Files", 18, "Open", 18),
  BAR2(CLOSE_WINDOW, "Close", 28, "Close", 27), BAR2(FIND, "Search", 37, "Find", 37),
- BAR2(SEARCH_AGAIN, "Again", 48, "Next", 46), BAR2(MAKE, "Build", 58, "Make", 55),
- BAR2(QUIT, "Quit", 68, "Quit", 67)
+ BAR2(SEARCH_AGAIN, "Again", 48, "Next", 46), BAR2(MAKE, "Build", 58, "Make", 54),
+ BAR_C(QUICK_OPEN, "Cmd", 65),
+ BAR2(QUIT, "Quit", 68, "Quit", 72)
 };
 
 /* Editor bottom bar shown ONLY while an LSP-supported file is the active window

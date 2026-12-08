@@ -58,6 +58,9 @@ typedef enum {
                          WPE_CTX_BIT(WPE_CTX_PREFIX_AI))
 #define WPE_CTXM_MENU   (WPE_CTXM_DIRECT | WPE_CTXM_PREFIX)
 #define WPE_CTXM_HELP   WPE_CTX_BIT(WPE_CTX_HELP)
+/** What a command only the palette names shows: the menus' keys and the
+    control letters of the cursor block (delete a word, a line). */
+#define WPE_CTXM_PALETTE (WPE_CTXM_MENU | WPE_CTX_BIT(WPE_CTX_CURSOR))
 
 /* X(id, "name", "what the user gets").  The name and the description are what
    the generated reference prints. */
@@ -226,7 +229,16 @@ typedef enum {
  X(MOVE_ACCEPT, "Done", "Keep the window where it is") \
  X(MOVE_CANCEL, "Leave", "Leave the move mode") \
  X(PALETTE, "Command palette", "Search every command by name and run it") \
- X(QUICK_OPEN, "Quick open", "Open a file of the folder by typing part of its name")
+ X(QUICK_OPEN, "Quick open", "Open a file of the folder by typing part of its name") \
+ X(COMMENT_TOGGLE, "Toggle comment", "Comment the lines, or uncomment them when they are all commented") \
+ X(COMMENT_ADD, "Comment lines", "Put the language's comment mark in front of the lines") \
+ X(COMMENT_REMOVE, "Uncomment lines", "Take the language's comment mark off the lines") \
+ X(MOVE_LINE_UP, "Move line up", "Move the line, or the selected lines, one line up") \
+ X(MOVE_LINE_DOWN, "Move line down", "Move the line, or the selected lines, one line down") \
+ X(DUPLICATE_LINE_UP, "Duplicate line up", "Copy the line, or the selected lines, above themselves") \
+ X(DUPLICATE_LINE, "Duplicate line", "Copy the line, or the selected lines, below themselves") \
+ X(PREV_WINDOW, "Previous window", "Bring the window behind the front one to the front") \
+ X(UNINDENT, "Unindent", "Move the selected lines, or the cursor's line, to the left")
 
 typedef enum {
 #define WPE_ACT_ENUM(id, name, text) WPE_ACT_##id,
@@ -251,6 +263,10 @@ typedef enum {
 #define WPE_ROW_NO_SESSION 0x10u  /* only while no debugger session is open (F10 opens the menu) */
 #define WPE_ROW_IN_SESSION 0x20u  /* only while a debugger session is open (F10 steps over) */
 #define WPE_ROW_EXTENDS 0x40u     /* a cursor move with Shift held: the move also extends the selection */
+/* Not a row flag: the @flag of wpe_binding_key_text that takes every row a key
+   sends, for a command only the palette names (it has no menu row to say which
+   of its keys the menu shows). */
+#define WPE_ROW_ANY 0x1000u
 
 /** One binding.  A key code, or the range @code..@code_last, in the styles of
     @styles, in @context, does @action. */
@@ -384,7 +400,8 @@ const char *wpe_binding_row_name(const WpeBinding *row, int form, char *buf, siz
  * @buf, @n: the destination.
  * @action, @style: what and in which style.
  * @contexts: WPE_CTX_BIT() of the contexts to read.
- * @flag: only the rows with this flag (WPE_ROW_BAR or WPE_ROW_MENU).
+ * @flag: only the rows with this flag (WPE_ROW_BAR or WPE_ROW_MENU), or every
+ *   row a key sends for WPE_ROW_ANY.
  * @form: the spelling.  @sep: between keys, " / " when NULL.
  * @prog: 1 in the programming editor, 0 in the plain one.
  * Return: the length written, 0 when no row matches.

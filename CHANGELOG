@@ -1615,6 +1615,33 @@ Changes
   and says "list cut" in the title, and refuses "name:0:5" and a line too large
   for a line.
 
+* The palette lists the commands that no menu has, and a command a menu hides
+  in this mode, beside the key the keys in use give each: Edit: Toggle Comment,
+  Comment Lines, Uncomment Lines, Move Line Up and Down, Duplicate Line (and
+  Up), Unindent, Delete Line, Delete to End of Line, Delete Word Left and
+  Right, Cursor to Top and Bottom of Window, the six help-file commands,
+  Window: Previous, and Block: Mark Word with the Borland keys and plain
+  blocks.  Options: Keys: Modern and Keys: Borland, and Blocks: Selection,
+  Anchor and Wordstar, switch the key style and the block mode by name, as
+  the Editor options box does.  ":m3" goes to marker 3 (the Modern keys have
+  no Ctrl-O prefix to do it).  The Modern bottom bar shows "^P Cmd" in the
+  plain and the programming editor, and the status row after the first-run
+  choice of Modern names the key.
+
+* The Modern keys comment, move and copy lines.  Ctrl-/ (the byte 0x1f every
+  terminal sends) comments the cursor's line or the selected lines with the
+  language's comment mark from syntax_def, at the column the lines share, and
+  takes it off when they all have it; a language with only a pair (C) wraps
+  each line; a file with no known language says so and stays as it was.
+  Ctrl-K Ctrl-C and Ctrl-K Ctrl-U comment and uncomment.  Alt-Up and Alt-Down
+  move the lines one line up or down, the cursor, the selection and the
+  breakpoints with them, and Ctrl-Shift-Alt-Up and Down copy them.  Shift-Tab
+  takes a step of indent off the selected lines or the cursor's line.
+  Ctrl-PgDn and Ctrl-PgUp bring the next and the previous window to the
+  front (they went to the start and the end of the text; Ctrl-Home and
+  Ctrl-End do that in the Modern style).  Each is one change for Ctrl-Z.  The
+  Borland keys are as they were: Alt-Up and Alt-Down still page.
+
 * Security fix: Build & fix no longer runs a command hidden in a file name.
   With no makefile, it checks the current C file with gcc, and a name such
   as a'; touch x; '.c ended the quotes and ran the second command.  The name

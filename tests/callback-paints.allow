@@ -230,7 +230,7 @@ site|we_wind.c|e_ed_cascade|e_firstl|2|M5|reached from e_lsp_on_fd_readable
 site|we_wind.c|e_ed_cascade|e_schirm|2|M5|reached from e_lsp_on_fd_readable
 site|we_wind.c|e_ed_cascade|ini_repaint|1|M5|reached from e_lsp_on_fd_readable
 site|we_wind.c|e_ed_kst|e_ed_rahmen|1|M5|reached from e_lsp_on_fd_readable
-site|we_wind.c|e_ed_next|e_switch_window|1|M5|reached from e_lsp_on_fd_readable
+site|we_wind.c|e_ed_bring_to_front|e_switch_window|1|M5|reached from e_lsp_on_fd_readable
 site|we_wind.c|e_ed_tile|e_firstl|2|M5|reached from e_lsp_on_fd_readable
 site|we_wind.c|e_ed_tile|e_schirm|2|M5|reached from e_lsp_on_fd_readable
 site|we_wind.c|e_ed_tile|ini_repaint|1|M5|reached from e_lsp_on_fd_readable

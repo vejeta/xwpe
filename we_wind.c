@@ -3422,10 +3422,38 @@ int e_ed_tile(FENSTER *f)
  return(0);
 }
 
+/**
+ * e_ed_bring_to_front - Bring the window in slot @slot to the front.
+ * @f: the window the command came from; @slot: the window's slot.
+ *
+ * The one place the window commands that pick a window by its place in the
+ * stack (next, previous) switch to it.
+ */
+static void e_ed_bring_to_front(FENSTER *f, int slot)
+{
+ e_switch_window(slot, f);
+}
+
 /*   call next window   */
 int e_ed_next(FENSTER *f)
 {
- if (f->ed->mxedt > 0) e_switch_window(f->ed->edt[1], f);
+ if (f->ed->mxedt > 0) e_ed_bring_to_front(f, f->ed->edt[1]);
+ return(0);
+}
+
+/**
+ * e_ed_prev - Previous window: bring the window behind the front one to the
+ * front.
+ * @f: the window the command came from.
+ *
+ * What the user gets: Ctrl-PgUp flips back to the window used just before
+ * this one, and pressed again flips forward again.  With one window open it
+ * does nothing.
+ * Return: 0.
+ */
+int e_ed_prev(FENSTER *f)
+{
+ if (f->ed->mxedt > 1) e_ed_bring_to_front(f, f->ed->edt[f->ed->mxedt - 1]);
  return(0);
 }
 

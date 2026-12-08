@@ -277,6 +277,49 @@ static const WpeMenuRow wpe_rows[] = {
 
 #define WPE_ROW_COUNT (sizeof wpe_rows / sizeof wpe_rows[0])
 
+/* A command only the palette names.  Its keys are every key the table gives
+   the action in the style in use, so the palette teaches them. */
+#define ONLY(menu, stem, action, fkt) \
+ { menu, stem, 0, 0, WPE_ACT_##action, WPE_CTXM_PALETTE, BOTH, NO_BLOCKS, EVERYWHERE, NULL, MENU_FKT(fkt) }
+/* A command only the palette names, that has no key: a switch. */
+#define ONLY_NO_KEY(menu, stem, fkt) \
+ { menu, stem, 0, 0, WPE_ACT_NONE, 0, BOTH, NO_BLOCKS, EVERYWHERE, NULL, MENU_FKT(fkt) }
+
+/* The commands the palette names and no menu does: a binding with no menu row
+   (so a terminal that keeps its key still reaches it), and the switches of the
+   key style and of the block mode.  Edit: names the editing commands, Window:
+   the window commands, Options: the switches. */
+static const WpeMenuRow wpe_palette_only[] = {
+ ONLY(WPE_MENU_EDIT, "Toggle Comment", COMMENT_TOGGLE, e_comment_toggle),
+ ONLY(WPE_MENU_EDIT, "Comment Lines", COMMENT_ADD, e_comment_add),
+ ONLY(WPE_MENU_EDIT, "Uncomment Lines", COMMENT_REMOVE, e_comment_remove),
+ ONLY(WPE_MENU_EDIT, "Move Line Up", MOVE_LINE_UP, e_line_move_up),
+ ONLY(WPE_MENU_EDIT, "Move Line Down", MOVE_LINE_DOWN, e_line_move_down),
+ ONLY(WPE_MENU_EDIT, "Duplicate Line", DUPLICATE_LINE, e_line_duplicate_down),
+ ONLY(WPE_MENU_EDIT, "Duplicate Line Up", DUPLICATE_LINE_UP, e_line_duplicate_up),
+ ONLY(WPE_MENU_EDIT, "Unindent", UNINDENT, e_unindent),
+ ONLY(WPE_MENU_EDIT, "Delete Line", DELETE_LINE, e_delete_line_command),
+ ONLY(WPE_MENU_EDIT, "Delete to End of Line", DELETE_TO_EOL, e_delete_to_eol_command),
+ ONLY(WPE_MENU_EDIT, "Delete Word Left", DELETE_WORD_LEFT, e_delete_word_left_command),
+ ONLY(WPE_MENU_EDIT, "Delete Word Right", DELETE_WORD_RIGHT, e_delete_word_right_command),
+ ONLY(WPE_MENU_EDIT, "Cursor to Top of Window", WINDOW_TOP, e_cursor_window_top),
+ ONLY(WPE_MENU_EDIT, "Cursor to Bottom of Window", WINDOW_BOTTOM, e_cursor_window_bottom),
+ ONLY(WPE_MENU_EDIT, "Help File Mark Button", HELP_MARK_BUTTON, e_help_mark_button),
+ ONLY(WPE_MENU_EDIT, "Help File Mark Highlight", HELP_MARK_LINE, e_help_mark_highlight),
+ ONLY(WPE_MENU_EDIT, "Help File Mark Header", HELP_MARK_HEADER, e_help_mark_header),
+ ONLY(WPE_MENU_EDIT, "Help File Page End", HELP_MARK_END, e_help_page_end_command),
+ ONLY(WPE_MENU_EDIT, "Help File Delete Marks", HELP_MARKS_DELETE, e_help_marks_delete_command),
+ ONLY(WPE_MENU_EDIT, "Help File Check", HELP_CHECK, e_help_comp),
+ ONLY(WPE_MENU_WINDOW, "Previous", PREV_WINDOW, e_ed_prev),
+ ONLY_NO_KEY(WPE_MENU_OPTIONS, "Keys: Modern", e_keys_use_modern),
+ ONLY_NO_KEY(WPE_MENU_OPTIONS, "Keys: Borland", e_keys_use_borland),
+ ONLY_NO_KEY(WPE_MENU_OPTIONS, "Blocks: Selection", e_blocks_use_selection),
+ ONLY_NO_KEY(WPE_MENU_OPTIONS, "Blocks: Anchor", e_blocks_use_anchor),
+ ONLY_NO_KEY(WPE_MENU_OPTIONS, "Blocks: WordStar", e_blocks_use_wordstar)
+};
+
+#define WPE_ONLY_COUNT (sizeof wpe_palette_only / sizeof wpe_palette_only[0])
+
 #ifndef WPE_MENU_TABLE_ONLY
 /**
  * e_menu_program_output - Debug > Program output.
@@ -299,6 +342,13 @@ const WpeMenuRow *wpe_menu_rows(size_t *n)
  return(wpe_rows);
 }
 
+const WpeMenuRow *wpe_palette_only_rows(size_t *n)
+{
+ if (n)
+  *n = WPE_ONLY_COUNT;
+ return(wpe_palette_only);
+}
+
 const WpeMenuHead *wpe_menu_heads(size_t *n)
 {
  if (n)
@@ -306,10 +356,8 @@ const WpeMenuHead *wpe_menu_heads(size_t *n)
  return(wpe_heads);
 }
 
-int wpe_menu_row_shown(const WpeMenuRow *r, const WpeMenuFacts *f)
+int wpe_menu_row_in_mode(const WpeMenuRow *r, const WpeMenuFacts *f)
 {
- if (!(r->styles & WPE_STYLE_BIT(f->style)) && !(r->blocks & (unsigned)f->blocks))
-  return(0);
  if ((r->where & WPE_WHERE_PROG) && !f->prog)
   return(0);
  if ((r->where & WPE_WHERE_TERMINAL) && f->xwin)
@@ -317,6 +365,13 @@ int wpe_menu_row_shown(const WpeMenuRow *r, const WpeMenuFacts *f)
  if ((r->where & WPE_WHERE_AI) && !f->assistant)
   return(0);
  return(1);
+}
+
+int wpe_menu_row_shown(const WpeMenuRow *r, const WpeMenuFacts *f)
+{
+ if (!(r->styles & WPE_STYLE_BIT(f->style)) && !(r->blocks & (unsigned)f->blocks))
+  return(0);
+ return(wpe_menu_row_in_mode(r, f));
 }
 
 int wpe_menu_bar_composition(int prog)

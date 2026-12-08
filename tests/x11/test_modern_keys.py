@@ -45,6 +45,14 @@ KEYS = [
     ("ctrl+grave", "User screen"),
     ("ctrl+shift+space", "Signature help"),
     ("ctrl+period", "Code actions"),
+    ("ctrl+slash", "Toggle comment"),
+    ("alt+Up", "Move line up"),
+    ("alt+Down", "Move line down"),
+    ("ctrl+shift+alt+Up", "Duplicate line up"),
+    ("ctrl+shift+alt+Down", "Duplicate line"),
+    ("ctrl+Prior", "Previous window"),
+    ("ctrl+Next", "Next window"),
+    ("shift+Tab", "Unindent"),
 ]
 
 

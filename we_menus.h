@@ -95,6 +95,31 @@ const WpeMenuRow *wpe_menu_rows(size_t *n);
 const WpeMenuHead *wpe_menu_heads(size_t *n);
 
 /**
+ * wpe_palette_only_rows - The commands the palette names and no menu does.
+ * @n: out, how many.
+ *
+ * Rows of the same shape as the menu's (the words, the action whose keys are
+ * shown, what it runs), kept apart so no dropdown draws them: a command with a
+ * key and no menu entry (Toggle Comment, Duplicate Line), the commands a
+ * terminal's keys cannot reach, and the switches of the key style and the
+ * block mode.  Their @menu only chooses the word that leads their name in the
+ * palette.
+ */
+const WpeMenuRow *wpe_palette_only_rows(size_t *n);
+
+/**
+ * wpe_menu_row_in_mode - Does this row belong to the editor of these facts,
+ * whatever its key style and block mode?
+ * @r: a row; @f: the facts.
+ *
+ * The part of wpe_menu_row_shown that does not look at the key style or the
+ * block mode: the programming editor, the display and the assistant.  The
+ * palette lists a row by this, so a command a menu hides in one mode (Block >
+ * MarK Word in the Borland style with plain blocks) is still there by name.
+ */
+int wpe_menu_row_in_mode(const WpeMenuRow *r, const WpeMenuFacts *f);
+
+/**
  * wpe_menu_row_shown - Is this row in the menu for these facts?
  * @r: a row; @f: the key style, block mode, editor mode and display.
  *

@@ -75,6 +75,8 @@ int    e_buffer_splice(BUFFER *b, int y, int n_del, STRING *lines, int n_ins,
                        const int *brk, int nbrk, WpeBufferStep step);
 int    e_buffer_insert_blank(BUFFER *b, int y, WpeBufferStep step);
 int    e_buffer_delete_lines(BUFFER *b, int y, int n, WpeBufferStep step);
+int    e_buffer_swap_runs(BUFFER *b, int y, int n_first, int n_second, WpeBufferStep step);
+int    e_buffer_duplicate_lines(BUFFER *b, int from, int n, int at, WpeBufferStep step);
 int    e_buffer_open_row(BUFFER *b, int y);
 int    e_buffer_split_line(BUFFER *b, int y, int x, WpeBufferStep step, int head_term);
 int    e_buffer_detach_lines(BUFFER *b, int y, int n, STRING *out, int *brk_out, int *nbrk);
@@ -403,6 +405,7 @@ long   e_buffer_test_trim_walked(int reset);
 #define E_BUFFER_FAULT_HELP_MARKS  9   /* "help-marks": Ctrl-O U, M or H */
 #define E_BUFFER_FAULT_CHANGE_ALL 10   /* "change-all": Search > Replace */
 #define E_BUFFER_FAULT_REPLACE    11   /* "replace": typing, Enter, Tab, Delete or Backspace over a selection */
+#define E_BUFFER_FAULT_COMMENT    12   /* "comment": Ctrl-/ and the other comment commands */
 #define E_BUFFER_FAULT_FIRED       1   /* the token of the action that fired it */
 
 void   e_buffer_test_fault_arm_from_owner(void);

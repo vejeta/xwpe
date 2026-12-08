@@ -1,0 +1,309 @@
+"""The Modern style's line commands: comment, move, duplicate, unindent, and the
+keys that switch window.
+
+Each row sends what a terminal sends (the control byte 0x1f for Ctrl-/, the
+xterm forms of Alt-Up and Ctrl-Shift-Alt-Down, the modifyOtherKeys form where a
+byte cannot say the key) and reads an effect: the file on disk, the status
+row, the lines a breakpoint is on.  Never the focus.  The Borland twin of a
+row that shares a key holds the classic meaning in place.
+
+The graphical twins are tests/x11/test_line_commands.py and
+tests/wayland/test_line_commands.py.
+"""
+import pytest
+
+import wpe_driver
+from wpe_driver import WpeSession
+
+MODERN = {"XWPE_KEYS": "modern"}
+BORLAND = {"XWPE_KEYS": "borland"}
+
+CTRL_SLASH_LEGACY = "\x1f"             # every terminal sends 0x1f for Ctrl-/ and Ctrl-_
+CTRL_SLASH_PROTOCOL = "\x1b[27;5;47~"  # modifyOtherKeys: Ctrl-/ as itself
+ALT_UP, ALT_DOWN = "\x1b[1;3A", "\x1b[1;3B"
+ALT_SHIFT_UP = "\x1b[1;4A"
+CTRL_SHIFT_ALT_UP, CTRL_SHIFT_ALT_DOWN = "\x1b[1;8A", "\x1b[1;8B"
+CTRL_PGUP, CTRL_PGDN = "\x1b[5;5~", "\x1b[6;5~"
+SHIFT_TAB, TAB = "\x1b[Z", "\t"
+SHIFT_DOWN, SHIFT_UP = "\x1b[1;2B", "\x1b[1;2A"
+DOWN, UP, END = "\x1b[B", "\x1b[A", "\x1b[F"
+CTRL_K, CTRL_C_BYTE, CTRL_U_BYTE, CTRL_Z, CTRL_A, CTRL_N = "\x0b", "\x03", "\x15", "\x1a", "\x01", "\x0e"
+F9 = "\x1b[20~"                        # Modern: toggle breakpoint
+SAY_NO_MARK = "No comment mark is known for this kind of file"
+SAY_FIRST = "Already on the first line"
+SAY_LAST = "Already on the last line"
+SAY_CLOSES = "A line holds the comment end"
+
+
+def _text(tmp_path, seed, keys, filename="t.txt", extra=MODERN):
+    """The file on disk after @keys were sent to a window of @seed and saved."""
+    with WpeSession(str(tmp_path), seed, filename=filename, env_extra=extra) as w:
+        w.key(*keys, delay=0.4)
+        w.save()
+        return w.text()
+
+
+def _screen_after(tmp_path, seed, keys, filename="t.txt", extra=MODERN):
+    with WpeSession(str(tmp_path), seed, filename=filename, env_extra=extra) as w:
+        w.key(*keys, delay=0.6)
+        return "\n".join(w.display())
+
+
+KEY_FORMS = [CTRL_SLASH_LEGACY, CTRL_SLASH_PROTOCOL]
+KEY_IDS = ["byte-0x1f", "modifyOtherKeys"]
+
+
+# @scenario SC-modern-keymap-14
+@pytest.mark.parametrize("key", KEY_FORMS, ids=KEY_IDS)
+def test_ctrl_slash_comments_the_cursor_line_with_the_languages_mark(tmp_path, key):
+    assert _text(tmp_path, "int a;\n  int b;\n", [key], "t.cpp") == "// int a;\n  int b;\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_ctrl_slash_again_takes_the_comment_off(tmp_path):
+    seed = "int a;\n  int b;\n"
+    with WpeSession(str(tmp_path), seed, filename="t.cpp", env_extra=MODERN) as w:
+        w.key(CTRL_SLASH_LEGACY, delay=0.4)
+        w.save()
+        assert w.text() == "// int a;\n  int b;\n"
+        w.key(CTRL_SLASH_LEGACY, delay=0.4)
+        w.save()
+        assert w.text() == seed
+
+
+# @scenario SC-modern-keymap-14
+def test_a_selection_is_commented_at_the_column_its_lines_share(tmp_path):
+    """Two lines, one indented deeper: the marks line up at the shallower indent."""
+    seed = "    a = 1\n      b = 2\nc = 3\n"
+    keys = [SHIFT_DOWN, SHIFT_DOWN, CTRL_SLASH_LEGACY]
+    assert _text(tmp_path, seed, keys, "t.py") == "    # a = 1\n    #   b = 2\nc = 3\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_blank_lines_in_a_selection_are_left_alone(tmp_path):
+    keys = [CTRL_A, CTRL_SLASH_LEGACY]
+    assert _text(tmp_path, "a;\n\nb;\n", keys, "t.cpp") == "// a;\n\n// b;\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_toggle_comments_every_line_when_one_of_them_is_not_commented(tmp_path):
+    """The lines already commented get a second mark, as VS Code does."""
+    keys = [CTRL_A, CTRL_SLASH_LEGACY]
+    assert _text(tmp_path, "# a\nb\n", keys, "t.py") == "# # a\n# b\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_a_language_with_only_a_pair_wraps_each_line_and_gives_it_back(tmp_path):
+    seed = "int a;\n  int b;\n"
+    keys = [CTRL_A, CTRL_SLASH_LEGACY]
+    assert _text(tmp_path, seed, keys, "t.c") == "/* int a; */\n/*   int b; */\n"
+    other = tmp_path / "back"
+    other.mkdir()
+    assert _text(other, seed, keys + keys, "t.c") == seed
+
+
+# @scenario SC-modern-keymap-14
+def test_a_line_that_holds_the_comment_end_is_refused_and_nothing_changes(tmp_path):
+    """Wrapping it would end the comment before the line's end."""
+    with WpeSession(str(tmp_path), "a /* b */ c\n", filename="t.c", env_extra=MODERN) as w:
+        w.key(CTRL_SLASH_LEGACY, delay=0.6)
+        assert SAY_CLOSES in "\n".join(w.display()), "\n".join(w.display())
+        w.save()
+        assert w.text() == "a /* b */ c\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_a_file_with_no_comment_mark_says_so_and_stays_as_it_was(tmp_path):
+    with WpeSession(str(tmp_path), "abc\n", filename="t.txt", env_extra=MODERN) as w:
+        w.key(CTRL_SLASH_LEGACY, delay=0.6)
+        assert SAY_NO_MARK in "\n".join(w.display()), "\n".join(w.display())
+        w.save()
+        assert w.text() == "abc\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_ctrl_k_ctrl_c_comments_and_ctrl_k_ctrl_u_uncomments(tmp_path):
+    seed = "a = 1\nb = 2\n"
+    assert _text(tmp_path, seed, [CTRL_K, CTRL_C_BYTE], "t.py") == "# a = 1\nb = 2\n"
+    other = tmp_path / "off"
+    other.mkdir()
+    keys = [CTRL_K, CTRL_C_BYTE, CTRL_K, CTRL_U_BYTE]
+    assert _text(other, seed, keys, "t.py") == seed
+    third = tmp_path / "idle"
+    third.mkdir()
+    assert _text(third, seed, [CTRL_K, CTRL_U_BYTE], "t.py") == seed
+
+
+# @scenario SC-modern-keymap-14
+def test_one_ctrl_z_takes_a_comment_of_many_lines_back(tmp_path):
+    seed = "a = 1\nb = 2\nc = 3\n"
+    with WpeSession(str(tmp_path), seed, filename="t.py", env_extra=MODERN) as w:
+        w.key(CTRL_A, CTRL_SLASH_LEGACY, delay=0.4)
+        w.save()
+        assert w.text() == "# a = 1\n# b = 2\n# c = 3\n"
+        w.key(CTRL_Z, delay=0.4)
+        w.save()
+        assert w.text() == seed
+
+
+# @scenario SC-modern-keymap-14
+def test_ctrl_slash_does_nothing_in_the_borland_style(tmp_path):
+    assert _text(tmp_path, "int a;\n", [CTRL_SLASH_LEGACY], "t.cpp", extra=BORLAND) == "int a;\n"
+
+
+# @scenario SC-modern-keymap-15
+def test_alt_down_moves_the_line_down_and_the_cursor_goes_with_it(tmp_path):
+    assert _text(tmp_path, "a\nb\nc\n", [ALT_DOWN, "X"]) == "b\nXa\nc\n"
+
+
+# @scenario SC-modern-keymap-15
+def test_alt_up_moves_the_line_up_and_the_cursor_goes_with_it(tmp_path):
+    assert _text(tmp_path, "a\nb\nc\n", [DOWN, DOWN, ALT_UP, "X"]) == "a\nXc\nb\n"
+
+
+# @scenario SC-modern-keymap-15
+def test_alt_down_moves_a_selection_of_lines_and_it_stays_selected(tmp_path):
+    """Typing replaces the selection, so what is left shows where it went."""
+    keys = [SHIFT_DOWN, SHIFT_DOWN, ALT_DOWN, "X"]
+    assert _text(tmp_path, "a\nb\nc\nd\n", keys) == "c\nXd\n"
+
+
+# @scenario SC-modern-keymap-15
+def test_the_last_line_moves_up_and_a_file_without_a_final_break_keeps_none(tmp_path):
+    assert _text(tmp_path, "a\nb", [DOWN, ALT_UP]) == "b\na"
+    other = tmp_path / "final"
+    other.mkdir()
+    assert _text(other, "a\nb\n", [DOWN, ALT_UP]) == "b\na\n"
+
+
+# @scenario SC-modern-keymap-15
+def test_a_line_moved_onto_the_last_one_leaves_the_file_whole(tmp_path):
+    assert _text(tmp_path, "a\nb", [ALT_DOWN]) == "b\na"
+
+
+# @scenario SC-modern-keymap-15
+def test_one_ctrl_z_puts_a_moved_line_back(tmp_path):
+    assert _text(tmp_path, "a\nb\nc\n", [ALT_DOWN, CTRL_Z, "X"]) == "Xa\nb\nc\n"
+
+
+# @scenario SC-modern-keymap-15
+def test_the_first_line_cannot_go_up_and_the_last_cannot_go_down(tmp_path):
+    first = _screen_after(tmp_path, "a\nb\n", [ALT_UP])
+    assert SAY_FIRST in first, first
+    other = tmp_path / "last"
+    other.mkdir()
+    last = _screen_after(other, "a\nb\n", [DOWN, ALT_DOWN])
+    assert SAY_LAST in last, last
+
+
+PAGE_TEXT = "".join("line%d\n" % n for n in range(1, 61))
+ALT_SHIFT_DOWN = "\x1b[1;4B"
+
+
+def _line_of_x(text):
+    """The 1-based line a typed X landed on."""
+    return [i + 1 for i, row in enumerate(text.split("\n")) if "X" in row][0]
+
+
+# @scenario SC-modern-keymap-15
+@pytest.mark.parametrize("key", [ALT_DOWN, ALT_SHIFT_DOWN], ids=["alt", "alt-shift"])
+def test_alt_down_still_pages_in_the_borland_style(tmp_path, key):
+    """Borland keeps Alt-Down (and Shift-Alt-Down) as the page keys: a key set
+    that binds nothing to the new Alt-Down code reads it as PgDn."""
+    got = _text(tmp_path, PAGE_TEXT, [key, "X"], extra=BORLAND)
+    assert _line_of_x(got) > 10, "X went on line %d" % _line_of_x(got)
+
+
+# @scenario SC-modern-keymap-15
+def test_a_breakpoint_travels_with_its_line(tmp_path):
+    """F9 sets a breakpoint on line 2; Alt-Up moves that line to line 1 and the
+    breakpoint is on it, not left on the line that came down; Ctrl-Z gives both
+    back.  The margin reports source lines from 1."""
+    with WpeSession(str(tmp_path), "int a;\nint b;\nint c;\n", filename="t.c",
+                    env_extra=MODERN) as w:
+        w.key(DOWN, F9, delay=0.5)
+        assert w.breakpoint_lines(drain=0.4) == [2], w.breakpoint_lines()
+        w.key(ALT_UP, delay=0.5)
+        assert w.breakpoint_lines(drain=0.4) == [1], w.breakpoint_lines()
+        w.key(CTRL_Z, delay=0.5)
+        assert w.breakpoint_lines(drain=0.4) == [2], w.breakpoint_lines()
+
+
+# @scenario SC-modern-keymap-16
+def test_ctrl_shift_alt_down_copies_the_line_below_and_the_cursor_goes_to_the_copy(tmp_path):
+    assert _text(tmp_path, "a\nb\n", [CTRL_SHIFT_ALT_DOWN, "X"]) == "a\nXa\nb\n"
+
+
+# @scenario SC-modern-keymap-16
+def test_ctrl_shift_alt_up_copies_the_line_above_and_the_cursor_stays_on_the_upper_copy(tmp_path):
+    assert _text(tmp_path, "a\nb\n", [CTRL_SHIFT_ALT_UP, "X"]) == "Xa\na\nb\n"
+
+
+# @scenario SC-modern-keymap-16
+def test_a_selection_of_lines_is_copied_below_itself_and_the_copy_is_selected(tmp_path):
+    keys = [SHIFT_DOWN, SHIFT_DOWN, CTRL_SHIFT_ALT_DOWN, "X"]
+    assert _text(tmp_path, "a\nb\nc\n", keys) == "a\nb\nXc\n"   # X replaced the copy and its breaks
+
+
+# @scenario SC-modern-keymap-16
+def test_the_last_line_is_copied_and_keeps_the_files_ending(tmp_path):
+    assert _text(tmp_path, "a\nb", [DOWN, CTRL_SHIFT_ALT_DOWN]) == "a\nb\nb"
+
+
+# @scenario SC-modern-keymap-16
+def test_one_ctrl_z_takes_the_copy_away(tmp_path):
+    with WpeSession(str(tmp_path), "a\nb\n", filename="t.txt", env_extra=MODERN) as w:
+        w.key(CTRL_SHIFT_ALT_DOWN, delay=0.4)
+        w.save()
+        assert w.text() == "a\na\nb\n"
+        w.key(CTRL_Z, delay=0.4)
+        w.save()
+        assert w.text() == "a\nb\n"
+
+
+# @scenario SC-modern-keymap-17
+def test_ctrl_page_down_and_up_switch_window_in_modern(tmp_path):
+    """A second window is made with Ctrl-N; Ctrl-PgUp goes back to the file."""
+    with WpeSession(str(tmp_path), "abc\n", filename="t.txt", env_extra=MODERN) as w:
+        w.key(CTRL_N, delay=0.6)
+        w.key("Z", CTRL_PGUP, delay=0.6)       # the new window gets Z, then the file is shown
+        w.key("Y", delay=0.4)
+        w.save()
+        assert w.text() == "Yabc\n"
+
+
+# @scenario SC-modern-keymap-17
+def test_ctrl_page_down_goes_to_the_end_of_the_text_in_borland(tmp_path):
+    seed = "".join("line%d\n" % n for n in range(1, 31))
+    got = _text(tmp_path, seed, [CTRL_PGDN, "X"], extra=BORLAND)
+    assert got.endswith("line30X\n"), got[-20:]
+
+
+# @scenario SC-modern-keymap-18
+def test_tab_indents_and_shift_tab_unindents_a_selection_of_lines(tmp_path):
+    """One step is Tabstops / 2 columns, the step Block > Move to LefT takes."""
+    seed = "        a\n        b\nc\n"
+    keys = [SHIFT_DOWN, SHIFT_DOWN, SHIFT_TAB]
+    assert _text(tmp_path, seed, keys) == "    a\n    b\nc\n"
+
+
+# @scenario SC-modern-keymap-18
+def test_shift_tab_without_a_selection_unindents_the_cursors_line(tmp_path):
+    seed = "        a\n        b\n"
+    assert _text(tmp_path, seed, [DOWN, SHIFT_TAB]) == "        a\n    b\n"
+
+
+# @scenario SC-modern-keymap-18
+def test_shift_tab_is_silent_on_a_line_with_nothing_to_take_off(tmp_path):
+    """The first line has no indent and says nothing; the next one still unindents."""
+    with WpeSession(str(tmp_path), "a\n        b\n", filename="t.txt", env_extra=MODERN) as w:
+        w.key(SHIFT_TAB, delay=0.4)
+        assert "unchanged" not in "\n".join(w.display()), "\n".join(w.display())
+        w.key(DOWN, SHIFT_TAB, delay=0.4)
+        w.save()
+        assert w.text() == "a\n    b\n"
+
+
+# @scenario SC-modern-keymap-18
+def test_shift_tab_does_nothing_in_the_borland_style(tmp_path):
+    assert _text(tmp_path, "    a\n", [SHIFT_TAB], extra=BORLAND) == "    a\n"

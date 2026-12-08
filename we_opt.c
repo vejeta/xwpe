@@ -19,6 +19,7 @@
 #include "we_paint.h"
 #include "we_layout.h"
 #include "we_menus.h"
+#include "we_fmt.h"       /* the owner of a sentence written into storage */
 #include <ctype.h>
 #include <limits.h>
 #include <sys/types.h>
@@ -1468,6 +1469,8 @@ void e_keys_notice_shown(ECNT *cn)
 #define E_KEYS_ASK_BORLAND_X 24
 #define E_KEYS_ASK_CANCEL_BACK 9     /* columns from the right edge to Cancel */
 #define E_KEYS_CHOSEN_FMT "Keys: %s. Options > Editor > Keys changes it"
+#define E_KEYS_CHOSEN_MODERN_FMT \
+ "Keys: Modern. %s: commands and files. Options > Editor > Keys changes it"
 
 /**
  * e_keys_ask_allowed - May the first-run question be put now?
@@ -1546,6 +1549,24 @@ static int e_keys_ask_box(FENSTER *f)
 }
 
 /**
+ * e_keys_chosen_line - The status row's words after the first-run choice.
+ * @line, @n: the destination; @style: the style chosen.
+ *
+ * It names the style, says where to change it and, for the Modern keys, the
+ * key that lists every command and file, from the key table, so a user who
+ * does not know the keys finds the palette first.
+ */
+static void e_keys_chosen_line(char *line, size_t n, int style)
+{
+ const char *key = wpe_binding_key_name(WPE_ACT_QUICK_OPEN, WPE_STYLE_MODERN);
+
+ if (style == WPE_STYLE_MODERN && key != NULL)
+  wpe_fmt_shown(line, n, E_KEYS_CHOSEN_MODERN_FMT, key);
+ else
+  wpe_fmt_shown(line, n, E_KEYS_CHOSEN_FMT, style == WPE_STYLE_MODERN ? "Modern" : "Borland");
+}
+
+/**
  * e_keys_first_run - Ask a new profile which keys it wants, and keep the answer.
  * @cn: the editor, its desk drawn.
  *
@@ -1561,8 +1582,7 @@ void e_keys_first_run(ECNT *cn)
  cn->edopt = e_keys_preset(cn->edopt, style == WPE_STYLE_MODERN);
  e_switch_blst(cn);
  e_opt_save_unasked(cn->f[0]);
- snprintf(line, sizeof line, E_KEYS_CHOSEN_FMT,
-          style == WPE_STYLE_MODERN ? "Modern" : "Borland");
+ e_keys_chosen_line(line, sizeof line, style);
  e_status_hold(line);
  e_status_paint(cn->fb, line);
  e_refresh();
@@ -5917,6 +5937,35 @@ static int e_opt_keys_radio_preset(int before, int taken)
 }
 
 /**
+ * e_opt_editor_changed - What the editor does once its options changed.
+ * @f: the window the change came from; @before: the options it had.
+ *
+ * A change of the key style is the user's from now on and is saved; the
+ * bars, the auto-indent flag of every window and the desk follow the new
+ * options at once.  Nothing happens when the options are the same.
+ */
+static void e_opt_editor_changed(FENSTER *f, int before)
+{
+ int i;
+
+ if (((before ^ f->ed->edopt) & E_KEYS_MODERN_BITS) != 0)
+  e_keys_session_release();   /* what he sets here is his, and is saved */
+ if (before == f->ed->edopt)
+  return;
+ e_switch_blst(f->ed);
+#ifdef WPE_AI
+ e_refresh_editor_bars(f->ed);   /* show/hide the "Alt-B AI" bar entry live */
+#endif
+ for (i = 0; i <= f->ed->mxedt; i++)
+  if ((f->ed->edopt & ED_ALWAYS_AUTO_INDENT) ||
+    ((f->ed->edopt & ED_SOURCE_AUTO_INDENT) && f->ed->f[i]->c_st))
+   f->ed->f[i]->flg = 1;
+  else
+   f->ed->f[i]->flg = 0;
+ e_repaint_desk(f);
+}
+
+/**
  * e_opt_store_numbers - Take the five numbers of Options > Editor into the editor.
  * @cn: the editor's state; @o: the box the user closed with Ok.
  *
@@ -5938,7 +5987,7 @@ static void e_opt_store_numbers(ECNT *cn, W_OPTSTR *o)
 
 int e_edt_options(FENSTER *f)
 {
- int i, ret, edopt = f->ed->edopt;
+ int ret, edopt = f->ed->edopt;
  W_OPTSTR *o = e_init_opt_kst(f);
 
  if (!o) return(-1);
@@ -5990,26 +6039,83 @@ int e_edt_options(FENSTER *f)
     (o->sstr[6]->num ? ED_TRIM_AUTO_INDENT : 0) |
     (o->sstr[7]->num ? ED_KEEP_FILE_ENDING : 0);
   f->ed->edopt = e_opt_keys_radio_preset(edopt, f->ed->edopt);
-  if ((edopt ^ f->ed->edopt) & E_KEYS_MODERN_BITS)
-   e_keys_session_release();   /* what he sets here is his, and is saved */
   e_opt_take_print_cmd(f->ed, o->wstr[0]->txt);
-  if (edopt != f->ed->edopt)
-  {
-   e_switch_blst(f->ed);
-#ifdef WPE_AI
-   e_refresh_editor_bars(f->ed);   /* show/hide the "Alt-B AI" bar entry live */
-#endif
-   for (i = 0; i <= f->ed->mxedt; i++)
-    if ((f->ed->edopt & ED_ALWAYS_AUTO_INDENT) ||
-      ((f->ed->edopt & ED_SOURCE_AUTO_INDENT) && f->ed->f[i]->c_st))
-     f->ed->f[i]->flg = 1;
-    else
-     f->ed->f[i]->flg = 0;
-   e_repaint_desk(f);
-  }
+  e_opt_editor_changed(f, edopt);
  }
  freeostr(o);
  return(0);
+}
+
+/**
+ * e_opt_set_editor_bits - Change the editor options from a command, as the
+ * Editor-Options box would at Ok.
+ * @f: the window the command came from; @edopt: the options to have now.
+ *
+ * Used by the commands that switch the key style or the block mode by name
+ * (the palette's Options: Keys and Blocks entries), so they do what the
+ * dialog does and nothing more.
+ */
+static void e_opt_set_editor_bits(FENSTER *f, int edopt)
+{
+ int before = f->ed->edopt;
+
+ f->ed->edopt = edopt;
+ e_opt_editor_changed(f, before);
+}
+
+/**
+ * e_keys_use_modern - Options: Keys: Modern.  The VS Code keys, with the
+ * selection, trim and last-line-break options they come with.
+ * @f: the window the command came from.
+ * Return: 0.
+ */
+int e_keys_use_modern(FENSTER *f)
+{
+ e_opt_set_editor_bits(f, e_keys_preset(f->ed->edopt, 1));
+ return(0);
+}
+
+/**
+ * e_keys_use_borland - Options: Keys: Borland.  The Turbo C keys, with the
+ * anchor block marks they come with (a WordStar choice is kept).
+ * @f: the window the command came from.
+ * Return: 0.
+ */
+int e_keys_use_borland(FENSTER *f)
+{
+ e_opt_set_editor_bits(f, e_keys_preset(f->ed->edopt, 0));
+ return(0);
+}
+
+/**
+ * e_blocks_use - Change how a block is marked, whatever the key style.
+ * @f: the window the command came from; @mode_bits: ED_BLOCK_SELECTION,
+ * ED_BLOCK_WORDSTAR or 0 for the anchor marks.
+ */
+static int e_blocks_use(FENSTER *f, int mode_bits)
+{
+ int edopt = f->ed->edopt & ~(ED_BLOCK_SELECTION | ED_BLOCK_WORDSTAR);
+
+ e_opt_set_editor_bits(f, edopt | mode_bits);
+ return(0);
+}
+
+/** e_blocks_use_selection - Options: Blocks: Selection.  A block follows the Shift keys and typing replaces it. */
+int e_blocks_use_selection(FENSTER *f)
+{
+ return(e_blocks_use(f, ED_BLOCK_SELECTION));
+}
+
+/** e_blocks_use_anchor - Options: Blocks: Anchor.  Ctrl-K B and K mark a block. */
+int e_blocks_use_anchor(FENSTER *f)
+{
+ return(e_blocks_use(f, 0));
+}
+
+/** e_blocks_use_wordstar - Options: Blocks: WordStar.  Ctrl-K B and K mark a block that stays after a move. */
+int e_blocks_use_wordstar(FENSTER *f)
+{
+ return(e_blocks_use(f, ED_BLOCK_WORDSTAR));
 }
 
 #define E_HELP_KEY_WHAT "help.key"      /* the noun of a refusal; the key help is left empty and nothing is said */

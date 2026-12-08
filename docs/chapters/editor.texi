@@ -504,9 +504,26 @@ A line or column of 0, or one too large for a line, is refused with a message
 and nothing is opened.
 @item @samp{>} @tab Every command of the menus, as @samp{Menu: Item} with the
 key the keys in use give it.  The list is what the menus show for this editor.
-@item @samp{:} @tab A line number: @key{Enter} goes there.
+@item @samp{:} @tab A line number: @key{Enter} goes there.  @samp{:m3} goes to
+marker 3 (set with @kbd{Ctrl-K 3}), which the Modern keys, with no
+@kbd{Ctrl-O} prefix, have no other key for.
 @item @samp{#} @tab The open windows: @key{Enter} brings one to the front.
 @end multitable
+
+Some commands have no menu item.  The palette lists them all the same, in the
+same list as the menus' own, so a command whose key a terminal keeps is still
+there by name, and so is a command whose menu item the key style or the block
+mode hides (@samp{Block @result{} MarK Word} with the Borland keys and anchor
+blocks): @samp{Edit: Toggle Comment}, @samp{Comment Lines}, @samp{Uncomment
+Lines}, @samp{Move Line Up}, @samp{Move Line Down}, @samp{Duplicate Line},
+@samp{Duplicate Line Up}, @samp{Unindent}, @samp{Delete Line}, @samp{Delete to
+End of Line}, @samp{Delete Word Left}, @samp{Delete Word Right}, @samp{Cursor to
+Top of Window}, @samp{Cursor to Bottom of Window} and the six help-file
+commands, @samp{Window: Previous}, and the switches @samp{Options: Keys:
+Modern}, @samp{Keys: Borland}, @samp{Blocks: Selection}, @samp{Blocks: Anchor}
+and @samp{Blocks: Wordstar}, which do what the Keys and block boxes of
+@samp{Options @result{} Editor} do.  The key the style gives each is beside
+its name.
 
 Quick open looks through the folder and the folders below it, as far as 8
 folders deep, and leaves out the hidden folders (those whose name starts with
@@ -524,6 +541,53 @@ key and the box shows the bytes the terminal sent (a graphical window shows the
 keysym and modifiers), the code the editor made of them, what that does with
 the keys in use, and which keyboard protocol the terminal answered.
 @kbd{q} or @key{Esc} closes it.
+
+@anchor{LineCommands}
+@section Comment, move and copy lines
+
+@cindex comment lines
+@cindex move line
+@cindex duplicate line
+@cindex Ctrl-/
+@cindex Alt-Up, Alt-Down
+
+The Modern keys work on whole lines.  The lines are the ones a marked block
+touches (the selection, with the Modern keys), or the cursor's line when no
+block is marked; a line wider than Max.@: Columns, which the editor wraps over
+several rows, is one line.  Each command is one change: one @kbd{Ctrl-Z} takes
+it back.
+
+@multitable @columnfractions .27 .73
+@headitem Key @tab What it does
+@item @kbd{Ctrl-/} @tab Comments the lines with the language's comment mark, or
+takes it off when every line that is not blank has it.  The mark is the line
+comment the language's entry in @file{syntax_def} gives; a language with only
+a pair (C) has each line wrapped in it.  The mark goes at the column the lines
+share, followed by one blank, so a block keeps its shape; blank lines stay
+blank.  A file with no known language, or a line that already holds the pair's
+end, says so on the status row and stays as it was.  A terminal sends
+@kbd{Ctrl-/} as the control byte 0x1f (@kbd{Ctrl-_}), which does the same.
+@item @kbd{Ctrl-K Ctrl-C}, @kbd{Ctrl-K Ctrl-U} @tab Add the mark to the lines,
+and take it off the lines that have it.
+@item @kbd{Alt-Up}, @kbd{Alt-Down} @tab Move the lines one line up or down.  The
+cursor and the selection go with them and a breakpoint stays on its line.  At
+the first or the last line the status row says so.  With the Borland keys they
+page, as before.
+@item @kbd{Ctrl-Shift-Alt-Up}, @kbd{Ctrl-Shift-Alt-Down} @tab Copy the lines above or
+below themselves; the copy has no breakpoint.  Where a terminal does not send
+these keys, @samp{Edit: Duplicate Line} and @samp{Duplicate Line Up} in the
+palette do the same.
+@item @kbd{Tab}, @kbd{Shift-Tab} @tab With lines selected, indent them or take one
+step (half of Tabstops) of indent off them.  @kbd{Shift-Tab} with no selection
+unindents the cursor's line.
+@item @kbd{Ctrl-PgDn}, @kbd{Ctrl-PgUp} @tab Bring the next window, or the window
+used just before this one, to the front.  (GNOME Terminal and xfce4-terminal
+keep these keys to switch their own tabs: use @kbd{F6} or @kbd{Alt-N}.)
+@end multitable
+
+With the Borland keys @kbd{Ctrl-PgUp} and @kbd{Ctrl-PgDn} go to the start and
+the end of the text, as they always did; the Modern style has @kbd{Ctrl-Home}
+and @kbd{Ctrl-End} for those.
 
 @section File manager
 

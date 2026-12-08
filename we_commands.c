@@ -104,39 +104,64 @@ static void wpe_command_label(const WpeMenuRow *r, char *out, size_t n)
  wpe_fmt_shown(out, n, "%s: %s", wpe_command_menu_title(r->menu), words);
 }
 
-size_t wpe_commands_build(const WpeMenuFacts *facts, WpeCommand *out, size_t max,
-                          int need_function)
+const WpeMenuRow *wpe_command_menu_row(const WpeCommand *c)
 {
- size_t rows, i, count = 0;
- const WpeMenuRow *r = wpe_menu_rows(&rows);
+ return(&(c->only ? wpe_palette_only_rows(NULL) : wpe_menu_rows(NULL))[c->row]);
+}
+
+/**
+ * wpe_command_add_rows - List the commands of a table of rows.
+ * @rows, @n: the table; @only: 1 for the palette-only table.
+ * @facts, @out, @max, @need_function: as wpe_commands_build; @count: how many
+ * are in @out already.
+ * Return: how many are in @out now.
+ */
+static size_t wpe_command_add_rows(const WpeMenuRow *rows, size_t n, int only,
+                                   const WpeMenuFacts *facts, WpeCommand *out, size_t max,
+                                   int need_function, size_t count)
+{
  const WpeMenuHead *heads = wpe_menu_heads(NULL);
  int composition = wpe_menu_bar_composition(facts->prog);
+ size_t i;
 
- for (i = 0; i < rows && count < max; i++)
+ for (i = 0; i < n && count < max; i++)
  {
-  if (!wpe_menu_head_shown(&heads[r[i].menu], composition))
+  if (!wpe_menu_head_shown(&heads[rows[i].menu], composition))
    continue;
-  if (!wpe_menu_row_shown(&r[i], facts) || !wpe_command_row_listed(&r[i]))
+  if (!wpe_menu_row_in_mode(&rows[i], facts) || !wpe_command_row_listed(&rows[i]))
    continue;
-  if (need_function && r[i].fkt == NULL)
+  if (need_function && rows[i].fkt == NULL)
    continue;
-  wpe_command_label(&r[i], out[count].label, sizeof out[count].label);
+  wpe_command_label(&rows[i], out[count].label, sizeof out[count].label);
   out[count].row = i;
+  out[count].only = only;
   count++;
  }
  return(count);
 }
 
+size_t wpe_commands_build(const WpeMenuFacts *facts, WpeCommand *out, size_t max,
+                          int need_function)
+{
+ size_t n, count;
+ const WpeMenuRow *rows = wpe_menu_rows(&n);
+
+ count = wpe_command_add_rows(rows, n, 0, facts, out, max, need_function, 0);
+ rows = wpe_palette_only_rows(&n);
+ return(wpe_command_add_rows(rows, n, 1, facts, out, max, need_function, count));
+}
+
 const char *wpe_command_key(const WpeCommand *c, const WpeMenuFacts *facts,
                             char *buf, size_t n)
 {
- const WpeMenuRow *r = &wpe_menu_rows(NULL)[c->row];
+ const WpeMenuRow *r = wpe_command_menu_row(c);
+ unsigned flag = c->only ? WPE_ROW_ANY : WPE_ROW_MENU;
 
  buf[0] = '\0';
  if (r->action == WPE_ACT_NONE)
   return(buf);
  wpe_binding_key_text(buf, n, (WpeAction)r->action, facts->style, r->contexts,
-                      WPE_ROW_MENU, WPE_NAME_DOC, r->sep, facts->prog);
+                      flag, WPE_NAME_DOC, r->sep, facts->prog);
  return(buf);
 }
 
@@ -154,6 +179,13 @@ int wpe_palette_mode(const char *input, const char **rest)
   mode = WPE_PALETTE_SYMBOLS;
  *rest = (mode == WPE_PALETTE_FILES) ? input : input + 1;
  return(mode);
+}
+
+int wpe_palette_marker(const char *rest)
+{
+ if ((rest[0] != 'm' && rest[0] != 'M') || rest[1] < '0' || rest[1] > '9' || rest[2] != '\0')
+  return(-1);
+ return(rest[1] - '0');
 }
 
 /**

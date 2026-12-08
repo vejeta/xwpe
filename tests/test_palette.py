@@ -458,3 +458,142 @@ def test_a_line_too_large_after_a_name_is_said_to_be_too_large(tmp_path):
         w.key("long:99999999999", delay=0.6)
         w.key(ENTER, delay=0.8)
         expect_screen(w, "too large for a line")
+
+
+def _sgr(button, col, row, press=True):
+    """An SGR 1006 mouse report at 1-based screen (col, row)."""
+    return "\x1b[<%d;%d;%d%s" % (button, col, row, "M" if press else "m")
+
+
+# The commands only the palette names: a binding with no menu row, the switches
+# of the key style and of the block mode.
+def _cpp_session(tmp_path, seed, extra=MODERN):
+    _make_tree(tmp_path)
+    return WpeSession(str(tmp_path), seed, filename="t.cpp", env_extra=extra)
+
+
+# @scenario SC-palette-37
+def test_a_command_with_no_menu_row_is_found_by_name_with_its_key_and_runs(tmp_path):
+    """Toggle Comment is in no menu: '>toggle comment' lists it with Ctrl-/
+    beside it, and Enter comments the line."""
+    with _cpp_session(tmp_path, "int a;\n") as w:
+        w.key(CTRL_P, delay=0.5)
+        w.key(">toggle comment", delay=0.6)
+        row = _row_with(w, "Edit: Toggle Comment", "Ctrl-/")
+        assert row is not None, "Toggle Comment should show Ctrl-/:\n%s" % _screen(w)
+        w.key(ENTER, delay=0.8)
+        w.save()
+        assert w.text() == "// int a;\n"
+
+
+# @scenario SC-palette-37
+def test_move_line_down_and_duplicate_line_are_commands_by_name(tmp_path):
+    with _cpp_session(tmp_path, "a\nb\n") as w:
+        w.key(CTRL_P, delay=0.5)
+        w.key(">move line down", delay=0.6)
+        assert _row_with(w, "Edit: Move Line Down", "Alt-Down") is not None, _screen(w)
+        w.key(ENTER, delay=0.8)
+        w.save()
+        assert w.text() == "b\na\n"
+        w.key(CTRL_P, delay=0.5)
+        w.key(">duplicate line", delay=0.6)
+        w.key(ENTER, delay=0.8)
+        w.save()
+        assert w.text() == "b\na\na\n"
+
+
+# @scenario SC-palette-38
+def test_a_command_a_menu_hides_in_this_mode_is_still_there_by_name(tmp_path):
+    """Block > MarK Word is not in the Borland menus with anchor blocks (Ctrl-D
+    is delete there), but the palette lists it, with no key, and runs it."""
+    with _session(tmp_path, seed="hello world\n", extra=BORLAND) as w:
+        w.menu(ALT.HELP, "c")
+        expect_screen(w, "Command palette")
+        w.key("mark word", delay=0.6)
+        row = _row_with(w, "Block: Mark Word")
+        assert row is not None, _screen(w)
+        assert "Ctrl-D" not in row, row
+        w.key(ENTER, delay=0.8)
+        w.key("\x0b", "y", delay=0.5)           # Ctrl-K Y deletes the block it marked
+        w.save()
+        assert w.text() == " world\n", w.text()
+
+
+# @scenario SC-palette-39
+def test_the_palette_switches_the_keys_both_ways(tmp_path):
+    """Options: Keys: Borland makes F2 save and Options: Keys: Modern Ctrl-S."""
+    with _session(tmp_path, extra=MODERN) as w:
+        w.key(CTRL_P, delay=0.5)
+        w.key(">keys borland", delay=0.6)
+        w.key(ENTER, delay=0.8)
+        w.key("X", "\x1bOQ", delay=0.6)           # F2
+        assert _disk(tmp_path, "t.txt") == "Xabc\n", _disk(tmp_path, "t.txt")
+        w.menu(ALT.HELP, "c")
+        expect_screen(w, "Command palette")
+        w.key("keys modern", delay=0.6)
+        w.key(ENTER, delay=0.8)
+        w.key("Y", CTRL_S, delay=0.6)
+        assert _disk(tmp_path, "t.txt") == "XYabc\n", _disk(tmp_path, "t.txt")
+
+
+# @scenario SC-palette-39
+def test_the_palette_switches_how_a_block_is_marked(tmp_path):
+    """Selection blocks: Shift-Down selects the line and typing replaces it.
+    After Options: Blocks: Anchor the same keys select nothing."""
+    with _session(tmp_path, seed="a\nb\n", extra=MODERN) as w:
+        w.key(CTRL_P, delay=0.5)
+        w.key(">blocks anchor", delay=0.6)
+        w.key(ENTER, delay=0.8)
+        w.key("\x1b[1;2B", "X", delay=0.6)
+        w.save()
+        assert w.text() == "a\nXb\n", w.text()
+    other = tmp_path / "sel"
+    other.mkdir()
+    with _session(other, seed="a\nb\n", extra=MODERN) as w:
+        w.key("\x1b[1;2B", "X", delay=0.6)
+        w.save()
+        assert w.text() == "Xb\n", w.text()
+
+
+# @scenario SC-palette-40
+def test_colon_m_and_a_digit_jumps_to_the_marker(tmp_path):
+    """Ctrl-K 3 sets marker 3 on the third line; after Ctrl-Home, ':m3' goes back."""
+    with _session(tmp_path, seed="a\nb\nc\nd\n", extra=MODERN) as w:
+        w.key("\x1b[B", "\x1b[B", "\x0b", "3", "\x1b[1;5H", delay=0.5)
+        w.key(CTRL_P, delay=0.5)
+        w.key(":m3", delay=0.5)
+        w.key(ENTER, delay=0.8)
+        w.key("X", delay=0.4)
+        w.save()
+        assert w.text() == "a\nb\nXc\nd\n", w.text()
+
+
+# @scenario SC-palette-40
+def test_colon_and_a_number_still_goes_to_a_line(tmp_path):
+    with _session(tmp_path, seed="a\nb\nc\n", extra=MODERN) as w:
+        w.key(CTRL_P, delay=0.5)
+        w.key(":2", delay=0.5)
+        w.key(ENTER, delay=0.8)
+        w.key("X", delay=0.4)
+        w.save()
+        assert w.text() == "a\nXb\nc\n", w.text()
+
+
+# @scenario SC-palette-41
+def test_the_modern_bar_names_the_key_of_the_palette_and_borland_does_not(tmp_path):
+    with _session(tmp_path, extra=MODERN) as w:
+        bar = w.display()[-1]
+        assert "^P Cmd" in bar, repr(bar)
+    other = tmp_path / "borland"
+    other.mkdir()
+    with _session(other, extra=BORLAND) as w:
+        assert "^P Cmd" not in w.display()[-1], repr(w.display()[-1])
+
+
+# @scenario SC-palette-41
+def test_a_click_on_the_cmd_entry_opens_the_box(tmp_path):
+    with _session(tmp_path, extra=MODERN) as w:
+        rows = w.display()
+        x = rows[-1].index("^P Cmd")
+        w.key(_sgr(0, x + 3, len(rows), True), _sgr(0, x + 3, len(rows), False), delay=0.7)
+        expect_screen(w, "Quick open")
