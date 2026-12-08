@@ -12,11 +12,11 @@ asserts the ground truth on disk.
 import functools
 import os
 import shutil
-import subprocess
 import tempfile
 
 import pytest
 import deep_folder
+import gui_owner
 from host_tools import needs
 from test_ai_changeset import _ai_build, _git, _git_commit, TWENTY, CHANGED_LINE
 from test_ai_changeset_scope import _drive, _edit_reply
@@ -44,6 +44,8 @@ DEEP_FILE_MARGIN = 100
 # The least the probe tries, and the smallest step it settles for.
 PROBE_START_BYTES = 500
 PROBE_STEP_BYTES = 50
+# The longest one git line of the probe may take on an idle machine (scaled).
+PROBE_GIT_TIMEOUT_S = 30
 # The git lines the editor's checkpoint and review run in the workspace.
 PROBE_GIT_LINES = (
     ("add", "-A"), ("commit", "-qm", "seed"), ("status", "--porcelain"),
@@ -60,15 +62,14 @@ def _git_keeps_folder(scratch, total):
     base = os.path.join(scratch, "p%d" % total)
     os.mkdir(base)
     folder = deep_folder.at_least(base, total, component=FOLDER_NAME_BYTES)
-    env = dict(os.environ, HOME=scratch, XDG_CONFIG_HOME=scratch,
-               GIT_CONFIG_NOSYSTEM="1")
+    env = {"XDG_CONFIG_HOME": scratch, "GIT_CONFIG_NOSYSTEM": "1"}
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@t",
            "-c", "commit.gpgsign=false"]
 
     def run(*args):
-        return subprocess.run(git + list(args), cwd=folder, env=env,
-                              stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL).returncode == 0
+        done = gui_owner.run_tool(git + list(args), PROBE_GIT_TIMEOUT_S, cwd=folder,
+                                  home=scratch, extra_env=env)
+        return done.returncode == 0
 
     with open(os.path.join(folder, "t.c"), "w") as f:
         f.write(TWENTY)
