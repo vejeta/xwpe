@@ -20,6 +20,14 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A workspace with a very long path now works with the assistant's review and
+  revert.  The checkpoint, the review of a run, `r` (revert) and the check of a
+  file that was only touched built their git lines in buffers that held a
+  folder of about 1100 to 1400 bytes at most, so a git workspace
+  deeper than that was checkpointed as copies of the open files only, or a
+  revert left a changed file in place.  The lines now take a path as long as
+  the system allows, and a line that still does not fit is refused instead of
+  run cut.
 * A long assistant task no longer makes a local model forget how it began.
   When the model's window is known, an agent or plan run weighs its
   conversation before every turn and, at 80 percent of what the window leaves
