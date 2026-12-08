@@ -5,9 +5,16 @@ name the workspace and the file quoted for the shell.  Those lines used to be
 built in buffers of 1100 to 4200 bytes, so a workspace of about 1095 bytes or
 more was refused by the checkpoint (it fell back to copies of the open files)
 or by the revert (the file stayed changed).  Each row below builds a
-workspace of 4000 bytes out of nested folders (the deepest git keeps; PATH_MAX
-is 4096), or a file 3900 bytes down, and asserts the ground truth on disk.
+workspace out of nested folders as deep as the installed git keeps (measured
+once, up to 4000 bytes; PATH_MAX is 4096), or a file 100 bytes less down, and
+asserts the ground truth on disk.
 """
+import functools
+import os
+import shutil
+import subprocess
+import tempfile
+
 import pytest
 import deep_folder
 from host_tools import needs
@@ -22,16 +29,98 @@ pytestmark = [
     needs("git"),
 ]
 
-# How long the workspace path is, in bytes: PATH_MAX is 4096 with the NUL, and
-# git itself fails to make its own folder (`.git/hooks/...`) in a workspace of
-# about 4050 bytes, so 4000 is the deepest one git can keep.
-DEEP_WORKSPACE_BYTES = 4000
+# The deepest workspace the installed git keeps is a property of that git
+# (PATH_MAX is 4096 with the NUL; git 2.53 keeps about 4000 bytes, git 2.56
+# fails well before that), so it is measured, not assumed.  The deepest the
+# rows ever ask for, and the least that still makes them mean something:
+DEEP_WORKSPACE_CEILING = 4000
+DEEP_WORKSPACE_FLOOR = 3000
 # Long names, so a deep folder is few folders: every folder of the path is
 # looked at by the editor and by git, and sixty of them make a slow row.
 FOLDER_NAME_BYTES = 200
-# The folders above a file in a short workspace; the file's own name and the
-# workspace come to just under PATH_MAX.
-DEEP_FILE_BYTES = 3900
+# The folders above a file in a short workspace: the file's own name and the
+# workspace come to this much less than the workspace git keeps.
+DEEP_FILE_MARGIN = 100
+# The least the probe tries, and the smallest step it settles for.
+PROBE_START_BYTES = 500
+PROBE_STEP_BYTES = 50
+# The git lines the editor's checkpoint and review run in the workspace.
+PROBE_GIT_LINES = (
+    ("add", "-A"), ("commit", "-qm", "seed"), ("status", "--porcelain"),
+    ("diff", "HEAD"), ("show", "HEAD:t.c"), ("rev-parse", "--verify", "HEAD"),
+)
+
+
+def _git_keeps_folder(scratch, total):
+    """True when git works in a fresh folder of `total` bytes under `scratch`.
+
+    Runs init, then the lines the checkpoint and the review run (add, commit,
+    status, diff, show), each of which must exit 0.
+    """
+    base = os.path.join(scratch, "p%d" % total)
+    os.mkdir(base)
+    folder = deep_folder.at_least(base, total, component=FOLDER_NAME_BYTES)
+    env = dict(os.environ, HOME=scratch, XDG_CONFIG_HOME=scratch,
+               GIT_CONFIG_NOSYSTEM="1")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t",
+           "-c", "commit.gpgsign=false"]
+
+    def run(*args):
+        return subprocess.run(git + list(args), cwd=folder, env=env,
+                              stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL).returncode == 0
+
+    with open(os.path.join(folder, "t.c"), "w") as f:
+        f.write(TWENTY)
+    if not run("init", "-q"):
+        return False
+    return all(run(*line) for line in PROBE_GIT_LINES)
+
+
+@functools.lru_cache(maxsize=None)
+def _deepest_workspace_git_keeps():
+    """The deepest workspace, in bytes, the installed git works in (once per session).
+
+    The rows put the editor at git's own limit.  That limit differs by git
+    version (the path of its own `.git/hooks/...` folders must fit), so a row
+    that assumed one number failed on a machine whose git keeps less, for a
+    premise that is no defect of the editor.  The answer is found by growing a
+    folder in a scratch place and running the lines the editor runs; it is
+    capped at DEEP_WORKSPACE_CEILING.
+    """
+    scratch = tempfile.mkdtemp(prefix="gitlimit.")
+    try:
+        if _git_keeps_folder(scratch, DEEP_WORKSPACE_CEILING):
+            return DEEP_WORKSPACE_CEILING
+        low, high = PROBE_START_BYTES, DEEP_WORKSPACE_CEILING
+        if not _git_keeps_folder(scratch, low):
+            return 0
+        while high - low > PROBE_STEP_BYTES:
+            mid = (low + high) // 2
+            if _git_keeps_folder(scratch, mid):
+                low = mid
+            else:
+                high = mid
+        return low
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _deep_workspace_bytes():
+    """How long the deep workspace is on this machine; the row skips when git
+    keeps too little for the row to mean anything (a premise skip: the rows
+    are about the editor at git's limit, and this git's limit is too low)."""
+    kept = _deepest_workspace_git_keeps()
+    if kept < DEEP_WORKSPACE_FLOOR:
+        pytest.skip("the installed git keeps a workspace of %d bytes; these "
+                    "rows need at least %d" % (kept, DEEP_WORKSPACE_FLOOR))
+    return kept
+
+
+def _deep_file_bytes():
+    """How deep below a short workspace the deep file lies: git's limit less
+    the room for the file's own name."""
+    return _deep_workspace_bytes() - DEEP_FILE_MARGIN
 
 
 def _deep_folder(base, total):
@@ -42,7 +131,7 @@ def _deep_folder(base, total):
 
 def _deep_workspace(base):
     """The deepest workspace under `base` git can keep."""
-    return _deep_folder(base, DEEP_WORKSPACE_BYTES)
+    return _deep_folder(base, _deep_workspace_bytes())
 
 
 def _deep_file_repo(tmp_path, attributes=None, content=TWENTY):
@@ -56,7 +145,7 @@ def _deep_file_repo(tmp_path, attributes=None, content=TWENTY):
     _git(tmp_path, "init", "-q")
     if attributes:
         (tmp_path / ".gitattributes").write_text(attributes)
-    folder = _deep_folder(tmp_path, DEEP_FILE_BYTES)
+    folder = _deep_folder(tmp_path, _deep_file_bytes())
     (folder / "f.c").write_bytes(content.encode())
     (tmp_path / "t.c").write_text(TWENTY)
     _git_commit(tmp_path, "seed")
@@ -203,7 +292,7 @@ def test_c_commits_in_a_4000_byte_workspace(tmp_path):
     The commit asks git where HEAD is, and later how the committed file
     compares with it, each through a line that names the workspace.
     """
-    ws = _commit_repo(tmp_path, DEEP_WORKSPACE_BYTES)
+    ws = _commit_repo(tmp_path, _deep_workspace_bytes())
     before = _head(ws, tmp_path)
     _, trace = _run_c(tmp_path, ws, RUN_EDIT)
     assert _head(ws, tmp_path) != before, trace[-400:]
