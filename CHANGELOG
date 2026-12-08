@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A local model that can think is now asked to think for a chat and a
+  Multi-file edit and not for an agent turn, an Edit or a completion, where
+  thinking first only made each step slower.  The new key AIThink (auto, on,
+  off; XWPE_AI_THINK) decides, and a model the server does not list as able
+  to think is never sent the field.
 * A workspace with a very long path now works with the assistant's review and
   revert.  The checkpoint, the review of a run, `r` (revert) and the check of a
   file that was only touched built their git lines in buffers that held a

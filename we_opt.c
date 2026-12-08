@@ -1929,6 +1929,8 @@ int WpeReadProgramming(ECNT *cn, char *section, char *option, char *value)
   e_ai_stall_limit = wpe_ai_stall_limit_from_text(value);
  } else if (WpeStrccmp("AIAgentMaxSteps", option) == 0) {
   e_ai_agent_max_steps = wpe_ai_agent_max_steps_from_text(value);
+ } else if (WpeStrccmp("AIThink", option) == 0) {
+  e_ai_think = wpe_ai_think_from_name(value);
  } else if (WpeStrccmp("AIContextTokens", option) == 0) {
   e_ai_context_tokens = wpe_ai_tokens_from_text(value, 0);
  } else if (WpeStrccmp("AIMaxOutputTokens", option) == 0) {
@@ -2019,6 +2021,9 @@ int WpeWriteProgramming(ECNT *cn, char *section, FILE *opt_file)
   fprintf(opt_file, "AIKeepAlive : %s\n", wpe_ai_cfg_str_to_save(WPE_AI_CFG_KEEP_ALIVE));
  if (*wpe_ai_cfg_str_to_save(WPE_AI_CFG_TEMPERATURE))
   fprintf(opt_file, "AITemperature : %s\n", wpe_ai_cfg_str_to_save(WPE_AI_CFG_TEMPERATURE));
+ if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_THINK) != WPE_AI_THINK_AUTO)
+  fprintf(opt_file, "AIThink : %s\n",
+          wpe_ai_think_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_THINK)));
  /* The same for where the project instructions go and how much of the file the
     prompt carries: written only when the user moved them off the defaults. */
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_PROJECT_SCOPE) != WPE_AI_PROJECT_AGENT)

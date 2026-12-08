@@ -69,6 +69,7 @@ int   e_ai_context_tokens = 0;         /* the window the user sizes requests for
 int   e_ai_max_output = WPE_AI_OUTPUT_DEFAULT;  /* tokens one reply may run to        */
 char *e_ai_keep_alive = NULL;          /* how long the server keeps the model loaded   */
 char *e_ai_temperature = NULL;         /* sampling temperature as typed; NULL = by mode */
+int   e_ai_think = WPE_AI_THINK_AUTO;  /* AIThink: auto, on or off for a model that thinks */
 int   e_ai_project_scope = WPE_AI_PROJECT_AGENT;  /* where the project instructions
                                           are folded in: the modes that act, every
                                           mode, or nowhere                          */
@@ -1399,6 +1400,7 @@ static const struct ai_cfg_binding g_ai_cfg_bind[WPE_AI_CFG_KEYS] = {
  { NULL,               &e_ai_temperature }, /* WPE_AI_CFG_TEMPERATURE   */
  { &e_ai_stall_limit, NULL },               /* WPE_AI_CFG_STALL_LIMIT */
  { &e_ai_agent_max_steps, NULL },           /* WPE_AI_CFG_AGENT_MAX_STEPS */
+ { &e_ai_think,        NULL },              /* WPE_AI_CFG_THINK       */
 };
 
 /**
@@ -1577,6 +1579,39 @@ static void ai_config_apply_env_sizes(void)
   free(e_ai_temperature);
   e_ai_temperature = *e ? ai_strdup(e) : NULL;
   ai_file_shadow(WPE_AI_CFG_TEMPERATURE);
+ }
+ if ((e = getenv("XWPE_AI_THINK"))) {
+  e_ai_think = wpe_ai_think_from_name(e);
+  ai_file_shadow(WPE_AI_CFG_THINK);
+ }
+}
+
+/**
+ * wpe_ai_think_from_name - The AIThink setting a value names.
+ * @name: the value from xwperc or XWPE_AI_THINK (NULL allowed).
+ *
+ * "on" and "off" force thinking; anything else, a typing slip included, is
+ * auto, so a mistyped value never turns a model's thinking on or off by
+ * accident.
+ * Return: WPE_AI_THINK_ON, WPE_AI_THINK_OFF or WPE_AI_THINK_AUTO.
+ */
+int wpe_ai_think_from_name(const char *name)
+{
+ if (!name)                     return WPE_AI_THINK_AUTO;
+ if (!strcasecmp(name, "on"))   return WPE_AI_THINK_ON;
+ if (!strcasecmp(name, "off"))  return WPE_AI_THINK_OFF;
+ return WPE_AI_THINK_AUTO;
+}
+
+/**
+ * wpe_ai_think_name - The word Save Options writes for an AIThink setting.
+ */
+const char *wpe_ai_think_name(int think)
+{
+ switch (think) {
+  case WPE_AI_THINK_ON:  return "on";
+  case WPE_AI_THINK_OFF: return "off";
+  default:               return "auto";
  }
 }
 
@@ -2016,6 +2051,7 @@ struct ai_profile_entry {
  char *model;
  int   window;
  int   num_ctx;
+ int   think;     /* /api/show lists the "thinking" capability */
 };
 static struct ai_profile_entry g_profiles[AI_PROFILES_MAX];
 static int g_profiles_used = 0;
@@ -2037,12 +2073,13 @@ static struct ai_profile_entry *ai_profile_find(const char *model)
 /**
  * ai_profile_remember - Record @model's window and Modelfile window, once.
  * @model: its name; @window: what the server reported (0: nothing);
- * @num_ctx: what its Modelfile sets (0: nothing).
+ * @num_ctx: what its Modelfile sets (0: nothing); @think: 1 when the server
+ * lists the "thinking" capability.
  *
  * A model already recorded keeps its first entry.  When the table is full the
  * oldest entry makes room.
  */
-static void ai_profile_remember(const char *model, int window, int num_ctx)
+static void ai_profile_remember(const char *model, int window, int num_ctx, int think)
 {
  struct ai_profile_entry *e = ai_profile_find(model);
  if (e)
@@ -2057,6 +2094,7 @@ static void ai_profile_remember(const char *model, int window, int num_ctx)
  e->model = ai_strdup(model);
  e->window = window;
  e->num_ctx = num_ctx;
+ e->think = think;
 }
 
 /* One k in a token count is 1024 tokens, as the pane header writes it. */
@@ -2250,6 +2288,49 @@ static const char *ai_req_temperature(const wpe_ai_req *req)
 }
 
 /**
+ * ai_model_can_think - Whether the server said @model can think.
+ * @model: the model's name.  Return: 1 when /api/show listed "thinking".
+ */
+static int ai_model_can_think(const char *model)
+{
+ const struct ai_profile_entry *known = ai_profile_find(model);
+ return known && known->think;
+}
+
+/**
+ * ai_think_wanted - Whether a request of this kind should think, by AIThink.
+ * @req: the request.
+ *
+ * auto thinks where the answer is prose or a plan (chat, multi-file plan) and
+ * not for a tool turn, an edit or a completion, where thinking first only
+ * makes each step slower.  on and off force the answer for every kind.
+ * Return: 1 or 0.
+ */
+static int ai_think_wanted(const wpe_ai_req *req)
+{
+ if (e_ai_think == WPE_AI_THINK_ON)
+  return 1;
+ if (e_ai_think == WPE_AI_THINK_OFF)
+  return 0;
+ return req->mode == WPE_AI_REQ_CHAT || req->mode == WPE_AI_REQ_PLAN;
+}
+
+/**
+ * ai_add_think - Tell a model that can think whether to, and leave the rest alone.
+ * @root: the request body; @req: the request; @model: the model it goes to.
+ *
+ * A model without the "thinking" capability gets no field at all: servers
+ * refuse "think" for models that cannot, and one refused request ends the
+ * task.
+ */
+static void ai_add_think(struct json_object *root, const wpe_ai_req *req, const char *model)
+{
+ if (!ai_model_can_think(model))
+  return;
+ json_object_object_add(root, "think", json_object_new_boolean(ai_think_wanted(req)));
+}
+
+/**
  * ai_duration_valid - Whether @text is a duration the server's parser reads.
  * @text: digits with optional fraction, each followed by ns, us, ms, s, m or h,
  * one or more times ("5m", "1h30m"), after an optional sign.
@@ -2348,7 +2429,8 @@ static void ai_add_number_text(struct json_object *o, const char *key, const cha
  * assistant can act on).  keep_alive spares the user a reload between
  * questions.
  */
-static void ai_body_ollama_options(struct json_object *root, const wpe_ai_req *req)
+static void ai_body_ollama_options(struct json_object *root, const wpe_ai_req *req,
+                                   const char *model)
 {
  struct json_object *opt = json_object_new_object();
  json_object_object_add(opt, "num_ctx", json_object_new_int(ai_window_of(req->model)));
@@ -2356,6 +2438,7 @@ static void ai_body_ollama_options(struct json_object *root, const wpe_ai_req *r
  ai_add_number_text(opt, "temperature", ai_req_temperature(req));
  json_object_object_add(root, "options", opt);
  ai_add_keep_alive(root);
+ ai_add_think(root, req, model);
  json_object_object_add(root, "truncate", json_object_new_boolean(0));
  json_object_object_add(root, "shift", json_object_new_boolean(0));
 }
@@ -2453,7 +2536,7 @@ static char *ai_build_body(int backend, const wpe_ai_req *req)
    json_object_array_add(arr, ai_message_json(req->msgs[i].role, req->msgs[i].content));
   json_object_object_add(root, "messages", arr);
   if (backend == WPE_AI_OLLAMA)
-   ai_body_ollama_options(root, req);
+   ai_body_ollama_options(root, req, model);
   else
    ai_body_openai_options(root, req);
  }
@@ -3118,6 +3201,7 @@ void wpe_ai_list_models_cancel(wpe_ai_listing *l)
    for (where the model sits, its version). */
 #define AI_PROFILE_DEADLINE_MS WPE_AI_LIST_DEADLINE_MS
 #define AI_CONTEXT_LENGTH_SUFFIX ".context_length"
+#define AI_CAPABILITY_THINKING "thinking"
 #define AI_NUM_CTX_PARAM "num_ctx"
 
 struct wpe_ai_profile_get {
@@ -3147,6 +3231,30 @@ static int ai_profile_context_length(struct json_object *o)
    found = (int)json_object_get_int64(val);
  }
  return found;
+}
+
+/**
+ * ai_profile_has_thinking - Whether /api/show lists the "thinking" capability.
+ * @o: the JSON.  Return: 1 when the model can think, else 0.
+ *
+ * A server that says nothing about capabilities is read as a model that cannot
+ * think, so the request never carries a field the server may refuse.
+ */
+static int ai_profile_has_thinking(struct json_object *o)
+{
+ struct json_object *caps;
+ size_t i, n;
+ if (!json_object_object_get_ex(o, "capabilities", &caps) ||
+     json_object_get_type(caps) != json_type_array)
+  return 0;
+ n = json_object_array_length(caps);
+ for (i = 0; i < n; i++) {
+  struct json_object *c = json_object_array_get_idx(caps, i);
+  if (json_object_get_type(c) == json_type_string &&
+      !strcmp(json_object_get_string(c), AI_CAPABILITY_THINKING))
+   return 1;
+ }
+ return 0;
 }
 
 /**
@@ -3219,7 +3327,7 @@ static void ai_version_ask(void)
  */
 static void ai_profile_pin_unknown(const char *model)
 {
- ai_profile_remember(model, 0, 0);
+ ai_profile_remember(model, 0, 0, 0);
 }
 
 /**
@@ -3230,7 +3338,7 @@ static void ai_profile_got(const wpe_http_got *got, void *ud)
 {
  struct wpe_ai_profile_get *p = ud;
  struct json_object *o = NULL;
- int window = 0, num_ctx;
+ int window = 0, num_ctx, think;
  char why[AI_LISTING_WHY_MAX];
  why[0] = '\0';
  if (got->how == WPE_HTTP_GOT_DONE && got->status == 200)
@@ -3238,10 +3346,11 @@ static void ai_profile_got(const wpe_http_got *got, void *ud)
  if (o) {
   window = ai_profile_context_length(o);
   num_ctx = ai_profile_modelfile_ctx(o);
+  think = ai_profile_has_thinking(o);
   json_object_put(o);
-  ai_profile_remember(p->model, window, num_ctx);
-  wpe_ai_trace("profile model=%s window=%d modelfile_ctx=%d effective=%d",
-               p->model, window, num_ctx, wpe_ai_window_tokens());
+  ai_profile_remember(p->model, window, num_ctx, think);
+  wpe_ai_trace("profile model=%s window=%d modelfile_ctx=%d effective=%d think=%d",
+               p->model, window, num_ctx, wpe_ai_window_tokens(), think);
   ai_version_ask();
  } else {
   if (got->why && *got->why)
