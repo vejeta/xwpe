@@ -154,6 +154,21 @@ things the emulated pipeline does not cover:
   [ ] Clipboard interoperates with other Wayland apps in both directions:
       copy in xwpe -> paste in a browser/terminal, and back.  Both CLIPBOARD
       (Ctrl-C/V) and PRIMARY (middle-click) selections.
+  [ ] Paste from a slow owner (also under X11): copy a few megabytes in an
+      application that serves its selection slowly (a terminal emulator
+      copying a very large scrollback), then Ctrl-V in xwpe while a Compile
+      runs.  The Messages window keeps filling during the paste, a key typed
+      meanwhile is kept for after it, and an owner that goes silent ends the
+      paste after about two seconds (about one second under X11) with what
+      came.  Not automated: a client that owns a Wayland selection needs an
+      input serial from a real seat, and wl-copy answers at once; the X11
+      owner of tests/x11/test_clipboard_slow_owner.py only proves the paste
+      still lands, not that a build is served meanwhile.  The stalled READER
+      is automated (tests/wayland/test_clipboard_slow_peer.py).
+  [ ] Debugger in an external xterm (X11, Debug options "Full Screen"):
+      start a session; the editor answers keys during the first fifth of a
+      second and then takes the keyboard back from the xterm.  The settle is
+      a loop timer now, not a sleep; no headless row can time it.
   [ ] Keyboard: national layouts and dead-key compose produce accented
       characters; held keys autorepeat; modifiers (Alt/Ctrl/Shift) reach the
       menus.

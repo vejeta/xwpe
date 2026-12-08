@@ -29,7 +29,6 @@ we_ai_ws.o wpe_ai_wait_run 1 keep ws_hook_wait_run, the commit hooks' wait (thei
 we_edit.o poll 1 keep the test hold of a question: waits on the test's fifo and the end-request pipe, nothing else
 
 # the debugger
-we_debug.o usleep 1@with-x P9o the external xterm settle
 we_debug.o STDIN_FILENO 1 keep ttyname_r names the editor's own terminal; no read
 we_debug.o tcgetattr 2 keep the debugger's own pty (its erase key, the external xterm's line), not the user's terminal
 we_debug.o tcsetattr 1@with-x keep the external xterm's line settings, a pty of the debugger's own, not the user's terminal
@@ -97,8 +96,6 @@ we_term.o write 4 keep e_t_on_suspend's three writes of the modes and the signal
 
 # console mouse, clipboard, display
 we_gpm.o STDIN_FILENO 4 keep isatty asks whether the terminal is the console, and a hold mutes and gives back the keyboard's descriptor in the loop; no read
-we_wayland.o poll 1 P9o the clipboard pipe
-we_xterm.o poll 1 P9o the paste wait for SelectionNotify
 
 # children: started, signalled and reaped only by we_child.c (its
 # wpe_child_reap_now is the body of the SIGCHLD handler in we_unix.c).
@@ -135,7 +132,6 @@ we_testdump.o write 1 keep the test's dump pipe, not a child
 # writers: bytes for a child go through wpe_fd_write (we_fdloop.c).
 we_ai.o write 1 keep the test backend's temporary file, not a child
 we_ai_http.o write 1 keep a server's socket, not a child: written from the loop's wake-ups, a TLS write retried with the same buffer
-we_wayland.o write 1 P9o the clipboard pipe
 we_startcmd.o fdopen 1 keep the remembered answers' store, a regular file checked on its descriptor, not a child
 we_read.o fdopen 1 keep the read owner's one descriptor stream: a regular file judged on its descriptor before a byte is read, not a child
 we_write.o fdopen 1 keep the write owner's one stream: the file a write goes to, opened without cutting it so its bits can be read first, which a list printed line by line is also given; files the user named, not a child

@@ -296,6 +296,12 @@ int e_fd_watch(int fd, int events, wpe_fd_callback cb, void *data,
 	(void)fd; (void)events; (void)cb; (void)data; (void)what;
 	return 0;
 }
+int64_t wpe_clock_ms(void) { return 0; }
+int wpe_fd_wait_for(wpe_wait_pred pred, long deadline_ms, const char *what)
+{
+	(void)pred; (void)deadline_ms; (void)what;
+	return WPE_WAIT_TIMEOUT;
+}
 void e_firstl(FENSTER *f, int sw) { (void)f; (void)sw; }
 int e_frb_x_menue(int sw, struct WpeBox *parent, FENSTER *f, int md)
 {

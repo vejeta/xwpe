@@ -78,4 +78,4 @@ xwpe-contain.c|helper_exec_errno|1|handshake||the helper reads, from a pipe it m
 we_debug.c|e_d_err_skip_rest|1|pass:errline||the error stream is non-blocking and drained from the loop: "not 1" is "nothing more now"; it hands a line out in pieces when it arrives in pieces. Back: that reader is next changed, or a warning is shown as two
 we_debug.c|e_e_line_read|1|pass:errline||as e_d_err_skip_rest
 we_debug.c|e_d_nb_fill|1|pass:nbfill||sets O_NONBLOCK on the debugger's output and then clears it (flags & ~O_NONBLOCK) instead of restoring the flags it found, which undoes the standing state for every later reader of that descriptor; e_d_gm_read_now restores. Back: a reader of that pipe that waits, or the next change of this function
-we_wayland.c|clip_pipe_drain|1|pass:paste||end of file on one descriptor while serving another is the loop's work; poll is never restarted and a signal ends the paste with what had come. Back: the loop's rework of the paste
+we_wayland.c|clip_drain_chunk|1|loop|clip_fd_nonblocking|the paste's pipe, made non-blocking by clip_pipe_drain before the loop watches it; read once when the loop says it is readable, end of file ends the paste

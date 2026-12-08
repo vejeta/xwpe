@@ -125,6 +125,38 @@
    "id": "SC-display-02",
    "requirement": "Alt-Insert pastes and Alt-Delete copies on every display",
    "layer": "wayland",
+   "test": "tests/wayland/test_clipboard_slow_peer.py::test_copy_served_to_a_stalled_reader_keeps_the_editor_answering",
+   "status": "new",
+   "needs": ["weston", "wl-paste"]
+  },
+  {
+   "id": "SC-display-02",
+   "requirement": "Alt-Insert pastes and Alt-Delete copies on every display",
+   "layer": "wayland",
+   "test": "tests/wayland/test_clipboard_slow_peer.py::test_copy_served_to_a_late_reader_arrives_whole",
+   "status": "new",
+   "needs": ["weston", "wl-paste"]
+  },
+  {
+   "id": "SC-display-02",
+   "requirement": "Alt-Insert pastes and Alt-Delete copies on every display",
+   "layer": "x11",
+   "test": "tests/x11/test_clipboard_slow_owner.py::test_paste_from_a_late_owner_arrives",
+   "status": "new",
+   "needs": ["Xvfb", "xdotool", "gcc"]
+  },
+  {
+   "id": "SC-display-02",
+   "requirement": "Alt-Insert pastes and Alt-Delete copies on every display",
+   "layer": "x11",
+   "test": "tests/x11/test_clipboard_slow_owner.py::test_paste_from_a_silent_owner_gives_up_and_the_editor_goes_on",
+   "status": "new",
+   "needs": ["Xvfb", "xdotool", "gcc"]
+  },
+  {
+   "id": "SC-display-02",
+   "requirement": "Alt-Insert pastes and Alt-Delete copies on every display",
+   "layer": "wayland",
    "test": "tests/wayland/test_clipboard.py::test_alt_insert_pastes_an_external_selection",
    "status": "new",
    "needs": ["wl-clipboard", "wl-copy", "wl-paste"]

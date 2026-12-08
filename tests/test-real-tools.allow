@@ -29,6 +29,7 @@ tests/test_procwitness.py T1 2 the witness the rows start, and the recorder, whi
 tests/test_regex_start_probe.py T1 2 compiles and runs the row's own probe
 tests/test_startplan_gdb_apart.py T1 1 runs gdb (a baseline tool) directly in the row's folder with the machine's PATH and the row's HOME, to see whether its markers fire
 tests/wayland/test_clipboard.py T1 5 wl-copy and wl-paste of the compositor under test
+tests/wayland/test_clipboard_slow_peer.py T1 2 wl-paste of the compositor under test: one probe of the offered types, and the reader whose output nobody reads (the owner's tools read a child's output, which would end the stall)
 tests/x11/conftest.py T1 5 xmodmap, xwd and xprop of the display under test
 tests/x11/test_clipboard.py T1 4 xclip of the display under test
 tests/x11/test_pcmap.py T1 1 xwininfo of the display under test

@@ -433,8 +433,8 @@ char *npipe[5] = {  NULL, NULL, NULL, NULL, NULL  };
    (never leave xwpe in a busy loop). */
 #define E_D_DRAIN_MAX    4096
 
-/* Settle time (ms) for the legacy external-xterm debugger before xwpe reclaims
-   the input focus -- see the comment at its use in e_exec_deb. */
+/* Settle time (ms) for the debugger's xterm to map its window before xwpe
+   reclaims the input focus (e_d_focus_after_settle). */
 #define DEB_XTERM_SETTLE_MS 200
 
 /**
@@ -9071,6 +9071,28 @@ static void e_d_script_terminal_raw(void)
  tcsetattr(rfildes[0], TCSADRAIN, &ntermio);
 }
 
+/** e_d_focus_on_timer - The settle time is over: the editor takes the focus. */
+static void e_d_focus_on_timer(void *data)
+{
+ (void)data;
+ e_focus_editor();
+}
+
+/**
+ * e_d_focus_after_settle - Give the editor's window the keyboard back once
+ * the debugger's xterm has had time to map its window.
+ *
+ * The user keeps typing and the build and the debugger keep being served
+ * meanwhile: the focus is taken by the loop when the settle time is over
+ * (a one-shot timer), instead of the editor sleeping through it.  If no
+ * timer can be had the focus is taken at once.
+ */
+static void e_d_focus_after_settle(void)
+{
+ if (wpe_timer_add(DEB_XTERM_SETTLE_MS, 0, e_d_focus_on_timer, NULL) <= 0)
+  e_focus_editor();
+}
+
 /**
  * e_d_script_connect - Open the helper script's named pipes and the
  * program's terminal it names, once the script runs.
@@ -9124,16 +9146,7 @@ static int e_d_script_connect(FENSTER *f)
  e_d_fd_nonblocking(wfildes[1]);
  if (e_deb_mode)
   e_d_script_terminal_raw();
- /* Legacy external-xterm debugger path (e_deb_mode): the child just
-    exec'd an xterm to host the debugger.  Let that xterm map its window
-    and settle before we pull the input focus back to xwpe, or the
-    focus-set races the xterm and may not stick.  The fully event-driven
-    cure is to wait for the xterm's MapNotify via SubstructureNotify on the
-    root window; that is deferred to the X11-xterm verification pass since it
-    cannot be exercised in the headless test harness.  Until then this is a
-    single named, bounded settle, not an open-coded magic number. */
- usleep(DEB_XTERM_SETTLE_MS * 1000);
- e_focus_editor();
+ e_d_focus_after_settle();
  return(0);
 }
 #endif

@@ -3050,33 +3050,73 @@ int fk_x_drag_next(int *px, int *py)
  return(1);
 }
 
-/* e_clip_x_wait_notify - wait, event-driven, up to ~1s for the SelectionNotify
-   that answers an XConvertSelection.  Returns 1 with the event in *ev, or 0 on
-   timeout.  poll()s the X connection rather than busy-looping on sleep(0)
-   (no busy-wait, no timing hacks); non-matching events stay queued
-   (XCheckTypedEvent). */
+/* How long a paste waits for the selection's owner, and what the wait is
+   called on the status line. */
+#define E_CLIP_X_WAIT_MS   1000L
+#define E_CLIP_X_WAIT_WHAT "the selection's owner"
+
+static XEvent e_clip_x_answer;     /* the SelectionNotify that came */
+static int    e_clip_x_answer_seen;
+
+/**
+ * e_clip_x_answer_arrived - Has the selection's owner answered, or is the
+ * connection gone?
+ *
+ * Asked by the loop's wait, so a paste from a slow owner ends as soon as the
+ * answer is queued and a lost server ends it at once.
+ * Return: non-zero when the wait is over.
+ */
+static int e_clip_x_answer_arrived(void)
+{
+ if (!e_x_conn_usable("the selection"))
+  return 1;
+ if (XCheckTypedEvent(WpeXInfo.display, SelectionNotify, &e_clip_x_answer))
+  e_clip_x_answer_seen = 1;
+ return e_clip_x_answer_seen;
+}
+
+/**
+ * e_clip_x_serve - Read what the server has sent into Xlib's queue.
+ *
+ * The loop calls it when the connection wakes it, so the answer is found
+ * by the next look and the socket is empty (no wake again and again).  Other
+ * events, keys among them, stay queued for the editor's reader.
+ */
+static void e_clip_x_serve(void)
+{
+ if (!e_x_conn_usable("the selection"))
+  return;
+ XEventsQueued(WpeXInfo.display, QueuedAfterReading);
+}
+
+/* e_clip_x_wait_notify - wait up to E_CLIP_X_WAIT_MS for the SelectionNotify
+   that answers an XConvertSelection, in the editor's loop: the build, the
+   debugger and the timers are served meanwhile, so a slow owner never
+   freezes the editor.  Returns 1 with the event in *ev, or 0 on timeout or a
+   lost connection; non-matching events stay queued (XCheckTypedEvent). */
 static int e_clip_x_wait_notify(XEvent *ev)
 {
- int fd = ConnectionNumber(WpeXInfo.display);
- int waited;
- struct pollfd pfd;
+ int64_t start = wpe_clock_ms();
+ int     ended;
 
  if (!e_x_conn_usable("the selection"))
   return 0;
- for (waited = 0; waited < 1000; waited += 100)
+ e_fd_watch(ConnectionNumber(WpeXInfo.display), POLLIN, NULL, NULL,
+            "the selection");
+ e_clip_x_answer_seen = 0;
+ do
  {
-  if (XCheckTypedEvent(WpeXInfo.display, SelectionNotify, ev))
-   return 1;
-  pfd.fd = fd;
-  pfd.events = POLLIN;
-  if (poll(&pfd, 1, 100) > 0)
-   XEventsQueued(WpeXInfo.display, QueuedAfterReading);
-  /* The answer may have been the I/O error that ended the connection: stop
-     polling a descriptor that is gone. */
-  if (!e_x_conn_step_usable())
-   return 0;
- }
- return XCheckTypedEvent(WpeXInfo.display, SelectionNotify, ev);
+  long left = E_CLIP_X_WAIT_MS - (long)(wpe_clock_ms() - start);
+
+  ended = wpe_fd_wait_for(e_clip_x_answer_arrived,
+                          left > 0 ? left : 0, E_CLIP_X_WAIT_WHAT);
+  if (ended == WPE_WAIT_INPUT)
+   e_clip_x_serve();        /* the connection spoke: read it, look again */
+ } while (ended == WPE_WAIT_INPUT);
+ if (ended != WPE_WAIT_DONE || !e_clip_x_answer_seen)
+  return 0;
+ *ev = e_clip_x_answer;
+ return 1;
 }
 
 /* e_clip_x_set - X11 OS-clipboard writer (the e_clip_os_set backend).

@@ -2380,6 +2380,7 @@ EXTRA_DIST = \
   tests/wayland/test_menu_by_mode.py \
   tests/wayland/test_popup_close_button.py \
   tests/wayland/test_clipboard.py \
+  tests/wayland/test_clipboard_slow_peer.py \
   tests/wayland/test_block_marking.py \
   tests/wayland/test_menu_search.py \
   tests/wayland/test_menu_file.py \
@@ -2396,6 +2397,7 @@ EXTRA_DIST = \
   tests/x11/test_number_fields.py \
   tests/x11/test_block_marking.py \
   tests/x11/test_clipboard.py \
+  tests/x11/test_clipboard_slow_owner.py \
   tests/x11/test_menu_edit.py \
   tests/x11/test_menu_by_mode.py \
   tests/x11/test_menu_search.py \
