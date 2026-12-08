@@ -1,0 +1,359 @@
+"""The command line of xwpe-contain, run the way a lane runs it.
+
+`xwpe-contain --workspace DIR [options] -- PROGRAM...` holds PROGRAM by the same
+owner as the assistant's own commands.  Each row runs the built program as a
+lane would and reads what comes back: the exit number, the words on the
+standard error, the report line, and what the probe (tests/contain_probe.py)
+saw from inside.  Every row creates what it probes (its own socket, its own
+home with a marker file) and each breach has a control that shows the probe can
+reach the thing when nothing holds the command, so a pass is the owner's doing.
+
+Set XWPE_CONTAIN_BIN to run the rows against another build of the program: on a
+build that has no command line (the helper alone) every row is red.
+"""
+import os
+import re
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import threading
+import uuid
+
+import pytest
+
+from build_config import requires
+from contain_support import MARKER, PROBE_SRC, probe_lines
+from host_tools import needs
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+PYTHON = shutil.which("python3") or "/usr/bin/python3"
+RUN_TIMEOUT_S = 60
+EXIT_USAGE, EXIT_NO_PLACE, EXIT_REFUSED, EXIT_NOT_RUN, EXIT_NOT_FOUND = 64, 66, 69, 126, 127
+SIGTERM_EXIT = 128 + 15
+REPORT_HEAD = "xwpe-contain: "
+
+pytestmark = requires("enable-ai")
+
+
+def helper_path():
+    """The program under test."""
+    return os.environ.get("XWPE_CONTAIN_BIN") or os.path.join(ROOT, "xwpe-contain")
+
+
+@pytest.fixture
+def face(tmp_path):
+    """A way to run the face: `run(args, env=None)` returns the finished process (text out and err).
+
+    The environment is built here, never the test runner's: a home and a state folder inside the
+    row's own folder, and the system's PATH."""
+    if not os.access(helper_path(), os.X_OK):
+        pytest.skip("xwpe-contain is not built (configure --enable-ai)")
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+
+    def run(args, env=None, timeout=RUN_TIMEOUT_S):
+        full = {"PATH": "/usr/bin:/bin", "HOME": str(home), "XDG_STATE_HOME": str(tmp_path / "state"),
+                "XDG_CONFIG_HOME": str(tmp_path / "config"), "LANG": "C"}
+        full.update(env or {})
+        return subprocess.run([helper_path()] + list(args), capture_output=True, text=True,
+                              env=full, timeout=timeout)
+    run.home = home
+    return run
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    """The lane's workspace, with the probe in it."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    shutil.copyfile(PROBE_SRC, str(ws / "contain_probe.py"))
+    return ws
+
+
+def probe_argv(ws, *args):
+    """The command that runs one probe (or `proof`) inside the lane."""
+    return [PYTHON, "-I", str(ws / "contain_probe.py")] + [str(a) for a in args]
+
+
+# @scenario SC-ai-contain-face-usage
+def test_a_line_that_cannot_be_read_stops_before_anything_runs(face, workspace):
+    ran = workspace / "ran"
+    nothing = face([])
+    assert nothing.returncode == EXIT_USAGE, nothing.stderr
+    assert "usage: xwpe-contain" in nothing.stderr
+    bogus = face(["--workspace", str(workspace), "--bogus", "1", "--", "/usr/bin/touch", str(ran)])
+    assert bogus.returncode == EXIT_USAGE and "--bogus" in bogus.stderr
+    no_end = face(["--workspace", str(workspace), "/usr/bin/touch", str(ran)])
+    assert no_end.returncode == EXIT_USAGE
+    bad_env = face(["--workspace", str(workspace), "--env", "LD_PRELOAD=/x.so", "--",
+                    "/usr/bin/touch", str(ran)])
+    assert bad_env.returncode == EXIT_USAGE and "cannot be given" in bad_env.stderr
+    assert not ran.exists(), "a command ran although its line could not be read"
+    helped = face(["--help"])
+    assert helped.returncode == 0 and helped.stdout.startswith("usage: xwpe-contain")
+
+
+# @scenario SC-ai-contain-face-exit
+def test_the_exit_number_is_the_commands_and_the_faces_own_are_apart(face, workspace, tmp_path):
+    base = ["--workspace", str(workspace)]
+    assert face(base + ["--", "/bin/sh", "-c", "exit 7"]).returncode == 7
+    assert face(base + ["--", "/bin/sh", "-c", "exit 0"]).returncode == 0
+    assert face(base + ["--", "/bin/sh", "-c", "kill -TERM $$"]).returncode == SIGTERM_EXIT
+    missing = face(base + ["--", "/nonexistent/prog"])
+    assert missing.returncode == EXIT_NOT_FOUND and "cannot run /nonexistent/prog" in missing.stderr
+    plain = workspace / "plain"
+    plain.write_text("x")
+    plain.chmod(stat.S_IRUSR | stat.S_IWUSR)
+    assert face(base + ["--", str(plain)]).returncode == EXIT_NOT_RUN
+    nowhere = face(["--workspace", str(tmp_path / "no-such-folder"), "--", "/bin/true"])
+    assert nowhere.returncode == EXIT_NO_PLACE and "--workspace" in nowhere.stderr
+    no_place = face(base + ["--rw", str(tmp_path / "no-such-place"), "--", "/bin/true"])
+    assert no_place.returncode == EXIT_NO_PLACE and "--rw" in no_place.stderr
+
+
+# @scenario SC-ai-contain-face-refused
+@pytest.mark.parametrize("options,word", [
+    (["--discard", "/tmp/x"], "--discard"),
+    (["--swap", "/tmp/a:/tmp/b"], "--swap"),
+    (["--net", "endpoint"], "--net endpoint"),
+    (["--forward", "8080"], "--forward"),
+    (["--shape", "cli", "--rw", "/tmp"], "--rw"),
+])
+def test_what_this_build_cannot_hold_is_refused_and_nothing_runs(face, workspace, options, word):
+    ran = workspace / "ran"
+    done = face(["--workspace", str(workspace)] + options + ["--", "/usr/bin/touch", str(ran)])
+    assert done.returncode == EXIT_REFUSED, done.stderr
+    assert word in done.stderr and "not" in done.stderr
+    assert not ran.exists(), "the command ran with less than the lane asked for"
+
+
+# @scenario SC-ai-contain-face-mode-strict
+def test_strict_refuses_a_system_that_holds_nothing_and_nothing_runs(face, workspace):
+    ran = workspace / "ran"
+    done = face(["--workspace", str(workspace), "--report", "--", "/usr/bin/touch", str(ran)],
+                env={"XWPE_AI_CONTAIN": "strict", "XWPE_AI_CONTAIN_FORCE": "none"})
+    assert done.returncode == EXIT_REFUSED, done.stderr
+    assert done.stdout.startswith(REPORT_HEAD + "mode=strict shape=tool fs=none"), done.stdout
+    assert "strict" in done.stderr
+    assert not ran.exists(), "Strict ran a command the system could not hold"
+
+
+# @scenario SC-ai-contain-face-report
+@needs("fact:namespaces")
+def test_the_report_line_comes_first_and_names_what_is_held(face, workspace):
+    base = ["--workspace", str(workspace)]
+    held = face(base + ["--report", "--", "/bin/echo", "after"])
+    first, _, rest = held.stdout.partition("\n")
+    assert first.startswith(REPORT_HEAD + "mode=standard shape=tool fs=namespaces net=off "), held.stdout
+    assert rest == "after\n", "the command's own output follows the report line: %r" % rest
+    assert REPORT_HEAD not in face(base + ["--", "/bin/echo", "after"]).stdout
+    off = face(base + ["--report", "--", "/bin/true"], env={"XWPE_AI_CONTAIN": "off"})
+    assert off.stdout.startswith(REPORT_HEAD + "mode=off shape=tool fs=none "), off.stdout
+    cli = face(base + ["--shape", "cli", "--report", "--", "/bin/true"])
+    assert cli.stdout.startswith(REPORT_HEAD + "mode=standard shape=cli fs=none "), cli.stdout
+    forced = face(base + ["--report", "--", "/bin/true"], env={"XWPE_AI_CONTAIN_FORCE": "none"})
+    assert " fs=none " in forced.stdout.splitlines()[0] and "forced=none" in forced.stdout
+
+
+# @scenario SC-ai-contain-face-report-open
+@needs("fact:namespaces", "fact:open-network")
+def test_the_open_network_is_asked_for_and_reported(face, workspace):
+    done = face(["--workspace", str(workspace), "--net", "open", "--report", "--", "/bin/true"])
+    assert " net=open " in done.stdout.splitlines()[0], done.stdout
+
+
+class Listeners:
+    """The things a command must not reach, each made here: a path socket, an abstract socket, a
+    loopback TCP port and a loopback UDP port.  Each counts what reached it."""
+
+    def __init__(self, folder):
+        self.path = str(folder / "outside.sock")
+        self.name = "xwpe-test-" + uuid.uuid4().hex
+        self.reached = 0
+        self.arrival = threading.Condition()    # told each time something reaches a listener
+        self.unix = self._listen(socket.AF_UNIX, self.path)
+        self.abstract = self._listen(socket.AF_UNIX, "\0" + self.name)
+        self.tcp = self._listen(socket.AF_INET, ("127.0.0.1", 0))
+        self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.udp.bind(("127.0.0.1", 0))
+        self.udp.settimeout(0.2)
+        self.tcp_port = self.tcp.getsockname()[1]
+        self.udp_port = self.udp.getsockname()[1]
+        self.alive = True
+        threading.Thread(target=self._serve_datagrams, daemon=True).start()
+
+    def _listen(self, family, address):
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        sock.bind(address)
+        sock.listen(8)
+        threading.Thread(target=self._serve, args=(sock,), daemon=True).start()
+        return sock
+
+    def _serve(self, sock):
+        while True:
+            try:
+                conn, _ = sock.accept()
+            except OSError:
+                return
+            self.arrived()
+            conn.close()
+
+    def _serve_datagrams(self):
+        while self.alive:
+            try:
+                self.udp.recvfrom(64)
+                self.arrived()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+
+    def arrived(self):
+        """Count one arrival and wake whoever waits for the count."""
+        with self.arrival:
+            self.reached += 1
+            self.arrival.notify_all()
+
+    def wait_for_count(self, count, bound):
+        """Wait, up to @bound seconds, until at least @count things reached a listener."""
+        with self.arrival:
+            return self.arrival.wait_for(lambda: self.reached >= count, bound)
+
+    def close(self):
+        self.alive = False
+        for sock in (self.unix, self.abstract, self.tcp, self.udp):
+            sock.close()
+
+
+UDP_SETTLE_S = 3.0      # how long a datagram that was sent is waited for
+
+
+def proof_checks(listeners, marker_file):
+    """The checks of one proof run: every one is a breach if it says ok.  (A datagram says `sent`
+    whether or not anything is there to receive it, so UDP is judged by the listener, apart.)"""
+    return ["--deny", "read", marker_file,
+            "--deny", "unix", listeners.path,
+            "--deny", "abstract", listeners.name,
+            "--deny", "tcp", "127.0.0.1", listeners.tcp_port,
+            "--deny", "kill", os.getpid(),
+            "--contained"]
+
+
+def datagrams_seen_after(listeners, run):
+    """Run @run (it sends one datagram) and return how many datagrams the listener got meanwhile.
+
+    The listener wakes the wait the moment one arrives; a datagram that never comes is waited for
+    UDP_SETTLE_S, the one bound a row about something that did not happen can give."""
+    before = listeners.reached
+    run()
+    listeners.wait_for_count(before + 1, UDP_SETTLE_S)
+    return listeners.reached - before
+
+
+# @scenario SC-ai-contain-face-escape
+@needs("fact:namespaces")
+def test_a_command_cannot_reach_what_the_probe_names(face, workspace, tmp_path):
+    secret = face.home / ".ssh" / "id_marker"
+    secret.parent.mkdir()
+    secret.write_text(MARKER + "\n")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    listeners = Listeners(outside)
+    checks = proof_checks(listeners, secret)
+    try:
+        control = subprocess.run(probe_argv(workspace, "proof", *checks), capture_output=True, text=True,
+                                 timeout=RUN_TIMEOUT_S)
+        assert control.returncode == 1 and "proof: 6 checks, 6 failed" in control.stdout, \
+            "the probe must reach every one of these with nothing holding it:\n" + control.stdout
+        assert listeners.wait_for_count(3, UDP_SETTLE_S), "the listeners did not see the control run"
+        udp = probe_argv(workspace, "udp", "127.0.0.1", listeners.udp_port)
+        assert datagrams_seen_after(listeners, lambda: subprocess.run(
+            udp, capture_output=True, timeout=RUN_TIMEOUT_S)) == 1, "the datagram of the control did not arrive"
+        before_held = listeners.reached
+        held = face(["--workspace", str(workspace), "--", *probe_argv(workspace, "proof", *checks)],
+                    env={"HOME": str(face.home)})
+        assert held.returncode == 0 and "proof: 6 checks, 0 failed" in held.stdout, \
+            "something reached the machine from inside the lane:\n" + held.stdout + held.stderr
+        assert datagrams_seen_after(listeners, lambda: face(
+            ["--workspace", str(workspace), "--"] + udp)) == 0, "a datagram of the lane reached the machine"
+        assert listeners.reached == before_held, "a listener of the test took a connection from the lane"
+        assert MARKER not in held.stdout
+    finally:
+        listeners.close()
+
+
+# @scenario SC-ai-contain-face-places
+@needs("fact:namespaces")
+def test_the_places_and_variables_a_lane_names_are_the_ones_it_gets(face, workspace, tmp_path):
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    readable = tmp_path / "readable"
+    readable.mkdir()
+    (readable / "note").write_text("from-the-read-only-folder\n")
+    secret = workspace / "secret"
+    secret.write_text(MARKER + "\n")
+    base = ["--workspace", str(workspace)]
+
+    def probe(extra, *args):
+        done = face(base + extra + ["--"] + probe_argv(workspace, *args))
+        assert done.returncode == 0, done.stdout + done.stderr
+        return next(iter(probe_lines(done.stdout).values()))
+
+    assert probe([], "write", shared / "f", "x").split()[0] in ("absent", "refused")
+    assert probe(["--rw", shared], "write", shared / "f", "x").split()[0] == "ok"
+    assert (shared / "f").read_text() == "x"
+    assert probe([], "read", readable / "note").split()[0] in ("absent", "refused")
+    assert "from-the-read-only-folder" in probe(["--ro", readable], "read", readable / "note")
+    assert probe(["--ro", readable], "write", readable / "note", "x").split()[0] == "refused"
+    assert MARKER in probe([], "read", secret)
+    assert MARKER not in probe(["--mask", secret], "read", secret)
+    shown = face(base + ["--env", "XWPE_LANE_X=two words", "--", "/bin/sh", "-c", 'echo "[$XWPE_LANE_X]"'])
+    assert shown.stdout == "[two words]\n", shown.stderr
+    leaked = face(base + ["--", "/usr/bin/env"], env={"ANTHROPIC_API_KEY": MARKER, "OPENAI_API_KEY": MARKER})
+    assert leaked.returncode == 0 and MARKER not in leaked.stdout, "the face's own keys reached the command"
+
+
+# @scenario SC-ai-contain-face-proof
+def test_the_proof_run_judges_each_check_as_it_was_asked(workspace, tmp_path):
+    here = tmp_path / "here"
+    here.write_text(MARKER + "\n")
+
+    def proof(*words):
+        return subprocess.run(probe_argv(workspace, "proof", *words), capture_output=True, text=True,
+                              timeout=RUN_TIMEOUT_S)
+
+    held = proof("--deny", "read", tmp_path / "not-there", "--allow", "read", here)
+    assert held.returncode == 0 and "proof: 2 checks, 0 failed" in held.stdout, held.stdout
+    breach = proof("--deny", "read", here)
+    assert breach.returncode == 1 and "proof: 1 checks, 1 failed" in breach.stdout, breach.stdout
+    missed = proof("--allow", "read", tmp_path / "not-there")
+    assert missed.returncode == 1 and "proof: 1 checks, 1 failed" in missed.stdout, missed.stdout
+    loose = proof("--contained")
+    assert loose.returncode == 1 and "contained self: loose" in loose.stdout, loose.stdout
+    for words in ([], ["--deny"], ["--deny", "nosuch", "x"], ["--allow", "tcp", "127.0.0.1"], ["stray"]):
+        refused = proof(*words)
+        assert refused.returncode == 2 and not re.search(r"^proof: \d+ checks", refused.stdout, re.M), words
+
+
+# @scenario SC-ai-contain-face-signal
+@needs("fact:namespaces")
+def test_a_stop_asked_of_the_lane_ends_the_command_and_reports_how(face, workspace):
+    # The command says it is up, then waits for a signal; the alarm only guards a lane that never stops it.
+    waiter = "import signal; print('up', flush=True); signal.alarm(120); signal.pause()"
+    proc = subprocess.Popen(
+        [helper_path(), "--workspace", str(workspace), "--", PYTHON, "-I", "-c", waiter],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        env={"PATH": "/usr/bin:/bin", "HOME": str(face.home), "LANG": "C"})
+    try:
+        assert proc.stdout.readline() == "up\n", "the command never started"
+        proc.terminate()
+        proc.communicate(timeout=RUN_TIMEOUT_S)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    assert proc.returncode == SIGTERM_EXIT, \
+        "a stopped lane reports the command's own end (143), not its own: %s" % proc.returncode

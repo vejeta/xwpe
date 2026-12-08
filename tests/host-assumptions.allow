@@ -1,6 +1,7 @@
 # file rule count reason
 # The sites that reach the machine outside a probe's guard (rule H2) or ask it
 # inside a workflow (rule H5), exact counts; a count may only fall.
+tests/contain_probe.py H2 1 the probe's own question to the system: it reads /proc/self/status of the process it runs in (NoNewPrivs, Seccomp), which is the restriction under test and not a fact a row skips for; a failed read is the answer `loose`
 tests/contain_lock_probe.py H2 2 clean-up of what the guarded call just made: os.close of the descriptor io_uring_setup returned and os.waitpid of the child the probe itself started; neither can be refused
 tests/test_debugger_chain_outcome.py 1 1 copies /usr/bin/true as t.e only for gdb to load as a file; gdb does not run it in that row (if it ever goes red, read renamed-tool-runs in the host facts first)
 tests/gui_owner.py 4 2 the real home folder of the account (the guard that keeps a row's HOME off it, and the shared server folder under it); the account's home is not a fact a row skips for

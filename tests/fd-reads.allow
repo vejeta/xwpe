@@ -31,6 +31,7 @@ we_contain_lock.c|lock_measure_twin|1|handshake||the helper reads the one answer
 we_ai.c|ai_capture_read_ready|1|loop|wpe_child_fd_private|a child's output pipe, made private and non-blocking by the children's owner
 we_ai.c|wpe_ai_stream_pump|1|loop|wpe_child_fd_private|a child's output pipe, as above
 we_ai_host.c|wpe_host_pump|1|loop|wpe_child_fd_private|the agent host's output pipe, as above
+we_contain_face.c|face_relay|1|loop|wpe_child_fd_private|a lane command's output pipe, as above, copied to the standard output
 we_edit.c|e_paint_hold_watch_on_fifo|1|loop|wpe_paint_hold_watch|the test's release fifo, opened non-blocking by wpe_paint_hold_watch and read once when the loop says it is readable; the bytes are thrown away
 we_ai_http.c|wpe_http_read|1|loop|ai_http_set_nonblocking|a socket made non-blocking when it is connected
 we_bsp.c|e_bsp_read_now|1|loop|wpe_child_fd_private|the server's output pipe, as above

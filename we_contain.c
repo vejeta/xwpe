@@ -46,6 +46,7 @@ extern char **environ;
 static const char *contain_workspace_of(const WpeChildSpec *spec, char *buf, size_t n);
 static int contain_components(const char *path);
 static int contain_view_check(const WpeContainView *v, const WpeContainProfile *p);
+static int contain_lane_places(WpeContainView *v);
 static int contain_net_in_force(const WpeContainProfile *p, const WpeContainSystem *sys);
 static int contain_in_landlock(const WpeContainProfile *p, const WpeContainSystem *sys);
 static int contain_force_abi(void);
@@ -3788,7 +3789,8 @@ static int contain_view_make(WpeContainView *v, const WpeContainProfile *p,
  contain_home_resolve(v);
  if (contain_view_system(v) || contain_roots_make(v, spec) || contain_grants_make(v) ||
      contain_toolchains_make(v, getenv("PATH")) || contain_user_reads_make(v) ||
-     contain_git_protect_make(v, p) || contain_profile_places(v, p, spec) || contain_masks_make(v, p))
+     contain_git_protect_make(v, p) || contain_profile_places(v, p, spec) || contain_masks_make(v, p) ||
+     contain_lane_places(v))
   return -1;
  made = contain_links_make(v, spec);
  return made ? made : contain_view_check(v, p);
@@ -7258,6 +7260,280 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
   wpe_contain_plan_free(&plan);
  spec->contain = NULL;
  contain_given_end();
+ errno = err;
+ return rc;
+}
+
+/* ---- a lane's command (xwpe-contain on the command line) ---------------------------------------
+   The same plan and the same start as the editor's own commands, with the places and variables the
+   lane named on top.  No journal and no lease: a lane has no editor state to keep a record in. */
+
+#define CONTAIN_LANE_ENV_LD_PREFIX    "LD_"      /* the loader's variables: code the user did not choose */
+#define CONTAIN_LANE_ENV_DYLD_PREFIX  "DYLD_"    /* the same, on macOS */
+#define CONTAIN_LANE_SAY_MISSING      "%s %s: no such place"
+#define CONTAIN_LANE_SAY_NO_FOLDER    "%s %s: not a folder"
+#define CONTAIN_LANE_SAY_NOT_HELD     "%s: not available in this build, so the command is not started"
+#define CONTAIN_LANE_SAY_CLI_PLACES   "%s: the cli shape holds the environment and the limits only, so it cannot show places"
+
+/* The places a lane asks for, read while the view of its one start is made. */
+static const WpeContainLane *contain_lane;
+
+/* Variables the sandbox sets itself: a lane cannot name them. */
+static const char *const contain_lane_owned_names[] = { "PATH", "HOME", "TMPDIR", "TERM", NULL };
+
+/**
+ * contain_lane_places - Show the places a lane named, on top of the profile's own.
+ * @v: the view being made.
+ * Return: 0, or -1 out of memory.
+ *
+ * What the user gets: a lane's extra folders and hidden files go through the
+ * same place gate as the editor's (never "/", never the home or above it) and
+ * are shown or hidden with the same bind order, the masks last.
+ */
+static int contain_lane_places(WpeContainView *v)
+{
+ size_t i;
+
+ if (!contain_lane)
+  return 0;
+ for (i = 0; i < contain_lane->rw.n; i++)
+  if (contain_list_add_existing(&v->rw, contain_lane->rw.v[i]))
+   return -1;
+ for (i = 0; i < contain_lane->ro.n; i++)
+  if (contain_list_add_existing(&v->ro, contain_lane->ro.v[i]))
+   return -1;
+ for (i = 0; i < contain_lane->mask.n; i++)
+  if (contain_mask_add(v, contain_lane->mask.v[i]))
+   return -1;
+ return 0;
+}
+
+/** wpe_contain_lane_free - Free the lists of a lane. */
+void wpe_contain_lane_free(WpeContainLane *lane)
+{
+ wpe_contain_list_free(&lane->rw);
+ wpe_contain_list_free(&lane->ro);
+ wpe_contain_list_free(&lane->mask);
+ wpe_contain_list_free(&lane->discard);
+ wpe_contain_list_free(&lane->swap);
+ wpe_contain_list_free(&lane->env);
+}
+
+/**
+ * wpe_contain_lane_profile - The profile a lane's command is held as.
+ * @lane: what the lane asked for.
+ *
+ * The tool shape is the editor's command profile (the open network while the lane asks for it);
+ * the cli shape is the editor's CLI engine profile.
+ */
+const WpeContainProfile *wpe_contain_lane_profile(const WpeContainLane *lane)
+{
+ if (lane->shape == WPE_CONTAIN_SHAPE_CLI)
+  return &wpe_contain_cli_text;
+ return lane->net == WPE_CONTAIN_LANE_NET_OPEN ? &wpe_contain_tool_web : &wpe_contain_tool;
+}
+
+/** contain_lane_is_digit - Is @c an ASCII digit?  (A variable's name is ASCII, whatever the locale says.) */
+static int contain_lane_is_digit(char c)
+{
+ return c >= '0' && c <= '9';
+}
+
+/** contain_lane_is_letter - Is @c an ASCII letter? */
+static int contain_lane_is_letter(char c)
+{
+ return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
+/**
+ * wpe_contain_env_name_refused - May a lane NOT give a command a variable of this name?
+ * @name: the variable's name.
+ * Return: 1 for a name that is not a plain identifier, one that makes the loader or a shell run code
+ * (the owner's injection list, LD_*, DYLD_*), or one the sandbox sets itself; else 0.
+ */
+int wpe_contain_env_name_refused(const char *name)
+{
+ const char *c;
+
+ if (!name[0] || contain_lane_is_digit(name[0]))
+  return 1;
+ for (c = name; *c; c++)
+  if (!contain_lane_is_letter(*c) && !contain_lane_is_digit(*c) && *c != '_')
+   return 1;
+ if (contain_in_array(contain_injection_names, name) || contain_in_array(contain_lane_owned_names, name))
+  return 1;
+ return strncmp(name, CONTAIN_LANE_ENV_LD_PREFIX, strlen(CONTAIN_LANE_ENV_LD_PREFIX)) == 0 ||
+        strncmp(name, CONTAIN_LANE_ENV_DYLD_PREFIX, strlen(CONTAIN_LANE_ENV_DYLD_PREFIX)) == 0;
+}
+
+/**
+ * contain_lane_check_places - Is every place a lane names there?
+ * @opt: the option's spelling; @l: its places; @why, @n: the sentence.
+ * Return: WPE_CONTAIN_LANE_OK, or _MISSING with the sentence.
+ */
+static int contain_lane_check_places(const char *opt, const WpeContainList *l, char *why, size_t n)
+{
+ size_t i;
+
+ for (i = 0; i < l->n; i++)
+  if (!contain_exists(l->v[i])) {
+   wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_MISSING, opt, l->v[i]);
+   return WPE_CONTAIN_LANE_MISSING;
+  }
+ return WPE_CONTAIN_LANE_OK;
+}
+
+/**
+ * contain_lane_check_held - Does this build hold everything the lane asks for?
+ * @lane: the lane; @why, @n: the sentence.
+ * Return: WPE_CONTAIN_LANE_OK, or _UNAVAILABLE naming the first option it cannot hold.
+ *
+ * A lane is never run with less than it asked for: a place that cannot be shown to a profile
+ * with no view, a sink or a swapped folder this build has no mount for, and a forwarded port
+ * with no proxy behind it are refused, not dropped.
+ */
+static int contain_lane_check_held(const WpeContainLane *lane, char *why, size_t n)
+{
+ const char *named = NULL;
+
+ if (lane->discard.n)
+  named = WPE_LANE_OPT_DISCARD;
+ else if (lane->swap.n)
+  named = WPE_LANE_OPT_SWAP;
+ else if (lane->net == WPE_CONTAIN_LANE_NET_ENDPOINT || lane->forward_port)
+  named = lane->forward_port ? WPE_LANE_OPT_FORWARD : WPE_LANE_OPT_NET " endpoint";
+ if (named) {
+  wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_NOT_HELD, named);
+  return WPE_CONTAIN_LANE_UNAVAILABLE;
+ }
+ if (lane->shape == WPE_CONTAIN_SHAPE_CLI && (lane->rw.n || lane->ro.n || lane->mask.n)) {
+  wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_CLI_PLACES,
+                lane->rw.n ? WPE_LANE_OPT_RW : (lane->ro.n ? WPE_LANE_OPT_RO : WPE_LANE_OPT_MASK));
+  return WPE_CONTAIN_LANE_UNAVAILABLE;
+ }
+ return WPE_CONTAIN_LANE_OK;
+}
+
+/**
+ * wpe_contain_lane_check - Can the lane be started as it was asked?
+ * @lane: what it asked for; @why, @n: receive the sentence when it cannot.
+ * Return: WPE_CONTAIN_LANE_OK, _MISSING (a place is not there) or _UNAVAILABLE (this build cannot hold
+ * what it asks).  Nothing is started before this says OK.
+ */
+int wpe_contain_lane_check(const WpeContainLane *lane, char *why, size_t n)
+{
+ int rc;
+
+ why[0] = '\0';
+ if (!contain_is_folder(lane->workspace)) {
+  wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_NO_FOLDER, WPE_LANE_OPT_WORKSPACE, lane->workspace);
+  return WPE_CONTAIN_LANE_MISSING;
+ }
+ rc = contain_lane_check_places(WPE_LANE_OPT_RW, &lane->rw, why, n);
+ if (rc == WPE_CONTAIN_LANE_OK)
+  rc = contain_lane_check_places(WPE_LANE_OPT_RO, &lane->ro, why, n);
+ if (rc == WPE_CONTAIN_LANE_OK)
+  rc = contain_lane_check_places(WPE_LANE_OPT_MASK, &lane->mask, why, n);
+ return rc != WPE_CONTAIN_LANE_OK ? rc : contain_lane_check_held(lane, why, n);
+}
+
+/**
+ * wpe_contain_lane_report - The line a lane prints before its command runs.
+ * @lane: what it asked for; @buf, @n: where the line goes.
+ *
+ * The mode, the shape and then the editor's own report for the profile, so a lane and an editor run
+ * are compared by the same words: "mode=standard shape=tool fs=namespaces net=off ...".
+ */
+void wpe_contain_lane_report(const WpeContainLane *lane, char *buf, size_t n)
+{
+ char line[1024];
+
+ wpe_contain_report_line(wpe_contain_lane_profile(lane), line, sizeof line);
+ wpe_fmt_shown(buf, n, "mode=%s shape=%s %s", wpe_contain_mode_name(wpe_contain_mode()),
+               lane->shape == WPE_CONTAIN_SHAPE_CLI ? "cli" : "tool", line);
+}
+
+/**
+ * contain_lane_env_set - Give the command one variable on top of the owner's list.
+ * @plan: the plan; @entry: "NAME=VALUE".
+ * Return: 0, or -1 out of memory.  A name the list already gave has its value replaced.
+ */
+static int contain_lane_env_set(WpeContainPlan *plan, const char *entry)
+{
+ size_t name_len = strcspn(entry, "="), n = contain_env_count(plan->vec), i;
+ char *copy = strdup(entry), **grown;
+
+ if (!copy)
+  return -1;
+ for (i = 0; i < n; i++)
+  if (strncmp(plan->vec[i], entry, name_len) == 0 && plan->vec[i][name_len] == '=') {
+   free(plan->vec[i]);
+   plan->vec[i] = copy;
+   return 0;
+  }
+ grown = realloc(plan->vec, (n + 2) * sizeof *grown);
+ if (!grown) {
+  free(copy);
+  return -1;
+ }
+ grown[n] = copy;
+ grown[n + 1] = NULL;
+ plan->vec = grown;
+ plan->child.envp = grown;
+ return 0;
+}
+
+/** contain_lane_env_apply - Give the command every variable the lane named.  Return: 0, or -1 out of memory. */
+static int contain_lane_env_apply(WpeContainPlan *plan, const WpeContainLane *lane)
+{
+ size_t i;
+
+ for (i = 0; i < lane->env.n; i++)
+  if (contain_lane_env_set(plan, lane->env.v[i]) != 0)
+   return -1;
+ return 0;
+}
+
+/**
+ * wpe_contain_lane_start - Start a lane's command as its shape says.
+ * @lane: what it asked for (checked: wpe_contain_lane_check said OK); @spec: the start (argv; the
+ * workspace is the lane's); @c, @ended, @data: as wpe_child_start.
+ * Return: as wpe_child_start (-1 with errno, EPERM for a start the containment refuses).
+ *
+ * The one start of a lane's command: the plan the editor's own commands get, the places and variables
+ * of the lane on top, no record kept.  What the user gets: a lane and the editor hold a command by the
+ * same code, so a result from one is comparable with the other.
+ */
+int wpe_contain_lane_start(const WpeContainLane *lane, WpeChildSpec *spec, WpeChild *c,
+                           WpeChildEndedFn ended, void *data)
+{
+ const WpeContainProfile *p = wpe_contain_lane_profile(lane);
+ WpeContainPlan plan;
+ int rc, err;
+
+ spec->origin = WPE_CHILD_ORIGIN_AI;
+ spec->cwd = lane->workspace;
+ spec->contain = NULL;
+ contain_lane = lane;
+ rc = wpe_contain_plan_make(&plan, p, spec);
+ err = errno;
+ contain_lane = NULL;
+ if (rc == 0 && contain_lane_env_apply(&plan, lane) != 0) {
+  wpe_contain_plan_free(&plan);
+  rc = -1;
+  err = ENOMEM;
+ }
+ if (rc != 0) {
+  errno = err;
+  return -1;
+ }
+ spec->contain = &plan.child;
+ spec->rest = p->rest;
+ spec->reach = p->reach;
+ rc = wpe_child_start(spec, c, ended, data);
+ err = errno;
+ wpe_contain_plan_free(&plan);
+ spec->contain = NULL;
  errno = err;
  return rc;
 }

@@ -20,6 +20,15 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* `xwpe-contain` now has a command line for the evaluation lanes:
+  `xwpe-contain --workspace DIR [--shape tool|cli] [--rw PATH] [--ro PATH]
+  [--mask PATH] [--net off|open] [--env NAME=VALUE] [--report] -- PROGRAM`
+  holds PROGRAM by the same code as the assistant's own commands, prints the
+  containment report first with --report, and exits with the command's own
+  number (64 for a line it cannot read, 66 for a place that is not there, 69
+  for a start it refuses).  An option this build cannot hold (--discard,
+  --swap, --net endpoint, --forward) is refused, never dropped.
+  tests/contain_probe.py gained `proof`, the one run a lane makes inside it.
 * A local model that can think is now asked to think for a chat and a
   Multi-file edit and not for an agent turn, an Edit or a completion, where
   thinking first only made each step slower.  The new key AIThink (auto, on,

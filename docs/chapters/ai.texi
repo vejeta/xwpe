@@ -1181,6 +1181,39 @@ sandbox's first process is a small helper, @command{xwpe-contain}, found in
 the editor's libexec folder or beside the editor: it passes the editor's polite
 end to the command, reaps what it leaves, and reports how it ended.
 
+@cindex xwpe-contain, command line
+@strong{@command{xwpe-contain} on a command line.}  The same program holds a
+command you name, by the same code the editor uses for its own commands, so an
+evaluation run and an editor run are contained alike:
+
+@example
+xwpe-contain --workspace @var{dir} [--shape tool|cli] [--rw @var{path}]@dots{}
+  [--ro @var{path}]@dots{} [--mask @var{path}]@dots{} [--net off|open]
+  [--env @var{name}=@var{value}]@dots{} [--report] -- @var{program} [@var{argument}@dots{}]
+@end example
+
+@noindent
+The workspace is where the command starts and what it may write.  @option{--rw}
+and @option{--ro} show more folders, @option{--mask} hides a file or folder
+last, and @option{--env} gives one variable (never @code{LD_*}, @code{DYLD_*},
+@code{BASH_ENV}, @code{ENV}, @code{PATH}, @code{HOME}, @code{TMPDIR} or
+@code{TERM}).  @samp{--shape tool} is a command of the assistant's tools;
+@samp{--shape cli} is the @command{claude} engine's profile, which holds the
+environment and the limits only and so takes no places.  @option{--report}
+prints @samp{xwpe-contain: mode=@dots{} shape=@dots{} fs=@dots{} net=@dots{}},
+the words of the containment report, and then the command's output (its
+standard error is merged into it, and its standard input is
+@file{/dev/null}).  @code{AIContain} is read from @env{XWPE_AI_CONTAIN}, and
+@samp{strict} refuses a start the system cannot hold.
+
+The exit number is the command's (128 plus @var{n} for signal @var{n}), except
+64 (the line cannot be read), 66 (a folder or place it names is not there), 69
+(refused: this build cannot hold what was asked, Strict, or the sandbox would
+not hold the command), and 126 and 127 (the program could not be run, or was
+not found).  @option{--discard}, @option{--swap}, @samp{--net endpoint} and
+@option{--forward} are read, but this build cannot hold them, so a line that
+asks for one is refused with 69 and nothing runs.
+
 @cindex Landlock
 @cindex seccomp
 @strong{A second wall inside the sandbox.}  Before it starts the command the
