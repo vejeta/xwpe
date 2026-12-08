@@ -22,11 +22,20 @@
 /** More commands than the menus will ever hold. */
 #define WPE_CMD_TABLE_SIZE 256
 
-/** One command: its name and the menu row that runs it. */
+/** One command: its name and the row that runs it, a menu row or one only the
+    palette names. */
 typedef struct {
  char label[WPE_CMD_LABEL_MAX];  /* "File: Save", "Debug: Toggle breakpoint" */
- size_t row;                     /* its index in wpe_menu_rows() */
+ size_t row;                     /* its index in wpe_menu_rows(), or in
+                                    wpe_palette_only_rows() when @only */
+ int only;                       /* 1: no menu has it, the palette alone names it */
 } WpeCommand;
+
+/**
+ * wpe_command_menu_row - The row that says what a command is and runs.
+ * @c: a command from wpe_commands_build().
+ */
+const WpeMenuRow *wpe_command_menu_row(const WpeCommand *c);
 
 /** What the palette's first typed character chooses to search. */
 typedef enum {
@@ -53,9 +62,13 @@ int wpe_command_row_listed(const WpeMenuRow *r);
  *   cannot run it), 0 to keep it (the unit test and the generator).
  * Return: how many commands were written, in menu order.
  *
- * A command is listed exactly when the menu would show it for @facts: its
- * menu is in the bar of this editor and its row is shown, so the palette
- * never offers what the menus hide (Debug in the plain editor).
+ * A command is listed when the menu would show it for @facts: its menu is in
+ * the bar of this editor and its row is for this editor and display, so the
+ * palette never offers what the menus hide (Debug in the plain editor).  A
+ * row that is only hidden by the key style or the block mode (Block > MarK
+ * Word in the Borland style with plain blocks) is listed all the same, and
+ * so are the commands only the palette names (wpe_palette_only_rows()),
+ * which come after the menus' own.
  */
 size_t wpe_commands_build(const WpeMenuFacts *facts, WpeCommand *out, size_t max,
                           int need_function);
@@ -77,6 +90,14 @@ const char *wpe_command_key(const WpeCommand *c, const WpeMenuFacts *facts,
  * Return: a WPE_PALETTE_* mode.
  */
 int wpe_palette_mode(const char *input, const char **rest);
+
+/**
+ * wpe_palette_marker - Is what follows ':' the name of a marker?
+ * @rest: the text after the ':'.
+ * Return: the marker's number 0 to 9 for "m3" (or "M3"), else -1, so ":m3"
+ * jumps to marker 3 and ":12" goes to line 12.
+ */
+int wpe_palette_marker(const char *rest);
 
 /**
  * wpe_fuzzy_cost - How far a text is from what the user typed.

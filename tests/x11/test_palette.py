@@ -108,3 +108,59 @@ def test_the_key_codes_view_names_the_keysym_and_what_it_does(xwpe):
     xwpe.key("ctrl+s")
     gui_owner.wait_for(lambda: _file_starts_with(xwpe.srcfile, "Z"),
                        "the editor to take keys after q", WAIT_S)
+
+
+def _palette_command(xwpe, text):
+    """Ctrl-P, the typed @text after '>', Enter."""
+    xwpe.key("ctrl+p")
+    xwpe.type(">" + text)
+    xwpe.key("Return")
+
+
+# @scenario SC-palette-37
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_a_command_with_no_menu_row_runs_by_name(xwpe):
+    """Toggle Comment is in no menu: '>toggle comment' wraps the first line of
+    the C file in its pair of comment marks."""
+    _palette_command(xwpe, "toggle comment")
+    xwpe.key("ctrl+s")
+    gui_owner.wait_for(lambda: _file_starts_with(xwpe.srcfile, "/* int main(){ */\n"),
+                       "the line to be commented and saved", WAIT_S)
+
+
+# @scenario SC-palette-37
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_move_line_down_is_a_command_by_name(xwpe):
+    _palette_command(xwpe, "move line down")
+    xwpe.key("ctrl+s")
+    gui_owner.wait_for(lambda: _file_starts_with(xwpe.srcfile, "  int a = 1;\nint main(){\n"),
+                       "the moved line to be saved", WAIT_S)
+
+
+# @scenario SC-palette-40
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_colon_and_a_number_goes_to_that_line(xwpe):
+    """Ctrl-P, ':2', Enter and a typed letter lands on the second line."""
+    xwpe.key("ctrl+p")
+    xwpe.type(":2")
+    xwpe.key("Return")
+    xwpe.type("X")
+    xwpe.key("ctrl+s")
+    gui_owner.wait_for(lambda: _file_starts_with(xwpe.srcfile, "int main(){\nX  int a = 1;\n"),
+                       "the letter to land on line 2", WAIT_S)
+
+
+# @scenario SC-palette-40
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_colon_m_and_a_digit_goes_to_the_marker(xwpe):
+    """Ctrl-K 3 sets marker 3 on line 3; after Ctrl-Home, ':m3' goes back."""
+    xwpe.key("Down", "Down", "ctrl+k")
+    xwpe.type("3")
+    xwpe.key("ctrl+Home")
+    xwpe.key("ctrl+p")
+    xwpe.type(":m3")
+    xwpe.key("Return")
+    xwpe.type("X")
+    xwpe.key("ctrl+s")
+    gui_owner.wait_for(lambda: "X  int b = 2;\n" in open(xwpe.srcfile).read(),
+                       "the letter to land on line 3", WAIT_S)

@@ -95,19 +95,35 @@ static void test_every_menu_item_is_a_command(void)
 	  for (prog = 0; prog < 2; prog++)
 	   for (xwin = 0; xwin < 2; xwin++) {
 		WpeMenuFacts facts = facts_of(style, blocks, prog, xwin);
-		size_t shown = 0, unlisted = 0, n;
+		size_t shown = 0, unlisted = 0, n, from_menus = 0;
 
 		for (i = 0; i < nrows; i++)
 			if (wpe_menu_head_shown(&wpe_menu_heads(NULL)[rows[i].menu],
 						wpe_menu_bar_composition(prog)) &&
-			    wpe_menu_row_shown(&rows[i], &facts)) {
+			    wpe_menu_row_in_mode(&rows[i], &facts)) {
 				shown++;
 				if (!wpe_command_row_listed(&rows[i]))
 					unlisted++;
 			}
 		n = wpe_commands_build(&facts, cmds, WPE_CMD_TABLE_SIZE, 0);
-		if (n + unlisted != shown)
-			fail("commands plus unlisted rows are the shown rows", (int)(n + unlisted), (int)shown);
+		for (i = 0; i < n; i++)
+			if (!cmds[i].only)
+				from_menus++;
+		if (from_menus + unlisted != shown)
+			fail("commands plus unlisted rows are the rows of the mode", (int)(from_menus + unlisted), (int)shown);
+		for (i = 0; i < nrows; i++)
+			if (wpe_menu_row_shown(&rows[i], &facts) && wpe_command_row_listed(&rows[i]) &&
+			    wpe_menu_head_shown(&wpe_menu_heads(NULL)[rows[i].menu],
+						wpe_menu_bar_composition(prog))) {
+				size_t k;
+				int found = 0;
+
+				for (k = 0; k < n; k++)
+					if (!cmds[k].only && cmds[k].row == i)
+						found = 1;
+				if (!found)
+					failstr("a row the menu shows is a command", rows[i].stem, "");
+			}
 		for (i = 0; i < n; i++) {
 			if (strstr(cmds[i].label, ": ") == NULL)
 				failstr("a name is Menu: Item", cmds[i].label, "Menu: Item");
@@ -168,7 +184,8 @@ static int key_text_is_the_tables(const char *text, int action, int style)
 	while (*p != '\0') {
 		size_t len = 0;
 
-		while (p[len] != '\0' && p[len] != '/')
+		/* a '/' after a '-' is part of a key's name (Ctrl-/), not a separator */
+		while (p[len] != '\0' && !(p[len] == '/' && (len == 0 || p[len - 1] != '-')))
 			len++;
 		while (len > 0 && p[len - 1] == ' ')
 			len--;
@@ -184,8 +201,7 @@ static int key_text_is_the_tables(const char *text, int action, int style)
 static void test_keys_are_the_tables(void)
 {
 	int style, prog;
-	size_t nrows, i, n;
-	const WpeMenuRow *rows = wpe_menu_rows(&nrows);
+	size_t i, n;
 	static WpeCommand cmds[WPE_CMD_TABLE_SIZE];
 
 	for (style = 0; style < WPE_STYLE_COUNT; style++)
@@ -195,7 +211,7 @@ static void test_keys_are_the_tables(void)
 		n = wpe_commands_build(&facts, cmds, WPE_CMD_TABLE_SIZE, 0);
 		for (i = 0; i < n; i++) {
 			char key[WPE_CMD_KEY_MAX];
-			const WpeMenuRow *r = &rows[cmds[i].row];
+			const WpeMenuRow *r = wpe_command_menu_row(&cmds[i]);
 
 			wpe_command_key(&cmds[i], &facts, key, sizeof key);
 			if (r->action == WPE_ACT_NONE) {
@@ -250,6 +266,80 @@ static void test_the_palette_commands_and_their_keys(void)
 	k = key_of("Debug: Toggle Breakpoint", WPE_STYLE_MODERN, 0);
 	if (strcmp(k, "(not a command)") != 0)
 		failstr("Debug commands are hidden in the plain editor", k, "(not a command)");
+}
+
+/* The commands only the palette names are listed in every mode, once, with
+ * the keys the style gives them; the one row a menu hides by key style and
+ * block mode (Block > Mark Word) is listed by name in the Borland style with
+ * anchor blocks too. */
+static void test_the_palette_only_commands(void)
+{
+	static const char *const names[] = {
+		"Edit: Toggle Comment", "Edit: Comment Lines", "Edit: Uncomment Lines",
+		"Edit: Move Line Up", "Edit: Move Line Down", "Edit: Duplicate Line",
+		"Edit: Duplicate Line Up", "Edit: Unindent", "Edit: Delete Line",
+		"Edit: Delete to End of Line", "Edit: Delete Word Left", "Edit: Delete Word Right",
+		"Edit: Cursor to Top of Window", "Edit: Cursor to Bottom of Window",
+		"Edit: Help File Mark Button", "Edit: Help File Mark Highlight",
+		"Edit: Help File Mark Header", "Edit: Help File Page End",
+		"Edit: Help File Delete Marks", "Edit: Help File Check", "Window: Previous",
+		"Options: Keys: Modern", "Options: Keys: Borland", "Options: Blocks: Selection",
+		"Options: Blocks: Anchor", "Options: Blocks: Wordstar", NULL
+	};
+	size_t nonly, i;
+	int style, prog, w;
+	const char *k;
+
+	wpe_palette_only_rows(&nonly);
+	for (w = 0; names[w] != NULL; w++)
+		;
+	if ((size_t)w != nonly)
+		fail("every palette-only row is named in this test", (int)nonly, w);
+	for (style = 0; style < WPE_STYLE_COUNT; style++)
+	 for (prog = 0; prog < 2; prog++)
+	  for (w = 0; names[w] != NULL; w++)
+		if (strcmp(key_of(names[w], style, prog), "(not a command)") == 0)
+			failstr("a palette-only command is listed", names[w], "");
+	k = key_of("Edit: Toggle Comment", WPE_STYLE_MODERN, 1);
+	if (strcmp(k, "Ctrl-/ / Ctrl-_") != 0)
+		failstr("Toggle Comment in Modern", k, "Ctrl-/ / Ctrl-_");
+	k = key_of("Edit: Toggle Comment", WPE_STYLE_BORLAND, 1);
+	if (k[0] != '\0')
+		failstr("Toggle Comment in Borland has no key", k, "");
+	k = key_of("Edit: Delete Line", WPE_STYLE_BORLAND, 1);
+	if (strcmp(k, "Ctrl-Y") != 0)
+		failstr("Delete Line in Borland", k, "Ctrl-Y");
+	k = key_of("Edit: Delete Line", WPE_STYLE_MODERN, 1);
+	if (strcmp(k, "Ctrl-Shift-K") != 0)
+		failstr("Delete Line in Modern", k, "Ctrl-Shift-K");
+	k = key_of("Window: Previous", WPE_STYLE_MODERN, 1);
+	if (strcmp(k, "Ctrl-PgUp") != 0)
+		failstr("Previous window in Modern", k, "Ctrl-PgUp");
+	k = key_of("Options: Keys: Modern", WPE_STYLE_MODERN, 1);
+	if (k[0] != '\0')
+		failstr("a switch has no key", k, "");
+	/* Mark Word is a menu row hidden in the Borland style with anchor blocks */
+	k = key_of("Block: Mark Word", WPE_STYLE_BORLAND, 1);
+	if (strcmp(k, "(not a command)") == 0)
+		failstr("Mark Word is listed by name in the Borland style", k, "");
+	else if (k[0] != '\0')
+		failstr("Mark Word has no key in the Borland style", k, "");
+	k = key_of("Block: Mark Word", WPE_STYLE_MODERN, 1);
+	if (strcmp(k, "Ctrl-D") != 0)
+		failstr("Mark Word in Modern", k, "Ctrl-D");
+	for (i = 0; i < nonly; i++)
+		if (wpe_palette_only_rows(NULL)[i].menu == WPE_MENU_HELP)
+			failstr("a palette-only command is not a Help row", wpe_palette_only_rows(NULL)[i].stem, "");
+}
+
+static void test_the_marker_names(void)
+{
+	if (wpe_palette_marker("m3") != 3 || wpe_palette_marker("M0") != 0 || wpe_palette_marker("m9") != 9)
+		fail("m and a digit name a marker", wpe_palette_marker("m3"), 3);
+	if (wpe_palette_marker("12") != -1 || wpe_palette_marker("m") != -1 ||
+	    wpe_palette_marker("m10") != -1 || wpe_palette_marker("mx") != -1 ||
+	    wpe_palette_marker("") != -1)
+		fail("anything else is not a marker", wpe_palette_marker("m10"), -1);
 }
 
 /* The labels are the item's words, hot letters lowered. */
@@ -382,6 +472,8 @@ int main(void)
 	test_unlisted_rows_are_the_help_viewers();
 	test_keys_are_the_tables();
 	test_the_palette_commands_and_their_keys();
+	test_the_palette_only_commands();
+	test_the_marker_names();
 	test_labels_read_as_words();
 	test_search_ranks_whole_words_first();
 	test_place_split();

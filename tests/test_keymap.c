@@ -348,6 +348,24 @@ static void test_raw_tails_give_the_cursor_and_editing_keys(void)
 	chk("CSI 21~ is F10", via_csi("21~"), F10);
 }
 
+/* Alt with Up and Down are keys of their own: the Modern style moves the line
+   with them, and a key set that binds nothing to them folds them back to the
+   page keys they have always been.  Shift with them stays the shifted page
+   key; Ctrl, Shift and Alt together are a key of their own too. */
+static void test_alt_up_and_down_are_keys_of_their_own(void)
+{
+	chk("CSI 1;3A is Alt-Up", via_csi("1;3A"), WPE_ALT_UP);
+	chk("CSI 1;3B is Alt-Down", via_csi("1;3B"), WPE_ALT_DOWN);
+	chk("Alt-Up from the key table", wpe_key_code(WPE_KEY_UP, WPE_MOD_ALT), WPE_ALT_UP);
+	chk("CSI 1;4A is still Shift-PgUp's code", via_csi("1;4A"), BUP + WPE_KEY_SHIFT_OFFSET);
+	chk("CSI 1;4B is still Shift-PgDn's code", via_csi("1;4B"), BDO + WPE_KEY_SHIFT_OFFSET);
+	chk("CSI 1;8A is Ctrl-Shift-Alt-Up", via_csi("1;8A"), WPE_CSA_UP);
+	chk("CSI 1;8B is Ctrl-Shift-Alt-Down", via_csi("1;8B"), WPE_CSA_DOWN);
+	chk("Ctrl and Alt on Up is still Ctrl-Up's key (no row of its own)",
+	    wpe_key_code(WPE_KEY_UP, WPE_MOD_CTRL | WPE_MOD_ALT), wpe_key_code(WPE_KEY_UP, WPE_MOD_CTRL));
+	chk("the legacy Esc-Up form is Alt-Up too", wpe_key_code(WPE_KEY_UP, WPE_MOD_ALT), WPE_ALT_UP);
+}
+
 /* A terminfo name through the whole decode. */
 static int via_name(const char *name)
 {
@@ -765,6 +783,7 @@ int main(void)
 	test_sun_keys_are_the_same_on_every_backend();
 	test_shift_tab_is_btab_from_every_delivery();
 	test_raw_tails_give_the_cursor_and_editing_keys();
+	test_alt_up_and_down_are_keys_of_their_own();
 	if (fails)
 		printf("test_keymap: %d FAILED\n", fails);
 	else

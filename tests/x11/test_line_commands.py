@@ -1,0 +1,70 @@
+"""The line commands on the graphical display: comment, move, duplicate, and
+the palette-only commands, and Alt-Down still paging in the Borland style.
+
+The terminal rows (tests/test_line_commands.py) send the bytes a terminal
+sends.  A graphical display has no text screen, so these press the keys on an
+X11 keyboard and read the file on disk the editor saved.  The file is the
+fixture's small C file, whose language comments with a pair of marks.  The
+Wayland twin runs this body under its own fixture.
+"""
+import pytest
+
+import gui_owner
+
+MODERN = {"XWPE_KEYS": "modern"}
+BORLAND = {"XWPE_KEYS": "borland"}
+FIRST = "int main(){\n"
+SECOND = "  int a = 1;\n"
+WAIT_S = 8
+
+
+def _saved_starts_with(xwpe, text):
+    """Is the file on disk, as the editor wrote it, starting with @text?"""
+    return xwpe.saved_text().startswith(text)
+
+
+def _save_and_wait(xwpe, text):
+    """Save with Ctrl-S and wait for the file to start with @text."""
+    xwpe.key("ctrl+s")
+    gui_owner.wait_for(lambda: _saved_starts_with(xwpe, text),
+                       "the saved file to start with %r" % text, WAIT_S)
+
+
+# @scenario SC-modern-keymap-14
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_ctrl_slash_wraps_the_line_in_the_languages_pair_and_again_takes_it_off(xwpe):
+    xwpe.key("ctrl+slash")
+    _save_and_wait(xwpe, "/* int main(){ */\n")
+    xwpe.key("ctrl+slash")
+    _save_and_wait(xwpe, FIRST + SECOND)
+
+
+# @scenario SC-modern-keymap-15
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_alt_down_moves_the_line_below_its_neighbour(xwpe):
+    xwpe.key("alt+Down")
+    _save_and_wait(xwpe, SECOND + FIRST)
+
+
+# @scenario SC-modern-keymap-15
+@pytest.mark.parametrize("xwpe", [BORLAND], indirect=True)
+def test_alt_down_still_pages_in_the_borland_style(xwpe):
+    """The nine lines of the file fit one page: Alt-Down goes to the end of the
+    text, so the typed letter is not on the first line, which stays whole."""
+    xwpe.key("alt+Down")
+    xwpe.type("X")
+    xwpe.save()
+    gui_owner.wait_for(lambda: "X" in xwpe.saved_text(),
+                       "the typed letter to be saved", WAIT_S)
+    assert _saved_starts_with(xwpe, FIRST + SECOND), xwpe.saved_text()
+
+
+# @scenario SC-modern-keymap-16
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_a_command_only_the_palette_has_duplicates_the_line(xwpe):
+    """Duplicate Line is in no menu and has no Modern key: Ctrl-P, '>duplicate
+    line', Enter puts a second copy of the first line under it."""
+    xwpe.key("ctrl+p")
+    xwpe.type(">duplicate line")
+    xwpe.key("Return")
+    _save_and_wait(xwpe, FIRST + FIRST + SECOND)

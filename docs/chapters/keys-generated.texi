@@ -26,7 +26,8 @@ cell with no key means the style binds none.
 @item Quick open @tab Open a file of the folder by typing part of its name @tab @tab @kbd{Ctrl-P}, @kbd{Ctrl-E} @tab
 @item Command palette @tab Search every command by name and run it @tab @tab @kbd{Ctrl-Shift-P} @tab Ctrl-P, then >
 @item Cascade @tab Stack the windows @tab @tab @kbd{Sun Front} @tab
-@item Next window @tab Bring the next window to the front @tab @kbd{F6}, @kbd{Alt-N} @tab @kbd{F6}, @kbd{Alt-N}, @kbd{Ctrl-Tab} @tab F6 or Alt-N
+@item Next window @tab Bring the next window to the front @tab @kbd{F6}, @kbd{Alt-N} @tab @kbd{F6}, @kbd{Alt-N}, @kbd{Ctrl-Tab}, @kbd{Ctrl-PgDn} @tab F6 or Alt-N
+@item Previous window @tab Bring the window behind the front one to the front @tab @tab @kbd{Ctrl-PgUp} @tab Ctrl-P, then >previous window
 @item Quit @tab Leave the editor @tab @kbd{Alt-X}, @kbd{Sun Stop} @tab @kbd{Sun Stop}, @kbd{Ctrl-Q}, @kbd{Alt-X}, @kbd{Alt-F4} @tab Ctrl-Q; the window manager keeps Alt-F4
 @item File manager (home) @tab Open the file manager at the first directory @tab @kbd{Ctrl-F3} @tab @tab
 @item Zoom @tab Enlarge the window or restore it @tab @kbd{F5}, @kbd{Sun Front}, @kbd{Alt-Z} @tab @tab
@@ -105,6 +106,12 @@ These keys work in wpe and xwpe, the programming modes, and not in we.
 @item Grep @tab Search the files of a folder for text @tab @tab @kbd{Ctrl-Shift-F} @tab File menu (Alt-F G)
 @item Move block right @tab Indent the block @tab @tab @kbd{Ctrl-]} @tab Ctrl-K I
 @item Move block left @tab Unindent the block @tab @tab @kbd{Ctrl-[} @tab Ctrl-K U
+@item Unindent @tab Move the selected lines, or the cursor's line, to the left @tab @tab @kbd{Shift-Tab} @tab
+@item Toggle comment @tab Comment the lines, or uncomment them when they are all commented @tab @tab @kbd{Ctrl-/}, @kbd{Ctrl-_} @tab
+@item Move line up @tab Move the line, or the selected lines, one line up @tab @tab @kbd{Alt-Up} @tab
+@item Move line down @tab Move the line, or the selected lines, one line down @tab @tab @kbd{Alt-Down} @tab
+@item Duplicate line up @tab Copy the line, or the selected lines, above themselves @tab @tab @kbd{Ctrl-Shift-Alt-Up} @tab Ctrl-P, then >duplicate line up
+@item Duplicate line @tab Copy the line, or the selected lines, below themselves @tab @tab @kbd{Ctrl-Shift-Alt-Down} @tab Ctrl-P, then >duplicate line
 @end multitable
 
 @subsection After Ctrl-K
@@ -130,6 +137,8 @@ These keys work in wpe and xwpe, the programming modes, and not in we.
 @item Set marker @tab Set marker 0 to 9 at the cursor @tab @kbd{Ctrl-K 0..9} @tab @kbd{Ctrl-K 0..9} @tab
 @item Delete to end of line @tab Delete from the cursor to the end of the line @tab @tab @kbd{Ctrl-K Ctrl-K} @tab
 @item Close all windows @tab Close every window @tab @tab @kbd{Ctrl-K Ctrl-W} @tab
+@item Comment lines @tab Put the language's comment mark in front of the lines @tab @tab @kbd{Ctrl-K Ctrl-C} @tab
+@item Uncomment lines @tab Take the language's comment mark off the lines @tab @tab @kbd{Ctrl-K Ctrl-U} @tab
 @item Hover @tab Show the type and documentation of the symbol @tab @tab @kbd{Ctrl-K Ctrl-I} @tab Alt-Q h
 @end multitable
 
@@ -287,8 +296,8 @@ These keys are read by the window or dialog named, not by an editor window.
 @item Word right @tab Move the cursor to the start of the next word @tab @kbd{Ctrl-Right}, @kbd{Ctrl-Shift-Right} @tab @kbd{Ctrl-Right}, @kbd{Ctrl-Shift-Right} @tab
 @item Page down @tab Move the cursor down one screen @tab @kbd{PgDn}, @kbd{Shift-PgDn} @tab @kbd{PgDn}, @kbd{Shift-PgDn} @tab
 @item Page up @tab Move the cursor up one screen @tab @kbd{PgUp}, @kbd{Shift-PgUp} @tab @kbd{PgUp}, @kbd{Shift-PgUp} @tab
-@item End of file @tab Move the cursor to the end of the text @tab @kbd{Ctrl-PgDn}, @kbd{Ctrl-Shift-PgDn} @tab @kbd{Ctrl-PgDn}, @kbd{Ctrl-Shift-PgDn}, @kbd{Ctrl-End}, @kbd{Ctrl-Shift-End} @tab
-@item Start of file @tab Move the cursor to the first character of the text @tab @kbd{Ctrl-PgUp}, @kbd{Ctrl-Shift-PgUp} @tab @kbd{Ctrl-PgUp}, @kbd{Ctrl-Shift-PgUp}, @kbd{Ctrl-Home}, @kbd{Ctrl-Shift-Home} @tab
+@item End of file @tab Move the cursor to the end of the text @tab @kbd{Ctrl-PgDn}, @kbd{Ctrl-Shift-PgDn} @tab @kbd{Ctrl-End}, @kbd{Ctrl-Shift-End} @tab
+@item Start of file @tab Move the cursor to the first character of the text @tab @kbd{Ctrl-PgUp}, @kbd{Ctrl-Shift-PgUp} @tab @kbd{Ctrl-Home}, @kbd{Ctrl-Shift-Home} @tab
 @item Insert/Overwrite @tab Switch between inserting and overwriting @tab @kbd{Ins}, @kbd{Alt-I} @tab @kbd{Ins}, @kbd{Alt-I} @tab
 @item Special characters @tab Switch the special-character insert mode @tab @kbd{Alt-J} @tab @kbd{Alt-J} @tab
 @item Top of window @tab Move the cursor to the first row shown in the window @tab @kbd{Ctrl-Home}, @kbd{Ctrl-Shift-Home} @tab @tab

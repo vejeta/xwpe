@@ -512,7 +512,6 @@ FMT|we_opt.c|e_ai_read_provider|1|move
 FMT|we_opt.c|e_info_line|1|move
 FMT|we_opt.c|e_info_wrap|1|move
 FMT|we_opt.c|e_keys_ask_box|10|move
-FMT|we_opt.c|e_keys_first_run|1|move
 FMT|we_opt.c|e_keys_notice_shown|2|move
 FMT|we_opt.c|e_opt_line_is_user_only|1|move
 FMT|we_opt.c|e_opt_line_section|1|move

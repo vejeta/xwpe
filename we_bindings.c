@@ -69,13 +69,15 @@ static const WpeBinding wpe_bindings[] = {
  KEY(CLOSE_WINDOW, CF4, MO, WPE_CTX_WINDOW, M, "Ctrl-F4"),
  /* the palette: Ctrl-P is quick open (no prefix) and the one palette with its
     prefixes; Ctrl-Shift-P starts it on the commands where a protocol sends it */
- KEY(QUICK_OPEN, CtrlP, MO, WPE_CTX_WINDOW, M, "Ctrl-P"),
+ KEY(QUICK_OPEN, CtrlP, MO, WPE_CTX_WINDOW, B | M, "Ctrl-P"),
  KEY(QUICK_OPEN, CtrlE, MO, WPE_CTX_WINDOW, M, "Ctrl-E"),
  KEYF(PALETTE, CS('P'), MO, WPE_CTX_WINDOW, M, "Ctrl-Shift-P", "Ctrl-P, then >"),
  KEY(CASCADE, FRONT, MO, WPE_CTX_WINDOW, 0, "Sun Front"),
  KEY(NEXT_WINDOW, F6, MO, WPE_CTX_WINDOW, M, "F6"),
  KEY(NEXT_WINDOW, AltN, MO, WPE_CTX_WINDOW, M, "Alt-N"),
  KEYF(NEXT_WINDOW, WPE_CTRL_TAB, MO, WPE_CTX_WINDOW, 0, "Ctrl-Tab", "F6 or Alt-N"),
+ KEY(NEXT_WINDOW, CBDO, MO, WPE_CTX_WINDOW, 0, "Ctrl-PgDn"),
+ KEYF(PREV_WINDOW, CBUP, MO, WPE_CTX_WINDOW, 0, "Ctrl-PgUp", "Ctrl-P, then >previous window"),
  KEY(QUIT, STOP, MO, WPE_CTX_WINDOW, 0, "Sun Stop"),
  KEY(QUIT, CtrlQ, MO, WPE_CTX_WINDOW, B | M, "Ctrl-Q"),
  KEY(QUIT, AltX, MO, WPE_CTX_WINDOW, M, "Alt-X"),
@@ -198,6 +200,17 @@ static const WpeBinding wpe_bindings[] = {
  KEYF(GREP, CS('F'), MO, WPE_CTX_EDIT, M, "Ctrl-Shift-F", "File menu (Alt-F G)"),
  KEYF(BLOCK_INDENT, WPE_CTRL_RBRACKET, MO, WPE_CTX_EDIT, 0, "Ctrl-]", "Ctrl-K I"),
  KEYF(BLOCK_UNINDENT, WPE_CTRL_LBRACKET, MO, WPE_CTX_EDIT, 0, "Ctrl-[", "Ctrl-K U"),
+ KEY(UNINDENT, WPE_BTAB, MO, WPE_CTX_EDIT, 0, "Shift-Tab"),
+ /* the line commands: comment, move, duplicate.  A key a terminal keeps names
+    the palette, where each is a command by name. */
+ KEY(COMMENT_TOGGLE, WPE_CTRL_SLASH, MO, WPE_CTX_EDIT, 0, "Ctrl-/"),
+ KEY(COMMENT_TOGGLE, WPE_CTRL_UNDERSCORE, MO, WPE_CTX_EDIT, 0, "Ctrl-_"),
+ KEY(MOVE_LINE_UP, WPE_ALT_UP, MO, WPE_CTX_EDIT, 0, "Alt-Up"),
+ KEY(MOVE_LINE_DOWN, WPE_ALT_DOWN, MO, WPE_CTX_EDIT, 0, "Alt-Down"),
+ KEYF(DUPLICATE_LINE_UP, WPE_CSA_UP, MO, WPE_CTX_EDIT, 0, "Ctrl-Shift-Alt-Up",
+      "Ctrl-P, then >duplicate line up"),
+ KEYF(DUPLICATE_LINE, WPE_CSA_DOWN, MO, WPE_CTX_EDIT, 0, "Ctrl-Shift-Alt-Down",
+      "Ctrl-P, then >duplicate line"),
  /* the Borland style */
  KEY(SAVE, F2, BO, WPE_CTX_EDIT, B | M, "F2"),
  KEY(FIND, FID, BO, WPE_CTX_EDIT, 0, "Sun Find"),
@@ -228,6 +241,8 @@ static const WpeBinding wpe_bindings[] = {
     reads that control letter as the letter, so these rows are Modern's. */
  KEY(DELETE_TO_EOL, CtrlK, MO, WPE_CTX_PREFIX_K, 0, "Ctrl-K Ctrl-K"),
  KEY(CLOSE_ALL, CtrlW, MO, WPE_CTX_PREFIX_K, 0, "Ctrl-K Ctrl-W"),
+ KEY(COMMENT_ADD, CtrlC, MO, WPE_CTX_PREFIX_K, 0, "Ctrl-K Ctrl-C"),
+ KEY(COMMENT_REMOVE, CtrlU, MO, WPE_CTX_PREFIX_K, 0, "Ctrl-K Ctrl-U"),
  KEY(BLOCK_BEAUTIFY, CtrlF, MO, WPE_CTX_PREFIX_K, 0, "Ctrl-K Ctrl-F"),
  KEYF(LSP_HOVER, CtrlI, MO, WPE_CTX_PREFIX_K, 0, "Ctrl-K Ctrl-I", "Alt-Q h"),
 
@@ -351,8 +366,11 @@ static const WpeBinding wpe_bindings[] = {
  MOVE(WORD_RIGHT, CCRI, BOTH, "Ctrl-Right", "Ctrl-Shift-Right"),
  MOVE(PAGE_DOWN, BDO, BOTH, "PgDn", "Shift-PgDn"),
  MOVE(PAGE_UP, BUP, BOTH, "PgUp", "Shift-PgUp"),
- MOVE(FILE_END, CBDO, BOTH, "Ctrl-PgDn", "Ctrl-Shift-PgDn"),
- MOVE(FILE_START, CBUP, BOTH, "Ctrl-PgUp", "Ctrl-Shift-PgUp"),
+ /* Ctrl-PgDn and Ctrl-PgUp go to the end and the start of the text in the
+    Borland style; the Modern style takes them for the next and previous
+    window (VS Code), and has Ctrl-End and Ctrl-Home for the text's ends. */
+ MOVE(FILE_END, CBDO, BO, "Ctrl-PgDn", "Ctrl-Shift-PgDn"),
+ MOVE(FILE_START, CBUP, BO, "Ctrl-PgUp", "Ctrl-Shift-PgUp"),
  MOVE(LINE_START, POS1, BOTH, "Home", "Shift-Home"),
  MOVE(LINE_END, ENDE, BOTH, "End", "Shift-End"),
  KEY(INSERT_TOGGLE, EINFG, BOTH, WPE_CTX_CURSOR, 0, "Ins"),
@@ -562,6 +580,10 @@ static int wpe_legacy_key(int code)
  case WPE_CTRL_LBRACKET: return(WPE_ESC);
  case WPE_CTRL_TAB:      return(WPE_TAB);   /* a legacy terminal sends Tab */
  case WPE_CTRL_BACKSPACE: return(CtrlH);    /* a legacy terminal sends Backspace */
+ case WPE_ALT_UP:        return(BUP);       /* the console always paged with them */
+ case WPE_ALT_DOWN:      return(BDO);
+ case WPE_CSA_UP:        /* no key before the Modern style gave them one */
+ case WPE_CSA_DOWN:
  case WPE_CTRL_SPACE:            /* a legacy terminal sends NUL, which 1.6 dropped: no key */
  case WPE_CTRL_SHIFT_SPACE:
   return(0);
@@ -867,6 +889,18 @@ static int wpe_row_is_shadowed(const WpeBinding *row, int style, int prog)
  return(0);
 }
 
+/**
+ * wpe_row_has_flag - Does a row pass the flag a key text asks for?
+ * @row: a row; @flag: WPE_ROW_BAR or WPE_ROW_MENU, or WPE_ROW_ANY for every
+ * row a key sends.
+ */
+static int wpe_row_has_flag(const WpeBinding *row, unsigned flag)
+{
+ if (flag == WPE_ROW_ANY)
+  return((row->flags & WPE_ROW_HIDDEN) == 0);
+ return((row->flags & flag) != 0);
+}
+
 int wpe_binding_key_text(char *buf, size_t n, WpeAction action, int style,
                          unsigned contexts, unsigned flag, int form,
                          const char *sep, int prog)
@@ -884,7 +918,7 @@ int wpe_binding_key_text(char *buf, size_t n, WpeAction action, int style,
 
   if (row->action != action || !(row->styles & WPE_STYLE_BIT(style)))
    continue;
-  if (!(contexts & WPE_CTX_BIT(row->context)) || !(row->flags & flag))
+  if (!(contexts & WPE_CTX_BIT(row->context)) || !wpe_row_has_flag(row, flag))
    continue;
   if (wpe_row_is_shadowed(row, style, prog))
    continue;

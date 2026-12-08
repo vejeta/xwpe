@@ -189,6 +189,17 @@
    style binds nothing to Ctrl-Backspace it erases, as Backspace does. */
 #define WPE_CTRL_BACKSPACE 1140
 #define WPE_CTRL_SHIFT_SPACE 1141
+/* Alt with Up or Down, and Ctrl+Shift+Alt with Up or Down.  The console gave
+   Alt-Up and Alt-Down the codes of PgUp and PgDn, so a key set that binds
+   nothing to them folds them back to those (wpe_binding_fold); the Modern
+   style moves the line with them.  Ctrl+Shift+Alt+arrow is a key of its own
+   only under a keyboard protocol or on a graphical display. */
+#define WPE_ALT_UP 1142
+#define WPE_ALT_DOWN 1143
+#define WPE_CSA_UP 1144
+#define WPE_CSA_DOWN 1145
+/* The control byte 0x1f, which every terminal sends for Ctrl-/ and Ctrl-_. */
+#define WPE_CTRL_UNDERSCORE 31
 #define WPE_CA_FIRST 1160
 #define WPE_CA_A 1160
 #define WPE_CA_LAST 1185

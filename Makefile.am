@@ -68,6 +68,7 @@ tools_keymap_texi_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_MENU_TABLE_ONLY
 we_SOURCES = \
   we_main.c \
   we_block.c \
+  we_lines.c \
   we_clip.c \
   we_unix.c \
   we_child.c \
@@ -2857,6 +2858,7 @@ EXTRA_DIST = \
   tests/test_input_eof.py \
   tests/test_keymap_measured.py \
   tests/test_legacy_debuggers.py \
+  tests/test_line_commands.py \
   tests/test_line_endings.py \
   tests/test_lsp_menu.py \
   tests/test_lsp_on_the_loop.py \

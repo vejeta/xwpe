@@ -897,6 +897,40 @@ static void test_modern_table(void)
 	    wpe_binding_action(CEND, WPE_STYLE_BORLAND, WPE_CTX_CURSOR) != WPE_ACT_WINDOW_BOTTOM ||
 	    wpe_binding_action(CEND, WPE_STYLE_MODERN, WPE_CTX_CURSOR) != WPE_ACT_FILE_END)
 		fail("Ctrl-Home and Ctrl-End by style", 0, "wrong action", "window corner or text end");
+	/* Alt-Up and Alt-Down: the line moves in Modern, and every other reader
+	   (Borland, a dialog, a list) sees the page keys they have always been */
+	if (wpe_binding_action(WPE_ALT_UP, WPE_STYLE_MODERN, WPE_CTX_EDIT) != WPE_ACT_MOVE_LINE_UP ||
+	    wpe_binding_action(WPE_ALT_DOWN, WPE_STYLE_MODERN, WPE_CTX_EDIT) != WPE_ACT_MOVE_LINE_DOWN ||
+	    wpe_binding_action(WPE_ALT_UP, WPE_STYLE_BORLAND, WPE_CTX_EDIT) != WPE_ACT_NONE)
+		fail("Alt-Up and Alt-Down move the line in Modern only", 0, "wrong", "line moves");
+	if (wpe_binding_fold(WPE_ALT_UP, WPE_STYLE_BORLAND, WPE_CTX_EDIT) != BUP ||
+	    wpe_binding_fold(WPE_ALT_DOWN, WPE_STYLE_BORLAND, WPE_CTX_EDIT) != BDO ||
+	    wpe_binding_fold(WPE_ALT_UP, WPE_STYLE_MODERN, WPE_CTX_BOX) != BUP ||
+	    wpe_binding_fold(WPE_ALT_DOWN, WPE_STYLE_MODERN, WPE_CTX_LIST) != BDO ||
+	    wpe_binding_fold(WPE_ALT_UP, WPE_STYLE_MODERN, WPE_CTX_EDIT) != WPE_ALT_UP)
+		fail("Alt-Up and Alt-Down fold to the page keys where nothing binds them", 0, "kept", "BUP, BDO");
+	if (wpe_binding_fold(WPE_CSA_UP, WPE_STYLE_BORLAND, WPE_CTX_EDIT) != 0 ||
+	    wpe_binding_fold(WPE_CSA_DOWN, WPE_STYLE_MODERN, WPE_CTX_BOX) != 0 ||
+	    wpe_binding_fold(WPE_CSA_DOWN, WPE_STYLE_MODERN, WPE_CTX_EDIT) != WPE_CSA_DOWN)
+		fail("Ctrl-Shift-Alt-Up and Down are no key where nothing binds them", 0, "kept", "0");
+	/* Ctrl-/ and its legacy byte, the comment chords, Ctrl-PgUp and Ctrl-PgDn */
+	if (wpe_binding_action(WPE_CTRL_SLASH, WPE_STYLE_MODERN, WPE_CTX_EDIT) != WPE_ACT_COMMENT_TOGGLE ||
+	    wpe_binding_action(WPE_CTRL_UNDERSCORE, WPE_STYLE_MODERN, WPE_CTX_EDIT) != WPE_ACT_COMMENT_TOGGLE ||
+	    wpe_binding_action(WPE_CTRL_UNDERSCORE, WPE_STYLE_BORLAND, WPE_CTX_EDIT) != WPE_ACT_NONE ||
+	    wpe_binding_action(CtrlC, WPE_STYLE_MODERN, WPE_CTX_PREFIX_K) != WPE_ACT_COMMENT_ADD ||
+	    wpe_binding_action(CtrlU, WPE_STYLE_MODERN, WPE_CTX_PREFIX_K) != WPE_ACT_COMMENT_REMOVE ||
+	    wpe_binding_action('C', WPE_STYLE_MODERN, WPE_CTX_PREFIX_K) != WPE_ACT_BLOCK_COPY)
+		fail("the comment keys", 0, "wrong action", "comment add, remove, toggle");
+	if (wpe_binding_action(CBDO, WPE_STYLE_MODERN, WPE_CTX_WINDOW) != WPE_ACT_NEXT_WINDOW ||
+	    wpe_binding_action(CBUP, WPE_STYLE_MODERN, WPE_CTX_WINDOW) != WPE_ACT_PREV_WINDOW ||
+	    wpe_binding_action(CBUP, WPE_STYLE_MODERN, WPE_CTX_CURSOR) != WPE_ACT_NONE ||
+	    wpe_binding_action(CBUP, WPE_STYLE_BORLAND, WPE_CTX_CURSOR) != WPE_ACT_FILE_START ||
+	    wpe_binding_action(CBDO, WPE_STYLE_BORLAND, WPE_CTX_CURSOR) != WPE_ACT_FILE_END ||
+	    wpe_binding_action(CBUP, WPE_STYLE_BORLAND, WPE_CTX_WINDOW) != WPE_ACT_NONE)
+		fail("Ctrl-PgUp and Ctrl-PgDn by style", 0, "wrong action", "windows in Modern, file ends in Borland");
+	if (wpe_binding_action(WPE_BTAB, WPE_STYLE_MODERN, WPE_CTX_EDIT) != WPE_ACT_UNINDENT ||
+	    wpe_binding_action(WPE_BTAB, WPE_STYLE_BORLAND, WPE_CTX_EDIT) != WPE_ACT_NONE)
+		fail("Shift-Tab unindents in Modern only", 0, "wrong action", "unindent");
 	/* the Shift form of a move extends the selection; the plain move does not */
 	if (!wpe_binding_extends_selection(CPS1 + 512, WPE_STYLE_MODERN) ||
 	    wpe_binding_extends_selection(CPS1, WPE_STYLE_MODERN) ||
@@ -966,12 +1000,12 @@ static const OldEntry old_eblst_o[] = {
 static const OldEntry old_eblst_u[] = {
 	ROW("F1 Help", 0, 0, 2, F1), ROW("^S Save", 9, 0, 2, CtrlS), ROW("^O Open", 18, 0, 2, CtrlO),
 	ROW("^W Close", 27, 0, 2, CtrlW), ROW("^F Find", 37, 0, 2, CtrlF),
-	ROW("F3 Next", 46, 0, 2, F3), ROW("^Q Quit", 67, 0, 2, CtrlQ) };
+	ROW("F3 Next", 46, 0, 2, F3), ROW("^P Cmd", 55, 0, 2, CtrlP), ROW("^Q Quit", 67, 0, 2, CtrlQ) };
 static const OldEntry modern_eblst_prog[] = {
 	ROW("F1 Help", 0, 0, 2, F1), ROW("^S Save", 9, 0, 2, CtrlS), ROW("^O Open", 18, 0, 2, CtrlO),
-	ROW("^W Close", 27, 0, 2, CtrlW), ROW("^F Find", 37, 0, 2, CtrlF),
-	ROW("F3 Next", 46, 0, 2, F3), ROW("Alt-M Make", 55, 0, 5, AltM),
-	ROW("^Q Quit", 67, 0, 2, CtrlQ) };
+	ROW("^W Close", 27, 0, 2, CtrlW), ROW("^F Find", 36, 0, 2, CtrlF),
+	ROW("F3 Next", 45, 0, 2, F3), ROW("Alt-M Make", 53, 0, 5, AltM),
+	ROW("^P Cmd", 64, 0, 2, CtrlP), ROW("^Q Quit", 71, 0, 2, CtrlQ) };
 static const OldEntry old_eblst_prog_o[] = {
 	ROW("F1 Help", 0, 0, 2, F1), ROW("F2 Save", 9, 0, 2, F2), ROW("F3 Files", 18, 0, 2, F3),
 	ROW("^W Close", 28, 0, 2, CtrlW), ROW("F4 Search", 37, 0, 2, F4),

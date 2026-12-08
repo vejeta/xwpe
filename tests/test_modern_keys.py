@@ -52,6 +52,13 @@ SPECIAL = {
     "Alt-Backspace": "\x1b\x7f",
     "Alt-Space": "\x1b ",
     "Alt-0": "\x1b0",
+    "Ctrl-/": "\x1b[27;5;47~",          # the key of its own; 0x1f is the next row
+    "Ctrl-_": "\x1f",                   # what every terminal sends for Ctrl-/
+    "Alt-Up": "\x1b[1;3A",
+    "Alt-Down": "\x1b[1;3B",
+    "Ctrl-Shift-Alt-Up": "\x1b[1;8A",
+    "Ctrl-Shift-Alt-Down": "\x1b[1;8B",
+    "Shift-Tab": "\x1b[Z",
 }
 FUNCTION = re.compile(r"^(?:(Shift|Ctrl|Alt)-)?F(\d+)$")
 CTRL_LETTER = re.compile(r"^Ctrl-([A-Z])$")
@@ -318,10 +325,13 @@ def test_ctrl_home_and_ctrl_end_stay_the_window_corners_in_borland(tmp_path):
 
 
 # @scenario SC-modern-keymap-13
-@pytest.mark.parametrize("style", [MODERN, BORLAND], ids=["modern", "borland"])
-def test_ctrl_page_up_on_the_first_row_goes_to_the_first_column(tmp_path, style):
-    """It did nothing on row 0 before; both styles now reach column 0."""
-    keys = [END, "\x1b[5;5~", "X"]
+@pytest.mark.parametrize("style, key", [(MODERN, CTRL_HOME), (BORLAND, "\x1b[5;5~")],
+                         ids=["modern-ctrl-home", "borland-ctrl-page-up"])
+def test_the_start_of_the_text_key_on_the_first_row_goes_to_the_first_column(tmp_path, style, key):
+    """It did nothing on row 0 before; both styles now reach column 0.  The
+    Modern style's key for the start of the text is Ctrl-Home: its Ctrl-Page-Up
+    switches window (tests/test_line_commands.py)."""
+    keys = [END, key, "X"]
     assert _text_after(tmp_path, "hello world\nsecond\n", keys, style) == "Xhello world\nsecond\n"
 
 

@@ -18,6 +18,7 @@
 #include <sys/stat.h>
 
 #include "edit.h"
+#include "we_buffer.h"
 #include "we_commands.h"
 #include "we_fmt.h"
 #include "we_layout.h"
@@ -831,9 +832,7 @@ static int palette_key(Palette *p, int c)
  */
 static void palette_run_command(Palette *p)
 {
- size_t rows;
- const WpeMenuRow *r = wpe_menu_rows(&rows);
- const WpeMenuRow *row = &r[p->cmds[p->order[p->sel]].row];
+ const WpeMenuRow *row = wpe_command_menu_row(&p->cmds[p->order[p->sel]]);
  FENSTER *top = p->f->ed->f[p->f->ed->mxedt];
 
  if (row->fkt != NULL)
@@ -886,7 +885,25 @@ static void palette_run_file(Palette *p)
 }
 
 /**
- * palette_run_line - Go to the line number the user typed.
+ * palette_run_marker - Jump to the marker the user named.
+ * @p: the palette, closed; @marker: 0 to 9.
+ *
+ * ":m3" is what Ctrl-O 3 does in the Borland style, for the Modern style that
+ * has no Ctrl-O prefix.  A marker never set leaves the cursor where it is.
+ */
+static void palette_run_marker(Palette *p, int marker)
+{
+ FENSTER *top = e_action_text_window(p->f, NULL);
+
+ if (top == NULL)
+  return;
+ e_buffer_marker_goto(e_window_text(top), marker);
+ e_cursor(top, 1);
+}
+
+/**
+ * palette_run_line - Go to the line number the user typed, or to the marker
+ * it names (":m3").
  * @p: the palette, closed.
  *
  * A number the editor's own parser refuses (too large for a line, or not a
@@ -895,9 +912,15 @@ static void palette_run_file(Palette *p)
 static void palette_run_line(Palette *p)
 {
  const char *rest;
- int line, how;
+ int line, how, marker;
 
  wpe_palette_mode(p->input, &rest);
+ marker = wpe_palette_marker(rest);
+ if (marker >= 0)
+ {
+  palette_run_marker(p, marker);
+  return;
+ }
  how = wpe_number_parse(rest, WPE_NUM(WPE_NUM_LINE), &line);
  if (how == WPE_NUMBER_RANGE)
   palette_say(p, PALETTE_TOO_LARGE_TEXT);
