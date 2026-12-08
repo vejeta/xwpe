@@ -14,7 +14,7 @@ original code is intact.
 import os
 import subprocess
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
 
 
 def _ai_build():
@@ -66,13 +66,12 @@ def test_edit_refuses_backend_error(tmp_path):
         s.key(ALT.AI); s.key("e"); s._drain(0.4)
         s.key("add a comment"); s.key("\r", delay=0.8)
         # wait for the edit turn to resolve one way or the other
-        import time
-        end = time.time() + 20
-        while time.time() < end:
-            s._drain(0.5)
+        def turn_resolved():
             t = trace.read_text() if trace.exists() else ""
-            if "edit error (not applied)" in t or "edit applied" in t:
-                break
+            return "edit error (not applied)" in t or "edit applied" in t
+
+        assert wait_until(s, turn_resolved, 20, what="the edit turn to resolve"), \
+            "the edit turn never resolved:\n" + (trace.read_text() if trace.exists() else "")
         disp = "\n".join(s.display())
 
     txt = trace.read_text() if trace.exists() else ""

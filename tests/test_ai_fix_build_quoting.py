@@ -19,10 +19,9 @@ a pane line and nothing runs.
 import os
 import stat
 import subprocess
-import time
 import pytest
 import deep_folder
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
 
 CMD_TAG = "fix-build cmd="
 TOO_LONG_PATH_BYTES = 1100   # more than the command the agent runs can hold
@@ -74,12 +73,13 @@ def _start_fix_build(workdir, name):
                     env_extra=env, filename=name) as s:
         s._drain(0.5)
         s.key(ALT.AI); s.key("b"); s._drain(0.5)
-        end = time.time() + 15
-        while time.time() < end:
-            s._drain(0.5)
+        def command_traced():
             t = open(trace).read() if os.path.exists(trace) else ""
-            if CMD_TAG in t and ".c'\n" in t[t.index(CMD_TAG):]:
-                break
+            return CMD_TAG in t and ".c'\n" in t[t.index(CMD_TAG):]
+
+        assert wait_until(s, command_traced, 15, what="the fix-build command in the trace"), \
+            "the editor never traced the fix-build command:\n" + \
+            (open(trace).read() if os.path.exists(trace) else "")
         s.key("a", delay=0.4); s.key("\033", delay=0.3)
         s._drain(0.3)
     return open(trace).read()

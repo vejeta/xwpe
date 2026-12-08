@@ -11,10 +11,9 @@ edge.  Red/green: without the cap the words run to ~col 114 (the wide pane width
 with it they stop by ~col 80.
 """
 import os
-import time
 import subprocess
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_trace
 
 MARK = "zebraend"
 REPLY = "DONE\n" + ("alpha bravo charlie delta echo " * 16) + MARK
@@ -41,11 +40,8 @@ def test_long_answer_wraps_to_readable_measure(tmp_path):
                     env_extra=env, filename="t.c", cols=120, rows=32) as s:
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("tell me a lot"); s.key("\r", delay=1.0)
-        end = time.time() + 12
-        while time.time() < end:
-            s._drain(0.5)
-            if "agent done" in (trace.read_text() if trace.exists() else ""):
-                break
+        assert wait_trace(s, trace, "agent done", 12), \
+            "the agent turn never finished:\n" + (trace.read_text() if trace.exists() else "")
         rows = s.display()
     ans_rows = [r for r in rows if "alpha" in r or MARK in r]
     assert ans_rows, "answer not found on screen:\n" + "\n".join(rows)

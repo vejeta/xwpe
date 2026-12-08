@@ -8,13 +8,12 @@ trace line the source prints, grepped before writing the test; see the report
 for the file:line of each.
 """
 import os
-import time
 import subprocess
 
 import pytest
 
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen, wait_until
 
 ORIG = "int a = 1;\n"
 BOX = "Proposed change"
@@ -170,15 +169,17 @@ def test_a_applies_the_rest_unseen(tmp_path):
         s.key("do it"); s.key("\r", delay=0.8)
         assert wait_screen(s, "Proposed change 1/3"), "first of three hunks not shown"
         s.key("a", delay=0.7)
-        saw_second = False
-        end = time.time() + 8
-        while time.time() < end:
-            s._drain(0.3)
-            if "Proposed change 2/3" in "\n".join(s.display()):
-                saw_second = True
-                break
-            if "edit applied" in _trace(tmp_path):
-                break
+        saw_second = []
+
+        def second_shown_or_applied():
+            if "Proposed change 2/3" in "\n".join(s.display(drain=0)):
+                saw_second.append(True)
+                return True
+            return "edit applied" in _trace(tmp_path)
+
+        assert wait_until(s, second_shown_or_applied, 8,
+                          what="the second hunk or the applied line"), \
+            "after 'a' the edit neither showed hunk 2/3 nor applied:\n" + _trace(tmp_path)
         assert not saw_second, "hunk 2/3 was shown after 'a' -- it must apply unseen"
         s.save()
         out = s.text()

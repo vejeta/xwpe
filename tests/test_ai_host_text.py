@@ -7,10 +7,9 @@ CLI's output into the pane.  A one-shot per turn.  A mock text CLI stands in for
 a real one so the test is deterministic and needs no tool installed.
 """
 import os
-import time
 import subprocess
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen
 
 
 def _host_build():
@@ -40,11 +39,8 @@ def test_text_adapter_streams_cli_output(tmp_path):
                     env_extra=env, filename="t.c") as s:
         s.key(ALT.AI); s.key("g"); s._drain(0.5)     # Alt-G g -> host engine
         s.key("say hello"); s.key("\r", delay=1.0)
-        end = time.time() + 12
-        while time.time() < end:
-            s._drain(0.5)
-            if "TEXTADAPTER_OK" in "\n".join(s.display()):
-                break
+        assert wait_screen(s, "TEXTADAPTER_OK", 12), \
+            "the text adapter's output never reached the pane:\n" + "\n".join(s.display())
         disp = "\n".join(s.display())
     assert "TEXTADAPTER_OK line one" in disp and "and line two" in disp, \
         "the text adapter did not stream the CLI's output:\n" + disp
