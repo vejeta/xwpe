@@ -115,7 +115,8 @@ def _changed_row(name, rows):
 
 
 @contextmanager
-def _hosted_run(tmp_path, workspace, policy, edits, batch=False, prepare=None, answer=None, ws=None):
+def _hosted_run(tmp_path, workspace, policy, edits, batch=False, prepare=None, answer=None, ws=None,
+                more_env=None):
     """A hosted turn in which the stand-in engine makes @edits, then the review's prompt.
 
     @workspace is "git" (t.c committed, so the checkpoint is git's) or "snapshot".  @answer is
@@ -130,6 +131,7 @@ def _hosted_run(tmp_path, workspace, policy, edits, batch=False, prepare=None, a
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "XWPE_AI_POLICY": policy,
            "XWPE_AI_HOST_CMD": "python3 %s" % stub, "XWPE_AI_WEB": "1", "XWPE_AI_TRACE": str(trace),
            "XDG_STATE_HOME": str(state)}
+    env.update(more_env or {})
     if workspace == "git":
         _git_repo(tmp_path)
     with WpeSession(str(folder), ORIG, env_extra=env, filename="t.c", cols=200, rows=40) as s:
@@ -343,3 +345,91 @@ def test_a_hosted_path_with_dots_is_one_file_with_one_row(tmp_path, spelling):
     assert _rows_of("notes", rows) == 1, "notes has not exactly one row:\n" + rows
     assert _diff_row("notes", rows), "the one row is not the diff:\n" + rows
     assert (tmp_path / "notes").read_text() == USER_DATA, "r did not restore the file"
+
+
+def _no_id(edit):
+    """@edit as an engine that gives its tool_use no id makes it."""
+    edit["noid"] = True
+    return edit
+
+
+# @scenario SC-ai-checkpoint-hosted-12
+def test_a_denied_edit_that_gives_no_tool_id_is_not_told_as_written(tmp_path):
+    """The ask dial, the engine's Write names no id, the user answers n.  Nothing was written, so
+    the end of the turn must not tell the checkpoint of it: no `checkpoint wrote` line, no
+    "written with no copy" in the pane, an empty review, the file as it was."""
+    def prepare():
+        _user_file(tmp_path / "notes")
+    with _hosted_run(tmp_path, "snapshot", "ask", [_no_id(_edit("notes"))], prepare=prepare,
+                     answer="n") as (s, trace):
+        pane = _pane(s, ["host", "notes"])
+        text = _full_trace(trace)
+    assert "host permission tool=Write allow=0" in text, text
+    assert "checkpoint wrote" not in text, "a denied edit was told as written:\n" + text
+    assert WROTE_NO_COPY not in pane, "the pane says a denied edit was written:\n" + pane
+    assert "changeset empty" in text, "the review is not empty:\n" + text
+    assert (tmp_path / "notes").read_text() == USER_DATA, "a denied write changed the file"
+
+
+# @scenario SC-ai-checkpoint-hosted-13
+def test_an_edit_made_without_asking_and_without_an_id_is_told_at_the_turn_end(tmp_path):
+    """The engine edits, never asks and gives its tool_use no id: nothing can match a result to
+    it, so the end of the turn tells the checkpoint.  The trace has `checkpoint wrote`, the pane
+    says it has no copy and the review lists the file changed, no copy."""
+    def prepare():
+        _user_file(tmp_path / "notes")
+    edits = [_no_id(_edit("notes", tool="Edit", ask=False))]
+    with _hosted_run(tmp_path, "snapshot", "auto", edits, batch=True, prepare=prepare) as (s, trace):
+        pane = _pane(s, [WROTE_NO_COPY, "notes"])
+        rows = _messages(s)
+        text = _full_trace(trace)
+    assert "checkpoint wrote" in text, "the end of the turn told nothing:\n" + text
+    assert WROTE_NO_COPY in pane, "the pane does not say the write has no copy:\n" + pane
+    assert _changed_row("notes", rows), "notes is not listed as changed, no copy:\n" + rows
+
+
+# @scenario SC-ai-checkpoint-hosted-14
+@pytest.mark.parametrize("from_nth, told", [(1, 0), (2, 1)])
+def test_an_edit_the_editor_could_not_hold_is_said_in_the_pane(tmp_path, from_nth, told):
+    """No memory for the list of held edits (the test seam refuses it from the @from_nth edit on:
+    1 is the list's growth, 2 is the copy of the text).  The engine edits twice without asking:
+    the editor cannot tell the checkpoint of what it did not hold (it tells @told of them), so
+    the pane says the review may not list a file, instead of losing the edit in silence."""
+    def prepare():
+        _user_file(tmp_path / "notes")
+        _user_file(tmp_path / "more")
+    edits = [_edit("notes", tool="Edit", ask=False), _edit("more", tool="Edit", ask=False)]
+    with _hosted_run(tmp_path, "snapshot", "auto", edits, batch=True, prepare=prepare,
+                     more_env={"XWPE_TEST_FAULT": "host-announce:%d" % from_nth}) as (s, trace):
+        pane = _pane(s, ["could not be tracked"])
+        text = _full_trace(trace)
+    assert "an edit could not be tracked" in pane, "the pane does not say the edit was lost:\n" + pane
+    assert len(re.findall(r"checkpoint wrote", text)) == told, "the edits told are not %d:\n%s" % (told, text)
+
+
+# @scenario SC-ai-checkpoint-hosted-15
+def test_a_denied_tool_that_is_not_an_edit_does_not_drop_an_unasked_edit_of_the_same_file(tmp_path):
+    """A no-id Edit of notes is made without asking.  Then the engine asks about a tool that is
+    not an edit (it names notes) and the user answers n.  The denial is about that tool: the
+    Edit is still told to the checkpoint at the turn's end."""
+    def prepare():
+        _user_file(tmp_path / "notes")
+    edits = [_no_id(_edit("notes", tool="Edit", ask=False)),
+             _edit("notes", tool="Frobnicate", text="x\n")]
+    with _hosted_run(tmp_path, "snapshot", "ask", edits, prepare=prepare, answer="n") as (s, trace):
+        text = _full_trace(trace)
+    assert "host permission tool=Frobnicate allow=0" in text, text
+    assert "checkpoint wrote" in text, "the unasked edit was dropped by another tool's denial:\n" + text
+
+
+# @scenario SC-ai-checkpoint-hosted-16
+def test_a_denial_drops_one_held_edit_not_every_edit_of_the_file(tmp_path):
+    """Two no-id edits of notes in one turn: the first, unasked, writes; the second is asked and
+    denied.  One edit was written, so the checkpoint is told once, not twice and not never."""
+    def prepare():
+        _user_file(tmp_path / "notes")
+    edits = [_no_id(_edit("notes", tool="Edit", ask=False)), _no_id(_edit("notes", tool="Write"))]
+    with _hosted_run(tmp_path, "snapshot", "ask", edits, prepare=prepare, answer="n") as (s, trace):
+        text = _full_trace(trace)
+    assert "host permission tool=Write allow=0" in text, text
+    assert len(re.findall(r"checkpoint wrote", text)) == 1, "the checkpoint was not told exactly once:\n" + text

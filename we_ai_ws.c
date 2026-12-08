@@ -3667,7 +3667,7 @@ int wpe_ai_path_lexical(const char *path, char *out, size_t sz)
 {
  char lexbuf[WPE_PATH_RESOLVED_MAX];
  const char *lexical = ws_absolute_path(path, lexbuf, sizeof lexbuf);
- if (!lexical) return -1;
+ if (!lexical || lexical != lexbuf) return -1;  /* ws_absolute_path gave @path back unfolded */
  return wpe_fmt_whole(out, sz, "%s", lexical) == WPE_FMT_OK ? 0 : -1;
 }
 

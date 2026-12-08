@@ -18,6 +18,7 @@
 #include "we_fdloop.h"
 #include "we_path.h"
 #include "we_startplan.h"
+#include "we_testseam.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -57,6 +58,10 @@ _Static_assert(HOST_ARGV_MAX > HOST_ARGV_WORDS_LONGEST + HOST_ARGV_ISOLATION_WOR
 #define HOST_CONTROL_INTERRUPT      "interrupt"
 #define HOST_INTERRUPT_ID_PREFIX    "xwpe-interrupt-"
 
+/* The pane line for a turn in which an edit could not be held for want of memory:
+   the user is told the review may miss a file the engine wrote. */
+#define HOST_EDIT_LOST_LINE  "[agent] an edit could not be tracked (out of memory): the review may not list it"
+
 struct wpe_host {
  WpeChild        child;                 /* the CLI, on the children's owner   */
  int             in_fd;                 /* child stdin  (we write user turns) */
@@ -73,6 +78,8 @@ struct wpe_host {
  struct host_announced { char *id; char *path; } *announced;
  int             nannounced;
  int             announced_cap;
+ int             announce_calls;        /* edits announced so far, for the test seam */
+ int             announce_lost;        /* an edit could not be held this turn (no memory) */
  int             text_seen;             /* assistant text streamed this turn */
  int             adapter;               /* WPE_AI_HOST_ADAPTER_* : how to read stdout */
  int             interrupts;            /* interrupt requests sent, for fresh ids */
@@ -134,10 +141,25 @@ static int host_is_edit_tool(const char *tool)
 }
 
 /**
+ * host_announce_refused - Does a test stand in for "no memory" at this edit?
+ * @h: the session.
+ *
+ * Only a test run that armed host-announce:N gets a 1: from the Nth announced edit on, so a test
+ * can reach the failure of the list's growth (N=1) or of a copy of the text (N=2).
+ */
+static int host_announce_refused(wpe_host *h)
+{
+ int from = wpe_test_fault_count(WPE_TEST_FAULT_HOST_ANNOUNCE);
+ if (from <= 0) return 0;
+ h->announce_calls++;
+ return h->announce_calls >= from;
+}
+
+/**
  * host_announce_edit - Hold an edit tool until its result says the file was written.
  * @h: the session; @id: the tool_use id; @path: the file the tool names.
- * @ev/@ud: where to tell the editor when the edit cannot be held.
  *
+ * An edit that cannot be held (no memory) sets announce_lost, which the turn's end says in the pane.
  * The editor learns of a write when it has happened, not when the engine says it will
  * happen: the engine may ask first (the editor then copies the file) or may not.  Every
  * edit is held, however many a turn has and whatever its id: the list grows.  One that never
@@ -148,17 +170,23 @@ static void host_announce_edit(wpe_host *h, const char *id, const char *path)
 {
  struct host_announced *grown;
  char *idcopy = NULL, *pathcopy;
+ int refused;
  if (!path || !path[0]) return;
+ refused = host_announce_refused(h);
  if (h->nannounced >= h->announced_cap) {
   int cap = h->announced_cap ? h->announced_cap * 2 : 8;
-  grown = realloc(h->announced, (size_t)cap * sizeof *grown);
-  if (!grown) return;
+  grown = refused ? NULL : realloc(h->announced, (size_t)cap * sizeof *grown);
+  if (!grown) { h->announce_lost = 1; return; }
   h->announced = grown;
   h->announced_cap = cap;
  }
- pathcopy = strdup(path);
- if (id && id[0]) idcopy = strdup(id);
- if (!pathcopy || (id && id[0] && !idcopy)) { free(pathcopy); free(idcopy); return; }
+ pathcopy = refused ? NULL : strdup(path);
+ if (id && id[0]) idcopy = refused ? NULL : strdup(id);
+ if (!pathcopy || (id && id[0] && !idcopy)) {
+  free(pathcopy); free(idcopy);
+  h->announce_lost = 1;
+  return;
+ }
  h->announced[h->nannounced].id = idcopy;
  h->announced[h->nannounced].path = pathcopy;
  h->nannounced++;
@@ -172,13 +200,40 @@ static void host_announced_drop(wpe_host *h, int i)
  h->announced[i] = h->announced[--h->nannounced];
 }
 
+/** host_announced_discard - Forget every held edit, telling the editor of none, and clear the lost mark. */
+static void host_announced_discard(wpe_host *h)
+{
+ while (h->nannounced > 0) host_announced_drop(h, h->nannounced - 1);
+ h->announce_lost = 0;
+}
+
+/**
+ * host_announced_denied - The user said no to a write of @path: forget its held edit that has no id.
+ * @h: the session; @path: the file the permission request names, NULL when it names none.
+ *
+ * An edit that gave no tool id is told at the turn's end as written.  One whose permission was
+ * denied wrote nothing, so the pane must not say "written with no copy" for it.  One entry goes
+ * per denial, so an unasked edit of the same file in the same turn is still told.
+ */
+static void host_announced_denied(wpe_host *h, const char *path)
+{
+ int i;
+ for (i = 0; path && i < h->nannounced; i++) {
+  if (h->announced[i].id || strcmp(h->announced[i].path, path)) continue;
+  host_announced_drop(h, i);
+  return;
+ }
+}
+
 /**
  * host_announced_end_turn - The turn ended: tell the editor of the held edits that have no id, forget the rest.
  * @h: the session; @ev/@ud: the editor's callbacks.
  *
  * An edit with an id is told when its own result arrives (or never, if it was denied).  One with
  * no id cannot be matched to a result, so it is told here, once every permission request of the
- * turn has been answered and the copy, if any, is already taken.
+ * turn has been answered (a denied one is already gone) and the copy, if any, is already taken.
+ * When an edit could not be held for want of memory the pane says so, so the user knows the
+ * review may miss a file.
  */
 static void host_announced_end_turn(wpe_host *h, const wpe_host_events *ev, void *ud)
 {
@@ -187,6 +242,8 @@ static void host_announced_end_turn(wpe_host *h, const wpe_host_events *ev, void
   if (!last->id && ev->on_file_written) ev->on_file_written(last->path, ud);
   host_announced_drop(h, h->nannounced - 1);
  }
+ if (h->announce_lost && ev->on_notice) ev->on_notice(HOST_EDIT_LOST_LINE, ud);
+ h->announce_lost = 0;
 }
 
 /**
@@ -490,6 +547,7 @@ int wpe_host_send(wpe_host *h, const char *user_text)
 
  if (!h || h->in_fd < 0) return -1;
  h->text_seen = 0;                      /* a fresh turn begins */
+ host_announced_discard(h);             /* edits of a turn that never gave its result: permission unknown, told of none */
 
  /* Text adapter: a plain prompt-in/text-out CLI.  Write the prompt as-is, then
     close its stdin so it gets EOF, processes, and exits -- its stdout streams
@@ -696,6 +754,7 @@ static void host_handle_line(wpe_host *h, const char *line,
   if (!strcmp(subt, "can_use_tool")) {
    int allow = ev->on_permission
      ? ev->on_permission(tool, host_tool_arg(tool, inp), host_tool_path(inp), ud) : 0;
+   if (!allow && host_is_edit_tool(tool)) host_announced_denied(h, host_tool_path(inp));
    host_answer_permission(h, reqid, allow, inp);
   }
  }
@@ -747,7 +806,7 @@ void wpe_host_free(wpe_host *h)
  wpe_fd_close(h->out_fd);
  wpe_child_end_detached(&h->child, SIGTERM);
  wpe_http_stream_free(&h->hs);
- while (h->nannounced > 0) host_announced_drop(h, h->nannounced - 1);
+ host_announced_discard(h);
  free(h->announced);
  free(h);
 }
