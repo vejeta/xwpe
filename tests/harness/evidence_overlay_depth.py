@@ -93,7 +93,7 @@ def run_case(bwrap, root, git_len, layer_len):
                               timeout=RUN_TIMEOUT_S)
         status, err = str(done.returncode), done.stderr
     except subprocess.TimeoutExpired:
-        status, err = "timeout", b""
+        status, err = "no answer in %d s" % RUN_TIMEOUT_S, b""
     except OSError as exc:
         status, err = "not started (%s)" % type(exc).__name__, b""
     try:
