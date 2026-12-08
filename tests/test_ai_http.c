@@ -12,6 +12,7 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#include <netinet/tcp.h>
 #include "we_ai_http.h"
 #include "we_fdloop.h"
 
@@ -406,6 +407,50 @@ static void test_only_a_refused_connect_is_refused(void)
  check(wpe_http_reason_is_refused(NULL) == 0, "refused: no reason is not refused");
 }
 
+/* What the keepalive of a stream socket must be set to (we_ai_http.c): the
+ * kernel asks after 30 s of silence, every 10 s, and gives up after 3. */
+#define KEEPALIVE_IDLE_S     30
+#define KEEPALIVE_INTERVAL_S 10
+#define KEEPALIVE_COUNT      3
+
+/* One socket option of fd as the kernel holds it; -1 when it cannot be read. */
+static int sock_option(int fd, int level, int name)
+{
+ int v = -1;
+ socklen_t n = sizeof v;
+ if (getsockopt(fd, level, name, &v, &n) != 0)
+  return -1;
+ return v;
+}
+
+/* @scenario SC-ai-runtime-56 */
+static void test_a_connection_to_the_server_carries_keepalive(void)
+{
+ char url[64], err[200];
+ wpe_http_conn c;
+ int fd;
+ memset(&c, 0, sizeof c);
+ c.fd = -1;
+ srv_start(SRV_SILENT, url, sizeof url);
+ wpe_http_open_begin(url, &c, err, sizeof err);
+ fd = wpe_http_fd(&c);
+ check(fd >= 0, "keepalive: a connection has a socket");
+ check(sock_option(fd, SOL_SOCKET, SO_KEEPALIVE) > 0, "keepalive: SO_KEEPALIVE is on");
+#ifdef TCP_KEEPIDLE
+ check(sock_option(fd, IPPROTO_TCP, TCP_KEEPIDLE) == KEEPALIVE_IDLE_S, "keepalive: idle 30 s");
+#elif defined(TCP_KEEPALIVE)
+ check(sock_option(fd, IPPROTO_TCP, TCP_KEEPALIVE) == KEEPALIVE_IDLE_S, "keepalive: idle 30 s");
+#endif
+#ifdef TCP_KEEPINTVL
+ check(sock_option(fd, IPPROTO_TCP, TCP_KEEPINTVL) == KEEPALIVE_INTERVAL_S, "keepalive: interval 10 s");
+#endif
+#ifdef TCP_KEEPCNT
+ check(sock_option(fd, IPPROTO_TCP, TCP_KEEPCNT) == KEEPALIVE_COUNT, "keepalive: three asks");
+#endif
+ wpe_http_close(&c);
+ srv_stop();
+}
+
 int main(void)
 {
  char *line;
@@ -468,6 +513,7 @@ int main(void)
  test_get_peer_hangs_up_ends_it_once_and_leaves_no_timer();
  test_get_refused_says_where();
  test_reach_tells_a_listening_and_a_refusing_port_apart();
+ test_a_connection_to_the_server_carries_keepalive();
 
  printf(fail ? "SOME TESTS FAILED\n" : "ALL OK\n");
  return fail;

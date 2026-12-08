@@ -22,8 +22,16 @@
 #     silence_ms) are read outside we_ai.c from one function of we_ai_ui.c at
 #     most, and by no other file.
 #  c. The retry counter (stall_retries) is assigned in one function at most.
-#  d. The words of the notice ("Alt-G W", "Alt-G L", "stream stopped for",
-#     "no answer for", "process alive") are written in we_ai_live.c only.
+#  d. The words of the notice ("Alt-G W", "Alt-G L", "keep waiting", "retry with
+#     less context", "stream stopped for", "no answer for", "process alive")
+#     are written in we_ai_live.c only.  The keys themselves are spelled by the
+#     key table: the caller reads them there and hands the owner the labels.
+#  e. AIStallPolicy (e_ai_stall_policy) is read outside we_ai.c and we_opt.c
+#     from one function at most, and the owner's decision (wpe_ai_live_policy_
+#     act) is asked from one function at most: a second place that applies the
+#     policy decides a stall differently from the first.
+#  f. The hosted engine's silence (wpe_host_last_output_ms) is read from one
+#     function of we_ai_ui.c at most, and by no file other than we_ai_host.c.
 #
 # The self-test always runs first: it feeds fixtures with one offence of each
 # rule and a clean tree, and fails unless each offence is named under its
@@ -75,6 +83,15 @@ FNR == 1 { blank_incom = 0; fn = ""; hdr = ""; file = FILENAME; sub(/.*\//, "", 
         print file ":" FNR ": rule b: the stream phase is read from one function (" first_fn "), not also " fn
     }
   }
+  if (line ~ /wpe_host_last_output_ms[ \t]*\(/ && file != "we_ai_host.c") {
+    if (file != "we_ai_ui.c")
+      print file ":" FNR ": rule f: the hosted engine silence is read from we_ai_ui.c only"
+    else {
+      if (!(fn in host_fn)) { host_fn[fn] = 1; nhost++; host_first = (nhost == 1) ? fn : host_first }
+      if (fn != host_first)
+        print file ":" FNR ": rule f: the hosted engine silence is read from one function (" host_first "), not also " fn
+    }
+  }
   if (line ~ /(^|[^A-Za-z0-9_])stall_retries[ \t]*(\+\+|--|[-+*\/]?=[^=])/ ||
       line ~ /(\+\+|--)[ \t]*[A-Za-z0-9_>.-]*stall_retries/) {
     if (!(fn in retry_fn)) { retry_fn[fn] = 1; nretry++; retry_first = (nretry == 1) ? fn : retry_first }
@@ -82,8 +99,19 @@ FNR == 1 { blank_incom = 0; fn = ""; hdr = ""; file = FILENAME; sub(/.*\//, "", 
       print file ":" FNR ": rule c: stall_retries is assigned in one function (" retry_first "), not also " fn
   }
   if (file != "we_ai_live.c" &&
-      line ~ /Alt-G W|Alt-G L|stream stopped for|no answer for|process alive/)
+      line ~ /Alt-G W|Alt-G L|stream stopped for|no answer for|process alive|keep waiting|retry with less context/)
     print file ":" FNR ": rule d: the words of the notice are written in we_ai_live.c only"
+  if (line ~ /(^|[^A-Za-z0-9_])e_ai_stall_policy([^A-Za-z0-9_]|$)/ &&
+      file != "we_ai.c" && file != "we_opt.c") {
+    if (!(fn in pol_fn)) { pol_fn[fn] = 1; npol++; pol_first = (npol == 1) ? fn : pol_first }
+    if (fn != pol_first)
+      print file ":" FNR ": rule e: AIStallPolicy is read in one function (" pol_first "), not also " fn
+  }
+  if (line ~ /wpe_ai_live_policy_act[ \t]*\(/ && file != "we_ai_live.c") {
+    if (!(fn in act_fn)) { act_fn[fn] = 1; nact++; act_first = (nact == 1) ? fn : act_first }
+    if (fn != act_first)
+      print file ":" FNR ": rule e: the policy is applied in one function (" act_first "), not also " fn
+  }
 }
 '
 
@@ -137,13 +165,19 @@ static void ai_live_tick(int op)
  int p = wpe_ai_stream_phase(op);
  int s = wpe_ai_stream_silence_ms(op, 0);
  op->stall_retries++;
+ int act = wpe_ai_live_policy_act(&p);
+ int pol = e_ai_stall_policy;
+}
+static void host_live_read_session(int h)
+{
+ long t = wpe_host_last_output_ms(h);
 }
 EOF
   cat > "$clean/we_ai_live.c" <<'EOF'
 static void words(char *b)
 {
  copy(b, "stream stopped for");
- copy(b, "Alt-G W keep waiting");
+ copy(b, "%s keep waiting");
 }
 EOF
   out=$(scan "$clean")
@@ -203,6 +237,53 @@ static void second(int op)
  say("Alt-G L retry");
 }
 EOF
+  fixture_file "$bad/d2" we_ai_ui.c <<'EOF'
+static void second(int op)
+{
+ say("retry with less context");
+}
+EOF
+  fixture_file "$bad/e1" we_ai_ui.c <<'EOF'
+static void first(int op)
+{
+ int a = e_ai_stall_policy;
+}
+static void second(int op)
+{
+ int b = e_ai_stall_policy;
+}
+EOF
+  fixture_file "$bad/e2" we_ai_ui.c <<'EOF'
+static void first(int op)
+{
+ int a = wpe_ai_live_policy_act(&p);
+}
+static void second(int op)
+{
+ int b = wpe_ai_live_policy_act(&p);
+}
+EOF
+  selftest_expect "$bad/d2" "rule d" "the retry words outside we_ai_live.c"
+  selftest_expect "$bad/e1" "AIStallPolicy is read in one function" "the policy read from two functions"
+  selftest_expect "$bad/e2" "the policy is applied in one function" "the policy applied from two functions"
+  fixture_file "$bad/f1" we_ai_http.c <<'EOF'
+static void third(int h)
+{
+ long t = wpe_host_last_output_ms(h);
+}
+EOF
+  fixture_file "$bad/f2" we_ai_ui.c <<'EOF'
+static void first(int h)
+{
+ long t = wpe_host_last_output_ms(h);
+}
+static void second(int h)
+{
+ long t = wpe_host_last_output_ms(h);
+}
+EOF
+  selftest_expect "$bad/f1" "rule f: the hosted engine silence is read from we_ai_ui.c only" "rule f, the silence read in another file"
+  selftest_expect "$bad/f2" "rule f: the hosted engine silence is read from one function" "rule f, the silence read from two functions"
   selftest_expect "$bad/a1" "belongs to we_ai.c" "rule a, the path in another file"
   selftest_expect "$bad/a2" "in ai_ps_path only" "rule a, the path in we_ai.c outside ai_ps_path"
   selftest_expect "$bad/a3" "belongs to we_ai.c" "rule a, a split literal"

@@ -93,6 +93,9 @@ typedef struct {
  wpe_ai_live_verdict found;   /* what the last ask found                      */
  int  shown;                  /* the verdict the notice row on the pane states */
  int  notices;                /* notice rows written for this request         */
+ long defer_ms;               /* the silence the user chose to keep waiting through: the next
+                                 notice is one notice time after it, 0 = none chosen   */
+ int  kept;                   /* times the user (or the policy) chose to keep waiting  */
 } wpe_ai_live;
 
 /* What one step of the heartbeat is told. */
@@ -123,8 +126,48 @@ typedef struct {
  int         answer_limit_s;  /* AIAnswerTimeout, 0 = not named               */
  int         is_test;         /* the deterministic test backend               */
  int         is_process;      /* a command-line backend                       */
+ const char *process_name;    /* what the process is called in the notice, NULL = "the claude CLI" */
  int         noticed;         /* the notice row stands: add the server's words to the line */
+ const char *keep_key;        /* the key that keeps waiting as the key table names it, NULL = not offered */
+ const char *retry_key;       /* the key that retries with less context, NULL = not offered */
 } wpe_ai_live_view;
+
+/* ----- what the editor does by itself when nobody answers the notice ------- */
+/* AIStallPolicy: ask (the default) leaves the choice to the user, wait keeps
+ * waiting at every notice, retry asks again with less context where that can
+ * help and keeps waiting where it cannot, cancel ends the request. */
+enum {
+ WPE_AI_LIVE_POLICY_ASK = 0,
+ WPE_AI_LIVE_POLICY_WAIT,
+ WPE_AI_LIVE_POLICY_RETRY,
+ WPE_AI_LIVE_POLICY_CANCEL
+};
+
+/* Whether a retry with less context is open to this request. */
+enum {
+ WPE_AI_LIVE_RETRY_NEVER = 0, /* not for this kind of task or backend: nothing to fold   */
+ WPE_AI_LIVE_RETRY_LATER,     /* could be, not now: nothing to fold yet, a box is open   */
+ WPE_AI_LIVE_RETRY_NOW,       /* offered                                                  */
+ WPE_AI_LIVE_RETRY_SPENT      /* the run has used every retry it may                      */
+};
+
+/* What the policy decides at a notice. */
+enum {
+ WPE_AI_LIVE_ACT_NONE = 0,    /* leave the choice to the user                  */
+ WPE_AI_LIVE_ACT_KEEP,        /* keep waiting: look again one notice time later */
+ WPE_AI_LIVE_ACT_RETRY,       /* send the turn again with less context          */
+ WPE_AI_LIVE_ACT_END          /* end the request, naming the policy             */
+};
+
+/* What the policy is told at a notice. */
+typedef struct {
+ int  policy;                 /* WPE_AI_LIVE_POLICY_*                          */
+ int  phase;                  /* WPE_AI_LIVE_PHASE_*                           */
+ int  verdict;                /* what the server reported, WPE_AI_LIVE_*        */
+ int  retry;                  /* WPE_AI_LIVE_RETRY_*                           */
+ long silence_ms;             /* how long the server has been silent           */
+ long expected_ms;            /* what a prompt this size usually takes, 0 = not learned */
+} wpe_ai_live_policy_in;
 
 /** Forget one request's waiting and start the next clean. */
 void wpe_ai_live_reset(wpe_ai_live *l);
@@ -140,6 +183,15 @@ int  wpe_ai_live_probe_answer(wpe_ai_live *l, const wpe_ai_live_verdict *v);
 void wpe_ai_live_notice_written(wpe_ai_live *l);
 /** The request ends: the notice is over and nothing is in flight any more. */
 void wpe_ai_live_probe_cancelled(wpe_ai_live *l);
+/** The user keeps waiting: the next notice comes one notice time after now. */
+void wpe_ai_live_keep_waiting(wpe_ai_live *l);
+/** Does a notice row stand for the request (the keys it names are on offer)? */
+int  wpe_ai_live_notice_stands(const wpe_ai_live *l);
+/** What AIStallPolicy decides at a notice (WPE_AI_LIVE_ACT_*). */
+int  wpe_ai_live_policy_act(const wpe_ai_live_policy_in *in);
+/** The words of the line that ends a request by the policy. */
+void wpe_ai_live_policy_stop_text(int policy, const char *peer, long silence_s, int retries,
+                                  char *buf, size_t n);
 
 /** The verdict of an answer to the server's list of loaded models. */
 void wpe_ai_live_parse_ps(const char *body, const char *model, wpe_ai_live_verdict *out);

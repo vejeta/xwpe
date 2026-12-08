@@ -5,8 +5,9 @@
 # docs/chapters/keys-modern-changes.texi is the list of what the Modern style
 # did to the keys of the 1.6 CUA style, computed from the frozen dump
 # docs/chapters/keys-cua-1.6.txt (never regenerated: it is the record of what
-# 1.6 did); docs/chapters/keys-borland-1.6.txt is the frozen Borland dump, which
-# the Borland style must still equal.  This script runs the tool and fails when
+# 1.6 did); docs/chapters/keys-borland-1.6.txt is the Borland dump: it gains
+# rows for new actions, and no existing row ever changes, which is what the
+# Borland style must still equal.  This script runs the tool and fails when
 # a file differs, so a binding cannot change without the reference changing in
 # the same diff.  To update (the tool writes the file itself):
 #
@@ -43,7 +44,8 @@ fi
 # The Borland style did not change when the second style became Modern: its
 # dump is the frozen 1.6 dump (docs/chapters/keys-borland-1.6.txt) plus the
 # control-letter cursor keys, which were code in the editor and are table rows
-# now.  Any other line that appears, goes or changes fails here.
+# now.  A row for a new action may be appended to the dump; any other line
+# that appears, and any existing row that goes or changes, fails here.
 "$TOOL" --dump borland > "$WORK/borland-all.txt" || exit $BAD
 grep -v -e '^Cursor keys | ' -e '^Move mode | ' "$WORK/borland-all.txt" > "$WORK/borland-old.txt"
 if ! diff -u "$SRCDIR/docs/chapters/keys-borland-1.6.txt" "$WORK/borland-old.txt" > "$WORK/borland.diff"; then

@@ -63,6 +63,9 @@ int   e_ai_answer_timeout = WPE_AI_ANSWER_TIMEOUT_DEFAULT;  /* seconds a request
                                          waits for the server's first byte */
 int   e_ai_stall_limit = WPE_AI_STALL_DEFAULT;  /* seconds a begun reply may go
                                          without a byte; 0 = never */
+int   e_ai_stall_notice = WPE_AI_STALL_NOTICE_DEFAULT;  /* seconds of silence before the
+                                         user is told; 0 = the built-in pair */
+int   e_ai_stall_policy = WPE_AI_LIVE_POLICY_ASK;  /* what a notice nobody answers does */
 int   e_ai_agent_max_steps = WPE_AI_STEPS_DEFAULT;  /* tool calls an agent run may make */
 int   e_ai_tool_timeout = WPE_AI_TOOL_TIMEOUT_DEFAULT;  /* seconds a tool command
                                           may run before the editor ends it         */
@@ -1402,6 +1405,8 @@ static const struct ai_cfg_binding g_ai_cfg_bind[WPE_AI_CFG_KEYS] = {
  { &e_ai_stall_limit, NULL },               /* WPE_AI_CFG_STALL_LIMIT */
  { &e_ai_agent_max_steps, NULL },           /* WPE_AI_CFG_AGENT_MAX_STEPS */
  { &e_ai_think,        NULL },              /* WPE_AI_CFG_THINK       */
+ { &e_ai_stall_notice, NULL },              /* WPE_AI_CFG_STALL_NOTICE */
+ { &e_ai_stall_policy, NULL },              /* WPE_AI_CFG_STALL_POLICY */
 };
 
 /**
@@ -1538,6 +1543,14 @@ static void ai_config_apply_env(void)
   e_ai_stall_limit = wpe_ai_stall_limit_from_text(e);
   ai_file_shadow(WPE_AI_CFG_STALL_LIMIT);
  }
+ if ((e = getenv("XWPE_AI_STALL_NOTICE"))) {
+  e_ai_stall_notice = wpe_ai_stall_notice_from_text(e);
+  ai_file_shadow(WPE_AI_CFG_STALL_NOTICE);
+ }
+ if ((e = getenv("XWPE_AI_STALL_POLICY"))) {
+  e_ai_stall_policy = wpe_ai_stall_policy_from_name(e);
+  ai_file_shadow(WPE_AI_CFG_STALL_POLICY);
+ }
  if ((e = getenv("XWPE_AI_AGENT_MAX_STEPS"))) {
   e_ai_agent_max_steps = wpe_ai_agent_max_steps_from_text(e);
   ai_file_shadow(WPE_AI_CFG_AGENT_MAX_STEPS);
@@ -1638,6 +1651,8 @@ int wpe_ai_answer_timeout_from_text(const char *text)
  return seconds;
 }
 
+static int ai_whole_seconds_from_text(const char *text, int fallback);
+
 /**
  * wpe_ai_stall_limit_from_text - The seconds an AIStallLimit value names.
  * @text: the key's or variable's value.
@@ -1650,12 +1665,25 @@ int wpe_ai_answer_timeout_from_text(const char *text)
  */
 int wpe_ai_stall_limit_from_text(const char *text)
 {
+ return ai_whole_seconds_from_text(text, WPE_AI_STALL_DEFAULT);
+}
+
+/**
+ * ai_whole_seconds_from_text - The seconds a stall key's value names, strictly.
+ * @text: the value; @fallback: what a value that is not whole seconds gives.
+ *
+ * The one reading of AIStallLimit and AIStallNotice: only a whole string of
+ * digits not above WPE_AI_STALL_MAX counts.
+ * Return: the seconds, or @fallback.
+ */
+static int ai_whole_seconds_from_text(const char *text, int fallback)
+{
  long seconds = 0;
- if (!text || !*text) return WPE_AI_STALL_DEFAULT;
+ if (!text || !*text) return fallback;
  for (; *text; text++) {
-  if (*text < '0' || *text > '9') return WPE_AI_STALL_DEFAULT;
+  if (*text < '0' || *text > '9') return fallback;
   seconds = seconds * 10 + (*text - '0');
-  if (seconds > WPE_AI_STALL_MAX) return WPE_AI_STALL_DEFAULT;
+  if (seconds > WPE_AI_STALL_MAX) return fallback;
  }
  return (int)seconds;
 }
@@ -1682,18 +1710,61 @@ int wpe_ai_agent_max_steps_from_text(const char *text)
 }
 
 /**
+ * wpe_ai_stall_notice_from_text - The seconds an AIStallNotice value names.
+ * @text: the key's or variable's value.
+ *
+ * Whole seconds for both phases, read by the same strict rule as AIStallLimit
+ * ("1m" keeps the built-in times, so a mistyped value never makes the editor
+ * chatter).  0: the built-in pair, 15 s before the first byte and 10 s inside
+ * an answer.
+ * Return: seconds, 0 for the built-in pair.
+ */
+int wpe_ai_stall_notice_from_text(const char *text)
+{
+ return ai_whole_seconds_from_text(text, WPE_AI_STALL_NOTICE_DEFAULT);
+}
+
+/**
  * wpe_ai_stall_notice_seconds - How long a silence lasts before the user is told.
  *
- * XWPE_AI_STALL_NOTICE names whole seconds for both phases, read by the same
- * strict rule as AIStallLimit ("1m" keeps the built-in times, so a mistyped
- * value never makes the editor chatter).  0 or unset: the built-in pair, 15 s
- * before the first byte and 10 s inside an answer.  Only the notice depends on
- * it: nothing ends because of it.
+ * AIStallNotice in the options file, or XWPE_AI_STALL_NOTICE for one session.
+ * Only the notice depends on it: nothing ends because of it.
  * Return: seconds, 0 for the built-in pair.
  */
 int wpe_ai_stall_notice_seconds(void)
 {
- return wpe_ai_stall_limit_from_text(getenv("XWPE_AI_STALL_NOTICE"));
+ return e_ai_stall_notice;
+}
+
+/**
+ * wpe_ai_stall_policy_from_name - The AIStallPolicy a value names.
+ * @name: the value from xwperc or XWPE_AI_STALL_POLICY (NULL allowed).
+ *
+ * "wait", "retry" and "cancel"; anything else, a typing slip included, is
+ * "ask", so a mistyped value never cancels or retries a run by accident.
+ * Return: WPE_AI_LIVE_POLICY_*.
+ */
+int wpe_ai_stall_policy_from_name(const char *name)
+{
+ if (!name)                        return WPE_AI_LIVE_POLICY_ASK;
+ if (!strcasecmp(name, "wait"))    return WPE_AI_LIVE_POLICY_WAIT;
+ if (!strcasecmp(name, "retry"))   return WPE_AI_LIVE_POLICY_RETRY;
+ if (!strcasecmp(name, "cancel"))  return WPE_AI_LIVE_POLICY_CANCEL;
+ return WPE_AI_LIVE_POLICY_ASK;
+}
+
+/**
+ * wpe_ai_stall_policy_name - The word Save Options writes for an AIStallPolicy.
+ * @policy: WPE_AI_LIVE_POLICY_*.
+ */
+const char *wpe_ai_stall_policy_name(int policy)
+{
+ switch (policy) {
+  case WPE_AI_LIVE_POLICY_WAIT:   return "wait";
+  case WPE_AI_LIVE_POLICY_RETRY:  return "retry";
+  case WPE_AI_LIVE_POLICY_CANCEL: return "cancel";
+  default:                        return "ask";
+ }
 }
 
 /**
@@ -2573,6 +2644,33 @@ static long ai_json_long(struct json_object *o, const char *key)
  return (long)json_object_get_int64(v);
 }
 
+/* Nanoseconds in a millisecond, for the durations a server gives in nanoseconds. */
+#define AI_JSON_NS_PER_MS 1000000LL
+
+/**
+ * ai_json_ns_as_ms - A duration the server gave in nanoseconds, in milliseconds.
+ * @o: the object; @key: the field.  Return: the milliseconds, or -1 when it is absent.
+ *
+ * Read as 64 bits and cut down here: a long is 32 bits on some machines, where
+ * a prompt read for three seconds would already wrap if kept in nanoseconds.
+ * A figure past what a long holds (or past a day) is returned as one more than
+ * the longest time a turn may teach, so the owner of the figures refuses it as
+ * the wrong figure it is.
+ */
+static long ai_json_ns_as_ms(struct json_object *o, const char *key)
+{
+ struct json_object *v;
+ long long ms;
+ if (!json_object_object_get_ex(o, key, &v))
+  return -1;
+ ms = (long long)json_object_get_int64(v) / AI_JSON_NS_PER_MS;
+ if (ms < 0)
+  return -1;
+ if (ms > WPE_AI_LIVE_LEARN_MAX_MS)
+  return WPE_AI_LIVE_LEARN_MAX_MS + 1;
+ return (long)ms;
+}
+
 /* The stop reason a reply the output limit cut carries, in the one vocabulary
    ai_usage_set_reason writes. */
 #define AI_REASON_CUT "length"
@@ -2620,8 +2718,8 @@ static void ai_usage_read_ollama(struct json_object *o, wpe_ai_usage *u)
  ai_usage_set_long(u, &u->out, ai_json_long(o, "eval_count"));
  ai_usage_set_long(u, &u->cached, ai_json_long(o, "prompt_eval_cached_count"));
  ai_usage_set_long(u, &u->eval_ns, ai_json_long(o, "eval_duration"));
- ai_usage_set_long(u, &u->prompt_ns, ai_json_long(o, "prompt_eval_duration"));
- ai_usage_set_long(u, &u->load_ns, ai_json_long(o, "load_duration"));
+ ai_usage_set_long(u, &u->prompt_ms, ai_json_ns_as_ms(o, "prompt_eval_duration"));
+ ai_usage_set_long(u, &u->load_ms, ai_json_ns_as_ms(o, "load_duration"));
  if (json_object_object_get_ex(o, "done_reason", &r))
   ai_usage_set_reason(u, json_object_get_string(r));
 }
@@ -4910,6 +5008,22 @@ void wpe_ai_stream_abandon(wpe_ai_stream *st, const char *why)
   return;
  st->abandoned = 1;
  ai_stream_fail(st, why);
+}
+
+/**
+ * wpe_ai_stream_abandon_stalled - Give up a stream the stall policy ends.
+ * @st: the stream; @why: the line the user reads.
+ *
+ * Ends like wpe_ai_stream_abandon, and the run reads as stalled (end reason
+ * `stall`), so an unattended runner tells a policy that gave up on a silent
+ * server from a broken connection.
+ */
+void wpe_ai_stream_abandon_stalled(wpe_ai_stream *st, const char *why)
+{
+ if (!st)
+  return;
+ st->stalled = 1;
+ wpe_ai_stream_abandon(st, why);
 }
 
 /**

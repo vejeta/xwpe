@@ -134,11 +134,20 @@ flash says so: press @key{Esc} to cancel the turn first, then clear.
 @item Alt-G s
 AI settings -- open @samp{Options}, @samp{AI} (backend, model, permission level,
 enable toggle).
+@item Alt-G w
+Keep waiting -- only while a long wait's notice stands: put the notice away for
+one more notice time.  The row is not in the menu otherwise.
+@item Alt-G l
+Retry with less context -- only while the notice stands for an agent or
+Multi-file run that has a step to fold: send the held turn again, folded
+shorter.
 @end table
 
 The same actions are on the @samp{AI} menu, which groups the six actions
 above a divider, then the quick permission toggle,
-@samp{Clear conversation} and @samp{AI settings@dots{}}.  The backend, model and
+@samp{Clear conversation} and @samp{AI settings@dots{}}.  While the notice of a
+long wait stands the menu also lists @samp{Keep waiting} and, where it can
+help, @samp{Retry with less context}.  The backend, model and
 enable toggle live in @samp{Options}, @samp{AI}, reached with @kbd{Alt-G s}.
 
 The very first time you open the menu, with @key{Alt-G} or with a click on the
@@ -294,11 +303,14 @@ the answer the waiting line adds @samp{model reading the prompt (~31k
 tokens)}, an estimate from the size of the request, and @samp{usually 40s}
 once an earlier turn has measured how fast the model reads a prompt.  After 15
 seconds of silence before the first byte, or 10 seconds inside an answer
-(@env{XWPE_AI_STALL_NOTICE} sets both, in whole seconds; a value with a unit
+(@code{AIStallNotice}, or @env{XWPE_AI_STALL_NOTICE} for a session, sets both,
+in whole seconds; a value with a unit
 such as @samp{1m} keeps the built-in times), a row of its own, wrapped like any
 other, names the silence (@samp{no answer for 48s}, @samp{stream stopped for
 12s}), what the server reports, the usual time, when
-@code{AIAnswerTimeout} would end the request, and the key @key{Esc}.  For Ollama the editor asks the server's list of loaded models
+@code{AIAnswerTimeout} would end the request, and the keys: @kbd{Alt-G w} keeps
+waiting and @kbd{Alt-G l} retries with less context (see below), and @key{Esc}
+cancels.  For Ollama the editor asks the server's list of loaded models
 on its loop, at the notice and every 15 seconds while it stands: the model
 loaded and the share of it on the GPU (@samp{m loaded, 100% GPU}, or
 @samp{48% GPU: slow}), @samp{loading the model}, or @samp{another model is
@@ -306,9 +318,45 @@ loaded}.  A server that refuses the connection ends the request at once as a
 transport error naming @var{host}:@var{port}; a question that times out, a
 connection closed with no answer, an error status or an answer in another
 shape says @samp{connection open,
-server silent} and ends nothing.  The claude CLI at work says
-@samp{the claude CLI is working (process alive)}.  The notice never ends a
-request.
+server silent} and ends nothing.  Every connection to the model's server also
+asks the system to check an idle peer (TCP keepalive: after 30 seconds of
+silence, then every 10 seconds, three times; OpenBSD keeps its own system-wide
+values), so a server that disappears without a word ends the wait as a
+transport error within about a minute instead of at the answer deadline (when
+the request has been acknowledged and the line is idle; the system does not
+bound unacknowledged data).  The
+claude CLI at work says
+@samp{the claude CLI is working (process alive)}.  A hosted engine
+(@kbd{Alt-G g}) that has said nothing for as long says
+@samp{the agent engine is working (process alive)} and offers @kbd{Alt-G W}
+(keep waiting, never @kbd{Alt-G L}); @key{Esc} still
+interrupts its turn, and any output from it starts the silence again.  The
+notice never ends a request.
+
+@cindex AI, keep waiting
+@cindex AI, retry with less context
+The two keys of the notice are rows of the @kbd{Alt-G} menu that exist only
+while the notice stands.  @samp{Keep waiting} (@kbd{Alt-G w}) puts the notice
+away for one more notice time and touches nothing.  @samp{Retry with less
+context} (@kbd{Alt-G l}) is offered only for an agent or Multi-file run that has
+a step to fold: it gives the held turn up and sends it again with the oldest
+step folded into the ledger, the system message and the goal as they were, and
+says @samp{[agent] retrying with a shorter context (27k -> 18k tokens)}
+(@samp{agent stall retry=@var{N}} in the trace).  A retry is not a step of the
+run, so @code{AIAgentMaxSteps} counts as before, and it is not a cancel.  A run
+may retry three times.
+
+@cindex AI, stall policy
+A run nobody watches chooses by itself with @code{AIStallPolicy} (or
+@env{XWPE_AI_STALL_POLICY} for a session): @code{ask}, the default, leaves the
+choice to you; @code{wait} keeps waiting at every notice; @code{cancel} ends the
+request at the first notice, naming @code{AIStallPolicy}
+(@samp{agent end reason=stall}); @code{retry} does what @kbd{Alt-G l} does while
+that can help and ends the run with @samp{reason=stall} when the three retries
+are used.  @code{retry} never retries a model that is loading or busy with
+another one, since a shorter prompt does not make a load faster, and before the
+first byte it waits until the editor has measured how long a prompt of this
+size takes and that time has passed.  Any other value means @code{ask}.
 
 @cindex AI, repeated tool calls
 A run that goes round in circles is told, then stopped.  A read
@@ -1975,6 +2023,17 @@ The whole seconds (at most 86400) a reply that has begun may go without a byte
 before the request ends, naming this key; default 0, which never ends it.  A
 value with a unit or above the maximum keeps the default.  HTTP backends only.
 Also @env{XWPE_AI_STALL_LIMIT}.  Written to @file{xwperc} only when set.
+@item AIStallNotice
+The whole seconds (at most 86400) of silence before a long wait is explained in
+a notice row; default 0, which means 15 before the first byte and 10 inside an
+answer.  A value with a unit or above the maximum keeps the default.  Also
+@env{XWPE_AI_STALL_NOTICE}.  Only the notice depends on it.  Written to
+@file{xwperc} only when set.
+@item AIStallPolicy
+What a notice nobody answers does: @code{ask} (the default), @code{wait},
+@code{retry} or @code{cancel}; any other value means @code{ask}.  Also
+@env{XWPE_AI_STALL_POLICY}.  Written to @file{xwperc} only when it is not
+@code{ask}.
 @item AIAgentMaxSteps
 The number of tool calls an agent run may make before it ends with
 @samp{[AI] reached the step limit}; 1 to 1000, default 40, a plan run gets four

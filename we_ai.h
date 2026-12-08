@@ -114,9 +114,25 @@ extern int e_ai_agent_max_steps;
 /* A value that is not all digits, is 0, or is above WPE_AI_STEPS_MAX keeps
  * the default: a mistyped key never leaves a run with no step to take. */
 int   wpe_ai_agent_max_steps_from_text(const char *text);
-/* AIStallNotice: the seconds of silence before the editor tells the user,
- * 0 = the built-in 15 s before the first byte and 10 s inside an answer. */
+/* AIStallNotice (xwperc) / XWPE_AI_STALL_NOTICE: the seconds of silence
+ * before the editor tells the user, 0 = the built-in 15 s before the first
+ * byte and 10 s inside an answer.  Read by the same strict rule as
+ * AIStallLimit: a value that is not all digits keeps the built-in times. */
+#define WPE_AI_STALL_NOTICE_DEFAULT 0
+extern int e_ai_stall_notice;
+int   wpe_ai_stall_notice_from_text(const char *text);
 int   wpe_ai_stall_notice_seconds(void);
+/* AIStallPolicy (xwperc) / XWPE_AI_STALL_POLICY: what the editor does at a
+ * notice when nobody answers it: ask (the default) leaves it to the user,
+ * wait, retry (with less context, bounded) or cancel.  Anything else is ask,
+ * so a mistyped value never cancels or retries a run. */
+extern int e_ai_stall_policy;
+int         wpe_ai_stall_policy_from_name(const char *name);
+const char *wpe_ai_stall_policy_name(int policy);
+/* How many times a run may send a held turn again with less context, at the
+ * user's key or by AIStallPolicy.  Its own counter: a retry for a stall never
+ * spends one for a cut reply. */
+#define WPE_AI_STALL_RETRIES_RUN  3
 /* The model listing's own deadline (connect, handshake and the whole reply). */
 #define WPE_AI_LIST_DEADLINE_MS   5000
 /* The reachability check before a request: a TCP connect only, no TLS. */
@@ -195,8 +211,8 @@ typedef struct {
  int  have;                 /* the server gave a figure at all                */
  long in, out, cached;
  long eval_ns;              /* the time the server spent producing the answer */
- long prompt_ns;            /* the time it spent reading the prompt (0 = not said) */
- long load_ns;              /* the time it spent loading the model (0 = not said)  */
+ long prompt_ms;            /* the time it spent reading the prompt (0 = not said) */
+ long load_ms;              /* the time it spent loading the model (0 = not said)  */
  char reason[24];
 } wpe_ai_usage;
 
@@ -441,6 +457,8 @@ enum wpe_ai_cfg_key {
   WPE_AI_CFG_STALL_LIMIT,     /* AIStallLimit <- XWPE_AI_STALL_LIMIT (int)      */
   WPE_AI_CFG_AGENT_MAX_STEPS, /* AIAgentMaxSteps <- XWPE_AI_AGENT_MAX_STEPS (int) */
   WPE_AI_CFG_THINK,           /* AIThink <- XWPE_AI_THINK (int: WPE_AI_THINK_*) */
+  WPE_AI_CFG_STALL_NOTICE,    /* AIStallNotice <- XWPE_AI_STALL_NOTICE (int)    */
+  WPE_AI_CFG_STALL_POLICY,    /* AIStallPolicy <- XWPE_AI_STALL_POLICY (int: WPE_AI_LIVE_POLICY_*) */
   WPE_AI_CFG_KEYS
 };
 /* The value Save Options writes for a key (int keys / string keys; a string
@@ -571,6 +589,9 @@ int   wpe_ai_stream_stalled(const wpe_ai_stream *st);
 const char *wpe_ai_stream_transport_error(wpe_ai_stream *st);
 /* The editor cannot watch the stream's fd: the next pump fails with @why. */
 void  wpe_ai_stream_abandon(wpe_ai_stream *st, const char *why);
+/* The same, for a stream the stall policy ends: the run's end reason reads
+ * `stall`, as it does for AIStallLimit. */
+void  wpe_ai_stream_abandon_stalled(wpe_ai_stream *st, const char *why);
 
 /* What a wait says about itself (we_ai_live.c words it).  The phase
  * (WPE_AI_LIVE_PHASE_*) and the silence in milliseconds at @now
