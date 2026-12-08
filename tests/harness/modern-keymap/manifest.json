@@ -273,7 +273,7 @@
    "id": "SC-modern-keymap-09",
    "requirement": "The Borland control letters keep their meaning in Borland and are free in Modern",
    "layer": "ncurses",
-   "test": "tests/test_modern_keys.py::test_ctrl_p_moves_up_in_borland_and_is_free_in_modern",
+   "test": "tests/test_modern_keys.py::test_ctrl_p_moves_up_in_borland_and_opens_quick_open_in_modern",
    "status": "covered"
   },
   {
@@ -757,6 +757,147 @@
    "requirement": "Alt-B K marks the word with the Modern keys on native Wayland",
    "layer": "wayland",
    "test": "tests/wayland/test_menu_by_mode.py::test_alt_b_k_marks_the_word_with_the_modern_keys",
+   "status": "covered",
+   "needs": ["weston"]
+  },
+  {
+   "id": "SC-palette-01",
+   "requirement": "Ctrl-P and '>' list a command with the key of the style beside it, and Enter runs the menu's function",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_ctrl_p_then_a_command_name_runs_the_command_and_shows_its_key",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-02",
+   "requirement": "With the Borland keys the palette is Help > Command Palette and shows Borland's keys",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_the_palette_is_reached_from_the_help_menu_in_borland",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-03",
+   "requirement": "A terminal that keeps every chord reaches a command by name with the legacy Ctrl-P byte and letters",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_a_terminal_that_keeps_every_chord_reaches_a_command_by_name",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-04",
+   "requirement": "Quick open finds a file by scattered letters and opens it",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_quick_open_finds_a_file_by_scattered_letters_and_opens_it",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-05",
+   "requirement": "Quick open takes name:line and opens at that line",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_quick_open_takes_a_line_after_the_name",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-06",
+   "requirement": "':' in the palette goes to the line typed",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_colon_goes_to_the_line_typed",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-07",
+   "requirement": "'#' lists the windows and Enter switches to the one chosen",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_hash_lists_the_windows_and_switches_to_the_one_chosen",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-08",
+   "requirement": "Ctrl-P and Ctrl-E open quick open and Ctrl-Shift-P opens the palette on the commands",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_the_modern_keys_open_the_box",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-09",
+   "requirement": "Esc closes the palette and runs nothing",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_escape_closes_the_palette_and_runs_nothing",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-10",
+   "requirement": "The key-codes view shows the bytes of a key, its decoded code and what the style does with it",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_the_key_codes_view_shows_the_bytes_and_what_they_do",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-11",
+   "requirement": "q closes the key-codes view and the editor takes keys again",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_q_closes_the_key_codes_view_and_the_editor_takes_keys_again",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-12",
+   "requirement": "A command chosen in the palette runs on the graphical display",
+   "layer": "x11",
+   "test": "tests/x11/test_palette.py::test_a_command_chosen_in_the_palette_runs",
+   "status": "covered",
+   "needs": ["Xvfb", "xdotool"]
+  },
+  {
+   "id": "SC-palette-13",
+   "requirement": "Quick open opens a file by scattered letters on the graphical display",
+   "layer": "x11",
+   "test": "tests/x11/test_palette.py::test_quick_open_opens_a_file_by_scattered_letters",
+   "status": "covered",
+   "needs": ["Xvfb", "xdotool"]
+  },
+  {
+   "id": "SC-palette-14",
+   "requirement": "Esc closes the palette and runs nothing on the graphical display",
+   "layer": "x11",
+   "test": "tests/x11/test_palette.py::test_escape_closes_the_palette_and_runs_nothing",
+   "status": "covered",
+   "needs": ["Xvfb", "xdotool"]
+  },
+  {
+   "id": "SC-palette-15",
+   "requirement": "The key-codes view names the keysym and what the key does on the graphical display",
+   "layer": "x11",
+   "test": "tests/x11/test_palette.py::test_the_key_codes_view_names_the_keysym_and_what_it_does",
+   "status": "covered",
+   "needs": ["Xvfb", "xdotool"]
+  },
+  {
+   "id": "SC-palette-16",
+   "requirement": "A command chosen in the palette runs on native Wayland",
+   "layer": "wayland",
+   "test": "tests/wayland/test_palette.py::test_a_command_chosen_in_the_palette_runs",
+   "status": "covered",
+   "needs": ["weston"]
+  },
+  {
+   "id": "SC-palette-17",
+   "requirement": "Quick open opens a file by scattered letters on native Wayland",
+   "layer": "wayland",
+   "test": "tests/wayland/test_palette.py::test_quick_open_opens_a_file_by_scattered_letters",
+   "status": "covered",
+   "needs": ["weston"]
+  },
+  {
+   "id": "SC-palette-18",
+   "requirement": "Esc closes the palette and runs nothing on native Wayland",
+   "layer": "wayland",
+   "test": "tests/wayland/test_palette.py::test_escape_closes_the_palette_and_runs_nothing",
+   "status": "covered",
+   "needs": ["weston"]
+  },
+  {
+   "id": "SC-palette-19",
+   "requirement": "The key-codes view names the keysym and what the key does on native Wayland",
+   "layer": "wayland",
+   "test": "tests/wayland/test_palette.py::test_the_key_codes_view_names_the_keysym_and_what_it_does",
    "status": "covered",
    "needs": ["weston"]
   }

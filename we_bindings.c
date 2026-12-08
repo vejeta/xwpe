@@ -67,6 +67,11 @@ static const WpeBinding wpe_bindings[] = {
  KEY(FILE_MANAGER, OPEN, MO, WPE_CTX_WINDOW, 0, "Sun Open"),
  KEY(CLOSE_WINDOW, CtrlW, MO, WPE_CTX_WINDOW, B | M, "Ctrl-W"),
  KEY(CLOSE_WINDOW, CF4, MO, WPE_CTX_WINDOW, M, "Ctrl-F4"),
+ /* the palette: Ctrl-P is quick open (no prefix) and the one palette with its
+    prefixes; Ctrl-Shift-P starts it on the commands where a protocol sends it */
+ KEY(QUICK_OPEN, CtrlP, MO, WPE_CTX_WINDOW, M, "Ctrl-P"),
+ KEY(QUICK_OPEN, CtrlE, MO, WPE_CTX_WINDOW, M, "Ctrl-E"),
+ KEYF(PALETTE, CS('P'), MO, WPE_CTX_WINDOW, M, "Ctrl-Shift-P", "Ctrl-P, then >"),
  KEY(CASCADE, FRONT, MO, WPE_CTX_WINDOW, 0, "Sun Front"),
  KEY(NEXT_WINDOW, F6, MO, WPE_CTX_WINDOW, M, "F6"),
  KEY(NEXT_WINDOW, AltN, MO, WPE_CTX_WINDOW, M, "Alt-N"),

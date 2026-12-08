@@ -224,7 +224,9 @@ typedef enum {
  X(SHORTEN_WINDOW, "Shorter", "Take a row off the bottom edge of the window") \
  X(LENGTHEN_WINDOW, "Taller", "Add a row to the bottom edge of the window") \
  X(MOVE_ACCEPT, "Done", "Keep the window where it is") \
- X(MOVE_CANCEL, "Leave", "Leave the move mode")
+ X(MOVE_CANCEL, "Leave", "Leave the move mode") \
+ X(PALETTE, "Command palette", "Search every command by name and run it") \
+ X(QUICK_OPEN, "Quick open", "Open a file of the folder by typing part of its name")
 
 typedef enum {
 #define WPE_ACT_ENUM(id, name, text) WPE_ACT_##id,

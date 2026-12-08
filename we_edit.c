@@ -1409,6 +1409,24 @@ static int e_paint_text_on_top(void)
  return(DTMD_ISTEXT(top->dtmd));
 }
 
+/* While the key-codes view is open the fold is held: the view shows the key as
+   the display decoded it, Ctrl-H and Ctrl-Shift-P included. */
+static int e_key_fold_held = 0;
+
+/**
+ * e_key_fold_hold - Stop or resume folding the keys readers see.
+ * @on: 1 to hand every reader the key as the display decoded it, 0 to fold
+ *   again.
+ *
+ * Only the key-codes view holds the fold, and only while it waits for a key:
+ * what the user wants to see there is the distinct code a terminal sent, not
+ * the key a dialog would have taken it for.
+ */
+void e_key_fold_hold(int on)
+{
+ e_key_fold_held = on;
+}
+
 /**
  * e_fold_key - The key every reader in the editor sees: what a display
  * reported, with a key the style binds to nothing turned into the key it
@@ -1423,6 +1441,8 @@ static int e_fold_key_for(int c, int context)
 {
  int style = WpeEditor ? wpe_binding_style(WpeEditor->edopt) : WPE_STYLE_BORLAND;
 
+ if (e_key_fold_held)
+  return(c);
  return(wpe_binding_fold(c, style, context));
 }
 
@@ -3396,6 +3416,12 @@ int e_tst_dfkt(FENSTER *f, int c)
    break;
   case WPE_ACT_LIST_WINDOWS:
    e_list_all_win(f);
+   break;
+  case WPE_ACT_QUICK_OPEN:
+   e_quick_open(f);
+   break;
+  case WPE_ACT_PALETTE:
+   e_palette_commands(f);
    break;
   case WPE_ACT_USER_SCREEN:
    e_user_screen(f);
