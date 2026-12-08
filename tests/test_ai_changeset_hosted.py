@@ -33,7 +33,7 @@ pytestmark = [
 
 NEEDS_GIT = needs("git")
 WAIT_S = 30
-TOO_LARGE_BYTES = 4000000        # the most one before image holds
+TOO_LARGE_BYTES = 4000000      # the most one before image holds
 NEW_TEXT = "NEW TEXT OF THE FILE, LONGER THAN WHAT WAS THERE\n"
 MARKS = r"(?:\[[^\]]*\] )*"
 DIFF_ROW = r"%s:\d+: " + MARKS + r"\[AI\] \+\d+ -\d+"
@@ -115,7 +115,8 @@ def _changed_row(name, rows):
 
 
 @contextmanager
-def _hosted_run(tmp_path, workspace, policy, edits, batch=False, prepare=None, answer=None, ws=None):
+def _hosted_run(tmp_path, workspace, policy, edits, batch=False, prepare=None, answer=None, ws=None,
+                more_env=None):
     """A hosted turn in which the stand-in engine makes @edits, then the review's prompt.
 
     @workspace is "git" (t.c committed, so the checkpoint is git's) or "snapshot".  @answer is
@@ -130,6 +131,7 @@ def _hosted_run(tmp_path, workspace, policy, edits, batch=False, prepare=None, a
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code", "XWPE_AI_POLICY": policy,
            "XWPE_AI_HOST_CMD": "python3 %s" % stub, "XWPE_AI_WEB": "1", "XWPE_AI_TRACE": str(trace),
            "XDG_STATE_HOME": str(state)}
+    env.update(more_env or {})
     if workspace == "git":
         _git_repo(tmp_path)
     with WpeSession(str(folder), ORIG, env_extra=env, filename="t.c", cols=200, rows=40) as s:
@@ -343,3 +345,60 @@ def test_a_hosted_path_with_dots_is_one_file_with_one_row(tmp_path, spelling):
     assert _rows_of("notes", rows) == 1, "notes has not exactly one row:\n" + rows
     assert _diff_row("notes", rows), "the one row is not the diff:\n" + rows
     assert (tmp_path / "notes").read_text() == USER_DATA, "r did not restore the file"
+
+
+def _no_id(edit):
+    """@edit as an engine that gives its tool_use no id makes it."""
+    edit["noid"] = True
+    return edit
+
+
+# @scenario SC-ai-checkpoint-hosted-12
+def test_a_denied_edit_that_gives_no_tool_id_is_not_told_as_written(tmp_path):
+    """The ask dial, the engine's Write names no id, the user answers n.  Nothing was written, so
+    the end of the turn must not tell the checkpoint of it: no `checkpoint wrote` line, no
+    "written with no copy" in the pane, an empty review, the file as it was."""
+    def prepare():
+        _user_file(tmp_path / "notes")
+    with _hosted_run(tmp_path, "snapshot", "ask", [_no_id(_edit("notes"))], prepare=prepare,
+                     answer="n") as (s, trace):
+        pane = _pane(s, ["host", "notes"])
+        text = _full_trace(trace)
+    assert "host permission tool=Write allow=0" in text, text
+    assert "checkpoint wrote" not in text, "a denied edit was told as written:\n" + text
+    assert WROTE_NO_COPY not in pane, "the pane says a denied edit was written:\n" + pane
+    assert "changeset empty" in text, "the review is not empty:\n" + text
+    assert (tmp_path / "notes").read_text() == USER_DATA, "a denied write changed the file"
+
+
+# @scenario SC-ai-checkpoint-hosted-13
+def test_an_edit_made_without_asking_and_without_an_id_is_told_at_the_turn_end(tmp_path):
+    """The engine edits, never asks and gives its tool_use no id: nothing can match a result to
+    it, so the end of the turn tells the checkpoint.  The trace has `checkpoint wrote`, the pane
+    says it has no copy and the review lists the file changed, no copy."""
+    def prepare():
+        _user_file(tmp_path / "notes")
+    edits = [_no_id(_edit("notes", tool="Edit", ask=False))]
+    with _hosted_run(tmp_path, "snapshot", "auto", edits, batch=True, prepare=prepare) as (s, trace):
+        pane = _pane(s, [WROTE_NO_COPY, "notes"])
+        rows = _messages(s)
+        text = _full_trace(trace)
+    assert "checkpoint wrote" in text, "the end of the turn told nothing:\n" + text
+    assert WROTE_NO_COPY in pane, "the pane does not say the write has no copy:\n" + pane
+    assert _changed_row("notes", rows), "notes is not listed as changed, no copy:\n" + rows
+
+
+# @scenario SC-ai-checkpoint-hosted-14
+def test_an_edit_the_editor_could_not_hold_is_said_in_the_pane(tmp_path):
+    """No memory for the list of held edits (the test seam refuses it).  The engine edits without
+    asking: the editor cannot tell the checkpoint, so the pane says the review may not list the
+    file, instead of losing the edit in silence."""
+    def prepare():
+        _user_file(tmp_path / "notes")
+    edits = [_edit("notes", tool="Edit", ask=False)]
+    with _hosted_run(tmp_path, "snapshot", "auto", edits, batch=True, prepare=prepare,
+                     more_env={"XWPE_TEST_FAULT": "host-announce:1"}) as (s, trace):
+        pane = _pane(s, ["could not be tracked"])
+        text = _full_trace(trace)
+    assert "an edit could not be tracked" in pane, "the pane does not say the edit was lost:\n" + pane
+    assert "checkpoint wrote" not in text, "an edit that was not held was told:\n" + text

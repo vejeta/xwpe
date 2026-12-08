@@ -74,7 +74,8 @@
  X(GRID, "grid", 0, WPE_SEAM_ALWAYS, "the Nth grid take that allocates, that one only") \
  X(PALETTE_IMAGE, "palette-image", 0, WPE_SEAM_CAIRO, "the Nth request for picture memory, that one only") \
  X(KEYQ, "keyq", 0, WPE_SEAM_WAYLAND, "the Nth growth of the Wayland key queue, and every one after it") \
- X(WAIT_BOX, "wait-box", 0, WPE_SEAM_ALWAYS, "the assistant's waiting box: every open is refused, as when no window or memory is there")
+ X(WAIT_BOX, "wait-box", 0, WPE_SEAM_ALWAYS, "the assistant's waiting box: every open is refused, as when no window or memory is there") \
+ X(HOST_ANNOUNCE, "host-announce", 0, WPE_SEAM_ALWAYS, "the hosted engine's edit list: every edit is refused room, as when no memory is there")
 
 /* WPE_TEST_FAULT_<ID>: the fault ids, from 0, in the table's order. */
 #define WPE_TEST_FAULT_ENUM_ROW(id, name, entry, built, what) WPE_TEST_FAULT_##id,
