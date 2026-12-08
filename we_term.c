@@ -2533,7 +2533,8 @@ static int e_t_getch_poll(void)
  extern int e_d_async_pending;
  extern void e_d_place_cursor_in_messages(void);
  int c;
- unsigned long top_before;        /* what was on top before the wait */
+ WpeWaitMark wait_mark;           /* what the owner had seen before the wait */
+ int notice;                      /* what the owner says happened during it */
 #ifdef HAVE_LIBGPM
  /* GPM (bare Linux console) delivers mouse events on its own fd, not stdin.
     ncurses does not pump it here (we opened the gpm connection ourselves), so
@@ -2567,18 +2568,19 @@ static int e_t_getch_poll(void)
    e_t_input_ended();
   if (e_d_async_pending)
    e_d_place_cursor_in_messages();
-  top_before = e_window_top_count();
+  wait_mark = wpe_paint_wait_begin();
   e_fd_key_wait(s_t_stdin_registered);
   /* A build that ended while the editor waited can put another window on
-     top.  No physical key was consumed, so the wait says so with a code of
-     its own: the key loop that was waiting leaves, and the dispatcher
-     enters the loop of the window the user now sees.  A box that owns the
-     screen keeps the build's end behind itself, so only the editor's own
-     loops, at depth 0, are told. */
-  if (e_window_top_count() != top_before && wpe_paint_modal_depth() == 0)
+     top, and an answer can wait for the key loop's turn.  No physical key
+     was consumed, so the wait says so with a code of its own: the key loop
+     that was waiting goes round, and the dispatcher enters the loop of the
+     window the user now sees.  A box that owns the screen keeps both behind
+     itself, so only the editor's own loops, at depth 0, are told. */
+  notice = wpe_paint_wait_notice(&wait_mark);
+  if (notice)
   {
    e_input_was_char = 0;          /* the editor's own code is never a typed character */
-   return(WPE_TOP_CHANGED);
+   return(notice);
   }
   /* A callback that ran during the wait noted a resize or a lost screen:
      the walk runs here, between two callbacks, as X11's reader does. */

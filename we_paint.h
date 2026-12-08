@@ -197,7 +197,25 @@ int  wpe_paint_loop_user_key(const WpeLoop *loop, WpeLoopRead how);
 
 WpePaintVerdict wpe_paint_request(WpePaintReplay fn, void *data,
                                   const char *what);
-void wpe_paint_replay_if_idle(void);
+/* Work that reads keys (a box, a tooltip, a menu): ask for the key loop's
+   turn.  Never runs @fn in the caller. */
+WpePaintVerdict wpe_paint_at_turn(WpePaintReplay fn, void *data,
+                                  const char *what);
+/* The key loop's turn: draw what waited and run the work asked for the turn.
+   Called from e_eingabe only, between two keys. */
+void wpe_paint_turn(void);
+/* A display reader's wait: note what it has seen before, ask after. */
+typedef struct
+{
+ unsigned long top;     /* how often what is on top had changed */
+ unsigned long turns;   /* the requests for the turn the last turn had seen */
+} WpeWaitMark;
+WpeWaitMark wpe_paint_wait_begin(void);
+int  wpe_paint_wait_notice(const WpeWaitMark *before);   /* 0 or WPE_TOP_CHANGED */
+/* How many boxes took the screen inside a callback, and inside a paint
+   replay (the trace names each); a test holds that none did. */
+int  wpe_paint_modal_under_callback_count(void);
+int  wpe_paint_modal_under_replay_count(void);
 int  wpe_paint_in_callback(void);
 
 /* For code reached from the user's key, from a callback and from a replay:

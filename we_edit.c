@@ -2142,7 +2142,7 @@ int e_eingabe(ECNT *e)
      can be the project list.  The screen's owner runs it only while a text
      window is on top and no box owns the screen, so an empty desk or a list
      in front leaves the loop where it was. */
-  wpe_paint_replay_if_idle();
+  wpe_paint_turn();
   if (e->mxedt >= 1)
    f = e->f[e->mxedt];            /* the window on top now is the one asked about */
   /* One check, asked of the window that is on top now, covers both the
