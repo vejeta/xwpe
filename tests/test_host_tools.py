@@ -241,7 +241,7 @@ def test_the_scan_for_which_calls_sees_each_spelling(tmp_path):
 
 FACT_NAMES = ["namespaces", "open-network", "landlock-abi", "plain-userns", "stub-host",
               "renamed-tool-runs", "resolver", "git-guessed-identity",
-              "inherited-signals", "kernel", "tmp-filesystem", "compositor", "git"]
+              "inherited-signals", "kernel", "tmp-filesystem", "compositor", "git", "bubblewrap"]
 MULTICALL_SLEEP = '#!/bin/sh\ncase "${0##*/}" in sleep) exit 0;; *) exit 1;; esac\n'
 PLAIN_SLEEP = "#!/bin/sh\nexit 0\n"
 PLANTED_NAME = "plantedperson"

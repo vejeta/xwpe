@@ -32,6 +32,8 @@ keeps|e_opt_move|the keyboard mover of a dialog box: arrows
 keeps|e_opt_wait_esc_or_resize|a dialog the screen cannot show: every key is swallowed until Esc or a resize
 keeps|e_prefix_read_letter|the letter after Ctrl-K, Ctrl-O or Ctrl-Q, typed with the prefix
 keeps|e_vt_wait_for_key|the User Screen: any key returns, asked for with Alt-F5
+keeps|palette_loop|the command palette: a place to type, text typed before it opens is part of the query
+keeps|keycodes_loop|the key-codes view: it shows every key it is given, so nothing typed before it is dropped
 
 # ---- line editors -------------------------------------------------------------
 keeps|e_schreib_zif|a one-line field: text is typed in it

@@ -151,6 +151,7 @@ void (*e_u_type_ahead_settle)(void);
 int (*e_u_typed_take)(int *key);
 int (*e_u_paste_given_back)(int state);
 int (*e_u_palette_rgb)(int idx, unsigned char rgb[3]) = e_palette_rgb_unknown;
+void (*e_u_key_facts)(WpeKeyFacts *facts) = e_key_facts_unknown;
 void (*e_u_serve_display)(void) = WpeNullFunction;
 void (*e_u_focus_editor)(void) = WpeNullFunction;
 void (*e_u_raise_editor)(void) = WpeNullFunction;
@@ -196,6 +197,18 @@ int e_palette_rgb_unknown(int idx, unsigned char rgb[3])
  (void)idx;
  (void)rgb;
  return 0;
+}
+
+/**
+ * e_key_facts_unknown - What a display that keeps no record of its keys says.
+ * @facts: out, both lines empty.
+ *
+ * The key-codes view then tells the user the display reports no raw key.
+ */
+void e_key_facts_unknown(WpeKeyFacts *facts)
+{
+ facts->raw[0] = '\0';
+ facts->protocol[0] = '\0';
 }
 
 #if !defined(NO_XWINDOWS)

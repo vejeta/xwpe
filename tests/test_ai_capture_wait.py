@@ -802,6 +802,42 @@ def test_a_checkpoint_held_past_the_quiet_second_shows_its_box_with_the_seconds(
         standin.release()
 
 
+CPU_WINDOW_S = 8                 # seconds of the box's own clock the hold is measured over
+CPU_SHARE_MAX = 0.01             # the editor's CPU time over the window, as a share of it; measured: a waiting editor 0.000, a wait cut to 1 ms slices about 0.02 (a 1000 Hz wake-up loop), a busy loop far more
+STAT_UTIME, STAT_STIME = 11, 12  # fields 14 and 15 of /proc/<pid>/stat, counted from the state (field 3)
+
+
+def _cpu_seconds(pid):
+    """The CPU time (user plus system) the editor @pid has used so far, in seconds, from its own /proc stat."""
+    fields = gui_owner._stat_fields(pid)
+    assert fields is not None, "the editor %d is gone" % pid
+    return (int(fields[STAT_UTIME]) + int(fields[STAT_STIME])) / os.sysconf("SC_CLK_TCK")
+
+
+# @scenario SC-ai-capture-wait-2-cpu
+def test_a_held_wait_uses_no_cpu(tmp_path):
+    """The checkpoint's git is held and its box is up: over a few seconds of the box's clock the editor's own CPU
+    time stays a small share of the wall time, so a wait that spins on short slices is caught."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+    standin = Standin(tmp_path)
+    env, trace = _ck_session_env(tmp_path, standin)
+    assert "XWPE_TEST_STATE_DUMP" not in env and gui_owner.STATE_DUMP_VAR not in env     # a spinning editor could block on a full dump pipe and look idle
+    with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
+        standin.hold()
+        _launch(s)
+        _ck_first_git(s, trace)
+        assert wait_until(s, lambda: _ck_seconds(s) >= 1, 30, what="the box 'taking the checkpoint (N s)'"), _screen(s)
+        first = _ck_seconds(s)
+        cpu0 = _cpu_seconds(s.proc.pid)
+        assert wait_until(s, lambda: _ck_seconds(s) >= first + CPU_WINDOW_S, 30, what="the box's clock to run on"), _screen(s)
+        used = _cpu_seconds(s.proc.pid) - cpu0
+        standin.release()
+        print("held wait: editor cpu %.3f s over %d s of the box's clock" % (used, CPU_WINDOW_S))
+        assert used <= CPU_SHARE_MAX * CPU_WINDOW_S, \
+            "the editor used %.3f s of CPU over %d s of a held wait (limit %.2f s)" % (used, CPU_WINDOW_S, CPU_SHARE_MAX * CPU_WINDOW_S)
+
+
 # @scenario SC-ai-capture-wait-3c
 def test_keys_typed_in_the_checkpoints_quiet_second_are_kept_and_one_typed_while_its_box_is_up_is_not(tmp_path):
     """abc typed while the launch's checkpoint waits in its quiet second (held by the test, through a fifo the

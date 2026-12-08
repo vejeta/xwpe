@@ -1,0 +1,110 @@
+"""The command palette, quick open and the key-codes view, on the graphical display.
+
+The terminal rows (tests/test_palette.py) read the box from the screen.  A
+graphical display has no text screen and these rows have no state channel but
+the file on disk and the editor's own trace (XWPE_UI_TRACE), so they press the
+keys on an X11 keyboard and read what the box did: the command ran (the file
+was saved), the file opened (the typed letter lands in it), the box closed
+without running anything, and the key-codes view named the keysym the display
+reported.  The Wayland twin runs this body under its own fixture.
+"""
+import os
+
+import pytest
+
+import gui_owner
+
+TRACE = "trace.txt"
+MODERN = {"XWPE_KEYS": "modern", "XWPE_UI_TRACE": TRACE}
+BETA = "BETA-ONE\nBETA-TWO\n"
+WAIT_S = 8
+
+
+def _workdir(xwpe):
+    return os.path.dirname(xwpe.srcfile)
+
+
+def _trace(xwpe):
+    path = os.path.join(_workdir(xwpe), TRACE)
+    if not os.path.exists(path):
+        return ""
+    with open(path) as fh:
+        return fh.read()
+
+
+def _trace_line(xwpe, start):
+    """The newest trace line that starts with @start, or None."""
+    lines = [l for l in _trace(xwpe).splitlines() if l.startswith(start)]
+    return lines[-1] if lines else None
+
+
+def _beta(xwpe):
+    path = os.path.join(_workdir(xwpe), "sub")
+    os.makedirs(path, exist_ok=True)
+    with open(os.path.join(path, "beta_notes.txt"), "w") as fh:
+        fh.write(BETA)
+    return os.path.join(path, "beta_notes.txt")
+
+
+def _file_starts_with(path, text):
+    with open(path) as fh:
+        return fh.read().startswith(text)
+
+
+# @scenario SC-palette-12
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_a_command_chosen_in_the_palette_runs(xwpe):
+    """Ctrl-P, '>save', Enter: the typed X is on disk, written by the menu's Save."""
+    xwpe.type("X")
+    assert not xwpe.saved_text().startswith("X"), "the file was saved before the palette"
+    xwpe.key("ctrl+p")
+    xwpe.type(">save")
+    xwpe.key("Return")
+    gui_owner.wait_for(lambda: _file_starts_with(xwpe.srcfile, "X"),
+                       "Save from the palette to write the file", WAIT_S)
+    assert xwpe.proc.poll() is None, "xwpe died in the palette"
+
+
+# @scenario SC-palette-13
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_quick_open_opens_a_file_by_scattered_letters(xwpe):
+    """Ctrl-P and 'bnotes' open sub/beta_notes.txt: a letter typed after it
+    and saved lands in that file."""
+    beta = _beta(xwpe)
+    xwpe.key("ctrl+p")
+    xwpe.type("bnotes")
+    xwpe.key("Return")
+    xwpe.type("Z")
+    xwpe.key("ctrl+s")
+    gui_owner.wait_for(lambda: _file_starts_with(beta, "ZBETA-ONE"),
+                       "the opened file to hold the typed letter", WAIT_S)
+
+
+# @scenario SC-palette-14
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_escape_closes_the_palette_and_runs_nothing(xwpe):
+    xwpe.type("X")
+    xwpe.key("ctrl+p")
+    xwpe.type(">save")
+    xwpe.key("Escape")
+    gui_owner.wait_for(lambda: _trace_line(xwpe, "palette closed: cancelled"),
+                       "the palette to close unchosen", WAIT_S)
+    assert not xwpe.saved_text().startswith("X"), "Esc must not run Save"
+
+
+# @scenario SC-palette-15
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_the_key_codes_view_names_the_keysym_and_what_it_does(xwpe):
+    """Help > Show Key Codes, then Ctrl-Shift-P: the trace has the keysym the
+    display reported and the action the Modern table gives it; q closes the
+    view and the editor takes keys again."""
+    xwpe.menu("h", "s")
+    xwpe.key("ctrl+shift+p")
+    line = gui_owner.wait_for(lambda: _trace_line(xwpe, "key codes:"),
+                              "the view to trace the key", WAIT_S)
+    assert "keysym" in line and "does [Command palette" in line, line
+    xwpe.key("q")
+    xwpe.type("Z")
+    xwpe.key("ctrl+s")
+    gui_owner.wait_for(lambda: _file_starts_with(xwpe.srcfile, "Z"),
+                       "the editor to take keys after q", WAIT_S)

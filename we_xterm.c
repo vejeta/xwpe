@@ -12,6 +12,7 @@
 #include "we_fdloop.h"
 #include "we_childsig.h"
 #include "we_clip.h"
+#include "we_fmt.h"
 #include "we_keymap.h"
 #include "we_layout.h"
 #include "we_rundir.h"
@@ -54,6 +55,7 @@ static void e_x_serve_display(void);
 static void e_x_repaint_resized(void);
 static void e_x_focus_editor(void);
 static void e_x_raise_editor(void);
+static void e_x_key_facts(WpeKeyFacts *facts);
 int e_x_repaint_desk(FENSTER *f);
 void e_setlastpic(PIC *pic);
 int e_make_xr_rahmen(int xa, int ya, int xe, int ye, int sw);
@@ -184,6 +186,7 @@ int WpeDllInit(int *argc, char **argv)
  e_u_type_ahead_settle = e_x_type_ahead_settle;
  e_u_typed_take = e_x_typed_take;
  e_u_palette_rgb = e_x_palette_rgb;
+ e_u_key_facts = e_x_key_facts;
  e_u_serve_display = e_x_serve_display;
  e_u_repaint_resized = e_x_repaint_resized;
  e_u_focus_editor = e_x_focus_editor;
@@ -1840,6 +1843,34 @@ static int e_x_alt_byte_code(unsigned char byte, unsigned int state)
  return(e_tast_sim(byte));
 }
 
+/* The keysym and modifier state of the last key press, for the key-codes view. */
+static KeySym e_x_key_noted_keysym = NoSymbol;
+static unsigned int e_x_key_noted_state = 0;
+
+/**
+ * e_x_key_facts - What the last key press was, as text.
+ * @facts: out; raw holds the keysym and the modifiers X reported, protocol
+ *   says that X reports keys whole.
+ *
+ * The key-codes view reads this: a graphical display has no bytes, so it names
+ * the keysym the way xev does.
+ */
+static void e_x_key_facts(WpeKeyFacts *facts)
+{
+ const char *name;
+
+ facts->raw[0] = '\0';
+ WPE_FMT_SHOWN(facts->protocol, "X11 key events, no protocol to ask");
+ if (!e_x_conn_usable("the key facts"))
+  return;
+ if (e_x_key_noted_keysym == NoSymbol)
+  return;
+ name = XKeysymToString(e_x_key_noted_keysym);
+ if (name != NULL)
+  WPE_FMT_SHOWN(facts->raw, "keysym %s (0x%lx), state 0x%x", name,
+                (unsigned long)e_x_key_noted_keysym, e_x_key_noted_state);
+}
+
 /**
  * e_x_key_press_code - The editor's code for one key press.
  * @ev: the KeyPress event.
@@ -1861,6 +1892,8 @@ static int e_x_key_press_code(XKeyEvent *ev)
 
  charcount = e_XLookupString(ev, (char *)buffer, BUFSIZE, &keysym, NULL);
  key_b = ev->state;
+ e_x_key_noted_keysym = keysym;
+ e_x_key_noted_state = key_b;
  /* A chord with Ctrl or Alt is decided by the key's place on the
     keyboard, not by the character the layout, a dead key or XQuartz's
     "Option-as-Compose" mode made of it (Alt+E would be the dead_acute

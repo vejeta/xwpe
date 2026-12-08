@@ -161,6 +161,8 @@ After Alt-G | 89 | Alt-G Y | Permissions
 After Alt-G | 82 | Alt-G R | Read folders
 After Alt-G | 78 | Alt-G N | Clear conversation
 After Alt-G | 83 | Alt-G S | AI settings
+After Alt-G | 87 | Alt-G W | Keep waiting
+After Alt-G | 76 | Alt-G L | Retry with less context
 Watches window | 337 | Ins | Make watch
 Watches window | 338 | Del | Delete watch
 Help viewer | 366 | Alt-F8 | Help: next link

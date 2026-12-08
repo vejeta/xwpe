@@ -33,6 +33,8 @@ root|e_d_quit_entry|the Debug > Quit item and the Ctrl-G letter that quits
 # ---- what a box draws for itself, run by the box's own loop ---------------------
 root|e_opt_box_draw|the dialog box's draw hook, called by the layout owner for the box
 root|e_color_draw|the colour editor's draw hook
+root|palette_draw|the command palette's draw hook, called by the layout owner for the box
+root|keycodes_draw|the key-codes view's draw hook, called by the layout owner for the box
 root|e_color_picker_draw|the colour picker's draw hook
 root|e_t_color_draw|the terminal colour picker's draw hook
 root|e_error_box_draw|an error box's draw hook
@@ -88,6 +90,9 @@ site|we_ai_ui.c|wpe_ai_wait_box_close|e_close_view|1|M4|reached from ai_agent_fi
 site|we_ai_ui.c|wpe_ai_wait_box_say|e_refresh|1|M4|reached from ai_agent_finish
 site|we_closed.c|wpe_closed_reason_over|e_pr_uul|1|M5|reached from ai_complete_fd_cb
 site|we_closed.c|wpe_closed_reason_over|e_refresh|1|M5|reached from ai_complete_fd_cb
+site|we_cmdpal.c|palette_close_box|e_close_view|1|M5|reached from e_lsp_on_fd_readable
+site|we_cmdpal.c|palette_run_file|e_edit|1|M5|reached from e_lsp_on_fd_readable
+site|we_cmdpal.c|palette_run_choice|e_switch_window|1|M5|reached from e_lsp_on_fd_readable
 site|we_debug.c|e_d_bsp_waiting_clear|e_pr_uul|1|M2|reached from e_d_bsp_on_readable
 site|we_debug.c|e_d_bsp_waiting_clear|e_refresh|1|M2|reached from e_d_bsp_on_readable
 site|we_debug.c|e_d_dap_start_close_messages|e_switch_window|1|M2|reached from e_d_start_on_output

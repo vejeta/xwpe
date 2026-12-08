@@ -9,6 +9,7 @@
 #include "we_lsp.h"           /* e_lsp_sem_slot_rgb: semantic-token truecolor */
 #include "we_keymap.h"        /* the key table: curses codes and escape tails to editor keys */
 #include "we_testseam.h"      /* the crash a test asked for */
+#include "we_fmt.h"           /* the owner of a sentence written into storage */
 #ifdef UNIX
 
 #include <errno.h>
@@ -116,6 +117,7 @@ static void e_t_private_modes_on(void);
 static void e_t_private_modes_off(void);
 static void e_t_install_suspend_handler(void);
 static int e_t_read_key(int mode);
+static void e_t_key_facts(WpeKeyFacts *facts);
 static int e_t_handed_key(void);
 static void e_t_terminal_hand_over(void);
 static void e_t_terminal_take_back(void);
@@ -409,6 +411,7 @@ int WpeDllInit(int *argc, char **argv)
  e_u_sys_end = e_t_sys_end;
  e_u_system = e_t_system;
  e_u_palette_rgb = e_palette_rgb_unknown;   /* the terminal's colours are the user's own */
+ e_u_key_facts = e_t_key_facts;
  e_u_focus_editor = WpeNullFunction;   /* the terminal already has the keyboard */
  e_u_raise_editor = WpeNullFunction;   /* the terminal has no window to raise */
  fk_u_putchar = fk_t_putchar;
@@ -1995,6 +1998,32 @@ static int e_t_unread_valid = 0;
 static int e_t_unread_key_code = 0;
 static int e_t_unread_was_char = 0;
 
+/* The bytes of the last key, as e_t_next_byte took them, kept for the
+   key-codes view.  The next byte that arrives after a key was returned starts
+   a new record, so what is kept is always the whole of the last key. */
+#define E_T_SEQ_MAX 24
+#define E_T_SEQ_BYTE_MAX 0xff
+static int e_t_sequence[E_T_SEQ_MAX];
+static size_t e_t_sequence_len = 0;
+static int e_t_sequence_closed = 1;
+
+/**
+ * e_t_sequence_note - Remember one byte of the key being read.
+ * @c: what e_t_next_byte returned; E_T_NO_BYTE (nothing came) is not kept.
+ */
+static void e_t_sequence_note(int c)
+{
+ if (c == E_T_NO_BYTE)
+  return;
+ if (e_t_sequence_closed)
+ {
+  e_t_sequence_len = 0;
+  e_t_sequence_closed = 0;
+ }
+ if (e_t_sequence_len < E_T_SEQ_MAX)
+  e_t_sequence[e_t_sequence_len++] = c;
+}
+
 /**
  * e_t_next_byte - Take the next byte, or curses key code, off the keyboard.
  * @wait_ms: E_T_WAIT_BLOCK to wait for it, 0 to take only what is already
@@ -2007,17 +2036,50 @@ static int e_t_unread_was_char = 0;
  */
 static int e_t_next_byte(int wait_ms)
 {
-#ifdef NCURSES
  int c;
 
+#ifdef NCURSES
  timeout(wait_ms);
  c = getch();
  timeout(-1);
- return(c);
 #else
  (void)wait_ms;
- return(fk_getch());
+ c = fk_getch();
 #endif
+ e_t_sequence_note(c);
+ return(c);
+}
+
+/**
+ * e_t_key_facts - What the keyboard sent for the last key, as text.
+ * @facts: out; raw holds the bytes in hex ("1b 5b 31 3b 35 50"), a key that
+ *   curses folded before the editor saw it as "curses N"; protocol holds what
+ *   the terminal said about its keyboard protocols.
+ *
+ * The key-codes view reads this, so "my key does nothing" can be answered
+ * with the bytes the terminal really sent.
+ */
+static void e_t_key_facts(WpeKeyFacts *facts)
+{
+ WpeFmtText raw;
+ size_t i;
+
+ wpe_fmt_begin_shown(&raw, facts->raw, sizeof facts->raw);
+ for (i = 0; i < e_t_sequence_len; i++)
+ {
+  if (e_t_sequence[i] >= 0 && e_t_sequence[i] <= E_T_SEQ_BYTE_MAX)
+   wpe_fmt_add(&raw, "%s%02x", i ? " " : "", e_t_sequence[i]);
+  else
+   wpe_fmt_add(&raw, "%scurses %d", i ? " " : "", e_t_sequence[i]);
+ }
+ if (wpe_fmt_end(&raw, NULL) == WPE_FMT_FAILED)
+  facts->raw[0] = '\0';
+ if (e_t_kitty_flags != E_T_KEYS_UNKNOWN)
+  WPE_FMT_SHOWN(facts->protocol, "kitty keyboard protocol, flags %d", e_t_kitty_flags);
+ else if (e_t_mok_level != E_T_KEYS_UNKNOWN)
+  WPE_FMT_SHOWN(facts->protocol, "modifyOtherKeys level %d", e_t_mok_level);
+ else
+  WPE_FMT_SHOWN(facts->protocol, "none answered");
 }
 
 /**
@@ -3279,7 +3341,12 @@ static int e_t_read_key(int mode)
   if (c == E_T_NO_BYTE)
    return(0);
  }
- return(e_t_decode_key(c, mode));
+ c = e_t_decode_key(c, mode);
+ /* A decode that finished closes the record, also when it gave 0 (a terminal's
+    reply such as CSI ?1u): the next byte starts the next key's record, so a
+    reply is never shown as part of the key after it. */
+ e_t_sequence_closed = 1;
+ return(c);
 }
 
 int e_t_getch()

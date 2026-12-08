@@ -88,6 +88,8 @@ we_SOURCES = \
   we_rowfind.c \
   we_menue.c \
   we_menus.c \
+  we_commands.c \
+  we_cmdpal.c \
   we_menurows.c \
   we_mousedrain.c \
   we_termrelease.c \
@@ -157,7 +159,7 @@ VTERM_SOURCES   = we_vterm.c
 WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlkeys.c
 AI_SOURCES      = we_ai.c we_ai_http.c we_ai_ui.c we_ai_budget.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_gitscan.c we_gitwatch.c we_journal.c we_gitfacts.c we_runmark.c we_runhash.c
 AI_HOST_SOURCES = we_ai_host.c
-AI_TESTS        = test_ai_http test_ai_diff test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_loop test_ai_live test_ai_shell_quote test_journal
+AI_TESTS        = test_ai_http test_ai_diff test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_loop test_ai_live test_ai_shell_quote test_journal
 AI_TLS_CHECK    = test_ai_tls_live
 
 if HAVE_X11
@@ -256,9 +258,14 @@ we_SOURCES += $(AI_SOURCES)
 # through bwrap): installed beside the editor's other helpers, and found beside
 # the editor itself in a build tree.
 pkglibexec_PROGRAMS = xwpe-contain
-xwpe_contain_SOURCES = xwpe-contain.c we_contain_lock.c we_contain_lock.h we_contain_proto.h
-xwpe_contain_CFLAGS = $(AM_CFLAGS) $(SECCOMP_CFLAGS)
-xwpe_contain_LDADD = $(SECCOMP_LIBS)
+# Its command line for the evaluation lanes (we_contain_face.c) holds a program by
+# the same owner as the editor's own commands, so it links that owner.
+xwpe_contain_SOURCES = xwpe-contain.c we_contain_lock.c we_contain_lock.h we_contain_proto.h \
+  we_contain_face.c we_contain_face.h we_contain_face_hooks.c we_contain.c we_treedrop.c we_gitscan.c we_gitwatch.c \
+  we_journal.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c \
+  we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c
+xwpe_contain_CFLAGS = $(AM_CFLAGS) $(SECCOMP_CFLAGS) -DWPE_CONTAIN_FACE
+xwpe_contain_LDADD = $(SECCOMP_LIBS) $(UTIL_LIBS)
 if WPE_AI_TLS
 AM_CFLAGS += $(AITLS_CFLAGS)
 we_LDADD += $(AITLS_LIBS)
@@ -283,6 +290,7 @@ noinst_HEADERS = \
   we_gdbmi.h \
   we_menurows.h \
   we_menus.h \
+  we_commands.h \
   we_mousedrain.h \
   we_termrelease.h \
   we_keymap.h \
@@ -461,7 +469,7 @@ metainfodir = $(datadir)/metainfo
 metainfo_DATA = io.codeberg.mendezr.xwpe.metainfo.xml
 
 # --- Unit tests ---
-check_PROGRAMS = test_brkmatch test_shtok test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
+check_PROGRAMS = test_brkmatch test_shtok test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
 
 # The owner of a formatted text written into storage (we_fmt.c): a number is
 # shown in full or refused, a command or a path is never written cut, a
@@ -899,6 +907,14 @@ test_menus_SOURCES = tests/test_menus.c we_menus.c we_bindings.c
 test_menus_CFLAGS = $(AM_CFLAGS)
 test_menus_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_MENU_TABLE_ONLY
 
+# The palette's commands (we_commands.c): every menu item is a command, the
+# key shown beside one is the key table's, and the search ranks a whole word
+# before scattered letters.  The menu table is built without the editor's
+# functions, as test_menus does.
+test_commands_SOURCES = tests/test_commands.c we_commands.c we_menus.c we_bindings.c we_fmt.c we_number.c WeString.c
+test_commands_CFLAGS = $(AM_CFLAGS)
+test_commands_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_MENU_TABLE_ONLY
+
 # The children's owner: we_child.c with the fd loop only (the status line is a
 # hook, stubbed).  Real children: twenty ending at once each report their own
 # status, one that ignores SIGTERM is killed after the grace, the end returns
@@ -1169,7 +1185,7 @@ test_lsp_rust_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 TESTS = tests/check-build-config.sh tests/check-window-kind.sh test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv \
   test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests \
   test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease \
-  test_brkmatch test_shtok test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
+  test_brkmatch test_shtok test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
 
 # One owner of input and of waiting: tests/check-one-owner.sh reads the
 # undefined symbols of the editor's own objects (the list below) with $(NM)
@@ -1260,6 +1276,11 @@ TESTS += tests/check-question-typeahead.sh
 # file names those system calls, when the architecture check does not come
 # before the table, or when the helper forks before it restricts itself.
 TESTS += tests/check-contain-lock.sh
+
+# The command line of xwpe-contain (we_contain_face.c) reads words and asks the
+# owner: tests/check-contain-face.sh fails when it builds a sandbox, sets a
+# limit or starts a child itself, or when the helper's own forms reach it.
+TESTS += tests/check-contain-face.sh
 
 # One table of floor holds per step, one judge, the enforcer in the helper
 # (we_contain_proto.h).  tests/check-contain-floor.sh fails when the editor
@@ -1875,6 +1896,11 @@ test_ai_contain_SOURCES = tests/test_ai_contain.c we_contain.c we_treedrop.c we_
 test_ai_contain_CFLAGS = $(TEST_CFLAGS)
 test_ai_contain_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_ai_contain_LDADD = $(UTIL_LIBS)
+# The command line of xwpe-contain (we_contain_face.c): read strictly, nothing started.
+test_ai_contain_face_SOURCES = tests/test_ai_contain_face.c we_contain_face.c we_contain_face_hooks.c we_contain.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c
+test_ai_contain_face_CFLAGS = $(TEST_CFLAGS)
+test_ai_contain_face_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
+test_ai_contain_face_LDADD = $(UTIL_LIBS)
 # The records of an editor that ends without its end (we_journal.c): the head
 # and the owner line, the write that is whole or absent, the strict read, who
 # is still running, and the replay of each kind, on real files the test makes.
@@ -2018,6 +2044,8 @@ EXTRA_DIST = \
   tests/check-contain-sites.sh \
   tests/check-contain-words.sh \
   tests/check-contain-lock.sh \
+  tests/check-contain-face.sh \
+  tests/test_ai_contain_face.py \
   tests/check-contain-floor.sh \
   tests/contain_lock_probe.py \
   tests/contain_floor_probe.py \
@@ -2039,6 +2067,8 @@ EXTRA_DIST = \
   tests/test_ai_loop.c \
   tests/test_ai_live.c \
   tests/test_ai_waiting_notice.py \
+  tests/test_ai_stall_keys.py \
+  tests/test_ai_host_quiet.py \
   tests/check-ai-liveness.sh \
   tests/test_ai_shell_quote.c \
   tests/test_ai_tool_line.py \
@@ -2256,6 +2286,7 @@ EXTRA_DIST = \
   tests/inner_job_cut.py \
   tests/test_job_cut.py \
   tests/harness/job_cut.py \
+  tests/harness/evidence_overlay_depth.py \
   tests/harness/skew.py \
   tests/program_gate.py \
   tests/test-waits.allow \
@@ -2269,6 +2300,8 @@ EXTRA_DIST = \
   tests/path-lengths-pyte.sh \
   tests/path-length-sentinels.txt \
   tests/test_menus.c \
+  tests/test_commands.c \
+  tests/test_palette.py \
   tests/test_menu_golden.py \
   tests/test_menu_refusals.py \
   tests/test_menu_record.py \
@@ -2902,6 +2935,7 @@ EXTRA_DIST = \
   tests/wayland/test_ai_approval_in_view.py \
   tests/wayland/test_ai_capture_keys.py \
   tests/wayland/test_ai_capture_wait.py \
+  tests/wayland/test_ai_stall_keys.py \
   tests/wayland/test_ai_contain_apply_unsaved.py \
   tests/wayland/test_ai_contain_box_view.py \
   tests/wayland/test_ai_contain_d185_commit_fixes.py \
@@ -2942,6 +2976,7 @@ EXTRA_DIST = \
   tests/wayland/test_lsp_positions.py \
   tests/wayland/test_menu_debug.py \
   tests/wayland/test_modern_keys.py \
+  tests/wayland/test_palette.py \
   tests/wayland/test_mouse_scroll.py \
   tests/wayland/test_option_reader.py \
   tests/wayland/test_path_cuts.py \
@@ -2982,6 +3017,7 @@ EXTRA_DIST = \
   tests/x11/test_ai_approval_in_view.py \
   tests/x11/test_ai_capture_keys.py \
   tests/x11/test_ai_capture_wait.py \
+  tests/x11/test_ai_stall_keys.py \
   tests/x11/test_ai_contain_apply_unsaved.py \
   tests/x11/test_ai_contain_box_view.py \
   tests/x11/test_ai_contain_d185_commit_fixes.py \
@@ -3029,6 +3065,7 @@ EXTRA_DIST = \
   tests/x11/test_lsp_positions.py \
   tests/x11/test_menu_nav.py \
   tests/x11/test_modern_keys.py \
+  tests/x11/test_palette.py \
   tests/x11/test_mouse_menu.py \
   tests/x11/test_mouse_scroll.py \
   tests/x11/test_option_reader.py \

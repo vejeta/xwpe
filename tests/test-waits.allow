@@ -43,8 +43,8 @@
 #       a call with a timeout, a driver call whose default drains).  The owner
 #       runs the loop; the row states the event and its seconds.  An act loop
 #       (a key on every path of a turn) is not counted.  The two files kept in
-#       WL_KEEPS are checked, not counted: oracle.py is listed for the two
-#       loops whose end does not yet come through gui_owner.scaled.  The WL
+#       WL_KEEPS are checked, not counted: oracle.py holds three
+#       loops whose ends come through gui_owner.scaled.  The WL
 #       counts are the block after WU's, and go to 0 with the passes of
 #       DESIGN-wait-owner-deadlines.
 # A count may only fall; a count above the measurement fails as stale.  The
@@ -179,7 +179,7 @@ tests/test_opt_dialog_place.py WD=1
 tests/test_other_child_signals.py WS=2
 tests/test_overwrite_question.py WS=17
 tests/test_popup_close_button.py WS=5
-tests/test_position_writers.py WS=4
+tests/test_position_writers.py WS=1
 tests/test_private_modes.py WE=1 WS=4
 tests/test_program_name.py WS=7
 tests/test_project_persist.py WS=3
@@ -457,7 +457,6 @@ tests/x11/test_debugger_ends.py WU=1
 tests/x11/test_display_lost.py WU=1
 tests/x11/test_font_query.py WU=1
 # Rule WL, measured on the tree: 174 loops in 125 files.
-tests/edit_model/oracle.py WL=2
 tests/frames_compare.py WL=1
 tests/live_ai.py WL=1
 tests/test_ai_agent_answer.py WL=1
@@ -532,7 +531,6 @@ tests/test_menu_run.py WL=1
 tests/test_modern_keys.py WL=1
 tests/test_mouse_tracking.py WL=1
 tests/test_other_child_signals.py WL=1
-tests/test_position_writers.py WL=1
 tests/test_private_modes.py WL=2
 tests/test_program_name.py WL=1
 tests/test_project_persist.py WL=1

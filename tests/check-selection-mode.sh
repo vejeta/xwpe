@@ -25,7 +25,8 @@
 #     options.h, we_edit.c and we_opt.c and nowhere else.
 #  4. The final line break has one writer: write_source_fill in we_write.c gives
 #     e_eol_write write_keeps_file_ending, and every other caller outside
-#     the line-ending owner passes 0.
+#     the line-ending owner passes 0.  (we_contain_face_hooks.c answers the
+#     write owner's call for xwpe-contain, which has no buffer: it writes none.)
 #  5. The block Ctrl-K B leaves open has one owner: only we_buffer.c sets or
 #     clears the window's block_open (e_buffer_block_open and every write of
 #     a block end), apart from the zero a new window starts with in we_edit.c.
@@ -84,6 +85,7 @@ scan() {
             out ~ /ED_BLOCK_SELECTION/)
           print "3|" base ":" NR "|" out
         if (base != "we_lineend.c" && base != "we_lineend.h" && base != "we_write.c" &&
+            base != "we_contain_face_hooks.c" &&
             out ~ /e_eol_write[ \t]*\(/ && out !~ /,[ \t]*0[ \t]*\)/)
           print "4|" base ":" NR "|" out
         if (base != "we_buffer.c" &&

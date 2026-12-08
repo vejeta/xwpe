@@ -1077,7 +1077,7 @@ FILLS=$(echo fk_u_locate fk_u_cursor fk_u_putchar u_bioskey e_frb_u_menue \
   fk_u_drag_next fk_u_hold_wait e_u_refresh e_u_getch e_u_sys_ini e_u_sys_end \
   WpeMouseChangeShape WpeMouseRestoreShape e_u_d_switch_out \
   e_u_switch_screen e_u_deb_out e_u_system e_u_key_take e_u_type_ahead_drop e_u_type_ahead_settle e_u_typed_take WpeDisplayEnd \
-  e_clip_os_set e_u_focus_editor e_u_raise_editor e_u_palette_rgb \
+  e_clip_os_set e_u_focus_editor e_u_raise_editor e_u_palette_rgb e_u_key_facts \
   e_u_serve_display e_u_repaint_resized e_clip_os_get WpeDisplayReleaseFromHandler)
 # "kind  slot  reason"
 cat > "$WORK/fillexcept" <<'EOF'

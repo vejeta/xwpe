@@ -10,8 +10,8 @@ shows here.
 
 The second group runs the keys on text: Ctrl-S saves, Ctrl-Z and Ctrl-Y undo
 and redo, Ctrl-A, Ctrl-L, Ctrl-D and Esc select and drop a selection, and
-the keys the Modern style gives up (Ctrl-P, Ctrl-K Ctrl-X) do what the
-Borland style's did only in the Borland style.
+the keys the Modern style gives up (Ctrl-P is quick open there, Ctrl-K Ctrl-X
+is a chord) do what the Borland style's did only in the Borland style.
 """
 import os
 import re
@@ -225,11 +225,18 @@ def test_ctrl_k_then_a_control_letter_is_a_chord_in_modern_and_a_letter_in_borla
 
 
 # @scenario SC-modern-keymap-09
-def test_ctrl_p_moves_up_in_borland_and_is_free_in_modern(tmp_path):
+def test_ctrl_p_moves_up_in_borland_and_opens_quick_open_in_modern(tmp_path):
+    """Modern gives Ctrl-P to quick open: it moves nothing, and Esc leaves
+    the cursor where it was."""
     assert _edit(tmp_path, "a\nb\n", [DOWN, CTRL_P, "X"], extra=BORLAND) == "Xa\nb\n"
     other = tmp_path / "modern"
     other.mkdir()
-    assert _edit(other, "a\nb\n", [DOWN, CTRL_P, "X"], extra=MODERN) == "a\nXb\n"
+    with WpeSession(str(other), "a\nb\n", filename="t.txt", env_extra=MODERN) as w:
+        w.key(DOWN, CTRL_P, delay=0.5)
+        assert any("Quick open" in row for row in w.display(drain=0)), "\n".join(w.display())
+        w.key("\x1b", "X", delay=0.4)
+        w.save()
+        assert w.text() == "a\nXb\n"
 
 
 # @scenario SC-modern-keymap-09

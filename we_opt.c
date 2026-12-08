@@ -1927,6 +1927,10 @@ int WpeReadProgramming(ECNT *cn, char *section, char *option, char *value)
   e_ai_answer_timeout = wpe_ai_answer_timeout_from_text(value);
  } else if (WpeStrccmp("AIStallLimit", option) == 0) {
   e_ai_stall_limit = wpe_ai_stall_limit_from_text(value);
+ } else if (WpeStrccmp("AIStallNotice", option) == 0) {
+  e_ai_stall_notice = wpe_ai_stall_notice_from_text(value);
+ } else if (WpeStrccmp("AIStallPolicy", option) == 0) {
+  e_ai_stall_policy = wpe_ai_stall_policy_from_name(value);
  } else if (WpeStrccmp("AIAgentMaxSteps", option) == 0) {
   e_ai_agent_max_steps = wpe_ai_agent_max_steps_from_text(value);
  } else if (WpeStrccmp("AIThink", option) == 0) {
@@ -2008,6 +2012,14 @@ int WpeWriteProgramming(ECNT *cn, char *section, FILE *opt_file)
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_LIMIT) != WPE_AI_STALL_DEFAULT)
   fprintf(opt_file, "AIStallLimit : %d\n",
           wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_LIMIT));
+ /* The silence that makes the editor tell the user, and what it does when
+    nobody answers: written only when set. */
+ if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_NOTICE) != WPE_AI_STALL_NOTICE_DEFAULT)
+  fprintf(opt_file, "AIStallNotice : %d\n",
+          wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_NOTICE));
+ if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_POLICY) != WPE_AI_LIVE_POLICY_ASK)
+  fprintf(opt_file, "AIStallPolicy : %s\n",
+          wpe_ai_stall_policy_name(wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_POLICY)));
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_AGENT_MAX_STEPS) != WPE_AI_STEPS_DEFAULT)
   fprintf(opt_file, "AIAgentMaxSteps : %d\n",
           wpe_ai_cfg_int_to_save(WPE_AI_CFG_AGENT_MAX_STEPS));

@@ -35,15 +35,24 @@ SIZES = list(range(120, 720, 30))
 WORD = 40
 
 
+def _fill_letter(size):
+    """The letter the words of the command of this size are made of: one
+    letter per size, so the commands differ from their first word on.  The run
+    ends as a loop when it asks the same command again (the editor compares
+    the first 300 characters), and the sizes must not look like one."""
+    return chr(ord("a") + SIZES.index(size) % 26)
+
+
 def _command(size):
     """A command of exactly `size` bytes whose words are so long that the pane
     holds one to a row: the rows it needs grow with its size at about one row
     per 41 bytes, so a short command already fills the pane."""
     rest = size - len(HEAD) - len(TAIL)
     words = ""
+    letter = _fill_letter(size)
     while rest >= 2:
         n = min(WORD, rest - 1)
-        words += " " + "a" * n
+        words += " " + letter * n
         rest -= n + 1
     return HEAD + words + (" " * rest) + TAIL
 

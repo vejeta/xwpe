@@ -442,7 +442,19 @@ def wait_screen(session, needle, tmo=12):
 TURN_S = 0.4
 
 
-def _rest_of_turn(session, started):
+def _checked_turn(turn_s):
+    """@turn_s when it is a grain a wait may look at, else a ValueError.
+
+    A wait may look more often than TURN_S, never less often (a coarser look
+    is a weaker assertion), and never faster than the owner's poll (a row
+    must not spin on its own look hundreds of times a second)."""
+    if not gui_owner.DEFAULT_POLL_S <= turn_s <= TURN_S:
+        raise ValueError("turn_s %r must be between %s and %s seconds"
+                         % (turn_s, gui_owner.DEFAULT_POLL_S, TURN_S))
+    return turn_s
+
+
+def _rest_of_turn(session, started, turn_s=TURN_S):
     """Let what is left of a turn go by when the session's terminal can be
     read no more.
 
@@ -454,30 +466,61 @@ def _rest_of_turn(session, started):
     (a stand-in that only keeps a clock) has no such end."""
     if not getattr(session, "master_closed", False):
         return
-    left = TURN_S - (time.time() - started)
+    left = turn_s - (time.time() - started)
     if left > 0:
         time.sleep(left)
 
 
-def wait_until(session, ready, tmo=12, what="the awaited state"):
-    """Drain the editor, one turn of 0.4 s at a time, until ``ready()`` is
-    true; False when ``tmo`` seconds (stretched by the wait scale) run out.
+def wait_until(session, ready, tmo=12, what="the awaited state",
+               turn_s=TURN_S):
+    """Drain the editor, one turn at a time (0.4 s unless @turn_s is
+    smaller), until ``ready()`` is true; False when ``tmo`` seconds
+    (stretched by the wait scale) run out.
 
     For a row that waits for something other than a needle on the screen: the
     pane's words across wrapped rows, a line of the trace, a file on disk.
     The row writes only what "ready" means; how long it waits is decided
-    here, with wait_screen's."""
+    here, with wait_screen's.
+
+    ``ready`` may type to answer what it finds (a permission box, the next
+    chunk of a paste) and then report whether the wait is over; the wait's
+    deadline bounds the whole.  A row that must see a state shorter than 0.4 s
+    passes a smaller @turn_s (never below the owner's poll, never above
+    TURN_S, else a ValueError): the grain is never stretched by the scale."""
+    turn_s = _checked_turn(turn_s)
     end = wait_deadline(tmo)
     gui_owner.ROW_CLOCK.note_wait(what)
     while time.time() < end:
         gui_owner.ROW_CLOCK.check()
         started = time.time()
-        session._read_for(TURN_S, SETTLE_S * WAIT_SCALE)
+        session._read_for(turn_s, SETTLE_S * WAIT_SCALE)
         gui_owner.read_waited_sources()
         if ready():
             return True
-        _rest_of_turn(session, started)
+        _rest_of_turn(session, started, turn_s)
     return False
+
+
+def watch_for(session, seconds, look, turn_s=TURN_S):
+    """Read the editor for @seconds (stretched by the wait scale) and call
+    ``look()`` after each turn; returns nothing.
+
+    For a window that samples: a row that checks an invariant on every frame
+    for a while (the editor never shows the broken state, never
+    draws over a box).  It is not a wait for an event: it always runs the
+    whole window, so a row that waits for something uses wait_until.  The
+    turn is as wait_until's (@turn_s, 0.4 s at most), and the row's own
+    budget is checked on every turn."""
+    turn_s = _checked_turn(turn_s)
+    end = wait_deadline(seconds)
+    gui_owner.ROW_CLOCK.note_wait("a window of %s s to watch" % seconds)
+    while time.time() < end:
+        gui_owner.ROW_CLOCK.check()
+        started = time.time()
+        session._read_for(turn_s, SETTLE_S * WAIT_SCALE)
+        gui_owner.read_waited_sources()
+        look()
+        _rest_of_turn(session, started, turn_s)
 
 
 def wait_trace(session, path, needle, tmo=12, count=1):

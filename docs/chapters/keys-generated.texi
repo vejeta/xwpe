@@ -23,6 +23,8 @@ cell with no key means the style binds none.
 @item Size/Move @tab Move or resize the window with the cursor keys @tab @kbd{Alt-F2}, @kbd{Ctrl-F5} @tab @kbd{Alt-F2} @tab
 @item File manager @tab Open the file manager @tab @kbd{F3}, @kbd{Sun Open} @tab @kbd{Ctrl-O}, @kbd{Sun Open} @tab
 @item Close window @tab Close the window @tab @kbd{Ctrl-W} @tab @kbd{Ctrl-W}, @kbd{Ctrl-F4} @tab
+@item Quick open @tab Open a file of the folder by typing part of its name @tab @tab @kbd{Ctrl-P}, @kbd{Ctrl-E} @tab
+@item Command palette @tab Search every command by name and run it @tab @tab @kbd{Ctrl-Shift-P} @tab Ctrl-P, then >
 @item Cascade @tab Stack the windows @tab @tab @kbd{Sun Front} @tab
 @item Next window @tab Bring the next window to the front @tab @kbd{F6}, @kbd{Alt-N} @tab @kbd{F6}, @kbd{Alt-N}, @kbd{Ctrl-Tab} @tab F6 or Alt-N
 @item Quit @tab Leave the editor @tab @kbd{Alt-X}, @kbd{Sun Stop} @tab @kbd{Sun Stop}, @kbd{Ctrl-Q}, @kbd{Alt-X}, @kbd{Alt-F4} @tab Ctrl-Q; the window manager keeps Alt-F4
@@ -225,6 +227,8 @@ These keys work in wpe and xwpe, the programming modes, and not in we.
 @item Read folders @tab Withdraw a folder the assistant may read @tab @kbd{Alt-G R} @tab @kbd{Alt-G R} @tab
 @item Clear conversation @tab Start a new conversation @tab @kbd{Alt-G N} @tab @kbd{Alt-G N} @tab
 @item AI settings @tab Open the assistant's settings @tab @kbd{Alt-G S} @tab @kbd{Alt-G S} @tab
+@item Keep waiting @tab While the assistant's notice stands, wait on for the model @tab @kbd{Alt-G W} @tab @kbd{Alt-G W} @tab
+@item Retry with less context @tab While the assistant's notice stands, send the turn again folded shorter @tab @kbd{Alt-G L} @tab @kbd{Alt-G L} @tab
 @end multitable
 
 @subsection Watches window
@@ -321,6 +325,7 @@ send is docs/chapters/keys-delivery.txt in the source.
 @item @kbd{F1} @tab always @tab yes @tab no @tab yes @tab yes @tab yes @tab yes @tab yes
 @item @kbd{F10} @tab always @tab yes @tab no @tab yes @tab yes @tab yes @tab yes @tab yes
 @item @kbd{Ctrl-`} @tab protocol @tab yes @tab no @tab yes @tab yes @tab yes @tab no @tab no
+@item @kbd{Ctrl-Shift-P} @tab protocol @tab yes @tab no @tab no @tab yes @tab yes @tab no @tab no
 @item @kbd{Ctrl-Tab} @tab protocol @tab yes @tab no @tab no @tab no @tab yes @tab no @tab no
 @item @kbd{Alt-F4} @tab always @tab no @tab no @tab no @tab no @tab yes @tab yes @tab no
 @item @kbd{Ctrl-Shift-B} @tab protocol @tab yes @tab no @tab no @tab yes @tab yes @tab no @tab no

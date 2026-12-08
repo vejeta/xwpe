@@ -3321,7 +3321,7 @@ static int ai_chat_end_cut_reply(ai_chat_session *s)
  return 1;
 }
 
-static void ai_live_learn_turn(const char *model, const wpe_ai_usage *u);   /* with the wait's glue, below */
+static void ai_live_learn_turn(const wpe_ai_stream *st, const wpe_ai_usage *u);   /* with the wait's glue, below */
 
 /**
  * ai_chat_note_turn - Trace what the server said about a chat turn, and check
@@ -3337,7 +3337,7 @@ static void ai_chat_note_turn(ai_chat_session *s)
  long in = -1, out = -1;
  const char *reason = "unknown";
  wpe_ai_stream_usage(s->st, &u);
- ai_live_learn_turn(wpe_ai_stream_model(s->st), &u);
+ ai_live_learn_turn(s->st, &u);
  if (u.have) {
   in = u.in;
   out = u.out;
@@ -9298,6 +9298,10 @@ struct ai_async_op {
                                AIMaxOutputTokens                                */
  int      cut_turn, cut_run; /* times the turn in flight, and the run, asked again
                                after a cut reply                                */
+ int      stall_retries;    /* times the run sent a held turn again with less
+                               context (Alt-G L or AIStallPolicy), at most
+                               WPE_AI_STALL_RETRIES_RUN; its own count, a cut
+                               retry never spends it                            */
  /* The in-run window budget (ai_budget_*): what was composed at launch is
     never folded, and what folds away is kept as a ledger right after it. */
  int      anchor_n;         /* messages composed at launch: never folded          */
@@ -9475,13 +9479,18 @@ static void ai_op_feed_gauge(ai_async_op *op)
 /* ----- what the wait says: the glue of the owner we_ai_live.c ------------ */
 
 static void ai_spin_end(ai_spin *sp, ECNT *cn);   /* with the task's end, below */
+static int  ai_menu_style(void);                  /* with the menu, below */
+static const char *ai_live_key_label(int action, char *buf, size_t n);   /* with the choices of the wait, below */
+static int  ai_live_retry_state(ai_async_op *op); /* with the retry, below */
+static int  ai_live_apply_policy(ai_async_op *op, wpe_ai_stream *st, const wpe_ai_live_in *in);
 
 /* Room for host:port in the words, and for the line that says a server is gone. */
 #define AI_LIVE_PEER_MAX 160
 #define AI_LIVE_WHY_MAX  320
-/* Milliseconds in a second, and nanoseconds in a millisecond, for the wait's figures. */
+/* Room for a key as the table spells it ("Alt-G W"). */
+#define AI_KEY_LABEL_MAX 24
+/* Milliseconds in a second, for the wait's figures. */
 #define AI_LIVE_MS_PER_S  1000L
-#define AI_LIVE_NS_PER_MS 1000000L
 /* The expected time is held to this share of AIAnswerTimeout: 1 / AI_LIVE_HALF. */
 #define AI_LIVE_HALF      2
 
@@ -9540,17 +9549,24 @@ static void ai_live_probe_done(const wpe_ai_live_verdict *v, void *ud)
 
 /**
  * ai_live_learn_turn - Teach the wait how fast this model reads a prompt.
- * @model: the model the finished turn used; @u: what its server reported.
+ * @st: the finished turn's stream; @u: what its server reported.
  *
  * From the second turn on, the waiting line says how long a prompt of this
  * size usually takes, so a long wait that is normal is not called late.
- * A server that reports no prompt time teaches nothing.
+ * The speed is taught in the same measure the expectation is made in: the
+ * estimated size of the whole request over the time the server took to read
+ * it.  A server that keeps the start of the conversation cached reads only the
+ * new part, so a count of evaluated tokens would teach a speed that the whole
+ * request is then divided by, and a warm turn would be expected to take too
+ * long.  A server that reports no prompt time teaches nothing.
  */
-static void ai_live_learn_turn(const char *model, const wpe_ai_usage *u)
+static void ai_live_learn_turn(const wpe_ai_stream *st, const wpe_ai_usage *u)
 {
- if (!u->have || u->in <= 0)
+ long tokens;
+ if (!u->have || u->prompt_ms <= 0)
   return;
- wpe_ai_live_learn(model, u->in, u->prompt_ns / AI_LIVE_NS_PER_MS, u->load_ns / AI_LIVE_NS_PER_MS);
+ tokens = wpe_ai_tokens_for_bytes((size_t)wpe_ai_stream_request_bytes(st));
+ wpe_ai_live_learn(wpe_ai_stream_model(st), tokens, u->prompt_ms, u->load_ms);
 }
 
 /**
@@ -9594,14 +9610,15 @@ static void ai_live_follow(ai_async_op *op, const wpe_ai_stream *st)
 static void ai_live_read_stream(const wpe_ai_stream *st, wpe_ai_live_in *in)
 {
  long tokens = wpe_ai_tokens_for_bytes((size_t)wpe_ai_stream_request_bytes(st));
+ long long half_limit_ms = (long long)e_ai_answer_timeout * AI_LIVE_MS_PER_S / AI_LIVE_HALF;   /* 64 bits: a 32-bit long wraps for a large AIAnswerTimeout */
  memset(in, 0, sizeof *in);
  in->now_ms = wpe_http_now_ms();
  in->phase = wpe_ai_stream_phase(st);
  in->silence_ms = wpe_ai_stream_silence_ms(st, in->now_ms);
  in->notice_key_s = wpe_ai_stall_notice_seconds();
  in->expected_ms = wpe_ai_live_expected_ms(wpe_ai_stream_model(st), tokens);
- if (in->expected_ms > e_ai_answer_timeout * AI_LIVE_MS_PER_S / AI_LIVE_HALF)
-  in->expected_ms = e_ai_answer_timeout * AI_LIVE_MS_PER_S / AI_LIVE_HALF;   /* a notice after the end is no notice */
+ if (in->expected_ms > half_limit_ms)
+  in->expected_ms = (long)half_limit_ms;   /* a notice after the end is no notice */
  in->can_ask = wpe_ai_live_can_probe(st);
  if (in->phase == WPE_AI_LIVE_PHASE_PROCESS && !wpe_ai_stream_child_alive(st))
   in->phase = WPE_AI_LIVE_PHASE_NONE;
@@ -9612,7 +9629,7 @@ static void ai_live_read_stream(const wpe_ai_stream *st, wpe_ai_live_in *in)
  * @op: the task; @st: its stream; @in: this heartbeat's facts.
  * @peer: room for host:port; @v: the view.
  */
-static void ai_live_view(const ai_async_op *op, const wpe_ai_stream *st, const wpe_ai_live_in *in,
+static void ai_live_view(ai_async_op *op, const wpe_ai_stream *st, const wpe_ai_live_in *in,
                          char *peer, size_t peer_n, wpe_ai_live_view *v)
 {
  memset(v, 0, sizeof *v);
@@ -9629,6 +9646,22 @@ static void ai_live_view(const ai_async_op *op, const wpe_ai_stream *st, const w
  v->is_test = wpe_ai_stream_is_test(st);
  v->is_process = in->phase == WPE_AI_LIVE_PHASE_PROCESS;
  v->noticed = op->live.noticed;
+}
+
+/**
+ * ai_live_name_keys - Name the keys the notice offers, as the key table binds them.
+ * @op: the task; @v: the view of the notice row; @keep, @retry: room for the
+ * two labels, @n bytes each.
+ *
+ * Keep waiting is always on offer while the notice stands; Retry with less
+ * context only when the run can be sent again shorter, so the row never
+ * names a key that would do nothing.
+ */
+static void ai_live_name_keys(ai_async_op *op, wpe_ai_live_view *v, char *keep, char *retry, size_t n)
+{
+ v->keep_key = ai_live_key_label(WPE_ACT_AI_KEEP_WAITING, keep, n);
+ if (ai_live_retry_state(op) == WPE_AI_LIVE_RETRY_NOW)
+  v->retry_key = ai_live_key_label(WPE_ACT_AI_RETRY_SHORTER, retry, n);
 }
 
 /**
@@ -9659,8 +9692,10 @@ static void ai_live_spin_again(ai_async_op *op)
 static void ai_live_write_notice(ai_async_op *op, wpe_ai_stream *st, const wpe_ai_live_in *in)
 {
  char peer[AI_LIVE_PEER_MAX], text[WPE_AI_LIVE_LINE_MAX], row[WPE_AI_LIVE_LINE_MAX + sizeof AI_ATTN_MARK];
+ char keep[AI_KEY_LABEL_MAX], retry[AI_KEY_LABEL_MAX];
  wpe_ai_live_view v;
  ai_live_view(op, st, in, peer, sizeof peer, &v);
+ ai_live_name_keys(op, &v, keep, retry, sizeof keep);
  wpe_ai_live_notice_text(&v, text, sizeof text);
  WPE_FMT_SHOWN(row, "%s%s", AI_ATTN_MARK, text);
  if (op->spin.open && e_window_is_open(op->cn, op->f)) {
@@ -9724,8 +9759,11 @@ static void ai_live_tick(ai_async_op *op)
   ai_live_end_if_gone(op, st);
   return;
  }
- if (act & WPE_AI_LIVE_DO_NOTICE)
+ if (act & WPE_AI_LIVE_DO_NOTICE) {
   ai_live_write_notice(op, st, &in);
+  if (ai_live_apply_policy(op, st, &in))
+   return;                       /* the policy sent the turn again or ended the run: the stream is not this one */
+ }
  ai_live_view(op, st, &in, peer, sizeof peer, &v);
  wpe_ai_live_wait_words(&v, op->spin.words, sizeof op->spin.words);
 }
@@ -9808,7 +9846,7 @@ static long ai_now_ms(void)
 static void ai_op_capture_usage(ai_async_op *op)
 {
  wpe_ai_stream_usage(op->st, &op->usage);
- ai_live_learn_turn(wpe_ai_stream_model(op->st), &op->usage);
+ ai_live_learn_turn(op->st, &op->usage);
 }
 
 /**
@@ -11335,6 +11373,38 @@ static size_t *ai_budget_exchange_sizes(const ai_async_op *op, const int *start,
 }
 
 /**
+ * ai_budget_plan_fold - How many of the oldest exchanges a fold down to @limit would take.
+ * @op: the task; @limit: the bytes the conversation must come down to;
+ * @start_out: where to put the exchanges' starts (malloc'd, the caller frees), or NULL;
+ * @lead_out: set to the index of the first exchange; @bound_out: set to the
+ * room the ledger may take.
+ *
+ * Changes nothing, so a caller can ask whether a fold would free anything
+ * before it commits to one (Alt-G L offers a retry only when it would).
+ * Return: the exchanges to fold, 0 when none can be.
+ */
+static int ai_budget_plan_fold(const ai_async_op *op, size_t limit, int **start_out, int *lead_out,
+                               size_t *bound_out)
+{
+ size_t *sizes, other, bound = wpe_ai_ledger_bound(limit), held = 0;
+ int *start, nx = 0, lead = 0, drop = 0;
+ if (op->ledger_at >= 0)
+  held = strlen(op->ml.content[op->ledger_at]);
+ start = ai_budget_exchanges(op, &nx, &lead);
+ sizes = start ? ai_budget_exchange_sizes(op, start, nx, lead, &other) : NULL;
+ if (sizes)
+  drop = wpe_ai_fold_plan(sizes, nx, other, limit, bound > held ? bound - held : 0);
+ free(sizes);
+ if (start_out)
+  *start_out = start;
+ else
+  free(start);
+ *lead_out = lead;
+ *bound_out = bound;
+ return drop;
+}
+
+/**
  * ai_budget_fold - Fold the oldest exchanges into the ledger.
  * @op: the task; @limit: the bytes the conversation must come down to.
  *
@@ -11346,14 +11416,9 @@ static size_t *ai_budget_exchange_sizes(const ai_async_op *op, const int *start,
  */
 static void ai_budget_fold(ai_async_op *op, size_t limit)
 {
- size_t *sizes, other, before = ai_ml_bytes(&op->ml), bound = wpe_ai_ledger_bound(limit), held = 0;
- int *start, nx, lead, drop, k;
- if (op->ledger_at >= 0)
-  held = strlen(op->ml.content[op->ledger_at]);
- start = ai_budget_exchanges(op, &nx, &lead);
- sizes = start ? ai_budget_exchange_sizes(op, start, nx, lead, &other) : NULL;
- drop = sizes ? wpe_ai_fold_plan(sizes, nx, other, limit, bound > held ? bound - held : 0) : 0;
- free(sizes);
+ size_t before = ai_ml_bytes(&op->ml), bound;
+ int *start, lead, drop, k;
+ drop = ai_budget_plan_fold(op, limit, &start, &lead, &bound);
  if (drop > 0) {
   for (k = 0; k < drop; k++)
    if (wpe_ai_ledger_add(&op->ledger, op->ml.content[start[k]],
@@ -11513,6 +11578,256 @@ static void ai_conv_next_turn(ai_async_op *op)
  free(op->err_msg);
  op->err_msg = NULL;
  ai_stream_watch(op->fd, op->st, ai_conv_fd_cb, op);
+}
+
+/* ----- the choices of a long wait: keep waiting, retry shorter, the policy -- */
+
+/* Room for the line that says a turn is sent again shorter, and for a size ("27k"). */
+#define AI_STALL_LINE_MAX 200
+#define AI_STALL_SIZE_MAX 16
+
+/**
+ * ai_live_key_label - The key of an assistant action as the key table spells it.
+ * @action: WPE_ACT_AI_*; @buf, @n: room for the label.
+ *
+ * The prefix and the letter both come from the table, so a rebinding changes
+ * what the notice tells the user to press.
+ * Return: @buf, or NULL when the table names no key for the action.
+ */
+static const char *ai_live_key_label(int action, char *buf, size_t n)
+{
+ const char *prefix = wpe_binding_key_name(WPE_ACT_AI_PREFIX, ai_menu_style());
+ int letter = wpe_binding_first_code((WpeAction)action, ai_menu_style(), WPE_CTX_PREFIX_AI);
+ if (!prefix || letter <= 0)
+  return NULL;
+ wpe_fmt_shown(buf, n, "%s %c", prefix, letter);
+ return buf;
+}
+
+/**
+ * ai_live_kind_can_fold - Does this kind of task build a conversation the editor can fold?
+ * @op: the task.
+ *
+ * The agent and the multi-file plan do; chat, Edit and Complete send one
+ * request that is not the editor's to shorten.
+ */
+static int ai_live_kind_can_fold(const ai_async_op *op)
+{
+ if (!op->kind)
+  return 0;
+ return !strcmp(op->kind, AI_KIND_AGENT) || !strcmp(op->kind, AI_KIND_PLAN);
+}
+
+/**
+ * ai_live_fold_would_shrink - Would folding one more step make the request smaller?
+ * @op: the task.
+ *
+ * Asks the fold's own plan (the newest exchange and the launch messages are
+ * never folded), so Alt-G L is offered only when it can do something.
+ */
+static int ai_live_fold_would_shrink(const ai_async_op *op)
+{
+ size_t bound, bytes = ai_ml_bytes(&op->ml);
+ int lead;
+ if (bytes == 0)
+  return 0;
+ return ai_budget_plan_fold(op, bytes - 1, NULL, &lead, &bound) > 0;
+}
+
+/**
+ * ai_live_retry_state - Is a retry with less context open to this task, and why not?
+ * @op: the task.
+ *
+ * Return: WPE_AI_LIVE_RETRY_*: never (chat, Edit, a command-line backend),
+ * spent (the run used every retry it may), later (nothing in flight, a box
+ * is open, a stop is asked, or nothing is left to fold), or now.
+ */
+static int ai_live_retry_state(ai_async_op *op)
+{
+ if (!ai_live_kind_can_fold(op) || op->live.phase == WPE_AI_LIVE_PHASE_PROCESS)
+  return WPE_AI_LIVE_RETRY_NEVER;
+ if (op->stall_retries >= WPE_AI_STALL_RETRIES_RUN)
+  return WPE_AI_LIVE_RETRY_SPENT;
+ if (!ai_op_stream(op) || op->paused || op->stop_asked || !ai_live_fold_would_shrink(op))
+  return WPE_AI_LIVE_RETRY_LATER;
+ return WPE_AI_LIVE_RETRY_NOW;
+}
+
+#ifdef WPE_AI_AGENT_HOST
+static int  host_live_notice_stands(void);
+static void host_live_keep_waiting(void);
+#else
+#define host_live_notice_stands() 0
+#define host_live_keep_waiting() ((void)0)
+#endif
+
+/**
+ * ai_live_task_notice_stands - Does a notice stand for the running assistant task?
+ *
+ * The task's own wait (a model's server or a command-line backend), not the
+ * hosted engine's, which has its own clock.
+ */
+static int ai_live_task_notice_stands(void)
+{
+ return g_ai_op && wpe_ai_live_notice_stands(&g_ai_op->live);
+}
+
+/**
+ * ai_live_keep_offered - Does the Alt-G menu offer Keep waiting?
+ *
+ * While a notice stands for the running task, whatever its kind, or for a
+ * hosted engine's turn.
+ */
+static int ai_live_keep_offered(void)
+{
+ return ai_live_task_notice_stands() || host_live_notice_stands();
+}
+
+/**
+ * ai_live_retry_offered - Does the Alt-G menu offer Retry with less context?
+ *
+ * While a notice stands for a task whose turn can be sent again shorter.
+ */
+static int ai_live_retry_offered(void)
+{
+ return ai_live_task_notice_stands() && ai_live_retry_state(g_ai_op) == WPE_AI_LIVE_RETRY_NOW;
+}
+
+/**
+ * ai_live_keep_waiting - Put the notice away for one more notice time.
+ * @op: the task; @by: who chose, "key" or "policy" (for the trace).
+ */
+static void ai_live_keep_waiting(ai_async_op *op, const char *by)
+{
+ wpe_ai_live_keep_waiting(&op->live);
+ wpe_ai_trace("agent wait keep=%d by=%s", op->live.kept, by);
+}
+
+/**
+ * ai_live_retry_shorter - Send the held turn again with less context.
+ * @op: the multi-turn task whose stream is silent; @by: "key" or "policy".
+ *
+ * What the user gets: a turn that a slow server holds is given up and sent
+ * again with the oldest step folded into the ledger, so the model reads a
+ * shorter prompt.  The launch messages and the newest exchange stay as they
+ * were.  It is not a step of the run (the step limit counts tool calls) and
+ * not a cancel (the run goes on), and it has its own bound, so a server that
+ * stays slow ends the run instead of being asked for ever.
+ */
+static void ai_live_retry_shorter(ai_async_op *op, const char *by)
+{
+ char was[AI_STALL_SIZE_MAX], now[AI_STALL_SIZE_MAX], line[AI_STALL_LINE_MAX];
+ size_t before = ai_ml_bytes(&op->ml);
+ long est_before = wpe_ai_tokens_for_bytes(before), est_after;
+ op->stall_retries++;
+ ai_op_stream_close(op);
+ ai_live_forget(op);                  /* the notice described the stream just closed: no key of it is on offer now */
+ ai_spin_end(&op->spin, op->cn);
+ ai_budget_fold(op, before - 1);
+ est_after = wpe_ai_tokens_for_bytes(ai_ml_bytes(&op->ml));
+ wpe_ai_trace("agent stall retry=%d est_before=%ld est_after=%ld by=%s", op->stall_retries,
+              est_before, est_after, by);
+ if (e_window_is_open(op->cn, op->f)) {
+  wpe_ai_tokens_short((int)est_before, was, sizeof was);
+  wpe_ai_tokens_short((int)est_after, now, sizeof now);
+  WPE_FMT_SHOWN(line, "[agent] retrying with a shorter context (%s -> %s tokens)", was, now);
+  ai_pane(op->f, line, AI_ROLE_MACHINERY, 0);
+ }
+ ai_conv_next_turn(op);
+}
+
+/**
+ * ai_live_end_by_policy - End the request that AIStallPolicy gives up on.
+ * @op: the task; @st: its stream; @in: this heartbeat's facts.
+ *
+ * The stream ends through the path every failed stream takes, as a stall,
+ * with a line that names the key.
+ */
+static void ai_live_end_by_policy(ai_async_op *op, wpe_ai_stream *st, const wpe_ai_live_in *in,
+                                  int policy)
+{
+ char peer[AI_LIVE_PEER_MAX], why[AI_LIVE_WHY_MAX];
+ wpe_ai_stream_peer(st, peer, sizeof peer);
+ wpe_ai_live_policy_stop_text(policy, peer, in->silence_ms / AI_LIVE_MS_PER_S,
+                              op->stall_retries, why, sizeof why);
+ wpe_ai_stream_abandon_stalled(st, why);
+ wpe_fd_dispatch(wpe_ai_stream_fd(st));
+}
+
+/**
+ * ai_live_apply_policy - Do what AIStallPolicy says at a notice nobody answered.
+ * @op: the task; @st: its stream; @in: this heartbeat's facts.
+ *
+ * What the user gets: a run nobody watches (an unattended session, a test
+ * driver) is not left on a stalled server for ever and is not cut short
+ * while the server is only slow; the person at the keys keeps the choice
+ * when the policy is "ask".
+ * Return: 1 when the stream is no longer the one the tick holds (sent again
+ * or ended), 0 when the wait goes on.
+ */
+static int ai_live_apply_policy(ai_async_op *op, wpe_ai_stream *st, const wpe_ai_live_in *in)
+{
+ wpe_ai_live_policy_in p;
+ memset(&p, 0, sizeof p);
+ p.policy = e_ai_stall_policy;
+ p.phase = in->phase;
+ p.verdict = op->live.found.verdict;
+ p.retry = ai_live_retry_state(op);
+ p.silence_ms = in->silence_ms;
+ p.expected_ms = in->expected_ms;
+ switch (wpe_ai_live_policy_act(&p)) {
+ case WPE_AI_LIVE_ACT_KEEP:
+  ai_live_keep_waiting(op, "policy");
+  return 0;
+ case WPE_AI_LIVE_ACT_RETRY:
+  ai_live_retry_shorter(op, "policy");
+  return 1;
+ case WPE_AI_LIVE_ACT_END:
+  ai_live_end_by_policy(op, st, in, p.policy);
+  return 1;
+ default:
+  return 0;
+ }
+}
+
+/* What the bar says when a key of the notice is pressed after the notice is gone. */
+#define AI_NO_NOTICE_LINE " AI: nothing is waiting for a choice"
+
+/**
+ * e_ai_menu_keep_waiting - Alt-G W: keep waiting for the model.
+ * @f: the current window.
+ *
+ * The row is in the menu only while a notice stands.  Pressed, it puts the
+ * notice away for one more notice time; the request is not touched.
+ */
+static int e_ai_menu_keep_waiting(FENSTER *f)
+{
+ if (!ai_live_keep_offered()) {
+  wpe_ai_flash(f, AI_NO_NOTICE_LINE);
+  return 0;
+ }
+ if (ai_live_task_notice_stands())
+  ai_live_keep_waiting(g_ai_op, "key");
+ else
+  host_live_keep_waiting();
+ return 0;
+}
+
+/**
+ * e_ai_menu_retry_shorter - Alt-G L: send the held turn again with less context.
+ * @f: the current window.
+ *
+ * The row is in the menu only while a notice stands for a run that can be
+ * sent again shorter.
+ */
+static int e_ai_menu_retry_shorter(FENSTER *f)
+{
+ if (!ai_live_retry_offered()) {
+  wpe_ai_flash(f, AI_NO_NOTICE_LINE);
+  return 0;
+ }
+ ai_live_retry_shorter(g_ai_op, "key");
+ return 0;
 }
 
 /**
@@ -19587,6 +19902,121 @@ static void host_deadline_disarm(void)
  g_host_deadline_due = 0;
 }
 
+/* How often a hosted turn is checked for silence, and the name the notice
+   gives the engine's process. */
+#define HOST_LIVE_TICK_MS   250L
+#define HOST_LIVE_PROCESS   "the agent engine"
+
+static int         g_host_live_timer = WPE_TIMER_NONE;  /* repeating: present only during a turn */
+static wpe_ai_live g_host_live;                         /* what this turn's wait has said so far */
+
+/**
+ * host_live_read_session - What the hosted engine says about itself, for one heartbeat.
+ * @in: the facts the owner decides from.
+ *
+ * The only place that reads the engine's last output, so the notice sees one
+ * session and one clock.  The engine is a process the editor cannot ask, so
+ * only the silence is known.
+ */
+static void host_live_read_session(wpe_ai_live_in *in)
+{
+ memset(in, 0, sizeof *in);
+ in->now_ms = wpe_http_now_ms();
+ in->phase = WPE_AI_LIVE_PHASE_PROCESS;
+ in->silence_ms = in->now_ms - wpe_host_last_output_ms(g_host);
+ in->notice_key_s = wpe_ai_stall_notice_seconds();
+}
+
+/**
+ * host_live_write_notice - Tell the user the hosted engine has been quiet a while.
+ * @in: this heartbeat's facts.
+ *
+ * What the user gets: one pane row that says the engine's process is alive,
+ * how long it has been quiet and that Esc is theirs; the turn is not ended.
+ */
+static void host_live_write_notice(const wpe_ai_live_in *in)
+{
+ char text[WPE_AI_LIVE_LINE_MAX], row[WPE_AI_LIVE_LINE_MAX + sizeof AI_ATTN_MARK];
+ char keep[AI_KEY_LABEL_MAX];
+ wpe_ai_live_view v;
+ memset(&v, 0, sizeof v);
+ v.prefix = "[agent]";
+ v.phase = in->phase;
+ v.silence_s = in->silence_ms / AI_LIVE_MS_PER_S;
+ v.is_process = 1;
+ v.process_name = HOST_LIVE_PROCESS;
+ v.keep_key = ai_live_key_label(WPE_ACT_AI_KEEP_WAITING, keep, sizeof keep);
+ wpe_ai_live_notice_text(&v, text, sizeof text);
+ WPE_FMT_SHOWN(row, "%s%s", AI_ATTN_MARK, text);
+ ai_pane(g_host_win, row, AI_ROLE_ATTENTION, 0);
+ wpe_ai_live_notice_written(&g_host_live);
+ wpe_ai_trace("host wait notice=%d silence_s=%ld", g_host_live.notices, v.silence_s);
+}
+
+/**
+ * host_live_notice_stands - Is the user being told the hosted engine is quiet?
+ *
+ * True from the notice until the engine speaks or the turn ends; it is what
+ * puts Keep waiting in the Alt-G menu during a hosted turn.
+ */
+static int host_live_notice_stands(void)
+{
+ return g_host && g_host_turn && wpe_ai_live_notice_stands(&g_host_live);
+}
+
+/**
+ * host_live_keep_waiting - Alt-G W during a hosted turn: put the notice away.
+ *
+ * The engine is not touched and the turn goes on; the notice returns one
+ * notice time later if the silence still lasts.
+ */
+static void host_live_keep_waiting(void)
+{
+ wpe_ai_live_keep_waiting(&g_host_live);
+ wpe_ai_trace("host wait keep=%d by=key", g_host_live.kept);
+}
+
+/**
+ * host_live_tick - One heartbeat of a hosted turn: tell a long silence once.
+ * @data: unused.
+ *
+ * Not while a permission box is up (the engine waits for the user then, and
+ * the pane is not the user's focus), and not for a window that is gone.
+ */
+static void host_live_tick(void *data)
+{
+ wpe_ai_live_in in;
+ (void)data;
+ if (!g_host || !g_host_turn || g_host_in_prompt || !g_host_win)
+  return;
+ if (!e_window_is_open(g_host_cn, g_host_win))
+  return;
+ host_live_read_session(&in);
+ if (wpe_ai_live_step(&g_host_live, &in) & WPE_AI_LIVE_DO_NOTICE)
+  host_live_write_notice(&in);
+}
+
+/**
+ * host_live_end - A turn or the session ended: no heartbeat is left running.
+ */
+static void host_live_end(void)
+{
+ wpe_timer_del(g_host_live_timer);
+ g_host_live_timer = WPE_TIMER_NONE;
+ wpe_ai_live_reset(&g_host_live);
+}
+
+/**
+ * host_live_begin - A turn was sent: watch its silence from now on.
+ */
+static void host_live_begin(void)
+{
+ host_live_end();
+ g_host_live_timer = wpe_timer_add(HOST_LIVE_TICK_MS, 1, host_live_tick, NULL);
+ if (g_host_live_timer < 0)
+  g_host_live_timer = WPE_TIMER_NONE;
+}
+
 /**
  * host_bring_pane_to_front - Put the pane on top so its last line is read.
  * @f: the window the session was anchored to (gives the desktop).
@@ -19643,6 +20073,7 @@ static void host_bring_pane_later(ECNT *cn)
 static void e_ai_host_end(const char *why)
 {
  host_deadline_disarm();
+ host_live_end();
  g_host_interrupting = 0;
  if (g_host_fd >= 0) { wpe_fd_del(g_host_fd); g_host_fd = -1; }
  if (g_host) { wpe_host_free(g_host); g_host = NULL; }
@@ -19772,6 +20203,7 @@ static void host_turn_end_notice(FENSTER *f, const char *summary, int is_error)
 static void host_turn_finish(void)
 {
  host_deadline_disarm();
+ host_live_end();
  g_host_interrupting = 0;
  g_host_turn = 0;
 }
@@ -20110,6 +20542,7 @@ static int host_ev_permission(const char *tool, const char *arg, const char *pat
  else
   ok = (scope == HOST_SCOPE_ALLOW);
  g_host_in_prompt = 0;
+ wpe_host_restart_silence(g_host);      /* the time the box was up was the user's reading, not the engine's quiet */
  if (!ok && !unshown) free(ai_agent_deny(f, name, shown));   /* the pane and trace lines; the model text is the CLI's own */
  return host_cover_allowed_write(f, cls, name, path, ok);
 }
@@ -20386,6 +20819,7 @@ int e_ai_host(FENSTER *f)
   return 0;
  }
  g_host_turn = 1;
+ host_live_begin();
  ai_pane(f, "[agent] working... (Esc interrupts the turn)", AI_ROLE_MACHINERY, 0);
  wpe_ai_trace("host send");
  return 0;
@@ -20403,6 +20837,10 @@ void wpe_ai_host_interrupt(void) { }
  * for the language server. */
 
 #define AI_MENU_TEXTW 30
+/* The widest a row may be made by a longer name; and the room one row's text takes. */
+#define AI_MENU_TEXTW_MAX 40
+/* "Alt-G X": the key text at the right of a row, and the blank before it. */
+#define AI_MENU_CODE_LEN 7
 
 /* Cycle the permission level (ask -> edits -> auto) from the menu.  The menu row
  * shows the CURRENT level ("Permissions: ask"), so this reads like a toggle. */
@@ -20504,7 +20942,9 @@ static const struct ai_menu_row {
  { "Permissions",         WPE_ACT_AI_POLICY,       e_ai_menu_policy      },
  { "Read folders",        WPE_ACT_AI_READ_FOLDERS, e_ai_menu_read_folders },  /* only while a folder is open */
  { "Clear conversation",  WPE_ACT_AI_NEW_SESSION,  e_ai_menu_new_session },
- { "AI settings...",      WPE_ACT_AI_SETTINGS,     e_ai_options          }
+ { "AI settings...",      WPE_ACT_AI_SETTINGS,     e_ai_options          },
+ { "Keep waiting",        WPE_ACT_AI_KEEP_WAITING, e_ai_menu_keep_waiting },   /* only while a notice stands */
+ { "Retry with less context", WPE_ACT_AI_RETRY_SHORTER, e_ai_menu_retry_shorter }  /* only while it is on offer */
 };
 
 /**
@@ -20536,14 +20976,35 @@ static int ai_menu_row_key(const struct ai_menu_row *r)
  * @r: a row of ai_menu_rows.
  *
  * Every row is always offered except Read folders, which appears only while
- * the session has a folder the user opened for reading; without one the
+ * the session has a folder the user opened for reading, and the two rows of a
+ * long wait, which appear only while the notice stands (Retry with less
+ * context only when the run can be sent again shorter); without these the
  * menu is exactly the menu it always was.
  * Return: 1 when the row is shown.
  */
 static int ai_menu_row_shown(const struct ai_menu_row *r)
 {
  if (r->fkt == e_ai_menu_read_folders) return wpe_ai_scope_grant_count() > 0;
+ if (r->fkt == e_ai_menu_keep_waiting) return ai_live_keep_offered();
+ if (r->fkt == e_ai_menu_retry_shorter) return ai_live_retry_offered();
  return 1;
+}
+
+/**
+ * ai_menu_text_width - How wide the menu's rows are.
+ *
+ * AI_MENU_TEXTW, or wider while a row with a longer name is shown, so the
+ * keys stay in one column and nothing is cut.
+ */
+static int ai_menu_text_width(void)
+{
+ int i, w = AI_MENU_TEXTW, need;
+ for (i = 0; i < AI_MENU_NROWS; i++) {
+  if (!ai_menu_rows[i].name || !ai_menu_row_shown(&ai_menu_rows[i])) continue;
+  need = (int)strlen(ai_menu_rows[i].name) + 1 + AI_MENU_CODE_LEN;
+  if (need > w) w = need;
+ }
+ return w > AI_MENU_TEXTW_MAX ? AI_MENU_TEXTW_MAX : w;
 }
 
 /**
@@ -20584,9 +21045,9 @@ static int ai_menu_dispatch_key(FENSTER *f, int key)
 
 static int e_ai_menu_items(OPTK *it)
 {
- static char label[AI_MENU_MAXROWS][AI_MENU_TEXTW + 4];
+ static char label[AI_MENU_MAXROWS][AI_MENU_TEXTW_MAX + 4];
  static char perm_row[48], grants_row[48];
- int i, k = 0;
+ int i, k = 0, textw = ai_menu_text_width();
 
  snprintf(perm_row, sizeof perm_row, "Permissions: %s",
           wpe_ai_policy_name(e_ai_policy));
@@ -20597,8 +21058,8 @@ static int e_ai_menu_items(OPTK *it)
   int pad, hl, j;
   if (!ai_menu_row_shown(&ai_menu_rows[i])) continue;
   if (!name) {                                  /* blank, non-selectable divider */
-   for (j = 0; j < AI_MENU_TEXTW; j++) label[k][j] = '-';
-   label[k][AI_MENU_TEXTW] = '\0';
+   for (j = 0; j < textw; j++) label[k][j] = '-';
+   label[k][textw] = '\0';
    it[k] = WpeFillSubmenuItem(label[k], -1, 0, e_ai_menu_divider);
    k++;
    continue;
@@ -20608,7 +21069,7 @@ static int e_ai_menu_items(OPTK *it)
   if (ai_menu_rows[i].fkt == e_ai_menu_read_folders)
    name = grants_row;
   snprintf(code, sizeof code, "Alt-G %c", ai_menu_row_key(&ai_menu_rows[i]));   /* 7 chars */
-  pad = AI_MENU_TEXTW - (int)strlen(name) - (int)strlen(code);
+  pad = textw - (int)strlen(name) - (int)strlen(code);
   if (pad < 1)
    pad = 1;
   snprintf(label[k], sizeof label[k], "%s%*s%s", name, pad, "", code);
@@ -20651,7 +21112,7 @@ static int ai_menu_names_bar_menu(int verdict)
 
 int e_ai_menu(FENSTER *f)
 {
- OPTK items[12];
+ OPTK items[AI_MENU_MAXROWS];
  int n, xa, xe, ya, ye, w, verdict;
 
  if (!wpe_ai_enabled())
@@ -20661,7 +21122,7 @@ int e_ai_menu(FENSTER *f)
  }
  n = e_ai_menu_items(items);
  wpe_ai_trace("menu open n=%d", n);
- w = AI_MENU_TEXTW + 5;                   /* box width incl. frame + margins   */
+ w = ai_menu_text_width() + 5;            /* box width incl. frame + margins   */
  xa = 54;                                 /* roughly under the "Alt-G AI" entry */
  if (xa + w > MAXSCOL - 1)                /* keep it on screen                  */
   xa = MAXSCOL - 1 - w;

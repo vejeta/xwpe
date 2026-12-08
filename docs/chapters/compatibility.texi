@@ -224,6 +224,8 @@ prefix.  The Modern style gives those letters to the commands they name in
 other editors (Ctrl-F finds, Ctrl-A selects all) and has no Ctrl-O or Ctrl-G
 prefix, so Ctrl-K is the only one left: a letter after it is a WordStar block
 command, and a control letter after it is a chord of its own, not the letter.
+@kbd{Ctrl-P} and @kbd{Ctrl-E} open quick open (@pxref{Palette}), and
+@kbd{Ctrl-Shift-P} the command palette.
 The Borland style is unchanged.  A key means one thing in a style.
 
 @item Word, line and file keys in the Modern style

@@ -188,6 +188,8 @@ typedef enum {
  X(AI_READ_FOLDERS, "Read folders", "Withdraw a folder the assistant may read") \
  X(AI_NEW_SESSION, "Clear conversation", "Start a new conversation") \
  X(AI_SETTINGS, "AI settings", "Open the assistant's settings") \
+ X(AI_KEEP_WAITING, "Keep waiting", "While the assistant's notice stands, wait on for the model") \
+ X(AI_RETRY_SHORTER, "Retry with less context", "While the assistant's notice stands, send the turn again folded shorter") \
  X(CLOSE_LIST, "Close list", "Close the file manager's list window") \
  X(CURSOR_UP, "Cursor up", "Move the cursor up one line") \
  X(CURSOR_DOWN, "Cursor down", "Move the cursor down one line") \
@@ -224,7 +226,9 @@ typedef enum {
  X(SHORTEN_WINDOW, "Shorter", "Take a row off the bottom edge of the window") \
  X(LENGTHEN_WINDOW, "Taller", "Add a row to the bottom edge of the window") \
  X(MOVE_ACCEPT, "Done", "Keep the window where it is") \
- X(MOVE_CANCEL, "Leave", "Leave the move mode")
+ X(MOVE_CANCEL, "Leave", "Leave the move mode") \
+ X(PALETTE, "Command palette", "Search every command by name and run it") \
+ X(QUICK_OPEN, "Quick open", "Open a file of the folder by typing part of its name")
 
 typedef enum {
 #define WPE_ACT_ENUM(id, name, text) WPE_ACT_##id,

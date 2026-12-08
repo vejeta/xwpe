@@ -530,6 +530,32 @@ static const struct wl_registry_listener registry_listener = {
    X11 does not need (Xlib keeps the event). */
 static int g_wl_last_was_char = 0;
 
+/* The keysym and modifiers of the last key the compositor delivered, for the
+   key-codes view. */
+static xkb_keysym_t g_wl_noted_keysym = 0;
+static int g_wl_noted_ctrl = 0, g_wl_noted_shift = 0, g_wl_noted_alt = 0;
+
+/**
+ * e_w_key_facts - What the last key press was, as text.
+ * @facts: out; raw holds the keysym and the modifiers, protocol says that the
+ *   compositor sends keys whole.
+ *
+ * The key-codes view reads this: a Wayland window has no bytes, so it names the
+ * keysym the way a key-event tool does.
+ */
+static void e_w_key_facts(WpeKeyFacts *facts)
+{
+ char name[64];
+
+ facts->raw[0] = '\0';
+ if (g_wl_noted_keysym != 0 &&
+     xkb_keysym_get_name(g_wl_noted_keysym, name, sizeof name) > 0)
+  WPE_FMT_SHOWN(facts->raw, "keysym %s (0x%x), ctrl %d shift %d alt %d",
+                name, (unsigned)g_wl_noted_keysym, g_wl_noted_ctrl, g_wl_noted_shift,
+                g_wl_noted_alt);
+ WPE_FMT_SHOWN(facts->protocol, "Wayland key events, no protocol to ask");
+}
+
 /**
  * wl_key_take - Take the key code @want out of the queue if it was typed.
  *
@@ -837,6 +863,10 @@ static void kbd_key(void *data, struct wl_keyboard *kbd, uint32_t serial,
  sym = xkb_state_key_get_one_sym(WpeWl.xkb_state, code);
  u8len = xkb_state_key_get_utf8(WpeWl.xkb_state, code, u8, sizeof u8);
  wl_active_mods(&ctrl, &shift, &alt);
+ g_wl_noted_keysym = sym;
+ g_wl_noted_ctrl = ctrl;
+ g_wl_noted_shift = shift;
+ g_wl_noted_alt = alt;
  {
   int xwc = keysym_to_xwpe(sym, u8, u8len, ctrl, shift, alt,
                            wl_chord_codepoint(code));
@@ -2622,6 +2652,7 @@ int WpeWaylandInit(int *argc, char **argv)
  e_u_type_ahead_settle = e_w_type_ahead_settle;
  e_u_typed_take = e_w_typed_take;
  e_u_palette_rgb   = wpe_render_wayland_palette_rgb;
+ e_u_key_facts     = e_w_key_facts;
  e_u_serve_display = e_w_serve_display;
  e_u_repaint_resized = e_w_repaint_resized;
  e_u_focus_editor  = e_w_focus_editor;

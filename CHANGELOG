@@ -20,6 +20,30 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* `xwpe-contain` now has a command line for the evaluation lanes:
+  `xwpe-contain --workspace DIR [--shape tool|cli] [--rw PATH] [--ro PATH]
+  [--mask PATH] [--net off|open] [--env NAME=VALUE] [--report] -- PROGRAM`
+  holds PROGRAM by the same code as the assistant's own commands, prints the
+  containment report first with --report, and exits with the command's own
+  number (64 for a line it cannot read, 66 for a place that is not there, 69
+  for a start it refuses).  An option this build cannot hold (--discard,
+  --swap, --net endpoint, --forward) is refused, never dropped.
+  tests/contain_probe.py gained `proof`, the one run a lane makes inside it.
+* A long wait for a local model now has choices.  While the notice of a silent
+  server stands, the Alt-G menu lists Keep waiting (Alt-G W: the next notice
+  comes one notice time later) and, for an agent or Multi-file run that has a
+  step to fold, Retry with less context (Alt-G L: the held turn is given up and
+  sent again with the oldest step folded, three times a run, never counted as a
+  step).  The new keys AIStallNotice (seconds of silence before the notice, as
+  XWPE_AI_STALL_NOTICE) and AIStallPolicy (ask, wait, retry or cancel;
+  XWPE_AI_STALL_POLICY) let a run nobody watches choose by itself: retry never
+  retries a model that is loading, and a run that used its retries stops naming
+  the key.  Every connection to the server now asks the system to check an
+  idle peer, so a server that vanishes ends the wait within about a minute
+  (once the request is acknowledged and the line is idle).
+  The notice's usual time is now learned in the measure it is used in (the
+  whole request over the time the server took to read it), and the server's
+  durations are read without wrapping on a machine with a 32-bit long.
 * A local model that can think is now asked to think for a chat and a
   Multi-file edit and not for an agent turn, an Edit or a completion, where
   thinking first only made each step slower.  The new key AIThink (auto, on,
@@ -1105,6 +1129,9 @@ Changes
   transport error naming host:port; a question that timed out, was closed
   with no answer or was answered with an error says nothing and ends nothing.
   The claude CLI at work says "the claude CLI is working (process alive)".
+  A hosted engine (Alt-G g) that has said nothing for as long says "[agent]
+  the agent engine is working (process alive) 12s", offers Alt-G W (keep
+  waiting) and Esc still interrupts the turn; any output from it starts the silence again.
   Nothing ends because a wait is long: the notice names Esc, and
   AIAnswerTimeout still ends a request that never gets a first byte.
 
@@ -1596,6 +1623,24 @@ Changes
   box where Enter picks Modern.  "xwpe --keys borland" and "xwpe --keys
   modern" (or XWPE_KEYS) choose the keys for one run and never change the
   option file.
+
+* A command palette and quick open.  With the Modern keys Ctrl-P (or Ctrl-E)
+  opens a box that lists the files under the current folder; a few letters of
+  a name, even scattered ones, narrow it, "name:12" opens at line 12, and
+  Enter opens the file.  A ">" first turns the box into the palette of every
+  command of the menus, listed as "Menu: Item" with the key the keys in use
+  give it, so a command a terminal keeps from you is found by its name.  ":"
+  goes to a line and "#" switches window.  Ctrl-Shift-P opens the palette
+  where the terminal reports it.  With the Borland keys it is Help > Command
+  Palette; File > Quick Open is in both.  Ctrl-P does nothing else in the
+  Modern keys (it was unused there).  Help > Show Key Codes shows, for each key
+  pressed, the bytes the terminal sent (or the keysym a graphical window
+  got), the code the editor made of it, what that does with the keys in use
+  and which keyboard protocol the terminal answered.  The Help menu is two
+  columns wider for the new items.  Quick open skips hidden folders and
+  node_modules, lists a link to a file, stops at 4000 files or 2000 folders
+  and says "list cut" in the title, and refuses "name:0:5" and a line too large
+  for a line.
 
 * Security fix: Build & fix no longer runs a command hidden in a file name.
   With no makefile, it checks the current C file with gcc, and a name such

@@ -327,8 +327,147 @@ static void test_words(void)
  check(strstr(buf, "loading the model") != NULL, "once the notice stands the line agrees with it");
 }
 
+/* @scenario SC-ai-runtime-52 */
+static void test_the_keys_are_named_only_when_on_offer(void)
+{
+ char buf[WPE_AI_LIVE_LINE_MAX];
+ wpe_ai_live_view v = view(WPE_AI_LIVE_PHASE_AWAITING);
+ v.keep_key = "Alt-G W";
+ wpe_ai_live_notice_text(&v, buf, sizeof buf);
+ check(strstr(buf, "Alt-G W keep waiting") != NULL, "Keep waiting is named as the table spells the key");
+ check(strstr(buf, "Alt-G L") == NULL, "Retry is not named when it is not on offer");
+ v.retry_key = "Alt-G L";
+ wpe_ai_live_notice_text(&v, buf, sizeof buf);
+ check(strstr(buf, "Alt-G L retry with less context") != NULL, "Retry is named when it is on offer");
+ check(strstr(buf, "Alt-G W keep waiting | Alt-G L retry with less context | Esc cancel") != NULL,
+       "the keys come before Esc, in order");
+ v.keep_key = "Ctrl-K";
+ wpe_ai_live_notice_text(&v, buf, sizeof buf);
+ check(strstr(buf, "Ctrl-K keep waiting") != NULL && strstr(buf, "Alt-G W") == NULL,
+       "a rebound key is named as bound");
+ v = view(WPE_AI_LIVE_PHASE_PROCESS);
+ v.is_process = 1;
+ v.keep_key = "Alt-G W";
+ wpe_ai_live_notice_text(&v, buf, sizeof buf);
+ check(strstr(buf, "Alt-G W keep waiting") != NULL && strstr(buf, "Alt-G L") == NULL,
+       "a command-line backend gets Keep waiting and no retry");
+}
+
+/* @scenario SC-ai-runtime-53 */
+static void test_keep_waiting_puts_the_next_notice_one_notice_time_later(void)
+{
+ wpe_ai_live l;
+ wpe_ai_live_in in;
+ wpe_ai_live_reset(&l);
+ check(!wpe_ai_live_notice_stands(&l), "no notice, no keys");
+ in = input(WPE_AI_LIVE_PHASE_AWAITING, 2000, 2000, 0);
+ check(wpe_ai_live_step(&l, &in) == WPE_AI_LIVE_DO_NOTICE, "the first notice at the key's time");
+ wpe_ai_live_notice_written(&l);
+ check(wpe_ai_live_notice_stands(&l), "the keys are on offer while the row stands");
+ in = input(WPE_AI_LIVE_PHASE_AWAITING, 2600, 2600, 0);
+ wpe_ai_live_step(&l, &in);
+ wpe_ai_live_keep_waiting(&l);
+ check(l.kept == 1 && !wpe_ai_live_notice_stands(&l), "kept once, the row is put away");
+ in = input(WPE_AI_LIVE_PHASE_AWAITING, 4500, 4500, 0);
+ check(wpe_ai_live_step(&l, &in) == WPE_AI_LIVE_DO_NOTHING, "before one notice time after the choice: quiet");
+ in = input(WPE_AI_LIVE_PHASE_AWAITING, 4600, 4600, 0);
+ check(wpe_ai_live_step(&l, &in) == WPE_AI_LIVE_DO_NOTICE, "one notice time after the choice: told again");
+ in = input(WPE_AI_LIVE_PHASE_AWAITING, 4700, 4700, 0);
+ in.expected_ms = 40000;
+ wpe_ai_live_notice_written(&l);
+ wpe_ai_live_keep_waiting(&l);
+ in = input(WPE_AI_LIVE_PHASE_AWAITING, 6800, 6800, 0);
+ in.expected_ms = 40000;
+ check(wpe_ai_live_step(&l, &in) == WPE_AI_LIVE_DO_NOTICE,
+       "after a choice the notice time is the key's, not the expectation's");
+ wpe_ai_live_notice_written(&l);
+ in = input(WPE_AI_LIVE_PHASE_STREAMING, 100, 7000, 0);
+ wpe_ai_live_step(&l, &in);
+ check(l.defer_ms == 0, "bytes came: the choice is forgotten");
+}
+
+static wpe_ai_live_policy_in policy_in(int policy, int phase, int verdict, int retry)
+{
+ wpe_ai_live_policy_in p;
+ memset(&p, 0, sizeof p);
+ p.policy = policy;
+ p.phase = phase;
+ p.verdict = verdict;
+ p.retry = retry;
+ p.silence_ms = 20000;
+ p.expected_ms = 10000;
+ return p;
+}
+
+/* @scenario SC-ai-runtime-55 */
+static void test_the_policy_decides_at_a_notice(void)
+{
+ wpe_ai_live_policy_in p;
+ p = policy_in(WPE_AI_LIVE_POLICY_ASK, WPE_AI_LIVE_PHASE_STREAMING, WPE_AI_LIVE_WORKING, WPE_AI_LIVE_RETRY_NOW);
+ check(wpe_ai_live_policy_act(&p) == WPE_AI_LIVE_ACT_NONE, "ask leaves it to the user");
+ p.policy = WPE_AI_LIVE_POLICY_WAIT;
+ check(wpe_ai_live_policy_act(&p) == WPE_AI_LIVE_ACT_KEEP, "wait keeps waiting");
+ p.policy = WPE_AI_LIVE_POLICY_CANCEL;
+ check(wpe_ai_live_policy_act(&p) == WPE_AI_LIVE_ACT_END, "cancel ends it");
+ p.phase = WPE_AI_LIVE_PHASE_PROCESS;
+ check(wpe_ai_live_policy_act(&p) == WPE_AI_LIVE_ACT_NONE, "a command-line child is not the policy's");
+ p = policy_in(WPE_AI_LIVE_POLICY_RETRY, WPE_AI_LIVE_PHASE_STREAMING, WPE_AI_LIVE_WORKING, WPE_AI_LIVE_RETRY_NOW);
+ check(wpe_ai_live_policy_act(&p) == WPE_AI_LIVE_ACT_RETRY, "retry sends it again shorter");
+ p.verdict = WPE_AI_LIVE_UNKNOWN;
+ check(wpe_ai_live_policy_act(&p) == WPE_AI_LIVE_ACT_RETRY, "an unknown server is retried too");
+ p.verdict = WPE_AI_LIVE_LOADING;
+ check(wpe_ai_live_policy_act(&p) == WPE_AI_LIVE_ACT_KEEP, "a model that is loading is waited for");
+ p.verdict = WPE_AI_LIVE_BUSY_OTHER;
+ check(wpe_ai_live_policy_act(&p) == WPE_AI_LIVE_ACT_KEEP, "another model's turn is waited for");
+ p.verdict = WPE_AI_LIVE_WORKING;
+ p.retry = WPE_AI_LIVE_RETRY_SPENT;
+ check(wpe_ai_live_policy_act(&p) == WPE_AI_LIVE_ACT_END, "the retries used up end the run");
+ p.verdict = WPE_AI_LIVE_LOADING;
+ check(wpe_ai_live_policy_act(&p) == WPE_AI_LIVE_ACT_KEEP, "even then a loading model is waited for");
+ p.verdict = WPE_AI_LIVE_WORKING;
+ p.retry = WPE_AI_LIVE_RETRY_LATER;
+ check(wpe_ai_live_policy_act(&p) == WPE_AI_LIVE_ACT_KEEP, "nothing to fold yet: wait");
+ p.retry = WPE_AI_LIVE_RETRY_NEVER;
+ check(wpe_ai_live_policy_act(&p) == WPE_AI_LIVE_ACT_KEEP, "a task that cannot be folded: wait");
+ p = policy_in(WPE_AI_LIVE_POLICY_RETRY, WPE_AI_LIVE_PHASE_AWAITING, WPE_AI_LIVE_WORKING, WPE_AI_LIVE_RETRY_NOW);
+ check(wpe_ai_live_policy_act(&p) == WPE_AI_LIVE_ACT_RETRY, "before the first byte, past the measured time: retry");
+ p.silence_ms = 9000;
+ check(wpe_ai_live_policy_act(&p) == WPE_AI_LIVE_ACT_KEEP, "before the measured time has passed: wait");
+ p.silence_ms = 20000;
+ p.expected_ms = 0;
+ check(wpe_ai_live_policy_act(&p) == WPE_AI_LIVE_ACT_KEEP, "nothing measured and no first byte: wait");
+ p.policy = WPE_AI_LIVE_POLICY_CANCEL;
+ check(wpe_ai_live_policy_act(&p) == WPE_AI_LIVE_ACT_END, "cancel does not wait for a measurement");
+}
+
+/* @scenario SC-ai-runtime-55 */
+static void test_the_line_that_ends_the_request_names_the_key(void)
+{
+ char buf[WPE_AI_LIVE_LINE_MAX];
+ wpe_ai_live_policy_stop_text(WPE_AI_LIVE_POLICY_CANCEL, "h:1", 12, 0, buf, sizeof buf);
+ check(strstr(buf, "h:1") != NULL && strstr(buf, "12s") != NULL && strstr(buf, "AIStallPolicy") != NULL,
+       "cancel: the server, the silence and the key");
+ wpe_ai_live_policy_stop_text(WPE_AI_LIVE_POLICY_RETRY, NULL, 12, 3, buf, sizeof buf);
+ check(strstr(buf, "3 retries") != NULL && strstr(buf, "AIStallPolicy") != NULL, "retry: how many and the key");
+}
+
+/* @scenario SC-ai-runtime-46 */
+static void test_expected_time_fits_a_32_bit_long(void)
+{
+ wpe_ai_live_rate_reset();
+ wpe_ai_live_learn("m", 1000, 1000000, 0);        /* 1 tok/s: held to the least speed */
+ check(wpe_ai_live_expected_ms("m", WPE_AI_LIVE_LEARN_MAX_TOKENS) <= WPE_AI_LIVE_LEARN_MAX_MS,
+       "the expectation never passes a day, so it fits a 32-bit long");
+ wpe_ai_live_rate_reset();
+}
+
 int main(void)
 {
+ test_the_keys_are_named_only_when_on_offer();
+ test_keep_waiting_puts_the_next_notice_one_notice_time_later();
+ test_the_policy_decides_at_a_notice();
+ test_the_line_that_ends_the_request_names_the_key();
+ test_expected_time_fits_a_32_bit_long();
  test_verdicts();
  test_answers();
  test_absurd_figures();

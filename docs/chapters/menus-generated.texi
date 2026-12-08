@@ -21,6 +21,7 @@ items that are not always there.
 @headitem Item @tab Letter @tab Borland keys @tab Modern keys @tab In
 @item File-Manager @tab @kbd{M} @tab @kbd{F3} @tab @kbd{Ctrl-O} @tab 
 @item New @tab @kbd{N} @tab  @tab @kbd{Ctrl-N} @tab 
+@item Quick Open @tab @kbd{O} @tab  @tab @kbd{Ctrl-P}, @kbd{Ctrl-E} @tab 
 @item Save @tab @kbd{S} @tab @kbd{F2} @tab @kbd{Ctrl-S} @tab 
 @item Save As @tab @kbd{A} @tab  @tab @kbd{Ctrl-Shift-S} @tab 
 @item Save aLl @tab @kbd{L} @tab  @tab  @tab 
@@ -160,9 +161,11 @@ items that are not always there.
 @item Editor @tab @kbd{E} @tab @kbd{F1} @tab @kbd{F1} @tab 
 @item Topic Search @tab @kbd{T} @tab @kbd{Ctrl-F1} @tab @kbd{Ctrl-F1} @tab 
 @item FUnction Index @tab @kbd{U} @tab @kbd{Alt-F1} @tab @kbd{Alt-F1} @tab 
+@item Command Palette @tab @kbd{C} @tab  @tab @kbd{Ctrl-Shift-P} @tab 
+@item Show Key Codes @tab @kbd{S} @tab  @tab  @tab 
 @item Info @tab @kbd{I} @tab  @tab  @tab 
-@item Goto              <CR> @tab @kbd{G} @tab  @tab  @tab 
-@item Back             <BSP> @tab @kbd{B} @tab  @tab  @tab 
+@item Goto                <CR> @tab @kbd{G} @tab  @tab  @tab 
+@item Back               <BSP> @tab @kbd{B} @tab  @tab  @tab 
 @item Next @tab @kbd{G} @tab @kbd{Alt-F8}, @kbd{Alt-T} @tab @kbd{Alt-F8}, @kbd{Alt-T} @tab 
 @item Prev. @tab @kbd{P} @tab @kbd{Alt-F7}, @kbd{Alt-V} @tab @kbd{Alt-F7}, @kbd{Alt-V} @tab 
 @end multitable
