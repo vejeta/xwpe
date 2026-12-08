@@ -96,6 +96,7 @@ int main(int argc, char **argv)
 '''
 
 READY_WAIT_S = 5.0
+RELEASE_WAIT_S = 5.0
 LATE_ANSWER_AFTER_S = 0.4     # inside the paste's bound of about a second
 NEVER = "-"
 OWNER_TEXT = "SLOW_OWNER_TEXT"
@@ -111,6 +112,35 @@ def _hold(seconds, what):
         wait_for(_never, what, seconds)
     except OwnerTimeout:
         pass                 # the time went by: that is the point
+
+
+def _open_release(path):
+    """The write end of a release pipe once a reader has it open, or None
+    while none has (the open would block for ever if the editor never asks)."""
+    try:
+        return os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+    except OSError:
+        return None
+
+
+def _reader_waits(path):
+    """The write end of the named pipe, once its reader is waiting on it;
+    fails the row, instead of hanging it, when nobody ever reads it."""
+    return wait_for(lambda: _open_release(path),
+                    "a reader of the release pipe", RELEASE_WAIT_S)
+
+
+def _release(path):
+    """Let the reader of the named pipe go on."""
+    _let_go(_reader_waits(path))
+
+
+def _let_go(fd):
+    """Send the byte that frees the reader of an open release pipe."""
+    try:
+        os.write(fd, b"go")
+    finally:
+        os.close(fd)
 
 
 def _build_owner(tmp_path):
@@ -140,8 +170,7 @@ def test_paste_from_a_late_owner_arrives(xwpe, gui_owner, tmp_path, request):
     _start_owner(gui_owner, tmp_path, request, release)
     xwpe.key("ctrl+v", delay=0)
     _hold(LATE_ANSWER_AFTER_S, "the paste to be waiting on the owner")
-    with open(release, "w") as fifo:
-        fifo.write("go")
+    _release(release)
     _hold(1.0, "the paste to take the answer")
     xwpe.save()
     assert xwpe.proc.poll() is None, "xwpe died on a paste from a late owner"
@@ -163,3 +192,4 @@ def test_paste_from_a_silent_owner_gives_up_and_the_editor_goes_on(
     assert OWNER_TEXT not in saved
     assert saved.startswith("z"), \
         "the key after the silent paste did not arrive: %r" % saved[:20]
+

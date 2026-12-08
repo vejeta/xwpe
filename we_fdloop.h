@@ -100,7 +100,9 @@ int  wpe_fd_end_wait(wpe_wait_pred pred, long deadline_ms);
    Memory: one descriptor holds at most the larger of 4 MiB and its largest
    single message, which its sender has just built in memory itself, so the
    copy at most doubles that peak.  Only the language server, the build
-   server and an adapter send messages that size: a debugger's commands
+   server, an adapter and the clipboard (the Wayland copy served to a
+   pasting application: each unread paste holds a full copy of the
+   copied text) send messages that size: a debugger's commands
    are under a kilobyte and typed keys a few bytes each, so the editor
    holds about 12 MiB at worst (32 x 4 MiB = 128 MiB is the bound no
    session reaches).  65536 would end a language server on a 100 KB file
