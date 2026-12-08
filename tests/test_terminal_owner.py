@@ -13,12 +13,12 @@ Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_terminal_ow
 import os
 import signal
 import stat
-import time
 
+import gui_owner
 import terminfo
 import program_gate
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_screen
+from wpe_driver import WpeSession, ALT, wait_screen, wait_until
 from test_file_shell import SHELL_ENTRY
 
 # What the editor writes, byte for byte (unixkeys.h).
@@ -64,10 +64,10 @@ needs_tput = needs("tput", "infocmp", "tic")
 needs_gcc = needs("gcc")
 
 
-def wait_for_exit(w, seconds=EXIT_WAIT_S):
-    deadline = time.time() + seconds
-    while time.time() < deadline and w.alive():
-        w._drain(0.25)
+def wait_for_end(w, seconds=EXIT_WAIT_S):
+    """Read the editor until it has ended (the owner's wait, which fails with
+    the scale named when it does not), then let its last bytes arrive."""
+    w.ended_within(seconds)
     w._drain(SETTLE_S)
 
 
@@ -76,7 +76,7 @@ def end_the_editor(w, how):
     Return: (every byte written since, the exit status)."""
     del w.raw[:]
     how(w)
-    wait_for_exit(w)
+    wait_for_end(w)
     return bytes(w.raw), w.proc.poll()
 
 
@@ -142,9 +142,8 @@ def test_a_crash_writes_the_whole_release_string_last(tmp_path):
     env = dict(terminfo.environment(database), XWPE_TEST_CRASH="1")
     with WpeSession(str(tmp_path), SEED, env_extra=env,
                     expect_crash=signal.SIGSEGV) as w:
-        w._drain(2.0)
+        w.ended_within(10, "the editor to crash")
         raw = bytes(w.raw)
-        assert not w.alive(), "the editor did not crash"
     assert raw.rfind(CRASH_OFF) > raw.rfind(KEYS_ON), \
         "the crash left the protocols on:\n%r" % raw[-200:]
     assert raw.endswith(release_string(database)), \
@@ -205,10 +204,8 @@ def shell_has_the_terminal(w):
     w.key("Z", delay=0.4)
     del w.raw[:]
     w.menu(ALT.FILE, SHELL_ENTRY, delay=1.0)
-    deadline = time.time() + 6
-    while time.time() < deadline and SLEEP_MARK not in bytes(w.raw):
-        w._drain(0.25)
-    assert SLEEP_MARK in bytes(w.raw), "the shell never ran"
+    assert wait_until(w, lambda: SLEEP_MARK in bytes(w.raw), 6,
+                      what="the shell to run"), "the shell never ran"
     w._drain(SETTLE_S)
     return len(w.raw)
 
@@ -221,7 +218,7 @@ def test_sigterm_while_a_shell_has_the_terminal_resets_nothing_twice(tmp_path):
     with WpeSession(str(tmp_path), SEED, env_extra={"SHELL": shell}) as w:
         mark = shell_has_the_terminal(w)
         os.kill(w.proc.pid, signal.SIGTERM)
-        wait_for_exit(w)
+        wait_for_end(w)
         raw, code = bytes(w.raw), w.proc.poll()
         esv = w.path + ".ESV"
     assert not w.alive(), "the editor did not end"
@@ -240,7 +237,7 @@ def test_a_crash_while_a_shell_has_the_terminal_resets_nothing_twice(tmp_path):
                     expect_crash=signal.SIGSEGV) as w:
         mark = shell_has_the_terminal(w)
         os.kill(w.proc.pid, signal.SIGSEGV)
-        wait_for_exit(w)
+        wait_for_end(w)
         raw = bytes(w.raw)
     assert not w.alive(), "the editor did not end"
     assert_nothing_reset_after(raw, mark, "a crash in a shell")
@@ -268,7 +265,7 @@ def test_a_crash_on_the_user_screen_resets_nothing_twice(tmp_path):
                     expect_crash=signal.SIGSEGV) as w:
         mark = user_screen_is_up(w)
         os.kill(w.proc.pid, signal.SIGSEGV)
-        wait_for_exit(w)
+        wait_for_end(w)
         raw = bytes(w.raw)
     assert not w.alive(), "the editor did not end"
     assert_nothing_reset_after(raw, mark, "a crash on the User Screen")
@@ -285,10 +282,11 @@ def test_sigterm_on_the_user_screen_resets_nothing_twice(tmp_path):
     with WpeSession(str(tmp_path), PROG, filename="t.c", wait=1.5) as w:
         mark = user_screen_is_up(w)
         os.kill(w.proc.pid, signal.SIGTERM)
-        wait_for_exit(w, 1.5)
-        if w.alive():
+        try:
+            w.ended_within(1.5, "the editor to end on the first SIGTERM")
+        except gui_owner.OwnerTimeout:
             os.kill(w.proc.pid, signal.SIGTERM)
-            wait_for_exit(w)
+            wait_for_end(w)
         raw = bytes(w.raw)
     assert not w.alive(), "the editor did not end"
     after = raw[mark:]
