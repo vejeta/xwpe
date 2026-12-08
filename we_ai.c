@@ -42,6 +42,7 @@
 #include "we_fdloop.h"   /* the mock's delay is a timer on the editor's loop */
 #include "we_startplan.h"
 #include "we_ai_budget.h"
+#include "we_ai_live.h"  /* the phases and verdicts of a wait */
 
 static char *ai_strdup(const char *s);            /* defined below; used early */
 static char *ai_read_first_line(const char *path); /* defined below; used early */
@@ -1681,6 +1682,21 @@ int wpe_ai_agent_max_steps_from_text(const char *text)
 }
 
 /**
+ * wpe_ai_stall_notice_seconds - How long a silence lasts before the user is told.
+ *
+ * XWPE_AI_STALL_NOTICE names whole seconds for both phases, read by the same
+ * strict rule as AIStallLimit ("1m" keeps the built-in times, so a mistyped
+ * value never makes the editor chatter).  0 or unset: the built-in pair, 15 s
+ * before the first byte and 10 s inside an answer.  Only the notice depends on
+ * it: nothing ends because of it.
+ * Return: seconds, 0 for the built-in pair.
+ */
+int wpe_ai_stall_notice_seconds(void)
+{
+ return wpe_ai_stall_limit_from_text(getenv("XWPE_AI_STALL_NOTICE"));
+}
+
+/**
  * wpe_ai_project_scope_from_name - The scope an AIProjectInstructions value names.
  * @name: the value from xwperc or the environment (NULL allowed).
  *
@@ -2604,6 +2620,8 @@ static void ai_usage_read_ollama(struct json_object *o, wpe_ai_usage *u)
  ai_usage_set_long(u, &u->out, ai_json_long(o, "eval_count"));
  ai_usage_set_long(u, &u->cached, ai_json_long(o, "prompt_eval_cached_count"));
  ai_usage_set_long(u, &u->eval_ns, ai_json_long(o, "eval_duration"));
+ ai_usage_set_long(u, &u->prompt_ns, ai_json_long(o, "prompt_eval_duration"));
+ ai_usage_set_long(u, &u->load_ns, ai_json_long(o, "load_duration"));
  if (json_object_object_get_ex(o, "done_reason", &r))
   ai_usage_set_reason(u, json_object_get_string(r));
 }
@@ -3425,6 +3443,21 @@ void wpe_ai_profile_cancel(wpe_ai_profile_get *p)
  free(p);
 }
 
+/**
+ * ai_ps_path - The path of the server's list of loaded models.
+ * @out: the path; @n: its size.
+ *
+ * Ollama answers it with the models in memory and how much of each sits on
+ * the GPU.  Where the model sits after a turn (wpe_ai_placement_check) and
+ * what the server is doing during a long wait (ai_live_probe_ollama) ask the
+ * same question, so the path, which follows an endpoint that ends in /v1,
+ * is made here once.
+ */
+static void ai_ps_path(char *out, size_t n)
+{
+ ai_make_path(e_ai_backend, "/api/ps", out, n);
+}
+
 /* The model whose placement was already read, so the server is asked once. */
 static char *g_placement_model = NULL;
 
@@ -3483,7 +3516,7 @@ void wpe_ai_placement_check(wpe_ai_placement_fn done, void *ud)
  nh = ai_headers(e_ai_backend, hdrs, AI_LIST_HEADERS_MAX);
  hdrs[nh] = NULL;
  err[0] = '\0';
- ai_make_path(e_ai_backend, "/api/ps", path, sizeof path);
+ ai_ps_path(path, sizeof path);
  if (wpe_http_get_start(e_ai_endpoint, path, (const char *const *)hdrs,
                         AI_PROFILE_DEADLINE_MS, 0, ai_placement_got, a,
                         err, sizeof err)) {
@@ -3494,6 +3527,130 @@ void wpe_ai_placement_check(wpe_ai_placement_fn done, void *ud)
   free(a);
  }
  for (i = 0; i < nh; i++) free(hdrs[i]);
+}
+
+/* ----- what the server is doing during a long wait ----------------------- */
+
+/* The most bytes of the server's list of loaded models that are read. */
+#define AI_LIVE_PROBE_BODY_MAX 65536
+
+struct wpe_ai_live_probe {
+ wpe_http_get         *get;
+ wpe_ai_live_probe_fn  done;
+ void                 *ud;
+ char                 *model;
+};
+
+/**
+ * ai_live_answer_how - The reader's name for how a GET ended.
+ * @got: the end of the GET.  Return: WPE_AI_LIVE_ANS_*.
+ *
+ * Only a connect the other end refused is REFUSED (the server is gone); a
+ * connection that was accepted and then closed, a send that failed or a
+ * handshake that did not finish is BROKEN, which says nothing of the server.
+ */
+static int ai_live_answer_how(const wpe_http_got *got)
+{
+ if (got->how == WPE_HTTP_GOT_DONE)
+  return WPE_AI_LIVE_ANS_DONE;
+ if (got->how == WPE_HTTP_GOT_TIMED_OUT)
+  return WPE_AI_LIVE_ANS_TIMED_OUT;
+ if (wpe_http_reason_is_refused(got->why))
+  return WPE_AI_LIVE_ANS_REFUSED;
+ return WPE_AI_LIVE_ANS_BROKEN;
+}
+
+/**
+ * ai_live_probe_got - The server answered (or did not): hand over the verdict.
+ * @got: the answer; @ud: the probe.
+ *
+ * The probe is freed here, after its owner heard the verdict: the owner drops
+ * its pointer in the callback.
+ */
+static void ai_live_probe_got(const wpe_http_got *got, void *ud)
+{
+ struct wpe_ai_live_probe *p = ud;
+ wpe_ai_live_verdict v;
+ wpe_ai_live_answer_verdict(ai_live_answer_how(got), got->status,
+                            got->body, p->model, &v);
+ wpe_ai_trace("live probe model=%s verdict=%s pct=%d", p->model,
+              wpe_ai_live_verdict_name(v.verdict), v.pct);
+ p->get = NULL;
+ p->done(&v, p->ud);
+ free(p->model);
+ free(p);
+}
+
+/**
+ * ai_live_start_failed - What a probe that could not even start says.
+ * @why: the reason the HTTP layer gave.
+ * @out: the verdict.
+ *
+ * A connect the other end refused means nothing listens at the address:
+ * GONE.  Any other reason (no descriptor, no room on the loop, a malformed
+ * address) says nothing about the server and is UNKNOWN.
+ */
+static void ai_live_start_failed(const char *why, wpe_ai_live_verdict *out)
+{
+ wpe_ai_live_answer_verdict(wpe_http_reason_is_refused(why) ? WPE_AI_LIVE_ANS_REFUSED
+                                                            : WPE_AI_LIVE_ANS_BROKEN,
+                            0, "", "", out);
+}
+
+/**
+ * ai_live_probe_ollama - Ask an Ollama server what it is doing with a model.
+ * @endpoint, @path: the server the stalled request went to and the path of its
+ * list of loaded models, both as they were when the request left (Options
+ * may change the endpoint while the run waits, and the question is about the
+ * server that holds the request); @model: the model it named; @done, @ud:
+ * told the verdict from the loop; @now: the verdict of an ask that failed at
+ * once.
+ *
+ * The user waiting on a silent server learns whether the model is loaded and
+ * on the GPU, still loading, or pushed out by another model, without the
+ * editor waiting for the answer: it is a GET on the editor's loop with its
+ * own short deadline.
+ * Return: the probe, or NULL with *now set when it failed at once.
+ */
+static struct wpe_ai_live_probe *ai_live_probe_ollama(const char *endpoint, const char *path,
+                                                      const char *model,
+                                                      wpe_ai_live_probe_fn done, void *ud,
+                                                      wpe_ai_live_verdict *now)
+{
+ struct wpe_ai_live_probe *p;
+ char *hdrs[AI_LIST_HEADERS_MAX + 1], err[AI_LISTING_WHY_MAX];
+ int i, nh;
+ p = calloc(1, sizeof *p);
+ if (!p) {
+  ai_live_start_failed("out of memory", now);
+  return NULL;
+ }
+ p->done = done;
+ p->ud = ud;
+ p->model = ai_strdup(model ? model : "");
+ nh = ai_headers(WPE_AI_OLLAMA, hdrs, AI_LIST_HEADERS_MAX);
+ hdrs[nh] = NULL;
+ err[0] = '\0';
+ p->get = wpe_http_get_start(endpoint, path, (const char *const *)hdrs,
+                             WPE_AI_LIVE_PROBE_DEADLINE_MS, AI_LIVE_PROBE_BODY_MAX,
+                             ai_live_probe_got, p, err, sizeof err);
+ for (i = 0; i < nh; i++) free(hdrs[i]);
+ if (!p->get) {
+  ai_live_start_failed(err, now);
+  free(p->model);
+  free(p);
+  return NULL;
+ }
+ return p;
+}
+
+void wpe_ai_live_probe_cancel(wpe_ai_live_probe *p)
+{
+ if (!p)
+  return;
+ wpe_http_get_cancel(p->get);
+ free(p->model);
+ free(p);
 }
 
 /* Case-insensitive substring test (strcasestr is not portable). */
@@ -3617,6 +3774,8 @@ static int  ai_stream_advance_open(struct wpe_ai_stream *st);
 static int  ai_stream_overdue(const struct wpe_ai_stream *st);
 static int  ai_stream_fail_overdue(struct wpe_ai_stream *st);
 static void ai_stream_arm_deadline(struct wpe_ai_stream *st);
+static void ai_stream_mark_sent(struct wpe_ai_stream *st);
+static int  ai_stream_first_byte_came(const struct wpe_ai_stream *st);
 
 struct wpe_ai_stream {
  int             backend;
@@ -3652,6 +3811,12 @@ struct wpe_ai_stream {
  int             req_nh;
  long            deadline;     /* wpe_http_now_ms() by which a byte must come   */
  long            last_byte_ms; /* wpe_http_now_ms() when the last byte came     */
+ long            sent_ms;      /* wpe_http_now_ms() when the request was sent, 0 = not yet */
+ long            id;           /* which stream this is: a later stream never has an earlier one's */
+ size_t          req_bytes;    /* the size of the request body, for the prompt estimate */
+ char           *model;        /* the model the request named                    */
+ char           *endpoint;     /* the server it went to, as it was then: Options may change the current one */
+ char           *ps_path;      /* the path of that server's list of loaded models (Ollama), or NULL */
  char           *transport_err; /* why the open or the wait failed, or NULL     */
  int             abandoned;    /* the editor could not watch it: pump fails    */
  int             stalled;      /* AIStallLimit seconds without a byte ended it  */
@@ -3873,6 +4038,7 @@ static int ai_claudecli_open(struct wpe_ai_stream *st, const wpe_ai_req *req)
  wpe_http_stream_init(&st->hs);
  st->hs.header_done = 1;              /* no HTTP: treat all child output as body */
  st->hs.status = 200;
+ ai_stream_mark_sent(st);
  return 0;
 }
 
@@ -4434,6 +4600,58 @@ static void ai_mock_trace_request(const wpe_ai_req *req)
   }
 }
 
+/* The streams started so far: each takes the next number, so a later stream
+ * is never taken for an earlier one even when it lands on the same address. */
+static long g_stream_serial;
+
+/**
+ * ai_stream_note_request - Keep what the waiting words need to know of a request.
+ * @st: the new stream; @req: its request.
+ *
+ * The model it named (which may differ from the configured one after a fall
+ * back to a larger window), the size of what was sent (the prompt estimate
+ * the user reads while the model reads it) and the stream's number.
+ */
+static void ai_stream_note_request(struct wpe_ai_stream *st, const wpe_ai_req *req)
+{
+ const char *model = (req->model && *req->model) ? req->model
+                     : (e_ai_model ? e_ai_model : "");
+ st->id = ++g_stream_serial;
+ st->model = ai_strdup(model);
+ st->req_bytes = ai_req_bytes(req);
+ st->endpoint = ai_strdup(e_ai_endpoint ? e_ai_endpoint : "");
+ if (st->backend == WPE_AI_OLLAMA) {
+  char path[600];
+  ai_ps_path(path, sizeof path);
+  st->ps_path = ai_strdup(path);
+ }
+}
+
+int wpe_ai_live_can_probe(const wpe_ai_stream *st)
+{
+ return st && st->backend == WPE_AI_OLLAMA && st->ps_path && st->endpoint;
+}
+
+/**
+ * wpe_ai_live_probe_start - Ask the server this stream talks to what it is doing.
+ * @st: the stalled stream; @done, @ud: told the verdict; @now: the verdict of
+ * an ask that failed at once, or UNKNOWN for a backend that cannot be asked.
+ *
+ * The server, its path and the model are the stream's own, not the editor's
+ * current settings.
+ * Return: the probe, or NULL.
+ */
+wpe_ai_live_probe *wpe_ai_live_probe_start(const wpe_ai_stream *st, wpe_ai_live_probe_fn done,
+                                           void *ud, wpe_ai_live_verdict *now)
+{
+ if (!wpe_ai_live_can_probe(st)) {
+  now->verdict = WPE_AI_LIVE_UNKNOWN;
+  now->pct = WPE_AI_LIVE_PCT_UNKNOWN;
+  return NULL;
+ }
+ return ai_live_probe_ollama(st->endpoint, st->ps_path, st->model, done, ud, now);
+}
+
 wpe_ai_stream *wpe_ai_stream_start(const wpe_ai_req *req, char *errbuf, size_t errsz)
 {
  struct wpe_ai_stream *st = calloc(1, sizeof *st);
@@ -4441,10 +4659,14 @@ wpe_ai_stream *wpe_ai_stream_start(const wpe_ai_req *req, char *errbuf, size_t e
  st->backend = e_ai_backend;
  st->mock_hold = -1;
  st->mock_timer = WPE_TIMER_NONE;
+ ai_stream_note_request(st, req);
 
  if (st->backend == WPE_AI_MOCK) {
   if (ai_mock_open(st, req) != 0) {
    if (errbuf) snprintf(errbuf, errsz, "mock backend setup failed");
+   free(st->model);
+   free(st->endpoint);
+   free(st->ps_path);
    free(st);
    return NULL;
   }
@@ -4467,6 +4689,9 @@ wpe_ai_stream *wpe_ai_stream_start(const wpe_ai_req *req, char *errbuf, size_t e
  if (ai_stream_open_http(st, req, errbuf, errsz) != 0) {
   ai_stream_drop_request(st);
   wpe_http_close(&st->conn);
+  free(st->model);
+  free(st->endpoint);
+  free(st->ps_path);
   free(st);
   return NULL;
  }
@@ -4532,6 +4757,94 @@ int wpe_ai_stream_stalled(const wpe_ai_stream *st)
 }
 
 /**
+ * wpe_ai_stream_phase - Where the request stands, for the words of a wait.
+ * @st: a stream, NULL allowed.
+ *
+ * Connecting, sending, awaiting the first byte, streaming, or a command-line
+ * child at work.  "The first byte came" is the test AIAnswerTimeout uses, so
+ * the notice and the deadline agree about the phase.
+ * Return: WPE_AI_LIVE_PHASE_*.
+ */
+int wpe_ai_stream_phase(const wpe_ai_stream *st)
+{
+ if (!st || st->done || st->eof)
+  return WPE_AI_LIVE_PHASE_NONE;
+ if (st->is_subproc)
+  return WPE_AI_LIVE_PHASE_PROCESS;
+ if (st->opening)
+  return WPE_AI_LIVE_PHASE_CONNECTING;
+ if (st->sending)
+  return WPE_AI_LIVE_PHASE_SENDING;
+ if (ai_stream_first_byte_came(st))
+  return WPE_AI_LIVE_PHASE_STREAMING;
+ return WPE_AI_LIVE_PHASE_AWAITING;
+}
+
+/**
+ * wpe_ai_stream_silence_ms - How long the server has said nothing.
+ * @st: a stream, NULL allowed; @now: wpe_http_now_ms().
+ *
+ * Counted from the moment the request finished going out until the first
+ * byte, then from the last byte; 0 while connecting or sending.
+ * Return: milliseconds.
+ */
+long wpe_ai_stream_silence_ms(const wpe_ai_stream *st, long now)
+{
+ int phase = wpe_ai_stream_phase(st);
+ if (phase == WPE_AI_LIVE_PHASE_STREAMING)
+  return now - st->last_byte_ms;
+ if (phase == WPE_AI_LIVE_PHASE_AWAITING || phase == WPE_AI_LIVE_PHASE_PROCESS)
+  return now - st->sent_ms;
+ return 0;
+}
+
+const char *wpe_ai_stream_model(const wpe_ai_stream *st)
+{
+ return st && st->model ? st->model : "";
+}
+
+long wpe_ai_stream_request_bytes(const wpe_ai_stream *st)
+{
+ return st ? (long)st->req_bytes : 0;
+}
+
+long wpe_ai_stream_id(const wpe_ai_stream *st)
+{
+ return st ? st->id : 0;
+}
+
+int wpe_ai_stream_is_test(const wpe_ai_stream *st)
+{
+ return st && st->backend == WPE_AI_MOCK;
+}
+
+/**
+ * wpe_ai_stream_child_alive - Is the command-line child of this stream still running?
+ * @st: a stream, NULL allowed.
+ *
+ * The notice of a child that has said nothing says "process alive" only while
+ * that is true; its end is the existing "claudecli ended" path.
+ * Return: 1 while it runs.
+ */
+int wpe_ai_stream_child_alive(const wpe_ai_stream *st)
+{
+ int status = 0;
+ return st && st->is_subproc && wpe_child_ended(&st->child, &status) == WPE_CHILD_RUNS;
+}
+
+/**
+ * wpe_ai_stream_peer - host:port of the server a stream talks to.
+ * @st: a stream; @buf, @n: where the name goes ("" for a stream with no server).
+ */
+void wpe_ai_stream_peer(const wpe_ai_stream *st, char *buf, size_t n)
+{
+ if (st && st->conn.port > 0)
+  wpe_fmt_shown(buf, n, "%s:%d", st->conn.host, st->conn.port);
+ else
+  wpe_fmt_shown(buf, n, "%s", "");
+}
+
+/**
  * ai_stream_overdue - Must the request end now for lack of progress?
  * @st: an HTTP stream.
  *
@@ -4550,7 +4863,7 @@ static int ai_stream_overdue(const struct wpe_ai_stream *st)
  if (st->is_subproc || st->eof)
   return 0;
  now = wpe_http_now_ms();
- if (st->hs.raw_len > 0)
+ if (ai_stream_first_byte_came(st))
   return ai_stream_stalled(st, now);
  if (ai_stream_connect_overdue(st, now))
   return 1;
@@ -4632,6 +4945,8 @@ static int ai_stream_send_request(struct wpe_ai_stream *st)
  if (wpe_http_send_step(&st->conn) == WPE_HTTP_SEND_FAILED)
   return -1;
  st->sending = (st->conn.out != NULL);
+ if (!st->sending)
+  ai_stream_mark_sent(st);
  return 0;
 }
 
@@ -4646,8 +4961,10 @@ static int ai_stream_advance_send(struct wpe_ai_stream *st)
  int rc = wpe_http_send_step(&st->conn);
  if (rc == WPE_HTTP_SEND_FAILED)
   return ai_stream_fail(st, "request failed");
- if (rc == WPE_HTTP_SEND_DONE)
+ if (rc == WPE_HTTP_SEND_DONE) {
   st->sending = 0;
+  ai_stream_mark_sent(st);
+ }
  return 0;
 }
 
@@ -4661,6 +4978,33 @@ static int ai_stream_advance_send(struct wpe_ai_stream *st)
 static void ai_stream_arm_deadline(struct wpe_ai_stream *st)
 {
  st->deadline = wpe_http_now_ms() + (long)e_ai_answer_timeout * AI_MS_PER_S;
+ st->sent_ms = wpe_http_now_ms();
+}
+
+/**
+ * ai_stream_mark_sent - The request is out: the silence is counted from now.
+ * @st: the stream.
+ *
+ * The notice for a server that says nothing measures from the moment the
+ * request finished going out, not from the connect: a slow connect is not a
+ * model that is slow to answer.
+ */
+static void ai_stream_mark_sent(struct wpe_ai_stream *st)
+{
+ st->sent_ms = wpe_http_now_ms();
+}
+
+/**
+ * ai_stream_first_byte_came - Has the server begun to answer?
+ * @st: the stream.
+ *
+ * The one test of "the first byte came", shared by the deadline
+ * (ai_stream_overdue) and the phase the user is told
+ * (wpe_ai_stream_phase), so the two never disagree about where the request is.
+ */
+static int ai_stream_first_byte_came(const struct wpe_ai_stream *st)
+{
+ return st->hs.raw_len > 0;
 }
 
 /**
@@ -5112,6 +5456,9 @@ void wpe_ai_stream_free(wpe_ai_stream *st)
  free(st->transport_err);
  free(st->think);
  free(st->err_msg);
+ free(st->model);
+ free(st->endpoint);
+ free(st->ps_path);
  free(st);
 }
 

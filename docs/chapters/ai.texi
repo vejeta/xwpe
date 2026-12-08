@@ -285,9 +285,30 @@ nothing applied; the editor takes keys the whole time.  A value with a unit,
 such as @samp{1m}, is ignored and keeps the default.  The bound applies to the
 HTTP backends only: a command-line backend such as the claude CLI gives the
 editor no byte stream to time, and a child that stops answering is reported
-when it exits.  The waiting line's
-liveness notice and the choice to retry with less context belong to a later
-change.
+when it exits.
+
+@cindex AI, long wait notice
+@cindex AI, liveness probe
+A wait that runs long says what it is waiting for.  Before the first byte of
+the answer the waiting line adds @samp{model reading the prompt (~31k
+tokens)}, an estimate from the size of the request, and @samp{usually 40s}
+once an earlier turn has measured how fast the model reads a prompt.  After 15
+seconds of silence before the first byte, or 10 seconds inside an answer
+(@env{XWPE_AI_STALL_NOTICE} sets both, in whole seconds; a value with a unit
+such as @samp{1m} keeps the built-in times), a row of its own, wrapped like any
+other, names the silence (@samp{no answer for 48s}, @samp{stream stopped for
+12s}), what the server reports, the usual time, when
+@code{AIAnswerTimeout} would end the request, and the key @key{Esc}.  For Ollama the editor asks the server's list of loaded models
+on its loop, at the notice and every 15 seconds while it stands: the model
+loaded and the share of it on the GPU (@samp{m loaded, 100% GPU}, or
+@samp{48% GPU: slow}), @samp{loading the model}, or @samp{another model is
+loaded}.  A server that refuses the connection ends the request at once as a
+transport error naming @var{host}:@var{port}; a question that times out, a
+connection closed with no answer, an error status or an answer in another
+shape says @samp{connection open,
+server silent} and ends nothing.  The claude CLI at work says
+@samp{the claude CLI is working (process alive)}.  The notice never ends a
+request.
 
 @cindex AI, repeated tool calls
 A run that goes round in circles is told, then stopped.  A read
@@ -2091,6 +2112,10 @@ server: the connect, the TLS handshake and the first byte of the answer
 may go without a byte; 0, the default, never ends it, and a value that is not
 all digits (@samp{1m}) or is above 86400 keeps the default.  It applies to the
 HTTP backends only.
+@env{XWPE_AI_STALL_NOTICE} sets, in whole seconds, the silence after which a long
+wait is explained in a notice row (15 seconds before the first byte and 10
+inside an answer when unset); a value that is not all digits keeps the default,
+and only the notice depends on it.
 
 @cindex AI, current file in the prompt
 A chat sends the current file with the question.  When the file is longer than

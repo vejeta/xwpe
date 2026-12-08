@@ -2567,6 +2567,10 @@ int wpe_ai_pane_save(FENSTER *f)
  * the seconds elapsed, redrawn in place on one pane line so a slow local
  * model looks alive instead of frozen.  The task's heartbeat (ai_op_tick)
  * calls ai_spin_cb about 8 times a second. */
+/* Room for the words the waiting line adds: the phase, the prompt estimate,
+ * the usual time and what the server reported. */
+#define AI_SPIN_WORDS_MAX WPE_AI_LIVE_LINE_MAX
+
 typedef struct {
  FENSTER *f;
  const char *label;
@@ -2575,6 +2579,7 @@ typedef struct {
  long out_tok;    /* tokens of the answer so far (estimated from its bytes), 0 = none yet */
  long ctx_tok;    /* tokens the window held after the last turn, 0 = not known yet        */
  int  win_tok;    /* the window the run is sized for, 0 = not shown                        */
+ char words[AI_SPIN_WORDS_MAX]; /* what the wait is doing, after "(Esc cancels)": "" = nothing */
 } ai_spin;
 
 /* Room for the gauge after the seconds: "  out 1.2k tok  ctx 21k/32k". */
@@ -2632,13 +2637,17 @@ static void ai_spin_cb(void *ud, int elapsed_s)
  ai_spin *sp = ud;
  FENSTER *wf;
  static const char frames[] = "-\\|/";
- char line[160], gauge[AI_SPIN_GAUGE_MAX * 2];
+ char line[160 + AI_SPIN_WORDS_MAX], gauge[AI_SPIN_GAUGE_MAX * 2], words[AI_SPIN_WORDS_MAX + 2];
  if (!sp->open) return;
  wf = ai_pane_win(sp->f);
  if (!wf) return;
  ai_spin_gauge(sp, gauge, sizeof gauge);
- snprintf(line, sizeof line, "%s %c  %ds%s  (Esc cancels)",
-          sp->label, frames[sp->i & 3], elapsed_s, gauge);
+ if (sp->words[0])
+  WPE_FMT_SHOWN(words, "  %s", sp->words);
+ else
+  WPE_FMT_SHOWN(words, "%s", "");
+ snprintf(line, sizeof line, "%s %c  %ds%s  (Esc cancels)%s",
+          sp->label, frames[sp->i & 3], elapsed_s, gauge, words);
  sp->i++;
  ai_pane_set_last(wf, line);
 }
@@ -2652,6 +2661,7 @@ static ai_spin ai_spin_begin(FENSTER *f, const char *label)
  FENSTER *wf = ai_pane_win(f);
  sp.f = f; sp.label = label; sp.i = 0; sp.open = 0;
  sp.out_tok = 0; sp.ctx_tok = 0; sp.win_tok = 0;
+ WPE_FMT_SHOWN(sp.words, "%s", "");
  if (wf && ai_pane_commit(wf) == E_BUFFER_OK) {
   ai_pane_set_last_as(wf, label, AI_ROLE_MACHINERY);
   sp.open = 1;
@@ -3311,6 +3321,8 @@ static int ai_chat_end_cut_reply(ai_chat_session *s)
  return 1;
 }
 
+static void ai_live_learn_turn(const char *model, const wpe_ai_usage *u);   /* with the wait's glue, below */
+
 /**
  * ai_chat_note_turn - Trace what the server said about a chat turn, and check
  * where the model sits.
@@ -3325,6 +3337,7 @@ static void ai_chat_note_turn(ai_chat_session *s)
  long in = -1, out = -1;
  const char *reason = "unknown";
  wpe_ai_stream_usage(s->st, &u);
+ ai_live_learn_turn(wpe_ai_stream_model(s->st), &u);
  if (u.have) {
   in = u.in;
   out = u.out;
@@ -9237,6 +9250,10 @@ struct ai_async_op {
                                 task in traces and in the pane when it is dropped */
  int      save_id;
  ai_spin  spin;
+ wpe_ai_live live;           /* what the wait for this stream has said so far (we_ai_live.c) */
+ long     live_stream;       /* the stream `live` describes: 0 until the first tick */
+ wpe_ai_live_probe *probe;   /* the ask of the server in flight, or NULL         */
+ int      live_gone;         /* the ask found nobody at the server's address     */
  time_t   start;
  char    *acc;               /* current turn's reply collected from the stream */
  size_t   acc_len, acc_cap;
@@ -9455,22 +9472,285 @@ static void ai_op_feed_gauge(ai_async_op *op)
  op->spin.win_tok = wpe_ai_window_known() ? wpe_ai_window_tokens() : 0;
 }
 
+/* ----- what the wait says: the glue of the owner we_ai_live.c ------------ */
+
+static void ai_spin_end(ai_spin *sp, ECNT *cn);   /* with the task's end, below */
+
+/* Room for host:port in the words, and for the line that says a server is gone. */
+#define AI_LIVE_PEER_MAX 160
+#define AI_LIVE_WHY_MAX  320
+/* Milliseconds in a second, and nanoseconds in a millisecond, for the wait's figures. */
+#define AI_LIVE_MS_PER_S  1000L
+#define AI_LIVE_NS_PER_MS 1000000L
+/* The expected time is held to this share of AIAnswerTimeout: 1 / AI_LIVE_HALF. */
+#define AI_LIVE_HALF      2
+
+/**
+ * ai_live_cancel_probe - Stop asking the server what it is doing.
+ * @op: the task.
+ *
+ * Every end of a request (the stream closed, Esc, the next turn, the editor's
+ * end) comes through here, so an answer never lands on a task that has moved
+ * on or is gone.
+ */
+static void ai_live_cancel_probe(ai_async_op *op)
+{
+ if (!op->probe)
+  return;
+ wpe_ai_live_probe_cancel(op->probe);
+ op->probe = NULL;
+ wpe_ai_live_probe_cancelled(&op->live);
+ wpe_ai_trace("agent wait probe cancelled");
+}
+
+/**
+ * ai_live_forget - The stream the wait described is over: start the next clean.
+ * @op: the task.
+ */
+static void ai_live_forget(ai_async_op *op)
+{
+ ai_live_cancel_probe(op);
+ wpe_ai_live_reset(&op->live);
+ op->live_gone = 0;
+ op->live_stream = 0;
+ WPE_FMT_SHOWN(op->spin.words, "%s", "");
+}
+
+/**
+ * ai_live_take_answer - Keep what the server was found to be doing.
+ * @op: the task; @v: the finding.
+ */
+static void ai_live_take_answer(ai_async_op *op, const wpe_ai_live_verdict *v)
+{
+ if (v->verdict == WPE_AI_LIVE_GONE)
+  op->live_gone = 1;
+ wpe_ai_live_probe_answer(&op->live, v);
+}
+
+/**
+ * ai_live_probe_done - The server's answer came on the loop.
+ * @v: the finding; @ud: the task.
+ */
+static void ai_live_probe_done(const wpe_ai_live_verdict *v, void *ud)
+{
+ ai_async_op *op = ud;
+ op->probe = NULL;                 /* the stream layer frees it after this call */
+ ai_live_take_answer(op, v);
+}
+
+/**
+ * ai_live_learn_turn - Teach the wait how fast this model reads a prompt.
+ * @model: the model the finished turn used; @u: what its server reported.
+ *
+ * From the second turn on, the waiting line says how long a prompt of this
+ * size usually takes, so a long wait that is normal is not called late.
+ * A server that reports no prompt time teaches nothing.
+ */
+static void ai_live_learn_turn(const char *model, const wpe_ai_usage *u)
+{
+ if (!u->have || u->in <= 0)
+  return;
+ wpe_ai_live_learn(model, u->in, u->prompt_ns / AI_LIVE_NS_PER_MS, u->load_ns / AI_LIVE_NS_PER_MS);
+}
+
+/**
+ * ai_live_ask - Ask the server what it is doing with this request's model.
+ * @op: the task; @st: its stream.
+ */
+static void ai_live_ask(ai_async_op *op, wpe_ai_stream *st)
+{
+ wpe_ai_live_verdict now;
+ wpe_ai_live_probe_sent(&op->live, wpe_http_now_ms());
+ op->probe = wpe_ai_live_probe_start(st, ai_live_probe_done, op, &now);
+ if (!op->probe)
+  ai_live_take_answer(op, &now);   /* it failed at once: that is the answer */
+}
+
+/**
+ * ai_live_follow - Start the wait's state afresh when the stream is a new one.
+ * @op: the task; @st: its stream.
+ *
+ * A multi-turn run opens a stream per turn; each turn's wait starts clean,
+ * and an ask still out for the last one is cancelled.
+ */
+static void ai_live_follow(ai_async_op *op, const wpe_ai_stream *st)
+{
+ long id = wpe_ai_stream_id(st);
+ if (op->live_stream == id)
+  return;
+ ai_live_forget(op);
+ op->live_stream = id;
+}
+
+/**
+ * ai_live_read_stream - What the stream says about itself, for one heartbeat.
+ * @st: the stream; @in: the facts the owner decides from.
+ *
+ * The only place that reads the stream's phase and silence, so the notice
+ * and the answer deadline see one stream and one clock.  A command-line child
+ * that is no longer running has no wait to describe: its end is told by the
+ * path that reads its output.
+ */
+static void ai_live_read_stream(const wpe_ai_stream *st, wpe_ai_live_in *in)
+{
+ long tokens = wpe_ai_tokens_for_bytes((size_t)wpe_ai_stream_request_bytes(st));
+ memset(in, 0, sizeof *in);
+ in->now_ms = wpe_http_now_ms();
+ in->phase = wpe_ai_stream_phase(st);
+ in->silence_ms = wpe_ai_stream_silence_ms(st, in->now_ms);
+ in->notice_key_s = wpe_ai_stall_notice_seconds();
+ in->expected_ms = wpe_ai_live_expected_ms(wpe_ai_stream_model(st), tokens);
+ if (in->expected_ms > e_ai_answer_timeout * AI_LIVE_MS_PER_S / AI_LIVE_HALF)
+  in->expected_ms = e_ai_answer_timeout * AI_LIVE_MS_PER_S / AI_LIVE_HALF;   /* a notice after the end is no notice */
+ in->can_ask = wpe_ai_live_can_probe(st);
+ if (in->phase == WPE_AI_LIVE_PHASE_PROCESS && !wpe_ai_stream_child_alive(st))
+  in->phase = WPE_AI_LIVE_PHASE_NONE;
+}
+
+/**
+ * ai_live_view - Gather what the words of the wait are told.
+ * @op: the task; @st: its stream; @in: this heartbeat's facts.
+ * @peer: room for host:port; @v: the view.
+ */
+static void ai_live_view(const ai_async_op *op, const wpe_ai_stream *st, const wpe_ai_live_in *in,
+                         char *peer, size_t peer_n, wpe_ai_live_view *v)
+{
+ memset(v, 0, sizeof *v);
+ wpe_ai_stream_peer(st, peer, peer_n);
+ v->prefix = op->run_start ? "[agent]" : "[AI]";
+ v->phase = in->phase;
+ v->silence_s = in->silence_ms / AI_LIVE_MS_PER_S;
+ v->found = op->live.found;
+ v->model = wpe_ai_stream_model(st);
+ v->peer = *peer ? peer : NULL;
+ v->tokens = wpe_ai_tokens_for_bytes((size_t)wpe_ai_stream_request_bytes(st));
+ v->expected_s = (in->expected_ms + AI_LIVE_MS_PER_S / 2) / AI_LIVE_MS_PER_S;
+ v->answer_limit_s = e_ai_answer_timeout;
+ v->is_test = wpe_ai_stream_is_test(st);
+ v->is_process = in->phase == WPE_AI_LIVE_PHASE_PROCESS;
+ v->noticed = op->live.noticed;
+}
+
+/**
+ * ai_live_spin_again - Open a fresh waiting line below the notice just written.
+ * @op: the task.
+ *
+ * The sequence a cut retry uses: the waiting line ends, the row is written
+ * where it stood, and a new waiting line begins under it.  A chat's waiting
+ * line is the reply's, so it keeps the reply's colour.
+ */
+static void ai_live_spin_again(ai_async_op *op)
+{
+ FENSTER *wf = ai_pane_win(op->f);
+ op->spin = ai_spin_begin(op->f, op->spin.label);
+ if (wf && op->kind && !strcmp(op->kind, AI_KIND_CHAT))
+  ai_pane_set_last_role(wf, AI_ROLE_ASSISTANT);
+}
+
+/**
+ * ai_live_write_notice - Tell the user that the wait runs long, and why it may.
+ * @op: the task; @st: its stream; @in: this heartbeat's facts.
+ *
+ * What the user gets: one wrapped row that names the silence, what the server
+ * reports, how long a prompt this size usually takes and the keys they have,
+ * written above the waiting line instead of replacing it.  It does not raise
+ * the pane over what the user is doing.
+ */
+static void ai_live_write_notice(ai_async_op *op, wpe_ai_stream *st, const wpe_ai_live_in *in)
+{
+ char peer[AI_LIVE_PEER_MAX], text[WPE_AI_LIVE_LINE_MAX], row[WPE_AI_LIVE_LINE_MAX + sizeof AI_ATTN_MARK];
+ wpe_ai_live_view v;
+ ai_live_view(op, st, in, peer, sizeof peer, &v);
+ wpe_ai_live_notice_text(&v, text, sizeof text);
+ WPE_FMT_SHOWN(row, "%s%s", AI_ATTN_MARK, text);
+ if (op->spin.open && e_window_is_open(op->cn, op->f)) {
+  ai_spin_end(&op->spin, op->cn);
+  ai_pane(op->f, row, AI_ROLE_ATTENTION, 0);
+  ai_live_spin_again(op);
+ }
+ wpe_ai_live_notice_written(&op->live);
+ wpe_ai_trace("agent wait notice=%d probe=%s silence_s=%ld expected_s=%ld",
+              op->live.notices, wpe_ai_live_verdict_name(op->live.found.verdict),
+              v.silence_s, v.expected_s);
+}
+
+/**
+ * ai_live_end_if_gone - End the request whose server is no longer there.
+ * @op: the task; @st: its stream.
+ *
+ * The ask found nobody at the address: the stream ends as the transport error
+ * it is, naming host:port, through the path every failed stream takes.  A
+ * probe that merely timed out never comes here.
+ */
+static void ai_live_end_if_gone(ai_async_op *op, wpe_ai_stream *st)
+{
+ char peer[AI_LIVE_PEER_MAX], why[AI_LIVE_WHY_MAX];
+ if (!op->live_gone)
+  return;
+ op->live_gone = 0;
+ wpe_ai_stream_peer(st, peer, sizeof peer);
+ WPE_FMT_SHOWN(why, "no answer from %s: nothing is listening there any more", peer);
+ wpe_ai_stream_abandon(st, why);
+ wpe_fd_dispatch(wpe_ai_stream_fd(st));
+}
+
+/**
+ * ai_live_tick - One heartbeat of the wait: ask, tell, or end it.
+ * @op: the running task.
+ *
+ * What the user gets while a model is slow: the waiting line says what the
+ * editor is waiting for, a long silence becomes a notice that says what the
+ * server reports, and a server that is gone ends the request at once instead
+ * of leaving the waiting line to stand until the answer deadline.  Nothing
+ * here ends a request because it is slow.
+ */
+static void ai_live_tick(ai_async_op *op)
+{
+ wpe_ai_stream *st = ai_op_stream(op);
+ wpe_ai_live_in in;
+ wpe_ai_live_view v;
+ char peer[AI_LIVE_PEER_MAX];
+ int act;
+ if (!st) {
+  ai_live_forget(op);
+  return;
+ }
+ ai_live_follow(op, st);
+ ai_live_read_stream(st, &in);
+ act = wpe_ai_live_step(&op->live, &in);
+ if (act & WPE_AI_LIVE_DO_PROBE)
+  ai_live_ask(op, st);
+ if (op->live_gone) {
+  ai_live_end_if_gone(op, st);
+  return;
+ }
+ if (act & WPE_AI_LIVE_DO_NOTICE)
+  ai_live_write_notice(op, st, &in);
+ ai_live_view(op, st, &in, peer, sizeof peer, &v);
+ wpe_ai_live_wait_words(&v, op->spin.words, sizeof op->spin.words);
+}
+
 /* animate the in-flight op's spinner (called from the heartbeat) -- but not
  * while it is paused (a modal approval / review is on the pane) -- and end
  * the task when its server let the deadline pass. */
 static void ai_op_tick(void)
 {
- if (!g_ai_op || g_ai_op->paused)
+ ai_async_op *op = g_ai_op;
+ if (!op || op->paused)
   return;
- ai_op_feed_gauge(g_ai_op);
- ai_spin_cb(&g_ai_op->spin, (int)(time(NULL) - g_ai_op->start));
- ai_op_end_if_overdue(g_ai_op);
+ ai_op_feed_gauge(op);
+ ai_live_tick(op);
+ if (g_ai_op != op)             /* the wait found the server gone: the task has ended */
+  return;
+ ai_spin_cb(&op->spin, (int)(time(NULL) - op->start));
+ ai_op_end_if_overdue(op);
 }
 
 /* Close just the stream fd (between turns of a multi-turn op the heartbeat and
  * conversation must survive). */
 static void ai_op_stream_close(ai_async_op *op)
 {
+ ai_live_cancel_probe(op);
  if (op->fd >= 0) { wpe_fd_del(op->fd); op->fd = -1; }
  if (op->st) { wpe_ai_stream_free(op->st); op->st = NULL; }
 }
@@ -9528,6 +9808,7 @@ static long ai_now_ms(void)
 static void ai_op_capture_usage(ai_async_op *op)
 {
  wpe_ai_stream_usage(op->st, &op->usage);
+ ai_live_learn_turn(wpe_ai_stream_model(op->st), &op->usage);
 }
 
 /**
@@ -9692,6 +9973,7 @@ static void ai_op_detach(ai_async_op *op)
 {
  ai_page_drop_for(op);
  ai_spin_end(&op->spin, op->cn);
+ ai_live_cancel_probe(op);
  if (op->fd >= 0) wpe_fd_del(op->fd);
  ai_hb_release();
  wpe_ai_stream_free(op->st);
@@ -9706,6 +9988,7 @@ static void ai_op_detach(ai_async_op *op)
 
 static void ai_op_free(ai_async_op *op)
 {
+ ai_live_cancel_probe(op);
  if (op->free_ud && op->ud) op->free_ud(op->ud);
  ai_ml_free(&op->ml);
  wpe_ai_ledger_free(&op->ledger);

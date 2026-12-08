@@ -97,6 +97,7 @@ towlower|towupper|towctrans|towlower_l|towupper_l|towctrans_l
 refresh|wrefresh|doupdate|endwin|resizeterm|def_prog_mode|reset_prog_mode|reset_shell_mode we_term.o
 tcsetattr|tcgetattr we_term.o we_child.o
 e_mouse_tracking_enable|e_mouse_tracking_disable we_term.o
+wpe_http_open|wpe_http_request|wpe_http_wait we_ai_http_sync.o
 EOF
 
 # Who has the terminal has one owner, the terminal session of we_term.c: the

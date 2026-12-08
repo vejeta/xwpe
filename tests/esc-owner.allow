@@ -41,6 +41,7 @@ K5|result|we_ai_wait.c|ai_wait_keys|1|takes what was typed while the assistant w
 K4|claim|the assistant's task|edit.h|E_SAY_ASSISTANT_BUSY|1|the line a locked window says when it refuses a key
 K4|claim|the assistant's task|we_ai.c|AI_CLI_ENDS|1|what a stalled write to the assistant's child ends with
 K4|claim|the assistant's turn|we_ai_host.c|HOST_ENDS|1|what a stalled write to the hosted engine ends with
+K4|claim|the assistant's task|we_ai_live.c|wpe_ai_live_notice_text|1|the notice of a long wait names Esc as the way out
 K4|loop|ai_agent_read_yes_no|we_ai_ui.c|AI_APPROVAL_KEYS|1|the tool approval box: Esc is its deny
 K4|claim|the chat pane|we_ai_ui.c|ai_agent_offer_follow_up|1|the pane's own hint that Esc leaves it
 K4|word|ai_build_system|we_ai_ui.c|ai_build_system|1|text of the system prompt sent to the model, not a line the user reads

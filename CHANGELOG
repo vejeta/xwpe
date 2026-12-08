@@ -1073,6 +1073,23 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* A long wait for a model now says what it is waiting for.  While the first
+  byte of an answer is awaited the waiting line adds "model reading the prompt
+  (~31k tokens)" (the size is an estimate), and "usually 40s" once an earlier
+  turn has measured how fast the model reads a prompt.  After 15 s of silence
+  before the first byte, or 10 s inside an answer (XWPE_AI_STALL_NOTICE sets
+  both, in whole seconds), a wrapped row says "no answer for 48s" or "stream
+  stopped for 12s" and what the server reports: for Ollama, asked on the
+  editor's loop from its list of loaded models (the server the request went
+  to, even if Options changed the endpoint since), the model loaded and how
+  much of it is on the GPU, still loading, or another model holding the
+  server.  A server that refuses the connection ends the request at once as a
+  transport error naming host:port; a question that timed out, was closed
+  with no answer or was answered with an error says nothing and ends nothing.
+  The claude CLI at work says "the claude CLI is working (process alive)".
+  Nothing ends because a wait is long: the notice names Esc, and
+  AIAnswerTimeout still ends a request that never gets a first byte.
+
 * The review no longer says a run changed nothing when it overwrote a file
   the checkpoint had no copy of.  Before, a file that was not open in a
   window, or that git did not track, could be rewritten and the review said
