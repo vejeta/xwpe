@@ -39,10 +39,11 @@ LATE_MS = 4000                  # the run's last turn comes this late, so git ca
 RUN_EDIT = terminal.RUN_EDIT
 PID = terminal.PID
 APPROVED = terminal.APPROVED
-ROUND_OPEN = "changeset round wait open"
-ROUND_CLOSED = "changeset round wait ignored="
-FINISH_OPEN = "changeset finish wait open"
-FINISH_CLOSED = "changeset finish wait ignored="
+ROUND_OPEN = gui_owner.box_open_line(gui_owner.ROUND_BOX)
+ROUND_CLOSED = gui_owner.box_closed_line(gui_owner.ROUND_BOX)
+ROUND_HOLD = gui_owner.box_hold_line(gui_owner.ROUND_BOX)
+FINISH_OPEN = gui_owner.box_open_line(gui_owner.FINISH_BOX)
+FINISH_CLOSED = gui_owner.box_closed_line(gui_owner.FINISH_BOX)
 RUN_END = "agent end reason="               # the run is over: the gits after this line are the review's
 REVIEW_ASKED = "ask review dropped="         # the ui trace: the review's question settled
 DIALOG_PLACED = "layout placed a dialog"     # the ui trace: a dialog is on the screen (the commit message's)
@@ -180,7 +181,7 @@ def test_the_box_waits_for_its_quiet_second_and_nothing_is_held_before_it_under_
     wait_for(lambda: terminal._open_after_ms(rig.ai()) is not None, "the box to open", WAIT_S)
     after = terminal._open_after_ms(rig.ai())
     assert after >= terminal.QUIET_MS, "the box opened %d ms after the level began, before the quiet second:\n%s" % (after, rig.ai()[-600:])
-    wait_for(lambda: rig.ui_lines("keys hold round-wait"), "the box's hold", WAIT_S)
+    wait_for(lambda: rig.ui_lines(ROUND_HOLD), "the box's hold", WAIT_S)
     _release_and_settle(xwpe, rig)
     _close_review(xwpe, rig)
 
@@ -217,7 +218,7 @@ def test_keys_typed_before_a_rounds_box_are_kept_and_one_typed_while_it_is_up_is
     xwpe.key("x", delay=0.6)
     _release_and_settle(xwpe, rig)
     _close_review(xwpe, rig)
-    holds = rig.ui_lines("keys hold round-wait")
+    holds = rig.ui_lines(ROUND_HOLD)
     assert holds and "kept=3 refused=0 stop=0" in holds[0], rig.ui_lines("keys")
     assert any("dropped=0 back=3" in line for line in rig.ui_lines("keys release round-wait")), rig.ui_lines("keys")
     assert "changeset round wait ignored=1" in rig.ai(), "x was not counted as ignored"
@@ -274,7 +275,7 @@ def test_a_checkpoint_held_past_the_quiet_second_opens_its_box_under_x11(xwpe, r
     wait_for(lambda: terminal.CK_OPEN in rig.ai(), "the checkpoint's box", WAIT_S)
     after = terminal._open_after_ms(rig.ai(), terminal.CK)
     assert after is not None and after >= terminal.QUIET_MS, "the box opened %r ms after the level began:\n%s" % (after, rig.ai()[-600:])
-    wait_for(lambda: rig.ui_lines("keys hold " + terminal.CK_HOLD), "the box's hold", WAIT_S)
+    wait_for(lambda: rig.ui_lines(gui_owner.box_hold_line(gui_owner.CHECKPOINT_BOX)), "the box's hold", WAIT_S)
     rig.standin.release()
 
 
@@ -297,7 +298,7 @@ def test_keys_typed_in_the_checkpoints_quiet_second_are_kept_and_one_typed_while
     xwpe.key("alt+1", delay=0.6)                 # the review left the focus in Messages: the keys went to the file's window
     xwpe.save()
     text = xwpe.saved_text()
-    holds = rig.ui_lines("keys hold " + terminal.CK_HOLD)
+    holds = rig.ui_lines(gui_owner.box_hold_line(gui_owner.CHECKPOINT_BOX))
     assert holds and "kept=3 refused=0 stop=0" in holds[0], rig.ui_lines("keys")
     assert "abc" in text, "the kept keys are not in the text, in order: %r" % text
     assert "z" not in text, "the key typed while the box was up arrived: %r" % text

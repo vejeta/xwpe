@@ -11,6 +11,7 @@ import subprocess
 import time
 
 import pytest
+import gui_owner
 from conftest import wait_for
 
 # The trace is outside the workspace: a file the editor writes in it while the hooks run would be seen
@@ -69,7 +70,7 @@ def _start_commit(xwpe, folder):
     """c, then Enter on the default message, and wait for the hooks' box."""
     xwpe.key("c", delay=1.5)
     xwpe.key("Return", delay=1.5)
-    wait_for(lambda: "changeset hooks wait open" in _trace(folder), "the hooks' box", 60)
+    wait_for(lambda: gui_owner.box_open_line(gui_owner.HOOKS_BOX) in _trace(folder), "the hooks' box", 60)
 
 
 # @scenario SC-ai-contain-d185-h-esc-x11

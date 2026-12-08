@@ -13,7 +13,7 @@ import subprocess
 import pytest
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, WPE_BIN, wait_box_keys, wait_trace, wait_until
-from gui_owner import REVIEW_SETTLED
+from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED
 from test_ai_changeset import (_ai_build, _git, _git_commit,
                                _trace_text, _messages_rows, _cursor_line,
                                TWENTY, TEN_CHANGED, CHANGED_LINE, ALT_T,
@@ -69,7 +69,7 @@ def _drive(tmp_path, workdir, reply, review_keys, wait_revert=False, jump=False)
         for k in review_keys:
             s.key(k, delay=0.8)
         if wait_revert:
-            assert wait_trace(s, trace, "changeset revert", 20), \
+            assert wait_trace(s, trace, REVERT_ALL_DONE, 20), \
                 "no revert happened:\n" + _trace_text(trace)
         if jump:
             s.key(ALT_T, delay=0.8)

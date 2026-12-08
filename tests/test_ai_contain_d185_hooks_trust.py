@@ -19,7 +19,7 @@ import pytest
 from host_tools import needs, named_process_lines
 from mode_premise import folder_mode_is_obeyed
 from wpe_driver import WpeSession, wait_box_keys, wait_until, WAIT_SCALE
-from gui_owner import box_settled
+from gui_owner import HOOKS_BOX, box_open_line, box_settled
 from test_ai_changeset import _ai_build, _trace_text, ORIG
 from test_ai_contain_git_escapes import _git, _repo
 from test_ai_contain_round13 import _hooks, _show, _head
@@ -35,7 +35,7 @@ pytestmark = [
 ]
 
 ESC = "\033"
-BOX_OPEN = "changeset hooks wait open"
+BOX_OPEN = box_open_line(HOOKS_BOX)
 QUESTION_SETTLED = "box review-hook-apply settled"
 
 

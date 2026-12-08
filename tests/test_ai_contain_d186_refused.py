@@ -9,7 +9,7 @@ import signal
 import pytest
 from host_tools import needs
 from wpe_driver import ALT, WpeSession, wait_box_keys, wait_until
-from gui_owner import box_settled
+from gui_owner import HOOKS_BOX, box_open_line, box_settled
 from test_ai_changeset import ORIG, _ai_build, _trace_text
 from test_ai_contain_round13 import _hooks, _show, _head
 from test_ai_contain_d185 import _journal_folder
@@ -157,7 +157,7 @@ def test_d186_a_stopped_hook_offers_no_fixes(tmp_path):
 
     def steps(s, trace):
         _press_c(s)
-        wait_until(s, lambda: "changeset hooks wait open" in _trace_text(trace), 60, what="the running hook")
+        wait_until(s, lambda: box_open_line(HOOKS_BOX) in _trace_text(trace), 60, what="the running hook")
         s.key(ESC, delay=1.0)
         _end_of_commit(s, trace)
         _review_again(s, trace, 2)

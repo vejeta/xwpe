@@ -13,7 +13,8 @@ import os
 import time
 import subprocess
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_box_keys, wait_screen
+from gui_owner import REVIEW_SETTLED
 
 
 def _ai_build():
@@ -43,12 +44,7 @@ def test_agent_apply_patch_edits_in_place(tmp_path):
     with WpeSession(str(tmp_path), seed, env_extra=env, filename="t.c") as s:
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("make main return 42"); s.key("\r", delay=0.8)
-        end = time.time() + 15
-        while time.time() < end:
-            s._drain(0.5)
-            t = (tmp_path / "a.trace").read_text() if (tmp_path / "a.trace").exists() else ""
-            if "changeset" in t:
-                break
+        wait_box_keys(s, tmp_path / "a.trace", REVIEW_SETTLED, 15)
         disp = "\n".join(s.display())
         assert "return 42;" in disp, \
             "open buffer did not show the patched line:\n" + disp

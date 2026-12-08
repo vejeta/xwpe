@@ -17,7 +17,7 @@ import subprocess
 import pytest
 import gui_owner
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, \
-    wait_deadline, wait_screen, wait_trace
+    wait_box_keys, wait_deadline, wait_review_answerable, wait_screen, wait_trace
 from mode_premise import special_bits_settable, workdir_in_my_group
 from seen_premise import reports_birth_time
 from seen_reuse import fs_type, make_file_with_number, reached_or_say
@@ -44,12 +44,7 @@ def test_agent_write_refreshes_open_file_and_lists_once(tmp_path):
                     env_extra=env, filename="t.c") as s:
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("change the return value in t.c"); s.key("\r", delay=0.8)
-        end = time.time() + 15
-        while time.time() < end:
-            s._drain(0.5)
-            t = (tmp_path / "a.trace").read_text() if (tmp_path / "a.trace").exists() else ""
-            if "changeset" in t:
-                break
+        wait_box_keys(s, tmp_path / "a.trace", gui_owner.REVIEW_SETTLED, 15)
         disp = "\n".join(s.display())
         # A0: the open buffer shows the agent's new content, not the stale text
         assert "return 7;" in disp, "open file was not refreshed after write:\n" + disp
@@ -88,6 +83,11 @@ def _wait_trace(s, trace, needle, secs=WAIT_S):
     return wait_trace(s, trace, needle, secs)
 
 
+def _wait_review(s, trace):
+    """Wait until the run's review can be answered (wpe_driver.wait_review_answerable)."""
+    wait_review_answerable(s, trace, WAIT_S)
+
+
 def _ask(s, prompt):
     s.key(ALT.AI); s.key("g"); s._drain(0.5)
     s.key(prompt); s.key("\r", delay=0.8)
@@ -118,7 +118,7 @@ def test_agent_write_keeps_the_files_setgid_bit(tmp_path):
                     filename="t.c") as s:
         _setgid_or_skip(t)
         _ask(s, "change the return value in t.c")
-        assert _wait_trace(s, trace, "changeset"), _trace_text(trace)
+        _wait_review(s, trace)
         s.key("a", delay=0.5)
     assert "return 7" in t.read_text(), "the write did not happen:\n" + t.read_text()
     assert stat.S_IMODE(t.stat().st_mode) == 0o2755, \
@@ -156,7 +156,7 @@ def test_agent_write_keeps_the_inode_and_the_other_names(tmp_path):
         # asks at every dial, and this row is about the write that follows a yes
         assert _wait_screen(s, LINKED_BOX), "no question for a file with two names"
         s.key("y", delay=0.8)
-        assert _wait_trace(s, trace, "changeset"), _trace_text(trace)
+        _wait_review(s, trace)
         s.key("a", delay=0.5)
     assert os.stat(t).st_ino == ino, "the write made a new file"
     assert os.stat(h).st_ino == ino and "return 7" in h.read_text(), \
@@ -281,7 +281,7 @@ def test_apply_patch_on_a_hard_linked_file_asks_under_auto(tmp_path):
 def _answer_and_finish(s, trace, answer):
     """Answer the open box, wait for the run's review and leave it with `a`."""
     s.key(answer, delay=0.8)
-    assert _wait_trace(s, trace, "changeset"), _trace_text(trace)
+    _wait_review(s, trace)
     s.key("a", delay=0.5)
 
 
@@ -424,7 +424,7 @@ def test_write_after_the_windows_file_was_touched_in_place(tmp_path, hook):
             assert REPLACED_BOX not in "\n".join(s.display()), "the box claims a replacement it cannot know"
             _answer_and_finish(s, trace, "y")
         else:
-            assert _wait_trace(s, trace, "changeset"), _trace_text(trace)
+            _wait_review(s, trace)
             assert _count(trace, "agent write confirm") == 0, \
                 "a file proven to be the window's own was asked about:\n" + _trace_text(trace)
             s.key("a", delay=0.5)
@@ -505,7 +505,7 @@ def _added_name_asks_twice(tmp_path, env_extra):
         assert _wait_screen(s, CHANGED_BOX), "no second question:\n" + "\n".join(s.display())
         assert REPLACED_BOX not in "\n".join(s.display()), "the box claims a replacement it cannot know"
         s.key("y", delay=0.8)
-        assert _wait_trace(s, trace, "changeset"), _trace_text(trace)
+        _wait_review(s, trace)
         s.key("a", delay=0.5)
     assert os.stat(t).st_ino == ino, "the write made a new file"
     assert os.stat(h).st_ino == ino and "return 7" in h.read_text(), \
@@ -766,7 +766,7 @@ def test_a_revert_that_finds_another_file_under_the_window_says_so(tmp_path):
     trace = _trace_of(tmp_path)
     with WpeSession(str(tmp_path), OLD, env_extra=_agent_env(trace, NEW_REPLY), filename="t.c") as s:
         _ask(s, "change the return value in t.c")
-        assert _wait_trace(s, trace, "changeset"), _trace_text(trace)
+        _wait_review(s, trace)
         _replace_on_disk(tmp_path, "t.c", REPLACEMENT)
         s.key("r", delay=1.5)
         pane = " ".join(pane_text_with_history(

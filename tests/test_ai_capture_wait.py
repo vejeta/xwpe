@@ -139,7 +139,10 @@ def _open_after_ms(trace, prefix="changeset round"):
     return int(found.group(1)) if found else None
 
 
-QUIET_HELD = "changeset round wait quiet held"   # the editor's line: the box's quiet second is held until the fifo is written
+QUIET_HELD = gui_owner.box_quiet_held_line(gui_owner.ROUND_BOX)   # the editor's line: the box's quiet second is held until the fifo is written
+ROUND_HOLD = gui_owner.box_hold_line(gui_owner.ROUND_BOX)         # the ui line: the keys typed before the box are kept
+ROUND_CLOSED = gui_owner.box_closed_line(gui_owner.ROUND_BOX)     # the editor's line: the box closed
+ROUND_RELAID = gui_owner.box_relaid_line(gui_owner.ROUND_BOX)     # the editor's line: the box was laid out again
 
 
 def quiet_hold_fifo(tmp_path):
@@ -213,7 +216,7 @@ def test_the_box_waits_for_its_quiet_second_and_nothing_is_held_before_it(tmp_pa
             _trace_text(h.trace)[-400:]
         after = _open_after_ms(_trace_text(h.trace))
         assert after >= QUIET_MS, "the box opened %d ms after the level began, before the quiet second:\n%s" % (after, _trace_text(h.trace)[-400:])
-        assert wait_until(h.s, lambda: _ui(tmp_path, "keys hold round-wait"), 15, what="the box's hold"), _ui(tmp_path, "keys")
+        assert wait_until(h.s, lambda: _ui(tmp_path, ROUND_HOLD), 15, what="the box's hold"), _ui(tmp_path, "keys")
         _wait_words(h.s, "reading the changes", what="the box")
         h.standin.release()
 
@@ -229,7 +232,7 @@ def test_esc_in_a_review_rounds_wait_stops_the_round(tmp_path):
         h.s.key(ESC, delay=0.8)
         assert wait_until(h.s, lambda: gui_owner.process_gone(held_pid), GONE_S, what="the held git to be stopped"), \
             "Esc did not stop the held git (pid %d)" % held_pid
-        assert wait_until(h.s, lambda: "changeset round wait ignored=" in _trace_text(h.trace), GONE_S,
+        assert wait_until(h.s, lambda: ROUND_CLOSED in _trace_text(h.trace), GONE_S,
                           what="the box to close")
         assert len(_starts(h.trace)) == h.n0 + 1, "git was started after Esc:\n" + _trace_text(h.trace)[-600:]
         assert "reading the changes" not in " ".join(_screen(h.s).split())
@@ -254,7 +257,7 @@ def test_keys_typed_before_a_rounds_box_are_kept_and_one_typed_while_it_is_up_is
         h.standin.release()
         wait_box_keys(h.s, h.trace, gui_owner.REVIEW_SETTLED)
         h.s.key("a", delay=0.8)
-    holds = _ui(tmp_path, "keys hold round-wait")
+    holds = _ui(tmp_path, ROUND_HOLD)
     assert holds and "kept=3 refused=0 stop=0" in holds[0], _ui(tmp_path, "keys")
     # the box's own turn took the x (counted in "ignored" below), so nothing was left for the release to drop
     assert any("dropped=0 back=3" in l for l in _ui(tmp_path, "keys release round-wait")), _ui(tmp_path, "keys")
@@ -269,11 +272,11 @@ def test_an_esc_typed_before_a_rounds_box_stops_it_and_is_not_passed_on(tmp_path
     with Held(tmp_path) as h:
         h.round_started()
         h.s.burst("a", "b", "c", ESC, delay=0.1)
-        assert wait_until(h.s, lambda: _ui(tmp_path, "keys hold round-wait"), 15, what="the box's hold")
-        assert wait_until(h.s, lambda: "changeset round wait ignored=" in _trace_text(h.trace), GONE_S,
+        assert wait_until(h.s, lambda: _ui(tmp_path, ROUND_HOLD), 15, what="the box's hold")
+        assert wait_until(h.s, lambda: ROUND_CLOSED in _trace_text(h.trace), GONE_S,
                           what="the round to be stopped")
         h.standin.release()
-    holds = _ui(tmp_path, "keys hold round-wait")
+    holds = _ui(tmp_path, ROUND_HOLD)
     assert holds and "kept=3 refused=0 stop=1" in holds[0], holds
 
 
@@ -395,7 +398,7 @@ def test_a_resize_with_the_rounds_box_up_lays_the_box_out_again(tmp_path):
         h.round_started()
         _wait_words(h.s, "reading the changes", what="the round's box")
         h.s.resize(110, 32)
-        assert wait_until(h.s, lambda: "changeset round wait relaid" in _trace_text(h.trace), GONE_S,
+        assert wait_until(h.s, lambda: ROUND_RELAID in _trace_text(h.trace), GONE_S,
                           what="the box to be laid out again")
         _wait_words(h.s, "reading the changes", what="the box at the new size")
         h.standin.release()
@@ -711,11 +714,12 @@ def test_a_build_started_before_goes_on_while_the_checkpoints_git_is_held(tmp_pa
 # The run's replies carry no command here: the only gits are the checkpoint's, so the first start is the
 # checkpoint's first git by the order of events, and a later one would be a git started after the stop.
 CK_WORDS = "taking the checkpoint"
-CK = "checkpoint"                            # the prefix of the checkpoint box's trace lines
-CK_OPEN = CK + " wait open"
-CK_HOLD = "checkpoint-wait"
-CK_QUIET_HELD = CK + " wait quiet held"
-CK_CLOSED = CK + " wait ignored="
+CK = gui_owner.CHECKPOINT_BOX.trace          # the prefix of the checkpoint box's trace lines
+CK_OPEN = gui_owner.box_open_line(gui_owner.CHECKPOINT_BOX)
+CK_HOLD = gui_owner.CHECKPOINT_BOX.hold      # the name a test's XWPE_UI_HOLD gives the box's hold
+CK_HOLD_LINE = gui_owner.box_hold_line(gui_owner.CHECKPOINT_BOX)
+CK_QUIET_HELD = gui_owner.box_quiet_held_line(gui_owner.CHECKPOINT_BOX)
+CK_CLOSED = gui_owner.box_closed_line(gui_owner.CHECKPOINT_BOX)
 CK_STOPPED_TRACE = "checkpoint stopped"
 LAUNCH_STOPPED = "agent launch stopped"      # the editor's line: the task that asked for the checkpoint was not started
 STEP_STOPPED = "agent step stopped"          # the editor's line: the run's step that asked for it was cancelled
@@ -809,7 +813,7 @@ def test_keys_typed_in_the_checkpoints_quiet_second_are_kept_and_one_typed_while
         s.save()
         text = s.text()
         screen = _screen(s)
-    holds = _ui(tmp_path, "keys hold " + CK_HOLD)
+    holds = _ui(tmp_path, CK_HOLD_LINE)
     assert holds and "kept=3 refused=0 stop=0" in holds[0], _ui(tmp_path, "keys")
     assert "abc" in text, "the kept keys are not in the text, in order: %r\n%s\n%s" % (text, screen, _ui(tmp_path, ""))
     assert "Z" not in text, "the key typed while the box was up arrived: %r" % text

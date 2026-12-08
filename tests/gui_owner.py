@@ -49,6 +49,7 @@ Only /proc/<pid>/stat and /proc/<pid>/cwd of other processes are read,
 never their command lines or environments.
 """
 import atexit
+import collections
 import contextlib
 import ctypes
 import errno
@@ -614,6 +615,58 @@ REVERT_ALL_DONE = "changeset revert all failed="
 def review_opened(trace):
     """True when the trace text @trace holds the line of a review that has its answer."""
     return any(line in trace for line in REVIEW_OPENED)
+
+
+# The waiting box of a family (the editor's one wait, we_ai_wait.c) writes its
+# own lines: `<trace> wait open after=N` when the box opens, `<trace> wait
+# ignored=N` when it closes, `<trace> wait relaid` when it is laid out again,
+# `<trace> wait quiet held` while a test holds the quiet second, and the ui
+# line `keys hold <hold> ...` while the keys typed before it are kept.  A row
+# whose subject is the box waits for one of these through the functions below,
+# never on the family's bare word ("changeset round"): a row that wants the
+# review itself waits on REVIEW_OPENED, and one that wants a revert to end on
+# REVERT_ALL_DONE.  A family is a BoxFamily of the words the product gives it
+# (we_ai_ws.c, WpeAiWaitWords: the trace prefix and the hold's name); the
+# static check (tests/check_test_waits.py) fails when one is not a family of
+# the product.  The family is not a string, so a row that names one holds no
+# literal of a line the box writes.
+BoxFamily = collections.namedtuple("BoxFamily", ("trace", "hold"))
+ROUND_BOX = BoxFamily("changeset round", "round-wait")
+HOOKS_BOX = BoxFamily("changeset hooks", "hooks-wait")
+FINISH_BOX = BoxFamily("changeset finish", "finish-wait")
+CHECKPOINT_BOX = BoxFamily("checkpoint", "checkpoint-wait")
+
+
+def box_open_line(family):
+    """The trace line that says the box of @family is open: a key sent after it is the box's."""
+    return "%s wait open" % family.trace
+
+
+def box_closed_line(family):
+    """The trace line that says the box of @family closed (`ignored=N`: what was typed before it)."""
+    return "%s wait ignored=" % family.trace
+
+
+def box_relaid_line(family):
+    """The trace line that says the box of @family was laid out again after a resize."""
+    return "%s wait relaid" % family.trace
+
+
+def box_quiet_held_line(family):
+    """The trace line that says the editor holds the quiet second of @family for the test."""
+    return "%s wait quiet held" % family.trace
+
+
+def box_held_line(family):
+    """The ui trace line a test's hold of the box of @family writes
+    (`hold <name>`, XWPE_UI_HOLD=<name>=<fifo>) when the editor stops at the
+    point where the box is drawn, until the test writes to the fifo."""
+    return "hold %s" % family.hold
+
+
+def box_hold_line(family):
+    """The start of the ui trace line that says the keys typed before the box of @family are kept."""
+    return "keys hold %s" % family.hold
 
 
 def box_settled(what):

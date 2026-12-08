@@ -11,7 +11,7 @@ import os
 import pytest
 from host_tools import needs
 from wpe_driver import wait_box_keys, wait_until
-from gui_owner import box_settled
+from gui_owner import HOOKS_BOX, box_open_line, box_settled
 from test_ai_changeset import _ai_build, _trace_text
 from test_ai_contain_git_escapes import _git, _repo
 from test_ai_contain_round13 import _hooks, _show, _head
@@ -26,7 +26,7 @@ pytestmark = [
 ESC = "\033"
 HANG = "#!/bin/sh\nsleep 300\n"
 SLOW = "#!/bin/sh\nsleep 8\n"      # long enough that the key of a row at wait scale 3 still lands inside the run
-BOX_OPEN = "changeset hooks wait open"
+BOX_OPEN = box_open_line(HOOKS_BOX)
 
 
 def _wait_box(s, trace):

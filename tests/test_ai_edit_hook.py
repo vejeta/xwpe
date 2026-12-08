@@ -6,10 +6,10 @@ format-on-save or a git hook.  Here the hook appends a marker so the test can se
 it ran, after an agent write_file, under unattended policy.
 """
 import os
-import time
 import subprocess
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_box_keys
+from gui_owner import REVIEW_SETTLED
 
 
 def _ai_build():
@@ -41,12 +41,7 @@ def test_edit_hook_runs_after_write(tmp_path):
                     env_extra=env, filename="t.c") as s:
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("rewrite t.c"); s.key("\r", delay=0.8)
-        end = time.time() + 15
-        while time.time() < end:
-            s._drain(0.5)
-            t = (tmp_path / "a.trace").read_text() if (tmp_path / "a.trace").exists() else ""
-            if "changeset" in t:
-                break
+        wait_box_keys(s, tmp_path / "a.trace", REVIEW_SETTLED, 15)
         s.key("a", delay=0.5)                      # keep all -> leave the review
         s._drain(0.5)
     with open(os.path.join(str(tmp_path), "t.c")) as fh:

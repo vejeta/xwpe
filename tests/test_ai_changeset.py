@@ -21,7 +21,7 @@ from host_tools import needs
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, pane_text_with_history, \
     pty_holds, wait_box_keys, wait_screen, wait_trace, wait_until, \
     without_own_paths
-from gui_owner import REVIEW_SETTLED, OwnerTimeout, trace_text, wait_for
+from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED, OwnerTimeout, trace_text, wait_for
 from mode_premise import special_bits_settable, workdir_in_my_group
 from seen_premise import reports_birth_time
 from seen_reuse import fs_type, make_folder_with_number
@@ -184,7 +184,7 @@ def test_ai_changeset_revert_reports_a_file_it_could_not_restore(tmp_path):
         wait_box_keys(s, trace, REVIEW_SETTLED)
         t.chmod(0o444)                  # the restore cannot write the file now
         s.key("r", delay=1.0)           # r = revert all
-        assert wait_trace(s, trace, "changeset revert", 30), \
+        assert wait_trace(s, trace, REVERT_ALL_DONE, 30), \
             "the revert never ran:\n" + _trace_text(trace)
         pane = pane_text_with_history(s, ["could not restore",
                                           "Permission denied"])
@@ -274,7 +274,7 @@ def test_ai_changeset_revert_reports_a_git_restore_the_workspace_refused(tmp_pat
             wait_box_keys(s, trace, REVIEW_SETTLED)
             t.chmod(0o444)                   # the restore cannot write the file now
             s.key("r", delay=1.0)            # r = revert all
-            assert wait_trace(s, trace, "changeset revert", 30), \
+            assert wait_trace(s, trace, REVERT_ALL_DONE, 30), \
                 "the revert never ran:\n" + _trace_text(trace)
             pane = pane_text_with_history(s, ["could not restore",
                                               "Permission denied"])
@@ -345,7 +345,7 @@ def test_ai_changeset_revert_reports_a_created_file_it_could_not_remove(tmp_path
             wait_box_keys(s, trace, REVIEW_SETTLED)
             os.chmod(tmp_path, 0o555)        # the file cannot be unlinked now
             s.key("r", delay=1.0)            # r = revert all
-            assert wait_trace(s, trace, "changeset revert", 30), \
+            assert wait_trace(s, trace, REVERT_ALL_DONE, 30), \
                 "the revert never ran:\n" + _trace_text(trace)
             pane = pane_text_with_history(s, ["could not remove",
                                               "Permission denied"])
@@ -1166,7 +1166,7 @@ def _answer_linked_then_changed(s, trace, answers):
 
 def _revert_all(s, trace):
     s.key("r", delay=1.0)
-    assert wait_trace(s, trace, "changeset revert", REVERT_WAIT_S), \
+    assert wait_trace(s, trace, REVERT_ALL_DONE, REVERT_WAIT_S), \
         "the revert never ran:\n" + _trace_text(trace)
     s._drain(1.0)
 
@@ -1432,7 +1432,7 @@ def test_snapshot_revert_refuses_a_link_planted_at_the_name(tmp_path):
     reply = "TOOL run_command ln -sf %s t.c@@TURN@@DONE ok" % victim
     with _auto_run(tmp_path, "snapshot", reply) as (s, t, trace):
         s.key("r", delay=1.0)
-        assert wait_trace(s, trace, "changeset revert", REVERT_WAIT_S), _trace_text(trace)
+        assert wait_trace(s, trace, REVERT_ALL_DONE, REVERT_WAIT_S), _trace_text(trace)
         pane = "\n".join(pane_text_with_history(s, ["could not restore", "link"]))
         shown = "\n".join(s.display(drain=0))
     assert victim.read_text() == "USER DATA\n", \

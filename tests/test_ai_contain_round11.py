@@ -14,7 +14,7 @@ A row asserts on the HOST's git afterwards, never on the screen alone.
 import pytest
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_box_keys, wait_trace, wait_until
-from gui_owner import REVIEW_SETTLED, box_settled
+from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED, box_settled
 from test_ai_changeset import _ai_build, _messages_rows, _trace_text, ORIG
 from test_ai_contain_git_escapes import _git, _host, _repo, _run
 from test_ai_contain_round10 import _printf
@@ -120,7 +120,7 @@ def _review_then(tmp_path, ws, command, key="a"):
         rows = _messages_rows([r.rstrip() for r in s.display(drain=0)])
         s.key(key, delay=1.5)
         if key == "r":
-            wait_trace(s, trace, "changeset revert", 30)
+            wait_trace(s, trace, REVERT_ALL_DONE, 30)
         s._drain(1.0)
     return rows, _trace_text(trace)
 

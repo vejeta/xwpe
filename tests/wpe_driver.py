@@ -517,6 +517,23 @@ def wait_box_keys(session, path, line, tmo=60, count=1):
                              % (line, count, gui_owner.trace_text(path)[-500:]))
 
 
+def wait_review_answerable(session, path, tmo=30):
+    """Wait until the review of an assistant run can be answered: its answer
+    is in the trace at @path (a list of changes, or the empty line) and, when
+    it lists changes, its question has settled.  Raises AssertionError, with
+    the trace's tail, at the deadline.
+
+    A key typed after the list is painted but before the question settles is
+    dropped, correctly, because it was typed before the question; an empty
+    review asks nothing, so it has no settle.  A bare "changeset" would also
+    be satisfied by the line of the waiting box of a slow git."""
+    if not wait_until(session, lambda: gui_owner.review_opened(gui_owner.trace_text(path)), tmo,
+                      what="the review (a list or the empty line)"):
+        raise AssertionError("the review never opened:\n%s" % gui_owner.trace_text(path)[-500:])
+    if gui_owner.REVIEW_OPENED[0] in gui_owner.trace_text(path):
+        wait_box_keys(session, path, gui_owner.REVIEW_SETTLED, tmo)
+
+
 # The bytes the editor writes in one go while it paints (the
 # `write(1, buf, 69)` a stalled editor was found in): what pty_holds offers
 # at a time by default, so a row measures the pty the way the editor fills it.

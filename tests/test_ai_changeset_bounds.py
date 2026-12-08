@@ -18,8 +18,9 @@ import pytest
 from host_tools import needs
 from wpe_driver import (ALT, FRAME_HLINE_RUN, WPE_BIN, WpeSession, pane_rows,
                         pane_text_with_history, title_row, wait_box_keys,
-                        wait_screen, wait_trace, wait_until, without_own_paths)
-from gui_owner import REVIEW_SETTLED
+                        wait_review_answerable, wait_screen, wait_trace,
+                        wait_until, without_own_paths)
+from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED
 from test_ai_changeset import (CHANGED_LINE, ORIG, TEN_CHANGED, TWENTY, U_ORIG,
                                _git_commit, _git_repo, _trace_text)
 
@@ -177,13 +178,13 @@ def _run_created_file(tmp_path, reply, cols=80, rows=30):
         _start_agent(s, "create a file")
         assert wait_trace(s, trace, "agent done", 90), \
             "the run never finished:\n" + _trace_text(trace)
-        wait_trace(s, trace, "changeset", 15)          # the review opens after it
+        wait_review_answerable(s, trace, 15)
         s._drain(1.0)
         review = _screen(s)
         waiting = any(PROMPT_LINE in r for r in review)
         if waiting:
             s.key("r", delay=1.5)
-            wait_trace(s, trace, "changeset revert", 30)
+            wait_trace(s, trace, REVERT_ALL_DONE, 30)
         after = _screen(s)
         alive = s.alive()
     return review, after, _trace_text(trace), waiting, alive
@@ -283,7 +284,7 @@ def test_a_symbolic_link_to_a_tree_outside_the_workspace_is_not_followed(tmp_pat
         _start_agent(s, "create a file")
         assert wait_trace(s, trace, "agent done", 90), \
             "the run never finished:\n" + _trace_text(trace)
-        wait_trace(s, trace, "changeset", 15)
+        wait_review_answerable(s, trace, 15)
         s._drain(1.0)
         review = _screen(s)
         waiting = any(PROMPT_LINE in r for r in review)
@@ -430,7 +431,7 @@ def test_a_revert_leaves_the_cursor_and_the_viewport_where_they_were(tmp_path):
         _start_agent(s, "change line thirty five")
         wait_box_keys(s, trace, REVIEW_SETTLED, 90)
         s.key("r", delay=1.5)                  # revert all
-        assert wait_trace(s, trace, "changeset revert", 30), \
+        assert wait_trace(s, trace, REVERT_ALL_DONE, 30), \
             "the revert never ran:\n" + _trace_text(trace)
         # the review left Messages active, and only the active window's frame
         # carries line:column, so Window -> Next until the file is active again

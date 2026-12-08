@@ -103,7 +103,7 @@ def test_h_a_closed_terminal_input_does_not_spin(tmp_path):
         os.close(s.input_fd)
         s.input_fd = -1
         before = cpu_seconds(s.proc.pid)
-        assert wait_until(s, lambda: "changeset hooks wait ignored=" in _trace_text(trace), 60, what="the wait to end")
+        assert wait_until(s, lambda: gui_owner.box_closed_line(gui_owner.HOOKS_BOX) in _trace_text(trace), 60, what="the wait to end")
         spent = cpu_seconds(s.proc.pid) - before          # the wait alone, not what the editor does after it
         _end_of_commit(s, trace)
     assert "changeset commit verify same" in _trace_text(trace), _trace_text(trace)[-400:]

@@ -19,9 +19,10 @@ import stat
 from pathlib import Path
 import subprocess
 import pytest
+import gui_owner
 from deep_folder import folder_of_length, held
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, \
-    wait_screen, wait_trace
+    wait_box_keys, wait_screen, wait_trace
 
 CTRL_U = "\x15"
 ESC = "\033"
@@ -89,8 +90,7 @@ def _run_agent_write(s, tmp_path, trace_name):
     keep everything, and leave the pane so the file window has the focus."""
     s.key(ALT.AI); s.key("g"); s._drain(0.5)
     s.key("rewrite the file"); s.key("\r", delay=0.8)
-    assert _wait_trace(s, tmp_path, trace_name, "changeset"), \
-        "the agent run did not reach the changeset:\n" + _trace(tmp_path, trace_name)
+    wait_box_keys(s, tmp_path / trace_name, gui_owner.REVIEW_SETTLED, 15)
     s.key("a", delay=0.6)                      # keep all -> leave the review
     s.key(ESC, delay=0.6)                      # leave the pane: focus back on the file
     s._drain(0.5)

@@ -23,6 +23,7 @@ import subprocess
 
 import pytest
 from conftest import wait_for
+import gui_owner
 from test_ai_contain_d185_hooks import SLOW
 
 TRACE_NAME = "../capk-ai.trace"
@@ -93,7 +94,7 @@ def _start_commit_held(xwpe, row):
     """c, then Enter on the default message, and wait until the editor is held at the hooks' box."""
     xwpe.key("c", delay=1.5)
     xwpe.key("Return", delay=0.5)
-    wait_for(lambda: "hold hooks-wait" in row.ui(), "the editor held at the hooks' box", WAIT_S)
+    wait_for(lambda: gui_owner.box_held_line(gui_owner.HOOKS_BOX) in row.ui(), "the editor held at the hooks' box", WAIT_S)
 
 
 def _let_go(row):
@@ -107,7 +108,7 @@ def _let_go(row):
             raise
     fd = wait_for(open_writer, "the held editor to read its fifo", WAIT_S)
     os.close(fd)
-    wait_for(lambda: "changeset hooks wait open" in row.ai(), "the hooks' box", WAIT_S)
+    wait_for(lambda: gui_owner.box_open_line(gui_owner.HOOKS_BOX) in row.ai(), "the hooks' box", WAIT_S)
 
 
 def _commit_ends(row):

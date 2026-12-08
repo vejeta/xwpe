@@ -18,7 +18,8 @@ import time
 import pytest
 
 from host_tools import require
-from wpe_driver import WpeSession, ALT, WPE_BIN, sweep_cuts
+import gui_owner
+from wpe_driver import WpeSession, ALT, WPE_BIN, sweep_cuts, wait_box_keys
 from edit_model.oracle import EditSession
 import test_ai_edit_hook_contracts as hook_contracts
 import test_debugger_integration as dbg
@@ -481,10 +482,7 @@ def test_marks_after_a_rename_are_inside_the_file(tmp_path):
         s._drain(0.5)
         s.key("shorten the file")
         s.key(ENTER, delay=0.8)
-        end = time.time() + TURN_S
-        while time.time() < end and not _trace_has(tmp_path, "changeset"):
-            s._drain(0.3)
-        assert _trace_has(tmp_path, "changeset"), "the agent run did not end"
+        wait_box_keys(s, tmp_path / "e.trace", gui_owner.REVIEW_SETTLED, TURN_S)   # the agent run ended
         s.key("a", delay=0.6)                        # keep all
         s.key(ESC, delay=0.6)                        # back to the file
         assert "v9" not in "\n".join(s.display()), "the write did not reach the window"

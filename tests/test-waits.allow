@@ -60,8 +60,8 @@ tests/test_ai_agent_run_visibility.py WD=1 WS=2
 tests/test_ai_agent_screen_oracle.py WS=14
 tests/test_ai_agent_tool_contracts.py WS=5
 tests/test_ai_agent_tool_safety.py WS=2
-tests/test_ai_agent_write.py WD=2 WS=4
-tests/test_ai_apply_patch.py WS=4
+tests/test_ai_agent_write.py WD=2 WS=2
+tests/test_ai_apply_patch.py WS=2
 tests/test_ai_approval_in_view.py WD=1
 tests/test_ai_async.py WD=2
 tests/test_ai_cancel.py WD=1
@@ -85,7 +85,6 @@ tests/test_ai_edit_blocked_contracts.py WS=2
 tests/test_ai_edit_contracts.py WE=1 WS=4
 tests/test_ai_edit_entry_contracts.py WD=1 WS=2
 tests/test_ai_edit_error_guard.py WS=2
-tests/test_ai_edit_hook.py WS=2
 tests/test_ai_edit_ollama_stream_end.py WS=2
 tests/test_ai_edit_pending_window.py WD=1
 tests/test_ai_edit_reply_guard.py WE=1 WS=2
@@ -124,7 +123,7 @@ tests/test_algol68.py WS=1
 tests/test_autosave_copy.py WS=4
 tests/test_block.py WS=3
 tests/test_block_asan.py WS=3
-tests/test_buffer_owner.py WS=9
+tests/test_buffer_owner.py WS=7
 tests/test_child_ends.py WE=3 WS=3
 tests/test_child_signals.py WS=4
 tests/test_clangd_blanklines.py WS=2
@@ -312,8 +311,8 @@ tests/test_ai_agent_preview.py WT=1
 tests/test_ai_agent_run_visibility.py WT=1
 tests/test_ai_agent_tool_contracts.py WT=1
 tests/test_ai_agent_tool_safety.py WT=1
-tests/test_ai_agent_write.py WT=3
-tests/test_ai_apply_patch.py WT=2
+tests/test_ai_agent_write.py WT=2
+tests/test_ai_apply_patch.py WT=1
 tests/test_ai_changeset.py WT=1
 tests/test_ai_chat_investigate_live.py WT=1
 tests/test_ai_claude_workspace_header.py WT=1
@@ -330,7 +329,6 @@ tests/test_ai_edit_blocked_contracts.py WT=1
 tests/test_ai_edit_contracts.py WT=3
 tests/test_ai_edit_entry_contracts.py WT=1
 tests/test_ai_edit_error_guard.py WT=1
-tests/test_ai_edit_hook.py WT=1
 tests/test_ai_edit_reply_cleaning.py WT=1
 tests/test_ai_edit_reply_guard.py WT=1
 tests/test_ai_fix_build.py WT=1
@@ -352,7 +350,7 @@ tests/test_ai_tool_tty.py WT=1
 tests/test_ai_web_fetch.py WT=1
 tests/test_ai_web_search.py WT=1
 tests/test_autosave_copy.py WT=2
-tests/test_buffer_owner.py WT=3
+tests/test_buffer_owner.py WT=2
 tests/test_child_signals.py WT=2
 tests/test_crash_file.py WT=1
 tests/test_debugger_integration.py WT=3
@@ -394,7 +392,7 @@ tests/test_ai_agent_tool_safety.py WU=1
 tests/test_ai_approval_in_view.py WU=1
 tests/test_ai_approval_whole.py WU=2
 tests/test_ai_changeset.py WU=1
-tests/test_ai_changeset_bounds.py WU=4
+tests/test_ai_changeset_bounds.py WU=2
 tests/test_ai_changeset_gitfacts.py WU=1
 tests/test_ai_changeset_marks.py WU=1
 tests/test_ai_changeset_scope.py WU=1

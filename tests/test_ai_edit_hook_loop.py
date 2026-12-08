@@ -19,7 +19,7 @@ import pytest
 
 import gui_owner
 import program_gate
-from wpe_driver import WpeSession, ALT, assistant_build, wait_until, wait_screen
+from wpe_driver import WpeSession, ALT, assistant_build, wait_box_keys, wait_until, wait_screen
 
 pytestmark = pytest.mark.skipif(not assistant_build(),
                                 reason="wpe built without --enable-ai")
@@ -37,7 +37,6 @@ REVIEW_BOX = "Proposed change"
 ASSISTANT_LINE = "The assistant is working on this window (Esc cancels)"
 FILE_MENU_ITEM = "Print File"
 STOPPED_TRACE = "edit hook stopped"
-CHANGESET_TRACE = "changeset"
 START_S = 15
 GONE_S = 10
 
@@ -135,8 +134,7 @@ def test_the_editor_takes_keys_while_the_hook_of_an_agent_write_runs(tmp_path):
             assert not gate.has_passed(1), "the hook ended before the menu was answered"
             s.key(ESC)
             gate.open(1)
-            assert wait_until(s, lambda: CHANGESET_TRACE in _text(tmp_path / "ai.trace"), START_S,
-                              what="the run to go on after the hook"), _text(tmp_path / "ai.trace")
+            wait_box_keys(s, tmp_path / "ai.trace", gui_owner.REVIEW_SETTLED, START_S)   # the run went on after the hook
             s.key("a", delay=0.6)                      # keep all -> leave the review
             s.key(ESC, delay=0.6)                      # leave the pane: focus back on the file
             shown = "\n".join(s.display())

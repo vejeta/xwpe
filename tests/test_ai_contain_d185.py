@@ -26,7 +26,7 @@ import gui_owner
 import program_gate
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_box_keys, wait_trace, wait_until
-from gui_owner import REVIEW_SETTLED
+from gui_owner import REVERT_ALL_DONE, REVIEW_SETTLED
 from test_ai_changeset import _ai_build, _messages_rows, _trace_text, ORIG
 from test_ai_contain_git_escapes import _git, _host, _repo
 from test_ai_contain_round11 import IDENT_ENV, REVIEW_OPENED, _review_then
@@ -148,7 +148,7 @@ def test_v1_a_hook_cannot_forge_what_a_later_r_restores(tmp_path):
         s.key("\033", delay=0.8)
         _open_review(s, trace, "again", 2)
         s.key("r", delay=1.5)
-        wait_trace(s, trace, "changeset revert", 30)
+        wait_trace(s, trace, REVERT_ALL_DONE, 30)
         s._drain(1.0)
     assert (ws / "u.c").read_text() == "int u;\n", \
         "r restored u.c from an object a hook at c planted: %r" % (ws / "u.c").read_text()
@@ -180,7 +180,7 @@ def test_v1_a_damaged_store_refuses_the_restore(tmp_path):
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _open_review(s, trace, "again", 1)
         s.key("r", delay=1.5)
-        wait_trace(s, trace, "changeset revert", 30)
+        wait_trace(s, trace, REVERT_ALL_DONE, 30)
         s._drain(1.0)
     text = _trace_text(trace)
     assert DAMAGED_SENTENCE in text, "r said nothing of a damaged copy:\n" + text[-600:]
@@ -695,7 +695,7 @@ def test_l_a_hooks_start_let_go_keeps_its_room_until_it_ended(tmp_path):
         assert wait_until(s, hook_started, 60, what="the hook to start"), "the hook never started"
         deferred = "%s %s" % (DEFERRED_WORD, seen["room"])
         dropped = "%s %s" % (DROPPED_WORD, seen["room"])
-        wait_until(s, lambda: "changeset hooks wait open" in _trace_text(trace), 30, what="the hooks' box")
+        wait_until(s, lambda: gui_owner.box_open_line(gui_owner.HOOKS_BOX) in _trace_text(trace), 30, what="the hooks' box")
         s.key("\033", delay=0.3)               # Esc stops the hooks: the run is let go and its room is dropped when it ends
         wait_until(s, lambda: deferred in _ui_trace_text(ui) or dropped in _ui_trace_text(ui), 30,
                    what="the drop of the room to be deferred")
@@ -913,7 +913,7 @@ def test_v1_a_filter_in_a_read_cannot_forge_a_restore(tmp_path):
     with WpeSession(str(ws), ORIG, env_extra=env, cols=160, rows=40) as s:
         _open_review(s, trace, "again", 1)
         s.key("r", delay=1.5)
-        wait_trace(s, trace, "changeset revert", 30)
+        wait_trace(s, trace, REVERT_ALL_DONE, 30)
         s._drain(1.0)
     assert (ws / "u.c").read_text() == "int u;\n", "r restored u.c from a forged copy: %r" % (ws / "u.c").read_text()
 

@@ -28,6 +28,17 @@ a file of the tree): the owner stretches it, so the wait would last the scale
 twice.  A helper whose parameter reaches one of those waits is followed, so a
 stretched time handed to the helper is named at the call of the helper.
 
+Rule WN: no file but the two owners waits for a line the waiting box writes
+itself.  A slow command makes the editor write "<family> wait open ...",
+"<family> wait ignored=..." and "keys hold <hold> ..."; a wait whose needle
+is the start of one ("changeset", "changeset revert"), or holds a line of
+one in more than one word, takes the box's line for the event the row wanted.
+A row waits for the review on gui_owner.REVIEW_OPENED / REVIEW_SETTLED, for a
+revert on REVERT_ALL_DONE, and for the box itself through gui_owner's
+box_*_line functions.  The lines are derived from the product (we_ai_ws.c,
+we_ai_wait.c, we_paint.c); the self-test fails when that finds nothing or
+misses a family.  It is not swept: no site is allowed.
+
 Rule WP: the C side has one reader of the scale in the product and one in
 the tests.  we_dap_sync.c stretches a wait for an adapter's answer and
 tests/test_watchdog.h every bound a C test arms; each is its owner's.  The
@@ -127,9 +138,10 @@ RULE_WAIT_READS = "WR"
 RULE_BOX_KEYS = "WK"
 RULE_WAIT_TURN = "WT"
 RULE_WAIT_VALUE = "WU"
+RULE_WAIT_NEEDLE = "WN"
 RULES = (RULE_READ, RULE_LOOP, RULE_DOUBLE, RULE_CLOCK, RULE_DURATION, RULE_END,
          RULE_PROGRAM, RULE_PRODUCT, RULE_WAIT_READS, RULE_BOX_KEYS,
-         RULE_WAIT_TURN, RULE_WAIT_VALUE)
+         RULE_WAIT_TURN, RULE_WAIT_VALUE, RULE_WAIT_NEEDLE)
 # The owner waits that return a false value when their time runs out, instead
 # of raising (rule WU).  The self-test fails unless this tuple is what the two
 # owners' source does.
@@ -2099,6 +2111,304 @@ def _box_key_sites(facts, constants, keyers, settlers, by_stem):
     return lines
 
 
+# Rule WN: a wait whose needle is a line the waiting box writes itself.
+# Since a slow command makes the editor open a box ("changeset round wait
+# open after=...", "changeset round wait ignored=...", "keys hold round-wait
+# ..."), a row that waits for a bare family word ("changeset") takes the
+# box's line for the event it wanted and types its answer under the review.
+# A needle is a site when a line of the box starts with it, or holds it and
+# is more than one word, and it has at least WAIT_NEEDLE_MIN characters.  The wait is a call
+# whose name holds "wait" (or a returning wait, or trace_order) and the test
+# of a `while`; the needle is any string the call's arguments hold, a name
+# bound to a constant of the tree counted as its strings.  The lines come
+# from the product: the families' words are the initialisers of
+# WpeAiWaitWords in we_ai_ws.c (the trace prefix and the hold name), and the
+# shapes of the lines are the trace formats of we_ai_wait.c and the hold's
+# line of we_paint.c.  Nothing is listed here; the self-test fails when the
+# derivation is empty or misses a family of the source.
+# Limits: a needle built at run time; a wait on the screen's words (the box's
+# title and body are not in the vocabulary, only its trace lines).
+WAIT_NEEDLE_MIN = 4
+FAMILY_SOURCE = "we_ai_ws.c"
+BOX_LINE_SOURCES = ("we_ai_wait.c",)
+HOLD_LINE_SOURCE = "we_paint.c"
+_WORDS_DECL = re.compile(r"WpeAiWaitWords\s+(\w+)(?:\[\])?\s*=\s*\{.*?\n\};", re.S)
+_WORDS_ENTRY = re.compile(r"\{([^{}]*)\}")
+_C_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|\w+')
+_C_DEFINE = re.compile(r'^#define\s+(\w+)\s+("(?:[^"\\]|\\.)*")', re.M)
+_WORDS_FIELDS = 6
+_WORDS_TRACE = 4
+_WORDS_HOLD = 5
+_FORMAT_ARG = re.compile(r"%[-+ #0-9.]*l*[a-zA-Z]")
+_LOOK_MARK = re.compile(r"/\*\s*WPE_CONTAIN_LOOK_\w+\s*\*/")
+
+
+def _read_text(root, rel):
+    """The text of @root/@rel, or "" when it is not there."""
+    try:
+        with open(os.path.join(root, rel), encoding="utf-8",
+                  errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def _c_value(token, defines):
+    """The string a C token stands for: a literal, or a #define of one."""
+    if token.startswith('"'):
+        return token[1:-1]
+    return defines.get(token)
+
+
+def box_families(source):
+    """[(name, trace prefix, hold name)] of the WpeAiWaitWords the C @source
+    holds: the initialisers (a single one, or each row of an array) and the
+    fields a function sets (`out->trace = NAME`)."""
+    defines = {name: lit[1:-1] for name, lit in _C_DEFINE.findall(source)}
+    text = C_COMMENT.sub(_blank, source)
+    found = []
+    for decl in _WORDS_DECL.finditer(text):
+        for number, entry in enumerate(_WORDS_ENTRY.findall(decl.group(0))):
+            tokens = _C_TOKEN.findall(entry)
+            if len(tokens) != _WORDS_FIELDS:
+                continue
+            trace = _c_value(tokens[_WORDS_TRACE], defines)
+            hold = _c_value(tokens[_WORDS_HOLD], defines)
+            if trace and hold:
+                found.append(("%s#%d" % (decl.group(1), number), trace, hold))
+    set_trace = re.search(r"->trace\s*=\s*(\w+|\"[^\"]*\")", text)
+    set_hold = re.search(r"->hold\s*=\s*(\w+|\"[^\"]*\")", text)
+    if set_trace and set_hold:
+        trace = _c_value(set_trace.group(1), defines)
+        hold = _c_value(set_hold.group(1), defines)
+        if trace and hold:
+            found.append(("hooks", trace, hold))
+    return found
+
+
+def _line_suffixes(source, lead):
+    """The text after the leading `%s` of each trace format of the C @source
+    that starts with @lead and a `%s`, the other conversions as "0"."""
+    text = C_COMMENT.sub(_blank, source)
+    found = []
+    for fmt in re.findall(r'wpe_(?:ai|paint)_trace\(\s*"([^"]*)"', text):
+        if fmt.startswith(lead + "%s"):
+            found.append(_FORMAT_ARG.sub("0", fmt[len(lead) + 2:]))
+    return found
+
+
+def box_lines(root):
+    """The lines a waiting box writes, from the product at @root: for every
+    family of we_ai_ws.c, each trace format of we_ai_wait.c with the family's
+    trace prefix, and the hold's line of we_paint.c with its hold name."""
+    families = box_families(_read_text(root, FAMILY_SOURCE))
+    suffixes = []
+    for rel in BOX_LINE_SOURCES:
+        suffixes.extend(_line_suffixes(_read_text(root, rel), ""))
+    held = _line_suffixes(_read_text(root, HOLD_LINE_SOURCE), "keys hold ")
+    lines = set()
+    for _name, trace, hold in families:
+        lines.update("%s%s" % (trace, tail) for tail in suffixes)
+        lines.update("keys hold %s%s" % (hold, tail) for tail in held)
+    return sorted(lines)
+
+
+def _needle_matches(needle, lines):
+    """True when a line of the box starts with @needle, or holds it and the
+    needle is more than one word.  The needle is long enough to name
+    something (a letter or two is a key or a word of a screen, not a trace
+    line), and one word that is no start of a line ("wait", "open") is a
+    word of anything."""
+    if len(needle) < WAIT_NEEDLE_MIN:
+        return False
+    if any(line.startswith(needle) for line in lines):
+        return True
+    return " " in needle.strip() and any(needle in line for line in lines)
+
+
+def _is_needle_wait(node):
+    """True for a call of a wait: a name that holds "wait", a returning wait,
+    or trace_order."""
+    if isinstance(node, ast.Call):
+        name = _called_name(node)
+        return bool(name) and ("wait" in name.lower() or name == "trace_order"
+                               or name in RETURNING_WAITS)
+    return False
+
+
+def _box_needle_sites(facts, known, lines):
+    """The lines of the waits of @facts that have a needle that a line of the
+    box satisfies (rule WN)."""
+    sites = []
+    for node in ast.walk(facts.tree):
+        if _is_needle_wait(node):
+            scope = node
+        elif isinstance(node, ast.While):
+            scope = node
+        else:
+            continue
+        if any(_needle_matches(s, lines) for s in _strings_in(scope, known)):
+            sites.append(node.lineno)
+    return sites
+
+
+BOX_FAMILY_FIELDS = ("trace", "hold")
+
+
+def _is_str_constant(node):
+    return isinstance(node, ast.Constant) and isinstance(node.value, str)
+
+
+def _boxfamily_calls(text):
+    """([(trace, hold)], [problem]) of the BoxFamily calls in the Python
+    @text, their arguments read positionally or by keyword.  A call whose
+    arguments are not exactly the two string constants is a problem."""
+    named, problems = [], []
+    for node in ast.walk(ast.parse(text)):
+        if not (isinstance(node, ast.Call) and _called_name(node) == "BoxFamily"):
+            continue
+        values = dict(zip(BOX_FAMILY_FIELDS, node.args))
+        values.update({k.arg: k.value for k in node.keywords if k.arg})
+        ok = (len(node.args) + len(node.keywords) == len(BOX_FAMILY_FIELDS)
+              and set(values) == set(BOX_FAMILY_FIELDS)
+              and all(_is_str_constant(v) for v in values.values()))
+        if ok:
+            named.append(tuple(values[f].value for f in BOX_FAMILY_FIELDS))
+        else:
+            problems.append("BoxFamily at line %d is not two string constants "
+                            "(trace, hold)" % node.lineno)
+    return named, problems
+
+
+def _owner_family_problems_of(text, families):
+    """What is wrong with the BoxFamily values in @text (the words a row
+    names a box by): none, an argument that is not a string constant, or one
+    that is no family of the product (@families, box_families' answer)."""
+    named, problems = _boxfamily_calls(text)
+    known = {(trace, hold) for _name, trace, hold in families}
+    if not named and not problems:
+        problems.append("gui_owner.py names no BoxFamily")
+    for trace, hold in named:
+        if (trace, hold) not in known:
+            problems.append("gui_owner.py BoxFamily(%r, %r) is no family of %s"
+                            % (trace, hold, FAMILY_SOURCE))
+    return problems
+
+
+def _owner_family_problems(root, families):
+    """_owner_family_problems_of for tests/gui_owner.py at @root."""
+    return _owner_family_problems_of(
+        _read_text(root, os.path.join("tests", "gui_owner.py")), families)
+
+
+# Rule WN, the owner's families: a keyword form with a wrong hold name, and
+# one with a name that is not a constant, are named; both forms of a right
+# family are not.
+OWNER_FAMILY_CANARIES = (
+    ('X = BoxFamily(trace="changeset round", hold="wrong-wait")\n', True),
+    ('X = BoxFamily("changeset round", hold="wrong-wait")\n', True),
+    ('X = BoxFamily("changeset round", HOLD)\n', True),
+    ('X = BoxFamily(hold="round-wait", trace="changeset round")\n', False),
+    ('X = BoxFamily("changeset round", "round-wait")\n', False),
+)
+
+
+def _owner_family_canaries_ok():
+    """True when OWNER_FAMILY_CANARIES are named or not as listed."""
+    families = [("round", "changeset round", "round-wait")]
+    ok = True
+    for text, red in OWNER_FAMILY_CANARIES:
+        named = bool(_owner_family_problems_of(text, families))
+        if named != red:
+            sys.stderr.write("check_test_waits: owner family canary %r %s\n"
+                             % (text.strip(), "not named" if red else "named"))
+            ok = False
+    return ok
+
+
+def _needle_vocabulary_problems(root):
+    """What is wrong with the vocabulary derived from the product at @root:
+    nothing derived, a family of the source that is missing, a missing shape
+    of line."""
+    source = _read_text(root, FAMILY_SOURCE)
+    problems = []
+    families = box_families(source)
+    names = {name.split("#")[0] for name, _t, _h in families}
+    if not families or not box_lines(root):
+        problems.append("derived no box line from %s and %s"
+                        % (FAMILY_SOURCE, ", ".join(BOX_LINE_SOURCES)))
+    for declared in set(re.findall(r"WpeAiWaitWords\s+(\w+)(?:\[\])?\s*=", source)):
+        if declared not in names:
+            problems.append("family %s of %s is not in the vocabulary"
+                            % (declared, FAMILY_SOURCE))
+    looks = len(_LOOK_MARK.findall(source))
+    have = len([n for n, _t, _h in families if n.startswith("ws_look_words#")])
+    if looks != have:
+        problems.append("%d look families in %s, the vocabulary has %d"
+                        % (looks, FAMILY_SOURCE, have))
+    if "hooks" not in names:
+        problems.append("the hooks' family of %s is not in the vocabulary"
+                        % FAMILY_SOURCE)
+    problems.extend(_owner_family_problems(root, families))
+    for rel in BOX_LINE_SOURCES:
+        if not _line_suffixes(_read_text(root, rel), ""):
+            problems.append("no `%%s ...` trace format found in %s" % rel)
+    if not _line_suffixes(_read_text(root, HOLD_LINE_SOURCE), "keys hold "):
+        problems.append("no `keys hold %%s` trace format found in %s"
+                        % HOLD_LINE_SOURCE)
+    return problems
+
+
+def _needle_vocabulary_ok():
+    """True when the vocabulary derived from the product is whole."""
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    problems = _needle_vocabulary_problems(root)
+    for text in problems:
+        sys.stderr.write("check_test_waits: rule %s vocabulary: %s\n"
+                         % (RULE_WAIT_NEEDLE, text))
+    return not problems
+
+
+# Rule WN: the first group is named for WN; the second is clean.
+NEEDLE_CANARIES = {
+    "wn_bare.py": ('def f(s, trace):\n'
+                   '    assert wait_trace(s, trace, "changeset", 60)\n', RULE_WAIT_NEEDLE),
+    "wn_lambda.py": ('def f(s, trace):\n'
+                     '    assert wait_until(s, lambda: "changeset" in text(trace), 60)\n',
+                     RULE_WAIT_NEEDLE),
+    "wn_stage.py": ('def f(s, trace):\n'
+                    '    assert wait_trace(s, trace, "changeset stage", 60)\n',
+                    RULE_WAIT_NEEDLE),
+    "wn_wait_line.py": ('def f(s, trace):\n'
+                        '    assert wait_trace(s, trace, "changeset round wait", 60)\n',
+                        RULE_WAIT_NEEDLE),
+    "wn_look.py": ('def f(s, trace):\n'
+                   '    assert wait_trace(s, trace, "look before wait open", 60)\n',
+                   RULE_WAIT_NEEDLE),
+    "wn_hold.py": ('def f(s, trace):\n'
+                   '    assert wait_trace(s, trace, "keys hold round-wait", 60)\n',
+                   RULE_WAIT_NEEDLE),
+    "wn_name.py": ('FAMILY = "changeset revert"\n'
+                   'def f(s, trace):\n'
+                   '    assert wait_trace(s, trace, FAMILY, 60)\n', RULE_WAIT_NEEDLE),
+    "wn_while.py": ('def f(s, trace):\n'
+                    '    while "changeset" not in text(trace):\n'
+                    '        pass\n', RULE_WAIT_NEEDLE),
+    "nown_opened.py": ('def f(s, trace):\n'
+                       '    assert wait_until(s, lambda: gui_owner.review_opened(text(trace)), 60)\n'
+                       '    assert wait_trace(s, trace, gui_owner.REVIEW_OPENED, 60)\n', None),
+    "nown_review_lines.py": ('def f(s, trace):\n'
+                             '    assert wait_trace(s, trace, "changeset n=", 60)\n'
+                             '    assert wait_trace(s, trace, "changeset empty", 60)\n'
+                             '    assert wait_trace(s, trace, "changeset revert all failed=", 60)\n'
+                             '    assert wait_trace(s, trace, "changeset review settled", 60)\n',
+                             None),
+    "nown_other_text.py": ('def f(s, trace):\n'
+                           '    assert wait_trace(s, trace, "policy set edits", 60)\n'
+                           '    assert text(trace).count("changeset") == 1\n', None),
+}
+
+
 def _parse_facts(source, rel, name):
     return _Facts(rel, ast.parse(source, filename=name))
 
@@ -2141,14 +2451,19 @@ def _extra_offences(tree, rel, found, durations, helpers=((), {})):
 
 
 def offences(source, rel, name="<source>", tree_helpers=None, box_index=None,
-             wait_index=None):
+             wait_index=None, needle_lines=None):
     """{rule: [line, ...]} for the Python @source of the file @rel.
 
     @tree_helpers is helper_index's answer for the whole tree, @box_index
     _box_index's and @wait_index the pair (wait_helper_index's, the file's
     stretched_index entry); without them the file is read alone, so only its
-    own delay helpers, constants, key functions and wait helpers are known."""
+    own delay helpers, constants, key functions and wait helpers are known.
+    @needle_lines are the lines a waiting box writes (box_lines); without
+    them they are read from the product this file belongs to."""
     facts = _parse_facts(source, rel, name)
+    if needle_lines is None:
+        needle_lines = box_lines(os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), ".."))
     tree = facts.tree
     if wait_index is None:
         wait_index = (wait_helper_index({rel: facts}),
@@ -2166,6 +2481,9 @@ def offences(source, rel, name="<source>", tree_helpers=None, box_index=None,
         found[RULE_WAIT_TURN].extend(_reads_in_wait_loops(facts))
         found[RULE_BOX_KEYS].extend(
             _box_key_sites(facts, *box_index, tree_helpers[1]))
+        known = _imported_constants(facts, box_index[0], tree_helpers[1])
+        found[RULE_WAIT_NEEDLE].extend(
+            _box_needle_sites(facts, known, needle_lines))
     aliases = _import_aliases(tree)
     wait_helpers, stretched = wait_index
     wait_helpers = file_wait_helpers(facts, wait_helpers)
@@ -2261,9 +2579,11 @@ def scan(root):
     box_index = _box_index(files, tree_helpers[1])
     wait_helpers = wait_helper_index(files)
     stretched = stretched_index(files)
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    needle_lines = box_lines(root if _read_text(root, FAMILY_SOURCE) else here)
     for rel, text in sorted(sources.items()):
         hits = offences(text, rel, rel, tree_helpers, box_index,
-                        (wait_helpers, stretched[rel]))
+                        (wait_helpers, stretched[rel]), needle_lines)
         for rule, lines in hits.items():
             if lines:
                 found[(rel, rule)] = sorted(set(lines))
@@ -2343,6 +2663,8 @@ def _canaries():
                     for name, canary in WAIT_TURN_CANARIES.items()})
     planted.update({os.path.join("tests", name): canary
                     for name, canary in WAIT_VALUE_CANARIES.items()})
+    planted.update({os.path.join("tests", name): canary
+                    for name, canary in NEEDLE_CANARIES.items()})
     planted.update({os.path.join("tests", name): (text, RULE_CLOCK)
                     for name, (text, _lines) in HELPER_CANARIES.items()})
     return planted
@@ -2448,7 +2770,10 @@ def selftest():
     ok = _typing_methods_ok()
     ok = _read_primitives_ok() and ok
     ok = _returning_waits_ok() and ok
+    ok = _needle_vocabulary_ok() and ok
+    ok = _owner_family_canaries_ok() and ok
     planted = _canaries()
+    needle_rels = {os.path.join("tests", name) for name in NEEDLE_CANARIES}
     helper_rels = {os.path.join("tests", name) for name in HELPER_CANARIES}
     value_rels = {os.path.join("tests", name) for name in WAIT_VALUE_CANARIES}
     with tempfile.TemporaryDirectory(prefix="waits.") as root:
@@ -2463,6 +2788,10 @@ def selftest():
             # own subject; only WAIT_VALUE_CANARIES say what WU names.
             if rel not in value_rels:
                 hit.discard(RULE_WAIT_VALUE)
+            # Likewise the other rules' canaries wait on a family's words;
+            # only NEEDLE_CANARIES say what WN names.
+            if rel not in needle_rels:
+                hit.discard(RULE_WAIT_NEEDLE)
             if rule is None and hit:
                 sys.stderr.write("check_test_waits: clean file %s was named: %s\n"
                                  % (rel, sorted(hit)))
