@@ -773,6 +773,8 @@ int   wpe_ai_write_judged_file(struct FNST *f, const char *real, const char *tex
 #define WPE_AI_CK_LATE      (-3)
 int   wpe_ai_checkpoint_create(struct FNST *f, char **scope, int nscope);
 int   wpe_ai_checkpoint_active(void);
+/* Before the agent writes a file: a snapshot checkpoint copies it if it holds no copy yet. */
+void  wpe_ai_checkpoint_keep_before(struct FNST *f, const char *path);
 /* After the run: compute what changed on disk, write it to Messages as
  * `path:line: [AI] ...` lines registered for Alt-T / Alt-V, and run the
  * review loop (a = keep all, r = revert all, f = file by file, c = commit). */

@@ -700,6 +700,27 @@ void wpe_ckrec_then_image(WpeCkRecord *r, const char *path, int image, const Wpe
 }
 
 /**
+ * wpe_ckrec_then_listed - Is a file one the checkpoint saw but holds no copy of?
+ * @r: the record; @path: the file; @seen: receives the look the checkpoint took.
+ * Return: 1 for a plain entry the walk listed at the checkpoint, 0 for a file
+ * already copied, one that was not there at the checkpoint, or one it never saw.
+ *
+ * Lets a write taken after the checkpoint copy the files that existed when the
+ * run began and the snapshot did not cover, and only those: a file the run
+ * created stays new, so a revert removes it, and a file is never copied twice.
+ */
+int wpe_ckrec_then_listed(WpeCkRecord *r, const char *path, WpeSeen *seen)
+{
+ char p[WPE_PATH_SIZE];
+ CkEntry *e;
+ if (ckrec_spell(path, p, sizeof p) != 0) return 0;
+ e = ck_find(r, WPE_CK_THEN, p);
+ if (!e || e->state != CK_LISTED || e->is_folder) return 0;
+ *seen = e->seen;
+ return 1;
+}
+
+/**
  * wpe_ckrec_then_asked - Record a name the checkpoint asked for and did not read.
  * @o: the refusal: a name that is not there is absent, any other refusal is
  * a place nobody reached.

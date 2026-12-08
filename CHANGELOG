@@ -1016,6 +1016,16 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* In a workspace without git, a file that the assistant's write_file or
+  apply_patch overwrites and that is not open in a window is now listed in the
+  review and put back by `r`.  The checkpoint used to hold copies of the open
+  files only, so such a write showed "changeset empty" while the pane said
+  every change could be reverted.  The copy of a file is now taken at the
+  first write to it, with the same limits as the others: a file too large, not
+  a plain file, or already changed by something else during the run is named
+  in the pane as left out of the checkpoint.  Writes by the hosted engine and
+  by commands are not covered yet.
+
 * A command the sandbox could not start no longer gives the model whatever a
   sandbox program happened to write on the way.  The sandbox's helper now
   tells the editor, in words of its own, whether the program was executed, and

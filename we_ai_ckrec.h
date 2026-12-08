@@ -128,6 +128,8 @@ void wpe_ckrec_walk(WpeCkRecord *r, WpeCkSide side, const char *folder);
 
 /* The checkpoint's before image of a file, read whole. */
 void wpe_ckrec_then_image(WpeCkRecord *r, const char *path, int image, const WpeSeen *seen);
+/* Did the checkpoint list the file without copying it?  Gives the look it took. */
+int  wpe_ckrec_then_listed(WpeCkRecord *r, const char *path, WpeSeen *seen);
 /* A name the checkpoint asked for and did not read: absent, or refused. */
 void wpe_ckrec_then_asked(WpeCkRecord *r, const char *path, const WpeReadOutcome *o);
 

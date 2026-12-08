@@ -496,7 +496,12 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   nothing committed), or one git cannot save as it stands (a merge stopped on
   a conflict, the index held by another git process), is checkpointed by
   snapshot instead; there, files beyond the snapshot's bound are never called
-  new. The checkpoint and the review keep one record of every path they saw,
+  new. A snapshot copies the files open in windows when the run starts, and
+  the existing files the assistant's write_file and apply_patch write, at the
+  first write to each, so the review lists them and `r` restores them. A file
+  that cannot be copied (too large, not a plain file) or that something else
+  already changed during the run is named in the pane as left out.
+  The checkpoint and the review keep one record of every path they saw,
   and judge a file by the object behind its name: a file of yours that the run
   renamed is `moved here` and `r` keeps it, a file the run removed is
   `removed` (`r` writes the checkpoint's copy back) or `removed, no copy`, a

@@ -1707,20 +1707,39 @@ static int ws_checkpoint_try_git(FENSTER *f, char *q, size_t qsz)
 }
 
 /** How one scope file's before image ended. */
-enum { WS_IMAGE_SAVED, WS_IMAGE_UNREADABLE, WS_IMAGE_NOT_SAVED };
+enum { WS_IMAGE_SAVED, WS_IMAGE_UNREADABLE, WS_IMAGE_NOT_SAVED, WS_IMAGE_CHANGED };
 
 /**
- * ws_take_before_image - Keep one scope file as it is, for a revert to put back.
+ * ws_say_changed_since_start - Say that a file is not the one the checkpoint saw, so it has no copy.
+ * @f: any window of the editor; @path: the file.
+ *
+ * What the user gets: a file that something else already rewrote during the
+ * run is named, so the review is not trusted to put back text that was not
+ * the file's own before the run.
+ */
+static void ws_say_changed_since_start(FENSTER *f, const char *path)
+{
+ char line[WPE_AI_REFUSAL_LINE_MAX];
+ WPE_FMT_SHOWN(line, "left out of the checkpoint: %s: changed since the run began", path);
+ wpe_ai_pane_error(f, line);
+}
+
+/**
+ * ws_take_before_image - Keep one file as it is, for a revert to put back.
  * @f: any window of the editor; @path: the file; @told: set once the pane
- * has said that a copy could not be written.
+ * has said that a copy could not be written; @then: the look the checkpoint
+ * took of the file when the run began, or NULL at the checkpoint itself.
  * Return: WS_IMAGE_SAVED, WS_IMAGE_UNREADABLE (it is left out and said, and
- * the record keeps why) or WS_IMAGE_NOT_SAVED (the state folder refused it).
+ * the record keeps why), WS_IMAGE_NOT_SAVED (the state folder refused it) or
+ * WS_IMAGE_CHANGED (@then is not the file now: said, nothing is kept).
  *
  * What the user gets: a file the checkpoint holds a copy of is put back as it
  * was, the very file; a file it could not read is named, and the record
- * knows it is a place nobody read or a name that was not there.
+ * knows it is a place nobody read or a name that was not there.  A copy taken
+ * later is kept only of the file the checkpoint saw, so a revert never puts
+ * back text that something else wrote during the run.
  */
-static int ws_take_before_image(FENSTER *f, const char *path, int *told)
+static int ws_take_before_image(FENSTER *f, const char *path, int *told, const WpeSeen *then)
 {
  size_t tlen = 0;
  WpeReadOutcome ro;
@@ -1732,6 +1751,11 @@ static int ws_take_before_image(FENSTER *f, const char *path, int *told)
   ws_say_left_out(f, path, &ro);
   wpe_ckrec_then_asked(ck_rec, path, &ro);
   return WS_IMAGE_UNREADABLE;
+ }
+ if (then && wpe_seen_judge_untouched(then, &ro.seen) != WPE_SEEN_SAME) {
+  free(text);
+  ws_say_changed_since_start(f, path);
+  return WS_IMAGE_CHANGED;
  }
  if (WPE_FMT_WHOLE(dst, "%d", ck_n) != WPE_FMT_OK)
   errno = ENAMETOOLONG;
@@ -1771,7 +1795,7 @@ static int ws_checkpoint_snapshot(FENSTER *f, char **scope, int nscope)
  have_dir = ws_state_folder_make(f, ck_leaf, ck_snapdir, sizeof ck_snapdir) == 0;
  if (!have_dir) failed = nscope;
  for (i = 0; have_dir && i < nscope; i++) {
-  int how = ws_take_before_image(f, scope[i], &told);
+  int how = ws_take_before_image(f, scope[i], &told, NULL);
   if (how != WS_IMAGE_UNREADABLE) readable++;
   if (how == WS_IMAGE_NOT_SAVED) failed++;
  }
@@ -1786,6 +1810,32 @@ static int ws_checkpoint_snapshot(FENSTER *f, char **scope, int nscope)
  wpe_ai_trace("checkpoint snapshot n=%d failed=%d dir=%s", ck_n, failed, ck_snapdir);
  ck_mode = WS_CK_SNAPSHOT;
  return 0;
+}
+
+/**
+ * wpe_ai_checkpoint_keep_before - Keep a copy of a file the snapshot has none of, before the agent writes it.
+ * @f: any window of the editor; @path: the file the agent is about to write (the place its look resolved).
+ *
+ * What the user gets: without git the checkpoint copies only the files open in
+ * windows.  An existing file the agent then overwrites that is not open would
+ * be neither listed in the review nor restored by r.  Called once the write is
+ * approved and before the bytes go down, this copies the file as it is, with
+ * the same limits as every other before image: a file that cannot be copied
+ * (too large, not a plain file, the state folder full) is named in the pane as
+ * left out of the checkpoint, never skipped silently.  Only a file the
+ * checkpoint saw when the run began is copied, and only while it is still that
+ * file: a file the run created stays new (a revert removes it) and a file
+ * something else already rewrote is named as changed since the run began.
+ * With git, or with no checkpoint, nothing is done.
+ * The copy is read before the write replaces the file, so it is the old text.
+ */
+void wpe_ai_checkpoint_keep_before(FENSTER *f, const char *path)
+{
+ int told = 0;
+ WpeSeen then;
+ if (ck_mode != WS_CK_SNAPSHOT || !ck_rec) return;
+ if (!wpe_ckrec_then_listed(ck_rec, path, &then)) return;
+ (void)ws_take_before_image(f, path, &told, &then);
 }
 
 /* The checkpoint is one family the user waits for: its gits share one box, one Esc and one limit

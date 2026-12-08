@@ -1489,7 +1489,12 @@ the file that gets them:
 Before an @code{edits} or @code{auto} run, xwpe takes a @dfn{checkpoint}: a
 @command{git} reference when the workspace is a git tree that tracks it, otherwise
 a private snapshot of the files under @file{$XDG_STATE_HOME/xwpe/checkpoints/} (default
-@file{~/.local/state/xwpe/checkpoints/}).  The snapshot watches the files under
+@file{~/.local/state/xwpe/checkpoints/}).  The snapshot copies the files open
+in windows when the run starts, and the existing files the assistant's
+@code{write_file} and @code{apply_patch} write, at the first write to each, so
+the review lists them and a revert puts them back.  A file that cannot be
+copied, or that something else already changed during the run, is named in the
+pane as left out of the checkpoint.  The snapshot watches the files under
 the workspace root as deep as they go, hidden folders skipped and a symbolic
 link counted as one entry that is never followed, so a file or a link the
 run creates in any directory of the workspace is listed and can be removed;
