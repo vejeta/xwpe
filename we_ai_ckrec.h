@@ -58,7 +58,9 @@ typedef enum {
  WPE_CK_WHY_NOT_LISTED,     /* a place the walk does not read by design */
  WPE_CK_WHY_ROOT_REPLACED,  /* the workspace folder is not the one held */
  WPE_CK_WHY_TOOL,           /* git could not give its list */
- WPE_CK_WHY_IMAGE_LOST      /* the before image cannot be read back */
+ WPE_CK_WHY_IMAGE_LOST,     /* the before image cannot be read back */
+ WPE_CK_WHY_LATE_COPY       /* THEN note: the checkpoint did not look at the path, its copy is
+                               from before the assistant's first write to it */
 } WpeCkWhy;
 
 /** What the checkpoint or the review says about one path. */
@@ -72,6 +74,7 @@ typedef enum {
  WPE_CK_LINKED,            /* an object the checkpoint saw, and its old name still holds it */
  WPE_CK_MAYBE_COPY,        /* new object as large as a name the run removed with no copy */
  WPE_CK_REPLACED,          /* listed then, another object under the name now */
+ WPE_CK_CHANGED_NO_COPY,   /* listed then, the same object now, written since; no copy to put back */
  WPE_CK_NOT_READABLE_NOW,  /* held then, refused now: r puts the image back */
  WPE_CK_CANNOT_SAY         /* why says which place was not reached */
 } WpeCkVerdictKind;
@@ -130,6 +133,33 @@ void wpe_ckrec_walk(WpeCkRecord *r, WpeCkSide side, const char *folder);
 void wpe_ckrec_then_image(WpeCkRecord *r, const char *path, int image, const WpeSeen *seen);
 /* Did the checkpoint list the file without copying it?  Gives the look it took. */
 int  wpe_ckrec_then_listed(WpeCkRecord *r, const char *path, WpeSeen *seen);
+
+/** What the checkpoint knows of one path, for a write that is about to happen. */
+typedef enum {
+ WPE_CK_THEN_HELD,     /* an image is kept */
+ WPE_CK_THEN_LISTED,   /* looked at, no image; *seen is that look */
+ WPE_CK_THEN_ABSENT,   /* the checkpoint read the folder to its end (or asked) and it was not
+                          there; with git's lists: or git tracks it */
+ WPE_CK_THEN_UNREAD    /* nobody looked: *why says why (refused, bound, not listed by design) */
+} WpeCkThen;
+/* What the checkpoint knows of @path.  @now is the look of the file at the path as it is now, or
+   NULL when it is not known: with no entry for the path, the checkpoint's objects are searched for
+   that identity first (a file the run moved and then writes is the object the checkpoint saw), then
+   the folders the checkpoint read decide.  What the review saw decides no answer. */
+WPE_CK_RESULT WpeCkThen wpe_ckrec_then_of(WpeCkRecord *r, const char *path, const WpeSeen *now,
+                                          WpeSeen *seen, WpeCkWhy *why);
+/* The editor knew of a write to this path.  @at_write is the look taken just before it; NULL when
+   the editor was told after the write; a look that is not known (wpe_seen_known is 0) when the
+   name was not there at that moment.  The first declaration of a path is the one kept. */
+void wpe_ckrec_declare(WpeCkRecord *r, const char *path, const WpeSeen *at_write);
+/* An image taken at the first write of a path the checkpoint never looked at.  @why is the cause
+   of that, for the note the review says. */
+void wpe_ckrec_then_image_late(WpeCkRecord *r, const char *path, int image, const WpeSeen *seen,
+                               WpeCkWhy why);
+/* The names git ignores that existed at the checkpoint, are the same object and were written, or
+   are another object now, and have no row (the array is the caller's, the names the record's).
+   Returns how many, -1 when memory ran out.  The editor's own names are never among them. */
+int wpe_ckrec_quiet_changed(WpeCkRecord *r, const char ***names);
 /* A name the checkpoint asked for and did not read: absent, or refused. */
 void wpe_ckrec_then_asked(WpeCkRecord *r, const char *path, const WpeReadOutcome *o);
 
@@ -193,5 +223,9 @@ int wpe_ckrec_header(char *out, size_t n, int changes, int unseen);
 int wpe_ckrec_unseen_line(char *out, size_t n, int unseen);
 int wpe_ckrec_last_line(char *out, size_t n, int failed, int kept, int unseen);
 int wpe_ckrec_kept_question(char *out, size_t n, WpeCkVerdictKind kind, const char *shown);
+/* The pane line for a write the editor learned of after it happened, with no copy of the file. */
+int wpe_ckrec_wrote_sentence(char *out, size_t n, const char *path);
+/* The one sentence for the files the review does not list and the run changed. */
+int wpe_ckrec_quiet_sentence(char *out, size_t n, const char *const *names, int count);
 
 #endif

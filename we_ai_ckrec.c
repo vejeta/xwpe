@@ -30,6 +30,9 @@ typedef enum { CK_UNKNOWN, CK_ABSENT, CK_LISTED, CK_HELD } CkState;
 /** How far a folder was read. */
 typedef enum { CK_F_NONE, CK_F_LISTED, CK_F_CUT, CK_F_REFUSED, CK_F_ABSENT, CK_F_UNREAD } CkFolder;
 
+/** What a folder's state says about a name that the folder did not list. */
+typedef enum { CK_UNDER_ABSENT, CK_UNDER_MOVED, CK_UNDER_UNSAID } CkUnder;
+
 typedef struct {
  char    *path;
  CkState  state;
@@ -44,6 +47,11 @@ typedef struct {
  int      image;          /* HELD: the before image's number */
  int      claimed;        /* the judge: an object seen under this name was found elsewhere */
  int      claimed_proven; /* the judge: a listed name proved the object is this one; once set, kept */
+ int      declared;       /* the editor knew of a write to this path (wpe_ckrec_declare) */
+ int      told_after;     /* declared: the write was learned of afterwards, no look was taken */
+ int      declared_absent;/* declared: the name was not there when the write was about to happen */
+ WpeSeen  declared_seen;  /* declared with a look: the look taken just before the write */
+ int      late;           /* HELD: the image was taken at the first write, not at the checkpoint */
  WpeSeen  seen;
 } CkEntry;
 
@@ -70,6 +78,8 @@ struct WpeCkRecord {
  int           nv;
  int           judged;
  int           unsaid;     /* paths nobody can say anything about */
+ const char  **quiet;      /* the last judge: quiet names (git ignores them) that were changed */
+ int           nquiet, quiet_cap;
 };
 
 /* ---- the spelling of a path ---------------------------------------------- */
@@ -659,6 +669,9 @@ static void ck_drop_verdicts(WpeCkRecord *r)
  r->nv = 0;
  r->judged = 0;
  r->unsaid = 0;
+ free(r->quiet);
+ r->quiet = NULL;
+ r->nquiet = r->quiet_cap = 0;
 }
 
 /**
@@ -673,6 +686,7 @@ void wpe_ckrec_free(WpeCkRecord *r)
  ck_free_notes(r, WPE_CK_THEN);
  ck_free_notes(r, WPE_CK_NOW);
  free(r->v);
+ free(r->quiet);
  free(r->held_root);
  free(r->tool_root[WPE_CK_THEN]);
  free(r->tool_root[WPE_CK_NOW]);
@@ -736,6 +750,168 @@ void wpe_ckrec_then_asked(WpeCkRecord *r, const char *path, const WpeReadOutcome
  e->state = CK_UNKNOWN;
  e->why = WPE_CK_WHY_REFUSED;
  r->judged = 0;
+}
+
+/* ---- what the checkpoint knows of a path about to be written ---------------- */
+
+static const char *ck_why_words(WpeCkWhy why);
+static CkUnder ck_under_state(const CkEntry *folder, WpeCkWhy *why);
+
+/** Why a THEN entry that holds no look cannot say anything: its own cause, or "nobody reads that place". */
+static WpeCkWhy ck_unread_why(const CkEntry *e)
+{
+ return e->why != WPE_CK_WHY_NONE ? e->why : WPE_CK_WHY_NOT_LISTED;
+}
+
+/**
+ * ck_then_of_entry - What one THEN entry says about its own path.
+ * @e: the entry; @seen: receives its look (LISTED); @why: receives the cause (UNREAD).
+ */
+static WpeCkThen ck_then_of_entry(const CkEntry *e, WpeSeen *seen, WpeCkWhy *why)
+{
+ switch (e->state) {
+ case CK_HELD:    return WPE_CK_THEN_HELD;
+ case CK_LISTED:  *seen = e->seen; return WPE_CK_THEN_LISTED;
+ case CK_ABSENT:  return WPE_CK_THEN_ABSENT;
+ case CK_UNKNOWN: break;
+ }
+ *why = ck_unread_why(e);
+ return WPE_CK_THEN_UNREAD;
+}
+
+static CkEntry *ck_known_object(WpeCkRecord *r, const CkEntry *now, int *absent);
+
+/**
+ * ck_then_object - The checkpoint's entry for the object a look is of, under another name.
+ * @p: the spelled path the look was taken at; @now: the look of the file as it is now.
+ * Return: the entry of a plain file the checkpoint saw that is that object, NULL when the
+ * checkpoint saw no such object.
+ *
+ * The same question the judge asks of a name it did not list, put to one look: the judge's own
+ * function answers it, so the door and the review cannot differ about which object is which.  The
+ * review's side is read only to choose between two names of one object.
+ */
+static CkEntry *ck_then_object(WpeCkRecord *r, const char *p, const WpeSeen *now)
+{
+ CkEntry probe;
+ int absent = 0;
+ memset(&probe, 0, sizeof probe);
+ probe.path = (char *)p;
+ probe.state = CK_LISTED;
+ probe.seen = *now;
+ return ck_known_object(r, &probe, &absent);
+}
+
+/**
+ * ck_then_under - What the folders the checkpoint read say about a name it has no entry for.
+ * @p: spelled; @why: receives the cause when nobody looked.
+ *
+ * The nearest folder the checkpoint knew decides: read to the end, the name was not there; cut,
+ * refused or never read, nobody can say.  No folder of the checkpoint at all is "not listed".
+ */
+static WpeCkThen ck_then_under(WpeCkRecord *r, const char *p, WpeCkWhy *why)
+{
+ char anc[WPE_PATH_SIZE];
+ if (WPE_FMT_WHOLE(anc, "%s", p) != WPE_FMT_OK) {
+  *why = WPE_CK_WHY_NOT_LISTED;
+  return WPE_CK_THEN_UNREAD;
+ }
+ while (ckrec_parent(anc)) {
+  CkEntry *t = ck_find(r, WPE_CK_THEN, anc);
+  if (t && t->is_folder)
+   return ck_under_state(t, why) == CK_UNDER_ABSENT ? WPE_CK_THEN_ABSENT : WPE_CK_THEN_UNREAD;
+ }
+ *why = WPE_CK_WHY_NOT_LISTED;
+ return WPE_CK_THEN_UNREAD;
+}
+
+/**
+ * wpe_ckrec_then_of - What the checkpoint knows of a path that is about to be written.
+ * @r: the record; @path: the file; @now: its look as it is now, or NULL; @seen: receives the
+ * checkpoint's look (LISTED); @why: receives the cause (UNREAD).
+ * Return: HELD (a copy is kept), LISTED (looked at, no copy), ABSENT (it was not there) or UNREAD.
+ *
+ * What the user gets: the door that copies a file before the assistant writes it and the review
+ * that calls a file new answer from the same facts, for every name the run did not move.  A file
+ * the run moved and then writes is the object the checkpoint saw, found by its identity, so its
+ * old text is copied or the write is said, and it is never mistaken for a file the run made.
+ * What the review saw is not used: it is empty or stale when a write is about to happen.
+ */
+WpeCkThen wpe_ckrec_then_of(WpeCkRecord *r, const char *path, const WpeSeen *now, WpeSeen *seen,
+                            WpeCkWhy *why)
+{
+ char p[WPE_PATH_SIZE];
+ CkEntry *e;
+ *why = WPE_CK_WHY_NONE;
+ if (ckrec_spell(path, p, sizeof p) != 0) {
+  *why = WPE_CK_WHY_NOT_LISTED;
+  return WPE_CK_THEN_UNREAD;
+ }
+ e = ck_find(r, WPE_CK_THEN, p);
+ if (e) return ck_then_of_entry(e, seen, why);
+ if (now && wpe_seen_known(now)) {
+  e = ck_then_object(r, p, now);
+  if (e) return ck_then_of_entry(e, seen, why);
+ }
+ return ck_then_under(r, p, why);
+}
+
+/**
+ * ck_declare_look - Keep what the editor saw of a file at the moment a write to it was learned of.
+ * @e: the entry; @at_write: the look, NULL (told afterwards), or a look that is not known (absent).
+ */
+static void ck_declare_look(CkEntry *e, const WpeSeen *at_write)
+{
+ if (!at_write) { e->told_after = 1; return; }
+ if (!wpe_seen_known(at_write)) { e->declared_absent = 1; return; }
+ e->declared_seen = *at_write;
+}
+
+/**
+ * wpe_ckrec_declare - The editor knew of a write to a path it holds no copy of.
+ * @r: the record; @path: the file; @at_write: the look just before the write, NULL when the
+ * editor was told after it, a look that is not known when the name was not there.
+ *
+ * What the user gets: a file the checkpoint did not look at, or looked at and could not copy, is
+ * not silent at the review: the judge says it changed, with no copy, so the write is never
+ * counted as "the run changed nothing" and never as a file the run made.  A file with a copy
+ * needs no declaration.  The first declaration of a path is the one kept.
+ */
+void wpe_ckrec_declare(WpeCkRecord *r, const char *path, const WpeSeen *at_write)
+{
+ char p[WPE_PATH_SIZE];
+ CkEntry *e;
+ int created = 0;
+ if (ckrec_spell(path, p, sizeof p) != 0) return;
+ e = ck_put(r, WPE_CK_THEN, p, &created);
+ if (!e || e->state == CK_HELD || e->state == CK_ABSENT || e->declared) return;
+ if (created) e->why = WPE_CK_WHY_NOT_LISTED;
+ e->declared = 1;
+ ck_declare_look(e, at_write);
+ r->judged = 0;
+}
+
+/**
+ * wpe_ckrec_then_image_late - Record the copy of a file the checkpoint never looked at.
+ * @r: the record; @path: the file; @image: the number of its copy; @seen: the look it was read
+ * under; @why: why the checkpoint did not look at it.
+ *
+ * What the user gets: the copy is from before the assistant's first write to the file, not from
+ * the checkpoint, and the review says so in a note, so it is never told as "everything is back".
+ */
+void wpe_ckrec_then_image_late(WpeCkRecord *r, const char *path, int image, const WpeSeen *seen,
+                               WpeCkWhy why)
+{
+ char p[WPE_PATH_SIZE];
+ CkEntry *e;
+ int already;
+ if (ckrec_spell(path, p, sizeof p) != 0) return;
+ wpe_ckrec_then_image(r, p, image, seen);
+ e = ck_find(r, WPE_CK_THEN, p);
+ if (!e) return;
+ already = e->late;
+ e->late = 1;
+ if (!already) ck_note(r, WPE_CK_THEN, WPE_CK_WHY_LATE_COPY, p, ck_why_words(why), 0);
 }
 
 /**
@@ -946,9 +1122,6 @@ static CkEntry *ck_known_object(WpeCkRecord *r, const CkEntry *now, int *absent)
  return best;
 }
 
-/** What a folder's state says about a name that the folder did not list. */
-typedef enum { CK_UNDER_ABSENT, CK_UNDER_MOVED, CK_UNDER_UNSAID } CkUnder;
-
 /** The answer for a name below a folder the checkpoint knew, by how far it read it. */
 static CkUnder ck_under_state(const CkEntry *folder, WpeCkWhy *why)
 {
@@ -1032,15 +1205,66 @@ static void ck_judge_object(WpeCkRecord *r, const CkEntry *now, CkCall *c)
  }
 }
 
+/**
+ * ck_judge_same_object - J1: a file the checkpoint listed and holds no copy of, still the same object.
+ * @then: the LISTED entry; @now: the entry present now, a plain file of the same kind.
+ *
+ * What the user gets: a file the run rewrote in place (by a command, a hook, an engine's own
+ * shell) is a row "changed, no copy", where it used to be silent.  The comparison is the
+ * kernel's status-change time and the size, which no call lets a program set back.  It says
+ * more than the bytes: chmod, a second name or a rewrite of the same bytes are changes too.
+ * A look that is not known on either side cannot be compared, and is said so.
+ */
+static void ck_judge_same_object(const CkEntry *then, const CkEntry *now, CkCall *c)
+{
+ c->kind = WPE_CK_STAYED;
+ if (now->is_folder) return;      /* a folder's time changes with every name made in it */
+ if (!wpe_seen_known(&then->seen) || !wpe_seen_known(&now->seen)) {
+  c->kind = WPE_CK_CANNOT_SAY;
+  c->why = WPE_CK_WHY_NOT_LISTED;
+  return;
+ }
+ if (wpe_seen_judge_untouched(&then->seen, &now->seen) != WPE_SEEN_SAME)
+  c->kind = WPE_CK_CHANGED_NO_COPY;
+}
+
+/** Is this THEN entry one the editor knew of a write to, and that holds no look of the checkpoint's? */
+static int ck_declared_unread(const CkEntry *then)
+{
+ return then->declared && then->state == CK_UNKNOWN;
+}
+
+/**
+ * ck_judge_declared_present - J2 and J3: a write the editor knew of, to a file nobody looked at, present now.
+ * @then: the declared entry; @now: the look of the file as it is now.
+ * Return: CHANGED_NO_COPY, or STAYED when the look taken just before the write still holds.
+ *
+ * What the user gets: a file that the editor was told of (or saw written) with no copy to put
+ * back is a row, whether the writer reported it afterwards (J3), looked at it first (J2), or
+ * found it absent and made it (J2, absent look: it is said as changed because nobody can prove
+ * the run made it).
+ */
+static WpeCkVerdictKind ck_judge_declared_present(const CkEntry *then, const WpeSeen *now)
+{
+ if (then->told_after || then->declared_absent) return WPE_CK_CHANGED_NO_COPY;
+ if (wpe_seen_judge_untouched(&then->declared_seen, now) == WPE_SEEN_SAME) return WPE_CK_STAYED;
+ return WPE_CK_CHANGED_NO_COPY;
+}
+
 /** Rule one and then the rest, for one name that is present now. */
 static void ck_judge_present(WpeCkRecord *r, const CkEntry *now, CkCall *c)
 {
  CkEntry *then = ck_find(r, WPE_CK_THEN, now->path);
  memset(c, 0, sizeof *c);
+ if (then && ck_declared_unread(then) && !now->is_folder) {
+  c->kind = ck_judge_declared_present(then, &now->seen);
+  return;
+ }
  if (then && then->state == CK_UNKNOWN) { c->kind = WPE_CK_CANNOT_SAY; c->why = then->why; return; }
  if (then && ck_seen_state(then)) {
   int same_kind = then->is_folder == now->is_folder;
-  if (then->state == CK_HELD || (same_kind && ck_not_other(then, now))) { c->kind = WPE_CK_STAYED; return; }
+  if (then->state == CK_HELD) { c->kind = WPE_CK_STAYED; return; }
+  if (same_kind && ck_not_other(then, now)) { ck_judge_same_object(then, now, c); return; }
   ck_judge_object(r, now, c);
   c->object = c->kind;
   c->kind = WPE_CK_REPLACED;
@@ -1242,6 +1466,56 @@ static int ck_under_moved_folder(WpeCkRecord *r, const CkEntry *e, const CkCall 
  return calls[pos].kind == WPE_CK_MOVED;
 }
 
+/**
+ * ck_is_own_name - Is this a name the editor made or keeps for itself?
+ * @e: an entry.
+ *
+ * What the user gets: the editor's own files (its .git folder, its places, the trace it was
+ * asked for, the files it made) are never a row and never named, whatever the run did.
+ */
+static int ck_is_own_name(const CkEntry *e)
+{
+ return e->hidden;
+}
+
+/**
+ * ck_is_quiet - Is this a file git ignores that the review does not list as a row?
+ * @r: the record; @e: an entry.
+ *
+ * What the user gets: a build rewrites ignored files by the hundred, so they are named in one
+ * sentence, not listed.  A file the editor itself was told it wrote is the exception: it is an
+ * ordinary row, so the user is never told a write was quiet when the editor saw it happen.
+ */
+static int ck_is_quiet(WpeCkRecord *r, const CkEntry *e)
+{
+ CkEntry *then = ck_find(r, WPE_CK_THEN, e->path);
+ if (!e->ignored) return 0;
+ return !(then && then->declared);
+}
+
+/** ck_quiet_push - Keep the name of a quiet file that was changed; memory running out drops it. */
+static void ck_quiet_push(WpeCkRecord *r, const CkEntry *e)
+{
+ if (r->nquiet == r->quiet_cap) {
+  int cap = r->quiet_cap ? r->quiet_cap * 2 : CK_GROW_FIRST;
+  const char **nq = realloc(r->quiet, (size_t)cap * sizeof *nq);
+  if (!nq) return;
+  r->quiet = nq;
+  r->quiet_cap = cap;
+ }
+ r->quiet[r->nquiet++] = e->path;
+}
+
+/**
+ * ck_note_quiet - A quiet file has a verdict: keep its name when it says the file was written.
+ * @c: the call made for the entry.
+ */
+static void ck_note_quiet(WpeCkRecord *r, const CkEntry *e, const CkCall *c)
+{
+ if (e->is_folder) return;
+ if (c->kind == WPE_CK_CHANGED_NO_COPY || c->kind == WPE_CK_REPLACED) ck_quiet_push(r, e);
+}
+
 /** Emit the verdicts of the names present now. */
 static int ck_emit_present(WpeCkRecord *r, const CkCall *calls, int *cap)
 {
@@ -1251,7 +1525,8 @@ static int ck_emit_present(WpeCkRecord *r, const CkCall *calls, int *cap)
   CkEntry *e = &s->e[s->order[i]];
   const CkCall *c = &calls[i];
   WpeCkVerdict v;
-  if (e->hidden || e->ignored || !ck_seen_state(e) || c->kind == WPE_CK_STAYED) continue;
+  if (ck_is_own_name(e) || !ck_seen_state(e) || c->kind == WPE_CK_STAYED) continue;
+  if (ck_is_quiet(r, e)) { ck_note_quiet(r, e, c); continue; }
   ck_verdict_of_call(c, e, &v);
   if (c->kind == WPE_CK_MOVED && !e->is_folder) v.under_folder = ck_under_moved_folder(r, e, calls);
   if (ck_push_verdict(r, cap, &v) != 0) return -1;
@@ -1357,6 +1632,84 @@ static int ck_claim_stands(WpeCkRecord *r, const CkEntry *t)
  return !ck_side(r, WPE_CK_NOW)->bound_noted;
 }
 
+/** How a name the editor declared a write to is answered when the walk of the review did not list it. */
+typedef enum { CK_BY_NAME_NOT_HERE, CK_BY_NAME_VERDICT, CK_BY_NAME_SILENT } CkByName;
+
+/**
+ * ck_declared_by_name_applies - Is this a declared entry the review's walk does not answer for?
+ * @t: a THEN entry.
+ *
+ * Those are a declared file nobody looked at (any place), and a declared file the checkpoint
+ * listed in a place the review's walk did not reach (outside the workspace, a folder nobody
+ * reads).  A name the walk lists is judged with the names present now.
+ */
+static int ck_declared_by_name_applies(WpeCkRecord *r, const CkEntry *t)
+{
+ WpeCkWhy why;
+ if (!t->declared || ck_present_now(r, t->path) || ck_is_own_name(t)) return 0;
+ if (t->state == CK_UNKNOWN) return 1;
+ return t->state == CK_LISTED && !t->is_folder && !ck_now_reached(r, t->path, &why);
+}
+
+/**
+ * ck_judge_by_name_present - J4, the name is there: what the one look says of it.
+ * @t: the declared entry; @fresh: the look taken now.
+ * Return: the kind the declared write gives, STAYED for nothing to say.
+ *
+ * A file the checkpoint listed is compared with that look as in the walk (J1), another object
+ * under the name is REPLACED; a file nobody looked at is compared with the look taken at the write.
+ */
+static WpeCkVerdictKind ck_judge_by_name_present(const CkEntry *t, const WpeSeen *fresh)
+{
+ if (t->state == CK_UNKNOWN) return ck_judge_declared_present(t, fresh);
+ if (wpe_seen_judge(&t->seen, fresh) == WPE_SEEN_OTHER) return WPE_CK_REPLACED;
+ if (wpe_seen_judge_untouched(&t->seen, fresh) == WPE_SEEN_SAME) return WPE_CK_STAYED;
+ return WPE_CK_CHANGED_NO_COPY;
+}
+
+/**
+ * ck_judge_by_name_gone - J4, the name is not there: what became of a declared write's file.
+ * @t: the declared entry.
+ * Return: REMOVED_NO_COPY, or STAYED when the name was absent at the write and still is.
+ */
+static WpeCkVerdictKind ck_judge_by_name_gone(const CkEntry *t)
+{
+ if (t->state == CK_UNKNOWN && t->declared_absent) return WPE_CK_STAYED;
+ return WPE_CK_REMOVED_NO_COPY;
+}
+
+/**
+ * ck_declared_by_name - J4: the verdict of a declared file that the review's walk does not list.
+ * @t: a THEN entry; @v: receives the verdict.
+ * Return: VERDICT with @v filled, SILENT for nothing to say, NOT_HERE when the entry is not one.
+ *
+ * What the user gets: a file the assistant wrote outside the workspace, or in a place nobody
+ * reads, is answered by one look at its name: changed, removed, or a path nobody can say
+ * anything about (its look failed for a reason other than "not there").
+ */
+static CkByName ck_declared_by_name(WpeCkRecord *r, const CkEntry *t, WpeCkVerdict *v)
+{
+ WpeSeen fresh;
+ WpeCkVerdictKind kind;
+ if (!ck_declared_by_name_applies(r, t)) return CK_BY_NAME_NOT_HERE;
+ ck_verdict_base(v, WPE_CK_CANNOT_SAY, t);
+ v->why = WPE_CK_WHY_NOT_LISTED;
+ v->image = WPE_CK_NO_IMAGE;
+ if (wpe_seen_look_name(t->path, 0, &fresh) == 0) {
+  kind = ck_judge_by_name_present(t, &fresh);
+ } else if (errno == ENOENT || errno == ENOTDIR) {
+  kind = ck_judge_by_name_gone(t);
+ } else {
+  return CK_BY_NAME_VERDICT;
+ }
+ if (kind == WPE_CK_STAYED) return CK_BY_NAME_SILENT;
+ v->kind = kind;
+ v->why = WPE_CK_WHY_NONE;
+ v->is_folder = 0;
+ if (kind == WPE_CK_REPLACED) v->object = WPE_CK_CANNOT_SAY;
+ return CK_BY_NAME_VERDICT;
+}
+
 /** Emit what became of the names the checkpoint knew that are not present now. */
 static int ck_emit_then_names(WpeCkRecord *r, int *cap)
 {
@@ -1365,9 +1718,15 @@ static int ck_emit_then_names(WpeCkRecord *r, int *cap)
  for (i = 0; i < s->n; i++) {
   CkEntry *t = &s->e[s->order[i]];
   WpeCkVerdict v;
+  CkByName by_name = ck_declared_by_name(r, t, &v);
+  if (by_name == CK_BY_NAME_SILENT) continue;
+  if (by_name == CK_BY_NAME_VERDICT) {
+   if (ck_push_verdict(r, cap, &v) != 0) return -1;
+   continue;
+  }
   if (!ck_seen_state(t)) continue;
   if (t->state == CK_HELD) ck_held_verdict(r, t, &v);
-  else if (t->hidden || t->ignored || ck_present_now(r, t->path)) continue;
+  else if (ck_is_own_name(t) || ck_is_quiet(r, t) || ck_present_now(r, t->path)) continue;
   else if (t->claimed && t->claimed_visible && ck_claim_stands(r, t)) continue;
   else if (t->claimed && !t->claimed_visible) ck_hidden_verdict(t, &v);
   else ck_gone_verdict(r, t, &v);
@@ -1526,6 +1885,31 @@ int wpe_ckrec_ignored_made(WpeCkRecord *r, const char ***names)
 }
 
 /**
+ * wpe_ckrec_quiet_changed - The files git ignores that the run changed, which the review does not list.
+ * @r: the record; @names: receives an array of the names, owned by the caller (free the array,
+ * never the names), valid until the next fill; NULL when there are none.
+ * Return: how many, or -1 when memory ran out.
+ *
+ * What the user gets: a log, a cache or a local setting that a command rewrote in place, and that
+ * git ignores, is named in one sentence, so a review with no rows is never read as "the run changed
+ * nothing".  A file the editor itself was told it wrote is a row instead, and the editor's own
+ * names are never here.  Paths another owner already puts in a row are that caller's to leave out.
+ */
+int wpe_ckrec_quiet_changed(WpeCkRecord *r, const char ***names)
+{
+ const WpeCkVerdict *all;
+ const char **list;
+ *names = NULL;
+ if (wpe_ckrec_judge_all(r, &all) < 0) return 0;
+ if (r->nquiet == 0) return 0;
+ list = malloc((size_t)r->nquiet * sizeof *list);
+ if (!list) return -1;
+ memcpy(list, r->quiet, (size_t)r->nquiet * sizeof *list);
+ *names = list;
+ return r->nquiet;
+}
+
+/**
  * wpe_ckrec_whole - Did the review see everything?
  * Return: 1 only when no place was left unseen: the one condition for saying
  * "ALL changes reverted" or "no files changed".
@@ -1547,7 +1931,7 @@ int wpe_ckrec_kind_is_kept(WpeCkVerdictKind kind)
 {
  switch (kind) {
  case WPE_CK_MOVED: case WPE_CK_MOVED_HIDDEN: case WPE_CK_LINKED: case WPE_CK_MAYBE_COPY:
- case WPE_CK_REPLACED: case WPE_CK_REMOVED_NO_COPY:
+ case WPE_CK_REPLACED: case WPE_CK_REMOVED_NO_COPY: case WPE_CK_CHANGED_NO_COPY:
   return 1;
  case WPE_CK_STAYED: case WPE_CK_CREATED: case WPE_CK_REMOVED: case WPE_CK_NOT_READABLE_NOW:
  case WPE_CK_CANNOT_SAY:
@@ -1576,8 +1960,8 @@ int wpe_ckrec_kind_is_gone(WpeCkVerdictKind kind)
  case WPE_CK_REMOVED: case WPE_CK_REMOVED_NO_COPY: case WPE_CK_MOVED_HIDDEN:
   return 1;
  case WPE_CK_STAYED: case WPE_CK_CREATED: case WPE_CK_MOVED: case WPE_CK_LINKED:
- case WPE_CK_MAYBE_COPY: case WPE_CK_REPLACED: case WPE_CK_NOT_READABLE_NOW:
- case WPE_CK_CANNOT_SAY:
+ case WPE_CK_MAYBE_COPY: case WPE_CK_REPLACED: case WPE_CK_CHANGED_NO_COPY:
+ case WPE_CK_NOT_READABLE_NOW: case WPE_CK_CANNOT_SAY:
   return 0;
  }
  return 0;
@@ -1673,6 +2057,7 @@ const char *wpe_ckrec_row_text(const WpeCkVerdict *v)
  case WPE_CK_LINKED:           return "[AI] second name";
  case WPE_CK_MAYBE_COPY:       return "[AI] new, kept";
  case WPE_CK_REPLACED:         return "[AI] replaced, no copy";
+ case WPE_CK_CHANGED_NO_COPY:  return "[AI] changed, no copy";
  case WPE_CK_NOT_READABLE_NOW: return "[AI] not readable now";
  case WPE_CK_CANNOT_SAY:       return NULL;
  }
@@ -1690,6 +2075,7 @@ static const char *ck_why_words(WpeCkWhy why)
  case WPE_CK_WHY_ROOT_REPLACED: return "the workspace folder was replaced";
  case WPE_CK_WHY_TOOL:          return "git could not list it";
  case WPE_CK_WHY_IMAGE_LOST:    return "its copy cannot be read";
+ case WPE_CK_WHY_LATE_COPY:     return "it was copied at the first write";
  }
  return "it was not reached";
 }
@@ -1763,7 +2149,7 @@ static int ck_sentence_replaced(char *out, size_t n, const WpeCkVerdict *v)
                   "checkpoint holds no copy of the old one. r leaves it.", v->path, v->from);
  case WPE_CK_STAYED: case WPE_CK_CREATED: case WPE_CK_REMOVED: case WPE_CK_REMOVED_NO_COPY:
  case WPE_CK_MOVED_HIDDEN: case WPE_CK_MAYBE_COPY: case WPE_CK_REPLACED:
- case WPE_CK_NOT_READABLE_NOW: case WPE_CK_CANNOT_SAY:
+ case WPE_CK_CHANGED_NO_COPY: case WPE_CK_NOT_READABLE_NOW: case WPE_CK_CANNOT_SAY:
   break;
  }
  return ck_say(out, n,"%s was replaced by another file, and the checkpoint holds no copy of the "
@@ -1819,6 +2205,9 @@ int wpe_ckrec_sentence(char *out, size_t n, const WpeCkVerdict *v)
   return ck_say(out, n,"%s is new, and it is as large as %s, which the run removed and the "
                   "checkpoint holds no copy of. r keeps it.", v->path, from);
  case WPE_CK_REPLACED:        return ck_sentence_replaced(out, n, v);
+ case WPE_CK_CHANGED_NO_COPY:
+  return ck_say(out, n,"changed during the run: %s. The checkpoint holds no copy of it, so r cannot "
+                  "put it back.", v->path);
  case WPE_CK_NOT_READABLE_NOW: return ck_sentence_unreadable(out, n, v);
  case WPE_CK_CANNOT_SAY:
   if (!ck_unsaid_without_note(v)) {      /* the folder's note says it once for every path in it */
@@ -1865,6 +2254,10 @@ int wpe_ckrec_note_sentence(char *out, size_t n, const WpeCkNote *note)
  case WPE_CK_WHY_IMAGE_LOST:
   return ck_say(out, n,"the checkpoint's copy of %s cannot be read: %s. r cannot put it back.",
                   note->where, note->reason);
+ case WPE_CK_WHY_LATE_COPY:
+  return ck_say(out, n,"the checkpoint did not look at %s (%s): its copy is from before the "
+                  "assistant's first write to it, and r puts that text back.", note->where,
+                  note->reason);
  }
  return ck_say(out, n,"not seen: %s", note->where);
 }
@@ -1880,6 +2273,7 @@ static const char *ck_why_word(WpeCkWhy why)
  case WPE_CK_WHY_ROOT_REPLACED: return "root";
  case WPE_CK_WHY_TOOL:          return "tool";
  case WPE_CK_WHY_IMAGE_LOST:    return "image";
+ case WPE_CK_WHY_LATE_COPY:     return "late";
  }
  return "none";
 }
@@ -1958,4 +2352,51 @@ int wpe_ckrec_kept_question(char *out, size_t n, WpeCkVerdictKind kind, const ch
  v.kind = kind;
  row = wpe_ckrec_row_text(&v);
  return ck_say(out, n,"%s: %s; r leaves it. Enter = next", shown, row ? row + 5 : "kept");
+}
+
+/**
+ * wpe_ckrec_wrote_sentence - The pane line for a write the editor learned of after it happened.
+ * @path: the file the writer reported.
+ *
+ * What the user gets: a hosted engine's edit that the editor could not copy first is said when it
+ * is learned of, not only at the review.
+ */
+int wpe_ckrec_wrote_sentence(char *out, size_t n, const char *path)
+{
+ return ck_say(out, n,"%s was written with no copy in the checkpoint", path);
+}
+
+/** ck_quiet_add_names - Add the first names of the quiet list to a sentence; a cut list ends in " ...". */
+static void ck_quiet_add_names(WpeFmtText *t, const char *const *names, int count)
+{
+ int shown = count < WPE_CK_NOTES_SHOWN ? count : WPE_CK_NOTES_SHOWN;
+ int i;
+ for (i = 0; i < shown; i++) {
+  if (i > 0) wpe_fmt_add(t, ", ");
+  wpe_fmt_add(t, "%s", names[i]);
+ }
+ if (count > shown) wpe_fmt_add(t, " ...");
+}
+
+/**
+ * wpe_ckrec_quiet_sentence - The one sentence for files the review does not list and the run changed.
+ * @names/@count: the names (git ignores them), as wpe_ckrec_quiet_changed gave them.
+ * Return: the bytes written, 0 when nothing could be said.
+ *
+ * What the user gets: a rewritten log or cache that git ignores is named, the first few of them, so
+ * "no rows" is never read as "nothing changed".  The rest are counted, not listed.
+ */
+int wpe_ckrec_quiet_sentence(char *out, size_t n, const char *const *names, int count)
+{
+ WpeFmtText t;
+ size_t len = 0;
+ if (n == 0) return 0;
+ wpe_fmt_begin_shown(&t, out, n);
+ if (count == 1)
+  wpe_fmt_add(&t, "1 file the review does not list was changed during the run and has no copy: ");
+ else
+  wpe_fmt_add(&t, "%d files the review does not list were changed during the run and have no copy: ", count);
+ ck_quiet_add_names(&t, names, count);
+ if (wpe_fmt_end(&t, &len) == WPE_FMT_FAILED) return 0;
+ return (int)len;
 }

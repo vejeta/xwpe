@@ -22,4 +22,5 @@ adder|ck_add_tool_parents|a folder above a name a door admitted
 adder|ck_listed_unlooked|a name a door admitted whose look failed
 adder|wpe_ckrec_then_image|a file the user's scope named: the user put it in the scope, the review keeps it a row
 adder|wpe_ckrec_then_asked|a file the checkpoint asked for by name: the same
+adder|wpe_ckrec_declare|a file the editor itself is about to write or was told was written: the caller names it, the walk never found it; the entry holds no look and no copy, only that a write happened
 adder|wpe_ckrec_complete|the root a tool listed whole, the folder the caller named

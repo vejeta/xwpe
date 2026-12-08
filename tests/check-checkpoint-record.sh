@@ -53,6 +53,11 @@
 #  i  Identity is not decided here.  In we_ai_ckrec.c a comparison of two strings
 #     (strcmp and its kin) is named only by the functions that order and look up
 #     paths, and wpe_seen_size only by ck_maybe_copy.
+#  n  A quiet name skipped without asking whether it was written.  In we_ai_ckrec.c
+#     ck_emit_present and ck_emit_then_names read neither member `ignored` nor
+#     `hidden`: they ask ck_is_own_name (the editor's own names, never a row) and
+#     ck_is_quiet (a file git ignores, unless the editor was told of a write to it,
+#     which makes it a row), and both must name ck_is_quiet.
 #  o  Object half (read with $(NM) through tests/objsyms.sh): we_ai_ckrec.o imports
 #     none of the removing or renaming calls; we_ai_ws.o imports them only where
 #     the allow file lists a use.
@@ -118,7 +123,7 @@ GIT_VERBS="ls-files ls-tree show checkout diff stash add commit rev-parse check-
 ROW_CALLERS="ws_rows_of_verdict ws_rows_of_edit ws_changes_from_gitdiff ws_row_of_unread_git_edit ws_hash_rows_add ws_add_change"
 CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_object ck_walk_dir ck_is_skipped ck_add_tool_parents ck_verdict_cmp wpe_ckrec_verdict_of"
 CHAR_PP_ALLOWED="ck_dirs ck_mode_paths ck_baks ws_sentences ws_session_grants"
-WORDS="[AI] new file|[AI] removed|[AI] moved|[AI] second name|[AI] new, kept|[AI] replaced|[AI] not readable|not watched:|not seen after|is unseen|the snapshot watches|removed by the run|moved by the run|ALL changes reverted|no files changed|not seen (the pane|kept the change|is new, and it is as large|cannot say what the run did|the review saw|git could not list"
+WORDS="[AI] new file|[AI] removed|[AI] moved|[AI] second name|[AI] new, kept|[AI] replaced|[AI] changed, no copy|[AI] not readable|not watched:|not seen after|is unseen|the snapshot watches|removed by the run|moved by the run|changed during the run|was written with no copy|the checkpoint did not look at|files the review does not list|ALL changes reverted|no files changed|not seen (the pane|kept the change|is new, and it is as large|cannot say what the run did|the review saw|git could not list"
 WS_STRUCT='typedef struct { char *path; int line; char *text; WpeCkVerdictKind kind; } ws_change;'
 
 # ---- the scanner ------------------------------------------------------------
@@ -343,6 +348,16 @@ END {
       hit("i", fn, "compares characters of two paths outside the functions that order and look up paths")
     if (is_any_c && ftext[fn] ~ /\([ \t]*void[ \t]*\)[ \t]*wpe_ckrec_/)
       hit("g", fn, "a result of the owner is thrown away with a (void) cast")
+    if (is_ck && (fn == "ck_emit_present" || fn == "ck_emit_then_names")) {
+      if (ftext[fn] ~ /(->|\.)[ \t]*(ignored|hidden)([^A-Za-z0-9_]|$)/)
+        hit("n", fn, "reads the member ignored or hidden: ask ck_is_own_name and ck_is_quiet")
+      if (ftext[fn] !~ /ck_is_quiet[ \t]*\(/)
+        hit("n", fn, "does not ask ck_is_quiet whether a name was written")
+    }
+  }
+  if (is_ck) {
+    split(need_ck, needc, " ")
+    for (k in needc) if (!(needc[k] in defined)) printf "BLIND|%s|%s is not defined: the clause is blind\n", base_name, needc[k]
   }
   if (is_ws) {
     split(need_ws, need, " ")
@@ -376,6 +391,7 @@ scan_file() {
       -v git_verbs="$GIT_VERBS" -v row_callers="$ROW_CALLERS" -v cmp_callers="$CMP_CALLERS" \
       -v char_pp="$CHAR_PP_ALLOWED" -v words="$WORDS" -v ws_struct="$WS_STRUCT" \
       -v need_ws="ws_add_change ws_rows_of_verdict ws_rows_of_edit ws_changes_from_gitdiff ws_row_of_unread_git_edit" \
+      -v need_ck="ck_emit_present ck_emit_then_names ck_is_quiet ck_is_own_name" \
       "$BLANK_C$SCAN_AWK" "$path"
 }
 
@@ -741,6 +757,26 @@ static int ck_other(void)
  /*PLANT:ck_body*/
  return 0;
 }
+static int ck_is_own_name(const CkEntry *e)
+{
+ return e->hidden;
+}
+static int ck_is_quiet(WpeCkRecord *r, const CkEntry *e)
+{
+ return e->ignored && r != 0;
+}
+static int ck_emit_present(WpeCkRecord *r, const CkEntry *e)
+{
+ if (ck_is_own_name(e) || ck_is_quiet(r, e)) return 0;
+ /*PLANT:ck_emit_present*/
+ return 1;
+}
+static int ck_emit_then_names(WpeCkRecord *r, const CkEntry *t)
+{
+ if (ck_is_quiet(r, t)) return 0;   /*PLANT:ck_quiet_call*/
+ /*PLANT:ck_emit_then*/
+ return 1;
+}
 const char *wpe_ckrec_row_text(const WpeCkVerdict *v)
 {
  switch (v->kind) {
@@ -992,6 +1028,11 @@ selftest() {
   canary f-new-file body ' say("[AI] new file");' "words [AI] new file"
   canary f-split body ' say("[AI] new " "file");' "words [AI] new file"
   canary f-removed body ' say("[AI] removed");' "words [AI] removed"
+  canary f-changed-no-copy body ' say("[AI] changed, no copy");' "words [AI] changed, no copy"
+  canary f-changed-during body ' say("changed during the run: x");' "words changed during the run"
+  canary f-wrote body ' say("x was written with no copy in the checkpoint");' "words was written with no copy"
+  canary f-late-copy body ' say("the checkpoint did not look at x");' "words the checkpoint did not look at"
+  canary f-quiet body ' say("2 files the review does not list were changed");' "words files the review does not list"
   canary f-last-line body ' say("ALL changes reverted to the checkpoint");' "words ALL changes reverted"
   canary f-empty body ' say("=== AI changeset: no files changed ===");' "words no files changed"
   canary f-not-watched body ' say("not watched: x");' "words not watched:"
@@ -1022,6 +1063,12 @@ selftest() {
   canary i-char-compare ck_body ' return *a == *b;' "compares characters"
   canary i-index-compare ck_body ' return a[i] != b[i];' "compares characters"
   canary i-size ck_body ' return (int)wpe_seen_size(s);' "wpe_seen_size outside ck_maybe_copy"
+
+  # n: a quiet name is skipped only by asking whether it was written.
+  canary n-member-ignored ck_emit_present ' if (e->ignored) return 0;' "reads the member ignored or hidden"
+  canary n-member-hidden ck_emit_then ' if (t->hidden) return 0;' "reads the member ignored or hidden"
+  canary n-member-dot ck_emit_present ' if ((*e).ignored) return 0;' "reads the member ignored or hidden"
+  canary n-predicate-dropped ck_quiet_call '' "does not ask ck_is_quiet"
 
   selftest_compile
   selftest_objects

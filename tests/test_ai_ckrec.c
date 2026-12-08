@@ -216,7 +216,7 @@ static int note_count(WpeCkRecord *r)
 static const char *kind_name(int kind)
 {
  static const char *names[] = { "STAYED", "CREATED", "REMOVED", "REMOVED_NO_COPY", "MOVED", "MOVED_HIDDEN", "LINKED",
-                                "MAYBE_COPY", "REPLACED", "NOT_READABLE_NOW", "CANNOT_SAY" };
+                                "MAYBE_COPY", "REPLACED", "CHANGED_NO_COPY", "NOT_READABLE_NOW", "CANNOT_SAY" };
  if (kind == ROW_NO_VERDICT) return "none";
  return names[kind];
 }
@@ -424,7 +424,9 @@ static void row_second_name(void)
  link_file(w, "a", "b");
  walk_side(r, WPE_CK_NOW, w);
  expect_kind("a second name", r, w, "b", WPE_CK_LINKED);
- expect_kind("the first name", r, w, "a", ROW_NO_VERDICT);
+ /* a second name changes the status-change time of the first: the judge says "changed, no copy"
+    for it, the known over-report of that rule, in the direction of saying more */
+ expect_kind("the first name", r, w, "a", WPE_CK_CHANGED_NO_COPY);
  path_of(p, sizeof p, w, "b");
  rows++;
  if (wpe_ckrec_may_remove(r, p, &v)) say_fail("a second name", "may_remove said yes for a name of an object the checkpoint saw");
@@ -1838,6 +1840,377 @@ static void row_no_look_is_no_identity(void)
  wpe_ckrec_free(r);
 }
 
+/* ---- row 12: changed, no copy; what the checkpoint knew; late copies ----------- */
+
+/** The look of a name as it is now. */
+static void look_of(const char *w, const char *rel, WpeSeen *seen)
+{
+ char p[NAME_MAX_TEST];
+ path_of(p, sizeof p, w, rel);
+ if (wpe_seen_look_name(p, 0, seen) != 0) say_fail("setup", "look %s: %s", p, strerror(errno));
+}
+
+/** Write more bytes into a file where it stands: the same object, a new size and status-change time. */
+static void rewrite_in_place(const char *w, const char *rel)
+{
+ put_file(w, rel, "REWRITTEN IN PLACE BY THE RUN, LONGER THAN BEFORE\n");
+}
+
+/** Check one verdict's words: the row text, and a sentence that names the file and says r cannot put it back. */
+static void expect_changed_words(const char *row, WpeCkRecord *r, const char *w, const char *rel)
+{
+ WpeCkVerdict v;
+ char line[WPE_CK_SENTENCE_MAX];
+ const char *text;
+ rows++;
+ if (kind_at(r, w, rel, &v) != (int)WPE_CK_CHANGED_NO_COPY) { say_fail(row, "%s is not CHANGED_NO_COPY", rel); return; }
+ text = wpe_ckrec_row_text(&v);
+ if (!text || strcmp(text, "[AI] changed, no copy") != 0) say_fail(row, "the row text is %s", text ? text : "none");
+ (void)wpe_ckrec_sentence(line, sizeof line, &v);
+ if (!strstr(line, rel) || !strstr(line, "changed during the run") || !strstr(line, "r cannot put it back"))
+  say_fail(row, "the sentence is: %s", line);
+ if (!wpe_ckrec_kind_is_kept(v.kind) || wpe_ckrec_kind_is_gone(v.kind))
+  say_fail(row, "a changed file is kept and is still there");
+}
+
+/** J1: a listed file with no copy is "changed, no copy" when it is the same object and was written. */
+static void row_changed_no_copy(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ WpeCkVerdict v;
+ int image;
+ row_folder(w, sizeof w);
+ put_file(w, "same.c", "SAME\n");
+ put_file(w, "grown.c", "GROWS\n");
+ put_file(w, "other.c", "OTHER\n");
+ put_file(w, "held.c", "HELD\n");
+ put_file(w, ".env", "KEY=1\n");
+ make_folder(w, "d");
+ walk_side(r, WPE_CK_THEN, w);
+ hold_image(r, w, "held.c", 0);
+ rewrite_in_place(w, "grown.c");
+ rewrite_in_place(w, ".env");
+ rewrite_in_place(w, "held.c");
+ replace_file(w, "other.c", "ANOTHER OBJECT, LONGER\n");
+ put_file(w, "d/new.c", "NEW\n");
+ walk_side(r, WPE_CK_NOW, w);
+ expect_kind("listed, not written", r, w, "same.c", ROW_NO_VERDICT);
+ expect_kind("listed, written in place", r, w, "grown.c", WPE_CK_CHANGED_NO_COPY);
+ expect_kind("a user's dot file written in place", r, w, ".env", WPE_CK_CHANGED_NO_COPY);
+ expect_kind("listed, another object now", r, w, "other.c", WPE_CK_REPLACED);
+ expect_kind("held, written in place: the diff, not a row of its own", r, w, "held.c", WPE_CK_STAYED);
+ expect_kind("a folder a name was made in", r, w, "d", ROW_NO_VERDICT);
+ expect_kind("a file made in it", r, w, "d/new.c", WPE_CK_CREATED);
+ expect_changed_words("changed words", r, w, "grown.c");
+ expect_count("changed file", "whole", wpe_ckrec_whole(r), 1);
+ path_of(p, sizeof p, w, "grown.c");
+ rows++;
+ if (wpe_ckrec_may_remove(r, p, &v) || wpe_ckrec_may_restore(r, p, &image))
+  say_fail("changed file", "a revert may remove or restore a file the checkpoint holds no copy of");
+ wpe_ckrec_free(r);
+}
+
+/** The names of what then_of answers, for a failure line. */
+static const char *then_name(int then)
+{
+ static const char *names[] = { "HELD", "LISTED", "ABSENT", "UNREAD" };
+ return names[then];
+}
+
+/** What then_of must say for a path, and for an UNREAD one, why. */
+static void expect_then(const char *row, WpeCkRecord *r, const char *w, const char *rel, const WpeSeen *now,
+                        WpeCkThen want, WpeCkWhy want_why)
+{
+ char p[NAME_MAX_TEST];
+ WpeSeen seen;
+ WpeCkWhy why = WPE_CK_WHY_NONE;
+ WpeCkThen got;
+ path_of(p, sizeof p, w, rel);
+ got = wpe_ckrec_then_of(r, p, now, &seen, &why);
+ rows++;
+ if (got != want) { say_fail(row, "%s is %s, wanted %s", rel, then_name((int)got), then_name((int)want)); return; }
+ if (got == WPE_CK_THEN_UNREAD && why != want_why) say_fail(row, "%s is unread for why %d, wanted %d", rel, (int)why, (int)want_why);
+}
+
+typedef struct { int then; WpeCkThen want; WpeCkWhy why; } ThenRow;
+
+/* What the checkpoint says of "d/x" for each of its states, written from the design, not from the owner. */
+static const ThenRow then_rows[] = {
+ { T_HELD,           WPE_CK_THEN_HELD,   WPE_CK_WHY_NONE },
+ { T_LISTED,         WPE_CK_THEN_LISTED, WPE_CK_WHY_NONE },
+ { T_ASKED_ABSENT,   WPE_CK_THEN_ABSENT, WPE_CK_WHY_NONE },
+ { T_NOT_THERE,      WPE_CK_THEN_ABSENT, WPE_CK_WHY_NONE },
+ { T_FOLDER_CUT,     WPE_CK_THEN_UNREAD, WPE_CK_WHY_BOUND },
+ { T_FOLDER_REFUSED, WPE_CK_THEN_UNREAD, WPE_CK_WHY_REFUSED },
+ { T_FOLDER_UNREAD,  WPE_CK_THEN_UNREAD, WPE_CK_WHY_NOT_LISTED },
+};
+
+/**
+ * then_of and the judge agree: "the door copies nothing because ABSENT" is true exactly where the
+ * judge calls a file made under that name new, and a place nobody read is unread for both, with
+ * the same cause.  The question is asked before the review's side is filled at all.
+ */
+static void row_then_of_agrees_with_the_judge(void)
+{
+ size_t i;
+ for (i = 0; i < sizeof then_rows / sizeof then_rows[0]; i++) {
+  char w[NAME_MAX_TEST], outside[NAME_MAX_TEST], row[80];
+  const ThenRow *t = &then_rows[i];
+  WpeCkRecord *r;
+  row_folder(w, sizeof w);
+  outside_folder(outside, sizeof outside);
+  r = t->then == T_FOLDER_REFUSED ? new_record_with_swap(BOUND_SMALL, w, outside) : new_record(BOUND_SMALL);
+  snprintf(row, sizeof row, "then_of, then=%d", t->then);
+  table_make_then(r, w, t->then);
+  expect_then(row, r, w, "d/x", NULL, t->want, t->why);
+  table_make_now(w, t->then, N_SAME);
+  table_fill_now(r, w, t->then);
+  if (t->want == WPE_CK_THEN_ABSENT) expect_kind(row, r, w, "d/x", WPE_CK_CREATED);
+  if (t->want == WPE_CK_THEN_UNREAD) { expect_kind(row, r, w, "d/x", WPE_CK_CANNOT_SAY); expect_why(row, r, w, "d/x", t->why); }
+  wpe_ckrec_free(r);
+ }
+}
+
+/**
+ * A file the run moved and then writes is the object the checkpoint saw: found by its identity
+ * (and by its folder's, when the folder moved), never "absent", so it is not taken for a file the
+ * run made.  A new object under another name is still absent.
+ */
+static void row_then_of_follows_the_object(void)
+{
+ char w[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ WpeSeen look;
+ row_folder(w, sizeof w);
+ put_file(w, "a.c", "USER\n");
+ put_file(w, "h.c", "HELD\n");
+ make_folder(w, "d");
+ put_file(w, "d/x", "X\n");
+ walk_side(r, WPE_CK_THEN, w);
+ hold_image(r, w, "h.c", 0);
+ rename_to(w, "a.c", "b.c");
+ look_of(w, "b.c", &look);
+ expect_then("a moved file", r, w, "b.c", &look, WPE_CK_THEN_LISTED, WPE_CK_WHY_NONE);
+ expect_then("a moved file, its look not known", r, w, "b.c", NULL, WPE_CK_THEN_ABSENT, WPE_CK_WHY_NONE);
+ rename_to(w, "h.c", "i.c");
+ look_of(w, "i.c", &look);
+ expect_then("a moved held file", r, w, "i.c", &look, WPE_CK_THEN_HELD, WPE_CK_WHY_NONE);
+ rename_to(w, "d", "e");
+ look_of(w, "e/x", &look);
+ expect_then("a file in a moved folder", r, w, "e/x", &look, WPE_CK_THEN_LISTED, WPE_CK_WHY_NONE);
+ put_file(w, "n.c", "A NEW OBJECT\n");
+ look_of(w, "n.c", &look);
+ expect_then("a new object", r, w, "n.c", &look, WPE_CK_THEN_ABSENT, WPE_CK_WHY_NONE);
+ wpe_ckrec_free(r);
+}
+
+/**
+ * J2, J3, J4: a write the editor knew of, to a file nobody looked at, outside what the review's
+ * walk reaches.  Told afterwards, the file is changed; with a look first, only when it differs
+ * from that look; with an absent look, when it is there now; and a removed file is removed, with no
+ * copy, unless it was never there.
+ */
+static void row_declared_writes(void)
+{
+ char w[NAME_MAX_TEST], out[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ WpeSeen look, none;
+ WpeCkWhy why;
+ row_folder(w, sizeof w);
+ outside_folder(out, sizeof out);
+ memset(&none, 0, sizeof none);
+ put_file(out, "dc_told", "THEN\n");
+ put_file(out, "dc_look", "THEN\n");
+ put_file(out, "dc_still", "THEN\n");
+ put_file(out, "dc_gone", "THEN\n");
+ put_file(out, "dc_told_gone", "THEN\n");
+ walk_side(r, WPE_CK_THEN, w);
+ path_of(p, sizeof p, out, "dc_told");
+ rows++;
+ if (wpe_ckrec_then_of(r, p, NULL, &look, &why) != WPE_CK_THEN_UNREAD || why != WPE_CK_WHY_NOT_LISTED)
+  say_fail("declared", "a file outside every folder the checkpoint read is not unread");
+ path_of(p, sizeof p, out, "dc_told");
+ wpe_ckrec_declare(r, p, NULL);
+ rewrite_in_place(out, "dc_told");
+ look_of(out, "dc_look", &look);
+ path_of(p, sizeof p, out, "dc_look");
+ wpe_ckrec_declare(r, p, &look);
+ rewrite_in_place(out, "dc_look");
+ look_of(out, "dc_still", &look);
+ path_of(p, sizeof p, out, "dc_still");
+ wpe_ckrec_declare(r, p, &look);
+ path_of(p, sizeof p, out, "dc_made");
+ wpe_ckrec_declare(r, p, &none);
+ put_file(out, "dc_made", "MADE BY THE RUN\n");
+ path_of(p, sizeof p, out, "dc_nothing");
+ wpe_ckrec_declare(r, p, &none);
+ look_of(out, "dc_gone", &look);
+ path_of(p, sizeof p, out, "dc_gone");
+ wpe_ckrec_declare(r, p, &look);
+ remove_file(out, "dc_gone");
+ path_of(p, sizeof p, out, "dc_told_gone");
+ wpe_ckrec_declare(r, p, NULL);
+ remove_file(out, "dc_told_gone");
+ walk_side(r, WPE_CK_NOW, w);
+ expect_kind("J3: told afterwards, present", r, out, "dc_told", WPE_CK_CHANGED_NO_COPY);
+ expect_kind("J2: a look first, written since", r, out, "dc_look", WPE_CK_CHANGED_NO_COPY);
+ expect_kind("J2: a look first, not written", r, out, "dc_still", ROW_NO_VERDICT);
+ expect_kind("J2: an absent look, made since", r, out, "dc_made", WPE_CK_CHANGED_NO_COPY);
+ expect_kind("J2: an absent look, still absent", r, out, "dc_nothing", ROW_NO_VERDICT);
+ expect_kind("J4: a look first, removed", r, out, "dc_gone", WPE_CK_REMOVED_NO_COPY);
+ expect_kind("J4: told afterwards, removed", r, out, "dc_told_gone", WPE_CK_REMOVED_NO_COPY);
+ expect_changed_words("declared words", r, out, "dc_told");
+ expect_count("declared writes", "unseen", wpe_ckrec_unseen(r), 0);
+ wpe_ckrec_free(r);
+}
+
+/**
+ * A declared write to a file the review's own walk lists is judged with the names present now,
+ * the same rules as outside the walk, and the checkpoint's copy-less look still decides J1.
+ */
+static void row_declared_write_inside_the_walk(void)
+{
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ WpeSeen none;
+ row_folder(w, sizeof w);
+ memset(&none, 0, sizeof none);
+ walk_side(r, WPE_CK_THEN, w);
+ path_of(p, sizeof p, w, "made.c");
+ wpe_ckrec_declare(r, p, &none);
+ put_file(w, "made.c", "MADE\n");
+ walk_side(r, WPE_CK_NOW, w);
+ expect_kind("an absent look, made in the walk", r, w, "made.c", WPE_CK_CHANGED_NO_COPY);
+ wpe_ckrec_free(r);
+}
+
+/**
+ * A copy taken at the first write of a file the checkpoint never looked at: the record then holds
+ * it (r puts it back), says in one note that it is from the first write, and never says "the
+ * review saw everything".  A second call for the path adds no second note.
+ */
+static void row_late_copy(void)
+{
+ char w[NAME_MAX_TEST], out[NAME_MAX_TEST], p[NAME_MAX_TEST], line[WPE_CK_SENTENCE_MAX];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ const WpeCkNote *notes;
+ WpeCkVerdict v;
+ WpeSeen look;
+ WpeCkWhy why;
+ int image = -1;
+ row_folder(w, sizeof w);
+ outside_folder(out, sizeof out);
+ put_file(out, "lc", "THEN\n");
+ walk_side(r, WPE_CK_THEN, w);
+ look_of(out, "lc", &look);
+ path_of(p, sizeof p, out, "lc");
+ wpe_ckrec_then_image_late(r, p, 7, &look, WPE_CK_WHY_NOT_LISTED);
+ wpe_ckrec_then_image_late(r, p, 7, &look, WPE_CK_WHY_NOT_LISTED);
+ rows++;
+ if (wpe_ckrec_then_of(r, p, NULL, &look, &why) != WPE_CK_THEN_HELD) say_fail("late copy", "the path is not held");
+ expect_count("late copy", "one THEN note", wpe_ckrec_notes(r, WPE_CK_THEN, &notes), 1);
+ if (notes) {
+  (void)wpe_ckrec_note_sentence(line, sizeof line, &notes[0]);
+  rows++;
+  if (!strstr(line, p) || !strstr(line, "did not look at") || !strstr(line, "nobody reads that place") ||
+      !strstr(line, "first write") || !strstr(line, "r puts that text back"))
+   say_fail("late copy", "the note says: %s", line);
+ }
+ rows++;
+ if (!wpe_ckrec_may_restore(r, p, &image) || image != 7) say_fail("late copy", "r cannot put the copy back");
+ rewrite_in_place(out, "lc");
+ walk_side(r, WPE_CK_NOW, w);
+ expect_kind("late copy", r, out, "lc", WPE_CK_STAYED);
+ expect_count("late copy", "unseen", wpe_ckrec_unseen(r), 1);
+ expect_count("late copy", "whole", wpe_ckrec_whole(r), 0);
+ rows++;
+ if (!wpe_ckrec_verdict_of(r, p, &v) || v.image != 7) say_fail("late copy", "the verdict does not carry the image");
+ wpe_ckrec_free(r);
+}
+
+/** List each name of @rels in the order given, as git would list files it ignores. */
+static void list_ignored(WpeCkRecord *r, WpeCkSide side, const char *w, const char *const *rels, int n)
+{
+ int i;
+ wpe_ckrec_tool_begin(r, side, w);
+ for (i = 0; i < n; i++) {
+  char p[NAME_MAX_TEST];
+  path_of(p, sizeof p, w, rels[i]);
+  wpe_ckrec_listed_ignored(r, side, p);
+ }
+ wpe_ckrec_complete(r, side, w);
+}
+
+/**
+ * A file git ignores that the run changed is no row but is named, once: written in place, or
+ * another object now.  One the editor was told it wrote is a row.  An unchanged one is not named,
+ * and neither is a name the editor keeps for itself.
+ */
+static void row_quiet_names(void)
+{
+ static const char *const rels[] = { "bar.o", "baz.o", "foo.o", "ign.o" };
+ char w[NAME_MAX_TEST], p[NAME_MAX_TEST], line[WPE_CK_SENTENCE_MAX];
+ WpeCkRecord *r = new_record(BOUND_BIG);
+ const char **names = NULL;
+ int n;
+ row_folder(w, sizeof w);
+ put_file(w, "bar.o", "BAR\n");
+ put_file(w, "baz.o", "BAZ\n");
+ put_file(w, "foo.o", "FOO\n");
+ put_file(w, "ign.o", "IGN\n");
+ put_file(w, ".git", "gitdir: elsewhere\n");
+ wpe_own_begin(w);
+ list_ignored(r, WPE_CK_THEN, w, rels, 4);
+ walk_side(r, WPE_CK_THEN, w);
+ path_of(p, sizeof p, w, "ign.o");
+ wpe_ckrec_declare(r, p, NULL);
+ rewrite_in_place(w, "foo.o");
+ rewrite_in_place(w, "ign.o");
+ rewrite_in_place(w, ".git");
+ replace_file(w, "bar.o", "ANOTHER OBJECT, LONGER\n");
+ wpe_ckrec_now_begin(r);
+ list_ignored(r, WPE_CK_NOW, w, rels, 4);
+ expect_kind("a quiet file written in place", r, w, "foo.o", ROW_NO_VERDICT);
+ expect_kind("a quiet file another object now", r, w, "bar.o", ROW_NO_VERDICT);
+ expect_kind("a quiet file not written", r, w, "baz.o", ROW_NO_VERDICT);
+ expect_kind("a quiet file the editor knew it wrote", r, w, "ign.o", WPE_CK_CHANGED_NO_COPY);
+ expect_kind("the editor's own name", r, w, ".git", ROW_NO_VERDICT);
+ n = wpe_ckrec_quiet_changed(r, &names);
+ expect_count("quiet names", "how many", n, 2);
+ if (n == 2) {
+  rows++;
+  path_of(p, sizeof p, w, "bar.o");
+  if (strcmp(names[0], p) != 0) say_fail("quiet names", "the first is %s", names[0]);
+  path_of(p, sizeof p, w, "foo.o");
+  if (strcmp(names[1], p) != 0) say_fail("quiet names", "the second is %s", names[1]);
+  (void)wpe_ckrec_quiet_sentence(line, sizeof line, (const char *const *)names, n);
+  if (!strstr(line, "2 files the review does not list") || !strstr(line, "changed during the run") || !strstr(line, "no copy"))
+   say_fail("quiet names", "the sentence is: %s", line);
+ }
+ free(names);
+ wpe_ckrec_free(r);
+}
+
+/** The quiet sentence names the first few and says that more were cut. */
+static void row_quiet_sentence_is_bounded(void)
+{
+ static const char *const names[] = { "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8" };
+ char line[WPE_CK_SENTENCE_MAX];
+ rows++;
+ (void)wpe_ckrec_quiet_sentence(line, sizeof line, names, 8);
+ if (!strstr(line, "8 files") || !strstr(line, "n6") || strstr(line, "n7") || !strstr(line, "..."))
+  say_fail("quiet sentence", "eight names: %s", line);
+ rows++;
+ (void)wpe_ckrec_quiet_sentence(line, sizeof line, names, 1);
+ if (!strstr(line, "1 file the review does not list was changed") || !strstr(line, "n1"))
+  say_fail("quiet sentence", "one name: %s", line);
+ rows++;
+ (void)wpe_ckrec_wrote_sentence(line, sizeof line, "/w/x");
+ if (!strstr(line, "/w/x") || !strstr(line, "was written with no copy"))
+  say_fail("quiet sentence", "the wrote line: %s", line);
+}
+
 /* ---- row 11: the words --------------------------------------------------------- */
 
 /**
@@ -1891,10 +2264,11 @@ static void row_words(void)
 {
  static const WpeCkVerdictKind kinds[] = { WPE_CK_STAYED, WPE_CK_CREATED, WPE_CK_REMOVED, WPE_CK_REMOVED_NO_COPY,
                                            WPE_CK_MOVED, WPE_CK_MOVED_HIDDEN, WPE_CK_LINKED, WPE_CK_MAYBE_COPY,
-                                           WPE_CK_REPLACED,
+                                           WPE_CK_REPLACED, WPE_CK_CHANGED_NO_COPY,
                                            WPE_CK_NOT_READABLE_NOW, WPE_CK_CANNOT_SAY };
  static const WpeCkWhy whys[] = { WPE_CK_WHY_REFUSED, WPE_CK_WHY_BOUND, WPE_CK_WHY_NOT_LISTED,
-                                  WPE_CK_WHY_ROOT_REPLACED, WPE_CK_WHY_TOOL, WPE_CK_WHY_IMAGE_LOST };
+                                  WPE_CK_WHY_ROOT_REPLACED, WPE_CK_WHY_TOOL, WPE_CK_WHY_IMAGE_LOST,
+                                  WPE_CK_WHY_LATE_COPY };
  char line[WPE_CK_SENTENCE_MAX];
  size_t i;
  words_name_their_source();
@@ -2002,6 +2376,14 @@ int main(void)
  row_dot_name_walk_battery();
  row_hidden_cap_and_unlooked();
  row_places();
+ row_changed_no_copy();
+ row_then_of_agrees_with_the_judge();
+ row_then_of_follows_the_object();
+ row_declared_writes();
+ row_declared_write_inside_the_walk();
+ row_late_copy();
+ row_quiet_names();
+ row_quiet_sentence_is_bounded();
  row_words();
  remove_test_folder();
  fails += test_dir_failures;
