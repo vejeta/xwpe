@@ -174,10 +174,11 @@ read after the hold, once; on a terminal any key, Esc included, ends the hold
 request for the selection is answered during the hold, and the window
 manager's close request is acted on after the release.  A click on the menu
 bar row in the file manager and the lists acts when the button is let go like
-every other click.  With a dropdown open, a click on another title of the
-menu bar switches menus on the release for now; this is interim, and the
-next change to the menus brings the switch back to the press, following the
-pointer as the Turbo Vision menus of the original do.  Under X a press is reported
+every other click.  A menu follows the button as the Turbo Vision menus
+of the original do: the press on a title opens its dropdown, dragging
+across the titles opens each one under the pointer, letting go on a row
+runs it and letting go anywhere else closes the menu; a click on another
+title under an open dropdown switches menus at the press.  Under X a press is reported
 once when it happens, where xwpe used to answer the same press at every turn
 while the button was down.  The reason is that a button held down is no
 reason to ignore the rest of the world.

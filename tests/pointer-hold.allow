@@ -12,8 +12,7 @@
 # ---- e_mshit: the loops that have not moved to the owner yet -----------------
 # The selection, the arrow buttons, the menus and the file-name drag move in
 # the passes that follow this one; the geometry loops after them.
-mshit|we_mouse.c|11
-mshit|we_menue.c|1
+mshit|we_mouse.c|10
 
 # ---- fk_mouse called: the owner's level read first -------------------------------
 call|we_hold.c|e_hold_level|1
@@ -55,5 +54,4 @@ poll|we_term.c|2
 # fk_mouse: the owner, the displays that assign it, and the objects of the
 # one-shot calls above.  we_mouse.o leaves the list with the geometry pass.
 import|fk_mouse|we_hold.o we_term.o we_xterm.o we_wayland.o we_main.o we_fl_fkt.o we_fl_unix.o we_opt.o we_prog.o we_mouse.o
-import|e_mshit|we_menue.o
 import|fk_u_hold_wait|we_hold.o we_term.o we_xterm.o we_wayland.o
