@@ -463,7 +463,8 @@ step)`. Two requests are the same when the tool and the first 300 characters of
 the argument match, white space aside. A command is never skipped; one whose
 output is byte for byte what the same command printed before, with no write
 between, is answered with `(same output as N turns ago)`. The fourth call in a
-row that repeats, or the sixth of the last ten, ends the run with `[AI] the run
+row of the same request (three repeats), or the sixth repeat among the last ten
+calls, ends the run with `[AI] the run
 is repeating <tool> <argument> - stopped (loop)` (`agent end reason=loop` in
 the trace) and the review of whatever it wrote. After eight reads among the last
 fifteen calls and no write, the next result also says `Enough reading: make the

@@ -51,14 +51,16 @@ def _screen(s):
     return "\n".join(s.display())
 
 
-def _run(tmp_path, turns, xwperc=None):
+def _run(tmp_path, turns, xwperc=None, env=None):
     """Run the agent on the scripted turns; return (trace, screen) once it ended."""
     (tmp_path / "a.txt").write_text("one\n")
     if xwperc:
         cfg = tmp_path / ".config" / "xwpe"
         cfg.mkdir(parents=True, exist_ok=True)
         (cfg / "xwperc").write_text("[Programming]\n" + "".join(l + "\n" for l in xwperc))
-    with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=_env(tmp_path, turns)) as s:
+    env_extra = _env(tmp_path, turns)
+    env_extra.update(env or {})
+    with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env_extra) as s:
         s.key(ALT.AI); s.key("g", delay=0.5)
         s.key("look around"); s.key("\r", delay=0.8)
         assert wait_trace(s, tmp_path / "ai.trace", "agent end reason=", POLL_S, 1), _trace(tmp_path)
@@ -145,3 +147,54 @@ def test_the_step_limit_is_set_by_aiagentmaxsteps_in_xwperc(tmp_path):
     assert trace.count("agent tool=list_dir") == 3, trace
     assert "agent end reason=step-limit" in trace, trace
     assert "[AI] reached the step limit" in screen, screen
+
+
+# @scenario SC-ai-agent-128
+def test_a_write_that_failed_leaves_the_read_skippable(tmp_path):
+    # The SEARCH text is not in the file, so nothing is written and the
+    # workspace is as the first read saw it.
+    turns = ["TOOL read_file a.txt", PATCH % ("absent", "two"), "TOOL read_file a.txt", "DONE ok"]
+    trace, screen = _run(tmp_path, turns)
+    assert (tmp_path / "a.txt").read_text() == "one\n", trace
+    assert trace.count("agent skip tool=read_file arg=a.txt") == 1, trace
+
+
+# @scenario SC-ai-agent-130
+@pytest.mark.parametrize("value", ["0", "-3", "abc", "99999", "20 steps"])
+def test_a_bad_step_limit_keeps_forty(tmp_path, value):
+    turns = ["TOOL list_dir d%d" % i for i in range(45)] + ["DONE never reached"]
+    trace, screen = _run(tmp_path, turns, xwperc=["AIAgentMaxSteps : " + value])
+    assert trace.count("agent tool=list_dir") == 40, trace
+    assert "agent end reason=step-limit" in trace, trace
+
+
+# @scenario SC-ai-agent-130
+def test_the_step_limit_is_set_by_the_environment_for_one_session(tmp_path):
+    turns = ["TOOL list_dir d%d" % i for i in range(10)] + ["DONE never reached"]
+    trace, screen = _run(tmp_path, turns, env={"XWPE_AI_AGENT_MAX_STEPS": "2"})
+    assert trace.count("agent tool=list_dir") == 2, trace
+    assert "agent end reason=step-limit" in trace, trace
+
+
+def _saved_options(tmp_path, xwperc):
+    """Open the AI options and press Ok: what Save Options wrote to xwperc."""
+    home = tmp_path / "h"
+    cfg = home / ".config" / "xwpe"
+    cfg.mkdir(parents=True)
+    (cfg / "xwperc").write_text("[Programming]\nAIBackend : 1\nAIPolicy : ask\n" +
+                                "".join(l + "\n" for l in xwperc))
+    env = {"XWPE_AI_ENABLE": "1", "HOME": str(home)}
+    with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
+        s.key("\033o", delay=0.5); s.key("i", delay=0.6)
+        s.key("\033o", delay=0.6)
+    return (cfg / "xwperc").read_text()
+
+
+# @scenario SC-ai-agent-130
+@pytest.mark.parametrize("xwperc,written", [(["AIAgentMaxSteps : 25"], True),
+                                            (["AIAgentMaxSteps : 40"], False),
+                                            ([], False)])
+def test_save_options_writes_the_step_limit_only_when_it_is_not_forty(tmp_path, xwperc, written):
+    saved = _saved_options(tmp_path, xwperc)
+    assert ("AIAgentMaxSteps : 25" in saved) == written, saved
+    assert written or "AIAgentMaxSteps" not in saved, saved

@@ -117,6 +117,21 @@ static void test_stuck(void)
  check(wpe_ai_loop_stuck(&l), "six counted repeats among the last ten stick the run");
 }
 
+/* Two repeats, then a new read, again and again: never three counted repeats
+ * in a row, so only "six of the last ten" can end the run, and it does, on
+ * the ninth call (counted: calls 2, 3, 5, 6, 8, 9). */
+static void test_stuck_six_of_ten(void)
+{
+ static const char *calls[] = { "a", "a", "a", "n1", "a", "a", "n2", "a", "a", "n3" };
+ struct wpe_ai_loop l;
+ int i;
+ wpe_ai_loop_init(&l);
+ for (i = 0; i < 9; i++) {
+  look(&l, calls[i]);
+  check(wpe_ai_loop_stuck(&l) == (i == 8), "six counted of the last ten, and not before");
+ }
+}
+
 static void test_nudge(void)
 {
  struct wpe_ai_loop l;
@@ -155,6 +170,7 @@ int main(void)
  test_commands();
  test_edit_test_cycle();
  test_stuck();
+ test_stuck_six_of_ten();
  test_nudge();
  if (fail) {
   printf("%d failed\n", fail);

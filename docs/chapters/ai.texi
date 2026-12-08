@@ -299,7 +299,8 @@ that it already ran that exact call and should take the next step.  Two calls
 are the same when the tool and the first 300 characters of the argument match,
 white space aside.  A command is never skipped; one that prints what it printed
 before with no write between is answered @samp{(same output as @var{N} turns
-ago)}.  The fourth call in a row that repeats, or the sixth of the last ten,
+ago)}.  The fourth call in a row of the same request (three repeats), or the sixth
+repeat among the last ten calls,
 ends the run with @samp{[AI] the run is repeating @var{tool} @var{argument} -
 stopped (loop)} (@samp{agent end reason=loop}) and the review of what it wrote.
 After eight reads among the last fifteen calls and no write, the next result

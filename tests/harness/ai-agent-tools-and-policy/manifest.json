@@ -1953,6 +1953,10 @@
   {"id": "SC-ai-agent-128", "requirement": "A command is never skipped but names an output it printed before", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_a_command_is_never_skipped_but_names_an_output_it_printed_before", "status": "new"},
   {"id": "SC-ai-agent-129", "requirement": "Eight reads and no write earn one nudge in the next request", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_eight_reads_and_no_write_earn_one_nudge_in_the_next_request", "status": "new"},
   {"id": "SC-ai-agent-129", "requirement": "Reads with a write among them earn no nudge", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_reads_with_a_write_among_them_earn_no_nudge", "status": "new"},
-  {"id": "SC-ai-agent-130", "requirement": "AIAgentMaxSteps in xwperc sets the number of tool calls a run may make", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_the_step_limit_is_set_by_aiagentmaxsteps_in_xwperc", "status": "new"}
+  {"id": "SC-ai-agent-130", "requirement": "AIAgentMaxSteps in xwperc sets the number of tool calls a run may make", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_the_step_limit_is_set_by_aiagentmaxsteps_in_xwperc", "status": "new"},
+  {"id": "SC-ai-agent-128", "requirement": "A write that failed leaves the same read skippable", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_a_write_that_failed_leaves_the_read_skippable", "status": "new"},
+  {"id": "SC-ai-agent-130", "requirement": "A bad AIAgentMaxSteps value keeps the default of 40", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_a_bad_step_limit_keeps_forty", "status": "new"},
+  {"id": "SC-ai-agent-130", "requirement": "XWPE_AI_AGENT_MAX_STEPS sets the limit for one session", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_the_step_limit_is_set_by_the_environment_for_one_session", "status": "new"},
+  {"id": "SC-ai-agent-130", "requirement": "Save Options writes AIAgentMaxSteps only when it is not 40", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_save_options_writes_the_step_limit_only_when_it_is_not_forty", "status": "new"}
  ]
 }

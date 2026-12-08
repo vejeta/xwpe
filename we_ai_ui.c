@@ -9225,6 +9225,8 @@ typedef struct {
  nlink_t nlink;
 } ai_linked_yes;
 #define AI_LINKED_YES_MAX 16
+/* Room for the "tool argument" a stopped run names (longer is cut). */
+#define AI_LOOP_REPEATED_MAX 400
 
 struct ai_async_op {
  wpe_ai_stream *st;
@@ -9288,6 +9290,8 @@ struct ai_async_op {
  int      exceeded;         /* answers in a row that said the prompt did not fit   */
  char    *model;            /* the larger-window model the run moved to, or NULL
                                for the configured one                            */
+ char     repeated[AI_LOOP_REPEATED_MAX];  /* "tool arg" of the latest call that
+                               counted as a repeat: what a stopped run names  */
  struct wpe_ai_loop loop;   /* what the agent's tool calls so far say about a
                                run that goes round in circles (ai_loop_*)        */
 };
@@ -14746,6 +14750,10 @@ static void ai_agent_write_failed_sentence(const WpeWriteOutcome *o, char *sente
  wpe_write_sentence(sentence, sz, o, WPE_WRITE_THEN_NOTHING_MORE);
 }
 
+/* How a successful write's result opens: the one source for the result the
+   model reads and for the loop detector's test of a write that worked. */
+#define AI_TOOL_WRITTEN_HEAD "(written"
+
 /**
  * ai_agent_written_result - The result the model reads after a write that worked.
  * @f: the window the pane belongs to; @o: the outcome of the write.
@@ -14757,10 +14765,10 @@ static void ai_agent_write_failed_sentence(const WpeWriteOutcome *o, char *sente
 static char *ai_agent_written_result(FENSTER *f, const WpeWriteOutcome *o)
 {
  char clause[WPE_WRITE_SENTENCE_MAX], sentence[WPE_WRITE_SENTENCE_MAX], result[WPE_WRITE_SENTENCE_MAX + 32];
- if (wpe_write_written_clause(clause, sizeof clause, o) == 0) return strdup("(written)");
+ if (wpe_write_written_clause(clause, sizeof clause, o) == 0) return strdup(AI_TOOL_WRITTEN_HEAD ")");
  wpe_write_sentence(sentence, sizeof sentence, o, WPE_WRITE_THEN_NOTHING_MORE);
  if (sentence[0]) ai_pane(f, sentence, AI_ROLE_ERROR, 0);
- snprintf(result, sizeof result, "(written, but %s)", clause);
+ snprintf(result, sizeof result, AI_TOOL_WRITTEN_HEAD ", but %s)", clause);
  return strdup(result);
 }
 
@@ -17826,8 +17834,6 @@ static int ai_agent_refuse_line(ai_async_op *op, const char *act, const WpeToolL
  return 0;
 }
 
-/* How a successful write's result opens (see ai_agent_written_result). */
-#define AI_TOOL_WRITTEN_HEAD "(written"
 /* Room for the pane line that says a repeated read was not run, and for the
    line that says the run was stopped. */
 #define AI_LOOP_LINE_MAX (AI_AGENT_PANE_LINE_MAX + 96)
@@ -17879,9 +17885,21 @@ static char *ai_agent_nudge_if_due(ai_async_op *op, char *result)
 }
 
 /**
+ * ai_agent_remember_repeat - Keep the call that just counted as a repeat.
+ * @op: the running agent task; @tool, @arg: the call.
+ *
+ * What the user gets: when a run is stopped for repeating, the line names
+ * the call that repeated, not whatever new call happened to be the last one.
+ */
+static void ai_agent_remember_repeat(ai_async_op *op, const char *tool, const char *arg)
+{
+ (void) WPE_FMT_SHOWN(op->repeated, "%s %s", tool, arg);
+}
+
+/**
  * ai_agent_loop_note - Say what the loop detector makes of a tool that has just run.
- * @op: the running agent task; @kind: the tool's kind; @result: its malloc'd
- * result, taken over.
+ * @op: the running agent task; @kind: the tool's kind; @tool, @arg: the call;
+ * @result: its malloc'd result, taken over.
  *
  * What the user gets: a command that prints what it printed before, with no
  * file written between, is answered with "(same output as N turns ago)" so
@@ -17889,13 +17907,15 @@ static char *ai_agent_nudge_if_due(ai_async_op *op, char *result)
  * result also carries the nudge to make the change or reply DONE.
  * Return: the malloc'd result the model reads.
  */
-static char *ai_agent_loop_note(ai_async_op *op, enum wpe_ai_loop_kind kind, char *result)
+static char *ai_agent_loop_note(ai_async_op *op, enum wpe_ai_loop_kind kind,
+                                const char *tool, const char *arg, char *result)
 {
  int wrote = kind == WPE_AI_LOOP_WRITE && result &&
              !strncmp(result, AI_TOOL_WRITTEN_HEAD, sizeof AI_TOOL_WRITTEN_HEAD - 1);
  int ago = wpe_ai_loop_end(&op->loop, kind, result, result ? strlen(result) : 0, wrote);
  char same[AI_LOOP_SKIP_RESULT_MAX];
  if (ago) {
+  ai_agent_remember_repeat(op, tool, arg);
   (void) WPE_FMT_SHOWN(same, WPE_AI_LOOP_SAME_FMT, ago);
   result = ai_agent_append_note(result, same);
  }
@@ -17915,7 +17935,10 @@ static int ai_agent_stop_if_looping(ai_async_op *op, const char *tool, const cha
 {
  char line[AI_LOOP_LINE_MAX];
  if (!wpe_ai_loop_stuck(&op->loop)) return 0;
- (void) WPE_FMT_SHOWN(line, "[AI] the run is repeating %s %s - stopped (loop)", tool, arg);
+ if (op->repeated[0])
+  (void) WPE_FMT_SHOWN(line, "[AI] the run is repeating %s - stopped (loop)", op->repeated);
+ else
+  (void) WPE_FMT_SHOWN(line, "[AI] the run is repeating %s %s - stopped (loop)", tool, arg);
  ai_pane(op->f, line, AI_ROLE_MACHINERY, 0);
  op->end_reason = AI_END_LOOP;
  return 1;
@@ -17933,7 +17956,9 @@ static int ai_agent_stop_if_looping(ai_async_op *op, const char *tool, const cha
 static int ai_agent_answer_repeat(ai_async_op *op, WpeToolLine *tl)
 {
  char line[AI_LOOP_LINE_MAX], told[AI_LOOP_SKIP_RESULT_MAX];
- int stop = ai_agent_stop_if_looping(op, tl->tool, tl->arg);
+ int stop;
+ ai_agent_remember_repeat(op, tl->tool, tl->arg);
+ stop = ai_agent_stop_if_looping(op, tl->tool, tl->arg);
  if (!stop) {
   (void) WPE_FMT_SHOWN(line, "[agent] skipped a repeated %s %s", tl->tool, tl->arg);
   ai_pane(op->f, line, AI_ROLE_MACHINERY, 0);
@@ -17970,7 +17995,7 @@ static int ai_agent_run_line(ai_async_op *op, WpeToolLine *tl)
   return AI_PROCESS_WAITS;                      /* the page goes on from the loop */
  }
  ai_page_forget();                              /* the step answered: no task waits */
- result = ai_agent_loop_note(op, kind, result);
+ result = ai_agent_loop_note(op, kind, tl->tool, tl->arg, result);
  stop = ai_agent_stop_if_looping(op, tl->tool, tl->arg);
  wpe_tool_line_free(tl);
  ai_agent_feed_result(op, result);
@@ -17990,7 +18015,7 @@ static void ai_agent_page_done(ai_async_op *op, char *result,
 {
  enum wpe_ai_loop_kind kind = ai_agent_loop_kind(tool);
  int stop;
- result = ai_agent_loop_note(op, kind, result);
+ result = ai_agent_loop_note(op, kind, tool, arg, result);
  stop = ai_agent_stop_if_looping(op, tool, arg);
  ai_agent_feed_result(op, result);
  ai_conv_after_process(op, stop);
