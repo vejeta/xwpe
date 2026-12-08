@@ -159,7 +159,7 @@ VTERM_SOURCES   = we_vterm.c
 WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlkeys.c
 AI_SOURCES      = we_ai.c we_ai_http.c we_ai_ui.c we_ai_budget.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_gitscan.c we_gitwatch.c we_journal.c we_gitfacts.c we_runmark.c we_runhash.c
 AI_HOST_SOURCES = we_ai_host.c
-AI_TESTS        = test_ai_http test_ai_diff test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_loop test_ai_live test_ai_shell_quote test_journal
+AI_TESTS        = test_ai_http test_ai_diff test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_loop test_ai_live test_ai_shell_quote test_journal
 AI_TLS_CHECK    = test_ai_tls_live
 
 if HAVE_X11
@@ -258,9 +258,14 @@ we_SOURCES += $(AI_SOURCES)
 # through bwrap): installed beside the editor's other helpers, and found beside
 # the editor itself in a build tree.
 pkglibexec_PROGRAMS = xwpe-contain
-xwpe_contain_SOURCES = xwpe-contain.c we_contain_lock.c we_contain_lock.h we_contain_proto.h
-xwpe_contain_CFLAGS = $(AM_CFLAGS) $(SECCOMP_CFLAGS)
-xwpe_contain_LDADD = $(SECCOMP_LIBS)
+# Its command line for the evaluation lanes (we_contain_face.c) holds a program by
+# the same owner as the editor's own commands, so it links that owner.
+xwpe_contain_SOURCES = xwpe-contain.c we_contain_lock.c we_contain_lock.h we_contain_proto.h \
+  we_contain_face.c we_contain_face.h we_contain_face_hooks.c we_contain.c we_treedrop.c we_gitscan.c we_gitwatch.c \
+  we_journal.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c \
+  we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c
+xwpe_contain_CFLAGS = $(AM_CFLAGS) $(SECCOMP_CFLAGS) -DWPE_CONTAIN_FACE
+xwpe_contain_LDADD = $(SECCOMP_LIBS) $(UTIL_LIBS)
 if WPE_AI_TLS
 AM_CFLAGS += $(AITLS_CFLAGS)
 we_LDADD += $(AITLS_LIBS)
@@ -1272,6 +1277,11 @@ TESTS += tests/check-question-typeahead.sh
 # before the table, or when the helper forks before it restricts itself.
 TESTS += tests/check-contain-lock.sh
 
+# The command line of xwpe-contain (we_contain_face.c) reads words and asks the
+# owner: tests/check-contain-face.sh fails when it builds a sandbox, sets a
+# limit or starts a child itself, or when the helper's own forms reach it.
+TESTS += tests/check-contain-face.sh
+
 # One table of floor holds per step, one judge, the enforcer in the helper
 # (we_contain_proto.h).  tests/check-contain-floor.sh fails when the editor
 # reads a Landlock version, when the floor is written a second time, or when
@@ -1886,6 +1896,11 @@ test_ai_contain_SOURCES = tests/test_ai_contain.c we_contain.c we_treedrop.c we_
 test_ai_contain_CFLAGS = $(TEST_CFLAGS)
 test_ai_contain_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
 test_ai_contain_LDADD = $(UTIL_LIBS)
+# The command line of xwpe-contain (we_contain_face.c): read strictly, nothing started.
+test_ai_contain_face_SOURCES = tests/test_ai_contain_face.c we_contain_face.c we_contain_face_hooks.c we_contain.c we_treedrop.c we_gitscan.c we_gitwatch.c we_journal.c we_ai_ownnames.c we_gitfacts.c we_runmark.c we_runhash.c we_write.c we_winkind.c we_path.c we_places.c we_seen.c we_read.c we_child.c we_fdloop.c we_fmt.c
+test_ai_contain_face_CFLAGS = $(TEST_CFLAGS)
+test_ai_contain_face_LDFLAGS = $(TEST_EXPORT_DYNAMIC)
+test_ai_contain_face_LDADD = $(UTIL_LIBS)
 # The records of an editor that ends without its end (we_journal.c): the head
 # and the owner line, the write that is whole or absent, the strict read, who
 # is still running, and the replay of each kind, on real files the test makes.
@@ -2029,6 +2044,8 @@ EXTRA_DIST = \
   tests/check-contain-sites.sh \
   tests/check-contain-words.sh \
   tests/check-contain-lock.sh \
+  tests/check-contain-face.sh \
+  tests/test_ai_contain_face.py \
   tests/check-contain-floor.sh \
   tests/contain_lock_probe.py \
   tests/contain_floor_probe.py \

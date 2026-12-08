@@ -46,7 +46,9 @@
 #     tests a leading dot (a dot file the run makes is a row), and no we_ai*.c
 #     compares a name with the editor's own names itself.
 # Rule 6 leaves xwpe-contain.c out: it is the sandbox's first process, a
-# program of its own that links nothing of the editor.
+# program of its own whose stage 2 needs nothing of the editor.  Its command
+# line for the lanes (we_contain_face.c) starts nothing itself: it asks the
+# owner (tests/check-contain-face.sh).
 #
 # Canaries: each rule's scan over a planted offender must name it, and over a
 # planted clean line must not; a scan that fails either is wrong and fails the
@@ -411,9 +413,11 @@ scan_outside_unit() {
 # Rules 31 to 38: the rooms.  A contained git of the editor has one writable folder of its own, the
 # `out/` of its room; the places a start trusts are written by no start.
 # Rule 31: a writable place is added to a view of the editor's git only where a room's out/ or a git
-# folder's data names are (contain_git_room_make, contain_git_form, contain_git_entry, contain_signing_make).
+# folder's data names are (contain_git_room_make, contain_git_form, contain_git_entry, contain_signing_make),
+# and where a lane's own command line names a folder (contain_lane_places: the folders of --rw, which the
+# place gate judges like any other).
 scan_rw_adds() {
-  scan_outside 'list_add[a-z_]*[[:space:]]*[(][[:space:]]*&v->rw' 'contain_(git_room_make|git_form|git_entry|git_way_down|signing_make)[(]'
+  scan_outside 'list_add[a-z_]*[[:space:]]*[(][[:space:]]*&v->rw' 'contain_(git_room_make|git_form|git_entry|git_way_down|signing_make|lane_places)[(]'
 }
 # Rule 32 (over the text with its literals kept): the old scratch folder is spelled nowhere.
 scan_scratch() {
@@ -1097,6 +1101,7 @@ gitcapture|scan_git_capture|out = wpe_ai_run_capture_git_status(cmd, &status);|w
 gitplace|scan_git_place|rc = contain_git_form(v, dir, 1);|contain_git_place
 rwadd|scan_rw_adds|rc = contain_list_add_existing(&v->rw, scratch);|contain_git_room_make
 rwadd|scan_rw_adds|rc = wpe_contain_list_add(&v->rw, dir);|contain_git_entry
+rwadd|scan_rw_adds|if (contain_list_add_existing(&v->rw, contain_lane->rw.v[i]))|contain_lane_places
 mkdtemp|scan_mkdtemp|char *p = mkdtemp(tpl);|contain_room_made_at
 roommake|scan_room_make|rc = wpe_contain_room_make(&room, WPE_ROOM_START);|ws_git_run_with
 roommake|scan_room_make|rc = wpe_contain_room_make(&s->room, WPE_ROOM_HELD);|ws_stage_make

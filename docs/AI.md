@@ -1067,6 +1067,29 @@ project that leads out counts as outside) and judges where a path really lands:
   helper, `xwpe-contain`, found in the editor's libexec folder or beside the
   editor: it passes the editor's polite end to the command, reaps what it
   leaves, and reports how it ended.
+- **`xwpe-contain` on a command line.** The same program holds a command you
+  name, by the same code the editor uses for its own commands, so an
+  evaluation run and an editor run are contained alike:
+  `xwpe-contain --workspace DIR [--shape tool|cli] [--rw PATH]... [--ro PATH]...
+  [--mask PATH]... [--net off|open] [--env NAME=VALUE]... [--report] -- PROGRAM
+  [ARGUMENT...]`. The workspace is where the command starts and what it may
+  write; `--rw` and `--ro` show more folders, `--mask` hides a file or folder
+  last, `--env` gives one variable (never `LD_*`, `DYLD_*`, `BASH_ENV`, `ENV`,
+  `PATH`, `HOME`, `TMPDIR` or `TERM`). `--shape tool` is a command of the
+  assistant's tools; `--shape cli` is the `claude` engine's profile, which holds
+  the environment and the limits only, so it takes no places. `--report`
+  prints `xwpe-contain: mode=... shape=... fs=... net=...` first, the words of
+  the containment report, then the command's output (its standard error is
+  merged into it; its standard input is `/dev/null`). `AIContain` is read from
+  `XWPE_AI_CONTAIN` (`strict` refuses a start the system cannot hold). The exit
+  number is the command's (128+N for signal N) except 64 (the line cannot be
+  read), 66 (a folder or place it names is not there), 69 (refused: this build
+  cannot hold what was asked, Strict, or the sandbox would not hold the
+  command), 126 and 127 (the program could not be run, or was not found).
+  `--discard`, `--swap`, `--net endpoint` and `--forward` are read but this
+  build cannot hold them, so a line that asks for one is refused with 69 and
+  nothing runs. `tests/contain_probe.py proof ...` is the check a lane runs
+  inside it: one line per check and `proof: N checks, M failed`.
 - **A second wall inside the sandbox.** Before it starts the command the
   helper restricts itself, and so the command and everything it starts, and
   nothing can lift it: Landlock (the kernel's own file and socket rules)

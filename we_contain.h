@@ -600,4 +600,60 @@ int  wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild 
    afresh when no helper answered. */
 int  wpe_contain_outcome_text(const WpeChild *c, const char *prog, char *buf, size_t n);
 
+/* ---- a lane's own command line (xwpe-contain, we_contain_face.c) ------------------------------
+   The evaluation lanes run a program held by the same code as the editor's own commands.  What a
+   lane asks for is a shape (the profile it is held as) and a few places and variables; the
+   command line that names them is the face's (we_contain_face.c), the holding is this file's. */
+
+/* The profile a lane's command is held as. */
+#define WPE_CONTAIN_SHAPE_TOOL 0   /* a command of the assistant's tools: the system, the workspace, an empty home */
+#define WPE_CONTAIN_SHAPE_CLI  1   /* the assistant's CLI engine (cli-text) */
+
+/* The network a lane asks for. */
+#define WPE_CONTAIN_LANE_NET_OFF      0   /* only loopback, in a network namespace of its own */
+#define WPE_CONTAIN_LANE_NET_ENDPOINT 1   /* one forwarded port of the host (the egress proxy): not in this build */
+#define WPE_CONTAIN_LANE_NET_OPEN     2   /* the outside world through pasta, the host and the LAN blackholed */
+
+/* The options of the command line, spelled once: the face reads them and this file names them in its sentences. */
+#define WPE_LANE_OPT_WORKSPACE "--workspace"
+#define WPE_LANE_OPT_SHAPE     "--shape"
+#define WPE_LANE_OPT_RW        "--rw"
+#define WPE_LANE_OPT_RO        "--ro"
+#define WPE_LANE_OPT_MASK      "--mask"
+#define WPE_LANE_OPT_DISCARD   "--discard"
+#define WPE_LANE_OPT_SWAP      "--swap"
+#define WPE_LANE_OPT_NET       "--net"
+#define WPE_LANE_OPT_FORWARD   "--forward"
+#define WPE_LANE_OPT_ENV       "--env"
+#define WPE_LANE_OPT_REPORT    "--report"
+#define WPE_LANE_OPT_END       "--"
+
+typedef struct WpeContainLane {
+ char workspace[WPE_PATH_SIZE];  /* where the command starts and what it may write; absolute */
+ int shape;                      /* WPE_CONTAIN_SHAPE_* */
+ int net;                        /* WPE_CONTAIN_LANE_NET_* */
+ int net_asked;                  /* --net was given: "off" is then a hold the lane asked for, not a default */
+ long forward_port;              /* --forward, 0 when not given */
+ int report;                     /* print the containment report line before the command runs */
+ WpeContainList rw;              /* more places shown read-write */
+ WpeContainList ro;              /* more places shown read-only */
+ WpeContainList mask;            /* places hidden last */
+ WpeContainList discard;         /* asked for, not held by this build: the start is refused */
+ WpeContainList swap;            /* "SRC:DST", asked for, not held by this build: the start is refused */
+ WpeContainList env;             /* "NAME=VALUE", given to the command on top of the owner's list */
+} WpeContainLane;
+
+/* What wpe_contain_lane_check says about a lane. */
+#define WPE_CONTAIN_LANE_OK          0
+#define WPE_CONTAIN_LANE_MISSING     1   /* a folder or place it names is not there */
+#define WPE_CONTAIN_LANE_UNAVAILABLE 2   /* it asks for something this build cannot hold */
+
+void wpe_contain_lane_free(WpeContainLane *lane);
+const WpeContainProfile *wpe_contain_lane_profile(const WpeContainLane *lane);
+int  wpe_contain_env_name_refused(const char *name);
+int  wpe_contain_lane_check(const WpeContainLane *lane, char *why, size_t n);
+int  wpe_contain_lane_start(const WpeContainLane *lane, WpeChildSpec *spec, WpeChild *c,
+                            WpeChildEndedFn ended, void *data);
+void wpe_contain_lane_report(const WpeContainLane *lane, char *buf, size_t n);
+
 #endif /* WE_CONTAIN_H */

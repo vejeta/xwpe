@@ -1,0 +1,247 @@
+/* test_ai_contain_face.c -- the command line of xwpe-contain (we_contain_face.c).
+ *
+ * The line is read strictly: what a lane asks for is exactly what it typed, and
+ * a word that cannot be understood stops the run before anything starts.  Each
+ * case here is a command line and the sentence or the fields it must give;
+ * nothing looks at the file system and nothing is started.
+ *
+ * @scenario SC-ai-contain-face-parse
+ * @scenario SC-ai-contain-face-strict
+ * @scenario SC-ai-contain-face-env
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../we_contain.h"
+#include "../we_contain_face.h"
+#include "test_watchdog.h"
+
+#define LINE_MAX_WORDS 40
+#define SENTENCE_MAX   512
+#define HANG_SECONDS   30
+
+static int failures;
+
+static void fail(const char *name, const char *why)
+{
+	printf("FAIL %s: %s\n", name, why);
+	failures++;
+}
+
+/** parse_words - Parse a command line given as a NULL-terminated list of words (argv[0] is added). */
+static int parse_words(WpeContainLane *lane, const char *const *words, int *first, char *err, size_t n)
+{
+	char *argv[LINE_MAX_WORDS];
+	int argc = 0, i;
+
+	argv[argc++] = "xwpe-contain";
+	for (i = 0; words[i] && argc < LINE_MAX_WORDS - 1; i++)
+		argv[argc++] = (char *)words[i];
+	argv[argc] = NULL;
+	return wpe_face_parse(lane, argc, argv, first, err, n);
+}
+
+/** expect_bad - A line that must be refused, with a sentence that names @fragment. */
+static void expect_bad(const char *name, const char *const *words, const char *fragment)
+{
+	WpeContainLane lane;
+	char err[SENTENCE_MAX];
+	int first = 0;
+	int rc = parse_words(&lane, words, &first, err, sizeof err);
+
+	if (rc != WPE_FACE_BAD)
+		fail(name, "the line was accepted");
+	else if (!strstr(err, fragment))
+		fail(name, "the sentence does not name the cause");
+	wpe_contain_lane_free(&lane);
+}
+
+static void test_a_whole_line_is_read_into_its_fields(void)
+{
+	const char *words[] = { "--workspace", "/w", "--shape", "cli", "--rw", "/a", "--rw", "/b", "--ro", "/r",
+	                        "--mask", "/m", "--discard", "/d", "--swap", "/s:/t", "--net", "open",
+	                        "--forward", "8080", "--env", "A=1", "--env", "B=two words", "--report",
+	                        "--", "prog", "arg one", "--rw", NULL };
+	WpeContainLane lane;
+	char err[SENTENCE_MAX];
+	int first = 0;
+	int rc = parse_words(&lane, words, &first, err, sizeof err);
+
+	if (rc != WPE_FACE_PARSED) {
+		fail("whole line", err);
+		wpe_contain_lane_free(&lane);
+		return;
+	}
+	if (strcmp(lane.workspace, "/w") != 0 || lane.shape != WPE_CONTAIN_SHAPE_CLI)
+		fail("whole line", "workspace or shape");
+	if (lane.rw.n != 2 || lane.ro.n != 1 || lane.mask.n != 1 || lane.discard.n != 1 || lane.swap.n != 1)
+		fail("whole line", "the places");
+	if (lane.net != WPE_CONTAIN_LANE_NET_OPEN || lane.forward_port != 8080 || !lane.report)
+		fail("whole line", "net, forward or report");
+	if (lane.env.n != 2 || strcmp(lane.env.v[1], "B=two words") != 0)
+		fail("whole line", "the variables");
+	if (first != 27 || strcmp(words[first - 1], "prog") != 0)
+		fail("whole line", "the command starts after the first --, and its own options stay its own");
+	wpe_contain_lane_free(&lane);
+}
+
+static void test_the_defaults_are_the_tool_shape_with_no_network(void)
+{
+	const char *words[] = { "--workspace", "/w", "--", "true", NULL };
+	WpeContainLane lane;
+	char err[SENTENCE_MAX];
+	int first = 0;
+
+	if (parse_words(&lane, words, &first, err, sizeof err) != WPE_FACE_PARSED)
+		fail("defaults", err);
+	else if (lane.shape != WPE_CONTAIN_SHAPE_TOOL || lane.net != WPE_CONTAIN_LANE_NET_OFF ||
+	         lane.report || lane.forward_port != 0 || lane.rw.n != 0)
+		fail("defaults", "a line with only a workspace asks for more than the tool shape with no network");
+	wpe_contain_lane_free(&lane);
+}
+
+static void test_a_line_that_cannot_be_understood_is_refused(void)
+{
+	const char *no_end[] = { "--workspace", "/w", "true", NULL };
+	const char *no_cmd[] = { "--workspace", "/w", "--", NULL };
+	const char *empty_cmd[] = { "--workspace", "/w", "--", "", NULL };
+	const char *no_ws[] = { "--", "true", NULL };
+	const char *ws_twice[] = { "--workspace", "/w", "--workspace", "/x", "--", "true", NULL };
+	const char *ws_rel[] = { "--workspace", "w", "--", "true", NULL };
+	const char *unknown[] = { "--workspace", "/w", "--bogus", "1", "--", "true", NULL };
+	const char *no_value[] = { "--workspace", "/w", "--rw", NULL };
+	const char *value_is_end[] = { "--workspace", "/w", "--rw", "--", "true", NULL };
+	const char *rw_rel[] = { "--workspace", "/w", "--rw", "rel/dir", "--", "true", NULL };
+	const char *mask_rel[] = { "--workspace", "/w", "--mask", "x", "--", "true", NULL };
+	const char *shape_bad[] = { "--workspace", "/w", "--shape", "full", "--", "true", NULL };
+	const char *shape_twice[] = { "--workspace", "/w", "--shape", "cli", "--shape", "tool", "--", "true", NULL };
+	const char *net_bad[] = { "--workspace", "/w", "--net", "on", "--", "true", NULL };
+	const char *net_twice[] = { "--workspace", "/w", "--net", "off", "--net", "open", "--", "true", NULL };
+	const char *swap_one[] = { "--workspace", "/w", "--swap", "/a", "--", "true", NULL };
+	const char *swap_three[] = { "--workspace", "/w", "--swap", "/a:/b:/c", "--", "true", NULL };
+	const char *swap_rel[] = { "--workspace", "/w", "--swap", "/a:b", "--", "true", NULL };
+	const char *stray[] = { "--workspace", "/w", "stray", "--", "true", NULL };
+
+	expect_bad("no -- before the command", no_end, "true");
+	expect_bad("no command", no_cmd, "command");
+	expect_bad("empty command", empty_cmd, "command");
+	expect_bad("no workspace", no_ws, "--workspace");
+	expect_bad("workspace twice", ws_twice, "twice");
+	expect_bad("relative workspace", ws_rel, "absolute");
+	expect_bad("unknown option", unknown, "--bogus");
+	expect_bad("missing value", no_value, "value");
+	expect_bad("-- is not a value", value_is_end, "value");
+	expect_bad("relative --rw", rw_rel, "absolute");
+	expect_bad("relative --mask", mask_rel, "absolute");
+	expect_bad("bad shape", shape_bad, "tool or cli");
+	expect_bad("shape twice", shape_twice, "twice");
+	expect_bad("bad net", net_bad, "off, endpoint or open");
+	expect_bad("net twice", net_twice, "twice");
+	expect_bad("swap without a target", swap_one, "SRC:DST");
+	expect_bad("swap with three parts", swap_three, "SRC:DST");
+	expect_bad("swap with a relative target", swap_rel, "SRC:DST");
+	expect_bad("a stray word", stray, "stray");
+}
+
+static void test_a_port_is_a_whole_number_in_range(void)
+{
+	const char *zero[] = { "--workspace", "/w", "--forward", "0", "--", "true", NULL };
+	const char *big[] = { "--workspace", "/w", "--forward", "65536", "--", "true", NULL };
+	const char *junk[] = { "--workspace", "/w", "--forward", "80x", "--", "true", NULL };
+	const char *empty[] = { "--workspace", "/w", "--forward", "", "--", "true", NULL };
+	const char *twice[] = { "--workspace", "/w", "--forward", "80", "--forward", "81", "--", "true", NULL };
+	const char *edge[] = { "--workspace", "/w", "--forward", "65535", "--", "true", NULL };
+	WpeContainLane lane;
+	char err[SENTENCE_MAX];
+	int first = 0;
+
+	expect_bad("port 0", zero, "port");
+	expect_bad("port 65536", big, "port");
+	expect_bad("port 80x", junk, "port");
+	expect_bad("empty port", empty, "port");
+	expect_bad("port twice", twice, "twice");
+	if (parse_words(&lane, edge, &first, err, sizeof err) != WPE_FACE_PARSED || lane.forward_port != 65535)
+		fail("port 65535", "the largest port was not accepted");
+	wpe_contain_lane_free(&lane);
+}
+
+static void test_a_variable_the_loader_or_a_shell_would_run_is_refused(void)
+{
+	const char *preload[] = { "--workspace", "/w", "--env", "LD_PRELOAD=/x.so", "--", "true", NULL };
+	const char *ld_any[] = { "--workspace", "/w", "--env", "LD_LIBRARY_PATH=/x", "--", "true", NULL };
+	const char *dyld[] = { "--workspace", "/w", "--env", "DYLD_INSERT_LIBRARIES=/x", "--", "true", NULL };
+	const char *bash_env[] = { "--workspace", "/w", "--env", "BASH_ENV=/x", "--", "true", NULL };
+	const char *path[] = { "--workspace", "/w", "--env", "PATH=/x", "--", "true", NULL };
+	const char *home[] = { "--workspace", "/w", "--env", "HOME=/x", "--", "true", NULL };
+	const char *tmpdir[] = { "--workspace", "/w", "--env", "TMPDIR=/x", "--", "true", NULL };
+	const char *term[] = { "--workspace", "/w", "--env", "TERM=x", "--", "true", NULL };
+	const char *env_name[] = { "--workspace", "/w", "--env", "ENV=/x", "--", "true", NULL };
+	const char *digit[] = { "--workspace", "/w", "--env", "1A=x", "--", "true", NULL };
+	const char *dash[] = { "--workspace", "/w", "--env", "A-B=x", "--", "true", NULL };
+	const char *empty_name[] = { "--workspace", "/w", "--env", "=x", "--", "true", NULL };
+	const char *no_equals[] = { "--workspace", "/w", "--env", "NAME", "--", "true", NULL };
+	const char *twice[] = { "--workspace", "/w", "--env", "A=1", "--env", "A=2", "--", "true", NULL };
+
+	expect_bad("LD_PRELOAD", preload, "cannot be given");
+	expect_bad("LD_LIBRARY_PATH", ld_any, "cannot be given");
+	expect_bad("DYLD_INSERT_LIBRARIES", dyld, "cannot be given");
+	expect_bad("BASH_ENV", bash_env, "cannot be given");
+	expect_bad("PATH", path, "cannot be given");
+	expect_bad("HOME", home, "cannot be given");
+	expect_bad("TMPDIR", tmpdir, "cannot be given");
+	expect_bad("TERM", term, "cannot be given");
+	expect_bad("ENV", env_name, "cannot be given");
+	expect_bad("a name that starts with a digit", digit, "cannot be given");
+	expect_bad("a name with a dash", dash, "cannot be given");
+	expect_bad("an empty name", empty_name, "cannot be given");
+	expect_bad("no equals sign", no_equals, "NAME=VALUE");
+	expect_bad("the same name twice", twice, "twice");
+	if (wpe_contain_env_name_refused("ANTHROPIC_API_KEY") || wpe_contain_env_name_refused("MY_VAR_2"))
+		fail("plain names", "a plain name was refused");
+}
+
+static void test_help_asks_for_the_usage_and_nothing_else_is_read(void)
+{
+	const char *help[] = { "--help", NULL };
+	const char *short_help[] = { "-h", NULL };
+	WpeContainLane lane;
+	char err[SENTENCE_MAX];
+	int first = 0;
+
+	if (parse_words(&lane, help, &first, err, sizeof err) != WPE_FACE_HELP)
+		fail("--help", "not read as a request for the usage");
+	wpe_contain_lane_free(&lane);
+	if (parse_words(&lane, short_help, &first, err, sizeof err) != WPE_FACE_HELP)
+		fail("-h", "not read as a request for the usage");
+	wpe_contain_lane_free(&lane);
+}
+
+static void test_the_helpers_own_forms_are_not_the_faces(void)
+{
+	char *stage2[] = { "xwpe-contain", "--stage2", "--", "x", NULL };
+	char *probe[] = { "xwpe-contain", "--probe", NULL };
+	char *lane[] = { "xwpe-contain", "--workspace", "/w", "--", "x", NULL };
+	char *bare[] = { "xwpe-contain", NULL };
+
+	if (wpe_face_wanted(4, stage2) || wpe_face_wanted(2, probe))
+		fail("dispatch", "the helper's own forms were taken for a lane's");
+	if (!wpe_face_wanted(5, lane) || !wpe_face_wanted(1, bare))
+		fail("dispatch", "a lane's line was not taken for the face's");
+}
+
+int main(void)
+{
+	test_watchdog_case("test_ai_contain_face (the lane's command line): a parse never ends", HANG_SECONDS);
+	test_a_whole_line_is_read_into_its_fields();
+	test_the_defaults_are_the_tool_shape_with_no_network();
+	test_a_line_that_cannot_be_understood_is_refused();
+	test_a_port_is_a_whole_number_in_range();
+	test_a_variable_the_loader_or_a_shell_would_run_is_refused();
+	test_help_asks_for_the_usage_and_nothing_else_is_read();
+	test_the_helpers_own_forms_are_not_the_faces();
+	if (failures)
+		return 1;
+	printf("test_ai_contain_face: all cases hold\n");
+	return 0;
+}

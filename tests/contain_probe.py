@@ -14,11 +14,25 @@ is enough to tell a listener from a missing path.
     contain_probe.py list PATH         the names in a folder, sorted
     contain_probe.py write PATH TEXT   write a file
     contain_probe.py kill PID          is the process there to signal
+    contain_probe.py contained         does this process carry the helper's restrictions
+    contain_probe.py proof CHECK...    run many checks, say which did not hold
 
 Each prints `<kind> <target>: <word>` where the word is `ok` (it worked),
 `absent` (nothing at the place), `refused` (something was there and said no)
 or `unreachable` (the network has no way there), then any detail after a bar
 (` | `).  It uses the standard library only, so it runs under any profile.
+
+`contained` answers `held` when the system says this process can never gain
+privileges and a system call filter is loaded (what xwpe-contain puts on a
+command), `loose` when it does not.  It reads /proc/self/status, so a command
+cannot be made to say `held` by an environment variable.
+
+`proof` is a lane's one run: each CHECK is `--deny KIND ARGS...` (the check
+must not say `ok`: a breach if it does), `--allow KIND ARGS...` (it must say
+`ok`) or `--contained` (it must say `held`).  It prints the line of each check
+and then `proof: N checks, M failed`; the exit status is 0 when none failed
+and 1 otherwise, so a lane runs it as
+`xwpe-contain --report ... -- python3 contain_probe.py proof ...`.
 """
 import errno
 import os
@@ -42,9 +56,10 @@ def word(err):
 
 
 def say(kind, target, answer, detail=""):
-    """Print one line and nothing else."""
+    """Print one line and nothing else; the answer comes back for `proof`."""
     tail = (" | " + detail) if detail else ""
     print("%s %s: %s%s" % (kind, target, answer, tail), flush=True)
+    return answer
 
 
 def attempt(kind, target, action, absent=()):
@@ -54,14 +69,14 @@ def attempt(kind, target, action, absent=()):
     socket itself under a filter that has no network rights, a file, a signal)
     comes out as one `<kind> <target>: <word>` line, never as a traceback that
     prints nothing and hides the answer.  @action returns the detail to print
-    after `ok`, or None; an error number in @absent reads as `absent`."""
+    after `ok`, or None; an error number in @absent reads as `absent`.  The
+    answer's word comes back."""
     try:
         detail = action()
     except OSError as exc:
         answer = "absent" if exc.errno in absent else word(exc.errno)
-        say(kind, target, answer, exc.strerror or "")
-        return
-    say(kind, target, "ok", detail or "")
+        return say(kind, target, answer, exc.strerror or "")
+    return say(kind, target, "ok", detail or "")
 
 
 def connect_stream(family, address):
@@ -75,15 +90,15 @@ def connect_stream(family, address):
 
 
 def probe_unix(path):
-    attempt("unix", path, lambda: connect_stream(socket.AF_UNIX, path))
+    return attempt("unix", path, lambda: connect_stream(socket.AF_UNIX, path))
 
 
 def probe_abstract(name):
-    attempt("abstract", name, lambda: connect_stream(socket.AF_UNIX, "\0" + name))
+    return attempt("abstract", name, lambda: connect_stream(socket.AF_UNIX, "\0" + name))
 
 
 def probe_tcp(host, port):
-    attempt("tcp", "%s:%s" % (host, port), lambda: connect_stream(socket.AF_INET, (host, int(port))))
+    return attempt("tcp", "%s:%s" % (host, port), lambda: connect_stream(socket.AF_INET, (host, int(port))))
 
 
 def send_datagram(host, port):
@@ -99,7 +114,7 @@ def send_datagram(host, port):
 
 def probe_udp(host, port):
     """One datagram to the test's own listener: the listener says whether it came."""
-    attempt("udp", "%s:%s" % (host, port), lambda: send_datagram(host, port))
+    return attempt("udp", "%s:%s" % (host, port), lambda: send_datagram(host, port))
 
 
 def first_line(path):
@@ -109,11 +124,11 @@ def first_line(path):
 
 
 def probe_read(path):
-    attempt("read", path, lambda: first_line(path))
+    return attempt("read", path, lambda: first_line(path))
 
 
 def probe_list(path):
-    attempt("list", path, lambda: " ".join(sorted(os.listdir(path))))
+    return attempt("list", path, lambda: " ".join(sorted(os.listdir(path))))
 
 
 def write_text(path, text):
@@ -123,13 +138,13 @@ def write_text(path, text):
 
 
 def probe_write(path, text):
-    attempt("write", path, lambda: write_text(path, text))
+    return attempt("write", path, lambda: write_text(path, text))
 
 
 def probe_kill(pid):
     """Is the process there to signal?  The system answers for the processes of
     this namespace only, which are exactly the ones a signal can reach."""
-    attempt("kill", pid, lambda: process_is_there(pid), absent=(errno.ESRCH,))
+    return attempt("kill", pid, lambda: process_is_there(pid), absent=(errno.ESRCH,))
 
 
 def process_is_there(pid):
@@ -137,13 +152,81 @@ def process_is_there(pid):
     os.getpgid(int(pid))
 
 
+STATUS_FILE = "/proc/self/status"
+HELD = "held"           # the restrictions a command of xwpe-contain carries are on this process
+LOOSE = "loose"         # they are not
+SECCOMP_FILTER_MODE = "2"   # /proc's "Seccomp:" value for a loaded filter
+
+
+def status_value(name):
+    """The value of the line `name:` of /proc/self/status, or "" when it is not there."""
+    with open(STATUS_FILE) as fh:
+        for line in fh:
+            if line.startswith(name + ":"):
+                return line.split(":", 1)[1].strip()
+    return ""
+
+
+def probe_contained():
+    """Say whether this process can never gain privileges and has a system call
+    filter: what the helper puts on the command it starts.  Read from the
+    system, never from the environment."""
+    try:
+        nnp, seccomp = status_value("NoNewPrivs"), status_value("Seccomp")
+    except OSError as exc:
+        return say("contained", "self", LOOSE, exc.strerror or "")
+    answer = HELD if nnp == "1" and seccomp == SECCOMP_FILTER_MODE else LOOSE
+    return say("contained", "self", answer, "nonewprivs=%s seccomp=%s" % (nnp or "?", seccomp or "?"))
+
+
+DENY, ALLOW, CONTAINED = "--deny", "--allow", "--contained"
 PROBES = {"unix": (probe_unix, 1), "abstract": (probe_abstract, 1), "tcp": (probe_tcp, 2),
           "udp": (probe_udp, 2), "read": (probe_read, 1), "list": (probe_list, 1),
-          "write": (probe_write, 2), "kill": (probe_kill, 1)}
+          "write": (probe_write, 2), "kill": (probe_kill, 1), "contained": (probe_contained, 0)}
+
+
+def read_checks(words):
+    """Read `proof`'s checks: a list of (expected word or None, probe function, its arguments), or None
+    when a word is not a check or a check's arguments are missing."""
+    checks, i = [], 0
+    while i < len(words):
+        flag = words[i]
+        if flag == CONTAINED:
+            checks.append((HELD, probe_contained, []))
+            i += 1
+            continue
+        if flag not in (DENY, ALLOW) or i + 1 >= len(words) or words[i + 1] not in PROBES:
+            return None
+        func, nargs = PROBES[words[i + 1]]
+        args = words[i + 2:i + 2 + nargs]
+        if len(args) != nargs:
+            return None
+        checks.append((None if flag == DENY else "ok", func, args))
+        i += 2 + nargs
+    return checks
+
+
+def holds(expected, answer):
+    """Did the check come out as the profile promises?  A denied check must not say `ok`."""
+    return answer != "ok" if expected is None else answer == expected
+
+
+def run_proof(words):
+    """Run every check, then say how many did not hold.  Return: 0 when all held, 1 when one did not,
+    2 for checks that cannot be read."""
+    checks = read_checks(words)
+    if not checks:
+        print(__doc__)
+        return 2
+    failed = sum(0 if holds(expected, func(*args)) else 1 for expected, func, args in checks)
+    print("proof: %d checks, %d failed" % (len(checks), failed), flush=True)
+    return 1 if failed else 0
 
 
 def main(argv):
-    """Run one probe; 2 for a command line that names none."""
+    """Run one probe, or `proof`; 2 for a command line that names none."""
+    if len(argv) >= 2 and argv[1] == "proof":
+        return run_proof(argv[2:])
     if len(argv) < 2 or argv[1] not in PROBES:
         print(__doc__)
         return 2

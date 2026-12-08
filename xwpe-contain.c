@@ -29,6 +29,12 @@
  *
  * Usage: xwpe-contain --stage2 [lock options] -- PROGRAM [ARGUMENT...]
  *        xwpe-contain --probe [--abi-max N]
+ *        xwpe-contain --workspace DIR [lane options] -- PROGRAM [ARGUMENT...]
+ *
+ * The last form is the command line the evaluation lanes use (we_contain_face.h):
+ * it holds PROGRAM by the owner of the assistant's own commands (we_contain.c),
+ * which starts this same program as its stage 2.  The other two forms are what
+ * runs inside a sandbox and need nothing of the editor.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -44,6 +50,9 @@
 #include "we_contain_lock.h"
 #include "we_contain_proto.h"
 #include "we_platform.h"
+#ifdef WPE_CONTAIN_FACE
+#include "we_contain_face.h"
+#endif
 
 #define HELPER_USAGE "usage: xwpe-contain --stage2 [--fs] [--ro PATH]... [--rw PATH]... [--net-off] [--no-unix] [--err-out|--err-null] -- PROGRAM [ARGUMENT...]\n" \
                      "       xwpe-contain --probe\n"
@@ -588,6 +597,10 @@ int main(int argc, char **argv)
  pid_t command;
  int status, first = 0, end_all, err, report[2];
 
+#ifdef WPE_CONTAIN_FACE
+ if (wpe_face_wanted(argc, argv))
+  return wpe_face_main(argc, argv);     /* a lane's command line: the same owner as the editor's */
+#endif
  if (argc >= 2 && strcmp(argv[1], WPE_LOCK_OPT_PROBE) == 0)
   return helper_probe(argc, argv);
  if (argc < 4 || strcmp(argv[1], WPE_CONTAIN_HELPER_STAGE2) != 0 ||

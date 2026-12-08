@@ -41,7 +41,8 @@
 #              the capture's spec does; every WpeContainProfile initialiser of
 #              we_contain.c is designated and names .rest and .reach; and a
 #              spec's rest or reach is assigned only in the makers
-#              (startplan_rest_say, wpe_contain_start, wpe_capture_spec) and
+#              (startplan_rest_say, wpe_contain_start, wpe_contain_lane_start,
+#              wpe_capture_spec) and
 #              in tests/.
 #  old-names   wpe_child_end_rest, WpeChildLinger and wpe_child_lingers
 #              nowhere: the record of a group is WpeChildRest.
@@ -90,7 +91,7 @@ RECORD_FIELDS='id kind policy state leader_gone'
 # of we_contain.c and an assignment of NULL (another struct's reach) pass.
 SPEC_ASSIGN='(->|[.])(rest|reach)[ \t]*=[^=]'
 # The functions that may assign a spec's rest and reach: its makers.
-SPEC_MAKERS='startplan_rest_say wpe_contain_start wpe_capture_spec'
+SPEC_MAKERS='startplan_rest_say wpe_contain_start wpe_contain_lane_start wpe_capture_spec'
 # The kinds of start plan the capture runs for the editor's own use.
 CAPTURED_KINDS='WPE_START_PRINT WPE_START_MAN WPE_START_UNPACK WPE_START_PROBE'
 
