@@ -20,11 +20,12 @@ guard the same behaviour.
 A click on the menu bar acts when the button comes up: the fifth row shows a
 dropdown replaced by another only after the release.
 
-Not driven, said once here: the menu bar row and the "another window" branch
-of a project or window list (e_data_ein_mouse) end in the same helper as the
-file manager's (e_key_after_release), which the file manager row and the
-dropdown row cover; a list window cannot be opened with one key sequence in
-every build of the harness.
+Rows 07 to 09 read the editor's trace: a click that waits for its release
+is a hold the owner names, so the line is there while the button is down.
+That shows the handler's own wait, which the end-request rows cannot (the
+press edge alone already stops the spin).  Not driven, said once here: the
+"another window" branches of the file manager and the lists, which end in
+the same helper (e_key_after_release) as the menu bar branches.
 """
 import signal
 import time
@@ -34,12 +35,16 @@ import pytest
 from conftest import changed_pixels
 from hold_rows import CPU_BOUND, cpu_fraction as _cpu_fraction
 from test_box_layout import _door, _window
-from test_drag_keys import DRAG_ENV
+from test_drag_keys import DRAG_ENV, _trace_text
+import gui_owner as owner_api
 
 HOLD_ENV = dict(DRAG_ENV)
 END_BOUND_S = 3.0                 # the editor must be gone within this of the signal
 SETTLE_S = 0.8                    # for the editor to be inside its wait
-CPU_WATCH_S = 2.0                 # how long the CPU row watches the editor
+HELD_WAIT_S = 10.0                # for the owner's trace line to be there
+MENU_BAR_HOLD = "a click on the menu bar"   # the hold's name in the trace
+DIALOG_HOLD = "a click in a dialog"
+CPU_WATCH_S = 2.0                # how long the CPU row watches the editor
 OUTSIDE_DIALOG = (100, 400)       # on the desk, left of the Editor-Options box
 DIALOG_BOTTOM_BORDER = (500, 436)  # on the box's last row, its lower border
 MENU_BAR_ROW = (70, 9)            # on the menu bar, the File title
@@ -100,13 +105,16 @@ def test_sigterm_with_a_press_outside_a_dialog_held_ends_the_editor(xwpe):
 
 # @scenario SC-hold-reentry-02
 @pytest.mark.parametrize("xwpe", [HOLD_ENV], indirect=True)
-def test_a_press_on_a_dialogs_bottom_border_held_uses_no_cpu(xwpe):
+def test_sigterm_with_a_press_on_a_dialogs_bottom_border_held_ends_the_editor(xwpe):
     """The box's lower border is outside the box for a click: a press there
-    with the button down leaves the editor asleep."""
+    with the button down leaves the editor serving its loop, so SIGTERM ends
+    it.  (The CPU is no witness here: a spinning editor blocks on the full
+    state-dump pipe these rows turn on and reads as idle.)"""
     _open_editor_options(xwpe)
-    used = _cpu_with_the_button_down(xwpe, DIALOG_BOTTOM_BORDER)
-    assert used < CPU_BOUND, \
-        "the editor used %.0f%% of a core with a press on the border held" % (used * 100)
+    with _hold_at(xwpe, DIALOG_BOTTOM_BORDER):
+        time.sleep(SETTLE_S)
+        status = _the_editor_ends_by_sigterm(xwpe)
+    assert status == -signal.SIGTERM, "the editor ended with status %r" % status
 
 
 # @scenario SC-hold-reentry-03
@@ -149,3 +157,41 @@ def test_a_press_on_another_menu_title_switches_menus_after_the_release(xwpe):
         "the menus switched under the held button"
     assert changed_pixels(before, after) > MENU_SWITCHED_PIXELS, \
         "the Edit dropdown did not come after the release"
+
+
+def _the_owner_holds(xwpe, what):
+    """Wait until the editor says in its trace that the hold named @what is
+    entered: the click waits for the release in the owner's loop."""
+    owner_api.wait_for(lambda: what in _trace_text(xwpe),
+                       "the click %r to be held by the owner" % what, HELD_WAIT_S)
+
+
+# @scenario SC-hold-reentry-07
+@pytest.mark.parametrize("xwpe", [HOLD_ENV], indirect=True)
+def test_a_press_on_the_file_managers_menu_bar_row_is_held_until_the_release(xwpe):
+    """The click on the menu bar row of the file manager acts after the
+    release: while the button is down the owner holds it (its trace line is
+    there) and nothing has been answered yet."""
+    _open_file_manager(xwpe)
+    with _hold_at(xwpe, MENU_BAR_ROW):
+        _the_owner_holds(xwpe, MENU_BAR_HOLD)
+
+
+# @scenario SC-hold-reentry-08
+@pytest.mark.parametrize("xwpe", [HOLD_ENV], indirect=True)
+def test_a_press_outside_a_dialog_is_held_until_the_release(xwpe):
+    """A click outside the Editor-Options box is swallowed with its release:
+    while the button is down the owner holds it."""
+    _open_editor_options(xwpe)
+    with _hold_at(xwpe, OUTSIDE_DIALOG):
+        _the_owner_holds(xwpe, DIALOG_HOLD)
+
+
+# @scenario SC-hold-reentry-09
+@pytest.mark.parametrize("xwpe", [HOLD_ENV], indirect=True)
+def test_a_press_on_the_menu_bar_over_a_list_window_is_held_until_the_release(xwpe):
+    """The Windows chooser is a list window (e_data_ein_mouse): a click on
+    the menu bar row acts after the release, so the owner holds it."""
+    xwpe.menu("w", "l")
+    with _hold_at(xwpe, MENU_BAR_ROW):
+        _the_owner_holds(xwpe, MENU_BAR_HOLD)
