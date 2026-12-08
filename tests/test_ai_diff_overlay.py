@@ -8,10 +8,9 @@ path runs with no model/network.
 """
 import os
 import re
-import time
 import subprocess
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen
 
 ORIG = "#include <stdio.h>\n\nint main(void)\n{\n    return 0;\n}\n"
 NEW = "#include <stdio.h>\n\nint main(void)\n{\n    return 42;\n}\n"
@@ -42,12 +41,7 @@ def _gutter_cell(s, glyph, keyword):
 def _open_overlay(s):
     s.key(ALT.AI); s.key("e"); s._drain(0.5)
     s.key("bump the return value"); s.key("\r", delay=0.8)
-    end = time.time() + 15
-    while time.time() < end:
-        s._drain(0.5)
-        if "Proposed change" in "\n".join(s.display()):
-            return True
-    return False
+    return wait_screen(s, "Proposed change", 15)
 
 
 def test_diff_overlay_shows_context_and_colors(tmp_path):
@@ -80,14 +74,9 @@ def test_diff_overlay_appears_near_the_change(tmp_path):
     with WpeSession(str(tmp_path), orig, env_extra=env, filename="t.c") as s:
         s.key(ALT.AI); s.key("e"); s._drain(0.5)
         s.key("bump v10"); s.key("\r", delay=0.8)
-        end = time.time() + 15
-        box_row = -1
-        while time.time() < end:
-            s._drain(0.5)
-            disp = s.display()
-            box_row = next((y for y, ln in enumerate(disp) if "Proposed change" in ln), -1)
-            if box_row >= 0:
-                break
+        assert wait_screen(s, "Proposed change", 15), "diff overlay did not appear"
+        disp = s.display()
+        box_row = next((y for y, ln in enumerate(disp) if "Proposed change" in ln), -1)
         assert box_row >= 0, "diff overlay did not appear"
         # The box sits next to the line it changes: one row below the hunk's
         # first line when there is room, one row above it otherwise (here the
