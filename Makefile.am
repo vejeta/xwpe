@@ -2058,6 +2058,7 @@ EXTRA_DIST = \
   tests/test_ai_contain_d185_box.py \
   tests/test_ai_contain_d185_box_callers.py \
   tests/test_ai_changeset_nocopy.py \
+  tests/test_ai_changeset_door.py \
   tests/test_ai_changeset_record.py \
   tests/test_read_owner.c \
   tests/test_read_waits.py \

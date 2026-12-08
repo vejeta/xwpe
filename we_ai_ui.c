@@ -15729,7 +15729,7 @@ static void ai_agent_report_outside(FENSTER *f, const char *path)
 
 /* The pane line for a checkpoint, at launch and before a write that needs one. */
 #define AI_AGENT_CHECKPOINT_LINE \
-  "[agent] checkpoint taken - changes are reviewable/revertible at the end"
+  "[agent] checkpoint taken - changes are listed at the end; r restores what it holds a copy of"
 /* The pane line when the checkpoint was refused: the cost, under the cause. */
 #define AI_AGENT_NO_CHECKPOINT_LINE \
   "[AI] no checkpoint: this run cannot be reverted from the review"
@@ -16027,7 +16027,6 @@ static char *ai_agent_commit_write(ai_async_op *op, const char *tool, const char
  else allow = ai_agent_decide_write(op, where, path, content, &look, window);
  if (!allow) return ai_agent_deny(f, tool, path);
  if (looked != 0) return ai_agent_report_write_unlooked(f, path, look_err);
- wpe_ai_checkpoint_keep_before(f, real);
  put = ai_agent_write_asking(f, path, real, content, &look, boxed,
                              refused && e_ai_policy == WPE_AI_POLICY_ASK, &o);
  if (put == AI_WRITE_DECLINED) return ai_agent_deny(f, tool, path);

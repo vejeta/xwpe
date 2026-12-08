@@ -594,9 +594,8 @@ static char   ck_leaf[WS_LEAF_MAX];
 static char **ck_mode_paths; static int ck_mode_n, ck_mode_cap;
 static char **ck_baks;       static int ck_baks_n,  ck_baks_cap;
 
-/** What a checkpoint's folder holds: the before images with the modes recorded
-    for them (a snapshot), or only the modes (a git checkpoint, whose before
-    image is in git). */
+/** The two names a checkpoint's folder gets: a snapshot's, made at the checkpoint, and a git
+    checkpoint's, made at its first before image or recorded mode.  Both hold the same things. */
 enum { WS_CK_IMAGES, WS_CK_MODES_ONLY };
 
 /**
@@ -1731,22 +1730,31 @@ static void ws_say_changed_since_start(FENSTER *f, const char *path)
  wpe_ai_pane_error(f, line);
 }
 
+/** When a before image is asked for: by the checkpoint as it is taken, or by the door at a write. */
+enum { WS_IMAGE_AT_CHECKPOINT, WS_IMAGE_AT_WRITE };
+
 /**
  * ws_take_before_image - Keep one file as it is, for a revert to put back.
  * @f: any window of the editor; @path: the file; @told: set once the pane
  * has said that a copy could not be written; @then: the look the checkpoint
- * took of the file when the run began, or NULL at the checkpoint itself.
+ * took of the file when the run began, or NULL when it took none; @when:
+ * WS_IMAGE_AT_CHECKPOINT or WS_IMAGE_AT_WRITE; @taken: receives the look the
+ * copy was read under (NULL when the caller does not need it).
  * Return: WS_IMAGE_SAVED, WS_IMAGE_UNREADABLE (it is left out and said, and
- * the record keeps why), WS_IMAGE_NOT_SAVED (the state folder refused it) or
- * WS_IMAGE_CHANGED (@then is not the file now: said, nothing is kept).
+ * at the checkpoint the record keeps why), WS_IMAGE_NOT_SAVED (the state
+ * folder refused it) or WS_IMAGE_CHANGED (@then is not the file now: said,
+ * nothing is kept).
  *
  * What the user gets: a file the checkpoint holds a copy of is put back as it
  * was, the very file; a file it could not read is named, and the record
  * knows it is a place nobody read or a name that was not there.  A copy taken
  * later is kept only of the file the checkpoint saw, so a revert never puts
- * back text that something else wrote during the run.
+ * back text that something else wrote during the run.  A copy that fails at a
+ * write says nothing about the checkpoint's own look: the door declares the
+ * write instead, and a name that was not there is not said at all.
  */
-static int ws_take_before_image(FENSTER *f, const char *path, int *told, const WpeSeen *then)
+static int ws_take_before_image(FENSTER *f, const char *path, int *told, const WpeSeen *then,
+                                int when, WpeSeen *taken)
 {
  size_t tlen = 0;
  WpeReadOutcome ro;
@@ -1756,7 +1764,7 @@ static int ws_take_before_image(FENSTER *f, const char *path, int *told, const W
  int err;
  if (!text) {
   ws_say_left_out(f, path, &ro);
-  wpe_ckrec_then_asked(ck_rec, path, &ro);
+  if (when == WS_IMAGE_AT_CHECKPOINT) wpe_ckrec_then_asked(ck_rec, path, &ro);
   return WS_IMAGE_UNREADABLE;
  }
  if (then && wpe_seen_judge_untouched(then, &ro.seen) != WPE_SEEN_SAME) {
@@ -1768,6 +1776,7 @@ static int ws_take_before_image(FENSTER *f, const char *path, int *told, const W
   errno = ENAMETOOLONG;
  else if (ws_write_state_bytes(ck_leaf, dst, text, tlen, &wo) == 0) {
   wpe_ckrec_then_image(ck_rec, path, ck_n, &ro.seen);
+  if (taken) *taken = ro.seen;
   ck_n++;
   free(text);
   return WS_IMAGE_SAVED;
@@ -1802,7 +1811,7 @@ static int ws_checkpoint_snapshot(FENSTER *f, char **scope, int nscope)
  have_dir = ws_state_folder_make(f, ck_leaf, ck_snapdir, sizeof ck_snapdir) == 0;
  if (!have_dir) failed = nscope;
  for (i = 0; have_dir && i < nscope; i++) {
-  int how = ws_take_before_image(f, scope[i], &told, NULL);
+  int how = ws_take_before_image(f, scope[i], &told, NULL, WS_IMAGE_AT_CHECKPOINT, NULL);
   if (how != WS_IMAGE_UNREADABLE) readable++;
   if (how == WS_IMAGE_NOT_SAVED) failed++;
  }
@@ -1820,29 +1829,124 @@ static int ws_checkpoint_snapshot(FENSTER *f, char **scope, int nscope)
 }
 
 /**
- * wpe_ai_checkpoint_keep_before - Keep a copy of a file the snapshot has none of, before the agent writes it.
- * @f: any window of the editor; @path: the file the agent is about to write (the place its look resolved).
+ * ws_image_store_ready - Make the folder a checkpoint keeps its before images and modes in.
+ * @f: any window of the editor.
+ * Return: 0 when the folder is there (ck_snapdir names it), -1 when it could not be made (said in the pane).
  *
- * What the user gets: without git the checkpoint copies only the files open in
- * windows.  An existing file the agent then overwrites that is not open would
- * be neither listed in the review nor restored by r.  Called once the write is
- * approved and before the bytes go down, this copies the file as it is, with
- * the same limits as every other before image: a file that cannot be copied
- * (too large, not a plain file, the state folder full) is named in the pane as
- * left out of the checkpoint, never skipped silently.  Only a file the
- * checkpoint saw when the run began is copied, and only while it is still that
- * file: a file the run created stays new (a revert removes it) and a file
- * something else already rewrote is named as changed since the run began.
- * With git, or with no checkpoint, nothing is done.
- * The copy is read before the write replaces the file, so it is the old text.
+ * A snapshot checkpoint has its folder from the start; a git checkpoint makes it at the first
+ * before image or recorded mode it must keep.  One folder in either mode, so a file git does not
+ * track is copied and restored exactly as a snapshot's files are.
  */
-void wpe_ai_checkpoint_keep_before(FENSTER *f, const char *path)
+static int ws_image_store_ready(FENSTER *f)
 {
+ if (ck_leaf[0] && ck_snapdir[0]) return 0;      /* ck_leaf is cleared with the checkpoint, so a stale ck_snapdir is never trusted */
+ if (!ck_leaf[0]) ws_checkpoint_sub(ck_leaf, sizeof ck_leaf, WS_CK_MODES_ONLY);
+ return ws_state_folder_make(f, ck_leaf, ck_snapdir, sizeof ck_snapdir);
+}
+
+/** What the door knows of a file when it is about to be written, or was just written. */
+typedef struct {
+ WpeCkThen then;   /* what the checkpoint knows of the path */
+ WpeSeen   seen;   /* LISTED: the look the checkpoint took */
+ WpeCkWhy  why;    /* UNREAD: why nobody looked */
+ WpeSeen   now;    /* the file as it is now; not known when it is not there */
+} WsDoorFacts;
+
+/**
+ * ws_door_facts - Look at a path once and ask the record what the checkpoint knows of it.
+ * @real: the file; @x: receives the facts.
+ *
+ * What the user gets: the copy is decided by what the checkpoint saw, the same facts the review
+ * uses to call a file new, so the two never disagree about a file the run moved and then wrote.
+ */
+static void ws_door_facts(const char *real, WsDoorFacts *x)
+{
+ memset(x, 0, sizeof *x);
+ if (wpe_seen_look_name(real, 0, &x->now) != 0) memset(&x->now, 0, sizeof x->now);
+ x->then = wpe_ckrec_then_of(ck_rec, real, wpe_seen_known(&x->now) ? &x->now : NULL, &x->seen, &x->why);
+}
+
+/**
+ * ws_door_copy - Copy the file about to be written, or declare that it has no copy.
+ * @f: any window of the editor; @real: the file; @x: what ws_door_facts found.
+ * Return: WPE_AI_COVER_HELD when a copy is kept now, WPE_AI_COVER_NO_COPY when it is not.
+ *
+ * What the user gets: an existing file the checkpoint did not copy is copied just before the
+ * assistant's first write to it, in a git checkpoint too, so the review shows its diff and `r`
+ * puts it back.  A file the checkpoint saw is copied only while it is still that file; a file it
+ * never looked at is copied as it stands and the review says the copy is from the first write.
+ * A file that cannot be copied is said in the pane (too large, not a plain file) and the review
+ * lists it as changed, no copy; a name that is not there yet has nothing to copy and says nothing.
+ * The copy is read before the write replaces the file, so it holds the old text.
+ */
+static WpeAiCover ws_door_copy(FENSTER *f, const char *real, const WsDoorFacts *x)
+{
+ const WpeSeen *checkpoint_look = x->then == WPE_CK_THEN_LISTED ? &x->seen : NULL;
+ WpeSeen taken;
  int told = 0;
- WpeSeen then;
- if (ck_mode != WS_CK_SNAPSHOT || !ck_rec) return;
- if (!wpe_ckrec_then_listed(ck_rec, path, &then)) return;
- (void)ws_take_before_image(f, path, &told, &then);
+ memset(&taken, 0, sizeof taken);
+ if (!wpe_seen_known(&x->now) || ws_image_store_ready(f) != 0) {
+  wpe_ckrec_declare(ck_rec, real, &x->now);
+  return WPE_AI_COVER_NO_COPY;
+ }
+ if (ws_take_before_image(f, real, &told, checkpoint_look, WS_IMAGE_AT_WRITE, &taken) != WS_IMAGE_SAVED) {
+  wpe_ckrec_declare(ck_rec, real, &x->now);
+  return WPE_AI_COVER_NO_COPY;
+ }
+ if (x->then == WPE_CK_THEN_UNREAD) wpe_ckrec_then_image_late(ck_rec, real, ck_n - 1, &taken, x->why);
+ return WPE_AI_COVER_HELD;
+}
+
+/**
+ * wpe_ai_checkpoint_before_write - The door: copy a file before the assistant writes it.
+ * @f: any window of the editor; @real: the file about to be written, the place its look resolved;
+ * @who: the writer (a trace word).
+ * Return: what the checkpoint does for the file (WPE_AI_COVER_*).
+ *
+ * What the user gets: an existing file the assistant is about to overwrite has its old text kept
+ * whatever kind of checkpoint the run has, so the review lists it with its diff and `r` restores
+ * it; a file the run made stays new; a file that cannot be copied is named in the pane once and
+ * listed as changed with no copy.  It never writes the file and never asks the mode of the
+ * checkpoint: the record decides.  Called by the write owner just before the bytes go down.
+ */
+WpeAiCover wpe_ai_checkpoint_before_write(FENSTER *f, const char *real, WpeAiWriter who)
+{
+ WsDoorFacts x;
+ WpeAiCover cover;
+ if (!ck_mode || !ck_rec) return WPE_AI_COVER_NONE;
+ ws_door_facts(real, &x);
+ switch (x.then) {
+ case WPE_CK_THEN_HELD:   return WPE_AI_COVER_HELD;
+ case WPE_CK_THEN_ABSENT: return WPE_AI_COVER_ELSEWHERE;
+ case WPE_CK_THEN_LISTED:
+ case WPE_CK_THEN_UNREAD: break;
+ }
+ if (wpe_ckrec_declared(ck_rec, real)) return WPE_AI_COVER_NO_COPY;
+ cover = ws_door_copy(f, real, &x);
+ wpe_ai_trace("checkpoint door %s cover=%d writer=%d", real, (int)cover, (int)who);
+ return cover;
+}
+
+/**
+ * wpe_ai_checkpoint_wrote - A write the editor learned of after it happened.
+ * @f: any window of the editor; @path: the file written; @who: the writer (a trace word).
+ *
+ * What the user gets: a file written by someone the editor could not copy it before (a hosted
+ * engine's own edit) is said in the pane once, and the review lists it as changed with no copy,
+ * where it used to be silent.  A file the checkpoint holds a copy of, or that git holds, needs
+ * nothing.  Copies nothing: the bytes are already new.
+ */
+void wpe_ai_checkpoint_wrote(FENSTER *f, const char *path, WpeAiWriter who)
+{
+ WsDoorFacts x;
+ char line[WPE_AI_REFUSAL_LINE_MAX];
+ if (!ck_mode || !ck_rec) return;
+ ws_door_facts(path, &x);
+ if (x.then == WPE_CK_THEN_HELD || x.then == WPE_CK_THEN_ABSENT) return;
+ if (wpe_ckrec_declared(ck_rec, path)) return;
+ wpe_ckrec_declare(ck_rec, path, NULL);
+ if (wpe_ckrec_wrote_sentence(line, sizeof line, path) > 0) wpe_ai_pane_error(f, line);
+ wpe_ai_trace("checkpoint wrote %s writer=%d", path, (int)who);
 }
 
 /* The checkpoint is one family the user waits for: its gits share one box, one Esc and one limit
@@ -1982,22 +2086,6 @@ static int ws_mode_of_file(const char *real, mode_t *mode)
 }
 
 /**
- * ws_modes_folder_ready - Make the folder a checkpoint keeps its recorded modes in.
- * @f: any window of the editor.
- * Return: 0 when the folder is there, -1 when it could not be made (said in the pane).
- *
- * A snapshot checkpoint has its folder from the start; a git checkpoint keeps
- * its before image in git and gets this folder at the first write it must
- * remember the permissions of.
- */
-static int ws_modes_folder_ready(FENSTER *f)
-{
- char dir[WPE_PATH_SIZE];
- if (!ck_leaf[0]) ws_checkpoint_sub(ck_leaf, sizeof ck_leaf, WS_CK_MODES_ONLY);
- return ws_state_folder_make(f, ck_leaf, dir, sizeof dir);
-}
-
-/**
  * ws_mode_record - Remember a file's permission bits before the assistant's first write to it.
  * @f: any window of the editor; @real: the file the write will change, resolved.
  *
@@ -2014,7 +2102,7 @@ static void ws_mode_record(FENSTER *f, const char *real)
  WpeWriteOutcome wo;
  mode_t mode;
  if (!ck_mode || ws_list_has(ck_mode_paths, ck_mode_n, real)) return;
- if (ws_mode_of_file(real, &mode) != 0 || ws_modes_folder_ready(f) != 0) return;
+ if (ws_mode_of_file(real, &mode) != 0 || ws_image_store_ready(f) != 0) return;
  snprintf(leaf, sizeof leaf, "m%d.mode", ck_mode_n);
  snprintf(text, sizeof text, "%o\n", (unsigned)mode);
  if (ws_write_state_file(ck_leaf, leaf, text, &wo) != 0) {
@@ -2126,8 +2214,9 @@ WpeAiWindowFile wpe_ai_window_file_state(FENSTER *f, const char *real, const Wpe
  * changed.  When a window is open on the file its identity is passed, so a
  * file that is not the one the window read is refused as a Save refuses it.
  * Before the run's first write to a file its permission bits are recorded for
- * the revert, and the .bak is noted, so the review never lists it and the
- * revert never removes it.
+ * the revert, the file is copied when the checkpoint holds no copy of it (the
+ * door, wpe_ai_checkpoint_before_write: git's checkpoint too), and the .bak is
+ * noted, so the review never lists it and the revert never removes it.
  *
  * When the window's file was replaced on disk by another plain file of the
  * user's own, the first pass (@asked NULL) writes nothing and sets
@@ -2146,6 +2235,7 @@ int wpe_ai_write_judged_file(FENSTER *f, const char *real, const char *text,
  FENSTER *w = ws_window_of_file(f, real, x);
  int rc;
  ws_mode_record(f, real);
+ wpe_ai_checkpoint_before_write(f, real, WPE_AI_WRITER_TOOL);
  if (w)
   rc = wpe_write_save_text_ask(real, text, &w->file_id, WPE_WRITE_NOFOLLOW, asked, x, o);
  else
@@ -2541,16 +2631,19 @@ static void ws_rows_of_held_file(ws_change **c, int *n, int *cap, const WpeCkVer
 }
 
 /**
- * ws_collect_snapshot - The review's rows for a snapshot checkpoint.
+ * ws_rows_of_record - Turn what the record says about every path into rows, in either mode.
+ * @c/@n/@cap: the changeset being built.
  *
- * Looks at the workspace the way the checkpoint did, and turns what the record
- * says about each path into rows.
+ * What the user gets: a file the checkpoint holds a copy of is a diff, whether the checkpoint is
+ * a snapshot or git's (an untracked or ignored file the assistant wrote has its copy too); a file
+ * the run made, moved or removed, and a file changed with no copy, is a row with its own words
+ * and never a file the user already had; a file is the run's only when the record proves it.
+ * One loop for both modes: nothing here asks which kind of checkpoint it is.
  */
-static void ws_collect_snapshot(ws_change **c, int *n, int *cap)
+static void ws_rows_of_record(ws_change **c, int *n, int *cap)
 {
  const WpeCkVerdict *v;
  int nv, i;
- ws_record_side(WPE_CK_NOW);
  nv = wpe_ckrec_judge_all(ck_rec, &v);
  for (i = 0; i < nv; i++) {
   if (v[i].kind == WPE_CK_STAYED && v[i].image != WPE_CK_NO_IMAGE) ws_rows_of_held_file(c, n, cap, &v[i]);
@@ -2559,20 +2652,15 @@ static void ws_collect_snapshot(ws_change **c, int *n, int *cap)
 }
 
 /**
- * ws_collect_git_new_files - Add the rows for what the run made, moved or removed among the untracked files.
- * @c/@n/@cap: the changeset being built.
+ * ws_collect_snapshot - The review's rows for a snapshot checkpoint.
  *
- * What the user gets: a file is the run's only when the record proves it:
- * the notes or build output the user already had lying in the workspace, and
- * a file of theirs that the run renamed, are never called new, even when the
- * run's edit to .gitignore uncovers them.
+ * Looks at the workspace the way the checkpoint did, and turns what the record
+ * says about each path into rows.
  */
-static void ws_collect_git_new_files(ws_change **c, int *n, int *cap)
+static void ws_collect_snapshot(ws_change **c, int *n, int *cap)
 {
- const WpeCkVerdict *v;
- int nv, i;
- nv = wpe_ckrec_judge_all(ck_rec, &v);
- for (i = 0; i < nv; i++) ws_rows_of_verdict(c, n, cap, &v[i]);
+ ws_record_side(WPE_CK_NOW);
+ ws_rows_of_record(c, n, cap);
 }
 
 static void ws_hash_review_guard(void);
@@ -2596,7 +2684,7 @@ static int ws_collect_changes(ws_change **c, int *n)
  if (ck_mode == WS_CK_GIT) {
   ws_record_side_git();
   ws_collect_git_edits(c, n, &cap);
-  ws_collect_git_new_files(c, n, &cap);
+  ws_rows_of_record(c, n, &cap);
   ws_hash_rows_add(c, n, &cap);
  } else if (ck_mode == WS_CK_SNAPSHOT) ws_collect_snapshot(c, n, &cap);
  return *n;
@@ -4202,6 +4290,21 @@ static int ws_revert_snapshot(FENSTER *f, const char *path, int take_away)
  return ws_restore_snapshot(f, path);
 }
 
+/**
+ * ws_revert_image - Put back the checkpoint's own copy of a file, whatever kind of checkpoint it is.
+ * @f: any window of the editor; @path: the file.
+ * Return: 0 when the file is back, -1 when it kept the change.
+ *
+ * What the user gets: an untracked or ignored file of theirs, or a file outside the workspace,
+ * that the assistant overwrote after the checkpoint copied it, comes back as it was in a git
+ * checkpoint as in a snapshot; git is asked only for the files it tracks.
+ */
+static int ws_revert_image(FENSTER *f, const char *path)
+{
+ if (ws_revert_root_refused(f, "restore", path) != 0) return -1;
+ return ws_restore_snapshot(f, path);
+}
+
 /** What a revert answers for a file that the record says r leaves where the run put it. */
 #define WS_REVERT_KEPT 1
 
@@ -4222,10 +4325,11 @@ static int ws_revert_snapshot(FENSTER *f, const char *path, int take_away)
  */
 static int ws_revert_path(FENSTER *f, const char *path, WpeCkVerdictKind kind)
 {
- int rc = 0, take_away = kind == WPE_CK_CREATED;
+ int rc = 0, take_away = kind == WPE_CK_CREATED, image;
  if (ws_is_run_backup(path)) return 0;       /* the price of a write, not the run's work */
  if (wpe_ckrec_kind_is_kept(kind)) return WS_REVERT_KEPT;
- if (ck_mode == WS_CK_GIT) rc = ws_revert_git(f, path, take_away);
+ if (!take_away && wpe_ckrec_may_restore(ck_rec, path, &image)) rc = ws_revert_image(f, path);
+ else if (ck_mode == WS_CK_GIT) rc = ws_revert_git(f, path, take_away);
  else if (ck_mode == WS_CK_SNAPSHOT) rc = ws_revert_snapshot(f, path, take_away);
  if (rc != 0) return rc;
  if (!take_away) ws_reload_window(f, path);
@@ -4368,7 +4472,8 @@ typedef struct {
  const WsIdent *id;         /* what the review recorded, NULL for a file the hooks made */
  int            gone;       /* the path is removed */
  int            added;      /* a file git may refuse as ignored (not a tracked edit) */
- int            left_out;   /* ignored by the user's .gitignore: not in the commit */
+ int            left_out;   /* not in the commit: ignored by the user's .gitignore, or untracked before the run */
+ int            before_run; /* left_out because the file existed, untracked or ignored, before the run */
 } WsStageEntry;
 
 /** The stage: a held room and the paths the commit holds (made in the section "the stage" below). */
@@ -7381,6 +7486,23 @@ static void ws_stage_drop(WsStage *s)
 }
 
 /**
+ * ws_row_is_of_a_file_before_the_run - Is this row about a file git did not track before the run?
+ * @path: the row's file; @kind: the record's verdict for it.
+ *
+ * What the user gets: `c` commits what git tracked before the run and what the run made, never a
+ * file of the user's that was untracked or ignored and that the run edited: those are the user's
+ * to add.  The record knows them by what it holds: a copy of the file, or a verdict that the file
+ * existed and was written or replaced (listed then, same or another object now).
+ */
+static int ws_row_is_of_a_file_before_the_run(const char *path, WpeCkVerdictKind kind)
+{
+ int image;
+
+ if (kind == WPE_CK_REPLACED || kind == WPE_CK_CHANGED_NO_COPY) return 1;
+ return wpe_ckrec_may_restore(ck_rec, path, &image);
+}
+
+/**
  * ws_stage_rows - Make an entry of each file the review listed, once each.
  * @s: the stage; @c/@n: the rows.
  * Return: the WS_STAGE_* reason a row cannot be committed, or WS_STAGE_OK.
@@ -7401,7 +7523,9 @@ static WsStageWhy ws_stage_rows(WsStage *s, const ws_change *c, int n, char *bad
   e = ws_stage_entry_add(s, rel, c[i].path, id);
   if (!e) return WS_STAGE_FAILED;
   e->gone = id->what == WS_ID_GONE;
-  e->added = c[i].kind != WPE_CK_STAYED && !e->gone;
+  e->before_run = !e->gone && ws_row_is_of_a_file_before_the_run(c[i].path, c[i].kind);
+  e->left_out = e->before_run;
+  e->added = c[i].kind != WPE_CK_STAYED && !e->gone && !e->left_out;
  }
  return WS_STAGE_OK;
 }
@@ -7653,19 +7777,33 @@ static WsStageWhy ws_stage_make(WsStage *s, const WsCommitWhere *w, const ws_cha
 }
 
 /**
- * ws_stage_say_left_out - Say each row the commit leaves out because the user's .gitignore ignores it.
+ * ws_stage_say_left_out_one - Say why one row is not in the commit.
+ * @f: any window of the editor; @e: the entry that was left out.
+ */
+static void ws_stage_say_left_out_one(FENSTER *f, const WsStageEntry *e)
+{
+ char line[WPE_AI_REFUSAL_LINE_MAX];
+
+ if (e->before_run)
+  WPE_FMT_SHOWN(line, "[AI] left out of the commit: %s was untracked or ignored by git before the run.", e->rel);
+ else
+  WPE_FMT_SHOWN(line, "[AI] left out of the commit: %s is ignored by your .gitignore.", e->rel);
+ e_d_p_message(line, f, 0);
+}
+
+/**
+ * ws_stage_say_left_out - Say each row the commit leaves out, and why.
  * @f: any window of the editor; @s: the stage.
+ *
+ * What the user gets: a row that is not in the commit is never silent: a build product the user's
+ * .gitignore ignores, or a file of theirs that git did not track before the run, is named.
  */
 static void ws_stage_say_left_out(FENSTER *f, const WsStage *s)
 {
- char line[WPE_AI_REFUSAL_LINE_MAX];
  int i;
 
- for (i = 0; i < s->n; i++) {
-  if (!s->e[i].left_out) continue;
-  WPE_FMT_SHOWN(line, "[AI] left out of the commit: %s is ignored by your .gitignore.", s->e[i].rel);
-  e_d_p_message(line, f, 0);
- }
+ for (i = 0; i < s->n; i++)
+  if (s->e[i].left_out) ws_stage_say_left_out_one(f, &s->e[i]);
 }
 
 /** Which of the stage's paths a list holds. */
@@ -9104,7 +9242,7 @@ static const char *ws_hash_row_text(WpeRunHashJudgement how)
 static WpeCkVerdictKind ws_hash_row_kind(WpeRunHashJudgement how)
 {
  if (how == WPE_RUNHASH_GONE) return WPE_CK_REMOVED_NO_COPY;
- if (how == WPE_RUNHASH_CHANGED) return WPE_CK_REPLACED;
+ if (how == WPE_RUNHASH_CHANGED) return WPE_CK_CHANGED_NO_COPY;
  return WPE_CK_MAYBE_COPY;
 }
 
@@ -9114,14 +9252,17 @@ static WpeCkVerdictKind ws_hash_row_kind(WpeRunHashJudgement how)
  *
  * What the user gets: a hook helper or a build file that git ignores is still
  * listed when the run wrote it, with the words "ignored by git" and no copy to
- * put back; `r` leaves it, and says so.
+ * put back; `r` leaves it, and says so.  A file the checkpoint holds a copy of
+ * (the assistant's own write copied it first) is listed once, as its diff, and
+ * `r` puts it back: one meaning, one row.
  */
 static void ws_hash_rows_add(ws_change **c, int *n, int *cap)
 {
- int i;
+ int i, image;
 
  for (i = 0; i < ck_hash_rows_n; i++) {
   const char *text = ws_hash_row_text(ck_hash_rows[i].how);
+  if (wpe_ckrec_may_restore(ck_rec, ck_hash_rows[i].path, &image)) continue;
   if (text) ws_add_change(c, n, cap, ck_hash_rows[i].path, 1, text, ws_hash_row_kind(ck_hash_rows[i].how));
  }
 }
@@ -9334,6 +9475,32 @@ static void ws_say_ignored_made(FENSTER *f, const ws_change *c, int n)
  }
  free(line);
  free(made);
+}
+
+/**
+ * ws_say_quiet_changed - Name the files git ignores that the run changed and the review does not list.
+ * @f: any window of the editor; @c/@n: the review's rows.
+ *
+ * What the user gets: a log, a cache or a local setting that git ignores and a command rewrote in
+ * place is named in one sentence, so a review with no rows is never read as "nothing changed".  A
+ * file that already has a row (the digest of ignored files lists it, or the assistant's own write
+ * copied it) is not named twice.
+ */
+static void ws_say_quiet_changed(FENSTER *f, const ws_change *c, int n)
+{
+ const char **names;
+ char line[WPE_CK_SENTENCE_MAX];
+ int i, total, left = 0;
+
+ total = wpe_ckrec_quiet_changed(ck_rec, &names);
+ if (total <= 0) return;
+ for (i = 0; i < total; i++)
+  if (!ws_row_has_path(c, n, names[i])) names[left++] = ws_path_under_root(names[i], ck_dir);
+ if (left > 0 && wpe_ckrec_quiet_sentence(line, sizeof line, names, left) > 0) {
+  ws_say_whole(f, line);
+  wpe_ai_trace("changeset quiet changed=%d", left);
+ }
+ free(names);
 }
 
 /**
@@ -9697,6 +9864,7 @@ static int ws_review_build_and_show(FENSTER *f, ws_change **c, int *n, int *unse
  if (*n == 0) {
   ws_review_empty(f, *unseen);
   ws_say_ignored_made(f, *c, 0);
+  ws_say_quiet_changed(f, *c, 0);
   return 0;
  }
  ws_sort_marked_first(*c, marks, *n);
@@ -9706,6 +9874,7 @@ static int ws_review_build_and_show(FENSTER *f, ws_change **c, int *n, int *unse
  free(marks);
  ws_say_unseen(f, *unseen);
  ws_say_ignored_made(f, *c, *n);
+ ws_say_quiet_changed(f, *c, *n);
  wpe_ai_trace("changeset n=%d unknown=%d", *n, *unseen);
  ws_show_review_keys(f);
  return *n;

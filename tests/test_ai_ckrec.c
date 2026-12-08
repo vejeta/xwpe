@@ -2031,7 +2031,9 @@ static void row_declared_writes(void)
  if (wpe_ckrec_then_of(r, p, NULL, &look, &why) != WPE_CK_THEN_UNREAD || why != WPE_CK_WHY_NOT_LISTED)
   say_fail("declared", "a file outside every folder the checkpoint read is not unread");
  path_of(p, sizeof p, out, "dc_told");
+ expect_count("declared", "before the declaration", wpe_ckrec_declared(r, p), 0);
  wpe_ckrec_declare(r, p, NULL);
+ expect_count("declared", "after the declaration", wpe_ckrec_declared(r, p), 1);
  rewrite_in_place(out, "dc_told");
  look_of(out, "dc_look", &look);
  path_of(p, sizeof p, out, "dc_look");

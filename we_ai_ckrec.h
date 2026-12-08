@@ -131,8 +131,6 @@ void wpe_ckrec_walk(WpeCkRecord *r, WpeCkSide side, const char *folder);
 
 /* The checkpoint's before image of a file, read whole. */
 void wpe_ckrec_then_image(WpeCkRecord *r, const char *path, int image, const WpeSeen *seen);
-/* Did the checkpoint list the file without copying it?  Gives the look it took. */
-int  wpe_ckrec_then_listed(WpeCkRecord *r, const char *path, WpeSeen *seen);
 
 /** What the checkpoint knows of one path, for a write that is about to happen. */
 typedef enum {
@@ -152,6 +150,8 @@ WPE_CK_RESULT WpeCkThen wpe_ckrec_then_of(WpeCkRecord *r, const char *path, cons
    the editor was told after the write; a look that is not known (wpe_seen_known is 0) when the
    name was not there at that moment.  The first declaration of a path is the one kept. */
 void wpe_ckrec_declare(WpeCkRecord *r, const char *path, const WpeSeen *at_write);
+/* Has a write to this path been declared already?  The pane says a write has no copy once per file. */
+int  wpe_ckrec_declared(WpeCkRecord *r, const char *path);
 /* An image taken at the first write of a path the checkpoint never looked at.  @why is the cause
    of that, for the note the review says. */
 void wpe_ckrec_then_image_late(WpeCkRecord *r, const char *path, int image, const WpeSeen *seen,
