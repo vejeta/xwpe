@@ -444,7 +444,23 @@ model, which loads its weights and reads the whole prompt before it emits
 anything. Meanwhile the waiting line shows with the seconds elapsed (an agent
 or plan turn adds `out 1.2k tok  ctx 21k/32k`: the answer so far and how full
 the window was after the last turn, from the counts the server reports), the
-editor takes keys and Esc cancels. A server that lets the deadline pass ends the
+editor takes keys and Esc cancels. While the first byte is awaited the line adds
+`model reading the prompt (~31k tokens)` (an estimate from the request's size),
+with `usually 40s` once an earlier turn measured how fast the model reads a
+prompt. After 15 s of silence before the first byte, or 10 s inside an answer
+(`XWPE_AI_STALL_NOTICE`, whole seconds, sets both; `1m` is ignored), a wrapped
+row names the silence (`no answer for 48s`, `stream stopped for 12s`), what the
+server reports, the usual time, when `AIAnswerTimeout` would end the request,
+and the keys `Alt-G W` and Esc. For Ollama the server's list of loaded models
+is asked on the editor's loop, once at the notice and every 15 s while it
+stands: the model loaded and its GPU share (`m loaded, 100% GPU`, or `48% GPU:
+slow`), `loading the model`, or `another model is loaded`. A server that
+refuses the question ends the request at once with `no answer from host:port:
+nothing is listening there any more` (`agent end reason=transport`); a question
+that times out, an error status or an unreadable answer says `connection open,
+server silent` and ends nothing. The claude CLI says `the claude CLI is working
+(process alive)`. The notice ends nothing by itself. A server that lets the
+deadline pass ends the
 request with `no answer from host:port within N s (AIAnswerTimeout)`, naming the
 key that sets the wait. The model
 list (Alt-M) has its own 5 s deadline; the picker opens at once and says
@@ -1246,6 +1262,7 @@ fixed setup:
 | `XWPE_AI_HOST_ENV` | names the hosted command of your own keeps (`AIHostEnv`, comma separated) |
 | `XWPE_AI_CONTAIN_FSIZE` | the file-size limit of an assistant command, in bytes (K, M or G allowed); default 8 GiB, 0 for none |
 | `XWPE_AI_TIMEOUT` | seconds a request waits for the server's first byte: connect, TLS handshake and that byte (`AIAnswerTimeout`, default 600). Once the answer streams, `XWPE_AI_STALL_LIMIT` is the only bound |
+| `XWPE_AI_STALL_NOTICE` | whole seconds of silence before a long wait is explained in a notice row (default: 15 before the first byte, 10 inside an answer; a value that is not all digits keeps the default). Only the notice depends on it; nothing ends |
 | `XWPE_AI_STALL_LIMIT` | whole seconds a reply that has begun may go without a byte before the request ends, naming `AIStallLimit` (`AIStallLimit`, default 0 = never; HTTP backends only) |
 | `XWPE_AI_PROJECT_INSTRUCTIONS` | where the project instructions file is folded in: `agent` (default), `all` or `off` (`AIProjectInstructions`) |
 | `XWPE_AI_PROJECT_INSTRUCTIONS_MAX` | bytes of the project instructions file the prompt carries (`AIProjectInstructionsMax`, default 4095, at most 65536) |

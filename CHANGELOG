@@ -246,6 +246,20 @@ Bugs fixed in 1.6.x:
   open, such as the note that keys typed before the question were ignored, now
   waits and is drawn when the box closes, so it no longer paints over the box
   you are reading.
+* A long wait for a model now says what it is waiting for.  While the first
+  byte of an answer is awaited the waiting line adds "model reading the prompt
+  (~31k tokens)" (the size is an estimate), and "usually 40s" once an earlier
+  turn has measured how fast the model reads a prompt.  After 15 s of silence
+  before the first byte, or 10 s inside an answer (XWPE_AI_STALL_NOTICE sets
+  both, in whole seconds), a wrapped row says "no answer for 48s" or "stream
+  stopped for 12s" and what the server reports: for Ollama, asked on the
+  editor's loop from its list of loaded models, the model loaded and how much
+  of it is on the GPU, still loading, or another model holding the server.  A
+  server that refuses the question ends the request at once as a transport
+  error naming host:port; a question that only timed out says nothing and
+  ends nothing.  The claude CLI at work says "the claude CLI is working
+  (process alive)".  Nothing ends because a wait is long: the notice names
+  Esc, and AIAnswerTimeout still ends a request that never gets a first byte.
 * A reply the output limit cut is no longer taken for a whole one.  When the
   server says it stopped at the limit, the assistant does not write the half
   file or run the half tool call: an agent or plan run asks the turn again

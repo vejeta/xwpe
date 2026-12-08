@@ -211,7 +211,7 @@ static int ai_http_resolve(wpe_http_conn *c, char *errbuf, size_t errsz)
 static void ai_http_unreachable(const wpe_http_conn *c, char *errbuf, size_t errsz)
 {
  if (errbuf && errsz)
-  snprintf(errbuf, errsz, "cannot connect to %s:%d (%s)",
+  snprintf(errbuf, errsz, WPE_HTTP_UNREACHABLE_HEAD " %s:%d (%s)",
            c->host, c->port, strerror(c->last_errno));
 }
 

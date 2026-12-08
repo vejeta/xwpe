@@ -13,6 +13,7 @@
 #include <stddef.h>   /* size_t */
 #include "we_path.h"  /* WPE_PATH_SIZE: the room a quoted path is sized from */
 #include "we_ai_http.h"
+#include "we_ai_live.h"      /* the phases and verdicts of a wait */
 #include "we_ai_session.h"   /* wpe_ai_turn_role, wpe_ai_session_id_valid */
 #include "we_write.h" /* WpeWriteExpect, WpeWriteOutcome: what an assistant write is held to */
 
@@ -103,6 +104,9 @@ extern int e_ai_stall_limit;
 /* A value that is not all digits, or is above WPE_AI_STALL_MAX, keeps the
  * default. */
 int   wpe_ai_stall_limit_from_text(const char *text);
+/* AIStallNotice: the seconds of silence before the editor tells the user,
+ * 0 = the built-in 15 s before the first byte and 10 s inside an answer. */
+int   wpe_ai_stall_notice_seconds(void);
 /* The model listing's own deadline (connect, handshake and the whole reply). */
 #define WPE_AI_LIST_DEADLINE_MS   5000
 /* The reachability check before a request: a TCP connect only, no TLS. */
@@ -172,6 +176,8 @@ typedef struct {
  int  have;                 /* the server gave a figure at all                */
  long in, out, cached;
  long eval_ns;              /* the time the server spent producing the answer */
+ long prompt_ns;            /* the time it spent reading the prompt (0 = not said) */
+ long load_ns;              /* the time it spent loading the model (0 = not said)  */
  char reason[24];
 } wpe_ai_usage;
 
@@ -543,6 +549,35 @@ int   wpe_ai_stream_stalled(const wpe_ai_stream *st);
 const char *wpe_ai_stream_transport_error(wpe_ai_stream *st);
 /* The editor cannot watch the stream's fd: the next pump fails with @why. */
 void  wpe_ai_stream_abandon(wpe_ai_stream *st, const char *why);
+
+/* What a wait says about itself (we_ai_live.c words it).  The phase
+ * (WPE_AI_LIVE_PHASE_*) and the silence in milliseconds at @now
+ * (wpe_http_now_ms()): from the end of the send until the first byte, then
+ * from the last byte.  Read by the one function of we_ai_ui.c that drives
+ * the notice, and nowhere else. */
+int   wpe_ai_stream_phase(const wpe_ai_stream *st);
+long  wpe_ai_stream_silence_ms(const wpe_ai_stream *st, long now);
+/* The model the request named, the bytes of the request, the stream's own
+ * number (a later stream never has an earlier one's), whether it is the test
+ * backend, whether its command-line child still runs, and host:port. */
+const char *wpe_ai_stream_model(const wpe_ai_stream *st);
+long  wpe_ai_stream_request_bytes(const wpe_ai_stream *st);
+long  wpe_ai_stream_id(const wpe_ai_stream *st);
+int   wpe_ai_stream_is_test(const wpe_ai_stream *st);
+int   wpe_ai_stream_child_alive(const wpe_ai_stream *st);
+void  wpe_ai_stream_peer(const wpe_ai_stream *st, char *buf, size_t n);
+
+/* One ask of the server what it is doing (Ollama's list of loaded models),
+ * answered from the editor's loop: done is called once with the verdict
+ * unless the probe is cancelled first, and the probe is freed after it.
+ * NULL with *now set when it failed at once.  Only an Ollama backend can be
+ * asked (wpe_ai_live_can_probe). */
+typedef struct wpe_ai_live_probe wpe_ai_live_probe;
+typedef void (*wpe_ai_live_probe_fn)(const wpe_ai_live_verdict *v, void *ud);
+int   wpe_ai_live_can_probe(void);
+wpe_ai_live_probe *wpe_ai_live_probe_start(const char *model, wpe_ai_live_probe_fn done,
+                                           void *ud, wpe_ai_live_verdict *now);
+void  wpe_ai_live_probe_cancel(wpe_ai_live_probe *p);
 
 /* Drain what is readable now (non-blocking).  For every new assistant text
  * delta, calls cb(delta, ud).  Sets *done=1 when the reply is complete.

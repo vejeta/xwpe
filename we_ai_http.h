@@ -52,6 +52,11 @@ enum { WPE_HTTP_SEND_FAILED = -1, WPE_HTTP_SEND_PENDING = 0, WPE_HTTP_SEND_DONE 
  * is given up: the server has stopped reading it. */
 #define WPE_HTTP_SEND_STALL_MS 10000
 
+/* How the reason of a connect that no address of the endpoint took begins:
+ * "cannot connect to host:port (Connection refused)".  The asker of the
+ * server's state reads a connect that failed at once by this head. */
+#define WPE_HTTP_UNREACHABLE_HEAD "cannot connect to"
+
 /* Parse "http://host[:port][/...]" or "https://..." into host/port and the
  * leading path (usually "").  Returns 0 on success, -1 on a malformed URL.
  * *is_https is set to 1 for an https URL. */
