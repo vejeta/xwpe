@@ -7,10 +7,9 @@ and shows compact progress ("[plan] 1/3 done  ok: ...") in the pane, which stays
 visible during the run.
 """
 import os
-import time
 import subprocess
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_trace
 
 
 def _ai_build():
@@ -35,12 +34,8 @@ def test_agent_plan_and_step_done(tmp_path):
                     env_extra=env, filename="t.c") as s:
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("do a multi step change"); s.key("\r", delay=0.8)
-        end = time.time() + 15
-        while time.time() < end:
-            s._drain(0.5)
-            t = (tmp_path / "a.trace").read_text() if (tmp_path / "a.trace").exists() else ""
-            if "agent done" in t:
-                break
+        assert wait_trace(s, str(tmp_path / "a.trace"), "agent done", 15), \
+            "the agent never finished the plan"
         disp = "\n".join(s.display())
     assert "[plan]" in disp, "the plan note was not shown in the pane:\n" + disp
     # the finished step shows live progress in the pane

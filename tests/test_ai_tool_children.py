@@ -41,6 +41,8 @@ TOOL_TIMEOUT_S = 2
 CHILD_GRACE_S = 2              # the children's owner: SIGTERM, then SIGKILL after this
 FROZEN_LIMIT_S = 1.5           # longer than this without the menu reads as a frozen editor
 MENU_ROW = "Ask (chat)"        # a row of the Alt-G menu
+MENU_WAIT_S = 12               # seconds the menu has to appear, idle machine
+MENU_LOOK_S = 0.1              # how often the wait looks: the menu's time is measured
 TIMEOUT_RESULT = "TOOL ERROR: timed out after %d s" % TOOL_TIMEOUT_S
 # The trace line of the pane's "timed out" report: the pane itself is halved
 # by the end-of-run review and wraps the line, the trace does not.
@@ -138,12 +140,14 @@ def _seconds_until_menu(s):
     s._drain(0.1)
     t0 = time.time()
     os.write(s.master_fd, ALT.AI.encode())
-    end = t0 + 12 * WAIT_SCALE
-    while time.time() < end:
-        s._drain(0.1)
-        if MENU_ROW in "\n".join(s.display(drain=0)):
-            return time.time() - t0
-    return 12 * WAIT_SCALE
+    def menu_is_shown():
+        return MENU_ROW in "\n".join(s.display(drain=0))
+
+    shown = wait_until(s, menu_is_shown, MENU_WAIT_S,
+                       what="the Alt-G menu", turn_s=MENU_LOOK_S)
+    if shown:
+        return time.time() - t0
+    return MENU_WAIT_S * WAIT_SCALE
 
 
 def _seed_xwperc(tmp_path, lines):

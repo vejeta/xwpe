@@ -100,16 +100,13 @@ tests/test_ai_model_fallback.py WS=1
 tests/test_ai_pane_first_row.py WD=1
 tests/test_ai_pane_scroll_lock.py WD=3
 tests/test_ai_pending_lock.py WD=1
-tests/test_ai_plan.py WS=2
-tests/test_ai_plan_checklist.py WS=1
 tests/test_ai_project_memory.py WS=11
 tests/test_ai_prompt_popup_contracts.py WD=1
 tests/test_ai_queue.py WD=2
-tests/test_ai_read_scope.py WS=8
-tests/test_ai_runtime.py WD=6 WS=24
+tests/test_ai_read_scope.py WS=6
+tests/test_ai_runtime.py WD=6 WS=17
 tests/test_ai_slash.py WS=1
-tests/test_ai_tls.py WS=2
-tests/test_ai_tool_children.py WD=1 WS=9
+tests/test_ai_tool_children.py WD=1 WS=8
 tests/test_ai_tool_feedback.py WS=1
 tests/test_ai_tool_line.py WD=1 WF=1
 tests/test_algol68.py WS=1
@@ -300,17 +297,8 @@ tests/live_ai.py WT=1
 tests/test_ai_chat_investigate_live.py WT=1
 tests/test_ai_claudecli_live.py WT=2
 tests/test_ai_host_nudge.py WT=1
-tests/test_ai_plan.py WT=1
-tests/test_ai_plan_checklist.py WT=1
-tests/test_ai_queue.py WT=2
-tests/test_ai_read_scope.py WT=4
-tests/test_ai_runtime.py WT=4
+tests/test_ai_read_scope.py WT=3
 tests/test_ai_scroll.py WT=1
-tests/test_ai_tls.py WT=1
-tests/test_ai_tool_children.py WT=1
-tests/test_ai_tool_tty.py WT=1
-tests/test_ai_web_fetch.py WT=1
-tests/test_ai_web_search.py WT=1
 tests/test_autosave_copy.py WT=2
 tests/test_buffer_owner.py WT=2
 tests/test_child_signals.py WT=2
@@ -417,16 +405,7 @@ tests/test_ai_agent_screen_oracle.py WL=7
 tests/test_ai_chat_investigate_live.py WL=1
 tests/test_ai_chat_turn_contracts.py WL=1
 tests/test_ai_claudecli_live.py WL=2
-tests/test_ai_plan.py WL=1
-tests/test_ai_plan_checklist.py WL=1
-tests/test_ai_queue.py WL=2
-tests/test_ai_read_scope.py WL=4
-tests/test_ai_runtime.py WL=4
-tests/test_ai_tls.py WL=1
-tests/test_ai_tool_children.py WL=1
-tests/test_ai_tool_tty.py WL=1
-tests/test_ai_web_fetch.py WL=1
-tests/test_ai_web_search.py WL=1
+tests/test_ai_read_scope.py WL=3
 tests/test_autosave_copy.py WL=2
 tests/test_block.py WL=1
 tests/test_block_asan.py WL=1
