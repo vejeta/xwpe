@@ -117,6 +117,15 @@ if ! "$PY" tests/host_tools.py --facts > "$OUT/shard-$SHARD-host-facts.txt" 2>&1
     echo "host facts: the owner could not be asked" >> "$OUT/shard-$SHARD-host-facts.txt"
 fi
 
+# Evidence for the overlay start, once per run (shard 0, and only where the
+# workflow asks with XWPE_OVERLAY_EVIDENCE=1): at which depth bubblewrap
+# refuses the editor's overlay mount.  It prints its table into the job log,
+# keeps a copy in the artifact, and never stops the shard.
+if [ "$SHARD" = 0 ] && [ "${XWPE_OVERLAY_EVIDENCE:-}" = 1 ]; then
+  "$PY" tests/harness/evidence_overlay_depth.py --out "$OUT/shard-$SHARD-overlay-evidence.txt" \
+    || echo "overlay evidence: the script failed"
+fi
+
 START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 rc=0
 "$PY" tests/harness/job_cut.py --after "$CUT" --grace 120 \

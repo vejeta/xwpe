@@ -378,6 +378,9 @@ jobs:
         # running again.
         continue-on-error: true
         timeout-minutes: ${{ matrix.step_min }}
+        env:
+          # Shard 0 also prints the overlay-depth table into this log.
+          XWPE_OVERLAY_EVIDENCE: "1"
         run: sh tests/ci-shard.sh ${{ matrix.shard }}
 
       - name: Upload the shard's junit, status and trace
