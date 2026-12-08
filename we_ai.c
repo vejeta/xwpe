@@ -41,6 +41,7 @@
 #include "we_contain.h"  /* ... started only through its profile */
 #include "we_fdloop.h"   /* the mock's delay is a timer on the editor's loop */
 #include "we_startplan.h"
+#include "we_ai_budget.h"
 
 static char *ai_strdup(const char *s);            /* defined below; used early */
 static char *ai_read_first_line(const char *path); /* defined below; used early */
@@ -2099,6 +2100,17 @@ int wpe_ai_window_tokens(void)
  return ai_window_of(NULL);
 }
 
+int wpe_ai_window_of_model(const char *model)
+{
+ return ai_window_of(model);
+}
+
+int wpe_ai_window_measured(const char *model)
+{
+ const struct ai_profile_entry *known = ai_profile_find(model);
+ return known && known->window > 0;
+}
+
 int wpe_ai_window_known(void)
 {
  if (e_ai_backend == WPE_AI_OLLAMA)
@@ -3207,8 +3219,13 @@ static void ai_profile_got(const wpe_http_got *got, void *ud)
 
 wpe_ai_profile_get *wpe_ai_profile_start(wpe_ai_profile_fn done, void *ud)
 {
+ return wpe_ai_profile_start_for(e_ai_model, done, ud);
+}
+
+wpe_ai_profile_get *wpe_ai_profile_start_for(const char *named, wpe_ai_profile_fn done, void *ud)
+{
  struct wpe_ai_profile_get *p;
- const char *model = e_ai_model ? e_ai_model : "";
+ const char *model = named ? named : "";
  char *hdrs[AI_LIST_HEADERS_MAX + 1], *body, err[AI_LISTING_WHY_MAX], path[600];
  struct json_object *b;
  int i, nh;
@@ -4125,6 +4142,118 @@ static int ai_mock_count_tool_results(const wpe_ai_req *req)
  return n;
 }
 
+/* FNV-1a, to tell whether the messages a task composed at launch reached the
+   model unchanged from one turn to the next. */
+#define AI_MOCK_FNV_BASIS 2166136261u
+#define AI_MOCK_FNV_PRIME 16777619u
+
+/**
+ * ai_mock_is_in_run_message - Is this message one the run added, not the launch?
+ * @m: the message.
+ * Return: 1 for the model's own reply, a tool's result or the folded ledger.
+ */
+static int ai_mock_is_in_run_message(const wpe_ai_msg *m)
+{
+ if (m->role && !strcmp(m->role, "assistant"))
+  return 1;
+ if (!m->content)
+  return 0;
+ if (!strncmp(m->content, WPE_AI_TOOL_RESULT_HEAD, sizeof WPE_AI_TOOL_RESULT_HEAD - 1))
+  return 1;
+ return !strncmp(m->content, WPE_AI_LEDGER_HEAD, sizeof WPE_AI_LEDGER_HEAD - 1);
+}
+
+/* How much of a question or of the ledger the test backend's trace holds. */
+#define AI_MOCK_QUESTION_HEAD 60
+
+/**
+ * ai_mock_trace_question - Record the start of the newest question in the request.
+ * @req: the request.
+ *
+ * `mock question=<head>`: the newest user message that is not a tool's
+ * result or the ledger, so a test sees that a long investigation still
+ * carries what it is answering.
+ */
+static void ai_mock_trace_question(const wpe_ai_req *req)
+{
+ char head[AI_MOCK_QUESTION_HEAD + 8], *line;
+ int i;
+ for (i = req->nmsgs - 1; i >= 0; i--) {
+  if (!req->msgs[i].role || strcmp(req->msgs[i].role, "user") ||
+      !req->msgs[i].content || ai_mock_is_in_run_message(&req->msgs[i]))
+   continue;
+  (void)WPE_FMT_SHOWN(head, "%.*s", AI_MOCK_QUESTION_HEAD, req->msgs[i].content);
+  line = ai_trace_one_line(head);
+  if (line)
+   wpe_ai_trace("mock question=%s", line);
+  free(line);
+  return;
+ }
+ wpe_ai_trace("mock question=none");
+}
+
+/**
+ * ai_mock_trace_ledger - Record the folded-history ledger the request carries.
+ * @req: the request.  `mock ledger=<text>` on one line, nothing without a ledger.
+ */
+static void ai_mock_trace_ledger(const wpe_ai_req *req)
+{
+ char *line;
+ int i;
+ for (i = 0; i < req->nmsgs; i++) {
+  if (!req->msgs[i].content ||
+      strncmp(req->msgs[i].content, WPE_AI_LEDGER_HEAD, sizeof WPE_AI_LEDGER_HEAD - 1))
+   continue;
+  line = ai_trace_one_line(req->msgs[i].content);
+  if (line)
+   wpe_ai_trace("mock ledger=%s", line);
+  free(line);
+  return;
+ }
+}
+
+/**
+ * ai_mock_first_run_role - The role of the first message after the launch messages and the ledger.
+ * @req: the request; @anchors: how many launch messages it opens with.
+ *
+ * A folded conversation must go on with a reply of the model, never with a
+ * result whose call was folded away.
+ * Return: the role, "none" when the request holds nothing after them.
+ */
+static const char *ai_mock_first_run_role(const wpe_ai_req *req, int anchors)
+{
+ int at = anchors;
+ if (at < req->nmsgs && req->msgs[at].content &&
+     !strncmp(req->msgs[at].content, WPE_AI_LEDGER_HEAD, sizeof WPE_AI_LEDGER_HEAD - 1))
+  at++;
+ if (at >= req->nmsgs || !req->msgs[at].role)
+  return "none";
+ return req->msgs[at].role;
+}
+
+/**
+ * ai_mock_trace_body - Record how big the request is and what it opens with.
+ * @req: the request.
+ *
+ * `mock body bytes= msgs= anchors= anchor_hash=`: a test reads that every
+ * request stayed under the window budget, and that the messages composed at
+ * launch (everything before the first reply, result or ledger) were the same
+ * bytes in every turn.
+ */
+static void ai_mock_trace_body(const wpe_ai_req *req)
+{
+ unsigned h = AI_MOCK_FNV_BASIS;
+ const char *p;
+ int i, anchors = 0;
+ for (i = 0; i < req->nmsgs && !ai_mock_is_in_run_message(&req->msgs[i]); i++, anchors++)
+  for (p = req->msgs[i].content ? req->msgs[i].content : ""; *p; p++)
+   h = (h ^ (unsigned char)*p) * AI_MOCK_FNV_PRIME;
+ wpe_ai_trace("mock body bytes=%zu msgs=%d anchors=%d anchor_hash=%08x first_run_role=%s",
+              ai_req_bytes(req), req->nmsgs, anchors, h, ai_mock_first_run_role(req, anchors));
+ ai_mock_trace_question(req);
+ ai_mock_trace_ledger(req);
+}
+
 /**
  * ai_mock_trace_request - Record what the deterministic backend was asked.
  * @req: the request.
@@ -4141,6 +4270,7 @@ static void ai_mock_trace_request(const wpe_ai_req *req)
  if (!req || !req->msgs)
   return;
  wpe_ai_trace("mock history tool-results=%d", ai_mock_count_tool_results(req));
+ ai_mock_trace_body(req);
  wpe_ai_trace("mock options num_ctx=%d num_predict=%d temperature=%s keep_alive=%s",
               ai_window_of(req->model), ai_req_num_predict(req),
               ai_req_temperature(req), ai_keep_alive_text());
@@ -4792,11 +4922,13 @@ int wpe_ai_usage_is_cut(const wpe_ai_usage *u)
 int wpe_ai_output_room_after_cut(int current)
 {
  int room = current > 0 ? current : e_ai_max_output;
- if (room >= WPE_AI_OUTPUT_MAX)
+ int most = WPE_AI_OUTPUT_MAX, next;
+ if (wpe_ai_window_known() && wpe_ai_window_tokens() - WPE_AI_CTX_SAFETY < most)
+  most = wpe_ai_window_tokens() - WPE_AI_CTX_SAFETY;   /* never more than the window holds */
+ if (room >= most)
   return 0;
- if (room > WPE_AI_OUTPUT_MAX / 2)
-  return WPE_AI_OUTPUT_MAX;
- return room * 2;
+ next = room > most / 2 ? most : room * 2;
+ return next;
 }
 
 /**

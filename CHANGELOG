@@ -20,6 +20,19 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A long assistant task no longer makes a local model forget how it began.
+  When the model's window is known, an agent or plan run weighs its
+  conversation before every turn and, at 80 percent of what the window leaves
+  after the answer room, folds the oldest steps into one short record (what
+  each step asked, how big its answer was, the files written, the checklist),
+  keeping the task's own messages and the newest steps as they were.  A task
+  whose own messages do not fit the window moves to the AIModelFallback model
+  when that one has a larger window, and otherwise stops before sending
+  anything, with a line that names the way out.  The fallback model is used
+  only when the server itself reported its window.  A server that answers that
+  the prompt is too long gets the task folded to half and asked again once.
+  The chat's investigation takes the same room and keeps the question you
+  asked.
 * The assistant's own git commands no longer freeze the editor silently while
   you wait for them.  The checkpoint, the review's reading of the changes, a
   revert, the steps of a commit and the check of what a command left now wait

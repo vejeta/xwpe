@@ -9890,6 +9890,57 @@ void wpe_ai_session_window(size_t budget, wpe_ai_history_window *w)
  w->count = sess.n - i;
  w->over_budget = i;
  w->dropped = sess.dropped;
+ w->pin = -1;
+}
+
+/**
+ * ws_latest_question - The newest stored message the user typed as a question.
+ * @result_head: how a tool's result opens; those are the user role too, but
+ * they are answers to the model, not questions.
+ * Return: its index, -1 when there is none.
+ */
+static int ws_latest_question(const char *result_head)
+{
+ size_t head = strlen(result_head);
+ int i;
+ for (i = sess.n - 1; i >= 0; i--)
+  if (sess.role[i] == WPE_AI_TURN_USER && strncmp(sess.content[i], result_head, head) != 0)
+   return i;
+ return -1;
+}
+
+/**
+ * wpe_ai_session_window_pinned - The window of a turn that keeps its question.
+ * @budget, @w: as wpe_ai_session_window; @result_head: how a tool's result opens.
+ *
+ * What the user gets: an investigation of many tool results, each as large
+ * as the budget allows, still carries the question it is answering.  When
+ * the newest messages fill the budget and the question is older than them,
+ * the question is pinned (w->pin) and the newest ones take what it leaves.
+ */
+void wpe_ai_session_window_pinned(size_t budget, const char *result_head,
+                                  wpe_ai_history_window *w)
+{
+ int q = ws_latest_question(result_head);
+ size_t len;
+ wpe_ai_session_window(budget, w);
+ if (q < 0 || q >= w->start)
+  return;
+ len = strlen(sess.content[q]);
+ wpe_ai_session_window(len < budget ? budget - len : 0, w);
+ if (q < w->start) {
+  w->pin = q;
+  w->over_budget = w->start - 1;       /* the pinned question is sent */
+ }
+}
+
+int wpe_ai_session_message_at(int index, wpe_ai_msg *m)
+{
+ if (index < 0 || index >= sess.n)
+  return 0;
+ m->role = wpe_ai_turn_role_name(sess.role[index]);
+ m->content = sess.content[index];
+ return 1;
 }
 
 /**

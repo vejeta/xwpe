@@ -154,6 +154,11 @@ int   wpe_ai_tokens_from_text(const char *text, int fallback);
  * once wpe_ai_profile_start answered) and AIContextTokens, or the default.
  * Every mode sends this same value, so the server never reloads the model. */
 int   wpe_ai_window_tokens(void);
+/* The same for a named model (a fallback), NULL meaning the configured one. */
+int   wpe_ai_window_of_model(const char *model);
+/* 1 when the server itself told @model's window (a profile was read), else 0:
+ * only such a window is trusted to move a task to another model. */
+int   wpe_ai_window_measured(const char *model);
 /* True when a header should name the window: Ollama always, any other
  * backend only when the user set AIContextTokens. */
 int   wpe_ai_window_known(void);
@@ -187,6 +192,8 @@ typedef struct wpe_ai_profile_get wpe_ai_profile_get;
  * Another backend, or a model already asked about, calls done at once and
  * returns NULL.  Return: the pending ask, or NULL. */
 wpe_ai_profile_get *wpe_ai_profile_start(wpe_ai_profile_fn done, void *ud);
+/* The same for the model @named (the fallback's window, read at launch). */
+wpe_ai_profile_get *wpe_ai_profile_start_for(const char *named, wpe_ai_profile_fn done, void *ud);
 void  wpe_ai_profile_cancel(wpe_ai_profile_get *p);
 /* After a reply: is the model held partly on the CPU?  Reads GET /api/ps once
  * per model; done(size, size_vram, ud) is called once, from the loop, only
@@ -843,8 +850,16 @@ typedef struct {
  int count;        /* stored messages sent (the newest `count`)           */
  int over_budget;  /* stored messages left out by the budget              */
  int dropped;      /* messages the store dropped in this session          */
+ int pin;          /* a question older than the window that is sent with it,
+                      else -1                                             */
 } wpe_ai_history_window;
 void  wpe_ai_session_window(size_t budget, wpe_ai_history_window *w);
+/* The same, keeping the newest question the user typed (not a tool result,
+   which opens with @result_head) when the budget would leave it out. */
+void  wpe_ai_session_window_pinned(size_t budget, const char *result_head,
+                                   wpe_ai_history_window *w);
+/* Message @index of the store, 0 when there is none. */
+int   wpe_ai_session_message_at(int index, wpe_ai_msg *m);
 /* Messages the store dropped, oldest first, since the session was last
    cleared or loaded. */
 int   wpe_ai_session_dropped(void);

@@ -24,6 +24,7 @@
 #include "we_ai_wait.h"
 #include "we_startcmd.h"
 #include "we_ai_step.h"
+#include "we_ai_budget.h"
 #include "we_ai_toolcall.h"
 #include "we_ai_toolread.h"
 #include "we_contain.h"
@@ -129,7 +130,7 @@ enum ai_reply_kind {
    marker itself belongs to we_ai_toolcall.c. */
 #define AI_TOOL_STATUS_MAX 640
 /* The session-log line a tool's output is fed back under. */
-#define AI_TOOL_RESULT_HEAD "TOOL RESULT:\n"
+#define AI_TOOL_RESULT_HEAD WPE_AI_TOOL_RESULT_HEAD
 /* First sizes of the reply buffers; each doubles when it fills. */
 #define AI_FULL_FIRST    512
 #define AI_PENDING_FIRST 256
@@ -4834,10 +4835,12 @@ static enum ai_tool_step ai_chat_tool_result(ai_chat_session *s, const char *rep
  return step;
 }
 
-/* The bytes of stored conversation a turn sends (message contents summed),
-   and the same in the unit the pane line names. */
+/* The bytes of stored conversation a turn sends (message contents summed)
+   when the model's window is not known, and the unit the pane line names.
+   With a known window the budget is computed from it (ai_history_budget). */
 #define AI_HISTORY_BUDGET     65536
-#define AI_HISTORY_BUDGET_KIB (AI_HISTORY_BUDGET / 1024)
+#define AI_BYTES_PER_KIB      1024
+static size_t ai_budget_bytes_for(int room, const char *model);
 /* How much of each sent message the trace shows, so a log reads which
    messages a turn carried without holding them whole. */
 #define AI_HISTORY_TRACE_HEAD 40
@@ -4864,19 +4867,21 @@ static const char *ai_history_noun(int n)
  * session, or both with their counts, so the user knows whether starting a
  * new session or a shorter question would bring them back.
  */
-static void ai_history_cut_line(const wpe_ai_history_window *w, char *line, size_t sz)
+static void ai_history_cut_line(const wpe_ai_history_window *w, size_t budget,
+                                char *line, size_t sz)
 {
  int n = w->over_budget + w->dropped;
+ int kib = (int)(budget / AI_BYTES_PER_KIB);
  if (w->dropped == 0)
   snprintf(line, sz, "[AI] %d earlier %s not sent (history over %d KiB)",
-           n, ai_history_noun(n), AI_HISTORY_BUDGET_KIB);
+           n, ai_history_noun(n), kib);
  else if (w->over_budget == 0)
   snprintf(line, sz, "[AI] %d earlier %s not sent (older than the saved session)",
            n, ai_history_noun(n));
  else
   snprintf(line, sz, "[AI] %d earlier %s not sent (%d: history over %d KiB, "
            "%d: older than the saved session)", n, ai_history_noun(n),
-           w->over_budget, AI_HISTORY_BUDGET_KIB, w->dropped);
+           w->over_budget, kib, w->dropped);
 }
 
 /**
@@ -4889,7 +4894,7 @@ static void ai_history_cut_line(const wpe_ai_history_window *w, char *line, size
  * backend resumes its own session and keeps its own history, so it gets no
  * such line.
  */
-static void ai_say_history_cut(FENSTER *f, const wpe_ai_history_window *w)
+static void ai_say_history_cut(FENSTER *f, const wpe_ai_history_window *w, size_t budget)
 {
  char line[AI_CHAT_NOTE_MAX];
  wpe_ai_trace("ai history window sent=%d over=%d dropped=%d",
@@ -4900,7 +4905,7 @@ static void ai_say_history_cut(FENSTER *f, const wpe_ai_history_window *w)
   g_ai_history_cut_said[0] = '\0';
   return;
  }
- ai_history_cut_line(w, line, sizeof line);
+ ai_history_cut_line(w, budget, line, sizeof line);
  if (!strcmp(line, g_ai_history_cut_said))
   return;
  snprintf(g_ai_history_cut_said, sizeof g_ai_history_cut_said, "%s", line);
@@ -4930,26 +4935,53 @@ static void ai_trace_history_heads(const wpe_ai_msg *msgs, int n)
 }
 
 /**
+ * ai_history_budget - The bytes of stored conversation a turn may carry.
+ * @share: the part of the window's input room the history may take, 1 for
+ * all of it, N for one Nth; @fixed: bytes the turn carries besides history
+ * (the chat's system prompt).
+ *
+ * What the user gets: with a model whose window is known, a long chat or an
+ * investigation of many results is cut to what the window holds, newest
+ * first, instead of being sent whole to a model that would silently forget
+ * its start.  Without a known window the fixed 64 KiB stays.
+ * Return: bytes (0 when nothing is left: only the newest message is sent).
+ */
+static size_t ai_history_budget(int share, size_t fixed)
+{
+ size_t all = ai_budget_bytes_for(e_ai_max_output, NULL);
+ if (!wpe_ai_window_known())
+  return AI_HISTORY_BUDGET;
+ all = all / 100 * WPE_AI_FOLD_PERCENT / (size_t)share;
+ return all > fixed ? all - fixed : 0;
+}
+
+/**
  * ai_history_take - The stored messages a turn sends, said in the pane when cut.
  * @f: the pane's window; @lead: free slots wanted before the history;
- * @n: set to the number of history messages.
+ * @n: set to the number of history messages; @budget: the bytes it may carry.
  *
  * The one place both the chat and the agent read the conversation from, so
  * the two send the same window and tell the user the same thing about it.
+ * The newest question the user typed is always sent with it, so an
+ * investigation of many tool results still carries what it answers.
  * Return: a malloc'd array of @lead + *@n messages with the history from
  * index @lead on (the caller fills the first @lead and frees the array),
  * NULL out of memory.
  */
-static wpe_ai_msg *ai_history_take(FENSTER *f, int lead, int *n)
+static wpe_ai_msg *ai_history_take(FENSTER *f, int lead, int *n, size_t budget)
 {
  wpe_ai_history_window w;
  wpe_ai_msg *msgs;
- wpe_ai_session_window(AI_HISTORY_BUDGET, &w);
- msgs = malloc((size_t)(lead + w.count + 1) * sizeof *msgs);
+ int pinned;
+ wpe_ai_session_window_pinned(budget, AI_TOOL_RESULT_HEAD, &w);
+ pinned = w.pin >= 0 ? 1 : 0;
+ msgs = malloc((size_t)(lead + pinned + w.count + 1) * sizeof *msgs);
  if (!msgs)
   return NULL;
- *n = wpe_ai_session_messages(msgs + lead, w.count);
- ai_say_history_cut(f, &w);
+ if (pinned)
+  (void)wpe_ai_session_message_at(w.pin, msgs + lead);
+ *n = pinned + wpe_ai_session_messages(msgs + lead + pinned, w.count);
+ ai_say_history_cut(f, &w, budget);
  ai_trace_history_heads(msgs + lead, *n);
  return msgs;
 }
@@ -4966,7 +4998,7 @@ static void ai_chat_next_turn(ai_chat_session *s)
  int np = 0;
 
  sys = ai_build_system(f, ai_chat_home_window(f->ed));
- msgs = ai_history_take(f, 1, &np);
+ msgs = ai_history_take(f, 1, &np, ai_history_budget(1, sys ? strlen(sys) : 0));
  if (!msgs) {
   free(sys);
   ai_pane(f, "[AI error] out of memory", AI_ROLE_ERROR, 0);
@@ -9239,6 +9271,15 @@ struct ai_async_op {
                                AIMaxOutputTokens                                */
  int      cut_turn, cut_run; /* times the turn in flight, and the run, asked again
                                after a cut reply                                */
+ /* The in-run window budget (ai_budget_*): what was composed at launch is
+    never folded, and what folds away is kept as a ledger right after it. */
+ int      anchor_n;         /* messages composed at launch: never folded          */
+ int      ledger_at;        /* index of the ledger message, -1 before the first fold */
+ wpe_ai_ledger ledger;      /* the record of the folded exchanges                 */
+ int      folds;            /* folds made in this run                              */
+ int      exceeded;         /* answers in a row that said the prompt did not fit   */
+ char    *model;            /* the larger-window model the run moved to, or NULL
+                               for the configured one                            */
 };
 
 static ai_async_op *g_ai_op = NULL;
@@ -9445,6 +9486,7 @@ static void ai_op_capture_failure(ai_async_op *op)
 #define AI_END_CANCELLED  "cancelled"
 #define AI_END_CUT        "cut"
 #define AI_END_STALL      "stall"
+#define AI_END_WINDOW     "window"
 /* Room for the pane line that says a reply was cut. */
 #define AI_CUT_LINE_MAX   160
 
@@ -9509,16 +9551,17 @@ static void ai_op_note_turn(ai_async_op *op)
   op->tokens_in += in;
   op->tokens_out += out;
   op->ctx_last = in + out;
+  wpe_ai_cpt_learn(in, ai_ml_bytes(&op->ml));   /* the ratio of this model */
  }
  if (op->had_error)
   reason = "error";
  else if (u->reason[0])
   reason = u->reason;
  wpe_ai_trace("agent turn=%d tokens_in=%ld tokens_out=%ld ctx=%d est_before=%zu "
-              "reason=%s ms=%ld fold=0 cached=%ld",
+              "reason=%s ms=%ld fold=%d cached=%ld",
               op->turns, in, out, wpe_ai_window_tokens(),
               ai_ml_bytes(&op->ml) / WPE_AI_BYTES_PER_TOKEN, reason,
-              ai_now_ms() - op->turn_start_ms, u->cached);
+              ai_now_ms() - op->turn_start_ms, op->folds, u->cached);
 }
 
 /**
@@ -9564,6 +9607,26 @@ static const char *ai_op_backend_error_text(const ai_async_op *op, const char *n
  if (op->err_msg && op->err_msg[0]) return op->err_msg;
  if (op->acc && op->acc[0]) return op->acc;
  return none;
+}
+
+/**
+ * ai_op_said_context_exceeded - Did the server, not the model, say the prompt did not fit?
+ * @op: the task whose turn ended in an error.
+ *
+ * What the user gets: a model that happens to write "context window" in its
+ * own words is never taken for a server's answer, so a different failure
+ * is reported as the failure it is.  The server's own error message is read;
+ * for the claude CLI, whose error is its result text, the streamed text,
+ * which is then the CLI's diagnostic.
+ * Return: 1 when it says so, else 0.
+ */
+static int ai_op_said_context_exceeded(const ai_async_op *op)
+{
+ if (op->err_msg && op->err_msg[0])
+  return wpe_ai_context_exceeded_text(op->err_msg);
+ if (e_ai_backend == WPE_AI_CLAUDECLI)
+  return wpe_ai_context_exceeded_text(op->acc);
+ return 0;
 }
 
 /**
@@ -9630,6 +9693,8 @@ static void ai_op_free(ai_async_op *op)
 {
  if (op->free_ud && op->ud) op->free_ud(op->ud);
  ai_ml_free(&op->ml);
+ wpe_ai_ledger_free(&op->ledger);
+ free(op->model);
  free(op->acc);
  free(op->err_msg);
  free(op->sent_text);
@@ -9954,6 +10019,7 @@ typedef struct {
  wpe_ai_listing       *listing;    /* the model listing still out, or NULL        */
  wpe_ai_profile_get   *profile;    /* the model's window being read, or NULL      */
  int                   profile_inline;  /* the profile callback runs inside its start */
+ int                   profile_fallback; /* the profile being read is the fallback model's */
  ai_launch_fn          launch;     /* the task to start once it is settled        */
  char                 *goal;       /* its goal, as the user typed it              */
  const ai_ready_words *words;      /* how the task words a failure                */
@@ -10056,6 +10122,33 @@ static void ai_ready_label(ai_ready_wait *w, const char *doing)
   snprintf(w->label, sizeof w->label, "[AI] %s %.200s:%d", doing, host, port);
 }
 
+static void ai_ready_profiled(int window, const char *why, void *ud);
+
+/**
+ * ai_ready_fallback_step - Read the AIModelFallback model's window too, before the task starts.
+ * @op: the check's task.
+ *
+ * What the user gains: a task that outgrows the model's window may move to
+ * the fallback model only when the server itself said that model's window,
+ * so it never moves to a model with less room than assumed.
+ * Return: AI_READY_STEP_READY when nothing had to be asked, else _WAITS.
+ */
+static int ai_ready_fallback_step(ai_async_op *op)
+{
+ ai_ready_wait *w = op->ud;
+ const char *fb = e_ai_model_fallback;
+ w->profile_fallback = 1;
+ if (!fb || !*fb || (e_ai_model && !strcmp(fb, e_ai_model)))
+  return AI_READY_STEP_READY;
+ w->profile_inline = 1;
+ w->profile = wpe_ai_profile_start_for(fb, ai_ready_profiled, op);
+ w->profile_inline = 0;
+ if (!w->profile)
+  return AI_READY_STEP_READY;
+ ai_ready_label(w, "reading the fallback model's window from");
+ return AI_READY_STEP_WAITS;
+}
+
 /**
  * ai_ready_profiled - The server told the model's window (or could not).
  * @window: the model's context length, 0 when unknown; @why: the reason when
@@ -10074,6 +10167,8 @@ static void ai_ready_profiled(int window, const char *why, void *ud)
  if (w->profile_inline)
   return;
  w->profile = NULL;
+ if (!w->profile_fallback && ai_ready_fallback_step(op) == AI_READY_STEP_WAITS)
+  return;                           /* the fallback model's window is being read */
  ai_op_reply_complete(op, ai_ready_deliver);
 }
 
@@ -10090,11 +10185,12 @@ static void ai_ready_profiled(int window, const char *why, void *ud)
 static int ai_ready_profile_step(ai_async_op *op)
 {
  ai_ready_wait *w = op->ud;
+ w->profile_fallback = 0;
  w->profile_inline = 1;
  w->profile = wpe_ai_profile_start(ai_ready_profiled, op);
  w->profile_inline = 0;
  if (!w->profile)
-  return AI_READY_STEP_READY;
+  return ai_ready_fallback_step(op);    /* nothing to ask for the model; the fallback's turn */
  ai_ready_label(w, "reading the model's window from");
  return AI_READY_STEP_WAITS;
 }
@@ -10768,17 +10864,310 @@ static void ai_conv_after_process(ai_async_op *op, int r);
    (a web page): the task waits with nothing in flight but that page. */
 #define AI_PROCESS_WAITS 2
 
+/* ---- the window budget: fold the oldest steps, move up, or say no ----------
+ * A local model forgets the start of a prompt longer than its window without
+ * saying so.  Before every turn the conversation is measured against the
+ * window less the room for the answer; past WPE_AI_FOLD_PERCENT of it the
+ * oldest exchanges are folded into one ledger message, and a task whose
+ * launch messages alone do not fit is moved to the larger-window fallback
+ * model or refused. */
+
+/* Room for the pane lines of a fold and of a refusal. */
+#define AI_FOLD_LINE_MAX   200
+#define AI_REFUSE_LINE_MAX 480
+/* Tokens in a "k", as the pane reads window sizes. */
+#define AI_TOKENS_PER_K    1024
+
+static char *ai_plan_state_text(void);
+
+/**
+ * ai_ml_drop_range - Remove the messages [@from, @to) of a conversation.
+ * @m: the conversation.
+ */
+static void ai_ml_drop_range(struct ai_mlist *m, int from, int to)
+{
+ int i;
+ for (i = from; i < to; i++) { free(m->role[i]); free(m->content[i]); }
+ memmove(m->role + from, m->role + to, (size_t)(m->n - to) * sizeof *m->role);
+ memmove(m->content + from, m->content + to, (size_t)(m->n - to) * sizeof *m->content);
+ m->n -= to - from;
+}
+
+/**
+ * ai_ml_insert - Put a message at index @at, the later ones moving down.
+ * @m: the conversation; @role, @content: the message.
+ */
+static void ai_ml_insert(struct ai_mlist *m, int at, const char *role, const char *content)
+{
+ char *r, *c;
+ ai_ml_add(m, role, content);                    /* appended, then moved into place */
+ r = m->role[m->n - 1];
+ c = m->content[m->n - 1];
+ memmove(m->role + at + 1, m->role + at, (size_t)(m->n - 1 - at) * sizeof *m->role);
+ memmove(m->content + at + 1, m->content + at, (size_t)(m->n - 1 - at) * sizeof *m->content);
+ m->role[at] = r;
+ m->content[at] = c;
+}
+
+/**
+ * ai_budget_room - The tokens one answer of this run may take.
+ * @op: the multi-turn task.  Return: what a cut reply raised it to, else AIMaxOutputTokens.
+ */
+static int ai_budget_room(const ai_async_op *op)
+{
+ return op->max_output > 0 ? op->max_output : e_ai_max_output;
+}
+
+/**
+ * ai_budget_bytes_for - The bytes a conversation to @model may weigh.
+ * @room: the tokens an answer may take; @model: the model, NULL for the
+ * configured one.
+ *
+ * Return: the window less the answer room and the margin, in bytes; 0 when
+ * the window is not known (a hosted backend with no AIContextTokens), which
+ * means there is no budget to keep.
+ */
+static size_t ai_budget_bytes_for(int room, const char *model)
+{
+ if (!wpe_ai_window_known())
+  return 0;
+ return wpe_ai_bytes_for_tokens(wpe_ai_input_tokens(wpe_ai_window_of_model(model), room));
+}
+
+/**
+ * ai_budget_place_ledger - Put the ledger's message right after the launch messages.
+ * @op: the task.
+ *
+ * Made once, then replaced in place at every fold, so the messages before it
+ * (system, prior turns, goal) stay the same bytes from one turn to the next
+ * and the server keeps them cached.
+ * Return: 0, or -1 when memory ran out.
+ */
+static int ai_budget_place_ledger(ai_async_op *op)
+{
+ char *plan = op->ledger.plan_seen ? ai_plan_state_text() : NULL;
+ char *text = wpe_ai_ledger_text(&op->ledger, plan);
+ free(plan);
+ if (!text)
+  return -1;
+ if (op->ledger_at < 0) {
+  ai_ml_insert(&op->ml, op->anchor_n, "user", text);
+  op->ledger_at = op->anchor_n;
+ } else {
+  free(op->ml.content[op->ledger_at]);
+  op->ml.content[op->ledger_at] = text;
+  return 0;
+ }
+ free(text);
+ return 0;
+}
+
+/**
+ * ai_budget_say_fold - Tell the user and the trace that older steps were folded.
+ * @op: the task; @msgs: the messages taken out, in @steps exchanges;
+ * @before: the conversation's bytes before.
+ */
+static void ai_budget_say_fold(ai_async_op *op, int msgs, int steps, size_t before)
+{
+ char line[AI_FOLD_LINE_MAX], now[16], win[16];
+ size_t after = ai_ml_bytes(&op->ml);
+ op->folds++;
+ wpe_ai_trace("agent fold dropped=%d kept=%d est_before=%ld est_after=%ld",
+              msgs, op->ml.n, wpe_ai_tokens_for_bytes(before),
+              wpe_ai_tokens_for_bytes(after));
+ if (!e_window_is_open(op->cn, op->f))
+  return;
+ wpe_ai_tokens_short((int)wpe_ai_tokens_for_bytes(before), now, sizeof now);
+ wpe_ai_tokens_short(wpe_ai_window_of_model(op->model), win, sizeof win);
+ WPE_FMT_SHOWN(line, "[agent] context folded: %d steps summarised (ctx %s/%s)", steps, now, win);
+ ai_pane(op->f, line, AI_ROLE_MACHINERY, 0);
+}
+
+/**
+ * ai_budget_exchanges - Where each exchange of the run begins.
+ * @op: the task; @nx: set to how many exchanges there are; @lead: set to the
+ * index of the first one (everything before it is a launch message or the ledger).
+ *
+ * An exchange is a reply of the model and the messages that came back for it
+ * up to the next reply: one tool result in the agent, none or one in a
+ * Multi-file edit that only proposed.  Counting by position would pair a
+ * call with the wrong result.
+ * Return: a malloc'd array of @nx + 1 message indexes, the last being the end
+ * of the conversation; NULL out of memory.
+ */
+static int *ai_budget_exchanges(const ai_async_op *op, int *nx, int *lead)
+{
+ int i, k = 0, first = op->anchor_n + (op->ledger_at >= 0 ? 1 : 0), *start;
+ while (first < op->ml.n && strcmp(op->ml.role[first], "assistant"))
+  first++;
+ start = malloc((size_t)(op->ml.n - first + 2) * sizeof *start);
+ if (!start)
+  return NULL;
+ for (i = first; i < op->ml.n; i++)
+  if (!strcmp(op->ml.role[i], "assistant"))
+   start[k++] = i;
+ start[k] = op->ml.n;
+ *nx = k;
+ *lead = first;
+ return start;
+}
+
+/**
+ * ai_budget_exchange_sizes - The bytes of each exchange and of everything before them.
+ * @op: the task; @start, @nx, @lead: from ai_budget_exchanges; @other: set to
+ * the bytes before the first exchange.
+ * Return: a malloc'd array of @nx sizes, NULL out of memory.
+ */
+static size_t *ai_budget_exchange_sizes(const ai_async_op *op, const int *start, int nx,
+                                        int lead, size_t *other)
+{
+ size_t *sz = malloc((size_t)(nx ? nx : 1) * sizeof *sz);
+ int i, k;
+ if (!sz)
+  return NULL;
+ *other = 0;
+ for (i = 0; i < lead; i++)
+  *other += strlen(op->ml.content[i]);
+ for (k = 0; k < nx; k++) {
+  sz[k] = 0;
+  for (i = start[k]; i < start[k + 1]; i++)
+   sz[k] += strlen(op->ml.content[i]);
+ }
+ return sz;
+}
+
+/**
+ * ai_budget_fold - Fold the oldest exchanges into the ledger.
+ * @op: the task; @limit: the bytes the conversation must come down to.
+ *
+ * What the user gets: a task that reads many files goes on past the window
+ * instead of the model quietly forgetting how it began.  The launch messages
+ * and the newest exchanges stay as they are; the folded ones leave a line
+ * each in the ledger (what was asked, how big the answer was, which files
+ * were written).
+ */
+static void ai_budget_fold(ai_async_op *op, size_t limit)
+{
+ size_t *sizes, other, before = ai_ml_bytes(&op->ml), bound = wpe_ai_ledger_bound(limit), held = 0;
+ int *start, nx, lead, drop, k;
+ if (op->ledger_at >= 0)
+  held = strlen(op->ml.content[op->ledger_at]);
+ start = ai_budget_exchanges(op, &nx, &lead);
+ sizes = start ? ai_budget_exchange_sizes(op, start, nx, lead, &other) : NULL;
+ drop = sizes ? wpe_ai_fold_plan(sizes, nx, other, limit, bound > held ? bound - held : 0) : 0;
+ free(sizes);
+ if (drop > 0) {
+  for (k = 0; k < drop; k++)
+   if (wpe_ai_ledger_add(&op->ledger, op->ml.content[start[k]],
+                         start[k] + 1 < start[k + 1] ? op->ml.content[start[k] + 1] : NULL,
+                         bound) != 0) {
+    drop = 0;                           /* out of memory: nothing was folded */
+    break;
+   }
+ }
+ if (drop > 0) {
+  int msgs = start[drop] - lead;
+  ai_ml_drop_range(&op->ml, lead, start[drop]);
+  (void)ai_budget_place_ledger(op);
+  ai_budget_say_fold(op, msgs, drop, before);
+ }
+ free(start);
+}
+
+/**
+ * ai_budget_refuse - End a task that does not fit the window, in words that say what to do.
+ * @op: the task; @need: the bytes the next turn needs; @have: the bytes the window allows.
+ *
+ * What the user gets: a line that names the numbers and the three ways out
+ * (a larger window, a shorter task, a larger-window fallback model), and
+ * nothing is sent to a model that would have cut the start of the task.
+ */
+static void ai_budget_refuse(ai_async_op *op, size_t need, size_t have)
+{
+ char line[AI_REFUSE_LINE_MAX], win[16];
+ wpe_ai_tokens_short(wpe_ai_window_of_model(op->model), win, sizeof win);
+ wpe_ai_trace("agent refuse reason=window need=%ld have=%ld", wpe_ai_tokens_for_bytes(need),
+              wpe_ai_tokens_for_bytes(have));
+ if (e_window_is_open(op->cn, op->f)) {
+  WPE_FMT_SHOWN(line, "[AI] this task does not fit the model's window (ctx %s): the next "
+                "request needs about %ldk tokens and %ldk are free. Raise AIContextTokens, "
+                "shorten the task or the project instructions, or set AIModelFallback to a "
+                "model with a larger window", win, wpe_ai_tokens_for_bytes(need) / AI_TOKENS_PER_K,
+                wpe_ai_tokens_for_bytes(have) / AI_TOKENS_PER_K);
+  ai_pane(op->f, line, AI_ROLE_ERROR, 0);
+ }
+ if (!op->run_start)
+  op->run_start = time(NULL);        /* a run that never sent a turn still says how it ended */
+ op->end_reason = AI_END_WINDOW;
+ ai_conv_finish(op);
+}
+
+/**
+ * ai_budget_move_up - Start the task on the AIModelFallback model when its window is larger.
+ * @op: the task; @need: the bytes the next turn needs.
+ * Return: 1 when the task now runs on the fallback model, 0 when there is none that fits.
+ */
+static int ai_budget_move_up(ai_async_op *op, size_t need)
+{
+ const char *fb = e_ai_model_fallback;
+ char line[AI_FOLD_LINE_MAX], was[16], now[16];
+ if (op->model || !fb || !*fb || (e_ai_model && !strcmp(fb, e_ai_model)))
+  return 0;
+ if (!wpe_ai_window_measured(fb))
+  return 0;                        /* a window nobody asked the server for is no promise */
+ if (ai_budget_bytes_for(ai_budget_room(op), fb) < need)
+  return 0;
+ wpe_ai_tokens_short(wpe_ai_window_of_model(NULL), was, sizeof was);
+ wpe_ai_tokens_short(wpe_ai_window_of_model(fb), now, sizeof now);
+ op->model = strdup(fb);
+ if (!op->model)
+  return 0;
+ wpe_ai_trace("agent fallback model=%s window=%d", fb, wpe_ai_window_of_model(fb));
+ if (e_window_is_open(op->cn, op->f)) {
+  WPE_FMT_SHOWN(line, "[agent] the task does not fit this model's window (%s): using %s (%s)",
+                was, fb, now);
+  ai_pane(op->f, line, AI_ROLE_MACHINERY, 0);
+ }
+ return 1;
+}
+
+/**
+ * ai_budget_make_room - Keep the next turn's request inside the window.
+ * @op: the multi-turn task, about to send a turn.
+ *
+ * Folds the oldest steps past WPE_AI_FOLD_PERCENT of the budget; when even
+ * the launch messages and the last exchange do not fit, moves the task to
+ * the fallback model or ends it.
+ * Return: 1 when the turn may be sent, 0 when the task ended (@op is freed).
+ */
+static int ai_budget_make_room(ai_async_op *op)
+{
+ size_t budget = ai_budget_bytes_for(ai_budget_room(op), op->model), need;
+ if (!wpe_ai_window_known())
+  return 1;                          /* no window to keep; a budget of 0 in a known one refuses below */
+ if (ai_ml_bytes(&op->ml) > budget / 100 * WPE_AI_FOLD_PERCENT)
+  ai_budget_fold(op, budget / 100 * WPE_AI_FOLD_PERCENT);
+ need = ai_ml_bytes(&op->ml);
+ if (need <= budget || ai_budget_move_up(op, need))
+  return 1;
+ ai_budget_refuse(op, need, budget);
+ return 0;
+}
+
 static void ai_conv_next_turn(ai_async_op *op)
 {
  wpe_ai_msg *msgs;
  wpe_ai_req req;
  char err[320];
- int i, n = op->ml.n;
+ int i, n;
 
+ if (!ai_budget_make_room(op))
+  return;
+ n = op->ml.n;
  msgs = malloc((n ? n : 1) * sizeof *msgs);
  if (!msgs) { ai_conv_finish(op); return; }
  for (i = 0; i < n; i++) { msgs[i].role = op->ml.role[i]; msgs[i].content = op->ml.content[i]; }
- req.model = NULL; req.msgs = msgs; req.nmsgs = n;
+ req.model = op->model; req.msgs = msgs; req.nmsgs = n;
  req.mode = WPE_AI_REQ_TOOL;
  req.max_output = op->max_output;
  err[0] = '\0';
@@ -10909,6 +11298,31 @@ static void ai_conv_on_cut(ai_async_op *op)
   ai_conv_end_on_cut(op);
 }
 
+/**
+ * ai_conv_on_exceeded - The server said the prompt did not fit: fold and ask again once.
+ * @op: the run whose turn the server refused for its size.
+ *
+ * What the user gets: a window the editor estimated too generously costs a
+ * fold and a resend, not the task.  The conversation is halved by folding
+ * the oldest steps; if nothing can be folded, or the server says it again
+ * for the smaller request, the run ends with the window sentence and the
+ * ways out.
+ */
+static void ai_conv_on_exceeded(ai_async_op *op)
+{
+ size_t before = ai_ml_bytes(&op->ml);
+ int folds = op->folds;
+ op->exceeded++;
+ wpe_ai_trace("agent exceeded n=%d bytes=%zu", op->exceeded, before);
+ if (op->exceeded == 1)
+  ai_budget_fold(op, before / 2);
+ if (op->exceeded > 1 || op->folds == folds) {
+  ai_budget_refuse(op, before, before / 2);
+  return;
+ }
+ ai_conv_next_turn(op);
+}
+
 /* A turn's reply is complete: hand it to process(), then continue or finish. */
 static void ai_conv_on_reply(ai_async_op *op)
 {
@@ -10922,6 +11336,10 @@ static void ai_conv_on_reply(ai_async_op *op)
  /* A backend failure (e.g. the claude CLI not logged in) is not a turn to act
     on: do NOT feed it to process(), which could run a tool call or apply an
     edit parsed from an error string.  Report and stop. */
+ if (op->had_error && ai_op_said_context_exceeded(op)) {
+  ai_conv_on_exceeded(op);
+  return;
+ }
  if (op->had_error) {
   ai_conv_report_backend_error(op);
   wpe_ai_trace("conv error (stopped)");
@@ -10929,6 +11347,7 @@ static void ai_conv_on_reply(ai_async_op *op)
   ai_conv_finish(op);
   return;
  }
+ op->exceeded = 0;                  /* an answer of any kind: "twice in a row" starts again */
  if (wpe_ai_usage_is_cut(&op->usage)) {
   ai_conv_on_cut(op);
   return;
@@ -11048,6 +11467,8 @@ static void ai_conv_finish(ai_async_op *op)
 static void ai_conv_start(ai_async_op *op, const char *label)
 {
  op->label = label;
+ op->anchor_n = op->ml.n;           /* what was composed so far is never folded */
+ op->ledger_at = -1;
  g_ai_op = op;
  g_ai_bg_win = op->f;
  ai_hb_acquire(ai_op_tick);
@@ -14556,6 +14977,31 @@ static char ai_plan_tick(int done)
 }
 
 /**
+ * ai_plan_state_text - The checklist as the model reads it after a fold.
+ *
+ * One line per step, "[x]" for finished and "[ ]" for pending, so a fold that
+ * dropped the plan's own message does not lose where the task stands.
+ * Return: a malloc'd text, NULL when there are no steps or memory ran out.
+ */
+static char *ai_plan_state_text(void)
+{
+ char *text = NULL, *grown, *row;
+ size_t len = 0, add;
+ int i;
+ for (i = 0; i < g_ai_plan_n; i++) {
+  row = wpe_fmt_dup("  [%c] %s\n", ai_plan_tick(g_ai_plan_done[i]), g_ai_plan[i]);
+  add = row ? strlen(row) : 0;
+  grown = row ? realloc(text, len + add + 1) : NULL;
+  if (!grown) { free(row); free(text); return NULL; }
+  text = grown;
+  memcpy(text + len, row, add + 1);
+  len += add;
+  free(row);
+ }
+ return text;
+}
+
+/**
  * ai_messages_open_buffer - The Messages window's text, when the window is open.
  * @f: any window of the editor.
  *
@@ -17489,7 +17935,7 @@ static ai_async_op *ai_agent_op_new(FENSTER *f)
 static void ai_agent_add_prior_turns(struct ai_mlist *m, FENSTER *f)
 {
  int np = 0, i;
- wpe_ai_msg *prior = ai_history_take(f, 0, &np);
+ wpe_ai_msg *prior = ai_history_take(f, 0, &np, ai_history_budget(WPE_AI_PRIOR_SHARE, 0));
  if (!prior)
   return;
  for (i = 0; i < np; i++) ai_ml_add(m, prior[i].role, prior[i].content);

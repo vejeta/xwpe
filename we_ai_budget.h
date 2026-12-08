@@ -1,0 +1,115 @@
+/* we_ai_budget.h -- how much of the model's window a conversation may use.
+ *
+ * A local model silently forgets the start of a prompt that is longer than its
+ * window.  This owner counts the conversation in tokens (learning the model's
+ * own ratio from what the server reports), says when it is time to fold the
+ * oldest steps of a task into a short ledger, and builds that ledger.  It
+ * holds no editor state of its own beyond the learned ratio, so every figure
+ * here can be checked by a unit test.
+ */
+#ifndef WE_AI_BUDGET_H
+#define WE_AI_BUDGET_H
+
+#include <stddef.h>
+
+/* The head of the message that carries a tool's result back to the model. */
+#define WPE_AI_TOOL_RESULT_HEAD "TOOL RESULT:\n"
+
+/* How a tool's result opens when the tool refused or failed. */
+#define WPE_AI_ERROR_HEAD "TOOL ERROR"
+/* How the ledger message of folded steps opens. */
+#define WPE_AI_LEDGER_HEAD "FOLDED HISTORY"
+
+/* Bytes per token, in thousandths: where it starts, and the range it may be
+ * learned within, so one odd reply cannot make the estimate absurd. */
+#define WPE_AI_CPT_START_MILLI 3000
+#define WPE_AI_CPT_MIN_MILLI   2000
+#define WPE_AI_CPT_MAX_MILLI   4500
+/* The most bytes one estimate counts; a larger figure is clamped, so the
+ * arithmetic below never overflows. */
+#define WPE_AI_BUDGET_BYTES_CAP (1L << 30)
+/* The conversation is folded once it fills this share (percent) of the input
+ * budget, keeping up to WPE_AI_FOLD_KEEP_TAIL of the newest exchanges. */
+#define WPE_AI_FOLD_PERCENT    80
+#define WPE_AI_FOLD_KEEP_TAIL  4
+/* Agent prior turns may take this share of the input budget: 1 / N. */
+#define WPE_AI_PRIOR_SHARE     4
+/* The ledger's size in bytes, at most, and never more than a quarter of the
+ * input budget. */
+#define WPE_AI_LEDGER_MAX      6000
+/* The longest tool argument and last output line a ledger line quotes. */
+#define WPE_AI_LEDGER_ARG_MAX  100
+#define WPE_AI_LEDGER_LAST_MAX 80
+/* One ledger line, whole. */
+#define WPE_AI_LEDGER_LINE_MAX 320
+/* The written files a ledger names, in bytes of their names. */
+#define WPE_AI_LEDGER_WRITTEN_MAX 1000
+
+/** The learned bytes per token, in thousandths. */
+int  wpe_ai_cpt_milli(void);
+/** Learn from a turn: the server counted @prompt_tokens for @bytes sent. */
+void wpe_ai_cpt_learn(long prompt_tokens, size_t bytes);
+/** Forget what was learned (a new model, a test). */
+void wpe_ai_cpt_reset(void);
+/** The tokens @bytes are estimated to be, rounded up. */
+long wpe_ai_tokens_for_bytes(size_t bytes);
+/** The bytes @tokens are estimated to be (0 for a figure that is not positive). */
+size_t wpe_ai_bytes_for_tokens(long tokens);
+/**
+ * The tokens a conversation may weigh: @window less the answer room and
+ * WPE_AI_CTX_SAFETY.  0 when nothing is left, which means "no budget to keep".
+ */
+long wpe_ai_input_tokens(int window, int num_predict);
+
+/** The bytes at which a conversation of @input_tokens is folded. */
+size_t wpe_ai_fold_limit_bytes(long input_tokens);
+
+/**
+ * wpe_ai_fold_plan - Choose how many of the oldest exchanges to fold.
+ * @ex: the bytes of each exchange, oldest first (an exchange is a reply of
+ * the model and the messages that came back for it); @nx: how many;
+ * @other: the bytes of everything else (anchors, ledger); @limit: the size
+ * the conversation must reach after the fold; @reserve: the room the ledger
+ * will need.
+ * Return: how many exchanges to fold, 0 when none needs to or can be (the
+ * newest exchange is never folded).
+ */
+int wpe_ai_fold_plan(const size_t *ex, int nx, size_t other, size_t limit, size_t reserve);
+
+/**
+ * wpe_ai_context_exceeded_text - Whether a server's error text says the
+ * prompt did not fit the window ("input length exceeds context length").
+ */
+int wpe_ai_context_exceeded_text(const char *msg);
+
+/** The record of the exchanges that were folded away. */
+typedef struct {
+  char  *lines;     /* one line per folded exchange, oldest first          */
+  size_t len;
+  int    omitted;   /* older lines dropped to keep the ledger within bounds */
+  int    folded;    /* exchanges folded, in all                            */
+  char  *written;   /* the files written, ", " between names               */
+  size_t wlen;
+  int    plan_seen; /* a folded exchange laid out or ticked the checklist  */
+} wpe_ai_ledger;
+
+/** Give back what a ledger holds. */
+void wpe_ai_ledger_free(wpe_ai_ledger *l);
+/**
+ * wpe_ai_ledger_add - Record one folded exchange.
+ * @assistant: the model's reply; @result: the message that carried the
+ * tool's result back; @max_bytes: the ledger's bound.
+ * Return: 0, or -1 when memory ran out (the ledger is unchanged).
+ */
+int  wpe_ai_ledger_add(wpe_ai_ledger *l, const char *assistant, const char *result,
+                       size_t max_bytes);
+/**
+ * wpe_ai_ledger_text - The ledger as the message the model reads.
+ * @plan: the checklist's state (one line per step), or NULL.
+ * Return: a malloc'd text, NULL when memory ran out.
+ */
+char *wpe_ai_ledger_text(const wpe_ai_ledger *l, const char *plan);
+/** The bytes @l may grow to inside an input budget of @limit bytes. */
+size_t wpe_ai_ledger_bound(size_t limit);
+
+#endif

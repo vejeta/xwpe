@@ -155,9 +155,9 @@ CAIRO_SOURCES   = we_render_cairo.c
 GPM_SOURCES     = we_gpm.c
 VTERM_SOURCES   = we_vterm.c
 WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlkeys.c
-AI_SOURCES      = we_ai.c we_ai_http.c we_ai_ui.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_gitscan.c we_gitwatch.c we_journal.c we_gitfacts.c we_runmark.c we_runhash.c
+AI_SOURCES      = we_ai.c we_ai_http.c we_ai_ui.c we_ai_budget.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_gitscan.c we_gitwatch.c we_journal.c we_gitfacts.c we_runmark.c we_runhash.c
 AI_HOST_SOURCES = we_ai_host.c
-AI_TESTS        = test_ai_http test_ai_diff test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_shell_quote test_journal
+AI_TESTS        = test_ai_http test_ai_diff test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_shell_quote test_journal
 AI_TLS_CHECK    = test_ai_tls_live
 
 if HAVE_X11
@@ -356,6 +356,7 @@ noinst_HEADERS = \
   we_ai_ckrec.h \
   we_ai_ownnames.h \
   we_ai_step.h \
+  we_ai_budget.h \
   we_ai_toolcall.h \
   we_ai_toolread.h \
   we_ai_path.h \
@@ -1903,6 +1904,11 @@ test_ai_toolcall_LDFLAGS = -Wl,--wrap=malloc
 endif
 test_ai_toolcall_low_SOURCES = tests/test_ai_toolcall.c we_ai_toolcall.c we_fmt.c
 test_ai_toolcall_low_CFLAGS = $(TEST_CFLAGS) -DWPE_TOOL_LINE_MAX=64
+# The window's budget, the fold's plan and the ledger (we_ai_budget.c): the
+# arithmetic at its bounds, which exchanges a fold takes and which it never
+# does, and the ledger's size.
+test_ai_budget_SOURCES = tests/test_ai_budget.c we_ai_budget.c we_ai_toolcall.c we_fmt.c
+test_ai_budget_CFLAGS = $(TEST_CFLAGS)
 # How a file or a kept result is cut into the numbered lines the model asked
 # for (we_ai_toolread.c): the range words, the default window, the notes.
 test_ai_toolread_SOURCES = tests/test_ai_toolread.c we_ai_toolread.c we_fmt.c
@@ -2010,6 +2016,7 @@ EXTRA_DIST = \
   tests/toolcall-owner.allow \
   tests/test_ai_toolcall.c \
   tests/test_ai_toolread.c \
+  tests/test_ai_budget.c \
   tests/test_ai_shell_quote.c \
   tests/test_ai_tool_line.py \
   tests/test_ai_tool_step.py \
@@ -2521,6 +2528,7 @@ EXTRA_DIST = \
   tests/terminfo.py \
   tests/test_ai_advanced_dialog.py \
   tests/test_ai_agent_answer.py \
+  tests/test_ai_agent_budget.py \
   tests/test_ai_agent_dial_contracts.py \
   tests/test_ai_agent_engine_contracts.py \
   tests/test_ai_agent_gaps.py \

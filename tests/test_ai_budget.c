@@ -1,0 +1,136 @@
+/* test_ai_budget.c -- the window's budget, the fold's plan and the ledger.
+ *
+ * The estimate stays in range at the bounds of its inputs, a fold takes two
+ * thirds of the middle first and never an anchor or the last exchange, and
+ * the ledger names what was written and stays inside its bound.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <limits.h>
+
+#include "linebuf.h"
+#include "../we_ai_budget.h"
+
+static int fail;
+
+static void check(int cond, const char *what)
+{
+ if (cond) return;
+ printf("FAIL: %s\n", what);
+ fail++;
+}
+
+static void test_estimate(void)
+{
+ wpe_ai_cpt_reset();
+ check(wpe_ai_cpt_milli() == WPE_AI_CPT_START_MILLI, "starts at 3.0 bytes per token");
+ check(wpe_ai_tokens_for_bytes(3000) == 1000, "3000 bytes are 1000 tokens");
+ check(wpe_ai_tokens_for_bytes(3001) == 1001, "rounded up");
+ check(wpe_ai_bytes_for_tokens(1000) == 3000, "1000 tokens are 3000 bytes");
+ check(wpe_ai_bytes_for_tokens(-5) == 0 && wpe_ai_bytes_for_tokens(0) == 0, "no tokens, no bytes");
+ check(wpe_ai_tokens_for_bytes((size_t)-1) > 0, "the largest size stays positive");
+ check(wpe_ai_bytes_for_tokens(LONG_MAX) > 0, "the largest token count stays positive");
+ check(wpe_ai_input_tokens(8192, 1024) == 8192 - 1024 - 1024, "window less answer less margin");
+ check(wpe_ai_input_tokens(2048, 4096) == 0, "no room is 0");
+ check(wpe_ai_input_tokens(INT_MAX, INT_MIN) > 0, "extreme window and room do not overflow");
+}
+
+static void test_learn(void)
+{
+ int i;
+ wpe_ai_cpt_reset();
+ wpe_ai_cpt_learn(0, 100);
+ wpe_ai_cpt_learn(100, 0);
+ check(wpe_ai_cpt_milli() == WPE_AI_CPT_START_MILLI, "a count of nothing teaches nothing");
+ for (i = 0; i < 50; i++) wpe_ai_cpt_learn(1, 1000000);
+ check(wpe_ai_cpt_milli() == WPE_AI_CPT_MAX_MILLI, "clamped at 4.5");
+ for (i = 0; i < 50; i++) wpe_ai_cpt_learn(1000000, 1);
+ check(wpe_ai_cpt_milli() == WPE_AI_CPT_MIN_MILLI, "clamped at 2.0");
+ wpe_ai_cpt_learn(10, (size_t)-1);
+ check(wpe_ai_cpt_milli() >= WPE_AI_CPT_MIN_MILLI && wpe_ai_cpt_milli() <= WPE_AI_CPT_MAX_MILLI,
+       "the largest size stays in range");
+ wpe_ai_cpt_reset();
+}
+
+/** sizes: @nx exchanges of @each bytes (a plan run's exchange may be one message). */
+static void make_exchanges(size_t *ex, int nx, size_t each)
+{
+ int i;
+ for (i = 0; i < nx; i++) ex[i] = each;
+}
+
+static void test_plan(void)
+{
+ size_t ex[64];
+ int drop;
+ make_exchanges(ex, 10, 2000);                /* 300 other bytes + 20000 */
+ check(wpe_ai_fold_plan(ex, 10, 300, 30000, 0) == 0, "under the limit: no fold");
+ /* 10 exchanges, tail 4, middle 6, two thirds = 4 exchanges */
+ check(wpe_ai_fold_plan(ex, 10, 300, 15000, 0) == 4, "two thirds of the middle go first");
+ drop = wpe_ai_fold_plan(ex, 10, 300, 5000, 0);
+ check(drop > 4 && drop <= 9, "a tighter limit folds more, never the last exchange");
+ check(wpe_ai_fold_plan(ex, 10, 300, 1, 0) == 9, "when nothing fits: all but the last exchange");
+ check(wpe_ai_fold_plan(ex, 1, 300, 1, 0) == 0, "one exchange: nothing to fold");
+ check(wpe_ai_fold_plan(ex, 0, 300, 1, 0) == 0, "no exchange: nothing to fold");
+ check(wpe_ai_fold_plan(ex, 10, 300, 20000, 0) >= 1, "reaches the limit");
+ check(wpe_ai_fold_plan(ex, 10, 300, 15000, 20000) == 9,
+       "the ledger's room counts: a big reserve folds all but the last");
+ check(wpe_ai_fold_plan(ex, 10, 300, 15000, (size_t)-1) == 9,
+       "a reserve of the largest size does not overflow");
+ /* a plan run: a reply that came back with nothing is an exchange of one message */
+ ex[0] = 500; ex[1] = 9000; ex[2] = 700; ex[3] = 8000;
+ check(wpe_ai_fold_plan(ex, 4, 300, 9000, 0) == 2, "uneven exchanges: the sizes decide, not the position");
+}
+
+static void test_context_exceeded(void)
+{
+ check(wpe_ai_context_exceeded_text("input length exceeds context length"), "Ollama's words");
+ check(wpe_ai_context_exceeded_text("This model's Maximum Context Length is 4096"), "case does not matter");
+ check(wpe_ai_context_exceeded_text("error code: context_length_exceeded"), "OpenAI's code");
+ check(!wpe_ai_context_exceeded_text("model not found"), "another error is not it");
+ check(!wpe_ai_context_exceeded_text(NULL) && !wpe_ai_context_exceeded_text(""), "nothing is not it");
+}
+
+static void test_ledger(void)
+{
+ wpe_ai_ledger l;
+ char *t;
+ int i;
+ memset(&l, 0, sizeof l);
+ check(wpe_ai_ledger_add(&l, "look\nTOOL read_file a.c:1-200\n", "TOOL RESULT:\nabc", 6000) == 0, "add read");
+ check(wpe_ai_ledger_add(&l, "TOOL write_file out.txt\nbody\n@@END", "TOOL RESULT:\nwrote out.txt", 6000) == 0, "add write");
+ check(wpe_ai_ledger_add(&l, "TOOL write_file out.txt\nbody\n@@END", "TOOL RESULT:\nok", 6000) == 0, "add write again");
+ check(wpe_ai_ledger_add(&l, "TOOL run_command make\n", "TOOL RESULT:\ncc x.c\nerror: boom\n", 6000) == 0, "add run");
+ t = wpe_ai_ledger_text(&l, "  [x] one\n  [ ] two\n");
+ check(t && strstr(t, "read_file a.c:1-200 -> 3 bytes"), "names the read and its size");
+ check(t && strstr(t, "wrote out.txt"), "names the write");
+ check(t && strstr(t, "Files written so far: out.txt\n"), "the written file once");
+ check(t && strstr(t, "last line: error: boom"), "the command's last line");
+ check(t && strstr(t, "[ ] two"), "the checklist");
+ free(t);
+ wpe_ai_ledger_free(&l);
+ for (i = 0; i < 500; i++) wpe_ai_ledger_add(&l, "TOOL grep foo\n", "TOOL RESULT:\nx", 300);
+ check(l.len <= 300 && l.omitted > 400, "the ledger stays inside its bound");
+ t = wpe_ai_ledger_text(&l, NULL);
+ check(t && strstr(t, "earlier steps left out"), "says that older lines were left out");
+ free(t);
+ wpe_ai_ledger_free(&l);
+ check(wpe_ai_ledger_bound(1000) == 250 && wpe_ai_ledger_bound(1000000) == WPE_AI_LEDGER_MAX,
+       "the ledger takes at most a quarter");
+}
+
+int main(void)
+{
+ test_estimate();
+ test_learn();
+ test_plan();
+ test_context_exceeded();
+ test_ledger();
+ if (fail) {
+  printf("%d failed\n", fail);
+  return 1;
+ }
+ printf("ok\n");
+ return 0;
+}

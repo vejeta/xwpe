@@ -458,6 +458,38 @@ reachable only from a smaller `AIMaxOutputTokens`, and with 16384 or more the
 first cut already ends the run. An Edit or a completion whose reply was
 cut changes nothing: `[AI edit] the reply was cut (length) - nothing applied`.
 
+**A long task and the window.** A local model forgets the start of a prompt
+longer than its window and does not say so. When the window is known (an
+Ollama model, or any backend with `AIContextTokens` set), an agent or plan run
+weighs its conversation before every turn against the window less the answer
+room (`AIMaxOutputTokens`) and a margin of 1024 tokens, counting with the
+bytes per token the server itself reported. At 80 percent of that room the
+oldest steps are folded: two thirds of the exchanges between the start of the
+task and the newest four go into one message that says, for each, what was
+asked and how big the answer was (a command's last line, the files written,
+the checklist's state), and tells the model not to re-read what it already
+understood. The task's own messages (instructions, earlier chat, your goal)
+are never folded and stay the same bytes from turn to turn. The pane says
+`[agent] context folded: 9 steps summarised (ctx 27k/32k)` and the trace
+`agent fold dropped= kept= est_before= est_after=`. When the task's own
+messages and the newest exchange alone do not fit, the run moves to the
+`AIModelFallback` model if its window is larger (`[agent] the task does not fit
+this model's window (8k): using big (32k)`), and otherwise ends with `[AI] this
+task does not fit the model's window` and the three ways out: a larger
+`AIContextTokens`, a shorter task or project instructions, or a model with a
+larger window as `AIModelFallback` (`agent end reason=window`); nothing is sent
+first. The fallback model is used only when the server itself told its window
+(its profile is read when the task starts); a window nobody could read is not
+trusted. A server that answers that the prompt is too long (Ollama and
+OpenAI-compatible servers do, as an error mentioning the context length) gets
+the conversation folded to half and asked again once; the next such answer ends
+the run the same way. The chat's investigation (Alt-G a) is cut to the same
+room: the newest messages that fit are sent, and the newest question you typed
+always goes with them. An agent run carries earlier chat in at most a quarter
+of it. A cut reply never raises the answer room past the window less the 1024
+margin. With the window unknown the
+chat keeps its fixed 64 KiB of history and nothing is folded.
+
 **How errors read.** Every failure names host:port and the reason:
 
 - `cannot connect to host:port (Connection refused)`: nothing listens there.

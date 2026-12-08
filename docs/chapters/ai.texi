@@ -257,6 +257,23 @@ this window} (@samp{agent end reason=cut}), the review opens for what earlier
 turns wrote, and the remedy is a smaller task or a larger
 @code{AIMaxOutputTokens}.  An Edit or a completion whose reply was cut changes
 nothing and says @samp{[AI edit] the reply was cut (length) - nothing applied}.
+A local model forgets the start of a prompt longer than its window and does not
+say so, so an agent or plan run keeps its conversation inside the window when
+the window is known (an Ollama model, or any backend with
+@code{AIContextTokens} set).  Before every turn the conversation is weighed
+against the window less @code{AIMaxOutputTokens} and a margin of 1024 tokens;
+at 80 percent of that room the oldest steps are folded into one message that
+says what each step asked and how big its answer was, which files were written
+and where the checklist stands.  The task's own messages are never folded.  The
+pane says @samp{[agent] context folded: 9 steps summarised (ctx 27k/32k)}.
+When the task's own messages and the newest exchange do not fit, the run moves
+to the @code{AIModelFallback} model if the server itself reported a larger window
+for it, and otherwise ends
+with @samp{[AI] this task does not fit the model's window}, which names the
+three ways out (@samp{agent end reason=window}).  A server that answers that the
+prompt is too long gets the conversation folded to half and asked again once.
+The chat's investigation is
+cut to the same room and always keeps the newest question you typed.
 A reply that has begun and then stops coming is left alone by default: a slow
 local model may think for minutes between tokens and @key{Esc} is yours.  Set
 @code{AIStallLimit} (or @env{XWPE_AI_STALL_LIMIT} for a session) to a whole
