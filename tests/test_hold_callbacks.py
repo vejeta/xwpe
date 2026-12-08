@@ -48,9 +48,15 @@ def _start_agent(w, task):
     w.key("\r", delay=0.8)
 
 
-def _launches(w):
-    """How many replies the mock has given that the screen shows."""
-    return sum(1 for row in w.display(drain=0) if "DONE finished" in row)
+LAUNCH_LINE = "stream start backend=mock"
+
+
+def _launches(trace):
+    """How many requests the editor has launched, read from its own trace.
+
+    The pane is not the count: a waiting line and its "Esc cancel" row scroll
+    an earlier reply out of the pane although both requests ran."""
+    return gui_owner.trace_text(trace).count(LAUNCH_LINE)
 
 
 def _read_text(path):
@@ -67,21 +73,23 @@ def test_a_queued_request_is_launched_after_the_hold_not_over_it(tmp_path):
     """Task one runs slowly (mock), task two is queued behind it, a button is
     held on the track; task one finishes while it is held: task two is not
     launched under the button, and is launched once the button is up."""
+    trace = tmp_path / "ai.trace"
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
-           "XWPE_AI_MOCK_REPLY": "DONE finished",
+           "XWPE_AI_MOCK_REPLY": "DONE finished", "XWPE_AI_TRACE": str(trace),
            **gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", QUEUE_REPLY_AFTER)}
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n", env_extra=env,
                     filename="t.c") as w:
         _start_agent(w, "TASKONE")
         _start_agent(w, "TASKTWO")                    # busy: queued
-        assert _launches(w) == 0, "a reply came before the hold"
+        assert _launches(trace) == 1, "task two was launched while task one ran:\n" \
+            + gui_owner.trace_text(trace)[-600:]
         w.key(SGR_PRESS, delay=0.5)
         w.key("", delay=QUEUE_HELD_S)                          # task one ends meanwhile
-        assert _launches(w) == 0, \
-            "a reply was drawn under the held button:\n" + "\n".join(w.display())
+        assert _launches(trace) == 1, \
+            "the queued request was launched under the held button:\n" + "\n".join(w.display())
         w.key(SGR_RELEASE, delay=0.5)
-        assert wait_until(w, lambda: _launches(w) >= 2, SHOWN_S * 2,
-                          "task one's reply, then the queued task two's, after the release"), \
+        assert wait_until(w, lambda: _launches(trace) >= 2, SHOWN_S * 2,
+                          "the queued task two to be launched after the release"), \
             "the queued request never ran after the release:\n" + "\n".join(w.display())
 
 
