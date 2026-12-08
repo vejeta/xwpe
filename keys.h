@@ -242,11 +242,13 @@
 /* Shift-Tab, moving focus back in dialogs and the file manager.  It lives
    above 255 so no control byte (Ctrl-\ is 28) can be taken for it. */
 #define WPE_BTAB        2007
-/* What a display's key wait returns when the window on top changed while it
-   waited: a build ended and put the window the user was in back on top.  No
-   physical key is consumed, so the loop that waited simply leaves and the
-   dispatcher enters the loop of the window that is on top now -- the same
-   way WPE_RESIZE above is reported from the same waits. */
+/* What a display's key wait returns when the key loop must go round: the
+   window on top changed while it waited (a build ended and put the window the
+   user was in back on top), or work waits for the loop's turn (an answer's
+   box).  No physical key is consumed, so the loop that waited simply goes
+   round and the dispatcher enters the loop of the window that is on top now
+   -- the same way WPE_RESIZE above is reported from the same waits.  What
+   the loop fetched before the wait may no longer hold. */
 #define WPE_TOP_CHANGED 2008
 /* Synthetic action code: open the language-server (LSP) action menu.  Carried by
    the "LSP" entry on the editor's bottom shortcut bar (mouse-clickable), handled

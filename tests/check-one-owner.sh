@@ -841,7 +841,6 @@ canary_import() {
   "$NMTOOL" -u "$obj" 2>/dev/null | normalise | grep -qx "$2" ||
     problem "canary: $1 does not import $2 ($3)"
 }
-canary_import we_edit.o wpe_paint_replay_if_idle "what came behind a box is shown some other way"
 canary_import we_paint.o wpe_loop_hooks_set "the loop's callbacks are not bracketed by the owner"
 # Which key was pressed has one owner (we_keymap.c): the terminal reads an
 # escape sequence's tail, the keyboard protocols' reports among them, through
@@ -895,6 +894,62 @@ done
 if obj=$(named_object we_paint.o wpe_paint_modal_getch); then
   defined_names "$obj" | grep -qx wpe_paint_modal_getch ||
     problem "canary: wpe_paint_modal_getch not seen defined in we_paint.o (the deleted-symbol scan is blind)"
+fi
+# K3, the key loop's turn.  Work that reads keys starts from the user's own key
+# or from the key loop's turn, which the owner runs in wpe_paint_turn: the
+# top of e_eingabe (we_edit.c) is its one caller, so no other object imports
+# it.  The three displays ask the owner's wait mark whether the loop must go
+# round (wpe_paint_wait_notice) and none of them reads the desk's top count
+# itself (e_window_top_count), which is how the rule was written three times.
+# Until the owner defines wpe_paint_turn the older rule stands: the key loop
+# shows what waited behind a box through wpe_paint_replay_if_idle.
+TURN_SYMBOL=wpe_paint_turn
+TURN_CALLER=we_edit.o
+NOTICE_SYMBOL=wpe_paint_wait_notice
+TOP_COUNT_SYMBOL=e_window_top_count
+DISPLAY_OBJECTS="we_term.o we_xterm.o we_wayland.o"
+# importers_of SYMBOL -- the names of the objects of this run that import it.
+importers_of() {
+  for obj in $OBJECTS; do
+    [ -f "$obj" ] || continue
+    if "$NMTOOL" -u "$obj" 2>/dev/null | normalise | grep -qx "$1"; then
+      basename "$obj"
+    fi
+  done
+}
+# turn_owner_defined -- the screen's owner defines the turn.
+turn_owner_defined() {
+  obj=$(named_object we_paint.o "$TURN_SYMBOL") || return 1
+  defined_names "$obj" | grep -qx "$TURN_SYMBOL"
+}
+# check_turn_callers -- no object but the key loop imports the turn.  The loop
+# over every object is the negative half: a scan that lists nobody sees
+# nothing, so a known import is looked for first (it runs on every build).
+check_turn_callers() {
+  for who in $(importers_of "$TURN_SYMBOL"); do
+    [ "$who" = "$TURN_CALLER" ] ||
+      problem "turn: $who imports $TURN_SYMBOL (only $TURN_CALLER may run the key loop's turn)"
+  done
+  canary_import "$TURN_CALLER" "$TURN_SYMBOL" "the key loop does not run the turn some other way"
+}
+# check_display_notice -- every display takes the wait mark from the owner and
+# none compares the desk's top count on its own.
+check_display_notice() {
+  for display in $DISPLAY_OBJECTS; do
+    canary_import "$display" "$NOTICE_SYMBOL" "a display decides some other way that the loop goes round"
+    importers_of "$TOP_COUNT_SYMBOL" | grep -qx "$display" &&
+      problem "turn: $display imports $TOP_COUNT_SYMBOL (the wait notice is the owner's, not a display's own comparison)"
+  done
+}
+if named_object we_menue.o wpe_paint_modal_getch >/dev/null; then
+  importers_of wpe_paint_modal_getch | grep -qx we_menue.o ||
+    problem "canary: the import scan does not see we_menue.o import wpe_paint_modal_getch (the turn-caller scan is blind)"
+fi
+if turn_owner_defined; then
+  check_turn_callers
+  check_display_notice
+else
+  canary_import we_edit.o wpe_paint_replay_if_idle "what came behind a box is shown some other way"
 fi
 # The one flush: the owner defines it, e_refresh() expands to it, and the
 # three counted names above are seen by a scanner that is not blind.

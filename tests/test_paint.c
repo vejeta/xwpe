@@ -24,6 +24,11 @@
 #define LOG_MAX       256
 #define KEY_ON_THE_BOX 'k'
 
+/* The key loop's one door is wpe_paint_turn: it draws what waited behind a
+   box and runs the work asked for its turn.  The rows below that speak of
+   "the key loop draws it" call that door. */
+#define wpe_paint_replay_if_idle wpe_paint_turn
+
 static int fails;
 
 static void chk(const char *what, int got, int want)
@@ -1383,6 +1388,385 @@ static void test_k4_a_question_drops_released_keys_as_type_ahead(void)
 	    && paste_back_log[paste_back_n - 1] == WPE_PASTE_BACK_DECODER, 1);
 }
 
+/* ---- work that reads keys runs at the key loop's turn (U1 to U8) ---- */
+
+static void callback_does_nothing(int fd, void *data)
+{
+	(void)data;
+	take_the_byte(fd);
+}
+
+/* A row that reads the trace starts a new one and ends it. */
+static void trace_begin(void)
+{
+	unlink(TRACE_FILE);
+	setenv("XWPE_UI_TRACE", TRACE_FILE, 1);
+}
+
+static void trace_end(void)
+{
+	unsetenv("XWPE_UI_TRACE");
+	unlink(TRACE_FILE);
+}
+
+/* Give the turn back to a clean queue and a clean display for the next row. */
+static void turn_clean(void)
+{
+	script_clear();
+	drain_kept();
+	wpe_paint_loop_work(0);
+	wpe_paint_turn();
+	order[0] = '\0';
+}
+
+/* @scenario SC-lsp-turn-u1 */
+/* U1: turn work is not run by the request that asked for it, by a paint that
+   runs now, or by a callback's end; only the turn runs it. */
+static void test_u1_turn_work_is_run_by_the_turn_only(void)
+{
+	reset();
+	trace_begin();
+	chk("asked for the turn: kept, never run now",
+	    wpe_paint_at_turn(paint_letter, (void *)&A, "A at the turn"), WPE_PAINT_DEFERRED);
+	chk_str("the caller did not run it", order, "");
+	chk("a paint asked meanwhile runs now",
+	    wpe_paint_request(paint_letter, (void *)&B, "B"), WPE_PAINT_NOW);
+	chk_str("and that drain left the turn work alone", order, "B");
+	run_fd_callback(callback_does_nothing);
+	chk_str("a callback's end does not run it", order, "B");
+	chk("the trace names the request", trace_has("paint at turn kept A at the turn"), 1);
+	wpe_paint_turn();
+	chk_str("the turn runs it", order, "BA");
+	chk("the trace names the turn", trace_has("paint turn A at the turn"), 1);
+	wpe_paint_turn();
+	chk_str("and only once", order, "BA");
+	trace_end();
+}
+
+/* @scenario SC-lsp-turn-u2 */
+/* U2: order asked is order run; the end of a callback runs the paints ahead
+   of the turn work and stops there. */
+static void test_u2_paints_and_turn_work_run_in_the_order_asked(void)
+{
+	reset();
+	wpe_paint_modal_enter("a dialog");
+	wpe_paint_request(paint_letter, (void *)&C, "C");
+	wpe_paint_at_turn(paint_letter, (void *)&A, "A at the turn");
+	wpe_paint_request(paint_letter, (void *)&B, "B");
+	wpe_paint_modal_leave();
+	run_fd_callback(callback_does_nothing);
+	chk_str("the callback's end draws the paint ahead and stops", order, "C");
+	wpe_paint_turn();
+	chk_str("the turn runs the turn work, then the paint behind it", order, "CAB");
+}
+
+/* @scenario SC-lsp-turn-u3 */
+/* U3: the same turn work asked twice is kept once; a full queue refuses and
+   names it once; a refused request is not one the turn has to wait for. */
+static void test_u3_turn_work_is_kept_once_and_the_queue_is_bounded(void)
+{
+	WpeWaitMark mark;
+	int i;
+
+	reset();
+	wpe_paint_at_turn(paint_letter, (void *)&A, "A at the turn");
+	wpe_paint_at_turn(paint_letter, (void *)&A, "A at the turn");
+	wpe_paint_turn();
+	chk_str("kept once, run once", order, "A");
+	wpe_paint_modal_enter("a dialog");
+	for (i = 0; i < WPE_PAINT_DEFER_MAX; i++) {
+		bound_data[i] = 'a' + i;
+		wpe_paint_request(paint_letter, &bound_data[i], "kept");
+	}
+	wpe_paint_modal_leave();
+	mark = wpe_paint_wait_begin();
+	chk("the seventeenth is refused",
+	    wpe_paint_at_turn(paint_letter, (void *)&B, "the turn work refused"), WPE_PAINT_REFUSED);
+	chk("a refused request ends no wait", wpe_paint_wait_notice(&mark), 0);
+	wpe_paint_turn();
+	chk("the status row names it once", lost_times, 1);
+	chk_str("by its name", lost_said, "the turn work refused");
+	turn_clean();
+}
+
+/* @scenario SC-lsp-turn-u4 */
+/* U4: the wait mark: a request made since the last turn ends a display's
+   wait once, at depth 0 and idle only, and never again for the same one. */
+static void test_u4_a_request_ends_a_wait_once(void)
+{
+	WpeWaitMark mark;
+
+	reset();
+	trace_begin();
+	wpe_paint_turn();
+	mark = wpe_paint_wait_begin();
+	chk("nothing asked: no notice", wpe_paint_wait_notice(&mark), 0);
+	wpe_paint_at_turn(paint_letter, (void *)&A, "A at the turn");
+	chk("asked during the wait: the key loop goes round",
+	    wpe_paint_wait_notice(&mark), WPE_TOP_CHANGED);
+	chk("the trace names the cause", trace_has("wait notice turn"), 1);
+	wpe_paint_turn();
+	mark = wpe_paint_wait_begin();
+	chk("the turn saw it: the next wait is not ended", wpe_paint_wait_notice(&mark), 0);
+
+	script_add(WPE_TYPED_KEY, 'x', 0);
+	wpe_paint_at_turn(paint_letter, (void *)&B, "B at the turn");
+	wpe_paint_turn();
+	chk("a key first: B is still kept", wpe_paint_keys_kept(), 1);
+	mark = wpe_paint_wait_begin();
+	chk("kept and seen: no notice, nothing can spin on it", wpe_paint_wait_notice(&mark), 0);
+	turn_clean();
+
+	mark = wpe_paint_wait_begin();
+	wpe_paint_at_turn(paint_letter, (void *)&A, "A at the turn");
+	wpe_paint_modal_enter("a dialog");
+	chk("a box owns the screen: no notice", wpe_paint_wait_notice(&mark), 0);
+	wpe_paint_modal_leave();
+	turn_clean();
+
+	wpe_paint_turn();
+	mark = wpe_paint_wait_begin();
+	wpe_paint_at_turn(paint_letter, (void *)&A, "A at the turn");
+	text_on_top = 0;
+	chk("a list is on top: not idle, no notice", wpe_paint_wait_notice(&mark), 0);
+	text_on_top = 1;
+	turn_clean();
+
+	wpe_paint_turn();
+	wpe_paint_at_turn(paint_letter, (void *)&A, "A at the turn");
+	mark = wpe_paint_wait_begin();
+	chk("asked after the last turn, before the wait began: the wait is ended",
+	    wpe_paint_wait_notice(&mark), WPE_TOP_CHANGED);
+	turn_clean();
+
+	mark = wpe_paint_wait_begin();
+	wpe_paint_modal_enter("a dialog");
+	top_changes++;
+	chk("a box owns the screen: a new top window is not told either",
+	    wpe_paint_wait_notice(&mark), 0);
+	wpe_paint_modal_leave();
+
+	mark = wpe_paint_wait_begin();
+	top_changes++;
+	chk("a new window on top still ends the wait", wpe_paint_wait_notice(&mark), WPE_TOP_CHANGED);
+	trace_end();
+}
+
+/* @scenario SC-lsp-turn-u5 */
+/* U5: a box opened inside a callback, or by a paint replay, is counted; one
+   opened by turn work is not. */
+static void callback_opens_a_box_for_the_count(int fd, void *data)
+{
+	(void)data;
+	take_the_byte(fd);
+	wpe_paint_modal_enter("a box a callback opened");
+}
+
+static void test_u5_a_box_under_a_callback_or_a_replay_is_counted(void)
+{
+	int under_callback, under_replay;
+
+	reset();
+	trace_begin();
+	under_callback = wpe_paint_modal_under_callback_count();
+	under_replay = wpe_paint_modal_under_replay_count();
+	run_fd_callback(callback_opens_a_box_for_the_count);
+	chk("a box opened in a callback: one", wpe_paint_modal_under_callback_count() - under_callback, 1);
+	chk("and no replay", wpe_paint_modal_under_replay_count() - under_replay, 0);
+	chk("the trace says so", trace_has("modal under a callback a box a callback opened"), 1);
+	wpe_paint_modal_leave();
+
+	under_callback = wpe_paint_modal_under_callback_count();
+	wpe_paint_request(paint_opens_a_box, (void *)&A, "A opens a box");
+	chk("a box a paint replay opened: one", wpe_paint_modal_under_replay_count() - under_replay, 1);
+	chk("and no callback", wpe_paint_modal_under_callback_count() - under_callback, 0);
+	chk("the trace says so", trace_has("modal under a paint replay a box a paint opened"), 1);
+	wpe_paint_modal_leave();
+
+	order[0] = '\0';
+	under_callback = wpe_paint_modal_under_callback_count();
+	under_replay = wpe_paint_modal_under_replay_count();
+	wpe_paint_at_turn(paint_opens_a_box, (void *)&B, "B opens a box at the turn");
+	wpe_paint_turn();
+	chk_str("the turn work ran and opened its box", order, "B");
+	chk("the box is up", wpe_paint_modal_depth(), 1);
+	chk("turn work is not under a callback", wpe_paint_modal_under_callback_count() - under_callback, 0);
+	chk("turn work is not under a replay", wpe_paint_modal_under_replay_count() - under_replay, 0);
+	wpe_paint_modal_leave();
+	trace_end();
+}
+
+/* @scenario SC-lsp-turn-u6 */
+/* U6: a key typed before the turn is read first; the turn work waits for the
+   next round, and an Esc typed then is a key, not a stop. */
+static void test_u6_a_key_typed_before_the_turn_is_read_first(void)
+{
+	WpeTypedKey k;
+
+	reset();
+	trace_begin();
+	script_clear();
+	script_add(WPE_TYPED_KEY, 'x', 0);
+	script_add(WPE_TYPED_KEY, 27, 0);
+	wpe_paint_request(paint_letter, (void *)&B, "B");
+	wpe_paint_at_turn(paint_letter, (void *)&A, "A at the turn");
+	wpe_paint_turn();
+	chk_str("the paint ahead is drawn, the turn work waits for the keys", order, "B");
+	chk("both keys are kept for the reader, Esc among them", wpe_paint_keys_kept(), 2);
+	chk("the first key comes back first", wpe_paint_keys_next(&k) && k.key == 'x', 1);
+	wpe_paint_turn();
+	chk_str("one key is still kept: the turn work still waits", order, "B");
+	chk("Esc is given back as a key", wpe_paint_keys_next(&k) && k.key == 27, 1);
+	wpe_paint_turn();
+	chk_str("nothing typed: the turn runs the work", order, "BA");
+	chk("the trace says why it waited", trace_has("paint turn waits for keys"), 1);
+	trace_end();
+	turn_clean();
+}
+
+/* @scenario SC-lsp-turn-u7 */
+/* U7: no turn work while a callback or the loop's own work is running, even
+   when a nested key loop calls the turn. */
+static void callback_asks_then_goes_round(int fd, void *data)
+{
+	(void)data;
+	take_the_byte(fd);
+	wpe_paint_at_turn(paint_letter, (void *)&A, "A at the turn");
+	wpe_paint_turn();
+	log_letter('c');
+}
+
+static void test_u7_no_turn_work_inside_a_callback_or_loop_work(void)
+{
+	reset();
+	trace_begin();
+	run_fd_callback(callback_asks_then_goes_round);
+	chk_str("a nested key loop in a callback ran nothing", order, "c");
+	chk("the trace says it refused", trace_has("paint turn refused in a callback"), 1);
+	wpe_paint_turn();
+	chk_str("the turn after the callback runs it", order, "cA");
+
+	order[0] = '\0';
+	wpe_paint_at_turn(paint_letter, (void *)&B, "B at the turn");
+	wpe_paint_loop_work(1);
+	wpe_paint_turn();
+	chk_str("loop work running: refused", order, "");
+	wpe_paint_loop_work(0);
+	wpe_paint_turn();
+	chk_str("loop work over: run", order, "B");
+	trace_end();
+}
+
+/* @scenario SC-lsp-turn-u8 */
+/* U8: turn work runs outside the replay bracket, as the handling of the
+   user's key does: a paint it asks for while idle draws now, and a box that
+   paint opens is counted as under a replay. */
+static int turn_verdict = -1;
+
+static void turn_work_asks_for_a_paint(void *data)
+{
+	(void)data;
+	log_letter('T');
+	turn_verdict = wpe_paint_request(paint_letter, (void *)&B, "B");
+	log_letter('t');
+}
+
+static void turn_work_asks_for_a_box_paint(void *data)
+{
+	(void)data;
+	wpe_paint_request(paint_opens_a_box, (void *)&C, "C opens a box");
+}
+
+static void test_u8_turn_work_runs_outside_the_replay_bracket(void)
+{
+	int under_replay;
+
+	reset();
+	turn_verdict = -1;
+	wpe_paint_at_turn(turn_work_asks_for_a_paint, NULL, "turn work");
+	wpe_paint_turn();
+	chk("a paint asked by turn work draws now", turn_verdict, WPE_PAINT_NOW);
+	chk_str("in the order it was asked", order, "TBt");
+
+	order[0] = '\0';
+	under_replay = wpe_paint_modal_under_replay_count();
+	wpe_paint_at_turn(turn_work_asks_for_a_box_paint, NULL, "turn work");
+	wpe_paint_turn();
+	chk_str("the paint ran and opened its box", order, "C");
+	chk("that replay's box is counted", wpe_paint_modal_under_replay_count() - under_replay, 1);
+	wpe_paint_modal_leave();
+}
+
+/* @scenario SC-lsp-turn-u9 */
+/* U9: a paint and turn work with the same function and data are two entries:
+   the paint runs in the replay bracket, the turn work outside it. */
+static void test_u9_a_paint_and_turn_work_with_the_same_data_stay_two(void)
+{
+	int under_replay;
+
+	reset();
+	wpe_paint_modal_enter("a dialog");
+	chk("the paint is kept",
+	    wpe_paint_request(paint_opens_a_box, (void *)&A, "A opens a box"), WPE_PAINT_DEFERRED);
+	chk("the same turn work is kept too, not folded into the paint",
+	    wpe_paint_at_turn(paint_opens_a_box, (void *)&A, "A opens a box"), WPE_PAINT_DEFERRED);
+	wpe_paint_modal_leave();
+	under_replay = wpe_paint_modal_under_replay_count();
+	wpe_paint_turn();
+	chk_str("the paint ran and its box holds the turn work back", order, "A");
+	chk("the paint's box is counted as under a replay",
+	    wpe_paint_modal_under_replay_count() - under_replay, 1);
+	wpe_paint_modal_leave();
+	wpe_paint_turn();
+	chk_str("the turn work is still there and runs", order, "AA");
+	chk("outside the replay bracket: its box is not counted",
+	    wpe_paint_modal_under_replay_count() - under_replay, 1);
+	wpe_paint_modal_leave();
+	turn_clean();
+}
+
+/* @scenario SC-lsp-turn-u10 */
+/* U10: a turn that cannot run (nested in turn work, or called by a paint that
+   is drawing) still notes what it has seen, so a wait cannot spin on it. */
+static int notice_in_a_paint = -1;
+static int notice_in_turn_work = -1;
+
+static void paint_goes_round_the_loop(void *data)
+{
+	WpeWaitMark mark;
+
+	(void)data;
+	wpe_paint_at_turn(paint_letter, (void *)&B, "B at the turn");
+	wpe_paint_turn();
+	mark = wpe_paint_wait_begin();
+	notice_in_a_paint = wpe_paint_wait_notice(&mark);
+}
+
+static void turn_work_goes_round_the_loop(void *data)
+{
+	WpeWaitMark mark;
+
+	(void)data;
+	wpe_paint_at_turn(paint_letter, (void *)&C, "C at the turn");
+	wpe_paint_turn();
+	mark = wpe_paint_wait_begin();
+	notice_in_turn_work = wpe_paint_wait_notice(&mark);
+}
+
+static void test_u10_a_turn_that_cannot_run_still_notes_what_it_saw(void)
+{
+	reset();
+	notice_in_a_paint = notice_in_turn_work = -1;
+	wpe_paint_request(paint_goes_round_the_loop, NULL, "a paint that goes round");
+	chk("a turn called by a paint: the wait is not ended", notice_in_a_paint, 0);
+	turn_clean();
+
+	wpe_paint_at_turn(turn_work_goes_round_the_loop, NULL, "turn work that goes round");
+	wpe_paint_turn();
+	chk("a turn nested in turn work: the wait is not ended", notice_in_turn_work, 0);
+	turn_clean();
+}
+
 int main(void)
 {
 	test_nothing_is_idle_before_the_desk_is_known();
@@ -1440,6 +1824,16 @@ int main(void)
 	test_r2_1_a_kept_paste_keeps_its_end();
 	test_a_paste_that_streams_into_the_box_stays_whole();
 	test_k4_a_question_drops_released_keys_as_type_ahead();
+	test_u1_turn_work_is_run_by_the_turn_only();
+	test_u2_paints_and_turn_work_run_in_the_order_asked();
+	test_u3_turn_work_is_kept_once_and_the_queue_is_bounded();
+	test_u4_a_request_ends_a_wait_once();
+	test_u5_a_box_under_a_callback_or_a_replay_is_counted();
+	test_u6_a_key_typed_before_the_turn_is_read_first();
+	test_u7_no_turn_work_inside_a_callback_or_loop_work();
+	test_u8_turn_work_runs_outside_the_replay_bracket();
+	test_u9_a_paint_and_turn_work_with_the_same_data_stay_two();
+	test_u10_a_turn_that_cannot_run_still_notes_what_it_saw();
 	if (fails) {
 		printf("test_paint: %d failure(s)\n", fails);
 		return 1;

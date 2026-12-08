@@ -234,6 +234,22 @@ def test_an_edits_notice_offers_keep_waiting_and_no_retry(tmp_path):
     assert "Keep waiting" in menu and "Retry with less context" not in menu, menu
 
 
+# @scenario SC-ai-runtime-55
+def test_policy_wait_keeps_waiting_at_the_turn_and_the_run_ends_when_the_answer_comes(tmp_path):
+    srv = _Script([("DONE ok", gui_owner.scaled(9))])
+    srv.start()
+    try:
+        env = _env(tmp_path, srv, XWPE_AI_STALL_NOTICE="3", XWPE_AI_STALL_POLICY="wait")
+        with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env) as s:
+            _agent(s, "go")
+            assert _wait_trace(s, tmp_path, "agent wait keep=1 by=policy"), _trace(tmp_path)
+            assert _wait_trace(s, tmp_path, "agent end reason=done"), _trace(tmp_path)
+    finally:
+        srv.stop()
+    assert len(srv.bodies) == 1, "keeping waiting sent the request again"
+    _assert_each_policy_act_ran_at_the_turn(_trace(tmp_path), "keep", r"agent wait keep=\d+ ")
+
+
 # @scenario SC-ai-runtime-53
 def test_alt_g_w_keeps_waiting_and_the_next_notice_comes_one_notice_time_later(tmp_path):
     srv = _Script([("DONE ok", gui_owner.scaled(9))])
@@ -390,6 +406,16 @@ def test_policy_retry_sends_the_held_turn_again_three_times_and_then_stops_the_r
     trace = _trace(tmp_path)
     assert len(re.findall(r"agent stall retry=\d+ ", trace)) == 3, trace
     assert "agent stall retry=3 " in trace and "by=policy" in trace, trace
+    _assert_each_policy_act_ran_at_the_turn(trace, "retry", r"agent stall retry=\d+ ")
+
+
+def _assert_each_policy_act_ran_at_the_turn(trace, kind, act_pattern):
+    """The heartbeat only asks: every act the policy took is preceded by the line the key loop's turn
+    writes, one for one.  An act taken inside the heartbeat's timer has no such line before it."""
+    marks = "agent policy at turn %s" % kind
+    seq = [("turn" if marks in ln else "act") for ln in trace.splitlines()
+           if marks in ln or re.search(act_pattern + r".*by=policy", ln)]
+    assert seq and len(seq) % 2 == 0 and seq == ["turn", "act"] * (len(seq) // 2), (seq, trace)
 
 
 # @scenario SC-ai-runtime-55
@@ -408,6 +434,7 @@ def test_policy_retry_does_not_retry_a_model_that_is_loading(tmp_path):
     finally:
         srv.stop()
     assert "agent stall retry" not in _trace(tmp_path), _trace(tmp_path)
+    _assert_each_policy_act_ran_at_the_turn(_trace(tmp_path), "keep", r"agent wait keep=\d+ ")
 
 
 # @scenario SC-ai-runtime-55

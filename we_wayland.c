@@ -2120,7 +2120,8 @@ static void wl_trace_key_counts(void)
 static int e_w_getch(void)
 {
  int code;
- unsigned long top_before;        /* what was on top before the wait */
+ WpeWaitMark wait_mark;           /* what the owner had seen before the wait */
+ int notice;                      /* what the owner says happened during it */
 
  e_refresh();
 
@@ -2191,18 +2192,20 @@ static int e_w_getch(void)
    e_refresh();
    continue;
   }
-  top_before = e_window_top_count();
+  wait_mark = wpe_paint_wait_begin();
   wl_pump_once(1);                 /* block in the shared poll, then dispatch */
   /* A build that ended while the editor waited can put another window on
-     top.  No physical key was consumed, so the wait says so with a code of
-     its own and the key loop leaves; a configure that arrived at the same
-     time is still pending and is applied at the top of the next turn, as
-     WPE_RESIZE above is.  A box that owns the screen keeps the build's end
-     behind itself, so only the editor's own loops, at depth 0, are told. */
-  if (e_window_top_count() != top_before && wpe_paint_modal_depth() == 0)
+     top, and an answer can wait for the key loop's turn.  No physical key
+     was consumed, so the wait says so with a code of its own and the key
+     loop goes round; a configure that arrived at the same time is still
+     pending and is applied at the top of the next turn, as WPE_RESIZE above
+     is.  A box that owns the screen keeps both behind itself, so only the
+     editor's own loops, at depth 0, are told. */
+  notice = wpe_paint_wait_notice(&wait_mark);
+  if (notice)
   {
    e_input_was_char = 0;
-   return WPE_TOP_CHANGED;
+   return notice;
   }
  }
 }

@@ -2154,14 +2154,16 @@ int e_eingabe(ECNT *e)
   by_click = 0;           /* noted afresh where the reader reports a click */
   e_auto_indent_key_close(e, &indent_step);   /* the last key never reached its end */
   /* What came behind a box (a reply, a build's end, a stop, an answer,
-     program output) is shown before the next key is read, and before the
+     program output) is shown before the next key is read, as is the work a
+     callback deferred to this point (a list or menu that reads keys, run
+     between two keys and never inside the callback), and before the
      entry check below asks which window the user sees.  Showing it can close
      the last window or put another one on top: a build that ended behind a
      box gives the keys back to the window the user was in, and that window
      can be the project list.  The screen's owner runs it only while a text
      window is on top and no box owns the screen, so an empty desk or a list
      in front leaves the loop where it was. */
-  wpe_paint_replay_if_idle();
+  wpe_paint_turn();
   if (e->mxedt >= 1)
    f = e->f[e->mxedt];            /* the window on top now is the one asked about */
   /* One check, asked of the window that is on top now, covers both the

@@ -2165,7 +2165,8 @@ int e_x_getch()
  unsigned int key_b;
  XSizeHints size_hints;
  int keyboard_watched;
- unsigned long top_before;        /* what was on top before the wait */
+ WpeWaitMark wait_mark;           /* what the owner had seen before the wait */
+ int notice;                      /* what the owner says happened during it */
 
  if (e_x_apply_pending_resize())
   return WPE_RESIZE;
@@ -2206,19 +2207,20 @@ int e_x_getch()
    extern void e_d_place_cursor_in_messages(void);
    if (e_d_async_pending)
     e_d_place_cursor_in_messages();
-   top_before = e_window_top_count();
+   wait_mark = wpe_paint_wait_begin();
    e_x_wait_for_event(E_X_WAIT_NO_BOUND, E_X_WAKE_ON_ANY_EVENT);
    /* A build that ended while the editor waited can put another window on
-      top.  No physical key was consumed, so the wait says so with a code of
-      its own and the key loop leaves; a resize that arrived at the same time
-      is still pending and is laid out at the top of the next turn, exactly
-      as WPE_RESIZE above is.  A box that owns the screen keeps the build's
-      end behind itself, so only the editor's own loops, at depth 0, are
-      told. */
-   if (e_window_top_count() != top_before && wpe_paint_modal_depth() == 0)
+      top, and an answer can wait for the key loop's turn.  No physical key
+      was consumed, so the wait says so with a code of its own and the key
+      loop goes round; a resize that arrived at the same time is still
+      pending and is laid out at the top of the next turn, exactly as
+      WPE_RESIZE above is.  A box that owns the screen keeps both behind
+      itself, so only the editor's own loops, at depth 0, are told. */
+   notice = wpe_paint_wait_notice(&wait_mark);
+   if (notice)
    {
     e_input_was_char = 0;          /* the editor's own code is never a typed character */
-    return WPE_TOP_CHANGED;
+    return notice;
    }
   }
   if (!XPending(WpeXInfo.display))
