@@ -556,10 +556,9 @@ READ_ONLY_SAY = "Read-only window: the text is unchanged"
 # @scenario SC-modern-keymap-15
 @pytest.mark.parametrize("key, seed, filename", [
     (CTRL_SLASH_LEGACY, "a = 1\n", "t.py"),
-    (ALT_DOWN, "a\nb\n", "t.txt"),
     (CTRL_SHIFT_ALT_DOWN, "a\nb\n", "t.txt"),
     ("\x10>unindent\r", "    a\n", "t.txt"),
-], ids=["comment", "move", "duplicate", "unindent-by-name"])
+], ids=["comment", "duplicate", "unindent-by-name"])
 def test_a_line_command_in_a_read_only_file_says_so_and_changes_nothing(tmp_path, key, seed,
                                                                         filename):
     from edit_model.oracle import EditSession
@@ -569,3 +568,58 @@ def test_a_line_command_in_a_read_only_file_says_so_and_changes_nothing(tmp_path
         s.send(["\x10"] + list(">unindent") + ["\r"] if key.startswith("\x10") else [key])
         assert READ_ONLY_SAY in s.display()[-1], "\n".join(s.display())
         assert s.last.win.text_rows() == before
+
+
+def _first_text_row_has_line1(rows):
+    """Is the first line of PAGE_TEXT still on a row of the screen?"""
+    import re
+    return any(re.search(r"\bline1\b", row) for row in rows)
+
+
+# @scenario SC-modern-keymap-15
+@pytest.mark.parametrize("key", [ALT_DOWN, ALT_UP], ids=["down", "up"])
+def test_alt_arrows_page_a_read_only_file_instead_of_refusing_a_move(tmp_path, key):
+    """A window whose text cannot change has no line to move: Alt-Down pages it
+    as the console always did, Alt-Up pages back, and neither says the window
+    is read-only.  The key table folds the key, not the move line command."""
+    from edit_model.oracle import EditSession
+    with EditSession(str(tmp_path), PAGE_TEXT, filename="t.txt", file_mode=0o444,
+                     env_extra=MODERN) as s:
+        s.send([ALT_DOWN])
+        down = "\n".join(s.display())
+        assert not _first_text_row_has_line1(s.display()), down
+        assert READ_ONLY_SAY not in down, down
+        if key == ALT_UP:
+            s.send([ALT_UP])
+            up = "\n".join(s.display())
+            assert up != down, up
+            assert READ_ONLY_SAY not in up, up
+
+
+# @scenario SC-modern-keymap-15
+def test_alt_down_does_not_say_read_only_in_the_messages_window(tmp_path):
+    """Window > Messages is a window nobody types into: Alt-Down there is the
+    page key, not a refused line move."""
+    with WpeSession(str(tmp_path), "a\nb\n", filename="t.c", env_extra=MODERN) as w:
+        w.key(wpe_driver.ALT.WINDOW, "m", delay=0.6)
+        w.key(ALT_DOWN, delay=0.6)
+        screen = "\n".join(w.display())
+        assert "Messages" in screen, screen
+        assert READ_ONLY_SAY not in screen, screen
+
+
+# @scenario SC-modern-keymap-17
+def test_ctrl_page_up_twice_walks_the_ring_back_the_way_page_down_walks_it(tmp_path):
+    """Three windows, the file first.  Ctrl-PgUp twice from the third reaches
+    the file (third, second, file); the old step swapped the last two and came
+    back to the third."""
+    got = _text(tmp_path, "abc\n", [CTRL_N, CTRL_N, CTRL_PGUP, CTRL_PGUP, "Y"])
+    assert got == "Yabc\n", got
+
+
+# @scenario SC-modern-keymap-17
+def test_ctrl_page_up_undoes_ctrl_page_down_in_a_ring_of_three(tmp_path):
+    """Down, up, up, down, down walks file, third, second, third, file."""
+    keys = [CTRL_N, CTRL_N, CTRL_PGDN, CTRL_PGUP, CTRL_PGUP, CTRL_PGDN, CTRL_PGDN, "Y"]
+    got = _text(tmp_path, "abc\n", keys)
+    assert got == "Yabc\n", got

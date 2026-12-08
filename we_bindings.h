@@ -237,7 +237,7 @@ typedef enum {
  X(MOVE_LINE_DOWN, "Move line down", "Move the line, or the selected lines, one line down") \
  X(DUPLICATE_LINE_UP, "Duplicate line up", "Copy the line, or the selected lines, above themselves") \
  X(DUPLICATE_LINE, "Duplicate line", "Copy the line, or the selected lines, below themselves") \
- X(PREV_WINDOW, "Previous window", "Bring the window behind the front one to the front") \
+ X(PREV_WINDOW, "Previous window", "Bring the previous window of the ring to the front") \
  X(UNINDENT, "Unindent", "Move the selected lines, or the cursor's line, to the left")
 
 typedef enum {
@@ -263,6 +263,7 @@ typedef enum {
 #define WPE_ROW_NO_SESSION 0x10u  /* only while no debugger session is open (F10 opens the menu) */
 #define WPE_ROW_IN_SESSION 0x20u  /* only while a debugger session is open (F10 steps over) */
 #define WPE_ROW_EXTENDS 0x40u     /* a cursor move with Shift held: the move also extends the selection */
+#define WPE_ROW_YIELDS 0x80u      /* a key that had an older meaning: where the text cannot change, that meaning stands */
 /* Not a row flag: the @flag of wpe_binding_key_text that takes every row a key
    sends, for a command only the palette names (it has no menu row to say which
    of its keys the menu shows). */
@@ -373,6 +374,22 @@ int wpe_binding_window_number(int code);
  * Return: the code the readers see.
  */
 int wpe_binding_fold(int code, int style, int context);
+
+/**
+ * wpe_binding_fold_in - The code a reader sees in a window, as it is now.
+ * @code, @style, @context: as wpe_binding_fold.
+ * @text_fixed: non-zero when the window's text cannot change (Messages, a
+ * help page, a read-only file).
+ *
+ * What the user gets: in a window that cannot be edited the keys of the line
+ * commands (Alt-Up and Alt-Down move a line) mean what the same keys meant
+ * before they were bound, so Alt-Up and Alt-Down page through the Messages
+ * window instead of being refused.  One rule for every such window: a row
+ * flagged WPE_ROW_YIELDS is not bound there.  A key with no older meaning
+ * (Ctrl-/) stays bound, and its refusal says the window is read-only.
+ * Return: the code the reader sees.
+ */
+int wpe_binding_fold_in(int code, int style, int context, int text_fixed);
 
 /**
  * wpe_binding_table - Every row, in the order the reference prints them.

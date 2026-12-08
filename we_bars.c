@@ -100,7 +100,8 @@ static const WpeBarSpec eblst_lsp_spec[] = {
  BAR(HELP_EDITOR, "Help", 0), BAR(SAVE, "Save", 8),
  BAR2(FILE_MANAGER, "Files", 16, "Open", 20),
  BAR2(CLOSE_WINDOW, "Close", 25, "Close", 29),
- BAR2(FIND, "Search", 34, "Find", 40),
+ BAR2(FIND, "Find", 34, "Find", 40),   /* "Find" in both styles: with "pyright" in the next
+                                           entry, "Search" leaves "Alt-X Quit" cut at 80 columns */
  FIX2("Alt-Q ? Metals", 44, 52, 0, 7, WPE_LSP_MENU),
  BAR_B(MAKE, "Build", 59),
  BAR2(QUIT, "Quit", 68, "Quit", 67)
@@ -364,4 +365,72 @@ int e_bar_length(WOPT *bar)
   if (e_bars[b].bar == bar)
    return(e_bars[b].count);
  return(0);
+}
+
+/**
+ * e_pack_button_bar - Arrange a status-bar's clickable shortcuts compactly.
+ * @bar: the button list to lay out (modified in place).
+ * @n:   number of buttons in @bar.
+ * @x0:  first column.
+ * @gap: blank columns left between adjacent buttons.
+ *
+ * Gives a window's bottom shortcut bar (F1 Help, Add, Delete, ...) the same
+ * tight, left-aligned look as the editor's, instead of wide gaps the user
+ * reads as "broken".  Each label is placed right after the previous one with
+ * a uniform gap, and the stored position drives both where the label is drawn
+ * and where a mouse click on it lands, so what the user sees and what they
+ * can click always agree.
+ */
+void e_pack_button_bar(WOPT *bar, int n, int x0, int gap)
+{
+ int i, x = x0;
+
+ for (i = 0; i < n; i++)
+ {
+  bar[i].x = x;
+  x += (int)strlen(bar[i].t) + gap;
+ }
+}
+
+/** The widest gap between entries that still lets the last one end whole.
+    The entries are drawn one column in and the last must end at or before
+    the second column from the right edge; a gap of two reproduces the
+    hand-tuned spacing, one is the tightest that keeps the entries apart. */
+#define BAR_WIDE_GAP 2
+#define BAR_TIGHT_GAP 1
+
+/**
+ * e_bar_pack_to_fit - Lay a bar out again, tight, so its last entry ends whole.
+ * @bar: a bar whose entry text changed (a server's name on the language
+ *   server bar).
+ *
+ * What the user gets: the last entry (Alt-X Quit) is never cut at the right
+ * edge, whatever the name of the language server.  The wide gap is used when
+ * the row still fits with it, the tight one when it does not.
+ */
+static void e_bar_pack_to_fit(WOPT *bar)
+{
+ int i, sum = 0, n = e_bar_length(bar);
+
+ for (i = 0; i < n; i++)
+  sum += (int)strlen(bar[i].t);
+ e_pack_button_bar(bar, n, 0,
+                   (sum + (n - 1) * BAR_WIDE_GAP <= MAXSCOL - 2) ? BAR_WIDE_GAP : BAR_TIGHT_GAP);
+}
+
+/* Where the language-server name sits on the two bars that carry it. */
+#define BAR_LSP_NAME_ENTRY 5
+#define BAR_LSPAI_NAME_ENTRY 4
+
+void e_bars_name_server(const char *server)
+{
+ static char label[E_BAR_LABEL_LEN];
+
+ snprintf(label, sizeof(label), "Alt-Q ? %s", server);
+ eblst_lsp_bar[BAR_LSP_NAME_ENTRY].t = label;
+ e_bar_pack_to_fit(eblst_lsp_bar);
+#ifdef WPE_AI
+ eblst_lspai_bar[BAR_LSPAI_NAME_ENTRY].t = label;
+ e_bar_pack_to_fit(eblst_lspai_bar);
+#endif
 }

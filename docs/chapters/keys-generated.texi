@@ -27,7 +27,7 @@ cell with no key means the style binds none.
 @item Command palette @tab Search every command by name and run it @tab @tab @kbd{Ctrl-Shift-P} @tab Ctrl-P, then >
 @item Cascade @tab Stack the windows @tab @tab @kbd{Sun Front} @tab
 @item Next window @tab Bring the next window to the front @tab @kbd{F6}, @kbd{Alt-N} @tab @kbd{F6}, @kbd{Alt-N}, @kbd{Ctrl-Tab}, @kbd{Ctrl-PgDn} @tab F6 or Alt-N
-@item Previous window @tab Bring the window behind the front one to the front @tab @tab @kbd{Ctrl-PgUp} @tab Ctrl-P, then >previous window
+@item Previous window @tab Bring the previous window of the ring to the front @tab @tab @kbd{Ctrl-PgUp} @tab Ctrl-P, then >previous window
 @item Quit @tab Leave the editor @tab @kbd{Alt-X}, @kbd{Sun Stop} @tab @kbd{Sun Stop}, @kbd{Ctrl-Q}, @kbd{Alt-X}, @kbd{Alt-F4} @tab Ctrl-Q; the window manager keeps Alt-F4
 @item File manager (home) @tab Open the file manager at the first directory @tab @kbd{Ctrl-F3} @tab @tab
 @item Zoom @tab Enlarge the window or restore it @tab @kbd{F5}, @kbd{Sun Front}, @kbd{Alt-Z} @tab @tab

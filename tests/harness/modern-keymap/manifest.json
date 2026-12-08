@@ -1299,6 +1299,41 @@
    "layer": "ncurses",
    "test": "tests/test_line_commands.py::test_shift_tab_does_nothing_in_the_borland_style",
    "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Alt-Up and Alt-Down move the lines in Modern and page in Borland, and page in a window whose text cannot change",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_alt_arrows_page_a_read_only_file_instead_of_refusing_a_move",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Alt-Up and Alt-Down move the lines in Modern and page in Borland, and page in a window whose text cannot change",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_alt_down_does_not_say_read_only_in_the_messages_window",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-17",
+   "requirement": "Ctrl-PgDn and Ctrl-PgUp switch window in Modern and stay the end and start of the text in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_ctrl_page_up_twice_walks_the_ring_back_the_way_page_down_walks_it",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-17",
+   "requirement": "Ctrl-PgDn and Ctrl-PgUp switch window in Modern and stay the end and start of the text in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_ctrl_page_up_undoes_ctrl_page_down_in_a_ring_of_three",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-41",
+   "requirement": "The Modern bottom bar names ^P Cmd and a click on it opens the box; the Borland bar does not",
+   "layer": "ncurses",
+   "test": "tests/test_bottom_bar_fit.py::test_the_bar_ends_with_a_whole_quit_entry_at_80_columns",
+   "status": "covered"
   }
  ]
 }

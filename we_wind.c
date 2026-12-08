@@ -3442,18 +3442,46 @@ int e_ed_next(FENSTER *f)
 }
 
 /**
- * e_ed_prev - Previous window: bring the window behind the front one to the
- * front.
+ * e_ed_front_to_back - Put the front window at the back of the stack.
+ * @cn: the editor's windows.
+ *
+ * The one move that undoes e_ed_next: the stack turns the other way, so the
+ * window that was second from the front comes to the front.
+ */
+static void e_ed_front_to_back(ECNT *cn)
+{
+ FENSTER *ft = cn->f[cn->mxedt];
+ int te = cn->edt[cn->mxedt];
+ int i;
+
+ for (i = cn->mxedt; i >= 1; i--)
+  e_free_view(&cn->f[i]->pic);
+ for (i = cn->mxedt; i > 1; i--)
+ {
+  cn->edt[i] = cn->edt[i - 1];
+  cn->f[i] = cn->f[i - 1];
+ }
+ cn->f[1] = ft;
+ cn->edt[1] = te;
+ cn->curedt = cn->edt[cn->mxedt];
+ e_window_stack_changed();
+ e_rep_win_tree(cn);
+}
+
+/**
+ * e_ed_prev - Previous window: the window before the front one, in the order
+ * Next walks.
  * @f: the window the command came from.
  *
- * What the user gets: Ctrl-PgUp flips back to the window used just before
- * this one, and pressed again flips forward again.  With one window open it
+ * What the user gets: Ctrl-PgUp and Ctrl-PgDn walk the same ring of windows
+ * in opposite directions, so one key undoes the other whatever the number of
+ * windows open (VS Code's next and previous editor).  With one window open it
  * does nothing.
  * Return: 0.
  */
 int e_ed_prev(FENSTER *f)
 {
- if (f->ed->mxedt > 1) e_ed_bring_to_front(f, f->ed->edt[f->ed->mxedt - 1]);
+ if (f->ed->mxedt > 1) e_ed_front_to_back(f->ed);
  return(0);
 }
 

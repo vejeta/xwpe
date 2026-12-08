@@ -877,6 +877,15 @@ static void test_modern_table(void)
 		fail("unbound Ctrl-Space gives no key", 0, "kept", "0");
 	if (wpe_binding_fold(WPE_CTRL_SPACE, WPE_STYLE_MODERN, WPE_CTX_EDIT) != WPE_CTRL_SPACE)
 		fail("Modern Ctrl-Space in the editor stays", 0, "folded", "kept");
+	/* a window whose text cannot change reads Alt-Up and Alt-Down as the page keys; a key with no older meaning stays */
+	if (wpe_binding_fold_in(WPE_ALT_DOWN, WPE_STYLE_MODERN, WPE_CTX_EDIT, 1) != BDO ||
+	    wpe_binding_fold_in(WPE_ALT_UP, WPE_STYLE_MODERN, WPE_CTX_EDIT, 1) != BUP)
+		fail("Alt-Up and Alt-Down page a fixed window", 0, "kept", "PgUp, PgDn");
+	if (wpe_binding_fold_in(WPE_ALT_DOWN, WPE_STYLE_MODERN, WPE_CTX_EDIT, 0) != WPE_ALT_DOWN ||
+	    wpe_binding_fold(WPE_ALT_DOWN, WPE_STYLE_MODERN, WPE_CTX_EDIT) != WPE_ALT_DOWN)
+		fail("Alt-Down moves a line in an editable window", 0, "folded", "kept");
+	if (wpe_binding_fold_in(WPE_CTRL_SLASH, WPE_STYLE_MODERN, WPE_CTX_EDIT, 1) != WPE_CTRL_SLASH)
+		fail("Ctrl-/ stays bound in a fixed window", 0, "folded", "kept");
 	/* a list window keeps what the window and program contexts bind and folds what only text binds */
 	if (wpe_binding_fold(WPE_CTRL_SPACE, WPE_STYLE_MODERN, WPE_CTX_LIST) != WPE_CTRL_SPACE ||
 	    wpe_binding_fold(WPE_CTRL_TAB, WPE_STYLE_MODERN, WPE_CTX_LIST) != WPE_CTRL_TAB ||
@@ -1009,7 +1018,7 @@ static const OldEntry old_eblst_prog_o[] = {
 	ROW("Alt-X Quit", 68, 0, 5, AltX) };
 static const OldEntry old_eblst_lsp_o[] = {
 	ROW("F1 Help", 0, 0, 2, F1), ROW("F2 Save", 8, 0, 2, F2), ROW("F3 Files", 16, 0, 2, F3),
-	ROW("^W Close", 25, 0, 2, CtrlW), ROW("F4 Search", 34, 0, 2, F4),
+	ROW("^W Close", 25, 0, 2, CtrlW), ROW("F4 Find", 34, 0, 2, F4),
 	ROW("Alt-Q ? Metals", 44, 0, 7, WPE_LSP_MENU), ROW("F9 Build", 59, 0, 2, F9),
 	ROW("Alt-X Quit", 68, 0, 5, AltX) };
 static const OldEntry old_eblst_lsp_u[] = {
@@ -1193,6 +1202,54 @@ static void test_bars(void)
 	}
 }
 
+/* The bars are laid out for the grid in use, which starts at 80 columns. */
+/* The names a language server's bar entry takes (e_lsp_servers in we_debug.c). */
+static const char *const server_names[] = { "Metals", "clangd", "pyright", "pylsp", "gopls", "rust" };
+
+/** Does every entry of the bar end before the next begins, and the last one
+    end whole at 80 columns?  The entries are drawn one column in, so the last
+    ends at or before the second column from the right edge. */
+static void check_bar_fits(const char *name, WOPT *bar, int style, const char *what)
+{
+	int i, n = e_bar_length(bar);
+
+	for (i = 0; i < n; i++) {
+		int end = bar[i].x + (int)strlen(bar[i].t);
+
+		if (i + 1 < n && end > bar[i + 1].x) {
+			printf("FAIL: bar %s style %d %s: \"%s\" ends at %d past the next entry at %d\n",
+			       name, style, what, bar[i].t, end, bar[i + 1].x);
+			fails++;
+		}
+		if (i + 1 == n && end > WPE_GRID_START_COLS - 2) {
+			printf("FAIL: bar %s style %d %s: \"%s\" ends at %d, cut at 80 columns\n",
+			       name, style, what, bar[i].t, end);
+			fails++;
+		}
+	}
+}
+
+/** Every bar in every style fits 80 columns whole, and so do the two bars that
+    carry the language server's name, for each name a server gives them. */
+static void test_bars_fit(void)
+{
+	size_t b, s;
+	int style;
+
+	for (style = 0; style < WPE_STYLE_COUNT; style++) {
+		e_bars_use_style(style);
+		for (b = 0; b < sizeof(bars) / sizeof(bars[0]); b++)
+			check_bar_fits(bars[b].name, bars[b].bar, style, "as filled");
+		for (s = 0; s < sizeof(server_names) / sizeof(server_names[0]); s++) {
+			e_bars_name_server(server_names[s]);
+			check_bar_fits("eblst_lsp", eblst_lsp_bar, style, server_names[s]);
+#if WPE_BUILT_AI
+			check_bar_fits("eblst_lspai", eblst_lspai_bar, style, server_names[s]);
+#endif
+		}
+	}
+}
+
 /* ------------------------------------------------------------------ */
 /* the rules of the table                                              */
 
@@ -1331,6 +1388,7 @@ int main(void)
 	test_modern_table();
 	test_delivery();
 	test_bars();
+	test_bars_fit();
 	test_table_rules();
 	if (fails) {
 		printf("test_bindings: %d failures\n", fails);
