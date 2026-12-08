@@ -204,7 +204,8 @@ def test_a_held_turn_gets_a_notice_that_says_what_the_server_reports(tmp_path):
         srv.stop()
     trace = _trace(tmp_path)
     assert "no answer for" in screen, screen
-    assert "Esc cancel" in screen and "Alt-G W" not in screen, screen
+    assert "Esc cancel" in screen and "Alt-G W keep waiting" in screen, screen
+    assert "Alt-G L" not in screen, "turn 1 has nothing to fold: Retry is not offered:\n" + screen
     assert "(Esc cancels)" in screen, "the waiting line is gone while the notice stands:\n" + screen
     assert re.search(r"agent wait notice=1 probe=working silence_s=\d+ expected_s=0", trace), trace
     assert on_disk.startswith("Zint main"), "the editor did not take the key while waiting:\n" + on_disk
@@ -419,7 +420,7 @@ def test_a_command_line_backend_at_work_says_its_process_is_alive_and_offers_no_
         screen = _screen(s)
         assert wait_until(s, lambda: _let_go(fifo), tmo=POLL_S, what="the stand-in reading its hold")
         assert wait_until(s, lambda: "AI: ok" in _screen(s), tmo=POLL_S, what="the reply")
-    assert "Esc cancel" in screen, screen
+    assert "Esc cancel" in screen and "Alt-G W keep waiting" in screen, screen
     assert "Alt-G L" not in screen and "stream stopped" not in screen, screen
     assert "agent wait notice=1 probe=unknown" in _trace(tmp_path), _trace(tmp_path)
 

@@ -47,6 +47,15 @@ static long lv_default_s(int phase)
 }
 
 /**
+ * lv_key_ms - The notice time of a phase as the user set it, in milliseconds.
+ * @phase: WPE_AI_LIVE_PHASE_*; @notice_key_s: AIStallNotice, 0 = the built-in pair.
+ */
+static long lv_key_ms(int phase, int notice_key_s)
+{
+ return (notice_key_s > 0 ? (long)notice_key_s : lv_default_s(phase)) * LV_MS_PER_S;
+}
+
+/**
  * wpe_ai_live_threshold_ms - How long a silence lasts before the user is told.
  * @phase: the phase; @notice_key_s: AIStallNotice, 0 = the built-in pair;
  * @expected_ms: what a prompt this size usually takes, 0 = not learned.
@@ -58,7 +67,7 @@ static long lv_default_s(int phase)
  */
 long wpe_ai_live_threshold_ms(int phase, int notice_key_s, long expected_ms)
 {
- long key_ms = (notice_key_s > 0 ? (long)notice_key_s : lv_default_s(phase)) * LV_MS_PER_S;
+ long key_ms = lv_key_ms(phase, notice_key_s);
  if (phase == WPE_AI_LIVE_PHASE_AWAITING && expected_ms > key_ms)
   return expected_ms;
  return key_ms;
@@ -80,6 +89,22 @@ static void lv_begin_episode(wpe_ai_live *l, int phase)
  l->answered = 0;
  l->probe_at_ms = LV_NO_TIME;
  l->last_silence_ms = 0;
+ l->defer_ms = 0;
+}
+
+/**
+ * lv_due_ms - The silence at which the next notice comes.
+ * @l: the state; @in: the step's facts.
+ *
+ * The first notice of a silence comes at its threshold.  A user who chose to
+ * keep waiting is told again one notice time after that choice, whatever the
+ * expected time of the prompt was.
+ */
+static long lv_due_ms(const wpe_ai_live *l, const wpe_ai_live_in *in)
+{
+ if (l->defer_ms > 0)
+  return l->defer_ms + lv_key_ms(in->phase, in->notice_key_s);
+ return wpe_ai_live_threshold_ms(in->phase, in->notice_key_s, in->expected_ms);
 }
 
 /**
@@ -153,7 +178,7 @@ int wpe_ai_live_step(wpe_ai_live *l, const wpe_ai_live_in *in)
   lv_begin_episode(l, in->phase);
  l->last_silence_ms = in->silence_ms;
  if (!l->noticed) {
-  if (in->silence_ms < wpe_ai_live_threshold_ms(in->phase, in->notice_key_s, in->expected_ms))
+  if (in->silence_ms < lv_due_ms(l, in))
    return WPE_AI_LIVE_DO_NOTHING;
   l->noticed = 1;
  }
@@ -196,6 +221,114 @@ void wpe_ai_live_notice_written(wpe_ai_live *l)
 void wpe_ai_live_probe_cancelled(wpe_ai_live *l)
 {
  l->probe_busy = 0;
+}
+
+/**
+ * wpe_ai_live_keep_waiting - The user (or the policy) chooses to wait on.
+ * @l: the request's state.
+ *
+ * What the user gets: Alt-G W puts the notice away for one more notice time.
+ * The request is not touched and nothing ends; the server is asked again and
+ * the notice returns, with what it now reports, if the silence still lasts.
+ */
+void wpe_ai_live_keep_waiting(wpe_ai_live *l)
+{
+ long silence = l->last_silence_ms;
+ lv_begin_episode(l, l->phase);
+ l->defer_ms = silence;
+ l->kept++;
+}
+
+/**
+ * wpe_ai_live_notice_stands - Is the user being told about a long wait?
+ * @l: the request's state.
+ *
+ * The keys of the notice (Alt-G W, Alt-G L) are offered exactly while its row
+ * is the last word on the pane.
+ * Return: 1 while a notice row stands.
+ */
+int wpe_ai_live_notice_stands(const wpe_ai_live *l)
+{
+ return l->written;
+}
+
+/**
+ * lv_policy_may_retry - May the retry policy send the turn again for this silence?
+ * @in: what the policy is told.
+ *
+ * Not while the model is loading or busy with another (a shorter prompt does
+ * not make a load faster), and before the first byte only once the editor has
+ * measured how long a prompt of this size takes and that time has passed: a
+ * first turn has nothing to fold.
+ */
+static int lv_policy_may_retry(const wpe_ai_live_policy_in *in)
+{
+ if (in->verdict == WPE_AI_LIVE_LOADING || in->verdict == WPE_AI_LIVE_BUSY_OTHER)
+  return 0;
+ if (in->phase == WPE_AI_LIVE_PHASE_AWAITING)
+  return in->expected_ms > 0 && in->silence_ms >= in->expected_ms;
+ return 1;
+}
+
+/**
+ * lv_policy_retry_act - What the retry policy does at a notice.
+ * @in: what the policy is told.
+ */
+static int lv_policy_retry_act(const wpe_ai_live_policy_in *in)
+{
+ if (!lv_policy_may_retry(in))
+  return WPE_AI_LIVE_ACT_KEEP;
+ if (in->retry == WPE_AI_LIVE_RETRY_SPENT)
+  return WPE_AI_LIVE_ACT_END;
+ if (in->retry == WPE_AI_LIVE_RETRY_NOW)
+  return WPE_AI_LIVE_ACT_RETRY;
+ return WPE_AI_LIVE_ACT_KEEP;
+}
+
+/**
+ * wpe_ai_live_policy_act - What AIStallPolicy does at a notice.
+ * @in: the policy, the phase, what the server reported and whether a retry is open.
+ *
+ * What the user gets: a run nobody watches is not left to hang on a stalled
+ * server, and one that is only slow is not cut short.  "ask" leaves the
+ * choice to the person at the keys; "wait" keeps waiting; "cancel" ends the
+ * request at the notice; "retry" sends the turn again with less context while
+ * that can help, ends the run when the retries are used up, and waits when a
+ * shorter prompt cannot help (the model is loading or busy with another).
+ * Return: WPE_AI_LIVE_ACT_*.
+ */
+int wpe_ai_live_policy_act(const wpe_ai_live_policy_in *in)
+{
+ if (in->phase == WPE_AI_LIVE_PHASE_PROCESS)
+  return WPE_AI_LIVE_ACT_NONE;
+ switch (in->policy) {
+ case WPE_AI_LIVE_POLICY_WAIT:
+  return WPE_AI_LIVE_ACT_KEEP;
+ case WPE_AI_LIVE_POLICY_CANCEL:
+  return WPE_AI_LIVE_ACT_END;
+ case WPE_AI_LIVE_POLICY_RETRY:
+  return lv_policy_retry_act(in);
+ default:
+  return WPE_AI_LIVE_ACT_NONE;
+ }
+}
+
+/**
+ * wpe_ai_live_policy_stop_text - The line that says the policy ended the request.
+ * @policy: WPE_AI_LIVE_POLICY_*; @peer: host:port, or NULL; @silence_s: how long the server was
+ * silent; @retries: how many retries the run made; @buf, @n: the line.
+ *
+ * The line names the key, so the user who reads it knows what to change.
+ */
+void wpe_ai_live_policy_stop_text(int policy, const char *peer, long silence_s, int retries,
+                                  char *buf, size_t n)
+{
+ const char *from = peer && *peer ? peer : "the server";
+ if (policy == WPE_AI_LIVE_POLICY_RETRY)
+  wpe_fmt_shown(buf, n, "no answer from %s after %d retries with less context, silent for %lds (AIStallPolicy)",
+                from, retries, silence_s);
+ else
+  wpe_fmt_shown(buf, n, "no answer from %s for %lds: cancelled by AIStallPolicy", from, silence_s);
 }
 
 /* ----- the verdicts ------------------------------------------------------- */
@@ -354,13 +487,13 @@ void wpe_ai_live_rate_reset(void)
  * lv_clamped_rate - A prompt speed held to the range a machine can have.
  * @tps: tokens per second.
  */
-static long lv_clamped_rate(long tps)
+static long lv_clamped_rate(long long tps)
 {
  if (tps < WPE_AI_LIVE_RATE_MIN_TPS)
   return WPE_AI_LIVE_RATE_MIN_TPS;
  if (tps > WPE_AI_LIVE_RATE_MAX_TPS)
   return WPE_AI_LIVE_RATE_MAX_TPS;
- return tps;
+ return (long)tps;
 }
 
 /**
@@ -383,7 +516,7 @@ void wpe_ai_live_learn(const char *model, long prompt_tokens, long prompt_ms, lo
   return;
  if (prompt_tokens > WPE_AI_LIVE_LEARN_MAX_TOKENS || prompt_ms > WPE_AI_LIVE_LEARN_MAX_MS)
   return;                /* a wrong figure: it must not move the notice */
- tps = lv_clamped_rate((long)((long long)prompt_tokens * LV_MS_PER_S / prompt_ms));
+ tps = lv_clamped_rate((long long)prompt_tokens * LV_MS_PER_S / prompt_ms);
  if (strcmp(g_rate_model, model) || g_rate_tps <= 0) {
   WPE_FMT_SHOWN(g_rate_model, "%s", model);
   g_rate_tps = tps;
@@ -394,11 +527,15 @@ void wpe_ai_live_learn(const char *model, long prompt_tokens, long prompt_ms, lo
 
 long wpe_ai_live_expected_ms(const char *model, long prompt_tokens)
 {
+ long long ms;
  if (!model || strcmp(g_rate_model, model) || g_rate_tps <= 0 || prompt_tokens <= 0)
   return 0;
  if (prompt_tokens > WPE_AI_LIVE_LEARN_MAX_TOKENS)
   prompt_tokens = WPE_AI_LIVE_LEARN_MAX_TOKENS;
- return (long)((long long)prompt_tokens * LV_MS_PER_S / g_rate_tps);
+ ms = (long long)prompt_tokens * LV_MS_PER_S / g_rate_tps;
+ if (ms > WPE_AI_LIVE_LEARN_MAX_MS)
+  ms = WPE_AI_LIVE_LEARN_MAX_MS;       /* what a 32-bit long can hold, and a day is already a wrong figure */
+ return (long)ms;
 }
 
 /* ----- the words ---------------------------------------------------------- */
@@ -505,11 +642,33 @@ static void lv_limit_words(const wpe_ai_live_view *v, char *buf, size_t n)
 }
 
 /**
+ * lv_key_words - The keys after Alt-G the user has while the notice stands.
+ * @v: the view; @buf, @n: the text ("" when none is on offer).
+ *
+ * The keys are named as the key table spells them (the caller reads them
+ * there), so a rebinding changes the notice with it; a key that is not on
+ * offer is not named.
+ */
+static void lv_key_words(const wpe_ai_live_view *v, char *buf, size_t n)
+{
+ char part[LV_PART_MAX];
+ wpe_fmt_shown(buf, n, "%s", "");
+ if (v->keep_key && *v->keep_key) {
+  WPE_FMT_SHOWN(part, "%s keep waiting", v->keep_key);
+  lv_add_part(buf, n, part);
+ }
+ if (v->retry_key && *v->retry_key) {
+  WPE_FMT_SHOWN(part, "%s retry with less context", v->retry_key);
+  lv_add_part(buf, n, part);
+ }
+}
+
+/**
  * wpe_ai_live_notice_text - The notice row the user reads when a wait runs long.
  * @v: what is known; @buf, @n: the row.
  *
  * "[agent] no answer for 48s | qwen3:27b loaded, 100% GPU | expected ~40s |
- * ends at 600s (AIAnswerTimeout) | Esc cancel".  It says what is silent, what
+ * ends at 600s (AIAnswerTimeout) | <key> keep waiting | Esc cancel".  It says what is silent, what
  * the server reports, how long a prompt of this size usually takes, when the
  * editor itself would end the wait, and the key the user has.  A command-line
  * backend gets the same row with its process.
@@ -526,6 +685,8 @@ void wpe_ai_live_notice_text(const wpe_ai_live_view *v, char *buf, size_t n)
   WPE_FMT_SHOWN(part, "expected ~%lds", v->expected_s);
  lv_add_part(buf, n, part);
  lv_limit_words(v, part, sizeof part);
+ lv_add_part(buf, n, part);
+ lv_key_words(v, part, sizeof part);
  lv_add_part(buf, n, part);
  lv_add_part(buf, n, "Esc cancel");
 }
