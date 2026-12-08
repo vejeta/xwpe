@@ -179,7 +179,10 @@ of the original do: the press on a title opens its dropdown, dragging
 across the titles opens each one under the pointer, letting go on a row
 runs it, letting go on another title opens that title's dropdown and
 letting go anywhere else closes the menu; a click on another
-title under an open dropdown switches menus at the press.  Under X a press is reported
+title under an open dropdown switches menus at the press.  The arrow
+buttons of a window's scrollbars repeat at a steady pace while they are
+held, the pointer resting or moving, and stop at the release or a new size.
+Under X a press is reported
 once when it happens, where xwpe used to answer the same press at every turn
 while the button was down.  The reason is that a button held down is no
 reason to ignore the rest of the world.
