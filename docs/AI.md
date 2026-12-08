@@ -109,7 +109,7 @@ the model works):
   name, not the new text; a question put in the pane ends unanswered, with a
   sentence for the pane and the model, if keys typed ahead, a resize or the
   view leave part of it out of sight); an unattended run takes a
-  checkpoint first and offers a reviewable changeset at the end. A write to a
+  checkpoint first and offers a review of what it changed at the end. A write to a
   file you have open reloads it as one **`Ctrl-U`** step, hook reformatting
   included; the pane says `Ctrl-U to undo (buffer only)` because the disk keeps
   the agent's text until you save or revert it in the changeset. When it finishes
@@ -222,8 +222,8 @@ session using **its own** tools, with xwpe as the front-end). With the Claude
 Code engine, `Alt-G g` streams the agent's answer and tool activity into the
 pane, reloads any file it edits into that file's window (one `Ctrl-U` reverts),
 and keeps the session live across turns -- `Alt-G g` feeds the next turn, an
-empty prompt (or `Esc` at that prompt) ends it and offers a reviewable/revertible
-changeset. `Esc` while a turn is streaming interrupts that turn instead, as it
+empty prompt (or `Esc` at that prompt) ends it and offers the changeset
+review. `Esc` while a turn is streaming interrupts that turn instead, as it
 cancels a built-in run: the pane says `[agent] interrupting ...`, the engine gets
 its interrupt request, and the turn ends with `[agent] turn interrupted` while the
 session stays alive; an engine that has not ended the turn within `AIToolTimeout`
@@ -231,10 +231,15 @@ seconds is ended as if it had exited. The permission dial gates its tools **per
 tool**, classed like the editor's own: *Ask* pops a `y`/`n` for each gated tool
 call; *Edits* auto-accepts the file-editing tools (`Write`, `Edit`, `MultiEdit`,
 `NotebookEdit`) and asks for `Bash`, `WebFetch`, `WebSearch` and any other tool;
-*Auto* allows what stays inside the workspace without asking. At every dial the
-CLI runs in its edit mode (`--permission-mode acceptEdits`, `manual` under *ask*)
-with its prompts routed to the editor and without the option that turns its
-checks off, and its file tools (`Read`, `Grep`, `Glob`, `LS`, `Write`, `Edit`,
+*Auto* allows what stays inside the workspace without asking. At every dial xwpe
+asks the CLI to ask before each edit (`--permission-mode manual`), with its
+prompts routed to the editor and without the option that turns its checks off.
+The editor answers by the dial, so under *edits* and *auto* a write the dial
+allows still goes through at once, and the pane shows one auto-approved line
+for it. Each such write is copied before it lands, in a git checkpoint too
+when git does not track the file, so the review lists it with its diff and
+`r` restores it. An edit the CLI makes without asking (its own settings allow
+it, or one of its hooks makes it) is listed as `changed, no copy`. Its file tools (`Read`, `Grep`, `Glob`, `LS`, `Write`, `Edit`,
 `MultiEdit`, `NotebookEdit`) are judged by the path they name with the workspace
 scope below: beyond it a read or a write asks, even under *auto*; inside it a
 read is never asked, at any dial, as for the editor's own read tools; a file
@@ -519,20 +524,45 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   (your workspace, what you granted, no credentials, no network unless the web
   switch is on, see Containment below); where it does not, they have your files
   and the network (not your environment's keys). The workspace limits what the
-  editor's own tools write, and the sandbox what a command can reach. A checkpoint is taken first and every change is
-  listed in the end-of-run changeset (keep all / revert all / file-by-file /
-  commit). The review holds only what the run changed: untracked or ignored
+  editor's own tools write, and the sandbox what a command can reach. A checkpoint is taken first (the pane says `[agent] checkpoint
+  taken - changes are listed at the end; r restores what it holds a copy of`)
+  and what the run changed is listed in the end-of-run changeset (keep all /
+  revert all / file-by-file / commit). The review holds only what the run changed: untracked or ignored
   files you had before the run are never listed as new and `r` never removes
   them, and changes elsewhere in the repository are not the run's either. A
   workspace git does not track (ignored by the repository around it, or with
   nothing committed), or one git cannot save as it stands (a merge stopped on
   a conflict, the index held by another git process), is checkpointed by
   snapshot instead; there, files beyond the snapshot's bound are never called
-  new. A snapshot copies the files open in windows when the run starts, and
-  the existing files the assistant's write_file and apply_patch write, at the
-  first write to each, so the review lists them and `r` restores them. A file
-  that cannot be copied (too large, not a plain file) or that something else
-  already changed during the run is named in the pane as left out.
+  new. A snapshot copies the files open in windows when the run starts. Any
+  other existing file is copied before the first write the editor knows of:
+  the assistant's write_file and apply_patch, and (in a hosted run) an edit
+  the engine asks about. The same holds in a git checkpoint for a file git
+  does not track, one you had untracked or ignored. The review lists these
+  with their diff and `r` restores them. A file the checkpoint did not look at
+  (outside the workspace and approved, or below a folder it could not read) is
+  copied at that first write instead, and the review says its copy is from
+  before the assistant's first write, not from the checkpoint. A file that
+  cannot be copied (too large, not a plain file) or that something else
+  already changed during the run is named in the pane as left out, and, like a
+  file changed by something the editor could not look at first (a command, a
+  hook, a hosted engine's own shell), it is listed as `changed, no copy`: `r`
+  leaves it, says so, and the last line of `r` counts it as kept. The row says
+  `changed during the run`, because the editor cannot tell the run from a save
+  you made meanwhile. A file the run moved and then wrote is `changed, no copy`
+  too. A file git ignores that a command changed gets no row: one pane
+  sentence names the first few and says they have no copy. Files the editor
+  keeps for itself (`.git`, its own places and traces) are never listed; a
+  `.env` of yours is an ordinary row. In a workspace without git, a build that
+  rewrites objects that already existed now lists each as `changed, no copy`,
+  where the review used to say `changeset empty`. What the review does not see:
+  what a command changes below a folder git ignores whole, a rewrite of the
+  same length inside one tick of the file system's clock (2 s on FAT, 1 s on
+  HFS+), and a file system that stamps no changes. `chmod`, `chown`, `ln` and a
+  rename there and back show as `changed, no copy` with the bytes intact.
+  `c` commits only the files git tracked before the run plus the files the
+  run created; every other file of the run's, which you had untracked or
+  ignored, is named as left out of the commit.
   The checkpoint and the review keep one record of every path they saw,
   and judge a file by the object behind its name: a file of yours that the run
   renamed is `moved here` and `r` keeps it, a file the run removed is
@@ -585,7 +615,8 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   the first line the hunk changed, where `Alt-T` / `Alt-V` then jump; `Esc`
   keeps, at the top of the review and inside the file-by-file questions,
   where it keeps the files not yet asked about; `c` commits the listed files
-  and nothing else (the keys are two Messages rows, and `c` is shown only in a
+  that git tracked before the run or that the run created, and nothing else
+  (a file you had untracked or ignored is named as left out) (the keys are two Messages rows, and `c` is shown only in a
   git workspace), a commit a hook refuses and also changed files (e.g. a formatter that fixes and exits 1) makes no commit, stages nothing and shows the hook's own words in Messages, and the view offers any applicable file fixes with the keys ` a apply all  f each  Esc nothing `; they can be applied to the project without a commit; the review is built again and you press `c` again. A failed write puts every written file back. A file that could not be put back is named in the pane with the reason. An Edit, a completion or a Multi-file change is always previewed
   before it lands. An agent write under *edits* or *auto* is written first and
   reviewed after, in that changeset, and stays one `Ctrl-U` away from undone in
@@ -1319,7 +1350,7 @@ connections") does not make the model refuse the editor's own web search.
   no insecure bypass.
 - Every AI edit is preview-then-apply and undoable; agent writes/commands are
   gated by the permission dial, and unattended runs are checkpointed and
-  reviewable.
+  reviewed at the end (`r` restores what the checkpoint holds a copy of).
 - **Under *auto* a command the assistant runs is held in a sandbox where the
   system gives one (Linux with bubblewrap).** It sees the system, your
   workspace and what you granted, an empty home with no credentials, its own

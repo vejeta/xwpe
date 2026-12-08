@@ -143,7 +143,7 @@ enable toggle live in @samp{Options}, @samp{AI}, reached with @kbd{Alt-G s}.
 
 The very first time you open the menu, with @key{Alt-G} or with a click on the
 @samp{Alt-G AI} bar entry, a one-time notice states the trust model (local by
-default, opt-in, every edit previewed and revertible with @kbd{Ctrl-U}) and
+default, opt-in, every edit previewed and undoable in its window with @kbd{Ctrl-U}) and
 asks you to confirm with @key{Enter} or @kbd{y} (or decline with @kbd{n} or
 @key{Esc}).  Answering it with a menu letter both accepts and runs that action,
 so a habitual @kbd{Alt-G a} still lands straight in Ask on the first use, as
@@ -1046,8 +1046,9 @@ file fixes are shown with the keys @samp{ a apply all  f each  Esc nothing };
 they can be applied to the project without a commit; the review is built again
 from the resulting project files with your typed commit message kept, and you
 press @kbd{c} again to review and commit.  A failed write puts every written
-file back.  Declining every fix writes nothing.  The review lists every changed file
-except the editor's own bookkeeping: @file{.git} at the repository's root, and
+file back.  Declining every fix writes nothing.  The review lists the changed files
+except the editor's own bookkeeping (and a file git ignores that a command
+changed, which one pane sentence names instead of a row): @file{.git} at the repository's root, and
 the copies the editor itself made (@file{.ai-hook-@var{pid}-@var{name}},
 @file{.xwpe-held.@var{n}}), and the editor's state and run folders when the
 project holds them (@pxref{Compatibility}).  Every other name is a row, dot paths such as
@@ -1482,11 +1483,17 @@ file-editing tools (@code{Write}, @code{Edit}, @code{MultiEdit},
 @code{NotebookEdit}) with the line @samp{[agent] auto-approved (edits): ...} and
 asks with the command box for @code{Bash}, @code{WebFetch}, @code{WebSearch} and
 any tool it does not know; @code{auto} allows what stays inside the workspace
-without asking.  At every dial the CLI is started in its edit mode
-(@option{--permission-mode acceptEdits}, or @code{manual} under @code{ask}) with
-its permission prompts routed to the editor, and never with the option that
-turns its checks off: the editor judges every request, so the dial can never
-widen what the engine may touch.  The CLI's file tools (@code{Read},
+without asking.  At every dial xwpe asks the CLI to ask before
+each edit (@option{--permission-mode manual}), with its permission prompts
+routed to the editor, and never with the option that turns its checks off: the
+editor judges every request, so the dial can never widen what the engine may
+touch.  The editor answers by the dial, so under @code{edits} and @code{auto} a
+write the dial allows still goes through at once, with one auto-approved line
+in the pane, and the file is copied before it is written (in a git checkpoint
+too, when git does not track it), so the review lists it with its diff and
+@kbd{r} restores it.  An edit the CLI makes without asking (its own settings
+allow it, or one of its hooks makes it) is listed as @samp{changed, no copy}.
+The CLI's file tools (@code{Read},
 @code{Grep}, @code{Glob}, @code{LS}, @code{Write}, @code{Edit},
 @code{MultiEdit}, @code{NotebookEdit}) are judged by the path they name, with
 the same scope as the editor's own tools (@pxref{AI workspace scope}): beyond the
@@ -1503,7 +1510,7 @@ network (@pxref{Containment}), and under @code{auto} it runs unasked.  A refusal
 CLI ``Denied by the user'' and the pane shows @samp{[agent] denied: <tool>
 <arg>}, as for a built-in tool.  Either way xwpe takes a checkpoint at the start
 of the session and says so with the same @samp{[agent] checkpoint taken} line as
-the built-in loop, so the whole run is reviewable/revertible when it ends.  The
+the built-in loop, so the run ends in the changeset review.  The
 session stays live across turns: @kbd{Alt-G g} feeds the next turn, and an empty
 prompt (or @key{Esc} at that prompt) ends it and offers the changeset review.
 
@@ -1564,12 +1571,37 @@ the file that gets them:
 Before an @code{edits} or @code{auto} run, xwpe takes a @dfn{checkpoint}: a
 @command{git} reference when the workspace is a git tree that tracks it, otherwise
 a private snapshot of the files under @file{$XDG_STATE_HOME/xwpe/checkpoints/} (default
-@file{~/.local/state/xwpe/checkpoints/}).  The snapshot copies the files open
-in windows when the run starts, and the existing files the assistant's
-@code{write_file} and @code{apply_patch} write, at the first write to each, so
-the review lists them and a revert puts them back.  A file that cannot be
-copied, or that something else already changed during the run, is named in the
-pane as left out of the checkpoint.  The snapshot watches the files under
+@file{~/.local/state/xwpe/checkpoints/}); the pane says @samp{[agent]
+checkpoint taken - changes are listed at the end; r restores what it holds a
+copy of}.  The snapshot copies the files open in windows when the run starts.
+Any other existing file is copied before the first write the editor knows of:
+the assistant's @code{write_file} and @code{apply_patch}, and (in a hosted run)
+an edit the engine asks about.  The same holds in a git checkpoint for a file
+git does not track, one you had untracked or ignored.  The review lists these
+with their diff and a revert puts them back.  A file the checkpoint did not
+look at (outside the workspace and approved, or below a folder it could not
+read) is copied at that first write instead, and the review says its copy is
+from before the assistant's first write, not from the checkpoint.  A file that
+cannot be copied, or that something else already changed during the run, is
+named in the pane as left out of the checkpoint and, like a file changed by
+something the editor could not look at first (a command, a hook, a hosted
+engine's own shell), it is listed as @samp{changed, no copy}: @kbd{r} leaves
+it, says so, and the last line of @kbd{r} counts it as kept.  The row says
+@samp{changed during the run}, because the editor cannot tell the run from a
+save you made meanwhile.  A file the run moved and then wrote is
+@samp{changed, no copy} too.  A file git ignores that a command changed gets
+no row: one pane sentence names the first few and says they have no copy.  The
+editor's own files (@file{.git}, its own places and traces) are never listed; a
+@file{.env} of yours is an ordinary row.  In a workspace without git, a build
+that rewrites objects that already existed now lists each as
+@samp{changed, no copy}, where the review used to say @samp{changeset empty}.
+The review does not see what a command changes below a folder git ignores
+whole, a rewrite of the same length inside one tick of the file system's clock
+(2 s on FAT, 1 s on HFS+), or a change on a file system that stamps none;
+@command{chmod}, @command{chown}, @command{ln} and a rename there and back show
+as @samp{changed, no copy} with the bytes intact.  The review's @kbd{c} commits
+only the files git tracked before the run plus the files the run created, and
+names every other file of the run's as left out of the commit.  The snapshot watches the files under
 the workspace root as deep as they go, hidden folders skipped and a symbolic
 link counted as one entry that is never followed, so a file or a link the
 run creates in any directory of the workspace is listed and can be removed;
@@ -1649,8 +1681,10 @@ menu, a list you chose or a field keeps what you type ahead.  @key{Esc} or
 already written, so leaving them is keeping them.  Under @kbd{f} each file
 asks @kbd{y} keep or @kbd{n} revert; @key{Esc} there keeps the files not yet
 asked about and ends the review, and @samp{Messages} says how many were kept
-unseen.  The commit holds the files the review listed and nothing else, so an
-edit of yours made before the run stays uncommitted where you left it.  When
+unseen.  The commit holds the listed files that git tracked before the run or that the
+run created, and nothing else: a file you had untracked or ignored is named
+as left out of the commit, and an edit of yours made before the run stays
+uncommitted where you left it.  When
 a hook refuses the commit and also changed files (e.g. a formatter that
 fixes and exits 1), the refusal is said in Messages with the hook's words and
 the view shows the diff of the fixes with keys @samp{ a apply all  f each
