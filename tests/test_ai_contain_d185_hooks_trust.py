@@ -13,7 +13,6 @@ Red on 852d034 (measured by the verifier): x1, x2, x3, x4, x7[True], x11.
 import os
 import re
 import subprocess
-import time
 
 import pytest
 from host_tools import needs, named_process_lines
@@ -170,9 +169,7 @@ def test_x5_no_process_of_the_hooks_outlives_the_stop(tmp_path, how):
             s._drain(0.8)
             s.key(ESC, delay=0.8)
         _end_of_commit(s, trace)
-        deadline = time.time() + 10
-        while _spinners() and time.time() < deadline:
-            s._drain(0.5)
+        seen["gone"] = wait_until(s, lambda: not _spinners(), 10, what="the hook processes to end")
         seen["left"] = _spinners()
 
     # the limit is a time the product reads from the seam: it lasts as many times 3 s as the wait scale says

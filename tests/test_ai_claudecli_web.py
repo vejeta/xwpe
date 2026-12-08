@@ -14,7 +14,7 @@ import os
 import subprocess
 
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
 
 
 def _ai_build():
@@ -59,10 +59,8 @@ def _argv_of_one_turn(tmp_path, web):
         s.key(ALT.AI); s.key("a")
         s.key("look something up"); s.key("\r", delay=1.5)
         # Give the fork/exec time to record argv.
-        waited = 0.0
-        while waited < 15 and not argv_file.exists():
-            s._drain(1.0)
-            waited += 1.0
+        assert wait_until(s, argv_file.exists, 15, what="the argv file of `claude`"), \
+            "the claudecli backend never launched `claude`"
 
     assert argv_file.exists(), "the claudecli backend never launched `claude`"
     return argv_file.read_text()

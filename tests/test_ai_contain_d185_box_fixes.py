@@ -89,12 +89,11 @@ def test_v33b_too_long_item_is_not_asked_file_by_file(tmp_path):
 
     def steps(s, trace):
         s.key("f", delay=1.0)
+        assert wait_until(s, lambda: _each_boxes(trace) > 0 or "changeset commit end" in _trace_text(trace), 30,
+                          what="the first box or the end"), _trace_text(trace)[-400:]
         for _ in range(4):
             if "changeset commit end" in _trace_text(trace):
                 break
-            if _each_boxes(trace) == 0:
-                s._drain(1.0)
-                continue
             _page_to_open(s, hint=EACH_OPEN_HINT)
             n = _each_boxes(trace)
             s.key("y", delay=1.5)

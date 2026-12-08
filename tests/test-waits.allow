@@ -75,19 +75,15 @@ tests/test_ai_chat_error.py WS=2
 tests/test_ai_chat_pane_contracts.py WD=2
 tests/test_ai_chat_tool_preamble.py WS=1
 tests/test_ai_chat_turn_contracts.py WD=5 WS=2
-tests/test_ai_complete.py WS=4
 tests/test_ai_complete_preview.py WD=1
-tests/test_ai_contain_credentials.py WD=1 WS=6
+tests/test_ai_contain_credentials.py WD=1
 tests/test_ai_contain_d185.py WF=1
 tests/test_ai_contain_d185_box_fixes.py WF=1
 tests/test_ai_contain_d185_hooks.py WF=3
 tests/test_ai_contain_d185_hooks_more.py WF=2
-tests/test_ai_contain_d185_hooks_trust.py WF=2 WS=2
+tests/test_ai_contain_d185_hooks_trust.py WF=2
 tests/test_ai_contain_end_ladder.py WF=3
-tests/test_ai_diagnostics.py WS=2
-tests/test_ai_diff_overlay.py WS=4
-tests/test_ai_edit_blocked_contracts.py WS=2
-tests/test_ai_edit_contracts.py WE=1 WS=4
+tests/test_ai_edit_contracts.py WE=1
 tests/test_ai_edit_entry_contracts.py WD=1 WS=2
 tests/test_ai_edit_error_guard.py WS=2
 tests/test_ai_edit_ollama_stream_end.py WS=2
@@ -311,16 +307,6 @@ tests/x11/test_window_kind.py WR=1
 tests/live_ai.py WT=1
 tests/test_ai_chat_investigate_live.py WT=1
 tests/test_ai_claudecli_live.py WT=2
-tests/test_ai_claudecli_stale_model.py WT=1
-tests/test_ai_claudecli_web.py WT=1
-tests/test_ai_complete.py WT=2
-tests/test_ai_contain_credentials.py WT=3
-tests/test_ai_contain_d185_box_fixes.py WT=1
-tests/test_ai_contain_d185_hooks_trust.py WT=1
-tests/test_ai_diagnostics.py WT=1
-tests/test_ai_diff_overlay.py WT=2
-tests/test_ai_edit_blocked_contracts.py WT=1
-tests/test_ai_edit_contracts.py WT=3
 tests/test_ai_edit_entry_contracts.py WT=1
 tests/test_ai_edit_error_guard.py WT=1
 tests/test_ai_edit_reply_cleaning.py WT=1
@@ -449,16 +435,6 @@ tests/test_ai_agent_screen_oracle.py WL=7
 tests/test_ai_chat_investigate_live.py WL=1
 tests/test_ai_chat_turn_contracts.py WL=1
 tests/test_ai_claudecli_live.py WL=2
-tests/test_ai_claudecli_stale_model.py WL=1
-tests/test_ai_claudecli_web.py WL=1
-tests/test_ai_complete.py WL=2
-tests/test_ai_contain_credentials.py WL=3
-tests/test_ai_contain_d185_box_fixes.py WL=1
-tests/test_ai_contain_d185_hooks_trust.py WL=1
-tests/test_ai_diagnostics.py WL=1
-tests/test_ai_diff_overlay.py WL=2
-tests/test_ai_edit_blocked_contracts.py WL=1
-tests/test_ai_edit_contracts.py WL=3
 tests/test_ai_edit_entry_contracts.py WL=1
 tests/test_ai_edit_error_guard.py WL=1
 tests/test_ai_edit_reply_cleaning.py WL=1

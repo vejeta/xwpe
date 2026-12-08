@@ -21,19 +21,19 @@ import os
 import re
 import subprocess
 import textwrap
-import time
 
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, WAIT_SCALE, WPE_BIN, assistant_build, wait_screen, \
-    pane_text_with_history, pane_frame_drawn, wait_until
+from wpe_driver import WpeSession, ALT, WPE_BIN, assistant_build, wait_screen, \
+    pane_text_with_history, pane_frame_drawn, wait_until, wait_box_keys
+from gui_owner import REVIEW_SETTLED
 
 pytestmark = pytest.mark.skipif(not assistant_build(),
                                 reason="wpe built without --enable-ai")
 
 SEED = "int main(void){return 0;}\n"
 MARKER = "xwpe-contain-marker-4c1e"
-LIMIT_S = 10 * WAIT_SCALE
+LIMIT_S = 10
 # `ulimit -f` counts 512-byte blocks in a POSIX shell and 1024-byte ones in
 # others; the documented limit is 8 GiB either way.
 FSIZE_BLOCKS = {8 * 1024 ** 3 // 512, 8 * 1024 ** 3 // 1024}
@@ -53,21 +53,16 @@ def _read(path):
 
 
 def _wait_file(s, path, limit=LIMIT_S):
-    end = time.time() + limit
-    while time.time() < end:
-        if path.exists() and path.read_text().strip():
-            return True
-        s._drain(0.1)
-    return False
+    """True once @path holds text, False when @limit seconds (the owner
+    stretches them by the wait scale) run out."""
+    return wait_until(s, lambda: _read(path).strip() != "", limit,
+                      what="text in %s" % path.name)
 
 
 def _wait_text(s, path, needle, limit=LIMIT_S):
-    end = time.time() + limit
-    while time.time() < end:
-        if needle in _read(path):
-            return True
-        s._drain(0.1)
-    return needle in _read(path)
+    """True once the file at @path holds @needle, False at the deadline."""
+    return wait_until(s, lambda: needle in _read(path), limit,
+                      what="%r in %s" % (needle, path.name))
 
 
 def _run_agent(s, task):
@@ -539,12 +534,10 @@ def _commit_env_of_review(tmp_path, sign_lines):
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         s.key(ALT.AI); s.key("g")
         s.key("write a file"); s.key("\r", delay=1.0)
-        end = time.time() + 60
-        while time.time() < end and "changeset n=" not in _read(trace):
-            s._drain(0.2)
+        wait_box_keys(s, trace, REVIEW_SETTLED, 60)
         s.key("c", delay=0.8)
         s.key("\r", delay=1.0)
-        _wait_file(s, seen, 30)
+        assert _wait_file(s, seen, 30), "the git stand-in never ran"
     return _read(seen)
 
 

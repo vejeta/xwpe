@@ -5,10 +5,9 @@ buffer/disk boundary. They run against the deterministic mock backend.
 """
 import os
 import re
-import time
 import subprocess
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen, wait_until
 
 ORIG = "int a = 1;\nint b = 2;\nint c = 3;\n"
 NEW = "int a = 1;\nint b = 22;\nint c = 3;\n"
@@ -57,11 +56,11 @@ def _run_edit_once(tmp_path, reply, decision):
         _start_edit(s)
         assert wait_screen(s, BOX), "no review box"
         s.key(decision, delay=0.7)
-        for _ in range(20):            # the review ends when it says what it did,
-            tr = _trace(tmp_path)      # which on a loaded machine is not immediate
-            if "edit applied" in tr or "edit discarded" in tr:
-                break
-            s._drain(0.3)
+        # the review ends when it says what it did, which on a loaded machine
+        # is not immediate
+        assert wait_until(s, lambda: "edit applied" in _trace(tmp_path) or "edit discarded" in _trace(tmp_path),
+                          6, what="the review to say what it did"), \
+            "the review never ended:\n" + _trace(tmp_path)
         s.save()
         out = s.text()
         assert s.alive(), "wpe died"
@@ -77,15 +76,10 @@ def test_identical_or_newline_only_reply_reports_no_change(tmp_path):
         case.mkdir()
         with WpeSession(str(case), seed, env_extra=_env(case, reply), filename="t.c") as s:
             _start_edit(s)
-            end = time.time() + 10
-            saw_box = False
-            while time.time() < end:
-                s._drain(0.4)
-                if BOX in "\n".join(s.display()):
-                    saw_box = True
-                    break
-                if "edit no-change" in _trace(case):
-                    break
+            assert wait_until(s, lambda: BOX in "\n".join(s.display(drain=0)) or "edit no-change" in _trace(case),
+                              10, what="the box or the no-change line"), \
+                "a no-op reply was neither reviewed nor reported:\n" + "\n".join(s.display())
+            saw_box = BOX in "\n".join(s.display(drain=0))
             assert not saw_box, "a no-op reply opened a review box"
             disp = "\n".join(s.display())
             assert "no change" in disp.lower(), "pane did not report no change:\n" + disp
@@ -151,9 +145,8 @@ def test_skip_all_hunks_leaves_window_unmodified_and_quit_needs_no_prompt(tmp_pa
         s.key("n", delay=0.7)
         s._drain(0.5)
         s.key("\033x", delay=0.8)  # Alt-X: quit
-        end = time.time() + 10     # tearing down the pane as well takes a while,
-        while time.time() < end and s.alive():   # so wait for the exit, do not
-            s._drain(0.5)                        # assume one drain is enough
+        # tearing down the pane as well takes a while, so wait for the exit
+        s.ended_within(10, what="the editor to quit (else the window stayed modified, quit asked again)")
         assert not s.alive(), "window stayed modified (quit asked again)"
     with open(tmp_path / "t.c") as fh:
         assert fh.read() == seed, "disk changed after skipping every hunk"

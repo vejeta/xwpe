@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
 
 
 def _ai_build():
@@ -52,10 +52,8 @@ def test_stale_ollama_model_not_forwarded(tmp_path):
                     env_extra=env) as s:
         s.key(ALT.AI); s.key("a")
         s.key("hi"); s.key("\r", delay=1.5)
-        waited = 0.0
-        while waited < 15 and not argv_file.exists():
-            s._drain(1.0)
-            waited += 1.0
+        assert wait_until(s, argv_file.exists, 15, what="the argv file of `claude`"), \
+            "the claudecli backend never launched `claude`"
 
     assert argv_file.exists(), "the claudecli backend never launched `claude`"
     argv = argv_file.read_text()

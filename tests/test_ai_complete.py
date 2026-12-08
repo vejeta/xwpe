@@ -8,10 +8,9 @@ buffer, the mock suggestion is inserted there, exactly as returned (no newline
 is added after it).
 """
 import os
-import time
 import subprocess
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen
 
 
 def _ai_build():
@@ -31,18 +30,12 @@ def test_complete_inserts_at_cursor(tmp_path):
            "XWPE_AI_MOCK_REPLY": "PREFIX", "XWPE_AI_TRACE": str(tmp_path / "a.trace")}
     with WpeSession(str(tmp_path), "ZZZ\n", env_extra=env, filename="t.c") as s:
         s.key(ALT.AI, delay=0.6); s.key("c", delay=0.8)   # Complete at cursor (0,0)
-        end = time.time() + 12
-        while time.time() < end:
-            s._drain(0.5)
-            if "Proposed completion" in "\n".join(s.display()):
-                break
+        assert wait_screen(s, "Proposed completion", 12), \
+            "the completion was not offered for review:\n" + "\n".join(s.display())
         box = "\n".join(s.display())
         s.key("y", delay=0.8)                              # take the suggestion
-        end = time.time() + 12
-        while time.time() < end:
-            s._drain(0.5)
-            if "completed at cursor" in "\n".join(s.display()):
-                break
+        assert wait_screen(s, "completed at cursor", 12), \
+            "the pane never said the completion was inserted:\n" + "\n".join(s.display())
         disp = "\n".join(s.display())
         s.save()
     assert "Proposed completion" in box, "the completion was not offered for review:\n" + box
