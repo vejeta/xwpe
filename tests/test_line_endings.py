@@ -615,3 +615,17 @@ def test_a_copy_of_the_end_of_a_line_reaches_the_os_clipboard_from_its_column(tm
         across = w.osc52_payload()
     assert within == "world", repr(within)
     assert across == "world\nsecond", repr(across)
+
+
+def test_the_drivers_text_keeps_the_carriage_return_the_editor_saved(tmp_path):
+    """A CR LF file saved by the editor is read back by text() with its CR.
+    text() used to translate newlines, so every on-disk assertion made with
+    it was blind to a CR the editor wrote or dropped."""
+    from wpe_driver import WpeSession
+    with WpeSession(str(tmp_path), b"a\r\nb\r\n", filename="t.txt") as w:
+        w.key("x")
+        w.save()
+        as_text = w.text()
+        as_bytes = w.disk()
+    assert as_bytes == b"xa\r\nb\r\n", as_bytes
+    assert as_text == "xa\r\nb\r\n", repr(as_text)

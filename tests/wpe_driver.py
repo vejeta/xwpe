@@ -1449,14 +1449,16 @@ class WpeSession(procinfo.ChildAsker):
 
     # -- output --------------------------------------------------------------
     def text(self):
-        """The file as written to disk (call save() first)."""
-        with open(self.path) as fh:
+        """The file as written to disk (call save() first).  Newlines are
+        not translated (newline=""), so a CR LF the editor wrote comes
+        back as CR LF and a lone CR stays a lone CR; a file that really
+        holds LF compares as before."""
+        with open(self.path, newline="") as fh:
             return fh.read()
 
     def disk(self):
-        """The file's bytes as written to disk (call save() first).  text()
-        reads in text mode and turns CR LF into LF, so a test about line
-        endings reads the bytes with this."""
+        """The file's bytes as written to disk (call save() first), for a
+        test that needs the raw bytes rather than decoded text."""
         with open(self.path, "rb") as fh:
             return fh.read()
 
