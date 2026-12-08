@@ -25,6 +25,12 @@ Bugs fixed in 1.6.x:
   thinking first only made each step slower.  The new key AIThink (auto, on,
   off; XWPE_AI_THINK) decides, and a model the server does not list as able
   to think is never sent the field.
+* The editor no longer freezes while another application is slow to take or
+  give the clipboard.  Under Wayland, a Copy served to an application that
+  reads slowly (or stops) is written as the application takes it, and a
+  Paste from a slow owner reads in the editor's loop; under X11 a Paste waits
+  for the owner's answer in the same loop.  Starting a debugger in an
+  external xterm no longer stops the editor for a fifth of a second.
 * A workspace with a very long path now works with the assistant's review and
   revert.  The checkpoint, the review of a run, `r` (revert) and the check of a
   file that was only touched built their git lines in buffers that held a

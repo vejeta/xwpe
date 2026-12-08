@@ -1074,24 +1074,43 @@ static int    g_clip_we_own;         /* xwpe currently owns the OS selection    
 static struct wl_data_source *g_clip_source;
 static struct wl_data_offer  *g_clip_offer;   /* current selection offer (any owner) */
 
-/* Write our cached copied text to a pasting client's fd and close it.  Shared by
+/* What a stalled paste reader is called on the status row. */
+#define CLIP_READER_WHAT "the application pasting from the editor"
+
+/**
+ * clip_fd_nonblocking - Make a clipboard pipe's reads and writes return at
+ * once.
+ * @fd: one end of the pipe the compositor or we made for a transfer.
+ *
+ * What the user gets: a slow application on the other end never holds the
+ * editor in a read or a write; the loop moves the bytes as the pipe allows.
+ */
+static void clip_fd_nonblocking(int fd)
+{
+ fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+}
+
+/* Hand our cached copied text to a pasting client's fd and close it.  Shared by
    the CLIPBOARD (wl_data_source) and PRIMARY (zwp_primary_selection_source)
-   send handlers -- both serve the same bytes.  Async-signal-unsafe work is fine
-   here: this runs from the normal event dispatch, not a signal handler. */
+   send handlers -- both serve the same bytes.  The bytes go through the
+   loop's writer: a pasting application that reads slowly (or stops) never
+   freezes the editor, the loop writes the rest as the pipe takes it and closes
+   it at the end. */
 static void clip_send_bytes(int fd)
 {
- if (g_clip_text)
+ int how;
+
+ if (!g_clip_text || g_clip_len == 0)
  {
-  size_t off = 0;
-  while (off < g_clip_len)
-  {
-   ssize_t n = write(fd, g_clip_text + off, g_clip_len - off);
-   if (n <= 0)
-    break;
-   off += (size_t)n;
-  }
+  close(fd);
+  return;
  }
- close(fd);
+ clip_fd_nonblocking(fd);
+ how = wpe_fd_write(fd, g_clip_text, g_clip_len, CLIP_READER_WHAT, NULL);
+ if (how == WPE_FD_WRITE_SENT || how == WPE_FD_WRITE_QUEUED)
+  wpe_fd_close_when_written(fd);   /* the loop writes the rest and closes */
+ else
+  wpe_fd_close(fd);
 }
 /* The compositor asks us to hand our copied text to a pasting client. */
 static void clip_source_send(void *data, struct wl_data_source *src,
@@ -1274,63 +1293,138 @@ static void e_clip_w_set(const char *utf8, int len)
  wl_conn_flush();
 }
 
+/* How long a paste waits in silence for the owner's next bytes, and what the
+   wait is called on the status line. */
+#define CLIP_IDLE_MS   2000L
+#define CLIP_WAIT_WHAT "the clipboard's owner"
+#define CLIP_CHUNK     4096
+#define CLIP_CAP_FIRST 8192
+
+/* What one paste has read so far. */
+typedef struct
+{
+ char  *buf;
+ size_t cap, used;
+ int    progress;   /* a chunk or the end came since the wait began */
+ int    ended;      /* EOF, a read error or no memory: nothing more comes */
+ int64_t last_ms;   /* when the last bytes came, or the paste began */
+} ClipDrain;
+
+/**
+ * clip_drain_room - Make room for @n more bytes and the end mark.
+ * Return: 0, or -1 when memory ran out.
+ */
+static int clip_drain_room(ClipDrain *d, size_t n)
+{
+ size_t ncap = d->cap ? d->cap : CLIP_CAP_FIRST;
+ char  *nb;
+
+ if (d->used + n + 1 <= d->cap)
+  return 0;
+ while (ncap < d->used + n + 1)
+  ncap *= 2;
+ nb = realloc(d->buf, ncap);
+ if (!nb)
+  return -1;
+ d->buf = nb;
+ d->cap = ncap;
+ return 0;
+}
+
+/**
+ * clip_drain_chunk - The loop's callback: take what the clipboard's owner
+ * has written, without ever waiting for more.
+ */
+static void clip_drain_chunk(int fd, void *data)
+{
+ ClipDrain *d = data;
+ char       chunk[CLIP_CHUNK];
+ ssize_t    n = read(fd, chunk, sizeof chunk);
+
+ d->progress = 1;
+ d->last_ms = wpe_clock_ms();
+ if (n <= 0 || clip_drain_room(d, (size_t)n) != 0)
+ {
+  d->ended = 1;                  /* EOF: owner finished writing, or an error */
+  return;
+ }
+ memcpy(d->buf + d->used, chunk, (size_t)n);
+ d->used += (size_t)n;
+}
+
+/* The paste being read (the loop's wait condition takes no argument). */
+static ClipDrain *clip_drain_now;
+
+/** clip_drain_moved - The wait's condition: bytes or the end came, or the
+    compositor is gone. */
+static int clip_drain_moved(void)
+{
+ return clip_drain_now->progress || WpeWl.lost;
+}
+
+/**
+ * clip_drain_wait - Wait in the loop for the owner's next bytes.
+ *
+ * The silence allowed is CLIP_IDLE_MS since the last byte, however much the
+ * compositor says meanwhile.
+ * Return: as wpe_fd_wait_for.
+ */
+static int clip_drain_wait(void)
+{
+ long left = CLIP_IDLE_MS - (long)(wpe_clock_ms() - clip_drain_now->last_ms);
+
+ return wpe_fd_wait_for(clip_drain_moved, left > 0 ? left : 0,
+                        CLIP_WAIT_WHAT);
+}
+
+/** clip_drain_serve - The compositor's events, delivered while we wait. */
+static void clip_drain_serve(void)
+{
+ wl_conn_dispatch(0);
+}
+
 /* clip_pipe_drain - read a selection's bytes from read_fd until EOF/timeout.
-   The owning client writes asynchronously, so we keep the wl event loop turning
-   while draining -- no busy-wait, no fixed sleep.  The caller has already issued
+   The owning client writes asynchronously, so the editor's loop reads the pipe
+   and serves the compositor while we wait: a slow owner never freezes the
+   editor, and nothing here sleeps or polls.  The caller has already issued
    the matching *_offer_receive() and closed the write end; the caller also
    closes read_fd.  Returns malloc'd, NUL-terminated bytes (caller frees), or
    NULL if nothing was read.  Shared by the CLIPBOARD and PRIMARY readers. */
 static char *clip_pipe_drain(int read_fd, int *len)
 {
- char  *buf = NULL;
- size_t cap = 0, used = 0;
- int    wl_fd = wl_display_get_fd(WpeWl.display);
+ ClipDrain d;
+ int       wl_fd = wl_display_get_fd(WpeWl.display);
 
- for (;;)
- {
-  struct pollfd pf[2];
-  char chunk[4096];
-  ssize_t n;
-
-  wl_conn_flush();
-  if (WpeWl.lost)
-   break;                        /* the compositor is gone: nothing more comes */
-  pf[0].fd = read_fd; pf[0].events = POLLIN; pf[0].revents = 0;
-  pf[1].fd = wl_fd;   pf[1].events = POLLIN; pf[1].revents = 0;
-  if (poll(pf, 2, 2000) <= 0)
-   break;                        /* timeout / error: stop with what we have */
-  if (pf[1].revents & (POLLIN | POLLHUP | POLLERR))
-   wl_conn_dispatch(0);
-  if (WpeWl.lost || (pf[1].revents & (POLLHUP | POLLERR)))
-   break;                        /* a hung-up display would wake every poll */
-  if (pf[0].revents & (POLLIN | POLLHUP))
-  {
-   n = read(read_fd, chunk, sizeof chunk);
-   if (n < 0)
-    break;
-   if (n == 0)
-    break;                       /* EOF: owner finished writing */
-   if (used + (size_t)n + 1 > cap)
-   {
-    size_t ncap = (cap ? cap * 2 : 8192);
-    char *nb;
-    while (ncap < used + (size_t)n + 1)
-     ncap *= 2;
-    nb = realloc(buf, ncap);
-    if (!nb)
-     break;
-    buf = nb; cap = ncap;
-   }
-   memcpy(buf + used, chunk, (size_t)n);
-   used += (size_t)n;
-  }
- }
- if (!buf)
+ memset(&d, 0, sizeof d);
+ wl_conn_flush();
+ if (WpeWl.lost)
+  return NULL;                   /* the compositor is gone: nothing more comes */
+ e_fd_watch(wl_fd, POLLIN, NULL, NULL, "the clipboard");
+ if (e_fd_watch(read_fd, POLLIN, clip_drain_chunk, &d, "the clipboard") != 0)
   return NULL;
- buf[used] = 0;
+ clip_fd_nonblocking(read_fd);
+ clip_drain_now = &d;
+ d.last_ms = wpe_clock_ms();
+ d.progress = 0;
+ while (!d.ended && !WpeWl.lost)
+ {
+  int how = clip_drain_wait();
+
+  if (how == WPE_WAIT_INPUT)
+   clip_drain_serve();           /* the compositor spoke: deliver it */
+  else if (how != WPE_WAIT_DONE)
+   break;                        /* silence for CLIP_IDLE_MS: keep what came */
+  else
+   d.progress = 0;               /* bytes came: wait for the next */
+ }
+ clip_drain_now = NULL;
+ wpe_fd_del(read_fd);
+ if (!d.buf)
+  return NULL;
+ d.buf[d.used] = 0;
  if (len)
-  *len = (int)used;
- return buf;
+  *len = (int)d.used;
+ return d.buf;
 }
 
 /* e_clip_w_read_clipboard - the text another application offers on CLIPBOARD,
