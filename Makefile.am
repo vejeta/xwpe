@@ -2952,6 +2952,7 @@ EXTRA_DIST = \
   tests/wayland/test_legacy_debuggers.py \
   tests/wayland/test_hold_end.py \
   tests/wayland/test_hold_reentry.py \
+  tests/wayland/test_line_commands.py \
   tests/wayland/test_line_endings.py \
   tests/wayland/test_list_entry.py \
   tests/wayland/test_lsp_positions.py \
@@ -3040,6 +3041,7 @@ EXTRA_DIST = \
   tests/x11/test_hold_end_display.py \
   tests/x11/test_hold_reentry.py \
   tests/x11/test_legacy_debuggers.py \
+  tests/x11/test_line_commands.py \
   tests/x11/test_line_endings.py \
   tests/x11/test_list_entry.py \
   tests/x11/test_lsp_positions.py \
