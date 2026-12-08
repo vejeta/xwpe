@@ -60,6 +60,7 @@ typedef struct {
  char **files;
  size_t nfiles;
  int files_loaded;
+ int files_cut;                 /* the walk stopped at the cap: the list is partial */
  char *wins[MAXEDT + 1];
  int win_slot[MAXEDT + 1];
  size_t nwins;
@@ -126,6 +127,25 @@ static int palette_file_cmp(const void *a, const void *b)
 }
 
 /**
+ * palette_entry_kind - What kind of entry this is for the list.
+ * @d: the open folder; @name: the entry.
+ *
+ * A link to a regular file counts as that file, so a file linked into the
+ * project is found.  A link to a folder stays a link and is never entered.
+ */
+static mode_t palette_entry_kind(DIR *d, const char *name)
+{
+ mode_t kind = wpe_read_entry_kind(d, name);
+ WpeSeen target;
+
+ if (!S_ISLNK(kind))
+  return(kind);
+ if (wpe_read_entry_look_target(d, name, &target) == 0 && S_ISREG(wpe_seen_kind(&target)))
+  return(S_IFREG);
+ return(kind);
+}
+
+/**
  * palette_add_entry - Take one entry of a folder: a file is kept, a folder queued.
  * @p: the palette; @d: the open folder; @dir: its path; @name: the entry.
  * @folders, @nfolders: the queue of folders still to look through.
@@ -133,20 +153,29 @@ static int palette_file_cmp(const void *a, const void *b)
 static void palette_add_entry(Palette *p, DIR *d, const char *dir, const char *name,
                               char **folders, size_t *nfolders)
 {
- mode_t kind = wpe_read_entry_kind(d, name);
+ mode_t kind = palette_entry_kind(d, name);
  char *path;
 
  if (name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0')))
   return;
- if (S_ISREG(kind) && name[0] != '.' && p->nfiles < PALETTE_FILES_MAX)
+ if (S_ISREG(kind) && name[0] != '.')
  {
+  if (p->nfiles >= PALETTE_FILES_MAX)
+  {
+   p->files_cut = 1;
+   return;
+  }
   path = palette_join(dir, name);
   if (path != NULL)
    p->files[p->nfiles++] = path;
  }
- else if (S_ISDIR(kind) && !palette_skip_folder(name) && *nfolders < PALETTE_FOLDERS_MAX &&
-          palette_depth(dir) < PALETTE_DEPTH_MAX)
+ else if (S_ISDIR(kind) && !palette_skip_folder(name) && palette_depth(dir) < PALETTE_DEPTH_MAX)
  {
+  if (*nfolders >= PALETTE_FOLDERS_MAX)
+  {
+   p->files_cut = 1;
+   return;
+  }
   path = palette_join(dir, name);
   if (path != NULL)
    folders[(*nfolders)++] = path;
@@ -173,7 +202,7 @@ static void palette_read_folder(Palette *p, const char *dir, char **folders,
 
  if (d == NULL)
   return;
- while ((e = readdir(d)) != NULL)
+ while (!p->files_cut && (e = readdir(d)) != NULL)
   palette_add_entry(p, d, dir, e->d_name, folders, nfolders);
  closedir(d);
 }
@@ -199,7 +228,7 @@ static void palette_load_files(Palette *p)
   return;
  }
  palette_read_folder(p, "", folders, &nfolders);
- while (head < nfolders)
+ while (head < nfolders && !p->files_cut)
  {
   palette_read_folder(p, folders[head], folders, &nfolders);
   head++;
@@ -322,7 +351,9 @@ static const char *palette_title(const Palette *p)
  if (p->mode == WPE_PALETTE_WINDOWS)
   return("Windows");
  if (p->mode == WPE_PALETTE_SYMBOLS)
-  return("Symbols");
+  return("Symbols (not built yet)");
+ if (p->files_cut)
+  return("Quick open (list cut)");
  return("Quick open");
 }
 
@@ -420,6 +451,123 @@ static void palette_row_key(const Palette *p, size_t i, char *key, size_t n)
   wpe_command_key(&p->cmds[p->order[i]], &p->facts, key, n);
 }
 
+/* A text drawn by palette_put_text keeps one blank before it and one after. */
+#define PALETTE_EDGE_BLANKS 2
+/* What a byte that is no character is drawn as. */
+#define PALETTE_REPLACEMENT 0xFFFD
+#define PALETTE_CONTROL_COLUMNS 2
+
+/**
+ * palette_glyph - The glyph at a place of a text.
+ * @us: the text; @pos: the byte it starts at; @len: the text's bytes.
+ * @cp: out, what to draw; @cols: out, the cells it takes.
+ * Return: the bytes it takes.
+ */
+static int palette_glyph(const unsigned char *us, int pos, int len, int *cp, int *cols)
+{
+ int bytes = e_utf8_glyph_at(us + pos, len - pos, cp, cols);
+
+ if (*cp == 0)
+ {
+  *cp = (us[pos] < 0x80) ? us[pos] : PALETTE_REPLACEMENT;
+  *cols = 1;
+ }
+ return(bytes);
+}
+
+/**
+ * palette_columns - How many screen cells a text takes.
+ * @s: UTF-8 text; a wide glyph takes two cells and a control character two
+ *   (^X), as palette_put_text draws them.
+ */
+static int palette_columns(const char *s)
+{
+ const unsigned char *us = (const unsigned char *)s;
+ int pos = 0, cols = 0, len = (int)strlen(s), cp, w;
+
+ while (pos < len)
+ {
+  if (us[pos] < ' ')
+  {
+   cols += PALETTE_CONTROL_COLUMNS;
+   pos++;
+  }
+  else
+  {
+   pos += palette_glyph(us, pos, len, &cp, &w);
+   cols += w;
+  }
+ }
+ return(cols);
+}
+
+/**
+ * palette_put_control - Draw a control character as ^X.
+ * @c: the byte; @x, @y: where; @col: the cell offset, advanced; @max: the room.
+ */
+static void palette_put_control(int c, int x, int y, int *col, int max, int attr)
+{
+ e_pr_char(x + *col, y, '^', attr);
+ (*col)++;
+ if (*col < max - 1)
+  e_pr_char(x + *col, y, c + '@', attr);
+ (*col)++;
+}
+
+/**
+ * palette_put_text - Draw a text in a field of cells, whole glyphs only.
+ * @s: UTF-8 text; @x, @y: the field's first cell; @n: the byte to start at;
+ *   @max: the field's cells; @attr: the colour.
+ *
+ * What the user gets: a file called café_日本.txt shows whole in the list, a
+ * wide glyph taking its two cells and never half of one, a control character
+ * as ^X, and a row too long for the field ends where the field does.  One
+ * blank before the text and the rest of the field blank after it, so a row
+ * never draws outside its own cells.
+ */
+static void palette_put_text(char *s, int x, int y, int n, int max, int attr)
+{
+ const unsigned char *us = (const unsigned char *)s;
+ int col = 1, pos = n, len = (int)strlen(s), cp, cells;
+
+ e_pr_char(x, y, ' ', attr);
+ while (col < max - 1 && pos < len)
+ {
+  if (us[pos] < ' ')
+  {
+   palette_put_control(us[pos], x, y, &col, max, attr);
+   pos++;
+   continue;
+  }
+  pos += palette_glyph(us, pos, len, &cp, &cells);
+  if (col + cells > max - 1)
+   break;
+  col += 1 + e_put_wide_cell(x + col, y, cp, cells, attr, 1);
+ }
+ for (; col < max; col++)
+  e_pr_char(x + col, y, ' ', attr);
+#ifdef NEWSTYLE
+ e_make_xrect(x, y, x + max - 1, y, 1);
+#endif
+}
+
+/**
+ * palette_tail_start - Where to start a text so its end shows in a cell count.
+ * @s: UTF-8 text; @cols: the cells it may take.
+ *
+ * What the user gets: a long input scrolls, so the character being typed and
+ * the cursor mark are always in the box.
+ */
+static int palette_tail_start(const char *s, int cols)
+{
+ const unsigned char *us = (const unsigned char *)s;
+ int pos = 0, len = (int)strlen(s);
+
+ while (pos < len && palette_columns(s + pos) > cols)
+  pos += (us[pos] < ' ') ? 1 : e_utf8_seq_len(us + pos, len - pos);
+ return(pos);
+}
+
 /**
  * palette_draw_row - Draw one row of the list.
  * @p: the palette; @i: which match; @y: the screen row; @left, @width: the
@@ -427,20 +575,22 @@ static void palette_row_key(const Palette *p, size_t i, char *key, size_t n)
  */
 static void palette_draw_row(Palette *p, size_t i, int y, int left, int width)
 {
- char line[PALETTE_INPUT_MAX + WPE_CMD_KEY_MAX];
  char key[WPE_CMD_KEY_MAX];
- size_t keylen;
+ int keycols, label_width;
  int attr = p->f->fb->nt.fb;
 
  if ((int)i == p->sel)
   attr = p->f->fb->fz.fb;
  palette_row_key(p, i, key, sizeof key);
- keylen = strlen(key);
- WPE_FMT_SHOWN(line, " %-*.*s", width - 1, width - 1, palette_row_label(p, i));
- if (keylen > 0 && (int)keylen + 2 < width)
-  memcpy(line + width - (int)keylen - 1, key, keylen);
- line[width] = '\0';
- e_pr_str(left, y, line, attr, 0, 0, 0, 0);
+ keycols = palette_columns(key);
+ if (keycols > 0 && keycols + PALETTE_EDGE_BLANKS < width)
+ {
+  label_width = width - keycols - PALETTE_EDGE_BLANKS;
+  palette_put_text((char *)palette_row_label(p, i), left, y, 0, label_width, attr);
+  palette_put_text(key, left + label_width, y, 0, keycols + PALETTE_EDGE_BLANKS, attr);
+ }
+ else
+  palette_put_text((char *)palette_row_label(p, i), left, y, 0, width, attr);
 }
 
 /**
@@ -452,7 +602,7 @@ static const char *palette_hint_for(const Palette *p)
  if (p->mode == WPE_PALETTE_LINE)
   return(" Type a line number, Enter goes there");
  if (p->mode == WPE_PALETTE_SYMBOLS)
-  return(" Symbols are in the language server's outline");
+  return(" Symbols are not built yet; nothing is listed");
  if (p->ntexts == 0 && p->mode == WPE_PALETTE_FILES)
   return(" No files under this folder");
  return(" Nothing matches");
@@ -478,13 +628,15 @@ static WpeBoxDrawn palette_draw(WpeBox *box)
  if (wpe_box_frame(box, (char *)palette_title(p), p->f->fb->nr.fb, p->f->fb->nt.fb,
                    p->f->fb->ne.fb) != 0)
   return(WPE_BOX_NO_MEMORY);
- WPE_FMT_SHOWN(input, " %s_", p->input);
- e_pr_str(left, box->at.bx_top + 1, input, p->f->fb->nt.fb, 0, 0, 0, 0);
+ WPE_FMT_SHOWN(input, "%s_", p->input);
+ palette_put_text(input, left, box->at.bx_top + 1,
+                  palette_tail_start(input, width - PALETTE_EDGE_BLANKS), width,
+                  p->f->fb->nt.fb);
  for (j = 0; j < p->vis && (size_t)(p->top + j) < p->nmatch; j++)
   palette_draw_row(p, (size_t)(p->top + j), box->at.bx_top + 2 + j, left, width);
  if (p->nmatch == 0)
-  e_pr_str(left, box->at.bx_top + 2, (char *)palette_hint_for(p), p->f->fb->nt.fb,
-           0, 0, 0, 0);
+  palette_put_text((char *)palette_hint_for(p), left, box->at.bx_top + 2, 0, width,
+                   p->f->fb->nt.fb);
  palette_legend(p, legend, sizeof legend);
  hint_len = (int)strlen(legend);
  hx = box->at.bx_left + (box->at.bx_right - box->at.bx_left - hint_len) / 2;
@@ -672,6 +824,17 @@ static void palette_run_command(Palette *p)
   (*row->fkt)(top);
 }
 
+#define PALETTE_PLACE_REFUSED_TEXT " A line or column starts at 1"
+
+/**
+ * palette_say - Tell the user why a choice did nothing, now that the box is gone.
+ * @p: the palette; @text: the sentence.
+ */
+static void palette_say(Palette *p, const char *text)
+{
+ e_message(0, (char *)text, p->f);
+}
+
 /**
  * palette_run_file - Open the file the user chose, at the place typed.
  * @p: the palette, closed.
@@ -687,7 +850,11 @@ static void palette_run_file(Palette *p)
  FENSTER *opened;
 
  wpe_palette_mode(p->input, &rest);
- wpe_place_split(rest, typed, sizeof typed, &line, &col);
+ if (wpe_place_split(rest, typed, sizeof typed, &line, &col) == WPE_PLACE_REFUSED)
+ {
+  palette_say(p, PALETTE_PLACE_REFUSED_TEXT);
+  return;
+ }
  if (e_edit(p->f->ed, path) != 0)
   return;
  opened = p->f->ed->f[p->f->ed->mxedt];
@@ -698,15 +865,24 @@ static void palette_run_file(Palette *p)
 /**
  * palette_run_line - Go to the line number the user typed.
  * @p: the palette, closed.
+ *
+ * A number the editor's own parser refuses (too large for a line, or not a
+ * number) does not move the cursor; one too large says so.
  */
 static void palette_run_line(Palette *p)
 {
  const char *rest;
- int line;
+ char words[PALETTE_INPUT_MAX];
+ int line, how;
 
  wpe_palette_mode(p->input, &rest);
- line = atoi(rest);
- if (line > 0)
+ how = wpe_number_parse(rest, WPE_NUM(WPE_NUM_LINE), &line);
+ if (how == WPE_NUMBER_RANGE)
+ {
+  wpe_number_range_words(words, sizeof words, WPE_NUM(WPE_NUM_LINE), rest);
+  palette_say(p, words);
+ }
+ else if (how == WPE_NUMBER_OK && line > 0)
   e_goto_place(p->f->ed->f[p->f->ed->mxedt], line, 0);
 }
 
@@ -883,13 +1059,14 @@ static void keycodes_key_name(int code, char *name, size_t n)
  const WpeBinding *t = wpe_binding_table(&rows);
 
  for (i = 0; i < rows; i++)
-  if (t[i].name != NULL && code >= t[i].code && code <= t[i].code_last &&
-      t[i].code == t[i].code_last)
+  if (t[i].name != NULL && code == t[i].code && t[i].code == t[i].code_last)
   {
    wpe_fmt_shown(name, n, "%s", t[i].name);
    return;
   }
- if (code >= PALETTE_ASCII_FIRST && code < PALETTE_KEY_DEL)
+ if (code == WPE_DC)
+  wpe_fmt_shown(name, n, "Backspace");
+ else if (code >= PALETTE_ASCII_FIRST && code < PALETTE_KEY_DEL)
   wpe_fmt_shown(name, n, "'%c'", code);
  else
   wpe_fmt_shown(name, n, "no name in the key table");
@@ -897,26 +1074,37 @@ static void keycodes_key_name(int code, char *name, size_t n)
 
 /**
  * keycodes_does - What the style in use does with a key code, and where.
- * @code: the code; @style: WPE_STYLE_*; @out, @n: out.
+ * @code: the code the display decoded; @style: WPE_STYLE_*; @out, @n: out.
+ * @read_as: out, the code the editor reads it as (the same when it is not
+ *   folded to another).
+ *
+ * The action is looked up on the folded key, the one the editor's readers
+ * see, so Ctrl-H names Backspace's action.
  */
-static void keycodes_does(int code, int style, char *out, size_t n)
+static void keycodes_does(int code, int style, char *out, size_t n, int *read_as)
 {
  static const int contexts[] = {
   WPE_CTX_WINDOW, WPE_CTX_PROGRAM, WPE_CTX_DEBUG, WPE_CTX_EDIT, WPE_CTX_CURSOR
  };
  size_t i;
 
+ *read_as = wpe_binding_fold(code, style, WPE_CTX_EDIT);
  for (i = 0; i < sizeof contexts / sizeof contexts[0]; i++)
  {
-  WpeAction a = wpe_binding_action(code, style, contexts[i]);
+  int folded = wpe_binding_fold(code, style, contexts[i]);
+  WpeAction a = wpe_binding_action(folded, style, contexts[i]);
 
   if (a != WPE_ACT_NONE)
   {
+   *read_as = folded;
    wpe_fmt_shown(out, n, "%s (%s)", wpe_action_name(a), wpe_context_name(contexts[i]));
    return;
   }
  }
- wpe_fmt_shown(out, n, "nothing bound; the key is typed or ignored");
+ if (*read_as == WPE_DC)
+  wpe_fmt_shown(out, n, "Backspace (deletes the character before the cursor)");
+ else
+  wpe_fmt_shown(out, n, "nothing bound; the key is typed or ignored");
 }
 
 /**
@@ -929,15 +1117,23 @@ static void keycodes_does(int code, int style, char *out, size_t n)
 static void keycodes_note(KeyCodes *k, int code)
 {
  WpeKeyFacts facts;
- char name[64], does[96];
+ char name[64], raw_name[64], does[96];
  int style = wpe_binding_style(k->f->ed->edopt);
+ int read_as;
 
  (*e_u_key_facts)(&facts);
- keycodes_key_name(code, name, sizeof name);
- keycodes_does(code, style, does, sizeof does);
+ keycodes_does(code, style, does, sizeof does, &read_as);
+ keycodes_key_name(read_as, name, sizeof name);
  WPE_FMT_SHOWN(k->line[0], "Sent:     %s",
                 facts.raw[0] ? facts.raw : "(this display reports no raw key)");
- WPE_FMT_SHOWN(k->line[1], "Code:     %d (0x%x)  %s", code, (unsigned)code, name);
+ if (read_as != code)
+ {
+  keycodes_key_name(code, raw_name, sizeof raw_name);
+  WPE_FMT_SHOWN(k->line[1], "Code:     %d (0x%x)  %s (%s is read as it)", code,
+                 (unsigned)code, name, raw_name);
+ }
+ else
+  WPE_FMT_SHOWN(k->line[1], "Code:     %d (0x%x)  %s", code, (unsigned)code, name);
  WPE_FMT_SHOWN(k->line[2], "Does:     %s", does);
  WPE_FMT_SHOWN(k->line[3], "Style:    %s",
                 style == WPE_STYLE_MODERN ? "Modern" : "Borland");
@@ -967,7 +1163,7 @@ static void keycodes_refresh(WpeBox *box)
 static WpeBoxDrawn keycodes_draw(WpeBox *box)
 {
  KeyCodes *k = box->self;
- int i, width = box->at.bx_right - box->at.bx_left - 2;
+ int i, width = box->at.bx_right - box->at.bx_left - 1;
  char legend[KEYCODES_HINT_MAX];
  int hx;
 
@@ -978,13 +1174,8 @@ static WpeBoxDrawn keycodes_draw(WpeBox *box)
                    k->f->fb->ne.fb) != 0)
   return(WPE_BOX_NO_MEMORY);
  for (i = 0; i < KEYCODES_LINES; i++)
- {
-  char text[KEYCODES_LINE_MAX];
-
-  WPE_FMT_SHOWN(text, "%-*.*s", width, width, k->line[i]);
-  e_pr_str(box->at.bx_left + 1, box->at.bx_top + 1 + i, text, k->f->fb->nt.fb,
-           0, 0, 0, 0);
- }
+  palette_put_text(k->line[i], box->at.bx_left + 1, box->at.bx_top + 1 + i, 0, width,
+                   k->f->fb->nt.fb);
  e_pr_str(hx, box->at.bx_bottom, legend, k->f->fb->nr.fb, 0, 0, 0, 0);
  e_refresh();
  return(WPE_BOX_DRAWN);

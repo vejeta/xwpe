@@ -24,6 +24,8 @@
 # of every place in the product that mentions the key.
 
 # ---- dialogs and boxes -----------------------------------------------------
+we_cmdpal.c:keycodes_does:WPE_DC 1 dialog field editing
+we_cmdpal.c:keycodes_key_name:WPE_DC 1 dialog field editing
 we_cmdpal.c:keycodes_loop:WPE_RESIZE 1 dialog field editing
 we_cmdpal.c:palette_key:BDO 1 dialog field editing
 we_cmdpal.c:palette_key:BUP 1 dialog field editing

@@ -3340,8 +3340,10 @@ static int e_t_read_key(int mode)
    return(0);
  }
  c = e_t_decode_key(c, mode);
- if (c != 0)
-  e_t_sequence_closed = 1;     /* the next byte starts the next key's record */
+ /* A decode that finished closes the record, also when it gave 0 (a terminal's
+    reply such as CSI ?1u): the next byte starts the next key's record, so a
+    reply is never shown as part of the key after it. */
+ e_t_sequence_closed = 1;
  return(c);
 }
 

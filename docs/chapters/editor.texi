@@ -500,11 +500,20 @@ the input and @key{Esc} closes the box.
 @item (a name) @tab The files under the current folder.  Each word you type
 must match, as whole text or as scattered letters; whole text ranks first.
 @samp{name:12} opens the file at line 12, @samp{name:12:4} at line 12, column 4.
+A line or column of 0, or one too large for a line, is refused with a message
+and nothing is opened.
 @item @samp{>} @tab Every command of the menus, as @samp{Menu: Item} with the
 key the keys in use give it.  The list is what the menus show for this editor.
 @item @samp{:} @tab A line number: @key{Enter} goes there.
 @item @samp{#} @tab The open windows: @key{Enter} brings one to the front.
 @end multitable
+
+Quick open looks through the folder and the folders below it, as far as 8
+folders deep, and leaves out the hidden folders (those whose name starts with
+a dot) and @file{node_modules}, which would bury the files you mean.  A link to
+a file is listed as that file; a link to a folder is not entered.  At 4000
+files or 2000 folders the walk stops and the title says @samp{list cut}, so a
+file that is not listed may be in the part that was not read.
 
 The palette runs the same function as the menu item, so a command from the
 palette and from the menu cannot differ.  In a terminal that keeps a key for

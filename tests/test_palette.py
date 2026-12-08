@@ -65,6 +65,17 @@ def _session(tmp_path, seed="abc\n", extra=MODERN):
     return WpeSession(str(tmp_path), seed, filename="t.txt", env_extra=extra)
 
 
+def _view_line(w, label):
+    """The text of the key-codes line that starts with @label, between the
+    frame's two borders and with the spacing squeezed; None when absent."""
+    for row in w.display(drain=0):
+        start = row.find("x " + label)
+        if start >= 0:
+            inner = row[start + 2:row.rindex("x")]
+            return " ".join(inner.split())
+    return None
+
+
 def _disk(tmp_path, name):
     with open(os.path.join(str(tmp_path), name)) as fh:
         return fh.read()
@@ -200,10 +211,174 @@ def test_the_key_codes_view_shows_the_bytes_and_what_they_do(tmp_path):
         expect_screen(w, "Key codes")
         w.key(CTRL_SHIFT_P, delay=0.6)
         shown = _screen(w)
-        assert "1b 5b 32 37 3b 36 3b 38 30 7e" in shown, shown
+        assert _view_line(w, "Sent:") == "Sent: 1b 5b 32 37 3b 36 3b 38 30 7e", shown
         assert "Ctrl-Shift-P" in shown, shown
         assert "Command palette" in shown, shown
         assert "Modern" in shown, shown
+
+
+# @scenario SC-palette-30
+def test_a_terminal_reply_is_not_shown_as_part_of_the_next_key(tmp_path):
+    """The terminal answers a keyboard query with CSI ?1u, which the editor
+    swallows.  The key typed after it is shown with its own byte only."""
+    with _session(tmp_path) as w:
+        w.menu(ALT.HELP, "s")
+        expect_screen(w, "Key codes")
+        w.key("\x1b[?1u", "x", delay=0.6)
+        assert _view_line(w, "Sent:") == "Sent: 78", _screen(w)
+
+
+# @scenario SC-palette-31
+def test_a_key_the_editor_reads_as_another_names_the_other(tmp_path):
+    """Ctrl-H as a protocol terminal reports it is read as Backspace in the
+    Borland style: the view names Backspace's action and keeps the raw key."""
+    with _session(tmp_path, extra=BORLAND) as w:
+        w.menu(ALT.HELP, "s")
+        expect_screen(w, "Key codes")
+        w.key("\x1b[104;5u", delay=0.6)
+        code = _view_line(w, "Code:")
+        does = _view_line(w, "Does:")
+        assert code is not None and "Backspace (Ctrl-H is read as it)" in code, _screen(w)
+        assert does is not None and "Backspace" in does, _screen(w)
+
+
+def _frame_cells(row):
+    """The first and last cell of the box on a screen row: its two borders."""
+    left = row.index("x ")
+    right = row.rindex("x")
+    return left, right
+
+
+# @scenario SC-palette-21
+def test_the_boxs_rows_keep_both_borders(tmp_path):
+    """Every row of the list, the input row and the hint row end in the
+    frame's own vertical line on both sides."""
+    with _session(tmp_path) as w:
+        w.key(CTRL_P, delay=0.5)
+        w.key("bnotes", delay=0.6)
+        rows = [r for r in w.display(drain=0) if "beta_notes.txt" in r or "bnotes_" in r]
+        assert len(rows) == 2, _screen(w)
+        for row in rows:
+            left, right = _frame_cells(row)
+            assert row[left + 2:right].strip() and row[right] == "x", row
+        w.key("zzzzqq", delay=0.6)
+        hint = _row_with(w, "Nothing matches")
+        assert hint is not None and hint.count("x") >= 2, _screen(w)
+        assert hint.index("x") < hint.index("Nothing") and hint.rindex("x") > hint.index("matches"), hint
+        w.key(ESC, delay=0.4)
+
+
+# @scenario SC-palette-22
+def test_a_name_with_accents_and_wide_glyphs_shows_whole(tmp_path):
+    (tmp_path / "café_日本.txt").write_text("x\n")
+    with _session(tmp_path) as w:
+        w.key(CTRL_P, delay=0.5)
+        w.key("caf", delay=0.6)
+        assert _row_with(w, "café_日本.txt") is not None, _screen(w)
+        w.key(ESC, delay=0.4)
+
+
+# @scenario SC-palette-23
+def test_enter_with_nothing_matched_does_nothing(tmp_path):
+    """No match: Enter closes the box and runs nothing, not the first command
+    of the table."""
+    with _session(tmp_path) as w:
+        w.key(delay=0.5)
+        before = w.display()
+        w.key(CTRL_P, delay=0.5)
+        w.key(">zzzzqqxx", delay=0.6)
+        expect_screen(w, "Nothing matches")
+        w.key(ENTER, delay=0.8)
+        assert "Command palette" not in _screen(w), _screen(w)
+        assert w.display() == before, "Enter with no match changed the screen:\n" + _screen(w)
+        w.key("Z", CTRL_S, delay=0.8)
+        expect_until(w, lambda: _disk(tmp_path, "t.txt") == "Zabc\n",
+                     what="the editor to take keys after an empty choice")
+
+
+# @scenario SC-palette-24
+def test_hidden_folders_and_node_modules_are_not_looked_through(tmp_path):
+    for folder in (".hidden", "node_modules"):
+        (tmp_path / folder).mkdir()
+        inner = "inside_%s.txt" % folder.strip(".")
+        (tmp_path / folder / inner).write_text("x\n")
+    with _session(tmp_path) as w:
+        w.key(CTRL_P, delay=0.5)
+        w.key("inside", delay=0.6)
+        shown = _screen(w)
+        assert "Nothing matches" in shown, shown
+        w.key(ESC, delay=0.4)
+        w.key(CTRL_P, delay=0.5)
+        w.key("alpha", delay=0.6)
+        assert _row_with(w, "alpha.txt") is not None, _screen(w)
+
+
+# @scenario SC-palette-25
+def test_a_line_and_a_column_after_the_name_put_the_cursor_there(tmp_path):
+    (tmp_path / "long.txt").write_text("".join("0123456789\n" for _ in range(15)))
+    with _session(tmp_path) as w:
+        w.key(CTRL_P, delay=0.5)
+        w.key("long:12:4", delay=0.6)
+        w.key(ENTER, delay=0.8)
+        w.key("Z", CTRL_S, delay=0.8)
+        want = "".join(("012Z3456789\n" if n == 12 else "0123456789\n") for n in range(1, 16))
+        expect_until(w, lambda: _disk(tmp_path, "long.txt") == want,
+                     what="the letter to land on line 12, column 4")
+
+
+# @scenario SC-palette-26
+@pytest.mark.parametrize("typed", ["long:0:5", "long:2:0"])
+def test_a_line_or_column_of_zero_is_refused_not_opened(tmp_path, typed):
+    (tmp_path / "long.txt").write_text("0123456789\n" * 3)
+    with _session(tmp_path) as w:
+        w.key(CTRL_P, delay=0.5)
+        w.key(typed, delay=0.6)
+        w.key(ENTER, delay=0.8)
+        expect_screen(w, "starts at 1")
+        w.key(ENTER, delay=0.5)
+        assert "long.txt" not in _screen(w).split("\n")[1], _screen(w)
+
+
+# @scenario SC-palette-27
+def test_a_line_number_too_large_goes_nowhere(tmp_path):
+    """:4294967298 is not line 2 (the number wrapped): it is refused."""
+    with _session(tmp_path, seed=FIVE_LINES) as w:
+        w.key(CTRL_P, delay=0.5)
+        w.key(":4294967298", delay=0.6)
+        w.key(ENTER, delay=0.8)
+        w.key(ENTER, delay=0.5)
+        w.key("Z", CTRL_S, delay=0.8)
+        expect_until(w, lambda: _disk(tmp_path, "t.txt") == "Z" + FIVE_LINES,
+                     what="the letter to land on line 1")
+
+
+# @scenario SC-palette-28
+def test_a_link_to_a_file_is_listed_and_a_link_to_a_folder_is_not_entered(tmp_path):
+    (tmp_path / "real_target.txt").write_text("x\n")
+    os.symlink("real_target.txt", str(tmp_path / "linked_file.txt"))
+    (tmp_path / "realdir").mkdir()
+    (tmp_path / "realdir" / "deep_inside.txt").write_text("x\n")
+    os.symlink("realdir", str(tmp_path / "linkdir"))
+    with _session(tmp_path) as w:
+        w.key(CTRL_P, delay=0.5)
+        w.key("linked_file", delay=0.6)
+        assert _row_with(w, "linked_file.txt") is not None, _screen(w)
+        w.key(ESC, delay=0.4)
+        w.key(CTRL_P, delay=0.5)
+        w.key("linkdir", delay=0.6)
+        assert "Nothing matches" in _screen(w), _screen(w)
+
+
+# @scenario SC-palette-29
+def test_a_tree_over_the_cap_says_the_list_was_cut(tmp_path):
+    bulk = tmp_path / "bulk"
+    bulk.mkdir()
+    for n in range(4100):
+        (bulk / ("f%04d.txt" % n)).write_text("")
+    with _session(tmp_path) as w:
+        w.key(CTRL_P, delay=1.5)
+        expect_screen(w, "list cut")
+        w.key(ESC, delay=0.4)
 
 
 # @scenario SC-palette-11

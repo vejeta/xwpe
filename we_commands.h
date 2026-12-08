@@ -108,7 +108,13 @@ size_t wpe_fuzzy_rank(const char *query, const char *const *texts, size_t n,
  *
  * "src/a.c:12" opens at line 12 and "src/a.c:12:4" at line 12, column 4; a
  * name with a colon followed by something that is not a number is a name.
+ * Return: WPE_PLACE_NONE (a plain name), WPE_PLACE_FOUND, or WPE_PLACE_REFUSED
+ * when a line or column is 0 or too large ("a.c:0:5", "a.c:2:0"); then @line
+ * and @col are 0 and the caller says so instead of opening the file.
  */
-void wpe_place_split(const char *text, char *path, size_t n, int *line, int *col);
+#define WPE_PLACE_NONE    0
+#define WPE_PLACE_FOUND   1
+#define WPE_PLACE_REFUSED (-1)
+int wpe_place_split(const char *text, char *path, size_t n, int *line, int *col);
 
 #endif /* WE_COMMANDS_H */

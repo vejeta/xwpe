@@ -8,6 +8,7 @@
    menu table and the key table are all it reads. */
 
 #include <ctype.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -114,7 +115,8 @@ size_t wpe_commands_build(const WpeMenuFacts *facts, WpeCommand *out, size_t max
   if (!wpe_menu_row_shown(&r[i], facts) || !wpe_command_row_listed(&r[i]))
    continue;
   if (need_function && r[i].fkt == NULL)
-   continue;  wpe_command_label(&r[i], out[count].label, sizeof out[count].label);
+   continue;
+  wpe_command_label(&r[i], out[count].label, sizeof out[count].label);
   out[count].row = i;
   count++;
  }
@@ -274,50 +276,84 @@ size_t wpe_fuzzy_rank(const char *query, const char *const *texts, size_t n,
 }
 
 /**
- * wpe_place_number_at - Read a ':' and a number off the end of a name.
- * @text: the name; @end: out, where the ':' was (the shorter name's end).
- * Return: the number, or 0 when the name does not end in ':digits'.
+ * wpe_place_digits_value - The value of a run of digits, if it is a place.
+ * @digits: the first digit; @count: how many digits.
+ * @value: out.
+ * Return: WPE_PLACE_FOUND, or WPE_PLACE_REFUSED for 0 or a number over INT_MAX.
  */
-static int wpe_place_number_at(const char *text, size_t len, size_t *end)
+static int wpe_place_digits_value(const char *digits, size_t count, int *value)
 {
- size_t i = len;
- long value = 0, scale = 1;
+ long v = 0;
+ size_t i;
 
- while (i > 0 && text[i - 1] >= '0' && text[i - 1] <= '9' && scale < 100000000L)
+ for (i = 0; i < count; i++)
  {
-  value += (text[i - 1] - '0') * scale;
-  scale *= 10;
-  i--;
+  v = v * 10 + (digits[i] - '0');
+  if (v > INT_MAX)
+   return(WPE_PLACE_REFUSED);
  }
- if (i == len || i == 0 || text[i - 1] != ':')
-  return(0);
- *end = i - 1;
- return((int)value);
+ if (v == 0)
+  return(WPE_PLACE_REFUSED);
+ *value = (int)v;
+ return(WPE_PLACE_FOUND);
 }
 
-void wpe_place_split(const char *text, char *path, size_t n, int *line, int *col)
+/**
+ * wpe_place_number_at - Read a ':' and a number off the end of a name.
+ * @text: the name; @len: its length; @end: out, where the ':' was (the
+ *   shorter name's end); @value: out.
+ * Return: WPE_PLACE_FOUND, WPE_PLACE_NONE when the name does not end in
+ *   ':digits', WPE_PLACE_REFUSED when the digits are not a line or column.
+ */
+static int wpe_place_number_at(const char *text, size_t len, size_t *end, int *value)
 {
- size_t len = strlen(text), end = len, cut;
- int last, before;
+ size_t i = len;
 
- *line = 0;
- *col = 0;
- last = wpe_place_number_at(text, len, &cut);
- if (last > 0)
- {
-  end = cut;
-  before = wpe_place_number_at(text, end, &cut);
-  if (before > 0)
-  {
-   *line = before;
-   *col = last;
-   end = cut;
-  }
-  else
-   *line = last;
- }
+ while (i > 0 && text[i - 1] >= '0' && text[i - 1] <= '9')
+  i--;
+ if (i == len || i == 0 || text[i - 1] != ':')
+  return(WPE_PLACE_NONE);
+ *end = i - 1;
+ return(wpe_place_digits_value(text + i, len - i, value));
+}
+
+/**
+ * wpe_place_cut_name - Copy the name part of the text into the caller's room.
+ */
+static void wpe_place_cut_name(const char *text, size_t end, char *path, size_t n)
+{
  if (end >= n)
   end = n - 1;
  memcpy(path, text, end);
  path[end] = '\0';
+}
+
+int wpe_place_split(const char *text, char *path, size_t n, int *line, int *col)
+{
+ size_t len = strlen(text), end = len, cut;
+ int last = 0, before = 0, last_how, before_how = WPE_PLACE_NONE;
+
+ *line = 0;
+ *col = 0;
+ last_how = wpe_place_number_at(text, len, &cut, &last);
+ if (last_how == WPE_PLACE_NONE)
+ {
+  wpe_place_cut_name(text, end, path, n);
+  return(WPE_PLACE_NONE);
+ }
+ end = cut;
+ before_how = wpe_place_number_at(text, end, &cut, &before);
+ if (before_how != WPE_PLACE_NONE)
+  end = cut;
+ wpe_place_cut_name(text, end, path, n);
+ if (last_how == WPE_PLACE_REFUSED || before_how == WPE_PLACE_REFUSED)
+  return(WPE_PLACE_REFUSED);
+ if (before_how == WPE_PLACE_FOUND)
+ {
+  *line = before;
+  *col = last;
+ }
+ else
+  *line = last;
+ return(WPE_PLACE_FOUND);
 }

@@ -231,7 +231,12 @@ def test_ctrl_p_moves_up_in_borland_and_opens_quick_open_in_modern(tmp_path):
     assert _edit(tmp_path, "a\nb\n", [DOWN, CTRL_P, "X"], extra=BORLAND) == "Xa\nb\n"
     other = tmp_path / "modern"
     other.mkdir()
-    assert _edit(other, "a\nb\n", [DOWN, CTRL_P, "\x1b", "X"], extra=MODERN) == "a\nXb\n"
+    with WpeSession(str(other), "a\nb\n", filename="t.txt", env_extra=MODERN) as w:
+        w.key(DOWN, CTRL_P, delay=0.5)
+        assert any("Quick open" in row for row in w.display(drain=0)), "\n".join(w.display())
+        w.key("\x1b", "X", delay=0.4)
+        w.save()
+        assert w.text() == "a\nXb\n"
 
 
 # @scenario SC-modern-keymap-09

@@ -900,6 +900,83 @@
    "test": "tests/wayland/test_palette.py::test_the_key_codes_view_names_the_keysym_and_what_it_does",
    "status": "covered",
    "needs": ["weston"]
+  },
+  {
+   "id": "SC-palette-21",
+   "requirement": "The box's rows keep both frame borders",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_the_boxs_rows_keep_both_borders",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-22",
+   "requirement": "A name with accents and wide glyphs shows whole in the list",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_a_name_with_accents_and_wide_glyphs_shows_whole",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-23",
+   "requirement": "Enter with nothing matched does nothing",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_enter_with_nothing_matched_does_nothing",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-24",
+   "requirement": "Hidden folders and node_modules are not looked through",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_hidden_folders_and_node_modules_are_not_looked_through",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-25",
+   "requirement": "A line and a column after the name put the cursor there",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_a_line_and_a_column_after_the_name_put_the_cursor_there",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-26",
+   "requirement": "A line or column of zero after the name is refused, not opened",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_a_line_or_column_of_zero_is_refused_not_opened",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-27",
+   "requirement": "A line number too large for a line goes nowhere",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_a_line_number_too_large_goes_nowhere",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-28",
+   "requirement": "A link to a file is listed and a link to a folder is not entered",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_a_link_to_a_file_is_listed_and_a_link_to_a_folder_is_not_entered",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-29",
+   "requirement": "A tree over the cap says the list was cut",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_a_tree_over_the_cap_says_the_list_was_cut",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-30",
+   "requirement": "A terminal's reply is not shown as part of the next key",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_a_terminal_reply_is_not_shown_as_part_of_the_next_key",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-31",
+   "requirement": "A key the editor reads as another names the other",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_a_key_the_editor_reads_as_another_names_the_other",
+   "status": "covered"
   }
  ]
 }

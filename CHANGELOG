@@ -1555,7 +1555,10 @@ Changes
   pressed, the bytes the terminal sent (or the keysym a graphical window
   got), the code the editor made of it, what that does with the keys in use
   and which keyboard protocol the terminal answered.  The Help menu is two
-  columns wider for the new items.
+  columns wider for the new items.  Quick open skips hidden folders and
+  node_modules, lists a link to a file, stops at 4000 files or 2000 folders
+  and says "list cut" in the title, and refuses "name:0:5" and a line too large
+  for a line.
 
 * Security fix: Build & fix no longer runs a command hidden in a file name.
   With no makefile, it checks the current C file with gcc, and a name such

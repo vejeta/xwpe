@@ -311,6 +311,20 @@ static void test_place_split(void)
 	wpe_place_split("a.c:", path, sizeof path, &line, &col);
 	if (strcmp(path, "a.c:") != 0)
 		failstr("a trailing colon stays in the name", path, "a.c:");
+	if (wpe_place_split("a.c:0:5", path, sizeof path, &line, &col) != WPE_PLACE_REFUSED ||
+	    line != 0 || col != 0)
+		fail("line 0 is refused", line, 0);
+	if (wpe_place_split("a.c:2:0", path, sizeof path, &line, &col) != WPE_PLACE_REFUSED ||
+	    line != 0 || col != 0)
+		fail("column 0 is refused", col, 0);
+	if (wpe_place_split("a.c:0", path, sizeof path, &line, &col) != WPE_PLACE_REFUSED)
+		fail("a lone line 0 is refused", line, 0);
+	if (wpe_place_split("a.c:99999999999", path, sizeof path, &line, &col) != WPE_PLACE_REFUSED)
+		fail("a line beyond an int is refused", line, 0);
+	if (strcmp(path, "a.c") != 0)
+		failstr("a refused place leaves the name", path, "a.c");
+	if (wpe_place_split("a.c:12:4", path, sizeof path, &line, &col) != WPE_PLACE_FOUND)
+		fail("a good place is found", line, 12);
 }
 
 static void test_modes(void)
