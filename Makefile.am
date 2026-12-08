@@ -904,7 +904,7 @@ test_menus_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_MENU_TABLE_ONLY
 # key shown beside one is the key table's, and the search ranks a whole word
 # before scattered letters.  The menu table is built without the editor's
 # functions, as test_menus does.
-test_commands_SOURCES = tests/test_commands.c we_commands.c we_menus.c we_bindings.c we_fmt.c
+test_commands_SOURCES = tests/test_commands.c we_commands.c we_menus.c we_bindings.c we_fmt.c we_number.c WeString.c
 test_commands_CFLAGS = $(AM_CFLAGS)
 test_commands_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_MENU_TABLE_ONLY
 

@@ -15,6 +15,10 @@
 
 #include "we_commands.h"
 #include "we_fmt.h"
+#include "we_number.h"
+
+/* The most digits of a place read at all; more are too large before parsing. */
+#define WPE_PLACE_DIGITS_MAX 15
 
 /* A word found only as scattered letters costs more than any word found whole,
    whatever its place in the text. */
@@ -279,22 +283,25 @@ size_t wpe_fuzzy_rank(const char *query, const char *const *texts, size_t n,
  * wpe_place_digits_value - The value of a run of digits, if it is a place.
  * @digits: the first digit; @count: how many digits.
  * @value: out.
- * Return: WPE_PLACE_FOUND, or WPE_PLACE_REFUSED for 0 or a number over INT_MAX.
+ * Return: WPE_PLACE_FOUND, WPE_PLACE_REFUSED for 0, or WPE_PLACE_TOO_LARGE for
+ * a number the editor's number parser says is out of range.
+ *
+ * The digits are read by wpe_number_parse, the one parser of a line number.
  */
 static int wpe_place_digits_value(const char *digits, size_t count, int *value)
 {
- long v = 0;
- size_t i;
+ char text[WPE_PLACE_DIGITS_MAX + 1];
+ int v = 0;
 
- for (i = 0; i < count; i++)
- {
-  v = v * 10 + (digits[i] - '0');
-  if (v > INT_MAX)
-   return(WPE_PLACE_REFUSED);
- }
+ if (count > WPE_PLACE_DIGITS_MAX)
+  return(WPE_PLACE_TOO_LARGE);
+ memcpy(text, digits, count);
+ text[count] = '\0';
+ if (wpe_number_parse(text, WPE_NUM(WPE_NUM_LINE), &v) != WPE_NUMBER_OK)
+  return(WPE_PLACE_TOO_LARGE);
  if (v == 0)
   return(WPE_PLACE_REFUSED);
- *value = (int)v;
+ *value = v;
  return(WPE_PLACE_FOUND);
 }
 
@@ -346,6 +353,8 @@ int wpe_place_split(const char *text, char *path, size_t n, int *line, int *col)
  if (before_how != WPE_PLACE_NONE)
   end = cut;
  wpe_place_cut_name(text, end, path, n);
+ if (last_how == WPE_PLACE_TOO_LARGE || before_how == WPE_PLACE_TOO_LARGE)
+  return(WPE_PLACE_TOO_LARGE);
  if (last_how == WPE_PLACE_REFUSED || before_how == WPE_PLACE_REFUSED)
   return(WPE_PLACE_REFUSED);
  if (before_how == WPE_PLACE_FOUND)

@@ -22,6 +22,32 @@ char e_we_sw;
 char *e_hlp_str[40];
 char *e_msg[40];
 
+/* The number parser's status row and option line, which a place never uses. */
+void e_status_say(FENSTER *f, const char *text)
+{
+	(void)f;
+	(void)text;
+}
+
+void e_status_say_until_key(FENSTER *f, const char *text)
+{
+	(void)f;
+	(void)text;
+}
+
+int e_status_room(void)
+{
+	return 78;
+}
+
+int e_opt_ignored_line(char *buf, size_t n, int room)
+{
+	(void)n;
+	(void)room;
+	buf[0] = '\0';
+	return E_OPT_IGNORED_NONE;
+}
+
 static int fails;
 
 static void fail(const char *what, int a, int b)
@@ -319,8 +345,13 @@ static void test_place_split(void)
 		fail("column 0 is refused", col, 0);
 	if (wpe_place_split("a.c:0", path, sizeof path, &line, &col) != WPE_PLACE_REFUSED)
 		fail("a lone line 0 is refused", line, 0);
-	if (wpe_place_split("a.c:99999999999", path, sizeof path, &line, &col) != WPE_PLACE_REFUSED)
-		fail("a line beyond an int is refused", line, 0);
+	if (wpe_place_split("a.c:99999999999", path, sizeof path, &line, &col) != WPE_PLACE_TOO_LARGE)
+		fail("a line beyond an int is too large", line, 0);
+	if (wpe_place_split("a.c:2147483648", path, sizeof path, &line, &col) != WPE_PLACE_TOO_LARGE)
+		fail("a line one past INT_MAX is too large", line, 0);
+	if (wpe_place_split("a.c:2147483647", path, sizeof path, &line, &col) != WPE_PLACE_FOUND ||
+	    line != 2147483647)
+		fail("INT_MAX is a line", line, 0);
 	if (strcmp(path, "a.c") != 0)
 		failstr("a refused place leaves the name", path, "a.c");
 	if (wpe_place_split("a.c:12:4", path, sizeof path, &line, &col) != WPE_PLACE_FOUND)

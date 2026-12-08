@@ -456,6 +456,15 @@ static void palette_row_key(const Palette *p, size_t i, char *key, size_t n)
 /* What a byte that is no character is drawn as. */
 #define PALETTE_REPLACEMENT 0xFFFD
 #define PALETTE_CONTROL_COLUMNS 2
+#define PALETTE_DEL_BYTE 0x7f
+
+/**
+ * palette_is_control - Is this byte drawn as ^X: a byte below a blank, or DEL?
+ */
+static int palette_is_control(unsigned char c)
+{
+ return(c < ' ' || c == PALETTE_DEL_BYTE);
+}
 
 /**
  * palette_glyph - The glyph at a place of a text.
@@ -487,7 +496,7 @@ static int palette_columns(const char *s)
 
  while (pos < len)
  {
-  if (us[pos] < ' ')
+  if (palette_is_control(us[pos]))
   {
    cols += PALETTE_CONTROL_COLUMNS;
    pos++;
@@ -510,7 +519,12 @@ static void palette_put_control(int c, int x, int y, int *col, int max, int attr
  e_pr_char(x + *col, y, '^', attr);
  (*col)++;
  if (*col < max - 1)
-  e_pr_char(x + *col, y, c + '@', attr);
+ {
+  if (c == PALETTE_DEL_BYTE)
+   e_pr_char(x + *col, y, '?', attr);
+  else
+   e_pr_char(x + *col, y, c + '@', attr);
+ }
  (*col)++;
 }
 
@@ -533,8 +547,10 @@ static void palette_put_text(char *s, int x, int y, int n, int max, int attr)
  e_pr_char(x, y, ' ', attr);
  while (col < max - 1 && pos < len)
  {
-  if (us[pos] < ' ')
+  if (palette_is_control(us[pos]))
   {
+   if (col + PALETTE_CONTROL_COLUMNS > max - 1)
+    break;
    palette_put_control(us[pos], x, y, &col, max, attr);
    pos++;
    continue;
@@ -564,7 +580,7 @@ static int palette_tail_start(const char *s, int cols)
  int pos = 0, len = (int)strlen(s);
 
  while (pos < len && palette_columns(s + pos) > cols)
-  pos += (us[pos] < ' ') ? 1 : e_utf8_seq_len(us + pos, len - pos);
+  pos += palette_is_control(us[pos]) ? 1 : e_utf8_seq_len(us + pos, len - pos);
  return(pos);
 }
 
@@ -825,6 +841,7 @@ static void palette_run_command(Palette *p)
 }
 
 #define PALETTE_PLACE_REFUSED_TEXT " A line or column starts at 1"
+#define PALETTE_TOO_LARGE_TEXT " That number is too large for a line"
 
 /**
  * palette_say - Tell the user why a choice did nothing, now that the box is gone.
@@ -845,14 +862,20 @@ static void palette_run_file(Palette *p)
 {
  const char *rest;
  char typed[PALETTE_INPUT_MAX];
- int line, col;
+ int line, col, how;
  char *path = p->files[p->order[p->sel]];
  FENSTER *opened;
 
  wpe_palette_mode(p->input, &rest);
- if (wpe_place_split(rest, typed, sizeof typed, &line, &col) == WPE_PLACE_REFUSED)
+ how = wpe_place_split(rest, typed, sizeof typed, &line, &col);
+ if (how == WPE_PLACE_REFUSED)
  {
   palette_say(p, PALETTE_PLACE_REFUSED_TEXT);
+  return;
+ }
+ if (how == WPE_PLACE_TOO_LARGE)
+ {
+  palette_say(p, PALETTE_TOO_LARGE_TEXT);
   return;
  }
  if (e_edit(p->f->ed, path) != 0)
@@ -872,16 +895,12 @@ static void palette_run_file(Palette *p)
 static void palette_run_line(Palette *p)
 {
  const char *rest;
- char words[PALETTE_INPUT_MAX];
  int line, how;
 
  wpe_palette_mode(p->input, &rest);
  how = wpe_number_parse(rest, WPE_NUM(WPE_NUM_LINE), &line);
  if (how == WPE_NUMBER_RANGE)
- {
-  wpe_number_range_words(words, sizeof words, WPE_NUM(WPE_NUM_LINE), rest);
-  palette_say(p, words);
- }
+  palette_say(p, PALETTE_TOO_LARGE_TEXT);
  else if (how == WPE_NUMBER_OK && line > 0)
   e_goto_place(p->f->ed->f[p->f->ed->mxedt], line, 0);
 }
@@ -1102,7 +1121,7 @@ static void keycodes_does(int code, int style, char *out, size_t n, int *read_as
   }
  }
  if (*read_as == WPE_DC)
-  wpe_fmt_shown(out, n, "Backspace (deletes the character before the cursor)");
+  wpe_fmt_shown(out, n, "Backspace (deletes left)");
  else
   wpe_fmt_shown(out, n, "nothing bound; the key is typed or ignored");
 }

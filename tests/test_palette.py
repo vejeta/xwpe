@@ -13,6 +13,7 @@ tests/wayland/test_palette.py; the commands and the search themselves are
 test_commands in `make check`.
 """
 import os
+import re
 
 import pytest
 
@@ -239,7 +240,7 @@ def test_a_key_the_editor_reads_as_another_names_the_other(tmp_path):
         code = _view_line(w, "Code:")
         does = _view_line(w, "Does:")
         assert code is not None and "Backspace (Ctrl-H is read as it)" in code, _screen(w)
-        assert does is not None and "Backspace" in does, _screen(w)
+        assert does == "Does: Backspace (deletes left)", _screen(w)
 
 
 def _frame_cells(row):
@@ -346,6 +347,7 @@ def test_a_line_number_too_large_goes_nowhere(tmp_path):
         w.key(CTRL_P, delay=0.5)
         w.key(":4294967298", delay=0.6)
         w.key(ENTER, delay=0.8)
+        expect_screen(w, "too large for a line")
         w.key(ENTER, delay=0.5)
         w.key("Z", CTRL_S, delay=0.8)
         expect_until(w, lambda: _disk(tmp_path, "t.txt") == "Z" + FIVE_LINES,
@@ -391,3 +393,68 @@ def test_q_closes_the_key_codes_view_and_the_editor_takes_keys_again(tmp_path):
         w.key("Z", CTRL_S, delay=0.8)
         expect_until(w, lambda: _disk(tmp_path, "t.txt") == "Zabc\n",
                      what="the editor to take keys after the view closed")
+
+
+# @scenario SC-palette-32
+def test_a_long_input_of_wide_and_plain_glyphs_keeps_the_cursor_mark_in_the_box(tmp_path):
+    """Forty wide glyphs are eighty cells, more than the box: the input shows
+    its tail, and the cursor mark '_' is the last thing before the border."""
+    with _session(tmp_path) as w:
+        w.key(CTRL_P, delay=0.5)
+        w.key("ab", delay=0.2)
+        for _ in range(4):
+            w.key("日" * 10, delay=0.4)
+        w.key("cd", delay=0.8)
+        row = _row_with(w, "cd_")
+        assert row is not None, _screen(w)
+        assert re.search(r"cd_ {0,3}x", row), row
+        w.key(ESC, delay=0.4)
+
+
+# @scenario SC-palette-33
+def test_a_control_character_in_a_name_is_drawn_as_caret_x(tmp_path):
+    (tmp_path / "ctl\x01name.txt").write_text("x\n")
+    with _session(tmp_path) as w:
+        w.key(CTRL_P, delay=0.5)
+        w.key("ctlname", delay=0.6)
+        row = _row_with(w, "ctl^Aname.txt")
+        assert row is not None, _screen(w)
+        w.key(ESC, delay=0.4)
+
+
+# @scenario SC-palette-34
+def test_a_delete_byte_in_a_name_is_drawn_as_caret_question_and_keeps_the_frame(tmp_path):
+    (tmp_path / "invdel\x7f.txt").write_text("x\n")
+    with _session(tmp_path) as w:
+        w.key(CTRL_P, delay=0.5)
+        w.key("invdel", delay=0.6)
+        row = _row_with(w, "invdel^?.txt")
+        title = _row_with(w, "Quick open")
+        assert row is not None, _screen(w)
+        assert row[title.rindex("k")] == "x", (row, title)
+        w.key(ESC, delay=0.4)
+
+
+# @scenario SC-palette-35
+def test_an_unbound_ctrl_shift_letter_reads_as_the_bound_ctrl_letter_in_borland(tmp_path):
+    """Borland binds Ctrl-Y and not Ctrl-Shift-Y: the view says what Ctrl-Y
+    does for both, so the key the editor really acts on is the one named."""
+    with _session(tmp_path, extra=BORLAND) as w:
+        w.menu(ALT.HELP, "s")
+        expect_screen(w, "Key codes")
+        w.key("\x19", delay=0.6)
+        plain = _view_line(w, "Does:")
+        w.key("\x1b[27;6;89~", delay=0.6)
+        shifted = _view_line(w, "Does:")
+        assert plain is not None and "nothing bound" not in plain, _screen(w)
+        assert shifted == plain, (shifted, plain)
+
+
+# @scenario SC-palette-36
+def test_a_line_too_large_after_a_name_is_said_to_be_too_large(tmp_path):
+    (tmp_path / "long.txt").write_text("0123456789\n" * 3)
+    with _session(tmp_path) as w:
+        w.key(CTRL_P, delay=0.5)
+        w.key("long:99999999999", delay=0.6)
+        w.key(ENTER, delay=0.8)
+        expect_screen(w, "too large for a line")

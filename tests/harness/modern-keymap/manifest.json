@@ -977,6 +977,41 @@
    "layer": "ncurses",
    "test": "tests/test_palette.py::test_a_key_the_editor_reads_as_another_names_the_other",
    "status": "covered"
+  },
+  {
+   "id": "SC-palette-32",
+   "requirement": "A long input of wide and plain glyphs keeps the cursor mark in the box",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_a_long_input_of_wide_and_plain_glyphs_keeps_the_cursor_mark_in_the_box",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-33",
+   "requirement": "A control character in a name is drawn as ^X",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_a_control_character_in_a_name_is_drawn_as_caret_x",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-34",
+   "requirement": "A delete byte in a name is drawn as ^? and keeps the frame",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_a_delete_byte_in_a_name_is_drawn_as_caret_question_and_keeps_the_frame",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-35",
+   "requirement": "An unbound Ctrl-Shift-letter reads as the bound Ctrl-letter in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_an_unbound_ctrl_shift_letter_reads_as_the_bound_ctrl_letter_in_borland",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-36",
+   "requirement": "A line too large after a name is said to be too large",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_a_line_too_large_after_a_name_is_said_to_be_too_large",
+   "status": "covered"
   }
  ]
 }
