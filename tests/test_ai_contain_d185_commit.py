@@ -364,9 +364,9 @@ def _ignoring_repo(ws):
 
 
 # @scenario SC-ai-contain-d185-c-ignored-left-out
-@pytest.mark.xfail(strict=True, reason="an ignored file that already existed is never a row: the checkpoint keeps none of its "
-                   "bytes, so a change to it cannot be told and there is nothing to leave out or say; the review names the "
-                   "ignored files the run made (see the fixes file), and nothing is refused by the hooks' line here")
+@pytest.mark.xfail(strict=True, reason="an ignored file that already existed is never a row: the review names it in the quiet "
+                   "sentence (ws_say_quiet_changed) instead, so no row is left out of the commit and said by the "
+                   "hooks' line here")
 def test_c_an_ignored_row_is_left_out_and_said(tmp_path):
     ws = tmp_path / "ws"
     _ignoring_repo(ws)

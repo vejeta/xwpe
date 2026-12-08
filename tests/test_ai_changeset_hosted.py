@@ -53,8 +53,11 @@ STUB = textwrap.dedent('''\
     def emit(o):
         sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
     def use(n, e):
-        emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "toolu_%%d" %% n,
-              "name": e["tool"], "input": {"file_path": e["path"], "content": e["text"]}}]}})
+        blk = {"type": "tool_use", "id": "toolu_%%d" %% n, "name": e["tool"],
+               "input": {"file_path": e["path"], "content": e["text"]}}
+        if e.get("noid"):
+            del blk["id"]
+        emit({"type": "assistant", "message": {"content": [blk]}})
     def ask(n, e):
         emit({"type": "control_request", "request_id": "r%%d" %% n, "request": {
               "subtype": "can_use_tool", "tool_name": e["tool"],
@@ -76,7 +79,9 @@ STUB = textwrap.dedent('''\
         for n, e in enumerate(edits): result(n, True)
     else:
         for n, e in enumerate(edits):
-            use(n, e)
+            if e.get("early"): use(n, e)         # announced before any is asked about
+        for n, e in enumerate(edits):
+            if not e.get("early"): use(n, e)
             ok = ask(n, e) if e["ask"] else True
             if ok: write(e)
             result(n, ok)
@@ -95,6 +100,10 @@ def _git_in(ws, *args):
     return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
                            *args], cwd=ws, check=True, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, text=True).stdout
+
+
+def _rows_of(name, rows):
+    return len(re.findall(r"(?:^|[ /.])%s:\d+: %s\[AI\]" % (re.escape(name), MARKS), rows, re.M))
 
 
 def _diff_row(name, rows):
@@ -244,6 +253,7 @@ def test_a_write_the_user_denies_takes_no_copy_and_lists_nothing(tmp_path):
         text = _full_trace(trace)
     assert "host permission tool=Write allow=0" in text, text
     assert "checkpoint door" not in text, "a copy was taken for a write that was denied:\n" + text
+    assert "checkpoint wrote" not in text, "a denied write was told to the checkpoint as written:\n" + text
     assert "changeset empty" in text, "the review is not empty:\n" + text
     assert (tmp_path / "notes").read_text() == USER_DATA, "a denied write changed the file"
 
@@ -279,3 +289,57 @@ def test_a_hosted_write_through_a_linked_workspace_is_copied_and_restored(tmp_pa
     assert _door_before_answer(text, "notes"), "no copy before the yes through the link:\n" + text
     assert _diff_row("notes", rows), "notes has no diff row through the link:\n" + rows
     assert (real / "notes").read_text() == USER_DATA, "r did not restore the file through the link"
+
+
+# @scenario SC-ai-checkpoint-hosted-09
+def test_more_edits_than_the_editor_holds_at_once_are_each_asked_and_each_copied(tmp_path):
+    """17 Writes, each asked about, each of an existing unopened file.  Every one is copied before
+    its yes (no edit is told to the checkpoint as written before its own permission), none is
+    listed as changed with no copy, and `r` restores all 17."""
+    names = ["g%02d.dat" % n for n in range(17)]
+
+    def prepare():
+        for name in names:
+            _user_file(tmp_path / name)
+    edits = [dict(_edit(name), early=True) for name in names]
+    with _hosted_run(tmp_path, "snapshot", "auto", edits, prepare=prepare) as (s, trace):
+        text = _full_trace(trace)
+        _revert_all(s, trace)
+    copied = set(re.findall(r"checkpoint door \S*/(g\d\d\.dat) cover=1", text))
+    assert len(copied) == 17, "%d of 17 edits were copied:\n%s" % (len(copied), text[-1500:])
+    assert "checkpoint wrote" not in text, "an edit was told as written before it was copied:\n" + text[-1500:]
+    assert all((tmp_path / name).read_text() == USER_DATA for name in names), "r did not restore every file"
+
+
+# @scenario SC-ai-checkpoint-hosted-10
+def test_an_edit_that_gives_no_tool_id_is_still_copied_before_its_yes(tmp_path):
+    """The engine's tool_use carries no id, so its result cannot be matched.  The edit is not told
+    to the checkpoint at the tool_use (that would refuse the copy): the copy is taken at the
+    permission, the review has a diff row, and `r` restores the file."""
+    def prepare():
+        _user_file(tmp_path / "notes")
+    edit = _edit("notes")
+    edit["noid"] = True
+    with _hosted_run(tmp_path, "snapshot", "auto", [edit], prepare=prepare) as (s, trace):
+        rows = _messages(s)
+        text = _full_trace(trace)
+        _revert_all(s, trace)
+    assert _door_before_answer(text, "notes"), text
+    assert _diff_row("notes", rows) and not _changed_row("notes", rows), rows
+    assert (tmp_path / "notes").read_text() == USER_DATA, "r did not restore the file"
+
+
+# @scenario SC-ai-checkpoint-hosted-11
+@pytest.mark.parametrize("spelling", ["./notes", "sub/../notes"])
+def test_a_hosted_path_with_dots_is_one_file_with_one_row(tmp_path, spelling):
+    """The engine names the file as `./notes` or `sub/../notes`.  The copy is filed under the one
+    name the review uses: one row, a diff, and `r` restores the file."""
+    def prepare():
+        _user_file(tmp_path / "notes")
+        (tmp_path / "sub").mkdir()
+    with _hosted_run(tmp_path, "snapshot", "auto", [_edit(spelling)], prepare=prepare) as (s, trace):
+        rows = _messages(s)
+        _revert_all(s, trace)
+    assert _rows_of("notes", rows) == 1, "notes has not exactly one row:\n" + rows
+    assert _diff_row("notes", rows), "the one row is not the diff:\n" + rows
+    assert (tmp_path / "notes").read_text() == USER_DATA, "r did not restore the file"

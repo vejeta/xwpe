@@ -710,6 +710,8 @@ int   wpe_ai_path_landing(struct FNST *f, const char *path, char *real, size_t s
 /* Only where the path really lands (empty when it names the place itself): no judgement of the place, so
  * git is not asked anything. */
 void  wpe_ai_path_real(struct FNST *f, const char *path, char *real, size_t sz);
+/* An absolute path with its "." and ".." folded, no link followed: the one spelling of a place. */
+int   wpe_ai_path_lexical(const char *path, char *out, size_t sz);
 /* The one scope judge: where does a path land for a read (access
  * WPE_SCOPE_READ) or a write (WPE_SCOPE_WRITE), as WPE_SCOPE_INSIDE (the
  * workspace), WPE_SCOPE_GRANTED (outside, but a directory the user allowed

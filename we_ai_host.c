@@ -29,12 +29,6 @@
 #include <json-c/json.h>
 
 #define HOST_MAX_EDITS 32
-/* The edit tools the engine may have running at once whose result has not come
-   back, and the longest tool_use id kept for them.  An edit past the first
-   HOST_MAX_ANNOUNCED is told to the editor at once instead of waiting for its
-   result, so no edit is ever left out. */
-#define HOST_MAX_ANNOUNCED 16
-#define HOST_TOOL_ID_MAX   96
 /* Room for the hosted CLI's argument vector.  The longest build today is 37
    words (the fixed flags, a model and a resume id, the web deny list, and
    --add-dir with WPE_HOST_ADD_DIR_MAX folders), and the NULL; the isolation
@@ -73,10 +67,12 @@ struct wpe_host {
     turn boundary, once the writes are surely on disk. */
  char            edited[HOST_MAX_EDITS][WPE_PATH_SIZE];
  int             nedited;
- /* Edit tools announced and not yet answered: the tool_use id and the file,
-    until the CLI's tool_result for that id says how it ended. */
- struct { char id[HOST_TOOL_ID_MAX]; char path[WPE_PATH_SIZE]; } announced[HOST_MAX_ANNOUNCED];
+ /* Edit tools announced and not yet answered: the tool_use id (NULL when the
+    tool gave none) and the file, until the CLI's tool_result for that id says
+    how it ended.  The list grows with the turn, so no edit is left out. */
+ struct host_announced { char *id; char *path; } *announced;
  int             nannounced;
+ int             announced_cap;
  int             text_seen;             /* assistant text streamed this turn */
  int             adapter;               /* WPE_AI_HOST_ADAPTER_* : how to read stdout */
  int             interrupts;            /* interrupt requests sent, for fresh ids */
@@ -143,21 +139,54 @@ static int host_is_edit_tool(const char *tool)
  * @ev/@ud: where to tell the editor when the edit cannot be held.
  *
  * The editor learns of a write when it has happened, not when the engine says it will
- * happen: the engine may ask first (the editor then copies the file) or may not.  An edit
- * with no id, or past HOST_MAX_ANNOUNCED running at once, is told at once, so none is lost.
+ * happen: the engine may ask first (the editor then copies the file) or may not.  Every
+ * edit is held, however many a turn has and whatever its id: the list grows.  One that never
+ * gets a result for its id (no id was given) is told when the turn's result line arrives,
+ * after every permission of the turn has been answered, never at the tool_use.
  */
-static void host_announce_edit(wpe_host *h, const char *id, const char *path,
-                               const wpe_host_events *ev, void *ud)
+static void host_announce_edit(wpe_host *h, const char *id, const char *path)
 {
- int n = h->nannounced;
+ struct host_announced *grown;
+ char *idcopy = NULL, *pathcopy;
  if (!path || !path[0]) return;
- if (!id || !id[0] || n >= HOST_MAX_ANNOUNCED ||
-     WPE_FMT_WHOLE(h->announced[n].id, "%s", id) != WPE_FMT_OK ||
-     wpe_path_copy(h->announced[n].path, sizeof h->announced[n].path, path)) {
-  if (ev->on_file_written) ev->on_file_written(path, ud);
-  return;
+ if (h->nannounced >= h->announced_cap) {
+  int cap = h->announced_cap ? h->announced_cap * 2 : 8;
+  grown = realloc(h->announced, (size_t)cap * sizeof *grown);
+  if (!grown) return;
+  h->announced = grown;
+  h->announced_cap = cap;
  }
+ pathcopy = strdup(path);
+ if (id && id[0]) idcopy = strdup(id);
+ if (!pathcopy || (id && id[0] && !idcopy)) { free(pathcopy); free(idcopy); return; }
+ h->announced[h->nannounced].id = idcopy;
+ h->announced[h->nannounced].path = pathcopy;
  h->nannounced++;
+}
+
+/** host_announced_drop - Forget the held edit at @i: its text is freed and the last one takes its place. */
+static void host_announced_drop(wpe_host *h, int i)
+{
+ free(h->announced[i].id);
+ free(h->announced[i].path);
+ h->announced[i] = h->announced[--h->nannounced];
+}
+
+/**
+ * host_announced_end_turn - The turn ended: tell the editor of the held edits that have no id, forget the rest.
+ * @h: the session; @ev/@ud: the editor's callbacks.
+ *
+ * An edit with an id is told when its own result arrives (or never, if it was denied).  One with
+ * no id cannot be matched to a result, so it is told here, once every permission request of the
+ * turn has been answered and the copy, if any, is already taken.
+ */
+static void host_announced_end_turn(wpe_host *h, const wpe_host_events *ev, void *ud)
+{
+ while (h->nannounced > 0) {
+  struct host_announced *last = &h->announced[h->nannounced - 1];
+  if (!last->id && ev->on_file_written) ev->on_file_written(last->path, ud);
+  host_announced_drop(h, h->nannounced - 1);
+ }
 }
 
 /**
@@ -173,9 +202,9 @@ static void host_resolve_edit(wpe_host *h, const char *id, int is_error,
 {
  int i;
  for (i = 0; id && i < h->nannounced; i++) {
-  if (strcmp(h->announced[i].id, id)) continue;
+  if (!h->announced[i].id || strcmp(h->announced[i].id, id)) continue;
   if (!is_error && ev->on_file_written) ev->on_file_written(h->announced[i].path, ud);
-  h->announced[i] = h->announced[--h->nannounced];
+  host_announced_drop(h, i);
   return;
  }
 }
@@ -558,7 +587,7 @@ static void host_handle_tool_use(wpe_host *h, struct json_object *blk,
  if (!host_is_edit_tool(tool)) return;
  host_note_edit(h, host_tool_path(in));
  host_announce_edit(h, json_object_object_get_ex(blk, "id", &id) ? json_object_get_string(id) : NULL,
-                    host_tool_path(in), ev, ud);
+                    host_tool_path(in));
 }
 
 /* Dispatch one assistant message's content blocks. */
@@ -645,7 +674,7 @@ static void host_handle_line(wpe_host *h, const char *line,
   { int i; for (i = 0; i < h->nedited; i++)                 /* writes are on disk now */
      if (ev->on_file_edit) ev->on_file_edit(h->edited[i], ud); }
   h->nedited = 0;
-  h->nannounced = 0;                    /* a result that never came writes nothing the editor can name */
+  host_announced_end_turn(h, ev, ud);   /* an id that never got a result writes nothing the editor can name */
   /* Normally the answer streamed via on_text; only if the turn produced NO text
      (e.g. a pure result) do we surface the result string as the answer, so the
      answer neither doubles nor goes missing. */
@@ -718,6 +747,8 @@ void wpe_host_free(wpe_host *h)
  wpe_fd_close(h->out_fd);
  wpe_child_end_detached(&h->child, SIGTERM);
  wpe_http_stream_free(&h->hs);
+ while (h->nannounced > 0) host_announced_drop(h, h->nannounced - 1);
+ free(h->announced);
  free(h);
 }
 

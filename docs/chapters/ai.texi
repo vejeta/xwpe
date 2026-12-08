@@ -1491,8 +1491,13 @@ touch.  The editor answers by the dial, so under @code{edits} and @code{auto} a
 write the dial allows still goes through at once, with one auto-approved line
 in the pane, and the file is copied before it is written (in a git checkpoint
 too, when git does not track it), so the review lists it with its diff and
-@kbd{r} restores it.  An edit the CLI makes without asking (its own settings
-allow it, or one of its hooks makes it) is listed as @samp{changed, no copy}.
+@kbd{r} restores it.  That mode is set only for the built-in @command{claude}
+command: a command of your own (@env{XWPE_AI_HOST_CMD}, or @code{AIHostCommand})
+runs exactly as you wrote it, with no permission flags, so what it asks about is
+its own choice.  An edit the CLI makes without asking (its own settings allow
+it, or one of its hooks makes it) is listed as @samp{changed, no copy} when git
+does not track the file or the workspace has no git; a file git tracks is an
+ordinary diff row that @kbd{r} restores from git.
 The CLI's file tools (@code{Read},
 @code{Grep}, @code{Glob}, @code{LS}, @code{Write}, @code{Edit},
 @code{MultiEdit}, @code{NotebookEdit}) are judged by the path they name, with

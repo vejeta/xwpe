@@ -3656,6 +3656,22 @@ void wpe_ai_path_real(FENSTER *f, const char *path, char *real, size_t sz)
 }
 
 /**
+ * wpe_ai_path_lexical - The path a request names, written once in the one form the record uses.
+ * @path: as the engine wrote it, absolute; @out/@sz: room for the result.
+ * Return: 0 with the path in @out, -1 when it does not fit.
+ *
+ * What the user gets: `./notes` and `sub/../notes` are the same file as `notes`, so the copy is
+ * filed and the review lists it under one name, one row, instead of one row per spelling.
+ */
+int wpe_ai_path_lexical(const char *path, char *out, size_t sz)
+{
+ char lexbuf[WPE_PATH_RESOLVED_MAX];
+ const char *lexical = ws_absolute_path(path, lexbuf, sizeof lexbuf);
+ if (!lexical) return -1;
+ return wpe_fmt_whole(out, sz, "%s", lexical) == WPE_FMT_OK ? 0 : -1;
+}
+
+/**
  * wpe_ai_path_landing - Where would a write to this path really go, and is that outside?
  * @f: any window of the editor; @path: the file, as the model named it;
  * @real/@sz: as for wpe_ai_scope_judge.

@@ -238,8 +238,13 @@ The editor answers by the dial, so under *edits* and *auto* a write the dial
 allows still goes through at once, and the pane shows one auto-approved line
 for it. Each such write is copied before it lands, in a git checkpoint too
 when git does not track the file, so the review lists it with its diff and
-`r` restores it. An edit the CLI makes without asking (its own settings allow
-it, or one of its hooks makes it) is listed as `changed, no copy`. Its file tools (`Read`, `Grep`, `Glob`, `LS`, `Write`, `Edit`,
+`r` restores it. That mode is set only for the built-in `claude` command: a
+command of your own (`XWPE_AI_HOST_CMD`, or `AIHostCommand`) runs exactly as you
+wrote it, with no permission flags, so what it asks about is its own choice.
+An edit the CLI makes without asking (its own settings allow it, or one of its
+hooks makes it) is listed as `changed, no copy` when git does not track the file
+or the workspace has no git; a file git tracks is an ordinary diff row that `r`
+restores from git. Its file tools (`Read`, `Grep`, `Glob`, `LS`, `Write`, `Edit`,
 `MultiEdit`, `NotebookEdit`) are judged by the path they name with the workspace
 scope below: beyond it a read or a write asks, even under *auto*; inside it a
 read is never asked, at any dial, as for the editor's own read tools; a file

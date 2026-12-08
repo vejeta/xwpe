@@ -19584,7 +19584,7 @@ static const char *host_write_place(FENSTER *f, const char *name, const char *pa
  if (!target) return NULL;
  wpe_ai_path_real(f, target, buf, sz);
  if (buf[0]) return buf;
- if (wpe_fmt_whole(buf, sz, "%s", target) != WPE_FMT_OK) return NULL;
+ if (wpe_ai_path_lexical(target, buf, sz) != 0) return NULL;
  return buf;
 }
 
