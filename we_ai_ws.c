@@ -907,6 +907,9 @@ static void ws_watch_dirs(char **scope, int nscope)
 /* A command that names two such paths, with the words around them. */
 #define WS_COMMAND_WORDS_ROOM 256
 #define WS_TWO_PATHS_COMMAND_SIZE (2 * WS_QUOTED_PATH_SIZE + WS_COMMAND_WORDS_ROOM)
+/* The checkpoint's ref, a colon, "./" and a path: the name git is asked for
+   one file of the checkpoint by.  A path that does not fit is refused. */
+#define WS_REF_SPEC_SIZE (sizeof ck_ref + WPE_PATH_SIZE + 4)
 
 /**
  * ws_quote_whole - Shell-quote a path only when all of it fits.
@@ -1108,6 +1111,11 @@ static void ws_store_drop(void)
 #define WS_GIT_HOST_WORD "@git-host@"
 #define WS_GIT_SANDBOX_NAME "git"
 #define WS_GIT_TEMPLATE_MAX 3200
+/* A git line that names @paths paths (each a path of up to WPE_PATH_SIZE
+   bytes once quoted): the words of the line plus room for the paths.  A line
+   that does not fit (a long name full of quotes) is refused by ws_git_fmt,
+   never run cut. */
+#define WS_GIT_COMMAND_SIZE(paths) (WS_GIT_TEMPLATE_MAX + (paths) * WPE_PATH_SIZE)
 #define WS_GIT_KIND_READ        0   /* the review's reads and the checkpoint */
 #define WS_GIT_KIND_COMMIT      1   /* the user's stage and commit, from the review */
 #define WS_GIT_KIND_FACTS_REPO  2   /* what the repository's git reads and runs */
@@ -1388,7 +1396,7 @@ static int ws_git_list(const char *git_args, char ***l, int *n)
  */
 static int ws_git_tracks_workspace(const char *q)
 {
- char cmd[1400], **tracked, *out;
+ char cmd[WS_GIT_COMMAND_SIZE(1)], **tracked, *out;
  int ntracked, yes;
  if (ws_git_fmt(cmd, sizeof cmd, "cd %s && " WS_GIT_WORD " rev-parse --is-inside-work-tree 2>/dev/null",
                 q) != WPE_FMT_OK) return 0;
@@ -1423,7 +1431,6 @@ static int ws_git_tracks_workspace(const char *q)
 #define WS_CHECKPOINT_INDEX   "ckindex"
 #define WS_CHECKPOINT_IDENTITY \
  "GIT_AUTHOR_NAME=xwpe GIT_AUTHOR_EMAIL=xwpe@localhost GIT_COMMITTER_NAME=xwpe GIT_COMMITTER_EMAIL=xwpe@localhost"
-#define WS_CHECKPOINT_LINE_MAX 2000
 #define WS_CHECKPOINT_LINE \
  "cd %s && S=\"$" WS_ROOM_OUT_VAR "\" && " \
  "A=$(" WS_GIT_WORD " rev-parse --path-format=absolute --git-path objects) && " \
@@ -1455,7 +1462,7 @@ static int ws_git_tracks_workspace(const char *q)
  */
 static int ws_git_stash_ref(const char *q)
 {
- char cmd[WS_CHECKPOINT_LINE_MAX], *out, *nl;
+ char cmd[WS_GIT_COMMAND_SIZE(1)], *out, *nl;
  static const char *const folders[] = { WS_CHECKPOINT_OBJECTS, NULL };
  WsGitRoom use;
  int status = 0;
@@ -1635,7 +1642,7 @@ static int ws_record_root(void)
  */
 static int ws_git_head_unborn(const char *q)
 {
- char cmd[1400], *out;
+ char cmd[WS_GIT_COMMAND_SIZE(1)], *out;
  int unborn;
 
  if (ws_git_fmt(cmd, sizeof cmd, "cd %s && " WS_GIT_WORD " symbolic-ref -q HEAD > /dev/null 2>&1 && "
@@ -1865,7 +1872,7 @@ static long ws_now_ms(void)
 static int ws_checkpoint_build(FENSTER *f, char **scope, int nscope)
 {
  char *root = ws_root(f);
- char q[1100];
+ char q[WS_QUOTED_PATH_SIZE];
 
  if (wpe_path_copy(ck_dir, sizeof ck_dir, root)) {
   /* a workspace the system cannot hold: no checkpoint, rather than one of a
@@ -2325,7 +2332,8 @@ static int ws_line_value(const char *out, const char *prefix, char *value, size_
  */
 static int ws_git_hash_of_file(const char *rel, int through_filters, char *hash, char *blob, size_t sz)
 {
- char q[1100], qf[1300], qb[1500], spec[1400], cmd[3400], *out;
+ char q[WS_QUOTED_PATH_SIZE], qf[WS_QUOTED_PATH_SIZE], qb[WS_QUOTED_PATH_SIZE];
+ char spec[WS_REF_SPEC_SIZE], cmd[WS_GIT_COMMAND_SIZE(3)], *out;
  int status = 0, answered;
 
  if (WPE_FMT_WHOLE(spec, "%s:./%s", ck_ref, rel) != WPE_FMT_OK) return -1;
@@ -2389,7 +2397,7 @@ static void ws_row_when_filter_hides_change(ws_change **c, int *n, int *cap, con
 
 static void ws_collect_git_edits(ws_change **c, int *n, int *cap)
 {
- char **names, q[1100], cmd[2800];
+ char **names, q[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_COMMAND_SIZE(2)];
  int nn, i, rows_before;
  char args[300];
  snprintf(args, sizeof args, "diff-files --relative --name-only -z -- .");
@@ -2403,7 +2411,7 @@ static void ws_collect_git_edits(ws_change **c, int *n, int *cap)
   return;
  }
  for (i = 0; i < nn; i++) {
-  char qf[1300], *d;
+  char qf[WS_QUOTED_PATH_SIZE], *d;
   const char *rel = ws_workspace_rel(names[i]);
   if (!rel || wpe_own_path_passes(ck_dir, rel)) continue;
   /* -U0: no context, so a hunk starts at the first line the run changed.
@@ -3799,7 +3807,7 @@ static int ws_take_away_snapshot(FENSTER *f, const char *path);
  */
 static int ws_git_names_filter(const char *rel)
 {
- char q[1100], qr[1300], cmd[2800], *out;
+ char q[WS_QUOTED_PATH_SIZE], qr[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_COMMAND_SIZE(2)], *out;
  int status = 0, names;
 
  if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_quote_whole(qr, sizeof qr, rel) != 0 ||
@@ -3838,7 +3846,7 @@ static int ws_git_names_filter(const char *rel)
  */
 static int ws_git_show_line(char *cmd, size_t n, const char *rel, int raw)
 {
- char q[1100], spec[1300], qs[2700];
+ char q[WS_QUOTED_PATH_SIZE], spec[WS_REF_SPEC_SIZE], qs[WS_QUOTED_PATH_SIZE];
  const char *flip = getenv(WS_STORE_FLIP_ENV) ? WS_STORE_FLIP_FRAGMENT : "";
 
  if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || WPE_FMT_WHOLE(spec, "%s:./%s", ck_ref, rel) != WPE_FMT_OK ||
@@ -3866,7 +3874,7 @@ static int ws_git_show_line(char *cmd, size_t n, const char *rel, int raw)
  */
 static int ws_git_show_checked(const char *rel, int raw, char **buf, size_t *len, char *reason, size_t rsz)
 {
- char cmd[4200], *out;
+ char cmd[WS_GIT_COMMAND_SIZE(3)], *out;
  WsGitRoom use;
  WsRoomAnswer ans;
  int status = 0;
@@ -3997,7 +4005,8 @@ static int ws_restore_before_image(FENSTER *f, const char *path, const char *tex
  */
 static int ws_git_entry_is_link(const char *rel)
 {
- char q[1100], spec[1300], qs[2700], cmd[4200], *out;
+ char q[WS_QUOTED_PATH_SIZE], spec[WS_REF_SPEC_SIZE], qs[WS_QUOTED_PATH_SIZE];
+ char cmd[WS_GIT_COMMAND_SIZE(2)], *out;
  int status = 0, yes;
  if (ws_quote_whole(q, sizeof q, ck_dir) != 0 ||
      WPE_FMT_WHOLE(spec, "./%s", rel) != WPE_FMT_OK ||
@@ -4323,7 +4332,7 @@ static const char *ws_path_under_root(const char *path, const char *root)
  */
 static int ws_commit_signing(const char *q)
 {
- char cmd[1200], *out;
+ char cmd[WS_GIT_COMMAND_SIZE(1)], *out;
  int signs, ssh;
 
  if (ws_git_fmt(cmd, sizeof cmd, WS_SIGN_SETTINGS_FMT, q) != WPE_FMT_OK) return WPE_CONTAIN_SIGN_NONE;
@@ -4471,7 +4480,7 @@ typedef struct {
  */
 static int ws_commit_where(WsCommitWhere *w)
 {
- char q[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_TEMPLATE_MAX], *out;
+ char q[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_COMMAND_SIZE(1)], *out;
  int status = 0, ok;
 
  memset(w, 0, sizeof *w);
@@ -6291,7 +6300,7 @@ static int ws_bytes_equal(const char *a, size_t alen, const char *b, size_t blen
  */
 static int ws_file_is_as_head_has_it(const char *rel)
 {
- char q[WS_QUOTED_PATH_SIZE], qr[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_TEMPLATE_MAX], *out;
+ char q[WS_QUOTED_PATH_SIZE], qr[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_COMMAND_SIZE(2)], *out;
  int status = 1, clean;
 
  if (ws_quote_whole(q, sizeof q, ck_dir) != 0 || ws_quote_whole(qr, sizeof qr, rel) != 0 ||
@@ -6998,7 +7007,7 @@ static void ws_apply_say(WpeJournalSay say, void *data, const char *line)
  */
 static WsRefAnswer ws_apply_ref_ask(const char *root, const char *ref, char *id, size_t n)
 {
- char qr[WS_QUOTED_PATH_SIZE], qf[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_TEMPLATE_MAX], *out;
+ char qr[WS_QUOTED_PATH_SIZE], qf[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_COMMAND_SIZE(2)], *out;
  int status = 0, own_root = !ck_dir[0];
  size_t l;
 
