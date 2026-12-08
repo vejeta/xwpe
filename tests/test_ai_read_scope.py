@@ -848,8 +848,8 @@ def _value_after(argv, flag):
 
 # @scenario SC-ai-agent-90
 @needs_host
-@pytest.mark.parametrize("policy,mode", [("ask", "manual"), ("edits", "acceptEdits"),
-                                         ("auto", "acceptEdits")])
+@pytest.mark.parametrize("policy,mode", [("ask", "manual"), ("edits", "manual"),
+                                         ("auto", "manual")])
 def test_the_hosted_engine_routes_its_prompts_to_the_editor_at_every_dial(tmp_path, policy, mode):
     argv = _argv(tmp_path, policy)
     assert _value_after(argv, "--permission-mode") == mode, argv

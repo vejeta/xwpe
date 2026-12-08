@@ -454,7 +454,9 @@ def test_hosted_engine_argv_under_edits(tmp_path):
     if not _host_build():
         pytest.skip("built without --enable-ai-agent-host")
     rows, argv, hf, _, _ = _host_run(tmp_path, "edits")
-    assert "--permission-mode" in argv and "acceptEdits" in argv, argv
+    # The CLI asks about every edit, so the editor can copy the file before it says yes.
+    assert argv[argv.index("--permission-mode") + 1] == "manual", argv
+    assert "acceptEdits" not in argv, argv
     assert "--permission-prompts" in argv and "--permission-prompt-tool" in argv, argv
     assert "--dangerously-skip-permissions" not in argv
     _assert_web_denied(argv)
@@ -465,11 +467,12 @@ def test_hosted_engine_argv_under_auto(tmp_path):
     if not _host_build():
         pytest.skip("built without --enable-ai-agent-host")
     rows, argv, hf, _, _ = _host_run(tmp_path, "auto")
-    # Auto no longer asks the CLI to skip its checks: the CLI runs in its edit
-    # mode with its prompts routed to the editor, which answers what is inside
-    # the workspace at once and asks beyond it.
+    # Auto does not ask the CLI to skip its checks: the CLI asks about every
+    # tool (manual) with its prompts routed to the editor, which answers what
+    # is inside the workspace at once, after it has copied a file it is about
+    # to be written, and asks beyond it.
     assert "--dangerously-skip-permissions" not in argv, argv
-    assert argv[argv.index("--permission-mode") + 1] == "acceptEdits", argv
+    assert argv[argv.index("--permission-mode") + 1] == "manual", argv
     assert "--permission-prompts" in argv and "--permission-prompt-tool" in argv, argv
     _assert_web_denied(argv)
 

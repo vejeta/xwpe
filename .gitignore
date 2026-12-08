@@ -126,3 +126,7 @@ we_asan
 # stale and ships the wrong edition in the manual.
 docs/version.texi
 docs/stamp-vti
+
+# Helper binaries the tests build.
+procwitness
+sigstate
