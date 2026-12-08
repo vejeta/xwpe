@@ -109,6 +109,9 @@ LOAD_VAR = "XWPE_TEST_LOAD"
 SWEEP_VAR = "XWPE_TEST_OWNER_SWEEP"
 
 DEFAULT_POLL_S = 0.05
+# The longest stretch read_for reads without looking at the row's budget.
+# The same grain as wpe_driver.TURN_S, which is not imported here.
+TURN_READ_S = 0.4
 # After SIGKILL a process ends as soon as the kernel delivers it; this is
 # only the bound on that, before the scale.
 KILL_WAIT_S = 2.0
@@ -519,6 +522,29 @@ def holds_within(event_fn, what, timeout, poll=DEFAULT_POLL_S):
     except OwnerTimeout:
         return False
     return True
+
+
+def read_for(seconds, what):
+    """Let @seconds (stretched by the wait scale) go by while the terminals
+    that asked to be read are read; returns nothing.
+
+    For a row that holds a raw pty (Terminal.start with on_output and
+    read_in_waits) and wants a quiet window after a key: the editor's
+    answer, or the proof that it paints nothing more.  The window is cut into
+    turns of at most TURN_READ_S so the row's budget is checked between
+    them.  A row whose owner holds no such process is refused: with none the
+    window would be a plain sleep, which reads nothing."""
+    if not _waited_processes():
+        raise OwnerRefused("read_for(%r): the owner holds no process started "
+                           "with read_in_waits, so nothing would be read"
+                           % what)
+    left = scaled(seconds)
+    ROW_CLOCK.note_wait(what)
+    while left > 0:
+        ROW_CLOCK.check()
+        turn = min(left, TURN_READ_S)
+        _pass_turn(turn)
+        left -= turn
 
 
 def _waited_processes():

@@ -12,7 +12,6 @@ letter at the cursor and reads the file back: a cursor inside a character
 leaves bytes that are no UTF-8.
 """
 import os
-import select
 import subprocess
 import time
 
@@ -97,12 +96,7 @@ def _click(s, col, row):
     count after it."""
     for tail in ("M", "m"):
         os.write(s.master_fd, ("\x1b[<0;%d;%d%s" % (col, row, tail)).encode())
-    time.sleep(1.5)
-    while True:
-        r, _, _ = select.select([s.dump_fd], [], [], 0.5)
-        if not r:
-            break
-        s.reader.feed(os.read(s.dump_fd, 65536))
+    s.read_quiet(1.5, 0.5)
     if s.reader.dumps:
         s.keys_sent = s.reader.dumps[-1].seq
     s.reader.dumps = []

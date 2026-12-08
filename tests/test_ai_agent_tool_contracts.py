@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
-                        wait_screen)
+                        wait_screen, wait_until)
 
 SEED = "int main(void){return 0;}\n"
 TURN_POLL_S = 20
@@ -137,9 +137,10 @@ def _run_openai(tmp_path, replies, policy, want_requests, timeout=TURN_POLL_S,
         with WpeSession(str(tmp_path), SEED, env_extra=_openai_env(tmp_path)) as s:
             s.key(ALT.AI, delay=0.6); s.key("g", delay=0.6)
             s.key("do it", delay=0.1); s.key("\r", delay=1.0)
-            end = time.time() + timeout
-            while time.time() < end and len(captured) < want_requests:
-                s._drain(0.5)
+            assert wait_until(s, lambda: len(captured) >= want_requests, timeout,
+                              what="%d requests at the server" % want_requests), \
+                "the server saw %d of %d requests:\n%s" % (
+                    len(captured), want_requests, _screen(s))
             _seen_within(s, "type a follow-up", 8)
             s._drain(1.0)
             rows = pane_text_with_history(s, pane_needles)

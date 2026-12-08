@@ -10,11 +10,11 @@ Unattended (auto) policy so the write needs no approval; mock backend so no
 model/network is involved.
 """
 import os
-import time
 import subprocess
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_box_keys, wait_screen
-from gui_owner import REVIEW_SETTLED
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_box_keys, wait_screen, \
+    wait_until
+from gui_owner import REVIEW_SETTLED, trace_text
 
 
 def _ai_build():
@@ -73,12 +73,11 @@ def test_apply_patch_unmatched_search_is_tool_error(tmp_path):
     with WpeSession(str(tmp_path), seed, env_extra=env, filename="t.c") as s:
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("patch it"); s.key("\r", delay=0.8)
-        end = time.time() + 12
-        while time.time() < end:
-            s._drain(0.5)
-            t = (tmp_path / "b.trace").read_text() if (tmp_path / "b.trace").exists() else ""
-            if "agent done" in t or "agent answer" in t:
-                break
+        def run_has_ended():
+            t = trace_text(tmp_path / "b.trace")
+            return "agent done" in t or "agent answer" in t
+        assert wait_until(s, run_has_ended, 12, what="the agent run to end"), \
+            "the agent run never ended:\n" + "\n".join(s.display())
         s._drain(0.5)
     with open(os.path.join(str(tmp_path), "t.c")) as fh:
         text = fh.read()

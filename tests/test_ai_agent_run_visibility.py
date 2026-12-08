@@ -26,7 +26,6 @@ import os
 import re
 import stat
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -261,9 +260,9 @@ def _run_openai_agent(tmp_path, first_reply, policy, answer=None, goal="do it"):
                 assert _seen_within(s, "APPROVE?", TURN_POLL_S), \
                     "no approval box under ask:\n" + _screen(s)
                 s.key(answer, delay=0.8)
-            end = time.time() + TURN_POLL_S
-            while time.time() < end and len(captured) < 2:
-                s._drain(0.5)
+            assert wait_until(s, lambda: len(captured) >= 2, TURN_POLL_S,
+                              what="2 requests at the server"), \
+                "the server saw %d of 2 requests:\n%s" % (len(captured), _screen(s))
             s._drain(1.0)
             screen = _screen(s)
     finally:

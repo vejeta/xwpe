@@ -6,10 +6,9 @@ with deleted lines red and added lines green, and a couple of context lines.
 Approving with 'y' performs the write; the open file then shows the new content.
 """
 import os
-import time
 import subprocess
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen
 
 OLD = "int main(void)\n{\n    return 0;\n}\n"
 NEWBODY = "int main(void)\n{\n    return 7;\n}\n"
@@ -43,13 +42,9 @@ def test_agent_write_shows_colored_diff_then_applies(tmp_path):
     with WpeSession(str(tmp_path), OLD, env_extra=env, filename="t.c") as s:
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("rewrite main"); s.key("\r", delay=0.8)
-        end = time.time() + 15
-        while time.time() < end:
-            s._drain(0.5)
-            if "Write t.c" in "\n".join(s.display()):
-                break
+        shown = wait_screen(s, "Write t.c", 15)
         disp = "\n".join(s.display())
-        assert "Write t.c" in disp, "no write preview box:\n" + disp
+        assert shown and "Write t.c" in disp, "no write preview box:\n" + disp
         # the diff of the overwrite, with context
         minus = _gutter_cell(s, "-", "return 0;")
         plus = _gutter_cell(s, "+", "return 7;")
