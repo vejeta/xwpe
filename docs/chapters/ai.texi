@@ -763,6 +763,45 @@ next start and the pane says so.  The question a write of the agent asks git
 the box @samp{checking what git reads and runs}; after @key{Esc} the write is
 asked about as for any repository git cannot describe.
 
+@subsubheading When the assistant makes you wait
+
+Every step where the editor waits for git or for your commit hooks works the
+same way.  The editor goes on meanwhile (builds, the debugger, the end of the
+editor on SIGTERM).  In the first second nothing shows.  After it a box opens
+with the seconds.  @key{Esc} stops the whole step, not one git command of it.
+A git that does not answer is stopped at the tool limit
+(@code{AIToolTimeout}), the same way as @key{Esc}, with the sentence of the
+step.  What you type before the box opens is kept and reaches the editor after
+the box closes, in the order typed.  What you type while the box is up is
+ignored, except @key{Esc}.
+
+@table @samp
+@item taking the checkpoint
+Esc: the run, the hosted session or the write does not go on, and the pane says
+what was not done.
+@item reading the changes
+Esc: the review says the changes could not be read, as when git fails.
+@item reverting
+Esc: the files after the one being reverted stay as the run wrote them, and one
+line says how many (@samp{[AI] stopped: N files not reverted}).
+@item preparing the commit
+Esc: nothing is committed.
+@item your hooks are running
+Esc: the hooks are stopped and nothing is committed.
+@item finishing the commit
+@itemx applying your hooks' changes
+@key{Esc} is held off and the box says so, so a commit is never cut in the
+middle.  The limit and the end of the editor still end it, and the next start
+finishes or undoes it.
+@item checking the index before the command
+@itemx checking what the command left
+@itemx checking what an earlier session left
+@itemx finishing a commit an earlier session left
+As described above; what is not finished is kept for the editor's next start.
+@item checking what git reads and runs
+Esc: the write is asked about as for any repository git cannot describe.
+@end table
+
 With the @code{claudecli} backend the built-in agent runs the
 CLI text-only: the model answers with the editor's own tool protocol, and the
 CLI is told not to use its own writing or shell tools (@code{Write},

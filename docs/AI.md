@@ -678,6 +678,26 @@ in the repository) is stoppable in the same way, with the box `checking what git
 reads and runs`; after Esc the write is asked about as for any repository git
 cannot describe.
 
+**When the assistant makes you wait.** Every step where the editor waits for
+git or for your commit hooks works the same way. The editor goes on (builds, the
+debugger, the end of the editor on SIGTERM). In the first second nothing shows.
+After it a box opens with the seconds. Esc stops the whole step, not one git
+command of it. A git that does not answer is stopped at the tool limit
+(`AIToolTimeout`), the same way as Esc, with the sentence of the step. What you
+type before the box opens is kept and reaches the editor after the box closes, in
+the order typed. What you type while the box is up is ignored, except Esc.
+
+| Box | What Esc (or the limit) does |
+|---|---|
+| `taking the checkpoint` | the run, the hosted session or the write does not go on; the pane says what was not done |
+| `reading the changes` | the review is not built from that round: it says the changes could not be read, as when git fails |
+| `reverting` | the files after the one being reverted stay as the run wrote them; one line says how many (`[AI] stopped: N files not reverted`) |
+| `preparing the commit` | nothing is committed |
+| `your hooks are running` | the hooks are stopped; nothing is committed |
+| `finishing the commit`, `applying your hooks' changes` | Esc is held off, the box says so, so a commit is never cut in the middle; the limit and the editor's end still end it, and the next start finishes or undoes it |
+| `checking the index before the command`, `checking what the command left`, `checking what an earlier session left`, `finishing a commit an earlier session left` | as described above; what is not finished is kept for the editor's next start |
+| `checking what git reads and runs` | the write is asked about as for any repository git cannot describe |
+
 Whatever the dial, the argument of `list_dir`, `grep` and `glob` is passed to
 the shell as a single word: a pattern with spaces is one pattern, and no
 character in it is a command.

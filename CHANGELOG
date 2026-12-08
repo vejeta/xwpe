@@ -48,7 +48,9 @@ Bugs fixed in 1.6.x:
   as timed out because the check after it was slow.  When the editor is ended
   (SIGTERM, hangup) during that check, the check is not lost: the next editor
   that starts does it and says so.  Esc stops your commit hooks even in the
-  rare case the editor could not draw the hooks' box.
+  rare case the editor could not draw the hooks' box.  For every one of
+  these boxes, what you type before it opens is kept and arrives after it,
+  and what you type while it is up is ignored.
 * The checkpoint the assistant takes before a run that may write is a wait
   you can stop.  When git is slow the box "taking the checkpoint" shows the
   seconds after one second, and Esc stops it: the run does not start (a
