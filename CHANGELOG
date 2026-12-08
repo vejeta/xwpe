@@ -1646,7 +1646,8 @@ Changes
   leaves a cursor that is not on those lines where it is, Shift-Tab keeps the
   cursor on the same character and leaves a block marked on another line
   marked, and a line such as "/* a */ int b; /* c */" is refused by Ctrl-/
-  instead of being broken.
+  instead of being broken.  After moving or copying a Shift selection, the
+  next Shift-arrow keeps extending that selection.
 
 * Security fix: Build & fix no longer runs a command hidden in a file name.
   With no makefile, it checks the current C file with gcc, and a name such

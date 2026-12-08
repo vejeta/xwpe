@@ -358,15 +358,53 @@ def test_a_palette_line_command_keeps_a_cursor_that_is_not_on_the_lines(tmp_path
 
 
 # @scenario SC-modern-keymap-15
-def test_a_cursor_on_the_line_that_traded_places_goes_the_other_way(tmp_path):
-    """Borland: the block l1-l2 goes down past l3 and the cursor, on l3, goes up
-    with it to the first line."""
+def test_a_cursor_on_the_block_end_follows_the_block_end(tmp_path):
+    """Borland: the block l1-l2 ends at the start of l3, where the cursor is
+    after Ctrl-K K.  The block goes down past l3 and the cursor, being the
+    block's end, goes with it to the start of l4."""
     with WpeSession(str(tmp_path), FIVE, filename="t.txt", env_extra=BORLAND) as w:
         w.key(CTRL_K, "b", DOWN, DOWN, CTRL_K, "k", delay=0.3)
         _palette_borland(w, "move line down")
         w.key("X", delay=0.4)
         w.save()
-        assert w.text() == "Xl3\nl1\nl2\nl4\nl5\n", w.text()
+        assert w.text() == "l3\nl1\nl2\nXl4\nl5\n", w.text()
+
+
+# @scenario SC-modern-keymap-15
+def test_a_cursor_on_the_traded_line_that_is_not_a_block_end_goes_the_other_way(tmp_path):
+    """Borland: the block l1-l2 ends at the start of l3; the cursor then moves
+    right on l3, so it is not a block end.  The block goes down past l3 and the
+    cursor, on l3, goes up with it to the first line."""
+    with WpeSession(str(tmp_path), FIVE, filename="t.txt", env_extra=BORLAND) as w:
+        w.key(CTRL_K, "b", DOWN, DOWN, CTRL_K, "k", RIGHT, delay=0.3)
+        _palette_borland(w, "move line down")
+        w.key("X", delay=0.4)
+        w.save()
+        assert w.text() == "lX3\nl1\nl2\nl4\nl5\n", w.text()
+
+
+# @scenario SC-modern-keymap-15
+def test_modern_move_down_of_a_shift_selection_lets_the_next_shift_down_extend_it(tmp_path):
+    """Shift-Down twice selects a and b; Alt-Down moves them under c; the next
+    Shift-Down extends that selection over d, and X replaces all three."""
+    keys = [SHIFT_DOWN, SHIFT_DOWN, ALT_DOWN, SHIFT_DOWN, "X"]
+    assert _text(tmp_path, "a\nb\nc\nd\ne\n", keys) == "c\nXe\n"
+
+
+# @scenario SC-modern-keymap-15
+def test_modern_move_up_of_a_shift_selection_lets_the_next_shift_down_extend_it(tmp_path):
+    """Down to c, Shift-Down selects c, Alt-Up moves it above b; the next
+    Shift-Down extends the moved selection over b, and X replaces both."""
+    keys = [DOWN, DOWN, SHIFT_DOWN, ALT_UP, SHIFT_DOWN, "X"]
+    assert _text(tmp_path, "a\nb\nc\nd\n", keys) == "a\nXd\n"
+
+
+# @scenario SC-modern-keymap-15
+def test_modern_duplicate_up_of_a_shift_selection_lets_the_next_shift_down_extend_it(tmp_path):
+    """Shift-Down selects a; duplicating it upward leaves the selection on the
+    copy that the cursor stays with; the next Shift-Down extends it."""
+    keys = [SHIFT_DOWN, CTRL_SHIFT_ALT_UP, SHIFT_DOWN, "X"]
+    assert _text(tmp_path, "a\nb\nc\n", keys) == "Xb\nc\n"
 
 
 # @scenario SC-modern-keymap-18

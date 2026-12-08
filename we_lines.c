@@ -174,20 +174,28 @@ static int e_lines_row_after(const ELinesShift *sh, int y)
  * The block is the lines the command worked on, so it goes with them.  The
  * cursor goes with them only when it stands on them; a cursor on the line
  * that traded places moves the other way, and one elsewhere stays on its
- * line.
+ * line.  A cursor on an end of the block is that end: a Shift-Down selection
+ * leaves it at the start of the line under the block, which is the neighbour
+ * by rows but belongs to the block, so it moves with the block and the next
+ * Shift-arrow keeps extending the selection instead of starting a new one.
  */
 static void e_lines_place_restore(FENSTER *f, const ELinesPlace *p, const ELinesShift *sh)
 {
  BUFFER *b = e_window_text(f);
  POINT begin = p->begin, end = p->end;
+ int cursor_y = e_lines_row_after(sh, p->cursor.y);
 
  if (p->had_block)
  {
+  if (p->cursor.y == p->begin.y && p->cursor.x == p->begin.x)
+   cursor_y = p->cursor.y + sh->run_rows;
+  else if (p->cursor.y == p->end.y && p->cursor.x == p->end.x)
+   cursor_y = p->cursor.y + sh->run_rows;
   begin.y += sh->run_rows;
   end.y += sh->run_rows;
   e_buffer_block_set(b, &begin, &end);
  }
- e_buffer_cursor_set(b, e_lines_row_after(sh, p->cursor.y), p->cursor.x);
+ e_buffer_cursor_set(b, cursor_y, p->cursor.x);
 }
 
 /* ---- move and duplicate ---- */
