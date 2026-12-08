@@ -96,7 +96,7 @@
    "id": "SC-ai-agent-10",
    "requirement": "The tool protocol",
    "layer": "ncurses",
-   "test": "tests/test_ai_agent_run_contracts.py::test_step_limit_stops_after_24_tool_turns",
+   "test": "tests/test_ai_agent_run_contracts.py::test_step_limit_stops_after_40_tool_turns",
    "status": "new"
   },
   {
@@ -1945,6 +1945,14 @@
   {"id": "SC-ai-agent-99", "requirement": "Checkpoint and review", "layer": "ncurses", "test": "tests/test_ai_changeset_long_workspace.py::test_c_signs_the_commit_of_a_1500_byte_workspace", "status": "new", "needs": ["fact:namespaces"]},
   {"id": "SC-ai-agent-99", "requirement": "Checkpoint and review", "layer": "ncurses", "test": "tests/test_ai_changeset_long_workspace.py::test_c_commits_in_a_4000_byte_workspace", "status": "new", "needs": ["fact:namespaces"]},
   {"id": "SC-ai-agent-99", "requirement": "Checkpoint and review", "layer": "ncurses", "test": "tests/test_ai_changeset_long_workspace.py::test_r_gives_back_the_line_ends_of_a_file_a_deep_path_below_the_workspace", "status": "new"},
-  {"id": "SC-ai-agent-99", "requirement": "Checkpoint and review", "layer": "ncurses", "test": "tests/test_ai_changeset_long_workspace.py::test_a_repository_with_no_commit_in_a_deep_workspace_says_so", "status": "new"}
+  {"id": "SC-ai-agent-99", "requirement": "Checkpoint and review", "layer": "ncurses", "test": "tests/test_ai_changeset_long_workspace.py::test_a_repository_with_no_commit_in_a_deep_workspace_says_so", "status": "new"},
+  {"id": "SC-ai-agent-128", "requirement": "A read that repeats one made before anything was written is not run again; the pane and the model say so", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_a_repeated_read_is_skipped_and_the_pane_says_so", "status": "new"},
+  {"id": "SC-ai-agent-128", "requirement": "The fourth call of the same read ends the run as a loop", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_the_fourth_call_of_the_same_read_ends_the_run_as_a_loop", "status": "new"},
+  {"id": "SC-ai-agent-128", "requirement": "A write makes the same read new again", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_a_write_makes_the_same_read_new_again", "status": "new"},
+  {"id": "SC-ai-agent-128", "requirement": "Edit, test, edit, test runs the command twice and skips nothing", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_edit_test_edit_test_runs_the_command_twice_and_skips_nothing", "status": "new"},
+  {"id": "SC-ai-agent-128", "requirement": "A command is never skipped but names an output it printed before", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_a_command_is_never_skipped_but_names_an_output_it_printed_before", "status": "new"},
+  {"id": "SC-ai-agent-129", "requirement": "Eight reads and no write earn one nudge in the next request", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_eight_reads_and_no_write_earn_one_nudge_in_the_next_request", "status": "new"},
+  {"id": "SC-ai-agent-129", "requirement": "Reads with a write among them earn no nudge", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_reads_with_a_write_among_them_earn_no_nudge", "status": "new"},
+  {"id": "SC-ai-agent-130", "requirement": "AIAgentMaxSteps in xwperc sets the number of tool calls a run may make", "layer": "ncurses", "test": "tests/test_ai_agent_loop.py::test_the_step_limit_is_set_by_aiagentmaxsteps_in_xwperc", "status": "new"}
  ]
 }

@@ -155,9 +155,9 @@ CAIRO_SOURCES   = we_render_cairo.c
 GPM_SOURCES     = we_gpm.c
 VTERM_SOURCES   = we_vterm.c
 WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlkeys.c
-AI_SOURCES      = we_ai.c we_ai_http.c we_ai_ui.c we_ai_budget.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_gitscan.c we_gitwatch.c we_journal.c we_gitfacts.c we_runmark.c we_runhash.c
+AI_SOURCES      = we_ai.c we_ai_http.c we_ai_ui.c we_ai_budget.c we_ai_loop.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_gitscan.c we_gitwatch.c we_journal.c we_gitfacts.c we_runmark.c we_runhash.c
 AI_HOST_SOURCES = we_ai_host.c
-AI_TESTS        = test_ai_http test_ai_diff test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_shell_quote test_journal
+AI_TESTS        = test_ai_http test_ai_diff test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_loop test_ai_shell_quote test_journal
 AI_TLS_CHECK    = test_ai_tls_live
 
 if HAVE_X11
@@ -357,6 +357,7 @@ noinst_HEADERS = \
   we_ai_ownnames.h \
   we_ai_step.h \
   we_ai_budget.h \
+  we_ai_loop.h \
   we_ai_toolcall.h \
   we_ai_toolread.h \
   we_ai_path.h \
@@ -1909,6 +1910,11 @@ test_ai_toolcall_low_CFLAGS = $(TEST_CFLAGS) -DWPE_TOOL_LINE_MAX=64
 # does, and the ledger's size.
 test_ai_budget_SOURCES = tests/test_ai_budget.c we_ai_budget.c we_ai_toolcall.c we_fmt.c
 test_ai_budget_CFLAGS = $(TEST_CFLAGS)
+# The loop detector (we_ai_loop.c): a repeated read is skipped, a command is
+# not, a write or a command makes a read new again, when a run is stuck, and
+# the reading nudge.
+test_ai_loop_SOURCES = tests/test_ai_loop.c we_ai_loop.c
+test_ai_loop_CFLAGS = $(TEST_CFLAGS)
 # How a file or a kept result is cut into the numbered lines the model asked
 # for (we_ai_toolread.c): the range words, the default window, the notes.
 test_ai_toolread_SOURCES = tests/test_ai_toolread.c we_ai_toolread.c we_fmt.c
@@ -2017,6 +2023,7 @@ EXTRA_DIST = \
   tests/test_ai_toolcall.c \
   tests/test_ai_toolread.c \
   tests/test_ai_budget.c \
+  tests/test_ai_loop.c \
   tests/test_ai_shell_quote.c \
   tests/test_ai_tool_line.py \
   tests/test_ai_tool_step.py \
@@ -2533,6 +2540,7 @@ EXTRA_DIST = \
   tests/test_ai_agent_engine_contracts.py \
   tests/test_ai_agent_gaps.py \
   tests/test_ai_agent_local_cut.py \
+  tests/test_ai_agent_loop.py \
   tests/test_ai_agent_local_options.py \
   tests/test_ai_agent_preview.py \
   tests/test_ai_agent_project_instructions.py \

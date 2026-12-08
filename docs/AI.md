@@ -444,6 +444,24 @@ Esc abandons it with `listing cancelled`. Host names are looked up before the de
 numeric address or `localhost` resolves at once, other names are bounded by
 the system resolver.
 
+**A run that goes round in circles.** A read (`read_file`, `grep`, `glob`,
+`list_dir`, `web_fetch`, `web_search`) that repeats one of the last six calls,
+with no file written and no command run since, is not run again: the pane says
+`[agent] skipped a repeated <tool> <argument>` and the model reads `(you
+already ran this exact <tool>; nothing has been written since; take the next
+step)`. Two requests are the same when the tool and the first 300 characters of
+the argument match, white space aside. A command is never skipped; one whose
+output is byte for byte what the same command printed before, with no write
+between, is answered with `(same output as N turns ago)`. The fourth call in a
+row that repeats, or the sixth of the last ten, ends the run with `[AI] the run
+is repeating <tool> <argument> - stopped (loop)` (`agent end reason=loop` in
+the trace) and the review of whatever it wrote. After eight reads among the last
+fifteen calls and no write, the next result also says `Enough reading: make the
+change now, or reply DONE with what you found.`, once per fifteen calls. How
+many tool calls a run may make is `AIAgentMaxSteps` (`XWPE_AI_AGENT_MAX_STEPS`
+for one session; 1 to 1000, default 40; a plan run gets four more); a run that
+reaches it ends with `[AI] reached the step limit`.
+
 **A reply cut by the output limit.** When the server says it stopped at the
 limit (`length`; Claude's `max_tokens`), the reply is never acted on and never
 joins the conversation. An agent or plan run asks the same turn again with
@@ -1210,6 +1228,7 @@ fixed setup:
 | `XWPE_AI_HOST_ENV` | names the hosted command of your own keeps (`AIHostEnv`, comma separated) |
 | `XWPE_AI_CONTAIN_FSIZE` | the file-size limit of an assistant command, in bytes (K, M or G allowed); default 8 GiB, 0 for none |
 | `XWPE_AI_TIMEOUT` | seconds a request waits for the server's first byte: connect, TLS handshake and that byte (`AIAnswerTimeout`, default 600). Once the answer streams, `XWPE_AI_STALL_LIMIT` is the only bound |
+| `XWPE_AI_AGENT_MAX_STEPS` | tool calls an agent run may make before it stops (`AIAgentMaxSteps`, 1 to 1000, default 40; a plan run gets four more) |
 | `XWPE_AI_STALL_LIMIT` | whole seconds a reply that has begun may go without a byte before the request ends, naming `AIStallLimit` (`AIStallLimit`, default 0 = never; HTTP backends only) |
 | `XWPE_AI_PROJECT_INSTRUCTIONS` | where the project instructions file is folded in: `agent` (default), `all` or `off` (`AIProjectInstructions`) |
 | `XWPE_AI_PROJECT_INSTRUCTIONS_MAX` | bytes of the project instructions file the prompt carries (`AIProjectInstructionsMax`, default 4095, at most 65536) |

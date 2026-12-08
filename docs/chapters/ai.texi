@@ -289,6 +289,23 @@ when it exits.  The waiting line's
 liveness notice and the choice to retry with less context belong to a later
 change.
 
+@cindex AI, repeated tool calls
+A run that goes round in circles is told, then stopped.  A read
+(@code{read_file}, @code{grep}, @code{glob}, @code{list_dir}, @code{web_fetch},
+@code{web_search}) that repeats one of the last six calls, with no file written
+and no command run since, is not run again: the pane says
+@samp{[agent] skipped a repeated @var{tool} @var{argument}} and the model reads
+that it already ran that exact call and should take the next step.  Two calls
+are the same when the tool and the first 300 characters of the argument match,
+white space aside.  A command is never skipped; one that prints what it printed
+before with no write between is answered @samp{(same output as @var{N} turns
+ago)}.  The fourth call in a row that repeats, or the sixth of the last ten,
+ends the run with @samp{[AI] the run is repeating @var{tool} @var{argument} -
+stopped (loop)} (@samp{agent end reason=loop}) and the review of what it wrote.
+After eight reads among the last fifteen calls and no write, the next result
+also tells the model to make the change or reply DONE, once per fifteen calls.
+@code{AIAgentMaxSteps} sets how many tool calls a run may make.
+
 @cindex AI, error lines
 Every failure names where it happened and why:
 @itemize @bullet
@@ -1864,6 +1881,11 @@ The whole seconds (at most 86400) a reply that has begun may go without a byte
 before the request ends, naming this key; default 0, which never ends it.  A
 value with a unit or above the maximum keeps the default.  HTTP backends only.
 Also @env{XWPE_AI_STALL_LIMIT}.  Written to @file{xwperc} only when set.
+@item AIAgentMaxSteps
+The number of tool calls an agent run may make before it ends with
+@samp{[AI] reached the step limit}; 1 to 1000, default 40, a plan run gets four
+more.  Anything else keeps the default.  Also @env{XWPE_AI_AGENT_MAX_STEPS}.
+Written to @file{xwperc} only when it differs from the default.
 @item AIKeepAlive
 How long an Ollama server keeps the model loaded after the last request
 (@samp{30m} by default), so the next question does not wait

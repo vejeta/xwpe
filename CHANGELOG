@@ -41,6 +41,18 @@ Bugs fixed in 1.6.x:
   the prompt is too long gets the task folded to half and asked again once.
   The chat's investigation takes the same room and keeps the question you
   asked.
+* An agent run that goes round in circles is told, then stopped.  A read
+  (read_file, grep, glob, list_dir, web) that repeats one made before any file
+  was written or command run is not run again: the pane says "[agent] skipped
+  a repeated ..." and the model is told to take the next step.  A command is
+  never skipped, but one that prints what it printed before with no write
+  between is answered "(same output as N turns ago)".  The fourth call in a
+  row of the same kind, or the sixth of ten, ends the run with "[AI] the run
+  is repeating ... - stopped (loop)" and the usual review of what it wrote.
+  After eight reads in fifteen calls and no write, the next result also tells
+  the model to make the change or reply DONE.  The number of tool calls a run
+  may make is now the xwperc key AIAgentMaxSteps (XWPE_AI_AGENT_MAX_STEPS),
+  40 by default instead of a fixed 24; a plan run gets four more.
 * The assistant's own git commands no longer freeze the editor silently while
   you wait for them.  The checkpoint, the review's reading of the changes, a
   revert, the steps of a commit and the check of what a command left now wait

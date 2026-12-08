@@ -89,7 +89,8 @@ def _bodies(trace):
 def _long_run_reply():
     """A write first, so the ledger has a file to name, then many reads."""
     turns = ["TOOL write_file out.txt\nhello\n@@END"]
-    turns += ["TOOL read_file data.txt:1-200"] * READS
+    # Each read names a range of its own, so none is a repeat the run skips.
+    turns += ["TOOL read_file data.txt:1-%d" % (200 + i) for i in range(READS)]
     turns += ["DONE all read"]
     return "@@TURN@@".join(turns)
 
@@ -156,7 +157,8 @@ def test_without_a_known_window_nothing_is_folded(tmp_path):
     run is not folded and no request is held to a budget, even with an
     answer room that would leave a known window no input at all."""
     _data_file(tmp_path)
-    reply = "@@TURN@@".join(["TOOL read_file data.txt:1-200"] * 8 + ["DONE ok"])
+    reads = ["TOOL read_file data.txt:1-%d" % (200 + i) for i in range(8)]   # none a repeat
+    reply = "@@TURN@@".join(reads + ["DONE ok"])
     env = _env(tmp_path, reply, XWPE_AI_MAX_OUTPUT_TOKENS="30000")
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _agent(s, "read the data file")
@@ -374,7 +376,8 @@ def test_a_cut_that_raises_the_answer_room_past_the_window_ends_the_run_never_se
     answer and leave no input.  The room stays inside the window, and a window
     with no input room left is a refusal, never a budget switched off."""
     _data_file(tmp_path)
-    reply = "@@TURN@@".join(["TOOL read_file data.txt:1-200"] * 12 + ["DONE ok"])
+    reads = ["TOOL read_file data.txt:1-%d" % (200 + i) for i in range(12)]   # none a repeat
+    reply = "@@TURN@@".join(reads + ["DONE ok"])
     env = _window_env(tmp_path, reply, room=4096)
     env["XWPE_AI_MOCK_CUT"] = "1"
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
@@ -424,7 +427,7 @@ def test_a_fold_never_pairs_a_call_with_the_wrong_result_in_a_multi_file_edit(tm
 def _exceed_run(tmp_path, replies=None, **stub):
     """A 32k-window Ollama that refuses what the editor thinks fits."""
     _data_file(tmp_path)
-    srv = _Stub(replies or ["TOOL read_file data.txt:1-100"] * 5 + ["DONE read it"],
+    srv = _Stub(replies or ["TOOL read_file data.txt:1-%d" % (100 + i) for i in range(5)] + ["DONE read it"],
                 windows={"small": 32768}, **stub)
     srv.start()
     try:
@@ -485,7 +488,7 @@ def test_an_answer_between_two_too_long_answers_starts_the_count_again(tmp_path)
     more room, too long again: the server did answer in between, so this is
     the first such answer again and not the second in a row.  (Only one
     exchange is left to fold, so the run still ends, but on the first answer.)"""
-    reads = ["TOOL read_file data.txt:1-100"] * 7
+    reads = ["TOOL read_file data.txt:1-%d" % (100 + i) for i in range(7)]   # none a repeat
     srv = _exceed_run(tmp_path, replies=reads + ["DONE read it"],
                       special={5: "exceed", 6: "cut", 7: "exceed"})
     trace = _trace(tmp_path)

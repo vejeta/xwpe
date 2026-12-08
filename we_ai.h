@@ -103,6 +103,16 @@ extern int e_ai_stall_limit;
 /* A value that is not all digits, or is above WPE_AI_STALL_MAX, keeps the
  * default. */
 int   wpe_ai_stall_limit_from_text(const char *text);
+/* How many tool calls an agent run may make before it stops and says so
+ * (AIAgentMaxSteps in the options file, XWPE_AI_AGENT_MAX_STEPS for one
+ * session); a plan run gets four more. */
+#define WPE_AI_STEPS_DEFAULT 40
+/* The largest limit accepted: a longer value is a typing slip. */
+#define WPE_AI_STEPS_MAX 1000
+extern int e_ai_agent_max_steps;
+/* A value that is not all digits, is 0, or is above WPE_AI_STEPS_MAX keeps
+ * the default: a mistyped key never leaves a run with no step to take. */
+int   wpe_ai_agent_max_steps_from_text(const char *text);
 /* The model listing's own deadline (connect, handshake and the whole reply). */
 #define WPE_AI_LIST_DEADLINE_MS   5000
 /* The reachability check before a request: a TCP connect only, no TLS. */
@@ -414,6 +424,7 @@ enum wpe_ai_cfg_key {
   WPE_AI_CFG_KEEP_ALIVE,      /* AIKeepAlive   <- XWPE_AI_KEEP_ALIVE   (string) */
   WPE_AI_CFG_TEMPERATURE,     /* AITemperature <- XWPE_AI_TEMPERATURE  (string) */
   WPE_AI_CFG_STALL_LIMIT,     /* AIStallLimit <- XWPE_AI_STALL_LIMIT (int)      */
+  WPE_AI_CFG_AGENT_MAX_STEPS, /* AIAgentMaxSteps <- XWPE_AI_AGENT_MAX_STEPS (int) */
   WPE_AI_CFG_KEYS
 };
 /* The value Save Options writes for a key (int keys / string keys; a string

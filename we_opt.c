@@ -1927,6 +1927,8 @@ int WpeReadProgramming(ECNT *cn, char *section, char *option, char *value)
   e_ai_answer_timeout = wpe_ai_answer_timeout_from_text(value);
  } else if (WpeStrccmp("AIStallLimit", option) == 0) {
   e_ai_stall_limit = wpe_ai_stall_limit_from_text(value);
+ } else if (WpeStrccmp("AIAgentMaxSteps", option) == 0) {
+  e_ai_agent_max_steps = wpe_ai_agent_max_steps_from_text(value);
  } else if (WpeStrccmp("AIContextTokens", option) == 0) {
   e_ai_context_tokens = wpe_ai_tokens_from_text(value, 0);
  } else if (WpeStrccmp("AIMaxOutputTokens", option) == 0) {
@@ -2004,6 +2006,9 @@ int WpeWriteProgramming(ECNT *cn, char *section, FILE *opt_file)
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_LIMIT) != WPE_AI_STALL_DEFAULT)
   fprintf(opt_file, "AIStallLimit : %d\n",
           wpe_ai_cfg_int_to_save(WPE_AI_CFG_STALL_LIMIT));
+ if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_AGENT_MAX_STEPS) != WPE_AI_STEPS_DEFAULT)
+  fprintf(opt_file, "AIAgentMaxSteps : %d\n",
+          wpe_ai_cfg_int_to_save(WPE_AI_CFG_AGENT_MAX_STEPS));
  /* The window, the reply's room, the keep-alive and the temperature follow the
     same rule: written only when the user set them. */
  if (wpe_ai_cfg_int_to_save(WPE_AI_CFG_CONTEXT_TOKENS) > 0)

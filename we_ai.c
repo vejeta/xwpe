@@ -62,6 +62,7 @@ int   e_ai_answer_timeout = WPE_AI_ANSWER_TIMEOUT_DEFAULT;  /* seconds a request
                                          waits for the server's first byte */
 int   e_ai_stall_limit = WPE_AI_STALL_DEFAULT;  /* seconds a begun reply may go
                                          without a byte; 0 = never */
+int   e_ai_agent_max_steps = WPE_AI_STEPS_DEFAULT;  /* tool calls an agent run may make */
 int   e_ai_tool_timeout = WPE_AI_TOOL_TIMEOUT_DEFAULT;  /* seconds a tool command
                                           may run before the editor ends it         */
 int   e_ai_context_tokens = 0;         /* the window the user sizes requests for; 0 = the model's */
@@ -1397,6 +1398,7 @@ static const struct ai_cfg_binding g_ai_cfg_bind[WPE_AI_CFG_KEYS] = {
  { NULL,               &e_ai_keep_alive },  /* WPE_AI_CFG_KEEP_ALIVE    */
  { NULL,               &e_ai_temperature }, /* WPE_AI_CFG_TEMPERATURE   */
  { &e_ai_stall_limit, NULL },               /* WPE_AI_CFG_STALL_LIMIT */
+ { &e_ai_agent_max_steps, NULL },           /* WPE_AI_CFG_AGENT_MAX_STEPS */
 };
 
 /**
@@ -1533,6 +1535,10 @@ static void ai_config_apply_env(void)
   e_ai_stall_limit = wpe_ai_stall_limit_from_text(e);
   ai_file_shadow(WPE_AI_CFG_STALL_LIMIT);
  }
+ if ((e = getenv("XWPE_AI_AGENT_MAX_STEPS"))) {
+  e_ai_agent_max_steps = wpe_ai_agent_max_steps_from_text(e);
+  ai_file_shadow(WPE_AI_CFG_AGENT_MAX_STEPS);
+ }
  if ((e = getenv("XWPE_AI_PROJECT_INSTRUCTIONS"))) {
   e_ai_project_scope = wpe_ai_project_scope_from_name(e);
   ai_file_shadow(WPE_AI_CFG_PROJECT_SCOPE);
@@ -1616,6 +1622,27 @@ int wpe_ai_stall_limit_from_text(const char *text)
   if (seconds > WPE_AI_STALL_MAX) return WPE_AI_STALL_DEFAULT;
  }
  return (int)seconds;
+}
+
+/**
+ * wpe_ai_agent_max_steps_from_text - The step limit an AIAgentMaxSteps value names.
+ * @text: the key's or variable's value.
+ *
+ * Only a whole string of digits from 1 to WPE_AI_STEPS_MAX counts; "0",
+ * "20 steps" or "99999" keeps the default, so a mistyped key never leaves a
+ * run that stops before its first tool call.
+ * Return: the number of tool calls an agent run may make.
+ */
+int wpe_ai_agent_max_steps_from_text(const char *text)
+{
+ long steps = 0;
+ if (!text || !*text) return WPE_AI_STEPS_DEFAULT;
+ for (; *text; text++) {
+  if (*text < '0' || *text > '9') return WPE_AI_STEPS_DEFAULT;
+  steps = steps * 10 + (*text - '0');
+  if (steps > WPE_AI_STEPS_MAX) return WPE_AI_STEPS_DEFAULT;
+ }
+ return steps > 0 ? (int)steps : WPE_AI_STEPS_DEFAULT;
 }
 
 /**

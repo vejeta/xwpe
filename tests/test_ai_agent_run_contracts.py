@@ -146,8 +146,10 @@ def test_no_marker_reply_is_shown_as_the_answer(tmp_path):
 
 
 # @scenario SC-ai-agent-10
-def test_step_limit_stops_after_24_tool_turns(tmp_path):
-    turns = "@@TURN@@".join(["TOOL list_dir ."] * 40 + ["DONE never reached"])
+def test_step_limit_stops_after_40_tool_turns(tmp_path):
+    # Each turn asks for another folder: the same request again would be
+    # skipped and end the run as a loop long before the limit.
+    turns = "@@TURN@@".join(["TOOL list_dir d%d" % i for i in range(60)] + ["DONE never reached"])
     env = _env(tmp_path, turns, "ask")
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _start_agent(s, "loop", delay=1.0)
@@ -158,8 +160,8 @@ def test_step_limit_stops_after_24_tool_turns(tmp_path):
     text = "\n".join(rows)
     assert STEP_LIMIT_LINE in text, text
     assert "agent done" not in txt, txt
-    # The 25th tool request is refused, so 24 turns actually ran.
-    assert n == 24, "expected 24 tool turns before the limit, saw %d" % n
+    # The 41st tool request is refused, so 40 turns actually ran.
+    assert n == 40, "expected 40 tool turns before the limit, saw %d" % n
 
 
 # @scenario SC-ai-agent-16

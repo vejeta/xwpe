@@ -130,7 +130,7 @@
 "tests/test_ai_agent_run_contracts.py::test_no_marker_reply_is_shown_as_the_answer": [8.835, "run-47739691257"],
 "tests/test_ai_agent_run_contracts.py::test_no_review_opens_under_ask": [10.839, "run-47739691257"],
 "tests/test_ai_agent_run_contracts.py::test_spinner_glyph_and_seconds_advance": [19.772, "run-47739691257"],
-"tests/test_ai_agent_run_contracts.py::test_step_limit_stops_after_24_tool_turns": [10.586, "run-47739691257"],
+"tests/test_ai_agent_run_contracts.py::test_step_limit_stops_after_40_tool_turns": [10.586, "run-47739691257"],
 "tests/test_ai_agent_run_visibility.py::test_agent_cut_command_output_ends_with_the_cut_line": [9.359, "run-47739691257"],
 "tests/test_ai_agent_run_visibility.py::test_agent_cut_file_ends_with_the_cut_line": [9.245, "run-47739691257"],
 "tests/test_ai_agent_run_visibility.py::test_agent_denied_command_is_visible_and_nothing_ran": [11.116, "run-47739691257"],
