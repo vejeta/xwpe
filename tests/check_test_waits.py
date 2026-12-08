@@ -85,7 +85,16 @@ their module-level wait_* and holds_* functions that return False, or another
 such wait's value, at their deadline.  The match is by name or
 attribute name, so `s.wait_screen(...)` is counted too.  It is swept.
 
-Rules WS, WD, WE, WF, WR, WK, WT and WU are the swept ones: their sites are counted per file
+Rule WL: outside the two owners no loop waits.  The loop is the unit, whatever
+its body does: it is a site when its test, or a condition one of its exits sits
+under, reads a clock (L1), or when it leaves on a state and lets time pass on a
+path that reaches its next turn (L2), unless it types a key on every path of a
+turn (L3, an act loop: page up until the top shows).  The details are in the
+comment above WL_KEEPS.  Two files keep a loop and are checked instead of
+counted (WL_KEEPS).  It is swept: the row states the event and its seconds,
+the owner runs the loop.
+
+Rules WS, WD, WE, WF, WR, WK, WT, WU and WL are the swept ones: their sites are counted per file
 in tests/test-waits.allow and a count may only fall.  WF reads the text of a
 program or of a stand-in script a row runs, and that text may hold no sleep
 and read no clock: the program runs the same at every scale while the row's
@@ -139,9 +148,13 @@ RULE_BOX_KEYS = "WK"
 RULE_WAIT_TURN = "WT"
 RULE_WAIT_VALUE = "WU"
 RULE_WAIT_NEEDLE = "WN"
+RULE_LOOP_WAIT = "WL"
+# Not a rule of a row: a name of WL_KEEPS that no longer holds a loop.
+RULE_LOOP_KEEP = "WLK"
 RULES = (RULE_READ, RULE_LOOP, RULE_DOUBLE, RULE_CLOCK, RULE_DURATION, RULE_END,
          RULE_PROGRAM, RULE_PRODUCT, RULE_WAIT_READS, RULE_BOX_KEYS,
-         RULE_WAIT_TURN, RULE_WAIT_VALUE, RULE_WAIT_NEEDLE)
+         RULE_WAIT_TURN, RULE_WAIT_VALUE, RULE_WAIT_NEEDLE, RULE_LOOP_WAIT,
+         RULE_LOOP_KEEP)
 # The owner waits that return a false value when their time runs out, instead
 # of raising (rule WU).  The self-test fails unless this tuple is what the two
 # owners' source does.
@@ -154,7 +167,8 @@ READ_PRIMITIVES = ("_drain", "_read_for")
 # Rule WS: a reference to one of these of the time module is a clock of the
 # row's own, whatever it is called (alias, from-import, getattr).
 CLOCK_NAMES = ("sleep", "time", "monotonic", "perf_counter", "time_ns",
-               "monotonic_ns", "perf_counter_ns")
+               "monotonic_ns", "perf_counter_ns", "clock_gettime",
+               "clock_gettime_ns")
 # The length a shell command's wait is given: a number, a field of the
 # formatting the text goes through (%d, %(name)d, %s), a brace field of
 # str.format ({} or {name}), or a variable of the shell ($X, ${X}, "$X").
@@ -1600,13 +1614,21 @@ def _file_stem(rel):
     return os.path.splitext(os.path.basename(rel))[0]
 
 
+def _imports_of(facts):
+    """The import statements of the file, found once."""
+    if not hasattr(facts, "imports"):
+        facts.imports = [n for n in ast.walk(facts.tree)
+                         if isinstance(n, (ast.Import, ast.ImportFrom))]
+    return facts.imports
+
+
 def _helper_names(facts, index, by_stem):
     """(names the file calls as delay helpers, {module alias: helper names
     of that module}): its own, and those it imports from a file of the tree
     by `from m import f`, `import m as x` or `from pkg import m`."""
     plain = set(index.get(facts.rel, ()))
     modules = {}
-    for node in ast.walk(facts.tree):
+    for node in _imports_of(facts):
         if isinstance(node, ast.ImportFrom):
             stem = (node.module or "").split(".")[-1]
             for alias in node.names:
@@ -2434,6 +2456,917 @@ NEEDLE_CANARIES = {
 }
 
 
+# ---- Rule WL: the loop is the unit ---------------------------------------
+#
+# Outside the two owners no loop waits: a row states the event and its
+# seconds and the owner runs the loop.  A loop is a site when (L1 or L2) and
+# not L3.
+#   L1  its `while` test, or a condition one of its exits sits under, reads a
+#       clock: a clock reference, a name set from one, or a call of a function
+#       of the tree that returns one (to a fixed point, nested functions too).
+#       A select with the constant 0 is a look and reads none.
+#   L2  it leaves on a state and lets time pass on a path that reaches its next
+#       turn.  Only a `while`, or a `for` over range / count / repeat, turns
+#       on time; a `for` over a collection is a data loop, and the iterator of
+#       a `for` is evaluated once, so it is not a turn.  Time passes in a
+#       clock sleep, a select or poll with a timeout that is not the constant
+#       0, a read primitive, a call with a keyword timeout, tmo, drain or
+#       delay that is not 0, an owner wait, a delay helper, a call of a function
+#       of the tree that does one of these, and a method of the driver whose
+#       signature has such a parameter with a default that is not 0 (the
+#       tables are read from the signatures, never written twice).  It leaves
+#       on a state also when an exit sits in a `try` whose handler goes on
+#       (`p.wait(timeout=1)` retried under `except TimeoutExpired`).
+#   L3  an act loop is not a wait: a loop that is not L1 and sends a key,
+#       with a non-empty key argument, on every path of its turn (page up
+#       until the top shows).  Its settle is the key's own delay.
+# The loops that are kept (WL_KEEPS) are checked instead of counted: a loop
+# beyond the count, and an end that does not come as the reason says, are
+# sites; a name with no loop left is rule WLK.
+TIME_PARAMS = ("delay", "drain", "timeout", "tmo")
+# Waits the owners are given to carry the shapes the sweep moves onto.
+WATCH_WAITS = ("read_for", "watch_for")
+# Owner calls that compute a time and let none pass.
+NOT_TIME_WAITS = ("wait_deadline",)
+TURN_ITERATORS = ("range", "count", "repeat", "cycle")
+# The session classes of the model drivers: their public typing methods and
+# their time parameters are read from these, as WpeSession's are.
+MODEL_DRIVERS = ((os.path.join("tests", "edit_model", "oracle.py"), "EditSession"),
+                 (os.path.join("tests", "edit_model", "gui_session.py"),
+                  "GuiEditSession"))
+MODEL_TYPING = ("send",)
+MODEL_WRITES = ("key_now", "type_now", "write")
+KEEP_DRIVER = "driver"
+KEEP_TOOL = "tool, real seconds"
+# The loops that stay outside the owners, per file: (reason, loops, why).
+#   driver  a pty and a dump pipe read in one select that wakes on data; the
+#           end comes through gui_owner.scaled in the loop's own function
+#   tool    a CI tool that cuts a job at a real deadline; no scale in the end
+# The count may only fall.  A loop beyond it, and an end that does not come
+# as the reason says, are sites.
+WL_KEEPS = {
+    os.path.join("tests", "edit_model", "oracle.py"): (
+        KEEP_DRIVER, 3, "the model driver's own select on the pty and the dump "
+        "pipe: it wakes on data and measures the editor's answer time"),
+    os.path.join("tests", "harness", "job_cut.py"): (
+        KEEP_TOOL, 2, "cuts a job at the runner's real deadline, with one "
+        "select on its pipes (wait_for_end_or_deadline), and ends what is "
+        "left of it within a real bound (kill_the_group)"),
+}
+LOOP_CLOCK, LOOP_STATE, LOOP_ACT = "L1", "L2", "act"
+_DRIVER_TABLES = []
+
+
+def _is_zero(node):
+    """True for the constant 0 (an int or a float, not False)."""
+    return (isinstance(node, ast.Constant) and not isinstance(node.value, bool)
+            and isinstance(node.value, (int, float)) and node.value == 0)
+
+
+def _time_entries(func):
+    """[(parameter, position after self, default or None)] of @func for the
+    parameters named in TIME_PARAMS."""
+    args = func.args
+    positional = list(args.posonlyargs) + list(args.args)
+    first = 1 if positional and positional[0].arg in ("self", "cls") else 0
+    defaults = [None] * (len(positional) - len(args.defaults)) + list(args.defaults)
+    entries = [(arg.arg, index - first, defaults[index])
+               for index, arg in enumerate(positional) if arg.arg in TIME_PARAMS]
+    entries.extend((arg.arg, None, default)
+                   for arg, default in zip(args.kwonlyargs, args.kw_defaults)
+                   if arg.arg in TIME_PARAMS)
+    return entries
+
+
+def _class_methods(source, classname):
+    """The public methods (FunctionDef) of class @classname in @source."""
+    for cls in ast.parse(source).body:
+        if isinstance(cls, ast.ClassDef) and cls.name == classname:
+            return [f for f in cls.body if isinstance(f, ast.FunctionDef)
+                    and not f.name.startswith("_")]
+    return []
+
+
+def _method_time_table(source, classname):
+    """{public method of @classname: [time entries]}, for the methods that
+    take a time parameter."""
+    table = {}
+    for func in _class_methods(source, classname):
+        entries = _time_entries(func)
+        if entries:
+            table[func.name] = entries
+    return table
+
+
+def _model_typing_methods(source, classname):
+    """The public methods of the model driver class @classname that write to
+    the editor (a call of MODEL_WRITES), or call a method of the class that
+    does, to a fixed point."""
+    methods = []
+    for cls in ast.parse(source).body:
+        if isinstance(cls, ast.ClassDef) and cls.name == classname:
+            methods = [f for f in cls.body if isinstance(f, ast.FunctionDef)]
+    writers = {f.name for f in methods
+               if any(isinstance(n, ast.Call) and _called_name(n) in MODEL_WRITES
+                      for n in ast.walk(f))}
+    changed = True
+    while changed:
+        changed = False
+        for func in methods:
+            if func.name not in writers and any(
+                    isinstance(n, ast.Call) and _called_name(n) in writers
+                    for n in ast.walk(func)):
+                writers.add(func.name)
+                changed = True
+    return tuple(sorted(f.name for f in methods
+                        if f.name in writers and not f.name.startswith("_")))
+
+
+def _driver_source(here, rel):
+    path = os.path.join(here, os.path.relpath(rel, "tests"))
+    if not os.path.exists(path):
+        return ""
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def _driver_tables():
+    """({method: [time entries]}, typing method names) of the drivers read
+    from the files next to this one: WpeSession's, and the model drivers'."""
+    if _DRIVER_TABLES:
+        return _DRIVER_TABLES[0]
+    here = os.path.dirname(os.path.abspath(__file__))
+    methods = {}
+    typing = set(KEY_METHODS)
+    sources = [(TYPING_DRIVER, "WpeSession")] + list(MODEL_DRIVERS)
+    for rel, classname in sources:
+        text = _driver_source(here, rel)
+        if not text:
+            continue
+        for name, entries in _method_time_table(text, classname).items():
+            methods.setdefault(name, []).extend(entries)
+        if classname != "WpeSession":
+            typing.update(_model_typing_methods(text, classname))
+    _DRIVER_TABLES.append((methods, frozenset(typing)))
+    return _DRIVER_TABLES[0]
+
+
+def _passed_argument(call, param, position):
+    """The node a call passes for @param (by keyword, or at @position), or
+    None when it passes none."""
+    for keyword in call.keywords:
+        if keyword.arg == param:
+            return keyword.value
+    if position is not None and position < len(call.args) \
+            and not any(isinstance(a, ast.Starred) for a in call.args[:position + 1]):
+        return call.args[position]
+    return None
+
+
+def _method_passes_time(call, methods):
+    """True for a call of a method of @methods (by attribute name) that lets
+    time pass: a time parameter passed as something other than 0, or left out
+    with a default that is not 0."""
+    if not isinstance(call.func, ast.Attribute):
+        return False
+    for param, position, default in methods.get(call.func.attr, ()):
+        value = _passed_argument(call, param, position)
+        if value is None:
+            if default is None or not _is_zero(default):
+                return True
+        elif not _is_zero(value):
+            return True
+    return False
+
+
+def _is_select_call(node, facts):
+    """True for a select.select call by any alias of the module or function."""
+    if not isinstance(node, ast.Call):
+        return False
+    modules, functions = facts.selects
+    func = node.func
+    if isinstance(func, ast.Attribute) and func.attr == "select":
+        return isinstance(func.value, ast.Name) and func.value.id in modules
+    return isinstance(func, ast.Name) and func.id in functions
+
+
+def _select_timeout(call):
+    """The timeout node of a select call, or None for a select that blocks."""
+    if len(call.args) >= 4:
+        return call.args[3]
+    for keyword in call.keywords:
+        if keyword.arg == "timeout":
+            return keyword.value
+    return None
+
+
+def _waits_on_a_descriptor(call, facts):
+    """True for a select or a poll that waits: a timeout that is not the
+    constant 0 (a look)."""
+    if _is_select_call(call, facts):
+        timeout = _select_timeout(call)
+    elif isinstance(call.func, ast.Attribute) and call.func.attr == "poll":
+        timeout = call.args[0] if call.args else None
+        for keyword in call.keywords:
+            if keyword.arg == "timeout":
+                timeout = keyword.value
+    else:
+        return False
+    return timeout is not None and not _is_zero(timeout)
+
+
+def _has_time_keyword(call):
+    """True when a call passes timeout, tmo, drain or delay as something
+    other than the constant 0."""
+    return any(k.arg in TIME_PARAMS and not _is_zero(k.value) for k in call.keywords)
+
+
+def _first_argument_is_zero(call):
+    return bool(call.args) and _is_zero(call.args[0])
+
+
+class _LoopCtx:
+    """What the loop rule reads one file with: its facts, the names it calls
+    as delay helpers, time passers and clock returners (each as helper_names
+    gives them), the typing functions of the tree and the drivers' tables."""
+
+    def __init__(self, facts, delay, passers, returners, keyers):
+        self.facts = facts
+        self.delay = delay
+        self.passers = passers
+        self.returners = returners
+        self.keyers = keyers
+        self.methods, self.typers = _driver_tables()
+
+
+def _call_passes_time(call, ctx):
+    """True when @call lets time pass (rule WL, L2)."""
+    facts = ctx.facts
+    if _is_clock_sleep(call, facts) or _waits_on_a_descriptor(call, facts):
+        return True
+    if _is_read_primitive_call(call):
+        return not _first_argument_is_zero(call)
+    if _has_time_keyword(call):
+        return True
+    name = _called_name(call)
+    if (name in OWNER_WAITS and name not in NOT_TIME_WAITS) or name in WATCH_WAITS:
+        return True
+    return (_method_passes_time(call, ctx.methods)
+            or _is_helper_call(call, ctx.delay) or _is_helper_call(call, ctx.passers))
+
+
+def _reads_time(node, facts, clock, returners):
+    """True when @node reads a clock (a select with the constant 0 is a
+    look and reads none), a name of @clock, or calls a clock returner."""
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Call) and _is_select_call(sub, facts):
+            timeout = _select_timeout(sub)
+            if timeout is not None and not _is_zero(timeout):
+                return True
+            continue
+        if _is_helper_call(sub, returners):
+            return True
+        if _is_clock_reference(sub, facts.modules, facts.names, facts.selects) \
+                and (not isinstance(sub, ast.Call) or _called_name(sub) == "getattr"):
+            return True
+        if isinstance(sub, ast.Name) and sub.id in clock:
+            return True
+    return False
+
+
+def _own_of(scope, kinds):
+    """The nodes of @scope's own that are instances of @kinds, kept on the
+    node: the fixed points read each function many times."""
+    key = "_wl_own_" + "_".join(sorted(k.__name__ for k in kinds))
+    cached = getattr(scope, key, None)
+    if cached is None:
+        cached = [n for n in _own_nodes(scope) if isinstance(n, kinds)]
+        setattr(scope, key, cached)
+    return cached
+
+
+def _clock_names(scope, facts, returners, inherited):
+    """The names of @scope set from an expression that reads a time (a clock,
+    a name of one, a call of a returner), to a fixed point, with @inherited
+    from the scopes around it."""
+    names = set(inherited)
+    assigns = [n for n in _own_of(scope, (ast.Assign,))
+               if len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)]
+    changed = True
+    while changed:
+        changed = False
+        for node in assigns:
+            target = node.targets[0].id
+            if target not in names and _reads_time(node.value, facts, names, returners):
+                names.add(target)
+                changed = True
+    return names
+
+
+def _functions_of(facts):
+    """Every function of the file, at any depth, found once."""
+    if not hasattr(facts, "functions"):
+        facts.functions = [n for n in ast.walk(facts.tree)
+                           if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    return facts.functions
+
+
+def _fixed_index(files, by_stem, holds):
+    """{rel: names of the functions for which holds(func, facts, names) is
+    true}, to a fixed point; `names` is what the file calls by then."""
+    index = {rel: set() for rel in files}
+    changed = True
+    while changed:
+        changed = False
+        for rel, facts in files.items():
+            names = _helper_names(facts, index, by_stem)
+            for func in _functions_of(facts):
+                if func.name not in index[rel] and holds(func, facts, names):
+                    index[rel].add(func.name)
+                    changed = True
+    return index
+
+
+class _LoopIndex:
+    """The tree-wide tables of rule WL: the delay helpers, the functions that
+    let time pass, the functions that return a clock read, the functions that
+    type a key, and the file stems."""
+
+    def __init__(self, files, tree_helpers):
+        delay_index, self.by_stem = tree_helpers
+        self.delay = {rel: _helper_names(f, delay_index, self.by_stem)
+                      for rel, f in files.items()}
+        self.keyers = _key_functions(files)
+        self.passers = _fixed_index(files, self.by_stem, self._passes_time)
+        self.returners = _fixed_index(files, self.by_stem, self._returns_a_clock)
+        self.files = files
+
+    def context(self, facts):
+        """The _LoopCtx of one file."""
+        return _LoopCtx(facts, self.delay[facts.rel],
+                        _helper_names(facts, self.passers, self.by_stem),
+                        _helper_names(facts, self.returners, self.by_stem),
+                        self.keyers)
+
+    def _passes_time(self, func, facts, passers):
+        ctx = _LoopCtx(facts, self.delay[facts.rel], passers, ((), {}), self.keyers)
+        return any(_call_passes_time(n, ctx) for n in _own_of(func, (ast.Call,)))
+
+    def _returns_a_clock(self, func, facts, returners):
+        returns = [n for n in _own_of(func, (ast.Return,)) if n.value is not None]
+        if not returns:
+            return False
+        clock = _clock_names(func, facts, returners, frozenset())
+        return any(_reads_time(n.value, facts, clock, returners) for n in returns)
+
+
+def build_loop_index(files, tree_helpers):
+    """The tables of rule WL over {rel: _Facts} and helper_index's answer."""
+    return _LoopIndex(files, tree_helpers)
+
+
+def _scope_clock(scope, ctx, cache):
+    """The clock names of @scope, with those of the scopes that hold it."""
+    if id(scope) in cache:
+        return cache[id(scope)]
+    node = ctx.facts.parents.get(id(scope))
+    while node is not None and not isinstance(node, _STATEMENT_SCOPES):
+        node = ctx.facts.parents.get(id(node))
+    inherited = _scope_clock(node, ctx, cache) if node is not None else frozenset()
+    cache[id(scope)] = _clock_names(scope, ctx.facts, ctx.returners, inherited)
+    return cache[id(scope)]
+
+
+def _turn_nodes(loop):
+    """What one turn of @loop does: the test of a while, the body and the
+    else, never the iterator of a for (evaluated once) and never a nested
+    function."""
+    pending = ([loop.test] if isinstance(loop, ast.While) else [])
+    pending = pending + list(loop.body) + list(loop.orelse)
+    nodes = []
+    while pending:
+        node = pending.pop()
+        if isinstance(node, _SCOPES):
+            continue
+        nodes.append(node)
+        pending.extend(ast.iter_child_nodes(node))
+    return nodes
+
+
+def _nearest_loop(node, parents):
+    while node is not None and not isinstance(node, (ast.For, ast.While)):
+        node = parents.get(id(node))
+    return node
+
+
+def _ends_the_path(stmt, loop, parents):
+    """True when @stmt, standing in a block of @loop, ends the turn: a
+    return, a raise, or a break of @loop itself."""
+    if isinstance(stmt, (ast.Return, ast.Raise)):
+        return True
+    return isinstance(stmt, ast.Break) and _nearest_loop(parents.get(id(stmt)), parents) is loop
+
+
+def _handler_goes_on(try_node):
+    """True when an except handler of @try_node does not end in a return,
+    raise or break: the path goes on to the next turn after the exception."""
+    return any(not (handler.body and isinstance(handler.body[-1],
+                                                 (ast.Return, ast.Raise, ast.Break)))
+               for handler in try_node.handlers)
+
+
+def _block_holding(parent, child):
+    """The list of statements of @parent that holds @child, or None."""
+    for _name, value in ast.iter_fields(parent):
+        if isinstance(value, list) and any(item is child for item in value):
+            return value
+    return None
+
+
+def _reaches_next_turn(call, loop, parents):
+    """True when the path from @call goes on to the next turn of @loop: no
+    return, raise or break of the loop stands at or after it in the blocks it
+    sits in.  A call in the body of a `try` whose handler goes on does."""
+    child = call
+    while child is not loop:
+        parent = parents.get(id(child))
+        if parent is None:
+            return True
+        skip = isinstance(parent, ast.Try) and any(c is child for c in parent.body) \
+            and _handler_goes_on(parent)
+        block = _block_holding(parent, child)
+        if block is not None and not skip:
+            suffix = block[[i for i, s in enumerate(block) if s is child][0]:]
+            if any(_ends_the_path(s, loop, parents) for s in suffix):
+                return False
+        child = parent
+    return True
+
+
+def _has_exit_under_try(loop, parents):
+    """True when a break or return of @loop sits in the body of a `try` with
+    an except handler: the exception is the state the loop waits on."""
+    for node in _turn_nodes(loop):
+        if isinstance(node, ast.Try) and node.handlers:
+            for stmt in node.body:
+                for sub in ast.walk(stmt):
+                    if isinstance(sub, ast.Return) or (
+                            isinstance(sub, ast.Break)
+                            and _nearest_loop(parents.get(id(sub)), parents) is loop):
+                        return True
+    return False
+
+
+def _bounded_by_clock(loop, ctx, clock):
+    """Rule WL, L1: the test of a while, or a condition an exit sits under,
+    reads a time."""
+    facts = ctx.facts
+    if isinstance(loop, ast.While) \
+            and _reads_time(loop.test, facts, clock, ctx.returners):
+        return True
+    return any(_reads_time(guard, facts, clock, ctx.returners)
+               for guards in _exit_guards(loop) for guard in guards)
+
+
+def _is_turn_loop(loop):
+    """True for the loops that turn on time: a while, and a for over range,
+    count or repeat; a for over a collection is a data loop."""
+    if isinstance(loop, ast.While):
+        return True
+    return isinstance(loop.iter, ast.Call) and _called_name(loop.iter) in TURN_ITERATORS
+
+
+def _time_passes_per_turn(loop, ctx):
+    """Rule WL, L2: a call that lets time pass, on a path to the next turn."""
+    for node in _turn_nodes(loop):
+        if isinstance(node, ast.Call) and _call_passes_time(node, ctx) \
+                and _reaches_next_turn(node, loop, ctx.facts.parents):
+            return True
+    return False
+
+
+def _has_key_argument(call):
+    """True when a typing call carries at least one key that is not empty."""
+    return any(not (isinstance(a, ast.Constant) and a.value == "") for a in call.args)
+
+
+def _is_typing_call(node, ctx):
+    """True for a call that types a key: a typing method of a driver with a
+    non-empty key, or a function of the tree that types."""
+    if not isinstance(node, ast.Call):
+        return False
+    if isinstance(node.func, ast.Attribute):
+        return node.func.attr in ctx.typers and _has_key_argument(node)
+    return isinstance(node.func, ast.Name) and node.func.id in ctx.keyers
+
+
+def _types_in(node, ctx):
+    return any(_is_typing_call(sub, ctx) for sub in ast.walk(node))
+
+
+def _walk_turn(stmts, is_open, ctx):
+    """(a path of the turn goes on with no key sent, an untyped path reaches
+    the next turn by `continue`) after the statements @stmts, entered with
+    @is_open true."""
+    leaked = False
+    for stmt in stmts:
+        if not is_open:
+            break
+        is_open, more = _walk_statement(stmt, ctx)
+        leaked = leaked or more
+    return is_open, leaked
+
+
+def _walk_statement(stmt, ctx):
+    """_walk_turn for one statement entered with no key sent yet."""
+    if isinstance(stmt, (ast.Return, ast.Raise, ast.Break)):
+        return False, False
+    if isinstance(stmt, ast.Continue):
+        return False, True
+    if isinstance(stmt, ast.If):
+        if _types_in(stmt.test, ctx):
+            return False, False
+        body_open, body_leak = _walk_turn(stmt.body, True, ctx)
+        else_open, else_leak = _walk_turn(stmt.orelse, True, ctx)
+        return body_open or else_open, body_leak or else_leak
+    if isinstance(stmt, ast.Try):
+        is_open, leaked = _walk_turn(stmt.body + stmt.orelse, True, ctx)
+        for handler in stmt.handlers:
+            handler_open, handler_leak = _walk_turn(handler.body, True, ctx)
+            is_open, leaked = is_open or handler_open, leaked or handler_leak
+        if stmt.finalbody and is_open:
+            is_open, final_leak = _walk_turn(stmt.finalbody, True, ctx)
+            leaked = leaked or final_leak
+        return is_open, leaked
+    if isinstance(stmt, ast.With):
+        return _walk_turn(stmt.body, True, ctx)
+    if isinstance(stmt, (ast.For, ast.While)):
+        inner_open, _leak = _walk_turn(stmt.body, True, ctx)
+        return (inner_open if isinstance(stmt, ast.For) else True), False
+    return not _types_in(stmt, ctx), False
+
+
+def _types_every_turn(loop, ctx):
+    """Rule WL, L3: a key is sent on every path of a turn of @loop."""
+    if isinstance(loop, ast.While) and _types_in(loop.test, ctx):
+        return True
+    is_open, leaked = _walk_turn(loop.body, True, ctx)
+    return not is_open and not leaked
+
+
+def _is_wait_by_state(loop, ctx, counters, clock):
+    """True when @loop leaves on a state (the loop of rule R-b), or on an
+    exception raised in a `try` the loop goes round again from."""
+    return (_is_wait_loop(loop, ctx.facts, counters, clock)
+            or _has_exit_under_try(loop, ctx.facts.parents))
+
+
+def classify_loop(loop, ctx, counters, clock):
+    """LOOP_CLOCK (L1), LOOP_STATE (L2), LOOP_ACT (an L2 loop that L3 frees)
+    or None for @loop."""
+    if _bounded_by_clock(loop, ctx, clock):
+        return LOOP_CLOCK
+    if _is_turn_loop(loop) and _is_wait_by_state(loop, ctx, counters, clock) \
+            and _time_passes_per_turn(loop, ctx):
+        return LOOP_ACT if _types_every_turn(loop, ctx) else LOOP_STATE
+    return None
+
+
+def loops_of(facts, index):
+    """[(loop, kind, scope, clock names)] of every while and for of the file
+    that is L1 or L2 or an act loop, in the order of the file."""
+    ctx = index.context(facts)
+    cache = {}
+    found = []
+    for scope in _statement_scopes(facts.tree):
+        counters, _base = _counters_and_clock_names(scope, facts)
+        clock = _scope_clock(scope, ctx, cache)
+        for node in _own_nodes(scope):
+            if isinstance(node, (ast.While, ast.For)):
+                kind = classify_loop(node, ctx, counters, clock)
+                if kind is not None:
+                    found.append((node, kind, scope, clock))
+    return sorted(found, key=lambda item: item[0].lineno)
+
+
+def _calls_scaling(node):
+    """True when @node calls scaled() or wait_scale(), or names WAIT_SCALE."""
+    return any((isinstance(sub, ast.Call) and _called_name(sub) in SCALING_CALLS)
+               or (isinstance(sub, ast.Name) and sub.id == SCALE_NAME)
+               for sub in ast.walk(node))
+
+
+def _end_is_scaled(loop, scope, ctx, clock):
+    """True when the end the loop's clock is read against comes through
+    scaled(): the assignments of the clock names the loop reads, followed
+    through the names they read, call it.  The look is local to the scope."""
+    tests = ([loop.test] if isinstance(loop, ast.While) else [])
+    tests += [guard for guards in _exit_guards(loop) for guard in guards]
+    if any(_calls_scaling(test) for test in tests):
+        return True
+    queue = [n.id for test in tests for n in ast.walk(test)
+             if isinstance(n, ast.Name) and n.id in clock]
+    assigns = [n for n in _own_of(scope, (ast.Assign,))
+               if len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)]
+    seen = set()
+    while queue:
+        name = queue.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for node in assigns:
+            if node.targets[0].id == name:
+                if _calls_scaling(node.value):
+                    return True
+                queue.extend(n.id for n in ast.walk(node.value)
+                             if isinstance(n, ast.Name) and n.id in clock)
+    return False
+
+
+def _kept_end_is_right(kind, loop, scope, ctx, clock):
+    """True when a loop of a kept file ends as its reason says: a driver's
+    through scaled(), a tool's with no scale in it."""
+    scaled = _end_is_scaled(loop, scope, ctx, clock)
+    return scaled if kind == KEEP_DRIVER else not scaled
+
+
+def loop_offences(facts, index):
+    """(lines of the sites of rule WL, how many loops the file holds) for
+    @facts.  In a kept file a site is a loop beyond the count, or one whose
+    end is not as the reason says."""
+    loops = loops_of(facts, index)
+    keep = WL_KEEPS.get(facts.rel)
+    if keep is None:
+        return [item[0].lineno for item in loops if item[1] != LOOP_ACT], len(loops)
+    kind, count, _why = keep
+    ctx = index.context(facts)
+    lines = []
+    for position, (loop, _kind, scope, clock) in enumerate(loops):
+        if position >= count or not _kept_end_is_right(kind, loop, scope, ctx, clock):
+            lines.append(loop.lineno)
+    return lines, len(loops)
+
+
+def _loop_stub_owner():
+    """The owner the loop canaries plant beside them: one function that
+    returns a clock read, as wait_deadline does."""
+    return ('import time\n'
+            'def wait_deadline(tmo):\n'
+            '    return time.time() + tmo\n')
+
+
+# Each is named for WL (and for WS, WR or WT too, which the self-test allows);
+# the group after them is clean.  Canaries 1 to 14 of the design, then the
+# ones the review adds for its changes R1 to R5.
+WAIT_LOOP_CANARIES = {
+    "wpe_driver.py": (_loop_stub_owner(), None),
+    "wl_01_time.py": ('import time\n'
+                      'def f(s, needle):\n'
+                      '    end = time.time() + 15\n'
+                      '    while time.time() < end:\n'
+                      '        if needle in s.text():\n'
+                      '            return True\n'
+                      '    return False\n', RULE_LOOP_WAIT),
+    "wl_02_monotonic.py": ('import time\n'
+                           'def f(s, needle):\n'
+                           '    end = time.monotonic() + 15\n'
+                           '    while time.monotonic() < end:\n'
+                           '        if needle in s.text():\n'
+                           '            return True\n', RULE_LOOP_WAIT),
+    "wl_02_alias.py": ('from time import monotonic as now\n'
+                       'def f(s, needle):\n'
+                       '    end = now() + 15\n'
+                       '    while now() < end:\n'
+                       '        if needle in s.text():\n'
+                       '            return True\n', RULE_LOOP_WAIT),
+    "wl_03_guard.py": ('import time\n'
+                       'def f(s, end):\n'
+                       '    while True:\n'
+                       '        if time.time() >= end:\n'
+                       '            break\n'
+                       '        s.text()\n', RULE_LOOP_WAIT),
+    "wl_04_poll.py": ('import time\n'
+                      'def f(proc, t0):\n'
+                      '    while time.time() - t0 < 3 and proc.poll() is None:\n'
+                      '        pass\n', RULE_LOOP_WAIT),
+    "wl_05_deadline.py": ('import time\n'
+                          'from wpe_driver import wait_deadline\n'
+                          'def f(s, done):\n'
+                          '    end = wait_deadline(5)\n'
+                          '    while time.time() < end:\n'
+                          '        if done():\n'
+                          '            return True\n', RULE_LOOP_WAIT),
+    "wl_05_returned.py": ('from wpe_driver import wait_deadline\n'
+                          'def f(s, done):\n'
+                          '    end = wait_deadline(5)\n'
+                          '    while end and not done():\n'
+                          '        s.text()\n', RULE_LOOP_WAIT),
+    "wl_06_lib.py": ('import time\n'
+                     'def deadline(seconds):\n'
+                     '    return time.monotonic() + seconds\n', RULE_CLOCK),
+    "wl_06_cross.py": ('from wl_06_lib import deadline\n'
+                       'def f(s, done):\n'
+                       '    end = deadline(5)\n'
+                       '    while end > 0 and not done():\n'
+                       '        s.text()\n', RULE_LOOP_WAIT),
+    "wl_07_counter.py": ('def f(s, found):\n'
+                         '    waited = 0\n'
+                         '    while waited < 20 and not found():\n'
+                         '        s._drain(0.5)\n'
+                         '        waited += 0.5\n', RULE_LOOP_WAIT),
+    "wl_08_for_read.py": ('def f(s, ok):\n'
+                          '    for _ in range(20):\n'
+                          '        if ok():\n'
+                          '            break\n'
+                          '        s._read_for(0.5, 0)\n', RULE_LOOP_WAIT),
+    "wl_09_for_display.py": ('def f(s, ok):\n'
+                             '    for _ in range(20):\n'
+                             '        if ok():\n'
+                             '            return True\n'
+                             '        s.display(drain=0.4)\n', RULE_LOOP_WAIT),
+    "wl_10_select.py": ('import select\n'
+                        'def f(fd, done):\n'
+                        '    while not done():\n'
+                        '        select.select([fd], [], [], 0.1)\n', RULE_LOOP_WAIT),
+    "wl_11_wait_screen.py": ('from wpe_driver import wait_screen\n'
+                             'def f(s):\n'
+                             '    for _ in range(10):\n'
+                             '        if wait_screen(s, "x", 0.2):\n'
+                             '            break\n', RULE_LOOP_WAIT),
+    "wl_12_timeout.py": ('import subprocess\n'
+                         'def f(p):\n'
+                         '    while True:\n'
+                         '        try:\n'
+                         '            p.wait(timeout=1)\n'
+                         '            break\n'
+                         '        except subprocess.TimeoutExpired:\n'
+                         '            pass\n', RULE_LOOP_WAIT),
+    "wl_13_window.py": ('import time\n'
+                        'def f(s, end):\n'
+                        '    while time.time() < end:\n'
+                        '        s._drain(0.1)\n', RULE_LOOP_WAIT),
+    # The kept file whose end is not through scaled, and the tool's own.
+    os.path.join("edit_model", "oracle.py"): (
+        'import time\n'
+        'def f(self, seconds):\n'
+        '    deadline = time.monotonic() + seconds\n'
+        '    while self.proc.poll() is None and time.monotonic() < deadline:\n'
+        '        self.pump()\n', RULE_LOOP_WAIT),
+    os.path.join("harness", "job_cut.py"): (
+        'import time\n'
+        'def f(job, seconds):\n'
+        '    end = time.monotonic() + seconds\n'
+        '    while True:\n'
+        '        if job.proc.poll() is not None:\n'
+        '            return 1\n'
+        '        if time.monotonic() >= end:\n'
+        '            return 2\n', RULE_CLOCK),
+    # R3: the driver's methods by their time defaults.
+    "wl_r3_display.py": ('def f(s):\n'
+                         '    for _ in range(20):\n'
+                         '        if "x" in "\\n".join(s.display()):\n'
+                         '            break\n', RULE_LOOP_WAIT),
+    # R4: a key that is empty types nothing; a path that only drains is a turn.
+    "wl_r4_empty_key.py": ('def f(w, ok):\n'
+                           '    for _ in range(20):\n'
+                           '        w.key("", delay=0.5)\n'
+                           '        if ok():\n'
+                           '            break\n', RULE_LOOP_WAIT),
+    "wl_r4_partial.py": ('def f(s, ok, other):\n'
+                         '    for _ in range(20):\n'
+                         '        if ok():\n'
+                         '            break\n'
+                         '        if other():\n'
+                         '            s.key("x")\n'
+                         '        else:\n'
+                         '            s.display()\n', RULE_LOOP_WAIT),
+    # R5: a clock read behind a function nested in the row, and clock_gettime.
+    "wl_r5_nested.py": ('import time\n'
+                        'def f(s, done, end):\n'
+                        '    def expired():\n'
+                        '        return time.time() > end\n'
+                        '    while not expired() and not done():\n'
+                        '        s.text()\n', RULE_LOOP_WAIT),
+    "wl_r5_gettime.py": ('import time\n'
+                         'def f(end):\n'
+                         '    while time.clock_gettime(time.CLOCK_MONOTONIC) < end:\n'
+                         '        pass\n', RULE_LOOP_WAIT),
+    # Not WL: the look of timeout 0, the loop over needles, an act loop, the
+    # iterator of a for, a path that ends the turn, a loop over data, a CPU
+    # clock, a model driver's key, the shapes in a string, a for over lines.
+    "nowl_look.py": ('import os, select\n'
+                     'def f(fd):\n'
+                     '    while select.select([fd], [], [], 0)[0]:\n'
+                     '        os.read(fd, 100)\n', RULE_CLOCK),
+    "nowl_needles.py": ('from wpe_driver import wait_screen\n'
+                        'def f(s, needles):\n'
+                        '    for needle in needles:\n'
+                        '        assert wait_screen(s, needle)\n', None),
+    "nowl_act.py": ('def f(s):\n'
+                    '    for _ in range(30):\n'
+                    '        s.key("\\033[5~")\n'
+                    '        if "TOP" in s.display(drain=0)[0]:\n'
+                    '            break\n', None),
+    "nowl_iterator.py": ('def f(s, ok):\n'
+                         '    for row in s.display(drain=0.3):\n'
+                         '        if ok(row):\n'
+                         '            return row\n', None),
+    "nowl_last_act.py": ('def f(s):\n'
+                         '    for _ in range(5):\n'
+                         '        if "x" in s.display(drain=0):\n'
+                         '            s.key("y")\n'
+                         '            return True\n'
+                         '    return False\n', None),
+    "nowl_data.py": ('import subprocess\n'
+                     'def f(trees):\n'
+                     '    for tree in trees:\n'
+                     '        done = subprocess.run(["x", tree], timeout=5)\n'
+                     '        if done.returncode:\n'
+                     '            raise RuntimeError(tree)\n', None),
+    "nowl_keys.py": ('def f(s, keys, ok):\n'
+                     '    for k in keys:\n'
+                     '        s.key(k)\n'
+                     '        if ok():\n'
+                     '            return k\n', None),
+    "nowl_cpu.py": ('import time\n'
+                    'def f(budget):\n'
+                    '    end = time.process_time() + budget\n'
+                    '    while time.process_time() < end:\n'
+                    '        pass\n', None),
+    "nowl_model_act.py": ('def f(m, done):\n'
+                          '    for _ in range(10):\n'
+                          '        m.send(["\\033"])\n'
+                          '        if done(m):\n'
+                          '            break\n', None),
+    "nowl_string.py": ('PROGRAM = ("for _ in range(20):\\n"\n'
+                       '           "    s._drain(0.5)\\n"\n'
+                       '           "while not done():\\n"\n'
+                       '           "    s._read_for(0.2, 0)\\n")\n', None),
+    "nowl_lines.py": ('def f(fh):\n'
+                      '    for line in fh:\n'
+                      '        if "x" in line:\n'
+                      '            break\n', None),
+    "gui_owner.py": ('import time\n'
+                     'def f(s, end):\n'
+                     '    while time.time() < end:\n'
+                     '        s._drain(0.1)\n', None),
+}
+
+
+def _loop_tables_ok():
+    """True when TIME_PARAMS and MODEL_TYPING are what the drivers take: the
+    time parameters are the numeric-default parameters of WpeSession's public
+    methods and the time parameters of the owners' waits, and the typing
+    methods of the model drivers are the ones that write to the editor."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    ok = True
+    derived = {t for _p, times in OWNER_WAIT_TIMES.values() for t in times}
+    with open(os.path.join(here, os.path.basename(TYPING_DRIVER)),
+              encoding="utf-8") as fh:
+        for func in _class_methods(fh.read(), "WpeSession"):
+            args = func.args
+            positional = list(args.posonlyargs) + list(args.args)
+            defaults = [None] * (len(positional) - len(args.defaults)) \
+                + list(args.defaults)
+            derived.update(a.arg for a, d in zip(positional, defaults)
+                           if isinstance(d, ast.Constant)
+                           and isinstance(d.value, (int, float))
+                           and not isinstance(d.value, bool))
+    if tuple(sorted(derived)) != tuple(sorted(TIME_PARAMS)):
+        sys.stderr.write("check_test_waits: the drivers take the time parameters %s, "
+                         "TIME_PARAMS says %s\n" % (sorted(derived), list(TIME_PARAMS)))
+        ok = False
+    typing = set()
+    for rel, classname in MODEL_DRIVERS:
+        typing.update(_model_typing_methods(_driver_source(here, rel), classname))
+    if tuple(sorted(typing)) != tuple(sorted(MODEL_TYPING)):
+        sys.stderr.write("check_test_waits: the model drivers type with %s, "
+                         "MODEL_TYPING says %s\n" % (sorted(typing), list(MODEL_TYPING)))
+        ok = False
+    methods, _typers = _driver_tables()
+    for name in ("key", "burst", "display"):
+        if name not in methods:
+            sys.stderr.write("check_test_waits: the driver table has no %s\n" % name)
+            ok = False
+    return ok
+
+
+def _keeps_ok():
+    """True when a name of WL_KEEPS that holds no loop is named (rule WLK)
+    and a file that is not kept is not."""
+    ok = True
+    for rel in sorted(WL_KEEPS):
+        hit = offences("x = 1\n", rel)[RULE_LOOP_KEEP]
+        if not hit:
+            sys.stderr.write("check_test_waits: kept file %s with no loop is not "
+                             "named\n" % rel)
+            ok = False
+    if offences("x = 1\n", os.path.join("tests", "test_x.py"))[RULE_LOOP_KEEP]:
+        sys.stderr.write("check_test_waits: a file that is not kept was named stale\n")
+        ok = False
+    return ok
+
+
 def _parse_facts(source, rel, name):
     return _Facts(rel, ast.parse(source, filename=name))
 
@@ -2476,7 +3409,7 @@ def _extra_offences(tree, rel, found, durations, helpers=((), {})):
 
 
 def offences(source, rel, name="<source>", tree_helpers=None, box_index=None,
-             wait_index=None, needle_lines=None):
+             wait_index=None, needle_lines=None, loop_index=None):
     """{rule: [line, ...]} for the Python @source of the file @rel.
 
     @tree_helpers is helper_index's answer for the whole tree, @box_index
@@ -2501,7 +3434,13 @@ def offences(source, rel, name="<source>", tree_helpers=None, box_index=None,
     found = {rule: [] for rule in RULES}
     _extra_offences(tree, rel, found, _duration_names(), helpers)
     found[RULE_WAIT_VALUE].extend(_unread_waits(facts))
+    if loop_index is None:
+        loop_index = build_loop_index({rel: facts}, tree_helpers)
     if rel not in CLOCK_OWNERS:
+        lines, held = loop_offences(facts, loop_index)
+        found[RULE_LOOP_WAIT].extend(lines)
+        if rel in WL_KEEPS and held == 0:
+            found[RULE_LOOP_KEEP].append(1)
         found[RULE_WAIT_READS].extend(_sleeps_in_wait_loops(facts))
         found[RULE_WAIT_TURN].extend(_reads_in_wait_loops(facts))
         found[RULE_BOX_KEYS].extend(
@@ -2606,12 +3545,16 @@ def scan(root):
     stretched = stretched_index(files)
     here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
     needle_lines = box_lines(root if _read_text(root, FAMILY_SOURCE) else here)
+    loop_index = build_loop_index(files, tree_helpers)
     for rel, text in sorted(sources.items()):
         hits = offences(text, rel, rel, tree_helpers, box_index,
-                        (wait_helpers, stretched[rel]), needle_lines)
+                        (wait_helpers, stretched[rel]), needle_lines, loop_index)
         for rule, lines in hits.items():
             if lines:
                 found[(rel, rule)] = sorted(set(lines))
+    for rel in sorted(WL_KEEPS):
+        if rel not in sources:
+            found[(rel, RULE_LOOP_KEEP)] = [1]
     found.update(c_offences(root))
     return found
 
@@ -2625,7 +3568,8 @@ def report(found):
 # The rules a sweep moves the sites of; their sites that are left are counted
 # in the allow file and the count may only fall.
 SWEPT_RULES = (RULE_CLOCK, RULE_DURATION, RULE_END, RULE_PROGRAM,
-               RULE_WAIT_READS, RULE_BOX_KEYS, RULE_WAIT_TURN, RULE_WAIT_VALUE)
+               RULE_WAIT_READS, RULE_BOX_KEYS, RULE_WAIT_TURN, RULE_WAIT_VALUE,
+               RULE_LOOP_WAIT)
 
 
 def read_allow(root):
@@ -2692,6 +3636,8 @@ def _canaries():
                     for name, canary in NEEDLE_CANARIES.items()})
     planted.update({os.path.join("tests", name): (text, RULE_CLOCK)
                     for name, (text, _lines) in HELPER_CANARIES.items()})
+    planted.update({os.path.join("tests", name): canary
+                    for name, canary in WAIT_LOOP_CANARIES.items()})
     return planted
 
 
@@ -2797,7 +3743,10 @@ def selftest():
     ok = _returning_waits_ok() and ok
     ok = _needle_vocabulary_ok() and ok
     ok = _owner_family_canaries_ok() and ok
+    ok = _loop_tables_ok() and ok
+    ok = _keeps_ok() and ok
     planted = _canaries()
+    loop_rels = {os.path.join("tests", name) for name in WAIT_LOOP_CANARIES}
     needle_rels = {os.path.join("tests", name) for name in NEEDLE_CANARIES}
     helper_rels = {os.path.join("tests", name) for name in HELPER_CANARIES}
     value_rels = {os.path.join("tests", name) for name in WAIT_VALUE_CANARIES}
@@ -2817,6 +3766,11 @@ def selftest():
             # only NEEDLE_CANARIES say what WN names.
             if rel not in needle_rels:
                 hit.discard(RULE_WAIT_NEEDLE)
+            # Likewise the loop is the unit of WL: the other rules' canaries
+            # hold loops that WL names too; only WAIT_LOOP_CANARIES say what
+            # WL names and what it does not.
+            if rel not in loop_rels:
+                hit.discard(RULE_LOOP_WAIT)
             if rule is None and hit:
                 sys.stderr.write("check_test_waits: clean file %s was named: %s\n"
                                  % (rel, sorted(hit)))
@@ -2827,6 +3781,9 @@ def selftest():
             also = {RULE_CLOCK}
             if rel in helper_rels:
                 also.add(RULE_WAIT_READS)
+            # The loop canaries drain, read and sleep on purpose.
+            if rel in loop_rels:
+                also.update((RULE_WAIT_READS, RULE_WAIT_TURN))
             if rule is not None and (rule not in hit or hit - {rule} - also):
                 sys.stderr.write("check_test_waits: canary %s named %s, want %s\n"
                                  % (rel, sorted(hit), rule))
