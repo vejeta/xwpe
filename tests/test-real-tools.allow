@@ -32,6 +32,7 @@ tests/test_startplan_gdb_apart.py T1 1 runs gdb (a baseline tool) directly in th
 tests/wayland/test_clipboard.py T1 5 wl-copy and wl-paste of the compositor under test
 tests/wayland/test_clipboard_slow_peer.py T1 2 wl-paste of the compositor under test: one probe of the offered types, and the reader whose output nobody reads (the owner's tools read a child's output, which would end the stall)
 tests/x11/conftest.py T1 5 xmodmap, xwd and xprop of the display under test
+tests/harness/evidence_overlay_depth.py T1 1 bubblewrap started by a CI step outside pytest, where no row owner exists for run_tool
 tests/x11/test_clipboard.py T1 4 xclip of the display under test
 tests/x11/test_pcmap.py T1 1 xwininfo of the display under test
 tests/x11/test_screen_owner.py T1 1 ldd or otool of the editor binary, to see whether it links libvterm

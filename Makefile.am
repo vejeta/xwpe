@@ -2284,6 +2284,7 @@ EXTRA_DIST = \
   tests/inner_job_cut.py \
   tests/test_job_cut.py \
   tests/harness/job_cut.py \
+  tests/harness/evidence_overlay_depth.py \
   tests/harness/skew.py \
   tests/program_gate.py \
   tests/test-waits.allow \
