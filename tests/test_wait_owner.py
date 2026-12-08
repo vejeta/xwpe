@@ -8,7 +8,8 @@ import pytest
 
 import gui_owner
 import wpe_driver
-from test_wait_scale import clock  # noqa: F401  (the fixture the rows use)
+from test_wait_scale import (  # noqa: F401  (clock is the fixture the rows use)
+    TransientSession, at_scale, clock, use_clock)
 
 
 def test_a_seconds_duration_is_stretched_and_rounded_up(monkeypatch):
@@ -374,3 +375,143 @@ def test_a_wait_on_a_closed_terminal_looks_once_a_turn(
     assert wpe_driver.wait_trace(session, tmp_path / "t", "never",
                                  CLOSED_WAIT_S) is False
     assert len(looks) >= 2
+
+
+# ---- the finer grain, the sampling window and the quiet window -------------
+
+FINE_TURN_S = 0.1
+STATE_SHOWN_S = 0.2         # longer than one fine turn, shorter than a whole one
+WINDOW_S = 1.0
+QUIET_WINDOW_S = 0.3
+TURN_SLACK_S = 1e-9
+
+
+# @scenario SC-harness-trace-wait-T1
+def test_a_wait_with_a_finer_turn_sees_a_state_a_whole_turn_steps_over(
+        monkeypatch):
+    """A state shown for 0.2 s is missed by looks 0.4 s apart and seen by
+    looks 0.1 s apart.  Red when wait_until ignores turn_s."""
+    at_scale(monkeypatch, 1)
+    assert wpe_driver.TURN_S > STATE_SHOWN_S > FINE_TURN_S
+    session = use_clock(monkeypatch, TransientSession(STATE_SHOWN_S))
+
+    def shown():
+        return "\n".join(session.display(drain=0)) != ""
+
+    assert wpe_driver.wait_until(session, shown, 4, what="the brief state",
+                                 turn_s=FINE_TURN_S) is True
+    session = use_clock(monkeypatch, TransientSession(STATE_SHOWN_S))
+    assert wpe_driver.wait_until(session, shown, 4, what="the brief state") \
+        is False
+
+
+# @scenario SC-harness-trace-wait-T2
+def test_a_finer_turn_is_never_stretched_by_the_scale(monkeypatch, clock):
+    """The ceiling is stretched and the grain is not: at a scale of 3 a wait
+    of one second with a turn of 0.1 s ends within one fine turn of 3 s.
+    Red when the turn is stretched with the ceiling."""
+    at_scale(monkeypatch, 3)
+    assert wpe_driver.wait_until(clock, lambda: False, 1.0, what="never",
+                                 turn_s=FINE_TURN_S) is False
+    assert 3.0 <= clock.waited < 3.0 + FINE_TURN_S + TURN_SLACK_S, clock.waited
+
+
+# @scenario SC-harness-trace-wait-T3
+def test_a_turn_coarser_than_the_default_or_below_the_owners_poll_is_refused(
+        clock):
+    """A coarser look is a weaker assertion and a faster one spins the row;
+    both are refused before any read.  Red when the bounds are not checked."""
+    for turn in (wpe_driver.TURN_S * 2, gui_owner.DEFAULT_POLL_S / 2, 0):
+        with pytest.raises(ValueError, match="turn_s"):
+            assert wpe_driver.wait_until(clock, lambda: True, 1, turn_s=turn)
+        with pytest.raises(ValueError, match="turn_s"):
+            wpe_driver.watch_for(clock, 1, lambda: None, turn_s=turn)
+    assert clock.waited == 0
+
+
+# @scenario SC-harness-trace-wait-T4
+def test_a_ready_that_types_is_called_on_every_turn_until_it_is_done(
+        monkeypatch, clock):
+    """`ready` may act on what it finds (answer a box) and answer False until
+    the last chunk is in: the wait asks again every turn and ends at once
+    when it says True.  Red when the wait stops asking after the first."""
+    at_scale(monkeypatch, 1)
+    typed = []
+
+    def ready():
+        typed.append(clock.waited)
+        return len(typed) == 5
+
+    assert wpe_driver.wait_until(clock, ready, 10, what="five chunks typed",
+                                 turn_s=FINE_TURN_S) is True
+    assert len(typed) == 5
+
+
+# @scenario SC-harness-trace-wait-T5
+def test_a_watch_looks_every_turn_for_the_whole_window_scaled(
+        monkeypatch, clock):
+    """watch_for does not end when a look is satisfied: it samples for the
+    whole window (stretched by the scale), calls look once a turn and checks
+    the row's budget once a turn.  Red when it stops at the first look, when
+    the window is not stretched, or when the budget is not checked."""
+    at_scale(monkeypatch, 3)
+    looks, checks = [], []
+    monkeypatch.setattr(gui_owner.ROW_CLOCK, "check",
+                        lambda: checks.append(clock.waited))
+    result = wpe_driver.watch_for(clock, WINDOW_S, lambda: looks.append(1),
+                                  turn_s=FINE_TURN_S)
+    assert result is None
+    assert 3.0 <= clock.waited < 3.0 + FINE_TURN_S + TURN_SLACK_S, clock.waited
+    assert len(looks) == round(clock.waited / FINE_TURN_S), looks
+    assert len(checks) == len(looks)
+
+
+def _a_terminal_the_owner_reads(request, tmp_path, chunks):
+    """A stand-in on a pty that is read while a row waits; the row writes to
+    the slave end it returns, as the editor would."""
+    return _stand_in_on_a_terminal(request, tmp_path, chunks.append, True)
+
+
+# @scenario SC-harness-trace-wait-T6
+def test_a_quiet_window_reads_the_terminal_for_its_whole_scaled_length(
+        request, monkeypatch, tmp_path):
+    """read_for takes in what the editor writes during the window and lasts
+    the window times the scale.  Red when the window is a plain sleep."""
+    at_scale(monkeypatch, 2)
+    chunks = []
+    slave = _a_terminal_the_owner_reads(request, tmp_path, chunks)
+    os.write(slave, STAND_IN_WORDS)
+    started = gui_owner.time.monotonic()
+    gui_owner.read_for(QUIET_WINDOW_S, "the stand-in's words")
+    lasted = gui_owner.time.monotonic() - started
+    assert STAND_IN_WORDS in b"".join(chunks), chunks
+    assert lasted >= QUIET_WINDOW_S * 2 - TURN_SLACK_S, lasted
+
+
+# @scenario SC-harness-trace-wait-T7
+def test_a_quiet_window_is_cut_into_turns_and_checks_the_budget_between(
+        request, monkeypatch, tmp_path):
+    """One long turn cannot be cut by the row's clock until it ends, so the
+    window is passed in turns of at most TURN_READ_S, the budget checked
+    before each, and the turns add up to the scaled window.  Red when the
+    window is one turn."""
+    at_scale(monkeypatch, 3)
+    _a_terminal_the_owner_reads(request, tmp_path, [])
+    turns, checks = [], []
+    monkeypatch.setattr(gui_owner, "_pass_turn", turns.append)
+    monkeypatch.setattr(gui_owner.ROW_CLOCK, "check",
+                        lambda: checks.append(len(turns)))
+    gui_owner.read_for(WINDOW_S, "a long window")
+    assert max(turns) <= gui_owner.TURN_READ_S + TURN_SLACK_S, turns
+    assert sum(turns) == pytest.approx(3.0)
+    assert checks == list(range(len(turns))), checks
+
+
+# @scenario SC-harness-trace-wait-T8
+def test_a_quiet_window_is_refused_when_no_terminal_asked_to_be_read(
+        request, tmp_path):
+    """With no process read in waits the window would be a plain sleep that
+    reads nothing; the owner refuses it.  Red when the refusal is removed."""
+    _stand_in_on_a_terminal(request, tmp_path, lambda data: None, False)
+    with pytest.raises(gui_owner.OwnerRefused, match="read_in_waits"):
+        gui_owner.read_for(QUIET_WINDOW_S, "a window that reads nothing")

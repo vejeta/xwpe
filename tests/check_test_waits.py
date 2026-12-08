@@ -261,6 +261,8 @@ OWNER_WAIT_TIMES = {
     "wait_box_keys": (["session", "path", "line", "tmo"], {"tmo"}),
     "trace_order": (["path", "first", "then", "tmo"], {"tmo"}),
     "ended_within": (["tmo"], {"tmo"}),
+    "watch_for": (["session", "seconds", "look", "turn_s"], {"seconds"}),
+    "read_for": (["seconds", "what"], {"seconds"}),
 }
 OWNER_WAITS = tuple(OWNER_WAIT_TIMES)
 # A method of this name is the standard library's (Popen.wait(timeout=...),
@@ -2483,7 +2485,7 @@ NEEDLE_CANARIES = {
 # The loops that are kept (WL_KEEPS) are checked instead of counted: a loop
 # beyond the count, and an end that does not come as the reason says, are
 # sites; a name with no loop left is rule WLK.
-TIME_PARAMS = ("delay", "drain", "timeout", "tmo")
+TIME_PARAMS = ("delay", "drain", "seconds", "timeout", "tmo")
 # Waits the owners are given to carry the shapes the sweep moves onto.
 WATCH_WAITS = ("read_for", "watch_for")
 # Owner calls that compute a time and let none pass.
