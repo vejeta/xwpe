@@ -2638,33 +2638,6 @@ int e_buffer_swap_runs(BUFFER *b, int y, int n_first, int n_second, WpeBufferSte
 }
 
 /**
- * e_buffer_duplicate_lines - Put copies of @n lines, from line @from, in at
- * line @at.
- * @b: the buffer; @step: how it counts for Ctrl-U.
- *
- * What Duplicate Line does: the copies stand next to the originals and carry
- * no breakpoint.  @at is a line of the buffer or the line past its last.
- * Return: as e_buffer_splice.
- */
-int e_buffer_duplicate_lines(BUFFER *b, int from, int n, int at, WpeBufferStep step)
-{
- STRING *copies;
- int got, r;
-
- if (n <= 0 || from < 0 || from + n > b->mxlines || at < 0 || at > b->mxlines)
-  return(E_BUFFER_RANGE);
- copies = e_buffer_lines_copy(b, from, n, b, &got);
- if (copies == NULL)
-  return(E_BUFFER_NOMEM);
- r = e_buffer_splice(b, at, 0, copies, got, NULL, 0, step);
- if (r != E_BUFFER_OK)
-  e_buffer_lines_free(copies, got);
- else
-  free(copies);
- return(r);
-}
-
-/**
  * e_buffer_open_row - Give a character change a row at @y to write in.
  * @b: the buffer; @y: the row the change, or the record it replays, names.
  *

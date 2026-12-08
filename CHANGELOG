@@ -1622,7 +1622,7 @@ Changes
   Right, Cursor to Top and Bottom of Window, the six help-file commands,
   Window: Previous, and Block: Mark Word with the Borland keys and plain
   blocks.  Options: Keys: Modern and Keys: Borland, and Blocks: Selection,
-  Anchor and Wordstar, switch the key style and the block mode by name, as
+  Anchor and WordStar, switch the key style and the block mode by name, as
   the Editor options box does.  ":m3" goes to marker 3 (the Modern keys have
   no Ctrl-O prefix to do it).  The Modern bottom bar shows "^P Cmd" in the
   plain and the programming editor, and the status row after the first-run
@@ -1640,7 +1640,13 @@ Changes
   Ctrl-PgDn and Ctrl-PgUp bring the next and the previous window to the
   front (they went to the start and the end of the text; Ctrl-Home and
   Ctrl-End do that in the Modern style).  Each is one change for Ctrl-Z.  The
-  Borland keys are as they were: Alt-Up and Alt-Down still page.
+  Borland keys are as they were: Alt-Up and Alt-Down still page.  The
+  "^Q Quit" entry of the Modern programming bar is no longer cut at 80
+  columns.  A line command run from the palette with the block elsewhere
+  leaves a cursor that is not on those lines where it is, Shift-Tab keeps the
+  cursor on the same character and leaves a block marked on another line
+  marked, and a line such as "/* a */ int b; /* c */" is refused by Ctrl-/
+  instead of being broken.
 
 * Security fix: Build & fix no longer runs a command hidden in a file name.
   With no makefile, it checks the current C file with gcc, and a name such

@@ -999,9 +999,9 @@ static const OldEntry old_eblst_u[] = {
 	ROW("F3 Next", 46, 0, 2, F3), ROW("^P Cmd", 55, 0, 2, CtrlP), ROW("^Q Quit", 67, 0, 2, CtrlQ) };
 static const OldEntry modern_eblst_prog[] = {
 	ROW("F1 Help", 0, 0, 2, F1), ROW("^S Save", 9, 0, 2, CtrlS), ROW("^O Open", 18, 0, 2, CtrlO),
-	ROW("^W Close", 27, 0, 2, CtrlW), ROW("^F Find", 37, 0, 2, CtrlF),
-	ROW("F3 Next", 46, 0, 2, F3), ROW("Alt-M Make", 54, 0, 5, AltM),
-	ROW("^P Cmd", 65, 0, 2, CtrlP), ROW("^Q Quit", 72, 0, 2, CtrlQ) };
+	ROW("^W Close", 27, 0, 2, CtrlW), ROW("^F Find", 36, 0, 2, CtrlF),
+	ROW("F3 Next", 45, 0, 2, F3), ROW("Alt-M Make", 53, 0, 5, AltM),
+	ROW("^P Cmd", 64, 0, 2, CtrlP), ROW("^Q Quit", 71, 0, 2, CtrlQ) };
 static const OldEntry old_eblst_prog_o[] = {
 	ROW("F1 Help", 0, 0, 2, F1), ROW("F2 Save", 9, 0, 2, F2), ROW("F3 Files", 18, 0, 2, F3),
 	ROW("^W Close", 28, 0, 2, CtrlW), ROW("F4 Search", 37, 0, 2, F4),

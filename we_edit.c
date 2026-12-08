@@ -3317,6 +3317,9 @@ int e_delete_line_command(FENSTER *f)
  */
 int e_cursor_window_top(FENSTER *f)
 {
+ f = e_action_text_window(f, wpe_action_name(WPE_ACT_WINDOW_TOP));
+ if (f == NULL)
+  return(0);
  e_buffer_cursor_set(e_window_text(f), e_window_screen(f)->c.y, 0);
  e_schirm(f, 1);
  return(0);
@@ -3330,6 +3333,9 @@ int e_cursor_window_top(FENSTER *f)
  */
 int e_cursor_window_bottom(FENSTER *f)
 {
+ f = e_action_text_window(f, wpe_action_name(WPE_ACT_WINDOW_BOTTOM));
+ if (f == NULL)
+  return(0);
  e_cursor_screen_bottom_end(f);
  e_schirm(f, 1);
  return(0);

@@ -141,24 +141,53 @@ static void e_lines_place_note(FENSTER *f, ELinesPlace *p)
  p->cursor = b->b;
 }
 
+/* Where the rows of the text went when a line command changed it: the run
+   the command worked on went @run_rows rows, and the rows of a second range
+   (the neighbour that traded places, or the lines under a copy) went
+   @other_rows rows.  Every other row stayed. */
+typedef struct {
+ int first, last;
+ int run_rows;
+ int other_first, other_last;
+ int other_rows;
+} ELinesShift;
+
 /**
- * e_lines_place_restore - Put the cursor and the block back @rows rows from
- * where they were: on the lines that moved with them.
- * @f: the text window; @p: what e_lines_place_note saw; @rows: how far the
- * lines went (negative is up).
+ * e_lines_row_after - The row a row of the text stands on after a line
+ * command.
+ * @sh: what moved; @y: the row before.
  */
-static void e_lines_place_restore(FENSTER *f, const ELinesPlace *p, int rows)
+static int e_lines_row_after(const ELinesShift *sh, int y)
+{
+ if (y >= sh->first && y <= sh->last)
+  return(y + sh->run_rows);
+ if (y >= sh->other_first && y <= sh->other_last)
+  return(y + sh->other_rows);
+ return(y);
+}
+
+/**
+ * e_lines_place_restore - Put the cursor and the block back where the lines
+ * they were on went.
+ * @f: the text window; @p: what e_lines_place_note saw; @sh: what moved.
+ *
+ * The block is the lines the command worked on, so it goes with them.  The
+ * cursor goes with them only when it stands on them; a cursor on the line
+ * that traded places moves the other way, and one elsewhere stays on its
+ * line.
+ */
+static void e_lines_place_restore(FENSTER *f, const ELinesPlace *p, const ELinesShift *sh)
 {
  BUFFER *b = e_window_text(f);
  POINT begin = p->begin, end = p->end;
 
  if (p->had_block)
  {
-  begin.y += rows;
-  end.y += rows;
+  begin.y += sh->run_rows;
+  end.y += sh->run_rows;
   e_buffer_block_set(b, &begin, &end);
  }
- e_buffer_cursor_set(b, p->cursor.y + rows, p->cursor.x);
+ e_buffer_cursor_set(b, e_lines_row_after(sh, p->cursor.y), p->cursor.x);
 }
 
 /* ---- move and duplicate ---- */
@@ -184,15 +213,18 @@ static int e_lines_swap_runs(BUFFER *b, int y, int n_first, int n_second)
 
 /**
  * e_lines_swap - Let the lines trade places with their neighbour.
- * @f: the text window; @dir: -1 to go up, 1 to go down.
- * Return: the rows the lines moved (negative is up), 0 when nothing moved.
+ * @f: the text window; @dir: -1 to go up, 1 to go down; @sh: out, where the
+ * rows went.
+ * Return: 1 when the lines moved, 0 when nothing did.
  */
-static int e_lines_swap(FENSTER *f, int dir)
+static int e_lines_swap(FENSTER *f, int dir, ELinesShift *sh)
 {
  BUFFER *b = e_window_text(f);
  int first, last, prev, next_last, r;
 
  e_lines_rows(f, &first, &last);
+ sh->first = first;
+ sh->last = last;
  if (dir < 0)
  {
   if (first == 0)
@@ -202,7 +234,11 @@ static int e_lines_swap(FENSTER *f, int dir)
   }
   prev = e_lines_first_row(b, first - 1);
   r = e_lines_swap_runs(b, prev, first - prev, last - first + 1);
-  return(r == E_BUFFER_OK ? prev - first : 0);
+  sh->run_rows = prev - first;
+  sh->other_first = prev;
+  sh->other_last = first - 1;
+  sh->other_rows = last - first + 1;
+  return(r == E_BUFFER_OK);
  }
  if (last >= b->mxlines - 1)
  {
@@ -211,7 +247,11 @@ static int e_lines_swap(FENSTER *f, int dir)
  }
  next_last = e_lines_last_row(b, last + 1);
  r = e_lines_swap_runs(b, first, last - first + 1, next_last - last);
- return(r == E_BUFFER_OK ? next_last - last : 0);
+ sh->run_rows = next_last - last;
+ sh->other_first = last + 1;
+ sh->other_last = next_last;
+ sh->other_rows = -(last - first + 1);
+ return(r == E_BUFFER_OK);
 }
 
 /**
@@ -228,16 +268,15 @@ static int e_lines_swap(FENSTER *f, int dir)
 static int e_line_move(FENSTER *f, int dir, int action)
 {
  ELinesPlace at;
- int rows;
+ ELinesShift sh;
 
  f = e_edit_window(f, wpe_action_name(action));
  if (f == NULL)
   return(0);
  e_lines_place_note(f, &at);
- rows = e_lines_swap(f, dir);
- if (rows != 0)
+ if (e_lines_swap(f, dir, &sh))
  {
-  e_lines_place_restore(f, &at, rows);
+  e_lines_place_restore(f, &at, &sh);
   e_schirm(f, 1);
  }
  return(0);
@@ -263,11 +302,16 @@ int e_line_move_down(FENSTER *f)
  */
 static int e_lines_copy_in(BUFFER *b, int first, int n, int at)
 {
+ WpeBufferTxn t;
  int r, fault;
 
+ if (e_buffer_change_refused(b))
+  return(-1);
  fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_BLOCK_COPY);
  e_buffer_step_begin(b);
- r = e_buffer_duplicate_lines(b, first, n, at, E_BUFFER_STEP_NEW);
+ e_buffer_txn_begin(&t);
+ e_buffer_txn_copy_lines(&t, b, at, b, first, n, E_BUFFER_STEP_NEW);
+ r = e_buffer_txn_commit(&t);
  e_buffer_step_end(b);
  e_buffer_test_fault_leave(fault);
  if (r == E_BUFFER_NOMEM)
@@ -291,6 +335,7 @@ static int e_line_duplicate(FENSTER *f, int down, int action)
 {
  BUFFER *b;
  ELinesPlace at;
+ ELinesShift sh;
  int first, last, n, put;
 
  f = e_edit_window(f, wpe_action_name(action));
@@ -303,7 +348,13 @@ static int e_line_duplicate(FENSTER *f, int down, int action)
  put = e_lines_copy_in(b, first, n, down ? last + 1 : first);
  if (put < 0)
   return(0);
- e_lines_place_restore(f, &at, down ? put : 0);
+ sh.first = first;
+ sh.last = last;
+ sh.run_rows = down ? put : 0;
+ sh.other_first = last + 1;
+ sh.other_last = b->mxlines + put;
+ sh.other_rows = put;
+ e_lines_place_restore(f, &at, &sh);
  e_schirm(f, 1);
  return(0);
 }
@@ -323,6 +374,41 @@ int e_line_duplicate_up(FENSTER *f)
 /* ---- unindent ---- */
 
 /**
+ * e_unindent_cursor_keep - Leave the cursor on the character it was on.
+ * @b: the buffer; @at: the cursor before; @len: the length of its row before.
+ *
+ * What the user gets: after Shift-Tab the next typed character goes in front
+ * of the same character as before, however many blanks the line lost.
+ */
+static void e_unindent_cursor_keep(BUFFER *b, const ELinesPlace *at, int len)
+{
+ int x = at->cursor.x - (len - wpe_row_len(b, at->cursor.y));
+
+ if (x < 0)
+  x = 0;
+ e_buffer_cursor_set(b, at->cursor.y, x);
+}
+
+/**
+ * e_unindent_block_back - After the cursor's line was unindented through a
+ * block of its own, give the user's block back, or leave none.
+ * @b: the buffer; @at: the cursor and block before.
+ *
+ * What the user gets: a block marked on another line (Ctrl-K Y still deletes
+ * it) survives Shift-Tab; a selection inside the line itself is let go, as
+ * the line is what the key worked on.
+ */
+static void e_unindent_block_back(BUFFER *b, const ELinesPlace *at)
+{
+ int y = at->cursor.y;
+
+ if (!at->had_block || (at->begin.y <= y && at->end.y >= y))
+  e_buffer_block_between(b, E_BUFFER_POS_CURSOR, E_BUFFER_POS_CURSOR);
+ else
+  e_buffer_block_set(b, &at->begin, &at->end);
+}
+
+/**
  * e_unindent - Shift-Tab: take one step of indent off the selected lines, or
  * off the cursor's line when no line is selected.
  * @f: the window the key came from.
@@ -337,19 +423,28 @@ int e_unindent(FENSTER *f)
 {
  BUFFER *b;
  SCHIRM *s;
+ ELinesPlace at;
+ int len;
 
  f = e_edit_window(f, wpe_action_name(WPE_ACT_UNINDENT));
  if (f == NULL)
   return(0);
  b = e_window_text(f);
  s = e_window_screen(f);
+ e_lines_place_note(f, &at);
+ len = wpe_row_len(b, b->b.y);
  if (e_lines_block_marked(s) && s->mark_begin.y != s->mark_end.y)
-  return(e_blck_to_left(f));
- if (wpe_row_len(b, b->b.y) == 0)
+ {
+  e_blck_to_left(f);
+  e_unindent_cursor_keep(b, &at, len);
+  return(0);
+ }
+ if (len == 0)
   return(0);
  e_buffer_block_line(b);
  e_blck_to_left(f);
- e_buffer_block_between(b, E_BUFFER_POS_CURSOR, E_BUFFER_POS_CURSOR);
+ e_unindent_block_back(b, &at);
+ e_unindent_cursor_keep(b, &at, len);
  e_schirm(f, 1);
  return(0);
 }
@@ -470,6 +565,25 @@ static int e_comment_line_blank(BUFFER *b, int y)
 }
 
 /**
+ * e_comment_close_marks - How many times the pair's second mark stands in
+ * the line from row @ls to row @le.
+ *
+ * A line that is one comment wrapped has exactly one, at its end; a line
+ * such as a comment, code and a second comment has more and must not be
+ * taken for a wrapped comment.
+ */
+static int e_comment_close_marks(BUFFER *b, int ls, int le, const ECommentMarks *m)
+{
+ int y, x, n = 0;
+
+ for (y = ls; y <= le; y++)
+  for (x = 0; x < wpe_row_len(b, y); x++)
+   if (e_comment_row_has(b, y, x, m->close, m->close_n))
+    n++;
+ return(n);
+}
+
+/**
  * e_comment_line_commented - Does the line from row @ls to row @le start
  * with the marks (and, for a pair, end with the second)?
  */
@@ -484,7 +598,9 @@ static int e_comment_line_commented(BUFFER *b, int ls, int le, const ECommentMar
  e = e_comment_text_end(b, le);
  if (ls == le && e - m->close_n < x + m->open_n)
   return(0);
- return(e_comment_row_has(b, le, e - m->close_n, m->close, m->close_n));
+ if (!e_comment_row_has(b, le, e - m->close_n, m->close, m->close_n))
+  return(0);
+ return(e_comment_close_marks(b, ls, le, m) == 1);
 }
 
 /**
@@ -493,15 +609,9 @@ static int e_comment_line_commented(BUFFER *b, int ls, int le, const ECommentMar
  */
 static int e_comment_line_holds_close(BUFFER *b, int ls, int le, const ECommentMarks *m)
 {
- int y, x;
-
  if (m->close == NULL)
   return(0);
- for (y = ls; y <= le; y++)
-  for (x = 0; x < wpe_row_len(b, y); x++)
-   if (e_comment_row_has(b, y, x, m->close, m->close_n))
-    return(1);
- return(0);
+ return(e_comment_close_marks(b, ls, le, m) > 0);
 }
 
 /**

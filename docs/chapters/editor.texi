@@ -521,7 +521,7 @@ End of Line}, @samp{Delete Word Left}, @samp{Delete Word Right}, @samp{Cursor to
 Top of Window}, @samp{Cursor to Bottom of Window} and the six help-file
 commands, @samp{Window: Previous}, and the switches @samp{Options: Keys:
 Modern}, @samp{Keys: Borland}, @samp{Blocks: Selection}, @samp{Blocks: Anchor}
-and @samp{Blocks: Wordstar}, which do what the Keys and block boxes of
+and @samp{Blocks: WordStar}, which do what the Keys and block boxes of
 @samp{Options @result{} Editor} do.  The key the style gives each is beside
 its name.
 
@@ -579,7 +579,10 @@ these keys, @samp{Edit: Duplicate Line} and @samp{Duplicate Line Up} in the
 palette do the same.
 @item @kbd{Tab}, @kbd{Shift-Tab} @tab With lines selected, indent them or take one
 step (half of Tabstops) of indent off them.  @kbd{Shift-Tab} with no selection
-unindents the cursor's line.
+unindents the cursor's line and keeps the cursor on the same character; a block
+marked on another line stays marked.  The lines a line command works on are the
+block's lines when one is marked, so with the block elsewhere a palette command
+leaves a cursor that is not on those lines where it is.
 @item @kbd{Ctrl-PgDn}, @kbd{Ctrl-PgUp} @tab Bring the next window, or the window
 used just before this one, to the front.  (GNOME Terminal and xfce4-terminal
 keep these keys to switch their own tabs: use @kbd{F6} or @kbd{Alt-N}.)

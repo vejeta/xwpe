@@ -591,6 +591,17 @@ def test_the_modern_bar_names_the_key_of_the_palette_and_borland_does_not(tmp_pa
 
 
 # @scenario SC-palette-41
+def test_the_modern_bar_with_cmd_still_ends_with_the_whole_quit_entry(tmp_path):
+    """At 80 columns every entry fits: the drawn row ends with '^Q Quit', not
+    a cut '^Q Qui'.  A render check, not the column table."""
+    with WpeSession(str(tmp_path), "abc\n", filename="t.txt", cols=80,
+                    env_extra=MODERN) as w:
+        bar = w.display()[-1]
+        assert "^P Cmd" in bar, repr(bar)
+        assert bar.rstrip().endswith("^Q Quit"), repr(bar)
+
+
+# @scenario SC-palette-41
 def test_a_click_on_the_cmd_entry_opens_the_box(tmp_path):
     with _session(tmp_path, extra=MODERN) as w:
         rows = w.display()

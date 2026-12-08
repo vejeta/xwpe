@@ -893,8 +893,10 @@ static void palette_run_file(Palette *p)
  */
 static void palette_run_marker(Palette *p, int marker)
 {
- FENSTER *top = p->f->ed->f[p->f->ed->mxedt];
+ FENSTER *top = e_action_text_window(p->f, NULL);
 
+ if (top == NULL)
+  return;
  e_buffer_marker_goto(e_window_text(top), marker);
  e_cursor(top, 1);
 }
