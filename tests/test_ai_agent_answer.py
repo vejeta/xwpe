@@ -7,10 +7,9 @@ whole DONE reply is now rendered, so the user sees the answer even though this i
 not the chat.
 """
 import os
-import time
 import subprocess
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_trace
 
 REPLY = ("DONE answering your question directly\n"
          "Capability ALPHA: it can read files.\n"
@@ -37,11 +36,8 @@ def test_agent_done_shows_full_answer(tmp_path):
                     env_extra=env, filename="t.c") as s:
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("what can you do"); s.key("\r", delay=1.0)
-        end = time.time() + 12
-        while time.time() < end:
-            s._drain(0.5)
-            if "agent done" in (trace.read_text() if trace.exists() else ""):
-                break
+        assert wait_trace(s, trace, "agent done", 12), \
+            "the agent never finished:\n" + "\n".join(s.display())
         disp = "\n".join(s.display())
     # both answer lines that follow the DONE marker are visible, not just line one
     assert "Capability ALPHA" in disp and "Capability BETA" in disp, \

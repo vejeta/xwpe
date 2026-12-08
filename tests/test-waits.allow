@@ -58,19 +58,15 @@ tests/harness/job_cut.py WS=5
 # new rows' own, named here as a raise of this pass.
 tests/hold_rows.py WS=3
 tests/live_ai.py WS=2
-tests/test_ai_agent_answer.py WS=2
 tests/test_ai_agent_dial_contracts.py WD=1
-tests/test_ai_agent_gaps.py WD=2 WS=5
-tests/test_ai_agent_preview.py WS=2
+tests/test_ai_agent_gaps.py WD=2 WS=3
 tests/test_ai_agent_project_instructions.py WD=2
 tests/test_ai_agent_reply_modal.py WD=1
 tests/test_ai_agent_run_contracts.py WD=1 WS=2
-tests/test_ai_agent_run_visibility.py WD=1 WS=2
+tests/test_ai_agent_run_visibility.py WD=1
 tests/test_ai_agent_screen_oracle.py WS=14
-tests/test_ai_agent_tool_contracts.py WS=5
-tests/test_ai_agent_tool_safety.py WS=2
-tests/test_ai_agent_write.py WD=2 WS=2
-tests/test_ai_apply_patch.py WS=2
+tests/test_ai_agent_tool_contracts.py WS=3
+tests/test_ai_agent_write.py WD=2
 tests/test_ai_approval_in_view.py WD=1
 tests/test_ai_async.py WD=2
 tests/test_ai_cancel.py WD=1
@@ -310,21 +306,9 @@ tests/x11/test_user_screen.py WR=1
 tests/x11/test_window_kind.py WR=1
 # Rule WT, measured on the tree.  A loop of the row's own that reads by hand
 # (the private copies of _wait_trace, _seen_within and _wait_for) moves onto
-# the owner's waits; what is left is counted here.  tests/test_ai_changeset.py
-# stays: _read_until_reached reads with the session on purpose, so that the
-# bytes the review wrote are measured whatever the wait under test did.
+# the owner's waits; what is left is counted here.
 tests/live_ai.py WT=1
-tests/test_ai_agent_answer.py WT=1
-tests/test_ai_agent_gaps.py WT=1
-tests/test_ai_agent_preview.py WT=1
-tests/test_ai_agent_run_visibility.py WT=1
-tests/test_ai_agent_tool_contracts.py WT=1
-tests/test_ai_agent_tool_safety.py WT=1
-tests/test_ai_agent_write.py WT=2
-tests/test_ai_apply_patch.py WT=1
-tests/test_ai_changeset.py WT=1
 tests/test_ai_chat_investigate_live.py WT=1
-tests/test_ai_claude_workspace_header.py WT=1
 tests/test_ai_claudecli_live.py WT=2
 tests/test_ai_claudecli_stale_model.py WT=1
 tests/test_ai_claudecli_web.py WT=1
@@ -458,20 +442,11 @@ tests/x11/test_font_query.py WU=1
 # Rule WL, measured on the tree: 174 loops in 125 files.
 tests/frames_compare.py WL=1
 tests/live_ai.py WL=1
-tests/test_ai_agent_answer.py WL=1
-tests/test_ai_agent_gaps.py WL=2
-tests/test_ai_agent_preview.py WL=1
+tests/test_ai_agent_gaps.py WL=1
 tests/test_ai_agent_run_contracts.py WL=1
-tests/test_ai_agent_run_visibility.py WL=1
 tests/test_ai_agent_screen_oracle.py WL=7
-tests/test_ai_agent_tool_contracts.py WL=1
-tests/test_ai_agent_tool_safety.py WL=1
-tests/test_ai_agent_write.py WL=2
-tests/test_ai_apply_patch.py WL=1
-tests/test_ai_changeset.py WL=1
 tests/test_ai_chat_investigate_live.py WL=1
 tests/test_ai_chat_turn_contracts.py WL=1
-tests/test_ai_claude_workspace_header.py WL=1
 tests/test_ai_claudecli_live.py WL=2
 tests/test_ai_claudecli_stale_model.py WL=1
 tests/test_ai_claudecli_web.py WL=1

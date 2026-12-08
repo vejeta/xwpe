@@ -17,12 +17,11 @@ import json
 import os
 import subprocess
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
-                        wait_screen)
+                        wait_screen, wait_until)
 
 OUTSIDE_WORD = "outside the workspace"
 OUTSIDE_MARK = "!"
@@ -191,9 +190,10 @@ def test_agent_grep_pattern_with_a_space_is_one_pattern(tmp_path):
             s.key(ALT.AI, delay=0.6); s.key("g", delay=0.6)
             s.key("where is the phrase", delay=0.1)
             s.key("\r", delay=1.0)
-            end = time.time() + 15
-            while time.time() < end and len(captured) < 2:
-                s._drain(0.5)
+            assert wait_until(s, lambda: len(captured) >= 2, 15,
+                              what="2 requests at the server"), \
+                "the server saw %d of 2 requests:\n%s" % (
+                    len(captured), "\n".join(s.display()))
     finally:
         srv.shutdown()
     txt = _trace(tmp_path)

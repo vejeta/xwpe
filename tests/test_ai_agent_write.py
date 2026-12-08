@@ -12,12 +12,11 @@ is produced; mock backend so no model/network is involved.
 import functools
 import os
 import stat
-import time
 import subprocess
 import pytest
 import gui_owner
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, \
-    wait_box_keys, wait_deadline, wait_review_answerable, wait_screen, wait_trace
+    wait_box_keys, wait_review_answerable, wait_screen, wait_trace, wait_until
 from mode_premise import special_bits_settable, workdir_in_my_group
 from seen_premise import reports_birth_time
 from seen_reuse import fs_type, make_file_with_number, reached_or_say
@@ -345,10 +344,9 @@ def test_a_yes_to_a_linked_write_is_kept_until_the_name_count_changes(tmp_path, 
         assert _wait_screen(s, "This file has 2 names"), _trace_text(trace)
         s.key("y", delay=0.5)
         assert _wait_trace(s, trace, "agent write confirm x -> allow"), _trace_text(trace)
-        end = wait_deadline(WAIT_S)
-        while time.time() < end and x.read_text() != "two\n":
-            s._drain(0.4)
-        assert x.read_text() == "two\n", "the second write was not made:\n" + _trace_text(trace)
+        made = wait_until(s, lambda: x.read_text() == "two\n", WAIT_S,
+                          what="the second write on disk")
+        assert made and x.read_text() == "two\n", "the second write was not made:\n" + _trace_text(trace)
         assert _count(trace, "agent write linked x") == 1, \
             "a yes kept for this run asked again:\n" + _trace_text(trace)
         extra = tmp_path / "x3"
@@ -383,10 +381,9 @@ def test_a_yes_to_a_linked_write_is_not_for_another_file_with_its_number(tmp_pat
         _ask(s, "write x twice")
         assert _wait_screen(s, "This file has 2 names"), _trace_text(trace)
         s.key("y", delay=0.5)
-        end = wait_deadline(WAIT_S)
-        while time.time() < end and x.read_text() != "one\n":
-            s._drain(0.4)
-        assert x.read_text() == "one\n", "the first write was not made:\n" + _trace_text(trace)
+        made = wait_until(s, lambda: x.read_text() == "one\n", WAIT_S,
+                          what="the first write on disk")
+        assert made and x.read_text() == "one\n", "the first write was not made:\n" + _trace_text(trace)
         os.unlink(x)
         os.unlink(secret)
         fillers, reached = make_file_with_number(secret.parent, "secret", ino, text=PLANTED)
