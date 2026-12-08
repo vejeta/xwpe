@@ -19567,6 +19567,52 @@ static int host_dial_decides(FENSTER *f, enum host_tool_class cls, const char *n
 }
 
 /**
+ * host_write_place - The place a hosted write lands, spelled as the checkpoint's record spells it.
+ * @f: the window the pane belongs to; @name: the CLI's tool; @path: the path its request named;
+ * @buf/@sz: room for the place.
+ *
+ * A relative path means a place below the folder the engine runs in, and a link on the way leads
+ * to the place the write really reaches, the same place the editor's own write is copied under.
+ * One function for the copy before the answer and the note after the write, so a file reached
+ * through a linked workspace is copied and listed under one name.
+ * Return: the place (in @buf), or NULL when the request names none or it does not fit.
+ */
+static const char *host_write_place(FENSTER *f, const char *name, const char *path, char *buf, size_t sz)
+{
+ char abs[WPE_PATH_RESOLVED_MAX];
+ const char *target = ai_host_scope_path(name, path, abs, sizeof abs);
+ if (!target) return NULL;
+ wpe_ai_path_real(f, target, buf, sz);
+ if (buf[0]) return buf;
+ if (wpe_fmt_whole(buf, sz, "%s", target) != WPE_FMT_OK) return NULL;
+ return buf;
+}
+
+/**
+ * host_cover_allowed_write - Copy the file of a write the editor is about to allow, then give the answer.
+ * @f: the window the pane belongs to; @cls/@name/@path: the request; @ok: the answer the scope,
+ * the dial and the user gave.
+ *
+ * What the user gets: when the answer is yes to a write, the file's old text is kept by the
+ * checkpoint (in a git checkpoint too, for a file git does not track) before the answer goes
+ * back to the engine, so the review shows the diff and `r` restores it; one the copy cannot
+ * keep is said in the pane and listed as changed, no copy.  The answer itself is never changed
+ * here: a copy that fails does not turn a yes into a no, and nothing is granted that the dial
+ * would not grant.  The trace line comes after the copy.
+ * Return: @ok.
+ */
+static int host_cover_allowed_write(FENSTER *f, enum host_tool_class cls, const char *name,
+                                    const char *path, int ok)
+{
+ char place[WPE_PATH_RESOLVED_MAX];
+ if (ok && host_tool_judged_as_write(cls, path) &&
+     host_write_place(f, name, path, place, sizeof place))
+  wpe_ai_checkpoint_before_write(f, place, WPE_AI_WRITER_HOSTED);
+ wpe_ai_trace("host permission tool=%s allow=%d", name, ok);
+ return ok;
+}
+
+/**
  * host_ev_permission - The CLI asks to use a tool; the scope, the dial and the user decide.
  * @tool: the CLI's tool name; @arg: its short argument; @path: the file or
  * folder the request names, or NULL; @ud: the pane's window.
@@ -19605,13 +19651,29 @@ static int host_ev_permission(const char *tool, const char *arg, const char *pat
   ok = (scope == HOST_SCOPE_ALLOW);
  g_host_in_prompt = 0;
  if (!ok && !unshown) free(ai_agent_deny(f, name, shown));   /* the pane and trace lines; the model text is the CLI's own */
- wpe_ai_trace("host permission tool=%s allow=%d", name, ok);
- return ok;
+ return host_cover_allowed_write(f, cls, name, path, ok);
+}
+
+/**
+ * host_ev_written - The engine's edit came back done: tell the checkpoint a file was written.
+ * @path: the file the edit tool named; @ud: the pane's window.
+ *
+ * What the user gets: a file the engine edited that the checkpoint holds no copy of is said once
+ * in the pane and the review lists it as changed, no copy, where it used to be silent.  An edit
+ * the editor copied before it said yes needs nothing here.  Called once per edit as its result
+ * arrives, so a turn with any number of edits is told in full.
+ */
+static void host_ev_written(const char *path, void *ud)
+{
+ FENSTER *f = ud;
+ char place[WPE_PATH_RESOLVED_MAX];
+ if (!host_write_place(f, HOST_TOOL_WRITE, path, place, sizeof place)) return;
+ wpe_ai_checkpoint_wrote(f, place, WPE_AI_WRITER_HOSTED);
 }
 
 static const wpe_host_events g_host_ev = {
  host_ev_text, host_ev_tool, host_ev_file, host_ev_notice, host_ev_result,
- host_ev_permission
+ host_ev_permission, host_ev_written
 };
 
 /**

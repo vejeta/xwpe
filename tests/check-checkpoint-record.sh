@@ -63,9 +63,19 @@
 #     permission step), and wpe_ai_write_judged_file names it before its first
 #     wpe_write_save_text.  With the one place the write owner saves (check-write-owner.sh)
 #     no tool of the assistant can write a user's file around the door.
-#  k3 The told-after call.  wpe_ai_checkpoint_wrote( is named only by the hosted engine's
-#     event functions (host_ev_tool, host_ev_file).  That host_ev_tool names it is the
-#     hosted pass's half of the clause (k2, k4 and that half come with the hosted engine).
+#  k2 A yes to a hosted request.  host_ev_permission hands back 0 or what
+#     host_cover_allowed_write gives, so no yes leaves without the copy; that function names
+#     the door and hands back the answer it was given; the event table (wpe_host_events) has
+#     host_ev_permission as its permission member; host_answer_permission( is named once
+#     outside its own definition in we_ai_host.c.
+#  k3 The told-after call.  wpe_ai_checkpoint_wrote( is named only by host_ev_written, which
+#     must name it and is the event table's last member: the engine's edit, told when its
+#     result comes back, with no limit on how many a turn holds.
+#  k4 An engine told to write without asking.  In we_ai_host.c the only HOST_MODE_ define is
+#     HOST_MODE_ASK "manual", the word after "--permission-mode" is that define, and no flag
+#     skips the asks; in the we_ai files e_ai_cli_mode is only given WPE_AI_CLI_TEXTONLY.
+#     What no clause sees: the CLI's own settings (permissions.allow rules), its hooks, and a
+#     host command the user configured.  Those writes fall to the review (J1, J3).
 #  l  An image is not guarded by the mode.  A function that names ws_take_before_image,
 #     wpe_ckrec_then_image, wpe_ckrec_then_image_late, ws_rows_of_held_file or
 #     ws_restore_snapshot does not read ck_mode (an assignment is not a read), and
@@ -232,6 +242,7 @@ function walk_names(fn, text,   rest, tok, after) {
 function check_literals(fn, text,   t, rest, verb, parts, n, i) {
   t = text
   gsub(/"[ \t]*"/, "", t)                     # adjacent literals are one
+  if (base_name == "we_ai_host.c") check_host_literals(fn, t)
   if (scope_ab) {
     if (t ~ /(^|[^A-Za-z0-9_])rm[ \t]/ || t ~ /(^|[^A-Za-z0-9_])mv[ \t]/ ||
         t ~ /find[^"]*-delete/ || t ~ /(^|[^A-Za-z0-9_])xargs[ \t]/ ||
@@ -325,8 +336,10 @@ function check_door_calls(fn, t,   door, save) {
       fn != "wpe_ai_write_judged_file" && fn != "host_cover_allowed_write")
     hit("k1", fn, "names the door outside the write owner and the hosted cover")
   if (names_call(t, "wpe_ai_checkpoint_wrote") && fn != "wpe_ai_checkpoint_wrote" &&
-      fn != "host_ev_tool" && fn != "host_ev_file")
+      fn != "host_ev_written")
     hit("k3", fn, "names the told-after call outside the hosted events")
+  if (fn == "host_ev_written" && !names_call(t, "wpe_ai_checkpoint_wrote"))
+    hit("k3", fn, "host_ev_written does not name the told-after call")
 }
 # l and m: an image is never guarded by the mode, and the copy is decided by the record.
 function check_image_owners(fn, t,   u, ask, mode) {
@@ -347,8 +360,78 @@ function check_image_owners(fn, t,   u, ask, mode) {
   if (names_call(t, "wpe_ckrec_then_image_late") && fn != "ws_door_copy" && fn != "wpe_ckrec_then_image_late")
     hit("m", fn, "records a late copy outside the door copy")
 }
+# The return statements of the text T that do not match the regular expression OK_RE (in
+# bad_returns), and how many there are in all (in all_returns): k2 reads what a function hands back.
+function count_returns(t, ok_re,   rest, r) {
+  rest = t; bad_returns = 0; all_returns = 0
+  while (match(rest, /(^|[^A-Za-z0-9_])return([^A-Za-z0-9_][^;]*)?;/)) {
+    r = substr(rest, RSTART, RLENGTH)
+    rest = substr(rest, RSTART + RLENGTH)
+    sub(/^.*return/, "return", r)
+    all_returns++
+    if (r !~ ok_re) bad_returns++
+  }
+}
+# k2: a yes to a hosted request.  host_ev_permission hands back 0 or what host_cover_allowed_write
+# gives (so every yes passes the copy); host_cover_allowed_write names the door and hands back the
+# answer it was given; the event table has host_ev_permission as its permission member and
+# host_ev_written as its last (k3); the answer goes out from one place.
+function check_hosted_yes(fn, t,   table, items, n, rest) {
+  if (fn == "host_ev_permission") {
+    count_returns(t, "^return[ \t]+(0|host_cover_allowed_write[ \t]*\\()")
+    if (bad_returns > 0) hit("k2", fn, "returns an answer that did not pass through host_cover_allowed_write")
+    if (all_returns - bad_returns == 0 || t !~ /return[ \t]+host_cover_allowed_write[ \t]*\(/)
+      hit("k2", fn, "never returns through host_cover_allowed_write")
+  }
+  if (fn == "host_cover_allowed_write") {
+    count_returns(t, "^return[ \t]+ok[ \t]*;")
+    if (bad_returns > 0 || all_returns == 0) hit("k2", fn, "does not hand back the answer it was given (return ok)")
+    if (!names_call(t, "wpe_ai_checkpoint_before_write")) hit("k2", fn, "does not name the door")
+  }
+  if (match(t, /wpe_host_events[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*\{[^}]*\}/)) {
+    table = substr(t, RSTART, RLENGTH)
+    sub(/^[^{]*\{/, "", table); sub(/\}.*$/, "", table)
+    gsub(/[ \t]/, "", table)
+    n = split(table, items, ",")
+    if (n < 7 || items[6] != "host_ev_permission") hit("k2", fn, "the permission member of the event table is not host_ev_permission")
+    if (n < 7 || items[7] != "host_ev_written") hit("k3", fn, "the last member of the event table is not host_ev_written")
+  }
+  if (base_name == "we_ai_host.c" && fn != "host_answer_permission") {
+    rest = t
+    while (match(rest, /(^|[^A-Za-z0-9_])host_answer_permission[ \t]*\(/)) {
+      answer_calls++
+      rest = substr(rest, RSTART + RLENGTH)
+    }
+  }
+}
+# k4: an engine told to write without asking.  In we_ai_host.c the one permission mode is the
+# define HOST_MODE_ASK "manual", and the word after "--permission-mode" is that define; no flag
+# that skips the asks.  In every we_ai file e_ai_cli_mode is only ever given WPE_AI_CLI_TEXTONLY.
+# Not seen by any clause: the settings of the CLI itself (permissions.allow rules, its hooks) and a host
+# command the user configured, which runs the flags its author wrote: those writes are caught by
+# the review (J1, J3), not prevented.
+function check_host_literals(fn, t,   u) {
+  if (t ~ /dangerously-skip-permissions/) hit("k4", fn, "names a flag that lets the engine skip its permission asks")
+  if (fn == "#define") {
+    if (t ~ /(^|[^A-Za-z0-9_])HOST_MODE_[A-Z]+/ && t !~ /define[ \t]+HOST_MODE_ASK[ \t]+"manual"[ \t]*$/)
+      hit("k4", fn, "a HOST_MODE_ define that is not HOST_MODE_ASK holding manual")
+    return
+  }
+  u = t
+  gsub(/"--permission-mode"[ \t]*;[ \t]*argv[ \t]*\[[^]]*\][ \t]*=[ \t]*HOST_MODE_ASK[ \t]*;/, "", u)
+  if (u ~ /--permission-mode/) hit("k4", fn, "the word after --permission-mode is not HOST_MODE_ASK")
+}
+function check_cli_mode(fn, t,   rest, v) {
+  rest = t
+  while (match(rest, /(^|[^A-Za-z0-9_])e_ai_cli_mode[ \t]*=[^=]/)) {
+    v = substr(rest, RSTART + RLENGTH - 1)
+    rest = substr(rest, RSTART + RLENGTH)
+    if (v !~ /^[ \t]*WPE_AI_CLI_TEXTONLY([^A-Za-z0-9_]|$)/)
+      hit("k4", fn, "gives e_ai_cli_mode something but WPE_AI_CLI_TEXTONLY")
+  }
+}
 BEGIN {
-  blank_incom = 0; total = 0
+  blank_incom = 0; total = 0; answer_calls = 0
   fill_set(A_SET, a_names); fill_set(E_SET, e_names); fill_set(C_SET, c_names)
   fill_set(RC_SET, row_callers); fill_set(CC_SET, cmp_callers)
   fill_set(CMP_SET, "strcmp strncmp memcmp strcasecmp strncasecmp bcmp")
@@ -420,6 +503,8 @@ END {
     if (is_ai && !is_hdr) {
       check_door_calls(fn, ftext[fn])
       check_image_owners(fn, ftext[fn])
+      check_hosted_yes(fn, ftext[fn])
+      check_cli_mode(fn, ftext[fn])
     }
     if (is_ck && (fn == "ck_emit_present" || fn == "ck_emit_then_names")) {
       if (ftext[fn] ~ /(->|\.)[ \t]*(ignored|hidden)([^A-Za-z0-9_]|$)/)
@@ -428,6 +513,9 @@ END {
         hit("n", fn, "does not ask ck_is_quiet whether a name was written")
     }
   }
+  if (answer_calls > 1) hit("k2", "-", "the hosted answer goes out from more than one place (host_answer_permission)")
+  split(need_here, needh, " ")
+  for (k in needh) if (!(needh[k] in defined)) printf "BLIND|%s|%s is not defined: the clause is blind\n", base_name, needh[k]
   if (is_ck) {
     split(need_ck, needc, " ")
     for (k in needc) if (!(needc[k] in defined)) printf "BLIND|%s|%s is not defined: the clause is blind\n", base_name, needc[k]
@@ -455,6 +543,11 @@ scan_file() {
     *) is_ws=0; is_ck=0; ab=0 ;;
   esac
   is_hdr=0; is_ai=0
+  need_here=
+  case $file in
+    we_ai_ui.c) need_here="host_ev_permission host_cover_allowed_write host_ev_written" ;;
+    we_ai_host.c) need_here="host_argv host_answer_permission" ;;
+  esac
   case $file in *.h) is_hdr=1 ;; esac
   case $file in we_ai*) is_ai=1 ;; esac
   awk -v base_name="$file" -v is_ws=$is_ws -v is_ck=$is_ck -v scope_ab=$ab -v is_hdr=$is_hdr \
@@ -465,6 +558,7 @@ scan_file() {
       -v char_pp="$CHAR_PP_ALLOWED" -v words="$WORDS" -v ws_struct="$WS_STRUCT" \
       -v need_ws="ws_add_change ws_rows_of_verdict ws_rows_of_edit ws_changes_from_gitdiff ws_row_of_unread_git_edit wpe_ai_write_judged_file ws_revert_path ws_door_copy ws_checkpoint_snapshot" \
       -v need_ck="ck_emit_present ck_emit_then_names ck_is_quiet ck_is_own_name" \
+      -v need_here="$need_here" \
       "$BLANK_C$SCAN_AWK" "$path"
 }
 
@@ -821,9 +915,59 @@ EOF
 emit_other_clean() {
   cat <<'EOF'
 static int other_clean(void) { return 0; }
-static int host_cover_allowed_write(void) { wpe_ai_checkpoint_before_write(); return 1; }
-static void host_ev_tool(void) { wpe_ai_checkpoint_wrote(); }
 /*PLANT:other*/
+EOF
+}
+
+emit_ui_clean() {
+  cat <<'EOF'
+static void host_ev_text(void) { }
+static void host_ev_tool(void) { }
+static void host_ev_file(void)
+{
+ e_ai_cli_mode = WPE_AI_CLI_TEXTONLY;
+ if (e_ai_cli_mode == WPE_AI_CLI_AUTO) return;
+}
+static int host_cover_allowed_write(void)
+{
+ int ok = 1;
+ wpe_ai_checkpoint_before_write();   /*PLANT:cover_door*/
+ /*PLANT:cover_body*/
+ return ok;
+}
+static int host_ev_permission(void)
+{
+ int ok = 1;
+ /*PLANT:perm_body*/
+ if (ok < 0) return 0;
+ return host_cover_allowed_write(0, 0, 0, 0, ok);   /*PLANT:perm_return*/
+}
+static void host_ev_written(void)
+{
+ wpe_ai_checkpoint_wrote();   /*PLANT:written_call*/
+}
+static const wpe_host_events g_host_ev = {
+ host_ev_text, host_ev_tool, host_ev_file, host_ev_notice, host_ev_result,
+ host_ev_permission, host_ev_written   /*PLANT:events*/
+};
+EOF
+}
+
+emit_host_clean() {
+  cat <<'EOF'
+#define HOST_MODE_ASK   "manual"   /*PLANT:mode_define*/
+/*PLANT:host_define*/
+static void host_answer_permission(void) { }
+static void host_argv(void)
+{
+ argv[a++] = "--permission-mode";
+ argv[a++] = HOST_MODE_ASK;   /*PLANT:mode_value*/
+ /*PLANT:host_body*/
+}
+static void host_handle_line(void)
+{
+ host_answer_permission();   /*PLANT:answer*/
+}
 EOF
 }
 
@@ -1022,6 +1166,8 @@ selftest() {
   mkdir -p "$WORK/fx"
   emit_ws_clean > "$WORK/fx/we_ai_ws.c"
   emit_other_clean > "$WORK/fx/we_ai_other.c"
+  emit_ui_clean > "$WORK/fx/we_ai_ui.c"
+  emit_host_clean > "$WORK/fx/we_ai_host.c"
   emit_product_clean > "$WORK/fx/we_write.c"
   emit_ck_clean > "$WORK/fx/we_ai_ckrec.c"
   emit_hdr_clean > "$WORK/fx/we_ai_ckrec.h"
@@ -1174,8 +1320,26 @@ selftest() {
   canary k1-save-first before_door ' wpe_write_save_text();' "saves before it names wpe_ai_checkpoint_before_write"
   canary k1-other-caller body ' wpe_ai_checkpoint_before_write();' "names the door outside"
   canary k1-other-caller-split body ' wpe_ai_checkpoint_before_write\n  (f, real, 0);' "names the door outside"
-  # k3: the told-after call has only the hosted places.
+  # k2: a yes to a hosted request passes the copy, and the answer goes out from one place.
+  canary k2-return-ok perm_body ' return ok;' "did not pass through host_cover_allowed_write"
+  canary k2-return-one perm_return ' return 1;' "did not pass through host_cover_allowed_write"
+  canary k2-return-split perm_body ' if (ok) return\n  ok;' "did not pass through host_cover_allowed_write"
+  canary k2-cover-changes-answer cover_body ' return 1;' "does not hand back the answer"
+  canary k2-cover-no-door cover_door '' "does not name the door"
+  canary k2-table-permission events ' host_ev_other, host_ev_written' "permission member of the event table is not host_ev_permission"
+  canary k2-answer-twice answer ' host_answer_permission();\n host_answer_permission();' "more than one place"
+  # k3: the told-after call has only the hosted place.
   canary k3-other-caller body ' wpe_ai_checkpoint_wrote();' "names the told-after call outside"
+  canary k3-written-drops written_call '' "does not name the told-after call"
+  canary k3-table-last events ' host_ev_permission, host_ev_other' "last member of the event table is not host_ev_written"
+  # k4: no engine is told to write without asking.
+  canary k4-define-edits host_define '#define HOST_MODE_EDITS "acceptEdits"' "HOST_MODE_ define"
+  canary k4-define-changed mode_define '#define HOST_MODE_ASK   "auto"' "HOST_MODE_ define"
+  canary k4-mode-literal mode_value ' argv[a++] = "acceptEdits";' "not HOST_MODE_ASK"
+  canary k4-mode-other-define mode_value ' argv[a++] = HOST_MODE_OTHER;' "not HOST_MODE_ASK"
+  canary k4-skip-flag host_body ' argv[a++] = "--dangerously-skip-permissions";' "skip its permission asks"
+  canary k4-cli-mode body ' e_ai_cli_mode = WPE_AI_CLI_EDITS;' "WPE_AI_CLI_TEXTONLY"
+  canary k4-cli-mode-compact body ' e_ai_cli_mode=WPE_AI_CLI_AUTO;' "WPE_AI_CLI_TEXTONLY"
   # l: no image function reads the mode (an assignment is not a read), and the revert asks the record first.
   canary l-restore-reads-mode body ' ws_restore_snapshot(); if (ck_mode == 1) return;' "reads ck_mode in a function"
   canary l-bang-reads-mode body ' ws_rows_of_held_file(); if (!ck_mode) return;' "reads ck_mode in a function"
@@ -1338,5 +1502,5 @@ if [ -n "$SKIPPED" ]; then
   echo "check-checkpoint-record: SKIP,$SKIPPED the source halves and their canaries passed"
   exit $SKIP
 fi
-echo "check-checkpoint-record: ok (a, b, c, d, e, f, g, h, i, k1, k3, l, m, n, o; $canaries_run canaries)"
+echo "check-checkpoint-record: ok (a, b, c, d, e, f, g, h, i, k1, k2, k3, k4, l, m, n, o; $canaries_run canaries)"
 exit 0

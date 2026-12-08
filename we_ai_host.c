@@ -29,6 +29,12 @@
 #include <json-c/json.h>
 
 #define HOST_MAX_EDITS 32
+/* The edit tools the engine may have running at once whose result has not come
+   back, and the longest tool_use id kept for them.  An edit past the first
+   HOST_MAX_ANNOUNCED is told to the editor at once instead of waiting for its
+   result, so no edit is ever left out. */
+#define HOST_MAX_ANNOUNCED 16
+#define HOST_TOOL_ID_MAX   96
 /* Room for the hosted CLI's argument vector.  The longest build today is 37
    words (the fixed flags, a model and a resume id, the web deny list, and
    --add-dir with WPE_HOST_ADD_DIR_MAX folders), and the NULL; the isolation
@@ -39,13 +45,13 @@
 _Static_assert(HOST_ARGV_MAX > HOST_ARGV_WORDS_LONGEST + HOST_ARGV_ISOLATION_WORDS,
                "the hosted CLI's argument vector must hold the longest build, the isolation flags and the NULL");
 
-/* The CLI's permission modes, by dial.  The auto dial runs the CLI in the
-   same mode as edits: its prompts are routed to the editor, and the editor
-   answers the ones inside the workspace at once.  It does not ask the CLI to
-   bypass its checks, because a bypass is the one setting the editor cannot
-   hold to the workspace. */
+/* The CLI's permission mode, at every dial.  The CLI asks about every gated
+   tool and its prompts are routed to the editor, which answers by its own dial
+   (auto and edits pass a write inside the workspace at once, ask asks the
+   user).  A mode that lets the CLI edit without asking would let a file be
+   written before the editor could copy it, and a bypass is the one setting the
+   editor cannot hold to the workspace, so there is only this one. */
 #define HOST_MODE_ASK   "manual"
-#define HOST_MODE_EDITS "acceptEdits"
 /* How the hosted engine is named in the owner's and the writer's lines, and
    what ends it when it stops reading. */
 #define HOST_WHAT      "the agent"
@@ -67,6 +73,10 @@ struct wpe_host {
     turn boundary, once the writes are surely on disk. */
  char            edited[HOST_MAX_EDITS][WPE_PATH_SIZE];
  int             nedited;
+ /* Edit tools announced and not yet answered: the tool_use id and the file,
+    until the CLI's tool_result for that id says how it ended. */
+ struct { char id[HOST_TOOL_ID_MAX]; char path[WPE_PATH_SIZE]; } announced[HOST_MAX_ANNOUNCED];
+ int             nannounced;
  int             text_seen;             /* assistant text streamed this turn */
  int             adapter;               /* WPE_AI_HOST_ADAPTER_* : how to read stdout */
  int             interrupts;            /* interrupt requests sent, for fresh ids */
@@ -127,6 +137,69 @@ static int host_is_edit_tool(const char *tool)
         !strcmp(tool, "MultiEdit") || !strcmp(tool, "NotebookEdit");
 }
 
+/**
+ * host_announce_edit - Hold an edit tool until its result says the file was written.
+ * @h: the session; @id: the tool_use id; @path: the file the tool names.
+ * @ev/@ud: where to tell the editor when the edit cannot be held.
+ *
+ * The editor learns of a write when it has happened, not when the engine says it will
+ * happen: the engine may ask first (the editor then copies the file) or may not.  An edit
+ * with no id, or past HOST_MAX_ANNOUNCED running at once, is told at once, so none is lost.
+ */
+static void host_announce_edit(wpe_host *h, const char *id, const char *path,
+                               const wpe_host_events *ev, void *ud)
+{
+ int n = h->nannounced;
+ if (!path || !path[0]) return;
+ if (!id || !id[0] || n >= HOST_MAX_ANNOUNCED ||
+     WPE_FMT_WHOLE(h->announced[n].id, "%s", id) != WPE_FMT_OK ||
+     wpe_path_copy(h->announced[n].path, sizeof h->announced[n].path, path)) {
+  if (ev->on_file_written) ev->on_file_written(path, ud);
+  return;
+ }
+ h->nannounced++;
+}
+
+/**
+ * host_resolve_edit - An edit tool's result came back: tell the editor if the file was written.
+ * @h: the session; @id: the tool_use id the result answers; @is_error: the result's error flag.
+ * @ev/@ud: the editor's callbacks.
+ *
+ * An edit the user denied, or one that failed, comes back as an error and writes nothing, so
+ * the editor is not told of it and no file is listed as changed that was not.
+ */
+static void host_resolve_edit(wpe_host *h, const char *id, int is_error,
+                              const wpe_host_events *ev, void *ud)
+{
+ int i;
+ for (i = 0; id && i < h->nannounced; i++) {
+  if (strcmp(h->announced[i].id, id)) continue;
+  if (!is_error && ev->on_file_written) ev->on_file_written(h->announced[i].path, ud);
+  h->announced[i] = h->announced[--h->nannounced];
+  return;
+ }
+}
+
+/** host_handle_user - Read the tool results a user message carries; each one answers a tool the engine ran. */
+static void host_handle_user(wpe_host *h, struct json_object *msg,
+                             const wpe_host_events *ev, void *ud)
+{
+ struct json_object *content;
+ int i, n;
+ if (!msg || !json_object_object_get_ex(msg, "content", &content)) return;
+ if (!json_object_is_type(content, json_type_array)) return;
+ n = json_object_array_length(content);
+ for (i = 0; i < n; i++) {
+  struct json_object *blk = json_object_array_get_idx(content, i), *t, *id, *err;
+  if (!blk || !json_object_object_get_ex(blk, "type", &t)) continue;
+  if (strcmp(json_object_get_string(t), "tool_result")) continue;
+  if (!json_object_object_get_ex(blk, "tool_use_id", &id)) continue;
+  host_resolve_edit(h, json_object_get_string(id),
+                    json_object_object_get_ex(blk, "is_error", &err) && json_object_get_boolean(err),
+                    ev, ud);
+ }
+}
+
 /* ------------------------------------------------------------------ spawn */
 
 /**
@@ -179,11 +252,14 @@ static void host_argv(char **argv, const char *hostcmd, const char *model,
      until we answer on stdin).  The editor judges each request by the one
      workspace scope (a path beyond it asks, whatever the dial), so no dial
      asks the CLI to skip its own checks.
-       Auto  : the CLI's edit mode; the editor allows work inside the scope at once.
-       Edits : the same mode; the editor asks before commands and other gated tools.
-       Ask   : the CLI asks about every gated tool; the editor asks the user. */
+       Auto  : the CLI asks about every gated tool; the editor allows work inside the scope at once.
+       Edits : the same; the editor asks before commands and other gated tools.
+       Ask   : the same; the editor asks the user about every gated tool.
+     The editor copies a file before it answers yes to a write, so the CLI
+     must ask about every write at every dial. */
+  (void)policy;
   argv[a++] = "--permission-mode";
-  argv[a++] = (policy == WPE_AI_POLICY_ASK) ? HOST_MODE_ASK : HOST_MODE_EDITS;
+  argv[a++] = HOST_MODE_ASK;
   argv[a++] = "--permission-prompts"; argv[a++] = "host";
   argv[a++] = "--permission-prompt-tool"; argv[a++] = "stdio";
   /* The folders the user already allowed the assistant to read, so the CLI
@@ -467,6 +543,24 @@ static void host_answer_permission(wpe_host *h, const char *request_id,
 
 /* ------------------------------------------------------------------ parse */
 
+/**
+ * host_handle_tool_use - One tool the assistant is about to run: show it, and hold an edit until it is done.
+ * @h: the session; @blk: the tool_use block; @ev/@ud: the editor's callbacks.
+ */
+static void host_handle_tool_use(wpe_host *h, struct json_object *blk,
+                                 const wpe_host_events *ev, void *ud)
+{
+ struct json_object *nm, *in = NULL, *id;
+ const char *tool = "tool";
+ if (json_object_object_get_ex(blk, "name", &nm)) tool = json_object_get_string(nm);
+ json_object_object_get_ex(blk, "input", &in);
+ if (ev->on_tool) ev->on_tool(tool, host_tool_arg(tool, in), ud);
+ if (!host_is_edit_tool(tool)) return;
+ host_note_edit(h, host_tool_path(in));
+ host_announce_edit(h, json_object_object_get_ex(blk, "id", &id) ? json_object_get_string(id) : NULL,
+                    host_tool_path(in), ev, ud);
+}
+
 /* Dispatch one assistant message's content blocks. */
 static void host_handle_assistant(wpe_host *h, struct json_object *msg,
                                   const wpe_host_events *ev, void *ud)
@@ -492,12 +586,7 @@ static void host_handle_assistant(wpe_host *h, struct json_object *msg,
     if (ev->on_text) ev->on_text(json_object_get_string(x), ud);
    }
   } else if (!strcmp(bt, "tool_use")) {
-   struct json_object *nm, *in = NULL;
-   const char *tool = "tool";
-   if (json_object_object_get_ex(blk, "name", &nm)) tool = json_object_get_string(nm);
-   json_object_object_get_ex(blk, "input", &in);
-   if (ev->on_tool) ev->on_tool(tool, host_tool_arg(tool, in), ud);
-   if (host_is_edit_tool(tool)) host_note_edit(h, host_tool_path(in));
+   host_handle_tool_use(h, blk, ev, ud);
   }
  }
 }
@@ -533,6 +622,9 @@ static void host_handle_line(wpe_host *h, const char *line,
  if (!strcmp(type, "assistant")) {
   struct json_object *m;
   if (json_object_object_get_ex(o, "message", &m)) host_handle_assistant(h, m, ev, ud);
+ } else if (!strcmp(type, "user")) {
+  struct json_object *m;
+  if (json_object_object_get_ex(o, "message", &m)) host_handle_user(h, m, ev, ud);
  } else if (!strcmp(type, "system")) {
   /* system events are status/init/thinking-token counters -- Opus 5 emits many
      during a thinking phase.  Do NOT print one pane line each (it spammed the
@@ -553,6 +645,7 @@ static void host_handle_line(wpe_host *h, const char *line,
   { int i; for (i = 0; i < h->nedited; i++)                 /* writes are on disk now */
      if (ev->on_file_edit) ev->on_file_edit(h->edited[i], ud); }
   h->nedited = 0;
+  h->nannounced = 0;                    /* a result that never came writes nothing the editor can name */
   /* Normally the answer streamed via on_text; only if the turn produced NO text
      (e.g. a pure result) do we surface the result string as the answer, so the
      answer neither doubles nor goes missing. */
@@ -577,8 +670,9 @@ static void host_handle_line(wpe_host *h, const char *line,
    host_answer_permission(h, reqid, allow, inp);
   }
  }
- /* "user" (tool_result echoes) and "stream_event" (partials) are ignored in
-    this phase; full assistant messages carry the text and tool calls. */
+ /* "stream_event" (partials) is ignored; full assistant messages carry the
+    text and tool calls, and "user" messages carry the tool results that tell
+    the editor an edit was written. */
  json_object_put(o);
 }
 

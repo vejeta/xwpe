@@ -37,6 +37,11 @@ typedef struct {
     `path` is the file or folder the tool is about (its file_path, path or
     notebook_path), NULL when the tool names none. */
  int  (*on_permission)(const char *tool, const char *arg, const char *path, void *ud);
+ /* An edit tool's result came back without an error: the file is on disk now.
+    Called once per edit as its result arrives, whether or not the CLI asked
+    first, so the editor learns of every edit with no limit on how many a turn
+    holds.  An edit the user denied reports an error and is not announced. */
+ void (*on_file_written)(const char *path, void *ud);
 } wpe_host_events;
 
 /* Spawn the agent CLI.  `model` and `resume` may be NULL or "".  `policy` is a
