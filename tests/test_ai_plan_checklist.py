@@ -21,13 +21,12 @@ import glob
 import os
 import re
 import subprocess
-import time
 
 import pytest
 from host_tools import needs
 from wpe_driver import (ALT, WAIT_SCALE, WPE_BIN, WpeSession, pane_rows,
-                        pane_text_with_history, title_row, wait_deadline,
-                        wait_box_keys, wait_screen, wait_trace)
+                        pane_text_with_history, title_row,
+                        wait_box_keys, wait_screen, wait_trace, wait_until)
 from gui_owner import REVIEW_SETTLED
 from test_ai_changeset import _messages_rows, _trace_text
 
@@ -434,22 +433,31 @@ def test_a_second_plan_replaces_the_checklist(tmp_path):
 KEY_F9 = "\033[20~"                 # Make (compile + link): opens Messages
 
 
+# Reads in a row that must show the same rows (about 0.4 s apart each).
+SETTLED_READS = 3
+
+
 def _settled_messages(s, tmo=20):
-    """The Messages rows once two reads a second apart agree.
+    """The Messages rows once SETTLED_READS reads in a row agree.
 
     A compile writes its rows as each step ends, so a single read can land
     between the link's command row and its answer; the window is read until it
     stops changing, within `tmo` seconds scaled like every other wait.
     """
-    end = wait_deadline(tmo)
-    last = None
-    while time.time() < end:
-        s._drain(1.0)
+    seen = {"rows": None, "agreed": 0}
+
+    def rows_settled():
         rows = _messages_rows(_screen(s))
-        if rows and rows == last:
-            return rows
-        last = rows
-    return last or []
+        if rows and rows == seen["rows"]:
+            seen["agreed"] += 1
+        else:
+            seen["agreed"] = 1
+        seen["rows"] = rows
+        return seen["agreed"] >= SETTLED_READS
+
+    assert wait_until(s, rows_settled, tmo, what="the Messages rows to stop changing"), \
+        "the Messages rows never stopped changing:\n" + "\n".join(seen["rows"] or [])
+    return seen["rows"] or []
 
 
 # @scenario SC-ai-agent-69

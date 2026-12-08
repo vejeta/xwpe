@@ -14,7 +14,6 @@ available to mint the certificate.
 """
 import os
 import ssl
-import time
 import socket
 import subprocess
 import threading
@@ -22,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen
 
 MARKER = "TLS_MARKER_OK"
 SSE_BODY = (
@@ -84,7 +83,12 @@ def _serve(cert, key):
     return httpd, httpd.socket.getsockname()[1]
 
 
-def _run(tmp_path, port, trust_cert):
+# Seconds the reply gets, on an idle machine, to render (or, for the
+# untrusted certificate, to stay away).
+REPLY_WAIT_S = 12
+
+
+def _run(tmp_path, port, trust_cert, expect_reply):
     trace = tmp_path / "ai.trace"
     env = {
         "XWPE_AI_ENABLE": "1",
@@ -99,11 +103,11 @@ def _run(tmp_path, port, trust_cert):
                     env_extra=env) as s:
         s.key(ALT.AI); s.key("a", delay=0.6)
         s.key("hello"); s.key("\r", delay=1.0)
-        end = time.time() + 12
-        while time.time() < end:
-            s._drain(0.6)
-            if MARKER in "\n".join(s.display()):
-                break
+        reply_shown = wait_screen(s, MARKER, REPLY_WAIT_S)
+        assert reply_shown == expect_reply, \
+            "the reply was %s but the row expects it %s:\n%s" % (
+                "shown" if reply_shown else "not shown",
+                "shown" if expect_reply else "withheld", "\n".join(s.display()))
         return "\n".join(s.display())
 
 
@@ -112,7 +116,7 @@ def test_openai_over_tls_trusted_cert_streams(tmp_path):
     cert, key = _make_cert(str(tmp_path))
     httpd, port = _serve(cert, key)
     try:
-        disp = _run(tmp_path, port, trust_cert=cert)
+        disp = _run(tmp_path, port, trust_cert=cert, expect_reply=True)
     finally:
         httpd.shutdown()
     assert MARKER in disp, \
@@ -126,7 +130,7 @@ def test_openai_over_tls_untrusted_cert_rejected(tmp_path):
     cert, key = _make_cert(str(tmp_path))
     httpd, port = _serve(cert, key)
     try:
-        disp = _run(tmp_path, port, trust_cert=None)
+        disp = _run(tmp_path, port, trust_cert=None, expect_reply=False)
     finally:
         httpd.shutdown()
     assert MARKER not in disp, \

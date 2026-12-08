@@ -19,7 +19,7 @@ arrive on the pty and the first assertion fails.
 import os
 import subprocess
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
 
 ESC = "\033"
 SEED = "int a = 1;\nint b = 2;\nint c = 3;\n"
@@ -34,8 +34,8 @@ TTY_COMMAND = "cat %s > /dev/tty" % PAYLOAD
 # editor is not merely running, it still accepts keys and edits the document.
 TYPED_AFTER = "STILLTAKESKEYS"
 
-AGENT_SETTLE_POLLS = 20
-AGENT_POLL_SECONDS = 0.5
+# Seconds, on an idle machine, the agent run has to end.
+AGENT_SETTLE_S = 10
 
 
 def _ai_build():
@@ -62,13 +62,15 @@ def _agent_env(trace):
 
 
 def _wait_for_agent(session, trace):
-    """Drain the pty until the trace says the agent run ended."""
-    for _ in range(AGENT_SETTLE_POLLS):
-        session._drain(AGENT_POLL_SECONDS)
+    """Read the pty until the trace says the agent run ended; the trace's text."""
+    def run_ended():
         txt = trace.read_text() if trace.exists() else ""
-        if "agent done" in txt or "agent error" in txt:
-            return txt
-    return trace.read_text() if trace.exists() else ""
+        return "agent done" in txt or "agent error" in txt
+
+    assert wait_until(session, run_ended, AGENT_SETTLE_S,
+                      what="the agent run to end"), \
+        "the agent run never ended:\n" + (trace.read_text() if trace.exists() else "")
+    return trace.read_text()
 
 
 # @scenario SC-agent-tty-01

@@ -16,7 +16,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
 
 
 def _ai_build():
@@ -73,10 +73,9 @@ def test_agent_web_fetch_hits_server(tmp_path):
             s.key(ALT.AI, delay=0.5); s.key("g", delay=0.7)   # Agent -> prompt popup
             s.key("read the page", delay=0.4)
             s.key("\033s", delay=2.0)                          # Alt-S = Send -> agent runs
-            waited = 0.0
-            while waited < 20 and not hits:
-                s._drain(1.0)
-                waited += 1.0
+            assert wait_until(s, lambda: bool(hits), 20,
+                              what="the server to see the GET"), \
+                "web_fetch never issued a GET to the server"
     finally:
         srv.shutdown()
         srv.server_close()

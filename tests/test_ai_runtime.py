@@ -18,7 +18,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 from gui_owner import trace_line
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE, WPE_BIN, assistant_build,
-                        pane_text_with_history, wait_screen, wait_trace)
+                        pane_text_with_history, wait_screen, wait_trace,
+                        wait_until)
 
 # The pane's line that names the check, whole: the sentence goes on to quote
 # the file's path, which wraps over rows and scrolls this start above the view.
@@ -171,17 +172,31 @@ ANSWER_DEADLINE_S = 3        # XWPE_AI_TIMEOUT given to a chat that must end by 
 ANSWER_KEY_S = 3             # the same wait, set by AIAnswerTimeout in xwperc
 
 
+FIRST_PAINT_LOOK_S = 0.05    # how often the first-paint wait looks: its time is measured
+MEASURED_LOOK_S = 0.1        # how often the other measured waits look
+
+
+def seconds_until(s, ready, limit, what, since, turn_s=MEASURED_LOOK_S):
+    """The seconds from @since until ready() holds; @limit when it never does.
+
+    For a row that measures how long the editor took (a menu while a request
+    hangs, a typed key's echo): the wait is the owner's, so the editor is read
+    on every turn and the ceiling stretches with the wait scale, but the
+    measured time and the limit it is judged against stay as they are.  A
+    caller judges the number (a limit reads as "never")."""
+    if wait_until(s, ready, limit, what=what, turn_s=turn_s):
+        return time.time() - since
+    return limit
+
+
 def first_paint_after(s, keys, limit=20.0):
     """Send keys; return the seconds until the editor writes its next byte."""
     s._drain(0.3)
     n = len(s.raw)
     t0 = time.time()
     os.write(s.master_fd, keys.encode())
-    while time.time() - t0 < limit:
-        s._drain(0.05)
-        if len(s.raw) > n:
-            return time.time() - t0
-    return limit
+    return seconds_until(s, lambda: len(s.raw) > n, limit,
+                         "the editor's next byte", t0, FIRST_PAINT_LOOK_S)
 
 
 def typed_echo_delay(s, ch="Q", limit=15.0):
@@ -189,11 +204,11 @@ def typed_echo_delay(s, ch="Q", limit=15.0):
     before = screen(s).count(ch)
     t0 = time.time()
     os.write(s.master_fd, ch.encode())
-    while time.time() - t0 < limit:
-        s._drain(0.1)
-        if "\n".join(s.display(drain=0)).count(ch) > before:
-            return time.time() - t0
-    return limit
+
+    def echo_is_shown():
+        return "\n".join(s.display(drain=0)).count(ch) > before
+
+    return seconds_until(s, echo_is_shown, limit, "the typed %r to show" % ch, t0)
 
 
 def options_ai_env(tmp_path, endpoint, **extra):
@@ -943,14 +958,14 @@ def ask_for(s, letter, goal):
 
 def seconds_until_on_screen(s, needle, limit):
     t0 = time.time()
-    while time.time() - t0 < limit:
-        s._drain(0.1)
-        if needle in "\n".join(s.display(drain=0)):
-            return time.time() - t0
-    return limit
+
+    def needle_is_shown():
+        return needle in "\n".join(s.display(drain=0))
+
+    return seconds_until(s, needle_is_shown, limit, "%r on the screen" % needle, t0)
 
 
-def first_menu_after(s, keys, needle, limit=MODELS_DELAY_S + 3):
+def first_menu_after(s, keys, needle, limit=MODELS_BASE_S + 3):
     """Type keys; the seconds until needle (a menu row) is on the screen."""
     s._drain(0.1)
     os.write(s.master_fd, keys.encode())
@@ -972,7 +987,7 @@ def test_model_listing_before_a_task_takes_esc_and_sends_nothing(tmp_path, mode,
             waiting = screen(s, 0.3)
             t0 = time.time()
             os.write(s.master_fd, ESC.encode())
-            esc_s = seconds_until_on_screen(s, "[AI] cancelled", MODELS_DELAY_S + 3)
+            esc_s = seconds_until_on_screen(s, "[AI] cancelled", MODELS_BASE_S + 3)
             s._drain(max(0.0, MODELS_DELAY_S + 1.0 - (time.time() - t0)))
             after = screen(s)
     finally:
@@ -1017,7 +1032,7 @@ def test_text_typed_while_the_model_is_chosen_lands_in_the_file(tmp_path):
             waiting = screen(s, 0.3)
             s.key("TYPED", delay=0.5)
             os.write(s.master_fd, ESC.encode())
-            seconds_until_on_screen(s, "[AI] cancelled", MODELS_DELAY_S + 3)
+            seconds_until_on_screen(s, "[AI] cancelled", MODELS_BASE_S + 3)
             s.key("MORE", delay=0.5)                   # after Esc the file still has the keys
             s.save()
             text = s.text()
@@ -1080,7 +1095,8 @@ def test_a_late_test_reply_starts_no_process(tmp_path):
     assert reply, "the late reply never came"
 
 
-PAGE_DELAY_S = 3 * WAIT_SCALE     # how long the stand-in takes to serve a web page
+PAGE_BASE_S = 3                   # the same delay on an idle machine: what the wait is given
+PAGE_DELAY_S = PAGE_BASE_S * WAIT_SCALE   # how long the stand-in takes to serve a web page
 PAGE_WORDS = "SLOWPAGEWORDS"
 
 
@@ -1156,9 +1172,9 @@ def test_an_agent_web_page_is_read_while_the_editor_takes_keys(tmp_path):
             running = seconds_until_on_screen(s, "running web_fetch", 6)
             menu_s = first_menu_after(s, ALT.AI, "Ask (chat)")
             s.key(ESC, delay=0.5)                      # closes the menu, not the run
-            end = time.time() + PAGE_DELAY_S + 8
-            while time.time() < end and len(srv.chats) < 2:
-                s._drain(0.3)
+            assert wait_until(s, lambda: len(srv.chats) >= 2, PAGE_BASE_S + 8,
+                              what="the model's second turn"), \
+                "the model never got a second turn: %r" % srv.chats
     finally:
         srv.stop()
     assert running < 6, "the agent never asked for the page"

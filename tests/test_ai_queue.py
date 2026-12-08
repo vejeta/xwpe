@@ -8,7 +8,12 @@ import os
 import subprocess
 import pytest
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen
+
+# Seconds, on an idle machine, the queued request has to start after the
+# first one ends, and the window a cleared queue is watched for a start.
+QUEUED_RUN_WAIT_S = 12
+CLEARED_QUEUE_WATCH_S = 6
 
 # The driver scales its key waits by XWPE_TEST_WAIT_SCALE (the sanitizer build
 # runs at 2); the mock's reply delay must grow with them, or under the slower
@@ -52,12 +57,7 @@ def test_second_request_queues_and_runs(tmp_path):
         _start_agent(s, "TASKTWO")                       # while busy -> queue
         assert not any("cancelled" in r for r in s.display()), \
             "the second request cancelled the first:\n" + "\n".join(s.display())
-        ran = False
-        for _ in range(12):
-            s._drain(1.0)
-            if any("task: TASKTWO" in r for r in s.display()):
-                ran = True
-                break
+        ran = wait_screen(s, "task: TASKTWO", QUEUED_RUN_WAIT_S)
     assert ran, "the queued request never ran after the first finished"
 
 
@@ -84,10 +84,5 @@ def test_esc_clears_the_queue(tmp_path):
         # cancel (Esc) tears down task one AND clears the queue; task two must
         # therefore never run.
         s.key("\033", delay=0.8); s._drain(0.6)
-        ran = False
-        for _ in range(6):
-            s._drain(1.0)
-            if any("task: TASKTWO" in r for r in s.display()):
-                ran = True
-                break
+        ran = wait_screen(s, "task: TASKTWO", CLEARED_QUEUE_WATCH_S)
     assert not ran, "Esc did not clear the queued request (it still ran)"

@@ -30,7 +30,7 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN, box_text, incoherence
+from wpe_driver import WpeSession, ALT, WPE_BIN, box_text, incoherence, wait_screen
 
 # The picker draws each folder in a row as wide as its box (e_ai_pick keeps
 # the box to the width of its hint line, 51 columns, so a longer path is cut
@@ -526,11 +526,8 @@ def test_the_write_box_names_the_real_place_on_its_own_row(tmp_path):
     with WpeSession(str(tree.ws), SEED, env_extra=env) as s:
         s.key(ALT.AI, delay=0.6); s.key("g", delay=0.6)
         s.key("write", delay=0.1); s.key("\r", delay=1.0)
-        end = time.time() + 10
-        box = ""
-        while time.time() < end and " Write " not in box:
-            s._drain(0.3)
-            box = "\n".join(s.display(drain=0))
+        assert wait_screen(s, " Write ", 10), "the write box never came"
+        box = "\n".join(s.display(drain=0))
         s.key("n", delay=0.5)
     rows = [r for r in box.splitlines() if "lands at" in r]
     assert rows, "the box does not say where the file lands:\n" + box

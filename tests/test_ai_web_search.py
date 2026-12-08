@@ -14,7 +14,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
 
 
 def _ai_build():
@@ -70,10 +70,9 @@ def test_agent_web_search_encodes_and_fetches(tmp_path):
             s.key(ALT.AI, delay=0.5); s.key("g", delay=0.7)
             s.key("search please", delay=0.4)
             s.key("\033s", delay=2.0)                       # Alt-S = Send
-            waited = 0.0
-            while waited < 20 and not paths:
-                s._drain(1.0)
-                waited += 1.0
+            assert wait_until(s, lambda: bool(paths), 20,
+                              what="the search server to see the query"), \
+                "web_search never issued a query to the search server"
     finally:
         srv.shutdown()
         srv.server_close()
