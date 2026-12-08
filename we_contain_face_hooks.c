@@ -36,13 +36,13 @@ void e_status_say_until_key(FENSTER *f, const char *t)
  (void)t;
 }
 
-/** e_message - There is no dialog: the answer of no question asked. */
+/** e_message - There is no dialog to ask: the answer is "no", so nothing is done on a question nobody saw. */
 int e_message(int sw, char *s, FENSTER *f)
 {
  (void)sw;
  (void)s;
  (void)f;
- return 'Y';
+ return 'N';
 }
 
 /** e_eol_nul_sentence - The sentence about an end of line the owner never writes here. */

@@ -632,6 +632,7 @@ typedef struct WpeContainLane {
  char workspace[WPE_PATH_SIZE];  /* where the command starts and what it may write; absolute */
  int shape;                      /* WPE_CONTAIN_SHAPE_* */
  int net;                        /* WPE_CONTAIN_LANE_NET_* */
+ int net_asked;                  /* --net was given: "off" is then a hold the lane asked for, not a default */
  long forward_port;              /* --forward, 0 when not given */
  int report;                     /* print the containment report line before the command runs */
  WpeContainList rw;              /* more places shown read-write */

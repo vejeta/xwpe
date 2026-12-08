@@ -174,6 +174,9 @@ static void test_a_variable_the_loader_or_a_shell_would_run_is_refused(void)
 	const char *bash_env[] = { "--workspace", "/w", "--env", "BASH_ENV=/x", "--", "true", NULL };
 	const char *path[] = { "--workspace", "/w", "--env", "PATH=/x", "--", "true", NULL };
 	const char *home[] = { "--workspace", "/w", "--env", "HOME=/x", "--", "true", NULL };
+	const char *tmpdir[] = { "--workspace", "/w", "--env", "TMPDIR=/x", "--", "true", NULL };
+	const char *term[] = { "--workspace", "/w", "--env", "TERM=x", "--", "true", NULL };
+	const char *env_name[] = { "--workspace", "/w", "--env", "ENV=/x", "--", "true", NULL };
 	const char *digit[] = { "--workspace", "/w", "--env", "1A=x", "--", "true", NULL };
 	const char *dash[] = { "--workspace", "/w", "--env", "A-B=x", "--", "true", NULL };
 	const char *empty_name[] = { "--workspace", "/w", "--env", "=x", "--", "true", NULL };
@@ -186,6 +189,9 @@ static void test_a_variable_the_loader_or_a_shell_would_run_is_refused(void)
 	expect_bad("BASH_ENV", bash_env, "cannot be given");
 	expect_bad("PATH", path, "cannot be given");
 	expect_bad("HOME", home, "cannot be given");
+	expect_bad("TMPDIR", tmpdir, "cannot be given");
+	expect_bad("TERM", term, "cannot be given");
+	expect_bad("ENV", env_name, "cannot be given");
 	expect_bad("a name that starts with a digit", digit, "cannot be given");
 	expect_bad("a name with a dash", dash, "cannot be given");
 	expect_bad("an empty name", empty_name, "cannot be given");

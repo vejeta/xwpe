@@ -7273,7 +7273,8 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
 #define CONTAIN_LANE_SAY_MISSING      "%s %s: no such place"
 #define CONTAIN_LANE_SAY_NO_FOLDER    "%s %s: not a folder"
 #define CONTAIN_LANE_SAY_NOT_HELD     "%s: not available in this build, so the command is not started"
-#define CONTAIN_LANE_SAY_CLI_PLACES   "%s: the cli shape holds the environment and the limits only, so it cannot show places"
+#define CONTAIN_LANE_SAY_NO_VIEW      "%s: not held here (this shape or system gives no sandbox view of the files and network), so the command is not started"
+#define CONTAIN_LANE_SAY_MASK_WORKSPACE "%s: it would hide the workspace, which is not available, so the command is not started"
 
 /* The places a lane asks for, read while the view of its one start is made. */
 static const WpeContainLane *contain_lane;
@@ -7384,6 +7385,61 @@ static int contain_lane_check_places(const char *opt, const WpeContainList *l, c
 }
 
 /**
+ * contain_lane_hides_workspace - Does a --mask hide the workspace itself (or a folder above it)?
+ * @lane: the lane.  Return: the first such mask's option, or NULL.
+ *
+ * The workspace is where the command starts and what it may write: a mask over it is dropped by the
+ * view, so the lane would run with less than it asked for.
+ */
+static const char *contain_lane_hides_workspace(const WpeContainLane *lane)
+{
+ char mask[WPE_PATH_SIZE], space[WPE_PATH_SIZE];
+ size_t i;
+
+ if (!realpath(lane->workspace, space))
+  return NULL;
+ for (i = 0; i < lane->mask.n; i++)
+  if (realpath(lane->mask.v[i], mask) && contain_inside(space, mask))
+   return WPE_LANE_OPT_MASK;
+ return NULL;
+}
+
+/**
+ * contain_lane_check_view - Is the lane's profile held in namespaces, when it asks for what only they give?
+ * @lane: the lane; @why, @n: the sentence.
+ * Return: WPE_CONTAIN_LANE_OK, or _UNAVAILABLE naming the first option it cannot be given.
+ *
+ * Places, masks and an asked-for "--net off" are shown by the sandbox's view of the system.  Where the
+ * lane's profile is not held in namespaces (the cli shape, a system with none, the mode Off) they would
+ * be dropped, and a lane is never run with less than it asked for: the start is refused instead.
+ */
+static int contain_lane_check_view(const WpeContainLane *lane, char *why, size_t n)
+{
+ WpeContainSystem sys;
+ const char *named = NULL;
+
+ wpe_contain_system(&sys);
+ if (contain_in_namespaces(wpe_contain_lane_profile(lane), &sys)) {
+  named = contain_lane_hides_workspace(lane);
+  if (named)
+   wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_MASK_WORKSPACE, named);
+  return named ? WPE_CONTAIN_LANE_UNAVAILABLE : WPE_CONTAIN_LANE_OK;
+ }
+ if (lane->rw.n)
+  named = WPE_LANE_OPT_RW;
+ else if (lane->ro.n)
+  named = WPE_LANE_OPT_RO;
+ else if (lane->mask.n)
+  named = WPE_LANE_OPT_MASK;
+ else if (lane->net_asked && lane->net == WPE_CONTAIN_LANE_NET_OFF)
+  named = WPE_LANE_OPT_NET " off";
+ if (!named)
+  return WPE_CONTAIN_LANE_OK;
+ wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_NO_VIEW, named);
+ return WPE_CONTAIN_LANE_UNAVAILABLE;
+}
+
+/**
  * contain_lane_check_held - Does this build hold everything the lane asks for?
  * @lane: the lane; @why, @n: the sentence.
  * Return: WPE_CONTAIN_LANE_OK, or _UNAVAILABLE naming the first option it cannot hold.
@@ -7406,12 +7462,7 @@ static int contain_lane_check_held(const WpeContainLane *lane, char *why, size_t
   wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_NOT_HELD, named);
   return WPE_CONTAIN_LANE_UNAVAILABLE;
  }
- if (lane->shape == WPE_CONTAIN_SHAPE_CLI && (lane->rw.n || lane->ro.n || lane->mask.n)) {
-  wpe_fmt_shown(why, n, CONTAIN_LANE_SAY_CLI_PLACES,
-                lane->rw.n ? WPE_LANE_OPT_RW : (lane->ro.n ? WPE_LANE_OPT_RO : WPE_LANE_OPT_MASK));
-  return WPE_CONTAIN_LANE_UNAVAILABLE;
- }
- return WPE_CONTAIN_LANE_OK;
+ return contain_lane_check_view(lane, why, n);
 }
 
 /**

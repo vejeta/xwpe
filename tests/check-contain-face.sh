@@ -38,7 +38,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-PATTERN='(bwrap|pasta|landlock|seccomp|[^a-z_]exec[a-z]*[[:space:]]*\(|[^a-z_]fork[[:space:]]*\(|setrlimit|prctl|wpe_child_start|wpe_child_capture|wpe_contain_start)'
+PATTERN='(bwrap|pasta|landlock|seccomp|[^a-z_]exec[a-z]*[[:space:]]*\(|[^a-z_]fork[[:space:]]*\(|setrlimit|prctl|[^a-z_]system[[:space:]]*\(|posix_spawn|[^a-z_]vfork[[:space:]]*\(|popen|[^a-z_]clone[[:space:]]*\(|wpe_child_start|wpe_child_capture|wpe_contain_start)'
 
 # Prints "file:line: text" for each offending line of the files given.
 scan() {
@@ -55,6 +55,11 @@ for canary in ' argv = bwrap_vector(lane);' \
               ' setrlimit(RLIMIT_FSIZE, &r);' \
               ' rc = wpe_child_start(&spec, &c, ended, data);' \
               ' rc = wpe_contain_start(p, &spec, &c, ended, data);' \
+              ' rc = system("true");' \
+              ' rc = posix_spawn(&pid, p, 0, 0, argv, env);' \
+              ' pid = vfork();' \
+              ' fp = popen("true", "r");' \
+              ' pid = clone(fn, stack, flags, 0);' \
               ' ctx = seccomp_init(0);'; do
   printf '%s\n' "$canary" > "$TMP/canary.c"
   if [ -z "$(scan "$TMP/canary.c")" ]; then
@@ -94,8 +99,17 @@ if [ -z "$WANTED" ] || [ -z "$STAGE2" ] || [ "$WANTED" -ge "$STAGE2" ]; then
   echo "check-contain-face: the helper's main does not ask wpe_face_wanted before it reads its own forms" >&2
   exit 1
 fi
-if ! grep -q 'strcmp(argv\[1\], "--stage2")' "$FACE" || ! grep -q 'strcmp(argv\[1\], "--probe")' "$FACE"; then
-  echo "check-contain-face: wpe_face_wanted does not leave --stage2 and --probe to the helper" >&2
+PROTO="$SRCDIR/we_contain_proto.h"
+STAGE2_WORD=$(sed -n 's/^#define WPE_CONTAIN_HELPER_STAGE2[[:space:]]*"\(.*\)".*/\1/p' "$PROTO")
+PROBE_WORD=$(sed -n 's/^#define WPE_CONTAIN_HELPER_PROBE[[:space:]]*"\(.*\)".*/\1/p' "$PROTO")
+if [ -z "$STAGE2_WORD" ] || [ -z "$PROBE_WORD" ] || \
+   ! grep -q 'strcmp(argv\[1\], WPE_CONTAIN_HELPER_STAGE2)' "$FACE" || \
+   ! grep -q 'strcmp(argv\[1\], WPE_CONTAIN_HELPER_PROBE)' "$FACE"; then
+  echo "check-contain-face: wpe_face_wanted does not leave the helper's own forms (the words of we_contain_proto.h) to the helper" >&2
+  exit 1
+fi
+if grep -nE "\"($STAGE2_WORD|$PROBE_WORD)\"" "$FACE" | grep -vE '^[0-9]+:[[:space:]]*(/\*|\*|//)' | grep -q .; then
+  echo "check-contain-face: the face spells a helper word as a literal: use the constant" >&2
   exit 1
 fi
 echo "check-contain-face: ok"

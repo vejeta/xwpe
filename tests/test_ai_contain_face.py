@@ -11,13 +11,16 @@ reach the thing when nothing holds the command, so a pass is the owner's doing.
 Set XWPE_CONTAIN_BIN to run the rows against another build of the program: on a
 build that has no command line (the helper alone) every row is red.
 """
+import fcntl
 import os
 import re
 import shutil
 import socket
 import stat
+import struct
 import subprocess
 import sys
+import termios
 import threading
 import uuid
 
@@ -121,6 +124,8 @@ def test_the_exit_number_is_the_commands_and_the_faces_own_are_apart(face, works
     (["--net", "endpoint"], "--net endpoint"),
     (["--forward", "8080"], "--forward"),
     (["--shape", "cli", "--rw", "/tmp"], "--rw"),
+    (["--shape", "cli", "--ro", "/tmp"], "--ro"),
+    (["--shape", "cli", "--mask", "/tmp"], "--mask"),
 ])
 def test_what_this_build_cannot_hold_is_refused_and_nothing_runs(face, workspace, options, word):
     ran = workspace / "ran"
@@ -128,6 +133,36 @@ def test_what_this_build_cannot_hold_is_refused_and_nothing_runs(face, workspace
     assert done.returncode == EXIT_REFUSED, done.stderr
     assert word in done.stderr and "not" in done.stderr
     assert not ran.exists(), "the command ran with less than the lane asked for"
+
+
+# @scenario SC-ai-contain-face-no-view
+@pytest.mark.parametrize("options,word", [
+    (["--ro", "{ws}"], "--ro"),
+    (["--rw", "{ws}"], "--rw"),
+    (["--mask", "{ws}/contain_probe.py"], "--mask"),
+    (["--net", "off"], "--net off"),
+])
+def test_what_only_the_sandbox_shows_is_refused_where_it_is_not_held(face, workspace, options, word):
+    ran = workspace / "ran"
+    asked = [o.format(ws=workspace) for o in options]
+    command = ["--", "/usr/bin/touch", str(ran)]
+    env = {"XWPE_AI_CONTAIN_FORCE": "none"}
+    done = face(["--workspace", str(workspace)] + asked + command, env=env)
+    assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
+    assert word in done.stderr and "not" in done.stderr
+    assert not ran.exists(), "the command ran without what the lane asked for"
+    plain = face(["--workspace", str(workspace)] + command, env=env)
+    assert plain.returncode == 0 and ran.exists(), "a lane that asks for no place or hold still runs: " + plain.stderr
+
+
+# @scenario SC-ai-contain-face-mask-workspace
+@needs("fact:namespaces")
+def test_a_mask_over_the_workspace_is_refused_not_dropped(face, workspace):
+    ran = workspace / "ran"
+    done = face(["--workspace", str(workspace), "--mask", str(workspace), "--", "/usr/bin/touch", str(ran)])
+    assert done.returncode == EXIT_REFUSED, done.stdout + done.stderr
+    assert "--mask" in done.stderr and "workspace" in done.stderr
+    assert not ran.exists()
 
 
 # @scenario SC-ai-contain-face-mode-strict
@@ -357,3 +392,39 @@ def test_a_stop_asked_of_the_lane_ends_the_command_and_reports_how(face, workspa
             proc.wait()
     assert proc.returncode == SIGTERM_EXIT, \
         "a stopped lane reports the command's own end (143), not its own: %s" % proc.returncode
+
+
+PIPE_FULL_BYTES = 60000      # a default pipe holds 65536: this much queued means the lane's write waits
+FULL_LOOKS = 200             # looks at the pipe, each one after a short wait on an event that never comes
+LOOK_S = 0.05
+
+
+def queued_bytes(fd):
+    """How many bytes wait in the pipe @fd, unread."""
+    return struct.unpack("i", fcntl.ioctl(fd, termios.FIONREAD, b"\0\0\0\0"))[0]
+
+
+# @scenario SC-ai-contain-face-stalled-reader
+@needs("fact:namespaces")
+def test_a_stop_reaches_a_lane_whose_reader_never_reads(face, workspace):
+    flood = "import os\nwhile True:\n    os.write(1, b'y' * 4096)"
+    reader, writer = os.pipe()
+    proc = subprocess.Popen(
+        [helper_path(), "--workspace", str(workspace), "--", PYTHON, "-I", "-c", flood],
+        stdout=writer, stderr=subprocess.DEVNULL,
+        env={"PATH": "/usr/bin:/bin", "HOME": str(face.home), "LANG": "C"})
+    os.close(writer)
+    try:
+        for _ in range(FULL_LOOKS):
+            if queued_bytes(reader) >= PIPE_FULL_BYTES:
+                break
+            threading.Event().wait(LOOK_S)
+        assert queued_bytes(reader) >= PIPE_FULL_BYTES, "the lane never filled the pipe nobody reads"
+        proc.terminate()
+        proc.wait(timeout=RUN_TIMEOUT_S)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        os.close(reader)
+    assert proc.returncode == SIGTERM_EXIT, "the stop did not end the lane: %s" % proc.returncode

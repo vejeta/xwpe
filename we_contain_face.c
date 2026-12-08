@@ -16,6 +16,7 @@
 #include "we_child.h"
 #include "we_contain.h"
 #include "we_contain_face.h"
+#include "we_contain_proto.h"
 #include "we_fdloop.h"
 #include "we_fmt.h"
 #include "we_path.h"
@@ -118,6 +119,7 @@ static int face_read_net(WpeContainLane *lane, FaceSeen *seen, const char *value
 {
  if (face_set_once(&seen->net, WPE_LANE_OPT_NET, err, n) != WPE_FACE_PARSED)
   return WPE_FACE_BAD;
+ lane->net_asked = 1;
  if (strcmp(value, WPE_FACE_NET_OFF) == 0)
   lane->net = WPE_CONTAIN_LANE_NET_OFF;
  else if (strcmp(value, WPE_FACE_NET_ENDPOINT) == 0)
@@ -258,13 +260,13 @@ static int face_read_option(WpeContainLane *lane, FaceSeen *seen, int argc, char
 
 /**
  * wpe_face_wanted - Is this command line the face's (and not the sandbox helper's own)?
- * @argc, @argv: main's.  Return: 0 for "--stage2" and "--probe", which the helper reads itself.
+ * @argc, @argv: main's.  Return: 0 for the helper's own "--stage2" and "--probe", which the helper reads itself.
  */
 int wpe_face_wanted(int argc, char **argv)
 {
  if (argc < 2)
   return 1;
- return strcmp(argv[1], "--stage2") != 0 && strcmp(argv[1], "--probe") != 0;
+ return strcmp(argv[1], WPE_CONTAIN_HELPER_STAGE2) != 0 && strcmp(argv[1], WPE_CONTAIN_HELPER_PROBE) != 0;
 }
 
 /**
@@ -334,21 +336,46 @@ static void face_say(const char *line)
  fprintf(stderr, "%s%s\n", WPE_FACE_REPORT_HEAD, line);
 }
 
-/** face_relay - Copy what is readable of the command's output to this program's standard output. */
+/**
+ * face_put - Write @len bytes of the command's output to the standard output.
+ * @buf, @len: the bytes.  Return: 0 when all were written, -1 when they were not.
+ *
+ * Once the lane was asked to stop it writes nothing more: a reader that never reads would otherwise
+ * hold the lane in write() and the stop could never end the command.  The signal that asked
+ * interrupts a write that waits, and the flag is looked at before every write.
+ */
+static int face_put(const char *buf, ssize_t len)
+{
+ ssize_t put, off = 0;
+
+ while (off < len) {
+  if (face_interrupted)
+   return -1;
+  put = write(STDOUT_FILENO, buf + off, (size_t)(len - off));
+  if (put < 0 && errno == EINTR)
+   continue;
+  if (put <= 0)
+   return -1;
+  off += put;
+ }
+ return 0;
+}
+
+/**
+ * face_relay - Copy what is readable of the command's output to this program's standard output.
+ * @fd: the pipe; @data: unused.
+ *
+ * After a stop was asked the output is still read (the command must be able to end) and thrown away.
+ */
 static void face_relay(int fd, void *data)
 {
  char buf[FACE_READ_CHUNK];
- ssize_t got, put, off;
+ ssize_t got;
 
  (void)data;
  while ((got = read(fd, buf, sizeof buf)) > 0)
-  for (off = 0; off < got; off += put) {
-   put = write(STDOUT_FILENO, buf + off, (size_t)(got - off));
-   if (put <= 0 && errno != EINTR)
-    return;
-   if (put < 0)
-    put = 0;
-  }
+  if (face_put(buf, got) != 0)
+   return;      /* back to the loop: a stop asked is seen there, and what is still in the pipe is thrown away a chunk at a time */
  if (got == 0)
   wpe_fd_del(fd);      /* the end of the stream: nothing more to wait for */
 }
@@ -529,7 +556,8 @@ static int face_run(const WpeContainLane *lane, char **argv)
 
  memset(&c, 0, sizeof c);
  memset(&run, 0, sizeof run);
- face_spec(&spec, argv); wpe_child_say_set(face_say);
+ face_spec(&spec, argv);
+ wpe_child_say_set(face_say);
  if (wpe_contain_lane_start(lane, &spec, &c, face_on_ended, &run) != 0) {
   err = errno;
   if (err != EPERM)
