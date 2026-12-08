@@ -1072,15 +1072,27 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
-* In a workspace without git, a file that the assistant's write_file or
-  apply_patch overwrites and that is not open in a window is now listed in the
-  review and put back by `r`.  The checkpoint used to hold copies of the open
-  files only, so such a write showed "changeset empty" while the pane said
-  every change could be reverted.  The copy of a file is now taken at the
-  first write to it, with the same limits as the others: a file too large, not
-  a plain file, or already changed by something else during the run is named
-  in the pane as left out of the checkpoint.  Writes by the hosted engine and
-  by commands are not covered yet.
+* The review no longer says a run changed nothing when it overwrote a file
+  the checkpoint had no copy of.  Before, a file that was not open in a
+  window, or that git did not track, could be rewritten and the review said
+  "changeset empty" while the pane said every change could be reverted.  Now
+  a file the assistant's write_file or apply_patch, or a hosted engine's edit,
+  is about to write is copied first, in a git workspace too (your untracked
+  and ignored files), so the review shows its diff and `r` restores it.  A
+  file that cannot be copied (too large, not a plain file, changed by
+  something else during the run), or that a command, a hook or a hosted
+  engine's own shell changed, is listed as "changed, no copy": `r` leaves it
+  and the last line counts it as kept.  In a workspace without git, a build
+  that rewrites objects that already existed now lists each one as "changed,
+  no copy".  A file git ignores that a command changed is named in one pane
+  sentence, not as a row.  The pane's checkpoint line now says "changes are
+  listed at the end; r restores what it holds a copy of".  The review's `c`
+  commits only the files git tracked before the run and the files the run
+  created; a file you had untracked or ignored before the run is left out of
+  the commit and named, where it used to be committed when the run replaced
+  it.  The hosted engine now asks the editor before each edit, at every dial,
+  so the file can be copied first; under edits and auto the editor still
+  approves at once, and the pane shows one auto-approved line per edit.
 
 * A command the sandbox could not start no longer gives the model whatever a
   sandbox program happened to write on the way.  The sandbox's helper now

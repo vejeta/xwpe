@@ -21,6 +21,7 @@
 #define AI_WAIT_EMPTY_WAKES    2      /* input wakes in a row that took no key, before the rest of the slice is waited quietly */
 #define AI_WAIT_KEYS_PER_WAKE  64     /* the most keys taken in one turn */
 #define AI_WAIT_SLICE_SLACK_MS 50     /* a timeout this much short of its slice means the loop had nothing to wait on */
+#define AI_WAIT_STALL_MS       2000   /* a turn, or a quiet time with no box, this much past its due time is said once in the trace */
 #define AI_WAIT_QUEUED_ENV     "XWPE_TEST_WAIT_KEY_QUEUED"   /* the test seam: one Esc handed over without a readable descriptor */
 #define AI_WAIT_KEYS_HELD      " Esc is held until this is done "   /* the key row while a level holds Esc off */
 #define AI_WAIT_OUTSIDE_TRACE  "kept wait outside a scope"
@@ -441,6 +442,65 @@ static int ai_wait_boxed(WpeAiWaitRun *r, int resized)
  return 0;
 }
 
+static const WpeAiWaitRun *ai_wait_stall_said;   /* the run whose stall the trace already named: once per run */
+
+/**
+ * ai_wait_stall_why - Why the level that speaks has no box although its quiet time is long over.
+ * @owner: the outermost level that speaks, or NULL.
+ */
+static const char *ai_wait_stall_why(const WpeAiWaitScope *owner)
+{
+ if (!owner) return "no level speaks";
+ if (ai_wait_quiet_state == AI_QUIET_HOLDING) return "the test holds the quiet second";
+ if (ai_wait_box_refused == owner) return "its box was refused";
+ if (ai_wait_box_owner) return "another level owns the box";
+ return "the box was never asked for";
+}
+
+/**
+ * ai_wait_trace_stall - Say once per run, in the trace, that a wait has gone on well past its quiet time
+ * with no box, and why.
+ * @r: the run; @run_start: when its wait began.
+ *
+ * When the user benefits: a box that never opens on a slow machine leaves a line that names the reason,
+ * so the cause is read from one run instead of guessed from a timeout.
+ */
+static void ai_wait_trace_stall(const WpeAiWaitRun *r, long run_start)
+{
+ WpeAiWaitScope *owner = ai_level_voicing();
+ long since = owner ? owner->start_ms : run_start;
+
+ if (ai_wait_stall_said == r) return;
+ if (owner && ai_wait_box_owner == owner) return;
+ if (ai_wait_now_ms() - since < WPE_AI_WAIT_QUIET_MS + AI_WAIT_STALL_MS) return;
+ ai_wait_stall_said = r;
+ wpe_ai_trace("%s wait stalled after=%ld why=%s depth=%d", ai_wait_words_in_use()->trace,
+              ai_wait_now_ms() - since, ai_wait_stall_why(owner), ai_wait_count);
+}
+
+/**
+ * ai_wait_trace_long_turn - Say in the trace that one part of a turn took far longer than it may.
+ * @part: which part ("serve", "slice"); @took: the ms it took; @allowed: the ms it was given.
+ *
+ * When the user benefits: a wait that blocks somewhere it should not (the display, the descriptor loop)
+ * names where, so an editor that looks frozen on one machine can be fixed at the right place.
+ */
+static void ai_wait_trace_long_turn(const char *part, long took, long allowed)
+{
+ if (took < allowed + AI_WAIT_STALL_MS) return;
+ wpe_ai_trace("%s wait long part=%s after=%ld allowed=%ld", ai_wait_words_in_use()->trace, part, took, allowed);
+}
+
+/** ai_wait_serve_timed - ai_wait_serve, with a trace line when serving the display took far too long. */
+static int ai_wait_serve_timed(void)
+{
+ long t0 = ai_wait_now_ms();
+ int resized = ai_wait_serve();
+
+ ai_wait_trace_long_turn("serve", ai_wait_now_ms() - t0, 0);
+ return resized;
+}
+
 /**
  * ai_wait_turn - One turn of the wait.
  * @r: the run.
@@ -455,7 +515,7 @@ static int ai_wait_boxed(WpeAiWaitRun *r, int resized)
  */
 static int ai_wait_turn(WpeAiWaitRun *r)
 {
- int resized = ai_wait_serve(), rc;
+ int resized = ai_wait_serve_timed(), rc;
  WpeAiWaitScope *owner = ai_level_voicing();
  long slice, t0;
 
@@ -470,6 +530,7 @@ static int ai_wait_turn(WpeAiWaitRun *r)
  if (!ai_wait_box_owner || r->empty_wakes >= AI_WAIT_EMPTY_WAKES) rc = wpe_fd_wait_serving(ai_wait_over, ai_wait_words_in_use()->what, -1, NULL, slice);
  else                                                       rc = wpe_fd_wait_for(ai_wait_over, slice, ai_wait_words_in_use()->what);
  r->woke_for_input = rc == WPE_WAIT_INPUT;
+ ai_wait_trace_long_turn("slice", ai_wait_now_ms() - t0, slice);
  if (rc == WPE_WAIT_TIMEOUT && ai_wait_now_ms() - t0 + AI_WAIT_SLICE_SLACK_MS < slice) {
   wpe_ai_trace("%s lost after=%ld slice=%ld", ai_wait_words_in_use()->trace, ai_wait_now_ms() - t0, slice);   /* the wait ended on a short slice: after= is what it waited */
   return WPE_AI_WAIT_STOPPED;
@@ -512,6 +573,9 @@ static int ai_wait_stopped_outcome(const WpeAiWaitRun *r)
 /** ai_wait_loop - Take turns until the run is done, or the editor must end, or a turn stops the wait. */
 static int ai_wait_loop(WpeAiWaitRun *r)
 {
+ long run_start = ai_wait_now_ms();
+
+ if (ai_wait_stall_said == r) ai_wait_stall_said = NULL;   /* a new run on the same stack slot is a run of its own */
  for (;;) {
   int step;
 
@@ -521,6 +585,7 @@ static int ai_wait_loop(WpeAiWaitRun *r)
    return WPE_AI_WAIT_ENDING;
   }
   if (r->stopped || ai_wait_level_over(r)) return ai_wait_stopped_outcome(r);
+  ai_wait_trace_stall(r, run_start);
   step = ai_wait_turn(r);
   if (step != WPE_AI_WAIT_WHOLE) return step;
  }

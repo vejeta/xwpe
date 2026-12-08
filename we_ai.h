@@ -732,6 +732,8 @@ int   wpe_ai_path_landing(struct FNST *f, const char *path, char *real, size_t s
 /* Only where the path really lands (empty when it names the place itself): no judgement of the place, so
  * git is not asked anything. */
 void  wpe_ai_path_real(struct FNST *f, const char *path, char *real, size_t sz);
+/* An absolute path with its "." and ".." folded, no link followed: the one spelling of a place. */
+int   wpe_ai_path_lexical(const char *path, char *out, size_t sz);
 /* The one scope judge: where does a path land for a read (access
  * WPE_SCOPE_READ) or a write (WPE_SCOPE_WRITE), as WPE_SCOPE_INSIDE (the
  * workspace), WPE_SCOPE_GRANTED (outside, but a directory the user allowed
@@ -809,8 +811,21 @@ int   wpe_ai_write_judged_file(struct FNST *f, const char *real, const char *tex
 #define WPE_AI_CK_LATE      (-3)
 int   wpe_ai_checkpoint_create(struct FNST *f, char **scope, int nscope);
 int   wpe_ai_checkpoint_active(void);
-/* Before the agent writes a file: a snapshot checkpoint copies it if it holds no copy yet. */
-void  wpe_ai_checkpoint_keep_before(struct FNST *f, const char *path);
+/* What the checkpoint does for a file that is about to be written (the door). */
+typedef enum {
+ WPE_AI_COVER_NONE,       /* no checkpoint is active */
+ WPE_AI_COVER_HELD,       /* a copy is kept (taken now or earlier): r restores it */
+ WPE_AI_COVER_ELSEWHERE,  /* nothing to copy: git holds the file, or the run made it */
+ WPE_AI_COVER_NO_COPY     /* no copy could be kept: the review lists it as changed, no copy */
+} WpeAiCover;
+/* Who writes the file: the assistant's own tools, or the hosted engine. */
+typedef enum { WPE_AI_WRITER_TOOL, WPE_AI_WRITER_HOSTED } WpeAiWriter;
+/* Before a file is written: copy it, whatever the checkpoint's mode, as the checkpoint
+ * knows it.  The one door (wpe_ai_write_judged_file and the hosted engine's permission
+ * answer call it); it never writes the file itself. */
+WpeAiCover wpe_ai_checkpoint_before_write(struct FNST *f, const char *real, WpeAiWriter who);
+/* A write the editor learns of after it happened: the review lists it as changed, no copy. */
+void  wpe_ai_checkpoint_wrote(struct FNST *f, const char *path, WpeAiWriter who);
 /* After the run: compute what changed on disk, write it to Messages as
  * `path:line: [AI] ...` lines registered for Alt-T / Alt-V, and run the
  * review loop (a = keep all, r = revert all, f = file by file, c = commit). */

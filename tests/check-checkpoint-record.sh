@@ -53,6 +53,35 @@
 #  i  Identity is not decided here.  In we_ai_ckrec.c a comparison of two strings
 #     (strcmp and its kin) is named only by the functions that order and look up
 #     paths, and wpe_seen_size only by ck_maybe_copy.
+#  n  A quiet name skipped without asking whether it was written.  In we_ai_ckrec.c
+#     ck_emit_present and ck_emit_then_names read neither member `ignored` nor
+#     `hidden`: they ask ck_is_own_name (the editor's own names, never a row) and
+#     ck_is_quiet (a file git ignores, unless the editor was told of a write to it,
+#     which makes it a row), and both must name ck_is_quiet.
+#  k1 The door.  In the we_ai*.c files wpe_ai_checkpoint_before_write( is named only by
+#     wpe_ai_write_judged_file and by host_cover_allowed_write (the hosted engine's
+#     permission step), and wpe_ai_write_judged_file names it before its first
+#     wpe_write_save_text.  With the one place the write owner saves (check-write-owner.sh)
+#     no tool of the assistant can write a user's file around the door.
+#  k2 A yes to a hosted request.  host_ev_permission hands back 0 or what
+#     host_cover_allowed_write gives, so no yes leaves without the copy; that function names
+#     the door and hands back the answer it was given; the event table (wpe_host_events) has
+#     host_ev_permission as its permission member; host_answer_permission( is named once
+#     outside its own definition in we_ai_host.c.
+#  k3 The told-after call.  wpe_ai_checkpoint_wrote( is named only by host_ev_written, which
+#     must name it and is the event table's last member: the engine's edit, told when its
+#     result comes back, with no limit on how many a turn holds.
+#  k4 An engine told to write without asking.  In we_ai_host.c the only HOST_MODE_ define is
+#     HOST_MODE_ASK "manual", the word after "--permission-mode" is that define, and no flag
+#     skips the asks; in the we_ai files e_ai_cli_mode is only given WPE_AI_CLI_TEXTONLY.
+#     What no clause sees: the CLI's own settings (permissions.allow rules), its hooks, and a
+#     host command the user configured.  Those writes fall to the review (J1, J3).
+#  l  An image is not guarded by the mode.  A function that names ws_take_before_image,
+#     wpe_ckrec_then_image, wpe_ckrec_then_image_late, ws_rows_of_held_file or
+#     ws_restore_snapshot does not read ck_mode (an assignment is not a read), and
+#     ws_revert_path asks wpe_ckrec_may_restore before it reads ck_mode.
+#  m  The copy is decided by the record.  ws_take_before_image is named only by
+#     ws_checkpoint_snapshot and ws_door_copy; wpe_ckrec_then_image_late only by ws_door_copy.
 #  o  Object half (read with $(NM) through tests/objsyms.sh): we_ai_ckrec.o imports
 #     none of the removing or renaming calls; we_ai_ws.o imports them only where
 #     the allow file lists a use.
@@ -118,7 +147,7 @@ GIT_VERBS="ls-files ls-tree show checkout diff stash add commit rev-parse check-
 ROW_CALLERS="ws_rows_of_verdict ws_rows_of_edit ws_changes_from_gitdiff ws_row_of_unread_git_edit ws_hash_rows_add ws_add_change"
 CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_object ck_walk_dir ck_is_skipped ck_add_tool_parents ck_verdict_cmp wpe_ckrec_verdict_of"
 CHAR_PP_ALLOWED="ck_dirs ck_mode_paths ck_baks ws_sentences ws_session_grants"
-WORDS="[AI] new file|[AI] removed|[AI] moved|[AI] second name|[AI] new, kept|[AI] replaced|[AI] not readable|not watched:|not seen after|is unseen|the snapshot watches|removed by the run|moved by the run|ALL changes reverted|no files changed|not seen (the pane|kept the change|is new, and it is as large|cannot say what the run did|the review saw|git could not list"
+WORDS="[AI] new file|[AI] removed|[AI] moved|[AI] second name|[AI] new, kept|[AI] replaced|[AI] changed, no copy|[AI] not readable|not watched:|not seen after|is unseen|the snapshot watches|removed by the run|moved by the run|changed during the run|was written with no copy|the checkpoint did not look at|files the review does not list|ALL changes reverted|no files changed|not seen (the pane|kept the change|is new, and it is as large|cannot say what the run did|the review saw|git could not list"
 WS_STRUCT='typedef struct { char *path; int line; char *text; WpeCkVerdictKind kind; } ws_change;'
 
 # ---- the scanner ------------------------------------------------------------
@@ -213,6 +242,7 @@ function walk_names(fn, text,   rest, tok, after) {
 function check_literals(fn, text,   t, rest, verb, parts, n, i) {
   t = text
   gsub(/"[ \t]*"/, "", t)                     # adjacent literals are one
+  if (base_name == "we_ai_host.c") check_host_literals(fn, t)
   if (scope_ab) {
     if (t ~ /(^|[^A-Za-z0-9_])rm[ \t]/ || t ~ /(^|[^A-Za-z0-9_])mv[ \t]/ ||
         t ~ /find[^"]*-delete/ || t ~ /(^|[^A-Za-z0-9_])xargs[ \t]/ ||
@@ -273,8 +303,135 @@ function check_define(body, lineno,   probe, name, rest, tok, after) {
     if (tok == "ws_add_change") hit("d", "#define", "#define " name " names ws_add_change")
   }
 }
+# Does the text T name NAME as a call (an identifier followed by an open parenthesis)?
+function names_call(t, name) {
+  return t ~ ("(^|[^A-Za-z0-9_])" name "[ \t]*\\(")
+}
+# The text T with every assignment to ck_mode taken out: what is left of it that names ck_mode reads it.
+function without_ck_mode_writes(t,   u) {
+  u = t
+  gsub(/(^|[^A-Za-z0-9_])ck_mode[ \t]*=[^=]/, " ", u)
+  return u
+}
+# Where in T does the identifier NAME first stand as a word (0 when it does not)?
+function word_at(t, name) {
+  if (match(t, "(^|[^A-Za-z0-9_])" name "([^A-Za-z0-9_]|$)")) return RSTART
+  return 0
+}
+# Where in T does a call of NAME first stand (0 when none)?
+function call_at(t, name) {
+  if (match(t, "(^|[^A-Za-z0-9_])" name "[ \t]*\\(")) return RSTART
+  return 0
+}
+# k1 and k3: the door and the told-after call.  The write owner names the door before its first
+# save; no other function names the door, and the told-after call has only the hosted places.
+function check_door_calls(fn, t,   door, save) {
+  if (fn == "wpe_ai_write_judged_file") {
+    door = call_at(t, "wpe_ai_checkpoint_before_write")
+    save = call_at(t, "wpe_write_save_text")
+    if (door == 0) hit("k1", fn, "does not name wpe_ai_checkpoint_before_write before its first save")
+    else if (save > 0 && door > save) hit("k1", fn, "saves before it names wpe_ai_checkpoint_before_write")
+  }
+  if (names_call(t, "wpe_ai_checkpoint_before_write") && fn != "wpe_ai_checkpoint_before_write" &&
+      fn != "wpe_ai_write_judged_file" && fn != "host_cover_allowed_write")
+    hit("k1", fn, "names the door outside the write owner and the hosted cover")
+  if (names_call(t, "wpe_ai_checkpoint_wrote") && fn != "wpe_ai_checkpoint_wrote" &&
+      fn != "host_ev_written")
+    hit("k3", fn, "names the told-after call outside the hosted events")
+  if (fn == "host_ev_written" && !names_call(t, "wpe_ai_checkpoint_wrote"))
+    hit("k3", fn, "host_ev_written does not name the told-after call")
+}
+# l and m: an image is never guarded by the mode, and the copy is decided by the record.
+function check_image_owners(fn, t,   u, ask, mode) {
+  u = without_ck_mode_writes(t)
+  if ((names_call(t, "ws_take_before_image") || names_call(t, "wpe_ckrec_then_image") ||
+       names_call(t, "wpe_ckrec_then_image_late") || names_call(t, "ws_rows_of_held_file") ||
+       names_call(t, "ws_restore_snapshot")) && word_at(u, "ck_mode") > 0)
+    hit("l", fn, "reads ck_mode in a function that takes, keeps, shows or restores an image")
+  if (fn == "ws_revert_path") {
+    ask = call_at(u, "wpe_ckrec_may_restore")
+    mode = word_at(u, "ck_mode")
+    if (ask == 0) hit("l", fn, "does not ask wpe_ckrec_may_restore")
+    else if (mode > 0 && mode < ask) hit("l", fn, "reads ck_mode before it asks wpe_ckrec_may_restore")
+  }
+  if (names_call(t, "ws_take_before_image") && fn != "ws_checkpoint_snapshot" && fn != "ws_door_copy" &&
+      fn != "ws_take_before_image")
+    hit("m", fn, "takes a before image outside the checkpoint and the door copy")
+  if (names_call(t, "wpe_ckrec_then_image_late") && fn != "ws_door_copy" && fn != "wpe_ckrec_then_image_late")
+    hit("m", fn, "records a late copy outside the door copy")
+}
+# The return statements of the text T that do not match the regular expression OK_RE (in
+# bad_returns), and how many there are in all (in all_returns): k2 reads what a function hands back.
+function count_returns(t, ok_re,   rest, r) {
+  rest = t; bad_returns = 0; all_returns = 0
+  while (match(rest, /(^|[^A-Za-z0-9_])return([^A-Za-z0-9_][^;]*)?;/)) {
+    r = substr(rest, RSTART, RLENGTH)
+    rest = substr(rest, RSTART + RLENGTH)
+    sub(/^.*return/, "return", r)
+    all_returns++
+    if (r !~ ok_re) bad_returns++
+  }
+}
+# k2: a yes to a hosted request.  host_ev_permission hands back 0 or what host_cover_allowed_write
+# gives (so every yes passes the copy); host_cover_allowed_write names the door and hands back the
+# answer it was given; the event table has host_ev_permission as its permission member and
+# host_ev_written as its last (k3); the answer goes out from one place.
+function check_hosted_yes(fn, t,   table, items, n, rest) {
+  if (fn == "host_ev_permission") {
+    count_returns(t, "^return[ \t]+(0|host_cover_allowed_write[ \t]*\\()")
+    if (bad_returns > 0) hit("k2", fn, "returns an answer that did not pass through host_cover_allowed_write")
+    if (all_returns - bad_returns == 0 || t !~ /return[ \t]+host_cover_allowed_write[ \t]*\(/)
+      hit("k2", fn, "never returns through host_cover_allowed_write")
+  }
+  if (fn == "host_cover_allowed_write") {
+    count_returns(t, "^return[ \t]+ok[ \t]*;")
+    if (bad_returns > 0 || all_returns == 0) hit("k2", fn, "does not hand back the answer it was given (return ok)")
+    if (!names_call(t, "wpe_ai_checkpoint_before_write")) hit("k2", fn, "does not name the door")
+  }
+  if (match(t, /wpe_host_events[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*\{[^}]*\}/)) {
+    table = substr(t, RSTART, RLENGTH)
+    sub(/^[^{]*\{/, "", table); sub(/\}.*$/, "", table)
+    gsub(/[ \t]/, "", table)
+    n = split(table, items, ",")
+    if (n < 7 || items[6] != "host_ev_permission") hit("k2", fn, "the permission member of the event table is not host_ev_permission")
+    if (n < 7 || items[7] != "host_ev_written") hit("k3", fn, "the last member of the event table is not host_ev_written")
+  }
+  if (base_name == "we_ai_host.c" && fn != "host_answer_permission") {
+    rest = t
+    while (match(rest, /(^|[^A-Za-z0-9_])host_answer_permission[ \t]*\(/)) {
+      answer_calls++
+      rest = substr(rest, RSTART + RLENGTH)
+    }
+  }
+}
+# k4: an engine told to write without asking.  In we_ai_host.c the one permission mode is the
+# define HOST_MODE_ASK "manual", and the word after "--permission-mode" is that define; no flag
+# that skips the asks.  In every we_ai file e_ai_cli_mode is only ever given WPE_AI_CLI_TEXTONLY.
+# Not seen by any clause: the settings of the CLI itself (permissions.allow rules, its hooks) and a host
+# command the user configured, which runs the flags its author wrote: those writes are caught by
+# the review (J1, J3), not prevented.
+function check_host_literals(fn, t,   u) {
+  if (t ~ /dangerously-skip-permissions/) hit("k4", fn, "names a flag that lets the engine skip its permission asks")
+  if (fn == "#define") {
+    if (t ~ /(^|[^A-Za-z0-9_])HOST_MODE_[A-Z]+/ && t !~ /define[ \t]+HOST_MODE_ASK[ \t]+"manual"[ \t]*$/)
+      hit("k4", fn, "a HOST_MODE_ define that is not HOST_MODE_ASK holding manual")
+    return
+  }
+  u = t
+  gsub(/"--permission-mode"[ \t]*;[ \t]*argv[ \t]*\[[^]]*\][ \t]*=[ \t]*HOST_MODE_ASK[ \t]*;/, "", u)
+  if (u ~ /--permission-mode/) hit("k4", fn, "the word after --permission-mode is not HOST_MODE_ASK")
+}
+function check_cli_mode(fn, t,   rest, v) {
+  rest = t
+  while (match(rest, /(^|[^A-Za-z0-9_])e_ai_cli_mode[ \t]*=[^=]/)) {
+    v = substr(rest, RSTART + RLENGTH - 1)
+    rest = substr(rest, RSTART + RLENGTH)
+    if (v !~ /^[ \t]*WPE_AI_CLI_TEXTONLY([^A-Za-z0-9_]|$)/)
+      hit("k4", fn, "gives e_ai_cli_mode something but WPE_AI_CLI_TEXTONLY")
+  }
+}
 BEGIN {
-  blank_incom = 0; total = 0
+  blank_incom = 0; total = 0; answer_calls = 0
   fill_set(A_SET, a_names); fill_set(E_SET, e_names); fill_set(C_SET, c_names)
   fill_set(RC_SET, row_callers); fill_set(CC_SET, cmp_callers)
   fill_set(CMP_SET, "strcmp strncmp memcmp strcasecmp strncasecmp bcmp")
@@ -343,6 +500,25 @@ END {
       hit("i", fn, "compares characters of two paths outside the functions that order and look up paths")
     if (is_any_c && ftext[fn] ~ /\([ \t]*void[ \t]*\)[ \t]*wpe_ckrec_/)
       hit("g", fn, "a result of the owner is thrown away with a (void) cast")
+    if (is_ai && !is_hdr) {
+      check_door_calls(fn, ftext[fn])
+      check_image_owners(fn, ftext[fn])
+      check_hosted_yes(fn, ftext[fn])
+      check_cli_mode(fn, ftext[fn])
+    }
+    if (is_ck && (fn == "ck_emit_present" || fn == "ck_emit_then_names")) {
+      if (ftext[fn] ~ /(->|\.)[ \t]*(ignored|hidden)([^A-Za-z0-9_]|$)/)
+        hit("n", fn, "reads the member ignored or hidden: ask ck_is_own_name and ck_is_quiet")
+      if (ftext[fn] !~ /ck_is_quiet[ \t]*\(/)
+        hit("n", fn, "does not ask ck_is_quiet whether a name was written")
+    }
+  }
+  if (answer_calls > 1) hit("k2", "-", "the hosted answer goes out from more than one place (host_answer_permission)")
+  split(need_here, needh, " ")
+  for (k in needh) if (!(needh[k] in defined)) printf "BLIND|%s|%s is not defined: the clause is blind\n", base_name, needh[k]
+  if (is_ck) {
+    split(need_ck, needc, " ")
+    for (k in needc) if (!(needc[k] in defined)) printf "BLIND|%s|%s is not defined: the clause is blind\n", base_name, needc[k]
   }
   if (is_ws) {
     split(need_ws, need, " ")
@@ -367,6 +543,11 @@ scan_file() {
     *) is_ws=0; is_ck=0; ab=0 ;;
   esac
   is_hdr=0; is_ai=0
+  need_here=
+  case $file in
+    we_ai_ui.c) need_here="host_ev_permission host_cover_allowed_write host_ev_written" ;;
+    we_ai_host.c) need_here="host_argv host_answer_permission" ;;
+  esac
   case $file in *.h) is_hdr=1 ;; esac
   case $file in we_ai*) is_ai=1 ;; esac
   awk -v base_name="$file" -v is_ws=$is_ws -v is_ck=$is_ck -v scope_ab=$ab -v is_hdr=$is_hdr \
@@ -375,7 +556,9 @@ scan_file() {
       -v a_names="$A_NAMES" -v e_names="$E_NAMES" -v c_names="$C_NAMES" \
       -v git_verbs="$GIT_VERBS" -v row_callers="$ROW_CALLERS" -v cmp_callers="$CMP_CALLERS" \
       -v char_pp="$CHAR_PP_ALLOWED" -v words="$WORDS" -v ws_struct="$WS_STRUCT" \
-      -v need_ws="ws_add_change ws_rows_of_verdict ws_rows_of_edit ws_changes_from_gitdiff ws_row_of_unread_git_edit" \
+      -v need_ws="ws_add_change ws_rows_of_verdict ws_rows_of_edit ws_changes_from_gitdiff ws_row_of_unread_git_edit wpe_ai_write_judged_file ws_revert_path ws_door_copy ws_checkpoint_snapshot" \
+      -v need_ck="ck_emit_present ck_emit_then_names ck_is_quiet ck_is_own_name" \
+      -v need_here="$need_here" \
       "$BLANK_C$SCAN_AWK" "$path"
 }
 
@@ -698,6 +881,29 @@ static void ws_git_ok(void)
  wpe_write_leaf_ok("x");
  wpe_write_wrap("x");
 }
+int wpe_ai_write_judged_file(void)
+{
+ /*PLANT:before_door*/
+ wpe_ai_checkpoint_before_write();   /*PLANT:door_call*/
+ return wpe_write_save_text();
+}
+static int ws_revert_path(void)
+{
+ int image;
+ /*PLANT:revert_first*/
+ if (wpe_ckrec_may_restore(0, 0, &image)) return 0;   /*PLANT:may_restore*/
+ return ck_mode == 1;
+}
+static void ws_door_copy(void)
+{
+ ws_take_before_image();
+ wpe_ckrec_then_image_late();
+}
+static void ws_checkpoint_snapshot(void)
+{
+ ws_take_before_image();
+ ck_mode = 2;
+}
 static void ws_other(void)
 {
  /*PLANT:body*/
@@ -710,6 +916,58 @@ emit_other_clean() {
   cat <<'EOF'
 static int other_clean(void) { return 0; }
 /*PLANT:other*/
+EOF
+}
+
+emit_ui_clean() {
+  cat <<'EOF'
+static void host_ev_text(void) { }
+static void host_ev_tool(void) { }
+static void host_ev_file(void)
+{
+ e_ai_cli_mode = WPE_AI_CLI_TEXTONLY;
+ if (e_ai_cli_mode == WPE_AI_CLI_AUTO) return;
+}
+static int host_cover_allowed_write(void)
+{
+ int ok = 1;
+ wpe_ai_checkpoint_before_write();   /*PLANT:cover_door*/
+ /*PLANT:cover_body*/
+ return ok;
+}
+static int host_ev_permission(void)
+{
+ int ok = 1;
+ /*PLANT:perm_body*/
+ if (ok < 0) return 0;
+ return host_cover_allowed_write(0, 0, 0, 0, ok);   /*PLANT:perm_return*/
+}
+static void host_ev_written(void)
+{
+ wpe_ai_checkpoint_wrote();   /*PLANT:written_call*/
+}
+static const wpe_host_events g_host_ev = {
+ host_ev_text, host_ev_tool, host_ev_file, host_ev_notice, host_ev_result,
+ host_ev_permission, host_ev_written   /*PLANT:events*/
+};
+EOF
+}
+
+emit_host_clean() {
+  cat <<'EOF'
+#define HOST_MODE_ASK   "manual"   /*PLANT:mode_define*/
+/*PLANT:host_define*/
+static void host_answer_permission(void) { }
+static void host_argv(void)
+{
+ argv[a++] = "--permission-mode";
+ argv[a++] = HOST_MODE_ASK;   /*PLANT:mode_value*/
+ /*PLANT:host_body*/
+}
+static void host_handle_line(void)
+{
+ host_answer_permission();   /*PLANT:answer*/
+}
 EOF
 }
 
@@ -740,6 +998,26 @@ static int ck_other(void)
 {
  /*PLANT:ck_body*/
  return 0;
+}
+static int ck_is_own_name(const CkEntry *e)
+{
+ return e->hidden;
+}
+static int ck_is_quiet(WpeCkRecord *r, const CkEntry *e)
+{
+ return e->ignored && r != 0;
+}
+static int ck_emit_present(WpeCkRecord *r, const CkEntry *e)
+{
+ if (ck_is_own_name(e) || ck_is_quiet(r, e)) return 0;
+ /*PLANT:ck_emit_present*/
+ return 1;
+}
+static int ck_emit_then_names(WpeCkRecord *r, const CkEntry *t)
+{
+ if (ck_is_quiet(r, t)) return 0;   /*PLANT:ck_quiet_call*/
+ /*PLANT:ck_emit_then*/
+ return 1;
 }
 const char *wpe_ckrec_row_text(const WpeCkVerdict *v)
 {
@@ -888,6 +1166,8 @@ selftest() {
   mkdir -p "$WORK/fx"
   emit_ws_clean > "$WORK/fx/we_ai_ws.c"
   emit_other_clean > "$WORK/fx/we_ai_other.c"
+  emit_ui_clean > "$WORK/fx/we_ai_ui.c"
+  emit_host_clean > "$WORK/fx/we_ai_host.c"
   emit_product_clean > "$WORK/fx/we_write.c"
   emit_ck_clean > "$WORK/fx/we_ai_ckrec.c"
   emit_hdr_clean > "$WORK/fx/we_ai_ckrec.h"
@@ -992,6 +1272,11 @@ selftest() {
   canary f-new-file body ' say("[AI] new file");' "words [AI] new file"
   canary f-split body ' say("[AI] new " "file");' "words [AI] new file"
   canary f-removed body ' say("[AI] removed");' "words [AI] removed"
+  canary f-changed-no-copy body ' say("[AI] changed, no copy");' "words [AI] changed, no copy"
+  canary f-changed-during body ' say("changed during the run: x");' "words changed during the run"
+  canary f-wrote body ' say("x was written with no copy in the checkpoint");' "words was written with no copy"
+  canary f-late-copy body ' say("the checkpoint did not look at x");' "words the checkpoint did not look at"
+  canary f-quiet body ' say("2 files the review does not list were changed");' "words files the review does not list"
   canary f-last-line body ' say("ALL changes reverted to the checkpoint");' "words ALL changes reverted"
   canary f-empty body ' say("=== AI changeset: no files changed ===");' "words no files changed"
   canary f-not-watched body ' say("not watched: x");' "words not watched:"
@@ -1022,6 +1307,48 @@ selftest() {
   canary i-char-compare ck_body ' return *a == *b;' "compares characters"
   canary i-index-compare ck_body ' return a[i] != b[i];' "compares characters"
   canary i-size ck_body ' return (int)wpe_seen_size(s);' "wpe_seen_size outside ck_maybe_copy"
+
+  # n: a quiet name is skipped only by asking whether it was written.
+  canary n-member-ignored ck_emit_present ' if (e->ignored) return 0;' "reads the member ignored or hidden"
+  canary n-member-hidden ck_emit_then ' if (t->hidden) return 0;' "reads the member ignored or hidden"
+  canary n-member-dot ck_emit_present ' if ((*e).ignored) return 0;' "reads the member ignored or hidden"
+  canary n-predicate-dropped ck_quiet_call '' "does not ask ck_is_quiet"
+
+  # k1: the door is named by the write owner before its first save, and by nothing else
+  # (the hosted cover, which the hosted pass adds, is the one other place).
+  canary k1-door-dropped door_call '' "does not name wpe_ai_checkpoint_before_write before"
+  canary k1-save-first before_door ' wpe_write_save_text();' "saves before it names wpe_ai_checkpoint_before_write"
+  canary k1-other-caller body ' wpe_ai_checkpoint_before_write();' "names the door outside"
+  canary k1-other-caller-split body ' wpe_ai_checkpoint_before_write\n  (f, real, 0);' "names the door outside"
+  # k2: a yes to a hosted request passes the copy, and the answer goes out from one place.
+  canary k2-return-ok perm_body ' return ok;' "did not pass through host_cover_allowed_write"
+  canary k2-return-one perm_return ' return 1;' "did not pass through host_cover_allowed_write"
+  canary k2-return-split perm_body ' if (ok) return\n  ok;' "did not pass through host_cover_allowed_write"
+  canary k2-cover-changes-answer cover_body ' return 1;' "does not hand back the answer"
+  canary k2-cover-no-door cover_door '' "does not name the door"
+  canary k2-table-permission events ' host_ev_other, host_ev_written' "permission member of the event table is not host_ev_permission"
+  canary k2-answer-twice answer ' host_answer_permission();\n host_answer_permission();' "more than one place"
+  # k3: the told-after call has only the hosted place.
+  canary k3-other-caller body ' wpe_ai_checkpoint_wrote();' "names the told-after call outside"
+  canary k3-written-drops written_call '' "does not name the told-after call"
+  canary k3-table-last events ' host_ev_permission, host_ev_other' "last member of the event table is not host_ev_written"
+  # k4: no engine is told to write without asking.
+  canary k4-define-edits host_define '#define HOST_MODE_EDITS "acceptEdits"' "HOST_MODE_ define"
+  canary k4-define-changed mode_define '#define HOST_MODE_ASK   "auto"' "HOST_MODE_ define"
+  canary k4-mode-literal mode_value ' argv[a++] = "acceptEdits";' "not HOST_MODE_ASK"
+  canary k4-mode-other-define mode_value ' argv[a++] = HOST_MODE_OTHER;' "not HOST_MODE_ASK"
+  canary k4-skip-flag host_body ' argv[a++] = "--dangerously-skip-permissions";' "skip its permission asks"
+  canary k4-cli-mode body ' e_ai_cli_mode = WPE_AI_CLI_EDITS;' "WPE_AI_CLI_TEXTONLY"
+  canary k4-cli-mode-compact body ' e_ai_cli_mode=WPE_AI_CLI_AUTO;' "WPE_AI_CLI_TEXTONLY"
+  # l: no image function reads the mode (an assignment is not a read), and the revert asks the record first.
+  canary l-restore-reads-mode body ' ws_restore_snapshot(); if (ck_mode == 1) return;' "reads ck_mode in a function"
+  canary l-bang-reads-mode body ' ws_rows_of_held_file(); if (!ck_mode) return;' "reads ck_mode in a function"
+  canary l-then-image-reads-mode body ' wpe_ckrec_then_image(); if (ck_mode != 2) return;' "reads ck_mode in a function"
+  canary l-revert-reads-first revert_first ' if (ck_mode == 1) return 1;' "reads ck_mode before it asks"
+  canary l-revert-never-asks may_restore '' "does not ask wpe_ckrec_may_restore"
+  # m: the copy is decided by the record: one function takes the late image.
+  canary m-take-elsewhere body ' ws_take_before_image();' "takes a before image outside"
+  canary m-late-elsewhere body ' wpe_ckrec_then_image_late();' "records a late copy outside"
 
   selftest_compile
   selftest_objects
@@ -1175,5 +1502,5 @@ if [ -n "$SKIPPED" ]; then
   echo "check-checkpoint-record: SKIP,$SKIPPED the source halves and their canaries passed"
   exit $SKIP
 fi
-echo "check-checkpoint-record: ok (a, b, c, d, e, f, g, h, i, o; $canaries_run canaries)"
+echo "check-checkpoint-record: ok (a, b, c, d, e, f, g, h, i, k1, k2, k3, k4, l, m, n, o; $canaries_run canaries)"
 exit 0
