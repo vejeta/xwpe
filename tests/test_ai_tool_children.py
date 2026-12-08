@@ -258,18 +258,40 @@ FLOOD_S = TOOL_TIMEOUT_S
 FLOOD_READS_PER_WAKE = 16      # the capture's bound: chunks one wake may take
 
 
+FLOOD_APPROVED = "agent auto-approve yes"
+FLOOD_DONE = "agent tool done"
+
+
+def _after_flood_approval(trace):
+    """The trace from the flood command's approval on. The checkpoint's gits
+    ran as captures before it and left their own "agent tool done" lines, which
+    say nothing about the flood."""
+    text = _trace(trace)
+    if FLOOD_APPROVED not in text:
+        return ""
+    return text.split(FLOOD_APPROVED, 1)[1]
+
+
 def _flood_menu_before_end(s, trace):
     """Open the Alt-G menu as the flood runs; True when the menu is on the
-    screen while the trace has no "agent tool done" yet."""
+    screen while the flood's own run has no "agent tool done" yet."""
     os.write(s.master_fd, ALT.AI.encode())
 
     def menu_or_end():
         return (MENU_ROW in "\n".join(s.display(drain=0))
-                or "agent tool done" in _trace(trace))
+                or FLOOD_DONE in _after_flood_approval(trace))
 
     wait_until(s, menu_or_end, FLOOD_S + 3, "the menu while a command floods")
-    return ("agent tool done" not in _trace(trace)
+    return (FLOOD_DONE not in _after_flood_approval(trace)
             and MENU_ROW in "\n".join(s.display(drain=0)))
+
+
+def _wait_flood_end(s, trace, limit):
+    """True once the flood command's own end is in the trace; @limit as for
+    _wait_trace."""
+    def flood_ended():
+        return FLOOD_DONE in _after_flood_approval(trace)
+    return wait_until(s, flood_ended, limit, "the flood command to end")
 
 
 # @scenario SC-ai-runtime-45
@@ -285,12 +307,13 @@ def test_a_tool_command_that_floods_its_output_does_not_hold_the_editor(tmp_path
         started = _wait_trace(s, trace, "agent auto-approve yes", START_LIMIT_S)
         served = started and _flood_menu_before_end(s, trace)
         s.key(ESC, delay=0.4)                          # closes the menu, not the run
-        ended = _wait_trace(s, trace, "agent tool done", FLOOD_S + 6)
+        ended = _wait_flood_end(s, trace, FLOOD_S + 6)
         txt = _trace(trace)
+        flood_txt = _after_flood_approval(trace)
     assert started, "the command never ran:\n" + txt
     assert served, "the menu waited for the flood to end:\n" + txt
     assert ended, "the command never ended:\n" + txt
-    m = re.search(r"agent tool done status=\d+ timed_out=\d+ most_reads=(\d+)", txt)
+    m = re.search(r"agent tool done status=\d+ timed_out=\d+ most_reads=(\d+)", flood_txt)
     assert m, "the end of the run did not say how much one wake took:\n" + txt
     assert int(m.group(1)) == FLOOD_READS_PER_WAKE, \
         "one wake took %s chunks, not the bound of %d:\n%s" % (
