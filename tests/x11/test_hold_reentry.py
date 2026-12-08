@@ -17,8 +17,9 @@ terminate request.  The Wayland twin (tests/wayland/test_hold_reentry.py)
 runs the same body: Wayland reports a press once already, so there the rows
 guard the same behaviour.
 
-A click on the menu bar acts when the button comes up: the fifth row shows a
-dropdown replaced by another only after the release.
+A press on a title of the menu bar under an open dropdown opens that title's
+menu at once and the pointer is followed (tests/x11/test_hold_follow.py has
+the follow rows); the fifth row shows the dropdown replaced at the press.
 
 Rows 07 to 09 read the editor's trace: a click that waits for its release
 is a hold the owner names, so the line is there while the button is down.
@@ -142,10 +143,11 @@ def test_a_press_on_the_menu_bar_under_a_dropdown_held_uses_no_cpu(xwpe):
 
 # @scenario SC-hold-reentry-05
 @pytest.mark.parametrize("xwpe", [HOLD_ENV], indirect=True)
-def test_a_press_on_another_menu_title_switches_menus_after_the_release(xwpe):
-    """The File dropdown is open and the Edit title is pressed: the File
-    dropdown stays while the button is down and the Edit dropdown comes when
-    it is let go, as every click acts."""
+def test_a_press_on_another_menu_title_switches_menus_at_the_press(xwpe):
+    """The File dropdown is open and the Edit title is pressed: the Edit
+    dropdown is there with the button still down (the press opens a menu and
+    the pointer is followed, as in Turbo Vision) and stays after the
+    release on the title."""
     _open_the_file_dropdown(xwpe)
     before = xwpe.screenshot()
     with _hold_at(xwpe, EDIT_TITLE):
@@ -153,10 +155,10 @@ def test_a_press_on_another_menu_title_switches_menus_after_the_release(xwpe):
         held = xwpe.screenshot()
     time.sleep(SETTLE_S)
     after = xwpe.screenshot()
-    assert changed_pixels(before, held) < SAME_SCREEN_PIXELS, \
-        "the menus switched under the held button"
-    assert changed_pixels(before, after) > MENU_SWITCHED_PIXELS, \
-        "the Edit dropdown did not come after the release"
+    assert changed_pixels(before, held) > MENU_SWITCHED_PIXELS, \
+        "the menus did not switch at the press"
+    assert changed_pixels(held, after) < SAME_SCREEN_PIXELS, \
+        "the Edit dropdown did not stay after the release on its title"
 
 
 def _the_owner_holds(xwpe, what):

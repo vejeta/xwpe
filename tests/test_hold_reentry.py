@@ -1,14 +1,14 @@
-"""A click on the menu bar under a dropdown acts when the button comes up (terminal).
+"""A click on the menu bar under a dropdown switches menus at the press (terminal).
 
-A press on another title of the menu bar, with a dropdown open, used to
-switch menus at the press.  It now waits for the release like every other
-click, through the one owner of held buttons (we_hold.c), and the editor
-serves its loop while the button is down.  The X11 and Wayland rows of the
-same class are in tests/x11/test_hold_reentry.py (the display that used to
-answer the same click again and again, and spin).
+A press on another title of the menu bar, with a dropdown open, switches
+menus at the press and the pointer is followed while the button is down,
+through the one owner of held buttons (we_hold.c); the editor serves its
+loop meanwhile.  The X11 and Wayland rows of the same class are in
+tests/x11/test_hold_reentry.py (the display that used to answer the same
+click again and again, and spin).
 
-The rows read the screen: the File dropdown stays while the press is held
-and the Edit dropdown is there after the release.
+The rows read the screen: the Edit dropdown is there while the press is
+held and after the release.
 """
 from wpe_driver import WpeSession, ALT
 
@@ -29,17 +29,17 @@ def _screen(w):
 
 
 # @scenario SC-hold-reentry-06
-def test_a_press_on_another_menu_title_switches_menus_after_the_release(tmp_path):
-    """The File dropdown is open and the Edit title is pressed: the File
-    dropdown stays while the button is down and the Edit dropdown comes when
-    it is let go."""
+def test_a_press_on_another_menu_title_switches_menus_at_the_press(tmp_path):
+    """The File dropdown is open and the Edit title is pressed: the Edit
+    dropdown is there with the button still down and stays after the
+    release on its title."""
     with WpeSession(str(tmp_path), SEED) as w:
         w.key(ALT.FILE, delay=0.8)
         assert FILE_MARK in _screen(w), "the File dropdown did not open"
         w.key(_sgr(0, EDIT_COL, MENU_BAR_ROW), delay=0.8)
         held = _screen(w)
-        assert FILE_MARK in held and EDIT_MARK not in held, \
-            "the menus switched under the held button"
+        assert EDIT_MARK in held and FILE_MARK not in held, \
+            "the menus did not switch at the press"
         w.key(_sgr(0, EDIT_COL, MENU_BAR_ROW, press=False), delay=0.8)
-        assert EDIT_MARK in _screen(w), "the Edit dropdown did not come after the release"
+        assert EDIT_MARK in _screen(w), "the Edit dropdown did not stay after the release"
         assert w.alive()

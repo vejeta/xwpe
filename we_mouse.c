@@ -225,13 +225,13 @@ int e_m2_mouse(int xa, int ya, int xe, int ye, OPTK *fopt)
 
  if (e_mouse.y == MAXSLNS) c = e_m3_mouse();
  else if (e_mouse.y == 0)
-  return(e_key_after_release("a click on the menu bar", e_m1_mouse(), 0));
+  return(e_m1_mouse());  /* the press opens that title's menu, which follows the button */
  else if (e_mouse.x <= xa || e_mouse.x >= xe || e_mouse.y <= ya ||
    e_mouse.y >= ye)
   c = WPE_ESC;
  else  c = fopt[e_mouse.y-ya-1].o;
- while (e_mshit())
-  ;
+ if (!e_hold_until_release("a click in a menu"))
+  return(0);
  return(c);
 }
 
