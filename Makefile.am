@@ -2067,6 +2067,8 @@ EXTRA_DIST = \
   tests/test_ai_loop.c \
   tests/test_ai_live.c \
   tests/test_ai_waiting_notice.py \
+  tests/test_ai_stall_keys.py \
+  tests/test_ai_host_quiet.py \
   tests/check-ai-liveness.sh \
   tests/test_ai_shell_quote.c \
   tests/test_ai_tool_line.py \
@@ -2284,6 +2286,7 @@ EXTRA_DIST = \
   tests/inner_job_cut.py \
   tests/test_job_cut.py \
   tests/harness/job_cut.py \
+  tests/harness/evidence_overlay_depth.py \
   tests/harness/skew.py \
   tests/program_gate.py \
   tests/test-waits.allow \
@@ -2932,6 +2935,7 @@ EXTRA_DIST = \
   tests/wayland/test_ai_approval_in_view.py \
   tests/wayland/test_ai_capture_keys.py \
   tests/wayland/test_ai_capture_wait.py \
+  tests/wayland/test_ai_stall_keys.py \
   tests/wayland/test_ai_contain_apply_unsaved.py \
   tests/wayland/test_ai_contain_box_view.py \
   tests/wayland/test_ai_contain_d185_commit_fixes.py \
@@ -3013,6 +3017,7 @@ EXTRA_DIST = \
   tests/x11/test_ai_approval_in_view.py \
   tests/x11/test_ai_capture_keys.py \
   tests/x11/test_ai_capture_wait.py \
+  tests/x11/test_ai_stall_keys.py \
   tests/x11/test_ai_contain_apply_unsaved.py \
   tests/x11/test_ai_contain_box_view.py \
   tests/x11/test_ai_contain_d185_commit_fixes.py \

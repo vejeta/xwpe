@@ -17,6 +17,8 @@
 #include <ctype.h>
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <netdb.h>
 #include <time.h>
 
@@ -162,6 +164,51 @@ static void ai_http_set_nonblocking(int fd)
  if (fl != -1) fcntl(fd, F_SETFL, fl | O_NONBLOCK);
 }
 
+/* How a stream socket notices a server that is gone without a word: the
+ * kernel starts asking after this many seconds of silence, asks again at
+ * this interval, and gives up after this many unanswered asks (about a
+ * minute in all).  A silent model is not a dead server: the model keeps its
+ * connection and the asks are answered by the machine, not by the model. */
+#define AI_HTTP_KEEPALIVE_IDLE_S     30
+#define AI_HTTP_KEEPALIVE_INTERVAL_S 10
+#define AI_HTTP_KEEPALIVE_COUNT      3
+
+/**
+ * ai_http_keep_alive_option - Set one numeric keepalive option where the system has it.
+ * @fd: the socket; @level, @name: the option; @value: its setting.
+ */
+static void ai_http_keep_alive_option(int fd, int level, int name, int value)
+{
+ (void)setsockopt(fd, level, name, &value, sizeof value);
+}
+
+/**
+ * ai_http_keep_alive - Let the system tell the editor that the server is gone.
+ * @fd: the socket of a connection to the model's server.
+ *
+ * What the user gets: a server that vanishes while a model is silent (a
+ * machine switched off, a cable pulled) ends the wait as a transport error
+ * within about a minute, instead of the waiting line standing until the
+ * answer deadline.  Linux, FreeBSD and NetBSD take the three values per
+ * socket, macOS takes the idle time under its own name, and OpenBSD has no
+ * per-socket values: it keeps the system's, with the option itself on.
+ */
+static void ai_http_keep_alive(int fd)
+{
+ ai_http_keep_alive_option(fd, SOL_SOCKET, SO_KEEPALIVE, 1);
+#if defined(TCP_KEEPIDLE)
+ ai_http_keep_alive_option(fd, IPPROTO_TCP, TCP_KEEPIDLE, AI_HTTP_KEEPALIVE_IDLE_S);
+#elif defined(TCP_KEEPALIVE)
+ ai_http_keep_alive_option(fd, IPPROTO_TCP, TCP_KEEPALIVE, AI_HTTP_KEEPALIVE_IDLE_S);
+#endif
+#if defined(TCP_KEEPINTVL)
+ ai_http_keep_alive_option(fd, IPPROTO_TCP, TCP_KEEPINTVL, AI_HTTP_KEEPALIVE_INTERVAL_S);
+#endif
+#if defined(TCP_KEEPCNT)
+ ai_http_keep_alive_option(fd, IPPROTO_TCP, TCP_KEEPCNT, AI_HTTP_KEEPALIVE_COUNT);
+#endif
+}
+
 /**
  * ai_http_free_addrs - Let go of the addresses an open still had to try.
  * @c: the connection.
@@ -284,6 +331,7 @@ static int ai_http_connect_next(wpe_http_conn *c, char *errbuf, size_t errsz)
   fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
   if (fd < 0) { c->last_errno = errno; continue; }
   ai_http_set_nonblocking(fd);
+  ai_http_keep_alive(fd);
   if (ai_http_place_socket(c, fd) < 0) { c->last_errno = errno; continue; }
   if (connect(c->fd, ai->ai_addr, ai->ai_addrlen) == 0)
    return ai_http_connected(c, errbuf, errsz);

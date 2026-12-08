@@ -423,7 +423,7 @@ class EditSession:
                     fds.remove(fd)
                     continue
                 if fd == self.dump_fd:
-                    self.reader.feed(data)
+                    self._feed_dump(data)
                 else:
                     self._feed_screen(data)
 
@@ -514,7 +514,7 @@ class EditSession:
                 continue
             if fd == self.dump_fd:
                 counts["dump"] += len(data)
-                self.reader.feed(data)
+                self._feed_dump(data)
             else:
                 counts["pty"] += len(data)
                 self._feed_screen(data)

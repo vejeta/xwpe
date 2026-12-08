@@ -29,6 +29,21 @@ Bugs fixed in 1.6.x:
   for a start it refuses).  An option this build cannot hold (--discard,
   --swap, --net endpoint, --forward) is refused, never dropped.
   tests/contain_probe.py gained `proof`, the one run a lane makes inside it.
+* A long wait for a local model now has choices.  While the notice of a silent
+  server stands, the Alt-G menu lists Keep waiting (Alt-G W: the next notice
+  comes one notice time later) and, for an agent or Multi-file run that has a
+  step to fold, Retry with less context (Alt-G L: the held turn is given up and
+  sent again with the oldest step folded, three times a run, never counted as a
+  step).  The new keys AIStallNotice (seconds of silence before the notice, as
+  XWPE_AI_STALL_NOTICE) and AIStallPolicy (ask, wait, retry or cancel;
+  XWPE_AI_STALL_POLICY) let a run nobody watches choose by itself: retry never
+  retries a model that is loading, and a run that used its retries stops naming
+  the key.  Every connection to the server now asks the system to check an
+  idle peer, so a server that vanishes ends the wait within about a minute
+  (once the request is acknowledged and the line is idle).
+  The notice's usual time is now learned in the measure it is used in (the
+  whole request over the time the server took to read it), and the server's
+  durations are read without wrapping on a machine with a 32-bit long.
 * A local model that can think is now asked to think for a chat and a
   Multi-file edit and not for an agent turn, an Edit or a completion, where
   thinking first only made each step slower.  The new key AIThink (auto, on,
@@ -1114,6 +1129,9 @@ Changes
   transport error naming host:port; a question that timed out, was closed
   with no answer or was answered with an error says nothing and ends nothing.
   The claude CLI at work says "the claude CLI is working (process alive)".
+  A hosted engine (Alt-G g) that has said nothing for as long says "[agent]
+  the agent engine is working (process alive) 12s", offers Alt-G W (keep
+  waiting) and Esc still interrupts the turn; any output from it starts the silence again.
   Nothing ends because a wait is long: the notice names Esc, and
   AIAnswerTimeout still ends a request that never gets a first byte.
 

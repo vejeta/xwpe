@@ -227,6 +227,8 @@ These keys work in wpe and xwpe, the programming modes, and not in we.
 @item Read folders @tab Withdraw a folder the assistant may read @tab @kbd{Alt-G R} @tab @kbd{Alt-G R} @tab
 @item Clear conversation @tab Start a new conversation @tab @kbd{Alt-G N} @tab @kbd{Alt-G N} @tab
 @item AI settings @tab Open the assistant's settings @tab @kbd{Alt-G S} @tab @kbd{Alt-G S} @tab
+@item Keep waiting @tab While the assistant's notice stands, wait on for the model @tab @kbd{Alt-G W} @tab @kbd{Alt-G W} @tab
+@item Retry with less context @tab While the assistant's notice stands, send the turn again folded shorter @tab @kbd{Alt-G L} @tab @kbd{Alt-G L} @tab
 @end multitable
 
 @subsection Watches window

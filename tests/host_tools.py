@@ -423,7 +423,8 @@ FACT_TOOLS = ("unshare", "sleep", "git")
 YES = "yes"
 NO = "no"
 GIT_VERSION_LINE = re.compile(r"git version \S+")
-WESTON_VERSION_LINE = re.compile(r"weston \d[\w.+-]*")
+BWRAP_VERSION_LINE = re.compile(r"bubblewrap \d[\w.+-]*")
+WESTON_VERSION_LINE =re.compile(r"weston \d[\w.+-]*")
 LANDLOCK_WORD = re.compile(r"landlock=\d+")
 WAYLAND_LAYER_TOOLS = ("Xvfb", "xdotool", "weston")
 UNKNOWN_FORMAT = "unknown (%s)"
@@ -745,6 +746,14 @@ def _ask_git():
     return _first_line_of(["git", "--version"], GIT_VERSION_LINE) or UNKNOWN_FORMAT % "unexpected output"
 
 
+def _ask_bubblewrap():
+    """The bubblewrap version line, or why there is none."""
+    bwrap = _wrapper("bwrap")
+    if not bwrap:
+        return MISSING_FORMAT % "bubblewrap"
+    return _first_line_of([bwrap, "--version"], BWRAP_VERSION_LINE) or UNKNOWN_FORMAT % "unexpected output"
+
+
 # In report order.  A fact a row may declare (needs("fact:...")) has its skip
 # sentence in DECLARABLE; every other fact is supplied by the harness or only
 # reported, and a row may not skip for it.
@@ -762,6 +771,7 @@ FACTS = collections.OrderedDict([
     ("tmp-filesystem", Fact(_ask_tmp_filesystem, "the filesystem of the temporary folder")),
     ("compositor", Fact(_ask_compositor, "the Wayland compositor's version")),
     ("git", Fact(_ask_git, "the git version")),
+    ("bubblewrap", Fact(_ask_bubblewrap, "the bubblewrap version")),
 ])
 DECLARABLE = {
     "namespaces": "this host gives no namespaces: %s",

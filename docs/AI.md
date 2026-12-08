@@ -448,18 +448,44 @@ editor takes keys and Esc cancels. While the first byte is awaited the line adds
 `model reading the prompt (~31k tokens)` (an estimate from the request's size),
 with `usually 40s` once an earlier turn measured how fast the model reads a
 prompt. After 15 s of silence before the first byte, or 10 s inside an answer
-(`XWPE_AI_STALL_NOTICE`, whole seconds, sets both; `1m` is ignored), a wrapped
+(`AIStallNotice` in `xwperc` or `XWPE_AI_STALL_NOTICE`, whole seconds, sets both;
+`1m` is ignored), a wrapped
 row names the silence (`no answer for 48s`, `stream stopped for 12s`), what the
 server reports, the usual time, when `AIAnswerTimeout` would end the request,
-and Esc. For Ollama the server's list of loaded models
+and the keys. The keys are two rows of the `Alt-G` menu that exist only while the
+notice stands: **Keep waiting** (`Alt-G W`) puts the notice away for one more
+notice time and touches nothing, and **Retry with less context** (`Alt-G L`),
+offered only for an agent or Multi-file run that has a step to fold, gives the
+held turn up and sends it again with the oldest step folded into the ledger (the
+system message and the goal stay as they were), saying `[agent] retrying with a
+shorter context (27k -> 18k tokens)`. A retry is not a step of the run, so
+`AIAgentMaxSteps` counts as before, and it is not a cancel; a run may retry three
+times (`agent stall retry=N` in the trace). Esc cancels as always. A run nobody is
+watching can choose by itself with `AIStallPolicy` (`xwperc`, or
+`XWPE_AI_STALL_POLICY` for one session): `ask` (the default) leaves the choice to
+you, `wait` keeps waiting at every notice, `cancel` ends the request at the first
+notice (`agent end reason=stall`, the line names `AIStallPolicy`), and `retry`
+does what `Alt-G L` does while it can help and ends the run with
+`reason=stall` once the three retries are used. `retry` never retries a model
+that is loading or busy with another one (a shorter prompt does not make a load
+faster), and before the first byte it waits until the editor has measured how long
+a prompt of this size takes and that time has passed. Any other value is `ask`.
+For Ollama the server's list of loaded models
 is asked on the editor's loop, once at the notice and every 15 s while it
 stands: the model loaded and its GPU share (`m loaded, 100% GPU`, or `48% GPU:
 slow`), `loading the model`, or `another model is loaded`. A server that
 refuses the connection ends the request at once with `no answer from host:port:
 nothing is listening there any more` (`agent end reason=transport`); a question
 that times out, a connection closed with no answer, an error status or an unreadable answer says `connection open,
-server silent` and ends nothing. The claude CLI says `the claude CLI is working
-(process alive)`. The notice ends nothing by itself. A server that lets the
+server silent` and ends nothing. Every connection to the model's server also
+asks the system to check an idle peer (TCP keepalive: after 30 s of silence, then
+every 10 s, three times; OpenBSD keeps its own system-wide values), so a server that
+disappears without a word, a machine switched off or a cable pulled, ends the wait
+as a transport error within about a minute instead of at the answer deadline (when the request has been acknowledged and the line is idle; the system does not bound unacknowledged data). The claude CLI says `the claude CLI is working
+(process alive)`. A hosted engine (Alt-G g) that has been silent that long says
+`the agent engine is working (process alive)`, offers Alt-G W (keep waiting, never
+Alt-G L); Esc still interrupts its turn and
+any output from it starts the silence again. The notice ends nothing by itself. A server that lets the
 deadline pass ends the
 request with `no answer from host:port within N s (AIAnswerTimeout)`, naming the
 key that sets the wait. The model
@@ -1305,7 +1331,8 @@ fixed setup:
 | `XWPE_AI_CONTAIN_FSIZE` | the file-size limit of an assistant command, in bytes (K, M or G allowed); default 8 GiB, 0 for none |
 | `XWPE_AI_TIMEOUT` | seconds a request waits for the server's first byte: connect, TLS handshake and that byte (`AIAnswerTimeout`, default 600). Once the answer streams, `XWPE_AI_STALL_LIMIT` is the only bound |
 | `XWPE_AI_AGENT_MAX_STEPS` | tool calls an agent run may make before it stops (`AIAgentMaxSteps`, 1 to 1000, default 40; a plan run gets four more) |
-| `XWPE_AI_STALL_NOTICE` | whole seconds of silence before a long wait is explained in a notice row (default: 15 before the first byte, 10 inside an answer; a value that is not all digits keeps the default). Only the notice depends on it; nothing ends |
+| `XWPE_AI_STALL_NOTICE` | whole seconds of silence before a long wait is explained in a notice row (`AIStallNotice`; default: 15 before the first byte, 10 inside an answer; a value that is not all digits keeps the default). Only the notice depends on it; nothing ends |
+| `XWPE_AI_STALL_POLICY` | what a notice nobody answers does (`AIStallPolicy`): `ask` (default, the user chooses with `Alt-G W` / `Alt-G L` / Esc), `wait`, `retry` (send the held turn again with less context, three times a run, then stop with `reason=stall`; never for a model that is loading) or `cancel`; anything else is `ask` |
 | `XWPE_AI_STALL_LIMIT` | whole seconds a reply that has begun may go without a byte before the request ends, naming `AIStallLimit` (`AIStallLimit`, default 0 = never; HTTP backends only) |
 | `XWPE_AI_PROJECT_INSTRUCTIONS` | where the project instructions file is folded in: `agent` (default), `all` or `off` (`AIProjectInstructions`) |
 | `XWPE_AI_PROJECT_INSTRUCTIONS_MAX` | bytes of the project instructions file the prompt carries (`AIProjectInstructionsMax`, default 4095, at most 65536) |
