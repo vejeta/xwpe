@@ -12,14 +12,17 @@ exits leaves no notice behind.  The engine is a deterministic stand-in
 Needs a build with --enable-ai-agent-host; skips otherwise.
 """
 import os
+import re
 import subprocess
 import textwrap
 
 import pytest
+import gui_owner
 from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen, wait_until
 
 SEED = "int main(void){return 0;}\n"
 NOTICE_S = "2"
+KEEP_NOTICE_S = "4"      # long enough to look at the menu between the key and the next notice
 POLL_S = 25
 WIDE = 180               # the notice is one wrapped row; a wide terminal keeps a phrase on one line
 POKES = 3                # output bursts of the steady engine
@@ -140,8 +143,9 @@ def test_alt_g_w_keeps_waiting_on_a_quiet_hosted_engine(tmp_path):
     mock = tmp_path / "mock_quiet.py"
     mock.write_text(MOCK_SILENT)
     trace = tmp_path / "h.trace"
-    with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=_env(mock, trace),
-                    filename="t.c") as s:
+    env = _env(mock, trace)
+    env["XWPE_AI_STALL_NOTICE"] = KEEP_NOTICE_S
+    with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env, filename="t.c") as s:
         s._drain(0.5)
         _task(s, "read the whole tree")
         assert wait_until(s, lambda: "(process alive)" in _screen(s), tmo=POLL_S,
@@ -149,8 +153,58 @@ def test_alt_g_w_keeps_waiting_on_a_quiet_hosted_engine(tmp_path):
         s.key(ALT.AI); s.key("w"); s._drain(0.8)
         assert wait_until(s, lambda: "host wait keep=1" in _trace(trace), tmo=8,
                           what="the keep waiting choice"), _trace(trace)
+        s.key(ALT.AI, delay=0.6)
+        menu = _screen(s)
+        s.key("\033", delay=0.4)
+        assert "Keep waiting" not in menu, "the notice is put away: its key is not on offer\n" + menu
+        assert wait_until(s, lambda: "host wait notice=2" in _trace(trace), tmo=POLL_S,
+                          what="the next notice one notice time later"), _trace(trace)
         s.key("\033"); s._drain(0.8)
         assert wait_screen(s, "turn interrupted", tmo=8), _screen(s)
+    silences = [int(n) for n in re.findall(r"host wait notice=\d+ silence_s=(\d+)", _trace(trace))[:2]]
+    assert silences[1] >= silences[0] + int(KEEP_NOTICE_S), \
+        "the second notice came before one notice time after the key: %s" % silences
+
+
+# The engine asks to run a command, then goes quiet after the answer.
+MOCK_ASKS_THEN_QUIET = textwrap.dedent('''\
+    import sys, json, select
+    def emit(o):
+        sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
+    sys.stdin.readline()                         # the user turn
+    emit({"type": "system", "subtype": "init", "session_id": "mock-asks"})
+    emit({"type": "control_request", "request_id": "r1", "request": {
+        "subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "true"}}})
+    sys.stdin.readline()                         # the editor's answer
+    select.select([sys.stdin], [], [], 60)
+''')
+BOX_HELD_S = 6           # the permission box is read for longer than the notice time
+
+
+# @scenario SC-ai-runtime-70
+def test_the_time_a_permission_box_was_up_is_not_the_engines_quiet(tmp_path):
+    """The user reads the box for longer than the notice time and answers: the engine is quiet from the
+    answer on, so no notice follows at once; it comes one notice time after the answer."""
+    mock = tmp_path / "mock_asks.py"
+    mock.write_text(MOCK_ASKS_THEN_QUIET)
+    trace = tmp_path / "h.trace"
+    env = _env(mock, trace)
+    env["XWPE_AI_POLICY"] = "ask"
+    env["XWPE_AI_STALL_NOTICE"] = KEEP_NOTICE_S
+    with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env, filename="t.c") as s:
+        s._drain(0.5)
+        _task(s, "use the tool")
+        assert wait_screen(s, "y = allow", tmo=POLL_S), _screen(s)
+        s._drain(gui_owner.scaled(BOX_HELD_S))
+        s.key("y", delay=0.5)
+        s._drain(1.5)                                    # a tick or two after the answer
+        early = _trace(trace)
+        assert wait_until(s, lambda: "host wait notice=1" in _trace(trace), tmo=POLL_S,
+                          what="the notice, once the engine has been quiet"), _trace(trace)
+        s.key("\033"); s._drain(0.8)
+    assert "host wait notice" not in early, "the box's time counted as the engine's quiet:\n" + early
+    silence = int(re.search(r"host wait notice=1 silence_s=(\d+)", _trace(trace)).group(1))
+    assert silence < BOX_HELD_S, "the notice counted the box's time: %d s" % silence
 
 
 # @scenario SC-ai-runtime-70

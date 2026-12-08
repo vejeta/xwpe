@@ -9302,8 +9302,6 @@ struct ai_async_op {
                                context (Alt-G L or AIStallPolicy), at most
                                WPE_AI_STALL_RETRIES_RUN; its own count, a cut
                                retry never spends it                            */
- int      stall_dry;        /* a fold for a stall freed nothing: no retry is offered
-                               for the rest of this turn                          */
  /* The in-run window budget (ai_budget_*): what was composed at launch is
     never folded, and what folds away is kept as a ledger right after it. */
  int      anchor_n;         /* messages composed at launch: never folded          */
@@ -9880,7 +9878,6 @@ static void ai_op_note_turn(ai_async_op *op)
  const char *reason = "unknown";
  long in = -1, out = -1;
  op->turns++;
- op->stall_dry = 0;                 /* a new turn: a fold may free something again */
  ai_placement_ask(op->f);
  if (u->have) {
   in = u->in;
@@ -11651,8 +11648,7 @@ static int ai_live_retry_state(ai_async_op *op)
   return WPE_AI_LIVE_RETRY_NEVER;
  if (op->stall_retries >= WPE_AI_STALL_RETRIES_RUN)
   return WPE_AI_LIVE_RETRY_SPENT;
- if (!ai_op_stream(op) || op->paused || op->stop_asked || op->stall_dry ||
-     !ai_live_fold_would_shrink(op))
+ if (!ai_op_stream(op) || op->paused || op->stop_asked || !ai_live_fold_would_shrink(op))
   return WPE_AI_LIVE_RETRY_LATER;
  return WPE_AI_LIVE_RETRY_NOW;
 }
@@ -11725,10 +11721,10 @@ static void ai_live_retry_shorter(ai_async_op *op, const char *by)
  long est_before = wpe_ai_tokens_for_bytes(before), est_after;
  op->stall_retries++;
  ai_op_stream_close(op);
+ ai_live_forget(op);                  /* the notice described the stream just closed: no key of it is on offer now */
  ai_spin_end(&op->spin, op->cn);
  ai_budget_fold(op, before - 1);
  est_after = wpe_ai_tokens_for_bytes(ai_ml_bytes(&op->ml));
- op->stall_dry = est_after >= est_before;     /* the fold freed nothing: the next notice offers no retry */
  wpe_ai_trace("agent stall retry=%d est_before=%ld est_after=%ld by=%s", op->stall_retries,
               est_before, est_after, by);
  if (e_window_is_open(op->cn, op->f)) {
@@ -20546,6 +20542,7 @@ static int host_ev_permission(const char *tool, const char *arg, const char *pat
  else
   ok = (scope == HOST_SCOPE_ALLOW);
  g_host_in_prompt = 0;
+ wpe_host_restart_silence(g_host);      /* the time the box was up was the user's reading, not the engine's quiet */
  if (!ok && !unshown) free(ai_agent_deny(f, name, shown));   /* the pane and trace lines; the model text is the CLI's own */
  return host_cover_allowed_write(f, cls, name, path, ok);
 }

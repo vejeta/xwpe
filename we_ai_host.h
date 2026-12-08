@@ -68,6 +68,8 @@ int         wpe_host_fd(wpe_host *h);
 /* The wpe_http_now_ms() clock at the engine's last byte this turn (the
    turn's start before the first one); 0 for no session. */
 long        wpe_host_last_output_ms(wpe_host *h);
+/* Count the engine's quiet from now (a permission box was answered). */
+void        wpe_host_restart_silence(wpe_host *h);
 
 /* Feed one user turn to the live session (written as a stream-json user
    message).  Returns 0 on success, -1 on write error. */

@@ -481,7 +481,7 @@ server silent` and ends nothing. Every connection to the model's server also
 asks the system to check an idle peer (TCP keepalive: after 30 s of silence, then
 every 10 s, three times; OpenBSD keeps its own system-wide values), so a server that
 disappears without a word, a machine switched off or a cable pulled, ends the wait
-as a transport error within about a minute instead of at the answer deadline. The claude CLI says `the claude CLI is working
+as a transport error within about a minute instead of at the answer deadline (when the request has been acknowledged and the line is idle; the system does not bound unacknowledged data). The claude CLI says `the claude CLI is working
 (process alive)`. A hosted engine (Alt-G g) that has been silent that long says
 `the agent engine is working (process alive)`, offers Alt-G W (keep waiting, never
 Alt-G L); Esc still interrupts its turn and

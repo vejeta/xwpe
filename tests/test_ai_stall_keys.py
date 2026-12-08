@@ -92,7 +92,7 @@ class _Script(threading.Thread):
                 final = {"model": "m", "message": {"role": "assistant", "content": ""},
                          "done": True, "done_reason": "stop"}
                 if usage:
-                    final.update(USAGE)
+                    final.update(usage if isinstance(usage, dict) else USAGE)
                 reply = (json.dumps({"message": {"role": "assistant", "content": content},
                                      "done": False}) + "\n" + json.dumps(final) + "\n").encode()
                 try:
@@ -284,6 +284,66 @@ def test_the_notice_key_in_the_options_file_is_read_strictly(tmp_path):
     finally:
         srv.stop()
     assert "agent wait notice" not in _trace(other), _trace(other)
+
+
+# @scenario SC-ai-runtime-54
+def test_two_alt_g_l_typed_ahead_spend_one_retry(tmp_path):
+    """The notice is over once the turn is sent again: the second Alt-G L, already in the input, finds
+    no notice and no row to act on."""
+    _seed_big(tmp_path)
+    srv = _Script(_held_agent(3, 12))
+    srv.start()
+    try:
+        env = _env(tmp_path, srv, XWPE_AI_AGENT_MAX_STEPS="5")
+        with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env) as s:
+            _agent(s, "go")
+            assert _wait_screen_has(s, "Alt-G L retry with less context"), _screen(s)
+            s.key(ALT.AI + "l" + ALT.AI + "l", delay=0.8)
+            s.key("\x1b", delay=0.5)            # a letter the menu has no row for opens the menu: close it
+            assert _wait_trace(s, tmp_path, "agent end reason=step-limit"), _trace(tmp_path)
+    finally:
+        srv.stop()
+    assert len(re.findall(r"agent stall retry=", _trace(tmp_path))) == 1, _trace(tmp_path)
+
+
+# @scenario SC-ai-runtime-54
+def test_a_fold_that_frees_nothing_withdraws_retry_from_the_next_notice(tmp_path):
+    """Exchanges as small as the line a fold leaves in their place: the first retry shrinks nothing, so
+    the notice of the turn sent again does not offer Alt-G L again."""
+    quick = [("TOOL glob %s" % name, 0) for name in "xyz"]
+    srv = _Script(quick + [("TOOL glob w", gui_owner.scaled(14))], usage=False)
+    srv.start()
+    try:
+        with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=_env(tmp_path, srv)) as s:
+            _agent(s, "go")
+            assert _wait_screen_has(s, "Alt-G L retry with less context"), _screen(s)
+            s.key(ALT.AI); s.key("l", delay=0.8)
+            assert _wait_trace(s, tmp_path, "agent wait notice=1", count=2), _trace(tmp_path)
+            flat = _flat(s)
+    finally:
+        srv.stop()
+    m = re.search(r"agent stall retry=1 est_before=(\d+) est_after=(\d+)", _trace(tmp_path))
+    assert m and int(m.group(2)) >= int(m.group(1)), "the fold shrank the request, so the premise fails: %s" % _trace(tmp_path)
+    assert flat.count("Alt-G L retry with less context") == 1, "the second notice offered Alt-G L again:\n" + flat
+
+
+# @scenario SC-ai-runtime-46
+def test_a_warm_cached_turn_keeps_the_expected_time_right(tmp_path):
+    """The server read 600 tokens of a request of ten thousand in 0.6 s, the rest being cached.  The speed
+    is the request over that time, so the next request is expected in about a second; counting the 600
+    evaluated tokens as the request would expect it in ten."""
+    _seed_big(tmp_path)
+    warm = dict(USAGE, prompt_eval_count=600, prompt_eval_duration=600000000)
+    srv = _Script(_held_agent(3, 8), usage=warm)
+    srv.start()
+    try:
+        with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=_env(tmp_path, srv)) as s:
+            _agent(s, "go")
+            assert _wait_trace(s, tmp_path, "agent wait notice=1"), _trace(tmp_path)
+    finally:
+        srv.stop()
+    m = re.search(r"agent wait notice=1 probe=\w+ silence_s=\d+ expected_s=(\d+)", _trace(tmp_path))
+    assert m and 0 < int(m.group(1)) <= 3, _trace(tmp_path)
 
 
 # @scenario SC-ai-runtime-54

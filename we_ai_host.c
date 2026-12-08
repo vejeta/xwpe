@@ -488,6 +488,20 @@ int wpe_host_fd(wpe_host *h) { return h ? h->out_fd : -1; }
  */
 long wpe_host_last_output_ms(wpe_host *h) { return h ? h->last_output_ms : 0; }
 
+/**
+ * wpe_host_restart_silence - Count the engine's quiet from now.
+ * @h: the live session.
+ *
+ * What the user gets: the time spent reading a permission box is the user's,
+ * not the engine's; once the answer is given, the engine is told to be quiet
+ * only for the time it takes after that, so no notice follows the box at once.
+ */
+void wpe_host_restart_silence(wpe_host *h)
+{
+ if (h)
+  h->last_output_ms = wpe_http_now_ms();
+}
+
 const char *wpe_host_session_id(wpe_host *h) { return h ? h->session_id : ""; }
 
 /* ------------------------------------------------------------------ send */

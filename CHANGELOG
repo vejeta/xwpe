@@ -30,7 +30,8 @@ Bugs fixed in 1.6.x:
   XWPE_AI_STALL_POLICY) let a run nobody watches choose by itself: retry never
   retries a model that is loading, and a run that used its retries stops naming
   the key.  Every connection to the server now asks the system to check an
-  idle peer, so a server that vanishes ends the wait within about a minute.
+  idle peer, so a server that vanishes ends the wait within about a minute
+  (once the request is acknowledged and the line is idle).
   The notice's usual time is now learned in the measure it is used in (the
   whole request over the time the server took to read it), and the server's
   durations are read without wrapping on a machine with a 32-bit long.
