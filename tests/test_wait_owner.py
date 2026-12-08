@@ -3,11 +3,13 @@ product, how a measured time is bounded, how a file time is made."""
 import os
 import pty
 import shutil
+import threading
 
 import pytest
 
 import gui_owner
 import wpe_driver
+from edit_model import oracle
 from test_wait_scale import (  # noqa: F401  (clock is the fixture the rows use)
     TransientSession, at_scale, clock, use_clock)
 
@@ -515,3 +517,233 @@ def test_a_quiet_window_is_refused_when_no_terminal_asked_to_be_read(
     _stand_in_on_a_terminal(request, tmp_path, lambda data: None, False)
     with pytest.raises(gui_owner.OwnerRefused, match="read_in_waits"):
         gui_owner.read_for(QUIET_WINDOW_S, "a window that reads nothing")
+
+
+# ---- the oracle's quiet read, the closed terminal's rest, the second terminal
+# and the oracle's budget ------------------------------------------------------
+
+QUIET_MINIMUM_S = 0.3
+QUIET_STEP_S = 0.1
+QUIET_LIMIT_OF_THE_ROW_S = 1.0
+BUSY_WINDOWS = 3                    # windows the stand-in writer keeps writing in
+NEVER_QUIET_SCALE = 3
+WINDOWS_TO_PASS_THE_SCALED_LIMIT = 4    # ceil(1.0 * 3 / (0.3 * 3))
+DUMP_STAND_IN_BYTES = b"bytes on the dump pipe"
+SLOW_FEED_S = 0.02
+CLOSED_TURN_S = 0.1
+CLOSED_WINDOW_S = 1.0
+CLOSED_TURNS_MIN, CLOSED_TURNS_MAX = 9, 11
+FLOOD_BYTES = 256 * 1024            # more than a pty holds
+FLOOD_WINDOW_S = 1.0
+FLOOD_TURN_S = 0.1
+FLOOD_WRITE_CHUNK = 4096
+FLOOD_JOIN_S = 5
+BUDGET_WAIT_S = 5
+BUDGET_CUT_WITHIN_S = 2.0
+
+
+def _bare_edit_session(request):
+    """An EditSession with a terminal and a dump pipe and no editor behind
+    them: what it reads is the row's.  Returns the session and the two
+    write ends (the pty's slave and the pipe's)."""
+    stand = oracle.EditSession.__new__(oracle.EditSession)
+    stand.screen = oracle.SafeScreen(80, 30)
+    stand.stream = oracle._RepStream(stand.screen)
+    stand.reader = oracle.DumpReader()
+    stand.fed_bytes = 0
+    stand.master_fd, slave = _pty_for(request)
+    stand.dump_fd, dump_w = os.pipe()
+    request.addfinalizer(lambda: _close_quietly(stand.dump_fd))
+    request.addfinalizer(lambda: _close_quietly(dump_w))
+    return stand, slave, dump_w
+
+
+def _edit_session_read_in_waits(request, tmp_path):
+    """A bare EditSession whose terminal and dump pipe the owner reads
+    through the session's own sinks, as the real session starts them."""
+    stand, slave, dump_w = _bare_edit_session(request)
+    home = tmp_path / "home"
+    home.mkdir()
+    gui_owner.Terminal.start(
+        gui_owner.current(), shutil.which("sleep"), [STAND_IN_SECONDS],
+        str(tmp_path), str(home), stand.master_fd, slave,
+        label=request.node.nodeid, request=request,
+        on_output=stand._feed_screen,
+        extra_drains=((stand.dump_fd, stand._feed_dump),),
+        read_in_waits=True)
+    return stand, slave, dump_w
+
+
+def _scripted_read_for(monkeypatch, stand, feeds):
+    """Replace the owner's window by a script: each call records its seconds
+    and, when @feeds says so for that call's number, hands the session a
+    byte as the editor would.  Returns the list of the seconds asked."""
+    asked = []
+
+    def read_for(seconds, what):
+        asked.append(seconds)
+        if feeds(len(asked)):
+            stand._feed_screen(b"x")
+
+    monkeypatch.setattr(gui_owner, "read_for", read_for)
+    return asked
+
+
+# @scenario SC-harness-trace-wait-Q1
+def test_a_quiet_read_lasts_its_minimum_times_the_scale_even_when_quiet(
+        request, monkeypatch, tmp_path):
+    """An editor that writes nothing still gets the minimum window, stretched
+    by the scale, before the read may end.  Red when the minimum is dropped."""
+    at_scale(monkeypatch, 2)
+    stand, _, _ = _edit_session_read_in_waits(request, tmp_path)
+    started = gui_owner.time.monotonic()
+    stand.read_quiet(QUIET_MINIMUM_S, QUIET_STEP_S)
+    lasted = gui_owner.time.monotonic() - started
+    assert lasted >= QUIET_MINIMUM_S * 2 - TURN_SLACK_S, lasted
+
+
+# @scenario SC-harness-trace-wait-Q2
+def test_a_quiet_read_goes_on_while_bytes_arrive_and_ends_one_window_after(
+        request, monkeypatch, tmp_path):
+    """The minimum window, then one quiet window per stretch in which bytes
+    kept arriving, and one more that is quiet: a writer that stops after N
+    windows ends the read at window N + 1.  Red when the read returns after
+    the first window."""
+    at_scale(monkeypatch, 1)
+    stand, _, _ = _edit_session_read_in_waits(request, tmp_path)
+    first_quiet_call = 2
+    asked = _scripted_read_for(
+        monkeypatch, stand,
+        lambda n: first_quiet_call <= n < first_quiet_call + BUSY_WINDOWS)
+    stand.read_quiet(QUIET_MINIMUM_S, QUIET_STEP_S)
+    assert asked == [QUIET_MINIMUM_S] + [QUIET_STEP_S] * (BUSY_WINDOWS + 1), asked
+
+
+# @scenario SC-harness-trace-wait-Q3
+def test_an_editor_that_never_goes_quiet_ends_the_read_at_the_scaled_limit(
+        request, monkeypatch, tmp_path):
+    """A writer that never stops ends the read with ChannelTimeout once the
+    windows read add up to the limit stretched by the scale, not before and
+    not long after.  Red when the limit is not stretched."""
+    at_scale(monkeypatch, NEVER_QUIET_SCALE)
+    monkeypatch.setattr(oracle, "QUIET_LIMIT_S", QUIET_LIMIT_OF_THE_ROW_S)
+    stand, _, _ = _edit_session_read_in_waits(request, tmp_path)
+    asked = _scripted_read_for(monkeypatch, stand, lambda n: n > 1)
+    with pytest.raises(oracle.ChannelTimeout, match="not quiet"):
+        stand.read_quiet(QUIET_MINIMUM_S, QUIET_MINIMUM_S)
+    assert len(asked) == 1 + WINDOWS_TO_PASS_THE_SCALED_LIMIT, asked
+
+
+# @scenario SC-harness-trace-wait-Q4
+def test_bytes_on_the_dump_pipe_count_as_the_editor_not_being_quiet(
+        request, monkeypatch, tmp_path):
+    """What the editor writes to the dump pipe is read through the session's
+    own sink and counted, so a window in which only the pipe is written is a
+    busy one.  Red when the sink does not count."""
+    at_scale(monkeypatch, 1)
+    stand, _, dump_w = _edit_session_read_in_waits(request, tmp_path)
+    os.write(dump_w, DUMP_STAND_IN_BYTES)
+    gui_owner.read_for(QUIET_STEP_S, "the dump stand-in's bytes")
+    assert stand.fed_bytes == len(DUMP_STAND_IN_BYTES), stand.fed_bytes
+    assert stand.reader.pending == DUMP_STAND_IN_BYTES
+
+
+# @scenario SC-harness-trace-wait-Q5
+def test_the_oracles_own_waits_count_what_they_read_from_the_dump_pipe(
+        request):
+    """_wait_for and _pump take the dump pipe through the same sink, so a
+    byte read there is counted too.  Red when either feeds the reader
+    directly."""
+    stand, _, dump_w = _bare_edit_session(request)
+    os.write(dump_w, DUMP_STAND_IN_BYTES)
+    stand._pump([stand.dump_fd], QUIET_STEP_S, {"pty": 0, "dump": 0})
+    assert stand.fed_bytes == len(DUMP_STAND_IN_BYTES), stand.fed_bytes
+    os.write(dump_w, DUMP_STAND_IN_BYTES)
+    with pytest.raises(oracle.ChannelTimeout):
+        stand._wait_for(1, QUIET_STEP_S)
+    assert stand.fed_bytes == 2 * len(DUMP_STAND_IN_BYTES), stand.fed_bytes
+
+
+class ClosedTerminalSession:
+    """A session whose terminal is closed: a read answers at once, as the
+    real one does after the editor ended."""
+    master_closed = True
+
+    def _read_for(self, seconds, settle=0.0):
+        return None
+
+
+# @scenario SC-harness-trace-wait-R6
+def test_a_turn_of_a_closed_terminal_rests_for_the_turn_asked(monkeypatch):
+    """A finer turn than TURN_S is rested for as asked: in CLOSED_WINDOW_S
+    the wait looks about CLOSED_WINDOW_S / CLOSED_TURN_S times, not
+    CLOSED_WINDOW_S / TURN_S.  Red when the rest is TURN_S."""
+    at_scale(monkeypatch, 1)
+    looks = []
+
+    def ready():
+        looks.append(len(looks))
+        return False
+
+    assert wpe_driver.wait_until(ClosedTerminalSession(), ready,
+                                 CLOSED_WINDOW_S, what="a closed terminal",
+                                 turn_s=CLOSED_TURN_S) is False
+    assert CLOSED_TURNS_MIN <= len(looks) <= CLOSED_TURNS_MAX, looks
+
+
+class RealTimeSession:
+    """A session that lets each turn go by without reading anything, so
+    only the owner's own reading of the other terminals takes bytes."""
+    master_closed = False
+
+    def _read_for(self, seconds, settle=0.0):
+        gui_owner.time.sleep(seconds)
+
+
+def _flood_the_slave(slave, written):
+    """Write FLOOD_BYTES to @slave in chunks, as an editor that paints a lot
+    would; a write that fails because the terminal closed ends it.
+    @written receives the count at the end."""
+    sent = 0
+    try:
+        while sent < FLOOD_BYTES:
+            sent += os.write(slave, b"x" * FLOOD_WRITE_CHUNK)
+    except OSError:
+        pass
+    written.append(sent)
+
+
+# @scenario SC-harness-trace-wait-R7
+def test_a_watch_takes_what_a_second_editor_writes_beyond_what_a_pty_holds(
+        request, monkeypatch, tmp_path):
+    """While a row watches one session, a second editor that writes more
+    than its terminal holds is read, so it is not left blocked in its write.
+    Red when watch_for does not read the owner's other terminals."""
+    at_scale(monkeypatch, 1)
+    chunks, written = [], []
+    slave = _stand_in_on_a_terminal(request, tmp_path, chunks.append, True)
+    writer = threading.Thread(target=_flood_the_slave, args=(slave, written),
+                              daemon=True)
+    writer.start()
+    wpe_driver.watch_for(RealTimeSession(), FLOOD_WINDOW_S, lambda: None,
+                         turn_s=FLOOD_TURN_S)
+    writer.join(FLOOD_JOIN_S)
+    assert not writer.is_alive(), \
+        "the second editor stayed blocked in its write: %d bytes taken" \
+        % sum(len(c) for c in chunks)
+    assert sum(len(c) for c in chunks) == written[0] == FLOOD_BYTES
+
+
+# @scenario SC-harness-trace-wait-R10
+def test_the_oracles_wait_for_an_answer_ends_when_the_rows_budget_runs_out(
+        request, monkeypatch):
+    """With the row's budget spent, the oracle's wait for a dump ends at its
+    next turn with RowOverBudget naming what it waited for, not after its own
+    timeout.  Red when _wait_for does not check the row's clock."""
+    at_scale(monkeypatch, 1)
+    stand, _, _ = _bare_edit_session(request)
+    monkeypatch.setattr(gui_owner.ROW_CLOCK, "pending", True)
+    started = gui_owner.time.monotonic()
+    with pytest.raises(gui_owner.RowOverBudget, match="answer to key 1"):
+        stand._wait_for(1, BUDGET_WAIT_S)
+    assert gui_owner.time.monotonic() - started < BUDGET_CUT_WITHIN_S
