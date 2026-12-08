@@ -19,12 +19,11 @@ from wpe_driver import WpeSession, ALT
 SEED = "int main() { return 0; }\n"
 MENU_BAR_ROW = 1                  # 1-based
 FILE_COL, EDIT_COL = 7, 12        # 1-based: on the File and Edit titles
-GREP_ROW = 11                     # 1-based: the File dropdown's Grep row
+DROPDOWN_WIDTH = 18               # columns of a dropdown, from its title's column
 ON_THE_TEXT = (60, 15)            # 1-based (col, row): off every dropdown
 FILE_MARK = "New"                 # a row of the File dropdown
 EDIT_MARK = "Paste"               # a row of the Edit dropdown
 GREP_MARK = "Search Recursive"    # the Grep dialog, which the Grep row opens
-NEW_ROW = 4                      # 1-based: the File dropdown's New row
 NEW_RAN_MARK = "Noname"           # the window the New row opens
 SETTLE_S = 0.8
 END_BOUND_S = 3.0                 # the editor must be gone within this of the signal
@@ -39,6 +38,19 @@ def _sgr(button, col, row, press=True):
 
 def _screen(w):
     return "\n".join(w.display())
+
+
+def _file_row(w, label):
+    """The 1-based screen row of the File dropdown's row `label`, read from
+    the open dropdown so the rows keep working when the menu gains or loses
+    entries.  Fails with the screen when no row inside the dropdown's
+    columns starts with the label."""
+    lines = w.display()
+    for number, line in enumerate(lines[MENU_BAR_ROW:], start=MENU_BAR_ROW + 1):
+        inside = line[FILE_COL - 1:FILE_COL - 1 + DROPDOWN_WIDTH]
+        if inside.strip(" |│").startswith(label):
+            return number
+    raise AssertionError("no File dropdown row %r on the screen:\n%s" % (label, "\n".join(lines)))
 
 
 def _press_file_title(w):
@@ -73,8 +85,9 @@ def test_a_release_on_a_row_runs_it(tmp_path):
     """Pressed on File, dragged to the Grep row and let go: its dialog opens."""
     with WpeSession(str(tmp_path), SEED) as w:
         _press_file_title(w)
-        w.key(_sgr(32, FILE_COL + 3, GREP_ROW), delay=SETTLE_S)
-        w.key(_sgr(0, FILE_COL + 3, GREP_ROW, press=False), delay=SETTLE_S)
+        grep_row = _file_row(w, "Grep")
+        w.key(_sgr(32, FILE_COL + 3, grep_row), delay=SETTLE_S)
+        w.key(_sgr(0, FILE_COL + 3, grep_row, press=False), delay=SETTLE_S)
         assert GREP_MARK in _screen(w), "the row under the pointer did not run"
 
 
@@ -97,8 +110,12 @@ def test_an_old_click_where_the_dropdown_will_be_runs_no_row(tmp_path):
     """A click and its release on the text, where the File dropdown's Grep
     row will be, then Alt-F: the dropdown shows and no row ran."""
     with WpeSession(str(tmp_path), SEED) as w:
-        w.key(_sgr(0, FILE_COL + 3, GREP_ROW), delay=SETTLE_S)
-        w.key(_sgr(0, FILE_COL + 3, GREP_ROW, press=False), delay=SETTLE_S)
+        w.key(ALT.FILE, delay=SETTLE_S)
+        grep_row = _file_row(w, "Grep")
+        w.key("\x1b", delay=SETTLE_S)
+        assert FILE_MARK not in _screen(w), "the dropdown did not close on Escape"
+        w.key(_sgr(0, FILE_COL + 3, grep_row), delay=SETTLE_S)
+        w.key(_sgr(0, FILE_COL + 3, grep_row, press=False), delay=SETTLE_S)
         w.key(ALT.FILE, delay=SETTLE_S)
         shown = _screen(w)
         assert FILE_MARK in shown, "the File dropdown did not open on Alt-F"
@@ -111,9 +128,10 @@ def test_a_hold_cut_short_by_a_new_size_chooses_no_row(tmp_path):
     button let go on New: nothing ran and the dropdown is drawn again."""
     with WpeSession(str(tmp_path), SEED) as w:
         _press_file_title(w)
-        w.key(_sgr(32, FILE_COL + 3, NEW_ROW), delay=SETTLE_S)
+        new_row = _file_row(w, "New")
+        w.key(_sgr(32, FILE_COL + 3, new_row), delay=SETTLE_S)
         w.resize(100, 32)
-        w.key(_sgr(0, FILE_COL + 3, NEW_ROW, press=False), delay=SETTLE_S)
+        w.key(_sgr(0, FILE_COL + 3, new_row, press=False), delay=SETTLE_S)
         shown = _screen(w)
         assert NEW_RAN_MARK not in shown, "the row ran after a hold a new size cut short"
         assert FILE_MARK in shown, "the dropdown was not drawn again after the new size"
@@ -126,9 +144,10 @@ def test_a_click_on_a_row_cut_short_by_a_new_size_runs_nothing(tmp_path):
     resized and the button let go: nothing ran."""
     with WpeSession(str(tmp_path), SEED) as w:
         w.key(ALT.FILE, delay=SETTLE_S)
-        w.key(_sgr(0, FILE_COL + 3, NEW_ROW), delay=SETTLE_S)
+        new_row = _file_row(w, "New")
+        w.key(_sgr(0, FILE_COL + 3, new_row), delay=SETTLE_S)
         w.resize(100, 32)
-        w.key(_sgr(0, FILE_COL + 3, NEW_ROW, press=False), delay=SETTLE_S)
+        w.key(_sgr(0, FILE_COL + 3, new_row, press=False), delay=SETTLE_S)
         assert NEW_RAN_MARK not in _screen(w), "the row ran after a click a new size cut short"
         assert w.alive()
 
