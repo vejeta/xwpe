@@ -291,6 +291,21 @@ def _is_inside(real, folder):
 _SESSION_BASETEMP = None
 
 
+def path_scratch_folders(row_folders):
+    """The folders whose PATH entries a row keeps: its own @row_folders (the
+    working folder, the HOME) and the session's pytest basetemp.
+
+    A row puts its stand-in tools in a folder beside its working folder (a
+    sibling of tmp_path).  On a CI runner the basetemp is under the real
+    HOME, so without this the guard would take such a stand-in for the
+    user's own tool folder and drop it, and the editor would run the real
+    program.  The basetemp is the suite's scratch, never the user's folders,
+    so keeping what lies inside it keeps the guard's purpose."""
+    if _SESSION_BASETEMP is None:
+        return list(row_folders)
+    return list(row_folders) + [_SESSION_BASETEMP]
+
+
 def session_error(stray_hits, late):
     """The error that fails the session, or None.
 
@@ -2356,8 +2371,9 @@ class Owner:
             scratch.append(env["HOME"])
         engine_guard.check_host_command(env, farm, scratch)
         engine_guard.check_no_unprovided_program(argv, env, farm, extras)
-        env["PATH"] = engine_guard.farm_path(env["PATH"], self._machine, farm,
-                                             extras, scratch)
+        env["PATH"] = engine_guard.farm_path(
+            env["PATH"], self._machine, farm, extras,
+            path_scratch_folders(scratch))
 
     def _charge_row_hits(self):
         """The lines the deny stubs wrote since the row began; they are

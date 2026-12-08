@@ -316,6 +316,59 @@ def test_a_stand_in_of_the_checkout_survives_a_home_above_it(machine, monkeypatc
     assert entries[-1] == farm.deny_folder()
 
 
+# @scenario SC-test-real-tools-33
+def test_a_stand_in_beside_the_row_survives_a_basetemp_under_the_home(
+        machine, monkeypatch):
+    """A CI runner's pytest basetemp lies under the real HOME.  A stand-in
+    folder a row made beside its working folder (inside the basetemp) stays
+    on the row's PATH; a folder of the HOME outside the basetemp is still
+    dropped, and so is the machine's own folder."""
+    home = machine.tmp / "runner"
+    base = home / "work" / "_temp" / "suite"
+    gbin = base / "row0.gbin"
+    gbin.mkdir(parents=True)
+    work = base / "row0"
+    work.mkdir()
+    (home / ".local" / "bin").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(gui_owner, "_SESSION_BASETEMP", str(base))
+    farm = machine.owner._farm_made()
+    path = engine_guard.farm_path(
+        os.pathsep.join([str(gbin), str(home / ".local" / "bin"),
+                         str(machine.folder)]),
+        machine.owner._machine, farm, (),
+        gui_owner.path_scratch_folders([str(work)]))
+    entries = path.split(os.pathsep)
+    assert entries[0] == str(gbin), \
+        "the row's stand-in is off its PATH: %s" % entries
+    assert str(home / ".local" / "bin") not in entries
+    assert str(machine.folder) not in entries
+    assert entries[-1] == farm.deny_folder()
+
+
+# @scenario SC-test-real-tools-34
+def test_a_home_folder_outside_the_basetemp_is_still_dropped(
+        machine, monkeypatch):
+    """With no basetemp noted, or a basetemp elsewhere, a stand-in beside the
+    row under the real HOME is the user's folder and is dropped."""
+    home = machine.tmp / "runner2"
+    beside = home / "work" / "row0.gbin"
+    beside.mkdir(parents=True)
+    work = home / "work" / "row0"
+    work.mkdir()
+    other = machine.tmp / "elsewhere"
+    other.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    farm = machine.owner._farm_made()
+    for noted in (None, str(other)):
+        monkeypatch.setattr(gui_owner, "_SESSION_BASETEMP", noted)
+        path = engine_guard.farm_path(
+            os.pathsep.join([str(beside), str(machine.folder)]),
+            machine.owner._machine, farm, (),
+            gui_owner.path_scratch_folders([str(work)]))
+        assert str(beside) not in path.split(os.pathsep)
+
+
 # ---------------------------------------------------------------------------
 # The live gate
 
