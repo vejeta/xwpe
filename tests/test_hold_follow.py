@@ -24,6 +24,8 @@ ON_THE_TEXT = (60, 15)            # 1-based (col, row): off every dropdown
 FILE_MARK = "New"                 # a row of the File dropdown
 EDIT_MARK = "Paste"               # a row of the Edit dropdown
 GREP_MARK = "Search Recursive"    # the Grep dialog, which the Grep row opens
+NEW_ROW = 4                      # 1-based: the File dropdown's New row
+NEW_RAN_MARK = "Noname"           # the window the New row opens
 SETTLE_S = 0.8
 END_BOUND_S = 3.0                 # the editor must be gone within this of the signal
 CPU_WATCH_S = 2.0
@@ -88,6 +90,59 @@ def test_a_release_off_the_menu_closes_it_and_runs_nothing(tmp_path):
         assert FILE_MARK not in shown and GREP_MARK not in shown, \
             "the menu stayed open or a row ran after a release off the menu"
         assert w.alive()
+
+
+# @scenario SC-hold-follow-07
+def test_an_old_click_where_the_dropdown_will_be_runs_no_row(tmp_path):
+    """A click and its release on the text, where the File dropdown's Grep
+    row will be, then Alt-F: the dropdown shows and no row ran."""
+    with WpeSession(str(tmp_path), SEED) as w:
+        w.key(_sgr(0, FILE_COL + 3, GREP_ROW), delay=SETTLE_S)
+        w.key(_sgr(0, FILE_COL + 3, GREP_ROW, press=False), delay=SETTLE_S)
+        w.key(ALT.FILE, delay=SETTLE_S)
+        shown = _screen(w)
+        assert FILE_MARK in shown, "the File dropdown did not open on Alt-F"
+        assert GREP_MARK not in shown, "a row ran from a click made before the menu opened"
+
+
+# @scenario SC-hold-follow-08
+def test_a_hold_cut_short_by_a_new_size_chooses_no_row(tmp_path):
+    """Pressed on File, dragged to the New row, the terminal resized and the
+    button let go on New: nothing ran and the dropdown is drawn again."""
+    with WpeSession(str(tmp_path), SEED) as w:
+        _press_file_title(w)
+        w.key(_sgr(32, FILE_COL + 3, NEW_ROW), delay=SETTLE_S)
+        w.resize(100, 32)
+        w.key(_sgr(0, FILE_COL + 3, NEW_ROW, press=False), delay=SETTLE_S)
+        shown = _screen(w)
+        assert NEW_RAN_MARK not in shown, "the row ran after a hold a new size cut short"
+        assert FILE_MARK in shown, "the dropdown was not drawn again after the new size"
+        assert w.alive()
+
+
+# @scenario SC-hold-follow-09
+def test_a_click_on_a_row_cut_short_by_a_new_size_runs_nothing(tmp_path):
+    """Alt-F opens the dropdown, the New row is pressed, the terminal is
+    resized and the button let go: nothing ran."""
+    with WpeSession(str(tmp_path), SEED) as w:
+        w.key(ALT.FILE, delay=SETTLE_S)
+        w.key(_sgr(0, FILE_COL + 3, NEW_ROW), delay=SETTLE_S)
+        w.resize(100, 32)
+        w.key(_sgr(0, FILE_COL + 3, NEW_ROW, press=False), delay=SETTLE_S)
+        assert NEW_RAN_MARK not in _screen(w), "the row ran after a click a new size cut short"
+        assert w.alive()
+
+
+# @scenario SC-hold-follow-10
+def test_a_release_on_another_title_opens_its_dropdown(tmp_path):
+    """Pressed on File and let go on Edit with no motion between: the Edit
+    dropdown is open."""
+    with WpeSession(str(tmp_path), SEED) as w:
+        _press_file_title(w)
+        w.key(_sgr(0, EDIT_COL, MENU_BAR_ROW, press=False), delay=SETTLE_S)
+        shown = _screen(w)
+        assert EDIT_MARK in shown and FILE_MARK not in shown, \
+            "the Edit dropdown did not open on a release over its title"
 
 
 # @scenario SC-hold-follow-05

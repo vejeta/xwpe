@@ -661,11 +661,13 @@ static int WpeSubmenuTrackStep(WpeSubmenuTrack *t)
  * WpeSubmenuReleasePlace - What a release where the pointer is asks for.
  * @t: the tracking state; the pointer is in e_mouse.
  *
- * What the user gets: letting go on a row runs it, letting go on the bar
- * leaves the dropdown open for the keyboard (a click on a title), letting
- * go anywhere else closes the menu.
+ * What the user gets: letting go on a row runs it, letting go on the title
+ * the dropdown hangs from leaves it open for the keyboard (a click on a
+ * title), letting go on another title opens that title's dropdown (the
+ * Turbo Vision way, with no motion in between), letting go anywhere else
+ * closes the menu.  @t->to is set when another title is asked for.
  */
-static int WpeSubmenuReleasePlace(const WpeSubmenuTrack *t)
+static int WpeSubmenuReleasePlace(WpeSubmenuTrack *t)
 {
   extern struct mouse e_mouse;
 
@@ -673,7 +675,12 @@ static int WpeSubmenuReleasePlace(const WpeSubmenuTrack *t)
      e_mouse.x > t->xa && e_mouse.x < t->xe)
     return(WPE_FOLLOW_ACCEPT);
   if(e_mouse.y == 0)
+  {
+    t->to = WpeSubmenuTitleUnderPointer();
+    if(t->to != t->nm)
+      return(WPE_FOLLOW_SWITCH);
     return(WPE_FOLLOW_STAY);
+  }
   return(WPE_FOLLOW_CLOSE);
 }
 

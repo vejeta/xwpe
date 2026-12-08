@@ -149,8 +149,9 @@ Bugs fixed in 1.6.x:
 * The menus follow the pointer while the button is down, the Turbo Vision
   way: the press on a title opens its dropdown at once, dragging across the
   titles opens each one under the pointer, letting go on a row runs it and
-  letting go anywhere else closes the menu (letting go on the bar leaves the
-  dropdown open for the keyboard).  A click on another title under an open
+  letting go anywhere else closes the menu (letting go on the title leaves
+  its dropdown open for the keyboard, letting go on another title opens
+  that one).  A click on another title under an open
   dropdown switches menus at the press.  The editor sleeps while the button
   is down, so a menu held open no longer uses a whole core on X11 and
   Wayland and the editor ends on SIGTERM meanwhile.  This replaces the

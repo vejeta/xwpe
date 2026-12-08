@@ -177,7 +177,8 @@ bar row in the file manager and the lists acts when the button is let go like
 every other click.  A menu follows the button as the Turbo Vision menus
 of the original do: the press on a title opens its dropdown, dragging
 across the titles opens each one under the pointer, letting go on a row
-runs it and letting go anywhere else closes the menu; a click on another
+runs it, letting go on another title opens that title's dropdown and
+letting go anywhere else closes the menu; a click on another
 title under an open dropdown switches menus at the press.  Under X a press is reported
 once when it happens, where xwpe used to answer the same press at every turn
 while the button was down.  The reason is that a button held down is no

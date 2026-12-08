@@ -1,4 +1,4 @@
-"""A click on the menu bar under a dropdown acts when the button comes up (terminal).
+"""A click on the menu bar under a dropdown switches menus at the press (terminal).
 
 A press on another title of the menu bar, with a dropdown open, switches
 menus at the press and the pointer is followed while the button is down,
