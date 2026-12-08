@@ -126,6 +126,7 @@ typedef struct {
  int         answer_limit_s;  /* AIAnswerTimeout, 0 = not named               */
  int         is_test;         /* the deterministic test backend               */
  int         is_process;      /* a command-line backend                       */
+ const char *process_name;    /* what the process is called in the notice, NULL = "the claude CLI" */
  int         noticed;         /* the notice row stands: add the server's words to the line */
  const char *keep_key;        /* the key that keeps waiting as the key table names it, NULL = not offered */
  const char *retry_key;       /* the key that retries with less context, NULL = not offered */

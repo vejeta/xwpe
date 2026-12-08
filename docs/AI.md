@@ -482,7 +482,10 @@ asks the system to check an idle peer (TCP keepalive: after 30 s of silence, the
 every 10 s, three times; OpenBSD keeps its own system-wide values), so a server that
 disappears without a word, a machine switched off or a cable pulled, ends the wait
 as a transport error within about a minute instead of at the answer deadline. The claude CLI says `the claude CLI is working
-(process alive)`. The notice ends nothing by itself. A server that lets the
+(process alive)`. A hosted engine (Alt-G g) that has been silent that long says
+`the agent engine is working (process alive)`, offers Alt-G W (keep waiting, never
+Alt-G L); Esc still interrupts its turn and
+any output from it starts the silence again. The notice ends nothing by itself. A server that lets the
 deadline pass ends the
 request with `no answer from host:port within N s (AIAnswerTimeout)`, naming the
 key that sets the wait. The model

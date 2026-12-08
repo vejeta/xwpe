@@ -1101,6 +1101,9 @@ Changes
   transport error naming host:port; a question that timed out, was closed
   with no answer or was answered with an error says nothing and ends nothing.
   The claude CLI at work says "the claude CLI is working (process alive)".
+  A hosted engine (Alt-G g) that has said nothing for as long says "[agent]
+  the agent engine is working (process alive) 12s", offers Alt-G W (keep
+  waiting) and Esc still interrupts the turn; any output from it starts the silence again.
   Nothing ends because a wait is long: the notice names Esc, and
   AIAnswerTimeout still ends a request that never gets a first byte.
 

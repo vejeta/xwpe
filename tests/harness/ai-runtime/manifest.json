@@ -134,6 +134,10 @@
   {"id": "SC-ai-runtime-55", "requirement": "The policy's decision table at a notice, and the line that ends a request by it", "layer": "c-unit", "test": "test_ai_live", "status": "new"},
   {"id": "SC-ai-runtime-56", "requirement": "A connection to the model's server carries TCP keepalive with the three values where the platform has them", "layer": "c-unit", "test": "test_ai_http", "status": "new"},
   {"id": "SC-ai-runtime-57-x11", "requirement": "The Alt-G menu gains Keep waiting while a notice stands and Alt-G W acts, under the X11 editor", "layer": "x11", "test": "tests/x11/test_ai_stall_keys.py::test_the_menu_gains_keep_waiting_while_a_notice_stands_and_alt_g_w_acts_under_x11", "status": "new"},
-  {"id": "SC-ai-runtime-57-wayland", "requirement": "The Alt-G menu gains Keep waiting while a notice stands and Alt-G W acts, under the Wayland editor", "layer": "wayland", "test": "tests/wayland/test_ai_stall_keys.py::test_the_menu_gains_keep_waiting_while_a_notice_stands_and_alt_g_w_acts_under_x11", "status": "new"}
+  {"id": "SC-ai-runtime-57-wayland", "requirement": "The Alt-G menu gains Keep waiting while a notice stands and Alt-G W acts, under the Wayland editor", "layer": "wayland", "test": "tests/wayland/test_ai_stall_keys.py::test_the_menu_gains_keep_waiting_while_a_notice_stands_and_alt_g_w_acts_under_x11", "status": "new"},
+  {"id": "SC-ai-runtime-70", "requirement": "A hosted engine that goes silent says its process is alive and Esc interrupts the turn", "layer": "ncurses", "test": "tests/test_ai_host_quiet.py::test_a_silent_hosted_turn_says_its_process_is_alive_and_esc_interrupts_it", "status": "new"},
+  {"id": "SC-ai-runtime-70", "requirement": "Alt-G W keeps waiting on a quiet hosted engine", "layer": "ncurses", "test": "tests/test_ai_host_quiet.py::test_alt_g_w_keeps_waiting_on_a_quiet_hosted_engine", "status": "new"},
+  {"id": "SC-ai-runtime-70", "requirement": "Output from the hosted engine starts its silence again", "layer": "ncurses", "test": "tests/test_ai_host_quiet.py::test_output_from_the_hosted_engine_starts_its_silence_again", "status": "new"},
+  {"id": "SC-ai-runtime-70", "requirement": "A hosted engine that exits leaves no notice", "layer": "ncurses", "test": "tests/test_ai_host_quiet.py::test_a_hosted_engine_that_exits_leaves_no_notice", "status": "new"}
  ]
 }

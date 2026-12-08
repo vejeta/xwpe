@@ -324,8 +324,12 @@ silence, then every 10 seconds, three times; OpenBSD keeps its own system-wide
 values), so a server that disappears without a word ends the wait as a
 transport error within about a minute instead of at the answer deadline.  The
 claude CLI at work says
-@samp{the claude CLI is working (process alive)}.  The notice never ends a
-request.
+@samp{the claude CLI is working (process alive)}.  A hosted engine
+(@kbd{Alt-G g}) that has said nothing for as long says
+@samp{the agent engine is working (process alive)} and offers @kbd{Alt-G W}
+(keep waiting, never @kbd{Alt-G L}); @key{Esc} still
+interrupts its turn, and any output from it starts the silence again.  The
+notice never ends a request.
 
 @cindex AI, keep waiting
 @cindex AI, retry with less context

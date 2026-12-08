@@ -30,6 +30,8 @@
 #     from one function at most, and the owner's decision (wpe_ai_live_policy_
 #     act) is asked from one function at most: a second place that applies the
 #     policy decides a stall differently from the first.
+#  f. The hosted engine's silence (wpe_host_last_output_ms) is read from one
+#     function of we_ai_ui.c at most, and by no file other than we_ai_host.c.
 #
 # The self-test always runs first: it feeds fixtures with one offence of each
 # rule and a clean tree, and fails unless each offence is named under its
@@ -79,6 +81,15 @@ FNR == 1 { blank_incom = 0; fn = ""; hdr = ""; file = FILENAME; sub(/.*\//, "", 
       if (!(fn in seen_fn)) { seen_fn[fn] = 1; nfn++; first_fn = (nfn == 1) ? fn : first_fn }
       if (fn != first_fn)
         print file ":" FNR ": rule b: the stream phase is read from one function (" first_fn "), not also " fn
+    }
+  }
+  if (line ~ /wpe_host_last_output_ms[ \t]*\(/ && file != "we_ai_host.c") {
+    if (file != "we_ai_ui.c")
+      print file ":" FNR ": rule f: the hosted engine silence is read from we_ai_ui.c only"
+    else {
+      if (!(fn in host_fn)) { host_fn[fn] = 1; nhost++; host_first = (nhost == 1) ? fn : host_first }
+      if (fn != host_first)
+        print file ":" FNR ": rule f: the hosted engine silence is read from one function (" host_first "), not also " fn
     }
   }
   if (line ~ /(^|[^A-Za-z0-9_])stall_retries[ \t]*(\+\+|--|[-+*\/]?=[^=])/ ||
@@ -156,6 +167,10 @@ static void ai_live_tick(int op)
  op->stall_retries++;
  int act = wpe_ai_live_policy_act(&p);
  int pol = e_ai_stall_policy;
+}
+static void host_live_read_session(int h)
+{
+ long t = wpe_host_last_output_ms(h);
 }
 EOF
   cat > "$clean/we_ai_live.c" <<'EOF'
@@ -251,6 +266,24 @@ EOF
   selftest_expect "$bad/d2" "rule d" "the retry words outside we_ai_live.c"
   selftest_expect "$bad/e1" "AIStallPolicy is read in one function" "the policy read from two functions"
   selftest_expect "$bad/e2" "the policy is applied in one function" "the policy applied from two functions"
+  fixture_file "$bad/f1" we_ai_http.c <<'EOF'
+static void third(int h)
+{
+ long t = wpe_host_last_output_ms(h);
+}
+EOF
+  fixture_file "$bad/f2" we_ai_ui.c <<'EOF'
+static void first(int h)
+{
+ long t = wpe_host_last_output_ms(h);
+}
+static void second(int h)
+{
+ long t = wpe_host_last_output_ms(h);
+}
+EOF
+  selftest_expect "$bad/f1" "rule f: the hosted engine silence is read from we_ai_ui.c only" "rule f, the silence read in another file"
+  selftest_expect "$bad/f2" "rule f: the hosted engine silence is read from one function" "rule f, the silence read from two functions"
   selftest_expect "$bad/a1" "belongs to we_ai.c" "rule a, the path in another file"
   selftest_expect "$bad/a2" "in ai_ps_path only" "rule a, the path in we_ai.c outside ai_ps_path"
   selftest_expect "$bad/a3" "belongs to we_ai.c" "rule a, a split literal"

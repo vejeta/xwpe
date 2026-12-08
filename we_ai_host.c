@@ -83,6 +83,7 @@ struct wpe_host {
  int             text_seen;             /* assistant text streamed this turn */
  int             adapter;               /* WPE_AI_HOST_ADAPTER_* : how to read stdout */
  int             interrupts;            /* interrupt requests sent, for fresh ids */
+ long            last_output_ms;        /* wpe_http_now_ms() at the last byte of the engine, or the turn's start */
 };
 
 /* ------------------------------------------------------------------ helpers */
@@ -475,6 +476,18 @@ wpe_host *wpe_host_start(const char *model, const char *resume, int policy,
 
 int wpe_host_fd(wpe_host *h) { return h ? h->out_fd : -1; }
 
+/**
+ * wpe_host_last_output_ms - When the engine last said anything this turn.
+ * @h: the live session.
+ *
+ * What the user gets: the pane can say how long a hosted engine has been
+ * quiet, counted from its last byte (or from the moment the turn was sent
+ * when it has said nothing yet), so a turn that is slow but alive is told
+ * apart from one that has ended.
+ * Return: the wpe_http_now_ms() clock of that moment, 0 for no session.
+ */
+long wpe_host_last_output_ms(wpe_host *h) { return h ? h->last_output_ms : 0; }
+
 const char *wpe_host_session_id(wpe_host *h) { return h ? h->session_id : ""; }
 
 /* ------------------------------------------------------------------ send */
@@ -547,6 +560,7 @@ int wpe_host_send(wpe_host *h, const char *user_text)
 
  if (!h || h->in_fd < 0) return -1;
  h->text_seen = 0;                      /* a fresh turn begins */
+ h->last_output_ms = wpe_http_now_ms(); /* its silence is counted from here */
  host_announced_discard(h);             /* edits of a turn that never gave its result: permission unknown, told of none */
 
  /* Text adapter: a plain prompt-in/text-out CLI.  Write the prompt as-is, then
@@ -777,7 +791,10 @@ void wpe_host_pump(wpe_host *h, const wpe_host_events *ev, void *ud,
 
  for (;;) {
   ssize_t rd = read(h->out_fd, buf, sizeof buf);
-  if (rd > 0) { wpe_http_stream_push(&h->hs, buf, (size_t)rd); }
+  if (rd > 0) {
+   h->last_output_ms = wpe_http_now_ms();   /* the engine spoke: any silence starts again */
+   wpe_http_stream_push(&h->hs, buf, (size_t)rd);
+  }
   else if (rd == 0) { wpe_http_stream_eof(&h->hs); if (hup) *hup = 1; break; }
   else {
    if (errno == EAGAIN || errno == EWOULDBLOCK) break;
