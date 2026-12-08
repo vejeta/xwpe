@@ -514,7 +514,27 @@ def wait_box_keys(session, path, line, tmo=60, count=1):
                          "box_settled(what), asked(what))" % line)
     if not wait_trace(session, path, line, tmo, count):
         raise AssertionError("%r never came %d time(s):\n%s"
-                             % (line, count, gui_owner.trace_text(path)[-500:]))
+                             % (line, count, trace_tail_lines(gui_owner.trace_text(path))))
+
+
+# The lines of the trace a failed wait shows, and the longest folder name
+# shown whole: a deep workspace's 200-byte folders would otherwise fill the
+# tail with one path and hide the lines that say what the editor did.
+TRACE_TAIL_LINES = 40
+TRACE_TAIL_NAME_BYTES = 24
+_LONG_NAME = re.compile(r"[^/\s]{%d,}" % (TRACE_TAIL_NAME_BYTES + 1))
+
+
+def _short_name(match):
+    name = match.group(0)
+    return "%s...(%d)" % (name[:TRACE_TAIL_NAME_BYTES], len(name))
+
+
+def trace_tail_lines(text):
+    """The last TRACE_TAIL_LINES lines of a trace, each long folder name cut
+    to its first bytes and its length, for the message of a wait that failed."""
+    lines = text.splitlines()[-TRACE_TAIL_LINES:]
+    return "\n".join(_LONG_NAME.sub(_short_name, line) for line in lines)
 
 
 def wait_review_answerable(session, path, tmo=30):
