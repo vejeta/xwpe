@@ -2694,6 +2694,7 @@ EXTRA_DIST = \
   tests/test_ai_scroll.py \
   tests/test_ai_session.py \
   tests/test_ai_slash.py \
+  tests/test_ai_snapshot_scope.py \
   tests/test_ai_status.py \
   tests/test_ai_tls.py \
   tests/test_ai_toggle.py \
