@@ -44,7 +44,9 @@ enum {
  * layer's own names stay in we_ai.c). */
 enum {
  WPE_AI_LIVE_ANS_DONE = 0,    /* a whole answer came                         */
- WPE_AI_LIVE_ANS_FAILED,      /* the connection failed before an answer      */
+ WPE_AI_LIVE_ANS_REFUSED,     /* the connect was refused: nothing listens there */
+ WPE_AI_LIVE_ANS_BROKEN,      /* any other failure (closed without an answer, a send or
+                                 handshake that failed): says nothing of the server */
  WPE_AI_LIVE_ANS_TIMED_OUT    /* the answer did not come in time             */
 };
 
@@ -65,6 +67,10 @@ enum {
 #define WPE_AI_LIVE_LEARN_MAX_LOAD_MS 1000L
 #define WPE_AI_LIVE_RATE_MIN_TPS     5L
 #define WPE_AI_LIVE_RATE_MAX_TPS     50000L
+/* The most a turn may report and still teach: a prompt of a hundred million
+ * tokens or a day of reading is a wrong figure, not a measurement. */
+#define WPE_AI_LIVE_LEARN_MAX_TOKENS 100000000L
+#define WPE_AI_LIVE_LEARN_MAX_MS     86400000L
 /* Room for one line of words (the notice is wrapped by the pane). */
 #define WPE_AI_LIVE_LINE_MAX         400
 

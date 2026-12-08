@@ -63,7 +63,7 @@ class _Stub(threading.Thread):
 
     HOLD_CAP_S = 60
 
-    def __init__(self, chat_hold_s, ps=None, ps_hold=False):
+    def __init__(self, chat_hold_s, ps=None, ps_hold=False, ps_close=False):
         super().__init__(daemon=True)
         self.chat_seen = threading.Event()
         self._release = threading.Event()
@@ -105,6 +105,9 @@ class _Stub(threading.Thread):
             def do_GET(self):
                 if self.path.endswith("/api/ps"):
                     outer.ps_hits += 1
+                    if ps_close:
+                        self.close_connection = True
+                        return                  # accepted, then closed with no answer
                     if ps_hold:
                         outer._release.wait(outer.HOLD_CAP_S)
                     if ps is None:
@@ -201,7 +204,7 @@ def test_a_held_turn_gets_a_notice_that_says_what_the_server_reports(tmp_path):
         srv.stop()
     trace = _trace(tmp_path)
     assert "no answer for" in screen, screen
-    assert "Alt-G W keep waiting" in screen and "Esc cancel" in screen, screen
+    assert "Esc cancel" in screen and "Alt-G W" not in screen, screen
     assert "(Esc cancels)" in screen, "the waiting line is gone while the notice stands:\n" + screen
     assert re.search(r"agent wait notice=1 probe=working silence_s=\d+ expected_s=0", trace), trace
     assert on_disk.startswith("Zint main"), "the editor did not take the key while waiting:\n" + on_disk
@@ -225,6 +228,32 @@ def test_the_waiting_line_says_the_model_is_reading_the_prompt(tmp_path):
     finally:
         srv.stop()
     assert line and "tokens)" in line[-1], line
+
+
+# @scenario SC-ai-runtime-47
+def test_the_notice_at_80_columns_wraps_and_keeps_the_gpu_words_and_esc(tmp_path):
+    """In the default 80 columns the notice is wrapped over rows: nothing of it
+    is cut, so the server's words and the way out are still there."""
+    srv = _Stub(gui_owner.scaled(HOLD_S), ps=FULL_GPU)
+    srv.start()
+    try:
+        with WpeSession(str(tmp_path), SEED, env_extra=_env(tmp_path, srv)) as s:
+            _agent(s, "go")
+            assert wait_until(s, lambda: ">> " in _screen(s) and "no answer for" in _screen(s),
+                              tmo=POLL_S, what="the notice row"), _screen(s)
+            assert wait_until(s, lambda: "100% GPU" in _flat(s), tmo=POLL_S,
+                              what="the server's words in the wrapped row"), _screen(s)
+            flat = _flat(s)
+    finally:
+        srv.stop()
+    assert "m loaded, 100% GPU" in flat and "Esc cancel" in flat, flat
+
+
+def _flat(s):
+    """The screen's rows joined into one line, the window frame's edges and the
+    runs of blanks dropped: a wrapped row reads as one."""
+    rows = [r.strip("x│ ").strip() for r in s.display()]
+    return re.sub(r"\s+", " ", " ".join(rows))
 
 
 def _held_with(tmp_path, ps, words, hold_s=HOLD_S, ps_hold=False, probe=None):
@@ -260,6 +289,53 @@ def test_a_probe_that_times_out_says_nothing_and_ends_nothing(tmp_path):
     open and the server silent, and the request is not ended."""
     _held_with(tmp_path, FULL_GPU, "connection open, server silent", hold_s=HOLD_LONG_S,
                ps_hold=True, probe="unknown")
+
+
+# @scenario SC-ai-runtime-48
+def test_a_server_that_accepts_the_question_and_closes_is_not_called_gone(tmp_path):
+    """The list of loaded models is accepted and the connection closed with no
+    answer: that says nothing of whether the server still serves the turn.  The
+    notice says the server is silent, and the run is not ended."""
+    srv = _Stub(gui_owner.scaled(HOLD_S), ps=FULL_GPU, ps_close=True)
+    srv.start()
+    try:
+        with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=_env(tmp_path, srv)) as s:
+            _agent(s, "go")
+            assert _wait_screen_has(s, "connection open, server silent"), _screen(s)
+            assert _wait_trace(s, tmp_path, "agent end reason=done"), _trace(tmp_path)
+    finally:
+        srv.stop()
+    trace = _trace(tmp_path)
+    assert "live probe model=m verdict=unknown" in trace, trace
+    assert "reason=transport" not in trace and "verdict=gone" not in trace, trace
+
+
+# @scenario SC-ai-runtime-48
+def test_the_probe_asks_the_server_of_the_request_not_the_current_options(tmp_path):
+    """Options change the endpoint while the run waits: the question still goes
+    to the server that holds the request, and the other server is never asked."""
+    held = _Stub(gui_owner.scaled(HOLD_LONG_S * 3), ps=FULL_GPU)
+    other = _Stub(1, ps=OTHER_MODEL)
+    held.start()
+    other.start()
+    try:
+        env = _env(tmp_path, held, XWPE_AI_STALL_NOTICE="12")
+        with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env) as s:
+            _agent(s, "go")
+            assert wait_until(s, held.chat_seen.is_set, tmo=POLL_S, what="the chat request"), _trace(tmp_path)
+            s.key("\033o", delay=0.5); s.key("i", delay=0.8)       # Options > AI
+            s.key("\033u", delay=0.5)                              # the endpoint field
+            s.key("\033[F", delay=0.3)
+            s.key("\x7f" * 40, delay=0.5)
+            s.key(other.url, delay=0.5)
+            s.key("\r", delay=1.0)                                 # Ok
+            assert _wait_screen_has(s, "loaded, 100% GPU"), _screen(s)
+        saved = (tmp_path / ".config" / "xwpe" / "xwperc").read_text()
+    finally:
+        held.stop()
+        other.stop()
+    assert "AIEndpoint : " + other.url in saved, saved           # the change did land
+    assert held.ps_hits >= 1 and other.ps_hits == 0, (held.ps_hits, other.ps_hits)
 
 
 # @scenario SC-ai-runtime-48
@@ -343,7 +419,7 @@ def test_a_command_line_backend_at_work_says_its_process_is_alive_and_offers_no_
         screen = _screen(s)
         assert wait_until(s, lambda: _let_go(fifo), tmo=POLL_S, what="the stand-in reading its hold")
         assert wait_until(s, lambda: "AI: ok" in _screen(s), tmo=POLL_S, what="the reply")
-    assert "Alt-G W keep waiting" in screen, screen
+    assert "Esc cancel" in screen, screen
     assert "Alt-G L" not in screen and "stream stopped" not in screen, screen
     assert "agent wait notice=1 probe=unknown" in _trace(tmp_path), _trace(tmp_path)
 

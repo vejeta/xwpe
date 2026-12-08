@@ -260,7 +260,9 @@ static int lv_entry_gpu_pct(struct json_object *it)
   return WPE_AI_LIVE_PCT_UNKNOWN;
  if (vram >= size)
   return (int)LV_PERCENT;
- return (int)(vram * LV_PERCENT / size);
+ /* In floating point: a size near the top of a 64-bit count must not overflow
+    the product. */
+ return (int)((double)vram * (double)LV_PERCENT / (double)size);
 }
 
 /**
@@ -311,16 +313,17 @@ void wpe_ai_live_parse_ps(const char *body, const char *model, wpe_ai_live_verdi
  * @how: WPE_AI_LIVE_ANS_*; @status: the HTTP status, 0 when none came;
  * @body: the body; @model: the request's model; @out: the finding.
  *
- * A connection that failed is GONE: nobody answers at the address, and the
- * request ends as a transport error.  A probe that timed out, a refusal
- * status or a body of another shape is UNKNOWN: a busy machine can miss a
- * three second probe, and that is no reason to end a request.
+ * A refused connect is GONE: nobody listens at the address, and the request
+ * ends as a transport error.  Everything else is UNKNOWN: a probe that timed
+ * out (a busy machine can miss a three second probe), a connection accepted
+ * and then closed, a refusal status or a body of another shape say nothing
+ * of whether the server still serves the request.
  */
 void wpe_ai_live_answer_verdict(int how, int status, const char *body,
                                 const char *model, wpe_ai_live_verdict *out)
 {
  lv_set(out, WPE_AI_LIVE_UNKNOWN, WPE_AI_LIVE_PCT_UNKNOWN);
- if (how == WPE_AI_LIVE_ANS_FAILED) {
+ if (how == WPE_AI_LIVE_ANS_REFUSED) {
   lv_set(out, WPE_AI_LIVE_GONE, WPE_AI_LIVE_PCT_UNKNOWN);
   return;
  }
@@ -378,7 +381,9 @@ void wpe_ai_live_learn(const char *model, long prompt_tokens, long prompt_ms, lo
  if (prompt_tokens < WPE_AI_LIVE_LEARN_MIN_TOKENS || prompt_ms <= 0 ||
      load_ms > WPE_AI_LIVE_LEARN_MAX_LOAD_MS)
   return;
- tps = lv_clamped_rate(prompt_tokens * LV_MS_PER_S / prompt_ms);
+ if (prompt_tokens > WPE_AI_LIVE_LEARN_MAX_TOKENS || prompt_ms > WPE_AI_LIVE_LEARN_MAX_MS)
+  return;                /* a wrong figure: it must not move the notice */
+ tps = lv_clamped_rate((long)((long long)prompt_tokens * LV_MS_PER_S / prompt_ms));
  if (strcmp(g_rate_model, model) || g_rate_tps <= 0) {
   WPE_FMT_SHOWN(g_rate_model, "%s", model);
   g_rate_tps = tps;
@@ -391,7 +396,9 @@ long wpe_ai_live_expected_ms(const char *model, long prompt_tokens)
 {
  if (!model || strcmp(g_rate_model, model) || g_rate_tps <= 0 || prompt_tokens <= 0)
   return 0;
- return prompt_tokens * LV_MS_PER_S / g_rate_tps;
+ if (prompt_tokens > WPE_AI_LIVE_LEARN_MAX_TOKENS)
+  prompt_tokens = WPE_AI_LIVE_LEARN_MAX_TOKENS;
+ return (long)((long long)prompt_tokens * LV_MS_PER_S / g_rate_tps);
 }
 
 /* ----- the words ---------------------------------------------------------- */
@@ -502,10 +509,10 @@ static void lv_limit_words(const wpe_ai_live_view *v, char *buf, size_t n)
  * @v: what is known; @buf, @n: the row.
  *
  * "[agent] no answer for 48s | qwen3:27b loaded, 100% GPU | expected ~40s |
- * ends at 600s (AIAnswerTimeout) | Alt-G W keep waiting  Esc cancel".  It says
- * what is silent, what the server reports, how long a prompt of this size
- * usually takes, when the editor itself would end the wait, and which keys
- * the user has.  A command-line backend gets the same row with its process.
+ * ends at 600s (AIAnswerTimeout) | Esc cancel".  It says what is silent, what
+ * the server reports, how long a prompt of this size usually takes, when the
+ * editor itself would end the wait, and the key the user has.  A command-line
+ * backend gets the same row with its process.
  */
 void wpe_ai_live_notice_text(const wpe_ai_live_view *v, char *buf, size_t n)
 {
@@ -520,7 +527,7 @@ void wpe_ai_live_notice_text(const wpe_ai_live_view *v, char *buf, size_t n)
  lv_add_part(buf, n, part);
  lv_limit_words(v, part, sizeof part);
  lv_add_part(buf, n, part);
- lv_add_part(buf, n, "Alt-G W keep waiting  Esc cancel");
+ lv_add_part(buf, n, "Esc cancel");
 }
 
 /**

@@ -126,6 +126,8 @@ static void ai_http_seterr(char *buf, size_t sz, const char *msg)
 #define AI_HTTP_TLS_CLOSED      "the server closed the connection during the handshake"
 /* Said only when the reason is a certificate the editor could not verify. */
 #define AI_HTTP_TLS_CA_ADVICE   " -- if the server uses its own certificate, set its CA file in Options > AI (Alt-C)"
+/* Room for "(Connection refused)" in the system's words. */
+#define AI_HTTP_REFUSED_TAIL_MAX 128
 #define AI_HTTP_MS_PER_S        1000L
 #define AI_HTTP_NS_PER_MS       1000000L
 /* Whether an open goes on to the TLS handshake of an https URL. */
@@ -213,6 +215,30 @@ static void ai_http_unreachable(const wpe_http_conn *c, char *errbuf, size_t err
  if (errbuf && errsz)
   snprintf(errbuf, errsz, WPE_HTTP_UNREACHABLE_HEAD " %s:%d (%s)",
            c->host, c->port, strerror(c->last_errno));
+}
+
+/**
+ * wpe_http_reason_is_refused - Does this reason say nothing listens at the address?
+ * @why: the reason a connect or a GET gave.
+ *
+ * Only a connect that the other end refused says the server is gone.  The
+ * same head also covers a descriptor that could not be made (too many open
+ * files), and a GET fails for other reasons (no response, a send that failed,
+ * a handshake), none of which says anything about the server.  The reason is
+ * the text ai_http_unreachable builds, so its tail is compared with what the
+ * system says for a refused connect.
+ * Return: 1 for a refused connect, else 0.
+ */
+int wpe_http_reason_is_refused(const char *why)
+{
+ char tail[AI_HTTP_REFUSED_TAIL_MAX];
+ size_t wl, tl;
+ if (!why || strncmp(why, WPE_HTTP_UNREACHABLE_HEAD, strlen(WPE_HTTP_UNREACHABLE_HEAD)))
+  return 0;
+ WPE_FMT_SHOWN(tail, "(%s)", strerror(ECONNREFUSED));
+ wl = strlen(why);
+ tl = strlen(tail);
+ return wl >= tl && !strcmp(why + wl - tl, tail);
 }
 
 /**

@@ -574,8 +574,8 @@ void  wpe_ai_stream_peer(const wpe_ai_stream *st, char *buf, size_t n);
  * asked (wpe_ai_live_can_probe). */
 typedef struct wpe_ai_live_probe wpe_ai_live_probe;
 typedef void (*wpe_ai_live_probe_fn)(const wpe_ai_live_verdict *v, void *ud);
-int   wpe_ai_live_can_probe(void);
-wpe_ai_live_probe *wpe_ai_live_probe_start(const char *model, wpe_ai_live_probe_fn done,
+int   wpe_ai_live_can_probe(const wpe_ai_stream *st);
+wpe_ai_live_probe *wpe_ai_live_probe_start(const wpe_ai_stream *st, wpe_ai_live_probe_fn done,
                                            void *ud, wpe_ai_live_verdict *now);
 void  wpe_ai_live_probe_cancel(wpe_ai_live_probe *p);
 

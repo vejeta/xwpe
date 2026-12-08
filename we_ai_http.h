@@ -56,6 +56,9 @@ enum { WPE_HTTP_SEND_FAILED = -1, WPE_HTTP_SEND_PENDING = 0, WPE_HTTP_SEND_DONE 
  * "cannot connect to host:port (Connection refused)".  The asker of the
  * server's state reads a connect that failed at once by this head. */
 #define WPE_HTTP_UNREACHABLE_HEAD "cannot connect to"
+/* 1 when a reason is that of a connect the other end refused (nothing
+ * listens there); 0 for any other reason, which says nothing of the server. */
+int wpe_http_reason_is_refused(const char *why);
 
 /* Parse "http://host[:port][/...]" or "https://..." into host/port and the
  * leading path (usually "").  Returns 0 on success, -1 on a malformed URL.

@@ -298,14 +298,14 @@ seconds of silence before the first byte, or 10 seconds inside an answer
 such as @samp{1m} keeps the built-in times), a row of its own, wrapped like any
 other, names the silence (@samp{no answer for 48s}, @samp{stream stopped for
 12s}), what the server reports, the usual time, when
-@code{AIAnswerTimeout} would end the request, and the keys @key{Alt-G} @key{W}
-and @key{Esc}.  For Ollama the editor asks the server's list of loaded models
+@code{AIAnswerTimeout} would end the request, and the key @key{Esc}.  For Ollama the editor asks the server's list of loaded models
 on its loop, at the notice and every 15 seconds while it stands: the model
 loaded and the share of it on the GPU (@samp{m loaded, 100% GPU}, or
 @samp{48% GPU: slow}), @samp{loading the model}, or @samp{another model is
-loaded}.  A server that refuses the question ends the request at once as a
-transport error naming @var{host}:@var{port}; a question that times out, an
-error status or an answer in another shape says @samp{connection open,
+loaded}.  A server that refuses the connection ends the request at once as a
+transport error naming @var{host}:@var{port}; a question that times out, a
+connection closed with no answer, an error status or an answer in another
+shape says @samp{connection open,
 server silent} and ends nothing.  The claude CLI at work says
 @samp{the claude CLI is working (process alive)}.  The notice never ends a
 request.

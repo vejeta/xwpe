@@ -3407,15 +3407,21 @@ struct wpe_ai_live_probe {
 
 /**
  * ai_live_answer_how - The reader's name for how a GET ended.
- * @how: WPE_HTTP_GOT_*.  Return: WPE_AI_LIVE_ANS_*.
+ * @got: the end of the GET.  Return: WPE_AI_LIVE_ANS_*.
+ *
+ * Only a connect the other end refused is REFUSED (the server is gone); a
+ * connection that was accepted and then closed, a send that failed or a
+ * handshake that did not finish is BROKEN, which says nothing of the server.
  */
-static int ai_live_answer_how(int how)
+static int ai_live_answer_how(const wpe_http_got *got)
 {
- if (how == WPE_HTTP_GOT_DONE)
+ if (got->how == WPE_HTTP_GOT_DONE)
   return WPE_AI_LIVE_ANS_DONE;
- if (how == WPE_HTTP_GOT_TIMED_OUT)
+ if (got->how == WPE_HTTP_GOT_TIMED_OUT)
   return WPE_AI_LIVE_ANS_TIMED_OUT;
- return WPE_AI_LIVE_ANS_FAILED;
+ if (wpe_http_reason_is_refused(got->why))
+  return WPE_AI_LIVE_ANS_REFUSED;
+ return WPE_AI_LIVE_ANS_BROKEN;
 }
 
 /**
@@ -3429,7 +3435,7 @@ static void ai_live_probe_got(const wpe_http_got *got, void *ud)
 {
  struct wpe_ai_live_probe *p = ud;
  wpe_ai_live_verdict v;
- wpe_ai_live_answer_verdict(ai_live_answer_how(got->how), got->status,
+ wpe_ai_live_answer_verdict(ai_live_answer_how(got), got->status,
                             got->body, p->model, &v);
  wpe_ai_trace("live probe model=%s verdict=%s pct=%d", p->model,
               wpe_ai_live_verdict_name(v.verdict), v.pct);
@@ -3444,24 +3450,25 @@ static void ai_live_probe_got(const wpe_http_got *got, void *ud)
  * @why: the reason the HTTP layer gave.
  * @out: the verdict.
  *
- * A connect refused at once means nothing listens at the address: GONE.
- * Any other reason (no room on the loop, a malformed address) says nothing
- * about the server and is UNKNOWN.
+ * A connect the other end refused means nothing listens at the address:
+ * GONE.  Any other reason (no descriptor, no room on the loop, a malformed
+ * address) says nothing about the server and is UNKNOWN.
  */
 static void ai_live_start_failed(const char *why, wpe_ai_live_verdict *out)
 {
- size_t head = strlen(WPE_HTTP_UNREACHABLE_HEAD);
- out->pct = WPE_AI_LIVE_PCT_UNKNOWN;
- if (!strncmp(why, WPE_HTTP_UNREACHABLE_HEAD, head))
-  out->verdict = WPE_AI_LIVE_GONE;
- else
-  out->verdict = WPE_AI_LIVE_UNKNOWN;
+ wpe_ai_live_answer_verdict(wpe_http_reason_is_refused(why) ? WPE_AI_LIVE_ANS_REFUSED
+                                                            : WPE_AI_LIVE_ANS_BROKEN,
+                            0, "", "", out);
 }
 
 /**
  * ai_live_probe_ollama - Ask an Ollama server what it is doing with a model.
- * @model: the model the stalled request named; @done, @ud: told the verdict
- * from the loop; @now: the verdict of an ask that failed at once.
+ * @endpoint, @path: the server the stalled request went to and the path of its
+ * list of loaded models, both as they were when the request left (Options
+ * may change the endpoint while the run waits, and the question is about the
+ * server that holds the request); @model: the model it named; @done, @ud:
+ * told the verdict from the loop; @now: the verdict of an ask that failed at
+ * once.
  *
  * The user waiting on a silent server learns whether the model is loaded and
  * on the GPU, still loading, or pushed out by another model, without the
@@ -3469,12 +3476,13 @@ static void ai_live_start_failed(const char *why, wpe_ai_live_verdict *out)
  * own short deadline.
  * Return: the probe, or NULL with *now set when it failed at once.
  */
-static struct wpe_ai_live_probe *ai_live_probe_ollama(const char *model,
+static struct wpe_ai_live_probe *ai_live_probe_ollama(const char *endpoint, const char *path,
+                                                      const char *model,
                                                       wpe_ai_live_probe_fn done, void *ud,
                                                       wpe_ai_live_verdict *now)
 {
  struct wpe_ai_live_probe *p;
- char *hdrs[AI_LIST_HEADERS_MAX + 1], err[AI_LISTING_WHY_MAX], path[600];
+ char *hdrs[AI_LIST_HEADERS_MAX + 1], err[AI_LISTING_WHY_MAX];
  int i, nh;
  p = calloc(1, sizeof *p);
  if (!p) {
@@ -3484,11 +3492,10 @@ static struct wpe_ai_live_probe *ai_live_probe_ollama(const char *model,
  p->done = done;
  p->ud = ud;
  p->model = ai_strdup(model ? model : "");
- nh = ai_headers(e_ai_backend, hdrs, AI_LIST_HEADERS_MAX);
+ nh = ai_headers(WPE_AI_OLLAMA, hdrs, AI_LIST_HEADERS_MAX);
  hdrs[nh] = NULL;
  err[0] = '\0';
- ai_ps_path(path, sizeof path);
- p->get = wpe_http_get_start(e_ai_endpoint, path, (const char *const *)hdrs,
+ p->get = wpe_http_get_start(endpoint, path, (const char *const *)hdrs,
                              WPE_AI_LIVE_PROBE_DEADLINE_MS, AI_LIVE_PROBE_BODY_MAX,
                              ai_live_probe_got, p, err, sizeof err);
  for (i = 0; i < nh; i++) free(hdrs[i]);
@@ -3499,22 +3506,6 @@ static struct wpe_ai_live_probe *ai_live_probe_ollama(const char *model,
   return NULL;
  }
  return p;
-}
-
-int wpe_ai_live_can_probe(void)
-{
- return e_ai_backend == WPE_AI_OLLAMA;
-}
-
-wpe_ai_live_probe *wpe_ai_live_probe_start(const char *model, wpe_ai_live_probe_fn done,
-                                           void *ud, wpe_ai_live_verdict *now)
-{
- if (!wpe_ai_live_can_probe()) {
-  now->verdict = WPE_AI_LIVE_UNKNOWN;
-  now->pct = WPE_AI_LIVE_PCT_UNKNOWN;
-  return NULL;
- }
- return ai_live_probe_ollama(model, done, ud, now);
 }
 
 void wpe_ai_live_probe_cancel(wpe_ai_live_probe *p)
@@ -3688,6 +3679,8 @@ struct wpe_ai_stream {
  long            id;           /* which stream this is: a later stream never has an earlier one's */
  size_t          req_bytes;    /* the size of the request body, for the prompt estimate */
  char           *model;        /* the model the request named                    */
+ char           *endpoint;     /* the server it went to, as it was then: Options may change the current one */
+ char           *ps_path;      /* the path of that server's list of loaded models (Ollama), or NULL */
  char           *transport_err; /* why the open or the wait failed, or NULL     */
  int             abandoned;    /* the editor could not watch it: pump fails    */
  int             stalled;      /* AIStallLimit seconds without a byte ended it  */
@@ -4490,6 +4483,37 @@ static void ai_stream_note_request(struct wpe_ai_stream *st, const wpe_ai_req *r
  st->id = ++g_stream_serial;
  st->model = ai_strdup(model);
  st->req_bytes = ai_req_bytes(req);
+ st->endpoint = ai_strdup(e_ai_endpoint ? e_ai_endpoint : "");
+ if (st->backend == WPE_AI_OLLAMA) {
+  char path[600];
+  ai_ps_path(path, sizeof path);
+  st->ps_path = ai_strdup(path);
+ }
+}
+
+int wpe_ai_live_can_probe(const wpe_ai_stream *st)
+{
+ return st && st->backend == WPE_AI_OLLAMA && st->ps_path && st->endpoint;
+}
+
+/**
+ * wpe_ai_live_probe_start - Ask the server this stream talks to what it is doing.
+ * @st: the stalled stream; @done, @ud: told the verdict; @now: the verdict of
+ * an ask that failed at once, or UNKNOWN for a backend that cannot be asked.
+ *
+ * The server, its path and the model are the stream's own, not the editor's
+ * current settings.
+ * Return: the probe, or NULL.
+ */
+wpe_ai_live_probe *wpe_ai_live_probe_start(const wpe_ai_stream *st, wpe_ai_live_probe_fn done,
+                                           void *ud, wpe_ai_live_verdict *now)
+{
+ if (!wpe_ai_live_can_probe(st)) {
+  now->verdict = WPE_AI_LIVE_UNKNOWN;
+  now->pct = WPE_AI_LIVE_PCT_UNKNOWN;
+  return NULL;
+ }
+ return ai_live_probe_ollama(st->endpoint, st->ps_path, st->model, done, ud, now);
 }
 
 wpe_ai_stream *wpe_ai_stream_start(const wpe_ai_req *req, char *errbuf, size_t errsz)
@@ -4505,6 +4529,8 @@ wpe_ai_stream *wpe_ai_stream_start(const wpe_ai_req *req, char *errbuf, size_t e
   if (ai_mock_open(st, req) != 0) {
    if (errbuf) snprintf(errbuf, errsz, "mock backend setup failed");
    free(st->model);
+   free(st->endpoint);
+   free(st->ps_path);
    free(st);
    return NULL;
   }
@@ -4528,6 +4554,8 @@ wpe_ai_stream *wpe_ai_stream_start(const wpe_ai_req *req, char *errbuf, size_t e
   ai_stream_drop_request(st);
   wpe_http_close(&st->conn);
   free(st->model);
+  free(st->endpoint);
+  free(st->ps_path);
   free(st);
   return NULL;
  }
@@ -5293,6 +5321,8 @@ void wpe_ai_stream_free(wpe_ai_stream *st)
  free(st->think);
  free(st->err_msg);
  free(st->model);
+ free(st->endpoint);
+ free(st->ps_path);
  free(st);
 }
 

@@ -9475,6 +9475,8 @@ static void ai_spin_end(ai_spin *sp, ECNT *cn);   /* with the task's end, below 
 /* Milliseconds in a second, and nanoseconds in a millisecond, for the wait's figures. */
 #define AI_LIVE_MS_PER_S  1000L
 #define AI_LIVE_NS_PER_MS 1000000L
+/* The expected time is held to this share of AIAnswerTimeout: 1 / AI_LIVE_HALF. */
+#define AI_LIVE_HALF      2
 
 /**
  * ai_live_cancel_probe - Stop asking the server what it is doing.
@@ -9552,7 +9554,7 @@ static void ai_live_ask(ai_async_op *op, wpe_ai_stream *st)
 {
  wpe_ai_live_verdict now;
  wpe_ai_live_probe_sent(&op->live, wpe_http_now_ms());
- op->probe = wpe_ai_live_probe_start(wpe_ai_stream_model(st), ai_live_probe_done, op, &now);
+ op->probe = wpe_ai_live_probe_start(st, ai_live_probe_done, op, &now);
  if (!op->probe)
   ai_live_take_answer(op, &now);   /* it failed at once: that is the answer */
 }
@@ -9591,7 +9593,9 @@ static void ai_live_read_stream(const wpe_ai_stream *st, wpe_ai_live_in *in)
  in->silence_ms = wpe_ai_stream_silence_ms(st, in->now_ms);
  in->notice_key_s = wpe_ai_stall_notice_seconds();
  in->expected_ms = wpe_ai_live_expected_ms(wpe_ai_stream_model(st), tokens);
- in->can_ask = wpe_ai_live_can_probe() && !wpe_ai_stream_is_test(st);
+ if (in->expected_ms > e_ai_answer_timeout * AI_LIVE_MS_PER_S / AI_LIVE_HALF)
+  in->expected_ms = e_ai_answer_timeout * AI_LIVE_MS_PER_S / AI_LIVE_HALF;   /* a notice after the end is no notice */
+ in->can_ask = wpe_ai_live_can_probe(st);
  if (in->phase == WPE_AI_LIVE_PHASE_PROCESS && !wpe_ai_stream_child_alive(st))
   in->phase = WPE_AI_LIVE_PHASE_NONE;
 }

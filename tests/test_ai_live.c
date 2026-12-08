@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 
 #include "linebuf.h"
 #include "../we_ai_live.h"
@@ -88,8 +89,10 @@ static void test_verdicts(void)
 static void test_answers(void)
 {
  wpe_ai_live_verdict v;
- wpe_ai_live_answer_verdict(WPE_AI_LIVE_ANS_FAILED, 0, "", "m", &v);
- check(v.verdict == WPE_AI_LIVE_GONE, "a failed connection is GONE");
+ wpe_ai_live_answer_verdict(WPE_AI_LIVE_ANS_REFUSED, 0, "", "m", &v);
+ check(v.verdict == WPE_AI_LIVE_GONE, "a refused connect is GONE");
+ wpe_ai_live_answer_verdict(WPE_AI_LIVE_ANS_BROKEN, 0, "", "m", &v);
+ check(v.verdict == WPE_AI_LIVE_UNKNOWN, "a connection accepted and then closed says nothing: UNKNOWN");
  wpe_ai_live_answer_verdict(WPE_AI_LIVE_ANS_TIMED_OUT, 0, "", "m", &v);
  check(v.verdict == WPE_AI_LIVE_UNKNOWN, "a timed out ask is UNKNOWN, not GONE");
  wpe_ai_live_answer_verdict(WPE_AI_LIVE_ANS_DONE, 500, BODY_FULL, "qwen3:27b", &v);
@@ -98,6 +101,30 @@ static void test_answers(void)
  check(v.verdict == WPE_AI_LIVE_UNKNOWN, "a 404 (a server with no /api/ps) is UNKNOWN");
  wpe_ai_live_answer_verdict(WPE_AI_LIVE_ANS_DONE, 200, BODY_FULL, "qwen3:27b", &v);
  check(v.verdict == WPE_AI_LIVE_WORKING, "a 200 with our model is WORKING");
+}
+
+/* @scenario SC-ai-runtime-46 */
+static void test_absurd_figures(void)
+{
+ wpe_ai_live_verdict v;
+ long expected;
+ v = verdict_of("{\"models\":[{\"name\":\"m\",\"size\":9223372036854775807,"
+                "\"size_vram\":9223372036854775806}]}", "m");
+ check(v.verdict == WPE_AI_LIVE_WORKING && v.pct >= 0 && v.pct <= 100,
+       "sizes at the top of 64 bits give a share in range, not an overflow");
+ v = verdict_of("{\"models\":[{\"name\":\"m\",\"size\":9223372036854775807,"
+                "\"size_vram\":4611686018427387903}]}", "m");
+ check(v.pct == 49 || v.pct == 50, "half of a huge model is about half");
+ wpe_ai_live_rate_reset();
+ wpe_ai_live_learn("m", LONG_MAX, 1, 0);
+ check(wpe_ai_live_expected_ms("m", 30000) == 0, "an absurd token count teaches nothing");
+ wpe_ai_live_learn("m", 30000, LONG_MAX, 0);
+ check(wpe_ai_live_expected_ms("m", 30000) == 0, "an absurd duration teaches nothing");
+ wpe_ai_live_learn("m", 30000, 30000, 0);
+ expected = wpe_ai_live_expected_ms("m", LONG_MAX);
+ check(expected > 0 && expected <= WPE_AI_LIVE_LEARN_MAX_TOKENS * 1000L / WPE_AI_LIVE_RATE_MIN_TPS,
+       "an absurd prompt size gives a bounded expectation");
+ wpe_ai_live_rate_reset();
 }
 
 /* @scenario SC-ai-runtime-46 */
@@ -249,7 +276,8 @@ static void test_words(void)
  check(strstr(buf, "qwen3:27b loaded, 100% GPU") != NULL, "and what the server reports");
  check(strstr(buf, "expected ~40s") != NULL, "and the usual time");
  check(strstr(buf, "ends at 600s (AIAnswerTimeout)") != NULL, "and when the editor itself would end it");
- check(strstr(buf, "Alt-G W keep waiting") != NULL && strstr(buf, "Esc cancel") != NULL, "and the keys");
+ check(strstr(buf, "Esc cancel") != NULL, "and the key");
+ check(strstr(buf, "Alt-G") == NULL, "no key that is not bound yet");
  check(strstr(buf, "Alt-G L") == NULL, "retry is not offered");
  v.found.pct = 48;
  wpe_ai_live_notice_text(&v, buf, sizeof buf);
@@ -303,6 +331,7 @@ int main(void)
 {
  test_verdicts();
  test_answers();
+ test_absurd_figures();
  test_threshold();
  test_step_with_probe();
  test_step_without_probe_and_episodes();

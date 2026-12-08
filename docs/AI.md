@@ -451,13 +451,13 @@ prompt. After 15 s of silence before the first byte, or 10 s inside an answer
 (`XWPE_AI_STALL_NOTICE`, whole seconds, sets both; `1m` is ignored), a wrapped
 row names the silence (`no answer for 48s`, `stream stopped for 12s`), what the
 server reports, the usual time, when `AIAnswerTimeout` would end the request,
-and the keys `Alt-G W` and Esc. For Ollama the server's list of loaded models
+and Esc. For Ollama the server's list of loaded models
 is asked on the editor's loop, once at the notice and every 15 s while it
 stands: the model loaded and its GPU share (`m loaded, 100% GPU`, or `48% GPU:
 slow`), `loading the model`, or `another model is loaded`. A server that
-refuses the question ends the request at once with `no answer from host:port:
+refuses the connection ends the request at once with `no answer from host:port:
 nothing is listening there any more` (`agent end reason=transport`); a question
-that times out, an error status or an unreadable answer says `connection open,
+that times out, a connection closed with no answer, an error status or an unreadable answer says `connection open,
 server silent` and ends nothing. The claude CLI says `the claude CLI is working
 (process alive)`. The notice ends nothing by itself. A server that lets the
 deadline pass ends the

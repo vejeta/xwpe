@@ -266,8 +266,6 @@ we_prog.c:e_make_multifile_hint:* 1 not yet generated from the table, K-d1
 we_prog.c:e_run_with_pty:* 1 not yet generated from the table, K-d1
 we_term.c:init_cursor:* 3 not yet generated from the table, K-d1
 we_wind.c:e_build_record_say:STR 2 not yet generated from the table, K-d1
-we_ai_live.c:wpe_ai_live_notice_text:STR 1 not yet generated from the table, K-d1
-
 # ---- the menu bar's and the drop-downs' own keys ---------------------------
 we_menus.c:-:* 11 menu navigation
 we_menue.c:WpeHandleMainmenu:AltX 1 menu navigation
