@@ -162,6 +162,12 @@ Bugs fixed in 1.6.x:
   the window manager waits for the release.  A debugger answer, a kept debugger
   key or an assistant reply that arrives during such a hold is drawn once the
   button is up instead of over it.
+* On a terminal a key typed while a menu entry or a dialog button was held
+  counted as the release, so dragging to New and pressing Esc opened a new
+  window and a key typed over a dialog button pressed it.  The key now ends
+  the hold as a key: nothing is chosen and the key acts as itself (Esc closes
+  the menu).  A click on the title of the dropdown that is open now closes
+  it instead of opening it again.
 * On X11 a press on the desk outside a dialog, on a dialog's lower border,
   or on the menu bar row of the file manager made the editor use a whole core
   for as long as the button was down, and it did not end on SIGTERM

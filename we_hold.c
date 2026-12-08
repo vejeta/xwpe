@@ -158,7 +158,8 @@ static int e_hold_over(const EHold *h)
  * @h: the hold; @wake: what the wait reported.
  *
  * The checks run after every wake, also a wake for a stream or a timer,
- * because a callback may have run in it: the display is gone, the desk was
+ * because a callback may have run in it: a key was typed (terminal; the key
+ * waits for the reader after the hold), the display is gone, the desk was
  * laid out (by the display's slot, or by the size the owner takes here), or
  * another window is on top.
  * Return: non-zero when the hold is over; the reason is in h->why.
@@ -168,6 +169,11 @@ static int e_hold_turn_ended(EHold *h, EHoldWake wake)
  if (wake == E_HOLD_WAKE_LOST)
  {
   h->why = E_HOLD_END_LOST;
+  return 1;
+ }
+ if (wake == E_HOLD_WAKE_KEY)
+ {
+  h->why = E_HOLD_END_KEY;
   return 1;
  }
  if (wake == E_HOLD_WAKE_LAID_OUT || wpe_paint_loop_resized(&h->loop))
@@ -266,7 +272,8 @@ int e_hold_step_is_tick(const EHold *h)
  *
  * A caller acts on the click (opens the file, chooses the menu entry,
  * commits the move) only when this is true.  When another window came on
- * top, the desk was laid out or the display was lost, the click is not the
+ * top, the desk was laid out, a key was typed or the display was lost, the
+ * click is not the
  * user's: the caller touches nothing of its window and returns what its
  * handler returns for "nothing to do".
  */

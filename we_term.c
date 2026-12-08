@@ -3668,6 +3668,10 @@ static int s_t_hold_on = 0;
    (not for its wait): told to the hold at its next wait. */
 static int s_t_hold_laid_out = 0;
 
+/* A key arrived inside a read the hold made for its level: it was given back
+   whole, and the hold's next wait tells the hold it is over. */
+static int s_t_hold_key = 0;
+
 /**
  * fk_t_grab_pointer - A hold of a mouse button begins (@on) or ends.
  * @on: non-zero at the begin, 0 at the end.
@@ -3680,6 +3684,7 @@ int fk_t_grab_pointer(int on)
 {
  s_t_hold_on = on;
  s_t_hold_laid_out = 0;
+ s_t_hold_key = 0;
  return(0);
 }
 
@@ -3700,12 +3705,13 @@ int fk_t_drag_next(int *px, int *py)
  * One body for the level read (fk_t_mouse) and the hold's wait
  * (fk_t_hold_wait).  A mouse report is already applied by the decoder.  A
  * click that came with no release gets its release here.  Any key, Esc
- * included, ends the hold: the release report may be queued behind it in the
- * keyboard stream, but the key goes back to the reader first and the next
- * read would never reach it, so the buttons are cleared and the key given
- * back to be read after the hold (cause observed on macOS Terminal: a cursor
- * key pressed right after a menu-bar click is delivered before the release
- * report).  A resize the decoder laid out is told to the hold, not given
+ * included, ends the hold with its own reason (E_HOLD_WAKE_KEY): the release
+ * report may be queued behind it in the keyboard stream, but the key goes
+ * back to the reader first and the next read would never reach it, so the
+ * key is given back to be read after the hold and the hold is told it was
+ * not released (cause observed on macOS Terminal: a cursor key pressed right
+ * after a menu-bar click is delivered before the release report).  Outside
+ * a hold the buttons are cleared and the key given back.  A resize the decoder laid out is told to the hold, not given
  * back: the desk and every box are laid out already.
  * Return: E_HOLD_WAKE_POINTER when the button state may have changed,
  * E_HOLD_WAKE_LAID_OUT for a resize, else E_HOLD_WAKE_NOTHING.
@@ -3732,6 +3738,14 @@ static EHoldWake e_t_pointer_fold_key(int key)
  }
  if (key == 0)
   return(E_HOLD_WAKE_NOTHING);
+ if (s_t_hold_on)
+ {
+  /* a key typed during a hold ends it with its own reason: the hold is not
+     a release, so what the click would have chosen is not chosen */
+  s_t_hold_key = 1;
+  e_t_unread_key(key);
+  return(E_HOLD_WAKE_KEY);
+ }
  if (g_mouse_buttons != 0)
  {
   g_mouse_buttons = 0;
@@ -3758,29 +3772,56 @@ int fk_t_mouse(int *g)
 #endif
 }
 
+#if MOUSE
+/**
+ * e_t_hold_key_wake - Tell the hold that a key ended it.
+ *
+ * The buttons are cleared (the release report, if it comes, is read by the
+ * main reader as a release with no press) and the key stays unread for the
+ * reader after the hold, so Esc closes the menu it was typed in.
+ * Return: E_HOLD_WAKE_KEY.
+ */
+static EHoldWake e_t_hold_key_wake(void)
+{
+ extern struct mouse e_mouse;
+
+ g_mouse_buttons = 0;
+ e_mouse.k = 0;
+ s_t_hold_key = 0;
+ return(E_HOLD_WAKE_KEY);
+}
+#endif
+
 /**
  * fk_t_hold_wait - Wait for the pointer while a button is held (terminal).
  * @bound_ms: the longest wait, or -1.
  *
  * Reports are in-band, so the one decoder runs and a key typed during the
- * hold ends it and is read after it, whole.  The sleep is the editor's loop,
- * so the end request, a child's end and the debugger's stream are served
- * while the button is down.
- * Return: E_HOLD_WAKE_POINTER, E_HOLD_WAKE_LAID_OUT or E_HOLD_WAKE_NOTHING.
+ * hold ends it (E_HOLD_WAKE_KEY: not a release) and is read after it,
+ * whole.  The sleep is the editor's loop, so the end request, a child's end
+ * and the debugger's stream are served while the button is down.
+ * Return: E_HOLD_WAKE_POINTER, E_HOLD_WAKE_LAID_OUT, E_HOLD_WAKE_KEY or
+ * E_HOLD_WAKE_NOTHING.
  */
 EHoldWake fk_t_hold_wait(int bound_ms)
 {
 #if MOUSE
  int key;
+ EHoldWake wake;
 
  if (s_t_hold_laid_out)
  {
   s_t_hold_laid_out = 0;
   return(E_HOLD_WAKE_LAID_OUT);
  }
+ if (s_t_hold_key)
+  return(e_t_hold_key_wake());
  s_t_hold_bound_ms = bound_ms;
  key = e_t_read_key(E_T_READ_HOLD);
- return(e_t_pointer_fold_key(key));
+ wake = e_t_pointer_fold_key(key);
+ if (wake == E_HOLD_WAKE_KEY)
+  return(e_t_hold_key_wake());
+ return(wake);
 #else
  e_fd_hold_wait(0, bound_ms);
  return(E_HOLD_WAKE_NOTHING);

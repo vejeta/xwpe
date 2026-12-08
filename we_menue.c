@@ -662,8 +662,8 @@ static int WpeSubmenuTrackStep(WpeSubmenuTrack *t)
  * @t: the tracking state; the pointer is in e_mouse.
  *
  * What the user gets: letting go on a row runs it, letting go on the title
- * the dropdown hangs from leaves it open for the keyboard (a click on a
- * title), letting go on another title opens that title's dropdown (the
+ * the dropdown hangs from, or on a divider, leaves it open for the keyboard
+ * (a click on a title), letting go on another title opens that title's dropdown (the
  * Turbo Vision way, with no motion in between), letting go anywhere else
  * closes the menu.  @t->to is set when another title is asked for.
  */
@@ -673,7 +673,13 @@ static int WpeSubmenuReleasePlace(WpeSubmenuTrack *t)
 
   if(e_mouse.y > t->ya && e_mouse.y < t->ye &&
      e_mouse.x > t->xa && e_mouse.x < t->xe)
-    return(WPE_FOLLOW_ACCEPT);
+  {
+    /* a divider is no row: letting go on it runs nothing and the
+       dropdown stays open for the keyboard */
+    if(WpeSubmenuRowSelectable(t->fopt, e_mouse.y - t->ya - 1))
+      return(WPE_FOLLOW_ACCEPT);
+    return(WPE_FOLLOW_STAY);
+  }
   if(e_mouse.y == 0)
   {
     t->to = WpeSubmenuTitleUnderPointer();
@@ -753,6 +759,32 @@ static int WpeSubmenuKeyAfterFollow(int outcome)
 }
 #endif
 
+#if MOUSE
+/**
+ * WpeSubmenuOwnTitleCloses - A press on the open dropdown's own title closes it.
+ * @c: what the mouse handler returned for the click.
+ * @nm: the bar title the dropdown hangs from.
+ *
+ * What the user gets, as in Turbo Vision: clicking File while the File
+ * dropdown is open closes it instead of opening it again.  A click on any
+ * other title still switches to that title's menu.
+ * Return: WPE_ESC for a click on the own title, else @c.
+ */
+static int WpeSubmenuOwnTitleCloses(int c, int nm)
+{
+  extern OPT opt[];
+
+  if(WpeSubmenuHangsFromBar(nm) && c == opt[nm].as)
+  {
+    /* the release is read here, so the bar does not take it for a click
+       on the title and open the menu again */
+    e_hold_until_release("a click on the open menu's own title");
+    return(WPE_ESC);
+  }
+  return(c);
+}
+#endif
+
 /* sub menu box; @prefix is the key that opened a dropdown hanging from no
    bar menu (0 for the bar menus) */
 static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int prefix,
@@ -821,7 +853,7 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
     if(c != MBKEY)
     {
       if((c = e_toupper(WpeMenuGetch())) == -1)
-        c = e_m2_mouse(xa, ya, xe, ye, fopt);
+        c = WpeSubmenuOwnTitleCloses(e_m2_mouse(xa, ya, xe, ye, fopt), nm);
     }
     else
       c = WPE_CR;  /* mouse released at a proper place, submenu item accepted */
