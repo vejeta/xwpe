@@ -3204,6 +3204,9 @@ static const WpeAiWaitWords ws_words_apply = {
 static const WpeAiWaitWords ws_words_finish = {
  "the commit", " Committing ", "finishing the commit", WS_WAIT_KEYS, "changeset finish", "finish-wait"
 };
+static const WpeAiWaitWords ws_words_write_facts = {
+ "git's settings", " Checking ", "checking what git reads and runs", WS_WAIT_KEYS, "write facts", "write-facts-wait"
+};
 static const WpeAiWaitWords ws_words_replay_apply = {
  "an earlier commit", " Finishing ", "finishing a commit an earlier session left", WS_WAIT_KEYS, "apply replay", "apply-replay-wait"
 };
@@ -3237,12 +3240,25 @@ static int ws_look_map(int outcome)
 }
 
 /**
+ * ws_look_flags - The flags of the level a look of kind @when is entered with.
+ * @when: WPE_CONTAIN_LOOK_*.
+ *
+ * What the user gets: the check before a command, the check after it and the check of an earlier session's
+ * leavings speak: after the quiet second a box says what is being checked and Esc stops the check.  The check
+ * made while the editor leaves is silent, because nothing is painted then and no key is read.
+ */
+static int ws_look_flags(int when)
+{
+ if (when == WPE_CONTAIN_LOOK_LEAVING) return WPE_AI_WAIT_LOOK | WPE_AI_WAIT_SILENT;
+ return WPE_AI_WAIT_LOOK;
+}
+
+/**
  * ws_look_begin - A look begins: its commands are one family the user waits for.
  * @when: WPE_CONTAIN_LOOK_*.
  *
- * Every look is silent here: it opens no box of its own and lends its words to none.  A look deeper than the
- * array is counted and gets no level: its questions are refused, the watch says it could not read, and the
- * command goes on as it always did.
+ * A look deeper than the array is counted and gets no level: its questions are refused, the watch says it
+ * could not read, and the command goes on as it always did.
  */
 static void ws_look_begin(int when)
 {
@@ -3250,7 +3266,7 @@ static void ws_look_begin(int when)
   ws_look_overflow++;
   return;
  }
- wpe_ai_wait_scope_enter(&ws_looks[ws_look_depth++], &ws_look_words[when], WPE_AI_WAIT_LOOK | WPE_AI_WAIT_SILENT);
+ wpe_ai_wait_scope_enter(&ws_looks[ws_look_depth++], &ws_look_words[when], ws_look_flags(when));
 }
 
 /** ws_look_end - The innermost look is over.  Return: WPE_CONTAIN_LOOK_WHOLE, _STOPPED or _LATE. */
@@ -3514,6 +3530,33 @@ int wpe_ai_scope_judge(FENSTER *f, const char *path, int access, char *real, siz
  if (real && sz && resolved[0] && lexical && strcmp(resolved, lexical) != 0)
   snprintf(real, sz, "%s", resolved);
  return where;
+}
+
+/**
+ * wpe_ai_path_real - Where does this path really land, by following its links and nothing else?
+ * @f: any window of the editor; @path: the file, as the model named it;
+ * @real/@sz: receive the place the file really lands when that is not the place the text names (a link on the
+ * way), else an empty string.
+ *
+ * What the user gets: the approval box of a write can say "lands at <place>" without asking git anything.
+ * wpe_ai_scope_judge also asks git what the file is to git (a hook, a config file), and that question is a
+ * wait the user may have stopped with Esc a moment before; asking it again for the same write would open
+ * the box again.  This is only the resolution part of the judge.
+ */
+void wpe_ai_path_real(FENSTER *f, const char *path, char *real, size_t sz)
+{
+ char pathabs[WPE_PATH_RESOLVED_MAX], lexbuf[WPE_PATH_RESOLVED_MAX], resolved[WPE_PATH_RESOLVED_MAX];
+ char *root = ws_root(f);
+ const char *pp, *lexical;
+
+ if (real && sz) (void)wpe_fmt_shown(real, sz, "%s", "");
+ if (!root || !path) { free(root); return; }
+ free(root);
+ pp = ws_absolute_unfolded(path, pathabs, sizeof pathabs);
+ if (!pp || wpe_path_resolve(pp, resolved, sizeof resolved) != WPE_PATH_RESOLVED) return;
+ lexical = ws_absolute_path(path, lexbuf, sizeof lexbuf);
+ if (real && sz && lexical && strcmp(resolved, lexical) != 0)
+  (void)wpe_fmt_shown(real, sz, "%s", resolved);
 }
 
 /**
@@ -7908,6 +7951,24 @@ static int ws_commit_build(WsStage *s, const WsCommitWhere *w, WsCommitMade *mad
 }
 
 /**
+ * ws_say_start_notes - Say what the containment layer set aside about the start that just failed.
+ * @f: any window of the editor.
+ *
+ * What the user gets: when the check of the index before the commit line was stopped or ran out of time, the
+ * layer's sentence ("not started: the check of the index before the command did not answer in time") is in the
+ * pane beside "not committed", and not carried to a later command's result.
+ */
+static void ws_say_start_notes(FENSTER *f)
+{
+ char *notes = wpe_contain_notes_take(), *line, *save = NULL;
+
+ if (!notes) return;
+ for (line = strtok_r(notes, "\n", &save); line; line = strtok_r(NULL, "\n", &save))
+  ws_say_notice(f, line);
+ free(notes);
+}
+
+/**
  * ws_commit_say_failure - Say why the commit line made no commit, and what it left staged.
  * @f: any window of the editor; @made: the answer.
  *
@@ -7923,8 +7984,10 @@ static void ws_commit_say_failure(FENSTER *f, const WsCommitMade *made)
   ws_say_notice(f, "[AI] not committed. The listed files were left staged.");
  else if (made->status == WS_COMMIT_EXIT_INDEX_KEPT)
   ws_say_notice(f, "[AI] not committed. Another git changed your index meanwhile, so the listed files were left staged.");
- else
+ else {
+  ws_say_start_notes(f);
   ws_say_failed(f, "commit", "the changeset", made->reason);
+ }
 }
 
 /* The review's first key row: it says the review owns the keys, so the user
@@ -8532,6 +8595,37 @@ static void ws_facts_take_repository(WpeGitFacts *facts, const char *dir, const 
 }
 
 /**
+ * ws_facts_ask_for_write - Ask git what it reads and runs in a repository, for the write the edit tool is about to make.
+ * @rroot: the resolved workspace.
+ * Return: the facts, kept for the next write, or NULL when git could not be asked (a git that failed, Esc, the
+ * tool limit, the editor's end): nothing is kept then.
+ *
+ * What the user gets: the questions are one family: when git is slow a box says it is checking what git reads
+ * and Esc stops it; the write then asks the user, as it does for any repository git cannot describe.
+ */
+static const WpeGitFacts *ws_facts_ask_for_write(const char *rroot)
+{
+ WpeAiWaitScope scope;
+ WpeGitFacts f;
+ const WpeGitFacts *kept = NULL;
+
+ wpe_ai_wait_scope_enter(&scope, &ws_words_write_facts, 0);
+ wpe_gitfacts_init(&f);
+ ws_facts_take_user_files(&f, rroot);
+ ws_facts_take_repository(&f, rroot, rroot);
+ wpe_contain_facts_files_set(NULL, 0);
+ if (wpe_ai_wait_scope_leave(&scope) == WPE_AI_WAIT_WHOLE)
+  kept = wpe_gitfacts_cache_put(rroot, &f);
+ if (!kept) {
+  wpe_ai_trace("gitfacts for the edit tool: git could not be asked");
+  wpe_gitfacts_free(&f);
+  return NULL;
+ }
+ wpe_ai_trace("gitfacts for the edit tool places=%d files=%d", (int)kept->n, (int)kept->nfiles);
+ return kept;
+}
+
+/**
  * ws_ask_git_about_write - What git says about a write the edit tool is about to make.
  * @rroot: the resolved workspace; @rpath: the resolved file.
  *
@@ -8547,20 +8641,10 @@ static void ws_facts_take_repository(WpeGitFacts *facts, const char *dir, const 
 static int ws_ask_git_about_write(const char *rroot, const char *rpath)
 {
  const WpeGitFacts *kept = wpe_gitfacts_cache_get(rroot);
- WpeGitFacts f;
 
  if (!kept) {
-  wpe_gitfacts_init(&f);
-  ws_facts_take_user_files(&f, rroot);
-  ws_facts_take_repository(&f, rroot, rroot);
-  wpe_contain_facts_files_set(NULL, 0);
-  kept = wpe_gitfacts_cache_put(rroot, &f);
-  if (!kept) {
-   wpe_ai_trace("gitfacts for the edit tool: git could not be asked");
-   wpe_gitfacts_free(&f);
-   return -1;
-  }
-  wpe_ai_trace("gitfacts for the edit tool places=%d files=%d", (int)kept->n, (int)kept->nfiles);
+  kept = ws_facts_ask_for_write(rroot);
+  if (!kept) return -1;
  }
  return wpe_gitfacts_mark(kept, rpath) != NULL;
 }

@@ -365,6 +365,9 @@ struct wpe_ai_capture {
 /** The bytes the last finished run of the tail mode pushed out of its ring (valid inside its done). */
 static size_t ai_last_dropped;
 
+/** The errno of the last start that failed, 0 after one that ran (read through wpe_ai_capture_start_errno). */
+static int ai_last_start_errno;
+
 /**
  * ai_bytes_no_nul - Put a question mark in place of every NUL byte of a stretch.
  * @p/@n: the bytes.
@@ -1033,7 +1036,10 @@ static int ai_capture_spawn(struct wpe_ai_capture *c, const char *cmd,
  spec.tty_fd = WPE_CHILD_NO_FD;
  spec.what = ai_capture_what(profile);
  wpe_ai_contain_places_register();   /* the sandbox shows what the user granted, and never the state folder */
- if (wpe_contain_start(profile, &spec, &c->child, ai_capture_on_ended, c) != 0) return -1;
+ if (wpe_contain_start(profile, &spec, &c->child, ai_capture_on_ended, c) != 0) {
+  ai_last_start_errno = errno;       /* the frees that follow a failed start may not keep it */
+  return -1;
+ }
  c->leader = c->child.pid;
  c->out_open = 1;
  wpe_ai_trace("agent tool pid=%d", c->leader);
@@ -1184,11 +1190,13 @@ static wpe_ai_capture *ai_capture_start_with(struct wpe_ai_capture *c, const cha
                                              wpe_ai_captured_fn done, void *ud,
                                              const WpeContainProfile *profile)
 {
+ ai_last_start_errno = 0;             /* a start that fails before the spawn says nothing of an older one */
  if (!c) return NULL;
  if (ai_capture_spawn(c, cmd, profile) != 0) {
   ai_capture_free(c);
   return NULL;
  }
+ ai_last_start_errno = 0;             /* the look before the command ran the loop: a start made inside it may have failed */
  c->done = done;
  c->ud = ud;
  if (!ai_capture_watch(c)) {
@@ -1209,6 +1217,11 @@ static wpe_ai_capture *ai_capture_start(const char *cmd, int timeout_s,
 size_t wpe_ai_capture_dropped(void)
 {
  return ai_last_dropped;
+}
+
+int wpe_ai_capture_start_errno(void)
+{
+ return ai_last_start_errno;
 }
 
 wpe_ai_capture *wpe_ai_capture_start_hooks(const char *cmd, int timeout_s, wpe_ai_captured_fn done, void *ud)

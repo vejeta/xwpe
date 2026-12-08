@@ -3253,10 +3253,23 @@ static int look_answer = WPE_CONTAIN_LOOK_WHOLE;    /* how the open look stands,
 static int look_own_answer;                         /* 1: the start being made now is a question of the look */
 static int look_open_depth, look_begins;
 static void (*look_begin_extra)(int when);          /* what a row does inside a look that begins */
+#define LOOK_KINDS_MAX 8
+static int look_kinds[LOOK_KINDS_MAX];              /* the kind (WPE_CONTAIN_LOOK_*) of each look open, the innermost last */
+static int look_before_whole;                       /* 1: the look before a command is whole, whatever look_answer says */
+
+/** look_test_answer_for - How a look of kind @kind stands: the row's answer, but whole for the look before a command when the row says so. */
+static int look_test_answer_for(int kind)
+{
+	if (look_before_whole && kind == WPE_CONTAIN_LOOK_BEFORE)
+		return WPE_CONTAIN_LOOK_WHOLE;
+	return look_answer;
+}
 
 static void look_test_begin(int when)
 {
 	look_begins++;
+	if (look_open_depth < LOOK_KINDS_MAX)
+		look_kinds[look_open_depth] = when;
 	look_open_depth++;
 	if (look_begin_extra)
 		look_begin_extra(when);
@@ -3264,14 +3277,24 @@ static void look_test_begin(int when)
 
 static int look_test_end(void)
 {
-	if (look_open_depth > 0)
+	int kind = WPE_CONTAIN_LOOK_AFTER;
+
+	if (look_open_depth > 0) {
 		look_open_depth--;
-	return look_answer;
+		if (look_open_depth < LOOK_KINDS_MAX)
+			kind = look_kinds[look_open_depth];
+	}
+	return look_test_answer_for(kind);
 }
 
 static int look_test_state(void)
 {
-	return look_open_depth > 0 ? look_answer : WPE_CONTAIN_LOOK_NONE;
+	int kind;
+
+	if (look_open_depth <= 0)
+		return WPE_CONTAIN_LOOK_NONE;
+	kind = look_open_depth <= LOOK_KINDS_MAX ? look_kinds[look_open_depth - 1] : WPE_CONTAIN_LOOK_AFTER;
+	return look_test_answer_for(kind);
 }
 
 static int look_test_own(void)
@@ -3294,6 +3317,7 @@ static void look_waiter_on(int answer, int own)
 	look_open_depth = 0;
 	look_begins = 0;
 	look_begin_extra = NULL;
+	look_before_whole = 0;
 	wpe_contain_look_waiter_set(&look_test_waiter);
 }
 
@@ -3537,6 +3561,7 @@ static void test_a_look_after_a_command_that_did_not_finish_keeps_its_record_and
 	watch_records_remove();
 	for (answer = 0; answer < 2; answer++) {
 		look_waiter_on(unfinished[answer], 0);
+		look_before_whole = 1;                      /* the look before the command finishes: only the one after it is cut */
 		free(wpe_contain_notes_take());
 		a_command_ends_with_its_look(&wpe_contain_tool, "echo kept", hook_ws);
 		chk("a look that ran out of time or was stopped keeps the command's record", watch_records(), 1);
@@ -3549,6 +3574,45 @@ static void test_a_look_after_a_command_that_did_not_finish_keeps_its_record_and
 	look_waiter_on(WPE_CONTAIN_LOOK_WHOLE, 0);
 	a_command_ends_with_its_look(&wpe_contain_tool, "echo whole", hook_ws);
 	chk("a look that finished leaves no record", watch_records(), 0);
+	look_waiter_off();
+	free(wpe_contain_notes_take());
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+}
+
+/* @scenario SC-ai-capture-wait-look-before-refused */
+static void test_a_look_before_a_command_that_was_stopped_or_ran_out_of_time_refuses_the_command(void)
+{
+	static const int unfinished[] = { WPE_CONTAIN_LOOK_STOPPED, WPE_CONTAIN_LOOK_LATE };
+	static const int errnos[] = { ECANCELED, ETIMEDOUT };
+	static const char *const words[] = { "was stopped", "did not answer in time" };
+	WpeChildSpec spec;
+	char *argv[4], *notes;
+	Run r;
+	int answer, rc, err;
+
+	if (!a_sandbox_is_there())
+		return;
+	snprintf(hook_ws, sizeof hook_ws, "%s/ws", root);
+	watch_records_remove();
+	for (answer = 0; answer < 2; answer++) {
+		look_waiter_on(unfinished[answer], 0);
+		free(wpe_contain_notes_take());
+		memset(&r, 0, sizeof r);
+		spec_sh(&spec, argv, "echo never", hook_ws);
+		rc = wpe_contain_start(&wpe_contain_tool, &spec, &r.c, on_ended, &r);
+		err = errno;
+		chk("a command whose check before it did not finish is not started", rc, -1);
+		chk("and the errno says how the check ended", err, errnos[answer]);
+		notes = wpe_contain_notes_take();
+		chk_true("and the note says why",
+		         notes != NULL && strstr(notes, "not started: the check of the index before the command") != NULL &&
+		         strstr(notes, words[answer]) != NULL);
+		free(notes);
+		chk("and no record of its start is left", watch_records(), 0);
+	}
+	look_waiter_on(WPE_CONTAIN_LOOK_WHOLE, 0);
+	a_command_ends_with_its_look(&wpe_contain_tool, "echo whole", hook_ws);
+	chk("a check that finished lets the command start", watch_records(), 0);
 	look_waiter_off();
 	free(wpe_contain_notes_take());
 	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
@@ -4938,6 +5002,7 @@ int main(int argc, char **argv)
 	test_a_start_whose_place_was_taken_during_its_look_is_refused_not_written_past_the_table();
 	test_a_check_that_did_not_finish_keeps_its_record_for_the_next_editor();
 	test_a_look_after_a_command_that_did_not_finish_keeps_its_record_and_says_so();
+	test_a_look_before_a_command_that_was_stopped_or_ran_out_of_time_refuses_the_command();
 	test_a_tool_start_made_while_the_clearing_git_runs_is_refused();
 	test_a_tool_start_made_during_the_look_before_a_command_is_refused();
 	test_a_tool_start_made_after_the_clearing_git_ended_and_before_its_output_ended_is_refused();

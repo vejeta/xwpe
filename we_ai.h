@@ -323,6 +323,10 @@ wpe_ai_capture *wpe_ai_capture_start_hooks(const char *cmd, int timeout_s, wpe_a
  * could not be started.  wpe_ai_capture_cancel ends it and @done never comes. */
 wpe_ai_capture *wpe_ai_capture_start_hook(const char *cmd, int timeout_s, wpe_ai_captured_fn done, void *ud);
 size_t wpe_ai_capture_dropped(void);
+/* Why the last start that returned NULL did not start: ECANCELED when Esc (or the editor's end) stopped the
+ * check of the index before the command, ETIMEDOUT when that check ran out of time, else another errno.  Read
+ * right after the NULL; 0 after a start that ran. */
+int wpe_ai_capture_start_errno(void);
 
 /* Effective config (defaults baked in so an EMPTY config file just works).
  * Persisted in the Programming section as AIBackend/AIEndpoint/AIModel and
@@ -703,6 +707,9 @@ int   wpe_ai_path_outside_workspace(struct FNST *f, const char *path);
 /* The same question, and where the file really lands when a link on the way
  * leads elsewhere (empty when the path names the place itself). */
 int   wpe_ai_path_landing(struct FNST *f, const char *path, char *real, size_t sz);
+/* Only where the path really lands (empty when it names the place itself): no judgement of the place, so
+ * git is not asked anything. */
+void  wpe_ai_path_real(struct FNST *f, const char *path, char *real, size_t sz);
 /* The one scope judge: where does a path land for a read (access
  * WPE_SCOPE_READ) or a write (WPE_SCOPE_WRITE), as WPE_SCOPE_INSIDE (the
  * workspace), WPE_SCOPE_GRANTED (outside, but a directory the user allowed

@@ -9,7 +9,8 @@
 # R1|file|phrase|count|reason
 R1|we_bsp.c|did not answer|1|the build server's own deadline sentence, said through its own notice
 R1|we_lsp.c|did not answer|1|the language server's own deadline sentence ("Alt-Q asks again")
-R1|we_ai_ui.c|did not answer|1|the checkpoint's tool-limit sentence ("git did not answer in time"): git is not a request of a chain
+R1|we_ai_ui.c|did not answer|2|the checkpoint's tool-limit sentence ("git did not answer in time") and the model's result for a command not started because the check before it ran out of time: git is not a request of a chain
+R1|we_contain.c|did not answer|1|the note for a command not started because the check of the index before it ran out of time: git is not a request of a chain
 R1|we_dap.c|Debug > Quit ends|1|the adapter's input-stall line
 R1|we_debug.c|Debug > Quit ends|2|the input-stall line (E_D_INPUT_ENDS) and the program-runs refusal
 R1|we_debug.c|did not answer|2|the start's banner wait (E_D_START_TIMED_OUT_FMT) and the adapter's disconnect

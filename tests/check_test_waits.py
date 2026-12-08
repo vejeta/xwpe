@@ -2236,18 +2236,38 @@ def _is_needle_wait(node):
     return False
 
 
+NEEDLE_METHODS = ("startswith", "endswith", "find", "count", "index")
+NEEDLE_COMPARES = (ast.In, ast.NotIn, ast.Eq, ast.NotEq)
+
+
+def _loop_needle_strings(loop, known):
+    """The strings a `while` loop uses as a needle: an operand of `in`,
+    `not in`, `==` or `!=`, the argument of .startswith/.endswith/.find/
+    .count/.index, or an argument of a wait.  A string that is only appended
+    to a list, or printed, is not one."""
+    found = []
+    for sub in ast.walk(loop):
+        if isinstance(sub, ast.Compare) and any(isinstance(op, NEEDLE_COMPARES) for op in sub.ops):
+            found.extend(_strings_in(sub, known))
+        elif isinstance(sub, ast.Call) and (_is_needle_wait(sub) or (
+                isinstance(sub.func, ast.Attribute) and sub.func.attr in NEEDLE_METHODS)):
+            for arg in list(sub.args) + [k.value for k in sub.keywords]:
+                found.extend(_strings_in(arg, known))
+    return found
+
+
 def _box_needle_sites(facts, known, lines):
     """The lines of the waits of @facts that have a needle that a line of the
     box satisfies (rule WN)."""
     sites = []
     for node in ast.walk(facts.tree):
         if _is_needle_wait(node):
-            scope = node
+            strings = _strings_in(node, known)
         elif isinstance(node, ast.While):
-            scope = node
+            strings = _loop_needle_strings(node, known)
         else:
             continue
-        if any(_needle_matches(s, lines) for s in _strings_in(scope, known)):
+        if any(_needle_matches(s, lines) for s in strings):
             sites.append(node.lineno)
     return sites
 
@@ -2394,6 +2414,11 @@ NEEDLE_CANARIES = {
     "wn_while.py": ('def f(s, trace):\n'
                     '    while "changeset" not in text(trace):\n'
                     '        pass\n', RULE_WAIT_NEEDLE),
+    "nown_loop_append.py": ('def f(s, events):\n'
+                            '    while s.alive():\n'
+                            '        events.append("changeset")\n'
+                            '        if len(events) == 3:\n'
+                            '            break\n', None),
     "nown_opened.py": ('def f(s, trace):\n'
                        '    assert wait_until(s, lambda: gui_owner.review_opened(text(trace)), 60)\n'
                        '    assert wait_trace(s, trace, gui_owner.REVIEW_OPENED, 60)\n', None),

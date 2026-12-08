@@ -660,6 +660,24 @@ git did not answer in time`. What you type in the first second is kept and
 reaches the editor after the box closes; what you type while the box is up is
 ignored.
 
+The checks around a command are waits you can stop too. Before a command that
+may change git's data starts, and again after it ends, the editor asks git what
+the index holds; an earlier editor's record is checked the same way. When git
+is slow, a box says `checking the index before the command`, `checking what the
+command left` or `checking what an earlier session left` with the seconds after
+one second, and Esc stops it. Esc or the tool limit in the check before a
+command means the command is not started. After Esc the task ends (`[AI]
+cancelled`, after `[agent] stopped while the index was checked before the
+command; the command was not started`). After the limit the model is told
+`not started: the check of the index before the command did not answer in time`
+and the task goes on. The commit line of the review is refused the same way
+(`[AI] not committed`, no ref moved). Esc in the check after a command, or in
+an earlier editor's record, keeps that check for the editor's next start and the
+pane says so. The question a write of the agent asks git (what it reads and runs
+in the repository) is stoppable in the same way, with the box `checking what git
+reads and runs`; after Esc the write is asked about as for any repository git
+cannot describe.
+
 Whatever the dial, the argument of `list_dir`, `grep` and `glob` is passed to
 the shell as a single word: a pattern with spaces is one pattern, and no
 character in it is a command.

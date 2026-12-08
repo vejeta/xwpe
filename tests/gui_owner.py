@@ -332,6 +332,28 @@ class KeysHoldLeftOpen(OwnerFailure):
     without its release."""
 
 
+class WaitOutsideScope(OwnerFailure):
+    """An editor's assistant trace says a wait ran outside every family
+    ("kept wait outside a scope"): a stretch of the assistant waited for a
+    command with no level of the wait owner around it, so it had no box, no
+    Esc and no limit of its own."""
+
+
+class TaskStepUnderWait(OwnerFailure):
+    """An editor's assistant trace says a step of a task ran while a wait was
+    up ("task step under a kept wait"): the task's driver may not take a step
+    under a wait, because the step's frames sit above the wait's."""
+
+
+# What an editor's own traces must never say, judged when the row ends it:
+# (the variable that names the trace, the line, the failure it is).
+TRACE_FAULTS = (
+    ("XWPE_UI_TRACE", b"keys hold left open", KeysHoldLeftOpen),
+    ("XWPE_AI_TRACE", b"kept wait outside a scope", WaitOutsideScope),
+    ("XWPE_AI_TRACE", b"task step under a kept wait", TaskStepUnderWait),
+)
+
+
 class UnexpectedExit(OwnerFailure):
     """An editor ended by itself with a crash signal or a non-zero code."""
 
@@ -635,6 +657,10 @@ ROUND_BOX = BoxFamily("changeset round", "round-wait")
 HOOKS_BOX = BoxFamily("changeset hooks", "hooks-wait")
 FINISH_BOX = BoxFamily("changeset finish", "finish-wait")
 CHECKPOINT_BOX = BoxFamily("checkpoint", "checkpoint-wait")
+LOOK_BEFORE_BOX = BoxFamily("look before", "look-before")
+LOOK_AFTER_BOX = BoxFamily("look after", "look-after")
+LOOK_REPLAY_BOX = BoxFamily("look replay", "look-replay")
+WRITE_FACTS_BOX = BoxFamily("write facts", "write-facts-wait")
 
 
 def box_open_line(family):
@@ -2826,9 +2852,10 @@ class OwnedProcess:
         self.ended = False
         self.abrupt = False
         self.env = None
-        # Where the editor's own trace ended when it started (None: no trace
-        # was named), so the close reads only what this editor wrote.
-        self.trace_start = None
+        # Where each of the editor's own traces ended when it started (a
+        # variable's name -> a size; a trace that was not named is not in
+        # it), so the close reads only what this editor wrote.
+        self.trace_starts = {}
         # What is read while the editor is ended: (fd, callback) pairs, the
         # master side of the terminal an editor runs on first (Terminal.start).
         # The callback gets every chunk, so no byte is thrown away.
@@ -3175,37 +3202,41 @@ class OwnedProcess:
         leaks = [leak for leak in self.end_collect() if not leak.declared]
         error = self.exit_error() if first else None
         if first and error is None:
-            error = self.keys_hold_error()
+            error = self.trace_fault_error()
         return leaks, error
 
     def note_trace_start(self):
-        """Remember where the editor's trace ends now, so the close reads only
-        the lines this editor wrote.  Called once, right after the start."""
-        path = (self.env or {}).get("XWPE_UI_TRACE")
-        if not path:
-            return
-        try:
-            self.trace_start = os.path.getsize(path)
-        except OSError:
-            self.trace_start = 0
+        """Remember where each of the editor's traces ends now, so the close
+        reads only the lines this editor wrote.  Called once, right after the
+        start."""
+        for name in {name for name, _line, _kind in TRACE_FAULTS}:
+            path = (self.env or {}).get(name)
+            if not path:
+                continue
+            try:
+                self.trace_starts[name] = os.path.getsize(path)
+            except OSError:
+                self.trace_starts[name] = 0
 
-    def keys_hold_error(self):
-        """The error when the editor's trace says a hold of the keys typed
-        before a waiting box was left open, else None.  Judged on an absolute
+    def trace_fault_error(self):
+        """The error when an editor's trace says something it must never say
+        (TRACE_FAULTS: a hold of the keys left open, a wait outside every
+        family, a task step under a wait), else None.  Judged on an absolute
         trace path only: a relative one is the editor's own folder's."""
-        path = (self.env or {}).get("XWPE_UI_TRACE")
-        if not path or self.trace_start is None or not os.path.isabs(path):
-            return None
-        try:
-            with open(path, "rb") as fh:
-                fh.seek(self.trace_start)
-                left = fh.read().count(b"keys hold left open")
-        except OSError:
-            return None
-        if left == 0:
-            return None
-        return KeysHoldLeftOpen("%s: the trace says \"keys hold left open\" %d time(s) (trace %s)"
-                                % (self.label, left, path))
+        for name, line, kind in TRACE_FAULTS:
+            path = (self.env or {}).get(name)
+            if not path or name not in self.trace_starts or not os.path.isabs(path):
+                continue
+            try:
+                with open(path, "rb") as fh:
+                    fh.seek(self.trace_starts[name])
+                    left = fh.read().count(line)
+            except OSError:
+                continue
+            if left:
+                return kind("%s: the trace says \"%s\" %d time(s) (trace %s)"
+                            % (self.label, line.decode(), left, path))
+        return None
 
     def exit_error(self):
         """The error for how this editor ended, or None when it ended well.

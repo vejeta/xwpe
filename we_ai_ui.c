@@ -8524,7 +8524,7 @@ static char *ai_landing_clause(FENSTER *f, const char *path)
 {
  char real[WPE_PATH_RESOLVED_MAX];
 
- wpe_ai_path_landing(f, path, real, sizeof real);
+ wpe_ai_path_real(f, path, real, sizeof real);
  if (!real[0]) return NULL;
  return wpe_fmt_dup(" (lands at %s)", real);
 }
@@ -16619,6 +16619,11 @@ static enum ai_tool_step ai_agent_tool_run_command(FENSTER *f, const char *arg, 
 
 /* What the model reads for a command the editor could not start. */
 #define AI_TOOL_NOT_STARTED_RESULT "(could not run command)"
+/* What the model reads when the check of the index before the command ran out of time, and what the pane
+   says when Esc stopped that check. */
+#define AI_TOOL_LOOK_LATE_RESULT "TOOL ERROR: not started: the check of the index before the command did not answer in time"
+#define AI_TOOL_LOOK_STOPPED_RESULT "TOOL ERROR: not started: stopped by the user"
+#define AI_TOOL_LOOK_STOPPED_LINE "[agent] stopped while the index was checked before the command; the command was not started"
 
 /* Who is told when the page has come: the task, and how to go on with it. */
 typedef void (*ai_page_done_fn)(ai_async_op *op, char *result,
@@ -16671,6 +16676,25 @@ static char *ai_result_end_with(char *result, char *note)
 }
 
 /**
+ * ai_say_watch_notes - Put the lines the watch set aside in the task's pane and the trace.
+ * @op: the task the lines belong to; @notes: the lines, one per row (not changed).
+ *
+ * What the user gets: the reason a command was not started (its check was stopped or ran out of time) or what
+ * the check after it found is read in the pane at once, not carried to some later result.
+ */
+static void ai_say_watch_notes(ai_async_op *op, const char *notes)
+{
+ char *line, *save = NULL, *copy = strdup(notes);
+
+ for (line = copy ? strtok_r(copy, "\n", &save) : NULL; line; line = strtok_r(NULL, "\n", &save)) {
+  if (op && e_window_is_open(op->cn, op->f))
+   ai_pane(op->f, line, AI_ROLE_ERROR, 1);
+  wpe_ai_trace("agent watch: %s", line);
+ }
+ free(copy);
+}
+
+/**
  * ai_result_with_watch_notes - Tell the user and the model what the watch
  * after the command set aside.
  * @op: the task the command belongs to; @result: the result, taken over.
@@ -16682,17 +16706,11 @@ static char *ai_result_end_with(char *result, char *note)
  */
 static char *ai_result_with_watch_notes(ai_async_op *op, char *result)
 {
- char *notes = wpe_contain_notes_take(), *line, *save = NULL, *copy;
+ char *notes = wpe_contain_notes_take();
 
  if (!notes)
   return result;
- copy = strdup(notes);
- for (line = copy ? strtok_r(copy, "\n", &save) : NULL; line; line = strtok_r(NULL, "\n", &save)) {
-  if (op && e_window_is_open(op->cn, op->f))
-   ai_pane(op->f, line, AI_ROLE_ERROR, 1);
-  wpe_ai_trace("agent watch: %s", line);
- }
- free(copy);
+ ai_say_watch_notes(op, notes);
  return ai_result_end_with(result, notes);
 }
 
@@ -16970,6 +16988,43 @@ static void ai_page_command_done(char *result, int status, int timed_out, void *
 }
 
 /**
+ * ai_tool_command_stopped - The result of a command whose check before it was stopped: it never started, the task ends.
+ * @text: receives the result the model would read.  Return: AI_STEP_RESULT.
+ *
+ * What the user gets: Esc in the box "checking the index before the command" ends the task the way Esc on a task
+ * does ("[AI] cancelled"), with one line that says the command was not started.  The task is cancelled by its
+ * driver once this step is over (ai_conv_end_if_stop_asked), never from inside the step.
+ */
+static enum ai_tool_step ai_tool_command_stopped(char **text)
+{
+ g_ai_page.op->stop_asked = 1;
+ wpe_ai_trace("agent step stopped");
+ ai_pane(g_ai_page.op->f, AI_TOOL_LOOK_STOPPED_LINE, AI_ROLE_MACHINERY, 0);
+ return ai_step_result(text, strdup(AI_TOOL_LOOK_STOPPED_RESULT));
+}
+
+/**
+ * ai_tool_command_refused - The result of a command that could not start, from why it did not.
+ * @text: receives the result.  Return: AI_STEP_RESULT.
+ *
+ * What the user gets: a check before the command that ran out of time tells the model so and the task goes on
+ * (it may ask again); Esc in that check ends the task; any other reason is the old "could not run command".
+ */
+static enum ai_tool_step ai_tool_command_refused(char **text)
+{
+ int why = wpe_ai_capture_start_errno();
+ char *notes = wpe_contain_notes_take();       /* the layer's own reason: said now, as no end will carry it */
+
+ if (notes) {
+  ai_say_watch_notes(g_ai_page.op, notes);
+  free(notes);
+ }
+ if (why == ECANCELED) return ai_tool_command_stopped(text);
+ if (why == ETIMEDOUT) return ai_step_result(text, strdup(AI_TOOL_LOOK_LATE_RESULT));
+ return ai_step_result(text, strdup(AI_TOOL_NOT_STARTED_RESULT));
+}
+
+/**
  * ai_tool_command_start - Start a tool's command on the loop for the task
  * ai_page_owner named.
  * @cmd: the command line; @report_timeout: the pane says when it times out;
@@ -16991,7 +17046,7 @@ static enum ai_tool_step ai_tool_command_start(const char *cmd, int report_timeo
                                                ai_page_command_done, NULL);
  if (g_ai_page.capture)
   return ai_step_waits(text);
- return ai_step_result(text, strdup(AI_TOOL_NOT_STARTED_RESULT));
+ return ai_tool_command_refused(text);
 }
 
 /**

@@ -16,6 +16,7 @@ re-layout on a resize are read from the screen; a graphical row would need a pix
 wait's opening and closing are proved here by the trace lines the same code writes when it draws and removes
 the box.  Self-skips if the graphical harness or --enable-ai is missing.
 """
+import errno
 import importlib.util
 import os
 import pathlib
@@ -53,7 +54,8 @@ class Rig:
     """What a row needs from its own folder before the editor starts: the stand-in git, the traces and the
     state folder beside the workspace.  The fixture calls it with the row's folder (XWPE_TEST_ENV_FOR)."""
 
-    def __init__(self, late, quiet_hold=False, reply=None, hold="round-wait"):
+    def __init__(self, late, quiet_hold=False, reply=None, hold="round-wait", extra=None):
+        self.extra = extra or {}      # more of the editor's environment (the tool limit of a row that stops a look by hand)
         self.late = late
         self.quiet_hold = quiet_hold
         self.reply = reply            # the model's whole reply, "@@TURN@@" between turns; the run's command and its end by default
@@ -76,6 +78,7 @@ class Rig:
             env.update(gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", LATE_MS))
         env.update(IDENT)
         env.update(self.standin.env())
+        env.update(self.extra)
         if self.quiet_hold:
             self.quiet_fifo = terminal.quiet_hold_fifo(beside.with_name(tmp_path.name + ".qh"))
             env["XWPE_UI_HOLD"] = terminal.quiet_hold_spec(self.quiet_fifo, self.hold)
@@ -322,3 +325,97 @@ def test_esc_in_the_checkpoints_box_stops_it_and_the_task_is_not_started_under_x
     assert terminal.CK_STOPPED_TRACE in text and "checkpoint snapshot" not in text, text[-600:]
     assert "agent turn=" not in text, "the run started:\n" + text[-600:]
     rig.standin.release()
+
+
+# ---- the looks' own voice under the graphical editor ----------------------------------------------------------
+# The check of what a watched command left is held (the SHA-256 index is read by git, so the stand-in holds it).
+# The box's words are read from the screen in the terminal rows; here the editor's own lines say when it was
+# opened (`look after wait open`) and which questions git was asked.
+LOOK_REPLY = "@@TURN@@".join(["TOOL run_command %sread _ < cmd.release; echo ok > left.txt" % terminal.GIT_MARK, "DONE ran it"])
+INDEX_QUESTION = terminal.INDEX_QUESTION
+LOOK_UNLIMITED = gui_owner.product_env("XWPE_AI_TOOL_TIMEOUT", terminal.LOOK_UNLIMITED_S)
+
+
+def _look_param():
+    """The row's parameter for a run whose only command is watched, waits on a fifo of the row's and has no
+    tool limit that could come before the row's Esc."""
+    return {"XWPE_TEST_ENV_FOR": Rig(late=False, reply=LOOK_REPLY, extra=LOOK_UNLIMITED), "XWPE_TEST_SOURCE": SEED}
+
+
+def _seed_sha_repo(xwpe):
+    """The row's folder as a SHA-256 repository with t.c committed, and the fifo the command waits on."""
+    folder = pathlib.Path(os.path.dirname(xwpe.srcfile))
+    (folder.parent / "hosthome").mkdir(exist_ok=True)
+    _host(folder, "init", "-q", "--object-format=sha256")
+    _host(folder, "add", "t.c")
+    _host(folder, "commit", "-q", "-m", "seed")
+    os.mkfifo(folder / "cmd.release")
+    return folder
+
+
+def _command_reader_ready(fifo):
+    """Wait until the command waits on @fifo and return the end of it the row holds open (the command's own
+    read is the event that says it started, as in the terminal rows)."""
+    found = []
+
+    def open_writer():
+        try:
+            found.append(os.open(str(fifo), os.O_WRONLY | os.O_NONBLOCK))
+        except OSError as e:
+            if e.errno != errno.ENXIO:
+                raise
+        return bool(found)
+
+    wait_for(open_writer, "the command to wait on its fifo", WAIT_S)
+    return found[0]
+
+
+def _look_after_held(xwpe, rig):
+    """Run the command to the end with the check of what it left held; returns (the check's git pid, the
+    number of questions git has been asked about the index)."""
+    folder = _seed_sha_repo(xwpe)
+    _launch(xwpe)
+    wait_for(lambda: APPROVED in rig.ai(), "the run's command to start", WAIT_S)
+    writer = _command_reader_ready(folder / "cmd.release")
+    rig.standin.hold()
+    asked = rig.ai().count(INDEX_QUESTION)
+    terminal._release_command(writer)
+    wait_for(lambda: rig.ai().count(INDEX_QUESTION) > asked, "the check's git", WAIT_S)
+    wait_for(lambda: terminal.LOOK_AFTER_OPEN in rig.ai(), "the box of the check after the command", WAIT_S)
+    return int(rig.starts()[-1]), rig.ai().count(INDEX_QUESTION)
+
+
+# @scenario SC-ai-capture-wait-12-x11
+@pytest.mark.parametrize("xwpe", [_look_param()], indirect=True)
+def test_esc_in_the_box_of_the_check_after_a_command_stops_the_check_under_x11(xwpe, request):
+    """The check after a command is held: its box opens after the quiet second, Esc stops the held git and the
+    check asks git nothing more."""
+    rig = _rig_of(request)
+    held_pid, asked = _look_after_held(xwpe, rig)
+    after = terminal._open_after_ms(rig.ai(), gui_owner.LOOK_AFTER_BOX.trace)
+    assert after is not None and after >= terminal.QUIET_MS, "the box opened %r ms after the check began:\n%s" % (after, rig.ai()[-600:])
+    xwpe.key("Escape", delay=0.8)
+    wait_for(lambda: gui_owner.process_gone(held_pid), "the held git to be stopped", GONE_S)
+    wait_for(lambda: terminal.LOOK_AFTER_CLOSED in rig.ai(), "the box to close", GONE_S)
+    assert rig.ai().count(INDEX_QUESTION) == asked, "the check asked git again after Esc:\n" + rig.ai()[-600:]
+    rig.standin.release()
+
+
+# @scenario SC-ai-capture-wait-19-x11
+@pytest.mark.parametrize("xwpe", [_look_param()], indirect=True)
+def test_a_menu_open_while_the_check_after_a_command_is_held_has_no_stray_paint_under_x11(xwpe, request):
+    """The File menu is open when the command ends and its check is held: the box is drawn and removed by the
+    owner of the screen, so no `paint stray under` line is written.  The menu's cells are compared in the
+    terminal row; a graphical row has no cells to read."""
+    rig = _rig_of(request)
+    folder = _seed_sha_repo(xwpe)
+    _launch(xwpe)
+    wait_for(lambda: APPROVED in rig.ai(), "the run's command to start", WAIT_S)
+    writer = _command_reader_ready(folder / "cmd.release")
+    xwpe.key("alt+f", delay=0.6)
+    rig.standin.hold()
+    terminal._release_command(writer)
+    wait_for(lambda: terminal.LOOK_AFTER_OPEN in rig.ai(), "the box over the menu", WAIT_S)
+    rig.standin.release()
+    wait_for(lambda: terminal.LOOK_AFTER_CLOSED in rig.ai(), "the box to close", WAIT_S)
+    assert not rig.ui_lines("paint stray"), rig.ui_lines("paint stray")

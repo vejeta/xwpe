@@ -6996,35 +6996,73 @@ static int contain_run_is_watched(const WpeContainProfile *p)
 enum {
  CONTAIN_REFUSED_NONE,
  CONTAIN_REFUSED_RECORD,        /* the record of the start could not be written */
- CONTAIN_REFUSED_NO_PLACE       /* the table of runs filled while the look before the command ran the loop */
+ CONTAIN_REFUSED_NO_PLACE,      /* the table of runs filled while the look before the command ran the loop */
+ CONTAIN_REFUSED_LOOK_STOPPED,  /* Esc, or the editor's end, stopped the look before the command */
+ CONTAIN_REFUSED_LOOK_LATE      /* a question of the look before the command ran out of time */
 };
 
-/** contain_refused_errno - The errno a start refused for @reason gives its caller. */
+/** The lines that say why a command was not started: the check of the index before it did not finish. */
+#define CONTAIN_LOOK_STOPPED_NOTE "[AI] not started: the check of the index before the command was stopped."
+#define CONTAIN_LOOK_LATE_NOTE "[AI] not started: the check of the index before the command did not answer in time."
+
+/**
+ * contain_refused_errno - The errno a start refused for @reason gives its caller.
+ * ECANCELED for a look that was stopped and ETIMEDOUT for one that ran out of time: the task that asked for
+ * the start tells the two apart (Esc ends the task, a limit goes back to the model).
+ */
 static int contain_refused_errno(int reason)
 {
- return reason == CONTAIN_REFUSED_NO_PLACE ? EBUSY : EIO;
+ if (reason == CONTAIN_REFUSED_NO_PLACE) return EBUSY;
+ if (reason == CONTAIN_REFUSED_LOOK_STOPPED) return ECANCELED;
+ if (reason == CONTAIN_REFUSED_LOOK_LATE) return ETIMEDOUT;
+ return EIO;
+}
+
+/**
+ * contain_look_refusal - The refusal a look that did not finish gives the start it was made for.
+ * @look: WPE_CONTAIN_LOOK_WHOLE, _STOPPED or _LATE.  Return: CONTAIN_REFUSED_NONE, _LOOK_STOPPED or _LOOK_LATE.
+ */
+static int contain_look_refusal(int look)
+{
+ if (look == WPE_CONTAIN_LOOK_STOPPED) return CONTAIN_REFUSED_LOOK_STOPPED;
+ if (look == WPE_CONTAIN_LOOK_LATE) return CONTAIN_REFUSED_LOOK_LATE;
+ return CONTAIN_REFUSED_NONE;
+}
+
+/**
+ * contain_look_say_refusal - Say why a command was not started because its look did not finish.
+ * @reason: CONTAIN_REFUSED_LOOK_STOPPED or _LOOK_LATE.  Nothing is said while the editor leaves.
+ */
+static void contain_look_say_refusal(int reason)
+{
+ if (contain_ending) return;
+ contain_notes_add(reason == CONTAIN_REFUSED_LOOK_LATE ? CONTAIN_LOOK_LATE_NOTE : CONTAIN_LOOK_STOPPED_NOTE, NULL);
 }
 
 /**
  * contain_run_look_before - Record what is there before a command starts: the watch's first look.
  * @run: the run, its place not taken yet; @p: the profile; @start: the workspace; @home/@held: as the watch asks.
+ * Return: CONTAIN_REFUSED_NONE, or the reason the command must not start.
  *
- * One look, so one family for whoever waits for it.  The command starts whatever the look answered: a look
- * that could not read the index says so in the watch's own note.
+ * One look, so one family for whoever waits for it: the user sees its box, one Esc stops it, and the tool
+ * limit bounds it.  A look that was stopped or ran out of time refuses the command, because the record it
+ * should have made is not whole; a git that answered with a failure is not a stop: the look is whole, the
+ * watch's own note says it could not read the index, and the command starts.
  */
-static void contain_run_look_before(ContainRun *run, const WpeContainProfile *p, const char *start,
-                                    const char *home, const char *held)
+static int contain_run_look_before(ContainRun *run, const WpeContainProfile *p, const char *start,
+                                   const char *home, const char *held)
 {
  contain_look_begin(WPE_CONTAIN_LOOK_BEFORE);
  run->watch = wpe_gitwatch_begin(start, p->with_git || p->git_form == WPE_CONTAIN_FORM_COMMIT, home, held);
- (void)contain_look_end();
+ return contain_look_refusal(contain_look_end());
 }
 
 /**
  * contain_run_make - Take the lease of the writable view, and record what is
  * there when a tool command starts.
  * @p: the profile; @spec: the start; @refused: set to a CONTAIN_REFUSED_* reason when the command must
- * not start: the record of its start could not be written, or the look before it left no place in the table.
+ * not start: the look before it was stopped or ran out of time, the record of its start could not be written,
+ * or the look before it left no place in the table.
  * Return: the run, or NULL when this profile has no writable view (or no room).
  *
  * The run holds the lease until the command's end is reported.  Only a tool
@@ -7055,7 +7093,12 @@ static ContainRun *contain_run_make(const WpeContainProfile *p, const WpeChildSp
  if (wpe_path_copy(run->workspace, sizeof run->workspace, start) != 0)
   run->workspace[0] = '\0';          /* a name that does not fit is left out of the notes */
  if (views && contain_run_is_watched(p))
-  contain_run_look_before(run, p, start, home, held);
+  *refused = contain_run_look_before(run, p, start, home, held);
+ if (*refused != CONTAIN_REFUSED_NONE) {
+  contain_look_say_refusal(*refused);      /* the journal is not written: contain_run_drop leaves nothing */
+  contain_run_drop(run);
+  return NULL;
+ }
  if (views && contain_run_is_watched(p) && contain_state[0] && contain_journal_write(run) != 0) {
   contain_notes_add(CONTAIN_JOURNAL_REFUSAL, NULL);
   contain_run_drop(run);

@@ -60,6 +60,22 @@ Bugs fixed in 1.6.x:
   not go on without a checkpoint.  What you type in the first second of the
   wait is kept and given back after it, as for the other boxes.  The same on
   the terminal, X11 and Wayland.
+* The checks around the assistant's commands are waits you can stop.  The
+  check of the index before a watched command, the check of what it left and
+  the check of what an earlier editor left each show a box after one second
+  ("checking the index before the command", "checking what the command
+  left", "checking what an earlier session left"), and Esc stops it.  Esc
+  or the tool limit in the check before a command means the command is not
+  started: after Esc the task ends ("[AI] cancelled", with one line that
+  says the command was not started); after the limit the model is told the
+  check did not answer in time and the task goes on.  The same refusal
+  stops the commit line when git is slow in the check before it ("not
+  committed", no ref moved).  Esc in the check after a command, or in the
+  check of an earlier editor's record, keeps that check for the next start
+  and says so.  The question a write of the agent asks git (what git reads
+  and runs in the repository) is a wait you can stop too: the box "checking
+  what git reads and runs" opens after one second, and Esc leaves the write
+  to be asked about as for any repository git cannot describe.
 * What you type before the assistant's box that waits for your commit hooks
   is no longer thrown away.  Keys typed with the Enter of the commit message,
   before the box was drawn, are kept and read by the editor's next reader once

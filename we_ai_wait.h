@@ -31,7 +31,7 @@ enum {
 #define WPE_AI_WAIT_VOICE_NOW 1   /* the box opens at once, at the first wait: the commit hooks */
 #define WPE_AI_WAIT_HOLD_STOP 2   /* Esc is not read while this level is open: the stretch is whole or not made */
 #define WPE_AI_WAIT_LOOK      4   /* entered by the containment layer's waiter: the check of a command's leavings */
-#define WPE_AI_WAIT_SILENT    8   /* opens no box, reads no key of its own and lends its words to no box */
+#define WPE_AI_WAIT_SILENT    8   /* opens no box, reads no key of its own and lends its words to no box: the check made while the editor leaves */
 
 /** The quiet time: a wait shorter than this says nothing and reads no key. */
 #define WPE_AI_WAIT_QUIET_MS 1000

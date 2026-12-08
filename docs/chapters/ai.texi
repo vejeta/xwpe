@@ -744,6 +744,25 @@ says @samp{[agent] the checkpoint was not taken: git did not answer in time}.
 What you type in the first second is kept and reaches the editor after the box
 closes; what you type while the box is up is ignored.
 
+The checks around a command are waits you can stop too.  Before a command
+that may change git's data starts, and again after it ends, the editor asks
+git what the index holds; an earlier editor's record is checked the same way.
+When git is slow, a box says @samp{checking the index before the command},
+@samp{checking what the command left} or @samp{checking what an earlier
+session left} with the seconds after one second, and @key{Esc} stops it.
+@key{Esc} or the tool limit in the check before a command means the command is
+not started.  After @key{Esc} the task ends (@samp{[AI] cancelled}, after
+@samp{[agent] stopped while the index was checked before the command; the
+command was not started}).  After the limit the model is told @samp{not
+started: the check of the index before the command did not answer in time} and
+the task goes on.  The commit line of the review is refused the same way
+(@samp{[AI] not committed}, no ref moved).  @key{Esc} in the check after a
+command, or in an earlier editor's record, keeps that check for the editor's
+next start and the pane says so.  The question a write of the agent asks git
+(what it reads and runs in the repository) is stoppable in the same way, with
+the box @samp{checking what git reads and runs}; after @key{Esc} the write is
+asked about as for any repository git cannot describe.
+
 With the @code{claudecli} backend the built-in agent runs the
 CLI text-only: the model answers with the editor's own tool protocol, and the
 CLI is told not to use its own writing or shell tools (@code{Write},
