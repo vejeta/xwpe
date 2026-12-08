@@ -40,6 +40,7 @@ import os
 import sys
 
 import gui_owner as owner_api
+import typed_keymap
 from gui_owner import (DisplayDied, OwnerFailure, OwnerRefused, OwnerTimeout,
                        PreviousRowLeft, wait_for)
 
@@ -401,7 +402,11 @@ class Door:
 
     def type(self, text, window=None, delay_ms=None):
         """Type @text into @window, or the focus; @delay_ms is the pause
-        between two keys."""
+        between two keys.  A character the test displays have no key for
+        (tests/typed_keymap.py) is refused before anything is sent: xdotool
+        would bind a spare key at that moment, which the editor on X11 races
+        and weston never hears of, and the character would be lost."""
+        typed_keymap.require_typeable(text)
         args = ["type"] + self._key_options(window)
         if delay_ms is not None:
             args += ["--delay", str(delay_ms)]
