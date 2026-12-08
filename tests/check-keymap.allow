@@ -24,6 +24,20 @@
 # of every place in the product that mentions the key.
 
 # ---- dialogs and boxes -----------------------------------------------------
+we_cmdpal.c:keycodes_does:WPE_DC 1 key-codes view names keys
+we_cmdpal.c:keycodes_key_name:WPE_DC 1 key-codes view names keys
+we_cmdpal.c:keycodes_loop:WPE_RESIZE 1 dialog field editing
+we_cmdpal.c:palette_key:BDO 1 dialog field editing
+we_cmdpal.c:palette_key:BUP 1 dialog field editing
+we_cmdpal.c:palette_key:CDO 1 dialog field editing
+we_cmdpal.c:palette_key:CUP 1 dialog field editing
+we_cmdpal.c:palette_key:WPE_CR 1 dialog field editing
+we_cmdpal.c:palette_key:WPE_DC 1 dialog field editing
+we_cmdpal.c:palette_key:WPE_RESIZE 1 dialog field editing
+we_cmdpal.c:palette_key:WPE_TAB 1 dialog field editing
+we_cmdpal.c:palette_move:BUP 1 dialog field editing
+we_cmdpal.c:palette_move:CDO 1 dialog field editing
+we_cmdpal.c:palette_move:CUP 1 dialog field editing
 we_ai_ui.c:ai_agent_read_yes_no:* 3 dialog field editing
 we_ai_ui.c:ai_box_key_decision:* 2 dialog field editing
 we_ai_ui.c:ai_compose_run:* 1 dialog field editing

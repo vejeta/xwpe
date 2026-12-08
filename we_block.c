@@ -2761,22 +2761,41 @@ int e_find_next(BUFFER *b, SCHIRM *s, FIND *fd)
  return(0);
 }
 
+/**
+ * e_goto_place - Put the cursor on a line, and a column, of the window's text.
+ * @f: a window; @line: counted from 1, 0 or less is the first;
+ * @col: counted from 1, 0 or less keeps the column the cursor was in.
+ *
+ * The one move Go to Line and the palette's ':' mode and "file:line:col"
+ * share, so a place typed in any of them lands the same way (past the last
+ * line it stops on the last).  A window that holds no text says so.
+ */
+void e_goto_place(FENSTER *f, int line, int col)
+{
+ BUFFER *b;
+
+ f = e_blk_text_window(f, wpe_action_name(WPE_ACT_GOTO_LINE));
+ if (f == NULL)
+  return;
+ b = e_window_text(f);
+ e_buffer_cursor_set_col(b, line > 0 ? line - 1 : 0, col > 0 ? col - 1 : b->clsv);
+ e_cursor(f, 1);
+}
+
 /*   goto line  */
 int e_goto_line(FENSTER *f)
 {
- int i, num;
- SCHIRM *s;
+ int num;
  BUFFER *b;
 
  f = e_blk_text_window(f, wpe_action_name(WPE_ACT_GOTO_LINE));
  if (f == NULL)
   return(0);
- b = e_window_text(f);  s = e_window_screen(f);
- if ((num = e_num_kst("Goto Line Number", b->b.y+1, WPE_NUM(WPE_NUM_LINE), f, 0, AltG)) > 0)
-  e_buffer_cursor_set_col(b, num - 1, b->clsv);
- else if (num == 0)
-  e_buffer_cursor_set_col(b, 0, b->clsv);
- e_cursor(f, 1);
+ b = e_window_text(f);
+ if ((num = e_num_kst("Goto Line Number", b->b.y+1, WPE_NUM(WPE_NUM_LINE), f, 0, AltG)) >= 0)
+  e_goto_place(f, num, 0);
+ else
+  e_cursor(f, 1);
  return(0);
 }
 

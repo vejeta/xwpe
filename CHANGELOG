@@ -1597,6 +1597,24 @@ Changes
   modern" (or XWPE_KEYS) choose the keys for one run and never change the
   option file.
 
+* A command palette and quick open.  With the Modern keys Ctrl-P (or Ctrl-E)
+  opens a box that lists the files under the current folder; a few letters of
+  a name, even scattered ones, narrow it, "name:12" opens at line 12, and
+  Enter opens the file.  A ">" first turns the box into the palette of every
+  command of the menus, listed as "Menu: Item" with the key the keys in use
+  give it, so a command a terminal keeps from you is found by its name.  ":"
+  goes to a line and "#" switches window.  Ctrl-Shift-P opens the palette
+  where the terminal reports it.  With the Borland keys it is Help > Command
+  Palette; File > Quick Open is in both.  Ctrl-P does nothing else in the
+  Modern keys (it was unused there).  Help > Show Key Codes shows, for each key
+  pressed, the bytes the terminal sent (or the keysym a graphical window
+  got), the code the editor made of it, what that does with the keys in use
+  and which keyboard protocol the terminal answered.  The Help menu is two
+  columns wider for the new items.  Quick open skips hidden folders and
+  node_modules, lists a link to a file, stops at 4000 files or 2000 folders
+  and says "list cut" in the title, and refuses "name:0:5" and a line too large
+  for a line.
+
 * Security fix: Build & fix no longer runs a command hidden in a file name.
   With no makefile, it checks the current C file with gcc, and a name such
   as a'; touch x; '.c ended the quotes and ran the second command.  The name

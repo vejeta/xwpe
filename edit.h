@@ -21,6 +21,7 @@
 #include "model.h"
 #include "keys.h"
 #include "we_bindings.h"
+#include "we_menus.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -556,6 +557,7 @@ int e_blck_hide(FENSTER *f);
 int e_find(FENSTER *f);
 int e_replace(FENSTER *f);
 int e_goto_line(FENSTER *f);
+void e_goto_place(FENSTER *f, int line, int col);
 int e_changecase_dialog(FENSTER *f);
 int e_blck_to_left(FENSTER *f);
 int e_blck_to_right(FENSTER *f);
@@ -870,6 +872,9 @@ int e_menu_key_to_editor(FENSTER *f, int c);
    bar; the caller gives them back with e_menu_free. */
 MENU *e_menu_build(FENSTER *f, int *count);
 void e_menu_free(MENU *menus, int count);
+/* What the menus of the editor @f are a function of: the palette lists the
+   commands for the same facts. */
+WpeMenuFacts e_menu_facts(FENSTER *f);
 /* Put the titles, columns and Alt letters of a bar into opt[], MENOPT and
    e_mn_men (a WpeBarComposition of we_menus.h). */
 void e_menu_bar_from_heads(int composition);
@@ -1161,6 +1166,12 @@ int e_rep_win_tree(ECNT *cn);
 int e_opt_sec_box(int xa, int ya, int num, OPTK *opt, FENSTER *f, int sw);
 int e_close_buffer(BUFFER *b);
 int e_list_all_win(FENSTER *f);
+/* The palette, quick open and the key-codes view (we_cmdpal.c). */
+int e_palette_commands(FENSTER *f);
+int e_quick_open(FENSTER *f);
+int e_key_codes(FENSTER *f);
+/* Hand every reader the key as the display decoded it (the key-codes view). */
+void e_key_fold_hold(int on);
 int e_user_screen(FENSTER *f);   /* Alt-F5 Borland User Screen (console) */
 
 
@@ -1234,6 +1245,18 @@ extern int (*e_u_deb_out)(FENSTER *f);
    the colours the user configured in it), so the caller keeps its own. */
 extern int (*e_u_palette_rgb)(int idx, unsigned char rgb[3]);
 int e_palette_rgb_unknown(int idx, unsigned char rgb[3]);
+/* What the display's keyboard reader saw of the last key, before any table
+   turned it into a code: the bytes a terminal sent, or the keysym and the
+   modifiers a graphical display got, and which keyboard protocol the terminal
+   said it speaks.  Both are one line of text, empty when the display does not
+   know.  Only the key-codes view reads it. */
+#define WPE_KEY_FACTS_MAX 112
+typedef struct {
+ char raw[WPE_KEY_FACTS_MAX];
+ char protocol[WPE_KEY_FACTS_MAX];
+} WpeKeyFacts;
+extern void (*e_u_key_facts)(WpeKeyFacts *facts);
+void e_key_facts_unknown(WpeKeyFacts *facts);
 extern void (*e_u_serve_display)(void);
 /* Give the editor's window the keyboard and leave the stacking alone: after
    a debug start the user types into the editor while the debugger's own

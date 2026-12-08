@@ -70,7 +70,7 @@ int e_mn_men = 3;
 #define E_MENU_WIDTH_RUN    30
 #define E_MENU_WIDTH_DEBUG  28
 #define E_MENU_WIDTH_WINDOW 23
-#define E_MENU_WIDTH_HELP   22
+#define E_MENU_WIDTH_HELP   24
 #define E_MENU_WIDTH_NONE    0
 
 /* The help line of a menu is a row of help.key after the six lines of the
@@ -112,7 +112,7 @@ static const WpeMenuHead wpe_heads[WPE_MENU_COUNT] = {
    E_MENU_HELP_ROW(WPE_MENU_OPTIONS) },
  { "Window",  'W', AltW,   { 61, 65, 65 }, 28, -14, -13, E_MENU_WIDTH_WINDOW,
    E_MENU_HELP_ROW(WPE_MENU_WINDOW) },
- { "Help",    'H', AltH,   { 72, 74, 74 }, 27, -22, -21, E_MENU_WIDTH_HELP,
+ { "Help",    'H', AltH,   { 72, 74, 74 }, 29, -24, -23, E_MENU_WIDTH_HELP,
    E_MENU_HELP_ROW(WPE_MENU_HELP) }
 };
 
@@ -148,6 +148,7 @@ static const WpeMenuRow wpe_rows[] = {
  /* File */
  BOUND(WPE_MENU_FILE, "File-Manager", 0, 'M', WpeManager, FILE_MANAGER, WPE_CTXM_MENU),
  BOUND(WPE_MENU_FILE, "New", 0, 'N', e_new, NEW_FILE, WPE_CTXM_MENU),
+ BOUND(WPE_MENU_FILE, "Quick Open", 6, 'O', e_quick_open, QUICK_OPEN, WPE_CTXM_MENU),
  BOUND(WPE_MENU_FILE, "Save", 0, 'S', e_m_save, SAVE, WPE_CTXM_MENU),
  BOUND(WPE_MENU_FILE, "Save As", 5, 'A', WpeSaveAsManager, SAVE_AS, WPE_CTXM_MENU),
  WORDS(WPE_MENU_FILE, "Save aLl", 6, 'L', e_saveall),
@@ -265,9 +266,11 @@ static const WpeMenuRow wpe_rows[] = {
  BOUND(WPE_MENU_HELP, "Editor", 0, 'E', e_help, HELP_EDITOR, WPE_CTXM_MENU),
  BOUND(WPE_MENU_HELP, "Topic Search", 0, 'T', e_topic_search, TOPIC_SEARCH, WPE_CTXM_MENU),
  BOUND(WPE_MENU_HELP, "FUnction Index", 1, 'U', e_funct_in, FUNCTION_INDEX, WPE_CTXM_MENU),
- WORDS(WPE_MENU_HELP, "Info                  ", 0, 'I', e_info),
- WORDS(WPE_MENU_HELP, "Goto              <CR>", 0, 'G', e_hp_ret),
- WORDS(WPE_MENU_HELP, "Back             <BSP>", 0, 'B', e_hp_back),
+ BOUND(WPE_MENU_HELP, "Command Palette", 0, 'C', e_palette_commands, PALETTE, WPE_CTXM_MENU),
+ WORDS(WPE_MENU_HELP, "Show Key Codes", 0, 'S', e_key_codes),
+ WORDS(WPE_MENU_HELP, "Info                    ", 0, 'I', e_info),
+ WORDS(WPE_MENU_HELP, "Goto                <CR>", 0, 'G', e_hp_ret),
+ WORDS(WPE_MENU_HELP, "Back               <BSP>", 0, 'B', e_hp_back),
  BOUND(WPE_MENU_HELP, "Next", 0, 'G', e_hp_next, HELP_NEXT, WPE_CTXM_HELP),
  BOUND(WPE_MENU_HELP, "Prev.", 0, 'P', e_hp_prev, HELP_PREV, WPE_CTXM_HELP)
 };
@@ -414,9 +417,12 @@ static char e_menu_texts[E_MENU_TEXTS_MAX][E_MENU_TEXT_LEN];
 static int e_menu_texts_used;
 
 /**
- * e_menu_facts_of - What the menus of the editor @f are a function of.
+ * e_menu_facts - What the menus of the editor @f are a function of.
+ *
+ * The palette asks the same facts, so it lists exactly the commands the menus
+ * show for this editor.
  */
-static WpeMenuFacts e_menu_facts_of(FENSTER *f)
+WpeMenuFacts e_menu_facts(FENSTER *f)
 {
  WpeMenuFacts facts;
 
@@ -514,7 +520,7 @@ static MENU e_menu_of_head(int id, const WpeMenuHead *h, const WpeMenuFacts *fac
  */
 MENU *e_menu_build(FENSTER *f, int *count)
 {
- WpeMenuFacts facts = e_menu_facts_of(f);
+ WpeMenuFacts facts = e_menu_facts(f);
  int composition = wpe_menu_bar_composition(facts.prog);
  MENU *menus = MALLOC(wpe_bar_count[composition] * sizeof(MENU));
  int id, shown = 0;

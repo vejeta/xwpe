@@ -88,6 +88,8 @@ we_SOURCES = \
   we_rowfind.c \
   we_menue.c \
   we_menus.c \
+  we_commands.c \
+  we_cmdpal.c \
   we_menurows.c \
   we_mousedrain.c \
   we_termrelease.c \
@@ -283,6 +285,7 @@ noinst_HEADERS = \
   we_gdbmi.h \
   we_menurows.h \
   we_menus.h \
+  we_commands.h \
   we_mousedrain.h \
   we_termrelease.h \
   we_keymap.h \
@@ -461,7 +464,7 @@ metainfodir = $(datadir)/metainfo
 metainfo_DATA = io.codeberg.mendezr.xwpe.metainfo.xml
 
 # --- Unit tests ---
-check_PROGRAMS = test_brkmatch test_shtok test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
+check_PROGRAMS = test_brkmatch test_shtok test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
 
 # The owner of a formatted text written into storage (we_fmt.c): a number is
 # shown in full or refused, a command or a path is never written cut, a
@@ -899,6 +902,14 @@ test_menus_SOURCES = tests/test_menus.c we_menus.c we_bindings.c
 test_menus_CFLAGS = $(AM_CFLAGS)
 test_menus_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_MENU_TABLE_ONLY
 
+# The palette's commands (we_commands.c): every menu item is a command, the
+# key shown beside one is the key table's, and the search ranks a whole word
+# before scattered letters.  The menu table is built without the editor's
+# functions, as test_menus does.
+test_commands_SOURCES = tests/test_commands.c we_commands.c we_menus.c we_bindings.c we_fmt.c we_number.c WeString.c
+test_commands_CFLAGS = $(AM_CFLAGS)
+test_commands_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_MENU_TABLE_ONLY
+
 # The children's owner: we_child.c with the fd loop only (the status line is a
 # hook, stubbed).  Real children: twenty ending at once each report their own
 # status, one that ignores SIGTERM is killed after the grace, the end returns
@@ -1169,7 +1180,7 @@ test_lsp_rust_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 TESTS = tests/check-build-config.sh tests/check-window-kind.sh test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv \
   test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests \
   test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease \
-  test_brkmatch test_shtok test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
+  test_brkmatch test_shtok test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
 
 # One owner of input and of waiting: tests/check-one-owner.sh reads the
 # undefined symbols of the editor's own objects (the list below) with $(NM)
@@ -2269,6 +2280,8 @@ EXTRA_DIST = \
   tests/path-lengths-pyte.sh \
   tests/path-length-sentinels.txt \
   tests/test_menus.c \
+  tests/test_commands.c \
+  tests/test_palette.py \
   tests/test_menu_golden.py \
   tests/test_menu_refusals.py \
   tests/test_menu_record.py \
@@ -2942,6 +2955,7 @@ EXTRA_DIST = \
   tests/wayland/test_lsp_positions.py \
   tests/wayland/test_menu_debug.py \
   tests/wayland/test_modern_keys.py \
+  tests/wayland/test_palette.py \
   tests/wayland/test_mouse_scroll.py \
   tests/wayland/test_option_reader.py \
   tests/wayland/test_path_cuts.py \
@@ -3029,6 +3043,7 @@ EXTRA_DIST = \
   tests/x11/test_lsp_positions.py \
   tests/x11/test_menu_nav.py \
   tests/x11/test_modern_keys.py \
+  tests/x11/test_palette.py \
   tests/x11/test_mouse_menu.py \
   tests/x11/test_mouse_scroll.py \
   tests/x11/test_option_reader.py \

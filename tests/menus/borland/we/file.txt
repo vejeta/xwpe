@@ -1,14 +1,15 @@
  1|lqqqqqq lqqqqqqqqqqqqqqqqqqqqqk qqqqq t.c qqqqqqqqqqqqqqqqqqqqqqqqqqqqqq1q □ ✕qk
  2|xhello  x File-Manager     F3 x                                                ^
  3|xsecond x New                 x                                                ▮
- 4|xthird  x Save             F2 x                                                a
- 5|x       x Save As             x                                                a
- 6|x       x Save aLl            x                                                a
- 7|x       x Line Breaks         x                                                a
- 8|x       x Execute             x                                                a
- 9|x       x SHell               x                                                a
-10|x       x Find                x                                                a
-11|x       x Grep                x                                                a
-12|x       x Print File          x                                                a
-13|x       x Quit          Alt X x                                                a
-14|x       mqqqqqqqqqqqqqqqqqqqqqj                                                a
+ 4|xthird  x Quick Open          x                                                a
+ 5|x       x Save             F2 x                                                a
+ 6|x       x Save As             x                                                a
+ 7|x       x Save aLl            x                                                a
+ 8|x       x Line Breaks         x                                                a
+ 9|x       x Execute             x                                                a
+10|x       x SHell               x                                                a
+11|x       x Find                x                                                a
+12|x       x Grep                x                                                a
+13|x       x Print File          x                                                a
+14|x       x Quit          Alt X x                                                a
+15|x       mqqqqqqqqqqqqqqqqqqqqqj                                                a

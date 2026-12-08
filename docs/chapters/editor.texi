@@ -481,6 +481,50 @@ covers the whole character under it, and a marker over text that has
 changed goes to the character that stands there now.  (Documented since
 v1.4, as 1--9.)
 
+@anchor{Palette}
+@section Command palette and quick open
+
+@cindex command palette
+@cindex quick open
+@cindex key codes
+
+One box finds a file, a command, a line or a window by what you type.  With
+the Modern keys @kbd{Ctrl-P} (or @kbd{Ctrl-E}) opens it; with either keys,
+@samp{File @result{} Quick Open} opens it, and @samp{Help @result{} Command
+Palette} opens it on the commands.  Type to narrow the list, @key{Up} and
+@key{Down} move, @key{Enter} runs the chosen row, @key{Tab} copies it into
+the input and @key{Esc} closes the box.
+
+@multitable @columnfractions .2 .8
+@headitem Type @tab Lists
+@item (a name) @tab The files under the current folder.  Each word you type
+must match, as whole text or as scattered letters; whole text ranks first.
+@samp{name:12} opens the file at line 12, @samp{name:12:4} at line 12, column 4.
+A line or column of 0, or one too large for a line, is refused with a message
+and nothing is opened.
+@item @samp{>} @tab Every command of the menus, as @samp{Menu: Item} with the
+key the keys in use give it.  The list is what the menus show for this editor.
+@item @samp{:} @tab A line number: @key{Enter} goes there.
+@item @samp{#} @tab The open windows: @key{Enter} brings one to the front.
+@end multitable
+
+Quick open looks through the folder and the folders below it, as far as 8
+folders deep, and leaves out the hidden folders (those whose name starts with
+a dot) and @file{node_modules}, which would bury the files you mean.  A link to
+a file is listed as that file; a link to a folder is not entered.  At 4000
+files or 2000 folders the walk stops and the title says @samp{list cut}, so a
+file that is not listed may be in the part that was not read.
+
+The palette runs the same function as the menu item, so a command from the
+palette and from the menu cannot differ.  In a terminal that keeps a key for
+itself, the palette is how the command is reached by name.
+
+@samp{Help @result{} Show Key Codes} answers ``my key does nothing'': press the
+key and the box shows the bytes the terminal sent (a graphical window shows the
+keysym and modifiers), the code the editor made of them, what that does with
+the keys in use, and which keyboard protocol the terminal answered.
+@kbd{q} or @key{Esc} closes it.
+
 @section File manager
 
 @cindex file manager
