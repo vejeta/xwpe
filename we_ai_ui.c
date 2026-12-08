@@ -11755,15 +11755,66 @@ static void ai_live_end_by_policy(ai_async_op *op, wpe_ai_stream *st, const wpe_
 }
 
 /**
+ * ai_live_policy_still_stalled - Is the task the policy chose for still waiting on its notice?
+ * @op: the task the heartbeat chose for.
+ *
+ * Between the heartbeat's choice and the key loop's turn the answer can come,
+ * the run can end, or the user can press the key of the notice.  Then nothing
+ * is left to do and the turn work must do nothing.
+ * Return: 1 when @op is the running task and its notice still stands.
+ */
+static int ai_live_policy_still_stalled(ai_async_op *op)
+{
+ return op && g_ai_op == op && wpe_ai_live_notice_stands(&op->live);
+}
+
+/**
+ * ai_live_policy_keep_at_turn - Keep waiting, as the policy chose, between two keys.
+ * @data: the task the heartbeat chose for.
+ *
+ * What the user gets: the policy "wait" puts the notice away one more notice
+ * time without the heartbeat doing it inside its timer, so the editor is
+ * never in the middle of its own work when the task's state changes.
+ */
+static void ai_live_policy_keep_at_turn(void *data)
+{
+ ai_async_op *op = data;
+ if (!ai_live_policy_still_stalled(op))
+  return;
+ wpe_ai_trace("agent policy at turn keep");
+ ai_live_keep_waiting(op, "policy");
+}
+
+/**
+ * ai_live_policy_retry_at_turn - Send the held turn again shorter, as the policy chose, between two keys.
+ * @data: the task the heartbeat chose for.
+ *
+ * What the user gets: the policy "retry" gives a silent turn up and sends it
+ * again with less context at the key loop's turn, while the editor is idle,
+ * and not from inside the heartbeat's timer.  A turn that has been answered,
+ * ended or kept by the user's key in the meantime is left alone.
+ */
+static void ai_live_policy_retry_at_turn(void *data)
+{
+ ai_async_op *op = data;
+ if (!ai_live_policy_still_stalled(op) || ai_live_retry_state(op) != WPE_AI_LIVE_RETRY_NOW)
+  return;
+ wpe_ai_trace("agent policy at turn retry");
+ ai_live_retry_shorter(op, "policy");
+}
+
+/**
  * ai_live_apply_policy - Do what AIStallPolicy says at a notice nobody answered.
  * @op: the task; @st: its stream; @in: this heartbeat's facts.
  *
  * What the user gets: a run nobody watches (an unattended session, a test
  * driver) is not left on a stalled server for ever and is not cut short
  * while the server is only slow; the person at the keys keeps the choice
- * when the policy is "ask".
- * Return: 1 when the stream is no longer the one the tick holds (sent again
- * or ended), 0 when the wait goes on.
+ * when the policy is "ask".  Keeping and retrying are asked for the key
+ * loop's turn: the heartbeat is a callback and does not change the task's
+ * stream or open its pane itself.
+ * Return: 1 when the stream is no longer the one the tick holds (ended),
+ * 0 when the wait goes on, also while a keep or a retry waits for the turn.
  */
 static int ai_live_apply_policy(ai_async_op *op, wpe_ai_stream *st, const wpe_ai_live_in *in)
 {
@@ -11777,11 +11828,11 @@ static int ai_live_apply_policy(ai_async_op *op, wpe_ai_stream *st, const wpe_ai
  p.expected_ms = in->expected_ms;
  switch (wpe_ai_live_policy_act(&p)) {
  case WPE_AI_LIVE_ACT_KEEP:
-  ai_live_keep_waiting(op, "policy");
+  wpe_paint_at_turn(ai_live_policy_keep_at_turn, op, "the assistant keeps waiting");
   return 0;
  case WPE_AI_LIVE_ACT_RETRY:
-  ai_live_retry_shorter(op, "policy");
-  return 1;
+  wpe_paint_at_turn(ai_live_policy_retry_at_turn, op, "the assistant retries with less context");
+  return 0;
  case WPE_AI_LIVE_ACT_END:
   ai_live_end_by_policy(op, st, in, p.policy);
   return 1;

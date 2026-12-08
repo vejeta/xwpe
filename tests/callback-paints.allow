@@ -17,6 +17,7 @@ root|e_deb_run|an item of the Debug menu and the key it is bound to
 root|e_ai_opt_advanced|a button of the assistant options box
 root|e_ai_menu_read_folders|an item of the assistant menu
 root|e_ai_menu_policy|an item of the assistant menu
+root|e_ai_menu_retry_shorter|an item of the assistant menu
 root|e_make_watches|a button of the watches box
 root|e_lsp_ui_next_problem|an action of the Alt-Q menu
 root|e_lsp_ui_workspace_symbols|an action of the Alt-Q menu
@@ -310,6 +311,7 @@ reader|we_debug.c|e_deb_inp|wpe_paint_letter_getch|1|2|M5|the debug prefix lette
 reader|we_menue.c|WpeMenuGetch|wpe_paint_modal_getch|1|2|M5|the menu bar's key read, reached from the Alt-Q menu
 reader|we_vterm.c|e_vt_wait_for_key|wpe_paint_modal_getch|1|2|M5|the terminal window's key wait, reached from the Alt-Q menu
 reader|we_wind.c|e_opt_sec_box|wpe_paint_modal_getch|1|2|M5|a dialog opened from the Alt-Q menu
+reader|we_cmdpal.c|palette_loop|wpe_paint_modal_getch|1|2|M5|K-d2 palette loop, interim D225(1)/D227, removed by LSP pass P2
 # The assistant's boxes opened from reply callbacks: base design M4 moves them onto the turn door.
 reader|we_ai_ui.c|ai_agent_read_yes_no|wpe_paint_ask_key|1|4|M4|the agent's permission question, asked from a hosted-tool callback
 reader|we_ai_ui.c|ai_consent_gate|wpe_paint_ask_key|1|2|M4|the consent question, reached from the fd callback
@@ -334,6 +336,7 @@ reader|we_wind.c|e_size_move|wpe_paint_modal_getch|1|*|M5|the move/size loop, re
 # ---- K2: a function a paint replay reaches calls a key reader ---------------------------
 # replay|file|function|reader|count|roots|pass|reason   (roots: distinct replay roots)
 replay|we_debug.c|e_lsp_cursor_popup|wpe_paint_modal_getch|1|1|M5|the tooltip, shown by the held replay e_lsp_deliver_held
+replay|we_cmdpal.c|palette_loop|wpe_paint_modal_getch|1|1|M5|K-d2 palette loop, interim D225(1)/D227, removed by LSP pass P2
 replay|we_debug.c|e_lsp_hover_show|wpe_paint_letter_getch|1|1|M5|the tooltip's prefix letter, from the held replay
 replay|we_debug.c|e_lsp_signature_show|wpe_paint_letter_getch|1|1|M5|the signature tooltip's prefix letter, from the held replay
 replay|we_debug.c|e_lsp_ui_key|wpe_paint_letter_getch|1|1|M5|the Alt-Q prefix letter, from the held replay
