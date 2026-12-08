@@ -100,6 +100,8 @@ class EndTimeout(subprocess.TimeoutExpired):
 # How often the end of the editor is looked for while its output is read, and
 # how long a second SIGTERM is given to end it (both stretched by the scale).
 EXIT_POLL_S = 0.1
+# How long read_quiet waits for an editor that keeps writing to stop.
+QUIET_LIMIT_S = 30.0
 SECOND_SIGNAL_S = 2
 
 
@@ -313,6 +315,7 @@ class EditSession:
         self.stream = _RepStream(self.screen)
         self.reader = DumpReader()
         self.keys_sent = 0
+        self.fed_bytes = 0
         self.answers_ms = []
         self.trace_offset = 0
         self._fds_closed = False
@@ -334,7 +337,7 @@ class EditSession:
             workdir, self.master_fd, slave_fd, (cols, rows),
             extra_env=extra_env, pass_fds=(dump_w,),
             on_output=self._feed_screen,
-            extra_drains=((dump_r, self.reader.feed),),
+            extra_drains=((dump_r, self._feed_dump),),
             read_in_waits=True,
             label="%s %s" % (os.path.basename(workdir), filename))
         self.proc = self.owned.proc
@@ -356,7 +359,14 @@ class EditSession:
 
     # -- reading -------------------------------------------------------------
     def _feed_screen(self, data):
+        self.fed_bytes += len(data)
         self.stream.feed(data.decode("utf-8", "replace"))
+
+    def _feed_dump(self, data):
+        """Take what the editor wrote to the dump pipe, counting it, so
+        read_quiet can tell a quiet editor from a busy one."""
+        self.fed_bytes += len(data)
+        self.reader.feed(data)
 
     def _drain_screen_now(self):
         """Take what the terminal holds already, without waiting."""
@@ -384,10 +394,17 @@ class EditSession:
         return None
 
     def _wait_for(self, seq, timeout):
-        """Wait on the terminal and the pipe until the dump for ``seq``."""
-        deadline = time.monotonic() + timeout
+        """Wait on the terminal and the pipe until the dump for ``seq``.
+
+        @timeout is the seconds an idle machine needs; the wait stretches it
+        by the wait scale.  It wakes on data, so the editor's answer time is
+        measured as it comes, and the row's own budget is checked at least
+        every gui_owner.TURN_READ_S."""
+        deadline = time.monotonic() + gui_owner.scaled(timeout)
+        gui_owner.ROW_CLOCK.note_wait("the editor's answer to key %d" % seq)
         fds = [self.master_fd, self.dump_fd]
         while True:
+            gui_owner.ROW_CLOCK.check()
             d = self._take_answer(seq)
             if d is not None:
                 self._drain_screen_now()
@@ -395,7 +412,8 @@ class EditSession:
             left = deadline - time.monotonic()
             if left <= 0 or not fds:
                 raise ChannelTimeout("no answer for key %d within %.0f s" % (seq, timeout))
-            r, _, _ = select.select(fds, [], [], left)
+            r, _, _ = select.select(fds, [], [],
+                                    min(left, gui_owner.TURN_READ_S))
             for fd in r:
                 try:
                     data = os.read(fd, READ_CHUNK)
@@ -405,9 +423,31 @@ class EditSession:
                     fds.remove(fd)
                     continue
                 if fd == self.dump_fd:
-                    self.reader.feed(data)
+                    self._feed_dump(data)
                 else:
                     self._feed_screen(data)
+
+    def read_quiet(self, minimum_s, quiet_s):
+        """Read the terminal and the dump pipe until the editor has been
+        quiet for @quiet_s, and for no less than @minimum_s in all (both
+        stretched by the wait scale).
+
+        For a row that sends what the editor does not count as a key (a
+        mouse report) and wants everything the editor writes in answer taken
+        in before it asks for the next dump.  It reads while it waits, so
+        the editor is never blocked in a write; the row's own budget is
+        checked on every turn."""
+        gui_owner.read_for(minimum_s, "the editor's answer to what it does "
+                           "not count")
+        quiet_windows_read = 0.0
+        while quiet_windows_read < gui_owner.scaled(QUIET_LIMIT_S):
+            before = self.fed_bytes
+            gui_owner.read_for(quiet_s, "the editor to be quiet")
+            if self.fed_bytes == before:
+                return
+            quiet_windows_read += gui_owner.scaled(quiet_s)
+        raise ChannelTimeout("the editor was not quiet for %s s within %s s"
+                             % (quiet_s, QUIET_LIMIT_S))
 
     # -- writing -------------------------------------------------------------
     def send(self, keys, timeout=ANSWER_TIMEOUT_S):
@@ -474,16 +514,19 @@ class EditSession:
                 continue
             if fd == self.dump_fd:
                 counts["dump"] += len(data)
-                self.reader.feed(data)
+                self._feed_dump(data)
             else:
                 counts["pty"] += len(data)
                 self._feed_screen(data)
 
     def _pump_until_ended(self, fds, seconds, counts):
-        """Keep reading until the editor has ended or @seconds have passed;
-        True when it has ended."""
-        deadline = time.monotonic() + seconds
+        """Keep reading until the editor has ended or @seconds (stretched by
+        the wait scale) have passed; True when it has ended.  The row's own
+        budget is checked on every turn."""
+        deadline = time.monotonic() + gui_owner.scaled(seconds)
+        gui_owner.ROW_CLOCK.note_wait("the editor to end")
         while self.proc.poll() is None and time.monotonic() < deadline:
+            gui_owner.ROW_CLOCK.check()
             self._pump(fds, EXIT_POLL_S, counts)
         return self.proc.poll() is not None
 
@@ -496,7 +539,7 @@ class EditSession:
         state = procinfo.run_state(self.proc.pid)
         self.proc.send_signal(signal.SIGTERM)
         waited = gui_owner.scaled(SECOND_SIGNAL_S)
-        second = self._pump_until_ended(fds, waited, counts)
+        second = self._pump_until_ended(fds, SECOND_SIGNAL_S, counts)
         return (".ESV present: %s   drained during the wait: %d bytes (pty) "
                 "%d bytes (dump)\nrun state: %s\nsecond SIGTERM: %s"
                 % ("yes" if saved else "no", counts["pty"], counts["dump"],
@@ -514,7 +557,7 @@ class EditSession:
         where it is stuck: see _why_it_did_not_end."""
         fds = [self.master_fd, self.dump_fd]
         counts = {"pty": 0, "dump": 0}
-        if self._pump_until_ended(fds, gui_owner.scaled(timeout), counts):
+        if self._pump_until_ended(fds, timeout, counts):
             return self.proc.returncode
         raise EndTimeout(self.proc.args, timeout,
                          self._why_it_did_not_end(fds, counts))
