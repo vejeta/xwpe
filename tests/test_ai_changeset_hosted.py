@@ -33,7 +33,7 @@ pytestmark = [
 
 NEEDS_GIT = needs("git")
 WAIT_S = 30
-TOO_LARGE_BYTES = 4000000      # the most one before image holds
+TOO_LARGE_BYTES = 4000000        # the most one before image holds
 NEW_TEXT = "NEW TEXT OF THE FILE, LONGER THAN WHAT WAS THERE\n"
 MARKS = r"(?:\[[^\]]*\] )*"
 DIFF_ROW = r"%s:\d+: " + MARKS + r"\[AI\] \+\d+ -\d+"
@@ -389,16 +389,47 @@ def test_an_edit_made_without_asking_and_without_an_id_is_told_at_the_turn_end(t
 
 
 # @scenario SC-ai-checkpoint-hosted-14
-def test_an_edit_the_editor_could_not_hold_is_said_in_the_pane(tmp_path):
-    """No memory for the list of held edits (the test seam refuses it).  The engine edits without
-    asking: the editor cannot tell the checkpoint, so the pane says the review may not list the
-    file, instead of losing the edit in silence."""
+@pytest.mark.parametrize("from_nth, told", [(1, 0), (2, 1)])
+def test_an_edit_the_editor_could_not_hold_is_said_in_the_pane(tmp_path, from_nth, told):
+    """No memory for the list of held edits (the test seam refuses it from the @from_nth edit on:
+    1 is the list's growth, 2 is the copy of the text).  The engine edits twice without asking:
+    the editor cannot tell the checkpoint of what it did not hold (it tells @told of them), so
+    the pane says the review may not list a file, instead of losing the edit in silence."""
     def prepare():
         _user_file(tmp_path / "notes")
-    edits = [_edit("notes", tool="Edit", ask=False)]
+        _user_file(tmp_path / "more")
+    edits = [_edit("notes", tool="Edit", ask=False), _edit("more", tool="Edit", ask=False)]
     with _hosted_run(tmp_path, "snapshot", "auto", edits, batch=True, prepare=prepare,
-                     more_env={"XWPE_TEST_FAULT": "host-announce:1"}) as (s, trace):
+                     more_env={"XWPE_TEST_FAULT": "host-announce:%d" % from_nth}) as (s, trace):
         pane = _pane(s, ["could not be tracked"])
         text = _full_trace(trace)
     assert "an edit could not be tracked" in pane, "the pane does not say the edit was lost:\n" + pane
-    assert "checkpoint wrote" not in text, "an edit that was not held was told:\n" + text
+    assert len(re.findall(r"checkpoint wrote", text)) == told, "the edits told are not %d:\n%s" % (told, text)
+
+
+# @scenario SC-ai-checkpoint-hosted-15
+def test_a_denied_tool_that_is_not_an_edit_does_not_drop_an_unasked_edit_of_the_same_file(tmp_path):
+    """A no-id Edit of notes is made without asking.  Then the engine asks about a tool that is
+    not an edit (it names notes) and the user answers n.  The denial is about that tool: the
+    Edit is still told to the checkpoint at the turn's end."""
+    def prepare():
+        _user_file(tmp_path / "notes")
+    edits = [_no_id(_edit("notes", tool="Edit", ask=False)),
+             _edit("notes", tool="Frobnicate", text="x\n")]
+    with _hosted_run(tmp_path, "snapshot", "ask", edits, prepare=prepare, answer="n") as (s, trace):
+        text = _full_trace(trace)
+    assert "host permission tool=Frobnicate allow=0" in text, text
+    assert "checkpoint wrote" in text, "the unasked edit was dropped by another tool's denial:\n" + text
+
+
+# @scenario SC-ai-checkpoint-hosted-16
+def test_a_denial_drops_one_held_edit_not_every_edit_of_the_file(tmp_path):
+    """Two no-id edits of notes in one turn: the first, unasked, writes; the second is asked and
+    denied.  One edit was written, so the checkpoint is told once, not twice and not never."""
+    def prepare():
+        _user_file(tmp_path / "notes")
+    edits = [_no_id(_edit("notes", tool="Edit", ask=False)), _no_id(_edit("notes", tool="Write"))]
+    with _hosted_run(tmp_path, "snapshot", "ask", edits, prepare=prepare, answer="n") as (s, trace):
+        text = _full_trace(trace)
+    assert "host permission tool=Write allow=0" in text, text
+    assert len(re.findall(r"checkpoint wrote", text)) == 1, "the checkpoint was not told exactly once:\n" + text

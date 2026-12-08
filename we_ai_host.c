@@ -78,8 +78,9 @@ struct wpe_host {
  struct host_announced { char *id; char *path; } *announced;
  int             nannounced;
  int             announced_cap;
- int             announce_lost;         /* an edit could not be held this turn (no memory) */
- int             text_seen;            /* assistant text streamed this turn */
+ int             announce_calls;        /* edits announced so far, for the test seam */
+ int             announce_lost;        /* an edit could not be held this turn (no memory) */
+ int             text_seen;             /* assistant text streamed this turn */
  int             adapter;               /* WPE_AI_HOST_ADAPTER_* : how to read stdout */
  int             interrupts;            /* interrupt requests sent, for fresh ids */
 };
@@ -140,10 +141,25 @@ static int host_is_edit_tool(const char *tool)
 }
 
 /**
+ * host_announce_refused - Does a test stand in for "no memory" at this edit?
+ * @h: the session.
+ *
+ * Only a test run that armed host-announce:N gets a 1: from the Nth announced edit on, so a test
+ * can reach the failure of the list's growth (N=1) or of a copy of the text (N=2).
+ */
+static int host_announce_refused(wpe_host *h)
+{
+ int from = wpe_test_fault_count(WPE_TEST_FAULT_HOST_ANNOUNCE);
+ if (from <= 0) return 0;
+ h->announce_calls++;
+ return h->announce_calls >= from;
+}
+
+/**
  * host_announce_edit - Hold an edit tool until its result says the file was written.
  * @h: the session; @id: the tool_use id; @path: the file the tool names.
- * @ev/@ud: where to tell the editor when the edit cannot be held.
  *
+ * An edit that cannot be held (no memory) sets announce_lost, which the turn's end says in the pane.
  * The editor learns of a write when it has happened, not when the engine says it will
  * happen: the engine may ask first (the editor then copies the file) or may not.  Every
  * edit is held, however many a turn has and whatever its id: the list grows.  One that never
@@ -154,17 +170,18 @@ static void host_announce_edit(wpe_host *h, const char *id, const char *path)
 {
  struct host_announced *grown;
  char *idcopy = NULL, *pathcopy;
+ int refused;
  if (!path || !path[0]) return;
- if (wpe_test_fault_count(WPE_TEST_FAULT_HOST_ANNOUNCE) > 0) { h->announce_lost = 1; return; }
+ refused = host_announce_refused(h);
  if (h->nannounced >= h->announced_cap) {
   int cap = h->announced_cap ? h->announced_cap * 2 : 8;
-  grown = realloc(h->announced, (size_t)cap * sizeof *grown);
+  grown = refused ? NULL : realloc(h->announced, (size_t)cap * sizeof *grown);
   if (!grown) { h->announce_lost = 1; return; }
   h->announced = grown;
   h->announced_cap = cap;
  }
- pathcopy = strdup(path);
- if (id && id[0]) idcopy = strdup(id);
+ pathcopy = refused ? NULL : strdup(path);
+ if (id && id[0]) idcopy = refused ? NULL : strdup(id);
  if (!pathcopy || (id && id[0] && !idcopy)) {
   free(pathcopy); free(idcopy);
   h->announce_lost = 1;
@@ -737,7 +754,7 @@ static void host_handle_line(wpe_host *h, const char *line,
   if (!strcmp(subt, "can_use_tool")) {
    int allow = ev->on_permission
      ? ev->on_permission(tool, host_tool_arg(tool, inp), host_tool_path(inp), ud) : 0;
-   if (!allow) host_announced_denied(h, host_tool_path(inp));
+   if (!allow && host_is_edit_tool(tool)) host_announced_denied(h, host_tool_path(inp));
    host_answer_permission(h, reqid, allow, inp);
   }
  }
