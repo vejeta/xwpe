@@ -459,7 +459,9 @@ refuses the connection ends the request at once with `no answer from host:port:
 nothing is listening there any more` (`agent end reason=transport`); a question
 that times out, a connection closed with no answer, an error status or an unreadable answer says `connection open,
 server silent` and ends nothing. The claude CLI says `the claude CLI is working
-(process alive)`. The notice ends nothing by itself. A server that lets the
+(process alive)`. A hosted engine (Alt-G g) that has been silent that long says
+`the agent engine is working (process alive)`; Esc still interrupts its turn and
+any output from it starts the silence again. The notice ends nothing by itself. A server that lets the
 deadline pass ends the
 request with `no answer from host:port within N s (AIAnswerTimeout)`, naming the
 key that sets the wait. The model

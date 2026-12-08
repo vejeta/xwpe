@@ -470,7 +470,8 @@ static void lv_silence_words(const wpe_ai_live_view *v, char *buf, size_t n)
  if (v->phase == WPE_AI_LIVE_PHASE_STREAMING)
   wpe_fmt_shown(buf, n, "stream stopped for %lds", v->silence_s);
  else if (v->phase == WPE_AI_LIVE_PHASE_PROCESS)
-  wpe_fmt_shown(buf, n, "the claude CLI is working (process alive) %lds", v->silence_s);
+  wpe_fmt_shown(buf, n, "%s is working (process alive) %lds",
+                v->process_name ? v->process_name : "the claude CLI", v->silence_s);
  else
   wpe_fmt_shown(buf, n, "no answer for %lds", v->silence_s);
 }

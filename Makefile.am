@@ -2039,6 +2039,7 @@ EXTRA_DIST = \
   tests/test_ai_loop.c \
   tests/test_ai_live.c \
   tests/test_ai_waiting_notice.py \
+  tests/test_ai_host_quiet.py \
   tests/check-ai-liveness.sh \
   tests/test_ai_shell_quote.c \
   tests/test_ai_tool_line.py \

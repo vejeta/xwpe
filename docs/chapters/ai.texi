@@ -307,8 +307,11 @@ transport error naming @var{host}:@var{port}; a question that times out, a
 connection closed with no answer, an error status or an answer in another
 shape says @samp{connection open,
 server silent} and ends nothing.  The claude CLI at work says
-@samp{the claude CLI is working (process alive)}.  The notice never ends a
-request.
+@samp{the claude CLI is working (process alive)}.  A hosted engine
+(@kbd{Alt-G g}) that has said nothing for as long says
+@samp{the agent engine is working (process alive)}; @key{Esc} still
+interrupts its turn, and any output from it starts the silence again.  The
+notice never ends a request.
 
 @cindex AI, repeated tool calls
 A run that goes round in circles is told, then stopped.  A read

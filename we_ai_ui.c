@@ -19587,6 +19587,96 @@ static void host_deadline_disarm(void)
  g_host_deadline_due = 0;
 }
 
+/* How often a hosted turn is checked for silence, and the name the notice
+   gives the engine's process. */
+#define HOST_LIVE_TICK_MS   250L
+#define HOST_LIVE_PROCESS   "the agent engine"
+
+static int         g_host_live_timer = WPE_TIMER_NONE;  /* repeating: present only during a turn */
+static wpe_ai_live g_host_live;                         /* what this turn's wait has said so far */
+
+/**
+ * host_live_read_session - What the hosted engine says about itself, for one heartbeat.
+ * @in: the facts the owner decides from.
+ *
+ * The only place that reads the engine's last output, so the notice sees one
+ * session and one clock.  The engine is a process the editor cannot ask, so
+ * only the silence is known.
+ */
+static void host_live_read_session(wpe_ai_live_in *in)
+{
+ memset(in, 0, sizeof *in);
+ in->now_ms = wpe_http_now_ms();
+ in->phase = WPE_AI_LIVE_PHASE_PROCESS;
+ in->silence_ms = in->now_ms - wpe_host_last_output_ms(g_host);
+ in->notice_key_s = wpe_ai_stall_notice_seconds();
+}
+
+/**
+ * host_live_write_notice - Tell the user the hosted engine has been quiet a while.
+ * @in: this heartbeat's facts.
+ *
+ * What the user gets: one pane row that says the engine's process is alive,
+ * how long it has been quiet and that Esc is theirs; the turn is not ended.
+ */
+static void host_live_write_notice(const wpe_ai_live_in *in)
+{
+ char text[WPE_AI_LIVE_LINE_MAX], row[WPE_AI_LIVE_LINE_MAX + sizeof AI_ATTN_MARK];
+ wpe_ai_live_view v;
+ memset(&v, 0, sizeof v);
+ v.prefix = "[agent]";
+ v.phase = in->phase;
+ v.silence_s = in->silence_ms / AI_LIVE_MS_PER_S;
+ v.is_process = 1;
+ v.process_name = HOST_LIVE_PROCESS;
+ wpe_ai_live_notice_text(&v, text, sizeof text);
+ WPE_FMT_SHOWN(row, "%s%s", AI_ATTN_MARK, text);
+ ai_pane(g_host_win, row, AI_ROLE_ATTENTION, 0);
+ wpe_ai_live_notice_written(&g_host_live);
+ wpe_ai_trace("host wait notice=%d silence_s=%ld", g_host_live.notices, v.silence_s);
+}
+
+/**
+ * host_live_tick - One heartbeat of a hosted turn: tell a long silence once.
+ * @data: unused.
+ *
+ * Not while a permission box is up (the engine waits for the user then, and
+ * the pane is not the user's focus), and not for a window that is gone.
+ */
+static void host_live_tick(void *data)
+{
+ wpe_ai_live_in in;
+ (void)data;
+ if (!g_host || !g_host_turn || g_host_in_prompt || !g_host_win)
+  return;
+ if (!e_window_is_open(g_host_cn, g_host_win))
+  return;
+ host_live_read_session(&in);
+ if (wpe_ai_live_step(&g_host_live, &in) & WPE_AI_LIVE_DO_NOTICE)
+  host_live_write_notice(&in);
+}
+
+/**
+ * host_live_end - A turn or the session ended: no heartbeat is left running.
+ */
+static void host_live_end(void)
+{
+ wpe_timer_del(g_host_live_timer);
+ g_host_live_timer = WPE_TIMER_NONE;
+ wpe_ai_live_reset(&g_host_live);
+}
+
+/**
+ * host_live_begin - A turn was sent: watch its silence from now on.
+ */
+static void host_live_begin(void)
+{
+ host_live_end();
+ g_host_live_timer = wpe_timer_add(HOST_LIVE_TICK_MS, 1, host_live_tick, NULL);
+ if (g_host_live_timer < 0)
+  g_host_live_timer = WPE_TIMER_NONE;
+}
+
 /**
  * host_bring_pane_to_front - Put the pane on top so its last line is read.
  * @f: the window the session was anchored to (gives the desktop).
@@ -19643,6 +19733,7 @@ static void host_bring_pane_later(ECNT *cn)
 static void e_ai_host_end(const char *why)
 {
  host_deadline_disarm();
+ host_live_end();
  g_host_interrupting = 0;
  if (g_host_fd >= 0) { wpe_fd_del(g_host_fd); g_host_fd = -1; }
  if (g_host) { wpe_host_free(g_host); g_host = NULL; }
@@ -19772,6 +19863,7 @@ static void host_turn_end_notice(FENSTER *f, const char *summary, int is_error)
 static void host_turn_finish(void)
 {
  host_deadline_disarm();
+ host_live_end();
  g_host_interrupting = 0;
  g_host_turn = 0;
 }
@@ -20386,6 +20478,7 @@ int e_ai_host(FENSTER *f)
   return 0;
  }
  g_host_turn = 1;
+ host_live_begin();
  ai_pane(f, "[agent] working... (Esc interrupts the turn)", AI_ROLE_MACHINERY, 0);
  wpe_ai_trace("host send");
  return 0;

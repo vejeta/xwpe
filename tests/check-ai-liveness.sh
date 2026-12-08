@@ -22,6 +22,8 @@
 #     silence_ms) are read outside we_ai.c from one function of we_ai_ui.c at
 #     most, and by no other file.
 #  c. The retry counter (stall_retries) is assigned in one function at most.
+#  e. The hosted engine's silence (wpe_host_last_output_ms) is read from one
+#     function of we_ai_ui.c at most, and by no file other than we_ai_host.c.
 #  d. The words of the notice ("Alt-G W", "Alt-G L", "stream stopped for",
 #     "no answer for", "process alive") are written in we_ai_live.c only.
 #
@@ -73,6 +75,15 @@ FNR == 1 { blank_incom = 0; fn = ""; hdr = ""; file = FILENAME; sub(/.*\//, "", 
       if (!(fn in seen_fn)) { seen_fn[fn] = 1; nfn++; first_fn = (nfn == 1) ? fn : first_fn }
       if (fn != first_fn)
         print file ":" FNR ": rule b: the stream phase is read from one function (" first_fn "), not also " fn
+    }
+  }
+  if (line ~ /wpe_host_last_output_ms[ \t]*\(/ && file != "we_ai_host.c") {
+    if (file != "we_ai_ui.c")
+      print file ":" FNR ": rule e: the hosted engine silence is read from we_ai_ui.c only"
+    else {
+      if (!(fn in host_fn)) { host_fn[fn] = 1; nhost++; host_first = (nhost == 1) ? fn : host_first }
+      if (fn != host_first)
+        print file ":" FNR ": rule e: the hosted engine silence is read from one function (" host_first "), not also " fn
     }
   }
   if (line ~ /(^|[^A-Za-z0-9_])stall_retries[ \t]*(\+\+|--|[-+*\/]?=[^=])/ ||
@@ -137,6 +148,10 @@ static void ai_live_tick(int op)
  int p = wpe_ai_stream_phase(op);
  int s = wpe_ai_stream_silence_ms(op, 0);
  op->stall_retries++;
+}
+static void host_live_read_session(int h)
+{
+ long t = wpe_host_last_output_ms(h);
 }
 EOF
   cat > "$clean/we_ai_live.c" <<'EOF'
@@ -203,6 +218,24 @@ static void second(int op)
  say("Alt-G L retry");
 }
 EOF
+  fixture_file "$bad/e1" we_ai_http.c <<'EOF'
+static void third(int h)
+{
+ long t = wpe_host_last_output_ms(h);
+}
+EOF
+  fixture_file "$bad/e2" we_ai_ui.c <<'EOF'
+static void first(int h)
+{
+ long t = wpe_host_last_output_ms(h);
+}
+static void second(int h)
+{
+ long t = wpe_host_last_output_ms(h);
+}
+EOF
+  selftest_expect "$bad/e1" "rule e: the hosted engine silence is read from we_ai_ui.c only" "rule e, the silence read in another file"
+  selftest_expect "$bad/e2" "rule e: the hosted engine silence is read from one function" "rule e, the silence read from two functions"
   selftest_expect "$bad/a1" "belongs to we_ai.c" "rule a, the path in another file"
   selftest_expect "$bad/a2" "in ai_ps_path only" "rule a, the path in we_ai.c outside ai_ps_path"
   selftest_expect "$bad/a3" "belongs to we_ai.c" "rule a, a split literal"
