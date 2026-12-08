@@ -115,10 +115,9 @@ def test_h_a_resize_during_the_hooks_is_taken_and_esc_still_stops_them_under_x11
     waits for something else is taken by its key reader, where nothing is being drawn (we_xterm.c), so the
     box keeps the grid it was painted for while the hooks run; the editor stays up, Esc still stops the
     hooks, and the new size is taken at once after, the panes laid out for it."""
-    from test_box_layout import _door
     folder = _repo_with_hook(xwpe, HANG)
     win = getattr(xwpe, "win", None) or xwpe.wid
-    door = _door(xwpe)
+    door = xwpe.door             # the session's own door, which is all tests/x11/test_box_layout.py's _door answers
     if hasattr(xwpe, "win"):
         # The harness's window manager keeps an application window full-screen; a window it does not
         # manage keeps the size it is given, as for a user.
@@ -159,8 +158,7 @@ def test_h_a_window_covered_during_the_hooks_is_drawn_again(xwpe, request, tmp_p
     conftest.launch_client(request.getfixturevalue("gui_owner"), tmp_path, request, ["xlogo"])
     time.sleep(1.5)
     assert conftest.changed_pixels(reference, xwpe.screenshot().crop(corner)) > 200, "the cover did not cover"
-    from test_box_layout import _door
-    door = _door(xwpe)
+    door = xwpe.door             # the session's own door, as in the resize row
     for win in door.window_ids("--class", "XLogo"):
         door.tool("windowunmap", win)
     time.sleep(1.5)

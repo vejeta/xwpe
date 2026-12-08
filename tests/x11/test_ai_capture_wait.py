@@ -35,6 +35,8 @@ _spec.loader.exec_module(terminal)
 IDENT = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 WAIT_S = 60
 GONE_S = 6
+COMMIT_FIRST_GIT = "--absolute-git-dir"   # the argument only the first git of the commit line has (`rev-parse --absolute-git-dir`, WS_COMMIT_FMT in we_ai_ws.c): the stage's own gits before it also run rev-parse
+STATE_TAIL = 1500              # the bytes of each trace a timed-out wait prints
 STOP_QUIET_S = 1.5              # how long a key that must change nothing is given to do it
 LATE_MS = 4000                  # the run's last turn comes this late, so git can be held before the review
 RUN_EDIT = terminal.RUN_EDIT
@@ -86,6 +88,12 @@ class Rig:
 
     def ai(self):
         return self.ai_path.read_text() if self.ai_path.exists() else ""
+
+    def state(self):
+        """What the editor did, for a wait that ran out: the tail of its assistant trace and of its ui trace, so
+        a timeout on a runner says whether the box was refused, lost or never asked for."""
+        ui = self.ui_path.read_text() if self.ui_path and self.ui_path.exists() else ""
+        return "assistant trace tail:\n%s\nui trace tail:\n%s" % (self.ai()[-STATE_TAIL:], ui[-STATE_TAIL:])
 
     def ui_lines(self, needle):
         text = self.ui_path.read_text() if self.ui_path.exists() else ""
@@ -157,16 +165,16 @@ def _round_held(xwpe, rig):
     last turn (LATE_MS later).  The held git is the first start after the "agent end" line."""
     _seed_repo(xwpe)
     _launch(xwpe)
-    wait_for(lambda: APPROVED in rig.ai(), "the run's command to start", WAIT_S)
+    wait_for(lambda: APPROVED in rig.ai(), "the run's command to start", WAIT_S, state_fn=rig.state)
     rig.standin.hold()
-    wait_for(lambda: rig.round_starts(), "the round's first git", WAIT_S)
+    wait_for(lambda: rig.round_starts(), "the round's first git", WAIT_S, state_fn=rig.state)
     return int(rig.round_starts()[0])
 
 
 def _release_and_settle(xwpe, rig):
     """Let git go and wait for the review's question to be asking for keys."""
     rig.standin.release()
-    wait_for(lambda: gui_owner.REVIEW_SETTLED in rig.ai(), "the review, with its question asked", WAIT_S)
+    wait_for(lambda: gui_owner.REVIEW_SETTLED in rig.ai(), "the review, with its question asked", WAIT_S, state_fn=rig.state)
 
 
 def _close_review(xwpe, rig):
@@ -181,10 +189,10 @@ def test_the_box_waits_for_its_quiet_second_and_nothing_is_held_before_it_under_
     only makes it larger, and a quiet time of 0 makes it about 0.  Once it is open the owner holds the keys."""
     rig = _rig_of(request)
     _round_held(xwpe, rig)
-    wait_for(lambda: terminal._open_after_ms(rig.ai()) is not None, "the box to open", WAIT_S)
+    wait_for(lambda: terminal._open_after_ms(rig.ai()) is not None, "the box to open", WAIT_S, state_fn=rig.state)
     after = terminal._open_after_ms(rig.ai())
     assert after >= terminal.QUIET_MS, "the box opened %d ms after the level began, before the quiet second:\n%s" % (after, rig.ai()[-600:])
-    wait_for(lambda: rig.ui_lines(ROUND_HOLD), "the box's hold", WAIT_S)
+    wait_for(lambda: rig.ui_lines(ROUND_HOLD), "the box's hold", WAIT_S, state_fn=rig.state)
     _release_and_settle(xwpe, rig)
     _close_review(xwpe, rig)
 
@@ -196,10 +204,10 @@ def test_esc_in_a_review_rounds_wait_stops_the_round_under_x11(xwpe, request):
     the box closes) and not one more git is started."""
     rig = _rig_of(request)
     held_pid = _round_held(xwpe, rig)
-    wait_for(lambda: ROUND_OPEN in rig.ai(), "the round's box", WAIT_S)
+    wait_for(lambda: ROUND_OPEN in rig.ai(), "the round's box", WAIT_S, state_fn=rig.state)
     xwpe.key("Escape", delay=0.8)
-    wait_for(lambda: gui_owner.process_gone(held_pid), "the held git to be stopped", GONE_S)
-    wait_for(lambda: ROUND_CLOSED in rig.ai(), "the box to close", GONE_S)
+    wait_for(lambda: gui_owner.process_gone(held_pid), "the held git to be stopped", GONE_S, state_fn=rig.state)
+    wait_for(lambda: ROUND_CLOSED in rig.ai(), "the box to close", GONE_S, state_fn=rig.state)
     assert len(rig.round_starts()) == 1, "git was started after Esc:\n" + rig.ai()[-600:]
     rig.standin.release()
 
@@ -213,11 +221,11 @@ def test_keys_typed_before_a_rounds_box_are_kept_and_one_typed_while_it_is_up_is
     watches a fifo), so abc is typed in it by the order of events, under any load."""
     rig = _rig_of(request)
     _round_held(xwpe, rig)
-    wait_for(lambda: terminal.QUIET_HELD in rig.ai(), "the quiet second to be held", WAIT_S)
+    wait_for(lambda: terminal.QUIET_HELD in rig.ai(), "the quiet second to be held", WAIT_S, state_fn=rig.state)
     xwpe.type("abc", delay=0.0)
     assert ROUND_OPEN not in rig.ai(), "the box opened while its quiet second was held"
     terminal.quiet_release(rig.quiet_fifo)
-    wait_for(lambda: ROUND_OPEN in rig.ai(), "the round's box", WAIT_S)
+    wait_for(lambda: ROUND_OPEN in rig.ai(), "the round's box", WAIT_S, state_fn=rig.state)
     xwpe.key("x", delay=0.6)
     _release_and_settle(xwpe, rig)
     _close_review(xwpe, rig)
@@ -231,24 +239,26 @@ def test_keys_typed_before_a_rounds_box_are_kept_and_one_typed_while_it_is_up_is
 # @scenario SC-ai-capture-wait-9-x11
 @pytest.mark.parametrize("xwpe", [_param(late=False)], indirect=True)
 def test_esc_does_not_cut_the_end_of_a_commit_under_x11(xwpe, request):
-    """The commit line is held at its commit-tree: the commit's box is open, Esc changes nothing (the box is
-    still open and the commit not ended), and once git is let go the commit is whole."""
+    """The commit line is held at its first git (`rev-parse --absolute-git-dir`, before the ten that follow it): the commit's
+    box is open, Esc changes nothing (the box is still open and the commit not ended), and once git is let go
+    the commit is whole.  The hold is armed once the message's dialog is up, so no git before the commit line
+    is held; the first git of the line is the one the box waits on."""
     rig = _rig_of(request)
     folder = _seed_repo(xwpe)
     before = _host(folder, "rev-parse", "HEAD").strip()
     _launch(xwpe)
-    wait_for(lambda: gui_owner.REVIEW_SETTLED in rig.ai(), "the review, with its question asked", WAIT_S)
-    rig.standin.hold("commit-tree")
+    wait_for(lambda: gui_owner.REVIEW_SETTLED in rig.ai(), "the review, with its question asked", WAIT_S, state_fn=rig.state)
     xwpe.key_now("c")
-    wait_for(rig.dialog_after_review_question, "the commit message's dialog", WAIT_S)
+    wait_for(rig.dialog_after_review_question, "the commit message's dialog", WAIT_S, state_fn=rig.state)
+    rig.standin.hold(COMMIT_FIRST_GIT)
     xwpe.type("msg", delay=0.0)
     xwpe.key("Return", delay=0.5)
-    wait_for(lambda: FINISH_OPEN in rig.ai(), "the commit's box", WAIT_S)
+    wait_for(lambda: FINISH_OPEN in rig.ai(), "the commit's box", WAIT_S, state_fn=rig.state)
     xwpe.key("Escape", delay=STOP_QUIET_S)
     assert FINISH_CLOSED not in rig.ai(), "Esc cut the commit's end:\n" + rig.ai()[-600:]
     assert "changeset commit end" not in rig.ai(), rig.ai()[-600:]
     rig.standin.release()
-    wait_for(lambda: "changeset commit end" in rig.ai(), "the end of the commit", WAIT_S)
+    wait_for(lambda: "changeset commit end" in rig.ai(), "the end of the commit", WAIT_S, state_fn=rig.state)
     xwpe.key("a", delay=0.8)
     assert _host(folder, "rev-parse", "HEAD").strip() != before, "the commit was not made:\n" + rig.ai()[-600:]
 
@@ -264,7 +274,7 @@ def _ck_held(xwpe, rig):
     _seed_repo(xwpe)
     rig.standin.hold()
     _launch(xwpe)
-    wait_for(lambda: rig.starts(), "the checkpoint's first git", WAIT_S)
+    wait_for(lambda: rig.starts(), "the checkpoint's first git", WAIT_S, state_fn=rig.state)
     return int(rig.starts()[0])
 
 
@@ -275,10 +285,10 @@ def test_a_checkpoint_held_past_the_quiet_second_opens_its_box_under_x11(xwpe, r
     shows are read from the screen in the terminal row; here the editor's own line says how long it waited)."""
     rig = _rig_of(request)
     _ck_held(xwpe, rig)
-    wait_for(lambda: terminal.CK_OPEN in rig.ai(), "the checkpoint's box", WAIT_S)
+    wait_for(lambda: terminal.CK_OPEN in rig.ai(), "the checkpoint's box", WAIT_S, state_fn=rig.state)
     after = terminal._open_after_ms(rig.ai(), terminal.CK)
     assert after is not None and after >= terminal.QUIET_MS, "the box opened %r ms after the level began:\n%s" % (after, rig.ai()[-600:])
-    wait_for(lambda: rig.ui_lines(gui_owner.box_hold_line(gui_owner.CHECKPOINT_BOX)), "the box's hold", WAIT_S)
+    wait_for(lambda: rig.ui_lines(gui_owner.box_hold_line(gui_owner.CHECKPOINT_BOX)), "the box's hold", WAIT_S, state_fn=rig.state)
     rig.standin.release()
 
 
@@ -289,15 +299,15 @@ def test_keys_typed_in_the_checkpoints_quiet_second_are_kept_and_one_typed_while
     order, after the box closed; a Z typed while the box was up is not."""
     rig = _rig_of(request)
     _ck_held(xwpe, rig)
-    wait_for(lambda: terminal.CK_QUIET_HELD in rig.ai(), "the quiet second to be held", WAIT_S)
+    wait_for(lambda: terminal.CK_QUIET_HELD in rig.ai(), "the quiet second to be held", WAIT_S, state_fn=rig.state)
     xwpe.type("abc", delay=0.0)
     assert terminal.CK_OPEN not in rig.ai(), "the box opened while its quiet second was held"
     terminal.quiet_release(rig.quiet_fifo)
-    wait_for(lambda: terminal.CK_OPEN in rig.ai(), "the checkpoint's box", WAIT_S)
+    wait_for(lambda: terminal.CK_OPEN in rig.ai(), "the checkpoint's box", WAIT_S, state_fn=rig.state)
     xwpe.key("z", delay=0.6)
     rig.standin.release()
-    wait_for(lambda: terminal.CK_CLOSED in rig.ai(), "the box to close", WAIT_S)
-    wait_for(lambda: terminal.REVIEW_EMPTY in rig.ai(), "the run's end and its empty review", WAIT_S)
+    wait_for(lambda: terminal.CK_CLOSED in rig.ai(), "the box to close", WAIT_S, state_fn=rig.state)
+    wait_for(lambda: terminal.REVIEW_EMPTY in rig.ai(), "the run's end and its empty review", WAIT_S, state_fn=rig.state)
     xwpe.key("alt+1", delay=0.6)                 # the review left the focus in Messages: the keys went to the file's window
     xwpe.save()
     text = xwpe.saved_text()
@@ -315,10 +325,10 @@ def test_esc_in_the_checkpoints_box_stops_it_and_the_task_is_not_started_under_x
     the editor says it was stopped and that nothing was started."""
     rig = _rig_of(request)
     held_pid = _ck_held(xwpe, rig)
-    wait_for(lambda: terminal.CK_OPEN in rig.ai(), "the checkpoint's box", WAIT_S)
+    wait_for(lambda: terminal.CK_OPEN in rig.ai(), "the checkpoint's box", WAIT_S, state_fn=rig.state)
     xwpe.key("Escape", delay=0.8)
-    wait_for(lambda: gui_owner.process_gone(held_pid), "the held git to be stopped", GONE_S)
-    wait_for(lambda: terminal.LAUNCH_STOPPED in rig.ai(), "the launch to be stopped", GONE_S)
+    wait_for(lambda: gui_owner.process_gone(held_pid), "the held git to be stopped", GONE_S, state_fn=rig.state)
+    wait_for(lambda: terminal.LAUNCH_STOPPED in rig.ai(), "the launch to be stopped", GONE_S, state_fn=rig.state)
     text = rig.ai()
     assert terminal.SENTENCE_ESC_LAUNCH in text, text[-600:]
     assert len(rig.starts()) == 1, "git was started after Esc:\n" + text[-600:]
@@ -375,13 +385,13 @@ def _look_after_held(xwpe, rig):
     number of questions git has been asked about the index)."""
     folder = _seed_sha_repo(xwpe)
     _launch(xwpe)
-    wait_for(lambda: APPROVED in rig.ai(), "the run's command to start", WAIT_S)
+    wait_for(lambda: APPROVED in rig.ai(), "the run's command to start", WAIT_S, state_fn=rig.state)
     writer = _command_reader_ready(folder / "cmd.release")
     rig.standin.hold()
     asked = rig.ai().count(INDEX_QUESTION)
     terminal._release_command(writer)
-    wait_for(lambda: rig.ai().count(INDEX_QUESTION) > asked, "the check's git", WAIT_S)
-    wait_for(lambda: terminal.LOOK_AFTER_OPEN in rig.ai(), "the box of the check after the command", WAIT_S)
+    wait_for(lambda: rig.ai().count(INDEX_QUESTION) > asked, "the check's git", WAIT_S, state_fn=rig.state)
+    wait_for(lambda: terminal.LOOK_AFTER_OPEN in rig.ai(), "the box of the check after the command", WAIT_S, state_fn=rig.state)
     return int(rig.starts()[-1]), rig.ai().count(INDEX_QUESTION)
 
 
@@ -395,8 +405,8 @@ def test_esc_in_the_box_of_the_check_after_a_command_stops_the_check_under_x11(x
     after = terminal._open_after_ms(rig.ai(), gui_owner.LOOK_AFTER_BOX.trace)
     assert after is not None and after >= terminal.QUIET_MS, "the box opened %r ms after the check began:\n%s" % (after, rig.ai()[-600:])
     xwpe.key("Escape", delay=0.8)
-    wait_for(lambda: gui_owner.process_gone(held_pid), "the held git to be stopped", GONE_S)
-    wait_for(lambda: terminal.LOOK_AFTER_CLOSED in rig.ai(), "the box to close", GONE_S)
+    wait_for(lambda: gui_owner.process_gone(held_pid), "the held git to be stopped", GONE_S, state_fn=rig.state)
+    wait_for(lambda: terminal.LOOK_AFTER_CLOSED in rig.ai(), "the box to close", GONE_S, state_fn=rig.state)
     assert rig.ai().count(INDEX_QUESTION) == asked, "the check asked git again after Esc:\n" + rig.ai()[-600:]
     rig.standin.release()
 
@@ -410,12 +420,12 @@ def test_a_menu_open_while_the_check_after_a_command_is_held_has_no_stray_paint_
     rig = _rig_of(request)
     folder = _seed_sha_repo(xwpe)
     _launch(xwpe)
-    wait_for(lambda: APPROVED in rig.ai(), "the run's command to start", WAIT_S)
+    wait_for(lambda: APPROVED in rig.ai(), "the run's command to start", WAIT_S, state_fn=rig.state)
     writer = _command_reader_ready(folder / "cmd.release")
     xwpe.key("alt+f", delay=0.6)
     rig.standin.hold()
     terminal._release_command(writer)
-    wait_for(lambda: terminal.LOOK_AFTER_OPEN in rig.ai(), "the box over the menu", WAIT_S)
+    wait_for(lambda: terminal.LOOK_AFTER_OPEN in rig.ai(), "the box over the menu", WAIT_S, state_fn=rig.state)
     rig.standin.release()
-    wait_for(lambda: terminal.LOOK_AFTER_CLOSED in rig.ai(), "the box to close", WAIT_S)
+    wait_for(lambda: terminal.LOOK_AFTER_CLOSED in rig.ai(), "the box to close", WAIT_S, state_fn=rig.state)
     assert not rig.ui_lines("paint stray"), rig.ui_lines("paint stray")

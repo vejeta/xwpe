@@ -8093,9 +8093,15 @@ struct wpe_ai_wait_box *wpe_ai_wait_box_open(const char *title, const char *body
 {
  struct wpe_ai_wait_box *b;
 
- if (!ai_wait_box_window()) return NULL;        /* no window to take colours from: the wait goes on without a box */
+ if (!ai_wait_box_window()) {                   /* no window to take colours from: the wait goes on without a box */
+  wpe_ai_trace("wait box refused why=no-window");
+  return NULL;
+ }
  b = calloc(1, sizeof *b);
- if (!b) return NULL;
+ if (!b) {
+  wpe_ai_trace("wait box refused why=no-memory");
+  return NULL;
+ }
  WPE_FMT_SHOWN(b->title, "%s", title);
  WPE_FMT_SHOWN(b->hint, "%s", hint);
  WPE_FMT_SHOWN(b->body, "%s", body);
@@ -8105,6 +8111,7 @@ struct wpe_ai_wait_box *wpe_ai_wait_box_open(const char *title, const char *body
  b->box.draw = ai_wait_box_draw;
  ai_wait_box_cursor_hidden();
  if (wpe_box_open(&b->box) != WPE_BOX_DRAWN) {
+  wpe_ai_trace("wait box refused why=not-drawn");
   fk_cursor(1);
   free(b);
   return NULL;

@@ -279,6 +279,7 @@ static void ai_wait_open(WpeAiWaitScope *owner)
  ai_wait_box_start_ms = owner->start_ms;
  ai_wait_body(body, sizeof body);
  ai_wait_box = ai_wait_box_make(w->title, body, ai_level_holding() ? AI_WAIT_KEYS_HELD : w->keys);
+ if (!ai_wait_box) wpe_ai_trace("%s wait refused after=%ld", w->trace, ai_wait_now_ms() - owner->start_ms);   /* a box that did not open says so: the next line names why */
  if (!ai_wait_box && !(owner->flags & WPE_AI_WAIT_VOICE_NOW)) {
   ai_wait_box_refused = owner;
   return;
@@ -470,7 +471,7 @@ static int ai_wait_turn(WpeAiWaitRun *r)
  else                                                       rc = wpe_fd_wait_for(ai_wait_over, slice, ai_wait_words_in_use()->what);
  r->woke_for_input = rc == WPE_WAIT_INPUT;
  if (rc == WPE_WAIT_TIMEOUT && ai_wait_now_ms() - t0 + AI_WAIT_SLICE_SLACK_MS < slice) {
-  wpe_ai_trace("%s lost", ai_wait_words_in_use()->trace);
+  wpe_ai_trace("%s lost after=%ld slice=%ld", ai_wait_words_in_use()->trace, ai_wait_now_ms() - t0, slice);   /* the wait ended on a short slice: after= is what it waited */
   return WPE_AI_WAIT_STOPPED;
  }
  return WPE_AI_WAIT_WHOLE;

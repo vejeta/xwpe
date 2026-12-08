@@ -674,14 +674,20 @@ def test_sigterm_in_the_look_after_a_command_keeps_its_record_and_the_next_edito
         s.proc.send_signal(15)
         assert s.ended_within(END_S), "the editor outlived SIGTERM while the look was held"
         standin.release()
-    assert _watch_records(tmp_path), "the record of the check was removed unread: %r" % _watch_records(tmp_path)
+    first_records = _watch_records(tmp_path)           # the ended editor's own: the second editor's command writes one of its own
+    assert first_records, "the record of the check was removed unread: %r" % first_records
     trace2 = tmp_path / "trace2.txt"
     env2 = {**env, "XWPE_AI_TRACE": str(trace2), "XWPE_UI_TRACE": str(tmp_path / "ui2.trace")}
     with WpeSession(str(ws), ORIG, env_extra=env2, cols=160, rows=40) as s:
         _launch(s)
         assert wait_until(s, lambda: "agent tool done" in _trace_text(trace2) and REPLAY_NOTE in _trace_text(trace2), 60,
                           what="the replay's note"), _trace_text(trace2)[-800:]
-    assert not _watch_records(tmp_path), "the record was kept after the check was done: %r" % _watch_records(tmp_path)
+        # The note is only the check's words; the record is taken away by the caller of the check when it
+        # is done, and the second editor's own command (still waiting on its fifo when this editor is
+        # ended) keeps a record of its own by design.  So the event is the ended editor's record being gone.
+        assert wait_until(s, lambda: not set(first_records) & set(_watch_records(tmp_path)), 30,
+                          what="the check's record to be taken away"), \
+            "the record was kept after the check was done: %r" % _watch_records(tmp_path)
 
 
 ALT_A = "\033a"               # Make: runs the folder's makefile
