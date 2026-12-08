@@ -12,20 +12,18 @@ covered in test_child_signals.py.)
 import os
 import stat
 import subprocess
-import time
 
 import pytest
 
 import gui_owner
 import procinfo
 import program_gate
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
 
 LSP_ALT_Q = "\033q"
 SCRIPT_CTRL_F9 = "\033[20;5~"
 ENTER = "\r"
 RECORD_WAIT_S = 20
-RECORD_POLL_S = 0.25
 SEED_C_SOURCE = "int main(void){return 0;}\n"
 FILES_F3 = "\033OR"
 CTRL_C = "\x03"
@@ -58,12 +56,8 @@ def _write_executable(path, text):
 
 def _record_arrives(w, path):
     """Drain the editor until `path` holds a line, or the wait ends."""
-    end = time.time() + RECORD_WAIT_S
-    while time.time() < end:
-        w._drain(RECORD_POLL_S)
-        if os.path.exists(path) and os.path.getsize(path) > 0:
-            return True
-    return False
+    return wait_until(w, lambda: os.path.exists(path) and os.path.getsize(path) > 0,
+                      RECORD_WAIT_S, what="the record in %s" % path)
 
 
 def _standin_record(tmp_path):

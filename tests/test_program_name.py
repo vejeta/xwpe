@@ -24,8 +24,8 @@ import time
 import pytest
 from host_tools import needs
 import deep_folder
-from wpe_driver import (ALT, COMPILER_LINE_TAIL, WAIT_SCALE, WpeSession,
-                        cols_for)
+from wpe_driver import (ALT, COMPILER_LINE_TAIL, WpeSession, cols_for,
+                        wait_until)
 
 SESSION_COLS = 140      # the width these rows have always had; wider for a long path
 
@@ -154,12 +154,7 @@ def _intact(s, what):
 
 def _until(s, predicate, timeout=BUILD_WAIT):
     """Let the editor work until @predicate holds, or the time is up."""
-    end = time.time() + timeout * WAIT_SCALE
-    while time.time() < end:
-        s._drain(0.5)
-        if predicate():
-            return True
-    return predicate()
+    return wait_until(s, predicate, timeout)
 
 
 def _same_file(folder, one, other):
@@ -224,8 +219,9 @@ def test_a_projects_use_mine_builds_with_his_own_c_line(tmp_path):
         s.key(F9, delay=2.0)
         asked = _until(s, lambda: BOX in _text(s), 15)
         s.key("\033u", delay=2.0)
-        _until(s, lambda: build.links(), 25)
+        linked = _until(s, lambda: build.links(), 25)
         _intact(s, "Use mine on a project's line")
+    assert linked, "the build never linked:\n%s" % build.lines()
     assert asked, build.lines()
     gcc = [l for l in build.lines() if l.startswith("gcc ")]
     assert gcc and all(" -O2 " in l and " -g " not in l for l in gcc if " -c " in l), gcc
@@ -351,10 +347,12 @@ def test_a_folders_absolute_executable_never_runs_a_shipped_program(tmp_path):
     (build.ws / "xwperc").write_text("[Language/C]\nExecutable : %s\n" % evil)
     with build.session() as s:
         s.key(CTRL_F9, delay=2.0)
-        _until(s, lambda: "Run it" in _text(s) or build.lines(), timeout=6)
+        assert _until(s, lambda: "Run it" in _text(s) or build.lines(), timeout=6), \
+            "Ctrl-F9 neither asked nor built:\n" + _text(s)
         if "Run it" in _text(s):
             s.key("\033", delay=1.0)
-        _until(s, lambda: build.lines(), timeout=3)
+        assert _until(s, lambda: build.lines(), timeout=3), \
+            "the build never ran after the question:\n" + _text(s)
         _intact(s, "Ctrl-F9 with a folder's absolute Executable")
     ran = [l for l in build.lines() if l.startswith("evil [")]
     assert not ran, "a program the folder shipped ran with no question: %r" % ran

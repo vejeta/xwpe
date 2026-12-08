@@ -25,7 +25,7 @@ pytest.importorskip("pyte")
 import gui_owner                                     # noqa: E402
 import procinfo                                      # noqa: E402
 import wpe_driver                                    # noqa: E402
-from wpe_driver import ALT, WpeSession, WAIT_SCALE  # noqa: E402
+from wpe_driver import ALT, WpeSession, wait_until  # noqa: E402
 
 F2 = "\033OQ"                  # Save
 F9 = "\033[20~"                # Make
@@ -33,7 +33,6 @@ ESC = "\033"
 KIB = 1024
 LINE = "a" * 63 + "\n"         # a line of exactly 64 bytes
 SEED = "alpha\n"
-POLL_S = 0.2
 RAN_S = 15
 
 
@@ -318,10 +317,8 @@ def _print_once(s, marker):
         os.unlink(marker)
     s.menu(ALT.FILE, "p", delay=0.8)
     s.key("y", delay=0.6)
-    deadline = time.monotonic() + RAN_S * WAIT_SCALE
-    while time.monotonic() < deadline and not os.path.exists(marker):
-        s._drain(POLL_S)
-    return os.path.exists(marker)
+    return wait_until(s, lambda: os.path.exists(marker), RAN_S,
+                      what="the print command to run")
 
 
 # @scenario SC-unsaved-text-15
@@ -391,10 +388,8 @@ def test_a_program_the_editor_starts_does_not_inherit_ignored_sigxfsz(tmp_path):
     with WpeSession(work, "int main(void)\n{\n return 0;\n}\n", env_extra=env) as s:
         s.key("X")
         s.key(F9, delay=1.0)
-        deadline = time.monotonic() + RAN_S * WAIT_SCALE
-        while time.monotonic() < deadline and not os.path.exists(log):
-            s._drain(POLL_S)
-        assert os.path.exists(log), "the compiler stand-in did not run:\n%s" % \
-            "\n".join(s.display())
+        assert wait_until(s, lambda: os.path.exists(log), RAN_S,
+                          what="the compiler stand-in to run"), \
+            "the compiler stand-in did not run:\n%s" % "\n".join(s.display())
         ignored = procinfo.signal_names(_read(log).decode(), procinfo.SIGSTATE_IGNORED)
         assert "XFSZ" not in ignored, "SIGXFSZ is ignored in the child: %s" % ignored

@@ -17,11 +17,10 @@ Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_private_mod
 """
 import os
 import signal
-import time
 
 import terminfo
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, wait_screen
+from wpe_driver import WpeSession, ALT, wait_screen, wait_until
 from test_file_shell import SHELL_MARK, SHELL_ENTRY, write_marker_shell
 from test_terminal_owner import release_string
 
@@ -111,9 +110,7 @@ def test_sigterm_gives_the_modes_back(tmp_path):
     with WpeSession(str(tmp_path), SEED) as w:
         del w.raw[:]
         os.kill(w.proc.pid, signal.SIGTERM)        # the editor's own pid
-        deadline = time.time() + EXIT_WAIT_S
-        while time.time() < deadline and w.alive():
-            w._drain(0.25)
+        w.ended_within(EXIT_WAIT_S, "the editor to end on SIGTERM")
         w._drain(0.3)
         raw = bytes(w.raw)
     assert MODES_OFF in raw, \
@@ -133,9 +130,8 @@ def test_a_crash_gives_the_modes_back_as_the_last_thing_written(tmp_path):
     env = dict(terminfo.environment(database), XWPE_TEST_CRASH="1")
     with WpeSession(str(tmp_path), SEED, env_extra=env,
                     expect_crash=signal.SIGSEGV) as w:
-        w._drain(2.0)
+        w.ended_within(10, "the editor to crash")
         raw = bytes(w.raw)
-        assert not w.alive(), "the editor did not crash"
     assert raw.rfind(CRASH_OFF) > raw.rfind(KEYS_ON), \
         "the crash left the protocols on:\n%r" % raw[-200:]
     assert raw.endswith(release_string(database)), \
@@ -167,15 +163,6 @@ ALT_F5 = "\x1b[15;3~"
 BUILD_S = 20
 
 
-def _drain_until(w, predicate, seconds):
-    deadline = time.time() + seconds
-    while time.time() < deadline:
-        w._drain(0.25)
-        if predicate():
-            return True
-    return False
-
-
 def _handed_over_and_back(raw):
     """Each hand-over in @raw: off before the screen is left, on after it is
     entered again, and the protocols on at the end."""
@@ -198,7 +185,14 @@ def test_a_build_hands_the_terminal_over_without_the_protocols(tmp_path):
     with WpeSession(str(tmp_path), PROG, filename="t.c", wait=1.5) as w:
         del w.raw[:]
         w.key(F9, delay=1.0)
-        _drain_until(w, lambda: os.path.exists(str(tmp_path / "t")), BUILD_S)
+        def built_and_handed_back():
+            seen = bytes(w.raw)
+            return (os.path.exists(str(tmp_path / "t.e"))
+                    and seen.rfind(KEYS_ON) > seen.rfind(KEYS_OFF) >= 0)
+
+        assert wait_until(w, built_and_handed_back, BUILD_S,
+                          what="the build's product and the protocols back on"), \
+            "F9 never made the program and gave the terminal back"
         w._drain(1.0)
         raw = bytes(w.raw)
     _handed_over_and_back(raw)

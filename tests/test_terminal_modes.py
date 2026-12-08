@@ -17,11 +17,10 @@ looks at the editing it should do (delete to the end of the line).
 import os
 import signal
 import termios
-import time
 
 import pytest
 
-from wpe_driver import WpeSession, WAIT_SCALE
+from wpe_driver import WpeSession, WAIT_SCALE, wait_until
 from test_debugger_integration import (C_PROG, CTRL_G, _need,
                                        _start_c_session, _wait_for)
 
@@ -68,10 +67,9 @@ def _build(w, key, product):
     """Press the build or run key and wait until the tool has run and the
     editor has taken the terminal back."""
     w.key(key, delay=0.5)
-    deadline = time.time() + BUILD_TIMEOUT_S * WAIT_SCALE
-    while time.time() < deadline and not os.path.exists(product):
-        w._drain(0.25)
-    assert os.path.exists(product), "the build never made %s" % product
+    assert wait_until(w, lambda: os.path.exists(product), BUILD_TIMEOUT_S,
+                      what="the build's product"), \
+        "the build never made %s" % product
     assert _wait_for(w, lambda: any(m in _text(w) for m in BUILD_DONE),
                      BUILD_TIMEOUT_S), \
         "the editor never showed the end of the tool:\n%s" % _text(w)
