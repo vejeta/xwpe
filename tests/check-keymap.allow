@@ -198,9 +198,10 @@ we_edit.c:e_key_edits_text:WPE_TAB 2 not yet in the table, context editing (K-d1
 
 # ---- not yet in the table: the file manager (context filemanager) ----------
 we_fl_fkt.c:e_file_window:* 19 not yet in the table, context filemanager (K-d1)
-we_mouse.c:e_data_ein_mouse:* 11 not yet in the table, context filemanager (K-d1)
+we_mouse.c:e_data_ein_mouse:* 10 not yet in the table, context filemanager (K-d1)
+we_mouse.c:e_window_key:* 1 not yet in the table, context filemanager (K-d1)
 we_mouse.c:fl_wnd_mouse:* 4 not yet in the table, context filemanager (K-d1)
-we_mouse.c:WpeMngMouseInFileManager:* 22 not yet in the table, context filemanager (K-d1)
+we_mouse.c:WpeMngMouseInFileManager:* 21 not yet in the table, context filemanager (K-d1)
 we_mouse.c:WpeMouseInFileDirList:* 1 not yet in the table, context filemanager (K-d1)
 we_fl_unix.c:e_data_list_action:AltA 1 not yet in the table, context filemanager (K-d1)
 we_fl_unix.c:e_data_list_action:AltD 1 not yet in the table, context filemanager (K-d1)

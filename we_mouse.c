@@ -160,6 +160,44 @@ int e_mshit()
  return(g[1]);
 }
 
+/**
+ * e_window_key - The key that brings window number @i of the desk to the front.
+ * @cn: the desk
+ * @i: the window's place in the desk's list
+ *
+ * What the user gets: a click on a window behind a list or the file manager
+ * raises it, as pressing the window's own number key does.
+ * Return: the Alt-digit key for windows 1 to 9, the key of the Window
+ * menu's later entries beyond.
+ */
+static int e_window_key(ECNT *cn, int i)
+{
+ if (cn->edt[i] < 10)
+  return(Alt1 - 1 + cn->edt[i]);
+ return(1014 + cn->edt[i]);
+}
+
+/**
+ * e_key_after_release - Hand back the key a click asks for once the button is up.
+ * @what: what the click is, for the hold's name in the trace
+ * @key: the key the click asks for
+ * @cut: what to hand back when the hold was cut short
+ *
+ * What the user gets: a click on the menu bar row, or on another window
+ * behind a list, acts when the button is let go like every other click, and
+ * while it is down the editor serves its loop (a request to end it, a build
+ * that ended) instead of answering the same click again and again.  A hold
+ * that a new size, another window on top or a lost display ended is not the
+ * user's click: nothing is acted on.
+ * Return: @key after a release, @cut otherwise.
+ */
+static int e_key_after_release(const char *what, int key, int cut)
+{
+ if (!e_hold_until_release(what))
+  return(cut);
+ return(key);
+}
+
 /*     mouse main menu control */
 int e_m1_mouse()
 {
@@ -186,7 +224,8 @@ int e_m2_mouse(int xa, int ya, int xe, int ye, OPTK *fopt)
  int c;
 
  if (e_mouse.y == MAXSLNS) c = e_m3_mouse();
- else if (e_mouse.y == 0) return(e_m1_mouse());
+ else if (e_mouse.y == 0)
+  return(e_key_after_release("a click on the menu bar", e_m1_mouse(), 0));
  else if (e_mouse.x <= xa || e_mouse.x >= xe || e_mouse.y <= ya ||
    e_mouse.y >= ye)
   c = WPE_ESC;
@@ -292,7 +331,7 @@ int WpeMngMouseInFileManager(FENSTER * f)
   int             i, c = 0, by = 4;
 
   if(e_mouse.y == 0)
-    return(AltBl);
+    return(e_key_after_release("a click on the menu bar", AltBl, 0));
   else if(e_mouse.y == MAXSLNS - 1)
     return(e_m3_mouse());
   else if(e_mouse.x < f->a.x || e_mouse.x > f->e.x
@@ -303,9 +342,8 @@ int WpeMngMouseInFileManager(FENSTER * f)
       if(e_mouse.x >= cn->f[i]->a.x && e_mouse.x <= cn->f[i]->e.x
          && e_mouse.y >= cn->f[i]->a.y && e_mouse.y <= cn->f[i]->e.y)
       {
-        if (!e_hold_until_release("a click on another window"))
-          return(0);
-        return(cn->edt[i] < 10 ? Alt1 - 1 + cn->edt[i] : 1014 + cn->edt[i]);
+        return(e_key_after_release("a click on another window",
+                                   e_window_key(cn, i), 0));
       }
     }
   }
@@ -1531,14 +1569,16 @@ int e_data_ein_mouse(f)
    int past_results = (kind >= WPE_LISTKIND_PROJECT_FILES);
    ECNT *cn = f->ed;
    int i, c = 0;
-   if(e_mouse.y == 0) return(AltBl);
+   if(e_mouse.y == 0)
+      return(e_key_after_release("a click on the menu bar", AltBl, 0));
    else if(e_mouse.y == MAXSLNS-1) return(e_m3_mouse());
    else if(e_mouse.x < f->a.x || e_mouse.x > f->e.x
 	   || e_mouse.y < f->a.y || e_mouse.y > f->e.y)
    {  for(i = cn->mxedt; i > 0; i--)
       {  if(e_mouse.x >= cn->f[i]->a.x && e_mouse.x <= cn->f[i]->e.x
 	  && e_mouse.y >= cn->f[i]->a.y && e_mouse.y <= cn->f[i]->e.y)
-	 return(cn->edt[i] < 10 ? Alt1-1+cn->edt[i] : 1014+cn->edt[i]);
+	 return(e_key_after_release("a click on another window",
+				    e_window_key(cn, i), 0));
       }
    }
    else if(e_mouse.x == f->a.x+3 && e_mouse.y == f->a.y) c = WPE_ESC;
@@ -1731,7 +1771,10 @@ int e_opt_mouse(W_OPTSTR *o, int c)
  int buttons = e_mouse_report_buttons(c);
 
  if (!e_opt_pointer_inside(o))
+ {
+  e_mouse_wait_release();
   return(-1);
+ }
  if (!(buttons & MOUSE_BTN_LEFT))
  {
   e_mouse_wait_release();

@@ -2004,39 +2004,6 @@ void e_x_register_live_resize(void)
 }
 
 /**
- * e_x_poll_buttons - Ask the server which buttons the pointer holds now.
- *
- * What the user gets: a click reaches the editor only while a button is
- * really held, and the editor's idea of the pointer's cell follows it.  A
- * server that is gone sends no release, so with a button reported held every
- * key read would answer a click and the editor would spin without ever
- * reaching the wait that ends it; a query that fails holds no button either.
- * Return: the editor's button bits (1 left, 2 middle, 4 right), 0 for none.
- */
-static int e_x_poll_buttons(void)
-{
- Window tmp_win, tmp_root;
- int root_x, root_y, x, y;
- unsigned int key_b = 0;
- int c;
-
- if (!e_x_conn_usable("the pointer state"))
-  return 0;
- if (!XQueryPointer(WpeXInfo.display, WpeXInfo.window, &tmp_root, &tmp_win,
-        &root_x, &root_y, &x, &y, &key_b))
-  return 0;
- if (!(key_b & (Button1Mask | Button2Mask | Button3Mask)))
-  return 0;
- e_mouse.x = x / WpeXInfo.font_width;
- e_mouse.y = y / WpeXInfo.font_height;
- c = 0;
- if (key_b & Button1Mask) c |= 1;
- if (key_b & Button2Mask) c |= 4;
- if (key_b & Button3Mask) c |= 2;
- return c;
-}
-
-/**
  * e_x_answer_selection_request - Give another application the text we copied.
  * @req: the SelectionRequest event.
  *
@@ -2180,9 +2147,11 @@ int e_x_getch()
  if (c > 0)
   return c;
 
- c = e_x_poll_buttons();
- if (c)
-  return(-c);
+ /* A click is reported once, from its own ButtonPress below (the same
+    edge Wayland and the terminal report), never from the level of the
+    buttons: a reader entered again while the button is still down waits in
+    the fd loop, where the end request and every stream are served, instead
+    of answering the same click without end. */
 
  keyboard_watched = (e_fd_watch(ConnectionNumber(WpeXInfo.display), POLLIN, NULL, NULL,
                                  "the keyboard") == 0);

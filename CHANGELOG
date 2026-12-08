@@ -138,6 +138,18 @@ Bugs fixed in 1.6.x:
   the window manager waits for the release.  A debugger answer, a kept debugger
   key or an assistant reply that arrives during such a hold is drawn once the
   button is up instead of over it.
+* On X11 a press on the desk outside a dialog, on a dialog's lower border,
+  or on the menu bar row of the file manager made the editor use a whole core
+  for as long as the button was down, and it did not end on SIGTERM
+  meanwhile: the key reader answered the same click again at every turn.  A
+  press is now reported once, when it happens, and those clicks wait for the
+  release like every other.  For now, until the next change to the menus, a
+  click on a title of the menu bar under an open dropdown switches menus
+  when the button comes up, not at the press (also on the terminal); that
+  change brings the switch back to the press, following the pointer as
+  Turbo Vision's menus do.  A middle or right button pressed on X11 while the
+  editor was busy now reports as a middle paste or a right copy, as
+  documented; the old reading of the buttons swapped them.
 * On a terminal, Esc typed while a mouse button was held made the editor use
   a whole core for ever: the release, a click and SIGTERM no longer ended it.
   Esc now ends the hold like any other key and the editor stays idle.
