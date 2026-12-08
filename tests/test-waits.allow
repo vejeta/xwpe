@@ -38,6 +38,15 @@
 #       goes on as if the event had happened and passes while the editor never
 #       did the thing.  The row asserts the value.  The WU counts are the last
 #       block.
+#   WL  a loop of the row's own that waits: its test or an exit reads a clock,
+#       or it leaves on a state and lets time pass (a read, a select, a sleep,
+#       a call with a timeout, a driver call whose default drains).  The owner
+#       runs the loop; the row states the event and its seconds.  An act loop
+#       (a key on every path of a turn) is not counted.  The two files kept in
+#       WL_KEEPS are checked, not counted: oracle.py is listed for the two
+#       loops whose end does not yet come through gui_owner.scaled.  The WL
+#       counts are the block after WU's, and go to 0 with the passes of
+#       DESIGN-wait-owner-deadlines.
 # A count may only fall; a count above the measurement fails as stale.  The
 # check prints the current list with --list.
 tests/edit_model/oracle.py WS=11
@@ -446,3 +455,129 @@ tests/wpe_driver.py WU=1
 tests/x11/test_debugger_ends.py WU=1
 tests/x11/test_display_lost.py WU=1
 tests/x11/test_font_query.py WU=1
+# Rule WL, measured on the tree: 174 loops in 125 files.
+tests/edit_model/oracle.py WL=2
+tests/frames_compare.py WL=1
+tests/live_ai.py WL=1
+tests/test_ai_agent_answer.py WL=1
+tests/test_ai_agent_gaps.py WL=2
+tests/test_ai_agent_preview.py WL=1
+tests/test_ai_agent_run_contracts.py WL=1
+tests/test_ai_agent_run_visibility.py WL=1
+tests/test_ai_agent_screen_oracle.py WL=7
+tests/test_ai_agent_tool_contracts.py WL=1
+tests/test_ai_agent_tool_safety.py WL=1
+tests/test_ai_agent_write.py WL=2
+tests/test_ai_apply_patch.py WL=1
+tests/test_ai_changeset.py WL=1
+tests/test_ai_chat_investigate_live.py WL=1
+tests/test_ai_chat_turn_contracts.py WL=1
+tests/test_ai_claude_workspace_header.py WL=1
+tests/test_ai_claudecli_live.py WL=2
+tests/test_ai_claudecli_stale_model.py WL=1
+tests/test_ai_claudecli_web.py WL=1
+tests/test_ai_complete.py WL=2
+tests/test_ai_contain_credentials.py WL=3
+tests/test_ai_contain_d185_box_fixes.py WL=1
+tests/test_ai_contain_d185_hooks_trust.py WL=1
+tests/test_ai_diagnostics.py WL=1
+tests/test_ai_diff_overlay.py WL=2
+tests/test_ai_edit_blocked_contracts.py WL=1
+tests/test_ai_edit_contracts.py WL=3
+tests/test_ai_edit_entry_contracts.py WL=1
+tests/test_ai_edit_error_guard.py WL=1
+tests/test_ai_edit_reply_cleaning.py WL=1
+tests/test_ai_edit_reply_guard.py WL=1
+tests/test_ai_fix_build.py WL=1
+tests/test_ai_fix_build_quoting.py WL=1
+tests/test_ai_host.py WL=3
+tests/test_ai_host_text.py WL=1
+tests/test_ai_overlay_repaint.py WL=1
+tests/test_ai_pane_wrap_agent.py WL=1
+tests/test_ai_plan.py WL=1
+tests/test_ai_plan_checklist.py WL=1
+tests/test_ai_queue.py WL=2
+tests/test_ai_read_scope.py WL=4
+tests/test_ai_runtime.py WL=4
+tests/test_ai_tls.py WL=1
+tests/test_ai_tool_children.py WL=1
+tests/test_ai_tool_tty.py WL=1
+tests/test_ai_web_fetch.py WL=1
+tests/test_ai_web_search.py WL=1
+tests/test_autosave_copy.py WL=2
+tests/test_block.py WL=1
+tests/test_block_asan.py WL=1
+tests/test_buffer_owner.py WL=3
+tests/test_child_signals.py WL=2
+tests/test_compile.py WL=1
+tests/test_compile_and_messages.py WL=1
+tests/test_crash_file.py WL=1
+tests/test_debugger_integration.py WL=3
+tests/test_debugger_watchdog.py WL=5
+tests/test_empty_desktop.py WL=1
+tests/test_error_patterns.py WL=1
+tests/test_esc_key.py WL=1
+tests/test_file_manager_layout.py WL=1
+tests/test_gui_owner.py WL=4
+tests/test_help_info.py WL=1
+tests/test_input_eof.py WL=2
+tests/test_keymap_terminal.py WL=1
+tests/test_legacy_debuggers.py WL=1
+tests/test_list_entry.py WL=1
+tests/test_lsp_menu.py WL=1
+tests/test_macos_smoke.py WL=4
+tests/test_maxcol_paste.py WL=1
+tests/test_menu_run.py WL=1
+tests/test_modern_keys.py WL=1
+tests/test_mouse_tracking.py WL=1
+tests/test_other_child_signals.py WL=1
+tests/test_position_writers.py WL=1
+tests/test_private_modes.py WL=2
+tests/test_program_name.py WL=1
+tests/test_project_persist.py WL=1
+tests/test_project_windows.py WL=1
+tests/test_readonly_marker.py WL=1
+tests/test_run_ends.py WL=1
+tests/test_scala_dap.py WL=1
+tests/test_screen_owner_boxes.py WL=1
+tests/test_short_commands.py WL=1
+tests/test_signal_save.py WL=4
+tests/test_startplan_run.py WL=1
+tests/test_terminal_modes.py WL=1
+tests/test_terminal_owner.py WL=2
+tests/test_user_screen.py WL=1
+tests/test_utf8_border.py WL=1
+tests/test_window_close_button.py WL=1
+tests/test_window_menu.py WL=1
+tests/test_window_views.py WL=1
+tests/test_write_owner.py WL=2
+tests/wayland/conftest.py WL=2
+tests/wayland/test_debug_focus_trace.py WL=1
+tests/wayland/test_display_lost.py WL=1
+tests/x11/test_ai_options.py WL=1
+tests/x11/test_breakpoint_hollow.py WL=1
+tests/x11/test_child_exec.py WL=1
+tests/x11/test_close_save_fails.py WL=1
+tests/x11/test_dap_answer_wait.py WL=1
+tests/x11/test_debug_answer_wait.py WL=1
+tests/x11/test_debug_no_ctty.py WL=1
+tests/x11/test_debug_prefix_after_end.py WL=1
+tests/x11/test_debugger_chain_outcome.py WL=1
+tests/x11/test_debugger_command_length.py WL=1
+tests/x11/test_display_lost.py WL=1
+tests/x11/test_keymap.py WL=1
+tests/x11/test_legacy_debuggers.py WL=1
+tests/x11/test_lsp_positions.py WL=1
+tests/x11/test_menu_debug.py WL=1
+tests/x11/test_menu_run.py WL=1
+tests/x11/test_program_name.py WL=1
+tests/x11/test_run_typing.py WL=1
+tests/x11/test_screen_owner.py WL=1
+tests/x11/test_screen_owner_callbacks.py WL=1
+tests/x11/test_short_command_cancel.py WL=1
+tests/x11/test_startcmd.py WL=1
+tests/x11/test_startplan_debug.py WL=1
+tests/x11/test_startplan_run.py WL=1
+tests/x11/test_terminal_owner.py WL=1
+tests/x11/test_user_screen.py WL=1
+tests/x11/test_window_kind.py WL=1
