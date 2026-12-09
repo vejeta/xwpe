@@ -2324,7 +2324,7 @@ static void wl_pump_once(int block)
  wl_conn_dispatch(block);
 
  /* Deliberately does NOT apply a pending resize here.  wl_pump_once is also
-    reached from fk_w_mouse and fk_w_drag_next, which the editor calls from
+    reached from fk_w_mouse and fk_w_hold_wait, which the editor calls from
     inside a repaint; running the relayout from here would re-enter it.  The
     resize is applied only at the top of the e_w_getch loop -- a single,
     top-level point, like X11 handling ConfigureNotify in its event loop. */
@@ -2436,23 +2436,6 @@ static EHoldWake fk_w_hold_wait(int bound_ms)
  if (g_ptr_events != before)
   return E_HOLD_WAKE_POINTER;
  return E_HOLD_WAKE_NOTHING;
-}
-
-/* Wayland scrollbar-drag event step, mirroring fk_x_drag_next's contract:
-   block for the next pointer event, then return 0 once the left button is
-   released (drag done), or 1 with the current pointer position (pixels). */
-static int fk_w_drag_next(int *px, int *py)
-{
- if (!WpeWl.display)
-  return 0;
- wl_pump_once(1);            /* block in the shared poll until a wl event arrives */
- if (WpeWl.lost)             /* the compositor is gone: the drag is over */
-  return 0;
- if (!(g_ptr_btn & 1))       /* left button no longer held -> drag finished */
-  return 0;
- *px = g_ptr_px;
- *py = g_ptr_py;
- return 1;
 }
 
 static void e_w_display_end(void) { wl_teardown(); }
@@ -2678,7 +2661,6 @@ int WpeWaylandInit(int *argc, char **argv)
  fk_u_putchar      = fk_x_putchar;
  fk_mouse          = fk_w_mouse;
  fk_u_grab_pointer = fk_w_grab_pointer;
- fk_u_drag_next    = fk_w_drag_next;
  fk_u_hold_wait    = fk_w_hold_wait;
  e_u_key_take      = e_w_key_take;
  e_u_take_resize   = e_w_take_noted_resize;

@@ -153,9 +153,9 @@ terminal sends it, so it is no longer typed into the program byte by byte.
 @cindex drag, keys typed during
 Under X11 the original threw away every key typed while the thumb of a
 scrollbar was held down, without a word.  They are now kept, as they
-always were on Wayland: the drag does not end on them, and the editor
-reads them in the order they were typed as soon as the button is let go.
-The reason is that a key the user typed should not vanish.
+always were on Wayland: the first key typed ends the drag where it stands,
+like any other held button, and the editor reads the keys in the order they
+were typed.  The reason is that a key the user typed should not vanish.
 
 @item While a mouse button is held down
 @cindex mouse button held down
@@ -190,7 +190,7 @@ stop at the release or a new size.
 Under X a press is reported
 once when it happens, where xwpe used to answer the same press at every turn
 while the button was down.  Dragging a window by its title or a corner, a
-dialog by its title, the thumb of a list's scrollbar, a text selection and a
+dialog by its title, the thumb of a list's or a window's scrollbar, a text selection and a
 file name in a list sleep the same way, and a key typed or a new size of
 the screen ends the drag where it stands.  The reason is that a button held down is no
 reason to ignore the rest of the world.

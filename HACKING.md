@@ -1105,7 +1105,7 @@ editor then ends as it does on SIGHUP, so the user keeps the work.
   report no button once the connection is gone, and check the result of
   `XQueryPointer`, so a failed query cannot leave stale data; `fk_w_mouse`
   does the same on Wayland once `WpeWl.lost`. That is the fix of the spin at
-  full speed; `fk_w_drag_next` returning 0 when lost is only defence for the
+  full speed; the hold's wait reporting the loss is only defence for the
   drag. Without the exit handler the handler must not return, so it runs the
   end itself (`e_display_lost_exit`, which also runs an end a signal asked for
   and ends the children of an end already running): the one platform-forced

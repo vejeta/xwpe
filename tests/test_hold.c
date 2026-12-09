@@ -17,6 +17,8 @@
 #include "../we_fdloop.h"
 
 struct mouse e_mouse;
+#include "../we_render.h"
+WpeRenderBackend WpeRender;
 ECNT *WpeEditor = NULL;
 int (*fk_mouse)(int g[]);
 int (*fk_u_grab_pointer)(int on);

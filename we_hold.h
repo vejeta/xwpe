@@ -75,9 +75,19 @@ typedef struct
  EHoldWhy why;
  long tick_due_ms;                 /* monotonic; the next E_HOLD_STEP_TICK */
  int turns;                        /* turns taken so far */
+ int (*retrack)(void *ctx);        /* a hold that goes on after a new size: NULL
+                                      for one that ends on it */
+ void *retrack_ctx;
+ int retrack_ok;                   /* what retrack said at the last new size */
 } EHold;
 
+/* What a hold that goes on after a new size does with it: take the geometry
+   the desk has now.  Non-zero when the hold can go on, 0 when it cannot (the
+   thumb's track is gone) and ends. */
+typedef int (*EHoldRetrack)(void *ctx);
+
 void e_hold_begin(EHold *h, const char *what);
+void e_hold_begin_retracking(EHold *h, const char *what, EHoldRetrack retrack, void *ctx);
 int  e_hold_next(EHold *h, EHoldPace pace);      /* the mask; 0: over */
 int  e_hold_step_is_tick(const EHold *h);
 int  e_hold_ended_by_release(const EHold *h);
@@ -91,6 +101,16 @@ typedef void (*EHoldStep)(void *ctx, int x, int y);
    (a window moved or resized, a dialog moved, a scrollbar thumb, a text
    selection, a file name carried): one step per turn, then the hold's end. */
 EHoldWhy e_hold_follow(const char *what, EHoldPace pace, EHoldStep step, void *ctx);
+
+/* The same for a drag that keeps geometry of its own (a scrollbar thumb's
+   track): a new size does not end it, @retrack takes the new geometry and the
+   drag goes on, unless @retrack says it cannot. */
+EHoldWhy e_hold_follow_retracking(const char *what, EHoldPace pace, EHoldStep step,
+                                  EHoldRetrack retrack, void *ctx);
+
+/* The pointer in pixels, as the last level read of the hold gave it (to about
+   a pixel; a terminal's cell size is one). */
+void e_hold_pointer_pixels(int *px, int *py);
 int  e_hold_why_is_desk_change(EHoldWhy why);    /* the desk is not as the hold left it */
 
 /* The backend's wait while a button is held: sleeps in the editor's loop for
