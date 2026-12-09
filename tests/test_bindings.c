@@ -15,6 +15,7 @@
  */
 #include <stdio.h>
 #include "linebuf.h"
+#include <stdlib.h>
 #include <string.h>
 
 #include "../edit.h"
@@ -881,6 +882,15 @@ static void test_modern_table(void)
 		fail("unbound Ctrl-Space gives no key", 0, "kept", "0");
 	if (wpe_binding_fold(WPE_CTRL_SPACE, WPE_STYLE_MODERN, WPE_CTX_EDIT) != WPE_CTRL_SPACE)
 		fail("Modern Ctrl-Space in the editor stays", 0, "folded", "kept");
+	/* a window whose text cannot change reads Alt-Up and Alt-Down as the page keys; a key with no older meaning stays */
+	if (wpe_binding_fold_in(WPE_ALT_DOWN, WPE_STYLE_MODERN, WPE_CTX_EDIT, 1) != BDO ||
+	    wpe_binding_fold_in(WPE_ALT_UP, WPE_STYLE_MODERN, WPE_CTX_EDIT, 1) != BUP)
+		fail("Alt-Up and Alt-Down page a fixed window", 0, "kept", "PgUp, PgDn");
+	if (wpe_binding_fold_in(WPE_ALT_DOWN, WPE_STYLE_MODERN, WPE_CTX_EDIT, 0) != WPE_ALT_DOWN ||
+	    wpe_binding_fold(WPE_ALT_DOWN, WPE_STYLE_MODERN, WPE_CTX_EDIT) != WPE_ALT_DOWN)
+		fail("Alt-Down moves a line in an editable window", 0, "folded", "kept");
+	if (wpe_binding_fold_in(WPE_CTRL_SLASH, WPE_STYLE_MODERN, WPE_CTX_EDIT, 1) != WPE_CTRL_SLASH)
+		fail("Ctrl-/ stays bound in a fixed window", 0, "folded", "kept");
 	/* a list window keeps what the window and program contexts bind and folds what only text binds */
 	if (wpe_binding_fold(WPE_CTRL_SPACE, WPE_STYLE_MODERN, WPE_CTX_LIST) != WPE_CTRL_SPACE ||
 	    wpe_binding_fold(WPE_CTRL_TAB, WPE_STYLE_MODERN, WPE_CTX_LIST) != WPE_CTRL_TAB ||
@@ -1197,6 +1207,146 @@ static void test_bars(void)
 	}
 }
 
+/* The bars are laid out for the grid in use, which starts at 80 columns. */
+/* The names a language server's bar entry takes: the labels of the editor's
+   own server table (e_lsp_servers in we_debug.c), read from the source so a
+   server added later is covered without a list kept here.  A name longer
+   than any label is added to prove the row still fits for one. */
+#define SERVER_NAMES_MAX 32
+#define SERVER_NAME_LEN 40
+#define SERVER_TABLE_FILE "we_debug.c"
+#define SERVER_TABLE_START "e_lsp_servers[] = {"
+#define SERVER_ROW_START " { \""
+#define SERVER_TABLE_END "};"
+#define SERVER_LONG_NAME "rust-analyzer-with-a-very-long-name"
+
+static char server_names[SERVER_NAMES_MAX][SERVER_NAME_LEN];
+static int server_count;
+
+/** Take the second quoted string of one row of the table: the label. */
+static void take_server_label(const char *row)
+{
+	const char *p = strchr(row, '"');
+	const char *end;
+	size_t len;
+
+	if (!p || !(p = strchr(p + 1, '"')) || !(p = strchr(p + 1, '"')))
+		return;
+	end = strchr(p + 1, '"');
+	if (!end || server_count >= SERVER_NAMES_MAX)
+		return;
+	len = (size_t)(end - p - 1);
+	if (len >= SERVER_NAME_LEN)
+		len = SERVER_NAME_LEN - 1;
+	memcpy(server_names[server_count], p + 1, len);
+	server_names[server_count][len] = '\0';
+	server_count++;
+}
+
+/** Read the labels of e_lsp_servers from the editor's source. */
+static void read_server_labels(void)
+{
+	const char *dir = getenv("srcdir");
+	char path[512], row[1024];
+	FILE *fp;
+	int in_table = 0;
+
+	snprintf(path, sizeof path, "%s/" SERVER_TABLE_FILE, dir && dir[0] ? dir : ".");
+	fp = fopen(path, "r");
+	if (!fp) {
+		printf("FAIL: cannot read %s for the server labels\n", path);
+		fails++;
+		return;
+	}
+	while (fgets(row, sizeof row, fp)) {
+		if (!in_table) {
+			in_table = strstr(row, SERVER_TABLE_START) != NULL;
+			continue;
+		}
+		if (!strncmp(row, SERVER_TABLE_END, strlen(SERVER_TABLE_END)))
+			break;
+		if (!strncmp(row, SERVER_ROW_START, strlen(SERVER_ROW_START)))
+			take_server_label(row);
+	}
+	fclose(fp);
+	if (server_count == 0) {
+		printf("FAIL: no server label found in the table of %s\n", path);
+		fails++;
+	}
+	if (server_count < SERVER_NAMES_MAX) {
+		snprintf(server_names[server_count], SERVER_NAME_LEN, "%s", SERVER_LONG_NAME);
+		server_count++;
+	}
+}
+
+/** Does every entry of the bar end before the next begins, and the last one
+    end whole at 80 columns?  The entries are drawn one column in, so the last
+    ends at or before the second column from the right edge. */
+static void check_bar_fits(const char *name, WOPT *bar, int style, const char *what)
+{
+	int i, n = e_bar_length(bar);
+
+	for (i = 0; i < n; i++) {
+		int end = bar[i].x + (int)strlen(bar[i].t);
+
+		if (i + 1 < n && end > bar[i + 1].x) {
+			printf("FAIL: bar %s style %d %s: \"%s\" ends at %d past the next entry at %d\n",
+			       name, style, what, bar[i].t, end, bar[i + 1].x);
+			fails++;
+		}
+		if (i + 1 == n && end > WPE_GRID_START_COLS - 2) {
+			printf("FAIL: bar %s style %d %s: \"%s\" ends at %d, cut at 80 columns\n",
+			       name, style, what, bar[i].t, end);
+			fails++;
+		}
+	}
+}
+
+/** Every bar in every style fits 80 columns whole, and so do the two bars that
+    carry the language server's name, for each name a server gives them. */
+static void test_bars_fit(void)
+{
+	size_t b;
+	int s, style;
+
+	read_server_labels();
+	for (style = 0; style < WPE_STYLE_COUNT; style++) {
+		e_bars_use_style(style);
+		for (b = 0; b < sizeof(bars) / sizeof(bars[0]); b++)
+			check_bar_fits(bars[b].name, bars[b].bar, style, "as filled");
+		for (s = 0; s < server_count; s++) {
+			e_bars_name_server(server_names[s]);
+			check_bar_fits("eblst_lsp", eblst_lsp_bar, style, server_names[s]);
+#if WPE_BUILT_AI
+			check_bar_fits("eblst_lspai", eblst_lspai_bar, style, server_names[s]);
+#endif
+		}
+	}
+}
+
+/** A name of exactly the fewest letters kept is shown whole, never marked as
+    cut: nothing of it was cut, even where the row has no room left for it. */
+static void test_short_name_has_no_cut_mark(void)
+{
+	static const char name[] = "abcd";
+	static const char crowd[] = "a first entry far too long for any row to leave room below it";
+	int style;
+
+	for (style = 0; style < WPE_STYLE_COUNT; style++) {
+		const char *shown;
+
+		e_bars_use_style(style);
+		eblst_lsp_bar[0].t = (char *)crowd;	/* leaves no room for the name */
+		e_bars_name_server(name);
+		shown = eblst_lsp_bar[5].t;
+		if (!strstr(shown, name) || strchr(shown, '~')) {
+			printf("FAIL: style %d shows the 4-letter name as \"%s\"\n", style, shown);
+			fails++;
+		}
+		e_bars_use_style(style);	/* put the bar's own entries back */
+	}
+}
+
 /* ------------------------------------------------------------------ */
 /* the rules of the table                                              */
 
@@ -1335,6 +1485,8 @@ int main(void)
 	test_modern_table();
 	test_delivery();
 	test_bars();
+	test_bars_fit();
+	test_short_name_has_no_cut_mark();
 	test_table_rules();
 	if (fails) {
 		printf("test_bindings: %d failures\n", fails);

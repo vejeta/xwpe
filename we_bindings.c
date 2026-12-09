@@ -35,6 +35,7 @@
 /* Ctrl-Shift-letter, a key of its own only under a keyboard protocol. */
 #define CS(ch) (WPE_CS_FIRST + ((ch) - 'A'))
 #define EXT WPE_ROW_EXTENDS
+#define YIELDS WPE_ROW_YIELDS
 /* The code of a cursor key with Shift held: the plain code plus 512, as
    we_keymap.h's WPE_KEY_SHIFT_OFFSET says. */
 #define SHIFTED(code) ((code) + 512)
@@ -205,8 +206,8 @@ static const WpeBinding wpe_bindings[] = {
     the palette, where each is a command by name. */
  KEY(COMMENT_TOGGLE, WPE_CTRL_SLASH, MO, WPE_CTX_EDIT, 0, "Ctrl-/"),
  KEY(COMMENT_TOGGLE, WPE_CTRL_UNDERSCORE, MO, WPE_CTX_EDIT, 0, "Ctrl-_"),
- KEY(MOVE_LINE_UP, WPE_ALT_UP, MO, WPE_CTX_EDIT, 0, "Alt-Up"),
- KEY(MOVE_LINE_DOWN, WPE_ALT_DOWN, MO, WPE_CTX_EDIT, 0, "Alt-Down"),
+ KEY(MOVE_LINE_UP, WPE_ALT_UP, MO, WPE_CTX_EDIT, YIELDS, "Alt-Up"),
+ KEY(MOVE_LINE_DOWN, WPE_ALT_DOWN, MO, WPE_CTX_EDIT, YIELDS, "Alt-Down"),
  KEYF(DUPLICATE_LINE_UP, WPE_CSA_UP, MO, WPE_CTX_EDIT, 0, "Ctrl-Shift-Alt-Up",
       "Ctrl-P, then >duplicate line up"),
  KEYF(DUPLICATE_LINE, WPE_CSA_DOWN, MO, WPE_CTX_EDIT, 0, "Ctrl-Shift-Alt-Down",
@@ -417,6 +418,7 @@ static const WpeBinding wpe_bindings[] = {
 #undef NOS
 #undef INS
 #undef EXT
+#undef YIELDS
 #undef SHIFTED
 #undef MOVE
 #undef KEY
@@ -511,24 +513,38 @@ int wpe_binding_style(int edopt)
 }
 
 static void (*wpe_trace_hook)(int code, int style, int context, int action);
-static int wpe_trace_paused;   /* the fold asks; asking is not dispatching */
 
 void wpe_binding_set_trace(void (*hook)(int code, int style, int context, int action))
 {
  wpe_trace_hook = hook;
 }
 
-WpeAction wpe_binding_action(int code, int style, int context)
+/** Is the row one a window with fixed text must not bind? */
+static int wpe_row_yields(const WpeBinding *row, int text_fixed)
+{
+ return(text_fixed && (row->flags & WPE_ROW_YIELDS));
+}
+
+/** The action the first row binding @code does, leaving out the rows a
+    window with fixed text does not bind; the trace is not told. */
+static WpeAction wpe_action_in(int code, int style, int context, int text_fixed)
 {
  size_t i;
 
  for (i = 0; i < WPE_BINDING_COUNT; i++)
-  if (wpe_row_matches(&wpe_bindings[i], code, style, context)) {
-   if (wpe_trace_hook && !wpe_trace_paused)
-    wpe_trace_hook(code, style, context, wpe_bindings[i].action);
+  if (wpe_row_matches(&wpe_bindings[i], code, style, context) &&
+      !wpe_row_yields(&wpe_bindings[i], text_fixed))
    return((WpeAction)wpe_bindings[i].action);
-  }
  return(WPE_ACT_NONE);
+}
+
+WpeAction wpe_binding_action(int code, int style, int context)
+{
+ WpeAction action = wpe_action_in(code, style, context, 0);
+
+ if (action != WPE_ACT_NONE && wpe_trace_hook)
+  wpe_trace_hook(code, style, context, action);
+ return(action);
 }
 
 int wpe_binding_extends_selection(int code, int style)
@@ -595,27 +611,26 @@ static int wpe_legacy_key(int code)
 }
 
 /** Does any of the @n contexts in @contexts bind @code? */
-static int wpe_bound_in_any(int code, int style, const int *contexts, size_t n)
+static int wpe_bound_in_any(int code, int style, const int *contexts, size_t n,
+                            int text_fixed)
 {
  size_t i;
  int bound = 0;
 
- wpe_trace_paused++;
  for (i = 0; i < n && !bound; i++)
-  bound = wpe_binding_action(code, style, contexts[i]) != WPE_ACT_NONE;
- wpe_trace_paused--;
+  bound = wpe_action_in(code, style, contexts[i], text_fixed) != WPE_ACT_NONE;
  return(bound);
 }
 
 /** Does any of the contexts an editor window reads bind @code? */
-static int wpe_bound_in_editor(int code, int style)
+static int wpe_bound_in_editor(int code, int style, int text_fixed)
 {
  static const int contexts[] = {
   WPE_CTX_WINDOW, WPE_CTX_PROGRAM, WPE_CTX_DEBUG, WPE_CTX_EDIT, WPE_CTX_CURSOR
  };
 
  return(wpe_bound_in_any(code, style, contexts,
-                         sizeof(contexts) / sizeof(contexts[0])));
+                         sizeof(contexts) / sizeof(contexts[0]), text_fixed));
 }
 
 /** Does any of the contexts a list window reads bind @code?  A list holds no
@@ -627,23 +642,26 @@ static int wpe_bound_in_list_window(int code, int style)
  };
 
  return(wpe_bound_in_any(code, style, contexts,
-                         sizeof(contexts) / sizeof(contexts[0])));
+                         sizeof(contexts) / sizeof(contexts[0]), 0));
 }
 
-int wpe_binding_fold(int code, int style, int context)
+int wpe_binding_fold_in(int code, int style, int context, int text_fixed)
 {
  int bound;
 
  if (context == WPE_CTX_EDIT) {
-  bound = wpe_bound_in_editor(code, style);
+  bound = wpe_bound_in_editor(code, style, text_fixed);
  } else if (context == WPE_CTX_LIST) {
   bound = wpe_bound_in_list_window(code, style);
  } else {
-  wpe_trace_paused++;
-  bound = wpe_binding_action(code, style, context) != WPE_ACT_NONE;
-  wpe_trace_paused--;
+  bound = wpe_action_in(code, style, context, 0) != WPE_ACT_NONE;
  }
  return(bound ? code : wpe_legacy_key(code));
+}
+
+int wpe_binding_fold(int code, int style, int context)
+{
+ return(wpe_binding_fold_in(code, style, context, 0));
 }
 
 /* ---- Which terminals deliver which key ----

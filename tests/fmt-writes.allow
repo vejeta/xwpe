@@ -415,7 +415,7 @@ FMT|we_debug.c|e_find_supported_jdk|1|move
 FMT|we_debug.c|e_lsp_answer_cancel|1|move
 FMT|we_debug.c|e_lsp_ask_begin|1|move
 FMT|we_debug.c|e_lsp_ask_say_busy|1|move
-FMT|we_debug.c|e_lsp_bar_label|1|move
+FMT|we_bars.c|e_bar_name_entry|1|move
 FMT|we_debug.c|e_lsp_diag_show|2|move
 FMT|we_debug.c|e_lsp_edit_show|2|move
 FMT|we_debug.c|e_lsp_fetch_ticket_new|1|move

@@ -896,7 +896,7 @@ test_keymap_CFLAGS = $(TEST_CFLAGS)
 # and Ctrl-G letters and the two single-key questions the same, every bar
 # entry has the label, column, highlight and click code it had, and the rules
 # of the table hold (no key bound twice, one bar key per action and style).
-test_bindings_SOURCES = tests/test_bindings.c we_bindings.c we_bars.c
+test_bindings_SOURCES = tests/test_bindings.c we_bindings.c we_bars.c we_grid.c
 test_bindings_CFLAGS = $(AM_CFLAGS)
 
 # The menu table (we_menus.c) and the key table, no editor: the rows, the
@@ -2790,6 +2790,7 @@ EXTRA_DIST = \
   tests/test_backspace.py \
   tests/test_basetemp_parent.py \
   tests/test_bottom_bar_after_dialog.py \
+  tests/test_bottom_bar_fit.py \
   tests/test_box_layout_loops.py \
   tests/test_box_layout.py \
   tests/test_brkmatch_bounds.py \

@@ -259,8 +259,11 @@ In the original @kbd{Alt-Up} and @kbd{Alt-Down} page, @kbd{Ctrl-Page Up} and
 @kbd{Shift-Tab} did nothing in a text window.  The Modern style moves the
 line with @kbd{Alt-Up} and @kbd{Alt-Down} (the Ctrl-Shift-Alt forms copy it),
 brings the previous and the next window to the front with @kbd{Ctrl-Page Up}
-and @kbd{Ctrl-Page Down} (the start and the end of the text are @kbd{Ctrl-Home}
-and @kbd{Ctrl-End} there), and takes a step of indent off with @kbd{Shift-Tab}.
+and @kbd{Ctrl-Page Down}, which walk one ring of windows in opposite directions
+(the start and the end of the text are @kbd{Ctrl-Home} and @kbd{Ctrl-End}
+there), and takes a step of indent off with @kbd{Shift-Tab}.  In a window whose
+text cannot change, such as Messages, a Help page or a read-only file,
+@kbd{Alt-Up} and @kbd{Alt-Down} still page, because there is no line to move.
 @kbd{Ctrl-/} (the byte 0x1f every terminal sends) and @kbd{Ctrl-K Ctrl-C} and
 @kbd{Ctrl-K Ctrl-U} comment and uncomment lines (@pxref{LineCommands}).  The
 Borland style keeps every one of these keys as it was, and @kbd{Shift-Alt-Up}

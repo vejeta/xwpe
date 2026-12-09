@@ -59,6 +59,20 @@ def test_alt_down_still_pages_in_the_borland_style(xwpe):
     assert _saved_starts_with(xwpe, FIRST + SECOND), xwpe.saved_text()
 
 
+# @scenario SC-modern-keymap-17
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_ctrl_page_up_twice_from_the_third_window_reaches_the_file(xwpe):
+    """Two new windows make a ring of three, the file first.  Ctrl-PgUp walks it
+    the way Ctrl-PgDn does, backwards: third, second, file.  The typed letter
+    lands in the file, which the old swap of the last two never reached."""
+    xwpe.key("ctrl+n")
+    xwpe.key("ctrl+n")
+    xwpe.key("ctrl+Prior")
+    xwpe.key("ctrl+Prior")
+    xwpe.type("Y")
+    _save_and_wait(xwpe, "Y" + FIRST)
+
+
 # @scenario SC-modern-keymap-16
 @pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
 def test_a_command_only_the_palette_has_duplicates_the_line(xwpe):

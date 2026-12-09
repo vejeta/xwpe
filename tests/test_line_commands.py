@@ -556,10 +556,9 @@ READ_ONLY_SAY = "Read-only window: the text is unchanged"
 # @scenario SC-modern-keymap-15
 @pytest.mark.parametrize("key, seed, filename", [
     (CTRL_SLASH_LEGACY, "a = 1\n", "t.py"),
-    (ALT_DOWN, "a\nb\n", "t.txt"),
     (CTRL_SHIFT_ALT_DOWN, "a\nb\n", "t.txt"),
     ("\x10>unindent\r", "    a\n", "t.txt"),
-], ids=["comment", "move", "duplicate", "unindent-by-name"])
+], ids=["comment", "duplicate", "unindent-by-name"])
 def test_a_line_command_in_a_read_only_file_says_so_and_changes_nothing(tmp_path, key, seed,
                                                                         filename):
     from edit_model.oracle import EditSession
@@ -569,3 +568,129 @@ def test_a_line_command_in_a_read_only_file_says_so_and_changes_nothing(tmp_path
         s.send(["\x10"] + list(">unindent") + ["\r"] if key.startswith("\x10") else [key])
         assert READ_ONLY_SAY in s.display()[-1], "\n".join(s.display())
         assert s.last.win.text_rows() == before
+
+
+# @scenario SC-modern-keymap-15
+def test_a_move_by_name_in_a_read_only_file_says_so_and_changes_nothing(tmp_path):
+    """The palette's "move line down" runs the move line command itself, not
+    the key, so the read-only refusal is the command's own guard.  The file has
+    one line, the last: without the guard the command would say "Already on the
+    last line" before the buffer ever refused."""
+    from edit_model.oracle import EditSession
+    with EditSession(str(tmp_path), "a\n", filename="t.txt", file_mode=0o444,
+                     env_extra=MODERN) as s:
+        before = s.last.win.text_rows()
+        s.send(["\x10"] + list(">move line down") + ["\r"])
+        assert READ_ONLY_SAY in s.display()[-1], "\n".join(s.display())
+        assert s.last.win.text_rows() == before
+
+
+def _cursor_line(rows):
+    """The line number the window's frame says the cursor is on ("18:1")."""
+    import re
+    for row in rows:
+        found = re.search(r"(\d+):\d+\s+q", row)
+        if found:
+            return int(found.group(1))
+    return None
+
+
+# @scenario SC-modern-keymap-15
+@pytest.mark.parametrize("key", [ALT_DOWN, ALT_UP], ids=["down", "up"])
+def test_alt_arrows_page_a_read_only_file_instead_of_refusing_a_move(tmp_path, key):
+    """A window whose text cannot change has no line to move: Alt-Down pages it
+    as the console always did, Alt-Up pages back, and neither says the window
+    is read-only.  The key table folds the key, not the move line command."""
+    from edit_model.oracle import EditSession
+    with EditSession(str(tmp_path), PAGE_TEXT, filename="t.txt", file_mode=0o444,
+                     env_extra=MODERN) as s:
+        s.send([ALT_DOWN])
+        down = "\n".join(s.display())
+        assert _cursor_line(s.display()) > 1, down
+        assert READ_ONLY_SAY not in down, down
+        if key == ALT_UP:
+            s.send([ALT_UP])
+            up = "\n".join(s.display())
+            assert up != down, up
+            assert _cursor_line(s.display()) == 1, up
+            assert READ_ONLY_SAY not in up, up
+
+
+# Alt-Up presses that bring the Messages window back to its first line.
+MESSAGES_PAGES_BACK = 8
+
+
+def _messages_rows(rows):
+    """The text rows of the Messages window: between its title row and its
+    bottom border, without the frame and the scroll bar."""
+    inside = []
+    seen_title = False
+    for row in rows:
+        if " Messages " in row:
+            seen_title = True
+        elif seen_title and row.startswith("m"):
+            break
+        elif seen_title:
+            inside.append(row[1:-1].rstrip())
+    return [row for row in inside if row]
+
+
+# @scenario SC-modern-keymap-15
+def test_alt_down_does_not_say_read_only_in_the_messages_window(tmp_path):
+    """Window > Messages is a window nobody types into: Alt-Down there is the
+    page key, not a refused line move."""
+    seed = "".join("int v%d = ;\n" % n for n in range(1, 40))
+    with WpeSession(str(tmp_path), seed, filename="t.c", env_extra=MODERN) as w:
+        w.key(wpe_driver.ALT.RUN, "\r", delay=2.5)
+        w.key(wpe_driver.ALT.WINDOW, "m", delay=0.8)
+        before = _messages_rows(w.display())
+        assert before and "gcc -c" in before[0], before
+        w.key(ALT_DOWN, delay=0.6)
+        screen = "\n".join(w.display())
+        assert READ_ONLY_SAY not in screen, screen
+        assert _messages_rows(w.display()) != before, "Alt-Down did not move the view:\n" + screen
+        w.key(*[ALT_UP] * MESSAGES_PAGES_BACK, delay=0.4)
+        back = _messages_rows(w.display())
+        # paging back past the first line leaves a blank row on top, which
+        # shortens the text by a row at the foot: the rows left are the same
+        assert len(back) >= len(before) - 1 and back == before[:len(back)], \
+            "the text of Messages changed:\n%r\n%r" % (before, back)
+
+
+# @scenario SC-modern-keymap-17
+def test_ctrl_page_up_twice_walks_the_ring_back_the_way_page_down_walks_it(tmp_path):
+    """Three windows, the file first.  Ctrl-PgUp twice from the third reaches
+    the file (third, second, file); the old step swapped the last two and came
+    back to the third."""
+    got = _text(tmp_path, "abc\n", [CTRL_N, CTRL_N, CTRL_PGUP, CTRL_PGUP, "Y"])
+    assert got == "Yabc\n", got
+
+
+# @scenario SC-modern-keymap-17
+def test_ctrl_page_up_undoes_ctrl_page_down_in_a_ring_of_three(tmp_path):
+    """Down, up, up, down, down walks file, third, second, third, file."""
+    keys = [CTRL_N, CTRL_N, CTRL_PGDN, CTRL_PGUP, CTRL_PGUP, CTRL_PGDN, CTRL_PGDN, "Y"]
+    got = _text(tmp_path, "abc\n", keys)
+    assert got == "Yabc\n", got
+
+
+def _front_window_number(rows):
+    """The number on the frame row that carries the close box: only the
+    window in front has one."""
+    boxed = [r for r in rows if "✕" in r]
+    assert len(boxed) == 1, rows[:6]
+    digits = boxed[0].split("✕")[0].rstrip(" □q")
+    return digits[-1]
+
+
+# @scenario SC-modern-keymap-17
+def test_ctrl_page_keys_redraw_the_frames_of_the_new_front_window(tmp_path):
+    """Three windows: after each Ctrl-PgUp and Ctrl-PgDn the close box is on the
+    frame of the window now in front, so the screen follows the stack."""
+    with WpeSession(str(tmp_path), "abc\n", filename="t.c", env_extra=MODERN) as w:
+        w.key(CTRL_N, CTRL_N, delay=0.6)
+        assert _front_window_number(w.display()) == "3"
+        w.key(CTRL_PGUP, delay=0.6)
+        assert _front_window_number(w.display()) == "2"
+        w.key(CTRL_PGDN, delay=0.6)
+        assert _front_window_number(w.display()) == "3"

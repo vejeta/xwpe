@@ -572,7 +572,8 @@ and take it off the lines that have it.
 @item @kbd{Alt-Up}, @kbd{Alt-Down} @tab Move the lines one line up or down.  The
 cursor and the selection go with them and a breakpoint stays on its line.  At
 the first or the last line the status row says so.  With the Borland keys they
-page, as before.
+page, as before, and in a window whose text cannot change (Messages, a Help
+page, a read-only file) they page in the Modern style too.
 @item @kbd{Ctrl-Shift-Alt-Up}, @kbd{Ctrl-Shift-Alt-Down} @tab Copy the lines above or
 below themselves; the copy has no breakpoint.  Where a terminal does not send
 these keys, @samp{Edit: Duplicate Line} and @samp{Duplicate Line Up} in the
@@ -583,9 +584,11 @@ unindents the cursor's line and keeps the cursor on the same character; a block
 marked on another line stays marked.  The lines a line command works on are the
 block's lines when one is marked, so with the block elsewhere a palette command
 leaves a cursor that is not on those lines where it is.
-@item @kbd{Ctrl-PgDn}, @kbd{Ctrl-PgUp} @tab Bring the next window, or the window
-used just before this one, to the front.  (GNOME Terminal and xfce4-terminal
-keep these keys to switch their own tabs: use @kbd{F6} or @kbd{Alt-N}.)
+@item @kbd{Ctrl-PgDn}, @kbd{Ctrl-PgUp} @tab Bring the next window, or the
+previous one, to the front.  The two keys walk the same ring of windows in
+opposite directions, so one undoes the other, as the next and previous editor
+do in VS Code.  (GNOME Terminal and xfce4-terminal keep these keys to switch
+their own tabs: use @kbd{F6} or @kbd{Alt-N}.)
 @end multitable
 
 With the Borland keys @kbd{Ctrl-PgUp} and @kbd{Ctrl-PgDn} go to the start and

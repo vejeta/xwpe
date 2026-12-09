@@ -35175,26 +35175,6 @@ const char *e_lsp_server_label(FENSTER *f)
 }
 
 
-/* e_lsp_pack_bar - Re-lay-out a 7-button LSP bar after its label changed, so the
-   buttons stay tight and the last one never runs off the screen edge.  A uniform
-   2-column gap reproduces the original hand-tuned spacing for short server names
-   ("Metals", "clangd", "gopls"); it drops to 1 column only when a long name
-   ("rust-analyzer") would otherwise push the row past MAXSCOL.  The gap is chosen
-   per bar variant, since the CUA ("_u") bar has wider base buttons than the
-   default ("_o") one.  e_pack_button_bar updates both draw and click positions. */
-static void e_lsp_pack_bar(WOPT *bar)
-{
- int i, sum = 0, n = e_editor_bar_size(bar);
- for (i = 0; i < n; i++)
-  sum += (int)strlen(bar[i].t);
- /* The buttons are drawn one column in, and the last one must END at or before
-    MAXSCOL-2 to render whole (e_pr_uul stops at MAXSCOL-1, exclusive).  The last
-    button's end column at gap g (x0=0) is sum + (n-1)*g, so use the wider
-    2-column gap only when it still clears that limit; otherwise tighten to 1.
-    The bars of the programming modes have one entry more (F9). */
- e_pack_button_bar(bar, n, 0, (sum + (n - 1) * 2 <= MAXSCOL - 2) ? 2 : 1);
-}
-
 /* e_lsp_bar_label - Keep the LSP bottom-bar hint naming the *active* server.
    The bar entry is a static "Alt-Q ? Metals"; this rewrites its text to
    "Alt-Q ? <server>" for the file being drawn ("Metals" for Scala, "clangd"
@@ -35204,20 +35184,11 @@ static void e_lsp_pack_bar(WOPT *bar)
    entry's hot-key width stays correct. */
 void e_lsp_bar_label(FENSTER *f)
 {
- static char lbl[40];
  const char *srv = e_lsp_server_label(f);
 
  if (!srv)
   return;
- snprintf(lbl, sizeof(lbl), "Alt-Q ? %s", srv);
- eblst_lsp_bar[5].t = lbl;        /* index 5 is the LSP menu hint in both styles */
- e_lsp_pack_bar(eblst_lsp_bar);   /* re-fit the row to the (maybe longer) label */
-#ifdef WPE_AI
- /* The combined LSP+AI bar names the server too, so a .c with AI on still reads
-    "Alt-Q ? clangd" -- the LSP hint is at index 4 there (the AI hint follows). */
- eblst_lspai_bar[4].t = lbl;
- e_lsp_pack_bar(eblst_lspai_bar);
-#endif
+ e_bars_name_server(srv);   /* both bars that carry the name, laid out to fit */
 }
 
 /* The "3" of the 3+1 start UX: when a language-server file is OPENED, boot the

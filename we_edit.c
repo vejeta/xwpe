@@ -1436,26 +1436,28 @@ void e_key_fold_hold(int on)
  * read the same code and no reader folds for itself.  The fold itself is
  * the key table's (wpe_binding_fold).
  */
-static int e_fold_key_for(int c, int context)
+static int e_fold_key_for(int c, int context, int text_fixed)
 {
  int style = WpeEditor ? wpe_binding_style(WpeEditor->edopt) : WPE_STYLE_BORLAND;
 
  if (e_key_fold_held)
   return(c);
- return(wpe_binding_fold(c, style, context));
+ return(wpe_binding_fold_in(c, style, context, text_fixed));
 }
 
-/** e_fold_key - The key an editor window reads: what its style binds stays. */
-static int e_fold_key(int c)
+/** e_fold_key - The key an editor window reads: what its style binds stays,
+    except the line commands in a window whose text cannot change, where a
+    key reads as it did before it was bound (Alt-Up pages Messages). */
+static int e_fold_key(int c, FENSTER *f)
 {
- return(e_fold_key_for(c, WPE_CTX_EDIT));
+ return(e_fold_key_for(c, WPE_CTX_EDIT, wpe_window_read_only(f)));
 }
 
 /** e_fold_box_key - The key a box reads: a distinct key is always the key it
     stands for, so Ctrl-H is Backspace in a dialog whatever the style binds. */
 static int e_fold_box_key(int c)
 {
- return(e_fold_key_for(c, WPE_CTX_BOX));
+ return(e_fold_key_for(c, WPE_CTX_BOX, 0));
 }
 
 /**
@@ -1573,7 +1575,7 @@ static int e_key_wait(void)
     both desk readers share. */
 static int e_paint_read_folded(int context)
 {
- return(e_fold_key_for(e_key_wait(), context));
+ return(e_fold_key_for(e_key_wait(), context, 0));
 }
 
 /** e_paint_read_key - The display's key reader, for a box's key. */
@@ -2196,7 +2198,7 @@ int e_eingabe(ECNT *e)
      f = e->f[e->mxedt];
     continue;
    }
-   c = e_fold_key(c);
+   c = e_fold_key(c, e->f[e->mxedt]);
    f = e->f[e->mxedt];
    keyed = f;
    b = e_window_text(f);
