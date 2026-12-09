@@ -16,8 +16,6 @@ Run: tests/.venv/bin/python -m pytest -v tests/test_window_menu.py
 
 import os
 import pty
-import select
-import time
 
 import pyte
 
@@ -45,27 +43,21 @@ def run_windows(workdir, keys, wait=1.3, key_delay=0.5, settle=0.6):
     stream = pyte.Stream(screen)
     master_fd, slave_fd = pty.openpty()
 
+    # The screen is fed only while the row reads: the owner stops the feed
+    # when it ends the editor.
+
     # No LSP test here: the owner opts out of eager-on-open, so a host with
     # clangd (Homebrew on macOS) does not overlay the chrome with the
     # "Starting language server..." Messages window we screenshot.
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, ['a.c', 'b.c', 'c.c'], workdir, workdir,
-        master_fd, slave_fd, (COLS, ROWS))
+        master_fd, slave_fd, (COLS, ROWS),
+        on_output=gui_owner.screen_feeder(stream), read_in_waits=True)
     proc = owned.proc
     os.close(slave_fd)
 
     def drain(timeout):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            r, _, _ = select.select([master_fd], [], [], 0.1)
-            if r:
-                try:
-                    data = os.read(master_fd, 65536)
-                except OSError:
-                    break
-                if not data:
-                    break
-                stream.feed(data.decode('utf-8', 'replace'))
+        gui_owner.read_for(timeout, "the editor's answer")
 
     try:
         drain(wait)

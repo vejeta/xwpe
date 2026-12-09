@@ -267,8 +267,11 @@ OWNER_WAIT_TIMES = {
 OWNER_WAITS = tuple(OWNER_WAIT_TIMES)
 # A method of this name is the standard library's (Popen.wait(timeout=...),
 # Event.wait), which takes real seconds, so a call of it is never followed as a
-# helper even when a class of the tree has a method of the same name.
-NOT_WAIT_HELPERS = ("wait",)
+# helper even when a class of the tree has a method of the same name.  A
+# session's _read_for reads the seconds it is given as they are (the caller has
+# stretched them: WpeSession._drain does), and a stand-in session that answers
+# to the same name must not turn that read into a stretching wait.
+NOT_WAIT_HELPERS = ("wait", "_read_for")
 # wait_screen, _wait_screen and the "_text" copy of it; a name that merely
 # starts with it (a wait for the screen to go quiet) is another wait.
 WAIT_SCREEN_DEF = re.compile(r"^_?wait_screen(_text)?$")

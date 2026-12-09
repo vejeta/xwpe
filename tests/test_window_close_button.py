@@ -17,8 +17,6 @@ Run: tests/.venv/bin/python -m pytest -v tests/test_window_close_button.py
 """
 import os
 import pty
-import select
-import time
 
 import pyte
 
@@ -54,22 +52,13 @@ class _Wpe:
         self.owned = gui_owner.Terminal.start(
             gui_owner.current(), WPE_BIN, [fname], workdir, workdir,
             self.master_fd, slave, (COLS, ROWS),
-            extra_env={'XWPE_LIB': XWPE_LIB_DIR})
+            extra_env={'XWPE_LIB': XWPE_LIB_DIR},
+            on_output=gui_owner.screen_feeder(self.stream), read_in_waits=True)
         self.proc = self.owned.proc
         os.close(slave)
 
     def drain(self, timeout):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            r, _, _ = select.select([self.master_fd], [], [], 0.1)
-            if r:
-                try:
-                    data = os.read(self.master_fd, 65536)
-                except OSError:
-                    break
-                if not data:
-                    break
-                self.stream.feed(data.decode('utf-8', 'replace'))
+        gui_owner.read_for(timeout, "the editor's answer")
 
     def send(self, b):
         if isinstance(b, bytes):
