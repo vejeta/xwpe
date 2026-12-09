@@ -117,6 +117,8 @@ typedef struct WpeChildContain {
                                     the other end of (we_contain_proto.h), so a polite
                                     end reaches the command and its exact wait
                                     status comes back */
+ int unstarted_note;             /* WPE_CHILD_NOTE_*: what the plan knows that explains a start the
+                                    sandbox never began (WpeChild.unstarted_note carries it to the end) */
  int words_apart;                /* the programs the sandbox puts before the command write on
                                     the child's standard error, which the owner reads apart
                                     and sends to the trace (the helper stream, see
@@ -239,10 +241,22 @@ typedef struct {
  int outcome;                    /* WPE_CHILD_OUTCOME_*: what the helper's channel said
                                     about the start, set when the end is reported */
  int outcome_arg;                /* NORUN: the errno; REFUSED: the missing holds */
+ int unstarted_note;             /* WPE_CHILD_NOTE_*: copied from the plan at the start, said if the
+                                    sandbox never began */
  int helper_stream;              /* err_fd is the owner's, not the caller's: the sandbox's
                                     own words, read at the child's end into the trace and
                                     closed there; the caller never reads or closes it */
 } WpeChild;
+
+/* What the plan knew when it made a start that the sandbox then never began. */
+#define WPE_CHILD_NOTE_NONE          0
+#define WPE_CHILD_NOTE_OVERLAY_DEEP  1   /* the hooks' private copy of git has options past the mount page */
+
+/* The steps a test makes fail (XWPE_TEST_FAIL, comma-separated).  See wpe_child_test_hook. */
+#define WPE_CHILD_HOOK_CONTAIN_WRAPPER "contain-wrapper"   /* the sandbox's wrapper is given a broken overlay */
+int wpe_child_test_hook(const char *name);
+/* One line of the sandbox's own words into the trace, cut to a fixed length (the unit test of the cut). */
+void wpe_child_helper_stream_line(const char *text, size_t len);
 
 /* What a supervised child's channel said about its start (we_contain_proto.h),
    told once the end is reported.  A child with no helper has no channel and

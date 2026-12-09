@@ -47,6 +47,18 @@ Bugs fixed in 1.6.x:
   libx11-compat's live-resize hook is a weak reference, which the Mach-O
   linker refused against XQuartz's libX11; configure now names each such
   hook to the linker (-Wl,-U) and its summary says how the hooks were linked.
+* The checkpoint and the review of a deep workspace no longer depend on
+  bubblewrap accepting a very long mount.  Bubblewrap before 0.12 passes the
+  options of the private copy of the git folder in one page; when they would
+  need 4096 bytes or more, the editor shows the git folder read-only whole and
+  says so in the trace, so a filter that writes into `.git` fails there and
+  the checkpoint takes the snapshot copies as it does for any such filter.
+  The pane now says when the sandbox refused to start, not that git failed,
+  and a long message of the sandbox keeps its last words in the trace.  The
+  review's commit has no read-only form: past the edge on bubblewrap before
+  0.12 it is not made and the pane says the workspace path is too deep for
+  the sandbox's private copy of git and to move the workspace to a shorter
+  path.
 * `xwpe-contain` now has a command line for the evaluation lanes:
   `xwpe-contain --workspace DIR [--shape tool|cli] [--rw PATH] [--ro PATH]
   [--mask PATH] [--net off|open] [--env NAME=VALUE] [--report] -- PROGRAM`

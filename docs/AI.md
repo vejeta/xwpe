@@ -982,7 +982,13 @@ project that leads out counts as outside) and judges where a path really lands:
   the repository's own folders read-only whole, with a private copy of the
   index and a private object folder in the run's scratch folder; a filter that
   must write into `.git` (git-lfs) then fails, and the checkpoint takes the
-  snapshot copies instead and says so. `r` puts a file back from git's copy
+  snapshot copies instead and says so. In a workspace so deep that bubblewrap
+  before 0.12, which passes the options in one page, would refuse the private
+  copy (its mount options must fit in 4096 bytes), the folder is shown
+  read-only whole and a filter that writes into `.git` fails there too. Your
+  own `c` has no read-only form: past that edge on that bubblewrap the commit
+  is not made, and the pane says the workspace path is too deep for the
+  sandbox's private copy of git and to move the workspace to a shorter path. `r` puts a file back from git's copy
   with the editor's own write, and only your own `c` shows git a writable
   repository, where git keeps data (config, hooks and `info` read-only), with
   your project read-only; the editor looks at it afterwards like after git work.

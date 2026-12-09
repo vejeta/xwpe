@@ -565,6 +565,7 @@ static void wpe_child_channel_status(WpeChild *c, int *status, int by_editor)
 #define WPE_CHILD_HELPER_STREAM_STEP  4096   /* what one read takes */
 #define WPE_CHILD_HELPER_STREAM_LIMIT (1024 * 1024)   /* the most read at the end, so it always ends */
 #define WPE_CHILD_HELPER_LINE_MAX     200    /* a line of the stream, cut to this in the trace */
+#define WPE_CHILD_HELPER_LINE_TAIL    80     /* of those, the last bytes of a long line, where the reason is */
 #define WPE_CHILD_HELPER_SAID         "contain helper said: "
 #define WPE_CHILD_HELPER_DROPPED      "contain helper words dropped="
 #define WPE_CHILD_HELPER_CONTROL_MAX  0x1f   /* the bytes up to this one, and DEL, are not shown */
@@ -614,22 +615,45 @@ static size_t wpe_child_helper_stream_take(int fd, char *buf, size_t max, size_t
 }
 
 /**
+ * wpe_child_helper_line_cut - Shorten a long line to WPE_CHILD_HELPER_LINE_MAX bytes, keeping its end.
+ * @cut: receives exactly WPE_CHILD_HELPER_LINE_MAX bytes; @text, @len: the line, longer than that.
+ *
+ * What the user gets: a long message of the sandbox keeps its start and its
+ * last words (the reason, the errno), joined by "...", so the trace says why.
+ */
+static void wpe_child_helper_line_cut(char *cut, const char *text, size_t len)
+{
+ size_t gap = sizeof WPE_FMT_CUT_MARK - 1;
+ size_t tail = WPE_CHILD_HELPER_LINE_TAIL;
+ size_t head = WPE_CHILD_HELPER_LINE_MAX - gap - tail;
+
+ memcpy(cut, text, head);
+ memcpy(cut + head, WPE_FMT_CUT_MARK, gap);
+ memcpy(cut + head + gap, text + len - tail, tail);
+}
+
+/**
  * wpe_child_helper_stream_line - Put one line of the helper stream in the trace.
  * @text, @len: the line, without its newline.
  *
  * Cut to a fixed length, control bytes shown as "?", so a sandbox program
  * cannot make a line of the trace of its own.  An empty line says nothing.
  */
-static void wpe_child_helper_stream_line(const char *text, size_t len)
+void wpe_child_helper_stream_line(const char *text, size_t len)
 {
  char line[sizeof WPE_CHILD_HELPER_SAID + WPE_CHILD_HELPER_LINE_MAX];
+ char cut[WPE_CHILD_HELPER_LINE_MAX];
  size_t head = sizeof WPE_CHILD_HELPER_SAID - 1, i;
  unsigned char byte;
 
  if (len == 0)
   return;
  if (len > WPE_CHILD_HELPER_LINE_MAX)
+ {
+  wpe_child_helper_line_cut(cut, text, len);
+  text = cut;
   len = WPE_CHILD_HELPER_LINE_MAX;
+ }
  memcpy(line, WPE_CHILD_HELPER_SAID, head);
  for (i = 0; i < len; i++)
  {
@@ -2050,7 +2074,8 @@ static int wpe_child_tty_name_is(const char *name, int fd)
 }
 
 /** XWPE_TEST_FAIL: a comma-separated list of the steps a test makes fail, as
-    in the file operations and the writer.  Here: WPE_CHILD_HOOK_OPENPTY. */
+    in the file operations and the writer.  Here: WPE_CHILD_HOOK_OPENPTY and
+    WPE_CHILD_HOOK_CONTAIN_WRAPPER (we_child.h). */
 #define WPE_CHILD_TEST_FAIL_ENV  "XWPE_TEST_FAIL"
 #define WPE_CHILD_HOOK_OPENPTY   "openpty"
 
@@ -2062,7 +2087,7 @@ static int wpe_child_tty_name_is(const char *name, int fd)
  * every system and without replacing a library function.
  * Return: 1 when XWPE_TEST_FAIL names @name, else 0.
  */
-static int wpe_child_test_hook(const char *name)
+int wpe_child_test_hook(const char *name)
 {
  const char *v = getenv(WPE_CHILD_TEST_FAIL_ENV);
  size_t len = strlen(name);
@@ -3699,6 +3724,7 @@ int wpe_child_start(const WpeChildSpec *spec, WpeChild *c,
  pid_t pid;
 
  wpe_child_reset(c);
+ c->unstarted_note = spec->contain ? spec->contain->unstarted_note : WPE_CHILD_NOTE_NONE;
  if (wpe_child_unplanned(spec) || wpe_child_unsaid(spec))
  {
   errno = EPERM;

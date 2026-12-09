@@ -31,7 +31,8 @@ LAYER_LENGTHS = (100, 1500, 3000)
 NAME_MAX = 200                      # one folder name; the file system allows 255
 TAIL_BYTES = 300
 RUN_TIMEOUT_S = 30
-OPTION_PARTS = ("lowerdir=", ",upperdir=", ",workdir=")
+# What bubblewrap 0.8 to 0.11 builds: each folder is reached through /oldroot, and the flag ends it.
+OPTION_PARTS = ("upperdir=/oldroot", ",workdir=/oldroot", ",lowerdir=/oldroot", ",userxattr")
 BWRAP_UNSHARE = ("--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
                  "--unshare-net", "--die-with-parent", "--cap-drop", "ALL")
 

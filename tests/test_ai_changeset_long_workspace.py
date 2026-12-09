@@ -11,7 +11,9 @@ asserts the ground truth on disk.
 """
 import functools
 import os
+import re
 import shutil
+import subprocess
 import tempfile
 
 import pytest
@@ -41,6 +43,25 @@ FOLDER_NAME_BYTES = 200
 # The folders above a file in a short workspace: the file's own name and the
 # workspace come to this much less than the workspace git keeps.
 DEEP_FILE_MARGIN = 100
+# What the pane says when the commit's private copy of git cannot be mounted (bubblewrap before 0.12).
+PATH_TOO_DEEP_SENTENCE = "too deep for the sandbox's private copy of git"
+# The first bubblewrap that mounts mount options longer than one page.
+BWRAP_LONG_OPTIONS_VERSION = (0, 12)
+BWRAP_VERSION_TIMEOUT_S = 10
+
+
+def _bwrap_version():
+    """The installed bubblewrap's version as a tuple of numbers, or None when it cannot be told."""
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        return None
+    try:
+        said = subprocess.run([bwrap, "--version"], capture_output=True, text=True,
+                              timeout=BWRAP_VERSION_TIMEOUT_S).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = re.search(r"(\d+)\.(\d+)", said)
+    return (int(found.group(1)), int(found.group(2))) if found else None
 # The least the probe tries, and the smallest step it settles for.
 PROBE_START_BYTES = 500
 PROBE_STEP_BYTES = 50
@@ -293,10 +314,19 @@ def test_c_commits_in_a_4000_byte_workspace(tmp_path):
     The commit asks git where HEAD is, and later how the committed file
     compares with it, each through a line that names the workspace.
     """
+    version = _bwrap_version()
+    if version is None:
+        pytest.skip("no bubblewrap version to say which of the two outcomes this system gives")
     ws = _commit_repo(tmp_path, _deep_workspace_bytes())
     before = _head(ws, tmp_path)
-    _, trace = _run_c(tmp_path, ws, RUN_EDIT)
-    assert _head(ws, tmp_path) != before, trace[-400:]
+    shown, trace = _run_c(tmp_path, ws, RUN_EDIT)
+    if version >= BWRAP_LONG_OPTIONS_VERSION:     # bubblewrap 0.12 and later mount the long options
+        assert _head(ws, tmp_path) != before, (str(shown)[-600:], trace[-400:])
+        return
+    # Bubblewrap before 0.12 passes the options in one page: the commit has no
+    # read-only form, and the pane says why and what to do.
+    assert _head(ws, tmp_path) == before, trace[-400:]
+    assert PATH_TOO_DEEP_SENTENCE in " ".join(str(shown).split()), (str(shown)[-600:], trace[-400:])
 
 
 # @scenario SC-ai-agent-99
