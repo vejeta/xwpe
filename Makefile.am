@@ -1846,6 +1846,15 @@ TESTS += tests/check-platform.sh
 # planted FAIL line, a smoke that dies, a host that is not a Mac) and reads
 # the verdict files.
 TESTS += tests/check-macos-layer.sh
+
+# The libx11-compat hooks are weak references that configure tells a Mach-O
+# linker to leave unresolved: tests/check-shim-hooks.sh fails on a hook a
+# source declares and configure's xwpe_shim_hooks does not name.
+TESTS += tests/check-shim-hooks.sh
+
+# A graphical build loads one copy of each library: tests/check-one-x-stack.sh
+# fails when libX11, Cairo or a library they share resolves to two files.
+TESTS += tests/check-one-x-stack.sh
 AM_TESTS_ENVIRONMENT = NM='$(NM)'; export NM; \
   CC='$(CC)'; export CC; NCURSESW_CFLAGS='$(NCURSESW_CFLAGS)'; export NCURSESW_CFLAGS; \
   KEYMAP_TEXI='$(top_builddir)/tools/keymap-texi$(EXEEXT)'; export KEYMAP_TEXI; \
@@ -2092,6 +2101,8 @@ EXTRA_DIST = \
   tests/test_lineend.c \
   tests/check-platform.sh \
   tests/check-macos-layer.sh \
+  tests/check-shim-hooks.sh \
+  tests/check-one-x-stack.sh \
   tests/macos_gui_smoke.py \
   tests/objsyms.sh \
   tests/compiler.sh \
@@ -2225,6 +2236,7 @@ EXTRA_DIST = \
   tests/test_testseam.c \
   tests/test_test_seams.py \
   tests/x11/test_test_seams.py \
+  tests/test_refused_terminal.py \
   tests/wayland/test_test_seams.py \
   tests/test_key_burst.py \
   tests/x11/test_key_burst.py \

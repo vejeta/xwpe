@@ -82,6 +82,9 @@ we_render_cairo.c|cr_chrome_thumb|2|below|the thumb of the guarded scrollbar ove
 we_render_cairo.c|cr_cleanup|2|below|the font stack the guarded display end gives back, through WpeRender.cleanup
 we_render_cairo.c|cr_apply_antialias|1|below|the smoothing of a context the guarded sinks make
 we_render_cairo.c|cr_ix_surface_ok|1|below|cairo_surface_status reads the status the surface already has
+we_render_cairo.c|cr_font_family_installed|1|below|asks the font map which families exist, once at start-up, from the font set-up the guarded init runs; a lost display is found at the next wait
+we_render_cairo.c|cr_font_setting_installed|0|below|the caller of cr_font_family_installed, reached from the same start-up font set-up
+we_render_cairo.c|cr_get_system_monospace_font|0|below|the desktop font lookup of the start-up font set-up, called by cr_init_pango_font and cr_init_ft_font
 we_render_cairo.c|cr_init_pango_font|1|below|the layout the renderer is initialised with
 we_render_cairo.c|cr_init_ft_font|7|below|the FreeType face the renderer is initialised with
 

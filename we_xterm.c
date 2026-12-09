@@ -2046,7 +2046,9 @@ static void e_x_live_resize_reflow(int win_pixel_w, int win_pixel_h)
 }
 
 /* Register the reflow hook with libx11-compat if it is present.  Declared weak
-   so a build against a real libX11 (symbol absent) links and no-ops. */
+   so a build against a real libX11 (symbol absent) links and no-ops; the name
+   is in configure's xwpe_shim_hooks, which tells the Mach-O linker to leave it
+   unresolved. */
 extern void libx11CompatRegisterLiveResizeReflow(void (*)(int, int))
  __attribute__((weak));
 void e_x_register_live_resize(void)

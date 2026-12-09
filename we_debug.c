@@ -10898,12 +10898,15 @@ static void e_d_bsp_waiting_show_kept(void *data)
 /** e_d_bsp_waiting_clear - The wait is over: the key hints come back. */
 static void e_d_bsp_waiting_clear(void)
 {
- FENSTER *f = e_d_bsp_window();
+ FENSTER *f;
 
  e_d_wait_line_forget(&e_d_bsp.kept);
+ /* Asked for the window only with a line on screen: the session's end
+    also runs when the terminal was refused, before any window exists. */
  if (!e_d_bsp.waiting_painted)
   return;
  e_d_bsp.waiting_painted = 0;
+ f = e_d_bsp_window();
  if (!f || !f->fb || wpe_fd_waiting_for())
   return;
  e_pr_uul(f->fb);
