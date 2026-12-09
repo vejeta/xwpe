@@ -608,6 +608,8 @@ static void paint_kept_take_display(int esc_is_a_key)
    paint_kept_add(&k);
    paint_hold_paste_open = 0;
   }
+  else if (kind == WPE_TYPED_WHEEL && esc_is_a_key)
+   paint_kept_add(&k);       /* the turn's take: a wheel step is the user's, handled first */
   else if (kind == WPE_TYPED_KEY && !esc_is_a_key && paint_key_is_esc(&k))
    paint_hold_esc = 1;
   else if (kind == WPE_TYPED_KEY)

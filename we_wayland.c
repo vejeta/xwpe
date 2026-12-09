@@ -1925,7 +1925,10 @@ static int e_w_take_next(int *key)
   return WPE_TYPED_KEY;
  }
  if (code > 0)
-  return WPE_TYPED_OTHER;
+ {
+  *key = code;
+  return WPE_TYPED_WHEEL;
+ }
  return WPE_TYPED_NONE;
 }
 

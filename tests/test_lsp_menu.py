@@ -32,6 +32,7 @@ import pyte
 
 import gui_owner
 from host_tools import needs
+from test_lsp_on_the_loop import lsp_modal_stray_guard  # noqa: F401 (autouse: every row)
 from test_utf8_border import SafeScreen
 from wpe_driver import SERVER_START_HEADING, SERVER_START_RUN_IT
 

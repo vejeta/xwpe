@@ -1949,6 +1949,8 @@ static int e_x_key_press_code(XKeyEvent *ev)
 
 /* The ordinary mouse buttons; the wheel's are 4 and 5 and are not presses. */
 #define E_X_LAST_BUTTON 3
+#define X_WHEEL_UP_BUTTON   4
+#define X_WHEEL_DOWN_BUTTON 5
 
 /**
  * e_x_press_counts - Is a queued press something the user pressed?
@@ -2309,7 +2311,8 @@ int e_x_getch()
  * step and a key with no code are taken and answered as something that is no
  * press, so a caller that wants every key goes on past them and none is left
  * behind in the queue.
- * Return: WPE_TYPED_NONE, WPE_TYPED_KEY or WPE_TYPED_OTHER.
+ * Return: WPE_TYPED_NONE, WPE_TYPED_KEY, WPE_TYPED_WHEEL (the key is its
+ * scroll code) or WPE_TYPED_OTHER.
  */
 static int e_x_take_press(int *key)
 {
@@ -2341,6 +2344,16 @@ static int e_x_take_press(int *key)
   if(report.xbutton.button == 1) c |= 1;
   if(report.xbutton.button == 2) c |= 2;
   if(report.xbutton.button == 3) c |= 4;
+  if (report.xbutton.button == X_WHEEL_UP_BUTTON)
+  {
+   *key = WPE_SCROLL_UP;
+   return(WPE_TYPED_WHEEL);
+  }
+  if (report.xbutton.button == X_WHEEL_DOWN_BUTTON)
+  {
+   *key = WPE_SCROLL_DOWN;
+   return(WPE_TYPED_WHEEL);
+  }
   if (c == 0)
    return(WPE_TYPED_OTHER);
   *key = -c;

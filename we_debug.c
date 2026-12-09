@@ -30857,20 +30857,22 @@ static int e_lsp_sem_color_at(SCHIRM *s, int y, int x, int base)
    an overlay fetched for an older copy has its positions on other text. */
 static unsigned long g_lsp_doc_gen = 0;
 
-static void e_lsp_deliver_held(void *data);   /* (below) */
+static void e_lsp_overlays_held(void *data);  /* (below) */
+static void e_lsp_answers_ask_turn(void);      /* (below) */
+
+/** What the screen's owner names when it cannot keep the overlays' paint. */
+#define E_LSP_OVERLAY_WHAT "a language server's overlay"
 
 /**
- * e_lsp_deliver_later - An answer or an overlay came while a box owns the
- * screen: the screen's owner shows it once the box has closed.
+ * e_lsp_overlays_later - An overlay came while a box owns the screen: the
+ * screen's owner paints it once the box has closed.
  *
- * While the editor is idle nothing is asked: the reader that took the
- * answer shows it itself once its read has returned, never from inside it.
+ * Only draws; an answer that wants a box is not kept here but asked for the
+ * key loop's turn (e_lsp_answers_ask_turn).
  */
-static void e_lsp_deliver_later(void)
+static void e_lsp_overlays_later(void)
 {
- if (wpe_paint_idle())
-  return;
- wpe_paint_request(e_lsp_deliver_held, NULL, "a language server's answer");
+ wpe_paint_request(e_lsp_overlays_held, NULL, E_LSP_OVERLAY_WHAT);
 }
 
 /* What an overlay fetch was sent for: the file and the server's copy of it. */
@@ -31264,7 +31266,7 @@ static void e_lsp_overlay_deliver(void)
   return;
  if (!wpe_paint_idle())
  {
-  e_lsp_deliver_later();
+  e_lsp_overlays_later();
   return;
  }
  changed = e_lsp_inlay_take();
@@ -32105,7 +32107,7 @@ static void e_lsp_on_fd_readable(int fd, void *data)
   g_sem_stale = 1;
  e_lsp_overlay_deliver();                 /* an overlay answer read just now */
  e_lsp_settle_overlays();
- e_lsp_ask_deliver();                     /* an Alt-Q answer read just now */
+ e_lsp_answers_ask_turn();                /* an Alt-Q answer read just now */
  if (e_lsp_screen_busy())
   wpe_paint_request(e_lsp_catch_up, NULL, E_LSP_NEWS_WHAT);
 }
@@ -32435,7 +32437,7 @@ static void e_lsp_rq_on_timer(void *data)
  if (!g_lsp)
   return;
  e_lsp_request_timer(g_lsp, which);
- e_lsp_ask_deliver();
+ e_lsp_answers_ask_turn();
 }
 
 /** e_lsp_rq_disarm - Stop timer @which, if it runs. */
@@ -32701,14 +32703,14 @@ static int e_lsp_ask_sent(FENSTER *f, e_lsp_ask_t *a, int rc)
 
 /**
  * e_lsp_ask_told - The engine has told the request's end: keep it until
- * the editor can show it (never painted from inside the engine's read).
+ * the key loop's turn (never shown from inside the engine's read).
  * @a: the slot; @how: how it ended.
  */
 static void e_lsp_ask_told(e_lsp_ask_t *a, E_D_REQ_END how)
 {
  a->how = how;
  a->ready = 1;
- e_lsp_deliver_later();
+ e_lsp_answers_ask_turn();
 }
 
 /** e_lsp_text_told - A hover's or a signature's answer: its text, or NULL. */
@@ -33105,7 +33107,7 @@ static void e_lsp_ask_deliver(void)
  }
  e_lsp_ask_delivering = 0;
  if (e_lsp_ask_next_ready())
-  e_lsp_deliver_later();
+  e_lsp_answers_ask_turn();
  /* Shown from the loop, with no key after it to flush the screen: a
     highlight, a grown mark or a jump would otherwise stay unseen. */
  if (shown)
@@ -33113,26 +33115,61 @@ static void e_lsp_ask_deliver(void)
 }
 
 /**
- * e_lsp_deliver_held - The screen is the editor's again: an answer that
- * came behind a box is shown, and an overlay fetched meanwhile is painted.
+ * e_lsp_overlays_held - The screen is the editor's again: an overlay fetched
+ * meanwhile is painted.
  * @data: unused.
  */
-static void e_lsp_deliver_held(void *data)
+static void e_lsp_overlays_held(void *data)
+{
+ (void)data;
+ e_lsp_overlay_deliver();
+}
+
+/** What the screen's owner names the turn work that shows an answer. */
+#define E_LSP_ANSWER_WHAT "a language server's answer"
+
+/**
+ * e_lsp_answers_turn - The key loop's turn: show the answers that are ready.
+ * @data: unused.
+ *
+ * What the user gets: the tooltip, list or menu an answer opens appears
+ * between two keys, with no callback running and the server read again
+ * meanwhile, never from inside the read that took the answer.
+ */
+static void e_lsp_answers_turn(void *data)
 {
  (void)data;
  e_lsp_ask_deliver();
- e_lsp_overlay_deliver();
+}
+
+/**
+ * e_lsp_answers_ask_turn - An answer waits to be shown: ask for the key
+ * loop's turn.
+ *
+ * Asks only while an answer is ready, so a server that only publishes
+ * diagnostics never sends the key loop round.  Safe to call from a callback:
+ * the work is kept and runs at the turn, never here.
+ */
+static void e_lsp_answers_ask_turn(void)
+{
+ if (e_lsp_ask_next_ready())
+  wpe_paint_at_turn(e_lsp_answers_turn, NULL, E_LSP_ANSWER_WHAT);
 }
 
 /**
  * e_lsp_answer_busy - Does Esc have something of the language server's to
- * give up: an answer out, or a start the user waits for?
+ * give up: an answer out, an answer read and not yet shown, or a start the
+ * user waits for?
+ *
+ * An Esc typed in the gap between an answer's read and its turn gives the
+ * answer up, as it gives up one still out, instead of being spent on the
+ * tooltip that answer would have opened.
  */
 int e_lsp_answer_busy(void)
 {
  if (!g_lsp)
   return(0);
- if (e_lsp_ask_busy())
+ if (e_lsp_ask_busy() || e_lsp_ask_next_ready())
   return(1);
  return(e_lsp_rq.start_asked && !e_lsp_started(g_lsp));
 }
@@ -33165,12 +33202,12 @@ void e_lsp_answer_cancel(void)
 
  if (!g_lsp)
   return;
- if (!e_lsp_ask_busy())
+ if (!e_lsp_ask_busy() && !e_lsp_ask_next_ready())
  {
   e_lsp_start_cancel();
   return;
  }
- method = e_lsp_request_waited(g_lsp, NULL);
+ method =e_lsp_request_waited(g_lsp, NULL);
  snprintf(line, sizeof line, E_LSP_CANCELLED_FMT, e_lsp_rq.name,
           method ? method : "?");
  e_lsp_requests_give_up(g_lsp, E_D_REQ_CANCELLED);
@@ -35097,9 +35134,11 @@ void e_lsp_on_edit(FENSTER *f, int c)
  e_lsp_overlay_deliver();           /* an overlay answer this poll read */
  e_lsp_inlay_refresh_pending(f);    /* re-query inlays if the server flagged them */
  e_lsp_sem_refresh_pending(f);      /* re-query semantic tokens if flagged */
- /* An Alt-Q answer this poll read is shown at the key loop's top, once this
+ /* An Alt-Q answer this poll read is shown at the key loop's turn, once this
     key has been handled, so its positions are checked against the text the
-    key made. */
+    key made.  Asked again after every key: an answer a full queue refused
+    is not lost. */
+ e_lsp_answers_ask_turn();
 }
 
 /* A whole-buffer edit (undo / redo) landed from outside the per-keystroke path.

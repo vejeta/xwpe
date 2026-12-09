@@ -2293,15 +2293,36 @@ static void e_t_type_ahead_settle(void)
 }
 
 /**
+ * e_t_decoded_is_wheel - Did the decoder give a wheel step?
+ * @decoded: what e_t_decode_key returned.
+ *
+ * A wheel step is the editor's own scroll code, never a typed character that
+ * happens to have the same number.
+ * Return: non-zero for a step up or down.
+ */
+static int e_t_decoded_is_wheel(int decoded)
+{
+ if (e_input_was_char)
+  return 0;
+ return decoded == WPE_SCROLL_UP || decoded == WPE_SCROLL_DOWN;
+}
+
+/**
  * e_t_typed_kind - What a key the decoder gave is, for the screen owner.
  * @decoded: what e_t_decode_key returned; @held_before: g_mouse_buttons before it;
  * @key: receives the key for a press.
- * Return: WPE_TYPED_KEY for a press, RESIZED for a new size, else OTHER.
+ * Return: WPE_TYPED_KEY for a press, RESIZED for a new size, WHEEL for a
+ * wheel step, else OTHER.
  */
 static int e_t_typed_kind(int decoded, int held_before, int *key)
 {
  if (decoded == WPE_RESIZE && !e_input_was_char)
   return WPE_TYPED_RESIZED;
+ if (e_t_decoded_is_wheel(decoded))
+ {
+  *key = decoded;
+  return WPE_TYPED_WHEEL;
+ }
  if (!e_t_press_counts(decoded, held_before))
   return WPE_TYPED_OTHER;
  *key = decoded;

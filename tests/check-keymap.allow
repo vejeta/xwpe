@@ -365,12 +365,16 @@ we_term.c:e_t_key_is_mouse_event:* 2 compose
 we_term.c:e_t_mouse_wheel_key:* 2 compose
 we_term.c:e_t_paste_end_run:* 1 compose
 we_term.c:e_t_typed_kind:* 1 compose
+we_term.c:e_t_decoded_is_wheel:WPE_SCROLL_UP 1 compose
+we_term.c:e_t_decoded_is_wheel:WPE_SCROLL_DOWN 1 compose
 we_term.c:e_t_paste_swallows_lf:* 1 compose
 we_term.c:e_t_pointer_fold_key:WPE_RESIZE 1 compose
 we_unix.c:e_capture_cancel_asked:* 2 compose
 we_wayland.c:e_w_getch:* 1 compose
 we_wayland.c:ptr_axis:* 2 compose
 we_xterm.c:e_x_getch:* 5 compose
+we_xterm.c:e_x_take_press:WPE_SCROLL_UP 1 compose
+we_xterm.c:e_x_take_press:WPE_SCROLL_DOWN 1 compose
 we_xterm.c:e_x_kbhit:* 1 compose
 
 # ---- the cancel key's own owner --------------------------------------------
