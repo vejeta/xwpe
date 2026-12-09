@@ -2814,6 +2814,7 @@ EXTRA_DIST = \
   tests/test_edit_model_machine.py \
   tests/test_edit_model_rows.py \
   tests/test_edit_model_rules.py \
+  tests/test_edit_model_tab_width.py \
   tests/test_edit_model_utf8_positions.py \
   tests/test_empty_desktop.py \
   tests/test_empty_list_enter.py \
