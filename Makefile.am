@@ -2503,6 +2503,7 @@ EXTRA_DIST = \
   tests/x11/test_menu_project.py \
   tests/x11/test_menu_run.py \
   tests/x11/test_keymap.py \
+  tests/x11/test_alt_mask.py \
   tests/x11/test_menu_debug.py \
   tests/test_screen_owner.py \
   tests/x11/test_screen_owner.py \

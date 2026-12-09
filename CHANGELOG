@@ -20,6 +20,14 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* `xwpe` on X11 now finds the Alt modifier from the server's own modifier map
+  at start (Alt_L, Alt_R, then Meta_L, Meta_R), so the Alt menus and Alt-F5
+  work without a resource on a server that puts Alt on another modifier than
+  Mod1; with libx11-compat on macOS the Option key now matches the mask.  The
+  `xwpe*altMask` resource still wins when set (a value outside mod1-mod5 is
+  ignored), and the platform default stands when no modifier carries Alt or
+  Meta.  The choice is named in
+  $XWPE_UI_TRACE as `x11 alt mask <name> (<how>)`.
 * The language server is now read while an answer's tooltip, list or menu is
   open.  A second request that is out is answered and shown after the box
   closes instead of running into "Gave up waiting", and a server's own request

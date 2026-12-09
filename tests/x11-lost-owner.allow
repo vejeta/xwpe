@@ -24,6 +24,7 @@ WeXterm.c|WpeXInit|34|startup|opens the display, installs both handlers, maps th
 WeXterm.c|WpeXFontGet|6|startup|the core and Xft fonts are loaded once, before the window is mapped
 WeXterm.c|WpeXGeometryGet|1|startup|the requested geometry is computed once from the font
 WeXterm.c|WpeXDefaults|1|startup|reads the resource database of the display just opened
+WeXterm.c|x_alt_mask_from_server|2|startup|reads the modifier map once, by WpeXOptionsGet, before the window is mapped
 WeXterm.c|WpeXGCSetup|5|startup|the graphic context is made once, with the window
 WeXterm.c|x_palette_alloc_exact|1|startup|the 16 colours are allocated once, by WpeXColorGet
 WeXterm.c|x_palette_share_cell|2|startup|a colour cell is shared once, by WpeXColorGet
