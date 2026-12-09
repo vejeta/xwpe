@@ -1448,6 +1448,39 @@ static int cr_font_family_installed(const char *family)
  return found;
 }
 
+/**
+ * cr_font_setting_installed - Does a desktop font setting name a family the
+ * editor can draw with?
+ * @setting: the setting without its size, e.g. "JetBrains Mono Medium",
+ * "Liberation Mono Bold" or "Fira Code, monospace".
+ *
+ * A GNOME setting carries a style after the family and may list several
+ * families.  Pango parses it the way the window will, so a user whose
+ * setting is "JetBrains Mono Medium" keeps that font; only a setting none
+ * of whose families is installed gives way to "monospace".
+ *
+ * Return: 1 when any family of @setting is installed, else 0.
+ */
+static int cr_font_setting_installed(const char *setting)
+{
+ PangoFontDescription *desc = pango_font_description_from_string(setting);
+ const char *list = pango_font_description_get_family(desc);
+ gchar **names;
+ int i, found = 0;
+
+ if (!list)
+ {
+  pango_font_description_free(desc);
+  return 0;
+ }
+ names = g_strsplit(list, ",", -1);
+ for (i = 0; names[i] && !found; i++)
+  found = cr_font_family_installed(g_strstrip(names[i]));
+ g_strfreev(names);
+ pango_font_description_free(desc);
+ return found;
+}
+
 static const char *cr_get_system_monospace_font(void)
 {
  static char fontname[CR_FONT_QUERY_MAX];
@@ -1472,7 +1505,12 @@ static const char *cr_get_system_monospace_font(void)
   }
   /* A family the machine lacks gives way to "monospace"; the size stays,
      it is still the size the user asked for. */
-  if (*s && cr_font_family_installed(s)) return s;
+  if (*s && cr_font_setting_installed(s))
+  {
+   wpe_ui_trace("font family kept: %s", s);
+   return s;
+  }
+  wpe_ui_trace("font family absent, monospace used: %s", s);
  }
  return "monospace";
 }

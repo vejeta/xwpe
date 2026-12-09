@@ -7,6 +7,7 @@ tests/frames_compare.py D1 6 sends or names the sender itself, to move onto the 
 tests/frames_compare.py D3 2 adds the modifier reset itself, to move onto the door
 tests/frames_compare.py D4 3 starts a display of its own or the suite's, counted
 tests/host_tools.py D1 2 names the tool for the layer gates, sends nothing
+tests/macos_gui_smoke.py D1 2 Mac only: gives the XQuartz window the X input focus with xdotool on the display XQuartz serves, which no Linux display of the owner stands for; the smoke runs standalone on a Mac
 tests/test_backend_forced.py D1 2 sends or names the sender itself, to move onto the door
 tests/test_backend_forced.py D4 1 starts a display of its own or the suite's, counted
 tests/test_display_state.py D1 2 the guard rows press around the door on purpose, and one starts a server to end it

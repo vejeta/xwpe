@@ -21,7 +21,7 @@ import sys
 import pytest
 
 import gui_owner as owner_api
-from conftest import _find_xwpe_window, _sleep, launch_editor
+from conftest import _find_xwpe_window, launch_editor
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import program_gate  # noqa: E402
@@ -46,7 +46,6 @@ GENERIC_SETTING = "'monospace 10'"
 TRACE = "ui.trace"
 # The grid the editor takes; the last one is the size its first frame has.
 TAKEN_GRID = re.compile(r"grid (\d+)x(\d+) taken")
-SETTLE_S = 1.5
 
 
 def _pid_alive(pid):
@@ -120,14 +119,53 @@ def _grid_under_setting(owner, request, home, answer):
     try:
         assert _find_xwpe_window(timeout=WINDOW_S), \
             "the editor's window did not appear under %s" % answer
-        _sleep(SETTLE_S)
-        grids = TAKEN_GRID.findall((home / TRACE).read_text())
+        owner_api.wait_for(lambda: TAKEN_GRID.search(
+            owner_api.trace_text(home / TRACE)),
+            "the grid under %s" % answer, WINDOW_S)
+        grids = TAKEN_GRID.findall(owner_api.trace_text(home / TRACE))
     finally:
         owned.end()
     assert grids, "the editor under %s never said which grid it took" % answer
     return tuple(int(n) for n in grids[-1])
 
 
+def _installed_monospace_family():
+    """One monospace family this machine has, from fontconfig, or None.
+    The family is the first name of the first line fc-list prints."""
+    try:
+        listing = owner_api.run_tool(["fc-list", ":spacing=mono", "family"],
+                                     WINDOW_S)
+    except (OSError, owner_api.OwnerFailure):
+        return None
+    for line in (listing.stdout or b"").decode("utf-8", "replace").splitlines():
+        family = line.split(",")[0].strip()
+        if family and "'" not in family:
+            return family
+    return None
+
+
+def _trace_has(home, needle):
+    """The first line of the editor's trace in @home holding @needle."""
+    return owner_api.trace_line(home / TRACE, needle)
+
+
+# @scenario SC-macos-32
+def test_a_styled_setting_of_an_installed_family_keeps_the_family(
+        xserver, gui_owner, tmp_path, request):
+    """A desktop setting that adds a style to an installed family ("Bold")
+    keeps the family: the editor does not fall back to "monospace" because
+    the whole string is not a family name."""
+    family = _installed_monospace_family()
+    if family is None:
+        pytest.skip("no monospace family listed by fc-list on this machine")
+    setting = "'%s Bold 10'" % family
+    _grid_under_setting(gui_owner, request, tmp_path / "styled", setting)
+    kept = _trace_has(tmp_path / "styled", "font family kept: %s Bold" % family)
+    assert kept, "under %s the editor did not keep the family %s: %s" % (
+        setting, family, owner_api.trace_text(tmp_path / "styled" / TRACE))
+
+
+# @scenario SC-macos-30
 def test_a_setting_naming_an_absent_font_keeps_the_monospace_grid(
         xserver, gui_owner, tmp_path, request):
     """A desktop setting whose family is not installed gives the grid a

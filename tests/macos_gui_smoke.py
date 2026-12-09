@@ -49,10 +49,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOP = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import gui_owner  # noqa: E402
+from gui_owner import scaled  # noqa: E402
 VARIANTS = ("libx11-compat", "xquartz")
 EDIT_CHECK = "open, edit, save and quit"
 # The reason a Linux host gives; it names the host, so the report may read
@@ -119,24 +121,25 @@ def totals(results):
     return 1 if counts["FAIL"] else 0
 
 
-def scaled(seconds):
-    """A deadline stretched by XWPE_TEST_WAIT_SCALE, as the suite's are."""
+def wait_for(probe, what, seconds):
+    """Call probe through the suite's wait owner until it returns something
+    true or the deadline (stretched by the owner) passes; return the answer,
+    or None when the deadline passed.  The step that needs the answer says
+    what was missing, so the owner's timeout is not the failure."""
     try:
-        scale = float(os.environ.get("XWPE_TEST_WAIT_SCALE", "1"))
-    except ValueError:
-        scale = 1.0
-    return seconds * max(scale, 1.0)
+        return gui_owner.wait_for(probe, what, seconds, poll=POLL_S)
+    except gui_owner.OwnerTimeout:
+        return None
 
 
-def wait_for(probe, seconds):
-    """Call probe until it returns something true or the deadline passes;
-    return its last answer."""
-    deadline = time.monotonic() + scaled(seconds)
-    answer = probe()
-    while not answer and time.monotonic() < deadline:
-        time.sleep(POLL_S)
-        answer = probe()
-    return answer
+def wait_saved(session, want):
+    """Wait until the file the editor saves to holds exactly @want; return
+    whether it did.  Used after F2, so the step goes on as soon as the write
+    lands and never after a fixed time."""
+    def saved():
+        with open(session.source, encoding="utf-8", errors="replace") as fh:
+            return fh.read() == want
+    return wait_for(saved, "the file to hold the saved text", SAVE_S)
 
 
 def run_osascript(script):
@@ -254,7 +257,7 @@ class Session:
                                          stdin=subprocess.DEVNULL,
                                          pass_fds=(dump_fd,))
         os.close(dump_fd)
-        self.window = wait_for(self.find_window, WINDOW_S)
+        self.window = wait_for(self.find_window, "the editor's window", WINDOW_S)
         if not self.window:
             raise SmokeFailed("no window appeared (editor %s)" % self.exit_word())
         self.wait_state(lambda s: s.ctx == "edit", "the editor to wait for keys")
@@ -309,7 +312,7 @@ class Session:
 
     def wait_state(self, holds, what, seconds=STATE_S):
         """Wait for a state that @holds; return it, or fail naming @what."""
-        found = wait_for(lambda: self.matching_state(holds), seconds)
+        found = wait_for(lambda: self.matching_state(holds), what, seconds)
         if not found:
             last = self.state()
             raise SmokeFailed("waited for %s; last state ctx=%s line 1=%r (editor %s)"
@@ -422,11 +425,7 @@ def step_save(session):
     """Press F2; the file on disk must then hold what the window holds."""
     want = TYPED + UTF8_LINE + "\n"
     press_key_code(KEY_F2)
-
-    def saved():
-        with open(session.source, encoding="utf-8", errors="replace") as fh:
-            return fh.read() == want
-    if not wait_for(saved, SAVE_S):
+    if not wait_saved(session, want):
         with open(session.source, encoding="utf-8", errors="replace") as fh:
             raise SmokeFailed("F2 did not save: the file holds %r" % fh.read())
     return "F2 saved it to disk"
@@ -453,7 +452,7 @@ def step_alt_menu(session):
     before = session.state().first_line()
     type_text(FILE_LETTER, "option down")
     opened = wait_for(lambda: session.matching_state(lambda s: s.ctx == "menu"),
-                      STATE_S)
+                      "Option-F to open the File menu", STATE_S)
     if opened:
         press_key_code(KEY_ESCAPE)
         press_key_code(KEY_ESCAPE)
@@ -480,11 +479,7 @@ def resave(session, first_line):
     quit that follows meets no question about unsaved changes."""
     want = first_line + "\n"
     press_key_code(KEY_F2)
-
-    def saved():
-        with open(session.source, encoding="utf-8", errors="replace") as fh:
-            return fh.read() == want
-    if not wait_for(saved, SAVE_S):
+    if not wait_saved(session, want):
         raise SmokeFailed("F2 did not save the text Option-F typed")
 
 

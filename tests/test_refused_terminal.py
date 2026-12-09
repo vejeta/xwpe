@@ -14,6 +14,7 @@ EXIT_REFUSED = 1
 REFUSAL_LINE = "Terminal Not in the right mode"
 
 
+# @scenario SC-session-end-18
 def test_a_terminal_without_cursor_addressing_is_refused_cleanly():
     done = gui_owner.Terminal.run(gui_owner.current(), WPE_BIN, [],
                                   REFUSAL_TIMEOUT_S, extra_env={"TERM": "dumb"})
