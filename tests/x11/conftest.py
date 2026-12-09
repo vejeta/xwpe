@@ -761,7 +761,14 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     # the menu code without this override.  xwpe reads ~/.Xdefaults via
     # WpeXDefaults() when RESOURCE_MANAGER is unset, and the fixture already
     # sets HOME to tmp_path below, so a per-session resources file is enough.
-    (tmp_path / ".Xdefaults").write_text("xwpe.altMask: mod1\n")
+    # XWPE_TEST_ALT_RESOURCE: the value of that resource ("mod4"), or "" for
+    # no resource at all, so the editor finds Alt from the server itself
+    # (tests/x11/test_alt_mask.py).
+    alt_resource = dict(getattr(request, "param", None) or {}).get(
+        "XWPE_TEST_ALT_RESOURCE", "mod1")
+    if alt_resource:
+        (tmp_path / ".Xdefaults").write_text(
+            "xwpe.altMask: %s\n" % alt_resource)
     # XWPE_LSP_NO_EAGER: these are chrome/dialog/menu tests that compare
     # full-screen pixel deltas.  If a language server (clangd for the .c file)
     # is installed on the box, its eager start pops an asynchronous "Messages"
@@ -781,6 +788,7 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     # session), the font size and the eager-server opt-out are set.
     param = dict(getattr(request, "param", None) or {})
     # XWPE_TEST_SOURCE: a test that needs its own program in t.c, not env.
+    param.pop("XWPE_TEST_ALT_RESOURCE", None)
     source = param.pop("XWPE_TEST_SOURCE", None)
     # XWPE_TEST_GATE: the language of the program's gate lines (tests/
     # program_gate.py).  The gate's folder is the row's own, known only here,

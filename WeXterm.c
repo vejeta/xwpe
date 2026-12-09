@@ -23,6 +23,7 @@
 #include <X11/Xutil.h>
 #include <X11/Xresource.h>
 #include <X11/Xatom.h>
+#include <X11/XKBlib.h>
 #include "Xwpe.h"
 #include "WeXterm.h"
 #include "we_xbackbuf.h"
@@ -1315,8 +1316,166 @@ void WpeXGeometryGet(XrmDatabase xresdb, XrmQuark *name_list,
  return ;
 }
 
+/* How the Alt modifier was chosen, for the trace line. */
+#define E_X_ALT_HOW_RESOURCE "resource"
+#define E_X_ALT_HOW_SERVER "server"
+#define E_X_ALT_HOW_DEFAULT "default"
+
+/* The modifiers a server can carry Alt on: Mod1 to Mod5, in the order of the
+   rows of XGetModifierMapping after Shift, Lock and Control. */
+#define E_X_FIRST_ALT_ROW 3
+#define E_X_ALT_ROWS 5
+
+/** The names of the keysyms that stand for Alt, best first: a real Alt before
+    a Meta.  Looked up by name, as the key table (we_keymap.c) owns the XK_
+    constants. */
+static const char *const e_x_alt_keysyms[] =
+ { "Alt_L", "Alt_R", "Meta_L", "Meta_R" };
+#define E_X_ALT_KEYSYMS \
+ ((int)(sizeof e_x_alt_keysyms / sizeof e_x_alt_keysyms[0]))
+
+/**
+ * x_alt_mask_name - The name of the modifier a mask stands for ("mod1" ..
+ * "mod5"), for the trace; "none" for any other value.
+ * @mask: one of Mod1Mask .. Mod5Mask.
+ */
+static const char *x_alt_mask_name(unsigned int mask)
+{
+ switch (mask)
+ {
+  case Mod1Mask: return "mod1";
+  case Mod2Mask: return "mod2";
+  case Mod3Mask: return "mod3";
+  case Mod4Mask: return "mod4";
+  case Mod5Mask: return "mod5";
+  default: return "none";
+ }
+}
+
+/**
+ * x_alt_row_carries - Tell whether one modifier of the server holds a key
+ * that makes @want.
+ * @map: the server's modifier map.
+ * @row: the modifier's row in the map (Mod1 is row 3).
+ * @want: the keysym looked for.
+ */
+static int x_alt_row_carries(XModifierKeymap *map, int row, KeySym want)
+{
+ int i;
+ KeyCode code;
+
+ for (i = 0; i < map->max_keypermod; i++)
+ {
+  code = map->modifiermap[row * map->max_keypermod + i];
+  if (code != 0 &&
+      XkbKeycodeToKeysym(WpeXInfo.display, code, 0, 0) == want)
+   return 1;
+ }
+ return 0;
+}
+
+/**
+ * x_alt_mask_from_server - Find which modifier the X server carries Alt on.
+ *
+ * Asks the server's modifier map for the modifier that holds Alt_L, then
+ * Alt_R, then Meta_L, then Meta_R.  What the user gets is that the Alt menus
+ * and Alt-F5 work on any X server without a resource: Mod1 on Linux, and
+ * whatever XQuartz or libx11-compat on macOS maps the Option key to.
+ *
+ * Return: the Mod1Mask .. Mod5Mask bit, or 0 when no modifier carries Alt or
+ * Meta (or the map cannot be read).
+ */
+static unsigned int x_alt_mask_from_server(void)
+{
+ XModifierKeymap *map = XGetModifierMapping(WpeXInfo.display);
+ unsigned int found = 0;
+ int k, r;
+
+ if (map == NULL)
+  return 0;
+ for (k = 0; k < E_X_ALT_KEYSYMS && found == 0; k++)
+ {
+  for (r = 0; r < E_X_ALT_ROWS && found == 0; r++)
+  {
+   if (x_alt_row_carries(map, E_X_FIRST_ALT_ROW + r,
+                         XStringToKeysym(e_x_alt_keysyms[k])))
+    found = Mod1Mask << r;
+  }
+ }
+ XFreeModifiermap(map);
+ return found;
+}
+
+/**
+ * x_alt_mask_from_resource - Read the xwpe.altMask resource ("mod1" ..
+ * "mod5").
+ * @xresdb: the X resource database.
+ * @name_list: name quarks, second element free for this call.
+ * @class_list: class quarks, second element free for this call.
+ *
+ * Return: the Mod1Mask .. Mod5Mask bit it names, or 0 when it is not set or
+ * names nothing valid.
+ */
+static unsigned int x_alt_mask_from_resource(XrmDatabase xresdb,
+                                             XrmQuark *name_list,
+                                             XrmQuark *class_list)
+{
+ XrmRepresentation return_value;
+ XrmValue xval;
+ const char *p;
+ int n;
+
+ name_list[1] = XrmStringToQuark("altMask");
+ class_list[1] = XrmStringToQuark("AltMask");
+ if (!XrmQGetResource(xresdb, name_list, class_list, &return_value, &xval))
+  return 0;
+ if (WpeStrnccmp((char *)xval.addr, "mod", 3) != 0)
+  return 0;
+ /* Accept both "modN" (X11 convention) and "mod N" (a legacy spelling the
+    historical parser at xval.addr[4] silently required): scan past the
+    "mod" prefix and any whitespace to find the digit. */
+ p = (const char *)xval.addr + 3;
+ while (*p == ' ' || *p == '\t') p++;
+ n = *p - '0';
+ if (n < 1 || n > E_X_ALT_ROWS)
+  return 0;
+ return Mod1Mask << (n - 1);
+}
+
+/**
+ * x_alt_mask_choose - Settle the modifier the editor takes as Alt.
+ * @xresdb: the X resource database.
+ * @name_list: name quarks, second element free for this call.
+ * @class_list: class quarks, second element free for this call.
+ *
+ * The xwpe.altMask resource wins when set; else the server's own modifier map
+ * says; else the platform default stands.  The choice is named in
+ * $XWPE_UI_TRACE as "x11 alt mask <name> (<how>)".  The result is in
+ * WpeXInfo.altmask.
+ */
+static void x_alt_mask_choose(XrmDatabase xresdb, XrmQuark *name_list,
+                              XrmQuark *class_list)
+{
+ const char *how = E_X_ALT_HOW_RESOURCE;
+ unsigned int mask = x_alt_mask_from_resource(xresdb, name_list, class_list);
+
+ if (mask == 0)
+ {
+  how = E_X_ALT_HOW_SERVER;
+  mask = x_alt_mask_from_server();
+ }
+ if (mask == 0)
+ {
+  how = E_X_ALT_HOW_DEFAULT;
+  mask = WPE_X11_DEFAULT_ALTMASK;
+ }
+ WpeXInfo.altmask = mask;
+ wpe_ui_trace("x11 alt mask %s (%s)", x_alt_mask_name(mask), how);
+}
+
 /* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - *\
-  WpeXOptionsGet - Get miscellaneous options from the X resources.
+  WpeXOptionsGet - Get miscellaneous options from the X resources, and the
+  Alt modifier from the resource or the server (x_alt_mask_choose).
 
     Parameters:
       xresdb       (In)  X resource database
@@ -1330,40 +1489,7 @@ void WpeXOptionsGet(XrmDatabase xresdb, XrmQuark *name_list,
  XrmRepresentation return_value;
  XrmValue xval;
 
- WpeXInfo.altmask = WPE_X11_DEFAULT_ALTMASK;
- name_list[1] = XrmStringToQuark("altMask");
- class_list[1] = XrmStringToQuark("AltMask");
- if (XrmQGetResource(xresdb, name_list, class_list, &return_value, &xval))
- {
-  if (WpeStrnccmp((char *)xval.addr, "mod", 3) == 0)
-  {
-   /* Accept both "modN" (X11 convention) and "mod N" (a legacy spelling the
-      historical parser at xval.addr[4] silently required): scan past the
-      "mod" prefix and any whitespace to find the digit. */
-   const char *p = (const char *)xval.addr + 3;
-   while (*p == ' ' || *p == '\t') p++;
-   switch (*p - '0')
-   {
-    case 1:
-     WpeXInfo.altmask = Mod1Mask;
-     break;
-    case 2:
-     WpeXInfo.altmask = Mod2Mask;
-     break;
-    case 3:
-     WpeXInfo.altmask = Mod3Mask;
-     break;
-    case 4:
-     WpeXInfo.altmask = Mod4Mask;
-     break;
-    case 5:
-     WpeXInfo.altmask = Mod5Mask;
-     break;
-    default:
-     break;
-   }
-  }
- }
+ x_alt_mask_choose(xresdb, name_list, class_list);
  *iconic = NormalState;
  name_list[1] = XrmStringToQuark("iconic");
  class_list[1] = XrmStringToQuark("Iconic");

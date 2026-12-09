@@ -98,6 +98,7 @@ PROBES = {
     # read standard input, a screen dump, a virtual machine.  None of them
     # is started to ask whether it runs.
     "xwd": PRESENCE_ONLY,
+    "xmodmap": PRESENCE_ONLY,
     "xwininfo": PRESENCE_ONLY,
     "matchbox-window-manager": PRESENCE_ONLY,
     "twm": PRESENCE_ONLY,
