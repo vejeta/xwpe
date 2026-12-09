@@ -57,6 +57,13 @@ root|dump_getch|the display's key reader of the test dump
 root|dump_take_key|the display's key look of the test dump
 root|dump_typed_take|the display's take of one thing typed, for a waiting box, of the test dump
 
+# ---- the steps of a held-button drag (e_hold_follow): the hold owner runs them, one per turn,
+# inside the user's own press, the way a box's own loop runs its buttons ------------
+root|e_selection_step|a step of a text selection dragged with the button held
+root|e_lst_thumb_step|a step of a list's scrollbar thumb dragged with the button held
+root|e_opt_eck_step|a step of a dialog dragged by its title with the button held
+root|e_fl_name_follow|a step of a file name carried in a list with the button held
+
 # ---- sites a callback reaches ------------------------------------------------------
 # The first run of --list, by file.  The pass is the one that moves the site onto
 # the owner: M2 and M3 the debugger's end and stop, M4 the bars, the waiting lines,
@@ -150,7 +157,6 @@ site|we_fl_unix.c|WpeDrawFileManager|e_pr_str|11|M5|reached from e_prj_ob_svas
 site|we_hfkt.c|e_status_paint|e_pr_str|1|M5|reached from e_d_bsp_notice
 site|we_main.c|e_ini_desk|e_pr_uul|1|M5|reached from e_prj_ob_svas
 site|we_mouse.c|e_opt_drag_snapshot|e_open_view|2|M5|reached from e_prj_ob_svas
-site|we_mouse.c|e_opt_eck_mouse|e_close_view|1|M5|reached from e_prj_ob_svas
 site|we_mouse.c|e_opt_eck_mouse|e_std_rahmen|2|M5|reached from e_prj_ob_svas
 site|we_opt.c|e_opt_close|e_close_view|1|M5|reached from e_prj_ob_svas
 site|we_opt.c|e_opt_draw_button|e_pr_str|2|M5|reached from e_prj_ob_svas
@@ -210,9 +216,8 @@ site|we_winkind.c|e_window_raise|e_switch_window|1|M5|reached from ai_plan_finis
 # scanner reaches e_prog_switch from the project options box.  The window is opened by
 # the user's key; the sites are the project box's own drawing.
 site|we_mouse.c|e_eck_mouse|e_ed_rahmen|2|M5|reached from e_prj_ob_svas
-site|we_mouse.c|e_lst_mouse|e_pr_char|6|M5|reached from e_prj_ob_svas
-site|we_mouse.c|e_lst_mouse|e_refresh|4|M5|reached from e_prj_ob_svas
-site|we_mouse.c|fl_wnd_mouse|e_refresh|1|M5|reached from e_prj_ob_svas
+site|we_mouse.c|e_lst_thumb_drag|e_refresh|1|M5|reached from e_prj_ob_svas
+site|we_mouse.c|e_lst_thumb_mark|e_pr_char|2|M5|reached from e_prj_ob_svas
 site|we_progn.c|e_inlay_put_cell|e_pr_char|1|M5|reached from e_prj_ob_svas
 site|we_progn.c|e_pr_c_line|e_pr_char|11|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_move_window_recompose|e_ed_rahmen|1|M5|reached from e_prj_ob_svas

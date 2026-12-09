@@ -250,12 +250,12 @@ def test_sigterm_with_an_arrow_held_ends_the_editor(xwpe):
 
 
 # @scenario SC-hold-repeat-07
+@pytest.mark.window_manager_xfwm4
 @pytest.mark.parametrize("xwpe", [SEEDED], indirect=True)
 def test_a_new_size_stops_the_repeat_of_a_held_arrow(xwpe):
     """The down arrow held and the window made smaller: the cursor moves no
     more while the button stays down.  Needs a window smaller than the
-    screen; a window manager that keeps it at the screen's size skips the
-    row."""
+    screen, so the row runs under xfwm4, which resizes the window."""
     before = xwpe.screenshot()
     with _hold_on(xwpe, DOWN_ARROW):
         _wait_for_the_first_step(xwpe, before)
@@ -263,8 +263,7 @@ def test_a_new_size_stops_the_repeat_of_a_held_arrow(xwpe):
         resized = gui_owner.holds_within(
             lambda: _door(xwpe).geometry(_window(xwpe)) == (SMALL_W, SMALL_H),
             "the window to take its new size", RESIZE_WAIT_S)
-        if not resized:
-            pytest.skip("the window manager keeps the editor's window at the screen's size")
+        assert resized, "the window manager did not give the editor's window the new size"
         moved = _the_view_moves(xwpe)
     assert not moved, "the repeat went on after the new size"
     assert xwpe.proc.poll() is None, "xwpe died"

@@ -148,18 +148,6 @@ void e_mouse_flush(void)
 #endif
 }
 
-int e_mshit()
-{
- extern struct mouse e_mouse;
- int g[4]; /* = { 3, 0, 0, 0 };  */
- g[0] = 3;  g[1] = 0;
-
- fk_mouse(g);
- e_mouse.x = g[2]/8;
- e_mouse.y = g[3]/8;
- return(g[1]);
-}
-
 /**
  * e_window_key - The key that brings window number @i of the desk to the front.
  * @cn: the desk
@@ -243,9 +231,13 @@ int e_m3_mouse()
  extern int nblst;
  int i, last;
 
- if (e_mouse.y != MAXSLNS-1) return(WPE_ESC);
- while (e_mshit())
-  ;
+ /* A click on another row is not a click on the bar. */
+ if (e_mouse.y != MAXSLNS-1)
+  return(WPE_ESC);
+ /* A click a key, a new size or another window cut short chooses nothing:
+    the caller must not read it as an Escape that closes the window. */
+ if (!e_hold_until_release("a click on the status row"))
+  return(0);
  /* The row shows a path or a line the editor said: no entry of the bar is
     under the click. */
  if (!e_status_shows_hints())
@@ -553,14 +545,173 @@ char *e_pt_btstr(int x, int y, int n, char *buffer)
  return(buffer);
 }
 
+/* A file name carried by the pointer: the cells it is drawn in, and the
+   screen it hides while it is over it. */
+typedef struct
+{
+ FLWND *fw;
+ int sw;           /* the list can carry a name (the file manager's, not a dropdown's) */
+ int xa, ya;       /* the cell the press was on */
+ int xdif;         /* how far the name's first cell is left of the pointer */
+ int xn, yn;       /* where the name is drawn now */
+ int c;            /* the first cell of the name inside the row */
+ int mlen;         /* the name's width in cells (not bytes) */
+ char *file;       /* the name as cells */
+ char *bgrd;       /* the screen under it */
+ int carrying;     /* the name has left its row and follows the pointer */
+ int opened;       /* the name is a file of the window already: it is opened, not carried */
+} EFlCarry;
+
+/**
+ * e_fl_name_start - Find where the name under a press starts and how wide it is.
+ * @d: the carry; its list window and press cell are set.
+ *
+ * Sets the first cell of the name inside its row, the offset of the pointer
+ * from it and the name's width, and takes the two cell buffers the carry
+ * draws with.
+ */
+static void e_fl_name_start(EFlCarry *d)
+{
+ extern struct mouse e_mouse;
+ FLWND *fw = d->fw;
+ const char *name = fw->df->name[fw->nf];
+ int c;
+
+ d->xdif = e_mouse.x - fw->xa;
+ if (fw->srcha >= 0)
+  c = fw->srcha;
+ else
+ {
+  for (c = 0; name[c] && (name[c] <= 32 || name[c] >= 127); c++)
+   ;
+  if (!WpeIsXwin())
+   c += 3;
+ }
+ d->c = c;
+ for (d->mlen = 1; name[c + d->mlen] && name[c + d->mlen] != ' '; d->mlen++)
+  ;
+ d->file = MALLOC(d->mlen * sizeof(SCREENCELL));
+ d->bgrd = MALLOC(d->mlen * sizeof(SCREENCELL));
+}
+
+/**
+ * e_fl_name_lift - The name leaves its row: it is drawn at the pointer.
+ * @d: the carry; the pointer is on a cell other than the press.
+ *
+ * A name that is already a file of the window is opened by the release
+ * instead of carried; any other name is lifted off the list and follows the
+ * pointer until the release.
+ */
+static void e_fl_name_lift(EFlCarry *d, int x, int y)
+{
+ FLWND *fw = d->fw;
+ SCREENCELL *cells = (SCREENCELL *)d->file;
+ int i;
+
+ if (fw->srcha < 0)
+ {
+  FLBFFR *b = e_window_files(fw->f);
+
+  if (b->cd->anz > fw->nf)
+  {
+   d->opened = 1;
+   return;
+  }
+  d->xdif -= (d->c + 1);
+ }
+ for (i = 0; i < d->mlen; i++)
+ {
+  cells[i].ch = *(fw->df->name[fw->nf] + d->c + i);
+  cells[i].attr = fw->f->fb->fz.fb;
+  cells[i].flags = 0;
+ }
+ d->xn = x;
+ d->yn = y;
+ e_gt_btstr(x - d->xdif, y, d->mlen, d->bgrd);
+ d->carrying = 1;
+}
+
+/**
+ * e_fl_name_follow - One step of a file name carried by the pointer.
+ * @ctx: the carry; @x, @y: the cell the pointer is on.
+ *
+ * What the user sees: the name goes with the pointer, and the screen it
+ * covered is put back behind it.
+ */
+static void e_fl_name_follow(void *ctx, int x, int y)
+{
+ EFlCarry *d = (EFlCarry *)ctx;
+
+ if (d->opened)
+  return;
+ if (!d->carrying)
+ {
+  if (!d->sw || (x == d->xa && y == d->ya))
+   return;
+  e_fl_name_lift(d, x, y);
+  if (d->opened)
+   return;
+ }
+ e_pt_btstr(d->xn - d->xdif, d->yn, d->mlen, d->bgrd);
+ d->xn = x;
+ d->yn = y;
+ e_gt_btstr(x - d->xdif, y, d->mlen, d->bgrd);
+ e_pt_btstr(x - d->xdif, y, d->mlen, d->file);
+ e_refresh();
+}
+
+/**
+ * e_fl_name_press - A press on the name of the list's current entry.
+ * @sw: the list can carry a name; @k: the key of the press; @fw: the list.
+ *
+ * What the user gets: a click acts when the button is let go (opens the
+ * entry, or the key of the click's button), and a name dragged off its row
+ * follows the pointer and is handed back as the click's key where it is let
+ * go, the screen under it put back.  A name that is a file of the window
+ * is opened instead.  A new size, another window on top, a key or a lost
+ * display ends the drag and chooses nothing.
+ * Return: the key to act on, 0 when nothing is to be done.
+ */
+static int e_fl_name_press(int sw, int k, FLWND *fw)
+{
+ extern struct mouse e_mouse;
+ EFlCarry d;
+ EHoldWhy why;
+ int ret;
+
+ memset(&d, 0, sizeof(d));
+ d.fw = fw;
+ d.sw = sw;
+ d.xa = e_mouse.x;
+ d.ya = e_mouse.y;
+ e_fl_name_start(&d);
+ why = e_hold_follow("a file name dragged in a list", E_HOLD_ON_EVENT,
+                     e_fl_name_follow, &d);
+ if (why != E_HOLD_END_RELEASE)
+  ret = 0;
+ else if (d.carrying)
+  ret = k;
+ else if (d.opened)
+  ret = WPE_CR;
+ else if (sw && k == -2)
+  ret = AltU;
+ else if (sw && k == -4)
+  ret = AltM;
+ else
+  ret = WPE_CR;
+ if (d.carrying && !e_hold_why_is_desk_change(why))
+  e_pt_btstr(d.xn - d.xdif, d.yn, d.mlen, d.bgrd);
+ FREE(d.file);
+ FREE(d.bgrd);
+ return(ret);
+}
+
 int fl_wnd_mouse(sw, k, fw)
      int sw;
      int k;
      FLWND *fw;
 {
    extern struct mouse e_mouse;
-   int MLEN, i, c, xa, ya, xn, yn, xdif;
-   char *file, *bgrd;
    if(e_mouse.x == fw->xe && e_mouse.y >= fw->ya && e_mouse.y < fw->ye)
    {  fw->nf = e_lst_mouse(fw->xe, fw->ya, fw->ye-fw->ya, 0,
 						fw->df->anz, fw->nf);
@@ -575,61 +726,7 @@ int fl_wnd_mouse(sw, k, fw)
 			 e_mouse.x >= fw->xa && e_mouse.x < fw->xe)
    {  if(fw->nf == e_mouse.y - fw->ya + fw->ia
 		 && e_mouse.y - fw->ya + fw->ia < fw->df->anz)
-      {  /*  if(k == -2) {  while (e_mshit() != 0);  return(AltU);  }
-	 else if(k == -4) {  while (e_mshit() != 0);  return(AltM);  }
-	 else   */
-	 {  xa = e_mouse.x; ya = e_mouse.y; xdif = e_mouse.x - fw->xa;
-	    if(fw->srcha >= 0) c = fw->srcha;
-	    else
-	    {  for(c = 0; *(fw->df->name[fw->nf]+c)
-			&& ( *(fw->df->name[fw->nf]+c) <= 32
-			  || *(fw->df->name[fw->nf]+c) >= 127); c++);
-	       if(!WpeIsXwin()) c += 3;
-	    }
-	    for(MLEN = 1; *(fw->df->name[fw->nf]+c+MLEN)
-			&& *(fw->df->name[fw->nf]+c+MLEN) != ' '; MLEN++);
-	    /* MLEN is the number of cells (not bytes) */
-	    file = MALLOC(MLEN * sizeof(SCREENCELL));
-	    bgrd = MALLOC(MLEN * sizeof(SCREENCELL));
-	    while (e_mshit() != 0)
-	    if(sw && (e_mouse.x != xa || e_mouse.y != ya))
-	    {  xn = e_mouse.x;  yn = e_mouse.y;
-	       if(fw->srcha < 0)
-	       {  FLBFFR *b = e_window_files(fw->f);
-		  if(b->cd->anz > fw->nf)
-		  {  while (e_mshit() != 0);
-		     FREE (file);  FREE (bgrd);  return(WPE_CR);
-		  }
-		  for(c = 0; *(fw->df->name[fw->nf]+c)
-			&& ( *(fw->df->name[fw->nf]+c) <= 32
-			  || *(fw->df->name[fw->nf]+c) >= 127); c++);
-		  if(!WpeIsXwin()) c += 3;
-		  xdif -= (c + 1);
-	       }
-	       { SCREENCELL *fcells = (SCREENCELL *)file;
-	         for (i = 0; i < MLEN; i++)
-	         {  fcells[i].ch = *(fw->df->name[fw->nf]+c+i);
-		    fcells[i].attr = fw->f->fb->fz.fb;
-		    fcells[i].flags = 0;
-	         }
-	       }
-	       e_gt_btstr(e_mouse.x-xdif, e_mouse.y, MLEN, bgrd);
-	       while (e_mshit() != 0)
-	       {  e_pt_btstr(xn-xdif, yn, MLEN, bgrd);
-		  xn = e_mouse.x;  yn = e_mouse.y;
-		  e_gt_btstr(e_mouse.x-xdif, e_mouse.y, MLEN, bgrd);
-		  e_pt_btstr(e_mouse.x-xdif, e_mouse.y, MLEN, file);
-		  e_refresh();
-	       }
-	       e_pt_btstr(xn-xdif, yn, MLEN, bgrd);
-	       FREE (file);  FREE (bgrd);
-	       return(k);
-	    }
-	    FREE (file);  FREE (bgrd);
-	    if(sw && k == -2) return(AltU);
-	    else if(sw && k == -4) return(AltM);
-	    else return(WPE_CR);
-	 }
+      {  return(e_fl_name_press(sw, k, fw));
       }
       else {  if (e_hold_until_release("a click on a list row"))
 	       fw->nf = e_mouse.y - fw->ya + fw->ia;
@@ -889,6 +986,116 @@ void e_scroll_drag_v(FENSTER *f)
 /* What the trace calls the wait of a click on a scrollbar track. */
 #define E_LST_TRACK_CLICK "a click on a scrollbar track"
 
+/* A scrollbar thumb of a list being dragged, in cells. */
+typedef struct
+{
+ int x, y;         /* the bar's first cell */
+ int n;            /* the bar's length, arrows included */
+ int sw;           /* 0: a vertical bar, 1: a horizontal one */
+ int frb;          /* the colour the bar is drawn in */
+ int iold, inew;   /* the thumb's cell, before and after the step */
+} ELstThumb;
+
+/* The cell of the thumb for a pointer at (@x, @y): along the bar, off its arrows. */
+static int e_lst_thumb_cell(const ELstThumb *t, int x, int y)
+{
+ int first = t->sw == 0 ? t->y : t->x;
+ int cell = t->sw == 0 ? y : x;
+
+ if (cell < first + 1)
+  cell = first + 1;
+ if (cell > first + t->n - 2)
+  cell = first + t->n - 2;
+ return cell;
+}
+
+/* Draw the thumb's mark at @cell: the active or the idle one. */
+static void e_lst_thumb_mark(const ELstThumb *t, int cell, int mark)
+{
+ if (t->sw == 0)
+  e_pr_char(t->x, cell, mark, t->frb);
+ else
+  e_pr_char(cell, t->y, mark, t->frb);
+}
+
+/**
+ * e_lst_thumb_step - One step of a list's scrollbar thumb dragged with the button down.
+ * @ctx: the thumb; @x, @y: the pointer's cell.
+ *
+ * What the user sees: the thumb goes to the pointer's place along the bar,
+ * and is drawn again only when it reached a new cell.
+ */
+static void e_lst_thumb_step(void *ctx, int x, int y)
+{
+ ELstThumb *t = (ELstThumb *)ctx;
+
+ t->inew = e_lst_thumb_cell(t, x, y);
+ if (t->iold == t->inew)
+  return;
+ e_lst_thumb_mark(t, t->iold, MCI);
+ e_lst_thumb_mark(t, t->inew, MCA);
+#ifdef NEWSTYLE
+ if (t->sw == 0)
+ {
+  e_make_xrect(t->x, t->y+1, t->x, t->y+t->n-2, 0);
+  e_make_xrect_abs(t->x, t->inew, t->x, t->inew, 1);
+ }
+ else
+ {
+  e_make_xrect(t->x+1, t->y, t->x+t->n-2, t->y, 0);
+  e_make_xrect_abs(t->inew, t->y, t->inew, t->y, 1);
+ }
+#endif
+ e_refresh();
+ t->iold = t->inew;
+}
+
+/**
+ * e_lst_thumb_drag - Drag a list's scrollbar thumb and say where the list goes.
+ * @x, @y, @n, @sw: the bar (see e_lst_mouse); @max: how many entries the list has.
+ * @d: entries per cell of the bar; @nf: the entry the list is on now.
+ *
+ * What the user gets: the thumb follows the pointer while the button is
+ * down and the list is on the entry that place stands for when it is let
+ * go.  A key typed, a new size or another window on top ends the drag and
+ * the list stays where it was.
+ * Return: the entry the list goes to.
+ */
+static int e_lst_thumb_drag(int x, int y, int n, int sw, int max, double d, int nf)
+{
+ extern struct mouse e_mouse;
+ ELstThumb t;
+ EHoldWhy why;
+ int cell;
+
+ t.x = x;
+ t.y = y;
+ t.n = n;
+ t.sw = sw;
+ t.frb = e_gt_col(x, y);
+ t.iold = (sw == 0) ? e_mouse.y : e_mouse.x;
+ t.inew = t.iold;
+#ifdef NEWSTYLE
+ if (sw == 0)
+  e_make_xrect_abs(x, t.iold, x, t.iold, 1);
+ else
+  e_make_xrect_abs(t.iold, y, t.iold, y, 1);
+ e_refresh();
+#endif
+ why = e_hold_follow("a list's scrollbar thumb", E_HOLD_ON_EVENT, e_lst_thumb_step, &t);
+ if (e_hold_why_is_desk_change(why))
+  return nf;
+ e_lst_thumb_mark(&t, t.inew, MCI);
+ if (why != E_HOLD_END_RELEASE)
+  return nf;
+ cell = t.inew - ((sw == 0) ? y : x);
+ if (cell < 2)
+  return 0;
+ if (cell > n - 3)
+  return max - 1;
+ return (int)((cell - 0.5) * d);
+}
+
 /*   mouse slider bar control */
 int e_lst_mouse(x, y, n, sw, max, nf)
      int x;
@@ -899,12 +1106,10 @@ int e_lst_mouse(x, y, n, sw, max, nf)
      int nf;
 {
    extern struct mouse e_mouse;
-   int g[4];  /*  = { 1, 0, 0, 0 };  */
-   int inew, iold, nret, frb = e_gt_col(x, y);
+   int nret;
    double d;
    if(n < 2) return(nf);
    d = ((double)max)/((double)(n-2));
-   g[0] = 1;
    if(sw == 0)
    {  if(e_mouse.x != x) return(nf);
       if(e_mouse.y < y || e_mouse.y >= y+n) return(nf);
@@ -914,34 +1119,7 @@ int e_lst_mouse(x, y, n, sw, max, nf)
       {  nret = (int) ((e_mouse.y-y-1)*d);
 	 if(e_gt_char(e_mouse.x, e_mouse.y) == MCA
 	    || wpe_chrome_hit_vthumb(e_mouse.x, e_mouse.y))
-	 {  iold = e_mouse.y;
-#ifdef NEWSTYLE
-	    e_make_xrect_abs(x, iold, x, iold, 1);
-	    e_refresh();
-#endif
-	    fk_mouse(g);
-	    for(g[1]=1; g[1] != 0; fk_mouse(g), g[0]=3)
-	    {  if((inew = g[3]/8) < y+1) inew = y+1;
-	       if(inew > y+n-2) inew = y+n-2;
-	       if(iold != inew)
-	       {  g[0] = 2; fk_mouse(g);
-		  e_pr_char(x, iold, MCI, frb);
-		  e_pr_char(x, inew, MCA, frb);
-#ifdef NEWSTYLE
-		  e_make_xrect(x, y+1, x, y+n-2, 0);
-		  e_make_xrect_abs(x, inew, x, inew, 1);
-#endif
-		  e_refresh();
-		  iold = inew;
-		  g[0] = 1; fk_mouse(g);
-	       };
-	    }
-	    g[0] = 2;
-	    fk_mouse(g);
-	    e_pr_char(x, inew, MCI, frb);
-	    if(inew-y < 2) nret = 0;
-	    else if(inew-y > n - 3) nret = max - 1;
-	    else nret = (int) ((inew-y-0.5)*d);
+	 {  nret = e_lst_thumb_drag(x, y, n, 0, max, d, nf);
 	 }
 	 else if(nf < nret)
 	 {  nret = (nf+n > max) ? max : nf+n-1;
@@ -961,34 +1139,7 @@ int e_lst_mouse(x, y, n, sw, max, nf)
       else
       {  nret = (int) ((e_mouse.x-x-1)*d);
 	 if( e_gt_char(e_mouse.x, e_mouse.y) == MCA )
-	 {  iold = e_mouse.x;
-#ifdef NEWSTYLE
-	    e_make_xrect_abs(iold, y, iold, y, 1);
-	    e_refresh();
-#endif
-	    fk_mouse(g);
-	    for(g[1]=1; g[1] != 0; fk_mouse(g), g[0]=3)
-	    {  if((inew = g[2]/8) < x+1) inew = x+1;
-	       if(inew > x+n-2) inew = x+n-2;
-	       if(iold != inew)
-	       {  g[0] = 2; fk_mouse(g);
-		  e_pr_char(iold, y, MCI, frb);
-		  e_pr_char(inew, y, MCA, frb);
-#ifdef NEWSTYLE
-		  e_make_xrect(x+1, y, x+n-2, y, 0);
-		  e_make_xrect_abs(inew, y, inew, y, 1);
-#endif
-		  e_refresh();
-		  iold = inew;
-		  g[0] = 1; fk_mouse(g);
-	       };
-	    }
-	    g[0] = 2;
-	    fk_mouse(g);
-	    e_pr_char(inew, y, MCI, frb);
-	    if(inew-y < 2) nret = 0;
-	    else if(inew-y > n - 3) nret = max - 1;
-	    else nret = (int) ((inew-y-0.5)*d);
+	 {  nret = e_lst_thumb_drag(x, y, n, 1, max, d, nf);
 	 }
 	 else if(nf < nret)
 	 {  nret = (nf+n > max) ? max : nf+n-1;
@@ -1005,111 +1156,171 @@ int e_lst_mouse(x, y, n, sw, max, nf)
 
 /*   mouse window resizer control */
 
-void e_eck_mouse(FENSTER *f, int sw)
+/* A window being moved by its title or resized by a corner. */
+typedef struct
 {
- int g[4];  /*  = { 3, 1, 0, 0 };  */
- int xold, yold, x, y, xa, xmin = 26, ymin = 3;
- POINT fa, fe;
+ FENSTER *f;
+ int sw;           /* 0: moved by the title; 1 to 4: resized by the corner, top-left clockwise */
+ int xa;           /* how far the pointer was right of the window's left edge at the press */
+ int xold, yold;   /* the cell the window was last placed for */
+ int xmin, ymin;   /* the smallest the window may become */
+ POINT start_a, start_e; /* the window's corners at the press */
+ int moved;        /* the window stands elsewhere than at the press */
+} EWinDrag;
 
- e_ed_rahmen(f, 0);
- memcpy(&fa, &f->a, sizeof(POINT));
- memcpy(&fe, &f->e, sizeof(POINT));
- g[0] = 3;
- g[1] = 1;
- fk_mouse(g);
- xold = g[2]/8;
- yold = g[3]/8;
- xa = xold - f->a.x;
- if (f->dtmd == DTMD_FILEDROPDOWN)
-  xmin = 15;
- else if (!DTMD_ISTEXT(f->dtmd))
-  ymin = 9;
- while(g[1] != 0)
+/**
+ * e_eck_window_moved - Does the dragged window stand elsewhere than at the press?
+ * @d: the drag.
+ *
+ * What the user gets: a window the drag moved or resized is no longer shown
+ * as maximized, and one the drag brought back to where it was keeps its state.
+ * Return: non-zero when a corner differs from the press.
+ */
+static int e_eck_window_moved(const EWinDrag *d)
+{
+ const FENSTER *f = d->f;
+
+ return d->start_a.x != f->a.x || d->start_a.y != f->a.y
+        || d->start_e.x != f->e.x || d->start_e.y != f->e.y;
+}
+
+/**
+ * e_eck_place - Put the window's edges where a drag to (x, y) takes them.
+ * @d: the drag; @x, @y: the pointer's cell, already inside the desk.
+ *
+ * A moved window keeps its size and stays on the desk; a corner moves the
+ * two edges it joins and never lets the window shrink below its minimum.
+ */
+static void e_eck_place(EWinDrag *d, int x, int y)
+{
+ FENSTER *f = d->f;
+
+ if (d->sw == 0)
  {
-  x = g[2]/8;
-  y = g[3]/8;
-  if (y < 1)
-   y = 1;
-  else if (y > MAXSLNS-2)
-   y = MAXSLNS-2;
+  x -= d->xa;
   if (x < 0)
    x = 0;
-  else if (x > MAXSCOL-1)
-   x = MAXSCOL-1;
-  if (xold != x || yold != y)
-  {
-   xold = x;
-   yold = y;
-   if (sw == 0)
-   {
-    x -= xa;
-    if (x < 0)
-     x = 0;
-    else if (x + NUM_COLS_ON_SCREEN > MAXSCOL-1)
-     x = MAXSCOL - f->e.x + f->a.x - 1;
-    if (f->e.y + y - f->a.y > MAXSLNS-2)
-     y = MAXSLNS - f->e.y + f->a.y - 2;
-    f->e.x = NUM_COLS_ON_SCREEN + x;
-    f->a.x = x;
-    f->e.y = f->e.y + y - f->a.y;
-    f->a.y = y;
-   }
-   else if (sw == 1)
-   {
-    if (x > f->e.x - xmin)
-     x = f->e.x - xmin;
-    if (y > f->e.y - ymin)
-     y = f->e.y - ymin;
-    f->a.x = x;
-    f->a.y = y;
-   }
-   else if (sw == 2)
-   {
-    if (x < f->a.x + xmin)
-     x = f->a.x + xmin;
-    if (y > f->e.y - ymin)
-     y = f->e.y - ymin;
-    f->e.x = x;
-    f->a.y = y;
-   }
-   else if (sw == 3)
-   {
-    if (x < f->a.x + xmin)
-     x = f->a.x + xmin;
-    if (y < f->a.y + ymin)
-     y = f->a.y + ymin;
-    f->e.x = x;
-    f->e.y = y;
-   }
-   else if (sw == 4)
-   {
-    if (x > f->e.x - xmin)
-     x = f->e.x - xmin;
-    if (y < f->a.y + ymin)
-     y = f->a.y + ymin;
-    f->a.x = x;
-    f->e.y = y;
-   }
-   g[0] = 2;
-   fk_mouse(g);
-   if (f->dtmd == DTMD_FILEDROPDOWN)
-   {
-    FLWND *fw = e_window_list(f);
-    fw->xa = f->a.x+1;
-    fw->xe = f->e.x;
-    fw->ya = f->a.y+1;
-    fw->ye = f->e.y;
-   }
-   e_move_window_recompose(f);
-   g[0] = 1;
-   fk_mouse(g);
-  }
-  g[0] = 3;
-  fk_mouse(g);
+  else if (x + NUM_COLS_ON_SCREEN > MAXSCOL-1)
+   x = MAXSCOL - f->e.x + f->a.x - 1;
+  if (f->e.y + y - f->a.y > MAXSLNS-2)
+   y = MAXSLNS - f->e.y + f->a.y - 2;
+  f->e.x = NUM_COLS_ON_SCREEN + x;
+  f->a.x = x;
+  f->e.y = f->e.y + y - f->a.y;
+  f->a.y = y;
  }
- if ((memcmp(&fa, &f->a, sizeof(POINT))) ||
-   (memcmp(&fe, &f->e, sizeof(POINT))))
+ else if (d->sw == 1)
+ {
+  if (x > f->e.x - d->xmin)
+   x = f->e.x - d->xmin;
+  if (y > f->e.y - d->ymin)
+   y = f->e.y - d->ymin;
+  f->a.x = x;
+  f->a.y = y;
+ }
+ else if (d->sw == 2)
+ {
+  if (x < f->a.x + d->xmin)
+   x = f->a.x + d->xmin;
+  if (y > f->e.y - d->ymin)
+   y = f->e.y - d->ymin;
+  f->e.x = x;
+  f->a.y = y;
+ }
+ else if (d->sw == 3)
+ {
+  if (x < f->a.x + d->xmin)
+   x = f->a.x + d->xmin;
+  if (y < f->a.y + d->ymin)
+   y = f->a.y + d->ymin;
+  f->e.x = x;
+  f->e.y = y;
+ }
+ else if (d->sw == 4)
+ {
+  if (x > f->e.x - d->xmin)
+   x = f->e.x - d->xmin;
+  if (y < f->a.y + d->ymin)
+   y = f->a.y + d->ymin;
+  f->a.x = x;
+  f->e.y = y;
+ }
+}
+
+/**
+ * e_eck_step - One step of a window dragged by its title or a corner.
+ * @ctx: the drag; @x, @y: the pointer's cell.
+ *
+ * What the user sees: the window follows the pointer, kept on the desk, and
+ * is drawn again only when the pointer reached a new cell.
+ */
+static void e_eck_step(void *ctx, int x, int y)
+{
+ EWinDrag *d = (EWinDrag *)ctx;
+ FENSTER *f = d->f;
+
+ if (y < 1)
+  y = 1;
+ else if (y > MAXSLNS-2)
+  y = MAXSLNS-2;
+ if (x < 0)
+  x = 0;
+ else if (x > MAXSCOL-1)
+  x = MAXSCOL-1;
+ if (d->xold == x && d->yold == y)
+  return;
+ d->xold = x;
+ d->yold = y;
+ e_eck_place(d, x, y);
+ d->moved = e_eck_window_moved(d);
+ if (f->dtmd == DTMD_FILEDROPDOWN)
+ {
+  FLWND *fw = e_window_list(f);
+  fw->xa = f->a.x+1;
+  fw->xe = f->e.x;
+  fw->ya = f->a.y+1;
+  fw->ye = f->e.y;
+ }
+ e_move_window_recompose(f);
+}
+
+/**
+ * e_eck_mouse - Move a window by its title or resize it by a corner.
+ * @f: the window; @sw: 0 for the title, 1 to 4 for the corner pressed.
+ *
+ * What the user gets: the window follows the pointer for as long as the
+ * button is down, and the editor sleeps meanwhile and serves a request to
+ * end it.  A key typed ends the drag with the window where it stands; a new
+ * size or another window on top ends it and leaves the desk to be drawn
+ * again.  A window that changed size is no longer maximized.
+ */
+void e_eck_mouse(FENSTER *f, int sw)
+{
+ extern struct mouse e_mouse;
+ EWinDrag d;
+ EHoldWhy why;
+
+ e_ed_rahmen(f, 0);
+ d.start_a = f->a;
+ d.start_e = f->e;
+ d.moved = 0;
+ d.f = f;
+ d.sw = sw;
+ d.xold = e_mouse.x;
+ d.yold = e_mouse.y;
+ d.xa = d.xold - f->a.x;
+ d.xmin = 26;
+ d.ymin = 3;
+ if (f->dtmd == DTMD_FILEDROPDOWN)
+  d.xmin = 15;
+ else if (!DTMD_ISTEXT(f->dtmd))
+  d.ymin = 9;
+ why = e_hold_follow("a window dragged by its title or corner", E_HOLD_ON_EVENT,
+                     e_eck_step, &d);
+ if (d.moved)
   f->zoom = 0;
+ if (e_hold_why_is_desk_change(why))
+  return;
  e_ed_rahmen(f, 1);
 }
 
@@ -1427,6 +1638,65 @@ static void e_mouse_extend_block(BUFFER *b, SCHIRM *s, const POINT *bs)
   e_mouse_block_keeps(b, E_BUFFER_MARK_BEGIN);
 }
 
+/* What one step of a text selection works on. */
+typedef struct
+{
+ BUFFER *b;
+ SCHIRM *s;
+ FENSTER *f;
+} ESelectFollow;
+
+/**
+ * e_selection_step - One step of a text selection dragged with the button down.
+ * @ctx: the selection; @x, @y: the cell the pointer is on.
+ *
+ * What the user sees: the cursor goes to the pointer (and the view scrolls
+ * while the pointer rests at the edge of the window) and the selected block
+ * follows it.  A step that moves nothing draws nothing, so a pointer held
+ * still costs the screen no work.
+ */
+static void e_selection_step(void *ctx, int x, int y)
+{
+ ESelectFollow *sel = (ESelectFollow *)ctx;
+ BUFFER *b = sel->b;
+ POINT bs;
+
+ (void)x;
+ (void)y;
+ bs.x = b->b.x;  bs.y = b->b.y;
+ e_mouse_cursor(b, sel->s, sel->f);
+ if (b->b.x == bs.x && b->b.y == bs.y)
+  return;
+ e_buffer_block_between(b, E_BUFFER_MARK_ANCHOR, E_BUFFER_POS_CURSOR);
+ e_cursor(sel->f, 1);
+ e_schirm(sel->f, 1);
+ e_refresh();
+}
+
+/**
+ * e_selection_follow - Select text while the button is held, then settle.
+ * @b: the text; @s: its screen state; @f: its window.
+ *
+ * What the user gets: the block grows with the pointer for as long as the
+ * button is down, the editor sleeps meanwhile and serves a request to end
+ * it, and when the button is let go the block stays and the cursor is shown.
+ * A new size or another window on top ends the selection without drawing.
+ */
+static void e_selection_follow(BUFFER *b, SCHIRM *s, FENSTER *f)
+{
+ ESelectFollow sel;
+ EHoldWhy why;
+
+ sel.b = b;
+ sel.s = s;
+ sel.f = f;
+ why = e_hold_follow("a text selection", E_HOLD_EVENT_OR_TICK, e_selection_step, &sel);
+ e_buffer_mark_from(b, E_BUFFER_MARK_ANCHOR, E_BUFFER_POS_CURSOR);
+ WpeMouseRestoreShape();
+ if (!e_hold_why_is_desk_change(why))
+  e_cursor(f, 1);
+}
+
 /*       Mouse cursor in edit window control   */
 void e_cur_mouse(f)
      FENSTER *f;
@@ -1452,18 +1722,7 @@ void e_cur_mouse(f)
    else
       e_mouse_extend_block(b, s, &bs);
    WpeMouseChangeShape(WpeSelectionShape);
-   while(e_mshit() != 0)
-   {  bs.x = b->b.x;  bs.y = b->b.y;
-      e_mouse_cursor(b, s, f);
-      if(b->b.x != bs.x || b->b.y != bs.y)
-	 e_buffer_block_between(b, E_BUFFER_MARK_ANCHOR, E_BUFFER_POS_CURSOR);
-      e_cursor(f, 1);
-      e_schirm(f, 1);
-      e_refresh();
-   }
-   e_buffer_mark_from(b, E_BUFFER_MARK_ANCHOR, E_BUFFER_POS_CURSOR);
-   WpeMouseRestoreShape();
-   e_cursor(f, 1);
+   e_selection_follow(b, s, f);
 }
 
 int e_opt_ck_mouse(xa, ya, md)
@@ -1685,48 +1944,78 @@ PIC *e_opt_drag_snapshot(W_OPTSTR *o)
 #endif
 }
 
+/* A dialog being moved by its title. */
+typedef struct
+{
+ W_OPTSTR *o;
+ int xa;           /* how far the pointer was right of the dialog's left edge at the press */
+ int xold, yold;   /* the cell the dialog was last placed for */
+} EDialogDrag;
+
+/**
+ * e_opt_eck_step - One step of a dialog dragged by its title.
+ * @ctx: the drag; @x, @y: the pointer's cell.
+ *
+ * What the user sees: the dialog follows the pointer, kept on the desk, with
+ * what it covered put back where it was.
+ */
+static void e_opt_eck_step(void *ctx, int x, int y)
+{
+ EDialogDrag *d = (EDialogDrag *)ctx;
+ W_OPTSTR *o = d->o;
+ PIC *snap;
+
+ if(y < 1) y = 1;
+ else if(y > MAXSLNS-2) y = MAXSLNS-2;
+ if(x < 0) x = 0;
+ else if(x > MAXSCOL-1) x = MAXSCOL-1;
+ if(d->xold == x && d->yold == y)
+  return;
+ snap = e_opt_drag_snapshot(o);   /* the box as drawn at the OLD spot */
+ d->xold = x;  d->yold = y;
+ x -= d->xa;
+ if(x < 0) x = 0;
+ else if(x + o->xe - o->xa > MAXSCOL-1)
+  x = MAXSCOL - o->xe + o->xa - 1;
+ if(o->ye + y - o->ya > MAXSLNS-2)
+  y = MAXSLNS - o->ye + o->ya - 2;
+ o->xe = o->xe - o->xa + x; o->xa = x;
+ o->ye = o->ye + y - o->ya;  o->ya = y;
+ o->pic = e_change_pic(o->xa, o->ya, o->xe, o->ye, o->pic, 1, o->frt);
+ e_opt_box_follow(o);
+ if(o->pic == NULL)  e_error(e_msg[ERR_LOWMEM], 1, o->f->fb);
+ if(snap != NULL)
+ {  snap->a.x = o->xa;  snap->a.y = o->ya;   /* stamp it at the NEW spot */
+    snap->e.x = o->xe;  snap->e.y = o->ye;
+    e_close_view(snap, 2);                    /* frees snap; never reused */
+ }
+}
+
+/**
+ * e_opt_eck_mouse - Move a dialog by its title.
+ * @o: the dialog.
+ *
+ * What the user gets: the dialog follows the pointer for as long as the
+ * button is down, and the editor sleeps meanwhile and serves a request to
+ * end it.  A key typed ends the drag with the dialog where it stands; a new
+ * size or another window on top ends it and leaves the desk to be drawn
+ * again.
+ */
 void e_opt_eck_mouse(o)
      W_OPTSTR *o;
 {
-   int g[4];
-   int xold, yold, x, y, xa;
+   extern struct mouse e_mouse;
+   EDialogDrag d;
+   EHoldWhy why;
    e_std_rahmen(o->xa, o->ya, o->xe, o->ye, o->name, 0, o->frt, o->frs);
-   g[0] = 3;  g[1] = 1;
-   fk_mouse(g);
-   xold = g[2]/8;
-   yold = g[3]/8;
-   xa = xold - o->xa;
-   while(g[1] != 0)
-   {  x = g[2]/8;
-      y = g[3]/8;
-      if(y < 1) y = 1;
-      else if(y > MAXSLNS-2) y = MAXSLNS-2;
-      if(x < 0) x = 0;
-      else if(x > MAXSCOL-1) x = MAXSCOL-1;
-      if(xold != x || yold != y)
-      {  PIC *snap = e_opt_drag_snapshot(o);   /* the box as drawn at the OLD spot */
-	 xold = x;  yold = y;
-	 x -= xa;
-	 if(x < 0) x = 0;
-	 else if(x + o->xe - o->xa > MAXSCOL-1)
-	 x = MAXSCOL - o->xe + o->xa - 1;
-	 if(o->ye + y - o->ya > MAXSLNS-2)
-	 y = MAXSLNS - o->ye + o->ya - 2;
-	 o->xe = o->xe - o->xa + x; o->xa = x;
-	 o->ye = o->ye + y - o->ya;  o->ya = y;
-	 g[0] = 2;  fk_mouse(g);
-	 o->pic = e_change_pic(o->xa, o->ya, o->xe, o->ye, o->pic, 1, o->frt);
-	 e_opt_box_follow(o);
-	 if(o->pic == NULL)  e_error(e_msg[ERR_LOWMEM], 1, o->f->fb);
-	 g[0] = 1;  fk_mouse(g);
-	 if(snap != NULL)
-	 {  snap->a.x = o->xa;  snap->a.y = o->ya;   /* stamp it at the NEW spot */
-	    snap->e.x = o->xe;  snap->e.y = o->ye;
-	    e_close_view(snap, 2);                    /* frees snap; never reused */
-	 }
-      }
-      g[0] = 3;  fk_mouse(g);
-   }
+   d.o = o;
+   d.xold = e_mouse.x;
+   d.yold = e_mouse.y;
+   d.xa = d.xold - o->xa;
+   why = e_hold_follow("a dialog dragged by its title", E_HOLD_ON_EVENT,
+                       e_opt_eck_step, &d);
+   if(e_hold_why_is_desk_change(why))
+    return;
    e_std_rahmen(o->xa, o->ya, o->xe, o->ye, o->name, 1, o->frt, o->frs);
 }
 

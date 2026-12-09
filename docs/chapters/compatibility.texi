@@ -189,7 +189,10 @@ short moment, repeat at a steady pace, the pointer resting or moving, and
 stop at the release or a new size.
 Under X a press is reported
 once when it happens, where xwpe used to answer the same press at every turn
-while the button was down.  The reason is that a button held down is no
+while the button was down.  Dragging a window by its title or a corner, a
+dialog by its title, the thumb of a list's scrollbar, a text selection and a
+file name in a list sleep the same way, and a key typed or a new size of
+the screen ends the drag where it stands.  The reason is that a button held down is no
 reason to ignore the rest of the world.
 
 @item Ctrl-\ in a terminal and under X

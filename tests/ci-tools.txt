@@ -68,6 +68,8 @@ xlogo|x11-apps|layer|/usr/bin/xlogo
 xwininfo|x11-utils|layer|
 weston|weston|layer|
 matchbox-window-manager|matchbox-window-manager|layer|
+xfwm4|xfwm4|layer|the second X11 session for the rows that resize during a held button (matchbox keeps the window at the screen's size); started under dbus-run-session; its icon loader tries bwrap where it exists and does without it
+dbus-run-session|dbus-daemon|layer|the session bus xfwm4 needs to start (Xfconf)
 magick|imagemagick|layer|ImageMagick 7: its xwd decode goes through xwdtopnm
 xwdtopnm|netpbm|layer|2:11.10.02-1build1, universe. Needed by magick; missing on 26.04 until now, so the X11 suite skipped whole
 wl-clipboard|wl-clipboard|apt|

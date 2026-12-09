@@ -17,9 +17,8 @@
 # (tests/blank-c.awk).  A function starts at a line in column 0 that holds "("
 # and does not end in ";".
 #
-#  a. e_mshit: a count per file in the allow file; the count may only fall.
-#     The loops that still use it are moved by the passes that follow; a new
-#     `while (e_mshit())` is a finding.
+#  a. e_mshit: deleted.  Any use of it is a finding, and so is an allow line
+#     for it: there is no allowance to count down.
 #  b. fk_mouse called: only from the functions the allow file names, with a
 #     count that may only fall.  Default deny: a loop that reads the level
 #     itself is a finding, and the owner's level read is the one in we_hold.c.
@@ -37,7 +36,6 @@
 #     is a finding, whatever macro built the name.
 #
 # The allow file, tests/pointer-hold.allow, has lines
-#   mshit|file|count
 #   call|file|function|count             fk_mouse called
 #   backend|token|file|function|count
 #   poll|file|count                      E_T_READ_POLL
@@ -165,7 +163,7 @@ check_counts() {
         perfile[kind, file] += n
       }
     }
-    $1 == "mshit" { lim_file["mshit", $2] = $3; next }
+    $1 == "mshit" { printf "an allow line for e_mshit: it is deleted and has no allowance\n"; next }
     $1 == "call" { lim["call", "fk_mouse", $2, $3] = $4; next }
     $1 == "backend" { lim["backend", $2, $3, $4] = $5; next }
     $1 == "poll" { lim_file["poll", $2] = $3; next }

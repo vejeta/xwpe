@@ -2385,11 +2385,13 @@ EXTRA_DIST = \
   tests/test_compile.py \
   tests/test_make_output.py \
   tests/hold_rows.py \
+  tests/test_hold_drag_ends.py \
   tests/test_hold_end.py \
   tests/test_hold_end_key.py \
   tests/test_hold_callbacks.py \
   tests/test_hold_reentry.py \
   tests/test_hold_follow.py \
+  tests/test_hold_geometry.py \
   tests/test_hold_repeat.py \
   tests/test_build_cwd.py \
   tests/test_dialog_resize.py \
@@ -3000,6 +3002,7 @@ EXTRA_DIST = \
   tests/wayland/test_hold_end_key.py \
   tests/wayland/test_hold_reentry.py \
   tests/wayland/test_hold_follow.py \
+  tests/wayland/test_hold_geometry.py \
   tests/wayland/test_hold_repeat.py \
   tests/wayland/test_line_commands.py \
   tests/wayland/test_line_endings.py \
@@ -3095,6 +3098,7 @@ EXTRA_DIST = \
   tests/x11/test_hold_end_key.py \
   tests/x11/test_hold_reentry.py \
   tests/x11/test_hold_follow.py \
+  tests/x11/test_hold_geometry.py \
   tests/x11/test_hold_repeat.py \
   tests/x11/test_legacy_debuggers.py \
   tests/x11/test_line_commands.py \
