@@ -11,7 +11,6 @@ asserts the ground truth on disk.
 """
 import functools
 import os
-import re
 import shutil
 import tempfile
 
@@ -50,13 +49,8 @@ BWRAP_LONG_OPTIONS_VERSION = (0, 12)
 
 
 def _bwrap_version():
-    """The installed bubblewrap's version as a tuple of numbers, or None when it cannot be told.
-
-    The version line comes from the host facts, which ask bubblewrap once per
-    session through the bounded probe."""
-    said = host_tools.fact("bubblewrap")
-    found = re.search(r"bubblewrap (\d+)\.(\d+)", said)
-    return (int(found.group(1)), int(found.group(2))) if found else None
+    """The installed bubblewrap's version as a tuple of numbers, or None when it cannot be told."""
+    return host_tools.bubblewrap_version()
 # The least the probe tries, and the smallest step it settles for.
 PROBE_START_BYTES = 500
 PROBE_STEP_BYTES = 50
