@@ -61,6 +61,7 @@ OWNERS = {
     ("edit_model/selfcheck.py", "start"): "the model's base folder, removed by its maker",
     ("edit_model/probe.py", "fresh"): "the probe's base folder, removed by its maker",
     ("harness/evidence_overlay_depth.py", "run_case"): "main removes the root it is made under",
+    ("macos_gui_smoke.py", "__init__"): "Session.end removes the session's folder",
 }
 
 

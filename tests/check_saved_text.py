@@ -58,7 +58,11 @@ OWNER = "saved_text"
 ANSWERED_KEY = "send"
 # The editor is gone: a read after it cannot meet a half-done write.
 ENDED = "ended_within"
-OWNER_FILES = ("wpe_driver.py",)
+# wpe_driver.py holds the owner.  macos_gui_smoke.py is the standalone Mac
+# driver, which cannot use WpeSession: its own wait_saved waits through
+# gui_owner.wait_for until the file holds the saved text, and its key
+# helpers drive System Events, not the editor's pty.
+OWNER_FILES = ("wpe_driver.py", "macos_gui_smoke.py")
 # How deep a helper that calls a helper is followed.
 HELPER_DEPTH = 4
 
