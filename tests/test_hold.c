@@ -48,16 +48,21 @@ static int stub_grab(int on)
 	return 0;
 }
 
-/* The first wait puts another window on top; the second is the release. */
+static int lay_out_at_first_wait = 0;
+
+/* The first wait puts another window on top, or lays the desk out when a
+ * scenario asks; the next one is the release. */
 static EHoldWake stub_wait(int bound_ms)
 {
 	(void)bound_ms;
 	waits++;
+	say("wait");
+	if (waits == 1 && lay_out_at_first_wait)
+		return E_HOLD_WAKE_LAID_OUT;
 	if (waits == 1)
 		top++;
 	else
 		buttons = 0;
-	say("wait");
 	return E_HOLD_WAKE_NOTHING;
 }
 
@@ -73,6 +78,37 @@ WpePaintVerdict wpe_paint_request(WpePaintReplay fn, void *data, const char *wha
 	(void)fn; (void)data; (void)what;
 	say("repaint-asked");
 	return WPE_PAINT_DEFERRED;
+}
+
+/* A new size of the desk, reported by the wait of a repeating hold (an
+ * arrow button held down), ends the hold with its own reason and the click
+ * is not the user's.  No display can resize under the headless X server, so
+ * the wake is played here.  Return: 0 when it holds, 1 when it does not. */
+static int check_laid_out_ends_a_repeating_hold(void)
+{
+	EHold h;
+	int rc = 0;
+
+	log_text[0] = '\0';
+	waits = 0;
+	buttons = 1;
+	lay_out_at_first_wait = 1;
+	e_hold_begin(&h, "a test");
+	while (e_hold_next(&h, E_HOLD_REPEAT))
+		;
+	if (h.why != E_HOLD_END_LAID_OUT)
+	{
+		printf("FAIL: a new size under a repeating hold ended it with reason %d\n", (int)h.why);
+		rc = 1;
+	}
+	if (e_hold_ended_by_release(&h))
+	{
+		printf("FAIL: a new size under a repeating hold says the user let go\n");
+		rc = 1;
+	}
+	e_hold_end(&h);
+	lay_out_at_first_wait = 0;
+	return rc;
 }
 
 int main(void)
@@ -109,6 +145,7 @@ int main(void)
 		printf("FAIL: a hold cut short did not ask for the desk: %s\n", log_text);
 		rc = 1;
 	}
+	rc |= check_laid_out_ends_a_repeating_hold();
 	if (rc == 0)
 		printf("test_hold: OK\n");
 	return rc;

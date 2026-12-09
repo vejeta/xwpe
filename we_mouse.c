@@ -1113,6 +1113,91 @@ void e_eck_mouse(FENSTER *f, int sw)
  e_ed_rahmen(f, 1);
 }
 
+/**
+ * e_arrow_step_line - Move the cursor of a window one line.
+ * @f: the window; @delta: -1 for the line above, 1 for the line below.
+ *
+ * One step of the vertical scrollbar's arrow buttons: the cursor keeps its
+ * column, the view follows it and the window is drawn again.  A cursor that
+ * is already on the first or the last line stays and draws nothing, so an
+ * arrow held at the end of the text costs no screen work.
+ */
+static void e_arrow_step_line(FENSTER *f, int delta)
+{
+ int line = e_window_text(f)->b.y;
+
+ e_buffer_cursor_set_col(e_window_text(f), line + delta, e_window_text(f)->clsv);
+ if (e_window_text(f)->b.y == line)
+  return;
+ e_cursor(f, 1);
+ e_refresh();
+}
+
+/**
+ * e_arrow_step_char - Move the cursor of a window one character.
+ * @f: the window; @delta: -1 for the character before, 1 for the next.
+ *
+ * One step of the horizontal scrollbar's arrow buttons: the view follows the
+ * cursor and the window is drawn again.  A cursor at the start or the end of
+ * the text stays and draws nothing.
+ */
+static void e_arrow_step_char(FENSTER *f, int delta)
+{
+ int line = e_window_text(f)->b.y;
+ int col = e_window_text(f)->b.x;
+
+ e_buffer_cursor_step(e_window_text(f), delta);
+ if (e_window_text(f)->b.y == line && e_window_text(f)->b.x == col)
+  return;
+ e_cursor(f, 1);
+ e_refresh();
+}
+
+/**
+ * e_arrow_step - Move the cursor one step for a scrollbar arrow.
+ * @f: the window; @by_line: non-zero for a line, zero for a character;
+ * @delta: -1 towards the start, 1 towards the end.
+ *
+ * One click on an arrow is one call: the user sees one line or one column
+ * move, whatever the hold that follows does.
+ */
+static void e_arrow_step(FENSTER *f, int by_line, int delta)
+{
+ if (by_line)
+  e_arrow_step_line(f, delta);
+ else
+  e_arrow_step_char(f, delta);
+}
+
+/**
+ * e_arrow_hold_repeat - Repeat an arrow button while it is held down.
+ * @f: the window; @by_line: non-zero for the vertical scrollbar's buttons
+ * (a line a step), zero for the horizontal one's (a character a step);
+ * @delta: -1 for the button at the start of the bar, 1 for the one at the end.
+ *
+ * What the user gets: a click on an arrow button at the end of a scrollbar
+ * moves the cursor exactly one step, even when the button comes up at once.
+ * A button held down goes on moving it after a short delay, at the repeat
+ * pace, whether the pointer rests or moves.  The editor
+ * sleeps in its own loop between the steps (the held-button owner), so a
+ * request to end it is served with the button down.  The repeat stops at the
+ * release, when the desk is laid out again, when another window comes on top
+ * and when the display is lost.
+ */
+static void e_arrow_hold_repeat(FENSTER *f, int by_line, int delta)
+{
+ EHold hold;
+
+ e_hold_begin(&hold, "a click on a scrollbar arrow");
+ e_arrow_step(f, by_line, delta);
+ while (e_hold_next(&hold, E_HOLD_REPEAT))
+ {
+  if (e_hold_step_is_tick(&hold))
+   e_arrow_step(f, by_line, delta);
+ }
+ e_hold_end(&hold);
+}
+
 /*       Mouse edit window control   */
 int e_edt_mouse(int c, FENSTER *f)
 {
@@ -1182,25 +1267,9 @@ int e_edt_mouse(int c, FENSTER *f)
 #endif
   }
   else if (e_mouse.x == f->e.x && e_mouse.y == f->a.y+1)
-  {
-   /*changed the while()... to a do...while();  :Mark L*/
-   do
-   {
-    e_buffer_cursor_set_col(e_window_text(f), e_window_text(f)->b.y - 1, e_window_text(f)->clsv);
-    e_cursor(f, 1);
-    e_refresh();
-   } while(e_mshit());
-  }
+   e_arrow_hold_repeat(f, 1, -1);
   else if (e_mouse.x == f->e.x && e_mouse.y == f->e.y-1)
-  {
-   /*changed the while()... to a do...while();  :Mark L*/
-   do
-   {
-    e_buffer_cursor_set_col(e_window_text(f), e_window_text(f)->b.y + 1, e_window_text(f)->clsv);
-    e_cursor(f, 1);
-    e_refresh();
-   } while(e_mshit());
-  }
+   e_arrow_hold_repeat(f, 1, 1);
   else if (e_mouse.x == f->e.x &&
     e_mouse.y > f->a.y+1 && e_mouse.y < f->e.y-1)
   {
@@ -1216,23 +1285,9 @@ int e_edt_mouse(int c, FENSTER *f)
    }
   }
   else if (e_mouse.y == f->e.y && e_mouse.x == f->a.x+19)
-  {
-   while (e_mshit())
-   {
-    e_buffer_cursor_step(e_window_text(f), -1);
-    e_cursor(f, 1);
-    e_refresh();
-   }
-  }
+   e_arrow_hold_repeat(f, 0, -1);
   else if (e_mouse.y == f->e.y && e_mouse.x == f->e.x-2)
-  {
-   while (e_mshit())
-   {
-    e_buffer_cursor_step(e_window_text(f), 1);
-    e_cursor(f, 1);
-    e_refresh();
-   }
-  }
+   e_arrow_hold_repeat(f, 0, 1);
   else if (e_mouse.y == f->e.y &&
     e_mouse.x > f->a.x+19 && e_mouse.x < f->e.x-2)
   {

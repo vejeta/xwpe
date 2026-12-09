@@ -160,6 +160,9 @@ tests/test_gui_owner.py WS=15
 tests/test_help_info.py WS=3
 tests/test_hold_end.py WS=5
 tests/test_hold_follow.py WS=1
+# The repeat rows (here and in tests/x11/test_hold_repeat.py) keep their own
+# clock: how long a button is held is the thing a row measures against the pace.
+tests/test_hold_repeat.py WS=3
 tests/test_input_eof.py WS=10
 tests/test_keymap_terminal.py WS=5
 tests/test_keys_modified.py WS=11
@@ -252,6 +255,7 @@ tests/x11/test_help_paint.py WS=3
 tests/x11/test_hold_end.py WS=7
 tests/x11/test_hold_end_display.py WS=11
 tests/x11/test_hold_follow.py WS=12
+tests/x11/test_hold_repeat.py WS=13
 tests/x11/test_hold_reentry.py WS=8
 tests/x11/test_keymap.py WS=5
 tests/x11/test_legacy_debuggers.py WS=5

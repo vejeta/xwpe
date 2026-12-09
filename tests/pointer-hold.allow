@@ -10,9 +10,9 @@
 #   import|symbol|object ...             the objects that may import it
 
 # ---- e_mshit: the loops that have not moved to the owner yet -----------------
-# The selection, the arrow buttons, the menus and the file-name drag move in
+# The selection and the file-name drag move in
 # the passes that follow this one; the geometry loops after them.
-mshit|we_mouse.c|10
+mshit|we_mouse.c|6
 
 # ---- fk_mouse called: the owner's level read first -------------------------------
 call|we_hold.c|e_hold_level|1
