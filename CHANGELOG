@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The XQuartz build of `xwpe` links on macOS again.  The editor's call into
+  libx11-compat's live-resize hook is a weak reference, which the Mach-O
+  linker refused against XQuartz's libX11; configure now names each such
+  hook to the linker (-Wl,-U) and its summary says how the hooks were linked.
 * `xwpe-contain` now has a command line for the evaluation lanes:
   `xwpe-contain --workspace DIR [--shape tool|cli] [--rw PATH] [--ro PATH]
   [--mask PATH] [--net off|open] [--env NAME=VALUE] [--report] -- PROGRAM`

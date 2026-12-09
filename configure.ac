@@ -794,6 +794,18 @@ AS_IF([test "x$with_libx11_compat" != xno], [
     [AC_MSG_ERROR([libx11-compat prefix '$libx11_compat_prefix' must contain include/ and lib/])])
 ])
 
+# The shim's functions the editor calls (we_xterm.c) are weak references, so
+# a build against a real libX11, which has none of them, links and finds each
+# one NULL at run time.  An ELF linker leaves an absent weak reference to the
+# loader by itself.  The Mach-O linker refuses it unless the symbol is named
+# with -U, which turns it into a lookup at run time that comes back NULL: the
+# XQuartz build on macOS did not link without it.
+xwpe_shim_hooks="libx11CompatRegisterLiveResizeReflow"
+xwpe_say_shim_hooks="not used (no X11)"
+m4_define([WPE_WEAK_ABSENT_PROGRAM],
+  [AC_LANG_PROGRAM([[extern void xwpe_weak_absent(void) __attribute__((weak));]],
+     [[return xwpe_weak_absent ? 1 : 0;]])])
+
 # --- Optional: X11 ---
 AC_ARG_WITH([x],
   [AS_HELP_STRING([--without-x], [Disable X11 support])],
@@ -808,12 +820,28 @@ AS_IF([test "x$with_x" != xno], [
     x11_backend="libx11-compat shim ($libx11_compat_prefix)"
     X_CFLAGS="-I$libx11_compat_prefix/include"
     X_LIBS="-L$libx11_compat_prefix/lib -Wl,-rpath,$libx11_compat_prefix/lib -lX11 -lXext"
+    xwpe_say_shim_hooks="linked from the shim"
   ], [
     AC_PATH_XTRA
     AS_IF([test "x$no_x" != xyes], [
       have_x11=yes
       x11_backend="system libX11"
       X_LIBS="$X_LIBS $X_PRE_LIBS -lX11 $X_EXTRA_LIBS"
+      AC_CACHE_CHECK([how a weak reference to an absent function links],
+        [xwpe_cv_weak_absent],
+        [xwpe_cv_weak_absent=no
+         AC_LINK_IFELSE([WPE_WEAK_ABSENT_PROGRAM], [xwpe_cv_weak_absent=as-is], [
+           xwpe_save_LDFLAGS=$LDFLAGS
+           LDFLAGS="$LDFLAGS -Wl,-U,_xwpe_weak_absent"
+           AC_LINK_IFELSE([WPE_WEAK_ABSENT_PROGRAM], [xwpe_cv_weak_absent=-U])
+           LDFLAGS=$xwpe_save_LDFLAGS])])
+      AS_CASE([$xwpe_cv_weak_absent],
+        [as-is], [xwpe_say_shim_hooks="weak, absent here (they do nothing)"],
+        [-U], [for xwpe_hook in $xwpe_shim_hooks; do
+                 X_LIBS="$X_LIBS -Wl,-U,_$xwpe_hook"
+               done
+               xwpe_say_shim_hooks="weak, absent here, looked up at run time with -Wl,-U (they do nothing)"],
+        [AC_MSG_ERROR([this linker refuses a weak reference to an absent function, so the libx11-compat hooks cannot stay out of a build against a real libX11])])
     ])
   ])
 ])
@@ -1448,6 +1476,7 @@ AC_MSG_RESULT([
     ncursesw:  yes (via pkg-config)
     X11:       $have_x11
     X11 backend: $x11_backend
+    shim hooks:  $xwpe_say_shim_hooks
     Xft:       $have_xft
     Cairo:     $have_cairo
     Pango:     $have_pango
