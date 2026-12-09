@@ -421,3 +421,31 @@ def test_x_server_end_inside_a_scrollbar_drag_refuses_the_repaint(xserver, xwpe)
     with open(xwpe.srcfile + ".ESV") as fh:
         assert "L%02dxxxx" % (DRAG_LINES - 1) in fh.read()
 
+
+REFUSED_POINTER_STATE = "refused the pointer state after the loss"
+DOWN_ARROW_PX = (THUMB_X, 503)    # the vertical scrollbar's lower arrow
+
+
+@pytest.mark.parametrize("xwpe", [TRACED_STATE_ROW], indirect=["xwpe"])
+def test_x_server_end_under_a_held_arrow_refuses_the_pointer_state(xserver, xwpe):
+    """The X server (the row's own, never the suite's) ends while the lower
+    scrollbar arrow is held: the hold's level read is refused as "the pointer
+    state" (fk_x_mouse asks the owner of the connection first), the hold ends
+    as a release would, and the editor saves and exits 1 instead of spinning
+    on a pointer it can no longer ask."""
+    xwpe.owned.expect_display_loss()
+    xwpe.owned.expect_exit(code=1)
+    owner_api.seed_text(xwpe, _numbered_lines(), "the numbered lines")
+    door = door_on(display_name())
+    door.pointer(DOWN_ARROW_PX[0], DOWN_ARROW_PX[1], window=xwpe.win)
+    with door.held_button(1):
+        _wait_screen_quiet(xwpe)            # the repeat reached the last line
+        xserver.server.end()
+        code = _wait_exit(xwpe)
+    assert code == 1, "exit code %r, wanted 1 (None: it still spins)" % code
+    left = _trace_lines(xwpe)
+    assert _at(left, REFUSED_POINTER_STATE) is not None, \
+        "the hold never asked the pointer state of a server that is gone: %r" % left[-4:]
+    line = _lost_line(xwpe)
+    assert line is not None and line.startswith(LOST_LINE), xwpe.owned.log_text()
+

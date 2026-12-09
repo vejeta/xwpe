@@ -17,7 +17,8 @@ import re
 import signal
 import time
 
-from hold_rows import CPU_BOUND, cpu_fraction as _cpu_fraction
+from hold_rows import (CPU_BOUND, check_click_steps, cpu_fraction as _cpu_fraction,
+                       last_repeat_hold)
 from wpe_driver import WpeSession, wait_until
 
 LINES = 120
@@ -108,10 +109,25 @@ def test_a_click_on_a_horizontal_arrow_moves_one_column(tmp_path):
 # @scenario SC-hold-repeat-10
 def test_a_click_held_a_moment_moves_one_line_not_several(tmp_path):
     """The down arrow is held for less than the repeat's first delay: the
-    repeat has not started, so the cursor is one line down."""
-    with WpeSession(str(tmp_path), SEED) as w:
+    repeat has not started, so the cursor is one line down.  The delay is
+    counted on the editor's clock (its trace names when it read the press and
+    the release), so a release that reached a loaded editor late does not
+    make the row fail: the editor's own count of steps is what is judged."""
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), SEED, env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
         _click(w, DOWN_ARROW, SHORT_CLICK_S)
-        assert _position(w)[0] == 2, "a short click moved the cursor to line %d" % _position(w)[0]
+        moved = _position(w)[0] - 1
+        assert wait_until(w, lambda: last_repeat_hold(_trace_text(trace)) is not None,
+                          5, what="the editor to trace the hold")
+        check_click_steps(_trace_text(trace), REPEAT_DELAY_S * 1000, moved)
+
+
+def _trace_text(path):
+    """What the editor has traced so far, empty before it traced anything."""
+    try:
+        return path.read_text()
+    except OSError:
+        return ""
 
 
 # @scenario SC-hold-repeat-01

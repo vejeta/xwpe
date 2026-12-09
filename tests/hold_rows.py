@@ -5,10 +5,47 @@ Used by tests/test_hold_end.py (terminal), tests/x11/test_hold_end.py (and its
 Wayland twin) and tests/x11/test_hold_end_display.py.
 """
 import os
+import re
 import time
 
 CPU_BOUND = 0.05                  # of one core: a hold with nothing to do
 CPU_WINDOW_S = 3.0                # how long a row watches it
+PIPE_WRITE_WCHAN = "pipe_write"   # in the kernel symbol where a process asleep in a write to a full pipe waits
+
+
+REPEAT_LINE = re.compile(
+    r"hold repeat press-read=(-?\d+) release-read=(-?\d+) steps=(\d+)")
+
+
+def last_repeat_hold(trace_text):
+    """(press_read_ms, release_read_ms, steps) of the last repeating hold the
+    editor's trace names, on the editor's own clock; None when it names none."""
+    found = REPEAT_LINE.findall(trace_text)
+    if not found:
+        return None
+    return tuple(int(part) for part in found[-1])
+
+
+def check_click_steps(trace_text, delay_ms, moved):
+    """A click held a moment, judged by the editor's clock and not the row's.
+
+    The repeat delay counts from the press as the editor read it, so on a
+    loaded host a release that reaches the editor late is a long hold for
+    the editor.  The row asserts: the cursor moved as many steps as the
+    editor says it took, and when the editor read the release inside the
+    delay it took exactly one.  @moved is the lines (or columns) the cursor
+    went.  Two steps inside the delay by the editor's own clock is the
+    product's failure and is reported as one."""
+    hold = last_repeat_hold(trace_text)
+    assert hold is not None, "the editor traced no repeating hold:\n" + trace_text
+    press, release, steps = hold
+    assert release >= 0, "the editor did not read the release"
+    assert moved == steps, \
+        "the cursor moved %d, the editor took %d steps" % (moved, steps)
+    if release - press < delay_ms:
+        assert steps == 1, \
+            "the editor stepped %d times inside the repeat delay (read the " \
+            "press at %d ms and the release at %d ms)" % (steps, press, release)
 
 
 def ticks(pid):
@@ -18,10 +55,34 @@ def ticks(pid):
     return int(fields[11]) + int(fields[12])
 
 
+def blocked_writing_to_a_pipe(pid):
+    """Is the process asleep inside a write to a full pipe right now?
+
+    A row that runs its editor with XWPE_TEST_STATE_DUMP gives it a pipe for
+    its state dump.  A spinning editor writes a dump on every turn and, with
+    the pipe full, sleeps in that write: it then uses no CPU and looks idle.
+    An idle editor sleeps in a poll, never in a pipe write, so this tells the
+    two apart where the CPU time cannot.  False when the host does not say
+    (no /proc/<pid>/wchan)."""
+    try:
+        with open("/proc/%d/wchan" % pid) as fh:
+            return PIPE_WRITE_WCHAN in fh.read()
+    except OSError:
+        return False
+
+
 def cpu_fraction(pid, seconds):
-    """The fraction of one core the process uses over @seconds."""
+    """The fraction of one core the process uses over @seconds.
+
+    Fails when the editor ends the window asleep in a pipe write (see
+    blocked_writing_to_a_pipe): a low CPU figure then hides a spin that a
+    full dump pipe holds still."""
     first = ticks(pid)
     start = time.monotonic()
     time.sleep(seconds)
     used = (ticks(pid) - first) / os.sysconf("SC_CLK_TCK")
-    return used / (time.monotonic() - start)
+    fraction = used / (time.monotonic() - start)
+    assert not blocked_writing_to_a_pipe(pid), \
+        "the editor sleeps in a write to a full pipe: a spin that reads as %.0f%% of a core" \
+        % (fraction * 100)
+    return fraction

@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A click made with Ctrl and Shift (or Alt) held down in the X11 window
+  reaches the editor with all the modifiers, as it does on Wayland.  Before,
+  only the first of them was seen, and the click that a wait takes off the
+  queue kept Shift only.
 * The language server is now read while an answer's tooltip, list or menu is
   open.  A second request that is out is answered and shown after the box
   closes instead of running into "Gave up waiting", and a server's own request

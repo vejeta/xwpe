@@ -79,6 +79,10 @@ typedef struct
                                       for one that ends on it */
  void *retrack_ctx;
  int retrack_ok;                   /* what retrack said at the last new size */
+ int repeating;                    /* the caller steps E_HOLD_REPEAT */
+ int steps;                        /* steps handed to the caller so far */
+ long press_ms;                    /* the editor's clock when it read the press */
+ long release_ms;                  /* ... when it read the release, -1 if not */
 } EHold;
 
 /* What a hold that goes on after a new size does with it: take the geometry

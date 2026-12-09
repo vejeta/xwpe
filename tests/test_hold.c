@@ -70,6 +70,7 @@ static EHoldWake stub_wait(int bound_ms)
 
 unsigned long e_window_top_count(void) { return top; }
 int64_t wpe_clock_ms(void) { return 0; }
+void wpe_ui_trace(const char *fmt, ...) { (void)fmt; }   /* the hold's trace line is a row's, not this test's */
 void e_fd_hold_wait(int watched, int bound_ms) { (void)watched; (void)bound_ms; }
 int e_repaint_desk(FENSTER *f) { (void)f; return 0; }
 void wpe_paint_loop_enter(const WpeLoop *loop) { (void)loop; say("enter"); }
