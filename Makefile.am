@@ -3143,6 +3143,7 @@ EXTRA_DIST = \
   tests/x11/test_hold_geometry.py \
   tests/x11/test_hold_thumb.py \
   tests/x11/test_hold_repeat.py \
+  tests/x11/test_click_modifiers.py \
   tests/x11/test_legacy_debuggers.py \
   tests/x11/test_line_commands.py \
   tests/x11/test_line_endings.py \

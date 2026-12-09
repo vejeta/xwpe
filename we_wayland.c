@@ -2363,6 +2363,10 @@ static int fk_w_mouse(int *g)
  g[1] = g_ptr_btn;
  g[2] = WpeRender.font_width  ? (g_ptr_px * 8) / WpeRender.font_width  : 0;
  g[3] = WpeRender.font_height ? (g_ptr_py * 8) / WpeRender.font_height : 0;
+ /* The same answer as the X11 backend's: the missing button is the loss, not
+    a release. */
+ if (WpeWl.lost)
+  return E_MOUSE_DISPLAY_LOST;
  return g[1];
 }
 

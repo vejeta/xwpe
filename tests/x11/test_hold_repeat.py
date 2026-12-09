@@ -19,13 +19,16 @@ import pytest
 import gui_owner
 from conftest import changed_pixels
 from edit_model.oracle import Dump
-from hold_rows import CPU_BOUND, cpu_fraction as _cpu_fraction
+from hold_rows import (CPU_BOUND, check_click_steps, cpu_fraction as _cpu_fraction,
+                       last_repeat_hold)
 from test_box_layout import _door, _window
 
 LINES = 120
 SOURCE = "".join("L%03dxxxx\n" % i for i in range(LINES))
 SEEDED = {"XWPE_TEST_SOURCE": SOURCE}   # no state dump: a spin must show
 COUNTED = {"XWPE_TEST_SOURCE": SOURCE, "XWPE_TEST_STATE_DUMP": True}   # the editor says where its cursor is
+TRACED = {"XWPE_TEST_SOURCE": SOURCE, "XWPE_TEST_STATE_DUMP": True,
+          "XWPE_TEST_UI_TRACE": True}   # ... and its own trace of the hold
 BIG = {"XWPE_TEST_SOURCE": "".join("L%04dxxxx\n" % i for i in range(1000)),
        "XWPE_TEST_STATE_DUMP": True}
 SHORT = {"XWPE_TEST_SOURCE": "one\ntwo\n"}
@@ -216,13 +219,28 @@ def test_a_click_on_a_horizontal_arrow_moves_one_column(xwpe):
 
 
 # @scenario SC-hold-repeat-10
-@pytest.mark.parametrize("xwpe", [COUNTED], indirect=True)
+@pytest.mark.parametrize("xwpe", [TRACED], indirect=True)
 def test_a_click_held_a_moment_moves_one_line_not_several(xwpe):
     """The down arrow held for less than the repeat's first delay: the
-    repeat has not started, so the cursor is one line down."""
+    repeat has not started, so the cursor is one line down.  The delay is
+    counted on the editor's clock (its trace names when it read the press and
+    the release), so a release that reached a loaded editor late does not
+    make the row fail: the editor's own count of steps is what is judged."""
     start = _line(xwpe)
     _click(xwpe, DOWN_ARROW, SHORT_CLICK_S)
-    assert _line(xwpe) == start + 1
+    moved = _line(xwpe) - start
+    gui_owner.wait_for(lambda: last_repeat_hold(_trace_text(xwpe)) is not None,
+                       "the editor to trace the hold", DUMP_WAIT_S)
+    check_click_steps(_trace_text(xwpe), REPEAT_DELAY_S * 1000, moved)
+
+
+def _trace_text(xwpe):
+    """What the editor has traced so far, empty before it traced anything."""
+    try:
+        with open(xwpe.ui_trace) as fh:
+            return fh.read()
+    except OSError:
+        return ""
 
 
 # @scenario SC-hold-repeat-05

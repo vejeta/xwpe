@@ -50,6 +50,8 @@ void e_hold_pointer_pixels(int *px, int *py)
  *
  * One level read through the display's pointer slot; the cell is published
  * in e_mouse for the caller's step.
+ * A display that is gone answers E_MOUSE_DISPLAY_LOST: the read is then no
+ * release, and the hold ends as lost (e_hold_read_ended).
  * Return: the held mask, 0 when no button is down.
  */
 static int e_hold_level(EHold *h)
@@ -61,7 +63,7 @@ static int e_hold_level(EHold *h)
  g[1] = 0;
  g[2] = 0;
  g[3] = 0;
- fk_mouse(g);
+ h->level_lost = (fk_mouse(g) == E_MOUSE_DISPLAY_LOST);
  s_hold_eighths_x = g[2];
  s_hold_eighths_y = g[3];
  e_mouse.x = g[2] / E_HOLD_CELL_SUBDIV;
@@ -149,6 +151,28 @@ static int e_hold_step_for(EHold *h, EHoldPace pace, EHoldWake wake, long now)
 }
 
 /**
+ * e_hold_read_ended - The level read found no button down: say why.
+ * @h: the hold.
+ *
+ * A display that is gone reports no button too, and that is not the user
+ * letting go: the hold ends as lost, so the caller does not act on a click
+ * that is not the user's.  Otherwise it notes the editor's own time of the
+ * release, the one the repeat delay is counted against, so a test can tell a
+ * click from a hold by the editor's clock and not by how late the release
+ * reached it.
+ */
+static void e_hold_read_ended(EHold *h)
+{
+ if (h->level_lost)
+ {
+  h->why = E_HOLD_END_LOST;
+  return;
+ }
+ h->why = E_HOLD_END_RELEASE;
+ h->release_ms = (long)wpe_clock_ms();
+}
+
+/**
  * e_hold_first_turn - The first step of a hold: no wait.
  * @h: the hold; @pace: how the caller steps.
  *
@@ -160,19 +184,39 @@ static int e_hold_step_for(EHold *h, EHoldPace pace, EHoldWake wake, long now)
 static int e_hold_first_turn(EHold *h, EHoldPace pace)
 {
  long first_ms = E_HOLD_REPEAT_MS;
+ int mask;
 
- int mask = e_hold_level(h);
-
+ h->repeating = (pace == E_HOLD_REPEAT);
+ h->press_ms = (long)wpe_clock_ms();
+ mask = e_hold_level(h);
  if (!mask)
  {
-  h->why = E_HOLD_END_RELEASE;
+  e_hold_read_ended(h);
   return 0;
  }
  h->why = E_HOLD_STEP_FIRST;
  if (pace == E_HOLD_REPEAT)
   first_ms = E_HOLD_REPEAT_DELAY_MS;
- h->tick_due_ms = (long)wpe_clock_ms() + first_ms;
+ h->tick_due_ms = h->press_ms + first_ms;
+ h->steps++;
  return mask;
+}
+
+/**
+ * e_hold_trace_repeat - Say in the trace how a repeating hold went.
+ * @h: the hold, at its end.
+ *
+ * One line: when the editor read the press and the release (its monotonic
+ * clock in ms, the release -1 when the hold did not end by it) and the steps
+ * the caller took.  A click shorter than the repeat delay by this clock has
+ * one step, however late the release reached the editor.
+ */
+static void e_hold_trace_repeat(const EHold *h)
+{
+ if (!h->repeating)
+  return;
+ wpe_ui_trace("hold repeat press-read=%ld release-read=%ld steps=%d",
+              h->press_ms, h->release_ms, h->steps);
 }
 
 /**
@@ -300,6 +344,11 @@ void e_hold_begin_retracking(EHold *h, const char *what, EHoldRetrack retrack, v
  h->why = E_HOLD_STEP_FIRST;
  h->tick_due_ms = 0;
  h->turns = 0;
+ h->repeating = 0;
+ h->steps = 0;
+ h->press_ms = 0;
+ h->release_ms = -1;
+ h->level_lost = 0;
  wpe_paint_loop_enter(&h->loop);
  fk_u_grab_pointer(1);
 }
@@ -334,13 +383,14 @@ int e_hold_next(EHold *h, EHoldPace pace)
   mask = e_hold_level(h);
   if (!mask)
   {
-   h->why = E_HOLD_END_RELEASE;
+   e_hold_read_ended(h);
    return 0;
   }
   why = e_hold_step_for(h, pace, wake, (long)wpe_clock_ms());
   if (why != E_HOLD_NO_STEP)
   {
    h->why = (EHoldWhy)why;
+   h->steps++;
    return mask;
   }
  }
@@ -423,6 +473,7 @@ void e_hold_end(EHold *h)
 {
  int cut_short = (h->why == E_HOLD_END_TOP || h->why == E_HOLD_END_LAID_OUT);
 
+ e_hold_trace_repeat(h);
  if (cut_short)
   e_hold_wait_release(h);
  fk_u_grab_pointer(0);

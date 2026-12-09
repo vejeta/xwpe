@@ -1967,6 +1967,34 @@ static int e_x_wheel_key(unsigned int button)
  return(0);
 }
 
+/* The modifier bits of a graphical click report in e_mouse.k (the Wayland
+   reader sets the same ones): Shift is 3, Ctrl 4, Alt 8, OR-ed together. */
+#define E_X_CLICK_SHIFT 3
+#define E_X_CLICK_CTRL  4
+#define E_X_CLICK_ALT   8
+
+/**
+ * e_x_click_modifiers - Publish the modifiers held at a ButtonPress.
+ * @key_b: the state field of the press.
+ *
+ * What the user gets: Ctrl+Shift held for a click reaches the editor as
+ * both, whichever of the two places reads the press, and the same as it does
+ * on Wayland; one modifier no longer hides the others.
+ */
+static void e_x_click_modifiers(unsigned int key_b)
+{
+ int k = 0;
+
+ if (key_b & ShiftMask)
+  k |= E_X_CLICK_SHIFT;
+ if (key_b & ControlMask)
+  k |= E_X_CLICK_CTRL;
+ if (key_b & WpeXInfo.altmask)
+  k |= E_X_CLICK_ALT;
+ e_mouse.k = k;
+ wpe_ui_trace("x11 click modifiers k=%d", k);
+}
+
 /**
  * e_x_press_counts - Is a queued press something the user pressed?
  * @report: a KeyPress or a ButtonPress.
@@ -2183,7 +2211,6 @@ int e_x_getch()
  int charcount;
  unsigned char buffer[BUFSIZE];
  int c;
- unsigned int key_b;
  XSizeHints size_hints;
  int keyboard_watched;
  WpeWaitMark wait_mark;           /* what the owner had seen before the wait */
@@ -2296,10 +2323,7 @@ int e_x_getch()
     c = e_x_wheel_key(report.xbutton.button);
     if (c != 0)
      return(c);
-    key_b = report.xbutton.state;
-    e_mouse.k = (key_b & ShiftMask) ? 3 : 0 +
-      (key_b & ControlMask) ? 4 : 0 +
-      (key_b & WpeXInfo.altmask) ? 8 : 0;
+    e_x_click_modifiers(report.xbutton.state);
     e_mouse.x = report.xbutton.x/WpeXInfo.font_width;
     e_mouse.y = report.xbutton.y/WpeXInfo.font_height;
     c = 0;
@@ -2338,7 +2362,6 @@ static int e_x_take_press(int *key)
  XEvent report;
  int c;
  int wheel;
- unsigned int key_b;
 
  if (!e_x_conn_usable("the event queue"))
   return(WPE_TYPED_NONE);
@@ -2356,8 +2379,7 @@ static int e_x_take_press(int *key)
 
  if (report.type == ButtonPress)
  {
-  key_b = report.xbutton.state;
-  e_mouse.k = (key_b & ShiftMask) ? 3 : 0;
+  e_x_click_modifiers(report.xbutton.state);
   e_mouse.x = report.xbutton.x/WpeXInfo.font_width;
   e_mouse.y = report.xbutton.y/WpeXInfo.font_height;
   c = 0;
@@ -2738,15 +2760,50 @@ int e_x_repaint_desk(FENSTER *f)
  *
  * No release will ever come from a server that is gone, so no button is
  * reported: a loop that polls the mouse ends instead of spinning on a click
- * that cannot come, and reaches the wait that saves the user's work.
- * Return: 0 buttons.
+ * that cannot come, and reaches the wait that saves the user's work.  The
+ * answer says the display is lost, so a hold does not take the missing button
+ * for the user letting go.
+ * Return: E_MOUSE_DISPLAY_LOST.
  */
 static int fk_x_mouse_no_server(int *g)
 {
  g[2] = e_mouse.x * 8;
  g[3] = e_mouse.y * 8;
  g[0] = g[1] = 0;
+ return(E_MOUSE_DISPLAY_LOST);
+}
+
+/**
+ * fk_x_mouse_off_window - Answer a pointer query the server declined while
+ * the connection is still there: the pointer is on another screen.
+ * @g: the mouse answer to fill in.
+ *
+ * What the user gets: on a display with more than one screen, moving the
+ * pointer to the other screen does not end the editor as if the server were
+ * gone.  Xlib answers False from XQueryPointer for that case too, so only a
+ * connection that really broke (see e_x_conn_step_usable) is a lost display.
+ * Here no button is held on this screen and the last known position stays.
+ * Return: 0, no button.
+ */
+static int fk_x_mouse_off_window(int *g)
+{
+ g[2] = e_mouse.x * 8;
+ g[3] = e_mouse.y * 8;
+ g[0] = g[1] = 0;
  return(0);
+}
+
+/**
+ * fk_x_mouse_query_failed - Answer a pointer query that Xlib reported False.
+ * @g: the mouse answer to fill in.
+ *
+ * Return: E_MOUSE_DISPLAY_LOST when the connection broke, else 0.
+ */
+static int fk_x_mouse_query_failed(int *g)
+{
+ if (!e_x_conn_step_usable())
+  return fk_x_mouse_no_server(g);
+ return fk_x_mouse_off_window(g);
 }
 
 int fk_x_mouse(int *g)
@@ -2760,7 +2817,7 @@ int fk_x_mouse(int *g)
  key_b = 0;
  if (!XQueryPointer(WpeXInfo.display, WpeXInfo.window, &tmp_root, &tmp_win,
         &root_x, &root_y, &x, &y, &key_b))
-  return fk_x_mouse_no_server(g);
+  return fk_x_mouse_query_failed(g);
  g[0] = 0;
  if (key_b & Button1Mask)
   g[0] |= 1;

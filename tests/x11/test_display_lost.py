@@ -35,10 +35,11 @@ test_x_server_end_ends_the_debugger_and_saves
 
 test_x_server_end_inside_a_scrollbar_drag_refuses_the_repaint
     The server ends while a scrollbar drag holds the screen, and the drag then
-    ends: from the editor's own trace, the pointer grab, both repaints and
-    the display teardown are refused in that order.  Red
-    before the owner of the X11 connection: the drag's end let go of the
-    pointer and repainted on a server that was gone.
+    ends: from the editor's own trace, the pointer grab is refused inside the
+    drag, no repaint is tried inside it, and the key reader's repaint and the
+    display teardown are refused after it, in that order.  Red before the
+    owner of the X11 connection: the drag's end let go of the pointer on a
+    server that was gone.
 """
 import contextlib
 import os
@@ -52,6 +53,7 @@ import gui_owner as owner_api
 from conftest import (SCREEN, _start_window_manager,
                       display_name, serve_display)
 from display_state import door_on
+from hold_rows import last_repeat_hold
 from test_debug_answer_wait import (
     DBX_BREAK_LINE, DBX_STUB_ENV, DBX_STUB_LOG, MIN_BAR_PIXELS, STOP_GREEN,
     STOP_TIMEOUT_S, _count, _go_to_line, _wait, dbx_stub)
@@ -88,6 +90,7 @@ TRACED = {"XWPE_UI_TRACE": TRACE_NAME}
 # repaint its end asks for).
 DRAG_HELD_LINE = "a scrollbar drag"
 DRAG_LEFT_LINE = "modal leave"
+MODAL_ENTER = "modal enter"
 # What the owner of the X11 connection says about a call it refused because
 # the server is gone: one line per call, naming what it refused.
 REFUSED_AFTER_LOSS = "after the loss"
@@ -378,10 +381,13 @@ def test_x_server_end_inside_a_scrollbar_drag_refuses_the_repaint(xserver, xwpe)
     connection refuses all three (the key reader no longer asks the server
     for the pointer: a press is reported once, from its own event):
 
-    1. the drag's end (we_mouse.c): it lets go of the pointer and repaints, so
-       "the pointer grab" and "the refresh" are refused before "modal leave";
-    2. the key reader's entry (we_xterm.c e_x_getch): one more "the refresh"
-       after "modal leave";
+    1. the drag's end (we_mouse.c): it lets go of the pointer, so "the
+       pointer grab" is refused before "modal leave".  A drag that the loss
+       ended draws nothing at its end (the screen is not the user's any
+       more), so no "the refresh" is refused between the drag's "modal
+       enter" and its "modal leave";
+    2. the key reader's entry (we_xterm.c e_x_getch): "the refresh" is
+       refused after "modal leave";
     3. the end itself (we_xterm.c e_x_display_end, reached from the exit
        teardown): "the display teardown", the last refusal of the run.
 
@@ -407,12 +413,19 @@ def test_x_server_end_inside_a_scrollbar_drag_refuses_the_repaint(xserver, xwpe)
     grab = _at(left, REFUSED_GRAB)
     assert grab is not None and grab < leave, \
         "the drag's end still let go of the pointer on a server that is gone: %r" % left[-3:]
-    first_paint = _at(left, REFUSED_REFRESH)
-    assert first_paint is not None and first_paint < leave, \
-        "the drag's end still repainted on a server that is gone: %r" % left[-3:]
+    enter = _at(left, DRAG_HELD_LINE)
+    assert enter is not None and enter < leave, left[-3:]
+    # The drag's own end (its cursor repaint) runs right after its "modal
+    # leave", before the click's release is waited for ("modal enter" of the
+    # hold that follows): nothing is repainted from the drag's enter to there.
+    after = _at(left, MODAL_ENTER, leave + 1)
+    assert after is not None, "no hold followed the drag: %r" % left[leave:]
+    inside = _at(left, REFUSED_REFRESH, enter + 1)
+    assert inside is None or inside > after, \
+        "the drag's end tried a repaint on a server that is gone: %r" % left[enter:after + 1]
     second_paint = _at(left, REFUSED_REFRESH, leave + 1)
     assert second_paint is not None, \
-        "the key reader still repainted after the drag gave the screen back: %r" % left[-3:]
+        "the key reader never tried its repaint after the drag gave the screen back: %r" % left[-3:]
     teardown = _at(left, REFUSED_TEARDOWN, second_paint + 1)
     assert teardown is not None, \
         "the end still tore the display down on a server that is gone: %r" % left[-3:]
@@ -423,4 +436,53 @@ def test_x_server_end_inside_a_scrollbar_drag_refuses_the_repaint(xserver, xwpe)
     assert line is not None and line.startswith(LOST_LINE), xwpe.owned.log_text()
     with open(xwpe.srcfile + ".ESV") as fh:
         assert "L%02dxxxx" % (DRAG_LINES - 1) in fh.read()
+
+
+REFUSED_POINTER_STATE = "refused the pointer state after the loss"
+ARROW_HELD_LINE = "a click on a scrollbar arrow"      # the hold's "modal enter"
+DOWN_ARROW_PX = (THUMB_X, 503)    # the vertical scrollbar's lower arrow
+
+
+@pytest.mark.parametrize("xwpe", [TRACED_STATE_ROW], indirect=["xwpe"])
+def test_x_server_end_under_a_held_arrow_refuses_the_pointer_state(xserver, xwpe):
+    """The X server (the row's own, never the suite's) ends while the lower
+    scrollbar arrow is held: the hold's level read is refused as "the pointer
+    state" (fk_x_mouse asks the owner of the connection first), and the hold
+    ends because the display is lost, NOT because the button came up: the
+    editor's own trace of the hold says it read no release, and the refusal
+    comes inside the hold or inside the click's release wait right after it
+    (each between its own "modal enter" and "modal leave").  A hold that ended
+    as a release would let the caller act on a click that is not the user's.
+    The editor saves and exits 1 instead of spinning on a pointer it can no
+    longer ask."""
+    xwpe.owned.expect_display_loss()
+    xwpe.owned.expect_exit(code=1)
+    owner_api.seed_text(xwpe, _numbered_lines(), "the numbered lines")
+    door = door_on(display_name())
+    door.pointer(DOWN_ARROW_PX[0], DOWN_ARROW_PX[1], window=xwpe.win)
+    with door.held_button(1):
+        _wait_screen_quiet(xwpe)            # the repeat reached the last line
+        xserver.server.end()
+        code = _wait_exit(xwpe)
+    assert code == 1, "exit code %r, wanted 1 (None: it still spins)" % code
+    left = _trace_lines(xwpe)
+    enter = _at(left, ARROW_HELD_LINE)
+    assert enter is not None, "the arrow hold never began: %r" % left[-4:]
+    leave = _at(left, DRAG_LEFT_LINE, enter + 1)
+    assert leave is not None, "the arrow hold never ended: %r" % left[-4:]
+    # The loss is found by the hold's wait or by its level read, whichever
+    # the timing gives first, so the refusal of the pointer state is in the
+    # arrow hold or in the click's own release wait that follows it (the
+    # next "modal enter" and "modal leave"); never later.
+    second = _at(left, MODAL_ENTER, leave + 1)
+    end = _at(left, DRAG_LEFT_LINE, second + 1) if second is not None else None
+    state = _at(left, REFUSED_POINTER_STATE, enter + 1)
+    assert state is not None and state < (end if end is not None else leave), \
+        "the hold never asked the pointer state of a server that is gone: %r" % left[-4:]
+    hold = last_repeat_hold("\n".join(left[enter:leave + 1]))
+    assert hold is not None, "the arrow hold traced no end: %r" % left[enter:leave + 1]
+    assert hold[1] == -1, \
+        "the hold took the lost display for the button coming up: %r" % (hold,)
+    line = _lost_line(xwpe)
+    assert line is not None and line.startswith(LOST_LINE), xwpe.owned.log_text()
 

@@ -91,6 +91,8 @@ static void note_request(void)
 
 /* The owner of the connection lives in WeXterm.c, which this test does not
    link: these are the predicates it holds, and the test is the server. */
+void wpe_ui_trace(const char *fmt, ...) { (void)fmt; }   /* the click's trace line is a row's */
+
 int e_x_conn_usable(const char *what)
 {
 	(void)what;

@@ -79,7 +79,16 @@ typedef struct
                                       for one that ends on it */
  void *retrack_ctx;
  int retrack_ok;                   /* what retrack said at the last new size */
+ int repeating;                    /* the caller steps E_HOLD_REPEAT */
+ int steps;                        /* steps handed to the caller so far */
+ long press_ms;                    /* the editor's clock when it read the press */
+ long release_ms;                  /* ... when it read the release, -1 if not */
+ int level_lost;                   /* the last level read said the display is gone */
 } EHold;
+
+/* What fk_mouse returns when the display is gone: no button is reported and
+   none will ever come, and the hold must not take that for a release. */
+#define E_MOUSE_DISPLAY_LOST (-1)
 
 /* What a hold that goes on after a new size does with it: take the geometry
    the desk has now.  Non-zero when the hold can go on, 0 when it cannot (the
