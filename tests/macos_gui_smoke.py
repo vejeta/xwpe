@@ -145,8 +145,9 @@ def run_osascript(script):
     done = subprocess.run([OSASCRIPT, "-e", script], capture_output=True,
                           text=True, timeout=scaled(STATE_S))
     if done.returncode != 0:
-        if "-1719" in done.stderr or "-25211" in done.stderr \
-                or "not allowed assistive access" in done.stderr:
+        # -1719 alone is not a refusal: it is also "Invalid index", a process
+        # or window System Events does not know yet.
+        if "-25211" in done.stderr or "not allowed assistive access" in done.stderr:
             raise SmokeCannotRun("System Events refused to send keys: give the "
                                  "terminal Accessibility in System Settings")
         raise SmokeFailed("osascript failed: %s" % done.stderr.strip())
@@ -384,14 +385,19 @@ def x_focus(display, window):
 
 
 def shim_window(pid):
-    """The first window of process @pid as (x, y, w, h) in points, or None."""
+    """The first window of process @pid as (x, y, w, h) in points, or None,
+    also while System Events does not list the process yet (a slow start,
+    such as a sanitizer build's)."""
     answer = run_osascript(
-        'tell application "System Events" to tell (first process whose unix id is %d)\n'
-        ' if (count of windows) is 0 then return ""\n'
-        ' set {x, y} to position of window 1\n'
-        ' set {w, h} to size of window 1\n'
-        ' return (x as text) & "," & (y as text) & "," & (w as text) & "," & (h as text)\n'
-        'end tell' % pid)
+        'tell application "System Events"\n'
+        ' if not (exists (first process whose unix id is %d)) then return ""\n'
+        ' tell (first process whose unix id is %d)\n'
+        '  if (count of windows) is 0 then return ""\n'
+        '  set {x, y} to position of window 1\n'
+        '  set {w, h} to size of window 1\n'
+        '  return (x as text) & "," & (y as text) & "," & (w as text) & "," & (h as text)\n'
+        ' end tell\n'
+        'end tell' % (pid, pid))
     if not answer:
         return None
     return tuple(int(float(v)) for v in answer.split(","))
