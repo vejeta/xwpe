@@ -2903,6 +2903,7 @@ EXTRA_DIST = \
   tests/test_syntax_home.py \
   tests/test_terminal_modes.py \
   tests/test_terminfo.py \
+  tests/test_undo_layout.py \
   tests/test_user_screen.py \
   tests/test_utf8_truncated_lead.py \
   tests/test_utf8_typing.py \
