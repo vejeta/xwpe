@@ -27,7 +27,8 @@ from wpe_driver import WpeSession, ALT, WPE_BIN, wait_trace, wait_until
 
 SEED = "int main(void){return 0;}\n"
 POLL_S = 40
-NOTICE_S = "2"
+UNDER_BUILTIN_NOTICE_HOLD_S = 8   # a hold, unscaled, that ends before the built-in 15 s notice
+NOTICE_S = 2             # the notice time at scale 1; the editor is handed it scaled
 WIDE = 180
 BIG_FILES = 12            # the files the scripted turns read, one each: a repeated call would stop the run
 BIG_LINE = "line of a file the agent reads, long enough to weigh something in the prompt\n"
@@ -130,11 +131,16 @@ class _Script(threading.Thread):
         return json.loads(self.bodies[k])["messages"]
 
 
-def _env(tmp_path, srv, **more):
+def _env(tmp_path, srv, notice=NOTICE_S, **more):
+    """The editor's environment.  @notice is the seconds of silence before the
+    notice at scale 1 (the editor gets it scaled like the row's waits), or None
+    to leave the notice time to the options file."""
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "ollama",
            "XWPE_AI_ENDPOINT": srv.url, "XWPE_AI_MODEL": "m",
-           "XWPE_AI_POLICY": "auto", "XWPE_AI_STALL_NOTICE": NOTICE_S,
+           "XWPE_AI_POLICY": "auto",
            "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
+    if notice is not None:
+        env.update(gui_owner.product_env("XWPE_AI_STALL_NOTICE", notice))
     env.update(more)
     return env
 
@@ -179,7 +185,7 @@ def _read(k):
 def _seed_xwperc(tmp_path, lines):
     cfg = tmp_path / ".config" / "xwpe"
     cfg.mkdir(parents=True, exist_ok=True)
-    (cfg / "xwperc").write_text("[Programming]\n" + "".join(l + "\n" for l in lines))
+    (cfg / "xwperc").write_text("[Programming]\n" + "".join(l.rstrip("\n") + "\n" for l in lines))
 
 
 def _held_agent(turns_before, hold_s, rest=None):
@@ -197,7 +203,7 @@ def test_the_menu_offers_the_keys_of_a_notice_only_while_it_stands(tmp_path):
     srv = _Script(_held_agent(4, 14, [("DONE ok", 0)]))
     srv.start()
     try:
-        env = _env(tmp_path, srv, XWPE_AI_STALL_NOTICE="6")
+        env = _env(tmp_path, srv, notice=6)
         with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env) as s:
             _agent(s, "go")
             assert wait_until(s, lambda: len(srv.bodies) >= 5, tmo=POLL_S, what="the held turn")
@@ -255,7 +261,7 @@ def test_alt_g_w_keeps_waiting_and_the_next_notice_comes_one_notice_time_later(t
     srv = _Script([("DONE ok", gui_owner.scaled(9))])
     srv.start()
     try:
-        env = _env(tmp_path, srv, XWPE_AI_STALL_NOTICE="3")
+        env = _env(tmp_path, srv, notice=3)
         with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env) as s:
             _agent(s, "go")
             assert _wait_trace(s, tmp_path, "agent wait notice=1"), _trace(tmp_path)
@@ -267,7 +273,8 @@ def test_alt_g_w_keeps_waiting_and_the_next_notice_comes_one_notice_time_later(t
         srv.stop()
     assert len(srv.bodies) == 1, "keeping waiting sent the request again"
     first, second = [int(n) for n in re.findall(r"agent wait notice=\d+ probe=\w+ silence_s=(\d+)", _trace(tmp_path))[:2]]
-    assert second >= first + 3, "the second notice came %d s into the silence, not one notice time after the key: %d" % (second, first)
+    notice = int(gui_owner.product_duration("XWPE_AI_STALL_NOTICE", 3))   # what the editor was handed
+    assert second >= first + notice, "the second notice came %d s into the silence, not one notice time after the key: %d" % (second, first)
 
 
 # @scenario SC-ai-runtime-53
@@ -277,23 +284,23 @@ def test_the_notice_key_in_the_options_file_is_read_strictly(tmp_path):
     srv = _Script([("DONE ok", gui_owner.scaled(8))])
     srv.start()
     try:
-        _seed_xwperc(tmp_path, ["AIStallNotice : 2"])
-        env = _env(tmp_path, srv)
-        del env["XWPE_AI_STALL_NOTICE"]
+        _seed_xwperc(tmp_path, [gui_owner.product_option_line("AIStallNotice", 2)])
+        env = _env(tmp_path, srv, notice=None)
         with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env) as s:
             _agent(s, "go")
             assert _wait_trace(s, tmp_path, "agent wait notice=1"), _trace(tmp_path)
             assert _wait_trace(s, tmp_path, "agent end reason=done"), _trace(tmp_path)
     finally:
         srv.stop()
-    srv = _Script([("DONE ok", gui_owner.scaled(8))])
+    # The built-in 15 s is a product constant the scale cannot stretch, so the
+    # stand-in holds a fixed time under it; the row's own waits are scaled.
+    srv = _Script([("DONE ok", UNDER_BUILTIN_NOTICE_HOLD_S)])
     srv.start()
     other = tmp_path / "unit"
     other.mkdir()
     try:
-        _seed_xwperc(other, ["AIStallNotice : 1m"])
-        env = _env(other, srv)
-        del env["XWPE_AI_STALL_NOTICE"]
+        _seed_xwperc(other, [gui_owner.product_option_malformed("AIStallNotice", "1m")])
+        env = _env(other, srv, notice=None)
         with WpeSession(str(other), SEED, cols=WIDE, env_extra=env) as s:
             _agent(s, "go")
             assert _wait_trace(s, other, "agent end reason=done"), _trace(other)
