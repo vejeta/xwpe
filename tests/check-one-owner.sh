@@ -99,6 +99,8 @@ tcsetattr|tcgetattr we_term.o we_child.o
 e_mouse_tracking_enable|e_mouse_tracking_disable we_term.o
 wpe_http_open|wpe_http_request|wpe_http_wait we_ai_http_sync.o
 wpe_symbols_open|wpe_symbols_jump|wpe_symbols_close we_cmdpal.o
+wpe_symbols_scan we_symwin.o
+wpe_symbols_scan_buffer|wpe_symbols_row|wpe_symbols_rows_free we_progn.o
 EOF
 
 # Who has the terminal has one owner, the terminal session of we_term.c: the
@@ -123,7 +125,11 @@ EOF
 # the language server for a file's outline (the e_lsp_file_symbols_ calls),
 # and only the palette (we_cmdpal.c) opens, takes from, jumps through and
 # closes a list.  A second importer is a second owner of the request and of
-# the list's life.  No allow line exists for either rule.
+# the list's life.  No allow line exists for either rule.  The scan of a
+# buffer has one owner too (we_symwin.c): the palette's list and Show
+# Definition's search (we_progn.c) both read a text through
+# wpe_symbols_scan_buffer and its row reader, and only we_symwin.c calls
+# the scan itself, so the two cannot disagree on what a file defines.
 
 # The display's connection has one owner: the X11 backend.  Any other name
 # that starts like an Xlib, Xft or Xrm call, a cairo-xlib call or one of the

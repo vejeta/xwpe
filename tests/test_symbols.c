@@ -653,6 +653,10 @@ static void row_u19_rows_before_a_definition(void)
               "int knr(a, b)\n int a;\n char *b;\n{\n return a;\n}\n", "knr");
  expect_names("U19 a throws row still lists the method", ".java",
               "class Q {\n int g()\n  throws IOException\n { }\n}\n", "Q g");
+ expect_names("U19 a noexcept trailer on its own row still lists the function", ".cpp",
+              "void f()\n  noexcept(true)\n{\n}\n", "f");
+ expect_names("U19 a requires trailer on its own row still lists the function", ".cpp",
+              "void h(int a)\n  requires(true)\n{\n}\n", "h");
 }
 
 /* U20: a star before a name in a declaration list. */

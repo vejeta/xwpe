@@ -625,6 +625,7 @@ void e_find_resume_check(BUFFER *b);
 
 /*   we_edit.c   */
 int e_edit(ECNT *cn, char *filename);
+BUFFER *e_edit_read_headless(BUFFER *like, FILE *fp);
 int e_edit_outcome(ECNT *cn, char *filename, WpeReadOutcome *why);
 int e_edit_new_unnamed(ECNT *cn);
 int e_open_messages_file(ECNT *cn, char *name);

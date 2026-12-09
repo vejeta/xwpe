@@ -1223,14 +1223,30 @@ static int sym_row_is_header(const SymScan *sc, size_t k)
  return 0;
 }
 
+static size_t sym_name_first(const SymScan *sc, size_t w);
+
+/** Does the try whose name is token @name stand where an annotation or an
+    attribute stands: its name starts its row or follows "@" or "[".  When type
+    words come before the name on its row, it is a function's own name, and
+    what follows the group is its trailer (`noexcept(true)`, `requires(...)`),
+    never a new definition. */
+static int sym_try_is_marker(const SymScan *sc, size_t name)
+{
+ size_t first = sym_name_first(sc, name);
+
+ return sym_starts_row(sc, first) || sym_is_op_in(sc, first - 1, "@[");
+}
+
 /** Does the try for a body end at token @k because a later row starts a header
     of its own (what came before it was an annotation or an attribute, not a
-    function).  @close is the parameter group's ")"; a row that continues the
-    try (a K&R declaration, `throws X`, an initialiser) does not end it. */
-static int sym_row_restarts(const SymScan *sc, size_t close, size_t k, int init)
+    function).  @close is the parameter group's ")" and @name the try's name; a
+    row that continues the try (a K&R declaration, `throws X`, `noexcept(true)`,
+    an initialiser) does not end it. */
+static int sym_row_restarts(const SymScan *sc, size_t name, size_t close, size_t k,
+                            int init)
 {
  return !init && sym_starts_row(sc, k) && sc->tok[k].row > sc->tok[close].row &&
-        sym_row_is_header(sc, k);
+        sym_try_is_marker(sc, name) && sym_row_is_header(sc, k);
 }
 
 /**
@@ -1243,9 +1259,11 @@ static int sym_row_restarts(const SymScan *sc, size_t close, size_t k, int init)
  * group is a prototype, `= 0` or `= delete`, and ends the try, as does a
  * "," outside an initialiser list and outside a list of names a reserved
  * word opened (`throws A, B {`, `char *a, *b;`).  An old-style parameter list
- * is read by sym_knr_body.  A later row that starts a header of its own (an
- * annotation or an attribute came before it) ends the try, so the definition
- * under `@Table(name = "x")` or `__attribute__((noreturn))` is still listed.
+ * is read by sym_knr_body.  A later row that starts a header of its own, when
+ * the try was an annotation or an attribute (its name starts its row or
+ * follows "@" or "["), ends the try, so the definition under
+ * `@Table(name = "x")` or `__attribute__((noreturn))` is still listed; a row
+ * after a function's own group (`noexcept(true)`) does not.
  * Return: the index of the body's "{", or -1.
  */
 static long sym_find_body(const SymScan *sc, size_t lparen, size_t close)
@@ -1257,7 +1275,7 @@ static long sym_find_body(const SymScan *sc, size_t lparen, size_t close)
 
  while (k < sc->nt)
  {
-  if (sym_row_restarts(sc, close, k, init))
+  if (sym_row_restarts(sc, lparen - 1, close, k, init))
    return -1;
   if (sym_is_op(sc, k, '{') && init && sym_brace_may_init(sc, k - 1))
    e = sym_brace_end(sc, k);

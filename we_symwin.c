@@ -23,26 +23,9 @@ struct WpeSymbols {
  int unlisted;          /* the editor lists nothing for this kind of file */
 };
 
-/* What the scan reads a row through: the text and a copy of the row asked
-   for last, which the scan reads at once and never keeps. */
-typedef struct {
- const BUFFER *b;
- unsigned char *copy;
- size_t cap;
-} SymwinRows;
-
-/**
- * symwin_row - Give the scan row @y of the window's text.
- * @ud: the SymwinRows; @y: the row; @len: out, its bytes.
- *
- * The row is copied out through the row readers, so the scan never holds a
- * pointer into the text.
- *
- * Return: the row's bytes, or NULL past the last row or with no memory.
- */
-static const unsigned char *symwin_row(void *ud, int y, int *len)
+const unsigned char *wpe_symbols_row(void *ud, int y, int *len)
 {
- SymwinRows *r = ud;
+ WpeSymRows *r = ud;
  unsigned char *grown;
  int n;
 
@@ -61,6 +44,32 @@ static const unsigned char *symwin_row(void *ud, int y, int *len)
  return(r->copy);
 }
 
+void wpe_symbols_rows_free(WpeSymRows *r)
+{
+ free(r->copy);
+ r->copy = NULL;
+ r->cap = 0;
+}
+
+size_t wpe_symbols_scan_buffer(const BUFFER *b, const WpeSyntaxRule *rule,
+                               size_t max, WpeSymbol **out, int *cut)
+{
+ WpeSymRows rows = { b, NULL, 0 };
+ WpeSymbol *list, *fit;
+ size_t n;
+
+ *out = NULL;
+ *cut = 0;
+ list = malloc(max * sizeof *list);
+ if (list == NULL)
+  return(0);
+ n = wpe_symbols_scan(rule, wpe_symbols_row, &rows, b->mxlines, list, max, cut);
+ wpe_symbols_rows_free(&rows);
+ fit = realloc(list, (n > 0 ? n : 1) * sizeof *list);
+ *out = (fit != NULL) ? fit : list;
+ return(n);
+}
+
 /**
  * symwin_scan - Fill the list from the window's text and its rule.
  * @s: the list; @f: the text window it is of.
@@ -71,18 +80,12 @@ static const unsigned char *symwin_row(void *ud, int y, int *len)
 static void symwin_scan(WpeSymbols *s, FENSTER *f)
 {
  const WpeSyntaxRule *rule = f->c_st;
- BUFFER *b = e_window_text(f);
- SymwinRows rows = { b, NULL, 0 };
 
  s->unlisted = (rule == NULL || wpe_symbols_kindless(rule));
  if (rule == NULL)
   return;
- s->syms = calloc(WPE_SYMBOLS_MAX, sizeof *s->syms);
- if (s->syms == NULL)
-  return;
- s->n = wpe_symbols_scan(rule, symwin_row, &rows, b->mxlines, s->syms,
-                         WPE_SYMBOLS_MAX, &s->cut);
- free(rows.copy);
+ s->n = wpe_symbols_scan_buffer(e_window_text(f), rule, WPE_SYMBOLS_MAX,
+                                &s->syms, &s->cut);
 }
 
 /**

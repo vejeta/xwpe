@@ -20,7 +20,7 @@ import pytest
 
 pytest.importorskip("pyte")
 
-from wpe_driver import WpeSession   # noqa: E402
+from wpe_driver import WpeSession, wait_until   # noqa: E402
 
 CTRL_O = "\x0f"
 MARK = "@@"
@@ -409,6 +409,62 @@ def test_a_header_read_for_nothing_is_not_left_open(tmp_path):
         assert not _not_found(w), "\n".join(_screen(w))
         shown = "\n".join(_screen(w))
         assert "g.h" in shown and "h.h" not in shown.replace("g.h", ""), shown
+
+
+STUB_LOG = "lsp-stub.log"
+STUB_WAIT_S = 3          # long enough for a started stand-in to have logged
+STUB_SCRIPT = "#!/bin/sh\necho started >> '%s'\nexec cat > /dev/null\n"
+CHAIN_DEPTH = 40         # more headers than the desk has windows
+MAX_WINDOWS_SAID = "More Than"
+
+
+def _stub_clangd_env(tmp_path):
+    """A stand-in clangd first on PATH that logs each start; return its env."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    stub = bindir / "clangd"
+    stub.write_text(STUB_SCRIPT % (tmp_path / STUB_LOG))
+    stub.chmod(0o755)
+    return {"PATH": "%s:%s" % (bindir, os.environ.get("PATH", "")),
+            "XWPE_LSP_NO_EAGER": None}      # opening a .h file starts its server
+
+
+def _stub_starts(tmp_path):
+    try:
+        return (tmp_path / STUB_LOG).read_text().count("started")
+    except OSError:
+        return 0
+
+
+# @scenario SC-palette-symbols-P13
+def test_a_header_read_by_the_search_starts_no_language_server(tmp_path):
+    """P13: the search reads a header with no window, so no language server is
+    started for it (a window of a .h file starts one)."""
+    (tmp_path / "a.h").write_text("int a_fn(void)\n{\n}\n")
+    env = dict(ASAN_ENV, **_stub_clangd_env(tmp_path))
+    with WpeSession(str(tmp_path), '#include "a.h"\n', filename="README",
+                    wait=2.0, env_extra=env, **COLS_ROWS) as w:
+        _ask(w, "missing_name")
+        assert _not_found(w), "\n".join(_screen(w))
+        assert not wait_until(w, lambda: _stub_starts(tmp_path) > 0,
+                              STUB_WAIT_S, what="a language server start"), \
+            "the stand-in clangd was started %d time(s)" % _stub_starts(tmp_path)
+
+
+# @scenario SC-palette-symbols-P13
+def test_a_chain_of_headers_longer_than_the_window_limit(tmp_path):
+    """P13: a definition at the end of a chain of 40 includes is found, and the
+    desk is never asked for a window per header (no window-limit box)."""
+    for i in range(CHAIN_DEPTH - 1):
+        (tmp_path / ("h%d.h" % i)).write_text('#include "h%d.h"\n' % (i + 1))
+    last = "h%d.h" % (CHAIN_DEPTH - 1)
+    (tmp_path / last).write_text("int deep_fn(void)\n{\n}\n")
+    with _session(tmp_path, '#include "h0.h"\n') as w:
+        _ask(w, "deep_fn")
+        shown = "\n".join(_screen(w))
+        assert MAX_WINDOWS_SAID not in shown, shown
+        assert not _not_found(w), shown
+        assert _landing(w, str(tmp_path / last)) == (0, len("int deep_fn")), shown
 
 
 CUT_AT = 200000

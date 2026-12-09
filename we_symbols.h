@@ -23,8 +23,9 @@ extern "C" {
  *        ("Foo::Bar", "TObj.Hello"); owned by the list, freed by
  *        wpe_symbols_free.
  * @line: 0-based row of the name.
- * @col:  byte column of the name's last part ("Bar" of "Foo::Bar"), so a
- *        jump lands on the part the user typed.
+ * @col:  byte column of the name's last part ("Bar" of "Foo::Bar"), which
+ *        is where Show Definition puts the cursor after the name; the
+ *        palette's jump lands on the start of the whole name (@col - @tail).
  * @tail: offset in @name of that last part (0 for a plain name).
  * @kind: a static word for the list ("class", "function", "macro", ...).
  */

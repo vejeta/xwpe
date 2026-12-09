@@ -33,8 +33,12 @@ Bugs fixed in 1.6.x:
   no extension is read with the rule of the file that includes it, and a file
   with no rule at all is read as C.  The cursor now lands on the right row
   when the file has lines wider than the window, in the open file and in an
-  #included one: the files are read as windows, and a header that holds no
-  definition of the name is closed again.  A file with more than 200000
+  #included one: the files are read the way a window reads them, and a header
+  the search passes through is never opened as a window (so no language
+  server is started for it and a chain of more than 35 includes is read to
+  its end); only the file the definition is in is opened.  A C++ function with
+  `noexcept(true)` or `requires(...)` on a row of its own is still listed.
+  A file with more than 200000
   definitions says that its list stopped instead of "not found".  Of the
   branches of an `#if`/`#elif`/`#else` group only the first is read, so a
   block opened in both no longer hides the definitions after the group.  A

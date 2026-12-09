@@ -60,7 +60,6 @@ we_edit.c:e_tst_dfkt -- only a dispatched close action closes its window
 we_edit.c:e_edit_open -- only a refused file drops the window being opened
 we_fl_unix.c:WpeHandleFileManager -- only transcript saving closes the input window
 we_opt.c:e_clear_desk -- the user may refuse a save and keep the window
-we_progn.c:e_def_release -- only a window the definition search opened and found nothing in
 we_wind.c:e_sv_window -- only the selected window-list action closes its argument'
 
 EXPECTED_DECLARATIONS='edit.h:BUFFER.f
