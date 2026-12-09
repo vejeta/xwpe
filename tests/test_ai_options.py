@@ -169,8 +169,7 @@ def test_ollama_ignores_leftover_openai_endpoint(tmp_path):
     # Ollama leaves an OpenAI base (e.g. Groq's https .../openai/v1) in it.  Ollama
     # serves /api/... at the host root, so that base would 404.  Alt-M must fall
     # back to the local Ollama server (and the picker title must name it).
-    import tempfile
-    home = tempfile.mkdtemp()
+    home = str(tmp_path / "home")
     cfg = os.path.join(home, ".config", "xwpe")
     os.makedirs(cfg)
     with open(os.path.join(cfg, "xwperc"), "w") as fh:
@@ -300,8 +299,7 @@ def test_ai_options_backend_persists_across_relaunch(tmp_path):
     # press Ok, close xwpe, reopen -- the chosen backend must still be marked.  No
     # XWPE_AI_BACKEND override here, so the saved config is authoritative; the
     # config is seeded on claudecli so switching to Ollama is a real change.
-    import tempfile
-    home = tempfile.mkdtemp()
+    home = str(tmp_path / "home")
     cfg = os.path.join(home, ".config", "xwpe")
     os.makedirs(cfg)
     with open(os.path.join(cfg, "xwperc"), "w") as fh:
@@ -389,8 +387,7 @@ def test_openai_endpoint_lists_from_that_server(tmp_path):
 def test_ai_options_endpoint_persists(tmp_path):
     # A non-default Endpoint URL survives Ok + relaunch: the field reads back into
     # AIEndpoint, and neither Ok nor a backend change wipes it.
-    import tempfile
-    home = tempfile.mkdtemp()
+    home = str(tmp_path / "home")
     cfg = os.path.join(home, ".config", "xwpe")
     os.makedirs(cfg)
     url = "http://example.test:9999/v1"
@@ -449,11 +446,10 @@ def test_openai_endpoint_honors_path_prefix(tmp_path, suffix, expected):
     # a base URL may carry the version segment (Groq /openai/v1, OpenRouter
     # /api/v1); a bare host still defaults to /v1.  The fake server records the
     # exact path xwpe requested so the mapping is asserted, not assumed.
-    import tempfile
     srv, port, seen = _path_recording_server()
     try:
         endpoint = "http://127.0.0.1:%d%s" % (port, suffix)
-        home = tempfile.mkdtemp()
+        home = str(tmp_path / "home")
         cfg = os.path.join(home, ".config", "xwpe")
         os.makedirs(cfg)
         with open(os.path.join(cfg, "xwperc"), "w") as fh:
@@ -553,8 +549,7 @@ def test_provider_profiles_pick_and_persist(tmp_path):
     # Provider profiles: Options > AI lists saved OpenAI-compatible providers
     # (Alt-V), and picking one loads its endpoint/model and switches the backend
     # to OpenAI-compatible.  The choice AND the provider list persist.
-    import tempfile
-    home = tempfile.mkdtemp()
+    home = str(tmp_path / "home")
     cfg = os.path.join(home, ".config", "xwpe")
     os.makedirs(cfg)
     cfgfile = os.path.join(cfg, "xwperc")
@@ -640,8 +635,7 @@ def test_provider_uses_its_own_key_file(tmp_path):
 def test_provider_save_current_as_new(tmp_path):
     # "[ + Save current as... ]" in the provider picker prompts for a name and
     # saves the current endpoint/model as a new profile, which then persists.
-    import tempfile
-    home = tempfile.mkdtemp()
+    home = str(tmp_path / "home")
     cfg = os.path.join(home, ".config", "xwpe")
     os.makedirs(cfg)
     cfgfile = os.path.join(cfg, "xwperc")
@@ -670,8 +664,7 @@ def test_provider_save_current_as_new(tmp_path):
 def test_cafile_field_edits_and_persists(tmp_path):
     # The CA file is editable in the dialog (Alt-C), so a self-signed HTTPS bridge
     # (Proton Lumo) is configurable from the UI without hand-editing xwperc.
-    import tempfile
-    home = tempfile.mkdtemp()
+    home = str(tmp_path / "home")
     cfg = os.path.join(home, ".config", "xwpe")
     os.makedirs(cfg)
     cfgfile = os.path.join(cfg, "xwperc")
@@ -733,8 +726,7 @@ def test_bracketed_paste_into_key_field(tmp_path):
     # newline must insert the key cleanly WITHOUT the trailing newline confirming
     # or the paste's control bytes cancelling the dialog.  Regression for "the
     # dialog closes without saving when I paste my key".
-    import tempfile
-    home = tempfile.mkdtemp()
+    home = str(tmp_path / "home")
     cfg = os.path.join(home, ".config", "xwpe")
     os.makedirs(cfg)
     with open(os.path.join(cfg, "xwperc"), "w") as fh:

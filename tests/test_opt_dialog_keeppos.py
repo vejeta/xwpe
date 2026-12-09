@@ -6,7 +6,6 @@ box the user had dragged elsewhere jumped back to the centre.  It must now stay
 where it was moved.
 """
 import os
-import tempfile
 
 import pytest
 
@@ -27,10 +26,12 @@ def _title_pos(s):
 # @scenario SC-dialog-engine-04
 # @scenario SC-dialog-engine-11
 def test_dialog_keeps_dragged_position_after_model_picker(tmp_path):
-    home = tempfile.mkdtemp()
+    home = str(tmp_path / "home")
+    work = tmp_path / "work"
+    work.mkdir()
     os.makedirs(os.path.join(home, ".config", "xwpe"), exist_ok=True)
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "HOME": home}
-    with WpeSession(tempfile.mkdtemp(), "int main(void){return 0;}\n",
+    with WpeSession(str(work), "int main(void){return 0;}\n",
                     env_extra=env, filename="a.c") as s:
         s.key("\033o", delay=0.5); s.key("i", delay=0.7)   # Options > AI
         opened = _title_pos(s)

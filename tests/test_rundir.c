@@ -453,6 +453,22 @@ static int begin_below_root(const char *name, char *run, size_t n)
 	return 0;
 }
 
+/** end_below_root - Remove the fresh folder begin_below_root made, by its path.
+ * A test run leaves nothing in the user's TMPDIR: the run folder inside it is
+ * removed by the editor's end, this removes the folder around it.
+ * @name: the name given to begin_below_root. */
+static void end_below_root(const char *name)
+{
+	char made[TEST_DIR_PATH_SIZE];
+
+	if (test_path_join(made, sizeof made, root, name) != 0)
+		return;
+	if (rmdir(made) != 0) {
+		printf("FAIL: the folder %s is not empty after its row: %s\n", made, strerror(errno));
+		fails++;
+	}
+}
+
 /** put_in_folder - Make a file, or a folder with no permission, below @dir. */
 static void put_in_folder(const char *dir, const char *leaf, int as_locked_folder)
 {
@@ -491,6 +507,7 @@ static void test_the_end_removes_the_folder_with_what_a_command_left_in_it(void)
 	    wpe_own_dir(WPE_OWN_RUN, "rooms", WPE_OWN_MAKE, &(WpeOwnDir){{0}}, &(WpeWriteOutcome){0}), -1);
 	wpe_run_folder_end();
 	chk("a second end changes nothing", lstat(run, &st) == 0, 0);
+	end_below_root("end-all");
 }
 
 /* @scenario SC-run-folder-25 */
@@ -516,6 +533,7 @@ static void test_a_forked_child_never_removes_its_parents_folder(void)
 	chk("the folder is still there after the child's end", lstat(run, &st), 0);
 	wpe_run_folder_end();
 	chk("the maker's end removes it", lstat(run, &st) == 0, 0);
+	end_below_root("end-child");
 }
 
 /* @scenario SC-run-folder-26 */
@@ -529,6 +547,7 @@ static void test_the_handler_form_removes_an_empty_folder_and_leaves_a_full_one(
 	wpe_run_folder_end_from_handler();
 	chk("an empty folder is removed", lstat(run, &st) == 0, 0);
 	wpe_run_folder_end();
+	end_below_root("end-handler-empty");
 	if (begin_below_root("end-handler-full", run, sizeof run) != 0)
 		return;
 	put_in_folder(run, "left", 0);
@@ -536,6 +555,7 @@ static void test_the_handler_form_removes_an_empty_folder_and_leaves_a_full_one(
 	chk("a folder with a file in it is left for the sweep", lstat(run, &st), 0);
 	wpe_run_folder_end();
 	chk("the orderly end removes it", lstat(run, &st) == 0, 0);
+	end_below_root("end-handler-full");
 }
 
 /* @scenario SC-run-folder-27 */
@@ -808,7 +828,10 @@ int main(void)
 	test_a_tmpdir_that_is_a_file_is_refused();
 	test_a_tmpdir_owned_by_nobody_in_a_user_namespace_is_refused();
 	test_a_tmpdir_that_cannot_hold_it_falls_back_and_says_so();
-	rmdir(root);
+	if (rmdir(root) != 0) {
+		printf("FAIL: the test folder %s is not empty at the end: %s\n", root, strerror(errno));
+		fails++;
+	}
 	fails += test_dir_failures;
 	if (fails)
 		printf("%d failure(s)\n", fails);

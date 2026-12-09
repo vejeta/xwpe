@@ -13,7 +13,6 @@ HOME is redirected to a tmp dir so the config is isolated.
 """
 import os
 import subprocess
-import tempfile
 
 import pytest
 from wpe_driver import WpeSession, ALT, WPE_BIN
@@ -45,7 +44,8 @@ def _fg(s, y, x):
 
 # @scenario SC-ai-options-18
 def test_policy_toggle_is_quiet_and_persists(tmp_path):
-    home = tempfile.mkdtemp()
+    home = str(tmp_path / "home")
+    os.makedirs(home)
     work = str(tmp_path)
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "HOME": home}
     bottom = None  # last screen row index

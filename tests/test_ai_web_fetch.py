@@ -11,7 +11,6 @@ not held at an approval prompt.
 """
 import os
 import subprocess
-import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -68,7 +67,7 @@ def test_agent_web_fetch_hits_server(tmp_path):
             "XWPE_AI_WEB": "1",
             "XWPE_AI_MOCK_REPLY": "TOOL web_fetch " + url + "@@TURN@@Done.",
         }
-        with WpeSession(tempfile.mkdtemp(), "int main(void){return 0;}\n",
+        with WpeSession(str(tmp_path),"int main(void){return 0;}\n",
                         env_extra=env, filename="a.c") as s:
             s.key(ALT.AI, delay=0.5); s.key("g", delay=0.7)   # Agent -> prompt popup
             s.key("read the page", delay=0.4)

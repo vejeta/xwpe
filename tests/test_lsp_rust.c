@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "../we_lsp.h"
@@ -81,7 +82,7 @@ static int write_file(const char *path, const char *body)
 int main(void)
 {
  char dir[] = "/tmp/xwpe-lsprust-XXXXXX";
- char toml[300], srcdir[300], rspath[320], cmd[400];
+ char toml[300], srcdir[300], rspath[320], cmd[400], rstmp[300];
  char *const argv[] = { "rust-analyzer", NULL };
  e_lsp_host host = {0};
  e_lsp_session *s;
@@ -107,6 +108,11 @@ int main(void)
  snprintf(rspath, sizeof(rspath), "%s/src/main.rs", dir);
  snprintf(cmd, sizeof(cmd), "mkdir -p '%s'", srcdir);
  if (system(cmd) != 0) { rc = fail("mkdir src"); goto out; }
+ /* rust-analyzer makes its proc-macro server folders in TMPDIR; give it one
+    inside the crate folder so the removal at out: takes them too. */
+ snprintf(rstmp, sizeof(rstmp), "%s/tmp", dir);
+ if (mkdir(rstmp, 0700) != 0) { rc = fail("mkdir tmp"); goto out; }
+ if (setenv("TMPDIR", rstmp, 1) != 0) { rc = fail("setenv TMPDIR"); goto out; }
  if (write_file(toml, CARGO_TOML) != 0) { rc = fail("write Cargo.toml"); goto out; }
  if (write_file(rspath, RUST_SRC) != 0) { rc = fail("write src/main.rs"); goto out; }
 

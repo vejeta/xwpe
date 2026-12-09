@@ -9,7 +9,6 @@ exact gesture (SGR mouse press on the title bar, several motions, release) and
 asserts the editor is still alive afterwards.
 """
 import os
-import tempfile
 
 from build_config import requires
 from wpe_driver import WpeSession
@@ -22,7 +21,7 @@ pytestmark = requires("enable-ai")
 # @scenario SC-dialog-engine-05
 # @scenario SC-dialog-engine-06
 def test_ai_dialog_title_drag_does_not_crash(tmp_path):
-    home = tempfile.mkdtemp()
+    home = str(tmp_path / "home")
     os.makedirs(os.path.join(home, ".config", "xwpe"), exist_ok=True)
     env = {"XWPE_AI_ENABLE": "1", "HOME": home}
 
