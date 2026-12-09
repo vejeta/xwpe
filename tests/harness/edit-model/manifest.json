@@ -983,6 +983,13 @@
    "layer": "ncurses",
    "test": "tests/test_edit_model_lines.py::test_a_moved_line_keeps_its_breakpoint_and_the_cursor_goes_with_it",
    "status": "new"
+  },
+  {
+   "id": "SC-edit-model-69",
+   "requirement": "A new Tabstops number in Options > Editor redraws every window's indents at once",
+   "layer": "ncurses",
+   "test": "tests/test_edit_model_tab_width.py::test_a_new_tab_width_redraws_every_row_without_another_key",
+   "status": "new"
   }
  ]
 }

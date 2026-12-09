@@ -33,6 +33,12 @@ UNAVAILABLE = {
         "delete_word", "kill_to_eol", "delete_line",
         "window_top", "window_bottom", "shift_window_top", "shift_window_bottom",
         "marker_goto", "help_button", "help_highlight", "help_header", "help_end",
+        # The primary keys are Borland's: in the Modern style Ctrl-PgUp and
+        # Ctrl-PgDn bring the other window to the front (docs/chapters/
+        # editor.texi), and Ctrl-Home and Ctrl-End are already the keys of
+        # file_start and file_end there.
+        "file_start_primary", "file_end_primary",
+        "window_top_primary", "window_bottom_primary",
     )),
     # The line commands are Modern keys; in Borland Alt-Up and Alt-Down page
     # and the others have no key.

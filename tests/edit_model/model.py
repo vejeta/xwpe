@@ -119,7 +119,10 @@ FIELDS = (F_TEXT, F_CURSOR, F_MARKS, F_ANCHOR, F_MODE, F_SAVE, F_STEPS,
 # E_SAY_NO_UNDO, E_SAY_NO_REDO); it was an Error box before the menus said it.
 STATUS_NO_UNDO = "No more Undo"
 STATUS_NO_REDO = "No more Redo"
-BOX_SAVE_FAILED = "File failed to save"
+# The box Save raises in a window closed to changes: the write owner
+# (we_write.c write_failed_head) names the file and says it is read-only; the
+# words after the name are the same for every file name.
+BOX_SAVE_FAILED = "is read-only."
 # What the status row says when a command meets a window closed to changes.
 STATUS_READ_ONLY = "Read-only window: the text is unchanged"
 # What the status row says when an action was refused for want of memory.
@@ -337,7 +340,8 @@ _rule("cr_is_content", SOURCE_CHAPTER, COMPAT + " Line endings and the frame let
       "and shows as ^M.", (F_TEXT,))
 _rule("save_fails_read_only", SOURCE_CODE, "probe of F2 in a 0444 file, 2026-11-12",
       "Saving a window that is closed to changes writes nothing and shows the "
-      "box File failed to save.", (F_DISK, F_BOX))
+      "box <name> is read-only, saying the text is still in the window.",
+      (F_DISK, F_BOX))
 _rule("modified_count", SOURCE_CODE, "we_edit.c:2110-2114; we_buffer.c:1039",
       "Each changed character counts 1, each line 10; Save sets 0.", (F_SAVE,))
 _rule("autosave_asv", SOURCE_MANUAL, HELP + ":1547-1553",
