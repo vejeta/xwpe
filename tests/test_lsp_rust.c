@@ -81,7 +81,8 @@ static int write_file(const char *path, const char *body)
 
 int main(void)
 {
- char dir[] = "/tmp/xwpe-lsprust-XXXXXX";
+ char dir[400];
+ const char *tmproot = getenv("TMPDIR");
  char toml[300], srcdir[300], rspath[320], cmd[400], rstmp[300];
  char *const argv[] = { "rust-analyzer", NULL };
  e_lsp_host host = {0};
@@ -101,6 +102,11 @@ int main(void)
            "(a rustup proxy without the rust-analyzer component)\n");
     return 77;  }
  test_watchdog_arm("test_lsp_rust (rust-analyzer session)", MAIN_GUARD_S);
+ if (!tmproot || !tmproot[0])
+  tmproot = "/tmp";
+ /* The session folder lives under the caller's TMPDIR so a run leaves
+    its files where the caller can see and remove them. */
+ snprintf(dir, sizeof(dir), "%s/xwpe-lsprust-XXXXXX", tmproot);
  if (!mkdtemp(dir))
   return fail("mkdtemp");
  snprintf(toml, sizeof(toml), "%s/Cargo.toml", dir);
