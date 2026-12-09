@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* `wpe` on a terminal it cannot drive (TERM=dumb, no cursor addressing)
+  says "Terminal Not in the right mode" and exits with status 1 instead
+  of crashing: the end of the session cleared the build server's
+  waiting line through a window that was not made yet.
 * `xwpe` no longer draws its text spaced out in a grid too wide for the
   window when the desktop's monospace font is not installed.  Homebrew's
   gsettings on macOS answers GNOME's default, "Adwaita Mono"; the font map

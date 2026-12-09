@@ -2222,6 +2222,7 @@ EXTRA_DIST = \
   tests/test_testseam.c \
   tests/test_test_seams.py \
   tests/x11/test_test_seams.py \
+  tests/test_refused_terminal.py \
   tests/wayland/test_test_seams.py \
   tests/test_key_burst.py \
   tests/x11/test_key_burst.py \
