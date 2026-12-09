@@ -2972,6 +2972,7 @@ EXTRA_DIST = \
   tests/wayland/test_typed_keymap.py \
   tests/wayland/test_ui_trace.py \
   tests/wayland/test_user_screen.py \
+  tests/wayland/test_utf8_typing.py \
   tests/wayland/test_waitline_both.py \
   tests/wayland/test_window_kind.py \
   tests/wayland/test_window_life_composer.py \

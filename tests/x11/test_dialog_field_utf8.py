@@ -2,8 +2,9 @@
 
 Twin of tests/test_dialog_field_utf8.py under a real X server: typing
 ab<euro>cd into Search > Replace's New Text field used to leave "cd".  The
-characters are typed one call each, because xdotool remaps a spare keycode for
-a non-ASCII glyph and a burst races that remap.
+characters are typed one call each so a row can put a key press between any
+two of them; every call settles for the default pause, which lets the editor
+take the keys before the next call.
 """
 import pytest
 
@@ -21,9 +22,9 @@ def replace_all_with(xwpe, steps):
     xwpe.key("alt+n")
     for kind, what in steps:
         if kind == "t":
-            xwpe.type(what, delay=0.9)
+            xwpe.type(what)
         else:
-            xwpe.key(what, delay=0.4)
+            xwpe.key(what)
     xwpe.key("alt+p")
     xwpe.key("alt+a")
     xwpe.key("Return")

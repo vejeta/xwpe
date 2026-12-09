@@ -21,7 +21,9 @@ cover most of the spare key names and the last definition wins.  A rules
 file of our own names that list, so the X server (compiling the keymap file
 below) and weston (compiling it from the rules) build the same keymap.
 """
+import html.entities
 import os
+import re
 
 # The names of the rules file, the symbols file, the model and the layout.
 RULES = "xwpetest"
@@ -66,7 +68,7 @@ ASCII_LIMIT = 0x80
 
 
 class CharacterNotInKeymap(Exception):
-    """A row typed a character the test displays have no key for."""
+    """A row typed a character or key the test displays have no key for."""
 
 
 def _check_capacity():
@@ -94,16 +96,86 @@ def missing_characters(text):
     return missing
 
 
-def require_typeable(text):
+def require_typeable(text, layout_loaded=True):
     """Raise CharacterNotInKeymap naming each character of @text the
     display cannot type.  A row that types a new character is told where to
-    add it, instead of finding it missing in the editor."""
+    add it, instead of finding it missing in the editor.
+
+    @layout_loaded is the owner's fact about the display: false for a
+    server started without -noreset, which never got the layout (or lost it
+    when its last client left).  Any character above ASCII is then refused,
+    saying the display has no typed layout, because adding the character to
+    TYPED_CHARACTERS would not help."""
+    if not layout_loaded:
+        above = [c for c in text if ord(c) >= ASCII_LIMIT]
+        if above:
+            raise CharacterNotInKeymap(
+                "the display has no typed layout (it was started without "
+                "-noreset, so the layout of tests/typed_keymap.py is not "
+                "loaded): cannot type %s"
+                % ", ".join("%r (U+%04X)" % (c, ord(c)) for c in above))
     missing = missing_characters(text)
     if missing:
         raise CharacterNotInKeymap(
             "no key for %s on the test displays: add the character to "
             "TYPED_CHARACTERS in tests/typed_keymap.py"
             % ", ".join("%r (U+%04X)" % (c, ord(c)) for c in missing))
+
+
+# The key names the US layout carries besides single characters: the
+# modifiers, the editing and cursor keys, the function keys, the keypad and
+# the names of the ASCII punctuation.  A name outside this list and outside
+# the typed set is not on the display.
+US_KEY_NAME = re.compile(
+    r"^(?:\d+|F\d{1,2}|KP_\w+|XF86\w+"
+    r"|alt|ctrl|control|shift|super|meta|hyper"
+    r"|(?:Alt|Control|Shift|Super|Meta|Hyper)_[LR]"
+    r"|ISO_Level3_Shift|Mode_switch|Caps_Lock|Num_Lock|Scroll_Lock"
+    r"|Return|Escape|Tab|ISO_Left_Tab|BackSpace|Delete|Insert|Home|End"
+    r"|Prior|Next|Page_Up|Page_Down|Up|Down|Left|Right|space|Menu|Pause"
+    r"|Print|Linefeed|Clear|Break|Cancel|Select|Help"
+    r"|exclam|quotedbl|numbersign|dollar|percent|ampersand|apostrophe"
+    r"|quoteright|parenleft|parenright|asterisk|plus|comma|minus|period"
+    r"|slash|colon|semicolon|less|equal|greater|question|at|bracketleft"
+    r"|backslash|bracketright|asciicircum|underscore|grave|quoteleft"
+    r"|braceleft|bar|braceright|asciitilde)$")
+UNICODE_KEY_NAME = re.compile(r"^U([0-9A-Fa-f]{4,6})$")
+
+
+def key_name_character(name):
+    """The character a key name stands for, or None when it names a key
+    that is not a character: the character itself, its Unicode form
+    (U20AC) or its entity-style name (eacute)."""
+    if len(name) == 1:
+        return name
+    unicode_form = UNICODE_KEY_NAME.match(name)
+    if unicode_form:
+        return chr(int(unicode_form.group(1), 16))
+    return html.entities.html5.get(name + ";")
+
+
+def require_key_name(name, layout_loaded=True):
+    """Raise CharacterNotInKeymap naming a key @name the loaded layout does
+    not carry: a character outside the typed set, or a name that is neither
+    a US key nor a character at all."""
+    if US_KEY_NAME.match(name):
+        return
+    char = key_name_character(name)
+    if char is not None:
+        require_typeable(char, layout_loaded)
+        return
+    raise CharacterNotInKeymap(
+        "no key named %r on the test displays: use a US key name, or "
+        "a character of TYPED_CHARACTERS in tests/typed_keymap.py" % name)
+
+
+def require_keys(keys, layout_loaded=True):
+    """Check every key name of the xdotool key arguments @keys
+    ("alt+f", "F3", "Return"), a combination being its names joined by +."""
+    for combination in keys:
+        for name in combination.split("+"):
+            if name:
+                require_key_name(name, layout_loaded)
 
 
 def symbols_text():

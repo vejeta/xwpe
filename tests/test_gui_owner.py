@@ -2029,6 +2029,8 @@ def test_the_owner_starts_an_x_server_and_a_compositor_it_registers(
     display = gui_owner.start_x_server(current_owner, request, str(tmp_path))
     assert re.fullmatch(r":\d+", display.name)
     assert current_owner.x_display(display.name) is display
+    # A server that resets never got the typed layout, and says so.
+    assert display.typed_layout is False
     done = gui_owner.run_tool(["xdotool", "getdisplaygeometry"], READY_S,
                               display=display)
     assert done.stdout.split() == [b"1024", b"768"]

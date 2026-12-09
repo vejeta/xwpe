@@ -19,12 +19,10 @@ CASES = [
 @pytest.mark.parametrize("label,ch", CASES, ids=[c[0] for c in CASES])
 def test_x11_type_utf8(xwpe, label, ch):
     marker = "X" + ch + "Y"
-    # xdotool injects a non-ASCII glyph by remapping a spare keycode to its
-    # keysym on the fly; typing it in the same burst as neighbouring keys races
-    # that remap, so give the special character its own call and extra settle.
-    xwpe.type("X", delay=0.4)
-    xwpe.type(ch, delay=0.9)
-    xwpe.type("Y", delay=0.4)
+    # The character has a key of its own in the displays' layout
+    # (tests/typed_keymap.py), so it types in the same burst as its
+    # neighbours; the one pause is the settle after the burst.
+    xwpe.type(marker)
     xwpe.save()
     txt = xwpe.saved_text()
     assert marker in txt, \

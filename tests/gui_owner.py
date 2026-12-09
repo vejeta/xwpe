@@ -1649,11 +1649,16 @@ class Leak:
 
 
 class XDisplay:
-    """An X display this owner started (its server is in the ledger)."""
+    """An X display this owner started (its server is in the ledger).
 
-    def __init__(self, name, server):
+    @typed_layout is true when the owner loaded the typed keyboard layout
+    (tests/typed_keymap.py) into its server, which only a server started
+    with noreset keeps."""
+
+    def __init__(self, name, server, typed_layout=False):
         self.name = name
         self.server = server
+        self.typed_layout = typed_layout
 
 
 class WaylandDisplay:
@@ -1984,11 +1989,12 @@ class Owner:
 
     # -- displays -----------------------------------------------------------
 
-    def register_x_display(self, name, server):
+    def register_x_display(self, name, server, typed_layout=False):
         """Accept name as a display for editors, because server (a process
-        this owner started) serves it."""
+        this owner started) serves it.  @typed_layout records that the
+        owner loaded the typed layout into it."""
         self._require_owned(server)
-        display = XDisplay(name, server)
+        display = XDisplay(name, server, typed_layout)
         self._x_displays[name] = display
         return display
 
@@ -4419,7 +4425,7 @@ def start_x_server(owner, request, log_dir, screen=SCREEN, noreset=False):
         os.close(read_fd)
     if noreset:
         load_keyboard_layout(owner, name)
-    return owner.register_x_display(name, server)
+    return owner.register_x_display(name, server, typed_layout=noreset)
 
 
 def keyboard_layout_folder(owner):

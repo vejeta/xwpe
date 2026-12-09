@@ -396,8 +396,19 @@ class Door:
             options.append(RESET_MODIFIERS)
         return options
 
+    def _layout_loaded(self):
+        """The owner's fact about this door's display: true when it loaded
+        the typed layout (tests/typed_keymap.py).  A door with no display
+        sends nothing, so it has nothing to refuse for lack of a layout."""
+        if self.x_display is None:
+            return True
+        return self.x_display.typed_layout
+
     def key(self, *keys, window=None):
-        """Send keystrokes ("alt+f", "F3") to @window, or to the focus."""
+        """Send keystrokes ("alt+f", "F3") to @window, or to the focus.  A
+        key name the loaded layout does not carry is refused, naming it,
+        like a character of type."""
+        typed_keymap.require_keys(keys, self._layout_loaded())
         self._run(*(["key"] + self._key_options(window) + list(keys)))
 
     def type(self, text, window=None, delay_ms=None):
@@ -406,7 +417,7 @@ class Door:
         (tests/typed_keymap.py) is refused before anything is sent: xdotool
         would bind a spare key at that moment, which the editor on X11 races
         and weston never hears of, and the character would be lost."""
-        typed_keymap.require_typeable(text)
+        typed_keymap.require_typeable(text, self._layout_loaded())
         args = ["type"] + self._key_options(window)
         if delay_ms is not None:
             args += ["--delay", str(delay_ms)]
