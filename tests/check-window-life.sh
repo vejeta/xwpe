@@ -89,7 +89,9 @@ we_debug.c:g_lsp_fenster
 we_debug.c:g_lsp_pending_ws
 we_menue.c:WpeMainmenuBox.f
 we_menue.c:WpeSubmenuBox.f
+we_mouse.c:ESelectFollow.f
 we_mouse.c:EScrollDrag.f
+we_mouse.c:EWinDrag.f
 we_opt.c:E_COLOR_BOX.f
 we_opt.c:E_X_COLOR_PICKER.f
 we_unix.c:E_T_COLOR_PICKER.f
@@ -233,7 +235,7 @@ holder_class() {
       printf 'synchronous menu lifetime\n' ;;
     we_write.c:WriteSource.f)
       printf 'one synchronous write operation\n' ;;
-    we_mouse.c:EScrollDrag.f|we_prog.c:ERunView.mf)
+    we_mouse.c:EScrollDrag.f|we_mouse.c:EWinDrag.f|we_mouse.c:ESelectFollow.f|we_prog.c:ERunView.mf)
       printf 'synchronous loop lifetime\n' ;;
     *) return 1 ;;
   esac

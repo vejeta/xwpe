@@ -908,7 +908,6 @@ char *e_menu_help_line(int n);
 
 /*   we_mouse.c   */
 #if  MOUSE
-int e_mshit(void);
 int e_m1_mouse(void);
 int e_m2_mouse(int xa, int ya, int xe, int ye, OPTK *fopt);
 int e_m3_mouse(void);

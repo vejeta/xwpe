@@ -82,7 +82,7 @@ static void e_t_truecolor_detect(void);
    BUTTON*_CLICKED.  It must not be 0: at 0 ncurses folds nothing, and when
    both reports reach it in the same read it keeps the release until a later
    report arrives.  The editor is then left with a press that has no release,
-   goes on saying the button is down, and every while(e_mshit()) loop waits
+   goes on saying the button is down, and every held-button loop waits
    for a release that was read already.  One millisecond folds that pair into
    the click the decoder answers already, and is far below the gap of a click
    a hand makes, which stays the press and release it is. */
@@ -273,8 +273,8 @@ static int e_t_paste_ended(int mode)
  return(e_t_read_key(mode));
 }
 /* CLICKED events carry no following RELEASED; the press bit accumulated into
-   g_mouse_buttons would stay set and any while(e_mshit()) spin-loop in
-   we_mouse.c / we_menue.c would hang.  Set when a CLICKED is observed and
+   g_mouse_buttons would stay set and any held-button loop in
+   we_mouse.c / we_menue.c would wait for ever.  Set when a CLICKED is observed and
    consumed in fk_t_mouse's no-event branch to synthesize the release. */
 static int s_t_pending_click_release = 0;
 int e_t_initscr(void);
@@ -3648,7 +3648,7 @@ static int e_t_report_is_owed(const MEVENT *mev)
    macOS Terminal / iTerm, and ncurses for a press and a release it read
    together, which is what MOUSE_INTERVAL_MS asks it to do).  Without an
    explicit release, the bit accumulated here would stay set and any
-   while(e_mshit()) drag-tracking loop (submenu, scroll thumb, FM resize,
+   held-button drag-tracking loop (submenu, scroll thumb, FM resize,
    ...) would spin forever.  Mark a pending synthetic release; fk_t_mouse
    consumes it on the next no-event poll, so dispatch still observes the
    click but the spin-loop exits one tick later. */

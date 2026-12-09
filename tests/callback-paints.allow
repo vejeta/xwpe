@@ -180,7 +180,7 @@ site|we_menue.c|WpeHandleSubmenu_run|e_refresh|1|M5|reached from e_lsp_on_fd_rea
 site|we_menue.c|WpeSubmenuTrackRow|e_refresh|1|M5|reached from e_lsp_on_fd_readable
 site|we_menue.c|WpeSubmenuRestore|e_close_view|1|M5|reached from e_lsp_on_fd_readable
 site|we_mouse.c|e_opt_drag_snapshot|e_open_view|3|M5|reached from e_prj_ob_svas
-site|we_mouse.c|e_opt_eck_mouse|e_close_view|1|M5|reached from e_prj_ob_svas
+site|we_mouse.c|e_opt_eck_step|e_close_view|1|M5|reached from e_prj_ob_svas
 site|we_mouse.c|e_opt_eck_mouse|e_std_rahmen|2|M5|reached from e_prj_ob_svas
 site|we_opt.c|e_opt_close|e_close_view|1|M5|reached from e_prj_ob_svas
 site|we_opt.c|e_opt_draw_button|e_pr_str|2|M5|reached from e_prj_ob_svas
@@ -262,9 +262,12 @@ site|we_fl_unix.c|WpeHandleFileManager|e_rep_win_tree|1|M5|reached from e_lsp_on
 site|we_fl_unix.c|WpeHandleFileManager|e_schirm|1|M5|reached from e_lsp_on_fd_readable
 site|we_fl_unix.c|WpeHandleFileManager|e_switch_window|1|M5|reached from e_lsp_on_fd_readable
 site|we_mouse.c|e_eck_mouse|e_ed_rahmen|2|M5|reached from e_lsp_on_fd_readable
-site|we_mouse.c|e_lst_mouse|e_pr_char|6|M5|reached from e_lsp_on_fd_readable
-site|we_mouse.c|e_lst_mouse|e_refresh|4|M5|reached from e_lsp_on_fd_readable
-site|we_mouse.c|fl_wnd_mouse|e_refresh|1|M5|reached from e_lsp_on_fd_readable
+site|we_mouse.c|e_lst_thumb_mark|e_pr_char|2|M5|reached from e_lsp_on_fd_readable
+site|we_mouse.c|e_lst_thumb_step|e_refresh|1|M5|reached from e_lsp_on_fd_readable
+site|we_mouse.c|e_lst_thumb_drag|e_refresh|1|M5|reached from e_lsp_on_fd_readable
+site|we_mouse.c|e_fl_name_follow|e_refresh|1|M5|reached from e_lsp_on_fd_readable
+site|we_mouse.c|e_selection_step|e_schirm|1|M5|reached from e_lsp_on_fd_readable
+site|we_mouse.c|e_selection_step|e_refresh|1|M5|reached from e_lsp_on_fd_readable
 site|we_prog.c|e_open_named_file|e_edit|1|M5|reached from e_lsp_on_fd_readable
 site|we_prog.c|e_prj_ob_btt|e_ed_rahmen|1|M5|reached from e_lsp_on_fd_readable
 site|we_prog.c|e_prj_show_open|e_switch_window|1|M5|reached from e_lsp_on_fd_readable

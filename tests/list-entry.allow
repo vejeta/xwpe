@@ -19,5 +19,6 @@
 we_fl_fkt.c|e_file_window|6|keep|file panel drawing and search loops, the row is clamped on entry
 we_fl_fkt.c|e_fl_sel_len|1|keep|file panel, guarded against an empty panel just above
 we_fl_unix.c|WpeHandleFileManager|12|keep|file panel and tree label of the manager's own loop
-we_mouse.c|fl_wnd_mouse|9|keep|file panel click, the row is clamped after
+we_mouse.c|e_fl_name_lift|1|keep|file panel name carried by the pointer, the row is the pressed one
+we_mouse.c|e_fl_name_start|6|keep|file panel name carried by the pointer, the row is the pressed one
 we_mouse.c|WpeMouseInFileDirList|5|keep|file panel drag, the file panel's row
