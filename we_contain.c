@@ -5863,6 +5863,7 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
  if (contain_strict_refuses(p)) {
   snprintf(plan->refusal, sizeof plan->refusal, "%s", CONTAIN_STRICT_REFUSAL);
   plan->child.refusal = plan->refusal;
+  plan->strict_refused = 1;
  }
  return 0;
 }
@@ -7276,15 +7277,45 @@ static ContainRoomRec *contain_given_rec(void)
  return contain_given && contain_given->path[0] ? contain_room_rec_find(contain_given->path) : NULL;
 }
 
+/* Why the last wpe_contain_start did not make its start; see wpe_contain_start_not_made. */
+static WpeContainNotMade contain_not_made = WPE_CONTAIN_NOT_MADE_NONE;
+
+/** wpe_contain_start_not_made - See we_contain.h. */
+WpeContainNotMade wpe_contain_start_not_made(void)
+{
+ return contain_not_made;
+}
+
 /**
  * contain_start_refused - The start did not start: what it was given is forgotten.
+ * @why: the reason, recorded for wpe_contain_start_not_made so no refusal is made without naming one;
  * @err: the errno the caller reads.  Return: -1.
  */
-static int contain_start_refused(int err)
+static int contain_start_refused(WpeContainNotMade why, int err)
 {
  contain_given_end();
+ contain_not_made = why;
  errno = err;
  return -1;
+}
+
+/**
+ * contain_not_made_of_plan - Why a start that went through the plan's gate did not start.
+ * @plan: the plan it was started with, or NULL for a start that names no profile; @rc: what the gate returned.
+ *
+ * What the user gets: a Strict refusal is told from every other failure of the start, so the editor says
+ * "the sandbox could not hold this" only when that is what happened.
+ * Return: NONE for @rc 0, PLAN_STRICT or PLAN_OTHER when the plan carried a refusal, else SYSTEM.
+ */
+static WpeContainNotMade contain_not_made_of_plan(const WpeContainPlan *plan, int rc)
+{
+ if (rc == 0)
+  return WPE_CONTAIN_NOT_MADE_NONE;
+ if (plan && plan->child.refusal && plan->strict_refused)
+  return WPE_CONTAIN_NOT_MADE_PLAN_STRICT;
+ if (plan && plan->child.refusal)
+  return WPE_CONTAIN_NOT_MADE_PLAN_OTHER;
+ return WPE_CONTAIN_NOT_MADE_SYSTEM;
 }
 
 /**
@@ -7321,21 +7352,21 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
 
   if (refusal) {
    contain_notes_add(refusal, NULL);
-   return contain_start_refused(EPERM);      /* an outer repository, a scan that was partial, refs in reftable, no state folder: git work is not available */
+   return contain_start_refused(WPE_CONTAIN_NOT_MADE_SYSTEM, EPERM);      /* an outer repository, a scan that was partial, refs in reftable, no state folder: git work is not available */
   }
  }
  if (rec && !contain_has_writable_view(p))
   wpe_contain_watch_flush();                 /* with no lease to ask for it, the runs that ended are still looked at before a start */
  if (contain_has_writable_view(p) && contain_look_holds_start()) {
   contain_notes_add(CONTAIN_BUSY_NOTE, NULL);
-  return contain_start_refused(EBUSY);       /* while a look waits, only its own questions start: it must see what the command left, nothing else */
+  return contain_start_refused(WPE_CONTAIN_NOT_MADE_BUSY, EBUSY);       /* while a look waits, only its own questions start: it must see what the command left, nothing else */
  }
  if (contain_has_writable_view(p) && !contain_token_covers(p) && contain_lease_held()) {
   contain_notes_add(CONTAIN_BUSY_NOTE, NULL);
-  return contain_start_refused(EBUSY);       /* one command in the workspace at a time: the caller says so */
+  return contain_start_refused(WPE_CONTAIN_NOT_MADE_BUSY, EBUSY);       /* one command in the workspace at a time: the caller says so */
  }
  if (p && wpe_contain_plan_make(&plan, p, spec) != 0)
-  return contain_start_refused(errno);
+  return contain_start_refused(WPE_CONTAIN_NOT_MADE_SYSTEM, errno);
  if (p) {
   spec->contain = &plan.child;
   spec->rest = p->rest;
@@ -7345,7 +7376,7 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
  if (refused) {
   wpe_contain_plan_free(&plan);
   spec->contain = NULL;
-  return contain_start_refused(contain_refused_errno(refused));   /* the record could not be written, or no place was left: the command does not start */
+  return contain_start_refused(WPE_CONTAIN_NOT_MADE_RECORD, contain_refused_errno(refused));   /* the record could not be written, or no place was left: the command does not start */
  }
  if (run) {
   run->ended = ended;
@@ -7361,6 +7392,7 @@ int wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *
  } else if (run) {
   contain_run_drop(run);       /* it did not start: nothing to look at */
  }
+ contain_not_made = contain_not_made_of_plan(p ? &plan : NULL, rc);   /* before the plan is freed; set after the replay's own starts, which set it too */
  if (p)
   wpe_contain_plan_free(&plan);
  spec->contain = NULL;
