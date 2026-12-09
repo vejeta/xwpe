@@ -2760,15 +2760,17 @@ int e_x_repaint_desk(FENSTER *f)
  *
  * No release will ever come from a server that is gone, so no button is
  * reported: a loop that polls the mouse ends instead of spinning on a click
- * that cannot come, and reaches the wait that saves the user's work.
- * Return: 0 buttons.
+ * that cannot come, and reaches the wait that saves the user's work.  The
+ * answer says the display is lost, so a hold does not take the missing button
+ * for the user letting go.
+ * Return: E_MOUSE_DISPLAY_LOST.
  */
 static int fk_x_mouse_no_server(int *g)
 {
  g[2] = e_mouse.x * 8;
  g[3] = e_mouse.y * 8;
  g[0] = g[1] = 0;
- return(0);
+ return(E_MOUSE_DISPLAY_LOST);
 }
 
 int fk_x_mouse(int *g)

@@ -85,8 +85,14 @@ def _stays_put(w, what):
 
 
 def _click(w, where, held_s=0.0):
-    """Press on @where, keep the button down @held_s seconds, let it go."""
-    w.key(_sgr(0, where[0], where[1]), delay=held_s)
+    """Press on @where, keep the button down @held_s seconds, let it go.
+
+    The hold is real time: w.key scales its delay with XWPE_TEST_WAIT_SCALE,
+    which would turn a 0.15 s click into one longer than the repeat delay, so
+    the press is written and the editor is read for exactly @held_s."""
+    os.write(w.input_fd, _sgr(0, where[0], where[1]).encode())
+    if held_s:
+        w._read_for(held_s, 0)
     _release(w, where)
 
 

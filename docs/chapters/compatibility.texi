@@ -1807,3 +1807,21 @@ separately, even in one action such as closing the window.  The reason: a projec
 refusal would make the editor unusable after every checkout, and a silent
 write loses another project's list.
 @end table
+
+@section Clicks with several modifier keys
+
+@table @asis
+@item A click made with two modifiers held, on X11
+@cindex modifiers, in a mouse click
+Kruse's 1.4.2 (@file{we_xterm.c}, lines 869 to 871 and 1051 to 1053) and
+Payne's 1.5.30a (@file{we_xterm.c}, lines 507, 698 to 700 and 762) kept only
+the first modifier held when a button was pressed, and the reader that takes
+a press while a wait is on kept Shift only.  So a Shift+Alt middle click
+pasted like a Shift click, a Ctrl+Alt right click copied like a Ctrl click,
+and a Shift+Alt middle click in a dialog field pasted the editor's clipboard.
+Now every modifier counts: Shift+Alt middle click pastes the system
+selection, Ctrl+Alt right click copies to it, and Shift+Alt middle click in a
+dialog field pastes the system selection, as Alt does alone.  The reason: the
+two readers disagreed with each other and with the Wayland reader, and a
+modifier you hold must not be ignored.
+@end table
