@@ -39,11 +39,29 @@ typedef struct wpeSyntaxRule {
    column the rest of the line is a comment */
  int special_column;
  unsigned char *special_comment;
+
+ /* How long a character constant may be.  A language whose apostrophe also
+   marks something else (a Rust lifetime, a Scala symbol, a C++ digit
+   separator) says here how many characters a real constant holds: the
+   apostrophe opens a constant only when the closing one follows within that
+   many characters, or after one escape.  0 means unbounded: the apostrophe
+   always opens a constant (the reading of the 1993 editor). */
+ int char_constant_span;
+
+ /* Inside a number, this character followed by a letter or digit belongs to
+   the number (C++14 writes 1'000'000).  0 means none. */
+ unsigned char number_separator;
 } WpeSyntaxRule;
+
+/* Which option words of a syntax_def entry its file said (the entry's own
+   words win over the installed entry of the same language). */
+#define WPE_SYNTAX_SAID_SPAN 1
+#define WPE_SYNTAX_SAID_SEPARATOR 2
 
 typedef struct wpeSyntaxExt {
  char **extension;
  WpeSyntaxRule *syntax_rule;
+ unsigned char options_said;   /* WPE_SYNTAX_SAID_* bits, read by the loader */
 } WpeSyntaxExt;
 
 /* Necessary for the time being */

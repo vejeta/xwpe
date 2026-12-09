@@ -396,6 +396,95 @@ static int syn_is_single_operator(const WpeSynWalk *w, int c)
 }
 
 /**
+ * syn_utf8_length - How many bytes the character at @at takes.
+ * @w: the walk; @at: the index of its first byte.
+ *
+ * A lead byte and the continuation bytes (10xxxxxx) after it that lie inside
+ * the row; a stray continuation byte is a character of its own.
+ */
+static int syn_utf8_length(const WpeSynWalk *w, int at)
+{
+ int n = 1;
+
+ if (syn_byte(w, at) < 0xc0)
+  return 1;
+ while (at + n < w->len && (w->bytes[at + n] & 0xc0) == 0x80)
+  n++;
+ return n;
+}
+
+/**
+ * syn_escaped_constant_closes - Whether an escape follows the apostrophe at
+ * @at and an unescaped closing apostrophe comes soon after it.
+ * @w: the walk; @at: the index of the opening apostrophe.
+ *
+ * What makes '\'', '\\', '\x41' and '\u{10FFFF}' constants: the close is
+ * looked for inside WPE_SYN_ESCAPE_SPAN bytes, and a quoting character takes
+ * the byte after it with it.
+ */
+static int syn_escaped_constant_closes(const WpeSynWalk *w, int at)
+{
+ int quote = w->rule->quoting_char;
+ int j = at + 1;
+
+ if (quote == 0 || syn_byte(w, j) != quote)
+  return 0;
+ while (j - at <= WPE_SYN_ESCAPE_SPAN && j < w->len) {
+  if (w->bytes[j] == quote)
+   j += 2;
+  else if (w->bytes[j] == w->rule->char_constant)
+   return 1;
+  else
+   j++;
+ }
+ return 0;
+}
+
+/**
+ * syn_short_constant_closes - Whether 1 to the language's span of characters,
+ * none of them the delimiter or a quoting character, lie between the
+ * apostrophe at @at and a closing apostrophe.
+ * @w: the walk; @at: the index of the opening apostrophe.
+ *
+ * What makes 'a', 'e-acute' and 'RIFF' constants and keeps a Rust lifetime
+ * ('a in &'a str, 'a, 'b in a generic list) and a Scala symbol plain text.
+ */
+static int syn_short_constant_closes(const WpeSynWalk *w, int at)
+{
+ int j = at + 1;
+ int count = 0;
+ int c;
+
+ while (count < w->rule->char_constant_span) {
+  c = syn_byte(w, j);
+  if (j >= w->len || c == w->rule->char_constant ||
+      (w->rule->quoting_char && c == w->rule->quoting_char))
+   break;
+  j += syn_utf8_length(w, j);
+  count++;
+ }
+ return count >= 1 && j < w->len && w->bytes[j] == w->rule->char_constant;
+}
+
+/**
+ * syn_opens_char_constant - Whether the apostrophe at @at starts a character
+ * constant.
+ * @w: the walk; @at: the index of the apostrophe, in code.
+ *
+ * A language that gives no span (0) keeps the old reading: it always does.
+ * Otherwise the constant must close in sight, so a lifetime, a symbol or a
+ * stray apostrophe is plain text and cannot swallow the rest of the row or
+ * the comment that follows it.
+ */
+static int syn_opens_char_constant(const WpeSynWalk *w, int at)
+{
+ if (w->rule->char_constant_span <= 0)
+  return 1;
+ return syn_escaped_constant_closes(w, at) ||
+        syn_short_constant_closes(w, at);
+}
+
+/**
  * syn_symbol_class - Step a byte of code that is no letter, digit or blank:
  * an opener, an operator or a plain symbol.
  * @w: the walk; @at: the index of the byte.
@@ -408,7 +497,7 @@ static WpeSynClass syn_symbol_class(WpeSynWalk *w, int at)
   w->mode = SYN_STRING;
   return WPE_SYN_CONSTANT;
  }
- if (c == w->rule->char_constant) {
+ if (c == w->rule->char_constant && syn_opens_char_constant(w, at)) {
   w->mode = SYN_CHAR;
   return WPE_SYN_CONSTANT;
  }
@@ -467,6 +556,21 @@ static WpeSynClass syn_code_class(WpeSynWalk *w, int at)
 }
 
 /**
+ * syn_is_number_separator - Whether the byte at @at, inside a number, is the
+ * language's digit separator (C++14 writes 1'000'000).
+ * @w: the walk; @at: the index of the byte.
+ *
+ * It belongs to the number only when a letter or digit follows, so a
+ * closing apostrophe after a number is not swallowed.
+ */
+static int syn_is_number_separator(const WpeSynWalk *w, int at)
+{
+ return w->rule->number_separator != 0 &&
+        w->bytes[at] == w->rule->number_separator &&
+        isalnum(syn_byte(w, at + 1));
+}
+
+/**
  * syn_class_and_move - Decide the class of the byte at @at and move the walk's
  * mode on.
  * @w: the walk; @at: the index of the byte.
@@ -481,7 +585,8 @@ static WpeSynClass syn_class_and_move(WpeSynWalk *w, int at)
   return WPE_SYN_KEYWORD;
  if (w->mode == SYN_LINE)
   return WPE_SYN_COMMENT;
- if (w->mode == SYN_NUMBER && (isalnum(c) || c == '.'))
+ if (w->mode == SYN_NUMBER && (isalnum(c) || c == '.' ||
+                               syn_is_number_separator(w, at)))
   return WPE_SYN_CONSTANT;
  if (w->mode == SYN_DIRECTIVE)
   return syn_in_directive(w, at);

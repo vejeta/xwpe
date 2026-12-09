@@ -35,6 +35,11 @@ typedef int WpeSynState;
 /** The state of the first row of a text, and of any row that starts afresh. */
 #define WPE_SYN_START 0
 
+/** How far after an apostrophe an escaped character constant may close
+ *  ('\x41', '\u{10FFFF}'), and the most a syntax_def may give for a
+ *  language's character-constant span. */
+#define WPE_SYN_ESCAPE_SPAN 12
+
 /** What a byte is, for the painter to turn into a colour. */
 typedef enum {
  WPE_SYN_TEXT,        /* plain text: names, blanks, operators that are not words */

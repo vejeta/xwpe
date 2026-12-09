@@ -9,14 +9,45 @@
  */
 
 #include <stdio.h>
+#include <ctype.h>
 #include "linebuf.h"
 #include <stdlib.h>
 #include <string.h>
+
+/*
+ * option_word_ok - Judge the word after an entry's three numbers.
+ * @word: the word; @is_option: set to 1 when it is an option (name=value),
+ * 0 when it is the first word of the next entry.
+ * Return: 1 when it is fine, 0 for an option with an unknown name or a value
+ * out of range (char-span 0..12, number-separator one byte).
+ */
+static int option_word_ok(const char *word, int *is_option)
+{
+    const char *eq = strchr(word, '=');
+    char *end;
+    long span;
+
+    *is_option = isalpha((unsigned char)word[0]) && eq != NULL;
+    if (!*is_option)
+        return 1;
+    if (!strncmp(word, "char-span", (size_t)(eq - word)) &&
+        eq - word == (long)strlen("char-span")) {
+        span = strtol(eq + 1, &end, 10);
+        return end != eq + 1 && *end == '\0' && span >= 0 && span <= 12;
+    }
+    if (!strncmp(word, "number-separator", (size_t)(eq - word)) &&
+        eq - word == (long)strlen("number-separator"))
+        return strlen(eq + 1) == 1;
+    return 0;
+}
 
 static int parse_syntax_file(const char *path)
 {
     FILE *f;
     char tmp[256];
+    char held[256];
+    int has_held = 0;
+    int is_option;
     int entry = 0;
     int i, k, ext_count, kw_count, lo_count;
     char c1, c2, c3, c4, c5, c6;
@@ -28,7 +59,8 @@ static int parse_syntax_file(const char *path)
         return 1;
     }
 
-    while (fscanf(f, "%255s", tmp) == 1) {
+    while (has_held ? (strcpy(tmp, held), has_held = 0, 1)
+                    : fscanf(f, "%255s", tmp) == 1) {
         entry++;
         i = atoi(tmp);
 
@@ -87,6 +119,20 @@ static int parse_syntax_file(const char *path)
             fprintf(stderr, "FAIL: entry %d: cannot read 3 config ints\n", entry);
             fclose(f);
             return 1;
+        }
+
+        /* Option words (name=value) follow the three numbers; the first
+         * word that is not one starts the next entry. */
+        while (fscanf(f, "%255s", held) == 1) {
+            if (!option_word_ok(held, &is_option)) {
+                fprintf(stderr, "FAIL: entry %d: bad option word %s\n", entry, held);
+                fclose(f);
+                return 1;
+            }
+            if (!is_option) {
+                has_held = 1;
+                break;
+            }
         }
     }
 

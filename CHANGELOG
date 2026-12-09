@@ -20,6 +20,14 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* An apostrophe that is not a character constant no longer colours the rest of
+  the row or hides a comment opened after it: the C++ digit separator in
+  `1'000; /* ...`, a Rust lifetime in `&'a str`, a Scala symbol `'sym`.  The
+  `syntax_def` entry of a language gives the longest character constant
+  (`char-span=N`) and a digit separator (`number-separator=C`) as option words
+  after the three column numbers; a personal `syntax_def` that has none takes
+  them from the installed entry of the same language, and `char-span=0` keeps
+  the old reading.  An unknown option word is named in a box and ignored.
 * Opening an IDL (`.pro`) or SuperMongo (`.sm`) file that holds a comment no
   longer reads one byte before a buffer (found under a memory-checking build).
   The `;` of IDL and the `#` of SuperMongo are now comments to the end of the

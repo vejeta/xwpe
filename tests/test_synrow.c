@@ -99,9 +99,35 @@ static WpeSyntaxRule rule_longops;
 static WpeSyntaxRule rule_noend;
 /** Fortran: a continued row has a mark in column 6, C or * in column 1 is a comment. */
 static WpeSyntaxRule rule_fortran;
+/** Rust: an apostrophe opens a constant of one character or one escape;
+ *  'a in &'a str is a lifetime. */
+static WpeSyntaxRule rule_rust;
+/** Scala: the same bound, 'sym is a symbol. */
+static WpeSyntaxRule rule_scala;
+/** C++ with no span and no separator: the unbounded reading of a personal
+ *  syntax_def that says span 0. */
+static WpeSyntaxRule rule_unbounded;
+
+static const unsigned char *rust_words[] = {
+ (const unsigned char *)"fn", (const unsigned char *)"loop",
+ (const unsigned char *)"static", (const unsigned char *)"str", NULL };
+
+static void init_apostrophe_rules(void)
+{
+ rule_rust = WpeCxxSyntaxRule;
+ rule_rust.reserved_word = (unsigned char **)rust_words;
+ rule_rust.char_constant_span = 1;
+ rule_rust.number_separator = 0;
+ rule_scala = rule_rust;
+ rule_scala.reserved_word = NULL;
+ rule_unbounded = WpeCxxSyntaxRule;
+ rule_unbounded.char_constant_span = 0;
+ rule_unbounded.number_separator = 0;
+}
 
 static void init_rules(void)
 {
+ init_apostrophe_rules();
  memset(&rule_basic, 0, sizeof rule_basic);
  rule_basic.reserved_word = (unsigned char **)basic_words;
  rule_basic.single_operator = (unsigned char *)"+-=";
@@ -225,7 +251,7 @@ static const Row rows[] = {
   "TTKTCCCCCC", S_STRING },
  { "string, escaped backslash does not", &WpeCSyntaxRule, S0, "s = \"abc \\\\", -1,
   "TTKTCCCCCCC", S0 },
- { "char constant, backslash continues", &WpeCSyntaxRule, S0, "c = 'a \\", -1,
+ { "char constant, backslash continues", &rule_unbounded, S0, "c = 'a \\", -1,
   "TTKTCCCC", S_CHAR },
  { "directive, backslash continues", &WpeCSyntaxRule, S0, "#define X \\", -1,
   "DDDDDDDDDDD", S_DIR },
@@ -270,7 +296,63 @@ static const Row rows[] = {
   "TTK", S0 },
  { "R20 word at the row's end", &rule_basic, S0, "re", -1, "TT", S0 },
  { "R20 comment word at the row's end", &rule_basic, S0, "x rem", -1,
-  "TTMMM", S0 }
+  "TTMMM", S0 },
+
+ /* R7: a digit separator belongs to the number, so the comment after it opens */
+ { "R7 C digit separator", &WpeCSyntaxRule, S0,
+  "int x = 1'000; /* opened", -1, "KKKTTTKTCCCCCKTMMMMMMMMM", S_BLOCK },
+ { "R7 a separator hides no comment opener", &WpeCSyntaxRule, S0,
+  "x = 1'0/*2'0 o", -1, "TTKTCCCMMMMMMM", S_BLOCK },
+ { "R7 a separator between operators", &WpeCSyntaxRule, S0,
+  "f(1'0,2'0);", -1, "TKCCCKCCCKK", S0 },
+ { "R7 hex digit separator",&WpeCSyntaxRule, S0, "0x1F'FF", -1,
+  "CCCCCCC", S0 },
+ { "R7 separator and a fraction", &WpeCSyntaxRule, S0, "1'000.5", -1,
+  "CCCCCCC", S0 },
+ { "R7 binary separator", &WpeCSyntaxRule, S0, "0b1'0", -1, "CCCCC", S0 },
+ { "R7 two separators", &WpeCSyntaxRule, S0, "1'000'000", -1,
+  "CCCCCCCCC", S0 },
+ { "R7 a quote after a number is no separator", &WpeCSyntaxRule, S0, "1'", -1,
+  "CT", S0 },
+ { "R7 a digit after a name is no number", &WpeCSyntaxRule, S0, "x1'000;", -1,
+  "TTTCCCK", S0 },
+
+ /* R18: what an apostrophe opens, from the rule's span */
+ { "R18 wide prefix", &WpeCSyntaxRule, S0, "L'a'", -1, "TCCC", S0 },
+ { "R18 utf8 prefix", &WpeCSyntaxRule, S0, "u8'a'", -1, "TTCCC", S0 },
+ { "R18 hex escape", &WpeCSyntaxRule, S0, "'\\x41'", -1, "CCCCCC", S0 },
+ { "R18 escaped quote", &WpeCSyntaxRule, S0, "'\\''", -1, "CCCC", S0 },
+ { "R18 one UTF-8 character", &WpeCSyntaxRule, S0, "'\xc3\xa9'", -1,
+  "CCCC", S0 },
+ { "R18 multi-character constant", &WpeCSyntaxRule, S0, "'RIFF'", -1,
+  "CCCCCC", S0 },
+ { "R18 a quote that never closes", &WpeCSyntaxRule, S0, "'ab", -1,
+  "TTT", S0 },
+ { "R18 an escaped close is no close", &WpeCSyntaxRule, S0, "'a\\'", -1,
+  "TTTT", S0 },
+ { "R18 too long for the span, the comment opens", &WpeCSyntaxRule, S0,
+  "x = 'ab; /* o", -1, "TTKTTTTKTMMMM", S_BLOCK },
+ { "R18 span 0 is the unbounded reading", &rule_unbounded, S0,
+  "x = 'ab; /* o", -1, "TTKTCCCCCCCCC", S0 },
+ { "R18 Rust byte constant", &rule_rust, S0, "b'a'", -1, "TCCC", S0 },
+ { "R18 Rust unicode escape", &rule_rust, S0, "'\\u{1F600}'", -1,
+  "CCCCCCCCCCC", S0 },
+ { "R18 Rust two lifetimes", &rule_rust, S0, "<'a, 'b>", -1,
+  "KTTKTTTK", S0 },
+ { "R18 Rust static lifetime", &rule_rust, S0, "'static", -1, "TKKKKKK", S0 },
+ { "R18 Rust labelled loop", &rule_rust, S0, "'outer: loop", -1,
+  "TTTTTTKTKKKK", S0 },
+ { "R18 Rust reference lifetime", &rule_rust, S0, "&'a str", -1,
+  "KTTTKKK", S0 },
+ { "R18 Rust one character only", &rule_rust, S0, "'ab'", -1, "TTTT", S0 },
+ { "R8 Rust lifetime, the comment after it opens", &rule_rust, S0,
+  "fn f(x: &'a str) { /* opened", -1,
+  "KKTTKTKTKTTTKKKKTKTMMMMMMMMM", S_BLOCK },
+
+ /* R16: a Scala symbol is not a constant */
+ { "R16 Scala symbol, the comment after it opens", &rule_scala, S0,
+  "x = 'sym; /* o", -1, "TTKTTTTTKTMMMM", S_BLOCK },
+ { "R16 Scala character", &rule_scala, S0, "'a'", -1, "CCC", S0 }
 };
 
 /**
@@ -456,6 +538,55 @@ static void fuzz_rule(const WpeSyntaxRule *rule)
 }
 
 /**
+ * shipped_rule - The rule the shipped syntax_def gives a file extension.
+ * @ext: for example ".rs".  Return: the rule, or NULL.
+ */
+static const WpeSyntaxRule *shipped_rule(const char *ext)
+{
+ int i, k;
+
+ for (i = 0; i < WpeExpArrayGetSize(WpeSyntaxDef); i++)
+  for (k = 0; k < WpeExpArrayGetSize(WpeSyntaxDef[i]->extension); k++)
+   if (!strcmp(WpeSyntaxDef[i]->extension[k], ext))
+    return WpeSyntaxDef[i]->syntax_rule;
+ return NULL;
+}
+
+/**
+ * check_shipped_option - One language's apostrophe options as the real
+ * parser read them from the shipped file.
+ * @ext/@span/@separator: the expectation.
+ */
+static void check_shipped_option(const char *ext, int span, int separator)
+{
+ const WpeSyntaxRule *rule = shipped_rule(ext);
+
+ checks++;
+ if (!rule || rule->char_constant_span != span ||
+     rule->number_separator != separator) {
+  printf("FAIL: shipped %s: span %d separator %d, expected %d and %d\n", ext,
+         rule ? rule->char_constant_span : -1,
+         rule ? rule->number_separator : -1, span, separator);
+  failures++;
+ }
+}
+
+/** The values the design gives each language (Q6); the rest read 0 and 0. */
+static void check_shipped_options(void)
+{
+ check_shipped_option(".c", 4, '\'');
+ check_shipped_option(".cpp", 4, '\'');
+ check_shipped_option(".h", 4, '\'');
+ check_shipped_option(".rs", 1, 0);
+ check_shipped_option(".scala", 1, 0);
+ check_shipped_option(".sc", 1, 0);
+ check_shipped_option(".java", 0, 0);
+ check_shipped_option(".go", 0, 0);
+ check_shipped_option(".py", 0, 0);
+ check_shipped_option(".sh", 0, 0);
+}
+
+/**
  * run_fuzz - Fuzz every language the shipped syntax_def holds.
  * Return: how many rules were fuzzed.
  */
@@ -471,6 +602,7 @@ static int run_fuzz(void)
   failures++;
   return 0;
  }
+ check_shipped_options();
  for (i = 0; i < WpeExpArrayGetSize(WpeSyntaxDef); i++) {
   fuzz_rule(WpeSyntaxDef[i]->syntax_rule);
   rules++;

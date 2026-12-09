@@ -6,7 +6,7 @@ long register return short signed sizeof static
 struct switch typedef union unsigned void volatile
 while
 0
-~^()[]{}<>+-/*%=|&!.?:,; /* */ NULL NULL "'#\\  -1 -1 1000
+~^()[]{}<>+-/*%=|&!.?:,; /* */ NULL NULL "'#\\  -1 -1 1000 char-span=4 number-separator='
 
 6
 .C .cc .cpp .cxx .h .hpp
@@ -21,7 +21,7 @@ static_cast struct switch template this throw true try
 typedef typeid typename union unsigned using virtual void
 volatile wchar_t while xor xor_eq
 0
-~^()[]{}<>+-/*%=|&!.?:,; /* */ // NULL "'#\\  -1 -1 1000
+~^()[]{}<>+-/*%=|&!.?:,; /* */ // NULL "'#\\  -1 -1 1000 char-span=4 number-separator='
 
 .f
 64
@@ -374,7 +374,7 @@ bool char str String Vec Option Result Box Rc Arc
 i8 i16 i32 i64 i128 isize u8 u16 u32 u64
 u128 usize f32 f64 Some None Ok Err
 0
-~^()[]{}<>+-/*%=|&!.?:,; /* */ // NULL "'#\\  -1 -1 1000
+~^()[]{}<>+-/*%=|&!.?:,; /* */ // NULL "'#\\  -1 -1 1000 char-span=1
 
 2
 .scala .sc
@@ -385,4 +385,4 @@ object override package private protected return sealed super this throw
 trait true try type val var while with yield given
 using then end extension inline opaque enum derives
 0
-~^()[]{}<>+-/*%=|&!.?:,; /* */ // NULL "'#\\  -1 -1 1000
+~^()[]{}<>+-/*%=|&!.?:,; /* */ // NULL "'#\\  -1 -1 1000 char-span=1

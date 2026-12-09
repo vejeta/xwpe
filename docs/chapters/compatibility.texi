@@ -1335,6 +1335,28 @@ server does not know.  It now reports the name on stderr and uses the
 built-in colour for that entry, so one typing mistake costs one colour.
 @end table
 
+@section Apostrophes in highlighted source
+
+@table @asis
+@item An apostrophe that opens no character constant
+@cindex apostrophe, colouring
+@cindex character constant, colouring
+The original took every apostrophe in C, C++, Rust and Scala for the start
+of a character constant and coloured the text up to the next apostrophe, or
+to the end of the row.  A C++ digit separator (@code{1'000}), a Rust
+lifetime (@code{&'a str}) or a Scala symbol (@code{'sym}) therefore
+coloured the rest of the row as a constant, and a comment opened after it
+did not colour the rows below.  The entry of each of these languages in
+@file{syntax_def} now says how long a character constant may be
+(@code{char-span}) and, for C and C++, which character separates digits
+(@code{number-separator}); an apostrophe that closes within that span is a
+constant, any other is plain text.  A personal @file{syntax_def} with no
+such words gets the values of the installed entry for the same language,
+and @code{char-span=0} brings back the original reading.  The reason: a
+stray apostrophe should cost one character of colour, not the colour of the
+rest of the file.
+@end table
+
 @section Saving and the emergency save
 
 @table @asis
