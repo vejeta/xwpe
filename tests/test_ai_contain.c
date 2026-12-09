@@ -908,6 +908,7 @@ static void test_one_writable_view_runs_at_a_time(void)
 	rc = wpe_contain_start(&wpe_contain_tool_git, &spec, &second.c, on_ended, &second);
 	chk("a second git work is refused while the first runs", rc, -1);
 	chk("with EBUSY", errno, EBUSY);
+	chk("and the reason is that the workspace is busy", wpe_contain_start_not_made(), WPE_CONTAIN_NOT_MADE_BUSY);
 	rc = wpe_contain_start(&wpe_contain_tool, &spec, &second.c, on_ended, &second);
 	chk("a command that is not git work is refused too while the first runs", rc, -1);
 	chk("also with EBUSY", errno, EBUSY);
@@ -920,6 +921,7 @@ static void test_one_writable_view_runs_at_a_time(void)
 	spec_sh(&spec, argv, "echo third", ws);
 	rc = wpe_contain_start(&wpe_contain_tool_git, &spec, &second.c, on_ended, &second);
 	chk("after the first ended the view is free again", rc, 0);
+	chk("and a start that was made leaves no reason behind", wpe_contain_start_not_made(), WPE_CONTAIN_NOT_MADE_NONE);
 	wait_for_end(&second, "the third test child's end");
 	read_all(&second, out, sizeof out);
 }
@@ -982,6 +984,8 @@ static void test_strict_refuses_every_start_while_nothing_is_held(void)
 		rc = run_through(all[i], script, NULL, out, sizeof out, NULL);
 		chk("Strict refuses the start", rc, -1);
 		chk("with EPERM", errno, EPERM);
+		chk("and the start says it was Strict's plan that refused it",
+		    wpe_contain_start_not_made(), WPE_CONTAIN_NOT_MADE_PLAN_STRICT);
 		chk_true("naming the file system and the network",
 		         strstr(said, "files") && strstr(said, "network") && strstr(said, "strict"));
 		chk_true("and traced", strstr(traced, "child uncontained") != NULL);
@@ -4342,7 +4346,7 @@ static void test_a_room_whose_start_did_not_start_is_free_to_drop(void)
 
 static WpeContainRoom nested_room;
 static Run nested_run;
-static int nested_rc = 1, nested_calls;
+static int nested_rc = 1, nested_calls, nested_refused_rc;
 
 /** nested_replay - A replay that starts a git of its own, as the apply replay of a later pass does. */
 static int nested_replay(const char *path, char *text, size_t len, WpeJournalSay say, void *data)
@@ -4365,6 +4369,8 @@ static int nested_replay(const char *path, char *text, size_t len, WpeJournalSay
 		wait_for_end(&nested_run, "the nested start");      /* as a replay does: it waits for its own git */
 		read_all(&nested_run, out, sizeof out);
 	}
+	spec_sh(&spec, argv, "echo refused", hook_ws);
+	nested_refused_rc = wpe_contain_start(NULL, &spec, &nested_run.c, on_ended, &nested_run);   /* the replay's last start fails, so its reason is left behind */
 	return WPE_JOURNAL_DONE;
 }
 
@@ -4526,6 +4532,9 @@ static void test_a_start_inside_a_replay_does_not_take_the_room_of_the_start_tha
 	chk("the replay ran inside the outer start", nested_calls, 1);
 	chk("the outer start, whose replay started a git of its own, still got its room", rc, 0);
 	chk("and the nested start got its own", nested_rc, 0);
+	chk("a start of the replay that failed", nested_refused_rc, -1);
+	chk("its reason does not survive into the outer start that was made",
+	    wpe_contain_start_not_made(), WPE_CONTAIN_NOT_MADE_NONE);
 	if (rc == 0) {
 		wait_for_end(&first, "the outer start");
 		read_all(&first, out, sizeof out);

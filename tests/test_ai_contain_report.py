@@ -17,6 +17,7 @@ import pytest
 from contain_support import (agent_env, read_text,
                              wait_until_done, SEED)
 from host_tools import needs
+from test_ai_contain_git_escapes import _repo
 from wpe_driver import WpeSession, ALT, pane_text_with_history, assistant_build
 
 pytestmark = pytest.mark.skipif(not assistant_build(), reason="wpe built without --enable-ai")
@@ -87,3 +88,28 @@ def test_strict_refuses_the_command_on_a_system_without_namespaces(tmp_path):
     ui = read_text(tmp_path / "ui.trace")
     assert "child uncontained" in ui, ui
     assert not marker.exists(), "the command ran under Strict on a system that holds nothing"
+
+
+SANDBOX_REFUSED_TRACE = "checkpoint through git not run: the sandbox refused the start"
+SANDBOX_REFUSED_PANE = "the sandbox that holds git could not be started on this system"
+
+
+# @scenario SC-ai-contain-git-question-16
+def test_strict_on_a_system_that_holds_nothing_says_the_sandbox_that_holds_git_could_not_start(tmp_path):
+    """Strict's refusal of the checkpoint's git is told as the sandbox's, not as a git that failed.
+
+    Red on the base: the start is the plan's refusal, which ends with status 127 and no sentence at the
+    checkpoint, so the user is told nothing of why only the open files are kept.
+    """
+    ws = tmp_path / "ws"
+    _repo(ws)
+    env = agent_env(tmp_path, "DONE ok", XWPE_AI_CONTAIN="strict", XWPE_AI_CONTAIN_FORCE="none")
+    trace = tmp_path / "ai.trace"
+    with WpeSession(str(ws), SEED, env_extra=env) as s:
+        s.key(ALT.AI); s.key("g")
+        s.key("go"); s.key("\r", delay=0.4)
+        wait_until_done(s, trace)
+        s._drain(1.0)
+        text = " ".join("\n".join(pane_text_with_history(s, [SANDBOX_REFUSED_PANE])).replace("│", " ").split())
+    assert SANDBOX_REFUSED_TRACE in read_text(trace), read_text(trace)
+    assert SANDBOX_REFUSED_PANE in text, text
