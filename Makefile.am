@@ -2933,6 +2933,7 @@ EXTRA_DIST = \
   tests/test_screen_owner_modal.py \
   tests/test_selection_mode.py \
   tests/test_short_commands.py \
+  tests/test_show_definition.py \
   tests/test_signal_save.py \
   tests/test_startcmd.py \
   tests/test_startplan_debug.py \
@@ -3025,6 +3026,7 @@ EXTRA_DIST = \
   tests/wayland/test_selection_keys.py \
   tests/wayland/test_selection_mode.py \
   tests/wayland/test_short_command_cancel.py \
+  tests/wayland/test_show_definition.py \
   tests/wayland/test_signal_save.py \
   tests/wayland/test_signal_threads.py \
   tests/wayland/test_stack_bottom_row.py \
@@ -3120,6 +3122,7 @@ EXTRA_DIST = \
   tests/x11/test_session_owner.py \
   tests/x11/test_shim_hooks_inert.py \
   tests/x11/test_short_command_cancel.py \
+  tests/x11/test_show_definition.py \
   tests/x11/test_short_command_repaint.py \
   tests/x11/test_signal_save.py \
   tests/x11/test_signal_threads.py \

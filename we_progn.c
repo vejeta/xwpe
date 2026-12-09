@@ -11,6 +11,8 @@
 #include "we_buffer.h"
 #include "we_rowread.h"
 #include "we_synstep.h"
+#include "we_symbols.h"
+#include "we_lineend.h"
 
 #undef TESTSDEF
 
@@ -548,25 +550,11 @@ void e_pr_c_line(int y, FENSTER *f)
 
 int e_add_synt_tl(char *filename, FENSTER *f)
 {
- int i, k;
-
  f->c_st = NULL;
  f->c_sw = NULL;
- if (!WpeSyntaxDef || !filename) return 0;
- filename = strrchr(filename, '.');
- if (!filename) return 0;
- for(i = 0; i < WpeExpArrayGetSize(WpeSyntaxDef); i++)
- {
-  for (k = 0; k < WpeExpArrayGetSize(WpeSyntaxDef[i]->extension); k++)
-  {
-   if (!strcmp(filename, WpeSyntaxDef[i]->extension[k]))
-   {
-    f->c_st = WpeSyntaxDef[i]->syntax_rule;
-    if (f->ed->edopt & ED_SYNTAX_HIGHLIGHT)
-     f->c_sw = MALLOC(e_window_text(f)->mx.y*sizeof(int));
-   }
-  }
- }
+ f->c_st = (WpeSyntaxRule *) e_syntax_rule_for_file(filename);
+ if (f->c_st && (f->ed->edopt & ED_SYNTAX_HIGHLIGHT))
+  f->c_sw = MALLOC(e_window_text(f)->mx.y*sizeof(int));
  return(0);
 }
 
@@ -766,244 +754,398 @@ static void e_find_def_found(char *file, const char *startfile)
   file[0] = '\0';
 }
 
-/* The scan of one opened source for the definition of @name; the recursion
-   into its includes goes through e_find_def, which opens them. */
-static int e_find_def_scan(name, startfile, mode, file, num, xn, nold, oldfile, df, first, fp)
-     char *name;
-     char *startfile;
-     int mode;
-     char *file;
-     int *num;
-     int *xn;
-     int nold;
-     char *oldfile;
-     struct dirfile **df;
-     int *first;
-     E_AFILE *fp;
+/** The e_aopen modes of a file named by an #include line: between quotes it
+    is looked for beside the includer, then in the include folders; between
+    angle brackets only in the include folders. */
+#define E_DEF_MODE_QUOTED 7
+#define E_DEF_MODE_SYSTEM 4
+
+/** The longest file the definition search reads whole; what is past it is not
+    searched (a source of that size is a generated table, not a program). */
+#define E_DEF_FILE_MAX (64L * 1024 * 1024)
+
+/** The bytes read from a file in one step. */
+#define E_DEF_CHUNK 4096
+
+/** The most definitions one file may give the search: a header of macros can
+    hold far more than the palette's list shows. */
+#define E_DEF_SYMBOLS_MAX 200000
+
+/** The rows of one source the definition search reads: a file, or a window's
+    text, held in memory and cut into rows. */
+typedef struct {
+ char *text;                 /* the source's bytes, NUL ended */
+ size_t *start;              /* where each row of @text starts */
+ int rows;
+} E_DEF_ROWS;
+
+/**
+ * e_def_row - Give the scan row @y of a source (the WpeSymRow of the search).
+ * Return: the row's bytes and, in @len, their count; NULL past the last row.
+ */
+static const unsigned char *e_def_row(void *ud, int y, int *len)
 {
-   char *sp = NULL, str[256], *w, word[256];
-   int i, n, com = 0, ret = 1;
-   int len = strlen(name);
-   for(n = 0; com == 2 || e_agets((sp = str), 256, fp); n++)
-   {  if(com)
-      {  if(com == 1 && !(sp = strstr(sp, "*/"))) continue;
-	 else com = 0;
-      }
-      if(isspace(*sp) && !(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-      if(sp[0] == '/' && sp[1] == '*')
-      {  if(!(sp = strstr(sp, "*/"))) com = 1;
-	 else {  n--;  com = 2;  sp += 2;  }
-	 continue;
-      }
-      else if(*sp == '#')
-      {  if(!(sp = e_sh_walk(E_SH_NEXT_TOKEN, sp, str, fp, &n))) goto b_end;
-	 if(!strncmp(sp, "define", 6))
-	 {  while(isalpha(*++sp));
-	    if(isspace(*sp) && !(sp = e_sh_walk(E_SH_NEXT_TOKEN, sp, str, fp, &n))) goto b_end;
-	    if(!strncmp(sp, name, len) && !isalnum1(sp[len]))
-	    {  if(*first)
-	       {  e_aclose(fp);  e_find_def_found(file, startfile);
-		  *num = n;  *xn = ((int)(sp - str)) + len;  return(0);
-	       }
-	       else if(n == nold && !strcmp(startfile, oldfile)) *first = 1;
-	    }
-	 }
-#ifndef TESTSDEF
-	 else if(!strncmp(sp, "include", 7))
-	 {  while(isalpha(*++sp));
-	    if(isspace(*sp) && !(sp = e_sh_walk(E_SH_NEXT_TOKEN, sp, str, fp, &n))) goto b_end;
-	    for(i = 1; (word[i-1] = sp[i])
-			&& sp[i] != '\"' && sp[i] != '>'; i++);
-	    word[i-1] = '\0';
-	    if(!e_find_def(name, word, sp[i] == '>' ? 4 : 7,
-				file, num, xn, nold, oldfile, df, first))
-	    {  e_aclose(fp);  return(0);  }
-	 }
-#endif
-	 while(sp[i = (strlen(sp) - 1)] != '\n' || sp[i-1] == '\\')
-	 {  n++; if(!e_agets((sp = str), 256, fp)) goto b_end;  }
-      }
-      else if(*sp == '{')
-      {  if(!(sp = e_sh_walk(E_SH_CLOSE_BRACE, sp, str, fp, &n))) goto b_end;
-	 sp++;  com = 2;  n--;
-      }
-      else if(!strncmp(sp, "extern", 6)) continue;
-      else if(!strncmp(sp, "typedef", 7))
-      {  while(!isspace(*++sp));
-	 if(!(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-	 if(!strncmp(sp, "struct", 6) || !strncmp(sp, "class", 5) ||
-		!strncmp(sp, "union", 5))
-	 {  while(!isspace(*++sp));
-	    if(!(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-	    if(*sp == ';') {  sp++;  com = 2;  n--;  continue;  }
-	    if(!strncmp(sp, name, len) && !isalnum1(sp[len]))
-	    {  while(!isspace(*++sp));
-	       if(!(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-	       if(*sp == '{')
-	       {  if(*first)
-		  {  e_aclose(fp);  e_find_def_found(file, startfile);
-		     *num = n;  *xn = (int)(sp - str);  return(0);
-		  }
-		  else if(n == nold && !strcmp(startfile, oldfile)) *first = 1;
-	       }
-	    }
-	 }
-	 while(1)
-	 {  if(isalpha1(*sp))
-	    {  for(w = word; isalnum1(*w = *sp); w++, sp++);
-	       *w = '\0';
-	       if(isspace(*sp) && !(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-	       if(*sp == ';')
-	       {  if(!strncmp(word, name, len))
-		  {  if(*first)
-		     {  e_aclose(fp);  e_find_def_found(file, startfile);
-			*num = n;  *xn = (int)(sp - str);  return(0);
-		     }
-		     else if(n == nold && !strcmp(startfile, oldfile)) *first = 1;
-		  }
-		  sp++;  com = 2;  n--;  break;
-	       }
-	    }
-	    else if(*sp == '{')
-	    {  if(!(sp = e_sh_walk(E_SH_CLOSE_BRACE, sp, str, fp, &n))) goto b_end;
-	       if(!(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-	       if(*sp == ';') {  sp++;  com = 2;  n--;  break;  }
-	    }
-	    else if(!(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-	 }
-      }
-      else if(!strncmp(sp, "struct", 6) || !strncmp(sp, "class", 5) ||
-		!strncmp(sp, "union", 5))
-      {  while(!isspace(*++sp));
-	 if(!(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-	 if(*sp == ';') {  sp++;  com = 2;  n--;  continue;  }
-	 if(!strncmp(sp, name, len) && !isalnum1(sp[len]))
-	 {  while(!isspace(*++sp));
-	    if(!(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-	    if(*sp == '{')
-	    {  if(*first)
-	       {  e_aclose(fp);  e_find_def_found(file, startfile);
-		  *num = n;  *xn = (int)(sp - str);  return(0);
-	       }
-	       else if(n == nold && !strcmp(startfile, oldfile)) *first = 1;
-	    }
-	 }
-	 else if(*sp != '{')
-	 {  while(!isspace(*++sp));
-	    if(!(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-	 }
-	 if(*sp == ';') {  sp++;  com = 2;  n--;  continue;  }
-	 if(*sp == '{')
-	 {  if(!(sp = e_sh_walk(E_SH_CLOSE_BRACE, sp, str, fp, &n))) goto b_end;
-	    if(!(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-	    if(*sp == ';') {  sp++;  com = 2;  n--;  continue;  }
-	 }
-	 while(1)
-	 {  while (*sp == '*') sp++;
-	    if(isspace(*sp) && !(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-	    if(!strncmp(sp, name, len) && !isalnum1(sp[len]))
-	    {  while(isalnum1(*sp)) sp++;
-	       if(isspace(*sp) && !(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-	       if((*sp == ';' || *sp == ',' || *sp == '='
-					 || *sp == '[' || *sp == ')'))
-	       {  if(*first)
-		  {  e_aclose(fp);  e_find_def_found(file, startfile);
-		     *num = n;  *xn = (int)(sp - str);  return(0);
-		  }
-		  else if(n == nold && !strcmp(startfile, oldfile))
-		  {  *first = 1;
-		     if(*sp == ';') {  sp++;  com = 2;  n--;  break;  }
-		  }
-	       }
-	       else if(*sp == '(')
-	       {  if(!(sp = e_sh_walk(E_SH_CLOSE_PAREN, sp, str, fp, &n))) goto b_end;
-		  if(!(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-		  if(*sp == '{')
-		  {  if(*first)
-		     {  e_aclose(fp);  e_find_def_found(file, startfile);
-			*num = n;  *xn = (int)(sp - str);  return(0);
-		     }
-		     else if(n == nold && !strcmp(startfile, oldfile))
-		     {  *first = 1;  break;  }
-		  }
-		  else break;
-	       }
-	    }
-	    else if(*sp == '(') sp++;
-	    else if(*sp == '*') {  while (*sp == '*') sp++;  continue;  }
-	    else if(*sp == ';') {  sp++;  com = 2;  n--;  break;  }
-	    else if(*sp == '{')
-	    {  if(!(sp = e_sh_walk(E_SH_CLOSE_BRACE, sp, str, fp, &n))) goto b_end;
-	       sp++;  com = 2;  n--;
-	       break;
-	    }
-	    else
-	    {  if(!(sp = e_sh_walk(E_SH_LIST_END, sp, str, fp, &n))) goto b_end;
-	       if(*sp == '(') break;
-	       else if(*sp == ';') {  sp++;  com = 2;  n--;  break;  }
-	       if(!(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-	    }
-	    if(*sp == ';') {  sp++;  com = 2;  n--;  break;  }
-	 }
-      }
-      else if(isalnum1(*sp))
-      {  while(isalnum1(*sp)) sp++;
-	 while(1)
-	 {  while (*sp == '*') sp++;
-	    if(isspace(*sp) && !(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-	    if(!strncmp(sp, name, len) && !isalnum1(sp[len]))
-	    {  while(isalnum1(*sp)) sp++;
-	       if(isspace(*sp) && !(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-	       if(*sp == ';' || *sp == ',' || *sp == '='
-					 || *sp == '[' || *sp == ')')
-	       {  if(*first)
-		  {  e_aclose(fp);  e_find_def_found(file, startfile);
-		     *num = n;  *xn = (int)(sp - str);  return(0);
-		  }
-		  else if(n == nold && !strcmp(startfile, oldfile))
-		  {  *first = 1;  break;  }
-	       }
-	       else if(*sp == '(')
-	       {  if(!(sp = e_sh_walk(E_SH_CLOSE_PAREN, sp, str, fp, &n))) goto b_end;
-		  if(!(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-		  if(*sp == '{')
-		  {  if(*first)
-		     {  e_aclose(fp);  e_find_def_found(file, startfile);
-			*num = n;  *xn = (int)(sp - str);  return(0);
-		     }
-		     else if(n == nold && !strcmp(startfile, oldfile))
-		     {  *first = 1;  break;  }
-		  }
-		  else break;
-	       }
-	    }
-	    else if(*sp == '(') sp++;
-	    else if(*sp == '*') 
-            {  while (*sp == '*') sp++;  continue;  }
-	    else if(*sp == ';') {  sp++;  com = 2;  n--;  break;  }
-	    else if(*sp == '{')
-	    {  if(!(sp = e_sh_walk(E_SH_CLOSE_BRACE, sp, str, fp, &n))) goto b_end;
-	       sp++;  com = 2;  n--;
-	       break;
-	    }
-	    else
-	    {  if(!(sp = e_sh_walk(E_SH_LIST_END, sp, str, fp, &n))) goto b_end;
-	       if(*sp == '(')
-	       {  if(!(sp = e_sh_walk(E_SH_CLOSE_PAREN, sp, str, fp, &n))) goto b_end;
-		  if(!(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-		  if(*sp == '{' && !(sp = e_sh_walk(E_SH_CLOSE_BRACE, sp, str, fp, &n))) goto b_end;
-		  sp++;  com = 2;  n--;  break;
-	       }
-	       else if(*sp == ';') {  sp++;  com = 2;  n--;  break;  }
-	       if(!(sp = e_sh_walk(E_SH_NEXT_TOKEN_EOL, sp, str, fp, &n))) goto b_end;
-	    }
-	    if(*sp == ';') {  sp++;  com = 2;  n--;  break;  }
-	 }
-      }
+ E_DEF_ROWS *r = ud;
+ size_t end;
+
+ if (y < 0 || y >= r->rows)
+  return NULL;
+ end = (y + 1 < r->rows) ? r->start[y + 1] : strlen(r->text);
+ if (end > r->start[y] && r->text[end - 1] == '\n')
+  end--;
+ if (end > r->start[y] && r->text[end - 1] == '\r')
+  end--;
+ *len = (int) (end - r->start[y]);
+ return (const unsigned char *) r->text + r->start[y];
+}
+
+/** Read a stream whole into memory, NUL ended.  Return the bytes, or NULL
+    when there is no memory.  Past E_DEF_FILE_MAX the rest is left unread. */
+static char *e_def_slurp(FILE *fp)
+{
+ size_t cap = E_DEF_CHUNK * 2, n = 0;
+ char *buf = MALLOC(cap), *grown;
+
+ if (!buf)
+  return NULL;
+ buf[0] = '\0';
+ while (n < (size_t) E_DEF_FILE_MAX)
+ {
+  if (cap - n < E_DEF_CHUNK)
+  {
+   grown = REALLOC(buf, cap * 2);
+   if (!grown)
+   {
+    FREE(buf);
+    return NULL;
    }
-   b_end:
-    e_aclose(fp);
-   return(ret);
+   buf = grown;
+   cap *= 2;
+  }
+  if (!fgets(buf + n, E_DEF_CHUNK, fp))
+   break;
+  n += strlen(buf + n);
+ }
+ return buf;
+}
+
+/** A window's text as one NUL ended string, a line feed after each row, so an
+    open window is searched with what the user has typed and not yet saved.
+    Return the text, or NULL when there is no memory. */
+static char *e_def_window_text(BUFFER *b)
+{
+ char *text = NULL;
+
+ e_eol_text(b, 0, 0, b->mxlines, 0, E_EOL_LF, 0, &text);
+ return text;
+}
+
+/** Cut the NUL ended text of @r into rows: fill r->start and r->rows.
+    Return 0, or -1 when there is no memory. */
+static int e_def_cut_rows(E_DEF_ROWS *r)
+{
+ size_t i, n = 0, cap = 256;
+ size_t *grown;
+
+ r->start = MALLOC(cap * sizeof *r->start);
+ if (!r->start)
+  return -1;
+ r->start[n++] = 0;
+ for (i = 0; r->text[i]; i++)
+ {
+  if (r->text[i] != '\n' || !r->text[i + 1])
+   continue;
+  if (n == cap)
+  {
+   grown = REALLOC(r->start, cap * 2 * sizeof *r->start);
+   if (!grown)
+    return -1;
+   r->start = grown;
+   cap *= 2;
+  }
+  r->start[n++] = i + 1;
+ }
+ r->rows = (int) n;
+ return 0;
+}
+
+/**
+ * e_def_rows_open - Make the rows of an opened source ready for the scan.
+ * @ep: the opened source (a window's text or a stream); it is closed here.
+ * @r: receives the rows; give it to e_def_rows_free.
+ * Return: 0, or -1 when there is no memory (the rows are then empty).
+ */
+static int e_def_rows_open(E_AFILE *ep, E_DEF_ROWS *r)
+{
+ memset(r, 0, sizeof *r);
+ if (ep->b)
+  r->text = e_def_window_text(ep->b);
+ else
+  r->text = e_def_slurp(ep->fp);
+ e_aclose(ep);
+ if (!r->text || e_def_cut_rows(r) != 0)
+  return -1;
+ return 0;
+}
+
+/** Give back what e_def_rows_open took. */
+static void e_def_rows_free(E_DEF_ROWS *r)
+{
+ FREE(r->text);
+ FREE(r->start);
+}
+
+/**
+ * e_syntax_rule_for_file - The syntax rule the editor reads a file with.
+ * @filename: a path or a title; its last extension is looked up in the
+ * syntax definitions (the last rule that lists it wins).
+ *
+ * What the user gets: the same colours and the same list of definitions for a
+ * file, whichever way it was opened, because the highlighter, Show Definition
+ * and the palette's @ list all ask this one function.
+ * Return: the rule, or NULL when the file has no extension or none matches.
+ */
+const WpeSyntaxRule *e_syntax_rule_for_file(const char *filename)
+{
+ const WpeSyntaxRule *rule = NULL;
+ const char *ext;
+ int i, k;
+
+ if (!WpeSyntaxDef || !filename)
+  return NULL;
+ ext = strrchr(filename, '.');
+ if (!ext)
+  return NULL;
+ for (i = 0; i < WpeExpArrayGetSize(WpeSyntaxDef); i++)
+ {
+  for (k = 0; k < WpeExpArrayGetSize(WpeSyntaxDef[i]->extension); k++)
+  {
+   if (!strcmp(ext, WpeSyntaxDef[i]->extension[k]))
+    rule = WpeSyntaxDef[i]->syntax_rule;
+  }
+ }
+ return rule;
+}
+
+/** Does the scan's name @s answer the asked @name: the whole name, or its
+    last part ("get" for "K::get"), by equality. */
+static int e_def_name_is(const WpeSymbol *s, const char *name)
+{
+ return strcmp(s->name, name) == 0 || strcmp(s->name + s->tail, name) == 0;
+}
+
+/** Track a block comment across rows: given whether one is running at the
+    start of @row, return whether one is still running at its end. */
+static int e_def_comment_after(const unsigned char *row, int len, int inside)
+{
+ int i;
+
+ for (i = 0; i + 1 < len; i++)
+ {
+  if (!inside && row[i] == '/' && row[i + 1] == '*')
+  {
+   inside = 1;
+   i++;
+  }
+  else if (inside && row[i] == '*' && row[i + 1] == '/')
+  {
+   inside = 0;
+   i++;
+  }
+ }
+ return inside;
+}
+
+/** Skip blanks of @row from @i; return the new index. */
+static int e_def_blanks(const unsigned char *row, int len, int i)
+{
+ while (i < len && (row[i] == ' ' || row[i] == '\t'))
+  i++;
+ return i;
+}
+
+/**
+ * e_def_include_on - Read an #include line.
+ * @row, @len: the row.
+ * @out, @n: receive the file name, NUL ended.
+ * @mode: receives the e_aopen mode: 7 for "name", 4 for <name>.
+ *
+ * Which files the search reads is about the C preprocessor, whatever the
+ * language of the file that holds the line.
+ * Return: 1 for an #include line whose name fits, else 0.
+ */
+static int e_def_include_on(const unsigned char *row, int len, char *out, size_t n,
+                            int *mode)
+{
+ static const char word[] = "include";
+ int i = e_def_blanks(row, len, 0);
+ int from, end_mark;
+
+ if (i >= len || row[i] != '#')
+  return 0;
+ i = e_def_blanks(row, len, i + 1);
+ if (len - i < (int) sizeof word - 1 || memcmp(row + i, word, sizeof word - 1) != 0)
+  return 0;
+ i = e_def_blanks(row, len, i + (int) sizeof word - 1);
+ if (i >= len || (row[i] != '"' && row[i] != '<'))
+  return 0;
+ if (row[i] == '<')
+ {
+  end_mark = '>';
+  *mode = E_DEF_MODE_SYSTEM;
+ }
+ else
+ {
+  end_mark = '"';
+  *mode = E_DEF_MODE_QUOTED;
+ }
+ for (from = ++i; i < len && row[i] != end_mark; i++)
+  ;
+ if (i >= len || (size_t) (i - from) >= n || i == from)
+  return 0;
+ memcpy(out, row + from, (size_t) (i - from));
+ out[i - from] = '\0';
+ return 1;
+}
+
+/** The next #include of the rows from row @y on, outside a block comment.
+    @inside is the comment state at row @y and is kept for the next call.
+    Return the row of the line, or -1; @y is left on the row after it. */
+static int e_def_next_include(const E_DEF_ROWS *r, int *y, int *inside, char *out,
+                              size_t n, int *mode)
+{
+ const unsigned char *row;
+ int len;
+
+ for (; *y < r->rows; (*y)++)
+ {
+  row = e_def_row((void *) r, *y, &len);
+  if (!*inside && e_def_include_on(row, len, out, n, mode))
+  {
+   *inside = e_def_comment_after(row, len, *inside);
+   return (*y)++;
+  }
+  *inside = e_def_comment_after(row, len, *inside);
+ }
+ return -1;
+}
+
+/** The index of the first symbol from @i on that is the asked @name, or
+    @count when there is none. */
+static size_t e_def_next_hit(const WpeSymbol *syms, size_t count, size_t i, const char *name)
+{
+ while (i < count && !e_def_name_is(&syms[i], name))
+  i++;
+ return i;
+}
+
+/** What one search carries from file to file. */
+typedef struct {
+ const char *name;           /* the asked name */
+ char *file;                 /* receives the path of the file found in */
+ int *num, *xn;              /* receive the row and the column after the name */
+ int nold;                   /* the row of the last hit (Next Definition) */
+ const char *oldfile;        /* and its file */
+ struct dirfile **df;        /* the files already read */
+ int *first;                 /* set once the last hit has been passed */
+} E_DEF_SEARCH;
+
+static int e_find_def_in(E_DEF_SEARCH *sr, char *startfile, int mode,
+                         const WpeSyntaxRule *inherited);
+
+/**
+ * e_def_take_hit - Decide what a definition of the asked name means.
+ * @sr: the search; @path: the file it is in; @sym: the definition.
+ *
+ * A search for the first definition takes the first one it meets.  A search
+ * for the next one passes the one it stopped at (same file, same row), and
+ * takes the one after.
+ * Return: 1 when this is the definition to show (the search is filled), else 0.
+ */
+static int e_def_take_hit(E_DEF_SEARCH *sr, const char *path, const WpeSymbol *sym)
+{
+ if (*sr->first)
+ {
+  e_find_def_found(sr->file, path);
+  *sr->num = sym->line;
+  *sr->xn = sym->col + (int) strlen(sym->name + sym->tail);
+  return 1;
+ }
+ if (sym->line == sr->nold && sr->oldfile && !strcmp(path, sr->oldfile))
+  *sr->first = 1;
+ return 0;
+}
+
+/**
+ * e_def_walk - Go through one file's definitions and includes in file order.
+ * @sr: the search; @path: the file; @r: its rows; @syms/@count: its scan;
+ * @rule: the rule the file was read with (given to its includes).
+ *
+ * A definition above an #include is met before the header's, one below it
+ * after, as when the file is read from the top.
+ * Return: 0 when the definition was found (the search is filled), else 1.
+ */
+static int e_def_walk(E_DEF_SEARCH *sr, const char *path, const E_DEF_ROWS *r,
+                      const WpeSymbol *syms, size_t count, const WpeSyntaxRule *rule)
+{
+ char inc[WPE_PATH_SIZE];
+ int mode, y = 0, inside = 0;
+ int inc_row = e_def_next_include(r, &y, &inside, inc, sizeof inc, &mode);
+ size_t hit = e_def_next_hit(syms, count, 0, sr->name);
+
+ while (inc_row >= 0 || hit < count)
+ {
+  if (inc_row >= 0 && (hit >= count || inc_row < syms[hit].line))
+  {
+   if (e_find_def_in(sr, inc, mode, rule) == 0)
+    return 0;
+   inc_row = e_def_next_include(r, &y, &inside, inc, sizeof inc, &mode);
+  }
+  else
+  {
+   if (e_def_take_hit(sr, path, &syms[hit]))
+    return 0;
+   hit = e_def_next_hit(syms, count, hit + 1, sr->name);
+  }
+ }
+ return 1;
+}
+
+/**
+ * e_def_scan_file - Read one opened source for the asked name.
+ * @sr: the search; @ep: the opened source (closed here); @path: its path;
+ * @inherited: the rule of the file that included it, or NULL.
+ *
+ * What the user gets: Show Definition finds what the palette's @ list shows
+ * for the file, in any language the editor highlights.  A header with no
+ * rule of its own (no extension) is read with the rule of the file that
+ * included it.
+ * Return: 0 when found, else 1.
+ */
+static int e_def_scan_file(E_DEF_SEARCH *sr, E_AFILE *ep, const char *path,
+                           const WpeSyntaxRule *inherited)
+{
+ E_DEF_ROWS rows;
+ const WpeSyntaxRule *rule = e_syntax_rule_for_file(path);
+ WpeSymbol *syms;
+ size_t count;
+ int ret;
+
+ if (!rule)
+  rule = inherited;
+ if (e_def_rows_open(ep, &rows) != 0)
+  return 1;
+ syms = MALLOC(E_DEF_SYMBOLS_MAX * sizeof *syms);
+ count = syms ? wpe_symbols_scan(rule, e_def_row, &rows, rows.rows, syms,
+                                 E_DEF_SYMBOLS_MAX, NULL) : 0;
+ ret = e_def_walk(sr, path, &rows, syms, count, rule);
+ if (syms)
+ {
+  wpe_symbols_free(syms, count);
+  FREE(syms);
+ }
+ e_def_rows_free(&rows);
+ return ret;
 }
 
 /**
@@ -1017,6 +1159,24 @@ static int e_find_def_scan(name, startfile, mode, file, num, xn, nold, oldfile, 
  * asks for a symbol's definition and it lives in a header.
  * Return: 0 found, 1 not found, -1 not opened, -2 already visited.
  */
+static int e_find_def_in(E_DEF_SEARCH *sr, char *startfile, int mode,
+                         const WpeSyntaxRule *inherited)
+{
+   E_AFILE *fp;
+   char *opened_at = NULL;
+   int i, ret;
+   if(*sr->df)
+   {  for(i = 0; i < (*sr->df)->anz; i++)
+      if(!strcmp((*sr->df)->name[i], startfile)) return(-2);
+   }
+   *sr->df = e_c_add_df(startfile, *sr->df);
+   fp = e_aopen(startfile, e_prog.sys_include, mode, &opened_at);
+   if(!fp) return(-1);
+   ret = e_def_scan_file(sr, fp, opened_at ? opened_at : startfile, inherited);
+   FREE(opened_at);
+   return(ret);
+}
+
 int e_find_def(name, startfile, mode, file, num, xn, nold, oldfile, df, first)
      char *name;
      char *startfile;
@@ -1029,20 +1189,17 @@ int e_find_def(name, startfile, mode, file, num, xn, nold, oldfile, df, first)
      struct dirfile **df;
      int *first;
 {
-   E_AFILE *fp;
-   char *opened_at = NULL;
-   int i, ret;
-   if(*df)
-   {  for(i = 0; i < (*df)->anz; i++)
-      if(!strcmp((*df)->name[i], startfile)) return(-2);
-   }
-   *df = e_c_add_df(startfile, *df);
-   fp = e_aopen(startfile, e_prog.sys_include, mode, &opened_at);
-   if(!fp) return(-1);
-   ret = e_find_def_scan(name, opened_at ? opened_at : startfile, mode, file,
-			 num, xn, nold, oldfile, df, first, fp);
-   FREE(opened_at);
-   return(ret);
+   E_DEF_SEARCH sr;
+
+   sr.name = name;
+   sr.file = file;
+   sr.num = num;
+   sr.xn = xn;
+   sr.nold = nold;
+   sr.oldfile = oldfile;
+   sr.df = df;
+   sr.first = first;
+   return(e_find_def_in(&sr, startfile, mode, NULL));
 }
 
 /**

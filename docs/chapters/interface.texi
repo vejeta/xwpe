@@ -207,7 +207,7 @@ Jump to the next error in the message window.
 @item P -- Previous Error
 Jump to the previous error.
 @item S -- Show Definition
-Find the definition of the expression at the cursor (C only).
+Find the definition of a name, in any language the editor highlights.
 @item X -- Show Next Def.
 Find the next definition.
 @item K -- Matching Bracket

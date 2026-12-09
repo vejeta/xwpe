@@ -105,6 +105,13 @@ unsigned wpe_symbols_switches(const WpeSyntaxRule *rule);
  */
 int wpe_symbols_kindless(const WpeSyntaxRule *rule);
 
+/**
+ * e_syntax_rule_for_file - The rule the editor reads a file with, by its
+ * extension (we_progn.c); NULL when it has none.  The highlighter, Show
+ * Definition and the palette's list all ask this one function.
+ */
+const WpeSyntaxRule *e_syntax_rule_for_file(const char *filename);
+
 #ifdef __cplusplus
 }
 #endif

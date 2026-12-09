@@ -489,18 +489,26 @@ accessed from the @samp{Run} menu or via @kbd{Ctrl-O} chords.
 
 @subsection Show Definition (@kbd{Ctrl-O S})
 
-Jump to the definition of a C expression.  xwpe opens the file
-containing the definition and highlights it.  Searchable definitions
-include: @code{struct}, @code{union}, @code{class}, @code{typedef},
-preprocessor @code{#define}, @code{extern} variables, and functions.
+Jump to the definition of a name.  xwpe opens the file containing the
+definition and puts the cursor right after the name.  The definitions it
+finds are the ones the palette lists for @kbd{@@}, in every language the
+editor highlights: functions and methods (@code{get} finds
+@code{K::get}, and so does @code{K::get}), @code{struct}, @code{union},
+@code{enum} and its members, @code{typedef} names, preprocessor
+@code{#define}, global variables, and in a language that has them,
+@code{class} and @code{def}.  A declaration is not a definition: a
+prototype, a forward @code{struct}, an @code{extern} variable, a local
+variable and a name in a comment are not found.
 
 If a project is defined, all project files are scanned.  All
 @code{#include}d files are scanned recursively, following the
-System-Include-Path defined in @samp{Options @result{} Programming}.
+System-Include-Path defined in @samp{Options @result{} Programming}; a
+header with no extension is read with the language of the file that
+includes it.  A file larger than 64 MB is read only up to that size.
 
 If the name has multiple definitions (e.g.@: both a @code{struct} and
-an @code{extern} variable), use @kbd{Ctrl-O N} (Show Next Definition)
-to cycle through them.
+a function), use @kbd{Ctrl-O N} (Show Next Definition) to cycle through
+them.
 
 @subsection Matching Bracket (@kbd{Ctrl-O K})
 
