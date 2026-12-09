@@ -12,8 +12,6 @@ Run: tests/.venv/bin/python -m pytest -v tests/test_file_manager_layout.py
 """
 import os
 import pty
-import select
-import time
 
 import pyte
 import pytest
@@ -26,6 +24,9 @@ from test_utf8_border import SafeScreen
 # build tree.  The File Manager is the same in either mode.
 WE = os.environ.get("WPE_BIN") or os.path.join(os.path.dirname(__file__), "..", "we")
 FM_TITLE = "File-Manager"
+# Seconds the File-Manager gets to paint, then to stay quiet, before it is read.
+FM_PAINT_S = 2.0
+FM_QUIET_S = 0.4
 
 
 def _open_fm(cols, rows):
@@ -37,21 +38,14 @@ def _open_fm(cols, rows):
     # The owner sizes the pty before the start and gives the editor a folder
     # of its own as HOME and working directory.
     owned = gui_owner.Terminal.start(owner, WE, [], owner.tool_home(),
-                                     owner.tool_home(), mfd, sfd, (cols, rows))
+                                     owner.tool_home(), mfd, sfd, (cols, rows),
+                                     on_output=lambda data: stream.feed(
+                                         data.decode("utf-8", "replace")),
+                                     read_in_waits=True)
     os.close(sfd)
     try:
-        time.sleep(2.0)
-        while True:
-            r, _, _ = select.select([mfd], [], [], 0.4)
-            if not r:
-                break
-            try:
-                data = os.read(mfd, 65536)
-            except OSError:
-                break
-            if not data:
-                break
-            stream.feed(data.decode("utf-8", "replace"))
+        gui_owner.read_for(FM_PAINT_S, "the File-Manager's first paint")
+        gui_owner.read_for(FM_QUIET_S, "the File-Manager at rest")
         return list(screen.display)
     finally:
         owned.end_for_row()

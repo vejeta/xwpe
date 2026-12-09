@@ -11,21 +11,23 @@ keyboard, so the keyboard can end while the screen stays alive.
 """
 import os
 import pty
-import time
 
 import gui_owner
 import procinfo
-from wpe_driver import WPE_BIN, WAIT_SCALE, XWPE_LIB_DIR
+from wpe_driver import WPE_BIN, XWPE_LIB_DIR
 
-# The editor must be gone this long after its input ended.
-EXIT_DEADLINE_S = 10 * WAIT_SCALE
+# The editor must be gone this long after its input ended (the owner stretches
+# every wait by the wait scale).
+EXIT_DEADLINE_S = 10
 # Seconds of CPU the editor may use while it waits for input that never
 # comes.  A healthy idle editor uses a few hundredths; the spin used one
 # per second.
 IDLE_CPU_BUDGET_S = 0.5
 IDLE_WATCH_S = 2.0
 # How long typed keys get to reach the buffer before the input is closed.
-TYPING_SETTLE_S = 2.0 * WAIT_SCALE
+TYPING_SETTLE_S = 2.0
+# The first paint of the editor.
+FIRST_PAINT_S = 1.5
 TYPED = "hello eof"
 
 
@@ -38,32 +40,25 @@ def start_wpe(workdir, keyboard):
     master, slave = pty.openpty()
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, ["t.c"], workdir, workdir, master, slave,
-        stdin_fd=keyboard, extra_env={"XWPE_LIB": XWPE_LIB_DIR})
+        stdin_fd=keyboard, extra_env={"XWPE_LIB": XWPE_LIB_DIR},
+        on_output=lambda data: None, read_in_waits=True)
     os.close(slave)
     return owned, master
 
 
-def drain_screen(master, seconds):
-    """Read and discard the screen output so the editor never blocks on it."""
-    deadline = time.time() + seconds
-    while time.time() < deadline:
-        try:
-            os.set_blocking(master, False)
-            os.read(master, 65536)
-        except (BlockingIOError, OSError):
-            pass
-        time.sleep(0.05)
+def drain_screen(seconds):
+    """Let @seconds go by, the screen output read and discarded so the editor
+    never blocks on it."""
+    gui_owner.read_for(seconds, "the editor's screen")
 
 
-def wait_for_exit(owned, master, seconds):
+def exit_code_within(owned, seconds):
     """The exit code, or None when the process is still running."""
-    deadline = time.time() + seconds
-    while time.time() < deadline:
-        code = owned.proc.poll()
-        if code is not None:
-            return code
-        drain_screen(master, 0.1)
-    return None
+    ended = gui_owner.holds_within(lambda: owned.proc.poll() is not None,
+                                   "the editor to exit", seconds)
+    if not ended:
+        return None
+    return owned.proc.poll()
 
 
 def stop(owned, master):
@@ -81,7 +76,7 @@ def test_wpe_exits_when_its_stdin_is_at_end_of_file(tmp_path):
     finally:
         os.close(keyboard)
     try:
-        code = wait_for_exit(owned, master, EXIT_DEADLINE_S)
+        code = exit_code_within(owned, EXIT_DEADLINE_S)
         assert code is not None, "wpe still running %ds after its input ended" % EXIT_DEADLINE_S
         assert code != 0
     finally:
@@ -94,12 +89,12 @@ def test_typed_work_is_kept_when_the_input_ends_after_it(tmp_path):
     owned, master = start_wpe(str(tmp_path), read_end)
     os.close(read_end)
     try:
-        drain_screen(master, 1.5 * WAIT_SCALE)
+        drain_screen(FIRST_PAINT_S)
         os.write(write_end, TYPED.encode())
-        drain_screen(master, TYPING_SETTLE_S)
+        drain_screen(TYPING_SETTLE_S)
         os.close(write_end)
         write_end = None
-        code = wait_for_exit(owned, master, EXIT_DEADLINE_S)
+        code = exit_code_within(owned, EXIT_DEADLINE_S)
         assert code is not None, "wpe still running after its input ended"
         saved = tmp_path / "t.c.ESV"
         assert saved.exists(), sorted(p.name for p in tmp_path.iterdir())
@@ -120,10 +115,10 @@ def test_an_idle_wpe_with_a_live_keyboard_uses_no_cpu(tmp_path):
     proc = owned.proc
     os.close(read_end)
     try:
-        drain_screen(master, 1.5 * WAIT_SCALE)
+        drain_screen(FIRST_PAINT_S)
         assert proc.poll() is None
         before = procinfo.cpu_seconds(proc.pid)
-        drain_screen(master, IDLE_WATCH_S)
+        drain_screen(IDLE_WATCH_S)
         assert proc.poll() is None, "wpe left although its keyboard is open"
         used = procinfo.cpu_seconds(proc.pid) - before
         assert used < IDLE_CPU_BUDGET_S, "idle editor used %.2fs of CPU in %.1fs" % (used, IDLE_WATCH_S)

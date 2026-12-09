@@ -73,24 +73,20 @@ class _Wpe:
         extra_env = {} if not eager else {"XWPE_LSP_NO_EAGER": None}
         self.owned = gui_owner.Terminal.start(
             gui_owner.current(), WPE_BIN, [n for n, _ in files], workdir,
-            workdir, self.master_fd, slave, (COLS, ROWS), extra_env=extra_env)
+            workdir, self.master_fd, slave, (COLS, ROWS), extra_env=extra_env,
+            on_output=self._take_output, read_in_waits=True)
         self.proc = self.owned.proc
         os.close(slave)
         self.drain(1.6)
 
+    def _take_output(self, data):
+        """Paint what the editor wrote on the screen, and answer its server
+        start box when that is now up."""
+        self.stream.feed(data.decode("utf-8", "replace"))
+        self._answer_server_box()
+
     def drain(self, timeout):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            r, _, _ = select.select([self.master_fd], [], [], 0.1)
-            if r:
-                try:
-                    data = os.read(self.master_fd, 65536)
-                except OSError:
-                    break
-                if not data:
-                    break
-                self.stream.feed(data.decode("utf-8", "replace"))
-                self._answer_server_box()
+        gui_owner.read_for(timeout, "the editor's answer")
 
     def _answer_server_box(self):
         """Run it, once, while the language server's start box is up."""

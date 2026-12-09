@@ -11,8 +11,6 @@ Requires: gcc installed (for compile tests).
 
 import os
 import pty
-import select
-import time
 import shutil
 import tempfile
 
@@ -40,11 +38,9 @@ KEY_RETURN = '\r'          # Enter
 KEY_ESC_RAW = '\033'       # Raw ESC
 
 
-# See tests/wpe_driver.py: a loaded CI runner is slow, so XWPE_TEST_WAIT_SCALE
-# stretches every wait/timeout (default 1.0; the Debian autopkgtest sets 3).
-# All waits here funnel through the inner drain(), so scaling its deadline
-# covers the startup wait, the ('wait', N) steps and the per-key delay.
-WAIT_SCALE = gui_owner.wait_scale()
+# Every wait here funnels through the inner drain(), which waits through
+# gui_owner.read_for, so the wait scale (XWPE_TEST_WAIT_SCALE) stretches the
+# startup wait, the ('wait', N) steps and the per-key delay.
 
 
 def run_wpe_in_dir(workdir, filename, cols=80, rows=30, wait=1.5, keys=None,
@@ -58,19 +54,13 @@ def run_wpe_in_dir(workdir, filename, cols=80, rows=30, wait=1.5, keys=None,
     # HOME is the row's folder, so xwpe never reads the user's config.
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, [filename], workdir, workdir,
-        master_fd, slave_fd, (cols, rows))
+        master_fd, slave_fd, (cols, rows),
+        on_output=lambda data: stream.feed(data.decode('utf-8', 'replace')),
+        read_in_waits=True)
     os.close(slave_fd)
 
     def drain(timeout):
-        deadline = time.time() + timeout * WAIT_SCALE
-        while time.time() < deadline:
-            r, _, _ = select.select([master_fd], [], [], 0.1)
-            if r:
-                try:
-                    data = os.read(master_fd, 65536)
-                    stream.feed(data.decode('utf-8', errors='replace'))
-                except OSError:
-                    break
+        gui_owner.read_for(timeout, "the editor's answer")
 
     # Wait for initial display
     drain(wait)

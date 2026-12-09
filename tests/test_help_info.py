@@ -52,22 +52,14 @@ def _open_info(workdir, with_infopath=True):
         extra_env = {'XWPE_LIB': None}
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, ['t.c'], workdir, workdir,
-        master_fd, slave_fd, (80, 30), extra_env=extra_env)
+        master_fd, slave_fd, (80, 30), extra_env=extra_env,
+        on_output=lambda data: stream.feed(data.decode('utf-8', 'replace')),
+        read_in_waits=True)
     proc = owned.proc
     os.close(slave_fd)
 
     def drain(timeout):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            r, _, _ = select.select([master_fd], [], [], 0.1)
-            if r:
-                try:
-                    data = os.read(master_fd, 65536)
-                except OSError:
-                    break
-                if not data:
-                    break
-                stream.feed(data.decode('utf-8', 'replace'))
+        gui_owner.read_for(timeout, "the editor's answer")
 
     try:
         drain(1.3)
