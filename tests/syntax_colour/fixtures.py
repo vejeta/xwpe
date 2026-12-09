@@ -38,6 +38,7 @@ private:
  int v;
 };
 void Box::put(int a) { v = a; }
+int safe(int a) noexcept requires(true);
 }
 struct stat st;
 int main(int argc, char **argv)

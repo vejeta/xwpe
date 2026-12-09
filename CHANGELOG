@@ -37,7 +37,8 @@ Bugs fixed in 1.6.x:
   the search passes through is never opened as a window (so no language
   server is started for it and a chain of more than 35 includes is read to
   its end); only the file the definition is in is opened.  A C++ function with
-  `noexcept(true)` or `requires(...)` on a row of its own is still listed.
+  `noexcept(true)` or `requires(...)` on a row of its own is still listed,
+  and `noexcept` and `requires` are now coloured as keywords in C++.
   A file with more than 200000
   definitions says that its list stopped instead of "not found".  Of the
   branches of an `#if`/`#elif`/`#else` group only the first is read, so a

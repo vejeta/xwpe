@@ -1101,7 +1101,8 @@ static const WpeSyntaxRule *e_def_rule(const WpeSyntaxRule *own, const char *pat
 
 /** Remember that @path has more definitions than the search lists. */
 static void e_def_note_cut(const char *path)
-{ if (e_def_cut_seen)
+{
+ if (e_def_cut_seen)
   return;
  e_def_cut_seen = 1;
  if (wpe_path_copy(e_def_cut_file, sizeof e_def_cut_file, path) != 0)

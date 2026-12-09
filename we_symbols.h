@@ -68,6 +68,19 @@ size_t wpe_symbols_scan(const WpeSyntaxRule *rule, WpeSymRow row, void *ud,
                         int rows, WpeSymbol *out, size_t max, int *cut);
 
 /**
+ * wpe_symbols_scan_grow - The same scan, into an array that grows as it fills.
+ * @out: receives a malloc'd array (NULL when nothing was found or there is no
+ *       memory) of up to @max symbols; the caller frees it.
+ *
+ * What the user gets: a big file costs memory for the names found, not for
+ * the most the list could hold.  When memory runs out half way, the names
+ * found so far are kept and @cut is set.  Other arguments and Return as
+ * wpe_symbols_scan.
+ */
+size_t wpe_symbols_scan_grow(const WpeSyntaxRule *rule, WpeSymRow row, void *ud,
+                             int rows, WpeSymbol **out, size_t max, int *cut);
+
+/**
  * wpe_symbols_merge - Join the scan's list with a language server's.
  * @mine:   the scan's @n symbols; room for @max; the result is written here.
  * @theirs: the server's @m symbols (copied, not taken).

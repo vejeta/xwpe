@@ -60,10 +60,8 @@ size_t wpe_symbols_scan_buffer(const BUFFER *b, const WpeSyntaxRule *rule,
 
  *out = NULL;
  *cut = 0;
- list = malloc(max * sizeof *list);
- if (list == NULL)
-  return(0);
- n = wpe_symbols_scan(rule, wpe_symbols_row, &rows, b->mxlines, list, max, cut);
+ n = wpe_symbols_scan_grow(rule, wpe_symbols_row, &rows, b->mxlines, &list, max,
+                           cut);
  wpe_symbols_rows_free(&rows);
  fit = realloc(list, (n > 0 ? n : 1) * sizeof *list);
  *out = (fit != NULL) ? fit : list;

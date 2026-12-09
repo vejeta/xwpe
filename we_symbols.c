@@ -204,11 +204,14 @@ int wpe_symbols_kindless(const WpeSyntaxRule *rule)
 /* Growing arrays                                                         */
 /* ---------------------------------------------------------------------- */
 
+/** Elements an array holds the first time it grows. */
+#define SYM_INITIAL_CAP 64
+
 /** Make room for @need elements of @size bytes in the array at @p, which
     holds @cap now.  Return 0, or -1 when there is no memory. */
 static int sym_reserve(void **p, size_t *cap, size_t size, size_t need)
 {
- size_t newcap = *cap ? *cap : 64;
+ size_t newcap = *cap ? *cap : SYM_INITIAL_CAP;
  void *q;
 
  if (need <= *cap)
@@ -1223,30 +1226,14 @@ static int sym_row_is_header(const SymScan *sc, size_t k)
  return 0;
 }
 
-static size_t sym_name_first(const SymScan *sc, size_t w);
-
-/** Does the try whose name is token @name stand where an annotation or an
-    attribute stands: its name starts its row or follows "@" or "[".  When type
-    words come before the name on its row, it is a function's own name, and
-    what follows the group is its trailer (`noexcept(true)`, `requires(...)`),
-    never a new definition. */
-static int sym_try_is_marker(const SymScan *sc, size_t name)
-{
- size_t first = sym_name_first(sc, name);
-
- return sym_starts_row(sc, first) || sym_is_op_in(sc, first - 1, "@[");
-}
-
 /** Does the try for a body end at token @k because a later row starts a header
     of its own (what came before it was an annotation or an attribute, not a
-    function).  @close is the parameter group's ")" and @name the try's name; a
-    row that continues the try (a K&R declaration, `throws X`, `noexcept(true)`,
-    an initialiser) does not end it. */
-static int sym_row_restarts(const SymScan *sc, size_t name, size_t close, size_t k,
-                            int init)
+    function).  @close is the parameter group's ")"; a row that continues the
+    try (a K&R declaration, `throws X`, an initialiser) does not end it. */
+static int sym_row_restarts(const SymScan *sc, size_t close, size_t k, int init)
 {
  return !init && sym_starts_row(sc, k) && sc->tok[k].row > sc->tok[close].row &&
-        sym_try_is_marker(sc, name) && sym_row_is_header(sc, k);
+        sym_row_is_header(sc, k);
 }
 
 /**
@@ -1259,11 +1246,9 @@ static int sym_row_restarts(const SymScan *sc, size_t name, size_t close, size_t
  * group is a prototype, `= 0` or `= delete`, and ends the try, as does a
  * "," outside an initialiser list and outside a list of names a reserved
  * word opened (`throws A, B {`, `char *a, *b;`).  An old-style parameter list
- * is read by sym_knr_body.  A later row that starts a header of its own, when
- * the try was an annotation or an attribute (its name starts its row or
- * follows "@" or "["), ends the try, so the definition under
- * `@Table(name = "x")` or `__attribute__((noreturn))` is still listed; a row
- * after a function's own group (`noexcept(true)`) does not.
+ * is read by sym_knr_body.  A later row that starts a header of its own (an
+ * annotation or an attribute came before it) ends the try, so the definition
+ * under `@Table(name = "x")` or `__attribute__((noreturn))` is still listed.
  * Return: the index of the body's "{", or -1.
  */
 static long sym_find_body(const SymScan *sc, size_t lparen, size_t close)
@@ -1275,7 +1260,7 @@ static long sym_find_body(const SymScan *sc, size_t lparen, size_t close)
 
  while (k < sc->nt)
  {
-  if (sym_row_restarts(sc, lparen - 1, close, k, init))
+  if (sym_row_restarts(sc, close, k, init))
    return -1;
   if (sym_is_op(sc, k, '{') && init && sym_brace_may_init(sc, k - 1))
    e = sym_brace_end(sc, k);
@@ -2069,9 +2054,12 @@ static int sym_is_repeat(const WpeSymbol *kept, size_t nkept, const WpeSymbol *s
  return 0;
 }
 
-/** Sort the found names, drop repeats, keep the first @max in @out.  Every
-    name not handed to @out is freed.  Return how many are in @out. */
-static size_t sym_finish(SymScan *sc, WpeSymbol *out, size_t max, int *cut)
+/** Sort the found names, drop repeats, keep the first @max in the array at
+    @outp, which holds @cap now and grows as names are kept (a failed growth
+    keeps what is there and counts as a cut).  Every name not handed to the
+    array is freed.  Return how many are in it. */
+static size_t sym_finish(SymScan *sc, WpeSymbol **outp, size_t *cap, size_t max,
+                         int *cut)
 {
  WpeSymbol **order = NULL;
  size_t i;
@@ -2090,15 +2078,15 @@ static size_t sym_finish(SymScan *sc, WpeSymbol *out, size_t max, int *cut)
  {
   WpeSymbol *s = order[i];
 
-  if (sym_is_repeat(out, n, s))
+  if (sym_is_repeat(*outp, n, s))
    free(s->name);
-  else if (n >= max)
+  else if (n >= max || sym_reserve((void **) outp, cap, sizeof **outp, n + 1))
   {
    free(s->name);
    over = 1;
   }
   else
-   out[n++] = *s;
+   (*outp)[n++] = *s;
   s->name = NULL;
  }
  if (!order)
@@ -2306,8 +2294,10 @@ static int sym_lex_text(SymScan *sc, WpeSymRow row, void *ud, int rows)
  return sc->failed ? -1 : 0;
 }
 
-size_t wpe_symbols_scan(const WpeSyntaxRule *rule, WpeSymRow row, void *ud,
-                        int rows, WpeSymbol *out, size_t max, int *cut)
+/** Scan the text and hand the names to the array at @outp (see sym_finish). */
+static size_t sym_scan_into(const WpeSyntaxRule *rule, WpeSymRow row, void *ud,
+                            int rows, WpeSymbol **outp, size_t *cap, size_t max,
+                            int *cut)
 {
  SymScan sc;
  size_t n;
@@ -2321,10 +2311,27 @@ size_t wpe_symbols_scan(const WpeSyntaxRule *rule, WpeSymRow row, void *ud,
  sc.sw = wpe_symbols_switches(rule);
  sym_lex_text(&sc, row, ud, rows);
  sym_walk(&sc);
- n = sym_finish(&sc, out, max, cut);
+ n = sym_finish(&sc, outp, cap, max, cut);
  free(sc.found.item);
  free(sc.cond);
  free(sc.tok);
  free(sc.arena);
  return n;
+}
+
+size_t wpe_symbols_scan(const WpeSyntaxRule *rule, WpeSymRow row, void *ud,
+                        int rows, WpeSymbol *out, size_t max, int *cut)
+{
+ size_t cap = max;
+
+ return sym_scan_into(rule, row, ud, rows, &out, &cap, max, cut);
+}
+
+size_t wpe_symbols_scan_grow(const WpeSyntaxRule *rule, WpeSymRow row, void *ud,
+                             int rows, WpeSymbol **out, size_t max, int *cut)
+{
+ size_t cap = 0;
+
+ *out = NULL;
+ return sym_scan_into(rule, row, ud, rows, out, &cap, max, cut);
 }

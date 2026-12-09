@@ -657,6 +657,19 @@ static void row_u19_rows_before_a_definition(void)
               "void f()\n  noexcept(true)\n{\n}\n", "f");
  expect_names("U19 a requires trailer on its own row still lists the function", ".cpp",
               "void h(int a)\n  requires(true)\n{\n}\n", "h");
+ expect_names("U19 an attribute after the type words, name on the next row", ".c",
+              "static void __attribute__((noreturn))\ndie(void)\n{\n}\n", "die");
+ expect_names("U19 an attribute before the type, name on the next row", ".c",
+              "static __attribute__((unused))\nint g(void)\n{\n}\n", "g");
+ expect_names("U19 an annotation after the modifier of a method", ".java",
+              "class C {\n public @Deprecated(since = \"9\")\n void m() { }\n}\n",
+              "C m");
+ expect_names("U19 a macro call among the type words, name on the next row", ".c",
+              "int EXPORT(x)\nmain2(void)\n{\n}\n", "main2");
+ expect_names("U19 a noexcept trailer after a type-first name", ".cpp",
+              "void\nf()\n  noexcept(true)\n{\n}\n", "f");
+ expect_names("U19 a requires trailer after a template head", ".cpp",
+              "template <class T>\nvoid\nq(T a)\n  requires(true)\n{\n}\n", "q");
 }
 
 /* U20: a star before a name in a declaration list. */
@@ -724,6 +737,33 @@ static void row_u5_cap(void)
             WPE_SYMBOLS_MAX, 1, "f1999");
  expect_cap("U5 exactly the cap is not cut", WPE_SYMBOLS_MAX,
             WPE_SYMBOLS_MAX, 0, "f1999");
+}
+
+/** Scan @rows definitions into an array that grows, with room for @max; check
+    how many are kept, whether the list says it was cut and the last name. */
+static void expect_grow_cap(const char *what, int rows, size_t max,
+                            size_t want_n, int want_cut, const char *want_last)
+{
+ WpeSymbol *out = NULL;
+ int cut = -1;
+ size_t n = wpe_symbols_scan_grow(rule_for(".c"), definition_row, NULL, rows,
+                                  &out, max, &cut);
+
+ expect_int(what, (long) n, (long) want_n);
+ expect_int(what, cut, want_cut);
+ if (n)
+  expect(what, out[n - 1].name, want_last);
+ wpe_symbols_free(out, n);
+ free(out);
+}
+
+/* U5b: the growing list keeps the name at index max - 1 and cuts the one at
+   index max, across the sizes it doubles through. */
+static void row_u5b_grow_cap(void)
+{
+ expect_grow_cap("U5b the name at max - 1 is kept", 6, 6, 6, 0, "f5");
+ expect_grow_cap("U5b the name at max is cut", 7, 6, 6, 1, "f5");
+ expect_grow_cap("U5b a cap past the first growth", 201, 200, 200, 1, "f199");
 }
 
 /** A symbol for the merge rows, its name in new memory. */
@@ -902,6 +942,7 @@ static void run_rows(void)
  row_u4d_old_style();
  row_u4e_short_form();
  row_u5_cap();
+ row_u5b_grow_cap();
  row_u6_merge();
  row_u7_case();
  row_u8_follower();
