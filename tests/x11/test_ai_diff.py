@@ -7,18 +7,9 @@ under the headless X server, runs an AI edit whose mock reply rewrites the file,
 and asserts the overlay both painted and added red AND green regions the editor
 did not have before.  Self-skips if the X11 harness or --enable-ai is missing.
 """
-import subprocess
 import pytest
-from conftest import changed_pixels, XWPE_BIN
-
-
-def _has_ai():
-    try:
-        out = subprocess.run(["strings", XWPE_BIN],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"Alt-G AI" in out
-    except Exception:
-        return False
+from build_config import requires_gui
+from conftest import changed_pixels
 
 
 # A rewrite of the fixture's nine-line t.c that changes two of its lines, so
@@ -58,7 +49,7 @@ def _red_green(img):
     return red, green
 
 
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
 def test_ai_diff_overlay_colours_under_x11(xwpe):
     before = xwpe.screenshot()

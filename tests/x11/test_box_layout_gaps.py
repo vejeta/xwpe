@@ -14,6 +14,7 @@ import os
 import re
 
 import pytest
+from build_config import requires_gui
 from host_tools import needs
 
 from conftest import _sleep
@@ -48,6 +49,7 @@ REVIEW_ENV = {"XWPE_UI_TRACE": TRACE_NAME, "XWPE_AI_ENABLE": "1",
 
 
 # @scenario SC-box-04
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [REVIEW_ENV], indirect=True)
 def test_the_review_box_is_placed_again_after_a_resize(xwpe):
     """The assistant's review box is a box of the owner: the window made

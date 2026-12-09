@@ -7,19 +7,10 @@ then sweeps the window through a deep shrink/grow -- including sizes where the
 bottom bar no longer fits -- and asserts xwpe survives with the pane present.
 """
 import time
-import subprocess
 import pytest
-from conftest import XWPE_BIN, display_name
+from build_config import requires_gui
+from conftest import display_name
 from display_state import door_on
-
-
-def _has_ai():
-    try:
-        out = subprocess.run(["strings", XWPE_BIN],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"Alt-G AI" in out
-    except Exception:
-        return False
 
 
 AI_ENV = {
@@ -29,7 +20,7 @@ AI_ENV = {
 }
 
 
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
 def test_ai_pane_survives_resize_x11(xwpe):
     xwpe.key("alt+g")                 # open the AI chat pane

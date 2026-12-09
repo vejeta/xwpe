@@ -19,7 +19,6 @@ x/y the layout gives its radio.  The Wayland suite runs this same module under
 its native-Wayland fixture (tests/wayland/test_ai_options.py).
 """
 import os
-import subprocess
 import time
 
 import pytest
@@ -27,7 +26,9 @@ import pytest
 pytest.importorskip("PIL")  # python3-pil; skip cleanly if absent
 from PIL import ImageChops
 
-from conftest import changed_pixels, XWPE_BIN
+import build_config
+from build_config import requires_gui
+from conftest import changed_pixels
 
 # Per-test environment: an AI build with the assistant switched on and the
 # in-process mock backend (no network).  XDG_CONFIG_HOME is blanked so the
@@ -69,21 +70,19 @@ MIN_BAND_PIXELS = 100
 CELL_SIZE_TOLERANCE = 0.25
 
 
-def _binary_has(text):
-    """True if the xwpe binary under test carries `text` (a dialog label)."""
+def _agent_radio_built():
+    """True when the xwpe under test has the Agent engine radio in the AI
+    dialog, which the dialog's height depends on (the build says so)."""
     try:
-        out = subprocess.run(["strings", XWPE_BIN],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return text.encode() in out
-    except Exception:
+        return build_config.built("enable-ai-agent-host", build_config.gui_binary())
+    except build_config.BuildUnknown:
         return False
 
 
-HAS_AI = _binary_has("Alt-G AI")
-HAS_AGENT_RADIO = _binary_has(AGENT_ROW_MARKER)
+HAS_AGENT_RADIO = _agent_radio_built()
 DIALOG_ROWS = DIALOG_ROWS_WITH_AGENT if HAS_AGENT_RADIO else DIALOG_ROWS_PLAIN
 
-needs_ai_build = pytest.mark.skipif(not HAS_AI, reason="xwpe built without --enable-ai")
+needs_ai_build = requires_gui("enable-ai")
 ai_session = pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
 
 
@@ -269,9 +268,7 @@ def test_policy_label_click_applies_on_ok(xwpe):
 
 # @scenario SC-ai-options-45x
 @needs_ai_build
-@pytest.mark.skipif(not HAS_AGENT_RADIO,
-                    reason="xwpe built without --enable-ai-agent-host: the dialog "
-                           "has no Agent engine radio")
+@requires_gui("enable-ai-agent-host")
 @ai_session
 def test_agent_engine_label_click_applies_on_ok(xwpe):
     """Click the end of the "Claude Code" label of the Agent engine radio, Ok:

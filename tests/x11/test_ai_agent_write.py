@@ -10,24 +10,15 @@ under the native Wayland backend through tests/wayland/test_ai_agent_write.py.
 Self-skips if the X11 harness or --enable-ai is missing.
 """
 import os
-import subprocess
 import pytest
-from conftest import changed_pixels, wait_for, XWPE_BIN
+from build_config import requires_gui
+from conftest import changed_pixels, wait_for
 
 TRACE_WAIT_S = 20.0
 BOX_MIN_PIXELS = 1500
 SECRET = "the user's other name for this file\n"
 REPLACEMENT = "int main(void){return 3;}\n"
 TRACE_NAME = "ai.trace"       # relative: the editor runs in the row's folder
-
-
-def _has_ai():
-    try:
-        out = subprocess.run(["strings", XWPE_BIN],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"Alt-G AI" in out
-    except Exception:
-        return False
 
 
 def _agent_env(reply):
@@ -77,7 +68,7 @@ def _read(path):
 
 
 # @scenario SC-write-owner-H2b-04
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [LINKED_ENV], indirect=True)
 def test_write_to_a_hard_linked_file_asks_under_x11(xwpe):
     folder = _folder(xwpe)
@@ -102,7 +93,7 @@ def test_write_to_a_hard_linked_file_asks_under_x11(xwpe):
 
 
 # @scenario SC-write-owner-H2b-09
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [REPLACED_ENV], indirect=True)
 def test_write_after_the_file_was_replaced_asks_under_x11(xwpe):
     folder = _folder(xwpe)
