@@ -18,8 +18,10 @@ import pytest
 import gui_owner
 from host_tools import needs
 from test_ai_changeset import _ai_build
-from test_ai_contain_d185_commit import RUN_EDIT, _press_c, _session
-from test_ai_contain_git_escapes import _repo
+from test_ai_changeset import ORIG, _trace_text
+from test_ai_contain_d185_commit import RUN_EDIT, _env, _press_c, _session
+from test_ai_contain_git_escapes import _git, _repo
+from wpe_driver import ALT, WpeSession, wait_trace, wait_until
 from git_questions import refused, unanswered
 
 pytestmark = [
@@ -268,6 +270,146 @@ def test_a_value_line_ends_three_when_git_fails_and_never_hides_it_behind_echo(t
         status, out = _run_line_full(name, tmp_path, *args, git_dir=_failing_git(folder, verb))
         assert status == LINE_NEITHER, (name, verb, status, out)
         assert out == "", (name, verb, "a value was printed after git failed:", out)
+
+
+# ---- the review's read path: a git that gave no answer is said as not read, never as the user's settings ----
+
+ROW_BLAMING_FILTER = "no difference after your filter"
+ROW_BLAMING_SETTINGS = "diff settings show no difference"
+SANDBOX_NOTE_WORDS = "the sandbox that holds git could not be started"
+LIST_NOTE_WORDS = "git could not list"
+
+
+def _review_of_edit(tmp_path, name, more, command=RUN_EDIT, prepare=None, steps=None):
+    """Run @command in a new repository (after @prepare(ws)) with @more armed; (the Messages text, the trace)."""
+    home = tmp_path / name
+    home.mkdir()
+    ws = home / "ws"
+    _repo(ws)
+    if prepare:
+        prepare(ws, home)
+    return _session(home, ws, command, steps or (lambda s, trace: None), more=more)
+
+
+def _row_of(shown, name):
+    """The squeezed Messages lines that name @name."""
+    return [_squeezed(l) for l in shown.splitlines() if name in l]
+
+
+# @scenario SC-ai-agent-99
+def test_a_diff_that_got_no_answer_is_a_changed_row_and_not_the_users_diff_settings(tmp_path):
+    """git-unanswered:diff on a changed file: its row is "[AI] changed", never a row that blames the settings.
+
+    Red on the tree before this pass: the diff that never ran reads as an empty diff and the row says the
+    user's diff settings show no difference.
+    """
+    shown, trace = _review_of_edit(tmp_path, "diff", unanswered("diff"))
+    rows = _row_of(shown, "t.c")
+    assert any("[AI] changed" in r for r in rows), shown
+    assert not any(ROW_BLAMING_SETTINGS in r or ROW_BLAMING_FILTER in r for r in rows), rows
+    assert _lines_naming(trace, "diff"), trace[-800:]
+
+
+# @scenario SC-ai-agent-99
+def test_a_refused_diff_is_asked_once_and_every_file_still_has_its_row(tmp_path):
+    """git-refused:diff on two changed files: one start of the question, and a row for each file.
+
+    Red before this pass: the rows blame the diff settings and the question is asked again for the second file.
+    """
+    cmd = "printf 'int x;\\n' > t.c && printf 'int u2;\\n' > u.c && git add -N u.c && echo ok"
+    shown, trace = _review_of_edit(tmp_path, "two", refused("diff"), command=cmd)
+    assert any("[AI] changed" in r for r in _row_of(shown, "t.c")), shown
+    assert not any(ROW_BLAMING_SETTINGS in r for r in _row_of(shown, "t.c")), shown
+    builds = trace.count("changeset git not read")      # the review reads its rows more than once
+    assert builds >= 1, trace[-800:]
+    assert len(_lines_naming(trace, "diff")) == builds, (builds, _lines_naming(trace, "diff"))
+
+
+# @scenario SC-ai-agent-99
+def test_a_list_the_sandbox_refused_names_the_sandbox_in_the_review(tmp_path):
+    """git-refused:edit-list: the review's note says the sandbox could not be started, not that git failed.
+
+    Red before this pass: the note is the one for a git that failed to list.
+    """
+    home = tmp_path / "list"
+    home.mkdir()
+    ws = home / "ws"
+    _repo(ws)
+    env, trace_file = _env(home, RUN_EDIT, refused("edit-list"))
+    with WpeSession(str(ws), ORIG, filename="t.c", env_extra=env, cols=160, rows=40) as s:
+        s.key(ALT.AI)
+        s.key("g")
+        s.key("run it")
+        s.key("\r", delay=1.0)
+        wait_trace(s, trace_file, "changeset empty", 60)
+        wait_until(s, lambda: SANDBOX_NOTE_WORDS in _squeezed("\n".join(s.display(drain=0))), 15,
+                   what="the note of the refused list")
+        text = _squeezed("\n".join(r.rstrip() for r in s.display(drain=0)))
+        s.key("a", delay=0.8)
+    trace = _trace_text(trace_file)
+    assert SANDBOX_NOTE_WORDS in text, text[-800:]
+    assert LIST_NOTE_WORDS not in text, text[-800:]
+    assert any("reply=refused" in l for l in _lines_naming(trace, "edit-list")), trace[-800:]
+
+
+def _driver_that_prints_nothing(ws, home):
+    """A text conversion for *.dat that prints the same text for every content, so the diff is empty."""
+    (ws / "tc").write_text("echo same\n")
+    (ws / ".gitattributes").write_text("*.dat diff=hx\n")
+    (ws / "a.dat").write_text("one\n")
+    _git(ws, "config", "diff.hx.textconv", "sh ./tc")
+    _git(ws, "add", ".")
+    _git(ws, "commit", "-q", "-m", "tc")
+
+
+# @scenario SC-ai-agent-99
+def test_an_empty_diff_whose_filter_question_got_no_answer_is_a_changed_row(tmp_path):
+    """git-unanswered:filter, a file whose diff driver prints nothing: the row is "[AI] changed".
+
+    Red before this pass: the unanswered question reads as "a filter is named" and the row says the user's
+    filter shows no difference.
+    """
+    shown, _trace = _review_of_edit(tmp_path, "filter", unanswered("filter"),
+                                    command="printf 'two\\n' > a.dat && echo ok", prepare=_driver_that_prints_nothing)
+    rows = _row_of(shown, "a.dat")
+    assert any("[AI] changed" in r for r in rows), shown
+    assert not any(ROW_BLAMING_SETTINGS in r or ROW_BLAMING_FILTER in r for r in rows), rows
+
+
+def _runhash_now(trace):
+    """The trace line the review's guard writes about the run's effect on git."""
+    lines = [l for l in trace.splitlines() if "runhash now steered=" in l]
+    assert lines, trace[-800:]
+    return lines[-1]
+
+
+# @scenario SC-ai-agent-99
+def test_a_list_of_ignored_files_that_got_no_answer_makes_the_record_not_whole(tmp_path):
+    """git-unanswered:tool-ignored from its second start (the review's): the guard takes the safe side.
+
+    Red before this pass: the trace says whole=1 and steered=0, as if the ignored files had been listed.
+    """
+    _shown, trace = _review_of_edit(tmp_path, "ignored", unanswered("tool-ignored", start=2))
+    line = _runhash_now(trace)
+    assert "steered=1" in line and "whole=0" in line, line
+
+
+# @scenario SC-ai-agent-99
+def test_c_after_an_unlisted_ignored_folder_says_git_did_not_answer(tmp_path):
+    """The same, then `c`: the words are the cause, not "this run changed how git stores files".
+
+    Red before this pass: nothing is wrong with the record, so `c` makes a commit (or, with the guard
+    taking the safe side, blames the run).
+    """
+    def press_c(s, trace):
+        _press_c(s)
+        s._drain(2.0)
+
+    shown, _trace = _review_of_edit(tmp_path, "c", unanswered("tool-ignored", start=2), steps=press_c)
+    text = _squeezed(shown)
+    assert "git did not answer" in text, shown
+    assert "changed how git stores files" not in text, shown
+    assert "this run changed" not in text, shown
 
 
 # @scenario SC-ai-agent-99
