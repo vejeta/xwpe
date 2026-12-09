@@ -39,7 +39,6 @@ the session helpers goes through the owner's door.
 """
 import contextlib
 import os
-import shutil
 import pty
 import subprocess
 import sys
@@ -572,10 +571,11 @@ def _start_xfwm4(owner, request, display, log_dir):
     Used by the rows that resize the editor's window while a button is held:
     a window manager that never resizes would skip them, and a skipped row
     guards nothing."""
+    env = dict(XFWM4_ENV)
+    env.update({"DISPLAY": display.name,
+                "XWPE_TEST_TOOLS": " ".join(XFWM4_TOOLS)})
     wm = owner.start_service(list(XFWM4_ARGV), "xfwm4 of the X11 suite",
-                             log_dir, log_dir, kind="wm",
-                             extra_env=dict(XFWM4_ENV, DISPLAY=display.name,
-                                            XWPE_TEST_TOOLS=" ".join(XFWM4_TOOLS)),
+                             log_dir, log_dir, kind="wm", extra_env=env,
                              request=request, daemons=XFWM4_DAEMONS)
     wait_for(lambda: _wm_is_ready(display),
              "xfwm4 to announce itself on %s" % display.name,
@@ -604,11 +604,11 @@ def x_session_xfwm4(gui_owner, tmp_path_factory, request):
     as x_session, with xfwm4 instead of matchbox.  It starts only when such a
     row runs, so a run without one starts no second server.  The row is
     skipped, naming the reason, where xfwm4 is not installed."""
-    for tool in XFWM4_REQUIRED:
-        if shutil.which(tool) is None:
-            pytest.skip("no %s on this host: the rows that resize the "
-                        "editor's window need a window manager that resizes"
-                        % tool)
+    unmet = host_tools.layer_unmet("X11 rows that resize under xfwm4",
+                                   XFWM4_REQUIRED)
+    if unmet:
+        pytest.skip("%s: the rows that resize the editor's window need a "
+                    "window manager that resizes" % ", ".join(unmet))
     log_dir = str(tmp_path_factory.mktemp("x11-session-xfwm4"))
     return DisplayState(gui_owner, request, log_dir, "x11",
                         start_wm=_start_xfwm4, window_class=WINDOW_CLASS)
