@@ -14,11 +14,10 @@ debugger is needed, so it always runs.
 """
 import os
 import signal
-import time
 
 import gui_owner
 import procinfo
-from wpe_driver import WpeSession, WAIT_SCALE
+from wpe_driver import WpeSession, WAIT_SCALE, wait_until
 
 A68 = (
     "PROC factorial = (INT n) INT:\n"
@@ -49,6 +48,7 @@ def _run_state(pid):
 FAKE_PIDS = "fake-a68g.pids"
 ALT_X = "\033x"                 # quit the editor
 QUIT_TIMEOUT_S = 10
+LOOK_TURN_S = 0.2          # how often the fake's and the editor's end are looked for
 
 
 def _flooding_a68g(tmp_path):
@@ -98,6 +98,22 @@ def _end_fakes(tmp_path):
             pass
 
 
+def _wait_for_the_fake(w, tmp_path):
+    """True once the fake a68g of this row runs; False after QUIT_TIMEOUT_S.
+    The editor is read while the row waits, so the flood does not fill its
+    terminal."""
+    return wait_until(w, lambda: bool(_live_fakes(tmp_path)),
+                      QUIT_TIMEOUT_S, what="the fake a68g to run",
+                      turn_s=LOOK_TURN_S)
+
+
+def _wait_for_the_editor_to_end(w):
+    """True once the editor process has ended; False after QUIT_TIMEOUT_S."""
+    return wait_until(w, lambda: w.proc.poll() is not None,
+                      QUIT_TIMEOUT_S, what="the editor to end",
+                      turn_s=LOOK_TURN_S)
+
+
 # @scenario SC-debug-15
 def test_wpe_survives_a_flooding_debugger(tmp_path):
     """A debugger that floods output forever must not make xwpe busy-loop."""
@@ -118,15 +134,11 @@ def test_quitting_the_editor_ends_a_running_build(tmp_path):
         with WpeSession(str(tmp_path), A68, filename="factorial.a68",
                         wait=2.0, env_extra=env_extra) as w:
             w.key(CTRL_G, "r", delay=1.0)
-            deadline = time.time() + QUIT_TIMEOUT_S
-            while not _live_fakes(tmp_path) and time.time() < deadline:
-                w._drain(0.2)
-            assert _live_fakes(tmp_path), "the fake a68g should be running"
+            assert _wait_for_the_fake(w, tmp_path) and _live_fakes(tmp_path), \
+                "the fake a68g should be running"
             w.key(ALT_X, delay=0.5)
-            deadline = time.time() + QUIT_TIMEOUT_S
-            while w.proc.poll() is None and time.time() < deadline:
-                w._drain(0.2)
-            assert w.proc.poll() is not None, "Alt-X should quit the editor"
+            assert _wait_for_the_editor_to_end(w) and w.proc.poll() is not None, \
+                "Alt-X should quit the editor"
             assert not _live_fakes(tmp_path), \
                 "the build the editor started outlived it"
     finally:
@@ -143,15 +155,11 @@ def test_sigterm_to_the_editor_ends_a_running_build(tmp_path):
         with WpeSession(str(tmp_path), A68, filename="factorial.a68",
                         wait=2.0, env_extra=env_extra) as w:
             w.key(CTRL_G, "r", delay=1.0)
-            deadline = time.time() + QUIT_TIMEOUT_S
-            while not _live_fakes(tmp_path) and time.time() < deadline:
-                w._drain(0.2)
-            assert _live_fakes(tmp_path), "the fake a68g should be running"
+            assert _wait_for_the_fake(w, tmp_path) and _live_fakes(tmp_path), \
+                "the fake a68g should be running"
             os.kill(w.proc.pid, signal.SIGTERM)
-            deadline = time.time() + QUIT_TIMEOUT_S
-            while w.proc.poll() is None and time.time() < deadline:
-                w._drain(0.2)
-            assert w.proc.poll() is not None, "SIGTERM should end the editor"
+            assert _wait_for_the_editor_to_end(w) and w.proc.poll() is not None, \
+                "SIGTERM should end the editor"
             gui_owner.holds_within(lambda: not _live_fakes(tmp_path),
                                    "the build the editor started to be gone",
                                    QUIT_TIMEOUT_S, poll=0.2)

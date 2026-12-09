@@ -1042,6 +1042,22 @@ def elapsed_within(start, bound_s, what="the operation"):
     return took
 
 
+class RealDelay:
+    """A delay in real seconds that the wait scale must not stretch, for a row
+    whose stand-in must act a set time after a mark while the editor's own
+    deadline is fixed (a probe that answers late but inside the editor's
+    5 s).  Reading the clock is the owner's, so a loaded machine that looks
+    less often moves the stand-in's action no later than the time says."""
+
+    def __init__(self, seconds):
+        self.seconds = seconds
+        self.mark = time.monotonic()
+
+    def passed(self):
+        """True once the delay has gone by since it was made."""
+        return time.monotonic() - self.mark >= self.seconds
+
+
 def file_time_from(path, offset_s=0.0):
     """A time @offset_s seconds after the modification time of @path, for a
     row that sets a file's time (os.utime) relative to another file's own

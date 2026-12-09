@@ -25,7 +25,7 @@ import pytest
 import gui_owner
 import program_gate
 import terminfo
-from wpe_driver import WpeSession, incoherence, wait_screen
+from wpe_driver import WpeSession, incoherence, wait_screen, wait_until
 from edit_model.oracle import EditSession
 from test_debugger_integration import (
     C_AFTER_PRINT_LINE, C_BREAK_LINE, STEP_TIMEOUT_S, _c_session, _children,
@@ -700,12 +700,8 @@ RUN_WAIT_S = 20
 
 
 def _drain_until(w, predicate, seconds):
-    deadline = time.time() + seconds
-    while time.time() < deadline:
-        w._drain(0.25)
-        if predicate():
-            return True
-    return False
+    return wait_until(w, predicate, seconds, what="the awaited state",
+                      turn_s=0.25)
 
 
 # @scenario SC-keymap-08

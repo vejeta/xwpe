@@ -18,12 +18,11 @@ fault server of test_ai_agent_gaps.py through the OpenAI-compatible backend.
 """
 import os
 import re
-import time
 import subprocess
 
 import pytest
 
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen, wait_trace
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen, wait_trace, wait_until
 from test_ai_agent_gaps import _fault_server, _seed_openai_xwperc, _openai_env
 
 ORIG = "int a = 1;\nint b = 2;\nint c = 3;\n"
@@ -277,10 +276,8 @@ def test_connection_closed_under_an_edit_is_a_transport_error(tmp_path):
         with WpeSession(str(tmp_path), ORIG, env_extra=_openai_env(tmp_path),
                         filename="t.c") as s:
             _start_edit(s)
-            end = time.time() + TURN_POLL_S
-            while time.time() < end and not captured:
-                s._drain(0.5)
-            assert captured, "the edit request never reached the server"
+            assert wait_until(s, lambda: bool(captured), TURN_POLL_S, what="the edit request at the server"), \
+                "the edit request never reached the server"
             assert wait_screen(s, EDIT_TRANSPORT_LINE, tmo=TURN_POLL_S), \
                 "a dead connection under an Edit was not reported as a transport error:\n" + _screen(s)
             s._drain(1.0)

@@ -17,7 +17,6 @@ on the first hunk applied a deletion hunk unseen, and the cancel message named
 no count.
 """
 import os
-import time
 import subprocess
 import pytest
 from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen, wait_trace
@@ -183,10 +182,9 @@ def test_quit_after_accepting_drops_the_accepted_hunks_and_says_how_many(tmp_pat
         assert "int a = 11;" not in disp, "the accepted hunk stayed in the buffer"
         assert "*" not in _status_row(s), \
             "the window was left modified by a cancelled review:\n" + _status_row(s)
-        s.key("\033x", delay=0.8)                     # Alt-X: quit, nothing to save
-        end = time.time() + 10                        # tearing down two windows
-        while time.time() < end and s.alive():        # takes longer than one drain
-            s._drain(0.5)
-        assert not s.alive(), "Alt-X did not quit: something asked to be saved"
+        s.key("\033x", delay=0.8)                    # Alt-X: quit, nothing to save
+        # Tearing down two windows takes longer than one drain; the wait raises
+        # when Alt-X did not quit (something asked to be saved).
+        s.ended_within(10, what="Alt-X to quit: something may have asked to be saved")
     with open(tmp_path / "t.c") as fh:
         assert fh.read() == seed, "disk changed after cancelling the review"

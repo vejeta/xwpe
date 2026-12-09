@@ -1740,22 +1740,20 @@ PTY_HOLD_MARGIN = 2
 FULL_PTY_COLS, FULL_PTY_ROWS = 400, 120
 FULL_PTY_FILES = 60
 # The wait under test, and the reading that follows it whatever it said: this
-# many drains of one second, read by the session itself so that the number of
+# many seconds of reading, done by the session itself so that the number of
 # bytes the review wrote does not depend on the wait under test.
 FULL_PTY_WAIT_S = 20
-FULL_PTY_READ_TURNS = 60
+FULL_PTY_READ_S = 60
 
 
 def _read_until_reached(s, trace):
-    """Read the editor, a second at a time, until its trace holds the review's
-    line or FULL_PTY_READ_TURNS seconds have been read.
+    """Read the editor until its trace holds the review's line or
+    FULL_PTY_READ_S seconds have been read; True when the line is there.
 
     The session reads here, not the wait under test, so what the review wrote
-    is measured whatever that wait did."""
-    for _ in range(FULL_PTY_READ_TURNS):
-        if "changeset n=" in trace_text(trace):
-            return
-        s._drain(1.0)
+    is measured whatever that wait did.  The answer goes to
+    _require_the_pty_premise, which names the missing line."""
+    return wait_trace(s, trace, "changeset n=", FULL_PTY_READ_S)
 
 
 def _full_pty_repo(tmp_path):
@@ -1781,7 +1779,8 @@ def _full_pty_review(tmp_path, wait):
     there and may raise an OwnerTimeout when it is not; the session then reads
     to the line anyway, so what the review wrote is measured whatever the wait
     did.  Returns (the OwnerTimeout or None, the bytes the review wrote after
-    the Enter, the bytes the pty holds, the trace's path)."""
+    the Enter, the bytes the pty holds, the trace's path, whether the
+    session's own reading reached the line)."""
     held = pty_holds()
     names, reply = _full_pty_repo(tmp_path)
     trace = tmp_path.parent / (tmp_path.name + ".trace")
@@ -1801,15 +1800,18 @@ def _full_pty_review(tmp_path, wait):
             wait(s, trace)
         except OwnerTimeout as timeout:
             error = timeout
-        _read_until_reached(s, trace)
+        reached = _read_until_reached(s, trace)
         grown = len(s.raw) - before
-    return error, grown, held, trace
+    return error, grown, held, trace, reached
 
 
-def _require_the_pty_premise(grown, held):
+def _require_the_pty_premise(grown, held, reached):
     """Skip, or fail when the gate sets XWPE_TEST_REQUIRE_PREMISE=1, when the
-    review wrote less than PTY_HOLD_MARGIN times what the pty holds: such a
-    run never filled the pty and proves nothing."""
+    review never wrote its `changeset n=` line, or wrote less than
+    PTY_HOLD_MARGIN times what the pty holds: such a run never filled the pty
+    and proves nothing."""
+    assert reached, ("the review never wrote its `changeset n=` line to the "
+                     "trace (it wrote %d bytes, the pty holds %d)" % (grown, held))
     if grown < PTY_HOLD_MARGIN * held:
         unmet = ("premise not met: the review wrote %d bytes, the pty "
                  "holds %d" % (grown, held))
@@ -1838,9 +1840,9 @@ def test_a_wait_for_the_review_reads_the_terminal_the_review_fills(tmp_path):
     own pty holds and what the review wrote, and skips when the review did
     not write enough to prove it (it fails instead when the gate sets
     XWPE_TEST_REQUIRE_PREMISE=1)."""
-    error, grown, held, trace = _full_pty_review(
+    error, grown, held, trace, reached = _full_pty_review(
         tmp_path, _wait_for_the_review_with_wait_trace)
-    _require_the_pty_premise(grown, held)
+    _require_the_pty_premise(grown, held, reached)
     assert error is None, \
         "the wait never reached the review (wrote %d bytes, the pty holds %d):\n%s" \
         % (grown, held, _trace_text(trace)[-500:])
@@ -1852,9 +1854,9 @@ def test_the_owners_wait_reads_the_terminal_the_review_fills(tmp_path):
     the editor's terminal while it waits, so the editor is not left blocked
     in its write.  Red (an OwnerTimeout) when the owner's turn only sleeps
     (M2, M3), with the premise met."""
-    error, grown, held, trace = _full_pty_review(
+    error, grown, held, trace, reached = _full_pty_review(
         tmp_path, _wait_for_the_review_with_the_owner)
-    _require_the_pty_premise(grown, held)
+    _require_the_pty_premise(grown, held, reached)
     if error is not None:
         raise AssertionError(
             "the owner's wait never reached the review (wrote %d bytes, the "

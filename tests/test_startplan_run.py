@@ -176,10 +176,8 @@ def test_startplan_execute_file_name_is_not_shell(tmp_path):
         s.key(ALT.FILE, delay=0.6)
         s.key("e", delay=1.0)
         s.key(ENTER, delay=0.8)            # the pattern: the file list
-        for _ in range(4):
-            if EXEC_NAME in _screen(s):
-                break
-            s._drain(0.5)
+        assert wait_screen(s, EXEC_NAME, 2), \
+            "the file list never showed the script:\n" + _screen(s)
         s.key(ALT_E, delay=1.5)            # the Execute button
         done = _wait(s, lambda: (folder.ws / "executed.out").exists(), RUN_WAIT)
         s.key(ENTER, delay=0.8)            # "Hit CR"

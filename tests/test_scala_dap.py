@@ -20,8 +20,8 @@ import pytest
 
 import gui_owner
 import procinfo
-from wpe_driver import (WpeSession, ALT, WAIT_SCALE, SERVER_JDK_KEY,
-                        server_program)
+from wpe_driver import (WpeSession, ALT, SERVER_JDK_KEY, server_program,
+                        wait_until)
 
 # Iterative factorial; `f` grows 1 -> 2 -> 6 -> 24 -> ...  Breakpoint on line 6
 # (the multiply), reached every loop iteration.
@@ -143,12 +143,7 @@ def _jvm(workdir):
 
 def _drain_until(w, predicate, seconds):
     """Drain the editor until predicate() holds or the scaled time ends."""
-    deadline = time.time() + seconds * WAIT_SCALE
-    while time.time() < deadline:
-        w._drain(POLL_S)
-        if predicate():
-            return True
-    return predicate()
+    return wait_until(w, predicate, seconds, turn_s=POLL_S) or predicate()
 
 
 def _wait_until(predicate, seconds):

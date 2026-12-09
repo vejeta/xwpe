@@ -8,11 +8,10 @@ opens the chat and asserts the prompt carried them (XWPE_AI_TRACE
 regardless of backend -- so no model/network is needed.  Skips without clangd.
 """
 import os
-import time
 from host_tools import needs
 import subprocess
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
 
 
 def _ai_build():
@@ -41,12 +40,10 @@ def test_chat_prompt_includes_diagnostics(tmp_path):
                     env_extra=env, filename="bad.c") as s:
         s._drain(0.6)
         s.key("\033q", delay=0.6); s.key("h", delay=0.6)   # Alt-Q H: start clangd
-        end = time.time() + 45
-        while time.time() < end:                            # wait for diagnostics
-            s._drain(2.0)
-            if lsp.exists() and "diagnostic" in lsp.read_text().lower():
-                break
-        if not (lsp.exists() and "diagnostic" in lsp.read_text().lower()):
+        got_diagnostics = wait_until(
+            s, lambda: lsp.exists() and "diagnostic" in lsp.read_text().lower(), 45,
+            what="the diagnostics of clangd")
+        if not got_diagnostics:
             pytest.skip("clangd delivered no diagnostics in time")
         s.key("\033", delay=0.4)                            # close any hover popup
         s.key(ALT.AI); s.key("a", delay=0.6)

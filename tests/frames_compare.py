@@ -65,7 +65,9 @@ PYTE_KEYS = {"menu": "\033f", "closed": "\033", "typed": "abc"}
 FRAME_QUIET_S = 1.0
 FRAME_S = 30.0
 POLL_S = 0.1
-PYTE_QUIET_DRAINS = 2
+# Quiet looks in a row (0.4 s apart) before a step is compared: 1.2 s, no
+# shorter than the two 0.5 s drains it replaced.
+PYTE_QUIET_DRAINS = 3
 PYTE_DRAIN_S = 0.5
 PYTE_SETTLE_TRIES = 12
 PYTE_RUN_S = 120
@@ -277,16 +279,25 @@ def pyte_cells(screen):
 
 
 def pyte_snapshot(session):
-    """The screen once two drains in a row left it unchanged."""
-    last = None
-    quiet = 0
-    for _ in range(PYTE_SETTLE_TRIES):
-        shown = list(session.display(drain=PYTE_DRAIN_S))
-        quiet = quiet + 1 if shown == last else 0
-        last = shown
-        if quiet >= PYTE_QUIET_DRAINS:
-            break
-    return {"display": last, "cells": pyte_cells(session.screen)}
+    """The screen once two looks in a row found it unchanged, so a step is
+    compared only when the editor has stopped drawing it.  The owner's wait
+    reads the editor between looks and decides how long to keep looking."""
+    import wpe_driver
+    seen = {"last": None, "quiet": 0}
+
+    def screen_stopped_changing():
+        shown = list(session.display(drain=0))
+        same = shown == seen["last"]
+        seen["quiet"] = seen["quiet"] + 1 if same else 0
+        seen["last"] = shown
+        return seen["quiet"] >= PYTE_QUIET_DRAINS
+
+    settled = wpe_driver.wait_until(
+        session, screen_stopped_changing, PYTE_SETTLE_TRIES * PYTE_DRAIN_S,
+        what="the screen to stop changing")
+    assert settled, "the screen never stopped changing:\n%s" % (
+        "\n".join(seen["last"] or []),)
+    return {"display": seen["last"], "cells": pyte_cells(session.screen)}
 
 
 def pyte_child(tree, out_file, work):

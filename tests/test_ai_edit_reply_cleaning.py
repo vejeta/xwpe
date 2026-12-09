@@ -12,10 +12,9 @@ more.") followed the code into the file, and a reply with two fenced blocks
 delivered both plus the prose between them.
 """
 import os
-import time
 import subprocess
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen, wait_until
 
 ORIG = "int a = 1;\nint b = 2;\nint c = 3;\n"
 NEW = "int a = 1;\nint b = 22;\nint c = 3;\n"
@@ -65,10 +64,11 @@ def _accept_with_y(tmp_path, reply):
         _start_edit(s)
         assert wait_screen(s, BOX), "no review box"
         s.key("y", delay=0.7)
-        for _ in range(20):            # the review ends when it says what it did
-            if "edit applied" in _trace(tmp_path) or "edit discarded" in _trace(tmp_path):
-                break
-            s._drain(0.3)
+        def review_ended():            # the review ends when it says what it did
+            return "edit applied" in _trace(tmp_path) or "edit discarded" in _trace(tmp_path)
+
+        assert wait_until(s, review_ended, 6, what="the review to say what it did"), \
+            "the review never said what it did:\n" + _trace(tmp_path)
         screen = "\n".join(s.display())
         s.save()
         out = s.text()

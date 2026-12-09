@@ -15,14 +15,13 @@ import os
 import signal
 import stat
 import sys
-import time
 
 import pytest
 
 import gui_owner
 import program_gate
 from host_tools import needs
-from wpe_driver import (WpeSession, WAIT_SCALE, WPE_BIN, XWPE_LIB_DIR, ALT,
+from wpe_driver import (WpeSession, WPE_BIN, XWPE_LIB_DIR, ALT,
                         wait_until)
 
 F1 = "\033OP"                      # Help
@@ -226,10 +225,15 @@ echo 'openjdk version "26.0.1" 2026-01-20' >&2
 echo "end" >> "%(dir)s/java.log"
 '''
 STORM_S = 4.0                     # maximum storm duration (scaled)
-STORM_STEP_S = 0.02
+# The owner's finest look is 0.05 s; the storm used to signal every 0.02 s,
+# so each look sends STORM_BURST signals (three keep about the old rate).
+STORM_STEP_S = gui_owner.DEFAULT_POLL_S
+STORM_BURST = 3
 PINNED_S = 20
-# How long java answers late under the storm.  Not scaled: the editor's
-# deadline for the probe is a fixed 5 s.
+# How long java answers late under the storm, in real time and not scaled:
+# the editor's deadline for the probe is a fixed 5 s.  The delay is read off
+# the clock, not counted in looks, so a loaded machine that looks less often
+# cannot push the answer past that deadline.
 JAVA_ANSWER_AFTER_S = 2.0
 # What the build tool's stand-in is run with: the editor pins JAVA_HOME to an
 # LTS JDK for it when it learned that the default Java is too new.
@@ -240,6 +244,36 @@ exit 0
 SEED_SCALA = ("object P:\n"
               "  def main(args: Array[String]): Unit =\n"
               "    println(1)\n")
+
+
+def _send_sigchld(w):
+    """STORM_BURST SIGCHLDs to the editor, as children that end would send
+    them.  Returns False: the storm never says the wait is over, the pin
+    does."""
+    for _ in range(STORM_BURST):
+        try:
+            os.kill(w.proc.pid, signal.SIGCHLD)
+        except ProcessLookupError:
+            break
+    return False
+
+
+def _storm_until_pinned(w, gate, tmp_path):
+    """The look of the storm's wait: each look sends the signals, the first
+    look JAVA_ANSWER_AFTER_S after the storm began opens java's gate, and the
+    wait is over once the build tool has run pinned.
+
+    java answers late in its own time, which the wait scale must not stretch
+    (the editor's deadline for the probe is a fixed 5 s), so the delay is
+    read off the clock and not counted in looks."""
+    answer_due = gui_owner.RealDelay(JAVA_ANSWER_AFTER_S)
+
+    def look():
+        _send_sigchld(w)
+        if answer_due.passed():
+            gate.open(1)       # java answers now (opening twice is harmless)
+        return _pinned(tmp_path)
+    return look
 
 
 def _pinned(tmp_path):
@@ -269,19 +303,12 @@ def test_the_jdk_version_probe_survives_a_sigchld_storm(tmp_path):
     with WpeSession(str(tmp_path), SEED_SCALA, filename="p.scala", wait=1.5,
                     env_extra=env) as w:
         w.key("\x07", "r", delay=0.3)          # Ctrl-G R: start the session
-        end = time.monotonic() + STORM_S * WAIT_SCALE
-        storm_start = time.monotonic()
-        while time.monotonic() < end and not _pinned(tmp_path):
-            try:
-                os.kill(w.proc.pid, signal.SIGCHLD)
-            except ProcessLookupError:
-                break
-            w._drain(STORM_STEP_S)
-            if time.monotonic() - storm_start >= JAVA_ANSWER_AFTER_S:
-                gate.open(1)       # java answers now (opening twice is harmless)
+        pinned = wait_until(w, _storm_until_pinned(w, gate, tmp_path), STORM_S,
+                            what="the build tool run with JAVA_HOME pinned",
+                            turn_s=STORM_STEP_S)
         # The first probe is the one the storm was meant for: a probe cut
         # short is tried again once the storm is over, which is too late.
-        assert _pinned(tmp_path), \
+        assert pinned, \
             "the first probe should read `java -version` whole, so the " \
             "build tool runs with JAVA_HOME pinned (its log %r, java's log " \
             "%r):\n%s" % (_read(str(tmp_path / "scala.log")),

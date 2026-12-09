@@ -12,11 +12,10 @@ Needs a build with --enable-ai-agent-host (the menu entry and the code only exis
 then); skips otherwise.
 """
 import os
-import time
 import subprocess
 import textwrap
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, wait_screen
+from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, wait_screen, wait_trace
 
 MARK = "HOSTWROTETHIS"
 
@@ -65,11 +64,8 @@ def test_host_streams_and_reloads_edited_buffer(tmp_path):
         s._drain(0.5)
         s.key(ALT.AI); s.key("g"); s._drain(0.5)      # Alt-G g -> host engine
         s.key("please edit t.c"); s.key("\r", delay=1.0)
-        end = time.time() + 12
-        while time.time() < end:
-            s._drain(0.6)
-            if "host result" in (trace.read_text() if trace.exists() else ""):
-                break
+        assert wait_trace(s, trace, "host result", 12), \
+            "the turn never completed:\n" + (trace.read_text() if trace.exists() else "")
         disp = "\n".join(s.display())
     txt = trace.read_text()
     assert "host send" in txt, "host turn was not sent:\n" + txt
@@ -110,11 +106,8 @@ def test_host_suppresses_thinking_and_does_not_double_answer(tmp_path):
         s._drain(0.5)
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key("hello"); s.key("\r", delay=1.0)
-        end = time.time() + 12
-        while time.time() < end:
-            s._drain(0.6)
-            if "host result" in (trace.read_text() if trace.exists() else ""):
-                break
+        assert wait_trace(s, trace, "host result", 12), \
+            "the turn never completed:\n" + (trace.read_text() if trace.exists() else "")
         disp = "\n".join(s.display())
     assert "thinking_tokens" not in disp, "thinking status events spammed the pane:\n" + disp
     assert disp.count("UNIQUEANSWER") == 1, \
@@ -178,22 +171,17 @@ def test_host_second_turn_continues_same_session(tmp_path):
            "XWPE_AI_HOST_CMD": "python3 %s" % mock,
            "XWPE_AI_TRACE": str(trace)}
 
-    def _turn(s, text):
+    def _turn(s, text, results_wanted):
         s.key(ALT.AI); s.key("g"); s._drain(0.5)
         s.key(text); s.key("\r", delay=1.0)
-        end = time.time() + 12
-        while time.time() < end:
-            s._drain(0.6)
-            n = (trace.read_text() if trace.exists() else "").count("host result")
-            if n >= _turn.want:
-                break
+        assert wait_trace(s, trace, "host result", 12, count=results_wanted), \
+            "the turn %r never completed:\n%s" % (text, trace.read_text() if trace.exists() else "")
 
-    _turn.want = 0
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     env_extra=env, filename="t.c") as s:
         s._drain(0.5)
-        _turn.want = 1; _turn(s, "first change")
-        _turn.want = 2; _turn(s, "second change")
+        _turn(s, "first change", 1)
+        _turn(s, "second change", 2)
     txt = trace.read_text()
     # both turns went to ONE persistent child (single "host start"), two sends/results
     assert txt.count("host start") == 1, "a new session was spawned per turn:\n" + txt

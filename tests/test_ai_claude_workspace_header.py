@@ -13,10 +13,10 @@ import subprocess
 import threading
 
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
 
 HEADER = "anthropic-workspace-id"
-WAIT_ROUNDS = 10
+WAIT_S = 5
 
 
 def _ai_build():
@@ -69,14 +69,12 @@ def _ask_once(tmp_path, env_more):
             s.key("a")
             s.key("hi")
             s.key("\r", delay=1.0)
-            for _ in range(WAIT_ROUNDS):
-                s._drain(0.5)
-                if srv.seen:
-                    break
+            reached = wait_until(s, lambda: bool(srv.seen), WAIT_S,
+                                 what="the request at the listener")
     finally:
         srv.shutdown()
         srv.server_close()
-    assert srv.seen, "the editor never reached the listener"
+    assert reached and srv.seen, "the editor never reached the listener"
     return srv.seen[0]
 
 

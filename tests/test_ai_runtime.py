@@ -18,7 +18,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 from gui_owner import trace_line
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE, WPE_BIN, assistant_build,
-                        pane_text_with_history, wait_screen, wait_trace)
+                        pane_text_with_history, wait_screen, wait_trace,
+                        wait_until)
 
 # The pane's line that names the check, whole: the sentence goes on to quote
 # the file's path, which wraps over rows and scrolls this start above the view.
@@ -47,9 +48,29 @@ def write_xwperc(config_home, lines):
     return cfg
 
 
+CHAT_MENU_ROW = "Ask (chat)"     # a row of the Alt-G menu
+CHAT_HEADER = " AI q"             # the chat pane's frame title once it is open
+                                  # (the status line's "Alt-G AI" has no q after it)
+CHAT_OPEN_WAIT_S = 8
+
+
 def open_chat_and_send(s, prompt):
-    s.key(ALT.AI, delay=0.5); s.key("a", delay=0.8)
+    """Open the chat from the Alt-G menu and send @prompt, each key only once
+    the editor shows what it answers: a menu typed into before it is drawn
+    sends the prompt into the file instead."""
+    open_ai_pane(s, "a")
     s.key(prompt, delay=0.3); s.key("\r", delay=0.5)
+
+
+def open_ai_pane(s, action_key, shown=CHAT_HEADER):
+    """Open the Alt-G menu, press @action_key (a chat, e edit) and return once
+    @shown (the pane's or the dialog's title) is drawn."""
+    s.key(ALT.AI, delay=0)
+    assert wait_screen(s, CHAT_MENU_ROW, CHAT_OPEN_WAIT_S), \
+        "the Alt-G menu never opened:\n" + screen(s, 0.5)
+    s.key(action_key, delay=0)
+    assert wait_screen(s, shown, CHAT_OPEN_WAIT_S), \
+        "the pane never opened:\n" + screen(s, 0.5)
 
 
 class SilentServer:
@@ -171,17 +192,31 @@ ANSWER_DEADLINE_S = 3        # XWPE_AI_TIMEOUT given to a chat that must end by 
 ANSWER_KEY_S = 3             # the same wait, set by AIAnswerTimeout in xwperc
 
 
+FIRST_PAINT_LOOK_S = 0.05    # how often the first-paint wait looks: its time is measured
+MEASURED_LOOK_S = 0.1        # how often the other measured waits look
+
+
+def seconds_until(s, ready, limit, what, since, turn_s=MEASURED_LOOK_S):
+    """The seconds from @since until ready() holds; @limit when it never does.
+
+    For a row that measures how long the editor took (a menu while a request
+    hangs, a typed key's echo): the wait is the owner's, so the editor is read
+    on every turn and the ceiling stretches with the wait scale, but the
+    measured time and the limit it is judged against stay as they are.  A
+    caller judges the number (a limit reads as "never")."""
+    if wait_until(s, ready, limit, what=what, turn_s=turn_s):
+        return time.time() - since
+    return limit
+
+
 def first_paint_after(s, keys, limit=20.0):
     """Send keys; return the seconds until the editor writes its next byte."""
     s._drain(0.3)
     n = len(s.raw)
     t0 = time.time()
     os.write(s.master_fd, keys.encode())
-    while time.time() - t0 < limit:
-        s._drain(0.05)
-        if len(s.raw) > n:
-            return time.time() - t0
-    return limit
+    return seconds_until(s, lambda: len(s.raw) > n, limit,
+                         "the editor's next byte", t0, FIRST_PAINT_LOOK_S)
 
 
 def typed_echo_delay(s, ch="Q", limit=15.0):
@@ -189,11 +224,11 @@ def typed_echo_delay(s, ch="Q", limit=15.0):
     before = screen(s).count(ch)
     t0 = time.time()
     os.write(s.master_fd, ch.encode())
-    while time.time() - t0 < limit:
-        s._drain(0.1)
-        if "\n".join(s.display(drain=0)).count(ch) > before:
-            return time.time() - t0
-    return limit
+
+    def echo_is_shown():
+        return "\n".join(s.display(drain=0)).count(ch) > before
+
+    return seconds_until(s, echo_is_shown, limit, "the typed %r to show" % ch, t0)
 
 
 def options_ai_env(tmp_path, endpoint, **extra):
@@ -271,8 +306,9 @@ def test_edit_on_silent_endpoint_keeps_editor_live_and_esc_cancels(tmp_path):
     try:
         env = openai_env("http://127.0.0.1:%d/v1" % srv.port)
         with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
-            s.key(ALT.AI, delay=0.5); s.key("e", delay=0.8)
-            s.key("add a comment", delay=0.3); s.key("\r", delay=1.0)
+            open_ai_pane(s, "e", "AI edit instruction")
+            s.key("add a comment", delay=0.3); s.key("\r", delay=0)
+            started = wait_screen(s, "working", 8)
             busy = screen(s)
             t0 = time.time()
             s.key("\033", delay=1.0)
@@ -282,7 +318,7 @@ def test_edit_on_silent_endpoint_keeps_editor_live_and_esc_cancels(tmp_path):
             menu = screen(s)
     finally:
         srv.stop()
-    assert "working" in busy, "the Edit did not start:\n" + busy
+    assert started and "working" in busy, "the Edit did not start:\n" + busy
     assert "cancelled" in after, "Esc did not cancel the hung Edit:\n" + after
     assert esc_s < 3 * WAIT_SCALE, "Esc took %.1fs to be handled" % esc_s
     assert "Ask (chat)" in menu, "the editor did not take Alt-G after the cancel:\n" + menu
@@ -733,8 +769,41 @@ def chat_line_after_tls_failure(tmp_path, port):
     env = openai_env("https://127.0.0.1:%d/v1" % port)
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         open_chat_and_send(s, "hi")
-        wait_screen(s, "TLS", 8)
-        return " ".join(screen(s, 0.5).split())
+        assert wait_screen(s, "TLS", TLS_LINE_WAIT_S), \
+            "no TLS line in the chat:\n" + screen(s, 0.5)
+        line = {}
+
+        def reply_is_whole():
+            line["text"] = reply_to_prompt(s.display(drain=0), "You: hi")
+            return line["text"] is not None
+
+        assert wait_until(s, reply_is_whole, TLS_LINE_WAIT_S,
+                          what="the whole reply and the next input row"), \
+            "the TLS reply never ended in an input row:\n" + screen(s, 0.5)
+        return " ".join(line["text"].split())
+
+
+TLS_LINE_WAIT_S = 8
+CHAT_PROMPT_ROW = ">"
+
+
+def reply_to_prompt(rows, prompt_row):
+    """The chat pane's text after the row that shows our prompt and before the
+    next input row (">"), with the window frame's first and last column cut;
+    None while either row is not on the screen yet.
+
+    The words of one reply, wherever they wrap, and nothing of the menu bar,
+    the editor window or the status line around the pane."""
+    inside = [r[1:-1].strip() for r in rows]
+    starts = [i for i, r in enumerate(inside) if r.startswith(prompt_row)]
+    if not starts:
+        return None
+    words = []
+    for row in inside[starts[-1] + 1:]:
+        if row.startswith(CHAT_PROMPT_ROW):
+            return " ".join(words)
+        words.append(row)
+    return None
 
 
 # @scenario SC-ai-runtime-05
@@ -943,14 +1012,14 @@ def ask_for(s, letter, goal):
 
 def seconds_until_on_screen(s, needle, limit):
     t0 = time.time()
-    while time.time() - t0 < limit:
-        s._drain(0.1)
-        if needle in "\n".join(s.display(drain=0)):
-            return time.time() - t0
-    return limit
+
+    def needle_is_shown():
+        return needle in "\n".join(s.display(drain=0))
+
+    return seconds_until(s, needle_is_shown, limit, "%r on the screen" % needle, t0)
 
 
-def first_menu_after(s, keys, needle, limit=MODELS_DELAY_S + 3):
+def first_menu_after(s, keys, needle, limit=MODELS_BASE_S + 3):
     """Type keys; the seconds until needle (a menu row) is on the screen."""
     s._drain(0.1)
     os.write(s.master_fd, keys.encode())
@@ -972,7 +1041,7 @@ def test_model_listing_before_a_task_takes_esc_and_sends_nothing(tmp_path, mode,
             waiting = screen(s, 0.3)
             t0 = time.time()
             os.write(s.master_fd, ESC.encode())
-            esc_s = seconds_until_on_screen(s, "[AI] cancelled", MODELS_DELAY_S + 3)
+            esc_s = seconds_until_on_screen(s, "[AI] cancelled", MODELS_BASE_S + 3)
             s._drain(max(0.0, MODELS_DELAY_S + 1.0 - (time.time() - t0)))
             after = screen(s)
     finally:
@@ -1017,7 +1086,7 @@ def test_text_typed_while_the_model_is_chosen_lands_in_the_file(tmp_path):
             waiting = screen(s, 0.3)
             s.key("TYPED", delay=0.5)
             os.write(s.master_fd, ESC.encode())
-            seconds_until_on_screen(s, "[AI] cancelled", MODELS_DELAY_S + 3)
+            seconds_until_on_screen(s, "[AI] cancelled", MODELS_BASE_S + 3)
             s.key("MORE", delay=0.5)                   # after Esc the file still has the keys
             s.save()
             text = s.text()
@@ -1080,7 +1149,8 @@ def test_a_late_test_reply_starts_no_process(tmp_path):
     assert reply, "the late reply never came"
 
 
-PAGE_DELAY_S = 3 * WAIT_SCALE     # how long the stand-in takes to serve a web page
+PAGE_BASE_S = 3                   # the same delay on an idle machine: what the wait is given
+PAGE_DELAY_S = PAGE_BASE_S * WAIT_SCALE   # how long the stand-in takes to serve a web page
 PAGE_WORDS = "SLOWPAGEWORDS"
 
 
@@ -1156,9 +1226,9 @@ def test_an_agent_web_page_is_read_while_the_editor_takes_keys(tmp_path):
             running = seconds_until_on_screen(s, "running web_fetch", 6)
             menu_s = first_menu_after(s, ALT.AI, "Ask (chat)")
             s.key(ESC, delay=0.5)                      # closes the menu, not the run
-            end = time.time() + PAGE_DELAY_S + 8
-            while time.time() < end and len(srv.chats) < 2:
-                s._drain(0.3)
+            assert wait_until(s, lambda: len(srv.chats) >= 2, PAGE_BASE_S + 8,
+                              what="the model's second turn"), \
+                "the model never got a second turn: %r" % srv.chats
     finally:
         srv.stop()
     assert running < 6, "the agent never asked for the page"

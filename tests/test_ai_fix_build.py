@@ -11,10 +11,9 @@ possible in this drive), the build command was detected as `make`, make ran more
 than once (it looped after the fix), and the flag now exists.
 """
 import os
-import time
 import subprocess
 import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
 
 MAKEFILE = ("all:\n"
             "\t@test -f ok.flag && echo BUILD OK || "
@@ -49,12 +48,12 @@ def test_fix_build_loop(tmp_path):
                     env_extra=env, filename="t.c") as s:
         s._drain(0.5)
         s.key(ALT.AI); s.key("b"); s._drain(0.5)     # Alt-G B: fix the build
-        end = time.time() + 20
-        while time.time() < end:
-            s._drain(0.6)
+        def build_fix_ended():
             t = trace.read_text() if trace.exists() else ""
-            if "conv error" in t or "agent done" in t or (tmp_path / "ok.flag").exists():
-                break
+            return "conv error" in t or "agent done" in t or (tmp_path / "ok.flag").exists()
+
+        assert wait_until(s, build_fix_ended, 20, what="the fix-build turn to end"), \
+            "the fix-build turn never ended:\n" + (trace.read_text() if trace.exists() else "")
         s.key("a", delay=0.4); s.key("\033", delay=0.3)   # dismiss any changeset review
         s._drain(0.5)
     txt = trace.read_text()
