@@ -261,6 +261,7 @@ typedef struct {
  size_t na;
  size_t cap_a;
  SymFound found;
+ unsigned sw;              /* WPE_SYMBOLS_SW_* of the rule */
  int failed;               /* no memory */
 } SymScan;
 
@@ -893,6 +894,33 @@ static int sym_is_introducer(const SymScan *sc, size_t i)
 }
 
 /**
+ * sym_introducer_names - Does the introducer at token @i give a listed name.
+ * @first/@last: the name's first and last token when it does.
+ *
+ * What the user gets: one answer to "is this a definition" for the list and
+ * for the block reader, so a class the list shows is a class whose body the
+ * scan reads as the class's members.  The word must head its statement, the
+ * name must be on its row, and a type name must be followed as a definition
+ * is (`struct stat st;` and `template <class T>` are not).
+ */
+static int sym_introducer_names(const SymScan *sc, size_t i, size_t *first,
+                                size_t *last)
+{
+ long j;
+
+ if (sym_follows_notdef(sc, i) || !sym_starts_statement(sc, i))
+  return 0;
+ j = sym_name_after(sc, i);
+ if (j < 0)
+  return 0;
+ *first = (size_t) j;
+ *last = sym_name_last(sc, *first);
+ if (sc->tok[i].form == FORM_TYPE && !sym_follower_lists(sc, *last))
+  return 0;
+ return 1;
+}
+
+/**
  * sym_read_introducer - List the name an introducer at token @i gives (D1').
  *
  * What the user gets: a class, struct, function, module, macro and the like
@@ -903,23 +931,455 @@ static int sym_is_introducer(const SymScan *sc, size_t i)
  */
 static void sym_read_introducer(SymScan *sc, size_t i)
 {
- int form = sc->tok[i].form;
- long j;
+ size_t first;
  size_t last;
 
  if (sym_follows_notdef(sc, i))
   return;
- if ((form == FORM_TYPE || form == FORM_FUNCTION) && sym_name_before(sc, i))
+ if ((sc->tok[i].form == FORM_TYPE || sc->tok[i].form == FORM_FUNCTION) &&
+     sym_name_before(sc, i))
   return;
- if (!sym_starts_statement(sc, i))
+ if (!sym_introducer_names(sc, i, &first, &last))
   return;
- j = sym_name_after(sc, i);
- if (j < 0)
+ sym_emit_name(sc, first, last, sc->tok[i].vkind);
+}
+
+/* ---------------------------------------------------------------------- */
+/* A function with no word (D3')                                          */
+/* ---------------------------------------------------------------------- */
+
+/** The kind word the list shows for a function found without a word. */
+static const char SYM_FUNCTION_KIND[] = "function";
+
+/** Is token @i a word or a reserved word: a token with text of a name. */
+static int sym_is_wordlike(const SymScan *sc, size_t i)
+{
+ return i < sc->nt &&
+        (sc->tok[i].kind == TK_WORD || sc->tok[i].kind == TK_RESERVED);
+}
+
+/** Is token @i an operator character that is one of the characters of @set. */
+static int sym_is_op_in(const SymScan *sc, size_t i, const char *set)
+{
+ return i < sc->nt && sc->tok[i].kind == TK_OP && sc->tok[i].len == 1 &&
+        strchr(set, sc->arena[sc->tok[i].text]) != NULL;
+}
+
+/** Do tokens @a and @b, in that order, touch on one row. */
+static int sym_touching(const SymScan *sc, size_t a, size_t b)
+{
+ return b < sc->nt && sc->tok[a].row == sc->tok[b].row &&
+        sc->tok[a].col + sc->tok[a].len == sc->tok[b].col;
+}
+
+/** Is the colon at token @k one half of a "::". */
+static int sym_colon_in_scope(const SymScan *sc, size_t k)
+{
+ if (sym_is_op(sc, k + 1, ':') && sym_touching(sc, k, k + 1))
+  return 1;
+ return k > 0 && sym_is_op(sc, k - 1, ':') && sym_touching(sc, k - 1, k);
+}
+
+/** Where the brace group that opens at token @i closes, or -1. */
+static long sym_brace_end(const SymScan *sc, size_t i)
+{
+ int depth = 0;
+ size_t k;
+
+ for (k = i; k < sc->nt; k++)
+ {
+  if (sym_is_op(sc, k, '{'))
+   depth++;
+  else if (sym_is_op(sc, k, '}') && --depth == 0)
+   return (long) k;
+ }
+ return -1;
+}
+
+/** Is there an "=" between the start of the statement and token @i. */
+static int sym_assign_before(const SymScan *sc, size_t i)
+{
+ size_t k;
+
+ for (k = sym_statement_start(sc, i); k < i; k++)
+  if (sym_is_op(sc, k, '='))
+   return 1;
+ return 0;
+}
+
+/** Does the word at token @w also stand between the brackets of the group
+    @lparen..@close: a name of the parameter list. */
+static int sym_in_group(const SymScan *sc, size_t lparen, size_t close, size_t w)
+{
+ size_t k;
+
+ for (k = lparen + 1; k < close; k++)
+  if (sym_is_wordlike(sc, k) && sc->tok[k].len == sc->tok[w].len &&
+      memcmp(sym_text(sc, k), sym_text(sc, w), (size_t) sc->tok[w].len) == 0)
+   return 1;
+ return 0;
+}
+
+/**
+ * sym_knr_decl - Read one old-style parameter declaration from token @k.
+ * It is two or more words with "*", "," and "[..]", closed by ";", with no
+ * "(" in it, and the last word of each declarator is a name of the group
+ * @lparen..@close.  Return the index of its ";", or -1.
+ */
+static long sym_knr_decl(const SymScan *sc, size_t lparen, size_t close, size_t k)
+{
+ int words = 0;
+ long last = -1;
+ long e;
+
+ for (; k < sc->nt; k++)
+ {
+  if (sym_is_wordlike(sc, k))
+  {
+   words++;
+   last = (long) k;
+  }
+  else if (sym_is_op(sc, k, '['))
+  {
+   e = sym_group_end(sc, k);
+   if (e < 0)
+    return -1;
+   k = (size_t) e;
+  }
+  else if (sym_is_op_in(sc, k, ",;"))
+  {
+   if (last < 0 || !sym_in_group(sc, lparen, close, (size_t) last))
+    return -1;
+   last = -1;
+   if (sym_is_op(sc, k, ';'))
+    return words >= 2 ? (long) k : -1;
+  }
+  else if (!sym_is_op(sc, k, '*'))
+   return -1;
+ }
+ return -1;
+}
+
+/** An old-style definition: the declarations after the parameter group
+    @lparen..@close, then the body's "{" right after the last ";". Return the
+    index of that "{", or -1. */
+static long sym_knr_body(const SymScan *sc, size_t lparen, size_t close)
+{
+ size_t k = close + 1;
+ long semi;
+
+ for (;;)
+ {
+  semi = sym_knr_decl(sc, lparen, close, k);
+  if (semi < 0)
+   return -1;
+  k = (size_t) semi + 1;
+  if (sym_is_op(sc, k, '{'))
+   return (long) k;
+ }
+}
+
+/** Is token @k a name or a ">" that a braced initialiser may follow. */
+static int sym_brace_may_init(const SymScan *sc, size_t k)
+{
+ return sym_is_wordlike(sc, k) || sym_is_op(sc, k, '>');
+}
+
+/**
+ * sym_find_body - From the token after the parameter group, find the "{".
+ * @lparen/@close: the parameter group.
+ *
+ * What the user gets: `const`, `noexcept`, `override`, `final`, `throw()`,
+ * `throws X`, `-> T`, an attribute, and a constructor's initialiser list
+ * (`: v(a), w{0}`) do not hide a definition.  A ";" or "=" right after the
+ * group is a prototype, `= 0` or `= delete`, and ends the try, as does a
+ * "," outside an initialiser list.  An old-style parameter list is read by
+ * sym_knr_body.
+ * Return: the index of the body's "{", or -1.
+ */
+static long sym_find_body(const SymScan *sc, size_t lparen, size_t close)
+{
+ size_t k = close + 1;
+ int init = 0;
+ long e;
+
+ while (k < sc->nt)
+ {
+  if (sym_is_op(sc, k, '{') && init && sym_brace_may_init(sc, k - 1))
+   e = sym_brace_end(sc, k);
+  else if (sym_is_op(sc, k, '{'))
+   return (long) k;
+  else if (sym_is_op(sc, k, '(') || sym_is_op(sc, k, '['))
+   e = sym_group_end(sc, k);
+  else if (sym_is_op(sc, k, ';'))
+   return sym_knr_body(sc, lparen, close);
+  else if (sym_is_op(sc, k, ':') && !sym_colon_in_scope(sc, k))
+  {
+   init = 1;
+   k++;
+   continue;
+  }
+  else if (sym_is_wordlike(sc, k) || sym_is_op_in(sc, k, ":-<>*&.") ||
+           (init && sym_is_op(sc, k, ',')))
+  {
+   k++;
+   continue;
+  }
+  else
+   return -1;
+  if (e < 0)
+   return -1;
+  k = (size_t) e + 1;
+ }
+ return -1;
+}
+
+/** Does the header @from..@k hold an introducer of a type or a scope that
+    gives a listed name: a block that follows it holds members. */
+static int sym_header_has_type(const SymScan *sc, size_t from, size_t k)
+{
+ size_t i;
+ size_t first;
+ size_t last;
+
+ for (i = from; i < k; i++)
+  if (sc->tok[i].kind == TK_RESERVED &&
+      (sc->tok[i].form == FORM_TYPE || sc->tok[i].form == FORM_SCOPE) &&
+      sym_introducer_names(sc, i, &first, &last))
+   return 1;
+ return 0;
+}
+
+/** Where the header of the block that opens at token @b starts: just after
+    the last ";", "{" or "}" outside a bracket group before it. */
+static size_t sym_header_start(const SymScan *sc, size_t b)
+{
+ size_t k = b;
+ int nest = 0;
+
+ while (k > 0)
+ {
+  if (sym_is_op_in(sc, k - 1, ")]"))
+   nest++;
+  else if (sym_is_op_in(sc, k - 1, "([") && nest > 0)
+   nest--;
+  else if (nest == 0 && sym_is_op_in(sc, k - 1, ";{}"))
+   break;
+  k--;
+ }
+ return k;
+}
+
+/** Does the header @from..@b hold a "(" or an "=". */
+static int sym_header_has_call(const SymScan *sc, size_t from, size_t b)
+{
+ size_t k;
+
+ for (k = from; k < b; k++)
+  if (sym_is_op_in(sc, k, "(="))
+   return 1;
+ return 0;
+}
+
+/**
+ * sym_block_is_transparent - Does the "{" at token @b open a block whose
+ * contents are still definitions: a class, a namespace, an "extern" block.
+ *
+ * What the user gets: the methods of a class in a namespace are listed, and
+ * the statements inside a function body or an initialiser are not.  A block
+ * is transparent after a listed type or scope name, and otherwise when its
+ * header holds no "(" and no "=".
+ */
+static int sym_block_is_transparent(const SymScan *sc, size_t b)
+{
+ size_t from = sym_header_start(sc, b);
+
+ if (sym_header_has_type(sc, from, b))
+  return 1;
+ return !sym_header_has_call(sc, from, b);
+}
+
+/** Where the walk of the tokens stands: the blocks it is inside, as a stack
+    with one flag each (1 = opaque), and the bracket depth. */
+typedef struct {
+ unsigned char *opaque;
+ size_t depth;
+ size_t cap;
+ int paren;
+} SymWalk;
+
+/** Is every block the walk is inside transparent: the open depth. */
+static int sym_walk_is_open(const SymWalk *w)
+{
+ return w->depth == 0 || !w->opaque[w->depth - 1];
+}
+
+/** Enter a block; it is opaque when asked, and inside an opaque one. */
+static void sym_walk_push(SymScan *sc, SymWalk *w, int opaque)
+{
+ int inherited = !sym_walk_is_open(w);
+ size_t cap = w->cap;
+
+ if (sym_reserve((void **) &w->opaque, &cap, 1, w->depth + 1))
+ {
+  sc->failed = 1;
   return;
- last = sym_name_last(sc, (size_t) j);
- if (form == FORM_TYPE && !sym_follower_lists(sc, last))
+ }
+ w->cap = cap;
+ w->opaque[w->depth++] = (unsigned char) (opaque || inherited);
+}
+
+/** Leave a block; a "}" at depth 0 is ignored. */
+static void sym_walk_pop(SymWalk *w)
+{
+ if (w->depth > 0)
+  w->depth--;
+}
+
+/**
+ * sym_name_first - Where the qualified name that ends at token @w starts.
+ *
+ * What the user gets: `void Box::put(int a)` is listed as `Box::put`, not
+ * `put`.  The name goes back while a separator the rule treats as an operator
+ * touches the word before it.
+ */
+static size_t sym_name_first(const SymScan *sc, size_t w)
+{
+ for (;;)
+ {
+  if (w >= 2 && sym_is_op(sc, w - 1, '.') && sym_touching(sc, w - 1, w) &&
+      sym_touching(sc, w - 2, w - 1) && sym_is_wordlike(sc, w - 2))
+   w -= 2;
+  else if (w >= 3 && sym_is_op(sc, w - 1, ':') && sym_is_op(sc, w - 2, ':') &&
+           sym_touching(sc, w - 1, w) && sym_touching(sc, w - 2, w - 1) &&
+           sym_touching(sc, w - 3, w - 2) && sym_is_wordlike(sc, w - 3))
+   w -= 3;
+  else
+   return w;
+ }
+}
+
+/**
+ * sym_read_full_function - D3', the full form, for a name at token @i.
+ *
+ * What the user gets: in a language that writes the type first, a definition
+ * is listed by its name before the "(", as the C family and Java write it,
+ * and a prototype, a call and a statement inside a body are not.
+ * Return: the index of the body's "{" when the function was listed, else -1.
+ */
+static long sym_read_full_function(SymScan *sc, size_t i)
+{
+ long close = sym_group_end(sc, i + 1);
+ long body;
+
+ if (close < 0 || sym_assign_before(sc, i))
+  return -1;
+ body = sym_find_body(sc, i + 1, (size_t) close);
+ if (body < 0)
+  return -1;
+ sym_emit_name(sc, sym_name_first(sc, i), i, SYM_FUNCTION_KIND);
+ return body;
+}
+
+/** Is token @i the first token of its row. */
+static int sym_starts_row(const SymScan *sc, size_t i)
+{
+ return i == 0 || sc->tok[i - 1].row != sc->tok[i].row;
+}
+
+/**
+ * sym_read_short_function - D3', the short form, for a name at token @i.
+ *
+ * What the user gets: in a language that has a function word, `cleanup() {`
+ * at the start of a row is listed as a function, and `if f(x) in {1, 2}:` is
+ * not.
+ */
+static void sym_read_short_function(SymScan *sc, size_t i)
+{
+ long close;
+
+ if (!sym_starts_row(sc, i) || !sym_is_op(sc, i + 1, '('))
   return;
- sym_emit_name(sc, (size_t) j, last, sc->tok[i].vkind);
+ close = sym_group_end(sc, i + 1);
+ if (close < 0 || !sym_is_op(sc, (size_t) close + 1, '{'))
+  return;
+ sym_emit_name(sc, i, i, SYM_FUNCTION_KIND);
+}
+
+/** Does the rule write blocks with braces the scan can follow. */
+static int sym_has_blocks(const SymScan *sc)
+{
+ return (sc->sw & WPE_SYMBOLS_SW_T) != 0;
+}
+
+/** Enter the block that opens at token @b of the walk. */
+static void sym_walk_open_block(SymScan *sc, SymWalk *w, size_t b)
+{
+ if (sym_walk_is_open(w) && sym_block_is_transparent(sc, b))
+  sym_walk_push(sc, w, 0);
+ else
+  sym_walk_push(sc, w, 1);
+}
+
+/** Does token @i name a function the full form may read: a name, outside any
+    bracket group, at open depth, followed by a "(". */
+static int sym_full_candidate(const SymScan *sc, const SymWalk *w, size_t i)
+{
+ return sc->tok[i].kind == TK_WORD && w->paren == 0 && sym_walk_is_open(w) &&
+        sym_is_op(sc, i + 1, '(');
+}
+
+/**
+ * sym_walk_token - Read token @i of the walk and return the next to read.
+ * It keeps the bracket depth and the blocks, gives each introducer to D1' and
+ * each candidate name to D3'.  A function found jumps to its body's "{",
+ * which opens an opaque block.
+ */
+static size_t sym_walk_token(SymScan *sc, SymWalk *w, size_t i)
+{
+ long body;
+
+ if (sym_is_introducer(sc, i))
+  sym_read_introducer(sc, i);
+ if (sc->sw & WPE_SYMBOLS_SW_F)
+ {
+  if (sc->tok[i].kind == TK_WORD)
+   sym_read_short_function(sc, i);
+  return i + 1;
+ }
+ if (!sym_has_blocks(sc))
+  return i + 1;
+ if (sym_is_op_in(sc, i, "(["))
+  w->paren++;
+ else if (sym_is_op_in(sc, i, ")]") && w->paren > 0)
+  w->paren--;
+ else if (sym_is_op(sc, i, '{') && w->paren == 0)
+  sym_walk_open_block(sc, w, i);
+ else if (sym_is_op(sc, i, '}') && w->paren == 0)
+  sym_walk_pop(w);
+ else if (sym_full_candidate(sc, w, i))
+ {
+  body = sym_read_full_function(sc, i);
+  if (body >= 0)
+  {
+   sym_walk_push(sc, w, 1);
+   return (size_t) body + 1;
+  }
+ }
+ return i + 1;
+}
+
+/** Walk every token once: D1' on each introducer, D3' on each function with
+    no word. */
+static void sym_walk(SymScan *sc)
+{
+ SymWalk w;
+ size_t i = 0;
+
+ memset(&w, 0, sizeof w);
+ while (i < sc->nt && !sc->failed)
+  i = sym_walk_token(sc, &w, i);
+ free(w.opaque);
 }
 
 /* ---------------------------------------------------------------------- */
@@ -1087,7 +1547,6 @@ size_t wpe_symbols_scan(const WpeSyntaxRule *rule, WpeSymRow row, void *ud,
                         int rows, WpeSymbol *out, size_t max, int *cut)
 {
  SymScan sc;
- size_t i;
  size_t n;
 
  if (cut)
@@ -1096,10 +1555,9 @@ size_t wpe_symbols_scan(const WpeSyntaxRule *rule, WpeSymRow row, void *ud,
   return 0;
  memset(&sc, 0, sizeof sc);
  sc.rule = rule;
+ sc.sw = wpe_symbols_switches(rule);
  sym_lex_text(&sc, row, ud, rows);
- for (i = 0; i < sc.nt && !sc.failed; i++)
-  if (sym_is_introducer(&sc, i))
-   sym_read_introducer(&sc, i);
+ sym_walk(&sc);
  n = sym_finish(&sc, out, max, cut);
  free(sc.found.item);
  free(sc.tok);

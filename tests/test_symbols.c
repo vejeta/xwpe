@@ -436,9 +436,61 @@ static void dump_rule(const char *ext)
 static void row_u3_not_reserved(void)
 {
  expect_names("U3 def is no introducer in a file whose rule does not reserve it",
-              ".c", "def foo(x)\nstruct s { int a; };\n", "s");
+              ".c", "def foo(x);\nstruct s { int a; };\n", "s");
  expect_names("U3 the same word is one where the rule reserves it",
               ".py", "def foo(x):\n  pass\n", "foo");
+}
+
+/* U4a: a definition is listed, a prototype and a call are not. */
+static void row_u4a_definition(void)
+{
+ expect_names("U4a a definition is listed, a prototype and a call are not", ".c",
+              "int add(int a, int b)\n{\n return a + b;\n}\nint proto(int);\n"
+              "int g(void)\n{\n call_me(1);\n return 0;\n}\n", "add g");
+}
+
+/* U4b: a method of a class in a namespace is listed, a statement of a body
+   that looks like one is not. */
+static void row_u4b_open_depth(void)
+{
+ expect_names("U4b a method of a class in a namespace is listed", ".C",
+              "namespace ns {\nclass Box {\npublic:\n int get() { return v; }\n};\n}\n"
+              "int run(int a) {\n inner(a) {\n }\n}\n", "ns Box get run");
+}
+
+/* U4c: what may stand between the ")" and the body's "{". */
+static void row_u4c_after_the_parameters(void)
+{
+ expect_names("U4c const noexcept override final throw() -> T are passed over", ".C",
+              "int a() const { }\nint b() noexcept { }\nint c() override { }\n"
+              "int d() final { }\nvoid e() throw() { }\nauto f() -> int { }\n",
+              "a b c d e f");
+ expect_names("U4c a constructor with an initialiser list is listed", ".C",
+              "B::B(int a) : v(a), w{0} { }\n", "B::B");
+ expect_names("U4c throws X is passed over", ".java",
+              "class Q {\n int g() throws IOException { }\n}\n", "Q g");
+ expect_names("U4c = 0, = delete and a ; right after the parameters are no body",
+              ".C", "class P {\n void a() = 0;\n void b() = delete;\n void c();\n};\n",
+              "P");
+}
+
+/* U4d: an old-style definition is listed; an attribute that is no list of
+   declarations is not read as one. */
+static void row_u4d_old_style(void)
+{
+ expect_names("U4d an old-style definition is listed, its parameters are not", ".c",
+              "int knr(a, b) int a; char *b;\n{\n return a;\n}\n", "knr");
+ expect_names("U4d a prototype with an attribute does not take the next struct",
+              ".c", "void f(void) ATTR;\nstruct s { int a; };\n", "s");
+}
+
+/* U4e: under a function word only the short form is read. */
+static void row_u4e_short_form(void)
+{
+ expect_names("U4e under a function word a row's name( ) { is listed", ".sh",
+              "cleanup() {\n echo hi\n}\n", "cleanup");
+ expect_names("U4e under a function word if f(x) in {1, 2}: is not", ".py",
+              "if f(x) in {1, 2}:\n  pass\n", "");
 }
 
 /* U7: a language that does not tell the case finds both spellings. */
@@ -453,16 +505,16 @@ static void row_u8_follower(void)
 {
  expect_names("U8 a variable of a struct type is no definition", ".c",
               "struct stat st;\n", "");
- expect_names("U8 a template parameter is no definition", ".C",
-              "template <class T>\nT id(T x) { return x; }\n", "");
+ expect_names("U8 a template parameter is no definition, its function is", ".C",
+              "template <class T>\nT id(T x) { return x; }\n", "id");
  expect_names("U8 a friend declaration is no definition", ".C",
               "class A {\n friend class X;\n};\n", "A");
  expect_names("U8 a forward declaration is no definition", ".c",
               "struct fwd;\n", "");
- expect_names("U8 a cast is no definition", ".c",
-              "void f(void) { g((struct foo *)p); }\n", "");
- expect_names("U8 a return type on its own row is no definition", ".C",
-              "struct Big\n*make(void)\n{\n}\n", "");
+ expect_names("U8 a cast is no definition, its function is", ".c",
+              "void f(void) { g((struct foo *)p); }\n", "f");
+ expect_names("U8 a return type on its own row is no definition, its function is",
+              ".C", "struct Big\n*make(void)\n{\n}\n", "make");
  expect_names("U8 a variable's type on its own row is no definition", ".c",
               "struct Big\nvar_x;\n", "");
  expect_names("U8 class K: is listed", ".py", "class K:\n  pass\n", "K");
@@ -605,6 +657,11 @@ static void row_switches(void)
 static void run_rows(void)
 {
  row_u3_not_reserved();
+ row_u4a_definition();
+ row_u4b_open_depth();
+ row_u4c_after_the_parameters();
+ row_u4d_old_style();
+ row_u4e_short_form();
  row_u7_case();
  row_u8_follower();
  row_u9_operator_word();

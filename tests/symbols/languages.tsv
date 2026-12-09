@@ -10,28 +10,28 @@
 #         box says the editor finds none in this kind of file) or "file" when
 #         it has some and this file has none.
 #
-# The names are those of the rules read so far: a named thing after its word
-# and a macro after #define.  A function written without a word, a variable,
+# The names are those of the rules read so far: a named thing after its word,
+# a macro after #define and a function written without a word.  A variable,
 # an enum member and a typedef come with the rules that read them.
-.c|c.src|MAXN point color||
-.C .cc .cpp .cxx .h .hpp|cpp.src|ns Box||
+.c|c.src|MAXN point color add knr||
+.C .cc .cpp .cxx .h .hpp|cpp.src|ns Box Box get Box::put main||
 .f|fortran77.src|MAIN FOO BAR||
 .p|pascal.src|Demo Rec Hello Twice||
 .py|python.src|Widget paint make helper runner||
 .tex|tex.src|none|markup, no definition words|kind
 .pl .pm|perl.src|Foo::Bar new get_x||
-.cob .cbl|cobol.src|none|paragraph names have no introducing word, and the group reserves its words in capitals with case kept, so none is a word of the table|kind
-.java|java.src|a.b Foo Inner||
-.sh .bash .zsh .ksh|shell.src|greet||
+.cob .cbl|cobol.src|none|paragraph names have no introducing word, and the group reserves its words in capitals with case kept, so none is a word of the table; the hint stays kind because the lowercase table words do not match the capitals|kind
+.java|java.src|a.b Foo Foo get toString Inner of||
+.sh .bash .zsh .ksh|shell.src|greet cleanup||
 .html .htm .xml|html.src|none|markup, no definition words|kind
 .mk|make.src|HELP||
-.sql|sql.src|none|the group reserves its words in capitals with case kept, so none is a word of the table|kind
+.sql|sql.src|none|the group reserves its words in capitals with case kept, so none is a word of the table; the hint stays kind because the lowercase table words do not match the capitals|kind
 .bas|basic.src|Hello Twice FNA||
 .bbx|bbx.src|FNA B||
 .f90|fortran90.src|m foo bar main||
 .pp|objpascal.src|Demo TObj Hello TObj.Hello Twice||
 .php .phtml .php3|php.src|App Foo get make helper I||
-.pro|idl.src|none|the group's block comment mark is ";" with no end mark, so the first ";" comments out the rest of the file, as the highlighter paints it|file
+.pro|idl.src|Foo||
 .e|eiffel.src|FOO||
 .sm|sm.src|foo||
 .tcl|tcl.src|ns greet add||
