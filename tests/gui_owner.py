@@ -80,6 +80,7 @@ if HERE not in sys.path:
 
 import engine_guard  # noqa: E402
 import procinfo  # noqa: E402  (needs HERE on the path)
+import typed_keymap  # noqa: E402  (needs HERE on the path)
 
 IS_LINUX = procinfo.IS_LINUX
 IS_MACOS = procinfo.IS_MACOS
@@ -198,6 +199,10 @@ SERVER_START_S = 20.0
 # The Xvfb option that keeps the server's state when its last client leaves.
 X_SERVER_NORESET = "-noreset"
 COMPOSITOR_START_S = 20.0
+# The longest the keyboard layout may take to compile and load into a server,
+# and the folder (below the owner's tool folder) it is written to.
+KEYMAP_LOAD_S = 30.0
+KEYMAP_DIR = "xkb"
 # How many bytes the server's display-number pipe is read in.
 DISPLAY_LINE_MAX = 64
 # Errors of pidfd_open that mean "not here" (an old kernel, a container's
@@ -1683,11 +1688,16 @@ class Leak:
 
 
 class XDisplay:
-    """An X display this owner started (its server is in the ledger)."""
+    """An X display this owner started (its server is in the ledger).
 
-    def __init__(self, name, server):
+    @typed_layout is true when the owner loaded the typed keyboard layout
+    (tests/typed_keymap.py) into its server, which only a server started
+    with noreset keeps."""
+
+    def __init__(self, name, server, typed_layout=False):
         self.name = name
         self.server = server
+        self.typed_layout = typed_layout
 
 
 class WaylandDisplay:
@@ -2018,11 +2028,12 @@ class Owner:
 
     # -- displays -----------------------------------------------------------
 
-    def register_x_display(self, name, server):
+    def register_x_display(self, name, server, typed_layout=False):
         """Accept name as a display for editors, because server (a process
-        this owner started) serves it."""
+        this owner started) serves it.  @typed_layout records that the
+        owner loaded the typed layout into it."""
         self._require_owned(server)
-        display = XDisplay(name, server)
+        display = XDisplay(name, server, typed_layout)
         self._x_displays[name] = display
         return display
 
@@ -4451,7 +4462,43 @@ def start_x_server(owner, request, log_dir, screen=SCREEN, noreset=False):
                         state_fn=server.log_text)
     finally:
         os.close(read_fd)
-    return owner.register_x_display(name, server)
+    if noreset:
+        load_keyboard_layout(owner, name)
+    return owner.register_x_display(name, server, typed_layout=noreset)
+
+
+def keyboard_layout_folder(owner):
+    """The folder of the layout every test display starts with (the keys of
+    tests/typed_keymap.py), written on first use below the owner's tool
+    folder, which the owner removes.  A row benefits by typing a character
+    outside ASCII without the display changing its keymap under the editor."""
+    folder = os.path.join(owner.tool_home(), KEYMAP_DIR)
+    if not os.path.isdir(folder):
+        typed_keymap.write_folder(folder)
+    return folder
+
+
+def load_keyboard_layout(owner, display_name):
+    """Compile the test layout and load it into the X server @display_name.
+
+    It lasts only on a server started with noreset: one that resets when its
+    last client leaves goes back to its own layout."""
+    home = owner.tool_home()
+    env = _apply_extra(_base_env(home, None), {"DISPLAY": display_name})
+    for argv in (typed_keymap.compile_argv(keyboard_layout_folder(owner),
+                                           display_name),
+                 typed_keymap.names_argv()):
+        _run_bounded(owner, argv, env, None, home, "tool", argv[0],
+                     KEYMAP_LOAD_S, None, True)
+
+
+def _compositor_env(owner, x_display):
+    """The variables of a compositor: the X display it draws on, and the
+    keymap of tests/typed_keymap.py, which weston takes from the default
+    names of libxkbcommon."""
+    env = {"DISPLAY": x_display.name}
+    env.update(typed_keymap.weston_env(keyboard_layout_folder(owner)))
+    return env
 
 
 def start_compositor(owner, request, x_display, log_dir, width, height):
@@ -4473,7 +4520,7 @@ def start_compositor(owner, request, x_display, log_dir, width, height):
          "--width=%d" % width, "--height=%d" % height, "--socket=" + socket,
          "--idle-time=0"],
         "weston of the test run", log_dir, log_dir, kind="compositor",
-        extra_env={"DISPLAY": x_display.name}, request=request,
+        extra_env=_compositor_env(owner, x_display), request=request,
         runtime_dir=runtime)
     path = os.path.join(runtime, socket)
     wait_for(lambda: os.path.exists(path),

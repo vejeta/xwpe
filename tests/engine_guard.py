@@ -115,7 +115,7 @@ BASELINE_TOOLS = (
     # display, clipboard and terminal tools of the x11 and wayland rows
     "xdotool", "xwd", "xclip", "xsel", "xprop", "xmodmap", "xwininfo", "xlogo",
     "xterm", "convert", "import", "Xvfb", "Xwayland", "weston", "weston-info",
-    "matchbox-window-manager", "wl-copy", "wl-paste", "xauth", "setxkbmap",
+    "matchbox-window-manager", "wl-copy", "wl-paste", "xauth", "setxkbmap", "xkbcomp",
     "screen", "tmux", "openssl",
     # the rest of what the display layers decode a screen dump with, and the
     # window manager they use where matchbox is not installed

@@ -2385,6 +2385,8 @@ EXTRA_DIST = \
   tests/test_block_asan.py \
   tests/test_clipboard_osc52.py \
   tests/wpe_driver.py \
+  tests/typed_keymap.py \
+  tests/test_typed_keymap_check.py \
   tests/host_tools.py \
   tests/procinfo.py \
   tests/procinfo-record.sh \
@@ -3007,8 +3009,10 @@ EXTRA_DIST = \
   tests/wayland/test_startplan_debug.py \
   tests/wayland/test_startplan.py \
   tests/wayland/test_startplan_run.py \
+  tests/wayland/test_typed_keymap.py \
   tests/wayland/test_ui_trace.py \
   tests/wayland/test_user_screen.py \
+  tests/wayland/test_utf8_typing.py \
   tests/wayland/test_waitline_both.py \
   tests/wayland/test_window_kind.py \
   tests/wayland/test_window_life_composer.py \
@@ -3103,6 +3107,7 @@ EXTRA_DIST = \
   tests/x11/test_startplan_debug.py \
   tests/x11/test_startplan.py \
   tests/x11/test_startplan_run.py \
+  tests/x11/test_typed_keymap.py \
   tests/x11/test_utf8_typing.py \
   tests/x11/test_waitline_both.py \
   tests/x11/test_window_kind.py \

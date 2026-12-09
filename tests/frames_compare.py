@@ -47,6 +47,8 @@ REPO = os.path.dirname(HERE)
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+import display_state  # noqa: E402  (needs HERE on the path)
+
 SESSIONS = ("x11", "wayland", "pyte")
 SKIP = 77
 USAGE = 2
@@ -168,24 +170,23 @@ def prepare_workfolder(out, name):
     return work
 
 
-def window_id(go, display, window_class, what):
-    """The id of the first window of the class on the display."""
+def window_id(go, door, window_class, what):
+    """The id of the first window of the class on the door's display."""
     def found():
-        out = go.run_tool(["xdotool", "search", "--class", window_class], 10,
-                          display=display).stdout.decode().split()
+        out = door.window_ids("--class", window_class)
         return out[-1] if out else None
     return go.wait_for(found, what, 20.0)
 
 
-def send_step(go, display, window, step_name, keys):
-    """Send the step's keys to the window (nothing for the first step)."""
+def send_step(door, window, step_name, keys):
+    """Send the step's keys to the window through the display owner's door
+    (nothing for the first step)."""
     if keys is None:
         return
     if step_name == "typed":
-        argv = ["xdotool", "type", "--window", window, "--clearmodifiers", keys]
+        door.type(keys, window=window)
     else:
-        argv = ["xdotool", "key", "--window", window, "--clearmodifiers", keys]
-    go.run_tool(argv, 10, display=display)
+        door.key(keys, window=window)
 
 
 def record_window_session(go, owner, kind, tree, out, displays):
@@ -201,11 +202,12 @@ def record_window_session(go, owner, kind, tree, out, displays):
     dump = os.path.join(log, "frame.ppm")
     frames = {}
     try:
-        window = window_id(go, x_display, search_class,
+        door = display_state.Door(owner, x_display)
+        window = window_id(go, door, search_class,
                            "the %s window to appear" % kind)
-        go.run_tool(["xdotool", "windowfocus", window], 10, display=x_display)
+        door.focus(window)
         for name, keys in STEPS:
-            send_step(go, x_display, window, name, keys)
+            send_step(door, window, name, keys)
             frames[name] = wait_settled_frame(
                 go, dump, "the %s frame after step %s to settle" % (kind, name),
                 editor)

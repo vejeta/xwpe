@@ -145,6 +145,8 @@ def test_a_read_on_a_server_that_has_ended_returns_an_error_and_pytest_lives(
     its server goes away, and the caller is pytest."""
     display = owner_api.start_x_server(gui_owner, request, str(tmp_path),
                                        noreset=True)
+    # The owner loaded the typed layout there and says so.
+    assert display.typed_layout is True
     assert OuterX.read(display.name).error is None
     display.server.end()
     assert not display.server.running()
