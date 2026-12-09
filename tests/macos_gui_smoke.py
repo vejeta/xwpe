@@ -292,7 +292,12 @@ class Session:
     def focus(self):
         """Bring the editor's window to the front so keys go to it."""
         if self.variant == "xquartz":
-            run_osascript('tell application id "%s" to activate' % XQUARTZ_APP_ID)
+            # By process, not "activate": after XQuartz updates itself the
+            # application id names the new bundle, and activating it leaves
+            # the X server that is still running behind the terminal.
+            run_osascript('tell application "System Events" to set frontmost of '
+                          '(first process whose bundle identifier is "%s") to true'
+                          % XQUARTZ_APP_ID)
             x_focus(self.display, self.window)
         else:
             run_osascript('tell application "System Events" to set frontmost of '
