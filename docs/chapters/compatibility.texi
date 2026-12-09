@@ -418,6 +418,19 @@ the ceiling the editor's own counts of cells overflow.
 @section Undo and breakpoints
 
 @table @asis
+@item Undo of typing at the right margin
+@cindex undo, wrapped lines
+In the original a character that made a row wider than Max.@: Columns sent
+the end of the row down, and @kbd{Ctrl-U} undid the key at the place it had
+typed it, which a later key could have moved: a second @kbd{Ctrl-U} could
+take away another byte and leave the one you typed.  Typing, Backspace,
+Delete, Return, Tab, @kbd{Ctrl-T} and a wide character now keep the rows
+they found, so @kbd{Ctrl-U} gives back the text and its rows exactly, and
+@kbd{Ctrl-R} puts the change in again the same way.  When there is no memory
+to keep that record the key changes nothing and the status row says so; in
+an action that has already changed something, the rest of it is made and
+Undo and Redo are emptied instead, and the status row says that.
+
 @item Enter with auto-indent
 @cindex undo, auto-indent
 The original needed two @kbd{Ctrl-U} for one @key{Return} with

@@ -4074,6 +4074,39 @@ static int e_char_row_missing(BUFFER *b, int y, int n, const char *what)
 }
 
 /**
+ * e_char_change_open - Open the bracket that records one text change of a
+ * character primitive for Ctrl-U.
+ * @y, @x: where the change starts; @n_out, @n_in: bytes it takes out and
+ * puts in; @change: 'a' typed, 'r' deleted.
+ *
+ * The user's Undo gives back the rows the change found, wrapped as they were.
+ * When memory cannot keep that record the change is not made and the status
+ * row says so, so Undo never has a hole in it.
+ * Return: 0 to go on; 1 when the primitive must refuse (nothing changed).
+ */
+static int e_char_change_open(BUFFER *b, int y, int x, int n_out, int n_in, int change)
+{
+ int r = e_buffer_change_begin(b, y, x, n_out, n_in, change);
+
+ if (r == E_BUFFER_NOMEM)
+  wpe_buffer_say_nomem(b, "the undo record");
+ return(r != E_BUFFER_OK);
+}
+
+/**
+ * e_char_change_close - Close the bracket of a change that was made and
+ * count its @n bytes toward the window's modified mark.
+ *
+ * A change that left every row as it found it counts nothing, so a window
+ * does not read as modified for a key that changed no byte.
+ */
+static void e_char_change_close(BUFFER *b, int n)
+{
+ if (e_buffer_change_end(b) != E_BUFFER_CHANGE_NONE)
+  e_char_count_change(b, n);
+}
+
+/**
  * e_car_ret_split - Break the line at the cursor, without auto-indent.
  * @b: the buffer; @s: its screen.
  *
@@ -4092,18 +4125,23 @@ int e_car_ret_split(BUFFER *b, SCHIRM *s)
 
  if (e_buffer_change_refused(b))
   return(E_BUFFER_LOCKED);
+ if (e_char_change_open(b, y, x, 0, 1, 'a'))
+  return(E_BUFFER_NOMEM);
  if (e_char_row_missing(b, y, 1, "a line break"))
+ {
+  e_buffer_change_end(b);
   return(E_BUFFER_RANGE);
+ }
  r = e_buffer_split_line(b, y, x, E_BUFFER_STEP_COVERED, E_BUFFER_HEAD_WR);
  if (r != E_BUFFER_OK)
  {
+  e_buffer_change_end(b);
   wpe_buffer_say_nomem(b, "a line break");
   return(r);
  }
- e_add_undo('a', b, x, y, 1);
- e_char_count_change(b, 1);
  if (y < b->mxlines - 1)
   e_buffer_cursor_set(b, y + 1, 0);
+ e_char_change_close(b, 1);
  return(E_BUFFER_OK);
 }
 
@@ -4817,19 +4855,26 @@ static void e_row_remeasure(BUFFER *b, int y)
  b->bf[y].nrc = e_str_nrc(wpe_row_text(b, y, 0));
 }
 
-/*   delete N chars from buffer */
+/**
+ * e_del_nchar - Delete @n bytes at (@x, @y), pulling the words of the soft
+ * rows below up behind them.
+ * @b, @s: the buffer and its screen.
+ *
+ * One Ctrl-U gives the user back the text and the rows it was on, wrapped
+ * as they were.
+ * Return: the column the deletion started at plus @n, or E_CHAR_REFUSED
+ * (nothing changed).
+ */
 int e_del_nchar(BUFFER *b, SCHIRM *s, int x, int y, int n)
 {
- Undo *rec;
  int len, i, j;
 
  if (e_buffer_change_refused(b))
   return(E_CHAR_REFUSED);
  if (!e_buffer_change_fits(b, y, x, n, "delete"))
   return(E_CHAR_REFUSED);
- e_char_count_change(b, n);
- rec = e_char_record('r', b, x, y, n);
- e_buffer_cover_begin(b, rec);
+ if (e_char_change_open(b, y, x, n, 0, 'r'))
+  return(E_CHAR_REFUSED);
  len = wpe_row_len(b, y);
  if (wpe_row_ends_line(b, y)) len++;
  for (j = x; j <= len - n; ++j) *(b->bf[y].s+j) = wpe_row_byte(b, y, j+n)
@@ -4862,7 +4907,7 @@ int e_del_nchar(BUFFER *b, SCHIRM *s, int x, int y, int n)
   e_row_remeasure(b, y);
   e_buffer_row_positions_snap(b, y);
  }
- e_buffer_cover_end(b);
+ e_char_change_close(b, n);
  sc_txt_4(y, b, 0);
  return(x+n);
 }
@@ -5246,17 +5291,15 @@ static void e_ins_run_here(BUFFER *b, SCHIRM *sch, const unsigned char *s,
 /**
  * e_ins_wrapped_run - Put a run that does not fit on row @ya in, wrapping
  * the row first.
- * @rec: the run's record (NULL under a cover).
  *
  * The row is cut at its wrap point and its tail goes down; the run then
  * goes in on this row, or, when it starts at or after the cut, on the row
  * below through the same wrapping insert, which may wrap that row in turn.
  * The run is never split, so what the user typed stands together in one
- * row and Ctrl-U takes it back there and nothing else; the record follows
- * it to the row it went to.
+ * row; the bracket of the change keeps every row it touched for Ctrl-U.
  */
 static void e_ins_wrapped_run(BUFFER *b, SCHIRM *sch, unsigned char *s,
-                              int xa, int ya, int n, Undo *rec)
+                              int xa, int ya, int n)
 {
  int c = e_ins_wrap_point(b, ya, xa, n);
 
@@ -5267,8 +5310,59 @@ static void e_ins_wrapped_run(BUFFER *b, SCHIRM *sch, unsigned char *s,
   e_ins_run_here(b, sch, s, xa, ya, n);
   return;
  }
- if (e_ins_nchar(b, sch, s, xa - c, ya + 1, n) != E_CHAR_REFUSED)
-  e_char_record_place(rec, b->b.x - n, b->b.y);
+ e_ins_nchar(b, sch, s, xa - c, ya + 1, n);
+}
+
+/**
+ * e_ins_refused_here - Must the insert of @n bytes at (@xa, @ya) be refused
+ * for the row it names?  Opens the row past the text when the change puts
+ * text there.
+ * Return: 1 when refused (nothing written).
+ */
+static int e_ins_refused_here(BUFFER *b, int xa, int ya, int n)
+{
+ if (e_char_row_missing(b, ya, n, "the text put back"))
+  return(1);
+ if (!e_buffer_change_fits(b, ya, xa, 0, "insert"))
+  return(1);
+ return(e_ins_run_refused(b, ya, n));
+}
+
+/**
+ * e_ins_long_nchar - Put in a run longer than a row, which is a line record
+ * of its own and so needs no bracket.
+ * Return: as e_ins_nchar.
+ */
+static int e_ins_long_nchar(BUFFER *b, SCHIRM *sch, unsigned char *s, int xa,
+                            int ya, int n)
+{
+ if (e_ins_refused_here(b, xa, ya, n))
+  return(E_CHAR_REFUSED);
+ return(e_ins_long_run(b, sch, s, xa, ya, n));
+}
+
+/**
+ * e_ins_short_nchar - Put in a run of at most one row inside the change
+ * bracket, so one Ctrl-U gives the text and its rows back.
+ * Return: as e_ins_nchar.
+ */
+static int e_ins_short_nchar(BUFFER *b, SCHIRM *sch, unsigned char *s, int xa,
+                             int ya, int n)
+{
+ if (e_char_change_open(b, ya, xa, 0, n, 'a'))
+  return(E_CHAR_REFUSED);
+ if (e_ins_refused_here(b, xa, ya, n))
+ {
+  e_buffer_change_end(b);
+  return(E_CHAR_REFUSED);
+ }
+ if (e_ins_row_overflows(b, ya, n))
+  e_ins_wrapped_run(b, sch, s, xa, ya, n);
+ else
+  e_ins_run_here(b, sch, s, xa, ya, n);
+ e_char_change_close(b, n);
+ sc_txt_4(ya, b, 0);
+ return(b->b.x);
 }
 
 /**
@@ -5285,28 +5379,11 @@ static void e_ins_wrapped_run(BUFFER *b, SCHIRM *sch, unsigned char *s,
 int e_ins_nchar(BUFFER *b, SCHIRM *sch, unsigned char *s, int xa, int ya,
   int n)
 {
- Undo *rec;
-
  if (e_buffer_change_refused(b))
   return(E_CHAR_REFUSED);
- if (e_char_row_missing(b, ya, n, "the text put back"))
-  return(E_CHAR_REFUSED);
- if (!e_buffer_change_fits(b, ya, xa, 0, "insert"))
-  return(E_CHAR_REFUSED);
- if (e_ins_run_refused(b, ya, n))
-  return(E_CHAR_REFUSED);
  if (e_ins_run_is_long(b, n))
-  return(e_ins_long_run(b, sch, s, xa, ya, n));
- e_char_count_change(b, n);
- rec = e_char_record('a', b, xa, ya, n);
- e_buffer_cover_begin(b, rec);
- if (e_ins_row_overflows(b, ya, n))
-  e_ins_wrapped_run(b, sch, s, xa, ya, n, rec);
- else
-  e_ins_run_here(b, sch, s, xa, ya, n);
- e_buffer_cover_end(b);
- sc_txt_4(ya, b, 0);
- return(b->b.x);
+  return(e_ins_long_nchar(b, sch, s, xa, ya, n));
+ return(e_ins_short_nchar(b, sch, s, xa, ya, n));
 }
 
 int e_codepoint_to_utf8(int cp, unsigned char *out)

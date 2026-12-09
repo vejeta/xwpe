@@ -344,13 +344,27 @@ SPAN_KINDS = ("a", "r")
 COPY_KIND = "c"
 
 
+CHANGE_FIELD = " change="
+
+
+def record_kind(line):
+    """The kind of the record a ``buffer record kind=<k> ...`` trace line
+    names.  A rows record a character change made (kind R) names what the
+    user did in its ``change=<c>`` field: that letter is its kind here."""
+    kind = line[len("buffer record kind="):][:1]
+    if kind == "R" and CHANGE_FIELD in line:
+        return line[line.index(CHANGE_FIELD) + len(CHANGE_FIELD):][:1]
+    return kind
+
+
 def record_kinds(trace):
     """The kinds of the fresh records an operation pushed, in order, from
-    the trace's ``buffer record kind=<k> ... replay=none`` lines."""
+    the trace's ``buffer record kind=<k> ... replay=none`` lines (see
+    record_kind)."""
     out = []
     for t in trace:
         if t.startswith("buffer record kind=") and "replay=none" in t:
-            out.append(t[len("buffer record kind="):][:1])
+            out.append(record_kind(t))
     return out
 
 

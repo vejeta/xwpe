@@ -179,7 +179,7 @@ def test_the_self_checks_refuse_a_dump_that_breaks_them(tmp_path):
     assert selfcheck.check_modified_mark(_window(rows, save=0), marked)[0][0] == "modified"
     assert selfcheck.check_modified_mark(_window(rows, save=1), marked) == []
     before, after = _window(rows, ud=1), _window(rows, ud=1)
-    rec = ["buffer record kind=a more=0 replay=none"]
+    rec = ["buffer record kind=R n_old=1 n_new=1 more=0 replay=none change=a"]
     assert selfcheck.check_trace("type_ascii", before, after, rec)[0][0][0] == "trace"
     assert selfcheck.check_trace("type_ascii", before, _window(rows, ud=2), rec)[0] == []
     undo_after = _window(rows, ud=0, rd=0)
@@ -362,8 +362,11 @@ def test_the_undo_probe_compares_the_marks_by_the_kind_of_record():
     assert selfcheck.expected_marks("undo", "c", copy_before, copy_after) == ((1, 0), (1, 0))
     assert selfcheck.expected_marks("redo", "c", copy_after, copy_before) == ((1, 0), (2, 0))
     assert selfcheck.expected_marks("undo", "R", copy_before, copy_after) == ((0, 0), (0, 0))
-    assert selfcheck.record_kinds(["buffer record kind=a more=0 replay=none",
-                                   "buffer record kind=r more=0 replay=undo"]) == ["a"]
+    assert selfcheck.record_kinds(["buffer record kind=R n_old=1 n_new=1 more=0 replay=none change=a",
+                                   "buffer record kind=R n_old=1 n_new=1 more=0 replay=undo change=r"]) == ["a"]
+    assert selfcheck.record_kinds(["buffer record kind=R n_old=1 n_new=1 more=0 replay=none change=r",
+                                   "buffer record kind=R n_old=2 n_new=2 more=0 replay=none"]) == ["r", "R"]
+    assert selfcheck.record_kinds(["buffer record kind=p more=0 replay=none"]) == ["p"]
 
 
 # @scenario SC-edit-model-28

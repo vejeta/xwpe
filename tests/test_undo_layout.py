@@ -9,8 +9,9 @@ the state channel (tests/edit_model/oracle.py) and compares what Ctrl-U and
 Ctrl-R give back with the state the editor reported before and after the
 key.
 
-Every row asserts what the editor should do and is recorded as an
-incoherence until the owner of the undo records keeps the rows.
+Every row asserts what the editor should do.  A row for a change the owner
+of the undo records does not keep yet (a replacement, a key over a byte, a
+block action) is recorded as an incoherence until it does.
 """
 import random
 
@@ -228,8 +229,6 @@ TYPING_SEED = "a" * 120 + "bbbb\nnext\n"
 
 
 # @scenario SC-edit-model-17
-@wpe_driver.incoherence("two Ctrl-U after typing at the margin of a wrapped line give back a text that "
-                        "is not the seed: the second key's record names a place the first one moved")
 def test_two_ctrl_u_after_typing_that_wraps_give_the_seed_back(tmp_path):
     """Seed of a 120 byte row and a line behind it.  Down, End, Q; Up, Home,
     X (one byte of the first row goes down).  Two Ctrl-U give the seed, two
@@ -247,8 +246,6 @@ def test_two_ctrl_u_after_typing_that_wraps_give_the_seed_back(tmp_path):
 
 
 # @scenario SC-edit-model-17
-@wpe_driver.incoherence("Ctrl-U after typing at the margin gives back the bytes of before in other rows: "
-                        "[119 soft][6][4] where the state before the key was [120 soft][5][4]")
 def test_ctrl_u_after_typing_that_wraps_gives_the_rows_back(tmp_path):
     """The keys of the row above; after the first Ctrl-U the rows are the
     ones the window had before the X, not the rows the text happens to wrap
@@ -299,16 +296,33 @@ SHRUNK_REDS = {
 }
 
 
-# @scenario SC-edit-model-17
-@wpe_driver.incoherence("Ctrl-U and Ctrl-R give back the bytes or the rows of before for a change at the "
-                        "margin: the records name rows and a column, and an earlier change moved the text")
-@pytest.mark.parametrize("name", sorted(SHRUNK_REDS))
-def test_ctrl_u_and_ctrl_r_give_every_state_back(tmp_path, name):
-    """Run the actions, Ctrl-U once per step and Ctrl-R once per step: the
-    bytes, the rows and the breakpoints of the state before the step come
-    back with Ctrl-U, those of after with Ctrl-R."""
-    found = all_failures(str(tmp_path), SHRUNK_REDS[name])
+# The cases whose change the owner of the undo records does not keep yet: a
+# replacement that wraps (Search > Replace), kept as a character record.
+SHRUNK_STILL_RED = {"rows-replace-long-40"}
+
+
+def check_every_state_back(workdir, name):
+    """Run the actions of the case @name, Ctrl-U once per step and Ctrl-R
+    once per step: the bytes, the rows and the breakpoints of the state
+    before the step come back with Ctrl-U, those of after with Ctrl-R."""
+    found = all_failures(workdir, SHRUNK_REDS[name])
     assert not found, "; ".join(sentence for _what, sentence in found)
+
+
+# @scenario SC-edit-model-17
+@pytest.mark.parametrize("name", sorted(set(SHRUNK_REDS) - SHRUNK_STILL_RED))
+def test_ctrl_u_and_ctrl_r_give_every_state_back(tmp_path, name):
+    """Typing, Backspace, Delete, Enter, Tab, Ctrl-T and wide characters at
+    the margin: each Ctrl-U and Ctrl-R gives the state of its step back."""
+    check_every_state_back(str(tmp_path), name)
+
+
+# @scenario SC-edit-model-17
+@wpe_driver.incoherence("Ctrl-U and Ctrl-R of a replacement that wraps give back other rows and bytes: "
+                        "the replacement is still a character record that names a row and a column")
+@pytest.mark.parametrize("name", sorted(SHRUNK_STILL_RED))
+def test_ctrl_u_and_ctrl_r_give_a_replacement_back(tmp_path, name):
+    check_every_state_back(str(tmp_path), name)
 
 
 # ---- Ctrl-T on the last word, then keys ------------------------------------
@@ -370,16 +384,33 @@ def random_case(kind, m, rng):
     return {"seed": kind, "m": m, "bp": [rng.randrange(1, 3)] if rng.random() < 0.3 else [], "acts": acts}
 
 
+# The kind whose random draws still reach a replacement that wraps (it is a
+# character record yet), at both widths.
+PROPERTY_STILL_RED = ["long"]
+
+
 # @scenario SC-edit-model-17
-@wpe_driver.incoherence("a random action at the margin, then Ctrl-U: the rows or the bytes of before do not "
-                        "come back (seeds of the search: each kind and width, rng seed 11)")
 @pytest.mark.parametrize("m", PROPERTY_WIDTHS)
-@pytest.mark.parametrize("kind", PROPERTY_KINDS)
+@pytest.mark.parametrize("kind", [k for k in PROPERTY_KINDS if k not in PROPERTY_STILL_RED])
 def test_random_actions_at_the_margin_are_undone_and_redone_exactly(tmp_path, kind, m):
     """Typing, wide characters, Backspace, Delete, Enter, Tab, Ctrl-Y,
     overwrite, Ctrl-/, indent and replace at random places of a wrapped line,
     at Max. Columns 120 and 40; each Ctrl-U compared with the state before
     (bytes, rows, breakpoints), each Ctrl-R with the state after."""
+    check_random_cases(tmp_path, kind, m)
+
+
+# @scenario SC-edit-model-17
+@wpe_driver.incoherence("a random replacement at the margin, then Ctrl-U: the rows or the bytes of before "
+                        "do not come back (kind long, rng seed 11)")
+@pytest.mark.parametrize("m", PROPERTY_WIDTHS)
+@pytest.mark.parametrize("kind", PROPERTY_STILL_RED)
+def test_random_replacements_at_the_margin_are_undone_and_redone_exactly(tmp_path, kind, m):
+    check_random_cases(tmp_path, kind, m)
+
+
+def check_random_cases(tmp_path, kind, m):
+    """The random cases of @kind at Max. Columns @m, drawn from one seed."""
     rng = random.Random("%s-%d-11" % (kind, m))
     failures = []
     for k in range(PROPERTY_CASES):

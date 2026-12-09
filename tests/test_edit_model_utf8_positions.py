@@ -234,7 +234,6 @@ def test_covering_row_r009_a_second_ctrl_y_on_an_empty_file_is_no_step(tmp_path)
 
 
 # @scenario SC-edit-model-utf8-14
-@still_open("a block indent that changes nothing still records an undo step")
 def test_covering_row_r038_block_indent_that_changes_nothing_records_no_step(tmp_path):
     """Editor-attributed `block_indent steps`: Ctrl-K I after a typed brace,
     Backspace and Ctrl-U: the text is unchanged yet the editor records a step

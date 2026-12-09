@@ -1643,6 +1643,12 @@ Changes
   three bytes of the text and leaves the end mark behind: the front mark was
   put in after the end mark and wrapped the line under the end mark's undo
   record.
+  Ctrl-U after typing, Backspace, Delete, Enter, Tab, Ctrl-T or a wide
+  character at the right margin of a line that wraps now gives back the text
+  and the rows it had; before, a second Ctrl-U could lose a byte of the text
+  or leave it in other rows, because each key was undone at the place the
+  earlier key had moved.  If there is no memory for the record of such a
+  change, the change is not made and the status row says so.
 
 * The Modern keys comment, move and copy lines.  Ctrl-/ (the byte 0x1f every
   terminal sends) comments the cursor's line or the selected lines with the
