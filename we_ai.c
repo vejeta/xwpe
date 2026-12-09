@@ -1302,7 +1302,7 @@ static char *ai_capture_not_started(int *status, int *timed_out, WpeContainNotMa
 {
  int exited = AI_CAPTURE_NOEXEC;
 
- if (kind == WPE_CONTAIN_NOT_MADE_PLAN_STRICT)
+ if (kind == WPE_CONTAIN_NOT_MADE_PLAN_STRICT || kind == WPE_CONTAIN_NOT_MADE_PLAN_HOST)
   exited = WPE_FACE_EXIT_REFUSED;
  ai_capture_report(status, exited, timed_out, 0);
  return ai_strdup(AI_CAPTURE_NOT_STARTED);
