@@ -1649,6 +1649,15 @@ Changes
   or leave it in other rows, because each key was undone at the place the
   earlier key had moved.  If there is no memory for the record of such a
   change, the change is not made and the status row says so.
+  The same holds for a key typed over a character (Insert off), a
+  replacement of Search > Replace and Change All (also one that wraps or is
+  longer than a row), Backspace on an empty row, Beautify and a completion
+  chosen from the language server: one Ctrl-U gives back the old text on the
+  rows it stood on, and Ctrl-R makes the change again.  Beautify and a
+  completion are one Ctrl-U each; before, each piece of them needed its own.
+  A key that types the byte already there changes nothing and does not mark
+  the window as modified.  When there is no memory for the record of the
+  first change of Beautify or of a completion, nothing is changed.
 
 * The Modern keys comment, move and copy lines.  Ctrl-/ (the byte 0x1f every
   terminal sends) comments the cursor's line or the selected lines with the

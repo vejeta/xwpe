@@ -178,7 +178,6 @@ def _found(found, action, field):
 
 
 # @scenario SC-edit-model-utf8-17
-@still_open("undo of an overwrite gives back other text than the model; not yet classified")
 def test_covering_row_r001_undo_after_an_overwrite_gives_back_what_the_model_says(tmp_path):
     """Editor-attributed `undo text`, the largest group of the run: an `é`,
     a brace and a blank typed, Shift-Left, a blank, Ctrl-U, in overwrite mode

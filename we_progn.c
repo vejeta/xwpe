@@ -1490,7 +1490,14 @@ int e_mbt_cnd(BUFFER *b, int *ii, int *jj, int n, int sw, int *cmnd)
  return(0);  
 }
 
-int e_mk_beauty(int sw, int ndif, FENSTER *f)
+/**
+ * e_mk_beauty_text - Lay out the lines of the open window @f as Beautify
+ * asks (@sw: the scope and the tabs, @ndif: the columns of an indent).
+ *
+ * The text changes in many small pieces; e_mk_beauty makes them one step.
+ * Return: 0.
+ */
+static int e_mk_beauty_text(int sw, int ndif, FENSTER *f)
 {
  BUFFER *b;
  SCHIRM *s;
@@ -1505,10 +1512,6 @@ int e_mk_beauty(int sw, int ndif, FENSTER *f)
  int *vkcb;
  POINT sa, se, sb;
 
- /* Beautify asks before reserving memory, so a closed window only says why. */
- f = e_edit_window(f, "Beautify block");
- if (f == NULL)
-  return(0);
  tstr = MALLOC(sizeof(char));
  bstr = MALLOC((ndif+1)*sizeof(char));
  nvek = MALLOC(sizeof(int));
@@ -1771,6 +1774,31 @@ int e_mk_beauty(int sw, int ndif, FENSTER *f)
  e_buffer_cursor_set(b, sb.y, sb.x);
  e_schirm(f, 1);
  WpeMouseRestoreShape();
+ return(0);
+}
+
+/**
+ * e_mk_beauty - Beautify the text of window @f: the whole file, the block or
+ * the part below the cursor, with indents of @ndif columns.
+ * @sw: bit 1 the block, bit 2 from the cursor, bit 4 no tabs.
+ *
+ * Every change of the layout is one step, so a single Ctrl-U gives back
+ * the text as it was before Beautify, however many lines it changed.  When
+ * memory cannot keep the record of the first change, nothing is changed.
+ * Return: 0.
+ */
+int e_mk_beauty(int sw, int ndif, FENSTER *f)
+{
+ BUFFER *b;
+
+ /* Beautify asks before reserving memory, so a closed window only says why. */
+ f = e_edit_window(f, "Beautify block");
+ if (f == NULL)
+  return(0);
+ b = e_window_text(f);
+ e_buffer_step_begin(b);
+ e_mk_beauty_text(sw, ndif, f);
+ e_buffer_step_end(b);
  return(0);
 }
 

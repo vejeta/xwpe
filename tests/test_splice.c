@@ -3974,8 +3974,56 @@ static void case_a_change_that_cuts_its_head_keeps_its_places(void)
  fixture_free();
 }
 
+/* An action of two changes (the old text out, the new in) whose first change
+   was refused for memory is refused whole: the second never goes in beside
+   the old text, even with memory back, and the next step is not held back. */
+static void case_the_first_refused_change_of_a_step_refuses_the_rest(void)
+{
+ const char *seed[] = {"abc", "def", "ghi"};
+ int r;
+
+ fixture_spec(seed, 3);
+ e_buffer_step_begin(&buf);
+ e_buffer_test_fail_allocs(1);
+ r = e_buffer_change_begin(&buf, 0, 1, 1, 0, 'r');
+ e_buffer_test_fail_allocs(0);
+ chk("71 the first change of the step is refused for memory", r, E_BUFFER_NOMEM);
+ chk("71 the second one is refused too, with memory back",
+     e_buffer_change_begin(&buf, 2, 0, 0, 1, 'a'), E_BUFFER_NOMEM);
+ chk("71 no bracket is left open", buf.change_depth, 0);
+ chk("71 no cover is left open", buf.covered, 0);
+ chk_str("71 the text as it was", rows_of(), "abc$|def$|ghi$");
+ e_buffer_step_end(&buf);
+ chk("71 a change of the next step is not refused",
+     e_buffer_change_begin(&buf, 2, 0, 0, 1, 'a'), E_BUFFER_OK);
+ e_buffer_change_end(&buf);
+ fixture_free();
+}
+
+/* A key that leaves the cursor away from where its change started says so:
+   Ctrl-R puts the cursor where the key left it, Ctrl-U where it stood. */
+static void case_a_change_can_name_the_cursor_ctrl_r_puts_back(void)
+{
+ const char *seed[] = {"abc", "", "def"};
+
+ fixture_spec(seed, 3);
+ e_buffer_cursor_set(&buf, 1, 0);
+ chk("72 the bracket opens", e_buffer_change_begin(&buf, 1, 0, 0, 0, 'r'), E_BUFFER_OK);
+ change_rows(1, 1, seed, 0);
+ e_buffer_cursor_set(&buf, 0, 3);
+ e_buffer_change_cursor_after(&buf);
+ chk("72 the change is kept", e_buffer_change_end(&buf), E_BUFFER_CHANGE_KEPT);
+ chk("72 Undo", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ chk("72 the cursor stands where it stood before the key", buf.b.y * 100 + buf.b.x, 100);
+ chk("72 Redo", e_buffer_redo(&buf, &scr), E_BUFFER_OK);
+ chk("72 the cursor is where the key left it", buf.b.y * 100 + buf.b.x, 3);
+ fixture_free();
+}
+
 int main(void)
 {
+ case_the_first_refused_change_of_a_step_refuses_the_rest();
+ case_a_change_can_name_the_cursor_ctrl_r_puts_back();
  case_a_change_bracket_records_the_rows_it_found();
  case_a_refused_change_that_opened_a_row_leaves_no_record();
  case_a_change_that_cuts_its_head_keeps_its_places();

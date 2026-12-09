@@ -283,6 +283,8 @@ typedef struct BFF {
  int covered;          /* cover depth: splices inside record nothing */
  int step_depth;       /* step depth: records inside are one Ctrl-U */
  int step_pushed;      /* records pushed in the open step */
+ int step_refused;     /* the open step's first change was refused for want of memory:
+                          every other change of the step is refused too */
  int undo_steps;       /* actions on ud: the bound cuts when one more comes */
  unsigned list_serial; /* counts every record linked or taken off, for step tokens */
  POINT step_blk[WPE_BLOCK_ENDS]; /* the block when the open step began */
@@ -292,6 +294,7 @@ typedef struct BFF {
  int change_depth;     /* change bracket depth: only the outermost one keeps a record */
  int change_lost;      /* the outermost bracket could not take its record and the change
                           went on: its end empties both lists */
+ int change_cursor_after;   /* the cursor where the change ends is where Ctrl-R puts it */
  int change_lines;     /* mxlines when the outermost bracket began */
  int change_has_top, change_has_bot;   /* a row above / below the span stood then */
  unsigned long long change_top, change_bot;   /* the sums of those two rows */

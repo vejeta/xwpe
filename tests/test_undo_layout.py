@@ -10,8 +10,8 @@ Ctrl-R give back with the state the editor reported before and after the
 key.
 
 Every row asserts what the editor should do.  A row for a change the owner
-of the undo records does not keep yet (a replacement, a key over a byte, a
-block action) is recorded as an incoherence until it does.
+of the undo records does not keep yet (a block action) is recorded as an
+incoherence until it does.
 """
 import random
 
@@ -179,16 +179,8 @@ def run_actions(session, case):
         after_dump = leave_box(session, session.send(OPS[name] if name in OPS else BLOCK_OPS[name]))
         if after_dump.win.ud > undo_before:
             steps.append(((nav, name), before, snapshot(after_dump),
-                          (before_nav.win.cursor, after_dump.win.cursor,
-                           takes_an_empty_row(name, before_nav.win))))
+                          (before_nav.win.cursor, after_dump.win.cursor)))
     return steps
-
-
-def takes_an_empty_row(name, win):
-    """Is the key a Backspace on an empty row?  The row goes as a line
-    record of its own, whose Ctrl-R puts the cursor elsewhere than a change
-    record's does (an explicit row below records it)."""
-    return name == "backspace" and win.lines[win.y][1] == b""
 
 
 # The keys whose Ctrl-U puts the cursor where it stood before the key (the
@@ -242,7 +234,7 @@ def all_failures(workdir, case):
             if what:
                 found.append((what, "Ctrl-U of step %d %s: %s differs, want %s got %s" % (
                     k, action, what, shape(before), shape(got))))
-            elif action[1] in CURSOR_UNDO_OPS and not cursors[2]:
+            elif action[1] in CURSOR_UNDO_OPS:
                 said = cursor_failure(cursors[0], dump.win, "Ctrl-U", k, action)
                 if said:
                     found.append(("cursor", said))
@@ -253,7 +245,7 @@ def all_failures(workdir, case):
             if what:
                 found.append((what, "Ctrl-R of step %d %s: %s differs, want %s got %s" % (
                     k, action, what, shape(after), shape(got))))
-            elif action[1] in CURSOR_REDO_OPS and not cursors[2]:
+            elif action[1] in CURSOR_REDO_OPS:
                 said = cursor_failure(cursors[1], dump.win, "Ctrl-R", k, action)
                 if said:
                     found.append(("cursor", said))
@@ -344,11 +336,6 @@ SHRUNK_REDS = {
 }
 
 
-# The cases whose change the owner of the undo records does not keep yet: a
-# replacement that wraps (Search > Replace), kept as a character record.
-SHRUNK_STILL_RED = {"rows-replace-long-40"}
-
-
 def check_every_state_back(workdir, name):
     """Run the actions of the case @name, Ctrl-U once per step and Ctrl-R
     once per step: the bytes, the rows and the breakpoints of the state
@@ -358,18 +345,11 @@ def check_every_state_back(workdir, name):
 
 
 # @scenario SC-edit-model-17
-@pytest.mark.parametrize("name", sorted(set(SHRUNK_REDS) - SHRUNK_STILL_RED))
+@pytest.mark.parametrize("name", sorted(SHRUNK_REDS))
 def test_ctrl_u_and_ctrl_r_give_every_state_back(tmp_path, name):
-    """Typing, Backspace, Delete, Enter, Tab, Ctrl-T and wide characters at
-    the margin: each Ctrl-U and Ctrl-R gives the state of its step back."""
-    check_every_state_back(str(tmp_path), name)
-
-
-# @scenario SC-edit-model-17
-@wpe_driver.incoherence("Ctrl-U and Ctrl-R of a replacement that wraps give back other rows and bytes: "
-                        "the replacement is still a character record that names a row and a column")
-@pytest.mark.parametrize("name", sorted(SHRUNK_STILL_RED))
-def test_ctrl_u_and_ctrl_r_give_a_replacement_back(tmp_path, name):
+    """Typing, Backspace, Delete, Enter, Tab, Ctrl-T, wide characters and a
+    replacement at the margin: each Ctrl-U and Ctrl-R gives the state of its
+    step back."""
     check_every_state_back(str(tmp_path), name)
 
 
@@ -452,13 +432,40 @@ def test_backspace_in_a_soft_row_gives_the_byte_back_marked_where_it_stood(tmp_p
 
 
 # @scenario SC-edit-model-17
-@wpe_driver.incoherence("Ctrl-R of a Backspace on an empty row leaves the cursor at the start of the row "
-                        "above, not at its end where the key left it: the row goes as a line record "
-                        "that names the cursor of the key, not the one after it")
 def test_ctrl_r_of_backspace_on_an_empty_row_puts_the_cursor_at_the_end_of_the_row_above(tmp_path):
     _undone, redone = undo_redo_views(str(tmp_path), b"abc\ndef\n",
                                       [CTRL_HOME, DOWN, END, "\r", BACKSPACE])
     assert redone[0] == (1, 3), redone
+
+
+# @scenario SC-edit-model-17
+def test_a_key_over_a_wide_character_is_one_undo_that_gives_the_character_back(tmp_path):
+    """Overwrite mode, a byte typed over an accented letter: one Ctrl-U gives
+    the letter back whole, the next Ctrl-U has nothing of that key left to
+    take, and Ctrl-R types over it again."""
+    seed = "aéb\n".encode()
+    with EditSession(str(tmp_path), seed, filename="t.c") as s:
+        s.send([CTRL_HOME, RIGHT, INSERT, "x", INSERT])
+        typed = s.send([]).win.disk()
+        undone = s.send([CTRL_U]).win
+        again = s.send([CTRL_U]).win.disk()
+        redone = s.send([CTRL_R]).win.disk()
+    assert typed == b"axb\n", typed
+    assert undone.disk() == seed, undone.disk()
+    assert again == seed, again
+    assert redone == b"axb\n", redone
+
+
+# @scenario SC-edit-model-17
+def test_a_key_over_the_same_byte_changes_nothing_and_leaves_no_step(tmp_path):
+    """Overwrite mode, the byte that is already there typed over itself: the
+    text is the same, the window is not marked as modified and Undo has no
+    step for it."""
+    with EditSession(str(tmp_path), b"abc\n", filename="t.c") as s:
+        before = s.send([CTRL_HOME]).win
+        after = s.send([INSERT, "a", INSERT]).win
+    assert after.ud == before.ud, (before.ud, after.ud)
+    assert after.disk() == b"abc\n", after.disk()
 
 
 # ---- block kinds, run apart ------------------------------------------------
@@ -507,28 +514,14 @@ def random_case(kind, m, rng):
     return {"seed": kind, "m": m, "bp": [rng.randrange(1, 3)] if rng.random() < 0.3 else [], "acts": acts}
 
 
-# The kind whose random draws still reach a replacement that wraps (it is a
-# character record yet), at both widths.
-PROPERTY_STILL_RED = ["long"]
-
-
 # @scenario SC-edit-model-17
 @pytest.mark.parametrize("m", PROPERTY_WIDTHS)
-@pytest.mark.parametrize("kind", [k for k in PROPERTY_KINDS if k not in PROPERTY_STILL_RED])
+@pytest.mark.parametrize("kind", PROPERTY_KINDS)
 def test_random_actions_at_the_margin_are_undone_and_redone_exactly(tmp_path, kind, m):
     """Typing, wide characters, Backspace, Delete, Enter, Tab, Ctrl-Y,
     overwrite, Ctrl-/, indent and replace at random places of a wrapped line,
     at Max. Columns 120 and 40; each Ctrl-U compared with the state before
     (bytes, rows, breakpoints), each Ctrl-R with the state after."""
-    check_random_cases(tmp_path, kind, m)
-
-
-# @scenario SC-edit-model-17
-@wpe_driver.incoherence("a random replacement at the margin, then Ctrl-U: the rows or the bytes of before "
-                        "do not come back (kind long, rng seed 11)")
-@pytest.mark.parametrize("m", PROPERTY_WIDTHS)
-@pytest.mark.parametrize("kind", PROPERTY_STILL_RED)
-def test_random_replacements_at_the_margin_are_undone_and_redone_exactly(tmp_path, kind, m):
     check_random_cases(tmp_path, kind, m)
 
 

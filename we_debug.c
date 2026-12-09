@@ -34093,6 +34093,36 @@ static int e_lsp_ui_complete(FENSTER *f)
 }
 
 /**
+ * e_lsp_complete_put - Put the chosen completion @ins in place of the
+ * @prefix bytes of the word typed before the cursor.
+ * @b, @s: the buffer and its screen.
+ *
+ * The word goes out and the completion goes in as one step, so one Ctrl-U
+ * gives the word back.  When the word cannot come out (memory, a window the
+ * user cannot change) nothing is put in and the cursor stays where it was.
+ */
+static void e_lsp_complete_put(BUFFER *b, SCHIRM *s, const char *ins, int prefix)
+{
+ int typed_at = b->b.x;
+
+ e_buffer_step_begin(b);
+ if (prefix > 0)
+ {
+  e_buffer_cursor_set(b, b->b.y, typed_at - prefix);
+  if (e_del_nchar(b, s, b->b.x, b->b.y, prefix) == E_CHAR_REFUSED)
+  {
+   e_buffer_cursor_set(b, b->b.y, typed_at);
+   e_buffer_step_end(b);
+   return;
+  }
+ }
+ /* the insert leaves the cursor behind the completion, on the row it
+    wrapped to when it is longer than the room left */
+ e_ins_nchar(b, s, (char *)ins, b->b.x, b->b.y, strlen(ins));
+ e_buffer_step_end(b);
+}
+
+/**
  * e_lsp_complete_show - The candidates came: the list drops down at the
  * cursor and the chosen one replaces the word typed so far; with none, a
  * box says so.
@@ -34106,7 +34136,7 @@ static void e_lsp_complete_show(FENSTER *f, const e_lsp_ask_t *a)
  const char *labels[E_LSP_ASK_ITEMS_MAX];
  char insbuf[256];
  const char *ins;
- int n = a->n, i, sel, prefix = 0, inslen;
+ int n = a->n, i, sel, prefix = 0;
 
  if (n <= 0)
  {  e_error("No completions.", 0, f->fb);  return;  }
@@ -34136,17 +34166,7 @@ static void e_lsp_complete_show(FENSTER *f, const e_lsp_ask_t *a)
   insbuf[k] = '\0';
   ins = insbuf;
  }
- inslen = strlen(ins);
- if (prefix > 0)
- {
-  int typed_at = b->b.x;
-
-  e_buffer_cursor_set(b, b->b.y, typed_at - prefix);
-  e_del_nchar(b, s, b->b.x, b->b.y, typed_at - b->b.x);
- }
- /* the insert leaves the cursor behind the completion, on the row it
-    wrapped to when it is longer than the room left */
- e_ins_nchar(b, s, (char *)ins, b->b.x, b->b.y, inslen);
+ e_lsp_complete_put(b, s, ins, prefix);
  e_schirm(f, 1);
 }
 

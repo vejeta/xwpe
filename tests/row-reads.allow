@@ -43,7 +43,7 @@ W|we_edit.c|e_ins_cut_row|1|ends a wrapped row at the cut
 W|we_edit.c|e_ins_wrap_tail_down|4|fills the new row of a wrap
 W|we_edit.c|e_line_make_hard_empty|4|turns a fresh row into an empty line
 W|we_edit.c|e_overwrite_back|1|overwrites a byte of a row
-W|we_edit.c|e_put_char|1|overwrites a byte of a row
+W|we_edit.c|e_put_char_over_byte|1|overwrites a byte of a row inside its change bracket
 W|we_edit.c|e_row_remeasure|2|sets the length and count of a row
 W|we_fl_unix.c|e_ed_man|1|marks a man page row in place
 W|we_prog.c|e_build_mark_row|4|puts the warning mark in front of a row

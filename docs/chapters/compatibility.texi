@@ -429,7 +429,16 @@ they found, so @kbd{Ctrl-U} gives back the text and its rows exactly, and
 @kbd{Ctrl-R} puts the change in again the same way.  When there is no memory
 to keep that record the key changes nothing and the status row says so; in
 an action that has already changed something, the rest of it is made and
-Undo and Redo are emptied instead, and the status row says that.
+Undo and Redo are emptied instead, and the status row says that.  The same
+holds for a key typed over a character, for each replacement of
+@samp{Search > Replace} and Change All (one that wraps or is longer than a
+row too), for Backspace on an empty row, for Beautify and for a completion
+taken from the language server.  Beautify and a completion are one
+@kbd{Ctrl-U} each; the original needed one for every piece they changed.  An
+action of several pieces whose first change cannot be recorded for want of
+memory changes nothing, never one piece of it.  A key that types the byte
+that is already there changes nothing and does not mark the window as
+modified.
 
 @item Enter with auto-indent
 @cindex undo, auto-indent

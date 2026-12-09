@@ -39,6 +39,7 @@
 
 static void e_say_nomem_until_key(const char *what);
 static int e_del_line(int yd, BUFFER *b, SCHIRM *s);
+static int e_char_change_open(BUFFER *b, int y, int x, int n_out, int n_in, int change);
 int e_codepoint_to_utf8(int cp, unsigned char *out);
 
 /* The byte a terminal reads for Backspace when nobody said otherwise. */
@@ -2027,6 +2028,11 @@ static int e_key_is_vertical_move(int c)
  * e_backspace_empty_row - Backspace on an empty row: the row goes and the
  * cursor stands at the end of the row above, on the last character of it
  * when that row goes on without a line break.
+ *
+ * The row and the cursor move are one change of the rows, so Ctrl-U brings
+ * the row back with the cursor where it stood, and Ctrl-R takes it away
+ * again with the cursor at the end of the row above, where the key left it.
+ * When memory cannot keep the record the row stays and the status row says so.
  */
 static void e_backspace_empty_row(BUFFER *b, SCHIRM *s)
 {
@@ -2034,12 +2040,16 @@ static void e_backspace_empty_row(BUFFER *b, SCHIRM *s)
     row above is named, not stepped to. */
  int row_above = b->b.y - 1;
 
+ if (e_char_change_open(b, b->b.y, 0, 0, 0, 'r') != E_BUFFER_OK)
+  return;
  e_del_line(b->b.y, b, s);
  if (row_above < 0)
   row_above = 0;
  e_buffer_cursor_set(b, row_above, wpe_row_len(b, row_above));
  if (wpe_row_byte(b, row_above, wpe_row_len(b, row_above)) == '\0')
   e_buffer_cursor_step(b, -1);
+ e_buffer_change_cursor_after(b);
+ e_buffer_change_end(b);
 }
 
 /**
@@ -5112,14 +5122,16 @@ static int e_ins_run_is_long(BUFFER *b, int n)
  * already wider than Max. Columns (a view's compiler line) has no room for
  * one more byte.  A run longer than a row always goes in (e_ins_long_run),
  * except under another change's cover, whose record could not give it back:
- * no caller puts one there.
+ * no caller puts one there.  The bracket of a replacement is no such cover:
+ * it keeps the rows the run takes, so the replacement goes in under it.
  * Return: 1 when refused (traced, the text unchanged).
  */
 static int e_ins_run_refused(BUFFER *b, int ya, int n)
 {
  if (wpe_row_len(b, ya) > E_BUFFER_ROW_TEXT_MAX(b))
   return(e_ins_refused_wide(b, ya, n));
- if (e_ins_run_is_long(b, n) && e_buffer_covered(b))
+ if (e_ins_run_is_long(b, n) && e_buffer_covered(b) &&
+     !e_buffer_covered_by_change_only(b))
   return(e_ins_refused_wide(b, ya, n));
  return(0);
 }
@@ -5454,14 +5466,38 @@ static int e_char_start_before(BUFFER *b, int x, int y)
  * a `€`) with the one byte typed.
  * @b, @s: the buffer and its screen; @cc: the byte; @k: the bytes replaced.
  *
- * The whole character goes, so the row stays valid UTF-8, and the record
- * keeps every byte it replaced: Ctrl-U gives the character back whole and
+ * The whole character goes, so the row stays valid UTF-8, and the change
+ * keeps the rows it touched: Ctrl-U gives the character back whole and
  * Ctrl-R types over it again.  The cursor ends after the byte typed, as for
  * any overwrite.
  */
 static void e_put_char_over_wide(BUFFER *b, SCHIRM *s, unsigned char cc, int k)
 {
  e_replace_occurrence(b, s, b->b.x, b->b.y, k, &cc, 1);
+}
+
+/**
+ * e_put_char_over_byte - Overwrite the one byte at the cursor with @cc and
+ * step behind it.
+ * @b: the buffer; @cc: the byte.
+ *
+ * The change is one record of the row it is on, so Ctrl-U gives the byte
+ * back and Ctrl-R types it again, with the cursor where the key left it.  A
+ * key that types the byte that is already there changes nothing and counts
+ * as no change.  When memory cannot keep the record the byte stays as it was
+ * and the status row says so.
+ * Return: E_BUFFER_OK, or the refusal of the change owner (nothing changed).
+ */
+static int e_put_char_over_byte(BUFFER *b, unsigned char cc)
+{
+ int r = e_char_change_open(b, b->b.y, b->b.x, 1, 1, 'p');
+
+ if (r != E_BUFFER_OK)
+  return(r);
+ b->bf[b->b.y].s[b->b.x] = cc;
+ e_buffer_cursor_step(b, 1);
+ e_char_change_close(b, 1);
+ return(E_BUFFER_OK);
 }
 
 /*     Overwriting of a character       */
@@ -5484,13 +5520,8 @@ int e_put_char(int c, BUFFER *b, SCHIRM *s)
  k = e_char_bytes_at(b, b->b.x, b->b.y);
  if (k > 1)
   e_put_char_over_wide(b, s, cc, k);
- else
- {
-  e_add_undo('p', b, b->b.x, b->b.y, 1);
-  e_char_count_change(b, 1);
-  b->bf[b->b.y].s[b->b.x] = c;
-  e_buffer_cursor_step(b, 1);
- }
+ else if (e_put_char_over_byte(b, cc) != E_BUFFER_OK)
+  return(E_CHAR_REFUSED);
  return(b->b.x);
 }
 
@@ -5874,24 +5905,43 @@ int e_add_undo(int sw, BUFFER *b, int x, int y, int n)
 }
 
 /**
- * e_replace_long - Replace @sn characters at (@x, @y) by @rn bytes, more
- * than a row holds, as one Ctrl-U.
- * @b, @s: the buffer and its screen; @text: the replacement.
+ * e_replace_swap - Take @sn characters out at (@x, @y) and put the @rn bytes
+ * of @text in their place, inside the bracket of the replacement.
+ * @b, @s: the buffer and its screen.
  *
- * The deletion keeps its own record and the long run its line record, both
- * in one step: one Ctrl-U takes the replacement out and gives the old text
- * back, one Ctrl-R puts it in again, every byte.  Nothing is deleted that
- * the insert could then refuse: a long run always goes in.
- * Return: 1 (the window was already asked).
+ * What Search > Replace does with one hit.  The text goes in only when the
+ * old text came out, so a replacement is never left as an insertion beside
+ * the text it was to replace.
+ * Return: 1 when the old text came out and the new went in, else 0.
  */
-static int e_replace_long(BUFFER *b, SCHIRM *s, int x, int y, int sn,
+static int e_replace_swap(BUFFER *b, SCHIRM *s, int x, int y, int sn,
                           unsigned char *text, int rn)
 {
- e_buffer_step_begin(b);
- e_del_nchar(b, s, x, y, sn);
- e_ins_nchar(b, s, text, x, y, rn);
- e_buffer_step_end(b);
- return(1);
+ if (e_del_nchar(b, s, x, y, sn) == E_CHAR_REFUSED)
+  return(0);
+ return(e_ins_nchar(b, s, text, x, y, rn) != E_CHAR_REFUSED);
+}
+
+/**
+ * e_replace_bracketed - Replace @sn characters at (@x, @y) by the @rn bytes
+ * of @text as one change of the rows, however many rows the new text takes.
+ * @b, @s: the buffer and its screen.
+ *
+ * One Ctrl-U gives the old text back on the rows it stood on, wrapped as
+ * they were; one Ctrl-R puts the new text in again, every byte.  When memory
+ * cannot keep that record nothing is replaced and the status row says so.
+ * Return: 1 when replaced, 0 when the window refused the replacement.
+ */
+static int e_replace_bracketed(BUFFER *b, SCHIRM *s, int x, int y, int sn,
+                               unsigned char *text, int rn)
+{
+ int done;
+
+ if (e_char_change_open(b, y, x, sn, rn, 's') != E_BUFFER_OK)
+  return(0);
+ done = e_replace_swap(b, s, x, y, sn, text, rn);
+ e_buffer_change_end(b);
+ return(done);
 }
 
 /**
@@ -5900,12 +5950,11 @@ static int e_replace_long(BUFFER *b, SCHIRM *s, int x, int y, int sn,
  * occurrence it changes.
  * @b, @s: the buffer and its screen.
  *
- * The record is kept first, then the two halves of the swap run covered
- * with it as their pocket.  A replacement that makes its line wrap moves
- * the breakpoints below it down with their code, as typing does, and Undo
- * moves them back; the record follows the replacement to the row it
- * wrapped onto, so Ctrl-U puts the old text back where the new one is.
- * A replacement longer than a row takes several rows: e_replace_long.
+ * The whole replacement is one change of the rows it touches (the bracket
+ * of the change owner), so one Ctrl-U gives the old text back on the rows it
+ * stood on, and the breakpoints below a replacement that made its line wrap
+ * go back with their code.  A replacement longer than a row takes several
+ * rows, still one change.
  * An occurrence of no characters (a `^` or `$` that matched empty) is a
  * place: the replacement is put in there and nothing is taken out, and an
  * empty replacement changes nothing at all, not even the modified mark.
@@ -5914,8 +5963,6 @@ static int e_replace_long(BUFFER *b, SCHIRM *s, int x, int y, int sn,
 int e_replace_occurrence(BUFFER *b, SCHIRM *s, int x, int y, int sn,
                          unsigned char *text, int rn)
 {
- Undo *rec;
-
  if (sn == 0 && rn == 0)
   return(1);                 /* an empty place made empty: nothing to record */
  if (e_buffer_change_refused(b))
@@ -5927,16 +5974,7 @@ int e_replace_occurrence(BUFFER *b, SCHIRM *s, int x, int y, int sn,
   wpe_buffer_say_partial(b);
   return(0);
  }
- if (e_ins_run_is_long(b, rn))
-  return(e_replace_long(b, s, x, y, sn, text, rn));
- b->f->fd.rn = rn;     /* the record keeps the replacement's length */
- rec = e_char_record('s', b, x, y, sn);
- e_buffer_cover_begin(b, rec);
- e_del_nchar(b, s, x, y, sn);
- e_ins_nchar(b, s, text, x, y, rn);
- e_char_record_place(rec, b->b.x - rn, b->b.y);
- e_buffer_cover_end(b);
- return(1);
+ return(e_replace_bracketed(b, s, x, y, sn, text, rn));
 }
 
 /* What the screen's owner calls the paint of a window's new text. */

@@ -352,7 +352,9 @@ void   e_buffer_cover_end(BUFFER *b);
    (typed), 'r' (deleted), 's' (replaced) or 'p' (overwrote). */
 int    e_buffer_change_begin(BUFFER *b, int y, int x, int n_out, int n_in, int change);
 int    e_buffer_change_end(BUFFER *b);
+void   e_buffer_change_cursor_after(BUFFER *b);
 int    e_buffer_covered(BUFFER *b);
+int    e_buffer_covered_by_change_only(BUFFER *b);
 void   e_buffer_step_begin(BUFFER *b);
 void   e_buffer_step_end(BUFFER *b);
 /* What the owner hands out when a step closes, to join a later change to it. */

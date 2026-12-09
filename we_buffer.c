@@ -234,6 +234,20 @@ int e_buffer_covered(BUFFER *b)
  return(buffer_covered_now(b));
 }
 
+/**
+ * e_buffer_covered_by_change_only - Is the only cover over the buffer the
+ * bracket of one text change?
+ * @b: the buffer.
+ *
+ * The bracket keeps the rows it can touch, so a change inside it can still
+ * be given back by Ctrl-U, however many rows a run of text takes.  Any other
+ * cover leaves its records to its own replay.  Return: 1 when so.
+ */
+int e_buffer_covered_by_change_only(BUFFER *b)
+{
+ return(b->change_depth > 0 && b->covered == 1);
+}
+
 /* The clipboard (window 0) shown in front, in its viewer.  Behind other
    windows it is the editor's to fill: every Copy does. */
 static int buffer_is_clipboard_in_front(BUFFER *b)
@@ -5642,13 +5656,16 @@ static void buffer_change_back_note(BUFFER *b, Undo *rec, int y, int x)
 
 /* The same two places in the rows the change left, for the inverse record:
    where Ctrl-R puts the cursor and the block.  The start is the one the
-   change had, read again in the rows it left. */
+   change had, read again in the rows it left, unless the change said that
+   the cursor it leaves is where Ctrl-R puts it. */
 static void buffer_change_fwd_note(BUFFER *b, Undo *rec)
 {
  const POINT *s = &rec->start_back;
 
  buffer_change_point(b, s->y, s->x, 0, &rec->start_fwd);
  buffer_change_point(b, s->y, s->x, rec->n_in, &rec->end_fwd);
+ if (b->change_cursor_after)
+  e_buffer_pos_set(b, &rec->start_fwd, b->b.y, b->b.x);
 }
 
 /* Take the record of a change that starts at column @x of row @y: the rows
@@ -5693,6 +5710,14 @@ static int buffer_change_may_refuse(const BUFFER *b)
  return(b->shell || b->step_depth == 0 || b->step_pushed == 0);
 }
 
+/* Did the open step's first change already go without its record?  Then the
+   rest of the step is refused too, so an action of two changes (take the
+   old text out, put the new in) is never left with only one of them. */
+static int buffer_step_refused_now(const BUFFER *b)
+{
+ return(b->step_depth > 0 && b->step_refused);
+}
+
 /**
  * e_buffer_change_begin - Open the bracket of one change a character
  * primitive makes at column @x of row @y.
@@ -5708,7 +5733,10 @@ static int buffer_change_may_refuse(const BUFFER *b)
  * Return: E_BUFFER_OK; E_BUFFER_RANGE for a row past the text; or
  * E_BUFFER_NOMEM when the record could not be kept and the change may still
  * be refused (the caller makes none).  Where the change cannot be refused
- * any more, it is made, and its end empties both lists and says so.
+ * any more, it is made, and its end empties both lists and says so.  When
+ * the first change of an open step was refused, every later change of that
+ * step is refused as well, so an action made of two changes is either done
+ * or not done, never half.
  */
 int e_buffer_change_begin(BUFFER *b, int y, int x, int n_out, int n_in, int change)
 {
@@ -5722,11 +5750,17 @@ int e_buffer_change_begin(BUFFER *b, int y, int x, int n_out, int n_in, int chan
  if (y < 0 || y > b->mxlines)
   return(E_BUFFER_RANGE);
  b->change_lost = 0;
+ b->change_cursor_after = 0;
  if (b->history == E_BUFFER_HISTORY_FULL && !buffer_covered_now(b))
  {
+  if (buffer_step_refused_now(b))
+   return(E_BUFFER_NOMEM);
   r = buffer_change_open(b, y, x, n_out, n_in, change);
   if (r != E_BUFFER_OK && buffer_change_may_refuse(b))
+  {
+   b->step_refused = (b->step_depth > 0);
    return(r);
+  }
   b->change_lost = (r != E_BUFFER_OK);
  }
  e_buffer_cover_begin(b, NULL);
@@ -5878,6 +5912,21 @@ static int buffer_change_close(BUFFER *b, Undo *rec)
 }
 
 /**
+ * e_buffer_change_cursor_after - Say that the cursor the open change leaves
+ * is where Ctrl-R must put it.
+ * @b: the buffer, its cursor already where the key leaves it.
+ *
+ * For a key whose cursor does not stand where the change started (Backspace
+ * on an empty row ends at the end of the row above): Ctrl-R then brings the
+ * cursor where the key left it, not where the deleted text began.
+ */
+void e_buffer_change_cursor_after(BUFFER *b)
+{
+ if (b->change_depth == 1)
+  b->change_cursor_after = 1;
+}
+
+/**
  * e_buffer_change_end - Close the bracket e_buffer_change_begin opened.
  * @b: the buffer.
  *
@@ -5928,6 +5977,7 @@ void e_buffer_step_begin(BUFFER *b)
  if (b->step_depth == 0)
  {
   b->step_pushed = 0;
+  b->step_refused = 0;
   buffer_block_get(b, b->step_blk);
  }
  b->step_depth++;
@@ -5974,6 +6024,7 @@ int e_buffer_step_resume(BUFFER *b, const WpeStepToken *t)
  b->step_blk[0] = t->blk[0];
  b->step_blk[1] = t->blk[1];
  b->step_pushed = 1;
+ b->step_refused = 0;
  b->step_depth = 1;
  return(1);
 }
@@ -6019,6 +6070,7 @@ int e_buffer_depth_check(BUFFER *b)
  wpe_buffer_trace("buffer depth leak covered=%d step=%d", b->covered, b->step_depth);
  b->covered = 0;
  b->step_depth = 0;
+ b->step_refused = 0;
  b->pocket = NULL;
  e_buffer_record_free(b->change_rec);
  b->change_rec = NULL;
