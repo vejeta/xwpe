@@ -192,6 +192,10 @@ jobs:
           # have none); the editor under test always gets its own TERM regardless.
           TERM: "xterm-256color"
           SELECTED_TESTS: ${{ inputs.tests }}
+          # Rows that keep an evidence log write it here, so the tests/*.log
+          # upload below picks it up; without this they write under their
+          # own temporary folder.
+          XWPE_TEST_ARTIFACT_DIR: ${{ github.workspace }}/tests
         run: |
           python3 -m venv /tmp/ptenv
           /tmp/ptenv/bin/pip install --quiet pyte==0.8.2 pytest pytest-rerunfailures pytest-xdist

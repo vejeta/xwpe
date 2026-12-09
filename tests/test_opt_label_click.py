@@ -6,7 +6,6 @@ next to it saw nothing happen.  The hit region now spans the glyph plus the
 label.  Driven on the AI settings dialog, which has both.
 """
 import os
-import tempfile
 
 import pytest
 
@@ -24,7 +23,7 @@ def _click(s, col, row):
 
 
 def _open_ai_settings(tmp_path):
-    home = tempfile.mkdtemp()
+    home = str(tmp_path / "home")
     os.makedirs(os.path.join(home, ".config", "xwpe"), exist_ok=True)
     return WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                       env_extra={"XWPE_AI_ENABLE": "1", "HOME": home})

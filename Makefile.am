@@ -1794,6 +1794,11 @@ TESTS += tests/check-host-assumptions.sh
 # tests/test_watchdog.h.
 TESTS += tests/check-test-waits.sh
 
+# A row leaves nothing in TMPDIR: tests/check-test-tmp.sh fails on a pytest row
+# that makes a folder with tempfile.mkdtemp or mkstemp and removes nothing in
+# the same function (use tmp_path, or a with of TemporaryDirectory).
+TESTS += tests/check-test-tmp.sh
+
 # The host tools the rows need and where the Linux job gets each:
 # tests/ci-tools.txt is the one record.  tests/check-ci-tools.sh fails when a
 # tool a manifest row declares has no line there, when an installed tool's
@@ -2280,6 +2285,8 @@ EXTRA_DIST = \
   tests/host-assumptions.allow \
   tests/check-test-waits.sh \
   tests/check_test_waits.py \
+  tests/check-test-tmp.sh \
+  tests/check_test_tmp.py \
   tests/check-ci-tools.sh \
   tests/check_ci_tools.py \
   tests/ci-tools.txt \

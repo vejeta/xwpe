@@ -10,7 +10,6 @@ reloads the field.  This test types a key while provider "prova" is active,
 switches to "provb", and asserts the key was written to prova's file.
 """
 import os
-import tempfile
 
 import pytest
 
@@ -30,7 +29,7 @@ def _read_key_file(cfg, provider):
 
 # @scenario SC-ai-options-39
 def test_typed_key_survives_provider_switch(tmp_path):
-    home = tempfile.mkdtemp()
+    home = str(tmp_path / "home")
     cfg = os.path.join(home, ".config", "xwpe")
     os.makedirs(cfg)
     with open(os.path.join(cfg, "xwperc"), "w") as fh:

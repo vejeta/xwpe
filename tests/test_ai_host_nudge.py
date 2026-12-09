@@ -7,7 +7,6 @@ claudecli + Auto and runs the Agent, a one-time tip points them at it.
 """
 import os
 import subprocess
-import tempfile
 
 import pytest
 from wpe_driver import WpeSession, ALT, WPE_BIN
@@ -50,7 +49,9 @@ def test_agent_nudges_to_host_engine(tmp_path):
         # trust: the seam names the one folder this row runs it from.
         "XWPE_AI_CONTAIN_PATH_ALLOW": str(bindir),
     }
-    with WpeSession(tempfile.mkdtemp(), "int main(void){return 0;}\n",
+    work = tmp_path / "work"
+    work.mkdir()
+    with WpeSession(str(work),"int main(void){return 0;}\n",
                     env_extra=env, filename="a.c") as s:
         s.key(ALT.AI, delay=0.5); s.key("g", delay=0.7)   # Agent -> prompt popup
         s.key("do a thing", delay=0.4)
