@@ -271,6 +271,19 @@ def test_a_comment_keeps_the_cursor_on_its_character_in_a_line_of_two_rows():
 
 
 # @scenario SC-edit-model-68
+def test_a_comment_keeps_a_cursor_on_the_second_row_of_a_line_on_its_character():
+    """The cursor is three bytes into the second row of a line of 205 bytes:
+    the mark goes into the first row, and the cursor is still before the same
+    byte, two bytes on in the line."""
+    st = _long_state(205, 1, 3)
+    before = b"".join(r.data for r in st.rows)
+    done = _do(st, "comment_toggle")
+    after = b"".join(r.data for r in done.rows)
+    at = sum(len(r.data) for r in done.rows[:done.y]) + done.x
+    assert after == b"# " + before and at == 125 and after[at:at + 1] == before[123:124]
+
+
+# @scenario SC-edit-model-68
 def test_a_comment_keeps_the_cursor_on_its_character_in_a_line_the_mark_makes_wrap():
     """119 bytes and a two byte mark make the line wrap: the line has an added
     row, and the cursor is still before the f, back where it was after Ctrl-U
@@ -312,6 +325,7 @@ def test_unindent_of_a_line_with_nothing_to_take_off_makes_no_step():
 
 SEED = ("int a;\n  int b;\n\n/* c */\n    int d;\nlast\n")
 INDENTED = "        a\n        b\n    c\nd\n"
+LONG_SEED = "a" * 201 + "\nint b;\n"          # a line of two rows, commented with a pair
 
 
 def _steps(*names):
@@ -324,6 +338,8 @@ def _steps(*names):
 WALKS = {
     "comment_toggle": (SEED, _steps("down", "comment_toggle", "comment_toggle", "shift_down",
                                     "shift_down", "comment_toggle", "undo", "redo", "undo")),
+    "comment_long_pair": (LONG_SEED, _steps("right", "right", "right", "right", "right", "right",
+                                            "comment_toggle", "comment_toggle")),
     "comment_add": (SEED, _steps("shift_down", "shift_down", "shift_down", "comment_add",
                                  "undo", "redo", "comment_add")),
     "comment_remove": (SEED, _steps("down", "down", "down", "comment_remove", "comment_add",

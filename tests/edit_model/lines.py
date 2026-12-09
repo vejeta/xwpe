@@ -354,17 +354,17 @@ def _survey(rows, y0, y1, marks):
 
 
 def _add_to_line(rows, marks, indent, ls, le):
-    """Put the marks on the line; return where Ctrl-U leaves the cursor
-    when it takes the first of the two changes back (the end mark, else
-    the front mark): the changes are replayed from the last to the first,
-    so the cursor ends where the first one was made."""
+    """Put the marks on the line, the front mark first and the end mark
+    where the line ends then (the front mark can make the line wrap, and
+    Ctrl-U takes the changes back from the last to the first, each at the
+    place it was made); return where Ctrl-U leaves the cursor when it takes
+    the first of the two back: the front mark's."""
     front, close = marks
-    undo_at = (ls, indent)
-    if close is not None:
-        undo_at = (le, rows.str_len(le))
-        rows.ins_nchar(GAP + close, rows.str_len(le), le)
     rows.ins_nchar(front + GAP, indent, ls)
-    return undo_at
+    if close is not None:
+        end = _line_last(rows, ls)
+        rows.ins_nchar(GAP + close, rows.str_len(end), end)
+    return (ls, indent)
 
 
 def _gap_at(rows, y, x):
@@ -446,9 +446,9 @@ def _comment_edits(rows, plan, ls, le):
     front, close = marks
     out = []
     if how == ADD:
+        out.append((ls, indent, 0, len(front) + 1, True))
         if close is not None:
             out.append((le, rows.str_len(le), 0, 1 + len(close), False))
-        out.append((ls, indent, 0, len(front) + 1, True))
         return out
     e = 0
     if close is not None:
@@ -535,8 +535,11 @@ def _comment_carry_point(rows, plan, p, is_cursor):
     elif not _commented(rows, ls, le, marks):
         return lp
     line, flat = lp
-    for edit in _comment_edits(rows, plan, ls, le):
-        flat = _comment_edit_carry(edit, _flat_in_line(rows, ls, edit[0], edit[1]), flat, is_cursor)
+    edits = _comment_edits(rows, plan, ls, le)
+    pre = [_flat_in_line(rows, ls, edit[0], edit[1]) for edit in edits]
+    for i, edit in enumerate(edits):
+        at = pre[i] + sum(e[3] - e[2] for j, e in enumerate(edits[:i]) if pre[j] <= pre[i])
+        flat = _comment_edit_carry(edit, at, flat, is_cursor)
     return (line, flat)
 
 

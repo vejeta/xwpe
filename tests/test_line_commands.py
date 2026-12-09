@@ -205,6 +205,63 @@ def test_the_cursor_stays_on_its_character_in_a_line_of_two_rows(tmp_path):
     assert _text(tmp_path, LONG_LINE + "\n", keys, "t.py") == want
 
 
+ALPHABET_LINE = ("abcdefghijklmnopqrstuvwxyz" * 8)[:205]   # two rows, the second of 85 bytes
+
+
+# @scenario SC-modern-keymap-14
+def test_the_cursor_on_the_second_row_of_a_line_stays_on_its_character(tmp_path):
+    """Down, then three Right: the cursor is before the t, 123 bytes into the line."""
+    keys = [DOWN] + [RIGHT] * 3 + [CTRL_SLASH_LEGACY, "X"]
+    want = "# " + ALPHABET_LINE[:123] + "X" + ALPHABET_LINE[123:] + "\n"
+    assert _text(tmp_path, ALPHABET_LINE + "\n", keys, "t.py") == want
+
+
+PAIR_SEEDS = {"ascii": "a" * 201, "utf8": "a" + "é" * 100}   # 201 bytes: two rows in the file
+
+
+# @scenario SC-modern-keymap-14
+@pytest.mark.parametrize("kind", sorted(PAIR_SEEDS))
+def test_ctrl_z_takes_a_pair_comment_of_a_line_of_two_rows_back_whole(tmp_path, kind):
+    """C comments with a pair: the front mark goes in the first row, the end
+    mark after the last.  One Ctrl-Z gives the line back byte for byte, and
+    Ctrl-Y puts both marks again."""
+    line = PAIR_SEEDS[kind]
+    seed = line + "\nint b;\n"
+    commented = "/* " + line + " */\nint b;\n"
+    assert _text(tmp_path, seed, [RIGHT] * 6 + [CTRL_SLASH_LEGACY], "t.c") == commented
+    undone = tmp_path / "undone"
+    undone.mkdir()
+    assert _text(undone, seed, [RIGHT] * 6 + [CTRL_SLASH_LEGACY, CTRL_Z], "t.c") == seed
+    redone = tmp_path / "redone"
+    redone.mkdir()
+    assert _text(redone, seed, [RIGHT] * 6 + [CTRL_SLASH_LEGACY, CTRL_Z, CTRL_Y], "t.c") == commented
+
+
+# @scenario SC-modern-keymap-14
+@pytest.mark.parametrize("length", [117, 201], ids=["one-row-wraps", "two-rows"])
+def test_ctrl_z_takes_a_pair_comment_of_a_line_that_wraps_back_whole(tmp_path, length):
+    """A line that is one row and wraps once the pair is in, and a line of two
+    rows: Ctrl-Z gives the line back byte for byte, and the pair comes off
+    again with Ctrl-/."""
+    line = "a" * length
+    plain = line + "\nint b;\n"
+    commented = "/* " + line + " */\nint b;\n"
+    assert _text(tmp_path, plain, [CTRL_SLASH_LEGACY, CTRL_Z], "t.c") == plain
+    off = tmp_path / "off"
+    off.mkdir()
+    assert _text(off, commented, [CTRL_SLASH_LEGACY], "t.c") == plain
+
+
+# @scenario SC-modern-keymap-14
+@wpe_driver.incoherence("Ctrl-Z of a pair taken off a line the file loaded as [3][120] rows puts back "
+                        "neither mark: the removal's undo records name rows the removal deleted")
+@pytest.mark.parametrize("length", [117, 201], ids=["one-row-wraps", "two-rows"])
+def test_ctrl_z_takes_a_pair_uncomment_of_a_line_that_wraps_back_whole(tmp_path, length):
+    line = "a" * length
+    commented = "/* " + line + " */\nint b;\n"
+    assert _text(tmp_path, commented, [CTRL_SLASH_LEGACY, CTRL_Z], "t.c") == commented
+
+
 # @scenario SC-modern-keymap-14
 def test_the_cursor_stays_on_its_character_in_a_line_the_mark_makes_wrap(tmp_path):
     keys = [RIGHT] * 5 + [CTRL_SLASH_LEGACY, "X"]

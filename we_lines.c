@@ -692,15 +692,19 @@ static int e_comment_gap_at(BUFFER *b, int y, int x)
 }
 
 /* One change a comment command makes to a line: @del bytes taken out at
-   column @x of row @y, or @ins bytes put in there.  @front tells the mark
-   at the front of the text from the end mark of a pair. */
+   column @x of row @y, or @ins bytes put in there, as the text stands before
+   the command.  @front tells the mark at the front of the text from the end
+   mark of a pair.  @at_end: the end mark of an added pair goes where the line
+   ends when it is made, which is not row @y once the front mark has made the
+   line wrap; @ls is the first row of the line. */
 typedef struct {
  int y, x;
  int del, ins;
  int front;
+ int at_end, ls;
 } ECommentEdit;
 
-#define E_COMMENT_EDITS 2   /* the end mark of a pair, then the front mark */
+#define E_COMMENT_EDITS 2   /* an added pair: the front mark, then the end mark */
 
 /**
  * e_comment_line_edits - What the command does to the line from row @ls to
@@ -710,8 +714,16 @@ typedef struct {
  * The one place that knows where the marks go in and where they come out.
  * The command's own code applies these edits to the owner's copy, and the
  * cursor and the block are carried through the same edits on the user's text,
- * so they cannot disagree.  The end mark comes first, so the front mark's
- * place is not moved by it.
+ * so they cannot disagree.
+ *
+ * The order keeps Ctrl-Z exact.  Every edit leaves an undo record at the row
+ * and column it was made at, and Ctrl-Z takes the records back last to
+ * first.  A mark put in at the front of a full row wraps its last bytes into
+ * the row below, and taking the mark out does not wrap them back, so an end
+ * mark put in before it would be recorded at a place that is no longer where
+ * it stands.  An added pair therefore gets its front mark first and its end
+ * mark after, where the line ends then; a removed pair loses its end mark
+ * first, which leaves the front mark's place alone.
  * Return: how many edits.
  */
 static int e_comment_line_edits(BUFFER *b, const EComment *plan, int ls, int le,
@@ -722,9 +734,9 @@ static int e_comment_line_edits(BUFFER *b, const EComment *plan, int ls, int le,
 
  if (plan->mode == E_COMMENT_ADD)
  {
+  ed[n++] = (ECommentEdit){ls, plan->indent, 0, m->open_n + 1, 1, 0, ls};
   if (m->close != NULL)
-   ed[n++] = (ECommentEdit){le, wpe_row_len(b, le), 0, 1 + m->close_n, 0};
-  ed[n++] = (ECommentEdit){ls, plan->indent, 0, m->open_n + 1, 1};
+   ed[n++] = (ECommentEdit){le, wpe_row_len(b, le), 0, 1 + m->close_n, 0, 1, ls};
   return(n);
  }
  if (m->close != NULL)
@@ -733,13 +745,13 @@ static int e_comment_line_edits(BUFFER *b, const EComment *plan, int ls, int le,
   if (e_comment_gap_at(b, le, e - 1) &&
       (le != ls || e - 1 >= e_comment_text_start(b, ls) + m->open_n))
    e--;
-  ed[n++] = (ECommentEdit){le, e, e_comment_text_end(b, le) - e, 0, 0};
+  ed[n++] = (ECommentEdit){le, e, e_comment_text_end(b, le) - e, 0, 0, 0, ls};
  }
  x = e_comment_text_start(b, ls);
  gap = e_comment_gap_at(b, ls, x + m->open_n);
  if (m->close != NULL && le == ls && x + m->open_n >= e)
   gap = 0;
- ed[n++] = (ECommentEdit){ls, x, m->open_n + gap, 0, 1};
+ ed[n++] = (ECommentEdit){ls, x, m->open_n + gap, 0, 1, 0, ls};
  return(n);
 }
 
@@ -750,10 +762,16 @@ static int e_comment_line_edits(BUFFER *b, const EComment *plan, int ls, int le,
 static void e_comment_edit_apply(BUFFER *b, SCHIRM *s, const EComment *plan, const ECommentEdit *ed)
 {
  unsigned char text[E_COMMENT_MARK_MAX];
+ int y = ed->y, x = ed->x;
 
+ if (ed->at_end)
+ {
+  y = e_lines_last_row(b, ed->ls);
+  x = wpe_row_len(b, y);
+ }
  if (ed->del > 0)
  {
-  e_del_nchar(b, s, ed->x, ed->y, ed->del);
+  e_del_nchar(b, s, x, y, ed->del);
   return;
  }
  if (ed->front)
@@ -766,7 +784,7 @@ static void e_comment_edit_apply(BUFFER *b, SCHIRM *s, const EComment *plan, con
   text[0] = E_COMMENT_GAP_BYTE;
   memcpy(text + 1, plan->marks.close, (size_t)plan->marks.close_n);
  }
- e_ins_nchar(b, s, text, ed->x, ed->y, ed->ins);
+ e_ins_nchar(b, s, text, x, y, ed->ins);
 }
 
 /**
@@ -891,6 +909,24 @@ static int e_lines_flat_in_line(BUFFER *b, int ls, int y, int x)
 }
 
 /**
+ * e_comment_edit_at - Where edit @i of a line is made, counted in bytes from
+ * the first byte of the line, once the edits made before it have been.
+ * @ed: the line's edits; @pre: where each is, in the text before the command.
+ *
+ * An edit made earlier in front of this one moves it along; one behind it
+ * does not.
+ */
+static int e_comment_edit_at(const ECommentEdit *ed, const int *pre, int i)
+{
+ int at = pre[i], j;
+
+ for (j = 0; j < i; j++)
+  if (pre[j] <= pre[i])
+   at += ed[j].ins - ed[j].del;
+ return(at);
+}
+
+/**
  * e_comment_carry_point - Where a place of the user's text stands once the
  * command has been made.
  * @b: the user's text, not yet changed; @plan: what the command will do;
@@ -904,6 +940,7 @@ static void e_comment_carry_point(BUFFER *b, const EComment *plan, const POINT *
                                   ELinePoint *lp)
 {
  ECommentEdit ed[E_COMMENT_EDITS];
+ int pre[E_COMMENT_EDITS];
  int ls, le, n, i;
 
  e_lines_point_note(b, p, lp);
@@ -915,7 +952,9 @@ static void e_comment_carry_point(BUFFER *b, const EComment *plan, const POINT *
   return;
  n = e_comment_line_edits(b, plan, ls, le, ed);
  for (i = 0; i < n; i++)
-  e_comment_edit_carry(&ed[i], e_lines_flat_in_line(b, ls, ed[i].y, ed[i].x), &lp->flat, is_cursor);
+  pre[i] = e_lines_flat_in_line(b, ls, ed[i].y, ed[i].x);
+ for (i = 0; i < n; i++)
+  e_comment_edit_carry(&ed[i], e_comment_edit_at(ed, pre, i), &lp->flat, is_cursor);
 }
 
 /**

@@ -1639,6 +1639,10 @@ Changes
   wrap.  A Shift-Tab typed before a waiting box (the commit hooks) is kept and
   given back like any other key, and a question counts it among the keys it
   ignores (its code lies among the editor's own, and it was taken for one).
+  Ctrl-Z of a pair comment (C) on a line of several rows no longer deletes
+  three bytes of the text and leaves the end mark behind: the front mark was
+  put in after the end mark and wrapped the line under the end mark's undo
+  record.
 
 * The Modern keys comment, move and copy lines.  Ctrl-/ (the byte 0x1f every
   terminal sends) comments the cursor's line or the selected lines with the
