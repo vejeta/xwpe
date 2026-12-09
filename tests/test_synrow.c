@@ -112,8 +112,31 @@ static const unsigned char *rust_words[] = {
  (const unsigned char *)"fn", (const unsigned char *)"loop",
  (const unsigned char *)"static", (const unsigned char *)"str", NULL };
 
+static const unsigned char *echo_words[] = { (const unsigned char *)"echo",
+                                             NULL };
+/** A shell: # comments to the end of the row, a backslash quotes. */
+static WpeSyntaxRule rule_hash_comment;
+
+static void init_shell_rule(void)
+{
+ memset(&rule_hash_comment, 0, sizeof rule_hash_comment);
+ rule_hash_comment.reserved_word = (unsigned char **)echo_words;
+ rule_hash_comment.single_operator = (unsigned char *)"";
+ rule_hash_comment.begin_comment = (unsigned char *)"";
+ rule_hash_comment.end_comment = (unsigned char *)"";
+ rule_hash_comment.line_comment = (unsigned char *)"#";
+ rule_hash_comment.special_comment = (unsigned char *)"";
+ rule_hash_comment.string_constant = '"';
+ rule_hash_comment.quoting_char = '\\';
+ rule_hash_comment.continue_char = '\\';
+ rule_hash_comment.continue_column = -1;
+ rule_hash_comment.comment_column = 1000;
+ rule_hash_comment.special_column = -1;
+}
+
 static void init_apostrophe_rules(void)
 {
+ init_shell_rule();
  rule_rust = WpeCxxSyntaxRule;
  rule_rust.reserved_word = (unsigned char **)rust_words;
  rule_rust.char_constant_span = 1;
@@ -182,7 +205,9 @@ static void init_rules(void)
 #define S_CHAR 2
 #define S_BLOCK 4
 #define S_DIR 5
-/** The "inside a directive" bit; only a walk's start honours it today. */
+/** The "inside a directive" bit, set by a walk's end on a comment, string or
+ *  constant opened in a directive. */
+#define S_STRING_IN_DIR (1 | 0x100)
 #define S_BLOCK_IN_DIR (4 | 0x100)
 
 typedef struct {
@@ -211,7 +236,7 @@ static const Row rows[] = {
  /* R5 */ { "R5 slash in a char constant", &WpeCSyntaxRule, S0,
   "int c = '/' * 2; /* opened", -1, "KKKTTTKTCCCTKTCKTMMMMMMMMM", S_BLOCK },
  /* R6 */ { "R6 apostrophe in a directive", &WpeCSyntaxRule, S0,
-  "#error don't /* opened", -1, "DDDDDDDDDDDDDMMMMMMMMM", S_BLOCK },
+  "#error don't /* opened", -1, "DDDDDDDDDDDDDMMMMMMMMM", S_BLOCK_IN_DIR },
 
  /* words, numbers, operators */
  { "keywords and numbers", &WpeCSyntaxRule, S0, "int x1 = 0x1F;", -1,
@@ -234,8 +259,8 @@ static const Row rows[] = {
  { "comment from the row above closes", &WpeCSyntaxRule, S_BLOCK, "x */ y", -1,
   "MMMMTT", S0 },
  { "directive from the row above", &WpeCSyntaxRule, S_DIR, "a /* b", -1,
-  "DDMMMM", S_BLOCK },
- { "directive, comment closes into code (as the painter did)",
+  "DDMMMM", S_BLOCK_IN_DIR },
+ { "directive, comment closes into the directive",
   &WpeCSyntaxRule, S_DIR, "a /* b */ c", -1, "DDMMMMMMMDD", S0 },
  { "new: comment inside a directive closes into the directive",
   &WpeCSyntaxRule, S_BLOCK_IN_DIR, "x */ y", -1, "MMMMDD", S0 },
@@ -352,7 +377,48 @@ static const Row rows[] = {
  /* R16: a Scala symbol is not a constant */
  { "R16 Scala symbol, the comment after it opens", &rule_scala, S0,
   "x = 'sym; /* o", -1, "TTKTTTTTKTMMMM", S_BLOCK },
- { "R16 Scala character", &rule_scala, S0, "'a'", -1, "CCC", S0 }
+ { "R16 Scala character", &rule_scala, S0, "'a'", -1, "CCC", S0 },
+
+ /* R9-R12: a directive knows strings and constants, hands its state on, and
+  * opens only at the start of a row */
+ { "R9 string in a directive hides a comment opener", &WpeCSyntaxRule, S0,
+  "#define X \"a /* b\"", -1, "DDDDDDDDDDDDDDDDDD", S0 },
+ { "R10 quote constant in a directive", &WpeCSyntaxRule, S0,
+  "#define Q '\"' /* opened", -1, "DDDDDDDDDDDDDDMMMMMMMMM", S_BLOCK_IN_DIR },
+ { "R11 comment opened in a directive", &WpeCSyntaxRule, S0,
+  "#define X /* a", -1, "DDDDDDDDDDMMMM", S_BLOCK_IN_DIR },
+ { "R11 it closes into the directive and a backslash goes on",
+  &WpeCSyntaxRule, S_BLOCK_IN_DIR, "b */ 1 \\", -1, "MMMMDDDD", S_DIR },
+ { "R11 the directive row after it", &WpeCSyntaxRule, S_DIR, "+ 2", -1,
+  "DDD", S0 },
+ { "R11 then code", &WpeCSyntaxRule, S0, "int z;", -1, "KKKTTK", S0 },
+ { "R9 a string of a directive is handed on with its directive",
+  &WpeCSyntaxRule, S0, "#define S \"ab \\", -1, "DDDDDDDDDDDDDDD",
+  S_STRING_IN_DIR },
+ { "R9 and closes into the directive", &WpeCSyntaxRule, S_STRING_IN_DIR,
+  "cd\" /* x", -1, "DDDDMMMM", S_BLOCK_IN_DIR },
+ { "R12 a hash inside a name opens no directive", &rule_scala, S0,
+  "val x: A#B = 1 // c", -1, "TTTTTKTTTTTKTCTMMMM", S0 },
+ { "R12 a hash in the middle of a row, C", &WpeCSyntaxRule, S0, "a # b", -1,
+  "TTTTT", S0 },
+ { "R12 a hash after a comment is no directive", &WpeCSyntaxRule, S_BLOCK,
+  "x */ #d", -1, "MMMMTTT", S0 },
+ { "R12 an indented directive is one", &WpeCSyntaxRule, S0, "  #if X", -1,
+  "TTDDDDD", S0 },
+
+ /* R13: a quote taken by a quoting character opens no string */
+ { "R13 escaped quote in shell code", &rule_hash_comment, S0,
+  "echo \\\"hi # c", -1, "KKKKTTTTTTMMM", S0 },
+ { "R13 quote after an escaped backslash does open", &rule_hash_comment, S0,
+  "a \\\\\"b # c", -1, "TTTTCCCCCC", S0 },
+
+ /* M8: a comment word is a whole word on both sides */
+ { "M8 REM starts a comment only at a word start", &rule_basic, S0,
+  "xrem y", -1, "TTTTTT", S0 },
+ { "M8 REM after an underscore is a name", &rule_basic, S0, "_rem y", -1,
+  "TTTTTT", S0 },
+ { "M8 REM before a blank is a comment", &rule_basic, S0, "a rem y", -1,
+  "TTMMMMM", S0 }
 };
 
 /**

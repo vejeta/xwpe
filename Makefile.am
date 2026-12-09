@@ -2494,6 +2494,9 @@ EXTRA_DIST = \
   tests/x11/test_syntax_row_owner.py \
   tests/test_syntax_apostrophe.py \
   tests/x11/test_syntax_apostrophe.py \
+  tests/test_syntax_directive.py \
+  tests/x11/test_syntax_directive.py \
+  tests/test_syntax_quotes.py \
   tests/test_debugger_watchdog.py \
   tests/test_macos_smoke.py \
   tests/wayland/conftest.py \

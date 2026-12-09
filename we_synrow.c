@@ -33,9 +33,13 @@ enum {
 
 /** Set on a state whose block comment, string or character constant sits
  *  inside a preprocessor directive: when it closes the row is a directive
- *  again.  A walk starts honouring it here; the pass that makes directives
- *  hand it on is a later one, so no row carries it yet. */
+ *  again.  The walk's end sets it (syn_open_state) and a walk's start
+ *  honours it, so a comment or string opened in a directive hands the
+ *  directive on with it. */
 #define SYN_IN_DIRECTIVE_BIT 0x100
+
+static int syn_opens_string(const WpeSynWalk *w, int at);
+static int syn_opens_char(const WpeSynWalk *w, int at);
 
 /** The character that is no character: what a read past the row answers. */
 #define SYN_NO_BYTE 0
@@ -158,20 +162,38 @@ void wpe_syn_walk_begin(WpeSynWalk *w, const WpeSyntaxRule *rule,
  w->len = len < 0 ? 0 : len;
  w->at = 0;
  w->mode = syn_start_mode(start, &w->directive_row);
+ w->row_starts_in_code = (w->mode == SYN_CODE);
+ w->text_seen = 0;
  w->escaped = 0;
  w->comment_start_end = SYN_NO_COMMENT;
 }
 
 /**
- * syn_class_of_mode - The class of the cells that are in mode @mode with no
- * byte of their own.
+ * syn_constant_class - The class of a string or character constant: a
+ * constant in code, part of the directive inside one.
+ * @w: the walk.
+ *
+ * A directive keeps its own colour all along, so a string in a #define does
+ * not look like a string of the program.
  */
-static WpeSynClass syn_class_of_mode(int mode)
+static WpeSynClass syn_constant_class(const WpeSynWalk *w)
 {
+ return w->directive_row ? WPE_SYN_DIRECTIVE : WPE_SYN_CONSTANT;
+}
+
+/**
+ * syn_class_of_mode - The class of the cells that are in the walk's mode
+ * with no byte of their own.
+ * @w: the walk.
+ */
+static WpeSynClass syn_class_of_mode(const WpeSynWalk *w)
+{
+ int mode = w->mode;
+
  if (mode == SYN_LINE || mode == SYN_BLOCK)
   return WPE_SYN_COMMENT;
  if (mode == SYN_STRING || mode == SYN_CHAR)
-  return WPE_SYN_CONSTANT;
+  return syn_constant_class(w);
  if (mode == SYN_DIRECTIVE)
   return WPE_SYN_DIRECTIVE;
  return WPE_SYN_TEXT;
@@ -179,7 +201,7 @@ static WpeSynClass syn_class_of_mode(int mode)
 
 WpeSynClass wpe_syn_walk_rest(const WpeSynWalk *w)
 {
- return syn_class_of_mode(w->mode);
+ return syn_class_of_mode(w);
 }
 
 /**
@@ -241,15 +263,21 @@ static int syn_closes_block_comment(const WpeSynWalk *w, int at)
  * syn_in_directive - Step a byte of a preprocessor directive.
  * @w: the walk; @at: the index of the byte.
  *
- * A directive knows only comments: a quote inside it opens nothing.
+ * A directive knows comments, strings and character constants, as the
+ * compiler reads them: a comment marker inside a string of a #define opens
+ * no comment.  The string and the constant keep the directive's colour.
  */
 static WpeSynClass syn_in_directive(WpeSynWalk *w, int at)
 {
- if (syn_delimiter_at(w, syn_text(w->rule->begin_comment), at))
+ if (w->bytes[at] != 0 && syn_opens_string(w, at))
+  w->mode = SYN_STRING;
+ else if (w->bytes[at] != 0 && syn_opens_char(w, at))
+  w->mode = SYN_CHAR;
+ else if (syn_delimiter_at(w, syn_text(w->rule->begin_comment), at))
   syn_open_block_comment(w, at);
  else if (syn_delimiter_at(w, syn_text(w->rule->line_comment), at))
   w->mode = SYN_LINE;
- return syn_class_of_mode(w->mode);
+ return syn_class_of_mode(w);
 }
 
 /**
@@ -260,7 +288,7 @@ static WpeSynClass syn_in_directive(WpeSynWalk *w, int at)
 static void syn_close_on(WpeSynWalk *w, int at, int closer)
 {
  if (w->bytes[at] == closer && !w->escaped)
-  w->mode = SYN_CODE;
+  w->mode = w->directive_row ? SYN_DIRECTIVE : SYN_CODE;
 }
 
 /**
@@ -350,7 +378,7 @@ static WpeSynClass syn_word_class(WpeSynWalk *w, int at)
  }
  if (w->mode == SYN_WORD)
   return WPE_SYN_KEYWORD;
- return syn_class_of_mode(w->mode);
+ return syn_class_of_mode(w);
 }
 
 /**
@@ -485,6 +513,47 @@ static int syn_opens_char_constant(const WpeSynWalk *w, int at)
 }
 
 /**
+ * syn_opens_string - Whether the byte at @at starts a string.
+ * @w: the walk; @at: the index of the byte.
+ *
+ * The language's string character opens one unless the byte before is a
+ * quoting character that takes it (a shell's backslash-quote is a quote
+ * mark, not the start of a string).
+ */
+static int syn_opens_string(const WpeSynWalk *w, int at)
+{
+ return w->bytes[at] == w->rule->string_constant && !w->escaped;
+}
+
+/**
+ * syn_opens_char - Whether the byte at @at starts a character constant.
+ * @w: the walk; @at: the index of the byte.
+ *
+ * The language's character-constant character, not taken by a quoting
+ * character before it, with its close in sight when the language bounds
+ * its constants.
+ */
+static int syn_opens_char(const WpeSynWalk *w, int at)
+{
+ return w->bytes[at] == w->rule->char_constant && !w->escaped &&
+        syn_opens_char_constant(w, at);
+}
+
+/**
+ * syn_opens_directive - Whether a preprocessor character here starts a
+ * directive.
+ * @w: the walk.
+ *
+ * Only the first thing on a row that began in code does: a # in the middle
+ * of a row is the language's own (Scala's A#B, Rust's r#"x"#), and a row that
+ * began inside a comment or string is not a place a directive can start.
+ */
+static int syn_opens_directive(const WpeSynWalk *w)
+{
+ return w->row_starts_in_code && !w->text_seen;
+}
+
+/**
  * syn_symbol_class - Step a byte of code that is no letter, digit or blank:
  * an opener, an operator or a plain symbol.
  * @w: the walk; @at: the index of the byte.
@@ -493,15 +562,15 @@ static WpeSynClass syn_symbol_class(WpeSynWalk *w, int at)
 {
  int c = w->bytes[at];
 
- if (c == w->rule->string_constant) {
+ if (syn_opens_string(w, at)) {
   w->mode = SYN_STRING;
-  return WPE_SYN_CONSTANT;
+  return syn_constant_class(w);
  }
- if (c == w->rule->char_constant && syn_opens_char_constant(w, at)) {
+ if (syn_opens_char(w, at)) {
   w->mode = SYN_CHAR;
-  return WPE_SYN_CONSTANT;
+  return syn_constant_class(w);
  }
- if (c == w->rule->preproc_cmd) {
+ if (c == w->rule->preproc_cmd && syn_opens_directive(w)) {
   w->mode = SYN_DIRECTIVE;
   w->directive_row = 1;
   return WPE_SYN_DIRECTIVE;
@@ -592,11 +661,11 @@ static WpeSynClass syn_class_and_move(WpeSynWalk *w, int at)
   return syn_in_directive(w, at);
  if (w->mode == SYN_STRING) {
   syn_close_on(w, at, w->rule->string_constant);
-  return WPE_SYN_CONSTANT;
+  return syn_constant_class(w);
  }
  if (w->mode == SYN_CHAR) {
   syn_close_on(w, at, w->rule->char_constant);
-  return WPE_SYN_CONSTANT;
+  return syn_constant_class(w);
  }
  if (w->mode == SYN_BLOCK) {
   if (syn_closes_block_comment(w, at))
@@ -615,6 +684,8 @@ WpeSynClass wpe_syn_walk_step(WpeSynWalk *w)
   return wpe_syn_walk_rest(w);
  c = w->bytes[w->at];
  class = syn_class_and_move(w, w->at);
+ if (!w->text_seen && !isspace(c))
+  w->text_seen = 1;
  w->escaped = (c == w->rule->quoting_char) ? !w->escaped : 0;
  w->at++;
  return class;
@@ -645,15 +716,31 @@ static int syn_carries_open_state(const WpeSynWalk *w)
  return w->rule->continue_column >= 0 || syn_ends_in_escaped_continue(w);
 }
 
+/**
+ * syn_open_state - The state that hands the walk's open comment, string,
+ * constant or directive to the next row.
+ * @w: the walk, stepped over the whole row.
+ *
+ * A string or comment that sits inside a directive carries the directive
+ * with it, so when it closes on the next row the row is still the
+ * directive's and its colour does not fall back to code.
+ */
+static WpeSynState syn_open_state(const WpeSynWalk *w)
+{
+ if (w->mode != SYN_DIRECTIVE && w->directive_row)
+  return w->mode | SYN_IN_DIRECTIVE_BIT;
+ return w->mode;
+}
+
 WpeSynState wpe_syn_walk_end(WpeSynWalk *w)
 {
  while (w->at < w->len)
   wpe_syn_walk_step(w);
  if (w->mode == SYN_BLOCK)
-  return SYN_BLOCK;
+  return syn_open_state(w);
  if ((w->mode == SYN_STRING || w->mode == SYN_CHAR ||
       w->mode == SYN_DIRECTIVE) && syn_carries_open_state(w))
-  return w->mode;
+  return syn_open_state(w);
  return WPE_SYN_START;
 }
 
@@ -688,5 +775,6 @@ int wpe_syn_rule_marks_continued_rows(const WpeSyntaxRule *rule)
 
 int wpe_syn_state_is_directive(WpeSynState state)
 {
- return (state & SYN_KIND_MASK) == SYN_DIRECTIVE;
+ return (state & SYN_KIND_MASK) == SYN_DIRECTIVE ||
+        (state & SYN_IN_DIRECTIVE_BIT) != 0;
 }

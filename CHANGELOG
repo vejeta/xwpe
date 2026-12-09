@@ -20,6 +20,15 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A preprocessor directive is coloured as the compiler reads it.  A string or
+  character constant in a directive hides a comment marker (`#define X "a /*
+  b"` opens no comment); a comment opened in a directive and closed on a later
+  row leaves that row a directive again; a directive starts only as the first
+  thing on a row, so the `#` of Scala's `A#B` or Rust's `r#"x"#` no longer
+  colours the rest of the row.  A quote taken by a backslash (`echo \"hi # c`
+  in a shell script, `\"a % c` in TeX) no longer starts a string, and a `/*`
+  inside a PHP or SQL string no longer opens a comment.  A Fortran string
+  continued on the next card keeps its colour.
 * An apostrophe that is not a character constant no longer colours the rest of
   the row or hides a comment opened after it: the C++ digit separator in
   `1'000; /* ...`, a Rust lifetime in `&'a str`, a Scala symbol `'sym`.  The

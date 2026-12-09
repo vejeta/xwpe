@@ -59,6 +59,8 @@ typedef struct WpeSynWalk {
  int at;                      /* the next byte to step */
  int mode;                    /* what the walk is inside of at @at */
  int directive_row;           /* a directive surrounds the comment or string */
+ int row_starts_in_code;      /* the row began in no string, constant or comment */
+ int text_seen;               /* a byte that is not a blank was stepped over */
  int escaped;                 /* the last byte left an odd run of quoting chars */
  int comment_start_end;       /* last byte of the delimiter that opened the comment */
 } WpeSynWalk;
