@@ -8,6 +8,7 @@ import os
 import time
 
 from conftest import changed_pixels
+from gui_owner import holds_within
 
 
 def wait_for_file(path, proc, timeout=25.0, interval=0.25):
@@ -19,13 +20,12 @@ def wait_for_file(path, proc, timeout=25.0, interval=0.25):
     we poll for the artifact instead of sleeping a fixed amount and checking
     once (which raced on Salsa CI).  Returns True as soon as the file exists.
     """
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    def produced():
         assert proc.poll() is None, "xwpe died before producing %s" % path
-        if os.path.exists(path):
-            return True
-        time.sleep(interval)
-    return False
+        return os.path.exists(path)
+
+    return holds_within(produced, "%s to be produced" % path, timeout,
+                        poll=interval)
 
 
 def test_make_compiles_the_file(xwpe):

@@ -8,12 +8,11 @@ Ctrl-G R run or are refused and their letter is not typed into the source.
 """
 import os
 import sys
-import time
 
 import pytest
 from host_tools import require
 
-from conftest import _sleep
+from conftest import _sleep, wait_for
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -39,15 +38,6 @@ C_PROG = (
 )
 
 
-def _wait(predicate, timeout):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if predicate():
-            return True
-        _sleep(POLL_S)
-    return predicate()
-
-
 def _stop_bar_drawn(xwpe):
     """The green bar of a stop line is on screen."""
     img = xwpe.screenshot()
@@ -63,8 +53,9 @@ def _stop_on_print_line(xwpe):
     xwpe.key("Return", delay=0.6)
     xwpe.key("ctrl+g", "b", delay=0.6)
     xwpe.key("ctrl+g", "r", delay=1.0)
-    assert _wait(lambda: _stop_bar_drawn(xwpe), STOP_TIMEOUT_S), \
-        "gdb should stop on line %d" % PRINT_LINE
+    wait_for(lambda: _stop_bar_drawn(xwpe),
+             "gdb to stop on line %d" % PRINT_LINE, STOP_TIMEOUT_S,
+             poll=POLL_S)
 
 
 def _continue_then(xwpe, *keys):
@@ -75,8 +66,8 @@ def _continue_then(xwpe, *keys):
 
 def _assert_untouched(xwpe, what):
     """The session has ended and the file on disk is the seed."""
-    assert _wait(lambda: not _stop_bar_drawn(xwpe), END_TIMEOUT_S), \
-        "the program should run to its end"
+    wait_for(lambda: not _stop_bar_drawn(xwpe),
+             "the program to run to its end", END_TIMEOUT_S, poll=POLL_S)
     _sleep(1.0)
     xwpe.key("Escape", delay=0.5)
     xwpe.save()

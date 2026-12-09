@@ -13,12 +13,12 @@ and logs what the editor sent it, so the row reads the word the debugger was
 told to load and nothing else.
 """
 import os
-import time
 
 import pytest
 from host_tools import needs
 
 from conftest import _sleep
+from gui_owner import holds_within
 
 EXEDIR = "out.d"
 STAND_IN_LOG = "standin.log"
@@ -35,13 +35,11 @@ done
 """
 
 
-def _wait(predicate, timeout):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if predicate():
-            return True
-        _sleep(0.2)
-    return predicate()
+def _wait(predicate, timeout, event="the built program, or the log that shows it was loaded"):
+    """True once @predicate holds, False when @timeout (scaled by the owner)
+    runs out; the row asserts the state with its own message.  @event names
+    what the wait is for, for the owner's timeout message."""
+    return holds_within(predicate, event, timeout, poll=0.2)
 
 
 @pytest.fixture

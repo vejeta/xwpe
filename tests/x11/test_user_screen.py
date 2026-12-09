@@ -25,7 +25,10 @@ import time
 import pytest
 
 from conftest import XWPE_BIN, HERE, changed_pixels
+from gui_owner import holds_within
 
+BUILD_WAIT_S = 25.0   # the build and the first run are done by then
+EXE_POLL_S = 0.25
 SAMPLE = os.path.normpath(os.path.join(HERE, "..", "inputs", "paint.c"))
 
 
@@ -88,13 +91,13 @@ def _run_program(sess):
     for the executable to land on disk so the run has actually happened."""
     exe = os.path.splitext(sess.srcfile)[0] + ".e"
     sess.key("ctrl+F9")
-    deadline = time.time() + 25.0
-    while time.time() < deadline:
+    def built():
         assert sess.proc.poll() is None, "xwpe died during Ctrl-F9 Run"
-        if os.path.exists(exe):
-            break
-        time.sleep(0.25)
-    assert os.path.exists(exe), "Ctrl-F9 should build+run the program (no %s)" % exe
+        return os.path.exists(exe)
+
+    assert holds_within(built, "Ctrl-F9 to build the program", BUILD_WAIT_S,
+                        poll=EXE_POLL_S), \
+        "Ctrl-F9 should build+run the program (no %s)" % exe
     time.sleep(1.5)   # let the pty drain into e_d_prog_output
 
 

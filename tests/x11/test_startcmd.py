@@ -13,11 +13,11 @@ are in tests/test_startcmd.py.
 """
 import os
 import stat
-import time
 
 import pytest
 
 from conftest import _sleep, changed_pixels
+from gui_owner import holds_within
 
 TRACE = "ui.trace"
 # The trace, and the state folder under the session's HOME (an empty value
@@ -36,13 +36,11 @@ exit 1
 '''
 
 
-def _wait(predicate, timeout):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if predicate():
-            return True
-        _sleep(0.2)
-    return predicate()
+def _wait(predicate, timeout, event="the editor's start-command trace line, or the program's marker file"):
+    """True once @predicate holds, False when @timeout (scaled by the owner)
+    runs out; the row asserts the state with its own message.  @event names
+    what the wait is for, for the owner's timeout message."""
+    return holds_within(predicate, event, timeout, poll=0.2)
 
 
 def _trace(tmp_path):

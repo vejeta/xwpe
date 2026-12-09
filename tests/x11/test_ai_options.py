@@ -19,7 +19,6 @@ x/y the layout gives its radio.  The Wayland suite runs this same module under
 its native-Wayland fixture (tests/wayland/test_ai_options.py).
 """
 import os
-import time
 
 import pytest
 
@@ -28,7 +27,10 @@ from PIL import ImageChops
 
 import build_config
 from build_config import requires_gui
-from conftest import changed_pixels
+from conftest import changed_pixels, wait_for
+
+# One read of the config file per turn while a row waits for the editor's write.
+XWPERC_POLL_S = 0.1
 
 # Per-test environment: an AI build with the assistant switched on and the
 # in-process mock backend (no network).  XDG_CONFIG_HOME is blanked so the
@@ -211,13 +213,14 @@ def read_xwperc(path):
 
 def wait_for_xwperc_key(path, key, timeout=6.0):
     """Text of the config file once it holds a `key : ...` line (Ok writes the
-    file after the dialog closes), or whatever is there when time runs out."""
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    file after the dialog closes); a file that never does fails the wait with
+    what the file held."""
+    def holds_the_key():
         text = read_xwperc(path)
-        if any(line.startswith(key + " :") for line in text.splitlines()):
-            return text
-        time.sleep(0.1)
+        return any(line.startswith(key + " :") for line in text.splitlines())
+
+    wait_for(holds_the_key, "the config file to hold a %r line" % key, timeout,
+             poll=XWPERC_POLL_S, state_fn=lambda: read_xwperc(path) or "(no file)")
     return read_xwperc(path)
 
 

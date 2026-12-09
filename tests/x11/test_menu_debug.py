@@ -15,6 +15,7 @@ import pytest
 from host_tools import needs
 
 from conftest import changed_pixels, _sleep
+from gui_owner import holds_within
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import procinfo  # noqa: E402  (the tests/ directory is added just above)
@@ -49,13 +50,11 @@ def _gdb(xwpe):
     return xwpe.running_below("gdb")
 
 
-def _wait(predicate, timeout):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if predicate():
-            return True
-        _sleep(0.3)
-    return predicate()
+def _wait(predicate, timeout, event="the debugger session, or the program's marker file, to reach the state the row asserts"):
+    """True once @predicate holds, False when @timeout (scaled by the owner)
+    runs out; the row asserts the state with its own message.  @event names
+    what the wait is for, for the owner's timeout message."""
+    return holds_within(predicate, event, timeout, poll=0.3)
 
 
 def _run_until_blocked(xwpe):

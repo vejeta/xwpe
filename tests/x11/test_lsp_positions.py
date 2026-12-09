@@ -27,6 +27,8 @@ import pytest
 pytest.importorskip("PIL")  # python3-pil; skip cleanly if absent
 from PIL import ImageChops
 
+from gui_owner import holds_within
+
 _TESTS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CELL_THRESHOLD = 40               # a grey level: how much a changed pixel differs
 TOTAL_VISUAL_COL = 27             # F1: the cells before `total` on its line
@@ -34,6 +36,7 @@ USE_VISUAL_COL = 19               # the ASCII line: `total` after `printf("%d\n"
 TOTAL_LEN = 5
 PIXEL_SLACK = 2
 ANSWER_WAIT_S = 15
+STUB_POLL_S = 0.2
 
 
 def _load_support():
@@ -62,12 +65,8 @@ def _stub_has(text):
 
 
 def _wait_stub(text, timeout=ANSWER_WAIT_S):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if _stub_has(text):
-            return True
-        time.sleep(0.2)
-    return _stub_has(text)
+    return holds_within(lambda: _stub_has(text), "the stub to log %r" % text,
+                        timeout, poll=STUB_POLL_S)
 
 
 def _tallest_band(mask):
