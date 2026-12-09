@@ -180,13 +180,13 @@ Bugs fixed in 1.6.x:
   is down, so a menu held open no longer uses a whole core on X11 and
   Wayland and the editor ends on SIGTERM meanwhile.  This replaces the
   interim of the entry above, where that switch came on the release.
-* The arrow buttons at the ends of a window's scrollbars move the cursor at
-  once and repeat while the button is held, at a steady pace whether the
-  pointer rests or moves, and stop at the release.  They used to poll the
-  pointer in a loop of their own, so on X11 and Wayland a held arrow used a
-  whole core and the editor did not end on SIGTERM meanwhile.  The editor
-  now sleeps between the steps, serves the end request, and a new size
-  stops the repeat.  A held arrow with nothing left to move draws nothing.
+* The arrow buttons at the ends of a window's scrollbars move the cursor one
+  step on a click and, held for a short moment, start to repeat at a steady
+  pace whether the pointer rests or moves, and stop at the release.  They
+  used to poll the pointer in a loop of their own, so on X11 and Wayland a
+  held arrow used a whole core and the editor did not end on SIGTERM
+  meanwhile.  The editor now sleeps between the steps, serves the end
+  request, and a new size stops the repeat.  A held arrow with nothing left to move draws nothing.
 * On a terminal, Esc typed while a mouse button was held made the editor use
   a whole core for ever: the release, a click and SIGTERM no longer ended it.
   Esc now ends the hold like any other key and the editor stays idle.

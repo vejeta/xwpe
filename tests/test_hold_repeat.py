@@ -18,10 +18,11 @@ import signal
 import time
 
 from hold_rows import CPU_BOUND, cpu_fraction as _cpu_fraction
-from wpe_driver import WpeSession
+from wpe_driver import WpeSession, wait_until
 
 LINES = 120
 SEED = "".join("line %03d of the text\n" % i for i in range(LINES))
+BIG_SEED = "".join("line %04d of the text\n" % i for i in range(1000))
 SHORT_SEED = "one\ntwo\nthree\n"      # the cursor reaches its end at once
 UP_ARROW = (80, 3)                    # 1-based (col, row)
 DOWN_ARROW = (80, 20)
@@ -30,8 +31,14 @@ RIGHT_ARROW = (78, 21)
 SETTLE_S = 0.6
 HOLD_S = 1.2                          # about 24 steps at the repeat pace
 MIN_STEPS = 8                         # far more than a press, far under the pace
-MAX_STEPS = 40                        # the pace, whatever the pointer reports
 MOTION_REPORTS = 100                  # in HOLD_S: far more than the pace
+REPEAT_DELAY_S = 0.4                  # E_HOLD_REPEAT_DELAY_MS: before the first repeat
+REPEAT_PACE_S = 0.05                  # E_HOLD_REPEAT_MS: between the repeats
+SHORT_CLICK_S = 0.15                  # a click held a moment: inside the delay
+PACE_LOW = 0.5                        # the fewest repeats of the pace the row accepts
+PACE_HIGH = 1.25                      # the most, and ...
+PACE_SLACK = 3                        # ... a few over, for a timer a turn early
+LOOK_S = 0.8                          # how long a row watches the cursor stay
 END_BOUND_S = 3.0
 CPU_WATCH_S = 2.0
 POSITION = re.compile(r"(\d+):(\d+)")
@@ -64,9 +71,47 @@ def _release(w, where):
 
 def _held_for(w, where, seconds=HOLD_S):
     """Hold the button on @where for @seconds and let it go."""
-    _press(w, where)
-    time.sleep(seconds)
+    w.key(_sgr(0, where[0], where[1]), delay=seconds)
     _release(w, where)
+
+
+def _stays_put(w, what):
+    """The cursor does not move from where it is for LOOK_S: the editor is
+    read for that long and a move of the cursor ends the wait early."""
+    first = _position(w)
+    moved = wait_until(w, lambda: _position(w) != first, LOOK_S, what=what)
+    assert not moved, what
+
+
+def _click(w, where, held_s=0.0):
+    """Press on @where, keep the button down @held_s seconds, let it go."""
+    w.key(_sgr(0, where[0], where[1]), delay=held_s)
+    _release(w, where)
+
+
+# @scenario SC-hold-repeat-08
+def test_a_click_on_a_vertical_arrow_moves_one_line(tmp_path):
+    """A press and release in one go on the down arrow: exactly one line."""
+    with WpeSession(str(tmp_path), SEED) as w:
+        w.key(_sgr(0, *DOWN_ARROW) + _sgr(0, *DOWN_ARROW, press=False), delay=SETTLE_S)
+        assert _position(w)[0] == 2, "a click moved the cursor to line %d" % _position(w)[0]
+
+
+# @scenario SC-hold-repeat-09
+def test_a_click_on_a_horizontal_arrow_moves_one_column(tmp_path):
+    """A press and release in one go on the right arrow: exactly one column."""
+    with WpeSession(str(tmp_path), SEED) as w:
+        w.key(_sgr(0, *RIGHT_ARROW) + _sgr(0, *RIGHT_ARROW, press=False), delay=SETTLE_S)
+        assert _position(w)[1] == 2, "a click moved the cursor to column %d" % _position(w)[1]
+
+
+# @scenario SC-hold-repeat-10
+def test_a_click_held_a_moment_moves_one_line_not_several(tmp_path):
+    """The down arrow is held for less than the repeat's first delay: the
+    repeat has not started, so the cursor is one line down."""
+    with WpeSession(str(tmp_path), SEED) as w:
+        _click(w, DOWN_ARROW, SHORT_CLICK_S)
+        assert _position(w)[0] == 2, "a short click moved the cursor to line %d" % _position(w)[0]
 
 
 # @scenario SC-hold-repeat-01
@@ -77,8 +122,7 @@ def test_a_held_down_arrow_scrolls_by_repeat_and_stops_at_the_release(tmp_path):
         _held_for(w, DOWN_ARROW)
         line = _position(w)[0]
         assert line - 1 >= MIN_STEPS, "the held arrow moved the cursor to line %d" % line
-        time.sleep(0.8)
-        assert _position(w)[0] == line, "the cursor went on after the release"
+        _stays_put(w, "the cursor went on after the release")
 
 
 # @scenario SC-hold-repeat-02
@@ -91,8 +135,7 @@ def test_a_held_up_arrow_scrolls_by_repeat_and_stops_at_the_release(tmp_path):
         _held_for(w, UP_ARROW)
         line = _position(w)[0]
         assert low - line >= MIN_STEPS, "the held up arrow went from line %d to %d" % (low, line)
-        time.sleep(0.8)
-        assert _position(w)[0] == line, "the cursor went on after the release"
+        _stays_put(w, "the cursor went on after the release")
 
 
 # @scenario SC-hold-repeat-03
@@ -103,8 +146,7 @@ def test_held_horizontal_arrows_repeat_and_stop_at_the_release(tmp_path):
         _held_for(w, RIGHT_ARROW)
         col = _position(w)[1]
         assert col - 1 >= MIN_STEPS, "the held right arrow moved the cursor to column %d" % col
-        time.sleep(0.8)
-        assert _position(w)[1] == col, "the cursor went on after the release"
+        _stays_put(w, "the cursor went on after the release")
         _held_for(w, LEFT_ARROW)
         back = _position(w)[1]
         assert col - back >= MIN_STEPS, "the held left arrow went from column %d to %d" % (col, back)
@@ -112,18 +154,25 @@ def test_held_horizontal_arrows_repeat_and_stop_at_the_release(tmp_path):
 
 # @scenario SC-hold-repeat-04
 def test_the_repeat_pace_does_not_follow_the_pointer_reports(tmp_path):
-    """The down arrow is held while the terminal reports motion over it a
-    hundred times: the cursor still goes down at the repeat pace."""
-    with WpeSession(str(tmp_path), SEED) as w:
-        _press(w, DOWN_ARROW)
+    """The down arrow is held while the terminal reports motion, a hundred
+    reports sent one after the other over two cells.  The lines the cursor
+    went down are those of the pace over the time the button was down: the
+    first after the delay, then one per repeat.  A hold that stepped for
+    every report would go down a hundred."""
+    other_cell = (DOWN_ARROW[0], DOWN_ARROW[1] - 1)
+    with WpeSession(str(tmp_path), BIG_SEED) as w:
         start = time.monotonic()
-        for _ in range(MOTION_REPORTS):
-            w.key(_sgr(32, DOWN_ARROW[0], DOWN_ARROW[1]), delay=HOLD_S / MOTION_REPORTS)
-        spent = time.monotonic() - start
+        _press(w, DOWN_ARROW)
+        for i in range(MOTION_REPORTS):
+            cell = DOWN_ARROW if i % 2 == 0 else other_cell
+            w.key(_sgr(32, cell[0], cell[1]), delay=0)
+        w.key(_sgr(32, DOWN_ARROW[0], DOWN_ARROW[1]), delay=HOLD_S)
+        held = time.monotonic() - start
         _release(w, DOWN_ARROW)
-        line = _position(w)[0]
-        assert MIN_STEPS <= line - 1 <= MAX_STEPS * spent / HOLD_S, \
-            "%d steps in %.1f s of reports" % (line - 1, spent)
+        repeats = _position(w)[0] - 2        # the click's own step is the first line
+        expected = (held - REPEAT_DELAY_S) / REPEAT_PACE_S
+        assert expected * PACE_LOW <= repeats <= expected * PACE_HIGH + PACE_SLACK, \
+            "%d repeats in %.1f s, the pace is %.0f" % (repeats, held, expected)
 
 
 # @scenario SC-hold-repeat-05
@@ -155,11 +204,7 @@ def test_a_new_size_stops_the_repeat_of_a_held_arrow(tmp_path):
     more while the button stays down."""
     with WpeSession(str(tmp_path), SEED) as w:
         _press(w, DOWN_ARROW)
-        time.sleep(0.5)
-        w.resize(100, 32)
-        time.sleep(SETTLE_S)
-        line = _position(w)[0]
-        time.sleep(1.0)
-        assert _position(w)[0] == line, "the repeat went on after the new size"
+        w.resize(100, 32, delay=SETTLE_S)
+        _stays_put(w, "the repeat went on after the new size")
         _release(w, DOWN_ARROW)
         assert w.alive()

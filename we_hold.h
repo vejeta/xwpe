@@ -33,6 +33,9 @@
 /* The pace a repeating hold steps at (an arrow button held down). */
 #define E_HOLD_REPEAT_MS 50
 
+/* The wait before a repeating hold's first repeat, so a click is one step. */
+#define E_HOLD_REPEAT_DELAY_MS 400
+
 typedef enum
 {
  E_HOLD_ON_EVENT,       /* a step per pointer event */

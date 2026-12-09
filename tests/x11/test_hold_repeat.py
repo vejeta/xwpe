@@ -16,27 +16,43 @@ import time
 
 import pytest
 
+import gui_owner
 from conftest import changed_pixels
+from edit_model.oracle import Dump
 from hold_rows import CPU_BOUND, cpu_fraction as _cpu_fraction
 from test_box_layout import _door, _window
 
 LINES = 120
 SOURCE = "".join("L%03dxxxx\n" % i for i in range(LINES))
 SEEDED = {"XWPE_TEST_SOURCE": SOURCE}   # no state dump: a spin must show
+COUNTED = {"XWPE_TEST_SOURCE": SOURCE, "XWPE_TEST_STATE_DUMP": True}   # the editor says where its cursor is
+BIG = {"XWPE_TEST_SOURCE": "".join("L%04dxxxx\n" % i for i in range(1000)),
+       "XWPE_TEST_STATE_DUMP": True}
 SHORT = {"XWPE_TEST_SOURCE": "one\ntwo\n"}
-WIDE = {"XWPE_TEST_SOURCE": ("x" * 300 + "\n") * 5}   # a long line to walk along
+WIDE = {"XWPE_TEST_SOURCE": ("x" * 300 + "\n") * 5,   # a long line to walk along
+        "XWPE_TEST_STATE_DUMP": True}
+REPEAT_DELAY_S = 0.4              # E_HOLD_REPEAT_DELAY_MS: before the first repeat
+REPEAT_PACE_S = 0.05              # E_HOLD_REPEAT_MS: between the repeats
+SHORT_CLICK_S = 0.15              # a click held a moment: inside the delay
+PACE_LOW = 0.5                    # the fewest repeats of the pace the row accepts
+PACE_HIGH = 1.25                  # the most, and ...
+PACE_SLACK = 3                    # ... a few over, for a timer a turn early
+MIN_STEPS = 8                     # far more than a press, far under the pace
+LOOK_S = 1.0                      # how long a row watches the view stay
+RESIZE_WAIT_S = 3.0               # for the window manager to take a new size
+STEP_WAIT_S = 10.0               # for the first step of a pressed arrow to show
+DUMP_WAIT_S = 10.0               # for the editor's word on where its cursor is
+CELL_PX = 16                      # more than a cell: the pointer changes cell
+WANDER_REPORTS = 60              # pointer moves sent one after the other, no pause
 UP_ARROW = (1019, 40)             # on the vertical scrollbar's ends
 DOWN_ARROW = (1019, 503)
 LEFT_ARROW = (154, 518)           # on the horizontal scrollbar's ends
 RIGHT_ARROW = (1005, 518)
-SETTLE_S = 0.8                    # for the editor to be inside its wait
-HOLD_S = 3.0                      # about 60 steps at the repeat pace: the view scrolls
+HOLD_S = 3.0                      # about 50 steps at the repeat pace: the view scrolls
 END_BOUND_S = 3.0                 # the editor must be gone within this of the signal
 CPU_WATCH_S = 2.0
 SAME_SCREEN_PIXELS = 100          # a screen that did not change differs by less
-TEXT_MOVED_PIXELS = 2000          # the view scrolled by several lines differs by more
 POSITION_BOX = (60, 510, 130, 528)    # the line:column of the status row
-POSITION_MOVED_PIXELS = 35        # a column thirty steps away differs by more than one step's
 SMALL_W, SMALL_H = 640, 480       # the editor's window, smaller than the screen
 
 
@@ -61,43 +77,87 @@ def _held_for(xwpe, where, seconds=HOLD_S):
     """Hold the button on @where for @seconds and let it go."""
     with _hold_on(xwpe, where):
         time.sleep(seconds)
-    time.sleep(SETTLE_S)
 
 
-def _the_view_stays(xwpe):
-    """Take two pictures a moment apart: how many pixels differ."""
+def _wait_for_the_first_step(xwpe, before):
+    """Wait until the arrow pressed has moved the cursor once, which the
+    window shows: the editor is then inside its hold.  @before is the
+    screen from before the press."""
+    gui_owner.wait_for(lambda: changed_pixels(before, xwpe.screenshot()) > 0,
+                       "the pressed arrow to move the cursor", STEP_WAIT_S)
+
+
+def _cursor(xwpe):
+    """(line, column) of the cursor, 0-based, as the editor says it.
+
+    The editor writes its state each time it is about to read a key, so one
+    harmless key (Right, taken back off the column) makes it say where the
+    cursor is once the hold is over."""
+    state = gui_owner._state_of(xwpe)
+    state.keep_whole()
+    state.pump()
+    taken = state.keys
+    del state.whole[:]
+    xwpe.key_now("Right")
+
+    def said():
+        state.pump()
+        return [d for d in state.whole if int(d[0].split(" ")[1]) > taken]
+
+    dumps = gui_owner.wait_for(said, "the editor's word on its cursor", DUMP_WAIT_S)
+    window = Dump(dumps[-1]).win
+    return window.y, window.x - 1
+
+
+def _line(xwpe):
+    """The line the cursor is on, 0-based."""
+    return _cursor(xwpe)[0]
+
+
+def _column(xwpe):
+    """The column the cursor is on, 0-based."""
+    return _cursor(xwpe)[1]
+
+
+def _click(xwpe, where, held_s=0.0):
+    """Press on @where, keep the button down @held_s seconds, let it go."""
+    with _hold_on(xwpe, where):
+        if held_s:
+            time.sleep(held_s)
+
+
+def _the_view_moves(xwpe):
+    """Does the screen change within LOOK_S of a picture of it now?"""
     first = xwpe.screenshot()
-    time.sleep(1.0)
-    return changed_pixels(first, xwpe.screenshot())
+    return gui_owner.holds_within(
+        lambda: changed_pixels(first, xwpe.screenshot()) >= SAME_SCREEN_PIXELS,
+        "the view to move", LOOK_S)
 
 
 # @scenario SC-hold-repeat-01
-@pytest.mark.parametrize("xwpe", [SEEDED], indirect=True)
+@pytest.mark.parametrize("xwpe", [COUNTED], indirect=True)
 def test_a_held_down_arrow_scrolls_by_repeat_and_stops_at_the_release(xwpe):
-    """The down arrow is held with no motion: the view scrolls by many
+    """The down arrow is held with no motion: the cursor goes down many
     lines, and does not move after the button came up."""
-    before = xwpe.screenshot()
+    start = _line(xwpe)
     _held_for(xwpe, DOWN_ARROW)
-    after = xwpe.screenshot()
-    assert changed_pixels(before, after) > TEXT_MOVED_PIXELS, \
-        "the held arrow did not scroll the view by repeat"
-    assert _the_view_stays(xwpe) < SAME_SCREEN_PIXELS, "the view went on after the release"
+    line = _line(xwpe)
+    assert line - start >= MIN_STEPS, "the held arrow moved the cursor %d lines" % (line - start)
+    later = _line(xwpe)
+    assert later == line, "the cursor went on after the release: line %d, then %d" % (line, later)
 
 
 # @scenario SC-hold-repeat-02
-@pytest.mark.parametrize("xwpe", [SEEDED], indirect=True)
+@pytest.mark.parametrize("xwpe", [COUNTED], indirect=True)
 def test_a_held_up_arrow_scrolls_back_by_repeat(xwpe):
     """The down arrow takes the cursor down, then the up arrow held takes
-    the view back to the top."""
-    top = xwpe.screenshot()
+    it back up by many lines, and it stays there after the release."""
     _held_for(xwpe, DOWN_ARROW)
-    down = xwpe.screenshot()
-    assert changed_pixels(top, down) > TEXT_MOVED_PIXELS
+    low = _line(xwpe)
     _held_for(xwpe, UP_ARROW, 2 * HOLD_S)
-    back = xwpe.screenshot()
-    assert changed_pixels(down, back) > TEXT_MOVED_PIXELS, \
-        "the held up arrow did not scroll the view back by repeat"
-    assert _the_view_stays(xwpe) < SAME_SCREEN_PIXELS, "the view went on after the release"
+    line = _line(xwpe)
+    assert low - line >= MIN_STEPS, "the held up arrow went from line %d to %d" % (low, line)
+    assert _line(xwpe) == line, "the cursor went on after the release"
 
 
 # @scenario SC-hold-repeat-03
@@ -105,31 +165,64 @@ def test_a_held_up_arrow_scrolls_back_by_repeat(xwpe):
 def test_held_horizontal_arrows_repeat_and_stop_at_the_release(xwpe):
     """The right arrow held moves the cursor along the text, many steps;
     the left one held takes it back; each stops at the release."""
-    start = _position_picture(xwpe)
+    start = _column(xwpe)
     _held_for(xwpe, RIGHT_ARROW)
-    right = _position_picture(xwpe)
-    assert changed_pixels(start, right) > POSITION_MOVED_PIXELS, \
-        "the held right arrow moved the cursor by a step or none"
-    assert _the_view_stays(xwpe) < SAME_SCREEN_PIXELS, "the cursor went on after the release"
+    right = _column(xwpe)
+    assert right - start >= MIN_STEPS, "the held right arrow moved the cursor %d columns" % (right - start)
+    later = _column(xwpe)
+    assert later == right + 1, \
+        "the cursor went on after the release: column %d, then %d" % (right, later)
     _held_for(xwpe, LEFT_ARROW, 2 * HOLD_S)
-    left = _position_picture(xwpe)
-    assert changed_pixels(right, left) > POSITION_MOVED_PIXELS, \
-        "the held left arrow moved the cursor by a step or none"
+    left = _column(xwpe)
+    assert right - left >= MIN_STEPS, "the held left arrow went from column %d to %d" % (right, left)
 
 
 # @scenario SC-hold-repeat-04
-@pytest.mark.parametrize("xwpe", [SEEDED], indirect=True)
-def test_a_held_arrow_scrolls_while_the_pointer_keeps_moving(xwpe):
-    """The down arrow held while the pointer wanders over its button: the
-    view still scrolls by many lines."""
-    before = xwpe.screenshot()
+@pytest.mark.parametrize("xwpe", [BIG], indirect=True)
+def test_the_repeat_pace_does_not_follow_the_pointer_moves(xwpe):
+    """The down arrow is held while the pointer is moved sixty times, one
+    move after the other over two cells.  The lines the cursor went down are
+    those of the pace over the time the button was down: the click's own,
+    then one per repeat after the delay.  A hold that stepped for every move
+    would go down once per move, many more than the pace gives."""
+    start = _line(xwpe)
+    began = time.monotonic()
     with _hold_on(xwpe, DOWN_ARROW):
-        for i in range(30):
-            _point(xwpe, (DOWN_ARROW[0] - 2 + i % 4, DOWN_ARROW[1]))
-            time.sleep(HOLD_S / 30)
-    time.sleep(SETTLE_S)
-    assert changed_pixels(before, xwpe.screenshot()) > TEXT_MOVED_PIXELS, \
-        "the held arrow did not scroll while the pointer moved"
+        for i in range(WANDER_REPORTS):
+            _point(xwpe, (DOWN_ARROW[0] - (i % 2) * CELL_PX, DOWN_ARROW[1]))
+        held = time.monotonic() - began
+    repeats = _line(xwpe) - start - 1       # the click's own step is the first line
+    expected = (held - REPEAT_DELAY_S) / REPEAT_PACE_S
+    assert expected * PACE_LOW <= repeats <= expected * PACE_HIGH + PACE_SLACK, \
+        "%d repeats in %.1f s, the pace is %.0f" % (repeats, held, expected)
+
+
+# @scenario SC-hold-repeat-08
+@pytest.mark.parametrize("xwpe", [COUNTED], indirect=True)
+def test_a_click_on_a_vertical_arrow_moves_one_line(xwpe):
+    """A click on the down arrow: exactly one line."""
+    start = _line(xwpe)
+    _click(xwpe, DOWN_ARROW)
+    assert _line(xwpe) == start + 1
+
+
+# @scenario SC-hold-repeat-09
+@pytest.mark.parametrize("xwpe", [COUNTED], indirect=True)
+def test_a_click_on_a_horizontal_arrow_moves_one_column(xwpe):
+    """A click on the right arrow: exactly one column."""
+    start = _column(xwpe)
+    _click(xwpe, RIGHT_ARROW)
+    assert _column(xwpe) == start + 2    # the click's, and the key that asked
+
+
+# @scenario SC-hold-repeat-10
+@pytest.mark.parametrize("xwpe", [COUNTED], indirect=True)
+def test_a_click_held_a_moment_moves_one_line_not_several(xwpe):
+    """The down arrow held for less than the repeat's first delay: the
+    repeat has not started, so the cursor is one line down."""
+    start = _line(xwpe)
+    _click(xwpe, DOWN_ARROW, SHORT_CLICK_S)
+    assert _line(xwpe) == start + 1
 
 
 # @scenario SC-hold-repeat-05
@@ -138,7 +231,6 @@ def test_a_held_arrow_with_nothing_to_move_uses_no_cpu(xwpe):
     """The up arrow held on the first line for seconds: the editor sleeps
     between the repeats."""
     with _hold_on(xwpe, UP_ARROW):
-        time.sleep(SETTLE_S)
         used = _cpu_fraction(xwpe.proc.pid, CPU_WATCH_S)
     assert used < CPU_BOUND, \
         "the editor used %.0f%% of a core with an arrow held" % (used * 100)
@@ -149,8 +241,9 @@ def test_a_held_arrow_with_nothing_to_move_uses_no_cpu(xwpe):
 def test_sigterm_with_an_arrow_held_ends_the_editor(xwpe):
     """The down arrow held and SIGTERM: the editor ends within seconds
     instead of waiting for the button."""
+    before = xwpe.screenshot()
     with _hold_on(xwpe, DOWN_ARROW):
-        time.sleep(SETTLE_S)
+        _wait_for_the_first_step(xwpe, before)
         xwpe.proc.send_signal(signal.SIGTERM)
         xwpe.proc.wait(timeout=END_BOUND_S)
     assert xwpe.proc.returncode == -signal.SIGTERM
@@ -163,12 +256,15 @@ def test_a_new_size_stops_the_repeat_of_a_held_arrow(xwpe):
     more while the button stays down.  Needs a window smaller than the
     screen; a window manager that keeps it at the screen's size skips the
     row."""
+    before = xwpe.screenshot()
     with _hold_on(xwpe, DOWN_ARROW):
-        time.sleep(SETTLE_S)
+        _wait_for_the_first_step(xwpe, before)
         _door(xwpe).resize(_window(xwpe), SMALL_W, SMALL_H, wait=False)
-        time.sleep(1.0)
-        if _door(xwpe).geometry(_window(xwpe)) != (SMALL_W, SMALL_H):
+        resized = gui_owner.holds_within(
+            lambda: _door(xwpe).geometry(_window(xwpe)) == (SMALL_W, SMALL_H),
+            "the window to take its new size", RESIZE_WAIT_S)
+        if not resized:
             pytest.skip("the window manager keeps the editor's window at the screen's size")
-        moved = _the_view_stays(xwpe)
-    assert moved < SAME_SCREEN_PIXELS, "the repeat went on after the new size"
+        moved = _the_view_moves(xwpe)
+    assert not moved, "the repeat went on after the new size"
     assert xwpe.proc.poll() is None, "xwpe died"

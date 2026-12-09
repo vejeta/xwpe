@@ -126,12 +126,17 @@ static int e_hold_step_for(EHold *h, EHoldPace pace, EHoldWake wake, long now)
 
 /**
  * e_hold_first_turn - The first step of a hold: no wait.
- * @h: the hold.
+ * @h: the hold; @pace: how the caller steps.
  *
+ * A repeating hold waits E_HOLD_REPEAT_DELAY_MS before its first repeat, so
+ * a click moves one step and a button held down starts to repeat after a
+ * short pause; later repeats come every E_HOLD_REPEAT_MS.
  * Return: the mask, 0 when the button is already up.
  */
-static int e_hold_first_turn(EHold *h)
+static int e_hold_first_turn(EHold *h, EHoldPace pace)
 {
+ long first_ms = E_HOLD_REPEAT_MS;
+
  int mask = e_hold_level(h);
 
  if (!mask)
@@ -140,7 +145,9 @@ static int e_hold_first_turn(EHold *h)
   return 0;
  }
  h->why = E_HOLD_STEP_FIRST;
- h->tick_due_ms = (long)wpe_clock_ms() + E_HOLD_REPEAT_MS;
+ if (pace == E_HOLD_REPEAT)
+  first_ms = E_HOLD_REPEAT_DELAY_MS;
+ h->tick_due_ms = (long)wpe_clock_ms() + first_ms;
  return mask;
 }
 
@@ -223,7 +230,7 @@ int e_hold_next(EHold *h, EHoldPace pace)
  if (e_hold_over(h))
   return 0;
  if (h->turns++ == 0)
-  return e_hold_first_turn(h);
+  return e_hold_first_turn(h, pace);
  for (;;)
  {
   long now = (long)wpe_clock_ms();
