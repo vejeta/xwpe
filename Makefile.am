@@ -2367,6 +2367,7 @@ EXTRA_DIST = \
   tests/test_compile.py \
   tests/test_make_output.py \
   tests/hold_rows.py \
+  tests/test_hold_drag_ends.py \
   tests/test_hold_end.py \
   tests/test_hold_end_key.py \
   tests/test_hold_callbacks.py \
