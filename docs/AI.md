@@ -982,7 +982,10 @@ project that leads out counts as outside) and judges where a path really lands:
   the repository's own folders read-only whole, with a private copy of the
   index and a private object folder in the run's scratch folder; a filter that
   must write into `.git` (git-lfs) then fails, and the checkpoint takes the
-  snapshot copies instead and says so. In a workspace so deep that bubblewrap
+  snapshot copies instead and says so. The same holds when git cannot be asked at all:
+  the pane says either that the sandbox that holds git could not be started on this
+  system or that git did not answer, and that only the files open in the editor are
+  kept, so the review cannot see changes to other files. In a workspace so deep that bubblewrap
   before 0.12, which passes the options in one page, would refuse the private
   copy (its mount options must fit in 4096 bytes), the folder is shown
   read-only whole and a filter that writes into `.git` fails there too. Your

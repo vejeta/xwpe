@@ -59,6 +59,14 @@ Bugs fixed in 1.6.x:
   0.12 it is not made and the pane says the workspace path is too deep for
   the sandbox's private copy of git and to move the workspace to a shorter
   path.
+* A checkpoint that git could not be asked for now says why in the pane.  When
+  git did not answer whether it keeps the workspace, or did not give the list
+  of its files, the checkpoint took copies of the open files and said nothing,
+  so the review looked complete and did not see changes to other files.  Now
+  the pane says either that the sandbox that holds git could not be started
+  or that git did not answer (with the containment's own note when another
+  command of the assistant was still ending in the workspace), and that only
+  the files open in the editor are kept.
 * `xwpe-contain` now has a command line for the evaluation lanes:
   `xwpe-contain --workspace DIR [--shape tool|cli] [--rw PATH] [--ro PATH]
   [--mask PATH] [--net off|open] [--env NAME=VALUE] [--report] -- PROGRAM`

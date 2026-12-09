@@ -1705,6 +1705,9 @@ a private snapshot of the files under @file{$XDG_STATE_HOME/xwpe/checkpoints/} (
 @file{~/.local/state/xwpe/checkpoints/}); the pane says @samp{[agent]
 checkpoint taken - changes are listed at the end; r restores what it holds a
 copy of}.  The snapshot copies the files open in windows when the run starts.
+When git cannot be asked (the sandbox that holds it could not be started on this
+system, or it did not answer), the pane says which and that only the files open
+in the editor are kept, so the review cannot see changes to other files.
 Any other existing file is copied before the first write the editor knows of:
 the assistant's @code{write_file} and @code{apply_patch}, and (in a hosted run)
 an edit the engine asks about.  The same holds in a git checkpoint for a file

@@ -19,7 +19,7 @@ import gui_owner
 from host_tools import needs
 from test_ai_changeset import _ai_build
 from test_ai_contain_d185_commit import RUN_EDIT, _press_c, _session
-from test_ai_contain_git_escapes import _repo
+from test_ai_contain_git_escapes import _git, _repo, SEED
 from git_questions import refused, unanswered
 
 pytestmark = [
@@ -30,6 +30,11 @@ pytestmark = [
 
 WRAPPER_BROKEN = {"XWPE_TEST_FAIL": "contain-wrapper"}
 SANDBOX_REFUSED_PANE = "the sandbox that holds git could not be started on this system"
+COPIES_ONLY = "so only the files open in the editor are kept. The review cannot see changes to other files."
+CHECKPOINT_REFUSED_SENTENCE = "checkpoint: " + SANDBOX_REFUSED_PANE + ", " + COPIES_ONLY
+CHECKPOINT_UNANSWERED_SENTENCE = "checkpoint: git did not answer, " + COPIES_ONLY
+NO_COMMIT_YET_TRACE = "checkpoint: nothing committed yet, snapshot copies of the open files only"
+NO_COMMIT_YET_PANE_END = "The review's c (commit) comes after the first commit."    # the pane's last row of that sentence
 QUESTION_LINE = "git question "
 CHECKPOINT_IS_GIT = "checkpoint git ref="
 
@@ -39,12 +44,41 @@ def _squeezed(text):
     return " ".join(text.replace("│", " ").split())
 
 
-def _pane_after_checkpoint(tmp_path, name, more):
+NOISE_TOKENS_BETWEEN_WORDS = 14    # the other windows' border cells and text a wrapped row has between its pieces
+
+
+def _says(pane, sentence):
+    """Does @pane hold @sentence, word for word and in order, though the pane wrapped it between other windows?
+
+    A wrapped row starts with the border cell of the window beside it, glued to its first word, so a word is
+    found at the end of a token.
+    """
+    tokens = pane.split()
+    at = 0
+    for number, word in enumerate(sentence.split()):
+        last = len(tokens) if number == 0 else min(len(tokens), at + 1 + NOISE_TOKENS_BETWEEN_WORDS)
+        found = [i for i in range(at, last) if tokens[i].endswith(word)]
+        if not found:
+            return False
+        at = found[0] + 1
+    return True
+
+
+def _unborn_repo(folder):
+    """A repository whose branch has no commit yet, with one file added to its index."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder.parent / "hosthome").mkdir(exist_ok=True)
+    _git(folder, "init", "-q")
+    (folder / "t.c").write_text(SEED)
+    _git(folder, "add", "t.c")
+
+
+def _pane_after_checkpoint(tmp_path, name, more, make_repo=_repo):
     """Run the mock assistant's edit in a new repository with @more in its environment; (pane text, trace)."""
     home = tmp_path / name
     home.mkdir()
     ws = home / "ws"
-    _repo(ws)
+    make_repo(ws)
     seen = {}
 
     def look(s, trace):
@@ -279,3 +313,77 @@ def test_a_question_nobody_armed_leaves_no_line(tmp_path):
     _, trace = _pane_after_checkpoint(tmp_path, "plain", {})
     assert QUESTION_LINE not in trace, trace[-800:]
     assert CHECKPOINT_IS_GIT in trace, trace[-800:]
+
+
+# ---- the checkpoint's callers: a question that got no answer is said, and the copies are still taken -------
+
+# @scenario SC-ai-agent-99
+def test_a_checkpoint_whose_ignored_question_is_refused_says_the_sandbox(tmp_path):
+    """git-refused:ignored (is the workspace ignored by a repository) makes the pane say the sandbox sentence.
+
+    Red on the tree before the caller read it: the refused answer was taken for "not ignored", the checkpoint
+    went on as a git one, and the pane said nothing.
+    """
+    pane, trace = _pane_after_checkpoint(tmp_path, "ignored", refused("ignored"))
+    assert _says(pane, CHECKPOINT_REFUSED_SENTENCE), pane[-800:]
+    assert CHECKPOINT_IS_GIT not in trace, trace[-800:]
+
+
+# @scenario SC-ai-agent-99
+def test_a_checkpoint_whose_tracked_list_is_refused_says_the_sandbox(tmp_path):
+    """git-refused:tracked (the list of the files git keeps) makes the pane say the sandbox sentence.
+
+    Already said before this pass (the refused reply of the first questions was kept by the owner's first
+    pass); kept as the guard of that path.  The red row of this list is the unanswered one below.
+    """
+    pane, trace = _pane_after_checkpoint(tmp_path, "tracked", refused("tracked"))
+    assert _says(pane, CHECKPOINT_REFUSED_SENTENCE), pane[-800:]
+    assert CHECKPOINT_IS_GIT not in trace, trace[-800:]
+
+
+# @scenario SC-ai-agent-99
+def test_a_checkpoint_whose_tracked_list_got_no_answer_says_git_did_not_answer(tmp_path):
+    """git-unanswered:tracked makes the pane say git did not answer, where it said nothing.
+
+    Red before: a list git did not give was "no file tracked", and the checkpoint was copies with no sentence.
+    """
+    pane, trace = _pane_after_checkpoint(tmp_path, "tracked-unanswered", unanswered("tracked"))
+    assert _says(pane, CHECKPOINT_UNANSWERED_SENTENCE), pane[-800:]
+    assert CHECKPOINT_IS_GIT not in trace, trace[-800:]
+
+
+# @scenario SC-ai-agent-99
+def test_a_checkpoint_whose_untracked_list_got_no_answer_says_git_did_not_answer(tmp_path):
+    """git-unanswered:untracked (the list of the files git does not keep) makes the pane say git did not answer.
+
+    Red before: the checkpoint took copies of the open files and the pane said nothing.
+    """
+    pane, trace = _pane_after_checkpoint(tmp_path, "untracked", unanswered("untracked"))
+    assert _says(pane, CHECKPOINT_UNANSWERED_SENTENCE), pane[-800:]
+    assert CHECKPOINT_IS_GIT not in trace, trace[-800:]
+
+
+# @scenario SC-ai-agent-99
+def test_a_refused_untracked_list_is_said_and_asked_once(tmp_path):
+    """git-refused:untracked says the sandbox sentence, and no question is put to a sandbox that refused.
+
+    Red before: no sentence; and the trace holds the one start of the question, so a second one is a failure.
+    """
+    pane, trace = _pane_after_checkpoint(tmp_path, "refused-once", refused("untracked"))
+    assert _says(pane, CHECKPOINT_REFUSED_SENTENCE), pane[-800:]
+    assert len(_lines_naming(trace, "untracked")) == 1, trace[-800:]
+    assert QUESTION_LINE + "ignored-list " not in trace, trace[-800:]
+    assert QUESTION_LINE + "checkpoint " not in trace and QUESTION_LINE + "unborn " not in trace, trace[-800:]
+
+
+# @scenario SC-ai-agent-99
+def test_a_repository_with_no_commit_still_says_so_when_the_checkpoint_got_no_answer(tmp_path):
+    """git-unanswered:checkpoint in a repository with nothing committed says "no commit yet", not "git did not answer".
+
+    Guards the order of the checkpoint's sentences: the unborn question is asked after a checkpoint git did not
+    give.  Red under the mutation that reads that question's yes as no (the caller then says "could not save").
+    """
+    pane, trace = _pane_after_checkpoint(tmp_path, "unborn", unanswered("checkpoint"), make_repo=_unborn_repo)
+    assert NO_COMMIT_YET_TRACE in trace, trace[-800:]
+    assert _says(pane, NO_COMMIT_YET_PANE_END), pane[-800:]
+    assert "checkpoint through git failed" not in trace and "git did not answer" not in pane, trace[-800:]
