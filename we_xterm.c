@@ -1949,6 +1949,25 @@ static int e_x_key_press_code(XKeyEvent *ev)
 
 /* The ordinary mouse buttons; the wheel's are 4 and 5 and are not presses. */
 #define E_X_LAST_BUTTON 3
+#define X_WHEEL_UP_BUTTON   4
+#define X_WHEEL_DOWN_BUTTON 5
+
+/**
+ * e_x_wheel_key - The scroll key a pointer button stands for.
+ * @button: the button number of a ButtonPress.
+ *
+ * What the user gets: the wheel scrolls the view the same whether the press
+ * is read by the key loop or taken off the queue by a screen owner.
+ * Return: WPE_SCROLL_UP or WPE_SCROLL_DOWN for a wheel step, else 0.
+ */
+static int e_x_wheel_key(unsigned int button)
+{
+ if (button == X_WHEEL_UP_BUTTON)
+  return(WPE_SCROLL_UP);
+ if (button == X_WHEEL_DOWN_BUTTON)
+  return(WPE_SCROLL_DOWN);
+ return(0);
+}
 
 /**
  * e_x_press_counts - Is a queued press something the user pressed?
@@ -2274,10 +2293,9 @@ int e_x_getch()
      return(c);
     break;
    case ButtonPress:
-    if (report.xbutton.button == 4)
-     return(WPE_SCROLL_UP);
-    if (report.xbutton.button == 5)
-     return(WPE_SCROLL_DOWN);
+    c = e_x_wheel_key(report.xbutton.button);
+    if (c != 0)
+     return(c);
     key_b = report.xbutton.state;
     e_mouse.k = (key_b & ShiftMask) ? 3 : 0 +
       (key_b & ControlMask) ? 4 : 0 +
@@ -2308,15 +2326,18 @@ int e_x_getch()
  * button mask with the click's place in e_mouse.
  *
  * What the user gets: the one place the queue is read for presses.  A wheel
- * step and a key with no code are taken and answered as something that is no
- * press, so a caller that wants every key goes on past them and none is left
- * behind in the queue.
- * Return: WPE_TYPED_NONE, WPE_TYPED_KEY or WPE_TYPED_OTHER.
+ * step is answered as a wheel step with its scroll code, so the key loop's
+ * turn can keep it; a key with no code is taken and answered as something
+ * that is no press, so a caller that wants every key goes on past it and
+ * none is left behind in the queue.
+ * Return: WPE_TYPED_NONE, WPE_TYPED_KEY, WPE_TYPED_WHEEL (the key is its
+ * scroll code) or WPE_TYPED_OTHER.
  */
 static int e_x_take_press(int *key)
 {
  XEvent report;
  int c;
+ int wheel;
  unsigned int key_b;
 
  if (!e_x_conn_usable("the event queue"))
@@ -2343,6 +2364,12 @@ static int e_x_take_press(int *key)
   if(report.xbutton.button == 1) c |= 1;
   if(report.xbutton.button == 2) c |= 2;
   if(report.xbutton.button == 3) c |= 4;
+  wheel = e_x_wheel_key(report.xbutton.button);
+  if (wheel != 0)
+  {
+   *key = wheel;
+   return(WPE_TYPED_WHEEL);
+  }
   if (c == 0)
    return(WPE_TYPED_OTHER);
   *key = -c;

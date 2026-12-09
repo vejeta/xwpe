@@ -91,14 +91,9 @@ site|we_ai_ui.c|wpe_ai_wait_box_close|e_close_view|1|M4|reached from ai_agent_fi
 site|we_ai_ui.c|wpe_ai_wait_box_say|e_refresh|1|M4|reached from ai_agent_finish
 site|we_closed.c|wpe_closed_reason_over|e_pr_uul|1|M5|reached from ai_complete_fd_cb
 site|we_closed.c|wpe_closed_reason_over|e_refresh|1|M5|reached from ai_complete_fd_cb
-site|we_cmdpal.c|palette_close_box|e_close_view|1|M5|reached from e_lsp_on_fd_readable
-site|we_cmdpal.c|palette_run_file|e_edit|1|M5|reached from e_lsp_on_fd_readable
-site|we_cmdpal.c|palette_run_choice|e_switch_window|1|M5|reached from e_lsp_on_fd_readable
 site|we_debug.c|e_d_bsp_waiting_clear|e_pr_uul|1|M2|reached from e_d_bsp_on_readable
 site|we_debug.c|e_d_bsp_waiting_clear|e_refresh|1|M2|reached from e_d_bsp_on_readable
 site|we_debug.c|e_d_dap_start_close_messages|e_switch_window|1|M2|reached from e_d_start_on_output
-site|we_debug.c|e_d_dap_watches_fill|e_rep_win_tree|2|M2|reached from e_lsp_on_fd_readable
-site|we_debug.c|e_d_dap_watches_fill|e_switch_window|1|M2|reached from e_lsp_on_fd_readable
 site|we_debug.c|e_d_delbreak|e_refresh|1|M2|reached from e_d_ga_finish_now
 site|we_debug.c|e_d_delbreak|e_rep_win_tree|1|M2|reached from e_d_ga_finish_now
 site|we_debug.c|e_d_frames_put_in_window|e_rep_win_tree|1|M2|reached from e_d_ga_frames_show_stack
@@ -114,34 +109,21 @@ site|we_debug.c|e_d_messages_redraw|e_schirm|1|M2|reached from e_d_gdb_stopped
 site|we_debug.c|e_d_run_mark_going|e_refresh_editor_bars|1|M2|reached from e_d_jdb_stopped
 site|we_debug.c|e_d_run_repaint_margin|e_refresh|1|M2|reached from e_d_gb_on_late_error
 site|we_debug.c|e_d_run_repaint_margin|e_schirm|1|M2|reached from e_d_gb_on_late_error
-site|we_debug.c|e_d_show_source|e_schirm|1|M2|reached from e_d_gs_follow_finished
-site|we_debug.c|e_d_show_source|e_switch_window|1|M2|reached from e_d_gs_follow_finished
-site|we_debug.c|e_d_show_stop_position|e_refresh|1|M2|reached from e_d_gs_follow_finished
-site|we_debug.c|e_d_show_stop_position|e_zlsplt|1|M2|reached from e_d_gs_follow_finished
 site|we_debug.c|e_d_stack_show_end|e_rep_win_tree|1|M2|reached from e_d_gdb_show_stack
 site|we_debug.c|e_d_stack_show_end|e_switch_window|1|M2|reached from e_d_gdb_show_stack
 site|we_debug.c|e_d_start_run_pressed|e_refresh|1|M2|reached from e_d_gu_set_up_finished
 site|we_debug.c|e_d_start_session_ready|e_refresh_editor_bars|1|M2|reached from e_d_gu_set_up_finished
-site|we_debug.c|e_d_watches_show_end|e_rep_win_tree|1|M2|reached from e_d_gs_follow_finished
-site|we_debug.c|e_d_watches_show_end|e_switch_window|1|M2|reached from e_d_gs_follow_finished
-site|we_debug.c|e_d_watches_window_take|e_rep_win_tree|1|M2|reached from e_d_gs_follow_finished
-site|we_debug.c|e_lsp_ask_deliver|e_refresh|1|M2|reached from e_lsp_on_fd_readable
-site|we_debug.c|e_lsp_complete_show|e_schirm|1|M2|reached from e_lsp_on_fd_readable
-site|we_debug.c|e_lsp_cursor_popup|e_close_view|1|M2|reached from e_lsp_on_fd_readable
-site|we_debug.c|e_lsp_highlight_show|e_schirm|1|M2|reached from e_lsp_on_fd_readable
 site|we_debug.c|e_lsp_on_show_text|e_switch_window|2|M2|reached from e_lsp_on_show_text
 site|we_debug.c|e_lsp_overlay_repaint|e_refresh|1|M2|reached from e_lsp_on_fd_readable
 site|we_debug.c|e_lsp_overlay_repaint|e_schirm|1|M2|reached from e_lsp_on_fd_readable
 site|we_debug.c|e_lsp_raise_source|e_switch_window|1|M2|reached from e_lsp_ui_signature
 site|we_debug.c|e_lsp_rq_waiting_clear|e_pr_uul|1|M2|reached from e_lsp_on_fd_readable
 site|we_debug.c|e_lsp_rq_waiting_clear|e_refresh|1|M2|reached from e_lsp_on_fd_readable
-site|we_debug.c|e_lsp_selection_show|e_schirm|1|M2|reached from e_lsp_on_fd_readable
 site|we_debug.c|e_make_breakpoint|e_schirm|1|M2|reached from e_breakpoint
-site|we_debug.c|e_remove_breakpoints|e_rep_win_tree|1|M2|reached from e_lsp_on_fd_readable
 site|we_debug.c|e_run_debug|e_refresh_editor_bars|1|M2|reached from e_d_step_next
 site|we_debug.c|e_start_debug|e_switch_window|2|M2|reached from e_d_step_next
 site|we_e_aus.c|e_cls|e_pr_char|1|M5|reached from e_layout_say_no_memory
-site|we_e_aus.c|e_pr_nstr|e_pr_char|4|M5|reached from e_lsp_on_fd_readable
+site|we_e_aus.c|e_pr_nstr|e_pr_char|4|M5|reached from e_prj_ob_svas
 site|we_e_aus.c|e_pr_str_wsd|e_pr_char|4|M5|reached from e_prj_ob_svas
 site|we_e_aus.c|e_pr_zstring|e_pr_char|2|M5|reached from e_prj_ob_svas
 site|we_e_aus.c|e_schreib_leiste_lines|e_pr_char|4|M5|reached from e_prj_ob_svas
@@ -156,30 +138,17 @@ site|we_edit.c|e_edit_open|e_firstl|1|M5|reached from ai_plan_finish
 site|we_edit.c|e_edit_open|e_schirm|1|M5|reached from ai_plan_finish
 site|we_edit.c|e_edit_open|e_zlsplt|1|M5|reached from ai_plan_finish
 site|we_edit.c|e_lst_zeichen|e_pr_char|4|M5|reached from e_run_show_messages
-site|we_edit.c|e_mouse_bar|e_pr_char|6|M5|reached from e_lsp_on_fd_readable
-site|we_edit.c|e_tst_dfkt|e_switch_window|1|M5|reached from e_lsp_on_fd_readable
-site|we_fl_fkt.c|e_help_loc|e_schirm|1|M5|reached from e_lsp_on_fd_readable
-site|we_fl_fkt.c|e_help_loc|e_switch_window|1|M5|reached from e_lsp_on_fd_readable
+site|we_edit.c|e_mouse_bar|e_pr_char|6|M5|reached from e_prj_ob_svas
 site|we_fl_fkt.c|e_quit|e_refresh|1|M5|reached from e_layout_say_no_memory
-site|we_fl_unix.c|e_data_first|e_ed_rahmen|1|M5|reached from e_lsp_on_fd_readable
-site|we_fl_unix.c|e_data_first|e_firstl|1|M5|reached from e_lsp_on_fd_readable
-site|we_fl_unix.c|e_data_schirm|e_pr_char|1|M5|reached from e_lsp_on_fd_readable
-site|we_fl_unix.c|e_data_schirm|e_pr_str|8|M5|reached from e_lsp_on_fd_readable
-site|we_fl_unix.c|e_ed_man|e_schirm|1|M5|reached from e_lsp_on_fd_readable
-site|we_fl_unix.c|e_fm_key_hint|e_pr_str|1|M5|reached from e_lsp_on_fd_readable
+site|we_fl_unix.c|e_data_schirm|e_pr_char|1|M5|reached from e_prj_ob_svas
+site|we_fl_unix.c|e_data_schirm|e_pr_str|8|M5|reached from e_prj_ob_svas
+site|we_fl_unix.c|e_fm_key_hint|e_pr_str|1|M5|reached from e_prj_ob_svas
 site|we_fl_unix.c|fm_progress_done|e_pr_uul|1|M5|reached from e_layout_say_no_memory
 site|we_fl_unix.c|fm_progress_done|e_refresh|1|M5|reached from e_layout_say_no_memory
-site|we_fl_unix.c|WpeCallFileManager|e_switch_window|1|M5|reached from e_lsp_on_fd_readable
-site|we_fl_unix.c|WpeCreateFileManager|e_ed_rahmen|1|M5|reached from e_lsp_on_fd_readable
-site|we_fl_unix.c|WpeCreateFileManager|e_firstl|1|M5|reached from e_lsp_on_fd_readable
-site|we_fl_unix.c|WpeDrawFileManager|e_pr_char|1|M5|reached from e_lsp_on_fd_readable
-site|we_fl_unix.c|WpeDrawFileManager|e_pr_str|11|M5|reached from e_lsp_on_fd_readable
+site|we_fl_unix.c|WpeDrawFileManager|e_pr_char|1|M5|reached from e_prj_ob_svas
+site|we_fl_unix.c|WpeDrawFileManager|e_pr_str|11|M5|reached from e_prj_ob_svas
 site|we_hfkt.c|e_status_paint|e_pr_str|1|M5|reached from e_d_bsp_notice
-site|we_layout_desk.c|wpe_box_command_view|e_open_view|1|M5|reached from e_lsp_on_fd_readable
 site|we_main.c|e_ini_desk|e_pr_uul|1|M5|reached from e_prj_ob_svas
-site|we_menue.c|WpeHandleSubmenu_run|e_refresh|1|M5|reached from e_lsp_on_fd_readable
-site|we_menue.c|WpeSubmenuTrackRow|e_refresh|1|M5|reached from e_lsp_on_fd_readable
-site|we_menue.c|WpeSubmenuRestore|e_close_view|1|M5|reached from e_lsp_on_fd_readable
 site|we_mouse.c|e_opt_drag_snapshot|e_open_view|2|M5|reached from e_prj_ob_svas
 site|we_mouse.c|e_opt_eck_mouse|e_close_view|1|M5|reached from e_prj_ob_svas
 site|we_mouse.c|e_opt_eck_mouse|e_std_rahmen|2|M5|reached from e_prj_ob_svas
@@ -203,8 +172,6 @@ site|we_prog.c|e_build_settle_top|e_zlsplt|1|M5|reached from e_build_chain_end
 site|we_prog.c|e_build_step_end|e_close_view|1|M5|reached from e_build_on_tick
 site|we_prog.c|e_comp_start|e_switch_window|1|M5|reached from e_d_step_next
 site|we_prog.c|e_err_show_row_in_messages|e_schirm|1|M5|reached from e_d_step_next
-site|we_prog.c|e_exec_make|e_switch_window|1|M5|reached from e_lsp_on_fd_readable
-site|we_prog.c|e_messages_return|e_switch_window|1|M5|reached from e_lsp_on_fd_readable
 site|we_prog.c|e_messages_show_tail|e_refresh|1|M5|reached from e_d_compile_on_ended
 site|we_prog.c|e_messages_show_tail|e_schirm|1|M5|reached from e_d_compile_on_ended
 site|we_prog.c|e_prj_compile_file|e_close_view|1|M5|reached from e_prj_step_done
@@ -220,66 +187,38 @@ site|we_prog.c|e_show_error|e_schirm|1|M5|reached from e_d_step_next
 site|we_prog.c|e_show_error|e_switch_window|2|M5|reached from e_d_step_next
 site|we_prog.c|e_status_say|e_refresh|1|M5|reached from e_lsp_rq_waiting
 site|we_prog.c|e_status_say_until_key|e_refresh|1|M5|reached from e_d_bsp_notice
-site|we_prog.c|e_system|e_close_view|1|M5|reached from e_lsp_on_fd_readable
-site|we_unix.c|end_repaint|e_refresh|1|M5|reached from e_lsp_on_fd_readable
-site|we_vterm.c|e_vterm_user_screen|e_refresh|1|M5|reached from e_lsp_on_fd_readable
-site|we_vterm.c|e_vterm_user_screen|e_repaint_desk|1|M5|reached from e_lsp_on_fd_readable
-site|we_vterm.c|e_vt_paint_cell|e_pr_char|2|M5|reached from e_lsp_on_fd_readable
-site|we_vterm.c|e_vt_paint_prompt|e_pr_char|1|M5|reached from e_lsp_on_fd_readable
 site|we_wind.c|e_change_pic|e_close_view|1|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_change_pic|e_open_view|2|M5|reached from e_prj_ob_svas
-site|we_wind.c|e_ed_cascade|e_firstl|2|M5|reached from e_lsp_on_fd_readable
-site|we_wind.c|e_ed_cascade|e_schirm|2|M5|reached from e_lsp_on_fd_readable
-site|we_wind.c|e_ed_cascade|ini_repaint|1|M5|reached from e_lsp_on_fd_readable
-site|we_wind.c|e_ed_kst|e_ed_rahmen|1|M5|reached from e_lsp_on_fd_readable
-site|we_wind.c|e_ed_bring_to_front|e_switch_window|1|M5|reached from e_lsp_on_fd_readable
-# Named raise of the allow count (+1): Ctrl-PgUp's stack move (e_ed_front_to_back)
-# repaints the window tree through the helper it shares with e_switch_window.
-site|we_wind.c|e_ed_stack_settled|e_rep_win_tree|1|M5|reached from e_lsp_on_fd_readable
-site|we_wind.c|e_ed_tile|e_firstl|2|M5|reached from e_lsp_on_fd_readable
-site|we_wind.c|e_ed_tile|e_schirm|2|M5|reached from e_lsp_on_fd_readable
-site|we_wind.c|e_ed_tile|ini_repaint|1|M5|reached from e_lsp_on_fd_readable
-site|we_wind.c|e_ed_zoom|e_schirm|1|M5|reached from e_lsp_on_fd_readable
+site|we_wind.c|e_ed_kst|e_ed_rahmen|1|M5|reached from e_prj_ob_svas
+site|we_wind.c|e_ed_zoom|e_schirm|1|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_end_raise|e_switch_window|1|M5|reached from e_layout_say_no_memory
 site|we_wind.c|e_end_repaint_top|e_ed_rahmen|1|M5|reached from e_layout_say_no_memory
 site|we_wind.c|e_end_repaint_top|e_refresh|1|M5|reached from e_layout_say_no_memory
 site|we_wind.c|e_end_unshow|e_close_view|1|M5|reached from e_layout_say_no_memory
 site|we_wind.c|e_error_run|e_close_view|1|M5|reached from e_layout_say_no_memory
-site|we_wind.c|e_put_wide_cell|e_pr_char|2|M5|reached from e_lsp_on_fd_readable
+site|we_wind.c|e_put_wide_cell|e_pr_char|2|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_repaint_desk_nopic|e_ed_rahmen|1|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_repaint_desk_nopic|e_refresh|2|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_repaint_desk_nopic|e_schirm|1|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_repaint_desk_nopic|ini_repaint|1|M5|reached from e_prj_ob_svas
-site|we_wind.c|e_size_move|e_ed_rahmen|1|M5|reached from e_lsp_on_fd_readable
-site|we_wind.c|e_size_move|e_schirm|1|M5|reached from e_lsp_on_fd_readable
+site|we_wind.c|e_size_move|e_ed_rahmen|1|M5|reached from e_prj_ob_svas
+site|we_wind.c|e_size_move|e_schirm|1|M5|reached from e_prj_ob_svas
 site|we_wind.c|e_startcmd_say|e_refresh|1|M5|reached from e_p_make_after_link
 site|we_winkind.c|e_window_raise|e_switch_window|1|M5|reached from ai_plan_finish
 
 # ---- Ctrl-B, the project window: e_prog_switch calls e_show_project by name, and the
-# scanner reaches e_prog_switch from the language-server menu.  The window is opened by
+# scanner reaches e_prog_switch from the project options box.  The window is opened by
 # the user's key; the sites are the project box's own drawing.
-site|we_block.c|e_rep_search|e_schirm|1|M5|reached from e_lsp_on_fd_readable
-site|we_fl_unix.c|e_data_eingabe|e_edit|3|M5|reached from e_lsp_on_fd_readable
-site|we_fl_unix.c|e_data_eingabe|e_switch_window|1|M5|reached from e_lsp_on_fd_readable
-site|we_fl_unix.c|WpeHandleFileManager|e_close_view|1|M5|reached from e_lsp_on_fd_readable
-site|we_fl_unix.c|WpeHandleFileManager|e_rep_win_tree|1|M5|reached from e_lsp_on_fd_readable
-site|we_fl_unix.c|WpeHandleFileManager|e_schirm|1|M5|reached from e_lsp_on_fd_readable
-site|we_fl_unix.c|WpeHandleFileManager|e_switch_window|1|M5|reached from e_lsp_on_fd_readable
-site|we_mouse.c|e_eck_mouse|e_ed_rahmen|2|M5|reached from e_lsp_on_fd_readable
-site|we_mouse.c|e_lst_mouse|e_pr_char|6|M5|reached from e_lsp_on_fd_readable
-site|we_mouse.c|e_lst_mouse|e_refresh|4|M5|reached from e_lsp_on_fd_readable
-site|we_mouse.c|fl_wnd_mouse|e_refresh|1|M5|reached from e_lsp_on_fd_readable
-site|we_prog.c|e_open_named_file|e_edit|1|M5|reached from e_lsp_on_fd_readable
-site|we_prog.c|e_prj_ob_btt|e_ed_rahmen|1|M5|reached from e_lsp_on_fd_readable
-site|we_prog.c|e_prj_show_open|e_switch_window|1|M5|reached from e_lsp_on_fd_readable
-site|we_prog.c|e_project_options|e_ed_rahmen|1|M5|reached from e_lsp_on_fd_readable
-site|we_prog.c|e_show_project|e_switch_window|1|M5|reached from e_lsp_on_fd_readable
-site|we_progn.c|e_inlay_put_cell|e_pr_char|1|M5|reached from e_lsp_on_fd_readable
-site|we_progn.c|e_pr_c_line|e_pr_char|11|M5|reached from e_lsp_on_fd_readable
-site|we_wind.c|e_move_window_recompose|e_ed_rahmen|1|M5|reached from e_lsp_on_fd_readable
-site|we_wind.c|e_move_window_recompose|e_open_view|1|M5|reached from e_lsp_on_fd_readable
-site|we_wind.c|e_move_window_recompose|e_refresh|1|M5|reached from e_lsp_on_fd_readable
-site|we_wind.c|e_render_window_content|e_pr_line|1|M5|reached from e_lsp_on_fd_readable
+site|we_mouse.c|e_eck_mouse|e_ed_rahmen|2|M5|reached from e_prj_ob_svas
+site|we_mouse.c|e_lst_mouse|e_pr_char|6|M5|reached from e_prj_ob_svas
+site|we_mouse.c|e_lst_mouse|e_refresh|4|M5|reached from e_prj_ob_svas
+site|we_mouse.c|fl_wnd_mouse|e_refresh|1|M5|reached from e_prj_ob_svas
+site|we_progn.c|e_inlay_put_cell|e_pr_char|1|M5|reached from e_prj_ob_svas
+site|we_progn.c|e_pr_c_line|e_pr_char|11|M5|reached from e_prj_ob_svas
+site|we_wind.c|e_move_window_recompose|e_ed_rahmen|1|M5|reached from e_prj_ob_svas
+site|we_wind.c|e_move_window_recompose|e_open_view|1|M5|reached from e_prj_ob_svas
+site|we_wind.c|e_move_window_recompose|e_refresh|1|M5|reached from e_prj_ob_svas
+site|we_wind.c|e_render_window_content|e_pr_line|1|M5|reached from e_prj_ob_svas
 
 # ---- named raise: sites the #if/#else brace fix shows ---------------------------------
 # The scanner counted the braces of both branches of an #ifdef/#else, so 19
@@ -289,8 +228,6 @@ site|we_wind.c|e_render_window_content|e_pr_line|1|M5|reached from e_lsp_on_fd_r
 # here; the pass moves them with the paint family they belong to.  The same
 # fix removed three e_pr_c_line lines (the function was never reached as read)
 # and lowered e_opt_drag_snapshot|e_open_view from 3 to 2.
-site|we_wind.c|e_list_all_win|e_switch_window|1|M?|reached from e_lsp_on_fd_readable
-site|we_wind.c|e_opt_sec_close|e_close_view|1|M?|reached from e_lsp_on_fd_readable
 site|we_wind.c|e_schr_nchar_wsv|e_pr_char|3|M?|reached from e_prj_ob_svas
 site|we_wind.c|e_std_kst|e_open_view|1|M?|reached from e_opt_sec_draw
 site|we_wind.c|e_std_kst|e_std_rahmen|1|M?|reached from e_opt_sec_draw
@@ -306,19 +243,9 @@ site|we_wind.c|e_sv_window|e_close_view|1|M?|reached from e_prj_ob_svas
 # A ratchet on that number would refuse every future callback that opens a window.
 # The owner of that class (ERROR-BOX-UNDER-CALLBACK) closes it.
 #
-# The language client's own boxes: P2 moves them onto the turn door.
-reader|we_debug.c|e_lsp_cursor_popup|wpe_paint_modal_getch|1|2|M5|the tooltip reads a key from the fd callback and the request timer
-reader|we_debug.c|e_lsp_hover_show|wpe_paint_letter_getch|1|2|M5|the tooltip's prefix letter, from the fd callback and the request timer
-reader|we_debug.c|e_lsp_signature_show|wpe_paint_letter_getch|1|2|M5|the signature tooltip's prefix letter
-reader|we_debug.c|e_lsp_ui_key|wpe_paint_letter_getch|1|2|M5|the Alt-Q prefix letter, reached from the tooltip
-reader|we_debug.c|e_deb_inp|wpe_paint_letter_getch|1|2|M5|the debug prefix letter, reached from the Alt-Q menu
-reader|we_menue.c|WpeMenuGetch|wpe_paint_modal_getch|1|2|M5|the menu bar's key read, reached from the Alt-Q menu
-reader|we_vterm.c|e_vt_wait_for_key|wpe_paint_modal_getch|1|2|M5|the terminal window's key wait, reached from the Alt-Q menu
-reader|we_wind.c|e_opt_sec_box|wpe_paint_modal_getch|1|2|M5|a dialog opened from the Alt-Q menu
-reader|we_cmdpal.c|palette_loop|wpe_paint_modal_getch|1|2|M5|the command palette's key loop reached from a callback, like its site lines; goes when the callback's work moves to the key loop's turn
+# The language client has no line here: its boxes open at the key loop's turn.
 # The assistant's boxes opened from reply callbacks: base design M4 moves them onto the turn door.
 reader|we_ai_ui.c|ai_agent_read_yes_no|wpe_paint_ask_key|1|4|M4|the agent's permission question, asked from a hosted-tool callback
-reader|we_ai_ui.c|ai_consent_gate|wpe_paint_ask_key|1|2|M4|the consent question, reached from the fd callback
 reader|we_ai_ui.c|ai_mp_run|wpe_paint_modal_getch|1|1|M4|the model picker, reached from an options button
 reader|we_ai_ui.c|ai_web_notice|wpe_paint_ask_key|1|1|M4|the web-fetch notice, asked from the assistant's fd callback
 reader|we_ai_ui.c|wpe_ai_box_ask|wpe_paint_ask_key|1|17|M4|the assistant's yes/no box, reached from many reply paths
@@ -339,16 +266,6 @@ reader|we_wind.c|e_size_move|wpe_paint_modal_getch|1|*|M5|the move/size loop, re
 
 # ---- K2: a function a paint replay reaches calls a key reader ---------------------------
 # replay|file|function|reader|count|roots|pass|reason   (roots: distinct replay roots)
-replay|we_debug.c|e_lsp_cursor_popup|wpe_paint_modal_getch|1|1|M5|the tooltip, shown by the held replay e_lsp_deliver_held
-replay|we_cmdpal.c|palette_loop|wpe_paint_modal_getch|1|1|M5|the command palette's key loop reached from a held delivery, like its site lines; goes when the callback's work moves to the key loop's turn
-replay|we_debug.c|e_lsp_hover_show|wpe_paint_letter_getch|1|1|M5|the tooltip's prefix letter, from the held replay
-replay|we_debug.c|e_lsp_signature_show|wpe_paint_letter_getch|1|1|M5|the signature tooltip's prefix letter, from the held replay
-replay|we_debug.c|e_lsp_ui_key|wpe_paint_letter_getch|1|1|M5|the Alt-Q prefix letter, from the held replay
-replay|we_debug.c|e_deb_inp|wpe_paint_letter_getch|1|1|M5|the debug prefix letter, from the held replay
-replay|we_menue.c|WpeMenuGetch|wpe_paint_modal_getch|1|1|M5|the menu bar's key read, from the held replay
-replay|we_vterm.c|e_vt_wait_for_key|wpe_paint_modal_getch|1|1|M5|the terminal window's key wait, from the held replay
-replay|we_wind.c|e_opt_sec_box|wpe_paint_modal_getch|1|1|M5|a dialog opened from the Alt-Q menu, from the held replay
-replay|we_ai_ui.c|ai_consent_gate|wpe_paint_ask_key|1|1|M4|the consent question, from the held replay
 replay|we_wind.c|e_error_read_answer|wpe_paint_ask_key|1|*|M5|the error box's answer, said from a replay
 replay|we_opt.c|e_opt_getch|wpe_paint_box_key|1|*|M5|a dialog's key, reached through e_error
 replay|we_e_aus.c|e_schreib_leiste_lines|wpe_paint_modal_getch|1|*|M5|the input line, reached through e_error

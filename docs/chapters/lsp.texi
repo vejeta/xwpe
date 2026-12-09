@@ -302,12 +302,15 @@ it comes: the popup (hover, signature help), the jump, the list in Messages
 (references, callers, callees, supertypes, subtypes), the picker (completion,
 outline, workspace symbols, code lenses, code actions), the highlight, the
 grown mark, or the new text (format, rename, a code action).  @kbd{Esc}
-gives up every answer out (@samp{Gave up waiting for clangd to answer
-@dots{}}), and an answer that arrives later is dropped.  If you changed the
+gives up every answer out, and one that has come but is not shown yet
+(@samp{Gave up waiting for clangd to answer @dots{}}); an answer that
+arrives later is dropped.  An answer is shown between two keys: a key you
+typed at the same moment is handled first.  If you changed the
 file meanwhile (or, for the answers drawn at the cursor, moved it), the
 server's positions are for the old text, so the answer is not applied and
 the status row says it @samp{came after the file changed}; ask again.  An
-answer that comes while a dialog or menu is open waits for it to close.  You
+answer that comes while a dialog, menu or another answer's popup is open is
+read at once and waits for it to close.  You
 may ask something else while an answer is out; each answer is shown as it
 comes, and answers that come together are shown in the order you asked.
 The same action again meanwhile says @samp{clangd is still answering

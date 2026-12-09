@@ -20,6 +20,14 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The language server is now read while an answer's tooltip, list or menu is
+  open.  A second request that is out is answered and shown after the box
+  closes instead of running into "Gave up waiting", and a server's own request
+  gets its reply.  An answer opens between two keys, never from inside the
+  read that took it: a key typed at the same moment is handled first (the
+  answer is dropped as stale when that key changed the text), a wheel step
+  typed then is kept and scrolls the view, and Esc typed then gives the ready
+  answer up and says so, as it does for one still out.
 * `xwpe-contain` now has a command line for the evaluation lanes:
   `xwpe-contain --workspace DIR [--shape tool|cli] [--rw PATH] [--ro PATH]
   [--mask PATH] [--net off|open] [--env NAME=VALUE] [--report] -- PROGRAM`

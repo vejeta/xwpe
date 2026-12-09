@@ -18,6 +18,7 @@
 #include "we_grid.h"       /* wpe_paint_cells, wpe_paint_writes */
 #include "keys.h"          /* WPE_TOP_CHANGED: the one code a box throws away */
 #include "unixkeys.h"      /* WPE_ESC: the key that stops a wait */
+#include "we_testseam.h"   /* the test's paint-refuse fault */
 
 typedef struct
 {
@@ -608,6 +609,8 @@ static void paint_kept_take_display(int esc_is_a_key)
    paint_kept_add(&k);
    paint_hold_paste_open = 0;
   }
+  else if (kind == WPE_TYPED_WHEEL && esc_is_a_key)
+   paint_kept_add(&k);       /* the turn's take: a wheel step is the user's, handled first */
   else if (kind == WPE_TYPED_KEY && !esc_is_a_key && paint_key_is_esc(&k))
    paint_hold_esc = 1;
   else if (kind == WPE_TYPED_KEY)
@@ -1170,6 +1173,29 @@ static int wpe_paint_find(WpePaintReplay fn, void *data, int at_turn)
 }
 
 /**
+ * wpe_paint_test_refuses - Does a test want this keep refused as if the queue
+ * were full?
+ *
+ * What a test gets from it: the fault paint-refuse:N (XWPE_TEST_FAULT, with
+ * the test guard on) makes the next N keeps of a new paint answer
+ * WPE_PAINT_REFUSED, so a row can reach the path of a refused paint without
+ * filling the queue with unrelated paints.  Without the guard it answers 0
+ * and the editor is not touched.
+ * Return: 1 to refuse this keep (and count it), 0 otherwise.
+ */
+static int wpe_paint_test_refuses(void)
+{
+ static int left = -1;
+
+ if (left < 0)
+  left = wpe_test_fault_count(WPE_TEST_FAULT_PAINT_REFUSE);
+ if (left == 0)
+  return 0;
+ left--;
+ return 1;
+}
+
+/**
  * wpe_paint_keep - Keep a paint for the key loop.
  *
  * The same paint asked for twice is kept once, in its first place: the
@@ -1185,7 +1211,7 @@ static WpePaintVerdict wpe_paint_keep_as(WpePaintReplay fn, void *data,
   wpe_paint_trace("paint deferred %s (already kept)", wpe_paint_label(what));
   return WPE_PAINT_DEFERRED;
  }
- if (paint_queued >= WPE_PAINT_DEFER_MAX)
+ if (paint_queued >= WPE_PAINT_DEFER_MAX || wpe_paint_test_refuses())
  {
   if (!paint_lost_what)
    paint_lost_what = what ? what : "an update";

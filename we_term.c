@@ -2300,15 +2300,48 @@ static void e_t_type_ahead_settle(void)
 }
 
 /**
+ * e_t_key_is_wheel - Is the key the scroll code of a wheel step?
+ * @key: what e_t_read_key or e_t_decode_key returned.
+ *
+ * The one place the terminal names the wheel's two codes.
+ * Return: non-zero for a step up or down.
+ */
+static int e_t_key_is_wheel(int key)
+{
+ return key == WPE_SCROLL_UP || key == WPE_SCROLL_DOWN;
+}
+
+/**
+ * e_t_decoded_is_wheel - Did the decoder give a wheel step?
+ * @decoded: what e_t_decode_key returned.
+ *
+ * A wheel step is the editor's own scroll code, never a typed character that
+ * happens to have the same number.
+ * Return: non-zero for a step up or down.
+ */
+static int e_t_decoded_is_wheel(int decoded)
+{
+ if (e_input_was_char)
+  return 0;
+ return e_t_key_is_wheel(decoded);
+}
+
+/**
  * e_t_typed_kind - What a key the decoder gave is, for the screen owner.
  * @decoded: what e_t_decode_key returned; @held_before: g_mouse_buttons before it;
  * @key: receives the key for a press.
- * Return: WPE_TYPED_KEY for a press, RESIZED for a new size, else OTHER.
+ * Return: WPE_TYPED_KEY for a press, RESIZED for a new size, WHEEL for a
+ * wheel step, else OTHER.
  */
 static int e_t_typed_kind(int decoded, int held_before, int *key)
 {
  if (decoded == WPE_RESIZE && !e_input_was_char)
   return WPE_TYPED_RESIZED;
+ if (e_t_decoded_is_wheel(decoded))
+ {
+  *key = decoded;
+  return WPE_TYPED_WHEEL;
+ }
  if (!e_t_press_counts(decoded, held_before))
   return WPE_TYPED_OTHER;
  *key = decoded;
@@ -3711,7 +3744,7 @@ static void e_t_mouse_publish(int *g)
  */
 static int e_t_key_is_mouse_event(int key)
 {
- return(key == -1 || key == WPE_SCROLL_UP || key == WPE_SCROLL_DOWN);
+ return(key == -1 || e_t_key_is_wheel(key));
 }
 
 /* The terminal backend has no pixel scrollbar, so its thumb-drag primitives are

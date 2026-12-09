@@ -49,6 +49,7 @@ typedef enum
 #define WPE_TYPED_OTHER       2   /* something was taken that is no press (a wheel step, a release, half a sequence) */
 #define WPE_TYPED_RESIZED     3   /* a new size was taken and applied */
 #define WPE_TYPED_PASTE_END   4   /* the end of a bracketed paste was taken */
+#define WPE_TYPED_WHEEL       5   /* a wheel step was taken; the key is its scroll code (no press: a hold drops it, the key loop's turn keeps it) */
 
 /* The states e_u_paste_given_back and the desk's paste_back take. */
 #define WPE_PASTE_BACK_TYPED    0   /* the key given back was typed */

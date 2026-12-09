@@ -1844,7 +1844,7 @@ static int e_paint_typed_take(WpeTypedKey *out)
  if (!e_u_typed_take)
   return(WPE_TYPED_NONE);
  kind = (*e_u_typed_take)(&key);
- if (kind != WPE_TYPED_KEY)
+ if (kind != WPE_TYPED_KEY && kind != WPE_TYPED_WHEEL)
   return(kind);
  out->key = key;
  out->was_char = e_input_was_char != 0;
