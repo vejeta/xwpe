@@ -36,6 +36,9 @@ CORNER = (4, 25)                  # the window's top-left corner
 CORNER_MOVED_TO = (200, 200)
 DIALOG_TITLE = (400, 127)         # the Grep dialog's top frame row, off the close box
 DIALOG_MOVED_TO = (400, 227)
+CORNER_FARTHER = (300, 300)       # the pointer moved on after a key ended the drag
+DIALOG_FARTHER = (450, 300)
+KEY_THAT_ENDS = "q"               # one printable key typed with the button held
 WINDOW_MOVED_PIXELS = 5000        # a window that moved or shrank differs by more
 SMALL_W, SMALL_H = 640, 480       # a new size for the editor's window
 
@@ -194,19 +197,20 @@ def test_a_key_typed_during_a_corner_drag_is_read_once_after_it(xwpe):
 
 
 # @scenario SC-hold-geometry-21
+@pytest.mark.window_manager_xfwm4
 @pytest.mark.parametrize("xwpe", [DRAG_ENV], indirect=True)
 def test_a_new_size_during_a_title_drag_ends_it_and_the_editor_goes_on(xwpe):
     """The editor's window resized with the title held: the drag ends, the
-    editor stays up and a word typed after the release reaches the text.  A
-    window manager that keeps the window at the screen's size skips the row."""
+    editor stays up and a word typed after the release reaches the text.  The
+    row runs under xfwm4, which resizes the window."""
     _seed(xwpe)
     with _hold_at(xwpe, TITLE):
         _move(xwpe, TITLE_MOVED_TO)
         time.sleep(SETTLE_S)
         _door(xwpe).resize(_window(xwpe), SMALL_W, SMALL_H, wait=False)
         time.sleep(1.0)
-        if _door(xwpe).geometry(_window(xwpe)) != (SMALL_W, SMALL_H):
-            pytest.skip("the window manager keeps the editor's window at the screen's size")
+        assert _door(xwpe).geometry(_window(xwpe)) == (SMALL_W, SMALL_H), \
+            "the window manager did not give the editor's window the new size"
         time.sleep(SETTLE_S)
         settled = xwpe.screenshot()
         _move(xwpe, TITLE_FARTHER)
@@ -219,3 +223,50 @@ def test_a_new_size_during_a_title_drag_ends_it_and_the_editor_goes_on(xwpe):
     owner_api.wait_for(lambda: _text_holds(xwpe, KEPT),
                        "a word typed after the drag a new size cut short to be read",
                        KEYS_WAIT_S)
+
+
+def _a_key_ends_the_drag(xwpe, start, moved_to, farther):
+    """Drag from @start to @moved_to with the button held, type one key, then
+    move on to @farther.
+
+    A key typed during a drag ends it where it stands: the screen does not
+    change when the pointer moves on, and the editor sleeps from the key to
+    the release instead of waiting for a key it never reads."""
+    with _hold_at(xwpe, start):
+        _move(xwpe, moved_to)
+        time.sleep(SETTLE_S)
+        _door(xwpe).type(KEY_THAT_ENDS, window=_window(xwpe))
+        time.sleep(SETTLE_S)
+        settled = xwpe.screenshot()
+        used = _cpu_fraction(xwpe.proc.pid, CPU_WATCH_S)
+        _move(xwpe, farther)
+        time.sleep(SETTLE_S)
+        moved_on = changed_pixels(settled, xwpe.screenshot())
+    assert moved_on < SAME_SCREEN_PIXELS, \
+        "the drag went on after a key was typed"
+    assert used < CPU_BOUND, \
+        "the editor used %.0f%% of a core from the key to the release" % (used * 100)
+    assert xwpe.proc.poll() is None, "xwpe died"
+
+
+# @scenario SC-hold-geometry-22
+@pytest.mark.parametrize("xwpe", [PLAIN_ENV], indirect=True)
+def test_a_key_ends_a_title_drag_and_the_editor_sleeps(xwpe):
+    """A key typed with the title held ends the drag: a later motion leaves
+    the window in place and the editor uses no CPU until the release."""
+    _a_key_ends_the_drag(xwpe, TITLE, TITLE_MOVED_TO, TITLE_FARTHER)
+
+
+# @scenario SC-hold-geometry-23
+@pytest.mark.parametrize("xwpe", [PLAIN_ENV], indirect=True)
+def test_a_key_ends_a_corner_drag_and_the_editor_sleeps(xwpe):
+    """The same with the corner."""
+    _a_key_ends_the_drag(xwpe, CORNER, CORNER_MOVED_TO, CORNER_FARTHER)
+
+
+# @scenario SC-hold-geometry-24
+@pytest.mark.parametrize("xwpe", [PLAIN_ENV], indirect=True)
+def test_a_key_ends_a_dialog_title_drag_and_the_editor_sleeps(xwpe):
+    """The same with the Grep dialog's title."""
+    _open_the_grep_dialog(xwpe)
+    _a_key_ends_the_drag(xwpe, DIALOG_TITLE, DIALOG_MOVED_TO, DIALOG_FARTHER)

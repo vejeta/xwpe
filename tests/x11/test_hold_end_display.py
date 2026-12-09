@@ -103,16 +103,17 @@ def test_another_clients_request_for_the_selection_is_answered_during_a_hold(xwp
 
 
 # @scenario SC-hold-end-23
+@pytest.mark.window_manager_xfwm4
 @pytest.mark.parametrize("xwpe", [HOLD_ENV], indirect=True)
 def test_a_release_outside_the_window_ends_the_hold(xwpe):
     """A button pressed on the track and let go outside the editor's window:
     the grab delivers the release, the hold ends and a word typed after it is
-    read.  Needs a window smaller than the screen; a window manager that keeps
-    the window at the screen's size skips the row."""
+    read.  Needs a window smaller than the screen, so the row runs under
+    xfwm4, which resizes the window."""
     _door(xwpe).resize(_window(xwpe), SMALL_W, SMALL_H, wait=False)
     time.sleep(1.0)
-    if _door(xwpe).geometry(_window(xwpe)) != (SMALL_W, SMALL_H):
-        pytest.skip("the window manager keeps the editor's window at the screen's size")
+    assert _door(xwpe).geometry(_window(xwpe)) == (SMALL_W, SMALL_H), \
+        "the window manager did not give the editor's window the new size"
     _seed(xwpe)
     _door(xwpe).pointer(SMALL_W - 8, SMALL_H // 2, window=_window(xwpe))
     with _door(xwpe).held_button(1):
