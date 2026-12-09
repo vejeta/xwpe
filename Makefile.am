@@ -2564,6 +2564,7 @@ EXTRA_DIST = \
   tests/dot-names.allow \
   tests/own-doors.allow \
   tests/edit_model/blocks.py \
+  tests/edit_model/lines.py \
   tests/edit_model/cdriver.py \
   tests/edit_model/covering.py \
   tests/edit_model/golden.py \
@@ -2886,11 +2887,13 @@ EXTRA_DIST = \
   tests/test_edit_model_channel.py \
   tests/test_edit_model_covering.py \
   tests/test_edit_model_golden.py \
+  tests/test_edit_model_lines.py \
   tests/test_edit_model_gui_keys.py \
   tests/test_edit_model_lockstep.py \
   tests/test_edit_model_machine.py \
   tests/test_edit_model_rows.py \
   tests/test_edit_model_rules.py \
+  tests/test_edit_model_tab_width.py \
   tests/test_edit_model_utf8_positions.py \
   tests/test_empty_desktop.py \
   tests/test_empty_list_enter.py \
@@ -2981,6 +2984,7 @@ EXTRA_DIST = \
   tests/test_syntax_home.py \
   tests/test_terminal_modes.py \
   tests/test_terminfo.py \
+  tests/test_undo_layout.py \
   tests/test_user_screen.py \
   tests/test_utf8_truncated_lead.py \
   tests/test_utf8_typing.py \

@@ -147,6 +147,163 @@ def test_one_ctrl_z_takes_a_comment_of_many_lines_back(tmp_path):
 
 
 # @scenario SC-modern-keymap-14
+def test_the_cursor_stays_on_its_character_when_its_line_is_commented(tmp_path):
+    """The cursor is on the a of `int a;` in an indented line: the mark goes in
+    at column 4 and the cursor is still before the a, so the typed X lands there."""
+    keys = [RIGHT] * 8 + [CTRL_SLASH_LEGACY, "X"]
+    assert _text(tmp_path, "    int a;\n", keys, "t.cpp") == "    // int Xa;\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_the_cursor_in_the_indent_stays_where_it_was_when_its_line_is_commented(tmp_path):
+    keys = [CTRL_SLASH_LEGACY, "X"]
+    assert _text(tmp_path, "    int a;\n", keys, "t.cpp") == "X    // int a;\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_the_cursor_stays_on_its_character_when_its_line_is_uncommented(tmp_path):
+    keys = [RIGHT] * 11 + [CTRL_SLASH_LEGACY, "X"]
+    assert _text(tmp_path, "    // int a;\n", keys, "t.cpp") == "    int Xa;\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_a_commented_selection_stays_selected_and_shift_down_extends_it(tmp_path):
+    """a and b are selected, the cursor at the start of c; Ctrl-/ comments them;
+    Shift-Down then extends the same selection over c and X replaces all three."""
+    keys = [SHIFT_DOWN, SHIFT_DOWN, CTRL_SLASH_LEGACY, SHIFT_DOWN, "X"]
+    assert _text(tmp_path, "a\nb\nc\nd\n", keys, "t.py") == "Xd\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_a_commented_selection_keeps_its_lines_selected(tmp_path):
+    """The selection still covers a and b: X replaces both comment lines."""
+    keys = [SHIFT_DOWN, SHIFT_DOWN, CTRL_SLASH_LEGACY, "X"]
+    assert _text(tmp_path, "a\nb\nc\n", keys, "t.py") == "Xc\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_ctrl_z_puts_the_cursor_back_where_a_comment_found_it(tmp_path):
+    keys = [RIGHT] * 8 + [CTRL_SLASH_LEGACY, CTRL_Z, "X"]
+    assert _text(tmp_path, "    int a;\n", keys, "t.cpp") == "    int Xa;\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_ctrl_y_puts_the_cursor_where_a_comment_left_it(tmp_path):
+    keys = [RIGHT] * 8 + [CTRL_SLASH_LEGACY, CTRL_Z, CTRL_Y, "X"]
+    assert _text(tmp_path, "    int a;\n", keys, "t.cpp") == "    // int Xa;\n"
+
+
+TEN = "abcdefghij"
+LONG_LINE = TEN * 20                  # two rows: wider than Max. Columns already
+WRAPS_WITH_MARK = TEN * 11 + "abcdefghi"   # one row, two rows once the mark is in
+
+
+# @scenario SC-modern-keymap-14
+def test_the_cursor_stays_on_its_character_in_a_line_of_two_rows(tmp_path):
+    keys = [RIGHT] * 5 + [CTRL_SLASH_LEGACY, "X"]
+    want = "# " + LONG_LINE[:5] + "X" + LONG_LINE[5:] + "\n"
+    assert _text(tmp_path, LONG_LINE + "\n", keys, "t.py") == want
+
+
+ALPHABET_LINE = ("abcdefghijklmnopqrstuvwxyz" * 8)[:205]   # two rows, the second of 85 bytes
+
+
+# @scenario SC-modern-keymap-14
+def test_the_cursor_on_the_second_row_of_a_line_stays_on_its_character(tmp_path):
+    """Down, then three Right: the cursor is before the t, 123 bytes into the line."""
+    keys = [DOWN] + [RIGHT] * 3 + [CTRL_SLASH_LEGACY, "X"]
+    want = "# " + ALPHABET_LINE[:123] + "X" + ALPHABET_LINE[123:] + "\n"
+    assert _text(tmp_path, ALPHABET_LINE + "\n", keys, "t.py") == want
+
+
+PAIR_SEEDS = {"ascii": "a" * 201, "utf8": "a" + "é" * 100}   # 201 bytes: two rows in the file
+
+
+# @scenario SC-modern-keymap-14
+@pytest.mark.parametrize("kind", sorted(PAIR_SEEDS))
+def test_ctrl_z_takes_a_pair_comment_of_a_line_of_two_rows_back_whole(tmp_path, kind):
+    """C comments with a pair: the front mark goes in the first row, the end
+    mark after the last.  One Ctrl-Z gives the line back byte for byte, and
+    Ctrl-Y puts both marks again."""
+    line = PAIR_SEEDS[kind]
+    seed = line + "\nint b;\n"
+    commented = "/* " + line + " */\nint b;\n"
+    assert _text(tmp_path, seed, [RIGHT] * 6 + [CTRL_SLASH_LEGACY], "t.c") == commented
+    undone = tmp_path / "undone"
+    undone.mkdir()
+    assert _text(undone, seed, [RIGHT] * 6 + [CTRL_SLASH_LEGACY, CTRL_Z], "t.c") == seed
+    redone = tmp_path / "redone"
+    redone.mkdir()
+    assert _text(redone, seed, [RIGHT] * 6 + [CTRL_SLASH_LEGACY, CTRL_Z, CTRL_Y], "t.c") == commented
+
+
+# @scenario SC-modern-keymap-14
+@pytest.mark.parametrize("length", [117, 201], ids=["one-row-wraps", "two-rows"])
+def test_ctrl_z_takes_a_pair_comment_of_a_line_that_wraps_back_whole(tmp_path, length):
+    """A line that is one row and wraps once the pair is in, and a line of two
+    rows: Ctrl-Z gives the line back byte for byte, and the pair comes off
+    again with Ctrl-/."""
+    line = "a" * length
+    plain = line + "\nint b;\n"
+    commented = "/* " + line + " */\nint b;\n"
+    assert _text(tmp_path, plain, [CTRL_SLASH_LEGACY, CTRL_Z], "t.c") == plain
+    off = tmp_path / "off"
+    off.mkdir()
+    assert _text(off, commented, [CTRL_SLASH_LEGACY], "t.c") == plain
+
+
+# @scenario SC-modern-keymap-14
+@pytest.mark.parametrize("length", [117, 201], ids=["one-row-wraps", "two-rows"])
+def test_ctrl_z_takes_a_pair_uncomment_of_a_line_that_wraps_back_whole(tmp_path, length):
+    line = "a" * length
+    commented = "/* " + line + " */\nint b;\n"
+    assert _text(tmp_path, commented, [CTRL_SLASH_LEGACY, CTRL_Z], "t.c") == commented
+
+
+# @scenario SC-modern-keymap-14
+def test_the_cursor_stays_on_its_character_in_a_line_the_mark_makes_wrap(tmp_path):
+    keys = [RIGHT] * 5 + [CTRL_SLASH_LEGACY, "X"]
+    want = "# " + WRAPS_WITH_MARK[:5] + "X" + WRAPS_WITH_MARK[5:] + "\n"
+    assert _text(tmp_path, WRAPS_WITH_MARK + "\n", keys, "t.py") == want
+
+
+# @scenario SC-modern-keymap-14
+def test_ctrl_z_and_ctrl_y_keep_the_cursor_in_a_line_the_mark_makes_wrap(tmp_path):
+    keys = [RIGHT] * 5 + [CTRL_SLASH_LEGACY, CTRL_Z, "X"]
+    want = WRAPS_WITH_MARK[:5] + "X" + WRAPS_WITH_MARK[5:] + "\n"
+    assert _text(tmp_path, WRAPS_WITH_MARK + "\n", keys, "t.py") == want
+    other = tmp_path / "redo"
+    other.mkdir()
+    keys = [RIGHT] * 5 + [CTRL_SLASH_LEGACY, CTRL_Z, CTRL_Y, "X"]
+    want = "# " + WRAPS_WITH_MARK[:5] + "X" + WRAPS_WITH_MARK[5:] + "\n"
+    assert _text(other, WRAPS_WITH_MARK + "\n", keys, "t.py") == want
+
+
+# @scenario SC-modern-keymap-14
+def test_the_cursor_at_the_mark_column_stays_on_its_character(tmp_path):
+    """Four blanks and the cursor in front of the i: the mark goes in at column
+    4, and the cursor is behind it, before the i."""
+    keys = [RIGHT] * 4 + [CTRL_SLASH_LEGACY, "X"]
+    assert _text(tmp_path, "    int a;\n", keys, "t.cpp") == "    // Xint a;\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_a_cursor_on_the_begin_of_the_block_at_the_mark_column_stays_on_the_begin(tmp_path):
+    """The selection runs from the start of a up to the start of c, the cursor
+    on its begin.  After Ctrl-/ the begin is in front of the mark, so a
+    Shift-Right takes the first byte of the mark out of the selection and
+    the typed X replaces the rest of it."""
+    keys = [DOWN, DOWN, SHIFT_UP, SHIFT_UP, CTRL_SLASH_LEGACY, SHIFT_RIGHT, "X"]
+    assert _text(tmp_path, "a\nb\nc\n", keys, "t.py") == "#Xc\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_ctrl_z_of_a_commented_selection_gives_the_selection_back(tmp_path):
+    keys = [SHIFT_DOWN, SHIFT_DOWN, CTRL_SLASH_LEGACY, CTRL_Z, "X"]
+    assert _text(tmp_path, "a\nb\nc\n", keys, "t.py") == "Xc\n"
+
+
+# @scenario SC-modern-keymap-14
 def test_ctrl_slash_does_nothing_in_the_borland_style(tmp_path):
     assert _text(tmp_path, "int a;\n", [CTRL_SLASH_LEGACY], "t.cpp", extra=BORLAND) == "int a;\n"
 
@@ -314,6 +471,7 @@ def test_shift_tab_does_nothing_in_the_borland_style(tmp_path):
 CTRL_Y = "\x19"
 ENTER = "\r"
 RIGHT = "\x1b[C"
+SHIFT_RIGHT = "\x1b[1;2C"
 SAY_NO_COMMENT = "No comment mark on these lines"
 FIVE = "l1\nl2\nl3\nl4\nl5\n"
 

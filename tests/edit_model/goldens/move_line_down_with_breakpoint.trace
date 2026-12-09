@@ -1,0 +1,67 @@
+step 0 start
+W 1 t.c ro=0 mx=120 y=0 x=0 mb=3,6 me=3,6 ks=0,0 ins=1 flg=1 save=0 view=0,0,1,0,20,79 brp=- ud=0 rd=0
+L 1 H int a;|
+L 1 H int b;|
+L 1 H int c;|
+L 1 H int d;|
+step 1 toggle_breakpoint
+W 1 t.c ro=0 mx=120 y=0 x=0 mb=3,6 me=3,6 ks=0,0 ins=1 flg=1 save=0 view=0,0,1,0,20,79 brp=0 ud=0 rd=0
+L 1 H int a;|
+L 1 H int b;|
+L 1 H int c;|
+L 1 H int d;|
+step 2 down
+W 1 t.c ro=0 mx=120 y=1 x=0 mb=3,6 me=3,6 ks=1,0 ins=1 flg=1 save=0 view=0,0,1,0,20,79 brp=0 ud=0 rd=0
+L 1 H int a;|
+L 1 H int b;|
+L 1 H int c;|
+L 1 H int d;|
+step 3 down
+W 1 t.c ro=0 mx=120 y=2 x=0 mb=3,6 me=3,6 ks=2,0 ins=1 flg=1 save=0 view=0,0,1,0,20,79 brp=0 ud=0 rd=0
+L 1 H int a;|
+L 1 H int b;|
+L 1 H int c;|
+L 1 H int d;|
+step 4 toggle_breakpoint
+W 1 t.c ro=0 mx=120 y=2 x=0 mb=3,6 me=3,6 ks=2,0 ins=1 flg=1 save=0 view=0,0,1,0,20,79 brp=0,2 ud=0 rd=0
+L 1 H int a;|
+L 1 H int b;|
+L 1 H int c;|
+L 1 H int d;|
+step 5 up
+W 1 t.c ro=0 mx=120 y=1 x=0 mb=3,6 me=3,6 ks=1,0 ins=1 flg=1 save=0 view=0,0,1,0,20,79 brp=0,2 ud=0 rd=0
+L 1 H int a;|
+L 1 H int b;|
+L 1 H int c;|
+L 1 H int d;|
+step 6 up
+W 1 t.c ro=0 mx=120 y=0 x=0 mb=3,6 me=3,6 ks=0,0 ins=1 flg=1 save=0 view=0,0,1,0,20,79 brp=0,2 ud=0 rd=0
+L 1 H int a;|
+L 1 H int b;|
+L 1 H int c;|
+L 1 H int d;|
+step 7 move_line_down
+W 1 t.c ro=0 mx=120 y=1 x=0 mb=3,6 me=3,6 ks=1,0 ins=1 flg=1 save=40 view=0,0,1,0,20,79 brp=2,1 ud=1 rd=0
+L 1 H int b;|
+L 1 H int a;|
+L 1 H int c;|
+L 1 H int d;|
+step 8 move_line_down
+W 1 t.c ro=0 mx=120 y=2 x=0 mb=3,6 me=3,6 ks=2,0 ins=1 flg=1 save=80 view=0,0,1,0,20,79 brp=1,2 ud=2 rd=0
+L 1 H int b;|
+L 1 H int c;|
+L 1 H int a;|
+L 1 H int d;|
+step 9 undo
+W 1 t.c ro=0 mx=120 y=1 x=0 mb=3,6 me=3,6 ks=1,0 ins=1 flg=1 save=120 view=0,0,1,0,20,79 brp=2,1 ud=1 rd=1
+L 1 H int b;|
+L 1 H int a;|
+L 1 H int c;|
+L 1 H int d;|
+step 10 duplicate_line
+W 1 t.c ro=0 mx=120 y=2 x=0 mb=4,6 me=4,6 ks=2,0 ins=1 flg=1 save=130 view=0,0,1,0,20,79 brp=3,1 ud=2 rd=0
+L 1 H int b;|
+L 1 H int a;|
+L 1 H int a;|
+L 1 H int c;|
+L 1 H int d;|

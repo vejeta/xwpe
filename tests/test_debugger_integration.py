@@ -2888,7 +2888,7 @@ DAP_HELD_WATCH = "1+1"
 DAP_WAITING_FOR_EVALUATE = "to answer `evaluate`"
 DAP_QUIT_LATE = "did not answer `disconnect`"
 # What the editor's trace holds for each letter typed into the source.
-DAP_TYPED_RECORD = "buffer record kind=a"
+DAP_TYPED_RECORD = "replay=none change=a"
 DAP_RUN_SETTLE_S = 2          # the program has gone on into its sleep
 
 

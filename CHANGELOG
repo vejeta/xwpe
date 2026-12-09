@@ -119,6 +119,9 @@ Bugs fixed in 1.6.x:
   The notice's usual time is now learned in the measure it is used in (the
   whole request over the time the server took to read it), and the server's
   durations are read without wrapping on a machine with a 32-bit long.
+* A new Tabstops number in Options > Editor now redraws the open windows
+  at once; before, the old indents stayed on screen until each line was
+  edited or the screen was redrawn.
 * A local model that can think is now asked to think for a chat and a
   Multi-file edit and not for an agent turn, an Edit or a completion, where
   thinking first only made each step slower.  The new key AIThink (auto, on,
@@ -1784,6 +1787,34 @@ Changes
   no Ctrl-O prefix to do it).  The Modern bottom bar shows "^P Cmd" in the
   plain and the programming editor, and the status row after the first-run
   choice of Modern names the key.
+
+* A comment command keeps the cursor on the character it was on and a
+  selection on the same lines (the cursor went to the end of the mark and the
+  selection was lost, so the next Shift-Down started a new one).  Ctrl-Z puts
+  the cursor back where it was before the command, and Ctrl-Y where it was
+  after.  This holds on a line of several rows and on a line the mark makes
+  wrap.  A Shift-Tab typed before a waiting box (the commit hooks) is kept and
+  given back like any other key, and a question counts it among the keys it
+  ignores (its code lies among the editor's own, and it was taken for one).
+  Ctrl-Z of a pair comment (C) on a line of several rows no longer deletes
+  three bytes of the text and leaves the end mark behind: the front mark was
+  put in after the end mark and wrapped the line under the end mark's undo
+  record.
+  Ctrl-U after typing, Backspace, Delete, Enter, Tab, Ctrl-T or a wide
+  character at the right margin of a line that wraps now gives back the text
+  and the rows it had; before, a second Ctrl-U could lose a byte of the text
+  or leave it in other rows, because each key was undone at the place the
+  earlier key had moved.  If there is no memory for the record of such a
+  change, the change is not made and the status row says so.
+  The same holds for a key typed over a character (Insert off), a
+  replacement of Search > Replace and Change All (also one that wraps or is
+  longer than a row), Backspace on an empty row, Beautify and a completion
+  chosen from the language server: one Ctrl-U gives back the old text on the
+  rows it stood on, and Ctrl-R makes the change again.  Beautify and a
+  completion are one Ctrl-U each; before, each piece of them needed its own.
+  A key that types the byte already there changes nothing and does not mark
+  the window as modified.  When there is no memory for the record of the
+  first change of Beautify or of a completion, nothing is changed.
 
 * The Modern keys comment, move and copy lines.  Ctrl-/ (the byte 0x1f every
   terminal sends) comments the cursor's line or the selected lines with the

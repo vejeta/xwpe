@@ -831,17 +831,42 @@ def _block_unindent(st, action):
     before = Snapshot(st)
     rows = Rows(st)
     markers = list(st.pt)     # the shift works on a copy of the rows: the markers wait
+    shifted = []              # (row, blanks before, bytes taken, columns put back)
     for i in _block_rows_as_they_go(st, rows):
         j, k, l = _unindent_scan(rows, i, tabn, n)
         if l > 0:
             keep = st.mb[1]
             rows.del_nchar(j - l, i, l)
-            if k > n:
-                _put_back_columns(st, rows, k - n, j - l, i)
+            put_back = k - n if k > n else 0
+            if put_back:
+                _put_back_columns(st, rows, put_back, j - l, i)
             st.mb = (st.mb[0], keep)
+            shifted.append((i, j, l, put_back))
     rows.commit()
     st.pt = markers
     _commit(st, before, action)
+    _unindent_replay_places(st, action, shifted)
+
+
+def _unindent_replay_places(st, action, shifted):
+    """Where Ctrl-U and Ctrl-R leave the cursor after a shift to the left.
+
+    The shift is replayed row by row, first row first.  Ctrl-U undoes the
+    last row first, so it ends where the first row's blanks went back: at
+    the end of them.  Ctrl-R ends where the last row's blanks came off, after
+    the columns put back there.  When one row changed, the block after Ctrl-U
+    is the blanks that came back and after Ctrl-R it is the cursor."""
+    if not shifted or not st.undo or st.undo[-1].action is not action:
+        return
+    step = st.undo[-1]
+    row, blanks, taken, _put = shifted[0]
+    step.undo_cursor = (row, blanks)
+    row, blanks, taken, put = shifted[-1]
+    step.redo_cursor = (row, blanks - taken + put)
+    if len(shifted) == 1:
+        first_row, first_blanks, first_taken, _put = shifted[0]
+        step.undo_marks = ((first_row, first_blanks - first_taken), (first_row, first_blanks))
+        step.after.mb = step.after.me = step.redo_cursor
 
 
 def _help_marker(st, action, marker):

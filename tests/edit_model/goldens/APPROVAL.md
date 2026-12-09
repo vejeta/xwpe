@@ -255,3 +255,48 @@ where it was.
 
 To decide: Ctrl-U after the command takes back the last change of the text
 and leaves the style (the command again gives the first style back).
+
+## Line commands, Modern style: two goldens offered
+
+Both are recorded with the Modern keys (`style cua` in the script). The
+manual is docs/chapters/editor.texi, "Comment, move and copy lines".
+
+## comment_toggle_c_lines (C file, Modern style)
+
+- `int main(void) / { / "    int a = 1;" / (blank) / "    return a;" / }`.
+  Down twice, Ctrl-/ on the third line: `    /* int a = 1; */`, the
+  language's pair. Ctrl-/ again takes it off. Each is one undo step.
+- Shift-Down three times, selecting from the third line to the start of
+  the `}` line (`}` is touched by one character). Ctrl-/ marks the three
+  lines that are not blank at the column they share, which is column 0
+  because `}` has no indent: `/*     int a = 1; */`, the blank line is left
+  alone, `/*     return a; */`, `/* } */`. Ctrl-/ again takes all three off.
+  Ctrl-Z puts the marks back in one step.
+- The cursor stays on its character and the selection on its lines. The
+  first Ctrl-/ with the cursor at the start of the indented line leaves it
+  at `x=0`. Then the cursor goes six columns right and Shift-Down selects
+  from `y=2 x=6`. Ctrl-/ keeps the selection on the same text: it begins at
+  `x=9` (the three bytes of `/* ` went in before it) and ends at `y=5 x=7`,
+  the cursor with it, so a Shift key goes on extending the same selection.
+  The second Ctrl-/ gives `x=6` and `x=1` back. Ctrl-Z leaves the cursor
+  and the selection as they were before the command, the commented text
+  (`y=5 x=7`, `mb=2,9`), and Ctrl-Y as they were after it (`y=5 x=1`,
+  `mb=2,6`). Shift-Up then shortens the same selection to `y=4`.
+
+To decide: nothing; this follows the decision that a line command keeps the
+cursor on its text and the block on its lines (the design's row 2).
+
+## move_line_down_with_breakpoint (C file, Modern style)
+
+- `int a; / int b; / int c; / int d;`, a breakpoint on `a` (row 0) and on
+  `c` (row 2), cursor on `a`.
+- Alt-Down: `b a c d`, the cursor on `a` (row 1), the breakpoints go with
+  their lines (rows 1 and 2, the dump lists them as `2,1`). Alt-Down again:
+  `b c a d`, breakpoints on rows 1 and 2. Ctrl-Z puts back the first move
+  only. One key, one undo step.
+- Ctrl-Shift-Alt-Down on the line `a`: a copy of it below, cursor on the
+  copy, and the copy has no breakpoint (the breakpoints stay on the first
+  `a`, row 1, and on `c`, now row 3).
+
+To decide: nothing; a breakpoint travels with its line (the design's
+rule `line_identity`) and a copy carries none.

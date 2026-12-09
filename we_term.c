@@ -2246,7 +2246,7 @@ static int e_t_press_counts(int key, int held_before)
   return (g_mouse_buttons & ~held_before) != 0;
  if (key == 0)
   return 0;
- if (wpe_key_is_synthetic(key) && !e_input_was_char)
+ if (wpe_key_is_notice(key) && !e_input_was_char)
   return 0;
  return 1;
 }
