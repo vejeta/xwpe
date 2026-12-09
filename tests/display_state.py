@@ -404,12 +404,16 @@ class Door:
             return True
         return self.x_display.typed_layout
 
-    def key(self, *keys, window=None):
-        """Send keystrokes ("alt+f", "F3") to @window, or to the focus.  A
-        key name the loaded layout does not carry is refused, naming it,
+    def key(self, *keys, window=None, delay_ms=None):
+        """Send keystrokes ("alt+f", "F3") to @window, or to the focus;
+        @delay_ms is the pause between two keys (0 sends them as one burst).
+        A key name the loaded layout does not carry is refused, naming it,
         like a character of type."""
         typed_keymap.require_keys(keys, self._layout_loaded())
-        self._run(*(["key"] + self._key_options(window) + list(keys)))
+        args = ["key"] + self._key_options(window)
+        if delay_ms is not None:
+            args += ["--delay", str(delay_ms)]
+        self._run(*(args + list(keys)))
 
     def type(self, text, window=None, delay_ms=None):
         """Type @text into @window, or the focus; @delay_ms is the pause
