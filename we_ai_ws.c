@@ -1427,6 +1427,33 @@ static int ws_git_seam_status(WsGitQ q)
  return refused ? WPE_FACE_EXIT_REFUSED : WS_GIT_EXIT_NEITHER;
 }
 
+/** The first reply that was no answer, of a question that feeds the record of the files that steer git. */
+static WsGitReply ws_git_steering_unread = WS_GIT_YES;
+
+/**
+ * ws_git_keep_steering_unread - Keep why the record of the files that steer git could not be taken whole.
+ * @q: the question; @reply: REFUSED or UNANSWERED.
+ *
+ * What the user gets: when the run's record is not whole because git could not be asked (the facts
+ * of its settings, the list of ignored files a tool runs), `c` can say so, instead of saying the
+ * run changed how git stores files.  Only the first such reply since ws_git_steering_forget is kept.
+ */
+static void ws_git_keep_steering_unread(WsGitQ q, WsGitReply reply)
+{
+ if (q != WS_GITQ_FACTS && q != WS_GITQ_TOOL_IGNORED) return;
+ if (ws_git_steering_unread == WS_GIT_YES) ws_git_steering_unread = reply;
+}
+
+/** Has a start of the editor's git in this run ended as the sandbox's own refusal? */
+static int ws_git_refused_in_run;
+
+/** ws_git_steering_forget - A new checkpoint: the record starts again, and so does its reason. */
+static void ws_git_steering_forget(void)
+{
+ ws_git_steering_unread = WS_GIT_YES;
+ ws_git_refused_in_run = 0;
+}
+
 /**
  * ws_git_trace_reply - One trace line for a question that got no answer.
  * @q: the question; @status: how the start ended.
@@ -1438,6 +1465,7 @@ static void ws_git_trace_reply(WsGitQ q, int status)
  WsGitReply reply = ws_git_reply_of(status);
 
  if (reply == WS_GIT_YES || reply == WS_GIT_NO) return;
+ ws_git_keep_steering_unread(q, reply);
  wpe_ai_trace("git question %s reply=%s status=%d", ws_gitq_name[q], ws_git_reply_trace_word(reply), status);
 }
 
@@ -1469,6 +1497,11 @@ static char *ws_git_run_with(WsGitQ q, const char *cmd, int *status, int kind, i
   ws_git_trace_reply(q, seam);
   return ws_strdup("");
  }
+ if (ws_git_refused_in_run) {              /* the sandbox would not start for this run: no question starts it again */
+  *status = WPE_FACE_EXIT_REFUSED;
+  ws_git_trace_reply(q, *status);
+  return ws_strdup("");
+ }
  if (wpe_ai_wait_start_refused()) {        /* the family this start belongs to was stopped or ran out of time: no room, no start */
   ws_git_trace_reply(q, *status);
   return ws_strdup("");
@@ -1490,6 +1523,7 @@ static char *ws_git_run_with(WsGitQ q, const char *cmd, int *status, int kind, i
  wpe_contain_start_gives(NULL, NULL);
  free(line);
  *status = st;
+ if (ws_git_reply_of(st) == WS_GIT_REFUSED) ws_git_refused_in_run = 1;
  ws_git_trace_reply(q, st);
  ws_git_room_finish(&room, use, st == 0);
  return out;
@@ -1551,6 +1585,38 @@ static WsGitReply ws_git_list(const char *git_args, char ***l, int *n, WsGitQ qu
  ws_parse_nul_list(ans.text, ans.len, l, n);
  free(ans.text);
  return WS_GIT_YES;
+}
+
+static void ws_say_start_notes(FENSTER *f);
+
+#define WS_GIT_TELL_MAX 400    /* room for one sentence of a question that got no answer */
+
+/**
+ * ws_git_tell - Say, once, that a question put to git got no answer, and what that costs the user.
+ * @f: any window of the editor; @r: the reply of the question; @what: the first word of the sentence
+ * ("checkpoint"); @so: what the user is left with, as the second half of the sentence.
+ *
+ * What the user gets: a git that could not be asked is a sentence in the pane that names the cause (the
+ * sandbox that holds git could not be started, or git did not answer) and what is kept instead, never a
+ * silent fall back and never worded as something the user did.  A git that did not answer is followed by
+ * the notes the containment layer set aside about that start (another command still ending in the
+ * workspace, say).  Nothing is said for an answer, or when the wait family was stopped: the stop is
+ * said by whoever stopped it.
+ */
+static void ws_git_tell(FENSTER *f, WsGitReply r, const char *what, const char *so)
+{
+ char line[WS_GIT_TELL_MAX];
+
+ if (r != WS_GIT_REFUSED && r != WS_GIT_UNANSWERED) return;
+ if (wpe_ai_wait_scope_over()) {
+  wpe_ai_trace("%s through git not run: the wait was stopped, said by the one who stopped it", what);
+  return;
+ }
+ wpe_ai_trace("%s through git not run: %s", what,
+              r == WS_GIT_REFUSED ? "the sandbox refused the start" : ws_git_reply_words(r));
+ if (WPE_FMT_WHOLE(line, "%s: %s, %s", what, ws_git_reply_words(r), so) != WPE_FMT_OK) return;
+ wpe_ai_pane_error(f, line);
+ if (r == WS_GIT_UNANSWERED) ws_say_start_notes(f);
 }
 
 /* The lines of the two questions that decide whether git keeps the workspace.  Each ends 0 for yes and
@@ -4252,6 +4318,7 @@ static int ws_git_show_checked(const char *rel, int raw, char **buf, size_t *len
  out = ws_git_run_with(WS_GITQ_SHOW, cmd, &status, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE, &use);
  reply = ws_git_reply_of_done(status);
  if (reply == WS_GIT_YES) { *buf = ans.text; *len = ans.len; }
+ else if (reply == WS_GIT_REFUSED) (void)wpe_fmt_shown(reason, rsz, "%s", ws_git_reply_words(reply));
  else if (status == WS_STORE_DAMAGED) snprintf(reason, rsz, WS_STORE_DAMAGED_FMT, rel);
  else ws_output_reason(out, status, reason, rsz);
  free(out);
@@ -4468,6 +4535,32 @@ static void ws_say_restored_raw(FENSTER *f, const char *path)
  wpe_ai_pane_error(f, line);
 }
 
+/** ws_git_reply_is_none - Did a question get no answer (the sandbox refused it, or git did not answer)? */
+static int ws_git_reply_is_none(WsGitReply r)
+{
+ return r == WS_GIT_REFUSED || r == WS_GIT_UNANSWERED;
+}
+
+/**
+ * ws_restore_unasked - Refuse a restore because a question about the file got no answer from git.
+ * @f: any window of the editor; @path: the file; @reply: REFUSED or UNANSWERED.
+ * Return: -1, the file kept the change.
+ *
+ * What the user gets: when git cannot say whether the file is a link or has a filter, nothing is
+ * written, and the sentence says whether the sandbox refused or git did not answer.  Pressing `r`
+ * again, once git answers, puts the exact file back; a guess here would write the wrong line ends
+ * or a link's target as the file's text.
+ */
+static int ws_restore_unasked(FENSTER *f, const char *path, WsGitReply reply)
+{
+ char reason[WS_REVERT_SENTENCE_MAX];
+
+ if (WPE_FMT_WHOLE(reason, "%s. Nothing was written.", ws_git_reply_words(reply)) != WPE_FMT_OK)
+  return ws_revert_failed(f, "restore", path, ws_git_reply_words(reply));
+ if (reply == WS_GIT_UNANSWERED) ws_say_start_notes(f);
+ return ws_revert_failed(f, "restore", path, reason);
+}
+
 /**
  * ws_restore_git - Put one tracked file back from git's copy of it.
  * @f: any window of the editor; @path: the file; @rel: relative to the workspace.
@@ -4483,13 +4576,20 @@ static int ws_restore_git(FENSTER *f, const char *path, const char *rel)
  char reason[600], *text;
  size_t len;
  int rc, raw;
+ WsGitReply reply;
  if (!ws_folders_stay_in_tree(path))
   return ws_revert_failed(f, "restore", path, WS_FOLDER_LINK);
- if (ws_git_entry_is_link(rel) == WS_GIT_YES)
+ reply = ws_git_entry_is_link(rel);
+ if (ws_git_reply_is_none(reply))
+  return ws_restore_unasked(f, path, reply);
+ if (reply == WS_GIT_YES)
   return ws_restore_link(f, path, rel);
  if (ws_name_is_link(path) && ws_remove_name(path) != 0)       /* a link where a file was: the link goes, never what it leads to */
   return ws_revert_failed(f, "restore", path, strerror(errno));
- raw = ws_filter_named_or_unknown(rel);
+ reply = ws_git_names_filter(rel);
+ if (ws_git_reply_is_none(reply))
+  return ws_restore_unasked(f, path, reply);
+ raw = reply == WS_GIT_YES;
  if (ws_git_show_checked(rel, raw, &text, &len, reason, sizeof reason) != 0)
   return ws_revert_failed(f, "restore", path, reason);
  rc = ws_restore_before_image(f, path, text, len);
@@ -6737,6 +6837,24 @@ static WsGitReply ws_file_is_as_head_has_it(const char *rel)
 }
 
 /**
+ * ws_apply_unlisted_unclean - Is a file the review did not list unfit to be overwritten by an apply?
+ * @rel: the file, below the workspace; @why: receives the words when it is unfit.
+ * Return: 1 with the words in @why when the file is not as HEAD has it, or git could not say; 0 when it is.
+ *
+ * What the user gets: "it has changes you have not committed" is said only when git answered that the
+ * file differs; a sandbox that would not start, or a git that did not answer, is said as that, and
+ * the file is not overwritten either way.
+ */
+static int ws_apply_unlisted_unclean(const char *rel, const char **why)
+{
+ WsGitReply reply = ws_file_is_as_head_has_it(rel);
+
+ if (reply == WS_GIT_YES) return 0;
+ *why = ws_git_reply_is_none(reply) ? ws_git_reply_words(reply) : "it has changes you have not committed";
+ return 1;
+}
+
+/**
  * ws_apply_old_read - Read a file the plan is about to overwrite, whole, and say what it is.
  * @it: the item, whose path is set; @why: receives the words when it cannot be applied.
  * Return: 0 with the item's old bytes and digest (a new file has none, and must not be there), or -1 with
@@ -6760,10 +6878,7 @@ static int ws_apply_old_read(WsApplyItem *it, const char **why)
   *why = "it changed after the hooks started";
   return -1;
  }
- if (it->ch->unlisted && ws_file_is_as_head_has_it(it->ch->rel) != WS_GIT_YES) {
-  *why = "it has changes you have not committed";
-  return -1;
- }
+ if (it->ch->unlisted && ws_apply_unlisted_unclean(it->ch->rel, why)) return -1;
  wpe_runhash_sha256_hex(it->old, it->old_len, it->old_sha);
  return 0;
 }
@@ -7734,7 +7849,9 @@ typedef enum {
  WS_STAGE_NOT_A_FILE,      /* a row is neither a file, a link nor a removal */
  WS_STAGE_TOO_BIG,         /* over WS_STAGE_FILE_MAX or WS_STAGE_TOTAL_MAX */
  WS_STAGE_HEAD_MOVED,      /* the branch is not where the review saw it */
- WS_STAGE_FAILED           /* the stage could not be written, or git refused the ignore check */
+ WS_STAGE_SANDBOX_REFUSED, /* the sandbox that holds git would not start for a question of `c` */
+ WS_STAGE_GIT_UNANSWERED,  /* git did not answer where the branch stands */
+ WS_STAGE_FAILED           /* the stage could not be written, or git did not answer the ignore check */
 } WsStageWhy;
 
 /** ws_stage_file_max - The most one file may hold (the test seam may lower it). */
@@ -8025,7 +8142,8 @@ static char *ws_stage_ignore_list(const WsStage *s, size_t *len)
 /**
  * ws_stage_mark_ignored - Leave out of the commit what the user's .gitignore ignores.
  * @s: the stage.
- * Return: WS_STAGE_OK, or WS_STAGE_FAILED when git refused the question.
+ * Return: WS_STAGE_OK, WS_STAGE_SANDBOX_REFUSED when the sandbox that holds git would not start, or
+ * WS_STAGE_FAILED when git did not answer the question.
  *
  * What the user gets: a build product the run made is not committed by accident, as
  * `git add` would not have staged it; a file the user staged by hand with `git add -f` is in
@@ -8061,7 +8179,7 @@ static WsStageWhy ws_stage_mark_ignored(WsStage *s)
  free(list);
  if (reply != WS_GIT_YES) {
   free(ans.text);
-  return WS_STAGE_FAILED;
+  return reply == WS_GIT_REFUSED ? WS_STAGE_SANDBOX_REFUSED : WS_STAGE_FAILED;
  }
  if (ans.text) ws_parse_nul_list(ans.text, ans.len, &named, &nnamed);
  free(ans.text);
@@ -8270,6 +8388,10 @@ static void ws_stage_say_why(FENSTER *f, WsStageWhy why, const char *path)
   WPE_FMT_SHOWN(line, "[AI] not committed: %s is too large for the review's commit. Commit it with git yourself.", path);
  else if (why == WS_STAGE_HEAD_MOVED)
   WPE_FMT_SHOWN(line, "[AI] not committed: your branch moved since the review.");
+ else if (why == WS_STAGE_SANDBOX_REFUSED)
+  WPE_FMT_SHOWN(line, "[AI] not committed: %s.", ws_git_reply_words(WS_GIT_REFUSED));
+ else if (why == WS_STAGE_GIT_UNANSWERED)
+  WPE_FMT_SHOWN(line, "[AI] not committed: %s.", ws_git_reply_words(WS_GIT_UNANSWERED));
  else
   WPE_FMT_SHOWN(line, "[AI] not committed: the files the review listed could not be prepared.");
  wpe_ai_trace("changeset refused: %s", line);
@@ -8416,6 +8538,8 @@ static int ws_commit_build(WsStage *s, const WsCommitWhere *w, WsCommitMade *mad
  use.held = &s->room;
  out = ws_git_run_with(WS_GITQ_COMMIT, cmd, &made->status, WS_GIT_KIND_COMMIT, signing, &use);
  ws_output_reason(out, made->status, made->reason, sizeof made->reason);
+ if (ws_git_reply_of_done(made->status) == WS_GIT_REFUSED)
+  WPE_FMT_SHOWN(made->reason, "%s", ws_git_reply_words(WS_GIT_REFUSED));
  if (ws_git_reply_of_done(made->status) == WS_GIT_YES && ws_line_value(out, "tree=", made->tree, sizeof made->tree) == 0 &&
      ws_line_value(out, "commit=", made->commit, sizeof made->commit) == 0) {
   free(out);
@@ -8658,6 +8782,73 @@ static void ws_show_review_keys(FENSTER *f)
 /** The head the review saw, taken when its rows were built; `c` commits on that head or not at all. */
 static WsCommitWhere ws_review_where;
 static int ws_review_where_known;
+static WsGitReply ws_review_where_reply;     /* what git answered when the review asked, kept to say why a head was never read */
+
+/**
+ * ws_commit_head_check - Is the branch where the review saw it, as far as git can say?
+ * @f: any window of the editor; @where: receives the head now.
+ * Return: 0 when HEAD is the one the review saw, -1 after saying why `c` makes no commit.
+ *
+ * What the user gets: a `c` that cannot ask git where the branch stands says whether the sandbox
+ * that holds git would not start or git did not answer, and never says the branch moved when it
+ * did not.  The words "your branch moved" come only when the head was read and is another one.
+ */
+static int ws_commit_head_check(FENSTER *f, WsCommitWhere *where)
+{
+ WsGitReply now = ws_commit_where(where);
+
+ if (ws_git_reply_is_none(now)) {
+  ws_stage_say_why(f, now == WS_GIT_REFUSED ? WS_STAGE_SANDBOX_REFUSED : WS_STAGE_GIT_UNANSWERED, "");
+  if (now == WS_GIT_UNANSWERED) ws_say_start_notes(f);
+  return -1;
+ }
+ if (!ws_review_where_known && ws_git_reply_is_none(ws_review_where_reply)) {
+  ws_stage_say_why(f, ws_review_where_reply == WS_GIT_REFUSED ? WS_STAGE_SANDBOX_REFUSED : WS_STAGE_GIT_UNANSWERED, "");
+  return -1;
+ }
+ if (!ws_review_where_known || strcmp(where->head, ws_review_where.head) != 0) {
+  ws_stage_say_why(f, WS_STAGE_HEAD_MOVED, "");
+  return -1;
+ }
+ return 0;
+}
+
+/**
+ * ws_review_note_where - Ask git where the branch stands, as the review starts, and keep the answer.
+ *
+ * What the user gets: `c` commits on the head the review saw or not at all, and when that head could
+ * not be read `c` says why (see ws_commit_head_check).  Asked before any row is shown.
+ */
+static void ws_review_note_where(void)
+{
+ ws_review_where_reply = ws_commit_where(&ws_review_where);
+ ws_review_where_known = ws_review_where_reply == WS_GIT_YES;
+}
+
+/**
+ * ws_say_commit_steered - Say why `c` is refused when the review's git ignored the user's attributes.
+ * @f: any window of the editor.
+ *
+ * What the user gets: "this run changed how git stores files" only when the record says it did.  When
+ * the record could not be taken whole because git could not be asked, the sentence says whether the
+ * sandbox that holds git would not start or git did not answer, so the user is not told the run did
+ * something it may not have done.
+ */
+static void ws_say_commit_steered(FENSTER *f)
+{
+ WsGitReply unread = ws_git_steering_unread;
+ char line[WPE_AI_REFUSAL_LINE_MAX];
+
+ if (!ws_git_reply_is_none(unread)) {
+  ws_say_notice(f, "[AI] not committed: this run changed how git stores files (attributes or filters). "
+                   "Look at the change, then commit with git yourself.");
+  return;
+ }
+ WPE_FMT_SHOWN(line, "[AI] not committed: %s, so the run's attributes and filters could not be checked. "
+                     "Look at the change, then commit with git yourself.", ws_git_reply_words(unread));
+ wpe_ai_trace("changeset refused: %s", line);
+ ws_say_notice(f, line);
+}
 
 /**
  * ws_commit_stage_make - Check what `c` needs and make the stage from the files as they are now.
@@ -8672,13 +8863,9 @@ static int ws_commit_stage_make(FENSTER *f, ws_change *c, int n, WsStage *stage,
  char bad[WPE_PATH_SIZE];
  WsStageWhy why;
 
- if (ws_commit_where(where) != WS_GIT_YES || !ws_review_where_known || strcmp(where->head, ws_review_where.head) != 0) {
-  ws_stage_say_why(f, WS_STAGE_HEAD_MOVED, "");
-  return -1;
- }
+ if (ws_commit_head_check(f, where) != 0) return -1;
  if (wpe_contain_git_attrs_ignored()) {
-  ws_say_notice(f, "[AI] not committed: this run changed how git stores files (attributes or filters). "
-                   "Look at the change, then commit with git yourself.");
+  ws_say_commit_steered(f);
   return -1;
  }
  why = ws_stage_make(stage, where, c, n, bad, sizeof bad);
@@ -9449,6 +9636,7 @@ static void ws_hash_forget(void)
  ck_hash_rows_n = ck_hash_rows_cap = 0;
  if (ck_facts_now_valid) wpe_gitfacts_free(&ck_facts_now);
  ck_facts_now_valid = 0;
+ ws_git_steering_forget();
  wpe_contain_git_attrs_ignore(0);
 }
 
@@ -10173,7 +10361,7 @@ static void ws_review_rows_read(FENSTER *f, ws_change **c, int *n, int *unseen, 
 
  wpe_ai_wait_scope_enter(&scope, &ws_words_round, 0);
  ws_review_rows_settled(c, n, unseen, marks, facts_incomplete);
- if (ck_mode == WS_CK_GIT) ws_review_where_known = ws_commit_where(&ws_review_where) == WS_GIT_YES;   /* the head `c` commits on: asked before any row is shown */
+ if (ck_mode == WS_CK_GIT) ws_review_note_where();
  if (*n > 0 && !*marks) *marks = ws_mark_rows(*c, *n, facts_incomplete);
  wpe_ai_wait_scope_leave(&scope);
 }

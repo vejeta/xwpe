@@ -59,6 +59,16 @@ Bugs fixed in 1.6.x:
   0.12 it is not made and the pane says the workspace path is too deep for
   the sandbox's private copy of git and to move the workspace to a shorter
   path.
+* `r`, `c` and the apply of a hook's change no longer go on when git could not
+  be asked.  A restore that could not ask whether a filter is named wrote the
+  stored bytes and said it restored them as git stores them (a file with a
+  line-end conversion came back with other line ends), and one that could not
+  ask whether the file is a link wrote the link's target as the file's text.
+  Now `r` writes nothing and says whether the sandbox that holds git could not
+  be started or git did not answer.  `c` says the same when it cannot ask where
+  your branch stands, instead of saying the branch moved, and the apply of a
+  hook's change to a file the review did not list says "git did not answer"
+  instead of "it has changes you have not committed".
 * `xwpe-contain` now has a command line for the evaluation lanes:
   `xwpe-contain --workspace DIR [--shape tool|cli] [--rw PATH] [--ro PATH]
   [--mask PATH] [--net off|open] [--env NAME=VALUE] [--report] -- PROGRAM`

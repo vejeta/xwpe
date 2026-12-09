@@ -2082,6 +2082,7 @@ EXTRA_DIST = \
   tests/check-git-question.allow \
   tests/git_questions.py \
   tests/test_ai_git_question.py \
+  tests/test_ai_git_question_write.py \
   tests/check-contain-words.sh \
   tests/check-contain-lock.sh \
   tests/check-contain-face.sh \
