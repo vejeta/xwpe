@@ -48,9 +48,9 @@ def alt_on_mod4(display_row):
     display = display_row.x_display
     if _modifier_of_alt(display) != "mod1":
         pytest.skip("Alt_L is not on mod1 on this display to start with")
-    _xmodmap(display, "remove mod1 = " + ALT_KEYSYM,
-             "add mod4 = " + ALT_KEYSYM)
     try:
+        _xmodmap(display, "remove mod1 = " + ALT_KEYSYM,
+                 "add mod4 = " + ALT_KEYSYM)
         yield
     finally:
         _xmodmap(display, "remove mod4 = " + ALT_KEYSYM,

@@ -853,8 +853,8 @@ only to a build made without Xft.
 The menus and the @kbd{Alt-Q} language-server prefix need an Alt (Meta)
 modifier.  At start the X11 build asks the X server which modifier carries
 @code{Alt_L}, then @code{Alt_R}, then @code{Meta_L} and @code{Meta_R}, and
-takes that one, so the menus work on any server, @b{XQuartz on macOS}
-included, without a setting.  Only when no modifier carries Alt or Meta
+takes that one, so the menus work without a setting on a server that puts
+Alt on another modifier than @code{Mod1}.  Only when no modifier carries Alt or Meta
 does it fall back to @code{Mod1} on Linux and @code{Mod4} on other systems.
 To override the choice, set the @code{altMask} resource:
 
@@ -862,7 +862,8 @@ To override the choice, set the @code{altMask} resource:
 xwpe*altMask: mod1
 @end example
 
-It accepts @code{mod1} through @code{mod5} and wins over the server's map.
+It accepts @code{mod1} through @code{mod5} and wins over the server's map;
+any other value is ignored and the server's map decides.
 Run @command{xmodmap} to see which modifier carries @code{Alt_L}/@code{Alt_R}
 (or @code{Meta_L}) on your server.  With @env{XWPE_UI_TRACE} set, the editor
 writes the choice as @samp{x11 alt mask mod1 (server)}, where the last word
