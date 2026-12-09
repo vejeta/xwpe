@@ -35,7 +35,14 @@ Bugs fixed in 1.6.x:
   when the file has lines wider than the window, in the open file and in an
   #included one: the files are read as windows, and a header that holds no
   definition of the name is closed again.  A file with more than 200000
-  definitions says that its list stopped instead of "not found".
+  definitions says that its list stopped instead of "not found".  Of the
+  branches of an `#if`/`#elif`/`#else` group only the first is read, so a
+  block opened in both no longer hides the definitions after the group.  A
+  Java annotation or a C `__attribute__` on the row above a definition no
+  longer hides it (a Java `enum` and its constants are listed too), a name
+  with a star after a comma (`char *a, *b;`) is read, and Enter on `Box::put`
+  puts the cursor on the B of `Box`.  The limits of the list are in the
+  chapter on bugs and limits.
 * `xwpe-contain` now has a command line for the evaluation lanes:
   `xwpe-contain --workspace DIR [--shape tool|cli] [--rw PATH] [--ro PATH]
   [--mask PATH] [--net off|open] [--env NAME=VALUE] [--report] -- PROGRAM`

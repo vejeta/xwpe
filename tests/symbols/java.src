@@ -9,4 +9,5 @@ public class Foo extends Bar implements Baz {
     public String toString() { return "x"; }
     interface Inner { void m(); }
     static <T> List<T> of(T a) { return null; }
+    enum Mode { FAST, SLOW }
 }

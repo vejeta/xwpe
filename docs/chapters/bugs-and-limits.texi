@@ -125,6 +125,21 @@ mitigates this automatically: it pins @env{JAVA_HOME} to an installed LTS JDK
 limitation: if @emph{no} LTS JDK is installed, you must install one and/or set
 @env{JAVA_HOME} yourself.
 
+@item The list of definitions misses some shapes
+@cindex symbols, limits of the scan
+The list of definitions (the palette's @samp{@@} mode, Show Definition and
+Show Next Definition) reads the text with the rules the file is highlighted
+by, not with a compiler, so a few shapes are not listed.  A struct's forward
+declaration (@code{struct fwd;}) is no definition.  A Rust
+@code{impl<T> Trait for X} line gives no name.  A C++
+@code{template <class T> struct X @{} written on one row is not listed.  A
+function whose parameter is a function pointer may be missed.  Of the
+branches of an @code{#if}, @code{#elif} and @code{#else} group only the first
+is read.  An annotation on the same row as the definition it belongs to hides
+it.  The palette lists at most 2000 names and says @samp{list cut} in the
+box's title when there are more.  Show Definition does not read a file over
+64@tie{}MB and keeps at most 200000 names of one file.
+
 @item A NUL byte cannot be held in the text
 @cindex NUL byte
 A line of the text cannot hold a NUL byte, so a file that has them (a

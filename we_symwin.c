@@ -154,7 +154,7 @@ void wpe_symbols_jump(const WpeSymbols *s, FENSTER *f, size_t i)
 
  if (sym == NULL)
   return;
- e_buffer_cursor_set(e_window_text(f), sym->line, sym->col);
+ e_buffer_cursor_set(e_window_text(f), sym->line, sym->col - sym->tail);
  e_cursor(f, 1);
 }
 
