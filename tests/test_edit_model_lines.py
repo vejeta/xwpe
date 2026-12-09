@@ -248,6 +248,42 @@ def test_a_comment_leaves_the_cursor_on_its_character_and_undo_and_redo_put_it_b
     assert (redone.y, redone.x) == (0, 11)
 
 
+def _long_state(length, y, x):
+    """One line of @length bytes, cut into rows of WIDTH the way the editor holds it."""
+    text = (b"abcdefghij" * (length // 10 + 1))[:length]
+    st = model.State()
+    for at in range(0, length, WIDTH):
+        end = H if at + WIDTH >= length else model.SOFT
+        st.rows.append(model.Row(text[at:at + WIDTH], end, st.next_ident))
+        st.next_ident += 1
+    st.y, st.x, st.width, st.name = y, x, WIDTH, "t.py"
+    st.mb = st.me = (len(st.rows) - 1, len(st.rows[-1].data))
+    return st
+
+
+# @scenario SC-edit-model-68
+def test_a_comment_keeps_the_cursor_on_its_character_in_a_line_of_two_rows():
+    """Two rows already: the cursor on the f stays before the f, two bytes on."""
+    st = _long_state(200, 0, 5)
+    done = _do(st, "comment_toggle")
+    assert done.rows[0].data.startswith(b"# abcdef") and (done.y, done.x) == (0, 7)
+    assert (_do(done, "undo").y, _do(done, "undo").x) == (0, 5)
+
+
+# @scenario SC-edit-model-68
+def test_a_comment_keeps_the_cursor_on_its_character_in_a_line_the_mark_makes_wrap():
+    """119 bytes and a two byte mark make the line wrap: the line has an added
+    row, and the cursor is still before the f, back where it was after Ctrl-U
+    and where it was left after Ctrl-R."""
+    st = _long_state(119, 0, 5)
+    done = _do(st, "comment_toggle")
+    assert len(done.rows) == 2 and (done.y, done.x) == (0, 7)
+    undone = _do(done, "undo")
+    assert (undone.y, undone.x) == (0, 5)
+    redone = _do(undone, "redo")
+    assert (redone.y, redone.x) == (0, 7)
+
+
 # @scenario SC-edit-model-68
 def test_a_comment_keeps_the_selection_on_the_same_lines():
     st = _select(_state([b"a", b"b", b"c"], name="t.py"), (0, 0), (2, 0))

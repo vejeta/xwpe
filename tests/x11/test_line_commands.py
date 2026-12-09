@@ -39,6 +39,36 @@ def test_ctrl_slash_wraps_the_line_in_the_languages_pair_and_again_takes_it_off(
     _save_and_wait(xwpe, FIRST + SECOND)
 
 
+def _comment_after_four_rights(xwpe, *then):
+    """Four Right (the cursor before the m of main), Ctrl-/, then @then."""
+    xwpe.key("Right", "Right", "Right", "Right", "ctrl+slash", *then)
+
+
+# @scenario SC-modern-keymap-14
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_the_cursor_stays_on_its_character_when_the_line_is_commented(xwpe):
+    """The pair goes in at column 0 and the cursor, before the m, is behind it."""
+    _comment_after_four_rights(xwpe)
+    xwpe.type("X")
+    _save_and_wait(xwpe, "/* int Xmain(){ */\n")
+
+
+# @scenario SC-modern-keymap-14
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_ctrl_z_puts_the_cursor_back_where_the_comment_found_it(xwpe):
+    _comment_after_four_rights(xwpe, "ctrl+z")
+    xwpe.type("X")
+    _save_and_wait(xwpe, "int Xmain(){\n")
+
+
+# @scenario SC-modern-keymap-14
+@pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
+def test_ctrl_y_puts_the_cursor_where_the_comment_left_it(xwpe):
+    _comment_after_four_rights(xwpe, "ctrl+z", "ctrl+y")
+    xwpe.type("X")
+    _save_and_wait(xwpe, "/* int Xmain(){ */\n")
+
+
 # @scenario SC-modern-keymap-15
 @pytest.mark.parametrize("xwpe", [MODERN], indirect=True)
 def test_alt_down_moves_the_line_below_its_neighbour(xwpe):

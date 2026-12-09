@@ -430,13 +430,10 @@ def _comment(st, action, how):
             _add_to_line(rows, marks, indent, ls, le)
         elif _commented(rows, ls, le, marks):
             _remove_from_line(rows, marks, ls, le)
-    lines = len(st.rows)
     rows.commit()
-    kept_rows = (len(st.rows) == lines)
-    if kept_rows:
-        _comment_place(st, noted, carried)
+    _comment_place(st, noted, carried)
     _push(st, before, action)
-    if kept_rows and st.undo and st.undo[-1].action is action:
+    if st.undo and st.undo[-1].action is action:
         st.undo[-1].undo_cursor = noted["cursor"]
         st.undo[-1].undo_marks = (before.mb, before.me)
 
@@ -467,48 +464,89 @@ def _comment_edits(rows, plan, ls, le):
     return out
 
 
-def _comment_edit_carry(edit, p, is_cursor):
-    """e_comment_edit_carry: where a place stands after one edit."""
-    _y, x, deleted, inserted, front = edit
+def _comment_edit_carry(edit, at, flat, is_cursor):
+    """e_comment_edit_carry: where a place, counted in bytes from the first
+    byte of its line (@at: where the edit is, counted the same way), stands
+    after one edit."""
+    _y, _x, deleted, inserted, front = edit
     if inserted > 0:
-        if p[1] > x or (p[1] == x and (is_cursor or not front)):
-            return (p[0], p[1] + inserted)
-        return p
-    if p[1] >= x + deleted:
-        return (p[0], p[1] - deleted)
-    if p[1] > x:
-        return (p[0], x)
-    return p
+        if flat > at or (flat == at and (is_cursor or not front)):
+            return flat + inserted
+        return flat
+    if flat >= at + deleted:
+        return flat - deleted
+    if flat > at:
+        return at
+    return flat
+
+
+def _flat_in_line(rows, ls, y, x):
+    """e_lines_flat_in_line: the offset of (y, x) from the line's first byte."""
+    return x + sum(rows.str_len(r) for r in range(ls, y))
+
+
+def _point_note(rows, p):
+    """e_lines_point_note: a place as (line number, offset in the line); a
+    place below the last row has the numbers after the last line."""
+    line = flat = 0
+    for y in range(min(p[0], rows.nlines)):
+        if rows.hard(y):
+            line += 1
+            flat = 0
+        else:
+            flat += rows.str_len(y)
+    if p[0] > rows.nlines:
+        line += p[0] - rows.nlines
+    return (line, p[1] if p[0] >= rows.nlines else flat + p[1])
+
+
+def _point_place(st, lp):
+    """e_lines_point_place: the row and column of (line, offset) in the rows
+    as they are; an offset at the end of a row that goes on is the next
+    row's first byte."""
+    line, left = lp
+    n = len(st.rows)
+    y = seen = 0
+    while y < n and seen < line:
+        if st.rows[y].end == HARD:
+            seen += 1
+        y += 1
+    if y >= n:
+        return (n + (line - seen), left)
+    while left >= len(st.rows[y].data) and st.rows[y].end != HARD and y < n - 1:
+        left -= len(st.rows[y].data)
+        y += 1
+    return (y, min(left, len(st.rows[y].data)))
 
 
 def _comment_carry_point(rows, plan, p, is_cursor):
-    """e_comment_carry_point: a place on a line of one row follows the marks
-    put in or taken out before it; any other stays."""
+    """e_comment_carry_point: a place on a line the command changes follows
+    the marks put in or taken out before it, on whichever row of the line it
+    is; any other stays on its line.  Returns (line, offset)."""
     marks, how, _indent, skip_blank, y0, y1 = plan
+    lp = _point_note(rows, p)
     if not y0 <= p[0] <= y1 or p[0] >= rows.nlines:
-        return p
+        return lp
     ls = _line_first(rows, p[0])
     le = _line_last(rows, p[0])
-    if ls != le:
-        return p
     if how == ADD:
         if _line_blank(rows, ls) and skip_blank:
-            return p
+            return lp
     elif not _commented(rows, ls, le, marks):
-        return p
+        return lp
+    line, flat = lp
     for edit in _comment_edits(rows, plan, ls, le):
-        p = _comment_edit_carry(edit, p, is_cursor)
-    return p
+        flat = _comment_edit_carry(edit, _flat_in_line(rows, ls, edit[0], edit[1]), flat, is_cursor)
+    return (line, flat)
 
 
 def _comment_carry(rows, plan, noted):
     """e_comment_place_carry: the cursor and the block on the text they were
-    on; a cursor on an end of the block is that end."""
+    on, as (line, offset); a cursor on an end of the block is that end."""
     cursor = _comment_carry_point(rows, plan, noted["cursor"], True)
-    begin, end = noted["begin"], noted["end"]
+    begin = _comment_carry_point(rows, plan, noted["begin"], False)
+    end = _comment_carry_point(rows, plan, noted["end"], False)
     if noted["had_block"]:
-        begin = _comment_carry_point(rows, plan, begin, False)
-        end = _comment_carry_point(rows, plan, end, False)
         if noted["cursor"] == noted["begin"]:
             cursor = begin
         elif noted["cursor"] == noted["end"]:
@@ -517,11 +555,13 @@ def _comment_carry(rows, plan, noted):
 
 
 def _comment_place(st, noted, carried):
-    """Put the cursor and the block where the carry says."""
+    """e_comment_place_put: put the cursor and the block where the carry
+    says, in the rows the command left."""
     if noted["had_block"]:
-        st.mb, st.me = carried["begin"], carried["end"]
+        st.mb = _point_place(st, carried["begin"])
+        st.me = _point_place(st, carried["end"])
         st.block_open = False
-    st.y, st.x = carried["cursor"]
+    st.y, st.x = _point_place(st, carried["cursor"])
     if 0 <= st.y < len(st.rows):
         st.x = model.utf8_glyph_floor(st.rows[st.y].data, st.x)
     st.fired.append("comment_cursor_stays")

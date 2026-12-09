@@ -139,6 +139,43 @@ def test_k3_a_question_after_the_hooks_drops_the_kept_keys_and_says_so(tmp_path)
     assert "changeset hooks stopped" not in trace, trace[-600:]
 
 
+SHIFT_TAB = "\x1b[Z"
+
+
+# @scenario SC-ai-capture-wait-k2-keys-kept
+def test_k2_a_shift_tab_typed_before_the_hooks_box_is_kept_and_given_back(tmp_path):
+    """Shift-Tab is a key the user pressed, though its code lies among the editor's own: typed with the Enter,
+    before the box, it is kept (one key) and given back, never taken for a notice and let go."""
+    ws = tmp_path / "ws"
+    _hooks(ws, {"pre-commit": SLOW})
+
+    def steps(s, trace):
+        _commit_with(s, trace, (SHIFT_TAB,))
+
+    shown, trace = _run(tmp_path, ws, steps)
+    assert any("kept=1 refused=0" in l for l in _ui_lines(tmp_path, HOLD)), _ui_lines(tmp_path, "keys")
+    assert any("dropped=0 back=1" in l for l in _ui_lines(tmp_path, RELEASE)), _ui_lines(tmp_path, "keys")
+
+
+# @scenario SC-ai-capture-wait-k3-question-drops
+def test_k3_a_shift_tab_kept_for_a_question_is_counted_among_the_keys_it_drops(tmp_path):
+    """The hooks reformat a file, so a question follows the box: the Shift-Tab typed before the box is one of
+    the keys the question ignores, and it counts it."""
+    ws = tmp_path / "ws"
+    _hooks(ws, {"pre-commit": FORMAT_T})
+
+    def steps(s, trace):
+        s.key("c", delay=1.2)
+        s.burst("\r", SHIFT_TAB, delay=0.2)
+        assert wait_until(s, lambda: "box review-hook-apply settled" in _trace_text(trace), 60, what="the question")
+        s._drain(0.8)
+        s.key("w", delay=1.0)
+        _end_of_commit(s, trace)
+
+    shown, trace = _run(tmp_path, ws, steps)
+    assert _ui_lines(tmp_path, "ask review-hook-apply dropped=1"), _ui_lines(tmp_path, "ask")
+
+
 def _paste_before_the_box(tmp_path, steps_after):
     ws = tmp_path / "ws"
     _hooks(ws, {"pre-commit": SLOW})

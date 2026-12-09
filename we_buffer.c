@@ -6465,6 +6465,12 @@ void e_buffer_redo_view_keep(BUFFER *b, int n)
  * A command that keeps the cursor on its text (the comment commands) changes
  * rows the cursor is not on; the records alone would put the cursor where
  * the first changed byte is, not where the user was.
+ *
+ * With a block marked, each record also gets E_UNDO_STEP_BLOCK: a replay of a
+ * CURSOR_VIEW step takes its block from the step (buffer_step_block_after_replay),
+ * not from the text it brought back, so the step must hold the block as it
+ * began and as it ended.  With no block there is nothing to hold, and the
+ * replay leaves the block empty.
  */
 void e_buffer_cursor_view_keep(BUFFER *b, int n, const POINT *before, const POINT *after)
 {
