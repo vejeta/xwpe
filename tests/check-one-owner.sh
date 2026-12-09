@@ -98,6 +98,7 @@ refresh|wrefresh|doupdate|endwin|resizeterm|def_prog_mode|reset_prog_mode|reset_
 tcsetattr|tcgetattr we_term.o we_child.o
 e_mouse_tracking_enable|e_mouse_tracking_disable we_term.o
 wpe_http_open|wpe_http_request|wpe_http_wait we_ai_http_sync.o
+wpe_symbols_open|wpe_symbols_take|wpe_symbols_jump|wpe_symbols_close we_cmdpal.o
 EOF
 
 # Who has the terminal has one owner, the terminal session of we_term.c: the
@@ -118,6 +119,12 @@ EOF
 # too once they take plans.  The sites not converted yet are counted lines
 # of the allow file, each with the pass that converts it.
 
+# The symbols of the front file have one owner (we_symbols.c): only it asks
+# the language server for a file's outline (the e_lsp_file_symbols_ calls),
+# and only the palette (we_cmdpal.c) opens, takes from, jumps through and
+# closes a list.  A second importer is a second owner of the request and of
+# the list's life.  No allow line exists for either rule.
+
 # The display's connection has one owner: the X11 backend.  Any other name
 # that starts like an Xlib, Xft or Xrm call, a cairo-xlib call or one of the
 # backend's own functions is a symbol only that backend may import; what
@@ -128,6 +135,7 @@ cat > "$WORK/prefixrules" <<'EOF'
 X[A-Za-z] we_xterm.o WeXterm.o we_render_cairo.o we_xbackbuf.o
 cairo_xlib_ we_render_cairo.o
 e_x_ we_xterm.o WeXterm.o we_render_cairo.o we_xbackbuf.o
+e_lsp_file_symbols_ we_symbols.o
 EOF
 
 # The source scan: "word-regex  source files allowed to contain it".
@@ -196,7 +204,7 @@ lsp_units_field we_lsp_pos.c
 e_lsp_units_make we_lsp_pos.c
 lsp_char_key we_lsp_pos.c
 REG_NOTEOL we_rowfind.c
-isalnum we_rowfind.c we_fl_fkt.c we_prog.c we_progn.c we_synstep.c we_errpat.c
+isalnum we_rowfind.c we_fl_fkt.c we_prog.c we_progn.c we_synstep.c we_symbols.c we_errpat.c
 uselocale we_rowfind.c
 newlocale we_rowfind.c
 c_locale_name

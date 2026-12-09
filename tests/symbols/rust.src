@@ -1,0 +1,12 @@
+struct Foo { x: i32 }
+struct Unit;
+enum E { A, B }
+trait T { fn m(&self); }
+impl<T> Trait for Foo<T> {
+    fn get(&self) -> i32 { 0 }
+}
+impl Foo {
+    pub fn new() -> Self { Foo { x: 0 } }
+}
+mod inner { }
+fn main() { call(); }

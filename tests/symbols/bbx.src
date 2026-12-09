@@ -1,0 +1,3 @@
+REM def fake
+DEF FNA(X) = X
+FN B

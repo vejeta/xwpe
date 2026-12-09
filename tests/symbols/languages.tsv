@@ -1,0 +1,41 @@
+# One line per group of the shipped syntax_def, keyed by the group's
+# extensions as the editor's loader holds them (tests/test_symbols.c --list).
+# The table is read by tests only; the scan decides nothing from it.
+#
+#   extensions|fixture|names|reason|hint
+#
+# names:  the names the scan lists from the fixture, in order, or "none".
+# reason: for a none line, why the scan finds nothing.
+# hint:   for a none line, "kind" when the rule has no definition words (the
+#         box says the editor finds none in this kind of file) or "file" when
+#         it has some and this file has none.
+#
+# The names are those of the rules read so far: a named thing after its word
+# and a macro after #define.  A function written without a word, a variable,
+# an enum member and a typedef come with the rules that read them.
+.c|c.src|MAXN point color||
+.C .cc .cpp .cxx .h .hpp|cpp.src|ns Box||
+.f|fortran77.src|MAIN FOO BAR||
+.p|pascal.src|Demo Rec Hello Twice||
+.py|python.src|Widget paint make helper runner||
+.tex|tex.src|none|markup, no definition words|kind
+.pl .pm|perl.src|Foo::Bar new get_x||
+.cob .cbl|cobol.src|none|paragraph names have no introducing word, and the group reserves its words in capitals with case kept, so none is a word of the table|kind
+.java|java.src|a.b Foo Inner||
+.sh .bash .zsh .ksh|shell.src|greet||
+.html .htm .xml|html.src|none|markup, no definition words|kind
+.mk|make.src|HELP||
+.sql|sql.src|none|the group reserves its words in capitals with case kept, so none is a word of the table|kind
+.bas|basic.src|Hello Twice FNA||
+.bbx|bbx.src|FNA B||
+.f90|fortran90.src|m foo bar main||
+.pp|objpascal.src|Demo TObj Hello TObj.Hello Twice||
+.php .phtml .php3|php.src|App Foo get make helper I||
+.pro|idl.src|none|the group's block comment mark is ";" with no end mark, so the first ";" comments out the rest of the file, as the highlighter paints it|file
+.e|eiffel.src|FOO||
+.sm|sm.src|foo||
+.tcl|tcl.src|ns greet add||
+.a68 .alg|algol68.src|POINT add||
+.go|go.src|main Foo I Get main||
+.rs|rust.src|Foo E T m Trait get Foo new inner main||
+.scala .sc|scala.src|demo Main main add Inner T m P||

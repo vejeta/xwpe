@@ -1,0 +1,6 @@
+namespace eval ns {
+}
+proc greet {name} {
+    puts "hi $name"
+}
+proc add {a b} { expr {$a + $b} }
