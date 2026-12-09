@@ -17,6 +17,7 @@
   {"id": "SC-session-end-14", "requirement": "The owed call is named once: a second, different call is refused", "layer": "c-unit", "test": "test_fdloop", "status": "new"},
   {"id": "SC-session-end-15", "requirement": "A queue the loop closes for its owner forgets the owner with the close", "layer": "c-unit", "test": "test_fdloop", "status": "new"},
   {"id": "SC-session-end-16", "requirement": "A failure owner is refused where it cannot be kept: a descriptor the loop closes, a negative number, no function, a full table", "layer": "c-unit", "test": "test_fdloop", "status": "new"},
-  {"id": "SC-session-end-17", "requirement": "A queue handed to the loop to close has no owner when its number is lost", "layer": "c-unit", "test": "test_fdloop", "status": "new"}
+  {"id": "SC-session-end-17", "requirement": "A queue handed to the loop to close has no owner when its number is lost", "layer": "c-unit", "test": "test_fdloop", "status": "new"},
+  {"id": "SC-session-end-18", "requirement": "A terminal without cursor addressing is refused with a line and exit 1, not a crash", "layer": "ncurses", "test": "tests/test_refused_terminal.py::test_a_terminal_without_cursor_addressing_is_refused_cleanly", "status": "new"}
  ]
 }

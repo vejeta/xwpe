@@ -28,7 +28,7 @@ import pytest
 pytest.importorskip("pyte")
 
 from mode_premise import special_bits_settable, workdir_in_my_group   # noqa: E402
-from wpe_driver import ALT, WPE_BIN, WpeSession                       # noqa: E402
+from wpe_driver import ALT, WPE_BIN, WpeSession, wait_screen          # noqa: E402
 
 SEED = "int main(void){return 0;}\n"
 F2 = "\033OQ"
@@ -100,7 +100,7 @@ def _open_chat_with_turn(s):
 def _save_as_name(s, name):
     """F2 in the pane, the name typed into the dialog, Enter: what follows is
     on screen when this returns."""
-    s.key(F2, delay=1.0)
+    s.saved_text(F2, lands=False, delay=1.0)    # a name is asked, no write yet
     s.key(ALT_NAME, delay=0.4)
     s.key(name, delay=0.4)
     s.key("\r", delay=1.0)
@@ -162,6 +162,7 @@ def test_a_second_f2_onto_a_file_made_read_only_names_the_reason(tmp_path):
     with WpeSession(work, SEED, env_extra=_env(tmp_path)) as s:
         _open_chat_with_turn(s)
         _save_as_name(s, "pane.txt")
+        assert wait_screen(s, "saved pane.txt"), "\n".join(s.display())
         first = _read(target)
         os.chmod(target, 0o444)
         s.key(F2, delay=1.2)

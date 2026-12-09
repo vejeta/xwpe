@@ -554,6 +554,10 @@ def _door_of(owner, compositor):
 def pytest_configure(config):
     """Refuse --reruns: a row that fails under load must fail."""
     owner_api.reject_reruns(config)
+    config.addinivalue_line(
+        "markers", "window_manager_xfwm4: a row of the X11 suite that needs "
+        "a window manager that resizes; the compositor resizes here, so the "
+        "mark changes nothing")
 
 
 def _require_clean_compositor(owner):

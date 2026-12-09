@@ -126,12 +126,17 @@ static int e_hold_step_for(EHold *h, EHoldPace pace, EHoldWake wake, long now)
 
 /**
  * e_hold_first_turn - The first step of a hold: no wait.
- * @h: the hold.
+ * @h: the hold; @pace: how the caller steps.
  *
+ * A repeating hold waits E_HOLD_REPEAT_DELAY_MS before its first repeat, so
+ * a click moves one step and a button held down starts to repeat after a
+ * short pause; later repeats come every E_HOLD_REPEAT_MS.
  * Return: the mask, 0 when the button is already up.
  */
-static int e_hold_first_turn(EHold *h)
+static int e_hold_first_turn(EHold *h, EHoldPace pace)
 {
+ long first_ms = E_HOLD_REPEAT_MS;
+
  int mask = e_hold_level(h);
 
  if (!mask)
@@ -140,7 +145,9 @@ static int e_hold_first_turn(EHold *h)
   return 0;
  }
  h->why = E_HOLD_STEP_FIRST;
- h->tick_due_ms = (long)wpe_clock_ms() + E_HOLD_REPEAT_MS;
+ if (pace == E_HOLD_REPEAT)
+  first_ms = E_HOLD_REPEAT_DELAY_MS;
+ h->tick_due_ms = (long)wpe_clock_ms() + first_ms;
  return mask;
 }
 
@@ -158,7 +165,8 @@ static int e_hold_over(const EHold *h)
  * @h: the hold; @wake: what the wait reported.
  *
  * The checks run after every wake, also a wake for a stream or a timer,
- * because a callback may have run in it: the display is gone, the desk was
+ * because a callback may have run in it: a key was typed (the key waits
+ * for the reader after the hold), the display is gone, the desk was
  * laid out (by the display's slot, or by the size the owner takes here), or
  * another window is on top.
  * Return: non-zero when the hold is over; the reason is in h->why.
@@ -168,6 +176,11 @@ static int e_hold_turn_ended(EHold *h, EHoldWake wake)
  if (wake == E_HOLD_WAKE_LOST)
  {
   h->why = E_HOLD_END_LOST;
+  return 1;
+ }
+ if (wake == E_HOLD_WAKE_KEY)
+ {
+  h->why = E_HOLD_END_KEY;
   return 1;
  }
  if (wake == E_HOLD_WAKE_LAID_OUT || wpe_paint_loop_resized(&h->loop))
@@ -223,7 +236,7 @@ int e_hold_next(EHold *h, EHoldPace pace)
  if (e_hold_over(h))
   return 0;
  if (h->turns++ == 0)
-  return e_hold_first_turn(h);
+  return e_hold_first_turn(h, pace);
  for (;;)
  {
   long now = (long)wpe_clock_ms();
@@ -266,7 +279,8 @@ int e_hold_step_is_tick(const EHold *h)
  *
  * A caller acts on the click (opens the file, chooses the menu entry,
  * commits the move) only when this is true.  When another window came on
- * top, the desk was laid out or the display was lost, the click is not the
+ * top, the desk was laid out, a key was typed or the display was lost, the
+ * click is not the
  * user's: the caller touches nothing of its window and returns what its
  * handler returns for "nothing to do".
  */
@@ -354,4 +368,48 @@ int e_hold_until_release(const char *what)
  released = e_hold_ended_by_release(&h);
  e_hold_end(&h);
  return released;
+}
+
+/**
+ * e_hold_follow - Follow the pointer with @step for as long as the button is down.
+ * @what: names the wait in the trace.
+ * @pace: when a step is due (see EHoldPace).
+ * @step: what one step does; it reads the cell it is handed, never the
+ * display.
+ * @ctx: what @step works on.
+ *
+ * What the user gets: a window, a dialog, a scrollbar thumb or a text
+ * selection follows the pointer while the button is down, the editor sleeps
+ * between the pointer's moves, and a request to end it, a key, a new size or
+ * another window on top ends the drag where it stands instead of leaving the
+ * editor deaf to them.
+ * Return: why the hold ended (E_HOLD_END_*).  The caller finishes its drag on
+ * a release, and touches nothing of the desk when the reason is a change of
+ * the desk (e_hold_why_is_desk_change).
+ */
+EHoldWhy e_hold_follow(const char *what, EHoldPace pace, EHoldStep step, void *ctx)
+{
+ extern struct mouse e_mouse;
+ EHold h;
+ EHoldWhy why;
+
+ e_hold_begin(&h, what);
+ while (e_hold_next(&h, pace))
+  step(ctx, e_mouse.x, e_mouse.y);
+ why = h.why;
+ e_hold_end(&h);
+ return why;
+}
+
+/**
+ * e_hold_why_is_desk_change - Did the desk change under the hold?
+ * @why: the reason e_hold_follow returned.
+ *
+ * True when another window came on top or the desk was laid out again: the
+ * windows and the screen are not where the drag left them, so the caller
+ * draws nothing of its own and the owner repaints the desk.
+ */
+int e_hold_why_is_desk_change(EHoldWhy why)
+{
+ return why == E_HOLD_END_TOP || why == E_HOLD_END_LAID_OUT;
 }

@@ -22,6 +22,7 @@
 #include "we_read.h"
 #include "we_ai_host.h"
 #include "we_ai_wait.h"
+#include "we_ai_opgen.h"
 #include "we_startcmd.h"
 #include "we_ai_step.h"
 #include "we_ai_budget.h"
@@ -9315,9 +9316,35 @@ struct ai_async_op {
                                counted as a repeat: what a stopped run names  */
  struct wpe_ai_loop loop;   /* what the agent's tool calls so far say about a
                                run that goes round in circles (ai_loop_*)        */
+ unsigned long gen;         /* which run this is: work kept for a later turn names it
+                               by this number, never by the address, which a later
+                               run can have again                               */
 };
 
 static ai_async_op *g_ai_op = NULL;
+static unsigned long g_ai_op_gen = 0;
+
+/**
+ * ai_op_make_current - The task that runs now: give it its own number.
+ * @op: the task.
+ *
+ * What the user gets: work kept for the key loop's turn on behalf of one run
+ * (the stall policy's keep or retry) is never done to the next run that
+ * happens to be allocated at the same address.
+ */
+static void ai_op_make_current(ai_async_op *op)
+{
+ op->gen = ++g_ai_op_gen;
+ g_ai_op = op;
+}
+
+/** ai_op_of_gen - The running task of generation @gen, or NULL when it has ended. */
+static ai_async_op *ai_op_of_gen(unsigned long gen)
+{
+ if (g_ai_op && ai_gen_still_current(1, g_ai_op->gen, gen))
+  return g_ai_op;
+ return NULL;
+}
 
 /* True while a background op is running -- a new AI action is queued behind it
  * until it ends (or the user cancels it). */
@@ -10636,7 +10663,7 @@ static void ai_ready_run(ai_async_op *op)
  op->start = time(NULL);
  op->spin = ai_spin_begin(op->f, w->label);
  ai_plan_back_to_window(op->cn, op->f);
- g_ai_op = op;
+ ai_op_make_current(op);
  ai_hb_acquire(ai_op_tick);
 }
 
@@ -10769,7 +10796,7 @@ static void ai_chat_op_begin(ai_chat_session *s)
  op->ud = s;
  op->free_ud = ai_chat_op_release;
  s->op = op;
- g_ai_op = op;
+ ai_op_make_current(op);
  ai_hb_acquire(ai_op_tick);
 }
 
@@ -11755,33 +11782,105 @@ static void ai_live_end_by_policy(ai_async_op *op, wpe_ai_stream *st, const wpe_
 }
 
 /**
+ * ai_live_policy_still_stalled - Is the task the policy chose for still waiting on its notice?
+ * @op: the task the heartbeat chose for, or NULL.
+ *
+ * Between the heartbeat's choice and the key loop's turn the answer can come,
+ * the run can end, or the user can press the key of the notice.  Then nothing
+ * is left to do and the turn work must do nothing.
+ * Return: 1 when @op is the running task and its notice still stands.
+ */
+static int ai_live_policy_still_stalled(ai_async_op *op)
+{
+ return op && g_ai_op == op && wpe_ai_live_notice_stands(&op->live);
+}
+
+/**
+ * ai_live_policy_act_now - What AIStallPolicy says to do about @op with what the stream says now.
+ * @op: the task; @in: the stream's facts now; @p: receives what the policy was told.
+ *
+ * The one place the policy is asked, at the heartbeat and again at the key
+ * loop's turn.
+ * Return: WPE_AI_LIVE_ACT_*.
+ */
+static int ai_live_policy_act_now(ai_async_op *op, const wpe_ai_live_in *in,
+                                  wpe_ai_live_policy_in *p)
+{
+ memset(p, 0, sizeof *p);
+ p->policy = e_ai_stall_policy;
+ p->phase = in->phase;
+ p->verdict = op->live.found.verdict;
+ p->retry = ai_live_retry_state(op);
+ p->silence_ms = in->silence_ms;
+ p->expected_ms = in->expected_ms;
+ return wpe_ai_live_policy_act(p);
+}
+
+/**
+ * ai_live_policy_do_at_turn - Do what the policy says now, between two keys.
+ * @data: the generation of the task the heartbeat chose for, not its address.
+ *
+ * What the user gets: the policy's keep or retry is done with the editor idle
+ * and not from inside the heartbeat's timer.  It is decided again here from
+ * what the server says now (a model that began loading since the heartbeat
+ * is waited for, not retried), and a run that ended or was answered in the
+ * meantime, even one that has a new run at the same address, is left alone.
+ */
+static void ai_live_policy_do_at_turn(void *data)
+{
+ ai_async_op *op = ai_op_of_gen((unsigned long)(uintptr_t)data);
+ wpe_ai_stream *st;
+ wpe_ai_live_policy_in p;
+ wpe_ai_live_in in;
+
+ if (!ai_live_policy_still_stalled(op))
+  return;
+ st = ai_op_stream(op);
+ if (!st)
+  return;
+ ai_live_read_stream(st, &in);
+ switch (ai_live_policy_act_now(op, &in, &p)) {
+ case WPE_AI_LIVE_ACT_KEEP:
+  wpe_ai_trace("agent policy at turn keep");
+  ai_live_keep_waiting(op, "policy");
+  break;
+ case WPE_AI_LIVE_ACT_RETRY:
+  wpe_ai_trace("agent policy at turn retry");
+  ai_live_retry_shorter(op, "policy");
+  break;
+ case WPE_AI_LIVE_ACT_END:
+  wpe_ai_trace("agent policy at turn end");
+  ai_live_end_by_policy(op, st, &in, p.policy);
+  break;
+ default:
+  break;
+ }
+}
+
+/**
  * ai_live_apply_policy - Do what AIStallPolicy says at a notice nobody answered.
  * @op: the task; @st: its stream; @in: this heartbeat's facts.
  *
  * What the user gets: a run nobody watches (an unattended session, a test
  * driver) is not left on a stalled server for ever and is not cut short
  * while the server is only slow; the person at the keys keeps the choice
- * when the policy is "ask".
- * Return: 1 when the stream is no longer the one the tick holds (sent again
- * or ended), 0 when the wait goes on.
+ * when the policy is "ask".  Keeping and retrying are asked for the key
+ * loop's turn: the heartbeat is a callback and does not change the task's
+ * stream or open its pane itself.
+ * Return: 1 when the stream is no longer the one the tick holds (ended),
+ * 0 when the wait goes on, also while a keep or a retry waits for the turn.
  */
 static int ai_live_apply_policy(ai_async_op *op, wpe_ai_stream *st, const wpe_ai_live_in *in)
 {
  wpe_ai_live_policy_in p;
- memset(&p, 0, sizeof p);
- p.policy = e_ai_stall_policy;
- p.phase = in->phase;
- p.verdict = op->live.found.verdict;
- p.retry = ai_live_retry_state(op);
- p.silence_ms = in->silence_ms;
- p.expected_ms = in->expected_ms;
- switch (wpe_ai_live_policy_act(&p)) {
+ void *gen = (void *)(uintptr_t)op->gen;
+ switch (ai_live_policy_act_now(op, in, &p)) {
  case WPE_AI_LIVE_ACT_KEEP:
-  ai_live_keep_waiting(op, "policy");
+  wpe_paint_at_turn(ai_live_policy_do_at_turn, gen, "the assistant keeps waiting");
   return 0;
  case WPE_AI_LIVE_ACT_RETRY:
-  ai_live_retry_shorter(op, "policy");
-  return 1;
+  wpe_paint_at_turn(ai_live_policy_do_at_turn, gen, "the assistant retries with less context");
+  return 0;
  case WPE_AI_LIVE_ACT_END:
   ai_live_end_by_policy(op, st, in, p.policy);
   return 1;
@@ -12098,7 +12197,7 @@ static void ai_conv_start(ai_async_op *op, const char *label)
  op->label = label;
  op->anchor_n = op->ml.n;           /* what was composed so far is never folded */
  op->ledger_at = -1;
- g_ai_op = op;
+ ai_op_make_current(op);
  g_ai_bg_win = op->f;
  ai_hb_acquire(ai_op_tick);
  ai_conv_next_turn(op);
@@ -12196,7 +12295,7 @@ static void ai_edit_launch(FENSTER *f, const char *instr)
  op->fd = wpe_ai_stream_fd(op->st);
  op->start = time(NULL);
  op->spin = ai_spin_begin(f, ai_edit_spin_label(scope));
- g_ai_op = op;
+ ai_op_make_current(op);
  g_ai_bg_win = f;
  ai_hb_acquire(ai_op_tick);
  if (ai_stream_watch(op->fd, op->st, ai_edit_fd_cb, op) < 0)
@@ -12736,7 +12835,7 @@ static int e_ai_complete(FENSTER *f)
  op->fd = wpe_ai_stream_fd(op->st);
  op->start = time(NULL);
  op->spin = ai_spin_begin(f, "[AI] completing");
- g_ai_op = op;
+ ai_op_make_current(op);
  g_ai_bg_win = f;
  ai_hb_acquire(ai_op_tick);
  if (ai_stream_watch(op->fd, op->st, ai_complete_fd_cb, op) < 0)

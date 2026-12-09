@@ -90,19 +90,20 @@ def test_a_held_button_with_nothing_to_do_uses_no_cpu(xwpe):
 # @scenario SC-hold-end-14
 @pytest.mark.parametrize("xwpe", [HOLD_ENV], indirect=True)
 def test_a_key_typed_during_a_hold_is_read_after_it_once(xwpe):
-    """A word typed with the button down reaches the text once, whole and in
-    order, after the release; the hold used no CPU for it."""
+    """A word typed with the button down ends the hold and reaches the text
+    once, whole and in order; the editor then sleeps with the button still
+    down, as the terminal's row does after its key."""
     _seed(xwpe)
     _press_on_the_track(xwpe)
     with _door(xwpe).held_button(1):
         _settle()
         _door(xwpe).type(KEPT, window=_window(xwpe))
+        owner_api.wait_for(lambda: _text_holds(xwpe, KEPT),
+                           "the editor to take the keys typed during the hold",
+                           KEYS_WAIT_S)
         used = _cpu_fraction(xwpe.proc.pid, 1.0)
-    owner_api.wait_for(lambda: _text_holds(xwpe, KEPT),
-                       "the editor to take the keys typed during the hold",
-                       KEYS_WAIT_S)
     assert used < CPU_BOUND, \
-        "the editor used %.0f%% of a core with keys queued" % (used * 100)
+        "the editor used %.0f%% of a core after the keys ended the hold" % (used * 100)
     state = xwpe.owned.state
     state.pump()
     assert state.text.count(KEPT.encode()) == 1, \

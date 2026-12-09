@@ -40,6 +40,7 @@ import os
 import sys
 
 import gui_owner as owner_api
+import typed_keymap
 from gui_owner import (DisplayDied, OwnerFailure, OwnerRefused, OwnerTimeout,
                        PreviousRowLeft, wait_for)
 
@@ -395,13 +396,32 @@ class Door:
             options.append(RESET_MODIFIERS)
         return options
 
-    def key(self, *keys, window=None):
-        """Send keystrokes ("alt+f", "F3") to @window, or to the focus."""
-        self._run(*(["key"] + self._key_options(window) + list(keys)))
+    def _layout_loaded(self):
+        """The owner's fact about this door's display: true when it loaded
+        the typed layout (tests/typed_keymap.py).  A door with no display
+        sends nothing, so it has nothing to refuse for lack of a layout."""
+        if self.x_display is None:
+            return True
+        return self.x_display.typed_layout
+
+    def key(self, *keys, window=None, delay_ms=None):
+        """Send keystrokes ("alt+f", "F3") to @window, or to the focus;
+        @delay_ms is the pause between two keys (0 sends them as one burst).
+        A key name the loaded layout does not carry is refused, naming it,
+        like a character of type."""
+        typed_keymap.require_keys(keys, self._layout_loaded())
+        args = ["key"] + self._key_options(window)
+        if delay_ms is not None:
+            args += ["--delay", str(delay_ms)]
+        self._run(*(args + list(keys)))
 
     def type(self, text, window=None, delay_ms=None):
         """Type @text into @window, or the focus; @delay_ms is the pause
-        between two keys."""
+        between two keys.  A character the test displays have no key for
+        (tests/typed_keymap.py) is refused before anything is sent: xdotool
+        would bind a spare key at that moment, which the editor on X11 races
+        and weston never hears of, and the character would be lost."""
+        typed_keymap.require_typeable(text, self._layout_loaded())
         args = ["type"] + self._key_options(window)
         if delay_ms is not None:
             args += ["--delay", str(delay_ms)]
@@ -417,6 +437,14 @@ class Door:
         finally:
             if self._display_alive():
                 self._run("keyup", name)
+
+    def release_and_key(self, button, name, window=None):
+        """Let go of @button and type the key @name (to @window, or to the
+        focus) in ONE call of the sender, so both reach the editor in the
+        same wake.  The held_button body that wraps it lets go once more at
+        its end, which the server ignores."""
+        options = self._key_options(window)
+        self._run(*(["mouseup", str(button), "key"] + options + [name]))
 
     # -- windows --------------------------------------------------------
 

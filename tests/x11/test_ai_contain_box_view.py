@@ -164,7 +164,7 @@ def test_a_typed_with_the_last_pgdn_answers_nothing_under_x11(repo, xwpe):
     for _ in range(PAGES):
         refused = _trace(repo).count(REFUSED_A)
         settled = _ui_trace(repo).count(SETTLED)
-        _door(xwpe).key("--delay", "0", "Next", "Next", "a", window=window)   # one burst
+        _door(xwpe).key("Next", "Next", "a", window=window, delay_ms=0)   # one burst
         wait_for(lambda: _trace(repo).count(REFUSED_A) > refused or _ui_trace(repo).count(SETTLED) > settled,
                  "the burst's a to be refused, or the box to settle again", TRACE_WAIT_S)
         if _trace(repo).count(REFUSED_A) == refused:

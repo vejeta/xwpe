@@ -48,9 +48,29 @@ def write_xwperc(config_home, lines):
     return cfg
 
 
+CHAT_MENU_ROW = "Ask (chat)"     # a row of the Alt-G menu
+CHAT_HEADER = " AI q"             # the chat pane's frame title once it is open
+                                  # (the status line's "Alt-G AI" has no q after it)
+CHAT_OPEN_WAIT_S = 8
+
+
 def open_chat_and_send(s, prompt):
-    s.key(ALT.AI, delay=0.5); s.key("a", delay=0.8)
+    """Open the chat from the Alt-G menu and send @prompt, each key only once
+    the editor shows what it answers: a menu typed into before it is drawn
+    sends the prompt into the file instead."""
+    open_ai_pane(s, "a")
     s.key(prompt, delay=0.3); s.key("\r", delay=0.5)
+
+
+def open_ai_pane(s, action_key, shown=CHAT_HEADER):
+    """Open the Alt-G menu, press @action_key (a chat, e edit) and return once
+    @shown (the pane's or the dialog's title) is drawn."""
+    s.key(ALT.AI, delay=0)
+    assert wait_screen(s, CHAT_MENU_ROW, CHAT_OPEN_WAIT_S), \
+        "the Alt-G menu never opened:\n" + screen(s, 0.5)
+    s.key(action_key, delay=0)
+    assert wait_screen(s, shown, CHAT_OPEN_WAIT_S), \
+        "the pane never opened:\n" + screen(s, 0.5)
 
 
 class SilentServer:
@@ -286,8 +306,9 @@ def test_edit_on_silent_endpoint_keeps_editor_live_and_esc_cancels(tmp_path):
     try:
         env = openai_env("http://127.0.0.1:%d/v1" % srv.port)
         with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
-            s.key(ALT.AI, delay=0.5); s.key("e", delay=0.8)
-            s.key("add a comment", delay=0.3); s.key("\r", delay=1.0)
+            open_ai_pane(s, "e", "AI edit instruction")
+            s.key("add a comment", delay=0.3); s.key("\r", delay=0)
+            started = wait_screen(s, "working", 8)
             busy = screen(s)
             t0 = time.time()
             s.key("\033", delay=1.0)
@@ -297,7 +318,7 @@ def test_edit_on_silent_endpoint_keeps_editor_live_and_esc_cancels(tmp_path):
             menu = screen(s)
     finally:
         srv.stop()
-    assert "working" in busy, "the Edit did not start:\n" + busy
+    assert started and "working" in busy, "the Edit did not start:\n" + busy
     assert "cancelled" in after, "Esc did not cancel the hung Edit:\n" + after
     assert esc_s < 3 * WAIT_SCALE, "Esc took %.1fs to be handled" % esc_s
     assert "Ask (chat)" in menu, "the editor did not take Alt-G after the cancel:\n" + menu
@@ -748,8 +769,41 @@ def chat_line_after_tls_failure(tmp_path, port):
     env = openai_env("https://127.0.0.1:%d/v1" % port)
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         open_chat_and_send(s, "hi")
-        wait_screen(s, "TLS", 8)
-        return " ".join(screen(s, 0.5).split())
+        assert wait_screen(s, "TLS", TLS_LINE_WAIT_S), \
+            "no TLS line in the chat:\n" + screen(s, 0.5)
+        line = {}
+
+        def reply_is_whole():
+            line["text"] = reply_to_prompt(s.display(drain=0), "You: hi")
+            return line["text"] is not None
+
+        assert wait_until(s, reply_is_whole, TLS_LINE_WAIT_S,
+                          what="the whole reply and the next input row"), \
+            "the TLS reply never ended in an input row:\n" + screen(s, 0.5)
+        return " ".join(line["text"].split())
+
+
+TLS_LINE_WAIT_S = 8
+CHAT_PROMPT_ROW = ">"
+
+
+def reply_to_prompt(rows, prompt_row):
+    """The chat pane's text after the row that shows our prompt and before the
+    next input row (">"), with the window frame's first and last column cut;
+    None while either row is not on the screen yet.
+
+    The words of one reply, wherever they wrap, and nothing of the menu bar,
+    the editor window or the status line around the pane."""
+    inside = [r[1:-1].strip() for r in rows]
+    starts = [i for i, r in enumerate(inside) if r.startswith(prompt_row)]
+    if not starts:
+        return None
+    words = []
+    for row in inside[starts[-1] + 1:]:
+        if row.startswith(CHAT_PROMPT_ROW):
+            return " ".join(words)
+        words.append(row)
+    return None
 
 
 # @scenario SC-ai-runtime-05

@@ -1,0 +1,847 @@
+/* we_lines.c                                             */
+/* Copyright (C) 2026 Juan Manuel Mendez Rey              */
+/* This is free software; you can redistribute it and/or  */
+/* modify it under the terms of the                       */
+/* GNU General Public License, see the file COPYING.      */
+
+/* The commands that work on whole lines: comment them, move them, copy them,
+   take one step of indent off them.  The Modern key style binds them to keys
+   (Ctrl-/, Alt-Up and Alt-Down, the Ctrl-K chords) and the command palette
+   names every one of them, so a user whose terminal keeps a key still has
+   the command.
+
+   Each command is one change to the text: one Ctrl-U takes it back, and the
+   lines that move take their breakpoints with them.  The lines a command
+   works on are the lines the block touches when a block is marked (the
+   selection, in the Modern style), else the cursor's line; a line that wraps
+   over several rows is one line. */
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "messages.h"
+#include "edit.h"
+#include "progr.h"
+#include "we_rowread.h"
+#include "we_buffer.h"
+#include "we_closed.h"
+#include "WeProg.h"
+
+/* What the status row says where a line command has nothing to do. */
+#define E_LINES_SAY_FIRST "Already on the first line: the text is unchanged"
+#define E_LINES_SAY_LAST "Already on the last line: the text is unchanged"
+#define E_LINES_SAY_NO_MARK "No comment mark is known for this kind of file: the text is unchanged"
+#define E_LINES_SAY_CLOSES "A line holds the comment end: the text is unchanged"
+#define E_LINES_SAY_NO_COMMENT "No comment mark on these lines: the text is unchanged"
+
+/* The blank that sets an inserted comment mark apart from the text. */
+#define E_COMMENT_GAP_BYTE ' '
+/* The longest comment mark the commands handle, and the room for a mark with
+   its blank.  A syntax_def with a longer one has no comment command. */
+#define E_COMMENT_MARK_LEN 16
+#define E_COMMENT_MARK_MAX (E_COMMENT_MARK_LEN + 2)
+
+/* ---- the lines a command works on ---- */
+
+/**
+ * e_lines_first_row - The first row of the line row @y belongs to.
+ * @b: the buffer; @y: a row.
+ *
+ * A line wider than Max. Columns goes on over the rows below its first; a
+ * command that works on lines never starts in the middle of one.
+ */
+static int e_lines_first_row(BUFFER *b, int y)
+{
+ while (y > 0 && !wpe_row_ends_line(b, y - 1))
+  y--;
+ return(y);
+}
+
+/**
+ * e_lines_last_row - The last row of the line row @y belongs to.
+ * @b: the buffer; @y: a row.
+ */
+static int e_lines_last_row(BUFFER *b, int y)
+{
+ while (y < b->mxlines - 1 && !wpe_row_ends_line(b, y))
+  y++;
+ return(y);
+}
+
+/**
+ * e_lines_block_marked - Does the window mark a block that holds a character?
+ * @s: the window's screen.
+ */
+static int e_lines_block_marked(const SCHIRM *s)
+{
+ if (s->mark_end.y < s->mark_begin.y)
+  return(0);
+ return(s->mark_end.y > s->mark_begin.y || s->mark_end.x > s->mark_begin.x);
+}
+
+/**
+ * e_lines_rows - The rows of the lines a line command works on.
+ * @f: the text window; @first, @last: out.
+ *
+ * With a block marked, every line the block touches (a block that ends at
+ * the start of a line does not touch that line); without one, the cursor's
+ * line.  So Alt-Down on a selection of three lines moves those three lines,
+ * and on no selection moves the one the cursor is on.
+ */
+static void e_lines_rows(FENSTER *f, int *first, int *last)
+{
+ BUFFER *b = e_window_text(f);
+ SCHIRM *s = e_window_screen(f);
+ int y0 = b->b.y, y1 = b->b.y;
+
+ if (e_lines_block_marked(s))
+ {
+  y0 = s->mark_begin.y;
+  y1 = s->mark_end.y;
+  if (s->mark_end.x == 0 && y1 > y0)
+   y1--;
+ }
+ if (y0 < 0)
+  y0 = 0;
+ if (y1 >= b->mxlines)
+  y1 = b->mxlines - 1;
+ *first = e_lines_first_row(b, y0);
+ *last = e_lines_last_row(b, y1);
+}
+
+/**
+ * e_lines_say - Tell the user why a line command did nothing.
+ * @f: the window; @text: the sentence.
+ */
+static void e_lines_say(FENSTER *f, const char *text)
+{
+ e_status_say_until_key(f, text);
+}
+
+/* Where the block and the cursor stood before a command moved lines, so they
+   can be put on the same lines after. */
+typedef struct {
+ int had_block;
+ POINT begin, end;
+ POINT cursor;
+} ELinesPlace;
+
+/**
+ * e_lines_place_note - Remember where the cursor and the block are.
+ * @f: the text window; @p: out.
+ */
+static void e_lines_place_note(FENSTER *f, ELinesPlace *p)
+{
+ BUFFER *b = e_window_text(f);
+ SCHIRM *s = e_window_screen(f);
+
+ p->had_block = e_lines_block_marked(s);
+ p->begin = s->mark_begin;
+ p->end = s->mark_end;
+ p->cursor = b->b;
+}
+
+/* Where the rows of the text went when a line command changed it: the run
+   the command worked on went @run_rows rows, and the rows of a second range
+   (the neighbour that traded places, or the lines under a copy) went
+   @other_rows rows.  Every other row stayed. */
+typedef struct {
+ int first, last;
+ int run_rows;
+ int other_first, other_last;
+ int other_rows;
+} ELinesShift;
+
+/**
+ * e_lines_row_after - The row a row of the text stands on after a line
+ * command.
+ * @sh: what moved; @y: the row before.
+ */
+static int e_lines_row_after(const ELinesShift *sh, int y)
+{
+ if (y >= sh->first && y <= sh->last)
+  return(y + sh->run_rows);
+ if (y >= sh->other_first && y <= sh->other_last)
+  return(y + sh->other_rows);
+ return(y);
+}
+
+/**
+ * e_lines_place_restore - Put the cursor and the block back where the lines
+ * they were on went.
+ * @f: the text window; @p: what e_lines_place_note saw; @sh: what moved.
+ *
+ * The block is the lines the command worked on, so it goes with them.  The
+ * cursor goes with them only when it stands on them; a cursor on the line
+ * that traded places moves the other way, and one elsewhere stays on its
+ * line.  A cursor on an end of the block is that end: a Shift-Down selection
+ * leaves it at the start of the line under the block, which is the neighbour
+ * by rows but belongs to the block, so it moves with the block and the next
+ * Shift-arrow keeps extending the selection instead of starting a new one.
+ */
+static void e_lines_place_restore(FENSTER *f, const ELinesPlace *p, const ELinesShift *sh)
+{
+ BUFFER *b = e_window_text(f);
+ POINT begin = p->begin, end = p->end;
+ int cursor_y = e_lines_row_after(sh, p->cursor.y);
+
+ if (p->had_block)
+ {
+  if (p->cursor.y == p->begin.y && p->cursor.x == p->begin.x)
+   cursor_y = p->cursor.y + sh->run_rows;
+  else if (p->cursor.y == p->end.y && p->cursor.x == p->end.x)
+   cursor_y = p->cursor.y + sh->run_rows;
+  begin.y += sh->run_rows;
+  end.y += sh->run_rows;
+  e_buffer_block_set(b, &begin, &end);
+ }
+ e_buffer_cursor_set(b, cursor_y, p->cursor.x);
+}
+
+/* ---- move and duplicate ---- */
+
+/**
+ * e_lines_swap_runs - Exchange two runs of whole lines as one change.
+ * @b: the buffer; @y, @n_first, @n_second: as e_buffer_swap_runs.
+ * Return: E_BUFFER_OK, or the owner's refusal (memory said on the status row).
+ */
+static int e_lines_swap_runs(BUFFER *b, int y, int n_first, int n_second)
+{
+ int r, fault;
+
+ fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_BLOCK_MOVE);
+ e_buffer_step_begin(b);
+ r = e_buffer_swap_runs(b, y, n_first, n_second, E_BUFFER_STEP_NEW);
+ e_buffer_step_end(b);
+ e_buffer_test_fault_leave(fault);
+ if (r == E_BUFFER_NOMEM)
+  wpe_buffer_say_nomem(b, "the line move");
+ return(r);
+}
+
+/**
+ * e_lines_swap - Let the lines trade places with their neighbour.
+ * @f: the text window; @dir: -1 to go up, 1 to go down; @sh: out, where the
+ * rows went.
+ * Return: 1 when the lines moved, 0 when nothing did.
+ */
+static int e_lines_swap(FENSTER *f, int dir, ELinesShift *sh)
+{
+ BUFFER *b = e_window_text(f);
+ int first, last, prev, next_last, r;
+
+ e_lines_rows(f, &first, &last);
+ sh->first = first;
+ sh->last = last;
+ if (dir < 0)
+ {
+  if (first == 0)
+  {
+   e_lines_say(f, E_LINES_SAY_FIRST);
+   return(0);
+  }
+  prev = e_lines_first_row(b, first - 1);
+  r = e_lines_swap_runs(b, prev, first - prev, last - first + 1);
+  sh->run_rows = prev - first;
+  sh->other_first = prev;
+  sh->other_last = first - 1;
+  sh->other_rows = last - first + 1;
+  return(r == E_BUFFER_OK);
+ }
+ if (last >= b->mxlines - 1)
+ {
+  e_lines_say(f, E_LINES_SAY_LAST);
+  return(0);
+ }
+ next_last = e_lines_last_row(b, last + 1);
+ r = e_lines_swap_runs(b, first, last - first + 1, next_last - last);
+ sh->run_rows = next_last - last;
+ sh->other_first = last + 1;
+ sh->other_last = next_last;
+ sh->other_rows = -(last - first + 1);
+ return(r == E_BUFFER_OK);
+}
+
+/**
+ * e_line_move - Move the line, or the selected lines, one line up or down.
+ * @f: the window the command came from; @dir: -1 up, 1 down; @action: the
+ * command, for the words a window that cannot change says.
+ *
+ * What the user gets: the lines go past the line above (or below) them and
+ * the cursor and the selection go with them; a breakpoint stays on its line.
+ * One Ctrl-U puts the lines back.  At the first or last line the status row
+ * says so.
+ * Return: 0.
+ */
+static int e_line_move(FENSTER *f, int dir, int action)
+{
+ ELinesPlace at;
+ ELinesShift sh;
+
+ f = e_edit_window(f, wpe_action_name(action));
+ if (f == NULL)
+  return(0);
+ e_lines_place_note(f, &at);
+ if (e_lines_swap(f, dir, &sh))
+ {
+  e_lines_place_restore(f, &at, &sh);
+  e_schirm(f, 1);
+ }
+ return(0);
+}
+
+/** e_line_move_up - Alt-Up: move the line, or the selected lines, up one line. */
+int e_line_move_up(FENSTER *f)
+{
+ return(e_line_move(f, -1, WPE_ACT_MOVE_LINE_UP));
+}
+
+/** e_line_move_down - Alt-Down: move the line, or the selected lines, down one line. */
+int e_line_move_down(FENSTER *f)
+{
+ return(e_line_move(f, 1, WPE_ACT_MOVE_LINE_DOWN));
+}
+
+/**
+ * e_lines_copy_in - Put copies of the lines at row @at.
+ * @b: the buffer; @first, @n: the lines; @at: the row they go above.
+ * Return: how many lines went in, -1 when none did (the status row says why
+ * when memory ran out).
+ */
+static int e_lines_copy_in(BUFFER *b, int first, int n, int at)
+{
+ WpeBufferTxn t;
+ int r, fault;
+
+ if (e_buffer_change_refused(b))
+  return(-1);
+ fault = e_buffer_test_fault_enter(E_BUFFER_FAULT_BLOCK_COPY);
+ e_buffer_step_begin(b);
+ e_buffer_txn_begin(&t);
+ e_buffer_txn_copy_lines(&t, b, at, b, first, n, E_BUFFER_STEP_NEW);
+ r = e_buffer_txn_commit(&t);
+ e_buffer_step_end(b);
+ e_buffer_test_fault_leave(fault);
+ if (r == E_BUFFER_NOMEM)
+  wpe_buffer_say_nomem(b, "the line copy");
+ return(r == E_BUFFER_OK ? n : -1);
+}
+
+/**
+ * e_line_duplicate - Copy the line, or the selected lines, above or below
+ * themselves.
+ * @f: the window the command came from; @down: 1 to put the copy below, 0 above;
+ * @action: the command, for the words a window that cannot change says.
+ *
+ * What the user gets: the copy stands next to the original, with no
+ * breakpoint, and the cursor and the selection are on the copy when it is
+ * below and stay in place (on the upper copy) when it is above.  One Ctrl-U
+ * takes the copy away.
+ * Return: 0.
+ */
+static int e_line_duplicate(FENSTER *f, int down, int action)
+{
+ BUFFER *b;
+ ELinesPlace at;
+ ELinesShift sh;
+ int first, last, n, put;
+
+ f = e_edit_window(f, wpe_action_name(action));
+ if (f == NULL)
+  return(0);
+ b = e_window_text(f);
+ e_lines_place_note(f, &at);
+ e_lines_rows(f, &first, &last);
+ n = last - first + 1;
+ put = e_lines_copy_in(b, first, n, down ? last + 1 : first);
+ if (put < 0)
+  return(0);
+ sh.first = first;
+ sh.last = last;
+ sh.run_rows = down ? put : 0;
+ sh.other_first = last + 1;
+ sh.other_last = b->mxlines + put;
+ sh.other_rows = put;
+ e_lines_place_restore(f, &at, &sh);
+ e_schirm(f, 1);
+ return(0);
+}
+
+/** e_line_duplicate_down - Copy the line, or the selected lines, below themselves. */
+int e_line_duplicate_down(FENSTER *f)
+{
+ return(e_line_duplicate(f, 1, WPE_ACT_DUPLICATE_LINE));
+}
+
+/** e_line_duplicate_up - Copy the line, or the selected lines, above themselves. */
+int e_line_duplicate_up(FENSTER *f)
+{
+ return(e_line_duplicate(f, 0, WPE_ACT_DUPLICATE_LINE_UP));
+}
+
+/* ---- unindent ---- */
+
+/**
+ * e_unindent_cursor_keep - Leave the cursor on the character it was on.
+ * @b: the buffer; @at: the cursor before; @len: the length of its row before.
+ *
+ * What the user gets: after Shift-Tab the next typed character goes in front
+ * of the same character as before, however many blanks the line lost.
+ */
+static void e_unindent_cursor_keep(BUFFER *b, const ELinesPlace *at, int len)
+{
+ int x = at->cursor.x - (len - wpe_row_len(b, at->cursor.y));
+
+ if (x < 0)
+  x = 0;
+ e_buffer_cursor_set(b, at->cursor.y, x);
+}
+
+/**
+ * e_unindent_block_back - After the cursor's line was unindented through a
+ * block of its own, give the user's block back, or leave none.
+ * @b: the buffer; @at: the cursor and block before.
+ *
+ * What the user gets: a block marked on another line (Ctrl-K Y still deletes
+ * it) survives Shift-Tab; a selection inside the line itself is let go, as
+ * the line is what the key worked on.
+ */
+static void e_unindent_block_back(BUFFER *b, const ELinesPlace *at)
+{
+ int y = at->cursor.y;
+
+ if (!at->had_block || (at->begin.y <= y && at->end.y >= y))
+  e_buffer_block_between(b, E_BUFFER_POS_CURSOR, E_BUFFER_POS_CURSOR);
+ else
+  e_buffer_block_set(b, &at->begin, &at->end);
+}
+
+/**
+ * e_unindent - Shift-Tab: take one step of indent off the selected lines, or
+ * off the cursor's line when no line is selected.
+ * @f: the window the key came from.
+ *
+ * The step is the one Block > Move to LefT takes (Tabstops / 2 columns), as
+ * one change for Ctrl-U.  A selection over several lines stays on them; with
+ * none, or one inside a line, the line is unindented and nothing is left
+ * selected.
+ * Return: 0.
+ */
+int e_unindent(FENSTER *f)
+{
+ BUFFER *b;
+ SCHIRM *s;
+ ELinesPlace at;
+ int len;
+
+ f = e_edit_window(f, wpe_action_name(WPE_ACT_UNINDENT));
+ if (f == NULL)
+  return(0);
+ b = e_window_text(f);
+ s = e_window_screen(f);
+ e_lines_place_note(f, &at);
+ len = wpe_row_len(b, b->b.y);
+ if (e_lines_block_marked(s) && s->mark_begin.y != s->mark_end.y)
+ {
+  e_blck_to_left(f);
+  e_unindent_cursor_keep(b, &at, len);
+  return(0);
+ }
+ if (len == 0)
+  return(0);
+ e_buffer_block_line(b);
+ e_blck_to_left(f);
+ e_unindent_block_back(b, &at);
+ e_unindent_cursor_keep(b, &at, len);
+ e_schirm(f, 1);
+ return(0);
+}
+
+/* ---- comments ---- */
+
+/* The marks a language comments a line with: a mark that runs to the end of
+   the line, or a pair that wraps the line's text. */
+typedef struct {
+ const char *front;
+ int open_n;
+ const char *close;     /* NULL for a mark that runs to the end of the line */
+ int close_n;
+} ECommentMarks;
+
+#define E_COMMENT_ADD    1
+#define E_COMMENT_REMOVE 2
+#define E_COMMENT_TOGGLE 3
+
+/* What a comment command reads from the user's text before it changes it:
+   the marks, what it does, the column its marks go at, and the lines. */
+typedef struct {
+ ECommentMarks marks;
+ int mode;            /* E_COMMENT_ADD or E_COMMENT_REMOVE */
+ int indent;          /* ADD: the blanks every line it comments starts with, in bytes */
+ int y0, y1;          /* the first row of the first line, the last row of the last line */
+ int skip_blank;      /* ADD: blank lines stay as they are */
+} EComment;
+
+/**
+ * e_comment_marks_of - The marks the window's language comments with.
+ * @f: the window; @m: out.
+ *
+ * Read from the language's syntax_def entry, the one the highlighting uses:
+ * its mark to the end of the line when it has one, else its pair.
+ * Return: 1 when there are marks, 0 for a file with no known language.
+ */
+static int e_comment_marks_of(FENSTER *f, ECommentMarks *m)
+{
+ const WpeSyntaxRule *rule = f->c_st;
+
+ if (rule == NULL)
+  return(0);
+ memset(m, 0, sizeof *m);
+ if (rule->line_comment != NULL && rule->line_comment[0] != '\0')
+ {
+  m->front = (const char *)rule->line_comment;
+  m->open_n = (int)strlen(m->front);
+  return(m->open_n <= E_COMMENT_MARK_LEN);
+ }
+ if (rule->begin_comment != NULL && rule->begin_comment[0] != '\0' &&
+     rule->end_comment != NULL && rule->end_comment[0] != '\0')
+ {
+  m->front = (const char *)rule->begin_comment;
+  m->open_n = (int)strlen(m->front);
+  m->close = (const char *)rule->end_comment;
+  m->close_n = (int)strlen(m->close);
+  return(m->open_n <= E_COMMENT_MARK_LEN && m->close_n <= E_COMMENT_MARK_LEN);
+ }
+ return(0);
+}
+
+/** e_comment_is_blank_byte - Is @c a space or a tab? */
+static int e_comment_is_blank_byte(int c)
+{
+ return(c == ' ' || c == '\t');
+}
+
+/**
+ * e_comment_text_start - The column of the first character of a line that is
+ * not a blank, in bytes.
+ * @b: the buffer; @y: the line's first row.
+ */
+static int e_comment_text_start(BUFFER *b, int y)
+{
+ int x = 0, n = wpe_row_len(b, y);
+
+ while (x < n && e_comment_is_blank_byte(wpe_row_byte(b, y, x)))
+  x++;
+ return(x);
+}
+
+/**
+ * e_comment_text_end - The column after the last character of a line that is
+ * not a blank.
+ * @b: the buffer; @y: the line's last row.
+ */
+static int e_comment_text_end(BUFFER *b, int y)
+{
+ int x = wpe_row_len(b, y);
+
+ while (x > 0 && e_comment_is_blank_byte(wpe_row_byte(b, y, x - 1)))
+  x--;
+ return(x);
+}
+
+/**
+ * e_comment_row_has - Does row @y hold @text at column @x?
+ */
+static int e_comment_row_has(BUFFER *b, int y, int x, const char *text, int n)
+{
+ int i;
+
+ if (x < 0 || x + n > wpe_row_len(b, y))
+  return(0);
+ for (i = 0; i < n; i++)
+  if (wpe_row_byte(b, y, x + i) != (unsigned char)text[i])
+   return(0);
+ return(1);
+}
+
+/**
+ * e_comment_line_blank - Does the line that starts on row @y hold only blanks?
+ */
+static int e_comment_line_blank(BUFFER *b, int y)
+{
+ return(e_comment_text_start(b, y) == wpe_row_len(b, y) && wpe_row_ends_line(b, y));
+}
+
+/**
+ * e_comment_close_marks - How many times the pair's second mark stands in
+ * the line from row @ls to row @le.
+ *
+ * A line that is one comment wrapped has exactly one, at its end; a line
+ * such as a comment, code and a second comment has more and must not be
+ * taken for a wrapped comment.
+ */
+static int e_comment_close_marks(BUFFER *b, int ls, int le, const ECommentMarks *m)
+{
+ int y, x, n = 0;
+
+ for (y = ls; y <= le; y++)
+  for (x = 0; x < wpe_row_len(b, y); x++)
+   if (e_comment_row_has(b, y, x, m->close, m->close_n))
+    n++;
+ return(n);
+}
+
+/**
+ * e_comment_line_commented - Does the line from row @ls to row @le start
+ * with the marks (and, for a pair, end with the second)?
+ */
+static int e_comment_line_commented(BUFFER *b, int ls, int le, const ECommentMarks *m)
+{
+ int x = e_comment_text_start(b, ls), e;
+
+ if (!e_comment_row_has(b, ls, x, m->front, m->open_n))
+  return(0);
+ if (m->close == NULL)
+  return(1);
+ e = e_comment_text_end(b, le);
+ if (ls == le && e - m->close_n < x + m->open_n)
+  return(0);
+ if (!e_comment_row_has(b, le, e - m->close_n, m->close, m->close_n))
+  return(0);
+ return(e_comment_close_marks(b, ls, le, m) == 1);
+}
+
+/**
+ * e_comment_line_holds_close - Does a row of the line hold the pair's second
+ * mark, which would end the comment before the line's end?
+ */
+static int e_comment_line_holds_close(BUFFER *b, int ls, int le, const ECommentMarks *m)
+{
+ if (m->close == NULL)
+  return(0);
+ return(e_comment_close_marks(b, ls, le, m) > 0);
+}
+
+/**
+ * e_comment_common_blanks - How many leading bytes of the line's blanks are
+ * the same as the first @have bytes of the blanks of @shared.
+ * @b: the buffer; @y: the line's first row; @shared_y: the row @have was read from;
+ * @have: the bytes shared so far.
+ */
+static int e_comment_common_blanks(BUFFER *b, int y, int shared_y, int have)
+{
+ int n = e_comment_text_start(b, y), i;
+
+ if (n > have)
+  n = have;
+ for (i = 0; i < n; i++)
+  if (wpe_row_byte(b, y, i) != wpe_row_byte(b, shared_y, i))
+   return(i);
+ return(n);
+}
+
+/**
+ * e_comment_survey - Read the lines a comment command will work on.
+ * @b: the buffer; @plan: its rows and marks set.
+ * @commented: out, how many lines that are not blank carry the marks;
+ * @others: out, how many lines that are not blank do not.
+ *
+ * Sets @plan->indent to the blanks every non-blank line starts with, where an
+ * added mark goes, so a block of lines keeps its shape under the marks.
+ * Return: 1 when a line holds the pair's second mark (it cannot be wrapped),
+ * else 0.
+ */
+static int e_comment_survey(BUFFER *b, EComment *plan, int *commented, int *others)
+{
+ int ls, le, shared_y = -1, have = 0, y = plan->y0;
+
+ *commented = *others = 0;
+ while (y <= plan->y1)
+ {
+  ls = y;
+  le = e_lines_last_row(b, y);
+  y = le + 1;
+  if (e_comment_line_blank(b, ls))
+   continue;
+  if (e_comment_line_commented(b, ls, le, &plan->marks))
+   (*commented)++;
+  else
+   (*others)++;
+  if (plan->marks.close != NULL && e_comment_line_holds_close(b, ls, le, &plan->marks) &&
+      !e_comment_line_commented(b, ls, le, &plan->marks))
+   return(1);
+  if (shared_y < 0)
+  {
+   shared_y = ls;
+   have = e_comment_text_start(b, ls);
+  }
+  else
+   have = e_comment_common_blanks(b, ls, shared_y, have);
+ }
+ plan->indent = have;
+ return(0);
+}
+
+/**
+ * e_comment_add_to_line - Put the marks on the line from row @ls to row @le
+ * of the owner's copy of the text.
+ * @b, @s: the copy and its screen; @plan: what to do; @ls, @le: rows of the copy.
+ *
+ * The end mark goes first, so the front mark's insertion cannot move the row
+ * it is put on.
+ */
+static void e_comment_add_to_line(BUFFER *b, SCHIRM *s, const EComment *plan, int ls, int le)
+{
+ unsigned char text[E_COMMENT_MARK_MAX];
+ int n;
+
+ if (plan->marks.close != NULL)
+ {
+  text[0] = E_COMMENT_GAP_BYTE;
+  memcpy(text + 1, plan->marks.close, (size_t)plan->marks.close_n);
+  n = 1 + plan->marks.close_n;
+  e_ins_nchar(b, s, text, wpe_row_len(b, le), le, n);
+ }
+ memcpy(text, plan->marks.front, (size_t)plan->marks.open_n);
+ text[plan->marks.open_n] = E_COMMENT_GAP_BYTE;
+ n = plan->marks.open_n + 1;
+ e_ins_nchar(b, s, text, plan->indent, ls, n);
+}
+
+/**
+ * e_comment_gap_at - Is the byte at column @x of row @y the one blank a
+ * comment mark is set apart by?
+ */
+static int e_comment_gap_at(BUFFER *b, int y, int x)
+{
+ return(x >= 0 && x < wpe_row_len(b, y) && wpe_row_byte(b, y, x) == E_COMMENT_GAP_BYTE);
+}
+
+/**
+ * e_comment_remove_from_line - Take the marks off the line from row @ls to row
+ * @le of the owner's copy of the text, with the one blank after the front
+ * mark and the one before the end mark.
+ */
+static void e_comment_remove_from_line(BUFFER *b, SCHIRM *s, const EComment *plan, int ls, int le)
+{
+ int x, e;
+
+ if (plan->marks.close != NULL)
+ {
+  e = e_comment_text_end(b, le) - plan->marks.close_n;
+  if (e_comment_gap_at(b, le, e - 1) &&
+      (le != ls || e - 1 >= e_comment_text_start(b, ls) + plan->marks.open_n))
+   e--;
+  e_del_nchar(b, s, e, le, e_comment_text_end(b, le) - e);
+ }
+ x = e_comment_text_start(b, ls);
+ e_del_nchar(b, s, x, ls,
+             plan->marks.open_n + e_comment_gap_at(b, ls, x + plan->marks.open_n));
+}
+
+/**
+ * e_comment_pieces - The comment command's own code, run on the owner's copy.
+ * @b, @s: the copy and its screen; @top: the row of the user's text the
+ * copy starts at; @plan: an EComment.
+ *
+ * The lines are visited from the last to the first, so what an insertion does
+ * to the rows below it (a full row wraps) never moves a row not yet visited.
+ */
+static void e_comment_pieces(BUFFER *b, SCHIRM *s, int top, void *plan_)
+{
+ const EComment *plan = plan_;
+ int first = plan->y0 - top, last = plan->y1 - top, ls, le, y = last;
+
+ while (y >= first)
+ {
+  ls = e_lines_first_row(b, y);
+  le = y;
+  y = ls - 1;
+  if (e_comment_line_blank(b, ls) && plan->skip_blank)
+   continue;
+  if (plan->mode == E_COMMENT_ADD)
+   e_comment_add_to_line(b, s, plan, ls, le);
+  else if (e_comment_line_commented(b, ls, le, &plan->marks))
+   e_comment_remove_from_line(b, s, plan, ls, le);
+ }
+}
+
+/**
+ * e_comment_decide - Decide what a comment command does to the lines.
+ * @f: the window; @how: E_COMMENT_ADD, REMOVE or TOGGLE; @plan: out.
+ * Return: 1 when it goes on, 0 when it said why it does not.
+ */
+static int e_comment_decide(FENSTER *f, int how, EComment *plan)
+{
+ BUFFER *b = e_window_text(f);
+ int commented, others;
+
+ if (!e_comment_marks_of(f, &plan->marks))
+ {
+  e_lines_say(f, E_LINES_SAY_NO_MARK);
+  return(0);
+ }
+ e_lines_rows(f, &plan->y0, &plan->y1);
+ if (e_comment_survey(b, plan, &commented, &others) && how != E_COMMENT_REMOVE)
+ {
+  e_lines_say(f, E_LINES_SAY_CLOSES);
+  return(0);
+ }
+ if (how == E_COMMENT_TOGGLE)
+  how = (commented > 0 && others == 0) ? E_COMMENT_REMOVE : E_COMMENT_ADD;
+ plan->mode = how;
+ plan->skip_blank = (commented + others > 0);
+ if (how == E_COMMENT_REMOVE && commented == 0)
+ {
+  e_lines_say(f, E_LINES_SAY_NO_COMMENT);
+  return(0);
+ }
+ return(1);
+}
+
+/**
+ * e_comment_run - Comment or uncomment the lines, as one change.
+ * @f: the window the command came from; @how: E_COMMENT_*; @action: the
+ * command, for the words a window that cannot change says.
+ *
+ * What the user gets: the language's comment mark goes in front of every line
+ * (at the column the lines share, so they keep their shape), or comes off
+ * them; Toggle uncomments when every line is commented and comments
+ * otherwise.  Blank lines are left alone.  One Ctrl-U takes it all back.  A
+ * file with no known language says so on the status row and stays as it was.
+ * Return: 0.
+ */
+static int e_comment_run(FENSTER *f, int how, int action)
+{
+ BUFFER *b;
+ EComment plan;
+
+ f = e_edit_window(f, wpe_action_name(action));
+ if (f == NULL)
+  return(0);
+ b = e_window_text(f);
+ if (!e_comment_decide(f, how, &plan))
+  return(0);
+ e_edit_action_run(b, plan.y0, plan.y1, E_BUFFER_FAULT_COMMENT, "the comment",
+                   e_comment_pieces, &plan);
+ e_schirm(f, 1);
+ return(0);
+}
+
+/** e_comment_toggle - Ctrl-/: comment the lines, or uncomment them when they all are. */
+int e_comment_toggle(FENSTER *f)
+{
+ return(e_comment_run(f, E_COMMENT_TOGGLE, WPE_ACT_COMMENT_TOGGLE));
+}
+
+/** e_comment_add - Ctrl-K Ctrl-C: put the comment mark in front of the lines. */
+int e_comment_add(FENSTER *f)
+{
+ return(e_comment_run(f, E_COMMENT_ADD, WPE_ACT_COMMENT_ADD));
+}
+
+/** e_comment_remove - Ctrl-K Ctrl-U: take the comment mark off the lines. */
+int e_comment_remove(FENSTER *f)
+{
+ return(e_comment_run(f, E_COMMENT_REMOVE, WPE_ACT_COMMENT_REMOVE));
+}

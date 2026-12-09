@@ -1810,10 +1810,11 @@ def _require_the_pty_premise(grown, held, reached):
     review never wrote its `changeset n=` line, or wrote less than
     PTY_HOLD_MARGIN times what the pty holds: such a run never filled the pty
     and proves nothing."""
-    if not reached or grown < PTY_HOLD_MARGIN * held:
+    assert reached, ("the review never wrote its `changeset n=` line to the "
+                     "trace (it wrote %d bytes, the pty holds %d)" % (grown, held))
+    if grown < PTY_HOLD_MARGIN * held:
         unmet = ("premise not met: the review wrote %d bytes, the pty "
-                 "holds %d%s" % (grown, held, "" if reached else
-                                 ", and `changeset n=` never reached the trace"))
+                 "holds %d" % (grown, held))
         if os.environ.get(PREMISE_REQUIRED_VAR) == "1":
             pytest.fail(unmet, pytrace=False)
         pytest.skip(unmet)

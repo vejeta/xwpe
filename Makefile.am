@@ -68,6 +68,7 @@ tools_keymap_texi_CPPFLAGS = $(AM_CPPFLAGS) -DWPE_MENU_TABLE_ONLY
 we_SOURCES = \
   we_main.c \
   we_block.c \
+  we_lines.c \
   we_clip.c \
   we_unix.c \
   we_child.c \
@@ -159,7 +160,7 @@ VTERM_SOURCES   = we_vterm.c
 WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlkeys.c
 AI_SOURCES      = we_ai.c we_ai_http.c we_ai_ui.c we_ai_budget.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_gitscan.c we_gitwatch.c we_journal.c we_gitfacts.c we_runmark.c we_runhash.c
 AI_HOST_SOURCES = we_ai_host.c
-AI_TESTS        = test_ai_http test_ai_diff test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_loop test_ai_live test_ai_shell_quote test_journal
+AI_TESTS        = test_ai_http test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_loop test_ai_live test_ai_shell_quote test_journal
 AI_TLS_CHECK    = test_ai_tls_live
 
 if HAVE_X11
@@ -362,6 +363,7 @@ noinst_HEADERS = \
   we_lsp_pos.h \
   we_ai.h \
   we_ai_ckrec.h \
+  we_ai_opgen.h \
   we_ai_ownnames.h \
   we_ai_step.h \
   we_ai_budget.h \
@@ -755,13 +757,13 @@ edit_driver_CFLAGS = $(TEST_CFLAGS)
 # same paint is kept once, the queue is bounded and says what it refused,
 # paints run in the order asked, one that opens a box leaves the rest for
 # later, a box inside a box keeps the screen, and nothing runs on leave.
-test_paint_SOURCES = tests/test_paint.c we_paint.c we_fdloop.c we_grid.c
+test_paint_SOURCES = tests/test_paint.c we_paint.c we_fdloop.c we_grid.c we_testseam.c we_fmt.c
 test_paint_CFLAGS = $(TEST_CFLAGS)
 
 # The loops that own the screen without a box: a noted size is taken and told
 # to the loop, a wait after a command reads again after a resize, a loop that
 # reads around the owner is traced, and a box inside a loop is not flagged.
-test_paint_loop_SOURCES = tests/test_paint_loop.c we_paint.c we_fdloop.c we_grid.c
+test_paint_loop_SOURCES = tests/test_paint_loop.c we_paint.c we_fdloop.c we_grid.c we_testseam.c we_fmt.c
 test_paint_loop_CFLAGS = $(TEST_CFLAGS)
 
 # The box layout owner: we_layout.c with the screen's owner and the fd loop
@@ -769,7 +771,7 @@ test_paint_loop_CFLAGS = $(TEST_CFLAGS)
 # a box at the displays' sizes, the stack the walk lays out outermost first,
 # and the stamp that keeps a background saved at another size from being put
 # back.
-test_layout_SOURCES = tests/test_layout.c we_layout.c we_paint.c we_fdloop.c we_grid.c
+test_layout_SOURCES = tests/test_layout.c we_layout.c we_paint.c we_fdloop.c we_grid.c we_testseam.c we_fmt.c
 test_layout_CFLAGS = $(TEST_CFLAGS)
 
 # The expanding array: a size that does not fit is refused, not wrapped, and
@@ -895,7 +897,7 @@ test_keymap_CFLAGS = $(TEST_CFLAGS)
 # and Ctrl-G letters and the two single-key questions the same, every bar
 # entry has the label, column, highlight and click code it had, and the rules
 # of the table hold (no key bound twice, one bar key per action and style).
-test_bindings_SOURCES = tests/test_bindings.c we_bindings.c we_bars.c
+test_bindings_SOURCES = tests/test_bindings.c we_bindings.c we_bars.c we_grid.c
 test_bindings_CFLAGS = $(AM_CFLAGS)
 
 # The menu table (we_menus.c) and the key table, no editor: the rows, the
@@ -1792,6 +1794,16 @@ TESTS += tests/check-host-assumptions.sh
 # tests/test_watchdog.h.
 TESTS += tests/check-test-waits.sh
 
+# A row leaves nothing in TMPDIR: tests/check-test-tmp.sh fails on a pytest row
+# that makes a folder with tempfile.mkdtemp or mkstemp and removes nothing in
+# the same function (use tmp_path, or a with of TemporaryDirectory).
+TESTS += tests/check-test-tmp.sh
+
+# One owner reads what a save key wrote: WpeSession.saved_text and save() wait
+# until the editor has rewritten the file.  tests/check-saved-text.sh fails on
+# a row that reads the file (text() / disk()) after a bare save key.
+TESTS += tests/check-saved-text.sh
+
 # The host tools the rows need and where the Linux job gets each:
 # tests/ci-tools.txt is the one record.  tests/check-ci-tools.sh fails when a
 # tool a manifest row declares has no line there, when an installed tool's
@@ -1834,6 +1846,15 @@ TESTS += tests/check-platform.sh
 # planted FAIL line, a smoke that dies, a host that is not a Mac) and reads
 # the verdict files.
 TESTS += tests/check-macos-layer.sh
+
+# The libx11-compat hooks are weak references that configure tells a Mach-O
+# linker to leave unresolved: tests/check-shim-hooks.sh fails on a hook a
+# source declares and configure's xwpe_shim_hooks does not name.
+TESTS += tests/check-shim-hooks.sh
+
+# A graphical build loads one copy of each library: tests/check-one-x-stack.sh
+# fails when libX11, Cairo or a library they share resolves to two files.
+TESTS += tests/check-one-x-stack.sh
 AM_TESTS_ENVIRONMENT = NM='$(NM)'; export NM; \
   CC='$(CC)'; export CC; NCURSESW_CFLAGS='$(NCURSESW_CFLAGS)'; export NCURSESW_CFLAGS; \
   KEYMAP_TEXI='$(top_builddir)/tools/keymap-texi$(EXEEXT)'; export KEYMAP_TEXI; \
@@ -1918,6 +1939,8 @@ test_ai_http_CFLAGS = $(TEST_CFLAGS) $(AITLS_CFLAGS)
 test_ai_http_LDADD = $(AITLS_LIBS)
 test_ai_diff_SOURCES = tests/test_ai_diff.c we_ai_diff.c
 test_ai_diff_CFLAGS = $(TEST_CFLAGS)
+test_ai_opgen_SOURCES = tests/test_ai_opgen.c we_ai_opgen.h
+test_ai_opgen_CFLAGS = $(TEST_CFLAGS)
 test_ai_box_SOURCES = tests/test_ai_box.c we_ai_box.c we_ai_box.h we_utf8.h
 test_ai_box_CFLAGS = $(TEST_CFLAGS)
 # How a tool step ended (we_ai_step.h): asks for -O2, because the shape it
@@ -2078,6 +2101,8 @@ EXTRA_DIST = \
   tests/test_lineend.c \
   tests/check-platform.sh \
   tests/check-macos-layer.sh \
+  tests/check-shim-hooks.sh \
+  tests/check-one-x-stack.sh \
   tests/macos_gui_smoke.py \
   tests/objsyms.sh \
   tests/compiler.sh \
@@ -2098,6 +2123,7 @@ EXTRA_DIST = \
   tests/check-checkpoint-record.sh \
   tests/checkpoint-record.allow \
   tests/test_ai_ckrec.c \
+  tests/test_ai_opgen.c \
   tests/test_ai_ownnames.c \
   tests/dot_name_cases.h \
   tests/test_ai_box.c \
@@ -2210,6 +2236,7 @@ EXTRA_DIST = \
   tests/test_testseam.c \
   tests/test_test_seams.py \
   tests/x11/test_test_seams.py \
+  tests/test_refused_terminal.py \
   tests/wayland/test_test_seams.py \
   tests/test_key_burst.py \
   tests/x11/test_key_burst.py \
@@ -2275,6 +2302,10 @@ EXTRA_DIST = \
   tests/host-assumptions.allow \
   tests/check-test-waits.sh \
   tests/check_test_waits.py \
+  tests/check-test-tmp.sh \
+  tests/check_test_tmp.py \
+  tests/check-saved-text.sh \
+  tests/check_saved_text.py \
   tests/check-ci-tools.sh \
   tests/check_ci_tools.py \
   tests/ci-tools.txt \
@@ -2366,9 +2397,14 @@ EXTRA_DIST = \
   tests/test_compile.py \
   tests/test_make_output.py \
   tests/hold_rows.py \
+  tests/test_hold_drag_ends.py \
   tests/test_hold_end.py \
+  tests/test_hold_end_key.py \
   tests/test_hold_callbacks.py \
   tests/test_hold_reentry.py \
+  tests/test_hold_follow.py \
+  tests/test_hold_geometry.py \
+  tests/test_hold_repeat.py \
   tests/test_build_cwd.py \
   tests/test_dialog_resize.py \
   tests/test_esc_key.py \
@@ -2383,6 +2419,8 @@ EXTRA_DIST = \
   tests/test_block_asan.py \
   tests/test_clipboard_osc52.py \
   tests/wpe_driver.py \
+  tests/typed_keymap.py \
+  tests/test_typed_keymap_check.py \
   tests/host_tools.py \
   tests/procinfo.py \
   tests/procinfo-record.sh \
@@ -2624,6 +2662,7 @@ EXTRA_DIST = \
   tests/test_ai_changeset_own_places.py \
   tests/test_ai_changeset_gitfacts.py \
   tests/test_ai_changeset_long_workspace.py \
+  tests/test_ai_changeset_overlay_page.py \
   tests/test_ai_changeset_marks.py \
   tests/test_ai_changeset.py \
   tests/test_ai_changeset_scope.py \
@@ -2786,6 +2825,7 @@ EXTRA_DIST = \
   tests/test_backspace.py \
   tests/test_basetemp_parent.py \
   tests/test_bottom_bar_after_dialog.py \
+  tests/test_bottom_bar_fit.py \
   tests/test_box_layout_loops.py \
   tests/test_box_layout.py \
   tests/test_brkmatch_bounds.py \
@@ -2857,10 +2897,12 @@ EXTRA_DIST = \
   tests/test_input_eof.py \
   tests/test_keymap_measured.py \
   tests/test_legacy_debuggers.py \
+  tests/test_line_commands.py \
   tests/test_line_endings.py \
   tests/test_lsp_menu.py \
   tests/test_lsp_on_the_loop.py \
   tests/test_lsp_positions.py \
+  tests/test_lsp_turn_gap.py \
   tests/test_macos_platform.py \
   tests/test_menu_console_mouse.py \
   tests/test_menu_nav.py \
@@ -2970,10 +3012,16 @@ EXTRA_DIST = \
   tests/wayland/test_gdb_long_record.py \
   tests/wayland/test_legacy_debuggers.py \
   tests/wayland/test_hold_end.py \
+  tests/wayland/test_hold_end_key.py \
   tests/wayland/test_hold_reentry.py \
+  tests/wayland/test_hold_follow.py \
+  tests/wayland/test_hold_geometry.py \
+  tests/wayland/test_hold_repeat.py \
+  tests/wayland/test_line_commands.py \
   tests/wayland/test_line_endings.py \
   tests/wayland/test_list_entry.py \
   tests/wayland/test_lsp_positions.py \
+  tests/wayland/test_lsp_turn_gap.py \
   tests/wayland/test_menu_debug.py \
   tests/wayland/test_modern_keys.py \
   tests/wayland/test_palette.py \
@@ -3002,8 +3050,10 @@ EXTRA_DIST = \
   tests/wayland/test_startplan_debug.py \
   tests/wayland/test_startplan.py \
   tests/wayland/test_startplan_run.py \
+  tests/wayland/test_typed_keymap.py \
   tests/wayland/test_ui_trace.py \
   tests/wayland/test_user_screen.py \
+  tests/wayland/test_utf8_typing.py \
   tests/wayland/test_waitline_both.py \
   tests/wayland/test_window_kind.py \
   tests/wayland/test_window_life_composer.py \
@@ -3058,11 +3108,17 @@ EXTRA_DIST = \
   tests/x11/test_gdb_long_record.py \
   tests/x11/test_hold_end.py \
   tests/x11/test_hold_end_display.py \
+  tests/x11/test_hold_end_key.py \
   tests/x11/test_hold_reentry.py \
+  tests/x11/test_hold_follow.py \
+  tests/x11/test_hold_geometry.py \
+  tests/x11/test_hold_repeat.py \
   tests/x11/test_legacy_debuggers.py \
+  tests/x11/test_line_commands.py \
   tests/x11/test_line_endings.py \
   tests/x11/test_list_entry.py \
   tests/x11/test_lsp_positions.py \
+  tests/x11/test_lsp_turn_gap.py \
   tests/x11/test_menu_nav.py \
   tests/x11/test_modern_keys.py \
   tests/x11/test_palette.py \
@@ -3096,6 +3152,7 @@ EXTRA_DIST = \
   tests/x11/test_startplan_debug.py \
   tests/x11/test_startplan.py \
   tests/x11/test_startplan_run.py \
+  tests/x11/test_typed_keymap.py \
   tests/x11/test_utf8_typing.py \
   tests/x11/test_waitline_both.py \
   tests/x11/test_window_kind.py \

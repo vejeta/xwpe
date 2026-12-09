@@ -169,17 +169,30 @@ build that ended and a reply that came waited for the release, and the editor
 used a whole core.  The wait now sleeps in the editor's own loop, so those are
 served at once, the editor uses no CPU, and what draws (a debugger's stop, an
 assistant's reply) is shown once the button is up.  A key typed meanwhile is
-read after the hold, once; on a terminal any key, Esc included, ends the hold
-(it used to leave the editor spinning for good).  Under X11 another program's
+read after the hold, once; any key, Esc included, ends the hold (on a
+terminal it used to leave the editor spinning for good) and is not a
+release: the menu entry or the dialog button under the pointer is not
+chosen, Esc closes the menu it was typed in, and the release that follows is
+not a click.  A click on the title of the dropdown that is open closes it,
+while a drag from that title to a row runs the row.  Under X11 another program's
 request for the selection is answered during the hold, and the window
 manager's close request is acted on after the release.  A click on the menu
 bar row in the file manager and the lists acts when the button is let go like
-every other click.  With a dropdown open, a click on another title of the
-menu bar switches menus on the release for now; this is interim, and the
-next change to the menus brings the switch back to the press, following the
-pointer as the Turbo Vision menus of the original do.  Under X a press is reported
+every other click.  A menu follows the button as the Turbo Vision menus
+of the original do: the press on a title opens its dropdown, dragging
+across the titles opens each one under the pointer, letting go on a row
+runs it, letting go on another title opens that title's dropdown and
+letting go anywhere else closes the menu; a click on another
+title under an open dropdown switches menus at the press.  The arrow
+buttons of a window's scrollbars move one step on a click and, held for a
+short moment, repeat at a steady pace, the pointer resting or moving, and
+stop at the release or a new size.
+Under X a press is reported
 once when it happens, where xwpe used to answer the same press at every turn
-while the button was down.  The reason is that a button held down is no
+while the button was down.  Dragging a window by its title or a corner, a
+dialog by its title, the thumb of a list's scrollbar, a text selection and a
+file name in a list sleep the same way, and a key typed or a new size of
+the screen ends the drag where it stands.  The reason is that a button held down is no
 reason to ignore the rest of the world.
 
 @item Ctrl-\ in a terminal and under X
@@ -246,6 +259,27 @@ column, as Borland's Top of file does; the original did nothing there.  No
 other Borland key changed.  The NUL byte a terminal sends for
 @kbd{Ctrl-Space} is now that key, so in the Modern style it asks for
 completion; the original left it out and no style typed it.
+
+@item Line, window and indent keys in the Modern style
+@cindex Alt-Up, Alt-Down
+@cindex Ctrl-PgUp, Ctrl-PgDn
+@cindex Ctrl-/
+@cindex Shift-Tab
+In the original @kbd{Alt-Up} and @kbd{Alt-Down} page, @kbd{Ctrl-Page Up} and
+@kbd{Ctrl-Page Down} go to the start and the end of the text, and
+@kbd{Shift-Tab} did nothing in a text window.  The Modern style moves the
+line with @kbd{Alt-Up} and @kbd{Alt-Down} (the Ctrl-Shift-Alt forms copy it),
+brings the previous and the next window to the front with @kbd{Ctrl-Page Up}
+and @kbd{Ctrl-Page Down}, which walk one ring of windows in opposite directions
+(the start and the end of the text are @kbd{Ctrl-Home} and @kbd{Ctrl-End}
+there), and takes a step of indent off with @kbd{Shift-Tab}.  In a window whose
+text cannot change, such as Messages, a Help page or a read-only file,
+@kbd{Alt-Up} and @kbd{Alt-Down} still page, because there is no line to move.
+@kbd{Ctrl-/} (the byte 0x1f every terminal sends) and @kbd{Ctrl-K Ctrl-C} and
+@kbd{Ctrl-K Ctrl-U} comment and uncomment lines (@pxref{LineCommands}).  The
+Borland style keeps every one of these keys as it was, and @kbd{Shift-Alt-Up}
+and @kbd{Shift-Alt-Down} are @kbd{Shift-Page Up} and @kbd{Shift-Page Down} in
+both styles, as before.
 
 @item Menus in the Modern key set
 @cindex menus, key styles

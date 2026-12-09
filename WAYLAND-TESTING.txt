@@ -231,6 +231,14 @@ things the emulated pipeline does not cover:
       counting of a refusal is asserted at the C level by tests/test_wlkeys.c,
       and a burst that is kept whole by tests/x11/test_key_burst.py and its
       Wayland twin.
+  - A language server's answer kept for the key loop's turn while the window
+    is resized (tests/x11/test_lsp_turn_gap.py, the resize row): under the
+    X11 suite's window manager the window keeps its size, so the row only
+    proves the answer is shown once with no stray modal; the new size is a
+    manual line. By hand on X11: Alt-Q H on a held hover, release it, drag
+    the window edge while the Alt-Q prefix is up, close the prefix: the
+    tooltip opens once, beside the cursor's new place. The Wayland twin
+    changes the size for real and waits for the smaller frame.
   - The run folder's handler end at the two display-lost exits of we_unix.c
     (e_display_lost with no wait possible, e_display_lost_exit) has no row
     that reaches it; only the C9 clause of tests/check-session-end.sh checks

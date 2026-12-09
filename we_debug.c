@@ -10898,12 +10898,15 @@ static void e_d_bsp_waiting_show_kept(void *data)
 /** e_d_bsp_waiting_clear - The wait is over: the key hints come back. */
 static void e_d_bsp_waiting_clear(void)
 {
- FENSTER *f = e_d_bsp_window();
+ FENSTER *f;
 
  e_d_wait_line_forget(&e_d_bsp.kept);
+ /* Asked for the window only with a line on screen: the session's end
+    also runs when the terminal was refused, before any window exists. */
  if (!e_d_bsp.waiting_painted)
   return;
  e_d_bsp.waiting_painted = 0;
+ f = e_d_bsp_window();
  if (!f || !f->fb || wpe_fd_waiting_for())
   return;
  e_pr_uul(f->fb);
@@ -30857,20 +30860,22 @@ static int e_lsp_sem_color_at(SCHIRM *s, int y, int x, int base)
    an overlay fetched for an older copy has its positions on other text. */
 static unsigned long g_lsp_doc_gen = 0;
 
-static void e_lsp_deliver_held(void *data);   /* (below) */
+static void e_lsp_overlays_held(void *data);  /* (below) */
+static void e_lsp_answers_ask_turn(void);      /* (below) */
+
+/** What the screen's owner names when it cannot keep the overlays' paint. */
+#define E_LSP_OVERLAY_WHAT "a language server's overlay"
 
 /**
- * e_lsp_deliver_later - An answer or an overlay came while a box owns the
- * screen: the screen's owner shows it once the box has closed.
+ * e_lsp_overlays_later - An overlay came while a box owns the screen: the
+ * screen's owner paints it once the box has closed.
  *
- * While the editor is idle nothing is asked: the reader that took the
- * answer shows it itself once its read has returned, never from inside it.
+ * Only draws; an answer that wants a box is not kept here but asked for the
+ * key loop's turn (e_lsp_answers_ask_turn).
  */
-static void e_lsp_deliver_later(void)
+static void e_lsp_overlays_later(void)
 {
- if (wpe_paint_idle())
-  return;
- wpe_paint_request(e_lsp_deliver_held, NULL, "a language server's answer");
+ wpe_paint_request(e_lsp_overlays_held, NULL, E_LSP_OVERLAY_WHAT);
 }
 
 /* What an overlay fetch was sent for: the file and the server's copy of it. */
@@ -31264,7 +31269,7 @@ static void e_lsp_overlay_deliver(void)
   return;
  if (!wpe_paint_idle())
  {
-  e_lsp_deliver_later();
+  e_lsp_overlays_later();
   return;
  }
  changed = e_lsp_inlay_take();
@@ -32105,7 +32110,7 @@ static void e_lsp_on_fd_readable(int fd, void *data)
   g_sem_stale = 1;
  e_lsp_overlay_deliver();                 /* an overlay answer read just now */
  e_lsp_settle_overlays();
- e_lsp_ask_deliver();                     /* an Alt-Q answer read just now */
+ e_lsp_answers_ask_turn();                /* an Alt-Q answer read just now */
  if (e_lsp_screen_busy())
   wpe_paint_request(e_lsp_catch_up, NULL, E_LSP_NEWS_WHAT);
 }
@@ -32286,7 +32291,8 @@ typedef struct
  int   y, x;                     /* the cursor when asked                  */
  char  what[E_LSP_WHAT_MAX];     /* a jump: "definition", ...              */
  int   has_sel;                  /* a format: of the marked block          */
- int   flag;                     /* calls: outgoing; types: subtypes       */
+ int   flag;                     /* a jump: E_LSP_LOCATE_*; calls: outgoing;
+                                    types: subtypes; an action: has edit   */
  int   wlen;                     /* highlight: the identifier's length     */
  int   ready;                    /* the continuation has been told         */
  E_D_REQ_END how;                /* how the request ended                  */
@@ -32435,7 +32441,7 @@ static void e_lsp_rq_on_timer(void *data)
  if (!g_lsp)
   return;
  e_lsp_request_timer(g_lsp, which);
- e_lsp_ask_deliver();
+ e_lsp_answers_ask_turn();
 }
 
 /** e_lsp_rq_disarm - Stop timer @which, if it runs. */
@@ -32596,6 +32602,54 @@ static int e_lsp_ask_busy(void)
 }
 
 /**
+ * e_lsp_ask_jump_method - The request a jump slot sent.
+ * @a: a jump slot (its flag holds the E_LSP_LOCATE_* asked).
+ * Return: the method's name.
+ */
+static const char *e_lsp_ask_jump_method(const e_lsp_ask_t *a)
+{
+ if (a->flag == E_LSP_LOCATE_IMPLEMENTATION)
+  return("textDocument/implementation");
+ if (a->flag == E_LSP_LOCATE_TYPE_DEFINITION)
+  return("textDocument/typeDefinition");
+ return("textDocument/definition");
+}
+
+/**
+ * e_lsp_ask_method - The request a slot sent, by name, for the lines that
+ * tell the user what the editor waited for or gave up.
+ * @a: a slot in use.
+ * Return: the method's name; the first of the requests of a many-step
+ * action.
+ */
+static const char *e_lsp_ask_method(const e_lsp_ask_t *a)
+{
+ switch (a->kind)
+ {
+ case E_LSP_ASK_HOVER:      return("textDocument/hover");
+ case E_LSP_ASK_JUMP:       return(e_lsp_ask_jump_method(a));
+ case E_LSP_ASK_COMPLETE:   return("textDocument/completion");
+ case E_LSP_ASK_SIGNATURE:  return("textDocument/signatureHelp");
+ case E_LSP_ASK_REFERENCES: return("textDocument/references");
+ case E_LSP_ASK_CALLS:      return("textDocument/prepareCallHierarchy");
+ case E_LSP_ASK_TYPES:      return("textDocument/prepareTypeHierarchy");
+ case E_LSP_ASK_SELECTION:  return("textDocument/selectionRange");
+ case E_LSP_ASK_HIGHLIGHT:  return("textDocument/documentHighlight");
+ case E_LSP_ASK_LENSES:     return("textDocument/codeLens");
+ case E_LSP_ASK_OUTLINE:    return("textDocument/documentSymbol");
+ case E_LSP_ASK_SYMBOLS:    return("workspace/symbol");
+ case E_LSP_ASK_ACTIONS:    return("textDocument/codeAction");
+ case E_LSP_ASK_ACTION_RUN: return("workspace/executeCommand");
+ case E_LSP_ASK_RENAME:     return("textDocument/rename");
+ case E_LSP_ASK_FORMAT:
+  if (a->has_sel)
+   return("textDocument/rangeFormatting");
+  return("textDocument/formatting");
+ }
+ return(NULL);
+}
+
+/**
  * e_lsp_ask_say_busy - The line that refuses an action: which request is
  * still out and how to give it up.
  * @f: the window.
@@ -32701,14 +32755,14 @@ static int e_lsp_ask_sent(FENSTER *f, e_lsp_ask_t *a, int rc)
 
 /**
  * e_lsp_ask_told - The engine has told the request's end: keep it until
- * the editor can show it (never painted from inside the engine's read).
+ * the key loop's turn (never shown from inside the engine's read).
  * @a: the slot; @how: how it ended.
  */
 static void e_lsp_ask_told(e_lsp_ask_t *a, E_D_REQ_END how)
 {
  a->how = how;
  a->ready = 1;
- e_lsp_deliver_later();
+ e_lsp_answers_ask_turn();
 }
 
 /** e_lsp_text_told - A hover's or a signature's answer: its text, or NULL. */
@@ -33074,6 +33128,20 @@ static e_lsp_ask_t *e_lsp_ask_next_ready(void)
  return(next);
 }
 
+/**
+ * e_lsp_ask_kept_method - The request of the answer that waits to be
+ * shown: what an Esc gives up when no request is out any more.
+ * Return: the method's name, NULL when no answer is kept.
+ */
+static const char *e_lsp_ask_kept_method(void)
+{
+ const e_lsp_ask_t *a = e_lsp_ask_next_ready();
+
+ if (!a)
+  return(NULL);
+ return(e_lsp_ask_method(a));
+}
+
 /* An answer is being shown: one shown from inside another's picker waits. */
 static int e_lsp_ask_delivering = 0;
 
@@ -33105,7 +33173,7 @@ static void e_lsp_ask_deliver(void)
  }
  e_lsp_ask_delivering = 0;
  if (e_lsp_ask_next_ready())
-  e_lsp_deliver_later();
+  e_lsp_answers_ask_turn();
  /* Shown from the loop, with no key after it to flush the screen: a
     highlight, a grown mark or a jump would otherwise stay unseen. */
  if (shown)
@@ -33113,26 +33181,61 @@ static void e_lsp_ask_deliver(void)
 }
 
 /**
- * e_lsp_deliver_held - The screen is the editor's again: an answer that
- * came behind a box is shown, and an overlay fetched meanwhile is painted.
+ * e_lsp_overlays_held - The screen is the editor's again: an overlay fetched
+ * meanwhile is painted.
  * @data: unused.
  */
-static void e_lsp_deliver_held(void *data)
+static void e_lsp_overlays_held(void *data)
+{
+ (void)data;
+ e_lsp_overlay_deliver();
+}
+
+/** What the screen's owner names the turn work that shows an answer. */
+#define E_LSP_ANSWER_WHAT "a language server's answer"
+
+/**
+ * e_lsp_answers_turn - The key loop's turn: show the answers that are ready.
+ * @data: unused.
+ *
+ * What the user gets: the tooltip, list or menu an answer opens appears
+ * between two keys, with no callback running and the server read again
+ * meanwhile, never from inside the read that took the answer.
+ */
+static void e_lsp_answers_turn(void *data)
 {
  (void)data;
  e_lsp_ask_deliver();
- e_lsp_overlay_deliver();
+}
+
+/**
+ * e_lsp_answers_ask_turn - An answer waits to be shown: ask for the key
+ * loop's turn.
+ *
+ * Asks only while an answer is ready, so a server that only publishes
+ * diagnostics never sends the key loop round.  Safe to call from a callback:
+ * the work is kept and runs at the turn, never here.
+ */
+static void e_lsp_answers_ask_turn(void)
+{
+ if (e_lsp_ask_next_ready())
+  wpe_paint_at_turn(e_lsp_answers_turn, NULL, E_LSP_ANSWER_WHAT);
 }
 
 /**
  * e_lsp_answer_busy - Does Esc have something of the language server's to
- * give up: an answer out, or a start the user waits for?
+ * give up: an answer out, an answer read and not yet shown, or a start the
+ * user waits for?
+ *
+ * An Esc typed in the gap between an answer's read and its turn gives the
+ * answer up, as it gives up one still out, instead of being spent on the
+ * tooltip that answer would have opened.
  */
 int e_lsp_answer_busy(void)
 {
  if (!g_lsp)
   return(0);
- if (e_lsp_ask_busy())
+ if (e_lsp_ask_busy() || e_lsp_ask_next_ready())
   return(1);
  return(e_lsp_rq.start_asked && !e_lsp_started(g_lsp));
 }
@@ -33165,12 +33268,14 @@ void e_lsp_answer_cancel(void)
 
  if (!g_lsp)
   return;
- if (!e_lsp_ask_busy())
+ if (!e_lsp_ask_busy() && !e_lsp_ask_next_ready())
  {
   e_lsp_start_cancel();
   return;
  }
  method = e_lsp_request_waited(g_lsp, NULL);
+ if (!method)
+  method = e_lsp_ask_kept_method();
  snprintf(line, sizeof line, E_LSP_CANCELLED_FMT, e_lsp_rq.name,
           method ? method : "?");
  e_lsp_requests_give_up(g_lsp, E_D_REQ_CANCELLED);
@@ -33569,6 +33674,7 @@ static int e_lsp_ui_jump(FENSTER *f, int which, const char *what)
  if (!a)
   return(-1);
  snprintf(a->what, sizeof a->what, "%s", what);
+ a->flag = which;
  return(e_lsp_ask_sent(f, a, e_lsp_locate_async(g_lsp, which, g_lsp_file,
                                                 b->b.y, e_lsp_symbol_units(f),
                                                 e_lsp_jump_told, a)));
@@ -35097,9 +35203,11 @@ void e_lsp_on_edit(FENSTER *f, int c)
  e_lsp_overlay_deliver();           /* an overlay answer this poll read */
  e_lsp_inlay_refresh_pending(f);    /* re-query inlays if the server flagged them */
  e_lsp_sem_refresh_pending(f);      /* re-query semantic tokens if flagged */
- /* An Alt-Q answer this poll read is shown at the key loop's top, once this
+ /* An Alt-Q answer this poll read is shown at the key loop's turn, once this
     key has been handled, so its positions are checked against the text the
-    key made. */
+    key made.  Asked again after every key: an answer a full queue refused
+    is not lost. */
+ e_lsp_answers_ask_turn();
 }
 
 /* A whole-buffer edit (undo / redo) landed from outside the per-keystroke path.
@@ -35175,26 +35283,6 @@ const char *e_lsp_server_label(FENSTER *f)
 }
 
 
-/* e_lsp_pack_bar - Re-lay-out a 7-button LSP bar after its label changed, so the
-   buttons stay tight and the last one never runs off the screen edge.  A uniform
-   2-column gap reproduces the original hand-tuned spacing for short server names
-   ("Metals", "clangd", "gopls"); it drops to 1 column only when a long name
-   ("rust-analyzer") would otherwise push the row past MAXSCOL.  The gap is chosen
-   per bar variant, since the CUA ("_u") bar has wider base buttons than the
-   default ("_o") one.  e_pack_button_bar updates both draw and click positions. */
-static void e_lsp_pack_bar(WOPT *bar)
-{
- int i, sum = 0, n = e_editor_bar_size(bar);
- for (i = 0; i < n; i++)
-  sum += (int)strlen(bar[i].t);
- /* The buttons are drawn one column in, and the last one must END at or before
-    MAXSCOL-2 to render whole (e_pr_uul stops at MAXSCOL-1, exclusive).  The last
-    button's end column at gap g (x0=0) is sum + (n-1)*g, so use the wider
-    2-column gap only when it still clears that limit; otherwise tighten to 1.
-    The bars of the programming modes have one entry more (F9). */
- e_pack_button_bar(bar, n, 0, (sum + (n - 1) * 2 <= MAXSCOL - 2) ? 2 : 1);
-}
-
 /* e_lsp_bar_label - Keep the LSP bottom-bar hint naming the *active* server.
    The bar entry is a static "Alt-Q ? Metals"; this rewrites its text to
    "Alt-Q ? <server>" for the file being drawn ("Metals" for Scala, "clangd"
@@ -35204,20 +35292,11 @@ static void e_lsp_pack_bar(WOPT *bar)
    entry's hot-key width stays correct. */
 void e_lsp_bar_label(FENSTER *f)
 {
- static char lbl[40];
  const char *srv = e_lsp_server_label(f);
 
  if (!srv)
   return;
- snprintf(lbl, sizeof(lbl), "Alt-Q ? %s", srv);
- eblst_lsp_bar[5].t = lbl;        /* index 5 is the LSP menu hint in both styles */
- e_lsp_pack_bar(eblst_lsp_bar);   /* re-fit the row to the (maybe longer) label */
-#ifdef WPE_AI
- /* The combined LSP+AI bar names the server too, so a .c with AI on still reads
-    "Alt-Q ? clangd" -- the LSP hint is at index 4 there (the AI hint follows). */
- eblst_lspai_bar[4].t = lbl;
- e_lsp_pack_bar(eblst_lspai_bar);
-#endif
+ e_bars_name_server(srv);   /* both bars that carry the name, laid out to fit */
 }
 
 /* The "3" of the 3+1 start UX: when a language-server file is OPENED, boot the

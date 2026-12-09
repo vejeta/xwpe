@@ -26,6 +26,9 @@ import stat
 import sys
 import time
 
+import pytest
+
+import gui_owner
 import procinfo
 from wpe_driver import WpeSession, WAIT_SCALE, wait_until
 
@@ -305,6 +308,37 @@ def _stub_pid(tmp_path):
         return int(_read(str(tmp_path / STUB_PID)).strip() or 0)
     except ValueError:
         return 0
+
+
+# What the screen owner traces when a box opens under code the editor runs on
+# its own (a callback, or a paint replay that is not the owner's own).
+MODAL_STRAYS = ("modal under a callback", "modal under a paint replay")
+UI_TRACE_NAME = "ui.trace"
+
+
+def assert_no_modal_strays(trace):
+    """The row's UI trace has neither stray line: no tooltip, list, menu or
+    dialog opened from inside a callback or a replay."""
+    try:
+        with open(str(trace)) as fh:
+            log = fh.read()
+    except OSError:
+        return
+    for line in MODAL_STRAYS:
+        assert line not in log, \
+            "a box opened under a callback or a replay (%r):\n%s" % (line, log)
+
+
+@pytest.fixture(autouse=True)
+def lsp_modal_stray_guard(request, tmp_path):
+    """Every row of the language client's files gives its editors a UI trace
+    (tmp_path/ui.trace) and, when the row ends, fails when the editor opened a
+    box under a callback or a replay.  A row that names its own trace of the
+    same name is judged by it too."""
+    trace = tmp_path / UI_TRACE_NAME
+    gui_owner.current().row_env(request)["XWPE_UI_TRACE"] = str(trace)
+    yield
+    assert_no_modal_strays(trace)
 
 
 def _server_env(tmp_path, hold, apply_edit=False, chatty=False, completed=COMPLETED):

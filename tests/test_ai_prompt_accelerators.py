@@ -42,8 +42,9 @@ def test_altm_opens_multiline_composer(tmp_path):
            "XWPE_AI_MOCK_REPLY": "ok"}
     # A SHORT workdir: the composer window title is the scratch path + our hint,
     # and a long pytest tmp path would push "Esc = done" off the frame width.
-    with WpeSession(tempfile.mkdtemp(), "int main(void){return 0;}\n",
-                    env_extra=env, filename="a.c") as s:
+    with tempfile.TemporaryDirectory() as work, \
+            WpeSession(work, "int main(void){return 0;}\n",
+                       env_extra=env, filename="a.c") as s:
         _open_agent_prompt(s)
         s.key("hello", delay=0.5)
         s.key(ALT_M, delay=1.2)          # Alt-M -> Multi-line composer (editor opens)

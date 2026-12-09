@@ -321,7 +321,6 @@ static void e_selection_break(FENSTER *f);
 static void e_selection_delete(FENSTER *f);
 static int e_selection_tab(FENSTER *f);
 static int e_key_is_delete_char_letter(int c, int edopt);
-static void e_delete_to_eol_command(FENSTER *f);
 extern int e_lsp_ui_direct(FENSTER *f, int action);   /* a language-server action on its own key (we_debug.c) */
 static int e_auto_indent_pending_row(BUFFER *b);
 static void e_auto_indent_take_off(BUFFER *b, SCHIRM *s);
@@ -1437,26 +1436,28 @@ void e_key_fold_hold(int on)
  * read the same code and no reader folds for itself.  The fold itself is
  * the key table's (wpe_binding_fold).
  */
-static int e_fold_key_for(int c, int context)
+static int e_fold_key_for(int c, int context, int text_fixed)
 {
  int style = WpeEditor ? wpe_binding_style(WpeEditor->edopt) : WPE_STYLE_BORLAND;
 
  if (e_key_fold_held)
   return(c);
- return(wpe_binding_fold(c, style, context));
+ return(wpe_binding_fold_in(c, style, context, text_fixed));
 }
 
-/** e_fold_key - The key an editor window reads: what its style binds stays. */
-static int e_fold_key(int c)
+/** e_fold_key - The key an editor window reads: what its style binds stays,
+    except the line commands in a window whose text cannot change, where a
+    key reads as it did before it was bound (Alt-Up pages Messages). */
+static int e_fold_key(int c, FENSTER *f)
 {
- return(e_fold_key_for(c, WPE_CTX_EDIT));
+ return(e_fold_key_for(c, WPE_CTX_EDIT, wpe_window_read_only(f)));
 }
 
 /** e_fold_box_key - The key a box reads: a distinct key is always the key it
     stands for, so Ctrl-H is Backspace in a dialog whatever the style binds. */
 static int e_fold_box_key(int c)
 {
- return(e_fold_key_for(c, WPE_CTX_BOX));
+ return(e_fold_key_for(c, WPE_CTX_BOX, 0));
 }
 
 /**
@@ -1574,7 +1575,7 @@ static int e_key_wait(void)
     both desk readers share. */
 static int e_paint_read_folded(int context)
 {
- return(e_fold_key_for(e_key_wait(), context));
+ return(e_fold_key_for(e_key_wait(), context, 0));
 }
 
 /** e_paint_read_key - The display's key reader, for a box's key. */
@@ -1843,7 +1844,7 @@ static int e_paint_typed_take(WpeTypedKey *out)
  if (!e_u_typed_take)
   return(WPE_TYPED_NONE);
  kind = (*e_u_typed_take)(&key);
- if (kind != WPE_TYPED_KEY)
+ if (kind != WPE_TYPED_KEY && kind != WPE_TYPED_WHEEL)
   return(kind);
  out->key = key;
  out->was_char = e_input_was_char != 0;
@@ -2155,14 +2156,16 @@ int e_eingabe(ECNT *e)
   by_click = 0;           /* noted afresh where the reader reports a click */
   e_auto_indent_key_close(e, &indent_step);   /* the last key never reached its end */
   /* What came behind a box (a reply, a build's end, a stop, an answer,
-     program output) is shown before the next key is read, and before the
+     program output) is shown before the next key is read, as is the work a
+     callback deferred to this point (a list or menu that reads keys, run
+     between two keys and never inside the callback), and before the
      entry check below asks which window the user sees.  Showing it can close
      the last window or put another one on top: a build that ended behind a
      box gives the keys back to the window the user was in, and that window
      can be the project list.  The screen's owner runs it only while a text
      window is on top and no box owns the screen, so an empty desk or a list
      in front leaves the loop where it was. */
-  wpe_paint_replay_if_idle();
+  wpe_paint_turn();
   if (e->mxedt >= 1)
    f = e->f[e->mxedt];            /* the window on top now is the one asked about */
   /* One check, asked of the window that is on top now, covers both the
@@ -2195,7 +2198,7 @@ int e_eingabe(ECNT *e)
      f = e->f[e->mxedt];
     continue;
    }
-   c = e_fold_key(c);
+   c = e_fold_key(c, e->f[e->mxedt]);
    f = e->f[e->mxedt];
    keyed = f;
    b = e_window_text(f);
@@ -2947,6 +2950,24 @@ int e_tst_fkt(int c, ECNT *e)
    e_select_word_at_cursor(e_window_text(f));
    e_schirm(f, 1);
    break;
+  case WPE_ACT_UNINDENT:
+   e_unindent(f);
+   break;
+  case WPE_ACT_COMMENT_TOGGLE:
+   e_comment_toggle(f);
+   break;
+  case WPE_ACT_MOVE_LINE_UP:
+   e_line_move_up(f);
+   break;
+  case WPE_ACT_MOVE_LINE_DOWN:
+   e_line_move_down(f);
+   break;
+  case WPE_ACT_DUPLICATE_LINE_UP:
+   e_line_duplicate_up(f);
+   break;
+  case WPE_ACT_DUPLICATE_LINE:
+   e_line_duplicate_down(f);
+   break;
   default:
    return(c);
  }
@@ -3058,6 +3079,12 @@ int e_ctrl_k(FENSTER *f)
    break;
   case WPE_ACT_CLOSE_ALL:        /* Ctrl-K Ctrl-W */
    e_clear_desk(f);
+   break;
+  case WPE_ACT_COMMENT_ADD:      /* Ctrl-K Ctrl-C */
+   e_comment_add(f);
+   break;
+  case WPE_ACT_COMMENT_REMOVE:   /* Ctrl-K Ctrl-U */
+   e_comment_remove(f);
    break;
   case WPE_ACT_LSP_HOVER:        /* Ctrl-K Ctrl-I: only where the language server is */
 #ifdef PROG
@@ -3223,19 +3250,20 @@ static void e_delete_word_left(BUFFER *b, SCHIRM *s)
  *
  * A closed window says why its text stays unchanged before the row is read.
  */
-static void e_delete_to_eol_command(FENSTER *f)
+int e_delete_to_eol_command(FENSTER *f)
 {
  BUFFER *b;
  SCHIRM *s;
 
  f = e_edit_window(f, wpe_action_name(WPE_ACT_DELETE_TO_EOL));
  if (f == NULL)
-  return;
+  return(0);
  b = e_window_text(f);
  s = e_window_screen(f);
  e_delete_to_end_of_row(b, s);
  e_schirm(f, 1);
  e_cursor(f, 1);
+ return(0);
 }
 
 /**
@@ -3243,19 +3271,78 @@ static void e_delete_to_eol_command(FENSTER *f)
  * @f: the window the prefix was pressed in.
  *
  * A closed window says why its text stays unchanged before the cursor moves.
+ * Return: 0.
  */
-static void e_delete_word_left_command(FENSTER *f)
+int e_delete_word_left_command(FENSTER *f)
 {
  BUFFER *b;
  SCHIRM *s;
 
  f = e_edit_window(f, wpe_action_name(WPE_ACT_DELETE_WORD_LEFT));
  if (f == NULL)
-  return;
+  return(0);
  b = e_window_text(f);
  s = e_window_screen(f);
  e_delete_word_left(b, s);
  e_schirm(f, 1);
+ return(0);
+}
+
+/**
+ * e_delete_word_right_command - Ctrl-Delete: delete from the cursor to the
+ * start of the next word.
+ * @f: the window the command came from.
+ * Return: 0.
+ */
+int e_delete_word_right_command(FENSTER *f)
+{
+ e_cursor_letter_deletes(f, WPE_ACT_DELETE_WORD_RIGHT);
+ return(0);
+}
+
+/**
+ * e_delete_line_command - Delete the cursor's line.
+ * @f: the window the command came from.
+ * Return: 0.
+ */
+int e_delete_line_command(FENSTER *f)
+{
+ e_cursor_letter_deletes(f, WPE_ACT_DELETE_LINE);
+ return(0);
+}
+
+/**
+ * e_cursor_window_top - Put the cursor on the first row the window shows.
+ * @f: the window the command came from.
+ *
+ * What the user gets where the style gives the key to the start of the text
+ * (the Modern style's Ctrl-Home): the command by name, in the palette.
+ * Return: 0.
+ */
+int e_cursor_window_top(FENSTER *f)
+{
+ f = e_action_text_window(f, wpe_action_name(WPE_ACT_WINDOW_TOP));
+ if (f == NULL)
+  return(0);
+ e_buffer_cursor_set(e_window_text(f), e_window_screen(f)->c.y, 0);
+ e_schirm(f, 1);
+ return(0);
+}
+
+/**
+ * e_cursor_window_bottom - Put the cursor at the end of the last row the
+ * window shows.
+ * @f: the window the command came from.
+ * Return: 0.
+ */
+int e_cursor_window_bottom(FENSTER *f)
+{
+ f = e_action_text_window(f, wpe_action_name(WPE_ACT_WINDOW_BOTTOM));
+ if (f == NULL)
+  return(0);
+ e_cursor_screen_bottom_end(f);
+ e_schirm(f, 1);
+ return(0);
 }
 
 /**
@@ -3263,17 +3350,19 @@ static void e_delete_word_left_command(FENSTER *f)
  * @f: the window the prefix was pressed in.
  *
  * The closed-window refusal comes before the mark or a screen change.
+ * Return: 0.
  */
-static void e_help_page_end_command(FENSTER *f)
+int e_help_page_end_command(FENSTER *f)
 {
  BUFFER *b;
 
  f = e_edit_window(f, wpe_action_name(WPE_ACT_HELP_MARK_END));
  if (f == NULL)
-  return;
+  return(0);
  b = e_window_text(f);
  e_help_page_end_insert(b);
  e_schirm(f, 1);
+ return(0);
 }
 
 /**
@@ -3281,19 +3370,46 @@ static void e_help_page_end_command(FENSTER *f)
  * @f: the window the prefix was pressed in.
  *
  * A closed window says why its row stays unchanged before any mark is read.
+ * Return: 0.
  */
-static void e_help_marks_delete_command(FENSTER *f)
+int e_help_marks_delete_command(FENSTER *f)
 {
  BUFFER *b;
  SCHIRM *s;
 
  f = e_edit_window(f, wpe_action_name(WPE_ACT_HELP_MARKS_DELETE));
  if (f == NULL)
-  return;
+  return(0);
  b = e_window_text(f);
  s = e_window_screen(f);
  e_help_marks_delete(b, s);
  e_schirm(f, 1);
+ return(0);
+}
+
+/**
+ * e_help_mark_button - Ctrl-O U: make the block a help button.
+ * @f: the window the command came from.
+ * Return: 0.
+ */
+int e_help_mark_button(FENSTER *f)
+{
+ e_help_mark_block(f, HBG, WPE_ACT_HELP_MARK_BUTTON);
+ return(0);
+}
+
+/** e_help_mark_highlight - Ctrl-O M: make the block a help highlight.  Return: 0. */
+int e_help_mark_highlight(FENSTER *f)
+{
+ e_help_mark_block(f, HBB, WPE_ACT_HELP_MARK_LINE);
+ return(0);
+}
+
+/** e_help_mark_header - Ctrl-O H: make the block a help header.  Return: 0. */
+int e_help_mark_header(FENSTER *f)
+{
+ e_help_mark_block(f, HHD, WPE_ACT_HELP_MARK_HEADER);
+ return(0);
 }
 
 /**
@@ -3449,6 +3565,9 @@ int e_tst_dfkt(FENSTER *f, int c)
    break;
   case WPE_ACT_NEXT_WINDOW:
    e_ed_next(f);
+   break;
+  case WPE_ACT_PREV_WINDOW:
+   e_ed_prev(f);
    break;
   case WPE_ACT_QUIT:
    e_quit(f);

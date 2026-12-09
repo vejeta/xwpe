@@ -38,4 +38,14 @@ void e_bars_use_style(int style);
  */
 int e_bar_length(WOPT *bar);
 
+/**
+ * e_bars_name_server - Name the language server on the bars that carry it.
+ * @server: "Metals", "clangd", "pyright", ...
+ *
+ * What the user gets: the bar hint reads "Alt-Q ? <server>" for the file in
+ * the window, and every entry is laid out again so the last one is whole at
+ * 80 columns.  The one place that changes a bar's text after the style fills it.
+ */
+void e_bars_name_server(const char *server);
+
 #endif /* WE_BARS_H */

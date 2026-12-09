@@ -147,7 +147,7 @@ def _seconds_until_menu(s):
                        what="the Alt-G menu", turn_s=MENU_LOOK_S)
     if shown:
         return time.time() - t0
-    return MENU_WAIT_S * WAIT_SCALE
+    return MENU_WAIT_S
 
 
 def _seed_xwperc(tmp_path, lines):
@@ -189,9 +189,13 @@ def test_a_tool_command_that_ignores_sigterm_ends_at_the_deadline_plus_the_grace
     try:
         with WpeSession(str(tmp_path), SEED, env_extra=_agent_env(tmp_path, reply)) as s:
             s.key(ALT.AI); s.key("g")
-            s.key("wait for it"); s.key("\r", delay=0.2)
-            started = _wait_file(s, pidf, START_LIMIT_S)
+            s.key("wait for it")
+            # The trace carries no times, so the clock starts before the key
+            # that starts the task: the editor's deadline begins after it, and
+            # polling for the PID file later cannot shorten what is measured.
             t0 = time.time()
+            s.key("\r", delay=0.2)
+            started = _wait_file(s, pidf, START_LIMIT_S)
             pid = _tool_pid(trace) if started else None
             menu_s = _seconds_until_menu(s)
             s.key(ESC, delay=0.4)                      # closes the menu, not the run

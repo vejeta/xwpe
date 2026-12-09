@@ -12,8 +12,8 @@ from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen
 
 # Seconds, on an idle machine, the queued request has to start after the
 # first one ends, and the window a cleared queue is watched for a start.
-QUEUED_RUN_WAIT_S = 12
-CLEARED_QUEUE_WATCH_S = 6
+QUEUED_RUN_WAIT_S = 20
+CLEARED_QUEUE_WATCH_S = 10
 
 # The driver scales its key waits by XWPE_TEST_WAIT_SCALE (the sanitizer build
 # runs at 2); the mock's reply delay must grow with them, or under the slower

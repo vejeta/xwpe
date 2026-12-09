@@ -796,6 +796,18 @@ def fact(name):
     return _fact_answers[name]
 
 
+def bubblewrap_version():
+    """The installed bubblewrap's (major, minor), or None when it cannot be told.
+
+    A row whose expectation differs by bubblewrap release (0.12 is the first
+    that takes mount options longer than one page) reads it here, from the
+    version line the facts ask once per session."""
+    found = re.search(r"bubblewrap (\d+)\.(\d+)", fact("bubblewrap"))
+    if not found:
+        return None
+    return (int(found.group(1)), int(found.group(2)))
+
+
 def fact_reason(name):
     """None when the declarable fact @name holds, else the sentence a skip says.
 

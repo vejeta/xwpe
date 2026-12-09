@@ -417,6 +417,8 @@ CANARIES = {
                           '    gone = s.proc.poll() is not None\n'
                           '    assert gone\n', RULE_END),
     "duration_literal.py": ('ENV = {"XWPE_AI_MOCK_DELAY_MS": "5000"}\n', RULE_DURATION),
+    "duration_notice_env.py": ('ENV = {"XWPE_AI_STALL_NOTICE": "2"}\n', RULE_DURATION),
+    "duration_notice_option.py": ('RC = ["AIStallNotice : 2"]\n', RULE_DURATION),
     "duration_xwperc_lines.py": ('RC = "Keys : borland\\nAIToolTimeout : 2\\n"\n', RULE_DURATION),
     "duration_option_tight.py": ('LINE = "AIToolTimeout: 2\\n"\n', RULE_DURATION),
     "duration_joined.py": ('NAME = "XWPE_AI_MOCK" + "_DELAY_MS"\n', RULE_DURATION),
@@ -535,6 +537,8 @@ CANARIES = {
                      'v = product_duration("XWPE_AI_MOCK_DELAY_MS", 5000)\n'
                      'e = {"XWPE_UI_TRACE": "t", **product_env("XWPE_AI_MOCK_DELAY_MS", 5000)}\n'
                      'o = product_option_line("AIToolTimeout", 2)\n'
+                     'n = product_env("XWPE_AI_STALL_NOTICE", 2)\n'
+                     'l = product_option_line("AIStallNotice", 2)\n'
                      '"""a docstring that says time.sleep(1) and XWPE_AI_TIMEOUT"""\n',
                      None),
     "clean.py": ('"""XWPE_TEST_WAIT_SCALE and _wait_screen in a docstring."""\n'
@@ -1325,8 +1329,9 @@ def _docstring_nodes(tree):
 _DURATIONS = []
 
 # The pieces of gui_owner.py that decide which names are durations.
-_OWNER_ASSIGNS = ("PRODUCT_NAME_SUFFIXES", "_PRODUCT_NAMES")
+_OWNER_ASSIGNS = ("PRODUCT_NAME_SUFFIXES", "PRODUCT_OPTION_SUFFIXES", "_PRODUCT_NAMES")
 _OWNER_FUNCTIONS = ("_scan_names", "product_duration_names")
+_OWNER_OPTION_SUFFIXES = []
 
 
 def _owner_duration_names():
@@ -1348,6 +1353,7 @@ def _owner_duration_names():
             keep.append(node)
     scope = {"os": os, "re": re, "HERE": here, "TOP": os.path.dirname(here)}
     exec(compile(ast.Module(body=keep, type_ignores=[]), "gui_owner.py", "exec"), scope)
+    _OWNER_OPTION_SUFFIXES[:] = [scope["PRODUCT_OPTION_SUFFIXES"]]
     return scope["product_duration_names"]()
 
 
@@ -1359,7 +1365,9 @@ def _duration_names():
     names = set(_owner_duration_names())
     top = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     with open(os.path.join(top, "we_opt.c"), encoding="utf-8", errors="replace") as fh:
-        names.update(re.findall(r'"(\w+Timeout)"', fh.read()))
+        text = fh.read()
+    for suffix in _OWNER_OPTION_SUFFIXES[0]:
+        names.update(re.findall(r'"(\w*%s)"' % suffix, text))
     _DURATIONS.append(names)
     return names
 
@@ -1370,7 +1378,8 @@ def _is_duration_api_argument(node, parents):
     parent = parents.get(id(node))
     return (isinstance(parent, ast.Call) and parent.args and parent.args[0] is node
             and _called_name(parent) in ("product_duration", "product_env",
-                                         "product_option_line"))
+                                         "product_option_line",
+                                         "product_option_malformed"))
 
 
 def _folded_string(node):
@@ -1405,7 +1414,7 @@ def _names_an_option_line(text, durations):
     """True when a line of @text starts with the name of a duration option and
     a colon (`AIToolTimeout : 2`, `AIToolTimeout: 2`), in a text of any number
     of lines (a whole xwperc)."""
-    options = [n for n in durations if n.endswith("Timeout")]
+    options = [n for n in durations if n.endswith(_OWNER_OPTION_SUFFIXES[0])]
     return any(re.match(r"\s*%s\s*:" % re.escape(option), line)
                for line in text.splitlines() for option in options)
 

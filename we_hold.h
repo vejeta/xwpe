@@ -33,6 +33,9 @@
 /* The pace a repeating hold steps at (an arrow button held down). */
 #define E_HOLD_REPEAT_MS 50
 
+/* The wait before a repeating hold's first repeat, so a click is one step. */
+#define E_HOLD_REPEAT_DELAY_MS 400
+
 typedef enum
 {
  E_HOLD_ON_EVENT,       /* a step per pointer event */
@@ -49,7 +52,8 @@ typedef enum                       /* why e_hold_next returned */
  E_HOLD_END_RELEASE,               /* over: the button came up */
  E_HOLD_END_TOP,                   /* over: another window is on top */
  E_HOLD_END_LAID_OUT,              /* over: the desk has a new size */
- E_HOLD_END_LOST                   /* over: the display is gone */
+ E_HOLD_END_LOST,                  /* over: the display is gone */
+ E_HOLD_END_KEY                    /* over: a key was typed */
 } EHoldWhy;
 
 typedef enum                       /* what a backend's wait reports */
@@ -58,7 +62,9 @@ typedef enum                       /* what a backend's wait reports */
                                       something that was not the pointer */
  E_HOLD_WAKE_POINTER,              /* the pointer state may have changed */
  E_HOLD_WAKE_LAID_OUT,             /* the desk was laid out inside the wait */
- E_HOLD_WAKE_LOST                  /* the display is gone */
+ E_HOLD_WAKE_LOST,                 /* the display is gone */
+ E_HOLD_WAKE_KEY                   /* a key was typed: the key is not read, it
+                                      waits for the reader after the hold */
 } EHoldWake;
 
 typedef struct
@@ -77,6 +83,15 @@ int  e_hold_step_is_tick(const EHold *h);
 int  e_hold_ended_by_release(const EHold *h);
 void e_hold_end(EHold *h);
 int  e_hold_until_release(const char *what);     /* 1: ended by the release */
+
+/* One step of a followed pointer: the cell it is on, as e_mouse holds it. */
+typedef void (*EHoldStep)(void *ctx, int x, int y);
+
+/* The shape of every loop that follows the pointer while the button is down
+   (a window moved or resized, a dialog moved, a scrollbar thumb, a text
+   selection, a file name carried): one step per turn, then the hold's end. */
+EHoldWhy e_hold_follow(const char *what, EHoldPace pace, EHoldStep step, void *ctx);
+int  e_hold_why_is_desk_change(EHoldWhy why);    /* the desk is not as the hold left it */
 
 /* The backend's wait while a button is held: sleeps in the editor's loop for
    at most @bound_ms (-1: no bound but the timers') and says what woke it.

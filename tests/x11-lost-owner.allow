@@ -50,6 +50,9 @@ we_xbackbuf.c|bb_copy_to_window|1|below|the copy of a guarded present or restore
 we_xterm.c|e_x_key_press_code|0|below|decodes one key through the guarded e_XLookupString; read by the key reader and the guarded e_x_kbhit
 we_xterm.c|e_x_hold_serve_queued|1|below|answers the selection requests of a held button's wait, which asks the owner of the connection before and after the wait (fk_x_hold_wait)
 we_xterm.c|e_x_hold_take_queued|1|below|takes and drops the pointer events of a held button's wait, behind the same two questions (fk_x_hold_wait)
+we_xterm.c|e_x_probe_wakes_a_hold_or_key|0|below|the held button's wake probe, run by XCheckIfEvent in the wait that asks the owner of the connection (fk_x_hold_wait)
+we_xterm.c|e_x_probe_finds_first_key_or_release|0|below|the probe of the key and release check, run by XCheckIfEvent behind the owner's question (e_x_hold_first_decisive)
+we_xterm.c|e_x_is_a_typed_key|1|below|looks a queued key's symbol up for the probes of a held button's wait and of its key check, which run behind the owner's questions (fk_x_hold_wait, e_x_hold_key_queued)
 we_xterm.c|fk_show_cursor|6|below|the cursor cell of a guarded refresh, which the refresh also skips mid-way
 we_xterm.c|e_x_render_cell|9|below|one cell of the guarded refresh, whose cell loop stops at a loss
 we_xterm.c|e_xft_draw_hline|1|below|a box glyph of one cell
@@ -79,6 +82,9 @@ we_render_cairo.c|cr_chrome_thumb|2|below|the thumb of the guarded scrollbar ove
 we_render_cairo.c|cr_cleanup|2|below|the font stack the guarded display end gives back, through WpeRender.cleanup
 we_render_cairo.c|cr_apply_antialias|1|below|the smoothing of a context the guarded sinks make
 we_render_cairo.c|cr_ix_surface_ok|1|below|cairo_surface_status reads the status the surface already has
+we_render_cairo.c|cr_font_family_installed|1|below|asks the font map which families exist, once at start-up, from the font set-up the guarded init runs; a lost display is found at the next wait
+we_render_cairo.c|cr_font_setting_installed|0|below|the caller of cr_font_family_installed, reached from the same start-up font set-up
+we_render_cairo.c|cr_get_system_monospace_font|0|below|the desktop font lookup of the start-up font set-up, called by cr_init_pango_font and cr_init_ft_font
 we_render_cairo.c|cr_init_pango_font|1|below|the layout the renderer is initialised with
 we_render_cairo.c|cr_init_ft_font|7|below|the FreeType face the renderer is initialised with
 

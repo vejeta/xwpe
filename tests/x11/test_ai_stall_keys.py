@@ -19,11 +19,13 @@ import gui_owner
 
 SEED = "int main(void){return 0;}\n"
 WAIT_S = 60
-NOTICE_S = "5"
+NOTICE_S = 8                     # the notice time at scale 1; the editor is handed it scaled (the native Wayland
+                                 # rig takes seconds to deliver a key, so the menu before it needs the room)
 LATE_MS = 24000                  # the first byte comes this late: after the key and the notice it brings back
 MENU_ROWS_QUIET = 10             # the Alt-G menu with no notice standing
 MENU_ROWS_NOTICE = 11            # ... and with Keep waiting among the rows
 STATE_TAIL = 1500
+MENUS_AFTER_FIRST = 2            # the launch's own Alt-G is the first "menu open"; the row's Alt-G is the second
 
 
 class Rig:
@@ -37,8 +39,8 @@ class Rig:
         self.ai_path = beside.with_name(tmp_path.name + ".ai.trace")
         env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": "DONE ok",
                "XWPE_AI_POLICY": "auto", "XWPE_AI_TRACE": str(self.ai_path),
-               "XWPE_AI_STALL_NOTICE": NOTICE_S,
                "XDG_STATE_HOME": str(beside.with_name(tmp_path.name + ".state"))}
+        env.update(gui_owner.product_env("XWPE_AI_STALL_NOTICE", NOTICE_S))
         env.update(gui_owner.product_env("XWPE_AI_MOCK_DELAY_MS", LATE_MS))
         return env
 
@@ -82,7 +84,10 @@ def test_the_menu_gains_keep_waiting_while_a_notice_stands_and_alt_g_w_acts_unde
     rig = _rig_of(request)
     _launch(xwpe)
     xwpe.key("alt+g", delay=0.8)
-    wait_for(lambda: _menu_rows(rig), "the menu to open before the notice", WAIT_S, state_fn=rig.state)
+    wait_for(lambda: len(_menu_rows(rig)) >= MENUS_AFTER_FIRST, "the menu to open before the notice", WAIT_S,
+             state_fn=rig.state)
+    assert "agent wait notice" not in rig.ai(), \
+        "the first menu opened after the notice: the row's keys were late\n" + rig.state()
     xwpe.key("Escape", delay=0.5)
     wait_for(lambda: "agent wait notice=1" in rig.ai(), "the notice", WAIT_S, state_fn=rig.state)
     xwpe.key("alt+g", delay=0.8)

@@ -34,6 +34,34 @@
 #  Fails: a function a root reaches calls a primitive of PRIMS below.  The
 #         message names the root, the chain and the line.
 #
+# Three rules read the same graph:
+#
+#  Paint  (site lines): a function a callback reaches calls a primitive that
+#         draws.  The walk stops at a primitive: its body is the owner's.
+#  K1     (reader lines): a function a callback reaches calls a key reader of
+#         READERS below.  Work that reads keys starts in the handling of the
+#         user's own key and at the key loop's turn, never from a callback.
+#  K2     (replay lines): a function a paint replay (the first argument of
+#         wpe_paint_request or wpe_paint_show) reaches calls a key reader.  A
+#         replay draws and returns; moving a box into one is no fix.
+#
+# K1 and K2 walk through the paint primitives and into their bodies: a
+# painter is no wall for "does it read a key", the readers are the only
+# leaves.  The walk is a reverse walk from each function that calls a reader,
+# over the reversed edges, counting the distinct roots it reaches (callback
+# roots for K1, replay roots for K2).  A new callback that reaches an allowed
+# reader raises the number and fails.
+#
+# The turn door: the first argument of wpe_paint_at_turn is the key loop's
+# work, run between two keys with nothing on the screen.  Like a function
+# named in the menu tables it is neither a root nor an edge, for every rule.
+# Until the owner has that function nothing calls it and the rule is idle.
+#
+# The scanner reads the first branch of every #if/#ifdef group and blanks
+# the #elif and #else branches up to their #endif: counting the braces of
+# both branches left a function with a brace opened in each branch open to
+# the end of the file, and the definitions after it unseen.
+#
 # The allow file (tests/callback-paints.allow), `|` separated:
 #
 #   site|file|function|primitive|count|pass|reason
@@ -42,10 +70,29 @@
 #       is an error, so the file shrinks as the sites move onto the owner.
 #       The pass is the one that moves the site (M2 to M5), or `keep` for a
 #       permanent exception with its reason.
+#   reader|file|function|reader|count|roots|pass|reason
+#   replay|file|function|reader|count|roots|pass|reason
+#       K1 and K2.  count is the number of calls of the reader in the
+#       function, roots the number of distinct callback roots (K1) or replay
+#       roots (K2) that reach it.  Count and roots may only fall, a line that
+#       matches nothing is an error.  `roots` may be `*`: the count is
+#       counted and the roots are not.  That is the ONE KNOWN HOLE of the
+#       rules: the error box family (e_error_read_answer, e_opt_getch,
+#       e_schreib_leiste_lines, e_schreib_zif) is reached through e_error,
+#       and almost every window opener reaches e_error through its
+#       low-memory path, so a roots ratchet on it would refuse every future
+#       replay that opens a window.  A new callback that reaches the error
+#       box is not seen until the owner of that class closes the hole.
 #   root|function|reason
 #       the function's address is taken but it is not a callback.
 #
-# --strict ignores every site line whose pass is not `keep` (the goal).
+# READERS leaves out wpe_paint_take_key on purpose.  It takes a key that is
+# already typed and opens nothing, so it cannot put a box under a callback;
+# its callers are the Esc that ends a long command (we_unix.c) and the File
+# Manager's wait (we_fl_unix.c).
+#
+# --strict ignores every site, reader and replay line whose pass is not
+# `keep` (the goal).
 # --list prints what was found as allow-file lines to start from.
 #
 # What it cannot see: a pointer kept in a local and called later, and a
@@ -83,6 +130,11 @@ work_dir callback-paints $BAD
 PRIMS='e_schirm e_rep_win_tree ini_repaint e_switch_window e_refresh_editor_bars e_repaint_desk e_ed_rahmen e_firstl e_pr_str e_pr_uul e_pr_line e_zlsplt e_std_rahmen e_open_view e_close_view e_edit e_close_window e_pr_char e_pt_col e_refresh e_u_refresh'
 # The door: the first argument of these is a replay, not a callback.
 DOOR='wpe_paint_request wpe_paint_show'
+# The turn door: the first argument is the key loop's work, neither a root
+# nor an edge.
+TURN_DOOR='wpe_paint_at_turn'
+# The key readers: the owner's reads, and the raw one of the display table.
+READERS='wpe_paint_modal_getch wpe_paint_window_getch wpe_paint_letter_getch wpe_paint_loop_key wpe_paint_loop_user_key wpe_paint_ask_key wpe_paint_box_key wpe_paint_keys_wait_key e_getch'
 # Files that are the owner or a display: they draw by right.
 NOT_SCANNED='we_paint.c we_layout.c we_term.c we_xterm.c WeXterm.c we_wayland.c we_xbackbuf.c we_grid.c we_render_cairo.c we_render_glyphs.c we_xcells.c'
 # The menu tables: a function named there runs because the user chose its
@@ -114,17 +166,47 @@ exempt_roots() {
 #   ROOT TAB function TAB file:line      a callback (address taken)
 #   SITE TAB file TAB function TAB primitive TAB count TAB line TAB root TAB chain
 #                                        a function a root reaches calls a primitive
+#   READ TAB file TAB function TAB reader TAB count TAB line TAB k1roots TAB k2roots TAB k1root TAB k2root
+#                                        a function calls a key reader, and
+#                                        k1roots callbacks (K1) and k2roots
+#                                        replays (K2) reach it; the named
+#                                        roots are one example of each
 # EXEMPT is the list of exempted roots, in the variable of that name.
 scan() {
   awk -v prims="$PRIMS" -v door="$DOOR" -v exempt="$EXEMPT" \
+      -v turndoor="$TURN_DOOR" -v readers="$READERS" \
       -v hook="$HOOK_PREFIX" -v menufiles="$MENU_FILES" "$BLANK_C"'
     BEGIN {
       n = split(prims, a, " "); for (i = 1; i <= n; i++) isprim[a[i]] = 1
       n = split(door, a, " "); for (i = 1; i <= n; i++) isdoor[a[i]] = 1
+      n = split(turndoor, a, " "); for (i = 1; i <= n; i++) isturn[a[i]] = 1
+      n = split(readers, a, " "); for (i = 1; i <= n; i++) isreader[a[i]] = 1
       n = split(exempt, a, " "); for (i = 1; i <= n; i++) isexempt[a[i]] = 1
       n = split(menufiles, a, " "); for (i = 1; i <= n; i++) menufile[a[i]] = 1
     }
-    FNR == 1 { blank_incom = 0; depth = 0; mode = ""; pend = 0; cont = 0; door_next = 0; bfn = "" }
+    FNR == 1 {
+      blank_incom = 0; depth = 0; mode = ""; pend = 0; cont = 0; door_next = 0; bfn = ""
+      pp_depth = 0; pp_skipping = 0; delete pp_off
+    }
+
+    # pp_note - one preprocessor line.  Only the first branch of each #if
+    # group is read: the #elif and #else branches, up to their #endif, are
+    # skipped, so a brace opened in both branches is counted once.
+    function pp_note(l,   d) {
+      d = l
+      sub(/^[ \t]*#[ \t]*/, "", d)
+      sub(/[^A-Za-z].*$/, "", d)
+      if (d == "if" || d == "ifdef" || d == "ifndef") {
+        pp_depth++; pp_off[pp_depth] = 0
+      } else if (d == "elif" || d == "else") {
+        if (pp_depth > 0 && !pp_off[pp_depth]) { pp_off[pp_depth] = 1; pp_skipping++ }
+      } else if (d == "endif") {
+        if (pp_depth > 0) {
+          if (pp_off[pp_depth]) pp_skipping--
+          pp_depth--
+        }
+      }
+    }
 
     # base_name - the file name without its folder.
     function base_name(path,   k, parts) {
@@ -155,6 +237,15 @@ scan() {
       adjv[from, adjn[from]] = to
     }
 
+    # add_redge - one edge of the reader graph, kept once, with its reverse.
+    # This graph has every call, also into and out of the primitives.
+    function add_redge(from, to) {
+      if ((from SUBSEP to) in redge) return
+      redge[from, to] = 1
+      radjn[to]++
+      radjv[to, radjn[to]] = from
+    }
+
     # note_member_assign - the text before a token says it is stored under a
     # member: ".m = tok" or "->m = tok".
     function note_member_assign(before, tok,   m) {
@@ -183,9 +274,22 @@ scan() {
       pcount[bfn, here, tok]++
     }
 
+    # note_reader - a call of a key reader from the current function.
+    function note_reader(tok) {
+      if (bfn == "" || skip_hook) return
+      here = base_name(FILENAME)
+      if (!((bfn SUBSEP here SUBSEP tok) in rcount)) {
+        rn[bfn]++
+        rfile[bfn, rn[bfn]] = here
+        rread[bfn, rn[bfn]] = tok
+        rline[bfn, here, tok] = FNR
+      }
+      rcount[bfn, here, tok]++
+    }
+
     # scan_tokens - the identifiers of one line: calls, member calls, and
     # names that are not called (an address taken).
-    function scan_tokens(l,   rest, before, tok, next_text, isdoorarg, off, pre) {
+    function scan_tokens(l,   rest, before, tok, next_text, doorkind, off, pre) {
       rest = l; off = 0; pre = ""
       while (match(rest, /[A-Za-z_][A-Za-z0-9_]*/)) {
         tok = substr(rest, RSTART, RLENGTH)
@@ -194,18 +298,26 @@ scan() {
         pre = before tok
         rest = next_text
         if (before ~ /[0-9]$/) continue
-        isdoorarg = door_next; door_next = 0
+        doorkind = door_next; door_next = 0
         if (before ~ /(\.|->)[ \t]*$/) {
-          if (bfn != "" && !skip_body && next_text ~ /^[ \t]*\)?[ \t]*\(/)
-            memcall[bfn, tok] = 1
+          if (bfn != "" && next_text ~ /^[ \t]*\)?[ \t]*\(/) {
+            if (!skip_body) memcall[bfn, tok] = 1
+            if (!skip_hook) rmemcall[bfn, tok] = 1
+          }
           continue
         }
         note_member_assign(before, tok)
-        if (isdoorarg) continue
+        if (doorkind) {
+          if (doorkind == 1 && !(tok in replay)) replay[tok] = 1
+          continue
+        }
         if (next_text ~ /^[ \t]*\(/) {
           if (isdoor[tok]) door_next = 1
+          else if (isturn[tok]) door_next = 2
           if (tok in isprim) note_prim(tok)
           else if (bfn != "" && !skip_body && tok != bfn) add_edge(bfn, tok)
+          if (tok in isreader) note_reader(tok)
+          else if (bfn != "" && !skip_hook && tok != bfn) add_redge(bfn, tok)
           continue
         }
         if (tok == "e_u_refresh") { note_prim(tok); continue }
@@ -216,7 +328,8 @@ scan() {
     {
       line = blank_c($0, 0)
       if (cont) { cont = ($0 ~ /\\[ \t]*$/); next }
-      if (line ~ /^[ \t]*#/) { cont = ($0 ~ /\\[ \t]*$/); next }
+      if (line ~ /^[ \t]*#/) { pp_note(line); cont = ($0 ~ /\\[ \t]*$/); next }
+      if (pp_skipping > 0) next
 
       if (mode == "" && depth == 0) {
         if (is_header(line)) { fn = header_name(line); pend = 1 }
@@ -225,8 +338,10 @@ scan() {
       }
       if (mode == "" && pend && index(line, "{") > 0) {
         mode = "body"; bfn = fn; pend = 0
-        skip_body = (bfn in isprim) || (substr(bfn, 1, length(hook)) == hook)
+        skip_hook = (substr(bfn, 1, length(hook)) == hook)
+        skip_body = (bfn in isprim) || skip_hook
         if (!skip_body) { defs[bfn] = 1; deffile[bfn] = FILENAME }
+        if (!skip_hook) rdefs[bfn] = 1
       }
 
       if (mode == "body" || mode == "init") scan_tokens(line)
@@ -234,7 +349,7 @@ scan() {
       o = gsub(/\{/, "{", line); c = gsub(/\}/, "}", line)
       depth += o - c
       if (depth < 0) depth = 0
-      if (mode == "body" && depth == 0 && (o > 0 || c > 0)) { mode = ""; bfn = ""; skip_body = 0 }
+      if (mode == "body" && depth == 0 && (o > 0 || c > 0)) { mode = ""; bfn = ""; skip_body = 0; skip_hook = 0 }
       else if (mode == "init" && depth == 0 && line ~ /;[ \t]*$/) mode = ""
     }
 
@@ -252,6 +367,7 @@ scan() {
         if (!(name in defs) || (name in isprim)) continue
         printf "ROOT\t%s\t%s\n", name, addr[name]
         if (name in isexempt) continue
+        cbroot[name] = 1
         queue[++nq] = name; root[name] = name; parent[name] = ""
       }
       head = 1
@@ -272,14 +388,52 @@ scan() {
                  pcount[f, pfile[f, i], pprim[f, i]], pline[f, pfile[f, i], pprim[f, i]],
                  root[f], chain
       }
+      print_reader_facts()
+    }
+
+    # print_reader_facts - K1 and K2: a reverse walk from every function that
+    # calls a reader, over the reversed edges of the reader graph.
+    function print_reader_facts(   name, f, i) {
+      for (name in replay) if (name in rdefs) rpl[name] = 1
+      for (key in rmemcall) {
+        split(key, kp, SUBSEP)
+        for (i = 1; i <= memn[kp[2]]; i++)
+          if (memv[kp[2], i] in rdefs) add_redge(kp[1], memv[kp[2], i])
+      }
+      for (f in rn) {
+        walk_roots(f)
+        if (gk1 + gk2 == 0) continue
+        for (i = 1; i <= rn[f]; i++)
+          printf "READ\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%s\n", rfile[f, i], f, rread[f, i],
+                 rcount[f, rfile[f, i], rread[f, i]], rline[f, rfile[f, i], rread[f, i]],
+                 gk1, gk2, gex1, gex2
+      }
+    }
+
+    # walk_roots - the distinct callback roots (gk1) and replay roots (gk2)
+    # that reach function f, and one example of each.
+    function walk_roots(f,   head, tail, g, h, i) {
+      walk_stamp++
+      wq[1] = f; wmark[f] = walk_stamp; head = 1; tail = 1
+      gk1 = 0; gk2 = 0; gex1 = "-"; gex2 = "-"
+      while (head <= tail) {
+        g = wq[head++]
+        if (g in cbroot) { gk1++; if (gk1 == 1) gex1 = g }
+        if (g in rpl) { gk2++; if (gk2 == 1) gex2 = g }
+        for (i = 1; i <= radjn[g]; i++) {
+          h = radjv[g, i]
+          if (wmark[h] == walk_stamp) continue
+          wmark[h] = walk_stamp; wq[++tail] = h
+        }
+      }
     }
   ' "$@"
 }
 
-# judge FACTS - compare the facts with the allow file.  Offences and stale
-# lines are written to stdout, one per line, starting with a letter.
+# judge FACTS [ALLOW] - compare the facts with the allow file.  Offences and
+# stale lines are written to stdout, one per line, starting with a letter.
 judge() {
-  awk -F'\t' -v allow="$ALLOW" -v strict="$STRICT" '
+  awk -F'\t' -v allow="${2:-$ALLOW}" -v strict="$STRICT" '
     BEGIN {
       while ((getline line < allow) > 0) {
         if (line ~ /^[ \t]*(#|$)/) continue
@@ -289,6 +443,12 @@ judge() {
           allowed[key] = p[5] + 0; apass[key] = p[6]; areason[key] = p[7]
           if (p[7] == "") print "A: no reason: " line
           if (strict + 0 && p[6] != "keep") strictbad[key] = 1
+        } else if (p[1] == "reader" || p[1] == "replay") {
+          key = p[1] "|" p[2] "|" p[3] "|" p[4]
+          rallowed[key] = p[5] + 0; rrootsallowed[key] = p[6]
+          if (p[8] == "") print "A: no reason: " line
+          if (p[6] !~ /^([0-9]+|[*])$/) print "A: roots is a number or *: " line
+          if (strict + 0 && p[7] != "keep") rstrictbad[key] = 1
         } else if (p[1] == "root") {
           rootline[p[2]] = 1
           if (p[3] == "") print "A: no reason: " line
@@ -296,6 +456,11 @@ judge() {
       }
     }
     $1 == "ROOT" { isroot[$2] = 1; next }
+    $1 == "READ" {
+      if ($7 + 0 > 0) judge_reader("reader", $7 + 0, $9)
+      if ($8 + 0 > 0) judge_reader("replay", $8 + 0, $10)
+      next
+    }
     $1 == "SITE" {
       key = $2 "|" $3 "|" $4
       seen[key] = $5 + 0
@@ -306,7 +471,23 @@ judge() {
         print "V: " $2 ":" $6 " " $3 " calls " $4 " x" $5 ", allowed " allowed[key] " (reached from " $7 ")"
       next
     }
+    # judge_reader - one reader fact against its line: KIND is reader (K1) or
+    # replay (K2), N the number of roots that reach it, EX one of them.
+    function judge_reader(kind, n, ex,   key) {
+      key = kind "|" $2 "|" $3 "|" $4
+      rseen[key] = $5 + 0; rseenroots[key] = n
+      if (!(key in rallowed) || (strict + 0 && key in rstrictbad))
+        print "V: " kind ": " ex " > " $3 ": " $2 ":" $6 " " $3 " calls " $4 " x" $5 ", reached from " n " roots"
+      else if ($5 + 0 > rallowed[key])
+        print "V: " kind ": " $2 ":" $6 " " $3 " calls " $4 " x" $5 ", allowed " rallowed[key]
+      else if (rrootsallowed[key] != "*" && n > rrootsallowed[key] + 0)
+        print "V: " kind ": " ex " > " $3 ": " $2 ":" $6 " " $3 " reached from " n " roots, allowed " rrootsallowed[key]
+    }
     END {
+      for (key in rallowed)
+        if (!(key in rseen)) print "S: stale " key ", matches nothing"
+        else if (rseen[key] < rallowed[key]) print "S: " key " is down to " rseen[key] ", allowed " rallowed[key] ": lower the count"
+        else if (rrootsallowed[key] != "*" && rseenroots[key] < rrootsallowed[key] + 0) print "S: " key " is reached from " rseenroots[key] " roots, allowed " rrootsallowed[key] ": lower the roots"
       for (key in allowed)
         if (!(key in seen)) print "S: stale site line, matches nothing: " key
         else if (seen[key] < allowed[key]) print "S: " key " is down to " seen[key] ", allowed " allowed[key] ": lower the count"
@@ -323,6 +504,8 @@ judge() {
 list_sites() {
   awk -F'\t' '
     $1 == "SITE" { printf "site|%s|%s|%s|%d|M?|reached from %s\n", $2, $3, $4, $5, $7 }
+    $1 == "READ" && $7 + 0 > 0 { printf "reader|%s|%s|%s|%d|%d|M?|reached from %s\n", $2, $3, $4, $5, $7, $9 }
+    $1 == "READ" && $8 + 0 > 0 { printf "replay|%s|%s|%s|%d|%d|M?|reached from %s\n", $2, $3, $4, $5, $8, $10 }
   ' "$1" | sort
 }
 
@@ -332,23 +515,52 @@ plant() {
   printf '%s\n' "$2" > "$WORK/plant.$1/we_plant.c"
 }
 
+# canary_fail NAME WHY - a canary that did not hold.
+canary_fail() {
+  echo "check-callback-paints: canary $1: $2" >&2
+  CANARY_BAD=1
+}
+
 # canary NAME WANT TEXT - scan a planted source with no allow file: WANT is
-# "named" (the planted function must be an offence) or "silent".
+#   named   the planted painter must be an offence of the paint rule
+#   silent  the paint rule must name nothing
+#   read1   planted_reader must be named by K1 (reached by a callback)
+#   read2   planted_reader must be named by K2 and not by K1 (a replay)
+#   quiet   neither the paint rule nor K1 nor K2 may name anything
 canary() {
   plant "$1" "$3"
   EXEMPT=
   scan "$WORK/plant.$1/we_plant.c" > "$WORK/plant.$1/facts"
-  if [ "$2" = named ]; then
-    grep -q 'SITE.*planted_painter' "$WORK/plant.$1/facts" || {
-      echo "check-callback-paints: canary $1: the planted painter was not named" >&2
-      CANARY_BAD=1
-    }
-  else
-    if grep -q 'SITE' "$WORK/plant.$1/facts"; then
-      echo "check-callback-paints: canary $1: a replay of the door was named" >&2
-      CANARY_BAD=1
-    fi
-  fi
+  case $2 in
+    named)
+      grep -q 'SITE.*planted_painter' "$WORK/plant.$1/facts" ||
+        canary_fail "$1" "the planted painter was not named" ;;
+    silent)
+      ! grep -q 'SITE' "$WORK/plant.$1/facts" ||
+        canary_fail "$1" "a replay of the door was named" ;;
+    read1)
+      awk -F'\t' '$1 == "READ" && $3 == "planted_reader" && $7 + 0 > 0 { f = 1 } END { exit !f }' \
+        "$WORK/plant.$1/facts" ||
+        canary_fail "$1" "the planted reader was not named by K1" ;;
+    read2)
+      awk -F'\t' '$1 == "READ" && $3 == "planted_reader" && $8 + 0 > 0 && $7 + 0 == 0 { f = 1 } END { exit !f }' \
+        "$WORK/plant.$1/facts" ||
+        canary_fail "$1" "the planted reader was not named by K2 alone" ;;
+    quiet)
+      ! grep -q -e SITE -e READ "$WORK/plant.$1/facts" ||
+        canary_fail "$1" "a turn door argument was named" ;;
+  esac
+}
+
+# judge_canary NAME WANT ALLOWLINE - the planted source of canary rootsplant
+# is judged against one allow line: WANT is "dirty" (an offence or a stale
+# line) or "clean".  A blind-scanner line is no offence here: the planted
+# source holds two callbacks.
+judge_canary() {
+  printf '%s\n' "$3" > "$WORK/plant.$1.allow"
+  judge "$WORK/plant.rootsplant/facts" "$WORK/plant.$1.allow" > "$WORK/plant.$1.out"
+  if grep -q '^[VAS]:' "$WORK/plant.$1.out"; then found=dirty; else found=clean; fi
+  [ "$found" = "$2" ] || canary_fail "$1" "judged $found, wanted $2"
 }
 
 # run_canaries - the scanner is tried on planted sources at the start of
@@ -387,6 +599,43 @@ static void cb(void *d) { wpe_paint_show(replay, 0, "x"); }
 void start(void) { wpe_timer_add(cb, 0); }'
   canary prototype silent 'static void planted_painter(void);
 void unrelated(void) { planted_painter(); }'
+  # A brace opened in both branches of an #ifdef/#else used to leave the
+  # function open to the end of the file and the painter after it unseen.
+  canary ifelse named 'static void before_it(int n)
+{
+#ifdef PLANT_DEBUG
+  while (n) {
+#else
+  while (n) {
+#endif
+    n--;
+  }
+}
+static void planted_painter(void *d) { e_schirm(0, 0); }
+void start(void) { e_fd_watch(3, 1, planted_painter, 0, "x"); }'
+  canary reader read1 'static void planted_reader(void) { wpe_paint_modal_getch(); }
+static void cb(void *d) { planted_reader(); }
+void start(void) { e_fd_watch(3, 1, cb, 0, "x"); }'
+  # A painter is no wall: the reader is reached through the body of a
+  # primitive.
+  canary readerprim read1 'static void planted_reader(void) { wpe_paint_modal_getch(); }
+void e_std_rahmen(void) { planted_reader(); }
+static void cb(void *d) { e_std_rahmen(); }
+void start(void) { wpe_timer_add(cb, 0); }'
+  canary replay read2 'static void planted_reader(void) { wpe_paint_modal_getch(); }
+static void cb(void) { wpe_paint_request(planted_reader, 0, "x"); }'
+  canary turnarg quiet 'static void planted_painter(void *d) { e_schirm(0, 0); wpe_paint_modal_getch(); }
+static void cb(void *d) { wpe_paint_at_turn(planted_painter, 0, "x"); }
+void start(void) { e_fd_watch(3, 1, cb, 0, "x"); }'
+  # Two callbacks reach one reader: the roots number is 2.
+  canary rootsplant read1 'static void planted_reader(void) { wpe_paint_modal_getch(); }
+static void cb_one(void *d) { planted_reader(); }
+static void cb_two(void *d) { planted_reader(); }
+void start(void) { e_fd_watch(3, 1, cb_one, 0, "x"); wpe_timer_add(cb_two, 0); }'
+  judge_canary rootsraised dirty 'reader|we_plant.c|planted_reader|wpe_paint_modal_getch|1|1|keep|planted'
+  judge_canary rootsfell dirty 'reader|we_plant.c|planted_reader|wpe_paint_modal_getch|1|3|keep|planted'
+  judge_canary rootsequal clean 'reader|we_plant.c|planted_reader|wpe_paint_modal_getch|1|2|keep|planted'
+  judge_canary rootsstar clean 'reader|we_plant.c|planted_reader|wpe_paint_modal_getch|1|*|keep|planted'
   [ "$CANARY_BAD" = 0 ]
 }
 
@@ -395,7 +644,7 @@ if ! run_canaries; then
   exit $BAD
 fi
 if [ "$SELFTEST" = 1 ]; then
-  echo "check-callback-paints: ok (9 canaries)"
+  echo "check-callback-paints: ok (19 canaries)"
   exit 0
 fi
 
@@ -415,5 +664,5 @@ if [ -s "$WORK/problems" ]; then
   sort "$WORK/problems"
   exit $BAD
 fi
-echo "check-callback-paints: ok ($(grep -c '^ROOT' "$WORK/facts") callbacks, 9 canaries)"
+echo "check-callback-paints: ok ($(grep -c '^ROOT' "$WORK/facts") callbacks, 19 canaries)"
 exit 0

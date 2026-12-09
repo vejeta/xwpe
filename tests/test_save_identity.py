@@ -25,12 +25,13 @@ import pytest
 pytest.importorskip("pyte")
 
 from mode_premise import special_bits_settable, workdir_in_my_group   # noqa: E402
-from wpe_driver import ALT, WpeSession, box_text                      # noqa: E402
+from wpe_driver import ALT, WpeSession, box_text, wait_until          # noqa: E402
 
 F2 = "\033OQ"            # kf2 -> Save
 SEED = "alpha\n"
 THEIRS = "theirs\n"
 QUESTION = "was replaced on disk since this window read it"
+OVERWRITE_QUESTION = "already exists. Overwrite it?"      # Save As onto a name
 # The box wraps its sentence at a column that depends on the length of the
 # path above it ("Save" and "As" can end one row and start the next), so a row
 # reads the box's text joined across its rows (wpe_driver.box_text) and names
@@ -65,14 +66,12 @@ def test_a_file_renamed_over_the_name_is_asked_about_and_yes_saves(tmp_path):
     with WpeSession(work, SEED) as s:
         s.key("X")
         _another_file_takes_the_name(work, THEIRS, 0o644)
-        s.key(F2)
-        time.sleep(SETTLE_S)
+        s.saved_text(F2, lands=False)        # a question, not a write
+        assert wait_until(s, lambda: QUESTION in _screen(s),
+                          what="the question about the replaced file"), _screen(s)
         shown = _screen(s)
-        assert QUESTION in shown, shown
         assert _read(s.path) == THEIRS, "nothing may be written before Yes"
-        s.key("y")
-        time.sleep(SETTLE_S)
-        assert _read(s.path) == "Xalpha\n"
+        assert s.saved_text("y") == "Xalpha\n"
         assert stat.S_IMODE(os.stat(s.path).st_mode) & 0o7000 == 0
 
 
@@ -83,11 +82,12 @@ def test_a_file_renamed_over_the_name_and_declined_is_left_alone(tmp_path):
     with WpeSession(work, SEED) as s:
         s.key("X")
         _another_file_takes_the_name(work, THEIRS, 0o644)
-        s.key(F2)
-        time.sleep(SETTLE_S)
-        assert QUESTION in _screen(s)
+        s.saved_text(F2, lands=False)        # a question, not a write
+        assert wait_until(s, lambda: QUESTION in _screen(s),
+                          what="the question about the replaced file"), _screen(s)
         s.key("n")
-        time.sleep(SETTLE_S)
+        assert wait_until(s, lambda: QUESTION not in _screen(s),
+                          what="the question to be answered"), _screen(s)
         assert _read(s.path) == THEIRS
 
 
@@ -101,8 +101,9 @@ def test_a_replacement_with_a_special_bit_is_refused_and_save_as_works(tmp_path)
     with WpeSession(work, SEED) as s:
         s.key("X")
         _another_file_takes_the_name(work, THEIRS, 0o2755)
-        s.key(F2)
-        time.sleep(SETTLE_S)
+        s.saved_text(F2, lands=False)        # refused: no question, no write
+        assert wait_until(s, lambda: REFUSED_WORDS[0] in box_text(s.display(), BOX_TITLE),
+                          what="the refusal box"), _screen(s)
         shown = _screen(s)
         boxed = box_text(s.display(), BOX_TITLE)
         for phrase in REFUSED_WORDS:
@@ -113,10 +114,9 @@ def test_a_replacement_with_a_special_bit_is_refused_and_save_as_works(tmp_path)
         s.key("\033", "\033")
         s.menu(ALT.FILE, "a")
         s.key("t.c", "\033s")
-        time.sleep(SETTLE_S)
-        s.key("y")
-        time.sleep(SETTLE_S)
-        assert _read(s.path) == "Xalpha\n"
+        assert wait_until(s, lambda: OVERWRITE_QUESTION in _screen(s),
+                          what="the Save As question"), _screen(s)
+        assert s.saved_text("y") == "Xalpha\n"
         assert stat.S_IMODE(os.stat(s.path).st_mode) & 0o7000 == 0, "a copy has no special bit"
 
 
@@ -152,8 +152,7 @@ def test_a_window_of_a_file_that_did_not_exist_saves_without_a_question(tmp_path
         s.key("Z")
         with open(os.path.join(work, "new.c"), "w") as fh:
             fh.write("made by another program\n")
-        s.key(F2)
-        time.sleep(SETTLE_S)
+        s.saved_text(F2, path=os.path.join(work, "new.c"))
         shown = _screen(s)
         assert QUESTION not in shown, shown
         assert "Overwrite" not in shown, shown

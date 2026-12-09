@@ -304,8 +304,8 @@ def test_without_the_variable_the_editor_writes_no_dump(tmp_path):
     rows run this way)."""
     from wpe_driver import WpeSession
     with WpeSession(str(tmp_path), SEED) as s:
-        s.key("k", F2, delay=0.5)
-        assert s.text() == "k" + SEED
+        s.key("k", delay=0.5)
+        assert s.saved_text(F2) == "k" + SEED
     assert "XWPE_TEST_DUMP_FD" not in os.environ
 
 
@@ -321,9 +321,10 @@ def test_a_dump_never_lands_on_the_terminal(tmp_path, fd):
     the dump's lines would otherwise be drawn over the editor's screen."""
     from wpe_driver import WpeSession
     with WpeSession(str(tmp_path), SEED, env_extra={"XWPE_TEST_DUMP_FD": fd}) as s:
-        s.key("k", F2, delay=0.5)
+        s.key("k", delay=0.5)
+        saved = s.saved_text(F2)
         shown = "\n".join(s.display())
-        assert s.text() == "k" + SEED
+        assert saved == "k" + SEED
     assert "ctx=" not in shown, "a dump was drawn on the screen"
 
 

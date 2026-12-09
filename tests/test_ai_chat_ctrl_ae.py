@@ -7,7 +7,6 @@ updated the chat input's own offset. They now mirror Home/End.
 """
 import os
 import subprocess
-import tempfile
 
 import pytest
 from wpe_driver import WpeSession, ALT, WPE_BIN
@@ -29,7 +28,7 @@ pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --ena
 def test_ctrl_a_and_e_move_insertion_point(tmp_path):
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
            "XWPE_AI_MOCK_REPLY": "ok"}
-    with WpeSession(tempfile.mkdtemp(), "int main(void){return 0;}\n",
+    with WpeSession(str(tmp_path),"int main(void){return 0;}\n",
                     env_extra=env, filename="a.c") as s:
         s.key(ALT.AI, delay=0.5); s.key("a", delay=0.6)   # open chat input
         s.key("hello", delay=0.4)

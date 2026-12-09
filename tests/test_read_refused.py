@@ -335,8 +335,7 @@ def test_a_write_only_file_is_refused_and_keeps_its_text(tmp_path):
             assert wait_until(w, lambda: not _manager_open(w), STATE_WAIT_S), \
                 "Esc should leave the File Manager:\n%s" % "\n".join(w.display())
             w.key("a", delay=0.3)           # lands in t.c, the window on top
-            w.key(F2, delay=1.0)            # saves t.c
-            assert wait_until(w, lambda: w.text() == "a" + SEED, STATE_WAIT_S), \
+            assert w.saved_text(F2, delay=1.0) == "a" + SEED, \
                 "F2 should have saved the key into t.c:\n%s" % "\n".join(w.display())
             assert not _titled(w, "secret.c"), "\n".join(w.display())
             os.chmod(secret, 0o600)         # the row cannot read a 0200 file otherwise

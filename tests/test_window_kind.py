@@ -612,7 +612,7 @@ def test_a_file_named_messages_is_the_users_file_and_not_the_pane(tmp_path):
         w.key(ALT_1, delay=0.8)          # the user's own window to the front
         assert wait_screen(w, "Messages", tmo=OPEN_WAIT_S), screen_text(w)
         w.key("X", delay=0.5)            # a window the user may change takes it
-        w.save()
+        w.save(path=str(tmp_path / "Messages"))
         assert w.alive(), "the editor died with a file named Messages open"
         # A build of the source, not of the notes: the pane the editor opens
         # for its output must not take the user's window for its own by the
@@ -659,7 +659,7 @@ def test_a_file_named_like_a_pane_is_edited_and_saved_as_a_file(tmp_path, name):
         w.key(ALT_1, delay=0.8)
         assert wait_screen(w, name, tmo=OPEN_WAIT_S), screen_text(w)
         w.key("X", delay=0.5)
-        w.save()
+        w.save(path=str(tmp_path / name))
         assert w.alive(), "the editor died with a file named %s open" % name
     assert (tmp_path / name).read_text() == "X" + USER_NOTES, \
         "the user's file named %s was taken for the editor's own window" % name
@@ -1165,12 +1165,13 @@ def users_file(tmp_path, name, text=USER_NOTES):
     return tmp_path / name
 
 
-def users_window_takes_a_letter(w):
-    """The user's own file is window 1: it comes to the front, takes a letter
-    and File > Save writes it.  The disk is what the rows read after."""
+def users_window_takes_a_letter(w, name):
+    """The user's own file @name is window 1: it comes to the front, takes a
+    letter and File > Save writes it.  The disk is what the rows read after;
+    the wait is for that file, not the session's own."""
     w.key(ALT_1, delay=0.8)
     w.key("X", delay=0.5)
-    w.save()
+    w.save(path=os.path.join(w.workdir, name))
     w.key(ALT.FILE, "l", delay=0.8)      # File > Save aLl: any other window changed too
 
 
@@ -1203,7 +1204,7 @@ def test_a_build_leaves_a_file_named_messages_to_its_user(tmp_path):
                     args=("./Messages",)) as w:
         w.key(F9, delay=0.6)
         wait_for_a_failed_build(w)
-        users_window_takes_a_letter(w)
+        users_window_takes_a_letter(w, "Messages")
         assert w.alive(), "the editor died building with a file named Messages"
     assert notes.read_text() == "X" + USER_NOTES, \
         "the build wrote into the user's file named Messages"
@@ -1227,7 +1228,7 @@ def test_a_chat_turn_leaves_a_file_named_ai_to_its_user(tmp_path):
         w.key(ENTER, delay=1.2)
         assert wait_screen(w, REPLY_MARK, tmo=OPEN_WAIT_S), screen_text(w)
         w.key(ESC, delay=0.6)
-        users_window_takes_a_letter(w)
+        users_window_takes_a_letter(w, "AI")
         assert w.alive(), "the editor died on a chat turn with a file named AI"
     assert notes.read_text() == "X" + USER_NOTES, \
         "the transcript was written into, or the save was refused for, the " \
@@ -1310,7 +1311,7 @@ def test_a_pushed_report_leaves_a_file_named_metals_doctor_to_its_user(tmp_path)
                           tmo=OPEN_WAIT_S, what="the server to push its report"), \
             screen_text(w)
         w.key(ESC, delay=DOCTOR_SETTLE_S)
-        users_window_takes_a_letter(w)
+        users_window_takes_a_letter(w, DOCTOR_TITLE)
         assert w.alive(), "the editor died on the pushed report"
         titled = windows_titled(window_list_rows(w), DOCTOR_TITLE)
         assert len(titled) == 2, \
@@ -1367,7 +1368,7 @@ def test_a_watch_leaves_a_file_named_watches_to_its_user(tmp_path):
         assert wait_until(w, lambda: UNDEFINED_WATCH + ": " in screen_text(w),
                           tmo=DEBUG_STEP_WAIT_S,
                           what="the watch in the Watches pane"), screen_text(w)
-        users_window_takes_a_letter(w)
+        users_window_takes_a_letter(w, "Watches")
     assert (tmp_path / "Watches").read_text() == "X" + USER_NOTES, \
         "the watch was written into the user's file named Watches"
     other_file_is_unchanged(tmp_path, "p.c", DEBUG_SOURCE)
@@ -1385,7 +1386,7 @@ def test_the_stack_leaves_a_file_named_stack_to_its_user(tmp_path):
         assert wait_until(w, lambda: STACK_FRAME_MARK in screen_text(w),
                           tmo=DEBUG_STEP_WAIT_S,
                           what="the frames in the Stack pane"), screen_text(w)
-        users_window_takes_a_letter(w)
+        users_window_takes_a_letter(w, "Stack")
     assert (tmp_path / "Stack").read_text() == "X" + USER_NOTES, \
         "the call stack was written into the user's file named Stack"
     other_file_is_unchanged(tmp_path, "p.c", DEBUG_SOURCE)
@@ -1401,7 +1402,7 @@ def test_help_leaves_a_file_named_help_to_its_user(tmp_path):
         w.key(HELP_KEY, delay=1.0)
         assert wait_screen(w, HELP_PAGE_MARK, tmo=OPEN_WAIT_S), screen_text(w)
         w.key(ESC, delay=0.8)
-        users_window_takes_a_letter(w)
+        users_window_takes_a_letter(w, "Help")
         assert w.alive(), "the editor died on F1 with a file named Help open"
     assert notes.read_text() == "X" + USER_NOTES, \
         "the help text replaced the user's file named Help"
@@ -1423,7 +1424,7 @@ def test_a_file_named_buffer_is_edited_and_the_clipboard_is_separate(tmp_path):
         w.key(SHIFT_RIGHT, SHIFT_RIGHT, delay=0.3)
         w.key(CTRL_INS, delay=0.4)
         w.key(SHIFT_INS, delay=0.5)
-        w.save()
+        w.save(path=str(notes))
         assert w.alive(), "the editor died with a file named Buffer open"
         rows = window_list_rows(w)
         assert len(windows_titled(rows, "Buffer")) == 1, "\n".join(rows)
@@ -1560,7 +1561,7 @@ def test_a_file_given_by_a_bare_pane_name_is_the_users_file(tmp_path):
     notes = users_file(tmp_path, "Messages")
     with session_in(tmp_path, filename=MAIN_C, seed=BUILD_SRC,
                     args=("Messages",)) as w:
-        users_window_takes_a_letter(w)
+        users_window_takes_a_letter(w, "Messages")
         w.key(ALT_2, delay=0.8)
         w.key(F9, delay=0.6)
         wait_for_a_failed_build(w)
@@ -1588,7 +1589,7 @@ def test_a_file_opened_by_the_pane_s_name_after_a_build_is_the_users_file(tmp_pa
         w.key(ENTER, delay=1.2)
         assert wait_screen(w, USER_NOTES.strip(), tmo=OPEN_WAIT_S), screen_text(w)
         w.key("X", delay=0.5)
-        w.save()
+        w.save(path=str(notes))
         w.key(ALT.FILE, "l", delay=0.8)
         assert w.alive(), "the editor died opening a file named Messages"
     assert notes.read_text() == "X" + USER_NOTES, \

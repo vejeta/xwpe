@@ -171,8 +171,7 @@ def test_clicks_outside_frame_are_inert(tmp_path):
                 "a click %s the frame at (%d,%d) closed the dialog:\n%s" % (
                     where, col, row, "\n".join(s.display()))
         _dismiss(s)
-        s.key(F2_SAVE, delay=0.6)
-        saved = s.text()
+        saved = s.saved_text(F2_SAVE)
     assert saved == SEED, "the clicks reached the editor: %r" % saved
     assert not _options_applied(trace), "an outside click applied the options"
 

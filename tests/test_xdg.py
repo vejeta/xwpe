@@ -10,7 +10,6 @@ HOME is redirected to a tmp dir so each case is isolated.
 import glob
 import os
 import subprocess
-import tempfile
 
 import pytest
 from wpe_driver import WpeSession, ALT, WPE_BIN
@@ -38,7 +37,8 @@ def _cfg(home):
 
 
 def test_config_written_under_xdg(tmp_path):
-    home = tempfile.mkdtemp()
+    home = str(tmp_path / "home")
+    os.makedirs(home)
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "HOME": home, **_XDG}
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     env_extra=dict(env), filename="t.c") as s:
@@ -52,14 +52,15 @@ def test_config_written_under_xdg(tmp_path):
 def test_legacy_config_is_migrated(tmp_path):
     # make a real config, relocate it to the legacy ~/.xwpe/ path, then a fresh
     # run must migrate it to XDG and load its value.
-    src_home = tempfile.mkdtemp()
+    src_home = str(tmp_path / "src_home")
+    os.makedirs(src_home)
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "HOME": src_home, **_XDG}
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
                     env_extra=dict(env), filename="t.c") as s:
         s.key(ALT.AI); s._drain(0.4); s.key("y"); s._drain(0.6)
     cfg = open(_cfg(src_home)).read().replace("AIPolicy : edits", "AIPolicy : auto")
 
-    home = tempfile.mkdtemp()
+    home = str(tmp_path / "home")
     os.makedirs(os.path.join(home, ".xwpe"))
     open(os.path.join(home, ".xwpe", "xwperc"), "w").write(cfg)
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",
@@ -79,7 +80,8 @@ def test_legacy_config_is_migrated(tmp_path):
 
 
 def test_ai_state_under_xdg_state(tmp_path):
-    home = tempfile.mkdtemp()
+    home = str(tmp_path / "home")
+    os.makedirs(home)
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
            "XWPE_AI_MOCK_REPLY": "hi", "HOME": home, **_XDG}
     with WpeSession(str(tmp_path), "int main(void){return 0;}\n",

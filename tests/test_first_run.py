@@ -50,6 +50,18 @@ def test_a_new_profile_is_asked_and_enter_picks_modern(tmp_path):
     assert _options2(tmp_path) & MODERN_BITS == MODERN_BITS
 
 
+# @scenario SC-modern-keymap-19
+def test_the_status_row_after_modern_names_the_key_of_the_palette(tmp_path):
+    """A new user who picked Modern is told which key lists every command and
+    file, from the key table."""
+    s = _run(tmp_path)
+    try:
+        s.key(ENTER, delay=0.5)
+        assert "Ctrl-P: commands and files" in _screen(s), _screen(s)
+    finally:
+        s.close()
+
+
 # @scenario SC-menus-30
 def test_the_question_says_the_menus_are_the_same_in_both(tmp_path):
     """A user who picks Modern must not take the Borland bar for the wrong

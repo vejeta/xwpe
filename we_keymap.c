@@ -27,9 +27,11 @@
 
 /* The terminal's "Alt-<cursor key>" rows (ESC then the key) keep the codes
    the console always gave them: Alt-Left and Alt-Right move by word like
-   Ctrl-Left and Ctrl-Right, Alt-Up and Alt-Down page, Alt-Home and Alt-End
-   jump like Ctrl-Home and Ctrl-End.  They are rows here, so the graphical
-   displays give the same answer. */
+   Ctrl-Left and Ctrl-Right, Alt-Home and Alt-End jump like Ctrl-Home and
+   Ctrl-End.  Alt-Up and Alt-Down are keys of their own (WPE_ALT_UP, WPE_ALT_DOWN),
+   which a key set that binds nothing to them reads as PgUp and PgDn
+   (wpe_binding_fold); Shift with them is still Shift-PgUp and Shift-PgDn.
+   They are rows here, so the graphical displays give the same answer. */
 const WpeKeyRow wpe_key_table[] = {
  { WPE_KEY_F1,  NONE, F1  }, { WPE_KEY_F1,  CTRL, CF1  }, { WPE_KEY_F1,  ALT, AF1  },
  { WPE_KEY_F2,  NONE, F2  }, { WPE_KEY_F2,  CTRL, CF2  }, { WPE_KEY_F2,  ALT, AF2  },
@@ -44,8 +46,12 @@ const WpeKeyRow wpe_key_table[] = {
  { WPE_KEY_F11, NONE, F11 }, { WPE_KEY_F11, CTRL, CF11 }, { WPE_KEY_F11, ALT, AF11 },
  { WPE_KEY_F12, NONE, F12 }, { WPE_KEY_F12, CTRL, CF12 }, { WPE_KEY_F12, ALT, AF12 },
 
- { WPE_KEY_UP,    NONE, CUP  }, { WPE_KEY_UP,    ALT, BUP  },
- { WPE_KEY_DOWN,  NONE, CDO  }, { WPE_KEY_DOWN,  ALT, BDO  },
+ { WPE_KEY_UP,    NONE, CUP  }, { WPE_KEY_UP,    ALT, WPE_ALT_UP  },
+ { WPE_KEY_DOWN,  NONE, CDO  }, { WPE_KEY_DOWN,  ALT, WPE_ALT_DOWN  },
+ { WPE_KEY_UP,    ALT | SHFT, BUP + WPE_KEY_SHIFT_OFFSET },
+ { WPE_KEY_DOWN,  ALT | SHFT, BDO + WPE_KEY_SHIFT_OFFSET },
+ { WPE_KEY_UP,    CTRL | SHFT | ALT, WPE_CSA_UP },
+ { WPE_KEY_DOWN,  CTRL | SHFT | ALT, WPE_CSA_DOWN },
  { WPE_KEY_LEFT,  NONE, CLE  }, { WPE_KEY_LEFT,  CTRL, CCLE }, { WPE_KEY_LEFT,  ALT, CCLE },
  { WPE_KEY_RIGHT, NONE, CRI  }, { WPE_KEY_RIGHT, CTRL, CCRI }, { WPE_KEY_RIGHT, ALT, CCRI },
  { WPE_KEY_HOME,  NONE, POS1 }, { WPE_KEY_HOME,  CTRL, CPS1 }, { WPE_KEY_HOME,  ALT, CPS1 },
@@ -123,6 +129,9 @@ int wpe_key_code(WpeBaseKey base, unsigned mods)
 {
  int code, plain;
 
+ code = wpe_key_row_code(base, mods);       /* a chord with a row of its own, all three held too */
+ if (code != 0)
+  return(code);
  if (mods & WPE_MOD_CTRL)
   mods &= ~WPE_MOD_ALT;          /* Control wins when both are held */
  code = wpe_key_row_code(base, mods);

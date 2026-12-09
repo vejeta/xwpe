@@ -38,6 +38,9 @@ typedef struct {
 /* An action in the Borland style only. */
 #define BAR_B(action, stem, x) \
  { WPE_ACT_##action, STYLE_B, { (stem), (stem) }, { (x), (x) }, 0, 0, 0 }
+/* An action in the Modern style only. */
+#define BAR_C(action, stem, x) \
+ { WPE_ACT_##action, STYLE_C, { (stem), (stem) }, { (x), (x) }, 0, 0, 0 }
 /* A fixed entry in both styles with the same label and column. */
 #define FIX(text, x, hi, n, code) \
  { WPE_ACT_NONE, STYLE_BOTH, { (text), (text) }, { (x), (x) }, (hi), (n), (code) }
@@ -59,6 +62,7 @@ static const WpeBarSpec eblst_spec[] = {
  BAR2(CLOSE_WINDOW, "Close W.", 28, "Close", 27),
  BAR2(FIND, "Search", 45, "Find", 37),
  BAR2(SEARCH_AGAIN, "S.Again", 56, "Next", 46),
+ BAR_C(QUICK_OPEN, "Cmd", 55),
  BAR2(QUIT, "Quit", 68, "Quit", 67)
 };
 
@@ -66,14 +70,16 @@ static const WpeBarSpec eblst_spec[] = {
    C's bar said, so the bar names it.  "Close" and "Again" are shortened to
    keep every key on an 80-column row; the plain editor (we) has no F9 and
    keeps the bar above.  The Modern style names Alt-M for Make, and its
-   keys are shorter, so it has room for the entry too.  The Messages bar is
-   the one that offers Compile and Make by name. */
+   keys are shorter, so it has room for the entry too, and for "^P Cmd", the
+   key that opens the box where commands and files are found by name.  The
+   Messages bar is the one that offers Compile and Make by name. */
 static const WpeBarSpec eblst_prog_spec[] = {
  BAR2(HELP_EDITOR, "Help", 0, "Help", 0), BAR2(SAVE, "Save", 9, "Save", 9),
  BAR2(FILE_MANAGER, "Files", 18, "Open", 18),
- BAR2(CLOSE_WINDOW, "Close", 28, "Close", 27), BAR2(FIND, "Search", 37, "Find", 37),
- BAR2(SEARCH_AGAIN, "Again", 48, "Next", 46), BAR2(MAKE, "Build", 58, "Make", 55),
- BAR2(QUIT, "Quit", 68, "Quit", 67)
+ BAR2(CLOSE_WINDOW, "Close", 28, "Close", 27), BAR2(FIND, "Search", 37, "Find", 36),
+ BAR2(SEARCH_AGAIN, "Again", 48, "Next", 45), BAR2(MAKE, "Build", 58, "Make", 53),
+ BAR_C(QUICK_OPEN, "Cmd", 64),
+ BAR2(QUIT, "Quit", 68, "Quit", 71)
 };
 
 /* Editor bottom bar shown ONLY while an LSP-supported file is the active window
@@ -358,4 +364,117 @@ int e_bar_length(WOPT *bar)
   if (e_bars[b].bar == bar)
    return(e_bars[b].count);
  return(0);
+}
+
+/**
+ * e_pack_button_bar - Arrange a status-bar's clickable shortcuts compactly.
+ * @bar: the button list to lay out (modified in place).
+ * @n:   number of buttons in @bar.
+ * @x0:  first column.
+ * @gap: blank columns left between adjacent buttons.
+ *
+ * Gives a window's bottom shortcut bar (F1 Help, Add, Delete, ...) the same
+ * tight, left-aligned look as the editor's, instead of wide gaps the user
+ * reads as "broken".  Each label is placed right after the previous one with
+ * a uniform gap, and the stored position drives both where the label is drawn
+ * and where a mouse click on it lands, so what the user sees and what they
+ * can click always agree.
+ */
+void e_pack_button_bar(WOPT *bar, int n, int x0, int gap)
+{
+ int i, x = x0;
+
+ for (i = 0; i < n; i++)
+ {
+  bar[i].x = x;
+  x += (int)strlen(bar[i].t) + gap;
+ }
+}
+
+/** The widest gap between entries that still lets the last one end whole.
+    The entries are drawn one column in and the last must end at or before
+    the second column from the right edge; a gap of two reproduces the
+    hand-tuned spacing, one is the tightest that keeps the entries apart. */
+#define BAR_WIDE_GAP 2
+#define BAR_TIGHT_GAP 1
+
+/**
+ * e_bar_pack_to_fit - Lay a bar out again, tight, so its last entry ends whole.
+ * @bar: a bar whose entry text changed (a server's name on the language
+ *   server bar).
+ *
+ * What the user gets: the last entry (Alt-X Quit) is never cut at the right
+ * edge, whatever the name of the language server.  The wide gap is used when
+ * the row still fits with it, the tight one when it does not.
+ */
+static void e_bar_pack_to_fit(WOPT *bar)
+{
+ int i, sum = 0, n = e_bar_length(bar);
+
+ for (i = 0; i < n; i++)
+  sum += (int)strlen(bar[i].t);
+ e_pack_button_bar(bar, n, 0,
+                   (sum + (n - 1) * BAR_WIDE_GAP <= MAXSCOL - 2) ? BAR_WIDE_GAP : BAR_TIGHT_GAP);
+}
+
+/* Where the language-server name sits on the two bars that carry it. */
+#define BAR_LSP_NAME_ENTRY 5
+#define BAR_LSPAI_NAME_ENTRY 4
+
+/** The words before a server's name on its entry. */
+#define BAR_LSP_PREFIX "Alt-Q ? "
+/** The fewest letters of a server's name kept when the row is short of room. */
+#define BAR_NAME_MIN_KEEP 4
+/** The mark that says a server's name was cut ("pyright" reads "pyrig~"). */
+#define BAR_NAME_CUT_MARK "~"
+
+/**
+ * e_bar_name_entry - Name the server on one bar, cutting the name to the room.
+ * @bar: the bar; @idx: the entry that carries the name; @label: the text
+ *   that entry will keep; @size: its size; @server: the server's name.
+ *
+ * What the user gets: the entry reads "Alt-Q ? <server>" and the row still
+ * ends with a whole Quit.  When the other entries leave too little room for
+ * the full name, the name is cut to the room that is left and ends in "~"
+ * (pyright shows as "pyrig~" on the Borland bar), never below
+ * BAR_NAME_MIN_KEEP letters.  Every entry of the row is packed tight to the
+ * room by the same rule, so a server added later needs no change here.
+ */
+static void e_bar_name_entry(WOPT *bar, int idx, char *label, size_t size,
+                             const char *server)
+{
+ int i, others = 0, n = e_bar_length(bar), len = (int)strlen(server);
+ int room, keep = len;
+ const char *mark = "";
+
+ for (i = 0; i < n; i++)
+  if (i != idx)
+   others += (int)strlen(bar[i].t);
+ room = MAXSCOL - 2 - others - (n - 1) * BAR_TIGHT_GAP - (int)strlen(BAR_LSP_PREFIX);
+ if (len > room)
+ {
+  keep = room - (int)strlen(BAR_NAME_CUT_MARK);
+  if (keep < BAR_NAME_MIN_KEEP)
+   keep = BAR_NAME_MIN_KEEP;
+  /* a floor that reaches the whole name cuts nothing, so it gets no mark */
+  /* a floor that reaches the whole name cuts nothing, so it gets no mark */
+  if (keep < len)
+   mark = BAR_NAME_CUT_MARK;
+ }
+ snprintf(label, size, BAR_LSP_PREFIX "%.*s%s", keep, server, mark);
+ bar[idx].t = label;
+ e_bar_pack_to_fit(bar);
+}
+
+void e_bars_name_server(const char *server)
+{
+ static char label[E_BAR_LABEL_LEN];
+#ifdef WPE_AI
+ static char label_ai[E_BAR_LABEL_LEN];
+#endif
+
+ e_bar_name_entry(eblst_lsp_bar, BAR_LSP_NAME_ENTRY, label, sizeof(label), server);
+#ifdef WPE_AI
+ e_bar_name_entry(eblst_lspai_bar, BAR_LSPAI_NAME_ENTRY, label_ai, sizeof(label_ai), server);
+#endif
 }

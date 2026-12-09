@@ -86,6 +86,8 @@ static int g_mouse_pending;       /* a click/scroll code awaiting e_w_getch */
 static unsigned long g_ptr_events; /* pointer events heard so far: a held
                                       button's wait compares it before and
                                       after to tell the pointer woke it   */
+static unsigned long g_ptr_releases; /* button releases heard so far        */
+static int g_ptr_release_after_key;  /* the last release found a key queued  */
 static const char *g_wl_mousetest;/* XWPE_WL_MOUSETEST: report first mouse code */
 static const char *g_wl_dump_path;/* XWPE_WL_DUMP: mirror each frame to this PPM */
 
@@ -979,6 +981,22 @@ static void ptr_motion(void *data, struct wl_pointer *p, uint32_t time,
  g_ptr_py = wl_fixed_to_int(sy);
 }
 
+/**
+ * wl_note_release_order - Note whether a key was already typed when a button
+ * came up.
+ *
+ * What the user gets: a release followed by a key in one wake runs the row
+ * the release was on, and a key followed by a release chooses nothing, in
+ * the order the user did them (the hold's wait reads this after one
+ * dispatch, where both have arrived).  Wayland has no queue the two share,
+ * so the order is noted when the release is heard.
+ */
+static void wl_note_release_order(void)
+{
+ g_ptr_release_after_key = (wpe_wlkeys_waiting() > 0);
+ g_ptr_releases++;
+}
+
 static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
                        uint32_t time, uint32_t button, uint32_t state)
 {
@@ -1008,6 +1026,7 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
  else
  {
   g_ptr_btn &= ~bit;
+  wl_note_release_order();
  }
 }
 
@@ -1901,9 +1920,11 @@ static int e_w_refresh(void)
  * What the user gets: the one place the queue and the pending click are read
  * for presses.  The queued keys come first, then the one click that is kept
  * (the display keeps only the last), as the display has always given them; a
- * wheel step is taken and answered as something that is no press, so a loop
- * that only wants typing sees neither.
- * Return: WPE_TYPED_NONE, WPE_TYPED_KEY or WPE_TYPED_OTHER.
+ * wheel step is answered as a wheel step with its scroll code, so the key
+ * loop's turn can keep it and a loop that only wants typing does not take it
+ * for a key.
+ * Return: WPE_TYPED_NONE, WPE_TYPED_KEY or WPE_TYPED_WHEEL (the key is its
+ * scroll code).
  */
 static int e_w_take_next(int *key)
 {
@@ -1925,7 +1946,10 @@ static int e_w_take_next(int *key)
   return WPE_TYPED_KEY;
  }
  if (code > 0)
-  return WPE_TYPED_OTHER;
+ {
+  *key = code;
+  return WPE_TYPED_WHEEL;
+ }
  return WPE_TYPED_NONE;
 }
 
@@ -2120,7 +2144,8 @@ static void wl_trace_key_counts(void)
 static int e_w_getch(void)
 {
  int code;
- unsigned long top_before;        /* what was on top before the wait */
+ WpeWaitMark wait_mark;           /* what the owner had seen before the wait */
+ int notice;                      /* what the owner says happened during it */
 
  e_refresh();
 
@@ -2191,18 +2216,20 @@ static int e_w_getch(void)
    e_refresh();
    continue;
   }
-  top_before = e_window_top_count();
+  wait_mark = wpe_paint_wait_begin();
   wl_pump_once(1);                 /* block in the shared poll, then dispatch */
   /* A build that ended while the editor waited can put another window on
-     top.  No physical key was consumed, so the wait says so with a code of
-     its own and the key loop leaves; a configure that arrived at the same
-     time is still pending and is applied at the top of the next turn, as
-     WPE_RESIZE above is.  A box that owns the screen keeps the build's end
-     behind itself, so only the editor's own loops, at depth 0, are told. */
-  if (e_window_top_count() != top_before && wpe_paint_modal_depth() == 0)
+     top, and an answer can wait for the key loop's turn.  No physical key
+     was consumed, so the wait says so with a code of its own and the key
+     loop goes round; a configure that arrived at the same time is still
+     pending and is applied at the top of the next turn, as WPE_RESIZE above
+     is.  A box that owns the screen keeps both behind itself, so only the
+     editor's own loops, at depth 0, are told. */
+  notice = wpe_paint_wait_notice(&wait_mark);
+  if (notice)
   {
    e_input_was_char = 0;
-   return WPE_TOP_CHANGED;
+   return notice;
   }
  }
 }
@@ -2382,20 +2409,30 @@ static void wl_conn_hold_dispatch(int bound_ms)
  * Wayland has no synchronous pointer query, so the wait is the one place the
  * connection is read: the listeners keep the held mask and the position
  * (fk_w_mouse reports them).  A configure is only noted by the pump, and the
- * hold's owner takes it at its one point.  Keys stay with the key owner's
- * queue for after the hold.
- * Return: E_HOLD_WAKE_POINTER when the pointer spoke, E_HOLD_WAKE_LOST when
- * the compositor is gone, else E_HOLD_WAKE_NOTHING.
+ * hold's owner takes it at its one point.  A key typed ends the hold without
+ * being read (the click chooses nothing) and stays in the key owner's queue
+ * for the reader after the hold, once.
+ * Return: E_HOLD_WAKE_POINTER when the pointer spoke, E_HOLD_WAKE_KEY when a
+ * key was typed, E_HOLD_WAKE_LOST when the compositor is gone, else
+ * E_HOLD_WAKE_NOTHING.
  */
 static EHoldWake fk_w_hold_wait(int bound_ms)
 {
  unsigned long before = g_ptr_events;
+ unsigned long releases_before = g_ptr_releases;
 
  if (!WpeWl.display || WpeWl.lost)
   return E_HOLD_WAKE_LOST;
+ if (wpe_wlkeys_waiting() > 0)
+  return E_HOLD_WAKE_KEY;
  wl_conn_hold_dispatch(bound_ms);
  if (WpeWl.lost)
   return E_HOLD_WAKE_LOST;
+ /* A release heard before the key is the pointer's word; the key waits and
+    ends the next wait. */
+ if (wpe_wlkeys_waiting() > 0 &&
+     !(g_ptr_releases != releases_before && !g_ptr_release_after_key))
+  return E_HOLD_WAKE_KEY;
  if (g_ptr_events != before)
   return E_HOLD_WAKE_POINTER;
  return E_HOLD_WAKE_NOTHING;

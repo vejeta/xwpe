@@ -20,6 +20,45 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The language server is now read while an answer's tooltip, list or menu is
+  open.  A second request that is out is answered and shown after the box
+  closes instead of running into "Gave up waiting", and a server's own request
+  gets its reply.  An answer opens between two keys, never from inside the
+  read that took it: a key typed at the same moment is handled first (the
+  answer is dropped as stale when that key changed the text), a wheel step
+  typed then is kept and scrolls the view, and Esc typed then gives the ready
+  answer up and says so, as it does for one still out.
+* `wpe` on a terminal it cannot drive (TERM=dumb, no cursor addressing)
+  says "Terminal Not in the right mode" and exits with status 1 instead
+  of crashing: the end of the session cleared the build server's
+  waiting line through a window that was not made yet.
+* `xwpe` no longer draws its text spaced out in a grid too wide for the
+  window when the desktop's monospace font is not installed.  Homebrew's
+  gsettings on macOS answers GNOME's default, "Adwaita Mono"; the font map
+  put a proportional face in its place, whose wide "M" set the cell.  A
+  family the machine lacks now gives way to "monospace", at the size the
+  setting asks for.
+* The XQuartz build of `xwpe` on macOS no longer crashes at start.  configure
+  took libX11 from /usr/X11 (XQuartz's own libraries) and Pango from
+  Homebrew, so the editor loaded two Cairos and died in its first Pango
+  call.  libX11 now comes from pkg-config, like Xft, Cairo and Pango, when
+  x11.pc is there; --x-includes / --x-libraries still pick the directories.
+* The XQuartz build of `xwpe` links on macOS again.  The editor's call into
+  libx11-compat's live-resize hook is a weak reference, which the Mach-O
+  linker refused against XQuartz's libX11; configure now names each such
+  hook to the linker (-Wl,-U) and its summary says how the hooks were linked.
+* The checkpoint and the review of a deep workspace no longer depend on
+  bubblewrap accepting a very long mount.  Bubblewrap before 0.12 passes the
+  options of the private copy of the git folder in one page; when they would
+  need 4096 bytes or more, the editor shows the git folder read-only whole and
+  says so in the trace, so a filter that writes into `.git` fails there and
+  the checkpoint takes the snapshot copies as it does for any such filter.
+  The pane now says when the sandbox refused to start, not that git failed,
+  and a long message of the sandbox keeps its last words in the trace.  The
+  review's commit has no read-only form: past the edge on bubblewrap before
+  0.12 it is not made and the pane says the workspace path is too deep for
+  the sandbox's private copy of git and to move the workspace to a shorter
+  path.
 * `xwpe-contain` now has a command line for the evaluation lanes:
   `xwpe-contain --workspace DIR [--shape tool|cli] [--rw PATH] [--ro PATH]
   [--mask PATH] [--net off|open] [--env NAME=VALUE] [--report] -- PROGRAM`
@@ -162,18 +201,53 @@ Bugs fixed in 1.6.x:
   the window manager waits for the release.  A debugger answer, a kept debugger
   key or an assistant reply that arrives during such a hold is drawn once the
   button is up instead of over it.
+* A key typed while a menu entry or a dialog button was held counted as the
+  release on a terminal, so dragging to New and pressing Esc opened a new
+  window and a key typed over a dialog button pressed it.  On every display
+  the key now ends the hold as a key: nothing is chosen, the key acts as
+  itself (Esc closes the menu) and the release that follows is not a click.
+  A click on the title of the dropdown that is open now closes it instead of
+  opening it again, and a drag from that title to a row runs the row.
+* A click on the status row of a window (F1 Help, Alt-X Quit) that a key, a
+  new size or another window cut short closed the window it was made in, the
+  File-Manager for one.  It now chooses nothing.  A window that was
+  maximized and then moved or resized by its title or corner is no longer
+  marked maximized when the drag is cut short by a new size.
 * On X11 a press on the desk outside a dialog, on a dialog's lower border,
   or on the menu bar row of the file manager made the editor use a whole core
   for as long as the button was down, and it did not end on SIGTERM
   meanwhile: the key reader answered the same click again at every turn.  A
   press is now reported once, when it happens, and those clicks wait for the
-  release like every other.  For now, until the next change to the menus, a
-  click on a title of the menu bar under an open dropdown switches menus
-  when the button comes up, not at the press (also on the terminal); that
-  change brings the switch back to the press, following the pointer as
-  Turbo Vision's menus do.  A middle or right button pressed on X11 while the
-  editor was busy now reports as a middle paste or a right copy, as
+  release like every other.  A middle or right button pressed on X11 while
+  the editor was busy now reports as a middle paste or a right copy, as
   documented; the old reading of the buttons swapped them.
+* The menus follow the pointer while the button is down, the Turbo Vision
+  way: the press on a title opens its dropdown at once, dragging across the
+  titles opens each one under the pointer, letting go on a row runs it and
+  letting go anywhere else closes the menu (letting go on the title leaves
+  its dropdown open for the keyboard, letting go on another title opens
+  that one).  A click on another title under an open
+  dropdown switches menus at the press.  The editor sleeps while the button
+  is down, so a menu held open no longer uses a whole core on X11 and
+  Wayland and the editor ends on SIGTERM meanwhile.  This replaces the
+  interim of the entry above, where that switch came on the release.
+* Moving or resizing a window by its title or a corner, moving a dialog by
+  its title, dragging a scrollbar thumb of a list, selecting text with the
+  mouse and carrying a file name in a list now sleep while the button is
+  down like every other held button: on X11 and Wayland the editor no
+  longer uses a whole core meanwhile and ends on SIGTERM, on a terminal it
+  ends on SIGTERM too.  A key typed during the drag ends it with the window
+  where it stands and is read once afterwards; a new size of the screen
+  ends it and the desk is drawn again.  The horizontal scrollbar thumb of a
+  list now lands on the entry it points at (it measured from the wrong
+  edge).
+* The arrow buttons at the ends of a window's scrollbars move the cursor one
+  step on a click and, held for a short moment, start to repeat at a steady
+  pace whether the pointer rests or moves, and stop at the release.  They
+  used to poll the pointer in a loop of their own, so on X11 and Wayland a
+  held arrow used a whole core and the editor did not end on SIGTERM
+  meanwhile.  The editor now sleeps between the steps, serves the end
+  request, and a new size stops the repeat.  A held arrow with nothing left to move draws nothing.
 * On a terminal, Esc typed while a mouse button was held made the editor use
   a whole core for ever: the release, a click and SIGTERM no longer ended it.
   Esc now ends the hold like any other key and the editor stays idle.
@@ -1641,6 +1715,47 @@ Changes
   node_modules, lists a link to a file, stops at 4000 files or 2000 folders
   and says "list cut" in the title, and refuses "name:0:5" and a line too large
   for a line.
+
+* The palette lists the commands that no menu has, and a command a menu hides
+  in this mode, beside the key the keys in use give each: Edit: Toggle Comment,
+  Comment Lines, Uncomment Lines, Move Line Up and Down, Duplicate Line (and
+  Up), Unindent, Delete Line, Delete to End of Line, Delete Word Left and
+  Right, Cursor to Top and Bottom of Window, the six help-file commands,
+  Window: Previous, and Block: Mark Word with the Borland keys and plain
+  blocks.  Options: Keys: Modern and Keys: Borland, and Blocks: Selection,
+  Anchor and WordStar, switch the key style and the block mode by name, as
+  the Editor options box does.  ":m3" goes to marker 3 (the Modern keys have
+  no Ctrl-O prefix to do it).  The Modern bottom bar shows "^P Cmd" in the
+  plain and the programming editor, and the status row after the first-run
+  choice of Modern names the key.
+
+* The Modern keys comment, move and copy lines.  Ctrl-/ (the byte 0x1f every
+  terminal sends) comments the cursor's line or the selected lines with the
+  language's comment mark from syntax_def, at the column the lines share, and
+  takes it off when they all have it; a language with only a pair (C) wraps
+  each line; a file with no known language says so and stays as it was.
+  Ctrl-K Ctrl-C and Ctrl-K Ctrl-U comment and uncomment.  Alt-Up and Alt-Down
+  move the lines one line up or down, the cursor, the selection and the
+  breakpoints with them, and Ctrl-Shift-Alt-Up and Down copy them.  Shift-Tab
+  takes a step of indent off the selected lines or the cursor's line.
+  Ctrl-PgDn and Ctrl-PgUp bring the next and the previous window to the
+  front (they went to the start and the end of the text; Ctrl-Home and
+  Ctrl-End do that in the Modern style).  Each is one change for Ctrl-Z.  The
+  Borland keys are as they were: Alt-Up and Alt-Down still page.  The
+  "^Q Quit" entry of the Modern programming bar is no longer cut at 80
+  columns.  A line command run from the palette with the block elsewhere
+  leaves a cursor that is not on those lines where it is, Shift-Tab keeps the
+  cursor on the same character and leaves a block marked on another line
+  marked, and a line such as "/* a */ int b; /* c */" is refused by Ctrl-/
+  instead of being broken.  After moving or copying a Shift selection, the
+  next Shift-arrow keeps extending that selection.  In the Modern style
+  Ctrl-PgUp is now the exact inverse of Ctrl-PgDn (one ring of windows, walked
+  in opposite directions, as the next and previous editor of VS Code), and
+  Alt-Up and Alt-Down page in a window whose text cannot change (Messages, a
+  Help page, a read-only file) instead of being refused as a line move.  The
+  Borland bar with the pyright language server no longer draws "Alt-X Qui"
+  cut at 80 columns: the server's name is cut to the room the row has
+  ("pyrig~") and Search keeps its name.
 
 * Security fix: Build & fix no longer runs a command hidden in a file name.
   With no makefile, it checks the current C file with gcc, and a name such

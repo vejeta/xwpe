@@ -1949,6 +1949,25 @@ static int e_x_key_press_code(XKeyEvent *ev)
 
 /* The ordinary mouse buttons; the wheel's are 4 and 5 and are not presses. */
 #define E_X_LAST_BUTTON 3
+#define X_WHEEL_UP_BUTTON   4
+#define X_WHEEL_DOWN_BUTTON 5
+
+/**
+ * e_x_wheel_key - The scroll key a pointer button stands for.
+ * @button: the button number of a ButtonPress.
+ *
+ * What the user gets: the wheel scrolls the view the same whether the press
+ * is read by the key loop or taken off the queue by a screen owner.
+ * Return: WPE_SCROLL_UP or WPE_SCROLL_DOWN for a wheel step, else 0.
+ */
+static int e_x_wheel_key(unsigned int button)
+{
+ if (button == X_WHEEL_UP_BUTTON)
+  return(WPE_SCROLL_UP);
+ if (button == X_WHEEL_DOWN_BUTTON)
+  return(WPE_SCROLL_DOWN);
+ return(0);
+}
 
 /**
  * e_x_press_counts - Is a queued press something the user pressed?
@@ -2027,7 +2046,9 @@ static void e_x_live_resize_reflow(int win_pixel_w, int win_pixel_h)
 }
 
 /* Register the reflow hook with libx11-compat if it is present.  Declared weak
-   so a build against a real libX11 (symbol absent) links and no-ops. */
+   so a build against a real libX11 (symbol absent) links and no-ops; the name
+   is in configure's xwpe_shim_hooks, which tells the Mach-O linker to leave it
+   unresolved. */
 extern void libx11CompatRegisterLiveResizeReflow(void (*)(int, int))
  __attribute__((weak));
 void e_x_register_live_resize(void)
@@ -2148,11 +2169,13 @@ static void e_x_flush_painted(void)
 
 /* e_x_wait_for_event: no bound but what the loop's timers give. */
 #define E_X_WAIT_NO_BOUND (-1)
-/* e_x_wait_for_event: which events end the wait.  A hold or a drag keeps
-   the keys and the close request for the key reader; the key reader itself
-   is woken by every event. */
+/* e_x_wait_for_event: which events end the wait.  A drag keeps the keys and
+   the close request for the key reader; a hold ends on a typed key as well
+   (the key stays queued for the reader after it); the key reader itself is
+   woken by every event. */
 #define E_X_WAKE_ON_POINTER 0
 #define E_X_WAKE_ON_ANY_EVENT 1
+#define E_X_WAKE_ON_POINTER_OR_KEY 2
 static void e_x_wait_for_event(int bound_ms, int wake_on);
 
 int e_x_getch()
@@ -2165,7 +2188,8 @@ int e_x_getch()
  unsigned int key_b;
  XSizeHints size_hints;
  int keyboard_watched;
- unsigned long top_before;        /* what was on top before the wait */
+ WpeWaitMark wait_mark;           /* what the owner had seen before the wait */
+ int notice;                      /* what the owner says happened during it */
 
  if (e_x_apply_pending_resize())
   return WPE_RESIZE;
@@ -2206,19 +2230,20 @@ int e_x_getch()
    extern void e_d_place_cursor_in_messages(void);
    if (e_d_async_pending)
     e_d_place_cursor_in_messages();
-   top_before = e_window_top_count();
+   wait_mark = wpe_paint_wait_begin();
    e_x_wait_for_event(E_X_WAIT_NO_BOUND, E_X_WAKE_ON_ANY_EVENT);
    /* A build that ended while the editor waited can put another window on
-      top.  No physical key was consumed, so the wait says so with a code of
-      its own and the key loop leaves; a resize that arrived at the same time
-      is still pending and is laid out at the top of the next turn, exactly
-      as WPE_RESIZE above is.  A box that owns the screen keeps the build's
-      end behind itself, so only the editor's own loops, at depth 0, are
-      told. */
-   if (e_window_top_count() != top_before && wpe_paint_modal_depth() == 0)
+      top, and an answer can wait for the key loop's turn.  No physical key
+      was consumed, so the wait says so with a code of its own and the key
+      loop goes round; a resize that arrived at the same time is still
+      pending and is laid out at the top of the next turn, exactly as
+      WPE_RESIZE above is.  A box that owns the screen keeps both behind
+      itself, so only the editor's own loops, at depth 0, are told. */
+   notice = wpe_paint_wait_notice(&wait_mark);
+   if (notice)
    {
     e_input_was_char = 0;          /* the editor's own code is never a typed character */
-    return WPE_TOP_CHANGED;
+    return notice;
    }
   }
   if (!XPending(WpeXInfo.display))
@@ -2270,10 +2295,9 @@ int e_x_getch()
      return(c);
     break;
    case ButtonPress:
-    if (report.xbutton.button == 4)
-     return(WPE_SCROLL_UP);
-    if (report.xbutton.button == 5)
-     return(WPE_SCROLL_DOWN);
+    c = e_x_wheel_key(report.xbutton.button);
+    if (c != 0)
+     return(c);
     key_b = report.xbutton.state;
     e_mouse.k = (key_b & ShiftMask) ? 3 : 0 +
       (key_b & ControlMask) ? 4 : 0 +
@@ -2304,15 +2328,18 @@ int e_x_getch()
  * button mask with the click's place in e_mouse.
  *
  * What the user gets: the one place the queue is read for presses.  A wheel
- * step and a key with no code are taken and answered as something that is no
- * press, so a caller that wants every key goes on past them and none is left
- * behind in the queue.
- * Return: WPE_TYPED_NONE, WPE_TYPED_KEY or WPE_TYPED_OTHER.
+ * step is answered as a wheel step with its scroll code, so the key loop's
+ * turn can keep it; a key with no code is taken and answered as something
+ * that is no press, so a caller that wants every key goes on past it and
+ * none is left behind in the queue.
+ * Return: WPE_TYPED_NONE, WPE_TYPED_KEY, WPE_TYPED_WHEEL (the key is its
+ * scroll code) or WPE_TYPED_OTHER.
  */
 static int e_x_take_press(int *key)
 {
  XEvent report;
  int c;
+ int wheel;
  unsigned int key_b;
 
  if (!e_x_conn_usable("the event queue"))
@@ -2339,6 +2366,12 @@ static int e_x_take_press(int *key)
   if(report.xbutton.button == 1) c |= 1;
   if(report.xbutton.button == 2) c |= 2;
   if(report.xbutton.button == 3) c |= 4;
+  wheel = e_x_wheel_key(report.xbutton.button);
+  if (wheel != 0)
+  {
+   *key = wheel;
+   return(WPE_TYPED_WHEEL);
+  }
   if (c == 0)
    return(WPE_TYPED_OTHER);
   *key = -c;
@@ -2855,6 +2888,77 @@ static Bool e_x_probe_wakes_a_hold(Display *dpy, XEvent *ev, XPointer arg)
 }
 
 /**
+ * e_x_is_a_typed_key - Is this queued event a key the user typed?
+ *
+ * A press of a modifier alone (Shift, Ctrl, Alt, a lock) is no key: it
+ * gives the editor nothing to read, so it does not end a hold.  The test
+ * only looks at the key's symbol and leaves the compose state alone.
+ * Return: True for a key press that is not a modifier.
+ */
+static Bool e_x_is_a_typed_key(const XEvent *ev)
+{
+ if (ev->type != KeyPress)
+  return False;
+ return IsModifierKey(XLookupKeysym((XKeyEvent *)&ev->xkey, 0)) ? False : True;
+}
+
+/**
+ * e_x_probe_wakes_a_hold_or_key - The hold's probe, which a typed key wakes
+ * as well; the key stays queued.
+ */
+static Bool e_x_probe_wakes_a_hold_or_key(Display *dpy, XEvent *ev, XPointer arg)
+{
+ if (e_x_is_a_typed_key(ev))
+  *(int *)arg = 1;
+ return e_x_probe_wakes_a_hold(dpy, ev, arg);
+}
+
+/* What a hold's queue probe found first: neither, a typed key, or the
+   release of the button. */
+enum { E_X_HOLD_FIRST_NONE, E_X_HOLD_FIRST_KEY, E_X_HOLD_FIRST_RELEASE };
+
+/**
+ * e_x_probe_finds_first_key_or_release - Note which of a typed key and a
+ * button release comes first in the queue; every event stays queued.
+ */
+static Bool e_x_probe_finds_first_key_or_release(Display *dpy, XEvent *ev,
+                                                 XPointer arg)
+{
+ int *first = (int *)arg;
+
+ (void)dpy;
+ if (*first != E_X_HOLD_FIRST_NONE)
+  return False;
+ if (e_x_is_a_typed_key(ev))
+  *first = E_X_HOLD_FIRST_KEY;
+ else if (ev->type == ButtonRelease)
+  *first = E_X_HOLD_FIRST_RELEASE;
+ return False;
+}
+
+/**
+ * e_x_hold_first_decisive - Which came first during the hold, a typed key or
+ * the release of the button?
+ *
+ * What the user gets: a release followed by a key in one wake runs the row
+ * the release was on, and a key followed by a release chooses nothing, in the
+ * order the user did them.  Nothing is read: the reader after the hold finds
+ * the key once.
+ * Return: E_X_HOLD_FIRST_KEY, E_X_HOLD_FIRST_RELEASE or E_X_HOLD_FIRST_NONE.
+ */
+static int e_x_hold_first_decisive(void)
+{
+ XEvent ev;
+ int first = E_X_HOLD_FIRST_NONE;
+
+ if (!e_x_conn_usable("a key typed during a held button"))
+  return E_X_HOLD_FIRST_NONE;
+ XCheckIfEvent(WpeXInfo.display, &ev, e_x_probe_finds_first_key_or_release,
+               (XPointer)&first);
+ return first;
+}
+
+/**
  * e_x_probe_wakes_a_key_wait - Tell that any event is queued, and leave it
  * queued.
  *
@@ -2912,6 +3016,8 @@ static void e_x_wait_for_event(int bound_ms, int wake_on)
   return;
  if (wake_on == E_X_WAKE_ON_ANY_EVENT)
   probe = e_x_probe_wakes_a_key_wait;
+ else if (wake_on == E_X_WAKE_ON_POINTER_OR_KEY)
+  probe = e_x_probe_wakes_a_hold_or_key;
  watched = (e_fd_watch(ConnectionNumber(WpeXInfo.display), POLLIN, NULL, NULL,
                        "the keyboard") == 0);
  /* The flush comes first: Xlib's flush reads the socket into its queue, so
@@ -2986,23 +3092,31 @@ static int e_x_hold_take_queued(void)
  *
  * What the user gets: the editor serves its loop while a button is down, so
  * a terminate request, a child that ended, a reply that came and another
- * program's request for the selection are served within one wait; a key
- * typed or a close request sent by the window manager during the hold waits
- * in the queue for the main reader.  The position comes from the level read
- * (fk_x_mouse) the owner makes after the wake.
- * Return: E_HOLD_WAKE_POINTER when the pointer spoke, E_HOLD_WAKE_LOST when
- * the server is gone, else E_HOLD_WAKE_NOTHING.  Never E_HOLD_WAKE_LAID_OUT:
+ * program's request for the selection are served within one wait; a close
+ * request sent by the window manager during the hold waits in the queue for
+ * the main reader.  A key typed ends the hold without being read (the click
+ * chooses nothing) and waits in the queue for the reader after it, once.
+ * The position comes from the level read (fk_x_mouse) the owner makes after
+ * the wake.
+ * Return: E_HOLD_WAKE_POINTER when the pointer spoke, E_HOLD_WAKE_KEY when a
+ * key was typed, E_HOLD_WAKE_LOST when the server is gone, else
+ * E_HOLD_WAKE_NOTHING.  Never E_HOLD_WAKE_LAID_OUT:
  * X11 only notes the size and the owner takes it.
  */
 static EHoldWake fk_x_hold_wait(int bound_ms)
 {
  if (!e_x_conn_usable("a held button"))
   return E_HOLD_WAKE_LOST;
- e_x_wait_for_event(bound_ms, E_X_WAKE_ON_POINTER);
+ e_x_wait_for_event(bound_ms, E_X_WAKE_ON_POINTER_OR_KEY);
  /* The wait above is the place that finds the loss out. */
  if (!e_x_conn_usable("a held button"))
   return E_HOLD_WAKE_LOST;
  e_x_hold_serve_queued();
+ /* A key typed before the release ends the hold: the click is not chosen and
+    the key waits in the queue for the reader after it.  A release that came
+    first is taken as the pointer's word, and the key ends the next wait. */
+ if (e_x_hold_first_decisive() == E_X_HOLD_FIRST_KEY)
+  return E_HOLD_WAKE_KEY;
  if (e_x_hold_take_queued())
   return E_HOLD_WAKE_POINTER;
  return E_HOLD_WAKE_NOTHING;

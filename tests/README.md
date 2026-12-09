@@ -520,8 +520,15 @@ A skip is never a pass.
   ["darwin"]`), never `PASS`.
 - On a Mac a `[SKIP]` line from the smoke is a skipped case whose message does
   not name the host, so its row reads `FAIL`. A missing `xwpe` for a variant is
-  a `FAIL` line. The graphical driver is not written yet, so a Mac run of
-  `SC-macos-28` reads `FAIL` today.
+  a `FAIL` line.
+- The graphical smoke types into the window through System Events
+  (`osascript`), so the terminal that runs it needs Accessibility (System
+  Settings > Privacy & Security); without it the line is a `[SKIP]` that
+  says so. The XQuartz variant also needs `xdotool`, which gives the X window
+  the keyboard (XQuartz shows its windows to no accessibility client). What
+  the editor holds is read from its state dump (`XWPE_TEST_DUMP_FD`) and what
+  it saved from the disk; `MACOS_GUI_SHOTS=<folder>` keeps a picture of each
+  window for a report.
 - A smoke that dies before its `totals:` line fails `SC-macos-14` (the smoke
   ran to completion) and leaves the checks it never printed `MISSING`.
 - `tests/check-macos-layer.sh` (part of `make check`) proves the three cases

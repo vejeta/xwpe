@@ -95,7 +95,7 @@ we_wayland.o XKB_KEY_ 38 keep the built-in keysym selftest's table of keys to fe
 we_term.o write 4 keep e_t_on_suspend's three writes of the modes and the signal handlers' one write of the release string, all to the terminal
 
 # console mouse, clipboard, display
-we_gpm.o STDIN_FILENO 4 keep isatty asks whether the terminal is the console, and a hold mutes and gives back the keyboard's descriptor in the loop; no read
+we_gpm.o STDIN_FILENO 3 keep isatty asks whether the terminal is the console, and a hold mutes and gives back the keyboard's descriptor in the loop; no read
 
 # children: started, signalled and reaped only by we_child.c (its
 # wpe_child_reap_now is the body of the SIGCHLD handler in we_unix.c).
@@ -117,7 +117,7 @@ we_edit.o e_getch 1 keep the one display read (e_key_wait), behind the door of t
 # on with work that draws, is a counted line.  Each moves onto the owner's one
 # decision (wpe_paint_show or wpe_paint_request) in the pass named; the count
 # may only fall.  A line that stays is a permanent exception with its reason.
-we_debug.o wpe_paint_idle 14 M5 the debugger's draw and hold tests move onto the owner's decision, the end of a session and the stop chains first
+we_debug.o wpe_paint_idle 13 M5 the debugger's draw and hold tests move onto the owner's decision, the end of a session and the stop chains first
 we_prog.o wpe_paint_idle 3 M5 the build's hold tests and the Messages replay
 we_hfkt.o wpe_paint_idle 2 M5 the kept status line's test and the cursor text under a box
 we_ai_ui.o wpe_paint_idle 2 M4 the assistant's reply and heartbeat tests

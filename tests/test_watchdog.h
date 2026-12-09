@@ -69,6 +69,14 @@ static inline long test_scaled_ms(long ms)
 	return v < 1.0 ? 1L : (long)v;
 }
 
+/** test_scaled_seconds - @secs times the scale, at least 1. */
+static inline int test_scaled_seconds(int secs)
+{
+	double v = (double)secs * test_wait_scale();
+
+	return v < 1.0 ? 1 : (int)v;
+}
+
 /** test_watchdog_fire - SIGALRM: say what did not finish, then leave.
     Async-signal-safe: one write of a line built when the alarm was armed. */
 static inline void test_watchdog_fire(int sig)

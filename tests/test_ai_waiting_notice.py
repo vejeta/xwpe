@@ -28,7 +28,7 @@ from wpe_driver import WpeSession, ALT, WPE_BIN, wait_trace, wait_until
 
 SEED = "int main(void){return 0;}\n"
 POLL_S = 25
-NOTICE_S = "2"
+NOTICE_S = 2             # the notice time at scale 1; the editor is handed it scaled
 HOLD_S = 6               # the chat answers this long after the request (stretched by the scale)
 HOLD_LONG_S = 10         # for a row whose probe is held until its own deadline
 WIDE = 180               # the notice is one wrapped row; a wide terminal keeps a phrase on one line
@@ -147,11 +147,14 @@ class _Stub(threading.Thread):
             pass
 
 
-def _env(tmp_path, srv, **more):
+def _env(tmp_path, srv, notice=NOTICE_S, **more):
+    """The editor's environment; @notice is the seconds of silence before the
+    notice at scale 1, handed to the editor scaled like the row's waits."""
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "ollama",
            "XWPE_AI_ENDPOINT": srv.url, "XWPE_AI_MODEL": "m",
-           "XWPE_AI_POLICY": "auto", "XWPE_AI_STALL_NOTICE": NOTICE_S,
+           "XWPE_AI_POLICY": "auto",
            "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
+    env.update(gui_owner.product_env("XWPE_AI_STALL_NOTICE", notice))
     env.update(more)
     return env
 
@@ -320,7 +323,7 @@ def test_the_probe_asks_the_server_of_the_request_not_the_current_options(tmp_pa
     held.start()
     other.start()
     try:
-        env = _env(tmp_path, held, XWPE_AI_STALL_NOTICE="12")
+        env = _env(tmp_path, held, notice=12)
         with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env) as s:
             _agent(s, "go")
             assert wait_until(s, held.chat_seen.is_set, tmo=POLL_S, what="the chat request"), _trace(tmp_path)
@@ -366,12 +369,13 @@ def test_a_server_that_is_gone_ends_the_request_at_once_naming_host_and_port(tmp
 def test_a_stream_that_stops_says_so_ends_nothing_and_esc_cancels(tmp_path):
     env = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
            "XWPE_AI_MOCK_REPLY": "first words", "XWPE_AI_MOCK_STALL": "1",
-           "XWPE_AI_POLICY": "auto", "XWPE_AI_STALL_NOTICE": NOTICE_S,
-           "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
+           "XWPE_AI_POLICY": "auto",
+           "XWPE_AI_TRACE": str(tmp_path / "ai.trace"),
+           **gui_owner.product_env("XWPE_AI_STALL_NOTICE", NOTICE_S)}
     with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env) as s:
         _agent(s, "think for ever")
         assert _wait_screen_has(s, "stream stopped for"), _screen(s)
-        s._drain(3 * int(NOTICE_S) + 1)             # three notice periods more: nothing ends by itself
+        s._drain(3 * NOTICE_S + 1)            # three notice periods more: nothing ends by itself
         standing = _screen(s)
         assert "agent end" not in _trace(tmp_path), _trace(tmp_path)
         s.key("\033", delay=1.0)
@@ -392,8 +396,8 @@ def _claude_stub(tmp_path, body):
     return {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "claudecli",
             "PATH": str(bindir) + ":" + os.environ.get("PATH", ""),
             "XWPE_AI_CONTAIN_PATH_ALLOW": str(bindir),
-            "XWPE_AI_STALL_NOTICE": NOTICE_S,
-            "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
+            "XWPE_AI_TRACE": str(tmp_path / "ai.trace"),
+            **gui_owner.product_env("XWPE_AI_STALL_NOTICE", NOTICE_S)}
 
 
 def _let_go(fifo):

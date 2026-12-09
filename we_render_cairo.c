@@ -1422,6 +1422,65 @@ static int cr_query_desktop_font(char *fontname, size_t size)
  return(wpe_capture_succeeded(ran, status) && fontname[0] != '\0');
 }
 
+/**
+ * cr_font_family_installed - Can the editor draw with this font family?
+ * @family: a family from the desktop's setting, e.g. "JetBrains Mono".
+ *
+ * A desktop setting can name a font this machine does not have: Homebrew's
+ * gsettings on macOS answers GNOME's default, "Adwaita Mono".  The font map
+ * would then draw with a face of its own choosing, often a proportional one
+ * whose wide "M" sets the cell, so every letter would stand alone in a cell
+ * too wide for it.  Asking first lets the editor keep "monospace" instead.
+ *
+ * Return: 1 when the font map lists @family (case does not matter), else 0.
+ */
+static int cr_font_family_installed(const char *family)
+{
+ PangoFontFamily **families = NULL;
+ int count = 0, i, found = 0;
+
+ pango_font_map_list_families(pango_cairo_font_map_get_default(),
+                              &families, &count);
+ for (i = 0; i < count && !found; i++)
+  found = g_ascii_strcasecmp(pango_font_family_get_name(families[i]),
+                             family) == 0;
+ g_free(families);
+ return found;
+}
+
+/**
+ * cr_font_setting_installed - Does a desktop font setting name a family the
+ * editor can draw with?
+ * @setting: the setting without its size, e.g. "JetBrains Mono Medium",
+ * "Liberation Mono Bold" or "Fira Code, monospace".
+ *
+ * A GNOME setting carries a style after the family and may list several
+ * families.  Pango parses it the way the window will, so a user whose
+ * setting is "JetBrains Mono Medium" keeps that font; only a setting none
+ * of whose families is installed gives way to "monospace".
+ *
+ * Return: 1 when any family of @setting is installed, else 0.
+ */
+static int cr_font_setting_installed(const char *setting)
+{
+ PangoFontDescription *desc = pango_font_description_from_string(setting);
+ const char *list = pango_font_description_get_family(desc);
+ gchar **names;
+ int i, found = 0;
+
+ if (!list)
+ {
+  pango_font_description_free(desc);
+  return 0;
+ }
+ names = g_strsplit(list, ",", -1);
+ for (i = 0; names[i] && !found; i++)
+  found = cr_font_family_installed(g_strstrip(names[i]));
+ g_strfreev(names);
+ pango_font_description_free(desc);
+ return found;
+}
+
 static const char *cr_get_system_monospace_font(void)
 {
  static char fontname[CR_FONT_QUERY_MAX];
@@ -1444,7 +1503,14 @@ static const char *cr_get_system_monospace_font(void)
    while (e > s && *e >= '0' && *e <= '9') *e-- = 0;
    while (e > s && *e == ' ') *e-- = 0;
   }
-  if (*s) return s;
+  /* A family the machine lacks gives way to "monospace"; the size stays,
+     it is still the size the user asked for. */
+  if (*s && cr_font_setting_installed(s))
+  {
+   wpe_ui_trace("font family kept: %s", s);
+   return s;
+  }
+  wpe_ui_trace("font family absent, monospace used: %s", s);
  }
  return "monospace";
 }

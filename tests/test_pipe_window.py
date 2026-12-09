@@ -96,7 +96,7 @@ def test_f2_on_a_window_from_a_pipe_is_save_as(tmp_path):
     saved = tmp_path / "kept.txt"
     with _from_pipe(tmp_path) as w:
         w.key("X")
-        w.key(F2, delay=1.0)
+        w.saved_text(F2, lands=False, delay=1.0)    # a box, not a write
         screen = _wait_said(w, SAVE_AS_BOX)
         assert SAVE_AS_BOX in screen, screen
         _name_into_box(w, "kept.txt")
@@ -106,7 +106,7 @@ def test_f2_on_a_window_from_a_pipe_is_save_as(tmp_path):
         assert MARK not in screen, screen
         assert (tmp_path / "t.c").read_text() == SEED, "the original file was written"
         w.key("Y")
-        w.key(F2, delay=1.0)
+        w.saved_text(F2, path=str(saved), delay=1.0)
         assert wait_until(w, lambda: _text_of(saved) == "XY" + SEED, STATE_WAIT_S), \
             "the second F2 did not save plainly: %r" % _text_of(saved)
         assert SAVE_AS_BOX not in _screen(w), _screen(w)

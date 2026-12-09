@@ -5,5 +5,5 @@
 #
 # A line that matches nothing is stale and fails the check.
 
-we_mouse.c|file = MALLOC(MLEN * sizeof(SCREENCELL))|the cells of one dragged file name, MLEN long
-we_mouse.c|bgrd = MALLOC(MLEN * sizeof(SCREENCELL))|the cells behind one dragged file name, MLEN long
+we_mouse.c|d->file = MALLOC(d->mlen * sizeof(SCREENCELL))|the cells of one dragged file name, mlen long
+we_mouse.c|d->bgrd = MALLOC(d->mlen * sizeof(SCREENCELL))|the cells behind one dragged file name, mlen long

@@ -3069,6 +3069,36 @@ int e_rep_win_tree(ECNT *cn)
  return(0);
 }
 
+/**
+ * e_ed_free_stack_views - Drop the saved picture of every window before the
+ * stack is reordered.
+ * @cn: the editor's windows.
+ *
+ * Shared by the two moves that change which window is in front, so the
+ * pictures of the windows are redrawn in their new order.
+ */
+static void e_ed_free_stack_views(ECNT *cn)
+{
+ int i;
+
+ for (i = cn->mxedt; i >= 1; i--)
+  e_free_view(&cn->f[i]->pic);
+}
+
+/**
+ * e_ed_stack_settled - Make the window now in front the current one and
+ * redraw the windows in their new order.
+ * @cn: the editor's windows; @front: the number of the window now in front.
+ *
+ * The last step of the two moves that reorder the stack; each of them has
+ * told e_window_stack_changed about its own writes before it calls this.
+ */
+static void e_ed_stack_settled(ECNT *cn, int front)
+{
+ cn->curedt = front;
+ e_rep_win_tree(cn);
+}
+
 void e_switch_window(int num, FENSTER *f)
 {
  ECNT *cn = f->ed;
@@ -3078,10 +3108,7 @@ void e_switch_window(int num, FENSTER *f)
  for (n = 1; cn->edt[n] != num && n < cn->mxedt; n++)
   ;
  if (n >= cn->mxedt) return;
- for (i = cn->mxedt; i >= 1; i--)
- {
-  e_free_view(&cn->f[i]->pic);
- }
+ e_ed_free_stack_views(cn);
  ft = cn->f[n];
  te = cn->edt[n];
  for ( i = n; i < cn->mxedt; i++)
@@ -3091,13 +3118,39 @@ void e_switch_window(int num, FENSTER *f)
  }
  cn->f[i] = ft;
  cn->edt[i] = te;
- cn->curedt = num;
  /* A raise changes what is on top without changing how many windows there
     are, so it is counted too: a key loop that compared pointers would miss
     it, and go on with the payload it fetched for the window that was there
     before. */
  e_window_stack_changed();
- e_rep_win_tree(cn);
+ e_ed_stack_settled(cn, num);
+}
+
+/**
+ * e_ed_front_to_back - Put the front window at the back of the stack.
+ * @cn: the editor's windows.
+ *
+ * The one move that undoes e_ed_next: the stack turns the other way, so the
+ * window that was second from the front comes to the front.  A sibling of
+ * e_switch_window: both free the views, move one window, count the change and
+ * make the new front current.
+ */
+static void e_ed_front_to_back(ECNT *cn)
+{
+ FENSTER *ft = cn->f[cn->mxedt];
+ int te = cn->edt[cn->mxedt];
+ int i;
+
+ e_ed_free_stack_views(cn);
+ for (i = cn->mxedt; i > 1; i--)
+ {
+  cn->edt[i] = cn->edt[i - 1];
+  cn->f[i] = cn->f[i - 1];
+ }
+ cn->f[1] = ft;
+ cn->edt[1] = te;
+ e_window_stack_changed();
+ e_ed_stack_settled(cn, cn->edt[cn->mxedt]);
 }
 
 /*    zoom windows   */
@@ -3422,10 +3475,39 @@ int e_ed_tile(FENSTER *f)
  return(0);
 }
 
+/**
+ * e_ed_bring_to_front - Bring the window in slot @slot to the front.
+ * @f: the window the command came from; @slot: the window's slot.
+ *
+ * The one place the window commands that pick a window by its place in the
+ * stack (next, previous) switch to it.
+ */
+static void e_ed_bring_to_front(FENSTER *f, int slot)
+{
+ e_switch_window(slot, f);
+}
+
 /*   call next window   */
 int e_ed_next(FENSTER *f)
 {
- if (f->ed->mxedt > 0) e_switch_window(f->ed->edt[1], f);
+ if (f->ed->mxedt > 0) e_ed_bring_to_front(f, f->ed->edt[1]);
+ return(0);
+}
+
+/**
+ * e_ed_prev - Previous window: the window before the front one, in the order
+ * Next walks.
+ * @f: the window the command came from.
+ *
+ * What the user gets: Ctrl-PgUp and Ctrl-PgDn walk the same ring of windows
+ * in opposite directions, so one key undoes the other whatever the number of
+ * windows open (VS Code's next and previous editor).  With one window open it
+ * does nothing.
+ * Return: 0.
+ */
+int e_ed_prev(FENSTER *f)
+{
+ if (f->ed->mxedt > 1) e_ed_front_to_back(f->ed);
  return(0);
 }
 

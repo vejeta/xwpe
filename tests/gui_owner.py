@@ -80,6 +80,7 @@ if HERE not in sys.path:
 
 import engine_guard  # noqa: E402
 import procinfo  # noqa: E402  (needs HERE on the path)
+import typed_keymap  # noqa: E402  (needs HERE on the path)
 
 IS_LINUX = procinfo.IS_LINUX
 IS_MACOS = procinfo.IS_MACOS
@@ -198,6 +199,10 @@ SERVER_START_S = 20.0
 # The Xvfb option that keeps the server's state when its last client leaves.
 X_SERVER_NORESET = "-noreset"
 COMPOSITOR_START_S = 20.0
+# The longest the keyboard layout may take to compile and load into a server,
+# and the folder (below the owner's tool folder) it is written to.
+KEYMAP_LOAD_S = 30.0
+KEYMAP_DIR = "xkb"
 # How many bytes the server's display-number pipe is read in.
 DISPLAY_LINE_MAX = 64
 # Errors of pidfd_open that mean "not here" (an old kernel, a container's
@@ -919,9 +924,11 @@ ROW_CLOCK.own_file(wait_for.__code__.co_filename)
 # The suffix of a name decides its unit: the editor reads *_MS in
 # milliseconds and every other duration in whole seconds.
 PRODUCT_MS_SUFFIX = "_MS"
-PRODUCT_NAME_SUFFIXES = ("TIMEOUT", "_MS", "_S")
-# The option names of xwperc that hold a duration, read from we_opt.c.
-PRODUCT_OPTION_SUFFIX = "Timeout"
+PRODUCT_NAME_SUFFIXES = ("TIMEOUT", "_MS", "_S", "_NOTICE")
+# The option names of xwperc that hold a duration, read from we_opt.c
+# (AIStallNotice is the seconds of silence before the notice of a long wait;
+# KeysNotice is a flag, so the suffix is the whole name and not "Notice").
+PRODUCT_OPTION_SUFFIXES = ("Timeout", "AIStallNotice")
 _PRODUCT_NAMES = {}
 
 
@@ -1005,10 +1012,21 @@ def product_option_line(name, amount):
     """The xwperc line `<name> : <seconds>` for an option that holds a
     duration (AIToolTimeout, AIAnswerTimeout), stretched by the wait scale
     and rounded up to whole seconds, with its newline."""
-    if not name.endswith(PRODUCT_OPTION_SUFFIX):
+    if not name.endswith(PRODUCT_OPTION_SUFFIXES):
         raise ValueError("%s is not a duration option (its name ends in %s)"
-                         % (name, PRODUCT_OPTION_SUFFIX))
+                         % (name, " or ".join(PRODUCT_OPTION_SUFFIXES)))
     return "%s : %d\n" % (name, int(-(-scaled(amount) // 1)))
+
+
+def product_option_malformed(name, text):
+    """The xwperc line `<name> : <text>` for a row that gives a duration
+    option a value that is not whole seconds (`1m`), to see the editor refuse
+    it.  The text is the row's own and is not scaled: it is not a duration.
+    The name is checked like product_option_line's."""
+    if not name.endswith(PRODUCT_OPTION_SUFFIXES):
+        raise ValueError("%s is not a duration option (its name ends in %s)"
+                         % (name, " or ".join(PRODUCT_OPTION_SUFFIXES)))
+    return "%s : %s\n" % (name, text)
 
 
 def elapsed_within(start, bound_s, what="the operation"):
@@ -1022,6 +1040,22 @@ def elapsed_within(start, bound_s, what="the operation"):
         raise OwnerTimeout("%s took %.1f s, over %.1f s (%.1f s at scale %.1f)"
                            % (what, took, limit, bound_s, wait_scale()))
     return took
+
+
+class RealDelay:
+    """A delay in real seconds that the wait scale must not stretch, for a row
+    whose stand-in must act a set time after a mark while the editor's own
+    deadline is fixed (a probe that answers late but inside the editor's
+    5 s).  Reading the clock is the owner's, so a loaded machine that looks
+    less often moves the stand-in's action no later than the time says."""
+
+    def __init__(self, seconds):
+        self.seconds = seconds
+        self.mark = time.monotonic()
+
+    def passed(self):
+        """True once the delay has gone by since it was made."""
+        return time.monotonic() - self.mark >= self.seconds
 
 
 def file_time_from(path, offset_s=0.0):
@@ -1670,11 +1704,16 @@ class Leak:
 
 
 class XDisplay:
-    """An X display this owner started (its server is in the ledger)."""
+    """An X display this owner started (its server is in the ledger).
 
-    def __init__(self, name, server):
+    @typed_layout is true when the owner loaded the typed keyboard layout
+    (tests/typed_keymap.py) into its server, which only a server started
+    with noreset keeps."""
+
+    def __init__(self, name, server, typed_layout=False):
         self.name = name
         self.server = server
+        self.typed_layout = typed_layout
 
 
 class WaylandDisplay:
@@ -2005,11 +2044,12 @@ class Owner:
 
     # -- displays -----------------------------------------------------------
 
-    def register_x_display(self, name, server):
+    def register_x_display(self, name, server, typed_layout=False):
         """Accept name as a display for editors, because server (a process
-        this owner started) serves it."""
+        this owner started) serves it.  @typed_layout records that the
+        owner loaded the typed layout into it."""
         self._require_owned(server)
-        display = XDisplay(name, server)
+        display = XDisplay(name, server, typed_layout)
         self._x_displays[name] = display
         return display
 
@@ -2165,8 +2205,12 @@ class Owner:
 
     def start_service(self, argv, label, log_dir, home, kind="service",
                       extra_env=None, request=None, pass_fds=(),
-                      runtime_dir=None):
+                      runtime_dir=None, daemons=None):
         """Start a display server, window manager or compositor.
+
+        daemons names the programs the service starts on purpose and leaves
+        running (a window manager's private session bus): they are ended
+        with the service and not reported as a leak.
 
         It gets the same whitelist as an editor without the editor's own
         variables, and a private HOME, so no user configuration (a
@@ -2186,7 +2230,8 @@ class Owner:
                                % runtime_dir)
         env = _apply_extra(_base_env(home, runtime_dir), extra_env)
         return self.launch(argv, env, home, log_dir, kind, label,
-                           request=request, pass_fds=pass_fds)
+                           request=request, pass_fds=pass_fds,
+                           daemons=daemons)
 
     def start_hogs(self, count, log_dir, label):
         """Start count busy processes, each owned and ended by its pid."""
@@ -4438,7 +4483,43 @@ def start_x_server(owner, request, log_dir, screen=SCREEN, noreset=False):
                         state_fn=server.log_text)
     finally:
         os.close(read_fd)
-    return owner.register_x_display(name, server)
+    if noreset:
+        load_keyboard_layout(owner, name)
+    return owner.register_x_display(name, server, typed_layout=noreset)
+
+
+def keyboard_layout_folder(owner):
+    """The folder of the layout every test display starts with (the keys of
+    tests/typed_keymap.py), written on first use below the owner's tool
+    folder, which the owner removes.  A row benefits by typing a character
+    outside ASCII without the display changing its keymap under the editor."""
+    folder = os.path.join(owner.tool_home(), KEYMAP_DIR)
+    if not os.path.isdir(folder):
+        typed_keymap.write_folder(folder)
+    return folder
+
+
+def load_keyboard_layout(owner, display_name):
+    """Compile the test layout and load it into the X server @display_name.
+
+    It lasts only on a server started with noreset: one that resets when its
+    last client leaves goes back to its own layout."""
+    home = owner.tool_home()
+    env = _apply_extra(_base_env(home, None), {"DISPLAY": display_name})
+    for argv in (typed_keymap.compile_argv(keyboard_layout_folder(owner),
+                                           display_name),
+                 typed_keymap.names_argv()):
+        _run_bounded(owner, argv, env, None, home, "tool", argv[0],
+                     KEYMAP_LOAD_S, None, True)
+
+
+def _compositor_env(owner, x_display):
+    """The variables of a compositor: the X display it draws on, and the
+    keymap of tests/typed_keymap.py, which weston takes from the default
+    names of libxkbcommon."""
+    env = {"DISPLAY": x_display.name}
+    env.update(typed_keymap.weston_env(keyboard_layout_folder(owner)))
+    return env
 
 
 def start_compositor(owner, request, x_display, log_dir, width, height):
@@ -4460,7 +4541,7 @@ def start_compositor(owner, request, x_display, log_dir, width, height):
          "--width=%d" % width, "--height=%d" % height, "--socket=" + socket,
          "--idle-time=0"],
         "weston of the test run", log_dir, log_dir, kind="compositor",
-        extra_env={"DISPLAY": x_display.name}, request=request,
+        extra_env=_compositor_env(owner, x_display), request=request,
         runtime_dir=runtime)
     path = os.path.join(runtime, socket)
     wait_for(lambda: os.path.exists(path),

@@ -11,7 +11,7 @@ typing a marker at the new cursor position and asserting on the saved file.
 Replace changes the file directly.  Search/Replace is historically buggy
 (amagnasco) so incoherences get @incoherence(...) for manual review.
 """
-from wpe_driver import WpeSession, ALT, incoherence
+from wpe_driver import WpeSession, ALT, incoherence, wait_screen, wait_until
 
 
 def test_goto_line_moves_cursor(tmp_path):
@@ -170,7 +170,12 @@ def test_alt_g_leaves_the_buffer_alone_in_programming_mode(tmp_path):
     """
     with WpeSession(str(tmp_path), "L1\nL2\nL3\nL4\nL5\n") as w:
         w.key(GOTO)                          # Alt-G: the assistant's prefix
-        w.key("\033")                        # leave whatever it opened
+        # The assistant answers with a window of its own, which takes the
+        # front: a Save sent now would be that window's Save, not the file's.
+        assert wait_screen(w, "AI assistant is off"), "\n".join(w.display())
+        w.key("\x17")                        # Ctrl-W: close it, the file is in front
+        assert wait_until(w, lambda: "AI assistant is off" not in "\n".join(w.display()),
+                          what="the assistant's window to close"), "\n".join(w.display())
         w.save()
         assert w.alive(), "wpe died on Alt-G"
         assert w.text().splitlines()[:5] == ["L1", "L2", "L3", "L4", "L5"], \

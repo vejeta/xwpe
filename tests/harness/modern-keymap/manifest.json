@@ -352,7 +352,7 @@
    "id": "SC-modern-keymap-13",
    "requirement": "Ctrl-Home and Ctrl-End go to the start and end of the text in Modern and stay the window corners in Borland",
    "layer": "ncurses",
-   "test": "tests/test_modern_keys.py::test_ctrl_page_up_on_the_first_row_goes_to_the_first_column",
+   "test": "tests/test_modern_keys.py::test_the_start_of_the_text_key_on_the_first_row_goes_to_the_first_column",
    "status": "covered"
   },
   {
@@ -1011,6 +1011,335 @@
    "requirement": "A line too large after a name is said to be too large",
    "layer": "ncurses",
    "test": "tests/test_palette.py::test_a_line_too_large_after_a_name_is_said_to_be_too_large",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-37",
+   "requirement": "A command with no menu row is found by name with its key and runs",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_a_command_with_no_menu_row_is_found_by_name_with_its_key_and_runs",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-37",
+   "requirement": "A command with no menu row is found by name with its key and runs",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_move_line_down_and_duplicate_line_are_commands_by_name",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-38",
+   "requirement": "A command a menu hides in this mode (Mark Word with Borland keys and anchor blocks) is still there by name",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_a_command_a_menu_hides_in_this_mode_is_still_there_by_name",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-39",
+   "requirement": "The palette switches the key style and the block mode like the Editor options box",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_the_palette_switches_the_keys_both_ways",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-39",
+   "requirement": "The palette switches the key style and the block mode like the Editor options box",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_the_palette_switches_how_a_block_is_marked",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-40",
+   "requirement": "':m3' goes to marker 3 and ':2' still goes to line 2",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_colon_m_and_a_digit_jumps_to_the_marker",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-40",
+   "requirement": "':m3' goes to marker 3 and ':2' still goes to line 2",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_colon_and_a_number_still_goes_to_a_line",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-41",
+   "requirement": "The Modern bottom bar names ^P Cmd and a click on it opens the box; the Borland bar does not",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_the_modern_bar_names_the_key_of_the_palette_and_borland_does_not",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palette-41",
+   "requirement": "The Modern bottom bar names ^P Cmd and a click on it opens the box; the Borland bar does not",
+   "layer": "ncurses",
+   "test": "tests/test_palette.py::test_a_click_on_the_cmd_entry_opens_the_box",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-19",
+   "requirement": "The status row after the first-run choice of Modern names the key of the palette",
+   "layer": "ncurses",
+   "test": "tests/test_first_run.py::test_the_status_row_after_modern_names_the_key_of_the_palette",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-14",
+   "requirement": "Ctrl-/ and the Ctrl-K Ctrl-C and Ctrl-U chords comment and uncomment lines with the language's mark, in one step, in Modern only",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_ctrl_slash_comments_the_cursor_line_with_the_languages_mark",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-14",
+   "requirement": "Ctrl-/ and the Ctrl-K Ctrl-C and Ctrl-U chords comment and uncomment lines with the language's mark, in one step, in Modern only",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_ctrl_slash_again_takes_the_comment_off",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-14",
+   "requirement": "Ctrl-/ and the Ctrl-K Ctrl-C and Ctrl-U chords comment and uncomment lines with the language's mark, in one step, in Modern only",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_a_selection_is_commented_at_the_column_its_lines_share",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-14",
+   "requirement": "Ctrl-/ and the Ctrl-K Ctrl-C and Ctrl-U chords comment and uncomment lines with the language's mark, in one step, in Modern only",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_blank_lines_in_a_selection_are_left_alone",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-14",
+   "requirement": "Ctrl-/ and the Ctrl-K Ctrl-C and Ctrl-U chords comment and uncomment lines with the language's mark, in one step, in Modern only",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_toggle_comments_every_line_when_one_of_them_is_not_commented",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-14",
+   "requirement": "Ctrl-/ and the Ctrl-K Ctrl-C and Ctrl-U chords comment and uncomment lines with the language's mark, in one step, in Modern only",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_a_language_with_only_a_pair_wraps_each_line_and_gives_it_back",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-14",
+   "requirement": "Ctrl-/ and the Ctrl-K Ctrl-C and Ctrl-U chords comment and uncomment lines with the language's mark, in one step, in Modern only",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_a_line_that_holds_the_comment_end_is_refused_and_nothing_changes",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-14",
+   "requirement": "Ctrl-/ and the Ctrl-K Ctrl-C and Ctrl-U chords comment and uncomment lines with the language's mark, in one step, in Modern only",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_a_file_with_no_comment_mark_says_so_and_stays_as_it_was",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-14",
+   "requirement": "Ctrl-/ and the Ctrl-K Ctrl-C and Ctrl-U chords comment and uncomment lines with the language's mark, in one step, in Modern only",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_ctrl_k_ctrl_c_comments_and_ctrl_k_ctrl_u_uncomments",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-14",
+   "requirement": "Ctrl-/ and the Ctrl-K Ctrl-C and Ctrl-U chords comment and uncomment lines with the language's mark, in one step, in Modern only",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_one_ctrl_z_takes_a_comment_of_many_lines_back",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-14",
+   "requirement": "Ctrl-/ and the Ctrl-K Ctrl-C and Ctrl-U chords comment and uncomment lines with the language's mark, in one step, in Modern only",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_ctrl_slash_does_nothing_in_the_borland_style",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Alt-Up and Alt-Down move the lines with their cursor, selection and breakpoints, in one step; Borland still pages",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_alt_down_moves_the_line_down_and_the_cursor_goes_with_it",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Alt-Up and Alt-Down move the lines with their cursor, selection and breakpoints, in one step; Borland still pages",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_alt_up_moves_the_line_up_and_the_cursor_goes_with_it",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Alt-Up and Alt-Down move the lines with their cursor, selection and breakpoints, in one step; Borland still pages",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_alt_down_moves_a_selection_of_lines_and_it_stays_selected",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Alt-Up and Alt-Down move the lines with their cursor, selection and breakpoints, in one step; Borland still pages",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_the_last_line_moves_up_and_a_file_without_a_final_break_keeps_none",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Alt-Up and Alt-Down move the lines with their cursor, selection and breakpoints, in one step; Borland still pages",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_a_line_moved_onto_the_last_one_leaves_the_file_whole",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Alt-Up and Alt-Down move the lines with their cursor, selection and breakpoints, in one step; Borland still pages",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_one_ctrl_z_puts_a_moved_line_back",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Alt-Up and Alt-Down move the lines with their cursor, selection and breakpoints, in one step; Borland still pages",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_the_first_line_cannot_go_up_and_the_last_cannot_go_down",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Alt-Up and Alt-Down move the lines with their cursor, selection and breakpoints, in one step; Borland still pages",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_alt_down_still_pages_in_the_borland_style",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Alt-Up and Alt-Down move the lines with their cursor, selection and breakpoints, in one step; Borland still pages",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_a_breakpoint_travels_with_its_line",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-16",
+   "requirement": "Ctrl-Shift-Alt-Up and Ctrl-Shift-Alt-Down copy the lines above and below themselves, in one step",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_ctrl_shift_alt_down_copies_the_line_below_and_the_cursor_goes_to_the_copy",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-16",
+   "requirement": "Ctrl-Shift-Alt-Up and Ctrl-Shift-Alt-Down copy the lines above and below themselves, in one step",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_ctrl_shift_alt_up_copies_the_line_above_and_the_cursor_stays_on_the_upper_copy",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-16",
+   "requirement": "Ctrl-Shift-Alt-Up and Ctrl-Shift-Alt-Down copy the lines above and below themselves, in one step",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_a_selection_of_lines_is_copied_below_itself_and_the_copy_is_selected",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-16",
+   "requirement": "Ctrl-Shift-Alt-Up and Ctrl-Shift-Alt-Down copy the lines above and below themselves, in one step",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_the_last_line_is_copied_and_keeps_the_files_ending",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-16",
+   "requirement": "Ctrl-Shift-Alt-Up and Ctrl-Shift-Alt-Down copy the lines above and below themselves, in one step",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_one_ctrl_z_takes_the_copy_away",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-17",
+   "requirement": "Ctrl-PgDn and Ctrl-PgUp switch window in Modern and stay the end and start of the text in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_ctrl_page_down_and_up_switch_window_in_modern",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-17",
+   "requirement": "Ctrl-PgDn and Ctrl-PgUp switch window in Modern and stay the end and start of the text in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_ctrl_page_down_goes_to_the_end_of_the_text_in_borland",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-18",
+   "requirement": "Shift-Tab takes a step of indent off the selected lines or the cursor's line, in Modern only",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_tab_indents_and_shift_tab_unindents_a_selection_of_lines",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-18",
+   "requirement": "Shift-Tab takes a step of indent off the selected lines or the cursor's line, in Modern only",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_shift_tab_without_a_selection_unindents_the_cursors_line",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-18",
+   "requirement": "Shift-Tab takes a step of indent off the selected lines or the cursor's line, in Modern only",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_shift_tab_is_silent_on_a_line_with_nothing_to_take_off",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-18",
+   "requirement": "Shift-Tab takes a step of indent off the selected lines or the cursor's line, in Modern only",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_shift_tab_does_nothing_in_the_borland_style",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Alt-Up and Alt-Down move the lines in Modern and page in Borland, and page in a window whose text cannot change",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_alt_arrows_page_a_read_only_file_instead_of_refusing_a_move",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Alt-Up and Alt-Down move the lines in Modern and page in Borland, and page in a window whose text cannot change",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_alt_down_does_not_say_read_only_in_the_messages_window",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Alt-Up and Alt-Down move the lines in Modern and page in Borland, and page in a window whose text cannot change",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_a_move_by_name_in_a_read_only_file_says_so_and_changes_nothing",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-17",
+   "requirement": "Ctrl-PgDn and Ctrl-PgUp switch window in Modern and stay the end and start of the text in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_ctrl_page_up_twice_walks_the_ring_back_the_way_page_down_walks_it",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-17",
+   "requirement": "Ctrl-PgDn and Ctrl-PgUp switch window in Modern and stay the end and start of the text in Borland",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_ctrl_page_up_undoes_ctrl_page_down_in_a_ring_of_three",
+   "status": "covered"
+  },
+  {
+   "id": "SC-modern-keymap-21",
+   "requirement": "Every bottom bar fits 80 columns in both styles",
+   "layer": "ncurses",
+   "test": "tests/test_bottom_bar_fit.py::test_the_bar_ends_with_a_whole_quit_entry_at_80_columns",
    "status": "covered"
   }
  ]

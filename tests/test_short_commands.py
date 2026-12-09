@@ -226,16 +226,15 @@ echo "end" >> "%(dir)s/java.log"
 '''
 STORM_S = 4.0                     # maximum storm duration (scaled)
 # The owner's finest look is 0.05 s; the storm used to signal every 0.02 s,
-# so each look sends STORM_BURST signals.  A look measures 0.1 s in all
-# (the owner reads, then looks again), so five signals keep the old rate.
+# so each look sends STORM_BURST signals (three keep about the old rate).
 STORM_STEP_S = gui_owner.DEFAULT_POLL_S
-STORM_LOOK_S = 0.1
-STORM_BURST = 5
+STORM_BURST = 3
 PINNED_S = 20
-# How long java answers late under the storm.  Not scaled: the editor's
-# deadline for the probe is a fixed 5 s.
+# How long java answers late under the storm, in real time and not scaled:
+# the editor's deadline for the probe is a fixed 5 s.  The delay is read off
+# the clock, not counted in looks, so a loaded machine that looks less often
+# cannot push the answer past that deadline.
 JAVA_ANSWER_AFTER_S = 2.0
-STORM_LOOKS_BEFORE_ANSWER = int(JAVA_ANSWER_AFTER_S / STORM_LOOK_S)
 # What the build tool's stand-in is run with: the editor pins JAVA_HOME to an
 # LTS JDK for it when it learned that the default Java is too new.
 FAKE_SCALA_CLI = '''#!/bin/sh
@@ -260,19 +259,18 @@ def _send_sigchld(w):
 
 
 def _storm_until_pinned(w, gate, tmp_path):
-    """The look of the storm's wait: each look sends the signals, the look
-    number STORM_LOOKS_BEFORE_ANSWER opens java's gate, and the wait is over
-    once the build tool has run pinned.
+    """The look of the storm's wait: each look sends the signals, the first
+    look JAVA_ANSWER_AFTER_S after the storm began opens java's gate, and the
+    wait is over once the build tool has run pinned.
 
     java answers late in its own time, which the wait scale must not stretch
     (the editor's deadline for the probe is a fixed 5 s), so the delay is
-    counted in looks of STORM_STEP_S and not in scaled seconds."""
-    looks = []
+    read off the clock and not counted in looks."""
+    answer_due = gui_owner.RealDelay(JAVA_ANSWER_AFTER_S)
 
     def look():
-        looks.append(True)
         _send_sigchld(w)
-        if len(looks) >= STORM_LOOKS_BEFORE_ANSWER:
+        if answer_due.passed():
             gate.open(1)       # java answers now (opening twice is harmless)
         return _pinned(tmp_path)
     return look
