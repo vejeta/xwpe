@@ -6,18 +6,9 @@ xwpe under the headless X server, opens the AI chat (deterministic mock reply),
 and asserts the screen changed -- i.e. the pane painted.  Self-skips if the X11
 harness or --enable-ai is missing.
 """
-import subprocess
 import pytest
-from conftest import changed_pixels, XWPE_BIN
-
-
-def _has_ai():
-    try:
-        out = subprocess.run(["strings", XWPE_BIN],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"Alt-G AI" in out
-    except Exception:
-        return False
+from build_config import requires_gui
+from conftest import changed_pixels
 
 
 AI_ENV = {
@@ -28,7 +19,7 @@ AI_ENV = {
 
 
 # @scenario SC-ai-chat-49
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
 def test_ai_pane_paints_under_x11(xwpe):
     before = xwpe.screenshot()

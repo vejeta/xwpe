@@ -22,6 +22,7 @@ import pathlib
 import subprocess
 
 import pytest
+from build_config import requires_gui
 from conftest import wait_for
 import gui_owner
 from test_ai_contain_d185_hooks import SLOW
@@ -116,6 +117,7 @@ def _commit_ends(row):
 
 
 # @scenario SC-ai-capture-wait-k2-keys-kept-x11
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 def test_k2_an_esc_typed_before_the_hooks_box_stops_the_hooks_and_the_other_keys_are_kept_under_x11(xwpe):
     """abc and an Esc typed while the editor is held before the box: Esc always means stop, so the hooks are
@@ -135,6 +137,7 @@ def test_k2_an_esc_typed_before_the_hooks_box_stops_the_hooks_and_the_other_keys
 
 
 # @scenario SC-ai-capture-wait-k2-order-x11
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 def test_k2_the_kept_keys_reach_the_next_reader_in_order_and_the_x_never_does_under_x11(xwpe):
     """abc before the box, x while it is up, Enter after the commit: the composer sends exactly "abc"."""
@@ -151,6 +154,7 @@ def test_k2_the_kept_keys_reach_the_next_reader_in_order_and_the_x_never_does_un
 
 
 # @scenario SC-ai-capture-wait-k6-click-x11
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 def test_k6_a_click_typed_before_the_hooks_box_is_acted_on_where_it_was_made_under_x11(xwpe):
     """A click on the text window made while the editor is held before the box, another on the menu bar while the

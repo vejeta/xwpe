@@ -20,8 +20,9 @@ Self-skips if the graphical harness or --enable-ai is missing.
 import re
 
 import pytest
+from build_config import requires_gui
 from conftest import wait_for
-from test_question_typeahead import Held, WAIT_S, _env, _has_ai
+from test_question_typeahead import Held, WAIT_S, _env
 
 HEAD = "printf A > seen;"
 TAIL = " printf Z > tail"
@@ -63,7 +64,7 @@ def _env_for(size):
 
 
 # @scenario SC-ai-agent-17
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_env_for(s) for s in SIZES], indirect=True,
                          ids=["%d-bytes" % s for s in SIZES])
 def test_a_command_runs_only_when_its_question_was_whole(xwpe):
@@ -90,7 +91,7 @@ PROBE_REPLY = "@@TURN@@".join("TOOL run_command %s" % _command(s) for s in SIZES
 
 
 # @scenario SC-ai-agent-17
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_env(PROBE_REPLY, "approve", "ask")], indirect=True,
                          ids=["all-sizes"])
 def test_a_size_fills_the_pane_exactly(xwpe):

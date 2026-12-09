@@ -10,9 +10,10 @@ row had not been on the screen.  A command is run exactly when y came after the
 last page.  Self-skips if the graphical harness or --enable-ai is missing.
 """
 import pytest
+from build_config import requires_gui
 from conftest import wait_for
 from gui_owner import asked
-from test_question_typeahead import Held, WAIT_S, _env, _has_ai
+from test_question_typeahead import Held, WAIT_S, _env
 
 HEAD = "printf A > headword;"
 TAIL = " printf B > tailword"
@@ -40,7 +41,7 @@ def _settled(h):
 
 
 # @scenario SC-ai-tool-line-A1
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_env_for(784)], indirect=True, ids=["784-bytes"])
 def test_a_784_byte_command_is_asked_whole_and_y_runs_it(xwpe):
     h = Held(xwpe)
@@ -54,7 +55,7 @@ def test_a_784_byte_command_is_asked_whole_and_y_runs_it(xwpe):
 
 
 # @scenario SC-ai-tool-line-A2
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_env_for(LONG_BYTES)], indirect=True, ids=["long"])
 def test_y_before_the_last_page_runs_nothing_and_y_after_it_runs_all(xwpe):
     h = Held(xwpe)
@@ -76,7 +77,7 @@ def test_y_before_the_last_page_runs_nothing_and_y_after_it_runs_all(xwpe):
 
 
 # @scenario SC-ai-tool-line-A2
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_env_for(LONG_BYTES)], indirect=True, ids=["long"])
 def test_n_on_the_first_page_runs_nothing(xwpe):
     h = Held(xwpe)
