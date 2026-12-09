@@ -5637,8 +5637,10 @@ static int contain_plan_host(WpeContainPlan *plan, const WpeContainProfile *p,
   return -1;
  if (contain_view_make(&v, p, sys, spec) == 0) {
   prepared = contain_host_prepare(&v, sys, plan);
-  if (prepared == CONTAIN_ADD_REFUSED)
+  if (prepared == CONTAIN_ADD_REFUSED) {
    plan->child.refusal = plan->refusal;
+   plan->host_refused = 1;
+  }
   if (prepared != CONTAIN_ADD_MEMORY) {
    plan->wrap = wpe_contain_host_argv(&v, program);
    plan->wrapper = strdup(sys->helper);
@@ -5805,6 +5807,7 @@ static void contain_refuse_own_stderr(WpeContainPlan *plan)
  wpe_child_trace_note(CONTAIN_TRACE_OWN_STDERR);
  WPE_FMT_SHOWN(plan->refusal, "%s", CONTAIN_OWN_STDERR_REFUSAL);
  plan->child.refusal = plan->refusal;
+ plan->host_refused = 0;   /* the words are now this refusal's, not the host plan's */
 }
 
 /**
@@ -5855,6 +5858,7 @@ int wpe_contain_plan_make(WpeContainPlan *plan, const WpeContainProfile *p,
  if (contain_workspace_too_long(workspace)) {
   wpe_path_say_too_long(plan->refusal, sizeof plan->refusal, "workspace");
   plan->child.refusal = plan->refusal;
+  plan->host_refused = 0;   /* a path problem, not the sandbox's: it keeps its own words and kind */
  } else if (!plan->prog[0] &&
      wpe_contain_engine_note(p, spec->argv[0], workspace, plan->refusal, sizeof plan->refusal))
   plan->child.refusal = plan->refusal;
@@ -7305,7 +7309,7 @@ static int contain_start_refused(WpeContainNotMade kind, int err)
  *
  * What the user gets: a Strict refusal is told from every other failure of the start, so the editor says
  * "the sandbox could not hold this" only when that is what happened.
- * Return: NONE for @rc 0, PLAN_STRICT or PLAN_OTHER when the plan carried a refusal, else SYSTEM.
+ * Return: NONE for @rc 0, PLAN_STRICT, PLAN_HOST or PLAN_OTHER when the plan carried a refusal, else SYSTEM.
  */
 static WpeContainNotMade contain_not_made_of_plan(const WpeContainPlan *plan, int rc)
 {
@@ -7313,6 +7317,8 @@ static WpeContainNotMade contain_not_made_of_plan(const WpeContainPlan *plan, in
   return WPE_CONTAIN_NOT_MADE_NONE;
  if (plan && plan->child.refusal && plan->strict_refused)
   return WPE_CONTAIN_NOT_MADE_PLAN_STRICT;
+ if (plan && plan->child.refusal && plan->host_refused)
+  return WPE_CONTAIN_NOT_MADE_PLAN_HOST;
  if (plan && plan->child.refusal)
   return WPE_CONTAIN_NOT_MADE_PLAN_OTHER;
  return WPE_CONTAIN_NOT_MADE_SYSTEM;

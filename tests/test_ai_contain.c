@@ -2014,6 +2014,34 @@ static void test_a_system_without_bwrap_says_what_the_helper_alone_holds(void)
 	chk_true("the seam none takes the helper's restrictions away too", sys.lock == 0 && sys.lock_held == 0);
 }
 
+/* @scenario SC-ai-contain-host-refusal-kind */
+static void test_a_host_plan_refusal_is_the_sandboxs_and_a_long_workspace_is_not(void)
+{
+	char out[OUT_MAX], deep[8192];
+	size_t len = 0;
+	int rc;
+
+	if (!helper_reports("the host plan"))
+		return;
+	setenv(WPE_CONTAIN_ENV_FORCE, "no-bwrap,abi=5", 1);   /* a kernel below the floor, no namespace: the host plan refuses */
+	reset_notes();
+	rc = run_through(&wpe_contain_tool, "echo x", NULL, out, sizeof out, NULL);
+	chk("a floor the host lacks refuses the start", rc, -1);
+	chk("and the reason is the sandbox's own refusal", wpe_contain_start_not_made(), WPE_CONTAIN_NOT_MADE_PLAN_HOST);
+	while (len + 2 < sizeof deep) {
+		deep[len++] = '/';
+		deep[len++] = 'a';
+	}
+	deep[len] = '\0';
+	reset_notes();
+	rc = run_through(&wpe_contain_tool, "echo x", deep, out, sizeof out, NULL);
+	chk("a workspace that is too long refuses the start", rc, -1);
+	chk("with a reason that is a path problem, not the sandbox's",
+	    wpe_contain_start_not_made(), WPE_CONTAIN_NOT_MADE_PLAN_OTHER);
+	setenv(WPE_CONTAIN_ENV_FORCE, WPE_CONTAIN_FORCE_NONE, 1);
+	reset_notes();
+}
+
 /* @scenario SC-ai-contain-96 */
 static void test_a_place_is_bound_once_and_a_link_name_is_made_after_the_masks(void)
 {
@@ -5031,6 +5059,7 @@ int main(int argc, char **argv)
 	test_a_start_that_names_no_profile_is_refused_before_the_fork();
 	test_strict_refuses_every_start_while_nothing_is_held();
 	test_a_contained_child_sees_the_built_environment_and_its_limits();
+	test_a_host_plan_refusal_is_the_sandboxs_and_a_long_workspace_is_not();
 	test_off_keeps_the_environment_and_nothing_else();
 	test_an_engine_never_runs_a_program_the_workspace_planted();
 	test_an_engine_that_sits_in_a_dropped_workspace_folder_is_explained();
