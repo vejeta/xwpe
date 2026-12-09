@@ -972,7 +972,11 @@ project that leads out counts as outside) and judges where a path really lands:
   link): `r` restores or removes them. For a file a
   git filter is named for (git-lfs) `r` writes back the stored blob and no
   filter runs, so a git-lfs user runs `git checkout -- <file>` afterwards;
-  the pane says so, with the file's name. The git
+  the pane says so, with the file's name. When git cannot say whether a
+  filter is named, or whether the file is a link, `r` writes nothing and the
+  pane says whether the sandbox that holds git could not be started or git did
+  not answer; press `r` again. `c` says the same when it cannot ask where your
+  branch stands. The git
   the editor itself runs (the checkpoint,
   the review, `r` and `c`) is found once on your `PATH` outside every folder a
   command can write, and a program put in your project folder is never taken

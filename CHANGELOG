@@ -24,8 +24,9 @@ Bugs fixed in 1.6.x:
   not be asked.  A changed file whose diff git did not give is listed as
   "[AI] changed", and the note beside the rows says why: the sandbox that holds
   git could not be started on this system, or git did not answer.  The same
-  holds for the files git ignores: when git could not list them, the review and
-  `c` say that, and no longer say that the run changed how git stores files.
+  holds for git's settings and the files git ignores: when git could not be
+  asked for them, the review and `c` say that, and no longer say that the run
+  changed how git stores files.
 * The language server is now read while an answer's tooltip, list or menu is
   open.  A second request that is out is answered and shown after the box
   closes instead of running into "Gave up waiting", and a server's own request
@@ -73,6 +74,16 @@ Bugs fixed in 1.6.x:
   or that git did not answer (with the containment's own note when another
   command of the assistant was still ending in the workspace), and that only
   the files open in the editor are kept.
+* `r`, `c` and the apply of a hook's change no longer go on when git could not
+  be asked.  A restore that could not ask whether a filter is named wrote the
+  stored bytes and said it restored them as git stores them (a file with a
+  line-end conversion came back with other line ends), and one that could not
+  ask whether the file is a link wrote the link's target as the file's text.
+  Now `r` writes nothing and says whether the sandbox that holds git could not
+  be started or git did not answer.  `c` says the same when it cannot ask where
+  your branch stands, instead of saying the branch moved, and the apply of a
+  hook's change to a file the review did not list says "git did not answer"
+  instead of "it has changes you have not committed".
 * `xwpe-contain` now has a command line for the evaluation lanes:
   `xwpe-contain --workspace DIR [--shape tool|cli] [--rw PATH] [--ro PATH]
   [--mask PATH] [--net off|open] [--env NAME=VALUE] [--report] -- PROGRAM`

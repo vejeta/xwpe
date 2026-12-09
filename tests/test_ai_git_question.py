@@ -375,9 +375,9 @@ def test_a_list_the_sandbox_refused_names_the_sandbox_in_the_review(tmp_path):
         s.key("g")
         s.key("run it")
         s.key("\r", delay=1.0)
-        wait_trace(s, trace_file, "changeset empty", 60)
-        wait_until(s, lambda: SANDBOX_NOTE_WORDS in _squeezed("\n".join(s.display(drain=0))), 15,
-                   what="the note of the refused list")
+        assert wait_trace(s, trace_file, "changeset empty", 60)
+        assert wait_until(s, lambda: SANDBOX_NOTE_WORDS in _squeezed("\n".join(s.display(drain=0))), 15,
+                          what="the note of the refused list")
         text = _squeezed("\n".join(r.rstrip() for r in s.display(drain=0)))
         s.key("a", delay=0.8)
     trace = _trace_text(trace_file)
@@ -444,6 +444,23 @@ def test_c_after_an_unlisted_ignored_folder_says_git_did_not_answer(tmp_path):
     assert "git did not answer" in text, shown
     assert "changed how git stores files" not in text, shown
     assert "this run changed" not in text, shown
+
+
+# @scenario SC-ai-agent-99
+def test_c_after_git_did_not_answer_for_its_settings_says_git_did_not_answer(tmp_path):
+    """git-unanswered:facts, then `c`: the record of git's settings is not whole, and the words say why.
+
+    Red when the facts question does not keep its cause with the one owner of the record's cause: `c`
+    then blames the run ("this run changed how git stores files") for a git that was never asked.
+    """
+    def press_c(s, trace):
+        _press_c(s)
+        s._drain(2.0)
+
+    shown, _trace = _review_of_edit(tmp_path, "cfacts", unanswered("facts"), steps=press_c)
+    text = _squeezed(shown)
+    assert "not committed: git did not answer" in text, shown
+    assert "changed how git stores files" not in text, shown
 
 
 # @scenario SC-ai-agent-99
