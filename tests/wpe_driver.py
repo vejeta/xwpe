@@ -441,6 +441,11 @@ def wait_screen(session, needle, tmo=12):
 # Not scaled: the scale stretches the ceiling of a wait, never the grain.
 TURN_S = 0.4
 
+# The save key (F2) and how long a row waits for the editor to finish writing
+# the file it saved (seconds, stretched by the wait scale in wait_until).
+F2_KEY = "\033OQ"
+SAVE_LANDS_S = 12
+
 
 def _checked_turn(turn_s):
     """@turn_s when it is a grain a wait may look at, else a ValueError.
@@ -1506,13 +1511,65 @@ class WpeSession(procinfo.ChildAsker):
         """Open a top-level menu (ALT.<X>) and pick an item by its letter."""
         return self.key(alt_seq, item, delay=delay)
 
-    def save(self):
-        """File -> Save."""
-        return self.key(ALT.FILE, "s", delay=0.5)
+    def _file_identity(self):
+        """The (inode, mtime_ns, size) of the edited file, or None when it
+        does not exist.  A save the editor finished changes it: the editor
+        writes a new file, so even identical bytes get a new mtime."""
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            return None
+        return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+    def _await_rewrite(self, before):
+        """Wait, on the owner's scaled deadline, until the edited file is no
+        longer what @before recorded; assert it, naming the file."""
+        landed = wait_until(self, lambda: self._file_identity() != before,
+                            tmo=SAVE_LANDS_S,
+                            what="the editor to rewrite %s" % self.path)
+        assert landed, ("the save did not rewrite %s within %s s (scaled): "
+                        "the row would read the text from before the save; a "
+                        "row that expects no write passes lands=False"
+                        % (self.path, SAVE_LANDS_S))
+
+    def saved_text(self, key=F2_KEY, lands=True, delay=0.45):
+        """Press the save key and return the file once the editor has
+        written it.
+
+        For a row that reads what it just saved.  The editor fsyncs, so on a
+        loaded host the write lands later than any fixed pause after the
+        key; this records the file's identity, sends @key, waits (scaled, by
+        wait_until) until the identity changes and only then reads.  A save
+        that never lands fails the row naming the file, instead of handing
+        back the text from before the save.
+
+        @lands=False sends the key without the wait, for a row that expects
+        the editor NOT to write (a refusal, an unmodified buffer) and so has
+        no change to wait for; it then reads the file as it is."""
+        before = self._file_identity()
+        self.key(key, delay=delay)
+        if lands:
+            self._await_rewrite(before)
+        return self.text()
+
+    def save(self, lands=True):
+        """File -> Save, returning once the editor has written the file.
+
+        Waits for the write like saved_text, so a row that reads the file
+        straight after (text() or disk()) never sees the text from before
+        the save.  @lands=False is the raw key for a row that expects no
+        write (a refusal, a save that asks a question, an unmodified
+        buffer); that row reads the file as it is."""
+        before = self._file_identity()
+        self.key(ALT.FILE, "s", delay=0.5)
+        if lands:
+            self._await_rewrite(before)
+        return self
 
     # -- output --------------------------------------------------------------
     def text(self):
-        """The file as written to disk (call save() first).  Newlines are
+        """The file as written to disk (call save() or saved_text() first,
+        never a bare save key: see tests/check_saved_text.py).  Newlines are
         not translated (newline=""), so a CR LF the editor wrote comes
         back as CR LF and a lone CR stays a lone CR; a file that really
         holds LF compares as before."""

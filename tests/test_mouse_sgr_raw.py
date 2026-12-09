@@ -59,8 +59,10 @@ def test_sgr_report_bytes_do_not_leak_into_buffer(tmp_path):
         col = bar.index("File") + 1
         w.key(_sgr(0, col, 1, True), _sgr(0, col, 1, False), delay=0.5)
         w.key("\033", delay=0.4)             # Esc: close the menu
-        w.menu(ALT.FILE, "s")                # Save
+        # Save: the buffer is unmodified unless bytes leaked, so no write
+        # is waited for; the file is read as it stands.
+        saved = w.saved_text(lands=False)
         time.sleep(0.3)
         assert w.alive(), "wpe died after the SGR click"
-        assert w.text() == "AAAAA\nBBBBB\nCCCCC\n", \
-            "SGR report bytes leaked into the buffer: %r" % w.text()
+        assert saved == "AAAAA\nBBBBB\nCCCCC\n", \
+            "SGR report bytes leaked into the buffer: %r" % saved

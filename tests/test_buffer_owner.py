@@ -164,8 +164,8 @@ def _status_row(disp):
 
 
 def _saved(s):
-    s.key(F2, delay=0.7)
-    return s.text()
+    """The file once F2 has written it (the session waits for the write)."""
+    return s.saved_text(F2)
 
 
 # @scenario SC-buffer-05
@@ -1650,7 +1650,7 @@ def test_a_file_that_cannot_be_read_for_memory_is_not_opened(tmp_path):
         _assert_fault_fired(tmp_path, "read")
         assert "Out of memory: opening the file was not made" in "\n".join(s.display()), \
             "the refusal is not on the screen:\n" + "\n".join(s.display())
-        s.key(F2, delay=0.7)
+        s.saved_text(F2, lands=False)      # refused: the file is not rewritten
         s.key(ALT_X, delay=0.8)
         assert s.text() == SEED, \
             "the file on disk was changed after a refused read: %r" % s.text()

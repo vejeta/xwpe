@@ -233,8 +233,7 @@ class TestDialogResizeSurvival:
             s.resize(80, 30, delay=0.8)
             _assert_status_on_last_row(s.display(), 80, 30)
             s.key("hello", delay=0.3)
-            s.key(F2_SAVE, delay=0.6)
-            saved = s.text()
+            saved = s.saved_text(F2_SAVE)
         assert saved.startswith("hello"), \
             "the editor did not take input after the resize cycle: %r" % saved
 

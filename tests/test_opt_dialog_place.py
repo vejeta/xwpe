@@ -139,8 +139,7 @@ def test_degenerate_geometry_falls_back_to_corner(tmp_path):
         assert _row_of(s, TITLE) is None, \
             "Esc did not close the clipped dialog:\n" + "\n".join(s.display())
         s.key("QQ", delay=0.3)
-        s.key(F2_SAVE, delay=0.6)
-        saved = s.text()
+        saved = s.saved_text(F2_SAVE)
     assert saved.startswith("QQ"), \
         "the editor did not take input after the clipped dialog: %r" % saved
 
@@ -162,8 +161,7 @@ def test_screen_too_small_swallows_keys_until_esc(tmp_path):
         assert _row_of(s, TITLE) is None, \
             "Esc did not close the clipped dialog:\n" + "\n".join(s.display())
         s.key("MARK", delay=0.3)
-        s.key(F2_SAVE, delay=0.6)
-        saved = s.text()
+        saved = s.saved_text(F2_SAVE)
     assert saved.startswith("MARK"), \
         "the editor was not usable after the clipped dialog: %r" % saved
 
