@@ -269,7 +269,7 @@ we_debug.c:e_d_out_keep:* 1 not yet generated from the table, K-d1
 we_debug.c:e_d_pause_report:* 1 not yet generated from the table, K-d1
 we_debug.c:e_d_pdb_answer_place:* 1 not yet generated from the table, K-d1
 we_debug.c:e_d_pty_close:* 1 not yet generated from the table, K-d1
-we_bars.c:e_bars_name_server:* 1 not yet generated from the table, K-d1
+we_bars.c:e_bar_pack_to_fit:* 1 not yet generated from the table, K-d1
 we_debug.c:e_lsp_menu_items:* 1 not yet generated from the table, K-d1
 we_debug.c:e_lsp_ui_inlay:* 1 not yet generated from the table, K-d1
 we_debug.c:e_lsp_ui_semantic:* 1 not yet generated from the table, K-d1

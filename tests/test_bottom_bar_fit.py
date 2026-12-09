@@ -38,7 +38,7 @@ def _last_row(w):
     return w.display()[-1]
 
 
-# @scenario SC-palette-41
+# @scenario SC-modern-keymap-21
 @pytest.mark.parametrize("extra", [BORLAND, MODERN], ids=["borland", "modern"])
 @pytest.mark.parametrize("state", STATES, ids=IDS)
 def test_the_bar_ends_with_a_whole_quit_entry_at_80_columns(tmp_path, extra, state):

@@ -1653,7 +1653,8 @@ Changes
   Alt-Up and Alt-Down page in a window whose text cannot change (Messages, a
   Help page, a read-only file) instead of being refused as a line move.  The
   Borland bar with the pyright language server no longer draws "Alt-X Qui"
-  cut at 80 columns (its Search entry reads Find there).
+  cut at 80 columns: the server's name is cut to the room the row has
+  ("pyrig~") and Search keeps its name.
 
 * Security fix: Build & fix no longer runs a command hidden in a file name.
   With no makefile, it checks the current C file with gcc, and a name such

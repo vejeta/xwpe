@@ -1315,6 +1315,13 @@
    "status": "covered"
   },
   {
+   "id": "SC-modern-keymap-15",
+   "requirement": "Alt-Up and Alt-Down move the lines in Modern and page in Borland, and page in a window whose text cannot change",
+   "layer": "ncurses",
+   "test": "tests/test_line_commands.py::test_a_move_by_name_in_a_read_only_file_says_so_and_changes_nothing",
+   "status": "covered"
+  },
+  {
    "id": "SC-modern-keymap-17",
    "requirement": "Ctrl-PgDn and Ctrl-PgUp switch window in Modern and stay the end and start of the text in Borland",
    "layer": "ncurses",
@@ -1329,8 +1336,8 @@
    "status": "covered"
   },
   {
-   "id": "SC-palette-41",
-   "requirement": "The Modern bottom bar names ^P Cmd and a click on it opens the box; the Borland bar does not",
+   "id": "SC-modern-keymap-21",
+   "requirement": "Every bottom bar fits 80 columns in both styles",
    "layer": "ncurses",
    "test": "tests/test_bottom_bar_fit.py::test_the_bar_ends_with_a_whole_quit_entry_at_80_columns",
    "status": "covered"

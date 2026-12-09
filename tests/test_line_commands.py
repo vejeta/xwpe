@@ -570,10 +570,29 @@ def test_a_line_command_in_a_read_only_file_says_so_and_changes_nothing(tmp_path
         assert s.last.win.text_rows() == before
 
 
-def _first_text_row_has_line1(rows):
-    """Is the first line of PAGE_TEXT still on a row of the screen?"""
+# @scenario SC-modern-keymap-15
+def test_a_move_by_name_in_a_read_only_file_says_so_and_changes_nothing(tmp_path):
+    """The palette's "move line down" runs the move line command itself, not
+    the key, so the read-only refusal is the command's own guard.  The file has
+    one line, the last: without the guard the command would say "Already on the
+    last line" before the buffer ever refused."""
+    from edit_model.oracle import EditSession
+    with EditSession(str(tmp_path), "a\n", filename="t.txt", file_mode=0o444,
+                     env_extra=MODERN) as s:
+        before = s.last.win.text_rows()
+        s.send(["\x10"] + list(">move line down") + ["\r"])
+        assert READ_ONLY_SAY in s.display()[-1], "\n".join(s.display())
+        assert s.last.win.text_rows() == before
+
+
+def _cursor_line(rows):
+    """The line number the window's frame says the cursor is on ("18:1")."""
     import re
-    return any(re.search(r"\bline1\b", row) for row in rows)
+    for row in rows:
+        found = re.search(r"(\d+):\d+\s+q", row)
+        if found:
+            return int(found.group(1))
+    return None
 
 
 # @scenario SC-modern-keymap-15
@@ -587,25 +606,55 @@ def test_alt_arrows_page_a_read_only_file_instead_of_refusing_a_move(tmp_path, k
                      env_extra=MODERN) as s:
         s.send([ALT_DOWN])
         down = "\n".join(s.display())
-        assert not _first_text_row_has_line1(s.display()), down
+        assert _cursor_line(s.display()) > 1, down
         assert READ_ONLY_SAY not in down, down
         if key == ALT_UP:
             s.send([ALT_UP])
             up = "\n".join(s.display())
             assert up != down, up
+            assert _cursor_line(s.display()) == 1, up
             assert READ_ONLY_SAY not in up, up
+
+
+# Alt-Up presses that bring the Messages window back to its first line.
+MESSAGES_PAGES_BACK = 8
+
+
+def _messages_rows(rows):
+    """The text rows of the Messages window: between its title row and its
+    bottom border, without the frame and the scroll bar."""
+    inside = []
+    seen_title = False
+    for row in rows:
+        if " Messages " in row:
+            seen_title = True
+        elif seen_title and row.startswith("m"):
+            break
+        elif seen_title:
+            inside.append(row[1:-1].rstrip())
+    return [row for row in inside if row]
 
 
 # @scenario SC-modern-keymap-15
 def test_alt_down_does_not_say_read_only_in_the_messages_window(tmp_path):
     """Window > Messages is a window nobody types into: Alt-Down there is the
     page key, not a refused line move."""
-    with WpeSession(str(tmp_path), "a\nb\n", filename="t.c", env_extra=MODERN) as w:
-        w.key(wpe_driver.ALT.WINDOW, "m", delay=0.6)
+    seed = "".join("int v%d = ;\n" % n for n in range(1, 40))
+    with WpeSession(str(tmp_path), seed, filename="t.c", env_extra=MODERN) as w:
+        w.key(wpe_driver.ALT.RUN, "\r", delay=2.5)
+        w.key(wpe_driver.ALT.WINDOW, "m", delay=0.8)
+        before = _messages_rows(w.display())
+        assert before and "gcc -c" in before[0], before
         w.key(ALT_DOWN, delay=0.6)
         screen = "\n".join(w.display())
-        assert "Messages" in screen, screen
         assert READ_ONLY_SAY not in screen, screen
+        assert _messages_rows(w.display()) != before, "Alt-Down did not move the view:\n" + screen
+        w.key(*[ALT_UP] * MESSAGES_PAGES_BACK, delay=0.4)
+        back = _messages_rows(w.display())
+        # paging back past the first line leaves a blank row on top, which
+        # shortens the text by a row at the foot: the rows left are the same
+        assert len(back) >= len(before) - 1 and back == before[:len(back)], \
+            "the text of Messages changed:\n%r\n%r" % (before, back)
 
 
 # @scenario SC-modern-keymap-17

@@ -100,8 +100,7 @@ static const WpeBarSpec eblst_lsp_spec[] = {
  BAR(HELP_EDITOR, "Help", 0), BAR(SAVE, "Save", 8),
  BAR2(FILE_MANAGER, "Files", 16, "Open", 20),
  BAR2(CLOSE_WINDOW, "Close", 25, "Close", 29),
- BAR2(FIND, "Find", 34, "Find", 40),   /* "Find" in both styles: with "pyright" in the next
-                                           entry, "Search" leaves "Alt-X Quit" cut at 80 columns */
+ BAR2(FIND, "Search", 34, "Find", 40),
  FIX2("Alt-Q ? Metals", 44, 52, 0, 7, WPE_LSP_MENU),
  BAR_B(MAKE, "Build", 59),
  BAR2(QUIT, "Quit", 68, "Quit", 67)
@@ -422,15 +421,57 @@ static void e_bar_pack_to_fit(WOPT *bar)
 #define BAR_LSP_NAME_ENTRY 5
 #define BAR_LSPAI_NAME_ENTRY 4
 
+/** The words before a server's name on its entry. */
+#define BAR_LSP_PREFIX "Alt-Q ? "
+/** The fewest letters of a server's name kept when the row is short of room. */
+#define BAR_NAME_MIN_KEEP 4
+/** The mark that says a server's name was cut ("pyright" reads "pyrig~"). */
+#define BAR_NAME_CUT_MARK "~"
+
+/**
+ * e_bar_name_entry - Name the server on one bar, cutting the name to the room.
+ * @bar: the bar; @idx: the entry that carries the name; @label: the text
+ *   that entry will keep; @size: its size; @server: the server's name.
+ *
+ * What the user gets: the entry reads "Alt-Q ? <server>" and the row still
+ * ends with a whole Quit.  When the other entries leave too little room for
+ * the full name, the name is cut to the room that is left and ends in "~"
+ * (pyright shows as "pyrig~" on the Borland bar), never below
+ * BAR_NAME_MIN_KEEP letters.  Every entry of the row is packed tight to the
+ * room by the same rule, so a server added later needs no change here.
+ */
+static void e_bar_name_entry(WOPT *bar, int idx, char *label, size_t size,
+                             const char *server)
+{
+ int i, others = 0, n = e_bar_length(bar), len = (int)strlen(server);
+ int room, keep = len;
+ const char *mark = "";
+
+ for (i = 0; i < n; i++)
+  if (i != idx)
+   others += (int)strlen(bar[i].t);
+ room = MAXSCOL - 2 - others - (n - 1) * BAR_TIGHT_GAP - (int)strlen(BAR_LSP_PREFIX);
+ if (len > room)
+ {
+  keep = room - (int)strlen(BAR_NAME_CUT_MARK);
+  if (keep < BAR_NAME_MIN_KEEP)
+   keep = BAR_NAME_MIN_KEEP;
+  mark = BAR_NAME_CUT_MARK;
+ }
+ snprintf(label, size, BAR_LSP_PREFIX "%.*s%s", keep, server, mark);
+ bar[idx].t = label;
+ e_bar_pack_to_fit(bar);
+}
+
 void e_bars_name_server(const char *server)
 {
  static char label[E_BAR_LABEL_LEN];
-
- snprintf(label, sizeof(label), "Alt-Q ? %s", server);
- eblst_lsp_bar[BAR_LSP_NAME_ENTRY].t = label;
- e_bar_pack_to_fit(eblst_lsp_bar);
 #ifdef WPE_AI
- eblst_lspai_bar[BAR_LSPAI_NAME_ENTRY].t = label;
- e_bar_pack_to_fit(eblst_lspai_bar);
+ static char label_ai[E_BAR_LABEL_LEN];
+#endif
+
+ e_bar_name_entry(eblst_lsp_bar, BAR_LSP_NAME_ENTRY, label, sizeof(label), server);
+#ifdef WPE_AI
+ e_bar_name_entry(eblst_lspai_bar, BAR_LSPAI_NAME_ENTRY, label_ai, sizeof(label_ai), server);
 #endif
 }
