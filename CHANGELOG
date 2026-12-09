@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Opening an IDL (`.pro`) or SuperMongo (`.sm`) file that holds a comment no
+  longer reads one byte before a buffer (found under a memory-checking build).
+  The `;` of IDL and the `#` of SuperMongo are now comments to the end of the
+  row, so the comment ends there and the next row is coloured as code.  Free
+  form Fortran (`.f90`) and COBOL no longer carry an open string or comment
+  from one row into the next by a column rule.
 * The language server is now read while an answer's tooltip, list or menu is
   open.  A second request that is out is answered and shown after the box
   closes instead of running into "Gave up waiting", and a server's own request

@@ -84,7 +84,7 @@ STRING SUBTRACT UNSTRING USE WRITE
 PROGRAM-ID SECTION DIVISION WORKING-STORAGE PROCEDURE
 DATA IDENTIFICATION ENVIRONMENT FILE LINKAGE
 0
-()+-/*=.:, NULL NULL *> NULL "' \  7  0 72
+()+-/*=.:, NULL NULL *> NULL "' \  7 -1 72
 
 .java
 47
@@ -218,7 +218,7 @@ TO TYPE UNFORMATED UNIT UNLOCK USE USEROPEN WHERE WHILE WRITE
 13
 .AND. .EQ. .EQV. .FALSE. .GE. .GT. .LE. .LT. .NE. .NEQV.
 .NOT. .OR. .TRUE.
-()+-/*<>&=$.:, NULL NULL ! NULL '    1 0 0 1000
+()+-/*<>&=$.:, NULL NULL ! NULL '    1 -1 -1 1000
 
 .pp
 88
@@ -257,7 +257,7 @@ ENDWHILE EQ FOR FUNCTION GE GOTO GT IF INHERITS LE LT MOD NE NOT OF
 ON_IOERROR OR PRO REPEAT THEN UNTIL WHILE XOR
 13
 AND EQ EQV FALSE GE GT LE LT NE NEQV NOT OR TRUE
-()+-/*=$.:, ; NULL NULL NULL '    1 0 0 1000
+()+-/*=$.:, NULL NULL ; NULL '    1 -1 -1 1000
 
 .e
 57
@@ -311,7 +311,7 @@ undef undo uniq unique unload unset upper v vecminmax version vfield
 vfield2 vfield3 vfield4 vfield5 vprint wilcoxon wind wlsq wr xc xcolumn
 xla xlog xlogarithm yc ycolumn yla ylog ylogarithm
 0
-+-*/=<>[](){}*|&? # NULL NULL NULL '    1 0 0 1000
++-*/=<>[](){}*|&? NULL NULL # NULL '    1 -1 -1 1000
 
 .tcl
 173
