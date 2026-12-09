@@ -157,7 +157,6 @@ K5|word|we_keymap.c|wpe_key_from_sequence|1|tests the first byte of an input seq
 K5|word|we_keymap.c|wpe_report_key|1|lets the protocol's number for the key through among the low control codes it drops
 K5|loop|we_menue.c|WpeHandleMainmenu|2|the menu bar's key loop: Esc leaves it
 K5|loop|we_menue.c|WpeHandleSubmenu_run|9|a menu's key loop: Esc leaves it
-K5|result|we_menue.c|WpeSubmenuOwnTitleCloses|1|a click on the open dropdown's own title closes it as Esc does
 K5|result|we_mouse.c|e_data_ein_mouse|2|a click the reader reports as the key it stands for
 K5|result|we_mouse.c|e_m1_mouse|1|a click the reader reports as the key it stands for
 K5|result|we_mouse.c|e_m2_mouse|1|a click the reader reports as the key it stands for

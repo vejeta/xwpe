@@ -187,8 +187,53 @@ int g_gpm_click_pending = 0;
 static Gpm_Event s_gpm_last;
 static int s_gpm_have_last = 0;
 static unsigned long s_gpm_events = 0;
-/* What the keyboard's descriptor was watched for before a hold muted it. */
+/* The keyboard's descriptor, which a hold mutes in the loop, and what it
+   was watched for before. */
+static int s_gpm_kbd_fd = STDIN_FILENO;
 static int s_gpm_kbd_events = -1;
+/* A key ended a hold while the button was down: the motion and the release
+   that follow belong to that hold, not to a click (WpeGpmReportIsOwed). */
+static int s_gpm_release_owed = 0;
+
+/**
+ * WpeGpmReportIsOwed - Does this console report belong to a hold a key ended?
+ * @ev: the report; @prev: the one before it; @have_prev: @prev is set.
+ *
+ * What the user gets: the motion and the release that follow the key that
+ * ended a held click are not read as a click of their own.  The release
+ * ends the debt, and so does a new press.
+ * Return: non-zero when the report is not to be given to the key reader.
+ */
+static int WpeGpmReportIsOwed(const Gpm_Event *ev, const Gpm_Event *prev,
+                              int have_prev)
+{
+ int now = ev->buttons & GPM_BUTTON_MASK;
+ int before = have_prev ? (prev->buttons & GPM_BUTTON_MASK) : 0;
+
+ if (!s_gpm_release_owed)
+  return(0);
+ if (now & ~before)
+ {
+  s_gpm_release_owed = 0;
+  return(0);
+ }
+ if (!now)
+  s_gpm_release_owed = 0;
+ return(1);
+}
+
+/**
+ * WpeGpmKeyWaiting - Has the user typed a key during the hold?
+ *
+ * The keyboard's descriptor is muted in the loop for the hold, so the wait
+ * is not woken by a key: the descriptor is asked for itself.  The key is not
+ * read, it waits for the reader after the hold.
+ * Return: non-zero when a key waits on standard input.
+ */
+static int WpeGpmKeyWaiting(void)
+{
+ return(wpe_fd_readable_now(s_gpm_kbd_fd) == WPE_FD_READABLE);
+}
 
 /* The gpm connection fd, for the terminal input loop to poll(). <0 when GPM
    is not connected (e.g. inside a terminal emulator), so the caller skips it. */
@@ -209,11 +254,13 @@ void WpeGpmReadable(int fd, void *data)
  (void) data;
  if (Gpm_GetEvent(&ev) > 0)
  {
+  int owed = WpeGpmReportIsOwed(&ev, &s_gpm_last, s_gpm_have_last);
+
   s_gpm_last = ev;
   s_gpm_have_last = 1;
   s_gpm_events++;
   WpeGpmHandler(&ev, NULL);
-  if (ev.buttons & GPM_BUTTON_MASK)
+  if ((ev.buttons & GPM_BUTTON_MASK) && !owed)
    g_gpm_click_pending = 1;
  }
 }
@@ -271,9 +318,12 @@ int WpeGpmMouse(int *g)
  * editor serving its loop, so the end request, a child's end and the
  * debugger's stream are served while it is down.  The descriptor is watched
  * by the loop with WpeGpmReadable as its callback, which stores the event;
- * the console may report nothing, so the wait is bounded by GPM_POLL_MS.
+ * the console may report nothing, so the wait is bounded by GPM_POLL_MS.  A
+ * key typed ends the hold without being read (the click chooses nothing)
+ * and the release that follows is owed to the hold.
  * Return: E_HOLD_WAKE_POINTER when the console reported during the wait,
- * E_HOLD_WAKE_LAID_OUT when the desk was laid out, else E_HOLD_WAKE_NOTHING.
+ * E_HOLD_WAKE_LAID_OUT when the desk was laid out, E_HOLD_WAKE_KEY when a
+ * key was typed, else E_HOLD_WAKE_NOTHING.
  */
 EHoldWake WpeGpmHoldWait(int bound_ms)
 {
@@ -283,9 +333,19 @@ EHoldWake WpeGpmHoldWait(int bound_ms)
   bound_ms = GPM_POLL_MS;
  if (WpeTermHoldWalkRan())
   return(E_HOLD_WAKE_LAID_OUT);
+ if (WpeGpmKeyWaiting())
+ {
+  s_gpm_release_owed = 1;
+  return(E_HOLD_WAKE_KEY);
+ }
  e_fd_hold_wait(WpeTermGpmWatched(), bound_ms);
  if (WpeTermHoldWalkRan())
   return(E_HOLD_WAKE_LAID_OUT);
+ if (WpeGpmKeyWaiting())
+ {
+  s_gpm_release_owed = 1;
+  return(E_HOLD_WAKE_KEY);
+ }
  if (s_gpm_events != before)
   return(E_HOLD_WAKE_POINTER);
  return(E_HOLD_WAKE_NOTHING);
@@ -307,10 +367,10 @@ int WpeGpmGrabPointer(int on)
 {
  if (on)
  {
-  s_gpm_kbd_events = wpe_fd_mute(STDIN_FILENO);
+  s_gpm_kbd_events = wpe_fd_mute(s_gpm_kbd_fd);
   return(0);
  }
- wpe_fd_unmute(STDIN_FILENO, s_gpm_kbd_events);
+ wpe_fd_unmute(s_gpm_kbd_fd, s_gpm_kbd_events);
  s_gpm_kbd_events = -1;
  g_gpm_click_pending = 0;
  return(0);

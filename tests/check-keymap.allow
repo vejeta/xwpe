@@ -311,7 +311,6 @@ we_menue.c:WpeHandleSubmenu_run:ENDE 1 menu navigation
 we_menue.c:WpeHandleSubmenu_run:POS1 1 menu navigation
 we_menue.c:WpeHandleSubmenu_run:WPE_CR 2 menu navigation
 we_menue.c:WpeHandleSubmenu_run:WPE_ESC 9 menu navigation
-we_menue.c:WpeSubmenuOwnTitleCloses:WPE_ESC 1 menu navigation
 we_menue.c:WpeHandleSubmenu_run:WPE_RESIZE 1 menu navigation
 we_paint.c:wpe_paint_letter_getch:WPE_RESIZE 1 the screen owner reads for a loop
 we_paint.c:wpe_paint_loop_fold:WPE_RESIZE 2 the screen owner reads for a loop

@@ -7,12 +7,14 @@ divider runs nothing, and a press on the open dropdown's own title closes it.
 
 The hold is a raw SGR press with motion reports and no release, the way a
 terminal reports a button still down.  Rows are found by their text on the
-screen, never by a fixed row number.  On X11 and Wayland keys stay queued
-for the main reader and the hold goes on until the release, so the key rows
-are terminal-only (the divider and title rows share the dropdown code, which
-the x11 and wayland hold_follow modules drive).
+screen, never by a fixed row number.  Every display ends a hold on a key the
+same way; the X11 and Wayland twins of the key rows and of the own-title rows
+are in tests/x11/test_hold_end_key.py.  The release that follows a key-ended
+hold belongs to the hold: it is not read as a click.
 """
-from wpe_driver import WpeSession, ALT
+import pytest
+
+from wpe_driver import WpeSession, ALT, wait_screen
 
 SEED = "int main() { return 0; }\n"
 MENU_BAR_ROW = 1                  # 1-based
@@ -47,7 +49,9 @@ def _find(w, text):
 
 
 def _press_file_title(w):
+    """Press the File title and wait for its dropdown to be drawn."""
     w.key(_sgr(0, FILE_COL, MENU_BAR_ROW), delay=SETTLE_S)
+    assert wait_screen(w, "Quick Open"), "the File dropdown did not open"
 
 
 # @scenario SC-hold-end-key-01
@@ -107,6 +111,7 @@ def test_a_release_on_a_divider_runs_nothing(tmp_path):
     with WpeSession(str(tmp_path), "hello\n", filename="notes.txt",
                     env_extra=env) as w:
         w.key(ALT.AI, delay=SETTLE_S)
+        assert wait_screen(w, "Build & fix"), "the assistant dropdown did not open"
         col, row = _find(w, "Build & fix")
         w.key(_sgr(0, col + 1, row + 1), delay=SETTLE_S)        # the divider
         w.key(_sgr(0, col + 1, row + 1, press=False), delay=SETTLE_S)
@@ -127,3 +132,53 @@ def test_a_press_on_the_open_menus_own_title_closes_it(tmp_path):
         w.key(_sgr(0, FILE_COL, MENU_BAR_ROW, press=False), delay=SETTLE_S)
         assert "Quick Open" not in _screen(w), \
             "a press on the open menu's own title opened it again"
+
+
+# @scenario SC-hold-end-key-08
+def test_a_quick_click_on_the_open_menus_own_title_closes_it(tmp_path):
+    """File is clicked (it stays open) and clicked again so fast that the
+    release is already read when the dropdown looks: it closes all the same."""
+    with WpeSession(str(tmp_path), SEED) as w:
+        _press_file_title(w)
+        w.key(_sgr(0, FILE_COL, MENU_BAR_ROW, press=False), delay=SETTLE_S)
+        assert "Quick Open" in _screen(w), "the first click did not leave File open"
+        w.key(_sgr(0, FILE_COL, MENU_BAR_ROW)
+              + _sgr(0, FILE_COL, MENU_BAR_ROW, press=False), delay=SETTLE_S)
+        assert "Quick Open" not in _screen(w), \
+            "a quick click on the open menu's own title did not close it"
+
+
+# @scenario SC-hold-end-key-06
+@pytest.mark.parametrize("typed", ["\x1b[B", "z"], ids=["down", "letter"])
+def test_the_release_after_a_key_ended_the_hold_chooses_nothing(tmp_path, typed):
+    """Pressed on File and dragged to New, a key typed that leaves the
+    dropdown open, then the button let go on New: the release belongs to the
+    hold the key ended, so New did not run, and Esc still closes the menu."""
+    with WpeSession(str(tmp_path), SEED) as w:
+        _press_file_title(w)
+        col, row = _find(w, "Quick Open")
+        w.key(_sgr(32, col + 1, row - 1), delay=SETTLE_S)      # the New row
+        w.key(typed, delay=SETTLE_S)
+        w.key(_sgr(0, col + 1, row - 1, press=False), delay=SETTLE_S)
+        assert "Noname" not in _screen(w), \
+            "New ran on the release that followed a key"
+        w.key(ESC, delay=SETTLE_S)
+        assert "Quick Open" not in _screen(w), "Esc did not close the menu"
+        assert w.alive()
+
+
+# @scenario SC-hold-end-key-07
+def test_a_drag_from_the_open_menus_own_title_runs_the_row_let_go_on(tmp_path):
+    """File is clicked (it stays open) and pressed again, then dragged to New
+    and let go there: New runs, as in Turbo Vision.  Only a release on the
+    title itself closes the menu."""
+    with WpeSession(str(tmp_path), SEED) as w:
+        _press_file_title(w)
+        col, row = _find(w, "Quick Open")
+        w.key(_sgr(0, FILE_COL, MENU_BAR_ROW, press=False), delay=SETTLE_S)
+        _press_file_title(w)
+        w.key(_sgr(32, col + 1, row - 1), delay=SETTLE_S)      # the New row
+        w.key(_sgr(0, col + 1, row - 1, press=False), delay=SETTLE_S)
+        assert "Noname" in _screen(w), \
+            "the row under the pointer did not run after a drag from the title"
+        assert w.alive()

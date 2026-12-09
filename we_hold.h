@@ -50,7 +50,7 @@ typedef enum                       /* why e_hold_next returned */
  E_HOLD_END_TOP,                   /* over: another window is on top */
  E_HOLD_END_LAID_OUT,              /* over: the desk has a new size */
  E_HOLD_END_LOST,                  /* over: the display is gone */
- E_HOLD_END_KEY                    /* over: a key was typed (terminal only) */
+ E_HOLD_END_KEY                    /* over: a key was typed */
 } EHoldWhy;
 
 typedef enum                       /* what a backend's wait reports */
@@ -60,9 +60,8 @@ typedef enum                       /* what a backend's wait reports */
  E_HOLD_WAKE_POINTER,              /* the pointer state may have changed */
  E_HOLD_WAKE_LAID_OUT,             /* the desk was laid out inside the wait */
  E_HOLD_WAKE_LOST,                 /* the display is gone */
- E_HOLD_WAKE_KEY                   /* a key was typed: the terminal's in-band
-                                      reports share the stream with keys; the
-                                      other displays never report it */
+ E_HOLD_WAKE_KEY                   /* a key was typed: the key is not read, it
+                                      waits for the reader after the hold */
 } EHoldWake;
 
 typedef struct

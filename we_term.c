@@ -148,6 +148,13 @@ static char e_t_release_str[E_T_RELEASE_MAX];
 static volatile sig_atomic_t e_t_release_len = 0;
 
 int g_mouse_buttons = 0;
+/* A key ended a hold while the button was down: the motion and the release
+   that follow belong to that hold and are not read as a click, until the
+   release comes or a new press (e_t_report_is_owed). */
+static int s_t_release_owed = 0;
+/* The decoder dropped the mouse report it just applied: the key read turns
+   the sentinel into "no key". */
+static int s_t_mouse_report_dropped = 0;
 /* Set while a bracketed paste (terminal mode 2004) is streaming, between the
    ESC[200~ and ESC[201~ markers (which are swallowed, never returned as keys).
    The dialog line editor consults it to drop pasted line breaks/tabs so pasted
@@ -3153,6 +3160,7 @@ static int e_t_decode_key(int c, int mode)
 {
  extern int g_mouse_buttons;
 
+ s_t_mouse_report_dropped = 0;
  /* The reader above curses' range makes these itself: looking one up in the
     key table finds no binding and would answer "no key at all", so a wait
     that has something to say says nothing.  A character the user typed keeps
@@ -3340,6 +3348,8 @@ static int e_t_read_key(int mode)
    return(0);
  }
  c = e_t_decode_key(c, mode);
+ if (c == -1 && s_t_mouse_report_dropped)
+  c = 0;                      /* a report the ended hold owned: no key */
  /* A decode that finished closes the record, also when it gave 0 (a terminal's
     reply such as CSI ?1u): the next byte starts the next key's record, so a
     reply is never shown as part of the key after it. */
@@ -3585,6 +3595,33 @@ static int e_t_mouse_is_released(mmask_t bstate)
  return (bstate & (BUTTON1_RELEASED|BUTTON2_RELEASED|BUTTON3_RELEASED)) != 0;
 }
 
+/**
+ * e_t_report_is_owed - Does this mouse report belong to a hold a key ended?
+ * @mev: the report, not yet applied.
+ *
+ * What the user gets: pressing File, dragging to New and typing a key that
+ * leaves the menu open, then letting go, chooses nothing: the motion and the
+ * release that come after the key are the end of the click the key ended,
+ * never a click of their own.  The release ends the debt, and so does a new
+ * press; a wheel step is its own event and is never owed.
+ * Return: non-zero when the report is to be dropped.
+ */
+static int e_t_report_is_owed(const MEVENT *mev)
+{
+ if (!s_t_release_owed)
+  return 0;
+ if (e_t_mouse_wheel_key(mev->bstate) != 0)
+  return 0;
+ if (e_t_mouse_decode_button(mev->bstate) >= 0)
+ {
+  s_t_release_owed = 0;
+  return 0;
+ }
+ if (e_t_mouse_is_released(mev->bstate))
+  s_t_release_owed = 0;
+ return 1;
+}
+
 /* Fold one ncurses mouse event into the persistent button state.
    e_t_getch (KEY_MOUSE) and fk_t_mouse both receive press/release events one
    at a time; g_mouse_buttons accumulates the pressed-button bitmask across
@@ -3615,6 +3652,11 @@ static int e_t_mouse_apply_event(MEVENT *mev)
  int is_release = e_t_mouse_is_released(mev->bstate);
  int btn = e_t_mouse_decode_button(mev->bstate);
 
+ if (e_t_report_is_owed(mev))
+ {
+  s_t_mouse_report_dropped = 1;
+  return g_mouse_buttons;
+ }
  if (btn >= 0)
   g_mouse_buttons |= btn;
  else if (is_release)
@@ -3668,10 +3710,6 @@ static int s_t_hold_on = 0;
    (not for its wait): told to the hold at its next wait. */
 static int s_t_hold_laid_out = 0;
 
-/* A key arrived inside a read the hold made for its level: it was given back
-   whole, and the hold's next wait tells the hold it is over. */
-static int s_t_hold_key = 0;
-
 /**
  * fk_t_grab_pointer - A hold of a mouse button begins (@on) or ends.
  * @on: non-zero at the begin, 0 at the end.
@@ -3684,7 +3722,6 @@ int fk_t_grab_pointer(int on)
 {
  s_t_hold_on = on;
  s_t_hold_laid_out = 0;
- s_t_hold_key = 0;
  return(0);
 }
 
@@ -3711,8 +3748,9 @@ int fk_t_drag_next(int *px, int *py)
  * key is given back to be read after the hold and the hold is told it was
  * not released (cause observed on macOS Terminal: a cursor key pressed right
  * after a menu-bar click is delivered before the release report).  Outside
- * a hold the buttons are cleared and the key given back.  A resize the decoder laid out is told to the hold, not given
- * back: the desk and every box are laid out already.
+ * a hold the buttons are cleared and the key given back.  A resize the
+ * decoder laid out is told to the hold, not given back: the desk and every
+ * box are laid out already.
  * Return: E_HOLD_WAKE_POINTER when the button state may have changed,
  * E_HOLD_WAKE_LAID_OUT for a resize, else E_HOLD_WAKE_NOTHING.
  */
@@ -3741,8 +3779,9 @@ static EHoldWake e_t_pointer_fold_key(int key)
  if (s_t_hold_on)
  {
   /* a key typed during a hold ends it with its own reason: the hold is not
-     a release, so what the click would have chosen is not chosen */
-  s_t_hold_key = 1;
+     a release, so what the click would have chosen is not chosen.  The key
+     is read again by the hold's next wait, so a read made for the level
+     tells the hold the same */
   e_t_unread_key(key);
   return(E_HOLD_WAKE_KEY);
  }
@@ -3776,9 +3815,9 @@ int fk_t_mouse(int *g)
 /**
  * e_t_hold_key_wake - Tell the hold that a key ended it.
  *
- * The buttons are cleared (the release report, if it comes, is read by the
- * main reader as a release with no press) and the key stays unread for the
- * reader after the hold, so Esc closes the menu it was typed in.
+ * The buttons are cleared and the release the user has still to make is
+ * owed to the hold (e_t_report_is_owed drops it), and the key stays unread
+ * for the reader after the hold, so Esc closes the menu it was typed in.
  * Return: E_HOLD_WAKE_KEY.
  */
 static EHoldWake e_t_hold_key_wake(void)
@@ -3787,7 +3826,7 @@ static EHoldWake e_t_hold_key_wake(void)
 
  g_mouse_buttons = 0;
  e_mouse.k = 0;
- s_t_hold_key = 0;
+ s_t_release_owed = 1;
  return(E_HOLD_WAKE_KEY);
 }
 #endif
@@ -3814,8 +3853,6 @@ EHoldWake fk_t_hold_wait(int bound_ms)
   s_t_hold_laid_out = 0;
   return(E_HOLD_WAKE_LAID_OUT);
  }
- if (s_t_hold_key)
-  return(e_t_hold_key_wake());
  s_t_hold_bound_ms = bound_ms;
  key = e_t_read_key(E_T_READ_HOLD);
  wake = e_t_pointer_fold_key(key);

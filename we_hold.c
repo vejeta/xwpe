@@ -158,8 +158,8 @@ static int e_hold_over(const EHold *h)
  * @h: the hold; @wake: what the wait reported.
  *
  * The checks run after every wake, also a wake for a stream or a timer,
- * because a callback may have run in it: a key was typed (terminal; the key
- * waits for the reader after the hold), the display is gone, the desk was
+ * because a callback may have run in it: a key was typed (the key waits
+ * for the reader after the hold), the display is gone, the desk was
  * laid out (by the display's slot, or by the size the owner takes here), or
  * another window is on top.
  * Return: non-zero when the hold is over; the reason is in h->why.
