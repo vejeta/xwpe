@@ -46,6 +46,7 @@ import pytest
 from host_tools import needs
 
 import gui_owner as owner_api
+from hold_rows import last_repeat_hold
 from conftest import (SCREEN, WL_HEIGHT, WL_WIDTH, _WAIT_SCALE,
                       serve_display)
 from test_debug_answer_wait import (
@@ -272,6 +273,70 @@ def test_compositor_end_during_a_scrollbar_drag_saves_and_exits(xserver, xwpe):
     assert line is not None and line.startswith(LOST_LINE), xwpe.owned.log_text()
     with open(xwpe.srcfile + ".ESV") as fh:
         assert "L%02dxxxx" % (DRAG_LINES - 1) in fh.read()
+
+
+TRACE_NAME = "ui.trace"           # relative: the editor's folder is the row's own
+TRACED_STATE_ROW = dict(STATE_ROW, XWPE_UI_TRACE=TRACE_NAME)
+ARROW_HELD_LINE = "a click on a scrollbar arrow"      # the hold's "modal enter"
+DRAG_LEFT_LINE = "modal leave"
+DOWN_ARROW_PX = (THUMB_X, 503)    # the vertical scrollbar's lower arrow
+
+
+def _trace_lines(editor):
+    """The editor's own trace lines so far, from the row's folder."""
+    try:
+        with open(os.path.join(os.path.dirname(editor.srcfile),
+                               TRACE_NAME)) as fh:
+            return fh.read().splitlines()
+    except OSError:
+        return []
+
+
+def _at(lines, text, start=0):
+    """The index of the first line at or after `start` that holds `text`, or
+    None."""
+    for i in range(start, len(lines)):
+        if text in lines[i]:
+            return i
+    return None
+
+
+@pytest.mark.parametrize("xwpe", [TRACED_STATE_ROW], indirect=True)
+def test_compositor_end_under_a_held_arrow_refuses_the_pointer_state(xserver, xwpe):
+    """The compositor ends while the lower scrollbar arrow is held: the pointer
+    read answers "display lost" (fk_w_mouse), and the hold ends because the
+    display is lost, NOT because the button came up: the editor's own trace of
+    the hold says it read no release (release-read=-1).  A hold that ended as
+    a release would let the caller act on a click that is not the user's.  The
+    editor saves and exits 1.  Wayland twin of the X11 row of the same name
+    in tests/x11/test_display_lost.py."""
+    xwpe.owned.expect_display_loss()
+    xwpe.owned.expect_exit(code=1)
+    owner_api.seed_text(xwpe, _numbered_lines(), "the numbered lines")
+    xwpe.door.pointer(DOWN_ARROW_PX[0], DOWN_ARROW_PX[1], window=xwpe.wid)
+    with xwpe.door.held_button(1):
+        _wait_screen_quiet(xwpe)            # the repeat reached the last line
+        with owner_api.skipping_when_refused():
+            with owner_api.held(xwpe):
+                # A pointer event and the end of the compositor both wait in
+                # the socket, so the editor finds the loss inside the hold's
+                # level read after the event, not in the hold's wait.
+                xwpe.door.pointer(DOWN_ARROW_PX[0], DOWN_ARROW_PX[1] + 1,
+                                  window=xwpe.wid)
+                xserver.compositor.end()
+        code = _wait_exit(xwpe)
+    assert code == 1, "exit code %r, wanted 1 (None: it still spins)" % code
+    left = _trace_lines(xwpe)
+    enter = _at(left, ARROW_HELD_LINE)
+    assert enter is not None, "the arrow hold never began: %r" % left[-4:]
+    leave = _at(left, DRAG_LEFT_LINE, enter + 1)
+    assert leave is not None, "the arrow hold never ended: %r" % left[-4:]
+    hold = last_repeat_hold("\n".join(left[enter:leave + 1]))
+    assert hold is not None, "the arrow hold traced no end: %r" % left[enter:leave + 1]
+    assert hold[1] == -1, \
+        "the hold took the lost display for the button coming up: %r" % (hold,)
+    line = _lost_line(xwpe)
+    assert line is not None and line.startswith(LOST_LINE), xwpe.owned.log_text()
 
 
 @needs("gcc")

@@ -2773,6 +2773,39 @@ static int fk_x_mouse_no_server(int *g)
  return(E_MOUSE_DISPLAY_LOST);
 }
 
+/**
+ * fk_x_mouse_off_window - Answer a pointer query the server declined while
+ * the connection is still there: the pointer is on another screen.
+ * @g: the mouse answer to fill in.
+ *
+ * What the user gets: on a display with more than one screen, moving the
+ * pointer to the other screen does not end the editor as if the server were
+ * gone.  Xlib answers False from XQueryPointer for that case too, so only a
+ * connection that really broke (see e_x_conn_step_usable) is a lost display.
+ * Here no button is held on this screen and the last known position stays.
+ * Return: 0, no button.
+ */
+static int fk_x_mouse_off_window(int *g)
+{
+ g[2] = e_mouse.x * 8;
+ g[3] = e_mouse.y * 8;
+ g[0] = g[1] = 0;
+ return(0);
+}
+
+/**
+ * fk_x_mouse_query_failed - Answer a pointer query that Xlib reported False.
+ * @g: the mouse answer to fill in.
+ *
+ * Return: E_MOUSE_DISPLAY_LOST when the connection broke, else 0.
+ */
+static int fk_x_mouse_query_failed(int *g)
+{
+ if (!e_x_conn_step_usable())
+  return fk_x_mouse_no_server(g);
+ return fk_x_mouse_off_window(g);
+}
+
 int fk_x_mouse(int *g)
 {
  Window tmp_win, tmp_root;
@@ -2784,7 +2817,7 @@ int fk_x_mouse(int *g)
  key_b = 0;
  if (!XQueryPointer(WpeXInfo.display, WpeXInfo.window, &tmp_root, &tmp_win,
         &root_x, &root_y, &x, &y, &key_b))
-  return fk_x_mouse_no_server(g);
+  return fk_x_mouse_query_failed(g);
  g[0] = 0;
  if (key_b & Button1Mask)
   g[0] |= 1;
