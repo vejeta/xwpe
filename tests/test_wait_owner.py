@@ -5,6 +5,7 @@ import pty
 import shutil
 import threading
 
+import pyte
 import pytest
 
 import gui_owner
@@ -488,6 +489,40 @@ def test_a_watch_looks_every_turn_for_the_whole_window_scaled(
     assert 3.0 <= clock.waited < 3.0 + FINE_TURN_S + TURN_SLACK_S, clock.waited
     assert len(looks) == round(clock.waited / FINE_TURN_S), looks
     assert len(checks) == len(looks)
+
+
+EURO_SIGN = "€"                    # three bytes in UTF-8
+TEARDOWN_WORDS = b"teardown clears the screen"
+
+
+# @scenario SC-harness-trace-wait-T9
+def test_the_screen_feed_keeps_a_cut_character_whole_and_stops_at_the_end(
+        request, tmp_path):
+    """A character cut across two reads is painted whole, and what the editor
+    writes while the owner ends it never reaches the screen the row reads
+    afterwards.  Red when the feed decodes each chunk by itself (the cut
+    character shows as replacement marks), and red when the owner does not
+    stop the feed before it hands over the teardown output."""
+    screen = pyte.Screen(80, 5)
+    stream = pyte.Stream(screen)
+    master, slave = _pty_for(request)
+    home = tmp_path / "home"
+    home.mkdir()
+    owned = gui_owner.Terminal.start(
+        gui_owner.current(), shutil.which("sleep"), [STAND_IN_SECONDS],
+        str(tmp_path), str(home), master, slave, label=request.node.nodeid,
+        request=request, on_output=gui_owner.screen_feeder(stream),
+        read_in_waits=True)
+    character = EURO_SIGN.encode("utf-8")
+    os.write(slave, character[:2])
+    gui_owner.read_for(QUIET_WINDOW_S, "the first two bytes of the character")
+    os.write(slave, character[2:])
+    gui_owner.read_for(QUIET_WINDOW_S, "the last byte of the character")
+    os.write(slave, b"\r\n" + TEARDOWN_WORDS)
+    owned.end_for_row()
+    shown = "\n".join(screen.display)
+    assert screen.display[0].rstrip() == EURO_SIGN, shown
+    assert TEARDOWN_WORDS.decode() not in shown, shown
 
 
 def _a_terminal_the_owner_reads(request, tmp_path, chunks):

@@ -10,8 +10,6 @@ Run: cd tests && source .venv/bin/activate && pytest -v test_utf8_border.py
 
 import os
 import pty
-import select
-import time
 
 import pyte
 import pytest
@@ -92,6 +90,10 @@ class SafeScreen(pyte.Screen):
         self.cursor.x, self.cursor.y = saved_x, saved_y
 
 WPE_BIN = os.environ.get('WPE_BIN') or os.path.join(os.path.dirname(__file__), '..', 'wpe')
+# How long the editor gets to answer one key.
+KEY_ANSWER_S = 0.8
+
+
 TEST_DIR = os.path.join(os.path.dirname(__file__), 'fixtures')
 
 
@@ -101,41 +103,27 @@ def run_wpe_capture(filename, cols=80, rows=30, wait=1.0, keys=None):
     stream = pyte.Stream(screen)
 
     master_fd, slave_fd = pty.openpty()
-
     # The owner starts the editor on a pty of this size, in a folder of its
     # own (the files named here are absolute), and ends it below.
     owner = gui_owner.current()
     owned = gui_owner.Terminal.start(
         owner, WPE_BIN, [filename], owner.tool_home(), owner.tool_home(),
-        master_fd, slave_fd, (cols, rows))
+        master_fd, slave_fd, (cols, rows),
+        on_output=gui_owner.screen_feeder(stream), read_in_waits=True)
     os.close(slave_fd)
 
     # Read initial output
-    deadline = time.time() + wait
-    while time.time() < deadline:
-        r, _, _ = select.select([master_fd], [], [], 0.1)
-        if r:
-            try:
-                data = os.read(master_fd, 65536)
-                stream.feed(data.decode('utf-8', errors='replace'))
-            except OSError:
-                break
+    gui_owner.read_for(wait, "the editor's first paint")
 
     # Send keys if any
     if keys:
         for key in keys:
             os.write(master_fd, key.encode('utf-8'))
-            time.sleep(0.3)
-            r, _, _ = select.select([master_fd], [], [], 0.5)
-            if r:
-                try:
-                    data = os.read(master_fd, 65536)
-                    stream.feed(data.decode('utf-8', errors='replace'))
-                except OSError:
-                    break
+            gui_owner.read_for(KEY_ANSWER_S, "the editor's answer")
 
     # End wpe (SIGTERM, the editor's own ladder, SIGKILL), reading its terminal
-    # while it ends so a full terminal never blocks it.
+    # while it ends so a full terminal never blocks it; the owner stops the
+    # screen feed first.
     owned.end_for_row()
     os.close(master_fd)
 
