@@ -120,7 +120,7 @@ T2|we_ai_ws.c|ws_apply_folders_name|so_far|4|open|unclassified
 T3|we_ai_ws.c|ws_apply_item_dir|dir|2|open|unclassified
 T2|we_ai_ws.c|ws_apply_journal_write|journal|2|open|unclassified
 T2|we_ai_ws.c|ws_apply_old_read|old_sha|1|open|unclassified
-T3|we_ai_ws.c|ws_apply_ref_ask|id|3|open|unclassified
+T3|we_ai_ws.c|ws_apply_ref_ask|id|1|open|unclassified
 T2|we_ai_ws.c|ws_checkpoint_snapshot|ck_snapdir|1|open|unclassified
 T2|we_ai_ws.c|ws_checkpoint_try_git|ck_alt_objects|1|open|unclassified
 T2|we_ai_ws.c|ws_checkpoint_try_git|ck_priv_index|1|open|unclassified

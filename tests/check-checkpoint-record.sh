@@ -259,7 +259,10 @@ function check_literals(fn, text,   t, rest, verb, parts, n, i) {
       rest = substr(rest, RSTART + RLENGTH)
       n = split(verb, parts, /[ \t]+/)
       verb = parts[n]
-      if (verb !~ /^%/ && !listed(verb, git_verbs)) hit("a", fn, "the git verb " verb " is not one of the allowed set")
+      # A sentence or a trace line that starts with the word git ("git did not answer", "git question inside ...") is
+      # words, not a command.
+      if (verb !~ /^%/ && verb !~ /^(did|question)$/ && !listed(verb, git_verbs))
+        hit("a", fn, "the git verb " verb " is not one of the allowed set")
     }
     rest = t
     while (match(rest, /ws_git_list[ \t]*\([ \t]*"[a-z-]+/)) {

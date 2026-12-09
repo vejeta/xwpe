@@ -1,0 +1,9 @@
+# tests/check-git-question.sh.
+#
+# What a later pass still moves.  A line is RULE|key|count|reason, the key a function (or file:function for
+# G7); the count may only fall, and a line that matches nothing fails as stale.
+#
+# G7: the start's end is typed with a kind in we_ai.c and we_contain.c by the pass that makes the kinds
+# (the definition has no parameter named kind until then).
+G7|we_ai.c:ai_capture_not_started|1|the capture owner's typed end of a start that was not made, not yet given a kind
+G7|we_contain.c:contain_start_refused|1|the containment owner's refusal, not yet given a kind

@@ -1,0 +1,281 @@
+"""AI assistant -- a question put to the editor's git ends in a reply the editor names.
+
+Every yes/no question of the checkpoint and the review is answered by the exit number of its line, and a
+start that got no answer (the sandbox that holds git would not start, or git ran and gave neither answer) is
+one line of the assistant's trace that names the question.  The test seam rows git-refused and git-unanswered
+(tests/git_questions.py holds the question numbers) make one question end that way, at one start of it, without
+breaking every other start of the editor's git.
+
+Rows for what the pane says after each question are the passes that give each caller its sentence; these rows
+are the owner's: the same sentence for the seam and for the real refusal, the trace line, and the addressing.
+"""
+import os
+import re
+import shutil
+import subprocess
+
+import pytest
+import gui_owner
+from host_tools import needs
+from test_ai_changeset import _ai_build
+from test_ai_contain_d185_commit import RUN_EDIT, _press_c, _session
+from test_ai_contain_git_escapes import _repo
+from git_questions import refused, unanswered
+
+pytestmark = [
+    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    needs("git"),
+    needs("fact:namespaces"),
+]
+
+WRAPPER_BROKEN = {"XWPE_TEST_FAIL": "contain-wrapper"}
+SANDBOX_REFUSED_PANE = "the sandbox that holds git could not be started on this system"
+QUESTION_LINE = "git question "
+CHECKPOINT_IS_GIT = "checkpoint git ref="
+
+
+def _squeezed(text):
+    """The screen text with its borders and line breaks gone, so a sentence the pane wrapped reads whole."""
+    return " ".join(text.replace("│", " ").split())
+
+
+def _pane_after_checkpoint(tmp_path, name, more):
+    """Run the mock assistant's edit in a new repository with @more in its environment; (pane text, trace)."""
+    home = tmp_path / name
+    home.mkdir()
+    ws = home / "ws"
+    _repo(ws)
+    seen = {}
+
+    def look(s, trace):
+        s._drain(1.0)
+        seen["screen"] = _squeezed("\n".join(r.rstrip() for r in s.display(drain=0)))
+
+    _, trace = _session(home, ws, RUN_EDIT, look, more=more)
+    return seen["screen"], trace
+
+
+def _lines_naming(trace, question):
+    """The trace lines that say a start of @question got no answer."""
+    return [l for l in trace.splitlines() if (QUESTION_LINE + question + " ") in l]
+
+
+# @scenario SC-ai-agent-99
+def test_a_refused_question_by_the_seam_says_what_a_refused_sandbox_says(tmp_path):
+    """git-refused:inside ends the first question as the sandbox's own refusal does, and the pane says the same.
+
+    Red on a tree with no such row: the editor stops at its start (a fault name it does not know), and the
+    wrapper broken by hand is the only way to the sentence.
+    """
+    by_wrapper, _ = _pane_after_checkpoint(tmp_path, "wrapper", dict(WRAPPER_BROKEN))
+    by_seam, trace = _pane_after_checkpoint(tmp_path, "seam", refused("inside"))
+    assert SANDBOX_REFUSED_PANE in by_wrapper, by_wrapper[-800:]
+    assert SANDBOX_REFUSED_PANE in by_seam, by_seam[-800:]
+    assert any("reply=refused" in l for l in _lines_naming(trace, "inside")), trace[-800:]
+
+
+# @scenario SC-ai-agent-99
+def test_a_question_that_got_no_answer_is_one_trace_line_naming_it(tmp_path):
+    """git-unanswered:diff names the question "diff" in the trace and leaves the rest of git working.
+
+    Red on a tree with no owner: no line names the question, and the seam row is unknown.
+    """
+    _, trace = _pane_after_checkpoint(tmp_path, "diff", unanswered("diff"))
+    lines = _lines_naming(trace, "diff")
+    assert lines, "no line names the question:\n" + trace[-800:]
+    assert all("reply=unanswered status=3" in l for l in lines), lines
+    assert CHECKPOINT_IS_GIT in trace, "the other questions were refused too:\n" + trace[-800:]
+
+
+# @scenario SC-ai-agent-99
+def test_a_row_from_the_second_start_leaves_the_first_alone(tmp_path):
+    """git-unanswered:where@2 lets the first start of the question about HEAD answer and fails the rest.
+
+    The question "where" is asked when the review opens, at `c`, and when the review ends; the row that
+    starts at 2 loses one start fewer than the row that starts at 1.
+    Red when the entry is not honoured: both rows lose the same starts.
+    """
+    lost = {}
+    for start in (1, 2):
+        home = tmp_path / ("from%d" % start)
+        home.mkdir()
+        ws = home / "ws"
+        _repo(ws)
+
+        def press_c(s, trace):
+            _press_c(s)
+            s._drain(2.0)
+
+        _, trace = _session(home, ws, RUN_EDIT, press_c, more=unanswered("where", start=start))
+        lost[start] = len(_lines_naming(trace, "where"))
+    assert lost[2] >= 1 and lost[1] == lost[2] + 1, lost
+
+
+# ---- the lines themselves: each ends with the exit number the owner reads --------------------------------
+# The lines are the string literals of the macros in we_ai_ws.c; the rows run them with the host's git and
+# the shell the sandbox gives, so a line that ends with the status of a command instead of the test of its
+# answer (a "false" with exit 0, an empty listing with exit 0) is red here and nowhere else.
+
+SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "we_ai_ws.c")
+GIT_IDENT = ["-c", "user.name=p", "-c", "user.email=p@x", "-c", "commit.gpgsign=false"]
+LINE_NEITHER = 3
+
+
+def _macro_text(name, defines):
+    """The text of the line macro @name: its string literals joined, the macros it names expanded."""
+    out = []
+    for token in re.findall(r'"(?:[^"\\]|\\.)*"|[A-Za-z_][A-Za-z0-9_]*', defines[name]):
+        if token.startswith('"'):
+            out.append(bytes(token[1:-1], "utf-8").decode("unicode_escape"))
+        elif token == "WS_GIT_WORD":
+            out.append("git")
+        elif token in defines:
+            out.append(_macro_text(token, defines))
+    return "".join(out)
+
+
+def _line_macros():
+    """Every #define of we_ai_ws.c with its continuation lines, comments dropped: name -> body text."""
+    with open(SOURCE, encoding="utf-8", errors="replace") as fp:
+        text = fp.read()
+    defines = {}
+    for m in re.finditer(r"^#define[ \t]+([A-Za-z_][A-Za-z0-9_]*)((?:[^\n\\]|\\\n|\\.)*)", text, re.M):
+        body = re.sub(r"/\*.*?\*/", " ", m.group(2).replace("\\\n", " "), flags=re.S)
+        defines[m.group(1)] = body
+    return defines
+
+
+def _failing_git(folder, verb):
+    """A folder with a `git` that fails (exit 128) when @verb is among its words and is git otherwise."""
+    bin_dir = folder / "failing-git"
+    bin_dir.mkdir()
+    script = bin_dir / "git"
+    script.write_text('#!/bin/sh\nfor a in "$@"; do [ "$a" = "%s" ] && exit 128; done\nexec %s "$@"\n'
+                      % (verb, shutil.which("git")))
+    script.chmod(0o755)
+    return bin_dir
+
+
+def _run_line(name, folder, *args, git_dir=None):
+    """The exit number of the product's line @name (see _run_line_full)."""
+    return _run_line_full(name, folder, *args, git_dir=git_dir)[0]
+
+
+def _run_line_full(name, folder, *args, git_dir=None):
+    """Run the product's line @name with its %s words filled by @args, in a clean shell; (exit number, output).
+
+    @git_dir, when given, is put first on the PATH so its `git` answers for the line.
+    """
+    line = _macro_text(name, _line_macros())
+    shell_line = line % tuple("'%s'" % a for a in args)
+    path = os.environ.get("PATH", "/usr/bin:/bin")
+    env = {"PATH": "%s:%s" % (git_dir, path) if git_dir else path, "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_CEILING_DIRECTORIES": str(folder)}
+    done = gui_owner.run_tool(["sh", "-c", shell_line], 30, cwd=str(folder), home=str(folder), extra_env=env)
+    return done.returncode, done.stdout.decode("utf-8", "replace")
+
+
+def _plain_repo(folder, commit=True):
+    folder.mkdir(parents=True)
+    subprocess.run(["git", *GIT_IDENT, "-C", str(folder), "init", "-q"], check=True, env={"PATH": os.environ["PATH"]})
+    if commit:
+        subprocess.run(["git", *GIT_IDENT, "-C", str(folder), "commit", "-q", "--allow-empty", "-m", "x"], check=True,
+                       env={"PATH": os.environ["PATH"]})
+
+
+def test_the_inside_line_ends_one_for_the_git_folder_and_for_a_folder_that_is_no_repository(tmp_path):
+    """exit 0 only for "true": git's own folder prints "false" with exit 0, a folder outside any repository is 128.
+
+    Red when the line ends with the status of rev-parse: the git folder is then read as a work tree.
+    """
+    _plain_repo(tmp_path / "r")
+    (tmp_path / "plain").mkdir()
+    assert _run_line("WS_INSIDE_LINE", tmp_path, tmp_path / "r") == 0
+    assert _run_line("WS_INSIDE_LINE", tmp_path, tmp_path / "r" / ".git") == 1
+    assert _run_line("WS_INSIDE_LINE", tmp_path, tmp_path / "plain") == 1
+    assert _run_line("WS_INSIDE_LINE", tmp_path, tmp_path / "missing") == LINE_NEITHER
+
+
+def test_the_unborn_line_tells_a_branch_with_no_commit_from_a_commit_and_a_detached_head(tmp_path):
+    """exit 0 for a branch that names nothing, 1 for a commit or a detached HEAD, 3 when git fails.
+
+    Red when the line prints a word and ends 0 whatever it found: every repository then reads as unborn.
+    """
+    _plain_repo(tmp_path / "new", commit=False)
+    _plain_repo(tmp_path / "old")
+    assert _run_line("WS_UNBORN_LINE", tmp_path, tmp_path / "new") == 0
+    assert _run_line("WS_UNBORN_LINE", tmp_path, tmp_path / "old") == 1
+    subprocess.run(["git", *GIT_IDENT, "-C", str(tmp_path / "old"), "checkout", "-q", "--detach"], check=True,
+                   env={"PATH": os.environ["PATH"]})
+    assert _run_line("WS_UNBORN_LINE", tmp_path, tmp_path / "old") == 1
+    assert _run_line("WS_UNBORN_LINE", tmp_path, tmp_path / "missing") == LINE_NEITHER
+
+
+def test_the_filter_line_reads_the_value_after_the_last_colon_of_git_s_answer(tmp_path):
+    """exit 0 when a driver is named, 1 for unspecified or unset, whatever the file's own name holds.
+
+    A file named "y: unspecified" with a filter set used to read as "no filter".  Red when the line looks for
+    the words anywhere in git's answer.
+    """
+    _plain_repo(tmp_path / "r")
+    (tmp_path / "r" / ".gitattributes").write_text("a.x filter=foo\ny* filter=evil\n")
+    for name in ("a.x", "b.y", "y: unspecified", "y: unset"):
+        (tmp_path / "r" / name).write_text("x\n")
+    assert _run_line("WS_FILTER_LINE", tmp_path, tmp_path / "r", "a.x") == 0
+    assert _run_line("WS_FILTER_LINE", tmp_path, tmp_path / "r", "b.y") == 1
+    assert _run_line("WS_FILTER_LINE", tmp_path, tmp_path / "r", "y: unspecified") == 0
+    assert _run_line("WS_FILTER_LINE", tmp_path, tmp_path / "r", "y: unset") == 0
+    assert _run_line("WS_FILTER_LINE", tmp_path, tmp_path / "missing", "a.x") == LINE_NEITHER
+
+
+def test_the_link_line_is_yes_for_a_link_and_no_for_a_file_or_a_name_that_is_not_there(tmp_path):
+    """exit 0 for mode 120000, 1 for another mode or no entry (ls-tree prints nothing and exits 0 for it).
+
+    Red when the line ends with ls-tree's status: a name that is not in the checkpoint reads as a link.
+    """
+    _plain_repo(tmp_path / "r", commit=False)
+    (tmp_path / "r" / "f").write_text("x\n")
+    os.symlink("f", tmp_path / "r" / "l")
+    subprocess.run(["git", *GIT_IDENT, "-C", str(tmp_path / "r"), "add", "f", "l"], check=True, env={"PATH": os.environ["PATH"]})
+    subprocess.run(["git", *GIT_IDENT, "-C", str(tmp_path / "r"), "commit", "-q", "-m", "x"], check=True, env={"PATH": os.environ["PATH"]})
+    assert _run_line("WS_LINK_LINE", tmp_path, tmp_path / "r", "HEAD", "./l") == 0
+    assert _run_line("WS_LINK_LINE", tmp_path, tmp_path / "r", "HEAD", "./f") == 1
+    assert _run_line("WS_LINK_LINE", tmp_path, tmp_path / "r", "HEAD", "./nope") == 1
+    assert _run_line("WS_LINK_LINE", tmp_path, tmp_path / "missing", "HEAD", "./l") == LINE_NEITHER
+
+
+def test_a_value_line_ends_three_when_git_fails_and_never_hides_it_behind_echo(tmp_path):
+    """The lines that print a value (where HEAD stands, how the repository signs, a file's hash) end 3 when a
+    git command inside fails, and print their values when it does not.
+
+    Red when a line prints a value with `echo name=$(git ...)`: echo ends 0, so a git that failed reads as an
+    empty value that was answered.
+    """
+    _plain_repo(tmp_path / "r")
+    (tmp_path / "r" / "f").write_text("x\n")
+    repo = tmp_path / "r"
+    ok_status, ok_out = _run_line_full("WS_COMMIT_WHERE_FMT", tmp_path, repo)
+    assert ok_status == 0 and "head=" in ok_out and "sym=refs/heads/" in ok_out, (ok_status, ok_out)
+    assert _run_line_full("WS_SIGN_SETTINGS_FMT", tmp_path, repo)[0] == 0
+    assert _run_line_full("WS_HASH_LINE", tmp_path, repo, "", "f", "HEAD")[0] == 0
+    cases = (("WS_COMMIT_WHERE_FMT", "rev-parse", (repo,)),
+             ("WS_COMMIT_WHERE_FMT", "symbolic-ref", (repo,)),
+             ("WS_SIGN_SETTINGS_FMT", "config", (repo,)),
+             ("WS_HASH_LINE", "hash-object", (repo, "", "f", "HEAD")))
+    for number, (name, verb, args) in enumerate(cases):
+        folder = tmp_path / ("fail%d" % number)
+        folder.mkdir()
+        status, out = _run_line_full(name, tmp_path, *args, git_dir=_failing_git(folder, verb))
+        assert status == LINE_NEITHER, (name, verb, status, out)
+        assert out == "", (name, verb, "a value was printed after git failed:", out)
+
+
+# @scenario SC-ai-agent-99
+def test_a_question_nobody_armed_leaves_no_line(tmp_path):
+    """With no row armed, every question gets an answer and the trace holds no line that names one.
+
+    Red when a question that was answered is told as one that was not.
+    """
+    _, trace = _pane_after_checkpoint(tmp_path, "plain", {})
+    assert QUESTION_LINE not in trace, trace[-800:]
+    assert CHECKPOINT_IS_GIT in trace, trace[-800:]

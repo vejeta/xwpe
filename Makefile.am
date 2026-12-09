@@ -1323,6 +1323,19 @@ TESTS += tests/check-ci-versions.sh
 # that took none, or an exec appears outside we_child.c.
 TESTS += tests/check-contain-sites.sh
 
+# One owner of every question put to the editor's git (we_ai_ws.c): the answer
+# of a yes/no question is the exit number of its line, read in one place, so a
+# sandbox that would not start or a git that gave no answer is never read as a
+# "no".  tests/check-git-question.sh fails when a start of the editor's git
+# passes no status, a function that starts one reads words of its output, the
+# numbers of a start's end are named outside the owner, a start's status is
+# not classified, a reply is thrown away, the question numbers of
+# tests/git_questions.py differ from the C table, a start's end is made with
+# no kind, a start is reached through a pointer, or a value line hides git's
+# failure behind echo (tests/check-git-question.allow holds what a later pass
+# still moves).
+TESTS += tests/check-git-question.sh
+
 # One owner of what a command's result holds: the programs the sandbox puts in
 # front of the command write on a stream the editor reads apart (the trace),
 # never on the command's own.  tests/check-contain-words.sh fails when the
@@ -2065,6 +2078,10 @@ EXTRA_DIST = \
   tests/check-ci-versions.sh \
   tests/ci-versions.txt \
   tests/check-contain-sites.sh \
+  tests/check-git-question.sh \
+  tests/check-git-question.allow \
+  tests/git_questions.py \
+  tests/test_ai_git_question.py \
   tests/check-contain-words.sh \
   tests/check-contain-lock.sh \
   tests/check-contain-face.sh \
