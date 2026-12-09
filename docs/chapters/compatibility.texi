@@ -169,8 +169,12 @@ build that ended and a reply that came waited for the release, and the editor
 used a whole core.  The wait now sleeps in the editor's own loop, so those are
 served at once, the editor uses no CPU, and what draws (a debugger's stop, an
 assistant's reply) is shown once the button is up.  A key typed meanwhile is
-read after the hold, once; on a terminal any key, Esc included, ends the hold
-(it used to leave the editor spinning for good).  Under X11 another program's
+read after the hold, once; any key, Esc included, ends the hold (on a
+terminal it used to leave the editor spinning for good) and is not a
+release: the menu entry or the dialog button under the pointer is not
+chosen, Esc closes the menu it was typed in, and the release that follows is
+not a click.  A click on the title of the dropdown that is open closes it,
+while a drag from that title to a row runs the row.  Under X11 another program's
 request for the selection is answered during the hold, and the window
 manager's close request is acted on after the release.  A click on the menu
 bar row in the file manager and the lists acts when the button is let go like

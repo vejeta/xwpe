@@ -592,6 +592,7 @@ typedef struct
   OPTK *fopt;
   int n, nold;                  /* the row highlighted, the row drawn */
   int to;                       /* the title the pointer went over */
+  int reopened;                 /* the hold began on the open dropdown's own title */
 } WpeSubmenuTrack;
 
 /**
@@ -663,9 +664,11 @@ static int WpeSubmenuTrackStep(WpeSubmenuTrack *t)
  *
  * What the user gets: letting go on a row runs it, letting go on the title
  * the dropdown hangs from leaves it open for the keyboard (a click on a
- * title), letting go on another title opens that title's dropdown (the
- * Turbo Vision way, with no motion in between), letting go anywhere else
- * closes the menu.  @t->to is set when another title is asked for.
+ * title) or, when the press was on that title of an open dropdown, closes
+ * it (Turbo Vision), letting go on another title opens that title's
+ * dropdown (with no motion in between), letting go on a divider leaves the
+ * dropdown open, and letting go anywhere else closes the menu.  @t->to is
+ * set when another title is asked for.
  */
 static int WpeSubmenuReleasePlace(WpeSubmenuTrack *t)
 {
@@ -673,12 +676,19 @@ static int WpeSubmenuReleasePlace(WpeSubmenuTrack *t)
 
   if(e_mouse.y > t->ya && e_mouse.y < t->ye &&
      e_mouse.x > t->xa && e_mouse.x < t->xe)
-    return(WPE_FOLLOW_ACCEPT);
+  {
+    /* no bar menu has a divider today; a dropdown that gains one keeps it open */
+    if(WpeSubmenuRowSelectable(t->fopt, e_mouse.y - t->ya - 1))
+      return(WPE_FOLLOW_ACCEPT);
+    return(WPE_FOLLOW_STAY);
+  }
   if(e_mouse.y == 0)
   {
     t->to = WpeSubmenuTitleUnderPointer();
     if(t->to != t->nm)
       return(WPE_FOLLOW_SWITCH);
+    if(t->reopened)
+      return(WPE_FOLLOW_CLOSE);
     return(WPE_FOLLOW_STAY);
   }
   return(WPE_FOLLOW_CLOSE);
@@ -700,7 +710,8 @@ static int WpeSubmenuFollow(WpeSubmenuTrack *t)
 {
   EHold hold;
   int outcome = WPE_FOLLOW_STAY;
-  int pressed = 0;              /* the button was down when the menu opened */
+  int pressed = t->reopened;/* the button was down when the menu opened;
+                                   a press on the own title is one by itself */
 
   e_hold_begin(&hold, "a menu opened by a press");
   while(e_hold_next(&hold, E_HOLD_ON_EVENT))
@@ -737,6 +748,40 @@ static void WpeSubmenuTrackInit(WpeSubmenuTrack *t, WpeSubmenuBox *menu,
   t->n = n;
   t->nold = nold;
   t->to = nm;
+  t->reopened = 0;
+}
+
+/* What WpeSubmenuLeaveAfterFollow returns when the dropdown stays. */
+#define WPE_SUBMENU_STAYS (-1)
+
+/**
+ * WpeSubmenuLeaveAfterFollow - Put the dropdown away when the held button
+ * asked for another menu or for none.
+ * @menu: the open dropdown; @t: the tracking state; @outcome: what the
+ * follow returned.
+ *
+ * What the user gets: a pointer that went over another title opens that
+ * title's menu, and a release off the menu, or on the title of a dropdown
+ * that was open, closes it and runs nothing.
+ * Return: what the dropdown returns (the title to open next, or
+ * WPE_SUBMENU_CLOSED), or WPE_SUBMENU_STAYS when it stays open.
+ */
+static int WpeSubmenuLeaveAfterFollow(WpeSubmenuBox *menu,
+                                      const WpeSubmenuTrack *t, int outcome)
+{
+  if(outcome == WPE_FOLLOW_SWITCH)
+  {
+    /* the pointer went over another title: restore what was behind */
+    WpeSubmenuClose(menu);
+    return(t->to);
+  }
+  if(outcome == WPE_FOLLOW_CLOSE)
+  {
+    /* let go off the menu: it closes and nothing runs */
+    WpeSubmenuClose(menu);
+    return(WPE_SUBMENU_CLOSED);
+  }
+  return(WPE_SUBMENU_STAYS);
 }
 
 /**
@@ -753,6 +798,70 @@ static int WpeSubmenuKeyAfterFollow(int outcome)
 }
 #endif
 
+#if MOUSE
+/**
+ * WpeSubmenuIsOwnTitle - Is this the click on the open dropdown's own title?
+ * @c: what the mouse handler returned for the click.
+ * @nm: the bar title the dropdown hangs from.
+ * Return: non-zero for a click on the title the dropdown hangs from.
+ */
+static int WpeSubmenuIsOwnTitle(int c, int nm)
+{
+  extern OPT opt[];
+
+  return(WpeSubmenuHangsFromBar(nm) && c == opt[nm].as);
+}
+
+/**
+ * WpeSubmenuFollowOwnTitle - Follow a press on the open dropdown's own title.
+ * @t: the tracking state of the open dropdown (its box, title and rows were
+ * set when the dropdown opened); the row highlighted and drawn are taken
+ * from @n and @nold.
+ *
+ * What the user gets, as in Turbo Vision: clicking File while the File
+ * dropdown is open closes it, and so does a drag that comes back to the
+ * title and lets go there, while a drag to a row runs that row and a drag to
+ * another title opens that title's menu.
+ * Return: one of the WPE_FOLLOW_ codes.
+ */
+static int WpeSubmenuFollowOwnTitle(WpeSubmenuTrack *t, int n, int nold)
+{
+  t->n = n;
+  t->nold = nold;
+  t->to = t->nm;
+  t->reopened = 1;
+  return(WpeSubmenuFollow(t));
+}
+
+/**
+ * WpeSubmenuOwnTitleClicked - Handle the press on the open dropdown's own
+ * title: follow it, then close, switch or stay.
+ * @t: the tracking state; @menu: the open dropdown.
+ * @n: @nold: the row highlighted and drawn; updated when the dropdown stays.
+ * @c: receives the key the dropdown goes on with when it stays.
+ *
+ * What the user gets: the click on the title closes the dropdown, a drag to
+ * a row runs it, and a hold a key ended leaves the dropdown open for the
+ * keys.
+ * Return: WPE_SUBMENU_STAYS when the dropdown stays open, else what the
+ * dropdown returns to its caller.
+ */
+static int WpeSubmenuOwnTitleClicked(WpeSubmenuTrack *t, WpeSubmenuBox *menu,
+                                     int *n, int *nold, int *c)
+{
+  int outcome = WpeSubmenuFollowOwnTitle(t, *n, *nold);
+  int left = WpeSubmenuLeaveAfterFollow(menu, t, outcome);
+
+  if(left != WPE_SUBMENU_STAYS)
+    return(left);
+  *n = t->n;
+  *nold = t->nold;
+  *c = WpeSubmenuKeyAfterFollow(outcome);
+  return(WPE_SUBMENU_STAYS);
+}
+
+#endif
+
 /* sub menu box; @prefix is the key that opened a dropdown hanging from no
    bar menu (0 for the bar menus) */
 static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int prefix,
@@ -760,7 +869,7 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
 {
 #if MOUSE
   WpeSubmenuTrack track;
-  int             outcome;
+  int             outcome, left;
 #endif
   WpeSubmenuBox   menu;
   WpeBoxDrawn     drawn;
@@ -787,18 +896,9 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
   /* while the button that opened the dropdown is down: follow the pointer */
   WpeSubmenuTrackInit(&track, &menu, xa, ya, xe, ye, nm, count, fopt, n, nold);
   outcome = WpeSubmenuFollow(&track);
-  if(outcome == WPE_FOLLOW_SWITCH)
-  {
-    /* the pointer went over another title: restore what was behind */
-    WpeSubmenuClose(&menu);
-    return(track.to);
-  }
-  if(outcome == WPE_FOLLOW_CLOSE)
-  {
-    /* let go off the menu: it closes and nothing runs */
-    WpeSubmenuClose(&menu);
-    return(WPE_SUBMENU_CLOSED);
-  }
+  left = WpeSubmenuLeaveAfterFollow(&menu, &track, outcome);
+  if(left != WPE_SUBMENU_STAYS)
+    return(left);
   n = track.n;
   nold = track.nold;
   c = WpeSubmenuKeyAfterFollow(outcome);
@@ -821,7 +921,16 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
     if(c != MBKEY)
     {
       if((c = e_toupper(WpeMenuGetch())) == -1)
+      {
         c = e_m2_mouse(xa, ya, xe, ye, fopt);
+        if(WpeSubmenuIsOwnTitle(c, nm))
+        {
+          left = WpeSubmenuOwnTitleClicked(&track, &menu, &n, &nold, &c);
+          if(left != WPE_SUBMENU_STAYS)
+            return(left);
+          continue;                    /* a row let go on runs, else the keys */
+        }
+      }
     }
     else
       c = WPE_CR;  /* mouse released at a proper place, submenu item accepted */
