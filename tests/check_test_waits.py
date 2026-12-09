@@ -25,8 +25,14 @@ wait_until, wait_for, holds_within, wait_trace, wait_box_keys, trace_order,
 ended_within) passes a time that is already stretched (an argument that names
 WAIT_SCALE or calls scaled(), or a name defined so, in the file or imported from
 a file of the tree): the owner stretches it, so the wait would last the scale
-twice.  A helper whose parameter reaches one of those waits is followed, so a
-stretched time handed to the helper is named at the call of the helper.
+twice.  A helper whose parameter reaches one of those waits, or that
+multiplies its time by WAIT_SCALE or calls scaled() itself (WpeSession._drain),
+is followed, so a stretched time handed to the helper is named at the call of
+the helper.  A method call `x.name(...)` is read through the methods of that
+name in the tree: if they all stretch, the call is rule WC; if some do and some
+do not and the file does not say what x is (`x = Cls(...)`, `with Cls(...) as
+x`, `self`), the call is rule WH, "ambiguous helper <name>: <files>", and is
+named instead of skipped.
 
 Rule WN: no file but the two owners waits for a line the waiting box writes
 itself.  A slow command makes the editor write "<family> wait open ...",
@@ -149,12 +155,17 @@ RULE_WAIT_TURN = "WT"
 RULE_WAIT_VALUE = "WU"
 RULE_WAIT_NEEDLE = "WN"
 RULE_LOOP_WAIT = "WL"
+# A stretched time handed to a method that some classes of the tree stretch and
+# some do not, with a receiver the file does not name (see rule WH).
+RULE_AMBIGUOUS = "WH"
+# {(file, line): "ambiguous helper <name>: <files>"} for the sites of WH.
+AMBIGUOUS_NOTES = {}
 # Not a rule of a row: a name of WL_KEEPS that no longer holds a loop.
 RULE_LOOP_KEEP = "WLK"
 RULES = (RULE_READ, RULE_LOOP, RULE_DOUBLE, RULE_CLOCK, RULE_DURATION, RULE_END,
          RULE_PROGRAM, RULE_PRODUCT, RULE_WAIT_READS, RULE_BOX_KEYS,
          RULE_WAIT_TURN, RULE_WAIT_VALUE, RULE_WAIT_NEEDLE, RULE_LOOP_WAIT,
-         RULE_LOOP_KEEP)
+         RULE_AMBIGUOUS, RULE_LOOP_KEEP)
 # The owner waits that return a false value when their time runs out, instead
 # of raising (rule WU).  The self-test fails unless this tuple is what the two
 # owners' source does.
@@ -353,6 +364,56 @@ CANARIES = {
     "double_helper_use.py": ('from double_helper_defs import far_canary\n'
                              'FAR_S = 5 * WAIT_SCALE\n'
                              'far_canary(1, FAR_S)\n', RULE_DOUBLE),
+    # A method that multiplies its time by the scale itself (the session's
+    # _drain): a stretched time handed to it is stretched twice, also in a file
+    # that defines a plain function of the same name.
+    "double_method_defs.py": ('class Sess:\n'
+                              '    def _drain_canary(self, timeout):\n'
+                              '        self.read(timeout * WAIT_SCALE)\n', None),
+    "double_method_own_def.py": ('def _drain_canary(fd, stream, timeout):\n'
+                                 '    return timeout\n'
+                                 'def row(w):\n'
+                                 '    w._drain_canary(2 * WAIT_SCALE)\n',
+                                 RULE_DOUBLE),
+    # Two classes with a method of one name, one that stretches and one that
+    # does not: a receiver the file does not name is named as ambiguous (WH); a
+    # receiver it names decides, and a method that does not stretch is clean.
+    "ambig_defs_scaling.py": ('class Quick:\n'
+                              '    def _pace_canary(self, t):\n'
+                              '        return scaled(t)\n'
+                              '    def run(self, timeout):\n'
+                              '        return scaled(timeout)\n', None),
+    "ambig_defs_plain.py": ('class Fake:\n'
+                            '    def _pace_canary(self, t):\n'
+                            '        return t\n'
+                            '    def run(self, timeout):\n'
+                            '        return timeout\n', None),
+    # A function imported from a file is read as that file defines it, not as
+    # the merge of the functions of one name across the tree.
+    "import_defs_plain.py": ('def sess_canary(x, more=None):\n'
+                             '    return x\n', None),
+    "import_defs_scaling.py": ('def sess_canary(x, more=None):\n'
+                               '    return scaled(more)\n', None),
+    "import_use_plain.py": ('from import_defs_plain import sess_canary\n'
+                            'def row():\n'
+                            '    sess_canary(1, more=3 * WAIT_SCALE)\n', None),
+    "import_use_scaling.py": ('from import_defs_scaling import sess_canary\n'
+                              'def row():\n'
+                              '    sess_canary(1, more=3 * WAIT_SCALE)\n',
+                              RULE_DOUBLE),
+    # A module of the standard library is no receiver of a method of the tree.
+    "ambig_stdlib_module.py": ('import subprocess\n'
+                               'def row():\n'
+                               '    subprocess.run(["x"], timeout=2 * WAIT_SCALE)\n',
+                               None),
+    "ambig_unknown.py": ('def row(x):\n'
+                         '    x._pace_canary(2 * WAIT_SCALE)\n', RULE_AMBIGUOUS),
+    "ambig_named_fake.py": ('def row():\n'
+                            '    x = Fake()\n'
+                            '    x._pace_canary(2 * WAIT_SCALE)\n', None),
+    "ambig_named_quick.py": ('def row():\n'
+                             '    x = Quick()\n'
+                             '    x._pace_canary(2 * WAIT_SCALE)\n', RULE_DOUBLE),
     # A constant another file of the tree defines as stretched.
     "double_const_defs.py": ('CROSS_S = 10 * WAIT_SCALE\n', None),
     "double_const_use.py": ('from double_const_defs import CROSS_S\n'
@@ -1104,73 +1165,335 @@ def _stretched_arguments(node, spec):
     return args + [kw.value for kw in node.keywords if kw.arg in times]
 
 
-def _forwarded_params(func, table):
+def _scaled_params(func, aliases):
+    """The parameters of @func that the function multiplies by the scale
+    itself (`timeout * WAIT_SCALE`, `scaled(seconds)`): a time handed to @func
+    is stretched by @func, so a stretched one is stretched twice."""
+    cached = getattr(func, "scaled_params", None)
+    if cached is not None:
+        return cached
+    reaching = set()
+    func.scaled_params = reaching
+    params = set(_own_params(func)) | {a.arg for a in func.args.kwonlyargs}
+    for node in ast.walk(func):
+        if isinstance(node, ast.Call) and _is_scaling(node, set(), aliases):
+            for arg in node.args + [kw.value for kw in node.keywords]:
+                reaching |= _names_in(arg) & params
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Mult, ast.Div)):
+            if _is_scaling(node.left, set(), aliases):
+                reaching |= _names_in(node.right) & params
+            if _is_scaling(node.right, set(), aliases):
+                reaching |= _names_in(node.left) & params
+    return reaching
+
+
+def _forwarded_params(func, table, aliases=None):
     """The parameters of @func that appear in the time argument of a call, in
-    @func, of a name of @table: where a time handed to @func ends up."""
+    @func, of a name of @table, or (given the @aliases of its file) that @func
+    multiplies by the scale itself: where a time handed to @func ends up."""
     reaching = set()
     params = set(_own_params(func)) | {a.arg for a in func.args.kwonlyargs}
     for node in ast.walk(func):
         if isinstance(node, ast.Call) and _called_name(node) in table:
             for arg in _stretched_arguments(node, table[_called_name(node)]):
                 reaching |= _names_in(arg) & params
+    if aliases is not None:
+        reaching |= _scaled_params(func, aliases)
     return reaching
+
+
+def _is_wait_helper_candidate(func):
+    """True for a function that may be a wait helper: not an owner wait, not
+    the standard library's wait, not a row, and not the scale's own readers."""
+    return (isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and func.name not in OWNER_WAIT_TIMES
+            and func.name not in NOT_WAIT_HELPERS
+            and func.name not in SCALING_CALLS
+            and not func.name.startswith("test_"))
+
+
+class WaitTable(dict):
+    """wait_helper_index's answer: {name: spec} of the functions (plain or
+    method) that hand a time on, and in .methods {name: [(file, class, spec or
+    None)]} for every method of a class of the tree, whether it hands a time
+    on or not.  A call `x.name(...)` is read through .methods, because the
+    receiver can be any class that has the method."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.methods = {}
+
+
+class _FileView:
+    """The wait helpers as a file's own functions see them while the index is
+    built: a name the file defines is read as the file's definition (.own, which
+    holds only the ones that hand a time on), any other name as the table of
+    the tree.  So a helper of another file that has the same name and other
+    parameters does not stand in for the file's own."""
+
+    def __init__(self, facts, table):
+        self.facts = facts
+        self.table = table
+        self.aliases = _import_aliases(facts.tree)
+        self.funcs = [f for f in ast.walk(facts.tree) if _is_wait_helper_candidate(f)]
+        self.defined = {f.name for f in self.funcs}
+        self.own = {}
+
+    def __contains__(self, name):
+        return name in (self.own if name in self.defined else self.table)
+
+    def __getitem__(self, name):
+        return (self.own if name in self.defined else self.table)[name]
+
+
+def _method_defs(views):
+    """{name: [(file, class name, spec or None)]} for every method of a class
+    of the files (@views, {rel: _FileView}), its spec being how its file reads
+    the method's time (None when it hands none on)."""
+    methods = {}
+    for rel, view in views.items():
+        for func in view.funcs:
+            owner = view.facts.parents.get(id(func))
+            if not isinstance(owner, ast.ClassDef):
+                continue
+            reaching = _forwarded_params(func, view, view.aliases)
+            spec = (_own_params(func), reaching) if reaching else None
+            methods.setdefault(func.name, []).append((rel, owner.name, spec))
+    return methods
 
 
 def wait_helper_index(files):
     """{name: (parameters in call order, time parameters)}: OWNER_WAITS, and
     every function of {rel: _Facts} that passes one of its parameters on as
-    the time of one of those, or of another such function, to a fixed point.
-    Calls are matched by name, as the rest of the scan does."""
-    table = dict(OWNER_WAIT_TIMES)
+    the time of one of those, or of another such function, or multiplies it by
+    the scale itself, to a fixed point.  Calls are matched by name, as the rest
+    of the scan does; .methods of the answer tells a method call apart."""
+    table = WaitTable(OWNER_WAIT_TIMES)
+    views = {rel: _FileView(facts, table) for rel, facts in files.items()}
     changed = True
     while changed:
         changed = False
-        for facts in files.values():
-            for func in ast.walk(facts.tree):
-                if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)) \
-                        or func.name in OWNER_WAIT_TIMES \
-                        or func.name in NOT_WAIT_HELPERS \
-                        or func.name.startswith("test_"):
-                    continue
-                reaching = _forwarded_params(func, table)
-                known = table.get(func.name)
+        for view in views.values():
+            for func in view.funcs:
+                reaching = _forwarded_params(func, view, view.aliases)
+                known = view.own.get(func.name)
                 if reaching and (known is None or not reaching <= known[1]):
-                    merged = reaching | (known[1] if known else set())
-                    table[func.name] = (_own_params(func), merged)
+                    spec = (_own_params(func),
+                            reaching | (known[1] if known else set()))
+                    view.own[func.name] = spec
+                    merged = table.get(func.name)
+                    table[func.name] = (spec[0], spec[1] | (merged[1] if merged else set()))
                     changed = True
+    table.methods = _method_defs(views)
+    table.defs = _module_defs(views)
+    table.stems = {_file_stem(rel) for rel in files}
     return table
+
+
+class FileWaitHelpers:
+    """The wait helpers as one file reads them: .names for a call by plain
+    name (the file's own definitions win over another file's of the same
+    name), .tree and .methods for a call `x.name(...)`, and the file's facts
+    to find what the receiver is."""
+
+    def __init__(self, facts, names, table):
+        self.facts = facts
+        self.names = names
+        self.tree = table
+        self.methods = getattr(table, "methods", {})
+        self.stems = getattr(table, "stems", set())
+
+
+def _read_imported_helpers(facts, local, defs):
+    """In @local, a function the file imports from a file of the tree
+    (`from x import name`) is read as that file's own definition (@defs,
+    {stem: {name: spec or None}}), not as the merge of every function of the
+    tree that has the same name."""
+    for node in ast.walk(facts.tree):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        module = defs.get((node.module or "").split(".")[-1], {})
+        for alias in node.names:
+            if alias.name not in module or alias.name in OWNER_WAIT_TIMES:
+                continue
+            spec = module[alias.name]
+            if spec is None:
+                local.pop(alias.asname or alias.name, None)
+            else:
+                local[alias.asname or alias.name] = spec
+
+
+def _module_defs(views):
+    """{file stem: {name: spec or None}} for the functions at the top of each
+    file (@views, {rel: _FileView}): how the file reads its own function, None
+    when it hands no time on."""
+    defs = {}
+    for rel, view in views.items():
+        for func in view.facts.tree.body:
+            if _is_wait_helper_candidate(func):
+                defs.setdefault(_file_stem(rel), {})[func.name] = \
+                    view.own.get(func.name)
+    return defs
 
 
 def file_wait_helpers(facts, table):
     """@table (wait_helper_index) as @facts reads it: a function the file
     defines itself is read by its own body, so another file's helper of the
     same name does not stand in for it, and a local one that has a loop of its
-    own (its time is a clock, not a parameter handed on) is no helper."""
+    own (its time is a clock, not a parameter handed on) is no helper.  A
+    method call is not decided here: the receiver decides (see
+    _method_spec)."""
     local = dict(table)
+    aliases = _import_aliases(facts.tree)
+    _read_imported_helpers(facts, local, getattr(table, "defs", {}))
     funcs = [f for f in ast.walk(facts.tree)
              if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
-             and f.name not in OWNER_WAIT_TIMES and f.name not in NOT_WAIT_HELPERS]
+             and f.name not in OWNER_WAIT_TIMES and f.name not in NOT_WAIT_HELPERS
+             and f.name not in SCALING_CALLS]
     for func in funcs:
         local.pop(func.name, None)
     for _ in range(2):
         for func in funcs:
-            reaching = _forwarded_params(func, local)
+            reaching = _forwarded_params(func, local, aliases)
             if reaching:
                 local[func.name] = (_own_params(func), reaching)
-    return local
+    return FileWaitHelpers(facts, local, table)
+
+
+def _receiver_classes(node, facts):
+    """The names of the classes the receiver of the method call @node may be,
+    as far as the file says: `self` in a class is that class, and a name the
+    file binds by `x = Cls(...)`, `with Cls(...) as x` or `x: Cls` is Cls.
+    Empty when the file does not say."""
+    receiver = node.func.value
+    if not isinstance(receiver, ast.Name):
+        return set()
+    classes = set(_bound_classes(facts).get(receiver.id, ()))
+    if receiver.id == "self":
+        up = facts.parents.get(id(node))
+        while up is not None:
+            if isinstance(up, ast.ClassDef):
+                classes.add(up.name)
+                break
+            up = facts.parents.get(id(up))
+    return classes
+
+
+def _bound_classes(facts):
+    """{name: {class names}} of what the file binds by `x = Cls(...)`, `with
+    Cls(...) as x` and `x: Cls`, read once per file."""
+    cached = getattr(facts, "bound_classes", None)
+    if cached is not None:
+        return cached
+    bound_to = {}
+    for sub in ast.walk(facts.tree):
+        bound, value = None, None
+        if isinstance(sub, ast.Assign) and len(sub.targets) == 1:
+            bound, value = sub.targets[0], sub.value
+        elif isinstance(sub, ast.withitem):
+            bound, value = sub.optional_vars, sub.context_expr
+        elif isinstance(sub, ast.AnnAssign):
+            bound, value = sub.target, sub.annotation
+        if isinstance(value, ast.Call):
+            value = value.func
+        if isinstance(bound, ast.Name) and isinstance(value, ast.Name):
+            bound_to.setdefault(bound.id, set()).add(value.id)
+    facts.bound_classes = bound_to
+    return bound_to
+
+
+def _is_foreign_module(receiver, helpers):
+    """True when @receiver is a name the file imports as a module that is not
+    a file of the tree (`subprocess.run`): a call of it is no method of a
+    class of the tree."""
+    if not isinstance(receiver, ast.Name):
+        return False
+    facts = helpers.facts
+    modules = getattr(facts, "imported_modules", None)
+    if modules is None:
+        modules = {}
+        for node in ast.walk(facts.tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    modules[alias.asname or alias.name.split(".")[0]] = \
+                        alias.name.split(".")[0]
+        facts.imported_modules = modules
+    return receiver.id in modules and modules[receiver.id] not in helpers.stems
+
+
+def _method_spec(node, helpers):
+    """(spec, ambiguous): how the method call @node reads a time, and the
+    files of the methods of that name when it cannot be told.  The methods of
+    the tree named so are narrowed by what the receiver is; when they still
+    split between ones that hand a time on and ones that do not, the call is
+    ambiguous."""
+    name = _called_name(node)
+    if _is_foreign_module(node.func.value, helpers):
+        return None, []
+    candidates = helpers.methods.get(name, [])
+    if not candidates:
+        return helpers.tree.get(name), []
+    if len({spec is None for _rel, _cls, spec in candidates}) > 1:
+        classes = _receiver_classes(node, helpers.facts)
+        narrowed = [c for c in candidates if c[1] in classes]
+        candidates = narrowed or candidates
+    specs = [spec for _rel, _cls, spec in candidates if spec is not None]
+    if not specs:
+        return None, []
+    if len(specs) < len(candidates):
+        return None, sorted({rel for rel, _cls, _spec in candidates})
+    times = set().union(*(spec[1] for spec in specs))
+    return (specs[0][0], times), []
+
+
+def _helper_spec(node, helpers):
+    """(spec, ambiguous files) of the call @node: an owner wait is read as the
+    owner reads it, a method call through _method_spec, any other call by its
+    name."""
+    name = _called_name(node)
+    if name in OWNER_WAIT_TIMES or helpers is None:
+        return OWNER_WAIT_TIMES.get(name), []
+    if isinstance(helpers, dict):
+        return helpers.get(name), []
+    if isinstance(node.func, ast.Attribute):
+        return _method_spec(node, helpers)
+    return helpers.names.get(name), []
+
+
+def _has_stretched_time(node, spec, stretched, aliases):
+    """True when an argument of the call @node that lands in a time parameter
+    of @spec holds a time already stretched."""
+    return any(_is_scaling(sub, stretched, aliases)
+               for arg in _stretched_arguments(node, spec) for sub in ast.walk(arg))
 
 
 def _passes_stretched_time(node, stretched, aliases, helpers=None):
     """True for a call of one of OWNER_WAITS, or of a helper (@helpers,
-    wait_helper_index), with a stretched time in the argument that is its
+    file_wait_helpers), with a stretched time in the argument that is its
     time."""
     if not isinstance(node, ast.Call):
         return False
-    spec = (helpers or OWNER_WAIT_TIMES).get(_called_name(node))
-    if spec is None:
-        return False
-    return any(_is_scaling(sub, stretched, aliases)
-               for arg in _stretched_arguments(node, spec) for sub in ast.walk(arg))
+    spec, _ambiguous = _helper_spec(node, helpers)
+    return spec is not None and _has_stretched_time(node, spec, stretched, aliases)
+
+
+def ambiguous_helper(node, stretched, aliases, helpers):
+    """The files that define a method named as the call @node, when the call
+    hands a stretched time to a method that some of them stretch and some do
+    not, and the receiver does not say which (rule WH); else []."""
+    if not isinstance(node, ast.Call) or helpers is None \
+            or isinstance(helpers, dict) \
+            or not isinstance(node.func, ast.Attribute) \
+            or _called_name(node) in OWNER_WAIT_TIMES:
+        return []
+    spec, files = _method_spec(node, helpers)
+    if not files:
+        return []
+    candidates = helpers.methods.get(_called_name(node), [])
+    for _rel, _cls, known in candidates:
+        if known is not None and _has_stretched_time(node, known, stretched, aliases):
+            return files
+    return []
 
 
 def stretched_index(files):
@@ -3475,6 +3798,11 @@ def offences(source, rel, name="<source>", tree_helpers=None, box_index=None,
             found[RULE_LOOP].append(line)
         if _passes_stretched_time(node, stretched, aliases, wait_helpers):
             found[RULE_DOUBLE].append(line)
+        files = ambiguous_helper(node, stretched, aliases, wait_helpers)
+        if files:
+            found[RULE_AMBIGUOUS].append(line)
+            AMBIGUOUS_NOTES[(rel, line)] = "ambiguous helper %s: %s" % (
+                _called_name(node), ", ".join(files))
     return found
 
 
@@ -3571,9 +3899,16 @@ def scan(root):
 
 
 def report(found):
-    """The lines that name the offences, one per file and rule."""
-    return ["%s: rule %s at line %s" % (rel, rule, ", ".join(map(str, lines)))
-            for (rel, rule), lines in sorted(found.items())]
+    """The lines that name the offences, one per file and rule; a call of
+    rule WH also says which helper and which files make it ambiguous."""
+    lines = []
+    for (rel, rule), where in sorted(found.items()):
+        text = "%s: rule %s at line %s" % (rel, rule, ", ".join(map(str, where)))
+        if rule == RULE_AMBIGUOUS:
+            text += " (%s)" % "; ".join(
+                AMBIGUOUS_NOTES[(rel, n)] for n in where if (rel, n) in AMBIGUOUS_NOTES)
+        lines.append(text)
+    return lines
 
 
 # The rules a sweep moves the sites of; their sites that are left are counted
