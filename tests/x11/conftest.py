@@ -39,6 +39,7 @@ the session helpers goes through the owner's door.
 """
 import contextlib
 import os
+import shutil
 import pty
 import subprocess
 import sys
@@ -540,6 +541,45 @@ def _start_window_manager(owner, request, display, log_dir):
     return wm
 
 
+# The window manager of the rows that need a window the manager can resize:
+# matchbox keeps every window at the screen's size, xfwm4 honours a new size
+# asked by xdotool (measured: 640x561 to 640x480).
+XFWM4_BIN = "xfwm4"
+# xfwm4 ends at once without a session bus (Xfconf cannot start), so it runs
+# under its own private one, which ends with it.
+DBUS_SESSION_BIN = "dbus-run-session"
+XFWM4_ARGV = [DBUS_SESSION_BIN, "--", XFWM4_BIN, "--compositor=off",
+              "--sm-client-disable"]
+XFWM4_MARK = "window_manager_xfwm4"
+# The programs xfwm4 and its private bus start by name; the tool farm gives a
+# service only the programs the service declares.
+# What xfwm4 and the private bus start and leave running until they end
+# (the names the kernel gives them, 15 characters at most).
+XFWM4_DAEMONS = ["dbus-daemon", "xfwm4", "xfconfd"]
+# No accessibility bridge and no virtual file system: neither is needed to
+# place a window, and each would start more programs through the bus.
+XFWM4_ENV = {"NO_AT_BRIDGE": "1", "GIO_USE_VFS": "local"}
+# bwrap: the image loader of the theme icons runs in a sandbox it starts.
+XFWM4_TOOLS = (XFWM4_BIN, DBUS_SESSION_BIN, "dbus-daemon", "bwrap")
+
+
+def _start_xfwm4(owner, request, display, log_dir):
+    """Start xfwm4 on the owner's display and wait until it announces itself.
+
+    Used by the rows that resize the editor's window while a button is held:
+    a window manager that never resizes would skip them, and a skipped row
+    guards nothing."""
+    wm = owner.start_service(list(XFWM4_ARGV), "xfwm4 of the X11 suite",
+                             log_dir, log_dir, kind="wm",
+                             extra_env=dict(XFWM4_ENV, DISPLAY=display.name,
+                                            XWPE_TEST_TOOLS=" ".join(XFWM4_TOOLS)),
+                             request=request, daemons=XFWM4_DAEMONS)
+    wait_for(lambda: _wm_is_ready(display),
+             "xfwm4 to announce itself on %s" % display.name,
+             WM_START_S, state_fn=wm.log_text)
+    return wm
+
+
 @pytest.fixture(scope="session")
 def x_session(gui_owner, tmp_path_factory, request):
     """The session's display state: Xvfb and the window manager, started once
@@ -555,8 +595,32 @@ def x_session(gui_owner, tmp_path_factory, request):
                         window_class=WINDOW_CLASS)
 
 
+@pytest.fixture(scope="session")
+def x_session_xfwm4(gui_owner, tmp_path_factory, request):
+    """The display state of the rows marked `window_manager_xfwm4`: the same
+    as x_session, with xfwm4 instead of matchbox.  It starts only when such a
+    row runs, so a run without one starts no second server.  The row is
+    skipped, naming the reason, where xfwm4 is not installed."""
+    for tool in XFWM4_TOOLS:
+        if shutil.which(tool) is None:
+            pytest.skip("no %s on this host: the rows that resize the "
+                        "editor's window need a window manager that resizes"
+                        % tool)
+    log_dir = str(tmp_path_factory.mktemp("x11-session-xfwm4"))
+    return DisplayState(gui_owner, request, log_dir, "x11",
+                        start_wm=_start_xfwm4, window_class=WINDOW_CLASS)
+
+
+def _session_of(request):
+    """The display state a row runs on: the xfwm4 one for a row marked
+    `window_manager_xfwm4`, the session's matchbox one for every other."""
+    if request.node.get_closest_marker(XFWM4_MARK) is not None:
+        return request.getfixturevalue("x_session_xfwm4")
+    return request.getfixturevalue("x_session")
+
+
 @pytest.fixture
-def display_row(x_session, request):
+def display_row(request):
     """The cycle of one row: what the row starts from is proven, and what it
     leaves is judged (RowDisplay: .door, .x_display).
 
@@ -567,7 +631,7 @@ def display_row(x_session, request):
     session and the cycle proves them idle instead.  The editor is ended
     before this fixture's end steps run, because the editor's fixture depends
     on this one and so is torn down first."""
-    with x_session.row(request) as row:
+    with _session_of(request).row(request) as row:
         with serve_display(row.x_display):
             _ROW_DOORS[row.x_display] = row.door
             try:
@@ -586,6 +650,9 @@ def xserver(display_row):
 def pytest_configure(config):
     """Refuse --reruns: a row that fails under load must fail."""
     owner_api.reject_reruns(config)
+    config.addinivalue_line(
+        "markers", XFWM4_MARK + ": run the row under xfwm4, which resizes "
+        "the editor's window, instead of matchbox")
 
 
 def _running_editors(owner):

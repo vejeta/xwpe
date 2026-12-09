@@ -2165,8 +2165,12 @@ class Owner:
 
     def start_service(self, argv, label, log_dir, home, kind="service",
                       extra_env=None, request=None, pass_fds=(),
-                      runtime_dir=None):
+                      runtime_dir=None, daemons=None):
         """Start a display server, window manager or compositor.
+
+        daemons names the programs the service starts on purpose and leaves
+        running (a window manager's private session bus): they are ended
+        with the service and not reported as a leak.
 
         It gets the same whitelist as an editor without the editor's own
         variables, and a private HOME, so no user configuration (a
@@ -2186,7 +2190,8 @@ class Owner:
                                % runtime_dir)
         env = _apply_extra(_base_env(home, runtime_dir), extra_env)
         return self.launch(argv, env, home, log_dir, kind, label,
-                           request=request, pass_fds=pass_fds)
+                           request=request, pass_fds=pass_fds,
+                           daemons=daemons)
 
     def start_hogs(self, count, log_dir, label):
         """Start count busy processes, each owned and ended by its pid."""
