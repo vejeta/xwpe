@@ -32598,6 +32598,54 @@ static int e_lsp_ask_busy(void)
 }
 
 /**
+ * e_lsp_ask_jump_method - The request a jump slot sent.
+ * @a: a jump slot (its flag holds the E_LSP_LOCATE_* asked).
+ * Return: the method's name.
+ */
+static const char *e_lsp_ask_jump_method(const e_lsp_ask_t *a)
+{
+ if (a->flag == E_LSP_LOCATE_IMPLEMENTATION)
+  return("textDocument/implementation");
+ if (a->flag == E_LSP_LOCATE_TYPE_DEFINITION)
+  return("textDocument/typeDefinition");
+ return("textDocument/definition");
+}
+
+/**
+ * e_lsp_ask_method - The request a slot sent, by name, for the lines that
+ * tell the user what the editor waited for or gave up.
+ * @a: a slot in use.
+ * Return: the method's name; the first of the requests of a many-step
+ * action.
+ */
+static const char *e_lsp_ask_method(const e_lsp_ask_t *a)
+{
+ switch (a->kind)
+ {
+ case E_LSP_ASK_HOVER:      return("textDocument/hover");
+ case E_LSP_ASK_JUMP:       return(e_lsp_ask_jump_method(a));
+ case E_LSP_ASK_COMPLETE:   return("textDocument/completion");
+ case E_LSP_ASK_SIGNATURE:  return("textDocument/signatureHelp");
+ case E_LSP_ASK_REFERENCES: return("textDocument/references");
+ case E_LSP_ASK_CALLS:      return("textDocument/prepareCallHierarchy");
+ case E_LSP_ASK_TYPES:      return("textDocument/prepareTypeHierarchy");
+ case E_LSP_ASK_SELECTION:  return("textDocument/selectionRange");
+ case E_LSP_ASK_HIGHLIGHT:  return("textDocument/documentHighlight");
+ case E_LSP_ASK_LENSES:     return("textDocument/codeLens");
+ case E_LSP_ASK_OUTLINE:    return("textDocument/documentSymbol");
+ case E_LSP_ASK_SYMBOLS:    return("workspace/symbol");
+ case E_LSP_ASK_ACTIONS:    return("textDocument/codeAction");
+ case E_LSP_ASK_ACTION_RUN: return("workspace/executeCommand");
+ case E_LSP_ASK_RENAME:     return("textDocument/rename");
+ case E_LSP_ASK_FORMAT:
+  if (a->has_sel)
+   return("textDocument/rangeFormatting");
+  return("textDocument/formatting");
+ }
+ return(NULL);
+}
+
+/**
  * e_lsp_ask_say_busy - The line that refuses an action: which request is
  * still out and how to give it up.
  * @f: the window.
@@ -33076,6 +33124,20 @@ static e_lsp_ask_t *e_lsp_ask_next_ready(void)
  return(next);
 }
 
+/**
+ * e_lsp_ask_kept_method - The request of the answer that waits to be
+ * shown: what an Esc gives up when no request is out any more.
+ * Return: the method's name, NULL when no answer is kept.
+ */
+static const char *e_lsp_ask_kept_method(void)
+{
+ const e_lsp_ask_t *a = e_lsp_ask_next_ready();
+
+ if (!a)
+  return(NULL);
+ return(e_lsp_ask_method(a));
+}
+
 /* An answer is being shown: one shown from inside another's picker waits. */
 static int e_lsp_ask_delivering = 0;
 
@@ -33207,7 +33269,9 @@ void e_lsp_answer_cancel(void)
   e_lsp_start_cancel();
   return;
  }
- method =e_lsp_request_waited(g_lsp, NULL);
+ method = e_lsp_request_waited(g_lsp, NULL);
+ if (!method)
+  method = e_lsp_ask_kept_method();
  snprintf(line, sizeof line, E_LSP_CANCELLED_FMT, e_lsp_rq.name,
           method ? method : "?");
  e_lsp_requests_give_up(g_lsp, E_D_REQ_CANCELLED);
@@ -33606,6 +33670,7 @@ static int e_lsp_ui_jump(FENSTER *f, int which, const char *what)
  if (!a)
   return(-1);
  snprintf(a->what, sizeof a->what, "%s", what);
+ a->flag = which;
  return(e_lsp_ask_sent(f, a, e_lsp_locate_async(g_lsp, which, g_lsp_file,
                                                 b->b.y, e_lsp_symbol_units(f),
                                                 e_lsp_jump_told, a)));

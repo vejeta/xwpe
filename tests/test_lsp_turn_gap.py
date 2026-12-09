@@ -57,7 +57,7 @@ def _response_read(tmp_path, method):
     return re.search(r"id=%d method=-" % ident, _wire(tmp_path)) is not None
 
 
-OUTLINE = "textDocument/documentSymbol"
+GAVE_UP_HOVER = "%s to answer `%s`" % (L.GAVE_UP, HOVER)
 
 
 PREFIX_CLOSER = "e"               # Alt-Q E with the server up: no box, no text
@@ -81,34 +81,12 @@ def _hover_answer_behind_the_prefix(w, tmp_path):
         "the hover must wait behind the prefix:\n%s" % L._screen(w)
 
 
-def _hover_answer_behind_the_outline(w, tmp_path):
-    """The hover is held, the outline's picker is up; the hover is released
-    and the stand-in has answered.  The picker is the box the answer waits
-    behind, and the next write closes it (Enter) with the gap key behind."""
-    assert L._started(w, tmp_path), \
-        "Alt-Q E should start the server:\n%s" % L._screen(w)
-    assert L._ask(w, tmp_path, "h", HOVER), \
-        "Alt-Q H should ask for the hover:\n%s" % L._screen(w)
-    assert L._ask(w, tmp_path, "o", OUTLINE), \
-        "Alt-Q O should ask for the outline:\n%s" % L._screen(w)
-    assert L._wait_for(w, lambda: L.SYMBOL in L._screen(w), L.SAID_S), \
-        "the outline's picker should be up:\n%s" % L._screen(w)
-    L._release_the_stub(tmp_path)
-    assert L._answered(w, tmp_path, HOVER), \
-        "the stand-in should answer once released"
-    w._drain(L.SETTLE_S)
-    assert L.SYMBOL in L._screen(w), \
-        "the picker should still be up:\n%s" % L._screen(w)
-    assert L.HOVER_TEXT not in L._screen(w), \
-        "the hover must wait behind the picker:\n%s" % L._screen(w)
-
-
 # @scenario SC-lsp-turn-04
 def test_a_key_typed_in_the_gap_is_handled_before_the_answer(tmp_path):
-    """The hover's answer waits behind the outline's picker.  One write
-    closes the picker (Enter) and types two letters.  The letters reach the
-    file (the answer, for the text before them, is dropped as stale) and no
-    tooltip opens."""
+    """The hover's answer waits behind the Alt-Q prefix.  One write closes
+    the prefix (the letter `e`) and types two more letters (`zq`).  The
+    letters reach the file (the answer, for the text before them, is dropped
+    as stale) and no tooltip opens."""
     try:
         with WpeSession(str(tmp_path), L.SEED, filename="a.c", wait=1.5,
                         env_extra=_env(tmp_path, [HOVER])) as w:
@@ -142,6 +120,9 @@ def test_esc_in_the_gap_gives_the_ready_answer_up(tmp_path):
             w._drain(L.SETTLE_S)
             assert L.GAVE_UP in L._screen(w), \
                 "Esc should give the ready answer up and say so:\n%s" \
+                % L._screen(w)
+            assert GAVE_UP_HOVER in L._screen(w), \
+                "the line should name the request given up:\n%s" \
                 % L._screen(w)
             assert L.HOVER_TEXT not in L._screen(w), \
                 "no tooltip should open:\n%s" % L._screen(w)
@@ -279,6 +260,20 @@ KEPT_FOR_TURN = "paint at turn kept the assistant keeps waiting"
 POLICY_AT_TURN = "agent policy at turn keep"
 KEPT_BY_KEY = "agent wait keep=1 by=key"
 NOTICE_WAIT_S = 20
+NEXT_NOTICE = "agent wait notice="
+
+
+def _between_keep_and_next_notice(ai):
+    """The trace from the typed keep to the next notice line (a later, fair
+    notice may follow it and be acted on): the stretch in which the turn
+    must not act on the notice the keep answered."""
+    start = ai.find(KEPT_BY_KEY)
+    if start < 0:
+        return ""
+    stop = ai.find(NEXT_NOTICE, start)
+    if stop < 0:
+        return ai[start:]
+    return ai[start:stop]
 
 
 # @scenario SC-lsp-turn-08
@@ -310,7 +305,7 @@ def test_a_notice_answered_in_the_gap_is_not_acted_on_at_the_turn(tmp_path):
             ai = A._trace(tmp_path)
             assert KEPT_BY_KEY in ai, \
                 "the typed Alt-G W should be handled first:\n%s" % ai
-            assert POLICY_AT_TURN not in ai, \
+            assert POLICY_AT_TURN not in _between_keep_and_next_notice(ai), \
                 "the turn must not act on a notice the user answered:\n%s" % ai
             assert w.alive(), "the editor ended"
     finally:

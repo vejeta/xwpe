@@ -1901,9 +1901,11 @@ static int e_w_refresh(void)
  * What the user gets: the one place the queue and the pending click are read
  * for presses.  The queued keys come first, then the one click that is kept
  * (the display keeps only the last), as the display has always given them; a
- * wheel step is taken and answered as something that is no press, so a loop
- * that only wants typing sees neither.
- * Return: WPE_TYPED_NONE, WPE_TYPED_KEY or WPE_TYPED_OTHER.
+ * wheel step is answered as a wheel step with its scroll code, so the key
+ * loop's turn can keep it and a loop that only wants typing does not take it
+ * for a key.
+ * Return: WPE_TYPED_NONE, WPE_TYPED_KEY or WPE_TYPED_WHEEL (the key is its
+ * scroll code).
  */
 static int e_w_take_next(int *key)
 {

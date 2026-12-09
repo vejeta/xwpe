@@ -2293,6 +2293,18 @@ static void e_t_type_ahead_settle(void)
 }
 
 /**
+ * e_t_key_is_wheel - Is the key the scroll code of a wheel step?
+ * @key: what e_t_read_key or e_t_decode_key returned.
+ *
+ * The one place the terminal names the wheel's two codes.
+ * Return: non-zero for a step up or down.
+ */
+static int e_t_key_is_wheel(int key)
+{
+ return key == WPE_SCROLL_UP || key == WPE_SCROLL_DOWN;
+}
+
+/**
  * e_t_decoded_is_wheel - Did the decoder give a wheel step?
  * @decoded: what e_t_decode_key returned.
  *
@@ -2304,7 +2316,7 @@ static int e_t_decoded_is_wheel(int decoded)
 {
  if (e_input_was_char)
   return 0;
- return decoded == WPE_SCROLL_UP || decoded == WPE_SCROLL_DOWN;
+ return e_t_key_is_wheel(decoded);
 }
 
 /**
@@ -3677,7 +3689,7 @@ static void e_t_mouse_publish(int *g)
  */
 static int e_t_key_is_mouse_event(int key)
 {
- return(key == -1 || key == WPE_SCROLL_UP || key == WPE_SCROLL_DOWN);
+ return(key == -1 || e_t_key_is_wheel(key));
 }
 
 /* The terminal backend has no pixel scrollbar, so its thumb-drag primitives are

@@ -2861,6 +2861,7 @@ EXTRA_DIST = \
   tests/test_lsp_menu.py \
   tests/test_lsp_on_the_loop.py \
   tests/test_lsp_positions.py \
+  tests/test_lsp_turn_gap.py \
   tests/test_macos_platform.py \
   tests/test_menu_console_mouse.py \
   tests/test_menu_nav.py \
