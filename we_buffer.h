@@ -62,6 +62,17 @@
                                         the block empty there (a paste in the selection mode) */
 #define E_UNDO_CURSOR_VIEW      16   /* an Undo of this step ends with the cursor at undo_at and a
                                         Redo with it at redo_at; the block comes from the step */
+#define E_UNDO_SUMMED           32   /* rows_now holds the sum of the rows the record left */
+
+/* What e_buffer_change_end tells its caller. */
+#define E_BUFFER_CHANGE_NONE     0   /* the bracket judged that the text did not change: no
+                                        record, no step, and nothing to count */
+#define E_BUFFER_CHANGE_KEPT     1   /* a record was kept, or the bracket was not the one
+                                        that keeps it (nested, covered, a view) */
+
+/* What wpe_buffer_say_undo says on the status row. */
+#define E_BUFFER_SAY_UNDO_MOVED    1 /* Undo or Redo refused: the rows it names are not there */
+#define E_BUFFER_SAY_UNDO_EMPTIED  2 /* a change could not keep its record: Undo was emptied */
 
 /* how a splice counts for Ctrl-U */
 typedef enum {
@@ -335,6 +346,12 @@ void   e_buffer_action_abort(WpeBufferAction *a);
 
 void   e_buffer_cover_begin(BUFFER *b, Undo *pocket);
 void   e_buffer_cover_end(BUFFER *b);
+/* The bracket of one text change by a character primitive: the rows the
+   change can touch are kept as they stood, and its end keeps them as one
+   rows record that Undo gives back exactly, wrap included.  @change: 'a'
+   (typed), 'r' (deleted), 's' (replaced) or 'p' (overwrote). */
+int    e_buffer_change_begin(BUFFER *b, int y, int x, int n_out, int n_in, int change);
+int    e_buffer_change_end(BUFFER *b);
 int    e_buffer_covered(BUFFER *b);
 void   e_buffer_step_begin(BUFFER *b);
 void   e_buffer_step_end(BUFFER *b);
@@ -376,6 +393,7 @@ void   wpe_buffer_lines_moved(BUFFER *b, int y, int n_del, int n_ins,
 void   wpe_buffer_say_nomem(BUFFER *b, const char *what);
 void   wpe_buffer_say_shape(BUFFER *b, const char *what);
 void   wpe_buffer_say_partial(BUFFER *b);
+void   wpe_buffer_say_undo(BUFFER *b, int why);
 void   wpe_buffer_say_read_only(BUFFER *b);
 int    wpe_buffer_replay_kind(BUFFER *b, SCHIRM *s, Undo *rec);
 /* Run the character primitive that replays @rec ('a' 'r' 's' 'p') on a

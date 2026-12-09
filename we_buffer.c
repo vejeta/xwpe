@@ -393,6 +393,52 @@ static int buffer_lines_equal(const STRING *a, const STRING *b)
         memcmp(a->s, b->s, (size_t)a->len) == 0);
 }
 
+/* ---- the sum of rows: how a rows record knows its rows are still there ---- */
+
+/* 64-bit FNV-1a: the offset basis and the prime. */
+#define BUFFER_SUM_SEED  14695981039346656037ULL
+#define BUFFER_SUM_PRIME 1099511628211ULL
+#define BUFFER_SUM_INT_BYTES 4
+
+static unsigned long long buffer_sum_byte(unsigned long long h, unsigned char c)
+{
+ return((h ^ c) * BUFFER_SUM_PRIME);
+}
+
+static unsigned long long buffer_sum_int(unsigned long long h, int v)
+{
+ int i;
+
+ for (i = 0; i < BUFFER_SUM_INT_BYTES; i++)
+  h = buffer_sum_byte(h, (unsigned char)(((unsigned) v) >> (8 * i)));
+ return(h);
+}
+
+/* Mix one row in: its length, how it ends, its bytes. */
+static unsigned long long buffer_sum_row(unsigned long long h, const STRING *l)
+{
+ int i;
+
+ h = buffer_sum_int(h, l->len);
+ h = buffer_sum_byte(h, l->s[l->len]);
+ for (i = 0; i < l->len; i++)
+  h = buffer_sum_byte(h, l->s[i]);
+ return(h);
+}
+
+/* The sum of @n rows that lie one after the other in memory: their count,
+   then each row's length, end and bytes.  A record's old rows and the
+   buffer's rows are summed by this one function, so the two agree. */
+static unsigned long long buffer_sum_rows(const STRING *rows, int n)
+{
+ unsigned long long h = buffer_sum_int(BUFFER_SUM_SEED, n);
+ int i;
+
+ for (i = 0; i < n; i++)
+  h = buffer_sum_row(h, &rows[i]);
+ return(h);
+}
+
 /* ---- the width of a row ---- */
 
 /* Does the row width rule hold in @b?  It does in a file's buffer and in a
@@ -2050,6 +2096,13 @@ static void buffer_line_record_trace(const BUFFER *b, const Undo *rec)
  if (b->shell)
  {
   wpe_buffer_trace("buffer shell record kind=%c", rec->type);
+  return;
+ }
+ if (rec->change != 0)
+ {
+  wpe_buffer_trace("buffer record kind=R n_old=%d n_new=%d more=%d replay=%s change=%c",
+                   rec->n_old, rec->n_new, buffer_record_more(rec), buffer_replay_name(b),
+                   rec->change);
   return;
  }
  wpe_buffer_trace("buffer record kind=R n_old=%d n_new=%d more=%d replay=%s", rec->n_old,
@@ -3806,6 +3859,71 @@ int e_buffer_txn_line(WpeBufferTxn *t, BUFFER *b, int y, const STRING **line, in
  return(buffer_txn_view(t, b, y, line, has_row));
 }
 
+/* The sum of the @n rows at row @y of @b as the items of @t so far leave
+   them: what a record's rows_now is compared with.  Return: E_BUFFER_OK or
+   E_BUFFER_RANGE for a row the view cannot read. */
+static int buffer_sum_view(WpeBufferTxn *t, BUFFER *b, int y, int n, unsigned long long *out)
+{
+ unsigned long long h = buffer_sum_int(BUFFER_SUM_SEED, n);
+ const STRING *l;
+ int i, row;
+
+ for (i = 0; i < n; i++)
+ {
+  if (buffer_txn_view(t, b, y + i, &l, &row) != E_BUFFER_OK)
+   return(E_BUFFER_RANGE);
+  h = buffer_sum_row(h, l);
+ }
+ *out = h;
+ return(E_BUFFER_OK);
+}
+
+/* Are the rows a line record left no longer where it left them?  Putting
+   its old rows over other rows would give back text that never was, so the
+   replay is refused whole.  A record without a sum is traced and passes as
+   it always did.  @lines: the rows the transaction's view holds. */
+static int buffer_replay_rows_moved(WpeBufferTxn *t, BUFFER *b, const Undo *rec, int lines)
+{
+ unsigned long long sum;
+
+ if (!(rec->flags & E_UNDO_SUMMED))
+ {
+  wpe_buffer_trace("buffer replay record without a sum n_new=%d", rec->n_new);
+  return(0);
+ }
+ if (rec->span + rec->n_new <= lines && buffer_sum_view(t, b, rec->span, rec->n_new, &sum) ==
+     E_BUFFER_OK && sum == rec->rows_now)
+  return(0);
+ wpe_buffer_trace("buffer replay rows moved span=%d", rec->span);
+ b->replay_moved = 1;
+ return(1);
+}
+
+/* The kind of change that undoes a change of kind @change. */
+static int buffer_change_inverse_kind(int change)
+{
+ if (change == 'a')
+  return('r');
+ if (change == 'r')
+  return('a');
+ return(change);
+}
+
+/* Tag the inverse a replay of change record @rec will push on the other
+   list: the same place, the two byte counts swapped, and the sum of the
+   rows the replay puts back, which its own replay will look for. */
+static void buffer_change_inverse_tag(Undo *inv, const Undo *rec)
+{
+ if (inv == NULL)
+  return;
+ inv->change = buffer_change_inverse_kind(rec->change);
+ inv->at = rec->at;
+ inv->n_out = rec->n_in;
+ inv->n_in = rec->n_out;
+ inv->rows_now = buffer_sum_rows(rec->old, rec->n_old);
+ inv->flags |= E_UNDO_SUMMED;
+}
+
 /**
  * e_buffer_txn_replay_lines - Add the replay of line record @rec: the lines
  * it keeps come back in place of the ones that stand there now.
@@ -3813,7 +3931,9 @@ int e_buffer_txn_line(WpeBufferTxn *t, BUFFER *b, int y, const STRING **line, in
  *
  * Its inverse, for the other list, is taken now with the rest; the record's
  * lines stay the record's until the commit, so a step refused for memory
- * leaves the record whole for the next try.
+ * leaves the record whole for the next try.  A record that carries the sum
+ * of the rows it left is refused when those rows are not there (the user's
+ * Undo then says so instead of giving back other text).
  * Return: E_BUFFER_OK, E_BUFFER_NOMEM or E_BUFFER_RANGE.
  */
 int e_buffer_txn_replay_lines(WpeBufferTxn *t, BUFFER *b, Undo *rec)
@@ -3824,10 +3944,15 @@ int e_buffer_txn_replay_lines(WpeBufferTxn *t, BUFFER *b, Undo *rec)
 
  if (t->refused != E_BUFFER_OK || (e = buffer_txn_room(t, b)) == NULL)
   return(t->refused);
- if (rec->type != E_UNDO_LINES || !buffer_txn_in_range(e->lines, rec->span, rec->n_new,
-                                                        rec->n_old) ||
-     !buffer_lines_fit(b, rec->span, rec->old, rec->n_old))
+ if (rec->type != E_UNDO_LINES || !buffer_lines_fit(b, rec->span, rec->old, rec->n_old))
   return(buffer_txn_refuse(t, E_BUFFER_RANGE));
+ if (!buffer_txn_in_range(e->lines, rec->span, rec->n_new, rec->n_old) ||
+     buffer_replay_rows_moved(t, b, rec, e->lines))
+ {
+  if (rec->flags & E_UNDO_SUMMED)
+   b->replay_moved = 1;
+  return(buffer_txn_refuse(t, E_BUFFER_RANGE));
+ }
  if (n_del > e->lines - rec->span)
   n_del = e->lines - rec->span;
  if ((sp = buffer_txn_slot(t, b, rec->span, n_del, rec->n_old, E_BUFFER_STEP_REPLAY)) == NULL)
@@ -3841,6 +3966,8 @@ int e_buffer_txn_replay_lines(WpeBufferTxn *t, BUFFER *b, Undo *rec)
  sp->no_changed = (rec->flags & E_UNDO_EMPTIED) != 0;
  if (buffer_txn_take(t, e, sp, rec->nbrk) != E_BUFFER_OK)
   return(buffer_txn_refuse(t, E_BUFFER_NOMEM));
+ if (rec->change != 0)
+  buffer_change_inverse_tag(sp->m.rec, rec);
  return(E_BUFFER_OK);
 }
 
@@ -4027,24 +4154,150 @@ static void buffer_replay_view_back(BUFFER *b, Undo *rec)
  }
 }
 
+/* ---- the replay of a change record: its marks by their bytes ---- */
+
+/* The marks a change record's replay carries: the block's two ends and the
+   find hit's two, by their place in buffer_marks().  The cursor is not
+   carried: every kind of change names where it ends up. */
+#define BUFFER_CARRY_MAX 4
+
+typedef struct
+{
+ int n;
+ int slot[BUFFER_CARRY_MAX];   /* which mark: its place in buffer_marks() */
+ int off[BUFFER_CARRY_MAX];    /* its byte from the span, moved as the change moves it */
+} BufferCarry;
+
+/* How many bytes from the first byte of row @span position @p lies, a line
+   break one byte. */
+static int buffer_span_offset(const BUFFER *b, int span, const POINT *p)
+{
+ int off = p->x, y;
+
+ for (y = span; y < p->y; y++)
+  off += b->bf[y].nrc;
+ return(off);
+}
+
+/* The place @offset bytes after the first byte of row @span: soft rows
+   run into one another and a line break is one byte, so the same offset
+   names the same byte whatever the wrap. */
+static void buffer_span_point(BUFFER *b, int span, int offset, POINT *p)
+{
+ int y = span;
+
+ while (y < b->mxlines - 1 && offset >= b->bf[y].nrc)
+ {
+  offset -= b->bf[y].nrc;
+  y++;
+ }
+ e_buffer_pos_set(b, p, y, offset);
+}
+
+/* Where byte @off of the span stands once record @rec's replay has taken
+   its n_in bytes out at `at` and put its n_out back: a byte behind the
+   change goes back by n_in and forward by n_out, never before `at`. */
+static int buffer_carry_offset(const Undo *rec, int off)
+{
+ if (off <= rec->at)
+  return(off);
+ if (off >= rec->at + rec->n_in)
+  return(off - rec->n_in + rec->n_out);
+ return(rec->at);
+}
+
+/* Before the splice: read every carried mark that stands on the rows the
+   replay replaces, as a byte offset moved as the change moves it. */
+static void buffer_carry_take(BUFFER *b, const Undo *rec, BufferCarry *c)
+{
+ POINT *m[BUFFER_MARKS_MAX];
+ int i, n = buffer_marks(b, m);
+
+ c->n = 0;
+ for (i = 0; i < n && i < BUFFER_CARRY_MAX; i++)
+ {
+  if (m[i]->y < rec->span || m[i]->y >= rec->span + rec->n_new)
+   continue;
+  c->slot[c->n] = i;
+  c->off[c->n++] = buffer_carry_offset(rec, buffer_span_offset(b, rec->span, m[i]));
+ }
+}
+
+/* After the splice: put each carried mark on the byte it stands for in the
+   rows that came back. */
+static void buffer_carry_put(BUFFER *b, const Undo *rec, const BufferCarry *c)
+{
+ POINT *m[BUFFER_MARKS_MAX];
+ int i;
+
+ buffer_marks(b, m);
+ for (i = 0; i < c->n; i++)
+  buffer_span_point(b, rec->span, c->off[i], m[c->slot[i]]);
+}
+
+/* After the replay of change record @rec: the carried marks are on their
+   bytes, and the cursor and the block stand where the kind of change puts
+   them.  A typed or overwritten change ends with the cursor at the change
+   and the block as it was; a deletion or a replacement ends with the cursor
+   behind the text that came back, the block on it. */
+static void buffer_change_view_back(BUFFER *b, const Undo *rec, const BufferCarry *c)
+{
+ POINT blk[WPE_BLOCK_ENDS];
+
+ buffer_carry_put(b, rec, c);
+ buffer_block_close(b);
+ buffer_span_point(b, rec->span, rec->at, &blk[0]);
+ if (rec->change == 'a' || rec->change == 'p')
+ {
+  e_buffer_cursor_set(b, blk[0].y, blk[0].x);
+  return;
+ }
+ buffer_span_point(b, rec->span, rec->at + rec->n_out, &blk[1]);
+ e_buffer_cursor_set(b, blk[1].y, blk[1].x);
+ if (rec->n_out > 0)
+  buffer_block_set(b, blk);
+}
+
+/* A replay of a change record counts what the change did, the bytes taken
+   out and put in, toward the modified mark, not the rate of a line. */
+static void buffer_change_save_fix(BUFFER *b, const Undo *rec, int lines_counted)
+{
+ if (!buffer_keeps_history(b))
+  return;
+ b->f->save += (rec->n_out + rec->n_in) - E_BUFFER_SAVE_PER_LINE * lines_counted;
+}
+
 /* Commit a replay item: the record's lines are the buffer's, its inverse
-   is on the other list, the cursor and the block are where it saw them. */
+   is on the other list, the cursor and the block are where it saw them
+   (a plain line record) or where its kind of change puts them (a change
+   record, which also carries the marks by their bytes). */
 static void buffer_txn_commit_replay(WpeBufferTxnSplice *sp)
 {
  BUFFER *b = sp->b;
  Undo *rec = sp->rec;
+ BufferCarry carry;
+ int lines_counted = sp->n_del + (sp->m.need_canon ? 1 : sp->n_ins);
 
  /* The record's cursor is only where the splice's mark move starts from: the
     rows it names are not the rows of the old text until the commit below
     has run, so it is set on a glyph by buffer_replay_view_back after it. */
  b->b = rec->b;
+ carry.n = 0;
+ if (rec->change != 0)
+  buffer_carry_take(b, rec, &carry);
  buffer_splice_commit(b, sp->y, sp->n_del, sp->lines, sp->n_ins, sp->brk, sp->nbrk,
                       E_BUFFER_STEP_REPLAY, sp->no_changed, NULL, NULL, NULL, sp->pocket,
                       BUFFER_ROWS_POSITIONAL, &sp->m);
  free(rec->old);
  rec->old = NULL;
  rec->n_old = 0;
- buffer_replay_view_back(b, rec);
+ if (rec->change == 0)
+ {
+  buffer_replay_view_back(b, rec);
+  return;
+ }
+ buffer_change_save_fix(b, rec, lines_counted);
+ buffer_change_view_back(b, rec, &carry);
 }
 
 /* The shell gave its span's lines away: the guards (and the span, when the
@@ -5239,6 +5492,368 @@ void e_buffer_cover_end(BUFFER *b)
  buffer_syntax_flush(b);
 }
 
+/* ---- the change bracket: one rows record for one change of the text ----
+
+   A character primitive wraps and joins rows as it types or deletes, so a
+   record that names a row and a column does not survive the next change
+   above it.  The bracket keeps the rows the change can touch as they stood
+   and, at its end, the rows it left; Undo puts the old rows back as rows,
+   whatever the wrap did in between. */
+
+/* The first row at or after @y that ends its line, or the last row: how far
+   a push or a pull of words through soft rows reaches. */
+static int buffer_change_run_end(const BUFFER *b, int y)
+{
+ while (y < b->mxlines - 1 && !buffer_row_ends_line(&b->bf[y]))
+  y++;
+ return(y);
+}
+
+/* The last row a deletion of @n_out bytes from column @x of row @y can
+   change.  It stays in row @y when that row ends its line and the deletion
+   keeps clear of its line break; it pulls words up through the soft rows
+   below the last byte taken, and joins the next line when it takes the
+   line break. */
+static int buffer_change_del_end(const BUFFER *b, int y, int x, int n_out)
+{
+ int r = y, off = x + n_out - 1;
+
+ if (n_out <= 0)
+  return(y);
+ while (r < b->mxlines - 1 && off >= b->bf[r].nrc)
+ {
+  off -= b->bf[r].nrc;
+  r++;
+ }
+ if (!buffer_row_ends_line(&b->bf[r]))
+  return(buffer_change_run_end(b, r));
+ if (off >= b->bf[r].len && r + 1 < b->mxlines)
+  return(buffer_change_run_end(b, r + 1));
+ return(r);
+}
+
+/* The last row the change of kind @change can touch, or @y - 1 for a row
+   opened past the text (the span is then empty).  An overwrite stays in its
+   row, an insertion pushes down through the soft rows, a deletion pulls up,
+   a replacement is both. */
+static int buffer_change_span_end(const BUFFER *b, int y, int x, int n_out, int change)
+{
+ int end, del;
+
+ if (y >= b->mxlines)
+  return(y - 1);
+ if (change == 'p')
+  return(y);
+ del = buffer_change_del_end(b, y, x, n_out);
+ if (change == 'r')
+  return(del);
+ end = buffer_change_run_end(b, y);
+ if (change == 's' && del > end)
+  end = del;
+ return(end);
+}
+
+/* Copy rows [@y, @y + @n) and the breakpoint rows on them into @rec, which
+   holds them from now on (freed with it).  Return: E_BUFFER_OK, or
+   E_BUFFER_NOMEM with @rec holding only what it can free. */
+static int buffer_change_rows_keep(BUFFER *b, Undo *rec, int y, int n)
+{
+ const int *brp = buffer_brp(b);
+ int i, nbrk = brp_count_in(brp, y, y + n);
+
+ rec->old = buffer_array(n, sizeof(STRING));
+ if (n > 0 && rec->old == NULL)
+  return(E_BUFFER_NOMEM);
+ for (i = 0; i < n; i++)
+ {
+  if (e_buffer_row_copy(b, y + i, &rec->old[i]) != E_BUFFER_OK)
+   return(E_BUFFER_NOMEM);
+  rec->n_old++;
+ }
+ rec->brk = buffer_array(nbrk, sizeof(int));
+ if (nbrk > 0 && rec->brk == NULL)
+  return(E_BUFFER_NOMEM);
+ for (i = 0; i < n && nbrk > 0; i++)
+  if (brp_has(brp, y + i))
+   rec->brk[rec->nbrk++] = i;
+ return(E_BUFFER_OK);
+}
+
+/* Remember the rows next to the span and the row count: the change must
+   leave them as they are, and the end of the bracket reads them again. */
+static void buffer_change_guards_note(BUFFER *b, int y, int n)
+{
+ b->change_lines = b->mxlines;
+ b->change_has_top = (y > 0);
+ b->change_has_bot = (n > 0 && y + n < b->mxlines);
+ b->change_top = 0;
+ b->change_bot = 0;
+ if (b->change_has_top)
+  b->change_top = buffer_sum_rows(&b->bf[y - 1], 1);
+ if (b->change_has_bot)
+  b->change_bot = buffer_sum_rows(&b->bf[y + n], 1);
+}
+
+/* Take the record of a change that starts at column @x of row @y: the rows
+   it can touch, their breakpoints, the cursor and the block as they are.
+   Return: E_BUFFER_OK (b->change_rec holds it) or E_BUFFER_NOMEM (nothing
+   kept). */
+static int buffer_change_open(BUFFER *b, int y, int x, int n_out, int n_in, int change)
+{
+ Undo *rec = e_buffer_record_new(E_UNDO_LINES);
+ int n = buffer_change_span_end(b, y, x, n_out, change) - y + 1;
+
+ if (rec == NULL)
+  return(E_BUFFER_NOMEM);
+ if (buffer_change_rows_keep(b, rec, y, n) != E_BUFFER_OK)
+ {
+  e_buffer_record_free(rec);
+  return(E_BUFFER_NOMEM);
+ }
+ rec->span = y;
+ rec->change = change;
+ rec->at = (x > 0) ? x : 0;
+ rec->n_out = n_out;
+ rec->n_in = n_in;
+ rec->b = b->b;
+ if (b->f != NULL && e_window_screen(b->f) != NULL)
+ {
+  rec->a = e_window_screen(b->f)->mark_begin;
+  rec->e = e_window_screen(b->f)->mark_end;
+ }
+ buffer_change_guards_note(b, y, n);
+ b->change_rec = rec;
+ return(E_BUFFER_OK);
+}
+
+/* May a bracket that could not take its record refuse the change?  Only
+   while nothing of the user's action is made: on a shell (the action is
+   then refused whole) or when no step is open, or the open one has pushed
+   nothing.  Later the change goes on and Undo is emptied instead. */
+static int buffer_change_may_refuse(const BUFFER *b)
+{
+ return(b->shell || b->step_depth == 0 || b->step_pushed == 0);
+}
+
+/**
+ * e_buffer_change_begin - Open the bracket of one change a character
+ * primitive makes at column @x of row @y.
+ * @b: the buffer; @n_out: bytes the change takes out; @n_in: bytes it puts
+ * in; @change: 'a' typed, 'r' deleted, 's' replaced, 'p' overwrote.
+ *
+ * Until the matching e_buffer_change_end the splices inside record nothing
+ * of their own, and the rows the change can touch are kept as they stand,
+ * so Ctrl-U gives the user back the same rows, wrapped as they were, and
+ * not only the same text.  A row @y opened past the end of the text is
+ * allowed: the span is then empty and Undo takes the row away again.  The
+ * bracket nests; only the outermost one keeps a record.
+ * Return: E_BUFFER_OK; E_BUFFER_RANGE for a row past the text; or
+ * E_BUFFER_NOMEM when the record could not be kept and the change may still
+ * be refused (the caller makes none).  Where the change cannot be refused
+ * any more, it is made, and its end empties both lists and says so.
+ */
+int e_buffer_change_begin(BUFFER *b, int y, int x, int n_out, int n_in, int change)
+{
+ int r;
+
+ if (b->change_depth > 0)
+ {
+  b->change_depth++;
+  return(E_BUFFER_OK);
+ }
+ if (y < 0 || y > b->mxlines)
+  return(E_BUFFER_RANGE);
+ b->change_lost = 0;
+ if (b->history == E_BUFFER_HISTORY_FULL && !buffer_covered_now(b))
+ {
+  r = buffer_change_open(b, y, x, n_out, n_in, change);
+  if (r != E_BUFFER_OK && buffer_change_may_refuse(b))
+   return(r);
+  b->change_lost = (r != E_BUFFER_OK);
+ }
+ e_buffer_cover_begin(b, NULL);
+ b->change_depth = 1;
+ return(E_BUFFER_OK);
+}
+
+/* Is a row of the text still the one the bracket's guard remembers? */
+static int buffer_change_guard_holds(const BUFFER *b, int y, unsigned long long sum)
+{
+ return(y >= 0 && y < b->mxlines && buffer_sum_rows(&b->bf[y], 1) == sum);
+}
+
+/* After the change: the rows above and below the span are the ones that
+   stood there, shifted by the rows the change added, and no row is left
+   past the last guard.  Anything else means the primitive went past the
+   rows its kind may touch. */
+static int buffer_change_guards_hold(const BUFFER *b, const Undo *rec)
+{
+ int below = rec->span + rec->n_new;
+
+ if (rec->n_new < 0 || below > b->mxlines)
+  return(0);
+ if (b->change_has_top && !buffer_change_guard_holds(b, rec->span - 1, b->change_top))
+  return(0);
+ if (b->change_has_bot)
+  return(buffer_change_guard_holds(b, below, b->change_bot));
+ return(below == b->mxlines);
+}
+
+/* The record cannot be trusted or could not be kept, and the change is
+   made: on a shell the action is refused whole (it is counted there); on
+   the user's buffer both lists go and the status row says so once. */
+static void buffer_change_lists_lost(BUFFER *b)
+{
+ if (b->shell)
+ {
+  e_buffer_shell_refused(b);
+  wpe_buffer_trace("buffer shell change record lost");
+  return;
+ }
+ e_buffer_history_drop(b);
+ wpe_buffer_say_undo(b, E_BUFFER_SAY_UNDO_EMPTIED);
+}
+
+/* Is row @j of the rows the change left the row @i of the rows it found,
+   bytes, end and breakpoint alike? */
+static int buffer_change_row_same(BUFFER *b, const Undo *rec, int i, int j)
+{
+ const int *brp = buffer_brp(b);
+ int had = buffer_brk_holds(rec->brk, rec->nbrk, i, rec->n_old);
+ int has = (brp != NULL && brp_has(brp, rec->span + j));
+
+ return(had == has && buffer_lines_equal(&rec->old[i], &b->bf[rec->span + j]));
+}
+
+/* How many rows at the head of the span the change left as it found them. */
+static int buffer_change_head(BUFFER *b, const Undo *rec)
+{
+ int h = 0;
+
+ while (h < rec->n_old && h < rec->n_new && buffer_change_row_same(b, rec, h, h))
+  h++;
+ return(h);
+}
+
+/* How many rows at the tail, past the @head rows already counted. */
+static int buffer_change_tail(BUFFER *b, const Undo *rec, int head)
+{
+ int t = 0;
+
+ while (t < rec->n_old - head && t < rec->n_new - head &&
+        buffer_change_row_same(b, rec, rec->n_old - 1 - t, rec->n_new - 1 - t))
+  t++;
+ return(t);
+}
+
+/* Cut the @head and @tail rows the change left alone off the record: its
+   span, counts, breakpoint rows and byte position follow. */
+static void buffer_change_trim(Undo *rec, int head, int tail)
+{
+ int i, bytes = 0, kept = rec->n_old - head - tail, nbrk = 0;
+
+ for (i = 0; i < head; i++)
+ {
+  bytes += rec->old[i].nrc;
+  free(rec->old[i].s);
+ }
+ for (i = rec->n_old - tail; i < rec->n_old; i++)
+  free(rec->old[i].s);
+ if (kept > 0 && head > 0)
+  memmove(rec->old, rec->old + head, (size_t) kept * sizeof(STRING));
+ for (i = 0; i < rec->nbrk; i++)
+  if (rec->brk[i] >= head && rec->brk[i] < head + kept)
+   rec->brk[nbrk++] = rec->brk[i] - head;
+ rec->nbrk = nbrk;
+ rec->n_old = kept;
+ rec->n_new -= head + tail;
+ rec->span += head;
+ rec->at -= bytes;
+ if (rec->at < 0)
+  rec->at = 0;
+}
+
+/**
+ * buffer_rows_record_close - Make the record of a finished change: cut the
+ * rows the change left as they were off its two ends, sum the rows it left,
+ * and link it.
+ * @rec: the record with the rows found (old, n_old) and the rows left
+ * counted (n_new).
+ *
+ * The one constructor of a record of a text change, so Ctrl-U can tell
+ * before it moves anything whether the rows it would replace are the rows
+ * the change left.  A change that left every row as it found it makes no
+ * record and no step.
+ * Return: E_BUFFER_CHANGE_KEPT, or E_BUFFER_CHANGE_NONE with @rec freed.
+ */
+static int buffer_rows_record_close(BUFFER *b, Undo *rec)
+{
+ int head = buffer_change_head(b, rec);
+ int tail = buffer_change_tail(b, rec, head);
+
+ if (head == rec->n_old && head == rec->n_new)
+ {
+  wpe_buffer_trace("buffer change identical span=%d", rec->span);
+  e_buffer_record_free(rec);
+  return(E_BUFFER_CHANGE_NONE);
+ }
+ buffer_change_trim(rec, head, tail);
+ rec->rows_now = buffer_sum_rows(&b->bf[rec->span], rec->n_new);
+ rec->flags |= E_UNDO_SUMMED;
+ buffer_record_link(b, rec);
+ buffer_line_record_trace(b, rec);
+ return(E_BUFFER_CHANGE_KEPT);
+}
+
+/* The outermost bracket ends: count the rows the change left, check the
+   guards, and make the record. */
+static int buffer_change_close(BUFFER *b, Undo *rec)
+{
+ rec->n_new = rec->n_old + (b->mxlines - b->change_lines);
+ if (!buffer_change_guards_hold(b, rec))
+ {
+  wpe_buffer_trace("buffer change span overrun y=%d", rec->span);
+  e_buffer_record_free(rec);
+  buffer_change_lists_lost(b);
+  return(E_BUFFER_CHANGE_KEPT);
+ }
+ return(buffer_rows_record_close(b, rec));
+}
+
+/**
+ * e_buffer_change_end - Close the bracket e_buffer_change_begin opened.
+ * @b: the buffer.
+ *
+ * The outermost bracket keeps the change as one record for Ctrl-U.
+ * Return: E_BUFFER_CHANGE_NONE when the rows came out as they went in (no
+ * record, no step: the caller counts nothing as modified), else
+ * E_BUFFER_CHANGE_KEPT.
+ */
+int e_buffer_change_end(BUFFER *b)
+{
+ Undo *rec;
+
+ if (b->change_depth <= 0)
+ {
+  wpe_buffer_trace("buffer change end without begin");
+  return(E_BUFFER_CHANGE_KEPT);
+ }
+ if (--b->change_depth > 0)
+  return(E_BUFFER_CHANGE_KEPT);
+ rec = b->change_rec;
+ b->change_rec = NULL;
+ e_buffer_cover_end(b);
+ if (b->change_lost)
+ {
+  b->change_lost = 0;
+  buffer_change_lists_lost(b);
+  return(E_BUFFER_CHANGE_KEPT);
+ }
+ if (rec == NULL)
+  return(E_BUFFER_CHANGE_KEPT);
+ return(buffer_change_close(b, rec));
+}
+
 /**
  * e_buffer_step_begin - Every record pushed until step_end is one Ctrl-U.
  *
@@ -5342,12 +5957,16 @@ void e_buffer_step_end(BUFFER *b)
  */
 int e_buffer_depth_check(BUFFER *b)
 {
- if (b == NULL || (b->covered == 0 && b->step_depth == 0))
+ if (b == NULL || (b->covered == 0 && b->step_depth == 0 && b->change_depth == 0))
   return(0);
  wpe_buffer_trace("buffer depth leak covered=%d step=%d", b->covered, b->step_depth);
  b->covered = 0;
  b->step_depth = 0;
  b->pocket = NULL;
+ e_buffer_record_free(b->change_rec);
+ b->change_rec = NULL;
+ b->change_depth = 0;
+ b->change_lost = 0;
  buffer_syntax_flush(b);
  return(1);
 }
@@ -6540,6 +7159,22 @@ static void buffer_undo_step_left(BUFFER *b, int replaying)
  b->undo_steps--;
 }
 
+/* A replay was refused because the rows its record left were not there.
+   Its step and every older one on the same list go: undoing older steps
+   under a newer one that stays would give text that never existed, and a
+   list blocked at the step would refuse every key.  The other list stays,
+   and the status row says so once. */
+static void buffer_replay_cut(BUFFER *b, Undo **list, int replaying)
+{
+ buffer_list_free(*list);
+ *list = NULL;
+ if (replaying == E_BUFFER_REPLAY_UNDO)
+  b->undo_steps = 0;
+ b->list_serial++;
+ b->replay_moved = 0;
+ wpe_buffer_say_undo(b, E_BUFFER_SAY_UNDO_MOVED);
+}
+
 /* One step back (Undo) or forward (Redo), whole or not at all.  Its
    records are taken off their list only once the step was made: a step
    refused for want of memory leaves them, the user's lines, marks,
@@ -6554,7 +7189,8 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  b->list_serial++;          /* records come off a list: a token handed out before is stale */
  if (*list == NULL)
   return(E_BUFFER_NOTHING);
- view = ((*list)->flags & E_UNDO_REDO_VIEW) != 0;
+ b->replay_moved = 0;
+ view =((*list)->flags & E_UNDO_REDO_VIEW) != 0;
  view_at = (*list)->redo_at;
  cursor_view = ((*list)->flags & E_UNDO_CURSOR_VIEW) != 0;
  cursor_before = (*list)->undo_at;
@@ -6580,6 +7216,8 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  e_buffer_test_fault_leave(fault);
  if (r == E_BUFFER_NOMEM)
   buffer_replay_refused(b, replaying);
+ if (r == E_BUFFER_RANGE && b->replay_moved)
+  buffer_replay_cut(b, list, replaying);
  return(r);
 }
 

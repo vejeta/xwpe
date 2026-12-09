@@ -32,6 +32,10 @@
 /* The same for a change refused because its rows would not fit a line. */
 #define E_BUFFER_SAY_SHAPE_FMT "Rows too wide: %s was not made, the text is unchanged"
 #define E_BUFFER_SAY_PARTIAL "Not replaced: the match is part of a character"
+/* An Undo or Redo refused because the text it names is no longer there, and
+   a change that could not keep its record. */
+#define E_BUFFER_SAY_UNDO_MOVED_TEXT "Undo refused: the text changed under it, older steps dropped"
+#define E_BUFFER_SAY_UNDO_EMPTIED_TEXT "Undo emptied: no memory to keep the record of the last change"
 
 static void e_say_nomem_until_key(const char *what);
 static int e_del_line(int yd, BUFFER *b, SCHIRM *s);
@@ -6302,6 +6306,33 @@ void wpe_buffer_say_shape(BUFFER *b, const char *what)
  }
  snprintf(line, sizeof line, E_BUFFER_SAY_SHAPE_FMT, what);
  wpe_buffer_trace("buffer shape %s", what);
+ if (WpeEditor != NULL && WpeEditor->mxedt >= 0)
+  e_status_say(WpeEditor->f[WpeEditor->mxedt], line);
+}
+
+/**
+ * wpe_buffer_say_undo - Say on the status row why Undo lost steps.
+ * @why: E_BUFFER_SAY_UNDO_MOVED (a Ctrl-U or Ctrl-R found other rows than the
+ * ones its record left, and was not made) or E_BUFFER_SAY_UNDO_EMPTIED (a
+ * change could not keep its record, so the steps before it were dropped).
+ *
+ * Without the line the key would seem to do nothing and the user would not
+ * know that older steps are gone.  A shell counts the refusal and says
+ * nothing: the action it belongs to says it once.
+ */
+void wpe_buffer_say_undo(BUFFER *b, int why)
+{
+ const char *line = E_BUFFER_SAY_UNDO_EMPTIED_TEXT;
+
+ if (e_buffer_is_shell(b))
+ {
+  e_buffer_shell_refused(b);
+  wpe_buffer_trace("buffer shell undo said %d", why);
+  return;
+ }
+ if (why == E_BUFFER_SAY_UNDO_MOVED)
+  line = E_BUFFER_SAY_UNDO_MOVED_TEXT;
+ wpe_buffer_trace("buffer undo said %d", why);
  if (WpeEditor != NULL && WpeEditor->mxedt >= 0)
   e_status_say(WpeEditor->f[WpeEditor->mxedt], line);
 }
