@@ -564,8 +564,11 @@ takes it off when every line that is not blank has it.  The mark is the line
 comment the language's entry in @file{syntax_def} gives; a language with only
 a pair (C) has each line wrapped in it.  The mark goes at the column the lines
 share, followed by one blank, so a block keeps its shape; blank lines stay
-blank.  A file with no known language, or a line that already holds the pair's
-end, says so on the status row and stays as it was.  A terminal sends
+blank.  The cursor stays on the character it was on and a selection keeps
+covering the same lines, so @kbd{Shift-Down} goes on extending it;
+@kbd{Ctrl-Z} puts the cursor back where it was before, @kbd{Ctrl-Y} where it
+was after.  A file with no known language, or a line that already holds the
+pair's end, says so on the status row and stays as it was.  A terminal sends
 @kbd{Ctrl-/} as the control byte 0x1f (@kbd{Ctrl-_}), which does the same.
 @item @kbd{Ctrl-K Ctrl-C}, @kbd{Ctrl-K Ctrl-U} @tab Add the mark to the lines,
 and take it off the lines that have it.

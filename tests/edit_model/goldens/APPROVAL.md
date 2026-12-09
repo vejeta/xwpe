@@ -272,16 +272,19 @@ manual is docs/chapters/editor.texi, "Comment, move and copy lines".
   because `}` has no indent: `/*     int a = 1; */`, the blank line is left
   alone, `/*     return a; */`, `/* } */`. Ctrl-/ again takes all three off.
   Ctrl-Z puts the marks back in one step.
+- The cursor stays on its character and the selection on its lines. The
+  first Ctrl-/ with the cursor at the start of the indented line leaves it
+  at `x=0`. Then the cursor goes six columns right and Shift-Down selects
+  from `y=2 x=6`. Ctrl-/ keeps the selection on the same text: it begins at
+  `x=9` (the three bytes of `/* ` went in before it) and ends at `y=5 x=7`,
+  the cursor with it, so a Shift key goes on extending the same selection.
+  The second Ctrl-/ gives `x=6` and `x=1` back. Ctrl-Z leaves the cursor
+  and the selection as they were before the command, the commented text
+  (`y=5 x=7`, `mb=2,9`), and Ctrl-Y as they were after it (`y=5 x=1`,
+  `mb=2,6`). Shift-Up then shortens the same selection to `y=4`.
 
-To decide: after a comment command the cursor is not on the character it was
-on. With the cursor at the start of an indented line it goes to the end of
-the inserted mark (`x=7`). With a selection it goes to the first line,
-behind the mark (`y=2 x=3`), and not to the selection's end, so the next
-Shift-Down does not extend the selection. Ctrl-Z leaves the cursor at the
-end of the last mark it put back (`y=5 x=7`). This is what the editor's
-character insert does, and the model follows it. A user who comments a
-selection may expect the cursor and the selection to stay where they were;
-that would need a change in the editor, not in the model.
+To decide: nothing; this follows the decision that a line command keeps the
+cursor on its text and the block on its lines (the design's row 2).
 
 ## move_line_down_with_breakpoint (C file, Modern style)
 

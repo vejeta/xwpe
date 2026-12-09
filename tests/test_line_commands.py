@@ -147,6 +147,59 @@ def test_one_ctrl_z_takes_a_comment_of_many_lines_back(tmp_path):
 
 
 # @scenario SC-modern-keymap-14
+def test_the_cursor_stays_on_its_character_when_its_line_is_commented(tmp_path):
+    """The cursor is on the a of `int a;` in an indented line: the mark goes in
+    at column 4 and the cursor is still before the a, so the typed X lands there."""
+    keys = [RIGHT] * 8 + [CTRL_SLASH_LEGACY, "X"]
+    assert _text(tmp_path, "    int a;\n", keys, "t.cpp") == "    // int Xa;\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_the_cursor_in_the_indent_stays_where_it_was_when_its_line_is_commented(tmp_path):
+    keys = [CTRL_SLASH_LEGACY, "X"]
+    assert _text(tmp_path, "    int a;\n", keys, "t.cpp") == "X    // int a;\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_the_cursor_stays_on_its_character_when_its_line_is_uncommented(tmp_path):
+    keys = [RIGHT] * 11 + [CTRL_SLASH_LEGACY, "X"]
+    assert _text(tmp_path, "    // int a;\n", keys, "t.cpp") == "    int Xa;\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_a_commented_selection_stays_selected_and_shift_down_extends_it(tmp_path):
+    """a and b are selected, the cursor at the start of c; Ctrl-/ comments them;
+    Shift-Down then extends the same selection over c and X replaces all three."""
+    keys = [SHIFT_DOWN, SHIFT_DOWN, CTRL_SLASH_LEGACY, SHIFT_DOWN, "X"]
+    assert _text(tmp_path, "a\nb\nc\nd\n", keys, "t.py") == "Xd\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_a_commented_selection_keeps_its_lines_selected(tmp_path):
+    """The selection still covers a and b: X replaces both comment lines."""
+    keys = [SHIFT_DOWN, SHIFT_DOWN, CTRL_SLASH_LEGACY, "X"]
+    assert _text(tmp_path, "a\nb\nc\n", keys, "t.py") == "Xc\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_ctrl_z_puts_the_cursor_back_where_a_comment_found_it(tmp_path):
+    keys = [RIGHT] * 8 + [CTRL_SLASH_LEGACY, CTRL_Z, "X"]
+    assert _text(tmp_path, "    int a;\n", keys, "t.cpp") == "    int Xa;\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_ctrl_y_puts_the_cursor_where_a_comment_left_it(tmp_path):
+    keys = [RIGHT] * 8 + [CTRL_SLASH_LEGACY, CTRL_Z, CTRL_Y, "X"]
+    assert _text(tmp_path, "    int a;\n", keys, "t.cpp") == "    // int Xa;\n"
+
+
+# @scenario SC-modern-keymap-14
+def test_ctrl_z_of_a_commented_selection_gives_the_selection_back(tmp_path):
+    keys = [SHIFT_DOWN, SHIFT_DOWN, CTRL_SLASH_LEGACY, CTRL_Z, "X"]
+    assert _text(tmp_path, "a\nb\nc\n", keys, "t.py") == "Xc\n"
+
+
+# @scenario SC-modern-keymap-14
 def test_ctrl_slash_does_nothing_in_the_borland_style(tmp_path):
     assert _text(tmp_path, "int a;\n", [CTRL_SLASH_LEGACY], "t.cpp", extra=BORLAND) == "int a;\n"
 

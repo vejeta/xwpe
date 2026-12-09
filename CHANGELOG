@@ -1628,6 +1628,12 @@ Changes
   plain and the programming editor, and the status row after the first-run
   choice of Modern names the key.
 
+* A comment command keeps the cursor on the character it was on and a
+  selection on the same lines (the cursor went to the end of the mark and the
+  selection was lost, so the next Shift-Down started a new one).  Ctrl-Z puts
+  the cursor back where it was before the command, and Ctrl-Y where it was
+  after.
+
 * The Modern keys comment, move and copy lines.  Ctrl-/ (the byte 0x1f every
   terminal sends) comments the cursor's line or the selected lines with the
   language's comment mark from syntax_def, at the column the lines share, and

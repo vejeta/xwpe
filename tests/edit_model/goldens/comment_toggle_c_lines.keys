@@ -1,5 +1,6 @@
 # Ctrl-/ comments the cursor's line, or the selected lines, with the
 # language's mark; a second Ctrl-/ takes it off. Modern style.
+# The cursor stays on its character and the selection on its lines.
 # Manual: docs/chapters/editor.texi, "Line commands".
 file t.c
 style cua
@@ -8,9 +9,17 @@ down
 down
 comment_toggle
 comment_toggle
+right
+right
+right
+right
+right
+right
 shift_down
 shift_down
 shift_down
 comment_toggle
 comment_toggle
 undo
+redo
+shift_up

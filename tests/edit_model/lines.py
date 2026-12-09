@@ -54,6 +54,12 @@ model._rule("comment_refused_says", model.SOURCE_DESIGN, "DESIGN-modern-keymap.m
             "holds the pair's end, or on lines with no mark to take off says so "
             "on the status row and leaves the text alone.",
             (model.F_TEXT, model.F_STATUS))
+model._rule("comment_cursor_stays", model.SOURCE_DESIGN, "DESIGN-modern-keymap.md 3.2 row 2",
+            "After a comment command the cursor stays on the character it was on "
+            "(shifted by the mark put in or taken out before it on its line) and "
+            "a selection keeps covering the same lines; Ctrl-U puts the cursor "
+            "where it was before the command and Ctrl-R where it was after.",
+            (model.F_CURSOR, model.F_MARKS))
 model._rule("lines_one_step", model.SOURCE_DESIGN, "DESIGN-modern-keymap.md 3.2 rows 2 and 14",
             "A line command is one Ctrl-U.", (model.F_STEPS,))
 model._rule("move_line_swaps", model.SOURCE_DESIGN, "DESIGN-modern-keymap.md 3.2 row 2",
@@ -410,8 +416,10 @@ def _comment(st, action, how):
         return
     st.fired.append("comment_marks")
     before = Snapshot(st)
+    noted = _note(st)
+    plan = (marks, how, indent, skip_blank, y0, y1)
+    carried = _comment_carry(rows, plan, noted)
     y = y1
-    undo_at = None
     while y >= y0:
         ls = _line_first(rows, y)
         le = y
@@ -419,16 +427,104 @@ def _comment(st, action, how):
         if _line_blank(rows, ls) and skip_blank:
             continue
         if how == ADD:
-            at = _add_to_line(rows, marks, indent, ls, le)
+            _add_to_line(rows, marks, indent, ls, le)
         elif _commented(rows, ls, le, marks):
-            at = _remove_from_line(rows, marks, ls, le)
-        else:
-            continue
-        undo_at = undo_at or at
+            _remove_from_line(rows, marks, ls, le)
+    lines = len(st.rows)
     rows.commit()
+    kept_rows = (len(st.rows) == lines)
+    if kept_rows:
+        _comment_place(st, noted, carried)
     _push(st, before, action)
-    if undo_at is not None and st.undo and st.undo[-1].action is action:
-        st.undo[-1].undo_cursor = undo_at
+    if kept_rows and st.undo and st.undo[-1].action is action:
+        st.undo[-1].undo_cursor = noted["cursor"]
+        st.undo[-1].undo_marks = (before.mb, before.me)
+
+
+def _comment_edits(rows, plan, ls, le):
+    """e_comment_line_edits: (row, column, bytes out, bytes in, is the front
+    mark) for each change the command makes to the line, in the order it
+    makes them."""
+    marks, how, indent = plan[0], plan[1], plan[2]
+    front, close = marks
+    out = []
+    if how == ADD:
+        if close is not None:
+            out.append((le, rows.str_len(le), 0, 1 + len(close), False))
+        out.append((ls, indent, 0, len(front) + 1, True))
+        return out
+    e = 0
+    if close is not None:
+        e = _text_end(rows, le) - len(close)
+        if _gap_at(rows, le, e - 1) and (le != ls or e - 1 >= _text_start(rows, ls) + len(front)):
+            e -= 1
+        out.append((le, e, _text_end(rows, le) - e, 0, False))
+    x = _text_start(rows, ls)
+    gap = 1 if _gap_at(rows, ls, x + len(front)) else 0
+    if close is not None and le == ls and x + len(front) >= e:
+        gap = 0
+    out.append((ls, x, len(front) + gap, 0, True))
+    return out
+
+
+def _comment_edit_carry(edit, p, is_cursor):
+    """e_comment_edit_carry: where a place stands after one edit."""
+    _y, x, deleted, inserted, front = edit
+    if inserted > 0:
+        if p[1] > x or (p[1] == x and (is_cursor or not front)):
+            return (p[0], p[1] + inserted)
+        return p
+    if p[1] >= x + deleted:
+        return (p[0], p[1] - deleted)
+    if p[1] > x:
+        return (p[0], x)
+    return p
+
+
+def _comment_carry_point(rows, plan, p, is_cursor):
+    """e_comment_carry_point: a place on a line of one row follows the marks
+    put in or taken out before it; any other stays."""
+    marks, how, _indent, skip_blank, y0, y1 = plan
+    if not y0 <= p[0] <= y1 or p[0] >= rows.nlines:
+        return p
+    ls = _line_first(rows, p[0])
+    le = _line_last(rows, p[0])
+    if ls != le:
+        return p
+    if how == ADD:
+        if _line_blank(rows, ls) and skip_blank:
+            return p
+    elif not _commented(rows, ls, le, marks):
+        return p
+    for edit in _comment_edits(rows, plan, ls, le):
+        p = _comment_edit_carry(edit, p, is_cursor)
+    return p
+
+
+def _comment_carry(rows, plan, noted):
+    """e_comment_place_carry: the cursor and the block on the text they were
+    on; a cursor on an end of the block is that end."""
+    cursor = _comment_carry_point(rows, plan, noted["cursor"], True)
+    begin, end = noted["begin"], noted["end"]
+    if noted["had_block"]:
+        begin = _comment_carry_point(rows, plan, begin, False)
+        end = _comment_carry_point(rows, plan, end, False)
+        if noted["cursor"] == noted["begin"]:
+            cursor = begin
+        elif noted["cursor"] == noted["end"]:
+            cursor = end
+    return {"cursor": cursor, "begin": begin, "end": end}
+
+
+def _comment_place(st, noted, carried):
+    """Put the cursor and the block where the carry says."""
+    if noted["had_block"]:
+        st.mb, st.me = carried["begin"], carried["end"]
+        st.block_open = False
+    st.y, st.x = carried["cursor"]
+    if 0 <= st.y < len(st.rows):
+        st.x = model.utf8_glyph_floor(st.rows[st.y].data, st.x)
+    st.fired.append("comment_cursor_stays")
 
 
 # ---- unindent ---------------------------------------------------------------------------

@@ -226,7 +226,8 @@ typedef struct frb {
 typedef struct undo {
  int type;
  POINT b, a, e;
- POINT redo_at;        /* E_UNDO_REDO_VIEW: where a Redo of the step leaves the cursor */
+ POINT redo_at;        /* E_UNDO_REDO_VIEW, E_UNDO_CURSOR_VIEW: where a Redo of the step leaves the cursor */
+ POINT undo_at;        /* E_UNDO_CURSOR_VIEW: where an Undo of the step leaves the cursor */
  union {
   char c;
   void *pt;

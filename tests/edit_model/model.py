@@ -1306,6 +1306,12 @@ MOVES = ("left", "right", "up", "down", "home", "end", "file_start", "file_end",
 SHIFT_MOVES = tuple("shift_" + m for m in MOVES)
 EDITS = ("type", "enter", "tab", "backspace", "delete", "delete_word",
          "kill_to_eol", "delete_line")
+# The keys the key loop turns back on a window that cannot change before it
+# looks at the cursor again (e_key_edits_text).
+REFUSED_BEFORE_COLUMN = ("type", "enter", "tab", "backspace", "delete")
+# Rules that say an action did nothing to the text: the open block it found
+# is still open after it.
+NO_BLOCK_END_WRITTEN = ("block_locked", "locked_keeps_text", "undo_empty_says_so")
 MODES = ("insert_toggle", "literal_toggle")
 OTHERS = ("save", "undo", "redo", "toggle_breakpoint", "eol_toggle")
 ACTIONS = EDITS + MOVES + SHIFT_MOVES + MODES + OTHERS
@@ -1332,7 +1338,7 @@ def _writes_block_ends(st, name):
     if name in SHIFT_MOVES or name in ("undo", "redo"):
         return True
     if name in blocks.BLOCK_ACTIONS:
-        return name not in ("block_goto_begin", "block_goto_end")
+        return name not in ("block_goto_begin", "block_goto_end", "edit_copy")
     if name in lines.LINE_ACTIONS:
         return False            # the line commands end the open block where they set it
     return name in EDITS and _selection_for(st, name) is not None
@@ -1346,6 +1352,7 @@ def apply(state, action):
     st.status = None
     name = action.name
     pre = (st.y, st.x)
+    was_open = st.block_open
     if _writes_block_ends(st, name):
         st.block_open = False
     if name in MOVES or name in SHIFT_MOVES:
@@ -1370,6 +1377,8 @@ def apply(state, action):
         blocks.apply_action(st, action)
     elif name in lines.LINE_ACTIONS:
         lines.apply_action(st, action)
+    if any(r in st.fired for r in NO_BLOCK_END_WRITTEN):
+        st.block_open = was_open        # a refused action, or an Undo with nothing to undo, wrote no block end
     _ai_keep_or_forget(st)
     _ai_take_off(st, state, action)
     _after_key(st, name, pre)
@@ -1454,7 +1463,10 @@ def _after_key(st, name, pre):
             st.x = 0
     base = name[len("shift_"):] if name.startswith("shift_") else name
     paging = base in lines.MOVES and _locked(st)     # Alt-Up and Alt-Down page a locked window
-    if base not in VERTICAL_MOVES and not paging and 0 <= st.y < len(st.rows):
+    # a key that edits text, in a window that cannot change, ends the key loop's
+    # pass before the column memory is read (we_edit.c, e_key_edits_text)
+    refused = name in REFUSED_BEFORE_COLUMN and _locked(st)
+    if base not in VERTICAL_MOVES and not paging and not refused and 0 <= st.y < len(st.rows):
         st.clsv = visual_col(st.rows[st.y].data, st.x, st.options.tabn)
     if st.save_known and st.save > st.options.maxchg:
         st.fired.append("autosave_threshold")

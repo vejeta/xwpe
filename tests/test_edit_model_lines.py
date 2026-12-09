@@ -206,6 +206,58 @@ def test_a_window_that_cannot_change_pages_for_the_two_move_keys(name):
     assert done.y != st.y
 
 
+# @scenario SC-edit-model-68
+def test_a_refused_edit_key_in_a_read_only_window_keeps_the_column_the_paging_keys_use():
+    """Enter in a window that cannot change is turned back before the key loop
+    reads the cursor's column again: Alt-Up afterwards pages to the column the
+    window had before it, not to the column the cursor stands at."""
+    rows = [b"x" * 30] + [("row%02d" % i).encode() for i in range(59)]
+    st = _state(rows, 30, 3)
+    st.ins = model.INS_READONLY
+    st.clsv = 20
+    done = _do(st, "enter", "move_line_up")
+    assert done.clsv == 20 and done.y < 30
+
+
+# @scenario SC-edit-model-68
+@pytest.mark.parametrize("name", ["edit_copy", "undo"])
+def test_an_open_block_stays_open_after_a_copy_or_an_undo_that_wrote_no_block_end(name):
+    """Ctrl-K B opens a block that follows the cursor; Ctrl-C copies without
+    writing a block end, and an Undo with nothing to undo changes nothing, so
+    the next plain move still leaves the block open, not collapsed."""
+    st = _state([b"abc", b"def"], 0, 1, selection=True)
+    st.ins = model.INS_INSERT
+    opened = _do(st, "block_begin")
+    assert opened.block_open
+    done = _do(opened, name)
+    assert done.block_open
+
+
+# ---- cursor and block of a comment command -----------------------------------------
+
+# @scenario SC-edit-model-68
+def test_a_comment_leaves_the_cursor_on_its_character_and_undo_and_redo_put_it_back():
+    """The cursor on the a of an indented line stays on the a; Ctrl-U gives the
+    cursor back where it was before, Ctrl-R where it was after."""
+    st = _state([b"    int a;"], 0, 8, name="t.cpp")
+    done = _do(st, "comment_toggle")
+    assert _text(done) == [b"    // int a;"] and (done.y, done.x) == (0, 11)
+    undone = _do(done, "undo")
+    assert (undone.y, undone.x) == (0, 8)
+    redone = _do(undone, "redo")
+    assert (redone.y, redone.x) == (0, 11)
+
+
+# @scenario SC-edit-model-68
+def test_a_comment_keeps_the_selection_on_the_same_lines():
+    st = _select(_state([b"a", b"b", b"c"], name="t.py"), (0, 0), (2, 0))
+    done = _do(st, "comment_toggle")
+    assert _text(done) == [b"# a", b"# b", b"c"]
+    assert (done.mb, done.me, (done.y, done.x)) == ((0, 0), (2, 0), (2, 0))
+    undone = _do(done, "undo")
+    assert (undone.mb, undone.me, (undone.y, undone.x)) == ((0, 0), (2, 0), (2, 0))
+
+
 # ---- unindent ----------------------------------------------------------------------
 
 # @scenario SC-edit-model-68

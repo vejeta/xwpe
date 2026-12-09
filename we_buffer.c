@@ -6117,6 +6117,11 @@ static int buffer_replay_step(BUFFER *b, Undo *top, int *taken)
   return(r);
  }
  buffer_step_block_pass(top, buffer_replay_pushed_head(b));
+ if (top->flags & E_UNDO_CURSOR_VIEW)
+ {
+  buffer_step_block_after_replay(b, top, NULL);   /* the step's own block, not the text it brought */
+  return(r);
+ }
  if (*taken <= 1)
   return(r);
  if (inserted)
@@ -6452,6 +6457,55 @@ void e_buffer_redo_view_keep(BUFFER *b, int n)
  }
 }
 
+/**
+ * e_buffer_cursor_view_keep - The @n newest records of the Undo list stand
+ * for a step that has a place for the cursor on each side: Ctrl-U ends with
+ * the cursor at @before, Ctrl-R with it at @after.
+ *
+ * A command that keeps the cursor on its text (the comment commands) changes
+ * rows the cursor is not on; the records alone would put the cursor where
+ * the first changed byte is, not where the user was.
+ */
+void e_buffer_cursor_view_keep(BUFFER *b, int n, const POINT *before, const POINT *after)
+{
+ Undo *rec;
+ POINT blk_after[BUFFER_BLOCK_MARKS];
+ int has_block = buffer_block_get(b, blk_after);
+
+ for (rec = b->ud; rec != NULL && n > 0; rec = rec->next, n--)
+ {
+  rec->flags |= E_UNDO_CURSOR_VIEW;
+  rec->undo_at = *before;
+  rec->redo_at = *after;
+  if (!has_block)
+   continue;
+  rec->blk_before[0] = b->step_blk[0];      /* the block of the open step, as it began */
+  rec->blk_before[1] = b->step_blk[1];
+  rec->blk_after[0] = blk_after[0];
+  rec->blk_after[1] = blk_after[1];
+  rec->flags |= E_UNDO_STEP_BLOCK;
+ }
+}
+
+/* After a replay that made its step: the step it pushed onto the other list
+   keeps both cursor places of the one it replayed, and the cursor goes to
+   the place the replay's direction names. */
+static void buffer_replay_cursor_pass(BUFFER *b, int replaying, const POINT *before,
+                                      const POINT *after)
+{
+ Undo *rec = (replaying == E_BUFFER_REPLAY_UNDO) ? b->rd : b->ud;
+ int n = b->step_pushed;
+ const POINT *at = (replaying == E_BUFFER_REPLAY_UNDO) ? before : after;
+
+ for (; rec != NULL && n > 0; rec = rec->next, n--)
+ {
+  rec->flags |= E_UNDO_CURSOR_VIEW;
+  rec->undo_at = *before;
+  rec->redo_at = *after;
+ }
+ e_buffer_cursor_set(b, at->y, at->x);
+}
+
 /* After a replay that made its step: the step it pushed onto the other
    list keeps the Redo view of the one it replayed, and a Redo ends in it. */
 static void buffer_replay_view_pass(BUFFER *b, int replaying, const POINT *at)
@@ -6488,14 +6542,17 @@ static void buffer_undo_step_left(BUFFER *b, int replaying)
 static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
 {
  int r, fault, taken;
- int view;
- POINT view_at;
+ int view, cursor_view;
+ POINT view_at, cursor_before, cursor_after;
 
  b->list_serial++;          /* records come off a list: a token handed out before is stale */
  if (*list == NULL)
   return(E_BUFFER_NOTHING);
  view = ((*list)->flags & E_UNDO_REDO_VIEW) != 0;
  view_at = (*list)->redo_at;
+ cursor_view = ((*list)->flags & E_UNDO_CURSOR_VIEW) != 0;
+ cursor_before = (*list)->undo_at;
+ cursor_after = (*list)->redo_at;
  e_buffer_mark_unset(b, E_BUFFER_MARK_AUTO_INDENT);   /* a replay is not typing: no claim survives it */
  fault = e_buffer_test_fault_enter(buffer_replay_fault_point(replaying));
  b->replaying = replaying;
@@ -6509,6 +6566,8 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
   buffer_block_close(b);     /* the step set the block's ends: a block Ctrl-K B left open is ended */
   if (view)
    buffer_replay_view_pass(b, replaying, &view_at);
+  if (cursor_view)
+   buffer_replay_cursor_pass(b, replaying, &cursor_before, &cursor_after);
  }
  e_buffer_step_end(b);
  b->replaying = E_BUFFER_REPLAY_NONE;

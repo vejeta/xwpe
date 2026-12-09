@@ -58,7 +58,9 @@
 #define E_UNDO_MORE              1   /* the record below this one belongs to the same step */
 #define E_UNDO_EMPTIED           2   /* the canonical empty line is no changed row */
 #define E_UNDO_STEP_BLOCK        4   /* blk_before and blk_after hold the step's block */
-#define E_UNDO_REDO_VIEW         8   /* a Redo of this step ends with the cursor at redo_at and
+#define E_UNDO_CURSOR_VIEW      16   /* an Undo of this step ends with the cursor at undo_at and a
+                                        Redo with it at redo_at; the block comes from the step */
+#define E_UNDO_REDO_VIEW         8  /* a Redo of this step ends with the cursor at redo_at and
                                         the block empty there (a paste in the selection mode) */
 
 /* how a splice counts for Ctrl-U */
@@ -169,6 +171,7 @@ void   e_buffer_block_open(BUFFER *b);
 int    e_buffer_block_is_open(BUFFER *b);
 int    e_buffer_step_pieces(const BUFFER *b);
 void   e_buffer_redo_view_keep(BUFFER *b, int n);
+void   e_buffer_cursor_view_keep(BUFFER *b, int n, const POINT *before, const POINT *after);
 void   e_buffer_find_set(BUFFER *b, int y, int xa, int xe);
 int    e_buffer_find_mark_erase_due(BUFFER *b);
 void   e_buffer_find_mark_erased(BUFFER *b);
