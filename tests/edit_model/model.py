@@ -2197,30 +2197,13 @@ def _typed_bytes_taken_back(step):
 
 def _is_char_record(step):
     """Is the step a typed key whose Undo keeps the live block: an insert
-    ('a', taken back by e_del_nchar) or one byte written over another ('p',
-    the byte put back)?  1.5.30a e_make_rudo, we_edit.c:2260-2263, touches
-    no mark for either.  A replacement ('s' or 'r') marks the text it puts
-    back instead (we_edit.c:2225-2245; now e_rudo_text_back), so a key that
-    wrote over a character of several bytes is not one."""
-    return (step.action.name == "type" and not step.line_record
-            and _typed_bytes_taken_back(step) >= 0)
-
-
-def _is_wide_overwrite(step):
-    """Did the typed key of @step write over a character of several bytes:
-    the replacement whose Undo puts that character back, marked?"""
-    return (step.action.name == "type" and not step.line_record
-            and _typed_bytes_taken_back(step) < 0)
-
-
-def _marks_on_put_back_character(st, step):
-    """The block after the Undo of a key typed over a character of several
-    bytes: the character put back, from the cursor the key was typed at
-    (e_rudo_text_back marks the text a replacement puts back)."""
-    y, x = step.before.cursor
-    put_back = 1 - _typed_bytes_taken_back(step)
-    st.mb = (y, x)
-    st.me = (y, x + put_back)
+    ('a', taken back by e_del_nchar) or a key written over a character
+    ('p', the character put back, one byte or several)?  1.5.30a
+    e_make_rudo, we_edit.c:2260-2263, touches no mark for either.  A key
+    written over a character of several bytes is recorded as one overwrite
+    ('p', e_put_char_over_wide opens its own bracket), so its Undo leaves
+    the cursor and the block as an overwrite over one byte does."""
+    return step.action.name == "type" and not step.line_record
 
 
 def _marks_moved_by_replay(st, step, cur_rows, new_rows):
@@ -2296,9 +2279,6 @@ def _undo(st):
         st.fired.extend(["undo_cursor_snapshot", "undo_marks_live"])
         st.mb, st.me = live_marks
         _marks_moved_by_replay(st, step, live_rows, step.before.rows)
-    elif _is_wide_overwrite(step) and step.undo_marks is None:
-        st.fired.extend(["undo_cursor_snapshot", "undo_marks_span"])
-        _marks_on_put_back_character(st, step)
     elif step.undo_marks is not None:
         st.fired.extend(["undo_cursor_snapshot", "block_undo_marks"])
         st.mb, st.me = step.undo_marks

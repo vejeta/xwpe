@@ -457,6 +457,65 @@ def test_a_key_over_a_wide_character_is_one_undo_that_gives_the_character_back(t
 
 
 # @scenario SC-edit-model-17
+def test_a_key_over_a_wide_character_leaves_the_cursor_like_one_over_a_byte(tmp_path):
+    """Ctrl-U of a byte typed over an accented letter puts the cursor on the
+    letter with no block, as it does for a byte typed over a plain byte."""
+    (tmp_path / "w").mkdir()
+    (tmp_path / "p").mkdir()
+    wide = undo_redo_views(str(tmp_path / "w"), "éa\n".encode(), [CTRL_HOME, INSERT, "x", INSERT])
+    plain = undo_redo_views(str(tmp_path / "p"), b"ba\n", [CTRL_HOME, INSERT, "x", INSERT])
+    assert wide[0] == ((0, 0), None), wide
+    assert wide[0] == plain[0], (wide, plain)
+    assert wide[1] == plain[1], (wide, plain)       # Ctrl-R too
+
+
+# @scenario SC-edit-model-17
+@pytest.mark.parametrize("marks", [
+    [CTRL_K, "b", CTRL_K, "k"],                        # an empty block on the row
+    [CTRL_K, "b", DOWN, END, CTRL_K, "k", UP, HOME],   # a block from the row down
+    [UP, END, CTRL_K, "b", DOWN, CTRL_K, "k"],         # a block from the row above
+    [UP, CTRL_K, "b", DOWN, CTRL_K, "k"],              # a block ending on the row
+    [UP, END, CTRL_K, "b", DOWN, DOWN, END, CTRL_K, "k", UP],  # a block across the row
+    [DOWN, RIGHT, CTRL_K, "b", END, CTRL_K, "k", UP, HOME],    # a block on the row below
+    [CTRL_K, "b", DOWN, CTRL_K, "k", UP],              # a block from the row to the start below
+    [UP, END, CTRL_K, "b", DOWN, CTRL_K, "k", UP],     # from the row above, cursor above
+])
+def test_ctrl_r_of_backspace_on_an_empty_row_leaves_the_marks_the_key_left(tmp_path, marks):
+    """Backspace on an empty row with a block on it: Ctrl-U and Ctrl-R give
+    the marks and the cursor the key left (green on a4b4988f; guards Ctrl-R
+    giving back the marks the key left)."""
+    seed = b"abc\n\ndef\n"
+    with EditSession(str(tmp_path), seed, filename="t.c") as s:
+        s.send([CTRL_HOME, DOWN] + marks + [BACKSPACE])
+        kept = s.send([]).win
+        s.send([CTRL_U])
+        redone = s.send([CTRL_R]).win
+    assert (redone.mb, redone.me, redone.cursor) == (kept.mb, kept.me, kept.cursor), (
+        (kept.mb, kept.me, kept.cursor), (redone.mb, redone.me, redone.cursor))
+    assert redone.mb <= redone.me, (redone.mb, redone.me)
+
+
+@pytest.mark.parametrize("marks", [
+    [CTRL_K, "b", CTRL_K, "k"],                        # an empty block on the row
+    [CTRL_K, "b", DOWN, END, CTRL_K, "k", UP, HOME],   # a block from the row down
+    [UP, END, CTRL_K, "b", DOWN, CTRL_K, "k"],         # a block from the row above to it
+    [DOWN, RIGHT, CTRL_K, "b", END, CTRL_K, "k", UP, HOME],  # a block below the row only
+])
+def test_ctrl_u_of_backspace_on_an_empty_row_gives_the_marks_back_where_they_stood(tmp_path, marks):
+    """Backspace on an empty row, then Ctrl-U: the row is back and the block
+    ends stand where they stood before the key, a mark that was on the empty
+    row on it and a mark that was on the row below on that row."""
+    seed = b"abc\n\ndef\n"
+    with EditSession(str(tmp_path), seed, filename="t.c") as s:
+        s.send([CTRL_HOME, DOWN] + marks)
+        before = s.send([]).win
+        s.send([BACKSPACE])
+        undone = s.send([CTRL_U]).win
+    assert (undone.mb, undone.me) == (before.mb, before.me), (
+        (before.mb, before.me), (undone.mb, undone.me))
+
+
+# @scenario SC-edit-model-17
 def test_a_key_over_the_same_byte_changes_nothing_and_leaves_no_step(tmp_path):
     """Overwrite mode, the byte that is already there typed over itself: the
     text is the same, the window is not marked as modified and Undo has no

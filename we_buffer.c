@@ -3940,6 +3940,14 @@ static void buffer_change_inverse_tag(Undo *inv, const Undo *rec)
  inv->end_fwd = rec->end_back;
  inv->rows_now = buffer_sum_rows(rec->old, rec->n_old);
  inv->flags |= E_UNDO_SUMMED;
+ if (rec->flags & E_UNDO_BLOCK_KEPT)
+ {
+  inv->a = rec->blk_left[0];
+  inv->e = rec->blk_left[1];
+  inv->blk_left[0] = rec->a;
+  inv->blk_left[1] = rec->e;
+  inv->flags |= E_UNDO_BLOCK_KEPT;
+ }
 }
 
 /**
@@ -4184,7 +4192,53 @@ typedef struct
  int n;
  int slot[BUFFER_CARRY_MAX];   /* which mark: its place in buffer_marks() */
  int off[BUFFER_CARRY_MAX];    /* its byte from the span, moved as the change moves it */
+ int block_kept;               /* the block is as the change left it: a replay gives back
+                                  the block as the change found it */
 } BufferCarry;
+
+/* Are the two block ends @p and @q the same places? */
+static int buffer_block_same(const POINT *p, const POINT *q)
+{
+ return(p[0].x == q[0].x && p[0].y == q[0].y && p[1].x == q[1].x && p[1].y == q[1].y);
+}
+
+/**
+ * buffer_change_block_note - Keep on change record @rec the block as the
+ * change left it, next to the block it found (a and e).
+ *
+ * A byte offset cannot tell the end of a row that a Backspace took away
+ * from the start of the row below it, so the mark that stood on the removed
+ * row would come back one row lower.  With both blocks kept, Ctrl-U and
+ * Ctrl-R give the block back exactly while nobody has moved it since.
+ */
+static void buffer_change_block_note(BUFFER *b, Undo *rec)
+{
+ if (buffer_block_get(b, rec->blk_left))
+  rec->flags |= E_UNDO_BLOCK_KEPT;
+}
+
+/* Is the block of @b the one change record @rec left?  Read before a replay
+   moves any mark. */
+static int buffer_change_block_untouched(BUFFER *b, const Undo *rec)
+{
+ POINT now[WPE_BLOCK_ENDS];
+
+ return((rec->flags & E_UNDO_BLOCK_KEPT) && buffer_block_get(b, now) &&
+        buffer_block_same(now, rec->blk_left));
+}
+
+/* Put the block the change found back, when the replay found it as the change
+   left it. */
+static void buffer_change_block_restore(BUFFER *b, const Undo *rec, const BufferCarry *c)
+{
+ POINT found[WPE_BLOCK_ENDS];
+
+ if (!c->block_kept)
+  return;
+ found[0] = rec->a;
+ found[1] = rec->e;
+ buffer_block_set(b, found);
+}
 
 /* How many bytes from the first byte of row @span position @p lies, a line
    break one byte. */
@@ -4263,6 +4317,7 @@ static void buffer_change_view_back(BUFFER *b, const Undo *rec, const BufferCarr
  POINT blk[WPE_BLOCK_ENDS];
 
  buffer_carry_put(b, rec, c);
+ buffer_change_block_restore(b, rec, c);
  buffer_block_close(b);
  if (rec->change == 'a' || rec->change == 'p')
  {
@@ -4303,8 +4358,12 @@ static void buffer_txn_commit_replay(WpeBufferTxnSplice *sp)
     has run, so it is set on a glyph by buffer_replay_view_back after it. */
  b->b = rec->b;
  carry.n = 0;
+ carry.block_kept = 0;
  if (rec->change != 0)
+ {
   buffer_carry_take(b, rec, &carry);
+  carry.block_kept = buffer_change_block_untouched(b, rec);
+ }
  buffer_splice_commit(b, sp->y, sp->n_del, sp->lines, sp->n_ins, sp->brk, sp->nbrk,
                       E_BUFFER_STEP_REPLAY, sp->no_changed, NULL, NULL, NULL, sp->pocket,
                       BUFFER_ROWS_POSITIONAL, &sp->m);
@@ -5693,7 +5752,7 @@ static int buffer_change_open(BUFFER *b, int y, int x, int n_out, int n_in, int 
  rec->b = b->b;
  if (b->f != NULL && e_window_screen(b->f) != NULL)
  {
-  rec->a =e_window_screen(b->f)->mark_begin;
+  rec->a = e_window_screen(b->f)->mark_begin;
   rec->e = e_window_screen(b->f)->mark_end;
  }
  buffer_change_guards_note(b, y, n);
@@ -5908,6 +5967,7 @@ static int buffer_change_close(BUFFER *b, Undo *rec)
   return(E_BUFFER_CHANGE_KEPT);
  }
  buffer_change_fwd_note(b, rec);
+ buffer_change_block_note(b, rec);
  return(buffer_rows_record_close(b, rec));
 }
 

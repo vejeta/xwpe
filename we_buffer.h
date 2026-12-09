@@ -63,6 +63,9 @@
 #define E_UNDO_CURSOR_VIEW      16   /* an Undo of this step ends with the cursor at undo_at and a
                                         Redo with it at redo_at; the block comes from the step */
 #define E_UNDO_SUMMED           32   /* rows_now holds the sum of the rows the record left */
+#define E_UNDO_BLOCK_KEPT       64   /* a, e and blk_left hold the block before and after the
+                                        change: a replay that finds the block as the change
+                                        left it gives back the block as it found it */
 
 /* What e_buffer_change_end tells its caller. */
 #define E_BUFFER_CHANGE_NONE     0   /* the bracket judged that the text did not change: no

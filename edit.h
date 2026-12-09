@@ -260,6 +260,8 @@ typedef struct undo {
                           left, which the inverse record gives back */
  unsigned long long rows_now;   /* E_UNDO_SUMMED: a sum of the n_new rows the record left,
                           so a replay finds out whether they are still there */
+ POINT blk_left[WPE_BLOCK_ENDS]; /* E_UNDO_BLOCK_KEPT: the block as the change left it;
+                          a and e hold the block as the change found it */
 }  Undo;
 
 typedef struct STR {

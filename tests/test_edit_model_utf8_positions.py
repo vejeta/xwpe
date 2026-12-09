@@ -320,9 +320,10 @@ def test_undo_of_a_letter_typed_while_a_block_is_shown_keeps_that_block(tmp_path
 
 
 # @scenario SC-edit-model-utf8-16
-def test_undo_of_a_byte_typed_over_a_wide_character_marks_the_character(tmp_path):
+def test_undo_of_a_byte_typed_over_a_wide_character_keeps_the_block(tmp_path):
     """Overwrite mode, a `}` typed over an `é`, a block set elsewhere, and
-    Ctrl-U: the `é` comes back marked, as the text a replacement puts back."""
+    Ctrl-U: the `é` comes back and the block the user set stays where it is,
+    as for a key typed over a one-byte character."""
     found = _replay(tmp_path, "r020", [LIT, ("type", "é".encode()), ("left", None),
                                        ("type", b"}"), ("end", None), ("shift_left", None),
                                        ("undo", None)])

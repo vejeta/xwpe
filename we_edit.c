@@ -5473,7 +5473,10 @@ static int e_char_start_before(BUFFER *b, int x, int y)
  */
 static void e_put_char_over_wide(BUFFER *b, SCHIRM *s, unsigned char cc, int k)
 {
+ if (e_char_change_open(b, b->b.y, b->b.x, k, 1, 'p') != E_BUFFER_OK)
+  return;
  e_replace_occurrence(b, s, b->b.x, b->b.y, k, &cc, 1);
+ e_buffer_change_end(b);
 }
 
 /**
