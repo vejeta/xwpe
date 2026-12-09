@@ -1553,6 +1553,38 @@ static WsGitReply ws_git_list(const char *git_args, char ***l, int *n, WsGitQ qu
  return WS_GIT_YES;
 }
 
+static void ws_say_start_notes(FENSTER *f);
+
+#define WS_GIT_TELL_MAX 400    /* room for one sentence of a question that got no answer */
+
+/**
+ * ws_git_tell - Say, once, that a question put to git got no answer, and what that costs the user.
+ * @f: any window of the editor; @r: the reply of the question; @what: the first word of the sentence
+ * ("checkpoint"); @so: what the user is left with, as the second half of the sentence.
+ *
+ * What the user gets: a git that could not be asked is a sentence in the pane that names the cause (the
+ * sandbox that holds git could not be started, or git did not answer) and what is kept instead, never a
+ * silent fall back and never worded as something the user did.  A git that did not answer is followed by
+ * the notes the containment layer set aside about that start (another command still ending in the
+ * workspace, say).  Nothing is said for an answer, or when the wait family was stopped: the stop is
+ * said by whoever stopped it.
+ */
+static void ws_git_tell(FENSTER *f, WsGitReply r, const char *what, const char *so)
+{
+ char line[WS_GIT_TELL_MAX];
+
+ if (r != WS_GIT_REFUSED && r != WS_GIT_UNANSWERED) return;
+ if (wpe_ai_wait_scope_over()) {
+  wpe_ai_trace("%s through git not run: the wait was stopped, said by the one who stopped it", what);
+  return;
+ }
+ wpe_ai_trace("%s through git not run: %s", what,
+              r == WS_GIT_REFUSED ? "the sandbox refused the start" : ws_git_reply_words(r));
+ if (WPE_FMT_WHOLE(line, "%s: %s, %s", what, ws_git_reply_words(r), so) != WPE_FMT_OK) return;
+ wpe_ai_pane_error(f, line);
+ if (r == WS_GIT_UNANSWERED) ws_say_start_notes(f);
+}
+
 /* The lines of the two questions that decide whether git keeps the workspace.  Each ends 0 for yes and
    1 for no; a git that fails, or a folder that is not there, ends 3 (a repository that is not one is
    git's 128, which here is "no"). */
@@ -1573,9 +1605,8 @@ static WsGitReply ws_git_list(const char *git_args, char ***l, int *n, WsGitQ qu
  * before image to revert to.  Both are better served by the snapshot copies.
  * Return: YES when the workspace is inside a work tree, not ignored by it, and holds at least one
  * tracked file; NO when it is not (or is empty of tracked files); REFUSED or UNANSWERED at the first
- * question git did not answer, so the caller can say so instead of taking the workspace for untracked.
- * A question about the folder being ignored that got no answer is read as "not ignored", as it always
- * was: the list that follows is the one that says whether git keeps anything here.
+ * question git did not answer (the folder being ignored included), so the caller can say so instead of
+ * taking the workspace for untracked.
  */
 static WsGitReply ws_git_tracks_workspace(const char *q)
 {
@@ -1587,7 +1618,9 @@ static WsGitReply ws_git_tracks_workspace(const char *q)
  reply = ws_git_ask(WS_GITQ_INSIDE, cmd, WS_GIT_KIND_READ);
  if (reply != WS_GIT_YES) return reply;
  if (ws_git_fmt(cmd, sizeof cmd, WS_IGNORED_LINE, q) != WPE_FMT_OK) return WS_GIT_UNANSWERED;
- if (ws_git_ask(WS_GITQ_IGNORED, cmd, WS_GIT_KIND_READ) == WS_GIT_YES) return WS_GIT_NO;
+ reply = ws_git_ask(WS_GITQ_IGNORED, cmd, WS_GIT_KIND_READ);
+ if (reply == WS_GIT_YES) return WS_GIT_NO;
+ if (reply != WS_GIT_NO) return reply;
  reply = ws_git_list("ls-files -z -- .", &tracked, &ntracked, WS_GITQ_TRACKED);
  if (reply != WS_GIT_YES) return reply;
  wpe_ai_free_list(tracked, ntracked);
@@ -1858,7 +1891,21 @@ static WsGitReply ws_git_head_unborn(const char *q)
  return ws_git_ask(WS_GITQ_UNBORN, cmd, WS_GIT_KIND_READ);
 }
 
-#define WS_CHECKPOINT_SENTENCE_MAX 400   /* room for the checkpoint's refused sentence */
+#define WS_CHECKPOINT_COPIES_ONLY \
+ "so only the files open in the editor are kept. The review cannot see changes to other files."
+
+/**
+ * ws_say_checkpoint_copies_only - Say why the checkpoint holds copies of the open files only.
+ * @f: any window of the editor; @r: the reply of the question git did not answer.
+ *
+ * What the user gets: a checkpoint that could not go through git says whether the sandbox that holds git
+ * could not be started or git did not answer, and that the review sees only the files open in the editor.
+ * Nothing for an answer (a repository that is not git's is not a failure).
+ */
+static void ws_say_checkpoint_copies_only(FENSTER *f, WsGitReply r)
+{
+ ws_git_tell(f, r, "checkpoint", WS_CHECKPOINT_COPIES_ONLY);
+}
 
 /**
  * ws_say_checkpoint_fell_back - Say that the checkpoint holds copies of the open files only.
@@ -1877,25 +1924,54 @@ static WsGitReply ws_git_head_unborn(const char *q)
  */
 static void ws_say_checkpoint_fell_back(FENSTER *f, const char *q, WsGitReply stash)
 {
- if (stash == WS_GIT_REFUSED) {    /* first: a refused sandbox must not be started again to look for a commit */
-  char line[WS_CHECKPOINT_SENTENCE_MAX];
+ WsGitReply unborn;
 
-  wpe_ai_trace("checkpoint through git not run: the sandbox refused the start, snapshot copies of the open files only");
-  if (WPE_FMT_WHOLE(line, "checkpoint: %s, so only the files open in the editor are kept. "
-                    "The review cannot see changes to other files.", ws_git_reply_words(WS_GIT_REFUSED)) == WPE_FMT_OK)
-   wpe_ai_pane_error(f, line);
+ if (stash == WS_GIT_REFUSED) {    /* first: a refused sandbox must not be started again to look for a commit */
+  ws_say_checkpoint_copies_only(f, stash);
   return;
  }
- if (ws_git_head_unborn(q) == WS_GIT_YES) {
+ unborn = ws_git_head_unborn(q);
+ if (unborn == WS_GIT_YES) {
   wpe_ai_trace("checkpoint: nothing committed yet, snapshot copies of the open files only");
   wpe_ai_pane_error(f, "checkpoint: this repository has no commit yet, so the checkpoint keeps copies of the files open "
                     "in the editor and the review cannot see changes to other files. The review's c (commit) comes "
                     "after the first commit.");
   return;
  }
+ if (unborn == WS_GIT_REFUSED) {   /* the sandbox gave out between the two questions: it is said, as for the first */
+  ws_say_checkpoint_copies_only(f, unborn);
+  return;
+ }
  wpe_ai_trace("checkpoint through git failed: snapshot copies of the open files only");
  wpe_ai_pane_error(f, "checkpoint: git could not save the workspace, so only the files open in the editor "
                    "are kept. The review cannot see changes to other files.");
+}
+
+/**
+ * ws_checkpoint_git_taken - Take the git checkpoint of a workspace git keeps: the lists, then the image.
+ * @f: any window of the editor; @q: the shell-quoted workspace.
+ * Return: 1 when the checkpoint is a git one.  0 when it is not, with the sentence said that tells why the
+ * checkpoint holds copies only (a list or the image git did not give), unless the wait was stopped.
+ */
+static int ws_checkpoint_git_taken(FENSTER *f, const char *q)
+{
+ WsGitReply listed = ws_git_record_untracked(WPE_CK_THEN);
+ WsGitReply stash;
+
+ if (listed != WS_GIT_YES) {
+  ws_say_checkpoint_copies_only(f, listed);
+  return 0;
+ }
+ stash = ws_git_stash_ref(q);
+ if (stash == WS_GIT_YES) {
+  ck_mode = WS_CK_GIT;
+  wpe_ai_trace("checkpoint git ref=%s dir=%s", ck_ref, ck_dir);
+  ws_say_notes(f, WPE_CK_THEN, "checkpoint");
+  return 1;
+ }
+ if (!wpe_ai_wait_scope_over())    /* a stopped git is not a git that failed: the stop is said by the caller */
+  ws_say_checkpoint_fell_back(f, q, stash);
+ return 0;
 }
 
 /**
@@ -1911,22 +1987,9 @@ static void ws_say_checkpoint_fell_back(FENSTER *f, const char *q, WsGitReply st
 static int ws_checkpoint_try_git(FENSTER *f, char *q, size_t qsz)
 {
  WsGitReply keeps = ws_quote_whole(q, qsz, ck_dir) == 0 ? ws_git_tracks_workspace(q) : WS_GIT_UNANSWERED;
- int tracked = keeps == WS_GIT_YES;
- WsGitReply stash;
 
- if (keeps == WS_GIT_REFUSED && !wpe_ai_wait_scope_over())    /* the sandbox would not start the first question: said, not taken for "not tracked" */
-  ws_say_checkpoint_fell_back(f, q, WS_GIT_REFUSED);
- if (tracked && ws_git_record_untracked(WPE_CK_THEN) == WS_GIT_YES) {
-  stash = ws_git_stash_ref(q);
-  if (stash == WS_GIT_YES) {
-   ck_mode = WS_CK_GIT;
-   wpe_ai_trace("checkpoint git ref=%s dir=%s", ck_ref, ck_dir);
-   ws_say_notes(f, WPE_CK_THEN, "checkpoint");
-   return 1;
-  }
-  if (!wpe_ai_wait_scope_over())    /* a stopped git is not a git that failed: the stop is said by the caller */
-   ws_say_checkpoint_fell_back(f, q, stash);
- }
+ ws_say_checkpoint_copies_only(f, keeps);    /* a question git did not answer is said, never taken for "not tracked" */
+ if (keeps == WS_GIT_YES && ws_checkpoint_git_taken(f, q)) return 1;
  wpe_ckrec_then_begin(ck_rec);
  ck_ref[0] = '\0';
  ck_priv_objects[0] = '\0';
