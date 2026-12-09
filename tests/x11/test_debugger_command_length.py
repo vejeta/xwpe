@@ -12,12 +12,11 @@ so the row reads what the editor wrote and that the start was not refused.
 The Wayland twin runs this same body.
 """
 import os
-import time
 
 import pytest
 from host_tools import needs
 
-from conftest import _sleep
+from conftest import _sleep, wait_for
 
 TRACE = "ui.trace"
 SESSION = {"XWPE_UI_TRACE": TRACE, "XDG_STATE_HOME": ""}
@@ -30,13 +29,6 @@ GDB_SOURCE = "int main(void){return 0;}\n"
 PDB_SOURCE = "x = 1\nprint(x)\n"
 
 
-def _wait(predicate, timeout):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if predicate():
-            return True
-        _sleep(0.2)
-    return predicate()
 
 
 def _trace(tmp_path):
@@ -90,8 +82,9 @@ def test_gdb_starts_in_a_folder_named_with_the_longest_name(longest_name_folder,
     _sleep(SETTLE_S)
     xwpe.key("ctrl+g", "r", delay=0.6)
     real = os.path.realpath(str(longest_name_folder))
-    assert _wait(lambda: "file %s/t.e" % real in _sends(tmp_path), SENT_WAIT_S), \
-        "gdb was not given the program:\n" + _trace(tmp_path)
+    wait_for(lambda: "file %s/t.e" % real in _sends(tmp_path),
+             "gdb to be given the program", SENT_WAIT_S,
+             state_fn=lambda: _trace(tmp_path))
     _sleep(SETTLE_S)
     sends = _sends(tmp_path)
     assert sends.count("cd %s" % real) == 1, sends
@@ -108,8 +101,9 @@ def test_pdb_starts_in_a_folder_named_in_cjk_letters(cjk_folder, tmp_path, xwpe)
     for the 60 of the name, and the start is not refused."""
     _sleep(SETTLE_S)
     xwpe.key("ctrl+g", "r", delay=0.6)
-    assert _wait(lambda: any(s.startswith(PDB_CHDIR) for s in _sends(tmp_path)), SENT_WAIT_S), \
-        "pdb was not moved to the folder:\n" + _trace(tmp_path)
+    wait_for(lambda: any(s.startswith(PDB_CHDIR) for s in _sends(tmp_path)),
+             "pdb to be moved to the folder", SENT_WAIT_S,
+             state_fn=lambda: _trace(tmp_path))
     _sleep(SETTLE_S)
     moves = [s for s in _sends(tmp_path) if s.startswith(PDB_CHDIR)]
     assert len(moves) == 1, moves
@@ -129,7 +123,7 @@ def test_a_source_with_a_long_name_builds(tmp_path, xwpe):
     _sleep(SETTLE_S)
     xwpe.key("F9", delay=0.6)
     program = tmp_path / (LONG_STEM + ".e")
-    assert _wait(program.exists, BUILD_WAIT_S), \
-        "F9 made no program for a 200-byte name:\n" + _trace(tmp_path)
+    wait_for(program.exists, "F9 to make a program for a 200-byte name",
+             BUILD_WAIT_S, state_fn=lambda: _trace(tmp_path))
     assert "startplan refused" not in _trace(tmp_path), _trace(tmp_path)
     assert xwpe.proc.poll() is None, "xwpe died building"

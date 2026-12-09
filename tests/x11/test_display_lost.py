@@ -139,16 +139,18 @@ def _wait_screen_quiet(xwpe):
     """Wait, bounded, until the editor has handled what was typed: its screen
     is the same on SCREEN_QUIET_READS reads in a row.  A key still queued
     would otherwise be lost when the display ends."""
-    deadline = time.time() + SCREEN_QUIET_DEADLINE_S * _WAIT_SCALE
-    last, same = None, 0
-    while time.time() < deadline:
+    seen = {"screen": None, "same": 0}
+
+    def screen_has_settled():
+        """One read of the screen; true after SCREEN_QUIET_READS equal reads."""
         now = xwpe.screenshot().tobytes()
-        same = same + 1 if now == last else 0
-        if same >= SCREEN_QUIET_READS:
-            return
-        last = now
-        time.sleep(SCREEN_QUIET_POLL_S)
-    raise AssertionError("the editor's screen never settled after typing")
+        seen["same"] = seen["same"] + 1 if now == seen["screen"] else 0
+        seen["screen"] = now
+        return seen["same"] >= SCREEN_QUIET_READS
+
+    owner_api.wait_for(screen_has_settled,
+                       "the editor's screen to settle after typing",
+                       SCREEN_QUIET_DEADLINE_S, poll=SCREEN_QUIET_POLL_S)
 
 
 def _lost_line(editor):
@@ -324,8 +326,8 @@ def test_x_server_end_ends_the_debugger_and_saves(xserver, dbx_stub, xwpe, slow)
     _go_to_line(xwpe, DBX_BREAK_LINE)
     xwpe.key("ctrl+g", "b", delay=0.6)
     xwpe.key("ctrl+g", "r", delay=1.0)
-    assert _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
-                 STOP_TIMEOUT_S), "Ctrl-G R should stop on the breakpoint"
+    _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
+          "Ctrl-G R to stop on the breakpoint", STOP_TIMEOUT_S)
     pid = _read_pid(os.path.join(home, STUB_PID_FILE))
     assert pid, "the stand-in wrote no PID"
     xwpe.type(TYPED, delay=0.8)

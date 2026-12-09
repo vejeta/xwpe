@@ -122,6 +122,8 @@ DUMP_STOP_S = 10.0
 # xdotool's pause between two typed keys (milliseconds) when a row types for
 # a seed: short, because the row waits on the editor's word, not on a time.
 TYPE_NOW_DELAY_MS = "5"
+# The grain of the painted-frame settle: one read of the frame per turn.
+FRAME_POLL_S = 0.1
 
 import hashlib
 
@@ -206,17 +208,18 @@ def wait_frame_quiet(dump, floor, quiet=0.3, cap=3.0):
     the harness adapt to however long the paint actually takes, while a fast
     machine still returns promptly.  All durations scale with WAIT_SCALE."""
     _real_sleep(floor * _WAIT_SCALE)
-    deadline = time.monotonic() + cap * _WAIT_SCALE
-    quiet_need = quiet * _WAIT_SCALE
-    last = _frame_digest(dump)
-    last_change = time.monotonic()
-    while time.monotonic() < deadline:
-        _real_sleep(0.1 * _WAIT_SCALE)
-        sig = _frame_digest(dump)
-        if sig != last:
-            last, last_change = sig, time.monotonic()
-        elif time.monotonic() - last_change >= quiet_need:
-            return
+    quiet_reads = max(1, round(owner_api.scaled(quiet) / FRAME_POLL_S))
+    seen = {"digest": _frame_digest(dump), "same": 0}
+
+    def frame_has_settled():
+        """One read of the frame; true after quiet_reads equal reads."""
+        digest = _frame_digest(dump)
+        seen["same"] = seen["same"] + 1 if digest == seen["digest"] else 0
+        seen["digest"] = digest
+        return seen["same"] >= quiet_reads
+
+    wait_for(frame_has_settled, "the painted frame to stop changing", cap,
+             poll=FRAME_POLL_S)
 
 
 _FKEY_KEYCODE = {}
@@ -464,14 +467,13 @@ class WaylandSession(procinfo.ChildAsker):
             before = -1.0
         self.key("alt+f", delay=delay)
         self.key("s", delay=delay)
-        deadline = time.time() + settle
-        while time.time() < deadline:
+        def file_was_rewritten():
             try:
-                if os.path.getmtime(self.srcfile) != before:
-                    break
+                return os.path.getmtime(self.srcfile) != before
             except OSError:
-                pass
-            time.sleep(0.05)
+                return False
+        wait_for(file_was_rewritten, "the save to rewrite %s" % self.srcfile,
+                 settle)
         return self
 
     def saved_text(self):

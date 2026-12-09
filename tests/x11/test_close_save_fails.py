@@ -8,9 +8,13 @@ the file on disk then holds the edit.  No and a working save still close.
 """
 import os
 import stat
-import time
 
 import pytest
+
+from conftest import wait_for
+
+# One look at the editor's process per turn while a row waits for its end.
+ENDED_POLL_S = 0.2
 
 
 def _lock(xwpe):
@@ -38,15 +42,12 @@ def _ask(xwpe, how):
 
 
 def _ended(xwpe, wait=4.0):
-    """True once the editor has ended.  It ends on the answer's key press, and
-    the server may keep that key down (auto-repeat) into the next session's
-    window: the display's own cycle lifts it at the end of the row."""
-    end = time.time() + wait
-    while time.time() < end:
-        if xwpe.proc.poll() is not None:
-            return True
-        time.sleep(0.2)
-    return False
+    """True once the editor has ended; the wait fails when it does not.  It
+    ends on the answer's key press, and the server may keep that key down
+    (auto-repeat) into the next session's window: the display's own cycle
+    lifts it at the end of the row."""
+    return wait_for(lambda: xwpe.proc.poll() is not None,
+                    "the editor to end", wait, poll=ENDED_POLL_S)
 
 
 # @scenario SC-edit-model-54

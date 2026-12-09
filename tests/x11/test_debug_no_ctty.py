@@ -15,12 +15,11 @@ test (the control, which has always worked).  The Wayland twin
 """
 import os
 import sys
-import time
 
 import pytest
 from host_tools import needs
 
-from conftest import _sleep
+from conftest import _sleep, wait_for
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import procinfo  # noqa: E402  (the tests/ directory is added just above)
@@ -86,13 +85,6 @@ JDB_LAUNCHES = _launches(JDB_PROG, "P.java", "java")
 GDB_LAUNCHES = _launches(BLOCKED_PROG)
 
 
-def _wait(predicate, timeout):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if predicate():
-            return True
-        _sleep(0.3)
-    return predicate()
 
 
 def _gdb(xwpe):
@@ -108,8 +100,8 @@ def _run_gdb_until_blocked(xwpe):
     xwpe.key("ctrl+g", "b")
     xwpe.key("ctrl+g", "r")
     started = os.path.join(os.path.dirname(xwpe.srcfile), "started.txt")
-    assert _wait(lambda: os.path.exists(started), START_TIMEOUT_S), \
-        "the program should build, start under gdb and run"
+    wait_for(lambda: os.path.exists(started),
+             "the program to build, start under gdb and run", START_TIMEOUT_S)
     assert _gdb(xwpe), "gdb should be running"
     _sleep(1.0)
 
@@ -124,10 +116,9 @@ def test_jdb_starts_and_keys_reach_the_editor_without_a_controlling_tty(xwpe):
         xwpe.key("Down", delay=0.1)
     xwpe.key("ctrl+g", "b")
     xwpe.key("ctrl+g", "r")
-    assert _wait(lambda: len(procinfo.descendants(xwpe.proc.pid))
-                 >= JDB_TREE_SIZE, START_TIMEOUT_S), \
-        "jdb and its VM should be running: %s" \
-        % procinfo.descendants(xwpe.proc.pid)
+    wait_for(lambda: len(procinfo.descendants(xwpe.proc.pid)) >= JDB_TREE_SIZE,
+             "jdb and its VM to be running", START_TIMEOUT_S,
+             state_fn=lambda: procinfo.descendants(xwpe.proc.pid))
     _sleep(SETTLE_S)
     assert xwpe.proc.poll() is None, "the editor died starting jdb"
     assert len(procinfo.descendants(xwpe.proc.pid)) >= JDB_TREE_SIZE, \
@@ -136,9 +127,9 @@ def test_jdb_starts_and_keys_reach_the_editor_without_a_controlling_tty(xwpe):
     xwpe.click(SOURCE_CLICK_X, SOURCE_CLICK_Y, delay=0.6)   # source on top
     xwpe.type(TYPED)
     xwpe.save()
-    assert _wait(lambda: TYPED in xwpe.saved_text(), END_TIMEOUT_S), \
-        "keys typed after the start should reach the editor (file on " \
-        "disk:\n%r)" % xwpe.saved_text()
+    wait_for(lambda: TYPED in xwpe.saved_text(),
+             "keys typed after the start to reach the editor", END_TIMEOUT_S,
+             state_fn=lambda: "file on disk: %r" % xwpe.saved_text())
 
 
 # @scenario SC-debug-18
@@ -150,8 +141,8 @@ def test_ctrl_f2_ends_a_gdb_session_without_a_controlling_tty(xwpe):
     _run_gdb_until_blocked(xwpe)
     xwpe.key("ctrl+F2", delay=0.8)      # asks whether to quit
     xwpe.key("y", delay=0.6)
-    assert _wait(lambda: not _gdb(xwpe), END_TIMEOUT_S), \
-        "Ctrl-F2 should end gdb while the program runs"
+    wait_for(lambda: not _gdb(xwpe), "Ctrl-F2 to end gdb while the program "
+             "runs", END_TIMEOUT_S)
     _sleep(SETTLE_S)
     assert xwpe.proc.poll() is None, "the editor died ending the session"
 
@@ -164,7 +155,7 @@ def test_debug_quit_while_the_program_runs_without_a_controlling_tty(xwpe):
     lives on."""
     _run_gdb_until_blocked(xwpe)
     xwpe.menu("d", "q")
-    assert _wait(lambda: not _gdb(xwpe), END_TIMEOUT_S), \
-        "Debug > Quit should end gdb while the program runs"
+    wait_for(lambda: not _gdb(xwpe), "Debug > Quit to end gdb while the "
+             "program runs", END_TIMEOUT_S)
     _sleep(SETTLE_S)
     assert xwpe.proc.poll() is None, "the editor died ending the session"

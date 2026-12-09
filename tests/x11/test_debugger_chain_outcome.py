@@ -15,12 +15,11 @@ import atexit
 import os
 import shutil
 import tempfile
-import time
 
 import pytest
 from host_tools import needs
 
-from conftest import _sleep
+from conftest import _sleep, wait_for
 
 TRACE_DIR = tempfile.mkdtemp(prefix="xwpe-chainout-")
 atexit.register(shutil.rmtree, TRACE_DIR, True)
@@ -42,13 +41,6 @@ def _said():
         return []
 
 
-def _wait(predicate, timeout):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if predicate():
-            return True
-        _sleep(0.2)
-    return predicate()
 
 
 @pytest.fixture
@@ -70,8 +62,8 @@ def test_pdb_left_at_another_prompt_by_the_home_pdbrc_is_said(home_pdbrc, xwpe):
     its >>> prompt, not its own, long before its deadline."""
     _sleep(1.0)
     xwpe.key("ctrl+g", "r", delay=0.6)
-    assert _wait(lambda: len(_said()) >= 2, PROMPT_WAIT_S), \
-        "the start said %r" % (_said(),)
+    wait_for(lambda: len(_said()) >= 2, "the start to say two things",
+             PROMPT_WAIT_S, state_fn=lambda: "the start said %r" % (_said(),))
     said = _said()
     assert said[0] == "pdb answered its start with its >>> prompt, not its own", said
     assert said[1] == "A start-up file it reads itself left it there", said
