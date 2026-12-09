@@ -197,7 +197,7 @@ def _frame_digest(path):
         return None
 
 
-def wait_frame_quiet(dump, floor, quiet=0.3, cap=3.0):
+def wait_frame_quiet(dump, floor, quiet=0.3, cap=3.0, pacing=False):
     """Adaptive settle: let xwpe begin reacting (the `floor`), then return once
     the painted frame has stopped changing for `quiet` seconds, capped at `cap`.
 
@@ -206,8 +206,24 @@ def wait_frame_quiet(dump, floor, quiet=0.3, cap=3.0):
     did not appear") or fires the next key while the editor is mid-update (which
     can drive it into an unexpected state); waiting for the frame to settle makes
     the harness adapt to however long the paint actually takes, while a fast
-    machine still returns promptly.  All durations scale with WAIT_SCALE."""
+    machine still returns promptly.  All durations scale with WAIT_SCALE.
+
+    Raises when the frame never goes quiet, for a row that asserts quiet.  With
+    `pacing` (the settle after a key, a click or a drag) it does not: a program
+    under test that keeps printing (a build streaming its output, a running
+    program) never lets the frame rest, and the pacing must not turn that into
+    a failure, because the row asserts what it came to see itself."""
     _real_sleep(floor * _WAIT_SCALE)
+    try:
+        wait_for(_frame_quiet_probe(dump, quiet), "the painted frame to stop changing", cap,
+                 poll=FRAME_POLL_S)
+    except owner_api.OwnerTimeout:
+        if not pacing:
+            raise
+
+
+def _frame_quiet_probe(dump, quiet):
+    """A predicate for the owner's waits: true once the frame at @dump has been the same for @quiet seconds."""
     quiet_reads = max(1, round(owner_api.scaled(quiet) / FRAME_POLL_S))
     seen = {"digest": _frame_digest(dump), "same": 0}
 
@@ -218,8 +234,7 @@ def wait_frame_quiet(dump, floor, quiet=0.3, cap=3.0):
         seen["digest"] = digest
         return seen["same"] >= quiet_reads
 
-    wait_for(frame_has_settled, "the painted frame to stop changing", cap,
-             poll=FRAME_POLL_S)
+    return frame_has_settled
 
 
 _FKEY_KEYCODE = {}
@@ -354,13 +369,13 @@ class WaylandSession(procinfo.ChildAsker):
         for k in keys:
             self._note_children()
             self._key(k)
-            wait_frame_quiet(self.dump, floor=delay)  # wait for the paint to settle
+            wait_frame_quiet(self.dump, floor=delay, pacing=True)  # a program that keeps printing is not a failure
         return self
 
     def type(self, text, delay=0.4):
         self._note_children()
         self.door.type(text, window=self.wid)
-        wait_frame_quiet(self.dump, floor=delay)
+        wait_frame_quiet(self.dump, floor=delay, pacing=True)
         return self
 
     def type_now(self, text):
@@ -388,7 +403,7 @@ class WaylandSession(procinfo.ChildAsker):
             self._click_holding(hold, button)
         else:
             self.door.click(button)
-        wait_frame_quiet(self.dump, floor=delay)
+        wait_frame_quiet(self.dump, floor=delay, pacing=True)
         return self
 
     def _click_holding(self, modifier, button):
@@ -411,7 +426,7 @@ class WaylandSession(procinfo.ChildAsker):
             _sleep(0.1)
             self._drag_moves(x1, y1, x2, y2, steps)
             _sleep(0.1)
-        wait_frame_quiet(self.dump, floor=delay)
+        wait_frame_quiet(self.dump, floor=delay, pacing=True)
         return self
 
     def _drag_moves(self, x1, y1, x2, y2, steps):
@@ -431,7 +446,7 @@ class WaylandSession(procinfo.ChildAsker):
         for _ in range(count):
             self.door.wheel(direction)
             _sleep(0.05)
-        wait_frame_quiet(self.dump, floor=delay)
+        wait_frame_quiet(self.dump, floor=delay, pacing=True)
         return self
 
     def menu(self, alt_letter, item, delay=0.5):
