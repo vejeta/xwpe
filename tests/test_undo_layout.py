@@ -178,11 +178,49 @@ def run_actions(session, case):
         before = snapshot(before_nav)
         after_dump = leave_box(session, session.send(OPS[name] if name in OPS else BLOCK_OPS[name]))
         if after_dump.win.ud > undo_before:
-            steps.append(((nav, name), before, snapshot(after_dump)))
+            steps.append(((nav, name), before, snapshot(after_dump),
+                          (before_nav.win.cursor, after_dump.win.cursor,
+                           takes_an_empty_row(name, before_nav.win))))
     return steps
 
 
-SEVERITY = {"text": 3, "breakpoints": 2, "rows": 1}
+def takes_an_empty_row(name, win):
+    """Is the key a Backspace on an empty row?  The row goes as a line
+    record of its own, whose Ctrl-R puts the cursor elsewhere than a change
+    record's does (an explicit row below records it)."""
+    return name == "backspace" and win.lines[win.y][1] == b""
+
+
+# The keys whose Ctrl-U puts the cursor where it stood before the key (the
+# change starts at the cursor or ends on it), and whose Ctrl-R puts it where it
+# stood after the key.  A forward deletion's Ctrl-U leaves the cursor behind
+# the text that came back, an overwrite's Ctrl-R behind the byte it wrote: the
+# explicit rows below name those.
+CURSOR_UNDO_OPS = {"type", "wide", "backspace", "enter", "overwrite"}
+CURSOR_REDO_OPS = {"type", "wide", "backspace", "enter", "delete", "delete_word"}
+
+
+def same_place(want, win):
+    """Does the window's cursor stand on @want?  The end of a soft row and
+    the start of the row below it are one byte, so either stands for it."""
+    if win.cursor == want:
+        return True
+    y, x = win.cursor
+    if want[1] != 0 or want[0] != y + 1 or y + 1 >= len(win.lines):
+        return False
+    end, data = win.lines[y]
+    return end == "S" and x == len(data)
+
+
+def cursor_failure(want, win, key, k, action):
+    """The sentence for a cursor that is not where the key before it left it,
+    or None."""
+    if same_place(want, win):
+        return None
+    return "%s of step %d %s: cursor differs, want %s got %s" % (key, k, action, want, win.cursor)
+
+
+SEVERITY = {"text": 4, "breakpoints": 3, "rows": 2, "cursor": 1}
 
 
 def all_failures(workdir, case):
@@ -197,18 +235,28 @@ def all_failures(workdir, case):
     with EditSession(workdir, seed, filename="t.c", xwperc=rc) as s:
         steps = run_actions(s, case)
         for k in range(len(steps) - 1, -1, -1):
-            action, before, _after = steps[k]
-            got = snapshot(s.send([CTRL_U]))
+            action, before, _after, cursors = steps[k]
+            dump = s.send([CTRL_U])
+            got = snapshot(dump)
             what = difference(before, got)
             if what:
                 found.append((what, "Ctrl-U of step %d %s: %s differs, want %s got %s" % (
                     k, action, what, shape(before), shape(got))))
-        for k, (action, _before, after) in enumerate(steps):
-            got = snapshot(s.send([CTRL_R]))
+            elif action[1] in CURSOR_UNDO_OPS and not cursors[2]:
+                said = cursor_failure(cursors[0], dump.win, "Ctrl-U", k, action)
+                if said:
+                    found.append(("cursor", said))
+        for k, (action, _before, after, cursors) in enumerate(steps):
+            dump = s.send([CTRL_R])
+            got = snapshot(dump)
             what = difference(after, got)
             if what:
                 found.append((what, "Ctrl-R of step %d %s: %s differs, want %s got %s" % (
                     k, action, what, shape(after), shape(got))))
+            elif action[1] in CURSOR_REDO_OPS and not cursors[2]:
+                said = cursor_failure(cursors[1], dump.win, "Ctrl-R", k, action)
+                if said:
+                    found.append(("cursor", said))
     return found
 
 
@@ -336,6 +384,81 @@ def test_a_deletion_that_empties_the_last_row_comes_back_whole_with_a_key_after_
     it guards the row the owner opens again."""
     found = all_failures(str(tmp_path), case(seed, DEFAULT_MAXCOL, (HOME1, "delete_word"), (None, second)))
     assert not found, "; ".join(sentence for _what, sentence in found)
+
+
+# ---- where the cursor and the block stand after Ctrl-U and Ctrl-R ----------
+
+def view(dump):
+    """The cursor and the block of the top window as (cursor, begin, end);
+    the block is None while its two ends are one place (no block)."""
+    w = dump.win
+    block = None if w.mb == w.me else (w.mb, w.me)
+    return (w.cursor, block)
+
+
+def undo_redo_views(workdir, seed, keys, xwperc=None):
+    """Make @keys on @seed, then Ctrl-U and Ctrl-R once: the view after each."""
+    with EditSession(workdir, seed, filename="t.c", xwperc=xwperc) as s:
+        s.send(keys)
+        undone = view(s.send([CTRL_U]))
+        redone = view(s.send([CTRL_R]))
+    return undone, redone
+
+
+# @scenario SC-edit-model-17
+def test_enter_at_a_line_end_leaves_the_cursor_where_the_key_left_it(tmp_path):
+    """Enter at the end of a line: Ctrl-U puts the cursor back at the end of
+    the line, Ctrl-R behind the break, on the text it put back."""
+    undone, redone = undo_redo_views(str(tmp_path), b"abc\ndef\n", [CTRL_HOME, END, "\r"])
+    assert undone == ((0, 3), None), undone
+    assert redone == ((1, 0), ((0, 3), (1, 0))), redone
+
+
+# @scenario SC-edit-model-17
+def test_delete_of_a_break_before_an_empty_line_gives_the_break_back_marked(tmp_path):
+    """Delete at the end of a line that an empty line follows: the head row is
+    the same before and after, yet Ctrl-U still puts the cursor behind the
+    break it brought back and marks it, and Ctrl-R puts the cursor where the
+    key left it."""
+    undone, redone = undo_redo_views(str(tmp_path), b"abc\n\ndef\n", [CTRL_HOME, END, DELETE])
+    assert undone == ((1, 0), ((0, 3), (1, 0))), undone
+    assert redone[0] == (0, 3), redone
+
+
+SOFT_ROW = "a" * 38 + " " + "b" * 10      # at 40 columns: a soft row of 39 bytes, then 10
+
+
+# @scenario SC-edit-model-17
+def test_a_key_that_fills_a_soft_row_leaves_the_cursor_at_its_end_after_ctrl_r(tmp_path):
+    """A key typed at the end of a soft row of 39 bytes fills it to 40: Ctrl-R
+    puts the cursor at the end of that row, not at the start of the next."""
+    seed = ("up\n" + SOFT_ROW + "\nz\n").encode()
+    keys = [CTRL_HOME, DOWN, END, "x"]
+    undone, redone = undo_redo_views(str(tmp_path), seed, keys, RC_FORMAT % 40)
+    assert undone == ((1, 39), None), undone
+    assert redone == ((1, 40), ((1, 39), (1, 40))), redone
+
+
+# @scenario SC-edit-model-17
+def test_backspace_in_a_soft_row_gives_the_byte_back_marked_where_it_stood(tmp_path):
+    """Backspace at the start of the row below a soft row takes the last byte
+    of that row: Ctrl-U brings it back marked with the cursor behind it,
+    Ctrl-R puts the cursor on the place it left."""
+    seed = (SOFT_ROW + "\nz\n").encode()
+    keys = [CTRL_HOME, DOWN, HOME, BACKSPACE]
+    undone, redone = undo_redo_views(str(tmp_path), seed, keys, RC_FORMAT % 40)
+    assert undone == ((0, 39), ((0, 38), (0, 39))), undone
+    assert redone == ((0, 38), None), redone
+
+
+# @scenario SC-edit-model-17
+@wpe_driver.incoherence("Ctrl-R of a Backspace on an empty row leaves the cursor at the start of the row "
+                        "above, not at its end where the key left it: the row goes as a line record "
+                        "that names the cursor of the key, not the one after it")
+def test_ctrl_r_of_backspace_on_an_empty_row_puts_the_cursor_at_the_end_of_the_row_above(tmp_path):
+    _undone, redone = undo_redo_views(str(tmp_path), b"abc\ndef\n",
+                                      [CTRL_HOME, DOWN, END, "\r", BACKSPACE])
+    assert redone[0] == (1, 3), redone
 
 
 # ---- block kinds, run apart ------------------------------------------------

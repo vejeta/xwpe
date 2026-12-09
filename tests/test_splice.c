@@ -3932,9 +3932,53 @@ static void case_a_change_opened_past_the_text_has_an_empty_span(void)
  fixture_free();
 }
 
+/* A key refused after it opened the row past the text takes that row away
+   again: the bracket then ends with the rows it found and makes no record. */
+static void case_a_refused_change_that_opened_a_row_leaves_no_record(void)
+{
+ fixture(2, E_BUFFER_HISTORY_FULL);
+ chk("36 the bracket opens on the row past the text",
+     e_buffer_change_begin(&buf, 2, 0, 0, 3, 'a'), E_BUFFER_OK);
+ chk("36 the row opens", e_buffer_open_row(&buf, 2), E_BUFFER_OK);
+ chk("36 the refusal takes it away",
+     e_buffer_delete_lines(&buf, 2, 1, E_BUFFER_STEP_COVERED), E_BUFFER_OK);
+ chk("36 the end finds the rows as they were", e_buffer_change_end(&buf), E_BUFFER_CHANGE_NONE);
+ chk("36 and keeps no record", buf.ud == NULL, 1);
+ chk_str("36 the rows", rows_of(), "L0$|L1$");
+ fixture_free();
+}
+
+/* A deletion whose head rows came out as they went in starts, as the record
+   counts bytes from its span, before the span: the record keeps that byte
+   (negative) for the marks it carries, and the places Ctrl-U and Ctrl-R put
+   the cursor are rows and columns of their own, not read from it. */
+static void case_a_change_that_cuts_its_head_keeps_its_places(void)
+{
+ const char *seed[] = {"abc", "", "def"};
+ const char *joined[] = {"abc", "def"};
+
+ fixture_spec(seed, 3);
+ chk("37 the change", make_change(0, 3, 1, 0, 'r', 3, joined, 2), E_BUFFER_CHANGE_KEPT);
+ chk("37 the head row is cut off the span", buf.ud->span, 1);
+ chk("37 the byte before the span is kept", buf.ud->at, -1);
+ chk("37 where Ctrl-U starts", buf.ud->start_back.y * 100 + buf.ud->start_back.x, 3);
+ chk("37 where its text ends", buf.ud->end_back.y * 100 + buf.ud->end_back.x, 100);
+ chk("37 where Ctrl-R starts", buf.ud->start_fwd.y * 100 + buf.ud->start_fwd.x, 3);
+ chk("37 Undo", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ chk("37 the cursor is behind the line break that came back", buf.b.y * 100 + buf.b.x, 100);
+ chk("37 the block starts where the change did",
+     scr.mark_begin.y * 100 + scr.mark_begin.x, 3);
+ chk("37 and ends behind the break", scr.mark_end.y * 100 + scr.mark_end.x, 100);
+ chk("37 Redo", e_buffer_redo(&buf, &scr), E_BUFFER_OK);
+ chk("37 the cursor is where the key left it", buf.b.y * 100 + buf.b.x, 3);
+ fixture_free();
+}
+
 int main(void)
 {
  case_a_change_bracket_records_the_rows_it_found();
+ case_a_refused_change_that_opened_a_row_leaves_no_record();
+ case_a_change_that_cuts_its_head_keeps_its_places();
  case_a_change_record_keeps_only_the_rows_that_changed();
  case_a_replay_on_rows_that_moved_is_refused_and_cuts_the_list();
  case_a_change_record_carries_a_mark_by_its_bytes();

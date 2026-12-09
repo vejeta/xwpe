@@ -253,8 +253,6 @@ def test_ctrl_z_takes_a_pair_comment_of_a_line_that_wraps_back_whole(tmp_path, l
 
 
 # @scenario SC-modern-keymap-14
-@wpe_driver.incoherence("Ctrl-Z of a pair taken off a line the file loaded as [3][120] rows puts back "
-                        "neither mark: the removal's undo records name rows the removal deleted")
 @pytest.mark.parametrize("length", [117, 201], ids=["one-row-wraps", "two-rows"])
 def test_ctrl_z_takes_a_pair_uncomment_of_a_line_that_wraps_back_whole(tmp_path, length):
     line = "a" * length

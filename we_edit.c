@@ -4082,7 +4082,8 @@ static int e_char_row_missing(BUFFER *b, int y, int n, const char *what)
  * The user's Undo gives back the rows the change found, wrapped as they were.
  * When memory cannot keep that record the change is not made and the status
  * row says so, so Undo never has a hole in it.
- * Return: 0 to go on; 1 when the primitive must refuse (nothing changed).
+ * Return: E_BUFFER_OK to go on; else the code the owner gave (E_BUFFER_NOMEM
+ * or E_BUFFER_RANGE) and the primitive must refuse (nothing changed).
  */
 static int e_char_change_open(BUFFER *b, int y, int x, int n_out, int n_in, int change)
 {
@@ -4090,7 +4091,7 @@ static int e_char_change_open(BUFFER *b, int y, int x, int n_out, int n_in, int 
 
  if (r == E_BUFFER_NOMEM)
   wpe_buffer_say_nomem(b, "the undo record");
- return(r != E_BUFFER_OK);
+ return(r);
 }
 
 /**
@@ -4125,8 +4126,9 @@ int e_car_ret_split(BUFFER *b, SCHIRM *s)
 
  if (e_buffer_change_refused(b))
   return(E_BUFFER_LOCKED);
- if (e_char_change_open(b, y, x, 0, 1, 'a'))
-  return(E_BUFFER_NOMEM);
+ r = e_char_change_open(b, y, x, 0, 1, 'a');
+ if (r != E_BUFFER_OK)
+  return(r);
  if (e_char_row_missing(b, y, 1, "a line break"))
  {
   e_buffer_change_end(b);
@@ -5342,6 +5344,19 @@ static int e_ins_long_nchar(BUFFER *b, SCHIRM *sch, unsigned char *s, int xa,
 }
 
 /**
+ * e_ins_row_shut_again - Take away the empty row a refused insert opened
+ * past the text, so the refusal leaves the text as it found it and Undo
+ * gets no step for a key that changed nothing.
+ * @b: the buffer; @ya: the row the insert named; @was_missing: it was past
+ * the text when the insert began.
+ */
+static void e_ins_row_shut_again(BUFFER *b, int ya, int was_missing)
+{
+ if (was_missing && ya == b->mxlines - 1)
+  e_buffer_delete_lines(b, ya, 1, E_BUFFER_STEP_COVERED);
+}
+
+/**
  * e_ins_short_nchar - Put in a run of at most one row inside the change
  * bracket, so one Ctrl-U gives the text and its rows back.
  * Return: as e_ins_nchar.
@@ -5349,10 +5364,13 @@ static int e_ins_long_nchar(BUFFER *b, SCHIRM *sch, unsigned char *s, int xa,
 static int e_ins_short_nchar(BUFFER *b, SCHIRM *sch, unsigned char *s, int xa,
                              int ya, int n)
 {
+ int was_missing = (ya >= b->mxlines);
+
  if (e_char_change_open(b, ya, xa, 0, n, 'a'))
   return(E_CHAR_REFUSED);
  if (e_ins_refused_here(b, xa, ya, n))
  {
+  e_ins_row_shut_again(b, ya, was_missing);
   e_buffer_change_end(b);
   return(E_CHAR_REFUSED);
  }

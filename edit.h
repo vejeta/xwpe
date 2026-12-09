@@ -249,8 +249,15 @@ typedef struct undo {
                           's' replaced, 'p' overwrote), for the cursor and the block
                           after a replay */
  int at;               /* change != 0: the byte the change starts at, counted from the
-                          first byte of the span, a line break one byte */
+                          first byte of the span, a line break one byte; negative when
+                          the change starts in a row the record cut off its head.
+                          Only the marks the replay carries read it. */
  int n_out, n_in;      /* change != 0: bytes the change took out at `at`, bytes it put in */
+ POINT start_back, end_back;  /* change != 0: where the change starts and where its n_out
+                          bytes end, as row and column of the rows a replay of this
+                          record gives back */
+ POINT start_fwd, end_fwd;    /* change != 0: the same two places in the rows the change
+                          left, which the inverse record gives back */
  unsigned long long rows_now;   /* E_UNDO_SUMMED: a sum of the n_new rows the record left,
                           so a replay finds out whether they are still there */
 }  Undo;

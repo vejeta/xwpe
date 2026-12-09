@@ -3920,6 +3920,10 @@ static void buffer_change_inverse_tag(Undo *inv, const Undo *rec)
  inv->at = rec->at;
  inv->n_out = rec->n_in;
  inv->n_in = rec->n_out;
+ inv->start_back = rec->start_fwd;
+ inv->end_back = rec->end_fwd;
+ inv->start_fwd = rec->start_back;
+ inv->end_fwd = rec->end_back;
  inv->rows_now = buffer_sum_rows(rec->old, rec->n_old);
  inv->flags |= E_UNDO_SUMMED;
 }
@@ -4203,7 +4207,7 @@ static int buffer_carry_offset(const Undo *rec, int off)
   return(off);
  if (off >= rec->at + rec->n_in)
   return(off - rec->n_in + rec->n_out);
- return(rec->at);
+ return(rec->at > 0 ? rec->at : 0);
 }
 
 /* Before the splice: read every carried mark that stands on the rows the
@@ -4246,16 +4250,18 @@ static void buffer_change_view_back(BUFFER *b, const Undo *rec, const BufferCarr
 
  buffer_carry_put(b, rec, c);
  buffer_block_close(b);
- buffer_span_point(b, rec->span, rec->at, &blk[0]);
  if (rec->change == 'a' || rec->change == 'p')
  {
-  e_buffer_cursor_set(b, blk[0].y, blk[0].x);
+  e_buffer_cursor_set(b, rec->start_back.y, rec->start_back.x);
   return;
  }
- buffer_span_point(b, rec->span, rec->at + rec->n_out, &blk[1]);
- e_buffer_cursor_set(b, blk[1].y, blk[1].x);
+ e_buffer_cursor_set(b, rec->end_back.y, rec->end_back.x);
  if (rec->n_out > 0)
+ {
+  blk[0] = rec->start_back;
+  blk[1] = rec->end_back;
   buffer_block_set(b, blk);
+ }
 }
 
 /* A replay of a change record counts what the change did, the bytes taken
@@ -4331,6 +4337,12 @@ static void buffer_record_from_shell(Undo *rec, int off)
  rec->span += off;
  buffer_record_mark_from_shell(&rec->a, off);
  buffer_record_mark_from_shell(&rec->e, off);
+ if (rec->change == 0)
+  return;
+ buffer_record_mark_from_shell(&rec->start_back, off);
+ buffer_record_mark_from_shell(&rec->end_back, off);
+ buffer_record_mark_from_shell(&rec->start_fwd, off);
+ buffer_record_mark_from_shell(&rec->end_fwd, off);
 }
 
 /* The inverses a replay or an action pushed in its shell move onto the
@@ -5594,6 +5606,51 @@ static void buffer_change_guards_note(BUFFER *b, int y, int n)
   b->change_bot = buffer_sum_rows(&b->bf[y + n], 1);
 }
 
+/* The place @n bytes after column @x of row @y, a line break one byte, as a
+   row and a column.  Behind the last byte of a row a line break ends, the
+   place is the start of the next row; behind the last byte of a soft row it
+   stays at the end of that row, where the cursor stands when a key fills the
+   row.  A row past the text names itself. */
+static void buffer_change_point(BUFFER *b, int y, int x, int n, POINT *p)
+{
+ int off = (x > 0 ? x : 0) + n;
+
+ if (y >= b->mxlines)
+ {
+  p->y = y;
+  p->x = off;
+  return;
+ }
+ while (y < b->mxlines - 1 &&
+        (off > b->bf[y].nrc || (off == b->bf[y].nrc && buffer_row_ends_line(&b->bf[y]))))
+ {
+  off -= b->bf[y].nrc;
+  y++;
+ }
+ e_buffer_pos_set(b, p, y, off);
+}
+
+/* The change's first byte and the end of the n_out bytes it takes out, in
+   the rows as they stand before it: where Ctrl-U puts the cursor and the
+   block. */
+static void buffer_change_back_note(BUFFER *b, Undo *rec, int y, int x)
+{
+ rec->start_back.y = y;
+ rec->start_back.x = (x > 0) ? x : 0;
+ buffer_change_point(b, y, x, rec->n_out, &rec->end_back);
+}
+
+/* The same two places in the rows the change left, for the inverse record:
+   where Ctrl-R puts the cursor and the block.  The start is the one the
+   change had, read again in the rows it left. */
+static void buffer_change_fwd_note(BUFFER *b, Undo *rec)
+{
+ const POINT *s = &rec->start_back;
+
+ buffer_change_point(b, s->y, s->x, 0, &rec->start_fwd);
+ buffer_change_point(b, s->y, s->x, rec->n_in, &rec->end_fwd);
+}
+
 /* Take the record of a change that starts at column @x of row @y: the rows
    it can touch, their breakpoints, the cursor and the block as they are.
    Return: E_BUFFER_OK (b->change_rec holds it) or E_BUFFER_NOMEM (nothing
@@ -5615,10 +5672,11 @@ static int buffer_change_open(BUFFER *b, int y, int x, int n_out, int n_in, int 
  rec->at = (x > 0) ? x : 0;
  rec->n_out = n_out;
  rec->n_in = n_in;
+ buffer_change_back_note(b, rec, y, x);
  rec->b = b->b;
  if (b->f != NULL && e_window_screen(b->f) != NULL)
  {
-  rec->a = e_window_screen(b->f)->mark_begin;
+  rec->a =e_window_screen(b->f)->mark_begin;
   rec->e = e_window_screen(b->f)->mark_end;
  }
  buffer_change_guards_note(b, y, n);
@@ -5769,8 +5827,6 @@ static void buffer_change_trim(Undo *rec, int head, int tail)
  rec->n_new -= head + tail;
  rec->span += head;
  rec->at -= bytes;
- if (rec->at < 0)
-  rec->at = 0;
 }
 
 /**
@@ -5817,6 +5873,7 @@ static int buffer_change_close(BUFFER *b, Undo *rec)
   buffer_change_lists_lost(b);
   return(E_BUFFER_CHANGE_KEPT);
  }
+ buffer_change_fwd_note(b, rec);
  return(buffer_rows_record_close(b, rec));
 }
 
@@ -7190,7 +7247,7 @@ static int buffer_replay(BUFFER *b, SCHIRM *s, Undo **list, int replaying)
  if (*list == NULL)
   return(E_BUFFER_NOTHING);
  b->replay_moved = 0;
- view =((*list)->flags & E_UNDO_REDO_VIEW) != 0;
+ view = ((*list)->flags & E_UNDO_REDO_VIEW) != 0;
  view_at = (*list)->redo_at;
  cursor_view = ((*list)->flags & E_UNDO_CURSOR_VIEW) != 0;
  cursor_before = (*list)->undo_at;
