@@ -467,6 +467,32 @@ def test_a_chain_of_headers_longer_than_the_window_limit(tmp_path):
         assert _landing(w, str(tmp_path / last)) == (0, len("int deep_fn")), shown
 
 
+ALT_PROJECT = "\033p"
+PROJECT_TEXT = "CMP=\tgcc\nEXENAME=\tp\nFILES=\tmain.c util.c\n"
+
+
+# @scenario SC-palette-symbols-P14
+def test_show_definition_from_the_project_window_lands_after_the_name(tmp_path):
+    """P14: with a project loaded (its window closed), Show Definition puts
+    the cursor right after the name in the project file that holds it.  The
+    Project window itself takes no Ctrl-O: a name typed there only moves its
+    list selection and Enter opens the file at its first row."""
+    (tmp_path / "main.c").write_text("int x;\n")
+    (tmp_path / "util.c").write_text("int y;\nint helper(void)\n{\n}\n")
+    (tmp_path / "p.prj").write_text(PROJECT_TEXT)
+    with _session(tmp_path, "int x;\n", filename="main.c") as w:
+        w.key(ALT_PROJECT, "p", delay=0.8)
+        w.key("\r", delay=0.8)
+        w.key("\r", delay=1.3)
+        assert any("Project: p.prj" in r for r in w.display()), \
+            "\n".join(_screen(w))
+        w.key("\x17", delay=0.8)            # the project stays loaded
+        _ask(w, "helper")
+        assert not _not_found(w), "\n".join(_screen(w))
+        _lands_after(w, str(tmp_path / "util.c"),
+                     "int y;\nint helper(void)\n{\n}\n", 1, "helper")
+
+
 CUT_AT = 200000
 
 
