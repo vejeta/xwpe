@@ -169,6 +169,11 @@ Bugs fixed in 1.6.x:
   itself (Esc closes the menu) and the release that follows is not a click.
   A click on the title of the dropdown that is open now closes it instead of
   opening it again, and a drag from that title to a row runs the row.
+* A click on the status row of a window (F1 Help, Alt-X Quit) that a key, a
+  new size or another window cut short closed the window it was made in, the
+  File-Manager for one.  It now chooses nothing.  A window that was
+  maximized and then moved or resized by its title or corner is no longer
+  marked maximized when the drag is cut short by a new size.
 * On X11 a press on the desk outside a dialog, on a dialog's lower border,
   or on the menu bar row of the file manager made the editor use a whole core
   for as long as the button was down, and it did not end on SIGTERM

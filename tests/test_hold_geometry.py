@@ -225,3 +225,58 @@ def test_a_new_size_during_a_corner_drag_ends_it_and_the_editor_goes_on(tmp_path
         w.key(TYPED, delay=0.8)
         w.save()
         assert w.disk().count(TYPED.encode()) == 1
+
+
+RIGHT = "\x1b[C"                  # a key that changes nothing on the screen
+
+
+def _made_smaller(w):
+    """The window made smaller by its corner, so a title drag can move it;
+    returns a cell on its title."""
+    _press(w, CORNER)
+    _drag_to(w, CORNER_MOVED_TO)
+    _let_go(w, CORNER_MOVED_TO)
+    return (CORNER_MOVED_TO[0] + 15, CORNER_MOVED_TO[1])
+
+
+# @scenario SC-hold-geometry-12
+def test_a_key_ends_a_title_drag_and_a_later_motion_leaves_the_window(tmp_path):
+    """The title dragged, a key typed, the pointer moved again with the
+    button still down: the window stays where the key left it."""
+    with WpeSession(str(tmp_path), SEED) as w:
+        title = _made_smaller(w)
+        _press(w, title)
+        _drag_to(w, (title[0], title[1] + 2))
+        w.key(RIGHT, delay=SETTLE_S)
+        moved = w.display()
+        _drag_to(w, (title[0], title[1] + 5))
+        assert w.display() == moved, "the window followed the pointer after the key"
+        _let_go(w, (title[0], title[1] + 5))
+
+
+# @scenario SC-hold-geometry-13
+def test_a_key_ends_a_corner_drag_and_a_later_motion_leaves_the_window(tmp_path):
+    """The same with the corner."""
+    with WpeSession(str(tmp_path), SEED) as w:
+        _press(w, CORNER)
+        _drag_to(w, CORNER_MOVED_TO)
+        w.key(RIGHT, delay=SETTLE_S)
+        moved = w.display()
+        _drag_to(w, (CORNER_MOVED_TO[0] + 5, CORNER_MOVED_TO[1] + 4))
+        assert w.display() == moved, "the window followed the pointer after the key"
+        _let_go(w, (CORNER_MOVED_TO[0] + 5, CORNER_MOVED_TO[1] + 4))
+
+
+# @scenario SC-hold-geometry-14
+def test_a_key_ends_a_dialog_drag_and_a_later_motion_leaves_the_dialog(tmp_path):
+    """The dialog's title dragged, a key typed, the pointer moved again:
+    the dialog stays on the row the key left it."""
+    with WpeSession(str(tmp_path), SEED) as w:
+        title = _open_grep_dialog(w)
+        _press(w, title)
+        _drag_to(w, (title[0], title[1] + 2))
+        w.key(RIGHT, delay=SETTLE_S)
+        _drag_to(w, (title[0], title[1] + 5))
+        rows = [i + 1 for i, line in enumerate(w.display()) if GREP_MARK in line]
+        assert rows == [title[1] + 2], "the dialog followed the pointer after the key: %r" % rows
+        _let_go(w, (title[0], title[1] + 5))

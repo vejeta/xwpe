@@ -231,10 +231,13 @@ int e_m3_mouse()
  extern int nblst;
  int i, last;
 
- /* A click on another row, or one a new size or another window cut short,
-    is not a click on the bar. */
- if (e_mouse.y != MAXSLNS-1 || !e_hold_until_release("a click on the status row"))
+ /* A click on another row is not a click on the bar. */
+ if (e_mouse.y != MAXSLNS-1)
   return(WPE_ESC);
+ /* A click a key, a new size or another window cut short chooses nothing:
+    the caller must not read it as an Escape that closes the window. */
+ if (!e_hold_until_release("a click on the status row"))
+  return(0);
  /* The row shows a path or a line the editor said: no entry of the bar is
     under the click. */
  if (!e_status_shows_hints())
@@ -1047,6 +1050,10 @@ static void e_lst_thumb_step(void *ctx, int x, int y)
  t->iold = t->inew;
 }
 
+/* Set when the last e_lst_mouse ended on a change of the desk (a new size or
+   another window on top): its caller then draws nothing, the owner repaints. */
+static int e_lst_desk_changed;
+
 /**
  * e_lst_thumb_drag - Drag a list's scrollbar thumb and say where the list goes.
  * @x, @y, @n, @sw: the bar (see e_lst_mouse); @max: how many entries the list has.
@@ -1081,7 +1088,10 @@ static int e_lst_thumb_drag(int x, int y, int n, int sw, int max, double d, int 
 #endif
  why = e_hold_follow("a list's scrollbar thumb", E_HOLD_ON_EVENT, e_lst_thumb_step, &t);
  if (e_hold_why_is_desk_change(why))
+ {
+  e_lst_desk_changed = 1;
   return nf;
+ }
  e_lst_thumb_mark(&t, t.inew, MCI);
  if (why != E_HOLD_END_RELEASE)
   return nf;
@@ -1105,6 +1115,7 @@ int e_lst_mouse(x, y, n, sw, max, nf)
    extern struct mouse e_mouse;
    int nret;
    double d;
+   e_lst_desk_changed = 0;
    if(n < 2) return(nf);
    d = ((double)max)/((double)(n-2));
    if(sw == 0)
@@ -1161,6 +1172,8 @@ typedef struct
  int xa;           /* how far the pointer was right of the window's left edge at the press */
  int xold, yold;   /* the cell the window was last placed for */
  int xmin, ymin;   /* the smallest the window may become */
+ POINT fa, fe;     /* the window's corners at the press */
+ int moved;        /* the window stands elsewhere than at the press */
 } EWinDrag;
 
 /**
@@ -1251,6 +1264,7 @@ static void e_eck_step(void *ctx, int x, int y)
  d->xold = x;
  d->yold = y;
  e_eck_place(d, x, y);
+ d->moved = memcmp(&d->fa, &f->a, sizeof(POINT)) || memcmp(&d->fe, &f->e, sizeof(POINT));
  if (f->dtmd == DTMD_FILEDROPDOWN)
  {
   FLWND *fw = e_window_list(f);
@@ -1277,11 +1291,11 @@ void e_eck_mouse(FENSTER *f, int sw)
  extern struct mouse e_mouse;
  EWinDrag d;
  EHoldWhy why;
- POINT fa, fe;
 
  e_ed_rahmen(f, 0);
- memcpy(&fa, &f->a, sizeof(POINT));
- memcpy(&fe, &f->e, sizeof(POINT));
+ memcpy(&d.fa, &f->a, sizeof(POINT));
+ memcpy(&d.fe, &f->e, sizeof(POINT));
+ d.moved = 0;
  d.f = f;
  d.sw = sw;
  d.xold = e_mouse.x;
@@ -1295,11 +1309,10 @@ void e_eck_mouse(FENSTER *f, int sw)
   d.ymin = 9;
  why = e_hold_follow("a window dragged by its title or corner", E_HOLD_ON_EVENT,
                      e_eck_step, &d);
+ if (d.moved)
+  f->zoom = 0;
  if (e_hold_why_is_desk_change(why))
   return;
- if ((memcmp(&fa, &f->a, sizeof(POINT))) ||
-   (memcmp(&fe, &f->e, sizeof(POINT))))
-  f->zoom = 0;
  e_ed_rahmen(f, 1);
 }
 
@@ -1454,8 +1467,11 @@ int e_edt_mouse(int c, FENSTER *f)
    {
     e_buffer_cursor_set_col(e_window_text(f), e_lst_mouse(f->e.x, f->a.y+1,
       f->e.y-f->a.y-1, 0, e_window_text(f)->mxlines, e_window_text(f)->b.y), e_window_text(f)->clsv);
-    e_cursor(f, 1);
-    e_refresh();
+    if (!e_lst_desk_changed)
+    {
+     e_cursor(f, 1);
+     e_refresh();
+    }
    }
   }
   else if (e_mouse.y == f->e.y && e_mouse.x == f->a.x+19)
@@ -1472,8 +1488,11 @@ int e_edt_mouse(int c, FENSTER *f)
    {
     e_buffer_cursor_set_col(e_window_text(f), e_window_text(f)->b.y, e_lst_mouse(f->a.x+19, f->e.y,
       f->e.x-f->a.x-20, 1, e_window_text(f)->mx.x, NUM_COLS_OFF_SCREEN_LEFT));
-    e_cursor(f, 1);
-    e_refresh();
+    if (!e_lst_desk_changed)
+    {
+     e_cursor(f, 1);
+     e_refresh();
+    }
    }
   }
  }

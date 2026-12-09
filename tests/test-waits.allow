@@ -158,6 +158,7 @@ tests/test_go_dap.py WS=5
 tests/test_gopls_lsp.py WS=4
 tests/test_gui_owner.py WS=15
 tests/test_help_info.py WS=3
+tests/test_hold_drag_ends.py WS=1
 tests/test_hold_end.py WS=5
 tests/test_hold_follow.py WS=1
 tests/test_hold_geometry.py WS=2
