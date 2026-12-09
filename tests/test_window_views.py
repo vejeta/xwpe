@@ -24,14 +24,12 @@ Run: tests/.venv/bin/python -m pytest -v tests/test_window_views.py
 
 import os
 import pty
-import select
-import time
 
 import pyte
 import pytest
 
 import gui_owner
-from test_utf8_border import SafeScreen
+from test_utf8_border import SafeScreen, screen_feeder
 
 WPE_BIN = os.environ.get('WPE_BIN') or os.path.join(os.path.dirname(__file__), '..', 'wpe')
 
@@ -55,25 +53,24 @@ def run_wpe(workdir, files, keys, wait=1.5, key_delay=0.6, settle=0.8):
     stream = pyte.Stream(screen)
     master_fd, slave_fd = pty.openpty()
 
+    # The screen is fed only while the row reads, never by the teardown.
+    screen_is_read = [True]
+    paint_screen = screen_feeder(stream)
+
+    def feed_views_screen(data):
+        if screen_is_read[0]:
+            paint_screen(data)
+
     # HOME is the row's folder: isolated from the user's ~/.xwpe config.
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, list(files), workdir, workdir,
-        master_fd, slave_fd, (COLS, ROWS))
+        master_fd, slave_fd, (COLS, ROWS),
+        on_output=feed_views_screen, read_in_waits=True)
     proc = owned.proc
     os.close(slave_fd)
 
     def drain(timeout):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            r, _, _ = select.select([master_fd], [], [], 0.1)
-            if r:
-                try:
-                    data = os.read(master_fd, 65536)
-                except OSError:
-                    break
-                if not data:
-                    break
-                stream.feed(data.decode('utf-8', 'replace'))
+        gui_owner.read_for(timeout, "the editor's answer")
 
     try:
         drain(wait)
@@ -83,6 +80,7 @@ def run_wpe(workdir, files, keys, wait=1.5, key_delay=0.6, settle=0.8):
         drain(settle)
         exit_code = proc.poll()
     finally:
+        screen_is_read[0] = False
         owned.end_for_row()
         os.close(master_fd)
     return screen, exit_code

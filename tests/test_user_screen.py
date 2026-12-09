@@ -17,13 +17,11 @@ Requires: gcc.
 """
 import os
 import pty
-import select
-import time
 
 import pyte
 
 import gui_owner
-from test_utf8_border import SafeScreen
+from test_utf8_border import SafeScreen, screen_feeder
 
 WPE_BIN = os.environ.get('WPE_BIN') or os.path.join(os.path.dirname(__file__), '..', 'wpe')
 
@@ -48,22 +46,14 @@ def _run_keys(workdir, keys, settle=0.6):
     master_fd, slave_fd = pty.openpty()
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, ['t.c'], workdir, workdir,
-        master_fd, slave_fd, (80, 30))
+        master_fd, slave_fd, (80, 30),
+        on_output=screen_feeder(stream),
+        read_in_waits=True)
     proc = owned.proc
     os.close(slave_fd)
 
     def drain(timeout):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            r, _, _ = select.select([master_fd], [], [], 0.1)
-            if r:
-                try:
-                    data = os.read(master_fd, 65536)
-                except OSError:
-                    break
-                if not data:
-                    break
-                stream.feed(data.decode('utf-8', 'replace'))
+        gui_owner.read_for(timeout, "the editor's answer")
 
     try:
         drain(1.3)

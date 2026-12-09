@@ -147,10 +147,8 @@ tests/test_overwrite_question.py WS=17
 tests/test_popup_close_button.py WS=5
 tests/test_position_writers.py WS=1
 tests/test_program_name.py WS=5
-tests/test_project_persist.py WS=3
-tests/test_project_windows.py WE=1 WS=3
+tests/test_project_windows.py WE=1
 tests/test_python_lsp.py WS=4
-tests/test_readonly_marker.py WS=3
 tests/test_run_ends.py WS=2
 tests/test_run_kind.py WS=1
 tests/test_rust_dap.py WS=1
@@ -168,13 +166,8 @@ tests/test_startplan.py WS=2
 tests/test_syntax_algol68.py WS=3
 tests/test_terminal_owner.py WE=4
 tests/test_truecolor_console.py WS=3
-tests/test_user_screen.py WS=3
-tests/test_utf8_border.py WS=5
 tests/test_wait_owner.py WD=4 WS=1
-tests/test_window_close_button.py WS=3
 tests/test_window_closed.py WD=2
-tests/test_window_menu.py WS=3
-tests/test_window_views.py WS=3
 tests/test_write_owner.py WS=2
 tests/wayland/conftest.py WS=28
 tests/wayland/test_ai_resize.py WS=3
@@ -255,15 +248,11 @@ tests/x11/test_write_owner.py WS=1
 # Rule WR, measured on the tree.  What stays, and why:
 #   tests/test_gui_owner.py: the stand-ins the owner's own tests wait on, which
 #     are the owner's subject and read nothing by design.
-#   tests/test_utf8_border.py: a raw pty of its own that the row reads in its
-#     loop (it starts the editor through the owner's Terminal and reads the
-#     master itself), so it has no session to hand the wait to.
 #   tests/wayland/ and tests/x11/: a GUI editor has no terminal for a wait to
 #     read, and registers no drain source, so a sleep in a wait there stalls
 #     no pty.  Each waits on a file, a pid, a process or a screenshot of its
 #     own; they move onto the owner's waits with the GUI sweep.
 tests/test_gui_owner.py WR=4
-tests/test_utf8_border.py WR=1
 tests/wayland/conftest.py WR=2
 tests/wayland/test_display_lost.py WR=1
 tests/x11/test_ai_options.py WR=1
@@ -383,17 +372,9 @@ tests/test_debugger_watchdog.py WL=1
 tests/test_gui_owner.py WL=4
 tests/test_macos_smoke.py WL=4
 tests/test_modern_keys.py WL=1
-tests/test_project_persist.py WL=1
-tests/test_project_windows.py WL=1
-tests/test_readonly_marker.py WL=1
 tests/test_run_ends.py WL=1
 tests/test_screen_owner_boxes.py WL=1
 tests/test_signal_save.py WL=4
-tests/test_user_screen.py WL=1
-tests/test_utf8_border.py WL=1
-tests/test_window_close_button.py WL=1
-tests/test_window_menu.py WL=1
-tests/test_window_views.py WL=1
 tests/wayland/conftest.py WL=2
 tests/wayland/test_debug_focus_trace.py WL=1
 tests/wayland/test_display_lost.py WL=1
