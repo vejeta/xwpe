@@ -567,6 +567,9 @@ class Step:
         self.undo_cursor = None  # where Undo leaves the cursor, when the action says
         self.rewrap = False     # Undo puts the bytes back through the wrap, so the
         #                         soft rows it leaves are the editor's to say
+        self.redo_cursor = None  # where Redo leaves the cursor, when the action says
+        self.redo_keeps_cursor = False  # Redo puts the rows and the block back and
+        #                         leaves the cursor where Undo left it (a line moved or copied)
 
 
 class Snapshot:
@@ -585,6 +588,7 @@ class State:
 
     def __init__(self):
         self.rows = []
+        self.name = ""          # the file's name: its extension names the comment marks
         self.y = 0
         self.x = 0
         self.mb = (0, 0)
@@ -686,6 +690,7 @@ def state_from_window(w, options=None, clip=None):
     st.opaque_redo = w.rd
     st.final_break = (w.final == 1)
     st.eol = w.eol
+    st.name = w.name
     return st
 
 
@@ -1328,6 +1333,8 @@ def _writes_block_ends(st, name):
         return True
     if name in blocks.BLOCK_ACTIONS:
         return name not in ("block_goto_begin", "block_goto_end")
+    if name in lines.LINE_ACTIONS:
+        return False            # the line commands end the open block where they set it
     return name in EDITS and _selection_for(st, name) is not None
 
 
@@ -1361,6 +1368,8 @@ def apply(state, action):
         _eol_toggle(st)
     elif name in blocks.BLOCK_ACTIONS:
         blocks.apply_action(st, action)
+    elif name in lines.LINE_ACTIONS:
+        lines.apply_action(st, action)
     _ai_keep_or_forget(st)
     _ai_take_off(st, state, action)
     _after_key(st, name, pre)
@@ -1444,7 +1453,8 @@ def _after_key(st, name, pre):
         if st.x < 0:
             st.x = 0
     base = name[len("shift_"):] if name.startswith("shift_") else name
-    if base not in VERTICAL_MOVES and 0 <= st.y < len(st.rows):
+    paging = base in lines.MOVES and _locked(st)     # Alt-Up and Alt-Down page a locked window
+    if base not in VERTICAL_MOVES and not paging and 0 <= st.y < len(st.rows):
         st.clsv = visual_col(st.rows[st.y].data, st.x, st.options.tabn)
     if st.save_known and st.save > st.options.maxchg:
         st.fired.append("autosave_threshold")
@@ -1538,7 +1548,9 @@ def _move(st, name):
     elif base == "end":
         x = len(data)
     elif base == "file_start":
-        if y != 0:
+        # Borland's Ctrl-PgUp does nothing on the first row; Modern's Ctrl-Home
+        # always goes to the first column of the first row
+        if y != 0 or st.options.cua:
             x = 0
             y = 0
     elif base == "file_end":
@@ -2097,6 +2109,14 @@ def _restore(st, snap):
         st.x = utf8_glyph_floor(st.rows[st.y].data, st.x)   # e_buffer_cursor_set
 
 
+def _keep_cursor(st, where):
+    """Put the cursor back at @where (a Redo that does not move it), inside the
+    text and on a glyph."""
+    y = min(where[0], len(st.rows) - 1)
+    x = where[1] if y == where[0] else len(st.rows[y].data)
+    st.y, st.x = y, utf8_glyph_floor(st.rows[y].data, x)
+
+
 def _text_offsets(rows):
     """The logical text of rows and where each row starts in it."""
     out = bytearray()
@@ -2294,7 +2314,12 @@ def _redo(st):
         return
     step = st.redo.pop()
     st.undo.append(step)
+    where = (st.y, st.x)
     _restore(st, step.after)
+    if step.redo_keeps_cursor:
+        _keep_cursor(st, where)
+    if step.redo_cursor is not None:
+        st.y, st.x = step.redo_cursor
     st.save_known = False
     if step.rewrap:
         _rewrapped_replay(st)
@@ -2378,5 +2403,6 @@ def classify(fired, field):
 # The blocks, the clipboard, Replace and the option dialog: their rules
 # register themselves in RULES, their actions join the model's.
 from . import blocks  # noqa: E402
+from . import lines  # noqa: E402
 
-ACTIONS = ACTIONS + blocks.BLOCK_ACTIONS
+ACTIONS = ACTIONS + blocks.BLOCK_ACTIONS + lines.LINE_ACTIONS

@@ -1,0 +1,16 @@
+# Ctrl-/ comments the cursor's line, or the selected lines, with the
+# language's mark; a second Ctrl-/ takes it off. Modern style.
+# Manual: docs/chapters/editor.texi, "Line commands".
+file t.c
+style cua
+seed b"int main(void)\n{\n    int a = 1;\n\n    return a;\n}\n"
+down
+down
+comment_toggle
+comment_toggle
+shift_down
+shift_down
+shift_down
+comment_toggle
+comment_toggle
+undo

@@ -962,6 +962,27 @@
    "layer": "x11",
    "test": "tests/x11/test_key_stranded.py::test_every_uppercase_letter_is_taken_within_a_bound",
    "status": "new"
+  },
+  {
+   "id": "SC-edit-model-68",
+   "requirement": "The model predicts the Modern line commands (comment, move, duplicate, unindent): one undo step, breakpoints that travel with a moved line and none on a copy, the cursor and block placement, and the read-only window that refuses or pages",
+   "layer": "ncurses",
+   "test": "tests/test_edit_model_lines.py::test_each_line_command_is_one_step_and_the_model_agrees_with_the_editor",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-68",
+   "requirement": "The model predicts the Modern line commands (comment, move, duplicate, unindent): one undo step, breakpoints that travel with a moved line and none on a copy, the cursor and block placement, and the read-only window that refuses or pages",
+   "layer": "ncurses",
+   "test": "tests/test_edit_model_lines.py::test_a_read_only_window_pages_for_the_move_keys_and_refuses_the_rest_as_the_model_says",
+   "status": "new"
+  },
+  {
+   "id": "SC-edit-model-68",
+   "requirement": "The model predicts the Modern line commands (comment, move, duplicate, unindent): one undo step, breakpoints that travel with a moved line and none on a copy, the cursor and block placement, and the read-only window that refuses or pages",
+   "layer": "ncurses",
+   "test": "tests/test_edit_model_lines.py::test_a_moved_line_keeps_its_breakpoint_and_the_cursor_goes_with_it",
+   "status": "new"
   }
  ]
 }

@@ -2486,6 +2486,7 @@ EXTRA_DIST = \
   tests/dot-names.allow \
   tests/own-doors.allow \
   tests/edit_model/blocks.py \
+  tests/edit_model/lines.py \
   tests/edit_model/cdriver.py \
   tests/edit_model/covering.py \
   tests/edit_model/golden.py \
@@ -2807,6 +2808,7 @@ EXTRA_DIST = \
   tests/test_edit_model_channel.py \
   tests/test_edit_model_covering.py \
   tests/test_edit_model_golden.py \
+  tests/test_edit_model_lines.py \
   tests/test_edit_model_gui_keys.py \
   tests/test_edit_model_lockstep.py \
   tests/test_edit_model_machine.py \
