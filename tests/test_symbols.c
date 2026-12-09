@@ -469,6 +469,10 @@ static void row_u4c_after_the_parameters(void)
               "B::B(int a) : v(a), w{0} { }\n", "B::B");
  expect_names("U4c throws X is passed over", ".java",
               "class Q {\n int g() throws IOException { }\n}\n", "Q g");
+ expect_names("U4c throws A, B is a definition", ".java",
+              "class Q {\n void g() throws A, B { }\n}\n", "Q g");
+ expect_names("U4c a comma that no reserved word opened a list for ends the try", ".java",
+              "class Q {\n void k() a, b { }\n}\n", "Q");
  expect_names("U4c = 0, = delete and a ; right after the parameters are no body",
               ".C", "class P {\n void a() = 0;\n void b() = delete;\n void c();\n};\n",
               "P");
@@ -480,6 +484,8 @@ static void row_u4d_old_style(void)
 {
  expect_names("U4d an old-style definition is listed, its parameters are not", ".c",
               "int knr(a, b) int a; char *b;\n{\n return a;\n}\n", "knr");
+ expect_names("U4d an old-style definition with two names in a declaration", ".c",
+              "int knr(a, b) int a, b;\n{\n return a;\n}\n", "knr");
  expect_names("U4d a prototype with an attribute does not take the next struct",
               ".c", "void f(void) ATTR;\nstruct s { int a; };\n", "s");
 }
@@ -503,8 +509,8 @@ static void row_u7_case(void)
 /* U8: what follows a type name decides whether it is a definition. */
 static void row_u8_follower(void)
 {
- expect_names("U8 a variable of a struct type is no definition", ".c",
-              "struct stat st;\n", "");
+ expect_names("U8 a variable of a struct type is no definition, the variable is listed",
+              ".c", "struct stat st;\n", "st");
  expect_names("U8 a template parameter is no definition, its function is", ".C",
               "template <class T>\nT id(T x) { return x; }\n", "id");
  expect_names("U8 a friend declaration is no definition", ".C",
@@ -515,8 +521,8 @@ static void row_u8_follower(void)
               "void f(void) { g((struct foo *)p); }\n", "f");
  expect_names("U8 a return type on its own row is no definition, its function is",
               ".C", "struct Big\n*make(void)\n{\n}\n", "make");
- expect_names("U8 a variable's type on its own row is no definition", ".c",
-              "struct Big\nvar_x;\n", "");
+ expect_names("U8 a variable's type on its own row is no definition, the variable is",
+              ".c", "struct Big\nvar_x;\n", "var_x");
  expect_names("U8 class K: is listed", ".py", "class K:\n  pass\n", "K");
  expect_names("U8 class W(Base): is listed", ".py", "class W(Base):\n  pass\n", "W");
  expect_names("U8 namespace App; is listed", ".php", "<?php\nnamespace App;\n",
@@ -611,7 +617,7 @@ static void row_u16_comment_across_rows(void)
 {
  expect_names("U16 a definition word inside a comment of three rows", ".c",
               "int x;\n/* start\n struct hidden { int a; };\n end */\n"
-              "struct shown { int a; };\n", "shown");
+              "struct shown { int a; };\n", "x shown");
 }
 
 /* D2: #define, plain and function-like, and only on a preprocessor row. */
@@ -630,12 +636,191 @@ static void row_d2_define(void)
               "define HELP\necho hi\nendef\n", "HELP");
 }
 
+/** Row @y of a text of one-line definitions, `int f<y>(void) { }`. */
+static const unsigned char *definition_row(void *ud, int y, int *len)
+{
+ static char buf[48];
+
+ (void) ud;
+ *len = snprintf(buf, sizeof buf, "int f%d(void) { }", y);
+ return (const unsigned char *) buf;
+}
+
+/** Scan @rows definitions with room for WPE_SYMBOLS_MAX; check how many are
+    kept and whether the list says it was cut. */
+static void expect_cap(const char *what, int rows, size_t want_n, int want_cut,
+                       const char *want_last)
+{
+ static WpeSymbol out[WPE_SYMBOLS_MAX];
+ int cut = -1;
+ size_t n = wpe_symbols_scan(rule_for(".c"), definition_row, NULL, rows, out,
+                             WPE_SYMBOLS_MAX, &cut);
+
+ expect_int(what, (long) n, (long) want_n);
+ expect_int(what, cut, want_cut);
+ if (n)
+  expect(what, out[n - 1].name, want_last);
+ wpe_symbols_free(out, n);
+}
+
+/* U5: the list stops at WPE_SYMBOLS_MAX and says it was cut. */
+static void row_u5_cap(void)
+{
+ expect_cap("U5 one more definition than the cap is cut", WPE_SYMBOLS_MAX + 1,
+            WPE_SYMBOLS_MAX, 1, "f1999");
+ expect_cap("U5 exactly the cap is not cut", WPE_SYMBOLS_MAX,
+            WPE_SYMBOLS_MAX, 0, "f1999");
+}
+
+/** A symbol for the merge rows, its name in new memory. */
+static WpeSymbol make_symbol(const char *name, int line, int col, int tail)
+{
+ WpeSymbol s;
+
+ s.name = strdup(name);
+ s.line = line;
+ s.col = col;
+ s.tail = tail;
+ s.kind = "function";
+ return s;
+}
+
+/** "name:line:col" of each of @n symbols, one space between. */
+static void places_of(const WpeSymbol *s, size_t n, char *buf, size_t size)
+{
+ size_t i;
+ char one[128];
+
+ buf[0] = '\0';
+ for (i = 0; i < n; i++)
+ {
+  snprintf(one, sizeof one, "%s%s:%d:%d", i ? " " : "", s[i].name, s[i].line,
+           s[i].col);
+  strncat(buf, one, size - strlen(buf) - 1);
+ }
+}
+
+/** Merge @mine (@n rows) with @theirs (@m rows) under @max; compare the places
+    and the cut flag. */
+static void expect_merge(const char *what, WpeSymbol *mine, size_t n,
+                         WpeSymbol *theirs, size_t m, size_t max,
+                         const char *want, int want_cut)
+{
+ WpeSymbol room[8];
+ char got[NAMES_SIZE];
+ int cut = -1;
+ size_t k;
+
+ for (k = 0; k < n; k++)
+  room[k] = mine[k];
+ n = wpe_symbols_merge(room, n, theirs, m, max, &cut);
+ places_of(room, n, got, sizeof got);
+ expect(what, got, want);
+ expect_int(what, cut, want_cut);
+ wpe_symbols_free(room, n);
+ wpe_symbols_free(theirs, m);
+}
+
+/* U6: the merge is sorted, keeps one row per line and name, the server's row
+   wins, a scan row the server did not give stays, and a scan row the server
+   named elsewhere (a doc comment's first line) is dropped. */
+static void row_u6_merge(void)
+{
+ WpeSymbol mine[3];
+ WpeSymbol theirs[3];
+
+ mine[0] = make_symbol("foo", 2, 4, 0);
+ mine[1] = make_symbol("zed", 9, 0, 0);
+ theirs[0] = make_symbol("foo", 2, 0, 0);
+ theirs[1] = make_symbol("bar", 1, 0, 0);
+ expect_merge("U6 sorted, the server's row wins, a scan row it lacks stays", mine, 2,
+              theirs, 2, 8, "bar:1:0 foo:2:0 zed:9:0", 0);
+ mine[0] = make_symbol("get", 5, 4, 0);
+ theirs[0] = make_symbol("get", 3, 4, 0);
+ expect_merge("U6 a scan row the server named on another line is dropped", mine, 1,
+              theirs, 1, 8, "get:3:4", 0);
+ mine[0] = make_symbol("Box::put", 4, 7, 5);
+ theirs[0] = make_symbol("Box::put(int)", 4, 9, 0);
+ theirs[1] = make_symbol("Box::put(char)", 8, 9, 0);
+ expect_merge("U6 two server rows of one name stay two, the scan row goes", mine, 1,
+              theirs, 2, 8, "Box::put(int):4:9 Box::put(char):8:9", 0);
+ mine[0] = make_symbol("a", 1, 0, 0);
+ mine[1] = make_symbol("b", 2, 0, 0);
+ mine[2] = make_symbol("c", 3, 0, 0);
+ expect_merge("U6 past the cap the list is cut and says so", mine, 3, theirs, 0, 2,
+              "a:1:0 b:2:0", 1);
+}
+
+/* U13: the alias form names what it defines, in each of its three shapes, and
+   the declaration after it is still found. */
+static void row_u13_alias(void)
+{
+ expect_names("U13 a function-pointer typedef, then a struct and a function", ".c",
+              "typedef int (*cb_t)(int);\nstruct s2 { int a; };\n"
+              "static int fn(void) { return 0; }\n", "cb_t s2 fn");
+ expect_names("U13 a pointer to an array", ".c", "typedef int (*arr_t)[4];\n",
+              "arr_t");
+ expect_names("U13 a function type", ".c", "typedef int fn_t(int);\n", "fn_t");
+ expect_names("U13 rule 2 names the word before the group, not each name", ".c",
+              "typedef int fn_t(int), x;\n", "fn_t");
+ expect_names("U13 rule 3 passes over a dimension", ".c",
+              "typedef int vec_t[N];\n", "vec_t");
+ expect_names("U13 an anonymous struct", ".c", "typedef struct { int a; } td_anon;\n",
+              "td_anon");
+ expect_names("U13 two names in one statement", ".c", "typedef T a_t, *a_p;\n",
+              "a_t a_p");
+ expect_names("U13 a tag and its name", ".c",
+              "typedef struct tag_s {\n int a;\n} tag_t;\n", "tag_s tag_t");
+ expect_kinds("U13 the kind is typedef", ".c", "typedef T a_t;\n", "typedef");
+}
+
+/* U14: a global is listed as a variable; an extern, a local, a prototype, a
+   field and a forward declaration are not; a language without the alias word
+   lists none. */
+static void row_u14_variables(void)
+{
+ expect_names("U14 every shape of global", ".c",
+              "int a;\nint b = 1;\nint c[3];\nchar *d;\nint e, *f, g[2] = {1, 2};\n"
+              "static const int h = 4;\nstruct st v;\nstruct p { int x; } p1;\n"
+              "const char *names[] = { \"a\", \"b\" };\n",
+              "a b c d e f g h v p p1 names");
+ expect_names("U14 not an extern, a prototype, a local, a field, a forward declaration",
+              ".c",
+              "extern int e1;\nint proto(int);\nstruct fwd;\nint fn(void)\n{\n"
+              " int local;\n static int s2 = 1;\n return 0;\n}\n"
+              "struct S {\n int f;\n};\n", "fn S");
+ expect_names("U14 not an extern", ".c", "extern int e1;\n", "");
+ expect_names("U14 not a prototype", ".c", "int proto(int);\n", "");
+ expect_names("U14 not a local", ".c", "int fn(void)\n{\n int local;\n}\n", "fn");
+ expect_names("U14 not a field", ".c", "struct S {\n int f;\n};\n", "S");
+ expect_kinds("U14 the kind is variable", ".c", "int a;\n", "variable");
+ expect_names("U14 a language with no alias word lists no variable", ".java",
+              "int loose;\n", "");
+}
+
+/* U15: the members of an enum are constants, with a name or without one, and a
+   struct's block lists none. */
+static void row_u15_enum_members(void)
+{
+ expect_names("U15 an enum with a name", ".c",
+              "enum color { RED, GREEN = 2, BLUE };\n", "color RED GREEN BLUE");
+ expect_kinds("U15 the kinds", ".c", "enum color { RED, GREEN };\n",
+              "enum constant constant");
+ expect_names("U15 an enum with no name", ".c", "enum { A, B };\n", "A B");
+ expect_names("U15 a struct's block lists no constant", ".c",
+              "struct S { int x, y; };\n", "S");
+ expect_names("U15 variants with a payload", ".rs",
+              "enum E { A(i32), B { x: i32 }, C }\n", "E A B C");
+ expect_names("U15 enum class with a base", ".C", "enum class Col : int { R, G };\n",
+              "Col R G");
+}
+
 /* The kinds the list shows are the word's own, or function. */
 static void row_kinds(void)
 {
  expect_kinds("the kind of each introducer", ".rs",
               "struct S { x: i32 }\nenum E { A }\ntrait T { }\nmod m { }\nfn f() { }\n",
-              "struct enum trait module function");
+              "struct enum constant trait module function");
  expect_kinds("the kind of a scope word", ".php", "<?php\nnamespace App;\n", "namespace");
 }
 
@@ -662,12 +847,17 @@ static void run_rows(void)
  row_u4c_after_the_parameters();
  row_u4d_old_style();
  row_u4e_short_form();
+ row_u5_cap();
+ row_u6_merge();
  row_u7_case();
  row_u8_follower();
  row_u9_operator_word();
  row_u10_not_a_definition();
  row_u11_name_before();
  row_u12_whole_name();
+ row_u13_alias();
+ row_u14_variables();
+ row_u15_enum_members();
  row_u16_comment_across_rows();
  row_d2_define();
  row_kinds();

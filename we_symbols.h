@@ -66,6 +66,26 @@ typedef const unsigned char *(*WpeSymRow)(void *ud, int y, int *len);
 size_t wpe_symbols_scan(const WpeSyntaxRule *rule, WpeSymRow row, void *ud,
                         int rows, WpeSymbol *out, size_t max, int *cut);
 
+/**
+ * wpe_symbols_merge - Join the scan's list with a language server's.
+ * @mine:   the scan's @n symbols; room for @max; the result is written here.
+ * @theirs: the server's @m symbols (copied, not taken).
+ * @max:    the most symbols to keep.
+ * @cut:    set to 1 when rows were left out for @max, else 0 (may be NULL).
+ *
+ * What the user gets: once the server answers, its names and places replace
+ * the scan's for the same things, and what only the scan found stays.  A scan
+ * row is dropped when the server listed the same name (the scan row's last
+ * part against the server's name cut at its first "(" and taken from its last
+ * "." or "::"), wherever the server put it; two server rows of one name stay
+ * two.  The result is sorted by line then column, one row per line and name,
+ * the server's row first.
+ *
+ * Return: the number of symbols in @mine.
+ */
+size_t wpe_symbols_merge(WpeSymbol *mine, size_t n, const WpeSymbol *theirs,
+                         size_t m, size_t max, int *cut);
+
 /** wpe_symbols_free - Give back the names of @n symbols of a scan. */
 void wpe_symbols_free(WpeSymbol *syms, size_t n);
 

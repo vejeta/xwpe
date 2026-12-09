@@ -10,11 +10,11 @@
 #         box says the editor finds none in this kind of file) or "file" when
 #         it has some and this file has none.
 #
-# The names are those of the rules read so far: a named thing after its word,
-# a macro after #define and a function written without a word.  A variable,
-# an enum member and a typedef come with the rules that read them.
-.c|c.src|MAXN point color add knr||
-.C .cc .cpp .cxx .h .hpp|cpp.src|ns Box Box get Box::put main||
+# The names are what every rule of the scan reads: a named thing after its
+# word, a macro after #define, a function written without a word, a variable
+# at depth 0, an enum member and the names a typedef defines.
+.c|c.src|MAXN foo_t cb_t st point color RED GREEN add knr s g_counter||
+.C .cc .cpp .cxx .h .hpp|cpp.src|ns Box Box get Box::put st main||
 .f|fortran77.src|MAIN FOO BAR||
 .p|pascal.src|Demo Rec Hello Twice||
 .py|python.src|Widget paint make helper runner||
@@ -37,5 +37,5 @@
 .tcl|tcl.src|ns greet add||
 .a68 .alg|algol68.src|POINT add||
 .go|go.src|main Foo I Get main||
-.rs|rust.src|Foo E T m Trait get Foo new inner main||
+.rs|rust.src|Foo E A B T m Trait get Foo new inner main||
 .scala .sc|scala.src|demo Main main add Inner T m P||

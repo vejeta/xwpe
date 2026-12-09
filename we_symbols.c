@@ -42,6 +42,7 @@ typedef struct {
  const char *word;
  int form;
  const char *kind;  /* what the list shows; NULL for a form with no name */
+ int members;       /* 1: the block after its name lists constants (D5) */
 } SymVocab;
 
 /** The one table of words that introduce a named thing in some language. A
@@ -50,7 +51,7 @@ static const SymVocab VOCAB[] = {
  {"class", FORM_TYPE, "class"},
  {"struct", FORM_TYPE, "struct"},
  {"union", FORM_TYPE, "union"},
- {"enum", FORM_TYPE, "enum"},
+ {"enum", FORM_TYPE, "enum", 1},
  {"interface", FORM_TYPE, "interface"},
  {"trait", FORM_TYPE, "trait"},
  {"impl", FORM_TYPE, "impl"},
@@ -241,6 +242,7 @@ typedef struct {
  long text;                /* offset in the arena, -1 for a literal */
  unsigned char kind;       /* TK_* */
  unsigned char form;       /* FORM_* of a reserved word */
+ unsigned char members;    /* a reserved word whose block lists constants */
  const char *vkind;        /* the vocabulary's kind of a reserved word */
 } SymTok;
 
@@ -306,6 +308,7 @@ static SymTok *sym_add_tok(SymScan *sc, int kind, int row, int col,
  t->len = len;
  t->kind = (unsigned char) kind;
  t->form = FORM_NONE;
+ t->members = 0;
  t->vkind = NULL;
  t->text = -1;
  if (kind != TK_LIT)
@@ -425,6 +428,7 @@ static void sym_lex_reserved(SymScan *sc, int row, const unsigned char *s,
  if (v)
  {
   t->form = (unsigned char) v->form;
+  t->members = (unsigned char) v->members;
   t->vkind = v->kind;
  }
 }
@@ -1085,6 +1089,15 @@ static int sym_brace_may_init(const SymScan *sc, size_t k)
  return sym_is_wordlike(sc, k) || sym_is_op(sc, k, '>');
 }
 
+/** Is the "," at token @k one between two names of a list that a reserved
+    word opened after the parameters (`throws A, B {`).  @names is set while
+    such a list may be going on: after a reserved word, until a group. */
+static int sym_comma_in_names(const SymScan *sc, size_t k, int names)
+{
+ return names && sym_is_op(sc, k, ',') && sym_is_wordlike(sc, k - 1) &&
+        sym_is_wordlike(sc, k + 1);
+}
+
 /**
  * sym_find_body - From the token after the parameter group, find the "{".
  * @lparen/@close: the parameter group.
@@ -1093,7 +1106,8 @@ static int sym_brace_may_init(const SymScan *sc, size_t k)
  * `throws X`, `-> T`, an attribute, and a constructor's initialiser list
  * (`: v(a), w{0}`) do not hide a definition.  A ";" or "=" right after the
  * group is a prototype, `= 0` or `= delete`, and ends the try, as does a
- * "," outside an initialiser list.  An old-style parameter list is read by
+ * "," outside an initialiser list and outside a list of names a reserved
+ * word opened (`throws A, B {`).  An old-style parameter list is read by
  * sym_knr_body.
  * Return: the index of the body's "{", or -1.
  */
@@ -1101,6 +1115,7 @@ static long sym_find_body(const SymScan *sc, size_t lparen, size_t close)
 {
  size_t k = close + 1;
  int init = 0;
+ int names = 0;
  long e;
 
  while (k < sc->nt)
@@ -1110,7 +1125,10 @@ static long sym_find_body(const SymScan *sc, size_t lparen, size_t close)
   else if (sym_is_op(sc, k, '{'))
    return (long) k;
   else if (sym_is_op(sc, k, '(') || sym_is_op(sc, k, '['))
+  {
+   names = 0;
    e = sym_group_end(sc, k);
+  }
   else if (sym_is_op(sc, k, ';'))
    return sym_knr_body(sc, lparen, close);
   else if (sym_is_op(sc, k, ':') && !sym_colon_in_scope(sc, k))
@@ -1120,8 +1138,10 @@ static long sym_find_body(const SymScan *sc, size_t lparen, size_t close)
    continue;
   }
   else if (sym_is_wordlike(sc, k) || sym_is_op_in(sc, k, ":-<>*&.") ||
-           (init && sym_is_op(sc, k, ',')))
+           (init && sym_is_op(sc, k, ',')) || sym_comma_in_names(sc, k, names))
   {
+   if (sc->tok[k].kind == TK_RESERVED)
+    names = 1;
    k++;
    continue;
   }
@@ -1306,6 +1326,478 @@ static void sym_read_short_function(SymScan *sc, size_t i)
  sym_emit_name(sc, i, i, SYM_FUNCTION_KIND);
 }
 
+/* ---------------------------------------------------------------------- */
+/* Constants, aliases and variables (D5, D6, D4)                          */
+/* ---------------------------------------------------------------------- */
+
+/** The kind words of the names these rules list. */
+static const char SYM_CONSTANT_KIND[] = "constant";
+static const char SYM_VARIABLE_KIND[] = "variable";
+
+/** Where the group or block that opens at token @k closes; @k itself when it
+    opens nothing.  Return -1 when it never closes. */
+static long sym_nested_end(const SymScan *sc, size_t k)
+{
+ if (sym_is_op(sc, k, '(') || sym_is_op(sc, k, '['))
+  return sym_group_end(sc, k);
+ if (sym_is_op(sc, k, '{'))
+  return sym_brace_end(sc, k);
+ return (long) k;
+}
+
+/** Is token @k the first of a statement: the first of its row, or the one
+    after a ";", "{" or "}". */
+static int sym_is_statement_start(const SymScan *sc, size_t k)
+{
+ return k == 0 || sc->tok[k - 1].row != sc->tok[k].row ||
+        sym_is_op_in(sc, k - 1, ";{}");
+}
+
+/** The first name of the rule (a word it does not reserve) from token @from
+    up to, not including, @to; -1 when there is none. */
+static long sym_first_word(const SymScan *sc, size_t from, size_t to)
+{
+ size_t k;
+
+ for (k = from; k < to; k++)
+  if (sc->tok[k].kind == TK_WORD)
+   return (long) k;
+ return -1;
+}
+
+/* --- D5: the members of an enum --------------------------------------- */
+
+/** Where the block of the enum header that begins at its word, token @i,
+    opens; -1 when a ";", a "(" or an "=" comes first (a use, not a body). */
+static long sym_enum_block(const SymScan *sc, size_t i)
+{
+ size_t k;
+
+ for (k = i + 1; k < sc->nt; k++)
+ {
+  if (sym_is_op(sc, k, '{'))
+   return (long) k;
+  if (sym_is_op_in(sc, k, ";()="))
+   return -1;
+ }
+ return -1;
+}
+
+/** Does what follows the name at token @k make it a member: "," "=" "}" "("
+    "{" or the end of the text. */
+static int sym_enum_member_follows(const SymScan *sc, size_t k)
+{
+ return k + 1 >= sc->nt || sym_is_op_in(sc, k + 1, ",=}({");
+}
+
+/** Where the item that starts at token @k ends: its "," or @end, past the
+    groups and blocks inside it. */
+static size_t sym_enum_item_end(const SymScan *sc, size_t k, size_t end)
+{
+ long e;
+
+ while (k < end && !sym_is_op(sc, k, ','))
+ {
+  e = sym_nested_end(sc, k);
+  if (e < 0)
+   return end;
+  k = (size_t) e + 1;
+ }
+ return k;
+}
+
+/**
+ * sym_enum_members - List the constants of the enum block that opens at @b.
+ *
+ * What the user gets: `enum color { RED, GREEN };` lists RED and GREEN as
+ * constants, with or without a name for the enum.  The first name of each
+ * item counts when "," "=" "}" "(" or "{" follows it.
+ */
+static void sym_enum_members(SymScan *sc, size_t b)
+{
+ long e = sym_brace_end(sc, b);
+ size_t end = e < 0 ? sc->nt : (size_t) e;
+ size_t k = b + 1;
+
+ while (k < end)
+ {
+  if (sc->tok[k].kind == TK_WORD && sym_enum_member_follows(sc, k))
+   sym_emit_name(sc, k, k, SYM_CONSTANT_KIND);
+  k = sym_enum_item_end(sc, k, end);
+  if (k < end)
+   k++;
+ }
+}
+
+/** D5 for the word at token @i: when it is a word whose block lists constants
+    and it heads a statement, list the members of its block. */
+static void sym_read_members(SymScan *sc, size_t i)
+{
+ long b;
+
+ if (!sc->tok[i].members || sym_follows_notdef(sc, i) ||
+     !sym_starts_statement(sc, i))
+  return;
+ b = sym_enum_block(sc, i);
+ if (b >= 0)
+  sym_enum_members(sc, (size_t) b);
+}
+
+/* --- D6: the alias form ------------------------------------------------ */
+
+/** The ";" that ends the alias statement that begins at token @i, past the
+    groups and blocks inside it; -1 when there is none. */
+static long sym_alias_end(const SymScan *sc, size_t i)
+{
+ size_t k;
+ long e;
+
+ for (k = i; k < sc->nt; k++)
+ {
+  if (sym_is_op(sc, k, ';'))
+   return (long) k;
+  e = sym_nested_end(sc, k);
+  if (e < 0)
+   return -1;
+  k = (size_t) e;
+ }
+ return -1;
+}
+
+/** The name in the first "(" group of the statement @i..@end that starts with
+    "*", "&" or "^" (`typedef int (*cb_t)(int);`); -1 when there is none. */
+static long sym_alias_pointer_name(const SymScan *sc, size_t i, size_t end)
+{
+ size_t k;
+ long e;
+ long w;
+
+ for (k = i + 1; k < end; k++)
+ {
+  e = sym_nested_end(sc, k);
+  if (e < 0)
+   return -1;
+  if (sym_is_op(sc, k, '(') && sym_is_op_in(sc, k + 1, "*&^"))
+  {
+   w = sym_first_word(sc, k + 1, (size_t) e);
+   if (w >= 0)
+    return w;
+  }
+  k = (size_t) e;
+ }
+ return -1;
+}
+
+/** The name right before the first "(" group of the statement @i..@end
+    (`typedef int fn_t(int);`); -1 when there is none. */
+static long sym_alias_function_name(const SymScan *sc, size_t i, size_t end)
+{
+ size_t k;
+ long e;
+
+ for (k = i + 1; k < end; k++)
+ {
+  if (sym_is_op(sc, k, '(') && sc->tok[k - 1].kind == TK_WORD)
+   return (long) k - 1;
+  e = sym_nested_end(sc, k);
+  if (e < 0)
+   return -1;
+  k = (size_t) e;
+ }
+ return -1;
+}
+
+/** List each name of the statement @i..@end that stands right before a ","
+    or the ";" outside any group (`typedef T a_t, *a_p;`), a "[..]" between
+    allowed. */
+static void sym_alias_list_names(SymScan *sc, size_t i, size_t end, const char *kind)
+{
+ long last = -1;
+ size_t k;
+ long e;
+
+ for (k = i + 1; k <= end; k++)
+ {
+  if (sc->tok[k].kind == TK_WORD)
+   last = (long) k;
+  else if (sym_is_op_in(sc, k, ",;"))
+  {
+   if (last >= 0)
+    sym_emit_name(sc, (size_t) last, (size_t) last, kind);
+   last = -1;
+  }
+  else if (!sym_is_op(sc, k, '['))
+  {
+   e = sym_nested_end(sc, k);
+   if (e < 0)
+    return;
+   k = (size_t) e;
+  }
+  else
+  {
+   e = sym_group_end(sc, k);
+   if (e < 0)
+    return;
+   k = (size_t) e;
+  }
+ }
+}
+
+/**
+ * sym_read_alias - D6, for the alias word at token @i.
+ *
+ * What the user gets: `typedef int (*cb_t)(int);`, `typedef int fn_t(int);`,
+ * `typedef struct { int a; } td_anon;` and `typedef T a_t, *a_p;` list the
+ * names they define, and the statement stops at its own ";", so the
+ * declaration after it is read on its own.
+ */
+static void sym_read_alias(SymScan *sc, size_t i)
+{
+ long end;
+ long w;
+
+ if (sc->tok[i].form != FORM_ALIAS || sym_follows_notdef(sc, i) ||
+     !sym_starts_statement(sc, i))
+  return;
+ end = sym_alias_end(sc, i);
+ if (end < 0)
+  return;
+ w = sym_alias_pointer_name(sc, i, (size_t) end);
+ if (w < 0)
+  w = sym_alias_function_name(sc, i, (size_t) end);
+ if (w >= 0)
+  sym_emit_name(sc, (size_t) w, (size_t) w, sc->tok[i].vkind);
+ else
+  sym_alias_list_names(sc, i, (size_t) end, sc->tok[i].vkind);
+}
+
+/* --- D4: variables at depth 0 ------------------------------------------ */
+
+/** What the reader of one declaration holds while it goes over the tokens. */
+typedef struct {
+ long cand;          /* first token of the last name seen, or -1 */
+ size_t cand_last;   /* its last token (a qualified name) */
+ int types;          /* type words and type names so far */
+ int names;          /* names since the statement or the last "," */
+ int intro;          /* the last token was a type introducer */
+ int block_ok;       /* a "{" may come now: after a type word or its tag */
+ int was_intro;      /* intro and block_ok as they were before this token */
+ int was_ok;
+ int done;           /* the ";" was read */
+ int fail;           /* not a declaration */
+} SymDecl;
+
+/** The name seen last was a type, not the declarator: count it as a type. */
+static void sym_decl_release(SymDecl *d)
+{
+ if (d->cand >= 0)
+ {
+  d->types++;
+  d->cand = -1;
+ }
+}
+
+/** List the declarator the reader holds, when a type stands before it. */
+static void sym_decl_emit(SymScan *sc, SymDecl *d)
+{
+ if (d->cand >= 0 && d->types >= 1)
+  sym_emit_name(sc, (size_t) d->cand, d->cand_last, SYM_VARIABLE_KIND);
+ d->cand = -1;
+}
+
+/** A reserved word of a declaration: a type word, never a definition word. */
+static size_t sym_decl_reserved(SymDecl *d, const SymScan *sc, size_t k)
+{
+ int f = sc->tok[k].form;
+
+ if (f == FORM_NOTDEF || f == FORM_ALIAS || f == FORM_SCOPE ||
+     f == FORM_FUNCTION || f == FORM_MACRO)
+ {
+  d->fail = 1;
+  return k + 1;
+ }
+ sym_decl_release(d);
+ d->types++;
+ if (f == FORM_TYPE)
+ {
+  d->intro = 1;
+  d->block_ok = 1;
+ }
+ return k + 1;
+}
+
+/** A name of a declaration: the tag of a type introducer, or a type name or
+    the declarator.  Return the token after the whole name. */
+static size_t sym_decl_name(SymDecl *d, const SymScan *sc, size_t k)
+{
+ size_t last = sym_name_last(sc, k);
+
+ if (d->was_intro)
+ {
+  d->types++;
+  d->block_ok = 1;
+  return last + 1;
+ }
+ sym_decl_release(d);
+ d->cand = (long) k;
+ d->cand_last = last;
+ d->names++;
+ if (d->names > 2)
+  d->fail = 1;
+ return last + 1;
+}
+
+/** Where the initialiser that starts at token @k ends: its "," or ";" outside
+    any group; the end of the text, with the reader failed, when none. */
+static size_t sym_decl_initialiser(SymDecl *d, const SymScan *sc, size_t k)
+{
+ long e;
+
+ while (k < sc->nt)
+ {
+  if (sym_is_op_in(sc, k, ",;"))
+   return k;
+  e = sym_nested_end(sc, k);
+  if (e < 0)
+   break;
+  k = (size_t) e + 1;
+ }
+ d->fail = 1;
+ return sc->nt;
+}
+
+/** A "<..>" right after a name is part of its type. */
+static size_t sym_decl_angle(SymDecl *d, const SymScan *sc, size_t k)
+{
+ long e = sym_angle_end(sc, k);
+
+ if (d->cand < 0 || !sym_touching(sc, d->cand_last, k) || e < 0)
+ {
+  d->fail = 1;
+  return k + 1;
+ }
+ sym_decl_release(d);
+ return (size_t) e + 1;
+}
+
+/** A "{" in a declaration is the body of a type just named, or no declaration. */
+static size_t sym_decl_block(SymDecl *d, const SymScan *sc, size_t k)
+{
+ long e = sym_brace_end(sc, k);
+
+ if (!d->was_ok || e < 0)
+ {
+  d->fail = 1;
+  return k + 1;
+ }
+ d->cand = -1;
+ return (size_t) e + 1;
+}
+
+/** A "[" ends the declarator; its dimensions are passed over. */
+static size_t sym_decl_dimension(SymDecl *d, SymScan *sc, size_t k)
+{
+ long e = sym_group_end(sc, k);
+
+ sym_decl_emit(sc, d);
+ if (e < 0)
+ {
+  d->fail = 1;
+  return k + 1;
+ }
+ return (size_t) e + 1;
+}
+
+/** An operator of a declaration. */
+static size_t sym_decl_op(SymDecl *d, SymScan *sc, size_t k)
+{
+ if (sym_is_op_in(sc, k, "*&"))
+ {
+  sym_decl_release(d);
+  return k + 1;
+ }
+ if (sym_is_op(sc, k, '<'))
+  return sym_decl_angle(d, sc, k);
+ if (sym_is_op(sc, k, '{'))
+  return sym_decl_block(d, sc, k);
+ if (sym_is_op(sc, k, '['))
+  return sym_decl_dimension(d, sc, k);
+ if (sym_is_op(sc, k, '='))
+ {
+  sym_decl_emit(sc, d);
+  return sym_decl_initialiser(d, sc, k + 1);
+ }
+ if (sym_is_op(sc, k, ','))
+ {
+  sym_decl_emit(sc, d);
+  d->names = 0;
+  return k + 1;
+ }
+ if (sym_is_op(sc, k, ';'))
+ {
+  sym_decl_emit(sc, d);
+  d->done = 1;
+  return k + 1;
+ }
+ d->fail = 1;
+ return k + 1;
+}
+
+/** Read token @k of a declaration and return the next to read. */
+static size_t sym_decl_step(SymDecl *d, SymScan *sc, size_t k)
+{
+ d->was_intro = d->intro;
+ d->was_ok = d->block_ok;
+ d->intro = 0;
+ d->block_ok = 0;
+ if (sc->tok[k].kind == TK_RESERVED)
+  return sym_decl_reserved(d, sc, k);
+ if (sc->tok[k].kind == TK_WORD)
+  return sym_decl_name(d, sc, k);
+ if (sc->tok[k].kind == TK_OP)
+  return sym_decl_op(d, sc, k);
+ d->fail = 1;
+ return k + 1;
+}
+
+/**
+ * sym_read_variables - D4, the declaration that starts at token @s.
+ *
+ * What the user gets: the globals of a C file (`int g = 0;`, `static const
+ * char *s = "x";`, `int a, *b[3];`, `struct stat st;`, `struct p { int x; }
+ * p1;`) are listed as variables, and a prototype, a forward declaration, an
+ * `extern` and a function are not.  Type words come first, then the
+ * declarator, a name that ends at ";", ",", "=" or "[".
+ */
+static void sym_read_variables(SymScan *sc, size_t s)
+{
+ SymDecl d;
+ size_t k = s;
+
+ memset(&d, 0, sizeof d);
+ d.cand = -1;
+ while (k < sc->nt && !d.fail && !d.done)
+  k = sym_decl_step(&d, sc, k);
+}
+
+/** Does D4 read a declaration at token @i: the language writes declarations
+    ending in the name (switch A), and the token starts a statement outside
+    every block and bracket group. */
+static int sym_variables_head(const SymScan *sc, const SymWalk *w, size_t i)
+{
+ return (sc->sw & WPE_SYMBOLS_SW_A) && w->depth == 0 && w->paren == 0 &&
+        sym_is_statement_start(sc, i);
+}
+
+/** D5 and D6 on a reserved word at token @i. */
+static void sym_read_typed_forms(SymScan *sc, size_t i)
+{
+ if (sc->tok[i].kind != TK_RESERVED)
+  return;
+ sym_read_members(sc, i);
+ sym_read_alias(sc, i);
+}
+
 /** Does the rule write blocks with braces the scan can follow. */
 static int sym_has_blocks(const SymScan *sc)
 {
@@ -1331,7 +1823,8 @@ static int sym_full_candidate(const SymScan *sc, const SymWalk *w, size_t i)
 
 /**
  * sym_walk_token - Read token @i of the walk and return the next to read.
- * It keeps the bracket depth and the blocks, gives each introducer to D1' and
+ * It keeps the bracket depth and the blocks, gives each introducer to D1',
+ * each enum and alias word to D5 and D6, each statement at depth 0 to D4 and
  * each candidate name to D3'.  A function found jumps to its body's "{",
  * which opens an opaque block.
  */
@@ -1341,6 +1834,7 @@ static size_t sym_walk_token(SymScan *sc, SymWalk *w, size_t i)
 
  if (sym_is_introducer(sc, i))
   sym_read_introducer(sc, i);
+ sym_read_typed_forms(sc, i);
  if (sc->sw & WPE_SYMBOLS_SW_F)
  {
   if (sc->tok[i].kind == TK_WORD)
@@ -1349,6 +1843,8 @@ static size_t sym_walk_token(SymScan *sc, SymWalk *w, size_t i)
  }
  if (!sym_has_blocks(sc))
   return i + 1;
+ if (sym_variables_head(sc, w, i))
+  sym_read_variables(sc, i);
  if (sym_is_op_in(sc, i, "(["))
   w->paren++;
  else if (sym_is_op_in(sc, i, ")]") && w->paren > 0)
@@ -1461,6 +1957,122 @@ static size_t sym_finish(SymScan *sc, WpeSymbol *out, size_t max, int *cut)
  if (cut)
   *cut = over;
  return n;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Merging the scan with a language server's list (R9)                    */
+/* ---------------------------------------------------------------------- */
+
+/** The part of a server's name that identifies it: cut at the first "(" and
+    taken from its last "." or "::" (`Foo::bar(int)` is `bar`). */
+static void sym_server_key(const char *name, const char **key, size_t *len)
+{
+ size_t end = strcspn(name, "(");
+ size_t start = 0;
+ size_t k;
+
+ for (k = 0; k < end; k++)
+ {
+  if (name[k] == '.')
+   start = k + 1;
+  else if (name[k] == ':' && k + 1 < end && name[k + 1] == ':')
+  {
+   start = k + 2;
+   k++;
+  }
+ }
+ *key = name + start;
+ *len = end - start;
+}
+
+/** Does a row of the scan carry the name some row of the server's list has. */
+static int sym_server_has(const WpeSymbol *theirs, size_t m, const WpeSymbol *row)
+{
+ const char *mine = row->name + row->tail;
+ size_t mlen = strlen(mine);
+ const char *key;
+ size_t klen;
+ size_t k;
+
+ for (k = 0; k < m; k++)
+ {
+  sym_server_key(theirs[k].name, &key, &klen);
+  if (klen == mlen && memcmp(key, mine, mlen) == 0)
+   return 1;
+ }
+ return 0;
+}
+
+/** Fill @all with copies of the server's rows, then the scan rows the server
+    did not name (their names move over, the others are freed).  Return how
+    many rows @all holds, or -1 when there is no memory. */
+static long sym_merge_collect(WpeSymbol *all, WpeSymbol *mine, size_t n,
+                              const WpeSymbol *theirs, size_t m)
+{
+ size_t used = 0;
+ size_t k;
+
+ for (k = 0; k < m; k++)
+ {
+  all[used] = theirs[k];
+  all[used].name = strdup(theirs[k].name);
+  if (!all[used].name)
+  {
+   while (used > 0)
+    free(all[--used].name);
+   return -1;
+  }
+  used++;
+ }
+ for (k = 0; k < n; k++)
+ {
+  if (sym_server_has(theirs, m, &mine[k]))
+   free(mine[k].name);
+  else
+   all[used++] = mine[k];
+  mine[k].name = NULL;
+ }
+ return (long) used;
+}
+
+size_t wpe_symbols_merge(WpeSymbol *mine, size_t n, const WpeSymbol *theirs,
+                         size_t m, size_t max, int *cut)
+{
+ WpeSymbol *all = malloc((n + m + 1) * sizeof *all);
+ WpeSymbol **order = malloc((n + m + 1) * sizeof *order);
+ long used = -1;
+ size_t i;
+ size_t kept = 0;
+
+ if (cut)
+  *cut = 0;
+ if (all && order)
+  used = sym_merge_collect(all, mine, n, theirs, m);
+ if (used < 0)
+ {
+  free(all);
+  free(order);
+  return n;
+ }
+ for (i = 0; i < (size_t) used; i++)
+  order[i] = &all[i];
+ qsort(order, (size_t) used, sizeof *order, sym_compare);
+ for (i = 0; i < (size_t) used; i++)
+ {
+  if (sym_is_repeat(mine, kept, order[i]))
+   free(order[i]->name);
+  else if (kept >= max)
+  {
+   free(order[i]->name);
+   if (cut)
+    *cut = 1;
+  }
+  else
+   mine[kept++] = *order[i];
+ }
+ free(order);
+ free(all);
+ return kept;
 }
 
 void wpe_symbols_free(WpeSymbol *syms, size_t n)
