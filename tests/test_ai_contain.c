@@ -64,7 +64,7 @@ int e_eol_write(FILE *fp, BUFFER *b, int ya, int xa, int ye, int xe, int keep_fi
 	return 0;
 }
 
-#define HANG_SECONDS    30
+#define HANG_SECONDS    test_scaled_seconds(30)
 #define OUT_MAX         8192
 #define SYSTEM_SHARE_FOLDER "/usr/share"   /* below a system folder every view shows */
 #define LINE_MAX_TRACE  160

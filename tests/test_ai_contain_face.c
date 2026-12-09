@@ -19,7 +19,7 @@
 
 #define LINE_MAX_WORDS 40
 #define SENTENCE_MAX   512
-#define HANG_SECONDS   30
+#define HANG_SECONDS   test_scaled_seconds(30)
 
 static int failures;
 
