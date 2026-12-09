@@ -354,7 +354,7 @@ tests/wpe_driver.py WU=1
 tests/x11/test_debugger_ends.py WU=1
 tests/x11/test_display_lost.py WU=1
 tests/x11/test_font_query.py WU=1
-# Rule WL, measured on the tree: 78 loops in 58 files.
+# Rule WL, measured on the tree: 70 loops in 50 files.
 tests/live_ai.py WL=1
 tests/test_ai_agent_gaps.py WL=1
 tests/test_ai_agent_run_contracts.py WL=1

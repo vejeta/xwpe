@@ -14,8 +14,6 @@ Run: tests/.venv/bin/python -m pytest -v tests/test_help_info.py
 """
 import os
 import pty
-import select
-import time
 
 import pytest
 import pyte

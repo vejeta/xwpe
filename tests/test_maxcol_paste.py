@@ -12,8 +12,6 @@ Run: tests/.venv/bin/python -m pytest -v tests/test_maxcol_paste.py
 
 import os
 import pty
-import select
-import time
 
 import pyte
 

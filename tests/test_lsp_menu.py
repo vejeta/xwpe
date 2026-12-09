@@ -25,8 +25,6 @@ Run: WPE_BIN=../wpe python -m pytest -v tests/test_lsp_menu.py
 """
 import os
 import pty
-import select
-import time
 
 import pyte
 

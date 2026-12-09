@@ -77,7 +77,7 @@ def test_wpe_exits_when_its_stdin_is_at_end_of_file(tmp_path):
         os.close(keyboard)
     try:
         code = exit_code_within(owned, EXIT_DEADLINE_S)
-        assert code is not None, "wpe still running %ds after its input ended" % EXIT_DEADLINE_S
+        assert code is not None, "wpe still running %.1fs after its input ended" % gui_owner.scaled(EXIT_DEADLINE_S)
         assert code != 0
     finally:
         stop(owned, master)
@@ -121,7 +121,7 @@ def test_an_idle_wpe_with_a_live_keyboard_uses_no_cpu(tmp_path):
         drain_screen(IDLE_WATCH_S)
         assert proc.poll() is None, "wpe left although its keyboard is open"
         used = procinfo.cpu_seconds(proc.pid) - before
-        assert used < IDLE_CPU_BUDGET_S, "idle editor used %.2fs of CPU in %.1fs" % (used, IDLE_WATCH_S)
+        assert used < IDLE_CPU_BUDGET_S, "idle editor used %.2fs of CPU in %.1fs" % (used, gui_owner.scaled(IDLE_WATCH_S))
     finally:
         os.close(write_end)
         stop(owned, master)
