@@ -2607,7 +2607,7 @@ static void ws_row_of_unread_git_edit(ws_change **c, int *n, int *cap, const cha
  ws_add_change(c, n, cap, path, 1, text, WPE_CK_STAYED);
 }
 
-static int ws_filter_named_or_unknown(const char *rel);
+static WsGitReply ws_git_names_filter(const char *rel);
 
 /* The row of a changed file whose diff settings (a textconv or diff driver) print no difference. */
 #define WS_NO_DIFFERENCE_DRIVER "[AI] changed, your diff settings show no difference"
@@ -2671,71 +2671,134 @@ static WsGitReply ws_git_hash_of_file(const char *rel, int through_filters, char
 }
 
 /**
+ * ws_note_git_unread - Keep, once for the review, that git was not read, and why.
+ * @r: REFUSED or UNANSWERED.
+ *
+ * What the user gets: a changed file whose diff git could not give is listed as "[AI] changed", and
+ * the note beside the rows names the cause (the sandbox that holds git could not be started, or git
+ * did not answer), never the user's diff settings or filter.
+ */
+static void ws_note_git_unread(WsGitReply r)
+{
+ wpe_ai_trace("changeset git not read dir=%s: %s", ck_dir, ws_git_reply_words(r));
+ wpe_ckrec_unreached(ck_rec, WPE_CK_NOW, r == WS_GIT_REFUSED ? WPE_CK_WHY_SANDBOX : WPE_CK_WHY_TOOL, ck_dir, NULL);
+}
+
+/** The reply of the filter question when none was asked (the raw bytes already answered). */
+#define WS_FILTER_NOT_ASKED WS_GIT_NO
+
+/**
  * ws_changed_file_is_untouched - Do the bytes on disk hold what the checkpoint held?
- * @rel: the file, relative to the workspace.
- * Return: 1 only when they do; 0 when they differ or could not be compared.
+ * @rel: the file, relative to the workspace; @filter: receives the reply of the question whether a
+ * filter is named for it (NO when it was not asked).
+ * Return: YES when they do; NO when they differ; REFUSED or UNANSWERED when git could not say.
  *
  * The raw bytes are compared first, whatever attribute names the file.  A
  * file whose raw bytes differ is still the same when the conversion git
  * stores a file through (line ends) gives the checkpoint's blob and no
  * filter program is named for it.
  */
-static int ws_changed_file_is_untouched(const char *rel)
+static WsGitReply ws_changed_file_is_untouched(const char *rel, WsGitReply *filter)
 {
  char hash[WS_OBJECT_ID_ROOM], blob[WS_OBJECT_ID_ROOM];
+ WsGitReply reply;
 
- if (ws_git_hash_of_file(rel, 0, hash, blob, sizeof hash) != WS_GIT_YES) return 0;
- if (blob[0] && strcmp(hash, blob) == 0) return 1;
- if (ws_filter_named_or_unknown(rel)) return 0;
- if (ws_git_hash_of_file(rel, 1, hash, blob, sizeof hash) != WS_GIT_YES) return 0;
- return blob[0] && strcmp(hash, blob) == 0;
+ *filter = WS_FILTER_NOT_ASKED;
+ reply = ws_git_hash_of_file(rel, 0, hash, blob, sizeof hash);
+ if (reply != WS_GIT_YES) return reply;
+ if (blob[0] && strcmp(hash, blob) == 0) return WS_GIT_YES;
+ *filter = ws_git_names_filter(rel);
+ if (*filter == WS_GIT_REFUSED || *filter == WS_GIT_UNANSWERED) return *filter;
+ if (*filter == WS_GIT_YES) return WS_GIT_NO;
+ reply = ws_git_hash_of_file(rel, 1, hash, blob, sizeof hash);
+ if (reply != WS_GIT_YES) return reply;
+ return blob[0] && strcmp(hash, blob) == 0 ? WS_GIT_YES : WS_GIT_NO;
 }
 
 /**
  * ws_row_when_filter_hides_change - Give a changed file a row when git's diff shows no change.
  * @c/@n/@cap: the changeset; @path: the file as the review names it; @rel: relative to the workspace.
+ * Return: YES, or the reply of the question git did not answer (the row says "[AI] changed" and the
+ * note says why).
  *
  * What the user gets: the list of changed files comes from the files' own
  * stamps, not from a diff taken through the user's filters or diff drivers
  * (a program the run rewrote could print the old text for any file it
  * covers).  A file whose stamps changed and whose diff is empty is dropped
  * only when its raw bytes are the checkpoint's; otherwise it is a row that
- * says which setting hides the difference.
+ * says which setting hides the difference, and when git could not be asked
+ * it is a row that says only that the file changed.
  */
-static void ws_row_when_filter_hides_change(ws_change **c, int *n, int *cap, const char *path, const char *rel)
+static WsGitReply ws_row_when_filter_hides_change(ws_change **c, int *n, int *cap, const char *path, const char *rel)
 {
- if (ws_changed_file_is_untouched(rel)) return;
- if (ws_filter_named_or_unknown(rel))
+ WsGitReply filter, reply = ws_changed_file_is_untouched(rel, &filter);
+
+ if (reply == WS_GIT_YES) return WS_GIT_YES;
+ if (reply == WS_GIT_REFUSED || reply == WS_GIT_UNANSWERED) {
+  ws_row_of_unread_git_edit(c, n, cap, path, WS_CHANGED_UNREAD);
+  return reply;
+ }
+ if (filter == WS_GIT_YES)
   ws_row_of_unread_git_edit(c, n, cap, path, WS_NO_DIFFERENCE);
  else
   ws_row_of_unread_git_edit(c, n, cap, path, WS_NO_DIFFERENCE_DRIVER);
+ return WS_GIT_YES;
 }
 
 /**
  * ws_git_diff_text - Ask git for the diff of one file.
- * @cmd: the line.
- * Return: the malloc'd diff, or NULL when git did not answer (read by the caller as an empty diff, as the
- * review has always read it).
+ * @cmd: the line; @text: receives the malloc'd diff, NULL unless git answered.
+ * Return: YES when git answered (an empty diff is an answer), else REFUSED or UNANSWERED.
  */
-static char *ws_git_diff_text(const char *cmd)
+static WsGitReply ws_git_diff_text(const char *cmd, char **text)
 {
  int status = 0;
  char *d = ws_git_run(WS_GITQ_DIFF, cmd, &status, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE);
+ WsGitReply reply = ws_git_reply_of_done(status);
 
- if (ws_git_reply_of(status) == WS_GIT_YES) return d;
+ *text = NULL;
+ if (reply == WS_GIT_YES) *text = d;
+ else free(d);
+ return reply;
+}
+
+/**
+ * ws_rows_of_changed_file - The review's rows for one file git says the run changed.
+ * @c/@n/@cap: the changeset; @path: the file as the review names it; @rel: relative to the workspace;
+ * @cmd: the line that asks for its diff.
+ * Return: YES, or the reply of the question git did not answer (the file has the row "[AI] changed").
+ *
+ * What the user gets: one row per hunk of the diff.  A diff that never ran is no empty diff: the file
+ * is "[AI] changed" and its row never blames the user's diff settings or filter.
+ */
+static WsGitReply ws_rows_of_changed_file(ws_change **c, int *n, int *cap, const char *path, const char *rel,
+                                          const char *cmd)
+{
+ char *d;
+ int rows_before = *n;
+ WsGitReply reply = ws_git_diff_text(cmd, &d);
+
+ if (reply != WS_GIT_YES) {
+  ws_row_of_unread_git_edit(c, n, cap, path, WS_CHANGED_UNREAD);
+  return reply;
+ }
+ ws_changes_from_gitdiff(d ? d : "", path, c, n, cap);
  free(d);
- return NULL;
+ if (*n != rows_before) return WS_GIT_YES;
+ return ws_row_when_filter_hides_change(c, n, cap, path, rel);
 }
 
 static void ws_collect_git_edits(ws_change **c, int *n, int *cap)
 {
  char **names, q[WS_QUOTED_PATH_SIZE], cmd[WS_GIT_COMMAND_SIZE(2)];
- int nn, i, rows_before;
+ int nn, i;
  char args[300];
+ WsGitReply list, unread = WS_GIT_YES;
  snprintf(args, sizeof args, "diff-files --relative --name-only -z -- .");
- if (ws_git_list(args, &names, &nn, WS_GITQ_EDIT_LIST) != WS_GIT_YES) {
+ list = ws_git_list(args, &names, &nn, WS_GITQ_EDIT_LIST);
+ if (list != WS_GIT_YES) {
   wpe_ai_trace("changeset git edit list failed dir=%s", ck_dir);
-  wpe_ckrec_unreached(ck_rec, WPE_CK_NOW, WPE_CK_WHY_TOOL, ck_dir, NULL);
+  ws_note_git_unread(list);
   return;
  }
  if (ws_quote_whole(q, sizeof q, ck_dir) != 0) {
@@ -2743,9 +2806,13 @@ static void ws_collect_git_edits(ws_change **c, int *n, int *cap)
   return;
  }
  for (i = 0; i < nn; i++) {
-  char qf[WS_QUOTED_PATH_SIZE], *d;
+  char qf[WS_QUOTED_PATH_SIZE];
   const char *rel = ws_workspace_rel(names[i]);
   if (!rel || wpe_own_path_passes(ck_dir, rel)) continue;
+  if (unread == WS_GIT_REFUSED) {      /* a sandbox that would not start is not asked again for each file */
+   ws_row_of_unread_git_edit(c, n, cap, names[i], WS_CHANGED_UNREAD);
+   continue;
+  }
   /* -U0: no context, so a hunk starts at the first line the run changed.
      With git's default three context lines the hunk starts three lines above
      it, and both the row and the jump it registers then point at a line the
@@ -2757,12 +2824,10 @@ static void ws_collect_git_edits(ws_change **c, int *n, int *cap)
    ws_row_of_unread_git_edit(c, n, cap, names[i], WS_CHANGED_UNREAD);
    continue;
   }
-  d = ws_git_diff_text(cmd);
-  rows_before = *n;
-  ws_changes_from_gitdiff(d ? d : "", names[i], c, n, cap);
-  free(d);
-  if (*n == rows_before) ws_row_when_filter_hides_change(c, n, cap, names[i], rel);
+  list = ws_rows_of_changed_file(c, n, cap, names[i], rel, cmd);
+  if (list != WS_GIT_YES && unread != WS_GIT_REFUSED) unread = list;
  }
+ if (unread != WS_GIT_YES) ws_note_git_unread(unread);
  wpe_ai_free_list(names, nn);
 }
 
@@ -2906,6 +2971,7 @@ static void ws_collect_snapshot(ws_change **c, int *n, int *cap)
 }
 
 static void ws_hash_review_guard(void);
+static void ws_say_commit_refused_attrs(FENSTER *f);
 static void ws_hash_rows_add(ws_change **c, int *n, int *cap);
 
 /**
@@ -8677,8 +8743,7 @@ static int ws_commit_stage_make(FENSTER *f, ws_change *c, int n, WsStage *stage,
   return -1;
  }
  if (wpe_contain_git_attrs_ignored()) {
-  ws_say_notice(f, "[AI] not committed: this run changed how git stores files (attributes or filters). "
-                   "Look at the change, then commit with git yourself.");
+  ws_say_commit_refused_attrs(f);
   return -1;
  }
  why = ws_stage_make(stage, where, c, n, bad, sizeof bad);
@@ -9176,6 +9241,8 @@ typedef struct { char *path; WpeRunHashJudgement how; } WsHashRow;
 static WpeRunHashes ck_hash_then;        /* the record of the checkpoint */
 static int          ck_hash_then_ok;     /* it is there, and its walks were whole */
 static int          ck_hash_taken;       /* a record was taken for this checkpoint */
+static WsGitReply   ck_hash_unread = WS_GIT_YES;  /* the reply of the list of ignored files when git gave none */
+static int          ck_hash_steer_seen;  /* the review saw a file that steers git change (not only a list unread) */
 static WsHashRow   *ck_hash_rows;        /* what the review found changed among ignored files */
 static int          ck_hash_rows_n, ck_hash_rows_cap;
 static WpeGitFacts  ck_facts_now;        /* the review's facts, taken once for the guard and the marks */
@@ -9408,15 +9475,20 @@ static void ws_hash_note_ignored_entry(WsHashCtx *x, const char *name)
  * What the user gets: husky keeps its helper in .husky/_ and tells git to
  * ignore it, so git's own list of the run's changes never shows it; the
  * record does, and the review lists such a file when the run changed it.
+ * @whole: cleared when git did not give the list: the record is then not whole, as for any walk that
+ * stopped short, and the cause is kept for the words of `c` (ws_say_attrs_ignored).
  */
-static void ws_hash_note_ignored(WsHashCtx *x)
+static void ws_hash_note_ignored(WsHashCtx *x, int *whole)
 {
  char **names;
  int n, i;
+ WsGitReply reply = ws_git_list("ls-files --others --ignored --exclude-standard --directory -z -- .", &names, &n,
+                                WS_GITQ_TOOL_IGNORED);
 
- if (ws_git_list("ls-files --others --ignored --exclude-standard --directory -z -- .", &names, &n,
-                 WS_GITQ_TOOL_IGNORED) != WS_GIT_YES) {
-  wpe_ai_trace("runhash ignored files not listed");
+ if (reply != WS_GIT_YES) {
+  wpe_ai_trace("runhash ignored files not listed: %s", ws_git_reply_words(reply));
+  ck_hash_unread = reply;
+  *whole = 0;
   return;
  }
  wpe_ai_trace("runhash ignored entries=%d", n);
@@ -9443,6 +9515,8 @@ static void ws_hash_forget(void)
  wpe_runhash_free(&ck_hash_then);
  ck_hash_then_ok = 0;
  ck_hash_taken = 0;
+ ck_hash_unread = WS_GIT_YES;
+ ck_hash_steer_seen = 0;
  for (i = 0; i < ck_hash_rows_n; i++) free(ck_hash_rows[i].path);
  free(ck_hash_rows);
  ck_hash_rows = NULL;
@@ -9465,11 +9539,12 @@ static void ws_hash_record_then(void)
  int whole = 1;
 
  wpe_runhash_init(&ck_hash_then);
+ ck_hash_unread = WS_GIT_YES;
  ws_facts_collect(&facts);
  x.h = &ck_hash_then;
  x.facts = &facts;
  ws_hash_note_steering(&x, &whole);
- if (ck_mode == WS_CK_GIT) ws_hash_note_ignored(&x);
+ if (ck_mode == WS_CK_GIT) ws_hash_note_ignored(&x, &whole);
  wpe_gitfacts_free(&facts);
  ck_hash_taken = 1;
  ck_hash_then_ok = whole;
@@ -9546,13 +9621,52 @@ static void ws_hash_review_guard(void)
  x.h = &now;
  x.facts = &ck_facts_now;
  ws_hash_note_steering(&x, &whole);
- if (ck_mode == WS_CK_GIT) ws_hash_note_ignored(&x);
+ if (ck_mode == WS_CK_GIT) ws_hash_note_ignored(&x, &whole);
  ws_hash_judge_now(&now, &steered);
  wpe_runhash_free(&now);
+ ck_hash_steer_seen = steered;
  if (!whole || !ck_hash_then_ok) steered = 1;
  wpe_contain_git_attrs_ignore(steered);
  wpe_ai_trace("runhash now steered=%d rows=%d whole=%d", steered, ck_hash_rows_n, whole);
  wpe_ai_trace("runhash now paths=%d marked=%d", (int)ck_hash_then.n, ws_hash_count_class(&ck_hash_then, WPE_RUNHASH_MARKED));
+}
+
+/** The room for the sentence of `c` when the editor's git ignores the attributes. */
+#define WS_ATTRS_WORDS_MAX 400
+
+/**
+ * ws_attrs_ignored_only_unread - Is the editor's git ignoring the attributes only because a list was not read?
+ *
+ * What the user gets: the review and `c` tell a run that changed a file steering git from a git that could
+ * not list the ignored files (the sandbox that holds git could not be started, or git did not answer).
+ * Return: 1 when no file that steers git was seen to change and the list was unread.
+ */
+static int ws_attrs_ignored_only_unread(void)
+{
+ return !ck_hash_steer_seen && ck_hash_unread != WS_GIT_YES;
+}
+
+/**
+ * ws_say_commit_refused_attrs - Say why `c` makes no commit while the editor's git ignores the attributes.
+ * @f: any window of the editor.
+ *
+ * What the user gets: the true cause.  When the run changed a file that steers git, `c` says so.  When
+ * git could not list the ignored files, so the record could not be taken whole, `c` says that and never
+ * blames the run.
+ */
+static void ws_say_commit_refused_attrs(FENSTER *f)
+{
+ char line[WS_ATTRS_WORDS_MAX];
+
+ if (ws_attrs_ignored_only_unread() &&
+     WPE_FMT_WHOLE(line, "[AI] not committed: %s, so the files git ignores could not be listed after the run. "
+                         "Look at the change, then commit with git yourself.",
+                   ws_git_reply_words(ck_hash_unread)) == WPE_FMT_OK) {
+  ws_say_notice(f, line);
+  return;
+ }
+ ws_say_notice(f, "[AI] not committed: this run changed how git stores files (attributes or filters). "
+                  "Look at the change, then commit with git yourself.");
 }
 
 /** ws_hash_row_text - The words of a row for an ignored file the run changed. */
@@ -9606,16 +9720,25 @@ static void ws_hash_rows_add(ws_change **c, int *n, int *cap)
  *
  * What the user gets: when a run changed what steers the editor's own git, the
  * review shows files as git stores them, not as the user's filters would show
- * them, and one line says why.
+ * them, and one line says why: the run's change, or a git that could not list the
+ * ignored files (never the run's doing).
  */
 static void ws_say_attrs_ignored(FENSTER *f)
 {
- static char line[] =
+ static char run_line[] =
   "[AI] this run changed a git attributes or filter setting: the review shows your files without your filters";
+ char unread_line[WS_ATTRS_WORDS_MAX];
 
  if (!wpe_contain_git_attrs_ignored()) return;
- e_d_p_message(line, f, 0);
- wpe_ai_pane_error(f, line);
+ if (ws_attrs_ignored_only_unread() &&
+     WPE_FMT_WHOLE(unread_line, "[AI] %s, so the files git ignores could not be listed: the review shows "
+                                "your files without your filters", ws_git_reply_words(ck_hash_unread)) == WPE_FMT_OK) {
+  e_d_p_message(unread_line, f, 0);
+  wpe_ai_pane_error(f, unread_line);
+ } else {
+  e_d_p_message(run_line, f, 0);
+  wpe_ai_pane_error(f, run_line);
+ }
  wpe_ai_trace("changeset attributes ignored");
 }
 

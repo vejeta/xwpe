@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The review no longer blames your diff settings or your filter when git could
+  not be asked.  A changed file whose diff git did not give is listed as
+  "[AI] changed", and the note beside the rows says why: the sandbox that holds
+  git could not be started on this system, or git did not answer.  The same
+  holds for the files git ignores: when git could not list them, the review and
+  `c` say that, and no longer say that the run changed how git stores files.
 * The language server is now read while an answer's tooltip, list or menu is
   open.  A second request that is out is answered and shown after the box
   closes instead of running into "Gave up waiting", and a server's own request
