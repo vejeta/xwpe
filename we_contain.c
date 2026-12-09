@@ -3451,10 +3451,10 @@ static int contain_overlay_make(WpeContainView *v, const char *dir, int fit_page
   contain_overlay_trace_long(real);
   return 0;
  }
- if (!fits)
-  v->overlay_deep = 1;    /* the hooks' form starts anyway: a newer bubblewrap mounts it, an older one says why it could not */
  if (!contain_overlay_layers(base, upper, work))
   return 0;
+ if (!fits)
+  v->overlay_deep = 1;    /* the hooks' form starts anyway: a newer bubblewrap mounts it, an older one says why it could not; set only for a layer that exists */
  if (wpe_contain_list_add(&v->overlays, real) || wpe_contain_list_add(&v->overlay_uppers, upper) ||
      wpe_contain_list_add(&v->overlay_works, work))
   return -1;

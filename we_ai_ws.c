@@ -1682,17 +1682,17 @@ static int ws_git_head_unborn(const char *q)
  */
 static void ws_say_checkpoint_fell_back(FENSTER *f, const char *q, int stash)
 {
+ if (stash == WS_STASH_SANDBOX_REFUSED) {    /* first: a refused sandbox must not be started again to look for a commit */
+  wpe_ai_trace("checkpoint through git not run: the sandbox refused the start, snapshot copies of the open files only");
+  wpe_ai_pane_error(f, "checkpoint: the sandbox that holds git could not be started on this system, so only the "
+                    "files open in the editor are kept. The review cannot see changes to other files.");
+  return;
+ }
  if (ws_git_head_unborn(q)) {
   wpe_ai_trace("checkpoint: nothing committed yet, snapshot copies of the open files only");
   wpe_ai_pane_error(f, "checkpoint: this repository has no commit yet, so the checkpoint keeps copies of the files open "
                     "in the editor and the review cannot see changes to other files. The review's c (commit) comes "
                     "after the first commit.");
-  return;
- }
- if (stash == WS_STASH_SANDBOX_REFUSED) {
-  wpe_ai_trace("checkpoint through git not run: the sandbox refused the start, snapshot copies of the open files only");
-  wpe_ai_pane_error(f, "checkpoint: the sandbox that holds git could not be started on this system, so only the "
-                    "files open in the editor are kept. The review cannot see changes to other files.");
   return;
  }
  wpe_ai_trace("checkpoint through git failed: snapshot copies of the open files only");

@@ -93,6 +93,9 @@ SANDBOX_REFUSED_PANE = "the sandbox that holds git could not be started on this 
 PATH_TOO_DEEP_PANE = ("path is too deep for the sandbox's private copy of git on this system (mount",
                       "options over 4096 bytes); move the workspace to a shorter path")
 PATH_TOO_DEEP_TRACE = "contain start unstarted: overlay options past the mount page"
+UNSTARTED_TRACE = "contain start unstarted"
+CHECKPOINT_WAIT_HOLD = "keys hold checkpoint-wait"
+CHECKPOINT_WAIT_RELEASE = "keys release checkpoint-wait"
 
 
 def _squeezed(text):
@@ -114,9 +117,17 @@ def test_a_checkpoint_the_sandbox_will_not_start_says_so_in_the_pane_and_the_tra
         s._drain(1.0)
         seen["screen"] = _squeezed("\n".join(r.rstrip() for r in s.display(drain=0)))
 
-    _, trace = _session(tmp_path, ws, RUN_EDIT, look, more=WRAPPER_BROKEN)
+    more = dict(WRAPPER_BROKEN)
+    more["XWPE_UI_TRACE"] = str(tmp_path / "ui-trace.txt")
+    _, trace = _session(tmp_path, ws, RUN_EDIT, look, more=more)
     assert SANDBOX_REFUSED_TRACE in trace, "no refusal in the trace:\n" + trace[-800:]
     assert SANDBOX_REFUSED_PANE in seen["screen"], seen["screen"][-800:]
+    # The pane's sentence is chosen before anything else is asked of the refused sandbox:
+    # the checkpoint's one refused start is the only one in the editor trace.
+    ui = _trace_text(tmp_path / "ui-trace.txt")
+    waited = ui.split(CHECKPOINT_WAIT_HOLD, 1)[-1].split(CHECKPOINT_WAIT_RELEASE, 1)[0]
+    assert CHECKPOINT_WAIT_HOLD in ui, "the checkpoint did not wait:\n" + ui[-1200:]
+    assert waited.count(UNSTARTED_TRACE) == 1, "the refused sandbox was started again:\n" + waited[-1200:]
 
 
 # @scenario SC-ai-agent-99
