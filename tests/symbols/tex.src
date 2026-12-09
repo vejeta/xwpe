@@ -1,0 +1,6 @@
+\documentclass{article}
+\newcommand{\foo}{bar}
+\begin{document}
+\section{Intro}
+text
+\end{document}

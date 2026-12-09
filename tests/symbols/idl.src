@@ -1,0 +1,6 @@
+; function fake in a comment
+FUNCTION Foo, a
+  RETURN, a
+END
+PRO Bar, x
+END

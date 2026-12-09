@@ -32236,7 +32236,6 @@ static FENSTER *e_lsp_window_of(const char *path)
 #define E_LSP_ASK_SELECTION  9
 #define E_LSP_ASK_HIGHLIGHT  10
 #define E_LSP_ASK_LENSES     11
-#define E_LSP_ASK_OUTLINE    12
 #define E_LSP_ASK_SYMBOLS    13
 #define E_LSP_ASK_ACTIONS    14
 #define E_LSP_ASK_ACTION_RUN 15
@@ -33031,7 +33030,6 @@ static void e_lsp_hierarchy_show(FENSTER *f, const e_lsp_ask_t *a);
 static void e_lsp_selection_show(FENSTER *f, const e_lsp_ask_t *a);
 static void e_lsp_highlight_show(FENSTER *f, const e_lsp_ask_t *a);
 static void e_lsp_lenses_show(FENSTER *f, const e_lsp_ask_t *a);
-static void e_lsp_outline_show(FENSTER *f, const e_lsp_ask_t *a);
 static void e_lsp_symbols_show(FENSTER *f, const e_lsp_ask_t *a);
 static void e_lsp_actions_show(FENSTER *f, const e_lsp_ask_t *a);
 static void e_lsp_edit_show(FENSTER *f, const e_lsp_ask_t *a);
@@ -33071,8 +33069,6 @@ static void e_lsp_ask_show_kind(FENSTER *w, e_lsp_ask_t *a)
   e_lsp_highlight_show(w, a);
  else if (a->kind == E_LSP_ASK_LENSES)
   e_lsp_lenses_show(w, a);
- else if (a->kind == E_LSP_ASK_OUTLINE)
-  e_lsp_outline_show(w, a);
  else if (a->kind == E_LSP_ASK_SYMBOLS)
   e_lsp_symbols_show(w, a);
  else if (a->kind == E_LSP_ASK_ACTIONS)
@@ -34813,45 +34809,17 @@ static void e_lsp_lenses_show(FENSTER *f, const e_lsp_ask_t *a)
  e_d_goto_source((char *)a->path, a->rows[sel].line + 1, f);
 }
 
-/* AltQ O -- the file outline: a picker of its symbols, when the server
-   answers; the chosen one is jumped to. */
+/**
+ * e_lsp_ui_outline - Alt-Q O and Ctrl-Shift-O: the file's symbols.
+ * @f: the window it was asked from.
+ *
+ * What the user gets: the command palette opens on '@' at once with the
+ * file's definitions, in any file the editor highlights.  No language server
+ * is needed and none is started (Alt-Q E starts one).
+ */
 static int e_lsp_ui_outline(FENSTER *f)
 {
- e_lsp_ask_t *a;
-
- if (e_lsp_ensure(f) < 0)
-  return(-1);
- e_lsp_sync(f);
- a = e_lsp_ask_begin(f, E_LSP_ASK_OUTLINE);
- if (!a)
-  return(-1);
- return(e_lsp_ask_sent(f, a, e_lsp_document_symbols_async(g_lsp, g_lsp_file,
-                                                          E_LSP_ROWS_MAX,
-                                                          e_lsp_syms_told,
-                                                          a)));
-}
-
-/**
- * e_lsp_outline_show - The file's symbols came: picked from a popup and
- * jumped to.
- * @f: the window it was asked from; @a: the answer.
- */
-static void e_lsp_outline_show(FENSTER *f, const e_lsp_ask_t *a)
-{
- const char *labels[E_LSP_ROWS_MAX];
- int i, sel;
-
- if (a->n <= 0)
- {
-  e_error("No symbols.", 0, f->fb);
-  return;
- }
- for (i = 0; i < a->n; i++)
-  labels[i] = a->rows[i].name ? a->rows[i].name : "?";
- sel = e_lsp_pick(f, "File symbols - Enter to go", labels, a->n);
- if (sel < 0)
-  return;
- e_d_goto_source((char *)a->path, a->rows[sel].line + 1, f);
+ return(e_palette_symbols(f));
 }
 
 /* A workspace/symbol "result" Metals returns that is not a real code symbol but

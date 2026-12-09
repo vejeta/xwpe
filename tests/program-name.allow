@@ -16,7 +16,7 @@ we_prog.c|e_prj_is_program_object|1|keep|"main.o" is named by a literal; which o
 we_prog.c|e_prj_inserted_after_compile|1|keep|"main.o" is named by a literal, as above
 
 # --- not the name of an output ---
-we_progn.c|e_add_synt_tl|1|keep|a syntax table is chosen by the file's extension; a read, nothing is named
+we_progn.c|e_syntax_rule_for_file|1|keep|a syntax table is chosen by the file's extension; a read, nothing is named
 we_ai_ui.c|ai_build_command|1|keep|the compiler for a "Build and fix" read (-fsyntax-only); names no output
 we_ai_ws.c|ws_source_like|1|keep|is this file source-like: an extension for a read
 we_debug.c|e_d_jdb_class_file|1|keep|a dotted Java class name: the simple name after its last dot

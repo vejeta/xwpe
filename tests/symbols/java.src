@@ -1,0 +1,13 @@
+package a.b;
+public class Foo extends Bar implements Baz {
+    private int x;
+    public Foo(int x) { this.x = x; }
+    public int get() throws IOException {
+        return x;
+    }
+    @Override
+    public String toString() { return "x"; }
+    interface Inner { void m(); }
+    static <T> List<T> of(T a) { return null; }
+    enum Mode { FAST, SLOW }
+}

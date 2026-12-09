@@ -903,6 +903,34 @@ static int e_window_row_size(const ECNT *cn, WpePane pane)
 }
 
 /**
+ * e_edit_read_headless - Read a file as a window would, with no window.
+ * @like: a buffer of the desk (its editor and colours); @fp: the file.
+ *
+ * What the user gets: a search through headers (Show Definition) reads each
+ * one the way the editor reads a file it opens, so a line the editor breaks
+ * is the same rows here and the row a definition is on is the row the cursor
+ * goes to, yet no window is opened for a header the user did not ask to see.
+ * Return: the buffer, to free with e_buffer_shell_free, or NULL when the
+ * file could not be read for want of memory.
+ */
+BUFFER *e_edit_read_headless(BUFFER *like, FILE *fp)
+{
+ BUFFER *b = e_buffer_shell_new(like, e_window_row_size(like->cn, WPE_PANE_FILE));
+ WpeEolInfo info;
+ POINT end;
+
+ if (b == NULL)
+  return(NULL);
+ b->history = E_BUFFER_NO_HISTORY;
+ if (e_read_file_into(fp, b, 0, 0, 0, &info, &end) != E_BUFFER_OK)
+ {
+  e_buffer_shell_free(b);
+  return(NULL);
+ }
+ return(b);
+}
+
+/**
  * e_edit_open - The second half of opening an edit window: the window is
  * built, once e_window_open found there was none.
  * @cn: the editor; @ask: what the window is asked for; @path, @file: its

@@ -625,6 +625,7 @@ void e_find_resume_check(BUFFER *b);
 
 /*   we_edit.c   */
 int e_edit(ECNT *cn, char *filename);
+BUFFER *e_edit_read_headless(BUFFER *like, FILE *fp);
 int e_edit_outcome(ECNT *cn, char *filename, WpeReadOutcome *why);
 int e_edit_new_unnamed(ECNT *cn);
 int e_open_messages_file(ECNT *cn, char *name);
@@ -1193,6 +1194,7 @@ int e_list_all_win(FENSTER *f);
 /* The palette, quick open and the key-codes view (we_cmdpal.c). */
 int e_palette_commands(FENSTER *f);
 int e_quick_open(FENSTER *f);
+int e_palette_symbols(FENSTER *f);
 int e_key_codes(FENSTER *f);
 /* Hand every reader the key as the display decoded it (the key-codes view). */
 void e_key_fold_hold(int on);

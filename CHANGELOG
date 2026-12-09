@@ -67,6 +67,34 @@ Bugs fixed in 1.6.x:
   0.12 it is not made and the pane says the workspace path is too deep for
   the sandbox's private copy of git and to move the workspace to a shorter
   path.
+* Show Definition (Ctrl-O S) and Show Next Definition (Ctrl-O N) now read
+  definitions from the same scan as the palette's symbol list, so they work in
+  every language the editor highlights (a Python def or class, a C++ method
+  as K::get or get, an enum and its members, a K&R function, a static or
+  const function or global, a function-pointer typedef) and no longer in C
+  alone.  Fixed on the way: a function-pointer typedef hid the struct and the
+  function after it, a name that was only the start of another one
+  (foo for `typedef struct foo foo_t;`) was found at that other one, and the
+  parameter of a K&R function was found as a global.  A `class` in a file
+  read as C is no longer a definition, as in that language.  A header with
+  no extension is read with the rule of the file that includes it, and a file
+  with no rule at all is read as C.  The cursor now lands on the right row
+  when the file has lines wider than the window, in the open file and in an
+  #included one: the files are read the way a window reads them, and a header
+  the search passes through is never opened as a window (so no language
+  server is started for it and a chain of more than 35 includes is read to
+  its end); only the file the definition is in is opened.  A C++ function with
+  `noexcept(true)` or `requires(...)` on a row of its own is still listed,
+  and `noexcept` and `requires` are now coloured as keywords in C++.
+  A file with more than 200000
+  definitions says that its list stopped instead of "not found".  Of the
+  branches of an `#if`/`#elif`/`#else` group only the first is read, so a
+  block opened in both no longer hides the definitions after the group.  A
+  Java annotation or a C `__attribute__` on the row above a definition no
+  longer hides it (a Java `enum` and its constants are listed too), a name
+  with a star after a comma (`char *a, *b;`) is read, and Enter on `Box::put`
+  puts the cursor on the B of `Box`.  The limits of the list are in the
+  chapter on bugs and limits.
 * `xwpe-contain` now has a command line for the evaluation lanes:
   `xwpe-contain --workspace DIR [--shape tool|cli] [--rw PATH] [--ro PATH]
   [--mask PATH] [--net off|open] [--env NAME=VALUE] [--report] -- PROGRAM`
@@ -1203,6 +1231,19 @@ Bugs fixed in 1.6.x:
 Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
+
+* The command palette lists the symbols of the file in front.  Ctrl-P and "@"
+  show its functions, classes, structs, macros and other definitions in file
+  order, each with its kind and line on the right; letters after the "@"
+  narrow the list and Enter puts the cursor on the name, Esc leaves it where
+  it was.  The editor reads the text in the window, saved or not, with the
+  rules it highlights the file by, so it works in every language it knows and
+  needs no language server.  A kind of file that defines nothing says so, and
+  a list over 2000 names says "list cut" in the title.  Alt-Q O and, in the
+  Modern keys, Ctrl-Shift-O open the same list at once and no longer start a
+  language server (Alt-Q E does).  The legend along the box's bottom edge now
+  names "@ symbols" and, on a narrow screen, drops modes from the right
+  instead of running over the frame.
 
 * A long wait for a model now says what it is waiting for.  While the first
   byte of an answer is awaited the waiting line adds "model reading the prompt

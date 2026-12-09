@@ -118,7 +118,9 @@ we_SOURCES = \
   we_wind.c \
   we_prog.c \
   we_progn.c \
-  we_shtok.c \
+  we_synstep.c \
+  we_symbols.c \
+  we_symwin.c \
   we_brkmatch.c \
   we_debug.c \
   we_debpath.c \
@@ -353,6 +355,9 @@ noinst_HEADERS = \
   we_rowfind.h \
   we_rowfind_fold.h \
   we_rowread.h \
+  we_synstep.h \
+  we_symbols.h \
+  we_symwin.h \
   we_utf8.h \
   we_trace.h \
   we_vterm.h \
@@ -471,7 +476,7 @@ metainfodir = $(datadir)/metainfo
 metainfo_DATA = io.codeberg.mendezr.xwpe.metainfo.xml
 
 # --- Unit tests ---
-check_PROGRAMS = test_brkmatch test_shtok test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
+check_PROGRAMS = test_symbols test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open test_synstep
 
 # The owner of a formatted text written into storage (we_fmt.c): a number is
 # shown in full or refused, a command or a path is never written cut, a
@@ -526,13 +531,6 @@ endif
 # a mark that does not fit is refused.
 test_helpbuf_SOURCES = tests/test_helpbuf.c we_helpbuf.c
 test_helpbuf_CFLAGS = $(TEST_CFLAGS)
-
-# The token walkers of the definition finder (we_shtok.c): golden text of
-# where each of the five stops over blanks, continuations, comments, quoted
-# text, nesting and an #else side, so merging them cannot move a definition.
-# The unit brings its own line reader; the editor's reads a window as well.
-test_shtok_SOURCES = tests/test_shtok.c we_shtok.c
-test_shtok_CFLAGS = $(TEST_CFLAGS)
 
 # The bracket matcher (we_brkmatch.c): golden text of where Matching BracKet
 # lands over each pair, quoted text, comments, a // tail and an #else side, so
@@ -1068,6 +1066,21 @@ test_syntax_def_SOURCES = tests/test_syntax_def.c
 test_syntax_def_CFLAGS = $(TEST_CFLAGS)
 test_syntax_def_LDFLAGS =
 
+# The classification of one character of a source row (we_synstep.c): the
+# class each character gets over the tricky cases (a mark at the end of a
+# row, a preprocessor character in the middle, a string with escapes, a
+# comment carried across rows), so the highlighter and a list of symbols
+# cannot read a row differently.
+test_synstep_SOURCES = tests/test_synstep.c we_synstep.c
+test_synstep_CFLAGS = $(TEST_CFLAGS)
+
+# The symbols of a text (we_symbols.c): the names the scan lists for every
+# language of the shipped syntax_def, read through the editor's own loader
+# (tests/symbols/languages.tsv has one line per group, and fails both ways),
+# and the rules of the scan one by one over small texts.
+test_symbols_SOURCES = tests/test_symbols.c we_symbols.c we_synstep.c WeSyntax.c WeExpArr.c WeString.c we_places.c we_path.c we_fmt.c we_read.c we_seen.c we_grid.c
+test_symbols_CFLAGS = $(TEST_CFLAGS)
+
 # LSP buffer-serialization unit test: the pure e_lsp_join_lines invariant (one
 # '\n' per editor line, WPE_WR not doubled).  Links we_lsp.c only; no server,
 # always runs (no skip).
@@ -1184,10 +1197,10 @@ test_lsp_rust_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 # tests/check-window-kind.sh follows it: a window's payload is asked through
 # we_winkind.c, the compiler still refuses a payload of the wrong kind, and
 # every write to the window stack is counted by the owner.
-TESTS = tests/check-build-config.sh tests/check-window-kind.sh test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv \
+TESTS = tests/check-build-config.sh tests/check-window-kind.sh tests/check-symbols-languages.sh test_symbols test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv \
   test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests \
   test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease \
-  test_brkmatch test_shtok test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
+  test_brkmatch test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open test_synstep
 
 # One owner of input and of waiting: tests/check-one-owner.sh reads the
 # undefined symbols of the editor's own objects (the list below) with $(NM)
@@ -2209,7 +2222,12 @@ EXTRA_DIST = \
   tests/test_rowfind_fold.c \
   tests/test_rowfind_fold_table.py \
   tools/gen-rowfind-fold.py \
-  tests/test_shtok.c \
+  tests/test_synstep.c \
+  tests/test_symbols.c \
+  tests/check-symbols-languages.sh \
+  tests/symbols \
+  tests/test_syntax_colour_golden.py \
+  tests/syntax_colour \
   tests/test_brkmatch.c \
   tests/test_errpat.c \
   tests/test_optval.c \
@@ -2333,6 +2351,7 @@ EXTRA_DIST = \
   tests/test_menus.c \
   tests/test_commands.c \
   tests/test_palette.py \
+  tests/test_palette_symbols.py \
   tests/test_menu_golden.py \
   tests/test_menu_refusals.py \
   tests/test_menu_record.py \
@@ -2949,6 +2968,7 @@ EXTRA_DIST = \
   tests/test_screen_owner_modal.py \
   tests/test_selection_mode.py \
   tests/test_short_commands.py \
+  tests/test_show_definition.py \
   tests/test_signal_save.py \
   tests/test_startcmd.py \
   tests/test_startplan_debug.py \
@@ -3028,6 +3048,7 @@ EXTRA_DIST = \
   tests/wayland/test_menu_debug.py \
   tests/wayland/test_modern_keys.py \
   tests/wayland/test_palette.py \
+  tests/wayland/test_palette_symbols.py \
   tests/wayland/test_mouse_scroll.py \
   tests/wayland/test_option_reader.py \
   tests/wayland/test_path_cuts.py \
@@ -3046,6 +3067,7 @@ EXTRA_DIST = \
   tests/wayland/test_selection_keys.py \
   tests/wayland/test_selection_mode.py \
   tests/wayland/test_short_command_cancel.py \
+  tests/wayland/test_show_definition.py \
   tests/wayland/test_signal_save.py \
   tests/wayland/test_signal_threads.py \
   tests/wayland/test_stack_bottom_row.py \
@@ -3126,6 +3148,7 @@ EXTRA_DIST = \
   tests/x11/test_menu_nav.py \
   tests/x11/test_modern_keys.py \
   tests/x11/test_palette.py \
+  tests/x11/test_palette_symbols.py \
   tests/x11/test_mouse_menu.py \
   tests/x11/test_mouse_scroll.py \
   tests/x11/test_option_reader.py \
@@ -3148,6 +3171,7 @@ EXTRA_DIST = \
   tests/x11/test_session_owner.py \
   tests/x11/test_shim_hooks_inert.py \
   tests/x11/test_short_command_cancel.py \
+  tests/x11/test_show_definition.py \
   tests/x11/test_short_command_repaint.py \
   tests/x11/test_signal_save.py \
   tests/x11/test_signal_threads.py \

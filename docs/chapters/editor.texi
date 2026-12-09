@@ -488,7 +488,8 @@ v1.4, as 1--9.)
 @cindex quick open
 @cindex key codes
 
-One box finds a file, a command, a line or a window by what you type.  With
+One box finds a file, a command, a symbol of the file, a line or a window by
+what you type.  With
 the Modern keys @kbd{Ctrl-P} (or @kbd{Ctrl-E}) opens it; with either keys,
 @samp{File @result{} Quick Open} opens it, and @samp{Help @result{} Command
 Palette} opens it on the commands.  Type to narrow the list, @key{Up} and
@@ -504,6 +505,14 @@ A line or column of 0, or one too large for a line, is refused with a message
 and nothing is opened.
 @item @samp{>} @tab Every command of the menus, as @samp{Menu: Item} with the
 key the keys in use give it.  The list is what the menus show for this editor.
+@item @samp{@@} @tab The functions, types and macros of the file in front, in
+file order, each with its kind and line on the right.  What follows the
+@samp{@@} narrows the list; @key{Enter} puts the cursor on the name and
+@key{Esc} leaves it where it was.  The editor reads the text in the window
+(saved or not) with the rules it highlights the file by, so no language server
+is needed.  @kbd{Alt-Q O} and, in the Modern keys, @kbd{Ctrl-Shift-O} open the
+box here.  A kind of file that defines nothing (a text file, markup) says
+so; a list over 2000 names says @samp{list cut} in the title.
 @item @samp{:} @tab A line number: @key{Enter} goes there.  @samp{:m3} goes to
 marker 3 (set with @kbd{Ctrl-K 3}), which the Modern keys, with no
 @kbd{Ctrl-O} prefix, have no other key for.

@@ -1,0 +1,18 @@
+/* def: fake_c */
+#define MAXN 10
+typedef struct foo foo_t;
+typedef int (*cb_t)(int);
+struct stat st;
+struct point { int x; };
+enum color { RED, GREEN };
+int add(int a, int b)
+{
+ return a + b;
+}
+int proto(int);
+int knr(a, b) int a; char *b;
+{
+ return a;
+}
+static const char *s = "int not_in_string(void) {";
+int g_counter = 0;
