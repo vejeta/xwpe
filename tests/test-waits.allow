@@ -134,6 +134,8 @@ tests/test_hold_drag_ends.py WS=1
 tests/test_hold_end.py WS=5
 tests/test_hold_follow.py WS=1
 tests/test_hold_geometry.py WS=2
+# The thumb rows measure the editor's CPU over a fixed time: the time is the row.
+tests/test_hold_thumb.py WS=2
 # The repeat rows (here and in tests/x11/test_hold_repeat.py) keep their own
 # clock: how long a button is held is the thing a row measures against the pace.
 tests/test_hold_repeat.py WS=3
@@ -216,6 +218,7 @@ tests/x11/test_hold_end_display.py WS=11
 tests/x11/test_hold_end_key.py WS=17
 tests/x11/test_hold_follow.py WS=12
 tests/x11/test_hold_geometry.py WS=24
+tests/x11/test_hold_thumb.py WS=4
 tests/x11/test_hold_repeat.py WS=13
 tests/x11/test_hold_reentry.py WS=8
 tests/x11/test_keymap.py WS=5

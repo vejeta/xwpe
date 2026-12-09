@@ -209,6 +209,13 @@ Bugs fixed in 1.6.x:
   the window manager waits for the release.  A debugger answer, a kept debugger
   key or an assistant reply that arrives during such a hold is drawn once the
   button is up instead of over it.
+* A window's scrollbar thumb dragged with the button down now follows the
+  pointer through the same wait as every other held button.  The drag ends
+  where it stands when a key is typed (the key is read once, after the
+  drag), and the editor sleeps while the pointer rests, as it did before;
+  a window resized meanwhile still goes on being followed on its new track.
+  On a terminal the pointer is no longer read with a 50 ms wait outside a
+  hold: a click costs no pause.
 * A key typed while a menu entry or a dialog button was held counted as the
   release on a terminal, so dragging to New and pressing Esc opened a new
   window and a key typed over a dialog button pressed it.  On every display

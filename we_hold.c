@@ -10,6 +10,7 @@
 
 #include "edit.h"
 #include "we_fdloop.h"
+#include "we_render.h"
 
 /* What the trace and the status row call the desk's repaint a hold asks for. */
 #define E_HOLD_DESK_WHAT "the desk after a held button"
@@ -21,6 +22,27 @@
 #define E_HOLD_NO_STEP (-1)
 /* The position fk_mouse gives is in eighths of a cell. */
 #define E_HOLD_CELL_SUBDIV 8
+
+/* The pointer as the last level read gave it, in eighths of a cell. */
+static int s_hold_eighths_x;
+static int s_hold_eighths_y;
+
+/**
+ * e_hold_pointer_pixels - Where the pointer is, in pixels.
+ * @px, @py: receive the position of the last level read of a hold.
+ *
+ * What the user gets: a scrollbar thumb follows the pointer pixel by pixel
+ * along its track, not cell by cell.  The terminal has no pixels: its cell
+ * counts as one, so the position is the cell.
+ */
+void e_hold_pointer_pixels(int *px, int *py)
+{
+ int cell_w = WpeRender.font_width > 0 ? WpeRender.font_width : 1;
+ int cell_h = WpeRender.font_height > 0 ? WpeRender.font_height : 1;
+
+ *px = s_hold_eighths_x * cell_w / E_HOLD_CELL_SUBDIV;
+ *py = s_hold_eighths_y * cell_h / E_HOLD_CELL_SUBDIV;
+}
 
 /**
  * e_hold_level - Read where the pointer is and which buttons are down.
@@ -40,6 +62,8 @@ static int e_hold_level(EHold *h)
  g[2] = 0;
  g[3] = 0;
  fk_mouse(g);
+ s_hold_eighths_x = g[2];
+ s_hold_eighths_y = g[3];
  e_mouse.x = g[2] / E_HOLD_CELL_SUBDIV;
  e_mouse.y = g[3] / E_HOLD_CELL_SUBDIV;
  h->buttons = g[1];
@@ -161,6 +185,50 @@ static int e_hold_over(const EHold *h)
 }
 
 /**
+ * e_hold_loop_resized - The desk was laid out under a hold that goes on: it
+ * takes the new geometry.
+ * @self: the EHold, as the loop was entered with it.
+ */
+static void e_hold_loop_resized(void *self)
+{
+ EHold *h = (EHold *)self;
+
+ h->retrack_ok = h->retrack(h->retrack_ctx);
+}
+
+/**
+ * e_hold_laid_out - Was the desk laid out for a new size in this wake?
+ * @h: the hold; @wake: what the wait reported.
+ *
+ * The display says so itself (the terminal), or the owner takes the size the
+ * display only noted (X11, Wayland).  A hold that goes on after a new size
+ * is told in either case, once.
+ * Return: non-zero when the desk has a new size.
+ */
+static int e_hold_laid_out(EHold *h, EHoldWake wake)
+{
+ if (wake == E_HOLD_WAKE_LAID_OUT)
+ {
+  if (h->retrack)
+   e_hold_loop_resized(h);
+  return 1;
+ }
+ return wpe_paint_loop_resized(&h->loop);
+}
+
+/**
+ * e_hold_retracked - After a new size: can this hold go on?
+ * @h: the hold, told of the new size.
+ *
+ * A hold that ends on a new size has no retrack and says no.
+ * Return: non-zero when it takes the new geometry and goes on.
+ */
+static int e_hold_retracked(const EHold *h)
+{
+ return h->retrack != NULL && h->retrack_ok;
+}
+
+/**
  * e_hold_turn_ended - Does what a wake found end the hold?
  * @h: the hold; @wake: what the wait reported.
  *
@@ -183,7 +251,7 @@ static int e_hold_turn_ended(EHold *h, EHoldWake wake)
   h->why = E_HOLD_END_KEY;
   return 1;
  }
- if (wake == E_HOLD_WAKE_LAID_OUT || wpe_paint_loop_resized(&h->loop))
+ if (e_hold_laid_out(h, wake) && !e_hold_retracked(h))
  {
   h->why = E_HOLD_END_LAID_OUT;
   return 1;
@@ -207,9 +275,26 @@ static int e_hold_turn_ended(EHold *h, EHoldWake wake)
  */
 void e_hold_begin(EHold *h, const char *what)
 {
+ e_hold_begin_retracking(h, what, NULL, NULL);
+}
+
+/**
+ * e_hold_begin_retracking - A button is held on a drag with a track of its own.
+ * @h: the hold, filled in; @what: as e_hold_begin.
+ * @retrack: takes the geometry the desk has after a new size, or NULL for a
+ * hold that ends on one; @ctx: what @retrack works on.
+ *
+ * What the user gets: a scrollbar thumb goes on following the pointer on the
+ * track the window has after it was resized with the button down.
+ */
+void e_hold_begin_retracking(EHold *h, const char *what, EHoldRetrack retrack, void *ctx)
+{
  h->loop.what = what;
- h->loop.resized = NULL;           /* a hold ends on a resize, it does not re-track */
- h->loop.self = NULL;
+ h->retrack = retrack;
+ h->retrack_ctx = ctx;
+ h->retrack_ok = 0;
+ h->loop.resized = retrack ? e_hold_loop_resized : NULL;
+ h->loop.self = h;
  h->top = e_window_top_count();
  h->buttons = 0;
  h->why = E_HOLD_STEP_FIRST;
@@ -389,11 +474,29 @@ int e_hold_until_release(const char *what)
  */
 EHoldWhy e_hold_follow(const char *what, EHoldPace pace, EHoldStep step, void *ctx)
 {
+ return e_hold_follow_retracking(what, pace, step, NULL, ctx);
+}
+
+/**
+ * e_hold_follow_retracking - Follow the pointer with @step, and go on after a
+ * new size.
+ * @what, @pace, @step, @ctx: as e_hold_follow.
+ * @retrack: takes the geometry the desk has after a new size and says whether
+ * the drag can go on; NULL ends the drag on a new size, as e_hold_follow does.
+ *
+ * What the user gets: a scrollbar thumb dragged while the window is resized
+ * keeps following the pointer on the track the window has now; when the
+ * window has no track left the drag ends where it stands.
+ * Return: why the hold ended, as e_hold_follow.
+ */
+EHoldWhy e_hold_follow_retracking(const char *what, EHoldPace pace, EHoldStep step,
+                                  EHoldRetrack retrack, void *ctx)
+{
  extern struct mouse e_mouse;
  EHold h;
  EHoldWhy why;
 
- e_hold_begin(&h, what);
+ e_hold_begin_retracking(&h, what, retrack, retrack ? ctx : NULL);
  while (e_hold_next(&h, pace))
   step(ctx, e_mouse.x, e_mouse.y);
  why = h.why;

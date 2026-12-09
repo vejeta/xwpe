@@ -39,7 +39,6 @@ void e_x_screen_reset(void);
 int e_x_getch(void);
 int fk_x_mouse(int *g);
 int fk_x_grab_pointer(int on);
-int fk_x_drag_next(int *px, int *py);
 static EHoldWake fk_x_hold_wait(int bound_ms);
 int e_x_refresh(void);
 int fk_x_locate(int x, int y);
@@ -176,7 +175,6 @@ int WpeDllInit(int *argc, char **argv)
  fk_u_putchar = fk_x_putchar;
  fk_mouse = fk_x_mouse;
  fk_u_grab_pointer = fk_x_grab_pointer;
- fk_u_drag_next = fk_x_drag_next;
  fk_u_hold_wait = fk_x_hold_wait;
  e_clip_os_set = e_clip_x_set;   /* ^C / ^Ins -> PRIMARY + CLIPBOARD (UTF-8) */
  e_clip_os_get = e_clip_x_get;   /* ^V <- the OS selection when another app owns it */
@@ -2771,8 +2769,10 @@ int fk_x_mouse(int *g)
  if(key_b & Button3Mask)
   g[0] |= 2;
  g[1] = g[0];
- g[2] = x/WpeXInfo.font_width * 8;
- g[3] = y/WpeXInfo.font_height * 8;
+ /* In eighths of a cell, so a hold that needs the pixel (a scrollbar thumb)
+    has it to about a pixel; the cell is still g[2] / 8. */
+ g[2] = x * 8 / WpeXInfo.font_width;
+ g[3] = y * 8 / WpeXInfo.font_height;
  return(g[1]);
 }
 
@@ -2797,21 +2797,6 @@ int fk_x_grab_pointer(int on)
  else
   XUngrabPointer(WpeXInfo.display, CurrentTime);
  return(0);
-}
-
-/**
- * e_x_is_not_a_key - Tell a key event from any other event in X's queue.
- *
- * The test XCheckIfEvent runs on each queued event for a drag: it takes
- * every event but the keys, so what the user types while the thumb is held
- * stays queued for the editor's own reader.
- * Return: True for an event that is not a key press or release.
- */
-static Bool e_x_is_not_a_key(Display *dpy, XEvent *ev, XPointer arg)
-{
- (void)dpy;
- (void)arg;
- return (ev->type != KeyPress && ev->type != KeyRelease) ? True : False;
 }
 
 /**
@@ -3120,50 +3105,6 @@ static EHoldWake fk_x_hold_wait(int bound_ms)
  if (e_x_hold_take_queued())
   return E_HOLD_WAKE_POINTER;
  return E_HOLD_WAKE_NOTHING;
-}
-
-/**
- * fk_x_drag_next - The next step of a scrollbar drag.
- * @px: @py: receive the pointer's position in window pixels.
- *
- * What the user gets: the thumb follows the pointer, queued motions
- * coalesced so it tracks the latest one.  A server that is gone ends the drag
- * at once: the release it will never send is not waited for.
- * Return: 0 on the release (the drag is over) or on a server that is gone,
- * -1 on an unrelated event, 1 on motion.
- */
-int fk_x_drag_next(int *px, int *py)
-{
- XEvent ev;
-
- if (!e_x_conn_usable("the drag's next event"))
-  return(0);
- e_x_wait_for_event(E_X_WAIT_NO_BOUND, E_X_WAKE_ON_POINTER);
- /* The wait above is the place that finds the loss out, and XNextEvent that
-    reads from a connection that broke ends in a crash once Xlib's exit
-    handler has returned: the owner is asked again, so the drag ends and says
-    what it gave up. */
- if (!e_x_conn_usable("the drag's next event"))
-  return(0);
- /* The window's own repaint and size events are answered first, so a resize
-    during the drag is noted for the drag's loop (wpe_paint_loop_resized)
-    and not dropped with the other events the drag has no use for. */
- e_x_serve_display();
- /* Only the events that are not keys are taken: a key typed during the
-    drag waits in the queue and the editor reads it after the drag. */
- if (!XCheckIfEvent(WpeXInfo.display, &ev, e_x_is_not_a_key, NULL))
-  return(-1);
- if (ev.type == ButtonRelease)
-  return(0);
- if (ev.type != MotionNotify)
-  return(-1);
-
- while (XCheckTypedWindowEvent(WpeXInfo.display, WpeXInfo.window,
-        MotionNotify, &ev))
-  ;
- *px = ev.xmotion.x;
- *py = ev.xmotion.y;
- return(1);
 }
 
 /* How long a paste waits for the selection's owner, and what the wait is

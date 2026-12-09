@@ -788,36 +788,6 @@ static int e_scroll_pixel_to_pos(int px, int track_start, int track_end,
  return pos;
 }
 
-/**
- * e_scroll_drag_begin - A scrollbar thumb is grabbed: the drag owns the
- * screen until the button is let go.
- *
- * A stop, program output or a reply that comes while the user drags is
- * shown once the drag is over, alike on X11 and Wayland (whose drag waits
- * on the editor's loop and so runs its callbacks meanwhile).
- */
-static void e_scroll_drag_begin(const WpeLoop *drag)
-{
- wpe_paint_loop_enter(drag);
- wpe_scroll_dragging = 1;
- fk_u_grab_pointer(1);
-}
-
-/**
- * e_scroll_drag_end - The button is let go: the pointer, the text cursor
- * and the screen are the editor's again.
- * @drag: the loop that was entered; @f: the window dragged;
- * @saved_cur_on: the cursor's state before the drag.
- */
-static void e_scroll_drag_end(const WpeLoop *drag, FENSTER *f, int saved_cur_on)
-{
- fk_u_grab_pointer(0);
- wpe_scroll_dragging = 0;
- cur_on = saved_cur_on;
- e_scroll_drag_end_cursor(f);
- wpe_paint_loop_leave(drag);
-}
-
 /* The axis a drag moves along. */
 #define E_SCROLL_AXIS_H 0
 #define E_SCROLL_AXIS_V 1
@@ -834,6 +804,7 @@ typedef struct
  int visible;    /* how much of it the window shows */
  int old_pos;    /* where the view was last put */
  int usable;     /* the track still has a range to drag over */
+ int pressed;    /* the press's own step was taken (it moves nothing) */
 } EScrollDrag;
 
 /**
@@ -868,25 +839,46 @@ static void e_scroll_drag_track(EScrollDrag *d)
  d->usable = (d->track_b - d->track_a >= 1 && d->total > d->visible);
 }
 
-/** e_scroll_drag_resized - The desk was laid out for a new size: the drag
- * takes the new track.  @self: the EScrollDrag. */
-static void e_scroll_drag_resized(void *self)
+/**
+ * e_scroll_drag_retrack - The desk was laid out for a new size: the drag
+ * takes the new track.
+ * @self: the EScrollDrag.
+ * Return: non-zero when the window still has a track to drag over.
+ */
+static int e_scroll_drag_retrack(void *self)
 {
  EScrollDrag *d = (EScrollDrag *)self;
 
  e_scroll_drag_track(d);
  wpe_ui_trace("drag track %d-%d", d->track_a, d->track_b);
+ return d->usable;
 }
 
 /**
  * e_scroll_drag_step - Move the view to where the pointer is on the track.
- * @d: the drag; @px, @py: the pointer in window pixels.
+ * @ctx: the EScrollDrag; @x, @y: the pointer's cell (the track is in pixels,
+ * read from the owner).
+ *
+ * What the user sees: the thumb goes where the pointer is along the track, a
+ * pixel at a time, and the view with it.  The press itself moves nothing, so
+ * a click on the thumb leaves the view where it is.
  */
-static void e_scroll_drag_step(EScrollDrag *d, int px, int py)
+static void e_scroll_drag_step(void *ctx, int x, int y)
 {
- int pointer = px;
+ EScrollDrag *d = (EScrollDrag *)ctx;
+ int px, py;
+ int pointer;
  int pos;
 
+ (void)x;
+ (void)y;
+ if (!d->pressed)
+ {
+  d->pressed = 1;
+  return;
+ }
+ e_hold_pointer_pixels(&px, &py);
+ pointer = px;
  if (d->axis == E_SCROLL_AXIS_V)
   pointer = py;
  pos = e_scroll_pixel_to_pos(pointer, d->track_a, d->track_b, d->total,
@@ -912,36 +904,28 @@ static void e_scroll_drag_step(EScrollDrag *d, int px, int py)
  *
  * A window resized meanwhile is laid out at once and the thumb goes on
  * following the pointer on the new track, on X11 and Wayland alike; a window
- * that has no range left after it ends the drag.
+ * that has no range left after it ends the drag.  A key typed, a request to
+ * end the editor and another window on top end it too, where it stands.
  */
 static void e_scroll_drag_run(FENSTER *f, int axis)
 {
  EScrollDrag d;
- WpeLoop drag;
+ EHoldWhy why;
  int saved_cur_on = cur_on;
 
  d.f = f;
  d.axis = axis;
+ d.pressed = 0;
  e_scroll_drag_track(&d);
  if (!d.usable)
   return;
- drag.what = "a scrollbar drag";
- drag.resized = e_scroll_drag_resized;
- drag.self = &d;
- e_scroll_drag_begin(&drag);
- for (;;)
- {
-  int px, py, rc;
-
-  wpe_paint_loop_resized(&drag);
-  if (!d.usable)
-   break;
-  rc = fk_u_drag_next(&px, &py);
-  if (rc == 0) break;
-  if (rc < 0) continue;
-  e_scroll_drag_step(&d, px, py);
- }
- e_scroll_drag_end(&drag, f, saved_cur_on);
+ wpe_scroll_dragging = 1;
+ why = e_hold_follow_retracking("a scrollbar drag", E_HOLD_ON_EVENT,
+                                e_scroll_drag_step, e_scroll_drag_retrack, &d);
+ wpe_scroll_dragging = 0;
+ cur_on = saved_cur_on;
+ if (why != E_HOLD_END_TOP && why != E_HOLD_END_LOST)
+  e_scroll_drag_end_cursor(f);
 }
 #endif  /* NO_XWINDOWS */
 
