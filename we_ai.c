@@ -1290,7 +1290,7 @@ static void ai_capture_report(int *status, int exited, int *timed_out, int fired
 
 /**
  * ai_capture_not_started - The answer of a command that was not started.
- * @status/@timed_out: the caller's; @why: why the start was not made.
+ * @status/@timed_out: the caller's; @kind: why the start was not made.
  *
  * What the user gets: a start that Strict containment refused on a system that cannot hold it ends with the
  * sandbox's own refusal number (WPE_FACE_EXIT_REFUSED), like a helper that would not hold the command, so
@@ -1298,11 +1298,11 @@ static void ai_capture_report(int *status, int exited, int *timed_out, int fired
  * record that could not be kept, a system failure, a stop) keeps status 127.
  * Return: the malloc'd sentence of a start that failed.
  */
-static char *ai_capture_not_started(int *status, int *timed_out, WpeContainNotMade why)
+static char *ai_capture_not_started(int *status, int *timed_out, WpeContainNotMade kind)
 {
  int exited = AI_CAPTURE_NOEXEC;
 
- if (why == WPE_CONTAIN_NOT_MADE_PLAN_STRICT)
+ if (kind == WPE_CONTAIN_NOT_MADE_PLAN_STRICT)
   exited = WPE_FACE_EXIT_REFUSED;
  ai_capture_report(status, exited, timed_out, 0);
  return ai_strdup(AI_CAPTURE_NOT_STARTED);

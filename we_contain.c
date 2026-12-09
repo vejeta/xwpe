@@ -7288,13 +7288,13 @@ WpeContainNotMade wpe_contain_start_not_made(void)
 
 /**
  * contain_start_refused - The start did not start: what it was given is forgotten.
- * @why: the reason, recorded for wpe_contain_start_not_made so no refusal is made without naming one;
+ * @kind: the reason, recorded for wpe_contain_start_not_made so no refusal is made without naming one;
  * @err: the errno the caller reads.  Return: -1.
  */
-static int contain_start_refused(WpeContainNotMade why, int err)
+static int contain_start_refused(WpeContainNotMade kind, int err)
 {
  contain_given_end();
- contain_not_made = why;
+ contain_not_made = kind;
  errno = err;
  return -1;
 }
