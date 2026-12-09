@@ -1799,6 +1799,11 @@ TESTS += tests/check-test-waits.sh
 # the same function (use tmp_path, or a with of TemporaryDirectory).
 TESTS += tests/check-test-tmp.sh
 
+# One owner reads what a save key wrote: WpeSession.saved_text and save() wait
+# until the editor has rewritten the file.  tests/check-saved-text.sh fails on
+# a row that reads the file (text() / disk()) after a bare save key.
+TESTS += tests/check-saved-text.sh
+
 # The host tools the rows need and where the Linux job gets each:
 # tests/ci-tools.txt is the one record.  tests/check-ci-tools.sh fails when a
 # tool a manifest row declares has no line there, when an installed tool's
@@ -2287,6 +2292,8 @@ EXTRA_DIST = \
   tests/check_test_waits.py \
   tests/check-test-tmp.sh \
   tests/check_test_tmp.py \
+  tests/check-saved-text.sh \
+  tests/check_saved_text.py \
   tests/check-ci-tools.sh \
   tests/check_ci_tools.py \
   tests/ci-tools.txt \

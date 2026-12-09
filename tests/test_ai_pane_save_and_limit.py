@@ -22,8 +22,8 @@ import os
 import subprocess
 
 import pytest
-from wpe_driver import (ALT, WPE_BIN, WpeSession, pane_rows, wait_trace,
-                        window_buttons_on)
+from wpe_driver import (ALT, WPE_BIN, WpeSession, pane_rows, wait_screen,
+                        wait_trace, window_buttons_on)
 
 SEED = "int main(void){return 0;}\n"
 ALT_F2 = "\033\033OQ"                  # Esc prefix + F2: the terminal's Alt-F2
@@ -179,9 +179,10 @@ def test_f2_saves_the_transcript_and_a_second_f2_asks_nothing(tmp_path, placemen
     with WpeSession(str(tmp_path), SEED, env_extra=_save_env(tmp_path)) as s:
         _open_chat_with_turn(s, placement)
         shown = _transcript_shown(s)
-        s.key(F2, delay=1.0)
+        s.saved_text(F2, lands=False, delay=1.0)    # a name is asked, no write yet
         asking = "\n".join(s.display())
         _name_in_dialog(s, "pane.txt")
+        assert wait_screen(s, "saved pane.txt"), "\n".join(s.display())
         after_first = s.display()
         first = _file_lines(target) if target.exists() else None
         if placement == "zoomed":
@@ -189,7 +190,7 @@ def test_f2_saves_the_transcript_and_a_second_f2_asks_nothing(tmp_path, placemen
         s.key(ALT.AI)
         s.key("a", delay=0.8)
         _ask(s, "again")
-        s.key(F2, delay=1.2)
+        s.saved_text(F2, delay=1.2, path=str(target))
         after_second = s.display()
         second = _file_lines(target) if target.exists() else None
     assert SAVE_FAILED not in asking, "F2 answered with an error box:\n" + asking

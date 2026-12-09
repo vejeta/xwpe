@@ -526,13 +526,15 @@ def test_the_palette_switches_the_keys_both_ways(tmp_path):
         w.key(CTRL_P, delay=0.5)
         w.key(">keys borland", delay=0.6)
         w.key(ENTER, delay=0.8)
-        w.key("X", "\x1bOQ", delay=0.6)           # F2
+        w.key("X", delay=0.6)
+        w.saved_text("\x1bOQ", delay=0.6)         # F2
         assert _disk(tmp_path, "t.txt") == "Xabc\n", _disk(tmp_path, "t.txt")
         w.menu(ALT.HELP, "c")
         expect_screen(w, "Command palette")
         w.key("keys modern", delay=0.6)
         w.key(ENTER, delay=0.8)
-        w.key("Y", CTRL_S, delay=0.6)
+        w.key("Y", delay=0.6)
+        w.saved_text(CTRL_S, delay=0.6)
         assert _disk(tmp_path, "t.txt") == "XYabc\n", _disk(tmp_path, "t.txt")
 
 

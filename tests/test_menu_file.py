@@ -19,7 +19,7 @@ def test_save_persists_an_edit(tmp_path):
     """Type a character, File -> Save, and the file on disk gains it."""
     with WpeSession(str(tmp_path), "AAA\nBBB\n") as w:
         w.key("X")                       # insert at the top of the buffer
-        w.menu(ALT.FILE, "s")            # File -> Save
+        w.save()                         # File -> Save
         assert w.alive(), "wpe died during File -> Save"
         assert w.text().startswith("X"), \
             "Save should persist the typed char, got %r" % w.text()
@@ -70,7 +70,7 @@ def test_save_via_f2(tmp_path):
     """F2 (advertised Save accelerator) persists the edit to disk."""
     with WpeSession(str(tmp_path), "AAA\nBBB\n") as w:
         w.key("X")                       # insert at the top of the buffer
-        w.key(F2)                        # F2 : Save
+        saved = w.saved_text(F2)         # F2 : Save
         assert w.alive(), "wpe died on F2 (Save)"
-        assert w.text().startswith("X"), \
-            "F2 should persist the typed char, got %r" % w.text()
+        assert saved.startswith("X"), \
+            "F2 should persist the typed char, got %r" % saved

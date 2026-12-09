@@ -89,6 +89,19 @@ def _owned_by(proc):
     return None
 
 
+QUIT_END_WAIT_S = 10          # how long the editor has to end after Alt-X
+
+
+def _ended_within(proc, seconds):
+    """True once the editor @proc has ended, within @seconds: after it ends
+    nothing can still be writing the file a row reads next."""
+    try:
+        proc.wait(timeout=seconds)
+    except Exception:
+        return False
+    return True
+
+
 def cleanup(proc, master):
     """End the editor through the owner (SIGTERM, its own ladder, SIGKILL,
     what it left found and ended) and close its terminal."""
@@ -234,6 +247,7 @@ def _run_checks():
         t0 = time.time()
         while time.time() - t0 < 3 and proc.poll() is None:
             drain(m, st, 0.2)
+        _ended_within(proc, QUIT_END_WAIT_S)
         rec('§4', f'F2 save then Alt-X quit ({route})',
             'PASS' if open(fp).read().startswith('zzint s()') else 'FAIL')
         cleanup(proc, m)

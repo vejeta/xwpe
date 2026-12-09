@@ -928,7 +928,11 @@ def _keys_reach_the_editor_while_it_answers(tmp_path, backend):
         assert STACK_ASKED[backend] not in _sent(tmp_path, backend), \
             "%s must not be asked for the stack while it answers: %r" \
             % (backend, _sent(tmp_path, backend))
-        w.save()
+        w.save(lands=False)         # the Watches window is read-only: no write
+        assert wait_until(w, lambda: READ_ONLY_NOTICE in _screen(w),
+                          tmo=STEP_TIMEOUT_S,
+                          what="the read-only notice the save opened"), \
+            _screen(w)
         assert w.text() == C_PROG, \
             "a key typed while %s answered landed in the file:\n%s" \
             % (backend, _screen(w))

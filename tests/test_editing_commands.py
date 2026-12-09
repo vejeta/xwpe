@@ -56,6 +56,8 @@ LOCK_SEED = "o" + HBG + "ne\n  two\nthree\n"
 LOCK_WORDS = ("ne", "two", "three")
 
 MARK_ALL = (CTRL_K, "x")
+# The commands below that open a dialog first (Ctrl-K D: Change Case).
+ASKS_FIRST = ("ctrl-k-d",)
 # A block of the first two characters of the first line, for the help-file
 # marks Ctrl-O U, M and H, which take a block inside one line.
 MARK_IN_LINE = (HOME, CTRL_K, "b", RIGHT, RIGHT, CTRL_K, "k")
@@ -116,8 +118,7 @@ def _open_read_only(s, tmp_path, name="ro.c"):
 def _clipboard_on_disk(s):
     """Paste the clipboard into the writable window and save: its text."""
     s.key(CTRL_V, delay=0.8)
-    s.key(F2, delay=0.8)
-    return s.text()
+    return s.saved_text(F2)
 
 
 @pytest.mark.parametrize("command", sorted(LOCK_COMMANDS))
@@ -128,8 +129,10 @@ def test_each_lock_command_changes_a_window_the_user_can_change(tmp_path, comman
     with WpeSession(str(tmp_path), LOCK_SEED) as s:
         before = _text_rows(s)
         _keys(s, LOCK_COMMANDS[command])
-        s.key(F2, delay=0.8)
-        assert s.text() != LOCK_SEED or _text_rows(s) != before, \
+        # A command that opens a dialog changes nothing until it is
+        # answered, so F2 reaches the dialog and writes nothing.
+        saved = s.saved_text(F2, lands=command not in ASKS_FIRST)
+        assert saved != LOCK_SEED or _text_rows(s) != before, \
             "%s changed nothing in a writable file:\n%s" % (command, "\n".join(s.display()))
         assert s.alive(), "wpe died"
 
@@ -229,11 +232,11 @@ def test_ctrl_t_at_the_end_of_the_text_deletes_nothing(tmp_path):
         _to_the_end_of_the_text(s)
         s.key(CTRL_T, delay=0.5)
         s.key(CTRL_T, delay=0.5)
-        s.key(F2, delay=0.8)
-        assert s.text() == END_SEED, "Ctrl-T at the end of the text gave %r" % s.text()
+        saved = s.saved_text(F2)
+        assert saved == END_SEED, "Ctrl-T at the end of the text gave %r" % saved
         s.key("X", delay=0.4)
-        s.key(F2, delay=0.8)
-        assert s.text() == "one\ntwoX\n", "the cursor left the end of the text: %r" % s.text()
+        saved = s.saved_text(F2)
+        assert saved == "one\ntwoX\n", "the cursor left the end of the text: %r" % saved
         assert s.alive(), "wpe died"
 
 
@@ -243,8 +246,8 @@ def test_ctrl_t_at_the_end_of_a_line_joins_the_next(tmp_path):
     with WpeSession(str(tmp_path), END_SEED) as s:
         s.key(END, delay=0.3)
         s.key(CTRL_T, delay=0.5)
-        s.key(F2, delay=0.8)
-        assert s.text() == "onetwo\n", "Ctrl-T at the end of the first line gave %r" % s.text()
+        saved = s.saved_text(F2)
+        assert saved == "onetwo\n", "Ctrl-T at the end of the first line gave %r" % saved
         assert s.alive(), "wpe died"
 
 
@@ -255,8 +258,8 @@ def test_ctrl_right_at_the_end_of_the_text_stays_there(tmp_path):
         _to_the_end_of_the_text(s)
         s.key(CTRL_RIGHT, delay=0.4)
         s.key("X", delay=0.4)
-        s.key(F2, delay=0.8)
-        assert s.text() == "one\ntwoX\n", "after Ctrl-Right, X went to %r" % s.text()
+        saved = s.saved_text(F2)
+        assert saved == "one\ntwoX\n", "after Ctrl-Right, X went to %r" % saved
         assert s.alive(), "wpe died"
 
 
@@ -291,9 +294,9 @@ def test_each_marker_keeps_its_own_place(tmp_path, marker):
         _set_markers_from_the_last_line_up(s)
         s.key(CTRL_O, marker, delay=0.4)
         s.key("X", delay=0.4)
-        s.key(F2, delay=0.8)
-        assert s.text() == want, \
-            "Ctrl-O %s did not go back to marker %s: %r" % (marker, marker, s.text())
+        saved = s.saved_text(F2)
+        assert saved == want, \
+            "Ctrl-O %s did not go back to marker %s: %r" % (marker, marker, saved)
         assert s.alive(), "wpe died"
 
 
@@ -308,21 +311,22 @@ def test_ctrl_o_e_is_one_undo_and_one_redo(tmp_path):
     marked = HFE + "\n" + HELP_SEED
     with WpeSession(str(tmp_path), HELP_SEED, filename="t.txt") as s:
         s.key(CTRL_O, "e", delay=0.5)
-        s.key(F2, delay=0.8)
-        assert s.text() == marked, "Ctrl-O E gave %r" % s.text()
+        saved = s.saved_text(F2)
+        assert saved == marked, "Ctrl-O E gave %r" % saved
         s.key(CTRL_U, delay=0.6)
-        s.key(F2, delay=0.8)
-        assert s.text() == HELP_SEED, "one Ctrl-U gave %r" % s.text()
+        saved = s.saved_text(F2)
+        assert saved == HELP_SEED, "one Ctrl-U gave %r" % saved
         s.key(CTRL_R, delay=0.6)
-        s.key(F2, delay=0.8)
-        assert s.text() == marked, "one Ctrl-R gave %r" % s.text()
+        saved = s.saved_text(F2)
+        assert saved == marked, "one Ctrl-R gave %r" % saved
         s.key(CTRL_U, delay=0.6)
         s.key(CTRL_U, delay=0.6)
         assert "No more Undo" in s.display()[-1], \
             "a second Ctrl-U found something to undo:\n" + "\n".join(s.display())
         assert "Error" not in "\n".join(s.display()), "the refusal is a line, not a box"
-        s.key(F2, delay=0.8)                    # the next key acts: no box to close
-        assert s.text() == HELP_SEED, "a second Ctrl-U took the user's text: %r" % s.text()
+        # the next key acts: no box to close
+        saved = s.saved_text(F2)
+        assert saved == HELP_SEED, "a second Ctrl-U took the user's text: %r" % saved
         assert s.alive(), "wpe died"
 
 
@@ -333,8 +337,8 @@ LAST_WORD_SEED = "a\n-"
 
 
 def _saved(s):
-    s.key(F2, delay=0.8)
-    return s.text()
+    """The file once F2 has written it (the session waits for the write)."""
+    return s.saved_text(F2)
 
 
 # @scenario SC-buffer-01

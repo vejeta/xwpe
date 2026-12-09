@@ -34,7 +34,9 @@ import gui_owner
 from host_tools import needs
 from test_lsp_on_the_loop import lsp_modal_stray_guard  # noqa: F401 (autouse: every row)
 from test_utf8_border import SafeScreen
-from wpe_driver import SERVER_START_HEADING, SERVER_START_RUN_IT
+from wpe_driver import (SERVER_START_HEADING, SERVER_START_RUN_IT, F2_KEY,
+                        SAVE_LANDS_S, file_identity, save_is_done,
+                        wait_until)
 
 WPE_BIN = os.environ.get("WPE_BIN") or os.path.join(os.path.dirname(__file__), "..", "wpe")
 COLS, ROWS = 80, 30
@@ -63,6 +65,7 @@ class _Wpe:
         that box, so the session answers it with Run it as the user would
         (wpe_driver.SERVER_START_HEADING)."""
         self._server_box_answered = False
+        self.workdir = workdir
         for name, body in files:
             with open(os.path.join(workdir, name), "w") as fh:
                 fh.write(body)
@@ -102,9 +105,26 @@ class _Wpe:
             self._server_box_answered = True
             os.write(self.master_fd, SERVER_START_RUN_IT.encode())
 
+    def _read_for(self, seconds, settle=0.0):
+        """The reading a wait of the driver does of a session."""
+        self.drain(seconds)
+
     def key(self, s, delay=0.4):
         os.write(self.master_fd, s.encode())
         self.drain(delay)
+
+    def saved_text(self, name, key=F2_KEY, delay=0.4):
+        """Press the save key and return the file @name once the editor has
+        written it and let go of it (the owner's wait, as WpeSession's)."""
+        path = os.path.join(self.workdir, name)
+        before = file_identity(path)
+        self.key(key, delay=delay)
+        assert wait_until(self, lambda: save_is_done(self.proc.pid, before, path),
+                          tmo=SAVE_LANDS_S,
+                          what="the editor to rewrite %s" % path), \
+            "the save did not rewrite %s in time" % path
+        with open(path) as fh:
+            return fh.read()
 
     def click(self, col, row):
         os.write(self.master_fd, _sgr_press(col, row).encode())
@@ -523,24 +543,18 @@ def test_code_action_resolve_named_arguments(tmp_path):
             w.key("\033[B", delay=0.3)          # arrow-navigate to the action
         w.key("\r", delay=5.0)                  # Enter: select + apply (resolve)
         w.drain(1.0)
-        w.key("\033OQ", delay=1.5)              # F2: save the result
-        w.drain(1.0)
-        saved = (tmp_path / "Demo.scala").read_text()
+        saved = w.saved_text("Demo.scala", delay=1.5)   # F2: save the result
         assert "= increment(41)" in saved, \
             "named-arguments refactor (keyboard, resolve path) not applied:\n%s" \
             % saved
         # #216: the refactor must be a SINGLE Undo (Ctrl-U) and Redo-able (Ctrl-R).
         w.key("\x15", delay=1.0)                # Ctrl-U: undo the code action
-        w.key("\033OQ", delay=1.5)              # F2: save
-        w.drain(1.0)
-        undone = (tmp_path / "Demo.scala").read_text()
+        undone = w.saved_text("Demo.scala", delay=1.5)  # F2: save
         assert "= increment(41)" not in undone and "increment(41)" in undone, \
             "Ctrl-U did not undo the code action back to the positional call:\n%s" \
             % undone
         w.key("\x12", delay=1.0)                # Ctrl-R: redo
-        w.key("\033OQ", delay=1.5)              # F2: save
-        w.drain(1.0)
-        redone = (tmp_path / "Demo.scala").read_text()
+        redone = w.saved_text("Demo.scala", delay=1.5)  # F2: save
         assert "= increment(41)" in redone, \
             "Ctrl-R did not redo the code action:\n%s" % redone
     finally:
