@@ -10,12 +10,12 @@ The Wayland twin (tests/wayland/test_screen_owner.py) runs the same body.  Its
 live check is a line in WAYLAND-TESTING.txt.
 """
 import os
-import time
 
 import pytest
 from host_tools import needs
 
 from conftest import changed_pixels, _sleep
+from gui_owner import holds_within
 
 # A program that prints all the time.  The printing is done by a ticker
 # (tests/program_gate.py): the program waits at the gate, so its own clock
@@ -53,12 +53,9 @@ REPLAYED_OUTPUT = "paint replay program output"
 
 
 def _wait(predicate, timeout):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if predicate():
-            return True
-        _sleep(0.3)
-    return predicate()
+    """True once @predicate holds, False when @timeout (scaled by the owner)
+    runs out; the row asserts the state with its own message."""
+    return holds_within(predicate, "the row's condition", timeout, poll=0.3)
 
 
 def _in_dir(xwpe, name):

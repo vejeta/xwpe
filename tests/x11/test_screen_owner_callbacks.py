@@ -12,12 +12,12 @@ body: no debugger is needed, so it runs there, where the debugger rows of the
 screen owner cannot.
 """
 import os
-import time
 
 import pytest
 
 import program_gate
 from conftest import changed_pixels, _sleep
+from gui_owner import holds_within
 
 SOURCE = "int main(void)\n{\n    return 0;\n}\n"
 BUILD_BODY = "echo BUILDLINE$i"
@@ -39,12 +39,9 @@ REPLAYED_OUTPUT = "paint replay the build's output"
 
 
 def _wait(predicate, timeout):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if predicate():
-            return True
-        _sleep(0.3)
-    return predicate()
+    """True once @predicate holds, False when @timeout (scaled by the owner)
+    runs out; the row asserts the state with its own message."""
+    return holds_within(predicate, "the row's condition", timeout, poll=0.3)
 
 
 def _in_dir(xwpe, name):

@@ -9,12 +9,12 @@ decoder is also covered by the compositor-free selftest
 """
 import os
 import sys
-import time
 
 import pytest
 from host_tools import needs
 
 from conftest import changed_pixels, _sleep
+from gui_owner import holds_within
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
@@ -42,12 +42,9 @@ BREAKPOINT_PIXELS = 200
 
 
 def _wait(predicate, timeout):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if predicate():
-            return True
-        _sleep(0.3)
-    return predicate()
+    """True once @predicate holds, False when @timeout (scaled by the owner)
+    runs out; the row asserts the state with its own message."""
+    return holds_within(predicate, "the row's condition", timeout, poll=0.3)
 
 
 def _gdb(xwpe):

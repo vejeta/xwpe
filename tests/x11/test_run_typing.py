@@ -9,12 +9,12 @@ the Wayland harness cannot type characters above Latin-1.
 The Wayland twin (tests/wayland/test_run_typing.py) runs the same body.
 """
 import os
-import time
 
 import pytest
 from host_tools import needs
 
 from conftest import _sleep
+from gui_owner import holds_within
 
 READER_PROG = (
     "#include <signal.h>\n"
@@ -48,12 +48,9 @@ ANSWER_S = 8
 
 
 def _wait(predicate, timeout):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if predicate():
-            return True
-        _sleep(0.3)
-    return predicate()
+    """True once @predicate holds, False when @timeout (scaled by the owner)
+    runs out; the row asserts the state with its own message."""
+    return holds_within(predicate, "the row's condition", timeout, poll=0.3)
 
 
 def _in_dir(xwpe, name):

@@ -222,14 +222,14 @@ tests/x11/test_help_paint.py WS=3
 tests/x11/test_hold_end.py WS=7
 tests/x11/test_hold_end_display.py WS=11
 tests/x11/test_hold_reentry.py WS=8
-tests/x11/test_keymap.py WS=5
-tests/x11/test_legacy_debuggers.py WS=5
+tests/x11/test_keymap.py WS=2
+tests/x11/test_legacy_debuggers.py WS=2
 tests/x11/test_list_entry.py WS=4
-tests/x11/test_lsp_positions.py WS=6
-tests/x11/test_menu_debug.py WS=12
+tests/x11/test_lsp_positions.py WS=3
+tests/x11/test_menu_debug.py WS=9
 tests/x11/test_menu_file.py WS=3
 tests/x11/test_menu_project.py WS=1
-tests/x11/test_menu_run.py WS=4
+tests/x11/test_menu_run.py WS=1
 tests/x11/test_menu_status_bar.py WS=2
 tests/x11/test_modern_keys.py WS=1
 tests/x11/test_mouse_menu.py WS=1
@@ -238,25 +238,25 @@ tests/x11/test_option_reader.py WS=1
 tests/x11/test_palette_display.py WS=2
 tests/x11/test_path_cuts.py WS=2
 tests/x11/test_pcmap.py WS=3
-tests/x11/test_program_name.py WS=4
+tests/x11/test_program_name.py WS=1
 tests/x11/test_resize.py WS=6
 tests/x11/test_run_in_xterm.py WS=2
-tests/x11/test_run_typing.py WS=5
-tests/x11/test_screen_owner.py WS=11
+tests/x11/test_run_typing.py WS=2
+tests/x11/test_screen_owner.py WS=8
 tests/x11/test_screen_owner_boxes.py WS=13
-tests/x11/test_screen_owner_callbacks.py WS=8
+tests/x11/test_screen_owner_callbacks.py WS=5
 tests/x11/test_session_owner.py WS=1
-tests/x11/test_short_command_cancel.py WE=1 WS=8
+tests/x11/test_short_command_cancel.py WE=1 WS=5
 tests/x11/test_short_command_repaint.py WS=3
 tests/x11/test_signal_save.py WE=1
-tests/x11/test_startcmd.py WS=5
+tests/x11/test_startcmd.py WS=2
 tests/x11/test_startplan.py WS=3
-tests/x11/test_startplan_debug.py WS=28
-tests/x11/test_startplan_run.py WS=8
+tests/x11/test_startplan_debug.py WS=25
+tests/x11/test_startplan_run.py WS=5
 tests/x11/test_syntax_algol68.py WS=5
-tests/x11/test_terminal_owner.py WE=1 WS=1
-tests/x11/test_user_screen.py WS=12
-tests/x11/test_window_kind.py WS=7
+tests/x11/test_terminal_owner.py WS=1
+tests/x11/test_user_screen.py WS=9
+tests/x11/test_window_kind.py WS=4
 tests/x11/test_window_zoom_redraw.py WS=13
 tests/x11/test_write_owner.py WS=1
 # Rule WR, measured on the tree.  What stays, and why:
@@ -271,10 +271,6 @@ tests/x11/test_write_owner.py WS=1
 #     own; they move onto the owner's waits with the GUI sweep.
 tests/test_gui_owner.py WR=4
 tests/test_utf8_border.py WR=1
-tests/x11/test_lsp_positions.py WR=1
-tests/x11/test_menu_run.py WR=1
-tests/x11/test_user_screen.py WR=1
-tests/x11/test_window_kind.py WR=1
 # Rule WT, measured on the tree.  A loop of the row's own that reads by hand
 # (the private copies of _wait_trace, _seen_within and _wait_for) moves onto
 # the owner's waits; what is left is counted here.
@@ -408,19 +404,3 @@ tests/test_utf8_border.py WL=1
 tests/test_window_close_button.py WL=1
 tests/test_window_menu.py WL=1
 tests/test_window_views.py WL=1
-tests/x11/test_keymap.py WL=1
-tests/x11/test_legacy_debuggers.py WL=1
-tests/x11/test_lsp_positions.py WL=1
-tests/x11/test_menu_debug.py WL=1
-tests/x11/test_menu_run.py WL=1
-tests/x11/test_program_name.py WL=1
-tests/x11/test_run_typing.py WL=1
-tests/x11/test_screen_owner.py WL=1
-tests/x11/test_screen_owner_callbacks.py WL=1
-tests/x11/test_short_command_cancel.py WL=1
-tests/x11/test_startcmd.py WL=1
-tests/x11/test_startplan_debug.py WL=1
-tests/x11/test_startplan_run.py WL=1
-tests/x11/test_terminal_owner.py WL=1
-tests/x11/test_user_screen.py WL=1
-tests/x11/test_window_kind.py WL=1

@@ -17,12 +17,12 @@ rows, start-up files among them, are in tests/test_startplan_debug.py.
 """
 import os
 import subprocess
-import time
 
 import pytest
 from host_tools import needs
 
 from conftest import _sleep, changed_pixels
+from gui_owner import holds_within
 
 TRACE = "ui.trace"
 # The trace, and the state folder under the session's HOME, so the
@@ -36,12 +36,9 @@ CANARY_S = 40              # a direct gdb run is far inside this
 
 
 def _wait(predicate, timeout):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if predicate():
-            return True
-        _sleep(0.2)
-    return predicate()
+    """True once @predicate holds, False when @timeout (scaled by the owner)
+    runs out; the row asserts the state with its own message."""
+    return holds_within(predicate, "the row's condition", timeout, poll=0.2)
 
 
 def _trace(tmp_path):
@@ -416,7 +413,8 @@ def _debugger_in_its_terminal(xwpe):
     up.  The terminal of its own is the proof the no-pty arm ran: with a pty
     the editor starts no terminal at all."""
     xwpe.key("ctrl+g", "r", delay=0.6)
-    _wait(lambda: xwpe.running_below("gdb"), DEBUG_START_WAIT_S)
+    assert _wait(lambda: xwpe.running_below("gdb"), DEBUG_START_WAIT_S), \
+        "gdb never started below the editor"
     _sleep(SETTLE_S)
     return xwpe.running_below("gdb"), xwpe.running_below(TERMINAL_PROGRAM)
 
