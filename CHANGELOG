@@ -1121,6 +1121,19 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* The command palette lists the symbols of the file in front.  Ctrl-P and "@"
+  show its functions, classes, structs, macros and other definitions in file
+  order, each with its kind and line on the right; letters after the "@"
+  narrow the list and Enter puts the cursor on the name, Esc leaves it where
+  it was.  The editor reads the text in the window, saved or not, with the
+  rules it highlights the file by, so it works in every language it knows and
+  needs no language server.  A kind of file that defines nothing says so, and
+  a list over 2000 names says "list cut" in the title.  Alt-Q O and, in the
+  Modern keys, Ctrl-Shift-O open the same list at once and no longer start a
+  language server (Alt-Q E does).  The legend along the box's bottom edge now
+  names "@ symbols" and, on a narrow screen, drops modes from the right
+  instead of running over the frame.
+
 * A long wait for a model now says what it is waiting for.  While the first
   byte of an answer is awaited the waiting line adds "model reading the prompt
   (~31k tokens)" (the size is an estimate), and "usually 40s" once an earlier

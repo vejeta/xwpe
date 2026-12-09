@@ -491,7 +491,7 @@ def _row_of(w, term):
 def test_code_actions_drop_down_at_the_cursor(tmp_path):
     """Alt-Q A opens the quick-fix list ANCHORED at the cursor (the fix applies to
     the symbol under the cursor), not parked in the top-left corner like the
-    browse-everything lists (outline / workspace symbols)."""
+    browse-everything list (workspace symbols)."""
     (tmp_path / "compile_flags.txt").write_text("-std=c++17\n")
     with WpeSession(str(tmp_path), CODEACTION_PROG, filename="demo.cpp",
                     wait=2.0) as w:

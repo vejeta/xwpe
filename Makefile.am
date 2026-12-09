@@ -120,6 +120,7 @@ we_SOURCES = \
   we_progn.c \
   we_synstep.c \
   we_symbols.c \
+  we_symwin.c \
   we_shtok.c \
   we_brkmatch.c \
   we_debug.c \
@@ -357,6 +358,7 @@ noinst_HEADERS = \
   we_rowread.h \
   we_synstep.h \
   we_symbols.h \
+  we_symwin.h \
   we_utf8.h \
   we_trace.h \
   we_vterm.h \
@@ -2328,6 +2330,7 @@ EXTRA_DIST = \
   tests/test_menus.c \
   tests/test_commands.c \
   tests/test_palette.py \
+  tests/test_palette_symbols.py \
   tests/test_menu_golden.py \
   tests/test_menu_refusals.py \
   tests/test_menu_record.py \
@@ -3007,6 +3010,7 @@ EXTRA_DIST = \
   tests/wayland/test_menu_debug.py \
   tests/wayland/test_modern_keys.py \
   tests/wayland/test_palette.py \
+  tests/wayland/test_palette_symbols.py \
   tests/wayland/test_mouse_scroll.py \
   tests/wayland/test_option_reader.py \
   tests/wayland/test_path_cuts.py \
@@ -3098,6 +3102,7 @@ EXTRA_DIST = \
   tests/x11/test_menu_nav.py \
   tests/x11/test_modern_keys.py \
   tests/x11/test_palette.py \
+  tests/x11/test_palette_symbols.py \
   tests/x11/test_mouse_menu.py \
   tests/x11/test_mouse_scroll.py \
   tests/x11/test_option_reader.py \

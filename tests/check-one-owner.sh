@@ -136,6 +136,7 @@ X[A-Za-z] we_xterm.o WeXterm.o we_render_cairo.o we_xbackbuf.o
 cairo_xlib_ we_render_cairo.o
 e_x_ we_xterm.o WeXterm.o we_render_cairo.o we_xbackbuf.o
 e_lsp_file_symbols_ we_symbols.o
+wpe_symbols_(open|count|at|names|cut|unlisted|jump|close) we_cmdpal.o
 EOF
 
 # The source scan: "word-regex  source files allowed to contain it".

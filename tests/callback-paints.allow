@@ -21,6 +21,7 @@ root|e_ai_menu_retry_shorter|an item of the assistant menu
 root|e_make_watches|a button of the watches box
 root|e_lsp_ui_next_problem|an action of the Alt-Q menu
 root|e_lsp_ui_workspace_symbols|an action of the Alt-Q menu
+root|e_lsp_ui_outline|an action of the Alt-Q menu
 root|wpe_ai_chat_pane_close|the close action of the chat pane, run by the user's key
 root|e_prj_ob_varb|a button of the project options box
 root|e_lsp_ui_rename|an action of the Alt-Q menu

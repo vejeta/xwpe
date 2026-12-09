@@ -25,6 +25,8 @@
 #include "we_paint.h"
 #include "we_path.h"
 #include "we_read.h"
+#include "we_symwin.h"
+#include "we_winkind.h"
 
 /* The list shows this many rows under the input row. */
 #define PALETTE_LIST_ROWS 10
@@ -65,6 +67,8 @@ typedef struct {
  char *wins[MAXEDT + 1];
  int win_slot[MAXEDT + 1];
  size_t nwins;
+ WpeSymbols *syms;              /* the front window's symbols, listed once for '@' */
+ int syms_loaded;
  char input[PALETTE_INPUT_MAX];
  size_t len;
  int mode;
@@ -268,6 +272,27 @@ static void palette_load_windows(Palette *p)
  }
 }
 
+/* ---- the symbols of the front window ---- */
+
+/**
+ * palette_load_symbols - List the symbols of the window on top, once.
+ * @p: the palette.
+ *
+ * What the user gets: '@' shows the file's definitions at once, from the text
+ * in the window as it stands (saved or not), with no language server.  A
+ * window that holds no text leaves the list unset, and the box says so.
+ */
+static void palette_load_symbols(Palette *p)
+{
+ p->syms_loaded = 1;
+ p->syms = wpe_symbols_open(e_window_top(p->f->ed));
+ if (p->syms != NULL)
+  wpe_ui_trace("palette symbols: %d listed%s", (int)wpe_symbols_count(p->syms),
+               wpe_symbols_cut(p->syms) ? " (cut)" : "");
+ else
+  wpe_ui_trace("palette symbols: no text window in front");
+}
+
 /* ---- the candidates and the matches ---- */
 
 /**
@@ -314,6 +339,16 @@ static void palette_choose_candidates(Palette *p)
   p->texts = (const char *const *)p->wins;
   p->ntexts = p->nwins;
  }
+ else if (p->mode == WPE_PALETTE_SYMBOLS)
+ {
+  if (!p->syms_loaded)
+   palette_load_symbols(p);
+  if (p->syms != NULL)
+  {
+   p->texts = wpe_symbols_names(p->syms);
+   p->ntexts = wpe_symbols_count(p->syms);
+  }
+ }
 }
 
 /**
@@ -352,13 +387,23 @@ static const char *palette_title(const Palette *p)
  if (p->mode == WPE_PALETTE_WINDOWS)
   return("Windows");
  if (p->mode == WPE_PALETTE_SYMBOLS)
-  return("Symbols (not built yet)");
+ {
+  if (p->syms != NULL && wpe_symbols_cut(p->syms))
+   return("Symbols (list cut)");
+  return("Symbols");
+ }
  if (p->files_cut)
   return("Quick open (list cut)");
  return("Quick open");
 }
 
-#define PALETTE_HINT_FORMAT " > commands  : line  # windows  Enter  %s "
+/* The legend names the four modes in this order, then the keys.  When the box
+   is too narrow for all of it, modes are left out from the right. */
+#define PALETTE_LEGEND_MODES 4
+#define PALETTE_LEGEND_GAP "  "
+#define PALETTE_LEGEND_KEYS_FORMAT "Enter  %s"
+/* e_pr_str draws one blank before and one after the text it is given. */
+#define PALETTE_LEGEND_BLANK 1
 #define PALETTE_HINT_MAX 96
 #define CANCEL_KEY_FALLBACK "Cancel"
 
@@ -388,13 +433,84 @@ static int cmdpal_is_cancel_key(int c, int style)
  return(wpe_binding_action(c, style, WPE_CTX_WINDOW) == WPE_ACT_ESCAPE);
 }
 
+static int palette_columns(const char *s);
+
+/**
+ * palette_legend_add - Append a text to the legend being built.
+ * @out, @n: the legend and its room; @text: what to add.
+ */
+static void palette_legend_add(char *out, size_t n, const char *text)
+{
+ size_t used = strlen(out);
+
+ if (used < n)
+  wpe_fmt_shown(out + used, n - used, "%s", text);
+}
+
+/**
+ * palette_legend_build - The legend with the first @modes modes and the keys.
+ * @p: the palette; @modes: how many modes to name; @out, @n: out.
+ */
+static void palette_legend_build(const Palette *p, int modes, char *out, size_t n)
+{
+ static const char *const names[PALETTE_LEGEND_MODES] = {
+  "> commands", "@ symbols", ": line", "# windows"
+ };
+ char keys[PALETTE_HINT_MAX];
+ int i;
+
+ out[0] = '\0';
+ for (i = 0; i < modes; i++)
+ {
+  palette_legend_add(out, n, names[i]);
+  palette_legend_add(out, n, PALETTE_LEGEND_GAP);
+ }
+ WPE_FMT_SHOWN(keys, PALETTE_LEGEND_KEYS_FORMAT,
+                cmdpal_cancel_key_name(p->style));
+ palette_legend_add(out, n, keys);
+}
+
 /**
  * palette_legend - The line along the palette's bottom edge.
- * @p: the palette; @out, @n: out.
+ * @p: the palette; @width: the cells between the box's two corners;
+ * @out, @n: out, empty when nothing fits.
+ *
+ * What the user gets: the legend names every mode when the box is wide, and
+ * on a narrow screen drops modes from the right, then the legend itself,
+ * rather than writing over the frame.  The blank on each side that the
+ * drawing adds counts as part of the legend.
  */
-static void palette_legend(const Palette *p, char *out, size_t n)
+static void palette_legend(const Palette *p, int width, char *out, size_t n)
 {
- wpe_fmt_shown(out, n, PALETTE_HINT_FORMAT, cmdpal_cancel_key_name(p->style));
+ int modes;
+
+ for (modes = PALETTE_LEGEND_MODES; modes >= 0; modes--)
+ {
+  palette_legend_build(p, modes, out, n);
+  if (palette_columns(out) + 2 * PALETTE_LEGEND_BLANK <= width)
+   return;
+ }
+ out[0] = '\0';
+}
+
+/**
+ * palette_legend_x - The cell the legend's text starts at.
+ * @box: the palette's box; @len: the legend's cells.
+ *
+ * Centred along the bottom edge, and kept so that the text and the blank on
+ * each side lie between the two corners.
+ */
+static int palette_legend_x(const WpeBox *box, int len)
+{
+ int lo = box->at.bx_left + 1 + PALETTE_LEGEND_BLANK;
+ int hi = box->at.bx_right - PALETTE_LEGEND_BLANK - len;
+ int hx = box->at.bx_left + (box->at.bx_right - box->at.bx_left - len) / 2;
+
+ if (hx > hi)
+  hx = hi;
+ if (hx < lo)
+  hx = lo;
+ return(hx);
 }
 
 /**
@@ -439,17 +555,32 @@ static const char *palette_row_label(const Palette *p, size_t i)
 }
 
 /**
+ * palette_symbol_note - What a symbol's row says on the right: its kind and
+ * the line it is on, "function  12".
+ * @p: the palette, its symbols listed; @i: the match; @note, @n: out.
+ */
+static void palette_symbol_note(const Palette *p, size_t i, char *note, size_t n)
+{
+ const WpeSymbol *sym = wpe_symbols_at(p->syms, p->order[i]);
+
+ if (sym != NULL)
+  wpe_fmt_shown(note, n, "%s  %d", sym->kind, sym->line + 1);
+}
+
+/**
  * palette_row_key - The keys of one match, as drawn on the right.
  * @p: the palette; @i: the match; @key, @n: out, empty when it has none.
  *
- * Only commands have keys: the palette shows the key of the style in use
- * beside each, so the user learns it by finding the command.
+ * A command shows the key of the style in use beside it, so the user learns
+ * the key by finding the command.  A symbol shows what it is and where.
  */
 static void palette_row_key(const Palette *p, size_t i, char *key, size_t n)
 {
  key[0] = '\0';
  if (p->mode == WPE_PALETTE_COMMANDS)
   wpe_command_key(&p->cmds[p->order[i]], &p->facts, key, n);
+ else if (p->mode == WPE_PALETTE_SYMBOLS && p->syms != NULL)
+  palette_symbol_note(p, i, key, n);
 }
 
 /* A text drawn by palette_put_text keeps one blank before it and one after. */
@@ -611,6 +742,25 @@ static void palette_draw_row(Palette *p, size_t i, int y, int left, int width)
 }
 
 /**
+ * palette_symbols_hint - The line shown when '@' has no rows.
+ * @p: the palette, in symbols mode.
+ *
+ * Says why the list is empty: no text window, a kind of file the editor
+ * lists nothing for, a file with no definitions, or a filter that matches
+ * none of them.
+ */
+static const char *palette_symbols_hint(const Palette *p)
+{
+ if (p->syms == NULL)
+  return(" No text window in front");
+ if (p->ntexts == 0 && wpe_symbols_unlisted(p->syms))
+  return(" The editor finds no definitions in this kind of file");
+ if (p->ntexts == 0)
+  return(" No definitions found in this file");
+ return(" Nothing matches");
+}
+
+/**
  * palette_hint_for - The line shown in place of a list that has no rows.
  * @p: the palette.
  */
@@ -619,7 +769,7 @@ static const char *palette_hint_for(const Palette *p)
  if (p->mode == WPE_PALETTE_LINE)
   return(" Type a line number, Enter goes there");
  if (p->mode == WPE_PALETTE_SYMBOLS)
-  return(" Symbols are not built yet; nothing is listed");
+  return(palette_symbols_hint(p));
  if (p->ntexts == 0 && p->mode == WPE_PALETTE_FILES)
   return(" No files under this folder");
  return(" Nothing matches");
@@ -654,12 +804,11 @@ static WpeBoxDrawn palette_draw(WpeBox *box)
  if (p->nmatch == 0)
   palette_put_text((char *)palette_hint_for(p), left, box->at.bx_top + 2, 0, width,
                    p->f->fb->nt.fb);
- palette_legend(p, legend, sizeof legend);
- hint_len = (int)strlen(legend);
- hx = box->at.bx_left + (box->at.bx_right - box->at.bx_left - hint_len) / 2;
- if (hx < box->at.bx_left + 1)
-  hx = box->at.bx_left + 1;
- e_pr_str(hx, box->at.bx_bottom, legend, p->f->fb->nr.fb, 0, 0, 0, 0);
+ palette_legend(p, width, legend, sizeof legend);
+ hint_len = palette_columns(legend);
+ hx = palette_legend_x(box, hint_len);
+ if (hint_len > 0)
+  e_pr_str(hx, box->at.bx_bottom, legend, p->f->fb->nr.fb, 0, 0, 0, 0);
  e_refresh();
  return(WPE_BOX_DRAWN);
 }
@@ -929,6 +1078,19 @@ static void palette_run_line(Palette *p)
 }
 
 /**
+ * palette_run_symbol - Put the cursor on the symbol the user chose.
+ * @p: the palette, closed, with a match selected.
+ *
+ * The cursor lands on the first letter of the name; the text is not touched.
+ */
+static void palette_run_symbol(Palette *p)
+{
+ if (p->syms == NULL)
+  return;
+ wpe_symbols_jump(p->syms, e_window_top(p->f->ed), p->order[p->sel]);
+}
+
+/**
  * palette_run_choice - Do what the user chose, now that the box is gone.
  * @p: the palette.
  */
@@ -947,6 +1109,8 @@ static void palette_run_choice(Palette *p)
   palette_run_file(p);
  else if (p->mode == WPE_PALETTE_WINDOWS)
   e_switch_window(p->win_slot[p->order[p->sel]], p->f);
+ else if (p->mode == WPE_PALETTE_SYMBOLS)
+  palette_run_symbol(p);
 }
 
 /* ---- opening ---- */
@@ -963,6 +1127,7 @@ static void palette_free(Palette *p)
  free(p->files);
  for (i = 0; i < p->nwins; i++)
   free(p->wins[i]);
+ wpe_symbols_close(p->syms);
  free(p->order);
  free(p);
 }
@@ -1072,6 +1237,20 @@ int e_quick_open(FENSTER *f)
 int e_palette_commands(FENSTER *f)
 {
  return(palette_open(f, ">"));
+}
+
+/**
+ * e_palette_symbols - List the definitions of the file in front and go to one.
+ * @f: the window it was asked from.
+ *
+ * What the user gets: the same box as Ctrl-P, already on '@': the functions,
+ * types and macros of the file in the window, in file order, narrowed by the
+ * letters typed, and Enter puts the cursor on the name.  It needs no language
+ * server and never starts one.
+ */
+int e_palette_symbols(FENSTER *f)
+{
+ return(palette_open(f, "@"));
 }
 
 /* ---- the key-codes view ---- */
