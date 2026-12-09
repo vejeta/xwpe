@@ -2998,6 +2998,7 @@ EXTRA_DIST = \
   tests/wayland/test_line_endings.py \
   tests/wayland/test_list_entry.py \
   tests/wayland/test_lsp_positions.py \
+  tests/wayland/test_lsp_turn_gap.py \
   tests/wayland/test_menu_debug.py \
   tests/wayland/test_modern_keys.py \
   tests/wayland/test_palette.py \
@@ -3093,6 +3094,7 @@ EXTRA_DIST = \
   tests/x11/test_line_endings.py \
   tests/x11/test_list_entry.py \
   tests/x11/test_lsp_positions.py \
+  tests/x11/test_lsp_turn_gap.py \
   tests/x11/test_menu_nav.py \
   tests/x11/test_modern_keys.py \
   tests/x11/test_palette.py \
