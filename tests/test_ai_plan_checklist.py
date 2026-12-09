@@ -433,8 +433,9 @@ def test_a_second_plan_replaces_the_checklist(tmp_path):
 KEY_F9 = "\033[20~"                 # Make (compile + link): opens Messages
 
 
-# Reads in a row that must show the same rows (about 0.4 s apart each).
-SETTLED_READS = 3
+# Reads in a row that must show the same rows (about 0.4 s apart each): the
+# first and last agreeing read are 1.2 s apart, no less than the old 1 s.
+SETTLED_READS = 4
 
 
 def _settled_messages(s, tmo=20):

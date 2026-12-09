@@ -147,7 +147,7 @@ def _seconds_until_menu(s):
                        what="the Alt-G menu", turn_s=MENU_LOOK_S)
     if shown:
         return time.time() - t0
-    return MENU_WAIT_S * WAIT_SCALE
+    return MENU_WAIT_S
 
 
 def _seed_xwperc(tmp_path, lines):

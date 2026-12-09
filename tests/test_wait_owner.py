@@ -381,6 +381,28 @@ def test_a_wait_on_a_closed_terminal_looks_once_a_turn(
 
 # ---- the finer grain, the sampling window and the quiet window -------------
 
+FINEST_TURN_S = 0.05
+FINEST_WINDOW_S = 1.0
+FINEST_LOOKS_MIN = 15       # 20 are due in the window; the poll alone gives 10
+
+
+# @scenario SC-harness-trace-wait-T0
+def test_the_finest_turn_is_honoured_on_a_quiet_editor(
+        request, monkeypatch):
+    """On a terminal that writes nothing, a wait of turn_s 0.05 looks about
+    twenty times a second, not ten.  Red when a read selects for the owner's
+    whole poll (0.1 s) instead of what is left of the turn."""
+    at_scale(monkeypatch, 1)
+    session, _, _ = _session_with_a_pty(request)
+    looks = []
+    assert wpe_driver.wait_until(
+        session, lambda: looks.append(True) or False, FINEST_WINDOW_S,
+        what="a quiet editor", turn_s=FINEST_TURN_S) is False
+    assert len(looks) >= FINEST_LOOKS_MIN, \
+        "%d looks in %s s at turn_s %s" % (
+            len(looks), FINEST_WINDOW_S, FINEST_TURN_S)
+
+
 FINE_TURN_S = 0.1
 STATE_SHOWN_S = 0.2         # longer than one fine turn, shorter than a whole one
 WINDOW_S = 1.0

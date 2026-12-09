@@ -63,7 +63,9 @@ PYTE_KEYS = {"menu": "\033f", "closed": "\033", "typed": "abc"}
 FRAME_QUIET_S = 1.0
 FRAME_S = 30.0
 POLL_S = 0.1
-PYTE_QUIET_DRAINS = 2
+# Quiet looks in a row (0.4 s apart) before a step is compared: 1.2 s, no
+# shorter than the two 0.5 s drains it replaced.
+PYTE_QUIET_DRAINS = 3
 PYTE_DRAIN_S = 0.5
 PYTE_SETTLE_TRIES = 12
 PYTE_RUN_S = 120

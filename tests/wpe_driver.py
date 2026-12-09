@@ -1382,7 +1382,9 @@ class WpeSession(procinfo.ChildAsker):
         self._answer_server_box()       # a box the owner's reads painted
         while time.time() < deadline:
             gui_owner.ROW_CLOCK.check()
-            poll = DRAIN_POLL_S
+            # A turn shorter than the poll is honoured: never select past
+            # the end of the read.
+            poll = min(DRAIN_POLL_S, max(deadline - time.time(), 0))
             if settle and last_output is not None:
                 quiet_left = last_output + settle - time.time()
                 if quiet_left <= 0:

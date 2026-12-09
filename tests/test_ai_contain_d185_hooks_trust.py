@@ -175,6 +175,7 @@ def test_x5_no_process_of_the_hooks_outlives_the_stop(tmp_path, how):
     # the limit is a time the product reads from the seam: it lasts as many times 3 s as the wait scale says
     more = {"XWPE_TEST_HOOK_TIME": str(int(3 * max(1, WAIT_SCALE)))} if how == "limit" else None
     _session(tmp_path, ws, RUN_EDIT, steps, more=more)
+    assert seen["gone"], "the hook processes did not end in time: %s" % seen["left"]
     assert not seen["left"], "processes of the stopped hooks still run: %s" % seen["left"]
 
 
