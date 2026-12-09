@@ -75,9 +75,7 @@ def _landing(w, path):
     off the disk.  Return (row, col) of the marker, or None.  The marker is
     taken out again in the editor's buffer by the session's end."""
     w.key(MARK, delay=0.5)
-    w.save()
-    with open(path, newline="") as fh:
-        rows = fh.read().split("\n")
+    rows = w.saved_text(path=path).split("\n")
     for y, text in enumerate(rows):
         if MARK in text:
             return y, text.index(MARK)
