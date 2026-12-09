@@ -245,7 +245,7 @@ def test_policy_wait_keeps_waiting_at_the_turn_and_the_run_ends_when_the_answer_
     srv = _Script([("DONE ok", gui_owner.scaled(9))])
     srv.start()
     try:
-        env = _env(tmp_path, srv, XWPE_AI_STALL_NOTICE="3", XWPE_AI_STALL_POLICY="wait")
+        env = _env(tmp_path, srv, notice=3, XWPE_AI_STALL_POLICY="wait")
         with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env) as s:
             _agent(s, "go")
             assert _wait_trace(s, tmp_path, "agent wait keep=1 by=policy"), _trace(tmp_path)
