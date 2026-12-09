@@ -103,6 +103,7 @@ extern char *ctree[5];
 
 #define fk_locate(x, y) (*fk_u_locate)(x, y)
 #define fk_cursor(x) (*fk_u_cursor)(x)
+#define fk_cursor_shown() (*fk_u_cursor_shown)()
 #define e_refresh() wpe_paint_flush()
 #define e_getch() (*e_u_getch)()
 #define fk_putchar(c) (wpe_paint_writes++, (*fk_u_putchar)(c))

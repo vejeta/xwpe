@@ -1233,6 +1233,9 @@ int e_ini_schirm(int argc, char **argv);
 
 extern int (*fk_u_locate)(int x, int y);
 extern int (*fk_u_cursor)(int x);
+/* Whether the display shows its text cursor now (the last fk_cursor); a
+   display that draws no cursor of its own says 1. */
+extern int (*fk_u_cursor_shown)(void);
 extern int (*fk_u_putchar)(int c);
 extern int (*u_bioskey)(void);
 extern int (*e_frb_u_menue)(int sw, struct WpeBox *parent, FENSTER *f, int md);

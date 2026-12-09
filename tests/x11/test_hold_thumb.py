@@ -28,7 +28,10 @@ THUMB_ENV = {"XWPE_TEST_SOURCE": LONG_TEXT, "XWPE_TEST_UI_TRACE": True}
 THUMB = (1019, 70)                # the vertical thumb at the start size
 THUMB_MOVED_TO = (1019, 200)
 THUMB_FARTHER = (1019, 320)       # the pointer moved on after a key
+THUMB_LOWER_HALF = (1019, 120)    # the thumb spans pixel rows 51 to 132 at the start size
+THUMB_LOWER_HALF_NUDGED = (1019, 122)   # two pixels on: less than a line of text
 DRAG_HELD = "a scrollbar drag"
+MODAL_LEFT = "modal leave"        # the trace line of a wait that ended
 END_BOUND_S = 3.0                 # the editor must be gone within this of the signal
 SETTLE_S = 0.8                    # for the editor to be inside its wait
 CPU_WATCH_S = 2.0
@@ -36,6 +39,7 @@ TRACE_WAIT_S = 10.0
 SAME_SCREEN_PIXELS = 200          # a screen that did not change differs by less
 VIEW_MOVED_PIXELS = 2000          # a view that scrolled differs by more
 KEY_THAT_ENDS = "q"
+KEY_THAT_LEAVES_NO_MARK = "Escape"   # ends a hold and draws nothing in the text
 
 
 def _trace_text(xwpe):
@@ -84,6 +88,28 @@ def test_a_thumb_dragged_with_the_button_held_scrolls_the_view(xwpe):
         _move(xwpe, THUMB_MOVED_TO)
         _wait_for_the_drag(xwpe)
         _wait_for_the_view_to_move(xwpe, before)
+
+
+# @scenario SC-hold-thumb-07
+@pytest.mark.parametrize("xwpe", [THUMB_ENV], indirect=True)
+def test_a_thumb_taken_by_its_lower_half_moves_with_the_pointer_and_does_not_jump(xwpe):
+    """The thumb pressed on its lower half and the pointer moved two pixels:
+    the view stays where it was (less than a line), where a thumb that put
+    its start under the pointer would scroll about twenty lines."""
+    _move(xwpe, THUMB_LOWER_HALF)
+    before = xwpe.screenshot()
+    with _door(xwpe).held_button(1):
+        _wait_for_the_drag(xwpe)
+        _move(xwpe, THUMB_LOWER_HALF_NUDGED)
+        ended = _trace_text(xwpe).count(MODAL_LEFT)
+        _door(xwpe).key(KEY_THAT_LEAVES_NO_MARK, window=_window(xwpe))
+        # the key ends the hold after every motion before it was taken
+        owner_api.wait_for(lambda: _trace_text(xwpe).count(MODAL_LEFT) > ended,
+                           "the key to end the drag", TRACE_WAIT_S)
+        nudged = xwpe.screenshot()
+    changed = changed_pixels(before, nudged)
+    assert changed < SAME_SCREEN_PIXELS, \
+        "the view jumped on the first move of a thumb taken low (%d pixels changed)" % changed
 
 
 # @scenario SC-hold-thumb-06

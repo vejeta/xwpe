@@ -56,6 +56,7 @@ char *init_kkey(char *key);
 int init_cursor(void);
 int e_begscr(int *cols, int *rows);
 int fk_t_cursor(int x);
+int fk_t_cursor_shown(void);
 int fk_t_putchar(int c);
 int fk_attrset(int a);
 int e_t_refresh(void);
@@ -398,6 +399,7 @@ static void e_t_repaint_resized(void)
 int WpeDllInit(int *argc, char **argv)
 {
  fk_u_cursor = fk_t_cursor;
+ fk_u_cursor_shown = fk_t_cursor_shown;
  fk_u_locate = fk_t_locate;
  e_u_d_switch_out = e_t_d_switch_out;
  e_u_switch_screen = e_t_switch_screen;
@@ -1602,6 +1604,17 @@ void e_t_mouse_tracking_resume(void)
 int fk_t_cursor(int x)
 {
  return(x);
+}
+
+/**
+ * fk_t_cursor_shown - Whether the text cursor is shown.
+ *
+ * The terminal's cursor is the terminal's own and is always left on, so a
+ * caller that restores it after a drag has nothing to undo here.
+ */
+int fk_t_cursor_shown(void)
+{
+ return(1);
 }
 
 int fk_t_putchar(int c)
