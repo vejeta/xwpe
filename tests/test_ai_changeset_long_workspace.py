@@ -13,12 +13,12 @@ import functools
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 
 import pytest
 import deep_folder
 import gui_owner
+import host_tools
 from host_tools import needs
 from test_ai_changeset import _ai_build, _git, _git_commit, TWENTY, CHANGED_LINE
 from test_ai_changeset_scope import _drive, _edit_reply
@@ -47,20 +47,15 @@ DEEP_FILE_MARGIN = 100
 PATH_TOO_DEEP_SENTENCE = "too deep for the sandbox's private copy of git"
 # The first bubblewrap that mounts mount options longer than one page.
 BWRAP_LONG_OPTIONS_VERSION = (0, 12)
-BWRAP_VERSION_TIMEOUT_S = 10
 
 
 def _bwrap_version():
-    """The installed bubblewrap's version as a tuple of numbers, or None when it cannot be told."""
-    bwrap = shutil.which("bwrap")
-    if not bwrap:
-        return None
-    try:
-        said = subprocess.run([bwrap, "--version"], capture_output=True, text=True,
-                              timeout=BWRAP_VERSION_TIMEOUT_S).stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
-    found = re.search(r"(\d+)\.(\d+)", said)
+    """The installed bubblewrap's version as a tuple of numbers, or None when it cannot be told.
+
+    The version line comes from the host facts, which ask bubblewrap once per
+    session through the bounded probe."""
+    said = host_tools.fact("bubblewrap")
+    found = re.search(r"bubblewrap (\d+)\.(\d+)", said)
     return (int(found.group(1)), int(found.group(2))) if found else None
 # The least the probe tries, and the smallest step it settles for.
 PROBE_START_BYTES = 500
