@@ -1,10 +1,10 @@
 """AI assistant -- the git folder is shown read-only when its overlay cannot be mounted.
 
 The checkpoint and the review read the git folder through a private layer
-(an overlay).  The system takes the options of one mount in one page (4096
-bytes), and the options carry the git folder's path and the paths of both
-layers, so a deep workspace or a deep temporary folder makes a mount the
-system refuses.  The editor decides beforehand: when the options would not fit
+(an overlay).  Bubblewrap before 0.12 passes the options of one mount in one
+page (4096 bytes), and the options carry the git folder's path and the paths
+of both layers, so a deep workspace or a deep temporary folder makes a mount
+it refuses.  The editor decides beforehand: when the options would not fit
 it shows the git folder read-only whole, says so in the trace, and the
 checkpoint is still git's and the review still lists the edit.
 
@@ -23,6 +23,8 @@ from gui_owner import REVIEW_SETTLED
 from test_ai_changeset import (_ai_build, _git, _git_commit, _trace_text, _messages_rows,
                                TWENTY, CHANGED_LINE, WIDE_COLS, WIDE_ROWS)
 from test_ai_changeset_scope import _edit_reply
+from test_ai_contain_d185_commit import RUN_EDIT, _end_of_commit, _press_c, _session
+from test_ai_contain_git_escapes import _repo
 
 pytestmark = [
     pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
@@ -36,11 +38,16 @@ FOLDER_NAME_BYTES = 200
 OVERLAY_LONG_TRACE = "contain overlay too long, shown read-only"
 
 
-def _drive_deep_tmp(tmp_path, workdir, reply):
-    """Run the mock assistant in `workdir` with a deep TMPDIR; return (review rows, assistant trace, editor trace)."""
+def _deep_tmpdir(tmp_path):
+    """A folder whose path is DEEP_TMPDIR_BYTES long, to be the TMPDIR of a start."""
     base = tmp_path.parent / (tmp_path.name + ".deep")
     base.mkdir()
-    deep = deep_folder.at_least(base, DEEP_TMPDIR_BYTES, component=FOLDER_NAME_BYTES)
+    return deep_folder.at_least(base, DEEP_TMPDIR_BYTES, component=FOLDER_NAME_BYTES)
+
+
+def _drive_deep_tmp(tmp_path, workdir, reply):
+    """Run the mock assistant in `workdir` with a deep TMPDIR; return (review rows, assistant trace, editor trace)."""
+    deep = _deep_tmpdir(tmp_path)
     trace = tmp_path.parent / (tmp_path.name + ".trace")
     state = tmp_path.parent / (tmp_path.name + ".state")
     ui_trace = tmp_path.parent / (tmp_path.name + ".ui")
@@ -76,3 +83,65 @@ def test_a_git_folder_whose_overlay_would_pass_the_page_is_shown_read_only_and_r
     assert OVERLAY_LONG_TRACE in ui, "no decision about the long overlay:\n" + ui[-800:]
     assert "checkpoint git ref=" in txt, "the checkpoint was not git's:\n" + txt[-800:]
     assert "t.c:%d: [AI] +1 -1" % CHANGED_LINE in shown, shown
+
+
+# The step of XWPE_TEST_FAIL that gives the sandbox's wrapper an overlay with no source,
+# so bubblewrap stops before the helper runs and the start is one no helper answered.
+WRAPPER_BROKEN = {"XWPE_TEST_FAIL": "contain-wrapper"}
+SANDBOX_REFUSED_TRACE = "checkpoint through git not run: the sandbox refused the start"
+SANDBOX_REFUSED_PANE = "the sandbox that holds git could not be started on this system"
+PATH_TOO_DEEP_PANE = ("path is too deep for the sandbox's private copy of git on this system (mount",
+                      "options over 4096 bytes); move the workspace to a shorter path")
+PATH_TOO_DEEP_TRACE = "contain start unstarted: overlay options past the mount page"
+
+
+def _squeezed(text):
+    """The screen text with its borders and line breaks gone, so a sentence the pane wrapped reads whole."""
+    return " ".join(text.replace("│", " ").split())
+
+
+# @scenario SC-ai-agent-99
+def test_a_checkpoint_the_sandbox_will_not_start_says_so_in_the_pane_and_the_trace(tmp_path):
+    """A start that ends with the sandbox's own refusal is told as that, by its exit number.
+
+    Red when the refusal is forced to 0: the pane then says git failed.
+    """
+    ws = tmp_path / "ws"
+    _repo(ws)
+    seen = {}
+
+    def look(s, trace):
+        s._drain(1.0)
+        seen["screen"] = _squeezed("\n".join(r.rstrip() for r in s.display(drain=0)))
+
+    _, trace = _session(tmp_path, ws, RUN_EDIT, look, more=WRAPPER_BROKEN)
+    assert SANDBOX_REFUSED_TRACE in trace, "no refusal in the trace:\n" + trace[-800:]
+    assert SANDBOX_REFUSED_PANE in seen["screen"], seen["screen"][-800:]
+
+
+# @scenario SC-ai-agent-99
+def test_c_in_a_workspace_whose_copy_of_git_cannot_be_mounted_says_the_path_is_too_deep(tmp_path):
+    """A commit whose hooks' copy has options past the page, started on a bubblewrap that refuses it, says why.
+
+    The checkpoint reads git folder read-only (its copy does not fit and has a
+    fall back), the commit has none and starts anyway; the wrapper is broken
+    the way an old bubblewrap breaks on the options, and the pane says what
+    to do.  Red when the note is not carried: the pane then says nothing of it.
+    """
+    ws = tmp_path / "ws"
+    _repo(ws)
+    more = dict(WRAPPER_BROKEN)
+    more["TMPDIR"] = str(_deep_tmpdir(tmp_path))
+    more["XWPE_UI_TRACE"] = str(tmp_path / "ui-trace.txt")
+    seen = {}
+
+    def press_c(s, trace):
+        _press_c(s)
+        _end_of_commit(s, trace)
+        seen["screen"] = "\n".join(r.rstrip() for r in s.display(drain=0))
+
+    _session(tmp_path, ws, RUN_EDIT, press_c, more=more)
+    for words in PATH_TOO_DEEP_PANE:      # the pane wraps the sentence; each line of it is whole on one row
+        assert words in seen["screen"], seen["screen"][-1200:]
+    ui = _trace_text(tmp_path / "ui-trace.txt")
+    assert PATH_TOO_DEEP_TRACE in ui, "no note in the trace:\n" + ui[-800:]

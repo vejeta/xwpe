@@ -22,6 +22,7 @@
 #include "we_ai_ckrec.h"
 #include "we_ai_ownnames.h"
 #include "we_contain.h"
+#include "we_contain_face.h"    /* WPE_FACE_EXIT_REFUSED */
 #include "we_runmark.h"
 #include "we_runhash.h"
 #include "we_gitfacts.h"
@@ -1390,16 +1391,21 @@ static int ws_git_list(const char *git_args, char ***l, int *n)
  * ignores answers "inside a work tree" yet holds nothing of that repo, so the
  * review would list the repo's own files; one with nothing committed has no
  * before image to revert to.  Both are better served by the snapshot copies.
+ * @refused: receives 1 when the first question was not asked because the
+ * sandbox that holds git would not start (by the exit number of the start),
+ * else 0, so the caller says so instead of taking the workspace for untracked.
  * Return: 1 when the workspace is inside a work tree, not ignored by it, and
  * holds at least one tracked file; 0 otherwise.
  */
-static int ws_git_tracks_workspace(const char *q)
+static int ws_git_tracks_workspace(const char *q, int *refused)
 {
  char cmd[WS_GIT_COMMAND_SIZE(1)], **tracked, *out;
- int ntracked, yes;
+ int ntracked, yes, status = 0;
+ *refused = 0;
  if (ws_git_fmt(cmd, sizeof cmd, "cd %s && " WS_GIT_WORD " rev-parse --is-inside-work-tree 2>/dev/null",
                 q) != WPE_FMT_OK) return 0;
- out = ws_git_run(cmd, NULL, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE);
+ out = ws_git_run(cmd, &status, WS_GIT_KIND_READ, WPE_CONTAIN_SIGN_NONE);
+ *refused = status == WPE_FACE_EXIT_REFUSED;
  yes = out && !strncmp(out, "true", 4);
  free(out);
  if (!yes) return 0;
@@ -1441,7 +1447,8 @@ static int ws_git_tracks_workspace(const char *q)
  WS_GIT_WORD " add -u -- . >/dev/null 2>&1 && " \
  "T=$(" WS_GIT_WORD " write-tree) && " WS_GIT_WORD " commit-tree -p HEAD -m checkpoint \"$T\" && echo \"$A\""
 
-static int ws_stash_sandbox_refused;   /* the last checkpoint start was answered with the sandbox's own refusal */
+#define WS_STASH_FAILED           (-1)   /* ws_git_stash_ref: git could not save the workspace */
+#define WS_STASH_SANDBOX_REFUSED  (-2)   /* ws_git_stash_ref: the sandbox would not hold or begin the start (exit WPE_FACE_EXIT_REFUSED) */
 
 /**
  * ws_git_stash_ref - Save the workspace as git sees it, as the revert's reference.
@@ -1459,7 +1466,8 @@ static int ws_stash_sandbox_refused;   /* the last checkpoint start was answered
  * content did not (saved again, touched, rewritten by a checkout) makes the
  * first `git stash create` after it exit 1 with nothing printed, which would
  * pass for a failure and silently turn the review's commit key off.
- * Return: 0 with ck_ref set, -1 when git could not save the worktree.
+ * Return: 0 with ck_ref set, WS_STASH_SANDBOX_REFUSED when the sandbox that holds git would not start (decided by
+ * the exit number of the start, never by its words), WS_STASH_FAILED when git could not save the worktree.
  */
 static int ws_git_stash_ref(const char *q)
 {
@@ -1476,8 +1484,11 @@ static int ws_git_stash_ref(const char *q)
  use.out_folders = folders;
  use.keep = &ws_store;
  out = ws_git_run_with(cmd, &status, WS_GIT_KIND_CHECKPOINT, WPE_CONTAIN_SIGN_NONE, &use);
- ws_stash_sandbox_refused = out && wpe_contain_text_is_refusal(out);
- if (status != 0 || !out) { free(out); ws_store_drop(); return -1; }
+ if (status != 0 || !out) {
+  free(out);
+  ws_store_drop();
+  return status == WPE_FACE_EXIT_REFUSED ? WS_STASH_SANDBOX_REFUSED : WS_STASH_FAILED;
+ }
  nl = strchr(out, '\n');
  if (!nl) { free(out); ws_store_drop(); return -1; }
  *nl++ = '\0';
@@ -1657,7 +1668,7 @@ static int ws_git_head_unborn(const char *q)
 
 /**
  * ws_say_checkpoint_fell_back - Say that the checkpoint holds copies of the open files only.
- * @f: any window of the editor; @q: the shell-quoted workspace.
+ * @f: any window of the editor; @q: the shell-quoted workspace; @stash: what ws_git_stash_ref returned.
  *
  * In a repository with nothing committed yet the words say so and say that the review's `c` comes
  * after the first commit, so the missing key is not read as a failure.
@@ -1669,7 +1680,7 @@ static int ws_git_head_unborn(const char *q)
  * other file is neither listed nor restored.  Said in the pane, never
  * silently.
  */
-static void ws_say_checkpoint_fell_back(FENSTER *f, const char *q)
+static void ws_say_checkpoint_fell_back(FENSTER *f, const char *q, int stash)
 {
  if (ws_git_head_unborn(q)) {
   wpe_ai_trace("checkpoint: nothing committed yet, snapshot copies of the open files only");
@@ -1678,7 +1689,7 @@ static void ws_say_checkpoint_fell_back(FENSTER *f, const char *q)
                     "after the first commit.");
   return;
  }
- if (ws_stash_sandbox_refused) {
+ if (stash == WS_STASH_SANDBOX_REFUSED) {
   wpe_ai_trace("checkpoint through git not run: the sandbox refused the start, snapshot copies of the open files only");
   wpe_ai_pane_error(f, "checkpoint: the sandbox that holds git could not be started on this system, so only the "
                     "files open in the editor are kept. The review cannot see changes to other files.");
@@ -1701,17 +1712,22 @@ static void ws_say_checkpoint_fell_back(FENSTER *f, const char *q)
  */
 static int ws_checkpoint_try_git(FENSTER *f, char *q, size_t qsz)
 {
- int tracked = ws_quote_whole(q, qsz, ck_dir) == 0 && ws_git_tracks_workspace(q);
+ int refused = 0;
+ int tracked = ws_quote_whole(q, qsz, ck_dir) == 0 && ws_git_tracks_workspace(q, &refused);
+ int stash;
 
+ if (refused && !wpe_ai_wait_scope_over())    /* the sandbox would not start the first question: said, not taken for "not tracked" */
+  ws_say_checkpoint_fell_back(f, q, WS_STASH_SANDBOX_REFUSED);
  if (tracked && ws_git_record_untracked(WPE_CK_THEN) == 0) {
-  if (ws_git_stash_ref(q) == 0) {
+  stash = ws_git_stash_ref(q);
+  if (stash == 0) {
    ck_mode = WS_CK_GIT;
    wpe_ai_trace("checkpoint git ref=%s dir=%s", ck_ref, ck_dir);
    ws_say_notes(f, WPE_CK_THEN, "checkpoint");
    return 1;
   }
   if (!wpe_ai_wait_scope_over())    /* a stopped git is not a git that failed: the stop is said by the caller */
-   ws_say_checkpoint_fell_back(f, q);
+   ws_say_checkpoint_fell_back(f, q, stash);
  }
  wpe_ckrec_then_begin(ck_rec);
  ck_ref[0] = '\0';

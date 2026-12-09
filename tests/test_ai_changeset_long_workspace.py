@@ -41,6 +41,8 @@ FOLDER_NAME_BYTES = 200
 # The folders above a file in a short workspace: the file's own name and the
 # workspace come to this much less than the workspace git keeps.
 DEEP_FILE_MARGIN = 100
+# What the pane says when the commit's private copy of git cannot be mounted (bubblewrap before 0.12).
+PATH_TOO_DEEP_SENTENCE = "too deep for the sandbox's private copy of git"
 # The least the probe tries, and the smallest step it settles for.
 PROBE_START_BYTES = 500
 PROBE_STEP_BYTES = 50
@@ -295,8 +297,12 @@ def test_c_commits_in_a_4000_byte_workspace(tmp_path):
     """
     ws = _commit_repo(tmp_path, _deep_workspace_bytes())
     before = _head(ws, tmp_path)
-    _, trace = _run_c(tmp_path, ws, RUN_EDIT)
-    assert _head(ws, tmp_path) != before, trace[-400:]
+    shown, trace = _run_c(tmp_path, ws, RUN_EDIT)
+    if _head(ws, tmp_path) != before:
+        return                    # bubblewrap 0.12 and later mount the long options
+    # Bubblewrap before 0.12 passes the options in one page: the commit has no
+    # read-only form, and the pane says why and what to do.
+    assert PATH_TOO_DEEP_SENTENCE in " ".join(str(shown).split()), (str(shown)[-600:], trace[-400:])
 
 
 # @scenario SC-ai-agent-99

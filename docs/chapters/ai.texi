@@ -1144,9 +1144,13 @@ like the editor's own and a @file{.git} in another folder too, and @kbd{r}
 restores or removes them.  For a file a git
 filter is named for (git-lfs) @kbd{r} writes back the stored blob and no filter
 runs, so a git-lfs user runs @code{git checkout -- @var{file}} afterwards, as
-the pane says; in a workspace so deep that the system would refuse the private
-copy, whose mount options must fit in 4096 bytes, the folder is shown read-only
-whole and a filter that writes into it fails), shows the repository's own folders read-write (a
+the pane says; in a workspace so deep that bubblewrap before 0.12, which passes
+the options in one page, would refuse the private copy, whose mount options
+must fit in 4096 bytes, the folder is shown read-only whole and a filter that
+writes into it fails; your own @kbd{c} has no read-only form, so past that edge
+on that bubblewrap the commit is not made and the pane says the workspace path
+is too deep for the sandbox's private copy of git and to move the workspace to
+a shorter path), shows the repository's own folders read-write (a
 workspace inside a bigger repository or a worktree keeps its index and
 objects) and your own git settings read-only; a signed commit also reaches the
 ssh agent's socket, or gpg's folder and agent.  A command the assistant runs

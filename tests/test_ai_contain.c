@@ -4888,8 +4888,9 @@ static void test_an_overlay_whose_options_fill_the_page_is_not_made(void)
 {
 	static char lower[5000];
 	const char *upper = "/u", *work = "/w";
-	/* lowerdir= (9) + lower + ,upperdir= (10) + 2 + ,workdir= (9) + 2 = lower + 32 */
-	size_t fixed = 9 + 10 + 2 + 9 + 2;
+	/* The string bubblewrap builds: upperdir=/oldroot<U>,workdir=/oldroot<W>,lowerdir=/oldroot<L>,userxattr
+	   = 17 + 2 + 17 + 2 + 18 + lower + 10 = lower + 66 for these two short folders */
+	size_t fixed = 17 + 2 + 17 + 2 + 18 + 10;
 
 	overlay_path_of(lower, 4095 - fixed);
 	chk("options of 4095 bytes fit", wpe_contain_overlay_fits(lower, upper, work), 1);
@@ -4898,6 +4899,39 @@ static void test_an_overlay_whose_options_fill_the_page_is_not_made(void)
 	overlay_path_of(lower, 4095 - fixed);
 	lower[10] = ',';
 	chk("a comma is escaped and takes the byte that makes 4096", wpe_contain_overlay_fits(lower, upper, work), 0);
+	overlay_path_of(lower, 4095 - fixed);
+	lower[10] = ':';
+	chk("a colon is escaped and takes the byte that makes 4096", wpe_contain_overlay_fits(lower, upper, work), 0);
+	overlay_path_of(lower, 4095 - fixed);
+	lower[10] = '\\';
+	chk("a backslash is escaped and takes the byte that makes 4096", wpe_contain_overlay_fits(lower, upper, work), 0);
+}
+
+#define HELPER_LONG_LINE   300     /* a line of the sandbox's own words longer than the trace keeps */
+#define HELPER_KEPT_HEAD   117     /* the first bytes of it that the trace keeps */
+#define HELPER_KEPT_TAIL   80      /* the last bytes, where the reason is */
+
+/* @scenario SC-ai-agent-99 */
+static void test_a_long_line_of_the_sandbox_keeps_its_start_and_its_last_words(void)
+{
+	char line[HELPER_LONG_LINE + 1], want[HELPER_KEPT_HEAD + 3 + HELPER_KEPT_TAIL + 1];
+	const char *at;
+	size_t i;
+
+	for (i = 0; i < HELPER_LONG_LINE; i++)
+		line[i] = (char)('a' + i % 26);
+	line[HELPER_LONG_LINE] = '\0';
+	memcpy(want, line, HELPER_KEPT_HEAD);
+	memcpy(want + HELPER_KEPT_HEAD, "...", 3);
+	memcpy(want + HELPER_KEPT_HEAD + 3, line + HELPER_LONG_LINE - HELPER_KEPT_TAIL, HELPER_KEPT_TAIL);
+	want[sizeof want - 1] = '\0';
+	reset_notes();
+	wpe_child_helper_stream_line(line, HELPER_LONG_LINE);
+	at = strstr(traced, "contain helper said: ");
+	chk_true("the long line is traced", at != NULL);
+	if (at)
+		chk_true("it keeps its first 117 bytes, '...', and its last 80", strncmp(at + 21, want, sizeof want - 1) == 0 &&
+		         at[21 + sizeof want - 1] == '\n');
 }
 
 /* @scenario SC-ai-contain-words-norun */
@@ -5063,6 +5097,7 @@ int main(int argc, char **argv)
 	test_the_channels_words_become_one_typed_outcome_and_one_sentence();
 	test_a_program_the_helper_cannot_execute_is_told_as_not_run_with_its_errno();
 	test_an_overlay_whose_options_fill_the_page_is_not_made();
+	test_a_long_line_of_the_sandbox_keeps_its_start_and_its_last_words();
 	test_a_lower_inherited_hard_limit_is_kept_not_raised();   /* last: the limit cannot be raised again */
 
 	drop_root();

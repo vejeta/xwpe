@@ -1632,8 +1632,10 @@ static int contain_argv_overlays(ContainVec *a, const WpeContainView *v)
 {
  size_t i;
 
+ int broken = wpe_child_test_hook(WPE_CHILD_HOOK_CONTAIN_WRAPPER);   /* a test: no source, so bubblewrap stops before the helper */
+
  for (i = 0; i < v->overlays.n && i < v->overlay_uppers.n && i < v->overlay_works.n; i++)
-  if (contain_vec_add2(a, CONTAIN_BW_OV_SRC, v->overlays.v[i]) ||
+  if ((!broken && contain_vec_add2(a, CONTAIN_BW_OV_SRC, v->overlays.v[i])) ||
       contain_vec_add(a, CONTAIN_BW_OVERLAY) || contain_vec_add(a, v->overlay_uppers.v[i]) ||
       contain_vec_add(a, v->overlay_works.v[i]) || contain_vec_add(a, v->overlays.v[i]))
    return -1;
@@ -3328,33 +3330,45 @@ static int contain_overlay_has(const WpeContainView *v, const char *dir)
 }
 
 /**
- * contain_overlay_layers - Make the private upper and work folders of one overlay.
- * @upper, @work: receive their paths.
- * Return: 1 when they were made, 0 when no room was given or it refused.
+ * contain_overlay_paths - Name the private upper and work folders of the next overlay, making none.
+ * @base: receives the layer's folder; @upper, @work: receive their paths; @n: their room.
+ * Return: 1 when they are named, 0 when no room was given or a path does not fit.
  *
  * What the user gets: what a hook writes into the private copy lands in
  * `layers/<k>/` of the start's own room, which the hook never sees, and goes
- * with the room when the start is over.
+ * with the room when the start is over.  Nothing is made yet, so an overlay
+ * that will not be mounted leaves no folder and uses no layer number.
  */
-static int contain_overlay_layers(char *upper, char *work, size_t n)
+static int contain_overlay_paths(char *base, char *upper, char *work, size_t n)
 {
- char layers[WPE_PATH_SIZE], base[WPE_PATH_SIZE], name[CONTAIN_LAYER_NAME_MAX];
+ char layers[WPE_PATH_SIZE], name[CONTAIN_LAYER_NAME_MAX];
 
  if (!contain_given || !contain_given->path[0] || wpe_path_join(layers, sizeof layers, contain_given->path, CONTAIN_ROOM_LAYERS) != 0 ||
-     WPE_FMT_WHOLE(name, "%d", contain_given->layers) != WPE_FMT_OK || wpe_path_join(base, sizeof base, layers, name) != 0)
+     WPE_FMT_WHOLE(name, "%d", contain_given->layers) != WPE_FMT_OK || wpe_path_join(base, n, layers, name) != 0)
   return 0;
+ return wpe_path_join(upper, n, base, CONTAIN_OVERLAY_UPPER) == 0 && wpe_path_join(work, n, base, CONTAIN_OVERLAY_WORK) == 0;
+}
+
+/**
+ * contain_overlay_layers - Make the folders contain_overlay_paths named, and take the layer number.
+ * Return: 1 when they were made, 0 when one refused.
+ */
+static int contain_overlay_layers(const char *base, const char *upper, const char *work)
+{
  contain_given->layers++;
- if (wpe_path_join(upper, n, base, CONTAIN_OVERLAY_UPPER) != 0 || wpe_path_join(work, n, base, CONTAIN_OVERLAY_WORK) != 0)
-  return 0;
  return mkdir(base, 0700) == 0 && mkdir(upper, 0700) == 0 && mkdir(work, 0700) == 0;
 }
 
 #define CONTAIN_OVERLAY_PAGE      4096   /* the kernel takes the mount options of one mount in one page */
 #define CONTAIN_OVERLAY_FIT_PAGE    1    /* contain_overlay_make: refuse a layer whose options pass the page */
 #define CONTAIN_OVERLAY_ANY_LENGTH  0    /* contain_overlay_make: ask for the layer whatever its length */
-#define CONTAIN_OVERLAY_OPT_LOWER "lowerdir="
-#define CONTAIN_OVERLAY_OPT_UPPER ",upperdir="
-#define CONTAIN_OVERLAY_OPT_WORK  ",workdir="
+/* The options string bubblewrap 0.8 to 0.11 builds is
+   `upperdir=/oldroot<U>,workdir=/oldroot<W>,lowerdir=/oldroot<L>,userxattr`: each folder is
+   reached through /oldroot and the string ends with the user-xattr flag. */
+#define CONTAIN_OVERLAY_OPT_LOWER ",lowerdir=/oldroot"
+#define CONTAIN_OVERLAY_OPT_UPPER "upperdir=/oldroot"
+#define CONTAIN_OVERLAY_OPT_WORK  ",workdir=/oldroot"
+#define CONTAIN_OVERLAY_OPT_TAIL  ",userxattr"
 #define CONTAIN_TRACE_OVERLAY_LONG "contain overlay too long, shown read-only: "
 
 /** contain_overlay_escaped_len - The length of @s as the overlay options carry it: a backslash, comma or colon takes a backslash before it. */
@@ -3373,19 +3387,21 @@ static size_t contain_overlay_escaped_len(const char *s)
  */
 static size_t contain_overlay_options_len(const char *lower, const char *upper, const char *work)
 {
- return sizeof CONTAIN_OVERLAY_OPT_LOWER - 1 + contain_overlay_escaped_len(lower) +
-        sizeof CONTAIN_OVERLAY_OPT_UPPER - 1 + contain_overlay_escaped_len(upper) +
-        sizeof CONTAIN_OVERLAY_OPT_WORK - 1 + contain_overlay_escaped_len(work);
+ return sizeof CONTAIN_OVERLAY_OPT_UPPER - 1 + contain_overlay_escaped_len(upper) +
+        sizeof CONTAIN_OVERLAY_OPT_WORK - 1 + contain_overlay_escaped_len(work) +
+        sizeof CONTAIN_OVERLAY_OPT_LOWER - 1 + contain_overlay_escaped_len(lower) +
+        sizeof CONTAIN_OVERLAY_OPT_TAIL - 1;
 }
 
 /**
- * contain_overlay_fits - Can the system mount this overlay?
+ * contain_overlay_fits - Do the mount options of this overlay fit in one page?
  * @lower, @upper, @work: the three folders.
  * Return: 1 when the options string, with its closing byte, fits in one page, 0 when it does not.
  *
- * What the user gets: in a workspace so deep that the system would refuse the
- * mount, the editor decides beforehand to show the git folder read-only, so
- * the checkpoint and the review still work, instead of the start being refused.
+ * What the user gets: bubblewrap before 0.12 passes the options in one page.
+ * In a workspace so deep that they would not fit, the editor decides
+ * beforehand to show the git folder read-only, so the checkpoint and the
+ * review still work, instead of the start being refused.
  */
 static int contain_overlay_fits(const char *lower, const char *upper, const char *work)
 {
@@ -3411,27 +3427,34 @@ int wpe_contain_overlay_fits(const char *lower, const char *upper, const char *w
  * contain_overlay_make - Show a git folder as read-only with a private layer over it.
  * @v: the view; @dir: the git folder.
  * Return: 1 when it is shown so, 0 when it cannot be (no scratch folder, a
- * folder that is not there, and with @fit_page a path too long for the system's
- * mount options), -1 out of memory.
+ * folder that is not there, and with @fit_page a path whose mount options pass
+ * the page of bubblewrap before 0.12), -1 out of memory.
  *
  * @fit_page is for the callers that have a read-only form to fall back to (the
- * checkpoint and the review's reads).  The hooks' form has none: a layer it
- * cannot have is a start refused, so it asks for the layer whatever its length.
+ * checkpoint and the review's reads).  The hooks' form has none: it asks for
+ * the layer whatever its length, notes in the view that it is long, and a start
+ * that bubblewrap then refuses says so (a newer bubblewrap mounts it).
  */
 static int contain_overlay_make(WpeContainView *v, const char *dir, int fit_page)
 {
- char real[WPE_PATH_SIZE], upper[WPE_PATH_SIZE], work[WPE_PATH_SIZE];
+ char real[WPE_PATH_SIZE], base[WPE_PATH_SIZE], upper[WPE_PATH_SIZE], work[WPE_PATH_SIZE];
+ int fits;
 
  if (!dir[0] || !contain_is_folder(dir) || !realpath(dir, real))
   return 0;
  if (contain_overlay_has(v, real))
   return 1;
- if (!contain_overlay_layers(upper, work, sizeof upper))
+ if (!contain_overlay_paths(base, upper, work, sizeof upper))
   return 0;
- if (fit_page && !contain_overlay_fits(real, upper, work)) {
+ fits = contain_overlay_fits(real, upper, work);
+ if (fit_page && !fits) {
   contain_overlay_trace_long(real);
   return 0;
  }
+ if (!fits)
+  v->overlay_deep = 1;    /* the hooks' form starts anyway: a newer bubblewrap mounts it, an older one says why it could not */
+ if (!contain_overlay_layers(base, upper, work))
+  return 0;
  if (wpe_contain_list_add(&v->overlays, real) || wpe_contain_list_add(&v->overlay_uppers, upper) ||
      wpe_contain_list_add(&v->overlay_works, work))
   return -1;
@@ -5212,6 +5235,7 @@ static int contain_plan_wrap(WpeContainPlan *plan, const WpeContainProfile *p,
   plan->wrapper = strdup(v.net == WPE_CONTAIN_NET_OPEN ? sys->pasta_path : sys->bwrap);
   rc = (plan->wrap && plan->wrapper) ? 0 : -1;
   plan->child.words_apart = v.streams != WPE_CONTAIN_STREAMS_MERGED;
+  plan->child.unstarted_note = v.overlay_deep ? WPE_CHILD_NOTE_OVERLAY_DEEP : WPE_CHILD_NOTE_NONE;
   if (rc == 0 && p->git_form == WPE_CONTAIN_FORM_HOOKS && contain_plan_env_hook_caches(plan, &v) != 0)
    rc = -1;
  }
@@ -5657,8 +5681,12 @@ static void contain_on_helper_refused(unsigned missing)
 
 #define CONTAIN_TRACE_NORUN "contain start norun errno="
 #define CONTAIN_TRACE_UNSTARTED "contain start unstarted"
+#define CONTAIN_TRACE_UNSTARTED_DEEP "contain start unstarted: overlay options past the mount page"
 #define CONTAIN_TRACE_LOST "contain end word missing"
 #define CONTAIN_SAY_UNSTARTED "[AI] this command was not run: the sandbox could not be started\n"
+#define CONTAIN_SAY_OVERLAY_DEEP \
+ "[AI] this command was not run: the workspace path is too deep for the sandbox's private copy of git on this " \
+ "system (mount options over 4096 bytes); move the workspace to a shorter path\n"
 #define CONTAIN_TRACE_ARG_MAX 16
 
 /**
@@ -5700,16 +5728,25 @@ static void contain_trace_outcome(const char *head, int arg)
 
 /**
  * contain_say_unstarted - The sentence of a start no helper answered.
- * @buf, @n: receive it.
+ * @note: WPE_CHILD_NOTE_*, what the plan knew; @buf, @n: receive it.
  *
  * The network or namespace wrapper failed before the helper ran, so what
  * this system gives is not what the editor learned: the next start is judged
  * on a fresh probe, as after a refusal.
+ *
+ * What the user gets: when the plan had to start with a private copy of git
+ * whose mount options pass one page (a workspace path too deep), the sentence
+ * says that and what to do, instead of only that the sandbox did not start.
  */
-static void contain_say_unstarted(char *buf, size_t n)
+static void contain_say_unstarted(int note, char *buf, size_t n)
 {
  contain_trace_outcome(CONTAIN_TRACE_UNSTARTED, -1);
  wpe_contain_system_forget();
+ if (note == WPE_CHILD_NOTE_OVERLAY_DEEP) {
+  wpe_child_trace_note(CONTAIN_TRACE_UNSTARTED_DEEP);
+  wpe_fmt_shown(buf, n, "%s", CONTAIN_SAY_OVERLAY_DEEP);
+  return;
+ }
  wpe_fmt_shown(buf, n, "%s", CONTAIN_SAY_UNSTARTED);
 }
 
@@ -5739,7 +5776,7 @@ int wpe_contain_outcome_text(const WpeChild *c, const char *prog, char *buf, siz
   contain_say_not_held((unsigned)c->outcome_arg, buf, n);
   return 1;
  case WPE_CHILD_OUTCOME_UNSTARTED:
-  contain_say_unstarted(buf, n);
+  contain_say_unstarted(c->unstarted_note, buf, n);
   return 1;
  case WPE_CHILD_OUTCOME_LOST:
   contain_trace_outcome(CONTAIN_TRACE_LOST, -1);
@@ -5750,25 +5787,6 @@ int wpe_contain_outcome_text(const WpeChild *c, const char *prog, char *buf, siz
 }
 
 #define CONTAIN_TRACE_OWN_STDERR "contain start refused: its standard error cannot be a stream of its own"
-/**
- * wpe_contain_text_is_refusal - Is @out the sentence of a start the sandbox did not run?
- * @out: the text a start answered with.
- * Return: 1 when it begins with one of the sandbox's own sentences (not held, not started), 0 otherwise.
- *
- * What the user gets: a step that failed because the sandbox would not start
- * is told as that, and not as a fault of the program that was to run in it.
- * An exit status alone cannot tell the two apart.
- */
-int wpe_contain_text_is_refusal(const char *out)
-{
- static const char *const words[] = { WPE_CONTAIN_SAY_NO_LOCK, WPE_CONTAIN_SAY_NOT_HELD, CONTAIN_SAY_UNSTARTED, NULL };
- int i;
-
- for (i = 0; words[i]; i++)
-  if (strncmp(out, words[i], strlen(words[i])) == 0)
-   return 1;
- return 0;
-}
 
 #define CONTAIN_OWN_STDERR_REFUSAL \
  "[AI] not started: the standard error of a command in the sandbox is its output or nothing, never a stream of its own."

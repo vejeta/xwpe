@@ -305,9 +305,9 @@ const char *wpe_contain_notice_once(char *buf, size_t n, int engine);
    tool profile is not held. */
 const char *wpe_contain_flash_line(char *buf, size_t n, int web);
 void wpe_contain_notice_reset(void);      /* the tests: say it again */
-/* Can the system mount an overlay of these folders? 1 when its options string
-   fits in one page (the sandbox shows a git folder read-only past it), else 0. */
-int wpe_contain_text_is_refusal(const char *out);   /* is @out the sandbox's own sentence of a start it did not run? */
+/* Do the mount options of an overlay of these folders fit in one page?  Bubblewrap before
+   0.12 passes them in one page (the editor then shows a git folder read-only past it);
+   0.13 has no such limit.  1 when they fit, else 0. */
 int wpe_contain_overlay_fits(const char *lower, const char *upper, const char *work);
 
 /* ---- lists of paths, the view of the sandbox and the wrapper's argv ------- */
@@ -343,6 +343,8 @@ typedef struct WpeContainView {
                                     own store, as git-lfs keeps) lands in the upper and is dropped with it */
  WpeContainList overlay_uppers;  /* the upper layer of each overlay, same order */
  WpeContainList overlay_works;   /* the work folder of each overlay, same order */
+ int overlay_deep;               /* an overlay the hooks' form asked for has options past the mount page
+                                    (bubblewrap before 0.12 may then not start): the plan carries it as a note */
  WpeContainList mask_dirs;       /* folders replaced by an empty one, after everything else */
  WpeContainList mask_files;      /* files replaced by an empty one, after everything else */
  char home_name[WPE_PATH_SIZE];  /* the home as the process names it, when that is a link to v->home */

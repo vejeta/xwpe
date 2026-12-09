@@ -639,7 +639,7 @@ static void wpe_child_helper_line_cut(char *cut, const char *text, size_t len)
  * Cut to a fixed length, control bytes shown as "?", so a sandbox program
  * cannot make a line of the trace of its own.  An empty line says nothing.
  */
-static void wpe_child_helper_stream_line(const char *text, size_t len)
+void wpe_child_helper_stream_line(const char *text, size_t len)
 {
  char line[sizeof WPE_CHILD_HELPER_SAID + WPE_CHILD_HELPER_LINE_MAX];
  char cut[WPE_CHILD_HELPER_LINE_MAX];
@@ -2074,7 +2074,8 @@ static int wpe_child_tty_name_is(const char *name, int fd)
 }
 
 /** XWPE_TEST_FAIL: a comma-separated list of the steps a test makes fail, as
-    in the file operations and the writer.  Here: WPE_CHILD_HOOK_OPENPTY. */
+    in the file operations and the writer.  Here: WPE_CHILD_HOOK_OPENPTY and
+    WPE_CHILD_HOOK_CONTAIN_WRAPPER (we_child.h). */
 #define WPE_CHILD_TEST_FAIL_ENV  "XWPE_TEST_FAIL"
 #define WPE_CHILD_HOOK_OPENPTY   "openpty"
 
@@ -2086,7 +2087,7 @@ static int wpe_child_tty_name_is(const char *name, int fd)
  * every system and without replacing a library function.
  * Return: 1 when XWPE_TEST_FAIL names @name, else 0.
  */
-static int wpe_child_test_hook(const char *name)
+int wpe_child_test_hook(const char *name)
 {
  const char *v = getenv(WPE_CHILD_TEST_FAIL_ENV);
  size_t len = strlen(name);
@@ -3723,6 +3724,7 @@ int wpe_child_start(const WpeChildSpec *spec, WpeChild *c,
  pid_t pid;
 
  wpe_child_reset(c);
+ c->unstarted_note = spec->contain ? spec->contain->unstarted_note : WPE_CHILD_NOTE_NONE;
  if (wpe_child_unplanned(spec) || wpe_child_unsaid(spec))
  {
   errno = EPERM;
