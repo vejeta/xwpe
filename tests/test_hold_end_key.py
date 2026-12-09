@@ -167,6 +167,26 @@ def test_the_release_after_a_key_ended_the_hold_chooses_nothing(tmp_path, typed)
         assert w.alive()
 
 
+# @scenario SC-hold-end-key-09
+def test_a_drag_report_after_a_key_ended_the_hold_is_not_a_press(tmp_path):
+    """As the row above, with one more motion report between the key and the
+    release: a drag report moves the pointer and presses nothing, so New did
+    not run.  The terminal entry has no SGR mouse key, so the raw reports
+    reach the editor's own decoder."""
+    with WpeSession(str(tmp_path), SEED, env_extra={"TERM": "vt220"}) as w:
+        _press_file_title(w)
+        col, row = _find(w, "Quick Open")
+        w.key(_sgr(32, col + 1, row - 1), delay=SETTLE_S)      # the New row
+        w.key("z", delay=SETTLE_S)
+        w.key(_sgr(32, col + 2, row - 1), delay=SETTLE_S)      # one more motion
+        w.key(_sgr(0, col + 2, row - 1, press=False), delay=SETTLE_S)
+        assert "Noname" not in _screen(w), \
+            "a motion report after a key was taken as a press and ran New"
+        w.key(ESC, delay=SETTLE_S)
+        assert "Quick Open" not in _screen(w), "Esc did not close the menu"
+        assert w.alive()
+
+
 # @scenario SC-hold-end-key-07
 def test_a_drag_from_the_open_menus_own_title_runs_the_row_let_go_on(tmp_path):
     """File is clicked (it stays open) and pressed again, then dragged to New

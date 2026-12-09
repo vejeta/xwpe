@@ -2882,35 +2882,49 @@ static Bool e_x_probe_wakes_a_hold_or_key(Display *dpy, XEvent *ev, XPointer arg
  return e_x_probe_wakes_a_hold(dpy, ev, arg);
 }
 
+/* What a hold's queue probe found first: neither, a typed key, or the
+   release of the button. */
+enum { E_X_HOLD_FIRST_NONE, E_X_HOLD_FIRST_KEY, E_X_HOLD_FIRST_RELEASE };
+
 /**
- * e_x_probe_finds_a_typed_key - Note a typed key in the queue and leave
- * every event queued.
+ * e_x_probe_finds_first_key_or_release - Note which of a typed key and a
+ * button release comes first in the queue; every event stays queued.
  */
-static Bool e_x_probe_finds_a_typed_key(Display *dpy, XEvent *ev, XPointer arg)
+static Bool e_x_probe_finds_first_key_or_release(Display *dpy, XEvent *ev,
+                                                 XPointer arg)
 {
+ int *first = (int *)arg;
+
  (void)dpy;
+ if (*first != E_X_HOLD_FIRST_NONE)
+  return False;
  if (e_x_is_a_typed_key(ev))
-  *(int *)arg = 1;
+  *first = E_X_HOLD_FIRST_KEY;
+ else if (ev->type == ButtonRelease)
+  *first = E_X_HOLD_FIRST_RELEASE;
  return False;
 }
 
 /**
- * e_x_hold_key_queued - Has the user typed a key during the hold?
+ * e_x_hold_first_decisive - Which came first during the hold, a typed key or
+ * the release of the button?
  *
- * The key is not read: it stays queued, so the reader after the hold finds
- * it once.
- * Return: non-zero when a typed key waits in the queue.
+ * What the user gets: a release followed by a key in one wake runs the row
+ * the release was on, and a key followed by a release chooses nothing, in the
+ * order the user did them.  Nothing is read: the reader after the hold finds
+ * the key once.
+ * Return: E_X_HOLD_FIRST_KEY, E_X_HOLD_FIRST_RELEASE or E_X_HOLD_FIRST_NONE.
  */
-static int e_x_hold_key_queued(void)
+static int e_x_hold_first_decisive(void)
 {
  XEvent ev;
- int found = 0;
+ int first = E_X_HOLD_FIRST_NONE;
 
  if (!e_x_conn_usable("a key typed during a held button"))
-  return 0;
- XCheckIfEvent(WpeXInfo.display, &ev, e_x_probe_finds_a_typed_key,
-               (XPointer)&found);
- return found;
+  return E_X_HOLD_FIRST_NONE;
+ XCheckIfEvent(WpeXInfo.display, &ev, e_x_probe_finds_first_key_or_release,
+               (XPointer)&first);
+ return first;
 }
 
 /**
@@ -3067,9 +3081,10 @@ static EHoldWake fk_x_hold_wait(int bound_ms)
  if (!e_x_conn_usable("a held button"))
   return E_HOLD_WAKE_LOST;
  e_x_hold_serve_queued();
- /* A key typed ends the hold: the click is not chosen and the key waits in
-    the queue for the reader after it. */
- if (e_x_hold_key_queued())
+ /* A key typed before the release ends the hold: the click is not chosen and
+    the key waits in the queue for the reader after it.  A release that came
+    first is taken as the pointer's word, and the key ends the next wait. */
+ if (e_x_hold_first_decisive() == E_X_HOLD_FIRST_KEY)
   return E_HOLD_WAKE_KEY;
  if (e_x_hold_take_queued())
   return E_HOLD_WAKE_POINTER;

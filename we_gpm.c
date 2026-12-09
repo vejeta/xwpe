@@ -189,7 +189,7 @@ static int s_gpm_have_last = 0;
 static unsigned long s_gpm_events = 0;
 /* The keyboard's descriptor, which a hold mutes in the loop, and what it
    was watched for before. */
-static int s_gpm_kbd_fd = STDIN_FILENO;
+static const int s_gpm_kbd_fd = STDIN_FILENO;
 static int s_gpm_kbd_events = -1;
 /* A key ended a hold while the button was down: the motion and the release
    that follow belong to that hold, not to a click (WpeGpmReportIsOwed). */
@@ -341,6 +341,11 @@ EHoldWake WpeGpmHoldWait(int bound_ms)
  e_fd_hold_wait(WpeTermGpmWatched(), bound_ms);
  if (WpeTermHoldWalkRan())
   return(E_HOLD_WAKE_LAID_OUT);
+ /* The keyboard and the console are two descriptors and gpm stamps no time
+    on a report, so a key and a release that arrive in one wake cannot be
+    put in order.  The key wins, which chooses nothing: the wrong answer to
+    a release that came first is a row not run, never a row run by mistake.
+    A key that was already waiting when the wait began is caught above. */
  if (WpeGpmKeyWaiting())
  {
   s_gpm_release_owed = 1;

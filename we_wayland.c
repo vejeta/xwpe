@@ -86,6 +86,8 @@ static int g_mouse_pending;       /* a click/scroll code awaiting e_w_getch */
 static unsigned long g_ptr_events; /* pointer events heard so far: a held
                                       button's wait compares it before and
                                       after to tell the pointer woke it   */
+static unsigned long g_ptr_releases; /* button releases heard so far        */
+static int g_ptr_release_after_key;  /* the last release found a key queued  */
 static const char *g_wl_mousetest;/* XWPE_WL_MOUSETEST: report first mouse code */
 static const char *g_wl_dump_path;/* XWPE_WL_DUMP: mirror each frame to this PPM */
 
@@ -979,6 +981,22 @@ static void ptr_motion(void *data, struct wl_pointer *p, uint32_t time,
  g_ptr_py = wl_fixed_to_int(sy);
 }
 
+/**
+ * wl_note_release_order - Note whether a key was already typed when a button
+ * came up.
+ *
+ * What the user gets: a release followed by a key in one wake runs the row
+ * the release was on, and a key followed by a release chooses nothing, in
+ * the order the user did them (the hold's wait reads this after one
+ * dispatch, where both have arrived).  Wayland has no queue the two share,
+ * so the order is noted when the release is heard.
+ */
+static void wl_note_release_order(void)
+{
+ g_ptr_release_after_key = (wpe_wlkeys_waiting() > 0);
+ g_ptr_releases++;
+}
+
 static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
                        uint32_t time, uint32_t button, uint32_t state)
 {
@@ -1008,6 +1026,7 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
  else
  {
   g_ptr_btn &= ~bit;
+  wl_note_release_order();
  }
 }
 
@@ -2392,6 +2411,7 @@ static void wl_conn_hold_dispatch(int bound_ms)
 static EHoldWake fk_w_hold_wait(int bound_ms)
 {
  unsigned long before = g_ptr_events;
+ unsigned long releases_before = g_ptr_releases;
 
  if (!WpeWl.display || WpeWl.lost)
   return E_HOLD_WAKE_LOST;
@@ -2400,7 +2420,10 @@ static EHoldWake fk_w_hold_wait(int bound_ms)
  wl_conn_hold_dispatch(bound_ms);
  if (WpeWl.lost)
   return E_HOLD_WAKE_LOST;
- if (wpe_wlkeys_waiting() > 0)
+ /* A release heard before the key is the pointer's word; the key waits and
+    ends the next wait. */
+ if (wpe_wlkeys_waiting() > 0 &&
+     !(g_ptr_releases != releases_before && !g_ptr_release_after_key))
   return E_HOLD_WAKE_KEY;
  if (g_ptr_events != before)
   return E_HOLD_WAKE_POINTER;

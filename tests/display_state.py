@@ -418,6 +418,14 @@ class Door:
             if self._display_alive():
                 self._run("keyup", name)
 
+    def release_and_key(self, button, name, window=None):
+        """Let go of @button and type the key @name (to @window, or to the
+        focus) in ONE call of the sender, so both reach the editor in the
+        same wake.  The held_button body that wraps it lets go once more at
+        its end, which the server ignores."""
+        options = self._key_options(window)
+        self._run(*(["mouseup", str(button), "key"] + options + [name]))
+
     # -- windows --------------------------------------------------------
 
     def geometry(self, window):

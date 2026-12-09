@@ -11,6 +11,8 @@ same rows (tests/wayland/test_hold_end_key.py).  The release that follows a
 key-ended hold is never read as a click on these displays, so the rows show
 the result: the menu entry or the dialog button under the pointer did not run.
 """
+import os
+import signal
 import time
 
 import pytest
@@ -52,6 +54,17 @@ def _click_the_file_title(xwpe):
     with _hold_at(xwpe, FILE_TITLE):
         _settle()
     _settle()
+
+
+def _send_while_stopped(xwpe, send):
+    """Run @send with the editor stopped (by its exact pid) and let it go on
+    after, so what @send sends is all queued when the editor next wakes: the
+    release and the key arrive in one wake, as they do from a fast hand."""
+    os.kill(xwpe.proc.pid, signal.SIGSTOP)
+    try:
+        send()
+    finally:
+        os.kill(xwpe.proc.pid, signal.SIGCONT)
 
 
 # @scenario SC-hold-end-key-01
@@ -103,6 +116,25 @@ def test_a_press_on_the_open_menus_own_title_closes_it(xwpe):
     after = xwpe.screenshot()
     assert changed_pixels(before, after) < SAME_SCREEN_PIXELS, \
         "a press on the open menu's own title opened it again"
+
+
+# @scenario SC-hold-end-key-10
+@pytest.mark.parametrize("xwpe", [PLAIN_ENV], indirect=True)
+def test_a_release_followed_by_a_key_in_one_wake_runs_the_row(xwpe):
+    """Pressed on File and dragged to its File-Manager row, the button let go
+    and a key typed in the same call: the release came first, so the row
+    ran."""
+    with _hold_at(xwpe, FILE_TITLE):
+        _settle()
+        _move(xwpe, FILE_MANAGER_ROW)
+        _settle()
+        menu_open = xwpe.screenshot()
+        _send_while_stopped(xwpe, lambda: _door(xwpe).release_and_key(
+            1, "Down", window=_window(xwpe)))
+    _settle()
+    after = xwpe.screenshot()
+    assert changed_pixels(menu_open, after) > ROW_RAN_PIXELS, \
+        "the row did not run when the release came before the key"
 
 
 # @scenario SC-hold-end-key-07

@@ -2672,6 +2672,9 @@ static int e_t_getch_poll(void)
    set_escdelay(25) above. */
 #define ESC_ALT_DELAY_MS 25
 
+/* Bit 0x20 of an SGR button field marks a motion report (a drag). */
+#define SGR_MOUSE_MOTION_BIT 0x20
+
 /* Map an SGR (1006) mouse report's button field @b and final byte @final to the
    ncurses bstate bits e_t_mouse_apply_event() expects, so a hand-decoded SGR
    event is indistinguishable from one getmouse() would have returned.  Bit 0x40
@@ -2687,6 +2690,16 @@ static mmask_t e_t_sgr_bstate(int b, int final)
      not dispatched through the button bitmask anyway, so report no buttons. */
   return 0;
 #endif
+ if (b & SGR_MOUSE_MOTION_BIT)
+ {
+  /* A drag report: the button is already down, so this moves the pointer
+     and presses nothing, as getmouse reports it. */
+#ifdef REPORT_MOUSE_POSITION
+  return REPORT_MOUSE_POSITION;
+#else
+  return 0;
+#endif
+ }
  if (final == 'm')
  {
   switch (b & 3)
