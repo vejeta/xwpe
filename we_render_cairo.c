@@ -1422,6 +1422,32 @@ static int cr_query_desktop_font(char *fontname, size_t size)
  return(wpe_capture_succeeded(ran, status) && fontname[0] != '\0');
 }
 
+/**
+ * cr_font_family_installed - Can the editor draw with this font family?
+ * @family: a family from the desktop's setting, e.g. "JetBrains Mono".
+ *
+ * A desktop setting can name a font this machine does not have: Homebrew's
+ * gsettings on macOS answers GNOME's default, "Adwaita Mono".  The font map
+ * would then draw with a face of its own choosing, often a proportional one
+ * whose wide "M" sets the cell, so every letter would stand alone in a cell
+ * too wide for it.  Asking first lets the editor keep "monospace" instead.
+ *
+ * Return: 1 when the font map lists @family (case does not matter), else 0.
+ */
+static int cr_font_family_installed(const char *family)
+{
+ PangoFontFamily **families = NULL;
+ int count = 0, i, found = 0;
+
+ pango_font_map_list_families(pango_cairo_font_map_get_default(),
+                              &families, &count);
+ for (i = 0; i < count && !found; i++)
+  found = g_ascii_strcasecmp(pango_font_family_get_name(families[i]),
+                             family) == 0;
+ g_free(families);
+ return found;
+}
+
 static const char *cr_get_system_monospace_font(void)
 {
  static char fontname[CR_FONT_QUERY_MAX];
@@ -1444,7 +1470,9 @@ static const char *cr_get_system_monospace_font(void)
    while (e > s && *e >= '0' && *e <= '9') *e-- = 0;
    while (e > s && *e == ' ') *e-- = 0;
   }
-  if (*s) return s;
+  /* A family the machine lacks gives way to "monospace"; the size stays,
+     it is still the size the user asked for. */
+  if (*s && cr_font_family_installed(s)) return s;
  }
  return "monospace";
 }

@@ -20,6 +20,12 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* `xwpe` no longer draws its text spaced out in a grid too wide for the
+  window when the desktop's monospace font is not installed.  Homebrew's
+  gsettings on macOS answers GNOME's default, "Adwaita Mono"; the font map
+  put a proportional face in its place, whose wide "M" set the cell.  A
+  family the machine lacks now gives way to "monospace", at the size the
+  setting asks for.
 * The XQuartz build of `xwpe` on macOS no longer crashes at start.  configure
   took libX11 from /usr/X11 (XQuartz's own libraries) and Pango from
   Homebrew, so the editor loaded two Cairos and died in its first Pango
