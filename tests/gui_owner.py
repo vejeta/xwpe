@@ -919,9 +919,11 @@ ROW_CLOCK.own_file(wait_for.__code__.co_filename)
 # The suffix of a name decides its unit: the editor reads *_MS in
 # milliseconds and every other duration in whole seconds.
 PRODUCT_MS_SUFFIX = "_MS"
-PRODUCT_NAME_SUFFIXES = ("TIMEOUT", "_MS", "_S")
-# The option names of xwperc that hold a duration, read from we_opt.c.
-PRODUCT_OPTION_SUFFIX = "Timeout"
+PRODUCT_NAME_SUFFIXES = ("TIMEOUT", "_MS", "_S", "_NOTICE")
+# The option names of xwperc that hold a duration, read from we_opt.c
+# (AIStallNotice is the seconds of silence before the notice of a long wait;
+# KeysNotice is a flag, so the suffix is the whole name and not "Notice").
+PRODUCT_OPTION_SUFFIXES = ("Timeout", "AIStallNotice")
 _PRODUCT_NAMES = {}
 
 
@@ -1005,10 +1007,21 @@ def product_option_line(name, amount):
     """The xwperc line `<name> : <seconds>` for an option that holds a
     duration (AIToolTimeout, AIAnswerTimeout), stretched by the wait scale
     and rounded up to whole seconds, with its newline."""
-    if not name.endswith(PRODUCT_OPTION_SUFFIX):
+    if not name.endswith(PRODUCT_OPTION_SUFFIXES):
         raise ValueError("%s is not a duration option (its name ends in %s)"
-                         % (name, PRODUCT_OPTION_SUFFIX))
+                         % (name, " or ".join(PRODUCT_OPTION_SUFFIXES)))
     return "%s : %d\n" % (name, int(-(-scaled(amount) // 1)))
+
+
+def product_option_malformed(name, text):
+    """The xwperc line `<name> : <text>` for a row that gives a duration
+    option a value that is not whole seconds (`1m`), to see the editor refuse
+    it.  The text is the row's own and is not scaled: it is not a duration.
+    The name is checked like product_option_line's."""
+    if not name.endswith(PRODUCT_OPTION_SUFFIXES):
+        raise ValueError("%s is not a duration option (its name ends in %s)"
+                         % (name, " or ".join(PRODUCT_OPTION_SUFFIXES)))
+    return "%s : %s\n" % (name, text)
 
 
 def elapsed_within(start, bound_s, what="the operation"):

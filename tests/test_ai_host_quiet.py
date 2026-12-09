@@ -21,8 +21,8 @@ import gui_owner
 from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen, wait_until
 
 SEED = "int main(void){return 0;}\n"
-NOTICE_S = "2"
-KEEP_NOTICE_S = "4"      # long enough to look at the menu between the key and the next notice
+NOTICE_S = 2             # the notice time at scale 1; the editor is handed it scaled
+KEEP_NOTICE_S = 4        # long enough to look at the menu between the key and the next notice
 POLL_S = 25
 WIDE = 180               # the notice is one wrapped row; a wide terminal keeps a phrase on one line
 POKES = 3                # output bursts of the steady engine
@@ -88,7 +88,7 @@ MOCK_EXITS = textwrap.dedent('''\
 def _env(mock, trace):
     return {"XWPE_AI_ENABLE": "1", "XWPE_AI_AGENT_ENGINE": "claude-code",
             "XWPE_AI_HOST_CMD": "python3 %s" % mock, "XWPE_AI_TRACE": str(trace),
-            "XWPE_AI_STALL_NOTICE": NOTICE_S}
+            **gui_owner.product_env("XWPE_AI_STALL_NOTICE", NOTICE_S)}
 
 
 def _screen(s):
@@ -144,7 +144,7 @@ def test_alt_g_w_keeps_waiting_on_a_quiet_hosted_engine(tmp_path):
     mock.write_text(MOCK_SILENT)
     trace = tmp_path / "h.trace"
     env = _env(mock, trace)
-    env["XWPE_AI_STALL_NOTICE"] = KEEP_NOTICE_S
+    env.update(gui_owner.product_env("XWPE_AI_STALL_NOTICE", KEEP_NOTICE_S))
     with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env, filename="t.c") as s:
         s._drain(0.5)
         _task(s, "read the whole tree")
@@ -162,7 +162,7 @@ def test_alt_g_w_keeps_waiting_on_a_quiet_hosted_engine(tmp_path):
         s.key("\033"); s._drain(0.8)
         assert wait_screen(s, "turn interrupted", tmo=8), _screen(s)
     silences = [int(n) for n in re.findall(r"host wait notice=\d+ silence_s=(\d+)", _trace(trace))[:2]]
-    assert silences[1] >= silences[0] + int(KEEP_NOTICE_S), \
+    assert silences[1] >= silences[0] + int(gui_owner.product_duration("XWPE_AI_STALL_NOTICE", KEEP_NOTICE_S)), \
         "the second notice came before one notice time after the key: %s" % silences
 
 
@@ -190,7 +190,7 @@ def test_the_time_a_permission_box_was_up_is_not_the_engines_quiet(tmp_path):
     trace = tmp_path / "h.trace"
     env = _env(mock, trace)
     env["XWPE_AI_POLICY"] = "ask"
-    env["XWPE_AI_STALL_NOTICE"] = KEEP_NOTICE_S
+    env.update(gui_owner.product_env("XWPE_AI_STALL_NOTICE", KEEP_NOTICE_S))
     with WpeSession(str(tmp_path), SEED, cols=WIDE, env_extra=env, filename="t.c") as s:
         s._drain(0.5)
         _task(s, "use the tool")
@@ -204,7 +204,7 @@ def test_the_time_a_permission_box_was_up_is_not_the_engines_quiet(tmp_path):
         s.key("\033"); s._drain(0.8)
     assert "host wait notice" not in early, "the box's time counted as the engine's quiet:\n" + early
     silence = int(re.search(r"host wait notice=1 silence_s=(\d+)", _trace(trace)).group(1))
-    assert silence < BOX_HELD_S, "the notice counted the box's time: %d s" % silence
+    assert silence < gui_owner.scaled(BOX_HELD_S), "the notice counted the box's time: %d s" % silence
 
 
 # @scenario SC-ai-runtime-70
@@ -239,7 +239,7 @@ def test_a_hosted_engine_that_exits_leaves_no_notice(tmp_path):
         _task(s, "go")
         assert wait_until(s, lambda: "ended" in _screen(s), tmo=POLL_S,
                           what="the end of the session"), _screen(s)
-        s._drain(float(NOTICE_S) * 2 + 1)        # longer than the notice would take
+        s._drain(NOTICE_S * 2 + 1)               # longer than the notice would take (both scaled)
         screen = _screen(s)
     assert "process alive" not in screen, screen
     assert "host wait notice" not in _trace(trace), _trace(trace)
