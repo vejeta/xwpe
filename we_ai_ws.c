@@ -1441,6 +1441,8 @@ static int ws_git_tracks_workspace(const char *q)
  WS_GIT_WORD " add -u -- . >/dev/null 2>&1 && " \
  "T=$(" WS_GIT_WORD " write-tree) && " WS_GIT_WORD " commit-tree -p HEAD -m checkpoint \"$T\" && echo \"$A\""
 
+static int ws_stash_sandbox_refused;   /* the last checkpoint start was answered with the sandbox's own refusal */
+
 /**
  * ws_git_stash_ref - Save the workspace as git sees it, as the revert's reference.
  * @q: the shell-quoted workspace.
@@ -1474,6 +1476,7 @@ static int ws_git_stash_ref(const char *q)
  use.out_folders = folders;
  use.keep = &ws_store;
  out = ws_git_run_with(cmd, &status, WS_GIT_KIND_CHECKPOINT, WPE_CONTAIN_SIGN_NONE, &use);
+ ws_stash_sandbox_refused = out && wpe_contain_text_is_refusal(out);
  if (status != 0 || !out) { free(out); ws_store_drop(); return -1; }
  nl = strchr(out, '\n');
  if (!nl) { free(out); ws_store_drop(); return -1; }
@@ -1673,6 +1676,12 @@ static void ws_say_checkpoint_fell_back(FENSTER *f, const char *q)
   wpe_ai_pane_error(f, "checkpoint: this repository has no commit yet, so the checkpoint keeps copies of the files open "
                     "in the editor and the review cannot see changes to other files. The review's c (commit) comes "
                     "after the first commit.");
+  return;
+ }
+ if (ws_stash_sandbox_refused) {
+  wpe_ai_trace("checkpoint through git not run: the sandbox refused the start, snapshot copies of the open files only");
+  wpe_ai_pane_error(f, "checkpoint: the sandbox that holds git could not be started on this system, so only the "
+                    "files open in the editor are kept. The review cannot see changes to other files.");
   return;
  }
  wpe_ai_trace("checkpoint through git failed: snapshot copies of the open files only");

@@ -4875,6 +4875,31 @@ static void test_the_channels_words_become_one_typed_outcome_and_one_sentence(vo
 	}
 }
 
+/* Fill @buf with a path of @len bytes ("/aaaa...") */
+static void overlay_path_of(char *buf, size_t len)
+{
+	memset(buf, 'a', len);
+	buf[0] = '/';
+	buf[len] = '\0';
+}
+
+/* @scenario SC-ai-agent-99 */
+static void test_an_overlay_whose_options_fill_the_page_is_not_made(void)
+{
+	static char lower[5000];
+	const char *upper = "/u", *work = "/w";
+	/* lowerdir= (9) + lower + ,upperdir= (10) + 2 + ,workdir= (9) + 2 = lower + 32 */
+	size_t fixed = 9 + 10 + 2 + 9 + 2;
+
+	overlay_path_of(lower, 4095 - fixed);
+	chk("options of 4095 bytes fit", wpe_contain_overlay_fits(lower, upper, work), 1);
+	overlay_path_of(lower, 4096 - fixed);
+	chk("options of 4096 bytes do not", wpe_contain_overlay_fits(lower, upper, work), 0);
+	overlay_path_of(lower, 4095 - fixed);
+	lower[10] = ',';
+	chk("a comma is escaped and takes the byte that makes 4096", wpe_contain_overlay_fits(lower, upper, work), 0);
+}
+
 /* @scenario SC-ai-contain-words-norun */
 static void test_a_program_the_helper_cannot_execute_is_told_as_not_run_with_its_errno(void)
 {
@@ -5037,6 +5062,7 @@ int main(int argc, char **argv)
 	test_a_command_sees_the_workspace_and_not_the_machines_tmp_or_home();
 	test_the_channels_words_become_one_typed_outcome_and_one_sentence();
 	test_a_program_the_helper_cannot_execute_is_told_as_not_run_with_its_errno();
+	test_an_overlay_whose_options_fill_the_page_is_not_made();
 	test_a_lower_inherited_hard_limit_is_kept_not_raised();   /* last: the limit cannot be raised again */
 
 	drop_root();

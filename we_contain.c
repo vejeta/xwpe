@@ -3349,13 +3349,76 @@ static int contain_overlay_layers(char *upper, char *work, size_t n)
  return mkdir(base, 0700) == 0 && mkdir(upper, 0700) == 0 && mkdir(work, 0700) == 0;
 }
 
+#define CONTAIN_OVERLAY_PAGE      4096   /* the kernel takes the mount options of one mount in one page */
+#define CONTAIN_OVERLAY_FIT_PAGE    1    /* contain_overlay_make: refuse a layer whose options pass the page */
+#define CONTAIN_OVERLAY_ANY_LENGTH  0    /* contain_overlay_make: ask for the layer whatever its length */
+#define CONTAIN_OVERLAY_OPT_LOWER "lowerdir="
+#define CONTAIN_OVERLAY_OPT_UPPER ",upperdir="
+#define CONTAIN_OVERLAY_OPT_WORK  ",workdir="
+#define CONTAIN_TRACE_OVERLAY_LONG "contain overlay too long, shown read-only: "
+
+/** contain_overlay_escaped_len - The length of @s as the overlay options carry it: a backslash, comma or colon takes a backslash before it. */
+static size_t contain_overlay_escaped_len(const char *s)
+{
+ size_t n = 0;
+
+ for (; *s; s++)
+  n += (*s == '\\' || *s == ',' || *s == ':') ? 2 : 1;
+ return n;
+}
+
+/**
+ * contain_overlay_options_len - The length of the options string the sandbox builds for one overlay.
+ * @lower, @upper, @work: the three folders, as they are given to the sandbox.
+ */
+static size_t contain_overlay_options_len(const char *lower, const char *upper, const char *work)
+{
+ return sizeof CONTAIN_OVERLAY_OPT_LOWER - 1 + contain_overlay_escaped_len(lower) +
+        sizeof CONTAIN_OVERLAY_OPT_UPPER - 1 + contain_overlay_escaped_len(upper) +
+        sizeof CONTAIN_OVERLAY_OPT_WORK - 1 + contain_overlay_escaped_len(work);
+}
+
+/**
+ * contain_overlay_fits - Can the system mount this overlay?
+ * @lower, @upper, @work: the three folders.
+ * Return: 1 when the options string, with its closing byte, fits in one page, 0 when it does not.
+ *
+ * What the user gets: in a workspace so deep that the system would refuse the
+ * mount, the editor decides beforehand to show the git folder read-only, so
+ * the checkpoint and the review still work, instead of the start being refused.
+ */
+static int contain_overlay_fits(const char *lower, const char *upper, const char *work)
+{
+ return contain_overlay_options_len(lower, upper, work) < CONTAIN_OVERLAY_PAGE;
+}
+
+/** contain_overlay_trace_long - Say in the trace that the folder @dir is too deep for an overlay. */
+static void contain_overlay_trace_long(const char *dir)
+{
+ char line[sizeof CONTAIN_TRACE_OVERLAY_LONG + WPE_PATH_SIZE];
+
+ if (WPE_FMT_SHOWN(line, "%s%s", CONTAIN_TRACE_OVERLAY_LONG, dir) == WPE_FMT_OK)
+  wpe_child_trace_note(line);
+}
+
+/** wpe_contain_overlay_fits - contain_overlay_fits for the unit test of the page edge. */
+int wpe_contain_overlay_fits(const char *lower, const char *upper, const char *work)
+{
+ return contain_overlay_fits(lower, upper, work);
+}
+
 /**
  * contain_overlay_make - Show a git folder as read-only with a private layer over it.
  * @v: the view; @dir: the git folder.
  * Return: 1 when it is shown so, 0 when it cannot be (no scratch folder, a
- * folder that is not there), -1 out of memory.
+ * folder that is not there, and with @fit_page a path too long for the system's
+ * mount options), -1 out of memory.
+ *
+ * @fit_page is for the callers that have a read-only form to fall back to (the
+ * checkpoint and the review's reads).  The hooks' form has none: a layer it
+ * cannot have is a start refused, so it asks for the layer whatever its length.
  */
-static int contain_overlay_make(WpeContainView *v, const char *dir)
+static int contain_overlay_make(WpeContainView *v, const char *dir, int fit_page)
 {
  char real[WPE_PATH_SIZE], upper[WPE_PATH_SIZE], work[WPE_PATH_SIZE];
 
@@ -3365,6 +3428,10 @@ static int contain_overlay_make(WpeContainView *v, const char *dir)
   return 1;
  if (!contain_overlay_layers(upper, work, sizeof upper))
   return 0;
+ if (fit_page && !contain_overlay_fits(real, upper, work)) {
+  contain_overlay_trace_long(real);
+  return 0;
+ }
  if (wpe_contain_list_add(&v->overlays, real) || wpe_contain_list_add(&v->overlay_uppers, upper) ||
      wpe_contain_list_add(&v->overlay_works, work))
   return -1;
@@ -3383,7 +3450,7 @@ static int contain_overlay_make(WpeContainView *v, const char *dir)
  */
 static int contain_git_read_show(WpeContainView *v, const char *dir)
 {
- int made = contain_overlay_make(v, dir);
+ int made = contain_overlay_make(v, dir, CONTAIN_OVERLAY_FIT_PAGE);
 
  if (made < 0)
   return -1;
@@ -3411,7 +3478,7 @@ static int contain_git_hooks_show(WpeContainView *v, const char *dir)
  for (i = 0; i < v->roots.n; i++)
   if (contain_inside(dir, v->roots.v[i]))
    return 0;
- return contain_overlay_make(v, dir) > 0 ? 0 : -1;
+ return contain_overlay_make(v, dir, CONTAIN_OVERLAY_ANY_LENGTH) > 0 ? 0 : -1;
 }
 
 /**
@@ -3513,7 +3580,7 @@ static int contain_hook_caches_show(WpeContainView *v)
    continue;
   if (!contain_place_gate(v, real, 0))
    continue;
-  if (contain_overlay_make(v, real) < 0)
+  if (contain_overlay_make(v, real, CONTAIN_OVERLAY_ANY_LENGTH) < 0)
    return -1;
   v->hook_caches |= 1u << (c - contain_hook_caches);
  }
@@ -3533,7 +3600,7 @@ static int contain_git_make(WpeContainView *v, const WpeContainProfile *p)
  for (i = 0; i < v->roots.n; i++) {
   if (contain_list_add_existing(&v->ro, v->roots.v[i]))
    return -1;     /* the work tree is read-only in every form: a filter or a program of the workspace writes nothing there */
-  if (p->git_form == WPE_CONTAIN_FORM_HOOKS && contain_overlay_make(v, v->roots.v[i]) <= 0)
+  if (p->git_form == WPE_CONTAIN_FORM_HOOKS && contain_overlay_make(v, v->roots.v[i], CONTAIN_OVERLAY_ANY_LENGTH) <= 0)
    return -1;     /* ... but the user's hooks, which write there: a private layer that is dropped, or no start at all */
   if (!contain_git_repo_find(v->roots.v[i], top, gitdir, common, sizeof top))
    continue;
@@ -5683,6 +5750,26 @@ int wpe_contain_outcome_text(const WpeChild *c, const char *prog, char *buf, siz
 }
 
 #define CONTAIN_TRACE_OWN_STDERR "contain start refused: its standard error cannot be a stream of its own"
+/**
+ * wpe_contain_text_is_refusal - Is @out the sentence of a start the sandbox did not run?
+ * @out: the text a start answered with.
+ * Return: 1 when it begins with one of the sandbox's own sentences (not held, not started), 0 otherwise.
+ *
+ * What the user gets: a step that failed because the sandbox would not start
+ * is told as that, and not as a fault of the program that was to run in it.
+ * An exit status alone cannot tell the two apart.
+ */
+int wpe_contain_text_is_refusal(const char *out)
+{
+ static const char *const words[] = { WPE_CONTAIN_SAY_NO_LOCK, WPE_CONTAIN_SAY_NOT_HELD, CONTAIN_SAY_UNSTARTED, NULL };
+ int i;
+
+ for (i = 0; words[i]; i++)
+  if (strncmp(out, words[i], strlen(words[i])) == 0)
+   return 1;
+ return 0;
+}
+
 #define CONTAIN_OWN_STDERR_REFUSAL \
  "[AI] not started: the standard error of a command in the sandbox is its output or nothing, never a stream of its own."
 

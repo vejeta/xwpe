@@ -565,6 +565,7 @@ static void wpe_child_channel_status(WpeChild *c, int *status, int by_editor)
 #define WPE_CHILD_HELPER_STREAM_STEP  4096   /* what one read takes */
 #define WPE_CHILD_HELPER_STREAM_LIMIT (1024 * 1024)   /* the most read at the end, so it always ends */
 #define WPE_CHILD_HELPER_LINE_MAX     200    /* a line of the stream, cut to this in the trace */
+#define WPE_CHILD_HELPER_LINE_TAIL    80     /* of those, the last bytes of a long line, where the reason is */
 #define WPE_CHILD_HELPER_SAID         "contain helper said: "
 #define WPE_CHILD_HELPER_DROPPED      "contain helper words dropped="
 #define WPE_CHILD_HELPER_CONTROL_MAX  0x1f   /* the bytes up to this one, and DEL, are not shown */
@@ -614,6 +615,24 @@ static size_t wpe_child_helper_stream_take(int fd, char *buf, size_t max, size_t
 }
 
 /**
+ * wpe_child_helper_line_cut - Shorten a long line to WPE_CHILD_HELPER_LINE_MAX bytes, keeping its end.
+ * @cut: receives exactly WPE_CHILD_HELPER_LINE_MAX bytes; @text, @len: the line, longer than that.
+ *
+ * What the user gets: a long message of the sandbox keeps its start and its
+ * last words (the reason, the errno), joined by "...", so the trace says why.
+ */
+static void wpe_child_helper_line_cut(char *cut, const char *text, size_t len)
+{
+ size_t gap = sizeof WPE_FMT_CUT_MARK - 1;
+ size_t tail = WPE_CHILD_HELPER_LINE_TAIL;
+ size_t head = WPE_CHILD_HELPER_LINE_MAX - gap - tail;
+
+ memcpy(cut, text, head);
+ memcpy(cut + head, WPE_FMT_CUT_MARK, gap);
+ memcpy(cut + head + gap, text + len - tail, tail);
+}
+
+/**
  * wpe_child_helper_stream_line - Put one line of the helper stream in the trace.
  * @text, @len: the line, without its newline.
  *
@@ -623,13 +642,18 @@ static size_t wpe_child_helper_stream_take(int fd, char *buf, size_t max, size_t
 static void wpe_child_helper_stream_line(const char *text, size_t len)
 {
  char line[sizeof WPE_CHILD_HELPER_SAID + WPE_CHILD_HELPER_LINE_MAX];
+ char cut[WPE_CHILD_HELPER_LINE_MAX];
  size_t head = sizeof WPE_CHILD_HELPER_SAID - 1, i;
  unsigned char byte;
 
  if (len == 0)
   return;
  if (len > WPE_CHILD_HELPER_LINE_MAX)
+ {
+  wpe_child_helper_line_cut(cut, text, len);
+  text = cut;
   len = WPE_CHILD_HELPER_LINE_MAX;
+ }
  memcpy(line, WPE_CHILD_HELPER_SAID, head);
  for (i = 0; i < len; i++)
  {

@@ -2624,6 +2624,7 @@ EXTRA_DIST = \
   tests/test_ai_changeset_own_places.py \
   tests/test_ai_changeset_gitfacts.py \
   tests/test_ai_changeset_long_workspace.py \
+  tests/test_ai_changeset_overlay_page.py \
   tests/test_ai_changeset_marks.py \
   tests/test_ai_changeset.py \
   tests/test_ai_changeset_scope.py \

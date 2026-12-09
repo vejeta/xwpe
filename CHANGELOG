@@ -20,6 +20,14 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The checkpoint and the review of a deep workspace no longer depend on
+  the system accepting a very long mount.  When the private copy of the git
+  folder would need mount options of 4096 bytes or more, the editor shows the
+  git folder read-only whole and says so in the trace, so a filter that
+  writes into `.git` fails there and the checkpoint takes the snapshot copies
+  as it does for any such filter.  The pane now says when the sandbox refused
+  to start, not that git failed, and a long message of the sandbox keeps its
+  last words in the trace.
 * `xwpe-contain` now has a command line for the evaluation lanes:
   `xwpe-contain --workspace DIR [--shape tool|cli] [--rw PATH] [--ro PATH]
   [--mask PATH] [--net off|open] [--env NAME=VALUE] [--report] -- PROGRAM`

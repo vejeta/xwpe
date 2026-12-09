@@ -305,6 +305,10 @@ const char *wpe_contain_notice_once(char *buf, size_t n, int engine);
    tool profile is not held. */
 const char *wpe_contain_flash_line(char *buf, size_t n, int web);
 void wpe_contain_notice_reset(void);      /* the tests: say it again */
+/* Can the system mount an overlay of these folders? 1 when its options string
+   fits in one page (the sandbox shows a git folder read-only past it), else 0. */
+int wpe_contain_text_is_refusal(const char *out);   /* is @out the sandbox's own sentence of a start it did not run? */
+int wpe_contain_overlay_fits(const char *lower, const char *upper, const char *work);
 
 /* ---- lists of paths, the view of the sandbox and the wrapper's argv ------- */
 
