@@ -21,7 +21,7 @@ import test_debugger_integration as integration
 import test_legacy_debuggers as legacy
 from test_ai_tool_line_asked import (
     AGENT_KEY, TURN_POLL_S, _ai_build, _command, _screen)
-from wpe_driver import ALT, WAIT_SCALE, WpeSession, wait_until
+from wpe_driver import ALT, WpeSession, wait_until
 
 TRACE = "ui.trace"
 STUB_PID_FILE = "stub.pid"
@@ -166,7 +166,7 @@ def test_a_debugger_killed_while_the_approval_box_waits_leaves_the_box_whole(
         os.kill(pid, signal.SIGKILL)
         legacy._wait_for(w, lambda: procinfo.run_state(pid) in
                          (procinfo.GONE, procinfo.ZOMBIE), 6)
-        w._drain(2 * WAIT_SCALE)
+        w._drain(2)
         screen = _screen(w)
         assert BOX_TITLE in screen, \
             "the box is gone from the screen:\n" + screen
@@ -218,11 +218,11 @@ def _end_under_the_box_then_answer(tmp_path, stub_env, continue_dies=False):
             assert legacy._wait_for(w, lambda: procinfo.run_state(pid) in
                                     (procinfo.GONE, procinfo.ZOMBIE),
                                     STUB_GONE_S), "the stand-in did not end"
-            w._drain(2 * WAIT_SCALE)
+            w._drain(2)
             under = _screen(w)
             traced = _trace(tmp_path)
             w.key("n", delay=1.0)
-            w._drain(2 * WAIT_SCALE)
+            w._drain(2)
             return under, traced, legacy._messages(w), _screen(w)
     finally:
         if holder.exists() and holder.read_text().strip().isdigit():
@@ -294,11 +294,11 @@ def _die_behind_the_file_manager_then_start(tmp_path):
         legacy._start_session(w, tmp_path, SDB)
         w.key(legacy.CTRL_G, "r", delay=0.5)
         w.key(FILE_MANAGER, delay=0.5)
-        w._drain((STUB_DIES_S + 4) * WAIT_SCALE)
+        w._drain(STUB_DIES_S + 4)
         w.key(F8, delay=1.0)
-        w._drain(2 * WAIT_SCALE)
+        w._drain(2)
         w.key("\033", delay=1.0)
-        w._drain(2 * WAIT_SCALE)
+        w._drain(2)
         return legacy._messages(w), _screen(w), _mark_after_start(w), \
             _screen(w)
 
@@ -377,7 +377,7 @@ def test_a_stop_whose_answers_come_under_the_approval_box_is_shown_when_it_close
     w = _gdb_stop_held_then_box_opened(tmp_path)
     try:
         integration._gdb_stub_release(tmp_path)
-        w._drain(2 * WAIT_SCALE)
+        w._drain(2)
         screen = _screen(w)
         assert BOX_TITLE in screen, \
             "the box is gone from the screen:\n" + screen
@@ -411,11 +411,11 @@ def test_a_stop_kept_under_a_box_is_not_shown_after_its_session_ended(
         os.kill(pids[0], signal.SIGKILL)
         legacy._wait_for(w, lambda: procinfo.run_state(pids[0]) in
                          (procinfo.GONE, procinfo.ZOMBIE), 6)
-        w._drain(2 * WAIT_SCALE)
+        w._drain(2)
         assert BOX_TITLE in _screen(w), \
             "the box is gone from the screen:\n" + _screen(w)
         w.key("n", delay=1.0)
-        w._drain(2 * WAIT_SCALE)
+        w._drain(2)
         assert GDB_DIED_LINE in legacy._messages(w), \
             "the end of the session is not shown:\n" + _screen(w)
         assert legacy._mark_line(w) is None, \

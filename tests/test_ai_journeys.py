@@ -450,7 +450,8 @@ def test_backend_error_mid_edit_then_the_next_edit_works(tmp_path):
 
 # @scenario SC-ai-journey-11
 def test_esc_while_an_edit_streams_then_the_next_edit_works(tmp_path):
-    delay_ms = int(4000 * WAIT_SCALE)
+    delay_base_s = 4        # unscaled: _drain scales the wait that rides on it
+    delay_ms = int(delay_base_s * 1000 * WAIT_SCALE)
     trace = tmp_path.parent / (tmp_path.name + ".trace")
     env = _env(trace, "NEVERSHOWN\n@@TURN@@" + THREE_B, XWPE_AI_MOCK_DELAY_MS=str(delay_ms))
     with WpeSession(str(tmp_path), THREE, env_extra=env) as s:
@@ -461,7 +462,7 @@ def test_esc_while_an_edit_streams_then_the_next_edit_works(tmp_path):
         s.key(ESC, delay=0.8)
         assert _wait_trace(s, trace, "edit cancelled"), _trace(trace)
         assert "[AI] cancelled" in _screen(s), _screen(s)
-        s._drain(delay_ms / 1000.0 + 0.5)          # the mock's reply would land now
+        s._drain(delay_base_s + 0.5)               # the mock's reply would land now
         shown = _screen(s)
         assert BOX not in shown and "NEVERSHOWN" not in shown, \
             "the cancelled reply surfaced:\n" + shown

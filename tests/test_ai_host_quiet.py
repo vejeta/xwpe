@@ -195,7 +195,7 @@ def test_the_time_a_permission_box_was_up_is_not_the_engines_quiet(tmp_path):
         s._drain(0.5)
         _task(s, "use the tool")
         assert wait_screen(s, "y = allow", tmo=POLL_S), _screen(s)
-        s._drain(gui_owner.scaled(BOX_HELD_S))
+        s._drain(BOX_HELD_S)
         s.key("y", delay=0.5)
         s._drain(1.5)                                    # a tick or two after the answer
         early = _trace(trace)

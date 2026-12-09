@@ -20,7 +20,7 @@ import termios
 
 import pytest
 
-from wpe_driver import WpeSession, WAIT_SCALE, wait_until
+from wpe_driver import WpeSession, wait_until
 from test_debugger_integration import (C_PROG, CTRL_G, _need,
                                        _start_c_session, _wait_for)
 
@@ -117,7 +117,7 @@ def test_modes_stay_clear_after_a_debug_session(tmp_path):
         _start_c_session(w)
         _assert_modes_clear(w, "while gdb is stopped")
         w.key(CTRL_G, "q", delay=1.0)
-        w._drain(SETTLE_S * WAIT_SCALE)
+        w._drain(SETTLE_S)
         _assert_modes_clear(w, "after the debug session")
 
 

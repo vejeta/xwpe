@@ -12,8 +12,6 @@ rows, and the file on disk after a letter typed where the cursor landed (the
 cursor itself is never read).  The graphical twins are
 tests/x11/test_palette_symbols.py and tests/wayland/test_palette_symbols.py.
 """
-import os
-
 import pytest
 
 import wpe_driver
@@ -49,12 +47,6 @@ def expect_screen(w, needle):
         "%r never appeared:\n%s" % (needle, "\n".join(w.display()))
 
 
-def expect_until(w, ready, what):
-    """Wait until @ready() is true and fail naming @what when it never is."""
-    assert wpe_driver.wait_until(w, ready, what=what), \
-        "%s never happened:\n%s" % (what, "\n".join(w.display()))
-
-
 def _screen(w):
     return "\n".join(w.display())
 
@@ -79,11 +71,6 @@ def _session(tmp_path, seed, filename="t.c", extra=MODERN, cols=80):
     return WpeSession(str(tmp_path), seed, filename=filename, env_extra=extra, cols=cols)
 
 
-def _disk(tmp_path, name="t.c"):
-    with open(os.path.join(str(tmp_path), name), encoding="utf-8") as fh:
-        return fh.read()
-
-
 def _open_symbols(w):
     """Ctrl-P, then '@': the box on the symbols of the file in front."""
     w.key(CTRL_P, delay=0.5)
@@ -91,11 +78,11 @@ def _open_symbols(w):
     expect_screen(w, "Symbols")
 
 
-def _type_and_save(w, tmp_path, letter, name="t.c"):
-    """Type @letter where the cursor is and save: the file shows where it was."""
-    w.key(letter, CTRL_S, delay=0.8)
-    expect_until(w, lambda: letter in _disk(tmp_path, name),
-                 what="the typed letter on disk")
+def _type_and_save(w, letter):
+    """Type @letter where the cursor is and save: the returned text shows
+    where it was.  The text is read once the editor has written the file."""
+    w.key(letter, delay=0.3)
+    return w.saved_text(CTRL_S, delay=0.8)
 
 
 def _symbol_rows(w, names):
@@ -119,9 +106,9 @@ def test_at_lists_the_functions_in_file_order_filters_and_jumps_by_byte(tmp_path
             "the filter should leave only gamma_fn:\n%s" % _screen(w)
         assert _row_with(w, "gamma_fn", "function") is not None, _screen(w)
         w.key(ENTER, delay=0.8)
-        _type_and_save(w, tmp_path, "Z")
-        assert "int Zgamma_fn(void)" in _disk(tmp_path), _disk(tmp_path)
-        assert _disk(tmp_path).count("Z") == 1
+        saved = _type_and_save(w, "Z")
+        assert "int Zgamma_fn(void)" in saved, saved
+        assert saved.count("Z") == 1
 
 
 # @scenario SC-palsym-02
@@ -132,8 +119,8 @@ def test_at_lists_the_def_and_class_names_of_a_python_file(tmp_path):
             assert _row_with(w, name) is not None, "%s missing:\n%s" % (name, _screen(w))
         assert _row_with(w, "Widget", "class") is not None, _screen(w)
         w.key("help", ENTER, delay=0.8)
-        _type_and_save(w, tmp_path, "Z", name="t.py")
-        assert "def Zhelper(x):" in _disk(tmp_path, "t.py"), _disk(tmp_path, "t.py")
+        saved = _type_and_save(w, "Z")
+        assert "def Zhelper(x):" in saved, saved
 
 
 # @scenario SC-palsym-03
@@ -145,8 +132,7 @@ def test_a_kind_of_file_with_no_definitions_says_so_and_enter_does_nothing(tmp_p
         _open_symbols(w)
         expect_screen(w, "finds no definitions in this kind of file")
         w.key(ENTER, delay=0.6)
-        _type_and_save(w, tmp_path, "Z", name="t.txt")
-        assert _disk(tmp_path, "t.txt") == "Zabc\n"
+        assert _type_and_save(w, "Z") == "Zabc\n"
     with _session(tmp_path, "/* nothing here */\n", filename="u.c") as w:
         _open_symbols(w)
         expect_screen(w, "No definitions found in this file")
@@ -174,8 +160,8 @@ def test_enter_on_a_qualified_name_lands_on_its_start(tmp_path):
         _open_symbols(w)
         assert _row_with(w, "Box::put", "function") is not None, _screen(w)
         w.key("put", ENTER, delay=0.8)
-        _type_and_save(w, tmp_path, "Z", name="t.cpp")
-        assert "void ZBox::put(int a)" in _disk(tmp_path, "t.cpp"), _disk(tmp_path, "t.cpp")
+        saved = _type_and_save(w, "Z")
+        assert "void ZBox::put(int a)" in saved, saved
 
 
 # @scenario SC-palsym-04
@@ -185,8 +171,7 @@ def test_escape_closes_the_symbols_and_the_cursor_does_not_move(tmp_path):
         w.key(DOWN, DOWN, delay=0.4)
         w.key(ESC, delay=0.6)
         assert _row_with(w, "Symbols") is None, "the box should be gone:\n%s" % _screen(w)
-        _type_and_save(w, tmp_path, "Q")
-        assert _disk(tmp_path) == "Q" + C_SEED
+        assert _type_and_save(w, "Q") == "Q" + C_SEED
 
 
 def _inner_rows_keep_both_borders(w, names):
@@ -223,8 +208,8 @@ def test_a_resize_keeps_the_list_whole_and_the_same_symbol_highlighted(tmp_path)
         _inner_rows_keep_both_borders(w, NAMES_OF_C)
         assert _highlighted_row(w, NAMES_OF_C) == "gamma_fn", _screen(w)
         w.key(ENTER, delay=0.8)
-        _type_and_save(w, tmp_path, "Z")
-        assert "int Zgamma_fn(void)" in _disk(tmp_path), _disk(tmp_path)
+        saved = _type_and_save(w, "Z")
+        assert "int Zgamma_fn(void)" in saved, saved
 
 
 # @scenario SC-palsym-06
@@ -296,5 +281,5 @@ def test_ctrl_shift_o_opens_the_symbols_in_modern(tmp_path):
         expect_screen(w, "Symbols")
         assert None not in _symbol_rows(w, NAMES_OF_C), _screen(w)
         w.key("delt", ENTER, delay=0.8)
-        _type_and_save(w, tmp_path, "Z")
-        assert "int Zdelta(void)" in _disk(tmp_path), _disk(tmp_path)
+        saved = _type_and_save(w, "Z")
+        assert "int Zdelta(void)" in saved, saved
