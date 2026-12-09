@@ -30,7 +30,12 @@ Bugs fixed in 1.6.x:
   (foo for `typedef struct foo foo_t;`) was found at that other one, and the
   parameter of a K&R function was found as a global.  A `class` in a file
   read as C is no longer a definition, as in that language.  A header with
-  no extension is read with the rule of the file that includes it.
+  no extension is read with the rule of the file that includes it, and a file
+  with no rule at all is read as C.  The cursor now lands on the right row
+  when the file has lines wider than the window, in the open file and in an
+  #included one: the files are read as windows, and a header that holds no
+  definition of the name is closed again.  A file with more than 200000
+  definitions says that its list stopped instead of "not found".
 * `xwpe-contain` now has a command line for the evaluation lanes:
   `xwpe-contain --workspace DIR [--shape tool|cli] [--rw PATH] [--ro PATH]
   [--mask PATH] [--net off|open] [--env NAME=VALUE] [--report] -- PROGRAM`

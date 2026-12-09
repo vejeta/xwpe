@@ -514,7 +514,7 @@ void e_pr_c_line(int y, FENSTER *f)
 
  frb = e_mk_col(s, wpe_row_bytes(b, y, NULL), wpe_row_len(b, y), i, f->c_st, n_nd, &syn);
 
- if ((i ==wpe_row_len(b, y)) && (f->ed->edopt & ED_SHOW_ENDMARKS) &&
+ if ((i == wpe_row_len(b, y)) && (f->ed->edopt & ED_SHOW_ENDMARKS) &&
    (DTMD_ISMARKABLE(f->dtmd)) && (j < NUM_COLS_ON_SCREEN_SAFE + s->c.x - 1))
  {
   if ((y < s->mark_end.y && ( y > s->mark_begin.y ||
@@ -616,115 +616,6 @@ static FILE *e_aopen_stream(const char *name)
  return(wpe_read_stream_open(name, &ask, &o));
 }
 
-/*  Browser   */
-/**
- * e_aopen - Open a source for Show Definition: a window, then the name, then
- * each folder of the include path.
- * @name: the file as written; @path: the ':' list of include folders;
- * @mode: 1 an open window, 2 the name itself, 4 the include folders;
- * @found: when not NULL, receives the path the file was opened at if it was
- * found through the include path (a heap string the caller frees), else NULL.
- *
- * The caller's @name is never written: a folder from an option file makes
- * "folder/name" as long as it likes, and the result belongs on the heap.
- */
-E_AFILE *e_aopen(char *name, char *path, int mode, char **found)
-{
- ECNT *cn = WpeEditor;
- E_AFILE *ep = MALLOC(sizeof(E_AFILE));
- char str[WPE_PATH_SIZE];
- int i, j, too_long = 0;
- size_t dlen;
-
- if (found)
-  *found = NULL;
- ep->b = NULL;
- ep->fp = NULL;
- if (mode & 1)
- {
-  for (i = 1; i <= cn->mxedt && !e_window_title_is(cn->f[i], name); i++)
-   ;
-  if (i <= cn->mxedt)
-  {
-   ep->b = e_window_text(cn->f[i]);
-   ep->p.x = ep->p.y = 0;
-  }
- }
- if ((mode & 2) && !ep->b)
-  ep->fp = e_aopen_stream(name);
- if ((mode & 4) && !ep->b && !ep->fp)
- {
-  for (i = 0; path[i] && !ep->fp; i++)
-  {
-   for (j = i; path[i] && path[i] != ':'; i++)
-    ;
-   dlen = (size_t)(i - j);
-   if (!path[i]) i--;     /* the last element: the loop's i++ ends it */
-   if (e_aopen_in_folder(str, sizeof str, path + j, dlen, name) != 0)
-   {
-    too_long = 1;
-    continue;
-   }
-   ep->fp = e_aopen_stream(str);
-   if (ep->fp && found)
-    *found = wpe_path_dup(str);
-  }
- }
- if (!ep->b && !ep->fp)
- {
-  FREE(ep);
-  if (too_long)
-   e_aopen_say_too_long();
-  return NULL;
- }
- return(ep);
-}
-
-int e_aclose(E_AFILE *ep)
-{
- int ret = 0;
-
- if (ep->fp)
-  ret = fclose(ep->fp);
- FREE(ep);
- return(ret);
-}
-
-char *e_agets(char *str, int n, E_AFILE *ep)
-{
- int i, j;
-
- if (ep->fp)
-  return(fgets(str, n, ep->fp));
- if (ep->p.y >= ep->b->mxlines ||
-   (ep->p.y == ep->b->mxlines-1 && ep->p.x > wpe_row_len(ep->b, ep->p.y)))
-  return(NULL);
- for (i = 0; ep->p.y < ep->b->mxlines; (ep->p.y)++)
- {
-  for (j = ep->p.x; i < n-1 && j <= wpe_row_len(ep->b, ep->p.y); i++, j++)
-   str[i] = wpe_row_byte(ep->b, ep->p.y, j);
-
-  if (str[i-1] == '\n')
-  {
-   ep->p.x = 0;
-   (ep->p.y)++;
-   break;
-  }
-  else if (i == n-1)
-  {
-   ep->p.x = j;
-   break;
-  }
-  else
-  {
-   ep->p.x = 0;
-   (ep->p.y)++;
-  }
- }
- str[i] = '\0';
- return(str);
-}
-
 struct dirfile *e_c_add_df(char *str, struct dirfile *df)
 {
  if (df == NULL)
@@ -754,145 +645,107 @@ static void e_find_def_found(char *file, const char *startfile)
   file[0] = '\0';
 }
 
-/** The e_aopen modes of a file named by an #include line: between quotes it
-    is looked for beside the includer, then in the include folders; between
-    angle brackets only in the include folders. */
-#define E_DEF_MODE_QUOTED 7
-#define E_DEF_MODE_SYSTEM 4
-
-/** The longest file the definition search reads whole; what is past it is not
-    searched (a source of that size is a generated table, not a program). */
-#define E_DEF_FILE_MAX (64L * 1024 * 1024)
-
-/** The bytes read from a file in one step. */
-#define E_DEF_CHUNK 4096
+/** The ways the definition search finds the source of a name; an #include line
+    gives the mode as their sum: between quotes the name is looked for as an
+    open window, then as written, then in the include folders; between angle
+    brackets only in the include folders. */
+#define E_DEF_BY_WINDOW 1
+#define E_DEF_BY_NAME 2
+#define E_DEF_BY_FOLDER 4
+#define E_DEF_MODE_QUOTED (E_DEF_BY_WINDOW | E_DEF_BY_NAME | E_DEF_BY_FOLDER)
+#define E_DEF_MODE_SYSTEM E_DEF_BY_FOLDER
 
 /** The most definitions one file may give the search: a header of macros can
-    hold far more than the palette's list shows. */
+    hold far more than the palette's list shows.  A file with more says so. */
 #define E_DEF_SYMBOLS_MAX 200000
 
-/** The rows of one source the definition search reads: a file, or a window's
-    text, held in memory and cut into rows. */
+/** The size of the first list the scan of a file asks for; a list that is cut
+    is asked again with room for four times as many, up to the most. */
+#define E_DEF_SYMBOLS_FIRST 256
+#define E_DEF_SYMBOLS_GROWTH 4
+
+/** The file name whose extension names the rule a file with no rule of its
+    own is read with: the editor's own language, as the old search read all. */
+#define E_DEF_FALLBACK_NAME "x.c"
+
+/** The rows of one window the definition search reads: its text and a copy of
+    the row asked for last, which is read at once and not kept. */
 typedef struct {
- char *text;                 /* the source's bytes, NUL ended */
- size_t *start;              /* where each row of @text starts */
- int rows;
+ const BUFFER *b;
+ unsigned char *copy;
+ size_t cap;
 } E_DEF_ROWS;
 
 /**
- * e_def_row - Give the scan row @y of a source (the WpeSymRow of the search).
+ * e_def_row - Give the scan row @y of a window (the WpeSymRow of the search).
  * Return: the row's bytes and, in @len, their count; NULL past the last row.
+ *
+ * Rows are the window's own, as the cursor counts them: a line the editor
+ * broke when it read the file is two rows here, and a definition is found on
+ * the row the cursor is put on.
  */
 static const unsigned char *e_def_row(void *ud, int y, int *len)
 {
  E_DEF_ROWS *r = ud;
- size_t end;
+ unsigned char *grown;
+ int n;
 
- if (y < 0 || y >= r->rows)
+ if (!wpe_row_has(r->b, y))
   return NULL;
- end = (y + 1 < r->rows) ? r->start[y + 1] : strlen(r->text);
- if (end > r->start[y] && r->text[end - 1] == '\n')
-  end--;
- if (end > r->start[y] && r->text[end - 1] == '\r')
-  end--;
- *len = (int) (end - r->start[y]);
- return (const unsigned char *) r->text + r->start[y];
-}
-
-/** Read a stream whole into memory, NUL ended.  Return the bytes, or NULL
-    when there is no memory.  Past E_DEF_FILE_MAX the rest is left unread. */
-static char *e_def_slurp(FILE *fp)
-{
- size_t cap = E_DEF_CHUNK * 2, n = 0;
- char *buf = MALLOC(cap), *grown;
-
- if (!buf)
-  return NULL;
- buf[0] = '\0';
- while (n < (size_t) E_DEF_FILE_MAX)
+ n = wpe_row_len(r->b, y);
+ if ((size_t) n + 1 > r->cap)
  {
-  if (cap - n < E_DEF_CHUNK)
-  {
-   grown = REALLOC(buf, cap * 2);
-   if (!grown)
-   {
-    FREE(buf);
-    return NULL;
-   }
-   buf = grown;
-   cap *= 2;
-  }
-  if (!fgets(buf + n, E_DEF_CHUNK, fp))
-   break;
-  n += strlen(buf + n);
+  grown = REALLOC(r->copy, (size_t) n + 1);
+  if (!grown)
+   return NULL;
+  r->copy = grown;
+  r->cap = (size_t) n + 1;
  }
- return buf;
+ *len = wpe_row_copy(r->b, y, 0, r->copy, n);
+ return r->copy;
 }
 
-/** A window's text as one NUL ended string, a line feed after each row, so an
-    open window is searched with what the user has typed and not yet saved.
-    Return the text, or NULL when there is no memory. */
-static char *e_def_window_text(BUFFER *b)
+/** Give back what e_def_row kept. */
+static void e_def_rows_free(E_DEF_ROWS *r)
 {
- char *text = NULL;
-
- e_eol_text(b, 0, 0, b->mxlines, 0, E_EOL_LF, 0, &text);
- return text;
-}
-
-/** Cut the NUL ended text of @r into rows: fill r->start and r->rows.
-    Return 0, or -1 when there is no memory. */
-static int e_def_cut_rows(E_DEF_ROWS *r)
-{
- size_t i, n = 0, cap = 256;
- size_t *grown;
-
- r->start = MALLOC(cap * sizeof *r->start);
- if (!r->start)
-  return -1;
- r->start[n++] = 0;
- for (i = 0; r->text[i]; i++)
- {
-  if (r->text[i] != '\n' || !r->text[i + 1])
-   continue;
-  if (n == cap)
-  {
-   grown = REALLOC(r->start, cap * 2 * sizeof *r->start);
-   if (!grown)
-    return -1;
-   r->start = grown;
-   cap *= 2;
-  }
-  r->start[n++] = i + 1;
- }
- r->rows = (int) n;
- return 0;
+ FREE(r->copy);
+ r->copy = NULL;
+ r->cap = 0;
 }
 
 /**
- * e_def_rows_open - Make the rows of an opened source ready for the scan.
- * @ep: the opened source (a window's text or a stream); it is closed here.
- * @r: receives the rows; give it to e_def_rows_free.
- * Return: 0, or -1 when there is no memory (the rows are then empty).
+ * e_def_list - Scan the rows for every definition they hold.
+ * @rule: the language; @rows/@nrows: the text; @out: receives the array (the
+ * caller frees the names with wpe_symbols_free, then the array); @cut: set to
+ * 1 when the file has more than E_DEF_SYMBOLS_MAX definitions.
+ *
+ * What the user gets: a file with a handful of definitions costs a handful of
+ * entries, not the room for the largest header; a file past the most is read
+ * up to it and says so.
+ * Return: the number of definitions; @out is NULL when there is no memory.
  */
-static int e_def_rows_open(E_AFILE *ep, E_DEF_ROWS *r)
+static size_t e_def_list(const WpeSyntaxRule *rule, E_DEF_ROWS *rows, int nrows,
+                         WpeSymbol **out, int *cut)
 {
- memset(r, 0, sizeof *r);
- if (ep->b)
-  r->text = e_def_window_text(ep->b);
- else
-  r->text = e_def_slurp(ep->fp);
- e_aclose(ep);
- if (!r->text || e_def_cut_rows(r) != 0)
-  return -1;
- return 0;
-}
+ size_t cap = E_DEF_SYMBOLS_FIRST, count;
+ WpeSymbol *syms;
 
-/** Give back what e_def_rows_open took. */
-static void e_def_rows_free(E_DEF_ROWS *r)
-{
- FREE(r->text);
- FREE(r->start);
+ *cut = 0;
+ for (;;)
+ {
+  syms = MALLOC(cap * sizeof *syms);
+  *out = syms;
+  if (!syms)
+   return 0;
+  count = wpe_symbols_scan(rule, e_def_row, rows, nrows, syms, cap, cut);
+  if (!*cut || cap >= E_DEF_SYMBOLS_MAX)
+   return count;
+  wpe_symbols_free(syms, count);
+  FREE(syms);
+  cap *= E_DEF_SYMBOLS_GROWTH;
+  if (cap > E_DEF_SYMBOLS_MAX)
+   cap = E_DEF_SYMBOLS_MAX;
+ }
 }
 
 /**
@@ -1011,15 +864,17 @@ static int e_def_include_on(const unsigned char *row, int len, char *out, size_t
 /** The next #include of the rows from row @y on, outside a block comment.
     @inside is the comment state at row @y and is kept for the next call.
     Return the row of the line, or -1; @y is left on the row after it. */
-static int e_def_next_include(const E_DEF_ROWS *r, int *y, int *inside, char *out,
+static int e_def_next_include(E_DEF_ROWS *r, int *y, int *inside, char *out,
                               size_t n, int *mode)
 {
  const unsigned char *row;
  int len;
 
- for (; *y < r->rows; (*y)++)
+ for (; *y < r->b->mxlines; (*y)++)
  {
-  row = e_def_row((void *) r, *y, &len);
+  row = e_def_row(r, *y, &len);
+  if (!row)
+   break;
   if (!*inside && e_def_include_on(row, len, out, n, mode))
   {
    *inside = e_def_comment_after(row, len, *inside);
@@ -1048,7 +903,14 @@ typedef struct {
  const char *oldfile;        /* and its file */
  struct dirfile **df;        /* the files already read */
  int *first;                 /* set once the last hit has been passed */
+ int found;                  /* a definition was taken: @file names its file */
 } E_DEF_SEARCH;
+
+/* Did the search meet a file with more definitions than it lists, and which
+   one?  The word "not found" would be a lie about the definitions it did not
+   list, so e_show_nm_f says it when nothing was found (it clears this). */
+static char e_def_cut_file[WPE_PATH_SIZE];
+static int e_def_cut_seen;
 
 static int e_find_def_in(E_DEF_SEARCH *sr, char *startfile, int mode,
                          const WpeSyntaxRule *inherited);
@@ -1059,7 +921,8 @@ static int e_find_def_in(E_DEF_SEARCH *sr, char *startfile, int mode,
  *
  * A search for the first definition takes the first one it meets.  A search
  * for the next one passes the one it stopped at (same file, same row), and
- * takes the one after.
+ * takes the one after.  The row is the window's row, the one the cursor is
+ * put on.
  * Return: 1 when this is the definition to show (the search is filled), else 0.
  */
 static int e_def_take_hit(E_DEF_SEARCH *sr, const char *path, const WpeSymbol *sym)
@@ -1067,6 +930,7 @@ static int e_def_take_hit(E_DEF_SEARCH *sr, const char *path, const WpeSymbol *s
  if (*sr->first)
  {
   e_find_def_found(sr->file, path);
+  sr->found = 1;
   *sr->num = sym->line;
   *sr->xn = sym->col + (int) strlen(sym->name + sym->tail);
   return 1;
@@ -1085,7 +949,7 @@ static int e_def_take_hit(E_DEF_SEARCH *sr, const char *path, const WpeSymbol *s
  * after, as when the file is read from the top.
  * Return: 0 when the definition was found (the search is filled), else 1.
  */
-static int e_def_walk(E_DEF_SEARCH *sr, const char *path, const E_DEF_ROWS *r,
+static int e_def_walk(E_DEF_SEARCH *sr, const char *path, E_DEF_ROWS *r,
                       const WpeSymbol *syms, size_t count, const WpeSyntaxRule *rule)
 {
  char inc[WPE_PATH_SIZE];
@@ -1111,33 +975,185 @@ static int e_def_walk(E_DEF_SEARCH *sr, const char *path, const E_DEF_ROWS *r,
  return 1;
 }
 
+/** Can the search read @name as a source?  Only a file it may read (see
+    e_aopen_stream) is opened as a window afterwards. */
+static int e_def_readable(const char *name)
+{
+ FILE *fp = e_aopen_stream(name);
+
+ if (!fp)
+  return 0;
+ fclose(fp);
+ return 1;
+}
+
 /**
- * e_def_scan_file - Read one opened source for the asked name.
- * @sr: the search; @ep: the opened source (closed here); @path: its path;
- * @inherited: the rule of the file that included it, or NULL.
+ * e_def_in_folders - Look for a file in each folder of the include path.
+ * @name: the file as written; @path: the ':' list of include folders.
+ *
+ * The caller's @name is never written: a folder from an option file makes
+ * "folder/name" as long as it likes, and the result belongs on the heap.  A
+ * folder too long to try is said once, when the file was not found.
+ * Return: the path the file was found at (the caller frees it), or NULL.
+ */
+static char *e_def_in_folders(const char *name, const char *path)
+{
+ char str[WPE_PATH_SIZE];
+ char *found = NULL;
+ int i, j, too_long = 0;
+ size_t dlen;
+
+ for (i = 0; path[i] && !found; i++)
+ {
+  for (j = i; path[i] && path[i] != ':'; i++)
+   ;
+  dlen = (size_t)(i - j);
+  if (!path[i]) i--;     /* the last element: the loop's i++ ends it */
+  if (e_aopen_in_folder(str, sizeof str, path + j, dlen, name) != 0)
+  {
+   too_long = 1;
+   continue;
+  }
+  if (e_def_readable(str))
+   found = wpe_path_dup(str);
+ }
+ if (!found && too_long)
+  e_aopen_say_too_long();
+ return found;
+}
+
+/** The open text window whose title is @name, or NULL. */
+static FENSTER *e_def_window_titled(const char *name)
+{
+ ECNT *cn = WpeEditor;
+ int i;
+
+ for (i = 1; i <= cn->mxedt; i++)
+ {
+  if (e_window_is_text(cn->f[i]) && e_window_title_is(cn->f[i], name))
+   return cn->f[i];
+ }
+ return NULL;
+}
+
+/** The open text window of the file at @path, or NULL; found without raising
+    it, so a search that finds nothing leaves the desk as it was. */
+static FENSTER *e_def_window_of_path(const char *path)
+{
+ ECNT *cn = WpeEditor;
+ int i, whole = strchr(path, '/') != NULL;
+
+ for (i = cn->mxedt; i > 0; i--)
+ {
+  if (e_window_is_text(cn->f[i]) && e_window_is_path(cn->f[i], path, whole))
+   return cn->f[i];
+ }
+ return NULL;
+}
+
+/**
+ * e_def_source - Find the window the search reads for a name, opening it.
+ * @name: the file as written; @mode: how it may be found (E_DEF_BY_*);
+ * @opened_at: receives the path found through the name or the include path
+ * (a heap string the caller frees), or NULL for a window found by its title;
+ * @fresh: receives 1 when this call opened the window.
+ *
+ * What the user gets: a file from disk is read as the editor reads it, in a
+ * window, so the row a definition is on is the row the cursor goes to, even
+ * when the editor broke a long line.  A window that is already open is read
+ * as it is, with what was typed and not yet saved.
+ * Return: the window, or NULL when the name is none of the three.
+ */
+static FENSTER *e_def_source(const char *name, int mode, char **opened_at, int *fresh)
+{
+ ECNT *cn = WpeEditor;
+ FENSTER *w = NULL;
+ char *at = NULL;
+ int before = cn->mxedt;
+
+ *opened_at = NULL;
+ *fresh = 0;
+ if (mode & E_DEF_BY_WINDOW)
+  w = e_def_window_titled(name);
+ if (w)
+  return w;
+ if ((mode & E_DEF_BY_NAME) && e_def_readable(name))
+  at = wpe_path_dup(name);
+ if (!at && (mode & E_DEF_BY_FOLDER))
+  at = e_def_in_folders(name, e_prog.sys_include);
+ if (!at)
+  return NULL;
+ w = e_def_window_of_path(at);
+ if (!w && e_edit(cn, at) == 0)
+ {
+  w = cn->f[cn->mxedt];
+  *fresh = cn->mxedt > before;
+ }
+ if (!w)
+ {
+  FREE(at);
+  return NULL;
+ }
+ *opened_at = at;
+ return w;
+}
+
+/**
+ * e_def_rule - The language a window's definitions are read in.
+ * @w: the window; @path: its path; @inherited: the rule of the file that
+ * included it, or NULL.
  *
  * What the user gets: Show Definition finds what the palette's @ list shows
  * for the file, in any language the editor highlights.  A header with no
  * rule of its own (no extension) is read with the rule of the file that
- * included it.
- * Return: 0 when found, else 1.
+ * included it, and a file with none of its own and no includer (a yacc file,
+ * a README) is read as C, as it always was.
  */
-static int e_def_scan_file(E_DEF_SEARCH *sr, E_AFILE *ep, const char *path,
-                           const WpeSyntaxRule *inherited)
+static const WpeSyntaxRule *e_def_rule(FENSTER *w, const char *path,
+                                       const WpeSyntaxRule *inherited)
 {
- E_DEF_ROWS rows;
- const WpeSyntaxRule *rule = e_syntax_rule_for_file(path);
- WpeSymbol *syms;
- size_t count;
- int ret;
+ const WpeSyntaxRule *rule = w->c_st;
 
  if (!rule)
+  rule = e_syntax_rule_for_file(path);
+ if (!rule)
   rule = inherited;
- if (e_def_rows_open(ep, &rows) != 0)
+ if (!rule)
+  rule = e_syntax_rule_for_file(E_DEF_FALLBACK_NAME);
+ return rule;
+}
+
+/** Remember that @path has more definitions than the search lists. */
+static void e_def_note_cut(const char *path)
+{
+ if (e_def_cut_seen)
+  return;
+ e_def_cut_seen = 1;
+ if (wpe_path_copy(e_def_cut_file, sizeof e_def_cut_file, path) != 0)
+  e_def_cut_file[0] = '\0';
+}
+
+/**
+ * e_def_scan_window - Read one window for the asked name.
+ * @sr: the search; @w: the window; @path: its path; @inherited: the rule of
+ * the file that included it, or NULL.
+ * Return: 0 when found, else 1.
+ */
+static int e_def_scan_window(E_DEF_SEARCH *sr, FENSTER *w, const char *path,
+                             const WpeSyntaxRule *inherited)
+{
+ E_DEF_ROWS rows = { NULL, NULL, 0 };
+ const WpeSyntaxRule *rule = e_def_rule(w, path, inherited);
+ WpeSymbol *syms;
+ size_t count;
+ int cut, ret;
+
+ rows.b = e_window_text(w);
+ if (!rule || !rows.b)
   return 1;
- syms = MALLOC(E_DEF_SYMBOLS_MAX * sizeof *syms);
- count = syms ? wpe_symbols_scan(rule, e_def_row, &rows, rows.rows, syms,
-                                 E_DEF_SYMBOLS_MAX, NULL) : 0;
+ count = e_def_list(rule, &rows, rows.b->mxlines, &syms, &cut);
+ if (cut)
+  e_def_note_cut(path);
  ret = e_def_walk(sr, path, &rows, syms, count, rule);
  if (syms)
  {
@@ -1146,6 +1162,26 @@ static int e_def_scan_file(E_DEF_SEARCH *sr, E_AFILE *ep, const char *path,
  }
  e_def_rows_free(&rows);
  return ret;
+}
+
+/**
+ * e_def_release - Close a window the search opened and found nothing in.
+ * @sr: the search; @w: the window; @path: its file; @fresh: whether the
+ * search opened it.
+ *
+ * What the user gets: Show Definition through a project or a chain of headers
+ * leaves open only the window of the definition, not one for every file it
+ * read on the way.  The window of the file the definition was taken from
+ * stays, and so does one the user already had open.
+ */
+static void e_def_release(const E_DEF_SEARCH *sr, FENSTER *w, const char *path,
+                          int fresh)
+{
+ if (!fresh)
+  return;
+ if (sr->found && strcmp(sr->file, path) == 0)
+  return;
+ e_window_close(w);
 }
 
 /**
@@ -1162,17 +1198,18 @@ static int e_def_scan_file(E_DEF_SEARCH *sr, E_AFILE *ep, const char *path,
 static int e_find_def_in(E_DEF_SEARCH *sr, char *startfile, int mode,
                          const WpeSyntaxRule *inherited)
 {
-   E_AFILE *fp;
+   FENSTER *w;
    char *opened_at = NULL;
-   int i, ret;
+   int i, ret, fresh;
    if(*sr->df)
    {  for(i = 0; i < (*sr->df)->anz; i++)
       if(!strcmp((*sr->df)->name[i], startfile)) return(-2);
    }
    *sr->df = e_c_add_df(startfile, *sr->df);
-   fp = e_aopen(startfile, e_prog.sys_include, mode, &opened_at);
-   if(!fp) return(-1);
-   ret = e_def_scan_file(sr, fp, opened_at ? opened_at : startfile, inherited);
+   w = e_def_source(startfile, mode, &opened_at, &fresh);
+   if(!w) return(-1);
+   ret = e_def_scan_window(sr, w, opened_at ? opened_at : startfile, inherited);
+   e_def_release(sr, w, opened_at ? opened_at : startfile, fresh);
    FREE(opened_at);
    return(ret);
 }
@@ -1199,6 +1236,7 @@ int e_find_def(name, startfile, mode, file, num, xn, nold, oldfile, df, first)
    sr.oldfile = oldfile;
    sr.df = df;
    sr.first = first;
+   sr.found = 0;
    return(e_find_def_in(&sr, startfile, mode, NULL));
 }
 
@@ -1236,14 +1274,59 @@ static int e_show_nm_project_unread(FENSTER *f, int code, const WpeReadOutcome *
  return(-1);
 }
 
+/**
+ * e_show_nm_not_found - Say the asked name has no definition.
+ * @f: the window the box is shown over; @name: the asked name.
+ *
+ * What the user gets: "<name> not found!", or, when a file had more
+ * definitions than the search lists, that the list stopped, so the word is
+ * not taken for "the name is not there".
+ */
+static void e_show_nm_not_found(FENSTER *f, const char *name)
+{
+ char msg[WPE_PATH_MSG_MAX];
+
+ if (e_def_cut_seen)
+  (void)WPE_FMT_SHOWN(msg, "%s not found in the first %d definitions of %s!",
+                      name, E_DEF_SYMBOLS_MAX, e_def_cut_file);
+ else
+  (void)WPE_FMT_SHOWN(msg, "%s not found!", name);
+ e_error(msg, 0, f->fb);
+}
+
+/**
+ * e_show_nm_land - Put the cursor right after the definition that was found.
+ * @f: the window of the file; @num: the row of the definition; @end: the byte
+ * after the name on that row; @name: the name that was asked.
+ *
+ * What the user gets: the cursor is on the row of the definition, just after
+ * the name, and the name is marked as a find.  The row and the byte come from
+ * the scan of this window's text, so they are where the name is whatever the
+ * width of the lines in the file.
+ */
+static void e_show_nm_land(FENSTER *f, int num, int end, const char *name)
+{
+ int len = (int) strlen(name);
+ int start = end - len;
+
+ if (start < 0)
+  start = 0;
+ e_buffer_find_set(e_window_text(f), num, start, start + len);
+ e_buffer_cursor_from(e_window_text(f), E_BUFFER_MARK_FIND_E);
+ e_cursor(f, 1);
+ e_buffer_find_mark_restore(e_window_text(f), num);
+ e_schirm(f, 1);
+}
+
 int e_show_nm_f(char *name, FENSTER *f, int oldn, char **oldname)
 {
- int i, j, len, ret, num, x, first = oldn < 0 ? 1 : 0, skipped = 0;
+ int i, j, ret, num, x, first = oldn < 0 ? 1 : 0, skipped = 0;
  char str[WPE_PATH_SIZE], file[WPE_PATH_SIZE];
  struct dirfile *df, *fdf = NULL;
  WpeReadOutcome why;
 
  e_aopen_said_too_long = 0;      /* one search, one word about a long include folder */
+ e_def_cut_seen = 0;             /* and about a file the list was cut for */
 #ifndef TESTSDEF
  if (!access(e_prog.project, 0))
  {
@@ -1266,7 +1349,7 @@ int e_show_nm_f(char *name, FENSTER *f, int oldn, char **oldname)
     skipped = 1;
     continue;
    }
-   ret = e_find_def(name, str, 7, file, &num, &x, oldn,
+   ret = e_find_def(name, str, E_DEF_MODE_QUOTED, file, &num, &x, oldn,
      *oldname, &fdf, &first);
   }
   freedf(df);
@@ -1280,14 +1363,13 @@ int e_show_nm_f(char *name, FENSTER *f, int oldn, char **oldname)
   WpeMouseChangeShape(WpeWorkingShape);
   if (wpe_path_copy(str, sizeof str, f->datnam) != 0)
    str[0] = '\0';
-  ret = e_find_def(name, str, 7, file, &num, &x, oldn,
+  ret = e_find_def(name, str, E_DEF_MODE_QUOTED, file, &num, &x, oldn,
     *oldname, &fdf, &first);
  }
  freedf(fdf);
  if (ret)
  {
-  snprintf(str, sizeof str, "%s not found!", name);
-  e_error(str, 0, f->fb);
+  e_show_nm_not_found(f, name);
   WpeMouseRestoreShape();
   return(-1);
  }
@@ -1310,24 +1392,7 @@ int e_show_nm_f(char *name, FENSTER *f, int oldn, char **oldname)
   WpeMouseRestoreShape();          /* the definition's file did not open */
   return(-1);
  }
- f = f->ed->f[f->ed->mxedt];
- for (i = num, j = x+1-(len = strlen(name)); i >= 0; )
- {
-  for (len = strlen(name); j >= 0 && strncmp(name, wpe_row_text(e_window_text(f), i, j), len);
-    j--)
-   ;
-  if (j < 0 && i >= 0)
-  {  i--;  j = wpe_row_len(e_window_text(f), i)-len+1;  }
-  else break;
- }
- if (i >= 0)
- {  num = i;  x = j;  }
- else len = 0;
- e_buffer_find_set(e_window_text(f), num, x, x + len);
- e_buffer_cursor_from(e_window_text(f), E_BUFFER_MARK_FIND_E);
- e_cursor(f, 1);
- e_buffer_find_mark_restore(e_window_text(f), num);
- e_schirm(f, 1);
+ e_show_nm_land(f->ed->f[f->ed->mxedt], num, x, name);
  WpeMouseRestoreShape();
  return(num);
 }

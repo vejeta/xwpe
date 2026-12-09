@@ -333,8 +333,7 @@ The first Alt-Q O started the language server for the file when none was
 running and listed what it answered, so it did nothing in a file with no
 server.  It now opens the palette on @samp{@@} at once (@pxref{Palette}),
 with the definitions the editor finds in the window in any language it
-highlights, and asks a server only when one already runs.  It never starts
-one: @kbd{Alt-Q E} does.  The reason is that a list of the file's names
+highlights.  It asks no server and never starts one: @kbd{Alt-Q E} does.  The reason is that a list of the file's names
 should not depend on a program being installed and started first.
 @end table
 

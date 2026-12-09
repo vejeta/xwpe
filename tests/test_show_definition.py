@@ -323,3 +323,106 @@ def test_next_definition_walks_the_same_rows(tmp_path):
         _ask(w, "", key="n")
         assert not _not_found(w), "\n".join(_screen(w))
         _lands_after(w, path, TWICE_TEXT, 2, "dup")
+
+
+WIDE_ROW = "/* " + "w" * 124 + " */\n"       # 131 bytes: wider than the window
+WIDE_TEXT = WIDE_ROW * 3 + "int target(void) {\n  return 1;\n}\n"
+
+
+# @scenario SC-palette-symbols-P9
+def test_a_definition_after_lines_wider_than_the_window(tmp_path):
+    """P9: three lines wider than the window come before the definition; the
+    cursor lands on the definition's row and column, not on a row that a
+    file line count would give."""
+    with _session(tmp_path, WIDE_TEXT) as w:
+        _ask(w, "target")
+        assert not _not_found(w), "\n".join(_screen(w))
+        _lands_after(w, str(tmp_path / "t.c"), WIDE_TEXT, 3, "target")
+
+
+# @scenario SC-palette-symbols-P9
+def test_a_definition_in_a_header_read_from_disk_after_wide_lines(tmp_path):
+    """P9: the same, in an #included file read from disk: it is read as a
+    window, so its row is the row the cursor goes to."""
+    (tmp_path / "wide.h").write_text(WIDE_TEXT)
+    text = '#include "wide.h"\nint x;\n'
+    with _session(tmp_path, text) as w:
+        _ask(w, "target")
+        assert not _not_found(w), "\n".join(_screen(w))
+        _lands_after(w, str(tmp_path / "wide.h"), WIDE_TEXT, 3, "target")
+
+
+SOURCE_OF_THE_EDITOR = os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "we_edit.c")
+EDITOR_NAMES = ["e_edit_drop_fresh_line", "e_say_nomem_until_key",
+                "e_window_open", "e_edit_outcome", "e_window_pane_open"]
+
+
+def _definition_row(text, name):
+    """The row of the line that defines @name: it starts at column 0 and does
+    not end in a semicolon (a prototype does)."""
+    rows = text.split("\n")
+    for y, row in enumerate(rows):
+        if row[:1].isalpha() and (name + "(") in row and not row.endswith(";"):
+            return y
+    raise AssertionError("no definition of %s in the source" % name)
+
+
+# @scenario SC-palette-symbols-P9
+@pytest.mark.parametrize("name", EDITOR_NAMES)
+def test_definitions_of_a_long_source_at_120_columns(tmp_path, name):
+    """P9: a source with lines wider than the window (the editor's own
+    we_edit.c, 120 columns) gives the right row for definitions far below
+    the first wide line."""
+    with open(SOURCE_OF_THE_EDITOR, newline="") as fh:
+        text = fh.read()
+    with _session(tmp_path, text) as w:
+        _ask(w, name)
+        assert not _not_found(w), "\n".join(_screen(w))
+        _lands_after(w, str(tmp_path / "t.c"), text, _definition_row(text, name),
+                     name)
+
+
+C_ONLY_TEXT = "int from_c(int a)\n{\n  return a;\n}\n"
+
+
+# @scenario SC-palette-symbols-P10
+@pytest.mark.parametrize("filename", ["g.y", "g.ino", "README"])
+def test_a_file_with_no_rule_is_read_as_c(tmp_path, filename):
+    """P10: a file whose name no syntax rule lists is read with the C rule,
+    as the old search read every file, so its C definitions are found."""
+    with _session(tmp_path, C_ONLY_TEXT, filename=filename) as w:
+        _ask(w, "from_c")
+        assert not _not_found(w), "\n".join(_screen(w))
+        _lands_after(w, str(tmp_path / filename), C_ONLY_TEXT, 0, "from_c")
+
+
+# @scenario SC-palette-symbols-P12
+def test_a_header_read_for_nothing_is_not_left_open(tmp_path):
+    """P12: a header the search read and found nothing in does not stay open
+    as a window; only the window of a definition does."""
+    (tmp_path / "h.h").write_text("#define OTHER 2\n")
+    (tmp_path / "g.h").write_text("#define WANTED 3\n")
+    text = '#include "h.h"\n#include "g.h"\nint x;\n'
+    with _session(tmp_path, text) as w:
+        _ask(w, "WANTED")
+        assert not _not_found(w), "\n".join(_screen(w))
+        shown = "\n".join(_screen(w))
+        assert "g.h" in shown and "h.h" not in shown.replace("g.h", ""), shown
+
+
+CUT_AT = 200000
+
+
+# @scenario SC-palette-symbols-P11
+def test_a_list_cut_at_the_most_says_so(tmp_path):
+    """P11: a file with one definition more than the search lists is not
+    answered with "not found": the box says the list stopped, and a name
+    inside the list is still found."""
+    text = "".join("#define M%d 1\n" % i for i in range(CUT_AT + 1))
+    with _session(tmp_path, text) as w:
+        _ask(w, "M7")
+        assert not _not_found(w), "\n".join(_screen(w))
+        _ask(w, "NOT_THERE")
+        assert any("first %d definitions" % CUT_AT in r for r in _screen(w)), \
+            "\n".join(_screen(w))
