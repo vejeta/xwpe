@@ -25,7 +25,7 @@ pytest.importorskip("pyte")
 import gui_owner                                     # noqa: E402
 import procinfo                                      # noqa: E402
 import wpe_driver                                    # noqa: E402
-from wpe_driver import ALT, WpeSession, WAIT_SCALE  # noqa: E402
+from wpe_driver import ALT, WpeSession, WAIT_SCALE, wait_until  # noqa: E402
 
 F2 = "\033OQ"                  # Save
 F9 = "\033[20~"                # Make
@@ -117,6 +117,15 @@ def _read(path):
         return fh.read()
 
 
+def _save_refused(s, says):
+    """F2 that the editor answers with a box, not a write: returns once the
+    screen carries @says (squashed), the proof the key was handled, so the
+    row reads a file nothing is writing."""
+    s.saved_text(F2, lands=False)
+    assert wait_until(s, lambda: says in _squash(s),
+                      what="the box that says %s" % says), _squash(s)
+
+
 # @scenario SC-unsaved-text-10
 def test_save_as_in_a_read_only_folder_says_where_and_what_is_kept(tmp_path):
     """The name part of Save As cannot be written: one box with the path,
@@ -165,7 +174,7 @@ def test_f2_in_a_read_only_folder_writes_and_says_no_backup_was_made(tmp_path):
         s.key("X")
         _lock_folder(work)
         try:
-            s.key(F2)
+            s.saved_text(F2)
             shown = _squash(s)
             assert "t.cwritten;nobackupwasmade:Permissiondenied." in shown, shown
             assert "Can'topen" not in shown and "Cannotwrite" not in shown, shown
@@ -180,7 +189,7 @@ def test_f2_in_a_writable_folder_makes_the_backup_and_says_nothing(tmp_path):
     work, env = _setup(tmp_path)
     with WpeSession(work, SEED, env_extra=env) as s:
         s.key("X")
-        s.key(F2)
+        s.saved_text(F2)
         assert _read(os.path.join(work, "t.bak")) == SEED.encode()
         assert _read(os.path.join(work, "t.c")) == b"Xalpha\n"
         assert "nobackup" not in _squash(s)
@@ -198,7 +207,7 @@ def test_f2_on_a_read_only_file_in_a_read_only_folder_is_one_box(tmp_path):
         os.chmod(path, stat.S_IRUSR)
         _lock_folder(work)
         try:
-            s.key(F2)
+            _save_refused(s, "t.c:Permissiondenied.")
             shown = _squash(s)
             assert "Cannotwrite" in shown and "t.c:Permissiondenied." in shown, shown
             assert "Yourtextisstillinthewindow." in shown, shown
@@ -222,7 +231,7 @@ def test_a_write_that_fails_after_the_open_puts_the_file_back(tmp_path, monkeypa
     seed = _seed_kib(1)
     with WpeSession(work, seed, env_extra=env) as s:
         _grow(s)
-        s.key(F2)
+        _save_refused(s, "t.c:Filetoolarge.")
         assert s.alive(), "the editor ended with the text in it"
         shown = _squash(s)
         assert "Cannotwrite" in shown and "t.c:Filetoolarge." in shown, shown
@@ -239,7 +248,7 @@ def test_a_file_that_fits_the_limit_is_saved(tmp_path, monkeypatch):
     env.update(_limited_editor(tmp_path, monkeypatch, 2))
     with WpeSession(work, "x" * 100 + "\n", env_extra=env) as s:
         s.key("X")
-        s.key(F2)
+        s.saved_text(F2)
         assert s.alive()
         assert _read(os.path.join(work, "t.c")).startswith(b"Xxxx")
         assert "Cannotwrite" not in _squash(s)
@@ -255,7 +264,7 @@ def test_a_restore_that_fails_says_the_file_may_be_cut_short(tmp_path, monkeypat
     seed = _seed_kib(1)
     with WpeSession(work, seed, env_extra=env) as s:
         _grow(s)
-        s.key(F2)
+        _save_refused(s, "maybecutshort")
         assert s.alive()
         shown = _squash(s)
         assert "maybecutshort" in shown, shown
@@ -280,7 +289,7 @@ def test_a_symlinked_file_stays_a_link_and_its_target_is_put_back(tmp_path, monk
     os.symlink(real, os.path.join(work, "t.c"))
     with WpeSession(work, seed, env_extra=env) as s:
         _grow(s)
-        s.key(F2)
+        _save_refused(s, "Cannotwrite")
         assert s.alive()
         assert "Cannotwrite" in _squash(s)
         assert os.path.islink(os.path.join(work, "t.c")), "the link was replaced"
@@ -296,7 +305,7 @@ def test_a_backup_that_stops_refuses_the_save(tmp_path, monkeypatch):
     seed = _seed_kib(4)
     with WpeSession(work, seed, env_extra=env) as s:
         s.key("X")
-        s.key(F2)
+        _save_refused(s, "thebackupcopystoppedatFiletoolarge;thefilewasnottouched.")
         assert s.alive()
         shown = _squash(s)
         assert "thebackupcopystoppedatFiletoolarge;thefilewasnottouched." in shown, shown

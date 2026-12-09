@@ -143,7 +143,7 @@ def test_a_file_opened_through_the_owner_is_still_asked_about_when_replaced(tmp_
         w.key("X", delay=0.3)
         incoming = _put(tmp_path, "incoming", "theirs\n", 0o644)
         os.rename(incoming, os.path.join(str(tmp_path), "r.c"))
-        w.key(F2, delay=0.8)
+        w.saved_text(F2, lands=False, delay=0.8)    # a question, not a write
         screen = _wait_said(w, "wasreplacedondisk")
         assert "wasreplacedondisk" in screen, _screen(w)
         with open(os.path.join(str(tmp_path), "r.c")) as fh:

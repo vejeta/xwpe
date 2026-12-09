@@ -166,7 +166,7 @@ def test_save_then_undo_marks_the_window_modified_and_quit_asks(tmp_path):
         assert wait_screen(s, BOX), "no review box"
         s.key("y", delay=0.7)
         assert _wait_trace(s, tmp_path, "edit applied"), "the hunk was not applied"
-        s.key(F2, delay=0.8)
+        s.saved_text(F2, delay=0.8)
         assert _disk(s.path) == NEW.encode("utf-8"), "F2 did not save the accepted edit"
         s.key(CTRL_U, delay=0.8)
         s._drain(0.6)

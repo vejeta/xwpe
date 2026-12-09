@@ -1652,6 +1652,7 @@ def test_a_file_that_cannot_be_read_for_memory_is_not_opened(tmp_path):
             "the refusal is not on the screen:\n" + "\n".join(s.display())
         s.saved_text(F2, lands=False)      # refused: the file is not rewritten
         s.key(ALT_X, delay=0.8)
+        s.ended_within(12)       # the editor is gone: nothing can still write
         assert s.text() == SEED, \
             "the file on disk was changed after a refused read: %r" % s.text()
         assert "buffer nomem opening the file" in _ui_trace(tmp_path), \
@@ -1939,9 +1940,7 @@ def test_a_paste_into_a_narrower_window_keeps_every_byte(tmp_path):
         out = os.path.join(str(tmp_path), "out.txt")
 
         def saved_out():
-            s.key(F2, delay=0.8)
-            with open(out) as fh:
-                return fh.read()
+            return s.saved_text(F2, delay=0.8, path=out)
 
         assert saved_out().startswith(pasted), \
             "the paste lost bytes: %r" % saved_out()

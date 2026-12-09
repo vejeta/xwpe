@@ -747,3 +747,120 @@ def test_the_oracles_wait_for_an_answer_ends_when_the_rows_budget_runs_out(
     with pytest.raises(gui_owner.RowOverBudget, match="answer to key 1"):
         stand._wait_for(1, BUDGET_WAIT_S)
     assert gui_owner.time.monotonic() - started < BUDGET_CUT_WITHIN_S
+
+
+SAVE_STAND_IN_DELAY_S = 1.0      # how long after the key the stand-in writes
+SAVE_STAND_IN_TEXT = "saved text\n"
+SAVE_STAND_IN_STALE = "old text\n"
+
+
+class SaveStandIn:
+    """A session whose save key makes the file change later, by a timer of
+    its own (nothing of the editor): the write the owner has to wait for.
+
+    @hold_open: the file is cut at once and kept open (this process is the
+    "editor") until the delay has passed, as the editor's in-place write
+    does, so a changed identity alone is a save half done."""
+    master_closed = False
+    saved_text = wpe_driver.WpeSession.saved_text
+    _await_rewrite = wpe_driver.WpeSession._await_rewrite
+    _file_identity = wpe_driver.WpeSession._file_identity
+    _save_is_done = wpe_driver.WpeSession._save_is_done
+    _read_file = staticmethod(wpe_driver.WpeSession._read_file)
+
+    def __init__(self, path, hold_open=False):
+        self.path = str(path)
+        self.hold_open = hold_open
+        self.proc = type("Proc", (), {"pid": os.getpid()})()
+        self.timers = []
+
+    def _read_for(self, seconds, settle=0.0):
+        gui_owner.time.sleep(seconds)
+
+    def key(self, *keys, delay=0.0):
+        """The save key: the file changes SAVE_STAND_IN_DELAY_S later."""
+        if self.hold_open:
+            fh = open(self.path, "w")
+            timer = threading.Timer(SAVE_STAND_IN_DELAY_S, self._finish, (fh,))
+        else:
+            timer = threading.Timer(SAVE_STAND_IN_DELAY_S, self._rewrite)
+        timer.start()
+        self.timers.append(timer)
+
+    def _rewrite(self):
+        with open(self.path, "w") as fh:
+            fh.write(SAVE_STAND_IN_TEXT)
+
+    def _finish(self, fh):
+        fh.write(SAVE_STAND_IN_TEXT)
+        fh.close()
+
+
+def _stand_in_with_a_file(tmp_path, hold_open=False):
+    """A SaveStandIn on a file that holds the stale text."""
+    path = tmp_path / "t.c"
+    path.write_text(SAVE_STAND_IN_STALE)
+    return SaveStandIn(path, hold_open=hold_open)
+
+
+# @scenario SC-harness-trace-wait-R11
+def test_the_save_owner_waits_for_a_write_that_lands_later(
+        monkeypatch, tmp_path):
+    """A save that lands SAVE_STAND_IN_DELAY_S after the key is read after it
+    landed: the owner returns the new text.  Red (the stale text comes back)
+    when _await_rewrite returns at once, see the next row."""
+    at_scale(monkeypatch, 1)
+    stand = _stand_in_with_a_file(tmp_path)
+    try:
+        assert stand.saved_text() == SAVE_STAND_IN_TEXT
+    finally:
+        for timer in stand.timers:
+            timer.join()
+
+
+# @scenario SC-harness-trace-wait-R11
+def test_the_save_owner_is_red_when_it_does_not_wait(monkeypatch, tmp_path):
+    """The mutation of the row above: with _await_rewrite returning at once
+    the owner hands back the text from before the save.  This is what a row
+    that read the file after a fixed pause saw on a loaded host."""
+    at_scale(monkeypatch, 1)
+    monkeypatch.setattr(SaveStandIn, "_await_rewrite",
+                        lambda self, before, path=None: None)
+    stand = _stand_in_with_a_file(tmp_path)
+    try:
+        assert stand.saved_text() == SAVE_STAND_IN_STALE
+    finally:
+        for timer in stand.timers:
+            timer.join()
+
+
+# @scenario SC-harness-trace-wait-R11
+def test_the_save_owner_does_not_read_a_half_written_file(
+        monkeypatch, tmp_path):
+    """The editor cuts the file and writes it through one descriptor, so the
+    file changes (empty) well before the text is in it.  The owner waits for
+    the editor to let go: it returns the whole text, not the empty file."""
+    at_scale(monkeypatch, 1)
+    stand = _stand_in_with_a_file(tmp_path, hold_open=True)
+    try:
+        assert stand.saved_text() == SAVE_STAND_IN_TEXT
+    finally:
+        for timer in stand.timers:
+            timer.join()
+
+
+# @scenario SC-harness-trace-wait-R11
+def test_the_save_owner_is_red_when_the_identity_alone_decides(
+        monkeypatch, tmp_path):
+    """The mutation of the row above: a predicate that looks at the identity
+    only sees the cut file and the owner reads it empty."""
+    at_scale(monkeypatch, 1)
+    monkeypatch.setattr(
+        SaveStandIn, "_save_is_done",
+        lambda self, before, path: self._file_identity(path) != before)
+    stand = _stand_in_with_a_file(tmp_path, hold_open=True)
+    try:
+        assert stand.saved_text() == ""
+    finally:
+        for timer in stand.timers:
+            timer.join()

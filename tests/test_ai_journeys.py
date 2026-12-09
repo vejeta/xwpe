@@ -636,7 +636,7 @@ def test_edit_in_the_second_window_changes_only_that_window(tmp_path):
         assert _status(s)[0] == MODIFIED_MARK, shown
         assert _disk(tmp_path / "u.c") == other and _disk(s.path) == THREE
 
-        s.save()
+        s.save(path=str(tmp_path / "u.c"))
         assert _disk(tmp_path / "u.c") == other_new, "the second window was not saved"
         assert _disk(s.path) == THREE, "the first file changed"
         s.key("\x17", delay=0.8)                    # Ctrl-W closes u.c

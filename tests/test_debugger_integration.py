@@ -10995,7 +10995,11 @@ def test_gdb_keys_reach_the_editor_while_it_answers(tmp_path):
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for gdb's answer, not ask it:\n%s" \
             % _screen(w)
-        w.save()
+        w.save(lands=False)         # the Watches window is read-only: no write
+        assert wait_until(w, lambda: READ_ONLY_NOTICE_WORDS in _screen(w),
+                          tmo=STEP_TIMEOUT_S,
+                          what="the read-only notice the save opened"), \
+            _screen(w)
         assert w.text() == GDB_GLOBAL_PROG, \
             "a key typed while gdb answered landed in the file:\n%s" \
             % _screen(w)
@@ -12613,7 +12617,11 @@ def test_jdb_keys_reach_the_editor_while_it_answers(tmp_path):
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for jdb's answer, not ask it:\n%s" \
             % _screen(w)
-        w.save()
+        w.save(lands=False)         # the Watches window is read-only: no write
+        assert wait_until(w, lambda: READ_ONLY_NOTICE_WORDS in _screen(w),
+                          tmo=STEP_TIMEOUT_S,
+                          what="the read-only notice the save opened"), \
+            _screen(w)
         assert w.text() == JDB_STEPS_PROG, \
             "a key typed while jdb answered landed in the file:\n%s" \
             % _screen(w)
@@ -13151,7 +13159,11 @@ def test_a68g_keys_reach_the_editor_while_it_answers(tmp_path):
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for a68g's answer, not ask it:\n%s" \
             % _screen(w)
-        w.save()
+        w.save(lands=False)         # the Watches window is read-only: no write
+        assert wait_until(w, lambda: READ_ONLY_NOTICE_WORDS in _screen(w),
+                          tmo=STEP_TIMEOUT_S,
+                          what="the read-only notice the save opened"), \
+            _screen(w)
         assert w.text() == A68G_STEPS_PROG, \
             "a key typed while a68g answered landed in the file:\n%s" \
             % _screen(w)

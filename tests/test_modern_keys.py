@@ -187,8 +187,8 @@ DOWN = "\x1b[B"
 # @scenario SC-modern-keymap-06
 def test_ctrl_s_saves(tmp_path):
     with WpeSession(str(tmp_path), "abc\n", filename="t.txt", env_extra=MODERN) as w:
-        w.key("X", CTRL_S, delay=0.5)
-        assert w.text() == "Xabc\n"
+        w.key("X", delay=0.5)
+        assert w.saved_text(CTRL_S) == "Xabc\n"
 
 
 # @scenario SC-modern-keymap-06

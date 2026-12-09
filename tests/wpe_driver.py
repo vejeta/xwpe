@@ -447,6 +447,50 @@ F2_KEY = "\033OQ"
 SAVE_LANDS_S = 12
 
 
+def file_identity(path):
+    """The (inode, mtime_ns, size) of @path, or None when it does not exist.
+
+    A save the editor finished changes it: the editor rewrites the file in
+    place (it cuts it, then writes the rows), so even identical bytes get a
+    new mtime."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def editor_holds_open(pid, path):
+    """True while the editor @pid has @path open for its write.
+
+    The editor cuts the file and then writes it through one descriptor that
+    it closes only when the text is out and synced, so a file whose identity
+    changed but is still held is a save half done.  Read from the editor's
+    own descriptor table (its pid, nothing of another process).  A system
+    with no such table (macOS) answers False: there the identity alone is
+    the signal."""
+    fd_dir = "/proc/%d/fd" % pid
+    try:
+        target = os.path.realpath(path)
+        for name in os.listdir(fd_dir):
+            try:
+                if os.path.realpath(os.readlink(
+                        os.path.join(fd_dir, name))) == target:
+                    return True
+            except OSError:
+                continue
+    except OSError:
+        return False
+    return False
+
+
+def save_is_done(pid, before, path):
+    """True when @path is no longer what @before recorded (a
+    file_identity) and the editor @pid has let go of it: the write started
+    and finished."""
+    return file_identity(path) != before and not editor_holds_open(pid, path)
+
+
 def _checked_turn(turn_s):
     """@turn_s when it is a grain a wait may look at, else a ValueError.
 
@@ -1511,60 +1555,74 @@ class WpeSession(procinfo.ChildAsker):
         """Open a top-level menu (ALT.<X>) and pick an item by its letter."""
         return self.key(alt_seq, item, delay=delay)
 
-    def _file_identity(self):
-        """The (inode, mtime_ns, size) of the edited file, or None when it
-        does not exist.  A save the editor finished changes it: the editor
-        writes a new file, so even identical bytes get a new mtime."""
-        try:
-            st = os.stat(self.path)
-        except OSError:
-            return None
-        return (st.st_ino, st.st_mtime_ns, st.st_size)
+    def _file_identity(self, path=None):
+        """file_identity of @path, the edited file when None."""
+        return file_identity(path or self.path)
 
-    def _await_rewrite(self, before):
-        """Wait, on the owner's scaled deadline, until the edited file is no
-        longer what @before recorded; assert it, naming the file."""
-        landed = wait_until(self, lambda: self._file_identity() != before,
+    def _save_is_done(self, before, path):
+        """save_is_done for this session's editor."""
+        return save_is_done(self.proc.pid, before, path)
+
+    def _await_rewrite(self, before, path=None):
+        """Wait, on the owner's scaled deadline, until the file at @path (the
+        edited file when None) is no longer what @before recorded and the
+        editor has finished writing it; assert it, naming the file."""
+        path = path or self.path
+        landed = wait_until(self, lambda: self._save_is_done(before, path),
                             tmo=SAVE_LANDS_S,
-                            what="the editor to rewrite %s" % self.path)
+                            what="the editor to rewrite %s" % path)
         assert landed, ("the save did not rewrite %s within %s s (scaled): "
                         "the row would read the text from before the save; a "
                         "row that expects no write passes lands=False"
-                        % (self.path, SAVE_LANDS_S))
+                        % (path, SAVE_LANDS_S))
 
-    def saved_text(self, key=F2_KEY, lands=True, delay=0.45):
+    def saved_text(self, key=F2_KEY, lands=True, delay=0.45, path=None):
         """Press the save key and return the file once the editor has
         written it.
 
         For a row that reads what it just saved.  The editor fsyncs, so on a
         loaded host the write lands later than any fixed pause after the
         key; this records the file's identity, sends @key, waits (scaled, by
-        wait_until) until the identity changes and only then reads.  A save
+        wait_until) until the identity changed and the editor let go of the
+        file (it rewrites in place, so a changed identity alone can be a
+        half-written file) and only then reads.  A save
         that never lands fails the row naming the file, instead of handing
         back the text from before the save.
+
+        @path names the file the key saves when it is not the session's
+        own (another window's file); it is the file waited for and read.
 
         @lands=False sends the key without the wait, for a row that expects
         the editor NOT to write (a refusal, an unmodified buffer) and so has
         no change to wait for; it then reads the file as it is."""
-        before = self._file_identity()
+        path = path or self.path
+        before = self._file_identity(path)
         self.key(key, delay=delay)
         if lands:
-            self._await_rewrite(before)
-        return self.text()
+            self._await_rewrite(before, path)
+        return self._read_file(path)
 
-    def save(self, lands=True):
+    def save(self, lands=True, path=None):
         """File -> Save, returning once the editor has written the file.
 
         Waits for the write like saved_text, so a row that reads the file
         straight after (text() or disk()) never sees the text from before
-        the save.  @lands=False is the raw key for a row that expects no
-        write (a refusal, a save that asks a question, an unmodified
-        buffer); that row reads the file as it is."""
-        before = self._file_identity()
+        the save.  @path names the file the Save writes when it is not the
+        session's own (the front window's file).  @lands=False is the raw
+        key for a row that expects no write (a refusal, a save that asks a
+        question, an unmodified buffer); that row reads the file as it is."""
+        path = path or self.path
+        before = self._file_identity(path)
         self.key(ALT.FILE, "s", delay=0.5)
         if lands:
-            self._await_rewrite(before)
+            self._await_rewrite(before, path)
         return self
+
+    @staticmethod
+    def _read_file(path):
+        """@path's text, newlines untranslated (see text())."""
+        with open(path, newline="") as fh:
+            return fh.read()
 
     # -- output --------------------------------------------------------------
     def text(self):

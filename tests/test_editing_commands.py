@@ -56,6 +56,8 @@ LOCK_SEED = "o" + HBG + "ne\n  two\nthree\n"
 LOCK_WORDS = ("ne", "two", "three")
 
 MARK_ALL = (CTRL_K, "x")
+# The commands below that open a dialog first (Ctrl-K D: Change Case).
+ASKS_FIRST = ("ctrl-k-d",)
 # A block of the first two characters of the first line, for the help-file
 # marks Ctrl-O U, M and H, which take a block inside one line.
 MARK_IN_LINE = (HOME, CTRL_K, "b", RIGHT, RIGHT, CTRL_K, "k")
@@ -127,7 +129,9 @@ def test_each_lock_command_changes_a_window_the_user_can_change(tmp_path, comman
     with WpeSession(str(tmp_path), LOCK_SEED) as s:
         before = _text_rows(s)
         _keys(s, LOCK_COMMANDS[command])
-        saved = s.saved_text(F2, lands=False)
+        # A command that opens a dialog changes nothing until it is
+        # answered, so F2 reaches the dialog and writes nothing.
+        saved = s.saved_text(F2, lands=command not in ASKS_FIRST)
         assert saved != LOCK_SEED or _text_rows(s) != before, \
             "%s changed nothing in a writable file:\n%s" % (command, "\n".join(s.display()))
         assert s.alive(), "wpe died"
@@ -228,7 +232,7 @@ def test_ctrl_t_at_the_end_of_the_text_deletes_nothing(tmp_path):
         _to_the_end_of_the_text(s)
         s.key(CTRL_T, delay=0.5)
         s.key(CTRL_T, delay=0.5)
-        saved = s.saved_text(F2, lands=False)
+        saved = s.saved_text(F2)
         assert saved == END_SEED, "Ctrl-T at the end of the text gave %r" % saved
         s.key("X", delay=0.4)
         saved = s.saved_text(F2)
@@ -321,7 +325,7 @@ def test_ctrl_o_e_is_one_undo_and_one_redo(tmp_path):
             "a second Ctrl-U found something to undo:\n" + "\n".join(s.display())
         assert "Error" not in "\n".join(s.display()), "the refusal is a line, not a box"
         # the next key acts: no box to close
-        saved = s.saved_text(F2, lands=False)
+        saved = s.saved_text(F2)
         assert saved == HELP_SEED, "a second Ctrl-U took the user's text: %r" % saved
         assert s.alive(), "wpe died"
 

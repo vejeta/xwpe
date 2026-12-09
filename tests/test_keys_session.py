@@ -262,7 +262,7 @@ def test_the_keys_radio_brings_the_modern_options_with_it(tmp_path):
         s.key("e", delay=0.9)
         s.key(ALT_C, delay=0.5)
         s.key("\r", delay=1.0)
-        s.key(CTRL_A, "Z", CTRL_S, delay=0.5)
-        assert s.text() == "Z\n"
+        s.key(CTRL_A, "Z", delay=0.5)
+        assert s.saved_text(CTRL_S) == "Z\n"
     finally:
         s.close()
