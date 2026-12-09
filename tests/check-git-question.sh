@@ -21,12 +21,15 @@
 #  G3  The numbers of a start's end are the owner's.  WPE_FACE_EXIT_REFUSED, WS_GIT_ROOM_REFUSED and
 #      WS_GIT_EXIT_NEITHER are named only in ws_git_reply_of, ws_git_run_with and ws_git_seam_status
 #      (and no #define makes another name of them); no function outside those three compares a
-#      status with 0, 1, 3, 69 or 127; a line's own named exits (WS_STORE_DAMAGED, WS_COMMIT_EXIT_*)
+#      status with 0, 1, 3, 69 or 127, and no function of the file outside those three compares
+#      anything with ==/!= against a literal 69 or 127; a line's own named exits (WS_STORE_DAMAGED, WS_COMMIT_EXIT_*)
 #      are none of 0, 1, 3, 69 and are below 126.
 #  G4  A start's status is classified.  A function that calls ws_git_run or ws_git_run_with (but
 #      ws_git_run, which only hands it on) names ws_git_reply_of or ws_git_reply_of_done.
 #  G5  A reply is used.  A function that returns WsGitReply is never called as a statement, with a
-#      (void) cast, under `!`, or compared with 0.
+#      (void) cast, under `!`, or compared with 0, and never read as a truth value (`if (...)`,
+#      `while (...)`, an operand of `&&`, `||` or `?:`) unless a ==/!= against a WS_GIT_* name
+#      follows: WS_GIT_YES is 0, so a truth test means "not yes".
 #  G6  The numbers of tests/git_questions.py are those of WS_GIT_QUESTIONS, name for name.
 #  G7  A start's end has a kind.  In we_ai.c ai_capture_not_started and in we_contain.c
 #      contain_start_refused are defined with a parameter named kind, and every call passes as many
@@ -35,6 +38,9 @@
 #      are named only before a "(".
 #  G9  A value line carries git's failure: no template of we_ai_ws.c holds `echo name=$(`, which
 #      ends with echo's status and reads a git that failed as an empty value.
+#
+# Out of scope: a caller that hands `out` to a word-reading helper which starts nothing (the type of
+# the start's reply plus G4 guard that case).
 #
 # What a later pass still moves is in tests/check-git-question.allow
 # (RULE|key|count|reason; the key is a function, or file:function for G7; a count that is exceeded, or
@@ -214,6 +220,10 @@ scan_ws() {
         if (index(owners, " " fn " ") == 0) {
           for (k = 1; k <= ntok; k++)
             if (tok_find_word(w, nt, tok[k], 1) > 0) violation("G3", fn, "names " tok[k])
+          for (j = 1; j + 3 <= nt; j++) {
+            equal = (w[j + 1] == "=" || w[j + 1] == "!") && w[j + 2] == "="
+            if (equal && (w[j + 3] == "69" || w[j + 3] == "127" || w[j] == "69" || w[j] == "127")) { violation("G3", fn, "compares with 69 or 127, the owner'"'"'s numbers"); break }
+          }
           if (run_calls > 0) {
             for (j = 1; j + 3 <= nt; j++) {
               equal = (w[j + 1] == "=" || w[j + 1] == "!") && w[j + 2] == "="
@@ -233,6 +243,14 @@ scan_ws() {
               violation("G5", fn, "the reply of " r " is thrown away or negated")
             else if ((w[END_I + 1] == "=" || w[END_I + 1] == "!") && w[END_I + 2] == "=" && w[END_I + 3] == "0")
               violation("G5", fn, "the reply of " r " is compared with 0")
+            else {
+              # a truth value: WS_GIT_YES is 0, so a truth test reads "not yes"; only a ==/!= against a WS_GIT_ name is a use
+              named = (w[END_I + 1] == "=" || w[END_I + 1] == "!") && w[END_I + 2] == "=" && w[END_I + 3] ~ /^WS_GIT_/
+              after = w[END_I + 1]
+              cond = (before == "(" && p > 2 && (w[p - 2] == "if" || w[p - 2] == "while"))
+              if (!named && (before == "&" || before == "|" || after == "&" || after == "|" || after == "?" || cond))
+                violation("G5", fn, "the reply of " r " is used as a truth value")
+            }
           }
         }
       }
@@ -261,7 +279,7 @@ scan_ws() {
   awk -v mode=0 "$BLANK_C"'
     FNR == 1 { blank_incom = 0 }
     { s = blank_c($0, mode)
-      if (s ~ /(^|[^A-Za-z0-9_])ws_git_(run|run_with|list|ask)[ \t]*[,);]/)
+      if (s ~ /(^|[^A-Za-z0-9_])ws_git_(run|run_with|list|ask)[ \t]*([,);]|$)/)
         printf "G8\tws_git\tline %d names a start that is not called: %s\n", FNR, s }' "$1"
 }
 
@@ -402,6 +420,14 @@ canary G4 "$WS" 'static int planted_g4(void)\n{\n int st = 0;\n char *o = ws_git
 canary G5 "$WS" 'static void planted_g5(void)\n{\n ws_git_ask(WS_GITQ_INSIDE, "x", WS_GIT_KIND_READ);\n}'
 canary G5 "$WS" 'static int planted_g5_not(void)\n{\n return !ws_git_ask(WS_GITQ_INSIDE, "x", WS_GIT_KIND_READ);\n}'
 canary G5 "$WS" 'static int planted_g5_zero(void)\n{\n return ws_git_ask(WS_GITQ_INSIDE, "x", WS_GIT_KIND_READ) == 0;\n}'
+canary G5 "$WS" 'static int planted_g5_if(void)\n{\n if (ws_git_ask(WS_GITQ_INSIDE, "x", WS_GIT_KIND_READ)) return 1;\n return 0;\n}'
+canary G5 "$WS" 'static int planted_g5_while(void)\n{\n while (ws_git_ask(WS_GITQ_INSIDE, "x", WS_GIT_KIND_READ)) return 1;\n return 0;\n}'
+canary G5 "$WS" 'static int planted_g5_and(int a)\n{\n return a && ws_git_ask(WS_GITQ_INSIDE, "x", WS_GIT_KIND_READ);\n}'
+canary G5 "$WS" 'static int planted_g5_or(int a)\n{\n return a || ws_git_ask(WS_GITQ_INSIDE, "x", WS_GIT_KIND_READ);\n}'
+canary G5 "$WS" 'static int planted_g5_cond(void)\n{\n return ws_git_ask(WS_GITQ_INSIDE, "x", WS_GIT_KIND_READ) ? 1 : 2;\n}'
+canary G3 "$WS" 'static int planted_g3_file_69(int code)\n{\n return code == 69;\n}'
+canary G3 "$WS" 'static int planted_g3_file_127(int code)\n{\n return 127 != code;\n}'
+canary G8 "$WS" '#define PLANTED_ASK ws_git_ask'
 canary_py
 canary G7 "$CAPTURE" 'static char *planted_g7(int *st, int *to)\n{\n return ai_capture_not_started(st, to, 1, 2);\n}'
 canary G7 "$CONTAIN" 'static int planted_g7_contain(void)\n{\n return contain_start_refused();\n}'
@@ -418,5 +444,5 @@ if [ -s "$WORK/problems" ]; then
   cat "$WORK/problems"
   exit $BAD
 fi
-echo "check-git-question: ok (9 rules, 17 canaries)"
+echo "check-git-question: ok (9 rules, 25 canaries)"
 exit 0

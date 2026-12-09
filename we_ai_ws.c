@@ -1469,13 +1469,18 @@ static char *ws_git_run_with(WsGitQ q, const char *cmd, int *status, int kind, i
   ws_git_trace_reply(q, seam);
   return ws_strdup("");
  }
- if (wpe_ai_wait_start_refused())          /* the family this start belongs to was stopped or ran out of time: no room, no start */
+ if (wpe_ai_wait_start_refused()) {        /* the family this start belongs to was stopped or ran out of time: no room, no start */
+  ws_git_trace_reply(q, *status);
   return ws_strdup("");
- if (wpe_contain_room_make(&room, WPE_ROOM_START) != 0)
+ }
+ if (wpe_contain_room_make(&room, WPE_ROOM_START) != 0) {
+  ws_git_trace_reply(q, *status);
   return ws_strdup("");
+ }
  line = ws_git_room_prepare(&room, use, with_store) == 0 ? ws_git_line_make(&room, held, cmd, with_store) : NULL;
  if (!line) {
   ws_git_room_finish(&room, NULL, 0);
+  ws_git_trace_reply(q, *status);
   return ws_strdup("");
  }
  if (with_store) read_only[0] = &ws_store;
