@@ -39,21 +39,20 @@ test_compositor_end_ends_the_debugger_and_saves
 import os
 import re
 import signal
-import subprocess
 import time
 
 import pytest
 from host_tools import needs
 
 import gui_owner as owner_api
-from conftest import (SCREEN, WL_HEIGHT, WL_WIDTH, _WAIT_SCALE,
-                      serve_display)
+from conftest import SCREEN, WL_HEIGHT, WL_WIDTH, serve_display
 from test_debug_answer_wait import (
     DBX_BREAK_LINE, DBX_STUB_ENV, DBX_STUB_LOG, MIN_BAR_PIXELS, STOP_GREEN,
     STOP_TIMEOUT_S, _count, _go_to_line, _wait, dbx_stub)
 
-EXIT_DEADLINE_S = 10 * _WAIT_SCALE
-SLOW_EXIT_DEADLINE_S = 60 * _WAIT_SCALE
+EXIT_DEADLINE_S = 10
+SLOW_EXIT_DEADLINE_S = 60
+EXIT_POLL_S = 0.1
 GONE_S = 6
 TYPED = "hello lost display"
 LOST_LINE = "xwpe: connection to the Wayland compositor lost"
@@ -92,11 +91,12 @@ def xserver(gui_owner, tmp_path, request):
 
 
 def _wait_exit(editor, deadline=EXIT_DEADLINE_S):
-    """The editor's exit code, or None when it still runs after the deadline."""
-    try:
-        return editor.proc.wait(timeout=deadline)
-    except subprocess.TimeoutExpired:
-        return None
+    """The editor's exit code, or None when it still runs after the deadline
+    (stretched by the owner's wait scale, which the constants are not)."""
+    ended = owner_api.holds_within(lambda: editor.proc.poll() is not None,
+                                   "the editor to end after its compositor was lost",
+                                   deadline, poll=EXIT_POLL_S)
+    return editor.proc.returncode if ended else None
 
 
 def _read_pid(path):

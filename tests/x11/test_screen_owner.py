@@ -52,10 +52,11 @@ DEFERRED_OUTPUT = "paint deferred program output"
 REPLAYED_OUTPUT = "paint replay program output"
 
 
-def _wait(predicate, timeout):
+def _wait(predicate, timeout, event="the program's marker file, the screen, or the editor's trace line the row asserts"):
     """True once @predicate holds, False when @timeout (scaled by the owner)
-    runs out; the row asserts the state with its own message."""
-    return holds_within(predicate, "the row's condition", timeout, poll=0.3)
+    runs out; the row asserts the state with its own message.  @event names
+    what the wait is for, for the owner's timeout message."""
+    return holds_within(predicate, event, timeout, poll=0.3)
 
 
 def _in_dir(xwpe, name):
@@ -81,6 +82,7 @@ def _screen_moves(xwpe):
 @needs("gdb", "gcc")
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": _make_printer_prog,
                                    "XWPE_TEST_GATE": "c",
+                                   "XWPE_TEST_STREAMING": True,
                                    "XWPE_UI_TRACE": TRACE}], indirect=True)
 def test_program_output_under_a_dialog_paints_nothing_under_it_and_shows_when_it_closes(xwpe):
     """While the Find dialog is up the window does not change at all; the

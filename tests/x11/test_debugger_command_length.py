@@ -30,7 +30,6 @@ PDB_SOURCE = "x = 1\nprint(x)\n"
 
 
 
-
 def _trace(tmp_path):
     try:
         return (tmp_path / TRACE).read_text()

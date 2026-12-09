@@ -41,10 +41,11 @@ RUN_TIMEOUT_S = 40
 BREAKPOINT_PIXELS = 200
 
 
-def _wait(predicate, timeout):
+def _wait(predicate, timeout, event="the program's start file, or the debugger's end, after the key the row sent"):
     """True once @predicate holds, False when @timeout (scaled by the owner)
-    runs out; the row asserts the state with its own message."""
-    return holds_within(predicate, "the row's condition", timeout, poll=0.3)
+    runs out; the row asserts the state with its own message.  @event names
+    what the wait is for, for the owner's timeout message."""
+    return holds_within(predicate, event, timeout, poll=0.3)
 
 
 def _gdb(xwpe):

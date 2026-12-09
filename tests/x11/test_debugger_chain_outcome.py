@@ -41,8 +41,6 @@ def _said():
         return []
 
 
-
-
 @pytest.fixture
 def home_pdbrc(tmp_path):
     """A ~/.pdbrc (the editor's home is tmp_path) that leaves pdb at its >>>

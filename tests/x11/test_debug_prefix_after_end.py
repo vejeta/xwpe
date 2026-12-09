@@ -38,8 +38,6 @@ C_PROG = (
 )
 
 
-
-
 def _stop_bar_drawn(xwpe):
     """The green bar of a stop line is on screen."""
     img = xwpe.screenshot()

@@ -38,10 +38,11 @@ DEFERRED_OUTPUT = "paint deferred the build's output"
 REPLAYED_OUTPUT = "paint replay the build's output"
 
 
-def _wait(predicate, timeout):
+def _wait(predicate, timeout, event="the screen to move after the dialog closes"):
     """True once @predicate holds, False when @timeout (scaled by the owner)
-    runs out; the row asserts the state with its own message."""
-    return holds_within(predicate, "the row's condition", timeout, poll=0.3)
+    runs out; the row asserts the state with its own message.  @event names
+    what the wait is for, for the owner's timeout message."""
+    return holds_within(predicate, event, timeout, poll=0.3)
 
 
 def _in_dir(xwpe, name):
@@ -65,6 +66,7 @@ def _screen_moves(xwpe):
 
 # @scenario SC-screen-01
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": SOURCE,
+                                   "XWPE_TEST_STREAMING": True,
                                    "XWPE_UI_TRACE": TRACE}], indirect=True)
 def test_a_build_streaming_under_a_dialog_paints_nothing_under_it_and_shows_when_it_closes(xwpe):
     """While the Find dialog is up the window does not change at all; the

@@ -197,7 +197,7 @@ def _frame_digest(path):
         return None
 
 
-def wait_frame_quiet(dump, floor, quiet=0.3, cap=3.0, pacing=False):
+def wait_frame_quiet(dump, floor, quiet=0.3, cap=3.0, streaming=False):
     """Adaptive settle: let xwpe begin reacting (the `floor`), then return once
     the painted frame has stopped changing for `quiet` seconds, capped at `cap`.
 
@@ -208,17 +208,17 @@ def wait_frame_quiet(dump, floor, quiet=0.3, cap=3.0, pacing=False):
     the harness adapt to however long the paint actually takes, while a fast
     machine still returns promptly.  All durations scale with WAIT_SCALE.
 
-    Raises when the frame never goes quiet, for a row that asserts quiet.  With
-    `pacing` (the settle after a key, a click or a drag) it does not: a program
-    under test that keeps printing (a build streaming its output, a running
-    program) never lets the frame rest, and the pacing must not turn that into
-    a failure, because the row asserts what it came to see itself."""
+    Raises OwnerTimeout, naming the wait, when the frame never goes quiet.
+    Only a row that says it streams on purpose (@streaming, the
+    XWPE_TEST_STREAMING fixture parameter: a build or a program that keeps
+    printing never lets the frame rest) is let off: it asserts what it came
+    to see itself."""
     _real_sleep(floor * _WAIT_SCALE)
     try:
         wait_for(_frame_quiet_probe(dump, quiet), "the painted frame to stop changing", cap,
                  poll=FRAME_POLL_S)
     except owner_api.OwnerTimeout:
-        if not pacing:
+        if not streaming:
             raise
 
 
@@ -339,6 +339,12 @@ class WaylandSession(procinfo.ChildAsker):
         self.dump = dump        # XWPE_WL_DUMP path (continuously refreshed PPM)
         self.owned = owned      # the owner's record of the editor
         self.door = door        # the one sender of synthetic input
+        self.streaming = False  # True: the row's program prints on purpose (XWPE_TEST_STREAMING)
+
+    def _settle(self, delay):
+        """Wait for the frame to rest after an input.  A settle that runs
+        out raises, unless the row declared that its program streams."""
+        wait_frame_quiet(self.dump, floor=delay, streaming=self.streaming)
 
     def _note_children(self):
         """Tell the owner what the editor has started so far.
@@ -369,13 +375,13 @@ class WaylandSession(procinfo.ChildAsker):
         for k in keys:
             self._note_children()
             self._key(k)
-            wait_frame_quiet(self.dump, floor=delay, pacing=True)  # a program that keeps printing is not a failure
+            self._settle(delay)
         return self
 
     def type(self, text, delay=0.4):
         self._note_children()
         self.door.type(text, window=self.wid)
-        wait_frame_quiet(self.dump, floor=delay, pacing=True)
+        self._settle(delay)
         return self
 
     def type_now(self, text):
@@ -403,7 +409,7 @@ class WaylandSession(procinfo.ChildAsker):
             self._click_holding(hold, button)
         else:
             self.door.click(button)
-        wait_frame_quiet(self.dump, floor=delay, pacing=True)
+        self._settle(delay)
         return self
 
     def _click_holding(self, modifier, button):
@@ -426,7 +432,7 @@ class WaylandSession(procinfo.ChildAsker):
             _sleep(0.1)
             self._drag_moves(x1, y1, x2, y2, steps)
             _sleep(0.1)
-        wait_frame_quiet(self.dump, floor=delay, pacing=True)
+        self._settle(delay)
         return self
 
     def _drag_moves(self, x1, y1, x2, y2, steps):
@@ -446,7 +452,7 @@ class WaylandSession(procinfo.ChildAsker):
         for _ in range(count):
             self.door.wheel(direction)
             _sleep(0.05)
-        wait_frame_quiet(self.dump, floor=delay, pacing=True)
+        self._settle(delay)
         return self
 
     def menu(self, alt_letter, item, delay=0.5):
@@ -744,6 +750,9 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     # as when xwpe is started from a terminal; every byte it writes to that
     # terminal is then visible (session.pty_master).
     on_pty = param.pop("XWPE_TEST_PTY", False)
+    # XWPE_TEST_STREAMING: the row's program prints on purpose, so the frame
+    # never rests; the settle after an input then does not raise.
+    streaming = bool(param.pop("XWPE_TEST_STREAMING", False))
     pty_master = pty_slave = None
     if on_pty:
         pty_master, pty_slave = pty.openpty()
@@ -771,5 +780,6 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     session.ui_trace = ui_trace
     session.gate = gate
     session.pty_master = pty_master
+    session.streaming = streaming
     session.focus()
     yield session

@@ -85,8 +85,6 @@ JDB_LAUNCHES = _launches(JDB_PROG, "P.java", "java")
 GDB_LAUNCHES = _launches(BLOCKED_PROG)
 
 
-
-
 def _gdb(xwpe):
     """The live gdb among the editor's descendants."""
     return xwpe.running_below("gdb")

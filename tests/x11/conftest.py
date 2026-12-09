@@ -864,6 +864,10 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     # as when xwpe is started from a terminal; every byte it writes to that
     # terminal is then visible (session.pty_master).
     on_pty = param.pop("XWPE_TEST_PTY", False)
+    # XWPE_TEST_STREAMING: the row's program prints on purpose.  The Wayland
+    # suite lets its settle run out for such a row; here no settle can, so
+    # the parameter is only taken off the editor's environment.
+    param.pop("XWPE_TEST_STREAMING", False)
     pty_master = pty_slave = None
     if on_pty:
         pty_master, pty_slave = pty.openpty()

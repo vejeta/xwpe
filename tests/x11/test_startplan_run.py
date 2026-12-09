@@ -26,10 +26,11 @@ SCRIPT_NAME = "a;touch pwned;.sh"
 SCRIPT = "#!/bin/sh\necho ran > executed.out\n"
 
 
-def _wait(predicate, timeout):
+def _wait(predicate, timeout, event="the program's output file, or the editor's start-plan trace line"):
     """True once @predicate holds, False when @timeout (scaled by the owner)
-    runs out; the row asserts the state with its own message."""
-    return holds_within(predicate, "the row's condition", timeout, poll=0.2)
+    runs out; the row asserts the state with its own message.  @event names
+    what the wait is for, for the owner's timeout message."""
+    return holds_within(predicate, event, timeout, poll=0.2)
 
 
 def _trace(tmp_path):

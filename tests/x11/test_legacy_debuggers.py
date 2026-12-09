@@ -87,10 +87,11 @@ def _commands():
         return []
 
 
-def _wait(predicate, timeout):
+def _wait(predicate, timeout, event="the debugger stand-in to log the command the row asserts"):
     """True once @predicate holds, False when @timeout (scaled by the owner)
-    runs out; the row asserts the state with its own message."""
-    return holds_within(predicate, "the row's condition", timeout, poll=0.2)
+    runs out; the row asserts the state with its own message.  @event names
+    what the wait is for, for the owner's timeout message."""
+    return holds_within(predicate, event, timeout, poll=0.2)
 
 
 # @scenario SC-debug-135

@@ -194,7 +194,7 @@ tests/test_window_closed.py WD=2
 tests/test_window_menu.py WS=3
 tests/test_window_views.py WS=3
 tests/test_write_owner.py WS=2
-tests/wayland/conftest.py WS=19
+tests/wayland/conftest.py WS=15
 tests/wayland/test_ai_resize.py WS=3
 tests/wayland/test_clipboard.py WS=13
 tests/wayland/test_display_lost.py WD=1 WS=6
@@ -275,10 +275,9 @@ tests/x11/test_write_owner.py WS=1
 #   tests/test_utf8_border.py: a raw pty of its own that the row reads in its
 #     loop (it starts the editor through the owner's Terminal and reads the
 #     master itself), so it has no session to hand the wait to.
-#   tests/wayland/ and tests/x11/: a GUI editor has no terminal for a wait to
-#     read, and registers no drain source, so a sleep in a wait there stalls
-#     no pty.  Each waits on a file, a pid, a process or a screenshot of its
-#     own; they move onto the owner's waits with the GUI sweep.
+#   tests/wayland/ and tests/x11/: none.  Their waits have moved onto the
+#     owner's (wait_for, holds_within, ended_within), so no file there holds
+#     a WR site any more and the two files below are the whole count.
 tests/test_gui_owner.py WR=4
 tests/test_utf8_border.py WR=1
 # Rule WT, measured on the tree.  A loop of the row's own that reads by hand
@@ -306,7 +305,7 @@ tests/test_signal_save.py WT=4
 # editor really has, which is a finding with its own class and its own fix; so
 # each move is a pass of its own, and none is folded into the pass that added
 # the rule.  The counts of this pass name a raise over the first measurement
-# (141 sites in 56 files, now 162 in 62): the rule's reach grew to the row's
+# (141 sites in 56 files, now 159 in 62): the rule's reach grew to the row's
 # own functions that return a wait's value, and the new sites are counted, not
 # moved.  tests/wpe_driver.py is the owner's stop_waits_behind_notice, which
 # drops its last wait and returns the mark line; its four callers drop that
@@ -373,7 +372,7 @@ tests/wpe_driver.py WU=1
 tests/x11/test_debugger_ends.py WU=1
 tests/x11/test_display_lost.py WU=1
 tests/x11/test_font_query.py WU=1
-# Rule WL, measured on the tree: 174 loops in 125 files.
+# Rule WL, measured on the tree: 60 loops in 40 files.
 tests/live_ai.py WL=1
 tests/test_ai_agent_gaps.py WL=1
 tests/test_ai_agent_run_contracts.py WL=1

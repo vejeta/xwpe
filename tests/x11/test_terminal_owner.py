@@ -31,6 +31,8 @@ QUIET_LOOKS = 6            # looks with no byte, 0.3 s: the editor has said it a
 QUIET_POLL_S = 0.05
 DRAIN_DEADLINE_S = 30      # an editor that never stops writing is a failure
 TYPED = "hello terminal"
+CANARY = b"terminal-canary\n"
+CANARY_ECHO = b"terminal-canary\r\n"     # what the line discipline echoes
 
 
 def _take_what_is_there(fd):
@@ -66,6 +68,27 @@ def written_to_the_terminal(xwpe):
     return b"".join(got)
 
 
+def plant_the_canary(xwpe):
+    """Type CANARY on the terminal's keyboard side before the row begins.  The
+    line discipline echoes it back to the reading side, so a read that really
+    reads the terminal finds it, and a read that returns nothing at once does
+    not: a silent terminal then proves something."""
+    os.write(xwpe.pty_master, CANARY)
+
+
+def what_the_editor_wrote(xwpe, said=b""):
+    """The bytes the editor wrote to the terminal, with the canary's echo and
+    the sentence @said (what it is expected to say there) taken out.  Fails
+    when either is missing, because then the read did not read the terminal."""
+    raw = written_to_the_terminal(xwpe)
+    assert CANARY_ECHO in raw, \
+        "the read of the terminal never saw the canary's echo: %r" % raw[:200]
+    assert said in raw, \
+        "the terminal never held what the editor says there (%r): %r" \
+        % (said, raw[:200])
+    return raw.replace(CANARY_ECHO, b"").replace(said, b"")
+
+
 def wait_for_the_end(xwpe):
     """The editor has ended; the wait fails, naming the deadline, when not."""
     wait_for(lambda: xwpe.proc.poll() is not None,
@@ -79,10 +102,11 @@ def test_options_open_and_close_write_nothing_to_the_terminal(xwpe):
     """Alt-O, Editor, Esc: the box closes and the editor's mouse queue is
     emptied; no mouse mode, pointer shape or screen switch goes to the
     terminal that launched the editor."""
+    plant_the_canary(xwpe)
     xwpe.key("alt+o", delay=0.7)
     xwpe.key("e", delay=1.0)
     xwpe.key("Escape", delay=1.0)
-    written = written_to_the_terminal(xwpe)
+    written = what_the_editor_wrote(xwpe)
     assert written == b"", \
         "the Options box wrote %d bytes to the launching terminal:\n%r" \
         % (len(written), written[:200])
@@ -95,6 +119,7 @@ def test_sigterm_writes_nothing_to_the_terminal(xwpe):
     goes to the .ESV file and the launching terminal gets no byte, not even
     a reset."""
     owner_api.seed_text(xwpe, TYPED)
+    plant_the_canary(xwpe)
     xwpe.key("alt+o", delay=0.7)
     xwpe.key("e", delay=1.0)
     xwpe.key("Escape", delay=1.0)
@@ -106,7 +131,7 @@ def test_sigterm_writes_nothing_to_the_terminal(xwpe):
     # .ESV by its full path, which still finds the file from a shell in
     # another folder (we_unix.c e_err_save_report).
     report = ("File %s saved!\r\n" % os.path.abspath(saved)).encode()
-    written = written_to_the_terminal(xwpe).replace(report, b"")
+    written = what_the_editor_wrote(xwpe, said=report)
     assert written == b"", \
         "SIGTERM wrote %d bytes to the launching terminal:\n%r" \
         % (len(written), written[:200])
@@ -118,12 +143,13 @@ def test_sigterm_writes_nothing_to_the_terminal(xwpe):
 def test_alt_x_writes_nothing_to_the_terminal(xwpe):
     """Alt-X after an Options box was opened and closed: the editor ends and
     the launching terminal gets no byte, not even a reset."""
+    plant_the_canary(xwpe)
     xwpe.key("alt+o", delay=0.7)
     xwpe.key("e", delay=1.0)
     xwpe.key("Escape", delay=1.0)
     xwpe.key("alt+x", delay=1.0)
     wait_for_the_end(xwpe)
-    written = written_to_the_terminal(xwpe)
+    written = what_the_editor_wrote(xwpe)
     assert written == b"", \
         "Alt-X wrote %d bytes to the launching terminal:\n%r" \
         % (len(written), written[:200])

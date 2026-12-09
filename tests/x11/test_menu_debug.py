@@ -50,10 +50,11 @@ def _gdb(xwpe):
     return xwpe.running_below("gdb")
 
 
-def _wait(predicate, timeout):
+def _wait(predicate, timeout, event="the debugger session, or the program's marker file, to reach the state the row asserts"):
     """True once @predicate holds, False when @timeout (scaled by the owner)
-    runs out; the row asserts the state with its own message."""
-    return holds_within(predicate, "the row's condition", timeout, poll=0.3)
+    runs out; the row asserts the state with its own message.  @event names
+    what the wait is for, for the owner's timeout message."""
+    return holds_within(predicate, event, timeout, poll=0.3)
 
 
 def _run_until_blocked(xwpe):
