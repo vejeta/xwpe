@@ -165,6 +165,19 @@ def test_with_a_window_list_in_front_the_box_says_there_is_no_text_window(tmp_pa
         assert w.alive(), "the editor ended"
 
 
+# @scenario SC-palsym-11
+def test_enter_on_a_qualified_name_lands_on_its_start(tmp_path):
+    """The list shows `Box::put`; Enter puts the cursor on the B of Box, not on
+    the put at the end of the name."""
+    seed = "struct Box { void put(int); };\n\nvoid Box::put(int a)\n{\n}\n"
+    with _session(tmp_path, seed, filename="t.cpp") as w:
+        _open_symbols(w)
+        assert _row_with(w, "Box::put", "function") is not None, _screen(w)
+        w.key("put", ENTER, delay=0.8)
+        _type_and_save(w, tmp_path, "Z", name="t.cpp")
+        assert "void ZBox::put(int a)" in _disk(tmp_path, "t.cpp"), _disk(tmp_path, "t.cpp")
+
+
 # @scenario SC-palsym-04
 def test_escape_closes_the_symbols_and_the_cursor_does_not_move(tmp_path):
     with _session(tmp_path, C_SEED) as w:

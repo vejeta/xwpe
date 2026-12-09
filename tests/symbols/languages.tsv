@@ -21,7 +21,7 @@
 .tex|tex.src|none|markup, no definition words|kind
 .pl .pm|perl.src|Foo::Bar new get_x||
 .cob .cbl|cobol.src|none|paragraph names have no introducing word, and the group reserves its words in capitals with case kept, so none is a word of the table; the hint stays kind because the lowercase table words do not match the capitals|kind
-.java|java.src|a.b Foo Foo get toString Inner of||
+.java|java.src|a.b Foo Foo get toString Inner of Mode FAST SLOW||
 .sh .bash .zsh .ksh|shell.src|greet cleanup||
 .html .htm .xml|html.src|none|markup, no definition words|kind
 .mk|make.src|HELP||

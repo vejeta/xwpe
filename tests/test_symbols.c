@@ -620,6 +620,56 @@ static void row_u16_comment_across_rows(void)
               "struct shown { int a; };\n", "x shown");
 }
 
+/* U18: the first branch of a preprocessor group is read, the others are
+   skipped to the matching #endif, so a block opened in both branches does
+   not leave the walk a level deep. */
+static void row_u18_preprocessor_groups(void)
+{
+ expect_names("U18 a block opened in both branches, a function after the group", ".c",
+              "#ifdef A\nint f(int a) {\n#else\nint f(long a) {\n#endif\n"
+              " return 0;\n}\nint after(void) { return 1; }\n", "f after");
+ expect_names("U18 an elif branch and nested groups are skipped", ".c",
+              "#if A\nint one(void) {\n#elif B\nint two(void) {\n#else\n"
+              "#ifdef C\nint three(void) {\n#endif\n#endif\n}\nint four(void) { }\n",
+              "one four");
+ expect_names("U18 a define in a skipped branch is no macro", ".c",
+              "#ifndef X\n#define SHOWN 1\n#else\n#define HIDDEN 2\n#endif\n", "SHOWN");
+}
+
+/* U19: a call-shaped row before a definition (an annotation, an attribute)
+   does not hide it; the rows of a K&R declaration or of a throws list do not
+   restart the try. */
+static void row_u19_rows_before_a_definition(void)
+{
+ expect_names("U19 a Java annotation with arguments above a class", ".java",
+              "@Table(name = \"users\")\npublic class User {\n public void get() { }\n}\n",
+              "User get");
+ expect_names("U19 a Java annotation above a method", ".java",
+              "class C {\n @SuppressWarnings(\"unchecked\")\n public void m() { }\n}\n",
+              "C m");
+ expect_names("U19 an attribute on its own row above a C function", ".c",
+              "__attribute__((noreturn))\nvoid die(void) {\n}\n", "die");
+ expect_names("U19 K&R parameter rows still list the function", ".c",
+              "int knr(a, b)\n int a;\n char *b;\n{\n return a;\n}\n", "knr");
+ expect_names("U19 a throws row still lists the method", ".java",
+              "class Q {\n int g()\n  throws IOException\n { }\n}\n", "Q g");
+}
+
+/* U20: a star before a name in a declaration list. */
+static void row_u20_star_in_lists(void)
+{
+ expect_names("U20 K&R with two starred parameters lists the function only", ".c",
+              "int k_two(a, b) char *a, *b; {\n}\n", "k_two");
+ expect_names("U20 a global pointer list", ".c", "char **pp, *q;\n", "pp q");
+}
+
+/* U21: a Java enum is listed with its members. */
+static void row_u21_java_enum(void)
+{
+ expect_names("U21 a Java enum and its constants", ".java",
+              "enum Color { RED, GREEN }\n", "Color RED GREEN");
+}
+
 /* D2: #define, plain and function-like, and only on a preprocessor row. */
 static void row_d2_define(void)
 {
@@ -859,6 +909,10 @@ static void run_rows(void)
  row_u14_variables();
  row_u15_enum_members();
  row_u16_comment_across_rows();
+ row_u18_preprocessor_groups();
+ row_u19_rows_before_a_definition();
+ row_u20_star_in_lists();
+ row_u21_java_enum();
  row_d2_define();
  row_kinds();
  row_switches();

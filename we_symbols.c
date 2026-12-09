@@ -263,6 +263,10 @@ typedef struct {
  size_t na;
  size_t cap_a;
  SymFound found;
+ unsigned char *cond;      /* one COND_* per open preprocessor group */
+ size_t ncond;
+ size_t cap_cond;
+ int unread;               /* the row is in a branch the scan does not read */
  unsigned sw;              /* WPE_SYMBOLS_SW_* of the rule */
  int failed;               /* no memory */
 } SymScan;
@@ -403,6 +407,85 @@ static void sym_lex_define(SymScan *sc, int row, const unsigned char *s,
   sym_found_add(sc, row, c, 0, "macro", (const char *) s + c, d - c);
 }
 
+/** Where a preprocessor group the scan is in stands. */
+enum {
+ COND_FIRST,   /* reading the first branch */
+ COND_LATER,   /* in a later branch of the group, skipped */
+ COND_INSIDE   /* the group sits in a skipped branch, all of it skipped */
+};
+
+/** The directive words that open a group, that start a later branch of it
+    and that close it. */
+static const char *const COND_OPEN[] = {"if", "ifdef", "ifndef", NULL};
+static const char *const COND_BRANCH[] = {"elif", "else", "elifdef", "elifndef",
+                                          NULL};
+static const char COND_CLOSE[] = "endif";
+
+/** Is the word at @s (@len bytes) one of the NULL ended list @words. */
+static int sym_word_in(const WpeSyntaxRule *rule, const unsigned char *s, int len,
+                       const char *const *words)
+{
+ int k;
+
+ for (k = 0; words[k]; k++)
+  if (sym_same_word(rule->insensitive, s, len, words[k]))
+   return 1;
+ return 0;
+}
+
+/** Enter a preprocessor group; it is skipped whole inside a skipped branch. */
+static void sym_cond_open(SymScan *sc)
+{
+ if (sym_reserve((void **) &sc->cond, &sc->cap_cond, 1, sc->ncond + 1))
+ {
+  sc->failed = 1;
+  return;
+ }
+ sc->cond[sc->ncond++] = (unsigned char) (sc->unread ? COND_INSIDE : COND_FIRST);
+ sc->unread = sc->cond[sc->ncond - 1] != COND_FIRST;
+}
+
+/** A later branch of the group the scan is in: skip it. */
+static void sym_cond_branch(SymScan *sc)
+{
+ if (sc->ncond && sc->cond[sc->ncond - 1] == COND_FIRST)
+ {
+  sc->cond[sc->ncond - 1] = COND_LATER;
+  sc->unread = 1;
+ }
+}
+
+/** The end of a group: read again from the branch the group sat in. */
+static void sym_cond_close(SymScan *sc)
+{
+ if (sc->ncond)
+  sc->ncond--;
+ sc->unread = sc->ncond &&sc->cond[sc->ncond - 1] != COND_FIRST;
+}
+
+/**
+ * sym_lex_cond - Follow a conditional directive on the preprocessor run
+ * @from..@to of row @s.
+ *
+ * What the user gets: of `#if`/`#elif`/`#else` branches only the first is
+ * listed, so a block opened in both branches does not hide the definitions
+ * after the group.
+ */
+static void sym_lex_cond(SymScan *sc, const unsigned char *s, int from, int to)
+{
+ int a = sym_skip_to_word(s, to, from + 1);
+ int b = sym_word_end(s, to, a);
+
+ if (a >= to)
+  return;
+ if (sym_word_in(sc->rule, s + a, b - a, COND_OPEN))
+  sym_cond_open(sc);
+ else if (sym_word_in(sc->rule, s + a, b - a, COND_BRANCH))
+  sym_cond_branch(sc);
+ else if (sym_same_word(sc->rule->insensitive, s + a, b - a, COND_CLOSE))
+  sym_cond_close(sc);
+}
+
 /** One run of the row the highlighter calls a preprocessor line, from @n.
     Return where it ends. */
 static int sym_lex_preproc(SymScan *sc, int row, const unsigned char *s,
@@ -411,7 +494,11 @@ static int sym_lex_preproc(SymScan *sc, int row, const unsigned char *s,
  int end = sym_run_end(cls, len, n, WPE_SYN_PREPROC);
 
  if (sc->rule->preproc_cmd && s[n] == sc->rule->preproc_cmd)
-  sym_lex_define(sc, row, s, n, end);
+ {
+  sym_lex_cond(sc, s, n, end);
+  if (!sc->unread)
+   sym_lex_define(sc, row, s, n, end);
+ }
  return end;
 }
 
@@ -473,6 +560,11 @@ static void sym_lex_row(SymScan *sc, int row, const unsigned char *s,
 
  while (n < len && !sc->failed)
  {
+  if (sc->unread && cls[n] != WPE_SYN_PREPROC)
+  {
+   n++;
+   continue;
+  }
   switch (cls[n])
   {
   case WPE_SYN_PREPROC:
@@ -1094,8 +1186,51 @@ static int sym_brace_may_init(const SymScan *sc, size_t k)
     such a list may be going on: after a reserved word, until a group. */
 static int sym_comma_in_names(const SymScan *sc, size_t k, int names)
 {
- return names && sym_is_op(sc, k, ',') && sym_is_wordlike(sc, k - 1) &&
-        sym_is_wordlike(sc, k + 1);
+ size_t next = k + 1;
+
+ if (!names || !sym_is_op(sc, k, ',') || !sym_is_wordlike(sc, k - 1))
+  return 0;
+ while (sym_is_op(sc, next, '*'))
+  next++;
+ return sym_is_wordlike(sc, next);
+}
+
+/** Is token @i the first token of its row. */
+static int sym_starts_row(const SymScan *sc, size_t i)
+{
+ return i == 0 || sc->tok[i - 1].row != sc->tok[i].row;
+}
+
+/** Does the row that starts at token @k hold, before its first "{" or ";", a
+    listed introducer or a name followed by "(": a header of its own. */
+static int sym_row_is_header(const SymScan *sc, size_t k)
+{
+ int row = sc->tok[k].row;
+ size_t first;
+ size_t last;
+
+ if (sc->tok[k].kind == TK_OP || sc->tok[k].kind == TK_LIT)
+  return 0;
+ for (; k < sc->nt && sc->tok[k].row == row; k++)
+ {
+  if (sym_is_op_in(sc, k, "{;"))
+   return 0;
+  if (sym_is_introducer(sc, k) && sym_introducer_names(sc, k, &first, &last))
+   return 1;
+  if (sc->tok[k].kind == TK_WORD && sym_is_op(sc, k + 1, '('))
+   return 1;
+ }
+ return 0;
+}
+
+/** Does the try for a body end at token @k because a later row starts a header
+    of its own (what came before it was an annotation or an attribute, not a
+    function).  @close is the parameter group's ")"; a row that continues the
+    try (a K&R declaration, `throws X`, an initialiser) does not end it. */
+static int sym_row_restarts(const SymScan *sc, size_t close, size_t k, int init)
+{
+ return !init && sym_starts_row(sc, k) && sc->tok[k].row > sc->tok[close].row &&
+        sym_row_is_header(sc, k);
 }
 
 /**
@@ -1107,8 +1242,10 @@ static int sym_comma_in_names(const SymScan *sc, size_t k, int names)
  * (`: v(a), w{0}`) do not hide a definition.  A ";" or "=" right after the
  * group is a prototype, `= 0` or `= delete`, and ends the try, as does a
  * "," outside an initialiser list and outside a list of names a reserved
- * word opened (`throws A, B {`).  An old-style parameter list is read by
- * sym_knr_body.
+ * word opened (`throws A, B {`, `char *a, *b;`).  An old-style parameter list
+ * is read by sym_knr_body.  A later row that starts a header of its own (an
+ * annotation or an attribute came before it) ends the try, so the definition
+ * under `@Table(name = "x")` or `__attribute__((noreturn))` is still listed.
  * Return: the index of the body's "{", or -1.
  */
 static long sym_find_body(const SymScan *sc, size_t lparen, size_t close)
@@ -1120,6 +1257,8 @@ static long sym_find_body(const SymScan *sc, size_t lparen, size_t close)
 
  while (k < sc->nt)
  {
+  if (sym_row_restarts(sc, close, k, init))
+   return -1;
   if (sym_is_op(sc, k, '{') && init && sym_brace_may_init(sc, k - 1))
    e = sym_brace_end(sc, k);
   else if (sym_is_op(sc, k, '{'))
@@ -1299,12 +1438,6 @@ static long sym_read_full_function(SymScan *sc, size_t i)
   return -1;
  sym_emit_name(sc, sym_name_first(sc, i), i, SYM_FUNCTION_KIND);
  return body;
-}
-
-/** Is token @i the first token of its row. */
-static int sym_starts_row(const SymScan *sc, size_t i)
-{
- return i == 0 || sc->tok[i - 1].row != sc->tok[i].row;
 }
 
 /**
@@ -2172,6 +2305,7 @@ size_t wpe_symbols_scan(const WpeSyntaxRule *rule, WpeSymRow row, void *ud,
  sym_walk(&sc);
  n = sym_finish(&sc, out, max, cut);
  free(sc.found.item);
+ free(sc.cond);
  free(sc.tok);
  free(sc.arena);
  return n;

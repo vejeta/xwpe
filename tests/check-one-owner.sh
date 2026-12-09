@@ -98,7 +98,7 @@ refresh|wrefresh|doupdate|endwin|resizeterm|def_prog_mode|reset_prog_mode|reset_
 tcsetattr|tcgetattr we_term.o we_child.o
 e_mouse_tracking_enable|e_mouse_tracking_disable we_term.o
 wpe_http_open|wpe_http_request|wpe_http_wait we_ai_http_sync.o
-wpe_symbols_open|wpe_symbols_take|wpe_symbols_jump|wpe_symbols_close we_cmdpal.o
+wpe_symbols_open|wpe_symbols_jump|wpe_symbols_close we_cmdpal.o
 EOF
 
 # Who has the terminal has one owner, the terminal session of we_term.c: the
