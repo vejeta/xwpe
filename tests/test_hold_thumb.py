@@ -43,7 +43,8 @@ def _hold_the_thumb(w):
 # @scenario SC-hold-thumb-02
 def test_sigterm_with_a_thumb_held_ends_the_editor_and_saves_the_text(tmp_path):
     """Text typed and not saved, the thumb pressed and dragged, SIGTERM: the
-    editor ends by the signal and the recovery file holds the text."""
+    editor ends by the signal and the recovery file holds the text.
+    Guard: green before the thumb moved onto the hold owner too."""
     with WpeSession(str(tmp_path), SEED) as w:
         w.key(TYPED, delay=0.5)
         _hold_the_thumb(w)
@@ -58,7 +59,8 @@ def test_sigterm_with_a_thumb_held_ends_the_editor_and_saves_the_text(tmp_path):
 
 # @scenario SC-hold-thumb-03
 def test_a_thumb_held_with_the_pointer_still_uses_no_cpu(tmp_path):
-    """Two seconds with the thumb pressed and the pointer still: the editor sleeps."""
+    """Two seconds with the thumb pressed and the pointer still: the editor sleeps.
+    Guard: green before the thumb moved onto the hold owner too."""
     with WpeSession(str(tmp_path), SEED) as w:
         _hold_the_thumb(w)
         used = _cpu_fraction(w.proc.pid, CPU_WATCH_S)
@@ -68,7 +70,8 @@ def test_a_thumb_held_with_the_pointer_still_uses_no_cpu(tmp_path):
 
 # @scenario SC-hold-thumb-05
 def test_a_key_typed_with_a_thumb_held_is_read_once(tmp_path):
-    """A word typed with the thumb held reaches the text once, whole."""
+    """A word typed with the thumb held reaches the text once, whole.
+    Guard: green before the thumb moved onto the hold owner too."""
     with WpeSession(str(tmp_path), SEED) as w:
         _hold_the_thumb(w)
         w.key(TYPED, delay=SETTLE_S)

@@ -77,7 +77,8 @@ def _wait_for_the_view_to_move(xwpe, before):
 @pytest.mark.parametrize("xwpe", [THUMB_ENV], indirect=True)
 def test_a_thumb_dragged_with_the_button_held_scrolls_the_view(xwpe):
     """The vertical thumb pressed and dragged down: the screen shows the view
-    scrolled before the button comes up."""
+    scrolled before the button comes up.
+    Guard: green before the thumb moved onto the hold owner too."""
     before = xwpe.screenshot()
     with _hold_the_thumb(xwpe):
         _move(xwpe, THUMB_MOVED_TO)
@@ -89,7 +90,8 @@ def test_a_thumb_dragged_with_the_button_held_scrolls_the_view(xwpe):
 @pytest.mark.parametrize("xwpe", [THUMB_ENV], indirect=True)
 def test_a_thumb_pressed_and_not_moved_leaves_the_view(xwpe):
     """The thumb pressed on and held still: the view stays where it was, the
-    press itself scrolls nothing."""
+    press itself scrolls nothing.
+    Guard: green before the thumb moved onto the hold owner too."""
     before = xwpe.screenshot()
     with _hold_the_thumb(xwpe):
         _wait_for_the_drag(xwpe)
@@ -103,7 +105,8 @@ def test_a_thumb_pressed_and_not_moved_leaves_the_view(xwpe):
 # @scenario SC-hold-thumb-02
 @pytest.mark.parametrize("xwpe", [THUMB_ENV], indirect=True)
 def test_sigterm_with_a_thumb_held_ends_the_editor(xwpe):
-    """The thumb pressed and dragged, SIGTERM: the editor ends by the signal."""
+    """The thumb pressed and dragged, SIGTERM: the editor ends by the signal.
+    Guard: green before the thumb moved onto the hold owner too."""
     before = xwpe.screenshot()
     with _hold_the_thumb(xwpe):
         _move(xwpe, THUMB_MOVED_TO)
@@ -118,7 +121,8 @@ def test_sigterm_with_a_thumb_held_ends_the_editor(xwpe):
 # @scenario SC-hold-thumb-03
 @pytest.mark.parametrize("xwpe", [THUMB_ENV], indirect=True)
 def test_a_thumb_held_with_the_pointer_still_uses_no_cpu(xwpe):
-    """The thumb held for seconds with the pointer still: the editor sleeps."""
+    """The thumb held for seconds with the pointer still: the editor sleeps.
+    Guard: green before the thumb moved onto the hold owner too."""
     before = xwpe.screenshot()
     with _hold_the_thumb(xwpe):
         _move(xwpe, THUMB_MOVED_TO)
