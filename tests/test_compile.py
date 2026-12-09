@@ -55,7 +55,7 @@ def run_wpe_in_dir(workdir, filename, cols=80, rows=30, wait=1.5, keys=None,
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, [filename], workdir, workdir,
         master_fd, slave_fd, (cols, rows),
-        on_output=lambda data: stream.feed(data.decode('utf-8', 'replace')),
+        on_output=gui_owner.screen_feeder(stream),
         read_in_waits=True)
     os.close(slave_fd)
 

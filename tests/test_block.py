@@ -49,7 +49,7 @@ def run_block(workdir, seed, ops, wait=1.3, key_delay=0.45, settle=0.6):
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, ['t.c'], workdir, workdir,
         master_fd, slave_fd, (COLS, ROWS),
-        on_output=lambda data: stream.feed(data.decode('utf-8', 'replace')),
+        on_output=gui_owner.screen_feeder(stream),
         read_in_waits=True)
     proc = owned.proc
     os.close(slave_fd)

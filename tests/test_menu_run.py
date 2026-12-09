@@ -45,7 +45,7 @@ def _session(workdir, fname='t.c'):
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, [fname], workdir, workdir,
         master_fd, slave, (80, 30),
-        on_output=lambda data: stream.feed(data.decode('utf-8', 'replace')),
+        on_output=gui_owner.screen_feeder(stream),
         read_in_waits=True)
     os.close(slave)
     return owned, master_fd, screen

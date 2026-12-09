@@ -74,16 +74,12 @@ class _Wpe:
         self.owned = gui_owner.Terminal.start(
             gui_owner.current(), WPE_BIN, [n for n, _ in files], workdir,
             workdir, self.master_fd, slave, (COLS, ROWS), extra_env=extra_env,
-            on_output=self._take_output, read_in_waits=True)
+            on_output=gui_owner.screen_feeder(
+                self.stream, after=self._answer_server_box),
+            read_in_waits=True)
         self.proc = self.owned.proc
         os.close(slave)
         self.drain(1.6)
-
-    def _take_output(self, data):
-        """Paint what the editor wrote on the screen, and answer its server
-        start box when that is now up."""
-        self.stream.feed(data.decode("utf-8", "replace"))
-        self._answer_server_box()
 
     def drain(self, timeout):
         gui_owner.read_for(timeout, "the editor's answer")

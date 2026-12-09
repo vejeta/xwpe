@@ -28,7 +28,7 @@ def _run(workdir, keys):
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, ['e.c'], workdir, workdir,
         master_fd, slave_fd, (COLS, ROWS),
-        on_output=lambda data: stream.feed(data.decode('utf-8', 'replace')),
+        on_output=gui_owner.screen_feeder(stream),
         read_in_waits=True)
     os.close(slave_fd)
 

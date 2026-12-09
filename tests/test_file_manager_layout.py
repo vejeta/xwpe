@@ -39,8 +39,7 @@ def _open_fm(cols, rows):
     # of its own as HOME and working directory.
     owned = gui_owner.Terminal.start(owner, WE, [], owner.tool_home(),
                                      owner.tool_home(), mfd, sfd, (cols, rows),
-                                     on_output=lambda data: stream.feed(
-                                         data.decode("utf-8", "replace")),
+                                     on_output=gui_owner.screen_feeder(stream),
                                      read_in_waits=True)
     os.close(sfd)
     try:

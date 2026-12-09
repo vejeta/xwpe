@@ -57,8 +57,7 @@ class _Wpe:
         self.owned = gui_owner.Terminal.start(
             gui_owner.current(), WPE_BIN, [], workdir, workdir,
             self.master_fd, slave, (COLS, ROWS),
-            on_output=lambda data: self.stream.feed(
-                data.decode('utf-8', 'replace')),
+            on_output=gui_owner.screen_feeder(self.stream),
             read_in_waits=True)
         self.proc = self.owned.proc
         os.close(slave)

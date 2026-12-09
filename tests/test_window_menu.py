@@ -20,7 +20,7 @@ import pty
 import pyte
 
 import gui_owner
-from test_utf8_border import SafeScreen, screen_feeder
+from test_utf8_border import SafeScreen
 
 WPE_BIN = os.environ.get('WPE_BIN') or os.path.join(os.path.dirname(__file__), '..', 'wpe')
 
@@ -43,13 +43,8 @@ def run_windows(workdir, keys, wait=1.3, key_delay=0.5, settle=0.6):
     stream = pyte.Stream(screen)
     master_fd, slave_fd = pty.openpty()
 
-    # The screen is fed only while the row reads, never by the teardown.
-    screen_is_read = [True]
-    paint_screen = screen_feeder(stream)
-
-    def feed_menu_screen(data):
-        if screen_is_read[0]:
-            paint_screen(data)
+    # The screen is fed only while the row reads: the owner stops the feed
+    # when it ends the editor.
 
     # No LSP test here: the owner opts out of eager-on-open, so a host with
     # clangd (Homebrew on macOS) does not overlay the chrome with the
@@ -57,7 +52,7 @@ def run_windows(workdir, keys, wait=1.3, key_delay=0.5, settle=0.6):
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, ['a.c', 'b.c', 'c.c'], workdir, workdir,
         master_fd, slave_fd, (COLS, ROWS),
-        on_output=feed_menu_screen, read_in_waits=True)
+        on_output=gui_owner.screen_feeder(stream), read_in_waits=True)
     proc = owned.proc
     os.close(slave_fd)
 
@@ -72,7 +67,6 @@ def run_windows(workdir, keys, wait=1.3, key_delay=0.5, settle=0.6):
         drain(settle)
         exit_code = proc.poll()
     finally:
-        screen_is_read[0] = False
         owned.end_for_row()
         os.close(master_fd)
     return screen, exit_code

@@ -20,7 +20,7 @@ import pytest
 
 import gui_owner
 from mode_premise import file_mode_is_obeyed, folder_mode_is_obeyed
-from test_utf8_border import SafeScreen, screen_feeder
+from test_utf8_border import SafeScreen
 import wpe_driver
 from wpe_driver import WpeSession, box_says
 
@@ -41,19 +41,13 @@ def run_wpe(workdir, keys, wait=1.5, key_delay=0.5, settle=0.7):
     # row's folder, never the user's ~/.xwpe configuration), the tool farm's
     # PATH, and its end and leftovers are the owner's.  The screen is fed
     # only while the row reads: the owner also reads what the editor writes
-    # while it ends it (its teardown clears the last screen row), and the
-    # screen this row returns is the one the row's own reads built.
-    screen_is_read = [True]
-    paint_screen = screen_feeder(stream)
-
-    def feed_windows_screen(data):
-        if screen_is_read[0]:
-            paint_screen(data)
-
+    # while it ends it (its teardown clears the last screen row), and stops
+    # the feed first, so the screen this row returns is the one the row's
+    # own reads built.
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, ['main.c'], workdir, workdir,
         master_fd, slave_fd, (COLS, ROWS), label='project windows',
-        on_output=feed_windows_screen, read_in_waits=True)
+        on_output=gui_owner.screen_feeder(stream), read_in_waits=True)
     os.close(slave_fd)
 
     def drain(timeout):
@@ -66,7 +60,6 @@ def run_wpe(workdir, keys, wait=1.5, key_delay=0.5, settle=0.7):
             drain(key_delay)
         drain(settle)
     finally:
-        screen_is_read[0] = False
         owned.end_for_row()
         os.close(master_fd)
     return screen

@@ -21,7 +21,7 @@ import pty
 import pyte
 
 import gui_owner
-from test_utf8_border import SafeScreen, screen_feeder
+from test_utf8_border import SafeScreen
 from wpe_driver import XWPE_LIB_DIR
 
 WPE_BIN = os.environ.get('WPE_BIN') or os.path.join(os.path.dirname(__file__), '..', 'wpe')
@@ -53,7 +53,7 @@ class _Wpe:
             gui_owner.current(), WPE_BIN, [fname], workdir, workdir,
             self.master_fd, slave, (COLS, ROWS),
             extra_env={'XWPE_LIB': XWPE_LIB_DIR},
-            on_output=screen_feeder(self.stream), read_in_waits=True)
+            on_output=gui_owner.screen_feeder(self.stream), read_in_waits=True)
         self.proc = self.owned.proc
         os.close(slave)
 

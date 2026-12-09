@@ -21,7 +21,7 @@ import pty
 import pyte
 
 import gui_owner
-from test_utf8_border import SafeScreen, screen_feeder
+from test_utf8_border import SafeScreen
 
 WPE_BIN = os.environ.get('WPE_BIN') or os.path.join(os.path.dirname(__file__), '..', 'wpe')
 
@@ -47,7 +47,7 @@ def _run_keys(workdir, keys, settle=0.6):
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, ['t.c'], workdir, workdir,
         master_fd, slave_fd, (80, 30),
-        on_output=screen_feeder(stream),
+        on_output=gui_owner.screen_feeder(stream),
         read_in_waits=True)
     proc = owned.proc
     os.close(slave_fd)

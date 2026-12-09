@@ -74,7 +74,7 @@ def run_asan(workdir, seed, keys, wait=1.3, key_delay=0.4, settle=0.8,
         gui_owner.current(), binary, [filename], workdir, workdir,
         master_fd, slave_fd, (COLS, ROWS),
         extra_env={'ASAN_OPTIONS': asan_options},
-        on_output=lambda data: stream.feed(data.decode('utf-8', 'replace')),
+        on_output=gui_owner.screen_feeder(stream),
         read_in_waits=True)
     proc = owned.proc
     os.close(slave_fd)

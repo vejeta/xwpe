@@ -42,7 +42,7 @@ def test_small_maxcolumns_paste_does_not_crash(tmp_path):
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, ['big.c'], str(tmp_path), str(tmp_path),
         master_fd, slave_fd, (COLS, ROWS),
-        on_output=lambda data: stream.feed(data.decode('utf-8', 'replace')),
+        on_output=gui_owner.screen_feeder(stream),
         read_in_waits=True)
     proc = owned.proc
     os.close(slave_fd)

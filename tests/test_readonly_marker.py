@@ -8,7 +8,7 @@ import pty
 import pyte
 
 import gui_owner
-from test_utf8_border import SafeScreen, screen_feeder
+from test_utf8_border import SafeScreen
 
 WPE_BIN = os.environ.get("WPE_BIN") or os.path.join(os.path.dirname(__file__), "..", "wpe")
 COLS, ROWS = 80, 30
@@ -27,7 +27,7 @@ def _open(workdir, name, body, mode):
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, [name], workdir, workdir, mfd, slave,
         (COLS, ROWS),
-        on_output=screen_feeder(stream),
+        on_output=gui_owner.screen_feeder(stream),
         read_in_waits=True)
     os.close(slave)
     gui_owner.read_for(FIRST_PAINT_S, "the editor's first paint")

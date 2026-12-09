@@ -15,7 +15,7 @@ import pyte
 import pytest
 
 import gui_owner
-from test_utf8_border import SafeScreen, screen_feeder
+from test_utf8_border import SafeScreen
 
 WPE_BIN = os.environ.get('WPE_BIN') or os.path.join(os.path.dirname(__file__), '..', 'wpe')
 COLS, ROWS = 80, 30
@@ -44,7 +44,7 @@ def test_add_file_persists_to_disk_without_closing(project_dir):
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, ['main.c'], str(project_dir),
         str(project_dir), master_fd, slave_fd, (COLS, ROWS),
-        on_output=screen_feeder(stream),
+        on_output=gui_owner.screen_feeder(stream),
         read_in_waits=True)
     os.close(slave_fd)
 

@@ -8,7 +8,6 @@ regardless of UTF-8 content.
 Run: cd tests && source .venv/bin/activate && pytest -v test_utf8_border.py
 """
 
-import codecs
 import os
 import pty
 
@@ -95,33 +94,6 @@ WPE_BIN = os.environ.get('WPE_BIN') or os.path.join(os.path.dirname(__file__), '
 KEY_ANSWER_S = 0.8
 
 
-class ScreenFeeder:
-    """A sink for the owner's terminal reads that paints them on a pyte stream.
-
-    The owner hands each read as it came, and a read can end inside a
-    multi-byte character; the sink keeps the cut half until the rest arrives,
-    so a row that checks accented text or box glyphs never sees a torn one.
-    stop() ends the painting: the owner keeps reading while it ends the
-    editor, and what the editor writes on its way out (it clears the screen)
-    must not reach a screen the row still has to inspect."""
-
-    def __init__(self, stream):
-        self.stream = stream
-        self.decoder = codecs.getincrementaldecoder('utf-8')('replace')
-        self.painting = True
-
-    def __call__(self, data):
-        if self.painting:
-            self.stream.feed(self.decoder.decode(data))
-
-    def stop(self):
-        self.painting = False
-
-
-def screen_feeder(stream):
-    """The sink that paints the owner's reads on @stream (a ScreenFeeder)."""
-    return ScreenFeeder(stream)
-
 TEST_DIR = os.path.join(os.path.dirname(__file__), 'fixtures')
 
 
@@ -131,15 +103,13 @@ def run_wpe_capture(filename, cols=80, rows=30, wait=1.0, keys=None):
     stream = pyte.Stream(screen)
 
     master_fd, slave_fd = pty.openpty()
-    painter = screen_feeder(stream)
-
     # The owner starts the editor on a pty of this size, in a folder of its
     # own (the files named here are absolute), and ends it below.
     owner = gui_owner.current()
     owned = gui_owner.Terminal.start(
         owner, WPE_BIN, [filename], owner.tool_home(), owner.tool_home(),
         master_fd, slave_fd, (cols, rows),
-        on_output=painter, read_in_waits=True)
+        on_output=gui_owner.screen_feeder(stream), read_in_waits=True)
     os.close(slave_fd)
 
     # Read initial output
@@ -152,8 +122,8 @@ def run_wpe_capture(filename, cols=80, rows=30, wait=1.0, keys=None):
             gui_owner.read_for(KEY_ANSWER_S, "the editor's answer")
 
     # End wpe (SIGTERM, the editor's own ladder, SIGKILL), reading its terminal
-    # while it ends so a full terminal never blocks it.
-    painter.stop()
+    # while it ends so a full terminal never blocks it; the owner stops the
+    # screen feed first.
     owned.end_for_row()
     os.close(master_fd)
 
