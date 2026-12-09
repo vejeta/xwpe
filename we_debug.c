@@ -32635,7 +32635,6 @@ static const char *e_lsp_ask_method(const e_lsp_ask_t *a)
  case E_LSP_ASK_SELECTION:  return("textDocument/selectionRange");
  case E_LSP_ASK_HIGHLIGHT:  return("textDocument/documentHighlight");
  case E_LSP_ASK_LENSES:     return("textDocument/codeLens");
- case E_LSP_ASK_OUTLINE:    return("textDocument/documentSymbol");
  case E_LSP_ASK_SYMBOLS:    return("workspace/symbol");
  case E_LSP_ASK_ACTIONS:    return("textDocument/codeAction");
  case E_LSP_ASK_ACTION_RUN: return("workspace/executeCommand");
