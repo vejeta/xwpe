@@ -694,7 +694,8 @@ def test_a_version_1_record_loads_as_the_ncurses_facts_alone(tmp_path):
         "settle_ms": 400, "workers": 4, "source": "run-1",
         "rows": {"tests/test_a.py::t": [10, "run-1"]}}))
     record = suite_plan.load_record(str(old))
-    assert record["version"] == suite_plan.RECORD_VERSION == 2
+    assert record["version"] == suite_plan.RECORD_VERSION == 3
+    assert record["untimed"] == {}
     assert record["rows"] == {"tests/test_a.py::t": [10, "run-1"]}
     facts = record["layers"]["ncurses"]
     assert (facts["host"], facts["host_kind"], facts["scale"], facts["settle_ms"],
@@ -940,3 +941,267 @@ def test_a_display_row_the_record_never_saw_fails_the_fitness_of_the_tree():
     assert any("x11" in line and "0.0%" in line for line in problems), problems
     problems = suite_plan.fit_problems(record, ["tests/wayland/test_brand_new.py::test_a"])
     assert any("wayland" in line and "0.0%" in line for line in problems), problems
+
+
+# ---------------------------------------------------------------------------
+# The writer of the tracked record: version 3 and `refresh`
+
+
+def run_record(seconds_by_row, run, untimed=None):
+    """A runner record of @seconds_by_row: every row and every layer says
+    `run-<run>`, @untimed (node -> outcome) are rows the run ran and timed
+    not."""
+    record = record_of(seconds_by_row)
+    for facts in record["layers"].values():
+        facts["source"] = "run-%d" % run
+    record["rows"] = {node: [seconds, "run-%d" % run]
+                      for node, seconds in seconds_by_row.items()}
+    record["untimed"] = dict(untimed or {})
+    return record
+
+
+def make_tree(tmp_path, ids):
+    """A tree under tmp_path/tree holding the file of every id of @ids, so
+    refresh does not prune them as rows of files that are gone."""
+    root = tmp_path / "tree"
+    for node in ids:
+        path = root / suite_plan.file_of(node)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+    return str(root)
+
+
+def refresh_in(tmp_path, tracked, candidate, *extra, tracked_text=None):
+    """Run `suite_plan.py refresh --from` over a candidate record and a tracked
+    one in tmp_path; returns (status, output, tracked path, tracked bytes
+    before).  The tree holds the file of every row either record names."""
+    ids = sorted(suite_plan.named_rows(suite_plan.upgraded_record(tracked))
+                 | suite_plan.named_rows(suite_plan.upgraded_record(candidate)))
+    root = make_tree(tmp_path, ids)
+    tracked_path = tmp_path / "tracked.json"
+    if tracked_text is None:
+        suite_plan.save_record(tracked, str(tracked_path))
+    else:
+        tracked_path.write_text(tracked_text)
+    candidate_path = tmp_path / "candidate.json"
+    candidate_path.write_text(json.dumps(candidate))
+    before = tracked_path.read_bytes()
+    status, text = run_cli(tmp_path, "refresh", "--from", candidate_path,
+                           "--tracked", tracked_path, "--root", root, *extra)
+    return status, text, tracked_path, before
+
+
+def new_rows_beyond(count, first=0):
+    """@count node ids of a file the record does not hold yet."""
+    return {"tests/test_new.py::n%d" % n: 5.0 for n in range(first, first + count)}
+
+
+def test_a_record_keeps_its_untimed_rows_and_its_heads_on_every_path(tmp_path):
+    """Row T10: `untimed` and each layer's `head` survive load, save, the fetch
+    merge, normalise_settle and `record --previous`.  A path that rebuilt the
+    record from the fields it knew would lose a row a run ran and could not
+    time, and the next run would plan it as new."""
+    node = "tests/test_u.py::skipped_here"
+    record = run_record({"tests/test_a.py::t0": 10.0, "tests/x11/test_g.py::x": 8.0},
+                        100, {node: "skipped"})
+    record["layers"]["ncurses"]["head"] = "abc123"
+    record["layers"]["ncurses"]["settle_ms"] = 200
+    record["layers"]["x11"]["head"] = "def456"
+    path = tmp_path / "r.json"
+    suite_plan.save_record(record, str(path))
+    loaded = suite_plan.load_record(str(path))
+    assert loaded == record, loaded
+    merged = suite_plan.merge_fetched(loaded, suite_plan.empty_record())
+    assert merged["untimed"] == {node: "skipped"}
+    assert merged["layers"]["ncurses"]["head"] == "abc123"
+    settled = suite_plan.normalise_settle(merged, 400)
+    assert settled["untimed"] == {node: "skipped"}
+    assert settled["layers"]["ncurses"]["head"] == "abc123"
+    suite_plan.save_record(settled, str(path))
+    (tmp_path / "run.xml").write_text(junit_text(
+        [("tests.test_a", "t0", 7.0, "passed")]))
+    ids = tmp_path / "ids.txt"
+    ids.write_text("tests/test_a.py::t0\n")
+    out = tmp_path / "out.json"
+    status, text = run_cli(tmp_path, "record", tmp_path / "run.xml", out,
+                           "--previous", path, "--collected", ids,
+                           "--host-kind", "runner", "--source", "run-101")
+    assert status == 0, text
+    kept = suite_plan.load_record(str(out))
+    assert kept["untimed"] == {node: "skipped"}, "a row the run did not reach was lost"
+    assert kept["layers"]["x11"]["head"] == "def456", "a layer the run never measured lost its head"
+    assert kept["rows"]["tests/test_a.py::t0"] == [7.0, "run-101"]
+    # A row a later run passes leaves `untimed`: it is never in both.
+    (tmp_path / "run2.xml").write_text(junit_text(
+        [("tests.test_u", "skipped_here", 3.0, "passed")]))
+    ids.write_text("tests/test_a.py::t0\n%s\n" % node)
+    status, text = run_cli(tmp_path, "record", tmp_path / "run2.xml", out,
+                           "--previous", out, "--collected", ids,
+                           "--host-kind", "runner", "--source", "run-102")
+    assert status == 0, text
+    again = suite_plan.load_record(str(out))
+    assert node in again["rows"] and node not in again["untimed"], again["untimed"]
+
+
+def test_a_fetch_replaces_a_layer_it_measured_and_never_updates_it():
+    """Row T11: a seed, a stale row and an untimed row of a layer the newest
+    artifact measured are NOT carried over from the tracked record, and a row
+    the run timed is not left in the tracked record's untimed rows.  An update
+    would bring the pruned rows back on every fetch and leave a row in both
+    maps."""
+    seed = "tests/test_a.py::a_seed_nobody_ran"
+    stale = "tests/test_a.py::gone_since"
+    was_untimed = "tests/test_a.py::timed_now"
+    tracked = run_record({"tests/test_a.py::kept": 10.0, seed: 0.0, stale: 4.0}, 100,
+                         {was_untimed: "skipped"})
+    tracked["rows"]["tests/x11/test_g.py::x"] = [8.0, "run-100"]
+    fetched = run_record({"tests/test_a.py::kept": 11.0, was_untimed: 2.0}, 200)
+    merged = suite_plan.merge_fetched(fetched, tracked)
+    assert set(merged["rows"]) == {"tests/test_a.py::kept", was_untimed,
+                                   "tests/x11/test_g.py::x"}, merged["rows"]
+    assert merged["untimed"] == {}, merged["untimed"]
+    assert not set(merged["rows"]) & set(merged["untimed"])
+    assert merged["layers"]["ncurses"]["source"] == "run-200"
+    assert merged["layers"]["x11"]["source"] == "run-100", "an unmeasured layer kept its own facts"
+
+
+def test_refresh_brings_new_rows_keeps_a_steady_line_and_replaces_a_moved_one(tmp_path):
+    """Row T7: with enough new rows a refresh is written; a row whose time
+    moved less than max(1 s, 25 %) keeps its tracked line byte for byte, a row
+    that moved more takes the new line, and the file is what save_record
+    writes."""
+    old = {"tests/test_a.py::steady": 10.0, "tests/test_a.py::moved": 10.0,
+           "tests/test_a.py::tiny": 0.2}
+    tracked = run_record(old, 100)
+    new = dict(old)
+    new["tests/test_a.py::steady"] = 12.4
+    new["tests/test_a.py::moved"] = 20.0
+    new["tests/test_a.py::tiny"] = 0.9
+    new.update(new_rows_beyond(suite_plan.REFRESH_MIN_ROWS + 5))
+    status, text, path, _before = refresh_in(tmp_path, tracked, run_record(new, 200))
+    assert status == 0 and "refresh: wrote" in text, text
+    lines = path.read_text().splitlines()
+    assert '"tests/test_a.py::steady": [10.0, "run-100"],' in lines, lines[:6]
+    assert '"tests/test_a.py::tiny": [0.2, "run-100"],' in lines, "under a second is steady"
+    assert any(line.startswith('"tests/test_a.py::moved": [20.0, "run-200"]')
+               for line in lines), lines[:6]
+    written = suite_plan.load_record(str(path))
+    assert len(written["rows"]) == len(new), len(written["rows"])
+    assert written["layers"]["ncurses"]["source"] == "run-200"
+    assert suite_plan.record_problems(written, None, str(path)) == []
+
+
+def test_refresh_refuses_an_older_run_and_a_bad_record_and_check_says_when_it_is_due(tmp_path):
+    """Row T8: a candidate of an older run, of the same run, or one that fails
+    the record rules leaves the tracked file as it was.  --check exits 1 when a
+    refresh is due and 0 when the record is fresh, and writes nothing."""
+    old = {"tests/test_a.py::t%d" % n: 10.0 for n in range(10)}
+    tracked = run_record(old, 100)
+    many = dict(old, **new_rows_beyond(suite_plan.REFRESH_MIN_ROWS + 5))
+    status, text, path, before = refresh_in(tmp_path, tracked, run_record(many, 50))
+    assert status == 0 and "refused" in text and "goes back" in text, text
+    assert path.read_bytes() == before
+    status, text, path, before = refresh_in(tmp_path, tracked, run_record(many, 100))
+    assert status == 0 and "refused" in text and "no layer moves forward" in text, text
+    assert path.read_bytes() == before
+    # A run whose rows are more than a tenth untimed fails the cover rule.
+    thin = dict(old, **new_rows_beyond(26))
+    untimed = {"tests/test_new.py::u%d" % n: "skipped" for n in range(5)}
+    status, text, path, before = refresh_in(tmp_path, tracked, run_record(thin, 200, untimed))
+    assert status == 0 and "refused" in text and "hold a time" in text, text
+    assert path.read_bytes() == before
+    # --check: due is 1, fresh is 0, neither writes.
+    status, text, path, before = refresh_in(tmp_path, tracked, run_record(many, 200), "--check")
+    assert status == 1 and "refresh: due" in text, text
+    assert path.read_bytes() == before
+    few = dict(old, **new_rows_beyond(suite_plan.REFRESH_MIN_ROWS - 1))
+    status, text, path, before = refresh_in(tmp_path, tracked, run_record(few, 200), "--check")
+    assert status == 0 and "refresh: fresh" in text, text
+    assert path.read_bytes() == before
+
+
+def test_refresh_migrates_a_version_2_record_with_a_version_2_candidate(tmp_path):
+    """Row T12: the newest artifact and the tracked file are both version 2
+    today.  The version and byte checks hold the tracked file only, so a
+    candidate of version 2 is brought, even of the run the tracked file already
+    holds (the same measurement written in the canonical shape), and the file
+    comes out version 3 and byte-identical to save_record."""
+    ids = {"tests/test_a.py::t%d" % n: 10.0 for n in range(10)}
+    seed = "tests/test_a.py::hand_seed"
+    record = run_record(ids, 100)
+    record["rows"][seed] = [0.0, ""]
+    record["version"] = 2
+    del record["untimed"]
+    for facts in record["layers"].values():
+        del facts["head"]
+    text_v2 = json.dumps(record, indent=1)
+    status, text, path, _before = refresh_in(tmp_path, record, record, tracked_text=text_v2)
+    assert status == 0 and "refresh: wrote" in text, text
+    raw = json.loads(path.read_text())
+    assert raw["version"] == 3 and "untimed" in raw
+    written = suite_plan.load_record(str(path))
+    assert seed not in written["rows"], "the hand seed of a runner layer stays"
+    assert suite_plan.record_problems(written, None, str(path)) == []
+    status, text, path, before = refresh_in(tmp_path, written, record, "--check")
+    assert status == 0 and "no layer moves forward" in text, "a canonical record is not rewritten: " + text
+
+
+def test_refresh_without_a_network_says_it_did_not_check_and_exits_0(tmp_path):
+    """No gh, no artifact: nothing blocks, and the line says why."""
+    empty = tmp_path / "bin"
+    empty.mkdir()
+    argv = [sys.executable, SUITE_PLAN, "refresh", "--repo", "o/r", "--branch", "main",
+            "--check", "--tracked", str(tmp_path / "t.json")]
+    done = gui_owner.run_nested(argv, RUN_TIMEOUT_S, cwd=str(tmp_path),
+                                extra_env={"HOME": str(tmp_path), "PATH": str(empty)})
+    text = (done.stdout + done.stderr).decode("utf-8", "replace")
+    assert done.returncode == 0 and "refresh: not checked (" in text, text
+
+
+def test_the_record_rules_name_a_hand_seed_a_double_entry_and_a_hand_edited_file(tmp_path):
+    """record_problems: a layer with rows and no timed row, timed rows under 90
+    % of the named ones, a runner-layer row whose source is not a run (named
+    with its row), a row timed and untimed, and a file that is not what
+    save_record writes."""
+    rows = {"tests/test_a.py::t%d" % n: 10.0 for n in range(10)}
+    good = run_record(rows, 100)
+    assert suite_plan.record_problems(good) == []
+    seeded = run_record(rows, 100)
+    seeded["rows"]["tests/test_a.py::t3"] = [0.0, ""]
+    found = suite_plan.record_problems(seeded)
+    assert len(found) == 1 and "tests/test_a.py::t3" in found[0], found
+    local = run_record(rows, 100)
+    local["rows"]["tests/test_a.py::t4"] = [3.0, "rdaneel-1"]
+    assert any("tests/test_a.py::t4" in line for line in suite_plan.record_problems(local))
+    both = run_record(rows, 100, {"tests/test_a.py::t0": "failed"})
+    assert any("both timed and untimed" in line for line in suite_plan.record_problems(both))
+    untimed = {"tests/test_u.py::u%d" % n: "skipped" for n in range(2)}
+    assert any("hold a time" in line
+               for line in suite_plan.record_problems(run_record(rows, 100, untimed)))
+    unmeasured = run_record({}, 100, {"tests/test_u.py::u": "skipped"})
+    assert any("never measured" in line for line in suite_plan.record_problems(unmeasured))
+    path = tmp_path / "r.json"
+    suite_plan.save_record(good, str(path))
+    assert suite_plan.record_problems(good, None, str(path)) == []
+    path.write_text(json.dumps(json.loads(path.read_text()), indent=1))
+    assert any("byte-identical" in line for line in suite_plan.record_problems(good, None, str(path)))
+    old = json.loads(path.read_text())
+    old["version"] = 2
+    path.write_text(json.dumps(old))
+    assert any("version 2" in line for line in suite_plan.record_problems(good, None, str(path)))
+
+
+def test_the_prune_drops_the_rows_of_gone_files_and_the_seeds_of_a_runner_layer(tmp_path):
+    """prune_record: a row of a file no longer in the tree and a runner-layer
+    row that no run measured both go; a seed layer keeps its seeds."""
+    rows = {"tests/test_a.py::t": 10.0, "tests/test_gone.py::t": 4.0,
+            "tests/test_a.py::seed": 1.0, "tests/x11/test_x.py::t": 2.0}
+    record = run_record(rows, 100, {"tests/test_gone.py::u": "failed",
+                                    "tests/test_a.py::u": "skipped"})
+    record["rows"]["tests/test_a.py::seed"] = [1.0, "rdaneel-4"]
+    record["rows"]["tests/x11/test_x.py::t"] = [2.0, "rdaneel-4"]
+    record["layers"]["x11"]["host_kind"] = suite_plan.HOST_SEED
+    root = make_tree(tmp_path, ["tests/test_a.py::t", "tests/x11/test_x.py::t"])
+    pruned = suite_plan.prune_record(record, root)
+    assert sorted(pruned["rows"]) == ["tests/test_a.py::t", "tests/x11/test_x.py::t"], pruned["rows"]
+    assert pruned["untimed"] == {"tests/test_a.py::u": "skipped"}, pruned["untimed"]

@@ -83,6 +83,7 @@ import heapq
 import json
 import math
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -100,7 +101,7 @@ TRACKED_RECORD = os.path.join(HERE, "suite-timings.json")
 # build job hands the one its plan was made from to every shard).
 RECORD_VARIABLE = "XWPE_SUITE_TIMINGS"
 ARTIFACT_NAME = "suite-timings"
-RECORD_VERSION = 2
+RECORD_VERSION = 3
 
 # The layers of the one plan, in the order their shards are numbered.
 NCURSES = "ncurses"
@@ -252,7 +253,26 @@ ROOTS = tuple(sorted(
 # The facts of one layer a record holds: what the run that measured its seconds
 # used, so that a runner record of one layer never turns the factor of another
 # off.
-LAYER_FACTS = ("host", "host_kind", "scale", "settle_ms", "workers", "source")
+#
+# `head` is the commit the measuring run built; `source` is `run-<id>`.
+LAYER_FACTS = ("host", "host_kind", "scale", "settle_ms", "workers", "source",
+               "head")
+
+# The source a row measured on a runner carries.  A row of a runner layer with
+# any other source (empty, `rdaneel-*`, `local-*`) is a hand or development
+# seed, never a runner's measurement.
+RUN_SOURCE = re.compile(r"^run-(\d+)$")
+# `refresh` brings a newer record into the tracked file once the candidate
+# names this many rows the tracked one does not (or the tracked one fails
+# record_problems).  Chosen from the data of one run (commit 22f6f2cf, 97 new
+# graphical rows in two days); it only sets how often a refresh commit is made.
+REFRESH_MIN_ROWS = 25
+# A row the tracked record holds keeps its tracked line when the new time is
+# within max(STEADY_MIN_S, STEADY_FRACTION of the tracked time).  Also from one
+# run's data: 7026 of 7172 shared rows moved less than that, so a refresh
+# changes a few hundred lines and not fourteen thousand.
+STEADY_MIN_S = 1.0
+STEADY_FRACTION = 0.25
 
 # The rows the ncurses job leaves out of its selection; the mapped ones among
 # them run anyway (collect_ids).  One definition, here: the workflow names no
@@ -287,7 +307,7 @@ CUT_EXITS = (CUT_EXIT, KILL_EXIT)
 def empty_layer_facts(layer):
     """The facts of @layer in a record that holds no row of it yet."""
     return {"host": "", "host_kind": HOST_SEED, "scale": 1, "settle_ms": 0,
-            "workers": LAYERS[layer]["workers"], "source": ""}
+            "workers": LAYERS[layer]["workers"], "source": "", "head": ""}
 
 
 def empty_record():
@@ -295,16 +315,18 @@ def empty_record():
     defaults."""
     return {"version": RECORD_VERSION,
             "layers": {name: empty_layer_facts(name) for name in LAYER_ORDER},
-            "rows": {}}
+            "rows": {}, "untimed": {}}
 
 
 def upgraded_record(found):
-    """@found, a record of any version, as a version 2 one.
+    """@found, a record of any version, as a version 3 one.
 
     A version 1 record holds its facts at the top: they are the ncurses
     layer's, and the display layers keep their defaults, so a record made
     before the layers existed never says anything about a suite it never
-    ran."""
+    ran.  A version 2 record has no `untimed` rows and no `head`: they load
+    empty.  Every path that reads a record goes through here, so the two
+    version 3 fields are never dropped on the way."""
     layers = {name: empty_layer_facts(name) for name in LAYER_ORDER}
     held = found.get("layers") or {}
     for name, facts in held.items():
@@ -315,7 +337,8 @@ def upgraded_record(found):
         layers[NCURSES].update({key: found[key] for key in LAYER_FACTS
                                 if key in found})
     return {"version": RECORD_VERSION, "layers": layers,
-            "rows": found.get("rows") or {}}
+            "rows": dict(found.get("rows") or {}),
+            "untimed": dict(found.get("untimed") or {})}
 
 
 def load_record(path):
@@ -326,14 +349,28 @@ def load_record(path):
         return upgraded_record(json.load(fh))
 
 
-def save_record(record, path):
-    """Write @record, one row to a line so a refresh is a readable diff."""
-    head = {key: value for key, value in record.items() if key != "rows"}
+def record_text(record):
+    """The bytes (as text) a record is saved as: one row to a line so a refresh
+    is a readable diff, then one untimed row to a line."""
+    head = {key: value for key, value in record.items()
+            if key not in ("rows", "untimed")}
     lines = ["%s: %s" % (json.dumps(node), json.dumps(row))
              for node, row in sorted(record["rows"].items())]
+    untimed = ["%s: %s" % (json.dumps(node), json.dumps(outcome))
+               for node, outcome in sorted((record.get("untimed") or {}).items())]
+    text = json.dumps(head, sort_keys=True)[:-1]
+    text += ', "rows": {\n' + ",\n".join(lines) + "\n}"
+    if untimed:
+        text += ', "untimed": {\n' + ",\n".join(untimed) + "\n}"
+    else:
+        text += ', "untimed": {}'
+    return text + "}\n"
+
+
+def save_record(record, path):
+    """Write @record as record_text gives it."""
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write(json.dumps(head, sort_keys=True)[:-1])
-        fh.write(', "rows": {\n' + ",\n".join(lines) + "\n}}\n")
+        fh.write(record_text(record))
 
 
 def default_record_path():
@@ -497,6 +534,7 @@ def merge_record(previous, cases, known, meta, workers_by_layer=None):
     @workers_by_layer is the plan's workers a layer, else @meta's."""
     record = upgraded_record(previous)
     rows = dict(record["rows"])
+    untimed = dict(record["untimed"])
     matched = 0
     unmatched = []
     attempts = {}
@@ -511,16 +549,19 @@ def merge_record(previous, cases, known, meta, workers_by_layer=None):
     for node, tries in attempts.items():
         if all(outcome == "passed" for _seconds, outcome in tries):
             rows[node] = [round(tries[-1][0], 3), meta["source"]]
+            untimed.pop(node, None)
             measured.add(layer_of(node))
     layers = dict(record["layers"])
     for name in sorted(measured):
         if name not in LAYERS:
             continue
-        facts = dict(meta)
+        facts = empty_layer_facts(name)
+        facts.update(meta)
         facts["workers"] = (workers_by_layer or {}).get(name, meta["workers"])
         layers[name] = facts
     record["layers"] = layers
     record["rows"] = rows
+    record["untimed"] = untimed
     return record, matched, unmatched, sorted(measured)
 
 
@@ -1402,28 +1443,56 @@ def measured_layers(record):
     """The sorted names of the layers @record holds a row of: the layers the
     run that wrote it measured.  A layer it holds no row of says nothing about
     that suite, whatever its facts claim."""
-    return sorted({layer_of(node) for node in record["rows"]} & set(LAYERS))
+    named = set(record["rows"]) | set(record.get("untimed") or {})
+    return sorted({layer_of(node) for node in named} & set(LAYERS))
 
 
 def merge_fetched(fetched, tracked):
     """@fetched, the newest record of the branch, with every layer it never
-    measured taken from @tracked: that layer's rows and that layer's facts.
+    measured taken from @tracked: that layer's rows, untimed rows and facts.
 
     A record holds the rows of the layers the run that wrote it passed at least
     one row of, and nothing of the others.  Every artifact the branch holds
     today was written before the display layers existed, so it measured the
     ncurses layer alone: taken whole it would leave x11 and wayland with no row
     and no seed of their own, `fit` would refuse the plan for two suites the
-    run never measured, and no display shard would run at all.  A row both
-    records hold is the fetched one's, which is the newer."""
+    run never measured, and no display shard would run at all.
+
+    A layer the fetched record measured is REPLACED, not updated: its rows, its
+    untimed rows and its facts are the fetched ones, and what the tracked
+    record held of that layer and the run did not name (a seed, a row of a file
+    since removed) is gone.  Updating would bring those back on every fetch,
+    and would leave a row the run timed also in the tracked record's untimed
+    rows."""
     found = upgraded_record(fetched)
     merged = upgraded_record(tracked)
     measured = set(measured_layers(found))
-    merged["rows"].update({node: row for node, row in found["rows"].items()
-                           if layer_of(node) in measured})
+    for field in ("rows", "untimed"):
+        merged[field] = {node: value for node, value in merged[field].items()
+                         if layer_of(node) not in measured}
+        merged[field].update({node: value for node, value in found[field].items()
+                              if layer_of(node) in measured})
     for name in sorted(measured):
         merged["layers"][name] = dict(found["layers"][name])
     return merged
+
+
+def download_newest(repo, branch):
+    """(record, run id) of the newest unexpired `suite-timings` artifact of
+    @branch, or (None, 0) when the branch holds none.  gh errors, a bad zip and
+    bad JSON are raised for the caller to name."""
+    listing = gh_json("repos/%s/actions/artifacts?name=%s&per_page=100"
+                      % (repo, ARTIFACT_NAME))
+    found = newest_artifact(listing, branch)
+    if found is None:
+        return None, 0
+    with tempfile.TemporaryDirectory(prefix="timings.") as scratch:
+        archive = os.path.join(scratch, "a.zip")
+        gh_zip("repos/%s/actions/artifacts/%d/zip" % (repo, found["id"]), archive)
+        with zipfile.ZipFile(archive) as bundle:
+            names = [n for n in bundle.namelist() if n.endswith(".json")]
+            with bundle.open(names[0]) as src:
+                return json.loads(src.read()), found["workflow_run"].get("id")
 
 
 def cmd_fetch(args):
@@ -1431,20 +1500,11 @@ def cmd_fetch(args):
     the tracked one (merge_fetched).  Exit 0 with no file when there is none,
     so the plan falls back to the tracked record."""
     try:
-        listing = gh_json("repos/%s/actions/artifacts?name=%s&per_page=100"
-                          % (args.repo, ARTIFACT_NAME))
-        found = newest_artifact(listing, args.branch)
-        if found is None:
+        fetched, run_id = download_newest(args.repo, args.branch)
+        if fetched is None:
             print("fetch: no unexpired %s artifact on %s; the tracked record is used"
                   % (ARTIFACT_NAME, args.branch))
             return 0
-        with tempfile.TemporaryDirectory(prefix="timings.") as scratch:
-            archive = os.path.join(scratch, "a.zip")
-            gh_zip("repos/%s/actions/artifacts/%d/zip" % (args.repo, found["id"]), archive)
-            with zipfile.ZipFile(archive) as bundle:
-                names = [n for n in bundle.namelist() if n.endswith(".json")]
-                with bundle.open(names[0]) as src:
-                    fetched = json.loads(src.read())
         measured = measured_layers(upgraded_record(fetched))
         merged = merge_fetched(fetched, load_record(TRACKED_RECORD))
         save_record(normalise_settle(merged, args.settle_ms), args.out)
@@ -1452,11 +1512,253 @@ def cmd_fetch(args):
         print("fetch: no record fetched (%s); the tracked record is used" % err)
         return 0
     print("fetch: record of run %s, which measured %s"
-          % (found["workflow_run"].get("id"), ", ".join(measured) or "no layer"))
+          % (run_id, ", ".join(measured) or "no layer"))
     kept = [name for name in LAYER_ORDER if name not in measured]
     if kept:
         print("fetch: %s keep the rows and the facts of the tracked record"
               % ", ".join(kept))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# The writer of the tracked record: refresh
+
+
+def named_rows(record):
+    """The node ids @record names: rows with a time and rows a run ran that
+    gave none."""
+    return set(record["rows"]) | set(record.get("untimed") or {})
+
+
+def layer_run(record, layer):
+    """The run number the facts of @layer name as its source (`run-<n>`), or
+    None when the layer was never measured by a run."""
+    found = RUN_SOURCE.match(layer_facts(record, layer).get("source") or "")
+    return int(found.group(1)) if found else None
+
+
+def run_order_problem(candidate, tracked, allow_same):
+    """Why @candidate may not replace @tracked ("" when it may).
+
+    The record names no run of its own; a layer's run is the `run-<n>` of that
+    layer's `source`.  A candidate in which any layer goes back to an older run
+    is refused, and so is one in which no layer moves forward (that also
+    refuses a run that measured nothing).  @allow_same lets a candidate of the
+    same run through when the tracked record is not in its canonical shape yet:
+    that is the migration, the same measurement written again."""
+    measured = measured_layers(candidate)
+    if not measured:
+        return "the candidate measured no layer"
+    forward = False
+    for layer in measured:
+        new = layer_run(candidate, layer)
+        old = layer_run(tracked, layer)
+        if new is None:
+            continue
+        if old is None or new > old:
+            forward = True
+        elif new < old:
+            return "%s goes back from run-%d to run-%d" % (layer, old, new)
+    if forward or allow_same:
+        return ""
+    return "no layer moves forward, the candidate is not newer than the tracked record"
+
+
+def file_shape_problems(path):
+    """The findings on the BYTES of the tracked record at @path: a version
+    other than RECORD_VERSION, or a file that is not what save_record writes of
+    it (a hand edit, a merge).  Nothing when the file is not there.  Only the
+    tracked file is held to this: a candidate is read and upgraded first."""
+    if not path or not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    try:
+        raw = json.loads(text)
+    except ValueError:
+        return ["record: %s is not JSON" % path]
+    problems = []
+    if raw.get("version") != RECORD_VERSION:
+        problems.append("record: %s is version %s, not %d"
+                        % (path, raw.get("version"), RECORD_VERSION))
+    if text != record_text(upgraded_record(raw)):
+        problems.append("record: %s is not byte-identical to what save_record "
+                        "writes of it" % path)
+    return problems
+
+
+def layer_findings(record, name, wanted):
+    """The findings of one layer of @record over the node ids @wanted of it:
+    no timed row at all, too many untimed, hand seeds in a runner layer."""
+    rows = record["rows"]
+    held = [node for node in wanted if node in rows or node in record["untimed"]]
+    timed = [node for node in wanted if node in rows]
+    problems = []
+    if not timed:
+        problems.append("record: %s: %d collected rows and not one timed row, "
+                        "the layer was never measured" % (name, len(wanted)))
+    elif 100.0 * len(timed) < RECORD_COVER * len(held):
+        problems.append("record: %s: %d of the %d rows the record names hold a "
+                        "time, under the %d%% a measurement gives"
+                        % (name, len(timed), len(held), RECORD_COVER))
+    if layer_facts(record, name).get("host_kind") == HOST_RUNNER:
+        for node in timed:
+            if not RUN_SOURCE.match(rows[node][1] if len(rows[node]) > 1 else ""):
+                problems.append("record: %s: %s has source %r, not a run: a "
+                                "hand seed in a layer a runner measured"
+                                % (name, node, rows[node][1:2]))
+    return problems
+
+
+def record_problems(record, ids=None, path=""):
+    """The findings that say @record is not a runner's measurement.
+
+    A layer with rows and no timed row; timed rows under RECORD_COVER percent
+    of the rows the record names; a row of a runner layer whose source is not
+    `run-<digits>` (named with its row); a row both timed and untimed.  @ids
+    are the rows asked about (the collected ones); None means the rows the
+    record names.  With @path, the bytes of that file are checked too (version
+    and save_record shape): only the tracked file is held to them."""
+    found = upgraded_record(record)
+    problems = file_shape_problems(path)
+    for node in sorted(set(found["rows"]) & set(found["untimed"])):
+        problems.append("record: %s is both timed and untimed" % node)
+    asked = named_rows(found) if ids is None else set(ids)
+    for name in LAYER_ORDER:
+        wanted = sorted(node for node in asked if layer_of(node) == name)
+        if wanted:
+            problems.extend(layer_findings(found, name, wanted))
+    return problems
+
+
+def prune_record(record, root=TOP):
+    """@record without the rows no runner measured and the rows of files that
+    are gone.
+
+    A row or an untimed entry whose file is no longer in the tree under @root
+    goes; so does a row of a runner layer whose source is not `run-<digits>`
+    (a seed of a row the runner never passed).  Needs no collection, only the
+    files, so a refresh runs without pytest."""
+    found = upgraded_record(record)
+    present = {}
+
+    def exists(node):
+        path = file_of(node)
+        if path not in present:
+            present[path] = os.path.exists(os.path.join(root, path))
+        return present[path]
+
+    def measured(node, row):
+        facts = layer_facts(found, layer_of(node))
+        if facts.get("host_kind") != HOST_RUNNER:
+            return True
+        return bool(RUN_SOURCE.match(row[1] if len(row) > 1 else ""))
+
+    found["rows"] = {node: row for node, row in found["rows"].items()
+                     if exists(node) and measured(node, row)}
+    found["untimed"] = {node: outcome for node, outcome in found["untimed"].items()
+                        if exists(node)}
+    return found
+
+
+def keep_steady_lines(record, tracked):
+    """Put back in @record the tracked line of every row whose new time is
+    within max(STEADY_MIN_S, STEADY_FRACTION of the tracked time) of the
+    tracked one, when the tracked line is a run's.  A refresh then changes the
+    rows that moved and the rows that are new, not every line of the file."""
+    for node, row in record["rows"].items():
+        old = tracked["rows"].get(node)
+        if old is None or len(old) < 2 or not RUN_SOURCE.match(old[1]):
+            continue
+        if abs(row[0] - old[0]) <= max(STEADY_MIN_S, STEADY_FRACTION * old[0]):
+            record["rows"][node] = list(old)
+
+
+def refreshed_record(fetched, tracked, tracked_findings, root=TOP):
+    """(record, refusal, new rows): @fetched brought into @tracked.
+
+    The measured layers are replaced, the rest pruned (prune_record), the
+    steady lines kept.  The refusal is "" or why the candidate may not be
+    brought: an older run, or a record that fails record_problems.  New rows
+    are the rows the result names that @tracked does not."""
+    found = upgraded_record(fetched)
+    refusal = run_order_problem(found, tracked, bool(tracked_findings))
+    if refusal:
+        return None, refusal, 0
+    merged = prune_record(merge_fetched(found, tracked), root)
+    keep_steady_lines(merged, tracked)
+    findings = record_problems(merged)
+    if findings:
+        return None, "; ".join(findings[:3]), 0
+    return merged, "", len(named_rows(merged) - named_rows(tracked))
+
+
+def line_changes(old, new):
+    """(changed, added, removed): the lines of the saved file a refresh from
+    @old to @new would change, add and remove (one line a row or untimed
+    entry, and one for the head when layers or version differ)."""
+    changed = added = removed = 0
+    for field in ("rows", "untimed"):
+        before, after = old[field], new[field]
+        added += len(set(after) - set(before))
+        removed += len(set(before) - set(after))
+        changed += sum(1 for node in set(before) & set(after)
+                       if before[node] != after[node])
+    if (old["layers"], old["version"]) != (new["layers"], new["version"]):
+        changed += 1
+    return changed, added, removed
+
+
+def candidate_record(args):
+    """(record, label) of the record a refresh brings: the file --from names,
+    else the newest artifact of the branch; (None, why) when there is none."""
+    if args.from_file:
+        with open(args.from_file, encoding="utf-8") as fh:
+            return json.load(fh), args.from_file
+    fetched, run_id = download_newest(args.repo, args.branch)
+    if fetched is None:
+        return None, "no unexpired %s artifact on %s" % (ARTIFACT_NAME, args.branch)
+    return fetched, "run %s" % run_id
+
+
+def cmd_refresh(args):
+    """The only writer of the tracked record: bring the newest record of the
+    branch (or --from FILE) into it when a refresh is due.
+
+    Prints one line of what it did.  With --check it writes nothing and exits 1
+    when a refresh is due.  A candidate it refuses, a record that is fresh, and
+    no network or artifact (`refresh: not checked`) all exit 0 and leave the
+    file as it is: nothing blocks offline."""
+    try:
+        fetched, label = candidate_record(args)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError,
+            IndexError) as err:
+        print("refresh: not checked (%s)" % err)
+        return 0
+    if fetched is None:
+        print("refresh: not checked (%s)" % label)
+        return 0
+    tracked = load_record(args.tracked)
+    tracked_findings = record_problems(tracked, None, args.tracked)
+    record, refusal, new_rows = refreshed_record(
+        fetched, tracked, tracked_findings, args.root)
+    if refusal:
+        print("refresh: refused %s (%s); %s is left as it is"
+              % (label, refusal, args.tracked))
+        return 0
+    if new_rows < REFRESH_MIN_ROWS and not tracked_findings:
+        print("refresh: fresh, %s names %d rows the record does not (under %d)"
+              % (label, new_rows, REFRESH_MIN_ROWS))
+        return 0
+    changed, added, removed = line_changes(tracked, record)
+    why = ("the tracked record is not in shape: %s" % tracked_findings[0]
+           if tracked_findings else "%d new rows" % new_rows)
+    summary = "%s: %d lines changed, %d added, %d removed" % (why, changed, added, removed)
+    if args.check:
+        print("refresh: due (%s)" % summary)
+        return 1
+    save_record(record, args.tracked)
+    print("refresh: wrote %s from %s (%s)" % (args.tracked, label, summary))
     return 0
 
 
@@ -1520,6 +1822,13 @@ def build_parser():
     fetch.add_argument("--branch", required=True)
     fetch.add_argument("--out", required=True)
     fetch.add_argument("--settle-ms", type=int, default=0)
+    refresh = sub.add_parser("refresh")
+    refresh.add_argument("--repo", default="")
+    refresh.add_argument("--branch", default="")
+    refresh.add_argument("--from", dest="from_file", default="")
+    refresh.add_argument("--check", action="store_true")
+    refresh.add_argument("--tracked", default=TRACKED_RECORD)
+    refresh.add_argument("--root", default=TOP)
     return parser
 
 
@@ -1533,7 +1842,8 @@ def main(argv):
     handlers = {"collect": cmd_collect, "record": cmd_record, "plan": cmd_plan,
                 "fit": cmd_fit, "shards": cmd_shards, "status": cmd_status,
                 "verdict": cmd_verdict, "cut-min": cmd_cut_min,
-                "workers": cmd_workers, "logs": cmd_logs, "fetch": cmd_fetch}
+                "workers": cmd_workers, "logs": cmd_logs, "fetch": cmd_fetch,
+                "refresh": cmd_refresh}
     if args.command not in handlers:
         build_parser().print_usage(sys.stderr)
         return 2
