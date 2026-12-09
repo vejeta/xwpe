@@ -20,6 +20,11 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* The XQuartz build of `xwpe` on macOS no longer crashes at start.  configure
+  took libX11 from /usr/X11 (XQuartz's own libraries) and Pango from
+  Homebrew, so the editor loaded two Cairos and died in its first Pango
+  call.  libX11 now comes from pkg-config, like Xft, Cairo and Pango, when
+  x11.pc is there; --x-includes / --x-libraries still pick the directories.
 * The XQuartz build of `xwpe` links on macOS again.  The editor's call into
   libx11-compat's live-resize hook is a weak reference, which the Mach-O
   linker refused against XQuartz's libX11; configure now names each such

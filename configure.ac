@@ -813,6 +813,9 @@ AC_ARG_WITH([x],
 
 have_x11=no
 x11_backend="none (X11 disabled)"
+# What the user named with --x-includes / --x-libraries, read before
+# AC_PATH_XTRA's AC_PATH_X (expanded ahead of the block below) fills both in.
+xwpe_x_dirs_named=$x_includes$x_libraries
 AS_IF([test "x$with_x" != xno], [
   AS_IF([test "x$with_libx11_compat" != xno], [
     # Link the X11 build against the shim instead of the system/XQuartz libX11.
@@ -822,11 +825,33 @@ AS_IF([test "x$with_x" != xno], [
     X_LIBS="-L$libx11_compat_prefix/lib -Wl,-rpath,$libx11_compat_prefix/lib -lX11 -lXext"
     xwpe_say_shim_hooks="linked from the shim"
   ], [
-    AC_PATH_XTRA
-    AS_IF([test "x$no_x" != xyes], [
+    # libX11 comes from the same pkg-config that finds Xft, Cairo and Pango
+    # below, whose .pc files require x11: one X stack on the link line.
+    # libXext comes with it, as in the shim build: WeXterm.h uses the SYNC
+    # extension (X11/extensions/sync.h).
+    # AC_PATH_XTRA looks elsewhere (on macOS /usr/X11, which is XQuartz's
+    # own libraries), and its -L put first made -lcairo, -lfontconfig and
+    # -lfreetype resolve there too while Pango brought Homebrew's, so the
+    # XQuartz build loaded two Cairos and crashed in its first Pango call.
+    # AC_PATH_XTRA stays for a system without x11.pc and for a user who
+    # names the X directories with --x-includes or --x-libraries.
+    xwpe_x11_from_pc=no
+    AS_IF([test "x$xwpe_x_dirs_named" = xNONENONE],
+      [PKG_CHECK_MODULES([X11PC], [x11 xext], [xwpe_x11_from_pc=yes], [:])])
+    AS_IF([test "x$xwpe_x11_from_pc" = xyes], [
       have_x11=yes
-      x11_backend="system libX11"
-      X_LIBS="$X_LIBS $X_PRE_LIBS -lX11 $X_EXTRA_LIBS"
+      x11_backend="system libX11 (pkg-config x11 xext)"
+      X_CFLAGS=$X11PC_CFLAGS
+      X_LIBS=$X11PC_LIBS
+    ], [
+      AC_PATH_XTRA
+      AS_IF([test "x$no_x" != xyes], [
+        have_x11=yes
+        x11_backend="system libX11"
+        X_LIBS="$X_LIBS $X_PRE_LIBS -lX11 $X_EXTRA_LIBS"
+      ])
+    ])
+    AS_IF([test "x$have_x11" = xyes], [
       AC_CACHE_CHECK([how a weak reference to an absent function links],
         [xwpe_cv_weak_absent],
         [xwpe_cv_weak_absent=no
