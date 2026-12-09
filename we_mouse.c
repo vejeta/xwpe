@@ -1050,10 +1050,6 @@ static void e_lst_thumb_step(void *ctx, int x, int y)
  t->iold = t->inew;
 }
 
-/* Set when the last e_lst_mouse ended on a change of the desk (a new size or
-   another window on top): its caller then draws nothing, the owner repaints. */
-static int e_lst_desk_changed;
-
 /**
  * e_lst_thumb_drag - Drag a list's scrollbar thumb and say where the list goes.
  * @x, @y, @n, @sw: the bar (see e_lst_mouse); @max: how many entries the list has.
@@ -1088,10 +1084,7 @@ static int e_lst_thumb_drag(int x, int y, int n, int sw, int max, double d, int 
 #endif
  why = e_hold_follow("a list's scrollbar thumb", E_HOLD_ON_EVENT, e_lst_thumb_step, &t);
  if (e_hold_why_is_desk_change(why))
- {
-  e_lst_desk_changed = 1;
   return nf;
- }
  e_lst_thumb_mark(&t, t.inew, MCI);
  if (why != E_HOLD_END_RELEASE)
   return nf;
@@ -1115,7 +1108,6 @@ int e_lst_mouse(x, y, n, sw, max, nf)
    extern struct mouse e_mouse;
    int nret;
    double d;
-   e_lst_desk_changed = 0;
    if(n < 2) return(nf);
    d = ((double)max)/((double)(n-2));
    if(sw == 0)
@@ -1172,9 +1164,25 @@ typedef struct
  int xa;           /* how far the pointer was right of the window's left edge at the press */
  int xold, yold;   /* the cell the window was last placed for */
  int xmin, ymin;   /* the smallest the window may become */
- POINT fa, fe;     /* the window's corners at the press */
+ POINT start_a, start_e; /* the window's corners at the press */
  int moved;        /* the window stands elsewhere than at the press */
 } EWinDrag;
+
+/**
+ * e_eck_window_moved - Does the dragged window stand elsewhere than at the press?
+ * @d: the drag.
+ *
+ * What the user gets: a window the drag moved or resized is no longer shown
+ * as maximized, and one the drag brought back to where it was keeps its state.
+ * Return: non-zero when a corner differs from the press.
+ */
+static int e_eck_window_moved(const EWinDrag *d)
+{
+ const FENSTER *f = d->f;
+
+ return d->start_a.x != f->a.x || d->start_a.y != f->a.y
+        || d->start_e.x != f->e.x || d->start_e.y != f->e.y;
+}
 
 /**
  * e_eck_place - Put the window's edges where a drag to (x, y) takes them.
@@ -1264,7 +1272,7 @@ static void e_eck_step(void *ctx, int x, int y)
  d->xold = x;
  d->yold = y;
  e_eck_place(d, x, y);
- d->moved = memcmp(&d->fa, &f->a, sizeof(POINT)) || memcmp(&d->fe, &f->e, sizeof(POINT));
+ d->moved = e_eck_window_moved(d);
  if (f->dtmd == DTMD_FILEDROPDOWN)
  {
   FLWND *fw = e_window_list(f);
@@ -1293,8 +1301,8 @@ void e_eck_mouse(FENSTER *f, int sw)
  EHoldWhy why;
 
  e_ed_rahmen(f, 0);
- memcpy(&d.fa, &f->a, sizeof(POINT));
- memcpy(&d.fe, &f->e, sizeof(POINT));
+ d.start_a = f->a;
+ d.start_e = f->e;
  d.moved = 0;
  d.f = f;
  d.sw = sw;
@@ -1467,11 +1475,8 @@ int e_edt_mouse(int c, FENSTER *f)
    {
     e_buffer_cursor_set_col(e_window_text(f), e_lst_mouse(f->e.x, f->a.y+1,
       f->e.y-f->a.y-1, 0, e_window_text(f)->mxlines, e_window_text(f)->b.y), e_window_text(f)->clsv);
-    if (!e_lst_desk_changed)
-    {
-     e_cursor(f, 1);
-     e_refresh();
-    }
+    e_cursor(f, 1);
+    e_refresh();
    }
   }
   else if (e_mouse.y == f->e.y && e_mouse.x == f->a.x+19)
@@ -1488,11 +1493,8 @@ int e_edt_mouse(int c, FENSTER *f)
    {
     e_buffer_cursor_set_col(e_window_text(f), e_window_text(f)->b.y, e_lst_mouse(f->a.x+19, f->e.y,
       f->e.x-f->a.x-20, 1, e_window_text(f)->mx.x, NUM_COLS_OFF_SCREEN_LEFT));
-    if (!e_lst_desk_changed)
-    {
-     e_cursor(f, 1);
-     e_refresh();
-    }
+    e_cursor(f, 1);
+    e_refresh();
    }
   }
  }

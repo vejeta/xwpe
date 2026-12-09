@@ -551,16 +551,19 @@ DBUS_SESSION_BIN = "dbus-run-session"
 XFWM4_ARGV = [DBUS_SESSION_BIN, "--", XFWM4_BIN, "--compositor=off",
               "--sm-client-disable"]
 XFWM4_MARK = "window_manager_xfwm4"
-# The programs xfwm4 and its private bus start by name; the tool farm gives a
-# service only the programs the service declares.
 # What xfwm4 and the private bus start and leave running until they end
 # (the names the kernel gives them, 15 characters at most).
 XFWM4_DAEMONS = ["dbus-daemon", "xfwm4", "xfconfd"]
 # No accessibility bridge and no virtual file system: neither is needed to
 # place a window, and each would start more programs through the bus.
 XFWM4_ENV = {"NO_AT_BRIDGE": "1", "GIO_USE_VFS": "local"}
+# The programs xfwm4 and its private bus start by name; the tool farm gives a
+# service only the programs the service declares.
 # bwrap: the image loader of the theme icons runs in a sandbox it starts.
 XFWM4_TOOLS = (XFWM4_BIN, DBUS_SESSION_BIN, "dbus-daemon", "bwrap")
+# What the host must have for the session to start; bwrap is passed through
+# XWPE_TEST_TOOLS where it exists and is not required.
+XFWM4_REQUIRED = (XFWM4_BIN, DBUS_SESSION_BIN)
 
 
 def _start_xfwm4(owner, request, display, log_dir):
@@ -601,7 +604,7 @@ def x_session_xfwm4(gui_owner, tmp_path_factory, request):
     as x_session, with xfwm4 instead of matchbox.  It starts only when such a
     row runs, so a run without one starts no second server.  The row is
     skipped, naming the reason, where xfwm4 is not installed."""
-    for tool in XFWM4_TOOLS:
+    for tool in XFWM4_REQUIRED:
         if shutil.which(tool) is None:
             pytest.skip("no %s on this host: the rows that resize the "
                         "editor's window need a window manager that resizes"

@@ -567,7 +567,7 @@ jobs:
       # layer gate stops the session when one of them is missing, where it used
       # to skip the whole layer.
       XWPE_TEST_TOOLS_EXPECTED: >-
-        Xvfb xdotool xwd xlogo xwininfo matchbox-window-manager magick xwdtopnm
+        Xvfb xdotool xwd xlogo xwininfo matchbox-window-manager magick xwdtopnm xfwm4 dbus-run-session
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -585,6 +585,7 @@ jobs:
             libwayland-dev wayland-protocols libwayland-bin libxkbcommon-dev \
             xvfb x11-utils x11-xserver-utils xauth xdotool x11-apps netpbm \
             xfonts-base matchbox-window-manager imagemagick \
+            xfwm4 dbus-daemon \
             python3 python3-pip python3-venv python3-pil
 
       - name: Build the X11 core-font program

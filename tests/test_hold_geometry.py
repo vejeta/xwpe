@@ -239,7 +239,7 @@ def _made_smaller(w):
     return (CORNER_MOVED_TO[0] + 15, CORNER_MOVED_TO[1])
 
 
-# @scenario SC-hold-geometry-12
+# @scenario SC-hold-geometry-25
 def test_a_key_ends_a_title_drag_and_a_later_motion_leaves_the_window(tmp_path):
     """The title dragged, a key typed, the pointer moved again with the
     button still down: the window stays where the key left it."""
@@ -254,7 +254,7 @@ def test_a_key_ends_a_title_drag_and_a_later_motion_leaves_the_window(tmp_path):
         _let_go(w, (title[0], title[1] + 5))
 
 
-# @scenario SC-hold-geometry-13
+# @scenario SC-hold-geometry-26
 def test_a_key_ends_a_corner_drag_and_a_later_motion_leaves_the_window(tmp_path):
     """The same with the corner."""
     with WpeSession(str(tmp_path), SEED) as w:
@@ -267,7 +267,7 @@ def test_a_key_ends_a_corner_drag_and_a_later_motion_leaves_the_window(tmp_path)
         _let_go(w, (CORNER_MOVED_TO[0] + 5, CORNER_MOVED_TO[1] + 4))
 
 
-# @scenario SC-hold-geometry-14
+# @scenario SC-hold-geometry-27
 def test_a_key_ends_a_dialog_drag_and_a_later_motion_leaves_the_dialog(tmp_path):
     """The dialog's title dragged, a key typed, the pointer moved again:
     the dialog stays on the row the key left it."""
