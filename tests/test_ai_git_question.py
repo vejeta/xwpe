@@ -147,6 +147,34 @@ def test_a_row_from_the_second_start_leaves_the_first_alone(tmp_path):
     assert lost[2] >= 1 and lost[1] == lost[2] + 1, lost
 
 
+COMMIT_WHERE_START = 3    # the question "where" is started when the review opens, at `c`, and after the commit
+BLAMES_A_FILTER = "a filter of yours"
+VERIFY_NOT_ANSWERED_WORDS = "could not be checked: git did not answer"
+
+
+# @scenario SC-ai-agent-99
+def test_a_head_git_did_not_answer_after_the_commit_is_not_blamed_on_the_users_filter(tmp_path):
+    """git-unanswered:where at the start after the commit: the pane says git did not answer, not "a filter of yours".
+
+    Red before this pass: the check of the new commit reads no answer as other bytes and names the user's filter.
+    """
+    home = tmp_path / "verify"
+    home.mkdir()
+    ws = home / "ws"
+    _repo(ws)
+
+    def press_c(s, trace):
+        _press_c(s)
+        assert wait_trace(s, trace, "changeset commit verify differs", 60)
+        s._drain(1.0)
+
+    shown, trace = _session(home, ws, RUN_EDIT, press_c, more=unanswered("where", start=COMMIT_WHERE_START))
+    text = _squeezed(shown)
+    assert len(_lines_naming(trace, "where")) == 1, _lines_naming(trace, "where")
+    assert VERIFY_NOT_ANSWERED_WORDS in text, text[-800:]
+    assert BLAMES_A_FILTER not in text, text[-800:]
+
+
 # ---- the lines themselves: each ends with the exit number the owner reads --------------------------------
 # The lines are the string literals of the macros in we_ai_ws.c; the rows run them with the host's git and
 # the shell the sandbox gives, so a line that ends with the status of a command instead of the test of its
@@ -345,18 +373,48 @@ def test_a_diff_that_got_no_answer_is_a_changed_row_and_not_the_users_diff_setti
 
 
 # @scenario SC-ai-agent-99
-def test_a_refused_diff_is_asked_once_and_every_file_still_has_its_row(tmp_path):
-    """git-refused:diff on two changed files: one start of the question, and a row for each file.
+def _two_committed_files(ws, home):
+    """A second committed file, so a run that edits both gives the review two changed files to read."""
+    (ws / "u.c").write_text("int u;\n")
+    _git(ws, "add", "u.c")
+    _git(ws, "commit", "-q", "-m", "second")
 
-    Red before this pass: the rows blame the diff settings and the question is asked again for the second file.
-    """
-    cmd = "printf 'int x;\\n' > t.c && printf 'int u2;\\n' > u.c && git add -N u.c && echo ok"
-    shown, trace = _review_of_edit(tmp_path, "two", refused("diff"), command=cmd)
-    assert any("[AI] changed" in r for r in _row_of(shown, "t.c")), shown
-    assert not any(ROW_BLAMING_SETTINGS in r for r in _row_of(shown, "t.c")), shown
+
+TWO_EDITED = "printf 'int x;\\n' > t.c && printf 'int u2;\\n' > u.c && echo ok"
+
+
+def _diff_starts_and_builds(tmp_path, name, more):
+    """Edit two committed files with @more armed; (the Messages text, diff starts, builds of the review's rows)."""
+    shown, trace = _review_of_edit(tmp_path, name, more, command=TWO_EDITED, prepare=_two_committed_files)
     builds = trace.count("changeset git not read")      # the review reads its rows more than once
     assert builds >= 1, trace[-800:]
-    assert len(_lines_naming(trace, "diff")) == builds, (builds, _lines_naming(trace, "diff"))
+    return shown, len(_lines_naming(trace, "diff")), builds
+
+
+# @scenario SC-ai-agent-99
+def test_a_refused_diff_is_asked_once_and_every_file_still_has_its_row(tmp_path):
+    """git-refused:diff on two changed files: one start of the question per read, and a row for each file.
+
+    Red before this pass: the rows blame the diff settings and the question is asked again for the second file.
+    Red when the loop does not stop at a refusal: the starts are twice the reads.
+    """
+    shown, starts, builds = _diff_starts_and_builds(tmp_path, "two", refused("diff"))
+    for name in ("t.c", "u.c"):
+        assert any("[AI] changed" in r for r in _row_of(shown, name)), (name, shown)
+        assert not any(ROW_BLAMING_SETTINGS in r for r in _row_of(shown, name)), (name, shown)
+    assert starts == builds, (starts, builds)
+
+
+# @scenario SC-ai-agent-99
+def test_an_unanswered_diff_is_asked_for_each_file(tmp_path):
+    """git-unanswered:diff on two changed files: git may answer the second file, so it is asked for both.
+
+    Red when the loop stops after any reply that is not an answer: the starts are as many as the reads.
+    """
+    shown, starts, builds = _diff_starts_and_builds(tmp_path, "twoun", unanswered("diff"))
+    for name in ("t.c", "u.c"):
+        assert any("[AI] changed" in r for r in _row_of(shown, name)), (name, shown)
+    assert starts == 2 * builds, (starts, builds)
 
 
 # @scenario SC-ai-agent-99
@@ -384,6 +442,27 @@ def test_a_list_the_sandbox_refused_names_the_sandbox_in_the_review(tmp_path):
     assert SANDBOX_NOTE_WORDS in text, text[-800:]
     assert LIST_NOTE_WORDS not in text, text[-800:]
     assert any("reply=refused" in l for l in _lines_naming(trace, "edit-list")), trace[-800:]
+
+
+# @scenario SC-ai-agent-99
+def test_an_untracked_list_the_sandbox_refused_after_the_run_names_the_sandbox(tmp_path):
+    """git-refused:untracked from its second start (the review's): the note says the sandbox, not that git failed.
+
+    Red before this pass: the review's side of the record gives every reply that is not an answer the reason
+    "git could not list", also the sandbox that would not start.
+    """
+    seen = {}
+
+    def look(s, trace):
+        s._drain(1.0)
+        seen["screen"] = _squeezed("\n".join(r.rstrip() for r in s.display(drain=0)))
+
+    _, trace = _review_of_edit(tmp_path, "untr", refused("untracked", start=2), steps=look)
+    text = seen["screen"]
+    assert "changeset note sandbox" in trace, trace[-800:]
+    assert "changeset note tool" not in trace, trace[-800:]
+    assert SANDBOX_NOTE_WORDS in text, text[-800:]
+    assert LIST_NOTE_WORDS not in text, text[-800:]
 
 
 def _driver_that_prints_nothing(ws, home):

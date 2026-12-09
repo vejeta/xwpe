@@ -1556,7 +1556,9 @@ them restored as git stores them, even for a file that has only a line-end
 conversion, and one that could not ask whether the file is a link wrote the
 link's target as the file's text.  Press @kbd{r} again once git answers.
 @kbd{c} says the same when it cannot ask where your branch stands, and no
-longer says the branch moved.  One case is unchanged on purpose: when git
+longer says the branch moved; when it cannot check the commit it just made,
+it says the commit was made but could not be checked, and no longer blames a
+filter of yours.  One case is unchanged on purpose: when git
 does not say whether the repository signs its commits, @kbd{c} makes the
 commit unsigned, and the trace names the unread question.  A filter driver
 that a repository names @code{unspecified} reads as no filter, because git

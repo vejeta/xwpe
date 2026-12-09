@@ -1292,8 +1292,9 @@ static void ai_capture_report(int *status, int exited, int *timed_out, int fired
  * ai_capture_not_started - The answer of a command that was not started.
  * @status/@timed_out: the caller's; @kind: why the start was not made.
  *
- * What the user gets: a start that Strict containment refused on a system that cannot hold it ends with the
- * sandbox's own refusal number (WPE_FACE_EXIT_REFUSED), like a helper that would not hold the command, so
+ * What the user gets: a start that Strict containment refused on a system that cannot hold it (or that the
+ * host plan cannot hold, PLAN_HOST, which today only a capture outside a git workspace can reach) ends with
+ * the sandbox's own refusal number (WPE_FACE_EXIT_REFUSED), like a helper that would not hold the command, so
  * the pane says the sandbox could not be started instead of that git failed.  Every other reason (busy, a
  * record that could not be kept, a system failure, a stop) keeps status 127.
  * Return: the malloc'd sentence of a start that failed.

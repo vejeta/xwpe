@@ -637,7 +637,8 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   removed is `new, kept`, and the pane says which file each sentence is about.
   What the review could not see (a folder the run closed or the checkpoint
   could not read, a replaced workspace folder, a git that did not answer after
-  the run, the walk's bound) is a pane sentence and a count in Messages
+  the run or a sandbox that holds git that could not be started then, the
+  walk's bound) is a pane sentence and a count in Messages
   (`[AI] 2 not seen (the pane says why)`), and the last line of `r` reads `ALL
   changes reverted` only when nothing was kept or left unseen; otherwise it
   counts both. PgUp, PgDn and the arrows scroll the pane while the review waits
@@ -976,7 +977,8 @@ project that leads out counts as outside) and judges where a path really lands:
   filter is named, or whether the file is a link, `r` writes nothing and the
   pane says whether the sandbox that holds git could not be started or git did
   not answer; press `r` again. `c` says the same when it cannot ask where your
-  branch stands. The git
+  branch stands, or cannot check the commit it made (the commit is made; it
+  is the check that is not). The git
   the editor itself runs (the checkpoint,
   the review, `r` and `c`) is found once on your `PATH` outside every folder a
   command can write, and a program put in your project folder is never taken

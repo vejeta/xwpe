@@ -1837,6 +1837,8 @@ static WsGitReply ws_git_record_untracked(WpeCkSide side)
  return WS_GIT_YES;
 }
 
+static void ws_note_git_unread(WsGitReply r);
+
 /**
  * ws_record_side_git - Fill the review's side of the record from git's list.
  *
@@ -1845,13 +1847,15 @@ static WsGitReply ws_git_record_untracked(WpeCkSide side)
  */
 static void ws_record_side_git(void)
 {
+ WsGitReply reply;
+
  wpe_ckrec_now_begin(ck_rec);
  if (!ws_root_unchanged()) {
   wpe_ckrec_unreached(ck_rec, WPE_CK_NOW, WPE_CK_WHY_ROOT_REPLACED, ck_dir, NULL);
   return;
  }
- if (ws_git_record_untracked(WPE_CK_NOW) != WS_GIT_YES)
-  wpe_ckrec_unreached(ck_rec, WPE_CK_NOW, WPE_CK_WHY_TOOL, ck_dir, NULL);
+ reply = ws_git_record_untracked(WPE_CK_NOW);
+ if (reply != WS_GIT_YES) ws_note_git_unread(reply);
 }
 
 /**
@@ -8673,22 +8677,43 @@ static void ws_commit_say_failure(FENSTER *f, const WsCommitMade *made)
 #define WS_REVIEW_KEYS_FIRST_ROW "   answer the review first:"
 
 /**
+ * ws_say_commit_not_verified - Say that the new commit could not be checked, and why.
+ * @f: any window of the editor; @reply: the reply of the question about where HEAD stands.
+ *
+ * What the user gets: when the sandbox that holds git could not be started, or git did not answer, after
+ * the commit was made, the pane says that cause and that the commit was not checked, instead of blaming
+ * a filter of the user's.
+ */
+static void ws_say_commit_not_verified(FENSTER *f, WsGitReply reply)
+{
+ char line[WPE_AI_REFUSAL_LINE_MAX];
+
+ WPE_FMT_SHOWN(line, "[AI] the commit was made but could not be checked: %s.", ws_git_reply_words(reply));
+ ws_say_notice(f, line);
+}
+
+/**
  * ws_commit_verify - Say so when the commit is not the one the commit line made.
  * @f: any window of the editor; @made: what the line answered; @old: where HEAD stood before it.
  *
  * HEAD must be the commit, its tree the tree the line printed, and its one parent the old head.
+ * A question that got no answer is said as that, never as other bytes.
  */
 static void ws_commit_verify(FENSTER *f, const WsCommitMade *made, const WsCommitWhere *old)
 {
  WsCommitWhere now;
+ WsGitReply where = ws_commit_where(&now);
 
- if (ws_commit_where(&now) == WS_GIT_YES && strcmp(now.head, made->commit) == 0 && strcmp(now.tree, made->tree) == 0 &&
+ if (where == WS_GIT_YES && strcmp(now.head, made->commit) == 0 && strcmp(now.tree, made->tree) == 0 &&
      strcmp(now.parent, old->head) == 0) {
   wpe_ai_trace("changeset commit verify same");
   return;
  }
  wpe_ai_trace("changeset commit verify differs");
- ws_say_notice(f, "[AI] the commit holds other bytes than the files the review listed (a filter of yours?)");
+ if (where == WS_GIT_REFUSED || where == WS_GIT_UNANSWERED)
+  ws_say_commit_not_verified(f, where);
+ else
+  ws_say_notice(f, "[AI] the commit holds other bytes than the files the review listed (a filter of yours?)");
 }
 
 /**

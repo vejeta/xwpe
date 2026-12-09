@@ -1147,7 +1147,8 @@ runs, so a git-lfs user runs @code{git checkout -- @var{file}} afterwards, as
 the pane says (when git cannot say whether a filter is named, or whether the
 file is a link, @kbd{r} writes nothing and the pane says whether the sandbox
 that holds git could not be started or git did not answer: press it again;
-@pxref{Compatibility}); in a workspace so deep that bubblewrap before 0.12, which passes
+@kbd{c} says the same when it cannot ask where your branch stands, or cannot
+check the commit it made; @pxref{Compatibility}); in a workspace so deep that bubblewrap before 0.12, which passes
 the options in one page, would refuse the private copy, whose mount options
 must fit in 4096 bytes, the folder is shown read-only whole and a filter that
 writes into it fails; your own @kbd{c} has no read-only form, so past that edge
@@ -1790,7 +1791,9 @@ the run moved here}), for a file and for a folder.  On FreeBSD, where no system
 call moves a birth time forward, a removed file stays @samp{removed} even when
 a file made after it took its inode number.  Whatever the review could not see is said: a folder
 the checkpoint or the review could not read, the bound of the walk, a workspace
-folder the run replaced, a git that did not answer after the run.  Each is a
+folder the run replaced, a git that did not answer after the run, or a
+sandbox that holds git that could not be started then (the sentence says
+which).  Each is a
 pane sentence (the first few, then a count; every one is in the trace) and one
 @samp{Messages} line, @samp{[AI] 2 not seen (the pane says why)}, and the
 header counts them.  The review waits for its key with the pane on screen, and

@@ -81,7 +81,10 @@ Bugs fixed in 1.6.x:
   ask whether the file is a link wrote the link's target as the file's text.
   Now `r` writes nothing and says whether the sandbox that holds git could not
   be started or git did not answer.  `c` says the same when it cannot ask where
-  your branch stands, instead of saying the branch moved, and the apply of a
+  your branch stands, instead of saying the branch moved, and when it cannot
+  check the commit it made it says so, instead of blaming a filter of yours.
+  The review's note after the run names the sandbox when that is what could
+  not be started, not "git could not list".  The apply of a
   hook's change to a file the review did not list says "git did not answer"
   instead of "it has changes you have not committed".
 * `xwpe-contain` now has a command line for the evaluation lanes:
