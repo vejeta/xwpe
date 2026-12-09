@@ -4406,10 +4406,17 @@ static void buffer_record_from_shell(Undo *rec, int off)
 {
  e_buffer_record_at(rec, rec->b.y + off, rec->b.x);
  if (rec->type != E_UNDO_LINES)
+ {
+  /* Its blocks are the shell's rows and are not moved: its Undo carries
+     the marks instead of giving back a block it cannot place. */
+  rec->flags &= ~E_UNDO_BLOCK_KEPT;
   return;
+ }
  rec->span += off;
  buffer_record_mark_from_shell(&rec->a, off);
  buffer_record_mark_from_shell(&rec->e, off);
+ buffer_record_mark_from_shell(&rec->blk_left[0], off);
+ buffer_record_mark_from_shell(&rec->blk_left[1], off);
  if (rec->change == 0)
   return;
  buffer_record_mark_from_shell(&rec->start_back, off);
