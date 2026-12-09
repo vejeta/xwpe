@@ -26,6 +26,11 @@ Bugs fixed in 1.6.x:
   row, so the comment ends there and the next row is coloured as code.  Free
   form Fortran (`.f90`) and COBOL no longer carry an open string or comment
   from one row into the next by a column rule.
+* A comment opened after a character constant that holds a quote, as in
+  `char q = '"'; /* ...`, now colours the rows below it as a comment.  The
+  colours of the rows below an edit are worked out by the same code that paints
+  a row, so they no longer differ from the colours of the same file opened
+  fresh.
 * The language server is now read while an answer's tooltip, list or menu is
   open.  A second request that is out is answered and shown after the box
   closes instead of running into "Gave up waiting", and a server's own request

@@ -1075,7 +1075,7 @@ test_syntax_def_LDFLAGS =
 # syntax_def holds, read by the real parser (WeSyntax.c) with the stubs of
 # tests/stub_synrow_parser.c.  Every fuzz row sits in a block of exactly its
 # length, so a sanitizer build reports a read past a row where it happens.
-test_synrow_SOURCES = tests/test_synrow.c we_synrow.c WeSyntax.c WeString.c WeExpArr.c we_path.c we_fmt.c tests/stub_synrow_parser.c
+test_synrow_SOURCES = tests/test_synrow.c we_synrow.c WeSyntax.c WeString.c WeExpArr.c we_path.c we_fmt.c we_grid.c tests/stub_synrow_parser.c
 test_synrow_CFLAGS = $(TEST_CFLAGS)
 test_synrow_LDFLAGS =
 
@@ -1362,6 +1362,12 @@ TESTS += tests/check-toolcall-owner.sh
 # writer of the bytes of a line break.  Offenders still to go are in
 # tests/line-ends.allow.
 TESTS += tests/check-line-ends.sh
+
+# One owner of what a row of source text is inside of (we_synrow.c): the
+# painter and every reader of the next row's state go through its walk, and
+# no other code reads a language's delimiters or stores a row's state.  What
+# stays is in tests/syntax-row.allow.
+TESTS += tests/check-syntax-row.sh
 
 # One owner of writing the user's text (we_write.c): the only code that
 # opens the user's file for writing, judges the write and builds the
@@ -2109,6 +2115,8 @@ EXTRA_DIST = \
   tests/test_ai_tool_step.py \
   tests/check-line-ends.sh \
   tests/line-ends.allow \
+  tests/check-syntax-row.sh \
+  tests/syntax-row.allow \
   tests/test_lineend.c \
   tests/check-platform.sh \
   tests/check-macos-layer.sh \
@@ -2481,6 +2489,9 @@ EXTRA_DIST = \
   tests/test_lsp_rust.c \
   tests/test_rust_lsp.py \
   tests/test_syntax_algol68.py \
+  tests/test_syntax_data_comments.py \
+  tests/test_syntax_row_owner.py \
+  tests/x11/test_syntax_row_owner.py \
   tests/test_debugger_watchdog.py \
   tests/test_macos_smoke.py \
   tests/wayland/conftest.py \

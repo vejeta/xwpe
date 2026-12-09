@@ -11,6 +11,7 @@
 #include "makro.h"
 #include "we_fdloop.h"
 #include "we_buffer.h"
+#include "we_synrow.h"
 #include "we_lineend.h"
 #include "we_numtext.h"
 #include "we_testdump.h"
@@ -6224,17 +6225,6 @@ char *e_make_postf(char *out, size_t n, const char *name, const char *pf)
 /* ---- the editor's side of the buffer owner (we_buffer.h) ---- */
 
 /**
- * e_syntax_state_after - The syntax state line @i of a window leaves the
- * next line in.
- */
-static int e_syntax_state_after(BUFFER *b, int i)
-{
- if (!e_syntax_row_continues(b, i + 1))
-  return(0);
- return(e_syntax_row_leaves(b, i, b->f->c_sw[i]));
-}
-
-/**
  * wpe_buffer_syntax_changed - Recompute the colours of a window from line @y.
  * @b: the buffer whose lines changed.
  *
@@ -6244,21 +6234,21 @@ static int e_syntax_state_after(BUFFER *b, int i)
  */
 void wpe_buffer_syntax_changed(BUFFER *b, int y)
 {
- int i, out, until;
+ int i, before, until;
 
  if (b->f == NULL || b->f->c_sw == NULL || b->f->c_st == NULL || y >= b->mxlines)
   return;
  if (y < 0)
   y = 0;
  until = b->syn_hi;
- if (b->f->c_st->continue_column >= 0 && y > 0)
-  b->f->c_sw[y] = e_syntax_state_after(b, y - 1);
+ if (wpe_syn_rule_marks_continued_rows(b->f->c_st) && y > 0)
+  b->f->c_sw[y] = e_syntax_state_after(b, y - 1, b->f->c_sw[y - 1]);
  for (i = y; i < b->mxlines - 1; i++)
  {
-  out = e_syntax_state_after(b, i);
-  if (out == b->f->c_sw[i+1] && i + 1 > until)
+  before = b->f->c_sw[i+1];
+  b->f->c_sw[i+1] = e_syntax_state_after(b, i, b->f->c_sw[i]);
+  if (before == b->f->c_sw[i+1] && i + 1 > until)
    break;
-  b->f->c_sw[i+1] = out;
  }
 }
 

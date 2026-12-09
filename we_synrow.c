@@ -576,6 +576,11 @@ int wpe_syn_row_continues(const WpeSyntaxRule *rule, const unsigned char *bytes,
  return 1;
 }
 
+int wpe_syn_rule_marks_continued_rows(const WpeSyntaxRule *rule)
+{
+ return rule->continue_column >= 0;
+}
+
 int wpe_syn_state_is_directive(WpeSynState state)
 {
  return (state & SYN_KIND_MASK) == SYN_DIRECTIVE;

@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "linebuf.h"
 #include "../we_synrow.h"
 #include "../WeExpArr.h"
 
@@ -53,7 +54,7 @@ static unsigned char *copy_exact(const char *text, int len)
  unsigned char *row = malloc(len ? (size_t)len : 1);
 
  if (!row)
-  abort();
+  exit(EXIT_FAILURE);
  if (len)
   memcpy(row, text, (size_t)len);
  return row;
@@ -283,7 +284,7 @@ static void run_row(const Row *r)
  WpeSynState end;
 
  if (!out)
-  abort();
+  exit(EXIT_FAILURE);
  end = walk_classes(r->rule, r->text, len, r->start, out);
  checks++;
  if (r->classes && strcmp(out, r->classes) != 0) {

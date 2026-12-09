@@ -14,13 +14,9 @@
 #include "../edit.h"
 #include "../we_read.h"
 #include "../we_places.h"
-#include "../we_grid.h"
 
 /** How many error boxes the parser asked for while a test read the file. */
 int stub_syntax_errors = 0;
-
-static const WpeGrid stub_grid = { 80, 24, NULL, NULL, NULL, NULL };
-const WpeGrid *const wpe_grid_now = &stub_grid;
 
 int e_error(char *text, int sw, FARBE *f)
 {

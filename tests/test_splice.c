@@ -23,7 +23,7 @@
 #define STEP_PIECES    20000   /* the records one action pushes over a long file */
 #define MAX_ROWS       16
 #define STATE_PLAIN    0
-#define STATE_COMMENT  5
+#define STATE_MARKED   5   /* any non-start state: the test only copies it */
 
 static int fails;
 
@@ -907,15 +907,15 @@ static void case_the_swap_is_exact_for_any_texts(void)
 /* @scenario SC-buffer-05 */
 static void case_syntax_states_move(void)
 {
- static const int want[6] = {STATE_PLAIN, STATE_COMMENT, STATE_COMMENT, STATE_COMMENT,
-                             STATE_COMMENT, STATE_PLAIN};
+ static const int want[6] = {STATE_PLAIN, STATE_MARKED, STATE_MARKED, STATE_MARKED,
+                             STATE_MARKED, STATE_PLAIN};
  int i;
 
  fixture(4, E_BUFFER_HISTORY_FULL);
  win.c_sw = calloc((size_t) buf.mx.y, sizeof(int));
  win.c_sw[0] = STATE_PLAIN;
- win.c_sw[1] = STATE_COMMENT;
- win.c_sw[2] = STATE_COMMENT;
+ win.c_sw[1] = STATE_MARKED;
+ win.c_sw[2] = STATE_MARKED;
  win.c_sw[3] = STATE_PLAIN;
  e_buffer_insert_blank(&buf, 1, E_BUFFER_STEP_NEW);
  e_buffer_insert_blank(&buf, 1, E_BUFFER_STEP_NEW);

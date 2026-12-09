@@ -10,6 +10,7 @@
 #include "WeExpArr.h"
 #include "we_buffer.h"
 #include "we_rowread.h"
+#include "we_synrow.h"
 
 #undef TESTSDEF
 
@@ -34,278 +35,72 @@ extern char *e_p_msg[];
 		   c == '|' || c == '&' || c == '!' || c == ':' ||    \
 		   c == '?' || c == '.' )
 
-#define e_mk_col(str, l, n, frb, cs, n_nd, n_bg)			\
-{									\
- if (n < l)								\
- {	 								\
-  if (n == cs->special_column) 						\
-  {	 								\
-   int ii;								\
-   for (ii = 0; cs->special_comment[ii] &&				\
-     cs->special_comment[ii] != toupper(str[n]); ii++)			\
-    ;	  								\
-   if (cs->special_comment[ii])						\
-    mcsw = 7;								\
-  }									\
-  if (mcsw == 6 && (isalnum(str[n]) || str[n] == '_'))			\
-   frb = FRB1;								\
-  else if(mcsw == 7) frb = FRB4;					\
-  else if(mcsw == 3 && (isalnum(str[n]) || str[n] == '.')) frb = FRB2;	\
-  else if(mcsw == 5)							\
-  {	 								\
-   if (str[n] == cs->begin_comment[0])					\
-   {	 								\
-    int jj;								\
-    for (jj = 1; cs->begin_comment[jj] &&				\
-      str[n+jj] == cs->begin_comment[jj]; jj++)				\
-     ;									\
-    if (!cs->begin_comment[jj]) 					\
-    {  mcsw = 4;  n_bg = n+jj-1;  frb = FRB4;  }			\
-   }									\
-   if (mcsw == 5 && str[n] == cs->line_comment[0])			\
-   {	 								\
-    int jj;								\
-    for (jj = 1; cs->line_comment[jj] &&				\
-      str[n+jj] == cs->line_comment[jj]; jj++);				\
-    if (!cs->line_comment[jj]) {  mcsw = 7;  frb = FRB4;  }		\
-   }									\
-   if (mcsw == 5) frb = FRB3;						\
-  }									\
-  else if (mcsw == 1)							\
-  {	 								\
-   if (str[n] == cs->string_constant && !bssw) mcsw = 0;		\
-   frb = FRB2;								\
-  }									\
-  else if (mcsw == 2)							\
-  {	 								\
-   if (str[n] == cs->char_constant && !bssw) mcsw = 0;			\
-   frb = FRB2;								\
-  }									\
-  else if (mcsw == 4)							\
-  {	 								\
-   if (n_nd < n-n_bg && str[n] == cs->end_comment[n_nd])		\
-   {	 								\
-    int jj;								\
-    for (jj = 1; jj <= n_nd && n-jj >= 0 &&				\
-      str[n-jj] == cs->end_comment[n_nd-jj]; jj++);			\
-    if (jj > n_nd) mcsw = svmsw;					\
-   }									\
-   frb = FRB4;								\
-  }									\
-  else									\
-  {									\
-   if (n >= cs->comment_column) {  mcsw = 7;  frb = FRB4;  }		\
-   else if (isdigit(str[n]))						\
-   {	 								\
-    if (n == 0 || (!isalnum(str[n-1]) && str[n-1] != '_'))		\
-    {  mcsw = 3;  frb = FRB2;  }					\
-    else frb = FRB5;							\
-   }									\
-   else if (isalpha(str[n]))						\
-   {	 								\
-    if(cs->insensitive && (n == 0 || (!isalnum(str[n-1]) &&		\
-      str[n-1] != '_')))						\
-    {	   								\
-     int ii, jj;							\
-     int kk = strlen(cs->line_comment);					\
-     if ((WpeStrnccmp(cs->line_comment, str + n, kk) == 0) &&		\
-       (!isalnum(str[n +kk])) && (str[n + kk] != '_'))			\
-     {			    						\
-      mcsw = 7;								\
-      frb = FRB4;							\
-     }		 							\
-     else								\
-     {									\
-      for (ii = 0; cs->reserved_word[ii] &&				\
-        cs->reserved_word[ii][0] < toupper(str[n]);  			\
-        ii++); 								\
-      for ( ; cs->reserved_word[ii] &&					\
-        cs->reserved_word[ii][0] == toupper(str[n]); 			\
-        ii++)								\
-      {									\
-       for (jj = 0; cs->reserved_word[ii][jj] &&			\
-         cs->reserved_word[ii][jj] == toupper(str[n+jj]);		\
-         jj++);								\
-       if (!cs->reserved_word[ii][jj] && !isalnum(str[n+jj]) &&		\
-         str[n+jj] != '_')						\
-       {  mcsw = 6;  frb = FRB1;  break;  }				\
-      }			    						\
-     }									\
-    }									\
-    else if (!cs->insensitive && (n == 0 || (!isalnum(str[n-1]) &&	\
-      str[n-1] != '_')))						\
-    {	   								\
-     int ii, jj;							\
-     int kk = strlen(cs->line_comment);					\
-     if ((strncmp(cs->line_comment, str + n, kk) == 0) &&		\
-       (!isalnum(str[n +kk])) && (str[n + kk] != '_'))			\
-     {			    						\
-      mcsw = 7;								\
-      frb = FRB4;							\
-     }		 							\
-     else								\
-     {									\
-      for (ii = 0; cs->reserved_word[ii] &&				\
-        cs->reserved_word[ii][0] < str[n]; ii++);			\
-      for( ; cs->reserved_word[ii] &&					\
-        cs->reserved_word[ii][0] == str[n]; ii++)			\
-      {	   								\
-       for (jj = 0; cs->reserved_word[ii][jj] &&			\
-         cs->reserved_word[ii][jj] == str[n+jj]; jj++);			\
-       if (!cs->reserved_word[ii][jj] && !isalnum(str[n+jj]) &&		\
-         str[n+jj] != '_')						\
-       {  mcsw = 6;  frb = FRB1;  break;  }				\
-      }			    						\
-     }									\
-    }									\
-    if (!mcsw) frb = FRB5;						\
-   }									\
-   else if (isspace(str[n]))						\
-   {  mcsw = 0;  frb = FRB5;  }						\
-   else 								\
-   {	 								\
-    if (str[n] == cs->string_constant)					\
-    {  mcsw = 1;  frb = FRB2;  }					\
-    else if (str[n] == cs->char_constant)				\
-    {  mcsw = 2;  frb = FRB2;  }					\
-    else if (str[n] == cs->preproc_cmd)					\
-    {  svmsw = mcsw = 5;  frb = FRB3;  }				\
-    else								\
-    {	 								\
-     mcsw = 0;								\
-     if (str[n] == cs->begin_comment[0])				\
-     {	 								\
-      int jj;								\
-      for(jj = 1; cs->begin_comment[jj] &&				\
-        str[n+jj] == cs->begin_comment[jj]; jj++);			\
-      if (!cs->begin_comment[jj]) 					\
-      {  mcsw = 4;  n_bg = n+jj-1;  frb = FRB4;  }			\
-     }									\
-     if (!mcsw && str[n] == cs->line_comment[0])			\
-     {	 								\
-      int jj;								\
-      for (jj = 1; cs->line_comment[jj] &&				\
-        str[n+jj] == cs->line_comment[jj]; jj++);			\
-      if (!cs->line_comment[jj]) {  mcsw = 7;  frb = FRB4; }		\
-     }									\
-     if (cs->long_operator && !mcsw)					\
-     {									\
-      if(cs->insensitive)						\
-      {									\
-       int ii, jj;							\
-       for (ii = 0; cs->long_operator[ii] &&				\
-         cs->long_operator[ii][0] < str[n]; ii++);			\
-       for ( ; cs->long_operator[ii] &&					\
-         cs->long_operator[ii][0] == str[n]; ii++)			\
-       {								\
-        for (jj = 0; cs->long_operator[ii][jj] &&			\
-          cs->long_operator[ii][jj] == toupper(str[n+jj]); jj++);	\
-        if (!cs->long_operator[ii][jj])		 			\
-        {  mcsw = 6;  frb = FRB1;  break;  }				\
-       }								\
-      }									\
-      else								\
-      {	 								\
-       int ii, jj;							\
-       for (ii = 0; cs->long_operator[ii] &&				\
-         cs->long_operator[ii][0] < str[n]; ii++);			\
-       for ( ; cs->long_operator[ii] &&					\
-         cs->long_operator[ii][0] == str[n]; ii++)			\
-       {								\
-        for (jj = 0; cs->long_operator[ii][jj] &&			\
-          cs->long_operator[ii][jj] == str[n+jj]; jj++);		\
-        if (!cs->long_operator[ii][jj])		 			\
-        {  mcsw = 6;  frb = FRB1;  break;  }				\
-       }								\
-      }									\
-     }									\
-     if (!mcsw)								\
-     {	 								\
-      int jj;								\
-      for (jj = 0; cs->single_operator[jj] &&				\
-        str[n] != cs->single_operator[jj]; jj++);			\
-      if (!cs->single_operator[jj]) frb = FRB5;				\
-      else frb = FRB1;							\
-     }									\
-    }									\
-   }									\
-  }									\
-  if (str[n] == cs->quoting_char) bssw = !bssw;				\
-  else bssw = 0;							\
- }									\
- else									\
- {	 								\
-  if ((mcsw == 7) || (mcsw == 4)) frb = FRB4;				\
-  else if ((mcsw == 1) || (mcsw == 2)) frb = FRB2;			\
-  else if (mcsw == 5) frb = FRB3;					\
-  else									\
-   frb = FRB5;								\
- }	   								\
-}
-
-int e_scfbol(int n, int mcsw, const unsigned char *str, WpeSyntaxRule *cs)
+/**
+ * e_syntax_class_colour - The colour a class of text has in a window.
+ * @s: the window's screen, whose colour set is read; @class: what the walk
+ * says a byte is.
+ *
+ * The one place a class turns into a colour, so the painter never decides
+ * what a byte is and the walk never knows a colour.
+ */
+static int e_syntax_class_colour(const SCHIRM *s, WpeSynClass class)
 {
- int bssw = 0, svmsw = 0, nla = 0, i, j;
-
- for (i = 0; i < n && isspace(str[i]); i++)
-  ;
- if (mcsw == 5)
-  svmsw = 5;
- else if (mcsw == 0 && str[i] == cs->preproc_cmd)
- {
-  svmsw = mcsw = 5;
-  i++;
- }
- for (; i < n; i++)
- {
-  if (i == cs->special_column)
-   return(0);
-  else if (mcsw == 4)
-  {
-   if (str[i] == cs->end_comment[0])
-   {
-    for (j = 1; cs->end_comment[j] && str[i+j] == cs->end_comment[j]; j++)
-     ;
-    if (!cs->end_comment[j])
-    {
-     i += (j-1);
-     mcsw = svmsw;
-    }
-   }
-  }
-  else if (mcsw == 1)
-  {
-   if (str[i] == cs->string_constant && !bssw)
-    mcsw = svmsw;
-  }
-  else if (str[i] == cs->string_constant && !bssw)
-   mcsw = 1;
-  else
-  {
-   if (str[i] == cs->line_comment[0])
-   {
-    for (j = 1; cs->line_comment[j] && str[i+j] == cs->line_comment[j]; j++)
-     ;
-    if (!cs->line_comment[j])
-     return(0);
-   }
-   if (str[i] == cs->begin_comment[0])
-   {
-    for (j = 1; cs->begin_comment[j] && str[i+j] == cs->begin_comment[j]; j++)
-     ;
-    if (!cs->begin_comment[j])
-     mcsw = 4;
-    i += (j-1);
-   }
-  }
-  if (str[i] == cs->quoting_char)
-   bssw = !bssw;
-  else
-   bssw = 0;
- }
- return ((mcsw == 4 || (bssw && n > 0 && str[n-1] == cs->continue_char) ||
-   nla ||  cs->continue_column >= 0 ) ? mcsw : 0);
+ if (class == WPE_SYN_KEYWORD)
+  return FRB1;
+ if (class == WPE_SYN_CONSTANT)
+  return FRB2;
+ if (class == WPE_SYN_DIRECTIVE)
+  return FRB3;
+ if (class == WPE_SYN_COMMENT)
+  return FRB4;
+ return FRB5;
 }
+
+/**
+ * e_syntax_colour_at - The colour of byte @i of a row, stepping the walk over
+ * every byte up to it.
+ * @s: the window's screen; @walk: the walk of the row; @i: the byte index,
+ * never lower than the one asked before; @len: the row's length.
+ *
+ * The painter does not draw every byte (the bytes left of the view and the
+ * later bytes of a multi-byte character are skipped), but the walk must see
+ * them all, so the colour of a byte never depends on what is on the screen.
+ * An @i at the row's end gives the colour of the blank cells after the text.
+ */
+static int e_syntax_colour_at(const SCHIRM *s, WpeSynWalk *walk, int i, int len)
+{
+ WpeSynClass class;
+
+ while (walk->at < i && walk->at < len)
+  wpe_syn_walk_step(walk);
+ class = wpe_syn_walk_step(walk);
+ return e_syntax_class_colour(s, class);
+}
+
+/**
+ * e_syntax_state_after - The state the row after row @y starts in, when row
+ * @y starts in @state.
+ * @b: the text of a window whose file has syntax colours (b->f->c_st);
+ * @y: a row; @state: the state row @y starts in.
+ *
+ * The one step that turns the state a row starts in into the state the next
+ * row starts in, whatever asks: the colours of a whole text, the rows an edit
+ * touched, a file the tools rewrote.  The next row starts afresh when its
+ * language marks a continued row by a column and the next row has a blank
+ * there; otherwise it takes what row @y leaves open.
+ * Return: the state for row @y + 1.
+ */
+int e_syntax_state_after(const BUFFER *b, int y, int state)
+{
+ const WpeSyntaxRule *rule = b->f->c_st;
+
+ if (!wpe_syn_row_continues(rule, wpe_row_bytes(b, y + 1, NULL),
+       wpe_row_len(b, y + 1), wpe_row_ends_line(b, y + 1)))
+  return WPE_SYN_START;
+ return wpe_syn_row_end(rule, wpe_row_bytes(b, y, NULL), wpe_row_len(b, y),
+   state);
+}
+
 
 int e_sc_all(FENSTER *f, int sw)
 {
@@ -392,114 +187,40 @@ int e_program_opt(FENSTER *f)
 }
 
 /**
- * e_syntax_row_continues - Whether row @y of a window starts in the state the
- * row above leaves it in.
- * @b: the text of a window whose file has syntax colours (b->f->c_st).
+ * e_sc_nw_txt - Recompute the colours of the rows below an edit.
+ * @y: the first row the edit touched; @b: the text of a window whose file has
+ * syntax colours; @sw: unused, the rows' states move with the rows now.
  *
- * Some languages mark a continued statement by a character in one column of
- * the next row (Fortran, column 6): a row with a blank there starts afresh,
- * and the colours of a long string or comment do not run into it.  A row
- * shorter than that column has no blank there and carries the state, as it
- * always did.  A language with no such column always carries it.
- * Return: 1 when the row carries the state of the row above, 0 when it
- * starts afresh.
+ * After an edit that opens or closes a comment or a string, the rows below
+ * are painted from the new state, not the old one.  It is the buffer owner's
+ * incremental step, so a tool that rewrote the file and a key typed in the
+ * window recompute alike.
  */
-int e_syntax_row_continues(const BUFFER *b, int y)
-{
- int column = b->f->c_st->continue_column;
-
- if (column < 0)
-  return 1;
- return !isspace(wpe_row_byte(b, y, column));
-}
-
-/**
- * e_syntax_row_leaves - The syntax state row @y hands to the next row, given
- * the state @state it starts in.
- * @b: the text of a window whose file has syntax colours (b->f->c_st).
- *
- * The colours of a window are one state per row: whether it starts inside a
- * comment, a string or a directive.  This is the one step that turns the
- * state a row starts in into the state it leaves, so the colours of a whole
- * text and the colours of the rows an edit touched are the same.
- */
-int e_syntax_row_leaves(const BUFFER *b, int y, int state)
-{
- return e_scfbol(wpe_row_len(b, y), state, wpe_row_bytes(b, y, NULL), b->f->c_st);
-}
-
 int e_sc_nw_txt(int y, BUFFER *b, int sw)
 {
- int i, out;
-
- if (sw < 0)
- {
-  out = b->f->c_sw[y+1];
-  for (i = y+1; i < b->mxlines; i++)
-   b->f->c_sw[i] = b->f->c_sw[i+1];
-  if (out == b->f->c_sw[y])
-   return(0);
- }
- else if (sw > 0)
-  for (i = b->mxlines-1; i > y; i--)
-   b->f->c_sw[i] = b->f->c_sw[i-1];
-
- if (b->f->c_st->continue_column < 0)
- {
-  for (i = y; i < b->mxlines-1; i++)
-  {
-   if ((out = e_syntax_row_leaves(b, i, b->f->c_sw[i])) == b->f->c_sw[i+1])
-    break;
-   else
-    b->f->c_sw[i+1] = out;
-  }
- }
- else
- {
-  if (y != 0) /* Quick fix to continue line check - Dennis */
-  {
-   if (e_syntax_row_continues(b, y))
-    b->f->c_sw[y] = e_syntax_row_leaves(b, y-1, b->f->c_sw[y-1]);
-   else
-    b->f->c_sw[y] = 0;
-   for (i = y; i < b->mxlines-1; i++)
-   {
-    if (e_syntax_row_continues(b, i+1))
-     out = e_syntax_row_leaves(b, i, b->f->c_sw[i]);
-    else
-     out = 0;
-    if (out == b->f->c_sw[i+1])
-     break;
-    else
-     b->f->c_sw[i+1] = out;
-   }
-  }
- }
+ (void) sw;
+ wpe_buffer_syntax_changed(b, y);
  return(0);
 }
 
+/**
+ * e_sc_txt - The state every row of a text starts in.
+ * @c_sw: the array to fill, or NULL to make one; @b: the text of a window
+ * whose file has syntax colours.
+ *
+ * Used when a file is opened or the colours are switched on, so every row is
+ * painted as the same text would be painted after any edit.
+ * Return: the array, one state per row.
+ */
 int *e_sc_txt(int *c_sw, BUFFER *b)
 {
  int i;
 
  if (!c_sw)
   c_sw = MALLOC(b->mx.y * sizeof(int));
- c_sw[0] = 0;
- if (b->f->c_st->continue_column < 0)
- {
-  for (i = 0; i < b->mxlines-1; i++)
-   c_sw[i+1] = e_syntax_row_leaves(b, i, c_sw[i]);
- }
- else
- {
-  for (i = 0; i < b->mxlines-1; i++)
-  {
-   if (e_syntax_row_continues(b, i+1))
-    c_sw[i+1] = e_syntax_row_leaves(b, i, c_sw[i]);
-   else
-    c_sw[i+1] = 0;
-  }
- }
+ c_sw[0] = WPE_SYN_START;
+ for (i = 0; i < b->mxlines-1; i++)
+  c_sw[i+1] = e_syntax_state_after(b, i, c_sw[i]);
  return(c_sw);
 }
 
@@ -561,8 +282,7 @@ void e_pr_c_line(int y, FENSTER *f)
  BUFFER *b = e_window_text(f);
  SCHIRM *s = e_window_screen(f);
  int i, j, k, frb = 0;
- int mcsw = f->c_sw[y], svmsw = f->c_sw[y] == 5 ? 5 : 0, bssw = 0;
- int n_bg = -1, n_nd = strlen(f->c_st->end_comment)-1;
+ WpeSynWalk walk;
 #ifdef DEBUGGER
  int fsw = 0;
  int hollow = 0;   /* the breakpoint on this line is not confirmed yet */
@@ -593,8 +313,10 @@ void e_pr_c_line(int y, FENSTER *f)
  }
  if (j > s->c.x)
   i--;
+ wpe_syn_walk_begin(&walk, f->c_st, wpe_row_bytes(b, y, NULL),
+   wpe_row_len(b, y), f->c_sw[y]);
  for (k = 0; k < i; k++)
-  e_mk_col(wpe_row_bytes(b, y, NULL), wpe_row_len(b, y), k, frb, f->c_st, n_nd, n_bg);
+  wpe_syn_walk_step(&walk);
 #ifdef DEBUGGER
  for (j = 1; j <= s->brp[0]; j++)
   if (s->brp[j] == y)
@@ -606,7 +328,7 @@ void e_pr_c_line(int y, FENSTER *f)
   hollow = e_d_brk_drawn_hollow(f->datnam, y + 1);
  for (j = s->c.x; i < wpe_row_len(b, y) && j < NUM_COLS_ON_SCREEN_SAFE + s->c.x - 1; i++, j++)
  {
-  e_mk_col(wpe_row_bytes(b, y, NULL), wpe_row_len(b, y), i, frb, f->c_st, n_nd, n_bg);
+  frb = e_syntax_colour_at(s, &walk, i, wpe_row_len(b, y));
   if ( y == s->da.y && i >= s->da.x && i < s->de.x )
    frb = s->fb->dy.fb;
   else if (fsw && hollow)
@@ -618,7 +340,7 @@ void e_pr_c_line(int y, FENSTER *f)
 #else
  for (j = s->c.x; i < wpe_row_len(b, y) && j < NUM_COLS_ON_SCREEN_SAFE + s->c.x - 1; i++, j++)
  {
-  e_mk_col(wpe_row_bytes(b, y, NULL), wpe_row_len(b, y), i, frb, f->c_st, n_nd, n_bg);
+  frb = e_syntax_colour_at(s, &walk, i, wpe_row_len(b, y));
   if ( y == s->fa.y && i >= s->fa.x && i < s->fe.x )
    frb = s->fb->ek.fb;
 #endif
@@ -676,7 +398,7 @@ void e_pr_c_line(int y, FENSTER *f)
   }
  }
 
- e_mk_col(wpe_row_bytes(b, y, NULL), wpe_row_len(b, y), i, frb, f->c_st, n_nd, n_bg);
+ frb = e_syntax_colour_at(s, &walk, i, wpe_row_len(b, y));
 
  if ((i == wpe_row_len(b, y)) && (f->ed->edopt & ED_SHOW_ENDMARKS) &&
    (DTMD_ISMARKABLE(f->dtmd)) && (j < NUM_COLS_ON_SCREEN_SAFE + s->c.x - 1))

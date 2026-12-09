@@ -143,6 +143,19 @@ int wpe_syn_row_continues(const WpeSyntaxRule *rule, const unsigned char *bytes,
                           int len, int ends_line);
 
 /**
+ * wpe_syn_rule_marks_continued_rows - Whether the language marks a continued
+ * row by a column of the next row (Fortran, column 6).
+ * @rule: the language.
+ *
+ * What the editor asks when the edit of one row can change the state of that
+ * same row: for such a language the row's own text says whether it carries the
+ * state of the row above, so the row itself is recomputed, not only those
+ * below it.
+ * Return: 1 or 0.
+ */
+int wpe_syn_rule_marks_continued_rows(const WpeSyntaxRule *rule);
+
+/**
  * wpe_syn_state_is_directive - Whether a row starts inside a preprocessor
  * directive.
  * @state: a state handed on by this owner.

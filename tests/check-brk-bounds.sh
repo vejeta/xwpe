@@ -32,7 +32,8 @@
 #  wpe_row_bytes, wpe_row_from, wpe_row_cstr) is called only as a direct
 #  argument of a named consumer that stops at the NUL (ispif, ispelse,
 #  ispendif, iscase, isstatus, strncmp, strstr, atoi) or of a named walker
-#  that takes a row and its length (e_scfbol, e_mk_col).  Neither its result
+#  that takes a row and its length (wpe_syn_walk_begin, wpe_syn_row_end).
+#  Neither its result
 #  nor what such a consumer gives back may be followed by "[", "+" or "-", so
 #  a row's address never outlives the statement that asked for it.  A copy
 #  (memcpy, memmove) takes every byte it is told to, so a row shorter
@@ -103,7 +104,7 @@ ALLOW=
 READERS="wpe_row_has wpe_row_len wpe_row_nrc wpe_row_byte wpe_row_text wpe_row_bytes wpe_row_from wpe_row_cstr wpe_row_find wpe_row_view wpe_rows_exist wpe_row_stored wpe_row_ends_line wpe_row_glyph_at wpe_row_is wpe_row_copy"
 INCLUDES="ctype.h string.h messages.h edit.h we_rowread.h"
 CONSUMERS="ispif ispelse ispendif iscase isstatus strncmp strncpy strstr strcspn atoi WpeStrnccmp strlen strcpy strcat memcpy e_make_line_num2 e_str_nrc e_p_is_context_row e_p_is_note_row e_p_unmatched_row_verdict"
-WALKERS="e_scfbol e_mk_col dump_bytes e_field_paste_fit memcpy e_buffer_rows_push eol_sink_put wpe_help_token wpe_help_token_dup e_utf8_visual_len e_su_lblk e_su_rblk e_utf8_char_before e_utf8_seq_len e_utf8_visual_step e_lsp_units_of e_buffer_wrap_cut e_ins_nchar e_buffer_record_text e_str_len wpe_rowfind_row"
+WALKERS="wpe_syn_walk_begin wpe_syn_row_end wpe_syn_row_continues dump_bytes e_field_paste_fit memcpy e_buffer_rows_push eol_sink_put wpe_help_token wpe_help_token_dup e_utf8_visual_len e_su_lblk e_su_rblk e_utf8_char_before e_utf8_seq_len e_utf8_visual_step e_lsp_units_of e_buffer_wrap_cut e_ins_nchar e_buffer_record_text e_str_len wpe_rowfind_row"
 # The consumers that hand a pointer into the row on, so indexing or offsetting
 # what they give back keeps the row's address past the statement.
 POINTERS="strstr strchr strrchr"
