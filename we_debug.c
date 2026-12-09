@@ -32288,7 +32288,8 @@ typedef struct
  int   y, x;                     /* the cursor when asked                  */
  char  what[E_LSP_WHAT_MAX];     /* a jump: "definition", ...              */
  int   has_sel;                  /* a format: of the marked block          */
- int   flag;                     /* calls: outgoing; types: subtypes       */
+ int   flag;                     /* a jump: E_LSP_LOCATE_*; calls: outgoing;
+                                    types: subtypes; an action: has edit   */
  int   wlen;                     /* highlight: the identifier's length     */
  int   ready;                    /* the continuation has been told         */
  E_D_REQ_END how;                /* how the request ended                  */

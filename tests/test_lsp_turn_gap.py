@@ -256,10 +256,57 @@ def test_a_wheel_step_typed_in_the_gap_is_kept(tmp_path):
         L._end_the_stub(tmp_path)
 
 
+REFUSED_ANSWER = "paint refused a language server's answer"
+SHOWN_ANSWER = "lsp show kind=1"          # shown, or dropped as stale
+REFUSE_FAULT = "paint-refuse"
+STRAY_KEY = "z"
+# The answer's arrival asks for the turn twice (the request's own told call,
+# then the fd loop's read): both are refused, the key's ask is not.
+ASKS_REFUSED = 2
+
+
+# @scenario SC-lsp-turn-09
+def test_an_answer_the_queue_refused_is_asked_again_after_a_key(tmp_path):
+    """The queue refuses the first turn entry (the test knob).  The hover's
+    answer is read by the fd loop and its turn is refused, so nothing shows
+    it while the editor is idle.  One typed key makes the editor ask for the
+    turn again, and the answer is then shown or dropped as stale, not left
+    ready for ever."""
+    env = _env(tmp_path, [HOVER])
+    env["XWPE_TEST_FAULT"] = "%s:%d" % (REFUSE_FAULT, ASKS_REFUSED)
+    try:
+        with WpeSession(str(tmp_path), L.SEED, filename="a.c", wait=1.5,
+                        env_extra=env) as w:
+            assert L._started(w, tmp_path), \
+                "Alt-Q E should start the server:\n%s" % L._screen(w)
+            assert L._ask(w, tmp_path, "h", HOVER), \
+                "Alt-Q H should ask for the hover:\n%s" % L._screen(w)
+            L._release_the_stub(tmp_path)
+            assert L._answered(w, tmp_path, HOVER), \
+                "the stand-in should answer once released"
+            w._drain(L.SETTLE_S)
+            assert REFUSED_ANSWER in _ui_trace(tmp_path), \
+                "the queue should have refused the first turn entry:\n%s" \
+                % _ui_trace(tmp_path)
+            assert SHOWN_ANSWER not in _ui_trace(tmp_path), \
+                "nothing should show the answer before a key:\n%s" \
+                % _ui_trace(tmp_path)
+            w.key(STRAY_KEY, delay=0.6)
+            assert L._wait_for(w, lambda: SHOWN_ANSWER in _ui_trace(tmp_path),
+                               L.SAID_S), \
+                "the answer should be shown or dropped after the key:\n%s" \
+                % _ui_trace(tmp_path)
+            assert w.alive(), "the editor ended"
+    finally:
+        L._release_the_stub(tmp_path)
+        L._end_the_stub(tmp_path)
+
+
 KEPT_FOR_TURN = "paint at turn kept the assistant keeps waiting"
 POLICY_AT_TURN = "agent policy at turn keep"
 KEPT_BY_KEY = "agent wait keep=1 by=key"
 NOTICE_WAIT_S = 20
+NOTICE_S = 3                      # the notice time at scale 1; handed scaled
 NEXT_NOTICE = "agent wait notice="
 
 
@@ -286,8 +333,8 @@ def test_a_notice_answered_in_the_gap_is_not_acted_on_at_the_turn(tmp_path):
     srv = A._Script([("DONE ok", gui_owner.scaled(60))])
     srv.start()
     try:
-        env = A._env(tmp_path, srv, XWPE_AI_STALL_NOTICE="3",
-                     XWPE_AI_STALL_POLICY="wait")
+        env = A._env(tmp_path, srv, XWPE_AI_STALL_POLICY="wait")
+        env.update(gui_owner.product_env("XWPE_AI_STALL_NOTICE", NOTICE_S))
         env.update(L._server_env(tmp_path, []))
         env["XWPE_UI_TRACE"] = str(tmp_path / UI_TRACE)
         with WpeSession(str(tmp_path), L.SEED, filename="a.c", wait=1.5,

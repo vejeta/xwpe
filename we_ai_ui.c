@@ -22,6 +22,7 @@
 #include "we_read.h"
 #include "we_ai_host.h"
 #include "we_ai_wait.h"
+#include "we_ai_opgen.h"
 #include "we_startcmd.h"
 #include "we_ai_step.h"
 #include "we_ai_budget.h"
@@ -9340,7 +9341,7 @@ static void ai_op_make_current(ai_async_op *op)
 /** ai_op_of_gen - The running task of generation @gen, or NULL when it has ended. */
 static ai_async_op *ai_op_of_gen(unsigned long gen)
 {
- if (g_ai_op && g_ai_op->gen == gen)
+ if (g_ai_op && ai_gen_still_current(1, g_ai_op->gen, gen))
   return g_ai_op;
  return NULL;
 }

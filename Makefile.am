@@ -159,7 +159,7 @@ VTERM_SOURCES   = we_vterm.c
 WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlkeys.c
 AI_SOURCES      = we_ai.c we_ai_http.c we_ai_ui.c we_ai_budget.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_gitscan.c we_gitwatch.c we_journal.c we_gitfacts.c we_runmark.c we_runhash.c
 AI_HOST_SOURCES = we_ai_host.c
-AI_TESTS        = test_ai_http test_ai_diff test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_loop test_ai_live test_ai_shell_quote test_journal
+AI_TESTS        = test_ai_http test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_loop test_ai_live test_ai_shell_quote test_journal
 AI_TLS_CHECK    = test_ai_tls_live
 
 if HAVE_X11
@@ -362,6 +362,7 @@ noinst_HEADERS = \
   we_lsp_pos.h \
   we_ai.h \
   we_ai_ckrec.h \
+  we_ai_opgen.h \
   we_ai_ownnames.h \
   we_ai_step.h \
   we_ai_budget.h \
@@ -755,13 +756,13 @@ edit_driver_CFLAGS = $(TEST_CFLAGS)
 # same paint is kept once, the queue is bounded and says what it refused,
 # paints run in the order asked, one that opens a box leaves the rest for
 # later, a box inside a box keeps the screen, and nothing runs on leave.
-test_paint_SOURCES = tests/test_paint.c we_paint.c we_fdloop.c we_grid.c
+test_paint_SOURCES = tests/test_paint.c we_paint.c we_fdloop.c we_grid.c we_testseam.c we_fmt.c
 test_paint_CFLAGS = $(TEST_CFLAGS)
 
 # The loops that own the screen without a box: a noted size is taken and told
 # to the loop, a wait after a command reads again after a resize, a loop that
 # reads around the owner is traced, and a box inside a loop is not flagged.
-test_paint_loop_SOURCES = tests/test_paint_loop.c we_paint.c we_fdloop.c we_grid.c
+test_paint_loop_SOURCES = tests/test_paint_loop.c we_paint.c we_fdloop.c we_grid.c we_testseam.c we_fmt.c
 test_paint_loop_CFLAGS = $(TEST_CFLAGS)
 
 # The box layout owner: we_layout.c with the screen's owner and the fd loop
@@ -769,7 +770,7 @@ test_paint_loop_CFLAGS = $(TEST_CFLAGS)
 # a box at the displays' sizes, the stack the walk lays out outermost first,
 # and the stamp that keeps a background saved at another size from being put
 # back.
-test_layout_SOURCES = tests/test_layout.c we_layout.c we_paint.c we_fdloop.c we_grid.c
+test_layout_SOURCES = tests/test_layout.c we_layout.c we_paint.c we_fdloop.c we_grid.c we_testseam.c we_fmt.c
 test_layout_CFLAGS = $(TEST_CFLAGS)
 
 # The expanding array: a size that does not fit is refused, not wrapped, and
@@ -1918,6 +1919,8 @@ test_ai_http_CFLAGS = $(TEST_CFLAGS) $(AITLS_CFLAGS)
 test_ai_http_LDADD = $(AITLS_LIBS)
 test_ai_diff_SOURCES = tests/test_ai_diff.c we_ai_diff.c
 test_ai_diff_CFLAGS = $(TEST_CFLAGS)
+test_ai_opgen_SOURCES = tests/test_ai_opgen.c we_ai_opgen.h
+test_ai_opgen_CFLAGS = $(TEST_CFLAGS)
 test_ai_box_SOURCES = tests/test_ai_box.c we_ai_box.c we_ai_box.h we_utf8.h
 test_ai_box_CFLAGS = $(TEST_CFLAGS)
 # How a tool step ended (we_ai_step.h): asks for -O2, because the shape it
@@ -2098,6 +2101,7 @@ EXTRA_DIST = \
   tests/check-checkpoint-record.sh \
   tests/checkpoint-record.allow \
   tests/test_ai_ckrec.c \
+  tests/test_ai_opgen.c \
   tests/test_ai_ownnames.c \
   tests/dot_name_cases.h \
   tests/test_ai_box.c \
