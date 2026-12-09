@@ -672,3 +672,25 @@ def test_ctrl_page_up_undoes_ctrl_page_down_in_a_ring_of_three(tmp_path):
     keys = [CTRL_N, CTRL_N, CTRL_PGDN, CTRL_PGUP, CTRL_PGUP, CTRL_PGDN, CTRL_PGDN, "Y"]
     got = _text(tmp_path, "abc\n", keys)
     assert got == "Yabc\n", got
+
+
+def _front_window_number(rows):
+    """The number on the frame row that carries the close box: only the
+    window in front has one."""
+    boxed = [r for r in rows if "✕" in r]
+    assert len(boxed) == 1, rows[:6]
+    digits = boxed[0].split("✕")[0].rstrip(" □q")
+    return digits[-1]
+
+
+# @scenario SC-modern-keymap-17
+def test_ctrl_page_keys_redraw_the_frames_of_the_new_front_window(tmp_path):
+    """Three windows: after each Ctrl-PgUp and Ctrl-PgDn the close box is on the
+    frame of the window now in front, so the screen follows the stack."""
+    with WpeSession(str(tmp_path), "abc\n", filename="t.c", env_extra=MODERN) as w:
+        w.key(CTRL_N, CTRL_N, delay=0.6)
+        assert _front_window_number(w.display()) == "3"
+        w.key(CTRL_PGUP, delay=0.6)
+        assert _front_window_number(w.display()) == "2"
+        w.key(CTRL_PGDN, delay=0.6)
+        assert _front_window_number(w.display()) == "3"

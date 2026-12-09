@@ -1269,8 +1269,10 @@ static void read_server_labels(void)
 		printf("FAIL: no server label found in the table of %s\n", path);
 		fails++;
 	}
-	snprintf(server_names[server_count], SERVER_NAME_LEN, "%s", SERVER_LONG_NAME);
-	server_count++;
+	if (server_count < SERVER_NAMES_MAX) {
+		snprintf(server_names[server_count], SERVER_NAME_LEN, "%s", SERVER_LONG_NAME);
+		server_count++;
+	}
 }
 
 /** Does every entry of the bar end before the next begins, and the last one
@@ -1315,6 +1317,29 @@ static void test_bars_fit(void)
 			check_bar_fits("eblst_lspai", eblst_lspai_bar, style, server_names[s]);
 #endif
 		}
+	}
+}
+
+/** A name of exactly the fewest letters kept is shown whole, never marked as
+    cut: nothing of it was cut, even where the row has no room left for it. */
+static void test_short_name_has_no_cut_mark(void)
+{
+	static const char name[] = "abcd";
+	static const char crowd[] = "a first entry far too long for any row to leave room below it";
+	int style;
+
+	for (style = 0; style < WPE_STYLE_COUNT; style++) {
+		const char *shown;
+
+		e_bars_use_style(style);
+		eblst_lsp_bar[0].t = (char *)crowd;	/* leaves no room for the name */
+		e_bars_name_server(name);
+		shown = eblst_lsp_bar[5].t;
+		if (!strstr(shown, name) || strchr(shown, '~')) {
+			printf("FAIL: style %d shows the 4-letter name as \"%s\"\n", style, shown);
+			fails++;
+		}
+		e_bars_use_style(style);	/* put the bar's own entries back */
 	}
 }
 
@@ -1457,6 +1482,7 @@ int main(void)
 	test_delivery();
 	test_bars();
 	test_bars_fit();
+	test_short_name_has_no_cut_mark();
 	test_table_rules();
 	if (fails) {
 		printf("test_bindings: %d failures\n", fails);

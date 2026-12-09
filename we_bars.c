@@ -456,7 +456,10 @@ static void e_bar_name_entry(WOPT *bar, int idx, char *label, size_t size,
   keep = room - (int)strlen(BAR_NAME_CUT_MARK);
   if (keep < BAR_NAME_MIN_KEEP)
    keep = BAR_NAME_MIN_KEEP;
-  mark = BAR_NAME_CUT_MARK;
+  /* a floor that reaches the whole name cuts nothing, so it gets no mark */
+  /* a floor that reaches the whole name cuts nothing, so it gets no mark */
+  if (keep < len)
+   mark = BAR_NAME_CUT_MARK;
  }
  snprintf(label, size, BAR_LSP_PREFIX "%.*s%s", keep, server, mark);
  bar[idx].t = label;
