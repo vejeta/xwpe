@@ -504,7 +504,11 @@ If a project is defined, all project files are scanned.  All
 @code{#include}d files are scanned recursively, following the
 System-Include-Path defined in @samp{Options @result{} Programming}; a
 header with no extension is read with the language of the file that
-includes it.  A file larger than 64 MB is read only up to that size.
+includes it.  A file with no syntax rule of its own and no includer is read
+as C.  Files are read as the editor shows them, in a window of their own,
+which is closed again when it holds no definition of the name; a file with
+more than 200000 definitions is listed up to that number, and a name that is
+not in the list says so instead of @samp{not found}.
 
 If the name has multiple definitions (e.g.@: both a @code{struct} and
 a function), use @kbd{Ctrl-O N} (Show Next Definition) to cycle through

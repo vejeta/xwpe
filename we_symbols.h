@@ -105,6 +105,8 @@ unsigned wpe_symbols_switches(const WpeSyntaxRule *rule);
  */
 int wpe_symbols_kindless(const WpeSyntaxRule *rule);
 
+/* Declared here and not in progr.h: progr.h is read from inside edit.h,
+   before WeProg.h has defined WpeSyntaxRule. */
 /**
  * e_syntax_rule_for_file - The rule the editor reads a file with, by its
  * extension (we_progn.c); NULL when it has none.  The highlighter, Show

@@ -555,7 +555,6 @@ FMT|we_prog.c|e_run_plan_vm|1|move
 FMT|we_prog.c|e_run_say_nothing|1|move
 FMT|we_prog.c|e_write_default_prj|1|move
 FMT|we_progn.c|e_sh_def|1|move
-FMT|we_progn.c|e_show_nm_f|1|move
 FMT|we_render_cairo.c|cr_init_pango_font|1|move
 FMT|we_render_wayland.c|wl_render_init_font|1|move
 FMT|we_render_wayland.c|wpe_render_wayland_probe_cell|1|move
