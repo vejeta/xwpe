@@ -1802,4 +1802,18 @@ alone).  A Yes to the read is never a Yes to the write: the two are asked
 separately, even in one action such as closing the window.  The reason: a project file is often replaced by a rename, so a flat
 refusal would make the editor unusable after every checkout, and a silent
 write loses another project's list.
+
+@item Show Definition reads the file's language
+The original read every file as C with a scanner of its own.  xwpe reads the
+definitions from the same scan as the palette's symbol list, with the syntax
+rule of the file, so Ctrl-O S and Ctrl-O N also find a Python def, a C++
+method, an enum and its members, a K&R function and a static or const
+function or global.  Four old results change.  A function-pointer typedef no
+longer hides the struct and the function after it.  Asking for @code{foo}
+no longer finds @code{foo_t} in @code{typedef struct foo foo_t;} (the old
+scanner compared a prefix), so it says not found.  The parameter of a K&R
+function is no longer found as a global.  A @code{class} with a body in a file
+read as C is not found, because @code{class} is not a word of that language;
+it is found in a C++ file.  The reason: one definition of ``definition'' for
+the palette and for Show Definition, so the two cannot disagree on one file.
 @end table

@@ -20,6 +20,17 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Show Definition (Ctrl-O S) and Show Next Definition (Ctrl-O N) now read
+  definitions from the same scan as the palette's symbol list, so they work in
+  every language the editor highlights (a Python def or class, a C++ method
+  as K::get or get, an enum and its members, a K&R function, a static or
+  const function or global, a function-pointer typedef) and no longer in C
+  alone.  Fixed on the way: a function-pointer typedef hid the struct and the
+  function after it, a name that was only the start of another one
+  (foo for `typedef struct foo foo_t;`) was found at that other one, and the
+  parameter of a K&R function was found as a global.  A `class` in a file
+  read as C is no longer a definition, as in that language.  A header with
+  no extension is read with the rule of the file that includes it.
 * `xwpe-contain` now has a command line for the evaluation lanes:
   `xwpe-contain --workspace DIR [--shape tool|cli] [--rw PATH] [--ro PATH]
   [--mask PATH] [--net off|open] [--env NAME=VALUE] [--report] -- PROGRAM`

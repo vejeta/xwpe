@@ -9,4 +9,3 @@
 # array; remove the line when the site is moved onto a bounded writer.
 R1|WeXterm.c|x_palette_resource_names|1|fixed text into 8 bytes
 R2|we_errpat.c|note_variable|1|the loop stops at NAME_BYTES and the array holds NAME_BYTES + 1 for the terminator
-R2|we_progn.c|e_find_def_scan|1|the include word is copied out of a line read into an array of the same 256 bytes, so it ends at that line's terminator

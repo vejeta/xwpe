@@ -1,0 +1,325 @@
+"""Show Definition (Ctrl-O S) and Show NeXt Definition (Ctrl-O N) read the
+definitions of a file from the one symbol scan, the same list the palette
+shows for `@`.
+
+A row asks for a name, types a marker where the cursor landed, saves, and
+reads the marker on disk: the row and the column are read from the file, not
+from a screen whose cursor is invisible.  The cursor lands right after the
+name, as it always did.
+
+Parity rows (P1, P6, P7, P8) say what a C file gives today and must be green
+before and after the change.  The rows of the added kinds and of the three
+bugs (P2-P5) are red on the old hand-written scanner.
+
+Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_show_definition.py
+(under a sanitizer build, launch it as wpe-asan)
+"""
+import os
+
+import pytest
+
+pytest.importorskip("pyte")
+
+from wpe_driver import WpeSession   # noqa: E402
+
+CTRL_O = "\x0f"
+MARK = "@@"
+FOUND_WAIT_S = 2.5          # the editor shows the definition, or says "not found"
+COLS_ROWS = dict(cols=120, rows=40)
+ASAN_ENV = {"ASAN_OPTIONS": "detect_leaks=0:abort_on_error=1"}
+
+C_FIXTURE = """#define MAXN 10
+#define SQ(x) ((x)*(x))
+typedef struct pt { int x; } pt_t;
+struct node { int v; };
+union u_val { int i; float f; };
+int counter = 0;
+int table[4];
+char *dup_str(const char *s)
+{
+  return (char *) s;
+}
+int run(int a)
+{
+  return a + counter + MAXN;
+}
+"""
+
+# name -> row of its definition in C_FIXTURE: every kind the old scanner found.
+C_PARITY = [
+    ("MAXN", 0), ("SQ", 1), ("pt", 2), ("pt_t", 2), ("node", 3),
+    ("u_val", 4), ("counter", 5), ("table", 6), ("dup_str", 7), ("run", 11),
+]
+
+
+def _screen(w):
+    return [r.rstrip() for r in w.display() if r.strip()]
+
+
+def _not_found(w):
+    return any("not found" in r for r in _screen(w))
+
+
+def _ask(w, word, key="s"):
+    """Ctrl-O S (or N) with @word typed into the box, Enter, and the editor's
+    answer drawn."""
+    w.key(CTRL_O, delay=0.6)
+    w.key(key, delay=FOUND_WAIT_S if key == "n" else 1.2)
+    if key == "s":
+        w.key(word, delay=0.6)
+        w.key("\r", delay=FOUND_WAIT_S)
+
+
+def _landing(w, path):
+    """Where the cursor is: type the marker, save the window, read the marker
+    off the disk.  Return (row, col) of the marker, or None.  The marker is
+    taken out again in the editor's buffer by the session's end."""
+    w.key(MARK, delay=0.5)
+    w.save()
+    with open(path, newline="") as fh:
+        rows = fh.read().split("\n")
+    for y, text in enumerate(rows):
+        if MARK in text:
+            return y, text.index(MARK)
+    return None
+
+
+def _lands_after(w, path, text, row, name):
+    """The cursor is on @row of the file text, right after the last @name."""
+    at = _landing(w, path)
+    line = text.split("\n")[row]
+    want = (row, line.index(name) + len(name))
+    assert at == want, "marker at %s, wanted %s after %r in %r\n%s" % (
+        at, want, name, line, "\n".join(_screen(w)))
+
+
+def _session(tmp_path, text, filename="t.c", **kw):
+    return WpeSession(str(tmp_path), text, filename=filename, wait=2.0,
+                      env_extra=ASAN_ENV, **COLS_ROWS, **kw)
+
+
+# @scenario SC-palette-symbols-P1
+@pytest.mark.parametrize("name,row", C_PARITY)
+def test_show_definition_lands_after_each_kind_the_old_scan_found(tmp_path, name, row):
+    """P1: every kind Ctrl-O S found in a C file still lands on its row,
+    right after its name."""
+    with _session(tmp_path, C_FIXTURE) as w:
+        _ask(w, name)
+        assert not _not_found(w), "\n".join(_screen(w))
+        _lands_after(w, str(tmp_path / "t.c"), C_FIXTURE, row, name)
+
+
+ADDED_C = """enum color { RED, GREEN };
+static int helper(int a)
+{
+  return a;
+}
+const int limit = 3;
+typedef int (*cb_t)(int);
+int knr(a, b)
+int a;
+int b;
+{
+  return a + b;
+}
+"""
+
+ADDED_C_KINDS = [("color", 0), ("GREEN", 0), ("helper", 1), ("limit", 5),
+                 ("cb_t", 6), ("knr", 7)]
+
+
+# @scenario SC-palette-symbols-P2
+@pytest.mark.parametrize("name,row", ADDED_C_KINDS)
+def test_show_definition_finds_the_kinds_the_old_scan_missed(tmp_path, name, row):
+    """P2: an enum, its members, a static function, a const global, a
+    function-pointer typedef and a K&R definition are found."""
+    with _session(tmp_path, ADDED_C) as w:
+        _ask(w, name)
+        assert not _not_found(w), "\n".join(_screen(w))
+        _lands_after(w, str(tmp_path / "t.c"), ADDED_C, row, name)
+
+
+PY_TEXT = """import os
+
+def greet(who):
+    return who
+
+class Box:
+    def open(self):
+        return 1
+"""
+
+
+# @scenario SC-palette-symbols-P2
+@pytest.mark.parametrize("name,row", [("greet", 2), ("Box", 5), ("open", 6)])
+def test_show_definition_finds_a_python_definition(tmp_path, name, row):
+    """P2: a def and a class of a Python file are found; the old scan read
+    every file as C and found neither."""
+    with _session(tmp_path, PY_TEXT, filename="t.py") as w:
+        _ask(w, name)
+        assert not _not_found(w), "\n".join(_screen(w))
+        _lands_after(w, str(tmp_path / "t.py"), PY_TEXT, row, name)
+
+
+CPP_TEXT = """class K
+{
+public:
+  int get();
+};
+int K::get()
+{
+  return 1;
+}
+"""
+
+
+# @scenario SC-palette-symbols-P2
+@pytest.mark.parametrize("asked", ["get", "K::get"])
+def test_show_definition_finds_a_method_by_its_last_part_or_whole(tmp_path, asked):
+    """P2: the definition of a method outside its class is found by the
+    method's name and by the qualified name, and the cursor is after the name
+    the user typed's last part."""
+    with _session(tmp_path, CPP_TEXT, filename="t.cpp") as w:
+        _ask(w, asked)
+        assert not _not_found(w), "\n".join(_screen(w))
+        _lands_after(w, str(tmp_path / "t.cpp"), CPP_TEXT, 5, "get")
+
+
+Q1_TEXT = """typedef int (*cb_t)(int);
+struct holder { int v; };
+static int after_both(int a)
+{
+  return a;
+}
+"""
+
+
+# @scenario SC-palette-symbols-P3
+@pytest.mark.parametrize("name,row", [("cb_t", 0), ("holder", 1), ("after_both", 2)])
+def test_a_function_pointer_typedef_does_not_hide_what_follows(tmp_path, name, row):
+    """P3: a function-pointer typedef, then a struct with a body, then a
+    static function: all three are found (the old scan lost the walk after
+    the typedef)."""
+    with _session(tmp_path, Q1_TEXT) as w:
+        _ask(w, name)
+        assert not _not_found(w), "\n".join(_screen(w))
+        _lands_after(w, str(tmp_path / "t.c"), Q1_TEXT, row, name)
+
+
+Q2_TEXT = "typedef struct foo foo_t;\nint x;\n"
+
+
+# @scenario SC-palette-symbols-P4
+def test_a_name_that_is_the_start_of_another_is_not_found(tmp_path):
+    """P4: Ctrl-O S foo on `typedef struct foo foo_t;` says "foo not found!";
+    the old scan took foo_t for foo, because it compared a prefix."""
+    with _session(tmp_path, Q2_TEXT) as w:
+        _ask(w, "foo")
+        assert _not_found(w), "\n".join(_screen(w))
+
+
+KNR_TEXT = "int knr(a, b)\nint a;\nint b;\n{\n  return a + b;\n}\n"
+
+
+# @scenario SC-palette-symbols-P5
+def test_a_k_and_r_parameter_is_not_a_global(tmp_path):
+    """P5: the parameter `a` of a K&R definition is not found as a global."""
+    with _session(tmp_path, KNR_TEXT) as w:
+        _ask(w, "a")
+        assert _not_found(w), "\n".join(_screen(w))
+
+
+NOT_FOUND_TEXT = """struct fwd_s;
+int proto(int);
+extern int ext_var;
+/* only_in_comment is mentioned here */
+int body(void)
+{
+  int local_var = 1;
+  return local_var;
+}
+"""
+
+
+# @scenario SC-palette-symbols-P6
+@pytest.mark.parametrize("name", ["fwd_s", "proto", "ext_var", "only_in_comment",
+                                  "local_var"])
+def test_what_is_not_a_definition_is_still_not_found(tmp_path, name):
+    """P6: a forward declaration, a prototype, an extern, a name in a comment
+    and a local are not definitions."""
+    with _session(tmp_path, NOT_FOUND_TEXT) as w:
+        _ask(w, name)
+        assert _not_found(w), "\n".join(_screen(w))
+
+
+CLASS_IN_C = "class Foo { int x; };\nint y;\n"
+
+
+# @scenario SC-palette-symbols-P6
+def test_class_is_not_a_definition_in_a_file_read_as_c(tmp_path):
+    """P6: `class` is a word of the C++ rule, not of the C rule: in a file
+    read as C, Foo is not found.  This is the one old find the change gives
+    up, and compatibility.texi says so."""
+    with _session(tmp_path, CLASS_IN_C) as w:
+        _ask(w, "Foo")
+        assert _not_found(w), "\n".join(_screen(w))
+
+
+# @scenario SC-palette-symbols-P7
+def test_a_definition_in_an_included_header_with_no_extension(tmp_path):
+    """P7: a header with no extension has no rule of its own, so it is read
+    with the rule of the file that included it."""
+    (tmp_path / "hdr").write_text("int from_hdr(void)\n{\n  return 1;\n}\n")
+    text = '#include "hdr"\nint x;\n'
+    with _session(tmp_path, text) as w:
+        _ask(w, "from_hdr")
+        assert not _not_found(w), "\n".join(_screen(w))
+        assert _landing(w, str(tmp_path / "hdr")) == (0, len("int from_hdr")), \
+            "\n".join(_screen(w))
+
+
+# @scenario SC-palette-symbols-P7
+def test_a_definition_in_an_included_header_with_its_own_rule(tmp_path):
+    """P7: a .h header is read with its own rule, found at its row."""
+    (tmp_path / "h.h").write_text("\n#define IN_HEADER 7\n")
+    text = '#include "h.h"\nint x;\n'
+    with _session(tmp_path, text) as w:
+        _ask(w, "IN_HEADER")
+        assert not _not_found(w), "\n".join(_screen(w))
+        assert _landing(w, str(tmp_path / "h.h")) == (1, len("#define IN_HEADER")), \
+            "\n".join(_screen(w))
+
+
+# @scenario SC-palette-symbols-P7
+def test_a_definition_above_the_include_is_found_first(tmp_path):
+    """P7: a definition above the #include is found before the header's."""
+    (tmp_path / "h.h").write_text("#define TWICE 2\n")
+    text = '#define TWICE 1\n#include "h.h"\n'
+    with _session(tmp_path, text) as w:
+        _ask(w, "TWICE")
+        _lands_after(w, str(tmp_path / "t.c"), text, 0, "TWICE")
+
+
+# @scenario SC-palette-symbols-P7
+def test_the_header_is_read_where_its_include_stands(tmp_path):
+    """P7: the header named above a definition is searched before it."""
+    (tmp_path / "h.h").write_text("#define TWICE 2\n")
+    text = '#include "h.h"\n#define TWICE 1\n'
+    with _session(tmp_path, text) as w:
+        _ask(w, "TWICE")
+        _lands_after(w, str(tmp_path / "h.h"), "#define TWICE 2\n", 0, "TWICE")
+
+
+TWICE_TEXT = "#define dup 1\nint pad;\nint dup(void)\n{\n  return 2;\n}\n"
+
+
+# @scenario SC-palette-symbols-P8
+def test_next_definition_walks_the_same_rows(tmp_path):
+    """P8: Ctrl-O S dup lands on the define, Ctrl-O N on the function."""
+    path = str(tmp_path / "t.c")
+    with _session(tmp_path, TWICE_TEXT) as w:
+        _ask(w, "dup")
+        assert not _not_found(w), "\n".join(_screen(w))
+        _ask(w, "", key="n")
+        assert not _not_found(w), "\n".join(_screen(w))
+        _lands_after(w, path, TWICE_TEXT, 2, "dup")

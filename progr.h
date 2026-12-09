@@ -236,8 +236,7 @@ int e_program_opt(FENSTER *f);
 int e_sc_nw_txt(int y, BUFFER *b, int sw);
 int *e_sc_txt(int *c_sw, BUFFER *b);
 void e_pr_c_line(int y, FENSTER *f);
-int e_add_synt_tl(char *filename, FENSTER *f);
-E_AFILE *e_aopen(char *name, char *path, int mode, char **found);
+int e_add_synt_tl(char *filename, FENSTER *f);E_AFILE *e_aopen(char *name, char *path, int mode, char **found);
 int e_aclose(E_AFILE *ep);
 char *e_agets(char *str, int n, E_AFILE *ep);
 /*   we_shtok.c  */
