@@ -61,6 +61,24 @@ Bugs fixed in 1.6.x:
   colours of the rows below an edit are worked out by the same code that paints
   a row, so they no longer differ from the colours of the same file opened
   fresh.
+* In the X11 window the input method is opened when the window appears, not
+  when the first key arrives.  A dead key typed first in a session (a dead
+  acute, then "e") used to reach the input method before it existed and could
+  lose its accent; it now gives the accented letter like every later one.
+  One file now owns the input method and the half typed accent.  A dead key
+  typed before a question or message box is dropped with the other keys typed
+  ahead, and no longer swallows the key that answers the box.
+* The X11 window tells its input method when the window gains or loses the
+  keyboard, also while a mouse button is held, so an accent typed in another
+  window never lands in the editor and a half typed accent is left to the
+  input method when the window comes back.
+* On a Mac (the libx11-compat build) the left Option key is Alt and the right
+  one types what the layout gives it, so Option-F opens the File menu while
+  the right Option key still types accents and characters such as @, [ and {.
+  On a Linux or other X server both Alt keys stay Alt, as before.  The X
+  resource xwpe*altSide (left, right, both or none) changes the choice on
+  either; "both" gives back the earlier behaviour on a Mac.  Under the macOS
+  window layer the editor asks it for the same sides, once, at start.
 * `xwpe` on X11 now finds the Alt modifier from the server's own modifier map
   at start (Alt_L, Alt_R, then Meta_L, Meta_R), so the Alt menus and Alt-F5
   work without a resource on a server that puts Alt on another modifier than
@@ -68,7 +86,8 @@ Bugs fixed in 1.6.x:
   `xwpe*altMask` resource still wins when set (a value outside mod1-mod5 is
   ignored), and the platform default stands when no modifier carries Alt or
   Meta.  The choice is named in
-  $XWPE_UI_TRACE as `x11 alt mask <name> (<how>)`.
+  $XWPE_UI_TRACE as `x11 alt mask <name> (<how>)`.  The mask says which
+  modifier is Alt; xwpe*altSide says which Alt key of it acts as Alt.
 * Dragging the thumb of a window's scrollbar scrolls the text while the
   button is down, on a terminal too.  In 1.5.30a the terminal moved the
   text once, at the release, by moving the cursor; now the view follows the

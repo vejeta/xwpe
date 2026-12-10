@@ -800,7 +800,7 @@ AS_IF([test "x$with_libx11_compat" != xno], [
 # loader by itself.  The Mach-O linker refuses it unless the symbol is named
 # with -U, which turns it into a lookup at run time that comes back NULL: the
 # XQuartz build on macOS did not link without it.
-xwpe_shim_hooks="libx11CompatRegisterLiveResizeReflow"
+xwpe_shim_hooks="libx11CompatRegisterLiveResizeReflow libx11CompatSetOptionAsMeta"
 xwpe_say_shim_hooks="not used (no X11)"
 m4_define([WPE_WEAK_ABSENT_PROGRAM],
   [AC_LANG_PROGRAM([[extern void xwpe_weak_absent(void) __attribute__((weak));]],

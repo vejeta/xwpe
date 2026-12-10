@@ -1947,6 +1947,26 @@ it is found in a C++ file.  The reason: one definition of ``definition'' for
 the palette and for Show Definition, so the two cannot disagree on one file.
 @end table
 
+@section The two Alt keys
+
+@table @asis
+@item The right Option key on a Mac
+@cindex right Alt key
+@cindex altSide
+Kruse's 1.4.2 and Payne's 1.5.30a took any key that set the Alt modifier as
+Alt, the left key and the right key alike, and so does xwpe on a Linux or
+other X server today.  The graphical xwpe on a Mac (the libx11-compat build)
+now makes the left Option key Alt and lets the right Option key type what the
+keyboard layout gives it, such as an accent after a dead key.  Setting
+@samp{xwpe*altSide: both} in the X resources restores the old behaviour on a
+Mac, and @samp{right} or @samp{none} give the other choices (see
+@ref{Configuration}).  The reason: on a Mac the Option key is how the
+characters @samp{@@}, @samp{[}, @samp{@{} and the accents are typed, and a
+key cannot be both the menu key and the key that types them.  On a Linux
+server the keys that type them are AltGr, which never carries Alt, so the
+right Alt key stays Alt there.
+@end table
+
 @section Clicks with several modifier keys
 
 @table @asis

@@ -370,7 +370,7 @@ we_term.c:e_t_pointer_fold_key:WPE_RESIZE 1 compose
 we_unix.c:e_capture_cancel_asked:* 2 compose
 we_wayland.c:e_w_getch:* 1 compose
 we_wayland.c:ptr_axis:* 2 compose
-we_xterm.c:e_x_getch:* 3 compose
+we_xterm.c:e_x_getch:* 7 compose
 we_xterm.c:e_x_kbhit:* 1 compose
 we_xterm.c:e_x_wheel_key:* 2 compose
 

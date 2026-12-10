@@ -13,6 +13,7 @@
 #include "messages.h"
 #include "edit.h"
 #include "we_fmt.h"
+#include "we_layout.h"
 #include "we_paint.h"
 #include "we_testseam.h"
 
@@ -163,7 +164,9 @@ static int e_screen_can_say(void)
  * nothing is being drawn; this is never called from a paint.  What the user
  * sees: a box that names the size asked for and the size the editor uses; the
  * editor keeps working on it.  Nothing is said until the desk exists; the
- * notice waits.
+ * notice waits.  It is also where the layout walk's "no memory" sentence is
+ * said (wpe_layout_say_pending): the walk reads no key, so what it could not
+ * draw is told to the user here, once the walk is over.
  */
 void e_screen_say_pending(void)
 {
@@ -172,6 +175,7 @@ void e_screen_say_pending(void)
 
  if (!e_screen_can_say())
   return;
+ wpe_layout_say_pending();
  if (wpe_grid_take_notice(&notice) == WPE_GRID_NOTICE_NONE)
   return;
  if (notice.kind == WPE_GRID_NOTICE_REFUSED)

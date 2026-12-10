@@ -138,9 +138,9 @@ EOF
 # (edit.h), which every display fills.  "name-prefix-regex  objects allowed
 # to import it".  An exact rule above wins for a name it already lists.
 cat > "$WORK/prefixrules" <<'EOF'
-X[A-Za-z] we_xterm.o WeXterm.o we_render_cairo.o we_xbackbuf.o
+X[A-Za-z] we_xterm.o WeXterm.o we_render_cairo.o we_xbackbuf.o we_xim.o
 cairo_xlib_ we_render_cairo.o
-e_x_ we_xterm.o WeXterm.o we_render_cairo.o we_xbackbuf.o
+e_x_ we_xterm.o WeXterm.o we_render_cairo.o we_xbackbuf.o we_xim.o
 e_lsp_file_symbols_ we_symbols.o
 wpe_symbols_(open|count|at|names|cut|unlisted|jump|close) we_cmdpal.o
 EOF
@@ -192,7 +192,7 @@ wpe_paint_idle we_paint.c
 wpe_paint_in_callback we_paint.c
 wpe_paint_modal_depth we_paint.c we_layout.c we_term.c we_xterm.c we_wayland.c we_render_cairo.c we_testdump.c
 e_u_refresh we_unix.c we_edit.c we_term.c we_xterm.c we_wayland.c we_xbackbuf.c we_testdump.c
-e_x_ we_xterm.c WeXterm.c we_render_cairo.c we_xbackbuf.c
+e_x_ we_xterm.c WeXterm.c we_render_cairo.c we_xbackbuf.c we_xim.c
 mxlines_write we_buffer.c
 bf_alloc we_buffer.c
 pos_field we_buffer.c

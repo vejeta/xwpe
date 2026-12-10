@@ -208,6 +208,29 @@ static void test_keysym_numbers_serve_x11_and_wayland_alike(void)
 #endif
 }
 
+/* Which Alt and Meta keys are on the left and which on the right: the editor
+ * follows them to make the left one Alt and let the right one compose. */
+static void test_the_alt_and_meta_keys_know_their_side(void)
+{
+	chk("Alt_L is left", wpe_keysym_alt_side(0xffe9UL), WPE_ALT_SIDE_LEFT);
+	chk("Meta_L is left", wpe_keysym_alt_side(0xffe7UL), WPE_ALT_SIDE_LEFT);
+	chk("Alt_R is right", wpe_keysym_alt_side(0xffeaUL), WPE_ALT_SIDE_RIGHT);
+	chk("Meta_R is right", wpe_keysym_alt_side(0xffe8UL), WPE_ALT_SIDE_RIGHT);
+	chk("Shift_L is no side", wpe_keysym_alt_side(0xffe1UL), WPE_ALT_SIDE_NONE);
+	chk("a letter is no side", wpe_keysym_alt_side('e'), WPE_ALT_SIDE_NONE);
+	chk("NoSymbol is no side", wpe_keysym_alt_side(0UL), WPE_ALT_SIDE_NONE);
+#ifdef HAVE_XK
+	chk("XK_Alt_L", wpe_keysym_alt_side(XK_Alt_L), WPE_ALT_SIDE_LEFT);
+	chk("XK_Alt_R", wpe_keysym_alt_side(XK_Alt_R), WPE_ALT_SIDE_RIGHT);
+	chk("XK_Meta_L", wpe_keysym_alt_side(XK_Meta_L), WPE_ALT_SIDE_LEFT);
+	chk("XK_Meta_R", wpe_keysym_alt_side(XK_Meta_R), WPE_ALT_SIDE_RIGHT);
+#endif
+#ifdef HAVE_XKB
+	chk("XKB_KEY_Alt_L", wpe_keysym_alt_side(XKB_KEY_Alt_L), WPE_ALT_SIDE_LEFT);
+	chk("XKB_KEY_Alt_R", wpe_keysym_alt_side(XKB_KEY_Alt_R), WPE_ALT_SIDE_RIGHT);
+#endif
+}
+
 /* The chords the Debug menu and the bars show: Ctrl-F2 Quit, Ctrl-F3 and
  * Ctrl-F6 Show stack, Ctrl-F5 and Ctrl-F7 Make Watch, Ctrl-F8 Toggle
  * Breakpoint, Ctrl-F9 Run, Ctrl-F10 Run/Continue, Ctrl-F4 Close. */
@@ -777,6 +800,7 @@ int main(void)
 	test_every_bound_pair_has_exactly_one_row();
 	test_curses_f_key_blocks_give_plain_shift_ctrl_alt();
 	test_keysym_numbers_serve_x11_and_wayland_alike();
+	test_the_alt_and_meta_keys_know_their_side();
 	test_the_ctrl_f_chords_the_debug_menu_shows_are_decoded();
 	test_console_shift_state_adds_the_shift_row();
 	test_an_unbound_key_gives_zero_not_a_letter();

@@ -155,7 +155,7 @@ we_SOURCES = \
 # scripts (WPE_FEATURE_SOURCES, below) so that "this object is not here" is
 # answered by name: not built here, or a blind scan.  The word before each
 # list is the configure option's (see `we --version`).
-X11_SOURCES     = we_xterm.c WeXterm.c we_xbackbuf.c
+X11_SOURCES     = we_xterm.c WeXterm.c we_xbackbuf.c we_xim.c
 CAIRO_SOURCES   = we_render_cairo.c
 GPM_SOURCES     = we_gpm.c
 VTERM_SOURCES   = we_vterm.c
@@ -285,6 +285,7 @@ noinst_HEADERS = \
   WeString.h \
   WeXterm.h \
   we_xbackbuf.h \
+  we_xim.h \
   WeProg.h \
   WeExpArr.h \
   we_debpath.h \
@@ -1593,6 +1594,19 @@ TESTS += tests/check-x11-backbuf.sh
 # The functions that need no guard of their own, and why, are counted in
 # tests/x11-lost-owner.allow.
 TESTS += tests/check-x11-lost-owner.sh
+# One place where a live window size is taken (the X11 key reader): under
+# libx11-compat the hook that hands the editor a size runs inside an Xlib
+# call, and tests/check-x11-resize-owner.sh fails when the size can be taken
+# anywhere but inside the reader's own calls, when the bracket around such a
+# call holds more than that call, or when the reader does not hand the take on
+# before it reads a key.  It scans we_xterm.c, so it runs on every build.
+TESTS += tests/check-x11-resize-owner.sh
+# The layout walk reads no key, on any backend: tests/check-walk-reads-no-key.sh
+# fails when the walk (the layout owner, the desk's callbacks, every box draw
+# hook and the repaint after a resize) reaches a call that reads a key or opens
+# a box that does, except the counted lines of tests/walk-reads-no-key.allow.
+# What the walk could not draw is said by the key reader's top instead.
+TESTS += tests/check-walk-reads-no-key.sh
 # test_xbackbuf runs the owner's sequencing with Xlib replaced by a recorder
 # (no display): every release, the new buffer, the carry, every back, the old
 # buffer freed; nothing copied while there is no buffer, and nothing copied
@@ -1602,6 +1616,22 @@ check_PROGRAMS += test_xbackbuf
 TESTS += test_xbackbuf
 test_xbackbuf_SOURCES = tests/test_xbackbuf.c we_xbackbuf.c we_grid.c
 test_xbackbuf_CFLAGS = $(TEST_CFLAGS) $(X_CFLAGS) $(XFT_CFLAGS) $(NCURSESW_CFLAGS)
+endif
+
+# One owner of the X11 input method (we_xim.c): tests/check-x11-input-method.sh
+# fails when another file names an Xlib input-method function, or when the
+# owner is opened anywhere but at the start of the window (WeXterm.c).  It
+# scans sources, so it runs on every build.
+TESTS += tests/check-x11-input-method.sh
+# test_xim runs the owner with Xlib replaced by a recorder (no display): the
+# context exists before the first key, is focused once, a key the method keeps
+# gives no text, a lost server gets no request, and a half typed accent is
+# dropped by a reset.
+if HAVE_X11
+check_PROGRAMS += test_xim
+TESTS += test_xim
+test_xim_SOURCES = tests/test_xim.c we_xim.c we_keymap.c
+test_xim_CFLAGS = $(TEST_CFLAGS) $(X_CFLAGS) $(XFT_CFLAGS) $(NCURSESW_CFLAGS)
 endif
 
 # test_xcells runs the refresh's cell walk with the renderer, the back buffer
@@ -1620,7 +1650,7 @@ check_PROGRAMS += test_hold
 TESTS += test_hold
 test_hold_SOURCES = tests/test_hold.c we_hold.c
 test_hold_CFLAGS = $(AM_CFLAGS)
-test_xcells_SOURCES = tests/test_xcells.c we_xterm.c we_grid.c we_path.c we_fmt.c
+test_xcells_SOURCES = tests/test_xcells.c we_xterm.c we_xim.c we_grid.c we_path.c we_fmt.c
 test_xcells_CFLAGS = $(AM_CFLAGS)
 test_xcells_LDADD = $(X_LIBS) $(XFT_LIBS) $(LIBM)
 endif
@@ -2293,8 +2323,18 @@ EXTRA_DIST = \
   tests/wayland/test_key_queue.py \
   tests/check-x11-backbuf.sh \
   tests/check-x11-lost-owner.sh \
+  tests/check-x11-resize-owner.sh \
+  tests/check_x11_resize_owner.py \
+  tests/check-walk-reads-no-key.sh \
+  tests/check_walk_reads_no_key.py \
+  tests/walk-reads-no-key.allow \
   tests/x11-lost-owner.allow \
   tests/test_xbackbuf.c \
+  tests/test_xim.c \
+  tests/check-x11-input-method.sh \
+  tests/x11-queue-readers.txt \
+  tests/x11/test_input_method.py \
+  tests/x11/test_alt_side.py \
   tests/test_xcells.c \
   tests/test_hold.c \
   tests/test_grid.c \
@@ -3005,6 +3045,7 @@ EXTRA_DIST = \
   tests/test_read_waits_load.py \
   tests/test_regex_start_probe.py \
   tests/test_resize_ncurses.py \
+  tests/test_walk_no_memory_ncurses.py \
   tests/test_row_clock.py \
   tests/test_run_ends.py \
   tests/test_run_folder.py \
@@ -3108,6 +3149,7 @@ EXTRA_DIST = \
   tests/wayland/test_program_name.py \
   tests/wayland/test_question_typeahead.py \
   tests/wayland/test_readonly_padlock.py \
+  tests/wayland/test_walk_no_memory_wayland.py \
   tests/wayland/test_resize_mouse.py \
   tests/wayland/test_resize.py \
   tests/wayland/test_run_folder.py \
@@ -3138,6 +3180,7 @@ EXTRA_DIST = \
   tests/wayland/test_window_no_file.py \
   tests/wayland/test_write_owner.py \
   tests/x11/colormap_filler.py \
+  tests/x11/fake_shim.c \
   tests/x11/fontconfig-empty.conf \
   tests/x11/test_ai_agent_write.py \
   tests/x11/test_ai_approval_in_view.py \
@@ -3200,6 +3243,7 @@ EXTRA_DIST = \
   tests/x11/test_list_entry.py \
   tests/x11/test_lsp_positions.py \
   tests/x11/test_lsp_turn_gap.py \
+  tests/x11/test_macos_resize.py \
   tests/x11/test_menu_nav.py \
   tests/x11/test_modern_keys.py \
   tests/x11/test_palette.py \

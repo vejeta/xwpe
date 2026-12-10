@@ -1,0 +1,5 @@
+# The calls of a key read that the layout walk reaches by name and is allowed
+# to keep (tests/check-walk-reads-no-key.sh).  One line each:
+#   file|function|sink|count|reason
+# The count may only fall; a line that matches nothing is an error.
+we_wind.c|e_firstl|e_error|1|says it only when no layout walk runs; inside the walk wpe_layout_note_no_memory keeps the sentence and the key reader's top says it

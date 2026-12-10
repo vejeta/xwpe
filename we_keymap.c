@@ -315,6 +315,11 @@ int wpe_key_from_curses(int ch, unsigned console_mods, WpeBaseKey *base,
 #define WPE_KSYM_F12         0xffc9UL
 #define WPE_KSYM_L3          0xffcaUL
 #define WPE_KSYM_L10         0xffd1UL
+/* The Alt and Meta keys, which are told left from right by the symbol only. */
+#define WPE_KSYM_META_L      0xffe7UL
+#define WPE_KSYM_META_R      0xffe8UL
+#define WPE_KSYM_ALT_L       0xffe9UL
+#define WPE_KSYM_ALT_R       0xffeaUL
 
 /**
  * wpe_keysym_range_key - A keysym in a run of consecutive symbols as a key.
@@ -370,6 +375,15 @@ int wpe_keysym_chord_codepoint(unsigned long keysym)
  if (keysym >= WPE_KSYM_ASCII_FIRST && keysym <= WPE_KSYM_ASCII_LAST)
   return((int)keysym);
  return(0);
+}
+
+int wpe_keysym_alt_side(unsigned long keysym)
+{
+ if (keysym == WPE_KSYM_ALT_L || keysym == WPE_KSYM_META_L)
+  return(WPE_ALT_SIDE_LEFT);
+ if (keysym == WPE_KSYM_ALT_R || keysym == WPE_KSYM_META_R)
+  return(WPE_ALT_SIDE_RIGHT);
+ return(WPE_ALT_SIDE_NONE);
 }
 
 int wpe_keysym_is_chord_letter(unsigned long keysym)

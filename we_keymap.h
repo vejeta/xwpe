@@ -160,6 +160,23 @@ int wpe_key_from_keysym(unsigned long keysym, unsigned *mods,
  */
 int wpe_keysym_chord_codepoint(unsigned long keysym);
 
+/** The sides of the keyboard an Alt or Meta key can be on, as a bit set. */
+#define WPE_ALT_SIDE_NONE  0
+#define WPE_ALT_SIDE_LEFT  1
+#define WPE_ALT_SIDE_RIGHT 2
+
+/**
+ * wpe_keysym_alt_side - The side of the keyboard an Alt or Meta key is on.
+ * @keysym: the symbol of a key press or release (XK_* or XKB_KEY_*).
+ *
+ * Lets a display that is told only by the key's own event which side an Alt
+ * key is on (the modifier mask folds both sides into one bit) follow the keys
+ * held, so the left Option key can be Alt while the right one composes.
+ * Return: WPE_ALT_SIDE_LEFT for Alt_L and Meta_L, WPE_ALT_SIDE_RIGHT for
+ * Alt_R and Meta_R, WPE_ALT_SIDE_NONE for any other key.
+ */
+int wpe_keysym_alt_side(unsigned long keysym);
+
 /**
  * wpe_keysym_is_chord_letter - Is this symbol a Latin letter?
  * @keysym: a level-0 symbol.

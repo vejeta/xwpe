@@ -1,0 +1,261 @@
+/* we_xim.c -- the one owner of the X11 input method (see we_xim.h) */
+/* Copyright (C) 2026 Juan Manuel Mendez Rey              */
+/* This is free software; you can redistribute it and/or  */
+/* modify it under the terms of the                       */
+/* GNU General Public License, see the file COPYING.      */
+
+#ifndef NO_XWINDOWS
+
+#include "edit.h"
+#include "WeXterm.h"
+#include "we_xim.h"
+
+/* The locale modifier that switches the input method off, used when the
+   user's own modifiers name a server that cannot be reached. */
+#define E_X_IM_NONE_MODIFIER "@im=none"
+
+/* The input method, its context, the window the context serves, and whether
+   the context is believed to hold the keyboard focus.  All private: nothing
+   else can name an Xlib input-method object. */
+static XIM e_x_im_method;
+static XIC e_x_im_context;
+static Window e_x_im_window;
+static int e_x_im_focused;
+static int e_x_im_is_open;
+
+/* The dead key the editor's own table waits to combine with the next letter. */
+static KeySym e_x_im_dead_pending;
+
+/* Which Alt keys act as Alt, and which Alt or Meta keys are held down. */
+static int e_x_im_alt_acting = E_X_ALT_LEFT;
+static int e_x_im_alt_held;
+
+void e_x_im_set_alt_sides(int sides)
+{
+ e_x_im_alt_acting = sides & E_X_ALT_BOTH;
+}
+
+int e_x_im_alt_sides(void)
+{
+ return e_x_im_alt_acting;
+}
+
+/**
+ * e_x_im_side_of_key - The side of the keyboard an Alt or Meta key is on.
+ * @keysym: a key symbol.
+ *
+ * Return: E_X_ALT_LEFT, E_X_ALT_RIGHT, or E_X_ALT_NONE for any other key.
+ */
+static int e_x_im_side_of_key(KeySym keysym)
+{
+ return wpe_keysym_alt_side((unsigned long)keysym);
+}
+
+void e_x_im_note_modifier(KeySym keysym, int pressed)
+{
+ int side = e_x_im_side_of_key(keysym);
+
+ if (side == E_X_ALT_NONE)
+  return;
+ if (pressed)
+  e_x_im_alt_held |= side;
+ else
+  e_x_im_alt_held &= ~side;
+}
+
+unsigned int e_x_im_alt_state(unsigned int state, unsigned int altmask)
+{
+ if (!(state & altmask))
+  return state;
+ if (e_x_im_alt_acting == E_X_ALT_BOTH)
+  return state;
+ if (e_x_im_alt_held == 0 && e_x_im_alt_acting != E_X_ALT_NONE)
+  return state;
+ if (e_x_im_alt_held & e_x_im_alt_acting)
+  return state;
+ wpe_ui_trace("xim alt of a side that composes");
+ return state & ~altmask;
+}
+
+/**
+ * e_x_im_no_key - The answer for a key that cannot be decoded.
+ * @keysym_return: receives NoSymbol, so no dead key is left waiting for the
+ * letter that was to follow it.
+ *
+ * What the user gets: a key the editor cannot turn into a character (one that
+ * arrived after the X server went away, a modifier pressed on its own) types
+ * nothing and leaves nothing half typed, so the next key pressed is the
+ * user's own and not the tail of a compose sequence.
+ * Return: 0, no character.
+ */
+static int e_x_im_no_key(KeySym *keysym_return)
+{
+ if (keysym_return)
+  *keysym_return = NoSymbol;
+ return 0;
+}
+
+/**
+ * e_x_im_create_context - Make the context of the editor window.
+ *
+ * Return: the context, NULL when the input method has none to give.
+ */
+static XIC e_x_im_create_context(void)
+{
+ return XCreateIC(e_x_im_method,
+                  XNInputStyle, XIMPreeditNothing | XIMStatusNothing,
+                  XNClientWindow, e_x_im_window,
+                  XNFocusWindow, e_x_im_window, NULL);
+}
+
+void e_x_im_open(Display *display, Window window)
+{
+ if (e_x_im_is_open)
+  return;
+ if (!e_x_conn_usable("the input method"))
+  return;
+ e_x_im_is_open = 1;
+ e_x_im_window = window;
+ e_x_im_focused = 0;
+ if (!XSetLocaleModifiers(""))
+  XSetLocaleModifiers(E_X_IM_NONE_MODIFIER);
+ e_x_im_method = XOpenIM(display, NULL, NULL, NULL);
+ if (e_x_im_method)
+  e_x_im_context = e_x_im_create_context();
+ wpe_ui_trace("xim open im=%d ic=%d", e_x_im_method != NULL,
+              e_x_im_context != NULL);
+}
+
+void e_x_im_close(void)
+{
+ if (!e_x_im_is_open)
+  return;
+ e_x_im_is_open = 0;
+ e_x_im_dead_pending = 0;
+ if (!e_x_conn_usable("the input method"))
+ {
+  e_x_im_method = NULL;
+  e_x_im_context = NULL;
+  return;
+ }
+ if (e_x_im_context)
+  XDestroyIC(e_x_im_context);
+ if (e_x_im_method)
+  XCloseIM(e_x_im_method);
+ e_x_im_context = NULL;
+ e_x_im_method = NULL;
+ e_x_im_focused = 0;
+}
+
+/**
+ * e_x_im_claim_focus - Give the context the keyboard focus a key proves.
+ *
+ * A key press means the window has the keyboard, whether or not a focus
+ * event was ever sent (a server with no window manager sends none), so the
+ * input method server is told before it is asked to decode.
+ */
+static void e_x_im_claim_focus(void)
+{
+ if (e_x_im_focused)
+  return;
+ XSetICFocus(e_x_im_context);
+ e_x_im_focused = 1;
+ wpe_ui_trace("xim focus by key");
+}
+
+void e_x_im_focus_event(const XFocusChangeEvent *event)
+{
+ /* Every focus change, a keyboard grab's included, ends what the editor
+    knows of the Alt keys held: the release of one goes to the grabber (a
+    window manager's Alt-Tab) and never comes here.  With no key held an Alt
+    bit is kept, so forgetting is safe. */
+ e_x_im_alt_held = 0;
+ if (!e_x_im_context)
+  return;
+ if (event->mode == NotifyGrab || event->mode == NotifyUngrab)
+  return;
+ if (!e_x_conn_usable("the input method"))
+  return;
+ if (event->type == FocusIn)
+ {
+  XSetICFocus(e_x_im_context);
+  e_x_im_focused = 1;
+  wpe_ui_trace("xim focus in");
+  return;
+ }
+ XUnsetICFocus(e_x_im_context);
+ e_x_im_focused = 0;
+ e_x_im_dead_pending = 0;
+ wpe_ui_trace("xim focus out");
+}
+
+/**
+ * e_x_im_lookup_composed -Decode a key through the input method's context.
+ * @event: the KeyPress.
+ * @buffer_return: receives the text.
+ * @buffer_size: its size.
+ * @keysym_return: receives the key symbol.
+ *
+ * Return: the number of bytes of text, 0 when the input method kept the key
+ * or the text does not fit.
+ */
+static int e_x_im_lookup_composed(XKeyEvent *event, char *buffer_return,
+                                  int buffer_size, KeySym *keysym_return)
+{
+ Status status;
+ int count;
+
+ e_x_im_claim_focus();
+ if (XFilterEvent((XEvent *)event, e_x_im_window))
+  return e_x_im_no_key(keysym_return);
+ *keysym_return = NoSymbol;
+ count = XmbLookupString(e_x_im_context, event, buffer_return, buffer_size,
+                         keysym_return, &status);
+ if (status == XBufferOverflow)
+  return e_x_im_no_key(keysym_return);
+ return count;
+}
+
+int e_x_im_lookup(XKeyEvent *event, char *buffer_return, int buffer_size,
+                  KeySym *keysym_return)
+{
+ /* Every key with an input method goes through XFilterEvent: that is traffic
+    to a server that may be gone. */
+ if (!e_x_conn_usable("the event queue"))
+  return e_x_im_no_key(keysym_return);
+ if (e_x_im_context)
+  return e_x_im_lookup_composed(event, buffer_return, buffer_size,
+                                keysym_return);
+ return XLookupString(event, buffer_return, buffer_size, keysym_return, NULL);
+}
+
+void e_x_im_reset(void)
+{
+ char *half;
+
+ e_x_im_dead_pending = 0;
+ if (!e_x_im_context)
+  return;
+ if (!e_x_conn_usable("the input method"))
+  return;
+ half = XmbResetIC(e_x_im_context);
+ if (half)
+  XFree(half);
+}
+
+KeySym e_x_im_compose_pending(void)
+{
+ return e_x_im_dead_pending;
+}
+
+void e_x_im_compose_set(KeySym keysym)
+{
+ e_x_im_dead_pending = keysym;
+}
+
+void e_x_im_compose_drop(void)
+{
+ e_x_im_dead_pending = 0;
+}
+
+#endif /* NO_XWINDOWS */

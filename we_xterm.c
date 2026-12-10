@@ -23,6 +23,7 @@
 /* partial conversion in place */
 #include "WeXterm.h"
 #include "we_xbackbuf.h"
+#include "we_xim.h"
 
 /* The display's own flushes (expose, frame, backbuffer copies) show what is
    already on the screen: they are not content and are not asked of the
@@ -140,6 +141,7 @@ static void e_x_display_end(void)
  if (!WpeXInfo.display)
   return;
 
+ e_x_im_close();
  if (WpeRender.cleanup)
   WpeRender.cleanup();
 #ifdef HAVE_XFT
@@ -266,64 +268,6 @@ int WpeDllInit(int *argc, char **argv)
 int nseg[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
 XSegment seg[8][WPE_MAXSEG];
 int scol[8] = { 0, 0, 15, 15, 15, 15, 0, 0 };
-
-/**
- * e_x_no_key - The answer for a key that cannot be decoded.
- * @keysym_return: receives NoSymbol, so no dead key is left waiting for the
- * letter that was to follow it.
- *
- * What the user gets: a key the editor cannot turn into a character (one that
- * arrived after the X server went away, a modifier pressed on its own) types
- * nothing and leaves nothing half typed, so the next key pressed is the
- * user's own and not the tail of a compose sequence.
- * Return: 0, no character.
- */
-static int e_x_no_key(KeySym *keysym_return)
-{
-    if (keysym_return)
-	*keysym_return = NoSymbol;
-    return (0);
-}
-
-int e_XLookupString(XKeyEvent *event, char *buffer_return, int buffer_size,
-		    KeySym *keysym_return, XComposeStatus *status)
-{
-    static int first = 1;
-    static XIC xic;
-    static XIM xim;
-    Status xim_status;
-
-    /* The first key opens the input method, and every key with an IM server
-       goes through XFilterEvent: both are traffic to a server that may be
-       gone. */
-    if (!e_x_conn_usable("the event queue"))
-	return e_x_no_key(keysym_return);
-
-    if (first) {
-	first = 0;
-	if (!XSetLocaleModifiers(""))
-	    XSetLocaleModifiers("@im=none");
-	xim = XOpenIM(event->display, NULL, NULL, NULL);
-	if (xim)
-	    xic = XCreateIC(xim,
-			    XNInputStyle, XIMPreeditNothing | XIMStatusNothing,
-			    XNClientWindow, WpeXInfo.window,
-			    XNFocusWindow, WpeXInfo.window, NULL);
-	else
-	    xic = NULL;
-    }
-    if (xic) {
-	if (XFilterEvent((XEvent*)event, WpeXInfo.window))
-	    return (0);
-
-	*keysym_return = NoSymbol;
-	return (XmbLookupString(xic, event, buffer_return, buffer_size,
-				keysym_return, &xim_status));
-    }
-
-    return (XLookupString(event, buffer_return, buffer_size,
-			  keysym_return, status));
-}
 
 void e_flush_xrect()
 {
@@ -1664,8 +1608,6 @@ static const e_compose_entry compose_table[] = {
  { 0, 0, 0 }
 };
 
-static KeySym e_compose_pending = 0;
-
 static int e_compose_dead(KeySym dead, int base)
 {
  const e_compose_entry *e;
@@ -1872,6 +1814,20 @@ static void e_x_key_facts(WpeKeyFacts *facts)
 }
 
 /**
+ * e_x_note_key_release - Follow a key let go, for the Alt keys held.
+ * @ev: the KeyRelease event.
+ *
+ * What the user gets: after the right Alt key is let go the left one is Alt
+ * again for the next key, and the other way round.  The server tells the
+ * side of an Alt key only in the key's own event, so the editor follows the
+ * presses and the releases of those keys itself.
+ */
+static void e_x_note_key_release(XKeyEvent *ev)
+{
+ e_x_im_note_modifier(XLookupKeysym(ev, 0), 0);
+}
+
+/**
  * e_x_key_press_code - The editor's code for one key press.
  * @ev: the KeyPress event.
  *
@@ -1888,10 +1844,17 @@ static int e_x_key_press_code(XKeyEvent *ev)
  int charcount;
  unsigned char buffer[BUFSIZE];
  unsigned int key_b;
+ XKeyEvent seen;
  int c;
 
- charcount = e_XLookupString(ev, (char *)buffer, BUFSIZE, &keysym, NULL);
- key_b = ev->state;
+ /* Which Alt key is held decides whether the event is an Alt chord: the
+    left key (by default) is Alt, the right one composes, so the state the
+    rest of the reader and the input method see has no Alt bit for it. */
+ seen = *ev;
+ seen.state = e_x_im_alt_state(ev->state, WpeXInfo.altmask);
+ charcount = e_x_im_lookup(&seen, (char *)buffer, BUFSIZE, &keysym);
+ e_x_im_note_modifier(keysym, 1);
+ key_b = seen.state;
  e_x_key_noted_keysym = keysym;
  e_x_key_noted_state = key_b;
  /* A chord with Ctrl or Alt is decided by the key's place on the
@@ -1900,26 +1863,27 @@ static int e_x_key_press_code(XKeyEvent *ev)
     keysym, Alt+B the integral glyph): the chord key owner turns the
     physical key's Latin letter and the modifiers into the code.  Eat any
     compose state the chord would otherwise leave armed, so the next plain
-    letter is not turned into an accented character. */
+    letter is not turned into an accented character.  The input method's own
+    half composition goes too. */
  c = e_x_chord_code(ev, key_b);
  if (c != 0)
  {
-  e_compose_pending = 0;
+  e_x_im_reset();
   return(c);
  }
  if (charcount == 0 && keysym >= XK_dead_grave && keysym <= XK_dead_horn)
  {
-  e_compose_pending = keysym;
+  e_x_im_compose_set(keysym);
   return(0);
  }
- if (e_compose_pending && charcount == 1)
+ if (e_x_im_compose_pending() && charcount == 1)
  {
-  int composed = e_compose_dead(e_compose_pending, buffer[0]);
-  e_compose_pending = 0;
+  int composed = e_compose_dead(e_x_im_compose_pending(), buffer[0]);
+  e_x_im_compose_drop();
   if (composed > 0)
    return composed;
  }
- e_compose_pending = 0;
+ e_x_im_compose_drop();
  /* The keys the table binds (function keys, the cursor block, Shift+Tab
     arriving as ISO_Left_Tab, Break, the Sun keys) are decoded by the
     one table every display shares. */
@@ -1987,6 +1951,7 @@ static void e_x_click_modifiers(unsigned int key_b)
 {
  int k = 0;
 
+ key_b = e_x_im_alt_state(key_b, WpeXInfo.altmask);
  if (key_b & ShiftMask)
   k |= E_X_CLICK_SHIFT;
  if (key_b & ControlMask)
@@ -2013,14 +1978,40 @@ static int e_x_press_counts(XEvent *report)
 }
 
 /**
+ * e_x_check_press - Take the next key or button press off the queue, without
+ * waiting, and follow the key releases in front of it.
+ * @report: receives the press.
+ *
+ * What the user gets: a reader that takes the presses ahead of the rest of
+ * the queue (a box waiting for a key, a question dropping what was typed
+ * before it) still sees an Alt key let go, so the Alt key that is held down
+ * in the editor's mind is the one that is held down in the user's hand.  A
+ * release taken here is only followed, never answered.
+ * Return: True when a press was taken, False when the queue has none.
+ */
+static Bool e_x_check_press(XEvent *report)
+{
+ while (XCheckMaskEvent(WpeXInfo.display,
+                        KeyPressMask | KeyReleaseMask | ButtonPressMask,
+                        report))
+ {
+  if (report->type != KeyRelease)
+   return True;
+  e_x_note_key_release(&report->xkey);
+ }
+ return False;
+}
+
+/**
  * e_x_type_ahead_drop - X11's part of a question: drop what was typed before it.
  * @pasted: not set; a paste on X11 is a key the question drops.
  *
  * What the user gets: keys and clicks typed before a question was shown are
  * not its answer.  The editor's output is sent and the server has answered
  * it (XSync) before the queue is read, so everything the user did before
- * that moment is in the queue.  It takes presses only, as e_x_kbhit does:
- * releases, focus and expose events stay for their readers.
+ * that moment is in the queue.  It drops presses only, as e_x_kbhit does:
+ * focus and expose events stay for their readers, and the Alt keys let go
+ * in front of a press are followed.
  * Return: how many key and button presses went.
  */
 static int e_x_type_ahead_drop(int *pasted)
@@ -2032,10 +2023,12 @@ static int e_x_type_ahead_drop(int *pasted)
  if (!e_x_conn_usable("the event queue"))
   return 0;
  e_x_settle_output();
- while (XCheckMaskEvent(WpeXInfo.display, KeyPressMask | ButtonPressMask,
-                        &report))
+ while (e_x_check_press(&report))
   dropped += e_x_press_counts(&report);
  e_x_pending_utf8_len = e_x_pending_utf8_pos = 0;
+ /* A dead key among the dropped presses must not wait for the user's next
+    letter, in the editor's table or in the input method. */
+ e_x_im_reset();
  return dropped;
 }
 
@@ -2060,10 +2053,115 @@ static void e_x_apply_resize(int win_pixel_w, int win_pixel_h)
     same XClearArea path the shim uses for its own growth-margin clears, so the
     band matches the surrounding background and never flashes real content. */
  e_x_backbuf_clear_outside(win_pixel_w, win_pixel_h, snap_w, snap_h);
- /* The grid, its buffers and the layout follow at the top of the key reader
-    (e_x_apply_pending_resize), never from this callback: the editor may be
-    in the middle of a paint that still reads the old grid. */
+ /* The size is only noted here: the editor may be in the middle of a paint
+    that still reads the old grid.  The key reader takes it at its top
+    (e_x_apply_pending_resize), or at once when the hook runs inside one of
+    the reader's own Xlib calls (e_x_live_resize_reflow). */
  e_x_set_pending_size(win_pixel_w, win_pixel_h);
+}
+
+/* Where the editor is when the window system gives it a size.  Under
+   libx11-compat the hook below runs INSIDE whichever Xlib call pumped the
+   platform's events, because AppKit holds the thread in a modal loop for the
+   whole drag; a real X server never does that.  Wayland has the same
+   difference (no synchronous pointer query, so the pump can run under a
+   paint) and answers it with one apply point at the top of its reader.  Here
+   the point is widened by the length of one Xlib call, and only the key
+   reader's own calls are inside it: an XPending, and the flush and probe of
+   the wait that sleeps for a key.  A size that arrives anywhere else (a
+   paint's flush, the desk repaint's pointer poll, a hold, a callback) is
+   only noted. */
+static int e_x_at_take_point;     /* inside one Xlib call of the key reader */
+static int e_x_live_taking;       /* a live take is running now */
+static int e_x_live_took;         /* a live take changed the grid, not yet told */
+
+/**
+ * e_x_take_point_enter - The key reader is about to make one Xlib call at
+ * which a size may be taken.
+ *
+ * Written by this function and e_x_take_point_leave only.  What the user
+ * gets: a window dragged while the editor waits for a key follows the drag.
+ */
+static void e_x_take_point_enter(void)
+{
+ e_x_at_take_point = 1;
+}
+
+/** e_x_take_point_leave - The Xlib call of the take point has returned. */
+static void e_x_take_point_leave(void)
+{
+ e_x_at_take_point = 0;
+}
+
+/**
+ * e_x_live_take_allowed - May a size given now be taken at once?
+ *
+ * Only at a take point, and never under a take that is running: the layout
+ * owner keeps a second walk pending, the take must not start another.
+ */
+static int e_x_live_take_allowed(void)
+{
+ return e_x_at_take_point && !e_x_live_taking;
+}
+
+/**
+ * e_x_take_live_size - Take the newest noted size now, inside the Xlib call
+ * the hook runs in.
+ *
+ * The same take the key reader would make as its next statement
+ * (e_x_apply_pending_resize), earlier by no editor step.  When the grid
+ * changed the reader hands the resize sentinel before it reads any key
+ * (e_x_live_took_take), so a box's loop is told of its new size first.
+ */
+static void e_x_take_live_size(void)
+{
+ e_x_live_taking = 1;
+ if (e_x_apply_pending_resize())
+  e_x_live_took = 1;
+ e_x_live_taking = 0;
+}
+
+/**
+ * e_x_live_took_take - Did a live take change the grid since the reader last
+ * asked?  Asking clears the answer.
+ *
+ * The reader calls it as the statement after each Xlib call of a take point
+ * and returns WPE_RESIZE when it says yes, so no key is handed to a loop
+ * whose geometry is still the old one.
+ */
+static int e_x_live_took_take(void)
+{
+ int took = e_x_live_took;
+
+ e_x_live_took = 0;
+ return took;
+}
+
+/**
+ * e_x_refuse_read_under_take - Refuse a key read that starts inside a live
+ * take.
+ *
+ * The take runs inside an Xlib call that the platform's modal loop holds: a
+ * reader entered there would wait for a key for ever and the window would
+ * freeze.  The walk reads no key (wpe_layout_say_pending), so nothing does
+ * today; this keeps a future path that does from freezing the window.  The
+ * reader answers with the cancel key, which every box closes on, and writes
+ * a trace line so the path is found.
+ * Return: 1 when the read is refused.
+ */
+static int e_x_refuse_read_under_take(void)
+{
+ if (!e_x_live_taking)
+  return 0;
+ wpe_ui_trace("key read under a live take");
+ e_input_was_char = 0;
+ return 1;
+}
+
+/** e_x_live_took_pending - Is a live take not yet handed on?  Asking keeps it. */
+static int e_x_live_took_pending(void)
+{
+ return e_x_live_took;
 }
 
 /* libx11-compat live-resize hook: invoked on each tick of the macOS modal
@@ -2071,6 +2169,8 @@ static void e_x_apply_resize(int win_pixel_w, int win_pixel_h)
 static void e_x_live_resize_reflow(int win_pixel_w, int win_pixel_h)
 {
  e_x_apply_resize(win_pixel_w, win_pixel_h);
+ if (e_x_live_take_allowed())
+  e_x_take_live_size();
 }
 
 /* Register the reflow hook with libx11-compat if it is present.  Declared weak
@@ -2083,6 +2183,45 @@ void e_x_register_live_resize(void)
 {
  if (libx11CompatRegisterLiveResizeReflow)
   libx11CompatRegisterLiveResizeReflow(e_x_live_resize_reflow);
+}
+
+/* The shim's call that says which Option keys act as Meta (Mod1).  Weak for
+   the same reason, and it is also in configure's xwpe_shim_hooks. */
+extern void libx11CompatSetOptionAsMeta(int) __attribute__((weak));
+
+/**
+ * e_x_tell_shim_alt_sides - Ask the macOS window layer to give the Option
+ * keys the editor takes as Alt as Alt, and let the others compose.
+ *
+ * What the user of a Mac gets: the left Option key opens the menus (Option-F
+ * is Alt-F) while the right Option key types the characters of the layout,
+ * @, [ and { included.  The shim's default is that Option composes; the
+ * editor asks for its Alt sides once, at start, with the same bits as the
+ * xwpe*altSide resource.  Under a real libX11 the call does not exist and
+ * nothing happens.
+ */
+/**
+ * e_x_shim_gives_option_sides - Does the window layer under the editor tell
+ * the left Option key from the right one?
+ *
+ * What the user gets: the left Alt and right Alt split (left is Alt, right
+ * types the layout's characters) is on where it gains something, the Mac
+ * through libx11-compat, and off on a Linux X server, where the keys that
+ * type @, [ and { are AltGr and never carry Alt, so taking Right Alt from
+ * Alt would only break Right-Alt-F.
+ * Return: non-zero under libx11-compat, 0 under a real libX11.
+ */
+int e_x_shim_gives_option_sides(void)
+{
+ return libx11CompatSetOptionAsMeta != NULL;
+}
+
+void e_x_tell_shim_alt_sides(void)
+{
+ if (!libx11CompatSetOptionAsMeta)
+  return;
+ libx11CompatSetOptionAsMeta(e_x_im_alt_sides());
+ wpe_ui_trace("x11 option as meta sides=%d", e_x_im_alt_sides());
 }
 
 /**
@@ -2217,7 +2356,10 @@ int e_x_getch()
  int keyboard_watched;
  WpeWaitMark wait_mark;           /* what the owner had seen before the wait */
  int notice;                      /* what the owner says happened during it */
+ int queued;                      /* events XPending found in the queue */
 
+ if (e_x_refuse_read_under_take())
+  return WPE_ESC;
  if (e_x_apply_pending_resize())
   return WPE_RESIZE;
  /* A size the grid kept, or one it cut down, is said here: after the size a
@@ -2251,7 +2393,16 @@ int e_x_getch()
      the one point where nothing is being drawn. */
   if (e_x_apply_pending_resize() || wpe_layout_run_pending())
    return WPE_RESIZE;
-  if (!XPending(WpeXInfo.display))
+  e_x_take_point_enter();
+  queued = XPending(WpeXInfo.display);
+  e_x_take_point_leave();
+  /* A size the hook took inside that call is handed on before any key. */
+  if (e_x_live_took_take())
+  {
+   e_input_was_char = 0;
+   return WPE_RESIZE;
+  }
+  if (!queued)
   {
    extern int e_d_async_pending;
    extern void e_d_place_cursor_in_messages(void);
@@ -2259,6 +2410,12 @@ int e_x_getch()
     e_d_place_cursor_in_messages();
    wait_mark = wpe_paint_wait_begin();
    e_x_wait_for_event(E_X_WAIT_NO_BOUND, E_X_WAKE_ON_ANY_EVENT);
+   /* A size the wait's own look at the queue took is handed on first. */
+   if (e_x_live_took_take())
+   {
+    e_input_was_char = 0;
+    return WPE_RESIZE;
+   }
    /* A build that ended while the editor waited can put another window on
       top, and an answer can wait for the key loop's turn.  No physical key
       was consumed, so the wait says so with a code of its own and the key
@@ -2273,7 +2430,15 @@ int e_x_getch()
     return notice;
    }
   }
-  if (!XPending(WpeXInfo.display))
+  e_x_take_point_enter();
+  queued = XPending(WpeXInfo.display);
+  e_x_take_point_leave();
+  if (e_x_live_took_take())
+  {
+   e_input_was_char = 0;
+   return WPE_RESIZE;
+  }
+  if (!queued)
    continue;
   XNextEvent(WpeXInfo.display, &report);
 
@@ -2339,6 +2504,13 @@ int e_x_getch()
    case SelectionClear:
     e_x_answer_selection_clear();
     break;
+   case KeyRelease:
+    e_x_note_key_release(&report.xkey);
+    break;
+   case FocusIn:
+   case FocusOut:
+    e_x_im_focus_event(&report.xfocus);
+    break;
    default:
     break;
   }
@@ -2376,7 +2548,7 @@ static int e_x_take_press(int *key)
   return(WPE_TYPED_KEY);
  }
 
- if (XCheckMaskEvent(WpeXInfo.display, ButtonPressMask | KeyPressMask, &report) == False)
+ if (e_x_check_press(&report) == False)
   return(WPE_TYPED_NONE);
 
  if (report.type == ButtonPress)
@@ -2892,10 +3064,11 @@ static Bool e_x_hold_keeps(Display *dpy, XEvent *ev, XPointer arg)
  *
  * The window's repaint and size events (the size is only noted, the owner of
  * the hold takes it at its one point) and another client's request for the
- * selection we own or the end of our ownership, which draw nothing.  What
+ * selection we own or the end of our ownership, which draw nothing, and the
+ * window's keyboard focus events, which go to the input method's owner.  What
  * the user gets: another program asking for the selected text is answered
- * while a button is down, not after the release.  The test XCheckIfEvent
- * runs.
+ * while a button is down, not after the release, and a focus change during
+ * the hold is not lost.  The test XCheckIfEvent runs.
  * Return: True for an event of the served set.
  */
 static Bool e_x_hold_serves(Display *dpy, XEvent *ev, XPointer arg)
@@ -2903,7 +3076,8 @@ static Bool e_x_hold_serves(Display *dpy, XEvent *ev, XPointer arg)
  (void)dpy;
  (void)arg;
  return (ev->type == Expose || ev->type == ConfigureNotify ||
-         ev->type == SelectionRequest || ev->type == SelectionClear)
+         ev->type == SelectionRequest || ev->type == SelectionClear ||
+         ev->type == FocusIn || ev->type == FocusOut)
         ? True : False;
 }
 
@@ -3077,14 +3251,26 @@ static void e_x_wait_for_event(int bound_ms, int wake_on)
                        "the keyboard") == 0);
  /* The flush comes first: Xlib's flush reads the socket into its queue, so
     whatever it read is looked at by the probe below and not slept on. */
+ if (wake_on == E_X_WAKE_ON_ANY_EVENT)
+  e_x_take_point_enter();
  XFlush(WpeXInfo.display);
+ if (wake_on == E_X_WAKE_ON_ANY_EVENT)
+  e_x_take_point_leave();
  if (WpeXInfo.lost)
+  return;
+ /* A size the hook took inside the flush wakes the key reader, which hands
+    it on before it looks at anything else: it must not sleep with it. */
+ if (e_x_live_took_pending())
   return;
  /* XCheckIfEvent reads what the server has sent before it gives up, so an
     event still in the socket is found as well; the probe leaves every
     event queued. */
+ if (wake_on == E_X_WAKE_ON_ANY_EVENT)
+  e_x_take_point_enter();
  XCheckIfEvent(WpeXInfo.display, &ev, probe, (XPointer)&found);
- if (found)
+ if (wake_on == E_X_WAKE_ON_ANY_EVENT)
+  e_x_take_point_leave();
+ if (found || e_x_live_took_pending())
   return;
  e_fd_hold_wait(watched, bound_ms);
 }
@@ -3111,6 +3297,8 @@ static void e_x_hold_serve_queued(void)
    e_x_answer_selection_request(&ev.xselectionrequest);
   else if (ev.type == SelectionClear)
    e_x_answer_selection_clear();
+  else if (ev.type == FocusIn || ev.type == FocusOut)
+   e_x_im_focus_event(&ev.xfocus);
   else
   {
    XPutBackEvent(WpeXInfo.display, &ev);

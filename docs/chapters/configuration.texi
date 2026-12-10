@@ -921,6 +921,37 @@ is @samp{resource}, @samp{server} or @samp{default}.  On XQuartz, also enable
 @samp{Option keys send Alt_L and Alt_R} in the XQuartz preferences so the
 Option key reaches xwpe as Alt at all.
 
+@subsection Which Alt key is Alt (altSide)
+
+@cindex altSide
+@cindex right Alt key
+@cindex Option key, left and right
+
+Many keyboards have two Alt keys on the same modifier, and a Mac has a left
+and a right Option key.  @code{altMask} says which modifier is Alt; this
+resource says which of the Alt keys on it acts as Alt.  xwpe follows the keys
+themselves.  On a Mac (the libx11-compat build) the @emph{left} key is Alt by
+default (it opens the menus and starts the @kbd{Alt-Q} prefix) while the
+@emph{right} one types what the layout gives it: the accents and the
+characters on the Option layer (@samp{@@}, @samp{[}, @samp{@{} on some
+layouts), and an accent typed with a dead key and a letter.  On a Linux or
+other X server both keys are Alt by default, as they always were, because the
+keys that type those characters there are AltGr, which never carries Alt.  The
+@code{altSide} resource changes the choice:
+
+@example
+xwpe*altSide: left
+@end example
+
+It accepts @code{left} (the default on a Mac), @code{right}, @code{both} (the
+default elsewhere) and @code{none}.  With @code{both} either key is Alt, as in
+earlier versions;
+with @code{none} neither is, and the Alt menus are left to the mouse and the
+@kbd{F10} key.  Under the macOS window layer (libx11-compat) xwpe also tells
+the layer once, at start, which Option keys it wants as Alt, so the other
+side keeps composing.  A mouse click made with the right key held is not an
+Alt click.
+
 @section Recovery mode
 
 @cindex recovery

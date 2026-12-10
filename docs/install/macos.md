@@ -147,6 +147,13 @@ key (the setting did not take -- check the file and that you fully restarted).
 xwpe cannot use -- that is why Command is never Alt). Once `cat -v` shows `^[x`,
 drive xwpe with **Option** (Opt-Q, Opt-X, ...), exactly like Linux Alt.
 
+**The graphical xwpe on a Mac (the libx11-compat build) needs no setting.**
+The **left Option key is Alt**: Option-F opens the File menu, Option-Q starts
+the language-server prefix. The **right Option key types what your layout
+gives it**: the accents, and characters such as `@`, `[`, `{` and `|` on a
+German layout. To swap them, or to make both Alt, set `xwpe*altSide: right`,
+`both` or `none` in your X resources (`~/.Xdefaults`); the default is `left`.
+
 **Function keys (F8/F9...) are grabbed by macOS.** By default the top-row keys
 are Mission Control / brightness / volume, so xwpe never sees `F9` (build) or
 `F8` (step). Either tick *System Settings -> Keyboard -> "Use F1, F2, etc. keys

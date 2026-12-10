@@ -1,9 +1,9 @@
 """The libx11-compat hooks cost nothing against a real libX11.
 
-xwpe carries one symbol that exists only in the libx11-compat shim,
-libx11CompatRegisterLiveResizeReflow.  It must stay a WEAK undefined symbol:
-against a real libX11 the symbol is absent, the pointer is null and the
-registration is skipped.  If it became a strong reference, the Linux and
+xwpe carries two symbols that exist only in the libx11-compat shim,
+libx11CompatRegisterLiveResizeReflow and libx11CompatSetOptionAsMeta.  Each
+must stay a WEAK undefined symbol: against a real libX11 the symbol is
+absent, the pointer is null and the call is skipped.  If it became a strong reference, the Linux and
 XQuartz builds would stop linking, and a stub added to make them link would
 silently turn the hook on.  So the binary is asked what the linker recorded.
 
@@ -21,7 +21,10 @@ from host_tools import require
 
 from conftest import XWPE_BIN
 
-SHIM_HOOK = "libx11CompatRegisterLiveResizeReflow"
+# The registration of the live-resize hook, and the call that says which Option
+# keys act as Alt.
+SHIM_HOOKS = ("libx11CompatRegisterLiveResizeReflow",
+              "libx11CompatSetOptionAsMeta")
 # nm's letter for a weak undefined symbol; 'U' is a strong undefined one and a
 # defined symbol is 'T', 'W' or 'V'.
 WEAK_UNDEFINED = "w"
@@ -74,9 +77,10 @@ def test_the_shim_hook_is_a_weak_undefined_symbol():
     undefined, so it is never called."""
     require("nm")
     assert os.path.exists(XWPE_BIN), "no xwpe binary at %s" % XWPE_BIN
-    letter = _nm_letter(XWPE_BIN, SHIM_HOOK)
-    assert letter is not None, \
-        "%s is not in the binary: the hook is gone or renamed" % SHIM_HOOK
-    assert letter == WEAK_UNDEFINED, \
-        "%s is '%s' in nm, not a weak undefined '%s': the hook is no longer " \
-        "optional" % (SHIM_HOOK, letter, WEAK_UNDEFINED)
+    for hook in SHIM_HOOKS:
+        letter = _nm_letter(XWPE_BIN, hook)
+        assert letter is not None, \
+            "%s is not in the binary: the hook is gone or renamed" % hook
+        assert letter == WEAK_UNDEFINED, \
+            "%s is '%s' in nm, not a weak undefined '%s': the hook is no " \
+            "longer optional" % (hook, letter, WEAK_UNDEFINED)

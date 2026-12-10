@@ -81,7 +81,8 @@ def test_the_layout_file_has_a_key_for_each_character(tmp_path):
     with open(folder + "/symbols/" + typed_keymap.SYMBOLS) as fh:
         lines = fh.read().splitlines()
     keys = [l for l in lines if l.lstrip().startswith("key <I")]
-    assert len(keys) == len(typed_keymap.TYPED_CHARACTERS)
+    assert len(keys) == (len(typed_keymap.TYPED_CHARACTERS)
+                         + len(typed_keymap.DEAD_KEYS))
     assert len({l.split()[1] for l in keys}) == len(keys)
     with open(folder + "/rules/" + typed_keymap.RULES) as fh:
         rules = fh.read()
