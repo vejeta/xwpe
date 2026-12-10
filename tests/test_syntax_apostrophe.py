@@ -27,7 +27,7 @@ from wpe_driver import WPE_BIN, WpeSession, wait_screen
 ENTER = "\r"
 BELOW_ROWS = "below words here\nmore words\n"
 PLAIN_ROW = "plain = 1;\n"
-OPTIONS = " char-span=4 number-separator='"
+OPTIONS = " char-span=4 number-separator=' line-splice=1"
 C_OPTIONS_SPAN_ZERO = " char-span=0"
 SHIPPED = os.path.join(os.path.dirname(os.path.abspath(WPE_BIN)), "syntax_def")
 
@@ -117,12 +117,12 @@ def test_rust_lifetime_is_no_constant(tmp_path):
 
 
 # @scenario SC-synrow-R8
-def test_rust_shipped_span_reads_apostrophes_three_apart_as_lifetimes(tmp_path):
-    """The apostrophes of `&'a/*'b` are three characters apart.  With the
-    span the shipped Rust entry gives (1) they are two lifetimes and the
-    comment between them opens; a wider span would read a constant and hide
-    the opener."""
-    with _session(tmp_path, "t.rs", "let x: &'a/*'b opened") as w:
+def test_rust_shipped_span_reads_apostrophes_two_apart_as_lifetimes(tmp_path):
+    """The apostrophes of `&'/*'b` have the two characters of the comment
+    opener between them.  With the span the shipped Rust entry gives (1) they
+    are two lifetimes and the comment between them opens; a span of 2 or more
+    would read the constant `'/*'` and hide the opener."""
+    with _session(tmp_path, "t.rs", "let x: &'/*'b opened") as w:
         assert _comment_below(w), \
             "the shipped span reads a constant where Rust has lifetimes"
 

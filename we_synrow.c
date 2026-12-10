@@ -38,6 +38,13 @@ enum {
  *  directive on with it. */
 #define SYN_IN_DIRECTIVE_BIT 0x100
 
+/** Set on a block-comment state whose comment opened after text on its row
+ *  (`int c0; slash-star open`).  The compiler reads a # after the comment as
+ *  a directive only when no token came before it on the row the comment
+ *  opened on, so a row that closes such a comment starts no directive.  The
+ *  bit rides across every row of the comment. */
+#define SYN_AFTER_TEXT_BIT 0x200
+
 static int syn_opens_string(const WpeSynWalk *w, int at);
 static int syn_opens_char(const WpeSynWalk *w, int at);
 
@@ -132,16 +139,25 @@ static int syn_delimiter_end(const unsigned char *delim, int at)
  * @start: a state; @directive_row: receives whether a directive surrounds it.
  *
  * Return: the mode the walk starts in; WPE_SYN_START for a value this owner
- * never handed out.
+ * never handed out.  A line comment is handed on only for a language whose
+ * rule splices lines, so for any other rule that state reads as code.
  */
-static int syn_start_mode(WpeSynState start, int *directive_row)
+static int syn_start_mode(const WpeSyntaxRule *rule, WpeSynState start,
+                          int *directive_row)
 {
  int kind = start & SYN_KIND_MASK;
  int bit = (start & SYN_IN_DIRECTIVE_BIT) != 0;
 
  *directive_row = 0;
- if (start & ~(SYN_KIND_MASK | SYN_IN_DIRECTIVE_BIT))
+ if (start & ~(SYN_KIND_MASK | SYN_IN_DIRECTIVE_BIT | SYN_AFTER_TEXT_BIT))
   return SYN_CODE;
+ if ((start & SYN_AFTER_TEXT_BIT) && (kind != SYN_BLOCK || bit))
+  return SYN_CODE;
+ if (kind == SYN_LINE) {
+  if (!rule->line_splice || (start & ~SYN_KIND_MASK))
+   return SYN_CODE;
+  return SYN_LINE;
+ }
  if (kind == SYN_DIRECTIVE) {
   *directive_row = 1;
   return SYN_DIRECTIVE;
@@ -155,17 +171,21 @@ static int syn_start_mode(WpeSynState start, int *directive_row)
 
 /**
  * syn_row_starts_in_code - Whether a directive could still start on this row.
- * @w: the walk, with its mode and directive flag set from the start state.
+ * @w: the walk, with its mode and directive flag set from the start state;
+ * @start: that state.
  *
  * A row that begins in code does, and so does one that begins inside a block
  * comment outside a directive: the compiler drops the comment before it looks
- * for a directive, so `   b *-slash #define Y 7` defines Y.
+ * for a directive, so `   b *-slash #define Y 7` defines Y.  That holds only
+ * when the comment opened with nothing before it on its row (@start has no
+ * SYN_AFTER_TEXT_BIT): after `int c0; slash-star open` a # is plain code.
  */
-static int syn_row_starts_in_code(const WpeSynWalk *w)
+static int syn_row_starts_in_code(const WpeSynWalk *w, WpeSynState start)
 {
  if (w->mode == SYN_CODE)
   return 1;
- return w->mode == SYN_BLOCK && !w->directive_row;
+ return w->mode == SYN_BLOCK && !w->directive_row &&
+        !(start & SYN_AFTER_TEXT_BIT);
 }
 
 void wpe_syn_walk_begin(WpeSynWalk *w, const WpeSyntaxRule *rule,
@@ -176,8 +196,8 @@ void wpe_syn_walk_begin(WpeSynWalk *w, const WpeSyntaxRule *rule,
  w->bytes = bytes;
  w->len = len < 0 ? 0 : len;
  w->at = 0;
- w->mode = syn_start_mode(start, &w->directive_row);
- w->row_starts_in_code = syn_row_starts_in_code(w);
+ w->mode = syn_start_mode(rule, start, &w->directive_row);
+ w->row_starts_in_code = syn_row_starts_in_code(w, start);
  w->text_seen = 0;
  w->escaped = 0;
  w->comment_start_end = SYN_NO_COMMENT;
@@ -748,6 +768,37 @@ static int syn_carries_open_state(const WpeSynWalk *w)
 }
 
 /**
+ * syn_line_comment_continues - Whether a comment to the end of the row runs
+ * into the next row.
+ * @w: the walk, stepped over the whole row, in a line comment.
+ *
+ * In C and C++ a backslash at the end of a `//` comment splices the next row
+ * onto it (the compiler removes the backslash and the row break before it
+ * reads comments), so `// c \` followed by `#define G 1` defines nothing.
+ * Only a language whose rule says so (line_splice) reads it that way.
+ */
+static int syn_line_comment_continues(const WpeSynWalk *w)
+{
+ return w->rule->line_splice && syn_ends_in_escaped_continue(w);
+}
+
+/**
+ * syn_block_opened_after_text - Whether the block comment the row leaves open
+ * opened after a token on its row.
+ * @w: the walk, stepped over the whole row, in a block comment.
+ *
+ * A comment that opened with nothing before it on its row (no token seen and
+ * the row itself began in code) lets the row that closes it start a
+ * directive; any other does not, and its state says so (SYN_AFTER_TEXT_BIT).
+ */
+static int syn_block_opened_after_text(const WpeSynWalk *w)
+{
+ if (w->mode != SYN_BLOCK || w->directive_row)
+  return 0;
+ return !(w->row_starts_in_code && !w->text_seen);
+}
+
+/**
  * syn_open_state - The state that hands the walk's open comment, string,
  * constant or directive to the next row.
  * @w: the walk, stepped over the whole row.
@@ -760,6 +811,8 @@ static WpeSynState syn_open_state(const WpeSynWalk *w)
 {
  if (w->mode != SYN_DIRECTIVE && w->directive_row)
   return w->mode | SYN_IN_DIRECTIVE_BIT;
+ if (syn_block_opened_after_text(w))
+  return w->mode | SYN_AFTER_TEXT_BIT;
  return w->mode;
 }
 
@@ -772,6 +825,8 @@ WpeSynState wpe_syn_walk_end(WpeSynWalk *w)
  if ((w->mode == SYN_STRING || w->mode == SYN_CHAR ||
       w->mode == SYN_DIRECTIVE) && syn_carries_open_state(w))
   return syn_open_state(w);
+ if (w->mode == SYN_LINE && syn_line_comment_continues(w))
+  return SYN_LINE;
  return WPE_SYN_START;
 }
 
@@ -818,7 +873,7 @@ static int syn_ends_without_state(const WpeSyntaxRule *rule,
 {
  int directive_row;
 
- if (syn_start_mode(start, &directive_row) != SYN_CODE)
+ if (syn_start_mode(rule, start, &directive_row) != SYN_CODE)
   return 0;
  return !syn_row_has_opener(rule, bytes, len);
 }

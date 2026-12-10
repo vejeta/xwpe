@@ -51,12 +51,20 @@ typedef struct wpeSyntaxRule {
  /* Inside a number, this character followed by a letter or digit belongs to
    the number (C++14 writes 1'000'000).  0 means none. */
  unsigned char number_separator;
+
+ /* Non-zero when a backslash at the end of a comment to the end of the row
+   joins the next row to it (C and C++ do: translation phase 2 splices rows
+   before comments are read).  0 means a row's comment ends with the row. */
+ unsigned char line_splice;
 } WpeSyntaxRule;
 
 /* Which option words of a syntax_def entry its file said (the entry's own
    words win over the installed entry of the same language). */
 #define WPE_SYNTAX_SAID_SPAN 1
 #define WPE_SYNTAX_SAID_SEPARATOR 2
+#define WPE_SYNTAX_SAID_SPLICE 4
+#define WPE_SYNTAX_SAID_ALL (WPE_SYNTAX_SAID_SPAN | WPE_SYNTAX_SAID_SEPARATOR | \
+                             WPE_SYNTAX_SAID_SPLICE)
 
 typedef struct wpeSyntaxExt {
  char **extension;

@@ -146,6 +146,7 @@ static void init_apostrophe_rules(void)
  rule_rust.reserved_word = (unsigned char **)rust_words;
  rule_rust.char_constant_span = 1;
  rule_rust.number_separator = 0;
+ rule_rust.line_splice = 0;
  rule_scala = rule_rust;
  rule_scala.reserved_word = NULL;
  rule_unbounded = WpeCxxSyntaxRule;
@@ -214,6 +215,10 @@ static void init_rules(void)
  *  constant opened in a directive. */
 #define S_STRING_IN_DIR (1 | 0x100)
 #define S_BLOCK_IN_DIR (4 | 0x100)
+/** A block comment that opened after text on its row. */
+#define S_BLOCK_AFTER (4 | 0x200)
+/** A `//` comment that a backslash carries to the next row. */
+#define S_LINE 7
 
 typedef struct {
  const char *name;
@@ -230,16 +235,16 @@ typedef struct {
  * rest pin the walk's other rules. */
 static const Row rows[] = {
  /* R1 */ { "R1 quote in a char constant", &WpeCSyntaxRule, S0,
-  "char q = '\"'; /* opened", -1, "KKKKTTTKTCCCKTMMMMMMMMM", S_BLOCK },
+  "char q = '\"'; /* opened", -1, "KKKKTTTKTCCCKTMMMMMMMMM", S_BLOCK_AFTER },
  /* R2 */ { "R2 char constant then a string", &WpeCSyntaxRule, S0,
   "char q = '\"'; char *s = \"a\"; /* opened", -1,
-  "KKKKTTTKTCCCKTKKKKTKTTKTCCCKTMMMMMMMMM", S_BLOCK },
+  "KKKKTTTKTCCCKTKKKKTKTTKTCCCKTMMMMMMMMM", S_BLOCK_AFTER },
  /* R3 */ { "R3 escaped quote constant", &WpeCSyntaxRule, S0,
-  "char a = '\\''; /* opened", -1, "KKKKTTTKTCCCCKTMMMMMMMMM", S_BLOCK },
+  "char a = '\\''; /* opened", -1, "KKKKTTTKTCCCCKTMMMMMMMMM", S_BLOCK_AFTER },
  /* R4 */ { "R4 escaped backslash constant", &WpeCSyntaxRule, S0,
-  "char b = '\\\\'; /* opened", -1, "KKKKTTTKTCCCCKTMMMMMMMMM", S_BLOCK },
+  "char b = '\\\\'; /* opened", -1, "KKKKTTTKTCCCCKTMMMMMMMMM", S_BLOCK_AFTER },
  /* R5 */ { "R5 slash in a char constant", &WpeCSyntaxRule, S0,
-  "int c = '/' * 2; /* opened", -1, "KKKTTTKTCCCTKTCKTMMMMMMMMM", S_BLOCK },
+  "int c = '/' * 2; /* opened", -1, "KKKTTTKTCCCTKTCKTMMMMMMMMM", S_BLOCK_AFTER },
  /* R6 */ { "R6 apostrophe in a directive", &WpeCSyntaxRule, S0,
   "#error don't /* opened", -1, "DDDDDDDDDDDDDMMMMMMMMM", S_BLOCK_IN_DIR },
 
@@ -275,7 +280,8 @@ static const Row rows[] = {
   "TT", S0 },
 
  /* what is handed on: block comments always, the rest by the continue rule */
- { "open comment is handed on", &WpeCSyntaxRule, S0, "a /* b", -1, "TTMMMM", S_BLOCK },
+ { "open comment is handed on", &WpeCSyntaxRule, S0, "a /* b", -1, "TTMMMM",
+  S_BLOCK_AFTER },
  { "string, no continue", &WpeCSyntaxRule, S0, "s = \"abc", -1, "TTKTCCCC", S0 },
  { "string, backslash continues", &WpeCSyntaxRule, S0, "s = \"abc \\", -1,
   "TTKTCCCCCC", S_STRING },
@@ -287,8 +293,8 @@ static const Row rows[] = {
   "DDDDDDDDDDD", S_DIR },
  { "directive, no continue", &WpeCSyntaxRule, S0, "#define X", -1,
   "DDDDDDDDD", S0 },
- { "line comment is never handed on", &WpeCxxSyntaxRule, S0, "// c \\", -1,
-  "MMMMMM", S0 },
+ { "line comment without a backslash is never handed on", &WpeCxxSyntaxRule,
+  S0, "// c", -1, "MMMM", S0 },
  { "underscore continues nothing when it quotes nothing", &rule_basic, S0,
   "x = \"abc _", -1, "TTKTCCCCCC", S0 },
  { "a continue column hands on an open string", &rule_fortran, S0,
@@ -308,7 +314,7 @@ static const Row rows[] = {
 
  /* R20: reads outside the row or the rule are bounded */
  { "R20 begin marker with no end marker", &rule_noend, S0, "a # b", -1,
-  "TTMMM", S_BLOCK },
+  "TTMMM", S_BLOCK_AFTER },
  { "R20 the same comment never closes", &rule_noend, S_BLOCK, "b # c", -1,
   "MMMMM", S_BLOCK },
  /* A NUL byte is also the byte a rule uses for "no string / no character
@@ -330,9 +336,9 @@ static const Row rows[] = {
 
  /* R7: a digit separator belongs to the number, so the comment after it opens */
  { "R7 C digit separator", &WpeCSyntaxRule, S0,
-  "int x = 1'000; /* opened", -1, "KKKTTTKTCCCCCKTMMMMMMMMM", S_BLOCK },
+  "int x = 1'000; /* opened", -1, "KKKTTTKTCCCCCKTMMMMMMMMM", S_BLOCK_AFTER },
  { "R7 a separator hides no comment opener", &WpeCSyntaxRule, S0,
-  "x = 1'0/*2'0 o", -1, "TTKTCCCMMMMMMM", S_BLOCK },
+  "x = 1'0/*2'0 o", -1, "TTKTCCCMMMMMMM", S_BLOCK_AFTER },
  { "R7 a separator between operators", &WpeCSyntaxRule, S0,
   "f(1'0,2'0);", -1, "TKCCCKCCCKK", S0 },
  { "R7 hex digit separator",&WpeCSyntaxRule, S0, "0x1F'FF", -1,
@@ -361,7 +367,7 @@ static const Row rows[] = {
  { "R18 an escaped close is no close", &WpeCSyntaxRule, S0, "'a\\'", -1,
   "TTTT", S0 },
  { "R18 too long for the span, the comment opens", &WpeCSyntaxRule, S0,
-  "x = 'ab; /* o", -1, "TTKTTTTKTMMMM", S_BLOCK },
+  "x = 'ab; /* o", -1, "TTKTTTTKTMMMM", S_BLOCK_AFTER },
  { "R18 span 0 is the unbounded reading", &rule_unbounded, S0,
   "x = 'ab; /* o", -1, "TTKTCCCCCCCCC", S0 },
  { "R18 Rust byte constant", &rule_rust, S0, "b'a'", -1, "TCCC", S0 },
@@ -377,11 +383,11 @@ static const Row rows[] = {
  { "R18 Rust one character only", &rule_rust, S0, "'ab'", -1, "TTTT", S0 },
  { "R8 Rust lifetime, the comment after it opens", &rule_rust, S0,
   "fn f(x: &'a str) { /* opened", -1,
-  "KKTTKTKTKTTTKKKKTKTMMMMMMMMM", S_BLOCK },
+  "KKTTKTKTKTTTKKKKTKTMMMMMMMMM", S_BLOCK_AFTER },
 
  /* R16: a Scala symbol is not a constant */
  { "R16 Scala symbol, the comment after it opens", &rule_scala, S0,
-  "x = 'sym; /* o", -1, "TTKTTTTTKTMMMM", S_BLOCK },
+  "x = 'sym; /* o", -1, "TTKTTTTTKTMMMM", S_BLOCK_AFTER },
  { "R16 Scala character", &rule_scala, S0, "'a'", -1, "CCC", S0 },
 
  /* R9-R12: a directive knows strings and constants, hands its state on, and
@@ -434,6 +440,41 @@ static const Row rows[] = {
   S_BLOCK_IN_DIR },
  { "M-d span 4 in a directive, a stray apostrophe is text", &WpeCSyntaxRule,
   S0, "#error don't /* x", -1, "DDDDDDDDDDDDDMMMM", S_BLOCK_IN_DIR },
+
+ /* F1: the compiler reads a hash after a block comment as a directive only
+  * when no token came before it on the row the comment opened on */
+ { "F1 a comment opened after code is handed on as such", &WpeCSyntaxRule, S0,
+  "int c0; /* open", -1, "KKKTTTKTMMMMMMM", S_BLOCK_AFTER },
+ { "F1 its closing row starts no directive", &WpeCSyntaxRule, S_BLOCK_AFTER,
+  "*/ #define C1 1", -1, "MMTTTTTTTTTTTTC", S0 },
+ { "F1 a comment opened first on its row lets the closing row start one",
+  &WpeCSyntaxRule, S0, "/* open", -1, "MMMMMMM", S_BLOCK },
+ { "F1 and the closing row starts a directive", &WpeCSyntaxRule, S_BLOCK,
+  "   b */ #define Y 7", -1, "MMMMMMMTDDDDDDDDDDD", S0 },
+ { "F1 the mark rides across a row that stays in the comment",
+  &WpeCSyntaxRule, S_BLOCK_AFTER, " */ /* still", -1, "MMMTMMMMMMMM",
+  S_BLOCK_AFTER },
+ { "F1 and the row that closes it starts no directive", &WpeCSyntaxRule,
+  S_BLOCK_AFTER, " */ #define P1 1", -1, "MMMTTTTTTTTTTTTC", S0 },
+ { "F1 a comment after a comment that opened first is still first",
+  &WpeCSyntaxRule, S_BLOCK, "*/ /* still", -1, "MMTMMMMMMMM", S_BLOCK },
+ { "F1 a mark on a state that is no comment is damaged", &WpeCSyntaxRule,
+  (S_STRING | 0x200), "ab", -1, "TT", S0 },
+
+ /* F8: a backslash at the end of a // comment splices the next row on (C and
+  * C++ only) */
+ { "F8 C++ line comment with a backslash is handed on", &WpeCxxSyntaxRule, S0,
+  "// c \\", -1, "MMMMMM", S_LINE },
+ { "F8 the next row is all comment", &WpeCxxSyntaxRule, S_LINE,
+  "#define G2 1", -1, "MMMMMMMMMMMM", S0 },
+ { "F8 and may be spliced again", &WpeCxxSyntaxRule, S_LINE, "x \\", -1,
+  "MMM", S_LINE },
+ { "F8 an escaped backslash splices nothing", &WpeCxxSyntaxRule, S0,
+  "// c \\\\", -1, "MMMMMMM", S0 },
+ { "F8 a language that does not splice ends the comment with the row",
+  &rule_rust, S0, "// c \\", -1, "MMMMMM", S0 },
+ { "F8 and reads a line-comment state as code", &rule_rust, S_LINE,
+  "x", -1, "T", S0 },
 
  /* M8: a comment word is a whole word on both sides */
  { "M8 REM starts a comment only at a word start", &rule_basic, S0,
@@ -608,7 +649,8 @@ static void fuzz_row(const WpeSyntaxRule *rule, const unsigned char *row_text,
  */
 static void fuzz_rule(const WpeSyntaxRule *rule)
 {
- static const int starts[] = { S0, S_STRING, S_CHAR, S_BLOCK, S_DIR };
+ static const int starts[] = { S0, S_STRING, S_CHAR, S_BLOCK, S_DIR,
+                               S_BLOCK_AFTER, S_BLOCK_IN_DIR, S_LINE };
  unsigned char alphabet[FUZZ_ALPHABET_MAX];
  unsigned char row[FUZZ_ROW_MAX];
  int n = build_alphabet(rule, alphabet);
@@ -660,9 +702,34 @@ static void check_shipped_option(const char *ext, int span, int separator)
  }
 }
 
+/**
+ * check_shipped_splice - Only C and C++ join a backslash-ended // comment to
+ * the next row; the parser must have read that from the shipped file.
+ */
+static void check_shipped_splice(void)
+{
+ static const struct { const char *ext; int want; } cases[] = {
+  { ".c", 1 }, { ".cpp", 1 }, { ".h", 1 }, { ".rs", 0 }, { ".java", 0 },
+  { ".go", 0 }, { ".scala", 0 }, { ".py", 0 }
+ };
+ unsigned i;
+
+ for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+  const WpeSyntaxRule *rule = shipped_rule(cases[i].ext);
+
+  checks++;
+  if (!rule || rule->line_splice != cases[i].want) {
+   printf("FAIL: shipped %s: line_splice %d, expected %d\n", cases[i].ext,
+          rule ? rule->line_splice : -1, cases[i].want);
+   failures++;
+  }
+ }
+}
+
 /** The values the design gives each language (Q6); the rest read 0 and 0. */
 static void check_shipped_options(void)
 {
+ check_shipped_splice();
  check_shipped_option(".c", 4, '\'');
  check_shipped_option(".cpp", 4, '\'');
  check_shipped_option(".h", 4, '\'');

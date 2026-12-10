@@ -25,7 +25,8 @@ Bugs fixed in 1.6.x:
   b"` opens no comment); a comment opened in a directive and closed on a later
   row leaves that row a directive again; a directive starts only as the first
   thing on a row (a comment before it does not count, so `/* c */ #define X`
-  is a directive), so the `#` of Scala's `A#B` or Rust's `r#"x"#` no longer
+  is a directive, but only when the comment opened with nothing before it on
+  its row: after `int c0; /* open` the row `*/ #define C1 1` is code), so the `#` of Scala's `A#B` or Rust's `r#"x"#` no longer
   colours the rest of the row.  A quote taken by a backslash (`echo \"hi # c`
   in a shell script, `\"a % c` in TeX) no longer starts a string, and a `/*`
   inside a PHP or SQL string no longer opens a comment.  A Fortran string
@@ -40,7 +41,15 @@ Bugs fixed in 1.6.x:
   the old reading, a preprocessor directive included.  An unknown option word
   is named in a box and ignored.  Opening a file with syntax colours works out
   the colour state of its rows once instead of twice, and without reading the
-  colour of each byte: a 137000-row header opens about 60 ms sooner.
+  colour of each byte.
+* In C and C++ a backslash at the end of a `//` comment joins the next row to
+  it, as the compiler reads it: after `// c \` the row `#define G 1` is part
+  of the comment.  The `syntax_def` option word `line-splice=1` says a
+  language does this (the C and C++ entries set it).  Deleting a row, and
+  recovering a file with `wpe -r`, now colour the rows as opening the same
+  text does: the row that moves up after a deleted comment opener is no longer
+  painted as inside the comment, and a recovered window's rows are no longer
+  left without a colour state.
 * Opening an IDL (`.pro`) or SuperMongo (`.sm`) file that holds a comment no
   longer reads one byte before a buffer (found under a memory-checking build).
   The `;` of IDL and the `#` of SuperMongo are now comments to the end of the

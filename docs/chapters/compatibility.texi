@@ -1368,7 +1368,17 @@ in the compiler and in other editors.  Scala's @code{A#B} and Rust's
 @code{r#"x"#} are plain text.  Comments do not count as something on the
 row: @code{/* c */ #define X} and a row that starts inside a comment and
 closes it before its @code{#} are directives, as the compiler reads them,
-while @code{a /* c */ # x} is not.
+while @code{a /* c */ # x} is not.  The comment must have opened with nothing
+before it on its row: after @code{int c0; /* open} the row
+@code{*/ #define C1 1} is code, because a token came before the comment.
+
+@item A backslash at the end of a @code{//} comment
+In C and C++ a backslash at the end of a @code{//} comment joins the next row
+to it before comments are read, so @code{// c \} followed by
+@code{#define G2 1} defines nothing and both rows are comment.  The original
+ended the comment with its row.  Other languages (Java, Rust, Go) keep that
+reading; the @code{line-splice} option word of the @file{syntax_def} entry
+tells which behaviour a language has.
 
 @item Strings and constants in a directive
 In the original a @code{/*} inside a string of a @code{#define} opened a

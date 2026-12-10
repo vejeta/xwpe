@@ -195,6 +195,38 @@ scan() {
         else pointer_use(before, after)
       }
     }
+    # Rule 3, the other end: the result of e_sc_txt( is stored into a c_sw and
+    # nowhere else, and the result of e_syntax_state_after( is the whole
+    # right-hand side of a store into an element of c_sw (rule 3 checks the
+    # whole side; this checks that the call is on a store at all, so it is
+    # not compared with a number or put through arithmetic).  A declaration
+    # (the type before the name) is no call.
+    function is_declaration(before) {
+      return before ~ /(^|[^A-Za-z0-9_])(int|WpeSynState)[ \t]*[*]?[ \t]*$/
+    }
+    function scan_scan_call(    rest, off, pos, before) {
+      rest = line; off = 0
+      while (match(rest, /(^|[^A-Za-z0-9_])e_sc_txt[ \t]*[(]/)) {
+        pos = RSTART
+        if (substr(rest, pos, 1) != "e") pos++
+        before = substr(line, 1, off + pos - 1)
+        if (!is_declaration(before) && before !~ /c_sw[ \t]*=[ \t]*$/) flag("assign")
+        off += pos + 7
+        rest = substr(rest, pos + 8)
+      }
+    }
+    function scan_state_call(    rest, off, pos, before) {
+      rest = line; off = 0
+      while (match(rest, /(^|[^A-Za-z0-9_])e_syntax_state_after[ \t]*[(]/)) {
+        pos = RSTART
+        if (substr(rest, pos, 1) != "e") pos++
+        before = substr(line, 1, off + pos - 1)
+        if (!is_declaration(before) &&
+            before !~ /c_sw[ \t]*[[][^;]*[]][ \t]*=[ \t]*$/) flag("assign")
+        off += pos + 20
+        rest = substr(rest, pos + 21)
+      }
+    }
     BEGIN { blank_incom = 0; n_owners = split(owners, own, " ")
             is_owner = 0
             for (i = 1; i <= n_owners; i++) if (own[i] == file) is_owner = 1
@@ -207,6 +239,8 @@ scan() {
       if (kind == "src") {
         if (!is_owner && fields != "" && (line ~ field_re || line ~ offsetof_re)) flag("fields")
         if (line ~ /c_sw/) state_uses()
+        if (line ~ /e_sc_txt/) scan_scan_call()
+        if (line ~ /e_syntax_state_after/) scan_state_call()
       }
     }' "$2"
 }
@@ -261,8 +295,18 @@ EOF
 /* a lexical field read by its offset */
 int canary_offset(void) { return offsetof(WpeSyntaxRule, string_constant); }
 EOF
+  cat > "$WORK/we_canary10.c" <<'EOF'
+/* the filled array kept under another name, or thrown away */
+void canary_scan_alias(FENSTER *f) { int *states = e_sc_txt(NULL, f->b); (void)states; }
+EOF
+  cat > "$WORK/we_canary11.c" <<'EOF'
+/* the state after a row compared with a number */
+int canary_state_compare(BUFFER *b, int y) { return e_syntax_state_after(b, y, 0) == 5; }
+EOF
   cat > "$WORK/we_clean.c" <<'EOF'
 /* what the rules allow */
+int *e_sc_txt(int *c_sw, BUFFER *b);
+int e_syntax_state_after(const BUFFER *b, int y, int state);
 #define COMMENT_NOTE "a string_constant in a literal is no read"
 /* c_sw[y] = 5; in a comment is no store, cs->string_constant either */
 void clean_rows(FENSTER *f, BUFFER *b, int *c_sw, int i)
@@ -286,10 +330,11 @@ void clean_pointer(FENSTER *f, BUFFER *b)
  f->c_sw = e_sc_txt(f->c_sw, b);
 }
 EOF
-  for n in 1 2 3 4 5 6 7 8 9; do
+  for n in 1 2 3 4 5 6 7 8 9 10 11; do
     case $n in
       1) want=retired ;; 2) want=fields ;; 3) want=assign ;; 4) want=compare ;;
       5) want=use ;; 6) want=use ;; 7) want=use ;; 8) want=assign ;; 9) want=fields ;;
+      10) want=assign ;; 11) want=assign ;;
     esac
     scan src "$WORK/we_canary$n.c" "$fields_all" > "$WORK/canary$n.out"
     grep -q "^$want	" "$WORK/canary$n.out" || {

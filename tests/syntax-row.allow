@@ -22,7 +22,9 @@ fields|we_lines.c|6|the comment toggle reads the delimiters it inserts, no state
 # A line inserted or removed in the text moves the states with its rows: the
 # new rows start in the state of the row they were cut from (the buffer
 # owner's copy; the next recompute fixes them).
-assign|we_buffer.c|1|states move with the rows they belong to, no meaning read
+# A row delete hands the row that moves up the state the first deleted row
+# started in.
+assign|we_buffer.c|2|states move with the rows they belong to, no meaning read
 # The same move reads the state of the row the new rows are cut from, holds
 # the array under a local name while it moves the tail, and grows it with the
 # row table.  Nothing in it asks what a state means.

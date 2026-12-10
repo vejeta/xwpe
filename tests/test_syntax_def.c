@@ -19,7 +19,8 @@
  * @word: the word; @is_option: set to 1 when it is an option (name=value),
  * 0 when it is the first word of the next entry.
  * Return: 1 when it is fine, 0 for an option with an unknown name or a value
- * out of range (char-span 0..12, number-separator one byte).
+ * out of range (char-span 0..12, number-separator one byte, line-splice 0
+ * or 1).
  */
 static int option_word_ok(const char *word, int *is_option)
 {
@@ -38,6 +39,9 @@ static int option_word_ok(const char *word, int *is_option)
     if (!strncmp(word, "number-separator", (size_t)(eq - word)) &&
         eq - word == (long)strlen("number-separator"))
         return strlen(eq + 1) == 1;
+    if (!strncmp(word, "line-splice", (size_t)(eq - word)) &&
+        eq - word == (long)strlen("line-splice"))
+        return !strcmp(eq + 1, "0") || !strcmp(eq + 1, "1");
     return 0;
 }
 

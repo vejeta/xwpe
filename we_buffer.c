@@ -1694,6 +1694,11 @@ static void buffer_syntax_move(BUFFER *b, int y, int n_del, int n_ins, int old_m
   memmove(c_sw + y + n_ins, c_sw + y + n_del, (size_t)tail * sizeof(int));
  for (i = y; i < y + n_ins; i++)
   c_sw[i] = seed;
+ /* A pure delete moves the row below the span up into row y, with the state
+    that row started in.  Row y now follows the rows above the span, so it
+    starts where the first deleted row did. */
+ if (n_ins == 0 && tail > 0)
+  c_sw[y] = seed;
  buffer_syntax_note(b, y, y + n_ins);
 }
 

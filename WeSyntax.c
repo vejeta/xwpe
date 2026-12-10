@@ -62,13 +62,13 @@ unsigned char *WpeCxxReservedWord[] = {
 WpeSyntaxRule WpeCSyntaxRule = {
  WpeCReservedWord, WpeCLongOperator, "~^()[]{}<>+-/*%=|&!.?:,;", "/*", "*/",
  "", '\"', '\'', '#', '\\', '\\', '\0', -1, 1000, -1, "",
- WPE_SYN_C_CHAR_SPAN, '\''
+ WPE_SYN_C_CHAR_SPAN, '\'', 1
 };
 
 WpeSyntaxRule WpeCxxSyntaxRule = {
  WpeCxxReservedWord, WpeCxxLongOperator, "~^()[]{}<>+-/*%=|&!.?:,;", "/*",
  "*/", "//", '\"', '\'', '#', '\\', '\\', '\0', -1, 1000, -1, "",
- WPE_SYN_C_CHAR_SPAN, '\''
+ WPE_SYN_C_CHAR_SPAN, '\'', 1
 };
 
 /*WpeSyntaxExt WpeCSyntaxExt   = { ".c", &WpeCSyntaxRule };
@@ -175,7 +175,7 @@ static void WpeSyntaxAddBuiltinRules(void)
  new_syntax->extension = (char **)WpeExpArrayCreate(1, sizeof(char *), 1);
  new_syntax->extension[0] = strdup(".c");
  new_syntax->syntax_rule = &WpeCSyntaxRule;
- new_syntax->options_said = WPE_SYNTAX_SAID_SPAN | WPE_SYNTAX_SAID_SEPARATOR;
+ new_syntax->options_said = WPE_SYNTAX_SAID_ALL;
  WpeExpArrayAdd((void **)&WpeSyntaxDef, &new_syntax);
  /* C++ Syntax (".C", ".cpp", ".cxx", ".cc", ".h", and ".hpp" extensions) */
  new_syntax = WpeMalloc(sizeof(WpeSyntaxExt));
@@ -187,7 +187,7 @@ static void WpeSyntaxAddBuiltinRules(void)
  new_syntax->extension[4] = strdup(".h");
  new_syntax->extension[5] = strdup(".hpp");
  new_syntax->syntax_rule = &WpeCxxSyntaxRule;
- new_syntax->options_said = WPE_SYNTAX_SAID_SPAN | WPE_SYNTAX_SAID_SEPARATOR;
+ new_syntax->options_said = WPE_SYNTAX_SAID_ALL;
  WpeExpArrayAdd((void **)&WpeSyntaxDef, &new_syntax);
  /*WpeSyntaxDef[2] = &WpeHSyntaxExt;*/
 }
@@ -313,6 +313,7 @@ static int WpeSyntaxNeedWord(ECNT *cn, const WpeSyntaxSource *src, char *word, s
 /** The words that may follow the three column numbers of an entry. */
 #define WPE_SYNTAX_OPT_SPAN "char-span"
 #define WPE_SYNTAX_OPT_SEPARATOR "number-separator"
+#define WPE_SYNTAX_OPT_SPLICE "line-splice"
 
 /** Room for the sentence of a refused option word: it is cut to this. */
 #define WPE_SYNTAX_OPT_BOX_SIZE 80
@@ -382,6 +383,15 @@ static int WpeSyntaxApplyOption(WpeSyntaxExt *ext, const char *word)
    return 0;
   ext->syntax_rule->number_separator = (unsigned char)value[0];
   ext->options_said |= WPE_SYNTAX_SAID_SEPARATOR;
+  return 1;
+ }
+ if (name_len == strlen(WPE_SYNTAX_OPT_SPLICE) &&
+     !strncmp(word, WPE_SYNTAX_OPT_SPLICE, name_len))
+ {
+  if (strcmp(value, "0") && strcmp(value, "1"))
+   return 0;
+  ext->syntax_rule->line_splice = (unsigned char)(value[0] == '1');
+  ext->options_said |= WPE_SYNTAX_SAID_SPLICE;
   return 1;
  }
  return 0;
@@ -474,6 +484,7 @@ static void WpeSyntaxParseFile(ECNT *cn, const WpeSyntaxSource *src,
   new_syntax->syntax_rule = WpeMalloc(sizeof(WpeSyntaxRule));
   new_syntax->syntax_rule->char_constant_span = 0;
   new_syntax->syntax_rule->number_separator = 0;
+  new_syntax->syntax_rule->line_splice = 0;
   if (fscanf(syntax_file, "%d", &reserved_num) != 1)
   {
    e_error("Error reading syntax_def", 0, cn->fb);
@@ -648,10 +659,9 @@ static WpeSyntaxExt *WpeSyntaxFindInstalled(const WpeSyntaxExt *entry,
 static int WpeSyntaxAnyOptionMissing(WpeSyntaxExt **defs)
 {
  int i;
- unsigned char all = WPE_SYNTAX_SAID_SPAN | WPE_SYNTAX_SAID_SEPARATOR;
 
  for (i = 0; i < WpeExpArrayGetSize(defs); i++)
-  if ((defs[i]->options_said & all) != all)
+  if ((defs[i]->options_said & WPE_SYNTAX_SAID_ALL) != WPE_SYNTAX_SAID_ALL)
    return 1;
  return 0;
 }
@@ -697,6 +707,9 @@ static void WpeSyntaxFillFromInstalled(ECNT *cn)
   if (!(WpeSyntaxDef[i]->options_said & WPE_SYNTAX_SAID_SEPARATOR))
    WpeSyntaxDef[i]->syntax_rule->number_separator =
     same->syntax_rule->number_separator;
+  if (!(WpeSyntaxDef[i]->options_said & WPE_SYNTAX_SAID_SPLICE))
+   WpeSyntaxDef[i]->syntax_rule->line_splice =
+    same->syntax_rule->line_splice;
  }
  WpeSyntaxFreeEntries(installed);
 }

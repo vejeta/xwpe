@@ -297,3 +297,38 @@ def test_idl_and_supermongo_files_open_clean(tmp_path):
 def test_c_file_with_a_comment_open_to_the_end_opens_clean(tmp_path):
     seed = "int a;\n/* never closed\n  still here\n"
     _open_clean(tmp_path, "t.c", seed, "still here")
+
+
+KEY_CTRL_Y = "\x19"
+KEY_CTRL_W = "\x17"
+OPEN_THEN_CODE = "/* a\n bee */ int x;\nint d = 4;\n"
+
+
+# @scenario SC-synrow-R21b
+def test_row_delete_paints_the_row_that_moves_up_like_a_fresh_open(tmp_path):
+    """Ctrl-Y on the first row of `/* a` / ` bee */ int x;`: the row that
+    moves up no longer follows an open comment, so it is painted as code,
+    as the saved file is painted when it is opened."""
+    (tmp_path / "fresh_delete").mkdir()
+    with _open(tmp_path, "t.c", OPEN_THEN_CODE) as w:
+        assert wait_screen(w, "int d"), "the file did not open"
+        w.key(KEY_CTRL_Y)
+        _same_as_fresh_open(tmp_path, w, "delete")
+
+
+# @scenario SC-synrow-R21b
+def test_recovered_window_is_painted_like_a_fresh_open(tmp_path):
+    """`wpe -r` brings back t.c from its .ESV.  The colours of its rows are
+    worked out for the recovered text, so a comment opened on one row is
+    still a comment on the next."""
+    (tmp_path / "t.c").write_text("int x;\n")
+    (tmp_path / "t.c.ESV").write_text(OPEN_THEN_CODE)
+    with WpeSession(str(tmp_path), "other\n", filename="other.txt",
+                    args=("-r",), wait=2.0) as w:
+        w.key(KEY_CTRL_W, delay=0.8)
+        assert wait_screen(w, "int d"), "t.c was not recovered"
+        note = _fg(w, "/* a")
+        assert _fg(w, "bee") == note, \
+            "the row after the opener of the recovered text is not a comment"
+        assert _fg(w, "x;") != note, "the comment ran past its closer"
+        assert _fg(w, "int d") == _fg(w, "int x;")

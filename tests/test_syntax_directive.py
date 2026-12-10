@@ -124,6 +124,51 @@ def test_directive_on_the_row_a_comment_closes_is_a_directive(tmp_path):
         assert _fg(w, "below") == _fg(w, "plain")
 
 
+# @scenario SC-synrow-F1
+def test_hash_after_a_comment_opened_after_code_is_no_directive(tmp_path):
+    """gcc reads a # after a block comment as a directive only when no token
+    came before it on the row the comment opened on: after `int c0; /* open`
+    the row `*/ #define C1 1` is code."""
+    rows = "int c0; /* open\n*/ #define C1 1\nint after;\n"
+    with _session(tmp_path, "t.c", rows) as w:
+        assert wait_screen(w, "more words"), "the file did not open"
+        assert _fg(w, "#define") == _fg(w, "plain"), \
+            "the # after a comment opened after code painted a directive"
+        assert _fg(w, "/* open") != _fg(w, "plain")
+
+
+# @scenario SC-synrow-F1
+def test_the_after_code_mark_rides_across_several_comment_rows(tmp_path):
+    rows = "int p0; /* open\n */ /* still\n */ #define P1 1\nint after;\n"
+    with _session(tmp_path, "t.c", rows) as w:
+        assert wait_screen(w, "more words"), "the file did not open"
+        assert _fg(w, "#define") == _fg(w, "plain"), \
+            "the mark of the opening row was lost on the way"
+
+
+# @scenario SC-synrow-F8
+def test_backslash_splices_a_cpp_line_comment_onto_the_next_row(tmp_path):
+    """The compiler joins `// c \\` and the row below before it reads
+    comments, so the #define is part of the comment and defines nothing."""
+    rows = "// c \\\n#define G2 1\nint after;\n"
+    with _session(tmp_path, "t.cpp", rows) as w:
+        assert wait_screen(w, "more words"), "the file did not open"
+        note = _fg(w, "// c")
+        assert note != _fg(w, "plain")
+        assert _colours(w, "#define G2 1") == {note}, \
+            "the row spliced onto the comment is not painted as comment"
+        assert _fg(w, "after") != note, "the comment ran past the splice"
+
+
+# @scenario SC-synrow-F8
+def test_backslash_ends_a_java_line_comment_with_the_row(tmp_path):
+    rows = "// c \\\nint jx;\n"
+    with _session(tmp_path, "t.java", rows) as w:
+        assert wait_screen(w, "more words"), "the file did not open"
+        assert _fg(w, "jx") != _fg(w, "// c"), \
+            "a language that does not splice carried the comment on"
+
+
 # @scenario SC-synrow-R12
 def test_hash_after_code_and_a_comment_is_no_directive(tmp_path):
     with _session(tmp_path, "t.c", "a = 1; /* c */ # x /* opened\n") as w:

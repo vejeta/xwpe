@@ -6,7 +6,7 @@ long register return short signed sizeof static
 struct switch typedef union unsigned void volatile
 while
 0
-~^()[]{}<>+-/*%=|&!.?:,; /* */ NULL NULL "'#\\  -1 -1 1000 char-span=4 number-separator='
+~^()[]{}<>+-/*%=|&!.?:,; /* */ NULL NULL "'#\\  -1 -1 1000 char-span=4 number-separator=' line-splice=1
 
 6
 .C .cc .cpp .cxx .h .hpp
@@ -21,7 +21,7 @@ static_cast struct switch template this throw true try
 typedef typeid typename union unsigned using virtual void
 volatile wchar_t while xor xor_eq
 0
-~^()[]{}<>+-/*%=|&!.?:,; /* */ // NULL "'#\\  -1 -1 1000 char-span=4 number-separator='
+~^()[]{}<>+-/*%=|&!.?:,; /* */ // NULL "'#\\  -1 -1 1000 char-span=4 number-separator=' line-splice=1
 
 .f
 64
