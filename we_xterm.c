@@ -2004,10 +2004,115 @@ static void e_x_apply_resize(int win_pixel_w, int win_pixel_h)
     same XClearArea path the shim uses for its own growth-margin clears, so the
     band matches the surrounding background and never flashes real content. */
  e_x_backbuf_clear_outside(win_pixel_w, win_pixel_h, snap_w, snap_h);
- /* The grid, its buffers and the layout follow at the top of the key reader
-    (e_x_apply_pending_resize), never from this callback: the editor may be
-    in the middle of a paint that still reads the old grid. */
+ /* The size is only noted here: the editor may be in the middle of a paint
+    that still reads the old grid.  The key reader takes it at its top
+    (e_x_apply_pending_resize), or at once when the hook runs inside one of
+    the reader's own Xlib calls (e_x_live_resize_reflow). */
  e_x_set_pending_size(win_pixel_w, win_pixel_h);
+}
+
+/* Where the editor is when the window system gives it a size.  Under
+   libx11-compat the hook below runs INSIDE whichever Xlib call pumped the
+   platform's events, because AppKit holds the thread in a modal loop for the
+   whole drag; a real X server never does that.  Wayland has the same
+   difference (no synchronous pointer query, so the pump can run under a
+   paint) and answers it with one apply point at the top of its reader.  Here
+   the point is widened by the length of one Xlib call, and only the key
+   reader's own calls are inside it: an XPending, and the flush and probe of
+   the wait that sleeps for a key.  A size that arrives anywhere else (a
+   paint's flush, the desk repaint's pointer poll, a hold, a callback) is
+   only noted. */
+static int e_x_at_take_point;     /* inside one Xlib call of the key reader */
+static int e_x_live_taking;       /* a live take is running now */
+static int e_x_live_took;         /* a live take changed the grid, not yet told */
+
+/**
+ * e_x_take_point_enter - The key reader is about to make one Xlib call at
+ * which a size may be taken.
+ *
+ * Written by this function and e_x_take_point_leave only.  What the user
+ * gets: a window dragged while the editor waits for a key follows the drag.
+ */
+static void e_x_take_point_enter(void)
+{
+ e_x_at_take_point = 1;
+}
+
+/** e_x_take_point_leave - The Xlib call of the take point has returned. */
+static void e_x_take_point_leave(void)
+{
+ e_x_at_take_point = 0;
+}
+
+/**
+ * e_x_live_take_allowed - May a size given now be taken at once?
+ *
+ * Only at a take point, and never under a take that is running: the layout
+ * owner keeps a second walk pending, the take must not start another.
+ */
+static int e_x_live_take_allowed(void)
+{
+ return e_x_at_take_point && !e_x_live_taking;
+}
+
+/**
+ * e_x_take_live_size - Take the newest noted size now, inside the Xlib call
+ * the hook runs in.
+ *
+ * The same take the key reader would make as its next statement
+ * (e_x_apply_pending_resize), earlier by no editor step.  When the grid
+ * changed the reader hands the resize sentinel before it reads any key
+ * (e_x_live_took_take), so a box's loop is told of its new size first.
+ */
+static void e_x_take_live_size(void)
+{
+ e_x_live_taking = 1;
+ if (e_x_apply_pending_resize())
+  e_x_live_took = 1;
+ e_x_live_taking = 0;
+}
+
+/**
+ * e_x_live_took_take - Did a live take change the grid since the reader last
+ * asked?  Asking clears the answer.
+ *
+ * The reader calls it as the statement after each Xlib call of a take point
+ * and returns WPE_RESIZE when it says yes, so no key is handed to a loop
+ * whose geometry is still the old one.
+ */
+static int e_x_live_took_take(void)
+{
+ int took = e_x_live_took;
+
+ e_x_live_took = 0;
+ return took;
+}
+
+/**
+ * e_x_refuse_read_under_take - Refuse a key read that starts inside a live
+ * take.
+ *
+ * The take runs inside an Xlib call that the platform's modal loop holds: a
+ * reader entered there would wait for a key for ever and the window would
+ * freeze.  The walk reads no key (wpe_layout_say_pending), so nothing does
+ * today; this keeps a future path that does from freezing the window.  The
+ * reader answers with the cancel key, which every box closes on, and writes
+ * a trace line so the path is found.
+ * Return: 1 when the read is refused.
+ */
+static int e_x_refuse_read_under_take(void)
+{
+ if (!e_x_live_taking)
+  return 0;
+ wpe_ui_trace("key read under a live take");
+ e_input_was_char = 0;
+ return 1;
+}
+
+/** e_x_live_took_pending - Is a live take not yet handed on?  Asking keeps it. */
+static int e_x_live_took_pending(void)
+{
+ return e_x_live_took;
 }
 
 /* libx11-compat live-resize hook: invoked on each tick of the macOS modal
@@ -2015,6 +2120,8 @@ static void e_x_apply_resize(int win_pixel_w, int win_pixel_h)
 static void e_x_live_resize_reflow(int win_pixel_w, int win_pixel_h)
 {
  e_x_apply_resize(win_pixel_w, win_pixel_h);
+ if (e_x_live_take_allowed())
+  e_x_take_live_size();
 }
 
 /* Register the reflow hook with libx11-compat if it is present.  Declared weak
@@ -2161,7 +2268,10 @@ int e_x_getch()
  int keyboard_watched;
  WpeWaitMark wait_mark;           /* what the owner had seen before the wait */
  int notice;                      /* what the owner says happened during it */
+ int queued;                      /* events XPending found in the queue */
 
+ if (e_x_refuse_read_under_take())
+  return WPE_ESC;
  if (e_x_apply_pending_resize())
   return WPE_RESIZE;
  /* A size the grid kept, or one it cut down, is said here: after the size a
@@ -2195,7 +2305,16 @@ int e_x_getch()
      the one point where nothing is being drawn. */
   if (e_x_apply_pending_resize() || wpe_layout_run_pending())
    return WPE_RESIZE;
-  if (!XPending(WpeXInfo.display))
+  e_x_take_point_enter();
+  queued = XPending(WpeXInfo.display);
+  e_x_take_point_leave();
+  /* A size the hook took inside that call is handed on before any key. */
+  if (e_x_live_took_take())
+  {
+   e_input_was_char = 0;
+   return WPE_RESIZE;
+  }
+  if (!queued)
   {
    extern int e_d_async_pending;
    extern void e_d_place_cursor_in_messages(void);
@@ -2203,6 +2322,12 @@ int e_x_getch()
     e_d_place_cursor_in_messages();
    wait_mark = wpe_paint_wait_begin();
    e_x_wait_for_event(E_X_WAIT_NO_BOUND, E_X_WAKE_ON_ANY_EVENT);
+   /* A size the wait's own look at the queue took is handed on first. */
+   if (e_x_live_took_take())
+   {
+    e_input_was_char = 0;
+    return WPE_RESIZE;
+   }
    /* A build that ended while the editor waited can put another window on
       top, and an answer can wait for the key loop's turn.  No physical key
       was consumed, so the wait says so with a code of its own and the key
@@ -2217,7 +2342,15 @@ int e_x_getch()
     return notice;
    }
   }
-  if (!XPending(WpeXInfo.display))
+  e_x_take_point_enter();
+  queued = XPending(WpeXInfo.display);
+  e_x_take_point_leave();
+  if (e_x_live_took_take())
+  {
+   e_input_was_char = 0;
+   return WPE_RESIZE;
+  }
+  if (!queued)
    continue;
   XNextEvent(WpeXInfo.display, &report);
 
@@ -3010,14 +3143,26 @@ static void e_x_wait_for_event(int bound_ms, int wake_on)
                        "the keyboard") == 0);
  /* The flush comes first: Xlib's flush reads the socket into its queue, so
     whatever it read is looked at by the probe below and not slept on. */
+ if (wake_on == E_X_WAKE_ON_ANY_EVENT)
+  e_x_take_point_enter();
  XFlush(WpeXInfo.display);
+ if (wake_on == E_X_WAKE_ON_ANY_EVENT)
+  e_x_take_point_leave();
  if (WpeXInfo.lost)
+  return;
+ /* A size the hook took inside the flush wakes the key reader, which hands
+    it on before it looks at anything else: it must not sleep with it. */
+ if (e_x_live_took_pending())
   return;
  /* XCheckIfEvent reads what the server has sent before it gives up, so an
     event still in the socket is found as well; the probe leaves every
     event queued. */
+ if (wake_on == E_X_WAKE_ON_ANY_EVENT)
+  e_x_take_point_enter();
  XCheckIfEvent(WpeXInfo.display, &ev, probe, (XPointer)&found);
- if (found)
+ if (wake_on == E_X_WAKE_ON_ANY_EVENT)
+  e_x_take_point_leave();
+ if (found || e_x_live_took_pending())
   return;
  e_fd_hold_wait(watched, bound_ms);
 }

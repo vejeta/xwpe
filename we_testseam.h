@@ -77,6 +77,7 @@
  X(KEYQ, "keyq", 0, WPE_SEAM_WAYLAND, "the Nth growth of the Wayland key queue, and every one after it") \
  X(WAIT_BOX, "wait-box", 0, WPE_SEAM_ALWAYS, "the assistant's waiting box: every open is refused, as when no window or memory is there") \
  X(PAINT_REFUSE, "paint-refuse", 0, WPE_SEAM_ALWAYS, "the first N keeps of a paint for the key loop are refused, as when the queue is full") \
+ X(VIEW_IN_WALK, "view-in-walk", 0, WPE_SEAM_ALWAYS, "the Nth view made while the layout walk runs, that one only, as when no memory is there") \
  X(HOST_ANNOUNCE, "host-announce", 0, WPE_SEAM_ALWAYS, "the hosted engine's edit list: allocations refused from the Nth announced edit on, as when no memory is there")
 
 /* WPE_TEST_FAULT_<ID>: the fault ids, from 0, in the table's order. */

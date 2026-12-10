@@ -151,6 +151,15 @@ int  wpe_layout_resize_pending(void);
 void wpe_layout_screen_resized(int old_scol, int old_slns);
 /* The walk when one is pending; non-zero when it ran. */
 int  wpe_layout_run_pending(void);
+/* True while the walk runs: nothing it reaches may open a box or read a key. */
+int  wpe_layout_walk_running(void);
+/* A draw of the walk is out of memory: noted while the walk runs, so the
+   sentence is said by the key reader's top and not inside the walk.  Returns
+   1 when it was noted; 0 when no walk runs and the caller says it itself. */
+int  wpe_layout_note_no_memory(const char *what);
+/* Say the sentence the walk noted; called by the key readers at the top of a
+   read, where nothing is being drawn. */
+void wpe_layout_say_pending(void);
 unsigned wpe_layout_generation(void);
 
 #endif /* WE_LAYOUT_H */

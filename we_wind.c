@@ -14,6 +14,7 @@
 #include "we_paint.h"
 #include "we_pmsg.h"
 #include "we_layout.h"
+#include "we_testseam.h"
 #include "we_startcmd.h"
 #include "we_startplan.h"
 #include <stdarg.h>
@@ -2082,7 +2083,19 @@ void e_build_record_say(FENSTER *f, int what)
   e_startcmd_say(f, not_saved);
 }
 
-/*         First opening of a window                 */
+/** What the layout walk names when a window's view cannot be made again. */
+#define E_FIRSTL_NO_MEMORY "a window's view"
+
+/**
+ * e_firstl - First opening of a window: make its view and frame.
+ * @f: the window.
+ * @sw: the view kind of e_ed_kst.
+ *
+ * When there is no memory for the view the user is told at once, unless this
+ * runs inside the layout walk after a resize (the desk repaint calls it for
+ * every window): the walk reads no key, so the sentence is noted and the key
+ * reader says it at its next top.
+ */
 void e_firstl(FENSTER *f, int sw)
 {
  /* Pass the window's existing view (f->pic) into e_ed_kst: when it is
@@ -2093,7 +2106,7 @@ void e_firstl(FENSTER *f, int sw)
     repaints the whole window tree repeatedly. New windows initialise
     f->pic = NULL at creation, so the close is skipped for them. */
  f->pic = e_ed_kst(f, f->pic, sw);
- if (f->pic == NULL)
+ if (f->pic == NULL && !wpe_layout_note_no_memory(E_FIRSTL_NO_MEMORY))
   e_error(e_msg[ERR_LOWMEM], 1, f->fb);
 }
 
@@ -2145,14 +2158,35 @@ int e_window_eol_toggle(FENSTER *f)
  return(0);
 }
 
+/**
+ * e_view_refused_by_test - Does a test ask this view to be refused?
+ *
+ * Only with the test guard and XWPE_TEST_FAULT=view-in-walk:N: the Nth view
+ * made while the layout walk runs is refused, as when no memory is there, so
+ * a row can show that the walk says so after it, not inside it.
+ */
+static int e_view_refused_by_test(void)
+{
+ static int views_in_walk;
+ int nth = wpe_test_fault_count(WPE_TEST_FAULT_VIEW_IN_WALK);
+
+ if (nth == 0 || !wpe_layout_walk_running())
+  return 0;
+ views_in_walk++;
+ return views_in_walk == nth;
+}
+
 /*   open section of screen and save background  */
 PIC *e_open_view(int xa, int ya, int xe, int ye, int col, int sw)
 {
- PIC *pic = MALLOC(sizeof(PIC));
+ PIC *pic;
  int i, j;
  int w = xe - xa + 1;
  int h = ye - ya + 1;
 
+ if (e_view_refused_by_test())
+  return(NULL);
+ pic = MALLOC(sizeof(PIC));
  if (pic == NULL) return(NULL);
  wpe_layout_frame_outside(xa, ya, xe, ye, sw);
  pic->a.x = xa;
