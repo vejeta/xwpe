@@ -17,7 +17,8 @@
 # The guarded callers these lines hang from are the six exported functions of
 # the back buffer, e_x_refresh, fk_show_cursor's caller, wpe_render_chrome, the
 # renderer's present and blit, e_x_display_end, e_x_refit_font_for_dpi,
-# e_x_resize_frame, e_XLookupString and wpe_x_dump_ppm.
+# e_x_resize_frame, e_x_im_lookup (we_xim.c, which asks the owner itself) and
+# wpe_x_dump_ppm.
 
 # --- WeXterm.c: the start-up path, which runs before a display can be lost ---
 WeXterm.c|WpeXInit|34|startup|opens the display, installs both handlers, maps the window
@@ -47,7 +48,7 @@ we_xbackbuf.c|bb_carry_picture|1|below|the carry of a guarded remake, which the 
 we_xbackbuf.c|bb_copy_to_window|1|below|the copy of a guarded present or restore
 
 # --- we_xterm.c: the glyph and box primitives behind e_x_refresh ---
-we_xterm.c|e_x_key_press_code|0|below|decodes one key through the guarded e_XLookupString; read by the key reader and the guarded e_x_kbhit
+we_xterm.c|e_x_key_press_code|0|below|decodes one key through e_x_im_lookup, which asks the owner first; read by the key reader and the guarded e_x_kbhit
 we_xterm.c|e_x_hold_serve_queued|1|below|answers the selection requests of a held button's wait, which asks the owner of the connection before and after the wait (fk_x_hold_wait)
 we_xterm.c|e_x_hold_take_queued|1|below|takes and drops the pointer events of a held button's wait, behind the same two questions (fk_x_hold_wait)
 we_xterm.c|e_x_probe_wakes_a_hold_or_key|0|below|the held button's wake probe, run by XCheckIfEvent in the wait that asks the owner of the connection (fk_x_hold_wait)

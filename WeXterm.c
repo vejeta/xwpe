@@ -26,6 +26,7 @@
 #include "Xwpe.h"
 #include "WeXterm.h"
 #include "we_xbackbuf.h"
+#include "we_xim.h"
 #include "we_render.h"
 
 /* needed for the time being to call old routines */
@@ -1785,6 +1786,10 @@ void WpeXInit(int *argc, char **argv)
  }
 
  XMapWindow(WpeXInfo.display, WpeXInfo.window);
+
+ /* The input method exists before the first key, so a dead key typed first
+    keeps its accent. */
+ e_x_im_open(WpeXInfo.display, WpeXInfo.window);
 
 #ifdef HAVE_XFT
  /* The glyph surface follows the back buffer through its owner, also when the

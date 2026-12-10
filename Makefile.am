@@ -153,7 +153,7 @@ we_SOURCES = \
 # scripts (WPE_FEATURE_SOURCES, below) so that "this object is not here" is
 # answered by name: not built here, or a blind scan.  The word before each
 # list is the configure option's (see `we --version`).
-X11_SOURCES     = we_xterm.c WeXterm.c we_xbackbuf.c
+X11_SOURCES     = we_xterm.c WeXterm.c we_xbackbuf.c we_xim.c
 CAIRO_SOURCES   = we_render_cairo.c
 GPM_SOURCES     = we_gpm.c
 VTERM_SOURCES   = we_vterm.c
@@ -283,6 +283,7 @@ noinst_HEADERS = \
   WeString.h \
   WeXterm.h \
   we_xbackbuf.h \
+  we_xim.h \
   WeProg.h \
   WeExpArr.h \
   we_debpath.h \
@@ -1570,6 +1571,22 @@ test_xbackbuf_SOURCES = tests/test_xbackbuf.c we_xbackbuf.c we_grid.c
 test_xbackbuf_CFLAGS = $(TEST_CFLAGS) $(X_CFLAGS) $(XFT_CFLAGS) $(NCURSESW_CFLAGS)
 endif
 
+# One owner of the X11 input method (we_xim.c): tests/check-x11-input-method.sh
+# fails when another file names an Xlib input-method function, or when the
+# owner is opened anywhere but at the start of the window (WeXterm.c).  It
+# scans sources, so it runs on every build.
+TESTS += tests/check-x11-input-method.sh
+# test_xim runs the owner with Xlib replaced by a recorder (no display): the
+# context exists before the first key, is focused once, a key the method keeps
+# gives no text, a lost server gets no request, and a half typed accent is
+# dropped by a reset.
+if HAVE_X11
+check_PROGRAMS += test_xim
+TESTS += test_xim
+test_xim_SOURCES = tests/test_xim.c we_xim.c
+test_xim_CFLAGS = $(TEST_CFLAGS) $(X_CFLAGS) $(XFT_CFLAGS) $(NCURSESW_CFLAGS)
+endif
+
 # test_xcells runs the refresh's cell walk with the renderer, the back buffer
 # and Xlib replaced by a recorder (no display): a loss found inside the request
 # of one cell ends the row there, on both routes of a refresh, and no request
@@ -1586,7 +1603,7 @@ check_PROGRAMS += test_hold
 TESTS += test_hold
 test_hold_SOURCES = tests/test_hold.c we_hold.c
 test_hold_CFLAGS = $(AM_CFLAGS)
-test_xcells_SOURCES = tests/test_xcells.c we_xterm.c we_grid.c we_path.c we_fmt.c
+test_xcells_SOURCES = tests/test_xcells.c we_xterm.c we_xim.c we_grid.c we_path.c we_fmt.c
 test_xcells_CFLAGS = $(AM_CFLAGS)
 test_xcells_LDADD = $(X_LIBS) $(XFT_LIBS) $(LIBM)
 endif
@@ -2249,6 +2266,9 @@ EXTRA_DIST = \
   tests/check-x11-lost-owner.sh \
   tests/x11-lost-owner.allow \
   tests/test_xbackbuf.c \
+  tests/test_xim.c \
+  tests/check-x11-input-method.sh \
+  tests/x11/test_input_method.py \
   tests/test_xcells.c \
   tests/test_hold.c \
   tests/test_grid.c \

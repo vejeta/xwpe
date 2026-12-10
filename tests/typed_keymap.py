@@ -58,6 +58,12 @@ TYPED_CHARACTERS = (
     "日本語"
     "\U0001d11e")
 
+# The dead keys of the layout, by their key symbol names: a key that makes
+# no character of its own and combines with the next one (the input method
+# decides the accent).  They take the spare keys after the characters.  A row
+# presses one by name (xwpe.key("dead_acute")).
+DEAD_KEYS = ("dead_acute", "dead_grave")
+
 # The first spare key (an evdev name, <I208>) and the last one an X server
 # can address.
 FIRST_SPARE_KEY = 208
@@ -75,10 +81,11 @@ def _check_capacity():
     """The characters must fit the spare keys; fail at import, not as a
     silent loss of the last ones."""
     room = LAST_SPARE_KEY - FIRST_SPARE_KEY + 1
-    if len(TYPED_CHARACTERS) > room or len(set(TYPED_CHARACTERS)) != \
-            len(TYPED_CHARACTERS):
+    if len(TYPED_CHARACTERS) + len(DEAD_KEYS) > room or \
+            len(set(TYPED_CHARACTERS)) != len(TYPED_CHARACTERS):
         raise CharacterNotInKeymap(
-            "TYPED_CHARACTERS must be unique and at most %d long" % room)
+            "TYPED_CHARACTERS must be unique and, with DEAD_KEYS, at most "
+            "%d long" % room)
 
 
 _check_capacity()
@@ -160,6 +167,12 @@ def require_key_name(name, layout_loaded=True):
     a US key nor a character at all."""
     if US_KEY_NAME.match(name):
         return
+    if name in DEAD_KEYS:
+        if not layout_loaded:
+            raise CharacterNotInKeymap(
+                "the display has no typed layout (it was started without "
+                "-noreset): it has no key named %r" % name)
+        return
     char = key_name_character(name)
     if char is not None:
         require_typeable(char, layout_loaded)
@@ -186,6 +199,10 @@ def symbols_text():
     for offset, char in enumerate(TYPED_CHARACTERS):
         lines.append('    key <I%d> { type="ONE_LEVEL", [ U%04X ] };'
                      % (FIRST_SPARE_KEY + offset, ord(char)))
+    first_dead = FIRST_SPARE_KEY + len(TYPED_CHARACTERS)
+    for offset, name in enumerate(DEAD_KEYS):
+        lines.append('    key <I%d> { type="ONE_LEVEL", [ %s ] };'
+                     % (first_dead + offset, name))
     lines.append('};')
     return "\n".join(lines) + "\n"
 

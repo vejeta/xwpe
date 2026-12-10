@@ -23,6 +23,7 @@
 /* partial conversion in place */
 #include "WeXterm.h"
 #include "we_xbackbuf.h"
+#include "we_xim.h"
 
 /* The display's own flushes (expose, frame, backbuffer copies) show what is
    already on the screen: they are not content and are not asked of the
@@ -139,6 +140,7 @@ static void e_x_display_end(void)
  if (!WpeXInfo.display)
   return;
 
+ e_x_im_close();
  if (WpeRender.cleanup)
   WpeRender.cleanup();
 #ifdef HAVE_XFT
@@ -264,64 +266,6 @@ int WpeDllInit(int *argc, char **argv)
 int nseg[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
 XSegment seg[8][WPE_MAXSEG];
 int scol[8] = { 0, 0, 15, 15, 15, 15, 0, 0 };
-
-/**
- * e_x_no_key - The answer for a key that cannot be decoded.
- * @keysym_return: receives NoSymbol, so no dead key is left waiting for the
- * letter that was to follow it.
- *
- * What the user gets: a key the editor cannot turn into a character (one that
- * arrived after the X server went away, a modifier pressed on its own) types
- * nothing and leaves nothing half typed, so the next key pressed is the
- * user's own and not the tail of a compose sequence.
- * Return: 0, no character.
- */
-static int e_x_no_key(KeySym *keysym_return)
-{
-    if (keysym_return)
-	*keysym_return = NoSymbol;
-    return (0);
-}
-
-int e_XLookupString(XKeyEvent *event, char *buffer_return, int buffer_size,
-		    KeySym *keysym_return, XComposeStatus *status)
-{
-    static int first = 1;
-    static XIC xic;
-    static XIM xim;
-    Status xim_status;
-
-    /* The first key opens the input method, and every key with an IM server
-       goes through XFilterEvent: both are traffic to a server that may be
-       gone. */
-    if (!e_x_conn_usable("the event queue"))
-	return e_x_no_key(keysym_return);
-
-    if (first) {
-	first = 0;
-	if (!XSetLocaleModifiers(""))
-	    XSetLocaleModifiers("@im=none");
-	xim = XOpenIM(event->display, NULL, NULL, NULL);
-	if (xim)
-	    xic = XCreateIC(xim,
-			    XNInputStyle, XIMPreeditNothing | XIMStatusNothing,
-			    XNClientWindow, WpeXInfo.window,
-			    XNFocusWindow, WpeXInfo.window, NULL);
-	else
-	    xic = NULL;
-    }
-    if (xic) {
-	if (XFilterEvent((XEvent*)event, WpeXInfo.window))
-	    return (0);
-
-	*keysym_return = NoSymbol;
-	return (XmbLookupString(xic, event, buffer_return, buffer_size,
-				keysym_return, &xim_status));
-    }
-
-    return (XLookupString(event, buffer_return, buffer_size,
-			  keysym_return, status));
-}
 
 void e_flush_xrect()
 {
@@ -1662,8 +1606,6 @@ static const e_compose_entry compose_table[] = {
  { 0, 0, 0 }
 };
 
-static KeySym e_compose_pending = 0;
-
 static int e_compose_dead(KeySym dead, int base)
 {
  const e_compose_entry *e;
@@ -1888,7 +1830,7 @@ static int e_x_key_press_code(XKeyEvent *ev)
  unsigned int key_b;
  int c;
 
- charcount = e_XLookupString(ev, (char *)buffer, BUFSIZE, &keysym, NULL);
+ charcount = e_x_im_lookup(ev, (char *)buffer, BUFSIZE, &keysym);
  key_b = ev->state;
  e_x_key_noted_keysym = keysym;
  e_x_key_noted_state = key_b;
@@ -1902,22 +1844,22 @@ static int e_x_key_press_code(XKeyEvent *ev)
  c = e_x_chord_code(ev, key_b);
  if (c != 0)
  {
-  e_compose_pending = 0;
+  e_x_im_compose_drop();
   return(c);
  }
  if (charcount == 0 && keysym >= XK_dead_grave && keysym <= XK_dead_horn)
  {
-  e_compose_pending = keysym;
+  e_x_im_compose_set(keysym);
   return(0);
  }
- if (e_compose_pending && charcount == 1)
+ if (e_x_im_compose_pending() && charcount == 1)
  {
-  int composed = e_compose_dead(e_compose_pending, buffer[0]);
-  e_compose_pending = 0;
+  int composed = e_compose_dead(e_x_im_compose_pending(), buffer[0]);
+  e_x_im_compose_drop();
   if (composed > 0)
    return composed;
  }
- e_compose_pending = 0;
+ e_x_im_compose_drop();
  /* The keys the table binds (function keys, the cursor block, Shift+Tab
     arriving as ISO_Left_Tab, Break, the Sun keys) are decoded by the
     one table every display shares. */
