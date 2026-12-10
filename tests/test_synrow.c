@@ -305,6 +305,8 @@ static const Row rows[] = {
   "MMMMMMMMM", S0 },
  { "REM inside a name is not", &rule_basic, S0, "remark", -1, "TTTTTT", S0 },
  { "reserved word, any case", &rule_basic, S0, "print x", -1, "KKKKKTT", S0 },
+ { "reserved word then underscore is a name", &WpeCSyntaxRule, S0, "int_x", -1,
+  "TTTTT", S0 },
  { "two-character operator", &rule_longops, S0, "a<=b", -1, "TKKT", S0 },
  { "comment column", &rule_longops, S0, "a<=bc", -1, "TKKTM", S0 },
  { "special column makes the row a comment", &rule_fortran, S0, "C note", -1,
@@ -743,6 +745,37 @@ static void check_shipped_options(void)
 }
 
 /**
+ * check_walk_stops_at_the_row_length - The walk reads no byte past the row.
+ *
+ * What the user gets: a row painted from a buffer that holds more text after
+ * it (a segment of a longer line) is coloured by its own bytes only: a
+ * reserved word that ends where the row ends is a reserved word, whatever
+ * byte follows it in the buffer.  The table rows are copied to buffers of
+ * their exact size, where only a sanitizer sees a read past the end; this
+ * row keeps more text in the buffer.
+ */
+static void check_walk_stops_at_the_row_length(void)
+{
+ static const unsigned char buffer[] = "int_x";
+ WpeSynWalk w;
+ char out[4];
+ WpeSynState end;
+ int i;
+
+ checks++;
+ wpe_syn_walk_begin(&w, &WpeCSyntaxRule, buffer, 3, S0);
+ for (i = 0; i < 3; i++)
+  out[i] = class_letter(wpe_syn_walk_step(&w));
+ out[3] = '\0';
+ end = wpe_syn_walk_end(&w);
+ if (strcmp(out, "KKK") != 0 || end != S0) {
+  printf("FAIL: a walk of 3 bytes of \"int_x\" read past its length: %s, end %d\n",
+         out, (int)end);
+  failures++;
+ }
+}
+
+/**
  * run_fuzz - Fuzz every language the shipped syntax_def holds.
  * Return: how many rules were fuzzed.
  */
@@ -777,6 +810,7 @@ int main(void)
  for (i = 0; i < sizeof rows / sizeof rows[0]; i++)
   run_row(&rows[i]);
  run_continues();
+ check_walk_stops_at_the_row_length();
  rules = run_fuzz();
  if (rules == 0 && failures == 0)
   failures++;
