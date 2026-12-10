@@ -16,8 +16,6 @@ Requires: gcc.
 """
 import os
 import pty
-import select
-import time
 
 import pyte
 
@@ -46,33 +44,25 @@ def _session(workdir, fname='t.c'):
     master_fd, slave = pty.openpty()
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, [fname], workdir, workdir,
-        master_fd, slave, (80, 30))
+        master_fd, slave, (80, 30),
+        on_output=gui_owner.screen_feeder(stream),
+        read_in_waits=True)
     os.close(slave)
-    return owned, master_fd, screen, stream
+    return owned, master_fd, screen
 
 
-def _drain(master_fd, stream, timeout):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        r, _, _ = select.select([master_fd], [], [], 0.1)
-        if r:
-            try:
-                data = os.read(master_fd, 65536)
-            except OSError:
-                break
-            if not data:
-                break
-            stream.feed(data.decode('utf-8', 'replace'))
+def _let_editor_answer(timeout):
+    gui_owner.read_for(timeout, "the editor's answer")
 
 
 def _run_keys(workdir, keys, settle=3.0):
-    owned, fd, screen, stream = _session(workdir)
+    owned, fd, screen = _session(workdir)
     try:
-        _drain(fd, stream, 1.0)
+        _let_editor_answer(1.0)
         for k in keys:
             os.write(fd, k.encode())
-            _drain(fd, stream, 0.5)
-        _drain(fd, stream, settle)
+            _let_editor_answer(0.5)
+        _let_editor_answer(settle)
         ran = any(RAN in line for line in screen.display)
         alive = owned.proc.poll() is None
         return ran, alive, screen
@@ -98,11 +88,11 @@ def test_run_via_alt_u(tmp_path):
 
 def test_make_via_f9_builds_executable(tmp_path):
     """F9 (Make) compiles and links -- the executable appears on disk."""
-    owned, fd, screen, stream = _session(str(tmp_path))
+    owned, fd, screen = _session(str(tmp_path))
     try:
-        _drain(fd, stream, 1.0)
+        _let_editor_answer(1.0)
         os.write(fd, F9.encode())
-        _drain(fd, stream, 4.0)
+        _let_editor_answer(4.0)
         assert owned.proc.poll() is None, "wpe died on F9 (Make)"
         # xwpe builds "<basename>.e" next to the source (gcc -o ./t.e ./t.o).
         exe = os.path.join(str(tmp_path), 't.e')

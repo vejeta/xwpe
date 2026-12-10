@@ -91,6 +91,8 @@ static void note_request(void)
 
 /* The owner of the connection lives in WeXterm.c, which this test does not
    link: these are the predicates it holds, and the test is the server. */
+void wpe_ui_trace(const char *fmt, ...) { (void)fmt; }   /* the click's trace line is a row's */
+
 int e_x_conn_usable(const char *what)
 {
 	(void)what;
@@ -234,7 +236,6 @@ COLOR (*e_n_u_clr)(int fb);
 void (*e_pr_u_col_kasten)(int xa, int ya, int x, int y, FENSTER *f, int sw);
 int (*fk_mouse)(int g[]);
 int (*fk_u_grab_pointer)(int on);
-int (*fk_u_drag_next)(int *px, int *py);
 EHoldWake (*fk_u_hold_wait)(int bound_ms);
 int (*e_u_refresh)(void);
 int (*e_u_getch)(void);

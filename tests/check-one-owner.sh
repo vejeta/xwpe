@@ -98,6 +98,9 @@ refresh|wrefresh|doupdate|endwin|resizeterm|def_prog_mode|reset_prog_mode|reset_
 tcsetattr|tcgetattr we_term.o we_child.o
 e_mouse_tracking_enable|e_mouse_tracking_disable we_term.o
 wpe_http_open|wpe_http_request|wpe_http_wait we_ai_http_sync.o
+wpe_symbols_open|wpe_symbols_jump|wpe_symbols_close we_cmdpal.o
+wpe_symbols_scan we_symwin.o
+wpe_symbols_scan_buffer|wpe_symbols_row|wpe_symbols_rows_free we_progn.o
 EOF
 
 # Who has the terminal has one owner, the terminal session of we_term.c: the
@@ -118,6 +121,16 @@ EOF
 # too once they take plans.  The sites not converted yet are counted lines
 # of the allow file, each with the pass that converts it.
 
+# The symbols of the front file have one owner (we_symbols.c): only it asks
+# the language server for a file's outline (the e_lsp_file_symbols_ calls),
+# and only the palette (we_cmdpal.c) opens, takes from, jumps through and
+# closes a list.  A second importer is a second owner of the request and of
+# the list's life.  No allow line exists for either rule.  The scan of a
+# buffer has one owner too (we_symwin.c): the palette's list and Show
+# Definition's search (we_progn.c) both read a text through
+# wpe_symbols_scan_buffer and its row reader, and only we_symwin.c calls
+# the scan itself, so the two cannot disagree on what a file defines.
+
 # The display's connection has one owner: the X11 backend.  Any other name
 # that starts like an Xlib, Xft or Xrm call, a cairo-xlib call or one of the
 # backend's own functions is a symbol only that backend may import; what
@@ -128,6 +141,8 @@ cat > "$WORK/prefixrules" <<'EOF'
 X[A-Za-z] we_xterm.o WeXterm.o we_render_cairo.o we_xbackbuf.o
 cairo_xlib_ we_render_cairo.o
 e_x_ we_xterm.o WeXterm.o we_render_cairo.o we_xbackbuf.o
+e_lsp_file_symbols_ we_symbols.o
+wpe_symbols_(open|count|at|names|cut|unlisted|jump|close) we_cmdpal.o
 EOF
 
 # The source scan: "word-regex  source files allowed to contain it".
@@ -196,7 +211,7 @@ lsp_units_field we_lsp_pos.c
 e_lsp_units_make we_lsp_pos.c
 lsp_char_key we_lsp_pos.c
 REG_NOTEOL we_rowfind.c
-isalnum we_rowfind.c we_fl_fkt.c we_prog.c we_synrow.c we_errpat.c
+isalnum we_rowfind.c we_fl_fkt.c we_prog.c we_progn.c we_synrow.c we_symbols.c we_errpat.c
 uselocale we_rowfind.c
 newlocale we_rowfind.c
 c_locale_name
@@ -1074,7 +1089,7 @@ done
 # its fills before it is used.
 FILLS=$(echo fk_u_locate fk_u_cursor fk_u_putchar u_bioskey e_frb_u_menue \
   e_s_u_clr e_n_u_clr e_pr_u_col_kasten fk_mouse fk_u_grab_pointer \
-  fk_u_drag_next fk_u_hold_wait e_u_refresh e_u_getch e_u_sys_ini e_u_sys_end \
+  fk_u_hold_wait e_u_refresh e_u_getch e_u_sys_ini e_u_sys_end \
   WpeMouseChangeShape WpeMouseRestoreShape e_u_d_switch_out \
   e_u_switch_screen e_u_deb_out e_u_system e_u_key_take e_u_type_ahead_drop e_u_type_ahead_settle e_u_typed_take WpeDisplayEnd \
   e_clip_os_set e_u_focus_editor e_u_raise_editor e_u_palette_rgb e_u_key_facts \

@@ -1,0 +1,6 @@
+class FOO
+feature
+  make is
+    do
+    end
+end

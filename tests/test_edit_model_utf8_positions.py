@@ -178,7 +178,6 @@ def _found(found, action, field):
 
 
 # @scenario SC-edit-model-utf8-17
-@still_open("undo of an overwrite gives back other text than the model; not yet classified")
 def test_covering_row_r001_undo_after_an_overwrite_gives_back_what_the_model_says(tmp_path):
     """Editor-attributed `undo text`, the largest group of the run: an `é`,
     a brace and a blank typed, Shift-Left, a blank, Ctrl-U, in overwrite mode
@@ -234,7 +233,6 @@ def test_covering_row_r009_a_second_ctrl_y_on_an_empty_file_is_no_step(tmp_path)
 
 
 # @scenario SC-edit-model-utf8-14
-@still_open("a block indent that changes nothing still records an undo step")
 def test_covering_row_r038_block_indent_that_changes_nothing_records_no_step(tmp_path):
     """Editor-attributed `block_indent steps`: Ctrl-K I after a typed brace,
     Backspace and Ctrl-U: the text is unchanged yet the editor records a step
@@ -322,9 +320,10 @@ def test_undo_of_a_letter_typed_while_a_block_is_shown_keeps_that_block(tmp_path
 
 
 # @scenario SC-edit-model-utf8-16
-def test_undo_of_a_byte_typed_over_a_wide_character_marks_the_character(tmp_path):
+def test_undo_of_a_byte_typed_over_a_wide_character_keeps_the_block(tmp_path):
     """Overwrite mode, a `}` typed over an `é`, a block set elsewhere, and
-    Ctrl-U: the `é` comes back marked, as the text a replacement puts back."""
+    Ctrl-U: the `é` comes back and the block the user set stays where it is,
+    as for a key typed over a one-byte character."""
     found = _replay(tmp_path, "r020", [LIT, ("type", "é".encode()), ("left", None),
                                        ("type", b"}"), ("end", None), ("shift_left", None),
                                        ("undo", None)])

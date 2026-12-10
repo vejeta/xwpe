@@ -89,7 +89,7 @@ file is the active window.
 | `Alt-Q J` | subtypes (vi down) | What extends/implements the type -- inheritance downward. |
 | `Alt-Q V` | expand selection (**V**isual) | Grow the block mark by *syntax* (token -> expr -> call -> statement -> block); pairs with `Alt-Q F`. |
 | `Alt-Q U` | highlight **U**ses | Mark every occurrence of the symbol in the current file (search by meaning, not text). |
-| `Alt-Q O` | **O**utline | The file's symbols in a popup; `RET` jumps. |
+| `Alt-Q O` | **O**utline | The file's symbols in the command palette's `@` list (no server needed, none started); type to narrow, `RET` jumps. |
 | `Alt-Q Y` | inla**Y** hints (toggle) | Inferred `: T` types shown as a distinct grey pill at end-of-line on un-annotated vals. |
 | `Alt-Q M` | se**M**antic colours (toggle) | Server-driven highlighting: types, calls, params and vars get distinct colours the regex lexer cannot tell apart. |
 | `Alt-Q L` | code **L**enses | The `run`/`debug`/`test` and reference annotations the server attaches to definitions. |
@@ -110,9 +110,9 @@ all (`Ctrl-U` undo, `Ctrl-R` redo).
 Hover, signature help and the problem messages (`Alt-Q .` / `Alt-Q ,`) appear as
 small tooltips **at the cursor**, not a centred dialog -- so do the completion
 (`Alt-Q C`) and code-action (`Alt-Q A`) lists. A tooltip closes on **any key**
-(its bottom border says so); the project-wide browse lists -- Outline (`Alt-Q O`)
-and Workspace symbols (`Alt-Q W`) -- stay a normal dialog, since the cursor is
-irrelevant to those.
+(its bottom border says so); the project-wide browse list -- Workspace symbols
+(`Alt-Q W`) -- stays a normal dialog, since the cursor is irrelevant to it.
+Outline (`Alt-Q O`) is the command palette's `@` list.
 
 These peeks **chain**: while a tooltip is up you can press `Alt-Q` and another
 action letter to run it in one motion -- e.g. `Alt-Q .` to land on a problem,

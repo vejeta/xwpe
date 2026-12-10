@@ -10,6 +10,7 @@
 
 #include "edit.h"
 #include "we_fdloop.h"
+#include "we_render.h"
 
 /* What the trace and the status row call the desk's repaint a hold asks for. */
 #define E_HOLD_DESK_WHAT "the desk after a held button"
@@ -22,12 +23,35 @@
 /* The position fk_mouse gives is in eighths of a cell. */
 #define E_HOLD_CELL_SUBDIV 8
 
+/* The pointer as the last level read gave it, in eighths of a cell. */
+static int s_hold_eighths_x;
+static int s_hold_eighths_y;
+
+/**
+ * e_hold_pointer_pixels - Where the pointer is, in pixels.
+ * @px, @py: receive the position of the last level read of a hold.
+ *
+ * What the user gets: a scrollbar thumb follows the pointer pixel by pixel
+ * along its track, not cell by cell.  The terminal has no pixels: its cell
+ * counts as one, so the position is the cell.
+ */
+void e_hold_pointer_pixels(int *px, int *py)
+{
+ int cell_w = WpeRender.font_width > 0 ? WpeRender.font_width : 1;
+ int cell_h = WpeRender.font_height > 0 ? WpeRender.font_height : 1;
+
+ *px = s_hold_eighths_x * cell_w / E_HOLD_CELL_SUBDIV;
+ *py = s_hold_eighths_y * cell_h / E_HOLD_CELL_SUBDIV;
+}
+
 /**
  * e_hold_level - Read where the pointer is and which buttons are down.
  * @h: the hold; its mask is kept.
  *
  * One level read through the display's pointer slot; the cell is published
  * in e_mouse for the caller's step.
+ * A display that is gone answers E_MOUSE_DISPLAY_LOST: the read is then no
+ * release, and the hold ends as lost (e_hold_read_ended).
  * Return: the held mask, 0 when no button is down.
  */
 static int e_hold_level(EHold *h)
@@ -39,7 +63,9 @@ static int e_hold_level(EHold *h)
  g[1] = 0;
  g[2] = 0;
  g[3] = 0;
- fk_mouse(g);
+ h->level_lost = (fk_mouse(g) == E_MOUSE_DISPLAY_LOST);
+ s_hold_eighths_x = g[2];
+ s_hold_eighths_y = g[3];
  e_mouse.x = g[2] / E_HOLD_CELL_SUBDIV;
  e_mouse.y = g[3] / E_HOLD_CELL_SUBDIV;
  h->buttons = g[1];
@@ -125,6 +151,28 @@ static int e_hold_step_for(EHold *h, EHoldPace pace, EHoldWake wake, long now)
 }
 
 /**
+ * e_hold_read_ended - The level read found no button down: say why.
+ * @h: the hold.
+ *
+ * A display that is gone reports no button too, and that is not the user
+ * letting go: the hold ends as lost, so the caller does not act on a click
+ * that is not the user's.  Otherwise it notes the editor's own time of the
+ * release, the one the repeat delay is counted against, so a test can tell a
+ * click from a hold by the editor's clock and not by how late the release
+ * reached it.
+ */
+static void e_hold_read_ended(EHold *h)
+{
+ if (h->level_lost)
+ {
+  h->why = E_HOLD_END_LOST;
+  return;
+ }
+ h->why = E_HOLD_END_RELEASE;
+ h->release_ms = (long)wpe_clock_ms();
+}
+
+/**
  * e_hold_first_turn - The first step of a hold: no wait.
  * @h: the hold; @pace: how the caller steps.
  *
@@ -136,19 +184,39 @@ static int e_hold_step_for(EHold *h, EHoldPace pace, EHoldWake wake, long now)
 static int e_hold_first_turn(EHold *h, EHoldPace pace)
 {
  long first_ms = E_HOLD_REPEAT_MS;
+ int mask;
 
- int mask = e_hold_level(h);
-
+ h->repeating = (pace == E_HOLD_REPEAT);
+ h->press_ms = (long)wpe_clock_ms();
+ mask = e_hold_level(h);
  if (!mask)
  {
-  h->why = E_HOLD_END_RELEASE;
+  e_hold_read_ended(h);
   return 0;
  }
  h->why = E_HOLD_STEP_FIRST;
  if (pace == E_HOLD_REPEAT)
   first_ms = E_HOLD_REPEAT_DELAY_MS;
- h->tick_due_ms = (long)wpe_clock_ms() + first_ms;
+ h->tick_due_ms = h->press_ms + first_ms;
+ h->steps++;
  return mask;
+}
+
+/**
+ * e_hold_trace_repeat - Say in the trace how a repeating hold went.
+ * @h: the hold, at its end.
+ *
+ * One line: when the editor read the press and the release (its monotonic
+ * clock in ms, the release -1 when the hold did not end by it) and the steps
+ * the caller took.  A click shorter than the repeat delay by this clock has
+ * one step, however late the release reached the editor.
+ */
+static void e_hold_trace_repeat(const EHold *h)
+{
+ if (!h->repeating)
+  return;
+ wpe_ui_trace("hold repeat press-read=%ld release-read=%ld steps=%d",
+              h->press_ms, h->release_ms, h->steps);
 }
 
 /**
@@ -158,6 +226,50 @@ static int e_hold_first_turn(EHold *h, EHoldPace pace)
 static int e_hold_over(const EHold *h)
 {
  return h->why >= E_HOLD_END_RELEASE;
+}
+
+/**
+ * e_hold_loop_resized - The desk was laid out under a hold that goes on: it
+ * takes the new geometry.
+ * @self: the EHold, as the loop was entered with it.
+ */
+static void e_hold_loop_resized(void *self)
+{
+ EHold *h = (EHold *)self;
+
+ h->retrack_ok = h->retrack(h->retrack_ctx);
+}
+
+/**
+ * e_hold_laid_out - Was the desk laid out for a new size in this wake?
+ * @h: the hold; @wake: what the wait reported.
+ *
+ * The display says so itself (the terminal), or the owner takes the size the
+ * display only noted (X11, Wayland).  A hold that goes on after a new size
+ * is told in either case, once.
+ * Return: non-zero when the desk has a new size.
+ */
+static int e_hold_laid_out(EHold *h, EHoldWake wake)
+{
+ if (wake == E_HOLD_WAKE_LAID_OUT)
+ {
+  if (h->retrack)
+   e_hold_loop_resized(h);
+  return 1;
+ }
+ return wpe_paint_loop_resized(&h->loop);
+}
+
+/**
+ * e_hold_retracked - After a new size: can this hold go on?
+ * @h: the hold, told of the new size.
+ *
+ * A hold that ends on a new size has no retrack and says no.
+ * Return: non-zero when it takes the new geometry and goes on.
+ */
+static int e_hold_retracked(const EHold *h)
+{
+ return h->retrack != NULL && h->retrack_ok;
 }
 
 /**
@@ -183,7 +295,7 @@ static int e_hold_turn_ended(EHold *h, EHoldWake wake)
   h->why = E_HOLD_END_KEY;
   return 1;
  }
- if (wake == E_HOLD_WAKE_LAID_OUT || wpe_paint_loop_resized(&h->loop))
+ if (e_hold_laid_out(h, wake) && !e_hold_retracked(h))
  {
   h->why = E_HOLD_END_LAID_OUT;
   return 1;
@@ -207,14 +319,36 @@ static int e_hold_turn_ended(EHold *h, EHoldWake wake)
  */
 void e_hold_begin(EHold *h, const char *what)
 {
+ e_hold_begin_retracking(h, what, NULL, NULL);
+}
+
+/**
+ * e_hold_begin_retracking - A button is held on a drag with a track of its own.
+ * @h: the hold, filled in; @what: as e_hold_begin.
+ * @retrack: takes the geometry the desk has after a new size, or NULL for a
+ * hold that ends on one; @ctx: what @retrack works on.
+ *
+ * What the user gets: a scrollbar thumb goes on following the pointer on the
+ * track the window has after it was resized with the button down.
+ */
+void e_hold_begin_retracking(EHold *h, const char *what, EHoldRetrack retrack, void *ctx)
+{
  h->loop.what = what;
- h->loop.resized = NULL;           /* a hold ends on a resize, it does not re-track */
- h->loop.self = NULL;
+ h->retrack = retrack;
+ h->retrack_ctx = ctx;
+ h->retrack_ok = 0;
+ h->loop.resized = retrack ? e_hold_loop_resized : NULL;
+ h->loop.self = h;
  h->top = e_window_top_count();
  h->buttons = 0;
  h->why = E_HOLD_STEP_FIRST;
  h->tick_due_ms = 0;
  h->turns = 0;
+ h->repeating = 0;
+ h->steps = 0;
+ h->press_ms = 0;
+ h->release_ms = -1;
+ h->level_lost = 0;
  wpe_paint_loop_enter(&h->loop);
  fk_u_grab_pointer(1);
 }
@@ -249,13 +383,14 @@ int e_hold_next(EHold *h, EHoldPace pace)
   mask = e_hold_level(h);
   if (!mask)
   {
-   h->why = E_HOLD_END_RELEASE;
+   e_hold_read_ended(h);
    return 0;
   }
   why = e_hold_step_for(h, pace, wake, (long)wpe_clock_ms());
   if (why != E_HOLD_NO_STEP)
   {
    h->why = (EHoldWhy)why;
+   h->steps++;
    return mask;
   }
  }
@@ -338,6 +473,7 @@ void e_hold_end(EHold *h)
 {
  int cut_short = (h->why == E_HOLD_END_TOP || h->why == E_HOLD_END_LAID_OUT);
 
+ e_hold_trace_repeat(h);
  if (cut_short)
   e_hold_wait_release(h);
  fk_u_grab_pointer(0);
@@ -389,11 +525,29 @@ int e_hold_until_release(const char *what)
  */
 EHoldWhy e_hold_follow(const char *what, EHoldPace pace, EHoldStep step, void *ctx)
 {
+ return e_hold_follow_retracking(what, pace, step, NULL, ctx);
+}
+
+/**
+ * e_hold_follow_retracking - Follow the pointer with @step, and go on after a
+ * new size.
+ * @what, @pace, @step, @ctx: as e_hold_follow.
+ * @retrack: takes the geometry the desk has after a new size and says whether
+ * the drag can go on; NULL ends the drag on a new size, as e_hold_follow does.
+ *
+ * What the user gets: a scrollbar thumb dragged while the window is resized
+ * keeps following the pointer on the track the window has now; when the
+ * window has no track left the drag ends where it stands.
+ * Return: why the hold ended, as e_hold_follow.
+ */
+EHoldWhy e_hold_follow_retracking(const char *what, EHoldPace pace, EHoldStep step,
+                                  EHoldRetrack retrack, void *ctx)
+{
  extern struct mouse e_mouse;
  EHold h;
  EHoldWhy why;
 
- e_hold_begin(&h, what);
+ e_hold_begin_retracking(&h, what, retrack, retrack ? ctx : NULL);
  while (e_hold_next(&h, pace))
   step(ctx, e_mouse.x, e_mouse.y);
  why = h.why;

@@ -111,64 +111,52 @@ tests/test_ai_tool_feedback.py WS=1
 tests/test_ai_tool_line.py WD=1 WF=1
 tests/test_algol68.py WS=1
 tests/test_autosave_copy.py WS=2
-tests/test_block.py WS=3
-tests/test_block_asan.py WS=3
 tests/test_buffer_owner.py WS=4
 tests/test_child_ends.py WE=3 WS=3
 tests/test_child_signals.py WS=4
 tests/test_clangd_blanklines.py WS=2
 tests/test_clangd_lsp.py WS=20
-tests/test_compile.py WS=3
 tests/test_compile_and_messages.py WS=4
 tests/test_debugger_chain_outcome.py WD=1
 tests/test_debugger_dies_with_editor.py WD=1
 tests/test_debugger_ends.py WS=2
 tests/test_debugger_integration.py WD=9 WE=2 WF=11 WS=7
 tests/test_debugger_watchdog.py WE=2
-tests/test_empty_desktop.py WS=3
-tests/test_esc_key.py WS=3
 tests/test_file_manager_copy.py WS=22
 tests/test_file_manager_folder.py WS=20
-tests/test_file_manager_layout.py WS=4
 tests/test_find_regex_owner.py WS=2
 tests/test_ga68.py WS=2
 tests/test_ga68_debug.py WS=3
 tests/test_go_dap.py WS=5
 tests/test_gopls_lsp.py WS=4
 tests/test_gui_owner.py WS=15
-tests/test_help_info.py WS=3
 tests/test_hold_drag_ends.py WS=1
 tests/test_hold_end.py WS=5
 tests/test_hold_follow.py WS=1
 tests/test_hold_geometry.py WS=2
+# The thumb rows measure the editor's CPU over a fixed time: the time is the row.
+tests/test_hold_thumb.py WS=2
 # The repeat rows (here and in tests/x11/test_hold_repeat.py) keep their own
 # clock: how long a button is held is the thing a row measures against the pace.
 tests/test_hold_repeat.py WS=3
-tests/test_input_eof.py WS=10
 tests/test_keymap_terminal.py WS=3
 tests/test_keys_modified.py WS=11
 tests/test_legacy_debuggers.py WD=2
-tests/test_lsp_menu.py WS=3
 tests/test_macos_platform.py WS=4
 tests/test_macos_smoke.py WS=12
-tests/test_maxcol_paste.py WS=3
 tests/test_menu_debug.py WS=5
 tests/test_menu_file.py WS=1
 tests/test_menu_project.py WS=1
-tests/test_menu_run.py WS=3
 tests/test_menu_status_bar.py WS=4
 tests/test_modern_keys.py WE=1 WS=2
 tests/test_mouse_sgr_raw.py WS=1
-tests/test_mouse_tracking.py WS=3
 tests/test_opt_dialog_place.py WD=1
 tests/test_overwrite_question.py WS=17
 tests/test_popup_close_button.py WS=5
 tests/test_position_writers.py WS=1
 tests/test_program_name.py WS=5
-tests/test_project_persist.py WS=3
-tests/test_project_windows.py WE=1 WS=3
+tests/test_project_windows.py WE=1
 tests/test_python_lsp.py WS=4
-tests/test_readonly_marker.py WS=3
 tests/test_run_ends.py WS=2
 tests/test_run_kind.py WS=1
 tests/test_rust_dap.py WS=1
@@ -186,44 +174,34 @@ tests/test_startplan.py WS=2
 tests/test_syntax_algol68.py WS=3
 tests/test_terminal_owner.py WE=4
 tests/test_truecolor_console.py WS=3
-tests/test_user_screen.py WS=3
-tests/test_utf8_border.py WS=5
 tests/test_wait_owner.py WD=4 WS=1
-tests/test_window_close_button.py WS=3
 tests/test_window_closed.py WD=2
-tests/test_window_menu.py WS=3
-tests/test_window_views.py WS=3
 tests/test_write_owner.py WS=2
-tests/wayland/conftest.py WS=28
+tests/wayland/conftest.py WS=15
 tests/wayland/test_ai_resize.py WS=3
 tests/wayland/test_clipboard.py WS=13
-tests/wayland/test_debug_focus_trace.py WS=3
-tests/wayland/test_display_lost.py WD=1 WS=9
+tests/wayland/test_display_lost.py WD=1 WS=6
 tests/wayland/test_resize.py WS=4
 tests/wayland/test_resize_mouse.py WS=2
 tests/wayland/test_surface_bound.py WE=1 WS=6
 tests/x11/conftest.py WS=19
 tests/x11/test_ai_contain_d185_hooks.py WF=3 WS=4
-tests/x11/test_ai_options.py WS=3
 tests/x11/test_ai_resize.py WS=3
 tests/x11/test_box_layout.py WS=99
 tests/x11/test_box_layout_gaps.py WS=17
 tests/x11/test_box_layout_loops.py WS=16
-tests/x11/test_breakpoint_hollow.py WS=7
+tests/x11/test_breakpoint_hollow.py WS=4
 tests/x11/test_child_end_letgo.py WS=2
 tests/x11/test_child_end_letgo_display.py WS=1
-tests/x11/test_child_exec.py WS=5
+tests/x11/test_child_exec.py WS=2
 tests/x11/test_child_fds.py WS=1
 tests/x11/test_clipboard.py WS=14
-tests/x11/test_close_save_fails.py WS=3
-tests/x11/test_dap_answer_wait.py WS=3
-tests/x11/test_debug_answer_wait.py WS=3
 tests/x11/test_debug_focus.py WS=6
-tests/x11/test_debug_no_ctty.py WS=9
-tests/x11/test_debug_prefix_after_end.py WS=6
-tests/x11/test_debugger_chain_outcome.py WD=1 WS=4
-tests/x11/test_debugger_command_length.py WS=8
-tests/x11/test_display_lost.py WD=1 WS=12
+tests/x11/test_debug_no_ctty.py WS=6
+tests/x11/test_debug_prefix_after_end.py WS=3
+tests/x11/test_debugger_chain_outcome.py WD=1 WS=1
+tests/x11/test_debugger_command_length.py WS=5
+tests/x11/test_display_lost.py WD=1 WS=9
 tests/x11/test_empty_list_enter.py WS=1
 tests/x11/test_expose.py WS=2
 tests/x11/test_file_manager_close.py WS=1
@@ -235,16 +213,17 @@ tests/x11/test_hold_end_display.py WS=11
 tests/x11/test_hold_end_key.py WS=17
 tests/x11/test_hold_follow.py WS=12
 tests/x11/test_hold_geometry.py WS=24
+tests/x11/test_hold_thumb.py WS=4
 tests/x11/test_hold_repeat.py WS=13
 tests/x11/test_hold_reentry.py WS=8
-tests/x11/test_keymap.py WS=5
-tests/x11/test_legacy_debuggers.py WS=5
+tests/x11/test_keymap.py WS=2
+tests/x11/test_legacy_debuggers.py WS=2
 tests/x11/test_list_entry.py WS=4
-tests/x11/test_lsp_positions.py WS=6
-tests/x11/test_menu_debug.py WS=12
+tests/x11/test_lsp_positions.py WS=3
+tests/x11/test_menu_debug.py WS=9
 tests/x11/test_menu_file.py WS=3
 tests/x11/test_menu_project.py WS=1
-tests/x11/test_menu_run.py WS=4
+tests/x11/test_menu_run.py WS=1
 tests/x11/test_menu_status_bar.py WS=2
 tests/x11/test_modern_keys.py WS=1
 tests/x11/test_mouse_menu.py WS=1
@@ -253,48 +232,34 @@ tests/x11/test_option_reader.py WS=1
 tests/x11/test_palette_display.py WS=2
 tests/x11/test_path_cuts.py WS=2
 tests/x11/test_pcmap.py WS=3
-tests/x11/test_program_name.py WS=4
+tests/x11/test_program_name.py WS=1
 tests/x11/test_resize.py WS=6
 tests/x11/test_run_in_xterm.py WS=2
-tests/x11/test_run_typing.py WS=5
-tests/x11/test_screen_owner.py WS=11
+tests/x11/test_run_typing.py WS=2
+tests/x11/test_screen_owner.py WS=8
 tests/x11/test_screen_owner_boxes.py WS=13
-tests/x11/test_screen_owner_callbacks.py WS=8
+tests/x11/test_screen_owner_callbacks.py WS=5
 tests/x11/test_session_owner.py WS=1
-tests/x11/test_short_command_cancel.py WE=1 WS=8
+tests/x11/test_short_command_cancel.py WE=1 WS=5
 tests/x11/test_short_command_repaint.py WS=3
 tests/x11/test_signal_save.py WE=1
-tests/x11/test_startcmd.py WS=5
+tests/x11/test_startcmd.py WS=2
 tests/x11/test_startplan.py WS=3
-tests/x11/test_startplan_debug.py WS=28
-tests/x11/test_startplan_run.py WS=8
+tests/x11/test_startplan_debug.py WS=25
+tests/x11/test_startplan_run.py WS=5
 tests/x11/test_syntax_algol68.py WS=5
-tests/x11/test_terminal_owner.py WE=1 WS=1
-tests/x11/test_user_screen.py WS=12
-tests/x11/test_window_kind.py WS=7
+tests/x11/test_terminal_owner.py WS=1
+tests/x11/test_user_screen.py WS=9
+tests/x11/test_window_kind.py WS=4
 tests/x11/test_window_zoom_redraw.py WS=13
 tests/x11/test_write_owner.py WS=1
 # Rule WR, measured on the tree.  What stays, and why:
 #   tests/test_gui_owner.py: the stand-ins the owner's own tests wait on, which
 #     are the owner's subject and read nothing by design.
-#   tests/test_utf8_border.py: a raw pty of its own that the row reads in its
-#     loop (it starts the editor through the owner's Terminal and reads the
-#     master itself), so it has no session to hand the wait to.
-#   tests/wayland/ and tests/x11/: a GUI editor has no terminal for a wait to
-#     read, and registers no drain source, so a sleep in a wait there stalls
-#     no pty.  Each waits on a file, a pid, a process or a screenshot of its
-#     own; they move onto the owner's waits with the GUI sweep.
+#   tests/wayland/ and tests/x11/: none.  Their waits have moved onto the
+#     owner's (wait_for, holds_within, ended_within), so no file there holds
+#     a WR site any more and the file below is the whole count.
 tests/test_gui_owner.py WR=4
-tests/test_utf8_border.py WR=1
-tests/wayland/conftest.py WR=2
-tests/wayland/test_display_lost.py WR=1
-tests/x11/test_ai_options.py WR=1
-tests/x11/test_close_save_fails.py WR=1
-tests/x11/test_display_lost.py WR=1
-tests/x11/test_lsp_positions.py WR=1
-tests/x11/test_menu_run.py WR=1
-tests/x11/test_user_screen.py WR=1
-tests/x11/test_window_kind.py WR=1
 # Rule WT, measured on the tree.  A loop of the row's own that reads by hand
 # (the private copies of _wait_trace, _seen_within and _wait_for) moves onto
 # the owner's waits; what is left is counted here.
@@ -320,7 +285,7 @@ tests/test_signal_save.py WT=4
 # editor really has, which is a finding with its own class and its own fix; so
 # each move is a pass of its own, and none is folded into the pass that added
 # the rule.  The counts of this pass name a raise over the first measurement
-# (141 sites in 56 files, now 162 in 62): the rule's reach grew to the row's
+# (141 sites in 56 files, now 159 in 62): the rule's reach grew to the row's
 # own functions that return a wait's value, and the new sites are counted, not
 # moved.  tests/wpe_driver.py is the owner's stop_waits_behind_notice, which
 # drops its last wait and returns the mark line; its four callers drop that
@@ -387,7 +352,7 @@ tests/wpe_driver.py WU=1
 tests/x11/test_debugger_ends.py WU=1
 tests/x11/test_display_lost.py WU=1
 tests/x11/test_font_query.py WU=1
-# Rule WL, measured on the tree: 174 loops in 125 files.
+# Rule WL, measured on the tree: 39 loops in 20 files.
 tests/live_ai.py WL=1
 tests/test_ai_agent_gaps.py WL=1
 tests/test_ai_agent_run_contracts.py WL=1
@@ -397,64 +362,14 @@ tests/test_ai_chat_turn_contracts.py WL=1
 tests/test_ai_claudecli_live.py WL=2
 tests/test_ai_read_scope.py WL=3
 tests/test_autosave_copy.py WL=1
-tests/test_block.py WL=1
-tests/test_block_asan.py WL=1
 tests/test_buffer_owner.py WL=1
 tests/test_child_signals.py WL=2
-tests/test_compile.py WL=1
 tests/test_compile_and_messages.py WL=1
 tests/test_debugger_integration.py WL=1
 tests/test_debugger_watchdog.py WL=1
-tests/test_empty_desktop.py WL=1
-tests/test_esc_key.py WL=1
-tests/test_file_manager_layout.py WL=1
 tests/test_gui_owner.py WL=4
-tests/test_help_info.py WL=1
-tests/test_input_eof.py WL=2
-tests/test_lsp_menu.py WL=1
 tests/test_macos_smoke.py WL=4
-tests/test_maxcol_paste.py WL=1
-tests/test_menu_run.py WL=1
 tests/test_modern_keys.py WL=1
-tests/test_mouse_tracking.py WL=1
-tests/test_project_persist.py WL=1
-tests/test_project_windows.py WL=1
-tests/test_readonly_marker.py WL=1
 tests/test_run_ends.py WL=1
 tests/test_screen_owner_boxes.py WL=1
 tests/test_signal_save.py WL=4
-tests/test_user_screen.py WL=1
-tests/test_utf8_border.py WL=1
-tests/test_window_close_button.py WL=1
-tests/test_window_menu.py WL=1
-tests/test_window_views.py WL=1
-tests/wayland/conftest.py WL=2
-tests/wayland/test_debug_focus_trace.py WL=1
-tests/wayland/test_display_lost.py WL=1
-tests/x11/test_ai_options.py WL=1
-tests/x11/test_breakpoint_hollow.py WL=1
-tests/x11/test_child_exec.py WL=1
-tests/x11/test_close_save_fails.py WL=1
-tests/x11/test_dap_answer_wait.py WL=1
-tests/x11/test_debug_answer_wait.py WL=1
-tests/x11/test_debug_no_ctty.py WL=1
-tests/x11/test_debug_prefix_after_end.py WL=1
-tests/x11/test_debugger_chain_outcome.py WL=1
-tests/x11/test_debugger_command_length.py WL=1
-tests/x11/test_display_lost.py WL=1
-tests/x11/test_keymap.py WL=1
-tests/x11/test_legacy_debuggers.py WL=1
-tests/x11/test_lsp_positions.py WL=1
-tests/x11/test_menu_debug.py WL=1
-tests/x11/test_menu_run.py WL=1
-tests/x11/test_program_name.py WL=1
-tests/x11/test_run_typing.py WL=1
-tests/x11/test_screen_owner.py WL=1
-tests/x11/test_screen_owner_callbacks.py WL=1
-tests/x11/test_short_command_cancel.py WL=1
-tests/x11/test_startcmd.py WL=1
-tests/x11/test_startplan_debug.py WL=1
-tests/x11/test_startplan_run.py WL=1
-tests/x11/test_terminal_owner.py WL=1
-tests/x11/test_user_screen.py WL=1
-tests/x11/test_window_kind.py WL=1

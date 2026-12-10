@@ -29,10 +29,10 @@ Self-skips if the graphical harness is missing; the assistant rows also need
 import errno
 import os
 import re
-import subprocess
 
 import pytest
-from conftest import wait_for, XWPE_BIN
+from build_config import requires_gui
+from conftest import wait_for
 
 WAIT_S = 20.0
 AI_TRACE = "ai.trace"            # relative: the editor runs in the row's folder
@@ -41,15 +41,6 @@ HOLD_FIFO = "../qt-hold.fifo"    # beside the row's folder, not inside the works
 RUN_REPLY = "TOOL write_file made.txt\nnew\n@@END@@TURN@@DONE made it"
 CMD_REPLY = "TOOL run_command echo ran > ran.txt\n@@TURN@@DONE ran it"
 WRITE_REPLY = "TOOL write_file w.txt\nwritten\n@@END@@TURN@@DONE wrote it"
-
-
-def _has_ai():
-    try:
-        out = subprocess.run(["strings", XWPE_BIN],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"Alt-G AI" in out
-    except Exception:
-        return False
 
 
 def _env(reply, point, policy):
@@ -138,7 +129,7 @@ def _settled_or_taken(h, what):
 
 
 # @scenario SC-question-typeahead-13
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [REVIEW_ENV], indirect=True)
 def test_run_the_tests_typed_in_the_gap_does_not_revert_the_run(xwpe):
     """R1: the r of 'run the tests' typed as the run ends is not the review's
@@ -156,7 +147,7 @@ def test_run_the_tests_typed_in_the_gap_does_not_revert_the_run(xwpe):
 
 
 # @scenario SC-question-typeahead-14
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [REVIEW_ENV], indirect=True)
 def test_an_answer_after_the_gap_is_taken_and_nothing_typed_drops_nothing(xwpe):
     """R2: keys typed before are dropped, `a` after the question keeps all;
@@ -174,7 +165,7 @@ def test_an_answer_after_the_gap_is_taken_and_nothing_typed_drops_nothing(xwpe):
 
 
 # @scenario SC-question-typeahead-15
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [REVIEW_ENV], indirect=True)
 def test_words_typed_in_the_gap_do_not_pick_a_review_key(xwpe):
     """R3: 'second task' (c), 'fix it' (f) and Enter all hit a review key
@@ -191,7 +182,7 @@ def test_words_typed_in_the_gap_do_not_pick_a_review_key(xwpe):
 
 
 # @scenario SC-question-typeahead-16
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [APPROVE_ENV], indirect=True)
 def test_a_y_typed_before_a_command_approval_does_not_allow_it(xwpe):
     """R4: under ask, the y typed before the approval does not run the
@@ -207,7 +198,7 @@ def test_a_y_typed_before_a_command_approval_does_not_allow_it(xwpe):
 
 
 # @scenario SC-question-typeahead-17
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [WRITE_ENV], indirect=True)
 def test_a_y_typed_before_a_write_approval_does_not_allow_it(xwpe):
     """R4 (write): the write confirmation box is a question too."""
@@ -222,7 +213,7 @@ def test_a_y_typed_before_a_write_approval_does_not_allow_it(xwpe):
 
 
 # @scenario SC-question-typeahead-18
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [REVIEW_ENV], indirect=True)
 def test_keys_after_the_question_is_shown_all_act(xwpe):
     """R5: the settle drops once per question; PgDn and r pressed after it

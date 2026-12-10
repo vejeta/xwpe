@@ -49,6 +49,7 @@ Only /proc/<pid>/stat and /proc/<pid>/cwd of other processes are read,
 never their command lines or environments.
 """
 import atexit
+import codecs
 import collections
 import contextlib
 import ctypes
@@ -1984,8 +1985,10 @@ class Owner:
             return []
         self._finished = True
         late = []
+        exit_errors = []
         for owned in self.ledger.entries():
             late.extend(owned.end_collect())
+            exit_errors.extend(self._leftover_exit_errors(owned))
         late.extend(self._final_sweep())
         farm_error = self._collect_stray_hits_held()
         removal_error = self._remove_everything_made()
@@ -1993,11 +1996,28 @@ class Owner:
             _release_subreaper()
             self._begun = False
         self.write_leak_file()
+        if exit_errors:
+            raise exit_errors[0]
         if farm_error is not None:
             raise farm_error
         if removal_error is not None:
             raise removal_error
         return [leak for leak in late if not leak.declared]
+
+    def _leftover_exit_errors(self, owned):
+        """The errors for how a process that no row ended came to its end.
+
+        A process still in the ledger when the session ends was left by a
+        row that did not end it (a driver built outside a fixture, a
+        helper started and forgotten).  Ending it is not the whole job: an
+        editor found dead of a crash signal in that state would otherwise
+        pass in silence, because the row that could have judged it is gone.
+        The error names the process by its label, so the row that left it
+        is found.  An empty list for a process that was ended before."""
+        error = owned.exit_error()
+        if error is None:
+            return []
+        return [error]
 
     def _remove_everything_made(self):
         """Run every removal of the session's end, one after another.  A
@@ -3100,6 +3120,16 @@ class OwnedProcess:
         were the editor's terminal."""
         self.drain_sources.append([fd, on_output, descriptor_identity(fd)])
 
+    def _stop_sinks(self):
+        """Tell each sink that can be stopped (a ScreenFeeder) the process is
+        ending.  The owner keeps reading while it ends the editor, so a
+        full terminal never blocks it, but what the editor writes while
+        leaving must not reach a screen the row inspects after the end."""
+        for source in self.drain_sources:
+            stop = getattr(source[1], "stop", None)
+            if stop is not None:
+                stop()
+
     def _hand_over(self, source, data):
         """Give a chunk to the source's callback.  A callback that raises is
         not called again, and its first error is held for the row's end
@@ -3231,6 +3261,7 @@ class OwnedProcess:
         if self.ended:
             return []
         self.ended = True
+        self._stop_sinks()
         tree = self.tree
         tree.extend(self.pid)
         try:
@@ -4169,6 +4200,42 @@ def _pass_traces(env, merged):
         value = os.environ.get(name)
         if value is not None and name not in merged:
             env[name] = value
+
+
+class ScreenFeeder:
+    """The sink that paints a terminal's reads on a pyte stream.
+
+    The owner hands each read as it came, and a read can end inside a
+    multi-byte character; the feeder keeps the cut half until the rest
+    arrives, so a row that checks accented text or box glyphs never sees a
+    torn one.  The owner calls stop() when it ends the editor (end_collect):
+    what the editor writes on its way out (it clears the screen) must not
+    reach a screen the row still has to inspect, and no row has to remember
+    to stop the feed itself.  @after, when given, runs after each painted
+    chunk (a row that answers a box the moment it is on the screen)."""
+
+    def __init__(self, stream, after=None):
+        self.stream = stream
+        self.after = after
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self.painting = True
+
+    def __call__(self, data):
+        if not self.painting:
+            return
+        self.stream.feed(self.decoder.decode(data))
+        if self.after is not None:
+            self.after()
+
+    def stop(self):
+        """Paint nothing more; called by the owner when the editor ends."""
+        self.painting = False
+
+
+def screen_feeder(stream, after=None):
+    """The on_output sink for a row that keeps its screen in a pyte stream:
+    a ScreenFeeder, stopped by the owner when the editor ends."""
+    return ScreenFeeder(stream, after)
 
 
 class Terminal:

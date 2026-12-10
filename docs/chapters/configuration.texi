@@ -901,18 +901,23 @@ only to a build made without Xft.
 @cindex XQuartz
 
 The menus and the @kbd{Alt-Q} language-server prefix need an Alt (Meta)
-modifier.  The X11 build uses @code{Mod1} (the usual Linux Alt) by
-default.  If your X server carries Alt on a different modifier -- notably
-@b{XQuartz on macOS}, where the Option key is mapped elsewhere -- point
-xwpe at it with the @code{altMask} resource:
+modifier.  At start the X11 build asks the X server which modifier carries
+@code{Alt_L}, then @code{Alt_R}, then @code{Meta_L} and @code{Meta_R}, and
+takes that one, so the menus work without a setting on a server that puts
+Alt on another modifier than @code{Mod1}.  Only when no modifier carries Alt or Meta
+does it fall back to @code{Mod1} on Linux and @code{Mod4} on other systems.
+To override the choice, set the @code{altMask} resource:
 
 @example
 xwpe*altMask: mod1
 @end example
 
-It accepts @code{mod1} through @code{mod5}.  Run @command{xmodmap} to see
-which modifier carries @code{Alt_L}/@code{Alt_R} (or @code{Meta_L}) on
-your server, then set @code{altMask} to match.  On XQuartz, also enable
+It accepts @code{mod1} through @code{mod5} and wins over the server's map;
+any other value is ignored and the server's map decides.
+Run @command{xmodmap} to see which modifier carries @code{Alt_L}/@code{Alt_R}
+(or @code{Meta_L}) on your server.  With @env{XWPE_UI_TRACE} set, the editor
+writes the choice as @samp{x11 alt mask mod1 (server)}, where the last word
+is @samp{resource}, @samp{server} or @samp{default}.  On XQuartz, also enable
 @samp{Option keys send Alt_L and Alt_R} in the XQuartz preferences so the
 Option key reaches xwpe as Alt at all.
 

@@ -45,10 +45,13 @@ class Script:
         self.filename = "t.c"
         self.seed = b""
         self.rc = None
+        self.style = keymap.STYLE_OLD
         self.actions = []        # [(keymap name, bytes or None)]
         with open(path, encoding="utf-8") as fh:
             for line in fh:
                 self._read(line.rstrip("\n"))
+        if self.rc is None and self.style != keymap.STYLE_OLD:
+            self.rc = keymap.xwperc_for(self.style)
 
     def _read(self, line):
         if not line or line.startswith(COMMENT):
@@ -56,6 +59,8 @@ class Script:
         word, _, rest = line.partition(" ")
         if word == "file":
             self.filename = rest
+        elif word == "style":
+            self.style = rest
         elif word == "seed":
             self.seed = ast.literal_eval(rest)
         elif word == "rc":
@@ -113,7 +118,7 @@ def record(script, workdir):
         out.append(("start", s.last, []))
         for name, arg in script.actions:
             before = s.last.win
-            d = s.send(keymap.keys_for(keymap.STYLE_OLD, name, arg))
+            d = s.send(keymap.keys_for(script.style, name, arg))
             trace = s.trace_since_last()
             w = d.win
             found = []
@@ -213,11 +218,13 @@ def model_against_trace(script, trace_steps):
                 (model.F_CURSOR, (st.y, st.x), w.cursor),
                 (model.F_MARKS, (st.mb, st.me), (w.mb, w.me)),
                 (model.F_STEPS, (st.ud, st.rd), (w.ud, w.rd)),
+                (model.F_BREAKPOINTS, st.brp_rows(), sorted(w.brp)),
                 (model.F_EOL, st.eol, w.eol),
                 (model.F_SAVE, st.save if st.save_known else w.save, w.save)):
             if mine != theirs:
                 out.append((i, trace_steps[i][0], field, mine, theirs))
-        model.resync(st, w)
+        base = name.replace("shift_", "")
+        model.resync(st, w, vertical=base in model.VERTICAL_MOVES)
     return out
 
 

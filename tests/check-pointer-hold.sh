@@ -29,8 +29,8 @@
 #     a display's function, or its declaration.
 #  e. fk_u_hold_wait called anywhere but we_hold.c; assigned only by the
 #     displays.
-#  f. E_T_READ_POLL: a count in we_term.c that may only fall, to none when the
-#     last loop that needs its pace has moved.
+#  f. E_T_READ_POLL (the terminal's 50 ms pointer read): deleted.  Any use of
+#     it is a finding, and so is an allow line for it.
 #  g. Second net, from `nm -u` of the editor's objects: an object that imports
 #     fk_mouse, e_mshit or fk_u_hold_wait and is not listed in the allow file
 #     is a finding, whatever macro built the name.
@@ -38,7 +38,6 @@
 # The allow file, tests/pointer-hold.allow, has lines
 #   call|file|function|count             fk_mouse called
 #   backend|token|file|function|count
-#   poll|file|count                      E_T_READ_POLL
 #   import|symbol|object ...             the objects that may import it
 # A line that matches nothing, or whose count is above what is found, is
 # stale: the file shrinks as the loops move to the owner.
@@ -166,7 +165,7 @@ check_counts() {
     $1 == "mshit" { printf "an allow line for e_mshit: it is deleted and has no allowance\n"; next }
     $1 == "call" { lim["call", "fk_mouse", $2, $3] = $4; next }
     $1 == "backend" { lim["backend", $2, $3, $4] = $5; next }
-    $1 == "poll" { lim_file["poll", $2] = $3; next }
+    $1 == "poll" { printf "an allow line for E_T_READ_POLL: it is deleted and has no allowance\n"; next }
     END {
       for (key in found) {
         split(key, p, SUBSEP)

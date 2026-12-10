@@ -5,7 +5,6 @@
 #
 #   call|file|function|count             fk_mouse called
 #   backend|token|file|function|count    a display's pointer primitive
-#   poll|file|count                      E_T_READ_POLL (the 50 ms pointer read)
 #   import|symbol|object ...             the objects that may import it
 
 # e_mshit is deleted: it has no line here, and any use of it is a finding.
@@ -37,8 +36,8 @@ backend|WpeGpmMouse|we_gpm.c|WpeGpmMouse|1
 backend|Gpm_GetSnapshot|we_gpm.c|WpeGpmMouse|1
 backend|Gpm_GetEvent|we_gpm.c|WpeGpmReadable|1
 
-# ---- the terminal's 50 ms pointer read, until the geometry pass --------------------
-poll|we_term.c|2
+# E_T_READ_POLL (the terminal's 50 ms pointer read) is deleted: it has no line
+# here, and any use of it is a finding.
 
 # ---- the second net: who may import the symbols ------------------------------------
 # fk_mouse: the owner, the displays that assign it, and the objects of the

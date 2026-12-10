@@ -13,7 +13,7 @@ import os
 
 import pytest
 
-from conftest import _sleep
+from conftest import wait_for
 
 TRACE = "wpe.trace"          # relative: the editor runs in the row's directory
 START_LINE = "focus_editor: a client cannot take the keyboard"
@@ -41,16 +41,6 @@ BLOCKED_PROG = (
 )
 
 
-def _wait(predicate, timeout):
-    import time
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if predicate():
-            return True
-        _sleep(0.3)
-    return predicate()
-
-
 def _trace(xwpe):
     try:
         with open(os.path.join(os.path.dirname(xwpe.srcfile), TRACE)) as fh:
@@ -71,14 +61,16 @@ def test_a_debug_start_and_stop_say_the_compositor_decides(xwpe):
     xwpe.key("ctrl+g", "b")
     xwpe.key("ctrl+g", "r")
     started = os.path.join(os.path.dirname(xwpe.srcfile), "started.txt")
-    assert _wait(lambda: os.path.exists(started), RUN_TIMEOUT_S), \
-        "the program should build, start under gdb and run"
-    assert _wait(lambda: START_LINE in _trace(xwpe), TRACE_TIMEOUT_S), \
-        "a debug start should write the focus line:\n%s" % _trace(xwpe)
+    wait_for(lambda: os.path.exists(started),
+             "the program to build, start under gdb and run", RUN_TIMEOUT_S)
+    wait_for(lambda: START_LINE in _trace(xwpe),
+             "a debug start to write the focus line", TRACE_TIMEOUT_S,
+             state_fn=lambda: _trace(xwpe))
     assert STOP_LINE not in _trace(xwpe), \
         "no stop has happened yet:\n%s" % _trace(xwpe)
     xwpe.type("go")
     xwpe.key("Return")
-    assert _wait(lambda: STOP_LINE in _trace(xwpe), TRACE_TIMEOUT_S), \
-        "a debug stop should write the raise line:\n%s" % _trace(xwpe)
+    wait_for(lambda: STOP_LINE in _trace(xwpe),
+             "a debug stop to write the raise line", TRACE_TIMEOUT_S,
+             state_fn=lambda: _trace(xwpe))
     assert xwpe.proc.poll() is None, "xwpe died at the debug stop"

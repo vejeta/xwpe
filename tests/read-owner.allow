@@ -83,6 +83,5 @@ we_gdbmi.c|r22z:e_gdbmi_line_is_result_of|4|keep|a variable called open
 we_gdbmi.c|r22z:e_gdbmi_line_token|3|keep|a variable called open
 we_layout.h|r22z:wpe_box_place|1|keep|a member called open
 we_prog.c|r22z:e_prj_show_open|5|keep|a variable called open
-we_shtok.c|r22z:-|1|keep|a member called open
 we_write.c|r22z:write_aim_make|2|keep|a variable called open
 we_write.c|r22z:write_keeps_file_ending|1|keep|a variable called open

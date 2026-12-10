@@ -61,6 +61,31 @@ Bugs fixed in 1.6.x:
   colours of the rows below an edit are worked out by the same code that paints
   a row, so they no longer differ from the colours of the same file opened
   fresh.
+* `xwpe` on X11 now finds the Alt modifier from the server's own modifier map
+  at start (Alt_L, Alt_R, then Meta_L, Meta_R), so the Alt menus and Alt-F5
+  work without a resource on a server that puts Alt on another modifier than
+  Mod1; with libx11-compat on macOS the Option key now matches the mask.  The
+  `xwpe*altMask` resource still wins when set (a value outside mod1-mod5 is
+  ignored), and the platform default stands when no modifier carries Alt or
+  Meta.  The choice is named in
+  $XWPE_UI_TRACE as `x11 alt mask <name> (<how>)`.
+* A click made with Ctrl and Shift (or Alt) held down in the X11 window
+  reaches the editor with all the modifiers, as it does on Wayland.  Before,
+  only the first of them was seen, and the click that a wait takes off the
+  queue kept Shift only.  So a Shift+Alt middle click now pastes the system
+  selection (it pasted the editor's clipboard), a Ctrl+Alt right click now
+  copies to the system selection (it copied to the editor's clipboard), and a
+  Shift+Alt middle click in a dialog field now pastes the system selection.
+* When the display is lost while a mouse button is held, the click is no
+  longer taken for a release: the editor does not act on it, and saves and
+  ends as it does for any lost display.
+* The review no longer blames your diff settings or your filter when git could
+  not be asked.  A changed file whose diff git did not give is listed as
+  "[AI] changed", and the note beside the rows says why: the sandbox that holds
+  git could not be started on this system, or git did not answer.  The same
+  holds for git's settings and the files git ignores: when git could not be
+  asked for them, the review and `c` say that, and no longer say that the run
+  changed how git stores files.
 * The language server is now read while an answer's tooltip, list or menu is
   open.  A second request that is out is answered and shown after the box
   closes instead of running into "Gave up waiting", and a server's own request
@@ -100,6 +125,55 @@ Bugs fixed in 1.6.x:
   0.12 it is not made and the pane says the workspace path is too deep for
   the sandbox's private copy of git and to move the workspace to a shorter
   path.
+* Show Definition (Ctrl-O S) and Show Next Definition (Ctrl-O N) now read
+  definitions from the same scan as the palette's symbol list, so they work in
+  every language the editor highlights (a Python def or class, a C++ method
+  as K::get or get, an enum and its members, a K&R function, a static or
+  const function or global, a function-pointer typedef) and no longer in C
+  alone.  Fixed on the way: a function-pointer typedef hid the struct and the
+  function after it, a name that was only the start of another one
+  (foo for `typedef struct foo foo_t;`) was found at that other one, and the
+  parameter of a K&R function was found as a global.  A `class` in a file
+  read as C is no longer a definition, as in that language.  A header with
+  no extension is read with the rule of the file that includes it, and a file
+  with no rule at all is read as C.  The cursor now lands on the right row
+  when the file has lines wider than the window, in the open file and in an
+  #included one: the files are read the way a window reads them, and a header
+  the search passes through is never opened as a window (so no language
+  server is started for it and a chain of more than 35 includes is read to
+  its end); only the file the definition is in is opened.  A C++ function with
+  `noexcept(true)` or `requires(...)` on a row of its own is still listed,
+  and `noexcept` and `requires` are now coloured as keywords in C++.
+  A file with more than 200000
+  definitions says that its list stopped instead of "not found".  Of the
+  branches of an `#if`/`#elif`/`#else` group only the first is read, so a
+  block opened in both no longer hides the definitions after the group.  A
+  Java annotation or a C `__attribute__` on the row above a definition no
+  longer hides it (a Java `enum` and its constants are listed too), a name
+  with a star after a comma (`char *a, *b;`) is read, and Enter on `Box::put`
+  puts the cursor on the B of `Box`.  The limits of the list are in the
+  chapter on bugs and limits.
+* A checkpoint that git could not be asked for now says why in the pane.  When
+  git did not answer whether it keeps the workspace, or did not give the list
+  of its files, the checkpoint took copies of the open files and said nothing,
+  so the review looked complete and did not see changes to other files.  Now
+  the pane says either that the sandbox that holds git could not be started
+  or that git did not answer (with the containment's own note when another
+  command of the assistant was still ending in the workspace), and that only
+  the files open in the editor are kept.
+* `r`, `c` and the apply of a hook's change no longer go on when git could not
+  be asked.  A restore that could not ask whether a filter is named wrote the
+  stored bytes and said it restored them as git stores them (a file with a
+  line-end conversion came back with other line ends), and one that could not
+  ask whether the file is a link wrote the link's target as the file's text.
+  Now `r` writes nothing and says whether the sandbox that holds git could not
+  be started or git did not answer.  `c` says the same when it cannot ask where
+  your branch stands, instead of saying the branch moved, and when it cannot
+  check the commit it made it says so, instead of blaming a filter of yours.
+  The review's note after the run names the sandbox when that is what could
+  not be started, not "git could not list".  The apply of a
+  hook's change to a file the review did not list says "git did not answer"
+  instead of "it has changes you have not committed".
 * `xwpe-contain` now has a command line for the evaluation lanes:
   `xwpe-contain --workspace DIR [--shape tool|cli] [--rw PATH] [--ro PATH]
   [--mask PATH] [--net off|open] [--env NAME=VALUE] [--report] -- PROGRAM`
@@ -124,6 +198,9 @@ Bugs fixed in 1.6.x:
   The notice's usual time is now learned in the measure it is used in (the
   whole request over the time the server took to read it), and the server's
   durations are read without wrapping on a machine with a 32-bit long.
+* A new Tabstops number in Options > Editor now redraws the open windows
+  at once; before, the old indents stayed on screen until each line was
+  edited or the screen was redrawn.
 * A local model that can think is now asked to think for a chat and a
   Multi-file edit and not for an agent turn, an Edit or a completion, where
   thinking first only made each step slower.  The new key AIThink (auto, on,
@@ -242,6 +319,13 @@ Bugs fixed in 1.6.x:
   the window manager waits for the release.  A debugger answer, a kept debugger
   key or an assistant reply that arrives during such a hold is drawn once the
   button is up instead of over it.
+* A window's scrollbar thumb dragged with the button down now follows the
+  pointer through the same wait as every other held button.  The drag ends
+  where it stands when a key is typed (the key is read once, after the
+  drag), and the editor sleeps while the pointer rests, as it did before;
+  a window resized meanwhile still goes on being followed on its new track.
+  On a terminal the pointer is no longer read with a 50 ms wait outside a
+  hold: a click costs no pause.
 * A key typed while a menu entry or a dialog button was held counted as the
   release on a terminal, so dragging to New and pressing Esc opened a new
   window and a key typed over a dialog button pressed it.  On every display
@@ -1230,6 +1314,19 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* The command palette lists the symbols of the file in front.  Ctrl-P and "@"
+  show its functions, classes, structs, macros and other definitions in file
+  order, each with its kind and line on the right; letters after the "@"
+  narrow the list and Enter puts the cursor on the name, Esc leaves it where
+  it was.  The editor reads the text in the window, saved or not, with the
+  rules it highlights the file by, so it works in every language it knows and
+  needs no language server.  A kind of file that defines nothing says so, and
+  a list over 2000 names says "list cut" in the title.  Alt-Q O and, in the
+  Modern keys, Ctrl-Shift-O open the same list at once and no longer start a
+  language server (Alt-Q E does).  The legend along the box's bottom edge now
+  names "@ symbols" and, on a narrow screen, drops modes from the right
+  instead of running over the frame.
+
 * A long wait for a model now says what it is waiting for.  While the first
   byte of an answer is awaited the waiting line adds "model reading the prompt
   (~31k tokens)" (the size is an estimate), and "usually 40s" once an earlier
@@ -1769,6 +1866,34 @@ Changes
   no Ctrl-O prefix to do it).  The Modern bottom bar shows "^P Cmd" in the
   plain and the programming editor, and the status row after the first-run
   choice of Modern names the key.
+
+* A comment command keeps the cursor on the character it was on and a
+  selection on the same lines (the cursor went to the end of the mark and the
+  selection was lost, so the next Shift-Down started a new one).  Ctrl-Z puts
+  the cursor back where it was before the command, and Ctrl-Y where it was
+  after.  This holds on a line of several rows and on a line the mark makes
+  wrap.  A Shift-Tab typed before a waiting box (the commit hooks) is kept and
+  given back like any other key, and a question counts it among the keys it
+  ignores (its code lies among the editor's own, and it was taken for one).
+  Ctrl-Z of a pair comment (C) on a line of several rows no longer deletes
+  three bytes of the text and leaves the end mark behind: the front mark was
+  put in after the end mark and wrapped the line under the end mark's undo
+  record.
+  Ctrl-U after typing, Backspace, Delete, Enter, Tab, Ctrl-T or a wide
+  character at the right margin of a line that wraps now gives back the text
+  and the rows it had; before, a second Ctrl-U could lose a byte of the text
+  or leave it in other rows, because each key was undone at the place the
+  earlier key had moved.  If there is no memory for the record of such a
+  change, the change is not made and the status row says so.
+  The same holds for a key typed over a character (Insert off), a
+  replacement of Search > Replace and Change All (also one that wraps or is
+  longer than a row), Backspace on an empty row, Beautify and a completion
+  chosen from the language server: one Ctrl-U gives back the old text on the
+  rows it stood on, and Ctrl-R makes the change again.  Beautify and a
+  completion are one Ctrl-U each; before, each piece of them needed its own.
+  A key that types the byte already there changes nothing and does not mark
+  the window as modified.  When there is no memory for the record of the
+  first change of Beautify or of a completion, nothing is changed.
 
 * The Modern keys comment, move and copy lines.  Ctrl-/ (the byte 0x1f every
   terminal sends) comments the cursor's line or the selected lines with the

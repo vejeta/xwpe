@@ -57,7 +57,11 @@ def terminal_size_of_view(view):
     ey, ex = view[4], view[5]
     rows = -(-ey * VIEW_ROWS_DEN // VIEW_ROWS_NUM)       # ceiling
     return ex + 1, rows
-PLAIN_KEYS = {"\r": "Return", "\t": "Tab", "\x7f": "BackSpace", ESC: "Escape"}
+PLAIN_KEYS = {"\r": "Return", "\t": "Tab", "\x7f": "BackSpace", ESC: "Escape",
+              "\x1f": "ctrl+slash"}
+# What a terminal sends for a key whose sequence says no modifier but is one:
+# Shift-Tab is ESC [ Z.
+SPECIAL_KEYS = {"\x1b[Z": "shift+Tab"}
 FIRST_PRINTABLE = 0x20
 CTRL_LETTER_BASE = ord("@")
 LAST_CTRL_LETTER = 0x1a
@@ -130,6 +134,8 @@ def gui_key(key):
     key a user presses on a keyboard: Alt-letter, Ctrl-Left, Ctrl-T.  A
     character is typed as text.  Raises UntranslatedKey for a key the table
     does not know, so a hole is a failure of the adapter, not a finding."""
+    if key in SPECIAL_KEYS:
+        return "key", SPECIAL_KEYS[key]
     ss3 = SS3.match(key)
     if ss3:
         return "key", SS3_FINAL[ss3.group(1)]
@@ -212,7 +218,7 @@ def replay_golden(session, script):
     path = ses.last.win.name
     steps = [("start", golden.window_lines(ses.last, path))]
     for name, arg in script.actions:
-        d = ses.send(keymap.keys_for(keymap.STYLE_OLD, name, arg))
+        d = ses.send(keymap.keys_for(script.style, name, arg))
         label = name if arg is None else "type %r" % arg
         steps.append((label, golden.window_lines(d, path)))
     return steps

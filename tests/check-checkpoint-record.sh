@@ -145,7 +145,7 @@ E_NAMES="readdir opendir fdopendir scandir nftw ftw fts_open glob wpe_read_folde
 C_NAMES="is_new ck_before ck_met ck_listed ck_unwatched ck_untracked ck_ignored ck_files"
 GIT_VERBS="ls-files ls-tree show checkout diff stash add commit rev-parse check-ignore update-index"
 ROW_CALLERS="ws_rows_of_verdict ws_rows_of_edit ws_changes_from_gitdiff ws_row_of_unread_git_edit ws_hash_rows_add ws_add_change"
-CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_object ck_walk_dir ck_is_skipped ck_add_tool_parents ck_verdict_cmp wpe_ckrec_verdict_of"
+CMP_CALLERS="ck_under_replaced_root ck_root_still_the_one ck_locate ck_known_object ck_walk_dir ck_is_skipped ck_add_tool_parents ck_verdict_cmp wpe_ckrec_verdict_of ck_note_is_kept"
 CHAR_PP_ALLOWED="ck_dirs ck_mode_paths ck_baks ws_sentences ws_session_grants"
 WORDS="[AI] new file|[AI] removed|[AI] moved|[AI] second name|[AI] new, kept|[AI] replaced|[AI] changed, no copy|[AI] not readable|not watched:|not seen after|is unseen|the snapshot watches|removed by the run|moved by the run|changed during the run|was written with no copy|the checkpoint did not look at|files the review does not list|ALL changes reverted|no files changed|not seen (the pane|kept the change|is new, and it is as large|cannot say what the run did|the review saw|git could not list"
 WS_STRUCT='typedef struct { char *path; int line; char *text; WpeCkVerdictKind kind; } ws_change;'
@@ -259,7 +259,10 @@ function check_literals(fn, text,   t, rest, verb, parts, n, i) {
       rest = substr(rest, RSTART + RLENGTH)
       n = split(verb, parts, /[ \t]+/)
       verb = parts[n]
-      if (verb !~ /^%/ && !listed(verb, git_verbs)) hit("a", fn, "the git verb " verb " is not one of the allowed set")
+      # A sentence or a trace line that starts with the word git ("git did not answer", "git question inside ...") is
+      # words, not a command.
+      if (verb !~ /^%/ && verb !~ /^(did|question)$/ && !listed(verb, git_verbs))
+        hit("a", fn, "the git verb " verb " is not one of the allowed set")
     }
     rest = t
     while (match(rest, /ws_git_list[ \t]*\([ \t]*"[a-z-]+/)) {

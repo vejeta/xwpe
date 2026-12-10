@@ -15,12 +15,11 @@ body.
 import os
 import shutil
 import sys
-import time
 
 import pytest
 from host_tools import needs
 
-from conftest import _sleep
+from conftest import wait_for
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STUBS_DIR = os.path.join(HERE, "..", "stubs")
@@ -67,13 +66,10 @@ STUB_ENV = {
 }
 
 
-def _wait(predicate, timeout):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if predicate():
-            return True
-        _sleep(POLL_S)
-    return predicate()
+def _wait(predicate, what, timeout, state_fn=None):
+    """Wait on the owner for @predicate; a wait that runs out fails and
+    names @what (and what @state_fn says was there instead)."""
+    return wait_for(predicate, what, timeout, poll=POLL_S, state_fn=state_fn)
 
 
 def _stub_log(home):
@@ -107,20 +103,22 @@ def test_gdb_keys_reach_the_editor_while_it_answers(xwpe):
     _go_to_line(xwpe, BREAK_LINE)
     xwpe.key("ctrl+g", "b", delay=0.6)
     xwpe.key("ctrl+g", "r", delay=1.0)
-    assert _wait(lambda: "STALL where" in _stub_log(home), HOLD_TIMEOUT_S), \
-        "the editor should ask gdb `where` at the stop:\n%s" % _stub_log(home)
+    _wait(lambda: "STALL where" in _stub_log(home),
+          "the editor to ask gdb `where` at the stop", HOLD_TIMEOUT_S,
+          state_fn=lambda: _stub_log(home))
     xwpe.click(BREAK_LINE_X, BREAK_LINE_Y, delay=0.6)
     xwpe.key("ctrl+g", "k", delay=0.6)
     xwpe.type(TYPED, delay=0.4)
     xwpe.save()
-    assert _wait(lambda: xwpe.saved_text() == PROG_WITH_TYPED, STOP_TIMEOUT_S), \
-        "keys typed while gdb answers should reach the editor, and Ctrl-G K " \
-        "should type nothing (file on disk:\n%r)" % xwpe.saved_text()
+    _wait(lambda: xwpe.saved_text() == PROG_WITH_TYPED,
+          "keys typed while gdb answers to reach the editor, and Ctrl-G K "
+          "to type nothing", STOP_TIMEOUT_S,
+          state_fn=lambda: "file on disk: %r" % xwpe.saved_text())
     with open(os.path.join(home, STUB_RELEASE), "w") as fh:
         fh.write("go\n")
-    assert _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
-                 STOP_TIMEOUT_S), \
-        "once gdb answers, the stop should be drawn as the green bar"
+    _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
+          "the stop to be drawn as the green bar once gdb answers",
+          STOP_TIMEOUT_S)
 
 
 # Four steps in a row: F8 kept during the start has a line to land on.
@@ -152,16 +150,16 @@ def test_gdb_keys_typed_during_the_start_are_kept_or_refused(xwpe):
     _go_to_line(xwpe, STEPS_BREAK_LINE)
     xwpe.key("ctrl+g", "b", delay=0.6)
     xwpe.key("ctrl+g", "r", delay=1.0)
-    assert _wait(lambda: ("STALL " + SET_UP_FIRST) in _stub_log(home),
-                 HOLD_TIMEOUT_S), \
-        "the start should ask gdb %r:\n%s" % (SET_UP_FIRST, _stub_log(home))
+    _wait(lambda: ("STALL " + SET_UP_FIRST) in _stub_log(home),
+          "the start to ask gdb %r" % SET_UP_FIRST, HOLD_TIMEOUT_S,
+          state_fn=lambda: _stub_log(home))
     xwpe.key("F8", delay=0.6)
     xwpe.key("ctrl+g", "k", delay=0.6)
     with open(os.path.join(home, STUB_RELEASE), "w") as fh:
         fh.write("go\n")
-    assert _wait(lambda: STEP_SENT in _stub_log(home), STOP_TIMEOUT_S), \
-        "the F8 typed during the start should step after the first stop:\n%s" \
-        % _stub_log(home)
+    _wait(lambda: STEP_SENT in _stub_log(home),
+          "the F8 typed during the start to step after the first stop",
+          STOP_TIMEOUT_S, state_fn=lambda: _stub_log(home))
     assert STACK_ASKED not in _stub_log(home), \
         "Ctrl-G K during the start should be refused, not asked:\n%s" \
         % _stub_log(home)
@@ -221,30 +219,30 @@ def test_pdb_keys_reach_the_editor_while_it_answers(xwpe):
     _go_to_line(xwpe, PDB_BREAK_LINE)
     xwpe.key("ctrl+g", "b", delay=0.6)
     xwpe.key("ctrl+g", "r", delay=1.0)
-    assert _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
-                 HOLD_TIMEOUT_S), \
-        "Ctrl-G R should stop on the breakpoint:\n%s" % _pdb_stub_log(home)
+    _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
+          "Ctrl-G R to stop on the breakpoint", HOLD_TIMEOUT_S,
+          state_fn=lambda: _pdb_stub_log(home))
     _go_to_line(xwpe, PDB_TOGGLE_LINE)
     xwpe.key("ctrl+g", "b", delay=0.6)
-    assert _wait(lambda: ("STALL " + PDB_BREAK_ASKED) in _pdb_stub_log(home),
-                 HOLD_TIMEOUT_S), \
-        "the editor should ask pdb to set the breakpoint:\n%s" \
-        % _pdb_stub_log(home)
+    _wait(lambda: ("STALL " + PDB_BREAK_ASKED) in _pdb_stub_log(home),
+          "the editor to ask pdb to set the breakpoint", HOLD_TIMEOUT_S,
+          state_fn=lambda: _pdb_stub_log(home))
     xwpe.key("ctrl+g", "k", delay=0.6)
     xwpe.type(TYPED, delay=0.4)
     xwpe.save()
-    assert _wait(lambda: xwpe.saved_text() == PDB_PROG_WITH_TYPED,
-                 STOP_TIMEOUT_S), \
-        "keys typed while pdb answers should reach the editor, and Ctrl-G K " \
-        "should type nothing (file on disk:\n%r)" % xwpe.saved_text()
+    _wait(lambda: xwpe.saved_text() == PDB_PROG_WITH_TYPED,
+          "keys typed while pdb answers to reach the editor, and Ctrl-G K "
+          "to type nothing", STOP_TIMEOUT_S,
+          state_fn=lambda: "file on disk: %r" % xwpe.saved_text())
     assert PDB_STACK_ASKED not in _pdb_stub_log(home), \
         "Ctrl-G K while pdb answers should be refused, not asked:\n%s" \
         % _pdb_stub_log(home)
     with open(os.path.join(home, PDB_STUB_RELEASE), "w") as fh:
         fh.write("go\n")
     xwpe.key("F8", delay=0.6)
-    assert _wait(lambda: PDB_STEP_SENT in _pdb_stub_log(home), STOP_TIMEOUT_S), \
-        "once pdb answers, F8 should step:\n%s" % _pdb_stub_log(home)
+    _wait(lambda: PDB_STEP_SENT in _pdb_stub_log(home),
+          "F8 to step once pdb answers", STOP_TIMEOUT_S,
+          state_fn=lambda: _pdb_stub_log(home))
 
 
 # jdb: tests/stubs/jdb/jdb stands in front of the real jdb, holding one
@@ -303,30 +301,30 @@ def test_jdb_keys_reach_the_editor_while_it_answers(xwpe):
     _go_to_line(xwpe, JDB_BREAK_LINE)
     xwpe.key("ctrl+g", "b", delay=0.6)
     xwpe.key("ctrl+g", "r", delay=1.0)
-    assert _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
-                 JDB_START_TIMEOUT_S), \
-        "Ctrl-G R should stop on the breakpoint:\n%s" % _jdb_stub_log(home)
+    _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
+          "Ctrl-G R to stop on the breakpoint", JDB_START_TIMEOUT_S,
+          state_fn=lambda: _jdb_stub_log(home))
     _go_to_line(xwpe, JDB_TOGGLE_LINE)
     xwpe.key("ctrl+g", "b", delay=0.6)
-    assert _wait(lambda: ("STALL " + JDB_BREAK_ASKED) in _jdb_stub_log(home),
-                 HOLD_TIMEOUT_S), \
-        "the editor should ask jdb to set the breakpoint:\n%s" \
-        % _jdb_stub_log(home)
+    _wait(lambda: ("STALL " + JDB_BREAK_ASKED) in _jdb_stub_log(home),
+          "the editor to ask jdb to set the breakpoint", HOLD_TIMEOUT_S,
+          state_fn=lambda: _jdb_stub_log(home))
     xwpe.key("ctrl+g", "k", delay=0.6)
     xwpe.type(TYPED, delay=0.4)
     xwpe.save()
-    assert _wait(lambda: xwpe.saved_text() == JDB_PROG_WITH_TYPED,
-                 STOP_TIMEOUT_S), \
-        "keys typed while jdb answers should reach the editor, and Ctrl-G K " \
-        "should type nothing (file on disk:\n%r)" % xwpe.saved_text()
+    _wait(lambda: xwpe.saved_text() == JDB_PROG_WITH_TYPED,
+          "keys typed while jdb answers to reach the editor, and Ctrl-G K "
+          "to type nothing", STOP_TIMEOUT_S,
+          state_fn=lambda: "file on disk: %r" % xwpe.saved_text())
     assert JDB_STACK_ASKED not in _jdb_stub_log(home), \
         "Ctrl-G K while jdb answers should be refused, not asked:\n%s" \
         % _jdb_stub_log(home)
     with open(os.path.join(home, JDB_STUB_RELEASE), "w") as fh:
         fh.write("go\n")
     xwpe.key("F8", delay=0.6)
-    assert _wait(lambda: JDB_STEP_SENT in _jdb_stub_log(home), STOP_TIMEOUT_S), \
-        "once jdb answers, F8 should step:\n%s" % _jdb_stub_log(home)
+    _wait(lambda: JDB_STEP_SENT in _jdb_stub_log(home),
+          "F8 to step once jdb answers", STOP_TIMEOUT_S,
+          state_fn=lambda: _jdb_stub_log(home))
 
 
 # a68g: tests/stubs/a68g/a68g stands in front of the real a68g, holding one
@@ -381,31 +379,30 @@ def test_a68g_keys_reach_the_editor_while_it_answers(xwpe):
     _go_to_line(xwpe, A68G_BREAK_LINE)
     xwpe.key("ctrl+g", "b", delay=0.6)
     xwpe.key("ctrl+g", "r", delay=1.0)
-    assert _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
-                 HOLD_TIMEOUT_S), \
-        "Ctrl-G R should stop on the breakpoint:\n%s" % _a68g_stub_log(home)
+    _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
+          "Ctrl-G R to stop on the breakpoint", HOLD_TIMEOUT_S,
+          state_fn=lambda: _a68g_stub_log(home))
     _go_to_line(xwpe, A68G_TOGGLE_LINE)
     xwpe.key("ctrl+g", "b", delay=0.6)
-    assert _wait(lambda: ("STALL " + A68G_BREAK_ASKED) in _a68g_stub_log(home),
-                 HOLD_TIMEOUT_S), \
-        "the editor should ask a68g to set the breakpoint:\n%s" \
-        % _a68g_stub_log(home)
+    _wait(lambda: ("STALL " + A68G_BREAK_ASKED) in _a68g_stub_log(home),
+          "the editor to ask a68g to set the breakpoint", HOLD_TIMEOUT_S,
+          state_fn=lambda: _a68g_stub_log(home))
     xwpe.key("ctrl+g", "k", delay=0.6)
     xwpe.type(TYPED, delay=0.4)
     xwpe.save()
-    assert _wait(lambda: xwpe.saved_text() == A68G_PROG_WITH_TYPED,
-                 STOP_TIMEOUT_S), \
-        "keys typed while a68g answers should reach the editor, and Ctrl-G K " \
-        "should type nothing (file on disk:\n%r)" % xwpe.saved_text()
+    _wait(lambda: xwpe.saved_text() == A68G_PROG_WITH_TYPED,
+          "keys typed while a68g answers to reach the editor, and Ctrl-G K "
+          "to type nothing", STOP_TIMEOUT_S,
+          state_fn=lambda: "file on disk: %r" % xwpe.saved_text())
     assert A68G_STACK_ASKED not in _a68g_stub_log(home), \
         "Ctrl-G K while a68g answers should be refused, not asked:\n%s" \
         % _a68g_stub_log(home)
     with open(os.path.join(home, A68G_STUB_RELEASE), "w") as fh:
         fh.write("go\n")
     xwpe.key("F8", delay=0.6)
-    assert _wait(lambda: A68G_STEP_SENT in _a68g_stub_log(home),
-                 STOP_TIMEOUT_S), \
-        "once a68g answers, F8 should step:\n%s" % _a68g_stub_log(home)
+    _wait(lambda: A68G_STEP_SENT in _a68g_stub_log(home),
+          "F8 to step once a68g answers", STOP_TIMEOUT_S,
+          state_fn=lambda: _a68g_stub_log(home))
 
 
 # dbx: tests/stubs/legacy/legacy-debugger stands in for it (dbx is a
@@ -482,28 +479,27 @@ def test_dbx_keys_reach_the_editor_while_it_answers(dbx_stub, xwpe):
     _go_to_line(xwpe, DBX_BREAK_LINE)
     xwpe.key("ctrl+g", "b", delay=0.6)
     xwpe.key("ctrl+g", "r", delay=1.0)
-    assert _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
-                 HOLD_TIMEOUT_S), \
-        "Ctrl-G R should stop on the breakpoint:\n%s" % _dbx_stub_log(home)
+    _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
+          "Ctrl-G R to stop on the breakpoint", HOLD_TIMEOUT_S,
+          state_fn=lambda: _dbx_stub_log(home))
     _go_to_line(xwpe, DBX_TOGGLE_LINE)
     xwpe.key("ctrl+g", "b", delay=0.6)
-    assert _wait(lambda: ("STALL " + DBX_BREAK_ASKED) in _dbx_stub_log(home),
-                 HOLD_TIMEOUT_S), \
-        "the editor should ask dbx to set the breakpoint:\n%s" \
-        % _dbx_stub_log(home)
+    _wait(lambda: ("STALL " + DBX_BREAK_ASKED) in _dbx_stub_log(home),
+          "the editor to ask dbx to set the breakpoint", HOLD_TIMEOUT_S,
+          state_fn=lambda: _dbx_stub_log(home))
     xwpe.key("ctrl+g", "k", delay=0.6)
     xwpe.type(TYPED, delay=0.4)
     xwpe.save()
-    assert _wait(lambda: xwpe.saved_text() == DBX_PROG_WITH_TYPED,
-                 STOP_TIMEOUT_S), \
-        "keys typed while dbx answers should reach the editor, and Ctrl-G K " \
-        "should type nothing (file on disk:\n%r)" % xwpe.saved_text()
+    _wait(lambda: xwpe.saved_text() == DBX_PROG_WITH_TYPED,
+          "keys typed while dbx answers to reach the editor, and Ctrl-G K "
+          "to type nothing", STOP_TIMEOUT_S,
+          state_fn=lambda: "file on disk: %r" % xwpe.saved_text())
     assert DBX_STACK_ASKED not in _dbx_stub_log(home), \
         "Ctrl-G K while dbx answers should be refused, not asked:\n%s" \
         % _dbx_stub_log(home)
     with open(os.path.join(home, DBX_STUB_RELEASE), "w") as fh:
         fh.write("go\n")
     xwpe.key("F8", delay=0.6)
-    assert _wait(lambda: DBX_STEP_SENT in _dbx_stub_log(home),
-                 STOP_TIMEOUT_S), \
-        "once dbx answers, F8 should step:\n%s" % _dbx_stub_log(home)
+    _wait(lambda: DBX_STEP_SENT in _dbx_stub_log(home),
+          "F8 to step once dbx answers", STOP_TIMEOUT_S,
+          state_fn=lambda: _dbx_stub_log(home))

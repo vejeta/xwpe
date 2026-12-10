@@ -2262,6 +2262,43 @@ static void words_name_their_source(void)
  }
 }
 
+/**
+ * row_sandbox_note - A git the sandbox would not start has its own sentence, and is said once per place.
+ *
+ * Red before the cause existed: the note could only say "git could not list", and two refused questions
+ * about one workspace were two notes of the same sentence.
+ */
+static void row_sandbox_note(void)
+{
+ WpeCkRecord *r = new_record(0);
+ const WpeCkNote *notes = NULL;
+ WpeCkNote tool;
+ char sandbox_line[WPE_CK_SENTENCE_MAX], tool_line[WPE_CK_SENTENCE_MAX];
+ int count;
+
+ wpe_ckrec_unreached(r, WPE_CK_NOW, WPE_CK_WHY_SANDBOX, "/w/d", NULL);
+ wpe_ckrec_unreached(r, WPE_CK_NOW, WPE_CK_WHY_SANDBOX, "/w/d", NULL);
+ expect_count("the sandbox note", "notes of one place and cause", wpe_ckrec_notes(r, WPE_CK_NOW, &notes), 1);
+ wpe_ckrec_unreached(r, WPE_CK_NOW, WPE_CK_WHY_TOOL, "/w/d", NULL);
+ wpe_ckrec_unreached(r, WPE_CK_NOW, WPE_CK_WHY_SANDBOX, "/w/e", NULL);
+ wpe_ckrec_unreached(r, WPE_CK_THEN, WPE_CK_WHY_SANDBOX, "/w/d", NULL);
+ count = wpe_ckrec_notes(r, WPE_CK_NOW, &notes) + wpe_ckrec_notes(r, WPE_CK_THEN, &notes);
+ expect_count("the sandbox note", "notes of another cause, another place or the other side", count, 4);
+ memset(&tool, 0, sizeof tool);
+ tool.side = WPE_CK_NOW;
+ tool.why = WPE_CK_WHY_TOOL;
+ tool.where = "/w/d";
+ (void)wpe_ckrec_note_sentence(tool_line, sizeof tool_line, &tool);
+ tool.why = WPE_CK_WHY_SANDBOX;
+ (void)wpe_ckrec_note_sentence(sandbox_line, sizeof sandbox_line, &tool);
+ rows++;
+ if (!strstr(sandbox_line, "sandbox that holds git could not be started") || strstr(sandbox_line, "git could not list"))
+  say_fail("the sandbox note", "the sentence does not name the sandbox: %s", sandbox_line);
+ rows++;
+ if (strcmp(sandbox_line, tool_line) == 0) say_fail("the sandbox note", "the sandbox note says what the tool note says");
+ wpe_ckrec_free(r);
+}
+
 static void row_words(void)
 {
  static const WpeCkVerdictKind kinds[] = { WPE_CK_STAYED, WPE_CK_CREATED, WPE_CK_REMOVED, WPE_CK_REMOVED_NO_COPY,
@@ -2270,7 +2307,7 @@ static void row_words(void)
                                            WPE_CK_NOT_READABLE_NOW, WPE_CK_CANNOT_SAY };
  static const WpeCkWhy whys[] = { WPE_CK_WHY_REFUSED, WPE_CK_WHY_BOUND, WPE_CK_WHY_NOT_LISTED,
                                   WPE_CK_WHY_ROOT_REPLACED, WPE_CK_WHY_TOOL, WPE_CK_WHY_IMAGE_LOST,
-                                  WPE_CK_WHY_LATE_COPY };
+                                  WPE_CK_WHY_LATE_COPY, WPE_CK_WHY_SANDBOX };
  char line[WPE_CK_SENTENCE_MAX];
  size_t i;
  words_name_their_source();
@@ -2387,6 +2424,7 @@ int main(void)
  row_quiet_names();
  row_quiet_sentence_is_bounded();
  row_words();
+ row_sandbox_note();
  remove_test_folder();
  fails += test_dir_failures;
  printf("test_ai_ckrec: %d checks, %d failed\n", rows, fails);

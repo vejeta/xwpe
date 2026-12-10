@@ -14,6 +14,7 @@ menu and the key act under this backend, the terminal rows prove what they do.  
 harness or --enable-ai is missing.
 """
 import pytest
+from build_config import requires_gui
 from conftest import wait_for
 import gui_owner
 
@@ -77,6 +78,7 @@ def _menu_rows(rig):
 
 
 # @scenario SC-ai-runtime-57-x11
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_param()], indirect=True)
 def test_the_menu_gains_keep_waiting_while_a_notice_stands_and_alt_g_w_acts_under_x11(xwpe, request):
     """Before the notice the menu has its ten rows; while the notice stands it has Keep waiting too; Alt-G W

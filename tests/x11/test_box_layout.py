@@ -19,6 +19,7 @@ The Wayland twin (tests/wayland/test_box_layout.py) runs the same body.
 import os
 import re
 import pytest
+from build_config import requires_gui
 from host_tools import needs
 
 from conftest import changed_pixels, _sleep
@@ -382,6 +383,7 @@ def test_the_message_box_of_a_refused_folder_keeps_its_corner_and_follows_a_resi
 
 
 # @scenario SC-box-07
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
 def test_a_moved_dialog_keeps_its_place_across_a_picker_and_a_resize_centres_it(xwpe):
     """The AI settings dialog moved four columns left with Alt-F2, a picker
@@ -622,6 +624,7 @@ AI_TRACED = {"XWPE_UI_TRACE": TRACE_NAME, "XWPE_AI_ENABLE": "1",
 
 
 # @scenario SC-box-04
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [AI_TRACED], indirect=True)
 def test_the_model_picker_is_drawn_again_after_a_resize(xwpe):
     """The assistant's model picker is placed by the owner again after a

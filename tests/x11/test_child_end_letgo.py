@@ -12,12 +12,12 @@ named by the PID file its stand-in writes.
 """
 import os
 import signal
-import subprocess
 import sys
 
 import pytest
 
-from conftest import _sleep, wait_for, XWPE_BIN
+from build_config import requires_gui
+from conftest import _sleep, wait_for
 
 # The Wayland twin runs this module under its own conftest, which does not
 # put tests/ on the path.
@@ -76,15 +76,6 @@ int main(void)
     return 0;
 }
 ''' % RUN_PID_FILE
-
-
-def _has_ai():
-    try:
-        out = subprocess.run(["strings", XWPE_BIN],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"Alt-G AI" in out
-    except Exception:
-        return False
 
 
 AGENT_ENV = {
@@ -152,7 +143,7 @@ def _end_job(pid):
 
 
 # @scenario SC-child-end-1
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [AGENT_ENV], indirect=True)
 def test_a_job_an_assistant_command_left_is_ended_by_the_signal_that_ends_the_editor(xwpe):
     """The command's shell ends at once and leaves a job that ignores SIGTERM:
@@ -175,7 +166,7 @@ def test_a_job_an_assistant_command_left_is_ended_by_the_signal_that_ends_the_ed
 
 
 # @scenario SC-child-end-5
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [AGENT_ENV], indirect=True)
 def test_quitting_the_editor_ends_the_jobs_an_assistant_command_left(xwpe):
     """Two jobs kept, one that ignores SIGTERM and one that answers it: the

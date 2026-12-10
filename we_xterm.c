@@ -39,7 +39,6 @@ void e_x_screen_reset(void);
 int e_x_getch(void);
 int fk_x_mouse(int *g);
 int fk_x_grab_pointer(int on);
-int fk_x_drag_next(int *px, int *py);
 static EHoldWake fk_x_hold_wait(int bound_ms);
 int e_x_refresh(void);
 int fk_x_locate(int x, int y);
@@ -176,7 +175,6 @@ int WpeDllInit(int *argc, char **argv)
  fk_u_putchar = fk_x_putchar;
  fk_mouse = fk_x_mouse;
  fk_u_grab_pointer = fk_x_grab_pointer;
- fk_u_drag_next = fk_x_drag_next;
  fk_u_hold_wait = fk_x_hold_wait;
  e_clip_os_set = e_clip_x_set;   /* ^C / ^Ins -> PRIMARY + CLIPBOARD (UTF-8) */
  e_clip_os_get = e_clip_x_get;   /* ^V <- the OS selection when another app owns it */
@@ -1969,6 +1967,34 @@ static int e_x_wheel_key(unsigned int button)
  return(0);
 }
 
+/* The modifier bits of a graphical click report in e_mouse.k (the Wayland
+   reader sets the same ones): Shift is 3, Ctrl 4, Alt 8, OR-ed together. */
+#define E_X_CLICK_SHIFT 3
+#define E_X_CLICK_CTRL  4
+#define E_X_CLICK_ALT   8
+
+/**
+ * e_x_click_modifiers - Publish the modifiers held at a ButtonPress.
+ * @key_b: the state field of the press.
+ *
+ * What the user gets: Ctrl+Shift held for a click reaches the editor as
+ * both, whichever of the two places reads the press, and the same as it does
+ * on Wayland; one modifier no longer hides the others.
+ */
+static void e_x_click_modifiers(unsigned int key_b)
+{
+ int k = 0;
+
+ if (key_b & ShiftMask)
+  k |= E_X_CLICK_SHIFT;
+ if (key_b & ControlMask)
+  k |= E_X_CLICK_CTRL;
+ if (key_b & WpeXInfo.altmask)
+  k |= E_X_CLICK_ALT;
+ e_mouse.k = k;
+ wpe_ui_trace("x11 click modifiers k=%d", k);
+}
+
 /**
  * e_x_press_counts - Is a queued press something the user pressed?
  * @report: a KeyPress or a ButtonPress.
@@ -2185,7 +2211,6 @@ int e_x_getch()
  int charcount;
  unsigned char buffer[BUFSIZE];
  int c;
- unsigned int key_b;
  XSizeHints size_hints;
  int keyboard_watched;
  WpeWaitMark wait_mark;           /* what the owner had seen before the wait */
@@ -2298,10 +2323,7 @@ int e_x_getch()
     c = e_x_wheel_key(report.xbutton.button);
     if (c != 0)
      return(c);
-    key_b = report.xbutton.state;
-    e_mouse.k = (key_b & ShiftMask) ? 3 : 0 +
-      (key_b & ControlMask) ? 4 : 0 +
-      (key_b & WpeXInfo.altmask) ? 8 : 0;
+    e_x_click_modifiers(report.xbutton.state);
     e_mouse.x = report.xbutton.x/WpeXInfo.font_width;
     e_mouse.y = report.xbutton.y/WpeXInfo.font_height;
     c = 0;
@@ -2340,7 +2362,6 @@ static int e_x_take_press(int *key)
  XEvent report;
  int c;
  int wheel;
- unsigned int key_b;
 
  if (!e_x_conn_usable("the event queue"))
   return(WPE_TYPED_NONE);
@@ -2358,8 +2379,7 @@ static int e_x_take_press(int *key)
 
  if (report.type == ButtonPress)
  {
-  key_b = report.xbutton.state;
-  e_mouse.k = (key_b & ShiftMask) ? 3 : 0;
+  e_x_click_modifiers(report.xbutton.state);
   e_mouse.x = report.xbutton.x/WpeXInfo.font_width;
   e_mouse.y = report.xbutton.y/WpeXInfo.font_height;
   c = 0;
@@ -2740,15 +2760,50 @@ int e_x_repaint_desk(FENSTER *f)
  *
  * No release will ever come from a server that is gone, so no button is
  * reported: a loop that polls the mouse ends instead of spinning on a click
- * that cannot come, and reaches the wait that saves the user's work.
- * Return: 0 buttons.
+ * that cannot come, and reaches the wait that saves the user's work.  The
+ * answer says the display is lost, so a hold does not take the missing button
+ * for the user letting go.
+ * Return: E_MOUSE_DISPLAY_LOST.
  */
 static int fk_x_mouse_no_server(int *g)
 {
  g[2] = e_mouse.x * 8;
  g[3] = e_mouse.y * 8;
  g[0] = g[1] = 0;
+ return(E_MOUSE_DISPLAY_LOST);
+}
+
+/**
+ * fk_x_mouse_off_window - Answer a pointer query the server declined while
+ * the connection is still there: the pointer is on another screen.
+ * @g: the mouse answer to fill in.
+ *
+ * What the user gets: on a display with more than one screen, moving the
+ * pointer to the other screen does not end the editor as if the server were
+ * gone.  Xlib answers False from XQueryPointer for that case too, so only a
+ * connection that really broke (see e_x_conn_step_usable) is a lost display.
+ * Here no button is held on this screen and the last known position stays.
+ * Return: 0, no button.
+ */
+static int fk_x_mouse_off_window(int *g)
+{
+ g[2] = e_mouse.x * 8;
+ g[3] = e_mouse.y * 8;
+ g[0] = g[1] = 0;
  return(0);
+}
+
+/**
+ * fk_x_mouse_query_failed - Answer a pointer query that Xlib reported False.
+ * @g: the mouse answer to fill in.
+ *
+ * Return: E_MOUSE_DISPLAY_LOST when the connection broke, else 0.
+ */
+static int fk_x_mouse_query_failed(int *g)
+{
+ if (!e_x_conn_step_usable())
+  return fk_x_mouse_no_server(g);
+ return fk_x_mouse_off_window(g);
 }
 
 int fk_x_mouse(int *g)
@@ -2762,7 +2817,7 @@ int fk_x_mouse(int *g)
  key_b = 0;
  if (!XQueryPointer(WpeXInfo.display, WpeXInfo.window, &tmp_root, &tmp_win,
         &root_x, &root_y, &x, &y, &key_b))
-  return fk_x_mouse_no_server(g);
+  return fk_x_mouse_query_failed(g);
  g[0] = 0;
  if (key_b & Button1Mask)
   g[0] |= 1;
@@ -2771,8 +2826,10 @@ int fk_x_mouse(int *g)
  if(key_b & Button3Mask)
   g[0] |= 2;
  g[1] = g[0];
- g[2] = x/WpeXInfo.font_width * 8;
- g[3] = y/WpeXInfo.font_height * 8;
+ /* In eighths of a cell, so a hold that needs the pixel (a scrollbar thumb)
+    has it to about a pixel; the cell is still g[2] / 8. */
+ g[2] = x * 8 / WpeXInfo.font_width;
+ g[3] = y * 8 / WpeXInfo.font_height;
  return(g[1]);
 }
 
@@ -2797,21 +2854,6 @@ int fk_x_grab_pointer(int on)
  else
   XUngrabPointer(WpeXInfo.display, CurrentTime);
  return(0);
-}
-
-/**
- * e_x_is_not_a_key - Tell a key event from any other event in X's queue.
- *
- * The test XCheckIfEvent runs on each queued event for a drag: it takes
- * every event but the keys, so what the user types while the thumb is held
- * stays queued for the editor's own reader.
- * Return: True for an event that is not a key press or release.
- */
-static Bool e_x_is_not_a_key(Display *dpy, XEvent *ev, XPointer arg)
-{
- (void)dpy;
- (void)arg;
- return (ev->type != KeyPress && ev->type != KeyRelease) ? True : False;
 }
 
 /**
@@ -3120,50 +3162,6 @@ static EHoldWake fk_x_hold_wait(int bound_ms)
  if (e_x_hold_take_queued())
   return E_HOLD_WAKE_POINTER;
  return E_HOLD_WAKE_NOTHING;
-}
-
-/**
- * fk_x_drag_next - The next step of a scrollbar drag.
- * @px: @py: receive the pointer's position in window pixels.
- *
- * What the user gets: the thumb follows the pointer, queued motions
- * coalesced so it tracks the latest one.  A server that is gone ends the drag
- * at once: the release it will never send is not waited for.
- * Return: 0 on the release (the drag is over) or on a server that is gone,
- * -1 on an unrelated event, 1 on motion.
- */
-int fk_x_drag_next(int *px, int *py)
-{
- XEvent ev;
-
- if (!e_x_conn_usable("the drag's next event"))
-  return(0);
- e_x_wait_for_event(E_X_WAIT_NO_BOUND, E_X_WAKE_ON_POINTER);
- /* The wait above is the place that finds the loss out, and XNextEvent that
-    reads from a connection that broke ends in a crash once Xlib's exit
-    handler has returned: the owner is asked again, so the drag ends and says
-    what it gave up. */
- if (!e_x_conn_usable("the drag's next event"))
-  return(0);
- /* The window's own repaint and size events are answered first, so a resize
-    during the drag is noted for the drag's loop (wpe_paint_loop_resized)
-    and not dropped with the other events the drag has no use for. */
- e_x_serve_display();
- /* Only the events that are not keys are taken: a key typed during the
-    drag waits in the queue and the editor reads it after the drag. */
- if (!XCheckIfEvent(WpeXInfo.display, &ev, e_x_is_not_a_key, NULL))
-  return(-1);
- if (ev.type == ButtonRelease)
-  return(0);
- if (ev.type != MotionNotify)
-  return(-1);
-
- while (XCheckTypedWindowEvent(WpeXInfo.display, WpeXInfo.window,
-        MotionNotify, &ev))
-  ;
- *px = ev.xmotion.x;
- *py = ev.xmotion.y;
- return(1);
 }
 
 /* How long a paste waits for the selection's owner, and what the wait is

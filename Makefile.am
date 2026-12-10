@@ -119,7 +119,8 @@ we_SOURCES = \
   we_prog.c \
   we_progn.c \
   we_synrow.c \
-  we_shtok.c \
+  we_symbols.c \
+  we_symwin.c \
   we_brkmatch.c \
   we_debug.c \
   we_debpath.c \
@@ -355,6 +356,8 @@ noinst_HEADERS = \
   we_rowfind.h \
   we_rowfind_fold.h \
   we_rowread.h \
+  we_symbols.h \
+  we_symwin.h \
   we_utf8.h \
   we_trace.h \
   we_vterm.h \
@@ -473,7 +476,7 @@ metainfodir = $(datadir)/metainfo
 metainfo_DATA = io.codeberg.mendezr.xwpe.metainfo.xml
 
 # --- Unit tests ---
-check_PROGRAMS = test_synrow test_brkmatch test_shtok test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
+check_PROGRAMS = test_synrow test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open test_symbols
 
 # The owner of a formatted text written into storage (we_fmt.c): a number is
 # shown in full or refused, a command or a path is never written cut, a
@@ -528,13 +531,6 @@ endif
 # a mark that does not fit is refused.
 test_helpbuf_SOURCES = tests/test_helpbuf.c we_helpbuf.c
 test_helpbuf_CFLAGS = $(TEST_CFLAGS)
-
-# The token walkers of the definition finder (we_shtok.c): golden text of
-# where each of the five stops over blanks, continuations, comments, quoted
-# text, nesting and an #else side, so merging them cannot move a definition.
-# The unit brings its own line reader; the editor's reads a window as well.
-test_shtok_SOURCES = tests/test_shtok.c we_shtok.c
-test_shtok_CFLAGS = $(TEST_CFLAGS)
 
 # The bracket matcher (we_brkmatch.c): golden text of where Matching BracKet
 # lands over each pair, quoted text, comments, a // tail and an #else side, so
@@ -1079,6 +1075,13 @@ test_synrow_SOURCES = tests/test_synrow.c we_synrow.c WeSyntax.c WeString.c WeEx
 test_synrow_CFLAGS = $(TEST_CFLAGS)
 test_synrow_LDFLAGS =
 
+# The symbols of a text (we_symbols.c): the names the scan lists for every
+# language of the shipped syntax_def, read through the editor's own loader
+# (tests/symbols/languages.tsv has one line per group, and fails both ways),
+# and the rules of the scan one by one over small texts.
+test_symbols_SOURCES = tests/test_symbols.c we_symbols.c we_synrow.c WeSyntax.c WeExpArr.c WeString.c we_places.c we_path.c we_fmt.c we_read.c we_seen.c we_grid.c
+test_symbols_CFLAGS = $(TEST_CFLAGS)
+
 # LSP buffer-serialization unit test: the pure e_lsp_join_lines invariant (one
 # '\n' per editor line, WPE_WR not doubled).  Links we_lsp.c only; no server,
 # always runs (no skip).
@@ -1195,10 +1198,10 @@ test_lsp_rust_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 # tests/check-window-kind.sh follows it: a window's payload is asked through
 # we_winkind.c, the compiler still refuses a payload of the wrong kind, and
 # every write to the window stack is counted by the owner.
-TESTS = tests/check-build-config.sh tests/check-window-kind.sh test_synrow test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv \
+TESTS = tests/check-build-config.sh tests/check-window-kind.sh tests/check-symbols-languages.sh test_synrow test_symbols test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv \
   test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests \
   test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease \
-  test_brkmatch test_shtok test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
+  test_brkmatch test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
 
 # One owner of input and of waiting: tests/check-one-owner.sh reads the
 # undefined symbols of the editor's own objects (the list below) with $(NM)
@@ -1333,6 +1336,19 @@ TESTS += tests/check-ci-versions.sh
 # spells WPE_CHILD_ORIGIN_AI, passes no profile, keeps an old capture face
 # that took none, or an exec appears outside we_child.c.
 TESTS += tests/check-contain-sites.sh
+
+# One owner of every question put to the editor's git (we_ai_ws.c): the answer
+# of a yes/no question is the exit number of its line, read in one place, so a
+# sandbox that would not start or a git that gave no answer is never read as a
+# "no".  tests/check-git-question.sh fails when a start of the editor's git
+# passes no status, a function that starts one reads words of its output, the
+# numbers of a start's end are named outside the owner, a start's status is
+# not classified, a reply is thrown away, the question numbers of
+# tests/git_questions.py differ from the C table, a start's end is made with
+# no kind, a start is reached through a pointer, or a value line hides git's
+# failure behind echo (tests/check-git-question.allow holds what a later pass
+# still moves).
+TESTS += tests/check-git-question.sh
 
 # One owner of what a command's result holds: the programs the sandbox puts in
 # front of the command write on a stream the editor reads apart (the trace),
@@ -2082,6 +2098,11 @@ EXTRA_DIST = \
   tests/check-ci-versions.sh \
   tests/ci-versions.txt \
   tests/check-contain-sites.sh \
+  tests/check-git-question.sh \
+  tests/check-git-question.allow \
+  tests/git_questions.py \
+  tests/test_ai_git_question.py \
+  tests/test_ai_git_question_write.py \
   tests/check-contain-words.sh \
   tests/check-contain-lock.sh \
   tests/check-contain-face.sh \
@@ -2228,7 +2249,11 @@ EXTRA_DIST = \
   tests/test_rowfind_fold.c \
   tests/test_rowfind_fold_table.py \
   tools/gen-rowfind-fold.py \
-  tests/test_shtok.c \
+  tests/test_symbols.c \
+  tests/check-symbols-languages.sh \
+  tests/symbols \
+  tests/test_syntax_colour_golden.py \
+  tests/syntax_colour \
   tests/test_brkmatch.c \
   tests/test_errpat.c \
   tests/test_optval.c \
@@ -2254,6 +2279,7 @@ EXTRA_DIST = \
   tests/check-test-seams.sh \
   tests/test_testseam.c \
   tests/test_test_seams.py \
+  tests/test_test_crashes.py \
   tests/x11/test_test_seams.py \
   tests/test_refused_terminal.py \
   tests/wayland/test_test_seams.py \
@@ -2352,6 +2378,7 @@ EXTRA_DIST = \
   tests/test_menus.c \
   tests/test_commands.c \
   tests/test_palette.py \
+  tests/test_palette_symbols.py \
   tests/test_menu_golden.py \
   tests/test_menu_refusals.py \
   tests/test_menu_record.py \
@@ -2425,6 +2452,7 @@ EXTRA_DIST = \
   tests/test_hold_reentry.py \
   tests/test_hold_follow.py \
   tests/test_hold_geometry.py \
+  tests/test_hold_thumb.py \
   tests/test_hold_repeat.py \
   tests/test_build_cwd.py \
   tests/test_dialog_resize.py \
@@ -2536,6 +2564,7 @@ EXTRA_DIST = \
   tests/x11/test_menu_project.py \
   tests/x11/test_menu_run.py \
   tests/x11/test_keymap.py \
+  tests/x11/test_alt_mask.py \
   tests/x11/test_menu_debug.py \
   tests/test_screen_owner.py \
   tests/x11/test_screen_owner.py \
@@ -2576,6 +2605,7 @@ EXTRA_DIST = \
   tests/dot-names.allow \
   tests/own-doors.allow \
   tests/edit_model/blocks.py \
+  tests/edit_model/lines.py \
   tests/edit_model/cdriver.py \
   tests/edit_model/covering.py \
   tests/edit_model/golden.py \
@@ -2898,11 +2928,13 @@ EXTRA_DIST = \
   tests/test_edit_model_channel.py \
   tests/test_edit_model_covering.py \
   tests/test_edit_model_golden.py \
+  tests/test_edit_model_lines.py \
   tests/test_edit_model_gui_keys.py \
   tests/test_edit_model_lockstep.py \
   tests/test_edit_model_machine.py \
   tests/test_edit_model_rows.py \
   tests/test_edit_model_rules.py \
+  tests/test_edit_model_tab_width.py \
   tests/test_edit_model_utf8_positions.py \
   tests/test_empty_desktop.py \
   tests/test_empty_list_enter.py \
@@ -2980,6 +3012,7 @@ EXTRA_DIST = \
   tests/test_screen_owner_modal.py \
   tests/test_selection_mode.py \
   tests/test_short_commands.py \
+  tests/test_show_definition.py \
   tests/test_signal_save.py \
   tests/test_startcmd.py \
   tests/test_startplan_debug.py \
@@ -2992,6 +3025,7 @@ EXTRA_DIST = \
   tests/test_syntax_home.py \
   tests/test_terminal_modes.py \
   tests/test_terminfo.py \
+  tests/test_undo_layout.py \
   tests/test_user_screen.py \
   tests/test_utf8_truncated_lead.py \
   tests/test_utf8_typing.py \
@@ -3017,6 +3051,7 @@ EXTRA_DIST = \
   tests/wayland/test_ai_contain_d185_hooks.py \
   tests/wayland/test_ai_contain_report.py \
   tests/wayland/test_ai_diff.py \
+  tests/wayland/test_ai_git_question.py \
   tests/wayland/test_ai_menu.py \
   tests/wayland/test_ai_options.py \
   tests/wayland/test_ai_pane.py \
@@ -3049,6 +3084,7 @@ EXTRA_DIST = \
   tests/wayland/test_hold_reentry.py \
   tests/wayland/test_hold_follow.py \
   tests/wayland/test_hold_geometry.py \
+  tests/wayland/test_hold_thumb.py \
   tests/wayland/test_hold_repeat.py \
   tests/wayland/test_line_commands.py \
   tests/wayland/test_line_endings.py \
@@ -3058,6 +3094,7 @@ EXTRA_DIST = \
   tests/wayland/test_menu_debug.py \
   tests/wayland/test_modern_keys.py \
   tests/wayland/test_palette.py \
+  tests/wayland/test_palette_symbols.py \
   tests/wayland/test_mouse_scroll.py \
   tests/wayland/test_option_reader.py \
   tests/wayland/test_path_cuts.py \
@@ -3076,6 +3113,7 @@ EXTRA_DIST = \
   tests/wayland/test_selection_keys.py \
   tests/wayland/test_selection_mode.py \
   tests/wayland/test_short_command_cancel.py \
+  tests/wayland/test_show_definition.py \
   tests/wayland/test_signal_save.py \
   tests/wayland/test_signal_threads.py \
   tests/wayland/test_stack_bottom_row.py \
@@ -3107,6 +3145,7 @@ EXTRA_DIST = \
   tests/x11/test_ai_contain_d185_hooks.py \
   tests/x11/test_ai_contain_report.py \
   tests/x11/test_ai_diff.py \
+  tests/x11/test_ai_git_question.py \
   tests/x11/test_ai_menu.py \
   tests/x11/test_ai_options.py \
   tests/x11/test_ai_pane.py \
@@ -3145,7 +3184,9 @@ EXTRA_DIST = \
   tests/x11/test_hold_reentry.py \
   tests/x11/test_hold_follow.py \
   tests/x11/test_hold_geometry.py \
+  tests/x11/test_hold_thumb.py \
   tests/x11/test_hold_repeat.py \
+  tests/x11/test_click_modifiers.py \
   tests/x11/test_legacy_debuggers.py \
   tests/x11/test_line_commands.py \
   tests/x11/test_line_endings.py \
@@ -3155,6 +3196,7 @@ EXTRA_DIST = \
   tests/x11/test_menu_nav.py \
   tests/x11/test_modern_keys.py \
   tests/x11/test_palette.py \
+  tests/x11/test_palette_symbols.py \
   tests/x11/test_mouse_menu.py \
   tests/x11/test_mouse_scroll.py \
   tests/x11/test_option_reader.py \
@@ -3177,6 +3219,7 @@ EXTRA_DIST = \
   tests/x11/test_session_owner.py \
   tests/x11/test_shim_hooks_inert.py \
   tests/x11/test_short_command_cancel.py \
+  tests/x11/test_show_definition.py \
   tests/x11/test_short_command_repaint.py \
   tests/x11/test_signal_save.py \
   tests/x11/test_signal_threads.py \

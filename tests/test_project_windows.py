@@ -14,8 +14,6 @@ Run: tests/.venv/bin/python -m pytest -v tests/test_project_windows.py
 import os
 import pty
 import re
-import select
-import time
 
 import pyte
 import pytest
@@ -41,27 +39,19 @@ def run_wpe(workdir, keys, wait=1.5, key_delay=0.5, settle=0.7):
 
     # The owner starts the editor: the whitelisted environment (HOME is the
     # row's folder, never the user's ~/.xwpe configuration), the tool farm's
-    # PATH, and its end and leftovers are the owner's.  Nothing is given to
-    # on_output: the owner reads what the editor writes while it ends it
-    # (its teardown clears the last screen row), and the screen this row
-    # returns is the one the row's own reads built.
+    # PATH, and its end and leftovers are the owner's.  The screen is fed
+    # only while the row reads: the owner also reads what the editor writes
+    # while it ends it (its teardown clears the last screen row), and stops
+    # the feed first, so the screen this row returns is the one the row's
+    # own reads built.
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, ['main.c'], workdir, workdir,
-        master_fd, slave_fd, (COLS, ROWS), label='project windows')
+        master_fd, slave_fd, (COLS, ROWS), label='project windows',
+        on_output=gui_owner.screen_feeder(stream), read_in_waits=True)
     os.close(slave_fd)
 
     def drain(timeout):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            r, _, _ = select.select([master_fd], [], [], 0.1)
-            if r:
-                try:
-                    data = os.read(master_fd, 65536)
-                except OSError:
-                    break
-                if not data:
-                    break
-                stream.feed(data.decode('utf-8', 'replace'))
+        gui_owner.read_for(timeout, "the editor's answer")
 
     try:
         drain(wait)

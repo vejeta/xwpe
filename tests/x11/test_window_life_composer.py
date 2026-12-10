@@ -7,10 +7,9 @@ sanitizer build ends the editor at the first report, so a dead editor is the
 red.  Self-skips if the X11 harness or --enable-ai is missing.
 """
 import os
-import subprocess
 
 import pytest
-from conftest import XWPE_BIN
+from build_config import requires_gui
 
 TYPED_KEY = "z"
 COMPOSER_TEXT = "what the composer holds"
@@ -26,15 +25,6 @@ TASK_ENV = {
 }
 
 
-def _has_ai():
-    try:
-        out = subprocess.run(["strings", XWPE_BIN],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"Alt-G AI" in out
-    except Exception:
-        return False
-
-
 def read_source(xwpe):
     """The text of the window's file as written to disk."""
     with open(xwpe.srcfile) as fh:
@@ -42,7 +32,7 @@ def read_source(xwpe):
 
 
 # @scenario SC-window-lifetime-L3
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [TASK_ENV], indirect=True)
 def test_a_letter_after_the_composers_close_key_goes_to_the_window_under_it(xwpe):
     """Ctrl-W in the composer: the editor lives, nothing is sent, and the next

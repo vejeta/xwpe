@@ -153,9 +153,9 @@ terminal sends it, so it is no longer typed into the program byte by byte.
 @cindex drag, keys typed during
 Under X11 the original threw away every key typed while the thumb of a
 scrollbar was held down, without a word.  They are now kept, as they
-always were on Wayland: the drag does not end on them, and the editor
-reads them in the order they were typed as soon as the button is let go.
-The reason is that a key the user typed should not vanish.
+always were on Wayland: the first key typed ends the drag where it stands,
+like any other held button, and the editor reads the keys in the order they
+were typed.  The reason is that a key the user typed should not vanish.
 
 @item While a mouse button is held down
 @cindex mouse button held down
@@ -190,9 +190,10 @@ stop at the release or a new size.
 Under X a press is reported
 once when it happens, where xwpe used to answer the same press at every turn
 while the button was down.  Dragging a window by its title or a corner, a
-dialog by its title, the thumb of a list's scrollbar, a text selection and a
+dialog by its title, the thumb of a list's or a window's scrollbar, a text selection and a
 file name in a list sleep the same way, and a key typed or a new size of
-the screen ends the drag where it stands.  The reason is that a button held down is no
+the screen ends the drag where it stands, except the thumb of a window's
+scrollbar, which a new size does not end: it goes on along the new track.  The reason is that a button held down is no
 reason to ignore the rest of the world.
 
 @item Ctrl-\ in a terminal and under X
@@ -339,6 +340,16 @@ another application's primary selection.  The editor used to paste its own
 text for as long as it still owned the primary selection.  The reason
 is one clipboard path for every display, so no display has a copy of its
 own to get wrong.
+
+@item Outline (Alt-Q O, Ctrl-Shift-O)
+@cindex Outline, Alt-Q O
+@cindex Ctrl-Shift-O
+The first Alt-Q O started the language server for the file when none was
+running and listed what it answered, so it did nothing in a file with no
+server.  It now opens the palette on @samp{@@} at once (@pxref{Palette}),
+with the definitions the editor finds in the window in any language it
+highlights.  It asks no server and never starts one: @kbd{Alt-Q E} does.  The reason is that a list of the file's names
+should not depend on a program being installed and started first.
 @end table
 
 @section What arrives while a box is open
@@ -431,6 +442,28 @@ the ceiling the editor's own counts of cells overflow.
 @section Undo and breakpoints
 
 @table @asis
+@item Undo of typing at the right margin
+@cindex undo, wrapped lines
+In the original a character that made a row wider than Max.@: Columns sent
+the end of the row down, and @kbd{Ctrl-U} undid the key at the place it had
+typed it, which a later key could have moved: a second @kbd{Ctrl-U} could
+take away another byte and leave the one you typed.  Typing, Backspace,
+Delete, Return, Tab, @kbd{Ctrl-T} and a wide character now keep the rows
+they found, so @kbd{Ctrl-U} gives back the text and its rows exactly, and
+@kbd{Ctrl-R} puts the change in again the same way.  When there is no memory
+to keep that record the key changes nothing and the status row says so; in
+an action that has already changed something, the rest of it is made and
+Undo and Redo are emptied instead, and the status row says that.  The same
+holds for a key typed over a character, for each replacement of
+@samp{Search > Replace} and Change All (one that wraps or is longer than a
+row too), for Backspace on an empty row, for Beautify and for a completion
+taken from the language server.  Beautify and a completion are one
+@kbd{Ctrl-U} each; the original needed one for every piece they changed.  An
+action of several pieces whose first change cannot be recorded for want of
+memory changes nothing, never one piece of it.  A key that types the byte
+that is already there changes nothing and does not mark the window as
+modified.
+
 @item Enter with auto-indent
 @cindex undo, auto-indent
 The original needed two @kbd{Ctrl-U} for one @key{Return} with
@@ -1600,6 +1633,27 @@ how git or the editor runs code.  What the run puts at the folder's name
 (a link, a file, the folder moved and made again) is judged from the folder
 the editor kept when the run began, so a moved folder's files are listed.
 When the project is the state folder itself, nothing in it is left out.
+
+@item A restore, a commit or an apply when git cannot be asked
+@cindex git did not answer
+The assistant's git answers every question of the review with yes or no.
+When the sandbox that holds git cannot be started, or git gives no answer
+(it was stopped, it ran late, it failed), @kbd{r} writes nothing and says
+which of the two it was, and the apply of a hook's change to a file the
+review did not list refuses it with the same words.  Before, a restore that
+could not ask whether a filter is named wrote the stored bytes and called
+them restored as git stores them, even for a file that has only a line-end
+conversion, and one that could not ask whether the file is a link wrote the
+link's target as the file's text.  Press @kbd{r} again once git answers.
+@kbd{c} says the same when it cannot ask where your branch stands, and no
+longer says the branch moved; when it cannot check the commit it just made,
+it says the commit was made but could not be checked, and no longer blames a
+filter of yours.  One case is unchanged on purpose: when git
+does not say whether the repository signs its commits, @kbd{c} makes the
+commit unsigned, and the trace names the unread question.  A filter driver
+that a repository names @code{unspecified} reads as no filter, because git
+prints the same word for an attribute nothing sets and does not tell the two
+apart; the restore then takes that file through git's own conversions.
 @end table
 
 @section The file manager's Copy, Move, Link and Remove
@@ -1862,4 +1916,36 @@ alone).  A Yes to the read is never a Yes to the write: the two are asked
 separately, even in one action such as closing the window.  The reason: a project file is often replaced by a rename, so a flat
 refusal would make the editor unusable after every checkout, and a silent
 write loses another project's list.
+
+@item Show Definition reads the file's language
+The original read every file as C with a scanner of its own.  xwpe reads the
+definitions from the same scan as the palette's symbol list, with the syntax
+rule of the file, so Ctrl-O S and Ctrl-O N also find a Python def, a C++
+method, an enum and its members, a K&R function and a static or const
+function or global.  Four old results change.  A function-pointer typedef no
+longer hides the struct and the function after it.  Asking for @code{foo}
+no longer finds @code{foo_t} in @code{typedef struct foo foo_t;} (the old
+scanner compared a prefix), so it says not found.  The parameter of a K&R
+function is no longer found as a global.  A @code{class} with a body in a file
+read as C is not found, because @code{class} is not a word of that language;
+it is found in a C++ file.  The reason: one definition of ``definition'' for
+the palette and for Show Definition, so the two cannot disagree on one file.
+@end table
+
+@section Clicks with several modifier keys
+
+@table @asis
+@item A click made with two modifiers held, on X11
+@cindex modifiers, in a mouse click
+Kruse's 1.4.2 (@file{we_xterm.c}, lines 869 to 871 and 1051 to 1053) and
+Payne's 1.5.30a (@file{we_xterm.c}, lines 507, 698 to 700 and 762) kept only
+the first modifier held when a button was pressed, and the reader that takes
+a press while a wait is on kept Shift only.  So a Shift+Alt middle click
+pasted like a Shift click, a Ctrl+Alt right click copied like a Ctrl click,
+and a Shift+Alt middle click in a dialog field pasted the editor's clipboard.
+Now every modifier counts: Shift+Alt middle click pastes the system
+selection, Ctrl+Alt right click copies to it, and Shift+Alt middle click in a
+dialog field pastes the system selection, as Alt does alone.  The reason: the
+two readers disagreed with each other and with the Wayland reader, and a
+modifier you hold must not be ignored.
 @end table

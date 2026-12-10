@@ -214,7 +214,7 @@ def test_no_bound_is_set_by_default_so_a_slow_model_is_never_ended(tmp_path):
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _agent(s, "think for ever")
         assert _wait_trace(s, tmp_path, "stream start backend=mock"), _trace(tmp_path)
-        s._drain(gui_owner.scaled(STALL_S + 3))
+        s._drain(STALL_S + 3)
         screen = _screen(s)
     assert "StallLimit)" not in screen, screen
     assert "agent end" not in _trace(tmp_path), _trace(tmp_path)
@@ -228,7 +228,7 @@ def test_a_limit_with_a_unit_is_not_read_as_seconds_so_it_ends_nothing(tmp_path)
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _agent(s, "think for ever")
         assert _wait_trace(s, tmp_path, "stream start backend=mock"), _trace(tmp_path)
-        s._drain(gui_owner.scaled(STALL_S + 3))
+        s._drain(STALL_S + 3)
         screen = _screen(s)
     assert "StallLimit)" not in screen, screen
     assert "agent end" not in _trace(tmp_path), _trace(tmp_path)

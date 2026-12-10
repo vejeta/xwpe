@@ -39,21 +39,21 @@ test_compositor_end_ends_the_debugger_and_saves
 import os
 import re
 import signal
-import subprocess
 import time
 
 import pytest
 from host_tools import needs
 
 import gui_owner as owner_api
-from conftest import (SCREEN, WL_HEIGHT, WL_WIDTH, _WAIT_SCALE,
-                      serve_display)
+from hold_rows import last_repeat_hold
+from conftest import SCREEN, WL_HEIGHT, WL_WIDTH, serve_display
 from test_debug_answer_wait import (
     DBX_BREAK_LINE, DBX_STUB_ENV, DBX_STUB_LOG, MIN_BAR_PIXELS, STOP_GREEN,
     STOP_TIMEOUT_S, _count, _go_to_line, _wait, dbx_stub)
 
-EXIT_DEADLINE_S = 10 * _WAIT_SCALE
-SLOW_EXIT_DEADLINE_S = 60 * _WAIT_SCALE
+EXIT_DEADLINE_S = 10
+SLOW_EXIT_DEADLINE_S = 60
+EXIT_POLL_S = 0.1
 GONE_S = 6
 TYPED = "hello lost display"
 LOST_LINE = "xwpe: connection to the Wayland compositor lost"
@@ -92,11 +92,12 @@ def xserver(gui_owner, tmp_path, request):
 
 
 def _wait_exit(editor, deadline=EXIT_DEADLINE_S):
-    """The editor's exit code, or None when it still runs after the deadline."""
-    try:
-        return editor.proc.wait(timeout=deadline)
-    except subprocess.TimeoutExpired:
-        return None
+    """The editor's exit code, or None when it still runs after the deadline
+    (stretched by the owner's wait scale, which the constants are not)."""
+    ended = owner_api.holds_within(lambda: editor.proc.poll() is not None,
+                                   "the editor to end after its compositor was lost",
+                                   deadline, poll=EXIT_POLL_S)
+    return editor.proc.returncode if ended else None
 
 
 def _read_pid(path):
@@ -123,16 +124,18 @@ def _wait_screen_quiet(xwpe):
     """Wait, bounded, until the editor has handled what was typed: its screen
     is the same on SCREEN_QUIET_READS reads in a row.  A key still queued
     would otherwise be lost when the display ends."""
-    deadline = time.time() + SCREEN_QUIET_DEADLINE_S * _WAIT_SCALE
-    last, same = None, 0
-    while time.time() < deadline:
+    seen = {"screen": None, "same": 0}
+
+    def screen_has_settled():
+        """One read of the screen; true after SCREEN_QUIET_READS equal reads."""
         now = xwpe.screenshot().tobytes()
-        same = same + 1 if now == last else 0
-        if same >= SCREEN_QUIET_READS:
-            return
-        last = now
-        time.sleep(SCREEN_QUIET_POLL_S)
-    raise AssertionError("the editor's screen never settled after typing")
+        seen["same"] = seen["same"] + 1 if now == seen["screen"] else 0
+        seen["screen"] = now
+        return seen["same"] >= SCREEN_QUIET_READS
+
+    owner_api.wait_for(screen_has_settled,
+                       "the editor's screen to settle after typing",
+                       SCREEN_QUIET_DEADLINE_S, poll=SCREEN_QUIET_POLL_S)
 
 
 def _lost_line(editor):
@@ -274,6 +277,70 @@ def test_compositor_end_during_a_scrollbar_drag_saves_and_exits(xserver, xwpe):
         assert "L%02dxxxx" % (DRAG_LINES - 1) in fh.read()
 
 
+TRACE_NAME = "ui.trace"           # relative: the editor's folder is the row's own
+TRACED_STATE_ROW = dict(STATE_ROW, XWPE_UI_TRACE=TRACE_NAME)
+ARROW_HELD_LINE = "a click on a scrollbar arrow"      # the hold's "modal enter"
+DRAG_LEFT_LINE = "modal leave"
+DOWN_ARROW_PX = (THUMB_X, 503)    # the vertical scrollbar's lower arrow
+
+
+def _trace_lines(editor):
+    """The editor's own trace lines so far, from the row's folder."""
+    try:
+        with open(os.path.join(os.path.dirname(editor.srcfile),
+                               TRACE_NAME)) as fh:
+            return fh.read().splitlines()
+    except OSError:
+        return []
+
+
+def _at(lines, text, start=0):
+    """The index of the first line at or after `start` that holds `text`, or
+    None."""
+    for i in range(start, len(lines)):
+        if text in lines[i]:
+            return i
+    return None
+
+
+@pytest.mark.parametrize("xwpe", [TRACED_STATE_ROW], indirect=True)
+def test_compositor_end_under_a_held_arrow_refuses_the_pointer_state(xserver, xwpe):
+    """The compositor ends while the lower scrollbar arrow is held: the pointer
+    read answers "display lost" (fk_w_mouse), and the hold ends because the
+    display is lost, NOT because the button came up: the editor's own trace of
+    the hold says it read no release (release-read=-1).  A hold that ended as
+    a release would let the caller act on a click that is not the user's.  The
+    editor saves and exits 1.  Wayland twin of the X11 row of the same name
+    in tests/x11/test_display_lost.py."""
+    xwpe.owned.expect_display_loss()
+    xwpe.owned.expect_exit(code=1)
+    owner_api.seed_text(xwpe, _numbered_lines(), "the numbered lines")
+    xwpe.door.pointer(DOWN_ARROW_PX[0], DOWN_ARROW_PX[1], window=xwpe.wid)
+    with xwpe.door.held_button(1):
+        _wait_screen_quiet(xwpe)            # the repeat reached the last line
+        with owner_api.skipping_when_refused():
+            with owner_api.held(xwpe):
+                # A pointer event and the end of the compositor both wait in
+                # the socket, so the editor finds the loss inside the hold's
+                # level read after the event, not in the hold's wait.
+                xwpe.door.pointer(DOWN_ARROW_PX[0], DOWN_ARROW_PX[1] + 1,
+                                  window=xwpe.wid)
+                xserver.compositor.end()
+        code = _wait_exit(xwpe)
+    assert code == 1, "exit code %r, wanted 1 (None: it still spins)" % code
+    left = _trace_lines(xwpe)
+    enter = _at(left, ARROW_HELD_LINE)
+    assert enter is not None, "the arrow hold never began: %r" % left[-4:]
+    leave = _at(left, DRAG_LEFT_LINE, enter + 1)
+    assert leave is not None, "the arrow hold never ended: %r" % left[-4:]
+    hold = last_repeat_hold("\n".join(left[enter:leave + 1]))
+    assert hold is not None, "the arrow hold traced no end: %r" % left[enter:leave + 1]
+    assert hold[1] == -1, \
+        "the hold took the lost display for the button coming up: %r" % (hold,)
+    line = _lost_line(xwpe)
+    assert line is not None and line.startswith(LOST_LINE), xwpe.owned.log_text()
+
+
 @needs("gcc")
 @pytest.mark.parametrize("xwpe,slow", [(LOST_STUB_ENV, False),
                                         (SLOW_QUIT_ENV, True)],
@@ -294,8 +361,8 @@ def test_compositor_end_ends_the_debugger_and_saves(xserver, dbx_stub, xwpe, slo
     _go_to_line(xwpe, DBX_BREAK_LINE)
     xwpe.key("ctrl+g", "b", delay=0.6)
     xwpe.key("ctrl+g", "r", delay=1.0)
-    assert _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
-                 STOP_TIMEOUT_S), "Ctrl-G R should stop on the breakpoint"
+    _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
+          "Ctrl-G R to stop on the breakpoint", STOP_TIMEOUT_S)
     pid = _read_pid(os.path.join(home, STUB_PID_FILE))
     assert pid, "the stand-in wrote no PID"
     xwpe.type(TYPED, delay=0.8)

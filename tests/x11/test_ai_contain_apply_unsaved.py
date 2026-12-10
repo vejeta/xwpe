@@ -9,12 +9,12 @@ trace, because the box is pixels.  The same module runs under the native Wayland
 tests/wayland/test_ai_contain_apply_unsaved.py.  Self-skips if the X11 harness, git or --enable-ai is missing.
 """
 import os
-import subprocess
 import sys
 
 import pytest
 from host_tools import needs
-from conftest import wait_for, XWPE_BIN
+from build_config import requires_gui
+from conftest import wait_for
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -34,14 +34,6 @@ RUN_RESULT = "int u2;\n"
 FORMATTED = "int  u2 ;\n"
 BOX_SETTLED = box_settled("review-hook-apply")   # the hooks' question is drawn and has dropped what was typed before it
 COMMIT_END = "changeset commit end"
-
-
-def _has_ai():
-    try:
-        out = subprocess.run(["strings", XWPE_BIN], stdout=subprocess.PIPE, timeout=30).stdout
-        return b"Alt-G AI" in out
-    except Exception:
-        return False
 
 
 def _env():
@@ -98,7 +90,7 @@ def _run_to_the_question(xwpe, folder, edit_window):
 
 
 # @scenario SC-ai-contain-d185-apply-unsaved
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_env()], indirect=True)
 def test_a_an_open_unsaved_file_is_not_applied_under_x11(repo, xwpe):
     _run_to_the_question(xwpe, repo, True)
@@ -109,7 +101,7 @@ def test_a_an_open_unsaved_file_is_not_applied_under_x11(repo, xwpe):
 
 
 # @scenario SC-ai-contain-d185-apply-saved
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_env()], indirect=True)
 def test_a_an_open_saved_file_is_applied_under_x11(repo, xwpe):
     _run_to_the_question(xwpe, repo, False)

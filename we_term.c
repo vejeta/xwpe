@@ -68,7 +68,6 @@ int fk_t_locate(int x, int y);
 int fk_t_mouse(int *g);
 EHoldWake fk_t_hold_wait(int bound_ms);
 int fk_t_grab_pointer(int on);
-int fk_t_drag_next(int *px, int *py);
 static int e_t_mouse_decode_button(mmask_t bstate);
 static int e_t_mouse_is_released(mmask_t bstate);
 static int e_t_mouse_apply_event(MEVENT *mev);
@@ -99,7 +98,6 @@ static void e_t_truecolor_detect(void);
 #define E_T_READ_WAIT    0   /* until a key comes; the loop serves its other streams */
 #define E_T_READ_BLOCK   1   /* one blocking read, nothing else served */
 #define E_T_READ_NO_WAIT 2   /* only a key already typed: 0 when there is none */
-#define E_T_READ_POLL    3   /* at most INPUT_POLL_MS: 0 when none came */
 #define E_T_READ_HOLD    4   /* a held button's wait: read what is typed, else
                                 sleep in the editor's loop for the hold's
                                 bound; 0 when nothing came */
@@ -440,7 +438,6 @@ int WpeDllInit(int *argc, char **argv)
   fk_u_grab_pointer = fk_t_grab_pointer;
   fk_u_hold_wait = fk_t_hold_wait;
  }
- fk_u_drag_next = fk_t_drag_next;
  WpeMouseChangeShape = (void (*)(WpeMouseShape))WpeNullFunction;
  WpeMouseRestoreShape = WpeNullFunction;
  WpeDisplayEnd = e_t_terminal_release;
@@ -2249,7 +2246,7 @@ static int e_t_press_counts(int key, int held_before)
   return (g_mouse_buttons & ~held_before) != 0;
  if (key == 0)
   return 0;
- if (wpe_key_is_synthetic(key) && !e_input_was_char)
+ if (wpe_key_is_notice(key) && !e_input_was_char)
   return 0;
  return 1;
 }
@@ -3354,8 +3351,7 @@ static int e_t_take_unread_key(int *key)
  * @mode: E_T_READ_WAIT to wait for a key while the loop serves its other
  *   streams (the main loop's read); E_T_READ_BLOCK for one blocking read
  *   (a "Hit CR" wait); E_T_READ_NO_WAIT for only a key already typed (the
- *   Run loop, a box's type-ahead); E_T_READ_POLL for at most one poll
- *   interval (the mouse drag); E_T_READ_HOLD for the wait of a held button
+ *   Run loop, a box's type-ahead, the pointer's level read); E_T_READ_HOLD for the wait of a held button
  *   (what is typed first, else a sleep in the loop for the hold's bound).
  *
  * A key typed during a program's run, a keyboard protocol's report of
@@ -3387,8 +3383,6 @@ static int e_t_read_key(int mode)
  {
   if (mode == E_T_READ_BLOCK)
    wait_ms = E_T_WAIT_BLOCK;
-  else if (mode == E_T_READ_POLL)
-   wait_ms = INPUT_POLL_MS;
   else
    wait_ms = INPUT_NO_WAIT_MS;
   c = e_t_read_raw(wait_ms);
@@ -3747,9 +3741,6 @@ static int e_t_key_is_mouse_event(int key)
  return(key == -1 || e_t_key_is_wheel(key));
 }
 
-/* The terminal backend has no pixel scrollbar, so its thumb-drag primitives are
-   never reached (the fluid-scrollbar hit-tests are graphical-only); provide safe
-   no-ops so the shared drag code never calls through a null pointer under wpe. */
 /* Is a held button's hold running: the pointer reads inside it must not wait,
    because the hold's own wait is the one sleep of its turn. */
 static int s_t_hold_on = 0;
@@ -3770,13 +3761,6 @@ int fk_t_grab_pointer(int on)
 {
  s_t_hold_on = on;
  s_t_hold_laid_out = 0;
- return(0);
-}
-
-int fk_t_drag_next(int *px, int *py)
-{
- (void)px;
- (void)py;
  return(0);
 }
 
@@ -3850,7 +3834,7 @@ int fk_t_mouse(int *g)
 
  if (g[0] == 2)
   return(0);
- key = e_t_read_key(s_t_hold_on ? E_T_READ_NO_WAIT : E_T_READ_POLL);
+ key = e_t_read_key(E_T_READ_NO_WAIT);
  e_t_pointer_fold_key(key);
  e_t_mouse_publish(g);
  return(0);

@@ -4,8 +4,6 @@ read-only (f->ins==8); we open a 0444 file and check the title bar.  No compiler
 or language server needed."""
 import os
 import pty
-import select
-import time
 
 import pyte
 
@@ -14,6 +12,8 @@ from test_utf8_border import SafeScreen
 
 WPE_BIN = os.environ.get("WPE_BIN") or os.path.join(os.path.dirname(__file__), "..", "wpe")
 COLS, ROWS = 80, 30
+# How long the editor gets to paint the file's window.
+FIRST_PAINT_S = 2.0
 
 
 def _open(workdir, name, body, mode):
@@ -26,19 +26,11 @@ def _open(workdir, name, body, mode):
     mfd, slave = pty.openpty()
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, [name], workdir, workdir, mfd, slave,
-        (COLS, ROWS))
+        (COLS, ROWS),
+        on_output=gui_owner.screen_feeder(stream),
+        read_in_waits=True)
     os.close(slave)
-    end = time.time() + 2.0
-    while time.time() < end:
-        r, _, _ = select.select([mfd], [], [], 0.1)
-        if r:
-            try:
-                data = os.read(mfd, 65536)
-            except OSError:
-                break
-            if not data:
-                break
-            stream.feed(data.decode("utf-8", "replace"))
+    gui_owner.read_for(FIRST_PAINT_S, "the editor's first paint")
     return owned, mfd, screen
 
 

@@ -548,6 +548,8 @@ typedef struct {
  char **wrap;                    /* the sandbox's wrapper vector, or NULL */
  char *wrapper;                  /* the wrapper's program, owned, or NULL */
  char refusal[WPE_CONTAIN_NOTE_MAX]; /* storage of child.refusal when the start is refused */
+ int strict_refused;             /* 1 when the refusal is Strict's: the system cannot hold what the profile asks */
+ int host_refused;               /* 1 when the refusal is the host plan's: this system cannot hold the command (floor, hidden folder, view) */
 } WpeContainPlan;
 
 /* The environment a profile gives its child, from @from (the editor's
@@ -597,6 +599,26 @@ void wpe_contain_plan_free(WpeContainPlan *plan);
    Return: as wpe_child_start. */
 int  wpe_contain_start(const WpeContainProfile *p, WpeChildSpec *spec, WpeChild *c,
                        WpeChildEndedFn ended, void *data);
+
+/* Why the last wpe_contain_start did not make its start.  Set on every exit of
+   wpe_contain_start (NONE when it made it), so a caller that reads it right after
+   a failed start reads that start's reason and no older one.  Only STRICT is a
+   refusal of the sandbox the system gives (the caller types it as one), and so is
+   HOST (the host plan's own refusal); busy, a
+   record that could not be kept, a plan refusal other than those and a system
+   failure (fork, pipe, memory) are not. */
+typedef enum {
+ WPE_CONTAIN_NOT_MADE_NONE,          /* the start was made */
+ WPE_CONTAIN_NOT_MADE_PLAN_STRICT,   /* Strict containment on a system that cannot hold the command */
+ WPE_CONTAIN_NOT_MADE_PLAN_HOST,     /* the host plan (no namespace) cannot hold the command here: a floor this host lacks, a credential folder that cannot be hidden, the additive view */
+ WPE_CONTAIN_NOT_MADE_PLAN_OTHER,    /* any other refusal the plan carried (workspace path too long, no program, a stderr of its own) */
+ WPE_CONTAIN_NOT_MADE_BUSY,          /* a look or another command holds the workspace */
+ WPE_CONTAIN_NOT_MADE_RECORD,        /* the record of the run could not be written, or no place was left */
+ WPE_CONTAIN_NOT_MADE_SYSTEM         /* fork, pipe, memory, git work not available, no profile */
+} WpeContainNotMade;
+
+/* The reason the last wpe_contain_start did not make its start (NONE when it did). */
+WpeContainNotMade wpe_contain_start_not_made(void);
 
 /* The sentence for a start whose command was not run (the helper could not
    execute it, would not hold it, or never answered): the whole result of that

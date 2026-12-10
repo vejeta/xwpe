@@ -8,14 +8,13 @@ own close of a window (the X11 twin's first row) cannot be sent in this
 harness, so that row has no twin here.
 """
 import os
-import subprocess
 import sys
 
 import pytest
 
 import gui_owner as owner_api
-from conftest import (SCREEN, WL_HEIGHT, WL_WIDTH, serve_display, wait_for,
-                      XWPE_BIN)
+from build_config import requires_gui
+from conftest import (SCREEN, WL_HEIGHT, WL_WIDTH, serve_display, wait_for)
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import program_gate  # noqa: E402
@@ -41,15 +40,6 @@ AGENT_ENV = {
 }
 
 
-def _has_ai():
-    try:
-        out = subprocess.run(["strings", XWPE_BIN],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"Alt-G AI" in out
-    except Exception:
-        return False
-
-
 @pytest.fixture
 def xserver(gui_owner, tmp_path, request):
     """An X server and a weston of this row, in place of the suite's: the row
@@ -71,7 +61,7 @@ def _text(path):
 
 
 # @scenario SC-child-end-4
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [AGENT_ENV], indirect=True)
 def test_the_compositor_going_away_ends_a_kept_job(xserver, xwpe):
     """The compositor ends under the editor with a job kept: the editor exits

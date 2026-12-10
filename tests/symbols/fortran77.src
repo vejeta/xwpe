@@ -1,0 +1,10 @@
+C     comment subroutine fake
+      PROGRAM MAIN
+      CALL FOO(1)
+      END
+      SUBROUTINE FOO(N)
+      INTEGER N
+      END SUBROUTINE FOO
+      FUNCTION BAR(X)
+      BAR = X
+      END

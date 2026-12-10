@@ -13,12 +13,11 @@ body.
 import os
 import signal
 import sys
-import time
 
 import pytest
 from host_tools import needs
 
-from conftest import _sleep
+from conftest import wait_for
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -53,13 +52,10 @@ DLV_ENV = {
 }
 
 
-def _wait(predicate, timeout):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if predicate():
-            return True
-        _sleep(POLL_S)
-    return predicate()
+def _wait(predicate, what, timeout, state_fn=None):
+    """Wait on the owner for @predicate; a wait that runs out fails and
+    names @what (and what @state_fn says was there instead)."""
+    return wait_for(predicate, what, timeout, poll=POLL_S, state_fn=state_fn)
 
 
 def _count(img, rgb):
@@ -106,8 +102,8 @@ def test_dlv_keys_reach_the_editor_while_it_answers(xwpe):
     _go_to_line(xwpe, BREAK_LINE)
     xwpe.key("ctrl+g", "b", delay=0.6)
     xwpe.key("ctrl+g", "r", delay=1.0)
-    assert _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
-                 START_TIMEOUT_S), "Ctrl-G R should stop on the breakpoint"
+    _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
+          "Ctrl-G R to stop on the breakpoint", START_TIMEOUT_S)
     pids = xwpe.running(ADAPTER)
     assert pids, "dlv should be a child of the editor"
     pid = pids[0]
@@ -121,14 +117,14 @@ def test_dlv_keys_reach_the_editor_while_it_answers(xwpe):
         _go_to_line(xwpe, BREAK_LINE)
         xwpe.type(TYPED, delay=0.4)
         xwpe.save()
-        assert _wait(lambda: TYPED in xwpe.saved_text(), ANSWER_TIMEOUT_S), \
-            "keys typed while dlv answers should reach the editor " \
-            "(file on disk:\n%r)" % xwpe.saved_text()
+        _wait(lambda: TYPED in xwpe.saved_text(),
+              "keys typed while dlv answers to reach the editor",
+              ANSWER_TIMEOUT_S, state_fn=lambda: "file on disk: %r" %
+              xwpe.saved_text())
         assert xwpe.running(ADAPTER) == [pid], \
             "the keys should be taken while dlv is still held"
         _let_go(pid)
-        assert _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >=
-                     MIN_BAR_PIXELS, ANSWER_TIMEOUT_S), \
-            "once dlv answers, the stop should still be drawn"
+        _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
+              "the stop to be drawn once dlv answers", ANSWER_TIMEOUT_S)
     finally:
         _let_go(pid)

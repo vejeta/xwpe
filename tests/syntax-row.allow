@@ -19,6 +19,11 @@
 # The comment toggle inserts the language's delimiters at the start and end
 # of the selected rows.  It computes no state and walks no row.
 fields|we_lines.c|6|the comment toggle reads the delimiters it inserts, no state
+# The list of symbols matches the rule's reserved words against its own table
+# (case folding) and reads the directive character to tell a definition of a
+# macro from other directives.  It reads the class of every byte from the walk
+# and keeps no state of its own.
+fields|we_symbols.c|8|case folding of the vocabulary and the directive character, no state
 # A line inserted or removed in the text moves the states with its rows: the
 # new rows start in the state of the row they were cut from (the buffer
 # owner's copy; the next recompute fixes them).

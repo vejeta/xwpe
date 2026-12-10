@@ -21,6 +21,7 @@ root|e_ai_menu_retry_shorter|an item of the assistant menu
 root|e_make_watches|a button of the watches box
 root|e_lsp_ui_next_problem|an action of the Alt-Q menu
 root|e_lsp_ui_workspace_symbols|an action of the Alt-Q menu
+root|e_lsp_ui_outline|an action of the Alt-Q menu
 root|wpe_ai_chat_pane_close|the close action of the chat pane, run by the user's key
 root|e_prj_ob_varb|a button of the project options box
 root|e_lsp_ui_rename|an action of the Alt-Q menu
@@ -61,6 +62,7 @@ root|dump_typed_take|the display's take of one thing typed, for a waiting box, o
 # inside the user's own press, the way a box's own loop runs its buttons ------------
 root|e_selection_step|a step of a text selection dragged with the button held
 root|e_lst_thumb_step|a step of a list's scrollbar thumb dragged with the button held
+root|e_scroll_drag_step|a step of a window's scrollbar thumb dragged with the button held
 root|e_opt_eck_step|a step of a dialog dragged by its title with the button held
 root|e_fl_name_follow|a step of a file name carried in a list with the button held
 

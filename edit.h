@@ -226,7 +226,8 @@ typedef struct frb {
 typedef struct undo {
  int type;
  POINT b, a, e;
- POINT redo_at;        /* E_UNDO_REDO_VIEW: where a Redo of the step leaves the cursor */
+ POINT redo_at;        /* E_UNDO_REDO_VIEW, E_UNDO_CURSOR_VIEW: where a Redo of the step leaves the cursor */
+ POINT undo_at;        /* E_UNDO_CURSOR_VIEW: where an Undo of the step leaves the cursor */
  union {
   char c;
   void *pt;
@@ -243,6 +244,24 @@ typedef struct undo {
                           pieces: the block before the user's action and after
                           it, begin and end (E_UNDO_STEP_BLOCK) */
  POINT blk_after[WPE_BLOCK_ENDS];
+ int change;           /* a line record made by a change bracket: 0 for a plain line
+                          record, else what the user did ('a' typed, 'r' deleted,
+                          's' replaced, 'p' overwrote), for the cursor and the block
+                          after a replay */
+ int at;               /* change != 0: the byte the change starts at, counted from the
+                          first byte of the span, a line break one byte; negative when
+                          the change starts in a row the record cut off its head.
+                          Only the marks the replay carries read it. */
+ int n_out, n_in;      /* change != 0: bytes the change took out at `at`, bytes it put in */
+ POINT start_back, end_back;  /* change != 0: where the change starts and where its n_out
+                          bytes end, as row and column of the rows a replay of this
+                          record gives back */
+ POINT start_fwd, end_fwd;    /* change != 0: the same two places in the rows the change
+                          left, which the inverse record gives back */
+ unsigned long long rows_now;   /* E_UNDO_SUMMED: a sum of the n_new rows the record left,
+                          so a replay finds out whether they are still there */
+ POINT blk_left[WPE_BLOCK_ENDS]; /* E_UNDO_BLOCK_KEPT: the block as the change left it;
+                          a and e hold the block as the change found it */
 }  Undo;
 
 typedef struct STR {
@@ -266,11 +285,22 @@ typedef struct BFF {
  int covered;          /* cover depth: splices inside record nothing */
  int step_depth;       /* step depth: records inside are one Ctrl-U */
  int step_pushed;      /* records pushed in the open step */
+ int step_refused;     /* the open step's first change was refused for want of memory:
+                          every other change of the step is refused too */
  int undo_steps;       /* actions on ud: the bound cuts when one more comes */
  unsigned list_serial; /* counts every record linked or taken off, for step tokens */
  POINT step_blk[WPE_BLOCK_ENDS]; /* the block when the open step began */
  int replaying;        /* the list a replay's inverses go to (E_BUFFER_REPLAY_*) */
  Undo *pocket;         /* the outermost cover's record: rows a covered deletion removes */
+ Undo *change_rec;     /* the record the open change bracket keeps; NULL when it keeps none */
+ int change_depth;     /* change bracket depth: only the outermost one keeps a record */
+ int change_lost;      /* the outermost bracket could not take its record and the change
+                          went on: its end empties both lists */
+ int change_cursor_after;   /* the cursor where the change ends is where Ctrl-R puts it */
+ int change_lines;     /* mxlines when the outermost bracket began */
+ int change_has_top, change_has_bot;   /* a row above / below the span stood then */
+ unsigned long long change_top, change_bot;   /* the sums of those two rows */
+ int replay_moved;     /* a replay was refused because its rows were no longer there */
  int syn_lo, syn_hi;   /* rows whose syntax state waits for depth 0; -1 when none */
  int shell;            /* 1: a private copy the owner made (e_buffer_shell_new) */
  int refusals;         /* a shell: how many changes in it were refused for memory */
@@ -625,6 +655,7 @@ void e_find_resume_check(BUFFER *b);
 
 /*   we_edit.c   */
 int e_edit(ECNT *cn, char *filename);
+BUFFER *e_edit_read_headless(BUFFER *like, FILE *fp);
 int e_edit_outcome(ECNT *cn, char *filename, WpeReadOutcome *why);
 int e_edit_new_unnamed(ECNT *cn);
 int e_open_messages_file(ECNT *cn, char *name);
@@ -1193,6 +1224,7 @@ int e_list_all_win(FENSTER *f);
 /* The palette, quick open and the key-codes view (we_cmdpal.c). */
 int e_palette_commands(FENSTER *f);
 int e_quick_open(FENSTER *f);
+int e_palette_symbols(FENSTER *f);
 int e_key_codes(FENSTER *f);
 /* Hand every reader the key as the display decoded it (the key-codes view). */
 void e_key_fold_hold(int on);
@@ -1241,18 +1273,13 @@ extern COLOR (*e_n_u_clr)(int fb);
 extern void (*e_pr_u_col_kasten)(int xa, int ya, int x, 
 					int y, FENSTER *f, int sw);
 extern int (*fk_mouse)(int g[]);
-/* Scrollbar fluid-drag pointer primitives, one implementation per backend
-   (the Kruse function-pointer table).  fk_u_grab_pointer(on): begin (1) / end
-   (0) an exclusive pointer grab for the duration of a scrollbar-thumb drag or
-   of a held button (we_hold.h; the slot also tells the terminal and the
-   console a hold is running, and a display what to forget at its end) --
-   X11 uses XGrabPointer, Wayland relies on its implicit button grab (no-op),
-   the terminal has no pixel scrollbar (no-op).  fk_u_drag_next(&px,&py): wait
-   for the next drag event and report the pointer position in PIXELS; returns 1
-   on motion (px,py set), 0 when the button was released (drag done), -1 on an
-   unrelated event (caller skips it). */
+/* Pointer grab, one implementation per backend (the Kruse function-pointer
+   table).  fk_u_grab_pointer(on): begin (1) / end (0) an exclusive pointer
+   grab for the duration of a held button (we_hold.h; the slot also tells the
+   terminal and the console a hold is running, and a display what to forget
+   at its end) -- X11 uses XGrabPointer, Wayland relies on its implicit button
+   grab (no-op), the terminal has no pointer to grab (no-op). */
 extern int (*fk_u_grab_pointer)(int on);
-extern int (*fk_u_drag_next)(int *px, int *py);
 extern int (*e_u_refresh)(void);
 extern int (*e_u_getch)(void);
 extern int (*e_u_sys_ini)(void);

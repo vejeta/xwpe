@@ -236,14 +236,31 @@ static void ck_say_trace(const WpeCkRecord *r, const char *fmt, const char *arg)
 }
 
 /**
+ * ck_note_is_kept - Does this side already hold a note of the same cause for the same place?
+ * @r: the record; @side: which moment; @why: the cause; @where: the place.
+ *
+ * What the user gets: two questions put to git about one place, both refused, are one sentence in
+ * the review and not the same sentence twice.
+ */
+static int ck_note_is_kept(const WpeCkRecord *r, WpeCkSide side, WpeCkWhy why, const char *where)
+{
+ int i;
+ for (i = 0; i < r->nnotes[side]; i++)
+  if (r->notes[side][i].why == why && strcmp(r->notes[side][i].where, where) == 0) return 1;
+ return 0;
+}
+
+/**
  * ck_note - Keep one place that was not reached.
  * @r: the record; @side: which moment; @why: the cause; @where: the place;
  * @reason: the words of the refusal, or NULL; @count: for a bound, the files.
+ * A second note of the same side, cause and place is not kept.
  */
 static void ck_note(WpeCkRecord *r, WpeCkSide side, WpeCkWhy why, const char *where,
                     const char *reason, int count)
 {
  WpeCkNote *n;
+ if (ck_note_is_kept(r, side, why, where ? where : "")) return;
  if (r->nnotes[side] == r->notes_cap[side]) {
   int cap = r->notes_cap[side] ? r->notes_cap[side] * 2 : 8;
   WpeCkNote *nn = realloc(r->notes[side], (size_t)cap * sizeof *nn);
@@ -2072,6 +2089,7 @@ static const char *ck_why_words(WpeCkWhy why)
  case WPE_CK_WHY_TOOL:          return "git could not list it";
  case WPE_CK_WHY_IMAGE_LOST:    return "its copy cannot be read";
  case WPE_CK_WHY_LATE_COPY:     return "it was copied at the first write";
+ case WPE_CK_WHY_SANDBOX:       return "the sandbox that holds git could not be started";
  }
  return "it was not reached";
 }
@@ -2254,6 +2272,10 @@ int wpe_ckrec_note_sentence(char *out, size_t n, const WpeCkNote *note)
   return ck_say(out, n,"the checkpoint did not look at %s (%s): its copy is from before the "
                   "assistant's first write to it, and r puts that text back.", note->where,
                   note->reason);
+ case WPE_CK_WHY_SANDBOX:
+  return ck_say(out, n,"the sandbox that holds git could not be started on this system, so git "
+                  "was not read for %s after the run. What it would have shown is not listed, "
+                  "and r keeps it.", note->where);
  }
  return ck_say(out, n,"not seen: %s", note->where);
 }
@@ -2270,6 +2292,7 @@ static const char *ck_why_word(WpeCkWhy why)
  case WPE_CK_WHY_TOOL:          return "tool";
  case WPE_CK_WHY_IMAGE_LOST:    return "image";
  case WPE_CK_WHY_LATE_COPY:     return "late";
+ case WPE_CK_WHY_SANDBOX:       return "sandbox";
  }
  return "none";
 }

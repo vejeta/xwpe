@@ -31,9 +31,46 @@ ALT_F2 = "\033[1;3Q"
 UNAVAILABLE = {
     STYLE_CUA: frozenset((
         "delete_word", "kill_to_eol", "delete_line",
-        "file_start", "file_end", "window_top", "window_bottom",
+        "window_top", "window_bottom", "shift_window_top", "shift_window_bottom",
         "marker_goto", "help_button", "help_highlight", "help_header", "help_end",
+        # The primary keys are Borland's: in the Modern style Ctrl-PgUp and
+        # Ctrl-PgDn bring the other window to the front (docs/chapters/
+        # editor.texi), and Ctrl-Home and Ctrl-End are already the keys of
+        # file_start and file_end there.
+        "file_start_primary", "file_end_primary",
+        "window_top_primary", "window_bottom_primary",
     )),
+    # The line commands are Modern keys; in Borland Alt-Up and Alt-Down page
+    # and the others have no key.
+    STYLE_OLD: frozenset((
+        "comment_toggle", "comment_add", "comment_remove", "move_line_up",
+        "move_line_down", "duplicate_line", "duplicate_line_up", "unindent",
+    )),
+}
+
+# The ends of the file in the Modern style: Ctrl-Home and Ctrl-End, with
+# Shift for the selection (Borland keeps Ctrl-PgUp and Ctrl-PgDn, and its
+# Ctrl-Home and Ctrl-End are the window's top and bottom).
+_MODERN_FILE_ENDS = {
+    "file_start": [CTRL_HOME], "file_end": [CTRL_END],
+    "shift_file_start": ["\033[1;6H"], "shift_file_end": ["\033[1;6F"],
+}
+
+# Toggle breakpoint, a key of the programming layer (a golden of the line
+# commands puts breakpoints on lines): Ctrl-G B in Borland, F9 in Modern.
+BREAKPOINT_KEYS = {STYLE_OLD: ["\x07", "b"], STYLE_CUA: ["\033[20~"]}
+
+# The Modern line commands: Ctrl-/ (the byte every terminal sends), the
+# Ctrl-K chords, Alt-Up and Alt-Down, Ctrl-Shift-Alt-Up and Down, Shift-Tab.
+_MODERN_LINES = {
+    "comment_toggle": ["\x1f"],
+    "comment_add": [ctrl("k"), ctrl("c")],
+    "comment_remove": [ctrl("k"), ctrl("u")],
+    "move_line_up": ["\033[1;3A"],
+    "move_line_down": ["\033[1;3B"],
+    "duplicate_line": ["\033[1;8B"],
+    "duplicate_line_up": ["\033[1;8A"],
+    "unindent": ["\033[Z"],
 }
 
 
@@ -140,6 +177,12 @@ def keys_for(style, action_name, arg=None):
         return [ctrl("s")]
     if style == STYLE_CUA and action_name == "redo":
         return [ctrl("y")]
+    if style == STYLE_CUA and action_name in _MODERN_FILE_ENDS:
+        return list(_MODERN_FILE_ENDS[action_name])
+    if action_name in _MODERN_LINES:
+        return list(_MODERN_LINES[action_name])
+    if action_name == "toggle_breakpoint":
+        return list(BREAKPOINT_KEYS[style])
     if action_name == "replace_all":
         search, repl = arg
         return (REPLACE_PRELUDE + _text_keys(search) + [alt("n")] + _text_keys(repl)

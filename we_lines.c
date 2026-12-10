@@ -683,32 +683,6 @@ static int e_comment_survey(BUFFER *b, EComment *plan, int *commented, int *othe
 }
 
 /**
- * e_comment_add_to_line - Put the marks on the line from row @ls to row @le
- * of the owner's copy of the text.
- * @b, @s: the copy and its screen; @plan: what to do; @ls, @le: rows of the copy.
- *
- * The end mark goes first, so the front mark's insertion cannot move the row
- * it is put on.
- */
-static void e_comment_add_to_line(BUFFER *b, SCHIRM *s, const EComment *plan, int ls, int le)
-{
- unsigned char text[E_COMMENT_MARK_MAX];
- int n;
-
- if (plan->marks.close != NULL)
- {
-  text[0] = E_COMMENT_GAP_BYTE;
-  memcpy(text + 1, plan->marks.close, (size_t)plan->marks.close_n);
-  n = 1 + plan->marks.close_n;
-  e_ins_nchar(b, s, text, wpe_row_len(b, le), le, n);
- }
- memcpy(text, plan->marks.front, (size_t)plan->marks.open_n);
- text[plan->marks.open_n] = E_COMMENT_GAP_BYTE;
- n = plan->marks.open_n + 1;
- e_ins_nchar(b, s, text, plan->indent, ls, n);
-}
-
-/**
  * e_comment_gap_at - Is the byte at column @x of row @y the one blank a
  * comment mark is set apart by?
  */
@@ -717,26 +691,314 @@ static int e_comment_gap_at(BUFFER *b, int y, int x)
  return(x >= 0 && x < wpe_row_len(b, y) && wpe_row_byte(b, y, x) == E_COMMENT_GAP_BYTE);
 }
 
-/**
- * e_comment_remove_from_line - Take the marks off the line from row @ls to row
- * @le of the owner's copy of the text, with the one blank after the front
- * mark and the one before the end mark.
- */
-static void e_comment_remove_from_line(BUFFER *b, SCHIRM *s, const EComment *plan, int ls, int le)
-{
- int x, e;
+/* One change a comment command makes to a line: @del bytes taken out at
+   column @x of row @y, or @ins bytes put in there, as the text stands before
+   the command.  @front tells the mark at the front of the text from the end
+   mark of a pair.  @at_end: the end mark of an added pair goes where the line
+   ends when it is made, which is not row @y once the front mark has made the
+   line wrap; @ls is the first row of the line. */
+typedef struct {
+ int y, x;
+ int del, ins;
+ int front;
+ int at_end, ls;
+} ECommentEdit;
 
- if (plan->marks.close != NULL)
+#define E_COMMENT_EDITS 2   /* an added pair: the front mark, then the end mark */
+
+/**
+ * e_comment_line_edits - What the command does to the line from row @ls to
+ * row @le, in the order it does it.
+ * @b: the text the rows are of; @plan: what to do; @ed: out.
+ *
+ * The one place that knows where the marks go in and where they come out.
+ * The command's own code applies these edits to the owner's copy, and the
+ * cursor and the block are carried through the same edits on the user's text,
+ * so they cannot disagree.
+ *
+ * The order keeps Ctrl-Z exact.  Every edit leaves an undo record at the row
+ * and column it was made at, and Ctrl-Z takes the records back last to
+ * first.  A mark put in at the front of a full row wraps its last bytes into
+ * the row below, and taking the mark out does not wrap them back, so an end
+ * mark put in before it would be recorded at a place that is no longer where
+ * it stands.  An added pair therefore gets its front mark first and its end
+ * mark after, where the line ends then; a removed pair loses its end mark
+ * first, which leaves the front mark's place alone.
+ * Return: how many edits.
+ */
+static int e_comment_line_edits(BUFFER *b, const EComment *plan, int ls, int le,
+                                ECommentEdit ed[E_COMMENT_EDITS])
+{
+ const ECommentMarks *m = &plan->marks;
+ int n = 0, x, e = 0, gap;
+
+ if (plan->mode == E_COMMENT_ADD)
  {
-  e = e_comment_text_end(b, le) - plan->marks.close_n;
+  ed[n++] = (ECommentEdit){ls, plan->indent, 0, m->open_n + 1, 1, 0, ls};
+  if (m->close != NULL)
+   ed[n++] = (ECommentEdit){le, wpe_row_len(b, le), 0, 1 + m->close_n, 0, 1, ls};
+  return(n);
+ }
+ if (m->close != NULL)
+ {
+  e = e_comment_text_end(b, le) - m->close_n;
   if (e_comment_gap_at(b, le, e - 1) &&
-      (le != ls || e - 1 >= e_comment_text_start(b, ls) + plan->marks.open_n))
+      (le != ls || e - 1 >= e_comment_text_start(b, ls) + m->open_n))
    e--;
-  e_del_nchar(b, s, e, le, e_comment_text_end(b, le) - e);
+  ed[n++] = (ECommentEdit){le, e, e_comment_text_end(b, le) - e, 0, 0, 0, ls};
  }
  x = e_comment_text_start(b, ls);
- e_del_nchar(b, s, x, ls,
-             plan->marks.open_n + e_comment_gap_at(b, ls, x + plan->marks.open_n));
+ gap = e_comment_gap_at(b, ls, x + m->open_n);
+ if (m->close != NULL && le == ls && x + m->open_n >= e)
+  gap = 0;
+ ed[n++] = (ECommentEdit){ls, x, m->open_n + gap, 0, 1, 0, ls};
+ return(n);
+}
+
+/**
+ * e_comment_edit_apply - Make one edit of a line on the owner's copy.
+ * @b, @s: the copy and its screen; @plan: what the command does; @ed: the edit.
+ */
+static void e_comment_edit_apply(BUFFER *b, SCHIRM *s, const EComment *plan, const ECommentEdit *ed)
+{
+ unsigned char text[E_COMMENT_MARK_MAX];
+ int y = ed->y, x = ed->x;
+
+ if (ed->at_end)
+ {
+  y = e_lines_last_row(b, ed->ls);
+  x = wpe_row_len(b, y);
+ }
+ if (ed->del > 0)
+ {
+  e_del_nchar(b, s, x, y, ed->del);
+  return;
+ }
+ if (ed->front)
+ {
+  memcpy(text, plan->marks.front, (size_t)plan->marks.open_n);
+  text[plan->marks.open_n] = E_COMMENT_GAP_BYTE;
+ }
+ else
+ {
+  text[0] = E_COMMENT_GAP_BYTE;
+  memcpy(text + 1, plan->marks.close, (size_t)plan->marks.close_n);
+ }
+ e_ins_nchar(b, s, text, x, y, ed->ins);
+}
+
+/**
+ * e_comment_edit_carry - Where a place in a line stands after one edit.
+ * @ed: the edit; @at: where the edit is, counted in bytes from the first
+ * byte of the line (its rows run on); @flat: the place, counted the same way,
+ * moved in place; @is_cursor: 1 for the cursor, 0 for an end of the block.
+ *
+ * A place after an inserted mark moves along with the text it stands on. The
+ * cursor at the front mark's column stays on its character, behind the mark;
+ * the block's begin there stays in front of the mark, so the mark is
+ * selected.  A place after the end mark goes after it.  A place inside a
+ * removed mark goes to where the mark was.
+ */
+static void e_comment_edit_carry(const ECommentEdit *ed, int at, int *flat, int is_cursor)
+{
+ if (ed->ins > 0)
+ {
+  if (*flat > at ||(*flat == at && (is_cursor || !ed->front)))
+   *flat += ed->ins;
+ }
+ else if (*flat >= at + ed->del)
+  *flat -= ed->del;
+ else if (*flat > at)
+  *flat = at;
+}
+
+/**
+ * e_comment_line_is_touched - Will the command change the line from row @ls
+ * to row @le?
+ */
+static int e_comment_line_is_touched(BUFFER *b, const EComment *plan, int ls, int le)
+{
+ if (plan->mode == E_COMMENT_ADD)
+  return(!(e_comment_line_blank(b, ls) && plan->skip_blank));
+ return(e_comment_line_commented(b, ls, le, &plan->marks));
+}
+
+/* A place of the text that rows the command adds do not move: the number of
+   its line, and its byte offset from the first byte of that line, counted
+   through every row the line runs over.  A place below the last row has the
+   line numbers after the last line. */
+typedef struct {
+ int line, flat;
+} ELinePoint;
+
+/* Where the cursor and the block will stand once the command has been made. */
+typedef struct {
+ ELinePoint cursor, begin, end;
+} ELineCarry;
+
+/**
+ * e_lines_point_note - Name the place (@p) of the text as a line and an
+ * offset in it.
+ * @b: the text; @p: a row and a byte column; @lp: out.
+ */
+static void e_lines_point_note(BUFFER *b, const POINT *p, ELinePoint *lp)
+{
+ int y, line = 0, flat = 0;
+
+ for (y = 0; y < p->y && y < b->mxlines; y++)
+ {
+  if (wpe_row_ends_line(b, y))
+  {
+   line++;
+   flat = 0;
+  }
+  else
+   flat += wpe_row_len(b, y);
+ }
+ if (p->y > b->mxlines)
+  line += p->y - b->mxlines;
+ lp->line = line;
+ lp->flat = (p->y >= b->mxlines) ? p->x : flat + p->x;
+}
+
+/**
+ * e_lines_point_place - The row and byte column a line and an offset in it
+ * stand at in the text as it is now.
+ * @b: the text; @lp: the place; @p: out.
+ *
+ * An offset at the end of a row that goes on in the row below is that row's
+ * first byte.
+ */
+static void e_lines_point_place(BUFFER *b, const ELinePoint *lp, POINT *p)
+{
+ int y = 0, line = 0, left = lp->flat, len;
+
+ while (y < b->mxlines && line < lp->line)
+ {
+  if (wpe_row_ends_line(b, y))
+   line++;
+  y++;
+ }
+ if (y >= b->mxlines)
+ {
+  p->y = b->mxlines + (lp->line - line);
+  p->x = lp->flat;
+  return;
+ }
+ for (len = wpe_row_len(b, y); left >= len && !wpe_row_ends_line(b, y) && y < b->mxlines - 1;
+      len = wpe_row_len(b, y))
+ {
+  left -= len;
+  y++;
+ }
+ p->y = y;
+ p->x = (left < len) ? left : len;
+}
+
+/**
+ * e_lines_flat_in_line - The byte offset of (@y, @x) from the first byte of
+ * the line that starts at row @ls.
+ */
+static int e_lines_flat_in_line(BUFFER *b, int ls, int y, int x)
+{
+ int flat = x;
+
+ for (; ls < y; ls++)
+  flat += wpe_row_len(b, ls);
+ return(flat);
+}
+
+/**
+ * e_comment_edit_at - Where edit @i of a line is made, counted in bytes from
+ * the first byte of the line, once the edits made before it have been.
+ * @ed: the line's edits; @pre: where each is, in the text before the command.
+ *
+ * An edit made earlier in front of this one moves it along; one behind it
+ * does not.
+ */
+static int e_comment_edit_at(const ECommentEdit *ed, const int *pre, int i)
+{
+ int at = pre[i], j;
+
+ for (j = 0; j < i; j++)
+  if (pre[j] <= pre[i])
+   at += ed[j].ins - ed[j].del;
+ return(at);
+}
+
+/**
+ * e_comment_carry_point - Where a place of the user's text stands once the
+ * command has been made.
+ * @b: the user's text, not yet changed; @plan: what the command will do;
+ * @p: the place; @is_cursor: as e_comment_edit_carry; @lp: out.
+ *
+ * A place on a line the command changes follows the marks put in or taken
+ * out before it, on whichever row of the line it is and whether or not the
+ * marks make the line wrap.  Any other place stays on its line.
+ */
+static void e_comment_carry_point(BUFFER *b, const EComment *plan, const POINT *p, int is_cursor,
+                                  ELinePoint *lp)
+{
+ ECommentEdit ed[E_COMMENT_EDITS];
+ int pre[E_COMMENT_EDITS];
+ int ls, le, n, i;
+
+ e_lines_point_note(b, p, lp);
+ if (p->y < plan->y0 || p->y > plan->y1 || p->y >= b->mxlines)
+  return;
+ ls = e_lines_first_row(b, p->y);
+ le = e_lines_last_row(b, p->y);
+ if (!e_comment_line_is_touched(b, plan, ls, le))
+  return;
+ n = e_comment_line_edits(b, plan, ls, le, ed);
+ for (i = 0; i < n; i++)
+  pre[i] = e_lines_flat_in_line(b, ls, ed[i].y, ed[i].x);
+ for (i = 0; i < n; i++)
+  e_comment_edit_carry(&ed[i], e_comment_edit_at(ed, pre, i), &lp->flat, is_cursor);
+}
+
+/**
+ * e_comment_place_carry - Where the cursor and the block stand once the
+ * command has been made: on the text they were on.
+ * @b: the user's text, not yet changed; @plan: what the command will do;
+ * @at: the places before; @carry: out.
+ *
+ * A cursor on an end of the block is that end.
+ */
+static void e_comment_place_carry(BUFFER *b, const EComment *plan, const ELinesPlace *at,
+                                  ELineCarry *carry)
+{
+ e_comment_carry_point(b, plan, &at->cursor, 1, &carry->cursor);
+ e_comment_carry_point(b, plan, &at->begin, 0, &carry->begin);
+ e_comment_carry_point(b, plan, &at->end, 0, &carry->end);
+ if (!at->had_block)
+  return;
+ if (at->cursor.y == at->begin.y && at->cursor.x == at->begin.x)
+  carry->cursor = carry->begin;
+ else if (at->cursor.y == at->end.y && at->cursor.x == at->end.x)
+  carry->cursor = carry->end;
+}
+
+/**
+ * e_comment_place_put - Put the cursor and the block where the command
+ * left the text they were on, and make Ctrl-U and Ctrl-Y give the cursor
+ * back where it was and where it is now.
+ * @b: the text after the command, its step still open; @at: the places
+ * before; @carry: where they stand in the new rows.
+ */
+static void e_comment_place_put(BUFFER *b, const ELinesPlace *at, const ELineCarry *carry)
+{
+ ELinesPlace after;
+
+ e_lines_point_place(b, &carry->cursor, &after.cursor);
+ if (at->had_block)
+ {
+  e_lines_point_place(b, &carry->begin, &after.begin);
+  e_lines_point_place(b, &carry->end, &after.end);
+  e_buffer_block_set(b, &after.begin, &after.end);
+ }
+ e_buffer_cursor_set(b, after.cursor.y, after.cursor.x);
+ e_buffer_cursor_view_keep(b, e_buffer_step_pieces(b), &at->cursor, &after.cursor);
 }
 
 /**
@@ -750,19 +1012,19 @@ static void e_comment_remove_from_line(BUFFER *b, SCHIRM *s, const EComment *pla
 static void e_comment_pieces(BUFFER *b, SCHIRM *s, int top, void *plan_)
 {
  const EComment *plan = plan_;
- int first = plan->y0 - top, last = plan->y1 - top, ls, le, y = last;
+ ECommentEdit ed[E_COMMENT_EDITS];
+ int first = plan->y0 - top, last = plan->y1 - top, ls, le, y = last, n, i;
 
  while (y >= first)
  {
   ls = e_lines_first_row(b, y);
   le = y;
   y = ls - 1;
-  if (e_comment_line_blank(b, ls) && plan->skip_blank)
+  if (!e_comment_line_is_touched(b, plan, ls, le))
    continue;
-  if (plan->mode == E_COMMENT_ADD)
-   e_comment_add_to_line(b, s, plan, ls, le);
-  else if (e_comment_line_commented(b, ls, le, &plan->marks))
-   e_comment_remove_from_line(b, s, plan, ls, le);
+  n = e_comment_line_edits(b, plan, ls, le, ed);
+  for (i = 0; i < n; i++)
+   e_comment_edit_apply(b, s, plan, &ed[i]);
  }
 }
 
@@ -807,14 +1069,21 @@ static int e_comment_decide(FENSTER *f, int how, EComment *plan)
  * What the user gets: the language's comment mark goes in front of every line
  * (at the column the lines share, so they keep their shape), or comes off
  * them; Toggle uncomments when every line is commented and comments
- * otherwise.  Blank lines are left alone.  One Ctrl-U takes it all back.  A
- * file with no known language says so on the status row and stays as it was.
+ * otherwise.  Blank lines are left alone.  The cursor stays on the character
+ * it was on and a selection keeps covering the same lines, so the next
+ * Shift-Down extends it.  One Ctrl-U takes it all back and puts the cursor
+ * where it was before the command; Ctrl-Y puts it where the command left
+ * it.  A file with no known language says so on the status row and stays as
+ * it was.
  * Return: 0.
  */
 static int e_comment_run(FENSTER *f, int how, int action)
 {
  BUFFER *b;
  EComment plan;
+ ELinesPlace at;
+ ELineCarry carry;
+ int r;
 
  f = e_edit_window(f, wpe_action_name(action));
  if (f == NULL)
@@ -822,8 +1091,14 @@ static int e_comment_run(FENSTER *f, int how, int action)
  b = e_window_text(f);
  if (!e_comment_decide(f, how, &plan))
   return(0);
- e_edit_action_run(b, plan.y0, plan.y1, E_BUFFER_FAULT_COMMENT, "the comment",
-                   e_comment_pieces, &plan);
+ e_lines_place_note(f, &at);
+ e_comment_place_carry(b, &plan, &at, &carry);
+ e_buffer_step_begin(b);
+ r = e_edit_action_run(b, plan.y0, plan.y1, E_BUFFER_FAULT_COMMENT, "the comment",
+                       e_comment_pieces, &plan);
+ if (r == E_BUFFER_OK)
+  e_comment_place_put(b, &at, &carry);
+ e_buffer_step_end(b);
  e_schirm(f, 1);
  return(0);
 }

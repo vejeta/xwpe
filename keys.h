@@ -282,3 +282,16 @@
  */
 #define wpe_key_is_synthetic(c) \
  ((c) >= WPE_SYNTHETIC_FIRST && (c) <= WPE_SYNTHETIC_LAST)
+
+/**
+ * wpe_key_is_notice - Is this code a notice the editor told itself, and so
+ * not something the user pressed?
+ * @c: what a key reader returned.
+ *
+ * What the user gains: a key he pressed is counted as pressed.  Shift-Tab
+ * (WPE_BTAB) stands among the editor's own codes by number, but it is a real
+ * key, so the counts that tell presses from notices (a question ignoring
+ * keys, a test's dump counting the keys it sent) never take it for one.
+ * Return: non-zero for a code that is no press.
+ */
+#define wpe_key_is_notice(c) (wpe_key_is_synthetic(c) && (c) != WPE_BTAB)

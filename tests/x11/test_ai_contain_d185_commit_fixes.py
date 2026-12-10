@@ -10,6 +10,7 @@ import pathlib
 import subprocess
 
 import pytest
+from build_config import requires_gui
 from conftest import wait_for
 
 # Outside the workspace: the hooks see the live work tree, so a trace the editor keeps writing there while they
@@ -44,6 +45,7 @@ def _settled(folder):
 
 
 # @scenario SC-ai-contain-d185-c-review-again-x11
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 def test_v12_the_review_comes_back_under_x11(xwpe):
     """Esc at the message, a refused `c` with typed words, then `c` and Enter commits the rebuilt

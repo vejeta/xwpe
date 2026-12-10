@@ -25,6 +25,8 @@
  *   line        the stderr line carries the variable, the value and the
  *               reason
  *   build       a name this build lacks is refused, one it has is read
+ *   git         git-refused and git-unanswered: the question number is the
+ *               count, "@k" the start, nothing is armed with the guard off
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -268,6 +270,38 @@ static void case_the_line_says_what_to_correct(void)
  check(line_has(line, "'undo:1@0'", "the entry after '@'", "1 to 1000000"), "line: a bad entry");
 }
 
+/** The rows that stand for an editor's git that was refused (and remembered, or not) or gave no answer. */
+static void case_the_git_rows_are_read_with_a_start(void)
+{
+ const char *const names[] = { "git-refused", "git-unanswered", "git-sandbox-refused" };
+ const WpeTestFault ids[] = { WPE_TEST_FAULT_GIT_REFUSED, WPE_TEST_FAULT_GIT_UNANSWERED,
+                              WPE_TEST_FAULT_GIT_SANDBOX_REFUSED };
+ size_t i;
+
+ for (i = 0; i < sizeof ids / sizeof ids[0]; i++)
+ {
+  char value[64];
+
+  check(strcmp(wpe_test_fault_name(ids[i]), names[i]) == 0, "git: the row is named as the tests name it");
+  snprintf(value, sizeof value, "%s:7", names[i]);
+  check(parses_to(value, ids[i], 7, 1), "git: the question number is the count and the start is 1");
+  snprintf(value, sizeof value, "%s:7@2", names[i]);
+  check(parses_to(value, ids[i], 7, 2), "git: the k-th start is the entry");
+  snprintf(value, sizeof value, "%s:7@0", names[i]);
+  check(refused_for(value, WPE_TEST_PARSE_BAD_ENTRY), "git: start 0 is refused");
+  snprintf(value, sizeof value, "%s:0", names[i]);
+  check(refused_for(value, WPE_TEST_PARSE_BAD_COUNT), "git: question 0 is refused");
+  snprintf(value, sizeof value, "%s:7", names[i]);
+  check(wpe_test_seams_begin_from("wpe", NULL, value, NULL) == 0 && wpe_test_fault_count(ids[i]) == 0 &&
+        wpe_test_fault_entry(ids[i]) == 0, "git: with the guard off the row answers nothing");
+  check(wpe_test_seams_begin_from("wpe", "1", value, NULL) == 0 && wpe_test_fault_count(ids[i]) == 7 &&
+        wpe_test_fault_entry(ids[i]) == 1, "git: with the guard on the row answers its question");
+  check(wpe_test_fault_count(ids[i] == WPE_TEST_FAULT_GIT_REFUSED ? WPE_TEST_FAULT_GIT_UNANSWERED :
+                             WPE_TEST_FAULT_GIT_REFUSED) == 0, "git: the other row answers nothing");
+ }
+ wpe_test_seams_begin_from("wpe", NULL, NULL, NULL);
+}
+
 /** A name this build lacks is refused with its own reason. */
 static void case_a_seam_this_build_lacks_is_refused(void)
 {
@@ -302,6 +336,7 @@ int main(void)
  case_with_the_guard_a_bad_value_stops_the_start();
  case_the_line_says_what_to_correct();
  case_a_seam_this_build_lacks_is_refused();
+ case_the_git_rows_are_read_with_a_start();
  if (failures != 0)
  {
   printf("test_testseam: %d failed\n", failures);

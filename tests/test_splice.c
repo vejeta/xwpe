@@ -111,6 +111,23 @@ void wpe_buffer_say_shape(BUFFER *b, const char *what)
  shape_calls++;
 }
 
+static int rows_moved_traced;    /* a replay found other rows than its record left */
+static int undo_said_moved;      /* Undo or Redo refused: its rows were not there */
+static int undo_said_emptied;    /* a change could not keep its record */
+
+/* As the editor's: a refusal inside a shell counts there and says nothing. */
+void wpe_buffer_say_undo(BUFFER *b, int why)
+{
+ if (e_buffer_is_shell(b)) {
+  e_buffer_shell_refused(b);
+  return;
+ }
+ if (why == E_BUFFER_SAY_UNDO_MOVED)
+  undo_said_moved++;
+ else
+  undo_said_emptied++;
+}
+
 static int read_only_calls;
 
 /* As the editor's: the status row says a read-only window kept its text. */
@@ -275,6 +292,8 @@ void wpe_buffer_trace(const char *fmt, ...)
   shell_record_traced++;
  if (strstr(fmt, "buffer record kind=") != NULL)
   user_record_traced++;
+ if (strstr(fmt, "replay rows moved") != NULL)
+  rows_moved_traced++;
 }
 
 static void hooks_reset(void)
@@ -284,6 +303,7 @@ static void hooks_reset(void)
  overrun_traced = move_view_traced = row_wider_traced = block_in_step_traced = 0;
  rows_past_traced = shell_record_traced = user_record_traced = read_only_calls = 0;
  inside_traced = 0;
+ rows_moved_traced = undo_said_moved = undo_said_emptied = 0;
  shape_calls = 0;
  stub_refuses = stub_overruns = 0;
  replay_calls = replay_row_missing = stub_marks_past = block_calls = 0;
@@ -3606,8 +3626,412 @@ static void case_the_find_mark_follows_an_edit(void)
  fixture_free();
 }
 
+/* ---- the change bracket: one rows record for one change of the text ----
+
+   The editor's character primitives are played here by splices made under
+   the bracket: what matters to the owner is the rows the change found and
+   the rows it left, not which key made them. */
+
+/* A row of a soft-wrapped line: its text, no line break, so the line goes on
+   in the row below. */
+static STRING soft_of(BUFFER *b, const char *text)
+{
+ STRING l = line_of(b, text);
+
+ l.s[l.len] = '\0';
+ l.nrc = l.len;
+ return(l);
+}
+
+/* A row from its spec: "text" ends its line, "text~" is a soft row. */
+static STRING row_of_spec(BUFFER *b, const char *spec)
+{
+ char text[64];
+ size_t n = strlen(spec);
+
+ snprintf(text, sizeof text, "%s", spec);
+ if (n > 0 && text[n - 1] == '~') {
+  text[n - 1] = '\0';
+  return(soft_of(b, text));
+ }
+ return(line_of(b, text));
+}
+
+/* A window whose rows are the @n specs, nothing to undo, saved. */
+static void fixture_spec(const char **spec, int n)
+{
+ STRING lines[16];
+ int i;
+
+ fixture(1, E_BUFFER_HISTORY_FULL);
+ for (i = 0; i < n; i++)
+  lines[i] = row_of_spec(&buf, spec[i]);
+ e_buffer_splice(&buf, 0, 1, lines, n, NULL, 0, E_BUFFER_STEP_COVERED);
+ e_buffer_history_drop(&buf);
+ win.save = 0;
+ hooks_reset();
+}
+
+/* What a primitive does inside the bracket: rows [@y, @y + @n_del) become
+   the @n specs, with no record of their own (the bracket covers them). */
+static void change_rows(int y, int n_del, const char **spec, int n)
+{
+ STRING lines[16];
+ int i;
+
+ for (i = 0; i < n; i++)
+  lines[i] = row_of_spec(&buf, spec[i]);
+ e_buffer_splice(&buf, y, n_del, lines, n, NULL, 0, E_BUFFER_STEP_COVERED);
+}
+
+/* The rows of the text: a row that ends its line is followed by '$', rows are
+   joined by '|', so two layouts of one text read differently. */
+static const char *rows_of(void)
+{
+ static char out[4096];
+ int y, n = 0;
+
+ out[0] = '\0';
+ for (y = 0; y < buf.mxlines; y++)
+  n += snprintf(out + n, sizeof out - (size_t) n, "%s%.*s%s", y ? "|" : "", buf.bf[y].len,
+                buf.bf[y].s, buf.bf[y].s[buf.bf[y].len] == WPE_WR ? "$" : "");
+ return(out);
+}
+
+/* One whole change through the bracket: it opens at column @x of row @y,
+   the rows [@y, @y + @n_del) become the @n specs.  Return: what the end
+   said. */
+static int make_change(int y, int x, int n_out, int n_in, int kind, int n_del,
+                       const char **spec, int n)
+{
+ if (e_buffer_change_begin(&buf, y, x, n_out, n_in, kind) != E_BUFFER_OK)
+  return(-1);
+ change_rows(y, n_del, spec, n);
+ return(e_buffer_change_end(&buf));
+}
+
+/* A bracket that cannot take its record: refused with nothing changed while
+   no step holds a piece, made with Undo emptied and said once after. */
+static void check_a_refused_change_bracket_changes_nothing(void)
+{
+ const char *piece[] = {"L0", "LX"};
+ char before[4096];
+ int k, r, refused = 0;
+
+ for (k = 1; k <= 8; k++) {
+  fixture(3, E_BUFFER_HISTORY_FULL);
+  snprintf(before, sizeof before, "%s", rows_of());
+  e_buffer_test_fail_allocs(k);
+  r = e_buffer_change_begin(&buf, 0, 1, 0, 1, 'a');
+  e_buffer_test_fail_allocs(0);
+  if (r == E_BUFFER_OK) {
+   e_buffer_change_end(&buf);
+   fixture_free();
+   continue;
+  }
+  refused++;
+  chk("C1 refused for memory", r, E_BUFFER_NOMEM);
+  chk("C1 no cover left open", buf.covered, 0);
+  chk("C1 no bracket left open", buf.change_depth, 0);
+  chk_str("C1 rows unchanged", rows_of(), before);
+  chk("C1 no record", list_len(buf.ud), 0);
+  fixture_free();
+ }
+ chk("C1 the bracket takes three allocations", refused, 3);
+ fixture(3, E_BUFFER_HISTORY_FULL);
+ e_buffer_step_begin(&buf);
+ e_buffer_delete_lines(&buf, 2, 1, E_BUFFER_STEP_NEW);   /* the step holds a piece already */
+ e_buffer_test_fail_allocs(1);
+ r = e_buffer_change_begin(&buf, 0, 1, 0, 1, 'a');
+ e_buffer_test_fail_allocs(0);
+ chk("C1 a step with a piece made goes on", r, E_BUFFER_OK);
+ change_rows(0, 1, piece, 2);
+ chk("C1 its end keeps nothing", e_buffer_change_end(&buf), E_BUFFER_CHANGE_KEPT);
+ e_buffer_step_end(&buf);
+ chk("C1 both lists are gone", list_len(buf.ud) * 10 + list_len(buf.rd), 0);
+ chk("C1 and it said so once", undo_said_emptied, 1);
+ fixture_free();
+}
+
+/* Two keys typed across a wrap, two Ctrl-U: the seed's rows come back, the
+   layout of each step exactly, not only the text. */
+static void case_a_change_bracket_records_the_rows_it_found(void)
+{
+ const char *seed[] = {"AAAA~", "BBBB", "L2"};
+ const char *first[] = {"AXAA~", "ABBB~", "B"};     /* X typed at byte 1: the line wraps to three rows */
+ const char *second[] = {"AXYA~", "AABB~", "BB"};   /* Y typed at byte 2: the same three rows, other bytes */
+
+ fixture_spec(seed, 3);
+ chk_str("30 the seed's rows", rows_of(), "AAAA|BBBB$|L2$");
+ chk("30 the first change", make_change(0, 1, 0, 1, 'a', 2, first, 3), E_BUFFER_CHANGE_KEPT);
+ chk_str("30 the first change's rows", rows_of(), "AXAA|ABBB|B$|L2$");
+ chk("30 one record", list_len(buf.ud), 1);
+ chk("30 a line record", buf.ud->type, E_UNDO_LINES);
+ chk("30 of a typed change", buf.ud->change, 'a');
+ chk("30 it found two rows", buf.ud->span * 100 + buf.ud->n_old * 10 + buf.ud->n_new, 23);
+ chk("30 at the byte typed", buf.ud->at, 1);
+ chk("30 one byte in, none out", buf.ud->n_in * 10 + buf.ud->n_out, 10);
+ chk("30 it carries its sum", (buf.ud->flags & E_UNDO_SUMMED) != 0, 1);
+ chk("30 the second change", make_change(0, 2, 0, 1, 'a', 3, second, 3), E_BUFFER_CHANGE_KEPT);
+ chk_str("30 the second change's rows", rows_of(), "AXYA|AABB|BB$|L2$");
+ chk("30 Undo of the second", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ chk_str("30 gives the rows of before the second", rows_of(), "AXAA|ABBB|B$|L2$");
+ chk("30 Undo of the first", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ chk_str("30 gives the seed's rows, wrap included", rows_of(), "AAAA|BBBB$|L2$");
+ chk("30 Redo of the first", e_buffer_redo(&buf, &scr), E_BUFFER_OK);
+ chk_str("30 makes its rows again", rows_of(), "AXAA|ABBB|B$|L2$");
+ fixture_free();
+ check_a_refused_change_bracket_changes_nothing();
+}
+
+/* The record keeps the rows the change touched, not the ones it only could
+   have: equal rows at its head and tail are cut off, and a change that
+   leaves every row as it found it makes no step. */
+static void case_a_change_record_keeps_only_the_rows_that_changed(void)
+{
+ const char *seed[] = {"AAAA~", "BBBB~", "CCCC", "L3"};
+ const char *tail_row[] = {"AZAA~"};
+ const char *head_rows[] = {"BBBB~", "XCCC~", "C"};
+
+ fixture_spec(seed, 4);
+ chk("31 a change in the first row", make_change(0, 1, 0, 1, 'a', 1, tail_row, 1),
+     E_BUFFER_CHANGE_KEPT);
+ chk("31 the record holds one row of one", buf.ud->span * 100 + buf.ud->n_old * 10 + buf.ud->n_new,
+     11);
+ chk("31 the rows after it were left out", buf.ud->old[0].len, 4);
+ chk("31 and its byte stays", buf.ud->at, 1);
+ chk("31 Undo gives it back", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ chk_str("31 exactly", rows_of(), "AAAA|BBBB|CCCC$|L3$");
+ fixture_free();
+
+ fixture_spec(seed, 4);
+ chk("31 a change at the start of the third row",
+     make_change(1, 4, 0, 1, 'a', 2, head_rows, 3), E_BUFFER_CHANGE_KEPT);
+ chk_str("31 its rows", rows_of(), "AAAA|BBBB|XCCC|C$|L3$");
+ chk("31 the row above it was left out", buf.ud->span * 100 + buf.ud->n_old * 10 + buf.ud->n_new,
+     212);
+ chk("31 its byte is counted from the row kept", buf.ud->at, 0);
+ chk("31 Undo gives it back", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ chk_str("31 exactly", rows_of(), "AAAA|BBBB|CCCC$|L3$");
+ fixture_free();
+
+ fixture_spec(seed, 4);
+ chk("31 a change that leaves every row as it found it",
+     make_change(0, 1, 1, 1, 'p', 1, seed, 1), E_BUFFER_CHANGE_NONE);
+ chk("31 makes no record", list_len(buf.ud), 0);
+ chk("31 and counts nothing", win.save, 0);
+ fixture_free();
+}
+
+/* An Undo that would put old rows over rows its record did not leave gives
+   back text that never was: it is refused, the Undo list is cut there (the
+   older steps sit on the same moved rows), the Redo list stays. */
+static void case_a_replay_on_rows_that_moved_is_refused_and_cuts_the_list(void)
+{
+ const char *seed[] = {"AAAA~", "BBBB", "L2", "L3"};
+ const char *typed[] = {"AXAA~", "ABBB~", "B"};
+ char before[4096];
+ int r;
+
+ fixture_spec(seed, 4);
+ e_buffer_delete_lines(&buf, 3, 1, E_BUFFER_STEP_NEW);          /* an older step */
+ chk("32 the change", make_change(0, 1, 0, 1, 'a', 2, typed, 3), E_BUFFER_CHANGE_KEPT);
+ e_buffer_delete_lines(&buf, 3, 1, E_BUFFER_STEP_NEW);          /* a newer step ... */
+ chk("32 ... taken back at once", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ chk("32 one step on each list besides the change", list_len(buf.ud) * 10 + list_len(buf.rd), 21);
+ e_buffer_cover_begin(&buf, NULL);                              /* rows change with no record */
+ e_buffer_set_line(&buf, 1, "ZZZZ", 4);
+ e_buffer_cover_end(&buf);
+ snprintf(before, sizeof before, "%s", rows_of());
+ r = e_buffer_undo(&buf, &scr);
+ chk("32 the Undo is refused", r, E_BUFFER_RANGE);
+ chk_str("32 the text is as it was", rows_of(), before);
+ chk("32 the Undo list is cut at the change, older steps with it", list_len(buf.ud), 0);
+ chk("32 the Redo list stays", list_len(buf.rd), 1);
+ chk("32 it said so once", undo_said_moved, 1);
+ chk("32 and traced it", rows_moved_traced, 1);
+ chk("32 the Redo still works", e_buffer_redo(&buf, &scr), E_BUFFER_OK);
+ fixture_free();
+}
+
+/* The block and the find hit stay on the same bytes of the text through an
+   Undo that rebuilds the rows under them. */
+static void case_a_change_record_carries_a_mark_by_its_bytes(void)
+{
+ const char *seed[] = {"AAAA~", "BBBB", "L2"};
+ const char *typed[] = {"AXYA~", "AABB~", "BB"};     /* XY typed at byte 1 */
+
+ fixture_spec(seed, 3);
+ chk("33 the change", make_change(0, 1, 0, 2, 'a', 2, typed, 3), E_BUFFER_CHANGE_KEPT);
+ scr.mark_begin = pnt(0, 0);
+ scr.mark_end = pnt(3, 1);       /* the second B of the line */
+ scr.fa = pnt(0, 2);             /* the third B */
+ scr.fe = pnt(2, 0);             /* inside the XY that was typed */
+ chk("33 Undo", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ chk_str("33 rows", rows_of(), "AAAA|BBBB$|L2$");
+ chk("33 a mark before the change stays", scr.mark_begin.y * 100 + scr.mark_begin.x, 0);
+ chk("33 a mark behind it is on the same byte", scr.mark_end.y * 100 + scr.mark_end.x, 101);
+ chk("33 a second one too", scr.fa.y * 100 + scr.fa.x, 102);
+ chk("33 a mark inside the typed text goes to the change", scr.fe.y * 100 + scr.fe.x, 1);
+ chk("33 the cursor is at the change", buf.b.y * 100 + buf.b.x, 1);
+ fixture_free();
+}
+
+/* Ctrl-U of a change leaves the change that Ctrl-R makes again: the same
+   place, the byte counts swapped, and the rows it will leave summed. */
+static void case_the_inverse_of_a_change_record_swaps_its_bytes_and_keeps_its_sum(void)
+{
+ const char *seed[] = {"AAAA~", "BBBB", "L2"};
+ const char *typed[] = {"AXYA~", "AABB~", "BB"};
+
+ fixture_spec(seed, 3);
+ chk("34 the change", make_change(0, 1, 0, 2, 'a', 2, typed, 3), E_BUFFER_CHANGE_KEPT);
+ win.save = 0;
+ chk("34 Undo", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ chk("34 the Undo list is empty", list_len(buf.ud), 0);
+ chk("34 the inverse of a typed change deletes", buf.rd->change, 'r');
+ chk("34 at the same byte", buf.rd->at, 1);
+ chk("34 the counts swapped", buf.rd->n_out * 10 + buf.rd->n_in, 20);
+ chk("34 it found three rows and left two", buf.rd->n_old * 10 + buf.rd->n_new, 32);
+ chk("34 with a sum", (buf.rd->flags & E_UNDO_SUMMED) != 0, 1);
+ chk("34 the replay counted the bytes it moved", win.save, 2);
+ chk("34 Undo leaves the cursor at the change", buf.b.y * 100 + buf.b.x, 1);
+ chk("34 Redo", e_buffer_redo(&buf, &scr), E_BUFFER_OK);
+ chk_str("34 makes the rows again", rows_of(), "AXYA|AABB|BB$|L2$");
+ chk("34 the typed change is back on the Undo list", buf.ud->change, 'a');
+ chk("34 with its own counts", buf.ud->n_out * 10 + buf.ud->n_in, 2);
+ chk("34 Redo counted the bytes too", win.save, 4);
+ chk("34 Redo leaves the cursor behind the text", buf.b.y * 100 + buf.b.x, 3);
+ chk("34 and the block on it", scr.mark_begin.y * 100 + scr.mark_begin.x, 1);
+ chk("34 to its end", scr.mark_end.y * 100 + scr.mark_end.x, 3);
+ chk("34 Undo again", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ chk_str("34 gives the seed's rows", rows_of(), "AAAA|BBBB$|L2$");
+ fixture_free();
+}
+
+/* A key typed on the row just past the text opens that row: Undo takes the
+   row away again, so the text is what it was. */
+static void case_a_change_opened_past_the_text_has_an_empty_span(void)
+{
+ const char *added[] = {"abc"};
+
+ fixture(2, E_BUFFER_HISTORY_FULL);
+ chk("35 a row past the end of the text is refused",
+     e_buffer_change_begin(&buf, 3, 0, 0, 3, 'a'), E_BUFFER_RANGE);
+ chk("35 and opens nothing", buf.covered * 10 + buf.change_depth, 0);
+ chk("35 a row just past the text is allowed",
+     e_buffer_change_begin(&buf, 2, 0, 0, 3, 'a'), E_BUFFER_OK);
+ change_rows(2, 0, added, 1);
+ chk("35 the end", e_buffer_change_end(&buf), E_BUFFER_CHANGE_KEPT);
+ chk("35 its span was empty", buf.ud->span * 100 + buf.ud->n_old * 10 + buf.ud->n_new, 201);
+ chk_str("35 the rows", rows_of(), "L0$|L1$|abc$");
+ chk("35 Undo takes the row away", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ chk_str("35 the rows of before", rows_of(), "L0$|L1$");
+ chk("35 Redo puts it back", e_buffer_redo(&buf, &scr), E_BUFFER_OK);
+ chk_str("35 the row", rows_of(), "L0$|L1$|abc$");
+ fixture_free();
+}
+
+/* A key refused after it opened the row past the text takes that row away
+   again: the bracket then ends with the rows it found and makes no record. */
+static void case_a_refused_change_that_opened_a_row_leaves_no_record(void)
+{
+ fixture(2, E_BUFFER_HISTORY_FULL);
+ chk("36 the bracket opens on the row past the text",
+     e_buffer_change_begin(&buf, 2, 0, 0, 3, 'a'), E_BUFFER_OK);
+ chk("36 the row opens", e_buffer_open_row(&buf, 2), E_BUFFER_OK);
+ chk("36 the refusal takes it away",
+     e_buffer_delete_lines(&buf, 2, 1, E_BUFFER_STEP_COVERED), E_BUFFER_OK);
+ chk("36 the end finds the rows as they were", e_buffer_change_end(&buf), E_BUFFER_CHANGE_NONE);
+ chk("36 and keeps no record", buf.ud == NULL, 1);
+ chk_str("36 the rows", rows_of(), "L0$|L1$");
+ fixture_free();
+}
+
+/* A deletion whose head rows came out as they went in starts, as the record
+   counts bytes from its span, before the span: the record keeps that byte
+   (negative) for the marks it carries, and the places Ctrl-U and Ctrl-R put
+   the cursor are rows and columns of their own, not read from it. */
+static void case_a_change_that_cuts_its_head_keeps_its_places(void)
+{
+ const char *seed[] = {"abc", "", "def"};
+ const char *joined[] = {"abc", "def"};
+
+ fixture_spec(seed, 3);
+ chk("37 the change", make_change(0, 3, 1, 0, 'r', 3, joined, 2), E_BUFFER_CHANGE_KEPT);
+ chk("37 the head row is cut off the span", buf.ud->span, 1);
+ chk("37 the byte before the span is kept", buf.ud->at, -1);
+ chk("37 where Ctrl-U starts", buf.ud->start_back.y * 100 + buf.ud->start_back.x, 3);
+ chk("37 where its text ends", buf.ud->end_back.y * 100 + buf.ud->end_back.x, 100);
+ chk("37 where Ctrl-R starts", buf.ud->start_fwd.y * 100 + buf.ud->start_fwd.x, 3);
+ chk("37 Undo", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ chk("37 the cursor is behind the line break that came back", buf.b.y * 100 + buf.b.x, 100);
+ chk("37 the block starts where the change did",
+     scr.mark_begin.y * 100 + scr.mark_begin.x, 3);
+ chk("37 and ends behind the break", scr.mark_end.y * 100 + scr.mark_end.x, 100);
+ chk("37 Redo", e_buffer_redo(&buf, &scr), E_BUFFER_OK);
+ chk("37 the cursor is where the key left it", buf.b.y * 100 + buf.b.x, 3);
+ fixture_free();
+}
+
+/* An action of two changes (the old text out, the new in) whose first change
+   was refused for memory is refused whole: the second never goes in beside
+   the old text, even with memory back, and the next step is not held back. */
+static void case_the_first_refused_change_of_a_step_refuses_the_rest(void)
+{
+ const char *seed[] = {"abc", "def", "ghi"};
+ int r;
+
+ fixture_spec(seed, 3);
+ e_buffer_step_begin(&buf);
+ e_buffer_test_fail_allocs(1);
+ r = e_buffer_change_begin(&buf, 0, 1, 1, 0, 'r');
+ e_buffer_test_fail_allocs(0);
+ chk("71 the first change of the step is refused for memory", r, E_BUFFER_NOMEM);
+ chk("71 the second one is refused too, with memory back",
+     e_buffer_change_begin(&buf, 2, 0, 0, 1, 'a'), E_BUFFER_NOMEM);
+ chk("71 no bracket is left open", buf.change_depth, 0);
+ chk("71 no cover is left open", buf.covered, 0);
+ chk_str("71 the text as it was", rows_of(), "abc$|def$|ghi$");
+ e_buffer_step_end(&buf);
+ chk("71 a change of the next step is not refused",
+     e_buffer_change_begin(&buf, 2, 0, 0, 1, 'a'), E_BUFFER_OK);
+ e_buffer_change_end(&buf);
+ fixture_free();
+}
+
+/* A key that leaves the cursor away from where its change started says so:
+   Ctrl-R puts the cursor where the key left it, Ctrl-U where it stood. */
+static void case_a_change_can_name_the_cursor_ctrl_r_puts_back(void)
+{
+ const char *seed[] = {"abc", "", "def"};
+
+ fixture_spec(seed, 3);
+ e_buffer_cursor_set(&buf, 1, 0);
+ chk("72 the bracket opens", e_buffer_change_begin(&buf, 1, 0, 0, 0, 'r'), E_BUFFER_OK);
+ change_rows(1, 1, seed, 0);
+ e_buffer_cursor_set(&buf, 0, 3);
+ e_buffer_change_cursor_after(&buf);
+ chk("72 the change is kept", e_buffer_change_end(&buf), E_BUFFER_CHANGE_KEPT);
+ chk("72 Undo", e_buffer_undo(&buf, &scr), E_BUFFER_OK);
+ chk("72 the cursor stands where it stood before the key", buf.b.y * 100 + buf.b.x, 100);
+ chk("72 Redo", e_buffer_redo(&buf, &scr), E_BUFFER_OK);
+ chk("72 the cursor is where the key left it", buf.b.y * 100 + buf.b.x, 3);
+ fixture_free();
+}
+
 int main(void)
 {
+ case_the_first_refused_change_of_a_step_refuses_the_rest();
+ case_a_change_can_name_the_cursor_ctrl_r_puts_back();
+ case_a_change_bracket_records_the_rows_it_found();
+ case_a_refused_change_that_opened_a_row_leaves_no_record();
+ case_a_change_that_cuts_its_head_keeps_its_places();
+ case_a_change_record_keeps_only_the_rows_that_changed();
+ case_a_replay_on_rows_that_moved_is_refused_and_cuts_the_list();
+ case_a_change_record_carries_a_mark_by_its_bytes();
+ case_the_inverse_of_a_change_record_swaps_its_bytes_and_keeps_its_sum();
+ case_a_change_opened_past_the_text_has_an_empty_span();
  case_the_find_mark_follows_an_edit();
  case_a_change_inside_a_glyph_is_refused();
  case_a_position_is_a_glyph_start();

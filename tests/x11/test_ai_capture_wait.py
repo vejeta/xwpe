@@ -23,6 +23,7 @@ import pathlib
 import subprocess
 
 import pytest
+from build_config import requires_gui
 from conftest import wait_for
 import gui_owner
 from test_ai_contain_git_escapes import SEED
@@ -182,6 +183,7 @@ def _close_review(xwpe, rig):
 
 
 # @scenario SC-ai-capture-wait-3-x11
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_param(late=True)], indirect=True)
 def test_the_box_waits_for_its_quiet_second_and_nothing_is_held_before_it_under_x11(xwpe, request):
     """The round's first git is held: the box opens only after the quiet second.  The editor's "wait open" line
@@ -198,6 +200,7 @@ def test_the_box_waits_for_its_quiet_second_and_nothing_is_held_before_it_under_
 
 
 # @scenario SC-ai-capture-wait-7-x11
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_param(late=True)], indirect=True)
 def test_esc_in_a_review_rounds_wait_stops_the_round_under_x11(xwpe, request):
     """The review's first git is held: once the box is open one Esc stops the round (the held git ends,
@@ -213,6 +216,7 @@ def test_esc_in_a_review_rounds_wait_stops_the_round_under_x11(xwpe, request):
 
 
 # @scenario SC-ai-capture-wait-3w-x11
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_ENV_FOR": Rig(late=True, quiet_hold=True), "XWPE_TEST_SOURCE": SEED}], indirect=True)
 def test_keys_typed_before_a_rounds_box_are_kept_and_one_typed_while_it_is_up_is_not_under_x11(xwpe, request):
     """abc typed while the round waits in its quiet second are held when the box opens and given back after
@@ -237,6 +241,7 @@ def test_keys_typed_before_a_rounds_box_are_kept_and_one_typed_while_it_is_up_is
 
 
 # @scenario SC-ai-capture-wait-9-x11
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_param(late=False)], indirect=True)
 def test_esc_does_not_cut_the_end_of_a_commit_under_x11(xwpe, request):
     """The commit line is held at its first git (`rev-parse --absolute-git-dir`, before the ten that follow it): the commit's
@@ -279,6 +284,7 @@ def _ck_held(xwpe, rig):
 
 
 # @scenario SC-ai-capture-wait-2-x11
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_ck_param(late=False)], indirect=True)
 def test_a_checkpoint_held_past_the_quiet_second_opens_its_box_under_x11(xwpe, request):
     """The launch's first git is held: the checkpoint's box opens only after the quiet second (the seconds it
@@ -293,6 +299,7 @@ def test_a_checkpoint_held_past_the_quiet_second_opens_its_box_under_x11(xwpe, r
 
 
 # @scenario SC-ai-capture-wait-3c-x11
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_ck_param(late=True, quiet_hold=True, hold=terminal.CK_HOLD)], indirect=True)
 def test_keys_typed_in_the_checkpoints_quiet_second_are_kept_and_one_typed_while_its_box_is_up_is_not_under_x11(xwpe, request):
     """abc typed while the launch's checkpoint waits in its quiet second (held by the test) are in the text, in
@@ -319,6 +326,7 @@ def test_keys_typed_in_the_checkpoints_quiet_second_are_kept_and_one_typed_while
 
 
 # @scenario SC-ai-capture-wait-4-x11
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_ck_param(late=False)], indirect=True)
 def test_esc_in_the_checkpoints_box_stops_it_and_the_task_is_not_started_under_x11(xwpe, request):
     """Esc with the box up at the launch: the held git is gone, no later git starts, the run does not start and
@@ -396,6 +404,7 @@ def _look_after_held(xwpe, rig):
 
 
 # @scenario SC-ai-capture-wait-12-x11
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_look_param()], indirect=True)
 def test_esc_in_the_box_of_the_check_after_a_command_stops_the_check_under_x11(xwpe, request):
     """The check after a command is held: its box opens after the quiet second, Esc stops the held git and the
@@ -412,6 +421,7 @@ def test_esc_in_the_box_of_the_check_after_a_command_stops_the_check_under_x11(x
 
 
 # @scenario SC-ai-capture-wait-19-x11
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [_look_param()], indirect=True)
 def test_a_menu_open_while_the_check_after_a_command_is_held_has_no_stray_paint_under_x11(xwpe, request):
     """The File menu is open when the command ends and its check is held: the box is drawn and removed by the

@@ -14,13 +14,13 @@ at the row's gate (tests/program_gate.py).
 """
 import ctypes
 import os
-import subprocess
 import sys
 
 import pytest
 
 import gui_owner as owner_api
-from conftest import SCREEN, serve_display, _start_window_manager, wait_for, XWPE_BIN
+from build_config import requires_gui
+from conftest import SCREEN, serve_display, _start_window_manager, wait_for
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import program_gate  # noqa: E402
@@ -47,15 +47,6 @@ AGENT_ENV = {
     "XWPE_AI_MOCK_REPLY": "TOOL run_command ./standin@@TURN@@DONE the command ran",
     "XWPE_AI_TRACE": TRACE_NAME,
 }
-
-
-def _has_ai():
-    try:
-        out = subprocess.run(["strings", XWPE_BIN],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"Alt-G AI" in out
-    except Exception:
-        return False
 
 
 @pytest.fixture
@@ -140,7 +131,7 @@ def _close_as_the_window_manager(display_name, window):
 
 
 # @scenario SC-child-end-3
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [AGENT_ENV], indirect=True)
 def test_a_window_closed_by_the_window_manager_ends_a_kept_job(xserver, xwpe):
     """The window manager closes the editor's window with a job kept: the
@@ -157,7 +148,7 @@ def test_a_window_closed_by_the_window_manager_ends_a_kept_job(xserver, xwpe):
 
 
 # @scenario SC-child-end-4
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [AGENT_ENV], indirect=True)
 def test_the_display_going_away_ends_a_kept_job(xserver, xwpe):
     """The X server ends under the editor with a job kept: the editor exits

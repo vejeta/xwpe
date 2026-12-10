@@ -119,7 +119,10 @@ FIELDS = (F_TEXT, F_CURSOR, F_MARKS, F_ANCHOR, F_MODE, F_SAVE, F_STEPS,
 # E_SAY_NO_UNDO, E_SAY_NO_REDO); it was an Error box before the menus said it.
 STATUS_NO_UNDO = "No more Undo"
 STATUS_NO_REDO = "No more Redo"
-BOX_SAVE_FAILED = "File failed to save"
+# The box Save raises in a window closed to changes: the write owner
+# (we_write.c write_failed_head) names the file and says it is read-only; the
+# words after the name are the same for every file name.
+BOX_SAVE_FAILED = "is read-only."
 # What the status row says when a command meets a window closed to changes.
 STATUS_READ_ONLY = "Read-only window: the text is unchanged"
 # What the status row says when an action was refused for want of memory.
@@ -337,7 +340,8 @@ _rule("cr_is_content", SOURCE_CHAPTER, COMPAT + " Line endings and the frame let
       "and shows as ^M.", (F_TEXT,))
 _rule("save_fails_read_only", SOURCE_CODE, "probe of F2 in a 0444 file, 2026-11-12",
       "Saving a window that is closed to changes writes nothing and shows the "
-      "box File failed to save.", (F_DISK, F_BOX))
+      "box <name> is read-only, saying the text is still in the window.",
+      (F_DISK, F_BOX))
 _rule("modified_count", SOURCE_CODE, "we_edit.c:2110-2114; we_buffer.c:1039",
       "Each changed character counts 1, each line 10; Save sets 0.", (F_SAVE,))
 _rule("autosave_asv", SOURCE_MANUAL, HELP + ":1547-1553",
@@ -567,6 +571,9 @@ class Step:
         self.undo_cursor = None  # where Undo leaves the cursor, when the action says
         self.rewrap = False     # Undo puts the bytes back through the wrap, so the
         #                         soft rows it leaves are the editor's to say
+        self.redo_cursor = None  # where Redo leaves the cursor, when the action says
+        self.redo_keeps_cursor = False  # Redo puts the rows and the block back and
+        #                         leaves the cursor where Undo left it (a line moved or copied)
 
 
 class Snapshot:
@@ -585,6 +592,7 @@ class State:
 
     def __init__(self):
         self.rows = []
+        self.name = ""          # the file's name: its extension names the comment marks
         self.y = 0
         self.x = 0
         self.mb = (0, 0)
@@ -686,6 +694,7 @@ def state_from_window(w, options=None, clip=None):
     st.opaque_redo = w.rd
     st.final_break = (w.final == 1)
     st.eol = w.eol
+    st.name = w.name
     return st
 
 
@@ -1301,6 +1310,12 @@ MOVES = ("left", "right", "up", "down", "home", "end", "file_start", "file_end",
 SHIFT_MOVES = tuple("shift_" + m for m in MOVES)
 EDITS = ("type", "enter", "tab", "backspace", "delete", "delete_word",
          "kill_to_eol", "delete_line")
+# The keys the key loop turns back on a window that cannot change before it
+# looks at the cursor again (e_key_edits_text).
+REFUSED_BEFORE_COLUMN = ("type", "enter", "tab", "backspace", "delete")
+# Rules that say an action did nothing to the text: the open block it found
+# is still open after it.
+NO_BLOCK_END_WRITTEN = ("block_locked", "locked_keeps_text", "undo_empty_says_so")
 MODES = ("insert_toggle", "literal_toggle")
 OTHERS = ("save", "undo", "redo", "toggle_breakpoint", "eol_toggle")
 ACTIONS = EDITS + MOVES + SHIFT_MOVES + MODES + OTHERS
@@ -1327,7 +1342,9 @@ def _writes_block_ends(st, name):
     if name in SHIFT_MOVES or name in ("undo", "redo"):
         return True
     if name in blocks.BLOCK_ACTIONS:
-        return name not in ("block_goto_begin", "block_goto_end")
+        return name not in ("block_goto_begin", "block_goto_end", "edit_copy")
+    if name in lines.LINE_ACTIONS:
+        return False            # the line commands end the open block where they set it
     return name in EDITS and _selection_for(st, name) is not None
 
 
@@ -1339,6 +1356,7 @@ def apply(state, action):
     st.status = None
     name = action.name
     pre = (st.y, st.x)
+    was_open = st.block_open
     if _writes_block_ends(st, name):
         st.block_open = False
     if name in MOVES or name in SHIFT_MOVES:
@@ -1361,6 +1379,10 @@ def apply(state, action):
         _eol_toggle(st)
     elif name in blocks.BLOCK_ACTIONS:
         blocks.apply_action(st, action)
+    elif name in lines.LINE_ACTIONS:
+        lines.apply_action(st, action)
+    if any(r in st.fired for r in NO_BLOCK_END_WRITTEN):
+        st.block_open = was_open        # a refused action, or an Undo with nothing to undo, wrote no block end
     _ai_keep_or_forget(st)
     _ai_take_off(st, state, action)
     _after_key(st, name, pre)
@@ -1444,7 +1466,11 @@ def _after_key(st, name, pre):
         if st.x < 0:
             st.x = 0
     base = name[len("shift_"):] if name.startswith("shift_") else name
-    if base not in VERTICAL_MOVES and 0 <= st.y < len(st.rows):
+    paging = base in lines.MOVES and _locked(st)     # Alt-Up and Alt-Down page a locked window
+    # a key that edits text, in a window that cannot change, ends the key loop's
+    # pass before the column memory is read (we_edit.c, e_key_edits_text)
+    refused = name in REFUSED_BEFORE_COLUMN and _locked(st)
+    if base not in VERTICAL_MOVES and not paging and not refused and 0 <= st.y < len(st.rows):
         st.clsv = visual_col(st.rows[st.y].data, st.x, st.options.tabn)
     if st.save_known and st.save > st.options.maxchg:
         st.fired.append("autosave_threshold")
@@ -1538,7 +1564,9 @@ def _move(st, name):
     elif base == "end":
         x = len(data)
     elif base == "file_start":
-        if y != 0:
+        # Borland's Ctrl-PgUp does nothing on the first row; Modern's Ctrl-Home
+        # always goes to the first column of the first row
+        if y != 0 or st.options.cua:
             x = 0
             y = 0
     elif base == "file_end":
@@ -2097,6 +2125,14 @@ def _restore(st, snap):
         st.x = utf8_glyph_floor(st.rows[st.y].data, st.x)   # e_buffer_cursor_set
 
 
+def _keep_cursor(st, where):
+    """Put the cursor back at @where (a Redo that does not move it), inside the
+    text and on a glyph."""
+    y = min(where[0], len(st.rows) - 1)
+    x = where[1] if y == where[0] else len(st.rows[y].data)
+    st.y, st.x = y, utf8_glyph_floor(st.rows[y].data, x)
+
+
 def _text_offsets(rows):
     """The logical text of rows and where each row starts in it."""
     out = bytearray()
@@ -2161,30 +2197,13 @@ def _typed_bytes_taken_back(step):
 
 def _is_char_record(step):
     """Is the step a typed key whose Undo keeps the live block: an insert
-    ('a', taken back by e_del_nchar) or one byte written over another ('p',
-    the byte put back)?  1.5.30a e_make_rudo, we_edit.c:2260-2263, touches
-    no mark for either.  A replacement ('s' or 'r') marks the text it puts
-    back instead (we_edit.c:2225-2245; now e_rudo_text_back), so a key that
-    wrote over a character of several bytes is not one."""
-    return (step.action.name == "type" and not step.line_record
-            and _typed_bytes_taken_back(step) >= 0)
-
-
-def _is_wide_overwrite(step):
-    """Did the typed key of @step write over a character of several bytes:
-    the replacement whose Undo puts that character back, marked?"""
-    return (step.action.name == "type" and not step.line_record
-            and _typed_bytes_taken_back(step) < 0)
-
-
-def _marks_on_put_back_character(st, step):
-    """The block after the Undo of a key typed over a character of several
-    bytes: the character put back, from the cursor the key was typed at
-    (e_rudo_text_back marks the text a replacement puts back)."""
-    y, x = step.before.cursor
-    put_back = 1 - _typed_bytes_taken_back(step)
-    st.mb = (y, x)
-    st.me = (y, x + put_back)
+    ('a', taken back by e_del_nchar) or a key written over a character
+    ('p', the character put back, one byte or several)?  1.5.30a
+    e_make_rudo, we_edit.c:2260-2263, touches no mark for either.  A key
+    written over a character of several bytes is recorded as one overwrite
+    ('p', e_put_char_over_wide opens its own bracket), so its Undo leaves
+    the cursor and the block as an overwrite over one byte does."""
+    return step.action.name == "type" and not step.line_record
 
 
 def _marks_moved_by_replay(st, step, cur_rows, new_rows):
@@ -2260,9 +2279,6 @@ def _undo(st):
         st.fired.extend(["undo_cursor_snapshot", "undo_marks_live"])
         st.mb, st.me = live_marks
         _marks_moved_by_replay(st, step, live_rows, step.before.rows)
-    elif _is_wide_overwrite(step) and step.undo_marks is None:
-        st.fired.extend(["undo_cursor_snapshot", "undo_marks_span"])
-        _marks_on_put_back_character(st, step)
     elif step.undo_marks is not None:
         st.fired.extend(["undo_cursor_snapshot", "block_undo_marks"])
         st.mb, st.me = step.undo_marks
@@ -2294,7 +2310,12 @@ def _redo(st):
         return
     step = st.redo.pop()
     st.undo.append(step)
+    where = (st.y, st.x)
     _restore(st, step.after)
+    if step.redo_keeps_cursor:
+        _keep_cursor(st, where)
+    if step.redo_cursor is not None:
+        st.y, st.x = step.redo_cursor
     st.save_known = False
     if step.rewrap:
         _rewrapped_replay(st)
@@ -2378,5 +2399,6 @@ def classify(fired, field):
 # The blocks, the clipboard, Replace and the option dialog: their rules
 # register themselves in RULES, their actions join the model's.
 from . import blocks  # noqa: E402
+from . import lines  # noqa: E402
 
-ACTIONS = ACTIONS + blocks.BLOCK_ACTIONS
+ACTIONS = ACTIONS + blocks.BLOCK_ACTIONS + lines.LINE_ACTIONS

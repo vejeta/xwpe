@@ -13,11 +13,11 @@ build ends the editor at the first report, so a dead editor is the red.
 Self-skips if the X11 harness or --enable-ai is missing.
 """
 import socket
-import subprocess
 import threading
 
 import pytest
-from conftest import XWPE_BIN, changed_pixels, wait_for
+from build_config import requires_gui
+from conftest import changed_pixels, wait_for
 from host_tools import needs
 
 BACKLOG = 4
@@ -39,15 +39,6 @@ WATCH_ENV = dict(L6_ENV, XWPE_TEST_SOURCE=(
     "    n++;\n"
     "  }\n"
     "}\n"))
-
-
-def _has_ai():
-    try:
-        out = subprocess.run(["strings", XWPE_BIN],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"Alt-G AI" in out
-    except Exception:
-        return False
 
 
 class StalledModels(threading.Thread):
@@ -130,7 +121,7 @@ def end_under_a_waiting_task(xwpe, open_window, close_key):
 
 
 # @scenario SC-window-lifetime-L7
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [TASK_ENV], indirect=True)
 def test_a_file_manager_ended_under_a_waiting_assistant_task(xwpe):
     """The File Manager is ended with its own close key while an assistant
@@ -143,7 +134,7 @@ def test_a_file_manager_ended_under_a_waiting_assistant_task(xwpe):
 
 
 # @scenario SC-window-lifetime-L7
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [PROJECT_ENV], indirect=True)
 def test_a_project_list_ended_under_a_waiting_assistant_task(xwpe):
     """The project's file list is ended with Ctrl-W while an assistant task

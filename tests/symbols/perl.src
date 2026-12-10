@@ -1,0 +1,9 @@
+package Foo::Bar;
+use strict;
+sub new { my $c = shift; return bless {}, $c; }
+sub get_x {
+    my $self = shift;
+    # sub fake_comment
+    return $self->{x};
+}
+1;

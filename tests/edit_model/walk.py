@@ -58,6 +58,10 @@ WEIGHTS = {
     "save": 2, "insert_toggle": 1, "literal_toggle": 1,
     "eol_toggle": 1,
     "option_set": 1, "replace_all": 1,
+    # the Modern line commands (the Borland style has no key for them)
+    "comment_toggle": 2, "comment_add": 1, "comment_remove": 1,
+    "move_line_up": 2, "move_line_down": 2,
+    "duplicate_line": 1, "duplicate_line_up": 1, "unindent": 1,
 }
 # What "type" draws: letters, a blank and a dash (the wrap points), braces
 # and a hash (auto-indent's quirks), a multibyte letter.

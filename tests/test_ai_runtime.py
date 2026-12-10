@@ -931,6 +931,17 @@ ESC = "\033"
 DOWN = "\033[B"
 
 
+def drain_past_models_delay(s, started):
+    """Read the editor until one second after the stand-in's listing delay
+    that began at @started (a time.time() value) has run out.
+
+    The delay is wall-clock time, so the row waits on that clock through the
+    owner's wait_until; its own bound is given unscaled, as every wait is."""
+    assert wait_until(s, lambda: time.time() - started >= MODELS_DELAY_S + 1.0,
+                      tmo=MODELS_BASE_S + 4,
+                      what="the model listing's delay to run out")
+
+
 class SlowModelsServer:
     """Ollama or OpenAI-compatible on 127.0.0.1: the model listing answers
     after MODELS_DELAY_S with the given names; a chat request is recorded
@@ -1042,7 +1053,7 @@ def test_model_listing_before_a_task_takes_esc_and_sends_nothing(tmp_path, mode,
             t0 = time.time()
             os.write(s.master_fd, ESC.encode())
             esc_s = seconds_until_on_screen(s, "[AI] cancelled", MODELS_BASE_S + 3)
-            s._drain(max(0.0, MODELS_DELAY_S + 1.0 - (time.time() - t0)))
+            drain_past_models_delay(s, t0)
             after = screen(s)
     finally:
         srv.stop()

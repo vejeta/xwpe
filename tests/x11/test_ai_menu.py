@@ -8,18 +8,9 @@ the "AI agent task" popup with its three buttons, and Esc restores the screen.
 The buttons are found by their colour: one pixel row holds exactly three runs
 of the button colour.  Self-skips if the X11 harness or --enable-ai is missing.
 """
-import subprocess
 import pytest
-from conftest import changed_pixels, XWPE_BIN
-
-
-def _has_ai():
-    try:
-        out = subprocess.run(["strings", XWPE_BIN],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"Alt-G AI" in out
-    except Exception:
-        return False
+from build_config import requires_gui
+from conftest import changed_pixels
 
 
 AI_ENV = {
@@ -55,7 +46,7 @@ def _button_runs_per_row(img):
 
 
 # @scenario SC-ai-menu-55
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
 def test_alt_g_dropdown_and_prompt_popup_paint_under_x11(xwpe):
     before = xwpe.screenshot()

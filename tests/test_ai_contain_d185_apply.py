@@ -19,6 +19,7 @@ import pytest
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_until
 from test_ai_changeset import _ai_build, _trace_text, ORIG
+from git_questions import unanswered
 from test_ai_contain_git_escapes import _git, _host, _repo
 from test_ai_contain_round11 import QUESTION, KEY_APPLY, KEY_WITHOUT
 from test_ai_contain_round13 import _hooks, _head
@@ -35,7 +36,7 @@ BOX_OPENED = "box review-hook-apply open"
 BOX_SETTLED = "box review-hook-apply settled"       # the hooks' question is drawn and has dropped what was typed before it
 FAILS_AT_INDEX = {"XWPE_TEST_COMMIT_FAIL": "info"}      # the commit line fails after the files were applied, leaving the index alone
 HOLD = "XWPE_TEST_APPLY_HOLD"
-GIT_FAILS = {"XWPE_TEST_APPLY_GIT_FAILS": "1"}
+GIT_FAILS = unanswered("ref")      # the replay's question about the ref the commit moves gets no answer
 PLANTED = "PLANTED\n"
 APPLY_HOLD_FIRST = "apply hold 1"
 APPLY_HOLD_PUBLISHED = "apply hold published"

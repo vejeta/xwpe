@@ -1,0 +1,14 @@
+program Demo;
+type
+  TObj = class
+    procedure Hello;
+  end;
+procedure TObj.Hello;
+begin
+end;
+function Twice(n: integer): integer;
+begin
+  Twice := n * 2;
+end;
+begin
+end.

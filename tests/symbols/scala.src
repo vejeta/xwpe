@@ -1,0 +1,8 @@
+package demo
+object Main {
+  def main(args: Array[String]): Unit = { println("x") }
+  def add(a: Int, b: Int): Int = a + b
+  class Inner
+}
+trait T { def m: Int }
+case class P(x: Int)
