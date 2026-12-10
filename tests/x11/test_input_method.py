@@ -27,6 +27,7 @@ assert there; the gap is a recorded finding, not a row).
 import pytest
 
 from test_box_layout import _door
+from test_question_typeahead import ABOUT_ENV, BoxHeld
 
 TRACED = {"XWPE_TEST_UI_TRACE": True}
 NO_INPUT_METHOD = {"XWPE_TEST_UI_TRACE": True,
@@ -36,6 +37,7 @@ ACCENTED = "é"
 OPENED = "xim open im=1 ic=1"
 FOCUS_BY_KEY = "xim focus by key"
 FOCUS_IN = "xim focus in"
+HARMLESS_CHORD = "ctrl+s"
 SMALL_W, SMALL_H = 640, 480
 OFF_WINDOW = (SMALL_W + 200, SMALL_H + 150)
 
@@ -115,3 +117,48 @@ def test_the_first_dead_key_of_a_session_keeps_its_accent(xwpe):
         % _trace(xwpe)[-300:]
     assert ACCENTED + "int main" in text, \
         "the first dead key lost its accent: %r" % text[:30]
+
+
+def _saved_with_a_plain_e(xwpe):
+    """Type e, save, and return the text: it must start with the plain
+    letter, not an accented one."""
+    xwpe.key("e")
+    xwpe.save()
+    return xwpe.saved_text()
+
+
+# @scenario SC-input-method-05
+@pytest.mark.parametrize("xwpe", [TRACED, NO_INPUT_METHOD], indirect=True,
+                         ids=["input-method", "editors-table"])
+def test_a_chord_after_a_dead_key_leaves_no_accent_for_the_next_letter(xwpe):
+    """L-I8: a dead acute, then a chord that changes nothing on screen
+    (Ctrl-S saves), then e: the letter is typed plain.  A guard row: the
+    modifier press of the chord already ends a half typed accent, in the
+    input method (first id) and in the editor's table (second id), so the
+    row is green with or without the chord's own reset; that call is covered
+    by the C unit of the reset itself."""
+    xwpe.key(DEAD_KEY)
+    xwpe.key(HARMLESS_CHORD)
+    text = _saved_with_a_plain_e(xwpe)
+    assert "eint main" in text and ACCENTED not in text, \
+        "a chord left an accent waiting: %r" % text[:30]
+
+
+# @scenario SC-input-method-06
+@pytest.mark.parametrize("xwpe", [ABOUT_ENV, dict(ABOUT_ENV, XMODIFIERS="@im=none")],
+                         indirect=True, ids=["input-method", "editors-table"])
+def test_a_dead_key_dropped_with_the_type_ahead_leaves_no_accent(xwpe):
+    """L-I9: a dead acute typed before the About box is read is dropped with
+    the type-ahead; after the box is gone, e is typed plain.  With an input
+    method the dropped key would otherwise swallow the key that dismisses the
+    box; with none, it would wait in the editor's own table."""
+    h = BoxHeld(xwpe)
+    xwpe.esc_menu("#", "a", delay=0.2)
+    h.wait_hold("the About box")
+    xwpe.key(DEAD_KEY)
+    h.release()
+    h.dropped("the About box")
+    xwpe.key("q")
+    text = _saved_with_a_plain_e(xwpe)
+    assert "eint main" in text and ACCENTED not in text, \
+        "the dropped dead key was glued onto the next letter: %r" % text[:30]

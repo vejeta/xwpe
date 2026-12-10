@@ -26,7 +26,8 @@
  *                or close; a lookup then gives no text and no key symbol
  *   close        the context is destroyed before the method, once
  *   reset        the pending dead key and the half composition are dropped;
- *                with no context only the pending dead key
+ *                with no context only the pending dead key; a reset with
+ *                nothing half typed frees nothing, and may repeat
  *   pending      the dead key is remembered, read and dropped
  */
 #include <stdio.h>
@@ -71,6 +72,7 @@ static int filter_keeps_key;           /* XFilterEvent says True */
 static Status lookup_status;           /* what XmbLookupString reports */
 static int lookup_count;               /* its byte count */
 static KeySym lookup_keysym;           /* its key symbol */
+static int reset_gives_nothing;        /* XmbResetIC has no half composition */
 static int plain_count;                /* what XLookupString gives */
 static KeySym plain_keysym;
 
@@ -177,7 +179,7 @@ char *XmbResetIC(XIC ic)
 {
 	(void)ic;
 	rec('R');
-	return (char *)"half";
+	return reset_gives_nothing ? NULL : (char *)"half";
 }
 
 int XFree(void *data)
@@ -202,6 +204,7 @@ static void begin(void)
 	refuse_empty_modifiers = 0;
 	no_method = 0;
 	filter_keeps_key = 0;
+	reset_gives_nothing = 0;
 	lookup_status = XLookupBoth;
 	lookup_count = 2;
 	lookup_keysym = 0xe9;
@@ -356,6 +359,15 @@ static void case_reset(void)
 	chk_str("reset, no context: no call", xlog, "");
 	chk("reset, no context: the pending dead key",
 	    (long)e_x_im_compose_pending(), 0);
+
+	begin();
+	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
+	log_clear();
+	reset_gives_nothing = 1;
+	e_x_im_reset();
+	chk_str("reset, nothing half typed: nothing freed", xlog, "R");
+	e_x_im_reset();
+	chk_str("reset twice: asked each time, harmless", xlog, "RR");
 }
 
 static void case_pending(void)

@@ -1840,11 +1840,12 @@ static int e_x_key_press_code(XKeyEvent *ev)
     keysym, Alt+B the integral glyph): the chord key owner turns the
     physical key's Latin letter and the modifiers into the code.  Eat any
     compose state the chord would otherwise leave armed, so the next plain
-    letter is not turned into an accented character. */
+    letter is not turned into an accented character.  The input method's own
+    half composition goes too. */
  c = e_x_chord_code(ev, key_b);
  if (c != 0)
  {
-  e_x_im_compose_drop();
+  e_x_im_reset();
   return(c);
  }
  if (charcount == 0 && keysym >= XK_dead_grave && keysym <= XK_dead_horn)
@@ -1976,6 +1977,9 @@ static int e_x_type_ahead_drop(int *pasted)
                         &report))
   dropped += e_x_press_counts(&report);
  e_x_pending_utf8_len = e_x_pending_utf8_pos = 0;
+ /* A dead key among the dropped presses must not wait for the user's next
+    letter, in the editor's table or in the input method. */
+ e_x_im_reset();
  return dropped;
 }
 
