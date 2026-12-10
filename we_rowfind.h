@@ -107,6 +107,26 @@ typedef struct {
 #define WPE_ROWFIND_BACKREF_SAFE 0
 #endif
 
+/* Whether this system's engine understands the class escapes \w \W \s \S
+   (WPE_ROWFIND_CLASS_ESCAPES_OK) and the word-boundary escapes \b \B
+   (WPE_ROWFIND_BOUND_ESCAPES_OK), as configure measured.  FreeBSD's refuses
+   all of them and OpenBSD's takes each for its letter.  Where the classes are
+   missing the owner says them as POSIX brackets (wpe_rowfind_ere_expand_classes);
+   where \b \B are missing Find refuses the text with a sentence.
+   WPE_ROWFIND_NO_CLASS_ESCAPES and WPE_ROWFIND_NO_BOUND_ESCAPES force the
+   missing case, so a test can build it on a system that has the escapes.  The
+   owner and its test read these two decisions and never the WPE_HAS_ names. */
+#if WPE_HAS_REGEX_CLASS_ESCAPES && !defined(WPE_ROWFIND_NO_CLASS_ESCAPES)
+#define WPE_ROWFIND_CLASS_ESCAPES_OK 1
+#else
+#define WPE_ROWFIND_CLASS_ESCAPES_OK 0
+#endif
+#if WPE_HAS_REGEX_BOUND_ESCAPES && !defined(WPE_ROWFIND_NO_BOUND_ESCAPES)
+#define WPE_ROWFIND_BOUND_ESCAPES_OK 1
+#else
+#define WPE_ROWFIND_BOUND_ESCAPES_OK 0
+#endif
+
 /* The engine never sees a byte that is not UTF-8.  A glyph the editor shows
    as no character (a stray byte, a bad-scalar sequence: we_utf8.h,
    e_utf8_glyph_at) is handed to the engine as a code point of its own in the
@@ -125,6 +145,8 @@ typedef struct {
 #define WPE_ROWFIND_REFUSES_GROUP  1   /* an escape beside an alternation */
 #define WPE_ROWFIND_REFUSES_ESCAPE 2   /* any word-boundary escape */
 #define WPE_ROWFIND_REFUSES_BACKREF 3  /* \1 to \9 where the engine does not do them */
+#define WPE_ROWFIND_REFUSES_NOBOUND 4  /* \b or \B where the engine has neither and no word edge is safe */
+#define WPE_ROWFIND_REFUSES_NOEDGE  5  /* \b or \B where the word edges cannot say this text */
 
 /* The option bits of FIND.sw that decide how a search is compiled. */
 #define FIND_CASE_SENSITIVE 128
@@ -175,6 +197,16 @@ int wpe_rowfind_refuses_backref_when(const char *text, unsigned sw, int backref_
 /* The basic expression that means what an extended one does, for the engines
    that do back-references only in a basic one.  0 done; the refused code when
    a basic expression cannot say it; -1 when @out is too small. */
+int wpe_rowfind_refuses_nobound_when(const char *text, unsigned sw, int bound_ok, int edges_ok);
+
+/* The extended expression with \b and \B said as the word edges \< and \>,
+   where that means exactly the same.  0 done, WPE_ROWFIND_ERE_TO_BRE_REFUSED
+   when no word edge says it, -1 when @out is too small. */
+int wpe_rowfind_ere_b_to_edges(const char *ere, char *out, size_t cap);
+
+/* The extended expression with \w \W \s \S said as POSIX brackets, for the
+   engines that lack those escapes.  0 done, -1 when @out is too small. */
+int wpe_rowfind_ere_expand_classes(const char *ere, char *out, size_t cap);
 #define WPE_ROWFIND_ERE_TO_BRE_REFUSED 1
 int wpe_rowfind_ere_to_bre(const char *ere, char *out, size_t cap);
 void wpe_rowfind_release(void);

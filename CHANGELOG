@@ -1350,6 +1350,14 @@ Changes
   On those systems a back-reference beside `|` is refused with a sentence
   instead of a silent "not found".
 
+* A Find with \w, \W, \s or \S now works on FreeBSD and OpenBSD: FreeBSD
+  said "bad expression" and OpenBSD looked for the letter itself.  Those
+  systems' regex has no \b or \B.  On OpenBSD, Find says \b as the word edge
+  \< or \> when a word character must be next to it (`\bfoo\b`, `\b\w+\b`),
+  so those searches work; a \b without one (`\b(`), and any \B, is refused
+  with a sentence.  FreeBSD's word edges are unreliable, so there every \b and
+  \B is refused with a sentence instead of finding nothing.
+
 * The command palette lists the symbols of the file in front.  Ctrl-P and "@"
   show its functions, classes, structs, macros and other definitions in file
   order, each with its kind and line on the right; letters after the "@"

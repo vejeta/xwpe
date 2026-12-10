@@ -129,7 +129,8 @@
    the context path has rows to run: the engine understands the escapes
    (WPE_HAS_REGEX_GNU_ESCAPES, the spelling the rows use) and the owner does
    not refuse them (WPE_ROWFIND_BOUNDARY_SAFE). */
-#define ESCAPE_REACHES_ENGINE (WPE_HAS_REGEX_GNU_ESCAPES && WPE_ROWFIND_BOUNDARY_SAFE)
+#define ESCAPE_REACHES_ENGINE (WPE_HAS_REGEX_GNU_ESCAPES && WPE_ROWFIND_BOUNDARY_SAFE && \
+                               WPE_ROWFIND_BOUND_ESCAPES_OK)
 
 #define SW_CASE   128
 #define SW_WORD    64
@@ -782,23 +783,44 @@ static int run(const char *text, unsigned sw, const char *row, unsigned kind,
    one (user-visible, so the rows pin the words). */
 #define TEST_BACKREF_SENTENCE "\\1 to \\9 beside | not supported by this system's regex: refused"
 
-/** expect_backref_refused - A text with a back-reference, on a system whose
- * engine does none: Find says so and finds nothing, never a silent "not
- * found". Counts as one check.  The decision is the owner's own predicate. */
-static void expect_backref_refused(const char *name, const char *text, unsigned sw,
-                                   const char *row, int len, int rc)
+#define TEST_NOBOUND_SENTENCE "\\b and \\B are not supported by this system's regex: refused"
+#define TEST_NOEDGE_SENTENCE "\\b needs a word character next to it, \\B is not supported: refused"
+
+/** nobound_words - The sentence for a \b \B refusal code of the owner, NULL for any other code. */
+static const char *nobound_words(int code)
+{
+ if (code == WPE_ROWFIND_REFUSES_NOBOUND)
+  return(TEST_NOBOUND_SENTENCE);
+ if (code == WPE_ROWFIND_REFUSES_NOEDGE)
+  return(TEST_NOEDGE_SENTENCE);
+ return(NULL);
+}
+
+/** expect_sentence_refused - A text the engine cannot take and a basic
+ * expression cannot say: Find says @sentence and finds nothing, never a
+ * silent "not found". Counts as one check. */
+static void expect_sentence_refused(const char *name, const char *text, const char *row, int len,
+                                    int rc, const char *sentence)
 {
  const char *err = wpe_rowfind_error();
  char msg[400];
 
  checks++;
- if (rc != -1 || err == NULL || strcmp(err, TEST_BACKREF_SENTENCE) != 0)
+ if (rc != -1 || err == NULL || strcmp(err, sentence) != 0)
  {
   snprintf(msg, sizeof msg, "%s: Find \"%s\" on %d bytes starting \"%.8s\": rc %d, error \"%s\"; "
-           "the engine does no back-reference, so Find must refuse the text and say so",
-           name, text, len, row, rc, err != NULL ? err : "(none)");
+           "Find must refuse the text and say \"%s\"",
+           name, text, len, row, rc, err != NULL ? err : "(none)", sentence);
   fail(msg);
  }
+}
+
+/** expect_backref_refused - A back-reference text refused here: its sentence. */
+static void expect_backref_refused(const char *name, const char *text, unsigned sw,
+                                   const char *row, int len, int rc)
+{
+ (void)sw;
+ expect_sentence_refused(name, text, row, len, rc, TEST_BACKREF_SENTENCE);
 }
 
 /** expect_bytes - One named row over the @len bytes of @row; the same checks as expect.
@@ -810,9 +832,16 @@ static void expect_bytes(const char *name, const char *text, unsigned sw, const 
  int so = -7, eo = -7, rc = run_bytes(text, sw, row, len, kind, from, to, how, &so, &eo);
  char msg[400];
 
- if (wpe_rowfind_refuses(text, sw) == WPE_ROWFIND_REFUSES_BACKREF)
+ int refusal = wpe_rowfind_refuses(text, sw);
+
+ if (refusal == WPE_ROWFIND_REFUSES_BACKREF)
  {
   expect_backref_refused(name, text, sw, row, len, rc);
+  return;
+ }
+ if (nobound_words(refusal) != NULL)
+ {
+  expect_sentence_refused(name, text, row, len, rc, nobound_words(refusal));
   return;
  }
  checks++;
@@ -1438,6 +1467,169 @@ static void bre_translator_rows(void)
  bre_refused_row("buffer too small", "(a)\\1", 5, -1);
 }
 
+/** class_row - One row of the class translator: @ere says as @want. */
+static void class_row(const char *name, const char *ere, const char *want)
+{
+ char out[300];
+ int rc = wpe_rowfind_ere_expand_classes(ere, out, sizeof out);
+ char msg[500];
+
+ checks++;
+ if (rc != 0 || strcmp(out, want) != 0)
+ {
+  snprintf(msg, sizeof msg, "class escapes %s: \"%s\": rc %d, got \"%s\", want \"%s\"", name, ere, rc,
+           rc == 0 ? out : "(none)", want);
+  fail(msg);
+ }
+}
+
+/** nobound_row - One row of the \b \B refusal predicate, whatever this system's engine. */
+static void nobound_row(const char *name, const char *text, unsigned sw, int bound_ok, int edges_ok,
+                        int want)
+{
+ int got = wpe_rowfind_refuses_nobound_when(text, sw, bound_ok, edges_ok);
+ char msg[300];
+
+ checks++;
+ if (got != want)
+ {
+  snprintf(msg, sizeof msg, "b B refusal %s: \"%s\" sw %u (bound_ok %d): got %d, want %d", name,
+           text, sw, bound_ok, got, want);
+  fail(msg);
+ }
+}
+
+/** class_escape_rows - \w \W \s \S said as POSIX brackets, and \b \B refused
+ * where the engine has neither, run directly on every system. */
+static void class_escape_rows(void)
+{
+ const int NB = WPE_ROWFIND_REFUSES_NOBOUND;
+ char tiny[4];
+
+ class_row("w", "\\w+x", "[[:alnum:]_]+x");
+ class_row("W", "\\Wx", "[^[:alnum:]_]x");
+ class_row("s", "a\\s*b", "a[[:space:]]*b");
+ class_row("S", "\\S\\S", "[^[:space:]][^[:space:]]");
+ class_row("all four with a group", "(\\w\\W\\s\\S)\\1", "([[:alnum:]_][^[:alnum:]_][[:space:]][^[:space:]])\\1");
+ class_row("bracket untouched", "[\\w]+", "[\\w]+");
+ class_row("escaped backslash then w", "a\\\\w", "a\\\\w");
+ class_row("other escapes stay", "\\bx\\<y\\>\\.\\1", "\\bx\\<y\\>\\.\\1");
+ class_row("nothing to say", "abc", "abc");
+ checks++;
+ if (wpe_rowfind_ere_expand_classes("\\W\\W", tiny, sizeof tiny) != -1)
+  fail("class escapes: a buffer that is too small was not reported");
+ const int NE = WPE_ROWFIND_REFUSES_NOEDGE;
+
+ nobound_row("b, no word edge", "\\bx", SW_REGEX, 0, 0, NB);
+ nobound_row("B in a group, no word edge", "(a\\Bb)", SW_REGEX | SW_CASE, 0, 0, NB);
+ nobound_row("b before a word character", "\\bx", SW_REGEX, 0, 1, 0);
+ nobound_row("b after a word character", "x\\b", SW_REGEX, 0, 1, 0);
+ nobound_row("b at a group edge", "\\b(x)", SW_REGEX, 0, 1, NE);
+ nobound_row("b between non-word pieces", " \\b ", SW_REGEX, 0, 1, NE);
+ nobound_row("B between two letters", "a\\Bb", SW_REGEX, 0, 1, 0);
+ nobound_row("B at a word edge", "\\Bx", SW_REGEX, 0, 1, NE);
+ nobound_row("engine has them", "\\b(", SW_REGEX, 1, 0, 0);
+ nobound_row("plain text is escaped", "\\b(", 0, 0, 0, 0);
+ nobound_row("word edges are not b", "\\<x\\>", SW_REGEX, 0, 0, 0);
+ nobound_row("b in a bracket", "[\\b]", SW_REGEX, 0, 0, 0);
+ nobound_row("escaped backslash then b", "a\\\\b", SW_REGEX, 0, 0, 0);
+}
+
+/** edges_row - One row of the \b to word edge translator: @ere says as @want. */
+static void edges_row(const char *name, const char *ere, const char *want)
+{
+ char out[200];
+ int rc = wpe_rowfind_ere_b_to_edges(ere, out, sizeof out);
+ char msg[400];
+
+ checks++;
+ if (rc != 0 || strcmp(out, want) != 0)
+ {
+  snprintf(msg, sizeof msg, "b to edges %s: \"%s\": rc %d, got \"%s\", want \"%s\"", name, ere, rc,
+           rc == 0 ? out : "(none)", want);
+  fail(msg);
+ }
+}
+
+/** edges_refused_row - One text the \b translator must refuse. */
+static void edges_refused_row(const char *name, const char *ere)
+{
+ char out[200];
+ int rc = wpe_rowfind_ere_b_to_edges(ere, out, sizeof out);
+ char msg[300];
+
+ checks++;
+ if (rc != WPE_ROWFIND_ERE_TO_BRE_REFUSED)
+ {
+  snprintf(msg, sizeof msg, "b to edges %s: \"%s\": got %d, want a refusal", name, ere, rc);
+  fail(msg);
+ }
+}
+
+/** edges_translator_rows - \b said as \< or \> by the piece beside it, and
+ * what is refused, run directly on every system. */
+static void edges_translator_rows(void)
+{
+ edges_row("word on both edges", "\\bword\\b", "\\<word\\>");
+ edges_row("word run", "\\b\\w+\\b", "\\<\\w+\\>");
+ edges_row("at the end", "x\\b", "x\\>");
+ edges_row("at the start", "\\bx", "\\<x");
+ edges_row("digit and underscore", "\\b_9", "\\<_9");
+ edges_row("word bracket", "\\b[[:alnum:]_]+\\b", "\\<[[:alnum:]_]+\\>");
+ edges_row("letter range", "\\b[a-z]\\b", "\\<[a-z]\\>");
+ edges_row("folded letter", "\\b[aA][bB]\\b", "\\<[aA][bB]\\>");
+ edges_row("quantifier that needs one", "\\bx+\\b", "\\<x+\\>");
+ edges_row("after a group, before a letter", "(a)\\bx", "(a)\\<x");
+ edges_row("escaped dot then a letter", "\\.\\bx", "\\.\\<x");
+ edges_row("B between two letters is dropped", "a\\Bb", "ab");
+ edges_row("B between two spaces is dropped", " \\B ", "  ");
+ edges_row("no \\b at all", "(a)\\1", "(a)\\1");
+ edges_row("escaped backslash then b", "a\\\\b", "a\\\\b");
+ edges_refused_row("group edge", "\\b(");
+ edges_refused_row("dot", "\\b.");
+ edges_refused_row("two non-word pieces", " \\b ");
+ edges_refused_row("optional word piece", "\\bx*");
+ edges_refused_row("optional piece before", "x*\\b");
+ edges_refused_row("question piece", "\\bx?y");
+ edges_refused_row("interval before", "x{2}\\b");
+ edges_refused_row("a letter beyond ASCII", "\\b\xC3\xA9");
+ edges_refused_row("alternation", "a|\\b");
+ edges_refused_row("B at an edge", "\\Bx");
+ edges_refused_row("B between a letter and a space", "a\\B ");
+ edges_refused_row("back-reference beside", "(a)\\b\\1");
+ edges_refused_row("negated bracket that is no complement", "\\b[^a]");
+}
+
+/** class_system_rows - What Find does here with the class escapes: it finds
+ * the text on every system, as a POSIX bracket where the engine lacks them. */
+static void class_system_rows(void)
+{
+ expect("non-word then x", "\\Wx", SW_REGEX | SW_CASE, "ab x", KIND_BOTH, 0, -1, 0, 1, 2, 4);
+ expect("word run", "\\w+", SW_REGEX | SW_CASE, "  ab_9 ", KIND_BOTH, 0, -1, 0, 1, 2, 6);
+ expect("space then non-space", "\\s\\S", SW_REGEX | SW_CASE, "a  b", KIND_BOTH, 0, -1, 0, 1, 2, 4);
+ expect("no word character", "^\\W+$", SW_REGEX | SW_CASE, "a ", KIND_BOTH, 0, -1, 0, 0, 0, 0);
+ expect("doubled word", "(\\w+) \\1", SW_REGEX | SW_CASE, "say the the end", KIND_BOTH,
+        0, -1, 0, 1, 4, 11);
+ if (WPE_ROWFIND_BOUNDARY_SAFE || !WPE_ROWFIND_BOUND_ESCAPES_OK)
+ {
+  /* where the engine has no \b, the owner says it as a word edge when those
+     are safe, and refuses with a sentence when they are not */
+  expect("word boundary", "\\bx", SW_REGEX | SW_CASE, " x", KIND_BOTH, 0, -1, 0, 1, 1, 2);
+  expect("word on both edges", "\\bfoo\\b", SW_REGEX | SW_CASE, "a foo b", KIND_BOTH, 0, -1, 0, 1, 2, 5);
+  expect("word inside a word", "\\bfoo\\b", SW_REGEX | SW_CASE, "afoob", KIND_BOTH, 0, -1, 0, 0, 0, 0);
+  expect("word run on both edges", "\\b\\w+\\b", SW_REGEX | SW_CASE, "  ab9 ", KIND_BOTH, 0, -1, 0, 1, 2, 5);
+  expect("end of word", "x\\b", SW_REGEX | SW_CASE, "xa x b", KIND_BOTH, 0, -1, 0, 1, 3, 4);
+ }
+ else
+  skip_row("word boundary", "a word-boundary escape the engine is measured safe for");
+#if !WPE_ROWFIND_BOUND_ESCAPES_OK
+ /* stated here, not asked of the owner: the system with neither \b nor \B */
+ expect_sentence_refused("b at a group edge refused", "\\b(x)", " x", 2,
+                         run("\\b(x)", SW_REGEX | SW_CASE, " x", KIND_BOTH, 0, -1, 0, NULL, NULL),
+                         WPE_ROWFIND_BOUNDARY_SAFE ? TEST_NOEDGE_SENTENCE : TEST_NOBOUND_SENTENCE);
+#endif
+}
+
 /** backref_system_rows - What Find does here with a back-reference: it finds
  * the text on every system (an extended expression where the engine does
  * them, the basic one where it does not), and refuses what a basic
@@ -1452,11 +1644,6 @@ static void backref_system_rows(void)
         1, -1, 0, 1, 3, 6);
  expect("repeated group then \\1", "x(ab)+\\1", SW_REGEX | SW_CASE, "yxababab", KIND_BOTH,
         0, -1, 0, 1, 1, 8);
- if (WPE_HAS_REGEX_GNU_ESCAPES && WPE_ROWFIND_BOUNDARY_SAFE)
-  expect("doubled word", "(\\w+) \\1", SW_REGEX | SW_CASE, "say the the end", KIND_BOTH,
-         0, -1, 0, 1, 4, 11);
- else
-  skip_row("doubled word", "\\w in the C library's regex (WPE_HAS_REGEX_GNU_ESCAPES)");
  /* stated here, not asked of the owner: a bar beside a back-reference is
     refused wherever the engine does no back-reference in an extended
     expression */
@@ -1538,14 +1725,22 @@ static void nb_expect(unsigned sw)
  err = wpe_rowfind_error();
  checks++;
 #if WPE_ROWFIND_BOUNDARY_GROUP_SAFE
- if (rc != 0)
+ if (!WPE_ROWFIND_BOUND_ESCAPES_OK)
+ {
+  /* the engine has no \B at all: Find says so, whatever the bytes */
+  if (rc != -1 || err == NULL || strcmp(err, TEST_NOEDGE_SENTENCE) != 0)
+   fail("nb_row: the engine has no \\B, and Find did not refuse \\B(a|b)[ab] with its sentence");
+ }
+ else if (rc != 0)
   fail("nb_row: the engine is measured safe, and the row \\B(a|b)[ab] over the NetBSD bytes gave a hit");
 #else
  if (rc != -1)
   fail("nb_row: the owner did not refuse \\B(a|b)[ab]");
  else if (err == NULL)
   fail("nb_row: the refusal says nothing");
- else if (strcmp(err, WPE_ROWFIND_BOUNDARY_SAFE ? TEST_GROUP_SENTENCE : TEST_ESCAPE_SENTENCE) != 0)
+ else if (strcmp(err, !WPE_ROWFIND_BOUND_ESCAPES_OK ? nobound_words(wpe_rowfind_refuses_nobound_when(
+                        "\\B(a|b)[ab]", SW_REGEX, WPE_ROWFIND_BOUND_ESCAPES_OK, WPE_ROWFIND_BOUNDARY_SAFE)) :
+                 WPE_ROWFIND_BOUNDARY_SAFE ? TEST_GROUP_SENTENCE : TEST_ESCAPE_SENTENCE) != 0)
   fail("nb_row: the refusal's words are not the sentence Find shows");
 #endif
 }
@@ -1564,7 +1759,11 @@ static void expect_refused(const char *name, const char *text)
  int rc = run(text, SW_REGEX, "ab", KIND_BOTH, 0, -1, 0, NULL, NULL);
  char msg[300];
 
- if (WPE_ROWFIND_BOUNDARY_SAFE)
+ if (nobound_words(wpe_rowfind_refuses_nobound_when(text, SW_REGEX, WPE_ROWFIND_BOUND_ESCAPES_OK,
+                                                     WPE_ROWFIND_BOUNDARY_SAFE)) != NULL)
+  want = nobound_words(wpe_rowfind_refuses_nobound_when(text, SW_REGEX, WPE_ROWFIND_BOUND_ESCAPES_OK,
+                                                         WPE_ROWFIND_BOUNDARY_SAFE));
+ else if (WPE_ROWFIND_BOUNDARY_SAFE)
   want = TEST_GROUP_SENTENCE;
  else
   want = TEST_ESCAPE_SENTENCE;
@@ -1604,6 +1803,9 @@ static void boundary_rows(void)
  refusal_predicate_rows();
  backref_predicate_rows();
  bre_translator_rows();
+ class_escape_rows();
+ edges_translator_rows();
+ class_system_rows();
  backref_system_rows();
 #if WPE_ROWFIND_BOUNDARY_GROUP_SAFE
  safe_boundary_rows();
@@ -2812,7 +3014,8 @@ static void cf_pattern_rows(void)
  {
   const char *got;
 
-  if (rows[k].text[0] == '\\' && rows[k].text[1] == 'b' && !(WPE_ROWFIND_BOUNDARY_SAFE))
+  if (rows[k].text[0] == '\\' && rows[k].text[1] == 'b' &&
+      !(WPE_ROWFIND_BOUNDARY_SAFE && WPE_ROWFIND_BOUND_ESCAPES_OK))
    continue;
   got = wpe_rowfind_engine_pattern(fd_for(rows[k].text, rows[k].sw));
   checks++;
