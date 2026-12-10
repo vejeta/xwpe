@@ -9,10 +9,10 @@ the desk out again and the box with it.  These rows drive the real editor
 (XWPE_UI_TRACE).
 """
 import re
-import time
 
 import pytest
 
+import gui_owner
 import test_screen_owner as owner
 from wpe_driver import (WpeSession, ALT, WAIT_SCALE, assistant_build,
                         wait_until)
@@ -327,13 +327,18 @@ def test_a_reply_that_arrives_between_two_keys_of_a_dialog_is_not_drawn_on_it(tm
         w.menu(ALT.SEARCH, "f", delay=0.6)
         assert _wait_for(w, lambda: "Find" in _screen(w), WORKING_S), \
             "Search > Find should open its dialog:\n%s" % _screen(w)
-        deadline = time.time() + REVIEW_S * WAIT_SCALE
-        typed = 0
-        while time.time() < deadline and typed < len(TYPED):
-            w.key(TYPED[typed], delay=KEY_GAP_S)
-            typed += 1
+        typed = []
+
+        def type_the_next_key_under_the_dialog():
+            w.key(TYPED[len(typed)], delay=KEY_GAP_S)
+            typed.append(TYPED[len(typed)])
             assert REVIEW_BOX not in _screen(w), \
                 "the review box opened over the dialog:\n%s" % _screen(w)
+            return len(typed) == len(TYPED)
+        assert wait_until(w, type_the_next_key_under_the_dialog, REVIEW_S,
+                          what="every key typed under the dialog",
+                          turn_s=gui_owner.DEFAULT_POLL_S), \
+            "the keys were not all typed within the wait: %r" % "".join(typed)
         assert _wait_for(w, lambda: REPLY_HELD
                          in _read(str(tmp_path / AI_TRACE)), REVIEW_S), \
             "the reply should land while the dialog is up:\n%s" \

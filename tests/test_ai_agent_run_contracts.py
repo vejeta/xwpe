@@ -19,7 +19,7 @@ import time
 import pytest
 import gui_owner
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
-                        contain_word, without_own_paths, wait_screen)
+                        contain_word, without_own_paths, wait_screen, watch_for)
 
 SEED = "int main(void){return 0;}\n"
 ESC = "\033"
@@ -228,12 +228,11 @@ def test_spinner_glyph_and_seconds_advance(tmp_path):
     samples = []
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         _start_agent(s, "wait", delay=0.3)
-        end = time.time() + 4.0 * WAIT_SCALE
-        while time.time() < end:
-            s._drain(0.3)
+        def sample_the_working_line():
             line = next((r for r in s.display(drain=0) if "[agent] working" in r), None)
             if line:
                 samples.append(line.strip())
+        watch_for(s, 4.0, sample_the_working_line, turn_s=0.3)
         s._drain(1.5)
     uniq = sorted(set(samples))
     assert samples, "no working line was ever on screen"

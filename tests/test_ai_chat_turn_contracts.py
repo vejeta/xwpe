@@ -24,7 +24,7 @@ import time
 import pytest
 import gui_owner
 from wpe_driver import (WpeSession, ALT, WPE_BIN, contain_word, wait_screen,
-                        wait_trace)
+                        wait_trace, watch_for)
 from test_ai_agent_gaps import _fault_server, _seed_openai_xwperc, _openai_env
 
 SEED = "int main(void){return 0;}\n"
@@ -161,12 +161,11 @@ def test_waiting_line_spins_and_counts_seconds(tmp_path):
     with WpeSession(str(tmp_path), SEED, env_extra=env) as s:
         s.key(ALT.AI); s.key("a", delay=0.6)
         _ask(s, "wait", delay=0.3)
-        end = time.time() + 4.0 * WAIT_SCALE
-        while time.time() < end:
-            s._drain(0.3)
+        def sample_the_waiting_line():
             line = next((r for r in s.display(drain=0) if GATHERING in r), None)
             if line:
                 samples.append(line.strip())
+        watch_for(s, 4.0, sample_the_waiting_line, turn_s=0.3)
         s._drain(1.5)
     uniq = sorted(set(samples))
     assert samples, "no waiting line was ever on screen"

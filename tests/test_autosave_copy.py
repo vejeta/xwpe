@@ -14,18 +14,18 @@ Run: tests/.venv/bin/python -m pytest -v tests/test_autosave_copy.py
 import os
 import signal
 import stat
-import time
 
 import pytest
 
 pytest.importorskip("pyte")
 
-from wpe_driver import WpeSession, WAIT_SCALE, wait_until  # noqa: E402
+from wpe_driver import WpeSession, wait_until  # noqa: E402
 
 CTRL_W = "\x17"                    # Close the active window
 EXIT_DEADLINE_S = 10               # the editor is gone this long after the signal
 EXIT_TURN_S = 0.1                  # how often the end of the editor is looked for
-AUTOSAVE_WAIT_S = 6 * WAIT_SCALE   # the longest an autosave is waited for
+AUTOSAVE_WAIT_S_BASE = 6           # the longest an autosave is waited for on an idle machine
+AUTOSAVE_TURN_S = 0.3              # how often the autosave is looked for
 WIDE = 150                        # wide enough for the whole status sentence
 PROGRAM = "#!/bin/sh\necho program\n"
 OLD_TEXT = "an old copy\n"
@@ -53,16 +53,14 @@ def _program(tmp_path):
     return prog
 
 
-def _type_until_autosave(w, done=None):
+def _type_until_autosave(w, done):
     """Type until the autosave has run: @done(w) says it has (a loaded host
-    can be slow), else a fixed wait."""
+    can be slow).  The row fails, naming the wait, when it never does."""
     for ch in "123":
         w.key(ch, delay=0.2)
-    deadline = time.time() + AUTOSAVE_WAIT_S
-    while True:
-        w._drain(0.3)
-        if time.time() >= deadline or (done is not None and done(w)):
-            return
+    assert wait_until(w, lambda: done(w), AUTOSAVE_WAIT_S_BASE,
+                      what="the autosave to run", turn_s=AUTOSAVE_TURN_S), \
+        "the autosave did not run within %d s" % AUTOSAVE_WAIT_S_BASE
 
 
 def _says(text):

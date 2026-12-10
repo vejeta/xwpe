@@ -47,7 +47,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 import gui_owner
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_rows, pane_logical_lines,
-                        wait_screen, wait_trace, wait_until)
+                        wait_screen, wait_trace, wait_until, watch_for)
 
 SEED = "int main(void){return 0;}\n"
 CTRL_W = "\x17"
@@ -435,13 +435,14 @@ def test_window_closed_during_run_repaints_at_once(tmp_path):
         _start_agent(s, "slow", delay=0.5)
         t0 = time.time()
         s.key(CTRL_W, delay=0.2)
-        while time.time() - t0 < TIMELINE_S:
-            s._drain(0.2)
+
+        def sample_the_screen():
             rows = s.display(drain=0)
             timeline.append((round(time.time() - t0, 1),
                              "t.c" in rows[1],
                              DROP_LINE in "\n".join(rows),
                              "agent target gone" in _trace(tmp_path)))
+        watch_for(s, TIMELINE_S, sample_the_screen, turn_s=0.2)
     gone_at = next((t for t, title, _, _ in timeline if not title), None)
     drop_at = next((t for t, _, dropped, _ in timeline if dropped), None)
     assert timeline[0][3], "the trace does not record the drop at Ctrl-W time"

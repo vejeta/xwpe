@@ -689,8 +689,8 @@ def stop_waits_behind_notice(session, notice, line, tmo=12):
     The editor is read for a few turns (a drain, not a sleep).  The notice
     must still be on the screen and no stop mark may be shown: a stop drawn
     over the notice, or one that closed it, fails here.  Enter then closes
-    the notice, and the mark must come on ``line``.  Returns the mark's line
-    (None if it never came) so the caller's message can name it."""
+    the notice, and the mark must come on ``line``, else the row fails here
+    with the screen.  Returns the mark's line."""
     assert wait_screen(session, notice, tmo), \
         "the notice %r should be up:\n%s" % (notice, "\n".join(session.display()))
     for _ in range(STOP_BEHIND_NOTICE_TURNS):
@@ -702,8 +702,10 @@ def stop_waits_behind_notice(session, notice, line, tmo=12):
         "the stop was drawn while the notice was up (mark on %s):\n%s" \
         % (session.mark_line(), shown)
     session.key("\r", delay=0.5)
-    wait_until(session, lambda: session.mark_line() == line, tmo,
-               what="the stop marked on line %d" % line)
+    assert wait_until(session, lambda: session.mark_line() == line, tmo,
+                      what="the stop marked on line %d" % line), \
+        "the stop never came on line %d once the notice closed (mark on %s):\n%s" \
+        % (line, session.mark_line(), "\n".join(session.display()))
     return session.mark_line()
 
 
