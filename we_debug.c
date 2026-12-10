@@ -388,7 +388,6 @@ static void e_d_gb_add_given_up(void);
 #define E_D_ACT_RUN     3   /* Ctrl-G R, Run or Continue */
 #define E_D_ACT_FINISH  4   /* Ctrl-G F, Finish function */
 #define E_D_ACT_GOTO    5   /* Ctrl-G U or F4, Go to cursor */
-#define E_D_ACT_TOGGLE  6   /* Ctrl-G B, Toggle breakpoint */
 static int  e_d_act_deferred(int kind, FENSTER *f, int line);
 /* Room for one status line and for one watch's print command. */
 #define E_D_WATCH_CMD_MAX E_D_REQ_CMD_MAX
@@ -1544,6 +1543,11 @@ static void e_d_dap_adapter_ended(e_dap_session *s, void *data);
 static void e_d_act_schedule(void);               /* the kept keys (below) */
 static int  e_d_ga_answering(void);               /* the engine answers */
 static void e_d_brk_owe_sync(void);               /* tell after the answer */
+static int  e_d_brk_pay_sync(void);               /* tell what is owed */
+static int  e_d_brk_route(ECNT *cn);              /* tell the debugger (below) */
+static int  e_d_brk_route_tells(void);            /* a change is told, not sent */
+static int  e_d_brk_route_holds(void);            /* the debugger cannot take it */
+static void e_d_brk_clear_user(ECNT *cn);         /* Remove all (below) */
 static int  e_d_dap_brk_sync_at_stop(ECNT *cn);   /* an adapter, at a stop */
 static int  e_d_gdb_run_to_line(FENSTER *f, int line);   /* gdb's (below) */
 static int  e_d_goto_cursor_line(FENSTER *f, int line);  /* Go to cursor's */
@@ -6856,19 +6860,24 @@ static void e_d_brk_margins_clear(ECNT *cn)
    e_window_screen(cn->f[i])->brp[0] = 0;
 }
 
+/**
+ * e_remove_breakpoints - Debug > Remove all breakpoints.
+ * @f: the window the key was pressed in.
+ *
+ * Every mark goes at the key, in whatever the debugger is doing: while the
+ * program runs or gdb answers the run goes on and stops on none of them, and
+ * the debugger hears of it as soon as it can take a command.  The only
+ * thing refused is the debugger's own start.  A run the editor began with
+ * its own stop at main still stops there once.
+ */
 int e_remove_breakpoints(FENSTER *f)
 {
  ECNT *cn = f->ed;
 
- if (e_d_start_refused(f) || e_d_refuse_while_running(f))
+ if (e_d_start_refused(f))
   return(0);
- if (e_d_swtch)
-  e_d_brk_disarm_all(cn);
- /* A list that had breakpoints is a change the open project has to keep. */
- if (e_d_nbrpts > 0)
-  e_d_breakpoints_changed(cn);
- e_d_brk_margins_clear(cn);
- e_d_brk_list_free();
+ e_d_brk_clear_user(cn);
+ e_d_brk_route(cn);
  e_rep_win_tree(cn);
  return(0);
 }
@@ -7004,32 +7013,27 @@ static int e_d_brk_list_add(const char *file, int line)
  * debugger.
  *
  * The next run then goes past that line with every debugger, and nothing is
- * waited for that was not asked.  While the program runs the removal is
- * kept and handed to the run controller, which tells the debugger as soon
- * as it can take it (e_d_run_breakpoints_changed).
+ * waited for that was not asked.  The mark goes at the key whatever the
+ * debugger is doing: while the program runs, or gdb answers, the removal is
+ * kept and told as soon as the debugger can take a command (e_d_brk_route).
  * Return: 0, or -1 when the debugger could not be told.
  */
 static int e_d_brk_toggle_off(FENSTER *f, int line)
 {
  int i = e_d_brk_index_of(f->datnam, line);
- int on_loop = e_d_ga_at_stop();
+ int tells = e_d_swtch && e_d_brk_route_tells();
  int id;
 
  if (i < 0)
   return(0);                   /* only the margin had it */
- if (e_d_swtch && (e_d_brk_must_wait() || on_loop))
+ if (tells)
   e_d_brk_gone_add(i);
  id = e_d_nrbrpts[i];
  e_d_brk_list_drop(i);
  if (!e_d_swtch)
   return(0);
- if (e_d_brk_must_wait())
- {
-  e_d_run_breakpoints_changed(f->ed);
-  return(0);
- }
- if (on_loop)
-  return(e_d_ga_brk_sync(f->ed));
+ if (tells)
+  return(e_d_brk_route(f->ed));
  return(e_d_brk_disarm(f->ed, f->datnam, line, id));
 }
 
@@ -7038,9 +7042,10 @@ static int e_d_brk_toggle_off(FENSTER *f, int line)
  * file: add it to the list and, while a session runs, to the debugger.
  *
  * The next run stops there with every debugger, the one already running
- * included.  While the program runs the entry is drawn hollow and handed to
- * the run controller, which tells the debugger as soon as it can take it
- * (e_d_run_breakpoints_changed); it turns solid on the debugger's word.
+ * included.  The mark is on the line at the key whatever the debugger is
+ * doing.  While the program runs, or gdb answers, the entry is drawn hollow
+ * and told as soon as the debugger can take a command (e_d_brk_route); it
+ * turns solid on the debugger's word.
  * Return: 0, or -1 when the debugger could not be told.
  */
 static int e_d_brk_toggle_on(FENSTER *f, int line)
@@ -7052,14 +7057,11 @@ static int e_d_brk_toggle_on(FENSTER *f, int line)
  }
  if (!e_d_swtch)
   return(0);
- if (e_d_brk_must_wait())
+ if (e_d_brk_route_tells())
  {
   e_d_brk_gone_revive(e_d_nbrpts - 1);
-  e_d_run_breakpoints_changed(f->ed);
-  return(0);
+  return(e_d_brk_route(f->ed));
  }
- if (e_d_ga_at_stop())
-  return(e_d_ga_brk_sync(f->ed));
  if (e_d_brk_arm(f->ed, e_d_nbrpts - 1) == -1)
   return(-1);
  e_d_brk_say_refusal(f, e_d_nbrpts - 1);
@@ -7236,32 +7238,63 @@ static int e_d_brk_lines_added(BUFFER *b, const char *file, const int *rows,
  * does then; while the debugger answers it is kept and told once the answer
  * is in, never refused and never lost; at a stop it is told at once.  With
  * no session there is nothing to tell: the next start sets the list.
+ * Return: 0, or -1 when the debugger, at a stop, could not be told.
  */
-static void e_d_brk_route(ECNT *cn)
+static int e_d_brk_route(ECNT *cn)
 {
  if (!e_d_swtch || !e_d_brk_changed_while_running())
-  return;
+  return(0);
  if (e_d_brk_must_wait())
  {
   e_d_run_breakpoints_changed(cn);
-  return;
+  return(0);
  }
  if (e_d_ga_answering() || e_d_lists_held())
  {
   e_d_brk_owe_sync();
-  return;
+  return(0);
  }
  if (e_d_ga_at_stop())
- {
-  e_d_ga_brk_sync(cn);
-  return;
- }
+  return(e_d_ga_brk_sync(cn));
  if (e_deb_type == DEB_DAP && e_d_dap_active() && !e_d_run_going())
  {
   e_d_dap_brk_sync_at_stop(cn);
-  return;
+  return(0);
  }
  e_d_brk_owe_sync();
+ return(0);
+}
+
+/**
+ * e_d_brk_route_tells - Is a breakpoint change told to the debugger through
+ * e_d_brk_route, because the debugger cannot take it from the key?
+ *
+ * True while the program runs, while the debugger answers (or the stop it
+ * answered waits to be drawn) and at a stop of the engine's debuggers.  A
+ * debugger the route cannot tell (the old line debuggers, an adapter at a
+ * stop) is sent the change directly, as before.  With this the toggle and
+ * Remove all change the list and the margin at the key in every state, and
+ * owe the debugger the rest.
+ * Return: 1 when the route tells it.
+ */
+static int e_d_brk_route_tells(void)
+{
+ return(e_d_brk_route_holds() || e_d_ga_at_stop());
+}
+
+/**
+ * e_d_brk_route_holds - Can the debugger not take a command now, so that a
+ * change to the breakpoints waits for it?
+ *
+ * True while the program runs, while the debugger answers and until the stop
+ * it answered is drawn.  Remove all keeps the removals of such a time as
+ * records, one per entry, for the route to tell; at a stop it sends the
+ * debugger one command for them all.
+ * Return: 1 when a change waits.
+ */
+static int e_d_brk_route_holds(void)
+{
+ return(e_d_brk_must_wait() || e_d_ga_answering() || e_d_lists_held());
 }
 
 /**
@@ -7283,8 +7316,7 @@ static void e_d_brk_clear_user(ECNT *cn)
  if (e_d_nbrpts > 0)
   e_d_breakpoints_changed(cn);
  e_d_brk_margins_clear(cn);
- if (e_d_swtch &&
-     (e_d_brk_must_wait() || e_d_ga_answering() || e_d_lists_held()))
+ if (e_d_swtch && e_d_brk_route_holds())
  {
   for (i = e_d_nbrpts - 1; i >= 0; i--)
   {
@@ -7394,9 +7426,7 @@ void wpe_buffer_lines_moved(BUFFER *b, int y, int n_del, int n_ins,
  * @f: the window; @s: its screen, whose margin marks the breakpoints.
  * Return: 1 when done, 0 when the line cannot be sent, -1 on failure.
  *
- * The one place a Toggle Breakpoint is carried out, for the key as typed and
- * for the key kept while gdb answered (it is then done on the row it was
- * typed on, wherever the cursor is by then).
+ * The one place a Toggle Breakpoint is carried out.
  */
 static int e_d_brk_flip_row(FENSTER *f, SCHIRM *s, int row)
 {
@@ -7428,24 +7458,15 @@ static int e_d_brk_flip_row(FENSTER *f, SCHIRM *s, int row)
 }
 
 /**
- * e_d_brk_typed_while_answering - Ctrl-G B was typed while gdb answers.
- * @f: the window it was typed in; @sw: 0 for the user's toggle.
- * Return: 1 when the key was kept to run once gdb is ready (or refused),
- * 0 when gdb is not answering.
+ * e_make_breakpoint - Debug > Toggle breakpoint.
+ * @f: the window the key was pressed in; @sw: 0 for the user's toggle.
  *
- * The toggle is kept with the line it was typed on, in order with the other
- * kept debugger keys, so a breakpoint set or taken off just as the program
- * stops is never lost.
+ * The mark changes on the cursor's line at the key, in every state after
+ * the debugger's start: while gdb answers or the program runs it is hollow
+ * until the debugger confirms it, and the debugger is told as soon as it
+ * can take a command.  A Run typed after the key stops on the new line.
+ * Return: 1 when done, 0 when nothing was done, -1 on failure.
  */
-static int e_d_brk_typed_while_answering(FENSTER *f, int sw)
-{
- ECNT *cn = f->ed;
-
- if (sw)
-  return(e_d_ga_refused(f));
- return(e_d_act_deferred(E_D_ACT_TOGGLE, f, e_window_text(cn->f[cn->mxedt])->b.y + 1));
-}
-
 int e_make_breakpoint(FENSTER *f, int sw)
 {
  ECNT *cn = f->ed;
@@ -7454,8 +7475,6 @@ int e_make_breakpoint(FENSTER *f, int sw)
  int done;
 
  if (e_d_start_refused(f))
-  return(0);
- if (!e_d_ga_sync_runs() && e_d_brk_typed_while_answering(f, sw))
   return(0);
  if (!sw)
  {
@@ -19095,9 +19114,10 @@ static void e_d_dap_clear_every_file(ECNT *cn)
  *
  * After Remove all breakpoints the next run goes to the end of the program
  * whichever debugger runs it.  The line debuggers are told at a stop on the
- * fd loop, in the way each takes it (e_d_ga_remove_all); Remove all is
- * refused while they run or answer.  A debug adapter is given an empty
- * list for each file.
+ * fd loop, in the way each takes it (e_d_ga_remove_all); while they run or
+ * answer the removals are kept for the route instead
+ * (e_d_brk_clear_user).  A debug adapter is given an empty list for each
+ * file.
  */
 static void e_d_brk_disarm_all(ECNT *cn)
 {
@@ -20634,7 +20654,9 @@ static void e_d_ga_begin(ECNT *cn)
  * e_d_ga_actions_drop - Forget the debugger keys kept while gdb answered.
  *
  * After a cancel or at the end of the session they have nothing left to
- * act on.
+ * act on.  A change to the breakpoints is no key: the list and the margin
+ * already hold it, so what gdb is owed of it stays owed (brk_owed) and is
+ * paid from the loop, whatever happened to the answer.
  */
 static void e_d_ga_actions_drop(void)
 {
@@ -20646,7 +20668,7 @@ static void e_d_ga_actions_drop(void)
  }
  /* A project's watches waiting for the answer are not dropped with the
     keys: the answer is over, so they are put in place from the loop. */
- if (e_d_watch_load_waits())
+ if (e_d_watch_load_waits() || e_d_ga.brk_owed)
   e_d_act_schedule();
 }
 
@@ -22049,25 +22071,35 @@ static void e_d_act_pop(E_D_ACT *a)
 }
 
 /**
- * e_d_act_deferred - Keep a step, a run, Finish, Go to cursor or Toggle
- * breakpoint typed while gdb answers at a stop, to run once it is done.
+ * e_d_act_deferred - Keep a step, a run, Finish or Go to cursor typed while
+ * gdb answers at a stop, to run once it is done.
  * @kind: E_D_ACT_*; @f: the window the key was pressed in; @line: Go to
- * cursor's or the toggled line.
+ * cursor's line.
  *
  * F8 F8 typed while the watches of a stop are read steps twice, in order,
- * as the user meant.  While gdb is told of a breakpoint change the program
- * runs for the user, and the key is refused as while it runs, never kept.
- * A ninth key, one typed while gdb still answers a command given up on, or
- * one typed while the debugger is left at a prompt nobody speaks (it would
- * never run), is refused with the line that says so.
+ * as the user meant.  The breakpoints the user changed meanwhile, or whose
+ * answer was given up with Esc, are told to the debugger first: a key that
+ * would run the program on never runs it on a list gdb has not heard, so
+ * the key waits for that sync as for any other answer.  While gdb is told
+ * of a breakpoint change the program runs for the user, and a key typed
+ * then is refused as while it runs, never kept.  A ninth key, one typed
+ * while gdb still answers a command given up on, or one typed while the
+ * debugger is left at a prompt nobody speaks (it would never run), is
+ * refused with the line that says so.
  * Return: 1 when the key was kept or refused here.
  */
 static int e_d_act_deferred(int kind, FENSTER *f, int line)
 {
+ int told = 0;
+
+ if (!e_d_ga_answering())
+  told = e_d_brk_pay_sync();
  if (!e_d_ga_answering())
   return(0);
- if (e_d_ga.chain == E_D_GA_SYNC || e_d_ga.rq.resync || e_d_ga.rq.stranded ||
-     e_d_ga.nact >= E_D_GA_ACT_MAX)
+ if (e_d_ga.nact >= E_D_GA_ACT_MAX)
+  return(e_d_ga_refused(f));
+ if (!told && (e_d_ga.chain == E_D_GA_SYNC || e_d_ga.rq.resync ||
+               e_d_ga.rq.stranded))
   return(e_d_ga_refused(f));
  e_d_act_push(kind, f, line);
  return(1);
@@ -22083,37 +22115,6 @@ static int e_d_act_goto(FENSTER *f, const E_D_ACT *a)
  snprintf(e_d_goto_target.dirct, sizeof e_d_goto_target.dirct, "%s",
           a->dirct);
  return(e_d_goto_run(f, E_D_GOTO_CURSOR, a->line));
-}
-
-/**
- * e_d_act_window_of - The open window of the file a kept key was typed in.
- * @a: the kept key.
- * Return: the window, or NULL when it was closed meanwhile.
- */
-static FENSTER *e_d_act_window_of(const E_D_ACT *a)
-{
- ECNT *cn = e_d_ga.cn ? e_d_ga.cn : WpeEditor;
- int i;
-
- for (i = cn->mxedt; i >= 0; i--)
-  if (cn->f[i] && e_window_is_file(cn->f[i], a->dirct, a->file))
-   return(cn->f[i]);
- return(NULL);
-}
-
-/**
- * e_d_act_toggle - Toggle breakpoint, kept while gdb answered, on the line
- * it was typed on.
- * @a: the kept key.
- */
-static void e_d_act_toggle(const E_D_ACT *a)
-{
- FENSTER *f = e_d_act_window_of(a);
-
- if (f == NULL)
-  return;
- if (e_d_brk_flip_row(f, e_window_screen(f), a->line - 1) > 0)
-  e_schirm(f, 1);
 }
 
 /**
@@ -22140,9 +22141,6 @@ static void e_d_act_run(const E_D_ACT *a)
    break;
   case E_D_ACT_GOTO:
    e_d_act_goto(f, a);
-   break;
-  case E_D_ACT_TOGGLE:
-   e_d_act_toggle(a);
    break;
  }
 }

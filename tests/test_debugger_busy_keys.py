@@ -23,6 +23,7 @@ import os
 import pytest
 
 import gui_owner
+import program_gate
 import test_debugger_integration as dbg
 from wpe_driver import WpeSession, ALT
 from build_config import default_binary
@@ -315,10 +316,9 @@ def test_e2_a_toggle_kept_while_lines_move_lands_on_the_moved_line(tmp_path):
 # @scenario SC-debug-49
 def test_e2_a_toggle_kept_and_dropped_by_esc_is_not_lost_in_silence(tmp_path):
     """Toggle off the stop's breakpoint while gdb answers, then Esc gives the
-    wait up: either the line's breakpoint is gone or the status row says the
-    toggle was not applied.  Today neither: the margin keeps the mark and the
-    next toggle on the line then takes it off, the inversion that keeping the
-    key was meant to end."""
+    wait up: the toggle is applied at the key, so the line's breakpoint is
+    gone from the margin whatever happens to the wait.  A key kept and then
+    dropped by Esc left the mark and inverted the next toggle on the line."""
     dbg._need("gcc", "gdb")
     w, marker = _session(tmp_path)
     with w:
@@ -328,20 +328,21 @@ def test_e2_a_toggle_kept_and_dropped_by_esc_is_not_lost_in_silence(tmp_path):
         _still_answering(w)
         w.key(ESC, delay=0.8)
         w._drain(dbg.GDB_SLOW_WHERE_S + 1)
-        applied = BREAK_LINE not in _margin(w)
-        assert applied or _says(w, NOT_APPLIED), \
+        assert BREAK_LINE not in _margin(w), \
             "the toggle was typed, gdb's wait was given up with Esc, the " \
             "margin still marks %s and the status row says %r:\n%s" \
             % (_margin(w), dbg._bottom_bar(w), dbg._screen(w))
 
 
-# RC5: Remove all while the program runs, with the editor's start entry
+# Remove all while the program runs, with the editor's start entry
+# The program is held in its constructor at the gate until the row opens it,
+# so it runs towards main for exactly as long as the row needs.
 START_PROG = (
     "#include <stdio.h>\n"
     "#include <unistd.h>\n"
     "__attribute__((constructor)) static void slow_start(void)\n"
     "{\n"
-    "  sleep(4);\n"
+    + program_gate.MARKER + "\n"
     "}\n"
     "int main(void)\n"
     "{\n"
@@ -359,14 +360,18 @@ def test_e2_remove_all_while_running_keeps_the_editors_start_stop(tmp_path):
     refused; the run still stops at main, and the Ctrl-G R after it runs the
     program to its end with no second stop there."""
     dbg._need("gcc", "gdb")
-    with WpeSession(str(tmp_path), START_PROG, filename="p.c", wait=1.5) as w:
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_with(START_PROG, gate.line("c", fixed_pass=1))
+    with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5) as w:
         w.key(CTRL_G, "r", delay=0.8)
         assert dbg._wait_for(w, lambda: "^Brk Pause" in dbg._bottom_bar(w),
                              dbg.STEP_TIMEOUT_S), dbg._screen(w)
+        assert gate.arrived(w, 1), dbg._screen(w)
         w.key(CTRL_G, "m", delay=0.5)
         assert dbg.RUNNING_REFUSAL not in dbg._screen(w), \
             "Remove all while the program runs is refused:\n%s" \
             % dbg._screen(w)
+        gate.open(1)
         assert dbg._wait_for(w, lambda: dbg._mark_line(w) == START_STOP_LINE,
                              dbg.START_TIMEOUT_S), \
             "the run should still stop at main (line %d), mark on %s:\n%s" \
@@ -378,13 +383,16 @@ def test_e2_remove_all_while_running_keeps_the_editors_start_stop(tmp_path):
             % (dbg._mark_line(w), dbg._screen(w))
 
 
-# RC7: the order of a toggle typed behind a waiting Step
+# A toggle typed behind a Step that waits for an earlier Step's stop.
+# slow() holds at the gate until the row opens it: the program runs for as
+# long as the row needs and no longer.
 SLOW_STEPS_PROG = (
+    "#include <stdio.h>\n"
     "#include <unistd.h>\n"
     "static long n;\n"
     "static void slow(void)\n"
     "{\n"
-    "  sleep(3);\n"
+    + program_gate.MARKER + "\n"
     "}\n"
     "int main(void)\n"
     "{\n"
@@ -396,8 +404,10 @@ SLOW_STEPS_PROG = (
     "  return 0;\n"
     "}\n"
 )
-SLOW_BREAK_LINE = 9
-SLOW_LAST_LINE = 13
+SLOW_BREAK_LINE = 10
+SLOW_LAST_LINE = 14
+# slow() first runs with n at 1: its gate pass is n + 1.
+SLOW_FIRST_PASS = 2
 
 
 def _stub_commands(tmp_path):
@@ -406,14 +416,28 @@ def _stub_commands(tmp_path):
             if row.startswith("CMD ")]
 
 
+def _toggle_commands(cmds, first_line):
+    """The places of the commands that set a breakpoint other than the one
+    the row set on @first_line before the run."""
+    return [i for i, c in enumerate(cmds)
+            if c.startswith("b ") and c != "b p.c:%d" % first_line]
+
+
 # @scenario SC-debug-49
-def test_e2_a_toggle_typed_behind_a_waiting_step_goes_after_it(tmp_path):
-    """Step, Step typed while gdb answers, the second waits for the first's
-    stop; a toggle typed meanwhile was typed after both and is told to gdb
-    after both.  The stub's log is the order gdb heard them in."""
+def test_e2_a_toggle_typed_behind_a_waiting_step_is_told_before_the_steps_not_yet_run(
+        tmp_path):
+    """Step, Step typed while gdb answers, the first kept Step runs the
+    program and the second waits for its stop; a toggle typed meanwhile
+    takes effect at the key: the mark is on its line at once and gdb hears
+    it before the Step that was kept behind it runs.  The stub's log is the
+    order gdb heard the commands in.  (Green on the tree before the change
+    too: a key typed while the program runs was never kept.  The row guards
+    that the toggle is not put behind the kept Steps.)"""
     dbg._need("gcc", "gdb")
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_with(SLOW_STEPS_PROG, gate.line("c"))
     env = dbg._gdb_stub_env("where", nth=2)
-    with WpeSession(str(tmp_path), SLOW_STEPS_PROG, filename="p.c", wait=1.5,
+    with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5,
                     env_extra=env) as w:
         dbg._go_to_line(w, SLOW_BREAK_LINE)
         w.key(CTRL_G, "b", delay=0.4)
@@ -424,23 +448,142 @@ def test_e2_a_toggle_typed_behind_a_waiting_step_goes_after_it(tmp_path):
         dbg._gdb_stub_holds(w, tmp_path, "where")      # the second stop's
         w.key(F8, delay=0.3)
         w.key(F8, delay=0.3)
-        dbg._go_to_line(w, SLOW_LAST_LINE)
         dbg._gdb_stub_release(tmp_path)
-        assert dbg._wait_for(w, lambda: "p.c:%d" % SLOW_LAST_LINE not in
-                             "\n".join(_stub_commands(tmp_path)) and
-                             _stub_commands(tmp_path).count("n") >= 2,
-                             dbg.STEP_TIMEOUT_S), \
-            "\n".join(_stub_commands(tmp_path))
+        assert gate.arrived(w, SLOW_FIRST_PASS), \
+            "the first kept Step should run the program into slow():\n%s" \
+            % "\n".join(_stub_commands(tmp_path))
+        dbg._go_to_line(w, SLOW_LAST_LINE)     # the stop moved the cursor
         w.key(CTRL_G, "b", delay=0.4)             # typed behind the waiting step
-        w._drain(dbg.GDB_SLOW_WHERE_S + 3)
+        assert SLOW_LAST_LINE in _margin(w), \
+            "the mark should be on line %d at the key: %s\n%s" \
+            % (SLOW_LAST_LINE, _margin(w), dbg._screen(w))
+        gate.open(SLOW_FIRST_PASS)
+        assert dbg._wait_for(
+            w, lambda: _stub_commands(tmp_path).count("n") >= 3,
+            dbg.STEP_TIMEOUT_S), "\n".join(_stub_commands(tmp_path))
         cmds = _stub_commands(tmp_path)
         steps = [i for i, c in enumerate(cmds) if c in ("n", "next")]
-        brk = [i for i, c in enumerate(cmds)
-               if c.startswith("b ") and c != "b p.c:%d" % SLOW_BREAK_LINE]
-        assert len(steps) >= 3 and brk and brk[0] > steps[2], \
+        brk = _toggle_commands(cmds, SLOW_BREAK_LINE)
+        assert len(steps) >= 3 and brk and brk[0] < steps[2], \
             "the toggle was typed after the first Step and both kept " \
-            "Steps: gdb should hear the three steps before the break " \
-            "(commands in order: %s)" % cmds
+            "Steps, and takes effect at the key: gdb should hear the break " \
+            "before the third step (commands in order: %s)" % cmds
+
+
+# @scenario SC-debug-49
+def test_e2_run_then_toggle_both_typed_while_gdb_answers_stops_on_the_toggled_line(
+        tmp_path):
+    """Ctrl-G R and then a toggle on the call line (12), both typed while gdb
+    answers the stop on 5: the toggle is on its line at the key and gdb
+    hears it before the kept Run, so the program stops on 12, the line the
+    user marked for it, and not on 5 again."""
+    dbg._need("gcc", "gdb")
+    w, marker = _session(tmp_path)
+    with w:
+        _stopped(w)
+        _gdb_answers(w, marker)
+        w.key(CTRL_G, "r", delay=0.3)                 # kept behind the answer
+        w.key(DOWN * (CALL_LINE - BREAK_LINE), delay=0.3)
+        w.key(CTRL_G, "b", delay=0.4)
+        _still_answering(w)
+        assert CALL_LINE in _margin(w), \
+            "the toggle should mark line %d at the key: %s\n%s" \
+            % (CALL_LINE, _margin(w), dbg._screen(w))
+        assert dbg._wait_for(w, lambda: dbg._mark_line(w) == CALL_LINE,
+                             2 * ANSWER_S + dbg.STEP_TIMEOUT_S), \
+            "the kept Run should stop on the line the toggle marked (%d), " \
+            "the mark is on %s (status row %r):\n%s" \
+            % (CALL_LINE, dbg._mark_line(w), dbg._bottom_bar(w),
+               dbg._screen(w))
+
+
+START_PRJ_BREAK_LINE = 10
+START_PRJ_TEXT = ("#\n# xwpe - project-file: p.prj\n#\nCMP=\tgcc\nCMPFLAGS=\t-g\n"
+                  "LDFLAGS=\t\nEXENAME=\tp\nCMPSWTCH=\tgnu\n\nFILES=\tp.c \n"
+                  "\nBREAKPOINTS=\tp.c:%d\n" % START_PRJ_BREAK_LINE)
+
+
+# @scenario SC-debug-49
+def test_e2_a_project_opened_on_the_way_to_main_keeps_the_editors_start_stop(
+        tmp_path):
+    """No breakpoint, Ctrl-G R: the editor stops the run at main for the
+    user.  A project with BREAKPOINTS opened while the program still runs
+    towards main replaces the user's list but not the editor's own stop: the
+    run stops at main once, gdb is told to drop that stop exactly once, the
+    next Ctrl-G R runs on to the project's line and no further stop is made
+    at main."""
+    dbg._need("gcc", "gdb")
+    (tmp_path / "p.prj").write_text(START_PRJ_TEXT)
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_with(START_PROG, gate.line("c", fixed_pass=1))
+    env = dbg._gdb_stub_env("no such command")
+    with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5,
+                    env_extra=env) as w:
+        w.key(CTRL_G, "r", delay=0.8)
+        assert dbg._wait_for(w, lambda: "^Brk Pause" in dbg._bottom_bar(w),
+                             dbg.STEP_TIMEOUT_S), dbg._screen(w)
+        assert gate.arrived(w, 1), dbg._screen(w)
+        _open_the_project_from_the_menu(w)
+        dbg._source_window_on_top(w)
+        assert w.alive(), "the editor died:\n%s" % w.process_report()
+        gate.open(1)
+        assert dbg._wait_for(w, lambda: dbg._mark_line(w) == START_STOP_LINE,
+                             dbg.START_TIMEOUT_S), \
+            "the run should still stop at main (line %d), mark on %s:\n%s" \
+            % (START_STOP_LINE, dbg._mark_line(w), dbg._screen(w))
+        assert dbg._wait_for(
+            w, lambda: len(_delete_commands(_stub_commands(tmp_path))) >= 1,
+            dbg.STEP_TIMEOUT_S), \
+            "gdb should be told to drop the start stop:\n%s" \
+            % "\n".join(_stub_commands(tmp_path))
+        w.key(CTRL_G, "r", delay=0.5)
+        assert dbg._wait_for(
+            w, lambda: dbg._mark_line(w) == START_PRJ_BREAK_LINE,
+            dbg.STEP_TIMEOUT_S), \
+            "the next run should stop on the project's line %d, mark on " \
+            "%s:\n%s" % (START_PRJ_BREAK_LINE, dbg._mark_line(w),
+                         dbg._screen(w))
+        cmds = _stub_commands(tmp_path)
+        assert len(_delete_commands(cmds)) == 1, \
+            "the start stop is dropped from gdb once: %s" % cmds
+
+
+def _delete_commands(cmds):
+    """The places of gdb's commands that delete a breakpoint by number."""
+    return [i for i, c in enumerate(cmds) if c.startswith(("d ", "delete "))]
+
+
+# @scenario SC-debug-49
+def test_e2_a_removal_owed_to_gdb_is_told_before_the_next_step_after_esc(
+        tmp_path):
+    """The stop's breakpoint taken off while gdb answers, then Esc gives the
+    answer up: what gdb is owed of the removal is not forgotten with the
+    kept keys.  The next Step is told after it: gdb hears the delete before
+    the step, so the step never runs on the list gdb had before the key."""
+    dbg._need("gcc", "gdb")
+    env = dbg._gdb_stub_env("where", nth=2)
+    with WpeSession(str(tmp_path), BUSY_PROG, filename="p.c", wait=1.5,
+                    env_extra=env) as w:
+        _stopped(w)
+        os.write(w.master_fd, (CTRL_G + "r").encode())
+        dbg._gdb_stub_holds(w, tmp_path, "where")       # the new stop's
+        w.key(CTRL_G, "b", delay=0.4)                   # the removal
+        assert BREAK_LINE not in _margin(w), dbg._screen(w)
+        w.key(ESC, delay=0.8)
+        assert dbg._wait_for(w, lambda: _says(w, dbg.GDB_DID_NOT_ANSWER),
+                             dbg.STEP_TIMEOUT_S), dbg._screen(w)
+        dbg._gdb_stub_release(tmp_path)
+        w.key(F8, delay=0.5)
+        assert dbg._wait_for(
+            w, lambda: any(c in ("n", "next")
+                           for c in _stub_commands(tmp_path)),
+            dbg.STEP_TIMEOUT_S), "\n".join(_stub_commands(tmp_path))
+        cmds = _stub_commands(tmp_path)
+        steps = [i for i, c in enumerate(cmds) if c in ("n", "next")]
+        gone = _delete_commands(cmds)
+        assert gone and steps and gone[0] < steps[0], \
+            "gdb should hear the delete of the removed breakpoint before " \
+            "the step (commands in order: %s)" % cmds
 
 
 # ---- E6: a box opened while gdb answers ----

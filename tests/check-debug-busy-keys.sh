@@ -11,7 +11,7 @@
 #
 #   check-debug-busy-keys.sh [--allow FILE] [--srcdir DIR] [--list]
 #
-# Three rules, each with a canary: the script plants an offender in a copy of
+# Four rules, each with a canary: the script plants an offender in a copy of
 # the sources and fails when the rule does not name it, so a scanner gone
 # blind fails instead of passing.
 #
@@ -29,6 +29,14 @@
 #      an index from the field that says an entry is owed its removal
 #      (start_brk - 1, sw - 1, sw-1), and the functions that drop the entry
 #      call e_d_brk_start_entry().  No allow line is possible.
+#  B3. One owner says whether a breakpoint change waits for the debugger.
+#      The state is read (e_d_ga_answering(), e_d_ga_at_stop(),
+#      e_d_brk_must_wait()) by e_d_brk_route, e_d_brk_route_tells and
+#      e_d_brk_route_holds, and by no function that changes the breakpoints
+#      at a key or a line edit: the toggle, Remove all, the project's list
+#      and the line-change hook ask the owner (e_d_brk_route_tells(),
+#      e_d_brk_route_holds()) and tell the debugger through e_d_brk_route.  No
+#      allow line is possible.
 #
 # --list prints what L1 found, as allow lines.
 #
@@ -54,6 +62,14 @@ done
 SOURCE=we_debug.c
 # The functions that must find the start entry through its finder.
 FINDERS='e_mk_brk_main e_d_gb_start_entry_of e_d_gc_start_brk_goes'
+# The functions that change the breakpoints for the user (a key, a project, a
+# line edit): they never read the debugger's state themselves (rule B3).
+BREAKPOINT_CHANGERS='e_make_breakpoint e_remove_breakpoints e_d_brk_flip_row
+ e_d_brk_toggle_off e_d_brk_toggle_on e_d_brk_clear_user e_d_brk_list_replace
+ e_d_brk_line_gone e_d_brk_lines_dropped e_d_brk_lines_shifted
+ e_d_brk_lines_added wpe_buffer_lines_moved'
+# What the debugger's state is read through, by the owner only.
+STATE_READS='e_d_ga_answering( e_d_ga_at_stop( e_d_brk_must_wait('
 
 . "$(dirname "$0")/workdir.sh"
 work_dir debug-busy-keys $BAD
@@ -234,7 +250,39 @@ scan_tree() {
       *) echo "L4: $fn does not find the start entry with e_d_brk_start_entry()" >> "$out" ;;
     esac
   done
+
+  # B3. only the owner reads the debugger's state
+  for fn in $BREAKPOINT_CHANGERS; do
+    for call in $STATE_READS; do
+      res=$(finds "$t/$SOURCE.s" "$fn" "$call")
+      case $res in
+        *found*) echo "B3: $fn reads the debugger's state with $call): ask e_d_brk_route_tells() or e_d_brk_route_holds()" >> "$out" ;;
+      esac
+    done
+  done
+  b3_owner e_d_brk_route e_d_ga_at_stop\(
+  b3_owner e_d_brk_route_holds e_d_ga_answering\(
+  b3_owner e_d_brk_route_holds e_d_brk_must_wait\(
+  b3_owner e_d_brk_route_tells e_d_ga_at_stop\(
+  b3_owner e_d_brk_toggle_on e_d_brk_route_tells\(
+  b3_owner e_d_brk_toggle_off e_d_brk_route_tells\(
+  b3_owner e_d_brk_clear_user e_d_brk_route_holds\(
+  b3_owner e_remove_breakpoints e_d_brk_route\(
   rm -rf "$t"
+}
+
+# b3_owner FUNCTION CALL - FUNCTION must exist in the scanned copy ($t, $out)
+# and make CALL; else the scan is blind or the owner is gone.
+b3_owner() {
+  res=$(finds "$t/$SOURCE.s" "$1" "$2")
+  case $res in
+    *seen*) ;;
+    *) echo "B3: $1 is not defined in $SOURCE (the scan is blind or the owner is gone)" >> "$out"; return ;;
+  esac
+  case $res in
+    *found*) ;;
+    *) echo "B3: $1 does not make the call $2) the owner's rule needs" >> "$out" ;;
+  esac
 }
 
 copy_tree() {
@@ -268,6 +316,19 @@ canary_without() {
   scan_tree "$WORK/copy" "$WORK/canary.out" "$WORK/allowed"
   grep -q '^L4: .* does not find the start entry' "$WORK/canary.out" ||
     problem "canary L4: a source that never calls the finder was not named (the rule is blind)"
+}
+
+# canary_owner_without - a copy of the source in which nobody asks the owner
+# whether a change waits must make B3 name the functions that were to.
+canary_owner_without() {
+  rm -rf "$WORK/copy"
+  copy_tree "$WORK/copy"
+  rm -f "$WORK/copy/$SOURCE"
+  awk '{ gsub(/e_d_brk_route_tells\(/, "no_such_call_("); print }' \
+    "$SRCDIR/$SOURCE" > "$WORK/copy/$SOURCE"
+  scan_tree "$WORK/copy" "$WORK/canary.out" "$WORK/allowed"
+  grep -q "^B3: e_d_brk_toggle_on does not make the call" "$WORK/canary.out" ||
+    problem "canary B3: a source in which the toggle never asks the owner was not named (the rule is blind)"
 }
 
 # --- the allow file: rule|file|function|count|reason ---
@@ -318,6 +379,15 @@ else
  return(sw - 1);
 }'
   canary_without
+  canary B3 $SOURCE 'static int e_d_brk_toggle_on(void)
+{
+ return(e_d_ga_answering());
+}'
+  canary B3 $SOURCE 'static int e_d_brk_clear_user(void)
+{
+ return(e_d_brk_must_wait() || e_d_ga_at_stop());
+}'
+  canary_owner_without
   # An allow line that matches nothing must be named as stale.
   cp "$WORK/allowed" "$WORK/allowed.stale"
   echo "no_such_function 1" >> "$WORK/allowed.stale"
@@ -331,5 +401,5 @@ if [ -s "$WORK/problems" ]; then
   cat "$WORK/problems"
   exit $BAD
 fi
-echo "check-debug-busy-keys: ok ($(wc -l < "$WORK/real.out.found" | tr -d ' ') allowed watch writer(s), 3 rules, 7 canaries)"
+echo "check-debug-busy-keys: ok ($(wc -l < "$WORK/real.out.found" | tr -d ' ') allowed watch writer(s), 4 rules, 10 canaries)"
 exit 0
