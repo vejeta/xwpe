@@ -31,12 +31,13 @@ Bugs fixed in 1.6.x:
   keyboard, also while a mouse button is held, so an accent typed in another
   window never lands in the editor and a half typed accent is left to the
   input method when the window comes back.
-* In the X11 window the left Alt (or Option) key is Alt and the right one types
-  what the layout gives it, so on a Mac Option-F opens the File menu while the
-  right Option key still types accents and characters such as @, [ and {.  The
-  X resource xwpe*altSide (left, right, both or none) changes the choice;
-  "both" gives back the earlier behaviour.  Under the macOS window layer the
-  editor asks it for the same sides, once, at start.
+* On a Mac (the libx11-compat build) the left Option key is Alt and the right
+  one types what the layout gives it, so Option-F opens the File menu while
+  the right Option key still types accents and characters such as @, [ and {.
+  On a Linux or other X server both Alt keys stay Alt, as before.  The X
+  resource xwpe*altSide (left, right, both or none) changes the choice on
+  either; "both" gives back the earlier behaviour on a Mac.  Under the macOS
+  window layer the editor asks it for the same sides, once, at start.
 * `xwpe` on X11 now finds the Alt modifier from the server's own modifier map
   at start (Alt_L, Alt_R, then Meta_L, Meta_R), so the Alt menus and Alt-F5
   work without a resource on a server that puts Alt on another modifier than

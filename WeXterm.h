@@ -95,6 +95,11 @@ extern WpeXStruct WpeXInfo;
 void e_x_conn_lost(void);
 int e_x_conn_usable(const char *what);
 int e_x_conn_step_usable(void);
+/* The Option-key sides under libx11-compat (we_xterm.c): whether the window
+   layer tells the two Option keys apart, and telling it which one is Meta. */
+int e_x_shim_gives_option_sides(void);
+void e_x_tell_shim_alt_sides(void);
+void e_x_register_live_resize(void);
 
 void WpeXInit(int *argc, char **argv);
 void e_x_grid_of_pixels(int pixel_w, int pixel_h, int *cols, int *rows);

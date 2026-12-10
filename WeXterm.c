@@ -1323,10 +1323,14 @@ void WpeXGeometryGet(XrmDatabase xresdb, XrmQuark *name_list,
  * @xresdb: the resource database; @name_list, @class_list: the name and class
  * quark lists, whose second element this sets.
  *
- * What the user gets: "left" (the default) makes the left Alt or Option key
- * the Alt of the menus and chords while the right key types the characters
- * of the layout; "right" the reverse, "both" makes both act as Alt and
- * "none" makes neither.  Anything else leaves the default.
+ * What the user gets: "left" makes the left Alt or Option key the Alt of the
+ * menus and chords while the right key types the characters of the layout;
+ * "right" the reverse, "both" makes both act as Alt and "none" makes neither.
+ * With no resource the default is "left" under libx11-compat (a Mac, where
+ * the right Option key is how @, [ and { are typed) and "both" under a real
+ * libX11 (Right Alt is Alt, as it always was; the keys that type those
+ * characters are AltGr, which never carries Alt).  Anything else leaves the
+ * default.
  */
 static void WpeXAltSideGet(XrmDatabase xresdb, XrmQuark *name_list,
                            XrmQuark *class_list)
@@ -1334,12 +1338,17 @@ static void WpeXAltSideGet(XrmDatabase xresdb, XrmQuark *name_list,
  XrmRepresentation return_value;
  XrmValue xval;
 
- e_x_im_set_alt_sides(E_X_ALT_LEFT);
+ if (e_x_shim_gives_option_sides())
+  e_x_im_set_alt_sides(E_X_ALT_LEFT);
+ else
+  e_x_im_set_alt_sides(E_X_ALT_BOTH);
  name_list[1] = XrmStringToQuark("altSide");
  class_list[1] = XrmStringToQuark("AltSide");
  if (XrmQGetResource(xresdb, name_list, class_list, &return_value, &xval))
  {
-  if (WpeStrccmp((char *)xval.addr, "right") == 0)
+  if (WpeStrccmp((char *)xval.addr, "left") == 0)
+   e_x_im_set_alt_sides(E_X_ALT_LEFT);
+  else if (WpeStrccmp((char *)xval.addr, "right") == 0)
    e_x_im_set_alt_sides(E_X_ALT_RIGHT);
   else if (WpeStrccmp((char *)xval.addr, "both") == 0)
    e_x_im_set_alt_sides(E_X_ALT_BOTH);
@@ -2032,11 +2041,11 @@ void WpeXInit(int *argc, char **argv)
     content into the grown area instead of a guessed fill.  Weak-linked, so this
     is a no-op under a real libX11.  Registered here, once, after the window,
     font metrics, back buffer and initial grid are all set up. */
- { extern void e_x_register_live_resize(void); e_x_register_live_resize(); }
+ e_x_register_live_resize();
 
  /* Which Option keys the shim gives as Alt is told once, after the resource
     that says so was read. */
- { extern void e_x_tell_shim_alt_sides(void); e_x_tell_shim_alt_sides(); }
+ e_x_tell_shim_alt_sides();
 
  return;
 }

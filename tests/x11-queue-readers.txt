@@ -18,19 +18,25 @@
 #                 leaves out what e_x_hold_serves holds, which names the focus
 #                 events and is answered by e_x_hold_serve_queued
 #
+# The fourth word says what the reader does with a KeyRelease: "follows" when
+# it takes releases off the queue and passes each to e_x_note_key_release (the
+# owner of the Alt keys held), "-" when it takes none.  A reader whose body
+# names KeyRelease or KeyReleaseMask must say "follows" and call
+# e_x_note_key_release; a stuck Alt key is a fault the user sees.
+#
 # A reader that is not listed fails the check, and so does a line that names
 # no reader. The list may only fall, unless the pass that adds a reader names
 # its class here.
-e_clip_x_answer_arrived|no-focus|SelectionNotify
-e_x_answer_configure|no-focus|ConfigureNotify
-e_x_answer_expose|no-focus|Expose
-e_x_apply_configure|no-focus|ConfigureNotify
-e_x_get_server_time|no-focus|PropertyNotify
-e_x_getch|focus-owner|e_x_im_focus_event
-e_x_hold_first_decisive|no-focus|e_x_probe_finds_first_key_or_release
-e_x_hold_serve_queued|focus-owner|e_x_im_focus_event
-e_x_hold_take_queued|focus-served|e_x_hold_takes
-e_x_key_take|no-focus|e_x_is_press_of
-e_x_serve_display|no-focus|ExposureMask,StructureNotifyMask
-e_x_check_press|no-focus|KeyPressMask,KeyReleaseMask,ButtonPressMask
-e_x_wait_for_event|no-focus|e_x_probe_wakes_a_hold,e_x_probe_wakes_a_hold_or_key,e_x_probe_wakes_a_key_wait
+e_clip_x_answer_arrived|no-focus|SelectionNotify|-
+e_x_answer_configure|no-focus|ConfigureNotify|-
+e_x_answer_expose|no-focus|Expose|-
+e_x_apply_configure|no-focus|ConfigureNotify|-
+e_x_get_server_time|no-focus|PropertyNotify|-
+e_x_getch|focus-owner|e_x_im_focus_event|follows
+e_x_hold_first_decisive|no-focus|e_x_probe_finds_first_key_or_release|-
+e_x_hold_serve_queued|focus-owner|e_x_im_focus_event|-
+e_x_hold_take_queued|focus-served|e_x_hold_takes|-
+e_x_key_take|no-focus|e_x_is_press_of|-
+e_x_serve_display|no-focus|ExposureMask,StructureNotifyMask|-
+e_x_check_press|no-focus|KeyPressMask,KeyReleaseMask,ButtonPressMask|follows
+e_x_wait_for_event|no-focus|e_x_probe_wakes_a_hold,e_x_probe_wakes_a_hold_or_key,e_x_probe_wakes_a_key_wait|-

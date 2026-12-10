@@ -10,10 +10,11 @@ noted and said by the key reader's top (wpe_layout_say_pending).
 The scan builds the call graph of the top-level sources by name (a call
 resolves to the definition in the caller's own file when there is one) and
 starts from the walk: wpe_layout_screen_resized, every callback of the desk
-the layout owner is given (we_layout_desk.c), every box draw hook (any
-`.draw =` or `->draw =` assignment) and the three backends' repaint after a
-resize.  It fails when one of these reaches, directly, a call of e_error,
-e_message, e_ask*, a hold's wait, or any name ending in getch.  The counted
+the layout owner is given (we_layout_desk.c), every box draw and refresh hook
+(any `.draw =`, `->draw =`, `.refresh =` or `->refresh =` assignment) and the
+three backends' repaint after a resize.  It fails when one of these reaches,
+directly, a call of e_error, e_message, e_ask*, a hold's wait, or any name
+ending in getch, kbhit, take_key or key_take (a poll for a key is a read).  The counted
 exceptions are lines of tests/walk-reads-no-key.allow
 ("file|function|sink|count|reason"): the count may only fall, and a line that
 matches nothing is an error.
@@ -41,12 +42,14 @@ ROOTS = [("we_layout.c", "wpe_layout_screen_resized"),
 DESK_FILE = "we_layout_desk.c"
 DESK_SAYER = "e_layout_say_no_memory"   # said at a reader's top, not by the walk
 SINK = re.compile(r"getch$|^e_error$|^e_message$|^e_ask\w*$|^e_fd_hold_wait$|"
-                  r"^e_hold_wait$|wait_for_event$")
+                  r"^e_hold_wait$|wait_for_event$|kbhit$|take_key$|key_take$")
 KEYWORDS = {"if", "while", "for", "switch", "return", "sizeof", "else", "do", "case"}
 DEF = re.compile(r"^(?:[A-Za-z_]\w*[ \t\*]+)*([A-Za-z_]\w*)[ \t]*\(([^;{}]*)\)[ \t]*"
                  r"(?:\n[^;{}]*;[ \t]*)*\n?[ \t]*\{", re.M)
 CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\)?\s*\(")
-DRAW = re.compile(r"(?:\.|->)draw\s*=\s*([A-Za-z_]\w*)")
+# A box hook the walk calls: its draw hook and its refresh hook (the walk calls
+# box->refresh(box), we_layout.c).
+DRAW = re.compile(r"(?:\.|->)(?:draw|refresh)\s*=\s*([A-Za-z_]\w*)")
 
 
 def blank(text):
@@ -216,6 +219,14 @@ CANARIES = [
      "void say_it(void)\n{\n e_error(1, 2, 3);\n}\n",
      "void say_it(void)\n{\n}\nvoid open_it(WpeBox *b)\n{\n b->draw = hook_draw;\n}\n"
      "void hook_draw(void)\n{\n e_message(1);\n}\n"),
+    ("a refresh hook is a root", "we_wind.c",
+     "void say_it(void)\n{\n e_error(1, 2, 3);\n}\n",
+     "void say_it(void)\n{\n}\nvoid open_it(WpeBox *b)\n{\n b->refresh = hook_refresh;\n}\n"
+     "void hook_refresh(void)\n{\n e_error(1, 2, 3);\n}\n"),
+    ("a helper of the walk polls the keyboard", "we_wind.c",
+     "void draw(void)\n{\n}\n", "void draw(void)\n{\n e_u_kbhit();\n}\n"),
+    ("a helper of the walk takes a key", "we_wind.c",
+     "void draw(void)\n{\n}\n", "void draw(void)\n{\n e_x_key_take(1);\n}\n"),
     ("a hold's wait", "we_wind.c",
      "void draw(void)\n{\n}\n", "void draw(void)\n{\n e_fd_hold_wait(1, 2);\n}\n"),
 ]

@@ -502,6 +502,22 @@ static void case_alt_state(void)
 	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
 	chk("alt: a FocusOut forgets the keys held",
 	    e_x_im_alt_state(ALT, ALT), ALT);
+
+	/* An Alt released during a window manager's keyboard grab (Alt-Tab
+	   back) is never seen: the grab's focus events forget it too. */
+	e_x_im_note_modifier(XK_Alt_R, 1);
+	focus_event(FocusIn, NotifyGrab);
+	chk("alt: a FocusIn of a grab forgets the keys held",
+	    e_x_im_alt_state(ALT, ALT), ALT);
+	e_x_im_note_modifier(XK_Alt_R, 1);
+	focus_event(FocusOut, NotifyUngrab);
+	chk("alt: a FocusOut of a grab's end forgets the keys held",
+	    e_x_im_alt_state(ALT, ALT), ALT);
+	e_x_im_note_modifier(XK_Alt_R, 1);
+	log_clear();
+	focus_event(FocusIn, NotifyWhileGrabbed);
+	chk("alt: any focus event forgets them, the context is left alone",
+	    e_x_im_alt_state(ALT, ALT), ALT);
 }
 
 static void case_pending(void)

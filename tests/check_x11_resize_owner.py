@@ -37,6 +37,9 @@ Rules (we_xterm.c; comments and the contents of strings are blanked first):
     two calls (which the brackets of rule 3 cover as the wait's own).
  6. libx11CompatRegisterLiveResizeReflow is given e_x_live_resize_reflow and
     nothing else.
+ 7. e_x_take_live_size is called only from e_x_live_resize_reflow, and there
+    only as the call of `if (e_x_live_take_allowed())`.
+ 8. e_x_at_take_point is named in no #define (an alias rule 1 cannot follow).
 
 A canary of each rule (a planted offender the scan must name, a clean
 variant it must not) runs at the start of every run, not only with
@@ -68,7 +71,10 @@ CALLERS = {
     "e_x_apply_pending_resize": {READER, "e_x_take_noted_resize", "e_x_take_live_size"},
     "e_x_apply_size": {"e_x_apply_configure", "e_x_apply_pending_resize"},
     "wpe_layout_screen_resized": {"e_x_apply_pending_resize", READER},
+    "e_x_take_live_size": {HOOK},
 }
+TAKE_LIVE = "e_x_take_live_size"
+TAKE_GUARD = "if(e_x_live_take_allowed())"
 IDENT = re.compile(r"[A-Za-z_]\w*")
 
 
@@ -249,6 +255,28 @@ def rule4(code, funcs):
     return found
 
 
+def rule7(code, funcs):
+    """The live take is made only by the hook, and only when it is allowed
+    (at a take point, and not under a take already running)."""
+    found = []
+    for name, start, body in funcs:
+        if name != HOOK:
+            continue
+        for stmt in statements(body):
+            if TAKE_LIVE + "(" in stmt and not stmt.startswith(TAKE_GUARD):
+                found.append("%d: rule 7: %s takes the live size without %s" %
+                             (line_of(code, start), HOOK, TAKE_GUARD))
+    return found
+
+
+def rule8(code):
+    """A macro that names the flag is an alias that rule 1 cannot follow."""
+    return ["%d: rule 1: %s is named in a #define (an alias)" %
+            (line_of(code, m.start()), FLAG)
+            for m in re.finditer(r"^[ \t]*#[ \t]*define\b[^\n]*\b%s\b" % FLAG,
+                                 code, re.M)]
+
+
 def rule5(code, funcs):
     found = []
     for name, start, body in funcs:
@@ -275,7 +303,7 @@ def scan(text):
     funcs = functions(code)
     spans = spans_of(code, funcs)
     found = rule1(code, spans) + rule2(code, spans) + rule4(code, funcs)
-    found += rule5(code, funcs) + rule6(code)
+    found += rule5(code, funcs) + rule6(code) + rule7(code, funcs) + rule8(code)
     present = {name: body for name, _, body in funcs}
     for owner in (READER, WAIT):
         if owner in present:
@@ -314,6 +342,8 @@ static void e_x_take_live_size(void)
 static void e_x_live_resize_reflow(int w, int h)
 {
  note(w, h);
+ if (e_x_live_take_allowed())
+  e_x_take_live_size();
 }
 void e_x_register_live_resize(void)
 {
@@ -396,6 +426,15 @@ CANARIES = [
     ("rule 5 pump outside bracket", "  XNextEvent(d, &report);", "  XFlush(d);\n  XNextEvent(d, &report);", "rule 5"),
     ("rule 5 XPending elsewhere", "static void e_x_live_resize_reflow(int w, int h)\n{\n note(w, h);",
      "static void e_x_live_resize_reflow(int w, int h)\n{\n XPending(d);", "rule 5"),
+    ("rule 4 live take from the display server", "void e_x_register_live_resize(void)\n{",
+     "static void e_x_serve_display(void)\n{\n e_x_take_live_size();\n}\n"
+     "void e_x_register_live_resize(void)\n{", "rule 4"),
+    ("rule 7 take without the guard", " if (e_x_live_take_allowed())\n  e_x_take_live_size();",
+     " e_x_take_live_size();", "rule 7"),
+    ("rule 7 take under another test", " if (e_x_live_take_allowed())\n  e_x_take_live_size();",
+     " if (other())\n  e_x_take_live_size();", "rule 7"),
+    ("rule 1 alias of the flag", "static int e_x_at_take_point;",
+     "static int e_x_at_take_point;\n#define AT_POINT e_x_at_take_point", "alias"),
     ("rule 6 other hook", "libx11CompatRegisterLiveResizeReflow(e_x_live_resize_reflow);",
      "libx11CompatRegisterLiveResizeReflow(other_hook);", "rule 6"),
 ]

@@ -169,9 +169,12 @@ things the emulated pipeline does not cover:
       start a session; the editor answers keys during the first fifth of a
       second and then takes the keyboard back from the xterm.  The settle is
       a loop timer now, not a sleep; no headless row can time it.
-  [ ] Keyboard: national layouts and dead-key compose produce accented
-      characters; held keys autorepeat; modifiers (Alt/Ctrl/Shift) reach the
-      menus.
+  [ ] Keyboard: national layouts produce their characters (a layout key
+      that types an accented letter on its own does); held keys autorepeat;
+      modifiers (Alt/Ctrl/Shift) reach the menus.  Known gap, not a check:
+      the native backend has no dead-key compose (no xkb_compose), so a dead
+      key then a letter gives no accent under native Wayland; the X11 build
+      composes it through the input method.
   [ ] Pointer: scrollbar drag, mouse-wheel scroll (both axes), and window
       drag/resize via the title bar behave like the X11 build.
   [ ] Debugger: while gdb runs a program that waits for input, Debug > Quit

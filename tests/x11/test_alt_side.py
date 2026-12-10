@@ -6,9 +6,11 @@ Meta_L, Alt_R and Meta_R key events itself, because the modifier mask folds
 both sides into one bit, and decides per key event whether the Alt bit means
 Alt or is a key that composes text:
 
-  - the left key acts as Alt by default: Alt-E opens the Edit menu;
-  - the right key composes: the letter typed with it is the letter (after a
-    dead key, the accent), not a menu;
+  - under libx11-compat (the stand-in preload in these rows) the left key acts
+    as Alt by default: Alt-E opens the Edit menu;
+  - there the right key composes: the letter typed with it is the letter
+    (after a dead key, the accent), not a menu;
+  - against a real libX11 both keys are Alt by default;
   - the xwpe*altSide resource gives left, right, both or none;
   - under libx11-compat the editor tells the shim once, at start, which
     Option keys give Mod1 (libx11CompatSetOptionAsMeta); against a real
@@ -49,10 +51,17 @@ def _with_alt_side(side):
 
 
 DEFAULT = {"XWPE_TEST_UI_TRACE": True}
+# The macOS default: the window layer has libx11CompatSetOptionAsMeta, which
+# the preload stands in for, and no resource is set.
+MAC_DEFAULT = SHIM_ENV
 ALT_LEFT = _with_alt_side("left")
 ALT_RIGHT = _with_alt_side("right")
 ALT_BOTH = _with_alt_side("both")
 ALT_NONE = _with_alt_side("none")
+ABOUT_LEFT = dict(ABOUT_ENV,
+                  XWPE_TEST_ENV_FOR=_with_alt_side("left")["XWPE_TEST_ENV_FOR"])
+
+pytestmark = pytest.mark.usefixtures("fake_shim_lib")
 
 
 def _saved(xwpe):
@@ -97,8 +106,8 @@ def _close_the_menu(xwpe):
 
 
 # @scenario SC-alt-side-01
-@pytest.mark.parametrize("xwpe", [DEFAULT, ALT_LEFT], indirect=True,
-                         ids=["default", "left"])
+@pytest.mark.parametrize("xwpe", [MAC_DEFAULT, ALT_LEFT], indirect=True,
+                         ids=["mac-default", "left"])
 def test_the_left_alt_key_is_alt(xwpe):
     """Alt_L with e opens a menu: no letter reaches the text."""
     _letter_with(xwpe, LEFT_ALT)
@@ -109,8 +118,8 @@ def test_the_left_alt_key_is_alt(xwpe):
 
 
 # @scenario SC-alt-side-02
-@pytest.mark.parametrize("xwpe", [DEFAULT, ALT_LEFT], indirect=True,
-                         ids=["default", "left"])
+@pytest.mark.parametrize("xwpe", [MAC_DEFAULT, ALT_LEFT], indirect=True,
+                         ids=["mac-default", "left"])
 def test_the_right_alt_key_composes(xwpe):
     """Alt_R with e is the letter, as the right Option key of a Mac gives the
     layout's characters; it is not the Edit menu."""
@@ -120,8 +129,21 @@ def test_the_right_alt_key_composes(xwpe):
         "the right Alt key did not type its letter: %r" % text[:20]
 
 
-# @scenario SC-alt-side-09
+# @scenario SC-alt-side-11
 @pytest.mark.parametrize("xwpe", [DEFAULT], indirect=True)
+def test_on_a_real_libx11_both_alt_keys_are_alt_by_default(xwpe):
+    """No shim symbol and no resource: Right Alt with e opens the Edit menu,
+    as it always did.  The split is for the Mac; on a Linux server the keys
+    that type @, [ and { are AltGr and never carry Alt."""
+    _letter_with(xwpe, RIGHT_ALT)
+    _close_the_menu(xwpe)
+    text = _saved(xwpe)
+    assert text.startswith(FIRST_LINE), \
+        "the right Alt key typed a letter on a real libX11: %r" % text[:20]
+
+
+# @scenario SC-alt-side-09
+@pytest.mark.parametrize("xwpe", [MAC_DEFAULT], indirect=True)
 def test_the_right_alt_key_composes_after_the_left_one_was_let_go(xwpe):
     """The left key used and let go, then the right key with e: the letter.
     A release the editor did not follow would leave the left key held in its
@@ -135,7 +157,7 @@ def test_the_right_alt_key_composes_after_the_left_one_was_let_go(xwpe):
 
 
 # @scenario SC-alt-side-10
-@pytest.mark.parametrize("xwpe", [ABOUT_ENV], indirect=True)
+@pytest.mark.parametrize("xwpe", [ABOUT_LEFT], indirect=True)
 def test_an_alt_key_let_go_in_the_type_ahead_of_a_question_is_followed(xwpe):
     """The left Alt key pressed and let go with the e between them, typed
     before the About box is read: the question drops the presses and the
@@ -157,7 +179,7 @@ def test_an_alt_key_let_go_in_the_type_ahead_of_a_question_is_followed(xwpe):
 
 
 # @scenario SC-alt-side-03
-@pytest.mark.parametrize("xwpe", [DEFAULT], indirect=True)
+@pytest.mark.parametrize("xwpe", [MAC_DEFAULT], indirect=True)
 def test_a_dead_key_and_the_right_alt_key_give_the_accent(xwpe):
     """A dead acute, then e with the right Alt key held: the accented letter,
     as on the layouts whose accents sit on the right Option key."""

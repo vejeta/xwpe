@@ -2198,6 +2198,22 @@ extern void libx11CompatSetOptionAsMeta(int) __attribute__((weak));
  * xwpe*altSide resource.  Under a real libX11 the call does not exist and
  * nothing happens.
  */
+/**
+ * e_x_shim_gives_option_sides - Does the window layer under the editor tell
+ * the left Option key from the right one?
+ *
+ * What the user gets: the left Alt and right Alt split (left is Alt, right
+ * types the layout's characters) is on where it gains something, the Mac
+ * through libx11-compat, and off on a Linux X server, where the keys that
+ * type @, [ and { are AltGr and never carry Alt, so taking Right Alt from
+ * Alt would only break Right-Alt-F.
+ * Return: non-zero under libx11-compat, 0 under a real libX11.
+ */
+int e_x_shim_gives_option_sides(void)
+{
+ return libx11CompatSetOptionAsMeta != NULL;
+}
+
 void e_x_tell_shim_alt_sides(void)
 {
  if (!libx11CompatSetOptionAsMeta)

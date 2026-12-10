@@ -38,6 +38,10 @@
 #     it takes what a predicate says that leaves out the served events (which
 #     name both focus events).  A reader missing from the manifest, a manifest
 #     line with no reader, and a queue reader in another file are offences.
+#     A no-focus reader whose body names FocusIn, FocusOut, FocusChangeMask or
+#     AllEventsMask is one too.  The manifest's fourth word says what the reader
+#     does with a KeyRelease: a reader that takes them must call
+#     e_x_note_key_release, so no Alt key is left held in the editor's mind.
 #
 # Comments and the contents of string and character literals are blanked, so a
 # name in prose is not a use; the headers are scanned as well as the .c files.
@@ -185,7 +189,8 @@ facts() {
       print "uses " curfn " " id
       if (reader_name(id)) print "reader " curfn " " id
       if (id == "e_x_im_focus_event") print "focuscall " curfn
-      if (id == "FocusIn" || id == "FocusOut") print "focusword " curfn
+      if (id == "FocusIn" || id == "FocusOut" || id == "FocusChangeMask" ||
+          id == "AllEventsMask") print "focusword " curfn
     }
     function code_line(line,   len, i, j, c, id) {
       len = length(line); i = 1
@@ -245,9 +250,9 @@ judge_readers() {
       while ((getline line < manifest) > 0) {
         if (line ~ /^[ \t]*(#|$)/) continue
         n = split(line, f, "|")
-        if (n < 3 || f[2] == "" || f[3] == "") { print "bad line in the manifest: " line; continue }
+        if (n < 4 || f[2] == "" || f[3] == "" || (f[4] != "follows" && f[4] != "-")) { print "bad line in the manifest: " line; continue }
         if (f[1] in cls) { print "duplicate manifest line for " f[1]; continue }
-        cls[f[1]] = f[2]; toks[f[1]] = f[3]
+        cls[f[1]] = f[2]; toks[f[1]] = f[3]; rel[f[1]] = f[4]
       }
     }
     $1 == "reader"    { reads[$2] = 1 }
@@ -260,9 +265,14 @@ judge_readers() {
       for (r in cls) if (!(r in reads)) print "stale manifest line, delete it: " r
       for (r in cls) {
         if (!(r in reads)) continue
+        takes = ((r, "KeyReleaseMask") in uses) || ((r, "KeyRelease") in uses)
+        if (takes && rel[r] != "follows") print r ": takes KeyRelease but the manifest does not say it follows them"
+        if (rel[r] == "follows" && !takes) print r ": says it follows KeyRelease but takes none"
+        if (rel[r] == "follows" && !((r, "e_x_note_key_release") in uses)) print r ": takes KeyRelease and does not call e_x_note_key_release"
         if (cls[r] == "focus-owner") {
           if (!(r in fcall)) print r ": a focus-owner reader does not hand focus events to e_x_im_focus_event"
         } else if (cls[r] == "no-focus") {
+          if (r in fword) print r ": a no-focus reader names a focus event or a mask that selects them"
           nt = split(toks[r], t, ",")
           for (i = 1; i <= nt; i++) check_no_focus(r, t[i])
         } else if (cls[r] == "focus-served") {
@@ -393,7 +403,9 @@ canary r6-inside we_xterm.c 'void f(void) { XNextEvent(d, &e); }' none || blind=
 readers_canary() {
   mkdir -p "$WORK/rplant"
   printf '%s\n' "$2" > "$WORK/rplant/we_xterm.c"
-  printf '%s\n' "$3" > "$WORK/rplant/manifest"
+  # A canary line of three words takes no KeyRelease: the fourth is "-".
+  printf '%s\n' "$3" | awk -F'|' 'NF == 3 { print $0 "|-"; next } { print }' \
+    > "$WORK/rplant/manifest"
   facts "$WORK/rplant/we_xterm.c" > "$WORK/rplant/facts"
   got=$(judge_readers "$WORK/rplant/facts" "$WORK/rplant/manifest")
   if [ "$4" = none ]; then
@@ -429,6 +441,15 @@ readers_canary stale "$OWNER_FN" 'own|focus-owner|e_x_im_focus_event
 gone|no-focus|ExposureMask' 'stale manifest line, delete it: gone' || blind=1
 readers_canary no-hand-over 'void own(void) { XNextEvent(d, &e); switch (e.type) { case Expose: break; } }' 'own|focus-owner|e_x_im_focus_event' 'does not hand focus events' || blind=1
 readers_canary unsafe-mask 'void mask(void) { XCheckMaskEvent(d, FocusChangeMask, &e); }' 'mask|no-focus|FocusChangeMask' 'neither a safe mask or type' || blind=1
+readers_canary mask-adds-focus 'void mask(void) { XCheckMaskEvent(d, ExposureMask | FocusChangeMask, &e); }' 'mask|no-focus|ExposureMask' 'names a focus event or a mask' || blind=1
+readers_canary mask-adds-all 'void mask(void) { XCheckMaskEvent(d, ExposureMask | AllEventsMask, &e); }' 'mask|no-focus|ExposureMask' 'names a focus event or a mask' || blind=1
+readers_canary body-names-focusin 'void mask(void) { XCheckMaskEvent(d, ExposureMask, &e); if (e.type == FocusIn) x(); }' 'mask|no-focus|ExposureMask' 'names a focus event or a mask' || blind=1
+REL_FN='void rel(void) { XCheckMaskEvent(d, KeyReleaseMask, &e); e_x_note_key_release(&e.xkey); }'
+readers_canary release-followed "$REL_FN" 'rel|no-focus|KeyReleaseMask|follows' none || blind=1
+readers_canary release-not-said 'void rel(void) { XCheckMaskEvent(d, KeyReleaseMask, &e); e_x_note_key_release(&e.xkey); }' 'rel|no-focus|KeyReleaseMask|-' 'does not say it follows them' || blind=1
+readers_canary release-not-followed 'void rel(void) { XCheckMaskEvent(d, KeyReleaseMask, &e); }' 'rel|no-focus|KeyReleaseMask|follows' 'does not call e_x_note_key_release' || blind=1
+readers_canary release-taken-by-type 'void rel(void) { XNextEvent(d, &e); if (e.type == KeyRelease) x(); }' 'rel|focus-owner|e_x_im_focus_event|-' 'does not say it follows them' || blind=1
+readers_canary release-said-but-none "$MASK_FN" 'mask|no-focus|ExposureMask|follows' 'follows KeyRelease but takes none' || blind=1
 readers_canary unused-token "$MASK_FN" 'mask|no-focus|KeyPressMask' 'token KeyPressMask is not used' || blind=1
 readers_canary predicate-names-focus 'static Bool pred(Display *d, XEvent *e, XPointer a) { return e->type == KeyPress || e->type == FocusIn; }
 void viap(void) { XCheckIfEvent(d, &e, pred, 0); }' 'viap|no-focus|pred' 'predicate pred names a focus event' || blind=1

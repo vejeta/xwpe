@@ -165,6 +165,11 @@ static void e_x_im_claim_focus(void)
 
 void e_x_im_focus_event(const XFocusChangeEvent *event)
 {
+ /* Every focus change, a keyboard grab's included, ends what the editor
+    knows of the Alt keys held: the release of one goes to the grabber (a
+    window manager's Alt-Tab) and never comes here.  With no key held an Alt
+    bit is kept, so forgetting is safe. */
+ e_x_im_alt_held = 0;
  if (!e_x_im_context)
   return;
  if (event->mode == NotifyGrab || event->mode == NotifyUngrab)
@@ -181,7 +186,6 @@ void e_x_im_focus_event(const XFocusChangeEvent *event)
  XUnsetICFocus(e_x_im_context);
  e_x_im_focused = 0;
  e_x_im_dead_pending = 0;
- e_x_im_alt_held = 0;
  wpe_ui_trace("xim focus out");
 }
 
