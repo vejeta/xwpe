@@ -973,6 +973,49 @@ def test_xdb_keys_reach_the_editor_while_it_answers(tmp_path):
     _keys_reach_the_editor_while_it_answers(tmp_path, "xdb")
 
 
+def _remove_all_typed_while_it_answers(tmp_path, backend):
+    """A second breakpoint on line 11, the watch held at a step's stop, then
+    Ctrl-G M: the margin is empty at the key and, once the backend answers,
+    the next Run goes on past line 11."""
+    with _session(tmp_path, backend, stall=WATCH_ASKED[backend],
+                  stall_nth=2) as w:
+        _start_session(w, tmp_path, backend)
+        _move_down(w, C_CURSOR_LINE - C_BREAK_LINE)
+        w.key(CTRL_G, "b", delay=0.6)
+        assert C_CURSOR_LINE in (w.breakpoint_lines() or []), _screen(w)
+        _add_watch_keys(w, WATCH_NAME)
+        assert _wait_for(w, lambda: _watch_text_shown(w, WATCH_FILLED_WORDS),
+                         STEP_TIMEOUT_S), _screen(w)
+        w.key(F8, delay=0.3)
+        _stub_holds(w, tmp_path, backend, WATCH_ASKED[backend])
+        w.key(CTRL_G, "m", delay=0.6)
+        assert C_CURSOR_LINE not in (w.breakpoint_lines() or []), \
+            "Remove all was typed and the margin still marks line %d:\n%s" \
+            % (C_CURSOR_LINE, _screen(w))
+        _release(tmp_path, backend)
+        assert _wait_for(w, lambda: _mark_line(w) == C_LATER_LINE,
+                         STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=0.6)
+        assert not _wait_for(w, lambda: _mark_line(w) == C_CURSOR_LINE,
+                             NOTHING_MORE_S), \
+            "Remove all was typed and %s stopped on line %d again (it was " \
+            "sent %r):\n%s" % (backend, C_CURSOR_LINE,
+                               _sent(tmp_path, backend), _screen(w))
+
+
+# @scenario SC-debug-49
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_remove_all_typed_while_the_backend_answers_is_applied(tmp_path,
+                                                               backend):
+    """Ctrl-G M typed while sdb, dbx or xdb has not answered a watch at a
+    step's stop is not refused and takes effect (the sdb stand-in's twin of
+    the gdb and pdb rows).
+
+    Limit: the stub proves xwpe's half of the protocol, not a real %s.""" \
+        % backend
+    _remove_all_typed_while_it_answers(tmp_path, backend)
+
+
 ANSWER_ENDS = {
     "esc": {"key": ESC, "env": None, "within": False},
     "ctrl_c": {"key": CTRL_C, "env": None, "within": False},

@@ -19,7 +19,7 @@ import sys
 import pytest
 from host_tools import needs
 
-from conftest import wait_for
+from conftest import changed_pixels, wait_for
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STUBS_DIR = os.path.join(HERE, "..", "stubs")
@@ -116,6 +116,88 @@ def test_gdb_keys_reach_the_editor_while_it_answers(xwpe):
           state_fn=lambda: "file on disk: %r" % xwpe.saved_text())
     with open(os.path.join(home, STUB_RELEASE), "w") as fh:
         fh.write("go\n")
+    _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
+          "the stop to be drawn as the green bar once gdb answers",
+          STOP_TIMEOUT_S)
+
+
+TOGGLE_LINE = 6               # return g;
+# The margin of TOGGLE_LINE in the source window, at the fixture's pinned
+# font size, one line below BREAK_LINE_Y.  The waiting line and the cursor
+# change pixels elsewhere while gdb is held; only the mark changes these.
+MARGIN_BOX = (0, BREAK_LINE_Y + 5, 40, BREAK_LINE_Y + 40)
+MARK_MIN_PIXELS = 20
+
+
+def _margin_of_the_toggled_line(img):
+    """The part of @img where TOGGLE_LINE's breakpoint mark is drawn."""
+    return img.crop(MARGIN_BOX)
+BREAK_SET_SENT = "CMD b t.c:%d\n" % TOGGLE_LINE
+
+
+def _release_gdb(home):
+    with open(os.path.join(home, STUB_RELEASE), "w") as fh:
+        fh.write("go\n")
+
+
+def _deletes_sent(home):
+    """The breakpoint deletions gdb was sent, from the stand-in's log."""
+    return [row for row in _stub_log(home).splitlines()
+            if row.startswith("CMD d ") or row.startswith("CMD delete")]
+
+
+def _stop_held_on_where(xwpe, home):
+    """A breakpoint on BREAK_LINE, Run, and the source on top while the
+    stand-in holds gdb's `where`: the editor is waiting for gdb's answer."""
+    _go_to_line(xwpe, BREAK_LINE)
+    xwpe.key("ctrl+g", "b", delay=0.6)
+    xwpe.key("ctrl+g", "r", delay=1.0)
+    _wait(lambda: "STALL where" in _stub_log(home),
+          "the editor to ask gdb `where` at the stop", HOLD_TIMEOUT_S,
+          state_fn=lambda: _stub_log(home))
+    xwpe.click(BREAK_LINE_X, BREAK_LINE_Y, delay=0.6)
+
+
+# @scenario SC-debug-49
+@needs("gdb", "gcc")
+@pytest.mark.parametrize("xwpe", [STUB_ENV], indirect=True)
+def test_gdb_toggle_typed_while_it_answers_marks_its_line_at_the_key(xwpe):
+    """Ctrl-G B typed while gdb has not answered marks its line at the key,
+    not once gdb is ready, and gdb is told of it after its answer."""
+    home = os.path.dirname(xwpe.srcfile)
+    _stop_held_on_where(xwpe, home)
+    _go_to_line(xwpe, TOGGLE_LINE)
+    before = xwpe.screenshot()
+    xwpe.key("ctrl+g", "b", delay=0.6)
+    _wait(lambda: changed_pixels(_margin_of_the_toggled_line(before),
+                                 _margin_of_the_toggled_line(
+                                     xwpe.screenshot())) >= MARK_MIN_PIXELS,
+          "the toggled line to be marked while gdb has not answered",
+          STOP_TIMEOUT_S)
+    assert BREAK_SET_SENT not in _stub_log(home), \
+        "gdb is held, it cannot have been told yet:\n%s" % _stub_log(home)
+    _release_gdb(home)
+    _wait(lambda: BREAK_SET_SENT in _stub_log(home),
+          "gdb to be told of the breakpoint once it has answered",
+          STOP_TIMEOUT_S, state_fn=lambda: _stub_log(home))
+
+
+# @scenario SC-debug-49
+@needs("gdb", "gcc")
+@pytest.mark.parametrize("xwpe", [STUB_ENV], indirect=True)
+def test_gdb_remove_all_typed_while_it_answers_is_told_after_the_answer(xwpe):
+    """Ctrl-G M typed while gdb has not answered is not refused: once gdb
+    answers it is told to delete the breakpoint, so the next Run goes on
+    past the line."""
+    home = os.path.dirname(xwpe.srcfile)
+    _stop_held_on_where(xwpe, home)
+    xwpe.key("ctrl+g", "m", delay=0.6)
+    assert not _deletes_sent(home), \
+        "gdb is held, it cannot have been told yet:\n%s" % _stub_log(home)
+    _release_gdb(home)
+    _wait(lambda: _deletes_sent(home),
+          "gdb to be told to delete the breakpoint once it has answered",
+          STOP_TIMEOUT_S, state_fn=lambda: _stub_log(home))
     _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
           "the stop to be drawn as the green bar once gdb answers",
           STOP_TIMEOUT_S)

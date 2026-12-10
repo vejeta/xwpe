@@ -548,6 +548,42 @@ def test_e2_a_project_opened_on_the_way_to_main_keeps_the_editors_start_stop(
             "the start stop is dropped from gdb once: %s" % cmds
 
 
+# @scenario SC-debug-49
+def test_e2_a_project_opened_while_the_program_runs_replaces_the_breakpoints(
+        tmp_path):
+    """The user's breakpoint is on line 9 and the program runs towards it
+    (held in its constructor).  Open Project with BREAKPOINTS=p.c:10 is not
+    refused: the project's list replaces the user's, so the program stops on
+    10 and never on 9, and the margin shows only the project's line.  (Green
+    on the tree before this pass too: the project load already told the
+    running debugger.  The row guards it against the Remove all path.)"""
+    dbg._need("gcc", "gdb")
+    (tmp_path / "p.prj").write_text(START_PRJ_TEXT)
+    gate = program_gate.ProgramGate(tmp_path)
+    prog = gate.fill_with(START_PROG, gate.line("c", fixed_pass=1))
+    with WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5) as w:
+        w.key(DOWN * (START_STOP_LINE - 1), delay=0.4)
+        w.key(CTRL_G, "b", delay=0.4)
+        assert START_STOP_LINE in _margin(w), dbg._screen(w)
+        w.key(CTRL_G, "r", delay=0.8)
+        assert dbg._wait_for(w, lambda: "^Brk Pause" in dbg._bottom_bar(w),
+                             dbg.STEP_TIMEOUT_S), dbg._screen(w)
+        assert gate.arrived(w, 1), dbg._screen(w)
+        _open_the_project_from_the_menu(w)
+        dbg._source_window_on_top(w)
+        assert w.alive(), "the editor died:\n%s" % w.process_report()
+        gate.open(1)
+        assert dbg._wait_for(
+            w, lambda: dbg._mark_line(w) in (START_STOP_LINE,
+                                             START_PRJ_BREAK_LINE),
+            dbg.START_TIMEOUT_S), dbg._screen(w)
+        assert dbg._mark_line(w) == START_PRJ_BREAK_LINE, \
+            "the project's list replaces the user's: the program should " \
+            "stop on line %d, the mark is on %s:\n%s" \
+            % (START_PRJ_BREAK_LINE, dbg._mark_line(w), dbg._screen(w))
+        assert START_STOP_LINE not in _margin(w), dbg._screen(w)
+
+
 def _delete_commands(cmds):
     """The places of gdb's commands that delete a breakpoint by number."""
     return [i for i, c in enumerate(cmds) if c.startswith(("d ", "delete "))]

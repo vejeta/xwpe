@@ -120,7 +120,7 @@ tests/test_compile_and_messages.py WS=4
 tests/test_debugger_chain_outcome.py WD=1
 tests/test_debugger_dies_with_editor.py WD=1
 tests/test_debugger_ends.py WS=2
-tests/test_debugger_integration.py WD=9 WE=2 WF=11 WS=5
+tests/test_debugger_integration.py WD=9 WE=2 WF=11 WS=2
 tests/test_debugger_watchdog.py WE=2
 tests/test_file_manager_copy.py WS=22
 tests/test_file_manager_folder.py WS=20
@@ -271,7 +271,6 @@ tests/test_ai_read_scope.py WT=3
 tests/test_ai_scroll.py WT=1
 tests/test_autosave_copy.py WT=1
 tests/test_child_signals.py WT=2
-tests/test_debugger_integration.py WT=1
 tests/test_debugger_watchdog.py WT=1
 tests/test_go_dap.py WT=2
 tests/test_run_ends.py WT=1
@@ -352,7 +351,7 @@ tests/wpe_driver.py WU=1
 tests/x11/test_debugger_ends.py WU=1
 tests/x11/test_display_lost.py WU=1
 tests/x11/test_font_query.py WU=1
-# Rule WL, measured on the tree: 39 loops in 20 files.
+# Rule WL, measured on the tree: 38 loops in 19 files.
 tests/live_ai.py WL=1
 tests/test_ai_agent_gaps.py WL=1
 tests/test_ai_agent_run_contracts.py WL=1
@@ -365,7 +364,6 @@ tests/test_autosave_copy.py WL=1
 tests/test_buffer_owner.py WL=1
 tests/test_child_signals.py WL=2
 tests/test_compile_and_messages.py WL=1
-tests/test_debugger_integration.py WL=1
 tests/test_debugger_watchdog.py WL=1
 tests/test_gui_owner.py WL=4
 tests/test_macos_smoke.py WL=4

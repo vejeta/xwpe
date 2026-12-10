@@ -3043,18 +3043,24 @@ def _type_until_the_editor_ends(w):
     """Type a key every DAP_END_KEY_EVERY_S until the editor has ended;
     returns the seconds it took and the clock ticks it used meanwhile."""
     editor = w.proc.pid
-    first = last = _cpu_ticks(editor)
-    start = time.time()
-    while w.proc.poll() is None and time.time() - start < DAP_END_BOUND_S:
+    ticks = {"first": _cpu_ticks(editor)}
+    ticks["last"] = ticks["first"]
+    watch = gui_owner.Stopwatch()
+
+    def type_a_key_and_see_if_it_ended():
         try:
             os.write(w.master_fd, b"x")
         except OSError:
             pass
-        w._drain(DAP_END_KEY_EVERY_S)
         now = _cpu_ticks(editor)
         if now is not None:
-            last = now
-    return time.time() - start, last - first
+            ticks["last"] = now
+        return w.proc.poll() is not None
+
+    assert wait_until(w, type_a_key_and_see_if_it_ended, DAP_END_BOUND_S,
+                      what="the editor to end while keys are typed",
+                      turn_s=DAP_END_KEY_EVERY_S), "the editor did not end"
+    return watch.took(), ticks["last"] - ticks["first"]
 
 
 # @scenario SC-debug-70
@@ -12124,6 +12130,39 @@ def test_pdb_keys_reach_the_editor_while_it_answers(tmp_path):
             % _screen(w)
         _pdb_stub_release(tmp_path)
         _assert_solid(w, PDB_TOGGLE_LINE, "set while pdb was held")
+
+
+# @scenario SC-debug-49
+def test_pdb_remove_all_typed_while_it_answers_is_applied(tmp_path):
+    """Ctrl-G M typed while pdb has not answered a watch at a step's stop is
+    not refused: the margin loses its breakpoint at the key, and once pdb has
+    answered the next Run goes on past the line it had on 4."""
+    _need("python3")
+    with WpeSession(str(tmp_path), PDB_STEPS_PROG, filename="p.py",
+                    wait=1.5,
+                    env_extra=_pdb_stub_env(PDB_WATCH_ASKED, nth=2)) as w:
+        _stop_on(w, PDB_STEPS_BREAK_LINE)
+        _go_to_line(w, PDB_TOGGLE_LINE)
+        w.key(CTRL_G, "b", delay=0.4)
+        _add_watch(w, PDB_WATCH)
+        assert _wait_for(w, lambda: _watch_value(w, PDB_WATCH) == 42,
+                         STEP_TIMEOUT_S), _screen(w)
+        w.key(F8, delay=0.3)
+        _pdb_stub_holds(w, tmp_path, PDB_WATCH_ASKED)
+        w.key(CTRL_G, "m", delay=0.5)
+        assert PDB_TOGGLE_LINE not in (_breakpoint_lines(w) +
+                                       _unconfirmed_lines(w)), \
+            "Remove all was typed and the margin still marks line %d:\n%s" \
+            % (PDB_TOGGLE_LINE, _screen(w))
+        _pdb_stub_release(tmp_path)
+        assert _wait_for(w, lambda: _mark_line(w) == PDB_STEPS_NEXT_LINE,
+                         STEP_TIMEOUT_S), _screen(w)
+        w.key(CTRL_G, "r", delay=0.3)
+        assert not _wait_for(w, lambda: _mark_line(w) == PDB_TOGGLE_LINE,
+                             GDB_RACE_RUNS_S), \
+            "Remove all was typed and the program stopped on its line %d " \
+            "again (status row: %r):\n%s" \
+            % (PDB_TOGGLE_LINE, _bottom_bar(w), _screen(w))
 
 
 PDB_ANSWER_ENDS = {
