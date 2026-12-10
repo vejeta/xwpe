@@ -382,6 +382,7 @@ int wpe_key_from_keysym(unsigned long keysym, unsigned *mods, WpeBaseKey *base)
 }
 int wpe_keysym_chord_codepoint(unsigned long keysym) { (void)keysym; return 0; }
 int wpe_keysym_is_chord_letter(unsigned long keysym) { (void)keysym; return 0; }
+int wpe_keysym_alt_side(unsigned long keysym) { (void)keysym; return 0; }
 int wpe_layout_run_pending(void) { return 0; }
 void wpe_layout_screen_resized(int old_scol, int old_slns)
 {

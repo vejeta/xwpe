@@ -1596,7 +1596,7 @@ TESTS += tests/check-x11-input-method.sh
 if HAVE_X11
 check_PROGRAMS += test_xim
 TESTS += test_xim
-test_xim_SOURCES = tests/test_xim.c we_xim.c
+test_xim_SOURCES = tests/test_xim.c we_xim.c we_keymap.c
 test_xim_CFLAGS = $(TEST_CFLAGS) $(X_CFLAGS) $(XFT_CFLAGS) $(NCURSESW_CFLAGS)
 endif
 
@@ -2286,7 +2286,9 @@ EXTRA_DIST = \
   tests/test_xbackbuf.c \
   tests/test_xim.c \
   tests/check-x11-input-method.sh \
+  tests/x11-queue-readers.txt \
   tests/x11/test_input_method.py \
+  tests/x11/test_alt_side.py \
   tests/test_xcells.c \
   tests/test_hold.c \
   tests/test_grid.c \

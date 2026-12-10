@@ -36,6 +36,8 @@
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
 
+#include "we_keymap.h"
+
 /**
  * e_x_im_open - Open the input method and its context for the editor window.
  * @display: the connection the window is on.
@@ -71,6 +73,76 @@ void e_x_im_close(void);
  */
 int e_x_im_lookup(XKeyEvent *event, char *buffer_return, int buffer_size,
 		  KeySym *keysym_return);
+
+/**
+ * e_x_im_focus_event - Follow the window's keyboard focus.
+ * @event: a FocusIn or FocusOut of the editor window.
+ *
+ * What the user gets: the input method knows when the window has the
+ * keyboard, so a platform that composes text for the window (the Mac's dead
+ * keys and Option layer) starts and stops with it, and an accent typed in
+ * another window never lands in this one.  FocusIn gives the context the
+ * focus; FocusOut takes it away and drops the editor's own pending dead key.
+ * The input method's half composition is left to the input method, as the
+ * terminal emulators leave it (no XmbResetIC here): it decides whether a dead
+ * key typed before the window lost the keyboard still counts when it is back.
+ * Focus events of a pointer or keyboard grab (a menu of the window manager)
+ * do not change who holds the keyboard and are ignored.
+ */
+void e_x_im_focus_event(const XFocusChangeEvent *event);
+
+/* The sides of the keyboard whose Alt (or Meta) key acts as Alt in the
+ * editor: a mask of these two bits.  The other side composes text, as the
+ * right Option key of a Mac does for the characters of its layout. */
+#define E_X_ALT_NONE WPE_ALT_SIDE_NONE
+#define E_X_ALT_LEFT WPE_ALT_SIDE_LEFT
+#define E_X_ALT_RIGHT WPE_ALT_SIDE_RIGHT
+#define E_X_ALT_BOTH (E_X_ALT_LEFT | E_X_ALT_RIGHT)
+
+/**
+ * e_x_im_set_alt_sides - Say which Alt keys act as Alt.
+ * @sides: E_X_ALT_NONE, E_X_ALT_LEFT, E_X_ALT_RIGHT or E_X_ALT_BOTH.
+ *
+ * Read from the xwpe*altSide resource at start.  Until it is called the left
+ * key acts as Alt and the right key composes.
+ */
+void e_x_im_set_alt_sides(int sides);
+
+/**
+ * e_x_im_alt_sides - The sides set to act as Alt.
+ *
+ * Return: the mask of E_X_ALT_LEFT and E_X_ALT_RIGHT.
+ */
+int e_x_im_alt_sides(void);
+
+/**
+ * e_x_im_note_modifier - Follow which Alt keys are held down.
+ * @keysym: the key symbol of a key press or release.
+ * @pressed: non-zero for a press, 0 for a release.
+ *
+ * The server tells which side an Alt or Meta key is on only in that key's own
+ * event, and its modifier mask folds both sides into one bit.  So the owner
+ * follows the Alt_L, Meta_L, Alt_R and Meta_R key events themselves.  Other
+ * keys change nothing.  The state is forgotten when the window loses the
+ * keyboard, because the release then goes to another window.
+ */
+void e_x_im_note_modifier(KeySym keysym, int pressed);
+
+/**
+ * e_x_im_alt_state - The modifier state of a key event, with Alt kept only
+ * when an Alt key that acts as Alt is held.
+ * @state: the event's state mask.
+ * @altmask: the modifier bit the editor takes as Alt.
+ *
+ * What the user gets: with the left Option or Alt key as Alt, Alt-F opens
+ * the File menu, and the right key typed with a letter gives the letter its
+ * layout composes (right Option-E then E gives the accent), not a menu.  A
+ * key event that shows the Alt bit while no Alt key is known to be down (a
+ * latched modifier, a press the editor did not see) keeps it.
+ * Return: @state, without @altmask when the Alt held is of a side that
+ * composes.
+ */
+unsigned int e_x_im_alt_state(unsigned int state, unsigned int altmask);
 
 /**
  * e_x_im_reset - Drop what is half typed.

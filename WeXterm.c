@@ -1316,6 +1316,36 @@ void WpeXGeometryGet(XrmDatabase xresdb, XrmQuark *name_list,
  return ;
 }
 
+/**
+ * WpeXAltSideGet - Read which Alt keys act as Alt from the xwpe*altSide
+ * resource.
+ * @xresdb: the resource database; @name_list, @class_list: the name and class
+ * quark lists, whose second element this sets.
+ *
+ * What the user gets: "left" (the default) makes the left Alt or Option key
+ * the Alt of the menus and chords while the right key types the characters
+ * of the layout; "right" the reverse, "both" makes both act as Alt and
+ * "none" makes neither.  Anything else leaves the default.
+ */
+static void WpeXAltSideGet(XrmDatabase xresdb, XrmQuark *name_list,
+                           XrmQuark *class_list)
+{
+ XrmRepresentation return_value;
+ XrmValue xval;
+
+ e_x_im_set_alt_sides(E_X_ALT_LEFT);
+ name_list[1] = XrmStringToQuark("altSide");
+ class_list[1] = XrmStringToQuark("AltSide");
+ if (!XrmQGetResource(xresdb, name_list, class_list, &return_value, &xval))
+  return;
+ if (WpeStrccmp((char *)xval.addr, "right") == 0)
+  e_x_im_set_alt_sides(E_X_ALT_RIGHT);
+ else if (WpeStrccmp((char *)xval.addr, "both") == 0)
+  e_x_im_set_alt_sides(E_X_ALT_BOTH);
+ else if (WpeStrccmp((char *)xval.addr, "none") == 0)
+  e_x_im_set_alt_sides(E_X_ALT_NONE);
+}
+
 /* - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - *\
   WpeXOptionsGet - Get miscellaneous options from the X resources.
 
@@ -1365,6 +1395,7 @@ void WpeXOptionsGet(XrmDatabase xresdb, XrmQuark *name_list,
    }
   }
  }
+ WpeXAltSideGet(xresdb, name_list, class_list);
  *iconic = NormalState;
  name_list[1] = XrmStringToQuark("iconic");
  class_list[1] = XrmStringToQuark("Iconic");
@@ -1707,7 +1738,8 @@ void WpeXInit(int *argc, char **argv)
  }
  XSelectInput(WpeXInfo.display, WpeXInfo.window, ExposureMask |
    KeyPressMask | ButtonPressMask | ButtonReleaseMask |
-   Button1MotionMask | StructureNotifyMask);
+   Button1MotionMask | StructureNotifyMask | FocusChangeMask |
+   KeyReleaseMask);
 
  if(!XGetWMProtocols(WpeXInfo.display, WpeXInfo.window, &atom_list, &atom_num))
  {
@@ -1873,6 +1905,10 @@ void WpeXInit(int *argc, char **argv)
     is a no-op under a real libX11.  Registered here, once, after the window,
     font metrics, back buffer and initial grid are all set up. */
  { extern void e_x_register_live_resize(void); e_x_register_live_resize(); }
+
+ /* Which Option keys the shim gives as Alt is told once, after the resource
+    that says so was read. */
+ { extern void e_x_tell_shim_alt_sides(void); e_x_tell_shim_alt_sides(); }
 
  return;
 }

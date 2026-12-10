@@ -1808,6 +1808,23 @@ refusal would make the editor unusable after every checkout, and a silent
 write loses another project's list.
 @end table
 
+@section The two Alt keys
+
+@table @asis
+@item The right Alt key on X11
+@cindex right Alt key
+@cindex altSide
+Kruse's 1.4.2 and Payne's 1.5.30a took any key that set the Alt modifier as
+Alt, the left key and the right key alike.  Now the left key is Alt and the
+right key types what the keyboard layout gives it, such as an accent after a
+dead key, where the layout has such characters.  Setting @samp{xwpe*altSide:
+both} in the X resources restores the old behaviour, and @samp{right} or
+@samp{none} give the other choices (see @ref{Configuration}).  The reason: the
+Option key of a Mac, and the right Alt key of many layouts, is how the
+characters @samp{@@}, @samp{[}, @samp{@{} and the accents are typed, and a
+key cannot be both the menu key and the key that types them.
+@end table
+
 @section Clicks with several modifier keys
 
 @table @asis

@@ -1812,6 +1812,20 @@ static void e_x_key_facts(WpeKeyFacts *facts)
 }
 
 /**
+ * e_x_note_key_release - Follow a key let go, for the Alt keys held.
+ * @ev: the KeyRelease event.
+ *
+ * What the user gets: after the right Alt key is let go the left one is Alt
+ * again for the next key, and the other way round.  The server tells the
+ * side of an Alt key only in the key's own event, so the editor follows the
+ * presses and the releases of those keys itself.
+ */
+static void e_x_note_key_release(XKeyEvent *ev)
+{
+ e_x_im_note_modifier(XLookupKeysym(ev, 0), 0);
+}
+
+/**
  * e_x_key_press_code - The editor's code for one key press.
  * @ev: the KeyPress event.
  *
@@ -1828,10 +1842,17 @@ static int e_x_key_press_code(XKeyEvent *ev)
  int charcount;
  unsigned char buffer[BUFSIZE];
  unsigned int key_b;
+ XKeyEvent seen;
  int c;
 
- charcount = e_x_im_lookup(ev, (char *)buffer, BUFSIZE, &keysym);
- key_b = ev->state;
+ /* Which Alt key is held decides whether the event is an Alt chord: the
+    left key (by default) is Alt, the right one composes, so the state the
+    rest of the reader and the input method see has no Alt bit for it. */
+ seen = *ev;
+ seen.state = e_x_im_alt_state(ev->state, WpeXInfo.altmask);
+ charcount = e_x_im_lookup(&seen, (char *)buffer, BUFSIZE, &keysym);
+ e_x_im_note_modifier(keysym, 1);
+ key_b = seen.state;
  e_x_key_noted_keysym = keysym;
  e_x_key_noted_state = key_b;
  /* A chord with Ctrl or Alt is decided by the key's place on the
@@ -1928,6 +1949,7 @@ static void e_x_click_modifiers(unsigned int key_b)
 {
  int k = 0;
 
+ key_b = e_x_im_alt_state(key_b, WpeXInfo.altmask);
  if (key_b & ShiftMask)
   k |= E_X_CLICK_SHIFT;
  if (key_b & ControlMask)
@@ -2134,6 +2156,29 @@ void e_x_register_live_resize(void)
 {
  if (libx11CompatRegisterLiveResizeReflow)
   libx11CompatRegisterLiveResizeReflow(e_x_live_resize_reflow);
+}
+
+/* The shim's call that says which Option keys act as Meta (Mod1).  Weak for
+   the same reason, and it is also in configure's xwpe_shim_hooks. */
+extern void libx11CompatSetOptionAsMeta(int) __attribute__((weak));
+
+/**
+ * e_x_tell_shim_alt_sides - Ask the macOS window layer to give the Option
+ * keys the editor takes as Alt as Alt, and let the others compose.
+ *
+ * What the user of a Mac gets: the left Option key opens the menus (Option-F
+ * is Alt-F) while the right Option key types the characters of the layout,
+ * @, [ and { included.  The shim's default is that Option composes; the
+ * editor asks for its Alt sides once, at start, with the same bits as the
+ * xwpe*altSide resource.  Under a real libX11 the call does not exist and
+ * nothing happens.
+ */
+void e_x_tell_shim_alt_sides(void)
+{
+ if (!libx11CompatSetOptionAsMeta)
+  return;
+ libx11CompatSetOptionAsMeta(e_x_im_alt_sides());
+ wpe_ui_trace("x11 option as meta sides=%d", e_x_im_alt_sides());
 }
 
 /**
@@ -2415,6 +2460,13 @@ int e_x_getch()
     break;
    case SelectionClear:
     e_x_answer_selection_clear();
+    break;
+   case KeyRelease:
+    e_x_note_key_release(&report.xkey);
+    break;
+   case FocusIn:
+   case FocusOut:
+    e_x_im_focus_event(&report.xfocus);
     break;
    default:
     break;
@@ -2958,10 +3010,11 @@ static Bool e_x_hold_keeps(Display *dpy, XEvent *ev, XPointer arg)
  *
  * The window's repaint and size events (the size is only noted, the owner of
  * the hold takes it at its one point) and another client's request for the
- * selection we own or the end of our ownership, which draw nothing.  What
+ * selection we own or the end of our ownership, which draw nothing, and the
+ * window's keyboard focus events, which go to the input method's owner.  What
  * the user gets: another program asking for the selected text is answered
- * while a button is down, not after the release.  The test XCheckIfEvent
- * runs.
+ * while a button is down, not after the release, and a focus change during
+ * the hold is not lost.  The test XCheckIfEvent runs.
  * Return: True for an event of the served set.
  */
 static Bool e_x_hold_serves(Display *dpy, XEvent *ev, XPointer arg)
@@ -2969,7 +3022,8 @@ static Bool e_x_hold_serves(Display *dpy, XEvent *ev, XPointer arg)
  (void)dpy;
  (void)arg;
  return (ev->type == Expose || ev->type == ConfigureNotify ||
-         ev->type == SelectionRequest || ev->type == SelectionClear)
+         ev->type == SelectionRequest || ev->type == SelectionClear ||
+         ev->type == FocusIn || ev->type == FocusOut)
         ? True : False;
 }
 
@@ -3189,6 +3243,8 @@ static void e_x_hold_serve_queued(void)
    e_x_answer_selection_request(&ev.xselectionrequest);
   else if (ev.type == SelectionClear)
    e_x_answer_selection_clear();
+  else if (ev.type == FocusIn || ev.type == FocusOut)
+   e_x_im_focus_event(&ev.xfocus);
   else
   {
    XPutBackEvent(WpeXInfo.display, &ev);

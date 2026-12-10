@@ -26,6 +26,57 @@ static int e_x_im_is_open;
 /* The dead key the editor's own table waits to combine with the next letter. */
 static KeySym e_x_im_dead_pending;
 
+/* Which Alt keys act as Alt, and which Alt or Meta keys are held down. */
+static int e_x_im_alt_acting = E_X_ALT_LEFT;
+static int e_x_im_alt_held;
+
+void e_x_im_set_alt_sides(int sides)
+{
+ e_x_im_alt_acting = sides & E_X_ALT_BOTH;
+}
+
+int e_x_im_alt_sides(void)
+{
+ return e_x_im_alt_acting;
+}
+
+/**
+ * e_x_im_side_of_key - The side of the keyboard an Alt or Meta key is on.
+ * @keysym: a key symbol.
+ *
+ * Return: E_X_ALT_LEFT, E_X_ALT_RIGHT, or E_X_ALT_NONE for any other key.
+ */
+static int e_x_im_side_of_key(KeySym keysym)
+{
+ return wpe_keysym_alt_side((unsigned long)keysym);
+}
+
+void e_x_im_note_modifier(KeySym keysym, int pressed)
+{
+ int side = e_x_im_side_of_key(keysym);
+
+ if (side == E_X_ALT_NONE)
+  return;
+ if (pressed)
+  e_x_im_alt_held |= side;
+ else
+  e_x_im_alt_held &= ~side;
+}
+
+unsigned int e_x_im_alt_state(unsigned int state, unsigned int altmask)
+{
+ if (!(state & altmask))
+  return state;
+ if (e_x_im_alt_acting == E_X_ALT_BOTH)
+  return state;
+ if (e_x_im_alt_held == 0 && e_x_im_alt_acting != E_X_ALT_NONE)
+  return state;
+ if (e_x_im_alt_held & e_x_im_alt_acting)
+  return state;
+ wpe_ui_trace("xim alt of a side that composes");
+ return state & ~altmask;
+}
+
 /**
  * e_x_im_no_key - The answer for a key that cannot be decoded.
  * @keysym_return: receives NoSymbol, so no dead key is left waiting for the
@@ -112,8 +163,30 @@ static void e_x_im_claim_focus(void)
  wpe_ui_trace("xim focus by key");
 }
 
+void e_x_im_focus_event(const XFocusChangeEvent *event)
+{
+ if (!e_x_im_context)
+  return;
+ if (event->mode == NotifyGrab || event->mode == NotifyUngrab)
+  return;
+ if (!e_x_conn_usable("the input method"))
+  return;
+ if (event->type == FocusIn)
+ {
+  XSetICFocus(e_x_im_context);
+  e_x_im_focused = 1;
+  wpe_ui_trace("xim focus in");
+  return;
+ }
+ XUnsetICFocus(e_x_im_context);
+ e_x_im_focused = 0;
+ e_x_im_dead_pending = 0;
+ e_x_im_alt_held = 0;
+ wpe_ui_trace("xim focus out");
+}
+
 /**
- * e_x_im_lookup_composed - Decode a key through the input method's context.
+ * e_x_im_lookup_composed -Decode a key through the input method's context.
  * @event: the KeyPress.
  * @buffer_return: receives the text.
  * @buffer_size: its size.

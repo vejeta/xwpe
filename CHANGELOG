@@ -27,6 +27,16 @@ Bugs fixed in 1.6.x:
   One file now owns the input method and the half typed accent.  A dead key
   typed before a question or message box is dropped with the other keys typed
   ahead, and no longer swallows the key that answers the box.
+* The X11 window tells its input method when the window gains or loses the
+  keyboard, also while a mouse button is held, so an accent typed in another
+  window never lands in the editor and a half typed accent is left to the
+  input method when the window comes back.
+* In the X11 window the left Alt (or Option) key is Alt and the right one types
+  what the layout gives it, so on a Mac Option-F opens the File menu while the
+  right Option key still types accents and characters such as @, [ and {.  The
+  X resource xwpe*altSide (left, right, both or none) changes the choice;
+  "both" gives back the earlier behaviour.  Under the macOS window layer the
+  editor asks it for the same sides, once, at start.
 * A click made with Ctrl and Shift (or Alt) held down in the X11 window
   reaches the editor with all the modifiers, as it does on Wayland.  Before,
   only the first of them was seen, and the click that a wait takes off the

@@ -11,6 +11,8 @@
  *
  *  - it defines libx11CompatRegisterLiveResizeReflow, the weak symbol the
  *    editor registers its hook through, so the editor registers it;
+ *  - it defines libx11CompatSetOptionAsMeta, which the editor calls once at
+ *    start to say which Option keys act as Alt, and writes what it was told;
  *  - it wraps XPending, XFlush and XQueryPointer; when the row asks (the
  *    arm file named by XWPE_FAKE_SHIM_ARM) the wrapper calls the stored hook
  *    with the row's sizes from inside the call, and passes on to the real
@@ -390,6 +392,20 @@ void libx11CompatRegisterLiveResizeReflow(void (*reflow)(int, int))
 {
  fake_hook = reflow;
  fake_trace("fake hook registered");
+}
+
+/**
+ * libx11CompatSetOptionAsMeta - Receive which Option keys the editor wants as
+ * Alt.
+ * @sides: 1 for the left key, 2 for the right key, 3 for both, 0 for none.
+ *
+ * The editor reaches this through a weak reference at start, once, so a row
+ * can tell that the call is made when the shim has it.  Only the call is
+ * recorded: the stand-in has no Option key to give the meaning to.
+ */
+void libx11CompatSetOptionAsMeta(int sides)
+{
+ fake_trace("fake option as meta sides=%d", sides);
 }
 
 /** XPending - The key reader's look at the queue: a place the shim pumps. */

@@ -1,0 +1,36 @@
+# The functions of we_xterm.c that take events off the X queue, and how each
+# treats the window's focus events (tests/check-x11-input-method.sh, rule 6).
+#
+# A focus event taken by a reader that does not hand it to the owner of the
+# input method (e_x_im_focus_event) is lost, and the input context then
+# believes the window has, or has not, the keyboard when the reverse is true.
+# Each line is "function|class|tokens":
+#
+#   focus-owner   the function hands focus events to e_x_im_focus_event
+#   no-focus      the function cannot match a focus event: every token is a
+#                 mask or event type that is not a focus event (ExposureMask,
+#                 StructureNotifyMask, KeyPressMask, ButtonPressMask, Expose,
+#                 ConfigureNotify, PropertyNotify, SelectionNotify) used in its
+#                 body, or a named predicate it uses that holds no FocusIn or
+#                 FocusOut
+#   focus-served  the function takes what a predicate says, and the predicate
+#                 leaves out what e_x_hold_serves holds, which names the focus
+#                 events and is answered by e_x_hold_serve_queued
+#
+# A reader that is not listed fails the check, and so does a line that names
+# no reader. The list may only fall, unless the pass that adds a reader names
+# its class here.
+e_clip_x_answer_arrived|no-focus|SelectionNotify
+e_x_answer_configure|no-focus|ConfigureNotify
+e_x_answer_expose|no-focus|Expose
+e_x_apply_configure|no-focus|ConfigureNotify
+e_x_get_server_time|no-focus|PropertyNotify
+e_x_getch|focus-owner|e_x_im_focus_event
+e_x_hold_first_decisive|no-focus|e_x_probe_finds_first_key_or_release
+e_x_hold_serve_queued|focus-owner|e_x_im_focus_event
+e_x_hold_take_queued|focus-served|e_x_hold_takes
+e_x_key_take|no-focus|e_x_is_press_of
+e_x_serve_display|no-focus|ExposureMask,StructureNotifyMask
+e_x_take_press|no-focus|ButtonPressMask,KeyPressMask
+e_x_type_ahead_drop|no-focus|KeyPressMask,ButtonPressMask
+e_x_wait_for_event|no-focus|e_x_probe_wakes_a_hold,e_x_probe_wakes_a_hold_or_key,e_x_probe_wakes_a_key_wait

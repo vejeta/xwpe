@@ -29,6 +29,18 @@
  *                with no context only the pending dead key; a reset with
  *                nothing half typed frees nothing, and may repeat
  *   pending      the dead key is remembered, read and dropped
+ *   focus        a focus event before the open does nothing; FocusIn focuses
+ *                the context once and a key then claims nothing; FocusOut
+ *                unfocuses it and drops the pending dead key, with no reset
+ *                of the input method, and the next key claims the focus
+ *                again; events of a grab and events after a lost server
+ *                change nothing
+ *   alt          the Alt bit of a key's state is kept when no Alt key is
+ *                known to be down, or when a key of a side that acts as Alt
+ *                is; it goes when only keys of the other side are down; by
+ *                default the left side acts; right, both and none are read
+ *                back; Meta_L and Meta_R count as their sides, other
+ *                modifiers as nothing; a FocusOut forgets the keys held
  */
 #include <stdio.h>
 #include "linebuf.h"
@@ -143,6 +155,12 @@ void XSetICFocus(XIC ic)
 {
 	(void)ic;
 	rec('F');
+}
+
+void XUnsetICFocus(XIC ic)
+{
+	(void)ic;
+	rec('U');
 }
 
 Bool XFilterEvent(XEvent *event, Window w)
@@ -370,6 +388,122 @@ static void case_reset(void)
 	chk_str("reset twice: asked each time, harmless", xlog, "RR");
 }
 
+static void focus_event(int type, int mode)
+{
+	XFocusChangeEvent ev;
+
+	memset(&ev, 0, sizeof ev);
+	ev.type = type;
+	ev.mode = mode;
+	e_x_im_focus_event(&ev);
+}
+
+static void case_focus(void)
+{
+	char buf[16];
+	KeySym ks = 0;
+
+	begin();
+	focus_event(FocusIn, NotifyNormal);
+	chk_str("focus before open: no call", xlog, "");
+
+	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
+	log_clear();
+	focus_event(FocusIn, NotifyNormal);
+	chk_str("focus in: the context is focused", xlog, "F");
+	log_clear();
+	key(buf, sizeof buf, &ks);
+	chk_str("key after focus in: no second focus", xlog, "TL");
+
+	log_clear();
+	e_x_im_compose_set(DEAD_ACUTE);
+	focus_event(FocusOut, NotifyNormal);
+	chk_str("focus out: unfocused, nothing reset", xlog, "U");
+	chk("focus out: the pending dead key is dropped",
+	    (long)e_x_im_compose_pending(), 0);
+	log_clear();
+	key(buf, sizeof buf, &ks);
+	chk_str("key after focus out: focus claimed again", xlog, "FTL");
+
+	log_clear();
+	focus_event(FocusOut, NotifyGrab);
+	focus_event(FocusIn, NotifyUngrab);
+	chk_str("focus events of a grab are ignored", xlog, "");
+
+	WpeXInfo.lost = 1;
+	focus_event(FocusOut, NotifyNormal);
+	chk_str("focus after a lost server: no request", xlog, "");
+}
+
+static void case_alt_state(void)
+{
+	const unsigned int ALT = Mod1Mask;
+	const unsigned int OTHER = ShiftMask | ControlMask;
+
+	begin();
+	e_x_im_set_alt_sides(E_X_ALT_LEFT);
+	e_x_im_note_modifier(XK_Alt_L, 0);
+	e_x_im_note_modifier(XK_Alt_R, 0);
+	chk("alt: a state without the bit is as it was",
+	    e_x_im_alt_state(OTHER, ALT), OTHER);
+	chk("alt: the bit with no Alt key known to be down is kept",
+	    e_x_im_alt_state(ALT | OTHER, ALT), ALT | OTHER);
+
+	e_x_im_note_modifier(XK_Alt_L, 1);
+	chk("alt: the left key acts as Alt by default",
+	    e_x_im_alt_state(ALT | OTHER, ALT), ALT | OTHER);
+	e_x_im_note_modifier(XK_Alt_L, 0);
+
+	e_x_im_note_modifier(XK_Alt_R, 1);
+	chk("alt: the right key composes by default",
+	    e_x_im_alt_state(ALT | OTHER, ALT), OTHER);
+	e_x_im_note_modifier(XK_Meta_L, 1);
+	chk("alt: Meta_L is a left key too",
+	    e_x_im_alt_state(ALT, ALT), ALT);
+	e_x_im_note_modifier(XK_Meta_L, 0);
+	e_x_im_note_modifier(XK_Alt_R, 0);
+	chk("alt: both let go is as no key known",
+	    e_x_im_alt_state(ALT, ALT), ALT);
+
+	e_x_im_note_modifier(XK_Meta_R, 1);
+	chk("alt: Meta_R is a right key too",
+	    e_x_im_alt_state(ALT, ALT), 0);
+	e_x_im_note_modifier(XK_Meta_R, 0);
+	e_x_im_note_modifier(XK_Shift_L, 1);
+	chk("alt: another modifier changes nothing",
+	    e_x_im_alt_state(ALT, ALT), ALT);
+
+	e_x_im_set_alt_sides(E_X_ALT_RIGHT);
+	e_x_im_note_modifier(XK_Alt_L, 1);
+	chk("alt: with the right side as Alt the left key composes",
+	    e_x_im_alt_state(ALT, ALT), 0);
+	e_x_im_note_modifier(XK_Alt_R, 1);
+	chk("alt: and the right key is Alt",
+	    e_x_im_alt_state(ALT, ALT), ALT);
+
+	e_x_im_set_alt_sides(E_X_ALT_BOTH);
+	e_x_im_note_modifier(XK_Alt_R, 0);
+	chk("alt: with both sides either key is Alt",
+	    e_x_im_alt_state(ALT, ALT), ALT);
+
+	e_x_im_set_alt_sides(E_X_ALT_NONE);
+	chk("alt: with none no key is Alt",
+	    e_x_im_alt_state(ALT, ALT), 0);
+	e_x_im_note_modifier(XK_Alt_L, 0);
+	chk("alt: with none even an unknown key is not",
+	    e_x_im_alt_state(ALT, ALT), 0);
+	chk("alt: the sides read back", e_x_im_alt_sides(), E_X_ALT_NONE);
+
+	e_x_im_set_alt_sides(E_X_ALT_LEFT);
+	e_x_im_note_modifier(XK_Alt_R, 1);
+	log_clear();
+	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
+	focus_event(FocusOut, NotifyNormal);
+	e_x_im_open(FAKE_DISPLAY, FAKE_WINDOW);
+	chk("alt: a FocusOut forgets the keys held",
+	    e_x_im_alt_state(ALT, ALT), ALT);
+}
+
 static void case_pending(void)
 {
 	begin();
@@ -394,6 +528,8 @@ int main(void)
 	case_close();
 	case_reset();
 	case_pending();
+	case_focus();
+	case_alt_state();
 	if (fails) {
 		printf("test_xim: %d failure(s)\n", fails);
 		return 1;
