@@ -56,8 +56,8 @@ def test_the_editors_exit_ends_the_debugger_and_its_program(dbx_stub, xwpe):
     _go_to_line(xwpe, DBX_BREAK_LINE)
     xwpe.key("ctrl+g", "b", delay=0.6)
     xwpe.key("ctrl+g", "r", delay=1.0)
-    assert _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
-                 STOP_TIMEOUT_S), "Ctrl-G R should stop on the breakpoint"
+    _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
+          "Ctrl-G R to stop on the breakpoint", STOP_TIMEOUT_S)
     pid = _read_pid(os.path.join(home, STUB_PID_FILE))
     assert pid, "the stand-in wrote no PID"
     try:

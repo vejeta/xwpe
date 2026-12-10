@@ -67,9 +67,9 @@ def _marked_stop(xwpe, nbytes):
     _go_to_line(xwpe, BREAK_LINE)
     xwpe.key("ctrl+g", "b", delay=0.6)
     xwpe.key("ctrl+g", "r", delay=1.0)
-    assert _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
-                 STOP_TIMEOUT_S), \
-        "the stop should be drawn as the green bar (stub log:\n%s)" % _log(home)
+    _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
+          "the stop drawn as the green bar", STOP_TIMEOUT_S,
+          state_fn=lambda: "stub log:\n%s" % _log(home))
     made = [int(w) for line in _log(home).splitlines()
             if line.startswith("LONG ") for w in line.split()[1:]]
     assert made and max(made) >= nbytes, \
