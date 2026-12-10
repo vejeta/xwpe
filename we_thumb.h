@@ -37,13 +37,16 @@ static inline void wpe_thumb_geometry(int track_start, int track_len,
 
  if (total > visible && visible > 0 && track_len > 0)
  {
-  tlen = (visible * track_len) / total;
+  tlen = (int)(((long long)visible * track_len) / total);
   if (tlen < min_len) tlen = min_len;
   if (tlen > max_len) tlen = max_len;
   if (tlen > track_len) tlen = track_len;
   if (pos > total - visible) pos = total - visible;
   if (pos < 0) pos = 0;
-  tstart = track_start + ((pos * (track_len - tlen)) / (total - visible));
+  /* The product is as large as the text times the track: a file of a
+     million lines overflows 32 bits, so it is taken in 64. */
+  tstart = track_start + (int)(((long long)pos * (track_len - tlen))
+                               / (total - visible));
  }
  else if (tlen > max_len)
   tlen = max_len;
