@@ -494,8 +494,21 @@ class WaylandSession(procinfo.ChildAsker):
             except OSError:
                 return False
         wait_for(file_was_rewritten, "the save to rewrite %s" % self.srcfile,
-                 settle)
+                 settle, state_fn=lambda: self._save_state(before))
         return self
+
+    def _save_state(self, mtime_before):
+        """What a save that never landed left: the file's mtime against the one before the keys, its size and
+        first bytes, and whether the editor was still running, so a red run says whether the editor took the
+        keys (it ended or the file changed) or never saw them."""
+        try:
+            with open(self.srcfile) as fh:
+                body = fh.read()
+            now = os.path.getmtime(self.srcfile)
+        except OSError as err:
+            return "the file cannot be read: %s" % err
+        return ("mtime before %.3f, now %.3f; the file holds %d bytes, starting %r; editor running: %s"
+                % (mtime_before, now, len(body), body[:60], self.proc.poll() is None))
 
     def saved_text(self):
         with open(self.srcfile) as fh:
