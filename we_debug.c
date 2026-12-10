@@ -388,6 +388,7 @@ static void e_d_gb_add_given_up(void);
 #define E_D_ACT_RUN     3   /* Ctrl-G R, Run or Continue */
 #define E_D_ACT_FINISH  4   /* Ctrl-G F, Finish function */
 #define E_D_ACT_GOTO    5   /* Ctrl-G U or F4, Go to cursor */
+#define E_D_ACT_TOGGLE  6   /* Ctrl-G B, Toggle breakpoint */
 static int  e_d_act_deferred(int kind, FENSTER *f, int line);
 /* Room for one status line and for one watch's print command. */
 #define E_D_WATCH_CMD_MAX E_D_REQ_CMD_MAX
@@ -7172,41 +7173,80 @@ void wpe_buffer_lines_moved(BUFFER *b, int y, int n_del, int n_ins,
  e_d_brk_route(b->f->ed);
 }
 
+/**
+ * e_d_brk_flip_row - Set the breakpoint on row @row (0-based) of window @f
+ * if it has none, take it off if it has.
+ * @f: the window; @s: its screen, whose margin marks the breakpoints.
+ * Return: 1 when done, 0 when the line cannot be sent, -1 on failure.
+ *
+ * The one place a Toggle Breakpoint is carried out, for the key as typed and
+ * for the key kept while gdb answered (it is then done on the row it was
+ * typed on, wherever the cursor is by then).
+ */
+static int e_d_brk_flip_row(FENSTER *f, SCHIRM *s, int row)
+{
+ int i;
+
+ if (!e_check_c_file(f->datnam) && !e_d_dap_source_ext(f->datnam))
+  return(e_error(e_p_msg[ERR_NO_CFILE], 0, f->fb));
+ if (!e_d_file_sendable(f))
+  return(0);
+ e_d_breakpoints_changed(f->ed);   /* the line's breakpoint goes or comes */
+ for(i = 0; i < s->brp[0] && s->brp[i+1] != row; i++)
+  ;
+ if (i < s->brp[0])
+ {
+  for (i++; i < s->brp[0]; i++) s->brp[i] = s->brp[i+1];
+  (s->brp[0])--;
+  if (e_d_brk_toggle_off(f, row + 1) == -1)
+   return(-1);
+ }
+ else
+ {
+  if (e_d_brk_toggle_on(f, row + 1) == -1)
+   return(-1);
+  (s->brp[0])++;
+  s->brp = REALLOC(s->brp, (s->brp[0]+1) * sizeof(int));
+  s->brp[s->brp[0]] = row;
+ }
+ return(1);
+}
+
+/**
+ * e_d_brk_typed_while_answering - Ctrl-G B was typed while gdb answers.
+ * @f: the window it was typed in; @sw: 0 for the user's toggle.
+ * Return: 1 when the key was kept to run once gdb is ready (or refused),
+ * 0 when gdb is not answering.
+ *
+ * The toggle is kept with the line it was typed on, in order with the other
+ * kept debugger keys, so a breakpoint set or taken off just as the program
+ * stops is never lost.
+ */
+static int e_d_brk_typed_while_answering(FENSTER *f, int sw)
+{
+ ECNT *cn = f->ed;
+
+ if (sw)
+  return(e_d_ga_refused(f));
+ return(e_d_act_deferred(E_D_ACT_TOGGLE, f, e_window_text(cn->f[cn->mxedt])->b.y + 1));
+}
+
 int e_make_breakpoint(FENSTER *f, int sw)
 {
  ECNT *cn = f->ed;
  SCHIRM *s = e_window_screen(cn->f[cn->mxedt]);
  BUFFER *b = e_window_text(cn->f[cn->mxedt]);
- int i;
+ int done;
 
  if (e_d_start_refused(f))
   return(0);
- if (!e_d_ga_sync_runs() && e_d_ga_refused(f))
+ if (!e_d_ga_sync_runs() && e_d_brk_typed_while_answering(f, sw))
   return(0);
  if (!sw)
  {
-  if (!e_check_c_file(f->datnam) && !e_d_dap_source_ext(f->datnam))
-   return(e_error(e_p_msg[ERR_NO_CFILE], 0, f->fb));
-  if (!e_d_file_sendable(f))
-   return(0);
-  e_d_breakpoints_changed(cn);      /* the line's breakpoint goes or comes */
-  for(i = 0; i < s->brp[0] && s->brp[i+1] != b->b.y; i++)
-   ;
-  if (i < s->brp[0])
-  {
-   for (i++; i < s->brp[0]; i++) s->brp[i] = s->brp[i+1];
-   (s->brp[0])--;
-   if (e_d_brk_toggle_off(f, b->b.y + 1) == -1)
-    return(-1);
-  }
-  else
-  {
-   if (e_d_brk_toggle_on(f, b->b.y + 1) == -1)
-    return(-1);
-   (s->brp[0])++;
-   s->brp = REALLOC(s->brp, (s->brp[0]+1) * sizeof(int));
-   s->brp[s->brp[0]] = b->b.y;
-  }
+  done = e_d_brk_flip_row(f, s, b->b.y);
+  if (done <= 0)
+   return(done);
  }
  e_schirm(f, 1);
  return(1);
@@ -21789,10 +21829,10 @@ static void e_d_act_pop(E_D_ACT *a)
 }
 
 /**
- * e_d_act_deferred - Keep a step, a run, Finish or Go to cursor typed while
- * gdb answers at a stop, to run once it is done.
+ * e_d_act_deferred - Keep a step, a run, Finish, Go to cursor or Toggle
+ * breakpoint typed while gdb answers at a stop, to run once it is done.
  * @kind: E_D_ACT_*; @f: the window the key was pressed in; @line: Go to
- * cursor's line.
+ * cursor's or the toggled line.
  *
  * F8 F8 typed while the watches of a stop are read steps twice, in order,
  * as the user meant.  While gdb is told of a breakpoint change the program
@@ -21826,6 +21866,40 @@ static int e_d_act_goto(FENSTER *f, const E_D_ACT *a)
 }
 
 /**
+ * e_d_act_window_of - The open window of the file a kept key was typed in.
+ * @a: the kept key.
+ * Return: the window, or NULL when it was closed meanwhile.
+ */
+static FENSTER *e_d_act_window_of(const E_D_ACT *a)
+{
+ ECNT *cn = e_d_ga.cn ? e_d_ga.cn : WpeEditor;
+ int i;
+
+ for (i = cn->mxedt; i >= 0; i--)
+  if (cn->f[i] && cn->f[i]->datnam && cn->f[i]->dirct &&
+      !strcmp(cn->f[i]->datnam, a->file) &&
+      !strcmp(cn->f[i]->dirct, a->dirct) &&
+      e_window_screen(cn->f[i]) != NULL)
+   return(cn->f[i]);
+ return(NULL);
+}
+
+/**
+ * e_d_act_toggle - Toggle breakpoint, kept while gdb answered, on the line
+ * it was typed on.
+ * @a: the kept key.
+ */
+static void e_d_act_toggle(const E_D_ACT *a)
+{
+ FENSTER *f = e_d_act_window_of(a);
+
+ if (f == NULL)
+  return;
+ if (e_d_brk_flip_row(f, e_window_screen(f), a->line - 1) > 0)
+  e_schirm(f, 1);
+}
+
+/**
  * e_d_act_run - Do what a kept key asks, now that gdb is done.
  * @a: the kept key.
  */
@@ -21849,6 +21923,9 @@ static void e_d_act_run(const E_D_ACT *a)
    break;
   case E_D_ACT_GOTO:
    e_d_act_goto(f, a);
+   break;
+  case E_D_ACT_TOGGLE:
+   e_d_act_toggle(a);
    break;
  }
 }

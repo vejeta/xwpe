@@ -9586,19 +9586,60 @@ def _race_round(w, rnd, delay):
     return "run"
 
 
-GDB_RACE_FROZEN_S = 0.5           # the program reaches its breakpoint
 GDB_RACE_FROZEN_ROUNDS = 3
 
 
-def _race_round_frozen(w, rnd):
-    """Continue, then hold the editor still while the program reaches its
-    breakpoint, so gdb's stop and the toggle wait unread together.  The
-    stop is the user's whichever is read first: it is shown, the removal
-    is applied, the program advanced one pass and stays there."""
-    w.key(CTRL_G + "r", delay=0.1)
+GDB_RACE_FROZEN_POLL_S = 0.002    # the program's run is only tens of ms long
+GDB_RACE_TRACED_STOP = "t"        # run state of a program gdb has stopped
+
+
+def _gdb_program_pid(w, tmp_path):
+    """The pid of the program gdb runs: the editor's descendant whose
+    executable lives in the row's folder, or None when there is none."""
+    root = os.path.realpath(str(tmp_path)) + os.sep
+    for pid in procinfo.descendants(w.proc.pid):
+        facts = procinfo.child_facts(pid)
+        if facts is not None and facts.exe and facts.exe.startswith(root):
+            return pid
+    return None
+
+
+def _wait_for_program_state(pid, stopped, what):
+    """Wait until the program @pid is stopped (@stopped) or runs (not
+    @stopped), looking every GDB_RACE_FROZEN_POLL_S."""
+    return gui_owner.holds_within(
+        lambda: (procinfo.run_state(pid) == GDB_RACE_TRACED_STOP) == stopped,
+        what, STEP_TIMEOUT_S, poll=GDB_RACE_FROZEN_POLL_S)
+
+
+def _freeze_while_the_program_runs(w, pid, rnd):
+    """Continue and hold the editor the moment the program runs, so the
+    program's stop can only be reached, not read, while it is held."""
+    assert _wait_for_program_state(pid, True, "the program stopped"), \
+        "frozen round %d: the program should be stopped before Continue " \
+        "(state %s)" % (rnd, procinfo.run_state(pid))
+    os.write(w.master_fd, (CTRL_G + "r").encode())
+    assert _wait_for_program_state(pid, False, "the program runs"), \
+        "frozen round %d: Continue should run the program:\n%s" \
+        % (rnd, _screen(w))
     os.kill(w.proc.pid, signal.SIGSTOP)
+
+
+def _frozen_toggle_applied(w, rnd, tmp_path):
+    """Continue, hold the editor still while the program reaches its
+    breakpoint, type Toggle breakpoint into the held
+    editor, and return once the stop is shown and the loop's breakpoint is
+    off.  The toggle is applied whichever of the stop and the key is read
+    first."""
+    pid = _gdb_program_pid(w, tmp_path)
+    assert pid is not None, "frozen round %d: no program:\n%s" \
+        % (rnd, _screen(w))
+    _freeze_while_the_program_runs(w, pid, rnd)
     try:
-        time.sleep(GDB_RACE_FROZEN_S)
+        assert _wait_for_program_state(pid, True, "the program stopped"), \
+            "frozen round %d: the program should reach its breakpoint " \
+            "while the editor is held (state %s)" \
+            % (rnd, procinfo.run_state(pid))
         os.write(w.master_fd, (CTRL_G + "b").encode())
     finally:
         os.kill(w.proc.pid, signal.SIGCONT)
@@ -9606,10 +9647,71 @@ def _race_round_frozen(w, rnd):
     assert _wait_for(w, lambda: _mark_line(w) == line, LIVE_STOP_TIMEOUT_S), \
         "frozen round %d: the breakpoint's stop should be shown:\n%s" \
         % (rnd, _screen(w))
-    _assert_stays_stopped(w, rnd)
-    assert line not in _breakpoint_lines(w) + _unconfirmed_lines(w), \
+    assert _wait_for(w, lambda: line not in _breakpoint_lines(w) +
+                     _unconfirmed_lines(w), STEP_TIMEOUT_S), \
         "frozen round %d: the line was unmarked:\n%s" % (rnd, _screen(w))
+    _assert_stays_stopped(w, rnd)
+
+
+def _race_round_frozen(w, rnd, tmp_path):
+    """Continue, then hold the editor still while the program reaches its
+    breakpoint, so gdb's stop and the toggle wait unread together.  The
+    stop is the user's whichever is read first: it is shown, the removal
+    is applied, the program advanced one pass and stays there."""
+    _frozen_toggle_applied(w, rnd, tmp_path)
     w.key(CTRL_G, "b", delay=0.6)              # set it again, stopped
+
+
+# gdb's `where` made slow, and a file made when it starts: the editor is
+# answering for as long as the row needs to type into it.
+GDB_WHERE_MARKER = "where-started"
+GDB_SLOW_WHERE_S = 3
+GDB_SLOW_WHERE_INIT = (
+    "set confirm off\n"
+    "define where\n"
+    "shell touch %s\n"
+    "shell sleep %d\n"
+    "backtrace\n"
+    "end\n"
+)
+
+
+# @scenario SC-debug-07
+def test_a_toggle_typed_while_gdb_answers_is_applied_to_its_own_line(
+        tmp_path):
+    """Toggle breakpoint is typed while gdb answers the stop's questions,
+    and the cursor goes two lines down before gdb is ready: the toggle is
+    kept and applied to the line it was typed on, not to the line the
+    cursor is on by then."""
+    _need("gcc", "gdb")
+    marker = tmp_path / GDB_WHERE_MARKER
+    (tmp_path / ".gdbinit").write_text(
+        GDB_LOG_INIT % (tmp_path / GDB_LOG_NAME) +
+        GDB_SLOW_WHERE_INIT % (marker, GDB_SLOW_WHERE_S))
+    line = GDB_RACE_BODY_LINE
+    moved_to = line + 2
+    with WpeSession(str(tmp_path), GDB_RACE_PROG, filename="p.c",
+                    wait=1.5) as w:
+        _stop_on_a_breakpoint_at(w, line, START_TIMEOUT_S)
+        assert _wait_for(w, lambda: "^Brk Pause" not in _bottom_bar(w),
+                         STEP_TIMEOUT_S), _screen(w)
+        marker.unlink(missing_ok=True)
+        os.write(w.master_fd, (CTRL_G + "r").encode())
+        assert gui_owner.holds_within(marker.exists, "gdb asked where",
+                                      STEP_TIMEOUT_S, poll=POLL_S), \
+            _screen(w)
+        os.write(w.master_fd, (CTRL_G + "b").encode())
+        os.write(w.master_fd, (DOWN + DOWN).encode())
+        assert _wait_for(w, lambda: _mark_line(w) == line, STEP_TIMEOUT_S), \
+            "the stop should be shown once gdb has answered:\n%s" % _screen(w)
+        w.key(CTRL_G, "r", delay=0.3)
+        assert not _wait_for(w, lambda: _mark_line(w) in (line, moved_to),
+                             GDB_RACE_RUNS_S), \
+            "the line's breakpoint was taken off, and none was set on the " \
+            "line the cursor moved to; the program should run on:\n%s" \
+            % _screen(w)
+        assert "^Brk Pause" in _bottom_bar(w), _screen(w)
+        _quit_and_see_the_session_gone(w)
 
 
 # @scenario SC-debug-07
@@ -9638,7 +9740,7 @@ def test_a_toggle_racing_a_breakpoint_stop_leaves_the_stop_to_the_user(
                 % (rnd, _screen(w))
         for rnd in range(GDB_RACE_FROZEN_ROUNDS):
             n = _watch_number(w, "n")
-            _race_round_frozen(w, rnd)
+            _race_round_frozen(w, rnd, tmp_path)
             assert _wait_for(w, lambda: _watch_number(w, "n") == n + 1,
                              STEP_TIMEOUT_S), \
                 "frozen round %d: one pass, the watch should read %d:\n%s" \

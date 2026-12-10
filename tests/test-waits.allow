@@ -120,7 +120,7 @@ tests/test_compile_and_messages.py WS=4
 tests/test_debugger_chain_outcome.py WD=1
 tests/test_debugger_dies_with_editor.py WD=1
 tests/test_debugger_ends.py WS=2
-tests/test_debugger_integration.py WD=9 WE=2 WF=11 WS=7
+tests/test_debugger_integration.py WD=9 WE=2 WF=11 WS=5
 tests/test_debugger_watchdog.py WE=2
 tests/test_file_manager_copy.py WS=22
 tests/test_file_manager_folder.py WS=20

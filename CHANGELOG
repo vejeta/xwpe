@@ -20,6 +20,10 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* Toggle breakpoint (Ctrl-G B) typed while gdb is still answering a stop is
+  kept and done when gdb is ready, on the line it was typed on, like the
+  step and run keys.  It used to be refused and lost, so the next toggle
+  undid what the first one meant.
 * A preprocessor directive is coloured as the compiler reads it.  A string or
   character constant in a directive hides a comment marker (`#define X "a /*
   b"` opens no comment); a comment opened in a directive and closed on a later
