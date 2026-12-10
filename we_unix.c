@@ -1953,7 +1953,15 @@ int e_recover(ECNT *cn)
   }
   f->save = 1;
 #ifdef PROG
-  if (WpeIsProg()) e_add_synt_tl(f->datnam, f);
+  if (WpeIsProg())
+  {
+   if (f->c_sw)
+    FREE(f->c_sw);
+   e_add_synt_tl(f->datnam, f);
+   /* e_add_synt_tl only makes the array: fill it, so every row is
+      painted as the same text is painted after opening the file. */
+   sc_txt_1(f);
+  }
 #endif
   if ((f->ed->edopt & ED_ALWAYS_AUTO_INDENT) ||
     ((f->ed->edopt & ED_SOURCE_AUTO_INDENT) && f->c_st)) 

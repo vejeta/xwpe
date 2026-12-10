@@ -20,6 +20,47 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* A preprocessor directive is coloured as the compiler reads it.  A string or
+  character constant in a directive hides a comment marker (`#define X "a /*
+  b"` opens no comment); a comment opened in a directive and closed on a later
+  row leaves that row a directive again; a directive starts only as the first
+  thing on a row (a comment before it does not count, so `/* c */ #define X`
+  is a directive, but only when the comment opened with nothing before it on
+  its row: after `int c0; /* open` the row `*/ #define C1 1` is code), so the `#` of Scala's `A#B` or Rust's `r#"x"#` no longer
+  colours the rest of the row.  A quote taken by a backslash (`echo \"hi # c`
+  in a shell script, `\"a % c` in TeX) no longer starts a string, and a `/*`
+  inside a PHP or SQL string no longer opens a comment.  A Fortran string
+  continued on the next card keeps its colour.
+* An apostrophe that is not a character constant no longer colours the rest of
+  the row or hides a comment opened after it: the C++ digit separator in
+  `1'000; /* ...`, a Rust lifetime in `&'a str`, a Scala symbol `'sym`.  The
+  `syntax_def` entry of a language gives the longest character constant
+  (`char-span=N`) and a digit separator (`number-separator=C`) as option words
+  after the three column numbers; a personal `syntax_def` that has none takes
+  them from the installed entry of the same language, and `char-span=0` keeps
+  the old reading, a preprocessor directive included.  An unknown option word
+  is named in a box and ignored.  Opening a file with syntax colours works out
+  the colour state of its rows once instead of twice, and without reading the
+  colour of each byte.
+* In C and C++ a backslash at the end of a `//` comment joins the next row to
+  it, as the compiler reads it: after `// c \` the row `#define G 1` is part
+  of the comment.  The `syntax_def` option word `line-splice=1` says a
+  language does this (the C and C++ entries set it).  Deleting a row, and
+  recovering a file with `wpe -r`, now colour the rows as opening the same
+  text does: the row that moves up after a deleted comment opener is no longer
+  painted as inside the comment, and a recovered window's rows are no longer
+  left without a colour state.
+* Opening an IDL (`.pro`) or SuperMongo (`.sm`) file that holds a comment no
+  longer reads one byte before a buffer (found under a memory-checking build).
+  The `;` of IDL and the `#` of SuperMongo are now comments to the end of the
+  row, so the comment ends there and the next row is coloured as code.  Free
+  form Fortran (`.f90`) and COBOL no longer carry an open string or comment
+  from one row into the next by a column rule.
+* A comment opened after a character constant that holds a quote, as in
+  `char q = '"'; /* ...`, now colours the rows below it as a comment.  The
+  colours of the rows below an edit are worked out by the same code that paints
+  a row, so they no longer differ from the colours of the same file opened
+  fresh.
 * `xwpe` on X11 now finds the Alt modifier from the server's own modifier map
   at start (Alt_L, Alt_R, then Meta_L, Meta_R), so the Alt menus and Alt-F5
   work without a resource on a server that puts Alt on another modifier than

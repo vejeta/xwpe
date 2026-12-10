@@ -1383,6 +1383,63 @@ server does not know.  It now reports the name on stderr and uses the
 built-in colour for that entry, so one typing mistake costs one colour.
 @end table
 
+@section Apostrophes in highlighted source
+
+@table @asis
+@item An apostrophe that opens no character constant
+@cindex apostrophe, colouring
+@cindex character constant, colouring
+The original took every apostrophe in C, C++, Rust and Scala for the start
+of a character constant and coloured the text up to the next apostrophe, or
+to the end of the row.  A C++ digit separator (@code{1'000}), a Rust
+lifetime (@code{&'a str}) or a Scala symbol (@code{'sym}) therefore
+coloured the rest of the row as a constant, and a comment opened after it
+did not colour the rows below.  The entry of each of these languages in
+@file{syntax_def} now says how long a character constant may be
+(@code{char-span}) and, for C and C++, which character separates digits
+(@code{number-separator}); an apostrophe that closes within that span is a
+constant, any other is plain text.  A personal @file{syntax_def} with no
+such words gets the values of the installed entry for the same language,
+and @code{char-span=0} brings back the original reading.  The reason: a
+stray apostrophe should cost one character of colour, not the colour of the
+rest of the file.
+@end table
+
+@section Directives, quotes and the rows below
+
+@table @asis
+@item A # in the middle of a row
+@cindex preprocessor directive, colouring
+The original painted a directive from any @code{#} in the row to its end.
+A directive now starts only as the first thing on a row (after blanks), as
+in the compiler and in other editors.  Scala's @code{A#B} and Rust's
+@code{r#"x"#} are plain text.  Comments do not count as something on the
+row: @code{/* c */ #define X} and a row that starts inside a comment and
+closes it before its @code{#} are directives, as the compiler reads them,
+while @code{a /* c */ # x} is not.  The comment must have opened with nothing
+before it on its row: after @code{int c0; /* open} the row
+@code{*/ #define C1 1} is code, because a token came before the comment.
+
+@item A backslash at the end of a @code{//} comment
+In C and C++ a backslash at the end of a @code{//} comment joins the next row
+to it before comments are read, so @code{// c \} followed by
+@code{#define G2 1} defines nothing and both rows are comment.  The original
+ended the comment with its row.  Other languages (Java, Rust, Go) keep that
+reading; the @code{line-splice} option word of the @file{syntax_def} entry
+tells which behaviour a language has.
+
+@item Strings and constants in a directive
+In the original a @code{/*} inside a string of a @code{#define} opened a
+comment.  Strings and character constants are now read inside a directive, as
+the compiler reads them, and keep the directive's colour.  A comment or string
+that a directive opens and a later row closes leaves that row a directive
+again, and a backslash at its end carries the directive on.
+
+@item A quote taken by a backslash
+A backslash before the string character (@code{echo \"hi}, @code{\"a} in
+TeX) no longer starts a string in code.
+@end table
+
 @section Saving and the emergency save
 
 @table @asis

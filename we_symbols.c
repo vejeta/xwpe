@@ -7,10 +7,9 @@
 /*
  * The symbols of a text, for any language the editor highlights.
  *
- * The scan reads the text through the highlighter's own classifier
- * (e_syntax_step), so a word in a comment or a string is never a name, and it
- * chains the classifier's state from row 0 itself, so it needs no window and
- * no colour.  What it knows of a language it reads from the language's
+ * The scan reads the text through the highlighter's own walk (we_synrow.c),
+ * so a word in a comment or a string is never a name, and it chains the
+ * walk's state from row 0 itself, so it needs no window and no colour.  What it knows of a language it reads from the language's
  * syntax rule: the words the rule reserves, matched against one table of
  * words that introduce a named thing in some language.  No language and no
  * file name is spelt in this file.
@@ -21,7 +20,7 @@
 #include <string.h>
 
 #include "we_symbols.h"
-#include "we_synstep.h"
+#include "we_synrow.h"
 
 /* ---------------------------------------------------------------------- */
 /* The vocabulary                                                         */
@@ -494,7 +493,7 @@ static void sym_lex_cond(SymScan *sc, const unsigned char *s, int from, int to)
 static int sym_lex_preproc(SymScan *sc, int row, const unsigned char *s,
                            const unsigned char *cls, int len, int n)
 {
- int end = sym_run_end(cls, len, n, WPE_SYN_PREPROC);
+ int end = sym_run_end(cls, len, n, WPE_SYN_DIRECTIVE);
 
  if (sc->rule->preproc_cmd && s[n] == sc->rule->preproc_cmd)
  {
@@ -548,6 +547,48 @@ static void sym_lex_operator(SymScan *sc, int row, const unsigned char *s, int n
  sym_add_tok(sc, TK_OP, row, n, s + n, 1);
 }
 
+/** Does one of the rule's long operators (the logical operators between dots
+    in Fortran) start at column @n of the row @s of @len bytes. */
+static int sym_long_operator_at(const WpeSyntaxRule *rule,
+                                const unsigned char *s, int len, int n)
+{
+ int k;
+
+ if (!rule->long_operator)
+  return 0;
+ for (k = 0; rule->long_operator[k]; k++)
+ {
+  int want = (int) strlen((const char *) rule->long_operator[k]);
+
+  if (want > 1 && n + want <= len &&
+      sym_same_word(rule->insensitive, s + n, want, rule->long_operator[k]))
+   return 1;
+ }
+ return 0;
+}
+
+/**
+ * sym_keyword_is_word - Whether the keyword byte at @n starts a reserved word
+ * rather than an operator.
+ *
+ * The walk of we_synrow.c gives a reserved word and an operator the one class
+ * the editor paints alike.  A word byte starts a word, except the letters of a
+ * long operator (the letters between the dots of a Fortran logical operator),
+ * which follow the operator's first character and belong to it.
+ */
+static int sym_keyword_is_word(const WpeSyntaxRule *rule,
+                               const unsigned char *cls, const unsigned char *s,
+                               int len, int n)
+{
+ if (!sym_is_word_byte(s[n]))
+  return 0;
+ if (n == 0 || cls[n - 1] != WPE_SYN_KEYWORD)
+  return 1;
+ if (sym_is_word_byte(s[n - 1]))
+  return 0;
+ return !sym_long_operator_at(rule, s, len, n - 1);
+}
+
 /**
  * sym_lex_row - Turn one classified row into tokens.
  * @cls: the class the highlighter gives each byte of the row (WpeSynClass).
@@ -563,31 +604,33 @@ static void sym_lex_row(SymScan *sc, int row, const unsigned char *s,
 
  while (n < len && !sc->failed)
  {
-  if (sc->unread && cls[n] != WPE_SYN_PREPROC)
+  if (sc->unread && cls[n] != WPE_SYN_DIRECTIVE)
   {
    n++;
    continue;
   }
   switch (cls[n])
   {
-  case WPE_SYN_PREPROC:
+  case WPE_SYN_DIRECTIVE:
    n = sym_lex_preproc(sc, row, s, cls, len, n);
    break;
-  case WPE_SYN_STRING:
-  case WPE_SYN_CHAR:
-  case WPE_SYN_NUMBER:
+  case WPE_SYN_CONSTANT:
    end = sym_run_end(cls, len, n, cls[n]);
    sym_add_tok(sc, TK_LIT, row, n, s + n, end - n);
    n = end;
    break;
-  case WPE_SYN_OPERATOR:
-   sym_lex_operator(sc, row, s, n);
-   n++;
-   break;
-  case WPE_SYN_RESERVED:
-   end = sym_word_end(s, len, n);
-   sym_lex_reserved(sc, row, s, n, end);
-   n = end;
+  case WPE_SYN_KEYWORD:
+   if (sym_keyword_is_word(sc->rule, cls, s, len, n))
+   {
+    end = sym_word_end(s, len, n);
+    sym_lex_reserved(sc, row, s, n, end);
+    n = end;
+   }
+   else
+   {
+    sym_lex_operator(sc, row, s, n);
+    n++;
+   }
    break;
   case WPE_SYN_TEXT:
    if (sym_is_word_byte(s[n]))
@@ -611,63 +654,27 @@ static void sym_lex_row(SymScan *sc, int row, const unsigned char *s,
 /* Chaining the classifier from row to row                                */
 /* ---------------------------------------------------------------------- */
 
-/** Does row @s of @len bytes continue the row above, as the rule's
-    continuation column says (a character there that is not a blank). */
-static int sym_row_continues(const WpeSyntaxRule *rule, const unsigned char *s,
-                             int len)
-{
- int column = rule->continue_column;
-
- if (column < 0)
-  return 1;
- if (column >= len)
-  return 1;
- return !isspace(s[column]);
-}
-
-/** Is @mode one a row hands on to the next (a quoted constant, a block
-    comment, a directive), as against a word or a number, which end with it. */
-static int sym_mode_carries(int mode)
-{
- return mode == WPE_SYN_MODE_BLOCK || mode == WPE_SYN_MODE_STRING ||
-        mode == WPE_SYN_MODE_CHAR || mode == WPE_SYN_MODE_PREPROC;
-}
-
 /**
- * sym_mode_after_row - The mode the next row starts in.
- * @st: the state after the last character of the row; @s/@len: the row.
+ * sym_classify_row - The class of every byte of row @s, and the state the
+ * next row starts in.
+ * @rule: the language; @s/@len: the row; @start: the state the row starts in;
+ * @cls: room for @len classes.
  *
- * A block comment goes on to the next row; a string or a directive only when
- * the row ends with the rule's continuation character, or when the rule
- * continues rows by a column.  Anything else ends with its row, which is how
- * the highlighter hands its state from row to row.
+ * The walk of we_synrow.c, the one the painter uses, so a name the list shows
+ * is never one the colours call part of a comment or a string.
+ * Return: the state the row hands on, before wpe_syn_row_continues.
  */
-static int sym_mode_after_row(const WpeSyntaxRule *rule, const WpeSynState *st,
-                              const unsigned char *s, int len)
+static WpeSynState sym_classify_row(const WpeSyntaxRule *rule,
+                                    const unsigned char *s, int len,
+                                    WpeSynState start, unsigned char *cls)
 {
- int continued;
-
- if (!sym_mode_carries(st->mcsw))
-  return WPE_SYN_MODE_TEXT;
- if (st->mcsw == WPE_SYN_MODE_BLOCK)
-  return st->mcsw;
- continued = st->bssw && len > 0 && s[len - 1] == rule->continue_char;
- if (continued || rule->continue_column >= 0)
-  return st->mcsw;
- return WPE_SYN_MODE_TEXT;
-}
-
-/** The class of every byte of row @s (@len bytes, NUL after them), from the
-    state @st the row starts in; @st ends as the row leaves it. */
-static void sym_classify_row(const WpeSyntaxRule *rule, const unsigned char *s,
-                             int len, WpeSynState *st, unsigned char *cls)
-{
- int n_nd = rule->end_comment ? (int) strlen((const char *) rule->end_comment) - 1
-                              : -1;
+ WpeSynWalk walk;
  int n;
 
+ wpe_syn_walk_begin(&walk, rule, s, len, start);
  for (n = 0; n < len; n++)
-  cls[n] = (unsigned char) e_syntax_step(rule, s, len, n, n_nd, st);
+  cls[n] = (unsigned char) wpe_syn_walk_step(&walk);
+ return wpe_syn_walk_end(&walk);
 }
 
 /* ---------------------------------------------------------------------- */
@@ -2269,8 +2276,7 @@ static int sym_row_load(SymRowBuf *rb, WpeSymRow row, void *ud, int y)
 static int sym_lex_text(SymScan *sc, WpeSymRow row, void *ud, int rows)
 {
  SymRowBuf rb = {NULL, NULL, 0};
- WpeSynState st;
- int mode = WPE_SYN_MODE_TEXT;
+ WpeSynState state = WPE_SYN_START;
  int y;
  int len;
 
@@ -2282,12 +2288,10 @@ static int sym_lex_text(SymScan *sc, WpeSymRow row, void *ud, int rows)
    sc->failed = 1;
    break;
   }
-  if (!sym_row_continues(sc->rule, rb.bytes, len))
-   mode = WPE_SYN_MODE_TEXT;
-  e_syntax_state_start(&st, mode);
-  sym_classify_row(sc->rule, rb.bytes, len, &st, rb.cls);
+  if (!wpe_syn_row_continues(sc->rule, rb.bytes, len, 1))
+   state = WPE_SYN_START;
+  state = sym_classify_row(sc->rule, rb.bytes, len, state, rb.cls);
   sym_lex_row(sc, y, rb.bytes, rb.cls, len);
-  mode = sym_mode_after_row(sc->rule, &st, rb.bytes, len);
  }
  free(rb.bytes);
  free(rb.cls);

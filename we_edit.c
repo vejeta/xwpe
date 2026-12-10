@@ -12,6 +12,7 @@
 #include "we_fdloop.h"
 #include "we_buffer.h"
 #include "we_thumb.h"    /* where a scrollbar's thumb is, from the view */
+#include "we_synrow.h"
 #include "we_lineend.h"
 #include "we_numtext.h"
 #include "we_testdump.h"
@@ -909,6 +910,42 @@ static int e_window_row_size(const ECNT *cn, WpePane pane)
 }
 
 /**
+ * e_edit_hold_states - Take the syntax states of a window that is being
+ * opened out of the way of its file's read.
+ * @f: the new window, its language chosen.
+ *
+ * Return: whether the window has syntax colours at all.
+ *
+ * Reading a big file would otherwise work out the colours of every row once
+ * as the rows arrive and again when the window is complete, so opening a
+ * 100000-row header waited for two whole passes.  With nothing to fill, the
+ * read leaves the one pass to e_edit_start_states.
+ */
+static int e_edit_hold_states(FENSTER *f)
+{
+ if (f->c_sw == NULL)
+  return(0);
+ FREE(f->c_sw);
+ f->c_sw = NULL;
+ return(1);
+}
+
+/**
+ * e_edit_start_states - Work out the syntax states of a window whose text is
+ * complete, the one pass an open does.
+ * @f: the new window; @wanted: what e_edit_hold_states answered for it.
+ *
+ * The colours the user sees the moment the window appears are those a fresh
+ * pass over the finished text gives, the rows below a comment opened on the
+ * first screen included.
+ */
+static void e_edit_start_states(FENSTER *f, int wanted)
+{
+ if (wanted)
+  f->c_sw = e_sc_txt(NULL, e_window_text(f));
+}
+
+/**
  * e_edit_read_headless - Read a file as a window would, with no window.
  * @like: a buffer of the desk (its editor and colours); @fp: the file.
  *
@@ -977,6 +1014,7 @@ static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file
  struct stat buf[1];
  BUFFER *new_text;               /* the text this window is given */
  SCHIRM *new_screen;             /* its view state */
+ int colours_wanted;             /* the window keeps syntax states */
 
  memset(&read_why, 0, sizeof read_why);
  if (cn->mxedt >= MAXEDT)
@@ -1152,6 +1190,7 @@ static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file
 #endif
  FREE(complete_fname);
 
+ colours_wanted = e_edit_hold_states(f);
  if (fp != NULL && e_edit_read_file(f, fp) != E_BUFFER_OK)
  {
   e_edit_refuse_file(cn, f, fp);
@@ -1210,7 +1249,7 @@ static int e_edit_open(ECNT *cn, const WpeWindowAsk *ask, char *path, char *file
  }
 #endif
 #endif
- sc_txt_1(f);
+ e_edit_start_states(f, colours_wanted);
  if (cn->mxedt > 1)
  {
   fo = cn->f[cn->mxedt-1];
@@ -6447,17 +6486,6 @@ char *e_make_postf(char *out, size_t n, const char *name, const char *pf)
 /* ---- the editor's side of the buffer owner (we_buffer.h) ---- */
 
 /**
- * e_syntax_state_after - The syntax state line @i of a window leaves the
- * next line in.
- */
-static int e_syntax_state_after(BUFFER *b, int i)
-{
- if (!e_syntax_row_continues(b, i + 1))
-  return(0);
- return(e_syntax_row_leaves(b, i, b->f->c_sw[i]));
-}
-
-/**
  * wpe_buffer_syntax_changed - Recompute the colours of a window from line @y.
  * @b: the buffer whose lines changed.
  *
@@ -6467,22 +6495,23 @@ static int e_syntax_state_after(BUFFER *b, int i)
  */
 void wpe_buffer_syntax_changed(BUFFER *b, int y)
 {
- int i, out, until;
+ int i, before, until;
 
  if (b->f == NULL || b->f->c_sw == NULL || b->f->c_st == NULL || y >= b->mxlines)
   return;
  if (y < 0)
   y = 0;
  until = b->syn_hi;
- if (b->f->c_st->continue_column >= 0 && y > 0)
-  b->f->c_sw[y] = e_syntax_state_after(b, y - 1);
+ if (wpe_syn_rule_marks_continued_rows(b->f->c_st) && y > 0)
+  b->f->c_sw[y] = e_syntax_state_after(b, y - 1, b->f->c_sw[y - 1]);
  for (i = y; i < b->mxlines - 1; i++)
  {
-  out = e_syntax_state_after(b, i);
-  if (out == b->f->c_sw[i+1] && i + 1 > until)
+  before = b->f->c_sw[i+1];
+  b->f->c_sw[i+1] = e_syntax_state_after(b, i, b->f->c_sw[i]);
+  if (before == b->f->c_sw[i+1] && i + 1 > until)
    break;
-  b->f->c_sw[i+1] = out;
  }
+ wpe_buffer_trace("syntax walk from=%d rows=%d", y, i - y);
 }
 
 /**

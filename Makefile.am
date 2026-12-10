@@ -118,7 +118,7 @@ we_SOURCES = \
   we_wind.c \
   we_prog.c \
   we_progn.c \
-  we_synstep.c \
+  we_synrow.c \
   we_symbols.c \
   we_symwin.c \
   we_brkmatch.c \
@@ -347,6 +347,7 @@ noinst_HEADERS = \
   we_buffer.h \
   we_waitline.h \
   we_winkind.h \
+  we_synrow.h \
   we_cancel.h \
   we_pmsg.h \
   we_closed.h \
@@ -356,7 +357,6 @@ noinst_HEADERS = \
   we_rowfind.h \
   we_rowfind_fold.h \
   we_rowread.h \
-  we_synstep.h \
   we_symbols.h \
   we_symwin.h \
   we_utf8.h \
@@ -477,7 +477,7 @@ metainfodir = $(datadir)/metainfo
 metainfo_DATA = io.codeberg.mendezr.xwpe.metainfo.xml
 
 # --- Unit tests ---
-check_PROGRAMS = test_symbols test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open test_synstep
+check_PROGRAMS = test_synrow test_brkmatch test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop edit_driver test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open test_symbols
 
 # The owner of a formatted text written into storage (we_fmt.c): a number is
 # shown in full or refused, a command or a path is never written cut, a
@@ -1067,19 +1067,20 @@ test_syntax_def_SOURCES = tests/test_syntax_def.c
 test_syntax_def_CFLAGS = $(TEST_CFLAGS)
 test_syntax_def_LDFLAGS =
 
-# The classification of one character of a source row (we_synstep.c): the
-# class each character gets over the tricky cases (a mark at the end of a
-# row, a preprocessor character in the middle, a string with escapes, a
-# comment carried across rows), so the highlighter and a list of symbols
-# cannot read a row differently.
-test_synstep_SOURCES = tests/test_synstep.c we_synstep.c
-test_synstep_CFLAGS = $(TEST_CFLAGS)
+# The row walker (we_synrow.c), alone: a table of rows with the class of every
+# byte and the state handed on, and a fuzz over every language the shipped
+# syntax_def holds, read by the real parser (WeSyntax.c) with the stubs of
+# tests/stub_synrow_parser.c.  Every fuzz row sits in a block of exactly its
+# length, so a sanitizer build reports a read past a row where it happens.
+test_synrow_SOURCES = tests/test_synrow.c we_synrow.c WeSyntax.c WeString.c WeExpArr.c we_path.c we_fmt.c we_grid.c tests/stub_synrow_parser.c
+test_synrow_CFLAGS = $(TEST_CFLAGS)
+test_synrow_LDFLAGS =
 
 # The symbols of a text (we_symbols.c): the names the scan lists for every
 # language of the shipped syntax_def, read through the editor's own loader
 # (tests/symbols/languages.tsv has one line per group, and fails both ways),
 # and the rules of the scan one by one over small texts.
-test_symbols_SOURCES = tests/test_symbols.c we_symbols.c we_synstep.c WeSyntax.c WeExpArr.c WeString.c we_places.c we_path.c we_fmt.c we_read.c we_seen.c we_grid.c
+test_symbols_SOURCES = tests/test_symbols.c we_symbols.c we_synrow.c WeSyntax.c WeExpArr.c WeString.c we_places.c we_path.c we_fmt.c we_read.c we_seen.c we_grid.c
 test_symbols_CFLAGS = $(TEST_CFLAGS)
 
 # LSP buffer-serialization unit test: the pure e_lsp_join_lines invariant (one
@@ -1198,10 +1199,10 @@ test_lsp_rust_LDADD = $(JSONC_LIBS) $(UTIL_LIBS)
 # tests/check-window-kind.sh follows it: a window's payload is asked through
 # we_winkind.c, the compiler still refuses a payload of the wrong kind, and
 # every write to the window stack is counted by the owner.
-TESTS = tests/check-build-config.sh tests/check-window-kind.sh tests/check-symbols-languages.sh test_symbols test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv \
+TESTS = tests/check-build-config.sh tests/check-window-kind.sh tests/check-symbols-languages.sh test_synrow test_symbols test_lsp_positions test_checkheader test_fl_sel_len test_syntax_def test_fdloop test_clipboard test_lsp_buffer test_lsp_doctor test_lsp_semantic test_lsp_truecolor test_dap test_dap_dlv \
   test_dap_gdb test_dap_lldb test_dap_scala test_bsp_close test_lsp_requests \
   test_lsp_scala test_lsp_clangd test_lsp_python test_lsp_gopls test_lsp_rust test_debpath test_debsess test_debreq test_gdbmi test_menurows test_mousedrain test_termrelease \
-  test_brkmatch test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open test_synstep
+  test_brkmatch test_child test_childsig test_childfds test_childfds_loop test_childsafe test_keymap test_bindings test_menus test_commands test_paint test_paint_loop test_splice test_lineend test_write_owner test_fileop test_startcmd test_startplan test_path test_path_say test_progname test_fieldtake test_layout test_rowfind test_rowfind_copy test_rowfind_nocontext test_rowfind_macsim test_rowfind_reject test_rowfind_illseq test_rowfind_badengine test_rowfind_badengine_copy test_rowfind_boundary test_rowfind_boundary_copy test_rowfind_nolocale test_rowfind_illseq_copy test_rowfind_bound test_rowfind_fold test_listsel test_helpbuf test_number_parse test_errpat test_optval test_fmt test_numtext test_winkind test_winkind_open
 
 # One owner of input and of waiting: tests/check-one-owner.sh reads the
 # undefined symbols of the editor's own objects (the list below) with $(NM)
@@ -1378,6 +1379,12 @@ TESTS += tests/check-toolcall-owner.sh
 # writer of the bytes of a line break.  Offenders still to go are in
 # tests/line-ends.allow.
 TESTS += tests/check-line-ends.sh
+
+# One owner of what a row of source text is inside of (we_synrow.c): the
+# painter and every reader of the next row's state go through its walk, and
+# no other code reads a language's delimiters or stores a row's state.  What
+# stays is in tests/syntax-row.allow.
+TESTS += tests/check-syntax-row.sh
 
 # One owner of writing the user's text (we_write.c): the only code that
 # opens the user's file for writing, judges the write and builds the
@@ -2130,6 +2137,8 @@ EXTRA_DIST = \
   tests/test_ai_tool_step.py \
   tests/check-line-ends.sh \
   tests/line-ends.allow \
+  tests/check-syntax-row.sh \
+  tests/syntax-row.allow \
   tests/test_lineend.c \
   tests/check-platform.sh \
   tests/check-macos-layer.sh \
@@ -2241,7 +2250,6 @@ EXTRA_DIST = \
   tests/test_rowfind_fold.c \
   tests/test_rowfind_fold_table.py \
   tools/gen-rowfind-fold.py \
-  tests/test_synstep.c \
   tests/test_symbols.c \
   tests/check-symbols-languages.sh \
   tests/symbols \
@@ -2420,6 +2428,8 @@ EXTRA_DIST = \
   tests/test_checkheader.c \
   tests/test_fl_sel_len.c \
   tests/test_syntax_def.c \
+  tests/test_synrow.c \
+  tests/stub_synrow_parser.c \
   tests/test_clipboard.c \
   tests/test_lsp_buffer.c \
   tests/test_lsp_doctor.c \
@@ -2510,6 +2520,18 @@ EXTRA_DIST = \
   tests/test_lsp_rust.c \
   tests/test_rust_lsp.py \
   tests/test_syntax_algol68.py \
+  tests/test_syntax_data_comments.py \
+  tests/test_syntax_row_owner.py \
+  tests/x11/test_syntax_row_owner.py \
+  tests/test_syntax_apostrophe.py \
+  tests/x11/test_syntax_apostrophe.py \
+  tests/test_syntax_directive.py \
+  tests/x11/test_syntax_directive.py \
+  tests/wayland/syntax_band.py \
+  tests/wayland/test_syntax_apostrophe.py \
+  tests/wayland/test_syntax_directive.py \
+  tests/wayland/test_syntax_row_owner.py \
+  tests/test_syntax_quotes.py \
   tests/test_debugger_watchdog.py \
   tests/test_macos_smoke.py \
   tests/wayland/conftest.py \

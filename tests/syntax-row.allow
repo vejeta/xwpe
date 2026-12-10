@@ -1,0 +1,43 @@
+# What stays outside the one owner of a row's highlight state (we_synrow.c).
+# Checked by tests/check-syntax-row.sh.
+#
+#   rule|file|count|why
+#
+# The count is the number of lines the scan finds in that file for that rule.
+# It may only fall: a line that matches nothing, or a count that is not the
+# scan's, is stale.  The scan writes the first three fields with --list.
+#
+#   fields   a line that names a lexical field of a language's rule
+#   assign   an assignment to c_sw[...] that does not take its value from
+#            e_syntax_state_after( or WPE_SYN_START
+#   compare  c_sw[...] compared with anything but WPE_SYN_START or another
+#            c_sw[...]
+#   use      any other use of c_sw: a state read into a variable, an alias
+#            of the array, arithmetic or a mask on an element
+#   retired  a retired lexer name
+#
+# The comment toggle inserts the language's delimiters at the start and end
+# of the selected rows.  It computes no state and walks no row.
+fields|we_lines.c|6|the comment toggle reads the delimiters it inserts, no state
+# The list of symbols matches the rule's reserved words against its own table
+# (case folding) and reads the directive character to tell a definition of a
+# macro from other directives.  It reads the class of every byte from the walk
+# and keeps no state of its own.
+fields|we_symbols.c|8|case folding of the vocabulary and the directive character, no state
+# A line inserted or removed in the text moves the states with its rows: the
+# new rows start in the state of the row they were cut from (the buffer
+# owner's copy; the next recompute fixes them).
+# A row delete hands the row that moves up the state the first deleted row
+# started in.
+assign|we_buffer.c|2|states move with the rows they belong to, no meaning read
+# The same move reads the state of the row the new rows are cut from, holds
+# the array under a local name while it moves the tail, and grows it with the
+# row table.  Nothing in it asks what a state means.
+use|we_buffer.c|7|states are copied and moved with their rows, never read for a meaning
+# The incremental recompute keeps the state it replaces to see where the new
+# states meet the old ones: it stops at the first row whose state is the same.
+compare|we_edit.c|1|the recompute stops where a new state equals the one it replaces
+use|we_edit.c|1|the recompute keeps the state it replaces
+# e_sc_txt returns the array it filled, and the painter hands the state its
+# row starts in to the walk.
+use|we_progn.c|2|the array e_sc_txt filled, and the start state given to the walk

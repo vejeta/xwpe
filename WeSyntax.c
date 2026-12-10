@@ -27,6 +27,10 @@
 #include "we_places.h"
 #include "we_fmt.h"
 #include "we_read.h"
+#include "we_synrow.h"
+
+/** The longest character constant of C and C++ the editor colours: 'RIFF'. */
+#define WPE_SYN_C_CHAR_SPAN 4
 
 #define SYNTAX_FILE_WHAT "syntax file"  /* the noun of a refusal; the rules fall back to the built-in ones */
 
@@ -57,12 +61,14 @@ unsigned char *WpeCxxReservedWord[] = {
 
 WpeSyntaxRule WpeCSyntaxRule = {
  WpeCReservedWord, WpeCLongOperator, "~^()[]{}<>+-/*%=|&!.?:,;", "/*", "*/",
- "", '\"', '\'', '#', '\\', '\\', '\0', -1, 1000, -1, ""
+ "", '\"', '\'', '#', '\\', '\\', '\0', -1, 1000, -1, "",
+ WPE_SYN_C_CHAR_SPAN, '\'', 1
 };
 
 WpeSyntaxRule WpeCxxSyntaxRule = {
  WpeCxxReservedWord, WpeCxxLongOperator, "~^()[]{}<>+-/*%=|&!.?:,;", "/*",
- "*/", "//", '\"', '\'', '#', '\\', '\\', '\0', -1, 1000, -1, ""
+ "*/", "//", '\"', '\'', '#', '\\', '\\', '\0', -1, 1000, -1, "",
+ WPE_SYN_C_CHAR_SPAN, '\'', 1
 };
 
 /*WpeSyntaxExt WpeCSyntaxExt   = { ".c", &WpeCSyntaxRule };
@@ -169,6 +175,7 @@ static void WpeSyntaxAddBuiltinRules(void)
  new_syntax->extension = (char **)WpeExpArrayCreate(1, sizeof(char *), 1);
  new_syntax->extension[0] = strdup(".c");
  new_syntax->syntax_rule = &WpeCSyntaxRule;
+ new_syntax->options_said = WPE_SYNTAX_SAID_ALL;
  WpeExpArrayAdd((void **)&WpeSyntaxDef, &new_syntax);
  /* C++ Syntax (".C", ".cpp", ".cxx", ".cc", ".h", and ".hpp" extensions) */
  new_syntax = WpeMalloc(sizeof(WpeSyntaxExt));
@@ -180,6 +187,7 @@ static void WpeSyntaxAddBuiltinRules(void)
  new_syntax->extension[4] = strdup(".h");
  new_syntax->extension[5] = strdup(".hpp");
  new_syntax->syntax_rule = &WpeCxxSyntaxRule;
+ new_syntax->options_said = WPE_SYNTAX_SAID_ALL;
  WpeExpArrayAdd((void **)&WpeSyntaxDef, &new_syntax);
  /*WpeSyntaxDef[2] = &WpeHSyntaxExt;*/
 }
@@ -302,11 +310,132 @@ static int WpeSyntaxNeedWord(ECNT *cn, const WpeSyntaxSource *src, char *word, s
  return 0;
 }
 
+/** The words that may follow the three column numbers of an entry. */
+#define WPE_SYNTAX_OPT_SPAN "char-span"
+#define WPE_SYNTAX_OPT_SEPARATOR "number-separator"
+#define WPE_SYNTAX_OPT_SPLICE "line-splice"
+
+/** Room for the sentence of a refused option word: it is cut to this. */
+#define WPE_SYNTAX_OPT_BOX_SIZE 80
+
+/**
+ * WpeSyntaxIsOptionWord - Whether a word after an entry's column numbers is
+ * an option of that entry (name=value) and not the first word of the next.
+ * @word: the word.
+ *
+ * An entry starts with a count or an extension (which begins with a dot), so
+ * a word that starts with a letter and holds an equals sign cannot be one.
+ */
+static int WpeSyntaxIsOptionWord(const char *word)
+{
+ return isalpha((unsigned char)word[0]) && strchr(word, '=') != NULL;
+}
+
+/**
+ * WpeSyntaxSayBadOption - Tell the user which option word of the syntax_def
+ * the editor ignores.
+ * @cn: part of the old code e_error needs; @src: the file being read;
+ * @word: the refused word.
+ *
+ * The entry and the rest of the file still load, so one misspelt word does
+ * not cost a user the languages after it.
+ */
+static void WpeSyntaxSayBadOption(ECNT *cn, const WpeSyntaxSource *src,
+                                  const char *word)
+{
+ char msg[WPE_SYNTAX_OPT_BOX_SIZE];
+
+ /* A long word is cut and marked by the format owner, so the box stays
+    within the screen. */
+ WPE_FMT_SHOWN(msg, "Option ignored in the %s syntax_def: %s", src->which,
+                word);
+ e_error(msg, 0, cn->fb);
+}
+
+/**
+ * WpeSyntaxApplyOption - Set one option of an entry from its word.
+ * @ext: the entry; @word: "char-span=N" or "number-separator=C".
+ * Return: 1 when it was a good option and is set, 0 when the name is not
+ * known or the value is out of range (nothing is changed).
+ */
+static int WpeSyntaxApplyOption(WpeSyntaxExt *ext, const char *word)
+{
+ const char *eq = strchr(word, '=');
+ size_t name_len = (size_t)(eq - word);
+ const char *value = eq + 1;
+ char *end;
+ long span;
+
+ if (name_len == strlen(WPE_SYNTAX_OPT_SPAN) &&
+     !strncmp(word, WPE_SYNTAX_OPT_SPAN, name_len))
+ {
+  span = strtol(value, &end, 10);
+  if (end == value || *end != '\0' || span < 0 || span > WPE_SYN_ESCAPE_SPAN)
+   return 0;
+  ext->syntax_rule->char_constant_span = (int)span;
+  ext->options_said |= WPE_SYNTAX_SAID_SPAN;
+  return 1;
+ }
+ if (name_len == strlen(WPE_SYNTAX_OPT_SEPARATOR) &&
+     !strncmp(word, WPE_SYNTAX_OPT_SEPARATOR, name_len))
+ {
+  if (strlen(value) != 1)
+   return 0;
+  ext->syntax_rule->number_separator = (unsigned char)value[0];
+  ext->options_said |= WPE_SYNTAX_SAID_SEPARATOR;
+  return 1;
+ }
+ if (name_len == strlen(WPE_SYNTAX_OPT_SPLICE) &&
+     !strncmp(word, WPE_SYNTAX_OPT_SPLICE, name_len))
+ {
+  if (strcmp(value, "0") && strcmp(value, "1"))
+   return 0;
+  ext->syntax_rule->line_splice = (unsigned char)(value[0] == '1');
+  ext->options_said |= WPE_SYNTAX_SAID_SPLICE;
+  return 1;
+ }
+ return 0;
+}
+
+/**
+ * WpeSyntaxReadOptions - Read the option words that follow an entry's three
+ * column numbers.
+ * @cn/@src: as WpeSyntaxParseFile; @ext: the entry; @held/@has_held: where a
+ * word that is not an option is kept for the next entry.
+ *
+ * A user whose entry has no option words keeps today's reading of it (the
+ * installed entry of the language fills the words that are missing, see
+ * WpeSyntaxFillFromInstalled).
+ * Return: WPE_SYNTAX_WORD_OK, WPE_SYNTAX_WORD_END at the end of the file, or
+ * WPE_SYNTAX_WORD_LONG after saying a word is too long.
+ */
+static int WpeSyntaxReadOptions(ECNT *cn, const WpeSyntaxSource *src,
+                                WpeSyntaxExt *ext, char *held, size_t n,
+                                int *has_held)
+{
+ int state;
+
+ while ((state = WpeSyntaxReadWord(src->file, held, n)) ==
+        WPE_SYNTAX_WORD_OK)
+ {
+  if (!WpeSyntaxIsOptionWord(held))
+  {
+   *has_held = 1;
+   return WPE_SYNTAX_WORD_OK;
+  }
+  if (!WpeSyntaxApplyOption(ext, held))
+   WpeSyntaxSayBadOption(cn, src, held);
+ }
+ if (state == WPE_SYNTAX_WORD_LONG)
+  WpeSyntaxSayWordTooLong(cn, src);
+ return state;
+}
+
 /**
  * WpeSyntaxParseFile - Read every language of an open syntax_def into
- * WpeSyntaxDef.
+ * @defs.
  * @cn: part of the old code e_error needs; @src: the open file with its
- * kind and path.
+ * kind and path; @defs: the expandable array the entries are added to.
  *
  * Stops at the first entry that is cut short and says so; the languages
  * read before it stay.  Does not close
@@ -314,18 +443,28 @@ static int WpeSyntaxNeedWord(ECNT *cn, const WpeSyntaxSource *src, char *word, s
  * editor holding the file for as long as it runs (and handing it to every
  * program it starts).
  */
-static void WpeSyntaxParseFile(ECNT *cn, const WpeSyntaxSource *src)
+static void WpeSyntaxParseFile(ECNT *cn, const WpeSyntaxSource *src,
+                               WpeSyntaxExt ***defs)
 {
  FILE *syntax_file = src->file;
  WpeSyntaxExt *new_syntax;
  char tmp[WPE_SYNTAX_WORD_SIZE];
+ char held[WPE_SYNTAX_WORD_SIZE];
+ int has_held = 0;
  int reserved_num, long_op_num;
- int i, k, state;
+ int i, k, state = WPE_SYNTAX_WORD_OK;
 
- while ((state = WpeSyntaxReadWord(syntax_file, tmp, sizeof tmp)) ==
+ while (has_held ||
+        (state = WpeSyntaxReadWord(syntax_file, tmp, sizeof tmp)) ==
         WPE_SYNTAX_WORD_OK)
  {
+  if (has_held)
+  {
+   memcpy(tmp, held, sizeof tmp);
+   has_held = 0;
+  }
   new_syntax = WpeMalloc(sizeof(WpeSyntaxExt));
+  new_syntax->options_said = 0;
   i = atoi(tmp);
   if (i > 0)
   {
@@ -343,6 +482,9 @@ static void WpeSyntaxParseFile(ECNT *cn, const WpeSyntaxSource *src)
    new_syntax->extension[0] = WpeStrdup(tmp);
   }
   new_syntax->syntax_rule = WpeMalloc(sizeof(WpeSyntaxRule));
+  new_syntax->syntax_rule->char_constant_span = 0;
+  new_syntax->syntax_rule->number_separator = 0;
+  new_syntax->syntax_rule->line_splice = 0;
   if (fscanf(syntax_file, "%d", &reserved_num) != 1)
   {
    e_error("Error reading syntax_def", 0, cn->fb);
@@ -447,10 +589,129 @@ static void WpeSyntaxParseFile(ECNT *cn, const WpeSyntaxSource *src)
         WpeReservedWordCompare);
   qsort(new_syntax->syntax_rule->long_operator, long_op_num, sizeof(char *),
         WpeReservedWordCompare);
-  WpeExpArrayAdd((void **)&WpeSyntaxDef, &new_syntax);
+  state = WpeSyntaxReadOptions(cn, src, new_syntax, held, sizeof held,
+                               &has_held);
+  WpeExpArrayAdd((void **)defs, &new_syntax);
+  if (state == WPE_SYNTAX_WORD_LONG)
+   return ;
  }
  if (state == WPE_SYNTAX_WORD_LONG)
   WpeSyntaxSayWordTooLong(cn, src);
+}
+
+/**
+ * WpeSyntaxFreeEntries - Give back the entries of a syntax_def read only to
+ * look words up in it.
+ * @defs: the expandable array WpeSyntaxParseFile filled.
+ */
+static void WpeSyntaxFreeEntries(WpeSyntaxExt **defs)
+{
+ WpeSyntaxRule *rule;
+ int i, k;
+
+ for (i = 0; i < WpeExpArrayGetSize(defs); i++)
+ {
+  for (k = 0; k < WpeExpArrayGetSize(defs[i]->extension); k++)
+   free(defs[i]->extension[k]);
+  WpeExpArrayDestroy(defs[i]->extension);
+  rule = defs[i]->syntax_rule;
+  for (k = 0; rule->reserved_word[k]; k++)
+   free(rule->reserved_word[k]);
+  free(rule->reserved_word);
+  for (k = 0; rule->long_operator[k]; k++)
+   free(rule->long_operator[k]);
+  free(rule->long_operator);
+  free(rule->single_operator);
+  free(rule->begin_comment);
+  free(rule->end_comment);
+  free(rule->line_comment);
+  free(rule->special_comment);
+  free(rule);
+  free(defs[i]);
+ }
+ WpeExpArrayDestroy(defs);
+}
+
+/**
+ * WpeSyntaxFindInstalled - The installed entry for the same language as a
+ * personal one.
+ * @entry: a personal entry; @installed: the entries of the installed file.
+ * Return: the entry that shares an extension with @entry, or NULL.
+ */
+static WpeSyntaxExt *WpeSyntaxFindInstalled(const WpeSyntaxExt *entry,
+                                            WpeSyntaxExt **installed)
+{
+ int i, k, m;
+
+ for (i = 0; i < WpeExpArrayGetSize(installed); i++)
+  for (k = 0; k < WpeExpArrayGetSize(entry->extension); k++)
+   for (m = 0; m < WpeExpArrayGetSize(installed[i]->extension); m++)
+    if (!strcmp(entry->extension[k], installed[i]->extension[m]))
+     return installed[i];
+ return NULL;
+}
+
+/**
+ * WpeSyntaxAnyOptionMissing - Whether some entry of a personal file leaves
+ * out an option word.
+ * @defs: the entries just read.
+ */
+static int WpeSyntaxAnyOptionMissing(WpeSyntaxExt **defs)
+{
+ int i;
+
+ for (i = 0; i < WpeExpArrayGetSize(defs); i++)
+  if ((defs[i]->options_said & WPE_SYNTAX_SAID_ALL) != WPE_SYNTAX_SAID_ALL)
+   return 1;
+ return 0;
+}
+
+/**
+ * WpeSyntaxFillFromInstalled - Give a personal syntax_def the option words
+ * its entries leave out, from the installed entry of the same language.
+ * @cn: part of the old code e_error needs.
+ *
+ * A personal ~/.xwpe/syntax_def written for an older release has no option
+ * words.  Read as 0 they would make its C entry take an apostrophe for the
+ * start of a character constant that never ends, so a comment opened after
+ * 1'000; would lose its colour on the rows below.  The user keeps what the file says (char-span=0
+ * stays 0) and gets the installed value for every word it does not say.  A
+ * language the installed file does not know keeps 0.
+ */
+static void WpeSyntaxFillFromInstalled(ECNT *cn)
+{
+ WpeSyntaxSource src;
+ WpeSyntaxExt **installed;
+ WpeSyntaxExt *same;
+ char path[WPE_PATH_SIZE];
+ int i;
+
+ if (!WpeSyntaxAnyOptionMissing(WpeSyntaxDef))
+  return ;
+ src.which = "installed";
+ src.file = WpeSyntaxOpenSystem(path, sizeof path);
+ if (src.file == NULL)
+  return ;
+ src.path = path;
+ installed = (WpeSyntaxExt **)WpeExpArrayCreate(0, sizeof(WpeSyntaxExt *), 4);
+ WpeSyntaxParseFile(cn, &src, &installed);
+ fclose(src.file);
+ for (i = 0; i < WpeExpArrayGetSize(WpeSyntaxDef); i++)
+ {
+  same = WpeSyntaxFindInstalled(WpeSyntaxDef[i], installed);
+  if (same == NULL)
+   continue;
+  if (!(WpeSyntaxDef[i]->options_said & WPE_SYNTAX_SAID_SPAN))
+   WpeSyntaxDef[i]->syntax_rule->char_constant_span =
+    same->syntax_rule->char_constant_span;
+  if (!(WpeSyntaxDef[i]->options_said & WPE_SYNTAX_SAID_SEPARATOR))
+   WpeSyntaxDef[i]->syntax_rule->number_separator =
+    same->syntax_rule->number_separator;
+  if (!(WpeSyntaxDef[i]->options_said & WPE_SYNTAX_SAID_SPLICE))
+   WpeSyntaxDef[i]->syntax_rule->line_splice =
+    same->syntax_rule->line_splice;
+ }
+ WpeSyntaxFreeEntries(installed);
 }
 
 /**
@@ -480,7 +741,9 @@ void WpeSyntaxReadFile(ECNT *cn)
   return ;
  }
  src.path = tmp;
- WpeSyntaxParseFile(cn, &src);
+ WpeSyntaxParseFile(cn, &src, &WpeSyntaxDef);
  fclose(src.file);
+ if (!strcmp(src.which, "personal"))
+  WpeSyntaxFillFromInstalled(cn);
 }
 

@@ -599,7 +599,9 @@ xwpe looks for this file in:
 
 The first file found wins, and xwpe stops looking.  This means a
 @strong{personal copy completely shadows the system one}: if
-@file{$HOME/.xwpe/syntax_def} exists, the system file is never read.
+@file{$HOME/.xwpe/syntax_def} exists, the system file supplies nothing but
+the option words an entry of the personal file leaves out (see
+@emph{Option words of an entry} below).
 
 @quotation Note
 A personal @file{$HOME/.xwpe/syntax_def} left over from an older install
@@ -680,6 +682,54 @@ where comment status depends on column position (e.g.@: Fortran).
 @strong{End-of-line comment column} (integer): column for end-of-line
 comments (1000 for none).
 @end enumerate
+
+@subsection Option words of an entry
+
+@cindex char-span
+@cindex number-separator
+
+After the three column numbers an entry may carry option words, written
+@code{name=value} and separated by blanks.  They tell the colouring what an
+apostrophe means in that language, and whether a backslash splices a comment:
+
+@table @code
+@item char-span=@var{N}
+How many characters a character constant can hold, 0 to 12.  An apostrophe
+opens a constant only when the closing apostrophe follows after 1 to
+@var{N} characters, or after one backslash escape (@code{'\n'},
+@code{'\x41'}).  Anything else is plain text, so a stray apostrophe cannot
+colour the rest of the row and the comment that follows it.  C and C++ use
+4 (@code{'RIFF'} is a constant), Rust and Scala use 1 (@code{&'a str} and
+@code{'sym} are not).  0 means no limit: the apostrophe always opens a
+constant, which is what the editor did before this word existed.  In a
+preprocessor directive such a language reads no character constant at all,
+so @code{#error don't /* x} still opens its comment.
+
+@item number-separator=@var{C}
+One character that belongs to a number when a letter or digit follows it
+(C++14 writes @code{1'000'000}).  C and C++ use @code{'}.  Without the word
+there is no separator.
+
+@item line-splice=@var{0 or 1}
+@cindex line-splice
+1 when a backslash at the end of a comment to the end of the row joins the
+next row to that comment.  C and C++ do this (translation phase 2 splices the
+rows before comments are read), so after @code{// c \} the row
+@code{#define G 1} is comment.  The C and C++ entries use 1; without the word,
+or with 0, a comment ends with its row.
+@end table
+
+A word that starts with a letter and holds an @samp{=} is an option word.  An
+unknown name, or a value out of range, is ignored and a box names the word;
+the entry and the rest of the file still load.
+
+A personal @file{syntax_def} written before these words existed has none.
+For every word an entry of the personal file leaves out, xwpe takes the value
+of the installed @file{syntax_def}'s entry for the same language (the one that
+shares a file extension with it).  A word the personal file does say wins:
+@code{char-span=0} stays 0.  A language the installed file does not know reads
+0 for all three.  The rest of the personal file is still the only source of the
+keywords and operators.
 
 A word of the file (an extension, a keyword, an operator) may be up to 4095
 bytes long.  A longer word stops the reading at that language, and a box says
