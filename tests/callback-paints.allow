@@ -145,8 +145,8 @@ site|we_edit.c|e_edit_open|e_ed_rahmen|1|M5|reached from ai_plan_finish
 site|we_edit.c|e_edit_open|e_firstl|1|M5|reached from ai_plan_finish
 site|we_edit.c|e_edit_open|e_schirm|1|M5|reached from ai_plan_finish
 site|we_edit.c|e_edit_open|e_zlsplt|1|M5|reached from ai_plan_finish
-site|we_edit.c|e_lst_zeichen|e_pr_char|4|M5|reached from e_run_show_messages
 site|we_edit.c|e_mouse_bar|e_pr_char|6|M5|reached from e_prj_ob_svas
+site|we_edit.c|e_thumb_draw|e_pr_char|4|M5|reached from e_run_show_messages
 site|we_fl_fkt.c|e_quit|e_refresh|1|M5|reached from e_layout_say_no_memory
 site|we_fl_unix.c|e_data_schirm|e_pr_char|1|M5|reached from e_prj_ob_svas
 site|we_fl_unix.c|e_data_schirm|e_pr_str|8|M5|reached from e_prj_ob_svas

@@ -12,6 +12,7 @@ test_drag_keys.py.
 The rows run WITHOUT the state dump: a spinning editor blocks on the dump's
 full pipe and reads as idle there.
 """
+import re
 import signal
 
 import pytest
@@ -30,6 +31,10 @@ THUMB_MOVED_TO = (1019, 200)
 THUMB_FARTHER = (1019, 320)       # the pointer moved on after a key
 THUMB_LOWER_HALF = (1019, 120)    # the thumb spans pixel rows 51 to 132 at the start size
 THUMB_LOWER_HALF_NUDGED = (1019, 122)   # two pixels on: less than a line of text
+CURSOR_LINE = 15                  # lines below the top the cursor is moved to
+THUMB_LOWER_HALF_TEN_ON = (1019, 130)
+MAX_TOP_FOR_TEN_PIXELS = 8        # ten pixels of the track are a few lines of the text
+VIEW_TOP = re.compile(r"drag view top (\d+)")
 DRAG_HELD = "a scrollbar drag"
 MODAL_LEFT = "modal leave"        # the trace line of a wait that ended
 END_BOUND_S = 3.0                 # the editor must be gone within this of the signal
@@ -110,6 +115,31 @@ def test_a_thumb_taken_by_its_lower_half_moves_with_the_pointer_and_does_not_jum
     changed = changed_pixels(before, nudged)
     assert changed < SAME_SCREEN_PIXELS, \
         "the view jumped on the first move of a thumb taken low (%d pixels changed)" % changed
+
+
+# @scenario SC-hold-thumb-09
+@pytest.mark.parametrize("xwpe", [THUMB_ENV], indirect=True)
+def test_a_thumb_taken_with_the_cursor_far_from_the_view_does_not_jump(xwpe):
+    """The cursor moved to line 15 first (the view stays at the top, and so
+    does the thumb): the thumb pressed on its lower half and the pointer moved
+    ten pixels.  The view moves by the pointer's travel, a few lines, where a
+    drag that took its place on the thumb from the cursor line would put the
+    top of the view near line 19.
+    That a tall thumb stays under the pointer over a long drag is a pixel
+    geometry this headless row does not assert; the terminal's row for the
+    last cell (tests/test_hold_thumb.py) holds the mapping's end."""
+    for _ in range(CURSOR_LINE):
+        _door(xwpe).key("Down", window=_window(xwpe))
+    _move(xwpe, THUMB_LOWER_HALF)
+    with _door(xwpe).held_button(1):
+        _wait_for_the_drag(xwpe)
+        _move(xwpe, THUMB_LOWER_HALF_TEN_ON)
+        owner_api.wait_for(lambda: VIEW_TOP.search(_trace_text(xwpe)),
+                           "the view to follow the thumb", TRACE_WAIT_S)
+        top = int(VIEW_TOP.search(_trace_text(xwpe)).group(1))
+    assert top <= MAX_TOP_FOR_TEN_PIXELS, \
+        "ten pixels of travel put the top of the view at line %d, with the cursor on line %d" \
+        % (top, CURSOR_LINE)
 
 
 # @scenario SC-hold-thumb-06

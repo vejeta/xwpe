@@ -11,6 +11,7 @@
 #include "makro.h"
 #include "we_fdloop.h"
 #include "we_buffer.h"
+#include "we_thumb.h"    /* where a scrollbar's thumb is, from the view */
 #include "we_lineend.h"
 #include "we_numtext.h"
 #include "we_testdump.h"
@@ -4699,11 +4700,57 @@ void e_cursor_pos_only(FENSTER *f)
  }
 }
 
+/** The cell the terminal's thumb was last drawn in, on each bar. */
+static int e_thumb_cell_v = 0, e_thumb_cell_h = 0;
+
+/**
+ * e_window_thumb_axis - Draw the terminal's thumb of one bar of a window.
+ * @x, @y, @n, @sw, @frb: the bar as e_mouse_bar draws it;
+ * @total, @visible, @pos: the text's size along it, how much shows and the
+ * first line (or column) shown;
+ * @old_cell: where the thumb was drawn before.
+ * Return: the cell the thumb is in now.
+ *
+ * The thumb sits where the view is, from the same geometry the graphical
+ * bars and a drag use, so what the user drags is what the bar shows.
+ */
+static int e_window_thumb_axis(int x, int y, int n, int sw, int frb,
+                               int total, int visible, int pos, int old_cell)
+{
+ int start, len;
+
+ if (n < 3)
+  return 1;
+ wpe_thumb_geometry(1, n - 2, total, visible, pos,
+                    WPE_THUMB_CELL, WPE_THUMB_CELL, &start, &len);
+ e_thumb_draw(x, y, n, sw, frb, old_cell, start);
+ return start;
+}
+
+/**
+ * e_window_thumbs_show - Draw the thumbs of a text window's two bars where
+ * its view is.
+ * @f: a text window.
+ *
+ * Used after the view moved, by the cursor's repaint and by a thumb dragged
+ * with the button held, so the terminal's thumb follows the view line by
+ * line of travel and not only when the button comes up.
+ */
+void e_window_thumbs_show(FENSTER *f)
+{
+ BUFFER *b = e_window_text(f);
+ SCHIRM *s = e_window_screen(f);
+
+ e_thumb_cell_v = e_window_thumb_axis(f->e.x, f->a.y + 1, f->e.y - f->a.y - 1,
+   0, f->fb->em.fb, b->mxlines, f->e.y - f->a.y - 1, s->c.y, e_thumb_cell_v);
+ e_thumb_cell_h = e_window_thumb_axis(f->a.x + 19, f->e.y, f->e.x - f->a.x - 20,
+   1, f->fb->em.fb, b->mx.x, f->e.x - f->a.x - 1, s->c.x, e_thumb_cell_h);
+}
+
 void e_cursor(FENSTER *f, int sw)
 {
  BUFFER *b = e_window_text(f);
  SCHIRM *s = e_window_screen(f);
- static int iold = 0, jold = 0;
  int i, j;
 
  if (!DTMD_ISTEXT(f->dtmd)) return;
@@ -4773,12 +4820,7 @@ void e_cursor(FENSTER *f, int sw)
  else
   e_buffer_find_mark_shown(b);
  if (sw != 0)
- {
-  iold = e_lst_zeichen(f->e.x, f->a.y+1, f->e.y-f->a.y-1, 0,
-    f->fb->em.fb, b->mxlines, iold, b->b.y);
-  jold = e_lst_zeichen(f->a.x+19, f->e.y, f->e.x-f->a.x-20, 1,
-    f->fb->em.fb, b->mx.x, jold, b->b.x);
- }
+  e_window_thumbs_show(f);
  b->cl = b->b.x+j;
  fk_locate(f->a.x+b->b.x-s->c.x+j+1, f->a.y+b->b.y-s->c.y+1);
 }
@@ -5555,18 +5597,14 @@ void WpeFilenameToPathFile(char *filename, char **path, char **file)
  }
 }
 
-/*   draw mouse slider cursor */
-int e_lst_zeichen(int x, int y, int n, int sw, int frb, int max, int iold,
-  int new)
+/**
+ * e_thumb_draw - Put a bar's thumb mark in its cell and take the old one away.
+ * @x, @y, @n, @sw, @frb: the bar as e_mouse_bar draws it;
+ * @iold, @inew: the cell the mark was in and the one it goes to, counted
+ * from the bar's first cell (the first track cell is 1).
+ */
+void e_thumb_draw(int x, int y, int n, int sw, int frb, int iold, int inew)
 {
- int inew;
- double d = max ? 1./(float)max : 0;
-
- if (n < 3)
-  return(1);
-
- if ((inew = (int) (new*(n-2)*d + 1.5)) > n-2)
-  inew = n-2;
  if (iold < 1)
   iold = 1;
  if (inew < 1)
@@ -5587,6 +5625,23 @@ int e_lst_zeichen(int x, int y, int n, int sw, int frb, int max, int iold,
   e_make_xrect(x+1, y, x+n-2, y, 0);
   e_make_xrect(x+inew, y, x+inew, y, 0);
  }
+}
+
+/*   draw mouse slider cursor of a list: @new of @max items, from the bar's cells */
+int e_lst_zeichen(int x, int y, int n, int sw, int frb, int max, int iold,
+  int new)
+{
+ int inew;
+ double d = max ? 1./(float)max : 0;
+
+ if (n < 3)
+  return(1);
+
+ if ((inew = (int) (new*(n-2)*d + 1.5)) > n-2)
+  inew = n-2;
+ if (inew < 1)
+  inew = 1;
+ e_thumb_draw(x, y, n, sw, frb, iold, inew);
  return(inew);
 }
 

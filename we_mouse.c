@@ -9,6 +9,7 @@
 #include "edit.h"
 #include "we_rowread.h"
 #include "we_buffer.h"
+#include "we_thumb.h"
 #include "we_lineend.h"
 #include "we_render.h"
 #include "we_mousedrain.h"
@@ -765,22 +766,23 @@ static void e_scroll_content(FENSTER *f)
 }
 
 /* scrollbar fluid-drag helpers: every display, through the hold owner */
-static void e_scroll_render_h(FENSTER *f, int new_bx)
-{
- e_window_screen(f)->c.x = new_bx;
- e_schirm(f, 0);
- e_cursor_pos_only(f);
- e_refresh();
-}
-
-static int e_scroll_pixel_to_pos(int px, int track_start, int track_end,
+/**
+ * e_scroll_pixel_to_pos - The view position a thumb's start stands for.
+ * @px: where the thumb's start is, in the track's units;
+ * @track_start: the track's first unit; @span: how far the thumb's start can
+ * go (the track's length less the thumb's);
+ * @total, @visible: the text's size and how much of it shows.
+ *
+ * The inverse of the thumb geometry (wpe_thumb_geometry): the thumb at the
+ * start of the track is the first line, at the end of its span the last page.
+ */
+static int e_scroll_pixel_to_pos(int px, int track_start, int span,
                                  int total, int visible)
 {
  int pos;
  if (px < track_start) px = track_start;
- if (px > track_end) px = track_end;
- pos = (int)((double)(px - track_start) / (track_end - track_start)
-       * (total - visible));
+ if (px > track_start + span) px = track_start + span;
+ pos = (int)((double)(px - track_start) / span * (total - visible));
  if (pos < 0) pos = 0;
  if (pos > total - visible) pos = total - visible;
  return pos;
@@ -796,11 +798,14 @@ typedef struct
 {
  FENSTER *f;
  int axis;       /* E_SCROLL_AXIS_H or E_SCROLL_AXIS_V */
- int track_a;    /* the track's first pixel */
- int track_b;    /* and its last */
+ int track_a;    /* the track's first unit (pixel, or cell on the terminal) */
+ int track_len;  /* its length in the same units */
+ int min_len;    /* the shortest the thumb is drawn */
+ int max_len;    /* and the longest: a cell on the terminal */
+ int thumb_len;  /* its length now, from the same geometry */
  int total;      /* the text's size along the axis */
  int visible;    /* how much of it the window shows */
- int old_pos;    /* where the view was last put */
+ int old_pos;    /* where the view was last put: its top line or column */
  int usable;     /* the track still has a range to drag over */
  int pressed;    /* the press's own step was taken (it moves nothing) */
  int grab;       /* where on the thumb it was taken, from the thumb's
@@ -808,19 +813,36 @@ typedef struct
 } EScrollDrag;
 
 /**
- * e_scroll_track_last - Where the last place of a vertical track is.
- * @edge: the row below the last track row, in cells; @unit: the size of a
- * cell in the track's units (pixels on a graphical display, one on the
- * terminal).
+ * e_scroll_h_end - Where the horizontal track ends, in the track's units.
+ * @f: the window; @unit: the size of a cell in the track's units (pixels on
+ * a graphical display, one on the terminal).
  *
- * A graphical track ends at the edge of its last row; the terminal's track
- * is its cells, and its last place is the last row itself.
+ * The graphical bar's track ends at column e.x-3; the terminal's bar has its
+ * last thumb cell there and its right arrow at e.x-2, so the track of cells
+ * ends one cell after that column.
  */
-static int e_scroll_track_last(int edge, int unit)
+static int e_scroll_h_end(FENSTER *f, int unit)
 {
  if (unit == 1)
-  return edge - 1;
- return edge * unit;
+  return f->e.x - 2;
+ return (f->e.x - 3) * unit;
+}
+
+/**
+ * e_scroll_drag_view_start - Where the thumb's start is for a view position.
+ * @d: the drag, its track worked out; @pos: the view's first line or column.
+ *
+ * The one thumb geometry (the painters', the hit test's) read at @pos, so the
+ * place taken on the thumb and the mapping of the pointer agree with what is
+ * drawn.
+ */
+static int e_scroll_drag_view_start(const EScrollDrag *d, int pos)
+{
+ int start, len;
+
+ wpe_thumb_geometry(d->track_a, d->track_len, d->total, d->visible, pos,
+                    d->min_len, d->max_len, &start, &len);
+ return start;
 }
 
 /**
@@ -836,25 +858,39 @@ static void e_scroll_drag_track(EScrollDrag *d)
 {
  FENSTER *f = d->f;
  int cell_w, cell_h;
+ int start, len;
 
  e_hold_cell_pixels(&cell_w, &cell_h);
  if (d->axis == E_SCROLL_AXIS_H)
  {
   d->track_a = (f->a.x + 20) * cell_w;
-  d->track_b = (f->e.x - 3) * cell_w;
+  d->track_len = e_scroll_h_end(f, cell_w) - d->track_a;
   d->total = e_window_text(f)->mx.x;
   d->visible = f->e.x - f->a.x - 1;
-  d->old_pos = e_window_text(f)->b.x;
+  d->old_pos = e_window_screen(f)->c.x;
  }
  else
  {
   d->track_a = (f->a.y + 2) * cell_h;
-  d->track_b = e_scroll_track_last(f->e.y - 1, cell_h);
+  d->track_len = (f->e.y - 1) * cell_h - d->track_a;
   d->total = e_window_text(f)->mxlines;
   d->visible = f->e.y - f->a.y - 1;
-  d->old_pos = e_window_text(f)->b.y;
+  d->old_pos = e_window_screen(f)->c.y;
  }
- d->usable = (d->track_b - d->track_a >= 1 && d->total > d->visible);
+ if (cell_h == 1)
+ {
+  d->min_len = WPE_THUMB_CELL;
+  d->max_len = WPE_THUMB_CELL;
+ }
+ else
+ {
+  d->min_len = WPE_THUMB_MIN_PX;
+  d->max_len = d->track_len;
+ }
+ wpe_thumb_geometry(d->track_a, d->track_len, d->total, d->visible,
+                    d->old_pos, d->min_len, d->max_len, &start, &len);
+ d->thumb_len = len;
+ d->usable = (d->track_len - d->thumb_len >= 1 && d->total > d->visible);
 }
 
 /**
@@ -868,7 +904,7 @@ static int e_scroll_drag_retrack(void *self)
  EScrollDrag *d = (EScrollDrag *)self;
 
  e_scroll_drag_track(d);
- wpe_ui_trace("drag track %d-%d", d->track_a, d->track_b);
+ wpe_ui_trace("drag track %d-%d", d->track_a, d->track_a + d->track_len);
  return d->usable;
 }
 
@@ -883,12 +919,22 @@ static int e_scroll_drag_retrack(void *self)
  */
 static void e_scroll_drag_take_grab(EScrollDrag *d, int pointer)
 {
- int range = d->total - d->visible;
- int start;
+ d->grab = pointer - e_scroll_drag_view_start(d, d->old_pos);
+}
 
- start = d->track_a + (int)((double)d->old_pos / range
-                            * (d->track_b - d->track_a));
- d->grab = pointer - start;
+/**
+ * e_scroll_drag_show - Show the view the drag put, on every display.
+ * @d: the drag.
+ *
+ * The graphical bars paint their thumb from the view when the screen is
+ * drawn; the terminal's thumb is a cell, moved here with the view.
+ */
+static void e_scroll_drag_show(EScrollDrag *d)
+{
+ e_schirm(d->f, 0);
+ e_window_thumbs_show(d->f);
+ e_cursor_pos_only(d->f);
+ e_refresh();
 }
 
 /**
@@ -905,6 +951,7 @@ static void e_scroll_drag_step(void *ctx, int x, int y)
  EScrollDrag *d = (EScrollDrag *)ctx;
  int px, py;
  int pointer;
+ int want;
  int pos;
 
  (void)x;
@@ -919,19 +966,19 @@ static void e_scroll_drag_step(void *ctx, int x, int y)
   e_scroll_drag_take_grab(d, pointer);
   return;
  }
- pos = e_scroll_pixel_to_pos(pointer - d->grab, d->track_a, d->track_b,
+ want = pointer - d->grab;
+ if (want == e_scroll_drag_view_start(d, d->old_pos))
+  return;
+ pos = e_scroll_pixel_to_pos(want, d->track_a, d->track_len - d->thumb_len,
                              d->total, d->visible);
  if (pos == d->old_pos)
   return;
  if (d->axis == E_SCROLL_AXIS_H)
-  e_scroll_render_h(d->f, pos);
+  e_window_screen(d->f)->c.x = pos;
  else
- {
   e_window_screen(d->f)->c.y = pos;
-  e_schirm(d->f, 0);
-  e_cursor_pos_only(d->f);
-  e_refresh();
- }
+ wpe_ui_trace("drag view top %d", pos);
+ e_scroll_drag_show(d);
  d->old_pos = pos;
 }
 

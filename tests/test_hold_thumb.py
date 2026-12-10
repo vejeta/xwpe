@@ -24,7 +24,13 @@ SEED = "".join("line %03d of the text\n" % i for i in range(LINES))
 TYPED = "qzxkept"
 THUMB = (80, 4)                   # 1-based (col, row): the vertical thumb at the top of the track
 THUMB_MOVED_TO = (80, 10)
-MIN_SCROLLED_LINES = 20           # six rows down a 17 row track scroll about 40 lines
+CURSOR_DOWN = "\x1b[B"
+CURSOR_LINE = 15                  # lines below the top the cursor is moved to
+MAX_LINES_PER_CELL = 8            # a cell of the 16 cell track is about 7 lines
+LAST_SEED_LINES = 150
+LAST_TRACK_ROW = 19               # 1-based: the last cell of the track, above the down arrow
+THUMB_MARK = "▮"             # the thumb's cell
+MIN_SCROLLED_LINES = 20          # six rows down a 17 row track scroll about 40 lines
 SETTLE_S = 0.8
 END_BOUND_S = 3.0                 # the editor must be gone within this of the signal
 CPU_WATCH_S = 2.0
@@ -72,6 +78,39 @@ def test_a_thumb_pressed_and_let_go_without_moving_leaves_the_view(tmp_path):
         w.key(_sgr(0, THUMB[0], THUMB[1]), delay=SETTLE_S)
         w.key(_sgr(0, THUMB[0], THUMB[1], press=False), delay=SETTLE_S)
         assert _first_line_shown(w) == 0
+
+
+# @scenario SC-hold-thumb-09
+def test_a_thumb_taken_with_the_cursor_far_from_the_view_moves_by_the_pointers_travel(tmp_path):
+    """The cursor moved to line 15 first (the view stays at the top, so the
+    thumb stays at the top): the thumb pressed and the pointer moved one cell.
+    The view moves by one cell of the track, a few lines; a drag that took
+    its place from the cursor line instead of the view would jump to about
+    line 21."""
+    with WpeSession(str(tmp_path), SEED) as w:
+        w.key(CURSOR_DOWN * CURSOR_LINE, delay=SETTLE_S)
+        assert _first_line_shown(w) == 0
+        w.key(_sgr(0, THUMB[0], THUMB[1]), delay=SETTLE_S)
+        w.key(_sgr(32, THUMB[0], THUMB[1] + 1), delay=SETTLE_S)
+        shown = _first_line_shown(w)
+        assert 0 < shown <= MAX_LINES_PER_CELL, \
+            "one cell of travel put the first line at %d" % shown
+
+
+# @scenario SC-hold-thumb-10
+def test_a_thumb_dragged_to_the_last_cell_of_the_track_shows_the_last_line(tmp_path):
+    """The thumb pressed at the top and the pointer moved to the last cell of
+    the track: the view is on the last page, the last line of the file shown,
+    and the thumb is drawn in that cell."""
+    seed = "".join("line %03d of the text\n" % i for i in range(LAST_SEED_LINES))
+    with WpeSession(str(tmp_path), seed) as w:
+        w.key(_sgr(0, THUMB[0], THUMB[1]), delay=SETTLE_S)
+        w.key(_sgr(32, THUMB[0], LAST_TRACK_ROW), delay=SETTLE_S)
+        shown = "\n".join(w.display())
+        last = "line %03d of the text" % (LAST_SEED_LINES - 1)
+        assert last in shown, "the last line is not on the screen:\n" + shown
+        assert w.display()[LAST_TRACK_ROW - 1].endswith(THUMB_MARK), \
+            "the thumb is not in the last cell of the track:\n" + shown
 
 
 # @scenario SC-hold-thumb-02

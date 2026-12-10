@@ -664,6 +664,8 @@ void e_status_keep_nomem(const char *what);
 void e_cursor_pos_only(FENSTER *f);
 int e_cursor_display_col(FENSTER *f);
 void e_cursor(FENSTER *f, int sw);
+void e_window_thumbs_show(FENSTER *f);
+void e_thumb_draw(int x, int y, int n, int sw, int frb, int iold, int inew);
 /* What a character primitive returns when the buffer's owner refused the
    change (a window the user cannot change): nothing was changed. */
 #define E_CHAR_REFUSED (-1)

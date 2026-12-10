@@ -25,6 +25,7 @@ screen's owner.
 import os
 
 import gui_owner
+from build_config import requires
 from test_debugger_integration import (CTRL_G, _c_session, _need, _start_c_session,
                                        _watch_value, _wait_for, START_TIMEOUT_S)
 from wpe_driver import ALT, WpeSession, wait_until
@@ -69,6 +70,7 @@ def _read_text(path):
 
 
 # @scenario SC-hold-end-32
+@requires("enable-ai")
 def test_a_queued_request_is_launched_after_the_hold_not_over_it(tmp_path):
     """Task one runs slowly (mock), task two is queued behind it, a button is
     held on the track; task one finishes while it is held: task two is not
