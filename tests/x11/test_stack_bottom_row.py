@@ -77,8 +77,8 @@ def _stopped_in_leaf(xwpe):
     _go_to_line(xwpe, BREAK_LINE)
     xwpe.key("ctrl+g", "b", delay=0.6)
     xwpe.key("ctrl+g", "r", delay=1.0)
-    assert _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
-                 STOP_TIMEOUT_S), "the stop should be drawn as the green bar"
+    _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
+          "the stop drawn as the green bar", STOP_TIMEOUT_S)
 
 
 def _click_along_the_bottom_row(xwpe, size):
@@ -99,23 +99,23 @@ def test_the_bottom_row_follows_the_cursor_over_the_stack_frames(xwpe):
     _stopped_in_leaf(xwpe)
     hints = _bottom_strip(xwpe.screenshot())
     xwpe.key("ctrl+g", "k", delay=0.8)
-    assert _wait(lambda: (_last_row(xwpe) or "").endswith(name + ":3"),
-                 STOP_TIMEOUT_S), \
-        "frame #0's path should be traced: %s" % _rows(xwpe)
+    _wait(lambda: (_last_row(xwpe) or "").endswith(name + ":3"),
+          "frame #0's path traced", STOP_TIMEOUT_S,
+          state_fn=lambda: _rows(xwpe))
     first = _bottom_strip(xwpe.screenshot())
     assert changed_pixels(hints, first) > HINTS_TO_PATH_PIXELS, \
         "the status row should show the path in place of the hints"
     xwpe.key("Down", delay=0.6)
-    assert _wait(lambda: (_last_row(xwpe) or "").endswith(name + ":7"),
-                 STOP_TIMEOUT_S), \
-        "frame #1's path should be traced: %s" % _rows(xwpe)
+    _wait(lambda: (_last_row(xwpe) or "").endswith(name + ":7"),
+          "frame #1's path traced", STOP_TIMEOUT_S,
+          state_fn=lambda: _rows(xwpe))
     second = _bottom_strip(xwpe.screenshot())
     assert changed_pixels(first, second) > FRAME_TO_FRAME_PIXELS, \
         "the status row should change from one frame to the next"
     xwpe.key("alt+1", delay=0.8)
-    assert _wait(lambda: _last_row(xwpe) == HINTS_ROW, STOP_TIMEOUT_S), \
-        "the hints should be traced when the source window is on top: %s" \
-        % _rows(xwpe)
+    _wait(lambda: _last_row(xwpe) == HINTS_ROW,
+          "the hints traced when the source window is on top", STOP_TIMEOUT_S,
+          state_fn=lambda: _rows(xwpe))
     assert len(_rows(xwpe)) == 3, \
         "one trace line for each change of the row: %s" % _rows(xwpe)
 
@@ -130,8 +130,8 @@ def test_a_click_on_the_bottom_row_runs_no_entry_while_it_names_a_path(xwpe):
     name = os.path.basename(xwpe.srcfile)
     _stopped_in_leaf(xwpe)
     xwpe.key("ctrl+g", "k", delay=0.8)
-    assert _wait(lambda: (_last_row(xwpe) or "").endswith(name + ":3"),
-                 STOP_TIMEOUT_S), "the path should be traced: %s" % _rows(xwpe)
+    _wait(lambda: (_last_row(xwpe) or "").endswith(name + ":3"),
+          "the path traced", STOP_TIMEOUT_S, state_fn=lambda: _rows(xwpe))
     before = xwpe.screenshot()
     _click_along_the_bottom_row(xwpe, before.size)
     after = xwpe.screenshot()
