@@ -515,7 +515,7 @@ void wpe_test_dump_idle(void)
  */
 static int dump_return_is_sent_key(int c)
 {
- if (wpe_key_is_synthetic(c) && !e_input_was_char)
+ if (wpe_key_is_notice(c) && !e_input_was_char)
   return 0;
  return 1;
 }

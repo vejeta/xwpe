@@ -10,8 +10,6 @@ Run: tests/.venv/bin/python -m pytest -v tests/test_project_persist.py
 
 import os
 import pty
-import select
-import time
 
 import pyte
 import pytest
@@ -45,21 +43,13 @@ def test_add_file_persists_to_disk_without_closing(project_dir):
     master_fd, slave_fd = pty.openpty()
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, ['main.c'], str(project_dir),
-        str(project_dir), master_fd, slave_fd, (COLS, ROWS))
+        str(project_dir), master_fd, slave_fd, (COLS, ROWS),
+        on_output=gui_owner.screen_feeder(stream),
+        read_in_waits=True)
     os.close(slave_fd)
 
     def drain(timeout):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            r, _, _ = select.select([master_fd], [], [], 0.1)
-            if r:
-                try:
-                    data = os.read(master_fd, 65536)
-                except OSError:
-                    break
-                if not data:
-                    break
-                stream.feed(data.decode('utf-8', 'replace'))
+        gui_owner.read_for(timeout, "the editor's answer")
 
     prj = project_dir / 'p.prj'
     try:

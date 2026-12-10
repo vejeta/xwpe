@@ -9,12 +9,11 @@ and Wayland share: Alt-A draws it, Escape runs nothing.  The Wayland twin
 (tests/wayland/test_startplan_run.py) runs these same bodies; the terminal
 rows are in tests/test_startplan_run.py.
 """
-import time
-
 import pytest
 from host_tools import needs
 
 from conftest import _sleep, changed_pixels
+from gui_owner import holds_within
 
 TRACE = "ui.trace"
 SESSION = {"XWPE_UI_TRACE": TRACE, "XDG_STATE_HOME": ""}
@@ -27,13 +26,11 @@ SCRIPT_NAME = "a;touch pwned;.sh"
 SCRIPT = "#!/bin/sh\necho ran > executed.out\n"
 
 
-def _wait(predicate, timeout):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if predicate():
-            return True
-        _sleep(0.2)
-    return predicate()
+def _wait(predicate, timeout, event="the program's output file, or the editor's start-plan trace line"):
+    """True once @predicate holds, False when @timeout (scaled by the owner)
+    runs out; the row asserts the state with its own message.  @event names
+    what the wait is for, for the owner's timeout message."""
+    return holds_within(predicate, event, timeout, poll=0.2)
 
 
 def _trace(tmp_path):

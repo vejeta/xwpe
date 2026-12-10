@@ -25,6 +25,7 @@ WeXterm.c|WpeXInit|34|startup|opens the display, installs both handlers, maps th
 WeXterm.c|WpeXFontGet|6|startup|the core and Xft fonts are loaded once, before the window is mapped
 WeXterm.c|WpeXGeometryGet|1|startup|the requested geometry is computed once from the font
 WeXterm.c|WpeXDefaults|1|startup|reads the resource database of the display just opened
+WeXterm.c|x_alt_mask_from_server|2|startup|reads the modifier map once, by WpeXOptionsGet, before the window is mapped
 WeXterm.c|WpeXGCSetup|5|startup|the graphic context is made once, with the window
 WeXterm.c|x_palette_alloc_exact|1|startup|the 16 colours are allocated once, by WpeXColorGet
 WeXterm.c|x_palette_share_cell|2|startup|a colour cell is shared once, by WpeXColorGet
@@ -48,6 +49,7 @@ we_xbackbuf.c|bb_carry_picture|1|below|the carry of a guarded remake, which the 
 we_xbackbuf.c|bb_copy_to_window|1|below|the copy of a guarded present or restore
 
 # --- we_xterm.c: the glyph and box primitives behind e_x_refresh ---
+we_xterm.c|e_x_check_press|1|below|the press taken off the queue by the guarded readers of a box's wait and a question's drop (e_x_take_press, e_x_type_ahead_drop)
 we_xterm.c|e_x_note_key_release|1|local|XLookupKeysym reads the keyboard map the client already holds and sends nothing
 we_xterm.c|e_x_key_press_code|0|below|decodes one key through e_x_im_lookup, which asks the owner first; read by the key reader and the guarded e_x_kbhit
 we_xterm.c|e_x_hold_serve_queued|1|below|answers the selection requests of a held button's wait, which asks the owner of the connection before and after the wait (fk_x_hold_wait)

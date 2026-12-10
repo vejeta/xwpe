@@ -28,7 +28,8 @@ ORIG = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 5;\n"
 NEW = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 55;\n"
 # The reply lands while the dialog is still open.  Scaled like every wait of
 # the driver, or on a slow runner the reply beats the dialog it must wait for.
-MOCK_DELAY_MS = int(3000 * WAIT_SCALE)
+MOCK_DELAY_BASE_S = 3    # unscaled: _drain scales the wait that rides on it
+MOCK_DELAY_MS = int(MOCK_DELAY_BASE_S * 1000 * WAIT_SCALE)
 F3 = "\033OR"                 # File -> File-Manager
 BOX = "Proposed change"       # the hunk review box title
 PROMPT = "AI agent task"      # the Alt-G g task prompt title
@@ -82,7 +83,7 @@ def _start_edit(s, trace):
 
 def _outlive_the_reply(s):
     """Wait until the mock has certainly written its reply."""
-    s._drain(MOCK_DELAY_MS / 1000.0 + 1.0)
+    s._drain(MOCK_DELAY_BASE_S + 1.0)
 
 
 # @scenario SC-ai-edit-08b

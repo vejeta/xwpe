@@ -49,7 +49,8 @@ TURN_POLL_S = 20
 # delay below is scaled by hand so a key sent "during the turn" is still
 # during the turn under the slower binary.
 WAIT_SCALE = gui_owner.wait_scale()
-SLOW_MS = int(4500 * WAIT_SCALE)
+SLOW_BASE_S = 4.5       # unscaled: _drain scales the wait that rides on it
+SLOW_MS = int(SLOW_BASE_S * 1000 * WAIT_SCALE)
 QUEUE_BASE_MS = 2500    # unscaled: wait_screen scales the wait that rides on it
 QUEUE_MS = int(QUEUE_BASE_MS * WAIT_SCALE)
 
@@ -115,7 +116,7 @@ def test_esc_cancels_a_streaming_chat_turn(tmp_path):
         s.key(ESC, delay=0.8)
         s._drain(0.5)
         after_esc = s.display()
-        s._drain(SLOW_MS / 1000.0 + 1.5)          # the mock's reply would land now
+        s._drain(SLOW_BASE_S + 1.5)               # the mock's reply would land now
         s.key("again"); s._drain(0.4)
         rows = s.display()
     txt = _trace(tmp_path)
@@ -226,7 +227,7 @@ def test_closing_the_pane_ends_the_stream(tmp_path):
         s.key(CTRL_W, delay=0.8)
         assert _traced_within(s, tmp_path, "chat target gone", 3), \
             "closing the pane did not end the stream:\n" + _trace(tmp_path)
-        s._drain(SLOW_MS / 1000.0 + 1.5)          # the mock's reply would land now
+        s._drain(SLOW_BASE_S + 1.5)               # the mock's reply would land now
         rows = s.display()
     text = "\n".join(rows)
     assert "NOT saved" not in text, "a save question was asked for the pane:\n" + text

@@ -41,7 +41,8 @@ SUGGESTION = "/*done*/"                        # what Complete inserts at the cu
 # waits by XWPE_TEST_WAIT_SCALE (the sanitizer build runs at 2, autopkgtest at
 # 3); the mock's delay has to grow with them or the reply overtakes the keys
 # and Esc lands on the review box instead of on the pending task.
-MOCK_DELAY_MS = int(5000 * gui_owner.wait_scale())
+MOCK_DELAY_BASE_S = 5          # unscaled: _drain scales the wait that rides on it
+MOCK_DELAY_MS = int(MOCK_DELAY_BASE_S * 1000 * gui_owner.wait_scale())
 LONG_DELAY_MS = 9000           # room for a menu, a second window and typing in it
 QUEUE_DELAY_MS = 6000          # long enough to type a second request and watch it
 READABLE_S = 2.0               # the queued notice must survive this much spinning
@@ -174,7 +175,7 @@ def test_escape_cancels_and_the_window_takes_text_again(tmp_path):
         # that sleeps out its delay, and tearing the stream down reaps it, so
         # give the cancel that long to come back.
         s.key(ESC, delay=0.8)
-        s._drain(MOCK_DELAY_MS / 1000.0)
+        s._drain(MOCK_DELAY_BASE_S)
         assert _on_screen(s, "cancelled"), \
             "Esc did not cancel the pending edit:\n" + _screen(s)
 

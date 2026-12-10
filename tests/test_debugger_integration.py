@@ -575,7 +575,8 @@ ALT_1 = "\0331"            # window 1, the source
 SILENT_DEBUGGER_LOG = "debugger-stdin.log"
 LONG_START_TIMEOUT_S = 600   # far past any test: only Esc may end the start
 # Long enough to see the waiting line first, also on a slow machine.
-SHORT_START_TIMEOUT_S = int(4 * WAIT_SCALE)
+SHORT_START_BASE_S = 4    # unscaled: _drain scales the wait that rides on it
+SHORT_START_TIMEOUT_S = int(SHORT_START_BASE_S * WAIT_SCALE)
 
 
 def _silent_gdb_env(tmp_path, timeout_s):
@@ -906,7 +907,7 @@ def test_dlv_that_answered_is_not_ended_at_the_deadline(tmp_path):
                          START_TIMEOUT_S), \
             "the waiting line should say dlv is building:\n%s" % _screen(w)
         pid = _dlv_pid(w, tmp_path)
-        w._drain(SHORT_START_TIMEOUT_S + 2 * WAIT_SCALE)
+        w._drain(SHORT_START_BASE_S + 2)
         assert "did not answer" not in _screen(w), \
             "a dlv that answered must not be ended at the deadline:\n%s" \
             % _screen(w)
@@ -2887,7 +2888,7 @@ DAP_HELD_WATCH = "1+1"
 DAP_WAITING_FOR_EVALUATE = "to answer `evaluate`"
 DAP_QUIT_LATE = "did not answer `disconnect`"
 # What the editor's trace holds for each letter typed into the source.
-DAP_TYPED_RECORD = "buffer record kind=a"
+DAP_TYPED_RECORD = "replay=none change=a"
 DAP_RUN_SETTLE_S = 2          # the program has gone on into its sleep
 
 

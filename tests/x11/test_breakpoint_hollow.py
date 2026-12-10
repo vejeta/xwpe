@@ -19,7 +19,7 @@ import pytest
 from host_tools import needs
 from PIL import Image, ImageChops
 
-from conftest import _sleep
+from conftest import _sleep, wait_for
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -72,16 +72,6 @@ def _make_tick_prog(gate):
 CURSOR_LINE = 6                 # fopen(...) inside the ticker's body
 
 
-def _wait(predicate, timeout):
-    import time
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if predicate():
-            return True
-        _sleep(0.3)
-    return predicate()
-
-
 def _count(img, rgb):
     """How many pixels of @img are exactly @rgb."""
     colours = img.getcolors(maxcolors=img.width * img.height) or []
@@ -122,12 +112,14 @@ def test_a_breakpoint_set_while_running_stops_the_program_there(xwpe):
     line's green bar is drawn."""
     xwpe.key("ctrl+g", "r", delay=2.0)          # to the start of main
     xwpe.key("ctrl+g", "r", delay=1.0)          # run on
-    assert _wait(lambda: _ticks_move(xwpe), RUN_TIMEOUT_S), \
-        "the program should run under gdb and write its counter"
+    wait_for(lambda: _ticks_move(xwpe),
+             "the program to run under gdb and write its counter",
+             RUN_TIMEOUT_S)
     _go_to_line(xwpe, CURSOR_LINE)
     xwpe.key("ctrl+g", "b", delay=1.0)
-    assert _wait(lambda: not _ticks_move(xwpe), TICK_PAUSE_WAIT_S), \
-        "the breakpoint set while running should stop the program"
+    wait_for(lambda: not _ticks_move(xwpe),
+             "the breakpoint set while running to stop the program",
+             TICK_PAUSE_WAIT_S)
     _sleep(1.0)
     assert _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS, \
         "the stop on the line should be drawn as the green bar"

@@ -1,0 +1,152 @@
+step 0 start
+W 1 t.c ro=0 mx=120 y=0 x=0 mb=5,1 me=5,1 ks=0,0 ins=1 flg=1 save=0 view=0,0,1,0,20,79 brp=- ud=0 rd=0
+L 1 H int main(void)|
+L 1 H {|
+L 1 H     int a = 1;|
+L 1 H |
+L 1 H     return a;|
+L 1 H }|
+step 1 down
+W 1 t.c ro=0 mx=120 y=1 x=0 mb=5,1 me=5,1 ks=1,0 ins=1 flg=1 save=0 view=0,0,1,0,20,79 brp=- ud=0 rd=0
+L 1 H int main(void)|
+L 1 H {|
+L 1 H     int a = 1;|
+L 1 H |
+L 1 H     return a;|
+L 1 H }|
+step 2 down
+W 1 t.c ro=0 mx=120 y=2 x=0 mb=5,1 me=5,1 ks=2,0 ins=1 flg=1 save=0 view=0,0,1,0,20,79 brp=- ud=0 rd=0
+L 1 H int main(void)|
+L 1 H {|
+L 1 H     int a = 1;|
+L 1 H |
+L 1 H     return a;|
+L 1 H }|
+step 3 comment_toggle
+W 1 t.c ro=0 mx=120 y=2 x=0 mb=5,1 me=5,1 ks=2,0 ins=1 flg=1 save=6 view=0,0,1,0,20,79 brp=- ud=1 rd=0
+L 1 H int main(void)|
+L 1 H {|
+L 1 H     /* int a = 1; */|
+L 1 H |
+L 1 H     return a;|
+L 1 H }|
+step 4 comment_toggle
+W 1 t.c ro=0 mx=120 y=2 x=0 mb=5,1 me=5,1 ks=2,0 ins=1 flg=1 save=12 view=0,0,1,0,20,79 brp=- ud=2 rd=0
+L 1 H int main(void)|
+L 1 H {|
+L 1 H     int a = 1;|
+L 1 H |
+L 1 H     return a;|
+L 1 H }|
+step 5 right
+W 1 t.c ro=0 mx=120 y=2 x=1 mb=5,1 me=5,1 ks=2,1 ins=1 flg=1 save=12 view=0,0,1,0,20,79 brp=- ud=2 rd=0
+L 1 H int main(void)|
+L 1 H {|
+L 1 H     int a = 1;|
+L 1 H |
+L 1 H     return a;|
+L 1 H }|
+step 6 right
+W 1 t.c ro=0 mx=120 y=2 x=2 mb=5,1 me=5,1 ks=2,2 ins=1 flg=1 save=12 view=0,0,1,0,20,79 brp=- ud=2 rd=0
+L 1 H int main(void)|
+L 1 H {|
+L 1 H     int a = 1;|
+L 1 H |
+L 1 H     return a;|
+L 1 H }|
+step 7 right
+W 1 t.c ro=0 mx=120 y=2 x=3 mb=5,1 me=5,1 ks=2,3 ins=1 flg=1 save=12 view=0,0,1,0,20,79 brp=- ud=2 rd=0
+L 1 H int main(void)|
+L 1 H {|
+L 1 H     int a = 1;|
+L 1 H |
+L 1 H     return a;|
+L 1 H }|
+step 8 right
+W 1 t.c ro=0 mx=120 y=2 x=4 mb=5,1 me=5,1 ks=2,4 ins=1 flg=1 save=12 view=0,0,1,0,20,79 brp=- ud=2 rd=0
+L 1 H int main(void)|
+L 1 H {|
+L 1 H     int a = 1;|
+L 1 H |
+L 1 H     return a;|
+L 1 H }|
+step 9 right
+W 1 t.c ro=0 mx=120 y=2 x=5 mb=5,1 me=5,1 ks=2,5 ins=1 flg=1 save=12 view=0,0,1,0,20,79 brp=- ud=2 rd=0
+L 1 H int main(void)|
+L 1 H {|
+L 1 H     int a = 1;|
+L 1 H |
+L 1 H     return a;|
+L 1 H }|
+step 10 right
+W 1 t.c ro=0 mx=120 y=2 x=6 mb=5,1 me=5,1 ks=2,6 ins=1 flg=1 save=12 view=0,0,1,0,20,79 brp=- ud=2 rd=0
+L 1 H int main(void)|
+L 1 H {|
+L 1 H     int a = 1;|
+L 1 H |
+L 1 H     return a;|
+L 1 H }|
+step 11 shift_down
+W 1 t.c ro=0 mx=120 y=3 x=0 mb=2,6 me=3,0 ks=3,0 ins=1 flg=1 save=12 view=0,0,1,0,20,79 brp=- ud=2 rd=0
+L 1 H int main(void)|
+L 1 H {|
+L 1 H     int a = 1;|
+L 1 H |
+L 1 H     return a;|
+L 1 H }|
+step 12 shift_down
+W 1 t.c ro=0 mx=120 y=4 x=6 mb=2,6 me=4,6 ks=4,6 ins=1 flg=1 save=12 view=0,0,1,0,20,79 brp=- ud=2 rd=0
+L 1 H int main(void)|
+L 1 H {|
+L 1 H     int a = 1;|
+L 1 H |
+L 1 H     return a;|
+L 1 H }|
+step 13 shift_down
+W 1 t.c ro=0 mx=120 y=5 x=1 mb=2,6 me=5,1 ks=5,1 ins=1 flg=1 save=12 view=0,0,1,0,20,79 brp=- ud=2 rd=0
+L 1 H int main(void)|
+L 1 H {|
+L 1 H     int a = 1;|
+L 1 H |
+L 1 H     return a;|
+L 1 H }|
+step 14 comment_toggle
+W 1 t.c ro=0 mx=120 y=5 x=7 mb=2,9 me=5,7 ks=5,7 ins=1 flg=1 save=30 view=0,0,1,0,20,79 brp=- ud=3 rd=0
+L 1 H int main(void)|
+L 1 H {|
+L 1 H /*     int a = 1; */|
+L 1 H |
+L 1 H /*     return a; */|
+L 1 H /* } */|
+step 15 comment_toggle
+W 1 t.c ro=0 mx=120 y=5 x=1 mb=2,6 me=5,1 ks=5,1 ins=1 flg=1 save=48 view=0,0,1,0,20,79 brp=- ud=4 rd=0
+L 1 H int main(void)|
+L 1 H {|
+L 1 H     int a = 1;|
+L 1 H |
+L 1 H     return a;|
+L 1 H }|
+step 16 undo
+W 1 t.c ro=0 mx=120 y=5 x=7 mb=2,9 me=5,7 ks=5,7 ins=1 flg=1 save=66 view=0,0,1,0,20,79 brp=- ud=3 rd=1
+L 1 H int main(void)|
+L 1 H {|
+L 1 H /*     int a = 1; */|
+L 1 H |
+L 1 H /*     return a; */|
+L 1 H /* } */|
+step 17 redo
+W 1 t.c ro=0 mx=120 y=5 x=1 mb=2,6 me=5,1 ks=5,1 ins=1 flg=1 save=84 view=0,0,1,0,20,79 brp=- ud=4 rd=0
+L 1 H int main(void)|
+L 1 H {|
+L 1 H     int a = 1;|
+L 1 H |
+L 1 H     return a;|
+L 1 H }|
+step 18 shift_up
+W 1 t.c ro=0 mx=120 y=4 x=1 mb=2,6 me=4,1 ks=4,1 ins=1 flg=1 save=84 view=0,0,1,0,20,79 brp=- ud=4 rd=0
+L 1 H int main(void)|
+L 1 H {|
+L 1 H     int a = 1;|
+L 1 H |
+L 1 H     return a;|
+L 1 H }|

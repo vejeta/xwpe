@@ -1,0 +1,3 @@
+MODE POINT = STRUCT (INT x, y);
+PROC add = (INT a, b) INT: a + b;
+BEGIN print(add(1, 2)) END

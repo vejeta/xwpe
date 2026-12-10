@@ -1,0 +1,17 @@
+package main
+
+type Foo struct {
+	x int
+}
+
+type I interface {
+	M()
+}
+
+func (f *Foo) Get() int {
+	return f.x
+}
+
+func main() {
+	call()
+}

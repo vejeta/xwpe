@@ -12,9 +12,9 @@ Wayland backend through tests/wayland/test_ai_contain_report.py.  Self-skips
 if the X11 harness or --enable-ai is missing.
 """
 import os
-import subprocess
 import pytest
-from conftest import changed_pixels, wait_for, XWPE_BIN
+from build_config import requires_gui
+from conftest import changed_pixels, wait_for
 from host_tools import needs
 
 TRACE_WAIT_S = 20.0
@@ -22,15 +22,6 @@ PANE_MIN_PIXELS = 1500
 TRACE_NAME = "ai.trace"       # relative: the editor runs in the row's folder
 UI_TRACE_NAME = "ui.trace"
 MARKER_NAME = "ran.marker"
-
-
-def _has_ai():
-    try:
-        out = subprocess.run(["strings", XWPE_BIN],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"Alt-G AI" in out
-    except Exception:
-        return False
 
 
 def _env(reply, **extra):
@@ -82,7 +73,7 @@ def _ask_the_agent(xwpe, request_text):
 
 
 # @scenario SC-ai-contain-31
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [PLAIN_ENV], indirect=True)
 def test_the_header_word_and_the_line_are_said_once_under_x11(xwpe):
     before = xwpe.screenshot()
@@ -103,7 +94,7 @@ def test_the_header_word_and_the_line_are_said_once_under_x11(xwpe):
 
 
 # @scenario SC-ai-contain-32
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [STRICT_ENV], indirect=True)
 def test_strict_stops_the_assistants_command_before_the_fork_under_x11(xwpe):
     _ask_the_agent(xwpe, "touch the marker")
@@ -114,7 +105,7 @@ def test_strict_stops_the_assistants_command_before_the_fork_under_x11(xwpe):
 
 
 # @scenario SC-ai-contain-75
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @needs("fact:namespaces")
 @pytest.mark.parametrize("xwpe", [SANDBOX_ENV], indirect=True)
 def test_a_held_header_and_the_bar_flash_are_said_once_under_x11(xwpe):

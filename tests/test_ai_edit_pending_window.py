@@ -24,7 +24,8 @@ ORIG = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 5;\n"
 NEW = "int a = 1;\nint b = 2;\nint c = 3;\nint d = 4;\nint e = 55;\n"
 # The reply lands long after the window is closed.  Scaled like every wait of
 # the driver, or on a slow runner the reply beats the close it must follow.
-MOCK_DELAY_MS = int(3000 * WAIT_SCALE)
+MOCK_DELAY_BASE_S = 3    # unscaled: _drain scales the wait that rides on it
+MOCK_DELAY_MS = int(MOCK_DELAY_BASE_S * 1000 * WAIT_SCALE)
 CTRL_W = "\x17"
 
 
@@ -74,7 +75,7 @@ def test_close_window_during_pending_edit(tmp_path):
         # The close drops the pending edit; nothing is ever applied.
         assert _wait_trace(s, trace, "edit target gone", 8), \
             "the pending edit was not dropped at close:\n" + _trace(trace)
-        s._drain(MOCK_DELAY_MS / 1000.0 + 1.0)     # outlive the mock's reply delay
+        s._drain(MOCK_DELAY_BASE_S + 1.0)          # outlive the mock's reply delay
         txt = _trace(trace)
         assert "edit applied" not in txt, \
             "a reply for a closed window was APPLIED:\n" + txt

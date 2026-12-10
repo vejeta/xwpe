@@ -1,0 +1,7 @@
+CC = gcc
+all: prog
+define HELP
+echo hi
+endef
+prog: main.o
+	$(CC) -o $@ $^

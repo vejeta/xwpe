@@ -1976,14 +1976,40 @@ static int e_x_press_counts(XEvent *report)
 }
 
 /**
+ * e_x_check_press - Take the next key or button press off the queue, without
+ * waiting, and follow the key releases in front of it.
+ * @report: receives the press.
+ *
+ * What the user gets: a reader that takes the presses ahead of the rest of
+ * the queue (a box waiting for a key, a question dropping what was typed
+ * before it) still sees an Alt key let go, so the Alt key that is held down
+ * in the editor's mind is the one that is held down in the user's hand.  A
+ * release taken here is only followed, never answered.
+ * Return: True when a press was taken, False when the queue has none.
+ */
+static Bool e_x_check_press(XEvent *report)
+{
+ while (XCheckMaskEvent(WpeXInfo.display,
+                        KeyPressMask | KeyReleaseMask | ButtonPressMask,
+                        report))
+ {
+  if (report->type != KeyRelease)
+   return True;
+  e_x_note_key_release(&report->xkey);
+ }
+ return False;
+}
+
+/**
  * e_x_type_ahead_drop - X11's part of a question: drop what was typed before it.
  * @pasted: not set; a paste on X11 is a key the question drops.
  *
  * What the user gets: keys and clicks typed before a question was shown are
  * not its answer.  The editor's output is sent and the server has answered
  * it (XSync) before the queue is read, so everything the user did before
- * that moment is in the queue.  It takes presses only, as e_x_kbhit does:
- * releases, focus and expose events stay for their readers.
+ * that moment is in the queue.  It drops presses only, as e_x_kbhit does:
+ * focus and expose events stay for their readers, and the Alt keys let go
+ * in front of a press are followed.
  * Return: how many key and button presses went.
  */
 static int e_x_type_ahead_drop(int *pasted)
@@ -1995,8 +2021,7 @@ static int e_x_type_ahead_drop(int *pasted)
  if (!e_x_conn_usable("the event queue"))
   return 0;
  e_x_settle_output();
- while (XCheckMaskEvent(WpeXInfo.display, KeyPressMask | ButtonPressMask,
-                        &report))
+ while (e_x_check_press(&report))
   dropped += e_x_press_counts(&report);
  e_x_pending_utf8_len = e_x_pending_utf8_pos = 0;
  /* A dead key among the dropped presses must not wait for the user's next
@@ -2505,7 +2530,7 @@ static int e_x_take_press(int *key)
   return(WPE_TYPED_KEY);
  }
 
- if (XCheckMaskEvent(WpeXInfo.display, ButtonPressMask | KeyPressMask, &report) == False)
+ if (e_x_check_press(&report) == False)
   return(WPE_TYPED_NONE);
 
  if (report.type == ButtonPress)

@@ -18,11 +18,10 @@ Wayland twin runs these same bodies.
 import glob
 import os
 import sys
-import time
 
 import pytest
 
-from conftest import _sleep
+from conftest import _sleep, wait_for
 
 # The Wayland twin runs this module under its own conftest, which does not
 # put tests/ on the path.
@@ -49,13 +48,11 @@ needs_procfs = pytest.mark.skipif(
 needs_gcc = needs("gcc")
 
 
-def _wait(predicate, timeout):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if predicate():
-            return True
-        _sleep(0.2)
-    return predicate()
+def _editor_state(xwpe):
+    """Whether the editor is still running, for a wait that timed out."""
+    if xwpe.proc.poll() is None:
+        return "the editor is running"
+    return "the editor died (exit %s)" % xwpe.proc.poll()
 
 
 def _trace_lines(tmp_path):
@@ -87,10 +84,10 @@ def test_x11_f9_starts_the_compiler_and_the_build_links(xwpe, tmp_path):
     in the graphical editor: the owner traces that the build ran, and the
     program linked."""
     xwpe.key("F9", delay=0.5)
-    linked = _wait(lambda: (tmp_path / "t.e").exists(), BUILD_WAIT_S)
+    wait_for(lambda: (tmp_path / "t.e").exists(), "the build to link",
+             BUILD_WAIT_S, state_fn=lambda: _editor_state(xwpe))
     _sleep(SETTLE_S)
     assert xwpe.proc.poll() is None, "xwpe died building"
-    assert linked, "the build did not link"
     assert RAN_LINE in _trace_lines(tmp_path), \
         "the owner did not trace the start: %r" % _trace_lines(tmp_path)
 
@@ -105,10 +102,11 @@ def test_x11_a_missing_compiler_is_traced_and_the_editor_takes_keys(xwpe,
     keys.  This is the row that runs the failed-start path next to the font
     thread."""
     xwpe.key("F9", delay=0.5)
-    told = _wait(lambda: REPORT_LINE in _trace_lines(tmp_path), BUILD_WAIT_S)
+    wait_for(lambda: REPORT_LINE in _trace_lines(tmp_path),
+             "the owner to trace the failed start", BUILD_WAIT_S,
+             state_fn=lambda: "%s; trace %r" % (_editor_state(xwpe),
+                                                _trace_lines(tmp_path)))
     assert xwpe.proc.poll() is None, "xwpe died on the failed start"
-    assert told, "the owner did not trace the failed start: %r" % \
-        _trace_lines(tmp_path)
     xwpe.key("F6", delay=0.5)
     xwpe.key("Z", delay=0.5)
     xwpe.save()

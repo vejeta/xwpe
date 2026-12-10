@@ -107,10 +107,31 @@ def skip_reason(words):
     return NOT_BUILT + ", ".join(option_of(w) for w in words)
 
 
-def requires(*words):
+def requires(*words, binary=None):
     """Mark a module, a class or a test as needing what `words` name.
 
     Use as `pytestmark = requires("enable-ai")` or as a decorator.  The row
     skips, by name ("not built here: --enable-ai"), on a build without it.
+    `binary` names the editor to ask when it is not the terminal one.
     """
-    return pytest.mark.wpe_requires(*words)
+    if binary is None:
+        return pytest.mark.wpe_requires(*words)
+    return pytest.mark.wpe_requires(*words, binary=binary)
+
+
+def gui_binary():
+    """The graphical editor the X11 and Wayland suites drive: $XWPE_BIN, or
+    ../xwpe beside tests/ (the same answer as those suites' conftest)."""
+    return os.environ.get("XWPE_BIN") or os.path.normpath(
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "xwpe"))
+
+
+def requires_gui(*words):
+    """requires(), asked of the graphical editor.
+
+    A graphical row that drives the assistant says `@requires_gui("enable-ai")`
+    (or `pytestmark = requires_gui("enable-ai")` for a whole module), so a
+    build without it skips the row at once instead of waiting for a pane that
+    can never open.
+    """
+    return requires(*words, binary=gui_binary())

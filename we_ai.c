@@ -39,6 +39,7 @@
 #include "we_optval.h"   /* one line of a trace is an escaped value */
 #include "we_child.h"    /* every command and CLI the assistant runs */
 #include "we_contain.h"  /* ... started only through its profile */
+#include "we_contain_face.h"   /* WPE_FACE_EXIT_REFUSED */
 #include "we_fdloop.h"   /* the mock's delay is a timer on the editor's loop */
 #include "we_startplan.h"
 #include "we_ai_budget.h"
@@ -362,6 +363,7 @@ struct wpe_ai_capture {
  size_t ring_len;          /* bytes in ring                                     */
  size_t max;               /* the most bytes kept                               */
  size_t dropped;           /* tail mode: bytes pushed out of the ring           */
+ int    typed_refusal;     /* a start the sandbox would not hold or begin ends with WPE_FACE_EXIT_REFUSED (the git runs) */
  int    waited;            /* the caller waits for it in the one wait: a limit finishes it at once */
  int    deadline_owed;     /* the limit passed while the shell's end was known but not yet reported */
  wpe_ai_captured_fn done;  /* the continuation                                  */
@@ -706,6 +708,11 @@ static int ai_capture_exit_status(int wstatus)
  * ai_capture_take_end - Note the shell's end and its status.
  * @c: the run; @wstatus: the wait status; @how: WPE_CHILD_ENDED, or
  * WPE_CHILD_ENDED_UNKNOWN when even SIGKILL did not end it in time.
+ *
+ * What the user gets: a git of the editor that the sandbox would not hold or
+ * could not start ends with the exit number the sandbox's own refusal has
+ * (WPE_FACE_EXIT_REFUSED), so the pane tells it from a git that failed by
+ * the number and not by the words of the output.
  */
 static void ai_capture_take_end(struct wpe_ai_capture *c, int wstatus, int how)
 {
@@ -714,6 +721,9 @@ static void ai_capture_take_end(struct wpe_ai_capture *c, int wstatus, int how)
   c->status = ai_capture_exit_status(wstatus);
  else
   c->status = AI_CAPTURE_SIGNAL_BASE + SIGKILL;
+ if (c->typed_refusal && how == WPE_CHILD_ENDED &&
+     (c->child.outcome == WPE_CHILD_OUTCOME_UNSTARTED || c->child.outcome == WPE_CHILD_OUTCOME_REFUSED))
+  c->status = WPE_FACE_EXIT_REFUSED;
 }
 
 /**
@@ -1320,7 +1330,10 @@ static char *ai_run_capture(const char *cmd, int timeout_s, int *status,
 
  if (wpe_ai_wait_start_refused()) return ai_capture_not_started(status, timed_out);
  c = ai_capture_new(timeout_s);
- if (c) c->waited = 1;
+ if (c) {
+  c->waited = 1;
+  c->typed_refusal = 1;
+ }
  wpe_ai_wait_run_init(&run);
  run.cap = ai_capture_start_with(c, cmd, wpe_ai_wait_run_done, &run, profile);
  if (!run.cap) return ai_capture_not_started(status, timed_out);

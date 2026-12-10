@@ -19,15 +19,18 @@ x/y the layout gives its radio.  The Wayland suite runs this same module under
 its native-Wayland fixture (tests/wayland/test_ai_options.py).
 """
 import os
-import subprocess
-import time
 
 import pytest
 
 pytest.importorskip("PIL")  # python3-pil; skip cleanly if absent
 from PIL import ImageChops
 
-from conftest import changed_pixels, XWPE_BIN
+import build_config
+from build_config import requires_gui
+from conftest import changed_pixels, wait_for
+
+# One read of the config file per turn while a row waits for the editor's write.
+XWPERC_POLL_S = 0.1
 
 # Per-test environment: an AI build with the assistant switched on and the
 # in-process mock backend (no network).  XDG_CONFIG_HOME is blanked so the
@@ -69,21 +72,19 @@ MIN_BAND_PIXELS = 100
 CELL_SIZE_TOLERANCE = 0.25
 
 
-def _binary_has(text):
-    """True if the xwpe binary under test carries `text` (a dialog label)."""
+def _agent_radio_built():
+    """True when the xwpe under test has the Agent engine radio in the AI
+    dialog, which the dialog's height depends on (the build says so)."""
     try:
-        out = subprocess.run(["strings", XWPE_BIN],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return text.encode() in out
-    except Exception:
+        return build_config.built("enable-ai-agent-host", build_config.gui_binary())
+    except build_config.BuildUnknown:
         return False
 
 
-HAS_AI = _binary_has("Alt-G AI")
-HAS_AGENT_RADIO = _binary_has(AGENT_ROW_MARKER)
+HAS_AGENT_RADIO = _agent_radio_built()
 DIALOG_ROWS = DIALOG_ROWS_WITH_AGENT if HAS_AGENT_RADIO else DIALOG_ROWS_PLAIN
 
-needs_ai_build = pytest.mark.skipif(not HAS_AI, reason="xwpe built without --enable-ai")
+needs_ai_build = requires_gui("enable-ai")
 ai_session = pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
 
 
@@ -212,13 +213,14 @@ def read_xwperc(path):
 
 def wait_for_xwperc_key(path, key, timeout=6.0):
     """Text of the config file once it holds a `key : ...` line (Ok writes the
-    file after the dialog closes), or whatever is there when time runs out."""
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    file after the dialog closes); a file that never does fails the wait with
+    what the file held."""
+    def holds_the_key():
         text = read_xwperc(path)
-        if any(line.startswith(key + " :") for line in text.splitlines()):
-            return text
-        time.sleep(0.1)
+        return any(line.startswith(key + " :") for line in text.splitlines())
+
+    wait_for(holds_the_key, "the config file to hold a %r line" % key, timeout,
+             poll=XWPERC_POLL_S, state_fn=lambda: read_xwperc(path) or "(no file)")
     return read_xwperc(path)
 
 
@@ -269,9 +271,7 @@ def test_policy_label_click_applies_on_ok(xwpe):
 
 # @scenario SC-ai-options-45x
 @needs_ai_build
-@pytest.mark.skipif(not HAS_AGENT_RADIO,
-                    reason="xwpe built without --enable-ai-agent-host: the dialog "
-                           "has no Agent engine radio")
+@requires_gui("enable-ai-agent-host")
 @ai_session
 def test_agent_engine_label_click_applies_on_ok(xwpe):
     """Click the end of the "Claude Code" label of the Agent engine radio, Ok:

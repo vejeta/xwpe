@@ -1,0 +1,8 @@
+<?php
+namespace App;
+class Foo extends Bar {
+    public function get(int $a): ?string { return null; }
+    private static function make(): static { return new static; }
+}
+function helper($x) { return $x; }
+interface I { }

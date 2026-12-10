@@ -28,6 +28,7 @@ import time
 import pytest
 
 from conftest import changed_pixels
+from gui_owner import holds_within
 from host_tools import needs
 
 # Every row builds the project with the host's compiler.
@@ -87,14 +88,12 @@ def crash_reports(xwpe):
 
 def wait_for(predicate, what, timeout=BUILD_WAIT_S, proc=None):
     """Poll @predicate until it holds, the editor dies, or @timeout passes."""
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    def held():
         if proc is not None:
             assert proc.poll() is None, "xwpe died waiting for %s" % what
-        if predicate():
-            return True
-        time.sleep(0.25)
-    return False
+        return predicate()
+
+    return holds_within(held, what, timeout, poll=0.25)
 
 
 def folder(xwpe):

@@ -29,7 +29,7 @@
 > | `Alt-Q U` | document highlight -- mark Uses in this file | `e_lsp_document_highlight` |
 > | `Alt-Q Y` | inlaY hints toggle -- inferred types dim at end-of-line (opt-in) | `e_lsp_inlay_hints` |
 > | `Alt-Q S` | signature help | `e_lsp_signature_help` |
-> | `Alt-Q O` | outline (popup -> jump) | `e_lsp_document_symbols` |
+> | `Alt-Q O` | outline (the palette's `@` list -> jump; no server) | `e_palette_symbols` (`we_cmdpal.c`, list from `we_symwin.c`) |
 > | `Alt-Q L` | code Lenses (run/test/refs, popup -> jump) | `e_lsp_code_lenses` |
 > | `Alt-Q W` | workspace symbol search (prompt, popup -> jump) | `e_lsp_workspace_symbols` |
 > | `Alt-Q A` | code actions / quick-fixes (popup -> apply) | `e_lsp_code_actions` (+ `e_lsp_apply_code_action`) |
@@ -38,7 +38,7 @@
 >
 > `e_lsp_definition`/`_implementation`/`_type_definition` share the engine driver
 > `lsp_locate`; their three bridge actions share `e_lsp_ui_jump`.  The completion
-> / outline / workspace-symbol / code-action popups share `e_lsp_pick`.
+> / workspace-symbol / code-action popups share `e_lsp_pick`.
 > `lsp_apply_workspace_edit` is the shared WorkspaceEdit applier behind both
 > rename and code-action apply (handles `changes` and `documentChanges`, counts
 > other-file edits which the bridge warns about).
@@ -273,7 +273,7 @@ from the server-agnostic engine (`we_lsp.c`):
   the cursor, dismissed by any key (the key is *returned* so the diagnostic
   walker can keep stepping on `.` / `,`).  The contextual pickers (completion,
   code actions) use `e_lsp_pick_at(...)` anchored via `e_lsp_cursor_screen_x/y`;
-  the browse-everything lists (outline, workspace symbols) stay at the corner.
+  the browse-everything list (workspace symbols) stays at the corner.
 * `e_lsp_after_bulk_edit(f)` re-syncs the document after any whole-buffer change
   — an applied quick-fix/format/rename (`e_lsp_replace_buffer`) **and** its
   Ctrl-U/Ctrl-R (`e_make_rudo`, we_edit.c).  Without it, undo bypassed the

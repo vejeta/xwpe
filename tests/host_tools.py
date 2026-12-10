@@ -98,6 +98,7 @@ PROBES = {
     # read standard input, a screen dump, a virtual machine.  None of them
     # is started to ask whether it runs.
     "xwd": PRESENCE_ONLY,
+    "xmodmap": PRESENCE_ONLY,
     "xwininfo": PRESENCE_ONLY,
     "matchbox-window-manager": PRESENCE_ONLY,
     "twm": PRESENCE_ONLY,
@@ -794,6 +795,18 @@ def fact(name):
             answer = UNKNOWN_FORMAT % type(exc).__name__
         _fact_answers[name] = answer
     return _fact_answers[name]
+
+
+def bubblewrap_version():
+    """The installed bubblewrap's (major, minor), or None when it cannot be told.
+
+    A row whose expectation differs by bubblewrap release (0.12 is the first
+    that takes mount options longer than one page) reads it here, from the
+    version line the facts ask once per session."""
+    found = re.search(r"bubblewrap (\d+)\.(\d+)", fact("bubblewrap"))
+    if not found:
+        return None
+    return (int(found.group(1)), int(found.group(2)))
 
 
 def fact_reason(name):

@@ -231,9 +231,9 @@ typedef off_t WpePlatformStreamOffset;
  * WPE_X11_DEFAULT_ALTMASK - The X modifier the editor takes as Alt when the
  * display's own modifier map says nothing.
  *
- * Linux and Tru64 servers put Alt on Mod1; macOS's X servers put it on Mod4.
- * The better answer is XGetModifierMapping at start, which is the X11
- * backend's to give; until then the system decides here.
+ * The X11 backend asks XGetModifierMapping at start (x_alt_mask_choose in
+ * WeXterm.c) and uses this only when no modifier carries Alt or Meta.  Linux
+ * and Tru64 servers put Alt on Mod1; macOS's X servers on Mod4.
  */
 #if defined(__linux__) || defined(__osf__)
 # define WPE_X11_DEFAULT_ALTMASK Mod1Mask

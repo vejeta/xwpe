@@ -1,0 +1,9 @@
+#!/bin/sh
+# function fake_comment
+function greet {
+  echo hi
+}
+cleanup() {
+  rm -f x
+}
+greet

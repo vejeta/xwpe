@@ -30,7 +30,8 @@ DISCARDED = "[AI complete] discarded"
 LANDED = "completed at cursor"
 # The reply lands while the dialog is still open.  Scaled like every wait of
 # the driver, or on a slow runner the reply beats the dialog it must wait for.
-MOCK_DELAY_MS = int(3000 * WAIT_SCALE)
+MOCK_DELAY_BASE_S = 3    # unscaled: _drain scales the wait that rides on it
+MOCK_DELAY_MS = int(MOCK_DELAY_BASE_S * 1000 * WAIT_SCALE)
 RIGHT = "\033[C"
 CTRL_U = "\x15"
 ESC = "\033"
@@ -178,7 +179,7 @@ def test_completion_behind_task_prompt_waits_and_opens_its_box_after_esc(tmp_pat
         # Open the Alt-G task prompt before the reply lands, then outlive it.
         s.key(ALT.AI, delay=0.3); s.key("g", delay=0.3)
         assert _on_screen(s, PROMPT), "the task prompt did not open:\n" + _screen(s)
-        s._drain(MOCK_DELAY_MS / 1000.0 + 1.0)
+        s._drain(MOCK_DELAY_BASE_S + 1.0)
         assert not _on_screen(s, BOX), \
             "the review box was drawn over the open task prompt:\n" + _screen(s)
         assert _on_screen(s, PROMPT), "the task prompt went away:\n" + _screen(s)

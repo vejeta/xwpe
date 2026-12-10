@@ -223,7 +223,7 @@ facts() {
 
 # SAFE_TOKENS - the masks and event types a no-focus reader may be limited to:
 # none of them matches a FocusIn or FocusOut.
-SAFE_TOKENS=" ExposureMask StructureNotifyMask KeyPressMask ButtonPressMask Expose ConfigureNotify PropertyNotify SelectionNotify "
+SAFE_TOKENS=" ExposureMask StructureNotifyMask KeyPressMask KeyReleaseMask ButtonPressMask Expose ConfigureNotify PropertyNotify SelectionNotify "
 
 # judge_readers FACTS MANIFEST - the offences of the queue-reader rules.
 #

@@ -158,8 +158,10 @@ Highlight @dfn{uses}: mark every occurrence of the symbol under the cursor
 @emph{in the current file} (in the found-word colour) -- a search highlight that
 follows meaning, not text.  Press it off any identifier to clear the highlight.
 @item Alt-Q O
-Outline: list the file's symbols (objects, defs, vals, ...) in a popup; pick
-one with the arrows and @key{RET} to jump to it.
+Outline: list the file's symbols (objects, defs, ...) in the command
+palette's @samp{@@} list; narrow it by typing and press @key{RET} to jump to
+one.  The editor lists them itself, so it works with no language server and
+never starts one (@pxref{Palette}).
 @item Alt-Q Y
 @dfn{Inlay hints} (toggle): turn on an opt-in overlay that shows each line's
 @emph{inferred types} -- the @samp{: @var{T}} the compiler deduced for a
@@ -258,8 +260,9 @@ The @emph{peeks} -- hover (@kbd{Alt-Q H}), signature (@kbd{Alt-Q S}) and the
 problem messages (@kbd{Alt-Q .} / @kbd{Alt-Q ,}) -- and the contextual
 @emph{lists} -- completion (@kbd{Alt-Q C}) and code actions (@kbd{Alt-Q A}) --
 all appear @emph{at the cursor}, where you are working.  Only the project-wide
-browse lists, Outline (@kbd{Alt-Q O}) and Workspace symbols (@kbd{Alt-Q W}),
-stay an ordinary dialog, since the cursor does not pick those.  A tooltip
+browse list, Workspace symbols (@kbd{Alt-Q W}), stays an ordinary dialog,
+since the cursor does not pick it.  Outline (@kbd{Alt-Q O}) is the palette's
+@samp{@@} list.  A tooltip
 closes on @emph{any} key, and the peeks @emph{chain}: with one up, press
 @kbd{Alt-Q} and another action letter to run it in one motion -- e.g.
 @kbd{Alt-Q .} to land on a problem, then @kbd{Alt-Q A} to pull up its quick-fix
@@ -300,7 +303,7 @@ row says what xwpe waits for, as in @samp{waiting for clangd to answer
 start of that line is cut on an 80-column screen).  The answer is shown when
 it comes: the popup (hover, signature help), the jump, the list in Messages
 (references, callers, callees, supertypes, subtypes), the picker (completion,
-outline, workspace symbols, code lenses, code actions), the highlight, the
+workspace symbols, code lenses, code actions), the highlight, the
 grown mark, or the new text (format, rename, a code action).  @kbd{Esc}
 gives up every answer out, and one that has come but is not shown yet
 (@samp{Gave up waiting for clangd to answer @dots{}}); an answer that

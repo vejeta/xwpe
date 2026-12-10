@@ -303,7 +303,9 @@ xwpe fixture writes a per-session `~/.Xdefaults` containing
 `xwpe.altMask: mod1` (read by `WeXterm.c::WpeXDefaults` when
 `RESOURCE_MANAGER` is unset; the fixture sets `HOME=tmp_path`), which puts
 the modifier back where xdotool emits it.  The override is a no-op on
-Debian where Alt is already Mod1.
+Debian where Alt is already Mod1.  The editor now also finds Alt from the
+server's modifier map; `tests/x11/test_alt_mask.py` runs without the
+resource (`XWPE_TEST_ALT_RESOURCE` in the fixture's param, "" for none).
 
 The X11 tests honour **`$XWPE_BIN`** (default `../xwpe`), mirroring `$WPE_BIN`.
 

@@ -821,10 +821,29 @@ def test_subtypes_wait_on_the_loop_and_list_when_answered(tmp_path):
 
 
 # @scenario SC-debug-95
-def test_outline_waits_on_the_loop_and_picks_when_answered(tmp_path):
-    """Alt-Q O: the file's symbols drop down in a picker once they come."""
-    _held_answer_shows(tmp_path, "o", "textDocument/documentSymbol",
-                       _on_screen(SYMBOL), close=ESC)
+def test_outline_opens_the_palette_and_does_not_ask_the_server(tmp_path):
+    """Alt-Q O with a server running: the palette's '@' list opens at once
+    with the editor's own names, and the server is not asked for the file's
+    symbols (the answer would not be waited for)."""
+    method = "textDocument/documentSymbol"
+    try:
+        with WpeSession(str(tmp_path), SEED, filename="a.c", wait=1.5,
+                        env_extra=_server_env(tmp_path, [method])) as w:
+            assert _started(w, tmp_path), \
+                "Alt-Q E should start the server:\n%s" % _screen(w)
+            w.key(ALT_Q, delay=0.4)
+            w.key("o", delay=0.8)
+            assert _wait_for(w, lambda: "Symbols" in _screen(w)
+                             and "target_line" in _screen(w), SAID_S), \
+                "Alt-Q O should list the file's own names:\n%s" % _screen(w)
+            assert ("REQ %s" % method) not in _stub_log(tmp_path), \
+                "the server must not be asked for the outline:\n%s" \
+                % _stub_log(tmp_path)
+            w.key(ESC, delay=0.6)
+            assert w.alive(), "the editor ended"
+    finally:
+        _release_the_stub(tmp_path)
+        _end_the_stub(tmp_path)
 
 
 # @scenario SC-debug-95
@@ -1095,9 +1114,9 @@ def test_esc_gives_up_a_list_and_its_late_answer_is_dropped(tmp_path):
 
 # @scenario SC-debug-99
 def test_a_request_of_another_kind_is_served_while_one_is_out(tmp_path):
-    """While the hover is out, the outline (another kind) is asked and its
-    picker shows at once; the same action again is refused (the status row
-    names the hover still out, and the server is not asked twice); the
+    """While the hover is out, the code lenses (another kind) are asked and
+    their picker shows at once; the same action again is refused (the status
+    row names the hover still out, and the server is not asked twice); the
     hover still shows when it comes."""
     method = "textDocument/hover"
     try:
@@ -1107,11 +1126,11 @@ def test_a_request_of_another_kind_is_served_while_one_is_out(tmp_path):
                 "Alt-Q E should start the server:\n%s" % _screen(w)
             assert _ask(w, tmp_path, "h", method), \
                 "Alt-Q H should ask for the hover:\n%s" % _screen(w)
-            assert _ask(w, tmp_path, "o", "textDocument/documentSymbol"), \
-                "Alt-Q O should go out while the hover is out:\n%s" \
+            assert _ask(w, tmp_path, "l", "textDocument/codeLens"), \
+                "Alt-Q L should go out while the hover is out:\n%s" \
                 % _screen(w)
-            assert _wait_for(w, lambda: SYMBOL in _screen(w), SAID_S), \
-                "the outline should show while the hover is out:\n%s" \
+            assert _wait_for(w, lambda: LENS in _screen(w), SAID_S), \
+                "the lenses should show while the hover is out:\n%s" \
                 % _screen(w)
             w.key(ESC, delay=0.6)
             w.key(ALT_Q, delay=0.4)

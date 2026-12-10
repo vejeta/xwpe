@@ -17,8 +17,6 @@ Run: tests/.venv/bin/python -m pytest -v tests/test_mouse_tracking.py
 import os
 import pty
 import re
-import select
-import time
 
 import gui_owner
 from wpe_driver import WpeSession, wait_screen
@@ -32,25 +30,15 @@ KEY_F9 = b'\033[20~'
 def _read_raw(workdir, pre_keys_wait, action, action_wait):
     """Run wpe, capture raw output; return bytes emitted after `action`."""
     master_fd, slave_fd = pty.openpty()
+    buf = bytearray()
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE_BIN, ['main.c'], workdir, workdir,
-        master_fd, slave_fd, (80, 30))
+        master_fd, slave_fd, (80, 30), on_output=buf.extend,
+        read_in_waits=True)
     os.close(slave_fd)
 
-    buf = bytearray()
-
     def drain(timeout):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            r, _, _ = select.select([master_fd], [], [], 0.1)
-            if r:
-                try:
-                    data = os.read(master_fd, 65536)
-                except OSError:
-                    break
-                if not data:
-                    break
-                buf.extend(data)
+        gui_owner.read_for(timeout, "the editor's answer")
 
     try:
         drain(pre_keys_wait)

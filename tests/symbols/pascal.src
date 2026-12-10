@@ -1,0 +1,17 @@
+program Demo;
+type
+  Rec = record
+    a: integer;
+  end;
+var x: integer;
+procedure Hello(n: integer);
+begin
+  writeln(n mod 2);
+end;
+function Twice(n: integer): integer;
+begin
+  Twice := n * 2;
+end;
+begin
+  Hello(1);
+end.

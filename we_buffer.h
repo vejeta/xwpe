@@ -60,6 +60,22 @@
 #define E_UNDO_STEP_BLOCK        4   /* blk_before and blk_after hold the step's block */
 #define E_UNDO_REDO_VIEW         8   /* a Redo of this step ends with the cursor at redo_at and
                                         the block empty there (a paste in the selection mode) */
+#define E_UNDO_CURSOR_VIEW      16   /* an Undo of this step ends with the cursor at undo_at and a
+                                        Redo with it at redo_at; the block comes from the step */
+#define E_UNDO_SUMMED           32   /* rows_now holds the sum of the rows the record left */
+#define E_UNDO_BLOCK_KEPT       64   /* a, e and blk_left hold the block before and after the
+                                        change: a replay that finds the block as the change
+                                        left it gives back the block as it found it */
+
+/* What e_buffer_change_end tells its caller. */
+#define E_BUFFER_CHANGE_NONE     0   /* the bracket judged that the text did not change: no
+                                        record, no step, and nothing to count */
+#define E_BUFFER_CHANGE_KEPT     1   /* a record was kept, or the bracket was not the one
+                                        that keeps it (nested, covered, a view) */
+
+/* What wpe_buffer_say_undo says on the status row. */
+#define E_BUFFER_SAY_UNDO_MOVED    1 /* Undo or Redo refused: the rows it names are not there */
+#define E_BUFFER_SAY_UNDO_EMPTIED  2 /* a change could not keep its record: Undo was emptied */
 
 /* how a splice counts for Ctrl-U */
 typedef enum {
@@ -169,6 +185,7 @@ void   e_buffer_block_open(BUFFER *b);
 int    e_buffer_block_is_open(BUFFER *b);
 int    e_buffer_step_pieces(const BUFFER *b);
 void   e_buffer_redo_view_keep(BUFFER *b, int n);
+void   e_buffer_cursor_view_keep(BUFFER *b, int n, const POINT *before, const POINT *after);
 void   e_buffer_find_set(BUFFER *b, int y, int xa, int xe);
 int    e_buffer_find_mark_erase_due(BUFFER *b);
 void   e_buffer_find_mark_erased(BUFFER *b);
@@ -332,7 +349,15 @@ void   e_buffer_action_abort(WpeBufferAction *a);
 
 void   e_buffer_cover_begin(BUFFER *b, Undo *pocket);
 void   e_buffer_cover_end(BUFFER *b);
+/* The bracket of one text change by a character primitive: the rows the
+   change can touch are kept as they stood, and its end keeps them as one
+   rows record that Undo gives back exactly, wrap included.  @change: 'a'
+   (typed), 'r' (deleted), 's' (replaced) or 'p' (overwrote). */
+int    e_buffer_change_begin(BUFFER *b, int y, int x, int n_out, int n_in, int change);
+int    e_buffer_change_end(BUFFER *b);
+void   e_buffer_change_cursor_after(BUFFER *b);
 int    e_buffer_covered(BUFFER *b);
+int    e_buffer_covered_by_change_only(BUFFER *b);
 void   e_buffer_step_begin(BUFFER *b);
 void   e_buffer_step_end(BUFFER *b);
 /* What the owner hands out when a step closes, to join a later change to it. */
@@ -373,6 +398,7 @@ void   wpe_buffer_lines_moved(BUFFER *b, int y, int n_del, int n_ins,
 void   wpe_buffer_say_nomem(BUFFER *b, const char *what);
 void   wpe_buffer_say_shape(BUFFER *b, const char *what);
 void   wpe_buffer_say_partial(BUFFER *b);
+void   wpe_buffer_say_undo(BUFFER *b, int why);
 void   wpe_buffer_say_read_only(BUFFER *b);
 int    wpe_buffer_replay_kind(BUFFER *b, SCHIRM *s, Undo *rec);
 /* Run the character primitive that replays @rec ('a' 'r' 's' 'p') on a

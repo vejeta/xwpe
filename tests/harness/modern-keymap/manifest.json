@@ -1341,6 +1341,131 @@
    "layer": "ncurses",
    "test": "tests/test_bottom_bar_fit.py::test_the_bar_ends_with_a_whole_quit_entry_at_80_columns",
    "status": "covered"
+  },
+  {
+   "id": "SC-palsym-01",
+   "requirement": "'@' lists the file's functions in file order, typed letters narrow the list and Enter puts the cursor on the name by its byte",
+   "layer": "ncurses",
+   "test": "tests/test_palette_symbols.py::test_at_lists_the_functions_in_file_order_filters_and_jumps_by_byte",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palsym-02",
+   "requirement": "'@' lists the def and class names of a Python file",
+   "layer": "ncurses",
+   "test": "tests/test_palette_symbols.py::test_at_lists_the_def_and_class_names_of_a_python_file",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palsym-03",
+   "requirement": "A kind of file with no definitions, and a file with none, say so and Enter does nothing",
+   "layer": "ncurses",
+   "test": "tests/test_palette_symbols.py::test_a_kind_of_file_with_no_definitions_says_so_and_enter_does_nothing",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palsym-04",
+   "requirement": "Esc closes the symbols and the cursor does not move",
+   "layer": "ncurses",
+   "test": "tests/test_palette_symbols.py::test_escape_closes_the_symbols_and_the_cursor_does_not_move",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palsym-05",
+   "requirement": "A resize keeps the symbols list whole and the same symbol highlighted",
+   "layer": "ncurses",
+   "test": "tests/test_palette_symbols.py::test_a_resize_keeps_the_list_whole_and_the_same_symbol_highlighted",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palsym-06",
+   "requirement": "A file over the cap says the list was cut",
+   "layer": "ncurses",
+   "test": "tests/test_palette_symbols.py::test_a_file_over_the_cap_says_the_list_was_cut",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palsym-07",
+   "requirement": "The legend names the four modes when wide, drops modes from the right when narrow and never touches the frame's corners",
+   "layer": "ncurses",
+   "test": "tests/test_palette_symbols.py::test_the_legend_lies_between_the_two_corners_at_every_width",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palsym-08",
+   "requirement": "Alt-Q O opens the symbols at once in both styles and starts no language server",
+   "layer": "ncurses",
+   "test": "tests/test_palette_symbols.py::test_alt_q_o_opens_the_symbols_and_starts_no_server",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palsym-09",
+   "requirement": "Ctrl-Shift-O opens the symbols in the Modern style and Enter goes to one",
+   "layer": "ncurses",
+   "test": "tests/test_palette_symbols.py::test_ctrl_shift_o_opens_the_symbols_in_modern",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palsym-10",
+   "requirement": "With a window list in front the symbols box says there is no text window",
+   "layer": "ncurses",
+   "test": "tests/test_palette_symbols.py::test_with_a_window_list_in_front_the_box_says_there_is_no_text_window",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palsym-11",
+   "requirement": "Enter on a qualified name puts the cursor on the start of the whole name",
+   "layer": "ncurses",
+   "test": "tests/test_palette_symbols.py::test_enter_on_a_qualified_name_lands_on_its_start",
+   "status": "covered"
+  },
+  {
+   "id": "SC-palsym-20",
+   "requirement": "On the graphical display '@' lists the symbols, filters and jumps to the name by byte",
+   "layer": "x11",
+   "test": "tests/x11/test_palette_symbols.py::test_at_lists_the_symbols_filters_and_jumps_to_the_name",
+   "status": "covered",
+   "needs": ["Xvfb", "xdotool"]
+  },
+  {
+   "id": "SC-palsym-20",
+   "requirement": "On the graphical display '@' lists the symbols, filters and jumps to the name by byte",
+   "layer": "wayland",
+   "test": "tests/wayland/test_palette_symbols.py::test_at_lists_the_symbols_filters_and_jumps_to_the_name",
+   "status": "covered",
+   "needs": ["weston"]
+  },
+  {
+   "id": "SC-palsym-21",
+   "requirement": "On the graphical display Esc closes the symbols and the cursor does not move",
+   "layer": "x11",
+   "test": "tests/x11/test_palette_symbols.py::test_escape_closes_the_symbols_and_the_cursor_does_not_move",
+   "status": "covered",
+   "needs": ["Xvfb", "xdotool"]
+  },
+  {
+   "id": "SC-palsym-21",
+   "requirement": "On the graphical display Esc closes the symbols and the cursor does not move",
+   "layer": "wayland",
+   "test": "tests/wayland/test_palette_symbols.py::test_escape_closes_the_symbols_and_the_cursor_does_not_move",
+   "status": "covered",
+   "needs": ["weston"]
+  },
+  {
+   "id": "SC-palsym-22",
+   "requirement": "On the graphical display Alt-Q O opens the symbols with no language server and Enter goes to one",
+   "layer": "x11",
+   "test": "tests/x11/test_palette_symbols.py::test_alt_q_o_opens_the_symbols_and_enter_goes_to_one",
+   "status": "covered",
+   "needs": ["Xvfb", "xdotool"]
+  },
+  {
+   "id": "SC-palsym-22",
+   "requirement": "On the graphical display Alt-Q O opens the symbols with no language server and Enter goes to one",
+   "layer": "wayland",
+   "test": "tests/wayland/test_palette_symbols.py::test_alt_q_o_opens_the_symbols_and_enter_goes_to_one",
+   "status": "covered",
+   "needs": ["weston"]
   }
  ]
 }

@@ -9,7 +9,8 @@
 #   focus-owner   the function hands focus events to e_x_im_focus_event
 #   no-focus      the function cannot match a focus event: every token is a
 #                 mask or event type that is not a focus event (ExposureMask,
-#                 StructureNotifyMask, KeyPressMask, ButtonPressMask, Expose,
+#                 StructureNotifyMask, KeyPressMask, KeyReleaseMask,
+#                 ButtonPressMask, Expose,
 #                 ConfigureNotify, PropertyNotify, SelectionNotify) used in its
 #                 body, or a named predicate it uses that holds no FocusIn or
 #                 FocusOut
@@ -31,6 +32,5 @@ e_x_hold_serve_queued|focus-owner|e_x_im_focus_event
 e_x_hold_take_queued|focus-served|e_x_hold_takes
 e_x_key_take|no-focus|e_x_is_press_of
 e_x_serve_display|no-focus|ExposureMask,StructureNotifyMask
-e_x_take_press|no-focus|ButtonPressMask,KeyPressMask
-e_x_type_ahead_drop|no-focus|KeyPressMask,ButtonPressMask
+e_x_check_press|no-focus|KeyPressMask,KeyReleaseMask,ButtonPressMask
 e_x_wait_for_event|no-focus|e_x_probe_wakes_a_hold,e_x_probe_wakes_a_hold_or_key,e_x_probe_wakes_a_key_wait

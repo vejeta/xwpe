@@ -5978,6 +5978,21 @@ static void e_opt_editor_changed(FENSTER *f, int before)
 }
 
 /**
+ * e_opt_tab_width_changed - Redraw the windows after a new Tabstops value.
+ * @f: the window the change came from; @tab_before: the width it had.
+ *
+ * A tab is drawn as many columns as the Tabstops number says, so when the
+ * user changes it in Options > Editor every open window must show its
+ * indents at the new width at once, not only the lines edited afterwards.
+ * Nothing happens when the number is the same.
+ */
+static void e_opt_tab_width_changed(FENSTER *f, int tab_before)
+{
+ if (tab_before != f->ed->tabn)
+  e_repaint_desk(f);
+}
+
+/**
  * e_opt_store_numbers - Take the five numbers of Options > Editor into the editor.
  * @cn: the editor's state; @o: the box the user closed with Ok.
  *
@@ -5999,7 +6014,7 @@ static void e_opt_store_numbers(ECNT *cn, W_OPTSTR *o)
 
 int e_edt_options(FENSTER *f)
 {
- int ret, edopt = f->ed->edopt;
+ int ret, edopt = f->ed->edopt, tab_before = f->ed->tabn;
  W_OPTSTR *o = e_init_opt_kst(f);
 
  if (!o) return(-1);
@@ -6053,6 +6068,7 @@ int e_edt_options(FENSTER *f)
   f->ed->edopt = e_opt_keys_radio_preset(edopt, f->ed->edopt);
   e_opt_take_print_cmd(f->ed, o->wstr[0]->txt);
   e_opt_editor_changed(f, edopt);
+  e_opt_tab_width_changed(f, tab_before);
  }
  freeostr(o);
  return(0);

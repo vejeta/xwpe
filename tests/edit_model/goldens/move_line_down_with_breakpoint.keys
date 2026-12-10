@@ -1,0 +1,16 @@
+# Alt-Down moves the cursor's line down one line, and its breakpoint goes
+# with it; a copy made with Ctrl-Shift-Alt-Down carries no breakpoint.
+# Modern style.
+file t.c
+style cua
+seed b"int a;\nint b;\nint c;\nint d;\n"
+toggle_breakpoint
+down
+down
+toggle_breakpoint
+up
+up
+move_line_down
+move_line_down
+undo
+duplicate_line

@@ -1,0 +1,17 @@
+import os
+
+class Widget(Base):
+    """def fake_doc(self): pass"""
+    def paint(self, d={}):
+        return d
+
+    @staticmethod
+    def make():
+        pass
+
+def helper(x):
+    # def fake_comment():
+    return x
+
+async def runner():
+    pass

@@ -25,6 +25,7 @@ import gui_owner as owner_api
 from gui_owner import wait_for
 from test_box_layout import _door, _window
 from test_macos_resize import SHIM_ENV, fake_shim_lib  # noqa: F401  (the preload)
+from test_question_typeahead import ABOUT_ENV, BoxHeld
 
 FIRST_LINE = "int main"
 TYPED = "eint main"
@@ -131,6 +132,28 @@ def test_the_right_alt_key_composes_after_the_left_one_was_let_go(xwpe):
     text = _saved(xwpe)
     assert text.startswith(TYPED), \
         "the right Alt key opened a menu after the left one: %r" % text[:20]
+
+
+# @scenario SC-alt-side-10
+@pytest.mark.parametrize("xwpe", [ABOUT_ENV], indirect=True)
+def test_an_alt_key_let_go_in_the_type_ahead_of_a_question_is_followed(xwpe):
+    """The left Alt key pressed and let go with the e between them, typed
+    before the About box is read: the question drops the presses and the
+    release in front of them is followed all the same.  Afterwards the right
+    key with e is the letter; a release lost in the drop would leave the left
+    key held in the editor's mind and the right key would open a menu."""
+    box = BoxHeld(xwpe)
+    xwpe.esc_menu("#", "a", delay=0.2)
+    box.wait_hold("the About box")
+    _letter_with(xwpe, LEFT_ALT)
+    box.release()
+    box.dropped("the About box")
+    xwpe.key("q")
+    _letter_with(xwpe, RIGHT_ALT)
+    text = _saved(xwpe)
+    assert text.startswith(TYPED), \
+        "the right Alt key opened a menu after a dropped Alt release: %r" \
+        % text[:20]
 
 
 # @scenario SC-alt-side-03

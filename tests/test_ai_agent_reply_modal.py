@@ -33,7 +33,8 @@ HELD_LINE = "[AI agent] reply ready - shown when the dialog closes"
 # wall-clock time regardless of that factor, so the delay itself is scaled by
 # hand (as tests/test_ai_queue.py and tests/test_ai_pending_lock.py do).
 WAIT_SCALE = gui_owner.wait_scale()
-MOCK_DELAY_MS = int(3000 * WAIT_SCALE)
+MOCK_DELAY_BASE_S = 3    # unscaled: _drain scales the wait that rides on it
+MOCK_DELAY_MS = int(MOCK_DELAY_BASE_S * 1000 * WAIT_SCALE)
 
 
 def _ai_build():
@@ -83,7 +84,7 @@ def _start_agent(s, task, trace):
 
 def _outlive_the_reply(s):
     """Wait until the mock has certainly written its (held) reply."""
-    s._drain(MOCK_DELAY_MS / 1000.0 + 1.0)
+    s._drain(MOCK_DELAY_BASE_S + 1.0)
 
 
 # @scenario SC-ai-agent-43

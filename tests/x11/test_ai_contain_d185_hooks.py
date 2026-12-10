@@ -12,6 +12,7 @@ import time
 
 import pytest
 import gui_owner
+from build_config import requires_gui
 from conftest import wait_for
 
 # The trace is outside the workspace: a file the editor writes in it while the hooks run would be seen
@@ -74,6 +75,7 @@ def _start_commit(xwpe, folder):
 
 
 # @scenario SC-ai-contain-d185-h-esc-x11
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 def test_h_esc_stops_a_hanging_hook_under_x11(xwpe):
     folder = _repo_with_hook(xwpe, HANG)
@@ -87,6 +89,7 @@ def test_h_esc_stops_a_hanging_hook_under_x11(xwpe):
 
 
 # @scenario SC-ai-contain-d185-h-closes-x11
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 def test_h_the_box_closes_when_the_hooks_end_under_x11(xwpe):
     folder = _repo_with_hook(xwpe, SLOW)
@@ -96,6 +99,7 @@ def test_h_the_box_closes_when_the_hooks_end_under_x11(xwpe):
 
 
 # @scenario SC-ai-contain-d185-h-key-ignored-x11
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 def test_h_a_key_typed_during_the_hooks_is_ignored_under_x11(xwpe):
     """An x typed in the box is counted and dropped: the buffer never holds it and the hooks end by themselves."""
@@ -109,6 +113,7 @@ def test_h_a_key_typed_during_the_hooks_is_ignored_under_x11(xwpe):
 
 
 # @scenario SC-ai-contain-d185-h-resize-x11
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 def test_h_a_resize_during_the_hooks_is_taken_and_esc_still_stops_them_under_x11(xwpe):
     """The window is made smaller and larger while the box is up.  A display's size noted while the editor
@@ -139,6 +144,7 @@ def test_h_a_resize_during_the_hooks_is_taken_and_esc_still_stops_them_under_x11
 
 
 # @scenario SC-ai-contain-d185-h-covered-x11
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [ENV], indirect=True)
 def test_h_a_window_covered_during_the_hooks_is_drawn_again(xwpe, request, tmp_path):
     """Another window covers the editor's and goes away while the hooks run: the box and the text under it
