@@ -117,6 +117,7 @@ tests/test_child_signals.py WS=4
 tests/test_clangd_blanklines.py WS=2
 tests/test_clangd_lsp.py WS=20
 tests/test_compile_and_messages.py WS=4
+tests/test_debugger_busy_keys.py WF=2
 tests/test_debugger_chain_outcome.py WD=1
 tests/test_debugger_dies_with_editor.py WD=1
 tests/test_debugger_ends.py WS=2

@@ -1500,7 +1500,8 @@ static int  e_d_dap_start_finish(FENSTER *f);
 static void e_d_dap_start_close_messages(ECNT *cn);
 static void e_scala_pin_jdk(FENSTER *f, const char *who);  /* pin Scala JVM (below) */
 static void e_d_brk_forget_start_entries(void);   /* breakpoints (below) */
-static void e_d_brk_state_reserve(int n);         /* their state (below) */
+static int  e_d_lists_held(void);                 /* a chain reads them (below) */
+static void e_d_brk_list_replace(ECNT *cn, char **files, int *rows, int n);
 static void e_d_brk_forget_session(void);
 static int  e_d_brk_sync_at_stop(ECNT *cn);       /* applied at a stop */
 static int  e_d_brk_changed_while_running(void);  /* anything to apply? */
@@ -4900,17 +4901,37 @@ int e_d_add_watch(char *str, size_t size, FENSTER *f)
  return(ret);
 }
 
-int e_remove_all_watches(FENSTER *f)
+/**
+ * e_d_watch_list_clear - Give back the watch list: the expressions, their
+ * row table and the count.
+ *
+ * One of the functions that write the list (tests/check-debug-busy-keys.sh).
+ * Only a caller that knows no chain or kept stop reads the list may call it
+ * (e_d_lists_held).  It frees the arrays even when the count is already
+ * zero, so a list emptied one watch at a time leaves nothing allocated.
+ */
+static void e_d_watch_list_clear(void)
 {
- ECNT *cn = f->ed;
- int i, n;
+ int n;
 
- if (e_d_ga_refused(f)) return(0);
- if (e_d_nwtchs < 1) return(0);
- for (n = 0; n < e_d_nwtchs;n++) FREE(e_d_swtchs[n]);
+ for (n = 0; n < e_d_nwtchs; n++)
+  FREE(e_d_swtchs[n]);
  FREE(e_d_swtchs);
  FREE(e_d_nrwtchs);
+ e_d_swtchs = NULL;
+ e_d_nrwtchs = NULL;
  e_d_nwtchs = 0;
+}
+
+/**
+ * e_d_watches_window_discard - Close the Watches window and its text, so
+ * the window that opens next is built from the list as it is then.
+ * @cn: the editor.
+ */
+static void e_d_watches_window_discard(ECNT *cn)
+{
+ int i;
+
  for (i = cn->mxedt; i > 0; i--)
  {
   if (e_window_pane(cn->f[i]) == WPE_PANE_WATCHES)
@@ -4923,6 +4944,14 @@ int e_remove_all_watches(FENSTER *f)
  }
  e_close_buffer(e_p_w_buffer);
  e_p_w_buffer = NULL;
+}
+
+int e_remove_all_watches(FENSTER *f)
+{
+ if (e_d_ga_refused(f)) return(0);
+ if (e_d_nwtchs < 1) return(0);
+ e_d_watch_list_clear();
+ e_d_watches_window_discard(f->ed);
  return(0);
 }
 
@@ -5435,21 +5464,142 @@ int e_p_show_watches(FENSTER *f)
  return(0);
 }
 
+/* The watches of a project opened while the debugger's answers still read
+   the watch list wait here, until nothing reads it: one load at a time, a
+   later one takes the place of the one waiting. */
+static struct
+{
+ int parked;                 /* a load waits */
+ ECNT *cn;                   /* the editor it was opened in */
+ char **exprs;               /* its expressions, owned here */
+ int n;
+} e_d_watch_parked = { 0, NULL, NULL, 0 };
+
+/**
+ * e_d_watch_exprs_free - Give back expressions a project load read.
+ * @exprs: the array, or NULL; @n: how many strings it holds.
+ */
+static void e_d_watch_exprs_free(char **exprs, int n)
+{
+ int i;
+
+ for (i = 0; i < n; i++)
+  FREE(exprs[i]);
+ FREE(exprs);
+}
+
+/**
+ * e_d_watch_list_set - Make @exprs the watch list.
+ * @exprs: the expressions, taken over (an array of room for at least @n
+ * pointers); @n: how many.
+ *
+ * One of the functions that write the list.  The row table is made here;
+ * the Watches window fills it when it is drawn.
+ */
+static void e_d_watch_list_set(char **exprs, int n)
+{
+ e_d_swtchs = exprs;
+ e_d_nrwtchs = MALLOC((n + 1) * sizeof(int));
+ e_d_nwtchs = n;
+}
+
+/**
+ * e_d_watch_list_apply - Replace the watch list with a project's and show
+ * it.
+ * @f: the window the Watches window is drawn from, or NULL to draw none;
+ * @cn: the editor; @exprs, @n: the project's watches, taken over.
+ *
+ * The caller has seen to it that nothing reads the old list
+ * (e_d_lists_held).  The old list is freed whether a Watches window is
+ * open or not, and the new one is drawn at once: at a stop the debugger is
+ * asked their values.
+ */
+static void e_d_watch_list_apply(ECNT *cn, FENSTER *f, char **exprs, int n)
+{
+ if (e_d_nwtchs >= 1 && e_d_watches_window_open(cn))
+  e_d_watches_window_discard(cn);
+ e_d_watch_list_clear();
+ e_d_watch_list_set(exprs, n);
+ if (f != NULL)
+  e_d_p_watches(f, 1);
+}
+
+/**
+ * e_d_watch_list_load - A project was opened: its watches replace the
+ * list, now or as soon as nothing reads it.
+ * @f: the window the project was opened from; @exprs, @n: the project's
+ * watches, taken over.
+ *
+ * The debugger's answers about a stop read the list by position until the
+ * stop is drawn, so a list that changed under them would be read past its
+ * end.  The project's watches are therefore kept while that is so, and
+ * replace the list from the editor's loop (e_d_watch_load_replay), or when
+ * the session ends.  The user loses nothing: the Watches window shows the
+ * project's watches a moment after the stop that was being answered.
+ */
+static void e_d_watch_list_load(FENSTER *f, char **exprs, int n)
+{
+ if (e_d_watch_parked.parked)
+  e_d_watch_exprs_free(e_d_watch_parked.exprs, e_d_watch_parked.n);
+ e_d_watch_parked.parked = 0;
+ if (!e_d_lists_held())
+ {
+  e_d_watch_list_apply(f->ed, f, exprs, n);
+  return;
+ }
+ e_d_watch_parked.parked = 1;
+ e_d_watch_parked.cn = f->ed;
+ e_d_watch_parked.exprs = exprs;
+ e_d_watch_parked.n = n;
+}
+
+/**
+ * e_d_watch_load_waits - Is a project's watch list kept for later?
+ * Return: 1 when one is.
+ */
+static int e_d_watch_load_waits(void)
+{
+ return(e_d_watch_parked.parked);
+}
+
+/**
+ * e_d_watch_load_replay - Put a kept project load of watches in place when
+ * nothing reads the list any more.
+ * @ended: 1 at the end of a session, when no answer is read any more;
+ * else 0.
+ *
+ * Runs from the editor's loop, never from inside an answer: showing the
+ * list at a stop asks the debugger for the values.
+ * Return: 1 when a load was put in place.
+ */
+static int e_d_watch_load_replay(int ended)
+{
+ ECNT *cn = e_d_watch_parked.cn;
+ char **exprs = e_d_watch_parked.exprs;
+ int n = e_d_watch_parked.n;
+
+ if (!e_d_watch_parked.parked)
+  return(0);
+ if (!ended && e_d_lists_held())
+  return(0);
+ e_d_watch_parked.parked = 0;
+ e_d_watch_parked.exprs = NULL;
+ e_d_watch_parked.n = 0;
+ if (cn->mxedt > 0)
+  e_d_watch_list_apply(cn, cn->f[cn->mxedt], exprs, n);
+ else
+  e_d_watch_list_apply(cn, NULL, exprs, n);
+ return(1);
+}
+
 /***************************************/
 /***  reinitialize watches from prj  ***/
 int e_d_reinit_watches(FENSTER * f,char * prj)
 {
- int i,e,g,q,y,r;
+ int e,g,q,y,r;
  char * prj2;
+ char **exprs;
 
- for(i = f->ed->mxedt; i > 0; i--)
- {
-  if (e_window_pane(f->ed->f[i]) == WPE_PANE_WATCHES)
-  {  
-   e_remove_all_watches(f->ed->f[f->ed->edt[i]]);
-   break; 
-  }
- }
  g=strlen(prj);
  prj2=MALLOC(sizeof(char)*(g+1));
  strcpy(prj2,prj);
@@ -5464,8 +5614,7 @@ int e_d_reinit_watches(FENSTER * f,char * prj)
   q=e+1;
   r++;
  } 
- e_d_swtchs = (char **) MALLOC(r * sizeof(char *));
- e_d_nrwtchs =(int *) MALLOC(r * sizeof(int));
+ exprs = (char **) MALLOC((r + 1) * sizeof(char *));
 
  /* A watch the project file gives with a line break in it would reach the
     debugger as a command of its own: it is not taken. */
@@ -5473,15 +5622,14 @@ int e_d_reinit_watches(FENSTER * f,char * prj)
  {
   if (e_d_sendable(f, prj2+q, E_D_NOT_SENT_WATCH))
   {
-   e_d_swtchs[y] = MALLOC(strlen(prj2+q)+1);
-   strcpy(e_d_swtchs[y], prj2+q);
+   exprs[y] = MALLOC(strlen(prj2+q)+1);
+   strcpy(exprs[y], prj2+q);
    y++;
   }
   q+=strlen(prj2+q)+1;
  }
- e_d_nwtchs=y;
  FREE(prj2);
- e_d_p_watches(f, 1);   
+ e_d_watch_list_load(f, exprs, y);
  return 0;
 }
 /***************************************/
@@ -6080,11 +6228,11 @@ int e_brk_schirm(FENSTER *f)
 /***  reinitialize breakpoints from prj  ***/
 int e_d_reinit_brks(FENSTER * f,char * prj)
 {
-   int line,e,g,q,r;
+   int line,e,g,q,r,n;
    char * p,*name,*prj2;
-/***  remove breakpoints, schirms will be synced later  ***/
+   char **files;
+   int *rows;
 
-   e_remove_breakpoints(f);
    g=strlen(prj);
    prj2=MALLOC(sizeof(char)*(g+1));
    strcpy(prj2,prj);
@@ -6098,14 +6246,10 @@ int e_d_reinit_brks(FENSTER * f,char * prj)
      q=e+1;
      r++;
    } 
-/**** for sure ****/   
-   e_d_nbrpts=0;
-   
-/**** allocate memory for breakpoints ****/   
-   e_d_sbrpts = MALLOC(sizeof(char *) * r);
-   e_d_ybrpts = MALLOC(sizeof(int) * r);
-   e_d_nrbrpts = MALLOC(sizeof(int) * r);
-   e_d_brk_state_reserve(r);
+/**** the project's breakpoints, until the list takes them over ****/
+   files = MALLOC(sizeof(char *) * (r + 1));
+   rows = MALLOC(sizeof(int) * (r + 1));
+   n = 0;
 
    name=prj2;
    for(q=0;q<r;q++)
@@ -6122,27 +6266,17 @@ int e_d_reinit_brks(FENSTER * f,char * prj)
             command of its own: that breakpoint is not taken */
          if(line>0 && e_d_sendable(f, name, E_D_NOT_SENT_FILE)) {
 /**** hopefully we have filename and line number ****/
-
-	   e_d_ybrpts[e_d_nbrpts]=line;
-	   e_d_sbrpts[e_d_nbrpts]=MALLOC(sizeof(char)*(strlen(name)+1));
-	   strcpy(e_d_sbrpts[e_d_nbrpts],name);
-	   e_d_nrbrpts[e_d_nbrpts] = 0;
-	   e_d_brk_state[e_d_nbrpts] = E_D_BRK_PENDING;
-	   e_d_brk_msg[e_d_nbrpts][0] = '\0';
-	   e_d_nbrpts++;
-	   
-/**** needed to keep schirm in sync ****/
-	   
-	   for(g = f->ed->mxedt; g > 0; g--)
-            if(e_window_title_is(f->ed->f[g], name))
-            {  
-              e_brk_schirm(f->ed->f[g]);
-            }
+           files[n]=name;
+           rows[n]=line;
+           n++;
          }
        }
      }
      name+=e+1;
    }
+   e_d_brk_list_replace(f->ed, files, rows, n);
+   FREE(files);
+   FREE(rows);
    FREE(prj2);
    return 0;
 }
@@ -6200,29 +6334,23 @@ static int e_d_brk_is_start_entry(int i)
 }
 
 /**
- * e_d_brk_state_reserve - Give the state and the message of the breakpoint
- * list room for @n entries.
- * @n: the entries the list will hold.
+ * e_d_brk_start_entry - Find the breakpoint the editor set for itself on
+ * the program's start symbol.
  *
- * The state lives beside the list, so every place that makes the list room
- * makes it here too; the new entries are not told to the debugger yet.
+ * A stop that owes that breakpoint its removal finds it here by what it is
+ * (an entry with no file name), never by the position it had when it was
+ * made: a project load or a line change may have moved or dropped entries
+ * in between, and a stale position would delete the user's breakpoint.
+ * Return: the entry's index, or -1 when the list has none.
  */
-static void e_d_brk_state_reserve(int n)
+static int e_d_brk_start_entry(void)
 {
- int old = e_d_nbrpts;
  int i;
 
- if (e_d_brk_state)
-  FREE(e_d_brk_state);
- if (e_d_brk_msg)
-  FREE(e_d_brk_msg);
- e_d_brk_state = MALLOC(sizeof(int) * n);
- e_d_brk_msg = MALLOC(sizeof(*e_d_brk_msg) * n);
- for (i = old; i < n; i++)
- {
-  e_d_brk_state[i] = E_D_BRK_PENDING;
-  e_d_brk_msg[i][0] = '\0';
- }
+ for (i = 0; i < e_d_nbrpts; i++)
+  if (e_d_brk_is_start_entry(i))
+   return(i);
+ return(-1);
 }
 
 /**
@@ -6711,22 +6839,35 @@ int e_breakpoint(FENSTER *f)
  return(e_make_breakpoint(f, 0));
 }
 
+/**
+ * e_d_brk_margins_clear - Take every breakpoint mark off the margins of the
+ * open windows.
+ * @cn: the editor.
+ *
+ * The list is the caller's to change; the margin must not keep showing a
+ * breakpoint the program no longer stops on.
+ */
+static void e_d_brk_margins_clear(ECNT *cn)
+{
+ int i;
+
+ for (i = cn->mxedt; i >= 0; i--)
+  if (DTMD_ISTEXT(cn->f[i]->dtmd))
+   e_window_screen(cn->f[i])->brp[0] = 0;
+}
+
 int e_remove_breakpoints(FENSTER *f)
 {
  ECNT *cn = f->ed;
- int i;
 
  if (e_d_start_refused(f) || e_d_refuse_while_running(f))
   return(0);
  if (e_d_swtch)
   e_d_brk_disarm_all(cn);
- /* Opening a project clears the list before it reads the project's own, so
-    only a list that had breakpoints is a change the project has to keep. */
+ /* A list that had breakpoints is a change the open project has to keep. */
  if (e_d_nbrpts > 0)
   e_d_breakpoints_changed(cn);
- for (i = cn->mxedt; i >= 0; i--)
-  if (DTMD_ISTEXT(cn->f[i]->dtmd))
-   e_window_screen(cn->f[i])->brp[0] = 0;
+ e_d_brk_margins_clear(cn);
  e_d_brk_list_free();
  e_rep_win_tree(cn);
  return(0);
@@ -6799,8 +6940,11 @@ int e_mk_brk_main(FENSTER *f, int sw)
 {
  if (sw)
  {
-  /* Remove all may already have taken the entry out of the list. */
-  if (sw > e_d_nbrpts || !e_d_brk_is_start_entry(sw-1))
+  /* Remove all may already have taken the entry out of the list, and a
+     project load or a line change may have moved it. */
+  int start = e_d_brk_start_entry();
+
+  if (start < 0)
    return(0);
   if (e_d_run_going())
   {
@@ -6811,10 +6955,10 @@ int e_mk_brk_main(FENSTER *f, int sw)
    return(0);
   if (e_d_ga_backend_of(e_deb_type))
   {
-   e_d_ga_drop_start_entry(sw-1);
+   e_d_ga_drop_start_entry(start);
    return(0);
   }
-  e_d_brk_list_drop(sw-1);   /* an adapter stops at the start by itself */
+  e_d_brk_list_drop(start);   /* an adapter stops at the start by itself */
  }
  else
  {
@@ -7102,7 +7246,7 @@ static void e_d_brk_route(ECNT *cn)
   e_d_run_breakpoints_changed(cn);
   return;
  }
- if (e_d_ga_answering())
+ if (e_d_ga_answering() || e_d_lists_held())
  {
   e_d_brk_owe_sync();
   return;
@@ -7118,6 +7262,77 @@ static void e_d_brk_route(ECNT *cn)
   return;
  }
  e_d_brk_owe_sync();
+}
+
+/**
+ * e_d_brk_clear_user - Take the user's breakpoints out of the list.
+ * @cn: the editor.
+ *
+ * The editor's own start breakpoint stays: a stop that is still to take it
+ * out finds it by what it is (e_d_brk_start_entry).  While the program runs
+ * or the debugger answers, each removal is kept for the debugger as the line
+ * edits keep theirs, so it stops on none of them; the caller then tells it
+ * once (e_d_brk_route).  At a stop, or with no session, the debugger is
+ * told to drop them all and the list is emptied, as Remove all does.
+ */
+static void e_d_brk_clear_user(ECNT *cn)
+{
+ int i;
+
+ /* A list that had breakpoints is a change the open project has to keep. */
+ if (e_d_nbrpts > 0)
+  e_d_breakpoints_changed(cn);
+ e_d_brk_margins_clear(cn);
+ if (e_d_swtch &&
+     (e_d_brk_must_wait() || e_d_ga_answering() || e_d_lists_held()))
+ {
+  for (i = e_d_nbrpts - 1; i >= 0; i--)
+  {
+   if (e_d_brk_is_start_entry(i))
+    continue;
+   e_d_brk_gone_add(i);
+   e_d_brk_list_drop(i);
+  }
+  return;
+ }
+ if (e_d_swtch)
+  e_d_brk_disarm_all(cn);
+ e_d_brk_list_free();
+}
+
+/**
+ * e_d_brk_list_replace - A project was opened: its breakpoints take the
+ * place of the user's.
+ * @cn: the editor; @files, @rows: the project's breakpoints (@n of them,
+ * @rows are 1-based lines); the names are copied.
+ *
+ * The project's marks are in the margins when its window opens, and the
+ * debugger is told as soon as it can take it, whatever it is doing: a
+ * running program stops on the project's lines and on none of the old ones,
+ * and a debugger that is answering hears of them once it has.  An entry the
+ * user already had and the project keeps is left as it was.
+ */
+static void e_d_brk_list_replace(ECNT *cn, char **files, int *rows, int n)
+{
+ int k, g, i;
+
+ e_d_brk_clear_user(cn);
+ for (k = 0; k < n; k++)
+ {
+  i = e_d_brk_list_add(files[k], rows[k]);
+  if (i < 0)
+  {
+   if (cn->mxedt > 0)
+    e_error(e_msg[ERR_LOWMEM], 0, cn->f[cn->mxedt]->fb);
+   continue;
+  }
+  if (e_d_swtch)
+   e_d_brk_gone_revive(i);
+  for (g = cn->mxedt; g > 0; g--)
+   if (e_window_title_is(cn->f[g], files[k]))
+    e_brk_schirm(cn->f[g]);
+ }
+ e_d_brk_route(cn);
 }
 
 /**
@@ -20424,10 +20639,15 @@ static void e_d_ga_begin(ECNT *cn)
 static void e_d_ga_actions_drop(void)
 {
  e_d_ga.nact = 0;
- if (e_d_ga.act_timer == E_D_GA_NO_TIMER)
-  return;
- wpe_timer_del(e_d_ga.act_timer);
- e_d_ga.act_timer = E_D_GA_NO_TIMER;
+ if (e_d_ga.act_timer != E_D_GA_NO_TIMER)
+ {
+  wpe_timer_del(e_d_ga.act_timer);
+  e_d_ga.act_timer = E_D_GA_NO_TIMER;
+ }
+ /* A project's watches waiting for the answer are not dropped with the
+    keys: the answer is over, so they are put in place from the loop. */
+ if (e_d_watch_load_waits())
+  e_d_act_schedule();
 }
 
 /**
@@ -21163,7 +21383,7 @@ static int e_d_dc_watch_cmd(char *cmd, size_t n, void *ctx)
  if (st->stop && !e_d_dap_stop_has_place())
   return(0);
  if (st->watch >= st->nvalues || st->watch >= e_d_nwtchs)
-  return(0);           /* a project reload took watches away meanwhile */
+  return(0);           /* the list is held while this runs: a guard only */
  return(e_dap_stage_evaluate(g_dap, e_d_swtchs[st->watch], cmd, n));
 }
 
@@ -21761,7 +21981,7 @@ static void e_d_act_on_timer(void *data);   /* (below) */
  */
 static void e_d_act_schedule(void)
 {
- if (e_d_ga.nact == 0 && !e_d_ga.brk_owed)
+ if (e_d_ga.nact == 0 && !e_d_ga.brk_owed && !e_d_watch_load_waits())
   return;
  if (e_d_ga.act_timer != E_D_GA_NO_TIMER)
   return;
@@ -21949,10 +22169,13 @@ static void e_d_act_run_next(void *data)
  {
   e_d_ga.nact = 0;
   e_d_ga.brk_owed = 0;
+  (void)e_d_watch_load_replay(1);   /* the answers are over: nothing reads */
   return;
  }
  if (e_d_ga_answering())
   return;
+ if (e_d_watch_load_replay(0) && e_d_ga_answering())
+  return;                       /* the keys wait for the values in turn */
  if (e_d_brk_pay_sync() && e_d_ga_answering())
   return;                       /* the keys wait for that answer in turn */
  if (e_d_ga.nact == 0 || e_d_run_going())
@@ -22025,6 +22248,32 @@ struct e_d_ga_ctx
 };
 
 static E_D_GA_CTX e_d_gs;
+
+/**
+ * e_d_lists_held - Does something still read the watch and breakpoint
+ * lists by position?
+ *
+ * The answers of a stop name a watch by its place in the list, and are
+ * written to the screen only when the screen's owner draws the stop and
+ * the windows.  So the lists are held while a chain of the debugger's
+ * answers is in flight (gdb's, gdb's MI, a debug adapter's) and after it,
+ * until the stop or the windows it answered are drawn, which can wait a
+ * long time behind a box.  A list that changed meanwhile would be read
+ * past its end, or the stop forgotten.
+ *
+ * Whoever replaces the lists asks this first and keeps its change for
+ * later while it is true (e_d_watch_list_load).
+ * Return: 1 while the lists are held.
+ */
+static int e_d_lists_held(void)
+{
+ if (e_d_ga.chain != E_D_GA_NONE || e_d_dr.chain != E_D_GA_NONE)
+  return(1);
+ if (e_d_stop_kept.kind != E_D_STOP_KEPT_NONE)
+  return(1);
+ return(e_d_gs.windows_held != E_D_WINDOWS_NONE ||
+        e_d_dc.windows_held != E_D_WINDOWS_NONE);
+}
 
 /**
  * e_d_gs_free - Give back what a stop's steps kept.
@@ -22868,11 +23117,9 @@ static int e_d_gu_add_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
  */
 static int e_d_gb_start_entry_of(const E_D_GA_CTX *st)
 {
- int sw = st->start_brk;
-
- if (sw <= 0 || sw > e_d_nbrpts || !e_d_brk_is_start_entry(sw - 1))
-  return(-1);
- return(sw - 1);
+ if (st->start_brk <= 0)
+  return(-1);              /* no start entry is owed its removal */
+ return(e_d_brk_start_entry());
 }
 
 static int e_d_gb_start_cmd(char *cmd, size_t n, void *ctx)
@@ -22888,10 +23135,12 @@ static int e_d_gb_start_cmd(char *cmd, size_t n, void *ctx)
 static int e_d_gb_start_answered(E_D_REQ_END how, E_D_ANSWER *ans, void *ctx)
 {
  E_D_GA_CTX *st = ctx;
+ int i = e_d_gb_start_entry_of(st);
 
  (void)how;
  (void)ans;
- e_d_brk_list_drop(st->start_brk - 1);
+ if (i >= 0)
+  e_d_brk_list_drop(i);      /* the entry may have moved or gone meanwhile */
  st->start_brk = 0;
  return(E_D_STEP_NEXT);
 }
@@ -28203,12 +28452,13 @@ static int e_d_gc_stop_ended(FENSTER *f)
  */
 static void e_d_gc_start_brk_goes(void)
 {
- int sw = e_d_run.start_brk;
+ int owed = e_d_run.start_brk;
+ int start = e_d_brk_start_entry();
 
  e_d_run.start_brk = 0;
- if (sw <= 0 || sw > e_d_nbrpts || !e_d_brk_is_start_entry(sw - 1))
+ if (owed <= 0 || start < 0)
   return;
- e_d_ga_drop_start_entry(sw - 1);
+ e_d_ga_drop_start_entry(start);
 }
 
 /**

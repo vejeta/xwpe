@@ -1,0 +1,732 @@
+"""Debugger keys typed while gdb answers: what the user expects, one row per key.
+
+While gdb answers the questions of a stop (here, `where` made slow by the
+session's .gdbinit, so the editor answers for three seconds) the user keeps
+typing.  A key the user expects applied is refused with the waiting line, or
+kept and then lost in silence, or kept on the wrong line.  Each row types one
+such key into that window and asserts what the user gets once gdb is ready.
+
+The rows ask for the end result the user sees (the margin, the Watches
+window, the Stack window, the source line marked), so they hold whichever way
+the editor reaches it: kept and applied after the answer, or applied at once
+and told to gdb after it.  A row that asks for a sentence says only the words
+the user needs ("not applied", "not kept").
+
+Every row runs over gdb's line interface against the real gdb.  The rows
+marked "asan layer" need WPE_BIN to name wpe-asan (tests/run-tests.sh
+--asan-build) and read the sanitizer's own log; on any other binary they skip
+as the other sanitizer files do.
+"""
+import glob
+import os
+
+import pytest
+
+import gui_owner
+import test_debugger_integration as dbg
+from wpe_driver import WpeSession, ALT
+from build_config import default_binary
+
+CTRL_G = dbg.CTRL_G
+DOWN = dbg.DOWN
+UP = dbg.UP
+F8 = dbg.F8
+ESC = dbg.ESC
+RAW_DELETE = dbg.RAW_DELETE
+
+# A call chain two frames deep that loops for ever: main (line 12) calls
+# bump, whose first statement (line 5) carries the breakpoint.
+BUSY_PROG = (
+    "#include <stdio.h>\n"
+    "static long n;\n"
+    "static void bump(void)\n"
+    "{\n"
+    "  n++;\n"
+    "  for (volatile long k = 0; k < 20000000; k++)\n"
+    "    ;\n"
+    "}\n"
+    "int main(void)\n"
+    "{\n"
+    "  for (;;)\n"
+    "    bump();\n"
+    "}\n"
+)
+BREAK_LINE = 5          # n++;
+CALL_LINE = 12          # bump(); in main: the caller's frame
+INSERTED_ABOVE = 1      # one line put in front of the file moves all by one
+ANSWER_S = dbg.GDB_SLOW_WHERE_S + dbg.STEP_TIMEOUT_S
+# a stop is shown only after the slow `where`: no stop by then, it ran on
+RUNS_ON_S = dbg.GDB_SLOW_WHERE_S + dbg.GDB_RACE_RUNS_S
+
+# What the user may be told when a kept key is not carried out.
+NOT_APPLIED = "not applied"
+NOT_KEPT = "not kept"
+
+WATCHES_BOX = "Add Watch"
+STACK_TITLE = " Stack "
+
+
+def _slow_where(tmp_path):
+    """.gdbinit that makes `where` take GDB_SLOW_WHERE_S seconds and leaves a
+    file when it starts; return that file's path."""
+    marker = tmp_path / dbg.GDB_WHERE_MARKER
+    (tmp_path / ".gdbinit").write_text(
+        dbg.GDB_LOG_INIT % (tmp_path / dbg.GDB_LOG_NAME) +
+        dbg.GDB_SLOW_WHERE_INIT % (marker, dbg.GDB_SLOW_WHERE_S))
+    return marker
+
+
+def _session(tmp_path, prog=BUSY_PROG, env_extra=None):
+    """The editor on p.c with gdb's `where` slow; (session, marker)."""
+    marker = _slow_where(tmp_path)
+    return WpeSession(str(tmp_path), prog, filename="p.c", wait=1.5,
+                      env_extra=env_extra), marker
+
+
+def _stopped(w, watches=(), stack=False):
+    """Breakpoint on BREAK_LINE, run to it, add @watches, open the Stack
+    window when @stack; the last window opened is the one on top."""
+    dbg._stop_on_a_breakpoint_at(w, BREAK_LINE, dbg.START_TIMEOUT_S)
+    assert dbg._wait_for(w, lambda: "^Brk Pause" not in dbg._bottom_bar(w),
+                         dbg.STEP_TIMEOUT_S), dbg._screen(w)
+    for expr in watches:
+        dbg._add_watch(w, expr)
+        assert dbg._wait_for(w, lambda: dbg._watch_row(w, expr) is not None,
+                             dbg.STEP_TIMEOUT_S), dbg._screen(w)
+    if stack:
+        w.key(CTRL_G, "k", delay=0.5)
+        assert dbg._wait_for(w, lambda: len(dbg._stack_frames(w)) >= 2,
+                             dbg.STEP_TIMEOUT_S), dbg._screen(w)
+
+
+def _gdb_answers(w, marker):
+    """Ctrl-G R, and return once gdb has begun to answer the new stop's
+    `where` (the editor shows the stop only when it is done)."""
+    marker.unlink(missing_ok=True)
+    os.write(w.master_fd, (CTRL_G + "r").encode())
+    assert gui_owner.holds_within(marker.exists, "gdb asked where",
+                                  dbg.STEP_TIMEOUT_S, poll=dbg.POLL_S), \
+        dbg._screen(w)
+
+
+def _still_answering(w):
+    """The stop is not shown yet: gdb has not answered (the row is typing
+    into the window it means to test)."""
+    assert dbg._mark_line(w) != BREAK_LINE, \
+        "gdb should still be answering:\n%s" % dbg._screen(w)
+    # a failing row shows this line: what the user was told by the key
+    print("status row right after the key: %r" % dbg._bottom_bar(w))
+
+
+def _answered(w):
+    """gdb is ready: the stop is shown on BREAK_LINE."""
+    return dbg._wait_for(w, lambda: dbg._mark_line(w) == BREAK_LINE, ANSWER_S)
+
+
+def _margin(w):
+    """Every line the margin marks as a breakpoint, solid or hollow."""
+    return sorted(dbg._breakpoint_lines(w) + dbg._unconfirmed_lines(w))
+
+
+def _says(w, words):
+    return words in dbg._bottom_bar(w)
+
+
+# ---- E1: one row per key the user expects applied ----
+
+# @scenario SC-debug-49
+def test_e1_remove_all_breakpoints_typed_while_gdb_answers_is_applied(tmp_path):
+    """Ctrl-G M typed while gdb answers the stop: once gdb is ready the
+    program runs on past the line.  (The margin cannot say it: the stop's
+    own mark covers the breakpoint's bar on that line.)"""
+    dbg._need("gcc", "gdb")
+    w, marker = _session(tmp_path)
+    with w:
+        _stopped(w)
+        _gdb_answers(w, marker)
+        w.key(CTRL_G, "m", delay=0.4)
+        _still_answering(w)
+        assert _answered(w), dbg._screen(w)
+        w.key(CTRL_G, "r", delay=0.3)
+        assert not dbg._wait_for(w, lambda: dbg._mark_line(w) == BREAK_LINE,
+                                 RUNS_ON_S), \
+            "Remove all breakpoints was typed and the program stopped on " \
+            "the breakpoint again (status row: %r):\n%s" \
+            % (dbg._bottom_bar(w), dbg._screen(w))
+
+
+# @scenario SC-debug-49
+def test_e1_delete_watch_typed_while_gdb_answers_is_applied(tmp_path):
+    """Del on a watch in the Watches window while gdb answers: the watch is
+    gone from the window once gdb is ready."""
+    dbg._need("gcc", "gdb")
+    w, marker = _session(tmp_path)
+    with w:
+        _stopped(w, watches=("n",))
+        _gdb_answers(w, marker)
+        w.key(RAW_DELETE, delay=0.4)
+        _still_answering(w)
+        assert _answered(w), dbg._screen(w)
+        assert dbg._wait_for(w, lambda: dbg._watch_row(w, "n") is None,
+                             dbg.STEP_TIMEOUT_S), \
+            "Del was typed on the watch `n` and the Watches window still " \
+            "shows it (status row: %r):\n%s" % (dbg._bottom_bar(w),
+                                                dbg._screen(w))
+
+
+# @scenario SC-debug-49
+def test_e1_remove_all_watches_typed_while_gdb_answers_is_applied(tmp_path):
+    """Ctrl-G A while gdb answers: every watch is gone once gdb is ready."""
+    dbg._need("gcc", "gdb")
+    w, marker = _session(tmp_path)
+    with w:
+        _stopped(w, watches=("n",))
+        _gdb_answers(w, marker)
+        w.key(CTRL_G, "a", delay=0.4)
+        _still_answering(w)
+        assert _answered(w), dbg._screen(w)
+        assert dbg._wait_for(w, lambda: dbg._watch_row(w, "n") is None,
+                             dbg.STEP_TIMEOUT_S), \
+            "Remove all watches was typed and `n` is still watched " \
+            "(status row: %r):\n%s" % (dbg._bottom_bar(w), dbg._screen(w))
+
+
+# @scenario SC-debug-49
+def test_e1_add_watch_typed_while_gdb_answers_opens_its_box(tmp_path):
+    """Ctrl-G W while gdb answers asks the user the expression at once (the
+    box is for the user, not for gdb), and the watch is listed, with its
+    value, once gdb is ready."""
+    dbg._need("gcc", "gdb")
+    w, marker = _session(tmp_path)
+    with w:
+        _stopped(w)
+        _gdb_answers(w, marker)
+        w.key(CTRL_G, "w", delay=0.6)
+        _still_answering(w)
+        assert dbg._wait_for(w, lambda: WATCHES_BOX in dbg._screen(w),
+                             dbg.STEP_TIMEOUT_S), \
+            "Make Watch should open its box (status row: %r):\n%s" \
+            % (dbg._bottom_bar(w), dbg._screen(w))
+        for ch in "n":
+            w.key(ch, delay=0.05)
+        w.key("\r", delay=0.5)
+        assert _answered(w), dbg._screen(w)
+        assert dbg._wait_for(w, lambda: dbg._watch_row(w, "n") is not None,
+                             dbg.STEP_TIMEOUT_S), dbg._screen(w)
+
+
+# @scenario SC-debug-49
+def test_e1_edit_watch_typed_while_gdb_answers_opens_its_box(tmp_path):
+    """Enter on a watch while gdb answers opens the edit box at once."""
+    dbg._need("gcc", "gdb")
+    w, marker = _session(tmp_path)
+    with w:
+        _stopped(w, watches=("n",))
+        _gdb_answers(w, marker)
+        w.key("\r", delay=0.6)
+        _still_answering(w)
+        assert dbg._wait_for(w, lambda: WATCHES_BOX in dbg._screen(w),
+                             dbg.STEP_TIMEOUT_S), \
+            "Enter on a watch should open its edit box (status row: %r):\n%s" \
+            % (dbg._bottom_bar(w), dbg._screen(w))
+
+
+# @scenario SC-debug-49
+def test_e1_show_stack_typed_while_gdb_answers_opens_the_window(tmp_path):
+    """Ctrl-G K while gdb answers: the Stack window opens once gdb is ready."""
+    dbg._need("gcc", "gdb")
+    w, marker = _session(tmp_path)
+    with w:
+        _stopped(w)
+        _gdb_answers(w, marker)
+        w.key(CTRL_G, "k", delay=0.4)
+        _still_answering(w)
+        assert _answered(w), dbg._screen(w)
+        assert dbg._wait_for(w, lambda: STACK_TITLE in dbg._screen(w),
+                             dbg.STEP_TIMEOUT_S), \
+            "Show stack was typed and no Stack window opened (status row: " \
+            "%r):\n%s" % (dbg._bottom_bar(w), dbg._screen(w))
+
+
+# @scenario SC-debug-49
+def test_e1_enter_on_a_frame_typed_while_gdb_answers_follows_it(tmp_path):
+    """Enter on the caller's row of the Stack window while gdb answers: the
+    source shows the caller's line once gdb is ready."""
+    dbg._need("gcc", "gdb")
+    w, marker = _session(tmp_path)
+    with w:
+        _stopped(w, stack=True)
+        w.key(DOWN, delay=0.4)
+        _gdb_answers(w, marker)
+        w.key("\r", delay=0.4)
+        _still_answering(w)
+        assert _answered(w), dbg._screen(w)
+        assert dbg._wait_for(w, lambda: dbg._mark_line(w) == CALL_LINE,
+                             dbg.STEP_TIMEOUT_S), \
+            "Enter on frame #1 was typed: the mark should be on line %d " \
+            "(on %s; status row %r):\n%s" % (CALL_LINE, dbg._mark_line(w),
+                                              dbg._bottom_bar(w),
+                                              dbg._screen(w))
+
+
+# @scenario SC-debug-49
+def test_e1_a_key_that_cannot_be_kept_says_it_was_not_kept(tmp_path):
+    """Nine Step keys typed while gdb answers: eight are kept, and the ninth
+    says that this key was not kept (the waiting line alone does not)."""
+    dbg._need("gcc", "gdb")
+    w, marker = _session(tmp_path)
+    with w:
+        _stopped(w)
+        _gdb_answers(w, marker)
+        for _ in range(9):
+            w.key(F8, delay=0.15)
+        _still_answering(w)
+        assert _says(w, NOT_KEPT), \
+            "the ninth key should say it was not kept (status row: %r)" \
+            % dbg._bottom_bar(w)
+
+
+# ---- E2: a kept breakpoint key against the breakpoints that move ----
+
+# @scenario SC-debug-49
+def test_e2_a_toggle_kept_while_lines_move_lands_on_the_moved_line(tmp_path):
+    """Toggle on the call line (12), a line put in front of the file (the
+    call is now 13), gdb ready: the breakpoint is on 13 and the user's own,
+    moved with its code, on 6.  A key kept by line number lands on 12, the
+    `for (;;)` line the call used to be below."""
+    dbg._need("gcc", "gdb")
+    w, marker = _session(tmp_path)
+    with w:
+        _stopped(w)
+        _gdb_answers(w, marker)
+        w.key(DOWN * (CALL_LINE - BREAK_LINE), delay=0.3)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(UP * (CALL_LINE - 1), delay=0.3)
+        w.key("\r", delay=0.4)                       # a blank line on top
+        _still_answering(w)
+        want =[BREAK_LINE + INSERTED_ABOVE, CALL_LINE + INSERTED_ABOVE]
+        assert dbg._wait_for(w, lambda: _margin(w) == want,
+                             dbg.STEP_TIMEOUT_S), \
+            "the margin should mark %s (the stop's own line and the call, " \
+            "both moved down by the line put above); it marks %s:\n%s" \
+            % (want, _margin(w), dbg._screen(w))
+
+
+# @scenario SC-debug-49
+def test_e2_a_toggle_kept_and_dropped_by_esc_is_not_lost_in_silence(tmp_path):
+    """Toggle off the stop's breakpoint while gdb answers, then Esc gives the
+    wait up: either the line's breakpoint is gone or the status row says the
+    toggle was not applied.  Today neither: the margin keeps the mark and the
+    next toggle on the line then takes it off, the inversion that keeping the
+    key was meant to end."""
+    dbg._need("gcc", "gdb")
+    w, marker = _session(tmp_path)
+    with w:
+        _stopped(w)
+        _gdb_answers(w, marker)
+        w.key(CTRL_G, "b", delay=0.4)
+        _still_answering(w)
+        w.key(ESC, delay=0.8)
+        w._drain(dbg.GDB_SLOW_WHERE_S + 1)
+        applied = BREAK_LINE not in _margin(w)
+        assert applied or _says(w, NOT_APPLIED), \
+            "the toggle was typed, gdb's wait was given up with Esc, the " \
+            "margin still marks %s and the status row says %r:\n%s" \
+            % (_margin(w), dbg._bottom_bar(w), dbg._screen(w))
+
+
+# RC5: Remove all while the program runs, with the editor's start entry
+START_PROG = (
+    "#include <stdio.h>\n"
+    "#include <unistd.h>\n"
+    "__attribute__((constructor)) static void slow_start(void)\n"
+    "{\n"
+    "  sleep(4);\n"
+    "}\n"
+    "int main(void)\n"
+    "{\n"
+    "  printf(\"hi\\n\");\n"
+    "  return 0;\n"
+    "}\n"
+)
+START_STOP_LINE = 9
+
+
+# @scenario SC-debug-49
+def test_e2_remove_all_while_running_keeps_the_editors_start_stop(tmp_path):
+    """No breakpoint, Ctrl-G R: the editor stops the run at main for the user.
+    Remove all typed while the program still runs towards main is not
+    refused; the run still stops at main, and the Ctrl-G R after it runs the
+    program to its end with no second stop there."""
+    dbg._need("gcc", "gdb")
+    with WpeSession(str(tmp_path), START_PROG, filename="p.c", wait=1.5) as w:
+        w.key(CTRL_G, "r", delay=0.8)
+        assert dbg._wait_for(w, lambda: "^Brk Pause" in dbg._bottom_bar(w),
+                             dbg.STEP_TIMEOUT_S), dbg._screen(w)
+        w.key(CTRL_G, "m", delay=0.5)
+        assert dbg.RUNNING_REFUSAL not in dbg._screen(w), \
+            "Remove all while the program runs is refused:\n%s" \
+            % dbg._screen(w)
+        assert dbg._wait_for(w, lambda: dbg._mark_line(w) == START_STOP_LINE,
+                             dbg.START_TIMEOUT_S), \
+            "the run should still stop at main (line %d), mark on %s:\n%s" \
+            % (START_STOP_LINE, dbg._mark_line(w), dbg._screen(w))
+        w.key(CTRL_G, "r", delay=0.5)
+        w._drain(RUNS_ON_S)
+        assert dbg._mark_line(w) is None, \
+            "the second run should end the program, mark on %s:\n%s" \
+            % (dbg._mark_line(w), dbg._screen(w))
+
+
+# RC7: the order of a toggle typed behind a waiting Step
+SLOW_STEPS_PROG = (
+    "#include <unistd.h>\n"
+    "static long n;\n"
+    "static void slow(void)\n"
+    "{\n"
+    "  sleep(3);\n"
+    "}\n"
+    "int main(void)\n"
+    "{\n"
+    "  n++;\n"
+    "  slow();\n"
+    "  n++;\n"
+    "  slow();\n"
+    "  n++;\n"
+    "  return 0;\n"
+    "}\n"
+)
+SLOW_BREAK_LINE = 9
+SLOW_LAST_LINE = 13
+
+
+def _stub_commands(tmp_path):
+    """The commands the stub passed to gdb, in the order, one per entry."""
+    return [row[len("CMD "):] for row in dbg._gdb_stub_log(tmp_path).splitlines()
+            if row.startswith("CMD ")]
+
+
+# @scenario SC-debug-49
+def test_e2_a_toggle_typed_behind_a_waiting_step_goes_after_it(tmp_path):
+    """Step, Step typed while gdb answers, the second waits for the first's
+    stop; a toggle typed meanwhile was typed after both and is told to gdb
+    after both.  The stub's log is the order gdb heard them in."""
+    dbg._need("gcc", "gdb")
+    env = dbg._gdb_stub_env("where", nth=2)
+    with WpeSession(str(tmp_path), SLOW_STEPS_PROG, filename="p.c", wait=1.5,
+                    env_extra=env) as w:
+        dbg._go_to_line(w, SLOW_BREAK_LINE)
+        w.key(CTRL_G, "b", delay=0.4)
+        w.key(CTRL_G, "r", delay=1.0)
+        assert dbg._wait_for(w, lambda: dbg._mark_line(w) == SLOW_BREAK_LINE,
+                             dbg.START_TIMEOUT_S), dbg._screen(w)
+        w.key(F8, delay=0.3)
+        dbg._gdb_stub_holds(w, tmp_path, "where")      # the second stop's
+        w.key(F8, delay=0.3)
+        w.key(F8, delay=0.3)
+        dbg._go_to_line(w, SLOW_LAST_LINE)
+        dbg._gdb_stub_release(tmp_path)
+        assert dbg._wait_for(w, lambda: "p.c:%d" % SLOW_LAST_LINE not in
+                             "\n".join(_stub_commands(tmp_path)) and
+                             _stub_commands(tmp_path).count("n") >= 2,
+                             dbg.STEP_TIMEOUT_S), \
+            "\n".join(_stub_commands(tmp_path))
+        w.key(CTRL_G, "b", delay=0.4)             # typed behind the waiting step
+        w._drain(dbg.GDB_SLOW_WHERE_S + 3)
+        cmds = _stub_commands(tmp_path)
+        steps = [i for i, c in enumerate(cmds) if c in ("n", "next")]
+        brk = [i for i, c in enumerate(cmds)
+               if c.startswith("b ") and c != "b p.c:%d" % SLOW_BREAK_LINE]
+        assert len(steps) >= 3 and brk and brk[0] > steps[2], \
+            "the toggle was typed after the first Step and both kept " \
+            "Steps: gdb should hear the three steps before the break " \
+            "(commands in order: %s)" % cmds
+
+
+# ---- E6: a box opened while gdb answers ----
+
+DEBUG_OPTIONS_BOX = "Debug"
+
+
+# @scenario SC-debug-49
+def test_e6_a_box_opened_while_gdb_answers_holds_the_stop_until_it_closes(
+        tmp_path):
+    """Debug > Options is not a key the debugger refuses: it opens while gdb
+    answers, gdb's answer is ready long before the box closes, and the stop
+    is shown only after Esc closes the box (never drawn over it, never
+    lost).  This is the behaviour the design relies on for the watch boxes
+    (green on this tree: it records what is, it does not pin a defect)."""
+    dbg._need("gcc", "gdb")
+    w, marker = _session(tmp_path)
+    with w:
+        _stopped(w)
+        _gdb_answers(w, marker)
+        w.key(CTRL_G, "o", delay=0.6)
+        assert dbg._wait_for(w, lambda: DEBUG_OPTIONS_BOX in dbg._screen(w),
+                             dbg.STEP_TIMEOUT_S), dbg._screen(w)
+        w._drain(dbg.GDB_SLOW_WHERE_S + 2)       # gdb has answered by now
+        assert dbg._mark_line(w) != BREAK_LINE, \
+            "the stop must wait behind the box:\n%s" % dbg._screen(w)
+        w.key(ESC, delay=0.6)
+        assert _answered(w), \
+            "the stop should be shown once the box is closed:\n%s" \
+            % dbg._screen(w)
+
+
+# ---- E4: the project load against an answering gdb ----
+
+PRJ_BREAK_LINE = CALL_LINE
+PROJECT_WINDOW_TITLE = "Project: p.prj"
+PRJ_TEXT = ("#\n# xwpe - project-file: p.prj\n#\nCMP=\tgcc\nCMPFLAGS=\t-g\n"
+            "LDFLAGS=\t\nEXENAME=\tp\nCMPSWTCH=\tgnu\n\nFILES=\tp.c \n"
+            "\nBREAKPOINTS=\tp.c:%d\nWATCHES=\tn\n" % PRJ_BREAK_LINE)
+
+
+def _open_the_project_box(w):
+    """Project > Open Project: the box that asks which project."""
+    w.key("\033p", "p", delay=0.6)
+    assert dbg._wait_for(w, lambda: "Select Project" in dbg._screen(w),
+                         dbg.STEP_TIMEOUT_S), dbg._screen(w)
+
+
+def _open_the_project_from_the_menu(w):
+    """Project > Open Project, p.prj."""
+    _open_the_project_box(w)
+    w.key("\r", "\r", delay=0.6)
+
+
+# @scenario SC-debug-49
+def test_e4_a_project_opened_while_gdb_answers_replaces_the_breakpoints(
+        tmp_path):
+    """Open Project (BREAKPOINTS=p.c:12) while gdb answers the stop of a
+    run with a breakpoint on 5: the project's list replaces the user's, so
+    the program stops on 12 each time it is run on and never on 5 (the
+    margin cannot show it: the stop's mark covers its line)."""
+    dbg._need("gcc", "gdb")
+    (tmp_path / "p.prj").write_text(PRJ_TEXT)
+    w, marker = _session(tmp_path)
+    with w:
+        _stopped(w)
+        _gdb_answers(w, marker)
+        _open_the_project_from_the_menu(w)
+        _still_answering(w)
+        dbg._source_window_on_top(w)
+        assert dbg._wait_for(w, lambda: dbg._mark_line(w) == BREAK_LINE,
+                             ANSWER_S), dbg._screen(w)
+        assert w.alive(), "the editor died:\n%s" % w.process_report()
+        stops = []
+        for _ in range(2):
+            w.key(CTRL_G, "r", delay=0.3)
+            dbg._wait_for(w, lambda: dbg._mark_line(w) is None,
+                          dbg.STEP_TIMEOUT_S)
+            dbg._wait_for(w, lambda: dbg._mark_line(w) is not None, ANSWER_S)
+            stops.append(dbg._mark_line(w))
+        assert stops == [PRJ_BREAK_LINE, PRJ_BREAK_LINE], \
+            "the project's list holds only line %d, gdb stopped on %s " \
+            "(a breakpoint the list no longer has):\n%s" \
+            % (PRJ_BREAK_LINE, stops, dbg._screen(w))
+
+
+# @scenario SC-debug-49
+def test_e4_a_project_with_fewer_watches_opened_while_gdb_answers(tmp_path):
+    """Two watches, a project with one, opened while gdb answers: the editor
+    lives and the Watches window ends with the project's watch alone."""
+    dbg._need("gcc", "gdb")
+    (tmp_path / "p.prj").write_text(PRJ_TEXT)
+    w, marker = _session(tmp_path)
+    with w:
+        _stopped(w, watches=("n", "n+1"))
+        _gdb_answers(w, marker)
+        _open_the_project_from_the_menu(w)
+        _still_answering(w)
+        dbg._source_window_on_top(w)
+        assert dbg._wait_for(w, lambda: dbg._mark_line(w) == BREAK_LINE,
+                             ANSWER_S), dbg._screen(w)
+        assert w.alive(), "the editor died:\n%s" % w.process_report()
+        assert dbg._wait_for(w, lambda: dbg._watch_row(w, "n") is not None
+                             and dbg._watch_row(w, "n+1") is None,
+                             dbg.STEP_TIMEOUT_S), \
+            "only the project's watch `n` should be left, with its value:\n%s" \
+            % dbg._screen(w)
+        assert dbg._watch_number(w, "n") is not None, \
+            "the project's watch should read a number at the stop:\n%s" \
+            % dbg._screen(w)
+
+
+PRJ_TWO_WATCHES = PRJ_TEXT.replace("WATCHES=\tn\n", "WATCHES=\tn;n+1\n")
+PRJ_MORE_WATCHES = PRJ_TEXT.replace("WATCHES=\tn\n", "WATCHES=\tn;n+1;n+2\n")
+
+
+# @scenario SC-debug-49
+def test_e4_a_project_opened_behind_a_box_while_the_stop_waits_keeps_the_stop(
+        tmp_path):
+    """The answer of gdb is in while the Open Project box is still open, so
+    the stop waits to be drawn behind the box.  Choosing the project then
+    must not take the stop away: it is drawn on its line, and a moment
+    later the Watches window holds the project's two watches with their
+    values at that stop.  (The watch list is read by position until the
+    stop is drawn, so the project's watches replace it only after.)"""
+    dbg._need("gcc", "gdb")
+    (tmp_path / "p.prj").write_text(PRJ_TWO_WATCHES)
+    marker = _slow_where(tmp_path)
+    with WpeSession(str(tmp_path), BUSY_PROG, filename="p.c", wait=1.5,
+                    env_extra=_leak_env(tmp_path)) as w:
+        _stopped(w, watches=("n",))
+        _gdb_answers(w, marker)
+        _open_the_project_box(w)
+        w._drain(dbg.GDB_SLOW_WHERE_S + 2)       # gdb has answered by now
+        assert dbg._mark_line(w) != BREAK_LINE, \
+            "the stop must wait behind the box:\n%s" % dbg._screen(w)
+        w.key("\r", "\r", delay=0.6)
+        dbg._source_window_on_top(w)
+        assert dbg._wait_for(w, lambda: dbg._mark_line(w) == BREAK_LINE,
+                             ANSWER_S), \
+            "the stop waiting behind the box was never drawn:\n%s" \
+            % dbg._screen(w)
+        assert w.alive(), "the editor died:\n%s" % w.process_report()
+        assert dbg._wait_for(w, lambda: dbg._watch_row(w, "n") is not None
+                             and dbg._watch_row(w, "n+1") is not None,
+                             dbg.STEP_TIMEOUT_S), \
+            "the project's two watches should fill the Watches window:\n%s" \
+            % dbg._screen(w)
+        assert dbg._watch_number(w, "n") is not None, \
+            "the project's watch should read a number at the stop:\n%s" \
+            % dbg._screen(w)
+    report = _sanitizer_report(tmp_path)
+    assert "ERROR: AddressSanitizer" not in report, report
+
+
+# ---- the asan layer ----
+
+SANITIZER_BUILD = "asan" in os.path.basename(default_binary())
+asan_layer = pytest.mark.skipif(
+    not SANITIZER_BUILD,
+    reason="asan layer: WPE_BIN must name wpe-asan (tests/run-tests.sh "
+           "--asan-build)")
+
+
+def _leak_env(tmp_path):
+    """The environment that makes the sanitizer report beside the row."""
+    return {"ASAN_OPTIONS": "detect_leaks=1:abort_on_error=0:log_path=" +
+            os.path.join(str(tmp_path), "asan")}
+
+
+def _sanitizer_report(tmp_path):
+    text = ""
+    for name in glob.glob(os.path.join(str(tmp_path), "asan*")):
+        with open(name) as fh:
+            text += fh.read()
+    return text
+
+
+LIST_ALLOCATORS = ("e_make_watches", "e_d_brk_grow", "e_d_brk_list_add")
+
+
+def _leaks_of_the_lists(report):
+    """The leak reports of the sanitizer's text whose memory the watch or
+    breakpoint list allocated, one block of text each."""
+    blocks = [b for b in report.split("\n\n") if "leak of" in b]
+    return [b for b in blocks if any(a in b for a in LIST_ALLOCATORS)]
+
+
+@asan_layer
+# @scenario SC-debug-49
+def test_e4_asan_a_project_with_fewer_watches_reads_inside_its_list(tmp_path):
+    """The same as the row above under the sanitizer: the chain that reads
+    the watches after `where` reads a list the project load replaced with a
+    shorter one."""
+    dbg._need("gcc", "gdb")
+    (tmp_path / "p.prj").write_text(PRJ_TEXT)
+    marker = _slow_where(tmp_path)
+    with WpeSession(str(tmp_path), BUSY_PROG, filename="p.c", wait=1.5,
+                    env_extra=_leak_env(tmp_path)) as w:
+        _stopped(w, watches=("n", "n+1"))
+        _gdb_answers(w, marker)
+        _open_the_project_from_the_menu(w)
+        dbg._wait_for(w, lambda: dbg._mark_line(w) == BREAK_LINE or
+                      not w.alive(), ANSWER_S)
+        w._drain(1.0)
+    report = _sanitizer_report(tmp_path)
+    assert "ERROR: AddressSanitizer" not in report, report
+
+
+@asan_layer
+# @scenario SC-debug-49
+def test_e4_asan_a_project_load_leaks_the_lists_it_replaces(tmp_path):
+    """Open Project with BREAKPOINTS and WATCHES while gdb answers: the old
+    lists are replaced and nothing is left allocated at the editor's end."""
+    dbg._need("gcc", "gdb")
+    (tmp_path / "p.prj").write_text(PRJ_TEXT)
+    marker = _slow_where(tmp_path)
+    with WpeSession(str(tmp_path), BUSY_PROG, filename="p.c", wait=1.5,
+                    env_extra=_leak_env(tmp_path)) as w:
+        _stopped(w, watches=("n",))
+        _gdb_answers(w, marker)
+        _open_the_project_from_the_menu(w)
+        dbg._wait_for(w, lambda: dbg._mark_line(w) == BREAK_LINE or
+                      not w.alive(), ANSWER_S)
+        w._drain(1.0)
+        w.key("\033x", delay=1.0)
+    mine = _leaks_of_the_lists(_sanitizer_report(tmp_path))
+    assert not mine, "the project load leaves its old lists:\n" + \
+        "\n".join(mine)
+
+
+@asan_layer
+# @scenario SC-debug-49
+def test_e4_asan_a_project_load_with_no_watches_window_leaks_the_list(
+        tmp_path):
+    """A watch whose window was closed, then Open Project with WATCHES (no
+    gdb needed): the old list is replaced without being freed."""
+    dbg._need("gcc", "gdb")
+    (tmp_path / "p.prj").write_text(PRJ_TEXT)
+    with WpeSession(str(tmp_path), BUSY_PROG, filename="p.c", wait=1.5,
+                    env_extra=_leak_env(tmp_path)) as w:
+        _stopped(w, watches=("n", "n+1"))
+        w.key("\x17", delay=0.5)                     # Ctrl-W: close Watches
+        _open_the_project_from_the_menu(w)
+        w._drain(1.0)
+        w.key("\033x", delay=1.0)
+    mine = _leaks_of_the_lists(_sanitizer_report(tmp_path))
+    assert not mine, "the project load leaves the old watches:\n" + \
+        "\n".join(mine)
+
+
+@asan_layer
+# @scenario SC-debug-49
+def test_e4_asan_control_the_lists_of_a_session_without_a_project_load_are_kept(
+        tmp_path):
+    """The control of the two rows above: the same session and watches with
+    no project opened.  Both lists are still reachable at the editor's end,
+    so the sanitizer names no leak from them (green on this tree)."""
+    dbg._need("gcc", "gdb")
+    with WpeSession(str(tmp_path), BUSY_PROG, filename="p.c", wait=1.5,
+                    env_extra=_leak_env(tmp_path)) as w:
+        _stopped(w, watches=("n", "n+1"))
+        w.key("\033x", delay=1.0)
+    mine = _leaks_of_the_lists(_sanitizer_report(tmp_path))
+    assert not mine, "\n".join(mine)
+
+
+@asan_layer
+# @scenario SC-debug-49
+def test_e4_asan_a_project_with_more_watches_reads_inside_the_answers(
+        tmp_path):
+    """The other direction of the row above: one watch in the session, three
+    in the project, opened while gdb answers.  The answers kept for the stop
+    hold one value, so the window must not be written from a list of three
+    until the answers were drawn."""
+    dbg._need("gcc", "gdb")
+    (tmp_path / "p.prj").write_text(PRJ_MORE_WATCHES)
+    marker = _slow_where(tmp_path)
+    with WpeSession(str(tmp_path), BUSY_PROG, filename="p.c", wait=1.5,
+                    env_extra=_leak_env(tmp_path)) as w:
+        _stopped(w, watches=("n",))
+        _gdb_answers(w, marker)
+        _open_the_project_from_the_menu(w)
+        dbg._source_window_on_top(w)
+        dbg._wait_for(w, lambda: dbg._mark_line(w) == BREAK_LINE or
+                      not w.alive(), ANSWER_S)
+        w._drain(1.0)
+    report = _sanitizer_report(tmp_path)
+    assert "ERROR: AddressSanitizer" not in report, report

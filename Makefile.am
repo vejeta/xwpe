@@ -1443,6 +1443,14 @@ TESTS += test_rowread tests/check-brk-bounds.sh
 # lines are in tests/debug-command.allow, each with its reason.
 TESTS += tests/check-debug-command.sh
 
+# One writer for each of the debugger's lists: the watch list is written only
+# by e_d_watch_list_*, the breakpoint list only by e_d_brk_list_* and
+# e_d_brk_grow, and the editor's start breakpoint is found by
+# e_d_brk_start_entry, never by a position kept from when it was made.
+# tests/check-debug-busy-keys.sh fails on any other writer; the watch keys
+# that still edit the list in place are in tests/debug-busy-keys.allow.
+TESTS += tests/check-debug-busy-keys.sh
+
 # One owner of a file name in a command to a debugger: e_d_cmd_place
 # (we_debpath.c).  tests/check-debug-place.sh fails when a source that sends to
 # a debugger writes a place by hand, gives a name a place is made of to a
@@ -2233,6 +2241,9 @@ EXTRA_DIST = \
   tests/test_ai_session.c \
   tests/test_fileop.c \
   tests/check-debug-command.sh \
+  tests/check-debug-busy-keys.sh \
+  tests/debug-busy-keys.allow \
+  tests/test_debugger_busy_keys.py \
   tests/check-debug-place.sh \
   tests/debug-place.allow \
   tests/test_debugger_command_path.py \

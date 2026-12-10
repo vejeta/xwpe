@@ -1,0 +1,335 @@
+#!/bin/sh
+# check-debug-busy-keys.sh -- the debugger's lists have one writer each.
+#
+# The watch list (e_d_swtchs, e_d_nrwtchs, e_d_nwtchs) and the breakpoint list
+# (e_d_nbrpts, e_d_sbrpts, e_d_ybrpts, e_d_nrbrpts) are read by position
+# while gdb, gdb over MI or a debug adapter answers the questions of a stop,
+# and by the painter until the stop is drawn.  A list that was made again
+# under those readers is read past its end, and a list that was allocated
+# over leaks.  So each list is written by functions that know when nothing
+# reads it, and by no other code.
+#
+#   check-debug-busy-keys.sh [--allow FILE] [--srcdir DIR] [--list]
+#
+# Three rules, each with a canary: the script plants an offender in a copy of
+# the sources and fails when the rule does not name it, so a scanner gone
+# blind fails instead of passing.
+#
+#  L1. The watch list is written only by functions named e_d_watch_list_*.
+#      A write is an assignment to e_d_swtchs, e_d_nrwtchs or e_d_nwtchs, an
+#      increment or decrement of one, or an assignment to an element of
+#      e_d_swtchs.  The functions outside it that still write are in the
+#      allow file with the number of lines each has; the count may only fall.
+#  L2. The breakpoint list is written only by e_d_brk_list_* and
+#      e_d_brk_grow.  A write is an assignment to e_d_sbrpts, e_d_ybrpts or
+#      e_d_nrbrpts themselves (not to one entry of them: what the debugger
+#      said of an entry is not the list's shape), or to e_d_nbrpts, or an
+#      increment or decrement of it.  No allow line is possible.
+#  L4. One finder for the editor's start breakpoint.  No debugger source makes
+#      an index from the field that says an entry is owed its removal
+#      (start_brk - 1, sw - 1, sw-1), and the functions that drop the entry
+#      call e_d_brk_start_entry().  No allow line is possible.
+#
+# --list prints what L1 found, as allow lines.
+#
+# Exit: 0 clean, 1 offenders or a blind scanner.
+
+SRCDIR=${srcdir:-.}
+HERE=$(dirname "$0")
+ALLOW=
+LIST=0
+BAD=1
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --allow) shift; ALLOW=$1 ;;
+    --srcdir) shift; SRCDIR=$1 ;;
+    --list) LIST=1 ;;
+    *) echo "check-debug-busy-keys: unknown argument $1" >&2; exit $BAD ;;
+  esac
+  shift
+done
+[ -n "$ALLOW" ] || ALLOW=$HERE/debug-busy-keys.allow
+
+SOURCE=we_debug.c
+# The functions that must find the start entry through its finder.
+FINDERS='e_mk_brk_main e_d_gb_start_entry_of e_d_gc_start_brk_goes'
+
+. "$(dirname "$0")/workdir.sh"
+work_dir debug-busy-keys $BAD
+: > "$WORK/problems"
+
+problem() { echo "$*" >> "$WORK/problems"; }
+
+# strip_code FILE - the file's lines with comments, string literals and
+# character literals blanked, one output line per input line.
+strip_code() {
+  awk '
+    BEGIN { incom = 0 }
+    {
+      line = $0; out = ""; n = length(line); i = 1
+      while (i <= n) {
+        c = substr(line, i, 1); d = substr(line, i, 2)
+        if (incom) { if (d == "*/") { incom = 0; i += 2 } else i++; continue }
+        if (d == "/*") { incom = 1; i += 2; continue }
+        if (d == "//") break
+        if (c == "\"" || c == "\047") {
+          q = c; i++
+          while (i <= n && substr(line, i, 1) != q) {
+            if (substr(line, i, 1) == "\\") i++
+            i++
+          }
+          i++; out = out q q; continue
+        }
+        out = out c; i++
+      }
+      print out
+    }' "$1"
+}
+
+# writers FILE - "rule|function|line" for each write of a list found in a
+# function body of the (stripped) FILE.  A function is the identifier before
+# the "(" of the last header at the left margin, and its body runs to the
+# brace that closes it; file level initialisers and declarations are no
+# writes.
+writers() {
+  awk '
+    function nest(s,    k, ch, n) {
+      n = length(s)
+      for (k = 1; k <= n; k++) {
+        ch = substr(s, k, 1)
+        if (ch == "{") depth++
+        else if (ch == "}") depth--
+      }
+    }
+    function write_of(s, names,   re) {
+      re = "(^|[^A-Za-z0-9_>.])(" names ")[ \t]*(=|\\+=|-=)[^=]"
+      if (s ~ re) return 1
+      re = "(^|[^A-Za-z0-9_>.])(" names ")[ \t]*(\\+\\+|--)"
+      if (s ~ re) return 1
+      re = "(\\+\\+|--)[ \t]*(" names ")([^A-Za-z0-9_]|$)"
+      if (s ~ re) return 1
+      return 0
+    }
+    BEGIN { depth = 0; header = ""; fn = "" }
+    {
+      line = $0
+      if (depth == 0 && line ~ /^[A-Za-z_]/) {
+        header = ""
+        if (match(line, /[A-Za-z_][A-Za-z0-9_]*[ \t]*\(/)) {
+          header = substr(line, RSTART, RLENGTH); sub(/[ \t]*\($/, "", header)
+        }
+      }
+      before = depth
+      nest(line)
+      if (before == 0 && depth > 0) fn = header
+      if (fn != "" && (before > 0 || depth > 0)) {
+        if (write_of(line, "e_d_swtchs|e_d_nrwtchs|e_d_nwtchs"))
+          print "L1|" fn "|" NR
+        else if (line ~ /(^|[^A-Za-z0-9_>.])e_d_swtchs\[[^]]*\][ \t]*(=|\+=|-=)[^=]/)
+          print "L1|" fn "|" NR
+        if (write_of(line, "e_d_nbrpts|e_d_sbrpts|e_d_ybrpts|e_d_nrbrpts"))
+          print "L2|" fn "|" NR
+      }
+      if (depth == 0) fn = ""
+    }' "$1"
+}
+
+# finds FILE FUNCTION CALL - is CALL on a line of the body of FUNCTION?
+# Prints "seen" when the function is defined and "found" when it calls CALL.
+finds() {
+  awk -v want="$2" -v call="$3" '
+    function nest(s,    k, ch, n) {
+      n = length(s)
+      for (k = 1; k <= n; k++) {
+        ch = substr(s, k, 1)
+        if (ch == "{") depth++
+        else if (ch == "}") depth--
+      }
+    }
+    BEGIN { depth = 0; header = ""; cur = ""; seen = 0; found = 0 }
+    {
+      if (depth == 0 && $0 ~ /^[A-Za-z_]/) {
+        header = ""
+        if (match($0, /[A-Za-z_][A-Za-z0-9_]*[ \t]*\(/)) {
+          header = substr($0, RSTART, RLENGTH); sub(/[ \t]*\($/, "", header)
+        }
+      }
+      before = depth
+      nest($0)
+      if (before == 0 && depth > 0) cur = header
+      if (cur == want) {
+        seen = 1
+        if (index($0, call) > 0) found = 1
+      }
+      if (depth == 0) cur = ""
+    }
+    END { if (seen) print "seen"; if (found) print "found" }' "$1"
+}
+
+# scan_tree DIR OUT ALLOWED - run the rules on the sources under DIR; the
+# findings go to OUT, one per line; L1 counts to OUT.found.  ALLOWED is a
+# file of "function count" lines.
+scan_tree() {
+  dir=$1; out=$2; allowed=$3
+  t=$(mktemp -d "$WORK/scan.XXXXXX")
+  : > "$out"; : > "$t/writes"
+  for f in "$dir"/we_deb*.c; do
+    [ -f "$f" ] || continue
+    rel=${f#"$dir"/}
+    strip_code "$f" > "$t/$rel.s"
+  done
+  if [ ! -f "$t/$SOURCE.s" ]; then
+    echo "scan: $SOURCE not found under $dir (the scan is blind)" >> "$out"
+    rm -rf "$t"
+    return
+  fi
+  writers "$t/$SOURCE.s" > "$t/writes"
+
+  # The scan must see the writers it is there to allow.
+  grep -q '^L1|e_d_watch_list_clear|' "$t/writes" ||
+    echo "scan: e_d_watch_list_clear writes nothing in $SOURCE (the scan is blind or the owner is gone)" >> "$out"
+  grep -q '^L2|e_d_brk_grow|' "$t/writes" ||
+    echo "scan: e_d_brk_grow writes nothing in $SOURCE (the scan is blind or the owner is gone)" >> "$out"
+
+  # L1. the watch list
+  awk -F'|' '$1 == "L1" && $2 !~ /^e_d_watch_list_/ { cnt[$2]++ }
+    END { for (k in cnt) print k, cnt[k] }' "$t/writes" | sort > "$out.found"
+  awk '
+    FILENAME == ARGV[1] { al[$1] = $2; next }
+    {
+      got[$1] = 1
+      if (!($1 in al))
+        print "L1: " $1 " writes the watch list (" $2 " line(s)): move it onto e_d_watch_list_*, or list it with its reason"
+      else if ($2 + 0 > al[$1] + 0)
+        print "L1: " $1 " writes the watch list on " $2 " line(s), the allow file says " al[$1]
+      else if ($2 + 0 < al[$1] + 0)
+        print "L1: " $1 " writes the watch list on " $2 " line(s), lower the allow line from " al[$1]
+    }
+    END { for (k in al) if (!(k in got)) print "L1: stale allow line, delete it: " k }' \
+    "$allowed" "$out.found" >> "$out"
+
+  # L2. the breakpoint list
+  awk -F'|' -v src="$SOURCE" '
+    $1 == "L2" && $2 !~ /^e_d_brk_list_/ && $2 != "e_d_brk_grow" {
+      print "L2: " $2 " writes the breakpoint list (line " $3 " of " src ")" }' "$t/writes" |
+    sort -u >> "$out"
+
+  # L4. one finder for the start entry
+  for s in "$t"/we_deb*.c.s; do
+    [ -f "$s" ] || continue
+    rel=${s#"$t"/}; rel=${rel%.s}
+    grep -n -E '(start_brk|[^A-Za-z0-9_>.]sw)[ ]*-[ ]*1([^0-9]|$)' "$s" | while IFS= read -r hit; do
+      echo "L4: an index made from the start entry's field: $rel:${hit%%:*}"
+    done >> "$out"
+  done
+  for fn in $FINDERS; do
+    res=$(finds "$t/$SOURCE.s" "$fn" 'e_d_brk_start_entry(')
+    case $res in
+      *seen*) ;;
+      *) echo "L4: $fn is not defined in $SOURCE (the scan is blind)" >> "$out"; continue ;;
+    esac
+    case $res in
+      *found*) ;;
+      *) echo "L4: $fn does not find the start entry with e_d_brk_start_entry()" >> "$out" ;;
+    esac
+  done
+  rm -rf "$t"
+}
+
+copy_tree() {
+  mkdir -p "$1"
+  for f in "$SRCDIR"/we_deb*.c; do [ -f "$f" ] && cp "$f" "$1/"; done
+}
+
+# canary RULE FILE TEXT - the rule must name the offender planted in a copy.
+canary() {
+  rule=$1; file=$2; text=$3
+  rm -rf "$WORK/copy"
+  copy_tree "$WORK/copy"
+  if [ ! -f "$WORK/copy/$file" ]; then
+    problem "canary $rule: $file not found under $SRCDIR (the scan is blind)"
+    return
+  fi
+  printf '%s\n' "$text" >> "$WORK/copy/$file"
+  scan_tree "$WORK/copy" "$WORK/canary.out" "$WORK/allowed"
+  grep -q "^$rule:" "$WORK/canary.out" ||
+    problem "canary $rule: a planted offender in $file was not named (the rule is blind)"
+}
+
+# canary_without - a copy of the source in which the finder is never called
+# must make L4 name the functions that were to call it.
+canary_without() {
+  rm -rf "$WORK/copy"
+  copy_tree "$WORK/copy"
+  rm -f "$WORK/copy/$SOURCE"
+  awk '{ gsub(/e_d_brk_start_entry\(/, "no_such_call_("); print }' \
+    "$SRCDIR/$SOURCE" > "$WORK/copy/$SOURCE"
+  scan_tree "$WORK/copy" "$WORK/canary.out" "$WORK/allowed"
+  grep -q '^L4: .* does not find the start entry' "$WORK/canary.out" ||
+    problem "canary L4: a source that never calls the finder was not named (the rule is blind)"
+}
+
+# --- the allow file: rule|file|function|count|reason ---
+: > "$WORK/allowed"
+if [ -f "$ALLOW" ]; then
+  awk -F'|' '
+    /^[ \t]*(#|$)/ { next }
+    {
+      if (NF < 5 || $1 != "L1" || $2 != "we_debug.c" || $4 !~ /^[0-9]+$/ || $5 == "") {
+        print "bad line " NR " in the allow file: " $0 > "/dev/stderr"; bad = 1; next }
+      if ($3 in seen) { print "duplicate allow line for " $3 > "/dev/stderr"; bad = 1; next }
+      seen[$3] = 1
+      print $3, $4
+    }
+    END { exit bad }' "$ALLOW" > "$WORK/allowed" ||
+    problem "the allow file $ALLOW has malformed or duplicate lines"
+else
+  problem "no allow file at $ALLOW"
+fi
+
+if [ ! -f "$SRCDIR/$SOURCE" ]; then
+  problem "canary: $SOURCE not found under $SRCDIR (the scan is blind)"
+else
+  scan_tree "$SRCDIR" "$WORK/real.out" "$WORK/allowed"
+  cat "$WORK/real.out" >> "$WORK/problems"
+  if [ $LIST -eq 1 ]; then
+    awk '{ print "L1|we_debug.c|" $1 "|" $2 "|reason" }' "$WORK/real.out.found"
+    exit 0
+  fi
+  canary L1 $SOURCE 'static void planted_watch_writer(void)
+{
+ e_d_nwtchs = 3;
+}'
+  canary L1 $SOURCE 'static void planted_watch_element(char *s)
+{
+ e_d_swtchs[0] = s;
+}'
+  canary L2 $SOURCE 'static void planted_brk_writer(void)
+{
+ e_d_nbrpts++;
+}'
+  canary L2 $SOURCE 'static void planted_brk_array(void)
+{
+ e_d_ybrpts = NULL;
+}'
+  canary L4 $SOURCE 'static int planted_start_index(int sw)
+{
+ return(sw - 1);
+}'
+  canary_without
+  # An allow line that matches nothing must be named as stale.
+  cp "$WORK/allowed" "$WORK/allowed.stale"
+  echo "no_such_function 1" >> "$WORK/allowed.stale"
+  scan_tree "$SRCDIR" "$WORK/stale.out" "$WORK/allowed.stale"
+  grep -q '^L1: stale allow line' "$WORK/stale.out" ||
+    problem "canary L1: an allow line that matches nothing was not named stale"
+fi
+
+if [ -s "$WORK/problems" ]; then
+  echo "check-debug-busy-keys: FAIL"
+  cat "$WORK/problems"
+  exit $BAD
+fi
+echo "check-debug-busy-keys: ok ($(wc -l < "$WORK/real.out.found" | tr -d ' ') allowed watch writer(s), 3 rules, 7 canaries)"
+exit 0

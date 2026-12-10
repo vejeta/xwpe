@@ -115,7 +115,7 @@ COPY|we_debug.c|e_d_reinit_watches|2|sized|the destination is allocated at its s
 COPY|we_debug.c|e_d_stack_rows_keep|1|sized|the destination is allocated at its sources' length just before
 COPY|we_debug.c|e_make_stack_join|1|sized|the destination is allocated at its sources' length just before
 COPY|we_debug.c|e_make_stack_copy|1|sized|the destination is allocated at its sources' length just before
-COPY|we_debug.c|e_d_reinit_brks|2|sized|the destination is allocated at its sources' length just before
+COPY|we_debug.c|e_d_reinit_brks|1|sized|the destination is allocated at its sources' length just before
 COPY|we_debug.c|e_d_brk_gone_add|1|sized|the destination is allocated at its sources' length just before
 COPY|we_debug.c|e_d_brk_list_add|1|sized|the destination is allocated at its sources' length just before
 COPY|we_debug.c|e_d_plan_shown|2|sized|the text is allocated at the plan's words' length
