@@ -2271,6 +2271,7 @@ EXTRA_DIST = \
   tests/check-test-seams.sh \
   tests/test_testseam.c \
   tests/test_test_seams.py \
+  tests/test_test_crashes.py \
   tests/x11/test_test_seams.py \
   tests/test_refused_terminal.py \
   tests/wayland/test_test_seams.py \
