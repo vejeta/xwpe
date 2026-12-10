@@ -174,26 +174,28 @@ scan_tree() {
   dir=$1; out=$2; allowed=$3
   t=$(mktemp -d "$WORK/scan.XXXXXX")
   : > "$out"; : > "$t/writes"
-  for f in "$dir"/we_deb*.c; do
+  # Every source of the tree: the project loader (we_prog.c) declares the
+  # lists too, and a writer there is as dangerous as one in we_debug.c.
+  for f in $(grep -l -E 'e_d_(swtchs|nrwtchs|nwtchs|nbrpts|sbrpts|ybrpts|nrbrpts)' "$dir"/*.c); do
     [ -f "$f" ] || continue
     rel=${f#"$dir"/}
     strip_code "$f" > "$t/$rel.s"
+    writers "$t/$rel.s" | awk -F'|' -v f="$rel" '{ print $1 "|" f ":" $2 "|" $3 }' >> "$t/writes"
   done
   if [ ! -f "$t/$SOURCE.s" ]; then
     echo "scan: $SOURCE not found under $dir (the scan is blind)" >> "$out"
     rm -rf "$t"
     return
   fi
-  writers "$t/$SOURCE.s" > "$t/writes"
 
   # The scan must see the writers it is there to allow.
-  grep -q '^L1|e_d_watch_list_clear|' "$t/writes" ||
+  grep -q "^L1|$SOURCE:e_d_watch_list_clear|" "$t/writes" ||
     echo "scan: e_d_watch_list_clear writes nothing in $SOURCE (the scan is blind or the owner is gone)" >> "$out"
-  grep -q '^L2|e_d_brk_grow|' "$t/writes" ||
+  grep -q "^L2|$SOURCE:e_d_brk_grow|" "$t/writes" ||
     echo "scan: e_d_brk_grow writes nothing in $SOURCE (the scan is blind or the owner is gone)" >> "$out"
 
   # L1. the watch list
-  awk -F'|' '$1 == "L1" && $2 !~ /^e_d_watch_list_/ { cnt[$2]++ }
+  awk -F'|' '$1 == "L1" && $2 !~ /^[^:]*:e_d_watch_list_/ { cnt[$2]++ }
     END { for (k in cnt) print k, cnt[k] }' "$t/writes" | sort > "$out.found"
   awk '
     FILENAME == ARGV[1] { al[$1] = $2; next }
@@ -210,9 +212,9 @@ scan_tree() {
     "$allowed" "$out.found" >> "$out"
 
   # L2. the breakpoint list
-  awk -F'|' -v src="$SOURCE" '
-    $1 == "L2" && $2 !~ /^e_d_brk_list_/ && $2 != "e_d_brk_grow" {
-      print "L2: " $2 " writes the breakpoint list (line " $3 " of " src ")" }' "$t/writes" |
+  awk -F'|' '
+    $1 == "L2" && $2 !~ /^[^:]*:e_d_brk_list_/ && $2 !~ /^[^:]*:e_d_brk_grow$/ {
+      print "L2: " $2 " writes the breakpoint list (line " $3 ")" }' "$t/writes" |
     sort -u >> "$out"
 
   # L4. one finder for the start entry
@@ -239,7 +241,7 @@ scan_tree() {
 
 copy_tree() {
   mkdir -p "$1"
-  for f in "$SRCDIR"/we_deb*.c; do [ -f "$f" ] && cp "$f" "$1/"; done
+  for f in "$SRCDIR"/*.c; do [ -f "$f" ] && cp "$f" "$1/"; done
 }
 
 # canary RULE FILE TEXT - the rule must name the offender planted in a copy.
@@ -278,9 +280,9 @@ if [ -f "$ALLOW" ]; then
     {
       if (NF < 5 || $1 != "L1" || $2 != "we_debug.c" || $4 !~ /^[0-9]+$/ || $5 == "") {
         print "bad line " NR " in the allow file: " $0 > "/dev/stderr"; bad = 1; next }
-      if ($3 in seen) { print "duplicate allow line for " $3 > "/dev/stderr"; bad = 1; next }
-      seen[$3] = 1
-      print $3, $4
+      if (($2 ":" $3) in seen) { print "duplicate allow line for " $3 > "/dev/stderr"; bad = 1; next }
+      seen[$2 ":" $3] = 1
+      print $2 ":" $3, $4
     }
     END { exit bad }' "$ALLOW" > "$WORK/allowed" ||
     problem "the allow file $ALLOW has malformed or duplicate lines"
@@ -294,7 +296,7 @@ else
   scan_tree "$SRCDIR" "$WORK/real.out" "$WORK/allowed"
   cat "$WORK/real.out" >> "$WORK/problems"
   if [ $LIST -eq 1 ]; then
-    awk '{ print "L1|we_debug.c|" $1 "|" $2 "|reason" }' "$WORK/real.out.found"
+    awk '{ split($1, p, ":"); print "L1|" p[1] "|" p[2] "|" $2 "|reason" }' "$WORK/real.out.found"
     exit 0
   fi
   canary L1 $SOURCE 'static void planted_watch_writer(void)
@@ -304,6 +306,10 @@ else
   canary L1 $SOURCE 'static void planted_watch_element(char *s)
 {
  e_d_swtchs[0] = s;
+}'
+  canary L1 we_prog.c 'static void planted_loader_writer(void)
+{
+ e_d_nwtchs = 0;
 }'
   canary L2 $SOURCE 'static void planted_brk_writer(void)
 {
@@ -331,5 +337,5 @@ if [ -s "$WORK/problems" ]; then
   cat "$WORK/problems"
   exit $BAD
 fi
-echo "check-debug-busy-keys: ok ($(wc -l < "$WORK/real.out.found" | tr -d ' ') allowed watch writer(s), 3 rules, 7 canaries)"
+echo "check-debug-busy-keys: ok ($(wc -l < "$WORK/real.out.found" | tr -d ' ') allowed watch writer(s), 3 rules, 8 canaries)"
 exit 0
