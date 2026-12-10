@@ -181,6 +181,15 @@ things the emulated pipeline does not cover:
       pointer by pixels, painted by wpe_render_chrome) is X11 only; native
       Wayland paints the cell scrollbar, so a row that compares the pixel
       scrollbar strip measures X11 alone.
+  [ ] Wheel and touchpad: one notch of a wheel scrolls three lines, however
+      many axis events the mouse sends for it; a two-finger touchpad scroll
+      gives a step for each stretch of travel, not one for every small event;
+      lifting the fingers forgets the travel that was not yet a step.  The
+      headless rows send X buttons 4 and 5 through weston's x11 backend, so
+      they cannot send a finger or continuous source: this line is the check.
+  [ ] A click made while the desk is being repainted (the repaint polls
+      the pointer, we_opt.c e_repaint_desk) is taken, not lost.  No headless row can put a click in the middle of
+      that poll without racing it, so this line is the check.
   [ ] Debugger: while gdb runs a program that waits for input, Debug > Quit
       (Alt-D, Q) from the menu ends gdb, F8 says the program is running, and
       a typed line reaches the program.  The headless twins run it

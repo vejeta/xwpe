@@ -3145,6 +3145,7 @@ EXTRA_DIST = \
   tests/wayland/test_option_reader.py \
   tests/wayland/test_path_cuts.py \
   tests/wayland/test_path_length.py \
+  tests/wayland/test_pointer_queue.py \
   tests/wayland/test_position_mouse.py \
   tests/wayland/test_program_name.py \
   tests/wayland/test_question_typeahead.py \
@@ -3255,6 +3256,7 @@ EXTRA_DIST = \
   tests/x11/test_path_cuts.py \
   tests/x11/test_path_length.py \
   tests/x11/test_pcmap.py \
+  tests/x11/test_pointer_queue.py \
   tests/x11/test_position_mouse.py \
   tests/x11/test_program_name.py \
   tests/x11/test_question_typeahead.py \

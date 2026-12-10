@@ -44,6 +44,7 @@ TEXT_ROW_TOP_PX = 36              # the first text row of the view, inside its c
 TEXT_ROW_BOTTOM_PX = 49           # (menu bar and frame above, 17 px cells)
 TEXT_ROW_LEFT_PX = 8
 TEXT_ROW_RIGHT_PX = 800
+TEXT_CELL_PX = 17                 # the height of one text row
 WHEEL_STEP_LINES = 3              # WPE_WHEEL_LINES in keys.h: one step's lines
 WHEEL_KEYS = 1                    # the closer's bytes; the wheel step's follow
 TIP_S = 15
@@ -162,11 +163,12 @@ def _typed_in_the_gap(xwpe, keys, send_after_closer):
         send_after_closer()
 
 
-def _first_text_row(image):
-    """The first text row of the view in a screenshot: what both displays
-    paint (the pixel scrollbar strip is painted by X11 only)."""
-    return image.crop((TEXT_ROW_LEFT_PX, TEXT_ROW_TOP_PX,
-                       TEXT_ROW_RIGHT_PX, TEXT_ROW_BOTTOM_PX))
+def _text_row(image, row):
+    """Text row @row (0 is the view's first) of a screenshot: what both
+    displays paint (the pixel scrollbar strip is painted by X11 only)."""
+    shift = row * TEXT_CELL_PX
+    return image.crop((TEXT_ROW_LEFT_PX, TEXT_ROW_TOP_PX + shift,
+                       TEXT_ROW_RIGHT_PX, TEXT_ROW_BOTTOM_PX + shift))
 
 
 def _mark_line(text, mark):
@@ -280,23 +282,24 @@ def test_a_wheel_step_typed_in_the_gap_scrolls(xwpe, tmp_path):
     """The hover's answer waits behind the prefix.  The prefix is closed and
     the wheel rolled down in one go (buttons 4 and 5 on X11, an axis event on
     Wayland).  The wheel step is the user's: it is handled first and the view
-    scrolls, and the turn does not drop it.  Both displays show the first text
-    row of the view change, and the cursor, pulled into the scrolled view, is
-    no longer on the first line: the mark typed after the step lands on a line
-    the step moved the view to (at or past the step's lines).  Red when the
-    step is dropped: the first row stays and the mark lands on line 0 (checked
-    with the wheel not sent)."""
+    scrolls, and the turn does not drop it.  Both displays show, as the view's
+    first row, the row that showed the step's line count (3) before the
+    prefix opened, and the cursor, pulled into the scrolled view, is no longer
+    on the first line: the mark typed after the step lands at or past that
+    line.  Red when the step is dropped (the first row stays, the mark lands
+    on line 0) and when the step moves the cursor and not the view."""
+    shown_before = xwpe.screenshot()      # before the Alt-Q prefix opens
+    third_line = _text_row(shown_before, WHEEL_STEP_LINES)
     _hover_read_behind_the_prefix(xwpe, tmp_path)
-    before = xwpe.screenshot()
     _typed_in_the_gap(xwpe, WHEEL_KEYS,
                       lambda: xwpe.wheel("down", count=1, px=WHEEL_AT[0], py=WHEEL_AT[1],
                                          delay=0.2))
     xwpe.key("Escape", delay=0.3)     # closes the tooltip the answer opened
+    wait_for(lambda: _changed(_text_row(xwpe.screenshot(), 0), third_line) == 0,
+             "the view's first row to show the line the step scrolled to",
+             SAVED_S, state_fn=_state(tmp_path))
     xwpe.type(PLAIN_MARK, delay=0.3)
     saved = _save_and_read(xwpe, tmp_path, PLAIN_MARK)
-    after = xwpe.screenshot()
-    moved = _changed(_first_text_row(before), _first_text_row(after))
-    assert moved > 0, "the wheel step typed in the gap should scroll the view"
     line = _mark_line(saved, PLAIN_MARK)
     assert line is not None and line >= WHEEL_STEP_LINES, \
         "the mark should land in the scrolled view (line >= %d), it is on line %s" \

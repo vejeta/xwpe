@@ -14,6 +14,7 @@ displays paint it) and the line the typed mark lands on in the saved file.
 import pytest
 from conftest import wait_for
 import gui_owner
+from test_box_layout import _door, _window
 
 SEED = "".join("int line_%d;\n" % n for n in range(120))
 ENV = {"XWPE_TEST_SOURCE": SEED, "XWPE_TEST_FILE": "a.c"}
@@ -108,6 +109,36 @@ def test_a_click_and_a_wheel_step_in_one_dispatch_both_act(xwpe):
     assert _mark_line(xwpe) == CLICK_LINE, \
         "the click heard with a wheel step should put the cursor on line %d" \
         % CLICK_LINE
+
+
+PRESS_AT = (60, 144)              # in the text, line 6 of the unscrolled view
+WHEEL_STEP_LINES = 3              # WPE_WHEEL_LINES in keys.h
+
+
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_a_wheel_step_made_during_a_held_press_is_dropped(xwpe):
+    """A press in the text and the wheel rolled in one dispatch, the button
+    staying down: the step is not the key reader's after the release, as
+    X11's hold takes and drops the wheel presses it finds queued.  The view
+    does not scroll after the release: the mark typed then lands on the
+    clicked line, not on a line the scrolled view pulled the cursor to.  Red
+    when the step is kept: the view scrolls after the release."""
+    top = _first_row_now(xwpe)
+    door = _door(xwpe)
+    door.pointer(PRESS_AT[0], PRESS_AT[1], window=_window(xwpe))
+    held_press = door.held_button(1)
+    with gui_owner.held(xwpe) as hold:
+        held_press.__enter__()              # the press, then the step, in one go
+        wait_for(lambda: hold.queued_bytes() > 0, "the press to be queued", SETTLE_S)
+        press_bytes = hold.queued_bytes()
+        door.wheel("down")
+        wait_for(lambda: hold.queued_bytes() > press_bytes,
+                 "the wheel step to be queued", SETTLE_S)
+    held_press.__exit__(None, None, None)
+    line = _mark_line(xwpe)                 # the editor has taken all of it
+    assert line == CLICK_LINE, "the press should put the cursor on line %d" % CLICK_LINE
+    assert _same(_first_row_now(xwpe), top), \
+        "the wheel step made during the held press scrolled the view after it"
 
 
 def _click_then_wheel(xwpe):
