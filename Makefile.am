@@ -544,6 +544,10 @@ test_brkmatch_CFLAGS = $(TEST_CFLAGS)
 # does not have, the byte before a row and the bytes past its NUL, in a
 # hostile frame that makes a read outside the text change the answer in a
 # plain build too.  The unit needs edit.h and the header, no object.
+check_PROGRAMS += test_thumb
+test_thumb_SOURCES = tests/test_thumb.c we_thumb.h
+test_thumb_CFLAGS = $(TEST_CFLAGS)
+
 check_PROGRAMS += test_rowread
 test_rowread_SOURCES = tests/test_rowread.c we_rowread.h
 test_rowread_CFLAGS = $(TEST_CFLAGS)
@@ -1226,7 +1230,7 @@ TESTS += tests/check-ai-liveness.sh
 TESTS += tests/check-maintainability.sh
 
 # The expanding array's size check (tests/test_exparr.c).
-TESTS += test_exparr test_rundir test_treedrop
+TESTS += test_exparr test_rundir test_treedrop test_thumb
 
 # The test hang guard and the per-test deadline runner (see test_watchdog).
 TESTS += test_watchdog tests/check-with-deadline.sh
@@ -2221,6 +2225,7 @@ EXTRA_DIST = \
   tests/check-brk-bounds.sh \
   tests/row-reads.allow \
   tests/test_rowread.c \
+  tests/test_thumb.c \
   tests/test_row_readers.py \
   tests/test_help_paint.py \
   tests/help_pages.py \
