@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "linebuf.h"
 #include "../we_thumb.h"
 
 static int failures;

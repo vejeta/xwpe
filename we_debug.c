@@ -21876,10 +21876,7 @@ static FENSTER *e_d_act_window_of(const E_D_ACT *a)
  int i;
 
  for (i = cn->mxedt; i >= 0; i--)
-  if (cn->f[i] && cn->f[i]->datnam && cn->f[i]->dirct &&
-      !strcmp(cn->f[i]->datnam, a->file) &&
-      !strcmp(cn->f[i]->dirct, a->dirct) &&
-      e_window_screen(cn->f[i]) != NULL)
+  if (cn->f[i] && e_window_is_file(cn->f[i], a->dirct, a->file))
    return(cn->f[i]);
  return(NULL);
 }
