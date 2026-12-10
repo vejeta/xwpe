@@ -93,6 +93,20 @@ typedef struct {
 #define WPE_ROWFIND_BOUNDARY_SAFE 0
 #endif
 
+/* Whether this system's engine does a back-reference (\1 to \9) in an
+   extended expression, as configure measured by matching `(a)(b)\2` against
+   "abb".  FreeBSD's and OpenBSD's engines read the `\2` as something else and
+   find nothing; their basic expressions do back-references, but a Find text
+   is an extended one, so the owner refuses the text and says so.
+   WPE_ROWFIND_NO_BACKREF forces the refusal, so a test can build it on a
+   system whose engine does them.  The owner and its test read this decision
+   and never the WPE_HAS_ name. */
+#if WPE_HAS_REGEX_ERE_BACKREF && !defined(WPE_ROWFIND_NO_BACKREF)
+#define WPE_ROWFIND_BACKREF_SAFE 1
+#else
+#define WPE_ROWFIND_BACKREF_SAFE 0
+#endif
+
 /* The engine never sees a byte that is not UTF-8.  A glyph the editor shows
    as no character (a stray byte, a bad-scalar sequence: we_utf8.h,
    e_utf8_glyph_at) is handed to the engine as a code point of its own in the
@@ -110,6 +124,7 @@ typedef struct {
 /* What wpe_rowfind_refuses answers: 0 the text may go to the engine. */
 #define WPE_ROWFIND_REFUSES_GROUP  1   /* an escape beside an alternation */
 #define WPE_ROWFIND_REFUSES_ESCAPE 2   /* any word-boundary escape */
+#define WPE_ROWFIND_REFUSES_BACKREF 3  /* \1 to \9 where the engine does not do them */
 
 /* The option bits of FIND.sw that decide how a search is compiled. */
 #define FIND_CASE_SENSITIVE 128
@@ -155,6 +170,13 @@ const char *wpe_rowfind_error(void);
    system where both are safe. */
 int wpe_rowfind_refuses(const char *text, unsigned sw);
 int wpe_rowfind_refuses_when(const char *text, unsigned sw, int group_safe, int boundary_safe);
+int wpe_rowfind_refuses_backref_when(const char *text, unsigned sw, int backref_safe);
+
+/* The basic expression that means what an extended one does, for the engines
+   that do back-references only in a basic one.  0 done; the refused code when
+   a basic expression cannot say it; -1 when @out is too small. */
+#define WPE_ROWFIND_ERE_TO_BRE_REFUSED 1
+int wpe_rowfind_ere_to_bre(const char *ere, char *out, size_t cap);
 void wpe_rowfind_release(void);
 
 /** wpe_rowfind_context_builds - How many second expressions (the ones that

@@ -342,6 +342,22 @@ AC_CACHE_CHECK([whether regcomp has word-boundary escapes (flag $xwpe_regex_flag
        [xwpe_cv_regex_word_escapes=yes])])])
 WPE_FACT([REGEX_WORD_ESCAPES], [test "x$xwpe_cv_regex_word_escapes" = xyes],
   [the regular expression engine has word-boundary escapes])
+# Whether an extended expression does a back-reference.  glibc does;
+# FreeBSD's and OpenBSD's engines do not (their basic expressions do), and
+# match nothing for `(a)(b)\2` on "abb".  Find refuses a back-reference there
+# and says so, instead of a silent "not found".  A cross build assumes yes
+# (glibc and musl).
+AC_CACHE_CHECK([whether an extended regular expression does back-references],
+  [xwpe_cv_regex_ere_backref],
+  [AC_RUN_IFELSE([AC_LANG_PROGRAM([[#include <sys/types.h>
+#include <regex.h>]], [[regex_t re; regmatch_t m[1];
+ if (regcomp(&re, "(a)(b)\\\\2", REG_EXTENDED)) return 1;
+ if (regexec(&re, "abb", 0, m, 0)) return 1;
+ return regexec(&re, "aba", 0, m, 0) == 0;]])],
+    [xwpe_cv_regex_ere_backref=yes], [xwpe_cv_regex_ere_backref=no],
+    [xwpe_cv_regex_ere_backref="yes (cross build, assumed)"])])
+WPE_FACT([REGEX_ERE_BACKREF], [test "x${xwpe_cv_regex_ere_backref%% *}" = xyes],
+  [an extended regular expression does back-references])
 AS_IF([test "x$xwpe_cv_regex_word_escapes" = xyes],
   [xwpe_say_regex="yes (flag: $xwpe_regex_flag)"],
   [xwpe_say_regex="no (a word-boundary escape in Find matches nothing)"])

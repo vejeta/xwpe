@@ -107,6 +107,12 @@ typedef char rowfind_bad_answer_is_new[
 #define ROWFIND_UNSAFE_ESCAPE_SENTENCE \
  "\\b \\B \\< \\> can crash this system's regex: search refused"
 
+/* The sentence Find says for a back-reference beside `|` (or a misplaced ^ or
+   $) on a system whose engine does back-references only in a basic
+   expression; under 70 columns. */
+#define ROWFIND_NO_BACKREF_SENTENCE \
+ "\\1 to \\9 beside | not supported by this system's regex: refused"
+
 /* The sentence Find says when an engine that loses the text before a start
    cannot be given it for this Find text: a `)` with no `(`, a lone backslash
    at the end, or a back-reference \9 (see pattern_with_context). */
@@ -519,11 +525,228 @@ int wpe_rowfind_refuses_when(const char *text, unsigned sw, int group_safe, int 
  return(0);
 }
 
-/** wpe_rowfind_refuses - wpe_rowfind_refuses_when with this system's measure. */
+/* ---- an extended expression said as a basic one (back-references) ---- */
+
+/* The longest basic spelling of one byte of an extended expression: `+` is
+   `\{1,\}`, six bytes. */
+#define BRE_SPELLING_MAX 6
+
+/** bre_put - Append @s to the basic expression being made.
+ * @o: the length so far, moved on.
+ * Return: 0 done, -1 the buffer is too small (nothing is lost, the caller stops). */
+static int bre_put(char *out, size_t cap, size_t *o, const char *s)
+{
+ size_t n = strlen(s);
+
+ if (*o + n + 1 > cap)
+  return(-1);
+ memcpy(out + *o, s, n + 1);
+ *o += n;
+ return(0);
+}
+
+/** bre_put_byte - Append one byte, as bre_put. */
+static int bre_put_byte(char *out, size_t cap, size_t *o, char ch)
+{
+ char s[2];
+
+ s[0] = ch;
+ s[1] = '\0';
+ return(bre_put(out, cap, o, s));
+}
+
+/** bre_escape - Say an escape of an extended expression as a basic one.
+ * @p: points at the backslash, not at the end.
+ * Return: 0 done, -1 the buffer is too small.
+ *
+ * `\(` `\)` `\{` `\}` `\+` `\?` `\|` are the plain characters in an extended
+ * expression and so are `(` `)` `{` `}` `+` `?` `|` in a basic one; every
+ * other escape (`\1`, `\.`, `\[`, `\<`, `\w`) means the same in both. */
+static int bre_escape(const char *p, char *out, size_t cap, size_t *o)
+{
+ if (strchr("(){}+?|", p[1]) != NULL && p[1] != '\0')
+  return(bre_put_byte(out, cap, o, p[1]));
+ if (bre_put_byte(out, cap, o, '\\') != 0)
+  return(-1);
+ return(p[1] != '\0' ? bre_put_byte(out, cap, o, p[1]) : 0);
+}
+
+/** bre_interval - Say an interval `{m,n}` of an extended expression as `\{m,n\}`.
+ * @p: points at the `{`, which a digit follows.
+ * @end: receives where the text goes on.
+ * Return: 0 done, -1 the buffer is too small, -2 the interval is not closed. */
+static int bre_interval(const char *p, const char **end, char *out, size_t cap, size_t *o)
+{
+ const char *q = p + 1;
+
+ while (*q != '\0' && *q != '}')
+  q++;
+ if (*q == '\0')
+  return(-2);
+ if (bre_put(out, cap, o, "\\{") != 0)
+  return(-1);
+ for (p++; p < q; p++)
+  if (bre_put_byte(out, cap, o, *p) != 0)
+   return(-1);
+ *end = q + 1;
+ return(bre_put(out, cap, o, "\\}"));
+}
+
+/** bre_piece - Say one piece of an extended expression as a basic one.
+ * @p: where to read; @opens: 1 when the last piece opened a group.
+ * @end: receives where the text goes on.
+ * Return: 0 done, WPE_ROWFIND_ERE_TO_BRE_REFUSED when a basic expression
+ * cannot say it, -1 the buffer is too small. */
+static int bre_piece(const char *text, const char *p, const char **end, int opens, char *out,
+                     size_t cap, size_t *o)
+{
+ int rc;
+
+ *end = p + 1;
+ if (*p == '[')
+ {
+  const char *q = ere_skip_bracket(p);
+  char save[2];
+
+  *end = q;
+  for (; p < q; p++)
+  {
+   save[0] = *p;
+   save[1] = '\0';
+   if (bre_put(out, cap, o, save) != 0)
+    return(-1);
+  }
+  return(0);
+ }
+ if (*p == '\\')
+ {
+  *end = p[1] != '\0' ? p + 2 : p + 1;
+  return(bre_escape(p, out, cap, o));
+ }
+ switch (*p)
+ {
+ case '(':
+  return(bre_put(out, cap, o, "\\("));
+ case ')':
+  return(bre_put(out, cap, o, "\\)"));
+ case '+':
+  return(bre_put(out, cap, o, "\\{1,\\}"));
+ case '?':
+  return(bre_put(out, cap, o, "\\{0,1\\}"));
+ case '|':
+  return(WPE_ROWFIND_ERE_TO_BRE_REFUSED);
+ case '^':
+  if (p != text && !opens)
+   return(WPE_ROWFIND_ERE_TO_BRE_REFUSED);
+  break;
+ case '$':
+  if (p[1] != '\0' && p[1] != ')')
+   return(WPE_ROWFIND_ERE_TO_BRE_REFUSED);
+  break;
+ case '{':
+  if (p[1] >= '0' && p[1] <= '9')
+  {
+   rc = bre_interval(p, end, out, cap, o);
+   return(rc == -2 ? WPE_ROWFIND_ERE_TO_BRE_REFUSED : rc);
+  }
+  break;
+ default:
+  break;
+ }
+ return(bre_put_byte(out, cap, o, *p));
+}
+
+/**
+ * wpe_rowfind_ere_to_bre - Say an extended regular expression as the basic
+ * one that means the same, group for group.
+ * @ere: the expression the user's Find text became.
+ * @out, @cap: where the basic expression goes, and its size; BRE_SPELLING_MAX
+ * bytes for each byte of @ere and the end are always enough.
+ * Return: 0 done, WPE_ROWFIND_ERE_TO_BRE_REFUSED when a basic expression cannot
+ * say it (an alternation, a `^` that is not at the start of the text or of a
+ * group, a `$` that is not at the end of the text or of a group, an interval
+ * that is not closed), -1 @out is too small.
+ *
+ * FreeBSD's and OpenBSD's engines do back-references only in a basic
+ * expression, so a Find like `(a)(b)\2` or `(\w+) \1` finds its match there
+ * when it is compiled this way.  The groups keep their numbers, so `\1` to
+ * `\9` mean what the user wrote.  Brackets are copied as they are.
+ */
+int wpe_rowfind_ere_to_bre(const char *ere, char *out, size_t cap)
+{
+ const char *p = ere;
+ size_t o = 0;
+ int opens = 0, rc;
+
+ if (cap == 0)
+  return(-1);
+ out[0] = '\0';
+ while (*p != '\0')
+ {
+  const char *next;
+
+  rc = bre_piece(ere, p, &next, opens, out, cap, &o);
+  if (rc != 0)
+   return(rc);
+  opens = (*p == '(');
+  p = next;
+ }
+ return(0);
+}
+
+/** bre_sayable - Can a basic expression say the extended expression @text? */
+static int bre_sayable(const char *text)
+{
+ size_t cap = BRE_SPELLING_MAX * strlen(text) + 1;
+ char *bre = malloc(cap);
+ int rc;
+
+ if (bre == NULL)
+  return(1);
+ rc = wpe_rowfind_ere_to_bre(text, bre, cap);
+ free(bre);
+ return(rc == 0);
+}
+
+/**
+ * wpe_rowfind_refuses_backref_when - Would Find refuse @text because it holds
+ * a back-reference (\1 to \9) the engine's extended expressions do not do and
+ * a basic one cannot say?
+ * @backref_safe: the engine's extended expressions understand a back-reference.
+ *
+ * FreeBSD's and OpenBSD's engines take `\2` in an extended expression for
+ * something that never matches the group's text, so the owner compiles such a
+ * text as a basic expression (wpe_rowfind_ere_to_bre).  What a basic
+ * expression cannot say there, a back-reference beside `|`, gets a sentence
+ * instead of a silent "not found".  Only a regular expression is refused.
+ * Return: 0 the text may go to the engine, else WPE_ROWFIND_REFUSES_BACKREF.
+ */
+int wpe_rowfind_refuses_backref_when(const char *text, unsigned sw, int backref_safe)
+{
+ if (!(sw & FIND_REGULAR) || backref_safe || !ere_has(text, ERE_BACKREF))
+  return(0);
+ return(bre_sayable(text) ? 0 : WPE_ROWFIND_REFUSES_BACKREF);
+}
+
+/** wpe_rowfind_refuses - The refusal rules with this system's measure. */
 int wpe_rowfind_refuses(const char *text, unsigned sw)
 {
- return(wpe_rowfind_refuses_when(text, sw, WPE_ROWFIND_BOUNDARY_GROUP_SAFE,
-                                 WPE_ROWFIND_BOUNDARY_SAFE));
+ int refusal = wpe_rowfind_refuses_when(text, sw, WPE_ROWFIND_BOUNDARY_GROUP_SAFE,
+                                        WPE_ROWFIND_BOUNDARY_SAFE);
+
+ if (refusal != 0)
+  return(refusal);
+ return(wpe_rowfind_refuses_backref_when(text, sw, WPE_ROWFIND_BACKREF_SAFE));
+}
+
+/** refusal_sentence - The words Find says for a refusal code. */
+static const char *refusal_sentence(int refusal)
+{
+ if (refusal == WPE_ROWFIND_REFUSES_ESCAPE)
+  return(ROWFIND_UNSAFE_ESCAPE_SENTENCE);
+ if (refusal == WPE_ROWFIND_REFUSES_BACKREF)
+  return(ROWFIND_NO_BACKREF_SENTENCE);
+ return(ROWFIND_UNSAFE_GROUP_SENTENCE);
 }
 
 /* ---- the context expression: the character before a start ---- */
@@ -1511,6 +1734,32 @@ static void engine_choose_reading(RowfindCache *c)
 }
 
 /**
+ * engine_regcomp - The one regcomp: @pattern as an extended expression, or,
+ * where the engine does no back-reference in one and the text holds a
+ * back-reference, as the basic expression that means the same.
+ * Return: 0 compiled, else regcomp's code.
+ */
+static int engine_regcomp(regex_t *re, const char *pattern, int cflags)
+{
+ size_t cap;
+ char *bre;
+ int rc;
+
+ if (WPE_ROWFIND_BACKREF_SAFE || !ere_has(pattern, ERE_BACKREF))
+  return(regcomp(re, pattern, cflags));
+ cap = BRE_SPELLING_MAX * strlen(pattern) + 1;
+ bre = malloc(cap);
+ if (bre == NULL)
+  return(REG_ESPACE);
+ if (wpe_rowfind_ere_to_bre(pattern, bre, cap) != 0)
+  rc = REG_BADPAT;
+ else
+  rc = regcomp(re, bre, cflags & ~REG_EXTENDED);
+ free(bre);
+ return(rc);
+}
+
+/**
  * engine_compile_pattern - Compile @pattern into @re with the cache's flags,
  * under the ctype the engine runs under.
  * Return: 0 compiled, else regcomp's code.
@@ -1533,7 +1782,7 @@ static int engine_compile_pattern(RowfindCache *c, regex_t *re, const char *patt
  }
  else
 #endif
- rc = regcomp(re, pattern, c->cflags);
+ rc = engine_regcomp(re, pattern, c->cflags);
 #ifdef WPE_ROWFIND_LOCALES
  ctype_leave(entered, prev);
 #endif
@@ -1645,10 +1894,7 @@ static int cache_build(RowfindCache *c, const FIND *fd)
  refusal = wpe_rowfind_refuses(c->text, c->bits);
  if (refusal != 0)
  {
-  if (refusal == WPE_ROWFIND_REFUSES_ESCAPE)
-   refusal_note(ROWFIND_UNSAFE_ESCAPE_SENTENCE);
-  else
-   refusal_note(ROWFIND_UNSAFE_GROUP_SENTENCE);
+  refusal_note(refusal_sentence(refusal));
   c->failed = 1;
   return(0);
  }

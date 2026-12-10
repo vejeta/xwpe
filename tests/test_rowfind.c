@@ -778,7 +778,31 @@ static int run(const char *text, unsigned sw, const char *row, unsigned kind,
  return(run_bytes(text, sw, row, (int)strlen(row), kind, from, to, how, so, eo));
 }
 
-/** expect_bytes - One named row over the @len bytes of @row; the same checks as expect. */
+/* What the user reads when the engine does no back-reference and the text has
+   one (user-visible, so the rows pin the words). */
+#define TEST_BACKREF_SENTENCE "\\1 to \\9 beside | not supported by this system's regex: refused"
+
+/** expect_backref_refused - A text with a back-reference, on a system whose
+ * engine does none: Find says so and finds nothing, never a silent "not
+ * found". Counts as one check.  The decision is the owner's own predicate. */
+static void expect_backref_refused(const char *name, const char *text, unsigned sw,
+                                   const char *row, int len, int rc)
+{
+ const char *err = wpe_rowfind_error();
+ char msg[400];
+
+ checks++;
+ if (rc != -1 || err == NULL || strcmp(err, TEST_BACKREF_SENTENCE) != 0)
+ {
+  snprintf(msg, sizeof msg, "%s: Find \"%s\" on %d bytes starting \"%.8s\": rc %d, error \"%s\"; "
+           "the engine does no back-reference, so Find must refuse the text and say so",
+           name, text, len, row, rc, err != NULL ? err : "(none)");
+  fail(msg);
+ }
+}
+
+/** expect_bytes - One named row over the @len bytes of @row; the same checks as expect.
+ * A text the owner refuses for a back-reference is checked for the refusal. */
 static void expect_bytes(const char *name, const char *text, unsigned sw, const char *row, int len,
                          unsigned kind, int from, int to, unsigned how, int want_rc,
                          int want_so, int want_eo)
@@ -786,6 +810,11 @@ static void expect_bytes(const char *name, const char *text, unsigned sw, const 
  int so = -7, eo = -7, rc = run_bytes(text, sw, row, len, kind, from, to, how, &so, &eo);
  char msg[400];
 
+ if (wpe_rowfind_refuses(text, sw) == WPE_ROWFIND_REFUSES_BACKREF)
+ {
+  expect_backref_refused(name, text, sw, row, len, rc);
+  return;
+ }
  checks++;
  if (rc != want_rc || (rc == 1 && (so != want_so || eo != want_eo)))
  {
@@ -1313,6 +1342,130 @@ static void refuses_row(const char *name, const char *text, unsigned sw, int gro
  }
 }
 
+/** backref_row - One row of the back-reference refusal predicate, whatever
+ * this system's engine. */
+static void backref_row(const char *name, const char *text, unsigned sw, int backref_safe, int want)
+{
+ int got = wpe_rowfind_refuses_backref_when(text, sw, backref_safe);
+ char msg[300];
+
+ checks++;
+ if (got != want)
+ {
+  snprintf(msg, sizeof msg, "back-reference refusal %s: \"%s\" sw %u (backref_safe %d): got %d, want %d",
+           name, text, sw, backref_safe, got, want);
+  fail(msg);
+ }
+}
+
+/** backref_predicate_rows - Which texts a system whose extended expressions
+ * do no back-reference refuses: those a basic expression cannot say (a
+ * back-reference beside `|`, a misplaced ^ or $), and nothing else.  Runs on
+ * every system, so a Linux run pins what the BSDs do. */
+static void backref_predicate_rows(void)
+{
+ const int BR = WPE_ROWFIND_REFUSES_BACKREF;
+
+ backref_row("group then \\2", "(a)(b)\\2", SW_REGEX, 0, 0);
+ backref_row("\\1 alone", "\\1", SW_REGEX | SW_CASE, 0, 0);
+ backref_row("repeat then \\1", "x(ab)+\\1", SW_REGEX, 0, 0);
+ backref_row("bar and \\1", "(a|b)\\1", SW_REGEX, 0, BR);
+ backref_row("top bar and \\1", "(a)\\1|b", SW_REGEX | SW_CASE, 0, BR);
+ backref_row("inner ^ and \\1", "(a)\\1^", SW_REGEX, 0, BR);
+ backref_row("inner $ and \\1", "(a)$\\1", SW_REGEX, 0, BR);
+ backref_row("engine does them", "(a|b)\\1", SW_REGEX, 1, 0);
+ backref_row("plain text is escaped", "(a|b)\\1", 0, 0, 0);
+ backref_row("whole words, plain", "(a|b)\\1", SW_WORD, 0, 0);
+ backref_row("\\0 is no group", "(a|b)\\0", SW_REGEX, 0, 0);
+ backref_row("bar without a back-reference", "(a|b)+c", SW_REGEX, 0, 0);
+}
+
+/** bre_row - One row of the translator: @ere says as @want, group for group. */
+static void bre_row(const char *name, const char *ere, const char *want)
+{
+ char out[200];
+ int rc = wpe_rowfind_ere_to_bre(ere, out, sizeof out);
+ char msg[400];
+
+ checks++;
+ if (rc != 0 || strcmp(out, want) != 0)
+ {
+  snprintf(msg, sizeof msg, "ere to bre %s: \"%s\": rc %d, got \"%s\", want \"%s\"", name, ere, rc,
+           rc == 0 ? out : "(none)", want);
+  fail(msg);
+ }
+}
+
+/** bre_refused_row - One text the translator must refuse, or a buffer it must find too small. */
+static void bre_refused_row(const char *name, const char *ere, size_t cap, int want)
+{
+ char out[200];
+ int rc = wpe_rowfind_ere_to_bre(ere, out, cap);
+ char msg[300];
+
+ checks++;
+ if (rc != want)
+ {
+  snprintf(msg, sizeof msg, "ere to bre %s: \"%s\": got %d, want %d", name, ere, rc, want);
+  fail(msg);
+ }
+}
+
+/** bre_translator_rows - The translator from an extended expression to the
+ * basic one, run directly on every system.  Group numbers never move. */
+static void bre_translator_rows(void)
+{
+ bre_row("groups", "(a)(b)\\2", "\\(a\\)\\(b\\)\\2");
+ bre_row("plus", "x(ab)+\\1", "x\\(ab\\)\\{1,\\}\\1");
+ bre_row("question", "(a)?\\1", "\\(a\\)\\{0,1\\}\\1");
+ bre_row("interval", "(a){2,3}\\1", "\\(a\\)\\{2,3\\}\\1");
+ bre_row("open interval", "(a){2,}\\1", "\\(a\\)\\{2,\\}\\1");
+ bre_row("brace that is no interval", "(a)\\1{x", "\\(a\\)\\1{x");
+ bre_row("escaped parentheses are plain", "\\(a\\)\\1", "(a)\\1");
+ bre_row("escaped plus, question, bar, braces", "(a)\\+\\?\\|\\{\\}", "\\(a\\)+?|{}");
+ bre_row("other escapes stay", "(\\w+) \\1", "\\(\\w\\{1,\\}\\) \\1");
+ bre_row("word edges stay", "\\<(a)\\1\\>", "\\<\\(a\\)\\1\\>");
+ bre_row("bracket untouched", "([(+?|{]a)\\1", "\\([(+?|{]a\\)\\1");
+ bre_row("bracket with class and close", "([]|[:alpha:]])\\1", "\\([]|[:alpha:]]\\)\\1");
+ bre_row("anchors at the ends", "^(a)\\1$", "^\\(a\\)\\1$");
+ bre_row("anchors in a group", "((^a)\\2$)", "\\(\\(^a\\)\\2$\\)");
+ bre_row("escaped backslash then digit", "(a)\\\\1", "\\(a\\)\\\\1");
+ bre_row("dot and star", "(a.*)\\1", "\\(a.*\\)\\1");
+ bre_refused_row("bar", "(a|b)\\1", 200, WPE_ROWFIND_ERE_TO_BRE_REFUSED);
+ bre_refused_row("caret in the middle", "(a)^\\1", 200, WPE_ROWFIND_ERE_TO_BRE_REFUSED);
+ bre_refused_row("dollar in the middle", "(a)$\\1", 200, WPE_ROWFIND_ERE_TO_BRE_REFUSED);
+ bre_refused_row("interval not closed", "(a){2\\1", 200, WPE_ROWFIND_ERE_TO_BRE_REFUSED);
+ bre_refused_row("buffer too small", "(a)\\1", 5, -1);
+}
+
+/** backref_system_rows - What Find does here with a back-reference: it finds
+ * the text on every system (an extended expression where the engine does
+ * them, the basic one where it does not), and refuses what a basic
+ * expression cannot say, with the sentence. */
+static void backref_system_rows(void)
+{
+ expect("back-reference \\1 on a doubled letter", "(a)\\1", SW_REGEX | SW_CASE, "xaab", KIND_BOTH,
+        0, -1, 0, 1, 1, 3);
+ expect("back-reference \\1 on no double", "(a)\\1", SW_REGEX | SW_CASE, "xab", KIND_BOTH,
+        0, -1, 0, 0, 0, 0);
+ expect("back-reference after a start", "(a)(b)\\2", SW_REGEX | SW_CASE, "abxabb", KIND_BOTH,
+        1, -1, 0, 1, 3, 6);
+ expect("repeated group then \\1", "x(ab)+\\1", SW_REGEX | SW_CASE, "yxababab", KIND_BOTH,
+        0, -1, 0, 1, 1, 8);
+ if (WPE_HAS_REGEX_GNU_ESCAPES && WPE_ROWFIND_BOUNDARY_SAFE)
+  expect("doubled word", "(\\w+) \\1", SW_REGEX | SW_CASE, "say the the end", KIND_BOTH,
+         0, -1, 0, 1, 4, 11);
+ else
+  skip_row("doubled word", "\\w in the C library's regex (WPE_HAS_REGEX_GNU_ESCAPES)");
+ /* stated here, not asked of the owner: a bar beside a back-reference is
+    refused wherever the engine does no back-reference in an extended
+    expression */
+#if !WPE_ROWFIND_BACKREF_SAFE
+ expect_backref_refused("bar beside a back-reference", "(a|b)\\1", SW_REGEX | SW_CASE, "aa", 2,
+                        run("(a|b)\\1", SW_REGEX | SW_CASE, "aa", KIND_BOTH, 0, -1, 0, NULL, NULL));
+#endif
+}
+
 /** refusal_predicate_rows - The edges of "an escape beside |": each is a text
  * the user could type, and what Find does with it when the engine is unsafe. */
 static void refusal_predicate_rows(void)
@@ -1449,6 +1602,9 @@ static void boundary_rows(void)
 {
  run_isolated("nb_row (the call that killed the editor on NetBSD 10)", body_nb_row);
  refusal_predicate_rows();
+ backref_predicate_rows();
+ bre_translator_rows();
+ backref_system_rows();
 #if WPE_ROWFIND_BOUNDARY_GROUP_SAFE
  safe_boundary_rows();
  skip_row("refusal of an escape beside |", "an engine measured unsafe (WPE_HAS_REGEX_SAFE_BOUNDARY_GROUP is 0, or test_rowfind_badengine)");

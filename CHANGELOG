@@ -1345,6 +1345,11 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* A Find with a back-reference, such as `(a)(b)\2` or `(\w+) \1`, now finds
+  its match on FreeBSD and OpenBSD; before, it found nothing and said nothing.
+  On those systems a back-reference beside `|` is refused with a sentence
+  instead of a silent "not found".
+
 * The command palette lists the symbols of the file in front.  Ctrl-P and "@"
   show its functions, classes, structs, macros and other definitions in file
   order, each with its kind and line on the right; letters after the "@"
