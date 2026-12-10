@@ -19,8 +19,9 @@ import pytest
 import procinfo
 import test_debugger_integration as integration
 import test_legacy_debuggers as legacy
+from build_config import requires
 from test_ai_tool_line_asked import (
-    AGENT_KEY, TURN_POLL_S, _ai_build, _command, _screen)
+    AGENT_KEY, TURN_POLL_S, _command, _screen)
 from wpe_driver import ALT, WpeSession, wait_until
 
 TRACE = "ui.trace"
@@ -154,7 +155,7 @@ def _looping_program_under_the_approval_box(tmp_path):
 
 
 # @scenario SC-debug-80
-@pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+@requires("enable-ai")
 def test_a_debugger_killed_while_the_approval_box_waits_leaves_the_box_whole(
         tmp_path):
     """The debugger ends while the question box is open: the box is still on
@@ -365,7 +366,7 @@ def _gdb_stop_held_then_box_opened(tmp_path):
 
 
 # @scenario SC-debug-80
-@pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+@requires("enable-ai")
 def test_a_stop_whose_answers_come_under_the_approval_box_is_shown_when_it_closes(
         tmp_path):
     """gdb answers a stop while the question box is open: the box stays on
@@ -392,7 +393,7 @@ def test_a_stop_whose_answers_come_under_the_approval_box_is_shown_when_it_close
 
 
 # @scenario SC-debug-80
-@pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+@requires("enable-ai")
 def test_a_stop_kept_under_a_box_is_not_shown_after_its_session_ended(
         tmp_path):
     """gdb answers a stop while the question box is open and is killed

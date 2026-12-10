@@ -12,6 +12,7 @@ Provider choice and budgets live in tests/live_ai.py.
 import os
 import subprocess
 import pytest
+from build_config import requires
 import live_ai
 from live_gate import require_live_gate
 from wpe_driver import WpeSession, ALT, WPE_BIN
@@ -19,17 +20,8 @@ from wpe_driver import WpeSession, ALT, WPE_BIN
 require_live_gate()
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"(async)" in out and b"Alt-G AI" in out
-    except Exception:
-        return False
-
-
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     live_ai.SKIP_MARK,
 ]
 

@@ -5,19 +5,11 @@ Ollama test exposed).  Deterministic mock.
 import os
 import subprocess
 import pytest
+from build_config import requires
 from wpe_driver import WpeSession, ALT, WPE_BIN
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"PROPOSE" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def test_ai_plan_multiline_preserved(tmp_path):

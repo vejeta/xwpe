@@ -16,11 +16,12 @@ import os
 import pytest
 
 from mode_premise import folder_mode_is_obeyed
-from test_ai_read_scope import Tree, SECRET, _agent_run, _ai_build
+from build_config import requires
+from test_ai_read_scope import Tree, SECRET, _agent_run
 from test_ai_changeset import _auto_run, _revert_all, _trace_text, WRITE_REPLY
 from wpe_driver import pane_text_with_history
 
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 PATCH = "TOOL apply_patch %s\n<<<<<<< SEARCH\nAAA\n=======\nBBB\n>>>>>>> REPLACE\n@@END"
 INSIDE_TEXT = "INSIDE-TEXT"      # what Tree writes into ws/in.txt

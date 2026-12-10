@@ -18,14 +18,15 @@ import pytest
 from host_tools import needs
 from wpe_driver import WpeSession, wait_box_keys, wait_until, wait_screen
 from gui_owner import box_settled
-from test_ai_changeset import _ai_build, _trace_text, ORIG
+from build_config import requires
+from test_ai_changeset import _trace_text, ORIG
 from test_ai_contain_git_escapes import _git, _host
 from test_ai_contain_round13 import _hooks, _head
 from test_ai_contain_d185_commit import _env, _open_review, _press_c, _end_of_commit
 import test_ai_review_box_contracts as edit_rows
 
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("git", "fact:namespaces"),
 ]
 

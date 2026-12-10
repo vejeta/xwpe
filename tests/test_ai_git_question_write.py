@@ -14,7 +14,8 @@ import pytest
 from host_tools import needs
 from wpe_driver import WpeSession, wait_trace
 from gui_owner import REVERT_ALL_DONE
-from test_ai_changeset import _ai_build, _trace_text, ORIG
+from build_config import requires
+from test_ai_changeset import _trace_text, ORIG
 from test_ai_contain_git_escapes import _git, _host, _repo
 from test_ai_contain_round13 import _hooks, _head
 from test_ai_contain_d185_commit import RUN_EDIT, _env, _open_review, _press_c, _screen, _session, _end_of_commit
@@ -23,7 +24,7 @@ from test_ai_contain_d185_box_fixes import UNLISTED_HOOK, _each_yes_all
 from git_questions import refused, sandbox_refused, unanswered
 
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("git"),
     needs("fact:namespaces"),
 ]

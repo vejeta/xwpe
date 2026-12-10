@@ -22,12 +22,13 @@ import pytest
 from host_tools import needs
 from wpe_driver import (WpeSession, ALT, wait_review_answerable, wait_trace, wait_until,
                         wait_screen)
-from test_ai_changeset import _ai_build, _revert_all, _trace_text, _git_repo, ORIG
+from build_config import requires
+from test_ai_changeset import _revert_all, _trace_text, _git_repo, ORIG
 from test_ai_changeset_record import _messages, _pane, _user_file, ALL_REVERTED, USER_DATA
 from test_ai_host_dial_and_interrupt import _host_build
 
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     pytest.mark.skipif(not _host_build(), reason="built without --enable-ai-agent-host"),
 ]
 

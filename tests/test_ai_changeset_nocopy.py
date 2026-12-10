@@ -21,11 +21,12 @@ import pytest
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, WPE_BIN, wait_review_answerable, wait_trace
 from gui_owner import REVERT_ALL_DONE
-from test_ai_changeset import _ai_build, _auto_run, _revert_all, _trace_text
+from build_config import requires
+from test_ai_changeset import _auto_run, _revert_all, _trace_text
 from test_ai_changeset_record import _messages, _pane, _run_cmd, _user_file, ALL_REVERTED, USER_DATA
 
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
 ]
 
 

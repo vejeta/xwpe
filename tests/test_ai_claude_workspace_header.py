@@ -13,23 +13,14 @@ import subprocess
 import threading
 
 import pytest
+from build_config import requires
 from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
 
 HEADER = "anthropic-workspace-id"
 WAIT_S = 5
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"xwpe console editor" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(),
-                                reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 class _Recorder(http.server.BaseHTTPRequestHandler):

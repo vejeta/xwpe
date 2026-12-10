@@ -9,6 +9,7 @@ Pressing Alt-G while a task runs cancels it (a one-key escape).  After that:
 import os
 import subprocess
 import pytest
+from build_config import requires
 from wpe_driver import WpeSession, ALT, WPE_BIN, WAIT_SCALE
 
 # The reply is late on purpose, so the task is still running when Esc comes.
@@ -18,16 +19,7 @@ SLOW = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock",
         "XWPE_AI_MOCK_DELAY_MS": str(int(4000 * WAIT_SCALE))}
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"xwpe console editor" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def test_prompt_centered_after_cancel(tmp_path):

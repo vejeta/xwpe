@@ -23,6 +23,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from build_config import requires
 import gui_owner
 from wpe_driver import WpeSession, ALT, WPE_BIN, wait_trace, wait_until
 
@@ -39,16 +40,7 @@ OTHER_MODEL = {"models": [{"name": "other:1b", "model": "other:1b", "size": 5, "
 NOTHING_LOADED = {"models": []}
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"autonomous coding agent" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 class _Stub(threading.Thread):

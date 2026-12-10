@@ -14,6 +14,7 @@ import os
 import stat
 import subprocess
 import pytest
+from build_config import requires
 import gui_owner
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, \
     wait_box_keys, wait_review_answerable, wait_screen, wait_trace, wait_until
@@ -22,16 +23,7 @@ from seen_premise import reports_birth_time
 from seen_reuse import fs_type, make_file_with_number, reached_or_say
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"xwpe console editor" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def test_agent_write_refreshes_open_file_and_lists_once(tmp_path):

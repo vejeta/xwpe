@@ -16,11 +16,12 @@ from host_tools import needs
 from wpe_driver import ALT, WpeSession, wait_box_keys
 from gui_owner import REVIEW_SETTLED
 from test_ai_changeset import ORIG, _git_repo, _trace_text
-from test_ai_changeset_bounds import (_ai_build, _messages, _screen, _start_agent, _trace_path,
+from build_config import requires
+from test_ai_changeset_bounds import (_messages, _screen, _start_agent, _trace_path,
                                       _env)
 
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("git"),
 ]
 

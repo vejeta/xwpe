@@ -17,6 +17,7 @@ import re
 import subprocess
 
 import pytest
+from build_config import requires
 
 from wpe_driver import (WpeSession, ALT, WPE_BIN, WAIT_SCALE,
                         wait_screen, active_window_title, pane_text_with_history,
@@ -26,16 +27,7 @@ from test_ai_agent_gaps import (_fault_server, _seed_openai_xwperc, _openai_env,
                                 SERVER_MESSAGE)
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"xwpe console editor" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 BOX = "Proposed change"
 COMPLETION_BOX = "Proposed completion"
