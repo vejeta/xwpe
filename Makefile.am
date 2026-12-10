@@ -3063,6 +3063,7 @@ EXTRA_DIST = \
   tests/wayland/test_window_no_file.py \
   tests/wayland/test_write_owner.py \
   tests/x11/colormap_filler.py \
+  tests/x11/fake_shim.c \
   tests/x11/fontconfig-empty.conf \
   tests/x11/test_ai_agent_write.py \
   tests/x11/test_ai_approval_in_view.py \
@@ -3122,6 +3123,7 @@ EXTRA_DIST = \
   tests/x11/test_list_entry.py \
   tests/x11/test_lsp_positions.py \
   tests/x11/test_lsp_turn_gap.py \
+  tests/x11/test_macos_resize.py \
   tests/x11/test_menu_nav.py \
   tests/x11/test_modern_keys.py \
   tests/x11/test_palette.py \
