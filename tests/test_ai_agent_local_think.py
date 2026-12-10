@@ -9,10 +9,11 @@ refuses a field its model does not support.  A loopback server records the
 bodies and answers /api/show.
 """
 import pytest
+from build_config import requires
 from wpe_driver import WpeSession, ALT
 
 from test_ai_agent_local_options import (_Server, _text, _final, _ollama_env, _chat,
-                                         _agent, _wait_bodies, _ai_build)
+                                         _agent, _wait_bodies)
 import test_ai_options_persist as persist
 
 SEED = "int main(void){return 0;}\n"
@@ -21,7 +22,7 @@ SHOW_THINKS = {"model_info": {"general.architecture": "qwen3", "qwen3.context_le
 SHOW_PLAIN = {"model_info": {"general.architecture": "llama", "llama.context_length": 32768},
               "parameters": "", "capabilities": ["completion", "tools"]}
 
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def _plan(s, task):

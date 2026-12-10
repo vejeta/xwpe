@@ -9,6 +9,7 @@ import json
 import subprocess
 import urllib.request
 import pytest
+from build_config import requires
 from live_gate import require_live_gate
 from wpe_driver import WpeSession, ALT, WPE_BIN
 
@@ -17,15 +18,6 @@ require_live_gate()
 OLLAMA = "http://localhost:11434"
 PREFERRED = ["qwen2.5-coder:32b", "deepseek-coder:33b", "codellama:34b",
              "qwen3.8:27b", "gemma4:31b"]
-
-
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"WORKSPACE FILES:" in out
-    except Exception:
-        return False
 
 
 def _ollama_model():
@@ -42,7 +34,7 @@ def _ollama_model():
 
 MODEL = _ollama_model()
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     pytest.mark.skipif(MODEL is None, reason="no local Ollama/model"),
 ]
 

@@ -14,6 +14,7 @@ import os
 import subprocess
 
 import pytest
+from build_config import requires
 
 from wpe_driver import WpeSession, ALT, WPE_BIN
 
@@ -36,21 +37,10 @@ DRAG_MOVE = "\033[<32;80;29M"
 DRAG_RELEASE = "\033[<0;80;29m"
 
 
-def _ai_build():
-    """True when the binary was built with --enable-ai (the pane exists)."""
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"xwpe console editor" in out
-    except Exception:
-        return False
-
-
 # Both cases here open the assistant's page of Options, so the guard belongs to
 # the file: it used to sit on the second test only, and the first then failed
 # on a build without the assistant instead of skipping.
-pytestmark = pytest.mark.skipif(not _ai_build(),
-                                reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def dump(s):

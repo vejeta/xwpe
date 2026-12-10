@@ -11,6 +11,7 @@ import re
 import pytest
 
 import gui_owner
+from build_config import requires
 from wpe_driver import ALT, WpeSession
 import test_ai_stall_keys as A
 import test_lsp_on_the_loop as L
@@ -324,7 +325,7 @@ def _between_keep_and_next_notice(ai):
 
 
 # @scenario SC-lsp-turn-08
-@pytest.mark.skipif(not A._ai_build(), reason="wpe built without --enable-ai")
+@requires("enable-ai")
 def test_a_notice_answered_in_the_gap_is_not_acted_on_at_the_turn(tmp_path):
     """The assistant's stall policy ("wait") asks for the turn while the
     Alt-Q prefix is up.  One write closes the prefix and types Alt-G W (keep

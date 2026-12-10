@@ -545,6 +545,16 @@ static void row_u9_operator_word(void)
               "mod inner {\n}\npub(crate) mod m;\n", "inner m");
 }
 
+/* U9b: the letters between the dots of a Fortran operator belong to the
+   operator, so a name that touches one is not joined to it as a qualified
+   name (f.eq.g is the name f and the operator .eq., not a name with parts). */
+static void row_u9b_dotted_operator(void)
+{
+ expect_names("U9b function f.eq.g lists f", ".f90", "function f.eq.g\n", "f");
+ expect_names("U9b program p.and.q lists p", ".f90", "program p.and.q\n", "p");
+ expect_names("U9b the same in fixed form", ".f", "      FUNCTION F.EQ.G\n", "F");
+}
+
 /* U10: the word after `end` and the like is no definition. */
 static void row_u10_not_a_definition(void)
 {
@@ -947,6 +957,7 @@ static void run_rows(void)
  row_u7_case();
  row_u8_follower();
  row_u9_operator_word();
+ row_u9b_dotted_operator();
  row_u10_not_a_definition();
  row_u11_name_before();
  row_u12_whole_name();

@@ -20,10 +20,11 @@ import subprocess
 
 import pytest
 from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
-from test_ai_agent_tool_safety import _ai_build, _env, _trace, _wait_for
+from build_config import requires
+from test_ai_agent_tool_safety import _env, _trace, _wait_for
 from test_ai_read_scope import Tree as ScopeTree, _host_perm, needs_host
 
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 IGNORED_LINE = "./xwperc may not set"
 PROTECTED_WORD = "changes how git, the editor or the engine runs code"

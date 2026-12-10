@@ -19,9 +19,9 @@ import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import pytest
+from build_config import requires
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen
+from wpe_driver import WpeSession, ALT,wait_screen
 
 MARKER = "TLS_MARKER_OK"
 SSE_BODY = (
@@ -31,18 +31,8 @@ SSE_BODY = (
 ) % MARKER
 
 
-def _tls_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        # this string is compiled only in the OpenSSL TLS branch
-        return b"TLS handshake/verify failed" in out
-    except Exception:
-        return False
-
-
 pytestmark = [
-    pytest.mark.skipif(not _tls_build(), reason="wpe built without --enable-ai-tls"),
+    requires("enable-ai-tls"),
     needs("openssl"),
 ]
 

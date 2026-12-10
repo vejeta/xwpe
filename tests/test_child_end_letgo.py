@@ -23,10 +23,10 @@ import pytest
 
 import gui_owner
 import program_gate
-from wpe_driver import WpeSession, ALT, WPE_BIN, assistant_build, wait_until
+from build_config import requires
+from wpe_driver import WpeSession, ALT,wait_until
 
-pytestmark = pytest.mark.skipif(not assistant_build(),
-                                reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 SEED = "int main(void){return 0;}\n"
 ESC = "\033"

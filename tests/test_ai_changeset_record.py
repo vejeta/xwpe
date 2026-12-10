@@ -30,11 +30,12 @@ from host_tools import needs
 from mode_premise import folder_mode_is_obeyed
 from wpe_driver import (KEY_PGUP, wait_until, pane_rows, pane_text_with_history,
                         title_row, without_own_paths)
-from test_ai_changeset import (ORIG, WRITE_REPLY, HOLD_FILE, _ai_build, _auto_run, _revert_all,
+from build_config import requires
+from test_ai_changeset import (ORIG, WRITE_REPLY, HOLD_FILE, _auto_run, _revert_all,
                                _trace_text)
 
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
 ]
 
 ROOT0 = pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder with no permissions")

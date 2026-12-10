@@ -19,6 +19,7 @@ import pytest
 
 pytest.importorskip("pyte")
 
+from build_config import requires  # noqa: E402
 from edit_model import selfcheck  # noqa: E402
 from edit_model.oracle import DOWN, HOME, RIGHT, EditSession, alt, ctrl  # noqa: E402
 from host_tools import require  # noqa: E402
@@ -161,17 +162,8 @@ AI_ORIG = "éé\nabc\n"
 AI_REPLY = "€x\nabc\n"
 
 
-def _ai_built():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"xwpe console editor" in out
-    except Exception:
-        return False
-
-
 # @scenario SC-edit-model-53
-@pytest.mark.skipif(not _ai_built(), reason="wpe built without --enable-ai")
+@requires("enable-ai")
 def test_an_assistant_edit_that_covers_the_cursor_leaves_it_on_a_character(tmp_path):
     """The cursor stands after the first `é` (byte 2) when the assistant's
     reply makes bytes 0 to 2 one `€`: a letter typed next goes before the `€`,

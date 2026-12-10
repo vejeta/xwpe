@@ -10,13 +10,13 @@ import pytest
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_box_keys, wait_screen, wait_until
 from gui_owner import box_settled
-from test_ai_changeset import _ai_build
+from build_config import requires
 from test_ai_contain_round13 import _hooks
 from test_ai_contain_d185_box import (_hook_session, _screen_whole, _page_to_open, _finish, PGDN, OPEN_HINT, RUN_EDIT,
                                       MANY, _many_lines_hook, PAGES_MAX)
 
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("git", "fact:namespaces"),
 ]
 

@@ -13,12 +13,11 @@ Needs a build with --enable-ai-agent-host; skips otherwise.
 """
 import os
 import re
-import subprocess
 import textwrap
 
-import pytest
 import gui_owner
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen, wait_until
+from build_config import requires
+from wpe_driver import WpeSession, ALT,wait_screen, wait_until
 
 SEED = "int main(void){return 0;}\n"
 NOTICE_S = 2             # the notice time at scale 1; the editor is handed it scaled
@@ -29,17 +28,7 @@ POKES = 3                # output bursts of the steady engine
 GAP_S = 1.2              # between two bursts: shorter than the notice, three of them longer
 
 
-def _host_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"AIHostAdapter text needs AIHostCommand" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _host_build(),
-                                reason="built without --enable-ai-agent-host")
+pytestmark = requires("enable-ai-agent-host")
 
 # One text block, then silence until the editor's interrupt request arrives;
 # the request is recorded on disk and the turn ends with its usual result.

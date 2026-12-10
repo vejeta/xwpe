@@ -13,6 +13,7 @@ with it they stop by ~col 80.
 import os
 import subprocess
 import pytest
+from build_config import requires
 from wpe_driver import WpeSession, ALT, WPE_BIN, wait_trace
 
 MARK = "zebraend"
@@ -20,16 +21,7 @@ REPLY = "DONE\n" + ("alpha bravo charlie delta echo " * 16) + MARK
 WORDS = ["alpha", "bravo", "charlie", "delta", "echo", MARK]
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"xwpe console editor" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def test_long_answer_wraps_to_readable_measure(tmp_path):

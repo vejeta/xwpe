@@ -308,6 +308,59 @@ def test_the_header_is_read_where_its_include_stands(tmp_path):
         _lands_after(w, str(tmp_path / "h.h"), "#define TWICE 2\n", 0, "TWICE")
 
 
+# The text above an #include that holds a block comment opener which opens
+# nothing, as the colours read it: inside a line comment (a C++ file, or a
+# header: the plain .c rule has no line comment), and inside a string.
+NOT_A_COMMENT_ABOVE = [
+    ("line_comment", "// see /* note\n", "t.cpp"),
+    ("string", 'const char *open_mark = "/*";\n', "t.c"),
+    ("line_comment_and_string", '// see /* note\nchar *s = "/*";\n', "t.cpp"),
+]
+
+
+# @scenario SC-palette-symbols-P7
+@pytest.mark.parametrize("above,filename",
+                         [(a, f) for _, a, f in NOT_A_COMMENT_ABOVE],
+                         ids=[n for n, _, _ in NOT_A_COMMENT_ABOVE])
+def test_an_include_below_a_comment_opener_that_opens_nothing_is_followed(
+        tmp_path, above, filename):
+    """An opener inside a // comment or a string is no comment, so the
+    #include rows below it are read, as the colours read them."""
+    (tmp_path / "b.h").write_text("int from_b(void)\n{\n  return 1;\n}\n")
+    text = above + '#include "b.h"\nint x;\n'
+    with _session(tmp_path, text, filename=filename) as w:
+        _ask(w, "from_b")
+        assert not _not_found(w), "\n".join(_screen(w))
+        assert _landing(w, str(tmp_path / "b.h")) == (0, len("int from_b")), \
+            "\n".join(_screen(w))
+
+
+# @scenario SC-palette-symbols-P7
+def test_in_a_c_file_a_double_slash_is_no_comment_so_its_opener_opens_one(tmp_path):
+    """The language decides: the plain C rule has no line comment, so the
+    opener after // opens a block comment, the colours show the rows below
+    it as comment, and the #include in it is not followed."""
+    (tmp_path / "b.h").write_text("int from_b(void)\n{\n}\n")
+    text = '// see /* note\n#include "b.h"\nint x;\n'
+    with _session(tmp_path, text) as w:
+        _ask(w, "from_b")
+        assert _not_found(w), "\n".join(_screen(w))
+
+
+# @scenario SC-palette-symbols-P7
+def test_an_include_inside_a_real_block_comment_is_not_followed(tmp_path):
+    """The other side: a block comment that really opens hides its rows, and
+    the #include after it closes is read."""
+    (tmp_path / "b.h").write_text("int from_b(void)\n{\n}\n")
+    (tmp_path / "c.h").write_text("int from_c(void)\n{\n}\n")
+    text = '/* start\n#include "b.h"\n*/\n#include "c.h"\n'
+    with _session(tmp_path, text) as w:
+        _ask(w, "from_b")
+        assert _not_found(w), "\n".join(_screen(w))
+        _ask(w, "from_c")
+        assert not _not_found(w), "\n".join(_screen(w))
+
+
 TWICE_TEXT = "#define dup 1\nint pad;\nint dup(void)\n{\n  return 2;\n}\n"
 
 

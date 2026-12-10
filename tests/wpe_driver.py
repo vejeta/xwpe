@@ -35,7 +35,6 @@ import tty
 import pytest
 import pyte
 
-import build_config
 import gui_owner
 import procinfo
 from test_utf8_border import SafeScreen
@@ -379,26 +378,6 @@ def contain_word(engine=False):
     if engine and word == "contained":
         return "contained (partial)"
     return word
-
-
-def assistant_build(bin_path=None):
-    """True when the binary under test has the assistant compiled in.
-
-    The assistant is off by default at configure time, so a distribution build
-    usually does not have it, and a test that drives it must skip rather than
-    fail there.  The answer is the binary's own (`--version` says
-    "enable-ai=yes"), read through build_config, the one reader of what a
-    build contains.  A binary that cannot say counts as "no assistant", as it
-    always did here, so that collecting a tree with no binary still works.
-
-    New tests use `pytestmark = requires("enable-ai")` (build_config), which
-    skips by name and resolves when the row runs; this function stays for the
-    callers that ask at import time.
-    """
-    try:
-        return build_config.built("enable-ai", bin_path or WPE_BIN)
-    except build_config.BuildUnknown:
-        return False
 
 
 def wait_deadline(tmo):

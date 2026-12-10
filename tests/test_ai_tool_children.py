@@ -26,14 +26,13 @@ import re
 import signal
 import time
 
-import pytest
+from build_config import requires
 import gui_owner
 import program_gate
-from wpe_driver import (WpeSession, ALT, WAIT_SCALE, WPE_BIN, assistant_build,
+from wpe_driver import (WpeSession, ALT, WAIT_SCALE,
                         wait_screen, wait_trace, wait_until)
 
-pytestmark = pytest.mark.skipif(not assistant_build(),
-                                reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 SEED = "int main(void){return 0;}\n"
 ESC = "\033"
@@ -426,16 +425,6 @@ def _host_env(tmp_path, pidf, gate):
             "XWPE_AI_TRACE": str(tmp_path / "ai.trace")}
 
 
-def _host_build():
-    """True when the binary under test has the hosted-engine adapter.  A tree
-    with no binary yet (a collection before the build) answers no, so that
-    collecting the rows never needs the build."""
-    try:
-        with open(os.path.abspath(WPE_BIN), "rb") as fh:
-            return b"AIHostAdapter text needs AIHostCommand" in fh.read()
-    except OSError:
-        return False
-
 
 def _start_host_turn(s, pidf):
     s.key(ALT.AI); s.key("g", delay=0.5)
@@ -444,7 +433,7 @@ def _start_host_turn(s, pidf):
 
 
 # @scenario SC-ai-runtime-28
-@pytest.mark.skipif(not _host_build(), reason="built without --enable-ai-agent-host")
+@requires("enable-ai-agent-host")
 def test_the_editors_end_leaves_no_hosted_engine(tmp_path):
     gate = program_gate.ProgramGate(tmp_path)
     pidf = tmp_path / "host.pid"
@@ -467,7 +456,7 @@ def test_the_editors_end_leaves_no_hosted_engine(tmp_path):
 
 
 # @scenario SC-ai-runtime-29
-@pytest.mark.skipif(not _host_build(), reason="built without --enable-ai-agent-host")
+@requires("enable-ai-agent-host")
 def test_ending_a_hosted_session_ends_an_engine_deaf_to_sigterm(tmp_path):
     gate = program_gate.ProgramGate(tmp_path)
     pidf = tmp_path / "host.pid"

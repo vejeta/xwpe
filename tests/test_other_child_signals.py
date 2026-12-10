@@ -14,6 +14,7 @@ import stat
 import subprocess
 
 import pytest
+from build_config import requires
 
 import gui_owner
 import procinfo
@@ -37,15 +38,6 @@ LOOPING_SCRIPT = ("#!/bin/sh\necho $$ > script.pid\n"
 # group, so the Ctrl-C meant for the script does not reach it.
 SLEEPING_SERVER = ("#!/bin/sh\necho $$ > %s\n"
                    + program_gate.STAY_MARKER + "\n")
-
-
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"autonomous coding agent" in out
-    except Exception:
-        return False
 
 
 def _write_executable(path, text):
@@ -93,7 +85,7 @@ def test_a_language_server_starts_with_default_signals(tmp_path):
     _assert_defaults(str(out), "the language server")
 
 
-@pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+@requires("enable-ai")
 def test_a_command_the_assistant_runs_starts_with_default_signals(tmp_path):
     """The assistant's run_command tool runs a shell command; it records the
     dispositions it was started with."""

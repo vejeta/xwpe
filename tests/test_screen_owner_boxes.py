@@ -14,7 +14,8 @@ import time
 import pytest
 
 import test_screen_owner as owner
-from wpe_driver import (WpeSession, ALT, WAIT_SCALE, assistant_build,
+import build_config
+from wpe_driver import (WpeSession, ALT, WAIT_SCALE,
                         wait_until)
 
 ESC = "\033"
@@ -50,7 +51,7 @@ def _wait_for(w, predicate, timeout):
 
 
 def _need_assistant():
-    if not assistant_build():
+    if not build_config.built("enable-ai"):
         pytest.skip("wpe built without the assistant")
 
 

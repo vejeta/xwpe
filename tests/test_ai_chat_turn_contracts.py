@@ -22,6 +22,7 @@ import subprocess
 import time
 
 import pytest
+from build_config import requires
 import gui_owner
 from wpe_driver import (WpeSession, ALT, WPE_BIN, contain_word, wait_screen,
                         wait_trace)
@@ -55,16 +56,7 @@ QUEUE_BASE_MS = 2500    # unscaled: wait_screen scales the wait that rides on it
 QUEUE_MS = int(QUEUE_BASE_MS * WAIT_SCALE)
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"autonomous coding agent" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def _env(tmp_path, reply, **more):

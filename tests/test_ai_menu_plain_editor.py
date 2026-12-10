@@ -8,10 +8,10 @@ through WPE_BIN, to pin what the plain editor shows.
 import os
 import pytest
 import wpe_driver
-from wpe_driver import WpeSession, ALT, assistant_build
+from build_config import requires
+from wpe_driver import WpeSession, ALT
 
-pytestmark = pytest.mark.skipif(not assistant_build(),
-                                reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": "ok"}
 GO_TO_LINE_ROW_WITH_KEY = "Go to Line        Alt G"

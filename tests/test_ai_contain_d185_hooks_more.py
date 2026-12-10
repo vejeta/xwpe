@@ -17,7 +17,8 @@ import gui_owner
 from host_tools import needs, named_process_lines
 from wpe_driver import WpeSession, wait_until
 from procinfo import cpu_seconds
-from test_ai_changeset import _ai_build, _trace_text, ORIG
+from build_config import requires
+from test_ai_changeset import _trace_text, ORIG
 from test_ai_contain_round13 import _hooks, _show, _head
 from test_ai_contain_d185_commit import RUN_EDIT, _env, _open_review, _session, _press_c, _end_of_commit
 from test_ai_contain_d185_commit_fixes import _flat
@@ -25,7 +26,7 @@ from test_ai_contain_d185_hooks import ESC, HANG, _wait_box
 from test_ai_contain_d185 import _rooms_of, _journal_folder
 
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("git", "fact:namespaces"),
 ]
 

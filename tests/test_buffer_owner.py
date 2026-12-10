@@ -16,6 +16,7 @@ import subprocess
 import time
 
 import pytest
+from build_config import requires
 
 from host_tools import require
 import gui_owner
@@ -75,16 +76,7 @@ WRAP_SEED_BREAKPOINT_ROWS = (4, 5, 8)     # foo, bar, baz
 WRAP_SEED_LONG_ROW = 3
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"xwpe console editor" in out
-    except Exception:
-        return False
-
-
-needs_ai = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+needs_ai = requires("enable-ai")
 
 
 def _ai_env(tmp_path, reply):
@@ -169,11 +161,10 @@ def _saved(s):
 
 
 # @scenario SC-buffer-05
+@needs_ai
 def test_colours_after_a_whole_buffer_swap_are_the_new_texts(tmp_path):
     """An accepted Edit that adds two lines above a comment: the comment's
     colours are those of the same text opened fresh, not of the old rows."""
-    if not _ai_build():
-        pytest.skip("wpe built without --enable-ai")
     seed = ("int a;\n"
             "/* comment one\n"
             "   comment two\n"

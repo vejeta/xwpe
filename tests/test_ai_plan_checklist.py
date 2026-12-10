@@ -23,6 +23,7 @@ import re
 import subprocess
 
 import pytest
+from build_config import requires
 from host_tools import needs
 from wpe_driver import (ALT, WAIT_SCALE, WPE_BIN, WpeSession, pane_rows,
                         pane_text_with_history, title_row,
@@ -31,16 +32,7 @@ from gui_owner import REVIEW_SETTLED
 from test_ai_changeset import _messages_rows, _trace_text
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"xwpe console editor" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 SEED = "int main(void){return 0;}\n"
 LAID_OUT = ("[plan] laid out - the checklist is in the Messages window "

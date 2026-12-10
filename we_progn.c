@@ -596,26 +596,24 @@ static int e_def_name_is(const WpeSymbol *s, const char *name)
  return strcmp(s->name, name) == 0 || strcmp(s->name + s->tail, name) == 0;
 }
 
-/** Track a block comment across rows: given whether one is running at the
-    start of @row, return whether one is still running at its end. */
-static int e_def_comment_after(const unsigned char *row, int len, int inside)
+/**
+ * e_def_row_start - What a row of the searched file starts inside of.
+ * @rule: the language the file is read with; @row/@len: the row; @carried:
+ * the state the row above handed on.
+ *
+ * What the user gets: an #include below a comment or a string is found, or
+ * left alone, exactly where the colours show it to be code, whatever the
+ * language spells a comment with (a block comment opener inside a line
+ * comment or a string opens nothing).  It is the highlighter's own walk, not
+ * a second reading.
+ * Return: the state the row starts in (WPE_SYN_START for code).
+ */
+static WpeSynState e_def_row_start(const WpeSyntaxRule *rule, const unsigned char *row,
+                                   int len, WpeSynState carried)
 {
- int i;
-
- for (i = 0; i + 1 < len; i++)
- {
-  if (!inside && row[i] == '/' && row[i + 1] == '*')
-  {
-   inside = 1;
-   i++;
-  }
-  else if (inside && row[i] == '*' && row[i + 1] == '/')
-  {
-   inside = 0;
-   i++;
-  }
- }
- return inside;
+ if (!wpe_syn_row_continues(rule, row, len, 1))
+  return WPE_SYN_START;
+ return carried;
 }
 
 /** Skip blanks of @row from @i; return the new index. */
@@ -670,13 +668,15 @@ static int e_def_include_on(const unsigned char *row, int len, char *out, size_t
  return 1;
 }
 
-/** The next #include of the rows from row @y on, outside a block comment.
-    @inside is the comment state at row @y and is kept for the next call.
+/** The next #include of the rows from row @y on that starts in code, as the
+    highlighter of @rule reads the file.  @state is what the row @y starts
+    inside of (the walk's state) and is kept for the next call.
     Return the row of the line, or -1; @y is left on the row after it. */
-static int e_def_next_include(WpeSymRows *r, int *y, int *inside, char *out,
-                              size_t n, int *mode)
+static int e_def_next_include(const WpeSyntaxRule *rule, WpeSymRows *r, int *y,
+                              WpeSynState *state, char *out, size_t n, int *mode)
 {
  const unsigned char *row;
+ WpeSynState start;
  int len;
 
  for (; *y < r->b->mxlines; (*y)++)
@@ -684,12 +684,10 @@ static int e_def_next_include(WpeSymRows *r, int *y, int *inside, char *out,
   row = wpe_symbols_row(r, *y, &len);
   if (!row)
    break;
-  if (!*inside && e_def_include_on(row, len, out, n, mode))
-  {
-   *inside = e_def_comment_after(row, len, *inside);
+  start = e_def_row_start(rule, row, len, *state);
+  *state = wpe_syn_row_end(rule, row, len, start);
+  if (start == WPE_SYN_START && e_def_include_on(row, len, out, n, mode))
    return (*y)++;
-  }
-  *inside = e_def_comment_after(row, len, *inside);
  }
  return -1;
 }
@@ -760,8 +758,9 @@ static int e_def_walk(E_DEF_SEARCH *sr, const char *path, WpeSymRows *r,
                       const WpeSymbol *syms, size_t count, const WpeSyntaxRule *rule)
 {
  char inc[WPE_PATH_SIZE];
- int mode, y = 0, inside = 0;
- int inc_row = e_def_next_include(r, &y, &inside, inc, sizeof inc, &mode);
+ int mode, y = 0;
+ WpeSynState state = WPE_SYN_START;
+ int inc_row = e_def_next_include(rule, r, &y, &state, inc, sizeof inc, &mode);
  size_t hit = e_def_next_hit(syms, count, 0, sr->name);
 
  while (inc_row >= 0 || hit < count)
@@ -770,7 +769,7 @@ static int e_def_walk(E_DEF_SEARCH *sr, const char *path, WpeSymRows *r,
   {
    if (e_find_def_in(sr, inc, mode, rule) == 0)
     return 0;
-   inc_row = e_def_next_include(r, &y, &inside, inc, sizeof inc, &mode);
+   inc_row = e_def_next_include(rule, r, &y, &state, inc, sizeof inc, &mode);
   }
   else
   {

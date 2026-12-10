@@ -21,6 +21,7 @@ import subprocess
 import time
 
 import pytest
+from build_config import requires
 from host_tools import needs
 from wpe_driver import (WpeSession, ALT, WPE_BIN, title_row, pane_frame, pane_rows,
                         pane_rows_with_history, wait_screen)
@@ -40,16 +41,7 @@ RESIZE_REPLY = " ".join("w%02d" % i for i in range(19))
 RESIZE_WORDS = RESIZE_REPLY.split()
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"xwpe console editor" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def _env(tmp_path, reply):

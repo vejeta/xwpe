@@ -31,11 +31,12 @@ import socket
 
 import pytest
 
-from test_ai_changeset import (_ai_build, _auto_run, _revert_all, _trace_text,
+from build_config import requires
+from test_ai_changeset import (_auto_run, _revert_all, _trace_text,
                                ORIG, WRITE_REPLY)
 from wpe_driver import pane_text_with_history, without_own_paths
 
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 LEFT_OUT = "left out of the checkpoint"
 BEFORE_IMAGE_BOUND = 4000000      # the most bytes one before image holds

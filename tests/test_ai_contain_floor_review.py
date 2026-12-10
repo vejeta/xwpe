@@ -12,10 +12,11 @@ import pytest
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, wait_box_keys, wait_until
 from gui_owner import REVIEW_SETTLED
-from test_ai_changeset import (_ai_build, _messages_rows, _trace_text, ORIG)
+from build_config import requires
+from test_ai_changeset import (_messages_rows, _trace_text, ORIG)
 
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("git"),
 ]
 

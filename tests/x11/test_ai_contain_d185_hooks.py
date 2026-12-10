@@ -23,7 +23,11 @@ ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_POLICY": "auto
        "XWPE_AI_MOCK_REPLY": "TOOL run_command printf 'int x;\\n' > t.c && echo ok@@TURN@@DONE ran it"}
 ENV.update(IDENT)
 HANG = "#!/bin/sh\nsleep 300\n"
-SLOW = "#!/bin/sh\nsleep 3\n"
+# SLOW must scale with XWPE_TEST_WAIT_SCALE the same way row delays do
+# (base 3 s * scale, at least 3 s) so the hooks box is still up when
+# the row's scaled key delay fires.
+_SLOW_SLEEP_S = max(3, int(3 * gui_owner.wait_scale()))
+SLOW = "#!/bin/sh\nsleep %d\n" % _SLOW_SLEEP_S
 
 
 def _git(folder, *args):

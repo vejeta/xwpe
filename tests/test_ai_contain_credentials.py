@@ -23,13 +23,13 @@ import subprocess
 import textwrap
 
 import pytest
+from build_config import requires
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, WPE_BIN, assistant_build, wait_screen, \
+from wpe_driver import WpeSession, ALT, wait_screen, \
     pane_text_with_history, pane_frame_drawn, wait_until, wait_box_keys
 from gui_owner import REVIEW_SETTLED
 
-pytestmark = pytest.mark.skipif(not assistant_build(),
-                                reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 SEED = "int main(void){return 0;}\n"
 MARKER = "xwpe-contain-marker-4c1e"
@@ -310,17 +310,8 @@ HOST_MOCK = textwrap.dedent('''\
 ''')
 
 
-def _host_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"AIHostAdapter text needs AIHostCommand" in out
-    except Exception:
-        return False
-
-
 # @scenario SC-ai-contain-29
-@pytest.mark.skipif(not _host_build(), reason="built without --enable-ai-agent-host")
+@requires("enable-ai-agent-host")
 def test_a_hosted_command_keeps_its_openai_login_and_the_names_the_user_lists(tmp_path):
     seen = tmp_path / "host.env"
     mock = tmp_path / "mock_host.py"

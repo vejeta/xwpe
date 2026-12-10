@@ -19,14 +19,15 @@ import deep_folder
 import gui_owner
 import host_tools
 from host_tools import needs
-from test_ai_changeset import _ai_build, _git, _git_commit, TWENTY, CHANGED_LINE
+from build_config import requires
+from test_ai_changeset import _git, _git_commit, TWENTY, CHANGED_LINE
 from test_ai_changeset_scope import _drive, _edit_reply
 from test_ai_contain_d185_commit import FAKE_GPG, RUN_EDIT, _out, _run_c
 from test_ai_contain_git_escapes import _repo
 from test_ai_contain_round13 import _head
 
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("git"),
 ]
 

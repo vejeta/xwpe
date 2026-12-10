@@ -9,12 +9,10 @@ long, varied runs (boxes, a reload, a denial, the dial flash, and a full
 auto review), not just at the end, because a one-frame glitch between two
 screens the test never samples is a bug the test would otherwise miss.
 """
-import os
-import subprocess
 import time
 
-import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history
+from build_config import requires
+from wpe_driver import WpeSession, ALT, pane_text_with_history
 
 WROTE_LINE = "[agent] wrote t.c - Ctrl-U to undo (buffer only)"
 
@@ -31,16 +29,7 @@ WRITE_BOX = " Write "
 COMMAND_BOX = "APPROVE?"
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"autonomous coding agent" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def _env(tmp_path, reply, policy, **more):

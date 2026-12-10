@@ -28,7 +28,7 @@ from contain_support import (CHANNEL_READ_MAX, NORUN_ERRNO_MASK, NORUN_FLAG, REF
                              channel_words, read_text, run_for_results)
 from host_tools import require
 from test_ai_contain_floor import FORCE, helper_path, need_editor_floor, step_view, stepped
-from wpe_driver import assistant_build
+from build_config import requires
 
 RUN_TIMEOUT_S = 60
 EXIT_NOT_RUN = 127
@@ -39,8 +39,10 @@ NOT_HELD_SENTENCE = re.compile(r"^cannot hold the command: this system does not 
 CANNOT_START_SEED = "no-bwrap,start-abi=5"        # the helper meets a floor the editor did not expect
 PLAIN_FILE_MODE = 0o644
 
-pytestmark = pytest.mark.skipif(not assistant_build() or sys.platform != "linux",
-                                reason="the helper is built with --enable-ai on Linux")
+pytestmark = [
+    requires("enable-ai"),
+    pytest.mark.skipif(sys.platform != "linux", reason="the helper is built on Linux only"),
+]
 
 
 @pytest.fixture

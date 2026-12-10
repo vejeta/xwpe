@@ -72,17 +72,13 @@ MIN_BAND_PIXELS = 100
 CELL_SIZE_TOLERANCE = 0.25
 
 
-def _agent_radio_built():
-    """True when the xwpe under test has the Agent engine radio in the AI
-    dialog, which the dialog's height depends on (the build says so)."""
-    try:
-        return build_config.built("enable-ai-agent-host", build_config.gui_binary())
-    except build_config.BuildUnknown:
-        return False
-
-
-HAS_AGENT_RADIO = _agent_radio_built()
-DIALOG_ROWS = DIALOG_ROWS_WITH_AGENT if HAS_AGENT_RADIO else DIALOG_ROWS_PLAIN
+def dialog_rows():
+    """The height of the AI dialog in cells: one row taller when the xwpe
+    under test has the Agent engine radio (the build says so).  A build that
+    cannot say is an error of the row that asks, never a plain dialog."""
+    if build_config.built("enable-ai-agent-host", build_config.gui_binary()):
+        return DIALOG_ROWS_WITH_AGENT
+    return DIALOG_ROWS_PLAIN
 
 needs_ai_build = requires_gui("enable-ai")
 ai_session = pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
@@ -143,7 +139,7 @@ def _whole_cells(pixels, cells, what):
     assert abs(size - rounded) <= CELL_SIZE_TOLERANCE, (
         "%s: %d px is not a whole number of %d cells (%.2f px per cell) -- "
         "the dialog was not located, or the row count assumed for this build "
-        "(%d) is wrong" % (what, pixels, cells, size, DIALOG_ROWS))
+        "(%d) is wrong" % (what, pixels, cells, size, dialog_rows()))
     return rounded
 
 
@@ -151,7 +147,7 @@ def locate_dialog(before, after):
     """Geometry of the dialog that appeared between the two screenshots.
 
     The dialog is the largest block of pixels that changed when it opened; its
-    width is DIALOG_COLS cells and its height DIALOG_ROWS cells, which gives the
+    width is DIALOG_COLS cells and its height dialog_rows() cells, which gives the
     cell size without assuming any font metric."""
     mask = _changed_mask(before, after)
     cols = _longest_run(_band_counts(mask, "x"), MIN_BAND_PIXELS)
@@ -160,7 +156,7 @@ def locate_dialog(before, after):
     width = cols[1] - cols[0] + 1
     height = rows[1] - rows[0] + 1
     cell_w = _whole_cells(width, DIALOG_COLS, "dialog width")
-    cell_h = _whole_cells(height, DIALOG_ROWS, "dialog height")
+    cell_h = _whole_cells(height, dialog_rows(), "dialog height")
     return DialogGeometry(cols[0], rows[0], cell_w, cell_h)
 
 

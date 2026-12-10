@@ -19,6 +19,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from build_config import requires
 from wpe_driver import WpeSession, ALT, WPE_BIN, wait_trace, wait_until
 
 SEED = "int main(void){return 0;}\n"
@@ -31,16 +32,7 @@ BUDGET = (WINDOW - ROOM - SAFETY) * BYTES_PER_TOKEN      # bytes a request may w
 READS = 19        # with the write, 20 tool calls: inside the step limit
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"autonomous coding agent" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def _env(tmp_path, reply, **more):

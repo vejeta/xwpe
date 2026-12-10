@@ -5,6 +5,7 @@ extra dependency).  Self-skips unless the `claude` binary is on PATH.
 import os
 import subprocess
 import pytest
+from build_config import requires
 import live_ai
 from host_tools import needs
 from live_gate import require_live_gate
@@ -13,17 +14,8 @@ from wpe_driver import WpeSession, ALT, WPE_BIN
 require_live_gate()
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"xwpe console editor" in out
-    except Exception:
-        return False
-
-
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("claude"),
 ]
 

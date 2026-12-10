@@ -10,10 +10,10 @@ from test_ai_contain_d185_commit import RUN_EDIT, _session, _press_c, _end_of_co
 from test_ai_contain_git_escapes import _repo, _git
 from test_ai_contain_round13 import _show, _head
 from host_tools import needs
-from test_ai_changeset import _ai_build
+from build_config import requires
 
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("fact:namespaces"),
 ]
 

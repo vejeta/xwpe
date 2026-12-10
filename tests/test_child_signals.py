@@ -25,6 +25,7 @@ import sys
 import time
 
 import pytest
+from build_config import requires
 
 import gui_owner
 import procinfo
@@ -180,17 +181,8 @@ def test_run_program_starts_with_sigchld_unblocked(tmp_path):
     _assert_sigchld_clear("the program Run started", masks.read_text())
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"autonomous coding agent" in out
-    except Exception:
-        return False
-
-
 # @scenario SC-ai-agent-40
-@pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+@requires("enable-ai")
 def test_ai_command_starts_with_sigchld_unblocked(tmp_path):
     """A command the assistant runs (the editor holds SIGCHLD while it forks
     and reaps it) starts with SIGCHLD neither blocked nor ignored."""

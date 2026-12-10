@@ -36,6 +36,7 @@ import sys
 
 import pytest
 
+from build_config import requires
 from host_tools import require
 from wpe_driver import (ALT, FRAME_BOTTOM_LEFT, WPE_BIN, WpeSession,
                         pane_frame, wait_screen, wait_until)
@@ -1061,18 +1062,7 @@ COMPOSER_TITLE_MARK = "Esc = done"
 COMPOSER_TEXT = "hello"
 
 
-def assistant_in_the_build():
-    """The editor under test was built with the assistant in it."""
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"xwpe console editor" in out
-    except Exception:
-        return False
-
-
-@pytest.mark.skipif(not assistant_in_the_build(),
-                    reason="wpe built without the assistant")
+@requires("enable-ai")
 def test_a_build_that_ends_while_the_composer_is_open_returns_to_the_composer(
         tmp_path):
     """The assistant's multi-line composer is a window of its own with the
@@ -1212,8 +1202,7 @@ def test_a_build_leaves_a_file_named_messages_to_its_user(tmp_path):
 
 
 # K24
-@pytest.mark.skipif(not assistant_in_the_build(),
-                    reason="wpe built without the assistant")
+@requires("enable-ai")
 def test_a_chat_turn_leaves_a_file_named_ai_to_its_user(tmp_path):
     """`wpe ./AI main.c`, one chat turn on the mock backend: the transcript
     goes to the assistant's own pane, and the user's file named AI stays
@@ -1622,8 +1611,7 @@ def test_a_file_saved_as_messages_stays_the_users_file_through_a_build(tmp_path)
 
 
 # K34
-@pytest.mark.skipif(not assistant_in_the_build(),
-                    reason="wpe built without the assistant")
+@requires("enable-ai")
 def test_a_second_composer_opened_in_the_first_is_a_window_of_its_own(tmp_path):
     """The multi-line composer is open and Alt-G g asks for another: the
     second is its own window, Esc and N close it and the first is still open

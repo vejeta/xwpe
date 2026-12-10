@@ -17,19 +17,11 @@ import stat
 import subprocess
 from pathlib import Path
 import pytest
+from build_config import requires
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"session reset" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 # The shape of the id the CLI gives (a UUID): the editor passes only a word of

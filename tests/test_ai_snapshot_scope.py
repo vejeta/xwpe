@@ -10,21 +10,13 @@ Unattended (auto) policy, mock backend, a workspace that is not a repository.
 import os
 import subprocess
 import pytest
+from build_config import requires
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, \
     wait_review_answerable, wait_trace
 from gui_owner import REVERT_ALL_DONE
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"xwpe console editor" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 WAIT_S = 30
 OPEN_TEXT = "int main(void){return 0;}\n"   # t.c, open in the window
