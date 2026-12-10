@@ -176,7 +176,11 @@ things the emulated pipeline does not cover:
       key then a letter gives no accent under native Wayland; the X11 build
       composes it through the input method.
   [ ] Pointer: scrollbar drag, mouse-wheel scroll (both axes), and window
-      drag/resize via the title bar behave like the X11 build.
+      drag/resize via the title bar behave like the X11 build.  Known gap,
+      not a check: the fluid pixel scrollbar (a thumb that follows the
+      pointer by pixels, painted by wpe_render_chrome) is X11 only; native
+      Wayland paints the cell scrollbar, so a row that compares the pixel
+      scrollbar strip measures X11 alone.
   [ ] Debugger: while gdb runs a program that waits for input, Debug > Quit
       (Alt-D, Q) from the menu ends gdb, F8 says the program is running, and
       a typed line reaches the program.  The headless twins run it

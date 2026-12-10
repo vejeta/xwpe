@@ -83,7 +83,103 @@ static int g_wl_keys_seen;        /* keys returned to the editor so far         
 #endif
 static int g_ptr_px, g_ptr_py;    /* last pointer position, pixels        */
 static int g_ptr_btn;             /* currently-held xwpe button mask      */
-static int g_mouse_pending;       /* a click/scroll code awaiting e_w_getch */
+/* The clicks and wheel steps heard and not yet taken, oldest first, as X11
+   keeps its ButtonPress events in the order the server sent them.  A code is
+   -bit for a press or WPE_SCROLL_UP / WPE_SCROLL_DOWN for a wheel step; the
+   cell and the modifiers are those of the moment it was heard, so a click
+   and a wheel step in one dispatch each act where they were made.  When the
+   queue is full the newest event is dropped (and traced): the oldest were
+   made first and the user's earlier gestures are the ones he is waiting
+   on. */
+#define WL_PTR_FIFO_MAX 16
+typedef struct WlPtrEvent
+{
+ int code;
+ int x, y;                        /* the cell, as e_mouse.x / e_mouse.y */
+ int k;                           /* the modifiers, as e_mouse.k */
+} WlPtrEvent;
+static WlPtrEvent g_ptr_fifo[WL_PTR_FIFO_MAX];
+static int g_ptr_fifo_head;       /* index of the oldest event */
+static int g_ptr_fifo_count;      /* events waiting */
+
+/**
+ * wl_ptr_fifo_clear - Forget every click and wheel step not yet taken.
+ *
+ * What the user gets: a click handled by a drag loop, or heard while the
+ * display was lost, is not also given to the key reader afterwards.
+ */
+static void wl_ptr_fifo_clear(void)
+{
+ g_ptr_fifo_head = 0;
+ g_ptr_fifo_count = 0;
+}
+
+/**
+ * wl_ptr_fifo_truncate - Forget the newest events, keeping the first @keep.
+ * @keep: how many of the oldest events stay.
+ *
+ * What the user gets: what a poll of the pointer heard while it ran (a click
+ * the drag loop took as its own) is forgotten, and the gestures that were
+ * waiting before the poll are not.
+ */
+static void wl_ptr_fifo_truncate(int keep)
+{
+ if (keep < g_ptr_fifo_count)
+  g_ptr_fifo_count = keep;
+}
+
+/**
+ * wl_ptr_fifo_push - Keep a click or wheel step behind those already heard.
+ * @ev: the event, with the cell and modifiers it was made with.
+ *
+ * What the user gets: two gestures that reach the editor in one dispatch (a
+ * click and a wheel step, two wheel steps) are both acted on, in order.
+ * When WL_PTR_FIFO_MAX events are waiting the new one is dropped.
+ */
+static void wl_ptr_fifo_push(const WlPtrEvent *ev)
+{
+ if (g_ptr_fifo_count >= WL_PTR_FIFO_MAX)
+ {
+  WPE_TRACE("wayland", "pointer queue full: dropped code=%d\n", ev->code);
+  return;
+ }
+ g_ptr_fifo[(g_ptr_fifo_head + g_ptr_fifo_count) % WL_PTR_FIFO_MAX] = *ev;
+ g_ptr_fifo_count++;
+}
+
+/**
+ * wl_ptr_fifo_pop - Take the oldest click or wheel step.
+ * @ev: receives it, and its cell and modifiers are put in e_mouse.
+ *
+ * Return: 1 when there was one, 0 when the queue is empty.
+ */
+static int wl_ptr_fifo_pop(WlPtrEvent *ev)
+{
+ if (g_ptr_fifo_count == 0)
+  return 0;
+ *ev = g_ptr_fifo[g_ptr_fifo_head];
+ g_ptr_fifo_head = (g_ptr_fifo_head + 1) % WL_PTR_FIFO_MAX;
+ g_ptr_fifo_count--;
+ e_mouse.x = ev->x;
+ e_mouse.y = ev->y;
+ e_mouse.k = ev->k;
+ return 1;
+}
+
+/**
+ * wl_ptr_fifo_presses - How many button presses wait in the queue.
+ *
+ * Return: the count of waiting clicks (wheel steps are not presses).
+ */
+static int wl_ptr_fifo_presses(void)
+{
+ int i, n = 0;
+
+ for (i = 0; i < g_ptr_fifo_count; i++)
+  if (g_ptr_fifo[(g_ptr_fifo_head + i) % WL_PTR_FIFO_MAX].code < 0)
+   n++;
+ return n;
+}
 static unsigned long g_ptr_events; /* pointer events heard so far: a held
                                       button's wait compares it before and
                                       after to tell the pointer woke it   */
@@ -137,7 +233,7 @@ static int g_wl_conn_armed = 0;
  */
 static void wl_drop_unapplied_input(void)
 {
- g_mouse_pending = 0;
+ wl_ptr_fifo_clear();
  e_display_lost_unapplied(wpe_wlkeys_drop_all());
 }
 
@@ -998,6 +1094,26 @@ static void wl_note_release_order(void)
  g_ptr_releases++;
 }
 
+/**
+ * wl_ptr_enqueue_here - Keep a click or wheel step made where the pointer is.
+ * @code: -bit for a press, WPE_SCROLL_UP or WPE_SCROLL_DOWN for a wheel step.
+ *
+ * What the user gets: the gesture is acted on at the cell it was made in, with
+ * the modifiers held then, after those made before it.
+ */
+static void wl_ptr_enqueue_here(int code)
+{
+ WlPtrEvent ev;
+ int ctrl, shift, alt;
+
+ ev.code = code;
+ ev.x = WpeRender.font_width > 0 ? g_ptr_px / WpeRender.font_width : e_mouse.x;
+ ev.y = WpeRender.font_height > 0 ? g_ptr_py / WpeRender.font_height : e_mouse.y;
+ wl_active_mods(&ctrl, &shift, &alt);
+ ev.k = (shift ? 3 : 0) | (ctrl ? 4 : 0) | (alt ? 8 : 0);
+ wl_ptr_fifo_push(&ev);
+}
+
 static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
                        uint32_t time, uint32_t button, uint32_t state)
 {
@@ -1022,7 +1138,7 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
   }
   wl_active_mods(&ctrl, &shift, &alt);
   e_mouse.k = (shift ? 3 : 0) | (ctrl ? 4 : 0) | (alt ? 8 : 0);
-  g_mouse_pending = -bit;
+  wl_ptr_enqueue_here(-bit);
  }
  else
  {
@@ -1040,9 +1156,9 @@ static void ptr_axis(void *data, struct wl_pointer *p, uint32_t time,
  if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL)
   return;
  if (value > 0)
-  g_mouse_pending = WPE_SCROLL_DOWN;
+  wl_ptr_enqueue_here(WPE_SCROLL_DOWN);
  else if (value < 0)
-  g_mouse_pending = WPE_SCROLL_UP;
+  wl_ptr_enqueue_here(WPE_SCROLL_UP);
 }
 
 static void ptr_frame(void *d, struct wl_pointer *p) { (void)d; (void)p; }
@@ -1919,8 +2035,9 @@ static int e_w_refresh(void)
  * @key: receives the key, or a click as a negative code.
  *
  * What the user gets: the one place the queue and the pending click are read
- * for presses.  The queued keys come first, then the one click that is kept
- * (the display keeps only the last), as the display has always given them; a
+ * for presses.  The queued keys come first, then the oldest click or wheel
+ * step still waiting (the display keeps them in the order they came, as X11
+ * does), each with the cell and modifiers it was made with; a
  * wheel step is answered as a wheel step with its scroll code, so the key
  * loop's turn can keep it and a loop that only wants typing does not take it
  * for a key.
@@ -1931,6 +2048,7 @@ static int e_w_take_next(int *key)
 {
  int is_char = 0;
  int code = wpe_wlkeys_next(&is_char);
+ WlPtrEvent pointer;
 
  if (code != 0)
  {
@@ -1938,9 +2056,10 @@ static int e_w_take_next(int *key)
   *key = code;
   return WPE_TYPED_KEY;
  }
- code = g_mouse_pending;
- g_mouse_pending = 0;
  e_input_was_char = 0;
+ if (!wl_ptr_fifo_pop(&pointer))
+  return WPE_TYPED_NONE;
+ code = pointer.code;
  if (code < 0)
  {
   *key = code;
@@ -2034,9 +2153,8 @@ static int e_w_type_ahead_drop(int *pasted)
   return 0;
  e_w_settle_output();
  dropped = wpe_wlkeys_drop_all();
- if (g_mouse_pending < 0)
-  dropped++;
- g_mouse_pending = 0;
+ dropped += wl_ptr_fifo_presses();
+ wl_ptr_fifo_clear();
  wl_repeat_disarm();
  return dropped;
 }
@@ -2145,6 +2263,7 @@ static void wl_trace_key_counts(void)
 static int e_w_getch(void)
 {
  int code;
+ WlPtrEvent pointer;              /* the oldest click or wheel step waiting */
  WpeWaitMark wait_mark;           /* what the owner had seen before the wait */
  int notice;                      /* what the owner says happened during it */
 
@@ -2196,11 +2315,10 @@ static int e_w_getch(void)
    }
   }
   wl_trace_key_counts();
-  if (g_mouse_pending != 0)        /* a button press (-bit) or wheel step */
+  if (wl_ptr_fifo_pop(&pointer))   /* a button press (-bit) or wheel step */
   {
-   code = g_mouse_pending;
-   g_mouse_pending = 0;
-   e_input_was_char = 0;           /* a mouse event is never a typed character */
+   code = pointer.code;
+   e_input_was_char = 0;          /* a mouse event is never a typed character */
    if (g_wl_mousetest)             /* headless mouse-path verification */
    {
     fprintf(stderr, "WL_MOUSE code=%d cell=%d,%d mods=%d\n",
@@ -2343,6 +2461,8 @@ static void wl_pump_once(int block)
    the editor never reached its input loop. */
 static int fk_w_mouse(int *g)
 {
+ int waiting;                     /* gestures in the queue before this poll */
+
  if (!g)
   return 0;
 
@@ -2350,9 +2470,13 @@ static int fk_w_mouse(int *g)
     pump runs re-entrantly.  wl_pump_once only dispatches -- it does NOT apply a
     pending resize (that is confined to the e_w_getch loop) -- so a configure or
     key that arrives here is merely queued, never acted on mid-repaint. */
+ waiting = g_ptr_fifo_count;
  if (WpeWl.display)
   wl_pump_once(0);     /* absorb pending pointer events, never block */
- g_mouse_pending = 0;  /* a click handled here is not also an e_w_getch event */
+ /* A click heard by this poll is not also an e_w_getch event; the gestures
+    that were waiting before it (a wheel step heard with the click being
+    handled) stay, as X11 keeps them in its queue. */
+ wl_ptr_fifo_truncate(waiting);
  /* No release will ever come from a compositor that is gone.  The editor
     polls here in loops that wait for the button to be let go (a click on the
     scrollbar's track); with the button reported held they would spin and
@@ -2376,11 +2500,17 @@ static int fk_w_mouse(int *g)
    implicit grab), so a scrollbar drag needs no XGrabPointer equivalent.  The
    one job of the slot is the end of a hold: a press or a wheel step that came
    while the editor was holding a button is not given to the key reader after
-   it (fk_w_mouse clears it the same way). */
+   it (fk_w_mouse forgets them the same way).  The gestures that were already
+   waiting when the hold began (a wheel step heard in one dispatch with the
+   click that started it) are kept, as X11 keeps them in its queue. */
+static int g_ptr_waiting_at_grab;   /* gestures queued when the hold began */
+
 static int fk_w_grab_pointer(int on)
 {
- if (!on)
-  g_mouse_pending = 0;
+ if (on)
+  g_ptr_waiting_at_grab = g_ptr_fifo_count;
+ else
+  wl_ptr_fifo_truncate(g_ptr_waiting_at_grab);
  return 0;
 }
 

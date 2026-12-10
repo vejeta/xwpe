@@ -40,8 +40,11 @@ PLAIN_KEYS = ("z", "q")           # typed after it: they reach the file
 PLAIN_MARK = "zq"
 LONG_SEED = L.SEED + "".join("int filler_%d;\n" % n for n in range(120))
 WHEEL_AT = (300, 300)             # a place in the editor's window
-SCROLLBAR_STRIP_PX = 24           # the right edge: the scrollbar's thumb
-SCROLLBAR_TRIM_PX = 60            # top and bottom rows the strip leaves out
+TEXT_ROW_TOP_PX = 36              # the first text row of the view, inside its cell
+TEXT_ROW_BOTTOM_PX = 49           # (menu bar and frame above, 17 px cells)
+TEXT_ROW_LEFT_PX = 8
+TEXT_ROW_RIGHT_PX = 800
+WHEEL_STEP_LINES = 3              # WPE_WHEEL_LINES in keys.h: one step's lines
 WHEEL_KEYS = 1                    # the closer's bytes; the wheel step's follow
 TIP_S = 15
 WIRE_S = 15
@@ -159,11 +162,19 @@ def _typed_in_the_gap(xwpe, keys, send_after_closer):
         send_after_closer()
 
 
-def _scrollbar_strip(image):
-    """The right edge of a screenshot, where the window's scrollbar is."""
-    width, height = image.size
-    return image.crop((width - SCROLLBAR_STRIP_PX, SCROLLBAR_TRIM_PX,
-                       width, height - SCROLLBAR_TRIM_PX))
+def _first_text_row(image):
+    """The first text row of the view in a screenshot: what both displays
+    paint (the pixel scrollbar strip is painted by X11 only)."""
+    return image.crop((TEXT_ROW_LEFT_PX, TEXT_ROW_TOP_PX,
+                       TEXT_ROW_RIGHT_PX, TEXT_ROW_BOTTOM_PX))
+
+
+def _mark_line(text, mark):
+    """The 0-based line of the saved file that holds @mark, or None."""
+    for number, line in enumerate(text.split("\n")):
+        if mark in line:
+            return number
+    return None
 
 
 def _changed(image_a, image_b):
@@ -269,7 +280,12 @@ def test_a_wheel_step_typed_in_the_gap_scrolls(xwpe, tmp_path):
     """The hover's answer waits behind the prefix.  The prefix is closed and
     the wheel rolled down in one go (buttons 4 and 5 on X11, an axis event on
     Wayland).  The wheel step is the user's: it is handled first and the view
-    scrolls, which moves the scrollbar's thumb, and the turn does not drop it."""
+    scrolls, and the turn does not drop it.  Both displays show the first text
+    row of the view change, and the cursor, pulled into the scrolled view, is
+    no longer on the first line: the mark typed after the step lands on a line
+    the step moved the view to (at or past the step's lines).  Red when the
+    step is dropped: the first row stays and the mark lands on line 0 (checked
+    with the wheel not sent)."""
     _hover_read_behind_the_prefix(xwpe, tmp_path)
     before = xwpe.screenshot()
     _typed_in_the_gap(xwpe, WHEEL_KEYS,
@@ -277,10 +293,14 @@ def test_a_wheel_step_typed_in_the_gap_scrolls(xwpe, tmp_path):
                                          delay=0.2))
     xwpe.key("Escape", delay=0.3)     # closes the tooltip the answer opened
     xwpe.type(PLAIN_MARK, delay=0.3)
-    _save_and_read(xwpe, tmp_path, PLAIN_MARK)
+    saved = _save_and_read(xwpe, tmp_path, PLAIN_MARK)
     after = xwpe.screenshot()
-    moved = _changed(_scrollbar_strip(before), _scrollbar_strip(after))
+    moved = _changed(_first_text_row(before), _first_text_row(after))
     assert moved > 0, "the wheel step typed in the gap should scroll the view"
+    line = _mark_line(saved, PLAIN_MARK)
+    assert line is not None and line >= WHEEL_STEP_LINES, \
+        "the mark should land in the scrolled view (line >= %d), it is on line %s" \
+        % (WHEEL_STEP_LINES, line)
 
 
 RESIZE_TO = (640, 400)            # a size the compositor gives the window

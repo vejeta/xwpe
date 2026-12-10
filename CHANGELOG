@@ -1345,6 +1345,12 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* Native Wayland keeps every click and wheel step it hears, in order.  Two
+  gestures that reached the editor together (two wheel steps, or a click and
+  a wheel step) used to leave only the last one; now each is acted on, the
+  click at the cell where it was made, as under X11.  Up to 16 are kept; a
+  17th heard before the editor has taken the earlier ones is dropped.
+
 * The command palette lists the symbols of the file in front.  Ctrl-P and "@"
   show its functions, classes, structs, macros and other definitions in file
   order, each with its kind and line on the right; letters after the "@"
