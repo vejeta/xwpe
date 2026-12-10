@@ -6,23 +6,11 @@ adapter writes the prompt to the CLI's stdin, closes it (EOF), and streams the
 CLI's output into the pane.  A one-shot per turn.  A mock text CLI stands in for
 a real one so the test is deterministic and needs no tool installed.
 """
-import os
-import subprocess
-import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen
+from build_config import requires
+from wpe_driver import WpeSession, ALT,wait_screen
 
 
-def _host_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"AIHostAdapter text needs AIHostCommand" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _host_build(),
-                                reason="built without --enable-ai-agent-host")
+pytestmark = requires("enable-ai-agent-host")
 
 
 def test_text_adapter_streams_cli_output(tmp_path):

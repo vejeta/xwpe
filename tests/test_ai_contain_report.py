@@ -13,14 +13,14 @@ X11 and Wayland twins in tests/x11 and tests/wayland), with the editor's own
 trace for the one-time statements.  The word depends on the machine, so each
 row that needs a sandbox skips by name where this machine gives none.
 """
-import pytest
 from contain_support import (agent_env, read_text,
                              wait_until_done, SEED)
 from host_tools import needs
 from test_ai_contain_git_escapes import _repo
-from wpe_driver import WpeSession, ALT, pane_text_with_history, assistant_build
+from build_config import requires
+from wpe_driver import WpeSession, ALT, pane_text_with_history
 
-pytestmark = pytest.mark.skipif(not assistant_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 needs_sandbox = needs("fact:namespaces")
 HEADER_START = "[AI: mock"

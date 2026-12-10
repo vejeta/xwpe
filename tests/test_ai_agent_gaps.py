@@ -36,17 +36,15 @@ OpenAI-compatible server on the loopback and read the editor's requests, as
 the run-visibility tests do.
 """
 import json
-import os
 import socket
-import subprocess
 import textwrap
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-import pytest
 import gui_owner
-from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_rows, pane_logical_lines,
+from build_config import requires
+from wpe_driver import (WpeSession, ALT, pane_rows, pane_logical_lines,
                         wait_screen, wait_trace, wait_until)
 
 SEED = "int main(void){return 0;}\n"
@@ -82,25 +80,7 @@ TIMELINE_S = 11
 APPLY_NOTHING_DELAY_MS = int(5000 * WAIT_SCALE)
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"autonomous coding agent" in out
-    except Exception:
-        return False
-
-
-def _host_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"AIHostAdapter text needs AIHostCommand" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def _env(tmp_path, reply, policy="ask", **more):
@@ -485,7 +465,7 @@ HOST_MOCK = textwrap.dedent('''\
 
 
 # @scenario SC-ai-agent-49
-@pytest.mark.skipif(not _host_build(), reason="built without --enable-ai-agent-host")
+@requires("enable-ai-agent-host")
 def test_hosted_session_announces_its_checkpoint(tmp_path):
     mock = tmp_path / "mock_host.py"
     mock.write_text(HOST_MOCK)

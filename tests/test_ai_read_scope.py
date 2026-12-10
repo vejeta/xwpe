@@ -24,14 +24,13 @@ sent.  Every home is the test's own workdir: nothing here reads the real one.
 """
 import json
 import os
-import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, WPE_BIN, box_text, incoherence, wait_screen
+from wpe_driver import WpeSession, ALT,box_text, incoherence, wait_screen
 
 # The picker draws each folder in a row as wide as its box (e_ai_pick keeps
 # the box to the width of its hint line, 51 columns, so a longer path is cut
@@ -54,18 +53,8 @@ DIALS = ["ask", "edits", "auto"]
 RUN_POLL_S = 25
 
 
-def _host_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"AIHostAdapter text needs AIHostCommand" in out
-    except Exception:
-        return False
-
-
 pytestmark = requires("enable-ai")
-needs_host = pytest.mark.skipif(not _host_build(),
-                                reason="built without --enable-ai-agent-host")
+needs_host = requires("enable-ai-agent-host")
 
 
 class Tree:

@@ -7,11 +7,10 @@ directory so the marker lands where the test can read it.
 """
 import os
 import stat
-import pytest
-from wpe_driver import WpeSession, ALT, assistant_build
+from build_config import requires
+from wpe_driver import WpeSession, ALT
 
-pytestmark = pytest.mark.skipif(not assistant_build(),
-                                reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 DROPDOWN_MARK = "Ask (chat)"
 MARKER_CONTENT = "1\n"

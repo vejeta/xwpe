@@ -14,6 +14,7 @@ import os
 import pytest
 from host_tools import needs
 
+from build_config import requires_gui
 from conftest import changed_pixels, _sleep
 from gui_owner import holds_within
 
@@ -140,24 +141,9 @@ FIRST_STOP_S = 5              # gdb's answer at the first breakpoint
 STOP_DEFERRED_S = 12          # the sleep, and gdb's answer after it
 
 
-def _has_vterm():
-    """True when the binary draws the User Screen itself (libvterm)."""
-    import subprocess
-    from conftest import XWPE_BIN
-    for cmd in (["otool", "-L", XWPE_BIN], ["ldd", XWPE_BIN]):
-        try:
-            r = subprocess.run(cmd, stdout=subprocess.PIPE,
-                               stderr=subprocess.DEVNULL)
-        except FileNotFoundError:
-            continue
-        if r.returncode == 0 and b"libvterm" in r.stdout:
-            return True
-    return False
-
-
 # @scenario SC-screen-02
 @needs("gdb", "gcc")
-@pytest.mark.skipif(not _has_vterm(), reason="no libvterm: no User Screen")
+@requires_gui("libvterm")
 @pytest.mark.parametrize("xwpe", [{"XWPE_TEST_SOURCE": STOP_PROG,
                                    "XWPE_TEST_GATE": "c",
                                    "XWPE_UI_TRACE": TRACE}], indirect=True)

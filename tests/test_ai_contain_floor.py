@@ -35,7 +35,7 @@ from contain_support import (CHANNEL_READ_MAX, PROBE_SRC, channel_status, probe_
                              run_commands)
 from gui_owner import process_running
 from host_tools import require
-from wpe_driver import assistant_build
+from build_config import requires
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -592,8 +592,12 @@ def test_mutation_a_device_folder_grant_is_caught_by_the_canaries(helper, tmp_pa
 
 # ---- through the editor -------------------------------------------------------------------------
 
-needs_editor = pytest.mark.skipif(not assistant_build() or sys.platform != "linux",
-                                  reason="wpe built without --enable-ai, or not Linux")
+linux_only = pytest.mark.skipif(sys.platform != "linux", reason="the floor is Linux only")
+
+
+def needs_editor(test):
+    """Mark a row that drives the editor's assistant on the Linux floor."""
+    return requires("enable-ai")(linux_only(test))
 
 
 def git(ws, *args):

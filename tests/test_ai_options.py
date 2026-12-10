@@ -9,16 +9,7 @@ import os
 import subprocess
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, WPE_BIN
-
-
-def _tls_build():
-    try:
-        out = subprocess.run(["ldd", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"libssl" in out or b"libtls" in out
-    except Exception:
-        return False
+from wpe_driver import WpeSession, ALT
 
 
 def _have_openssl():
@@ -506,7 +497,7 @@ def _self_signed_https_server(tmp_path, models):
 
 
 # @scenario SC-ai-options-31
-@pytest.mark.skipif(not _tls_build(), reason="wpe built without TLS")
+@requires("enable-ai-tls")
 @pytest.mark.skipif(not _have_openssl(), reason="openssl CLI not available")
 def test_aicafile_trusts_a_self_signed_https_endpoint(tmp_path):
     # A local HTTPS bridge (proton-cli serves Proton Lumo on 127.0.0.1 with a

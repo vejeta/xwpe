@@ -10,13 +10,12 @@ assertion message; a row that is green is a guard.
 """
 import os
 import re
-import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until, incoherence
+from wpe_driver import WpeSession, ALT,wait_until, incoherence
 
 SEED = "int main(void){return 0;}\n"
 TURN_POLL_S = 20          # seconds on an idle machine; the driver stretches it
@@ -428,17 +427,8 @@ emit({"type": "result", "subtype": "success", "is_error": False, "result": "done
 '''
 
 
-def _host_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"AIHostAdapter text needs AIHostCommand" in out
-    except Exception:
-        return False
-
-
 # @scenario SC-ai-tool-line-A3
-@pytest.mark.skipif(not _host_build(), reason="built without --enable-ai-agent-host")
+@requires("enable-ai-agent-host")
 def test_A3_a_hosted_ask_shows_the_whole_command_or_is_refused(tmp_path):
     cmd = _approval_command(tmp_path, 784)
     stand = tmp_path / "stand_in.py"

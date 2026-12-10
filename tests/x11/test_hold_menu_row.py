@@ -11,22 +11,12 @@ The row waits for what the editor says in its trace, never for a time.
 import os
 import re
 import signal
-import subprocess
 
 import pytest
 
 import gui_owner as owner_api
-from conftest import XWPE_BIN
+from build_config import requires_gui
 from test_box_layout import _door, _window, CELL_W, CELL_H
-
-
-def _has_ai():
-    try:
-        out = subprocess.run(["strings", XWPE_BIN],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"Alt-G AI" in out
-    except Exception:
-        return False
 
 
 AI_ENV = {
@@ -58,7 +48,7 @@ def _row_point(xwpe, row):
 
 
 # @scenario SC-hold-menu-row-01
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
 def test_a_quick_click_on_a_row_of_a_key_opened_dropdown_runs_the_row(xwpe):
     """The Alt-G dropdown opened by its key, the Ask row pressed and let go

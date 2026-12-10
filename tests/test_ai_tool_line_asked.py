@@ -7,12 +7,10 @@ screen.  n, Esc and the close glyph deny at any page.  A request that fits the
 pane is asked in the pane, whole, as before.  The rows drive `wpe` with the
 mock backend and read the screen the way a user does.
 """
-import os
-import subprocess
 
 import pytest
 from build_config import requires
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
+from wpe_driver import WpeSession, ALT,wait_until
 
 SEED = "int main(void){return 0;}\n"
 TURN_POLL_S = 20
@@ -231,10 +229,9 @@ def test_A6_the_box_draws_the_characters_above_ascii_the_command_holds(tmp_path)
 
 
 # @scenario SC-ai-tool-line-A3
+@requires("enable-ai-agent-host")
 def test_A3_a_hosted_engine_command_is_read_to_its_end_before_y_allows_it(tmp_path):
-    from test_ai_host_dial_and_interrupt import MOCK_PERM, _perm_env, _host_build
-    if not _host_build():
-        pytest.skip("built without --enable-ai-agent-host")
+    from test_ai_host_dial_and_interrupt import MOCK_PERM, _perm_env
     cmd = _command(tmp_path, 3000)
     mock =tmp_path / "mock_perm.py"
     mock.write_text(MOCK_PERM % {"tool": "Bash", "input": '{"command": %r}' % cmd})

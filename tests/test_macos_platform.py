@@ -10,11 +10,11 @@ Run: WPE_BIN=$PWD/wpe tests/.venv/bin/python -m pytest -q tests/test_macos_platf
 import os
 import re
 import shutil
-import subprocess
 import time
 
 import pytest
 
+import build_config
 import procinfo
 import terminfo
 import program_gate
@@ -302,13 +302,8 @@ def _sgr_report(button, col, row, press):
 
 
 def _binary_links_gpm(wpe_bin):
-    """True when the binary was built with gpm, as ldd shows; None when ldd
-    cannot say (not Linux)."""
-    if not shutil.which("ldd"):
-        return None
-    out = subprocess.run(["ldd", os.path.realpath(wpe_bin)],
-                         capture_output=True, text=True).stdout
-    return "libgpm" in out
+    """True when the binary was built with gpm, as its own `--version` says."""
+    return build_config.built("with-gpm", wpe_bin)
 
 
 # @scenario SC-macos-03

@@ -7,7 +7,6 @@ own again.  These rows drive the real editor (wpe, terminal mode) with the
 assistant's deterministic backend, a stand-in language server and a program
 run by Ctrl-F9, and read the screen and the editor's trace (XWPE_UI_TRACE).
 """
-import os
 import re
 import time
 
@@ -15,7 +14,9 @@ import pytest
 
 import program_gate
 import test_screen_owner as owner
-from wpe_driver import (WpeSession, ALT, WAIT_SCALE, assistant_build,
+import build_config
+from build_config import requires
+from wpe_driver import (WpeSession, ALT, WAIT_SCALE,
                         wait_until)
 
 ESC = "\033"
@@ -42,7 +43,7 @@ SPIN_AGAIN_S = 10
 
 
 def _need_assistant():
-    if not assistant_build():
+    if not build_config.built("enable-ai"):
         pytest.skip("wpe built without the assistant")
 
 
@@ -127,13 +128,12 @@ def test_a_spinner_ticking_under_a_box_resumes_after_it(tmp_path):
 
 
 # @scenario SC-screen-01
+@requires("enable-ai")
 def test_lsp_diagnostics_under_a_dropdown_show_when_it_closes(tmp_path):
     """A dropdown is open when the language server publishes an error for
     the file.  Nothing is drawn while it is up; once it closes the
     "LSP: 1 error(s)" line is in Messages, which the server's publication
     would otherwise never bring back."""
-    if not assistant_build():
-        pytest.skip("wpe built without the assistant")
     env = owner._stand_in_server(tmp_path)
     try:
         with WpeSession(str(tmp_path), owner.SEED, filename="a.c", wait=1.5,
@@ -172,12 +172,11 @@ SERVER_EXITED_LINE = "Language server stopped"
 
 
 # @scenario SC-screen-01
+@requires("enable-ai")
 def test_a_language_server_that_ends_under_a_dropdown_says_so_when_it_closes(tmp_path):
     """A dropdown is open when the language server exits.  Messages is not
     raised and written under it; once the dropdown closes the line that
     says the server stopped is there."""
-    if not assistant_build():
-        pytest.skip("wpe built without the assistant")
     env = owner._stand_in_server(tmp_path)
     try:
         with WpeSession(str(tmp_path), owner.SEED, filename="a.c", wait=1.5,

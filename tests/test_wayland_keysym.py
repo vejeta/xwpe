@@ -12,9 +12,8 @@ Wayland peer is checked through xwpe's built-in, compositor-free keysym selftest
 mismatch -- including the is-char flag for the multibyte and Alt-key cases.
 """
 import os
-import subprocess
-import pytest
 import gui_owner
+from build_config import requires
 from wpe_driver import WPE_BIN
 
 # The keysym selftest lives on the graphical startup path, so it runs only when
@@ -22,18 +21,7 @@ from wpe_driver import WPE_BIN
 XWPE_BIN = os.path.join(os.path.dirname(os.path.abspath(WPE_BIN)), "xwpe")
 
 
-def _wayland_build():
-    """True if the binary carries the Wayland backend (the selftest string)."""
-    try:
-        out = subprocess.run(["strings", XWPE_BIN],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"keysym_to_xwpe selftest" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _wayland_build(),
-                                reason="built without the Wayland backend")
+pytestmark = requires("with-wayland", binary=XWPE_BIN)
 
 SELFTEST_TIMEOUT_S = 30
 
