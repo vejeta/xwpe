@@ -20,6 +20,19 @@ Cannot reproduce:
      past the limit stays alive).
 
 Bugs fixed in 1.6.x:
+* How far the assistant's commands are held can now be read and chosen
+  without editing the config file.  Options > AI has a Containment radio
+  (Strict, Standard, Off) with a line under it that says what this machine can
+  hold (for example "this system: namespaces, landlock 6, seccomp
+  (libseccomp), pasta", or "none (FreeBSD): environment and limits only", and
+  "install bubblewrap" or "install passt" when that tool is missing).  The
+  radio shows the mode in force, and Ok keeps only a mode you changed, so a
+  session started with XWPE_AI_CONTAIN does not write it into xwperc.  A new
+  row, Containment info (Alt-G i), prints the mode, the system, what each kind
+  of command is held in and the test seam into the pane.  The pane header
+  says "contained (partial)" when the sandbox has no helper to end its
+  commands, where it said "contained", and "UNCONTAINED" is written in the
+  error colour.  The AI settings box is a little wider and taller.
 * A local model that can think is now asked to think for a chat and a
   Multi-file edit and not for an agent turn, an Edit or a completion, where
   thinking first only made each step slower.  The new key AIThink (auto, on,

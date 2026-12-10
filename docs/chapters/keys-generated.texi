@@ -223,6 +223,7 @@ These keys work in wpe and xwpe, the programming modes, and not in we.
 @item Build and fix (agent) @tab Let the assistant build and fix the errors @tab @kbd{Alt-G B} @tab @kbd{Alt-G B} @tab
 @item Permissions @tab Change what the assistant may do @tab @kbd{Alt-G Y} @tab @kbd{Alt-G Y} @tab
 @item Read folders @tab Withdraw a folder the assistant may read @tab @kbd{Alt-G R} @tab @kbd{Alt-G R} @tab
+@item Containment info @tab Show how far the assistant's commands are contained @tab @kbd{Alt-G I} @tab @kbd{Alt-G I} @tab
 @item Clear conversation @tab Start a new conversation @tab @kbd{Alt-G N} @tab @kbd{Alt-G N} @tab
 @item AI settings @tab Open the assistant's settings @tab @kbd{Alt-G S} @tab @kbd{Alt-G S} @tab
 @end multitable

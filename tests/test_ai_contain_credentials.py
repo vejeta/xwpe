@@ -382,8 +382,11 @@ def test_the_header_says_uncontained_and_the_line_is_said_once(tmp_path):
         col = rows[notice].index("[AI] containment")
         notice_cell = s.screen.buffer[notice][col]
         header_cell = s.screen.buffer[header][rows[header].index("[AI:")]
-        assert (notice_cell.fg, notice_cell.bg) != (header_cell.fg, header_cell.bg), \
+        task_cell = s.screen.buffer[task][rows[task].index("[agent] task:")]
+        assert (notice_cell.fg, notice_cell.bg) != (task_cell.fg, task_cell.bg), \
             "the notice is not in the error colour"
+        assert (header_cell.fg, header_cell.bg) == (notice_cell.fg, notice_cell.bg), \
+            "the UNCONTAINED header is not in the error colour"
         # The frame is read whole: the notice is on screen before the title
         # row is painted to its right corner.
         assert wait_until(s, lambda: pane_frame_drawn(s.display(drain=0)), 8,

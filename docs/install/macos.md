@@ -168,6 +168,10 @@ print `^[[20~` (not switch a Space or dim the screen).
 
 ## Notes
 
+- **The assistant's commands are not held on macOS.** An assistant build has
+  no sandbox here: the header says `UNCONTAINED`, Options > AI shows `none
+  (Darwin): environment and limits only` under its Containment radio, and the
+  mode Strict refuses to start them.
 - **Install prefix / running the tests / `XWPE_LIB`**: see
   [BUILDING.md](../../BUILDING.md). On macOS, `--prefix="$HOME/.local"` keeps the
   whole install under your home directory with no sudo.

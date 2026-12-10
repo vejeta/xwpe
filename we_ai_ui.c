@@ -3420,6 +3420,9 @@ static int ai_engine_in_use(void)
  return e_ai_backend == WPE_AI_CLAUDECLI || e_ai_agent_engine == WPE_AI_ENGINE_CLAUDE_HOST;
 }
 
+/* The header word that says the commands are not held (wpe_contain_word). */
+#define AI_CONTAIN_WORD_NONE "UNCONTAINED"
+
 /* Room for the part of the header that says how many folders are open for reading. */
 #define AI_STATUS_READS_MAX 40
 /* Room for the containment notice: the report line and the words after it. */
@@ -3556,6 +3559,22 @@ static char g_ai_header_shown[AI_HEADER_MAX];   /* "" = no header shown yet     
 static int  g_ai_hints_shown = 0;               /* the two hint lines were shown */
 
 /**
+ * ai_header_role - The colour of the pane header.
+ *
+ * The header is plain machinery text while the commands are held; when the
+ * word it ends with is UNCONTAINED (the system holds nothing, or the mode is
+ * Off) it is written in the error colour, so the user sees at a glance that
+ * the assistant's commands can reach their files and network.
+ * Return: AI_ROLE_ERROR or AI_ROLE_MACHINERY.
+ */
+static int ai_header_role(void)
+{
+ if (strcmp(wpe_contain_word(ai_engine_in_use()), AI_CONTAIN_WORD_NONE) == 0)
+  return AI_ROLE_ERROR;
+ return AI_ROLE_MACHINERY;
+}
+
+/**
  * ai_header_text_shown - Build the header line and remember it as shown.
  * @buf: destination; @n: its size.
  *
@@ -3626,7 +3645,7 @@ static void ai_chat_emit_header_if_due(FENSTER *wf)
  if (e_ai_backend == WPE_AI_CLAUDECLI)      /* the one chat backend that starts a program */
   ai_contain_notice_once(wf);
  ai_header_text_shown(st, sizeof st);
- ai_pane(wf, st, AI_ROLE_MACHINERY, 0);     /* wrapped to the pane's width */
+ ai_pane(wf, st, ai_header_role(), 0);      /* wrapped to the pane's width */
 }
 
 /**
@@ -13293,6 +13312,111 @@ static void ai_opt_report_user_changes(const struct ai_opt_opened *was)
   wpe_ai_cfg_user_changed(WPE_AI_CFG_CAFILE);
 }
 
+/* The Containment radio: its three choices in the order the row shows them
+   (the strictest first), the mode each one is, and the radio numbers the dialog
+   engine needs (every radio of the dialog has its own non-zero number). */
+/* The AI settings box: wide enough for the line under the Containment radio,
+   and tall enough for its two rows (one more again with the Agent engine radio). */
+#define AI_OPT_WIDTH        72
+#define AI_OPT_HEIGHT       21
+#define AI_OPT_HEIGHT_AGENT 22
+#define AI_OPT_CONTAIN_CHOICES 3
+#define AI_OPT_CONTAIN_SW      4400
+#define AI_OPT_CONTAIN_LABEL_X 3
+#define AI_OPT_CONTAIN_FIRST_X 17          /* the first radio, after "Containment:" */
+#define AI_OPT_CONTAIN_FIRST_X_ENV 23      /* ... after "Containment (env):" */
+#define AI_OPT_CONTAIN_STEP_X  14          /* "( ) Standard" and a gap */
+#define AI_OPT_CONTAIN_PROBE_MAX 67        /* the line under the radio: what fits the dialog, "..." when cut */
+#define AI_OPT_CONTAIN_LABEL      "Containment:"
+#define AI_OPT_CONTAIN_LABEL_ENV  "Containment (env):"
+static const char *const ai_opt_contain_label[AI_OPT_CONTAIN_CHOICES] = { "Strict", "Standard", "Off" };
+static const int ai_opt_contain_mode[AI_OPT_CONTAIN_CHOICES] =
+ { WPE_CONTAIN_MODE_STRICT, WPE_CONTAIN_MODE_STANDARD, WPE_CONTAIN_MODE_OFF };
+
+/**
+ * ai_opt_contain_row - The Containment radio row of a mode.
+ * @mode: WPE_CONTAIN_MODE_*.
+ * Return: 0 Strict, 1 Standard, 2 Off; Standard for a number that is none of them.
+ */
+static int ai_opt_contain_row(int mode)
+{
+ int i;
+
+ for (i = 0; i < AI_OPT_CONTAIN_CHOICES; i++)
+  if (ai_opt_contain_mode[i] == mode)
+   return i;
+ return 1;
+}
+
+/**
+ * ai_opt_contain_from_radio - The mode Ok applies, from the radio's mark.
+ * @row: the number the radio group holds.
+ * Return: the mode of that row; Standard for a number outside the three, so a
+ * damaged mark never turns the containment off.
+ */
+static int ai_opt_contain_from_radio(int row)
+{
+ if (row < 0 || row >= AI_OPT_CONTAIN_CHOICES)
+  return WPE_CONTAIN_MODE_STANDARD;
+ return ai_opt_contain_mode[row];
+}
+
+/**
+ * ai_opt_contain_env_set - Does the environment choose the mode this session?
+ */
+static int ai_opt_contain_env_set(void)
+{
+ const char *e = getenv(WPE_CONTAIN_ENV_MODE);
+
+ return e && *e;
+}
+
+/**
+ * ai_opt_contain_add - Put the Containment radio and the line under it in the dialog.
+ * @o: the dialog; @y: the radio's row; @group: the radio group's number
+ * (the groups count in the order they are added).
+ *
+ * The user chooses Strict (a command or engine the system cannot hold does
+ * not start), Standard (held as far as the system allows, and what is missing
+ * is said once) or Off (only the environment whitelist and the limits).  The
+ * radio shows the mode in force, so a session started with XWPE_AI_CONTAIN
+ * reads it here, and the label says the environment chose it.  The line under
+ * the radio says what this machine can hold, so the choice is made knowing it.
+ */
+static void ai_opt_contain_add(W_OPTSTR *o, int y, int group)
+{
+ char probe[AI_OPT_CONTAIN_PROBE_MAX];
+ int env = ai_opt_contain_env_set();
+ int x = env ? AI_OPT_CONTAIN_FIRST_X_ENV : AI_OPT_CONTAIN_FIRST_X;
+ int i;
+
+ e_add_txtstr(AI_OPT_CONTAIN_LABEL_X, y, env ? AI_OPT_CONTAIN_LABEL_ENV : AI_OPT_CONTAIN_LABEL, o);
+ for (i = 0; i < AI_OPT_CONTAIN_CHOICES; i++)
+  e_add_pswstr(group, x + i * AI_OPT_CONTAIN_STEP_X, y, i, AI_OPT_CONTAIN_SW + i,
+               (i == AI_OPT_CONTAIN_CHOICES - 1) ? ai_opt_contain_row(wpe_contain_mode()) : 0,
+               (char *)ai_opt_contain_label[i], o);
+ wpe_contain_probe_line(probe, sizeof probe);
+ e_add_txtstr(AI_OPT_CONTAIN_LABEL_X, y + 1, probe, o);
+}
+
+/**
+ * ai_opt_contain_apply - Keep the mode the user chose in the radio.
+ * @chosen: the radio's number; @opened: the mode the dialog opened with.
+ *
+ * Only a mode the user changed replaces the one in the config file, so a
+ * session started with XWPE_AI_CONTAIN never turns that value into
+ * configuration by pressing Ok, and Ok on an untouched radio changes nothing.
+ */
+static void ai_opt_contain_apply(int chosen, int opened)
+{
+ int mode = ai_opt_contain_from_radio(chosen);
+
+ if (mode == opened)
+  return;
+ wpe_contain_mode_set(mode);
+ wpe_ai_trace("options containment=%s", wpe_contain_mode_name(mode));
+}
+
 /* Options -> AI...: the settings home.  Enable checkbox, Backend radio, a Model
  * radio populated live from the selected backend, and a Policy radio -- all
  * marking the current choice.  Applies to the running session; Save Options
@@ -13305,7 +13429,7 @@ int e_ai_options(FENSTER *f)
  static const char *pol[3] = { "Ask each action ", "Auto-accept edits", "Auto (skip asks)" };
  W_OPTSTR *o;
  struct ai_opt_opened opened;
- int i, bcur, edopt_before, ret, new_be;
+ int i, bcur, edopt_before, ret, new_be, contain_opened, contain_group;
 
  /* The dialog shows the CURRENT model on a button; the (unbounded) model list
     lives in a scrollable picker floated over the dialog by the Model button, so
@@ -13317,6 +13441,7 @@ int e_ai_options(FENSTER *f)
  if (!o) return 0;
  g_ai_opt_dlg = o;                              /* the Model button's fkt refreshes it */
  ai_opt_opened_take(&opened);
+ contain_opened = wpe_contain_mode();
  bcur = ai_opt_backend_row(e_ai_backend);
  ai_opt_mlabel();
  ai_opt_plabel();
@@ -13327,9 +13452,9 @@ int e_ai_options(FENSTER *f)
     URLs are long, and run top-to-bottom in the order you fill them -- Provider,
     Endpoint, CA file, API key, then Model (picked last, once the rest is set).
     Kept within ~22 rows so it fits a 24-line terminal.  e_opt_kst centres it. */
- { int w = 64, h = 20;
+ { int w = AI_OPT_WIDTH, h = AI_OPT_HEIGHT;
 #ifdef WPE_AI_AGENT_HOST
-   h = 21;                              /* one more row: the Agent engine */
+   h = AI_OPT_HEIGHT_AGENT;             /* one more row: the Agent engine */
 #endif
    o->xa = (MAXSCOL - w) / 2; if (o->xa < 1) o->xa = 1;
    o->xe = o->xa + w;
@@ -13390,13 +13515,17 @@ int e_ai_options(FENSTER *f)
  e_add_txtstr(3, 17, "Agent (Alt-G g):", o);
  e_add_pswstr(2, 20, 17, 0, 4300, 0, "Built-in", o);
  e_add_pswstr(2, 35, 17, 1, 4301, e_ai_agent_engine, "Claude Code", o);
- e_add_txtstr(3, 18, "Tab/arrows move  Space selects  Alt-U/C/K/M/V edit", o);
- e_add_bttstr(24, 19, 1, AltO, "  Ok  ", NULL, o);
- e_add_bttstr(40, 19, -1, WPE_ESC, "Cancel", NULL, o);
+ contain_group = 3;                     /* after Backend, Permission and Agent */
+ ai_opt_contain_add(o, 18, contain_group);
+ e_add_txtstr(3, 20, "Tab/arrows move  Space selects  Alt-U/C/K/M/V edit", o);
+ e_add_bttstr(24, 21, 1, AltO, "  Ok  ", NULL, o);
+ e_add_bttstr(40, 21, -1, WPE_ESC, "Cancel", NULL, o);
 #else
- e_add_txtstr(3, 17, "Tab/arrows move  Space selects  Alt-U/C/K/M/V edit", o);
- e_add_bttstr(24, 18, 1, AltO, "  Ok  ", NULL, o);
- e_add_bttstr(40, 18, -1, WPE_ESC, "Cancel", NULL, o);
+ contain_group = 2;                     /* after Backend and Permission */
+ ai_opt_contain_add(o, 17, contain_group);
+ e_add_txtstr(3, 19, "Tab/arrows move  Space selects  Alt-U/C/K/M/V edit", o);
+ e_add_bttstr(24, 20, 1, AltO, "  Ok  ", NULL, o);
+ e_add_bttstr(40, 20, -1, WPE_ESC, "Cancel", NULL, o);
 #endif
 
  edopt_before = f->ed->edopt;
@@ -13424,6 +13553,7 @@ int e_ai_options(FENSTER *f)
   e_ai_web = WPE_AI_WEB_OFF;
  }
  e_ai_policy  = (o->pstr[1]->num >= 0 && o->pstr[1]->num < 3) ? o->pstr[1]->num : 0;
+ ai_opt_contain_apply(o->pstr[contain_group]->num, contain_opened);
  new_be = ai_opt_backend_from_radio(o->pstr[0]->num);
  if (ai_opt_commit_connection_fields(o))
   /* Persist a newly typed key to the active provider's file (or the generic
@@ -18127,7 +18257,7 @@ static void ai_agent_announce_task(FENSTER *f, const char *goal)
  char st[AI_HEADER_MAX], line[AI_AGENT_TASK_LINE_MAX];
  ai_contain_notice_once(f);       /* before the header: the header, the task and what follows stay together */
  ai_header_text_shown(st, sizeof st);
- ai_pane(f, st, AI_ROLE_MACHINERY, 0);
+ ai_pane(f, st, ai_header_role(), 0);
  (void) WPE_FMT_SHOWN(line, "[agent] task: %s", goal);
  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
  wpe_ai_trace("agent task=%s", goal);
@@ -20199,6 +20329,27 @@ static int e_ai_menu_read_folders(FENSTER *f)
  return 0;
 }
 
+/**
+ * e_ai_menu_contain_info - Print how far the assistant's commands are held into the pane.
+ * @f: the current window.
+ *
+ * The user who wants to know what the assistant's commands can reach opens
+ * this row and reads, in the pane, the mode in force and where it came from,
+ * what this system can hold, what each kind of command is held in with the web
+ * off and on, the engines, and the test seam when one is set.  It only reads
+ * what the containment owner already knows; nothing is started.
+ */
+static int e_ai_menu_contain_info(FENSTER *f)
+{
+ char line[AI_CONTAIN_NOTICE_MAX];
+ int i;
+
+ for (i = 0; wpe_contain_info_line(i, line, sizeof line); i++)
+  ai_pane(f, line, AI_ROLE_MACHINERY, 1);
+ wpe_ai_trace("agent containment info lines=%d", i);
+ return 0;
+}
+
 /* Fill `it` with the menu rows (name left, "Alt-G <key>" right-aligned so the
  * keyboard shortcut lines up like the LSP menu).  The Model and Permissions rows
  * show the CURRENT value so the active setup is visible; a blank separator
@@ -20220,6 +20371,7 @@ static const struct ai_menu_row {
  { NULL,                  WPE_ACT_NONE,            NULL                  },   /* separator */
  { "Permissions",         WPE_ACT_AI_POLICY,       e_ai_menu_policy      },
  { "Read folders",        WPE_ACT_AI_READ_FOLDERS, e_ai_menu_read_folders },  /* only while a folder is open */
+ { "Containment info",    WPE_ACT_AI_CONTAIN_INFO, e_ai_menu_contain_info },
  { "Clear conversation",  WPE_ACT_AI_NEW_SESSION,  e_ai_menu_new_session },
  { "AI settings...",      WPE_ACT_AI_SETTINGS,     e_ai_options          }
 };

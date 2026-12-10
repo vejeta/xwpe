@@ -131,14 +131,18 @@ choice is remembered automatically across sessions.
 Clear conversation -- forget the workspace's history.  Also a status-bar flash,
 not a window.  While a reply streams or a task runs it is refused, and the
 flash says so: press @key{Esc} to cancel the turn first, then clear.
+@item Alt-G i
+Containment info -- print into the pane the containment mode in force and where
+it came from, what this system can hold, what the assistant's commands and
+engines are held in with the web off and on, and the test seam when one is set.
 @item Alt-G s
 AI settings -- open @samp{Options}, @samp{AI} (backend, model, permission level,
-enable toggle).
+containment, enable toggle).
 @end table
 
 The same actions are on the @samp{AI} menu, which groups the six actions
 above a divider, then the quick permission toggle,
-@samp{Clear conversation} and @samp{AI settings@dots{}}.  The backend, model and
+@samp{Containment info}, @samp{Clear conversation} and @samp{AI settings@dots{}}.  The backend, model and
 enable toggle live in @samp{Options}, @samp{AI}, reached with @kbd{Alt-G s}.
 
 The very first time you open the menu, with @key{Alt-G} or with a click on the
@@ -426,8 +430,10 @@ ctx: <window> | policy: <dial>]} (the @samp{ctx:} field, for instance
 @samp{ctx: 32k}, names the window every request is sized for; it is shown for
 Ollama, and for another backend once @code{AIContextTokens} is set; @samp{| web} is appended while web access is on, and
 ending with @samp{| contained} while the commands run in a sandbox,
-@samp{| contained (partial)} while the engine in use is not in one yet, and
-@samp{| UNCONTAINED} while the commands are not held,
+@samp{| contained (partial)} while the engine in use is not in one yet or the
+helper that ends the commands as they should is missing, and
+@samp{| UNCONTAINED}, in the error colour, while the commands are not held or
+@code{AIContain} is @code{off},
 @pxref{Containment}), and
 two hint lines naming the input keys and the slash
 shortcuts; they appear the first time the chat is opened in a session, even
@@ -1281,12 +1287,24 @@ helper, a system that has neither the sandbox nor the floor of the step
 without bubblewrap does not run the assistant's commands at all (the row says
 what is missing).  Where there is no helper (a system without Linux's Landlock
 and seccomp calls) or with @code{AIContain : off}, the commands have your files
-and your network too, the header says @samp{UNCONTAINED}, and the first run of
+and your network too, the header says @samp{UNCONTAINED} in the error colour, and the first run of
 a session says in the error colour what is held, what is not and why (the
 missing package, or the setting that refused).  @code{AIContain : strict} refuses every start of a
 profile the system cannot hold and says so; @code{standard}, the default, runs
 the commands with what is held and says what is not; @code{off} keeps only the
-environment list.  @env{XWPE_AI_CONTAIN_FORCE} (tests only; words separated by
+environment list.  @samp{Options}, @samp{AI} has a @samp{Containment} radio
+(@samp{Strict}, @samp{Standard}, @samp{Off}) for @code{AIContain}, with one line
+under it that says what this machine can hold (@samp{this system: namespaces,
+landlock 6, seccomp (libseccomp), pasta}, or @samp{this system: none (FreeBSD):
+environment and limits only}; after a semicolon, @samp{install bubblewrap} or
+@samp{install passt} when that tool is missing, and @samp{no helper} when
+@file{xwpe-contain} is not there).  The radio shows the mode in force: a
+session started with @env{XWPE_AI_CONTAIN} shows it and labels the row
+@samp{Containment (env):}, and Ok on a radio you did not touch keeps the file as
+it was, so the environment never becomes configuration.  A value of
+@code{AIContain} that is none of the three words is read as @code{standard},
+never as @code{off}.  @kbd{Alt-G i} prints the report into the pane.
+@env{XWPE_AI_CONTAIN_FORCE} (tests only; words separated by
 commas) makes the system answer with less: @samp{none} (no sandbox and no
 helper restrictions), @samp{no-bwrap} (the helper alone), @samp{abi=N}
 (Landlock no newer than version N: it masks what the kernel has, it is not an
@@ -1992,7 +2010,8 @@ session only).  Reads there are not asked about; writes are never widened.
 commands are held (@pxref{Containment}).  Only your own file may set it; the
 environment's @env{XWPE_AI_CONTAIN} overrides it for one session.  With the
 files and the network not held yet, @code{strict} refuses every start.
-Written by hand; the editor keeps the line when it rewrites the file.
+Set from the @samp{Containment} radio of @samp{Options}, @samp{AI}; the
+default, @code{standard}, is never written.
 @item AIContainEnv
 Names of environment variables every assistant command keeps, comma
 separated, for example @code{AIContainEnv : MY_SDK_HOME,LD_LIBRARY_PATH}.

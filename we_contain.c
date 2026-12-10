@@ -22,6 +22,7 @@
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/utsname.h>
 
 #include "we_fdloop.h"
 #include "we_fmt.h"
@@ -4680,7 +4681,7 @@ static void contain_report_namespaces(const WpeContainProfile *p, const WpeConta
  r->ipc = "netns";
  r->signal = "ns";
  r->dev = "own";
- r->pid = sys->supervised ? "ns" : "ns(unsupervised)";
+ r->pid = sys->supervised ? "ns" : WPE_CONTAIN_PID_UNSUPERVISED;
  r->credentials = "none";
  r->held = 1;
  contain_report_git(p, r);
@@ -4878,8 +4879,10 @@ void wpe_contain_report_line(const WpeContainProfile *p, char *buf, size_t n)
  * hosted engine), whose profile is not held in namespaces yet.
  *
  * "UNCONTAINED" while the commands the assistant runs can still read the
- * user's files and use the network; "contained (partial)" when they are held
- * and the engine in use is not; "contained" when everything in use is held.
+ * user's files and use the network (and under the mode Off); "contained
+ * (partial)" when they are held but the helper that ends them as they should
+ * is missing, or the engine in use is not held; "contained" when everything
+ * in use is held.
  */
 const char *wpe_contain_word(int engine)
 {
@@ -4888,10 +4891,191 @@ const char *wpe_contain_word(int engine)
  wpe_contain_report(&wpe_contain_tool, &r);
  if (!r.held)
   return "UNCONTAINED";
+ if (strcmp(r.pid, WPE_CONTAIN_PID_UNSUPERVISED) == 0)
+  return "contained (partial)";
  if (!engine)
   return "contained";
  wpe_contain_report(&wpe_contain_cli_text, &r);
  return r.held ? "contained" : "contained (partial)";
+}
+
+/* The words of the line Options > AI shows under the Containment radio. */
+#define CONTAIN_PROBE_LEAD      "this system: "
+#define CONTAIN_PROBE_NONE      "none (%s): environment and limits only"
+#define CONTAIN_PROBE_SEP       ", "
+#define CONTAIN_PROBE_HINT_BWRAP "; install bubblewrap"
+#define CONTAIN_PROBE_HINT_PASTA "; install passt"
+#define CONTAIN_PROBE_HINT_HELPER "; no helper"
+#define CONTAIN_PROBE_OS_UNKNOWN "this system"
+#define CONTAIN_PROBE_WORD_MAX   48     /* one word: "seccomp (libseccomp)", "landlock 6" */
+
+/**
+ * contain_probe_add - Add one held thing to the probe line, comma separated.
+ * @t: the line being built; @first: 1 until a word is in; @word: the word.
+ */
+static void contain_probe_add(WpeFmtText *t, int *first, const char *word)
+{
+ if (!*first)
+  wpe_fmt_add(t, "%s", CONTAIN_PROBE_SEP);
+ wpe_fmt_add(t, "%s", word);
+ *first = 0;
+}
+
+/**
+ * contain_probe_held_words - Say what this system gives, one word each.
+ * @sys: what the probe measured; @t: the line being built.
+ * Return: 1 when at least one word went in.
+ */
+static int contain_probe_held_words(const WpeContainSystem *sys, WpeFmtText *t)
+{
+ int first = 1;
+ char word[CONTAIN_PROBE_WORD_MAX];
+
+ if (sys->namespaces)
+  contain_probe_add(t, &first, "namespaces");
+ if (sys->lock && sys->lock_landlock[0] && strcmp(sys->lock_landlock, CONTAIN_NO_LANDLOCK) != 0) {
+  (void) WPE_FMT_SHOWN(word, "landlock %s", sys->lock_landlock);
+  contain_probe_add(t, &first, word);
+ }
+ if (sys->lock && (strcmp(sys->lock_seccomp, WPE_LOCK_SECCOMP_LIB) == 0 ||
+                   strcmp(sys->lock_seccomp, WPE_LOCK_SECCOMP_TABLE) == 0)) {
+  (void) WPE_FMT_SHOWN(word, "seccomp (%s)", sys->lock_seccomp);
+  contain_probe_add(t, &first, word);
+ }
+ if (sys->pasta)
+  contain_probe_add(t, &first, "pasta");
+ return !first;
+}
+
+/**
+ * contain_probe_hints - Name the package that would give the user more.
+ * @sys: what the probe measured; @t: the line being built.
+ *
+ * A tool the system lacks is named by the package that has it, and a helper
+ * that is not there is said, so the user reads what to install and not only
+ * what is missing.
+ */
+static void contain_probe_hints(const WpeContainSystem *sys, WpeFmtText *t)
+{
+ if (!sys->namespaces && !sys->bwrap[0])
+  wpe_fmt_add(t, "%s", CONTAIN_PROBE_HINT_BWRAP);
+ else if (sys->namespaces && !sys->pasta && !sys->pasta_path[0])
+  wpe_fmt_add(t, "%s", CONTAIN_PROBE_HINT_PASTA);
+ if (!sys->supervised)
+  wpe_fmt_add(t, "%s", CONTAIN_PROBE_HINT_HELPER);
+}
+
+/**
+ * wpe_contain_probe_text - The line Options > AI shows under the Containment radio.
+ * @sys: what the system gave (wpe_contain_system); @os: the system's name
+ * (uname), for a system that gives nothing; @buf, @n: where the line goes.
+ *
+ * Before choosing Strict, Standard or Off the user reads what this machine can
+ * hold: "this system: namespaces, landlock 6, seccomp (libseccomp), pasta", or
+ * "this system: none (FreeBSD): environment and limits only", with the package
+ * to install after a semicolon when a tool is missing.  It reports the
+ * probe's answer and starts nothing; a line too long for its row ends in "...".
+ */
+void wpe_contain_probe_text(const WpeContainSystem *sys, const char *os, char *buf, size_t n)
+{
+ WpeFmtText text;
+ int held;
+
+ wpe_fmt_begin_shown(&text, buf, n);
+ wpe_fmt_add(&text, "%s", CONTAIN_PROBE_LEAD);
+ held = contain_probe_held_words(sys, &text);
+ if (!held)
+  wpe_fmt_add(&text, CONTAIN_PROBE_NONE, (os && *os) ? os : CONTAIN_PROBE_OS_UNKNOWN);
+ contain_probe_hints(sys, &text);
+ if (wpe_fmt_end(&text, NULL) == WPE_FMT_FAILED && n)
+  buf[0] = '\0';
+}
+
+/**
+ * wpe_contain_probe_line - The probe line of the machine the editor runs on.
+ * @buf, @n: where the line goes.
+ */
+void wpe_contain_probe_line(char *buf, size_t n)
+{
+ WpeContainSystem sys;
+ struct utsname un;
+
+ wpe_contain_system(&sys);
+ if (uname(&un) != 0)
+  un.sysname[0] = '\0';
+ wpe_contain_probe_text(&sys, un.sysname, buf, n);
+}
+
+/* The lines of the report the Containment info row prints, in order. */
+enum {
+ CONTAIN_INFO_MODE,
+ CONTAIN_INFO_SYSTEM,
+ CONTAIN_INFO_COMMANDS,
+ CONTAIN_INFO_COMMANDS_WEB,
+ CONTAIN_INFO_ENGINES,
+ CONTAIN_INFO_SEAM,
+ CONTAIN_INFO_LINES
+};
+
+/**
+ * contain_info_profile_line - One profile's report as a labelled line.
+ * @label: what the profile is for; @p: the profile; @buf, @n: where it goes.
+ */
+static void contain_info_profile_line(const char *label, const WpeContainProfile *p, char *buf, size_t n)
+{
+ char report[400];
+
+ wpe_contain_report_line(p, report, sizeof report);
+ wpe_fmt_shown(buf, n, "[AI] %s: %s", label, report);
+}
+
+/**
+ * wpe_contain_info_line - One line of what the Containment info row prints.
+ * @index: 0, 1, 2 ... until the call returns 0; @buf, @n: where the line goes.
+ * Return: 1 when @index is a line (written into @buf), 0 past the last one.
+ *
+ * What the user gets from the row: the mode in force and where it came from,
+ * what this system can hold, what each kind of command is held in (with the
+ * web off and on) and the engines, and the test seam when one is set, all as
+ * the words the manual uses.
+ */
+int wpe_contain_info_line(int index, char *buf, size_t n)
+{
+ const char *env = getenv(WPE_CONTAIN_ENV_MODE);
+ const char *forced = getenv(WPE_CONTAIN_ENV_FORCE);
+ char probe[CONTAIN_PROBE_LINE_MAX];
+
+ buf[0] = '\0';
+ switch (index) {
+ case CONTAIN_INFO_MODE:
+  if (env && *env)
+   wpe_fmt_shown(buf, n, "[AI] containment: %s (set by %s)",
+                 wpe_contain_mode_name(wpe_contain_mode()), WPE_CONTAIN_ENV_MODE);
+  else
+   wpe_fmt_shown(buf, n, "[AI] containment: %s (Options > AI, AIContain)",
+                 wpe_contain_mode_name(wpe_contain_mode()));
+  return 1;
+ case CONTAIN_INFO_SYSTEM:
+  wpe_contain_probe_line(probe, sizeof probe);
+  wpe_fmt_shown(buf, n, "[AI] %s", probe);
+  return 1;
+ case CONTAIN_INFO_COMMANDS:
+  contain_info_profile_line("commands", &wpe_contain_tool, buf, n);
+  return 1;
+ case CONTAIN_INFO_COMMANDS_WEB:
+  contain_info_profile_line("commands, web on", &wpe_contain_tool_web, buf, n);
+  return 1;
+ case CONTAIN_INFO_ENGINES:
+  contain_info_profile_line("engines", &wpe_contain_cli_text, buf, n);
+  return 1;
+ case CONTAIN_INFO_SEAM:
+  if (!forced || !*forced)
+   return 0;
+  wpe_fmt_shown(buf, n, "[AI] test seam: %s=%s", WPE_CONTAIN_ENV_FORCE, forced);
+  return 1;
+ default:
+  return 0;
+ }
 }
 
 /* The honest sentence for a system whose commands are not held: what is held

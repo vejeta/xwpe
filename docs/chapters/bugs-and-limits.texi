@@ -262,6 +262,46 @@ toolchain a @file{go.mod} names and pyright may use the interpreter a
 @env{PATH}, as your shell finds them.
 @end table
 
+@section What the assistant's containment does not hold
+
+@cindex containment, limits
+@cindex assistant, containment
+
+The commands the assistant runs are held as described in @ref{Containment}.
+This is what that containment does not cover:
+
+@itemize @bullet
+@item
+The editor itself is not in a sandbox.  It holds the provider keys, the
+terminal and the display.
+@item
+Your own children are not held: the F9 build, the debuggers, the language
+servers and print.  A @file{Makefile} or a test script the assistant wrote
+inside the workspace runs unconfined when you build later; the changeset
+review is where you see what was written.
+@item
+Containment is as good as the kernel and the tools under it.  Unprivileged
+user namespaces, Landlock and seccomp are kernel code, and
+@command{bwrap}, @command{pasta} and libseccomp are programs of other
+projects.  A bug in one of them can be an escape; the second layer, the
+helper, is there so that one bug is not one escape.
+@item
+Where only Landlock holds the commands (no @command{bwrap}), the commands can
+see the other processes of the system.  On a kernel older than Landlock 6,
+local sockets are held by a system call filter that also stops programs that
+need sockets of their own.
+@item
+Without @command{pasta} the network stays off; the web switch cannot open it.
+@item
+With the web switch on, the outside channel is open for that run.  A secret
+you hand the model can always be written into its answer: containment limits
+what the model's commands can reach, and what you give the model is yours.
+@item
+A system with no sandbox (@samp{none} in the line under the Containment
+radio, or the mode @samp{Off}) holds only the environment list and the
+limits.  The header then says @samp{UNCONTAINED}.
+@end itemize
+
 @section Debian BTS history
 
 @cindex Debian bugs

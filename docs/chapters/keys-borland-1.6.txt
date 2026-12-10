@@ -159,6 +159,7 @@ After Alt-G | 71 | Alt-G G | Agent (tools)
 After Alt-G | 66 | Alt-G B | Build and fix (agent)
 After Alt-G | 89 | Alt-G Y | Permissions
 After Alt-G | 82 | Alt-G R | Read folders
+After Alt-G | 73 | Alt-G I | Containment info
 After Alt-G | 78 | Alt-G N | Clear conversation
 After Alt-G | 83 | Alt-G S | AI settings
 Watches window | 337 | Ins | Make watch

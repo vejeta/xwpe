@@ -2615,6 +2615,7 @@ EXTRA_DIST = \
   tests/test_ai_contain_home.py \
   tests/test_ai_contain_host_services.py \
   tests/test_ai_contain_marks.py \
+  tests/test_ai_contain_controls.py \
   tests/test_ai_contain_path_sockets.py \
   tests/test_ai_contain_process.py \
   tests/test_ai_contain_report.py \
