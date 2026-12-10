@@ -77,7 +77,10 @@
  X(KEYQ, "keyq", 0, WPE_SEAM_WAYLAND, "the Nth growth of the Wayland key queue, and every one after it") \
  X(WAIT_BOX, "wait-box", 0, WPE_SEAM_ALWAYS, "the assistant's waiting box: every open is refused, as when no window or memory is there") \
  X(PAINT_REFUSE, "paint-refuse", 0, WPE_SEAM_ALWAYS, "the first N keeps of a paint for the key loop are refused, as when the queue is full") \
- X(HOST_ANNOUNCE, "host-announce", 0, WPE_SEAM_ALWAYS, "the hosted engine's edit list: allocations refused from the Nth announced edit on, as when no memory is there")
+ X(HOST_ANNOUNCE, "host-announce", 0, WPE_SEAM_ALWAYS, "the hosted engine's edit list: allocations refused from the Nth announced edit on, as when no memory is there") \
+ X(GIT_REFUSED, "git-refused", 1, WPE_SEAM_ALWAYS, "a question of the editor's git, N its number in tests/git_questions.py: from its k-th start on no start is made and it ends as a sandbox that would not start does") \
+ X(GIT_UNANSWERED, "git-unanswered", 1, WPE_SEAM_ALWAYS, "a question of the editor's git, N its number in tests/git_questions.py: from its k-th start on no start is made and it ends as a git that gave neither answer does") \
+ X(GIT_SANDBOX_REFUSED, "git-sandbox-refused", 1, WPE_SEAM_ALWAYS, "as git-refused, and the run remembers the refusal for its side of git as a real refusal makes it remember it")
 
 /* WPE_TEST_FAULT_<ID>: the fault ids, from 0, in the table's order. */
 #define WPE_TEST_FAULT_ENUM_ROW(id, name, entry, built, what) WPE_TEST_FAULT_##id,

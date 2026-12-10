@@ -38,6 +38,13 @@ Bugs fixed in 1.6.x:
 * When the display is lost while a mouse button is held, the click is no
   longer taken for a release: the editor does not act on it, and saves and
   ends as it does for any lost display.
+* The review no longer blames your diff settings or your filter when git could
+  not be asked.  A changed file whose diff git did not give is listed as
+  "[AI] changed", and the note beside the rows says why: the sandbox that holds
+  git could not be started on this system, or git did not answer.  The same
+  holds for git's settings and the files git ignores: when git could not be
+  asked for them, the review and `c` say that, and no longer say that the run
+  changed how git stores files.
 * The language server is now read while an answer's tooltip, list or menu is
   open.  A second request that is out is answered and shown after the box
   closes instead of running into "Gave up waiting", and a server's own request
@@ -105,6 +112,27 @@ Bugs fixed in 1.6.x:
   with a star after a comma (`char *a, *b;`) is read, and Enter on `Box::put`
   puts the cursor on the B of `Box`.  The limits of the list are in the
   chapter on bugs and limits.
+* A checkpoint that git could not be asked for now says why in the pane.  When
+  git did not answer whether it keeps the workspace, or did not give the list
+  of its files, the checkpoint took copies of the open files and said nothing,
+  so the review looked complete and did not see changes to other files.  Now
+  the pane says either that the sandbox that holds git could not be started
+  or that git did not answer (with the containment's own note when another
+  command of the assistant was still ending in the workspace), and that only
+  the files open in the editor are kept.
+* `r`, `c` and the apply of a hook's change no longer go on when git could not
+  be asked.  A restore that could not ask whether a filter is named wrote the
+  stored bytes and said it restored them as git stores them (a file with a
+  line-end conversion came back with other line ends), and one that could not
+  ask whether the file is a link wrote the link's target as the file's text.
+  Now `r` writes nothing and says whether the sandbox that holds git could not
+  be started or git did not answer.  `c` says the same when it cannot ask where
+  your branch stands, instead of saying the branch moved, and when it cannot
+  check the commit it made it says so, instead of blaming a filter of yours.
+  The review's note after the run names the sandbox when that is what could
+  not be started, not "git could not list".  The apply of a
+  hook's change to a file the review did not list says "git did not answer"
+  instead of "it has changes you have not committed".
 * `xwpe-contain` now has a command line for the evaluation lanes:
   `xwpe-contain --workspace DIR [--shape tool|cli] [--rw PATH] [--ro PATH]
   [--mask PATH] [--net off|open] [--env NAME=VALUE] [--report] -- PROGRAM`

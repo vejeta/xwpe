@@ -637,7 +637,8 @@ out as "Ask each action", "Auto-accept edits" and "Auto (skip asks)"):
   removed is `new, kept`, and the pane says which file each sentence is about.
   What the review could not see (a folder the run closed or the checkpoint
   could not read, a replaced workspace folder, a git that did not answer after
-  the run, the walk's bound) is a pane sentence and a count in Messages
+  the run or a sandbox that holds git that could not be started then, the
+  walk's bound) is a pane sentence and a count in Messages
   (`[AI] 2 not seen (the pane says why)`), and the last line of `r` reads `ALL
   changes reverted` only when nothing was kept or left unseen; otherwise it
   counts both. PgUp, PgDn and the arrows scroll the pane while the review waits
@@ -972,7 +973,12 @@ project that leads out counts as outside) and judges where a path really lands:
   link): `r` restores or removes them. For a file a
   git filter is named for (git-lfs) `r` writes back the stored blob and no
   filter runs, so a git-lfs user runs `git checkout -- <file>` afterwards;
-  the pane says so, with the file's name. The git
+  the pane says so, with the file's name. When git cannot say whether a
+  filter is named, or whether the file is a link, `r` writes nothing and the
+  pane says whether the sandbox that holds git could not be started or git did
+  not answer; press `r` again. `c` says the same when it cannot ask where your
+  branch stands, or cannot check the commit it made (the commit is made; it
+  is the check that is not). The git
   the editor itself runs (the checkpoint,
   the review, `r` and `c`) is found once on your `PATH` outside every folder a
   command can write, and a program put in your project folder is never taken
@@ -982,7 +988,10 @@ project that leads out counts as outside) and judges where a path really lands:
   the repository's own folders read-only whole, with a private copy of the
   index and a private object folder in the run's scratch folder; a filter that
   must write into `.git` (git-lfs) then fails, and the checkpoint takes the
-  snapshot copies instead and says so. In a workspace so deep that bubblewrap
+  snapshot copies instead and says so. The same holds when git cannot be asked at all:
+  the pane says either that the sandbox that holds git could not be started on this
+  system or that git did not answer, and that only the files open in the editor are
+  kept, so the review cannot see changes to other files. In a workspace so deep that bubblewrap
   before 0.12, which passes the options in one page, would refuse the private
   copy (its mount options must fit in 4096 bytes), the folder is shown
   read-only whole and a filter that writes into `.git` fails there too. Your

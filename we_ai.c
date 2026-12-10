@@ -1289,14 +1289,41 @@ static void ai_capture_report(int *status, int exited, int *timed_out, int fired
 }
 
 /**
- * ai_capture_not_started - The answer of a command that was not started: its status is 127.
- * @status/@timed_out: the caller's.
+ * ai_capture_not_started - The answer of a command that was not started.
+ * @status/@timed_out: the caller's; @kind: why the start was not made.
+ *
+ * What the user gets: a start that Strict containment refused on a system that cannot hold it (or that the
+ * host plan cannot hold, PLAN_HOST, which today only a capture outside a git workspace can reach) ends with
+ * the sandbox's own refusal number (WPE_FACE_EXIT_REFUSED), like a helper that would not hold the command, so
+ * the pane says the sandbox could not be started instead of that git failed.  Every other reason (busy, a
+ * record that could not be kept, a system failure, a stop) keeps status 127.
  * Return: the malloc'd sentence of a start that failed.
  */
-static char *ai_capture_not_started(int *status, int *timed_out)
+static char *ai_capture_not_started(int *status, int *timed_out, WpeContainNotMade kind)
 {
- ai_capture_report(status, AI_CAPTURE_NOEXEC, timed_out, 0);
+ int exited = AI_CAPTURE_NOEXEC;
+
+ if (kind == WPE_CONTAIN_NOT_MADE_PLAN_STRICT || kind == WPE_CONTAIN_NOT_MADE_PLAN_HOST)
+  exited = WPE_FACE_EXIT_REFUSED;
+ ai_capture_report(status, exited, timed_out, 0);
  return ai_strdup(AI_CAPTURE_NOT_STARTED);
+}
+
+/**
+ * ai_capture_start_failure - Why a waited start returned no run.
+ * @had_run: 1 when a run was made for it (and the containment was asked), 0 when none could be.
+ *
+ * Read right after the failed start, while the reason wpe_contain_start recorded is still its own.  A
+ * start the containment made and the loop then could not watch is a system failure.
+ * Return: the reason.
+ */
+static WpeContainNotMade ai_capture_start_failure(int had_run)
+{
+ WpeContainNotMade why = wpe_contain_start_not_made();
+
+ if (!had_run || why == WPE_CONTAIN_NOT_MADE_NONE)
+  return WPE_CONTAIN_NOT_MADE_SYSTEM;
+ return why;
 }
 
 /**
@@ -1327,16 +1354,18 @@ static char *ai_run_capture(const char *cmd, int timeout_s, int *status,
 {
  WpeAiWaitRun run;
  struct wpe_ai_capture *c;
+ int had_run;
 
- if (wpe_ai_wait_start_refused()) return ai_capture_not_started(status, timed_out);
+ if (wpe_ai_wait_start_refused()) return ai_capture_not_started(status, timed_out, WPE_CONTAIN_NOT_MADE_NONE);
  c = ai_capture_new(timeout_s);
+ had_run = c != NULL;      /* the start frees c when it fails */
  if (c) {
   c->waited = 1;
   c->typed_refusal = 1;
  }
  wpe_ai_wait_run_init(&run);
  run.cap = ai_capture_start_with(c, cmd, wpe_ai_wait_run_done, &run, profile);
- if (!run.cap) return ai_capture_not_started(status, timed_out);
+ if (!run.cap) return ai_capture_not_started(status, timed_out, ai_capture_start_failure(had_run));
  wpe_ai_wait_run(&run);
  if (!run.done) return ai_capture_stopped(status, timed_out);
  ai_capture_report(status, run.status, timed_out, run.timed_out);
