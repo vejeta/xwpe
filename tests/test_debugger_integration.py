@@ -9679,17 +9679,19 @@ GDB_SLOW_WHERE_INIT = (
 # @scenario SC-debug-07
 def test_a_toggle_typed_while_gdb_answers_is_applied_to_its_own_line(
         tmp_path):
-    """Toggle breakpoint is typed while gdb answers the stop's questions,
-    and the cursor goes two lines down before gdb is ready: the toggle is
-    kept and applied to the line it was typed on, not to the line the
-    cursor is on by then."""
+    """The cursor goes one line down while gdb answers the stop's
+    questions and Toggle breakpoint is typed there.  The stop then moves the
+    cursor back to the marked line, so the toggle is applied while the
+    cursor is on another line than the one it was typed on.  It is kept and
+    applied to its own line: the breakpoint is set on the line it was typed
+    on and Continue stops there."""
     _need("gcc", "gdb")
     marker = tmp_path / GDB_WHERE_MARKER
     (tmp_path / ".gdbinit").write_text(
         GDB_LOG_INIT % (tmp_path / GDB_LOG_NAME) +
         GDB_SLOW_WHERE_INIT % (marker, GDB_SLOW_WHERE_S))
     line = GDB_RACE_BODY_LINE
-    moved_to = line + 2
+    typed_on = line + 1               # the for line: it has code to stop on
     with WpeSession(str(tmp_path), GDB_RACE_PROG, filename="p.c",
                     wait=1.5) as w:
         _stop_on_a_breakpoint_at(w, line, START_TIMEOUT_S)
@@ -9700,17 +9702,19 @@ def test_a_toggle_typed_while_gdb_answers_is_applied_to_its_own_line(
         assert gui_owner.holds_within(marker.exists, "gdb asked where",
                                       STEP_TIMEOUT_S, poll=POLL_S), \
             _screen(w)
+        os.write(w.master_fd, DOWN.encode())
         os.write(w.master_fd, (CTRL_G + "b").encode())
-        os.write(w.master_fd, (DOWN + DOWN).encode())
         assert _wait_for(w, lambda: _mark_line(w) == line, STEP_TIMEOUT_S), \
             "the stop should be shown once gdb has answered:\n%s" % _screen(w)
+        assert _wait_for(w, lambda: typed_on in _breakpoint_lines(w) +
+                         _unconfirmed_lines(w), STEP_TIMEOUT_S), \
+            "the toggle should set a breakpoint on line %d, where it was " \
+            "typed:\n%s" % (typed_on, _screen(w))
         w.key(CTRL_G, "r", delay=0.3)
-        assert not _wait_for(w, lambda: _mark_line(w) in (line, moved_to),
-                             GDB_RACE_RUNS_S), \
-            "the line's breakpoint was taken off, and none was set on the " \
-            "line the cursor moved to; the program should run on:\n%s" \
+        assert _wait_for(w, lambda: _mark_line(w) == typed_on,
+                         LIVE_STOP_TIMEOUT_S), \
+            "Continue should stop on the line the toggle was typed on:\n%s" \
             % _screen(w)
-        assert "^Brk Pause" in _bottom_bar(w), _screen(w)
         _quit_and_see_the_session_gone(w)
 
 

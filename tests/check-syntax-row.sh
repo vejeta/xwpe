@@ -38,12 +38,13 @@
 #     an element is a use.
 #     Rule 2 also covers offsetof( of a lexical field.
 #  6. A name built out of pieces.  The array is reached by its own name or not
-#     at all: a `##` with c_, c_s or c_sw before it, or sw, _sw or c_sw after
-#     it, and the pieces c_, c_s and _sw standing alone (the arguments of a
-#     pasting macro) are "paste".  Another macro that pastes (WPE_ACT_##id) is
-#     none of these.
+#     at all: every line with a `##`, and the pieces c_, c_s and _sw standing
+#     alone (the arguments of a pasting macro), are "paste".  A macro that
+#     pastes other names (WPE_ACT_##id) is listed in the allow file.
 #  7. A second way to the array.  A function, or a pointer to one, that returns
-#     an int pointer (the type of c_sw and of the states array) is "getter":
+#     an int pointer (the type of c_sw and of the states array), a typedef of
+#     an int pointer, and a function or pointer to one that returns such a
+#     typedef (also when its name opens the line below the type) is "getter":
 #     a call of it can be indexed and compared with no c_sw in sight, so each
 #     one is listed, with its reason, and a new one is a decision.
 #
@@ -108,7 +109,7 @@ fields_of() {
 # of lexical field names.
 scan() {
   awk -v kind="$1" -v file="$(basename "$2")" -v fields="$3" -v retired="$RETIRED" \
-      -v owners="$OWNERS" "$BLANK_C"'
+      -v owners="$OWNERS" -v tdnames="$TDNAMES" "$BLANK_C"'
     # The text after the bracket that closes the one at index pos of s.
     function after_bracket(s, pos,    depth, k, n, ch) {
       depth = 0; n = length(s)
@@ -238,15 +239,43 @@ scan() {
     }
     # Rule 6: pieces of the array name, pasted or handed to a pasting macro.
     function scan_paste() {
-      if (line ~ /(^|[^A-Za-z0-9_])(c_|c_s|c_sw)[ \t]*##/ ||
+      if (line ~ /##/ ||
+          line ~ /(^|[^A-Za-z0-9_])(c_|c_s|c_sw)[ \t]*##/ ||
           line ~ /##[ \t]*(sw|_sw|c_sw)([^A-Za-z0-9_]|$)/ ||
           line ~ /(^|[^A-Za-z0-9_])(c_|c_s|_sw)([^A-Za-z0-9_]|$)/)
         flag("paste")
     }
-    # Rule 7: a function, or a pointer to one, that returns an int pointer.
+    # Whether the line above ends in the type of an int pointer.
+    function prev_ends_in_pointer_type() {
+      if (prev ~ /(^|[^A-Za-z0-9_])(int|WpeSynState)[ \t]*[*][ \t]*$/) return 1
+      if (td_re != "" && prev ~ ("(^|[^A-Za-z0-9_])" td_re "[ \t]*[*]*[ \t]*$")) return 1
+      return 0
+    }
+    # Whether the line is a function or a function pointer whose type is a
+    # typedef of an int pointer (td_re lists them, empty when there is none).
+    function is_typedef_getter(    name_re) {
+      if (td_re == "") return 0
+      name_re = "[A-Za-z_][A-Za-z0-9_]*"
+      if (line ~ ("(^|[^A-Za-z0-9_])" td_re "[ \t]*[*]*[ \t]*" name_re "[ \t]*[(]")) return 1
+      return line ~ ("(^|[^A-Za-z0-9_])" td_re "[ \t]*[(][ \t]*[*]")
+    }
+    # Whether the line opens a K&R style declaration of a function whose
+    # return type ended the line above.
+    function is_split_getter(    name_re) {
+      name_re = "[A-Za-z_][A-Za-z0-9_]*"
+      if (prev_ends_in_pointer_type())
+        return line ~ ("^[ \t]*[*]*[ \t]*" name_re "[ \t]*[(]")
+      if (prev ~ /(^|[^A-Za-z0-9_])(int|WpeSynState)[ \t]*$/)
+        return line ~ ("^[ \t]*[*][ \t]*[*]*[ \t]*" name_re "[ \t]*[(]")
+      return 0
+    }
+    # Rule 7: a function, or a pointer to one, that returns an int pointer,
+    # a typedef of an int pointer, and what returns that typedef.
     function scan_getter() {
       if (line ~ /(^|[^A-Za-z0-9_])(int|WpeSynState)[ \t]*[*][ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*[(]/ ||
-          line ~ /(^|[^A-Za-z0-9_])(int|WpeSynState)[ \t]*[*][ \t]*[(][ \t]*[*][ \t]*[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?[ \t]*[)][ \t]*[(]/)
+          line ~ /(^|[^A-Za-z0-9_])(int|WpeSynState)[ \t]*[*][ \t]*[(][ \t]*[*][ \t]*[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?[ \t]*[)][ \t]*[(]/ ||
+          line ~ /(^|[^A-Za-z0-9_])typedef[ \t]+(const[ \t]+)?(int|WpeSynState)[ \t]*[*]/ ||
+          is_typedef_getter() || is_split_getter())
         flag("getter")
     }
     BEGIN { blank_incom = 0; n_owners = split(owners, own, " ")
@@ -254,7 +283,9 @@ scan() {
             for (i = 1; i <= n_owners; i++) if (own[i] == file) is_owner = 1
             retired_re = "(^|[^A-Za-z0-9_])(" retired ")([^A-Za-z0-9_]|$)"
             field_re = "(->|[.])[ \t]*(" fields ")([^A-Za-z0-9_]|$)"
-            offsetof_re = "offsetof[ \t]*[(][^)]*,[ \t]*(" fields ")[ \t]*[)]" }
+            offsetof_re = "offsetof[ \t]*[(][^)]*,[ \t]*(" fields ")[ \t]*[)]"
+            td_re = (tdnames == "") ? "" : "(" tdnames ")"
+            prev = "" }
     {
       line = blank_c($0, 0)
       if (line ~ retired_re) flag("retired")
@@ -266,10 +297,28 @@ scan() {
         scan_paste()
         scan_getter()
       }
+      prev = line
     }' "$2"
 }
 
+# typedef_names FILE... - the names the files give to a pointer to int or to
+# WpeSynState, one per line: a function that returns one is a getter too.
+typedef_names() {
+  awk "$BLANK_C"'
+    BEGIN { blank_incom = 0 }
+    {
+      line = blank_c($0, 0)
+      if (line ~ /(^|[^A-Za-z0-9_])typedef[ \t]+(const[ \t]+)?(int|WpeSynState)[ \t]*[*][ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*;/) {
+        name = line
+        sub(/[ \t]*;.*$/, "", name)
+        sub(/^.*[^A-Za-z0-9_]/, "", name)
+        print name
+      }
+    }' "$@" | sort -u
+}
+
 FIELDS=$(fields_of "$SRCDIR/WeProg.h" | tr '\n' '|' | sed 's/|$//')
+TDNAMES=
 
 # --selftest: one offence per rule, and a clean file.
 if [ $SELFTEST -eq 1 ]; then
@@ -346,12 +395,31 @@ int *(*state_getter)(FENSTER *f);
 typedef WpeSynState *(*state_getter_t)(FENSTER *f);
 int *(*getters[2])(FENSTER *f);
 EOF
+  cat > "$WORK/we_canary15.c" <<'EOF'
+/* the array name built from three pieces by a macro that pastes */
+#define CAT3(a, b, c) a ## b ## c
+int canary_cat3(FENSTER *f, int y) { return CAT3(f->c, _s, w)[y] == 5; }
+EOF
+  cat > "$WORK/we_canary16.c" <<'EOF'
+/* a second name for the type of the array, and what returns it */
+typedef int *row_states;
+row_states
+bypass_get(FENSTER *f)
+{
+ return f->c_sw;
+}
+static row_states (*bypass_ptr)(FENSTER *f);
+row_states other_get(FENSTER *f);
+int *
+split_plain(FENSTER *f)
+{
+ return f->c_sw;
+}
+EOF
+  TDNAMES=$(typedef_names "$WORK"/we_canary*.c | tr '\n' '|' | sed 's/|$//')
   cat > "$WORK/we_clean.c" <<'EOF'
 /* what the rules allow */
 int e_syntax_state_after(const BUFFER *b, int y, int state);
-#define ACTION(id) WPE_ACT_##id
-#define BAR(name) { name##_bar, name##_spec, 0 }
-#define CAT(a, b) a ## b
 #define NOT_A_GETTER(n) (n * (int) sizeof (int))
 int canary_value(int *count, int n) { return *count * n; }
 int *unused_name = NULL;
@@ -378,12 +446,12 @@ void clean_pointer(FENSTER *f, BUFFER *b)
  f->c_sw = e_sc_txt(f->c_sw, b);
 }
 EOF
-  for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
+  for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
     case $n in
       1) want=retired ;; 2) want=fields ;; 3) want=assign ;; 4) want=compare ;;
       5) want=use ;; 6) want=use ;; 7) want=use ;; 8) want=assign ;; 9) want=fields ;;
       10) want=assign ;; 11) want=assign ;; 12) want=paste ;; 13) want=getter ;;
-      14) want=getter ;;
+      14) want=getter ;; 15) want=paste ;; 16) want=getter ;;
     esac
     scan src "$WORK/we_canary$n.c" "$fields_all" > "$WORK/canary$n.out"
     grep -q "^$want	" "$WORK/canary$n.out" || {
@@ -399,8 +467,12 @@ EOF
     echo "check-syntax-row: FAIL (selftest: a state stored from a call or a number is not both seen)"
     exit $BAD
   }
-  [ "$(grep -c '^paste	' "$WORK/canary12.out")" -eq 4 ] || {
-    echo "check-syntax-row: FAIL (selftest: the three pasting macros and the pasted argument are not all seen)"
+  [ "$(grep -c '^paste	' "$WORK/canary12.out")" -eq 5 ] || {
+    echo "check-syntax-row: FAIL (selftest: the four pasting macros and the pasted argument are not all seen)"
+    exit $BAD
+  }
+  [ "$(grep -c '^getter	' "$WORK/canary16.out")" -eq 5 ] || {
+    echo "check-syntax-row: FAIL (selftest: a typedef of an int pointer, a split declaration, a function pointer and a prototype of it are not all seen)"
     exit $BAD
   }
   [ "$(grep -c '^getter	' "$WORK/canary14.out")" -eq 3 ] || {
@@ -441,6 +513,7 @@ done
 sh "$0" --selftest > /dev/null 2>&1 ||
   problem "canary: the scan misses an offence (run $0 --selftest)"
 
+TDNAMES=$(typedef_names "$SRCDIR"/*.c "$SRCDIR"/*.h | tr '\n' '|' | sed 's/|$//')
 : > "$WORK/scan"
 for f in "$SRCDIR"/*.c "$SRCDIR"/*.h; do
   [ -f "$f" ] || continue

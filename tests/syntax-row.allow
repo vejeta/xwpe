@@ -15,8 +15,9 @@
 #   use      any other use of c_sw: a state read into a variable, an alias
 #            of the array, arithmetic or a mask on an element
 #   retired  a retired lexer name
-#   paste    a piece of the name c_sw before or after a ##, or standing alone
-#   getter   a function, or a pointer to one, that returns an int pointer
+#   paste    any line with a ##, or a piece of the name c_sw standing alone
+#   getter   a function, or a pointer to one, that returns an int pointer,
+#            a typedef of an int pointer, or what returns that typedef
 #
 # The comment toggle inserts the language's delimiters at the start and end
 # of the selected rows.  It computes no state and walks no row.
@@ -50,3 +51,12 @@ getter|progr.h|1|the declaration of e_sc_txt
 getter|we_buffer.c|1|buffer_brp: the row numbers of the breakpoints
 getter|we_number.c|1|e_number_slot: the number a field edits
 getter|we_ai_ui.c|1|ai_budget_exchanges: the message indexes where each exchange begins
+# Every line with a ## is listed: a macro that pastes names together can build
+# the name of the states array out of pieces no scan reads.  These paste an
+# action, enum or table name, never a piece of c_sw.
+paste|we_bars.c|5|WPE_ACT_##action and name##_bar table rows of the bars
+paste|we_bindings.c|2|WPE_ACT_##act rows of the key binding table
+paste|we_bindings.h|1|WPE_ACT_ENUM: the action enum from its row list
+paste|we_menus.c|3|WPE_ACT_##action rows of the menu tables
+paste|we_ai_ws.c|1|WS_GITQ_##id: the enum of git queries from its row list
+paste|we_testseam.h|1|WPE_TEST_FAULT_##id: the enum of test faults from its row list
