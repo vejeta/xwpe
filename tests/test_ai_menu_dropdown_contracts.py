@@ -6,13 +6,12 @@ mock backend answers every turn, so nothing here reaches a network.  A .txt
 file is used where the contextual language-server bar would only get in the
 way; a .c file where an action needs source to work on.
 """
-import os
 import pytest
-from wpe_driver import (WpeSession, ALT, WAIT_SCALE, assistant_build,
+from build_config import requires
+from wpe_driver import (WpeSession, ALT, WAIT_SCALE,
                         wait_screen, pane_text_with_history)
 
-pytestmark = pytest.mark.skipif(not assistant_build(),
-                                reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": "ok"}
 C_SRC = "int main(void){return 0;}\n"

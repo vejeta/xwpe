@@ -8,12 +8,11 @@ the Edit popup where a turn must be streaming underneath it.
 import os
 import re
 
-import pytest
-from wpe_driver import (WpeSession, ALT, WAIT_SCALE, assistant_build, title_pos,
+from build_config import requires
+from wpe_driver import (WpeSession, ALT, WAIT_SCALE, title_pos,
                         title_row, wait_screen)
 
-pytestmark = pytest.mark.skipif(not assistant_build(),
-                                reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": "ok"}
 C_SRC = "int main(void){return 0;}\n"

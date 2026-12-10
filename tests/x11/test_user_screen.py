@@ -19,12 +19,12 @@ Requires libvterm (HAVE_VTERM); without it Alt-F5 falls back to the Messages
 panel and this test is skipped.
 """
 import os
-import subprocess
 import time
 
 import pytest
 
-from conftest import XWPE_BIN, HERE, changed_pixels
+from build_config import requires_gui
+from conftest import HERE, changed_pixels
 from gui_owner import holds_within
 
 BUILD_WAIT_S = 25.0   # the build and the first run are done by then
@@ -39,26 +39,8 @@ def _paint_source():
         return fh.read()
 
 
-def _has_vterm():
-    """True if the xwpe binary was linked against libvterm.
-
-    Linux ships `ldd`; macOS ships `otool -L`.  Probe both -- whichever exists
-    -- so the test is enabled on every platform that actually has the linkage,
-    not just the platform that happens to have GNU's loader-introspection."""
-    for cmd in (["otool", "-L", XWPE_BIN], ["ldd", XWPE_BIN]):
-        try:
-            r = subprocess.run(cmd, stdout=subprocess.PIPE,
-                               stderr=subprocess.DEVNULL)
-        except FileNotFoundError:
-            continue
-        if r.returncode == 0 and b"libvterm" in r.stdout:
-            return True
-    return False
-
-
 pytestmark = [
-    pytest.mark.skipif(
-        not _has_vterm(), reason="xwpe not built with libvterm (HAVE_VTERM)"),
+    requires_gui("libvterm"),
     # Every row edits the ANSI-painting sample instead of the fixture's t.c.
     pytest.mark.parametrize(
         "xwpe", [{"XWPE_TEST_SOURCE": _paint_source()}], indirect=True),

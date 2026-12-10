@@ -36,6 +36,4 @@ tests/x11/conftest.py T1 5 xmodmap, xwd and xprop of the display under test
 tests/harness/evidence_overlay_depth.py T1 1 bubblewrap started by a CI step outside pytest, where no row owner exists for run_tool
 tests/x11/test_clipboard.py T1 4 xclip of the display under test
 tests/x11/test_pcmap.py T1 1 xwininfo of the display under test
-tests/x11/test_screen_owner.py T1 1 ldd or otool of the editor binary, to see whether it links libvterm
 tests/x11/test_shim_hooks_inert.py T1 1 nm of the built editor
-tests/x11/test_user_screen.py T1 1 ldd or otool of the editor binary, to see whether it links libvterm

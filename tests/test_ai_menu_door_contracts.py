@@ -7,12 +7,11 @@ mock backend answers every turn, so nothing here reaches a network.
 """
 import os
 import pathlib
-import pytest
 import deep_folder
-from wpe_driver import WpeSession, ALT, wait_screen, assistant_build
+from build_config import requires
+from wpe_driver import WpeSession, ALT, wait_screen
 
-pytestmark = pytest.mark.skipif(not assistant_build(),
-                                reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 ENV = {"XWPE_AI_ENABLE": "1", "XWPE_AI_BACKEND": "mock", "XWPE_AI_MOCK_REPLY": "ok"}
 C_SRC = "int main(void){return 0;}\n"

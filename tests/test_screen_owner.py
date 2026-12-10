@@ -15,11 +15,11 @@ import stat
 import sys
 import time
 
-import pytest
 
 import program_gate
 from host_tools import require
-from wpe_driver import (WpeSession, ALT, WAIT_SCALE, assistant_build,
+from build_config import requires
+from wpe_driver import (WpeSession, ALT, WAIT_SCALE,
                         wait_until)
 
 CTRL_G = "\x07"
@@ -678,6 +678,7 @@ def _box_rows(rows):
 
 
 # @scenario SC-screen-03
+@requires("enable-ai")
 def test_a_language_server_publishing_under_the_review_box_draws_nothing_under_it(tmp_path):
     """The assistant's review box is up when the language server publishes
     an error for the file.  Nothing is drawn while the box is up: not the
@@ -686,8 +687,6 @@ def test_a_language_server_publishing_under_the_review_box_draws_nothing_under_i
     review box owns the screen as every other box does.  That a box opened
     and closed inside it (an error box) cannot hand the screen back is the
     owner's one depth, pinned by tests/test_paint.c, not by this row."""
-    if not assistant_build():
-        pytest.skip("wpe built without the assistant")
     env = _stand_in_server(tmp_path)
     try:
         with WpeSession(str(tmp_path), SEED, filename="a.c", wait=1.5,

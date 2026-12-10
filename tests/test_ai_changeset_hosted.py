@@ -25,11 +25,10 @@ from wpe_driver import (WpeSession, ALT, wait_review_answerable, wait_trace, wai
 from build_config import requires
 from test_ai_changeset import _revert_all, _trace_text, _git_repo, ORIG
 from test_ai_changeset_record import _messages, _pane, _user_file, ALL_REVERTED, USER_DATA
-from test_ai_host_dial_and_interrupt import _host_build
 
 pytestmark = [
     requires("enable-ai"),
-    pytest.mark.skipif(not _host_build(), reason="built without --enable-ai-agent-host"),
+    requires("enable-ai-agent-host"),
 ]
 
 NEEDS_GIT = needs("git")

@@ -11,26 +11,14 @@ what the agent wrote, revertible with one Ctrl-U.
 Needs a build with --enable-ai-agent-host (the menu entry and the code only exist
 then); skips otherwise.
 """
-import os
-import subprocess
 import textwrap
-import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN, pane_text_with_history, wait_screen, wait_trace
+from build_config import requires
+from wpe_driver import WpeSession, ALT,pane_text_with_history, wait_screen, wait_trace
 
 MARK = "HOSTWROTETHIS"
 
 
-def _host_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"AIHostAdapter text needs AIHostCommand" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _host_build(),
-                                reason="built without --enable-ai-agent-host")
+pytestmark = requires("enable-ai-agent-host")
 
 MOCK = textwrap.dedent('''\
     import sys, json

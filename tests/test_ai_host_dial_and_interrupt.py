@@ -15,25 +15,13 @@ alive; an engine that ignores the request is ended at AIToolTimeout.
 
 Needs a build with --enable-ai-agent-host; skips otherwise.
 """
-import os
 import time
-import subprocess
 import textwrap
-import pytest
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen
+from build_config import requires
+from wpe_driver import WpeSession, ALT,wait_screen
 
 
-def _host_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"AIHostAdapter text needs AIHostCommand" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _host_build(),
-                                reason="built without --enable-ai-agent-host")
+pytestmark = requires("enable-ai-agent-host")
 
 # The fake asks for one tool and records the editor's answer on disk, so the
 # test reads what the CLI received rather than what the pane claims.

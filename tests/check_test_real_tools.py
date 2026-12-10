@@ -23,6 +23,12 @@ Rule T5: a live file (test_*_live*.py, and tests/live_ai.py) whose first
 statement after its docstring and its imports is not a call of
 require_live_gate().  That call is the gate that does not depend on conftest:
 without it a run with --noconftest imports the file and reaches the engine.
+Rule T6: a program that inspects a binary (strings, ldd, otool, nm, objdump,
+readelf) started with the editor (WPE_BIN or XWPE_BIN) among its arguments,
+or the editor opened as a file: a private probe of what the build contains.
+tests/build_config.py asks the editor's own `--version` line, and its
+requires() is the one way a row learns what was built in.  The allow file
+holds no T6 line, and a count of it may not rise.
 
 The sites that remain are counted per file and rule in
 tests/test-real-tools.allow (`file rule count reason`); a count may only
@@ -56,7 +62,11 @@ RULE_EDITOR = "T2"
 RULE_OPT_OUT = "T3"
 RULE_ABSOLUTE = "T4"
 RULE_GATE = "T5"
-RULES = (RULE_PROGRAM, RULE_EDITOR, RULE_OPT_OUT, RULE_ABSOLUTE, RULE_GATE)
+RULE_PROBE = "T6"
+RULES = (RULE_PROGRAM, RULE_EDITOR, RULE_OPT_OUT, RULE_ABSOLUTE, RULE_GATE,
+         RULE_PROBE)
+# Programs that read a binary to learn what it holds.
+INSPECT_PROGRAMS = ("strings", "ldd", "otool", "nm", "objdump", "readelf")
 GATE_CALL = "require_live_gate"
 # Not a test_*_live*.py name, but it reaches the local Ollama at import.
 GATE_EXTRA_FILES = (os.path.join("tests", "live_ai.py"),)
@@ -120,6 +130,14 @@ CANARIES = {
                          RULE_PROGRAM),
     "pexpect_from.py": ('from pexpect import run\nrun("newengine")\n',
                         RULE_PROGRAM),
+    "probe_strings.py": ('import subprocess, os\n'
+                         'subprocess.run(["strings", os.path.abspath(WPE_BIN)])\n',
+                         RULE_PROBE),
+    "probe_ldd_gui.py": ('import subprocess\n'
+                         'subprocess.run(["ldd", XWPE_BIN])\n', RULE_PROBE),
+    "probe_list.py": ('for cmd in (["otool", "-L", XWPE_BIN], ["ldd", XWPE_BIN]):\n'
+                      '    pass\n', RULE_PROBE),
+    "probe_open.py":('data = open(WPE_BIN, "rb").read()\n', RULE_PROBE),
     "which.py": ('import shutil\nshutil.which("claude")\n', RULE_ABSOLUTE),
     "path.py": ('CMD = "/home/x/.local/bin/claude -p"\n', RULE_ABSOLUTE),
     "host.py": ('TEXT = "AIHostCommand=/opt/x/engine"\n', RULE_ABSOLUTE),
@@ -254,6 +272,33 @@ def _program_rule(call, aliases):
     return RULE_PROGRAM
 
 
+def _probe_hit(call, aliases):
+    """True when @call inspects the editor binary: a program of
+    INSPECT_PROGRAMS started with the editor among its arguments, or the
+    editor opened as a file."""
+    name = _call_name(call, aliases)
+    if name == "open":
+        return bool(call.args) and _mentions_editor(call.args[0])
+    if not _is_start_call(name):
+        return False
+    program = _literal_program(_program_node(call, aliases))
+    if program is None or os.path.basename(program) not in INSPECT_PROGRAMS:
+        return False
+    return any(_mentions_editor(arg) for arg in call.args)
+
+
+def _probe_command(node):
+    """True for a command line written as a list that runs a program of
+    INSPECT_PROGRAMS on the editor, wherever the list is used afterwards."""
+    if not isinstance(node, (ast.List, ast.Tuple)) or not node.elts:
+        return False
+    head = node.elts[0]
+    if not (isinstance(head, ast.Constant) and isinstance(head.value, str)):
+        return False
+    return (os.path.basename(head.value) in INSPECT_PROGRAMS
+            and any(_mentions_editor(item) for item in node.elts[1:]))
+
+
 def _docstring_nodes(tree):
     """The ids of the string nodes that are docstrings."""
     ids = set()
@@ -321,6 +366,9 @@ def offences(source, name="<source>", live=False):
             rule = _program_rule(node, aliases)
             if rule:
                 found[rule].append(line)
+        if (isinstance(node, ast.Call) and _probe_hit(node, aliases)) \
+                or _probe_command(node):
+            found[RULE_PROBE].append(line)
         if live:
             continue
         if _opt_out_hit(node):

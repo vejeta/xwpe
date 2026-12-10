@@ -12,14 +12,11 @@ what the review lists, what `r` does on disk and what the last line says.
 
 Run: WPE_BIN=$PWD/wpe pytest tests/test_ai_changeset_nocopy.py (as wpe).
 """
-import os
 import re
-import subprocess
 import textwrap
 
-import pytest
 from host_tools import needs
-from wpe_driver import WpeSession, ALT, WPE_BIN, wait_review_answerable, wait_trace
+from wpe_driver import WpeSession, ALT,wait_review_answerable, wait_trace
 from gui_owner import REVERT_ALL_DONE
 from build_config import requires
 from test_ai_changeset import _auto_run, _revert_all, _trace_text
@@ -28,16 +25,6 @@ from test_ai_changeset_record import _messages, _pane, _run_cmd, _user_file, ALL
 pytestmark = [
     requires("enable-ai"),
 ]
-
-
-def _host_build():
-    """Is the hosted engine in this build?  Its row skips otherwise."""
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"AIHostAdapter text needs AIHostCommand" in out
-    except Exception:
-        return False
 
 
 WAIT_S = 30
@@ -136,7 +123,7 @@ def test_a_dot_file_of_the_users_rewritten_by_a_command_is_an_ordinary_row(tmp_p
 
 
 # @scenario SC-ai-checkpoint-nocopy-06
-@pytest.mark.skipif(not _host_build(), reason="built without --enable-ai-agent-host")
+@requires("enable-ai-agent-host")
 def test_a_hosted_engine_writing_without_asking_or_telling_is_a_row(tmp_path):
     """The engine rewrites sub/x in place and reports no tool, so the editor knew of
     nothing and could copy nothing.  The review, opened when the session ends, lists

@@ -15,21 +15,7 @@ exercises.
 """
 import os
 import time
-import subprocess
-import pytest
 from wpe_driver import WpeSession, WPE_BIN
-
-
-def _prog_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"No Files to compile" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _prog_build(), reason="wpe built without the programming layer")
 
 
 def test_f9_on_project_without_cmp_does_not_crash(tmp_path):

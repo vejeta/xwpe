@@ -7,22 +7,14 @@ the TLS handshake + the SSE streaming parse end to end through the editor.  Run:
   ANTHROPIC_API_KEY=... WPE_BIN=../wpe python -m pytest tests/test_ai_live.py -v
 """
 import os
-import subprocess
 import pytest
+import build_config
 import live_ai
+from build_config import requires
 from live_gate import require_live_gate
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT
 
 require_live_gate()
-
-
-def _tls_build():
-    try:
-        out = subprocess.run(["ldd", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"libssl" in out or b"libtls" in out
-    except Exception:
-        return False
 
 
 REPLY_BUDGET = 150   # seconds at scale 1 for the model to finish its reply
@@ -81,13 +73,13 @@ def test_ai_live_openai_compatible(tmp_path):
     endpoint, model, reason = live_ai.openai_compatible()
     if reason:
         pytest.skip(reason)
-    if live_ai.endpoint_needs_tls(endpoint) and not _tls_build():
+    if live_ai.endpoint_needs_tls(endpoint) and not build_config.built("enable-ai-tls"):
         pytest.skip("wpe built without TLS, endpoint is https")
     disp = _chat(tmp_path, "openai", endpoint, model)
     assert _reply_shows_answer(disp), "model reply not visible in pane:\n" + disp
 
 
-@pytest.mark.skipif(not _tls_build(), reason="wpe built without TLS")
+@requires("enable-ai-tls")
 @pytest.mark.skipif(not os.environ.get("ANTHROPIC_API_KEY"),
                     reason="ANTHROPIC_API_KEY not set")
 def test_ai_live_claude(tmp_path):

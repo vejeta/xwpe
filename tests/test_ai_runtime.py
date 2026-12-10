@@ -17,7 +17,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 from gui_owner import trace_line
-from wpe_driver import (WpeSession, ALT, WAIT_SCALE, WPE_BIN, assistant_build,
+from build_config import requires
+from wpe_driver import (WpeSession, ALT, WAIT_SCALE,
                         pane_text_with_history, wait_screen, wait_trace,
                         wait_until)
 
@@ -25,8 +26,7 @@ from wpe_driver import (WpeSession, ALT, WAIT_SCALE, WPE_BIN, assistant_build,
 # the file's path, which wraps over rows and scrolls this start above the view.
 BUILD_COMMAND_LINE = "[fix-build] build command: gcc -fsyntax-only -Wall"
 
-pytestmark = pytest.mark.skipif(not assistant_build(),
-                                reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 SEED = "int main(void){return 0;}\n"
 REFUSED_ENDPOINT = "http://127.0.0.1:1"      # port 1: nothing listens, connect() is refused
@@ -244,15 +244,6 @@ def options_ai_env(tmp_path, endpoint, **extra):
 
 def open_ai_options(s):
     s.key(ALT.OPTIONS, delay=0.5); s.key("i", delay=0.8)
-
-
-def tls_build():
-    try:
-        out = subprocess.run(["ldd", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"libssl" in out or b"libtls" in out
-    except Exception:
-        return False
 
 
 # ------------------------------------------------------------------ tests --
@@ -564,7 +555,7 @@ def test_listing_on_silent_endpoint_is_abandoned_by_esc(tmp_path):
 
 
 # @scenario SC-ai-runtime-02
-@pytest.mark.skipif(not tls_build(), reason="wpe built without TLS")
+@requires("enable-ai-tls")
 def test_chat_over_https_on_silent_endpoint_stays_live_and_ends_at_deadline(tmp_path):
     srv = SilentServer()
     host = "127.0.0.1:%d" % srv.port
@@ -807,7 +798,7 @@ def reply_to_prompt(rows, prompt_row):
 
 
 # @scenario SC-ai-runtime-05
-@pytest.mark.skipif(not tls_build(), reason="wpe built without TLS")
+@requires("enable-ai-tls")
 def test_tls_untrusted_certificate_names_endpoint_reason_and_ca_advice(tmp_path):
     srv = self_signed_tls_server(tmp_path)
     port = srv.server_address[1]
@@ -822,7 +813,7 @@ def test_tls_untrusted_certificate_names_endpoint_reason_and_ca_advice(tmp_path)
 
 
 # @scenario SC-ai-runtime-05
-@pytest.mark.skipif(not tls_build(), reason="wpe built without TLS")
+@requires("enable-ai-tls")
 def test_tls_peer_closing_in_handshake_names_endpoint_without_ca_advice(tmp_path):
     srv = ClosingServer()
     try:

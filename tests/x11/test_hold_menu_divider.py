@@ -12,22 +12,13 @@ a time: a row that ran is the assistant's pane in the trace, and the screen
 that never settles on the expected picture fails the wait.
 """
 import re
-import subprocess
 
 import pytest
 
 import gui_owner as owner_api
-from conftest import changed_pixels, XWPE_BIN
+from build_config import requires_gui
+from conftest import changed_pixels
 from test_box_layout import _door, _window, CELL_W, CELL_H
-
-
-def _has_ai():
-    try:
-        out = subprocess.run(["strings", XWPE_BIN],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"Alt-G AI" in out
-    except Exception:
-        return False
 
 
 AI_ENV = {
@@ -97,7 +88,7 @@ def _drag_from_the_ask_row_to(xwpe, ask, where):
 
 
 # @scenario SC-hold-menu-divider-01
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
 def test_a_release_on_a_divider_runs_no_row_and_the_dropdown_stays(xwpe):
     """Pressed on the Ask row, dragged onto the divider and let go there: the
@@ -111,7 +102,7 @@ def test_a_release_on_a_divider_runs_no_row_and_the_dropdown_stays(xwpe):
 
 
 # @scenario SC-hold-menu-divider-02
-@pytest.mark.skipif(not _has_ai(), reason="xwpe built without --enable-ai")
+@requires_gui("enable-ai")
 @pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
 def test_a_release_off_the_dropdown_closes_it_and_runs_nothing(xwpe):
     """Pressed on the Ask row, dragged out onto the text and let go: the
