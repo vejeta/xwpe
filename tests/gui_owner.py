@@ -1985,8 +1985,10 @@ class Owner:
             return []
         self._finished = True
         late = []
+        exit_errors = []
         for owned in self.ledger.entries():
             late.extend(owned.end_collect())
+            exit_errors.extend(self._leftover_exit_errors(owned))
         late.extend(self._final_sweep())
         farm_error = self._collect_stray_hits_held()
         removal_error = self._remove_everything_made()
@@ -1994,11 +1996,28 @@ class Owner:
             _release_subreaper()
             self._begun = False
         self.write_leak_file()
+        if exit_errors:
+            raise exit_errors[0]
         if farm_error is not None:
             raise farm_error
         if removal_error is not None:
             raise removal_error
         return [leak for leak in late if not leak.declared]
+
+    def _leftover_exit_errors(self, owned):
+        """The errors for how a process that no row ended came to its end.
+
+        A process still in the ledger when the session ends was left by a
+        row that did not end it (a driver built outside a fixture, a
+        helper started and forgotten).  Ending it is not the whole job: an
+        editor found dead of a crash signal in that state would otherwise
+        pass in silence, because the row that could have judged it is gone.
+        The error names the process by its label, so the row that left it
+        is found.  An empty list for a process that was ended before."""
+        error = owned.exit_error()
+        if error is None:
+            return []
+        return [error]
 
     def _remove_everything_made(self):
         """Run every removal of the session's end, one after another.  A

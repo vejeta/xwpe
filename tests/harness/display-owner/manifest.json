@@ -814,6 +814,20 @@
    "needs": ["pidfd"]
   },
   {
+   "id": "SC-harness-owner-93",
+   "requirement": "A terminal row whose wpe dies of a crash signal fails the row unless the row declared the crash",
+   "layer": "ncurses",
+   "test": "tests/test_test_crashes.py::test_a_wpe_that_dies_of_sigsegv_at_the_end_of_a_row_fails_the_row",
+   "status": "new"
+  },
+  {
+   "id": "SC-harness-owner-94",
+   "requirement": "A process no row ended and whose end was a crash signal is named when the owner finishes",
+   "layer": "ncurses",
+   "test": "tests/test_test_crashes.py::test_a_leftover_that_crashed_is_named_when_the_owner_finishes",
+   "status": "new"
+  },
+  {
    "id": "SC-harness-owner-92",
    "requirement": "Bytes still in flight when the last read starts are read to the end",
    "layer": "ncurses",
