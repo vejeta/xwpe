@@ -38,6 +38,7 @@ QUESTIONS = {
 FAULT_VAR = "XWPE_TEST_FAULT"
 REFUSED_ROW = "git-refused"
 UNANSWERED_ROW = "git-unanswered"
+SANDBOX_REFUSED_ROW = "git-sandbox-refused"
 
 
 def _row(row, question, start):
@@ -52,6 +53,11 @@ def _row(row, question, start):
 def refused(question, start=1):
     """Starts of @question end as when the sandbox that holds git would not start."""
     return _row(REFUSED_ROW, question, start)
+
+
+def sandbox_refused(question, start=1):
+    """As refused(), and the run remembers the refusal for that question's side, as a real refusal does."""
+    return _row(SANDBOX_REFUSED_ROW, question, start)
 
 
 def unanswered(question, start=1):

@@ -1408,32 +1408,65 @@ static int ws_gitq_started[WS_GITQ_COUNT];
 
 /**
  * ws_git_seam_status - The status a test asks this start to end with, before any room is made.
- * @q: the question.
- * Return: WS_GIT_SEAM_NONE, or the status of a sandbox that would not start (git-refused) or of a git that
- * gave neither answer (git-unanswered), from the k-th start of the question the row names.
+ * @q: the question; @remembered: set to 1 when the end is a refusal the run must remember for its side
+ * (git-sandbox-refused), as a real refusal makes it, else 0.
+ * Return: WS_GIT_SEAM_NONE, or the status of a sandbox that would not start (git-refused,
+ * git-sandbox-refused) or of a git that gave neither answer (git-unanswered), from the k-th start of the
+ * question the row names.
  *
  * What a test gets: the same end a real refusal makes, at one question and one start of it, so the
  * sentence the user reads is shown without breaking every other start of the editor's git.
  */
-static int ws_git_seam_status(WsGitQ q)
+static int ws_git_seam_status(WsGitQ q, int *remembered)
 {
  int refused = wpe_test_fault_count(WPE_TEST_FAULT_GIT_REFUSED) == ws_gitq_number[q];
+ int real = wpe_test_fault_count(WPE_TEST_FAULT_GIT_SANDBOX_REFUSED) == ws_gitq_number[q];
  int neither = wpe_test_fault_count(WPE_TEST_FAULT_GIT_UNANSWERED) == ws_gitq_number[q];
  int from;
 
- if (!refused && !neither) return WS_GIT_SEAM_NONE;
- from = wpe_test_fault_entry(refused ? WPE_TEST_FAULT_GIT_REFUSED : WPE_TEST_FAULT_GIT_UNANSWERED);
+ *remembered = 0;
+ if (!refused && !real && !neither) return WS_GIT_SEAM_NONE;
+ if (refused) from = wpe_test_fault_entry(WPE_TEST_FAULT_GIT_REFUSED);
+ else if (real) from = wpe_test_fault_entry(WPE_TEST_FAULT_GIT_SANDBOX_REFUSED);
+ else from = wpe_test_fault_entry(WPE_TEST_FAULT_GIT_UNANSWERED);
  if (++ws_gitq_started[q] < from) return WS_GIT_SEAM_NONE;
- return refused ? WPE_FACE_EXIT_REFUSED : WS_GIT_EXIT_NEITHER;
+ *remembered = !refused && real;
+ return (refused || real) ? WPE_FACE_EXIT_REFUSED : WS_GIT_EXIT_NEITHER;
 }
 
-/** Has a start of the editor's git in this run ended as the sandbox's own refusal? */
-static int ws_git_refused_in_run;
+/*
+ * The containment plan a start is held by decides what the sandbox refuses.  The reads of the checkpoint
+ * and the review (and the facts about the repository) share one side; a commit is held by a plan of its
+ * own for each signing agent it reaches, so a refusal of one is no news of the others.
+ */
+#define WS_GIT_SIDE_READ        0                                  /* every start that is not a commit */
+#define WS_GIT_SIDE_COMMIT      1                                  /* a commit, plus WPE_CONTAIN_SIGN_* */
+#define WS_GIT_SIDE_COUNT       (WS_GIT_SIDE_COMMIT + WPE_CONTAIN_SIGN_GPG + 1)
+
+/** Has a start of each side of the editor's git in this run ended as the sandbox's own refusal? */
+static int ws_git_refused_in_run[WS_GIT_SIDE_COUNT];
+
+/**
+ * ws_git_side_of - The side whose latch a start of this kind and signing belongs to.
+ * @kind: WS_GIT_KIND_*; @signing: WPE_CONTAIN_SIGN_* (a commit only).
+ * Return: an index below WS_GIT_SIDE_COUNT.
+ *
+ * What the user gets: the sandbox refusing the commit's start does not stop the review's reads, which are
+ * held by another plan.
+ */
+static int ws_git_side_of(int kind, int signing)
+{
+ if (kind != WS_GIT_KIND_COMMIT) return WS_GIT_SIDE_READ;
+ if (signing == WPE_CONTAIN_SIGN_SSH || signing == WPE_CONTAIN_SIGN_GPG) return WS_GIT_SIDE_COMMIT + signing;
+ return WS_GIT_SIDE_COMMIT;
+}
 
 /** ws_git_run_forget - A new checkpoint: a refusal of the sandbox in the run before does not bind this one. */
 static void ws_git_run_forget(void)
 {
- ws_git_refused_in_run = 0;
+ int side;
+
+ for (side = 0; side < WS_GIT_SIDE_COUNT; side++) ws_git_refused_in_run[side] = 0;
 }
 
 /**
@@ -1470,15 +1503,16 @@ static char *ws_git_run_with(WsGitQ q, const char *cmd, int *status, int kind, i
  const WpeContainRoom *held = use ? use->held : NULL;
  int with_store = kind == WS_GIT_KIND_READ && ws_store.path[0] && ck_priv_objects[0] && ck_priv_index[0];
  char *line, *out;
- int st = WS_GIT_ROOM_REFUSED, seam = ws_git_seam_status(q);
+ int remembered, st = WS_GIT_ROOM_REFUSED, seam = ws_git_seam_status(q, &remembered);
 
  *status = st;
  if (seam != WS_GIT_SEAM_NONE) {
   *status = seam;
+  if (remembered) ws_git_refused_in_run[ws_git_side_of(kind, signing)] = 1;   /* as the end of a real start does */
   ws_git_trace_reply(q, seam);
   return ws_strdup("");
  }
- if (ws_git_refused_in_run) {              /* the sandbox would not start for this run: no question starts it again */
+ if (ws_git_refused_in_run[ws_git_side_of(kind, signing)]) {   /* the sandbox would not start this plan in this run: no question of it starts again */
   *status = WPE_FACE_EXIT_REFUSED;
   ws_git_trace_reply(q, *status);
   return ws_strdup("");
@@ -1504,7 +1538,7 @@ static char *ws_git_run_with(WsGitQ q, const char *cmd, int *status, int kind, i
  wpe_contain_start_gives(NULL, NULL);
  free(line);
  *status = st;
- if (ws_git_reply_of(st) == WS_GIT_REFUSED) ws_git_refused_in_run = 1;
+ if (ws_git_reply_of(st) == WS_GIT_REFUSED) ws_git_refused_in_run[ws_git_side_of(kind, signing)] = 1;
  ws_git_trace_reply(q, st);
  ws_git_room_finish(&room, use, st == 0);
  return out;

@@ -270,11 +270,12 @@ static void case_the_line_says_what_to_correct(void)
  check(line_has(line, "'undo:1@0'", "the entry after '@'", "1 to 1000000"), "line: a bad entry");
 }
 
-/** The two rows that stand for an editor's git that was refused or gave no answer. */
+/** The rows that stand for an editor's git that was refused (and remembered, or not) or gave no answer. */
 static void case_the_git_rows_are_read_with_a_start(void)
 {
- const char *const names[] = { "git-refused", "git-unanswered" };
- const WpeTestFault ids[] = { WPE_TEST_FAULT_GIT_REFUSED, WPE_TEST_FAULT_GIT_UNANSWERED };
+ const char *const names[] = { "git-refused", "git-unanswered", "git-sandbox-refused" };
+ const WpeTestFault ids[] = { WPE_TEST_FAULT_GIT_REFUSED, WPE_TEST_FAULT_GIT_UNANSWERED,
+                              WPE_TEST_FAULT_GIT_SANDBOX_REFUSED };
  size_t i;
 
  for (i = 0; i < sizeof ids / sizeof ids[0]; i++)

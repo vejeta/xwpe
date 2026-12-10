@@ -20,7 +20,7 @@ from test_ai_contain_round13 import _hooks, _head
 from test_ai_contain_d185_commit import RUN_EDIT, _env, _open_review, _press_c, _screen, _session, _end_of_commit
 from test_ai_contain_d185_box import _wait_box
 from test_ai_contain_d185_box_fixes import UNLISTED_HOOK, _each_yes_all
-from git_questions import refused, unanswered
+from git_questions import refused, sandbox_refused, unanswered
 
 pytestmark = [
     pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
@@ -192,3 +192,59 @@ def test_an_apply_whose_clean_question_got_no_answer_says_git_did_not_answer(tmp
     assert _head(ws, tmp_path) == before, "a commit was made though the apply was refused:\n" + _trace_text(trace)[-600:]
     assert "u.c cannot be applied: " + NOT_ANSWERED in shown, shown[-800:]
     assert "have not committed" not in shown, shown[-800:]
+
+
+COMMIT_END_LINE = "changeset commit end"
+START_LINE = "agent tool pid="
+
+
+def _refused_lines(trace, question=None):
+    """The trace lines that say a start of @question (any question when None) was refused by the sandbox."""
+    prefix = QUESTION_LINE + ((question + " ") if question else "")
+    return [l for l in trace.splitlines() if prefix in l and "reply=refused" in l]
+
+
+def _starts_after_commit_end(trace):
+    """How many starts the trace counts after the end of the commit."""
+    return trace.split(COMMIT_END_LINE, 1)[1].count(START_LINE)
+
+
+def _commit_then_rebuilt_review(tmp_path, more):
+    """Press `c` in a review with @more armed and wait for the review that is rebuilt after it; the trace."""
+    ws = tmp_path / "ws"
+    _repo(ws)
+
+    def commit(s, trace):
+        _press_c(s)
+        _end_of_commit(s, trace)
+        s._drain(3.0)
+
+    return _session(tmp_path, ws, RUN_EDIT, commit, more=more)[1]
+
+
+# @scenario SC-ai-git-question-write-16
+def test_a_refused_commit_start_does_not_refuse_the_reads_that_follow(tmp_path):
+    """git-sandbox-refused:commit on `c`: the review rebuilt after it still starts its reads.
+
+    The sandbox refusing the commit's plan is no news of the read plan.  Red when one latch refuses every
+    later start of the run: the rebuilt review's questions then end as refused without a start.
+    """
+    trace = _commit_then_rebuilt_review(tmp_path, sandbox_refused("commit"))
+    assert len(_refused_lines(trace, "commit")) == 1, "the commit's start was not refused:\n" + trace[-800:]
+    assert not _refused_lines(trace, "where"), trace[-800:]
+    assert _starts_after_commit_end(trace) > 0, "no read was started after the refusal:\n" + trace[-800:]
+    others = [l for l in _refused_lines(trace) if (QUESTION_LINE + "commit ") not in l]
+    assert not others, "a read was refused for the commit's refusal:\n" + "\n".join(others)
+
+
+# @scenario SC-ai-git-question-write-16
+def test_a_second_start_of_the_side_the_sandbox_refused_is_not_started(tmp_path):
+    """git-sandbox-refused:where@2 on `c`: the reads of the same side that follow are refused without a start.
+
+    The refusal is remembered for the read plan as a real one is.  A git-refused row at the same place
+    leaves every later read to start (the row above), so only a row that sets the latch shows the latch.
+    """
+    trace = _commit_then_rebuilt_review(tmp_path, sandbox_refused("where", start=2))
+    assert _refused_lines(trace, "where"), "the question was not refused:\n" + trace[-800:]
+    others = [l for l in _refused_lines(trace) if (QUESTION_LINE + "where ") not in l]
+    assert others, "a later start of the refused side was made:\n" + trace[-800:]
