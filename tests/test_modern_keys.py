@@ -16,7 +16,6 @@ is a chord) do what the Borland style's did only in the Borland style.
 import os
 import re
 import subprocess
-import time
 
 import pytest
 
@@ -259,9 +258,7 @@ def test_the_borland_control_letters_still_work_in_borland(tmp_path):
 def test_ctrl_q_quits(tmp_path):
     with WpeSession(str(tmp_path), "abc\n", filename="t.txt", env_extra=MODERN) as w:
         w.key(CTRL_Q, delay=0.5)
-        deadline = time.time() + QUIT_WAIT_S
-        while w.alive() and time.time() < deadline:
-            w.key(delay=0.2)
+        w.ended_within(QUIT_WAIT_S, what="Ctrl-Q to quit the editor")
         assert not w.alive(), "Ctrl-Q left the editor running"
 
 

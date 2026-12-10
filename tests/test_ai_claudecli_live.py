@@ -5,10 +5,21 @@ extra dependency).  Self-skips unless the `claude` binary is on PATH.
 import os
 import subprocess
 import pytest
+import gui_owner
 import live_ai
 from host_tools import needs
 from live_gate import require_live_gate
-from wpe_driver import WpeSession, ALT, WPE_BIN
+from wpe_driver import WpeSession, ALT, WPE_BIN, wait_trace, wait_until
+
+CLI_CHAT_WAIT_S = 120      # claude -p takes a while (idle machine)
+CLI_AGENT_WAIT_S = 150
+
+
+def _agent_run_has_ended(trace):
+    """True once the trace shows a tool call, a conversation error or the
+    end of the agent's run: the point after which nothing more is waited for."""
+    text = gui_owner.trace_text(trace)
+    return "agent tool=" in text or "conv error" in text or "agent done" in text
 
 require_live_gate()
 
@@ -46,16 +57,11 @@ def test_ai_claudecli_chat(tmp_path):
         s.key("Reply with exactly the single word PONG")
         s.key("\r", delay=2.0)
         # claude -p takes a while; wait for completion
-        waited = 0.0
-        while waited < 120:
-            s._drain(2.0)
-            waited += 2.0
-            if trace.exists() and "chat done" in trace.read_text():
-                break
+        completed = wait_trace(s, trace, "chat done", CLI_CHAT_WAIT_S)
         disp = "\n".join(s.display())
     txt = trace.read_text() if trace.exists() else ""
     assert "backend=claudecli" in txt, txt
-    assert "chat done" in txt, "claude CLI never completed:\n" + txt
+    assert completed and "chat done" in txt, "claude CLI never completed:\n" + txt
     assert "pong" in disp.lower(), "reply not visible in pane:\n" + disp
     # The editor resumes a conversation only with a session id of the shape
     # 8-4-4-4-12 hex digits (wpe_ai_session_id_valid) and says "resume id
@@ -89,14 +95,11 @@ def test_ai_claudecli_agent_uses_tool_protocol(tmp_path):
         s.key(ALT.AI); s.key("g")
         s.key("Run list_dir on the current directory, then reply DONE. Change nothing.")
         s.key("\r", delay=2.0)
-        waited = 0.0
-        while waited < 150:
-            s._drain(2.0); waited += 2.0
-            t = trace.read_text() if trace.exists() else ""
-            if "agent tool=" in t or "conv error" in t or "agent done" in t:
-                break
+        finished = wait_until(s, lambda: _agent_run_has_ended(trace), CLI_AGENT_WAIT_S,
+                              what="the agent's tool, error or end in the trace")
         txt = trace.read_text() if trace.exists() else ""
     if "conv error" in txt or "Not logged in" in txt or "could not start" in txt:
         pytest.skip("claude CLI not logged in for this HOME")
     assert "agent tool=list_dir" in txt, \
-        "claudecli agent did not run our TOOL protocol (dial->own-tools regression?):\n" + txt
+        "claudecli agent did not run our TOOL protocol (dial->own-tools regression?)" \
+        " (trace ended: %s):\n%s" % (finished, txt)

@@ -48,7 +48,8 @@ def open_wpe(files, workdir, term='xterm-256color', extra_env=None):
     env.update(extra_env or {})
     owned = gui_owner.Terminal.start(
         gui_owner.current(), WPE, list(files), workdir, workdir, master, slave,
-        (COLS, ROWS), extra_env=env)
+        (COLS, ROWS), extra_env=env,
+        on_output=gui_owner.screen_feeder(stream), read_in_waits=True)
     os.close(slave)
     return owned.proc, master, screen, stream
 
@@ -68,17 +69,14 @@ ROUTES = (KEY_ROUTE, MENU_ROUTE)
 
 
 def drain(master, stream, timeout):
-    end = time.time() + timeout * WAIT_SCALE
-    while time.time() < end:
-        r, _, _ = select.select([master], [], [], 0.1)
-        if r:
-            try:
-                data = os.read(master, 65536)
-            except OSError:
-                return
-            if not data:
-                return
-            stream.feed(data.decode('utf-8', 'replace'))
+    """Let @timeout seconds (stretched by the wait scale) go by while the
+    owner feeds the editor's output to @stream (the sink open_wpe gave it).
+    A window over an editor that has already ended has nothing to read and
+    returns at once, as a read of a closed terminal always did."""
+    try:
+        gui_owner.read_for(timeout, "the editor's answer")
+    except gui_owner.OwnerRefused:
+        return
 
 
 def _owned_by(proc):
@@ -90,6 +88,15 @@ def _owned_by(proc):
 
 
 QUIT_END_WAIT_S = 10          # how long the editor has to end after Alt-X
+QUIT_SEEN_S = 3               # how long a row reads while it ends before it looks at the result
+
+
+def _editor_ends(proc, seconds):
+    """True when the editor @proc ends within @seconds (stretched by the
+    wait scale) while the owner reads its terminal; False when it is still
+    running then.  The caller reads the exit status itself."""
+    return gui_owner.holds_within(lambda: proc.poll() is not None,
+                                  "the editor to end after Alt-X", seconds)
 
 
 def _ended_within(proc, seconds):
@@ -228,11 +235,9 @@ def _run_checks():
     proc, m, scr, st = open_wpe(['e.c'], wd)
     drain(m, st, 1.5)
     os.write(m, b'\x1bx')
-    t0 = time.time()
-    while time.time() - t0 < 3 and proc.poll() is None:
-        drain(m, st, 0.2)
+    ended = _editor_ends(proc, QUIT_SEEN_S)
     rec('§4', 'Alt-X quits cleanly',
-        'PASS' if proc.poll() is not None else 'FAIL',
+        'PASS' if ended else 'FAIL',
         f'poll={proc.poll()}')
     cleanup(proc, m)
 
@@ -244,12 +249,11 @@ def _run_checks():
         os.write(m, b'zz'); drain(m, st, 0.3)      # change the file so Save has work
         action(m, st, route, b'\x1bOQ', b'\x1bf', b's')   # F2 / File -> Save
         os.write(m, b'\x1bx')
-        t0 = time.time()
-        while time.time() - t0 < 3 and proc.poll() is None:
-            drain(m, st, 0.2)
+        ended = _editor_ends(proc, QUIT_SEEN_S)
         _ended_within(proc, QUIT_END_WAIT_S)
         rec('§4', f'F2 save then Alt-X quit ({route})',
-            'PASS' if open(fp).read().startswith('zzint s()') else 'FAIL')
+            'PASS' if open(fp).read().startswith('zzint s()') else 'FAIL',
+            f'ended within {QUIT_SEEN_S} s: {ended}')
         cleanup(proc, m)
 
     for route in ROUTES:
@@ -300,13 +304,11 @@ def _run_checks():
     drain(m, st, 1.5)
     drew = screen_has(scr, 'int main')
     os.write(m, b'\x1bx')
-    t0 = time.time()
-    while time.time() - t0 < 3 and proc.poll() is None:
-        drain(m, st, 0.2)
+    ended = _editor_ends(proc, QUIT_SEEN_S)
     code = proc.poll()
     rec('§5', 'wpe runs, draws the file and quits with DISPLAY unset',
         'PASS' if drew and code == 0 else 'FAIL',
-        f'drew={drew} exit={code}')
+        f'drew={drew} exit={code} ended={ended}')
     cleanup(proc, m)
 
     graphical = os.path.exists(os.path.join(TOP, 'xwpe'))
