@@ -16,6 +16,7 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+from build_config import requires
 import gui_owner
 from wpe_driver import (WpeSession, ALT, WPE_BIN, pane_text_with_history,
                         contain_word, wait_screen, wait_trace)
@@ -51,16 +52,7 @@ WAIT_SCALE = gui_owner.wait_scale()
 DIAL_SWITCH_DELAY_MS = int(6000 * WAIT_SCALE)
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"autonomous coding agent" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def _env(tmp_path, reply, policy, **more):

@@ -17,14 +17,14 @@ alone.
 """
 import pytest
 from host_tools import needs
-from test_ai_changeset import _ai_build
+from build_config import requires
 from test_ai_contain_git_escapes import _git, _host, _repo
 from test_ai_contain_round10 import _printf
 from test_ai_contain_round11 import (_commit_answering, _review_then, _forged_blob_is_reachable, FORGE,
                                      FORGED_BLOB_TEXT, QUESTION, KEY_APPLY, KEY_WITHOUT)
 
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("git", "fact:namespaces"),
 ]
 

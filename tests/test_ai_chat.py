@@ -10,24 +10,14 @@ dispatched in e_prog_switch).
 import os
 import subprocess
 import pytest
+from build_config import requires
 from wpe_driver import WpeSession, ALT, WPE_BIN
-
-
-def _ai_build():
-    """True if WPE_BIN was built with --enable-ai (strings finds our marker)."""
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"xwpe console editor" in out   # from the AI system prompt
-    except Exception:
-        return False
 
 
 # The whole file drives the assistant, so the guard covers the whole file: it
 # used to sit on one test of the six, and the other five then ran on a build
 # without --enable-ai and failed for the build's reason rather than the code's.
-pytestmark = pytest.mark.skipif(not _ai_build(),
-                                reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def test_ai_chat_mock(tmp_path):

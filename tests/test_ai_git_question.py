@@ -17,7 +17,7 @@ import subprocess
 import pytest
 import gui_owner
 from host_tools import needs
-from test_ai_changeset import _ai_build
+from build_config import requires
 from test_ai_changeset import ORIG, _trace_text
 from test_ai_contain_d185_commit import RUN_EDIT, _env, _press_c, _session
 from test_ai_contain_git_escapes import _git, _repo, SEED
@@ -25,7 +25,7 @@ from wpe_driver import ALT, WpeSession, wait_trace, wait_until
 from git_questions import refused, unanswered
 
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("git"),
     needs("fact:namespaces"),
 ]

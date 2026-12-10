@@ -30,6 +30,7 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+from build_config import requires
 from wpe_driver import WpeSession, ALT, WPE_BIN, box_text, incoherence, wait_screen
 
 # The picker draws each folder in a row as wide as its box (e_ai_pick keeps
@@ -53,15 +54,6 @@ DIALS = ["ask", "edits", "auto"]
 RUN_POLL_S = 25
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"autonomous coding agent" in out
-    except Exception:
-        return False
-
-
 def _host_build():
     try:
         out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
@@ -71,7 +63,7 @@ def _host_build():
         return False
 
 
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 needs_host = pytest.mark.skipif(not _host_build(),
                                 reason="built without --enable-ai-agent-host")
 

@@ -15,19 +15,11 @@ Red/green: with the pre-fix rebuild the child SIGSEGVs on the first keystroke
 import os
 import subprocess
 import pytest
+from build_config import requires
 from wpe_driver import WpeSession, ALT, WPE_BIN
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"precise code editor" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 # A single logical line well over MAXCOLUM (120), made of real words so it wraps
 # at word boundaries -- exactly the shape of the markdown the assistant emits.

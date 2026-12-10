@@ -19,6 +19,7 @@ arrive on the pty and the first assertion fails.
 import os
 import subprocess
 import pytest
+from build_config import requires
 from wpe_driver import WpeSession, ALT, WPE_BIN, wait_until
 
 ESC = "\033"
@@ -38,16 +39,7 @@ TYPED_AFTER = "STILLTAKESKEYS"
 AGENT_SETTLE_S = 10
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"autonomous coding agent" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def _agent_env(trace):

@@ -18,6 +18,7 @@ import subprocess
 import time
 
 import pytest
+from build_config import requires
 import gui_owner
 from wpe_driver import (WpeSession, ALT, WPE_BIN, title_row, pane_rows,
                         wait_screen)
@@ -43,16 +44,7 @@ WHEEL_UP_OVER_PANE = "\033[<64;20;22M"
 PANE_LINE_PREFIX = "line"
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"xwpe console editor" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def _scaled_ms(ms):

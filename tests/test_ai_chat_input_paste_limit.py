@@ -21,6 +21,7 @@ import os
 import subprocess
 
 import pytest
+from build_config import requires
 from wpe_driver import ALT, WPE_BIN, WpeSession, wait_trace
 
 SEED = "int main(void){return 0;}\n"
@@ -31,16 +32,7 @@ PROMPT_MAX = 32768                      # AI_PROMPT_MAX in we_ai_ui.c
 LIMIT_WORDS = "Input at its limit (%d bytes)" % PROMPT_MAX
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"autonomous coding agent" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def _env(tmp_path):

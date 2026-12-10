@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import pytest
+from build_config import requires
 from host_tools import needs
 from wpe_driver import WpeSession, ALT, WPE_BIN, pane_rows, pane_text_with_history, \
     pty_holds, wait_box_keys, wait_screen, wait_trace, wait_until, \
@@ -27,17 +28,8 @@ from seen_premise import reports_birth_time
 from seen_reuse import fs_type, make_folder_with_number
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"AI changeset" in out
-    except Exception:
-        return False
-
-
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("git"),
 ]
 

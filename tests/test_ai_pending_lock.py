@@ -28,6 +28,7 @@ request is announced as queued and runs after the first.
 import os
 import subprocess
 import pytest
+from build_config import requires
 import gui_owner
 from wpe_driver import WpeSession, ALT, WPE_BIN, wait_screen, wait_trace
 
@@ -53,16 +54,7 @@ CTRL_HOME = "\033[1;5H"        # cursor to the top of the file (line 1, column 1
 ESC = "\033"
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"xwpe console editor" in out
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai")
+pytestmark = requires("enable-ai")
 
 
 def _trace(path):

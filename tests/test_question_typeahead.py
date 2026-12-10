@@ -43,6 +43,7 @@ import stat
 import termios
 
 import pytest
+from build_config import requires
 
 pytest.importorskip("pyte")
 
@@ -67,17 +68,8 @@ IGNORED_PASTE = ("[AI] pasted text ignored:", "answer the question first")
 KEYS_FIRST_ROW = "answer the review first:"
 
 
-def _ai_build():
-    try:
-        out = subprocess.run(["strings", os.path.abspath(WPE_BIN)],
-                             stdout=subprocess.PIPE, timeout=30).stdout
-        return b"AI changeset" in out
-    except Exception:
-        return False
-
-
 pytestmark = [
-    pytest.mark.skipif(not _ai_build(), reason="wpe built without --enable-ai"),
+    requires("enable-ai"),
     needs("git"),
 ]
 
