@@ -2955,6 +2955,7 @@ EXTRA_DIST = \
   tests/test_read_waits_load.py \
   tests/test_regex_start_probe.py \
   tests/test_resize_ncurses.py \
+  tests/test_walk_no_memory_ncurses.py \
   tests/test_row_clock.py \
   tests/test_run_ends.py \
   tests/test_run_folder.py \
@@ -3052,6 +3053,7 @@ EXTRA_DIST = \
   tests/wayland/test_program_name.py \
   tests/wayland/test_question_typeahead.py \
   tests/wayland/test_readonly_padlock.py \
+  tests/wayland/test_walk_no_memory_wayland.py \
   tests/wayland/test_resize_mouse.py \
   tests/wayland/test_resize.py \
   tests/wayland/test_run_folder.py \
