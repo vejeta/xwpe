@@ -120,6 +120,8 @@ EHoldWhy e_hold_follow_retracking(const char *what, EHoldPace pace, EHoldStep st
 /* The pointer in pixels, as the last level read of the hold gave it (to about
    a pixel; a terminal's cell size is one). */
 void e_hold_pointer_pixels(int *px, int *py);
+/* The size of a cell in those units (one by one on the terminal). */
+void e_hold_cell_pixels(int *w, int *h);
 int  e_hold_why_is_desk_change(EHoldWhy why);    /* the desk is not as the hold left it */
 
 /* The backend's wait while a button is held: sleeps in the editor's loop for

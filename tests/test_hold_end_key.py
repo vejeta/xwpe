@@ -14,6 +14,7 @@ hold belongs to the hold: it is not read as a click.
 """
 import pytest
 
+from build_config import requires
 from wpe_driver import WpeSession, ALT, wait_screen
 
 SEED = "int main() { return 0; }\n"
@@ -100,6 +101,7 @@ def test_a_key_typed_while_a_dialog_button_is_held_presses_nothing(tmp_path):
 
 
 # @scenario SC-hold-end-key-04
+@requires("enable-ai")
 def test_a_release_on_a_divider_runs_nothing(tmp_path):
     """The assistant's dropdown is open (the only dropdown with a divider),
     the divider below Build & fix is clicked: nothing ran and the dropdown

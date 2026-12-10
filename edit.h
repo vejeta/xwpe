@@ -695,6 +695,8 @@ void e_status_keep_nomem(const char *what);
 void e_cursor_pos_only(FENSTER *f);
 int e_cursor_display_col(FENSTER *f);
 void e_cursor(FENSTER *f, int sw);
+void e_window_thumbs_show(FENSTER *f);
+void e_thumb_draw(int x, int y, int n, int sw, int frb, int iold, int inew);
 /* What a character primitive returns when the buffer's owner refused the
    change (a window the user cannot change): nothing was changed. */
 #define E_CHAR_REFUSED (-1)
@@ -1265,6 +1267,9 @@ int e_ini_schirm(int argc, char **argv);
 
 extern int (*fk_u_locate)(int x, int y);
 extern int (*fk_u_cursor)(int x);
+/* Whether the display shows its text cursor now (the last fk_cursor); a
+   display that draws no cursor of its own says 1. */
+extern int (*fk_u_cursor_shown)(void);
 extern int (*fk_u_putchar)(int c);
 extern int (*u_bioskey)(void);
 extern int (*e_frb_u_menue)(int sw, struct WpeBox *parent, FENSTER *f, int md);

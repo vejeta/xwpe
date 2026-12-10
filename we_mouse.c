@@ -9,6 +9,7 @@
 #include "edit.h"
 #include "we_rowread.h"
 #include "we_buffer.h"
+#include "we_thumb.h"
 #include "we_lineend.h"
 #include "we_render.h"
 #include "we_mousedrain.h"
@@ -40,9 +41,7 @@
 int e_mouse_cursor();
 void e_scroll_drag_v(FENSTER *f);
 void e_scroll_drag_h(FENSTER *f);
-#ifndef NO_XWINDOWS
 static void e_scroll_drag_end_cursor(FENSTER *f);
-#endif
 
 /**
  * e_mouse_tracking_enable - Ask the terminal to report the mouse.
@@ -766,25 +765,46 @@ static void e_scroll_content(FENSTER *f)
  e_scroll_render_lines(f);
 }
 
-#ifndef NO_XWINDOWS  /* scrollbar fluid-drag helpers: X11-only (Xlib events) */
-static void e_scroll_render_h(FENSTER *f, int new_bx)
+/* scrollbar fluid-drag helpers: every display, through the hold owner */
+/**
+ * e_scroll_pos_for_thumb_place - The least move of the view that puts the
+ * thumb where the pointer is.
+ * @px: where the thumb's start should be, in the track's units;
+ * @track_start: the track's first unit; @span: how far the thumb's start can
+ * go (the track's length less the thumb's);
+ * @range: how far the view can go (the text's size less what shows);
+ * @old_pos: where the view is now.
+ *
+ * What the user sees: the view stays put while the pointer moves inside the
+ * place the thumb is drawn at (a few pixels, or one cell of the terminal's
+ * track), and when the thumb has to change place the view moves only as far
+ * as that place needs, so the thumb is under the pointer on every display,
+ * going up as well as down.  The thumb at the end of its span shows the last
+ * page.
+ *
+ * The painter floors the thumb's start (wpe_thumb_geometry), so a place is
+ * drawn for a run of positions: the thumb is placed at the largest start not
+ * past the pointer, and the view is the position of that run nearest to
+ * @old_pos.
+ */
+static int e_scroll_pos_for_thumb_place(int px, int track_start, int span,
+                                        int range, int old_pos)
 {
- e_window_screen(f)->c.x = new_bx;
- e_schirm(f, 0);
- e_cursor_pos_only(f);
- e_refresh();
-}
+ long long last, first;
+ int place, pos;
 
-static int e_scroll_pixel_to_pos(int px, int track_start, int track_end,
-                                 int total, int visible)
-{
- int pos;
+ if (span <= 0 || range <= 0) return 0;
  if (px < track_start) px = track_start;
- if (px > track_end) px = track_end;
- pos = (int)((double)(px - track_start) / (track_end - track_start)
-       * (total - visible));
+ if (px > track_start + span) px = track_start + span;
+ last = ((long long)(px - track_start + 1) * range + span - 1) / span - 1;
+ if (last > range) last = range;
+ place = (int)(last * span / range);
+ first = ((long long)place * range + span - 1) / span;
+ pos = old_pos;
+ if (pos < first) pos = (int)first;
+ if (pos > last) pos = (int)last;
  if (pos < 0) pos = 0;
- if (pos > total - visible) pos = total - visible;
+ if (pos > range) pos = range;
  return pos;
 }
 
@@ -798,14 +818,52 @@ typedef struct
 {
  FENSTER *f;
  int axis;       /* E_SCROLL_AXIS_H or E_SCROLL_AXIS_V */
- int track_a;    /* the track's first pixel */
- int track_b;    /* and its last */
+ int track_a;    /* the track's first unit (pixel, or cell on the terminal) */
+ int track_len;  /* its length in the same units */
+ int min_len;    /* the shortest the thumb is drawn */
+ int max_len;    /* and the longest: a cell on the terminal */
+ int thumb_len;  /* its length now, from the same geometry */
  int total;      /* the text's size along the axis */
  int visible;    /* how much of it the window shows */
- int old_pos;    /* where the view was last put */
+ int old_pos;    /* where the view was last put: its top line or column */
  int usable;     /* the track still has a range to drag over */
  int pressed;    /* the press's own step was taken (it moves nothing) */
+ int grab;       /* where on the thumb it was taken, from the thumb's
+                    start, in the track's units */
 } EScrollDrag;
+
+/**
+ * e_scroll_h_end - Where the horizontal track ends, in the track's units.
+ * @f: the window; @unit: the size of a cell in the track's units (pixels on
+ * a graphical display, one on the terminal).
+ *
+ * The graphical bar's track ends at column e.x-3; the terminal's bar has its
+ * last thumb cell there and its right arrow at e.x-2, so the track of cells
+ * ends one cell after that column.
+ */
+static int e_scroll_h_end(FENSTER *f, int unit)
+{
+ if (unit == 1)
+  return f->e.x - 2;
+ return (f->e.x - 3) * unit;
+}
+
+/**
+ * e_scroll_drag_view_start - Where the thumb's start is for a view position.
+ * @d: the drag, its track worked out; @pos: the view's first line or column.
+ *
+ * The one thumb geometry (the painters', the hit test's) read at @pos, so the
+ * place taken on the thumb and the mapping of the pointer agree with what is
+ * drawn.
+ */
+static int e_scroll_drag_view_start(const EScrollDrag *d, int pos)
+{
+ int start, len;
+
+ wpe_thumb_geometry(d->track_a, d->track_len, d->total, d->visible, pos,
+                    d->min_len, d->max_len, &start, &len);
+ return start;
+}
 
 /**
  * e_scroll_drag_track - Work out the track of the window dragged, now.
@@ -819,24 +877,40 @@ typedef struct
 static void e_scroll_drag_track(EScrollDrag *d)
 {
  FENSTER *f = d->f;
+ int cell_w, cell_h;
+ int start, len;
 
+ e_hold_cell_pixels(&cell_w, &cell_h);
  if (d->axis == E_SCROLL_AXIS_H)
  {
-  d->track_a = (f->a.x + 20) * WpeRender.font_width;
-  d->track_b = (f->e.x - 3) * WpeRender.font_width;
+  d->track_a = (f->a.x + 20) * cell_w;
+  d->track_len = e_scroll_h_end(f, cell_w) - d->track_a;
   d->total = e_window_text(f)->mx.x;
   d->visible = f->e.x - f->a.x - 1;
-  d->old_pos = e_window_text(f)->b.x;
+  d->old_pos = e_window_screen(f)->c.x;
  }
  else
  {
-  d->track_a = (f->a.y + 2) * WpeRender.font_height;
-  d->track_b = (f->e.y - 1) * WpeRender.font_height;
+  d->track_a = (f->a.y + 2) * cell_h;
+  d->track_len = (f->e.y - 1) * cell_h - d->track_a;
   d->total = e_window_text(f)->mxlines;
   d->visible = f->e.y - f->a.y - 1;
-  d->old_pos = e_window_text(f)->b.y;
+  d->old_pos = e_window_screen(f)->c.y;
  }
- d->usable = (d->track_b - d->track_a >= 1 && d->total > d->visible);
+ if (cell_h == 1)
+ {
+  d->min_len = WPE_THUMB_CELL;
+  d->max_len = WPE_THUMB_CELL;
+ }
+ else
+ {
+  d->min_len = WPE_THUMB_MIN_PX;
+  d->max_len = d->track_len;
+ }
+ wpe_thumb_geometry(d->track_a, d->track_len, d->total, d->visible,
+                    d->old_pos, d->min_len, d->max_len, &start, &len);
+ d->thumb_len = len;
+ d->usable = (d->track_len - d->thumb_len >= 1 && d->total > d->visible);
 }
 
 /**
@@ -850,8 +924,37 @@ static int e_scroll_drag_retrack(void *self)
  EScrollDrag *d = (EScrollDrag *)self;
 
  e_scroll_drag_track(d);
- wpe_ui_trace("drag track %d-%d", d->track_a, d->track_b);
+ wpe_ui_trace("drag track %d-%d", d->track_a, d->track_a + d->track_len);
  return d->usable;
+}
+
+/**
+ * e_scroll_drag_take_grab - Note where on the thumb the press was.
+ * @d: the drag, its track worked out; @pointer: the pointer along the track,
+ * in the track's units.
+ *
+ * What the user gets: the thumb moves with the pointer from where it was
+ * taken, as in every toolkit, and does not jump to put its start under the
+ * pointer on the first move.
+ */
+static void e_scroll_drag_take_grab(EScrollDrag *d, int pointer)
+{
+ d->grab = pointer - e_scroll_drag_view_start(d, d->old_pos);
+}
+
+/**
+ * e_scroll_drag_show - Show the view the drag put, on every display.
+ * @d: the drag.
+ *
+ * The graphical bars paint their thumb from the view when the screen is
+ * drawn; the terminal's thumb is a cell, moved here with the view.
+ */
+static void e_scroll_drag_show(EScrollDrag *d)
+{
+ e_schirm(d->f, 0);
+ e_window_thumbs_show(d->f);
+ e_cursor_pos_only(d->f);
+ e_refresh();
 }
 
 /**
@@ -868,32 +971,33 @@ static void e_scroll_drag_step(void *ctx, int x, int y)
  EScrollDrag *d = (EScrollDrag *)ctx;
  int px, py;
  int pointer;
+ int want;
  int pos;
 
  (void)x;
  (void)y;
- if (!d->pressed)
- {
-  d->pressed = 1;
-  return;
- }
  e_hold_pointer_pixels(&px, &py);
  pointer = px;
  if (d->axis == E_SCROLL_AXIS_V)
   pointer = py;
- pos = e_scroll_pixel_to_pos(pointer, d->track_a, d->track_b, d->total,
-                             d->visible);
+ if (!d->pressed)
+ {
+  d->pressed = 1;
+  e_scroll_drag_take_grab(d, pointer);
+  return;
+ }
+ want = pointer - d->grab;
+ pos = e_scroll_pos_for_thumb_place(want, d->track_a,
+                                    d->track_len - d->thumb_len,
+                                    d->total - d->visible, d->old_pos);
  if (pos == d->old_pos)
   return;
  if (d->axis == E_SCROLL_AXIS_H)
-  e_scroll_render_h(d->f, pos);
+  e_window_screen(d->f)->c.x = pos;
  else
- {
   e_window_screen(d->f)->c.y = pos;
-  e_schirm(d->f, 0);
-  e_cursor_pos_only(d->f);
-  e_refresh();
- }
+ wpe_ui_trace("drag view top %d", pos);
+ e_scroll_drag_show(d);
  d->old_pos = pos;
 }
 
@@ -911,11 +1015,12 @@ static void e_scroll_drag_run(FENSTER *f, int axis)
 {
  EScrollDrag d;
  EHoldWhy why;
- int saved_cur_on = cur_on;
+ int saved_cursor_shown = fk_cursor_shown();
 
  d.f = f;
  d.axis = axis;
  d.pressed = 0;
+ d.grab = 0;
  e_scroll_drag_track(&d);
  if (!d.usable)
   return;
@@ -923,20 +1028,16 @@ static void e_scroll_drag_run(FENSTER *f, int axis)
  why = e_hold_follow_retracking("a scrollbar drag", E_HOLD_ON_EVENT,
                                 e_scroll_drag_step, e_scroll_drag_retrack, &d);
  wpe_scroll_dragging = 0;
- cur_on = saved_cur_on;
+ fk_cursor(saved_cursor_shown);
  if (why != E_HOLD_END_TOP && why != E_HOLD_END_LOST)
   e_scroll_drag_end_cursor(f);
 }
-#endif  /* NO_XWINDOWS */
 
 void e_scroll_drag_h(FENSTER *f)
 {
-#ifndef NO_XWINDOWS
  e_scroll_drag_run(f, E_SCROLL_AXIS_H);
-#endif
 }
 
-#ifndef NO_XWINDOWS
 static void e_scroll_drag_end_cursor(FENSTER *f)
 {
  int vp_left = e_window_screen(f)->c.x;
@@ -958,13 +1059,10 @@ static void e_scroll_drag_end_cursor(FENSTER *f)
  e_schirm(f, 1);
  e_refresh();
 }
-#endif  /* NO_XWINDOWS */
 
 void e_scroll_drag_v(FENSTER *f)
 {
-#ifndef NO_XWINDOWS
  e_scroll_drag_run(f, E_SCROLL_AXIS_V);
-#endif
 }
 
 /* What the trace calls the wait of a click on a scrollbar track. */

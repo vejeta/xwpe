@@ -593,6 +593,8 @@ typedef struct
   int n, nold;                  /* the row highlighted, the row drawn */
   int to;                       /* the title the pointer went over */
   int reopened;                 /* the hold began on the open dropdown's own title */
+  int pressed;                  /* the hold began on a press inside the open
+                                   dropdown's rows */
 } WpeSubmenuTrack;
 
 /**
@@ -710,8 +712,10 @@ static int WpeSubmenuFollow(WpeSubmenuTrack *t)
 {
   EHold hold;
   int outcome = WPE_FOLLOW_STAY;
-  int pressed = t->reopened;/* the button was down when the menu opened;
-                                   a press on the own title is one by itself */
+  int pressed = t->reopened || t->pressed;
+                            /* the button was down when the menu opened;
+                               a press on the own title or on a row is one
+                               by itself */
 
   e_hold_begin(&hold, "a menu opened by a press");
   while(e_hold_next(&hold, E_HOLD_ON_EVENT))
@@ -749,6 +753,7 @@ static void WpeSubmenuTrackInit(WpeSubmenuTrack *t, WpeSubmenuBox *menu,
   t->nold = nold;
   t->to = nm;
   t->reopened = 0;
+  t->pressed = 0;
 }
 
 /* What WpeSubmenuLeaveAfterFollow returns when the dropdown stays. */
@@ -800,6 +805,28 @@ static int WpeSubmenuKeyAfterFollow(int outcome)
 
 #if MOUSE
 /**
+ * WpeSubmenuSettleFollow - Put what a followed press asked for into effect.
+ * @t: the tracking state; @menu: the open dropdown; @outcome: what the
+ * follow returned.
+ * @n: @nold: the row highlighted and drawn; updated when the dropdown stays.
+ * @c: receives the key the dropdown goes on with when it stays.
+ * Return: WPE_SUBMENU_STAYS when the dropdown stays open, else what the
+ * dropdown returns to its caller.
+ */
+static int WpeSubmenuSettleFollow(WpeSubmenuTrack *t, WpeSubmenuBox *menu,
+                                  int outcome, int *n, int *nold, int *c)
+{
+  int left = WpeSubmenuLeaveAfterFollow(menu, t, outcome);
+
+  if(left != WPE_SUBMENU_STAYS)
+    return(left);
+  *n = t->n;
+  *nold = t->nold;
+  *c = WpeSubmenuKeyAfterFollow(outcome);
+  return(WPE_SUBMENU_STAYS);
+}
+
+/**
  * WpeSubmenuIsOwnTitle - Is this the click on the open dropdown's own title?
  * @c: what the mouse handler returned for the click.
  * @nm: the bar title the dropdown hangs from.
@@ -850,14 +877,56 @@ static int WpeSubmenuOwnTitleClicked(WpeSubmenuTrack *t, WpeSubmenuBox *menu,
                                      int *n, int *nold, int *c)
 {
   int outcome = WpeSubmenuFollowOwnTitle(t, *n, *nold);
-  int left = WpeSubmenuLeaveAfterFollow(menu, t, outcome);
 
-  if(left != WPE_SUBMENU_STAYS)
-    return(left);
-  *n = t->n;
-  *nold = t->nold;
-  *c = WpeSubmenuKeyAfterFollow(outcome);
-  return(WPE_SUBMENU_STAYS);
+  return(WpeSubmenuSettleFollow(t, menu, outcome, n, nold, c));
+}
+
+/**
+ * WpeSubmenuPressIsOnRows - Is the press the pointer just made inside the
+ * rows of the open dropdown?
+ * @xa, @ya, @xe, @ye: the dropdown's box now.
+ * Return: non-zero for a press inside the box, off its frame.
+ */
+static int WpeSubmenuPressIsOnRows(int xa, int ya, int xe, int ye)
+{
+  extern struct mouse e_mouse;
+
+  return(e_mouse.y > ya && e_mouse.y < ye && e_mouse.x > xa && e_mouse.x < xe);
+}
+
+/**
+ * WpeSubmenuRowPressed - Handle a press inside the rows of the open dropdown:
+ * follow it, then run, close, switch or stay.
+ * @t: the tracking state; @menu: the open dropdown; @xa, @ya, @xe, @ye: its
+ * box now (a resize may have moved it).
+ * @n: @nold: the row highlighted and drawn; updated when the dropdown stays.
+ * @c: receives the key the dropdown goes on with when it stays.
+ *
+ * What the user gets, as for a menu opened by the press: the row runs where
+ * the button is let go, not where it was pressed.  A drag from a row onto a
+ * divider and a release there runs nothing and leaves the dropdown open,
+ * a release on another row runs that row and a release off the menu closes
+ * it.
+ * Return: WPE_SUBMENU_STAYS when the dropdown stays open, else what the
+ * dropdown returns to its caller.
+ */
+static int WpeSubmenuRowPressed(WpeSubmenuTrack *t, WpeSubmenuBox *menu,
+                                int xa, int ya, int xe, int ye,
+                                int *n, int *nold, int *c)
+{
+  int outcome;
+
+  t->xa = xa;
+  t->ya = ya;
+  t->xe = xe;
+  t->ye = ye;
+  t->n = *n;
+  t->nold = *nold;
+  t->to = t->nm;
+  t->reopened = 0;
+  t->pressed = 1;
+  outcome = WpeSubmenuFollow(t);
+  return(WpeSubmenuSettleFollow(t, menu, outcome, n, nold, c));
 }
 
 #endif
@@ -922,6 +991,14 @@ static int WpeHandleSubmenu_run(int xa, int ya, int xe, int ye, int nm, int pref
     {
       if((c = e_toupper(WpeMenuGetch())) == -1)
       {
+        if(WpeSubmenuPressIsOnRows(xa, ya, xe, ye))
+        {
+          left = WpeSubmenuRowPressed(&track, &menu, xa, ya, xe, ye,
+                                      &n, &nold, &c);
+          if(left != WPE_SUBMENU_STAYS)
+            return(left);
+          continue;                    /* a row let go on runs, else the keys */
+        }
         c = e_m2_mouse(xa, ya, xe, ye, fopt);
         if(WpeSubmenuIsOwnTitle(c, nm))
         {

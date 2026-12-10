@@ -37,11 +37,26 @@ static int s_hold_eighths_y;
  */
 void e_hold_pointer_pixels(int *px, int *py)
 {
- int cell_w = WpeRender.font_width > 0 ? WpeRender.font_width : 1;
- int cell_h = WpeRender.font_height > 0 ? WpeRender.font_height : 1;
+ int cell_w, cell_h;
 
+ e_hold_cell_pixels(&cell_w, &cell_h);
  *px = s_hold_eighths_x * cell_w / E_HOLD_CELL_SUBDIV;
  *py = s_hold_eighths_y * cell_h / E_HOLD_CELL_SUBDIV;
+}
+
+/**
+ * e_hold_cell_pixels - The size of a cell in the units the pointer is read in.
+ * @w, @h: receive the cell's width and height.
+ *
+ * What the user gets: a scrollbar thumb is dragged over a track measured in
+ * the same units as the pointer, pixels on a graphical display and cells on
+ * the terminal (where a cell counts as one), so the thumb follows the
+ * pointer on every display.
+ */
+void e_hold_cell_pixels(int *w, int *h)
+{
+ *w = WpeRender.font_width > 0 ? WpeRender.font_width : 1;
+ *h = WpeRender.font_height > 0 ? WpeRender.font_height : 1;
 }
 
 /**

@@ -157,6 +157,19 @@ always were on Wayland: the first key typed ends the drag where it stands,
 like any other held button, and the editor reads the keys in the order they
 were typed.  The reason is that a key the user typed should not vanish.
 
+@item Dragging a window's scrollbar thumb
+@cindex scrollbar thumb, drag
+@cindex thumb, grab point
+In xwpe 1.5.30a the terminal moved only the thumb's mark while the button
+was down, and the text moved once, at the release, by moving the cursor to
+the line the thumb stood for.  Now the view follows the drag, a cell of the
+pointer for a cell of the track, and the thumb shows the view (the lines on
+the screen) on every display, not the cursor line.  On every display the
+thumb moves with the pointer from the place where it was taken, so a thumb
+pressed on its lower half does not jump to put its start under the pointer.
+The reason is that a scrollbar should show what the screen shows, and not
+move under the hand.
+
 @item While a mouse button is held down
 @cindex mouse button held down
 @cindex end request, button held
@@ -182,7 +195,9 @@ every other click.  A menu follows the button as the Turbo Vision menus
 of the original do: the press on a title opens its dropdown, dragging
 across the titles opens each one under the pointer, letting go on a row
 runs it, letting go on another title opens that title's dropdown and
-letting go anywhere else closes the menu; a click on another
+letting go anywhere else closes the menu (a divider runs nothing, and a
+menu opened by a key, such as F10, Alt-F, Alt-G or Alt-Q, follows a press on
+a row the same way); a click on another
 title under an open dropdown switches menus at the press.  The arrow
 buttons of a window's scrollbars move one step on a click and, held for a
 short moment, repeat at a steady pace, the pointer resting or moving, and

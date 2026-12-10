@@ -61,7 +61,8 @@ extern int e_codepoint_to_utf8(int cp, unsigned char *out);  /* we_edit.c */
 /* Toolkit-agnostic backend functions reused as-is (audited: they touch only
    schirm / editor globals, never Xlib).  K&R empty-paren externs slot into the
    editor's function pointers without signature friction (-std=gnu17). */
-extern int  fk_x_locate(), fk_x_cursor(), fk_x_putchar(), x_bioskey();
+extern int  fk_x_cursor_shown(void);
+extern int  fk_x_locate(), fk_x_cursor(),fk_x_putchar(), x_bioskey();
 extern int  e_x_sys_ini(), e_x_sys_end(), e_x_system();
 extern int  e_t_deb_out();
 extern void e_setlastpic();
@@ -2655,6 +2656,7 @@ int WpeWaylandInit(int *argc, char **argv)
  e_frb_u_menue     = e_frb_x_menue;
  e_pr_u_col_kasten = e_pr_x_col_kasten;
  fk_u_cursor       = fk_x_cursor;
+ fk_u_cursor_shown = fk_x_cursor_shown;
  fk_u_locate       = fk_x_locate;
  e_u_refresh       = e_w_refresh;
  e_u_getch         = e_w_getch;

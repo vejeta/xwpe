@@ -43,6 +43,7 @@ static EHoldWake fk_x_hold_wait(int bound_ms);
 int e_x_refresh(void);
 int fk_x_locate(int x, int y);
 int fk_x_cursor(int x);
+int fk_x_cursor_shown(void);
 int e_x_sys_ini(void);
 int e_x_sys_end(void);
 int fk_x_putchar(int c);
@@ -165,6 +166,7 @@ int WpeDllInit(int *argc, char **argv)
  e_frb_u_menue = e_frb_x_menue;
  e_pr_u_col_kasten = e_pr_x_col_kasten;
  fk_u_cursor = fk_x_cursor;
+ fk_u_cursor_shown = fk_x_cursor_shown;
  fk_u_locate = fk_x_locate;
  e_u_refresh = e_x_refresh;
  e_u_getch = e_x_getch;
@@ -2536,6 +2538,17 @@ int fk_x_locate(int x, int y)
 int fk_x_cursor(int x)
 {
  return(cur_on = x);
+}
+
+/**
+ * fk_x_cursor_shown - Whether the drawn text cursor is on.
+ *
+ * Lets a drag put the cursor back as it found it, on the displays that draw
+ * the cursor themselves (X11 and Wayland).
+ */
+int fk_x_cursor_shown(void)
+{
+ return(cur_on);
 }
 
 int e_x_sys_ini()

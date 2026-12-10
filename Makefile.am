@@ -301,6 +301,7 @@ noinst_HEADERS = \
   we_bars.h \
   we_render.h \
   we_render_glyphs.h \
+  we_thumb.h \
   we_palette.h \
   we_childsig.h \
   we_platform.h \
@@ -2443,6 +2444,8 @@ EXTRA_DIST = \
   tests/test_hold_follow.py \
   tests/test_hold_geometry.py \
   tests/test_hold_thumb.py \
+  tests/test_hold_menu_divider.py \
+  tests/test_hold_menu_row.py \
   tests/test_hold_repeat.py \
   tests/test_build_cwd.py \
   tests/test_dialog_resize.py \
@@ -3063,6 +3066,8 @@ EXTRA_DIST = \
   tests/wayland/test_hold_follow.py \
   tests/wayland/test_hold_geometry.py \
   tests/wayland/test_hold_thumb.py \
+  tests/wayland/test_hold_menu_divider.py \
+  tests/wayland/test_hold_menu_row.py \
   tests/wayland/test_hold_repeat.py \
   tests/wayland/test_line_commands.py \
   tests/wayland/test_line_endings.py \
@@ -3163,6 +3168,8 @@ EXTRA_DIST = \
   tests/x11/test_hold_follow.py \
   tests/x11/test_hold_geometry.py \
   tests/x11/test_hold_thumb.py \
+  tests/x11/test_hold_menu_divider.py \
+  tests/x11/test_hold_menu_row.py \
   tests/x11/test_hold_repeat.py \
   tests/x11/test_click_modifiers.py \
   tests/x11/test_legacy_debuggers.py \

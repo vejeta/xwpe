@@ -22,6 +22,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <math.h>
+#include "we_thumb.h"            /* the thumb's geometry, shared with the drag and the terminal */
 #include "we_render_glyphs.h"    /* wpe_glyph_acs / wpe_glyph_lock (shared with Wayland) */
 #include "we_palette.h"          /* wpe_palette_nearest (shared with the User Screen) */
 
@@ -1712,19 +1713,8 @@ static void cr_thumb_geometry(int track_start, int track_len,
                               int total, int visible, int pos,
                               int *thumb_start, int *thumb_len)
 {
- int tlen = track_len, tstart = track_start;
-
- if (total > visible && visible > 0 && track_len > 0)
- {
-  tlen = (visible * track_len) / total;
-  if (tlen < 10) tlen = 10;
-  if (tlen > track_len) tlen = track_len;
-  if (pos > total - visible) pos = total - visible;
-  if (pos < 0) pos = 0;
-  tstart = track_start + ((pos * (track_len - tlen)) / (total - visible));
- }
- *thumb_start = tstart;
- *thumb_len = tlen;
+ wpe_thumb_geometry(track_start, track_len, total, visible, pos,
+                    WPE_THUMB_MIN_PX, track_len, thumb_start, thumb_len);
 }
 
 /* The horizontal scrollbar thumb track, in pixels.  This MUST equal the track

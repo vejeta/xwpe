@@ -28,6 +28,18 @@ Bugs fixed in 1.6.x:
   ignored), and the platform default stands when no modifier carries Alt or
   Meta.  The choice is named in
   $XWPE_UI_TRACE as `x11 alt mask <name> (<how>)`.
+* Dragging the thumb of a window's scrollbar scrolls the text while the
+  button is down, on a terminal too.  In 1.5.30a the terminal moved the
+  text once, at the release, by moving the cursor; now the view follows the
+  drag and the thumb shows the view on every display.  On every display the
+  thumb moves with the pointer from the place where it was taken: a thumb
+  pressed on its lower half no longer jumps to put its start under the
+  pointer.
+* In a menu opened by a key (F10, Alt-F, the Alt-G and Alt-Q menus and the
+  other menu-bar titles) a button let go on a row acts there, not on the
+  row it was pressed on: dragging from a row onto a divider and letting
+  go runs nothing and leaves the menu open, and letting go off the menu
+  closes it and runs nothing.
 * A click made with Ctrl and Shift (or Alt) held down in the X11 window
   reaches the editor with all the modifiers, as it does on Wayland.  Before,
   only the first of them was seen, and the click that a wait takes off the

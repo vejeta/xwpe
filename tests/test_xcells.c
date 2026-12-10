@@ -228,6 +228,7 @@ char RE1, RE2, RE3, RE4, RE5, RE6, WBT;
 
 int (*fk_u_locate)(int x, int y);
 int (*fk_u_cursor)(int x);
+int (*fk_u_cursor_shown)(void);
 int (*fk_u_putchar)(int c);
 int (*u_bioskey)(void);
 int (*e_frb_u_menue)(int sw, struct WpeBox *parent, FENSTER *f, int md);
