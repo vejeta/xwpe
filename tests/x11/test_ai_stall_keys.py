@@ -57,7 +57,9 @@ def _rig_of(request):
 
 
 def _param():
-    return {"XWPE_TEST_ENV_FOR": Rig(), "XWPE_TEST_SOURCE": SEED}
+    # The chat's waiting line turns a spinner and counts the seconds for the whole
+    # wait, so the frame never rests: the native Wayland settle must not raise.
+    return {"XWPE_TEST_ENV_FOR": Rig(), "XWPE_TEST_SOURCE": SEED, "XWPE_TEST_STREAMING": True}
 
 
 def _launch(xwpe):

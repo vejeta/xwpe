@@ -127,7 +127,9 @@ def _rig_of(request):
 
 
 def _param(late):
-    return {"XWPE_TEST_ENV_FOR": Rig(late), "XWPE_TEST_SOURCE": SEED}
+    """A late model keeps the chat's waiting line turning (a spinner and the seconds) for LATE_MS, so such a
+    row declares that its frame streams: the native Wayland settle after its first keys must not raise."""
+    return {"XWPE_TEST_ENV_FOR": Rig(late), "XWPE_TEST_SOURCE": SEED, "XWPE_TEST_STREAMING": late}
 
 
 def _host(folder, *args):
@@ -217,7 +219,8 @@ def test_esc_in_a_review_rounds_wait_stops_the_round_under_x11(xwpe, request):
 
 # @scenario SC-ai-capture-wait-3w-x11
 @requires_gui("enable-ai")
-@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_ENV_FOR": Rig(late=True, quiet_hold=True), "XWPE_TEST_SOURCE": SEED}], indirect=True)
+@pytest.mark.parametrize("xwpe", [{"XWPE_TEST_ENV_FOR": Rig(late=True, quiet_hold=True), "XWPE_TEST_SOURCE": SEED,
+                                   "XWPE_TEST_STREAMING": True}], indirect=True)
 def test_keys_typed_before_a_rounds_box_are_kept_and_one_typed_while_it_is_up_is_not_under_x11(xwpe, request):
     """abc typed while the round waits in its quiet second are held when the box opens and given back after
     it: the review's question drops them as type-ahead and counts exactly three (x, typed while the box was
@@ -270,7 +273,8 @@ def test_esc_does_not_cut_the_end_of_a_commit_under_x11(xwpe, request):
 
 def _ck_param(**kwargs):
     """The row's parameter for a launch whose run has nothing to run: the checkpoint is its first step."""
-    return {"XWPE_TEST_ENV_FOR": Rig(reply=terminal.DONE_ONLY, **kwargs), "XWPE_TEST_SOURCE": SEED}
+    return {"XWPE_TEST_ENV_FOR": Rig(reply=terminal.DONE_ONLY, **kwargs), "XWPE_TEST_SOURCE": SEED,
+            "XWPE_TEST_STREAMING": bool(kwargs.get("late"))}
 
 
 def _ck_held(xwpe, rig):
