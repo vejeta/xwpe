@@ -73,6 +73,9 @@ PUMP_IN = "fake pump in %s"
 PUMP_OUT = "fake pump out %s"
 WALK = re.compile(r"layout resized from (\d+)x(\d+) to (\d+)x(\d+)")
 ABOUT_PLACED = "layout placed the About box at"
+BOX_READ = "a key read by a box"
+NO_MEMORY_SAID = "layout says no memory for"
+REFUSED_READ = "key read under a live take"
 READ_LEFT = "modal leave depth=3"        # a key read under the About box returned
 # The box's loop enters this read once the key that closes it was handed to it.
 INFO_CLICK = "a click while an information box shows"
@@ -346,3 +349,94 @@ def test_a_box_loop_is_told_of_the_size_before_the_key_queued_behind_it(xwpe):
         "the box's read returned %d times between the size and the key's " \
         "answer; once for the size and once for the key are needed:\n%s" % (
             len(reads_before_the_key), "\n".join(lines))
+
+
+def _box_read_again_after_a_resize(lines, last):
+    """True once the box's read returned after @last and started again."""
+    for i in range(last, len(lines)):
+        if lines[i] == READ_LEFT:
+            return any(line.endswith(BOX_READ) for line in lines[i + 1:])
+    return False
+
+
+# @scenario SC-macos-13
+@pytest.mark.parametrize("xwpe", [SHIM_ENV], indirect=True)
+def test_a_box_on_the_stack_follows_every_size_and_hears_of_it_once(xwpe):
+    """L-R4: the About box is on the layout stack and three sizes arrive from
+    inside XPending.  The desk and the box are laid out for each, inside the
+    call, so a person dragging a corner sees the box follow, and the box's
+    loop is handed the resize once, after the call, not once a tick.
+
+    RED where the hook only notes the size: no walk between the marks, and
+    one walk for the three sizes after them."""
+    _the_editor_is_ready(xwpe)
+    xwpe.key(*ABOUT_KEYS, delay=0)
+    _wait_trace(xwpe, "the About box to be on the screen",
+                lambda lines: any(line.startswith(ABOUT_PLACED) for line in lines))
+    _arm(xwpe, [("XPending", 0, LIVE_SIZES)])
+    xwpe.key_now(WAKE_KEY)
+    lines = _wait_trace(xwpe, "the box to read again after the sizes",
+                        lambda lines: _mark(lines, PUMP_OUT % "XPending") is not None
+                        and _box_read_again_after_a_resize(
+                            lines, _mark(lines, PUMP_OUT % "XPending")))
+    first = _mark(lines, PUMP_IN % "XPending")
+    last = _mark(lines, PUMP_OUT % "XPending", first)
+    placed = [line for line in lines[first:last] if line.startswith(ABOUT_PLACED)]
+    assert len(placed) == len(LIVE_SIZES), \
+        "the About box was placed %d times inside the call, once a size " \
+        "(%d) was given:\n%s" % (len(placed), len(LIVE_SIZES), "\n".join(lines))
+    told = [line for line in lines[last:] if line == READ_LEFT]
+    assert len(told) == 1, \
+        "the box's loop was handed %d resizes after the call, one is " \
+        "right:\n%s" % (len(told), "\n".join(lines))
+    xwpe.key(CLOSE_KEY, delay=0)
+
+
+def _said_or_opened_inside(lines):
+    """True once the walk's sentence was said after the call, or a box opened
+    inside it (the failure this row names)."""
+    first = _mark(lines, PUMP_IN % "XPending")
+    if first is None:
+        return False
+    last = _mark(lines, PUMP_OUT % "XPending", first)
+    end = len(lines) if last is None else last
+    if any("modal enter" in line for line in lines[first:end]):
+        return True
+    return last is not None and any(line.startswith(NO_MEMORY_SAID)
+                                    for line in lines[last:])
+
+
+# @scenario SC-macos-13
+@pytest.mark.parametrize("xwpe", [dict(SHIM_ENV, XWPE_TEST_FAULT="view-in-walk:1")],
+                         indirect=True)
+def test_the_walk_that_runs_out_of_memory_says_so_at_the_next_read(xwpe):
+    """L-R6: a size given inside XPending is laid out there, and the walk's
+    first view is refused as if there were no memory.  The walk must read no
+    key: the sentence is kept, and the key reader says it at its next top,
+    where a box that waits for a key is safe.  Said inside the walk, the box
+    would wait for a key inside the platform's modal loop and the window would
+    freeze (the reader refuses such a read and traces "key read under a live
+    take").
+
+    RED where the walk says it itself: a box opens between the marks."""
+    _the_editor_is_ready(xwpe)
+    _arm(xwpe, [("XPending", 0, [SIZE_C])])
+    xwpe.key_now(WAKE_KEY)
+    lines = _wait_trace(xwpe, "the sentence of the refused view to be said, or "
+                        "a box to open inside the call",
+                        _said_or_opened_inside)
+    first = _mark(lines, PUMP_IN % "XPending")
+    last = _mark(lines, PUMP_OUT % "XPending", first)
+    opened_inside = [line for line in lines[first:last] if "modal enter" in line]
+    assert not opened_inside, \
+        "a box opened inside the call, where no key can be read: %s\n%s" % (
+            opened_inside, "\n".join(lines))
+    assert REFUSED_READ not in lines, \
+        "a key read began inside the take and was refused:\n" + "\n".join(lines)
+    said = next(i for i, line in enumerate(lines) if line.startswith(NO_MEMORY_SAID))
+    assert said > last, \
+        "the sentence was said inside the call, not after it:\n" + "\n".join(lines)
+    xwpe.key(CLOSE_KEY, delay=0)
+    _wait_trace(xwpe, "the box of the sentence to close",
+                lambda lines: _mark(lines, ALL_CLOSED, said) is not None)
+    assert xwpe.proc.poll() is None, "the editor ended after the sentence"

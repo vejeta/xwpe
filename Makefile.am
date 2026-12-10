@@ -1559,6 +1559,19 @@ TESTS += tests/check-x11-backbuf.sh
 # The functions that need no guard of their own, and why, are counted in
 # tests/x11-lost-owner.allow.
 TESTS += tests/check-x11-lost-owner.sh
+# One place where a live window size is taken (the X11 key reader): under
+# libx11-compat the hook that hands the editor a size runs inside an Xlib
+# call, and tests/check-x11-resize-owner.sh fails when the size can be taken
+# anywhere but inside the reader's own calls, when the bracket around such a
+# call holds more than that call, or when the reader does not hand the take on
+# before it reads a key.  It scans we_xterm.c, so it runs on every build.
+TESTS += tests/check-x11-resize-owner.sh
+# The layout walk reads no key, on any backend: tests/check-walk-reads-no-key.sh
+# fails when the walk (the layout owner, the desk's callbacks, every box draw
+# hook and the repaint after a resize) reaches a call that reads a key or opens
+# a box that does, except the counted lines of tests/walk-reads-no-key.allow.
+# What the walk could not draw is said by the key reader's top instead.
+TESTS += tests/check-walk-reads-no-key.sh
 # test_xbackbuf runs the owner's sequencing with Xlib replaced by a recorder
 # (no display): every release, the new buffer, the carry, every back, the old
 # buffer freed; nothing copied while there is no buffer, and nothing copied
@@ -2247,6 +2260,11 @@ EXTRA_DIST = \
   tests/wayland/test_key_queue.py \
   tests/check-x11-backbuf.sh \
   tests/check-x11-lost-owner.sh \
+  tests/check-x11-resize-owner.sh \
+  tests/check_x11_resize_owner.py \
+  tests/check-walk-reads-no-key.sh \
+  tests/check_walk_reads_no_key.py \
+  tests/walk-reads-no-key.allow \
   tests/x11-lost-owner.allow \
   tests/test_xbackbuf.c \
   tests/test_xcells.c \

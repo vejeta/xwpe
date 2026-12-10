@@ -404,14 +404,19 @@ static void test_gone_and_no_memory(void)
 	wpe_box_close(&d);
 	chk("a second close is ignored", wpe_paint_modal_depth(), 1);
 
-	/* Out of memory in a draw is reported once, after the walk. */
+	/* Out of memory in a draw is kept by the walk, which reads no key, and
+	   said once by the key reader's top. */
 	make_box(&m, "m", draw_log);
 	chk("open m", wpe_box_open(&m), WPE_BOX_DRAWN);
 	m.draw = draw_no_memory;
 	no_memory_said = 0;
 	wpe_layout_note_resize(80, 24);
 	wpe_layout_run_pending();
-	chk("no memory said once", no_memory_said, 1);
+	chk("the walk says nothing itself", no_memory_said, 0);
+	wpe_layout_say_pending();
+	chk("no memory said once, at the reader's top", no_memory_said, 1);
+	wpe_layout_say_pending();
+	chk("and not again", no_memory_said, 1);
 	wpe_box_close(&m);
 	wpe_box_close(&a);
 	chk("all closed", wpe_paint_modal_depth(), 0);

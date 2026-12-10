@@ -643,14 +643,61 @@ void wpe_layout_screen_resized(int old_scol, int old_slns)
  }
  wpe_paint_owner_draws(0);
  layout_walking = 0;
- if (layout_no_memory != NULL)
- {
-  const char *what = layout_no_memory;
+ /* A draw that ran out of memory left its sentence noted: the key reader
+    says it at its next top (wpe_layout_say_pending).  The walk reads no key,
+    on every backend, because under a live resize of the macOS window system
+    layer it runs inside an Xlib call that the platform's modal loop holds. */
+}
 
-  layout_no_memory = NULL;
-  if (layout_desk_known && layout_desk.say_no_memory)
-   layout_desk.say_no_memory(what);
- }
+/**
+ * wpe_layout_walk_running - Is the layout walk running now?
+ *
+ * Code the walk reaches asks it to know that a box it would open, or a key
+ * it would read, is not allowed.
+ */
+int wpe_layout_walk_running(void)
+{
+ return layout_walking;
+}
+
+/**
+ * wpe_layout_note_no_memory - Keep a "no memory" sentence for the key reader
+ * when it arises inside the walk.
+ * @what: what could not be drawn, for the trace.
+ *
+ * What the user gets: a window or box that could not be drawn again after a
+ * resize is told to them at the next key read, never from inside the repaint,
+ * where a box that waits for a key would hold the display's event loop.
+ * Return: 1 when it was noted (the walk is running); 0 otherwise, and the
+ * caller says it at once, as it always did.
+ */
+int wpe_layout_note_no_memory(const char *what)
+{
+ if (!layout_walking)
+  return 0;
+ if (layout_no_memory == NULL)
+  layout_no_memory = what;
+ return 1;
+}
+
+/**
+ * wpe_layout_say_pending - Say the "no memory" sentence the walk noted.
+ *
+ * Called at the top of every key read (e_screen_say_pending), where nothing
+ * is being drawn and a box may wait for a key.  Nothing is said while the
+ * walk or a draw runs.  The sentence is said once.
+ */
+void wpe_layout_say_pending(void)
+{
+ const char *what;
+
+ if (layout_no_memory == NULL || layout_walking || layout_in_draw)
+  return;
+ what = layout_no_memory;
+ layout_no_memory = NULL;
+ wpe_ui_trace("layout says no memory for %s", what);
+ if (layout_desk_known && layout_desk.say_no_memory)
+  layout_desk.say_no_memory(what);
 }
 
 /**
