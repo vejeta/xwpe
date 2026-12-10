@@ -183,7 +183,10 @@ Bugs fixed in 1.6.x:
   longer hides it (a Java `enum` and its constants are listed too), a name
   with a star after a comma (`char *a, *b;`) is read, and Enter on `Box::put`
   puts the cursor on the B of `Box`.  The limits of the list are in the
-  chapter on bugs and limits.
+  chapter on bugs and limits.  Show Definition follows the #include lines
+  that the colours show as code: a `/*` inside a `//` comment or a string
+  no longer hides the #include lines below it (in a plain C file `//` is
+  no comment, as the colours show).
 * A checkpoint that git could not be asked for now says why in the pane.  When
   git did not answer whether it keeps the workspace, or did not give the list
   of its files, the checkpoint took copies of the open files and said nothing,

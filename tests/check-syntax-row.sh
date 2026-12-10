@@ -37,6 +37,15 @@
 #     mask, a switch, a copy to a variable, a pointer alias or arithmetic on
 #     an element is a use.
 #     Rule 2 also covers offsetof( of a lexical field.
+#  6. A name built out of pieces.  The array is reached by its own name or not
+#     at all: a `##` with c_, c_s or c_sw before it, or sw, _sw or c_sw after
+#     it, and the pieces c_, c_s and _sw standing alone (the arguments of a
+#     pasting macro) are "paste".  Another macro that pastes (WPE_ACT_##id) is
+#     none of these.
+#  7. A second way to the array.  A function, or a pointer to one, that returns
+#     an int pointer (the type of c_sw and of the states array) is "getter":
+#     a call of it can be indexed and compared with no c_sw in sight, so each
+#     one is listed, with its reason, and a new one is a decision.
 #
 # tests/syntax-row.allow lists what stays, "rule|file|count|why".  The count is
 # the number of lines the scan finds in that file for that rule: it may only
@@ -227,6 +236,19 @@ scan() {
         rest = substr(rest, pos + 21)
       }
     }
+    # Rule 6: pieces of the array name, pasted or handed to a pasting macro.
+    function scan_paste() {
+      if (line ~ /(^|[^A-Za-z0-9_])(c_|c_s|c_sw)[ \t]*##/ ||
+          line ~ /##[ \t]*(sw|_sw|c_sw)([^A-Za-z0-9_]|$)/ ||
+          line ~ /(^|[^A-Za-z0-9_])(c_|c_s|_sw)([^A-Za-z0-9_]|$)/)
+        flag("paste")
+    }
+    # Rule 7: a function, or a pointer to one, that returns an int pointer.
+    function scan_getter() {
+      if (line ~ /(^|[^A-Za-z0-9_])(int|WpeSynState)[ \t]*[*][ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*[(]/ ||
+          line ~ /(^|[^A-Za-z0-9_])(int|WpeSynState)[ \t]*[*][ \t]*[(][ \t]*[*][ \t]*[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?[ \t]*[)][ \t]*[(]/)
+        flag("getter")
+    }
     BEGIN { blank_incom = 0; n_owners = split(owners, own, " ")
             is_owner = 0
             for (i = 1; i <= n_owners; i++) if (own[i] == file) is_owner = 1
@@ -241,6 +263,8 @@ scan() {
         if (line ~ /c_sw/) state_uses()
         if (line ~ /e_sc_txt/) scan_scan_call()
         if (line ~ /e_syntax_state_after/) scan_state_call()
+        scan_paste()
+        scan_getter()
       }
     }' "$2"
 }
@@ -303,10 +327,34 @@ EOF
 /* the state after a row compared with a number */
 int canary_state_compare(BUFFER *b, int y) { return e_syntax_state_after(b, y, 0) == 5; }
 EOF
+  cat > "$WORK/we_canary12.c" <<'EOF'
+/* the array name built by the preprocessor */
+#define STATES_OF(f) ((f)->c_ ## sw)
+#define PIECE(f, tail) ((f)->c_s ## tail)
+#define AFTER(f, head) ((f)->head ## sw)
+#define JOIN(a, b) a ## b
+int canary_paste_arg(FENSTER *f, int y) { return JOIN(f->c_, sw)[y] == 5; }
+EOF
+  cat > "$WORK/we_canary13.c" <<'EOF'
+/* a function that hands out the array */
+int *state_getter(FENSTER *f) { return f->c_sw; }
+int canary_getter(FENSTER *f, int y) { return state_getter(f)[y] == 5; }
+EOF
+  cat > "$WORK/we_canary14.c" <<'EOF'
+/* a pointer to a function that hands out the array */
+int *(*state_getter)(FENSTER *f);
+typedef WpeSynState *(*state_getter_t)(FENSTER *f);
+int *(*getters[2])(FENSTER *f);
+EOF
   cat > "$WORK/we_clean.c" <<'EOF'
 /* what the rules allow */
-int *e_sc_txt(int *c_sw, BUFFER *b);
 int e_syntax_state_after(const BUFFER *b, int y, int state);
+#define ACTION(id) WPE_ACT_##id
+#define BAR(name) { name##_bar, name##_spec, 0 }
+#define CAT(a, b) a ## b
+#define NOT_A_GETTER(n) (n * (int) sizeof (int))
+int canary_value(int *count, int n) { return *count * n; }
+int *unused_name = NULL;
 #define COMMENT_NOTE "a string_constant in a literal is no read"
 /* c_sw[y] = 5; in a comment is no store, cs->string_constant either */
 void clean_rows(FENSTER *f, BUFFER *b, int *c_sw, int i)
@@ -330,11 +378,12 @@ void clean_pointer(FENSTER *f, BUFFER *b)
  f->c_sw = e_sc_txt(f->c_sw, b);
 }
 EOF
-  for n in 1 2 3 4 5 6 7 8 9 10 11; do
+  for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
     case $n in
       1) want=retired ;; 2) want=fields ;; 3) want=assign ;; 4) want=compare ;;
       5) want=use ;; 6) want=use ;; 7) want=use ;; 8) want=assign ;; 9) want=fields ;;
-      10) want=assign ;; 11) want=assign ;;
+      10) want=assign ;; 11) want=assign ;; 12) want=paste ;; 13) want=getter ;;
+      14) want=getter ;;
     esac
     scan src "$WORK/we_canary$n.c" "$fields_all" > "$WORK/canary$n.out"
     grep -q "^$want	" "$WORK/canary$n.out" || {
@@ -348,6 +397,14 @@ EOF
   }
   [ "$(grep -c '^assign	' "$WORK/canary3.out")" -eq 2 ] || {
     echo "check-syntax-row: FAIL (selftest: a state stored from a call or a number is not both seen)"
+    exit $BAD
+  }
+  [ "$(grep -c '^paste	' "$WORK/canary12.out")" -eq 4 ] || {
+    echo "check-syntax-row: FAIL (selftest: the three pasting macros and the pasted argument are not all seen)"
+    exit $BAD
+  }
+  [ "$(grep -c '^getter	' "$WORK/canary14.out")" -eq 3 ] || {
+    echo "check-syntax-row: FAIL (selftest: a function pointer, its typedef and an array of them are not all seen)"
     exit $BAD
   }
   scan src "$WORK/we_clean.c" "$fields_all" > "$WORK/clean.out"
