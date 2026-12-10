@@ -116,6 +116,9 @@ static const unsigned char *echo_words[] = { (const unsigned char *)"echo",
                                              NULL };
 /** A shell: # comments to the end of the row, a backslash quotes. */
 static WpeSyntaxRule rule_hash_comment;
+/** The same shell with the apostrophe as its character constant, no span
+ *  (what the shipped entry for .sh says). */
+static WpeSyntaxRule rule_shell_quote;
 
 static void init_shell_rule(void)
 {
@@ -132,6 +135,8 @@ static void init_shell_rule(void)
  rule_hash_comment.continue_column = -1;
  rule_hash_comment.comment_column = 1000;
  rule_hash_comment.special_column = -1;
+ rule_shell_quote = rule_hash_comment;
+ rule_shell_quote.char_constant = '\'';
 }
 
 static void init_apostrophe_rules(void)
@@ -401,8 +406,14 @@ static const Row rows[] = {
   "val x: A#B = 1 // c", -1, "TTTTTKTTTTTKTCTMMMM", S0 },
  { "R12 a hash in the middle of a row, C", &WpeCSyntaxRule, S0, "a # b", -1,
   "TTTTT", S0 },
- { "R12 a hash after a comment is no directive", &WpeCSyntaxRule, S_BLOCK,
-  "x */ #d", -1, "MMMMTTT", S0 },
+ { "R12 a hash after the comment that ends a row's start is a directive",
+  &WpeCSyntaxRule, S_BLOCK, "x */ #d", -1, "MMMMTDD", S0 },
+ { "R12 a hash after a comment closed on the same row is a directive",
+  &WpeCSyntaxRule, S0, "/* c */ #define X 42", -1, "MMMMMMMTDDDDDDDDDDDD", S0 },
+ { "R12 a hash after code and a comment is no directive", &WpeCSyntaxRule, S0,
+  "a /* c */ # x", -1, "TTMMMMMMMTTTT", S0 },
+ { "R12 a hash in a line comment is a comment", &WpeCxxSyntaxRule, S0,
+  "// x # y", -1, "MMMMMMMM", S0 },
  { "R12 an indented directive is one", &WpeCSyntaxRule, S0, "  #if X", -1,
   "TTDDDDD", S0 },
 
@@ -411,6 +422,18 @@ static const Row rows[] = {
   "echo \\\"hi # c", -1, "KKKKTTTTTTMMM", S0 },
  { "R13 quote after an escaped backslash does open", &rule_hash_comment, S0,
   "a \\\\\"b # c", -1, "TTTTCCCCCC", S0 },
+ { "R13 escaped apostrophe in shell code, the comment starts at the hash",
+  &rule_shell_quote, S0, "don\\'t # c", -1, "TTTTTTTMMM", S0 },
+ { "R13 an apostrophe constant in shell code hides the hash",
+  &rule_shell_quote, S0, "a 'b # c' # d", -1, "TTCCCCCCCTMMM", S0 },
+
+ /* M-d: a language with no span keeps the original reading, a directive
+  * included: its apostrophe opens no constant, so a comment after it opens */
+ { "M-d span 0 in a directive, the comment after an apostrophe opens",
+  &rule_unbounded, S0, "#error don't /* x", -1, "DDDDDDDDDDDDDMMMM",
+  S_BLOCK_IN_DIR },
+ { "M-d span 4 in a directive, a stray apostrophe is text", &WpeCSyntaxRule,
+  S0, "#error don't /* x", -1, "DDDDDDDDDDDDDMMMM", S_BLOCK_IN_DIR },
 
  /* M8: a comment word is a whole word on both sides */
  { "M8 REM starts a comment only at a word start", &rule_basic, S0,

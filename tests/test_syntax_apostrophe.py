@@ -117,6 +117,17 @@ def test_rust_lifetime_is_no_constant(tmp_path):
 
 
 # @scenario SC-synrow-R8
+def test_rust_shipped_span_reads_apostrophes_three_apart_as_lifetimes(tmp_path):
+    """The apostrophes of `&'a/*'b` are three characters apart.  With the
+    span the shipped Rust entry gives (1) they are two lifetimes and the
+    comment between them opens; a wider span would read a constant and hide
+    the opener."""
+    with _session(tmp_path, "t.rs", "let x: &'a/*'b opened") as w:
+        assert _comment_below(w), \
+            "the shipped span reads a constant where Rust has lifetimes"
+
+
+# @scenario SC-synrow-R8
 def test_rust_character_is_a_constant(tmp_path):
     with _session(tmp_path, "t.rs", "let c = 'x'; /* opened") as w:
         assert _comment_below(w)

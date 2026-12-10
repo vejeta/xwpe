@@ -10,7 +10,10 @@
 #   fields   a line that names a lexical field of a language's rule
 #   assign   an assignment to c_sw[...] that does not take its value from
 #            e_syntax_state_after( or WPE_SYN_START
-#   compare  c_sw[...] compared with a number
+#   compare  c_sw[...] compared with anything but WPE_SYN_START or another
+#            c_sw[...]
+#   use      any other use of c_sw: a state read into a variable, an alias
+#            of the array, arithmetic or a mask on an element
 #   retired  a retired lexer name
 #
 # The comment toggle inserts the language's delimiters at the start and end
@@ -20,3 +23,14 @@ fields|we_lines.c|6|the comment toggle reads the delimiters it inserts, no state
 # new rows start in the state of the row they were cut from (the buffer
 # owner's copy; the next recompute fixes them).
 assign|we_buffer.c|1|states move with the rows they belong to, no meaning read
+# The same move reads the state of the row the new rows are cut from, holds
+# the array under a local name while it moves the tail, and grows it with the
+# row table.  Nothing in it asks what a state means.
+use|we_buffer.c|7|states are copied and moved with their rows, never read for a meaning
+# The incremental recompute keeps the state it replaces to see where the new
+# states meet the old ones: it stops at the first row whose state is the same.
+compare|we_edit.c|1|the recompute stops where a new state equals the one it replaces
+use|we_edit.c|1|the recompute keeps the state it replaces
+# e_sc_txt returns the array it filled, and the painter hands the state its
+# row starts in to the walk.
+use|we_progn.c|2|the array e_sc_txt filled, and the start state given to the walk

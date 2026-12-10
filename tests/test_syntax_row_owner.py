@@ -179,20 +179,20 @@ def _first_difference(edited, fresh):
     return None
 
 
-def _fresh_cells(tmp_path, name, text):
+def _fresh_cells(tmp_path, name, text, filename="t.c", last_word="int d"):
     """The cells of the saved text opened as a new file."""
-    with WpeSession(str(tmp_path / ("fresh_" + name)), text, filename="t.c",
+    with WpeSession(str(tmp_path / ("fresh_" + name)), text, filename=filename,
                     wait=2.0) as w:
-        assert wait_screen(w, "int d"), "the saved file did not open"
+        assert wait_screen(w, last_word), "the saved file did not open"
         return _text_cells(w)
 
 
-def _same_as_fresh_open(tmp_path, w, name):
+def _same_as_fresh_open(tmp_path, w, name, filename="t.c", last_word="int d"):
     """Save the edited file and compare every cell of its window with a fresh
     open of what was saved."""
     saved = w.saved_text()
     edited = _text_cells(w)
-    fresh = _fresh_cells(tmp_path, name, saved)
+    fresh = _fresh_cells(tmp_path, name, saved, filename, last_word)
     why = _first_difference(edited, fresh)
     assert why is None, "after %s the colours are not those of a fresh open: %s" % (
         name, why)
@@ -216,6 +216,64 @@ def test_edited_rows_have_the_colours_of_a_fresh_open(tmp_path):
         w.key(*([KEY_RIGHT] * SPLIT_COLUMN))
         w.key(ENTER)
         _same_as_fresh_open(tmp_path, w, "split")
+
+
+LONG_TEXT_ROWS = 80      # more rows than a window shows, so a comment runs off it
+EDIT_ROW = 2             # the row the opener goes into
+FIRST_WORD = "v0"        # on the first row of the long text
+
+
+def _long_text():
+    """Rows of code, then a row with a stray closer: a comment opened on
+    EDIT_ROW runs to it, far below the last row the window shows."""
+    rows = ["let v%d = %d;" % (n, n) for n in range(LONG_TEXT_ROWS)]
+    rows[LONG_TEXT_ROWS - 10] = "end */ let tail = 1;"
+    return "\n".join(rows) + "\n"
+
+
+def _long_comment_edits(tmp_path, filename):
+    """Open a comment on a row near the top and take it away again: after
+    each the rows down the window, far below the edit and far above where
+    the comment closes, are painted as a fresh open of the saved file."""
+    for name in ("open", "gone"):
+        (tmp_path / ("fresh_" + name)).mkdir()
+    with _open(tmp_path, filename, _long_text()) as w:
+        assert wait_screen(w, FIRST_WORD), "the file did not open"
+        w.key(*([KEY_DOWN] * EDIT_ROW))
+        w.key(KEY_HOME)
+        w.key("/", "*")
+        _same_as_fresh_open(tmp_path, w, "open", filename, FIRST_WORD)
+        w.key(KEY_HOME, KEY_DELETE, KEY_DELETE)
+        _same_as_fresh_open(tmp_path, w, "gone", filename, FIRST_WORD)
+
+
+# @scenario SC-synrow-R21b
+def test_comment_running_far_below_an_edit_is_painted_like_a_fresh_open_c(tmp_path):
+    _long_comment_edits(tmp_path, "t.c")
+
+
+# @scenario SC-synrow-R21b
+def test_comment_running_far_below_an_edit_is_painted_like_a_fresh_open_rust(tmp_path):
+    _long_comment_edits(tmp_path, "t.rs")
+
+
+SLACK_ROWS = 2           # the row a read adds and drops again
+
+
+# @scenario SC-synrow-Q4
+def test_open_works_out_the_colours_of_the_text_once(tmp_path):
+    """Opening a file walks each row for its colour state once, not once as
+    the rows arrive and once more when the window is complete."""
+    trace = tmp_path / "ui.trace"
+    with WpeSession(str(tmp_path), _long_text(), filename="t.c", wait=2.0,
+                    env_extra={"XWPE_UI_TRACE": str(trace)}) as w:
+        assert wait_screen(w, FIRST_WORD), "the file did not open"
+        walks = [line for line in trace.read_text().splitlines()
+                 if line.startswith("syntax walk")]
+    walked = sum(int(line.split("rows=")[1]) for line in walks)
+    assert walked <= LONG_TEXT_ROWS + SLACK_ROWS, (
+        "opening %d rows walked %d rows in %d passes: %s"
+        % (LONG_TEXT_ROWS, walked, len(walks), walks))
 
 
 def _open_clean(tmp_path, name, seed, last_word):

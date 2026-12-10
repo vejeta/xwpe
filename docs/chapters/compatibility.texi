@@ -1365,8 +1365,10 @@ rest of the file.
 The original painted a directive from any @code{#} in the row to its end.
 A directive now starts only as the first thing on a row (after blanks), as
 in the compiler and in other editors.  Scala's @code{A#B} and Rust's
-@code{r#"x"#} are plain text, and a @code{#} after a comment that opens the
-row is no directive.
+@code{r#"x"#} are plain text.  Comments do not count as something on the
+row: @code{/* c */ #define X} and a row that starts inside a comment and
+closes it before its @code{#} are directives, as the compiler reads them,
+while @code{a /* c */ # x} is not.
 
 @item Strings and constants in a directive
 In the original a @code{/*} inside a string of a @code{#define} opened a

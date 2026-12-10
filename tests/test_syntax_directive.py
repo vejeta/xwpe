@@ -96,6 +96,44 @@ def test_hash_in_a_scala_name_is_no_directive(tmp_path):
 
 
 # @scenario SC-synrow-R12
+def test_directive_after_a_comment_on_the_same_row_is_a_directive(tmp_path):
+    """The compiler drops a comment before it looks for a directive, so
+    `/* c */ #define X 42` defines X and the rows after it are code."""
+    rows = "/* c */ #define X 42\nint after;\n"
+    with _session(tmp_path, "t.c", rows) as w:
+        assert wait_screen(w, "more words"), "the file did not open"
+        note = _fg(w, "/* c */")
+        directive = _fg(w, "#define")
+        assert directive not in (note, _fg(w, "plain")), \
+            "the # after the comment painted no directive"
+        assert _colours(w, "#define X 42") == {directive}, \
+            "the directive is not painted to the end of its row"
+        assert _fg(w, "int after") != directive, "the row after is a directive"
+        assert _fg(w, "below") == _fg(w, "plain")
+
+
+# @scenario SC-synrow-R12
+def test_directive_on_the_row_a_comment_closes_is_a_directive(tmp_path):
+    rows = "/* open\n   b */ #define Y 7\nint after;\n"
+    with _session(tmp_path, "t.c", rows) as w:
+        assert wait_screen(w, "more words"), "the file did not open"
+        directive = _fg(w, "#define")
+        assert directive != _fg(w, "b */"), "the row painted no directive"
+        assert _colours(w, "#define Y 7") == {directive}
+        assert _fg(w, "int after") != directive, "the row after is a directive"
+        assert _fg(w, "below") == _fg(w, "plain")
+
+
+# @scenario SC-synrow-R12
+def test_hash_after_code_and_a_comment_is_no_directive(tmp_path):
+    with _session(tmp_path, "t.c", "a = 1; /* c */ # x /* opened\n") as w:
+        assert wait_screen(w, "more words"), "the file did not open"
+        assert _fg(w, "# x") == _fg(w, "plain"), "the # painted a directive"
+        assert _fg(w, "below") == _fg(w, "opened"), \
+            "the comment after the # did not open"
+
+
+# @scenario SC-synrow-R12
 def test_hash_in_the_middle_of_a_c_row_is_no_directive(tmp_path):
     with _session(tmp_path, "t.c", "int a = 1; # b /* opened\n") as w:
         assert wait_screen(w, "more words"), "the file did not open"

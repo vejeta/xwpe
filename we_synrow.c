@@ -153,6 +153,21 @@ static int syn_start_mode(WpeSynState start, int *directive_row)
  return SYN_CODE;
 }
 
+/**
+ * syn_row_starts_in_code - Whether a directive could still start on this row.
+ * @w: the walk, with its mode and directive flag set from the start state.
+ *
+ * A row that begins in code does, and so does one that begins inside a block
+ * comment outside a directive: the compiler drops the comment before it looks
+ * for a directive, so `   b *-slash #define Y 7` defines Y.
+ */
+static int syn_row_starts_in_code(const WpeSynWalk *w)
+{
+ if (w->mode == SYN_CODE)
+  return 1;
+ return w->mode == SYN_BLOCK && !w->directive_row;
+}
+
 void wpe_syn_walk_begin(WpeSynWalk *w, const WpeSyntaxRule *rule,
                         const unsigned char *bytes, int len,
                         WpeSynState start)
@@ -162,7 +177,7 @@ void wpe_syn_walk_begin(WpeSynWalk *w, const WpeSyntaxRule *rule,
  w->len = len < 0 ? 0 : len;
  w->at = 0;
  w->mode = syn_start_mode(start, &w->directive_row);
- w->row_starts_in_code = (w->mode == SYN_CODE);
+ w->row_starts_in_code = syn_row_starts_in_code(w);
  w->text_seen = 0;
  w->escaped = 0;
  w->comment_start_end = SYN_NO_COMMENT;
@@ -260,6 +275,22 @@ static int syn_closes_block_comment(const WpeSynWalk *w, int at)
 }
 
 /**
+ * syn_opens_char_in_directive - Whether the byte at @at starts a character
+ * constant inside a directive.
+ * @w: the walk; @at: the index of the byte.
+ *
+ * Only a language that bounds its constants reads them in a directive: a
+ * stray apostrophe in `#error don't` is then plain text.  With no span
+ * (char-span=0) the directive is read as the original did, so an apostrophe
+ * there swallows nothing and a comment after it still opens.
+ */
+static int syn_opens_char_in_directive(const WpeSynWalk *w, int at)
+{
+ return w->rule->char_constant_span > 0 && w->bytes[at] != 0 &&
+        syn_opens_char(w, at);
+}
+
+/**
  * syn_in_directive - Step a byte of a preprocessor directive.
  * @w: the walk; @at: the index of the byte.
  *
@@ -271,7 +302,7 @@ static WpeSynClass syn_in_directive(WpeSynWalk *w, int at)
 {
  if (w->bytes[at] != 0 && syn_opens_string(w, at))
   w->mode = SYN_STRING;
- else if (w->bytes[at] != 0 && syn_opens_char(w, at))
+ else if (syn_opens_char_in_directive(w, at))
   w->mode = SYN_CHAR;
  else if (syn_delimiter_at(w, syn_text(w->rule->begin_comment), at))
   syn_open_block_comment(w, at);
@@ -684,7 +715,7 @@ WpeSynClass wpe_syn_walk_step(WpeSynWalk *w)
   return wpe_syn_walk_rest(w);
  c = w->bytes[w->at];
  class = syn_class_and_move(w, w->at);
- if (!w->text_seen && !isspace(c))
+ if (!w->text_seen && !isspace(c) && class != WPE_SYN_COMMENT)
   w->text_seen = 1;
  w->escaped = (c == w->rule->quoting_char) ? !w->escaped : 0;
  w->at++;
@@ -744,12 +775,62 @@ WpeSynState wpe_syn_walk_end(WpeSynWalk *w)
  return WPE_SYN_START;
 }
 
+/**
+ * syn_row_has_opener - Whether a byte of the row could begin a string, a
+ * character constant, a block comment or a directive.
+ * @rule: the language; @bytes/@len: the row.
+ *
+ * Only those four can leave a state to the next row.  The first byte of the
+ * language's block-comment opener stands for the whole opener: a row that
+ * has none of the four bytes has no such opener, whatever the rest of the
+ * rule says.  A language with no string or constant character names NUL, so
+ * a NUL in the text counts as an opener there, as it does in the walk.
+ */
+static int syn_row_has_opener(const WpeSyntaxRule *rule,
+                              const unsigned char *bytes, int len)
+{
+ const unsigned char *begin = syn_text(rule->begin_comment);
+ int i;
+
+ for (i = 0; i < len; i++)
+  if (bytes[i] == rule->string_constant ||
+      bytes[i] == rule->char_constant ||
+      bytes[i] == rule->preproc_cmd ||
+      (begin[0] != '\0' && bytes[i] == begin[0]))
+   return 1;
+ return 0;
+}
+
+/**
+ * syn_ends_without_state - Whether a row that starts in @start hands nothing
+ * on, so the next row starts afresh, without a step over its bytes.
+ * @rule/@bytes/@len/@start: the row, as wpe_syn_row_end takes them.
+ *
+ * Opening a big file or pasting a block asks for the state of every row and
+ * wants no colour.  A row that starts in code and holds no opener byte cannot
+ * end inside a string, a constant, a block comment or a directive, so it ends
+ * in WPE_SYN_START, which the walk would also have said (the fuzz of
+ * tests/test_synrow.c steps every byte of every row to prove it).
+ */
+static int syn_ends_without_state(const WpeSyntaxRule *rule,
+                                  const unsigned char *bytes, int len,
+                                  WpeSynState start)
+{
+ int directive_row;
+
+ if (syn_start_mode(start, &directive_row) != SYN_CODE)
+  return 0;
+ return !syn_row_has_opener(rule, bytes, len);
+}
+
 WpeSynState wpe_syn_row_end(const WpeSyntaxRule *rule,
                             const unsigned char *bytes, int len,
                             WpeSynState start)
 {
  WpeSynWalk w;
 
+ if (syn_ends_without_state(rule, bytes, len, start))
+  return WPE_SYN_START;
  wpe_syn_walk_begin(&w, rule, bytes, len, start);
  return wpe_syn_walk_end(&w);
 }

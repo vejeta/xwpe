@@ -22,11 +22,21 @@
 #     we_synrow.c and WeSyntax.c (the parser).  Code that cannot read the
 #     delimiters cannot compute a row's state.  WeProg.h declares them and the
 #     tests' C files build rules by hand: both are outside the rule.
-#  3. Who stores a state.  An assignment to an element of c_sw takes its value
-#     only from e_syntax_state_after( or from WPE_SYN_START.  Any other call,
-#     variable or number on the right is a second owner of the state.
-#  4. Who compares a state with a number.  c_sw[...] is never compared with a
-#     literal (the meaning of a state is the owner's).
+#  3. Who stores a state.  An assignment to an element of c_sw has, as its
+#     whole right-hand side, a call of e_syntax_state_after( or the name
+#     WPE_SYN_START.  Any other call, variable or number on the right, and
+#     any arithmetic around either, is a second owner of the state.
+#  4. Who compares a state with a number.  c_sw[...] is compared only with
+#     WPE_SYN_START or another c_sw[...] (the meaning of a state is the
+#     owner's).
+#  5. Who else reads a state.  Default-deny: a use of c_sw that is not one of
+#     the forms above is "use".  The forms that are allowed: an element passed
+#     as an argument to e_syntax_state_after(; the pointer tested against NULL
+#     or for truth, set to NULL, freed, declared, or given by e_sc_txt( and the
+#     allocators; an element on either side of the comparisons of rule 4.  A
+#     mask, a switch, a copy to a variable, a pointer alias or arithmetic on
+#     an element is a use.
+#     Rule 2 also covers offsetof( of a lexical field.
 #
 # tests/syntax-row.allow lists what stays, "rule|file|count|why".  The count is
 # the number of lines the scan finds in that file for that rule: it may only
@@ -101,33 +111,101 @@ scan() {
       return ""
     }
     function flag(rule) { print rule "\t" file "\t" FNR "\t" line }
-    # Rules 3 and 4: every c_sw[...] on the line.
-    function state_uses(    rest, off, tail, rhs, before) {
+    # The text after the parenthesis that closes the first one of s at or
+    # after index pos; a marker that matches nothing when it never closes.
+    function after_paren(s, pos,    depth, k, n, ch) {
+      depth = 0; n = length(s)
+      for (k = pos; k <= n; k++) {
+        ch = substr(s, k, 1)
+        if (ch == "(") depth++
+        else if (ch == ")") { depth--; if (depth == 0) return substr(s, k + 1) }
+      }
+      return "\001open"
+    }
+    # Whether rhs, the text after an equals sign, is the owner call or the
+    # named constant and nothing else before the semicolon.
+    function rhs_is_owner(rhs,    tail) {
+      if (rhs ~ /^[ \t]*WPE_SYN_START[ \t]*;/) return 1
+      if (rhs !~ /^[ \t]*e_syntax_state_after[ \t]*\(/) return 0
+      tail = after_paren(rhs, index(rhs, "("))
+      return tail ~ /^[ \t]*;/
+    }
+    # Whether the innermost call that is open at the end of before is name.
+    function in_call_of(before, name,    k, n, ch, top, st, head) {
+      top = 0; n = length(before)
+      for (k = 1; k <= n; k++) {
+        ch = substr(before, k, 1)
+        if (ch == "(") {
+          head = substr(before, 1, k - 1)
+          sub(/[ \t]+$/, "", head)
+          if (match(head, /[A-Za-z0-9_]+$/)) head = substr(head, RSTART)
+          else head = ""
+          st[++top] = head
+        } else if (ch == ")" && top > 0) top--
+      }
+      return top > 0 && st[top] == name
+    }
+    # Rules 3, 4 and 5 for one c_sw[...]: before is the line up to it, after
+    # the line from the bracket on.
+    function indexed_use(before, after,    tail, rhs) {
+      tail = after_bracket(after, index(after, "["))
+      if (tail ~ /^[ \t]*=[^=]/) {
+        rhs = tail; sub(/^[ \t]*=/, "", rhs)
+        if (!rhs_is_owner(rhs)) flag("assign")
+      } else if (tail ~ /^[ \t]*[=!]=/) {
+        if (tail !~ /^[ \t]*[=!]=[ \t]*(WPE_SYN_START|([A-Za-z_][A-Za-z0-9_]*(->|[.]))*c_sw[ \t]*\[)/) flag("compare")
+      } else if (before ~ /[=!]=[ \t]*([A-Za-z_][A-Za-z0-9_]*(->|[.]))*$/) {
+        if (before !~ /(WPE_SYN_START|c_sw[ \t]*\[[^;]*\])[ \t]*[=!]=[ \t]*([A-Za-z_][A-Za-z0-9_]*(->|[.]))*$/) flag("compare")
+      } else if (!(in_call_of(before, "e_syntax_state_after") &&
+                   before ~ /[(,][ \t]*([A-Za-z_][A-Za-z0-9_]*(->|[.]))*$/ &&
+                   tail ~ /^[ \t]*[,)]/)) {
+        flag("use")
+      }
+    }
+    # Rule 5 for the pointer itself (no bracket after it): head is the line up
+    # to it without the object path in front of it, after the line from it on.
+    function pointer_is_allowed(head, after) {
+      if (head ~ /int[ \t]*\*[ \t]*$/ && after ~ /^[ \t]*[;,)]/) return 1
+      if (after ~ /^[ \t]*([=!]=|=)[ \t]*NULL([^A-Za-z0-9_]|$)/) return 1
+      if ((head ~ /(if|while)[ \t]*\([ \t]*!?[ \t]*$/ ||
+           head ~ /(&&|\|\|)[ \t]*!?[ \t]*$/) &&
+          after ~ /^[ \t]*(\)|&&|\|\|)/) return 1
+      if (head ~ /FREE[ \t]*\([ \t]*$/ && after ~ /^[ \t]*\)/) return 1
+      if (head ~ /(e_sc_txt|REALLOC|buffer_realloc)[ \t]*\([ \t]*$/ &&
+          after ~ /^[ \t]*,/) return 1
+      if (after ~ /^[ \t]*=[ \t]*(e_sc_txt|REALLOC|MALLOC|buffer_realloc)[ \t]*\(/) return 1
+      return 0
+    }
+    function pointer_use(before, after,    head) {
+      head = before
+      sub(/([A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?(->|[.]))*$/, "", head)
+      if (!pointer_is_allowed(head, after)) flag("use")
+    }
+    # Rules 3, 4 and 5: every c_sw on the line, as a whole word.
+    function state_uses(    rest, off, pos, before, after) {
       rest = line; off = 0
-      while (match(rest, /c_sw[ \t]*\[/)) {
-        before = substr(line, 1, off + RSTART - 1)
-        tail = after_bracket(rest, RSTART + RLENGTH - 1)
-        off += RSTART + RLENGTH - 1
-        rest = substr(rest, RSTART + RLENGTH)
-        if (tail ~ /^[ \t]*=[^=]/) {
-          rhs = tail; sub(/^[ \t]*=/, "", rhs)
-          if (rhs !~ /e_syntax_state_after[ \t]*\(/ && rhs !~ /WPE_SYN_START/) flag("assign")
-        } else if (tail ~ /^[ \t]*[=!]=[ \t]*-?[0-9]/ ||
-                   before ~ /[0-9][ \t]*[=!]=[ \t]*[A-Za-z_>.-]*$/) {
-          flag("compare")
-        }
+      while (match(rest, /(^|[^A-Za-z0-9_])c_sw([^A-Za-z0-9_]|$)/)) {
+        pos = RSTART
+        if (substr(rest, pos, 1) != "c") pos++
+        before = substr(line, 1, off + pos - 1)
+        after = substr(rest, pos + 4)
+        off += pos + 3
+        rest = after
+        if (after ~ /^[ \t]*\[/) indexed_use(before, after)
+        else pointer_use(before, after)
       }
     }
     BEGIN { blank_incom = 0; n_owners = split(owners, own, " ")
             is_owner = 0
             for (i = 1; i <= n_owners; i++) if (own[i] == file) is_owner = 1
             retired_re = "(^|[^A-Za-z0-9_])(" retired ")([^A-Za-z0-9_]|$)"
-            field_re = "(->|[.])[ \t]*(" fields ")([^A-Za-z0-9_]|$)" }
+            field_re = "(->|[.])[ \t]*(" fields ")([^A-Za-z0-9_]|$)"
+            offsetof_re = "offsetof[ \t]*[(][^)]*,[ \t]*(" fields ")[ \t]*[)]" }
     {
       line = blank_c($0, 0)
       if (line ~ retired_re) flag("retired")
       if (kind == "src") {
-        if (!is_owner && fields != "" && line ~ field_re) flag("fields")
+        if (!is_owner && fields != "" && (line ~ field_re || line ~ offsetof_re)) flag("fields")
         if (line ~ /c_sw/) state_uses()
       }
     }' "$2"
@@ -155,6 +233,34 @@ EOF
 /* a state compared with a number */
 int canary_compare(FENSTER *f, int y) { return f->c_sw[y] == 5; }
 EOF
+  cat > "$WORK/we_canary5.c" <<'EOF'
+/* a state read through a mask */
+int canary_mask(FENSTER *f, int y) { return (f->c_sw[y] & 0xf) == 4; }
+EOF
+  cat > "$WORK/we_canary6.c" <<'EOF'
+/* a state read by a switch */
+int canary_switch(FENSTER *f, int y)
+{
+ switch (f->c_sw[y]) { case 5: return 1; }
+ return 0;
+}
+EOF
+  cat > "$WORK/we_canary7.c" <<'EOF'
+/* the states reached through a second name */
+void canary_alias(FENSTER *f, int y) { int *states = f->c_sw; states[y] = 4; }
+EOF
+  cat > "$WORK/we_canary8.c" <<'EOF'
+/* a state stored as the constant plus a number */
+void canary_sum(FENSTER *f, int y) { f->c_sw[y] = WPE_SYN_START + 5; }
+void canary_call_sum(FENSTER *f, int y)
+{
+ f->c_sw[y] = e_syntax_state_after(f->ed->b, y, f->c_sw[y]) + 1;
+}
+EOF
+  cat > "$WORK/we_canary9.c" <<'EOF'
+/* a lexical field read by its offset */
+int canary_offset(void) { return offsetof(WpeSyntaxRule, string_constant); }
+EOF
   cat > "$WORK/we_clean.c" <<'EOF'
 /* what the rules allow */
 #define COMMENT_NOTE "a string_constant in a literal is no read"
@@ -169,15 +275,32 @@ void clean_rows(FENSTER *f, BUFFER *b, int *c_sw, int i)
  if (f->c_sw[i] == f->c_sw[i + 1])
   return;
 }
+void clean_pointer(FENSTER *f, BUFFER *b)
+{
+ if (f->c_sw && b->covered)
+  FREE(f->c_sw);
+ f->c_sw = NULL;
+ if (!f->ed->f[0]->c_sw)
+  f->c_sw = e_sc_txt(NULL, b);
+ f->c_sw = REALLOC(f->c_sw, b->mx.y * sizeof(int));
+ f->c_sw = e_sc_txt(f->c_sw, b);
+}
 EOF
-  for n in 1 2 3 4; do
-    case $n in 1) want=retired ;; 2) want=fields ;; 3) want=assign ;; 4) want=compare ;; esac
+  for n in 1 2 3 4 5 6 7 8 9; do
+    case $n in
+      1) want=retired ;; 2) want=fields ;; 3) want=assign ;; 4) want=compare ;;
+      5) want=use ;; 6) want=use ;; 7) want=use ;; 8) want=assign ;; 9) want=fields ;;
+    esac
     scan src "$WORK/we_canary$n.c" "$fields_all" > "$WORK/canary$n.out"
     grep -q "^$want	" "$WORK/canary$n.out" || {
-      echo "check-syntax-row: FAIL (selftest: the scan does not see a $want offence)"
+      echo "check-syntax-row: FAIL (selftest: the scan does not see a $want offence in canary $n)"
       exit $BAD
     }
   done
+  [ "$(grep -c '^assign	' "$WORK/canary8.out")" -eq 2 ] || {
+    echo "check-syntax-row: FAIL (selftest: a state stored as the constant or the call plus a number is not both seen)"
+    exit $BAD
+  }
   [ "$(grep -c '^assign	' "$WORK/canary3.out")" -eq 2 ] || {
     echo "check-syntax-row: FAIL (selftest: a state stored from a call or a number is not both seen)"
     exit $BAD

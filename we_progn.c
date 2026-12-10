@@ -216,6 +216,7 @@ int *e_sc_txt(int *c_sw, BUFFER *b)
 {
  int i;
 
+ wpe_buffer_trace("syntax walk from=0 rows=%d", b->mxlines);
  if (!c_sw)
   c_sw = MALLOC(b->mx.y * sizeof(int));
  c_sw[0] = WPE_SYN_START;

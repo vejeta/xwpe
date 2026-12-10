@@ -44,6 +44,17 @@ def test_shell_escaped_quote_opens_no_string(tmp_path):
 
 
 # @scenario SC-synrow-R13
+def test_shell_escaped_apostrophe_opens_no_constant(tmp_path):
+    """`don\\'t # c`: the apostrophe is the shell's own character, so the
+    comment starts at the hash and the row below is code."""
+    with _session(tmp_path, "t.sh", "echo don\\'t # c\n") as w:
+        assert wait_screen(w, "more words"), "the file did not open"
+        assert _fg(w, "t #", 0) == _fg(w, "plain"), "the apostrophe opened a constant"
+        assert _fg(w, "# c") != _fg(w, "plain"), "the # is no comment"
+        assert _fg(w, "below") == _fg(w, "plain")
+
+
+# @scenario SC-synrow-R13
 def test_tex_escaped_quote_opens_no_string(tmp_path):
     with _session(tmp_path, "t.tex", '\\"a % c\n% known\n') as w:
         assert wait_screen(w, "more words"), "the file did not open"

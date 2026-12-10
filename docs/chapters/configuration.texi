@@ -701,7 +701,9 @@ opens a constant only when the closing apostrophe follows after 1 to
 colour the rest of the row and the comment that follows it.  C and C++ use
 4 (@code{'RIFF'} is a constant), Rust and Scala use 1 (@code{&'a str} and
 @code{'sym} are not).  0 means no limit: the apostrophe always opens a
-constant, which is what the editor did before this word existed.
+constant, which is what the editor did before this word existed.  In a
+preprocessor directive such a language reads no character constant at all,
+so @code{#error don't /* x} still opens its comment.
 
 @item number-separator=@var{C}
 One character that belongs to a number when a letter or digit follows it
