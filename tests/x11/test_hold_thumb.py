@@ -34,6 +34,7 @@ THUMB_LOWER_HALF_NUDGED = (1019, 122)   # two pixels on: less than a line of tex
 CURSOR_LINE = 15                  # lines below the top the cursor is moved to
 THUMB_LOWER_HALF_TEN_ON = (1019, 130)
 MAX_TOP_FOR_TEN_PIXELS = 8        # ten pixels of the track are a few lines of the text
+MAX_TOP_FOR_TWO_PIXELS = 1        # two pixels of the track are one line of the text at most
 VIEW_TOP = re.compile(r"drag view top (\d+)")
 DRAG_HELD = "a scrollbar drag"
 MODAL_LEFT = "modal leave"        # the trace line of a wait that ended
@@ -98,11 +99,15 @@ def test_a_thumb_dragged_with_the_button_held_scrolls_the_view(xwpe):
 # @scenario SC-hold-thumb-07
 @pytest.mark.parametrize("xwpe", [THUMB_ENV], indirect=True)
 def test_a_thumb_taken_by_its_lower_half_moves_with_the_pointer_and_does_not_jump(xwpe):
-    """The thumb pressed on its lower half and the pointer moved two pixels:
-    the view stays where it was (less than a line), where a thumb that put
-    its start under the pointer would scroll about twenty lines."""
+    """The cursor moved to line 15 first, the thumb pressed on its lower half
+    and the pointer moved two pixels.  At about three pixels of track for a
+    line, two pixels are at most one line of view, proportional to the
+    pointer's travel, where a thumb that took its place from the cursor line,
+    or put its start under the pointer, would scroll about twenty lines.  The
+    view top the drag traces is never behind where it was."""
+    for _ in range(CURSOR_LINE):
+        _door(xwpe).key("Down", window=_window(xwpe))
     _move(xwpe, THUMB_LOWER_HALF)
-    before = xwpe.screenshot()
     with _door(xwpe).held_button(1):
         _wait_for_the_drag(xwpe)
         _move(xwpe, THUMB_LOWER_HALF_NUDGED)
@@ -111,10 +116,11 @@ def test_a_thumb_taken_by_its_lower_half_moves_with_the_pointer_and_does_not_jum
         # the key ends the hold after every motion before it was taken
         owner_api.wait_for(lambda: _trace_text(xwpe).count(MODAL_LEFT) > ended,
                            "the key to end the drag", TRACE_WAIT_S)
-        nudged = xwpe.screenshot()
-    changed = changed_pixels(before, nudged)
-    assert changed < SAME_SCREEN_PIXELS, \
-        "the view jumped on the first move of a thumb taken low (%d pixels changed)" % changed
+    tops = [int(t) for t in VIEW_TOP.findall(_trace_text(xwpe))]
+    top = tops[-1] if tops else 0       # no trace line: the view did not move
+    assert 0 <= top <= MAX_TOP_FOR_TWO_PIXELS, \
+        "two pixels of travel put the top of the view at line %d, with the cursor on line %d" \
+        % (top, CURSOR_LINE)
 
 
 # @scenario SC-hold-thumb-09

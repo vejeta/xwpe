@@ -8,7 +8,9 @@ tests/test_hold_menu_row.py.
 
 The row waits for what the editor says in its trace, never for a time.
 """
+import os
 import re
+import signal
 import subprocess
 
 import pytest
@@ -60,11 +62,19 @@ def _row_point(xwpe, row):
 @pytest.mark.parametrize("xwpe", [AI_ENV], indirect=True)
 def test_a_quick_click_on_a_row_of_a_key_opened_dropdown_runs_the_row(xwpe):
     """The Alt-G dropdown opened by its key, the Ask row pressed and let go
-    on at once: the row ran (the trace says the assistant's pane opened)."""
+    on at once: the row ran (the trace says the assistant's pane opened).
+
+    The editor is stopped while the click is sent, so the press and the
+    release are both queued before it reads the press: a press that is read
+    as the start of a drag would find the button already up."""
     xwpe.key("alt+g", delay=1.0)
     ask = _row_point(xwpe, ASK_ROW)
     _door(xwpe).pointer(ask[0], ask[1], window=_window(xwpe))
-    _door(xwpe).click()
+    os.kill(xwpe.proc.pid, signal.SIGSTOP)
+    try:
+        _door(xwpe).click()
+    finally:
+        os.kill(xwpe.proc.pid, signal.SIGCONT)
     owner_api.wait_for(lambda: PANE_OPENED in _trace_text(xwpe),
                        "the clicked row to run", TRACE_WAIT_S)
     assert xwpe.proc.poll() is None, "xwpe died"

@@ -113,6 +113,37 @@ def test_a_thumb_dragged_to_the_last_cell_of_the_track_shows_the_last_line(tmp_p
             "the thumb is not in the last cell of the track:\n" + shown
 
 
+FIRST_STEP_ROW = THUMB[1] + 1     # the first row the pointer is moved to
+THUMB_COLUMN = THUMB[0] - 1       # 0-based column of the scrollbar
+
+
+def _thumb_row(w):
+    """The 1-based screen row of the thumb's cell in the vertical bar."""
+    rows = [i + 1 for i, line in enumerate(w.display())
+            if len(line) >= THUMB[0] and line[THUMB_COLUMN] == THUMB_MARK]
+    assert len(rows) == 1, "no single thumb cell: %r" % rows
+    return rows[0]
+
+
+# @scenario SC-hold-thumb-11
+def test_the_thumb_is_drawn_on_the_pointers_row_at_every_step_both_ways(tmp_path):
+    """The thumb pressed and the pointer moved one row at a time down the
+    track and back: after every step the thumb is on the pointer's row, and
+    the view moves at every step (no step that is lost on a reversal)."""
+    path = list(range(FIRST_STEP_ROW, LAST_TRACK_ROW + 1))
+    path += list(range(LAST_TRACK_ROW - 1, THUMB[1] , -1))
+    with WpeSession(str(tmp_path), SEED) as w:
+        w.key(_sgr(0, THUMB[0], THUMB[1]), delay=SETTLE_S)
+        before = _first_line_shown(w)
+        for row in path:
+            w.key(_sgr(32, THUMB[0], row), delay=SETTLE_S)
+            assert _thumb_row(w) == row, \
+                "pointer on row %d, thumb on row %d" % (row, _thumb_row(w))
+            now = _first_line_shown(w)
+            assert now != before, "the view did not move at row %d" % row
+            before = now
+
+
 # @scenario SC-hold-thumb-02
 def test_sigterm_with_a_thumb_held_ends_the_editor_and_saves_the_text(tmp_path):
     """Text typed and not saved, the thumb pressed and dragged, SIGTERM: the

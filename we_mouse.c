@@ -767,24 +767,44 @@ static void e_scroll_content(FENSTER *f)
 
 /* scrollbar fluid-drag helpers: every display, through the hold owner */
 /**
- * e_scroll_pixel_to_pos - The view position a thumb's start stands for.
- * @px: where the thumb's start is, in the track's units;
+ * e_scroll_pos_for_thumb_place - The least move of the view that puts the
+ * thumb where the pointer is.
+ * @px: where the thumb's start should be, in the track's units;
  * @track_start: the track's first unit; @span: how far the thumb's start can
  * go (the track's length less the thumb's);
- * @total, @visible: the text's size and how much of it shows.
+ * @range: how far the view can go (the text's size less what shows);
+ * @old_pos: where the view is now.
  *
- * The inverse of the thumb geometry (wpe_thumb_geometry): the thumb at the
- * start of the track is the first line, at the end of its span the last page.
+ * What the user sees: the view stays put while the pointer moves inside the
+ * place the thumb is drawn at (a few pixels, or one cell of the terminal's
+ * track), and when the thumb has to change place the view moves only as far
+ * as that place needs, so the thumb is under the pointer on every display,
+ * going up as well as down.  The thumb at the end of its span shows the last
+ * page.
+ *
+ * The painter floors the thumb's start (wpe_thumb_geometry), so a place is
+ * drawn for a run of positions: the thumb is placed at the largest start not
+ * past the pointer, and the view is the position of that run nearest to
+ * @old_pos.
  */
-static int e_scroll_pixel_to_pos(int px, int track_start, int span,
-                                 int total, int visible)
+static int e_scroll_pos_for_thumb_place(int px, int track_start, int span,
+                                        int range, int old_pos)
 {
- int pos;
+ long long last, first;
+ int place, pos;
+
+ if (span <= 0 || range <= 0) return 0;
  if (px < track_start) px = track_start;
  if (px > track_start + span) px = track_start + span;
- pos = (int)((double)(px - track_start) / span * (total - visible));
+ last = ((long long)(px - track_start + 1) * range + span - 1) / span - 1;
+ if (last > range) last = range;
+ place = (int)(last * span / range);
+ first = ((long long)place * range + span - 1) / span;
+ pos = old_pos;
+ if (pos < first) pos = (int)first;
+ if (pos > last) pos = (int)last;
  if (pos < 0) pos = 0;
- if (pos > total - visible) pos = total - visible;
+ if (pos > range) pos = range;
  return pos;
 }
 
@@ -967,10 +987,9 @@ static void e_scroll_drag_step(void *ctx, int x, int y)
   return;
  }
  want = pointer - d->grab;
- if (want == e_scroll_drag_view_start(d, d->old_pos))
-  return;
- pos = e_scroll_pixel_to_pos(want, d->track_a, d->track_len - d->thumb_len,
-                             d->total, d->visible);
+ pos = e_scroll_pos_for_thumb_place(want, d->track_a,
+                                    d->track_len - d->thumb_len,
+                                    d->total - d->visible, d->old_pos);
  if (pos == d->old_pos)
   return;
  if (d->axis == E_SCROLL_AXIS_H)
