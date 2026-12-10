@@ -496,8 +496,9 @@ waiting for dbx to answer `print x` ... 3s  (Esc cancels)
 @end example
 
 A debugger command that needs gdb, such as @kbd{Ctrl-G K} or @key{Enter}
-on a row of the Stack window, does nothing meanwhile and shows this line.  @kbd{F7}, @kbd{F8}, Run, Go to cursor and
-Finish function are kept instead, up to eight of them, and run in the
+on a row of the Stack window, does nothing meanwhile and shows this line.  @kbd{F7}, @kbd{F8}, Run, Go to cursor,
+Finish function and Toggle breakpoint (@kbd{Ctrl-G B}, done on the line it was
+typed on) are kept instead, up to eight of them, and run in the
 order you typed them once gdb has answered: @kbd{F8 F8} typed while the
 watches are read steps twice.  While xwpe tells gdb of a breakpoint you
 set as the program runs, the program is running for you, and these keys
