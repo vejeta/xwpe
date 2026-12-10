@@ -15,6 +15,8 @@
 #   use      any other use of c_sw: a state read into a variable, an alias
 #            of the array, arithmetic or a mask on an element
 #   retired  a retired lexer name
+#   paste    a piece of the name c_sw before or after a ##, or standing alone
+#   getter   a function, or a pointer to one, that returns an int pointer
 #
 # The comment toggle inserts the language's delimiters at the start and end
 # of the selected rows.  It computes no state and walks no row.
@@ -41,3 +43,10 @@ use|we_edit.c|1|the recompute keeps the state it replaces
 # e_sc_txt returns the array it filled, and the painter hands the state its
 # row starts in to the walk.
 use|we_progn.c|2|the array e_sc_txt filled, and the start state given to the walk
+# Functions that return an int pointer, and what each one hands out.  None is
+# a way to the states array except e_sc_txt, which fills the caller's own.
+getter|we_progn.c|1|e_sc_txt: fills and returns the array it is given
+getter|progr.h|1|the declaration of e_sc_txt
+getter|we_buffer.c|1|buffer_brp: the row numbers of the breakpoints
+getter|we_number.c|1|e_number_slot: the number a field edits
+getter|we_ai_ui.c|1|ai_budget_exchanges: the message indexes where each exchange begins
