@@ -181,15 +181,20 @@ things the emulated pipeline does not cover:
       pointer by pixels, painted by wpe_render_chrome) is X11 only; native
       Wayland paints the cell scrollbar, so a row that compares the pixel
       scrollbar strip measures X11 alone.
-  [ ] Wheel and touchpad: one notch of a wheel scrolls three lines, however
-      many axis events the mouse sends for it; a two-finger touchpad scroll
-      gives a step for each stretch of travel, not one for every small event;
-      lifting the fingers forgets the travel that was not yet a step.  The
-      headless rows send X buttons 4 and 5 through weston's x11 backend, so
-      they cannot send a finger or continuous source: this line is the check.
+  [ ] Wheel and touchpad feel: one notch of a wheel scrolls three lines; a
+      two-finger touchpad scroll moves at a pace that feels like a wheel.
+      The rules (one step per notch, per stretch of travel, per frame, the
+      reversal and the stop) are held by test_wlaxis, which links the owner
+      alone; the headless rows send X buttons 4 and 5 through weston's x11
+      backend and cannot send a finger source, so only the feel on a real
+      device is checked here.
   [ ] A click made while the desk is being repainted (the repaint polls
-      the pointer, we_opt.c e_repaint_desk) is taken, not lost.  No headless row can put a click in the middle of
-      that poll without racing it, so this line is the check.
+      the pointer, we_opt.c e_repaint_desk) is taken, not lost.  A headless
+      row that sends a new window size with the click in one go sees the
+      editor take the click (it reaches the key reader at the cell made) but
+      the new size then leaves the cursor at the first line, so that row
+      cannot read the click's effect; this line is the check until a row
+      reads it another way.
   [ ] Debugger: while gdb runs a program that waits for input, Debug > Quit
       (Alt-D, Q) from the menu ends gdb, F8 says the program is running, and
       a typed line reaches the program.  The headless twins run it

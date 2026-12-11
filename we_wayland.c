@@ -50,6 +50,7 @@
 #include "we_paint.h"       /* wpe_ui_trace */
 #include "we_keymap.h"      /* the key table: keysyms to editor keys */
 #include "we_wlkeys.h"      /* the one owner of the keys the compositor delivered */
+#include "we_wlaxis.h"      /* the one owner of scroll events becoming wheel steps */
 #include "we_fmt.h"         /* the owner of a sentence written into storage */
 
 extern int e_codepoint_to_utf8(int cp, unsigned char *out);  /* we_edit.c */
@@ -112,20 +113,6 @@ static void wl_ptr_fifo_clear(void)
 {
  g_ptr_fifo_head = 0;
  g_ptr_fifo_count = 0;
-}
-
-/**
- * wl_ptr_fifo_truncate - Forget the newest events, keeping the first @keep.
- * @keep: how many of the oldest events stay.
- *
- * What the user gets: what a poll of the pointer heard while it ran (a click
- * the drag loop took as its own) is forgotten, and the gestures that were
- * waiting before the poll are not.
- */
-static void wl_ptr_fifo_truncate(int keep)
-{
- if (keep < g_ptr_fifo_count)
-  g_ptr_fifo_count = keep;
 }
 
 /**
@@ -198,6 +185,14 @@ WpeWlInfo WpeWl;
 #define WPE_WL_DEF_CH   16
 
 static uint32_t wl_umin(uint32_t a, uint32_t b) { return a < b ? a : b; }
+
+/* The newest seat version the pointer listener has handlers for: 8 adds the
+   value120 amount of a wheel, 5 the source, discrete count and frame. */
+#ifdef WL_POINTER_AXIS_VALUE120_SINCE_VERSION
+#define WL_SEAT_BIND_MAX 8
+#else
+#define WL_SEAT_BIND_MAX 5
+#endif
 
 /* Forward declarations (used before their definitions further down). */
 static void e_w_render_dirty_cells(int force);
@@ -591,7 +586,7 @@ static void registry_global(void *data, struct wl_registry *reg, uint32_t name,
  {
   /* Bound now, driven in the keyboard/pointer phases. */
   WpeWl.seat = wl_registry_bind(reg, name, &wl_seat_interface,
-                                wl_umin(version, 5));
+                                wl_umin(version, WL_SEAT_BIND_MAX));
  }
  else if (!strcmp(iface, wl_data_device_manager_interface.name))
  {
@@ -1141,98 +1136,66 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial,
  }
 }
 
-/* Vertical wheel -> the editor's scroll keys, one step per wheel detent as
-   X11 sends one button press per detent.  A wheel reports a discrete count
-   (axis_discrete) and then the axis value of the same detent; a touchpad or
-   other continuous source reports only values, which are added up and give
-   a step for each WL_AXIS_STEP_UNITS of travel.  A compositor that sends no
-   source (or no discrete) is taken as before: one step for each axis event. */
-#define WL_AXIS_STEP_UNITS 10.0   /* axis value of one wheel detent */
-#define WL_AXIS_SOURCE_NONE (-1)
-static int g_axis_source = WL_AXIS_SOURCE_NONE; /* source of this frame */
-static int g_axis_discrete_seen;  /* this frame's detent was counted already */
-static double g_axis_travel;      /* continuous travel not yet a step */
+/* Vertical wheel -> the editor's scroll keys, one step per wheel notch as
+   X11 sends one button press per notch.  The events of one scroll are
+   gathered by the axis owner (we_wlaxis.c) and the steps are decided at the
+   frame, as the protocol says; a seat too old to send frames (below version
+   5) is acted on at each value event, one step each. */
+#define WL_SEAT_FRAME_VERSION 5   /* the seat version that sends frames */
+static WlAxis g_axis;             /* the scroll group being gathered */
 
 /**
- * wl_axis_step_for - The scroll code for the sign of an axis amount.
- * Return: WPE_SCROLL_DOWN for a positive amount, WPE_SCROLL_UP for a
- * negative one, 0 for none.
- */
-static int wl_axis_step_for(double amount)
-{
- if (amount > 0)
-  return WPE_SCROLL_DOWN;
- if (amount < 0)
-  return WPE_SCROLL_UP;
- return 0;
-}
-
-/**
- * wl_axis_is_continuous - Does this source report travel rather than detents?
+ * wl_axis_enqueue_steps - Queue @steps wheel steps, down when positive.
  *
- * What the user gets: a touchpad's two-finger scroll gives a step for each
- * stretch of travel, not a step for every small event it sends.
+ * What the user gets: the view scrolls by the notches the scroll was worth,
+ * the same number of steps whichever the mouse or pad sent.
  */
-static int wl_axis_is_continuous(void)
+static void wl_axis_enqueue_steps(int steps)
 {
- return g_axis_source == WL_POINTER_AXIS_SOURCE_FINGER ||
-        g_axis_source == WL_POINTER_AXIS_SOURCE_CONTINUOUS;
+ int code = steps > 0 ? WPE_SCROLL_DOWN : WPE_SCROLL_UP;
+
+ if (steps < 0)
+  steps = -steps;
+ for (; steps > 0; steps--)
+  wl_ptr_enqueue_here(code);
 }
 
 /**
- * wl_axis_add_travel - Add continuous travel and queue the steps it makes.
- * @value: the axis value, in the compositor's units.
+ * wl_seat_sends_frames - Does this seat close its scroll groups with a frame?
+ * Return: non-zero for seat version 5 and later.
  */
-static void wl_axis_add_travel(double value)
+static int wl_seat_sends_frames(void)
 {
- if (g_axis_travel * value < 0)
-  g_axis_travel = 0;              /* the other way: start again */
- g_axis_travel += value;
- while (g_axis_travel >= WL_AXIS_STEP_UNITS)
- {
-  wl_ptr_enqueue_here(WPE_SCROLL_DOWN);
-  g_axis_travel -= WL_AXIS_STEP_UNITS;
- }
- while (g_axis_travel <= -WL_AXIS_STEP_UNITS)
- {
-  wl_ptr_enqueue_here(WPE_SCROLL_UP);
-  g_axis_travel += WL_AXIS_STEP_UNITS;
- }
+ return WpeWl.seat &&
+        wl_seat_get_version(WpeWl.seat) >= WL_SEAT_FRAME_VERSION;
 }
 
 static void ptr_axis(void *data, struct wl_pointer *p, uint32_t time,
                      uint32_t axis, wl_fixed_t value)
 {
- int step;
-
  (void)data; (void)p; (void)time;
  g_ptr_events++;
  if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL)
   return;
- if (g_axis_discrete_seen)
-  return;                         /* the detent was queued by axis_discrete */
- if (wl_axis_is_continuous())
+ if (!wl_seat_sends_frames())
  {
-  wl_axis_add_travel(wl_fixed_to_double(value));
+  wl_axis_enqueue_steps(wpe_wlaxis_event_step(wl_fixed_to_double(value)));
   return;
  }
- step = wl_axis_step_for(wl_fixed_to_double(value));
- if (step != 0)
-  wl_ptr_enqueue_here(step);
+ wpe_wlaxis_value(&g_axis, wl_fixed_to_double(value));
 }
 
-/* The end of one group of axis events: the next group has its own source. */
+/* The end of one scroll group: its steps are decided now. */
 static void ptr_frame(void *d, struct wl_pointer *p)
 {
  (void)d; (void)p;
- g_axis_source = WL_AXIS_SOURCE_NONE;
- g_axis_discrete_seen = 0;
+ wl_axis_enqueue_steps(wpe_wlaxis_frame(&g_axis));
 }
 
 static void ptr_axis_source(void *d, struct wl_pointer *p, uint32_t s)
 {
  (void)d; (void)p;
- g_axis_source = (int)s;
+ wpe_wlaxis_source(&g_axis, (int)s);
 }
 
 /* The fingers left the pad: the travel that was not a step is forgotten. */
@@ -1240,29 +1203,33 @@ static void ptr_axis_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t a)
 {
  (void)d; (void)p; (void)t;
  if (a == WL_POINTER_AXIS_VERTICAL_SCROLL)
-  g_axis_travel = 0;
+  wpe_wlaxis_stop(&g_axis);
 }
 
-/* A wheel detent: one step, whatever the axis value says. */
+/* A wheel's discrete count of the group (seat version 5). */
 static void ptr_axis_discrete(void *d, struct wl_pointer *p, uint32_t a, int32_t v)
 {
- int step;
- int detents;
-
  (void)d; (void)p;
- if (a != WL_POINTER_AXIS_VERTICAL_SCROLL)
-  return;
- step = wl_axis_step_for((double)v);
- if (step == 0)
-  return;
- g_axis_discrete_seen = 1;
- for (detents = v < 0 ? -v : v; detents > 0; detents--)
-  wl_ptr_enqueue_here(step);
+ if (a == WL_POINTER_AXIS_VERTICAL_SCROLL)
+  wpe_wlaxis_discrete(&g_axis, (int)v);
 }
+
+#ifdef WL_POINTER_AXIS_VALUE120_SINCE_VERSION
+/* A wheel's value120 amount of the group (seat version 8). */
+static void ptr_axis_value120(void *d, struct wl_pointer *p, uint32_t a, int32_t v)
+{
+ (void)d; (void)p;
+ if (a == WL_POINTER_AXIS_VERTICAL_SCROLL)
+  wpe_wlaxis_value120(&g_axis, (int)v);
+}
+#endif
 
 static const struct wl_pointer_listener ptr_listener = {
  ptr_enter, ptr_leave, ptr_motion, ptr_button, ptr_axis,
  ptr_frame, ptr_axis_source, ptr_axis_stop, ptr_axis_discrete
+#ifdef WL_POINTER_AXIS_VALUE120_SINCE_VERSION
+ , ptr_axis_value120
+#endif
 };
 
 /**
@@ -1301,6 +1268,7 @@ static void seat_caps(void *data, struct wl_seat *seat, uint32_t caps)
  if ((caps & WL_SEAT_CAPABILITY_POINTER) && !WpeWl.pointer)
  {
   WpeWl.pointer = wl_seat_get_pointer(seat);
+  wpe_wlaxis_init(&g_axis);       /* a pointer starts with no scroll gathered */
   wl_pointer_add_listener(WpeWl.pointer, &ptr_listener, NULL);
   wl_cursor_init();               /* so ptr_enter can set our own arrow cursor */
  }
@@ -2585,21 +2553,13 @@ static int fk_w_mouse(int *g)
 
 /* Wayland has no explicit pointer grab: between a button press and its release
    the compositor delivers every pointer event to the focused surface (an
-   implicit grab), so a scrollbar drag needs no XGrabPointer equivalent.  The
-   one job of the slot is the end of a hold: a press or a wheel step that came
-   while the editor was holding a button is not given to the key reader after
-   it, as X11's hold takes and drops the pointer events it finds queued
-   (e_x_hold_take_queued).  Wayland has no queue to look into, so what the
-   hold heard is forgotten at its end, and fk_w_hold_wait forgets what is
-   queued at each of its wakes.  A poll outside a hold forgets nothing. */
-static int g_ptr_waiting_at_grab;   /* gestures queued when the hold began */
-
+   implicit grab), so a scrollbar drag needs no XGrabPointer equivalent and
+   the slot does nothing.  What a hold forgets is decided by fk_w_hold_wait,
+   as on X11 where the hold takes and drops the pointer events it finds
+   queued (e_x_hold_take_queued); a poll forgets nothing. */
 static int fk_w_grab_pointer(int on)
 {
- if (on)
-  g_ptr_waiting_at_grab = g_ptr_fifo_count;
- else
-  wl_ptr_fifo_truncate(g_ptr_waiting_at_grab);
+ (void)on;
  return 0;
 }
 
@@ -2644,22 +2604,29 @@ static EHoldWake fk_w_hold_wait(int bound_ms)
 {
  unsigned long before = g_ptr_events;
  unsigned long releases_before = g_ptr_releases;
+ int woke_pointer;
 
  if (!WpeWl.display || WpeWl.lost)
   return E_HOLD_WAKE_LOST;
  if (wpe_wlkeys_waiting() > 0)
   return E_HOLD_WAKE_KEY;
+ /* A press of another button or a wheel step made during the hold is not
+    the key reader's after it: X11's hold takes and drops the pointer events
+    it finds queued.  What is already queued is such an event: it is dropped
+    and is the pointer's wake. */
+ woke_pointer = g_ptr_fifo_count > 0;
+ wl_ptr_fifo_clear();
+ if (woke_pointer)
+  return E_HOLD_WAKE_POINTER;
  wl_conn_hold_dispatch(bound_ms);
  if (WpeWl.lost)
   return E_HOLD_WAKE_LOST;
+ wl_ptr_fifo_clear();             /* what this wake heard, also before a key */
  /* A release heard before the key is the pointer's word; the key waits and
     ends the next wait. */
  if (wpe_wlkeys_waiting() > 0 &&
      !(g_ptr_releases != releases_before && !g_ptr_release_after_key))
   return E_HOLD_WAKE_KEY;
- /* A press of another button or a wheel step made during the hold is not
-    the key reader's after it: X11's hold takes and drops them. */
- wl_ptr_fifo_clear();
  if (g_ptr_events != before)
   return E_HOLD_WAKE_POINTER;
  return E_HOLD_WAKE_NOTHING;

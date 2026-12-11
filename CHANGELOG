@@ -1350,10 +1350,12 @@ Changes
   a wheel step) used to leave only the last one; now each is acted on, the
   click at the cell where it was made, as under X11.  Up to 16 are kept; a
   17th heard before the editor has taken the earlier ones is dropped.  A
-  wheel step or press heard while a button is held is dropped, as under
-  X11, and a click heard while the screen repaints is no longer lost.  A
-  wheel notch is one step however many axis events it sends, and a touchpad
-  scroll gives a step for each stretch of travel.
+  press of another button or a wheel step that is waiting when a held button
+  is waited on is dropped, as under X11, and a click heard while the screen
+  repaints is no longer lost.  A wheel notch is one step however many scroll
+  events it sends (the compositor's frame, discrete and value120 amounts are
+  gathered), a touchpad scroll gives a step for each stretch of travel, and
+  a seat too old to send frames gives a step for each event.
 
 * The command palette lists the symbols of the file in front.  Ctrl-P and "@"
   show its functions, classes, structs, macros and other definitions in file

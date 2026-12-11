@@ -141,6 +141,71 @@ def test_a_wheel_step_made_during_a_held_press_is_dropped(xwpe):
         "the wheel step made during the held press scrolled the view after it"
 
 
+TITLE_AT = (300, 25)              # on the editor window's title bar
+
+
+def _wait_queued_beyond(hold, bytes_before, what):
+    """Wait until the held editor's socket holds more than @bytes_before."""
+    wait_for(lambda: hold.queued_bytes() > bytes_before, what, SETTLE_S)
+
+
+def _assert_title_hold_left_the_view_alone(xwpe, top):
+    """After the release: the view is the one it was and the mark typed lands
+    on the first line (the title press moves no cursor)."""
+    try:
+        wait_for(lambda: _same(_first_row_now(xwpe), top),
+                 "the view to be as it was after the title hold", SETTLE_S)
+    except gui_owner.OwnerTimeout:
+        line = _mark_line(xwpe)
+        raise AssertionError("a wheel step made during the title hold scrolled "
+                             "the view after it (the mark is on line %s)" % line)
+    assert _mark_line(xwpe) == 0, \
+        "a wheel step made during the title hold moved the cursor"
+
+
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_a_wheel_step_in_a_wake_during_the_title_hold_is_dropped(xwpe):
+    """The title is pressed and the hold is running; a wheel step reaches the
+    editor in one wake.  The hold drops it (X11's hold takes the wheel
+    presses it finds queued) and it does not scroll the view after the
+    release.  Red when the step stays queued: the mark lands on line 17."""
+    top = _first_row_now(xwpe)
+    door = _door(xwpe)
+    door.pointer(TITLE_AT[0], TITLE_AT[1], window=_window(xwpe))
+    held_press = door.held_button(1)
+    held_press.__enter__()
+    try:
+        with gui_owner.held(xwpe) as hold:
+            before = hold.queued_bytes()
+            door.wheel("down")
+            _wait_queued_beyond(hold, before, "the wheel step to be queued")
+    finally:
+        held_press.__exit__(None, None, None)
+    _assert_title_hold_left_the_view_alone(xwpe, top)
+
+
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_a_wheel_step_and_a_key_in_one_wake_during_the_title_hold(xwpe):
+    """The title is pressed and the hold is running; a wheel step and then a
+    key arrive together in one wake.  The key ends the hold, the wheel step is
+    dropped.  Guard of the same rule as the row above, for the wake that
+    finds both after the hold began."""
+    top = _first_row_now(xwpe)
+    door = _door(xwpe)
+    door.pointer(TITLE_AT[0], TITLE_AT[1], window=_window(xwpe))
+    held_press = door.held_button(1)
+    held_press.__enter__()
+    try:
+        with gui_owner.held(xwpe, keys=1) as hold:
+            before = hold.queued_bytes()
+            door.wheel("down")
+            _wait_queued_beyond(hold, before, "the wheel step to be queued")
+            xwpe.key_now(GATHER_KEY)
+    finally:
+        held_press.__exit__(None, None, None)
+    _assert_title_hold_left_the_view_alone(xwpe, top)
+
+
 def _click_then_wheel(xwpe):
     xwpe.click(CLICK_AT[0], CLICK_AT[1], delay=0.2)
     xwpe.wheel("down", count=1, px=CLICK_AT[0], py=CLICK_AT[1], delay=0.2)

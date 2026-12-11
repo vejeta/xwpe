@@ -159,7 +159,7 @@ X11_SOURCES     = we_xterm.c WeXterm.c we_xbackbuf.c we_xim.c
 CAIRO_SOURCES   = we_render_cairo.c
 GPM_SOURCES     = we_gpm.c
 VTERM_SOURCES   = we_vterm.c
-WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlkeys.c
+WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlkeys.c we_wlaxis.c
 AI_SOURCES      = we_ai.c we_ai_http.c we_ai_ui.c we_ai_budget.c we_ai_loop.c we_ai_live.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_gitscan.c we_gitwatch.c we_journal.c we_gitfacts.c we_runmark.c we_runhash.c
 AI_HOST_SOURCES = we_ai_host.c
 AI_TESTS        = test_ai_http test_ai_diff test_ai_opgen test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_contain_face test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_loop test_ai_live test_ai_shell_quote test_journal
@@ -338,6 +338,7 @@ noinst_HEADERS = \
   we_wayland.h \
   we_wlframe.h \
   we_wlkeys.h \
+  we_wlaxis.h \
   we_fdloop.h \
   we_hold.h \
   we_paint.h \
@@ -1704,6 +1705,16 @@ TESTS += test_wlkeys
 test_wlkeys_SOURCES = tests/test_wlkeys.c we_wlkeys.c we_testseam.c we_fmt.c
 test_wlkeys_CFLAGS = $(TEST_CFLAGS) -DWPE_WLKEYS_TEST_ENTRY
 
+# One owner of how the compositor's scroll events become wheel steps
+# (we_wlaxis.c): the events of one scroll are gathered and the steps decided
+# at the frame, so a wheel notch is one step however many events it sends and
+# a touchpad scroll gives a step for each stretch of travel.  test_wlaxis
+# links the owner alone (no compositor, always runs).
+check_PROGRAMS += test_wlaxis
+TESTS += test_wlaxis
+test_wlaxis_SOURCES = tests/test_wlaxis.c we_wlaxis.c
+test_wlaxis_CFLAGS = $(TEST_CFLAGS)
+
 # One owner of the seams a test arms through the environment
 # (we_testseam.c): XWPE_TEST_FAULT and XWPE_TEST_CRASH are read only there,
 # and only when the test harness also sets XWPE_TEST_SEAMS=1, so a stray
@@ -2307,6 +2318,7 @@ EXTRA_DIST = \
   tests/wayland-frame.allow \
   tests/check-wayland-keys.sh \
   tests/test_wlkeys.c \
+  tests/test_wlaxis.c \
   tests/check-test-seams.sh \
   tests/test_testseam.c \
   tests/test_test_seams.py \
