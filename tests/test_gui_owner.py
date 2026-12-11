@@ -2999,6 +2999,9 @@ def test_closing_a_state_dump_hands_over_the_last_dump_and_ends_the_reader(dump_
     the close."""
     writer = dump_writer(0)
     writer.state.start_drain()
+    # Stop the reader first, so the dump stays in the pipe and only the
+    # close's own last read can deliver it.
+    writer.state._stop_reader()
     os.write(writer.write_fd, _numbered_dump(7))
     writer.end_writing()
     assert writer.state.close() == []
