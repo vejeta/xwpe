@@ -594,7 +594,7 @@ def frame_dump_path(workdir):
 
 def launch_editor(owner, workdir, request, args, extra_env=None,
                   detached_from_terminal=False, terminal_fd=None,
-                  state_dump=False):
+                  state_dump=False, state_pipe_bytes=None):
     """Start the native-Wayland xwpe with `args` on this run's compositor,
     in `workdir`, which is also its HOME, and return the owner's record.
 
@@ -603,16 +603,31 @@ def launch_editor(owner, workdir, request, args, extra_env=None,
     The row's id is kept so the next row can name it if it leaves an editor
     behind.  The owner sets the window size; the frame dump goes beside the
     workspace, not into it.  With state_dump the editor's state dump is read
-    by the owner (gui_owner.Editor.start)."""
+    by the owner (gui_owner.Editor.start); state_pipe_bytes makes its pipe
+    smaller than the host's."""
     _require_clean_compositor(owner)
     _SERVED["row"] = request.node.nodeid
-    return owner_api.Editor.start(
-        owner, XWPE_BIN, args, "wayland", _SERVED["display"], str(workdir),
-        str(workdir), extra_env=extra_env, label=request.node.nodeid,
-        request=request, dump=frame_dump_path(workdir),
-        detached_from_terminal=detached_from_terminal,
-        stdio=owner_api.LOG if terminal_fd is None else terminal_fd,
-        state_dump=state_dump)
+    with _skipping_a_refused_pipe_size(state_pipe_bytes):
+        return owner_api.Editor.start(
+            owner, XWPE_BIN, args, "wayland", _SERVED["display"], str(workdir),
+            str(workdir), extra_env=extra_env, label=request.node.nodeid,
+            request=request, dump=frame_dump_path(workdir),
+            detached_from_terminal=detached_from_terminal,
+            stdio=owner_api.LOG if terminal_fd is None else terminal_fd,
+            state_dump=state_dump, state_pipe_bytes=state_pipe_bytes)
+
+
+@contextlib.contextmanager
+def _skipping_a_refused_pipe_size(state_pipe_bytes):
+    """Skip the row, with the host's reason, when its small dump pipe was
+    refused (a host that cannot set a pipe's size).  A row that asked for no
+    pipe size sees every refusal as the error it is."""
+    try:
+        yield
+    except owner_api.OwnerRefused as error:
+        if state_pipe_bytes is None:
+            raise
+        pytest.skip(str(error))
 
 
 def _dump_has_stopped(dump):
@@ -746,6 +761,10 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     # row can seed text and wait on the editor's own count of the keys it
     # took (gui_owner.seed_text, keys_taken).
     state_dump = bool(param.pop("XWPE_TEST_STATE_DUMP", False))
+    # XWPE_TEST_STATE_PIPE_BYTES: the dump pipe holds this many bytes, fewer
+    # than the host's default, for a row that proves the editor is never held
+    # in a dump write (gui_owner.Editor.start, state_pipe_bytes).
+    state_pipe_bytes = param.pop("XWPE_TEST_STATE_PIPE_BYTES", None)
     # XWPE_TEST_PTY: the editor's standard streams are a pty the test reads,
     # as when xwpe is started from a terminal; every byte it writes to that
     # terminal is then visible (session.pty_master).
@@ -765,7 +784,8 @@ def xwpe(xserver, gui_owner, tmp_path, request):
     try:
         owned = launch_editor(gui_owner, tmp_path, request, also_args + [str(src)], param,
                               detached_from_terminal=detached,
-                              terminal_fd=pty_slave, state_dump=state_dump)
+                              terminal_fd=pty_slave, state_dump=state_dump,
+                              state_pipe_bytes=state_pipe_bytes)
     finally:
         if pty_slave is not None:
             os.close(pty_slave)

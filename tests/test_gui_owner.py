@@ -2787,6 +2787,7 @@ class _TakesFewKeys:
     def __init__(self, takes):
         read_fd, self.write_fd = os.pipe()
         self.owned = types.SimpleNamespace(state=gui_owner.StateDump(read_fd))
+        self.owned.state.start_drain()
         self.takes = takes
         self.keys = 0
         self.typed = ""
@@ -2868,6 +2869,200 @@ def test_seed_text_refuses_an_editor_started_without_the_state_dump(owner):
     editor = types.SimpleNamespace(owned=types.SimpleNamespace(state=None))
     with pytest.raises(gui_owner.OwnerRefused, match="XWPE_TEST_STATE_DUMP"):
         gui_owner.seed_text(editor, SEED_TEXT)
+
+
+ONE_PIPE_PAGE = 4096
+DRAIN_TOTAL_BYTES = 1 << 20
+DRAIN_FILLER_BYTES = 400
+DRAIN_WAIT_S = 20.0
+DRAIN_SMALL_LIMIT = 1000
+
+
+def _numbered_dump(number):
+    """The bytes of one whole dump that says the editor has taken @number
+    keys, about DRAIN_FILLER_BYTES long, as the editor writes it."""
+    return (b"S %d ctx=edit top=1 autosaved=0 says=0\n"
+            b"L 1 H %s\nE %d\n" % (number, b"x" * DRAIN_FILLER_BYTES, number))
+
+
+class _DumpWriter:
+    """The editor's end of a dump pipe of one page, written without ever
+    waiting (a full pipe is the thing the reader must prevent): each call of
+    `write_more` puts as many whole numbered dumps as fit and says whether
+    the wanted bytes are all written."""
+
+    def __init__(self, total):
+        read_fd, self.write_fd = gui_owner._open_state_pipe(ONE_PIPE_PAGE)
+        os.set_blocking(self.write_fd, False)
+        self.state = gui_owner.StateDump(read_fd)
+        self.total = total
+        self.written = 0
+        self.count = 0
+        self.rest = b""
+
+    def write_more(self):
+        """Write until the pipe is full; true once `total` bytes are in."""
+        while self.written < self.total or self.rest:
+            if not self.rest:
+                self.count += 1
+                self.rest = _numbered_dump(self.count)
+            try:
+                put = os.write(self.write_fd, self.rest)
+            except BlockingIOError:
+                return False
+            self.rest = self.rest[put:]
+            self.written += put
+        return True
+
+    def report(self):
+        return "%d of %d bytes written (%d dumps)" % (
+            self.written, self.total, self.count)
+
+    def end_writing(self):
+        """Close the writer's end, as an editor that ended does."""
+        if self.write_fd is not None:
+            os.close(self.write_fd)
+            self.write_fd = None
+
+
+@pytest.fixture
+def dump_writer(owner):
+    """A factory of _DumpWriter whose reader and writer end with the row."""
+    made = []
+
+    def make(total):
+        writer = _DumpWriter(total)
+        made.append(writer)
+        return writer
+    yield make
+    for writer in made:
+        writer.end_writing()
+        writer.state.close()
+
+
+def _live_drain_threads():
+    """The reader threads of a state dump that are still running."""
+    return [t for t in threading.enumerate()
+            if t.name == gui_owner.DRAIN_THREAD_NAME and t.is_alive()]
+
+
+# @scenario SC-harness-owner-04
+def test_a_started_state_dump_reader_never_lets_the_writer_block(dump_writer):
+    """A megabyte of whole dumps goes through a pipe of one page with no call
+    of the row that takes them, the writer never waiting, and one pump gives
+    the count of the last dump."""
+    writer = dump_writer(DRAIN_TOTAL_BYTES)
+    writer.state.start_drain()
+    gui_owner.wait_for(writer.write_more, "the writer to put %d bytes through "
+                       "a pipe of one page" % DRAIN_TOTAL_BYTES, DRAIN_WAIT_S,
+                       state_fn=writer.report)
+    last = writer.count
+
+    def counted():
+        writer.state.pump()
+        return writer.state.keys == last
+
+    gui_owner.wait_for(counted, "the reader to hand over the last dump",
+                       DRAIN_WAIT_S, state_fn=lambda: "the count is %d, wanted %d"
+                       % (writer.state.keys, last))
+
+
+# @scenario SC-harness-owner-04
+def test_a_state_dump_that_is_never_taken_fails_the_row_and_not_the_writer(
+        dump_writer, monkeypatch):
+    """Past the limit the reader keeps reading and keeps nothing: the writer
+    still finishes, the next pump raises with the bytes kept, dropped and the
+    limit, and the end of a row that never pumps again reports it too."""
+    monkeypatch.setattr(gui_owner, "DRAIN_BUFFER_MAX", DRAIN_SMALL_LIMIT)
+    writer = dump_writer(10 * DRAIN_SMALL_LIMIT)
+    writer.state.start_drain()
+    gui_owner.wait_for(writer.write_more, "the writer to finish with no reader "
+                       "call", DRAIN_WAIT_S, state_fn=writer.report)
+    gui_owner.wait_for(lambda: writer.state.drained_bytes == writer.written,
+                       "the reader to take every written byte", DRAIN_WAIT_S,
+                       state_fn=lambda: "%d of %d bytes taken"
+                       % (writer.state.drained_bytes, writer.written))
+    with pytest.raises(gui_owner.OwnerFailure) as raised:
+        writer.state.pump()
+    message = str(raised.value)
+    assert "dropped" in message and str(DRAIN_SMALL_LIMIT) in message, message
+    writer.end_writing()
+    errors = writer.state.close()
+    assert any("dropped" in str(error) for error in errors), errors
+
+
+# @scenario SC-harness-owner-04
+def test_closing_a_state_dump_hands_over_the_last_dump_and_ends_the_reader(dump_writer):
+    """The last dump an editor wrote before it ended is the state after
+    close, with no pump; no reader thread and no descriptor is left, and a
+    second close does nothing.  A writer that is still open does not hold
+    the close."""
+    writer = dump_writer(0)
+    writer.state.start_drain()
+    os.write(writer.write_fd, _numbered_dump(7))
+    writer.end_writing()
+    assert writer.state.close() == []
+    assert (writer.state.keys, writer.state.dumps) == (7, 1)
+    assert writer.state.fd is None and not _live_drain_threads()
+    assert writer.state.close() == []
+    open_writer = dump_writer(0)
+    open_writer.state.start_drain()
+    assert open_writer.state.close() == []
+    assert not _live_drain_threads()
+
+
+# @scenario SC-harness-owner-04
+def test_a_state_dump_reader_has_every_signal_blocked(dump_writer):
+    """A signal the row clock or a child's end raises is taken by the main
+    thread's own call and never by the reader: the reader thread has them
+    blocked, and the thread that started it has its own mask back."""
+    watched = {signal.SIGALRM, signal.SIGCHLD, signal.SIGTERM, signal.SIGINT}
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+    writer = dump_writer(0)
+    writer.state.start_drain()
+    gui_owner.wait_for(lambda: writer.state.reader_signal_mask is not None,
+                       "the reader to record its signal mask", DRAIN_WAIT_S)
+    assert watched <= writer.state.reader_signal_mask, writer.state.reader_signal_mask
+    assert signal.pthread_sigmask(signal.SIG_BLOCK, []) == before
+
+
+# @scenario SC-harness-owner-04
+def test_only_the_state_dump_reader_reads_the_dump_pipe():
+    """Inside StateDump the pipe is read in the reader thread's loop and in
+    the one last read of close; a method that reads it for the row would be a
+    second reader, and the editor's end must not drain it as a source."""
+    import inspect
+    readers = {name for name, method in inspect.getmembers(
+        gui_owner.StateDump, inspect.isfunction)
+        if "os.read(" in inspect.getsource(method)}
+    assert readers == {"_drain_loop", "_read_rest"}, readers
+    assert "add_drain_source" not in inspect.getsource(gui_owner.Editor.start)
+
+
+# @scenario SC-harness-owner-04
+def test_a_state_dump_reader_that_cannot_read_is_raised_by_the_pump(tmp_path):
+    """A reader that dies of an error is never silent, as the editor would
+    block again: the next pump raises with the error, and a second start of
+    one reader is refused."""
+    folder_fd = os.open(str(tmp_path), os.O_RDONLY)
+    state = gui_owner.StateDump(folder_fd)
+    try:
+        state.start_drain()
+        with pytest.raises(gui_owner.OwnerRefused):
+            state.start_drain()
+
+        def failed():
+            try:
+                state.pump()
+            except gui_owner.OwnerFailure as error:
+                return str(error)
+            return None
+
+        message = gui_owner.wait_for(failed, "the pump to name the reader's error",
+                                     DRAIN_WAIT_S)
+        assert "reader" in message and "Is a directory" in message, message
+    finally:
+        state.close()
 
 
 # @scenario SC-harness-owner-04

@@ -75,10 +75,14 @@ def blocked_writing_to_a_pipe(pid):
     """Is the process asleep inside a write to a full pipe right now?
 
     A row that runs its editor with XWPE_TEST_STATE_DUMP gives it a pipe for
-    its state dump.  A spinning editor writes a dump on every turn and, with
-    the pipe full, sleeps in that write: it then uses no CPU and looks idle.
-    An idle editor sleeps in a poll, never in a pipe write, so this tells the
-    two apart where the CPU time cannot.
+    its state dump, and the owner's reader thread takes every byte of it the
+    moment it is written, so the editor cannot sleep in that write.  A true
+    answer for the dump pipe then means the reader is broken, and a true
+    answer for another full pipe (a program's) is a spin that holds still: an
+    editor that writes a dump or other output on every turn and sleeps in a
+    write to a full pipe uses no CPU and looks idle.  An idle editor sleeps in
+    a poll, never in a pipe write, so this tells the two apart where the CPU
+    time cannot.
 
     The kernel's wait channel says it where the host shows one.  A host whose
     /proc/<pid>/wchan reads "0" (the symbol is hidden) or is missing says
