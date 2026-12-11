@@ -477,6 +477,7 @@ static void e_w_repaint_resized(void)
   return;
  e_repaint_desk(WpeEditor->f[WpeEditor->mxedt]);
  e_w_render_dirty_cells(1);
+ wpe_render_wayland_chrome();     /* the scrollbars over the cells */
  if (WpeRender.flush_all)
   WpeRender.flush_all();
 }
@@ -2101,6 +2102,7 @@ static void e_w_repaint_frame(void)
  if (!schirm || !altschirm)
   return;
  e_w_render_dirty_cells(1);
+ wpe_render_wayland_chrome();     /* the scrollbars over the cells, under the cursor */
  if (cur_on)
   e_w_render_one(cur_x, cur_y, 1);
 }
@@ -2110,6 +2112,7 @@ static int e_w_refresh(void)
  if (!schirm || !WpeWl.pixels)
   return 0;
  e_w_render_dirty_cells(0);
+ wpe_render_wayland_chrome();     /* the scrollbars over the cells, under the cursor */
  e_w_show_cursor();
  if (WpeRender.flush_all)
   WpeRender.flush_all();

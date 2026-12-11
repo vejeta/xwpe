@@ -156,7 +156,7 @@ we_SOURCES = \
 # answered by name: not built here, or a blind scan.  The word before each
 # list is the configure option's (see `we --version`).
 X11_SOURCES     = we_xterm.c WeXterm.c we_xbackbuf.c we_xim.c
-CAIRO_SOURCES   = we_render_cairo.c
+CAIRO_SOURCES   = we_render_cairo.c we_chrome.c
 GPM_SOURCES     = we_gpm.c
 VTERM_SOURCES   = we_vterm.c
 WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlkeys.c we_wlaxis.c
@@ -339,6 +339,7 @@ noinst_HEADERS = \
   we_wlframe.h \
   we_wlkeys.h \
   we_wlaxis.h \
+  we_chrome.h \
   we_fdloop.h \
   we_hold.h \
   we_paint.h \
@@ -1715,6 +1716,17 @@ TESTS += test_wlaxis
 test_wlaxis_SOURCES = tests/test_wlaxis.c we_wlaxis.c
 test_wlaxis_CFLAGS = $(TEST_CFLAGS)
 
+# Which window the scrollbar thumb's hit test reads (we_chrome.c alone, the
+# window readers and the paint owner played by stubs): the same bottom-to-top
+# walk as the paint, whatever order the stack's numbers are in.
+if HAVE_CAIRO
+check_PROGRAMS += test_chrome_hit
+TESTS += test_chrome_hit
+test_chrome_hit_SOURCES = tests/test_chrome_hit.c we_chrome.c
+test_chrome_hit_CFLAGS = $(AM_CFLAGS)
+test_chrome_hit_LDADD = $(CAIRO_LIBS)
+endif
+
 # One owner of the seams a test arms through the environment
 # (we_testseam.c): XWPE_TEST_FAULT and XWPE_TEST_CRASH are read only there,
 # and only when the test harness also sets XWPE_TEST_SEAMS=1, so a stray
@@ -2319,6 +2331,7 @@ EXTRA_DIST = \
   tests/check-wayland-keys.sh \
   tests/test_wlkeys.c \
   tests/test_wlaxis.c \
+  tests/test_chrome_hit.c \
   tests/check-test-seams.sh \
   tests/test_testseam.c \
   tests/test_test_seams.py \
@@ -3186,6 +3199,8 @@ EXTRA_DIST = \
   tests/wayland/test_user_screen.py \
   tests/wayland/test_utf8_typing.py \
   tests/wayland/test_waitline_both.py \
+  tests/wayland/test_scrollbar_pixels.py \
+  tests/wayland/test_window_zoom_redraw.py \
   tests/wayland/test_window_kind.py \
   tests/wayland/test_window_life_composer.py \
   tests/wayland/test_window_life_position.py \
@@ -3301,6 +3316,7 @@ EXTRA_DIST = \
   tests/x11/test_window_life_position.py \
   tests/x11/test_window_life.py \
   tests/x11/test_window_no_file.py \
+  tests/x11/test_scrollbar_pixels.py \
   tests/x11/test_window_zoom_redraw.py \
   tests/x11/test_write_owner.py \
   tests/check-dist-files.sh \

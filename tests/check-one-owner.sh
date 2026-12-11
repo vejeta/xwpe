@@ -190,7 +190,7 @@ g_lsp_ui_suspended we_paint.c
 wpe_chrome_suppress we_paint.c
 wpe_paint_idle we_paint.c
 wpe_paint_in_callback we_paint.c
-wpe_paint_modal_depth we_paint.c we_layout.c we_term.c we_xterm.c we_wayland.c we_render_cairo.c we_testdump.c
+wpe_paint_modal_depth we_paint.c we_layout.c we_term.c we_xterm.c we_wayland.c we_render_cairo.c we_chrome.c we_testdump.c
 e_u_refresh we_unix.c we_edit.c we_term.c we_xterm.c we_wayland.c we_xbackbuf.c we_testdump.c
 e_x_ we_xterm.c WeXterm.c we_render_cairo.c we_xbackbuf.c we_xim.c
 mxlines_write we_buffer.c

@@ -176,11 +176,12 @@ things the emulated pipeline does not cover:
       key then a letter gives no accent under native Wayland; the X11 build
       composes it through the input method.
   [ ] Pointer: scrollbar drag, mouse-wheel scroll (both axes), and window
-      drag/resize via the title bar behave like the X11 build.  Known gap,
-      not a check: the fluid pixel scrollbar (a thumb that follows the
-      pointer by pixels, painted by wpe_render_chrome) is X11 only; native
-      Wayland paints the cell scrollbar, so a row that compares the pixel
-      scrollbar strip measures X11 alone.
+      drag/resize via the title bar behave like the X11 build.  The pixel
+      scrollbar (arrows, groove and a thumb that moves by pixels) is the
+      chrome owner's drawing (we_chrome.c) on both displays; the rows of
+      tests/wayland/test_scrollbar_pixels.py read it.  The bars are not
+      painted while a button is held (the hold owns the screen), so a drag's
+      thumb is read once the button is up.
   [ ] Wheel and touchpad feel: one notch of a wheel scrolls three lines; a
       two-finger touchpad scroll moves at a pace that feels like a wheel.
       The rules (one step per notch, per stretch of travel, per frame, the

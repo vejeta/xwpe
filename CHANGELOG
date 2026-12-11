@@ -1345,6 +1345,14 @@ Changes
 
 1.7.0 (AI assistant -- experimental, opt-in)
 
+* Native Wayland now draws the same pixel scrollbar as X11: arrows, a groove
+  and a thumb whose length is the part of the text in view and that moves by
+  pixels with the view, not a one-cell thumb that jumps a row at a time.  The
+  press that takes the thumb now lands where the thumb is drawn (it used to
+  start a drag on a thumb that was not there).  The drawing is shared by the
+  two displays.  A press on the visible thumb of a window under another also
+  starts the drag after windows were raised.
+
 * Native Wayland keeps every click and wheel step it hears, in order.  Two
   gestures that reached the editor together (two wheel steps, or a click and
   a wheel step) used to leave only the last one; now each is acted on, the

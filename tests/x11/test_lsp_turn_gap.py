@@ -45,6 +45,12 @@ TEXT_ROW_BOTTOM_PX = 49           # (menu bar and frame above, 17 px cells)
 TEXT_ROW_LEFT_PX = 8
 TEXT_ROW_RIGHT_PX = 800
 TEXT_CELL_PX = 17                 # the height of one text row
+SCROLLBAR_STRIP_PX = 24           # the right edge: the scrollbar's thumb
+SCROLLBAR_TRIM_PX = 60            # top and bottom rows the strip leaves out
+THUMB_COLUMN_FROM_RIGHT = 5       # a pixel column inside the bar, from the right edge
+THUMB_SCAN_FROM = 51              # the track's first pixel row (below the up arrow)
+THUMB_SCAN_TO = 400               # the thumb is well above this
+THUMB_RGB = (211, 211, 211)       # the focused window's thumb colour (palette 7)
 WHEEL_STEP_LINES = 3              # WPE_WHEEL_LINES in keys.h: one step's lines
 WHEEL_KEYS = 1                    # the closer's bytes; the wheel step's follow
 TIP_S = 15
@@ -163,9 +169,30 @@ def _typed_in_the_gap(xwpe, keys, send_after_closer):
         send_after_closer()
 
 
+def _scrollbar_strip(image):
+    """The right edge of a screenshot, where the window's pixel scrollbar is
+    (both graphical displays paint it, the chrome owner's drawing)."""
+    width, height = image.size
+    return image.crop((width - SCROLLBAR_STRIP_PX, SCROLLBAR_TRIM_PX,
+                       width, height - SCROLLBAR_TRIM_PX))
+
+
+def _thumb_top(image):
+    """The first pixel row of the pixel scrollbar's thumb in the bar's column:
+    the first row, from the track's start down, painted in the thumb's colour
+    (the focused window's light grey).  A display with no pixel thumb has no
+    such row in the track and the row fails here."""
+    pixels = image.load()
+    column = image.size[0] - THUMB_COLUMN_FROM_RIGHT
+    for y in range(THUMB_SCAN_FROM, THUMB_SCAN_TO):
+        if pixels[column, y][:3] == THUMB_RGB:
+            return y
+    raise AssertionError("no pixel thumb in the scrollbar's column")
+
+
 def _text_row(image, row):
     """Text row @row (0 is the view's first) of a screenshot: what both
-    displays paint (the pixel scrollbar strip is painted by X11 only)."""
+    displays paint."""
     shift = row * TEXT_CELL_PX
     return image.crop((TEXT_ROW_LEFT_PX, TEXT_ROW_TOP_PX + shift,
                        TEXT_ROW_RIGHT_PX, TEXT_ROW_BOTTOM_PX + shift))
@@ -298,6 +325,14 @@ def test_a_wheel_step_typed_in_the_gap_scrolls(xwpe, tmp_path):
     wait_for(lambda: _changed(_text_row(xwpe.screenshot(), 0), third_line) == 0,
              "the view's first row to show the line the step scrolled to",
              SAVED_S, state_fn=_state(tmp_path))
+    scrolled = xwpe.screenshot()
+    # The pixel scrollbar's thumb moved with the view, on both displays, by
+    # pixels: less than one cell (a cell scrollbar's thumb moves by a whole one).
+    assert _changed(_scrollbar_strip(shown_before), _scrollbar_strip(scrolled)) > 0, \
+        "the scrollbar's thumb did not move with the view"
+    moved_by = _thumb_top(scrolled) - _thumb_top(shown_before)
+    assert 0 < moved_by < TEXT_CELL_PX, \
+        "the thumb moved by %d px, wanted a part of a %d px cell" % (moved_by, TEXT_CELL_PX)
     xwpe.type(PLAIN_MARK, delay=0.3)
     saved = _save_and_read(xwpe, tmp_path, PLAIN_MARK)
     line = _mark_line(saved, PLAIN_MARK)
