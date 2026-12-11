@@ -38,7 +38,9 @@ while the program runs: the margin changes at the key, the debugger is
 told as soon as it can take a command, and a Run typed after a Toggle
 stops on the new line.  (Remove all breakpoints used to be refused while
 the program ran or the debugger answered.)  The editor's own stop at the
-program's start is not one of the breakpoints it removes.
+program's start is not one of the breakpoints it removes.  The watch keys
+(Make, Edit, Delete, Remove all) wait for the answer and are then done on the
+watch they were typed on, because the answers read the watch list by place.
 Keys that reached the debugger behind the editor's back were how an
 answer could be lost or a letter typed into the source.
 @end table

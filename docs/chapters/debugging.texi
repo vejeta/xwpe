@@ -516,6 +516,17 @@ line put in front of it moves the target with it.  While xwpe tells gdb of
 a breakpoint you set as the program runs, the program is running for you,
 and these keys are refused as while it runs.
 
+The four watch keys (Make watch, Edit watch, Delete watch and Remove all
+watches) are kept the same way, because the answers of a stop read the watch
+list by place until the stop is drawn.  Make watch and Edit watch open
+their box at once, as the box asks you and not gdb, and the watch is added
+or changed when gdb is ready.  A kept Delete or Edit remembers the watch it
+was typed on: if that watch is gone by then, the status row says @samp{The
+watch `n` is no longer in the list: not deleted}, and no other watch is
+touched.  While the program runs they are applied at once.  A stop that
+waits to be drawn behind a box counts as an answer in flight: a key typed
+then waits for the stop to be drawn.
+
 Toggle breakpoint (@kbd{Ctrl-G B}) and Remove all breakpoints
 (@kbd{Ctrl-G M}) are not kept: the mark changes in the margin at the key,
 a new mark hollow until gdb confirms it, and gdb is told as soon as its

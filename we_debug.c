@@ -391,6 +391,13 @@ static E_D_KEYS e_d_kept;
    not put behind the keys that wait. */
 static int e_d_key_applying;
 static int  e_d_key_typed(E_D_KEY_KIND kind, FENSTER *f, int line);
+static int  e_d_key_typed_watch(E_D_KEY_KIND kind, FENSTER *f, int pos,
+                                const char *old, const char *text);
+static E_D_KEYS_STATE e_d_keys_state(void);       /* the keys' table's input */
+static void e_d_key_not_kept_say(FENSTER *f, E_D_KEY_KIND kind);
+static int  e_d_watch_list_insert(int at, const char *expr);   /* (below) */
+static void e_d_watch_list_remove(int at);
+static int  e_d_watch_list_replace(int at, const char *expr);
 static void e_d_keys_drop_say(E_D_KEYS_DROP_WHY why);
 static void e_d_keys_append_unsaid(char *line, size_t n);   /* (below) */
 /* Room for one status line and for one watch's print command. */
@@ -4954,12 +4961,143 @@ static void e_d_watches_window_discard(ECNT *cn)
  e_p_w_buffer = NULL;
 }
 
+/* What the user is told when a kept watch key finds its watch gone. */
+#define E_D_WATCH_GONE_FMT " The watch `%s` is no longer in the list: %s"
+#define E_D_WATCH_NOT_DELETED "not deleted"
+#define E_D_WATCH_NOT_CHANGED "not changed"
+
+/**
+ * e_d_watch_find - Where the watch @old is in the list now.
+ * @pos: the place it had when the key was typed; @old: its expression.
+ *
+ * A watch is found by its place and its expression, then by its expression
+ * alone (another watch was added or taken out meanwhile).
+ * Return: its place, or -1 when it is not in the list.
+ */
+static int e_d_watch_find(int pos, const char *old)
+{
+ int i;
+
+ if (pos >= 0 && pos < e_d_nwtchs && !strcmp(e_d_swtchs[pos], old))
+  return(pos);
+ for (i = 0; i < e_d_nwtchs; i++)
+  if (!strcmp(e_d_swtchs[i], old))
+   return(i);
+ return(-1);
+}
+
+/**
+ * e_d_watch_gone_say - Say that the watch a kept key was typed on is no
+ * longer in the list, and what was not done for it.
+ */
+static void e_d_watch_gone_say(FENSTER *f, const char *old, const char *what)
+{
+ char line[E_D_KEY_TEXT_MAX + 64];
+
+ WPE_FMT_SHOWN(line, E_D_WATCH_GONE_FMT, old, what);
+ wpe_ui_trace("debugger said%s", line);
+ e_status_say_until_key(f, line);
+}
+
+/**
+ * e_d_watch_clear_apply - Remove all watches, now that nothing reads the
+ * list.
+ * @cn: the editor.
+ */
+static void e_d_watch_clear_apply(ECNT *cn)
+{
+ if (e_d_nwtchs < 1)
+  return;
+ e_d_watch_list_clear();
+ e_d_watches_window_discard(cn);
+}
+
+/**
+ * e_d_watch_delete_apply - Delete the watch @old typed at place @pos.
+ * @f: a window of the editor.
+ */
+static void e_d_watch_delete_apply(FENSTER *f, int pos, const char *old)
+{
+ int at = e_d_watch_find(pos, old);
+
+ if (at < 0)
+ {
+  e_d_watch_gone_say(f, old, E_D_WATCH_NOT_DELETED);
+  return;
+ }
+ e_d_watch_list_remove(at);
+ e_d_p_watches(f, 0);
+}
+
+/**
+ * e_d_watch_add_apply - Put the expression @text at place @pos of the list.
+ * @f: a window of the editor.
+ */
+static void e_d_watch_add_apply(FENSTER *f, int pos, const char *text)
+{
+ if (!e_d_watch_list_insert(pos, text))
+ {
+  e_error(e_msg[ERR_LOWMEM], 0, f->fb);
+  return;
+ }
+ e_d_p_watches(f, 1);
+}
+
+/**
+ * e_d_watch_edit_apply - Change the watch @old typed at place @pos into
+ * @text.
+ * @f: a window of the editor.
+ */
+static void e_d_watch_edit_apply(FENSTER *f, int pos, const char *old,
+                                 const char *text)
+{
+ int at = e_d_watch_find(pos, old);
+
+ if (at < 0)
+ {
+  e_d_watch_gone_say(f, old, E_D_WATCH_NOT_CHANGED);
+  return;
+ }
+ if (!e_d_watch_list_replace(at, text))
+ {
+  e_error(e_msg[ERR_LOWMEM], 0, f->fb);
+  return;
+ }
+ e_d_p_watches(f, 0);
+}
+
+/**
+ * e_d_key_preflight - Is a watch key that opens a box refused before the
+ * box opens?
+ * @f: the window; @kind: the key.
+ *
+ * The box asks the user, not gdb, so it opens while gdb answers; only its
+ * list change waits.  A debugger left on an answer given up on, or a queue
+ * that is full, would refuse the change after the user typed it, so the key
+ * says so first.
+ * Return: 1 when the key was refused here.
+ */
+static int e_d_key_preflight(FENSTER *f, E_D_KEY_KIND kind)
+{
+ E_D_KEY_VERDICT verdict = e_d_keys_decide(&e_d_kept, kind, e_d_keys_state());
+
+ if (verdict == E_D_KEY_BUSY)
+  return(e_d_key_refuse(f));
+ if (verdict == E_D_KEY_FULL)
+ {
+  e_d_key_not_kept_say(f, kind);
+  return(1);
+ }
+ return(0);
+}
+
 int e_remove_all_watches(FENSTER *f)
 {
- if (e_d_key_refuse(f)) return(0);
- if (e_d_nwtchs < 1) return(0);
- e_d_watch_list_clear();
- e_d_watches_window_discard(f->ed);
+ if (e_d_nwtchs < 1)
+  return(0);
+ if (e_d_key_typed(E_D_KEY_WATCH_CLEAR, f, 0))
+  return(0);
+ e_d_watch_clear_apply(f->ed);
  return(0);
 }
 
@@ -4970,28 +5108,25 @@ int e_delete_watches(FENSTER *f)
  int n;
 
  f = cn->f[cn->mxedt];
- if (e_d_key_refuse(f))
-  return(0);
  if (e_d_nwtchs < 1 || e_window_pane(f) != WPE_PANE_WATCHES)
   return(0);
  for (n = 0; n < e_d_nwtchs && e_d_nrwtchs[n] <= b->b.y; n++)
   ;
- FREE(e_d_swtchs[n - 1]);
- for (; n < e_d_nwtchs; n++)
-  e_d_swtchs[n - 1] = e_d_swtchs[n];
- e_d_nwtchs--;
- e_d_swtchs = REALLOC(e_d_swtchs, e_d_nwtchs * sizeof(char *));
- e_d_nrwtchs = REALLOC(e_d_nrwtchs, e_d_nwtchs * sizeof(int));
- e_d_p_watches(f, 0);
+ if (n == 0)
+  return(0);
+ if (e_d_key_typed_watch(E_D_KEY_WATCH_DELETE, f, n - 1, e_d_swtchs[n - 1],
+                         ""))
+  return(0);
+ e_d_watch_delete_apply(f, n - 1, e_d_swtchs[n - 1]);
  return(0);
 }
 
 int e_make_watches(FENSTER *f)
 {
  char str[128];
- int i, y;
+ int y;
 
- if (e_d_key_refuse(f) || e_d_watch_refused(f))
+ if (e_d_watch_refused(f) || e_d_key_preflight(f, E_D_KEY_WATCH_ADD))
   return(0);
  if ((f->ed->mxedt > 0) && (e_window_pane(f) == WPE_PANE_WATCHES))
  { /* sets y=number of watch we're inserting */
@@ -5006,34 +5141,9 @@ int e_make_watches(FENSTER *f)
   str[0] = '\0';
  if (e_d_add_watch(str, sizeof str, f) && e_d_sendable(f, str, E_D_NOT_SENT_WATCH))
  {
-  e_d_nwtchs++;
-  if (e_d_nwtchs == 1)
-  {
-   e_d_swtchs = MALLOC(sizeof(char *));
-   e_d_nrwtchs = MALLOC(sizeof(int));
-  }
-  else
-  {
-   e_d_swtchs = REALLOC(e_d_swtchs, e_d_nwtchs * sizeof(char *));
-   e_d_nrwtchs = REALLOC(e_d_nrwtchs, e_d_nwtchs * sizeof(int));
-  }
-  
-  /*
-    move watch number y and following up one position so that we can insert 
-    at position y 
-  */
-  for (i = e_d_nwtchs - 1; i > y; i--)
-  {
-   e_d_swtchs[i] = e_d_swtchs[i-1];
-   
-   /* The following instruction is pointless as e_d_nrwtchs[i] is invalidated
-      by inserting the new watch and has to be recomputed by e_d_p_watches()
-   */
-   e_d_nrwtchs[i] = e_d_nrwtchs[i-1];
-  }
-  e_d_swtchs[y] = MALLOC(strlen(str) + 1); /* insert...                    */
-  strcpy(e_d_swtchs[y], str);              /*       ... new watch at pos y */
-  e_d_p_watches(f, 1);
+  if (e_d_key_typed_watch(E_D_KEY_WATCH_ADD, f, y, "", str))
+   return(0);
+  e_d_watch_add_apply(f, y, str);
   return(0);
  }
  return(-1);
@@ -5045,18 +5155,23 @@ int e_edit_watches(FENSTER *f)
  char str[128];
  int l;
 
- if (e_d_key_refuse(f) || e_window_pane(f) != WPE_PANE_WATCHES)
+ if (e_window_pane(f) != WPE_PANE_WATCHES)
   return(0);
  for (l = 0; l < e_d_nwtchs && e_d_nrwtchs[l] <= b->b.y; l++)
   ;
  if (l == e_d_nwtchs && wpe_row_len(b, b->b.y) == 0)
   return(e_make_watches(f));
+ if (l == 0 || e_d_key_preflight(f, E_D_KEY_WATCH_EDIT))
+  return(0);
  snprintf(str, sizeof str, "%s", e_d_swtchs[l - 1]);
  if (e_d_add_watch(str, sizeof str, f) && e_d_sendable(f, str, E_D_NOT_SENT_WATCH))
  {
-  e_d_swtchs[l - 1] = REALLOC(e_d_swtchs[l - 1], strlen(str) + 1);
-  strcpy(e_d_swtchs[l - 1], str);
-  e_d_p_watches(f, 0);
+  /* The box leaves the list as it was, so the expression the place holds
+     is still the one the key was typed on. */
+  if (e_d_key_typed_watch(E_D_KEY_WATCH_EDIT, f, l - 1, e_d_swtchs[l - 1],
+                          str))
+   return(0);
+  e_d_watch_edit_apply(f, l - 1, e_d_swtchs[l - 1], str);
   return(0);
  }
  return(-1);
@@ -5473,15 +5588,8 @@ int e_p_show_watches(FENSTER *f)
 }
 
 /* The watches of a project opened while the debugger's answers still read
-   the watch list wait here, until nothing reads it: one load at a time, a
-   later one takes the place of the one waiting. */
-static struct
-{
- int parked;                 /* a load waits */
- ECNT *cn;                   /* the editor it was opened in */
- char **exprs;               /* its expressions, owned here */
- int n;
-} e_d_watch_parked = { 0, NULL, NULL, 0 };
+   the watch list wait in the kept keys' queue (e_d_kept) until nothing reads
+   it: one load at a time, a later one takes the place of the one waiting. */
 
 /**
  * e_d_watch_exprs_free - Give back expressions a project load read.
@@ -5494,6 +5602,93 @@ static void e_d_watch_exprs_free(char **exprs, int n)
  for (i = 0; i < n; i++)
   FREE(exprs[i]);
  FREE(exprs);
+}
+
+/**
+ * e_d_watch_list_insert - Put expression @expr at place @at of the watch
+ * list (at the end when @at is past it).
+ *
+ * One of the functions that write the list.  The arrays are grown when they
+ * exist and made when they do not, so a list that a project load left empty
+ * (its arrays allocated, no watch in them) is grown, not replaced.
+ * Return: 1 when it is in, 0 when no memory was left.
+ */
+static int e_d_watch_list_insert(int at, const char *expr)
+{
+ char **swtchs;
+ int *nrwtchs;
+ char *copy;
+ int i;
+
+ if (at < 0 || at > e_d_nwtchs)
+  at = e_d_nwtchs;
+ copy = MALLOC(strlen(expr) + 1);
+ swtchs = REALLOC(e_d_swtchs, (e_d_nwtchs + 1) * sizeof(char *));
+ nrwtchs = REALLOC(e_d_nrwtchs, (e_d_nwtchs + 2) * sizeof(int));
+ if (copy == NULL || swtchs == NULL || nrwtchs == NULL)
+ {
+  FREE(copy);
+  if (swtchs != NULL)
+   e_d_swtchs = swtchs;
+  if (nrwtchs != NULL)
+   e_d_nrwtchs = nrwtchs;
+  return(0);
+ }
+ memcpy(copy, expr, strlen(expr) + 1);
+ e_d_swtchs = swtchs;
+ e_d_nrwtchs = nrwtchs;
+ for (i = e_d_nwtchs; i > at; i--)
+ {
+  e_d_swtchs[i] = e_d_swtchs[i - 1];
+  e_d_nrwtchs[i] = e_d_nrwtchs[i - 1];
+ }
+ e_d_swtchs[at] = copy;
+ e_d_nwtchs++;
+ return(1);
+}
+
+/**
+ * e_d_watch_list_remove - Take the watch at place @at out of the list.
+ *
+ * One of the functions that write the list.  The last watch leaves the list
+ * with no arrays at all.
+ */
+static void e_d_watch_list_remove(int at)
+{
+ int i;
+
+ if (at < 0 || at >= e_d_nwtchs)
+  return;
+ FREE(e_d_swtchs[at]);
+ for (i = at + 1; i < e_d_nwtchs; i++)
+ {
+  e_d_swtchs[i - 1] = e_d_swtchs[i];
+  e_d_nrwtchs[i - 1] = e_d_nrwtchs[i];
+ }
+ e_d_nwtchs--;
+ if (e_d_nwtchs == 0)
+  e_d_watch_list_clear();
+}
+
+/**
+ * e_d_watch_list_replace - Give the watch at place @at the expression @expr.
+ *
+ * One of the functions that write the list.
+ * Return: 1 when it is in, 0 when no memory was left (the old one stays).
+ */
+static int e_d_watch_list_replace(int at, const char *expr)
+{
+ char *copy;
+
+ if (at < 0 || at >= e_d_nwtchs)
+  return(0);
+ copy = MALLOC(strlen(expr) + 1);
+ if (copy == NULL)
+  return(0);
+ memcpy(copy, expr, strlen(expr) + 1);
+ FREE(e_d_swtchs[at]);
+ e_d_swtchs[at] = copy;
+ return(1);
 }
 
 /**
@@ -5548,18 +5743,19 @@ static void e_d_watch_list_apply(ECNT *cn, FENSTER *f, char **exprs, int n)
  */
 static void e_d_watch_list_load(FENSTER *f, char **exprs, int n)
 {
- if (e_d_watch_parked.parked)
-  e_d_watch_exprs_free(e_d_watch_parked.exprs, e_d_watch_parked.n);
- e_d_watch_parked.parked = 0;
  if (!e_d_lists_held())
  {
+  char **old;
+  void *old_owner;
+  int old_n;
+
+  /* A load that waited is replaced by this one, and given back. */
+  if (e_d_keys_take_load(&e_d_kept, &old_owner, &old, &old_n))
+   e_d_watch_exprs_free(old, old_n);
   e_d_watch_list_apply(f->ed, f, exprs, n);
   return;
  }
- e_d_watch_parked.parked = 1;
- e_d_watch_parked.cn = f->ed;
- e_d_watch_parked.exprs = exprs;
- e_d_watch_parked.n = n;
+ e_d_keys_park_load(&e_d_kept, f->ed, exprs, n);
 }
 
 /**
@@ -5568,7 +5764,7 @@ static void e_d_watch_list_load(FENSTER *f, char **exprs, int n)
  */
 static int e_d_watch_load_waits(void)
 {
- return(e_d_watch_parked.parked);
+ return(e_d_keys_load_waits(&e_d_kept));
 }
 
 /**
@@ -5583,17 +5779,17 @@ static int e_d_watch_load_waits(void)
  */
 static int e_d_watch_load_replay(int ended)
 {
- ECNT *cn = e_d_watch_parked.cn;
- char **exprs = e_d_watch_parked.exprs;
- int n = e_d_watch_parked.n;
+ void *owner;
+ ECNT *cn;
+ char **exprs;
+ int n;
 
- if (!e_d_watch_parked.parked)
+ if (!e_d_keys_load_waits(&e_d_kept))
   return(0);
  if (!ended && e_d_lists_held())
   return(0);
- e_d_watch_parked.parked = 0;
- e_d_watch_parked.exprs = NULL;
- e_d_watch_parked.n = 0;
+ e_d_keys_take_load(&e_d_kept, &owner, &exprs, &n);
+ cn = owner;
  if (cn->mxedt > 0)
   e_d_watch_list_apply(cn, cn->f[cn->mxedt], exprs, n);
  else
@@ -22196,9 +22392,10 @@ static void e_d_key_not_kept_say(FENSTER *f, E_D_KEY_KIND kind)
 }
 
 /**
- * e_d_key_typed - The door of a debugger key: what it gets now.
+ * e_d_key_door - The door of a debugger key: what it gets now (asked through
+ * e_d_key_typed, and e_d_key_typed_watch for the watch keys).
  * @kind: the key; @f: the window it was pressed in; @line: Go to cursor's
- * line there.
+ * line there; @pos, @old, @text: a watch key's place and expressions.
  *
  * F8 F8 typed while the watches of a stop are read steps twice, in order,
  * as the user meant.  The breakpoints the user changed meanwhile, or whose
@@ -22213,7 +22410,8 @@ static void e_d_key_not_kept_say(FENSTER *f, E_D_KEY_KIND kind)
  * Return: 1 when the key was kept or refused here, 0 when the caller applies
  * it now.
  */
-static int e_d_key_typed(E_D_KEY_KIND kind, FENSTER *f, int line)
+static int e_d_key_door(E_D_KEY_KIND kind, FENSTER *f, int line,
+                        int pos, const char *old, const char *text)
 {
  E_D_KEY_VERDICT verdict;
  E_D_KEYS_STATE state;
@@ -22243,9 +22441,37 @@ static int e_d_key_typed(E_D_KEY_KIND kind, FENSTER *f, int line)
   e_d_key_not_kept_say(f, kind);
   return(1);
  }
- e_d_keys_push(&e_d_kept, kind, f->datnam, f->dirct, line);
+ if (e_d_key_class(kind) == E_D_KEY_CLASS_EDIT)
+  e_d_keys_push_watch(&e_d_kept, kind, pos, old, text);
+ else
+  e_d_keys_push(&e_d_kept, kind, f->datnam, f->dirct, line);
  e_d_key_kept_say(f);
  return(1);
+}
+
+static int e_d_key_typed(E_D_KEY_KIND kind, FENSTER *f, int line)
+{
+ return(e_d_key_door(kind, f, line, 0, "", ""));
+}
+
+/**
+ * e_d_key_typed_watch - The door of a watch key: what it gets now.
+ * @kind: the key; @f: the window it was pressed in; @pos: the place in the
+ * list it was typed on; @old: the expression the place held; @text: the one
+ * typed for it.
+ *
+ * The watch list is read by position while gdb answers a stop, so a change
+ * to it waits for the answer, kept with the place and the expression it was
+ * typed on (it is found again by them when it runs).  While the program runs
+ * or gdb is told of a breakpoint change nothing reads the list, and the key
+ * is applied at once.
+ * Return: 1 when the key was kept or refused here, 0 when the caller applies
+ * it now.
+ */
+static int e_d_key_typed_watch(E_D_KEY_KIND kind, FENSTER *f, int pos,
+                               const char *old, const char *text)
+{
+ return(e_d_key_door(kind, f, 0, pos, old, text));
 }
 
 /**
@@ -22285,6 +22511,18 @@ static void e_d_act_run(const E_D_KEY *k)
   case E_D_KEY_GOTO:
    e_d_act_goto(f, k);
    break;
+  case E_D_KEY_WATCH_ADD:
+   e_d_watch_add_apply(f, k->pos, k->text);
+   break;
+  case E_D_KEY_WATCH_EDIT:
+   e_d_watch_edit_apply(f, k->pos, k->old, k->text);
+   break;
+  case E_D_KEY_WATCH_DELETE:
+   e_d_watch_delete_apply(f, k->pos, k->old);
+   break;
+  case E_D_KEY_WATCH_CLEAR:
+   e_d_watch_clear_apply(f->ed);
+   break;
   default:
    break;                     /* the other kinds are not kept yet */
  }
@@ -22318,13 +22556,17 @@ static void e_d_act_run_next(void *data)
   return;                       /* the keys wait for the values in turn */
  if (e_d_brk_pay_sync() && e_d_ga_answering())
   return;                       /* the keys wait for that answer in turn */
- if (e_d_run_going() || !e_d_keys_head_ready(&e_d_kept, e_d_keys_state()))
+ if (!e_d_keys_head_ready(&e_d_kept, e_d_keys_state()))
   return;
+ if (e_d_run_going() &&
+     e_d_keys_head_class(&e_d_kept) != (int)E_D_KEY_CLASS_EDIT)
+  return;                       /* a motion key waits for the stop */
  e_d_keys_pop(&e_d_kept, &k);
  e_d_key_applying = 1;
  e_d_act_run(&k);
  e_d_key_applying = 0;
- if (!e_d_run_going() && !e_d_ga_answering())
+ if (e_d_keys_head_ready(&e_d_kept, e_d_keys_state()) &&
+     !e_d_ga_answering())
   e_d_act_schedule();
 }
 

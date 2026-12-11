@@ -11,7 +11,7 @@
 #
 #   check-debug-busy-keys.sh [--allow FILE] [--srcdir DIR] [--list]
 #
-# Eight rules, each with a canary: the script plants an offender in a copy of
+# Nine rules, each with a canary: the script plants an offender in a copy of
 # the sources and fails when the rule does not name it, so a scanner gone
 # blind fails instead of passing.
 #
@@ -38,9 +38,13 @@
 #      e_d_brk_route_holds()) and tell the debugger through e_d_brk_route.  No
 #      allow line is possible.
 #  B1. One refusal.  A debugger key is refused with e_d_key_refuse only by
-#      the door (e_d_key_typed) and by the functions the allow file lists
+#      the door (e_d_key_door, e_d_key_preflight) and by the functions the allow file lists
 #      with their counts: the keys not moved onto the door yet.  The old name
 #      e_d_ga_refused( is in no source.
+#  B2. The watch keys pass the door.  Remove all watches asks e_d_key_typed;
+#      Delete, Make and Edit watch ask e_d_key_typed_watch.  A key that
+#      changes the list on its own is named, and L1 names a list write that
+#      is not in the list functions.
 #  B4. No silent drop.  The kept keys' queue is we_debkeys.c's: no source
 #      names its fields (e_d_ga.nact, e_d_ga.act, e_d_kept.), and
 #      e_d_ga_actions_drop is gone, so every drop goes through the one that
@@ -334,7 +338,23 @@ scan_tree() {
   rm -rf "$t"
 }
 
-# scan_keys T OUT DIR - rules B1, B4, B5 and L3, on the stripped sources in T.
+# b2_door FUNCTION CALL - the key FUNCTION must exist in the scanned copy
+# ($src, $out) and ask the door with CALL, else the key reaches the list or the
+# debugger without it.
+b2_door() {
+  res=$(finds "$src" "$1" "$2")
+  case $res in
+    *seen*) ;;
+    *) echo "B2: $1 is not defined in $SOURCE (the scan is blind or the key is gone)" >> "$out"; return ;;
+  esac
+  case $res in
+    *found*) ;;
+    *) echo "B2: $1 does not make the call $2 the door needs" >> "$out" ;;
+  esac
+}
+
+# scan_keys T OUT DIR - rules B1, B2, B4, B5 and L3, on the stripped sources
+# in T.
 scan_keys() {
   t=$1; out=$2; dir=$3
   src="$t/$SOURCE.s"
@@ -344,11 +364,11 @@ scan_keys() {
     END { for (k in cnt) print k, cnt[k] }' | sort > "$out.b1found"
   awk '
     FILENAME == ARGV[1] { al[$1] = $2; next }
-    $1 == "e_d_key_typed" { next }
+    $1 == "e_d_key_door" || $1 == "e_d_key_preflight" { next }
     {
       got[$1] = 1
       if (!($1 in al))
-        print "B1: " $1 " refuses a key itself (" $2 " call(s)): go through e_d_key_typed, or list it with its reason"
+        print "B1: " $1 " refuses a key itself (" $2 " call(s)): go through e_d_key_door, or list it with its reason"
       else if ($2 + 0 > al[$1] + 0)
         print "B1: " $1 " calls e_d_key_refuse " $2 " time(s), the allow file says " al[$1]
       else if ($2 + 0 < al[$1] + 0)
@@ -356,14 +376,20 @@ scan_keys() {
     }
     END { for (k in al) if (!(k in got)) print "B1: stale allow line, delete it: " k }' \
     "$WORK/allowed.b1" "$out.b1found" >> "$out"
-  res=$(finds "$src" e_d_key_typed 'e_d_key_refuse(')
+  res=$(finds "$src" e_d_key_door 'e_d_key_refuse(')
   case $res in
     *found*) ;;
-    *) echo "B1: e_d_key_typed (the door) does not make the refusal (the scan is blind or the door is gone)" >> "$out" ;;
+    *) echo "B1: e_d_key_door (the door) does not make the refusal (the scan is blind or the door is gone)" >> "$out" ;;
   esac
   if grep -q 'e_d_ga_refused[(]' "$src"; then
     echo "B1: the old name e_d_ga_refused( is back in $SOURCE" >> "$out"
   fi
+
+  # B2. the watch keys pass the door
+  b2_door e_remove_all_watches 'e_d_key_typed('
+  b2_door e_delete_watches 'e_d_key_typed_watch('
+  b2_door e_make_watches 'e_d_key_typed_watch('
+  b2_door e_edit_watches 'e_d_key_typed_watch('
 
   # B4. no silent drop: the queue is we_debkeys.c's, and the debt of a
   # breakpoint change is written in the places that owe and pay it
@@ -422,6 +448,19 @@ b3_owner() {
 copy_tree() {
   mkdir -p "$1"
   for f in "$SRCDIR"/*.c "$SRCDIR"/we_debkeys.h; do [ -f "$f" ] && cp "$f" "$1/"; done
+}
+
+# canary_watch_without_door - a copy in which the watch keys never ask the
+# door must make B2 name them.
+canary_watch_without_door() {
+  rm -rf "$WORK/copy"
+  copy_tree "$WORK/copy"
+  rm -f "$WORK/copy/$SOURCE"
+  awk '{ gsub(/e_d_key_typed_watch\(/, "no_such_call_("); print }' \
+    "$SRCDIR/$SOURCE" > "$WORK/copy/$SOURCE"
+  scan_tree "$WORK/copy" "$WORK/canary.out" "$WORK/allowed"
+  grep -q "^B2: e_delete_watches does not make the call" "$WORK/canary.out" ||
+    problem "canary B2: a source in which the watch keys skip the door was not named (the rule is blind)"
 }
 
 # canary_extra_kind - a copy in which the enum has a kind the table has no row
@@ -553,6 +592,7 @@ else
 {
  e_d_ga.brk_owed = 1;
 }'
+  canary_watch_without_door
   canary_extra_kind
   canary L3 $SOURCE 'static int planted_held_reader(void)
 {
@@ -571,5 +611,5 @@ if [ -s "$WORK/problems" ]; then
   cat "$WORK/problems"
   exit $BAD
 fi
-echo "check-debug-busy-keys: ok ($(wc -l < "$WORK/real.out.found" | tr -d ' ') allowed watch writer(s), 8 rules, 16 canaries)"
+echo "check-debug-busy-keys: ok ($(wc -l < "$WORK/real.out.found" | tr -d ' ') allowed watch writer(s), 9 rules, 17 canaries)"
 exit 0

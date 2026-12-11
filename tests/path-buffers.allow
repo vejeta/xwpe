@@ -109,8 +109,6 @@ COPY|we_block.c|e_find|1|text|the selected text of under 80 bytes into the Find 
 COPY|we_block.c|e_replace|1|text|the selected text of under 80 bytes into the Find text of 129
 COPY|we_debug.c|e_d_nb_take_cut|1|sized|e_d_nb_take allocates the line with room for the mark
 COPY|we_debug.c|e_d_line_read_nb|1|checked|cut at the caller's size minus one
-COPY|we_debug.c|e_make_watches|1|sized|the destination is allocated at its sources' length just before
-COPY|we_debug.c|e_edit_watches|1|sized|the destination is allocated at its sources' length just before
 COPY|we_debug.c|e_d_reinit_watches|2|sized|the destination is allocated at its sources' length just before
 COPY|we_debug.c|e_d_stack_rows_keep|1|sized|the destination is allocated at its sources' length just before
 COPY|we_debug.c|e_make_stack_join|1|sized|the destination is allocated at its sources' length just before

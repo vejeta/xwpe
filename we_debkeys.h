@@ -76,20 +76,38 @@ typedef enum
 /* How many keys wait for one answer. */
 #define E_D_KEYS_MAX 8
 
+/* How long a watch expression a kept key carries (the box takes 128). */
+#define E_D_KEY_TEXT_MAX 256
+
 /* The object a key was typed on: the file, folder and line of a Go to
-   cursor.  Keys with no object leave it empty. */
+   cursor; the place in the watch list, the expression it held and the one
+   typed for a watch key.  Keys with no object leave it empty. */
 typedef struct
 {
  E_D_KEY_KIND kind;
  int line;
  char file[WPE_PATH_SIZE];
  char dirct[WPE_PATH_SIZE];
+ int pos;                         /* a watch key: its place in the list */
+ char old[E_D_KEY_TEXT_MAX];      /* ... the expression it had there */
+ char text[E_D_KEY_TEXT_MAX];     /* ... the expression typed for it */
 } E_D_KEY;
+
+/* The watches of a project opened while the answers of a stop still read the
+   list: they wait here, owned by the queue, until nothing reads it. */
+typedef struct
+{
+ int parked;
+ void *owner;                     /* whoever opened it: handed back */
+ char **exprs;                    /* malloc'd array of malloc'd strings */
+ int n;
+} E_D_KEYS_LOAD;
 
 typedef struct
 {
  E_D_KEY q[E_D_KEYS_MAX];
  int n;
+ E_D_KEYS_LOAD load;
 } E_D_KEYS;
 
 /* The sentences, as constants so a test can name them. */
@@ -159,6 +177,40 @@ int e_d_keys_head_ready(const E_D_KEYS *q, E_D_KEYS_STATE state);
  */
 int e_d_keys_push(E_D_KEYS *q, E_D_KEY_KIND kind, const char *file,
                   const char *dirct, int line);
+
+/**
+ * e_d_keys_push_watch - Keep a watch key with its place in the list and its
+ * expressions.
+ * @pos: the place the key was typed on; @old: the expression it held there
+ * (empty for Make watch); @text: the one typed (empty for a delete).
+ * Return: 1, or 0 when the queue is full.
+ */
+int e_d_keys_push_watch(E_D_KEYS *q, E_D_KEY_KIND kind, int pos,
+                        const char *old, const char *text);
+
+/**
+ * e_d_keys_head_class - What the oldest kept key does, or -1 when none waits.
+ */
+int e_d_keys_head_class(const E_D_KEYS *q);
+
+/**
+ * e_d_keys_park_load - Keep the watches of a project until nothing reads the
+ * watch list.  A load already parked is given back and replaced.
+ * @owner: handed back by e_d_keys_take_load; @exprs: a malloc'd array of
+ * @n malloc'd strings, taken over.
+ */
+void e_d_keys_park_load(E_D_KEYS *q, void *owner, char **exprs, int n);
+
+/**
+ * e_d_keys_load_waits - Is a project's watch list parked?
+ */
+int e_d_keys_load_waits(const E_D_KEYS *q);
+
+/**
+ * e_d_keys_take_load - Hand over the parked project watches.
+ * Return: 1 when there were some (the caller owns them now), else 0.
+ */
+int e_d_keys_take_load(E_D_KEYS *q, void **owner, char ***exprs, int *n);
 
 /**
  * e_d_keys_pop - Take the oldest key out.

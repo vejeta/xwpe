@@ -962,7 +962,9 @@ def _sanitizer_report(tmp_path):
     return text
 
 
-LIST_ALLOCATORS = ("e_make_watches", "e_d_brk_grow", "e_d_brk_list_add")
+LIST_ALLOCATORS = ("e_make_watches", "e_d_brk_grow", "e_d_brk_list_add",
+                   "e_d_watch_list_insert", "e_d_watch_list_set",
+                   "e_d_reinit_watches")
 
 
 def _leaks_of_the_lists(report):
@@ -1093,3 +1095,98 @@ def test_e4_asan_a_project_with_watches_opened_over_the_watches_window(
                              dbg.STEP_TIMEOUT_S), dbg._screen(w)
     report = _sanitizer_report(tmp_path)
     assert "ERROR: AddressSanitizer" not in report, report
+
+
+PRJ_EMPTY_WATCHES = PRJ_TEXT.replace("WATCHES=\tn\n", "WATCHES=\t\n")
+
+
+@asan_layer
+# @scenario SC-debug-49
+def test_d_asan_add_watch_after_a_project_with_an_empty_watches_line_leaks_nothing(
+        tmp_path):
+    """A project whose WATCHES line is empty leaves a watch list with its
+    arrays made and no watch in them.  Add watch then grows that list: the
+    arrays it replaced are not left allocated at the editor's end."""
+    (tmp_path / "p.prj").write_text(PRJ_EMPTY_WATCHES)
+    with WpeSession(str(tmp_path), BUSY_PROG, filename="p.c", wait=1.5,
+                    env_extra=_leak_env(tmp_path)) as w:
+        _open_the_project_from_the_menu(w)
+        dbg._source_window_on_top(w)
+        dbg._add_watch(w, "n")
+        assert dbg._wait_for(w, lambda: dbg._watch_row(w, "n") is not None,
+                             dbg.STEP_TIMEOUT_S), dbg._screen(w)
+        w.key("\033x", delay=1.0)
+    mine = _leaks_of_the_lists(_sanitizer_report(tmp_path))
+    assert not mine, "Add watch leaves the arrays of the empty list:\n" + \
+        "\n".join(mine)
+
+
+# @scenario SC-debug-49
+def test_d_the_same_watch_deleted_twice_says_it_is_no_longer_in_the_list(
+        tmp_path):
+    """Del typed twice on the watch `n` while gdb answers: both are kept
+    with the watch they were typed on, the first deletes it, and the second
+    says the watch is no longer in the list instead of deleting another."""
+    dbg._need("gcc", "gdb")
+    trace = str(tmp_path / "ui.trace")
+    w, marker = _session(tmp_path, env_extra={"XWPE_UI_TRACE": trace})
+    with w:
+        _stopped(w, watches=("n", "n+1"))
+        _gdb_answers(w, marker)
+        w.key(RAW_DELETE, delay=0.3)              # on the last watch, n+1
+        w.key(RAW_DELETE, delay=0.3)
+        _still_answering(w)
+        assert _answered(w), dbg._screen(w)
+        assert wait_trace(w, trace, "is no longer in the list",
+                          dbg.STEP_TIMEOUT_S), \
+            "the second Del should say the watch is gone (status row " \
+            "%r):\n%s" % (dbg._bottom_bar(w), dbg._screen(w))
+        assert dbg._wait_for(w, lambda: dbg._watch_row(w, "n+1") is None,
+                             dbg.STEP_TIMEOUT_S), dbg._screen(w)
+        assert dbg._watch_row(w, "n") is not None, \
+            "the second Del deleted another watch:\n%s" % dbg._screen(w)
+
+
+def _watch_box_waits_behind_the_stop(w, marker):
+    """Ctrl-G W opened while gdb answers, and gdb's answer in before the box
+    is closed: the stop waits behind the box."""
+    _gdb_answers(w, marker)
+    w.key(CTRL_G, "w", delay=0.6)
+    assert dbg._wait_for(w, lambda: WATCHES_BOX in dbg._screen(w),
+                         dbg.STEP_TIMEOUT_S), dbg._screen(w)
+    w._drain(dbg.GDB_SLOW_WHERE_S + 2)           # gdb has answered by now
+    assert dbg._mark_line(w) != BREAK_LINE, \
+        "the stop must wait behind the box:\n%s" % dbg._screen(w)
+
+
+# @scenario SC-debug-49
+def test_d_a_watch_added_while_the_stop_waits_behind_its_box_is_added_after_the_stop(
+        tmp_path):
+    """The box of Add watch is open when gdb's answer comes, so the stop
+    waits to be drawn behind it.  Closing the box is a key typed while the
+    stop waits: the watch is kept until the stop is drawn, then added and
+    given its value at that stop (before, it was added at once and the
+    stop was never drawn).  Run under the sanitizer too: no list is read
+    while the stop's answers are."""
+    dbg._need("gcc", "gdb")
+    w, marker = _session(tmp_path, env_extra=_leak_env(tmp_path))
+    with w:
+        _stopped(w)
+        _watch_box_waits_behind_the_stop(w, marker)
+        for ch in "n":
+            w.key(ch, delay=0.05)
+        w.key("\r", delay=0.6)
+        dbg._source_window_on_top(w)
+        assert dbg._wait_for(w, lambda: dbg._mark_line(w) == BREAK_LINE,
+                             ANSWER_S), \
+            "the stop waiting behind the box was never drawn:\n%s" \
+            % dbg._screen(w)
+        assert dbg._wait_for(w, lambda: dbg._watch_row(w, "n") is not None,
+                             dbg.STEP_TIMEOUT_S), dbg._screen(w)
+        assert dbg._wait_for(
+            w, lambda: dbg._watch_number(w, "n") is not None,
+            dbg.STEP_TIMEOUT_S), \
+            "the watch should read a number at that stop:\n%s" \
+            % dbg._screen(w)
+        assert w.alive(), "the editor died:\n%s" % w.process_report()
+    assert "ERROR: AddressSanitizer" not in _sanitizer_report(tmp_path)

@@ -12181,6 +12181,28 @@ def test_pdb_remove_all_typed_while_it_answers_is_applied(tmp_path):
             % (PDB_TOGGLE_LINE, _bottom_bar(w), _screen(w))
 
 
+# @scenario SC-debug-49
+def test_pdb_delete_watch_typed_while_it_answers_is_applied(tmp_path):
+    """Del on the watch `g` typed while pdb has not answered the watch at a
+    step's stop is kept, not refused: once pdb has answered, the stop is
+    marked and the Watches window no longer lists the watch."""
+    _need("python3")
+    with WpeSession(str(tmp_path), PDB_STEPS_PROG, filename="p.py",
+                    wait=1.5,
+                    env_extra=_pdb_stub_env(PDB_WATCH_ASKED, nth=2)) as w:
+        _pdb_watch_held_at_a_step(w, tmp_path)
+        w.key(RAW_DELETE, delay=0.5)
+        assert _watch_row(w, PDB_WATCH) is not None, \
+            "the watch stays listed until pdb has answered:\n%s" % _screen(w)
+        _pdb_stub_release(tmp_path)
+        assert _wait_for(w, lambda: _mark_line(w) == PDB_STEPS_NEXT_LINE,
+                         STEP_TIMEOUT_S), _screen(w)
+        assert _wait_for(w, lambda: _watch_row(w, PDB_WATCH) is None,
+                         STEP_TIMEOUT_S), \
+            "Del was typed on the watch and the Watches window still shows " \
+            "it:\n%s" % _screen(w)
+
+
 PDB_ANSWER_ENDS = {
     "esc": {"key": ESC, "env": None, "says": PDB_DID_NOT_ANSWER_WATCH},
     "ctrl_c": {"key": CTRL_C, "env": None, "says": PDB_DID_NOT_ANSWER_WATCH},

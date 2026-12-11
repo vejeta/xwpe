@@ -1,26 +1,16 @@
-# tests/check-debug-busy-keys.sh, rule L1: the functions outside
-# e_d_watch_list_* that still write the watch list (e_d_swtchs, e_d_nrwtchs,
-# e_d_nwtchs, an element of e_d_swtchs).  Each is a key of the Watches window
-# that edits the list in place; they move onto the list functions when the
-# watch keys go through the debugger's key owner.  The count may only fall; a
-# line that matches nothing fails as stale.
+# tests/check-debug-busy-keys.sh.  Rule L1 (the watch list is written only by
+# e_d_watch_list_*) allows nothing: the watch keys write it through those
+# functions, and the line format is kept for a writer that cannot move.
 #
-# Rule B1: the functions other than the door (e_d_key_typed) that still refuse
-# a key themselves with e_d_key_refuse.  Each is a key not moved onto the door
-# yet, or the running rule that still asks first; the list is empty when the
-# watch and stack keys have moved.  Counts may only fall; a line that matches
-# nothing fails as stale.
+# Rule B1: the functions other than the door (e_d_key_door, e_d_key_preflight)
+# that still refuse a key themselves with e_d_key_refuse.  Each is a key not
+# moved onto the door yet, or the running rule that still asks first; the list
+# is empty when the stack keys have moved.  Counts may only fall; a line that
+# matches nothing fails as stale.
 #
 # L2 (the breakpoint list), L3, L4 (the start entry), B3, B4 and B5 allow
 # nothing.
 #
 # rule|file|function|count|reason
-L1|we_debug.c|e_delete_watches|4|Delete watch takes one entry out of the list in place
-L1|we_debug.c|e_make_watches|7|Add watch grows the list and inserts the entry in place
-L1|we_debug.c|e_edit_watches|1|Edit watch replaces one expression in place
-B1|we_debug.c|e_remove_all_watches|1|Remove all watches is refused while gdb answers until the watch keys go through the door
-B1|we_debug.c|e_delete_watches|1|Delete watch is refused while gdb answers until the watch keys go through the door
-B1|we_debug.c|e_make_watches|1|Make watch is refused while gdb answers until the watch keys go through the door
-B1|we_debug.c|e_edit_watches|1|Edit watch is refused while gdb answers until the watch keys go through the door
 B1|we_debug.c|e_d_refuse_while_running|1|the running rule still asks first for Show stack and the frame keys, not yet on the door
 B1|we_debug.c|e_d_frame_follow_refused|1|Enter on a frame is refused while gdb answers until it goes through the door

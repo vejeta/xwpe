@@ -5,6 +5,7 @@
    debugger, so a unit test links it alone (tests/test_debkeys.c). */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "we_debkeys.h"
@@ -156,6 +157,75 @@ int e_d_keys_push(E_D_KEYS *q, E_D_KEY_KIND kind, const char *file,
   k->file[0] = '\0';        /* a name that does not fit names no file */
  if (WPE_FMT_WHOLE(k->dirct, "%s", dirct ? dirct : "") != WPE_FMT_OK)
   k->dirct[0] = '\0';
+ k->pos = 0;
+ k->old[0] = '\0';
+ k->text[0] = '\0';
+ return(1);
+}
+
+int e_d_keys_push_watch(E_D_KEYS *q, E_D_KEY_KIND kind, int pos,
+                        const char *old, const char *text)
+{
+ E_D_KEY *k;
+
+ if (!e_d_keys_push(q, kind, NULL, NULL, 0))
+  return(0);
+ k = &q->q[q->n - 1];
+ k->pos = pos;
+ if (WPE_FMT_WHOLE(k->old, "%s", old ? old : "") != WPE_FMT_OK)
+  k->old[0] = '\0';        /* an expression that does not fit names no watch */
+ if (WPE_FMT_WHOLE(k->text, "%s", text ? text : "") != WPE_FMT_OK)
+  k->text[0] = '\0';
+ return(1);
+}
+
+int e_d_keys_head_class(const E_D_KEYS *q)
+{
+ if (q->n == 0)
+  return(-1);
+ return((int)e_d_key_class(q->q[0].kind));
+}
+
+/**
+ * keys_load_free - Give back a parked load's expressions.
+ */
+static void keys_load_free(E_D_KEYS_LOAD *load)
+{
+ int i;
+
+ for (i = 0; i < load->n; i++)
+  free(load->exprs[i]);
+ free(load->exprs);
+ load->exprs = NULL;
+ load->n = 0;
+ load->parked = 0;
+}
+
+void e_d_keys_park_load(E_D_KEYS *q, void *owner, char **exprs, int n)
+{
+ if (q->load.parked)
+  keys_load_free(&q->load);
+ q->load.parked = 1;
+ q->load.owner = owner;
+ q->load.exprs = exprs;
+ q->load.n = n;
+}
+
+int e_d_keys_load_waits(const E_D_KEYS *q)
+{
+ return(q->load.parked);
+}
+
+int e_d_keys_take_load(E_D_KEYS *q, void **owner, char ***exprs, int *n)
+{
+ if (!q->load.parked)
+  return(0);
+ *owner = q->load.owner;
+ *exprs = q->load.exprs;
+ *n = q->load.n;
+ q->load.parked = 0;
+ q->load.exprs = NULL;
+ q->load.n = 0;
  return(1);
 }
 

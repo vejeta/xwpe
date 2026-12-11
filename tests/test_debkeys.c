@@ -13,6 +13,7 @@
  */
 #include <stdio.h>
 #include "linebuf.h"
+#include <stdlib.h>
 #include <string.h>
 
 #include "../we_debkeys.h"
@@ -225,6 +226,56 @@ static void a_line_put_above_moves_a_kept_goto(void)
  chk_int("a line above the change stays", k.line, 7);
 }
 
+static void a_watch_key_keeps_its_place_and_words(void)
+{
+ E_D_KEYS q;
+ E_D_KEY k;
+
+ e_d_keys_reset(&q);
+ chk_int("an empty queue has no head class", e_d_keys_head_class(&q), -1);
+ e_d_keys_push_watch(&q, E_D_KEY_WATCH_EDIT, 2, "n", "n + 1");
+ chk_int("the head is an edit", e_d_keys_head_class(&q),
+         E_D_KEY_CLASS_EDIT);
+ e_d_keys_push(&q, E_D_KEY_NEXT, NULL, NULL, 0);
+ e_d_keys_pop(&q, &k);
+ chk_int("the place", k.pos, 2);
+ chk_str("the old expression", k.old, "n");
+ chk_str("the typed expression", k.text, "n + 1");
+ e_d_keys_pop(&q, &k);
+ chk_int("a motion key carries no place", k.pos, 0);
+ chk_str("... nor an expression", k.text, "");
+}
+
+static void a_parked_project_load_is_kept_and_handed_back(void)
+{
+ E_D_KEYS q;
+ char **a, **b, **got;
+ void *owner;
+ int n;
+
+ memset(&q, 0, sizeof q);
+ chk_int("nothing is parked", e_d_keys_load_waits(&q), 0);
+ chk_int("nothing to take", e_d_keys_take_load(&q, &owner, &got, &n), 0);
+ a = malloc(2 * sizeof *a);
+ a[0] = strdup("x");
+ a[1] = strdup("y");
+ e_d_keys_park_load(&q, &q, a, 2);
+ chk_int("a load is parked", e_d_keys_load_waits(&q), 1);
+ e_d_keys_reset(&q);
+ chk_int("a new session does not drop it", e_d_keys_load_waits(&q), 1);
+ b = malloc(sizeof *b);
+ b[0] = strdup("z");
+ e_d_keys_park_load(&q, &q, b, 1);           /* replaces, frees the first */
+ chk_int("a later load takes the place", e_d_keys_take_load(&q, &owner, &got,
+                                                            &n), 1);
+ chk_int("it is the later one", n, 1);
+ chk_str("with its expression", got[0], "z");
+ chk_int("the owner comes back", owner == (void *)&q, 1);
+ free(got[0]);
+ free(got);
+ chk_int("nothing is left", e_d_keys_load_waits(&q), 0);
+}
+
 static void every_kind_has_words(void)
 {
  int kind;
@@ -248,6 +299,8 @@ int main(void)
  the_tail_names_the_newest();
  a_head_runs_when_the_debugger_lets_it();
  a_line_put_above_moves_a_kept_goto();
+ a_watch_key_keeps_its_place_and_words();
+ a_parked_project_load_is_kept_and_handed_back();
  if (fails)
  {
   printf("test_debkeys: %d failure(s)\n", fails);
