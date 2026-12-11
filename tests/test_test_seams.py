@@ -33,7 +33,7 @@ import pytest
 
 import build_config
 import gui_owner
-from wpe_driver import WPE_BIN, WpeSession
+from wpe_driver import WPE_BIN, WpeSession, wait_until
 
 # A run that is refused at its start ends at once; this is its bound.
 REFUSAL_TIMEOUT_S = 20
@@ -144,6 +144,21 @@ def test_a_refused_start_takes_nothing_of_the_screen(tmp_path):
     assert code == EXIT_REFUSED, code
     assert ALT_SCREEN_ON not in raw, raw[:200]
     assert b"%s 'grid:x'" % FAULT.encode() in raw, raw[:300]
+
+
+# @scenario SC-test-seams-01
+def test_the_driver_sees_the_end_of_a_refused_editors_terminal(tmp_path):
+    """The driver keeps the terminal's slave side open so that the refused
+    editor's line is not lost, and lets it go once the editor has ended: a
+    wait on that session then learns that its terminal is over (and lets its
+    turns go by) instead of looking at a terminal that never ends."""
+    with WpeSession(str(tmp_path), SEED, env_extra={FAULT: "grid:x"},
+                    wait=0.5) as w:
+        w.ended_within(REFUSAL_TIMEOUT_S, "the refused editor to end")
+        assert wait_until(w, lambda: w.master_closed, REFUSAL_TIMEOUT_S,
+                          what="the driver to see the end of the terminal"), \
+            "the terminal of an editor that ended should read as ended"
+        assert w.slave_fd is None, "the driver should let go of the slave"
 
 
 # @scenario SC-test-seams-02

@@ -1222,6 +1222,10 @@ class WpeSession(procinfo.ChildAsker):
     # Set once a read of the terminal found its end (the editor left, or
     # closed its side); a wait then lets its turn go by (_rest_of_turn).
     master_closed = False
+    # The driver's own copy of the terminal's slave side, kept open while the
+    # editor may still have something to say (see _release_slave); None once
+    # let go, and for a session that never had one.
+    slave_fd = None
 
     @staticmethod
     def _refuse_account_login(login_home):
@@ -1353,7 +1357,12 @@ class WpeSession(procinfo.ChildAsker):
         # The PATH the editor's execvp searches (None: the row removed it),
         # which running(name) looks a program up on.
         self.exec_path = self.owned.env.get("PATH")
-        os.close(slave_fd)
+        # The slave stays open here, for now: on macOS the last close of the
+        # slave throws away what is still unread in the terminal, so an
+        # editor that says its last words and leaves at once (a refused
+        # start) would be heard by nobody.  _release_slave lets it go once
+        # the editor has ended and its terminal has been read to the end.
+        self.slave_fd = slave_fd
         if not stdin_is_terminal:
             os.close(stdin_arg)
         self._drain(wait)
@@ -1410,6 +1419,10 @@ class WpeSession(procinfo.ChildAsker):
         self._answer_server_box()       # a box the owner's reads painted
         while time.time() < deadline:
             gui_owner.ROW_CLOCK.check()
+            # Asked BEFORE the look at the terminal: whatever the editor
+            # wrote has reached the terminal by the time it has ended, so a
+            # look that then finds nothing has found all of it.
+            ended = self._editor_has_ended()
             # A turn shorter than the poll is honoured: never select past
             # the end of the read.
             poll = min(DRAIN_POLL_S, max(deadline - time.time(), 0))
@@ -1426,10 +1439,43 @@ class WpeSession(procinfo.ChildAsker):
                     data = b""
                 if not data:
                     self.master_closed = True
+                    if ended:
+                        self._release_slave()
                     break
                 self._take_output(data)
                 last_output = time.time()
                 self._answer_server_box()
+            elif ended:
+                self._release_slave()
+
+    def _editor_has_ended(self):
+        """True once the editor process is known to have ended.
+
+        A session that keeps the clock of a terminal and has no editor (the
+        stand-ins of the wait rows) has nothing that can end, so a wait on
+        it never takes the end of an editor for the end of what is to be
+        read."""
+        proc = getattr(self, "proc", None)
+        return proc is not None and proc.poll() is not None
+
+    def _release_slave(self):
+        """Let go of the driver's copy of the terminal's slave side, once the
+        editor has ended and a look at its terminal found nothing more.
+
+        A row that checks what a refused or crashing editor said as it left
+        (the one line of a refused start, the last paint before a crash)
+        reads it all on a system whose terminals drop unread bytes at the
+        last close of the slave: the driver's copy keeps the slave open
+        until then.  After it, a read of the master reports the end of the
+        terminal as it always did (master_closed), so a wait lets its turns
+        go by instead of looking again at once."""
+        if self.slave_fd is None:
+            return
+        fd, self.slave_fd = self.slave_fd, None
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
     def osc52_payload(self):
         """Decode the most recent OSC 52 "set clipboard" sequence wpe emitted
@@ -1768,6 +1814,10 @@ class WpeSession(procinfo.ChildAsker):
         exit of a ``with`` block, where an error would replace the failure
         the row itself had."""
         code = self.proc.poll()
+        # Before the owner ends the editor: its final read of the terminal
+        # waits for the terminal's end, which a slave kept open here would
+        # push out to the end of that read's deadline.
+        self._release_slave()
         self.owned.end_for_row()
         self._close_terminal_fds()
         self._end_programs_left_under_a_server()
