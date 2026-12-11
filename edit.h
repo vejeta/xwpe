@@ -1245,6 +1245,7 @@ void e_err_save(void);
 int e_emergency_save_running(void);
 int wpe_end_requested(void);
 int wpe_end_wake_fd(void);
+void wpe_test_deaf_wait(void);
 void e_display_lost(const char *what, const char *why);
 void e_display_lost_unapplied(int keys);
 void e_display_lost_exit(void);
