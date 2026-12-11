@@ -527,6 +527,29 @@ def sweep(parent, maker_pid=None):
 # What one process holds
 # ----------------------------------------------------------------------
 
+def _remove_children_then_folder(path):
+    """Remove each child of @path on its own, then @path.  A child that
+    cannot be removed (a stuck farm entry) does not keep its siblings (the
+    tool home, the editors' TMPDIRs) in place until the process ends.  The
+    first error is raised after every child was tried."""
+    first = None
+    try:
+        names = sorted(os.listdir(path))
+    except FileNotFoundError:
+        return
+    for name in names:
+        try:
+            _remove_tree_forced(os.path.join(path, name))
+        except OSError as error:
+            first = first or error
+    try:
+        os.rmdir(path)
+    except OSError as error:
+        first = first or error
+    if first is not None:
+        raise first
+
+
 class Group(object):
     """The o<N> subtree one Owner takes in the roots of its process.  What an
     Owner makes (farm, tool home, editor TMPDIRs, runtime folders) is in one
@@ -593,7 +616,7 @@ class Group(object):
         first = None
         for path in self._subtrees:
             try:
-                _remove_tree_forced(path)
+                _remove_children_then_folder(path)
             except OSError as error:
                 first = first or error
         self._subtrees = []

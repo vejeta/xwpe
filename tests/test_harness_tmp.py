@@ -530,6 +530,57 @@ def test_r7_a_group_removal_goes_on_after_a_failure_and_raises_the_first(tmp_pat
         tmp.remove()
 
 
+# @scenario SC-harness-tmp-R7
+def test_r7_a_stuck_entry_of_one_group_does_not_keep_its_siblings(tmp_path, monkeypatch):
+    """Inside one o<N>: an entry of the farm that cannot be removed leaves the
+    tool home and the editors' TMPDIRs of the same group removed."""
+    parent = make_parent(tmp_path)
+    tmp = own_process(parent)
+    try:
+        group = tmp.group()
+        farm = group.folder("farm")
+        stuck = os.path.join(farm, "stuck")
+        with open(stuck, "w") as handle:
+            handle.write("x")
+        tool = group.folder("tool")
+        edtmp = group.numbered("edtmp")
+        real_walk, real_unlink = os.walk, os.unlink
+
+        def sorted_bottom_up(path, topdown=False):
+            """The bottom-up walk in a fixed order: tool, farm, edtmp, so the
+            stuck entry comes before edtmp and after tool."""
+            return _fixed_bottom_up(real_walk, path)
+
+        def refuse_stuck(path, *args, **kwargs):
+            if path == stuck:
+                raise OSError(errno.EBUSY, "busy", path)
+            return real_unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "walk", sorted_bottom_up)
+        monkeypatch.setattr(os, "unlink", refuse_stuck)
+        with pytest.raises(OSError) as caught:
+            group.remove()
+        monkeypatch.undo()
+        assert caught.value.errno == errno.EBUSY
+        assert os.path.exists(stuck), "the stuck entry is still there"
+        assert not os.path.exists(tool), "the tool home outlived the stuck entry"
+        assert not os.path.exists(edtmp), "the editor TMPDIR outlived the stuck entry"
+    finally:
+        monkeypatch.undo()
+        tmp.remove()
+
+
+def _fixed_bottom_up(real_walk, path):
+    """os.walk(path, topdown=False) with the folders of each level visited in
+    name order, last name first, so a row can say which entry comes before
+    which."""
+    levels = []
+    for top, dirs, files in real_walk(path, topdown=True):
+        dirs.sort()
+        levels.append((top, list(dirs), list(files)))
+    return iter(levels[::-1])
+
+
 # @scenario SC-harness-tmp-R13
 def test_r13_a_sweep_by_maker_pid_judges_only_that_makers_roots(tmp_path):
     parent = make_parent(tmp_path)

@@ -1411,6 +1411,9 @@ def _hook_facts(probe_runs, suite):
     """What the nested session's hooks did, or a failure naming the run."""
     run = probe_runs.get(suite, PROBE_HOOKS)
     assert run.facts, "the probe row wrote nothing: " + run.text()
+    # The row's id is repo-relative only when --rootdir is the repository:
+    # without it pytest takes another folder as the root, in every layout.
+    assert run.facts["node"].startswith("tests/%s/" % suite), run.facts["node"]
     return run.facts
 
 
@@ -1451,6 +1454,7 @@ def test_a_nested_session_notes_its_basetemp(suite, probe_runs):
 def test_a_denied_program_fails_the_row_of_a_nested_session(suite, probe_runs):
     """The engine guard's verdict reaches the nested row: the row ends in an
     error that names EngineReached, so the outer run sees a failure."""
+    _hook_facts(probe_runs, suite)      # the session is the repository's
     run = probe_runs.get(suite, PROBE_ENGINE)
     assert run.exit_code != 0 and "EngineReached" in run.text(), run.text()
 
