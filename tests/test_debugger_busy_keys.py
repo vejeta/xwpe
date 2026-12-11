@@ -19,6 +19,7 @@ as the other sanitizer files do.
 """
 import glob
 import os
+import signal
 
 import pytest
 
@@ -775,6 +776,32 @@ def test_e4_a_project_opened_behind_a_box_while_the_stop_waits_keeps_the_stop(
     assert "ERROR: AddressSanitizer" not in report, report
 
 
+# @scenario SC-debug-49
+def test_e4_a_project_chosen_after_gdb_died_behind_the_box_shows_its_watches(
+        tmp_path):
+    """The stop waits behind the Open Project box, and gdb is killed
+    meanwhile: the session is over, so what the stop kept is never drawn and
+    holds nothing.  Choosing the project then puts its watches in the
+    Watches window (they are not kept for a replay that never comes)."""
+    dbg._need("gcc", "gdb")
+    (tmp_path / "p.prj").write_text(PRJ_TWO_WATCHES)
+    marker = _slow_where(tmp_path)
+    with WpeSession(str(tmp_path), BUSY_PROG, filename="p.c", wait=1.5) as w:
+        _stopped(w, watches=("n",))
+        _gdb_answers(w, marker)
+        _open_the_project_box(w)
+        w._drain(dbg.GDB_SLOW_WHERE_S + 2)       # the stop waits behind it
+        for pid in dbg._children(w, "gdb"):
+            os.kill(pid, signal.SIGKILL)
+        w._drain(1.0)
+        w.key("\r", "\r", delay=0.6)
+        assert w.alive(), "the editor died:\n%s" % w.process_report()
+        assert dbg._wait_for(w, lambda: dbg._watch_row(w, "n+1") is not None,
+                             dbg.STEP_TIMEOUT_S), \
+            "the project's watches should be in the Watches window:\n%s" \
+            % dbg._screen(w)
+
+
 # ---- the asan layer ----
 
 SANITIZER_BUILD = "asan" in os.path.basename(default_binary())
@@ -907,5 +934,25 @@ def test_e4_asan_a_project_with_more_watches_reads_inside_the_answers(
         dbg._wait_for(w, lambda: dbg._mark_line(w) == BREAK_LINE or
                       not w.alive(), ANSWER_S)
         w._drain(1.0)
+    report = _sanitizer_report(tmp_path)
+    assert "ERROR: AddressSanitizer" not in report, report
+
+
+@asan_layer
+# @scenario SC-debug-49
+def test_e4_asan_a_project_with_watches_opened_over_the_watches_window(
+        tmp_path):
+    """No session: Add watch leaves the Watches window on top, and Open
+    Project with WATCHES is then opened from that window.  The load must not
+    close the window it still draws from."""
+    (tmp_path / "p.prj").write_text(PRJ_TWO_WATCHES)
+    with WpeSession(str(tmp_path), BUSY_PROG, filename="p.c", wait=1.5,
+                    env_extra=_leak_env(tmp_path)) as w:
+        dbg._add_watch(w, "n")
+        _open_the_project_from_the_menu(w)
+        w._drain(1.0)
+        assert w.alive(), "the editor died:\n%s" % w.process_report()
+        assert dbg._wait_for(w, lambda: dbg._watch_row(w, "n+1") is not None,
+                             dbg.STEP_TIMEOUT_S), dbg._screen(w)
     report = _sanitizer_report(tmp_path)
     assert "ERROR: AddressSanitizer" not in report, report

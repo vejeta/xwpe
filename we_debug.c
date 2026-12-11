@@ -5516,12 +5516,13 @@ static void e_d_watch_list_set(char **exprs, int n)
  * The caller has seen to it that nothing reads the old list
  * (e_d_lists_held).  The old list is freed whether a Watches window is
  * open or not, and the new one is drawn at once: at a stop the debugger is
- * asked their values.
+ * asked their values.  No window is closed here: @f may be the Watches
+ * window itself, and the caller goes on using it; the drawing empties the
+ * window's text and writes the new list into it.
  */
 static void e_d_watch_list_apply(ECNT *cn, FENSTER *f, char **exprs, int n)
 {
- if (e_d_nwtchs >= 1 && e_d_watches_window_open(cn))
-  e_d_watches_window_discard(cn);
+ (void)cn;
  e_d_watch_list_clear();
  e_d_watch_list_set(exprs, n);
  if (f != NULL)
@@ -22264,10 +22265,15 @@ static int e_d_lists_held(void)
 {
  if (e_d_ga.chain != E_D_GA_NONE || e_d_dr.chain != E_D_GA_NONE)
   return(1);
- if (e_d_stop_kept.kind != E_D_STOP_KEPT_NONE)
+ /* What an ended session kept is never drawn, so it holds nothing. */
+ if (e_d_stop_kept.kind != E_D_STOP_KEPT_NONE &&
+     e_d_stop_kept.serial == e_d_session_serial)
   return(1);
- return(e_d_gs.windows_held != E_D_WINDOWS_NONE ||
-        e_d_dc.windows_held != E_D_WINDOWS_NONE);
+ if (e_d_gs.windows_held != E_D_WINDOWS_NONE &&
+     e_d_gs.windows_serial == e_d_session_serial)
+  return(1);
+ return(e_d_dc.windows_held != E_D_WINDOWS_NONE &&
+        e_d_dc.windows_serial == e_d_session_serial);
 }
 
 /**
