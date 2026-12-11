@@ -61,6 +61,9 @@ ONE_STOP_PER_GROUP = "e_add_pswstr"   # first argument: the group the radio join
 NO_STOP = ("e_add_txtstr", "e_add_spswstr")
 WIDGET_CALL = re.compile(r"\b(e_add_\w+)\s*\(\s*([^,\s]*)")
 LOOP_HEADER = re.compile(r"\b(for|while)\s*\(")
+# A helper that adds a group of widgets to the dialog (ai_opt_contain_add).
+# Its widget calls are the dialog's, so the count reads them where they are.
+HELPER_CALL = re.compile(r"\b(ai_opt_\w+_add)\s*\(")
 AGENT_ROW_LABEL = "Built-in"          # the Agent radio: only in the host build
 
 
@@ -189,7 +192,30 @@ def _dialog_definition(agent_host):
                 "the dialog definition has a conditional this count does not "
                 "understand, so the number of Tab stops cannot be read from "
                 "it: %r" % line)
-    return body
+    return _with_helper_bodies(body, lines)
+
+
+def _helper_body(name, lines):
+    """The code lines of the function `name` in the source `lines`, between
+    its opening brace and the closing brace in the first column."""
+    start = next((i for i, l in enumerate(lines)
+                  if re.match(r"static\s+\w+\s+%s\s*\(" % re.escape(name), l)), None)
+    assert start is not None, \
+        "the dialog calls %s and %s has no definition in %s" % (name, name, DIALOG_SOURCE)
+    end = next(i for i in range(start, len(lines)) if lines[i].startswith("}"))
+    return lines[start + 1:end]
+
+
+def _with_helper_bodies(body, lines):
+    """`body` with each call of a dialog helper followed by the helper's own
+    lines, so a widget added through a helper is counted like one added here."""
+    expanded = []
+    for line in body:
+        expanded.append(line)
+        match = HELPER_CALL.search(line)
+        if match:
+            expanded.extend(_helper_body(match.group(1), lines))
+    return expanded
 
 
 def _focus_stop_count(agent_host):

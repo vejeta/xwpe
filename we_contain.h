@@ -304,6 +304,8 @@ const char *wpe_contain_word(int engine);
    "...".  The first form reports what a system measured (the tests give their
    own); it starts nothing. */
 #define CONTAIN_PROBE_LINE_MAX 160
+/* The bytes of the line that fit the row under the Containment radio in Options > AI. */
+#define CONTAIN_PROBE_DIALOG_MAX 67
 void wpe_contain_probe_line(char *buf, size_t n);
 /* The lines the Containment info row prints, index 0 up; returns 0 past the last. */
 int  wpe_contain_info_line(int index, char *buf, size_t n);

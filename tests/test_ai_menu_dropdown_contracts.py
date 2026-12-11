@@ -22,11 +22,12 @@ END = "\033[F"
 ALT_0 = "\0330"
 ALT_U = "\033u"
 F3_FILES = "\033OR"
-MENU_OPEN_LINE = "menu open n=10\n"
+MENU_OPEN_LINE = "menu open n=11\n"
 DROPDOWN_MARK = "Ask (chat)"
 MENU_ROW_LABELS = ("Ask (chat)", "Edit current file", "Complete at cursor",
                    "Multi-file edit", "Agent (tools)", "Build & fix", "----",
-                   "Permissions:", "Clear conversation", "AI settings")
+                   "Permissions:", "Containment info", "Clear conversation",
+                   "AI settings")
 # A frame cell is drawn as an ACS letter: "x" is the vertical line.
 FRAME_VERTICAL = "x"
 
@@ -289,14 +290,14 @@ def test_a_click_outside_closes_the_dropdown_and_runs_nothing(tmp_path):
 
 # @scenario SC-ai-menu-20
 @pytest.mark.parametrize("cols,rows,left,right,top,bottom", [
-    (80, 24, 45, 78, 11, 22),
-    (40, 24, 5, 38, 11, 22),
-    (40, 15, 5, 38, 2, 13),
+    (80, 24, 45, 78, 10, 22),
+    (40, 24, 5, 38, 10, 22),
+    (40, 15, 5, 38, 1, 13),
 ])
 def test_the_box_opens_upward_from_the_bar_and_stays_on_screen(
         tmp_path, cols, rows, left, right, top, bottom):
     """At 80x24, 40x24 and 40x15 the frame sits at the known columns and rows,
-    its bottom edge on the row above the bar, and all ten rows are visible."""
+    its bottom edge on the row above the bar, and all eleven rows are visible."""
     with WpeSession(str(tmp_path), "hello\n", filename="t.txt", cols=cols, rows=rows,
                     env_extra=_env(tmp_path)) as s:
         s.key(ALT.AI, delay=0.8)

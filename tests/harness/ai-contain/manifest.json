@@ -562,6 +562,8 @@
   {"id": "SC-ai-contain-p9-x11-partial", "needs": ["fact:namespaces"], "requirement": "A sandbox without its helper says contained (partial) under the X11 and Wayland editors", "layer": "x11", "test": "tests/x11/test_ai_contain_report.py::test_a_sandbox_without_its_helper_says_partial_under_x11", "status": "new"},
   {"id": "SC-ai-contain-p9-x11-info", "requirement": "The Containment info row prints the report into the pane under the X11 and Wayland editors", "layer": "x11", "test": "tests/x11/test_ai_contain_report.py::test_the_info_row_prints_the_report_into_the_pane_under_x11", "status": "new"},
   {"id": "SC-ai-contain-p9-probe-text", "requirement": "The probe line names what the system gives and the package it lacks, and is cut with an ellipsis when too long", "layer": "c-unit", "test": "test_ai_contain", "status": "new"},
+  {"id": "SC-ai-contain-p9-probe-os", "requirement": "The probe line names bubblewrap, passt and the helper only on Linux", "layer": "c-unit", "test": "test_ai_contain", "status": "new"},
+  {"id": "SC-ai-contain-p9-probe-width", "requirement": "The probe line keeps its install hint at the width of the Options row, cutting what is held and not the hint", "layer": "c-unit", "test": "test_ai_contain", "status": "new"},
   {"id": "SC-ai-contain-p9-info-lines", "requirement": "The info lines say the mode and where it came from, the system, three reports and the seam", "layer": "c-unit", "test": "test_ai_contain", "status": "new"}
  ]
 }

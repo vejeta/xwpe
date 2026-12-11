@@ -13312,21 +13312,22 @@ static void ai_opt_report_user_changes(const struct ai_opt_opened *was)
   wpe_ai_cfg_user_changed(WPE_AI_CFG_CAFILE);
 }
 
+/* The AI settings box: wide enough for the line under the Containment radio,
+   and as tall as the rows it holds, so it still fits a 24-line terminal with
+   Ok and Cancel on screen (one row more with the Agent engine radio). */
+#define AI_OPT_WIDTH        72
+#define AI_OPT_HEIGHT       20
+#define AI_OPT_HEIGHT_AGENT 21
 /* The Containment radio: its three choices in the order the row shows them
    (the strictest first), the mode each one is, and the radio numbers the dialog
    engine needs (every radio of the dialog has its own non-zero number). */
-/* The AI settings box: wide enough for the line under the Containment radio,
-   and tall enough for its two rows (one more again with the Agent engine radio). */
-#define AI_OPT_WIDTH        72
-#define AI_OPT_HEIGHT       21
-#define AI_OPT_HEIGHT_AGENT 22
 #define AI_OPT_CONTAIN_CHOICES 3
 #define AI_OPT_CONTAIN_SW      4400
 #define AI_OPT_CONTAIN_LABEL_X 3
 #define AI_OPT_CONTAIN_FIRST_X 17          /* the first radio, after "Containment:" */
 #define AI_OPT_CONTAIN_FIRST_X_ENV 23      /* ... after "Containment (env):" */
 #define AI_OPT_CONTAIN_STEP_X  14          /* "( ) Standard" and a gap */
-#define AI_OPT_CONTAIN_PROBE_MAX 67        /* the line under the radio: what fits the dialog, "..." when cut */
+#define AI_OPT_CONTAIN_PROBE_MAX CONTAIN_PROBE_DIALOG_MAX   /* the line under the radio: what fits the dialog */
 #define AI_OPT_CONTAIN_LABEL      "Containment:"
 #define AI_OPT_CONTAIN_LABEL_ENV  "Containment (env):"
 static const char *const ai_opt_contain_label[AI_OPT_CONTAIN_CHOICES] = { "Strict", "Standard", "Off" };
@@ -13508,24 +13509,24 @@ int e_ai_options(FENSTER *f)
    e_add_wrstr(5, 14, 22, 14, 40, 255, -1, AltK, "API key (Alt-K):",
                k ? k : "", NULL, o);                          /* wstr[2] */
    free(k); }
- e_add_bttstr(5, 16, 0, AltA, "Advanced (Alt-A)...", e_ai_opt_advanced, o);
+ e_add_bttstr(5, 15, 0, AltA, "Advanced (Alt-A)...", e_ai_opt_advanced, o);
 
 #ifdef WPE_AI_AGENT_HOST
  /* --- Agent engine: the editor's own tool loop, or the Claude Code CLI. */
- e_add_txtstr(3, 17, "Agent (Alt-G g):", o);
- e_add_pswstr(2, 20, 17, 0, 4300, 0, "Built-in", o);
- e_add_pswstr(2, 35, 17, 1, 4301, e_ai_agent_engine, "Claude Code", o);
+ e_add_txtstr(3, 16, "Agent (Alt-G g):", o);
+ e_add_pswstr(2, 20, 16, 0, 4300, 0, "Built-in", o);
+ e_add_pswstr(2, 35, 16, 1, 4301, e_ai_agent_engine, "Claude Code", o);
  contain_group = 3;                     /* after Backend, Permission and Agent */
- ai_opt_contain_add(o, 18, contain_group);
- e_add_txtstr(3, 20, "Tab/arrows move  Space selects  Alt-U/C/K/M/V edit", o);
- e_add_bttstr(24, 21, 1, AltO, "  Ok  ", NULL, o);
- e_add_bttstr(40, 21, -1, WPE_ESC, "Cancel", NULL, o);
-#else
- contain_group = 2;                     /* after Backend and Permission */
  ai_opt_contain_add(o, 17, contain_group);
  e_add_txtstr(3, 19, "Tab/arrows move  Space selects  Alt-U/C/K/M/V edit", o);
  e_add_bttstr(24, 20, 1, AltO, "  Ok  ", NULL, o);
  e_add_bttstr(40, 20, -1, WPE_ESC, "Cancel", NULL, o);
+#else
+ contain_group = 2;                     /* after Backend and Permission */
+ ai_opt_contain_add(o, 16, contain_group);
+ e_add_txtstr(3, 18, "Tab/arrows move  Space selects  Alt-U/C/K/M/V edit", o);
+ e_add_bttstr(24, 19, 1, AltO, "  Ok  ", NULL, o);
+ e_add_bttstr(40, 19, -1, WPE_ESC, "Cancel", NULL, o);
 #endif
 
  edopt_before = f->ed->edopt;
@@ -20336,8 +20337,10 @@ static int e_ai_menu_read_folders(FENSTER *f)
  * The user who wants to know what the assistant's commands can reach opens
  * this row and reads, in the pane, the mode in force and where it came from,
  * what this system can hold, what each kind of command is held in with the web
- * off and on, the engines, and the test seam when one is set.  It only reads
- * what the containment owner already knows; nothing is started.
+ * off and on, the engines, and the test seam when one is set.  It starts no
+ * command, but the first use in a session runs the system probe (bwrap and
+ * pasta are started to see that they work, each bounded by 8 seconds), so the
+ * row can pause once before it prints.
  */
 static int e_ai_menu_contain_info(FENSTER *f)
 {

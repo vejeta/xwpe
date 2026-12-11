@@ -2646,6 +2646,53 @@ static void test_the_probe_line_names_what_the_system_gives_and_the_package_it_l
 	chk_true("a kernel with no Landlock names no version", strstr(line, "landlock") == NULL);
 }
 
+/* @scenario SC-ai-contain-p9-probe-os */
+static void test_the_probe_line_names_packages_only_on_linux(void)
+{
+	static const char *const systems[] = { "FreeBSD", "NetBSD", "OpenBSD", "Darwin" };
+	WpeContainSystem s;
+	char line[CONTAIN_PROBE_LINE_MAX];
+	char want[CONTAIN_PROBE_LINE_MAX];
+	size_t i;
+
+	for (i = 0; i < sizeof systems / sizeof systems[0]; i++) {
+		probe_system(&s, 0, 0, 0, NULL);
+		s.bwrap[0] = '\0';
+		s.pasta_path[0] = '\0';
+		wpe_contain_probe_text(&s, systems[i], line, sizeof line);
+		snprintf(want, sizeof want, "this system: none (%s): environment and limits only", systems[i]);
+		chk_true("a system with no bubblewrap and no helper says nothing to install", !strcmp(line, want));
+	}
+}
+
+/* @scenario SC-ai-contain-p9-probe-width */
+static void test_the_probe_line_keeps_its_hint_at_the_dialogs_width(void)
+{
+	WpeContainSystem s;
+	char line[CONTAIN_PROBE_DIALOG_MAX];
+	size_t i;
+
+	probe_system(&s, 0, 0, 0, NULL);
+	s.bwrap[0] = '\0';
+	wpe_contain_probe_text(&s, "Linux", line, sizeof line);
+	chk_true("nothing held, no bubblewrap, no helper: both hints and the whole line fit",
+	         strstr(line, "; install bubblewrap; no helper") != NULL && strstr(line, "...") == NULL);
+	probe_system(&s, 1, 0, 0, "6");
+	s.pasta_path[0] = '\0';
+	wpe_contain_probe_text(&s, "Linux", line, sizeof line);
+	chk_true("everything held but pasta and the helper: both hints, whole line",
+	         strstr(line, "; install passt; no helper") != NULL && strlen(line) < sizeof line);
+	probe_system(&s, 1, 0, 0, "6");
+	s.pasta_path[0] = '\0';
+	for (i = 0; i < 4; i++) {
+		char small[CONTAIN_PROBE_DIALOG_MAX - 20 + 6 * 5];
+
+		wpe_contain_probe_text(&s, "Linux", small, sizeof small - i * 6);
+		chk_true("a row too short for the words cuts them and keeps the hint",
+		         strstr(small, "; install passt; no helper") != NULL);
+	}
+}
+
 /* @scenario SC-ai-contain-p9-info-lines */
 static void test_the_info_lines_say_the_mode_the_system_and_the_seam(void)
 {
@@ -5081,6 +5128,8 @@ int main(int argc, char **argv)
 	test_the_system_answers_for_the_seam_and_keeps_its_answer();
 	test_the_header_word_flash_and_notice_follow_what_is_held();
 	test_the_probe_line_names_what_the_system_gives_and_the_package_it_lacks();
+	test_the_probe_line_names_packages_only_on_linux();
+	test_the_probe_line_keeps_its_hint_at_the_dialogs_width();
 	test_the_info_lines_say_the_mode_the_system_and_the_seam();
 	test_git_is_told_no_hook_and_where_its_repository_is();
 	test_a_command_in_a_sandbox_ends_as_it_did_without_one();
