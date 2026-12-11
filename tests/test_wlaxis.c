@@ -11,7 +11,12 @@
  *   v120           eight events of 15 add up to one notch, and not before
  *   v120_wins      value120 beats a discrete count of the same group
  *   finger         travel gives a step for each 10 units
- *   wheel_value    a wheel-source group with no discrete adds up like travel
+ *   wheel_value    a wheel-source group with no discrete is no notch
+ *   hires_wheel    2 notches of 8 x 1.25 with a discrete count are 2 steps
+ *   v120_order     discrete 1 with value120 60 is 0, the other 60 makes 1
+ *   v120_reversal  +60 then -120 is one step up
+ *   group_state    a discrete frame then finger frames still step; a
+ *                  no-source frame after a finger frame counts events
  *   reversal       travel the other way starts again
  *   stop           the fingers leaving forgets travel that is not a step
  *   no_source      each value event is one step
@@ -19,6 +24,7 @@
  *   empty_frame    a frame with nothing gathered is no step
  */
 #include <stdio.h>
+#include "linebuf.h"
 #include "../we_wlaxis.h"
 
 static int failures;
@@ -111,7 +117,71 @@ static void wheel_value(void)
  wpe_wlaxis_init(&a);
  wpe_wlaxis_source(&a, WPE_WLAXIS_SOURCE_WHEEL);
  wpe_wlaxis_value(&a, 10.0);
- expect("wheel_value", wpe_wlaxis_frame(&a), 1);
+ expect("wheel_value: a wheel's value alone is no notch", wpe_wlaxis_frame(&a), 0);
+}
+
+/* A seat of version 5 to 7 sends a high-resolution wheel's value on every
+   partial and the discrete count when a notch completes: two notches are two
+   steps, not the values' travel on top of them. */
+static void hires_wheel(void)
+{
+ WlAxis a;
+ int notch, part, total = 0;
+
+ wpe_wlaxis_init(&a);
+ for (notch = 0; notch < 2; notch++)
+  for (part = 0; part < 8; part++)
+  {
+   wpe_wlaxis_source(&a, WPE_WLAXIS_SOURCE_WHEEL);
+   wpe_wlaxis_value(&a, 1.25);
+   if (part == 7)
+    wpe_wlaxis_discrete(&a, 1);
+   total += wpe_wlaxis_frame(&a);
+  }
+ expect("hires_wheel: 2 notches of 8 x 1.25", total, 2);
+}
+
+static void v120_order(void)
+{
+ WlAxis a;
+
+ wpe_wlaxis_init(&a);
+ wpe_wlaxis_source(&a, WPE_WLAXIS_SOURCE_WHEEL);
+ wpe_wlaxis_discrete(&a, 1);
+ wpe_wlaxis_value120(&a, 60);
+ expect("v120_order: discrete 1 with value120 60", wpe_wlaxis_frame(&a), 0);
+ wpe_wlaxis_source(&a, WPE_WLAXIS_SOURCE_WHEEL);
+ wpe_wlaxis_value120(&a, 60);
+ expect("v120_order: the other 60 completes the notch", wpe_wlaxis_frame(&a), 1);
+}
+
+static void v120_reversal(void)
+{
+ WlAxis a;
+
+ wpe_wlaxis_init(&a);
+ wpe_wlaxis_value120(&a, 60);
+ expect("v120_reversal: +60", wpe_wlaxis_frame(&a), 0);
+ wpe_wlaxis_value120(&a, -120);
+ expect("v120_reversal: -120 starts again", wpe_wlaxis_frame(&a), -1);
+}
+
+static void group_state_cleared(void)
+{
+ WlAxis a;
+
+ wpe_wlaxis_init(&a);
+ wpe_wlaxis_source(&a, WPE_WLAXIS_SOURCE_WHEEL);
+ wpe_wlaxis_discrete(&a, 1);
+ expect("group: a discrete frame", wpe_wlaxis_frame(&a), 1);
+ wpe_wlaxis_source(&a, WPE_WLAXIS_SOURCE_FINGER);
+ wpe_wlaxis_value(&a, 10.0);
+ expect("group: a finger frame after it still steps", wpe_wlaxis_frame(&a), 1);
+ wpe_wlaxis_source(&a, WPE_WLAXIS_SOURCE_FINGER);
+ wpe_wlaxis_value(&a, 4.0);
+ wpe_wlaxis_frame(&a);
+ wpe_wlaxis_value(&a, 3.0);
+ expect("group: a no-source frame after a finger frame counts events", wpe_wlaxis_frame(&a), 1);
 }
 
 static void reversal(void)
@@ -179,6 +249,10 @@ int main(void)
  v120_wins();
  finger();
  wheel_value();
+ hires_wheel();
+ v120_order();
+ v120_reversal();
+ group_state_cleared();
  reversal();
  stop();
  no_source();

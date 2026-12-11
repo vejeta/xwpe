@@ -1355,7 +1355,10 @@ Changes
   repaints is no longer lost.  A wheel notch is one step however many scroll
   events it sends (the compositor's frame, discrete and value120 amounts are
   gathered), a touchpad scroll gives a step for each stretch of travel, and
-  a seat too old to send frames gives a step for each event.
+  a seat too old to send frames gives a step for each event.  A high
+  resolution wheel counts one step for each notch, not again for its partial
+  values.  A letter typed behind a click is typed where the click put the
+  cursor, as under X11: keys and clicks are read in the order they were made.
 
 * The command palette lists the symbols of the file in front.  Ctrl-P and "@"
   show its functions, classes, structs, macros and other definitions in file

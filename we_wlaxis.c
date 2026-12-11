@@ -94,20 +94,33 @@ static int axis_v120_steps(WlAxis *a, int amount)
 
 /**
  * axis_group_steps - The steps of the gathered group, before the stop.
- * A value120 amount wins over a discrete count, which wins over the values;
- * values of a finger, continuous or wheel source are travel; with no source
- * each value event is one step.
+ * A value120 amount wins over a discrete count, which wins over the values.
+ * A wheel's notch is counted by its value120 or discrete count only: a seat
+ * of version 5 to 7 sends a high-resolution wheel's value on every partial
+ * and its discrete count when a notch completes, so the values of a wheel
+ * source are not travel (they would count the notch twice).  Values of a
+ * finger or continuous source are travel; with no source each value event is
+ * one step.  A group that counted by notch drops the travel carried from a
+ * finger, which was another gesture.
  */
 static int axis_group_steps(WlAxis *a)
 {
  if (a->have_v120)
+ {
+  a->travel = 0;
   return axis_v120_steps(a, a->v120);
+ }
  if (a->have_discrete)
+ {
+  a->travel = 0;
   return a->discrete;
+ }
  if (a->events == 0 && a->value == 0)
   return 0;
  if (a->source == WPE_WLAXIS_SOURCE_NONE)
   return a->events;
+ if (a->source == WPE_WLAXIS_SOURCE_WHEEL)
+  return 0;
  return axis_travel_steps(a, a->value);
 }
 

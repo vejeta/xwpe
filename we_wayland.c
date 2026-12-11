@@ -98,6 +98,8 @@ typedef struct WlPtrEvent
  int code;
  int x, y;                        /* the cell, as e_mouse.x / e_mouse.y */
  int k;                           /* the modifiers, as e_mouse.k */
+ long keys_ahead;                 /* keys accepted before it: it is read once
+                                     that many have left the key queue */
 } WlPtrEvent;
 static WlPtrEvent g_ptr_fifo[WL_PTR_FIFO_MAX];
 static int g_ptr_fifo_head;       /* index of the oldest event */
@@ -166,6 +168,41 @@ static int wl_ptr_fifo_presses(void)
   if (g_ptr_fifo[(g_ptr_fifo_head + i) % WL_PTR_FIFO_MAX].code < 0)
    n++;
  return n;
+}
+
+/**
+ * wl_keys_accepted - How many keys the key queue has taken in since the
+ * display started (the refused ones are not in it).
+ *
+ * The mark a click or wheel step carries: the keys typed before it are those
+ * many, so it is read once as many keys have left the queue.
+ */
+static long wl_keys_accepted(void)
+{
+ long added, taken, refused, dropped;
+
+ wpe_wlkeys_counts(&added, &taken, &refused, &dropped);
+ return added - refused;
+}
+
+/**
+ * wl_ptr_fifo_due - Is the oldest waiting click or wheel step the next input?
+ *
+ * What the user gets: keys and clicks are read in the order they were made.
+ * A click is next once every key typed before it has been read (or dropped);
+ * the keys typed after it wait behind it.  With no key waiting the oldest
+ * click is next.
+ * Return: non-zero when the oldest click or wheel step is to be read before
+ * the waiting keys.
+ */
+static int wl_ptr_fifo_due(void)
+{
+ long added, taken, refused, dropped;
+
+ if (g_ptr_fifo_count == 0)
+  return 0;
+ wpe_wlkeys_counts(&added, &taken, &refused, &dropped);
+ return taken + dropped >= g_ptr_fifo[g_ptr_fifo_head].keys_ahead;
 }
 static unsigned long g_ptr_events; /* pointer events heard so far: a held
                                       button's wait compares it before and
@@ -1106,6 +1143,7 @@ static void wl_ptr_enqueue_here(int code)
  ev.y = WpeRender.font_height > 0 ? g_ptr_py / WpeRender.font_height : e_mouse.y;
  wl_active_mods(&ctrl, &shift, &alt);
  ev.k = (shift ? 3 : 0) | (ctrl ? 4 : 0) | (alt ? 8 : 0);
+ ev.keys_ahead = wl_keys_accepted();
  wl_ptr_fifo_push(&ev);
 }
 
@@ -2094,9 +2132,10 @@ static int e_w_refresh(void)
  * @key: receives the key, or a click as a negative code.
  *
  * What the user gets: the one place the queue and the pending click are read
- * for presses.  The queued keys come first, then the oldest click or wheel
- * step still waiting (the display keeps them in the order they came, as X11
- * does), each with the cell and modifiers it was made with; a
+ * for presses.  Keys and clicks come in the order the user made them, as
+ * X11's one event queue gives them: a letter typed behind a click lands where
+ * the click put the cursor.  Each click or wheel step has the cell and
+ * modifiers it was made with; a
  * wheel step is answered as a wheel step with its scroll code, so the key
  * loop's turn can keep it and a loop that only wants typing does not take it
  * for a key.
@@ -2106,9 +2145,11 @@ static int e_w_refresh(void)
 static int e_w_take_next(int *key)
 {
  int is_char = 0;
- int code = wpe_wlkeys_next(&is_char);
+ int code = 0;
  WlPtrEvent pointer;
 
+ if (!wl_ptr_fifo_due())           /* a click made before a key is read before it */
+  code = wpe_wlkeys_next(&is_char);
  if (code != 0)
  {
   e_input_was_char = is_char;
@@ -2363,6 +2404,7 @@ static int e_w_getch(void)
 
   wl_tell_refused_keys();
 
+  if (!wl_ptr_fifo_due())          /* a click made before a key is read before it */
   {
    int is_char = 0;
    code = wpe_wlkeys_next(&is_char);
@@ -2608,14 +2650,15 @@ static EHoldWake fk_w_hold_wait(int bound_ms)
 
  if (!WpeWl.display || WpeWl.lost)
   return E_HOLD_WAKE_LOST;
- if (wpe_wlkeys_waiting() > 0)
-  return E_HOLD_WAKE_KEY;
  /* A press of another button or a wheel step made during the hold is not
     the key reader's after it: X11's hold takes and drops the pointer events
-    it finds queued.  What is already queued is such an event: it is dropped
-    and is the pointer's wake. */
+    it finds queued, also when a key waits (e_x_hold_first_decisive gives way
+    to e_x_hold_take_queued).  What is already queued is such an event: it is
+    dropped, and is the pointer's wake unless a key waits. */
  woke_pointer = g_ptr_fifo_count > 0;
  wl_ptr_fifo_clear();
+ if (wpe_wlkeys_waiting() > 0)
+  return E_HOLD_WAKE_KEY;
  if (woke_pointer)
   return E_HOLD_WAKE_POINTER;
  wl_conn_hold_dispatch(bound_ms);

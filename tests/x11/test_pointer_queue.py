@@ -206,6 +206,28 @@ def test_a_wheel_step_and_a_key_in_one_wake_during_the_title_hold(xwpe):
     _assert_title_hold_left_the_view_alone(xwpe, top)
 
 
+LETTER = "z"
+
+
+@pytest.mark.parametrize("xwpe", [ENV], indirect=True)
+def test_a_letter_typed_behind_a_click_lands_where_the_click_was_made(xwpe):
+    """A click and then a letter reach the editor in one dispatch: the letter
+    is typed where the click put the cursor, as X11's one event queue gives
+    them in the order they were made.  Red when every waiting key is read
+    before any waiting click: the letter lands at the old cursor, line 0."""
+    with gui_owner.held(xwpe, keys=1):
+        xwpe.click(CLICK_AT[0], CLICK_AT[1], delay=0.2)
+        xwpe.key_now(LETTER)
+    xwpe.save()
+    wait_for(lambda: LETTER in xwpe.saved_text(), "the saved file to hold the letter",
+             SETTLE_S)
+    lines = xwpe.saved_text().split("\n")
+    line = next((n for n, text in enumerate(lines) if LETTER in text), None)
+    assert line == CLICK_LINE, \
+        "the letter typed behind the click should land on line %d, it is on %s" % (
+            CLICK_LINE, line)
+
+
 def _click_then_wheel(xwpe):
     xwpe.click(CLICK_AT[0], CLICK_AT[1], delay=0.2)
     xwpe.wheel("down", count=1, px=CLICK_AT[0], py=CLICK_AT[1], delay=0.2)
