@@ -502,9 +502,19 @@ A debugger command that needs gdb, such as @kbd{Ctrl-G K} or @key{Enter}
 on a row of the Stack window, does nothing meanwhile and shows this line.  @kbd{F7}, @kbd{F8}, Run, Go to cursor
 and Finish function are kept instead, up to eight of them, and run in the
 order you typed them once gdb has answered: @kbd{F8 F8} typed while the
-watches are read steps twice.  While xwpe tells gdb of a breakpoint you
-set as the program runs, the program is running for you, and these keys
-are refused as while it runs.
+watches are read steps twice.  The waiting line ends with the keys that
+wait, the newest named and the others counted:
+
+@example
+waiting for gdb to answer `where` ... 3s  (Esc cancels); kept: Step over (+1)
+@end example
+
+@noindent
+A ninth key says @samp{8 debugger keys already wait for gdb: Step over was
+not kept} and is not kept.  A Go to cursor that waits follows its code: a
+line put in front of it moves the target with it.  While xwpe tells gdb of
+a breakpoint you set as the program runs, the program is running for you,
+and these keys are refused as while it runs.
 
 Toggle breakpoint (@kbd{Ctrl-G B}) and Remove all breakpoints
 (@kbd{Ctrl-G M}) are not kept: the mark changes in the margin at the key,
@@ -517,8 +527,11 @@ with its code.
 Press @key{Esc} or @kbd{Ctrl-C} to stop waiting.  The status row then
 says @samp{gdb did not answer `where`: Debug > Quit ends the session},
 the stop is not marked, and the keys kept for after the answer are
-dropped.  The breakpoints you set or removed meanwhile stay as the margin
-shows them, and gdb is told of them before it is next asked to run.  An answer that has not come within 30 seconds ends the same
+dropped and named at the end of that line (@samp{; not applied: Step over,
+Step over}), so the next key is typed knowing they did not run.  The
+breakpoints you set or removed meanwhile stay as the margin shows them,
+and gdb is told of them before it is next asked to run.  An answer that
+has not come within 30 seconds ends the same
 way, with the seconds in the line.  To give gdb more time, set the
 environment variable @env{XWPE_DEBUG_ANSWER_TIMEOUT} to a number of
 seconds before you start xwpe.  Debug > Quit ends the session at any

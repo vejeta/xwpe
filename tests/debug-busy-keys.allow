@@ -5,9 +5,22 @@
 # watch keys go through the debugger's key owner.  The count may only fall; a
 # line that matches nothing fails as stale.
 #
-# L2 (the breakpoint list) and L4 (the start entry) allow nothing.
+# Rule B1: the functions other than the door (e_d_key_typed) that still refuse
+# a key themselves with e_d_key_refuse.  Each is a key not moved onto the door
+# yet, or the running rule that still asks first; the list is empty when the
+# watch and stack keys have moved.  Counts may only fall; a line that matches
+# nothing fails as stale.
+#
+# L2 (the breakpoint list), L3, L4 (the start entry), B3, B4 and B5 allow
+# nothing.
 #
 # rule|file|function|count|reason
 L1|we_debug.c|e_delete_watches|4|Delete watch takes one entry out of the list in place
 L1|we_debug.c|e_make_watches|7|Add watch grows the list and inserts the entry in place
 L1|we_debug.c|e_edit_watches|1|Edit watch replaces one expression in place
+B1|we_debug.c|e_remove_all_watches|1|Remove all watches is refused while gdb answers until the watch keys go through the door
+B1|we_debug.c|e_delete_watches|1|Delete watch is refused while gdb answers until the watch keys go through the door
+B1|we_debug.c|e_make_watches|1|Make watch is refused while gdb answers until the watch keys go through the door
+B1|we_debug.c|e_edit_watches|1|Edit watch is refused while gdb answers until the watch keys go through the door
+B1|we_debug.c|e_d_refuse_while_running|1|the running rule still asks first for Show stack and the frame keys, not yet on the door
+B1|we_debug.c|e_d_frame_follow_refused|1|Enter on a frame is refused while gdb answers until it goes through the door

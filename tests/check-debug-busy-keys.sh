@@ -11,7 +11,7 @@
 #
 #   check-debug-busy-keys.sh [--allow FILE] [--srcdir DIR] [--list]
 #
-# Three rules, each with a canary: the script plants an offender in a copy of
+# Eight rules, each with a canary: the script plants an offender in a copy of
 # the sources and fails when the rule does not name it, so a scanner gone
 # blind fails instead of passing.
 #
@@ -29,6 +29,30 @@
 #      an index from the field that says an entry is owed its removal
 #      (start_brk - 1, sw - 1, sw-1), and the functions that drop the entry
 #      call e_d_brk_start_entry().  No allow line is possible.
+#  B3. One owner says whether a breakpoint change waits for the debugger.
+#      The state is read (e_d_ga_answering(), e_d_ga_at_stop(),
+#      e_d_brk_must_wait()) by e_d_brk_route, e_d_brk_route_tells and
+#      e_d_brk_route_holds, and by no function that changes the breakpoints
+#      at a key or a line edit: the toggle, Remove all, the project's list
+#      and the line-change hook ask the owner (e_d_brk_route_tells(),
+#      e_d_brk_route_holds()) and tell the debugger through e_d_brk_route.  No
+#      allow line is possible.
+#  B1. One refusal.  A debugger key is refused with e_d_key_refuse only by
+#      the door (e_d_key_typed) and by the functions the allow file lists
+#      with their counts: the keys not moved onto the door yet.  The old name
+#      e_d_ga_refused( is in no source.
+#  B4. No silent drop.  The kept keys' queue is we_debkeys.c's: no source
+#      names its fields (e_d_ga.nact, e_d_ga.act, e_d_kept.), and
+#      e_d_ga_actions_drop is gone, so every drop goes through the one that
+#      names the keys.  The debt of a breakpoint change (brk_owed) is written
+#      only by e_d_brk_owe_sync, e_d_brk_pay_sync and where a session begins
+#      or ends.
+#  B5. One row per kind.  The enum of we_debkeys.h and the table of
+#      we_debkeys.c have as many kinds as rows, and the compile-time check is
+#      still there.
+#  L3. Whether a chain or a kept stop holds the lists is asked only by the
+#      owners that decide what waits: the key owner (e_d_keys_state), the
+#      breakpoint route and the watch loader.  No allow line is possible.
 #
 # --list prints what L1 found, as allow lines.
 #
@@ -54,6 +78,17 @@ done
 SOURCE=we_debug.c
 # The functions that must find the start entry through its finder.
 FINDERS='e_mk_brk_main e_d_gb_start_entry_of e_d_gc_start_brk_goes'
+# The functions that change the breakpoints for the user (a key, a project, a
+# line edit): they never read the debugger's state themselves (rule B3).
+BREAKPOINT_CHANGERS='e_make_breakpoint e_remove_breakpoints e_d_brk_flip_row
+ e_d_brk_toggle_off e_d_brk_toggle_on e_d_brk_clear_user e_d_brk_list_replace
+ e_d_brk_line_gone e_d_brk_lines_dropped e_d_brk_lines_shifted
+ e_d_brk_lines_added wpe_buffer_lines_moved'
+# The functions that may ask whether a chain or a kept stop holds the lists.
+LISTS_HELD_READERS='e_d_watch_list_load e_d_watch_load_replay e_d_brk_route
+ e_d_brk_route_holds e_d_keys_state'
+# What the debugger's state is read through, by the owner only.
+STATE_READS='e_d_ga_answering( e_d_ga_at_stop( e_d_brk_must_wait('
 
 . "$(dirname "$0")/workdir.sh"
 work_dir debug-busy-keys $BAD
@@ -167,6 +202,46 @@ finds() {
     END { if (seen) print "seen"; if (found) print "found" }' "$1"
 }
 
+# callers FILE REGEX - "function|line" for each line of a function body of
+# the (stripped) FILE that matches the extended regex REGEX.
+callers() {
+  awk -v re="$2" '
+    function nest(s,    k, ch, n) {
+      n = length(s)
+      for (k = 1; k <= n; k++) {
+        ch = substr(s, k, 1)
+        if (ch == "{") depth++
+        else if (ch == "}") depth--
+      }
+    }
+    BEGIN { depth = 0; header = ""; fn = "" }
+    {
+      line = $0
+      if (depth == 0 && line ~ /^[A-Za-z_]/) {
+        header = ""
+        if (match(line, /[A-Za-z_][A-Za-z0-9_]*[ \t]*\(/)) {
+          header = substr(line, RSTART, RLENGTH); sub(/[ \t]*\($/, "", header)
+        }
+      }
+      before = depth
+      nest(line)
+      if (before == 0 && depth > 0) fn = header
+      if (fn != "" && (before > 0 || depth > 0) && line ~ re)
+        print fn "|" NR
+      if (depth == 0) fn = ""
+    }' "$1"
+}
+
+# only_in FILE REGEX RULE WHAT ALLOWED... - every function of the stripped FILE
+# that matches REGEX must be one of ALLOWED, else RULE names it.
+only_in() {
+  oi_file=$1; oi_re=$2; oi_rule=$3; oi_what=$4; shift 4
+  oi_names=" $* "
+  callers "$oi_file" "$oi_re" | awk -F'|' -v names="$oi_names" -v rule="$oi_rule" -v what="$oi_what" '
+    index(names, " " $1 " ") == 0 { seen[$1] = $2 }
+    END { for (k in seen) print rule ": " k " " what " (line " seen[k] ")" }'
+}
+
 # scan_tree DIR OUT ALLOWED - run the rules on the sources under DIR; the
 # findings go to OUT, one per line; L1 counts to OUT.found.  ALLOWED is a
 # file of "function count" lines.
@@ -236,12 +311,130 @@ scan_tree() {
       *) echo "L4: $fn does not find the start entry with e_d_brk_start_entry()" >> "$out" ;;
     esac
   done
+
+  # B3. only the owner reads the debugger's state
+  for fn in $BREAKPOINT_CHANGERS; do
+    for call in $STATE_READS; do
+      res=$(finds "$t/$SOURCE.s" "$fn" "$call")
+      case $res in
+        *found*) echo "B3: $fn reads the debugger's state with $call): ask e_d_brk_route_tells() or e_d_brk_route_holds()" >> "$out" ;;
+      esac
+    done
+  done
+  b3_owner e_d_brk_route e_d_ga_at_stop\(
+  b3_owner e_d_brk_route_holds e_d_ga_answering\(
+  b3_owner e_d_brk_route_holds e_d_brk_must_wait\(
+  b3_owner e_d_brk_route_tells e_d_ga_at_stop\(
+  b3_owner e_d_brk_toggle_on e_d_brk_route_tells\(
+  b3_owner e_d_brk_toggle_off e_d_brk_route_tells\(
+  b3_owner e_d_brk_clear_user e_d_brk_route_holds\(
+  b3_owner e_remove_breakpoints e_d_brk_route\(
+
+  scan_keys "$t" "$out" "$dir"
   rm -rf "$t"
+}
+
+# scan_keys T OUT DIR - rules B1, B4, B5 and L3, on the stripped sources in T.
+scan_keys() {
+  t=$1; out=$2; dir=$3
+  src="$t/$SOURCE.s"
+
+  # B1. one refusal: the door, and the keys still listed with their reason
+  callers "$src" 'e_d_key_refuse[(]' | awk -F'|' '{ cnt[$1]++ }
+    END { for (k in cnt) print k, cnt[k] }' | sort > "$out.b1found"
+  awk '
+    FILENAME == ARGV[1] { al[$1] = $2; next }
+    $1 == "e_d_key_typed" { next }
+    {
+      got[$1] = 1
+      if (!($1 in al))
+        print "B1: " $1 " refuses a key itself (" $2 " call(s)): go through e_d_key_typed, or list it with its reason"
+      else if ($2 + 0 > al[$1] + 0)
+        print "B1: " $1 " calls e_d_key_refuse " $2 " time(s), the allow file says " al[$1]
+      else if ($2 + 0 < al[$1] + 0)
+        print "B1: " $1 " calls e_d_key_refuse " $2 " time(s), lower the allow line from " al[$1]
+    }
+    END { for (k in al) if (!(k in got)) print "B1: stale allow line, delete it: " k }' \
+    "$WORK/allowed.b1" "$out.b1found" >> "$out"
+  res=$(finds "$src" e_d_key_typed 'e_d_key_refuse(')
+  case $res in
+    *found*) ;;
+    *) echo "B1: e_d_key_typed (the door) does not make the refusal (the scan is blind or the door is gone)" >> "$out" ;;
+  esac
+  if grep -q 'e_d_ga_refused[(]' "$src"; then
+    echo "B1: the old name e_d_ga_refused( is back in $SOURCE" >> "$out"
+  fi
+
+  # B4. no silent drop: the queue is we_debkeys.c's, and the debt of a
+  # breakpoint change is written in the places that owe and pay it
+  for s in "$t"/we_deb*.c.s; do
+    [ -f "$s" ] || continue
+    rel=${s#"$t"/}; rel=${rel%.s}
+    [ "$rel" = we_debkeys.c ] && continue
+    grep -n -E 'e_d_ga[.](nact|act)([^A-Za-z_]|$)|e_d_ga_actions_drop|e_d_kept[.]' "$s" |
+      while IFS= read -r hit; do
+        echo "B4: the kept keys' queue is touched outside we_debkeys.c: $rel:${hit%%:*}"
+      done >> "$out"
+  done
+  only_in "$src" 'brk_owed[ 	]*=[^=]' B4 "writes the breakpoint debt" \
+    e_d_brk_owe_sync e_d_brk_pay_sync e_d_ga_forget e_d_ga_begin \
+    e_d_act_run_next >> "$out"
+  callers "$src" 'brk_owed[ 	]*=[^=]' | grep -q '^e_d_brk_owe_sync|' ||
+    echo "B4: e_d_brk_owe_sync writes no debt (the scan is blind or the owner is gone)" >> "$out"
+
+  # B5. one row per kind
+  if [ -f "$dir/we_debkeys.h" ] && [ -f "$dir/we_debkeys.c" ]; then
+    kinds=$(awk '/^typedef enum/ { inenum = 1; n = 0; next }
+      inenum && /E_D_KEY_KINDS/ { print n; exit }
+      inenum && /^ E_D_KEY_[A-Z_]+,/ { n++ }
+      /^}/ { inenum = 0 }' "$dir/we_debkeys.h")
+    rows=$(grep -c -E '^ /\* E_D_KEY_[A-Z_]+ +\*/ [{]' "$dir/we_debkeys.c")
+    if [ -z "$kinds" ] || [ "$kinds" != "$rows" ]; then
+      echo "B5: we_debkeys.h has ${kinds:-no} kinds and we_debkeys.c has $rows table rows"  >> "$out"
+    fi
+    grep -q 'e_d_key_rows_cover_the_kinds' "$dir/we_debkeys.c" ||
+      echo "B5: we_debkeys.c lost the compile-time check that the table covers the kinds" >> "$out"
+  else
+    echo "B5: we_debkeys.h or we_debkeys.c not found under $dir (the scan is blind)" >> "$out"
+  fi
+
+  # L3. the lists are read as held only where the owners decide
+  only_in "$src" 'e_d_lists_held[(]' L3 "reads whether the lists are held" \
+    $LISTS_HELD_READERS >> "$out"
+  callers "$src" 'e_d_lists_held[(]' | grep -q '^e_d_keys_state|' ||
+    echo "L3: e_d_keys_state does not ask whether the lists are held (the scan is blind or the owner is gone)" >> "$out"
+}
+
+# b3_owner FUNCTION CALL - FUNCTION must exist in the scanned copy ($t, $out)
+# and make CALL; else the scan is blind or the owner is gone.
+b3_owner() {
+  res=$(finds "$t/$SOURCE.s" "$1" "$2")
+  case $res in
+    *seen*) ;;
+    *) echo "B3: $1 is not defined in $SOURCE (the scan is blind or the owner is gone)" >> "$out"; return ;;
+  esac
+  case $res in
+    *found*) ;;
+    *) echo "B3: $1 does not make the call $2) the owner's rule needs" >> "$out" ;;
+  esac
 }
 
 copy_tree() {
   mkdir -p "$1"
-  for f in "$SRCDIR"/*.c; do [ -f "$f" ] && cp "$f" "$1/"; done
+  for f in "$SRCDIR"/*.c "$SRCDIR"/we_debkeys.h; do [ -f "$f" ] && cp "$f" "$1/"; done
+}
+
+# canary_extra_kind - a copy in which the enum has a kind the table has no row
+# for must make B5 name the mismatch.
+canary_extra_kind() {
+  rm -rf "$WORK/copy"
+  copy_tree "$WORK/copy"
+  rm -f "$WORK/copy/we_debkeys.h"
+  awk '/^ E_D_KEY_KINDS/ { print " E_D_KEY_PLANTED," } { print }' \
+    "$SRCDIR/we_debkeys.h" > "$WORK/copy/we_debkeys.h"
+  scan_tree "$WORK/copy" "$WORK/canary.out" "$WORK/allowed"
+  grep -q '^B5: .* kinds' "$WORK/canary.out" ||
+    problem "canary B5: a kind with no table row was not named (the rule is blind)"
 }
 
 # canary RULE FILE TEXT - the rule must name the offender planted in a copy.
@@ -272,17 +465,32 @@ canary_without() {
     problem "canary L4: a source that never calls the finder was not named (the rule is blind)"
 }
 
+# canary_owner_without - a copy of the source in which nobody asks the owner
+# whether a change waits must make B3 name the functions that were to.
+canary_owner_without() {
+  rm -rf "$WORK/copy"
+  copy_tree "$WORK/copy"
+  rm -f "$WORK/copy/$SOURCE"
+  awk '{ gsub(/e_d_brk_route_tells\(/, "no_such_call_("); print }' \
+    "$SRCDIR/$SOURCE" > "$WORK/copy/$SOURCE"
+  scan_tree "$WORK/copy" "$WORK/canary.out" "$WORK/allowed"
+  grep -q "^B3: e_d_brk_toggle_on does not make the call" "$WORK/canary.out" ||
+    problem "canary B3: a source in which the toggle never asks the owner was not named (the rule is blind)"
+}
+
 # --- the allow file: rule|file|function|count|reason ---
 : > "$WORK/allowed"
+: > "$WORK/allowed.b1"
 if [ -f "$ALLOW" ]; then
-  awk -F'|' '
+  awk -F'|' -v b1="$WORK/allowed.b1" '
     /^[ \t]*(#|$)/ { next }
     {
-      if (NF < 5 || $1 != "L1" || $2 != "we_debug.c" || $4 !~ /^[0-9]+$/ || $5 == "") {
+      if (NF < 5 || ($1 != "L1" && $1 != "B1") || $2 != "we_debug.c" || $4 !~ /^[0-9]+$/ || $5 == "") {
         print "bad line " NR " in the allow file: " $0 > "/dev/stderr"; bad = 1; next }
-      if (($2 ":" $3) in seen) { print "duplicate allow line for " $3 > "/dev/stderr"; bad = 1; next }
-      seen[$2 ":" $3] = 1
-      print $2 ":" $3, $4
+      if (($1 ":" $2 ":" $3) in seen) { print "duplicate allow line for " $3 > "/dev/stderr"; bad = 1; next }
+      seen[$1 ":" $2 ":" $3] = 1
+      if ($1 == "B1") print $3, $4 > b1
+      else print $2 ":" $3, $4
     }
     END { exit bad }' "$ALLOW" > "$WORK/allowed" ||
     problem "the allow file $ALLOW has malformed or duplicate lines"
@@ -324,6 +532,32 @@ else
  return(sw - 1);
 }'
   canary_without
+  canary B3 $SOURCE 'static int e_d_brk_toggle_on(void)
+{
+ return(e_d_ga_answering());
+}'
+  canary B3 $SOURCE 'static int e_d_brk_clear_user(void)
+{
+ return(e_d_brk_must_wait() || e_d_ga_at_stop());
+}'
+  canary_owner_without
+  canary B1 $SOURCE 'static int planted_refuser(FENSTER *f)
+{
+ return(e_d_key_refuse(f));
+}'
+  canary B4 $SOURCE 'static void planted_queue_count(void)
+{
+ e_d_ga.nact = 0;
+}'
+  canary B4 $SOURCE 'static void planted_debt_writer(void)
+{
+ e_d_ga.brk_owed = 1;
+}'
+  canary_extra_kind
+  canary L3 $SOURCE 'static int planted_held_reader(void)
+{
+ return(e_d_lists_held());
+}'
   # An allow line that matches nothing must be named as stale.
   cp "$WORK/allowed" "$WORK/allowed.stale"
   echo "no_such_function 1" >> "$WORK/allowed.stale"
@@ -337,5 +571,5 @@ if [ -s "$WORK/problems" ]; then
   cat "$WORK/problems"
   exit $BAD
 fi
-echo "check-debug-busy-keys: ok ($(wc -l < "$WORK/real.out.found" | tr -d ' ') allowed watch writer(s), 3 rules, 8 canaries)"
+echo "check-debug-busy-keys: ok ($(wc -l < "$WORK/real.out.found" | tr -d ' ') allowed watch writer(s), 8 rules, 16 canaries)"
 exit 0

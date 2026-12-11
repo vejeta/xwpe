@@ -28,6 +28,13 @@ Bugs fixed in 1.6.x:
   project's breakpoints are marked at once and told to the debugger when it
   can take them; the project's watches replace the old ones as soon as the
   stop that was being answered is drawn, and are then read at that stop.
+* The debugger keys typed while gdb answers (F7, F8, Run, Go to cursor,
+  Finish function) have one owner.  The waiting line ends with the keys that
+  wait ("; kept: Step over (+1)"), a ninth key says it was not kept, Esc or a
+  failed answer names the keys it dropped ("; not applied: Step over, Step
+  over") instead of dropping them in silence, a Go to cursor that waits
+  follows a line put above it, and a key typed while a stop waits behind a
+  box waits for the stop to be drawn.
 * Toggle breakpoint (Ctrl-G B) and Remove all breakpoints (Ctrl-G M) typed
   while gdb is still answering a stop, or while the program runs, change the
   margin at the key and gdb is told when it can take a command (a new mark

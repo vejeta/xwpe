@@ -26,7 +26,7 @@ import pytest
 import gui_owner
 import program_gate
 import test_debugger_integration as dbg
-from wpe_driver import WpeSession, ALT
+from wpe_driver import WpeSession, ALT, wait_trace
 from build_config import default_binary
 
 CTRL_G = dbg.CTRL_G
@@ -621,6 +621,143 @@ def test_e2_a_removal_owed_to_gdb_is_told_before_the_next_step_after_esc(
         assert gone and steps and gone[0] < steps[0], \
             "gdb should hear the delete of the removed breakpoint before " \
             "the step (commands in order: %s)" % cmds
+
+
+# Straight-line code: every Step moves one line, so nine steps are nine lines.
+STRAIGHT_PROG = (
+    "int main(void)\n"
+    "{\n"
+    "  int x = 1;\n"
+    + "  x = x + 1;\n" * 12 +
+    "  return x;\n"
+    "}\n"
+)
+STRAIGHT_BREAK_LINE = 3
+E_D_KEYS_MAX = 8        # the keys that can wait for one answer
+
+
+def _step_commands(tmp_path):
+    """The places of the step commands gdb was sent, from the stub's log."""
+    return [i for i, c in enumerate(_stub_commands(tmp_path))
+            if c in ("n", "next")]
+
+
+# @scenario SC-debug-49
+def test_c_esc_with_two_kept_steps_names_them_and_drops_them(tmp_path):
+    """Step, Step typed while gdb answers, then Esc gives the wait up: the
+    status row names the two keys that were not applied, and the next Step
+    typed after it steps once, not three times."""
+    dbg._need("gcc", "gdb")
+    env = dbg._gdb_stub_env("where", nth=2)
+    with WpeSession(str(tmp_path), BUSY_PROG, filename="p.c", wait=1.5,
+                    env_extra=env) as w:
+        _stopped(w)
+        os.write(w.master_fd, (CTRL_G + "r").encode())
+        dbg._gdb_stub_holds(w, tmp_path, "where")
+        w.key(F8, delay=0.3)
+        w.key(F8, delay=0.3)
+        w.key(ESC, delay=0.8)
+        assert dbg._wait_for(
+            w, lambda: _says(w, "not applied: Step over, Step over"),
+            dbg.STEP_TIMEOUT_S), \
+            "Esc dropped two kept Steps: the status row should name them " \
+            "(status row %r):\n%s" % (dbg._bottom_bar(w), dbg._screen(w))
+        dbg._gdb_stub_release(tmp_path)
+        w.key(F8, delay=0.5)
+        assert dbg._wait_for(w, lambda: _step_commands(tmp_path),
+                             dbg.STEP_TIMEOUT_S), \
+            "\n".join(_stub_commands(tmp_path))
+        assert not dbg._wait_for(w, lambda: len(_step_commands(tmp_path)) > 1,
+                                 dbg.NOTHING_MORE_S), \
+            "the dropped Steps ran after all: %s" % _stub_commands(tmp_path)
+
+
+# @scenario SC-debug-49
+def test_c_the_waiting_line_ends_with_the_kept_keys_and_loses_them_when_run(
+        tmp_path):
+    """A Step typed while gdb answers is named at the end of the waiting
+    line, and the line no longer names it once the stop is drawn and the
+    kept key has run."""
+    dbg._need("gcc", "gdb")
+    w, marker = _session(tmp_path)
+    with w:
+        _stopped(w)
+        _gdb_answers(w, marker)
+        w.key(F8, delay=0.3)
+        assert dbg._wait_for(w, lambda: _says(w, "kept: Step over"),
+                             dbg.STEP_TIMEOUT_S), \
+            "the waiting line should end with the kept key (status row " \
+            "%r):\n%s" % (dbg._bottom_bar(w), dbg._screen(w))
+        assert dbg._wait_for(w, lambda: dbg._mark_line(w) ==
+                             BREAK_LINE + 1, ANSWER_S + dbg.STEP_TIMEOUT_S), \
+            "the kept Step should run once gdb has answered:\n%s" \
+            % dbg._screen(w)
+        assert dbg._wait_for(w, lambda: not _says(w, "kept:"),
+                             dbg.STEP_TIMEOUT_S), \
+            "the kept key ran: the line should not name it any more " \
+            "(status row %r)" % dbg._bottom_bar(w)
+
+
+# @scenario SC-debug-49
+def test_c_a_kept_go_to_cursor_follows_a_line_put_above_it(tmp_path):
+    """Go to cursor on the call line (12) typed while gdb answers, then a
+    line put in front of the file: gdb is told to run to the call, now on
+    13, not to the line number the key was typed on.  (The binary is the
+    old one, so the row reads the command gdb heard, not where it stops.)"""
+    dbg._need("gcc", "gdb")
+    env = dbg._gdb_stub_env("where", nth=2)
+    with WpeSession(str(tmp_path), BUSY_PROG, filename="p.c", wait=1.5,
+                    env_extra=env) as w:
+        _stopped(w)
+        os.write(w.master_fd, (CTRL_G + "r").encode())
+        dbg._gdb_stub_holds(w, tmp_path, "where")
+        w.key(DOWN * (CALL_LINE - BREAK_LINE), delay=0.3)
+        w.key(dbg.F4, delay=0.4)
+        w.key(UP * (CALL_LINE - 1), delay=0.3)
+        w.key("\r", delay=0.4)                       # a blank line on top
+        dbg._gdb_stub_release(tmp_path)
+        want = "advance p.c:%d" % (CALL_LINE + INSERTED_ABOVE)
+        assert dbg._wait_for(
+            w, lambda: any(c.startswith("advance")
+                           for c in _stub_commands(tmp_path)),
+            dbg.STEP_TIMEOUT_S), "\n".join(_stub_commands(tmp_path))
+        advances = [c for c in _stub_commands(tmp_path)
+                    if c.startswith("advance")]
+        assert advances == [want], \
+            "the kept Go to cursor should run to the call, now on line " \
+            "%d; gdb heard %s" % (CALL_LINE + INSERTED_ABOVE, advances)
+
+
+# @scenario SC-debug-49
+def test_c_nine_keys_eight_are_applied_in_typed_order(tmp_path):
+    """Nine Step keys typed while gdb answers the first step's stop: eight
+    are kept and run one after the other once the stop is drawn, and the
+    ninth says it was not kept and never runs.  The stub's log holds the
+    nine steps gdb heard (the first, the eight kept) and no tenth, and the
+    last stop is on the line nine steps further."""
+    dbg._need("gcc", "gdb")
+    trace = str(tmp_path / "ui.trace")
+    env = dbg._gdb_stub_env("where", nth=2, extra={"XWPE_UI_TRACE": trace})
+    with WpeSession(str(tmp_path), STRAIGHT_PROG, filename="p.c", wait=1.5,
+                    env_extra=env) as w:
+        dbg._stop_on(w, STRAIGHT_BREAK_LINE)
+        w.key(F8, delay=0.3)
+        dbg._gdb_stub_holds(w, tmp_path, "where")
+        for _ in range(E_D_KEYS_MAX + 1):
+            w.key(F8, delay=0.15)
+        assert wait_trace(w, trace, "was not kept", dbg.STEP_TIMEOUT_S), \
+            dbg._bottom_bar(w)
+        dbg._gdb_stub_release(tmp_path)
+        last = STRAIGHT_BREAK_LINE + E_D_KEYS_MAX + 1
+        assert dbg._wait_for(w, lambda: dbg._mark_line(w) == last,
+                             E_D_KEYS_MAX * dbg.STEP_TIMEOUT_S), \
+            "the nine steps should end on line %d: mark on %s\n%s" \
+            % (last, dbg._mark_line(w), "\n".join(_stub_commands(tmp_path)))
+        assert len(_step_commands(tmp_path)) == E_D_KEYS_MAX + 1, \
+            "\n".join(_stub_commands(tmp_path))
+        assert not dbg._wait_for(w, lambda: dbg._mark_line(w) != last,
+                                 dbg.NOTHING_MORE_S), \
+            "the ninth key ran: %s" % _stub_commands(tmp_path)
 
 
 # ---- E6: a box opened while gdb answers ----

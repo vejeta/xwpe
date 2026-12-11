@@ -5193,6 +5193,18 @@ def _status_row_says(w, text, timeout):
     return _wait_for(w, lambda: text in _bottom_bar(w), timeout)
 
 
+# A waiting line that the kept keys end is one row: the command is cut to
+# make room for the tail, so a row looks for the words before the command and
+# for the tail.
+KEPT_STEP_TAIL = "kept: Step over"
+
+
+def _waiting_head(words):
+    """The part of the waiting line @words that stays whole when the kept
+    keys end the line: up to the command's opening quote."""
+    return words.split("`")[0] + "`"
+
+
 def _sgr(button, col, row, press=True):
     """An SGR 1006 mouse report at 1-based screen (col, row)."""
     return "\x1b[<%d;%d;%d%s" % (button, col, row, "M" if press else "m")
@@ -11707,8 +11719,12 @@ def test_gdb_keys_typed_during_the_start_are_kept_or_refused(tmp_path):
         _start_held_at_its_first_command(w, tmp_path, GDB_STEPS_BREAK_LINE)
         w.key(F8, delay=0.3)
         w.key(CTRL_G, "k", delay=0.5)
-        assert _status_row_says(w, WAITING_FOR_SET_UP, STEP_TIMEOUT_S), \
+        assert _status_row_says(w, _waiting_head(WAITING_FOR_SET_UP),
+                                STEP_TIMEOUT_S), \
             "Ctrl-G K should be refused with the waiting line:\n%s" \
+            % _screen(w)
+        assert _status_row_says(w, KEPT_STEP_TAIL, STEP_TIMEOUT_S), \
+            "the waiting line should end with the kept Step:\n%s" \
             % _screen(w)
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for gdb's answer, not ask it:\n%s" \
@@ -12263,10 +12279,13 @@ def test_pdb_keys_typed_during_the_start_are_kept_or_refused(tmp_path):
         _pdb_stub_holds(w, tmp_path, PDB_BREAK_ASKED)
         w.key(F8, delay=0.3)
         w.key(CTRL_G, "k", delay=0.5)
-        assert _status_row_says(w,
-                                WAITING_FOR_PDB_BREAK % PDB_STEPS_BREAK_LINE,
-                                STEP_TIMEOUT_S), \
+        assert _status_row_says(
+            w, "waiting for pdb to answer `" + PDB_BREAK_ASKED,
+            STEP_TIMEOUT_S), \
             "Ctrl-G K should be refused with the waiting line:\n%s" \
+            % _screen(w)
+        assert _status_row_says(w, KEPT_STEP_TAIL, STEP_TIMEOUT_S), \
+            "the waiting line should end with the kept Step:\n%s" \
             % _screen(w)
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for pdb's answer, not ask it:\n%s" \
@@ -12877,8 +12896,11 @@ def test_jdb_keys_typed_during_the_start_are_kept_or_refused(tmp_path):
         w.key(F8, delay=0.3)
         w.key(CTRL_G, "k", delay=0.5)
         waiting = WAITING_FOR_JDB_START_BREAK % JDB_STEPS_BREAK_LINE
-        assert _status_row_says(w, waiting, STEP_TIMEOUT_S), \
+        assert _status_row_says(w, _waiting_head(waiting), STEP_TIMEOUT_S), \
             "Ctrl-G K should be refused with the waiting line:\n%s" \
+            % _screen(w)
+        assert _status_row_says(w, KEPT_STEP_TAIL, STEP_TIMEOUT_S), \
+            "the waiting line should end with the kept Step:\n%s" \
             % _screen(w)
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for jdb's answer, not ask it:\n%s" \
@@ -13420,8 +13442,11 @@ def test_a68g_keys_typed_during_the_start_are_kept_or_refused(tmp_path):
         w.key(F8, delay=0.3)
         w.key(CTRL_G, "k", delay=0.5)
         waiting = WAITING_FOR_A68G_START_BREAK % A68G_STEPS_BREAK_LINE
-        assert _status_row_says(w, waiting, STEP_TIMEOUT_S), \
+        assert _status_row_says(w, _waiting_head(waiting), STEP_TIMEOUT_S), \
             "Ctrl-G K should be refused with the waiting line:\n%s" \
+            % _screen(w)
+        assert _status_row_says(w, KEPT_STEP_TAIL, STEP_TIMEOUT_S), \
+            "the waiting line should end with the kept Step:\n%s" \
             % _screen(w)
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for a68g's answer, not ask it:\n%s" \

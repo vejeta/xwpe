@@ -17,6 +17,7 @@ import shutil
 import sys
 
 import pytest
+import gui_owner
 from host_tools import needs
 
 from conftest import changed_pixels, wait_for
@@ -201,6 +202,36 @@ def test_gdb_remove_all_typed_while_it_answers_is_told_after_the_answer(xwpe):
     _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
           "the stop to be drawn as the green bar once gdb answers",
           STOP_TIMEOUT_S)
+
+
+NOT_APPLIED = "not applied: Step over, Step over"
+
+
+# @scenario SC-debug-49
+@needs("gdb", "gcc")
+@pytest.mark.parametrize(
+    "xwpe", [dict(STUB_ENV, XWPE_TEST_UI_TRACE=True)], indirect=True)
+def test_gdb_esc_names_the_kept_steps_it_drops(xwpe):
+    """Step, Step typed while gdb has not answered, then Esc gives the wait
+    up: the editor says which two keys were not applied, and the next Step
+    typed after the answer steps once, not three times."""
+    home = os.path.dirname(xwpe.srcfile)
+    _stop_held_on_where(xwpe, home)
+    xwpe.key("F8", delay=0.4)
+    xwpe.key("F8", delay=0.4)
+    xwpe.key("Escape", delay=0.6)
+    _wait(lambda: NOT_APPLIED in gui_owner.trace_text(xwpe.ui_trace),
+          "the editor to name the two Steps Esc dropped", STOP_TIMEOUT_S,
+          state_fn=lambda: gui_owner.trace_text(xwpe.ui_trace))
+    _release_gdb(home)
+    xwpe.key("F8", delay=0.6)
+    _wait(lambda: STEP_SENT in _stub_log(home),
+          "the Step typed after the answer to be sent", STOP_TIMEOUT_S,
+          state_fn=lambda: _stub_log(home))
+    _wait(lambda: _count(xwpe.screenshot(), STOP_GREEN) >= MIN_BAR_PIXELS,
+          "the stop of that Step to be drawn", STOP_TIMEOUT_S)
+    assert _stub_log(home).count(STEP_SENT) == 1, \
+        "the dropped Steps ran after all:\n%s" % _stub_log(home)
 
 
 # Four steps in a row: F8 kept during the start has a line to land on.

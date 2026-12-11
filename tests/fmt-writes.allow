@@ -246,7 +246,6 @@ FMT|we_debug.c|e_d_a68g_brk_add_cmd|1|move
 FMT|we_debug.c|e_d_a68g_brk_remove_cmd|1|move
 FMT|we_debug.c|e_d_a68g_cursor_brk_cmd|2|move
 FMT|we_debug.c|e_d_act_goto|2|move
-FMT|we_debug.c|e_d_act_push|2|move
 FMT|we_debug.c|e_d_brk_gone_add|1|move
 FMT|we_debug.c|e_d_brk_numbered_verdict|1|move
 FMT|we_debug.c|e_d_brk_path_of|1|move
@@ -280,7 +279,6 @@ FMT|we_debug.c|e_d_debugger_died_words|1|move
 FMT|we_debug.c|e_d_died_line|1|move
 FMT|we_debug.c|e_d_died_line_of|2|move
 FMT|we_debug.c|e_d_dr_cancel|1|move
-FMT|we_debug.c|e_d_dr_waiting_line|1|move
 FMT|we_debug.c|e_deb_run|1|move
 FMT|we_debug.c|e_d_frame_add|2|move
 FMT|we_debug.c|e_d_frame_goto|1|move
@@ -295,7 +293,6 @@ FMT|we_debug.c|e_d_ga_go_on|1|move
 FMT|we_debug.c|e_d_ga_go_step|1|move
 FMT|we_debug.c|e_d_ga_notice|1|move
 FMT|we_debug.c|e_d_ga_send|1|move
-FMT|we_debug.c|e_d_ga_waiting_line|1|move
 FMT|we_debug.c|e_d_gb_first_words|1|move
 FMT|we_debug.c|e_d_gb_number_line|1|move
 FMT|we_debug.c|e_d_gb_start_cmd|1|move

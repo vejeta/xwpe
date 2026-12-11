@@ -16,6 +16,7 @@
 #include "we_layout.h"
 #include "we_debpath.h"
 #include "we_debsess.h"
+#include "we_debkeys.h"
 #include "we_buffer.h"
 #include "we_lineend.h"
 #include "we_read.h"
@@ -310,7 +311,7 @@ static void e_d_jdb_pause_forget(void);          /* a Pause still held */
 static void e_d_end_forget(void);               /* how the last debugger ended */
 /* gdb's answers at a stop, read on the fd loop (e_d_ga, below). */
 static int  e_d_ga_sync_runs(void);          /* a change is told while it runs */
-static int  e_d_ga_refused(FENSTER *f);      /* a command waits for an answer */
+static int  e_d_key_refuse(FENSTER *f);      /* a command waits for an answer */
 static void e_d_ga_forget(void);             /* the session ends */
 static void e_d_gm_release(void);            /* MI's records are given back */
 static int  e_d_gm_end_owed(void);           /* a line too long ends the session */
@@ -382,13 +383,16 @@ static int  e_d_gb_removing_id;
 static void e_d_gb_add_given_up(void);
 /* gdb's command that clears every breakpoint. */
 #define E_D_GDB_DELETE_ALL "delete"
-/* The debugger keys typed while gdb answers, kept to run in order. */
-#define E_D_ACT_STEP    1   /* F7, Trace into */
-#define E_D_ACT_NEXT    2   /* F8, Step over */
-#define E_D_ACT_RUN     3   /* Ctrl-G R, Run or Continue */
-#define E_D_ACT_FINISH  4   /* Ctrl-G F, Finish function */
-#define E_D_ACT_GOTO    5   /* Ctrl-G U or F4, Go to cursor */
-static int  e_d_act_deferred(int kind, FENSTER *f, int line);
+/* The debugger keys typed while gdb answers, kept to run in order
+   (we_debkeys.c decides what each gets; the door is e_d_key_typed). */
+static E_D_KEYS e_d_kept;
+/* Set while a key runs that was asked what it gets already: a kept key run
+   in its turn, the key that started a session or a build.  It is applied,
+   not put behind the keys that wait. */
+static int e_d_key_applying;
+static int  e_d_key_typed(E_D_KEY_KIND kind, FENSTER *f, int line);
+static void e_d_keys_drop_say(E_D_KEYS_DROP_WHY why);
+static void e_d_keys_append_unsaid(char *line, size_t n);   /* (below) */
 /* Room for one status line and for one watch's print command. */
 #define E_D_WATCH_CMD_MAX E_D_REQ_CMD_MAX
 #define E_D_WATCH_REFUSED_FMT "watches are not available with %s"
@@ -4952,7 +4956,7 @@ static void e_d_watches_window_discard(ECNT *cn)
 
 int e_remove_all_watches(FENSTER *f)
 {
- if (e_d_ga_refused(f)) return(0);
+ if (e_d_key_refuse(f)) return(0);
  if (e_d_nwtchs < 1) return(0);
  e_d_watch_list_clear();
  e_d_watches_window_discard(f->ed);
@@ -4966,7 +4970,7 @@ int e_delete_watches(FENSTER *f)
  int n;
 
  f = cn->f[cn->mxedt];
- if (e_d_ga_refused(f))
+ if (e_d_key_refuse(f))
   return(0);
  if (e_d_nwtchs < 1 || e_window_pane(f) != WPE_PANE_WATCHES)
   return(0);
@@ -4987,7 +4991,7 @@ int e_make_watches(FENSTER *f)
  char str[128];
  int i, y;
 
- if (e_d_ga_refused(f) || e_d_watch_refused(f))
+ if (e_d_key_refuse(f) || e_d_watch_refused(f))
   return(0);
  if ((f->ed->mxedt > 0) && (e_window_pane(f) == WPE_PANE_WATCHES))
  { /* sets y=number of watch we're inserting */
@@ -5041,7 +5045,7 @@ int e_edit_watches(FENSTER *f)
  char str[128];
  int l;
 
- if (e_d_ga_refused(f) || e_window_pane(f) != WPE_PANE_WATCHES)
+ if (e_d_key_refuse(f) || e_window_pane(f) != WPE_PANE_WATCHES)
   return(0);
  for (l = 0; l < e_d_nwtchs && e_d_nrwtchs[l] <= b->b.y; l++)
   ;
@@ -7407,9 +7411,10 @@ void wpe_buffer_lines_moved(BUFFER *b, int y, int n_del, int n_ins,
 
  if (b == NULL || b->f == NULL || e_window_file_name(b->f) == NULL)
   return;
+ file = e_window_file_name(b->f);
+ e_d_keys_lines_moved(&e_d_kept, NULL, file, y + n_del, n_ins - n_del);
  if (e_d_nbrpts == 0 && n_added == 0)
   return;
- file = e_window_file_name(b->f);
  changed = e_d_lines_kept_in_place(n_del, n_ins);
  touched = e_d_brk_lines_dropped(file, y + changed, y + n_del, rows_removed,
                                  n_removed);
@@ -12384,7 +12389,9 @@ static void e_d_after_build(FENSTER *f, int result, void *data)
  if (result || !cmd)
   return;
  e_d_build_done = 1;
+ e_d_key_applying = 1;      /* the key was asked what it gets when pressed */
  cmd(f->ed->f[f->ed->mxedt], e_d_resume_arg);
+ e_d_key_applying = 0;
  e_d_build_done = 0;
 }
 
@@ -12660,7 +12667,7 @@ static void e_d_running_refusal_forget(void)
  */
 static int e_d_refuse_while_running(FENSTER *f)
 {
- if (e_d_ga_refused(f))
+ if (e_d_key_refuse(f))
   return(1);
  if (!e_d_async_pending)
   return(0);
@@ -13161,10 +13168,16 @@ static void e_d_start_check_deadline(void)
  * debugger's prompt arrives, where no such refresh follows, so the first
  * stop (pdb's breakpoint, for one) would stay painted off screen, unmarked,
  * until the next key.  The asynchronous gdb stop ends with the same refresh.
+ *
+ * The key was asked what it gets when it was pressed: it is run now, not
+ * put behind the keys typed while the session started (they wait for the
+ * stop it makes).
  */
 static void e_d_start_run_pressed(e_d_resume_fn cmd, FENSTER *f, int arg)
 {
+ e_d_key_applying = 1;
  cmd(f, arg);
+ e_d_key_applying = 0;
  e_refresh();
 }
 
@@ -15197,7 +15210,7 @@ int e_deb_run(FENSTER *f)
  const char *args;
  int ret, prsw = 0, main_brk = 0;
 
- if (e_d_act_deferred(E_D_ACT_RUN, f, 0))
+ if (e_d_key_typed(E_D_KEY_RUN, f, 0))
   return(0);
  if (e_d_refuse_while_running(f))
   return(0);
@@ -18066,7 +18079,7 @@ static void e_d_dap_frame_select(int index)
  */
 static int e_d_frame_follow_refused(FENSTER *f)
 {
- if (!e_d_ga_refused(f))
+ if (!e_d_key_refuse(f))
   e_d_start_refused(f);
  return(0);
 }
@@ -18397,9 +18410,9 @@ int e_d_step_next(FENSTER *f, int sw)
 {
  int ret, main_brk = 0;
 
- if (sw && e_d_act_deferred(E_D_ACT_NEXT, f, 0))
+ if (sw && e_d_key_typed(E_D_KEY_NEXT, f, 0))
   return(0);
- if (!sw && e_d_act_deferred(E_D_ACT_STEP, f, 0))
+ if (!sw && e_d_key_typed(E_D_KEY_STEP, f, 0))
   return(0);
  if (e_d_refuse_while_running(f))
   return(0);
@@ -19418,6 +19431,8 @@ static int e_d_goto_run(FENSTER *f, int flag, int line)
  */
 static int e_d_goto_cursor_line(FENSTER *f, int line)
 {
+ if (e_d_key_typed(E_D_KEY_GOTO, f, line))
+  return(0);
  return(e_d_goto_run(f, E_D_GOTO_CURSOR, line));
 }
 
@@ -19438,9 +19453,9 @@ int e_d_goto_func(FENSTER *f, int flag)
  FENSTER *top = cn->f[cn->mxedt];
 
  if (flag == E_D_GOTO_CURSOR &&
-     e_d_act_deferred(E_D_ACT_GOTO, top, e_window_text(top)->b.y + 1))
+     e_d_key_typed(E_D_KEY_GOTO, top, e_window_text(top)->b.y + 1))
   return(0);
- if (flag == E_D_GOTO_FINISH && e_d_act_deferred(E_D_ACT_FINISH, top, 0))
+ if (flag == E_D_GOTO_FINISH && e_d_key_typed(E_D_KEY_FINISH, top, 0))
   return(0);
  if (flag == E_D_GOTO_CURSOR && !e_d_file_sendable(top))
   return(0);
@@ -19828,7 +19843,6 @@ static int e_d_gdb_run_never_started(FENSTER *f)
 #define E_D_GDB_CONTINUE    "c\n"
 #define E_D_GDB_UP_FMT      "up %d"
 #define E_D_GDB_DOWN_FMT    "down %d"
-#define E_D_GA_ACT_MAX      8      /* debugger keys kept while gdb answers */
 #define E_D_GA_MARKER_MAX   E_D_REQ_MARKER_MAX   /* a marker with its number */
 #define E_D_GA_MARKER_FMT   "%s-%d"   /* the marker, numbered */
 /* How many characters of gdb's report words are compared, as the stop
@@ -19838,16 +19852,6 @@ static int e_d_gdb_run_never_started(FENSTER *f)
 #define E_D_GDB_SIGNAL_LEAD   23
 #define E_D_GDB_BREAK_LEAD    10
 #define E_D_GDB_NOSTACK_LEAD  9
-
-/* A debugger key kept while gdb answers: its kind, and for Go to cursor
-   the file and line it was pressed on. */
-typedef struct
-{
- int kind;
- int line;
- char file[WPE_PATH_SIZE];
- char dirct[WPE_PATH_SIZE];
-} E_D_ACT;
 
 typedef struct e_d_ga_ctx E_D_GA_CTX;     /* what a chain's steps learn */
 typedef struct e_d_ga_go E_D_GA_GO;       /* what a start or resume does */
@@ -19983,8 +19987,6 @@ static struct
  int set_up_owed;            /* the start's set-up was given up on: the next
                                 debugger command sets gdb up again */
  ECNT *cn;
- E_D_ACT act[E_D_GA_ACT_MAX];
- int nact;
  int brk_owed;               /* a line change moved breakpoints while the
                                 debugger answered: tell it once it is done */
  int act_timer;
@@ -20272,6 +20274,48 @@ static void e_d_ga_arm_timer(int which, long ms, void *io)
   e_d_ga.timer[which] = E_D_GA_NO_TIMER;
 }
 
+#define E_D_KEYS_TAIL_MAX 96   /* "; kept: " with a key's name and a count */
+
+#define E_D_WAIT_MARGIN   2    /* columns of the status row the line leaves */
+#define E_D_WAIT_CMD_MIN  8    /* the least of the command a cut line keeps */
+
+/**
+ * e_d_waiting_compose - The waiting line of @name for @cmd, ending with the
+ * keys that wait for the answer.
+ * @line, @n: where it goes; @name: the debugger; @cmd: what it was asked;
+ * @secs: the seconds so far.
+ *
+ * The user sees which keys will run when the debugger is ready, newest
+ * named.  The line is one row: when the tail does not fit beside the whole
+ * command, the command is cut (and marked) so the words that say what is
+ * waited for and how to leave stay in view.
+ */
+static void e_d_waiting_compose(char *line, size_t n, const char *name,
+                                const char *cmd, long secs)
+{
+ char tail[E_D_KEYS_TAIL_MAX];
+ char cut[E_D_GA_LINE_MAX];
+ WpeFmtText text;
+ size_t width = (size_t)(MAXSCOL - E_D_WAIT_MARGIN);
+ size_t over, keep;
+
+ e_d_keys_tail(&e_d_kept, tail, sizeof tail);
+ if (wpe_fmt_whole(line, n, E_D_GA_WAIT_FMT, name, cmd, secs) != WPE_FMT_OK)
+  return;
+ over = strlen(line) + strlen(tail);
+ if (tail[0] && over > width && strlen(cmd) > E_D_WAIT_CMD_MIN)
+ {
+  keep = strlen(cmd) - (over - width);
+  if (over - width >= strlen(cmd) || keep < E_D_WAIT_CMD_MIN)
+   keep = E_D_WAIT_CMD_MIN;
+  wpe_fmt_shown(cut, keep + 1, "%s", cmd);
+  if (wpe_fmt_whole(line, n, E_D_GA_WAIT_FMT, name, cut, secs) != WPE_FMT_OK)
+   return;
+ }
+ wpe_fmt_resume_shown(&text, line, n);
+ wpe_fmt_add(&text, "%s", tail);
+}
+
 /**
  * e_d_ga_waiting_line - "waiting for gdb to answer `where` ... 3s (Esc
  * cancels)": what the editor waits for, for how long, and how to stop it.
@@ -20280,7 +20324,7 @@ static void e_d_ga_arm_timer(int which, long ms, void *io)
 static void e_d_ga_waiting_line(char *line, size_t n, const char *cmd,
                                 long secs)
 {
- snprintf(line, n, E_D_GA_WAIT_FMT, e_d_ga.io.name, cmd, secs);
+ e_d_waiting_compose(line, n, e_d_ga.io.name, cmd, secs);
 }
 
 /**
@@ -20349,6 +20393,7 @@ static void e_d_ga_notice(const char *msg, void *io)
  wpe_ui_trace("debugger said %s", msg);     /* the whole sentence: the row crops it */
  e_d_wait_line_forget(&e_d_ga.kept);
  snprintf(line, sizeof line, " %s", msg);
+ e_d_keys_append_unsaid(line, sizeof line);
  if (e_status_keep_until_free(line))
   return;                  /* drawn when the screen is the editor's */
  e_status_say_until_key(e_d_ga_window(), line);
@@ -20640,7 +20685,7 @@ static void e_d_ga_begin(ECNT *cn)
   e_d_ga.timer[i] = E_D_GA_NO_TIMER;
  e_d_ga.act_timer = E_D_GA_NO_TIMER;
  e_d_ga.chain = E_D_GA_NONE;
- e_d_ga.nact = 0;
+ e_d_keys_reset(&e_d_kept);
  e_d_ga.brk_owed = 0;
  e_d_ga.owed = 0;
  e_d_gs_settle_forget();
@@ -20651,22 +20696,69 @@ static void e_d_ga_begin(ECNT *cn)
  e_d_ga.live = 1;
 }
 
+/* The names of the keys dropped whose sentence is not said yet: the
+   give-up line of a cancel carries them, any other drop says them itself. */
+static char e_d_keys_unsaid[E_D_GA_LINE_MAX];
+
 /**
- * e_d_ga_actions_drop - Forget the debugger keys kept while gdb answered.
+ * e_d_keys_append_unsaid - End the give-up line @line (room @n) with the
+ * keys that were dropped, so one sentence says what was given up and what
+ * did not run.
+ */
+static void e_d_keys_append_unsaid(char *line, size_t n)
+{
+ WpeFmtText text;
+
+ if (!e_d_keys_unsaid[0])
+  return;
+ wpe_fmt_resume_shown(&text, line, n);
+ wpe_fmt_add(&text, "%s%s", E_D_KEYS_NOT_APPLIED_LEAD, e_d_keys_unsaid);
+ e_d_keys_unsaid[0] = '\0';
+}
+
+/**
+ * e_d_keys_say_unsaid - Say the keys that were dropped and are not named
+ * yet, until the next key.
  *
- * After a cancel or at the end of the session they have nothing left to
- * act on.  A change to the breakpoints is no key: the list and the margin
+ * The user reads which keys did not run, so the next one is typed knowing
+ * the program was not stepped or run on by them.
+ */
+static void e_d_keys_say_unsaid(void)
+{
+ char line[E_D_GA_LINE_MAX + sizeof(E_D_KEYS_NOT_APPLIED_SAID)];
+ FENSTER *f;
+
+ if (!e_d_keys_unsaid[0])
+  return;
+ WPE_FMT_SHOWN(line, "%s%s", E_D_KEYS_NOT_APPLIED_SAID, e_d_keys_unsaid);
+ e_d_keys_unsaid[0] = '\0';
+ wpe_ui_trace("debugger said%s", line);
+ f = e_d_ga_window();
+ if (f && f->fb)
+  e_status_say_until_key(f, line);
+}
+
+/**
+ * e_d_keys_drop_say - Forget the debugger keys kept while gdb answered, and
+ * say which they were.
+ * @why: the user cancelled, a chain failed, or the session ended.
+ *
+ * No kept key is dropped in silence.  A cancel leaves the names for the line
+ * that says the answer was given up (e_d_ga_notice); the other two say them
+ * at once.  A change to the breakpoints is no key: the list and the margin
  * already hold it, so what gdb is owed of it stays owed (brk_owed) and is
  * paid from the loop, whatever happened to the answer.
  */
-static void e_d_ga_actions_drop(void)
+static void e_d_keys_drop_say(E_D_KEYS_DROP_WHY why)
 {
- e_d_ga.nact = 0;
  if (e_d_ga.act_timer != E_D_GA_NO_TIMER)
  {
   wpe_timer_del(e_d_ga.act_timer);
   e_d_ga.act_timer = E_D_GA_NO_TIMER;
  }
+ if (e_d_keys_drop(&e_d_kept, e_d_keys_unsaid, sizeof e_d_keys_unsaid) > 0 &&
+     why != E_D_KEYS_DROP_CANCEL)
+  e_d_keys_say_unsaid();
  /* A project's watches waiting for the answer are not dropped with the
     keys: the answer is over, so they are put in place from the loop. */
  if (e_d_watch_load_waits() || e_d_ga.brk_owed)
@@ -20687,7 +20779,7 @@ static void e_d_ga_forget(void)
  if (!e_d_ga.live)
   return;
  e_d_ga.live = 0;
- e_d_ga_actions_drop();
+ e_d_keys_drop_say(E_D_KEYS_DROP_END);
  e_d_ga.brk_owed = 0;
  e_d_req_cancel(&e_d_ga.rq, &e_d_ga.io, E_D_REQ_GONE);
  e_d_ga_unwatch_answer();
@@ -20805,7 +20897,7 @@ static void e_d_ga_refusal_line(char *line, size_t n)
  * program runs for the user, and the key is refused as while it runs.
  * Return: 1 when the command must not run.
  */
-static int e_d_ga_refused(FENSTER *f)
+static int e_d_key_refuse(FENSTER *f)
 {
  char line[E_D_GA_LINE_MAX + E_D_REQ_MSG_MAX];
 
@@ -20877,8 +20969,9 @@ void e_d_answer_cancel(void)
  }
  if (!e_d_ga.live)
   return;
- e_d_ga_actions_drop();
+ e_d_keys_drop_say(E_D_KEYS_DROP_CANCEL);
  e_d_req_cancel(&e_d_ga.rq, &e_d_ga.io, E_D_REQ_CANCELLED);
+ e_d_keys_say_unsaid();       /* the give-up line carried them, or not */
  if (!was_resync)
   e_d_ga_note_given_up();
  e_d_ga_after_engine();
@@ -20965,7 +21058,7 @@ static struct
 static void e_d_dr_waiting_line(char *line, size_t n, const char *cmd,
                                 long secs)
 {
- snprintf(line, n, E_D_GA_WAIT_FMT, g_dap_adapter_name, cmd, secs);
+ e_d_waiting_compose(line, n, g_dap_adapter_name, cmd, secs);
 }
 
 /**
@@ -21215,12 +21308,13 @@ static void e_d_dr_cancel(void)
  char msg[E_D_REQ_MSG_MAX];
  const char *cmd = e_dap_request_waited(g_dap, NULL);
 
- e_d_ga_actions_drop();
+ e_d_keys_drop_say(E_D_KEYS_DROP_CANCEL);
  if (cmd)
  {
   snprintf(msg, sizeof msg, E_D_REQ_CANCEL_FMT, g_dap_adapter_name, cmd);
   e_d_ga_notice(msg, NULL);
  }
+ e_d_keys_say_unsaid();       /* the give-up line carried them, or not */
  e_dap_requests_cancel(g_dap, E_D_REQ_CANCELLED);
  e_d_dr_after_engine();
 }
@@ -21234,7 +21328,7 @@ static void e_d_dr_forget(void)
  int i;
 
  e_d_dr.forgetting = 1;
- e_d_ga_actions_drop();
+ e_d_keys_drop_say(E_D_KEYS_DROP_END);
  if (g_dap)
   e_dap_requests_cancel(g_dap, E_D_REQ_GONE);
  e_d_dr_unwatch();
@@ -21488,7 +21582,7 @@ static void e_d_dc_stop_finished(const E_D_CHAIN_END *end, void *ctx)
  }
  if (!end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_dc_free(st);
   e_d_dap_stop_tail(cn, 0);
   return;
@@ -21500,7 +21594,7 @@ static void e_d_dc_stop_finished(const E_D_CHAIN_END *end, void *ctx)
  /* Too many paints wait: the stop is not drawn, and the keys kept for
     it are dropped as for a stop that was given up on. */
  e_d_stop_forget(E_D_STOP_KEPT_DAP);
- e_d_ga_actions_drop();
+ e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
  e_d_dc_free(st);
 }
 
@@ -21571,7 +21665,7 @@ static void e_d_dc_watches_finished(const E_D_CHAIN_END *end, void *ctx)
 
  if (!e_d_dr_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_dc_free(st);
   return;
  }
@@ -22004,28 +22098,14 @@ static void e_d_act_on_timer(void *data);   /* (below) */
  */
 static void e_d_act_schedule(void)
 {
- if (e_d_ga.nact == 0 && !e_d_ga.brk_owed && !e_d_watch_load_waits())
+ if (e_d_keys_count(&e_d_kept) == 0 && !e_d_ga.brk_owed &&
+     !e_d_watch_load_waits())
   return;
  if (e_d_ga.act_timer != E_D_GA_NO_TIMER)
   return;
  e_d_ga.act_timer = wpe_timer_add(0, 0, e_d_act_on_timer, NULL);
  if (e_d_ga.act_timer <= 0)
   e_d_ga.act_timer = E_D_GA_NO_TIMER;
-}
-
-/**
- * e_d_act_push - Keep a debugger key typed while gdb answers.
- * @kind: E_D_ACT_*; @f: the window it was pressed in; @line: Go to cursor's
- * line there.
- */
-static void e_d_act_push(int kind, FENSTER *f, int line)
-{
- E_D_ACT *a = &e_d_ga.act[e_d_ga.nact++];
-
- a->kind = kind;
- a->line = line;
- snprintf(a->file, sizeof a->file, "%s", f->datnam ? f->datnam : "");
- snprintf(a->dirct, sizeof a->dirct, "%s", f->dirct ? f->dirct : "");
 }
 
 /**
@@ -22058,24 +22138,67 @@ static int e_d_brk_pay_sync(void)
 }
 
 /**
- * e_d_act_pop - Take the oldest kept key off the list.
- * @a: receives it.
+ * e_d_keys_state - What the debugger is doing, as the keys' table reads it.
+ *
+ * The one reader of the engine's flags for a key.  A stop whose drawing
+ * waits (behind a box) counts as an answer in flight: the keys typed then
+ * wait for the stop to be drawn, as they wait for gdb.
  */
-static void e_d_act_pop(E_D_ACT *a)
+static E_D_KEYS_STATE e_d_keys_state(void)
 {
- int i;
-
- *a = e_d_ga.act[0];
- for (i = 1; i < e_d_ga.nact; i++)
-  e_d_ga.act[i - 1] = e_d_ga.act[i];
- e_d_ga.nact--;
+ if (e_d_ga_answering())
+ {
+  if (e_d_ga.rq.resync)
+   return(E_D_KEYS_RESYNC);
+  if (e_d_ga.rq.stranded)
+   return(E_D_KEYS_STRANDED);
+  if (e_d_ga.chain == E_D_GA_SYNC)
+   return(E_D_KEYS_SYNC);
+  return(E_D_KEYS_ANSWERING);
+ }
+ if (e_d_lists_held())
+  return(E_D_KEYS_ANSWERING);
+ if (e_d_brk_must_wait())
+  return(E_D_KEYS_RUNNING);
+ return(E_D_KEYS_READY);
 }
 
 /**
- * e_d_act_deferred - Keep a step, a run, Finish or Go to cursor typed while
- * gdb answers at a stop, to run once it is done.
- * @kind: E_D_ACT_*; @f: the window the key was pressed in; @line: Go to
- * cursor's line.
+ * e_d_key_said - Say what a key that was not applied was told.
+ * @f: the window the key was pressed in.
+ *
+ * A kept key shows nothing new but the waiting line's tail, repainted at
+ * once when that line is on the status row.
+ */
+static void e_d_key_kept_say(FENSTER *f)
+{
+ char line[E_D_GA_LINE_MAX + E_D_REQ_MSG_MAX];
+
+ if (!e_d_ga.waiting_painted || e_d_ga.running_said)
+  return;
+ e_d_ga_refusal_line(line, sizeof line);
+ if (!line[1])
+  return;
+ e_status_say(f, line);
+}
+
+/**
+ * e_d_key_not_kept_say - The queue is full: say that this key was not kept.
+ * @f: the window; @kind: the key.
+ */
+static void e_d_key_not_kept_say(FENSTER *f, E_D_KEY_KIND kind)
+{
+ char line[E_D_GA_LINE_MAX];
+
+ e_d_keys_full_line(line, sizeof line, e_d_input_name(), kind);
+ wpe_ui_trace("debugger said%s", line);
+ e_status_say_until_key(f, line);
+}
+
+/**
+ * e_d_key_typed - The door of a debugger key: what it gets now.
+ * @kind: the key; @f: the window it was pressed in; @line: Go to cursor's
+ * line there.
  *
  * F8 F8 typed while the watches of a stop are read steps twice, in order,
  * as the user meant.  The breakpoints the user changed meanwhile, or whose
@@ -22083,66 +22206,87 @@ static void e_d_act_pop(E_D_ACT *a)
  * would run the program on never runs it on a list gdb has not heard, so
  * the key waits for that sync as for any other answer.  While gdb is told
  * of a breakpoint change the program runs for the user, and a key typed
- * then is refused as while it runs, never kept.  A ninth key, one typed
- * while gdb still answers a command given up on, or one typed while the
- * debugger is left at a prompt nobody speaks (it would never run), is
- * refused with the line that says so.
- * Return: 1 when the key was kept or refused here.
+ * then is refused as while it runs, never kept.  A ninth key says it was not
+ * kept, and a key typed while gdb still answers a command given up on, or
+ * while the debugger is left at a prompt nobody speaks (it would never run),
+ * is refused with the line that says so.
+ * Return: 1 when the key was kept or refused here, 0 when the caller applies
+ * it now.
  */
-static int e_d_act_deferred(int kind, FENSTER *f, int line)
+static int e_d_key_typed(E_D_KEY_KIND kind, FENSTER *f, int line)
 {
- int told = 0;
+ E_D_KEY_VERDICT verdict;
+ E_D_KEYS_STATE state;
 
- if (!e_d_ga_answering())
-  told = e_d_brk_pay_sync();
- if (!e_d_ga_answering())
+ if (e_d_key_applying)
+  return(0);             /* the kept key itself, run in its turn */
+ state = e_d_keys_state();
+ if (state == E_D_KEYS_READY || state == E_D_KEYS_RUNNING)
+ {
+  e_d_brk_pay_sync();
+  state = e_d_keys_state();
+ }
+ verdict = e_d_keys_decide(&e_d_kept, kind, state);
+ if (verdict == E_D_KEY_NOW)
   return(0);
- if (e_d_ga.nact >= E_D_GA_ACT_MAX)
-  return(e_d_ga_refused(f));
- if (!told && (e_d_ga.chain == E_D_GA_SYNC || e_d_ga.rq.resync ||
-               e_d_ga.rq.stranded))
-  return(e_d_ga_refused(f));
- e_d_act_push(kind, f, line);
+ if (verdict == E_D_KEY_AS_RUNNING)
+ {
+  if (state == E_D_KEYS_SYNC)
+   e_d_ga.running_said = 1;
+  e_d_running_refusal_say(f);
+  return(1);
+ }
+ if (verdict == E_D_KEY_BUSY)
+  return(e_d_key_refuse(f));
+ if (verdict == E_D_KEY_FULL)
+ {
+  e_d_key_not_kept_say(f, kind);
+  return(1);
+ }
+ e_d_keys_push(&e_d_kept, kind, f->datnam, f->dirct, line);
+ e_d_key_kept_say(f);
  return(1);
 }
 
 /**
  * e_d_act_goto - Go to cursor, kept while gdb answered, on its own line.
- * @f: the window on top; @a: the kept key.
+ * @f: the window on top; @k: the kept key.
  */
-static int e_d_act_goto(FENSTER *f, const E_D_ACT *a)
+static int e_d_act_goto(FENSTER *f, const E_D_KEY *k)
 {
- snprintf(e_d_goto_target.file, sizeof e_d_goto_target.file, "%s", a->file);
+ snprintf(e_d_goto_target.file, sizeof e_d_goto_target.file, "%s", k->file);
  snprintf(e_d_goto_target.dirct, sizeof e_d_goto_target.dirct, "%s",
-          a->dirct);
- return(e_d_goto_run(f, E_D_GOTO_CURSOR, a->line));
+          k->dirct);
+ return(e_d_goto_run(f, E_D_GOTO_CURSOR, k->line));
 }
 
 /**
  * e_d_act_run - Do what a kept key asks, now that gdb is done.
- * @a: the kept key.
+ * @k: the kept key.
  */
-static void e_d_act_run(const E_D_ACT *a)
+static void e_d_act_run(const E_D_KEY *k)
 {
  FENSTER *f = e_d_ga_window();
 
- switch (a->kind)
+ switch (k->kind)
  {
-  case E_D_ACT_STEP:
+  case E_D_KEY_STEP:
    e_d_step_next(f, 0);
    break;
-  case E_D_ACT_NEXT:
+  case E_D_KEY_NEXT:
    e_d_step_next(f, 1);
    break;
-  case E_D_ACT_RUN:
+  case E_D_KEY_RUN:
    e_deb_run(f);
    break;
-  case E_D_ACT_FINISH:
+  case E_D_KEY_FINISH:
    e_d_goto_run(f, E_D_GOTO_FINISH, 0);
    break;
-  case E_D_ACT_GOTO:
-   e_d_act_goto(f, a);
+  case E_D_KEY_GOTO:
+   e_d_act_goto(f, k);
    break;
+  default:
+   break;                     /* the other kinds are not kept yet */
  }
 }
 
@@ -22158,12 +22302,12 @@ static void e_d_act_run(const E_D_ACT *a)
  */
 static void e_d_act_run_next(void *data)
 {
- E_D_ACT a;
+ E_D_KEY k;
 
  (void)data;
  if ((!e_d_ga.live && !e_d_dap_active()) || !e_d_session_runs())
  {
-  e_d_ga.nact = 0;
+  e_d_keys_reset(&e_d_kept);
   e_d_ga.brk_owed = 0;
   (void)e_d_watch_load_replay(1);   /* the answers are over: nothing reads */
   return;
@@ -22174,10 +22318,12 @@ static void e_d_act_run_next(void *data)
   return;                       /* the keys wait for the values in turn */
  if (e_d_brk_pay_sync() && e_d_ga_answering())
   return;                       /* the keys wait for that answer in turn */
- if (e_d_ga.nact == 0 || e_d_run_going())
+ if (e_d_run_going() || !e_d_keys_head_ready(&e_d_kept, e_d_keys_state()))
   return;
- e_d_act_pop(&a);
- e_d_act_run(&a);
+ e_d_keys_pop(&e_d_kept, &k);
+ e_d_key_applying = 1;
+ e_d_act_run(&k);
+ e_d_key_applying = 0;
  if (!e_d_run_going() && !e_d_ga_answering())
   e_d_act_schedule();
 }
@@ -22310,7 +22456,7 @@ static void e_d_gs_free(E_D_GA_CTX *st)
 static void e_d_gs_stop_refused(int kind)
 {
  e_d_stop_forget(kind);
- e_d_ga_actions_drop();
+ e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
  e_d_gs_free(&e_d_gs);
 }
 
@@ -23473,7 +23619,7 @@ static void e_d_gs_stop_finished(const E_D_CHAIN_END *end, void *ctx)
 
  if (!e_d_ga_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_gs_free(st);
   return;
  }
@@ -23616,7 +23762,7 @@ static void e_d_gs_ask_finished(const E_D_CHAIN_END *end, void *ctx)
   return;
  if (!end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   return;
  }
  e_d_run_repaint_margin(cn);
@@ -23721,7 +23867,7 @@ static void e_d_gs_windows_finished(const E_D_CHAIN_END *end, void *ctx)
 
  if (!e_d_ga_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_gs_free(st);
   return;
  }
@@ -23806,7 +23952,7 @@ static void e_d_gs_stack_finished(const E_D_CHAIN_END *end, void *ctx)
 
  if (!e_d_ga_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_gs_free(st);
   return;
  }
@@ -23910,7 +24056,7 @@ static void e_d_gs_follow_finished(const E_D_CHAIN_END *end, void *ctx)
 
  if (!e_d_ga_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_gs_free(st);
   return;
  }
@@ -23970,7 +24116,7 @@ static void e_d_gs_below_finished(const E_D_CHAIN_END *end, void *ctx)
  e_d_gs_free(st);
  if (!e_d_ga_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   return;
  }
  e_d_gdb_finish_out_of_pause(e_d_ga_window(), step_over);
@@ -24021,7 +24167,7 @@ static void e_d_gs_leave_finished(const E_D_CHAIN_END *end, void *ctx)
  e_d_gs_free(st);
  if (!e_d_ga_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   return;
  }
  e_d_ga_go_on(E_D_GDB_CONTINUE);
@@ -24218,7 +24364,7 @@ static int e_d_gu_add_failed(const E_D_STEP_END *end, void *ctx)
  */
 static void e_d_gu_set_up_failed(const E_D_CHAIN_END *end)
 {
- e_d_ga_actions_drop();
+ e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
  if (e_d_gu_session_is_over(end))
   return;
  if (e_d_cl.stop_words[0])
@@ -24606,7 +24752,7 @@ static void e_d_gg_bars_show(void *data)
  */
 static void e_d_gg_given_up(E_D_GA_GO *go)
 {
- e_d_ga_actions_drop();
+ e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
  if (go->how == E_D_GO_START)
   e_d_gg_drop_start_brk();
  if (go->how != E_D_GO_ON)
@@ -25090,7 +25236,7 @@ static void e_d_gp_stop_finished(const E_D_CHAIN_END *end, void *ctx)
 
  if (!e_d_ga_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_gs_free(st);
   return;
  }
@@ -25308,7 +25454,7 @@ static void e_d_gp_pause_finished(const E_D_CHAIN_END *end, void *ctx)
   return;
  if (!end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   return;
  }
  e_d_gp_pause_shown(cn, how, file, line);
@@ -26460,7 +26606,7 @@ static void e_d_gj_stop_finished(const E_D_CHAIN_END *end, void *ctx)
 
  if (!e_d_ga_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_gs_free(st);      /* gives back the stop line it holds */
   return;
  }
@@ -26754,7 +26900,7 @@ static void e_d_gj_pause_finished(const E_D_CHAIN_END *end, void *ctx)
 
  if (!e_d_ga_chain_ended() || !end->ok)
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_gs_free(st);
   return;
  }
@@ -27135,14 +27281,14 @@ static void e_d_ga68_stop_finished(const E_D_CHAIN_END *end, void *ctx)
 
  if (!e_d_ga_chain_ended())
  {
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_gs_free(st);
   return;
  }
  if (!end->ok)
  {
   e_d_ga68_cursor_brk_goes();
-  e_d_ga_actions_drop();
+  e_d_keys_drop_say(E_D_KEYS_DROP_FAILED);
   e_d_gs_free(st);
   return;
  }

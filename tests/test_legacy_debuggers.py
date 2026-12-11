@@ -1193,8 +1193,14 @@ def _keys_typed_during_the_start(tmp_path, backend):
         w.key(F8, delay=0.3)
         w.key(CTRL_G, "k", delay=0.5)
         waiting = WAITING_FMT % (backend, BREAK_ASKED[backend])
-        assert _status_row_says(w, waiting, STEP_TIMEOUT_S), \
+        # The kept F8 ends the waiting line, which is one row: the command
+        # is cut to make room, so the row looks for the words before it.
+        assert _status_row_says(w, waiting.split("`")[0] + "`",
+                                STEP_TIMEOUT_S), \
             "Ctrl-G K should be refused with the waiting line:\n%s" \
+            % _screen(w)
+        assert _status_row_says(w, "kept: Step over", STEP_TIMEOUT_S), \
+            "the waiting line should end with the kept Step:\n%s" \
             % _screen(w)
         assert " Stack " not in _screen(w), \
             "Ctrl-G K must wait for %s's answer, not ask it:\n%s" \
