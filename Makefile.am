@@ -2411,6 +2411,7 @@ EXTRA_DIST = \
   tests/harness/suite-timings.json \
   tests/test-real-tools.allow \
   tests/engine_guard.py \
+  tests/harness_tmp.py \
   tests/live_gate.py \
   tests/check_test_paths.py \
   tests/test-pane-needles.allow \
@@ -2999,6 +3000,7 @@ EXTRA_DIST = \
   tests/test_gui_owner_log.py \
   tests/test_display_state.py \
   tests/test_gui_owner.py \
+  tests/test_harness_tmp.py \
   tests/test_harness_verdicts.py \
   tests/test_help_info.py \
   tests/test_host_tools.py \

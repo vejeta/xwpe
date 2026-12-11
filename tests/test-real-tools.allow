@@ -23,6 +23,7 @@ tests/test_ai_plan_live.py T1 1 runs the program the live row's own build made
 tests/test_debugger_command_length.py T1 1 runs a program the row compiled
 tests/test_gui_owner.py T1 8 the owner's own canaries start stand-ins of their own
 tests/test_gui_owner.py T4 1 canary path /nonexistent/agent, a file that does not exist
+tests/test_harness_tmp.py T1 3 the rows' own python (`-I`, no editor, no tool of the farm) as the process that makes a root and is killed, kept alive or forked, and as the one-line probe that asks whether a lock is held by another process
 tests/test_keymap_docs.py T1 1 the keymap dump tool built from this tree
 tests/test_host_tools.py T1 3 three sites, no engine and no tool of the farm: `unshare -Urm /bin/sh` as the private /tmp the named process is written into and `pgrep -x NAME`, the very lookup the unit row of named_process_lines proves; and /bin/sh with `trap - PIPE XFSZ` as the parent of the facts script: the fact reads its parent's signal sets, so the row needs a shell of its own that reset them; no engine and no tool of the farm
 tests/test_modern_keys.py T1 1 the modern-keys dump tool built from this tree
