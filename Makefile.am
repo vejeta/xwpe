@@ -2613,6 +2613,7 @@ EXTRA_DIST = \
   tests/test_screen_owner.py \
   tests/x11/test_screen_owner.py \
   tests/wayland/test_screen_owner.py \
+  tests/wayland/test_session_hooks_probe.py \
   tests/wayland/test_terminal_owner.py \
   tests/x11/test_menu_status_bar.py \
   tests/x11/test_popup_close_button.py \
@@ -3269,6 +3270,7 @@ EXTRA_DIST = \
   tests/x11/test_seed_text.py \
   tests/x11/test_selection_keys.py \
   tests/x11/test_selection_mode.py \
+  tests/x11/test_session_hooks_probe.py \
   tests/x11/test_session_owner.py \
   tests/x11/test_shim_hooks_inert.py \
   tests/x11/test_short_command_cancel.py \

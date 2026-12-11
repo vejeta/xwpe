@@ -63,7 +63,6 @@ import resource
 import select
 import signal
 import socket
-import stat
 import struct
 import subprocess
 import sys
@@ -72,6 +71,7 @@ import termios
 import threading
 import time
 
+import harness_tmp
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -92,7 +92,6 @@ PR_SET_CHILD_SUBREAPER = 36
 PR_GET_CHILD_SUBREAPER = 37
 
 PROC_ROOT = "/proc"
-PROC_SELF_FD = "/proc/self/fd"      # an open handle's own path, to change its mode
 # Fields of /proc/<pid>/stat after the command name: the state is the first
 # (field 3 of the whole line), then ppid, pgrp and session.
 STAT_STATE, STAT_PPID, STAT_PGRP, STAT_SESSION = 0, 1, 2, 3
@@ -127,12 +126,10 @@ LEFTOVER_GRACE_S = 2.0
 # own children come back to the subreaper and are found by the next round.
 SWEEP_MAX_ROUNDS = 16
 # The path of a Unix socket must fit sun_path (108 bytes with its NUL);
-# a runtime folder deeper than this leaves no room for the socket name.
-SOCKET_PATH_MAX = 100
-# A runtime folder is made under the system temporary folder when its path
-# is at most this long, else under SHORT_TMP_BASE.
-TMP_BASE_MAX = 40
-SHORT_TMP_BASE = "/tmp"
+# a runtime folder deeper than this leaves no room for the socket name.  The
+# limit and the rule that picks the folder for a runtime path are
+# harness_tmp's; this is the same number, for the backstop check.
+SOCKET_PATH_MAX = harness_tmp.SOCKET_PATH_MAX
 REAL_SESSION_RUNTIME = "/run/user/"
 MS_PER_S = 1000.0
 
@@ -142,10 +139,15 @@ FONT_SIZE = "10"
 WL_WIDTH, WL_HEIGHT = "1024", "768"
 BACKENDS = ("x11", "wayland")
 
-# Where each editor's own TMPDIR is made (below the session's basetemp) and
-# the start of the name of the temporary folder the editor makes inside it.
+# Where each editor's own TMPDIR is made (<process root>/o<N>/edtmp/<n>, in
+# the root harness_tmp keeps for the process) and the start of the name of
+# the temporary folder the editor makes inside it.
 EDITOR_TMP_DIR = "edtmp"
-EDITOR_TMP_MODE = 0o700
+# The names of the folders an owner takes in its group: the tool farm, the
+# tool home, and one runtime folder per compositor (numbered by the group).
+FARM_FOLDER = "farm"
+TOOL_HOME_FOLDER = "tool"
+RUNTIME_FOLDER = "rt"
 EDITOR_RUN_FOLDER_PREFIX = "xwpe_"
 
 # Passed through from the machine when set: where the tools are, and the
@@ -210,7 +212,6 @@ DISPLAY_LINE_MAX = 64
 # filter), not "that process is gone".
 PIDFD_UNAVAILABLE = (errno.ENOSYS, errno.EPERM, errno.EACCES, errno.EINVAL)
 POLL_WATCH_INTERVAL_S = 0.01
-TOOL_HOME_PREFIX = "xwpe-tool-"
 # The kinds of process start_service starts in the short tool folder: the
 # third-party servers, whose limits (a working directory, a socket path) are
 # theirs and not the editor's.
@@ -296,23 +297,36 @@ def _is_inside(real, folder):
     return real == folder or real.startswith(folder.rstrip(os.sep) + os.sep)
 
 
-# The session's pytest basetemp, noted by Owner.use_farm_base.
+# The session's pytest basetemp, noted by note_session_basetemp.
 _SESSION_BASETEMP = None
+
+
+def note_session_basetemp(folder):
+    """Note the session's pytest basetemp (the session fixture calls this at
+    its start).  It only says which folder is the suite's own scratch, so
+    is_account_data and path_scratch_folders can tell a row's stand-in or
+    fake login there from the user's.  It places nothing: where the owner's
+    folders go is harness_tmp's."""
+    global _SESSION_BASETEMP
+    _SESSION_BASETEMP = folder
 
 
 def path_scratch_folders(row_folders):
     """The folders whose PATH entries a row keeps: its own @row_folders (the
-    working folder, the HOME) and the session's pytest basetemp.
+    working folder, the HOME), the session's pytest basetemp and the roots of
+    this process.
 
     A row puts its stand-in tools in a folder beside its working folder (a
-    sibling of tmp_path).  On a CI runner the basetemp is under the real
-    HOME, so without this the guard would take such a stand-in for the
-    user's own tool folder and drop it, and the editor would run the real
-    program.  The basetemp is the suite's scratch, never the user's folders,
-    so keeping what lies inside it keeps the guard's purpose."""
-    if _SESSION_BASETEMP is None:
-        return list(row_folders)
-    return list(row_folders) + [_SESSION_BASETEMP]
+    sibling of tmp_path) or in a folder harness_tmp made for it.  On a CI
+    runner both can be under the real HOME, so without this the guard would
+    take such a stand-in for the user's own tool folder and drop it, and the
+    editor would run the real program.  The basetemp and the roots are the
+    suite's scratch, never the user's folders, so keeping what lies inside
+    them keeps the guard's purpose."""
+    folders = list(row_folders) + list(harness_tmp.process().root_paths())
+    if _SESSION_BASETEMP is not None:
+        folders.append(_SESSION_BASETEMP)
+    return folders
 
 
 def session_error(stray_hits, late):
@@ -1922,20 +1936,17 @@ def _sweep_enabled():
     return os.environ.get(SWEEP_VAR, "1") != "0"
 
 
-def _short_tmp_base():
-    """A temporary folder short enough for a socket path under it."""
-    base = tempfile.gettempdir()
-    if len(base) <= TMP_BASE_MAX:
-        return base
-    return SHORT_TMP_BASE
-
-
 class Owner:
     """The session's owner of displays, editors and their lifetimes.
 
     One per pytest process: the graphical conftests create it in a session
     fixture, so every row's processes are started, watched and ended the
-    same way, and what a row leaves behind is found and named."""
+    same way, and what a row leaves behind is found and named.
+
+    It does not choose where its folders go.  The farm, the tool home, the
+    runtime folders and the editors' TMPDIRs are made in its group of the
+    process's root (tests/harness_tmp.py), which the next session removes if
+    this one is killed."""
 
     def __init__(self, out_dir, machine=None):
         self.out_dir = out_dir
@@ -1943,7 +1954,7 @@ class Owner:
         # of the guard passes a folder of its own.
         self._machine = machine or MACHINE_TOOLS
         self._farm = None
-        self._farm_base = None
+        self._group = harness_tmp.process().group()
         self._row_node = None
         self._row_file = None
         self._row_log_start = 0
@@ -1964,7 +1975,6 @@ class Owner:
         self._row_leaks = []
         self._row_errors = []
         self._edtmps = []
-        self._edtmp_next = 0
         self._tool_ends_editors = False
         self.run_folder_notes = []
         self.sweep_enabled = _sweep_enabled()
@@ -2020,13 +2030,12 @@ class Owner:
         return [error]
 
     def _remove_everything_made(self):
-        """Run every removal of the session's end, one after another.  A
-        removal that fails does not stop the ones after it, so a folder that
-        cannot be removed leaves only itself behind.  Return the first error,
-        or None."""
+        """Run the two removals of the session's end: the editors' TMPDIRs
+        are judged first (a folder an editor left is noted), then the whole
+        group of folders this owner made goes at once.  A removal that fails
+        does not stop the one after it.  Return the first error, or None."""
         removals = (functools.partial(self._remove_editor_tmps, everything=True),
-                    self._remove_farm, self._remove_runtime_dirs,
-                    self._remove_tool_home)
+                    self._remove_group)
         first = None
         for remove in removals:
             try:
@@ -2074,8 +2083,9 @@ class Owner:
         return display
 
     def make_runtime_dir(self):
-        """A private, short XDG_RUNTIME_DIR for one compositor (0700)."""
-        path = tempfile.mkdtemp(prefix="xwpe-wl-", dir=_short_tmp_base())
+        """A private XDG_RUNTIME_DIR for one compositor (0700), short enough
+        for a socket path below it (harness_tmp decides where)."""
+        path = self._group.short_folder(RUNTIME_FOLDER)
         self._runtime_dirs.append(path)
         return path
 
@@ -2116,7 +2126,7 @@ class Owner:
         del self._wayland[display.socket_path()]
         if display.runtime_dir in self._runtime_dirs:
             self._runtime_dirs.remove(display.runtime_dir)
-            _remove_tree(display.runtime_dir)
+            self._group.remove_folder(display.runtime_dir)
 
     def x_display(self, display):
         """The XDisplay this owner started for display (object or name).
@@ -2327,24 +2337,12 @@ class Owner:
         the suite opened the live gate in the test run's own environment."""
         return engine_guard.live_row_allowed(self._row_file, os.environ)
 
-    def use_farm_base(self, folder):
-        """Make the farm under @folder (the session's pytest basetemp: it is
-        removed with the session and is outside every row's working folder).
-        Takes effect only before the first launch made the farm.  The session's
-        own working folder does not matter, so a --basetemp inside it is
-        fine: a row's folder is its own tmp_path, a sibling of the farm, and
-        launch refuses an explicit working folder that holds the farm
-        (engine_guard.check_farm_outside)."""
-        global _SESSION_BASETEMP
-        _SESSION_BASETEMP = folder
-        if self._farm is None:
-            self._farm_base = folder
-
     def _farm_made(self):
-        """The tool farm, made on first use in a private folder."""
+        """The tool farm, made on first use in this owner's group of the
+        process's root: it is outside every row's working folder, and it goes
+        with the owner or, if the session is killed, with the next sweep."""
         if self._farm is None:
-            root = tempfile.mkdtemp(prefix="xwpe-farm-",
-                                    dir=self._farm_base or _short_tmp_base())
+            root = self._group.folder(FARM_FOLDER)
             self._farm = engine_guard.ToolFarm(root, self._machine)
         return self._farm
 
@@ -2356,22 +2354,13 @@ class Owner:
         The editor makes its temporary folder (and the rooms, the debugger's
         pipes, the compiler's files) below it, so nothing an editor of a test
         makes lies in the machine's /tmp, even when it is killed.  It is
-        <session basetemp>/edtmp/<n>: a sibling of the row's folder and not
-        inside it, because the row's folder is the editor's working folder
-        and its HOME, and a folder of the editor's inside it would show in
-        the workspace's lists.  With no basetemp noted (a script) it is made
-        below the farm, which the owner removes."""
-        base = self._farm_base or self._farm_made().root
-        parent = os.path.join(base, EDITOR_TMP_DIR)
-        os.makedirs(parent, mode=EDITOR_TMP_MODE, exist_ok=True)
-        while True:
-            self._edtmp_next += 1
-            path = os.path.join(parent, str(self._edtmp_next))
-            try:
-                os.mkdir(path, EDITOR_TMP_MODE)
-                return path
-            except FileExistsError:
-                continue
+        <process root>/o<N>/edtmp/<n>: not inside the row's folder, because
+        the row's folder is the editor's working folder and its HOME, and a
+        folder of the editor's inside it would show in the workspace's
+        lists.  It is the same for a session with or without a conftest and
+        for a script: the root goes with the process, or with the next
+        sweep when the process is killed."""
+        return self._group.numbered(EDITOR_TMP_DIR)
 
     def note_editor_tmp(self, owned, path):
         """Remember that @path is the TMPDIR of the editor @owned, to be
@@ -2426,11 +2415,16 @@ class Owner:
         self.run_folder_notes.extend(found)
         return found
 
-    def _remove_farm(self):
-        """Remove the farm, if one was made, by its exact path."""
-        if self._farm is not None:
-            _remove_tree(self._farm.root)
-            self._farm = None
+    def _remove_group(self):
+        """Remove everything this owner made (farm, tool home, runtime
+        folders; the editors' TMPDIRs were judged before) in one step.  The
+        owner forgets the folders first, so a removal that fails leaves no
+        record of a folder that may be half gone."""
+        self._farm = None
+        self._tool_home = None
+        self._runtime_dirs = []
+        self._x_runtime_dir = None
+        self._group.remove()
 
     def _guard_tools(self, argv, env, cwd, kind, label):
         """Give a process the PATH of the farm, in place in @env, or refuse
@@ -2548,15 +2542,8 @@ class Owner:
         """A private folder, made on first use, that is the HOME and the log
         folder of every short tool a row runs."""
         if self._tool_home is None:
-            self._tool_home = tempfile.mkdtemp(prefix=TOOL_HOME_PREFIX,
-                                               dir=_short_tmp_base())
+            self._tool_home = self._group.folder(TOOL_HOME_FOLDER)
         return self._tool_home
-
-    def _remove_tool_home(self):
-        """Remove the tool folder, if one was made, by its exact path."""
-        if self._tool_home is not None:
-            _remove_tree(self._tool_home)
-            self._tool_home = None
 
     # -- ending -------------------------------------------------------------
 
@@ -2585,43 +2572,17 @@ class Owner:
         self.leaks.extend(found)
         return found
 
-    def _remove_runtime_dirs(self):
-        """Remove the runtime folders this owner made, and nothing else."""
-        for path in self._runtime_dirs:
-            _remove_tree(path)
-        self._runtime_dirs = []
-        self._x_runtime_dir = None
-
     def is_begun(self):
         """True between begin and finish: orphans come back to pytest."""
         return self._begun
 
 
-def _remove_tree(path):
-    """Remove one folder this owner made, by its exact path.  A folder that
-    is already gone (a pytest started on the same --basetemp emptied it) has
-    nothing left to remove."""
-    if not os.path.lexists(path):
-        return
-    if os.path.islink(path):
-        os.unlink(path)
-        return
-    for root, dirs, files in os.walk(path, topdown=False):
-        for name in files:
-            os.unlink(os.path.join(root, name))
-        for name in dirs:
-            _remove_folder_or_link(os.path.join(root, name))
-    os.rmdir(path)
-
-
-def _remove_folder_or_link(path):
-    """Remove one entry os.walk listed as a folder: a link to a folder (an
-    overlay copy of a repository, a tool's output) is unlinked and never
-    followed, a real folder was emptied already and is removed."""
-    if os.path.islink(path):
-        os.unlink(path)
-    else:
-        os.rmdir(path)
+# The link-safe removals live in tests/harness_tmp.py, the one owner of what
+# the harness makes in a temporary folder; the owner's rows call them by
+# these names.
+_remove_tree = harness_tmp._remove_tree
+_remove_tree_forced = harness_tmp._remove_tree_forced
+_give_owner_bits = harness_tmp._give_owner_bits
 
 
 def _run_folders_in(tmp):
@@ -2633,90 +2594,6 @@ def _run_folders_in(tmp):
         return []
     return [name for name in sorted(names)
             if name.startswith(EDITOR_RUN_FOLDER_PREFIX)]
-
-
-def _chmod_real_folder(folder):
-    """Give the user the bits on @folder when it is a folder, never when it is
-    a link: the path is opened with O_NOFOLLOW (a link is refused) and the
-    mode is set through that open handle, so a link put in its place after
-    the check leads nowhere.  False when it is not a folder or cannot be
-    opened.
-
-    Where the system has O_PATH (Linux) the folder is opened with it, which
-    works at mode 000.  Where it has none (macOS, the BSDs) a folder with no
-    bits cannot be opened at all, so the change goes through the parent's
-    handle: the entry is looked at without following a link and changed with
-    the link flag set, so a link put in its place after the look is never
-    followed."""
-    o_path = getattr(os, "O_PATH", None)
-    if o_path is None:
-        return _chmod_real_folder_by_parent(folder)
-    flags = o_path | os.O_DIRECTORY | os.O_NOFOLLOW
-    try:
-        handle = os.open(folder, flags)
-    except OSError:
-        return False
-    try:
-        mode = os.fstat(handle).st_mode
-        os.chmod("%s/%d" % (PROC_SELF_FD, handle), mode | stat.S_IRWXU)
-    except OSError:
-        return False
-    finally:
-        os.close(handle)
-    return True
-
-
-def _chmod_real_folder_by_parent(folder):
-    """_chmod_real_folder for a system without O_PATH: the folder is reached
-    as an entry of its parent's open handle, never by a path that a link could
-    redirect.  A link is refused by the look (lstat) and again by the change
-    (follow_symlinks=False, refused where the system cannot do it without
-    following).  False when it is not a folder or cannot be changed."""
-    parent, name = os.path.split(os.path.abspath(folder))
-    if not name:
-        return False
-    try:
-        parent_handle = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
-    except OSError:
-        return False
-    try:
-        mode = os.stat(name, dir_fd=parent_handle, follow_symlinks=False).st_mode
-        if not stat.S_ISDIR(mode):
-            return False
-        os.chmod(name, mode | stat.S_IRWXU, dir_fd=parent_handle, follow_symlinks=False)
-    except (OSError, NotImplementedError):
-        return False
-    finally:
-        os.close(parent_handle)
-    return True
-
-
-def _give_owner_bits(folder):
-    """Give the user the bits on every folder below @folder, itself included.
-
-    The kernel makes the work folder of an overlay with no permission at all
-    and an ended editor's tools may leave read-only folders; neither can be
-    listed or emptied until the owner has its bits.  A link, at the top or
-    below, is never followed: its target is not ours to change."""
-    if not _chmod_real_folder(folder):
-        return
-    try:
-        entries = list(os.scandir(folder))
-    except OSError:
-        return
-    for entry in entries:
-        if entry.is_dir(follow_symlinks=False):
-            _give_owner_bits(entry.path)
-
-
-def _remove_tree_forced(path):
-    """Remove a folder this owner made, by its exact path, also what holds
-    folders with no permission bits.  A folder that is gone has nothing to
-    remove."""
-    if not os.path.lexists(path):
-        return
-    _give_owner_bits(path)
-    _remove_tree(path)
 
 
 def _stream_args(stdio, stdin_fd, log):

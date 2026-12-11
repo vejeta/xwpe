@@ -638,6 +638,10 @@ class ProcessTmp(object):
             self._roots[parent] = make_root(parent)
         return self._roots[parent]
 
+    def root_paths(self):
+        """The folders of every root this process holds now."""
+        return [root.path for root in self._roots.values()]
+
     def bulk_root(self):
         """The root the bulk goes in (TMPDIR as it was at import)."""
         return self._roots[self._bulk_parent]

@@ -9,6 +9,7 @@ not start is refused; a wait that runs out names its event and its scale.
 import ctypes
 import errno
 import fcntl
+import json
 import os
 import pty
 import re
@@ -28,6 +29,7 @@ import types
 import pytest
 
 import gui_owner
+import harness_tmp
 import procinfo
 from host_tools import needs
 
@@ -1115,7 +1117,14 @@ INNER_END_S = 120.0
 SETTLE_S = 8.0
 SERVER_FILES = ("/tmp/.X%d-lock", "/tmp/.X11-unix/X%d")
 INNER_ROW = "test_block_marking.py"
-RUNTIME_PREFIX = "xwpe-wl-"
+# The probe rows of tests/x11/test_session_hooks_probe.py: they write what
+# the nested session's hooks did to the file this variable names, and skip
+# themselves when it is not set.
+PROBE_ROW = "test_session_hooks_probe.py"
+PROBE_RECORD_VAR = "INNER_PROBE_RECORD"
+PROBE_HOOKS = "test_the_session_hooks_ran"
+PROBE_ENGINE = "test_a_denied_program_ends_the_row_in_an_error"
+REPO_ROOT = os.path.dirname(gui_owner.HERE)
 
 
 def _write_launcher(folder, record_dir):
@@ -1217,22 +1226,37 @@ class _InnerRun:
     some keys in its environment.  The row ends what a red run leaves by the
     pids it finds, so a red run of the row itself leaves nothing."""
 
-    def __init__(self, root, suite):
+    def __init__(self, root, suite, row=INNER_ROW, probe=None):
         self.suite = suite
         self.work = os.path.join(str(root), "work")
         self.records = os.path.join(str(root), "records")
-        for folder in (self.work, self.records, os.path.join(str(root), "home")):
+        # The inner session's TMPDIR: its root (and with a path this long its
+        # short root in /tmp) belongs to the inner pid, which end() sweeps.
+        self.tmpdir = os.path.join(str(root), "tmp")
+        for folder in (self.work, self.records, self.tmpdir,
+                       os.path.join(str(root), "home")):
             os.makedirs(folder)
         self.exit_code = None
         env = {"PATH": os.environ.get("PATH", ""),
                "HOME": os.path.join(str(root), "home"), "TERM": "xterm",
+               "TMPDIR": self.tmpdir,
                "XWPE_BIN": _write_launcher(root, self.records)}
         env["WPE_BIN"] = env["XWPE_BIN"]
         env.update(CANARY_VALUES)
+        self.probe_record = os.path.join(str(root), "probe.json")
+        if probe is not None:
+            env[PROBE_RECORD_VAR] = self.probe_record
         self.log = os.path.join(str(root), "inner.log")
+        # --rootdir: started from a folder outside the repository, pytest
+        # would take the suite's own folder as its root and never load
+        # tests/conftest.py, which holds the row's begin, the owner's session
+        # fixture, the row clock and the engine guard's verdict.
         argv = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                "--rootdir", REPO_ROOT,
                 "--basetemp", os.path.join(self.work, "base"), "-x",
-                os.path.join(gui_owner.HERE, suite, INNER_ROW)]
+                os.path.join(gui_owner.HERE, suite, row)]
+        if probe is not None:
+            argv += ["-k", probe]
         with open(self.log, "wb") as log:
             self.proc = subprocess.Popen(argv, cwd=self.work, env=env,
                                          stdin=subprocess.DEVNULL, stdout=log,
@@ -1295,9 +1319,10 @@ class _InnerRun:
 
     def end(self):
         """End what the run left: the inner pytest, then every process still
-        under its folder, each by its pid, then the files its servers and
-        its runtime folder left on a hard kill."""
-        rec = _read_record(self.records)
+        under its folder, each by its pid, then the files its servers left on
+        a hard kill, then the roots of the inner pid in its TMPDIR and in the
+        short folder (a sweep narrowed to that pid: the lock decides, and the
+        sweep touches no other session's root)."""
         if self.proc.poll() is None:
             self.proc.terminate()
             try:
@@ -1309,9 +1334,8 @@ class _InnerRun:
             _kill_by_pid(pid, self.work)
         for path in self.server_files():
             os.unlink(path)
-        runtime = (rec or {"values": {}})["values"].get("XDG_RUNTIME_DIR", "")
-        if os.path.basename(runtime).startswith(RUNTIME_PREFIX) and os.path.isdir(runtime):
-            gui_owner._remove_tree(runtime)
+        for parent in (self.tmpdir, harness_tmp.SHORT_PARENT):
+            harness_tmp.sweep(parent, maker_pid=self.proc.pid)
 
 
 class _InnerRuns:
@@ -1345,6 +1369,90 @@ def inner_runs(tmp_path_factory):
     runs = _InnerRuns(tmp_path_factory.mktemp("inner"))
     yield runs
     runs.end()
+
+
+class _ProbeRuns:
+    """The finished nested runs of the probe rows, one per suite and row,
+    made once for the rows that read what they wrote."""
+
+    def __init__(self, root):
+        self.root = root
+        self.runs = {}
+
+    def get(self, suite, probe):
+        """The run of the probe row @probe in @suite, ended, with its facts
+        (the record it wrote, None when it wrote none)."""
+        key = (suite, probe)
+        if key not in self.runs:
+            run = _InnerRun(self.root / ("%s-%s" % key), suite, PROBE_ROW, probe)
+            run.wait_exit()
+            run.facts = None
+            if os.path.exists(run.probe_record):
+                with open(run.probe_record, encoding="utf-8") as handle:
+                    run.facts = json.load(handle)
+            self.runs[key] = run
+        return self.runs[key]
+
+    def end(self):
+        """End everything the runs left."""
+        for run in self.runs.values():
+            run.end()
+
+
+@pytest.fixture(scope="module")
+def probe_runs(tmp_path_factory):
+    """The nested probe runs, for the session-hook rows below."""
+    runs = _ProbeRuns(tmp_path_factory.mktemp("probe"))
+    yield runs
+    runs.end()
+
+
+def _hook_facts(probe_runs, suite):
+    """What the nested session's hooks did, or a failure naming the run."""
+    run = probe_runs.get(suite, PROBE_HOOKS)
+    assert run.facts, "the probe row wrote nothing: " + run.text()
+    return run.facts
+
+
+# @scenario SC-harness-tmp-P2C
+@pytest.mark.parametrize("suite", SUITES)
+def test_a_nested_session_begins_the_row_in_the_owner(suite, probe_runs):
+    """Started from outside the repository the nested session still runs the
+    row's begin: the owner knows which row runs."""
+    facts = _hook_facts(probe_runs, suite)
+    assert facts["row_node"] == facts["node"], facts
+
+
+# @scenario SC-harness-tmp-P2C
+@pytest.mark.parametrize("suite", SUITES)
+def test_a_nested_session_has_the_owners_session_fixture(suite, probe_runs):
+    facts = _hook_facts(probe_runs, suite)
+    assert facts["process_owner_fixture"], facts
+
+
+# @scenario SC-harness-tmp-P2C
+@pytest.mark.parametrize("suite", SUITES)
+def test_a_nested_session_runs_the_row_under_its_clock(suite, probe_runs):
+    """The row clock is armed with the row's own id and a budget."""
+    facts = _hook_facts(probe_runs, suite)
+    assert facts["clock_armed"] and facts["clock_row"] == facts["node"], facts
+    assert facts["clock_budget_s"] > 0, facts
+
+
+# @scenario SC-harness-tmp-P2C
+@pytest.mark.parametrize("suite", SUITES)
+def test_a_nested_session_notes_its_basetemp(suite, probe_runs):
+    facts = _hook_facts(probe_runs, suite)
+    assert facts["noted_basetemp"] == facts["basetemp"], facts
+
+
+# @scenario SC-harness-tmp-P2C
+@pytest.mark.parametrize("suite", SUITES)
+def test_a_denied_program_fails_the_row_of_a_nested_session(suite, probe_runs):
+    """The engine guard's verdict reaches the nested row: the row ends in an
+    error that names EngineReached, so the outer run sees a failure."""
+    run = probe_runs.get(suite, PROBE_ENGINE)
+    assert run.exit_code != 0 and "EngineReached" in run.text(), run.text()
 
 
 def _signalled_run(tmp_path, request, suite, sig):
@@ -1404,6 +1512,13 @@ def test_a_killed_run_leaves_no_server_and_no_editor(suite, tmp_path, request):
     run = _signalled_run(tmp_path, request, suite, signal.SIGKILL)
     assert not run.after["editor_alive"] and not run.after["leftovers"] \
         and not run.after["server_files"], _describe_after(run)
+    values = run.record["values"]
+    tmpdir, runtime = values["TMPDIR"], values["XDG_RUNTIME_DIR"]
+    assert os.path.isdir(tmpdir) and os.path.isdir(runtime), \
+        "the kill ended nothing, so the editor's folders are still there"
+    run.end()
+    assert not os.path.exists(tmpdir), "the editor's TMPDIR outlived the run"
+    assert not os.path.exists(runtime), "the compositor's runtime folder outlived the run"
 
 
 # @scenario SC-harness-owner-36
@@ -1724,21 +1839,15 @@ class _EndRemovals:
         self.called.append("editor tmps")
         raise OSError("a folder that cannot be removed")
 
-    def _remove_farm(self):
-        self.called.append("farm")
-
-    def _remove_runtime_dirs(self):
-        self.called.append("runtime dirs")
-
-    def _remove_tool_home(self):
-        self.called.append("tool home")
+    def _remove_group(self):
+        self.called.append("group")
 
 
 # @scenario SC-run-folder-32
 def test_one_failed_removal_at_the_sessions_end_does_not_stop_the_others():
     ends = _EndRemovals()
     error = gui_owner.Owner._remove_everything_made(ends)
-    assert ends.called == ["editor tmps", "farm", "runtime dirs", "tool home"]
+    assert ends.called == ["editor tmps", "group"]
     assert isinstance(error, OSError)
 
 

@@ -13,6 +13,7 @@ fstat looks and the open flags guard the same cases, so the rows of a link
 and a FIFO are red only when every layer of the case is dropped.
 """
 import errno
+import json
 import os
 import signal
 import stat
@@ -568,3 +569,261 @@ def test_a_folder_name_with_a_slash_is_refused(tmp_path):
             tmp.remove_folder(str(tmp_path))
     finally:
         tmp.remove()
+
+
+# ----------------------------------------------------------------------
+# Sessions: a pytest of its own that makes an Owner, launches a process,
+# asks for a tool home, a runtime folder and an editor TMPDIR, writes where
+# they are, and then either ends or sends itself SIGKILL.  The self-kill
+# comes after the record and after the launched process has ended, so it has
+# no timing in it and leaves no running process for the next session.
+# ----------------------------------------------------------------------
+
+# What every session does with its Owner.  INNER_MODE: "kill" sends SIGKILL
+# after the record, "wait" blocks until the row writes into INNER_FIFO and
+# then ends normally (a live session for another session to meet), "end"
+# ends normally at once.
+INNER_STEPS = r'''
+import json, os, signal, sys
+sys.path.insert(0, os.environ["HARNESS_TESTS_DIR"])
+import gui_owner
+
+def make_things(owner, home):
+    env = {"PATH": os.environ["PATH"], "HOME": home}
+    owned = owner.launch(["/bin/sh", "-c", "true"], env, None,
+                         owner.tool_home(), "tool", "inner")
+    owned.proc.wait()
+    return {"farm": owner._farm.root, "tool": owner.tool_home(),
+            "runtime": owner.make_runtime_dir(), "edtmp": owner.editor_tmp()}
+
+def record_and_wait(paths):
+    with open(os.environ["INNER_RECORD"], "w") as handle:
+        json.dump({"pid": os.getpid(), "paths": paths}, handle)
+    if os.environ["INNER_MODE"] == "kill":
+        os.kill(os.getpid(), signal.SIGKILL)
+    if os.environ["INNER_MODE"] == "wait":
+        with open(os.environ["INNER_FIFO"]) as fifo:
+            fifo.read()
+'''
+
+# A pytest session: its own Owner, ended by finish() as the session fixture
+# does.
+INNER_SESSION = INNER_STEPS + r'''
+def test_session(tmp_path):
+    owner = gui_owner.Owner(str(tmp_path / "out"))
+    owner.begin()
+    record_and_wait(make_things(owner, str(tmp_path)))
+    owner.finish()
+'''
+
+# No pytest at all: the lazy owner of a script, ended by its atexit step.
+INNER_SCRIPT = INNER_STEPS + r'''
+owner = gui_owner.current()
+record_and_wait(make_things(owner, os.environ["HOME"]))
+'''
+
+PYTEST_OF_PREFIX = "pytest-of-"
+
+
+def session_command(row_dir, mode, tmpdir=None, conftest=False, script=False):
+    """(argv, env, cwd, record path) of a session.  @mode as INNER_MODE.
+    @tmpdir is its TMPDIR, unset when None.  @conftest loads tests/conftest.py
+    as a plugin, as an in-tree session has it.  @script runs INNER_SCRIPT with
+    no pytest.  The inner launch is a plain process: no display starts, so
+    nothing but the harness's own folders is made in TMPDIR."""
+    inner = os.path.join(row_dir, "inner")
+    os.makedirs(inner, exist_ok=True)
+    source = os.path.join(inner, "inner_script.py" if script else "test_inner_session.py")
+    with open(source, "w") as handle:
+        handle.write(INNER_SCRIPT if script else INNER_SESSION)
+    record = os.path.join(row_dir, "record-%s.json" % mode)
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": os.path.join(row_dir, "home"),
+           "XDG_STATE_HOME": os.path.join(row_dir, "state"),
+           "HARNESS_TESTS_DIR": TESTS_DIR, "INNER_MODE": mode,
+           "INNER_RECORD": record, "PYTHONDONTWRITEBYTECODE": "1",
+           "INNER_FIFO": os.path.join(row_dir, "release.fifo")}
+    if tmpdir is not None:
+        env["TMPDIR"] = tmpdir
+    if script:
+        return [PYTHON, source], env, inner, record
+    argv = [PYTHON, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+            "--basetemp", os.path.join(row_dir, "base")]
+    if conftest:
+        argv += ["-p", "conftest"]
+        env["PYTHONPATH"] = TESTS_DIR
+    return argv + [source], env, inner, record
+
+
+def run_session(row_dir, mode, tmpdir=None, conftest=False, script=False):
+    """Run a session to its end and return (exit code, record, the finished
+    process).  The record is None when the session wrote none."""
+    argv, env, inner, record = session_command(row_dir, mode, tmpdir, conftest, script)
+    done = subprocess.run(argv, cwd=inner, env=env, capture_output=True,
+                          text=True, timeout=CHILD_TIMEOUT_S)
+    facts = None
+    if os.path.exists(record):
+        with open(record) as handle:
+            facts = json.load(handle)
+    return done.returncode, facts, done
+
+
+def remove_recorded(paths):
+    """Remove what a red run left, by the exact recorded paths."""
+    for path in paths:
+        harness_tmp._remove_tree_forced(path)
+
+
+def listing_without_pytest(folder):
+    """The names in @folder that are not pytest's own."""
+    return [name for name in os.listdir(folder)
+            if not name.startswith(PYTEST_OF_PREFIX)]
+
+
+def two_sessions(row_dir, tmpdir, conftest=False, script=False):
+    """A session killed after its record.  The record, the recorded paths,
+    and whether each existed after the kill (the kill skipped every end)."""
+    os.makedirs(os.path.join(row_dir, "home"), exist_ok=True)
+    code, killed, _ = run_session(row_dir, "kill", tmpdir, conftest, script)
+    assert code == -signal.SIGKILL
+    paths = sorted(killed["paths"].values())
+    existed = [os.path.exists(path) for path in paths]
+    return killed, paths, existed
+
+
+def assert_next_session_swept(row_dir, tmpdir, killed, paths, conftest=False,
+                              script=False):
+    """Run the next session to its normal end in the same TMPDIR and assert
+    that it left nothing and removed every path the killed one recorded."""
+    code, _, done = run_session(row_dir, "end", tmpdir, conftest, script)
+    assert code == 0, done.stdout + done.stderr
+    # An exit step that fails does not change the exit status: read its text.
+    assert "Traceback" not in done.stdout + done.stderr, done.stdout + done.stderr
+    left = [path for path in paths if os.path.exists(path)]
+    assert left == [], "the next session left what the killed one made: %s" % left
+    if tmpdir is not None:
+        assert listing_without_pytest(tmpdir) == []
+
+
+# @scenario SC-harness-tmp-F1
+def test_f1_a_killed_session_with_the_conftest_loaded_is_swept_by_the_next_one(tmp_path):
+    row_dir = str(tmp_path)
+    tmpdir = make_parent(tmp_path, "tmpdir")
+    killed, paths, existed = two_sessions(row_dir, tmpdir, conftest=True)
+    try:
+        assert all(existed), "the kill skipped every end: %s" % paths
+        base = os.path.join(row_dir, "base")
+        under_base = [path for path in paths if path.startswith(base)]
+        assert under_base == [], "made under the basetemp pytest empties: %s" % under_base
+        assert killed["paths"]["farm"].startswith(tmpdir + os.sep)
+        assert_next_session_swept(row_dir, tmpdir, killed, paths, conftest=True)
+    finally:
+        remove_recorded(paths)
+
+
+# @scenario SC-harness-tmp-F4
+def test_f4_a_killed_script_with_no_pytest_is_swept_by_the_next_one(tmp_path):
+    row_dir = str(tmp_path)
+    tmpdir = make_parent(tmp_path, "tmpdir")
+    killed, paths, existed = two_sessions(row_dir, tmpdir, script=True)
+    try:
+        assert all(existed), "the kill skipped every end: %s" % paths
+        assert_next_session_swept(row_dir, tmpdir, killed, paths, script=True)
+    finally:
+        remove_recorded(paths)
+
+
+# @scenario SC-harness-tmp-F5
+def test_f5_a_session_that_starts_and_ends_leaves_a_live_sessions_folders(tmp_path):
+    row_dir = str(tmp_path)
+    tmpdir = make_parent(tmp_path, "tmpdir")
+    os.makedirs(os.path.join(row_dir, "home"))
+    fifo = os.path.join(row_dir, "release.fifo")
+    os.mkfifo(fifo)
+    argv, env, inner, record = session_command(row_dir, "wait", tmpdir)
+    live = subprocess.Popen(argv, cwd=inner, env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True)
+    release = open(fifo, "w")       # blocks until the live session reads: it has written its record
+    paths = []
+    try:
+        with open(record) as handle:
+            paths = sorted(json.load(handle)["paths"].values())
+        code, _, done = run_session(row_dir, "end", tmpdir)
+        assert code == 0, done.stdout + done.stderr
+        gone = [path for path in paths if not os.path.exists(path)]
+        assert gone == [], "a second session removed a live session's folders: %s" % gone
+    finally:
+        release.close()
+        output, _ = live.communicate(timeout=CHILD_TIMEOUT_S)
+    assert live.returncode == 0, output
+    try:
+        left = [path for path in paths if os.path.exists(path)]
+        assert left == [] and listing_without_pytest(tmpdir) == []
+    finally:
+        remove_recorded(paths)
+
+
+# @scenario SC-harness-tmp-F6
+def test_f6_an_ordinary_session_leaves_nothing_without_any_next_session(tmp_path):
+    row_dir = str(tmp_path)
+    tmpdir = make_parent(tmp_path, "tmpdir")
+    os.makedirs(os.path.join(row_dir, "home"))
+    code, facts, done = run_session(row_dir, "end", tmpdir)
+    paths = sorted(facts["paths"].values())
+    try:
+        assert code == 0, done.stdout + done.stderr
+        assert [path for path in paths if os.path.exists(path)] == []
+        assert listing_without_pytest(tmpdir) == []
+    finally:
+        remove_recorded(paths)
+
+
+# @scenario SC-harness-tmp-F7
+def test_f7_with_a_long_TMPDIR_the_runtime_folder_is_in_tmp_and_both_are_swept(tmp_path):
+    row_dir = str(tmp_path)
+    tmpdir = make_long_parent(tmp_path)
+    killed, paths, existed = two_sessions(row_dir, tmpdir)
+    try:
+        assert all(existed), "the kill skipped every end: %s" % paths
+        runtime = killed["paths"]["runtime"]
+        short_root = "%s/%s%d-" % (harness_tmp.SHORT_PARENT, harness_tmp.ROOT_PREFIX,
+                                   killed["pid"])
+        assert runtime.startswith(short_root), runtime
+        assert len(runtime + "/wl-" + "9" * 7) < harness_tmp.SOCKET_PATH_MAX
+        assert killed["paths"]["farm"].startswith(tmpdir + os.sep)
+        assert_next_session_swept(row_dir, tmpdir, killed, paths)
+    finally:
+        remove_recorded(paths)
+
+
+# @scenario SC-harness-tmp-F2
+def test_f2_a_killed_session_with_no_conftest_is_swept_by_the_next_one(tmp_path):
+    row_dir = str(tmp_path)
+    tmpdir = make_parent(tmp_path, "tmpdir")
+    killed, paths, existed = two_sessions(row_dir, tmpdir)
+    try:
+        assert all(existed), "the kill skipped every end: %s" % paths
+        code, _, done = run_session(row_dir, "end", tmpdir)
+        assert code == 0, done.stdout + done.stderr
+        gone = [path for path in paths if os.path.exists(path)]
+        assert gone == [], "the next session left what the killed one made"
+        assert listing_without_pytest(tmpdir) == []
+    finally:
+        remove_recorded(paths)
+
+
+# @scenario SC-harness-tmp-F3
+def test_f3_with_TMPDIR_unset_the_killed_sessions_folders_are_in_one_root_in_tmp(tmp_path):
+    row_dir = str(tmp_path)
+    killed, paths, existed = two_sessions(row_dir, None)
+    root_prefix = "/tmp/%s%d-" % (harness_tmp.ROOT_PREFIX, killed["pid"])
+    try:
+        assert all(existed), "the kill skipped every end: %s" % paths
+        outside = [path for path in paths if not path.startswith(root_prefix)]
+        assert outside == [], "made outside the process's root: %s" % outside
+        code, _, done = run_session(row_dir, "end", None)
+        assert code == 0, done.stdout + done.stderr
+        names = [name for name in os.listdir("/tmp")
+                 if name.startswith("%s%d-" % (harness_tmp.ROOT_PREFIX, killed["pid"]))]
+        assert names == [] and not any(os.path.exists(path) for path in paths)
+    finally:
+        remove_recorded(paths)
