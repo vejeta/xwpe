@@ -155,9 +155,9 @@ CAIRO_SOURCES   = we_render_cairo.c
 GPM_SOURCES     = we_gpm.c
 VTERM_SOURCES   = we_vterm.c
 WAYLAND_SOURCES = we_wayland.c we_render_wayland.c we_wlframe.c we_wlkeys.c
-AI_SOURCES      = we_ai.c we_ai_http.c we_ai_ui.c we_ai_budget.c we_ai_loop.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_gitscan.c we_gitwatch.c we_journal.c we_gitfacts.c we_runmark.c we_runhash.c
+AI_SOURCES      = we_ai.c we_ai_http.c we_ai_egress.c we_ai_ui.c we_ai_budget.c we_ai_loop.c we_ai_toolcall.c we_ai_toolread.c we_ai_quote.c we_ai_box.c we_ai_diff.c we_ai_ws.c we_ai_wait.c we_ai_ckrec.c we_ai_ownnames.c we_ai_path.c we_ai_session.c we_contain.c we_gitscan.c we_gitwatch.c we_journal.c we_gitfacts.c we_runmark.c we_runhash.c
 AI_HOST_SOURCES = we_ai_host.c
-AI_TESTS        = test_ai_http test_ai_diff test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_loop test_ai_shell_quote test_journal
+AI_TESTS        = test_ai_http test_ai_egress test_ai_diff test_ai_box test_ai_path test_ai_scope test_ai_session test_ai_contain test_ai_read_waits test_ai_scan_swap test_ai_ckrec test_ai_ownnames test_ai_tool_step test_ai_toolcall test_ai_toolcall_low test_ai_toolread test_ai_budget test_ai_loop test_ai_shell_quote test_journal
 AI_TLS_CHECK    = test_ai_tls_live
 
 if HAVE_X11
@@ -364,6 +364,7 @@ noinst_HEADERS = \
   we_ai_box.h \
   we_ai_wait.h \
   we_ai_http.h \
+  we_ai_egress.h \
   we_ai_http_sync.h \
   we_ai_host.h \
   we_clip.h \
@@ -1433,6 +1434,11 @@ TESTS += tests/check-session-end.sh
 # each counted, so a new promise is read before it is accepted).
 TESTS += tests/check-esc-owner.sh
 
+# One place where the egress proxy reaches out (we_ai_egress.c): a single
+# connect, after the address judge; lookups only where they wait for nothing;
+# no sleeps; the credential read nowhere else.
+TESTS += tests/check-egress-owner.sh
+
 # One owner of the waiting lines at the foot of Messages (we_waitline.c): a
 # build, a starting debugger, a compile for debug and a scala-cli setup each
 # show one, and no other code may rewrite, delete or empty a row of Messages.
@@ -1883,6 +1889,11 @@ test_ai_session_LDADD = $(JSONC_LIBS)
 test_ai_http_SOURCES = tests/test_ai_http.c we_ai_http.c we_ai_http_sync.c we_fdloop.c we_fmt.c
 test_ai_http_CFLAGS = $(TEST_CFLAGS) $(AITLS_CFLAGS)
 test_ai_http_LDADD = $(AITLS_LIBS)
+# The egress proxy (we_ai_egress.c) on the editor's own loop, against sockets of
+# its own on 127.0.0.1; nothing leaves the machine.
+test_ai_egress_SOURCES = tests/test_ai_egress.c we_ai_egress.c we_fdloop.c we_fmt.c
+test_ai_egress_CFLAGS = $(TEST_CFLAGS)
+test_ai_egress_LDADD = $(PTHREAD_LIBS)
 test_ai_diff_SOURCES = tests/test_ai_diff.c we_ai_diff.c
 test_ai_diff_CFLAGS = $(TEST_CFLAGS)
 test_ai_box_SOURCES = tests/test_ai_box.c we_ai_box.c we_ai_box.h we_utf8.h
@@ -2102,6 +2113,7 @@ EXTRA_DIST = \
   tests/check-session-end.sh \
   tests/session-end.allow \
   tests/check-esc-owner.sh \
+  tests/check-egress-owner.sh \
   tests/esc-owner.allow \
   tests/check-waitline-owner.sh \
   tests/check-fd-reads.sh \

@@ -33,6 +33,8 @@ we_ai.c|wpe_ai_stream_pump|1|loop|wpe_child_fd_private|a child's output pipe, as
 we_ai_host.c|wpe_host_pump|1|loop|wpe_child_fd_private|the agent host's output pipe, as above
 we_edit.c|e_paint_hold_watch_on_fifo|1|loop|wpe_paint_hold_watch|the test's release fifo, opened non-blocking by wpe_paint_hold_watch and read once when the loop says it is readable; the bytes are thrown away
 we_ai_http.c|wpe_http_read|1|loop|ai_http_set_nonblocking|a socket made non-blocking when it is connected
+we_ai_egress.c|egress_fill|1|loop|egress_fd_nonblock|a tunnel's two sockets, made non-blocking when accepted and when connected, read when the loop says they are readable and only while their buffer is empty
+we_ai_egress.c|egress_read_request|1|loop|egress_fd_nonblock|the client's socket, made non-blocking when accepted, read when the loop says it is readable, up to the request limit
 we_bsp.c|e_bsp_read_now|1|loop|wpe_child_fd_private|the server's output pipe, as above
 we_child.c|wpe_child_wake_drain|1|loop|wpe_child_fd_private|the wake pipe, both ends private and non-blocking
 we_child.c|wpe_capture_read|1|loop|wpe_child_fd_private|a captured child's output pipe, as above
@@ -60,6 +62,7 @@ we_wayland.c|wl_repeat_fire|1|loop|wl_repeat_open|the key-repeat timer, created 
 # --- regular files ---
 we_ai_ws.c|ws_ident_digest_fd|1|file||a regular file the review holds open
 we_ai_ws.c|ws_file_run_facts|1|file||the first bytes of a file opened O_NONBLOCK
+we_ai_egress.c|egress_credential_make|1|file||the system's random device, read once for the session's credential; it does not wait
 we_gitwatch.c|gw_slurp|1|file||a file opened O_NOFOLLOW and O_NONBLOCK, read whole
 we_gitwatch.c|gw_copy_out|1|file||a file opened O_NOFOLLOW and O_NONBLOCK, copied
 we_runhash.c|rh_hash_file|1|file||a regular file hashed in blocks
