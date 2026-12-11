@@ -21,9 +21,8 @@ not served at once.
 """
 import os
 import signal
-import subprocess
 
-from wpe_driver import WpeSession, WAIT_SCALE, wait_trace
+from wpe_driver import WpeSession, wait_trace
 
 # The deadline of we_unix.c (WPE_END_GRACE_S) and the slack a loaded machine
 # is given on top of it.
@@ -73,13 +72,9 @@ def test_closing_the_terminal_ends_a_deaf_editor(tmp_path):
     it ends within the bound.  Red without the deadline."""
     with WpeSession(str(tmp_path), "int x;\n", env_extra=_deaf_env(tmp_path)) as w:
         _wait_deaf(w, tmp_path)
-        os.close(w.master_fd)
-        try:
-            w.proc.wait(timeout=(END_BOUND_S + END_SLACK_S) * WAIT_SCALE)
-        except subprocess.TimeoutExpired:
-            pass
-        assert w.proc.poll() is not None, \
-            "a deaf editor was still running after its terminal closed"
+        w.hang_up()
+        w.ended_within(END_BOUND_S + END_SLACK_S,
+                       "a deaf editor to end after its terminal closed")
 
 
 # @scenario SC-bounded-end-3

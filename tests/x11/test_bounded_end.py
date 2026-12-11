@@ -82,6 +82,8 @@ def test_a_lost_x_server_ends_a_deaf_editor(xserver, xwpe):
     assert _ended(xwpe, "a deaf editor to end after its X server ended"), \
         "the editor was still running after its X server ended"
     assert xwpe.proc.returncode == 1, xwpe.proc.returncode
+    assert "xwpe: connection to the X server lost" in xwpe.owned.log_text(), \
+        "the deadline's end did not say why the window went"
 
 
 # @scenario SC-bounded-end-6

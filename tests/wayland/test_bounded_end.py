@@ -62,6 +62,9 @@ def test_a_lost_compositor_ends_a_deaf_editor(xserver, xwpe):
     assert _ended(xwpe, "a deaf editor to end after its compositor ended"), \
         "the editor was still running after its compositor ended"
     assert xwpe.proc.returncode == 1, xwpe.proc.returncode
+    assert ("xwpe: connection to the Wayland compositor lost"
+            in xwpe.owned.log_text()), \
+        "the deadline's end did not say why the window went"
 
 
 # @scenario SC-bounded-end-9

@@ -893,8 +893,55 @@ static void wpe_end_now(int sig)
 static volatile sig_atomic_t wpe_end_signal = WPE_END_NONE;
 static int wpe_end_wake_rd = WPE_CHILD_WAKE_NONE;
 static int wpe_end_wake_wr = WPE_CHILD_WAKE_NONE;
-/* Set once the editor's end has begun (the save runs first). */
-static int e_exit_started = 0;
+/* Set once the editor's end has begun (the save runs first).  Read by the
+   SIGALRM handler, so it is a signal-safe type. */
+static volatile sig_atomic_t e_exit_started = 0;
+
+/* What the lost-display end tells the user: who went away and why.  Copied
+   when the end is asked for, because the library's text may not outlive the
+   handler that gave it. */
+#define E_DISPLAY_LOST_TEXT 160
+static char e_display_lost_what[E_DISPLAY_LOST_TEXT];
+static char e_display_lost_why[E_DISPLAY_LOST_TEXT];
+
+/**
+ * wpe_write_text_from_handler - Write a string to standard error, in a
+ * signal handler.
+ * @text: the string; nothing is written for an empty one.
+ */
+static void wpe_write_text_from_handler(const char *text)
+{
+ size_t left = strlen(text);
+ ssize_t put;
+
+ while (left > 0)
+ {
+  put = write(STDERR_FILENO, text, left);
+  if (put <= 0)
+   return;
+  text += put;
+  left -= (size_t)put;
+ }
+}
+
+/**
+ * wpe_tell_display_lost_from_handler - Say which display went away, when the
+ * deadline ends the editor.
+ *
+ * What the user gets: the same line the normal lost-display end prints
+ * ("xwpe: connection to the X server lost: reason"), so a window that
+ * vanished is explained on the terminal the editor was started from.  The
+ * count of unapplied keys is left out: it needs formatting a handler may not
+ * do.  Only async-signal-safe calls.
+ */
+static void wpe_tell_display_lost_from_handler(void)
+{
+ wpe_write_text_from_handler("xwpe: connection to ");
+ wpe_write_text_from_handler(e_display_lost_what);
+ wpe_write_text_from_handler(" lost: ");
+ wpe_write_text_from_handler(e_display_lost_why);
+ wpe_write_text_from_handler("\n");
+}
 
 static void wpe_end_on_wake(int fd, void *data);
 
@@ -914,10 +961,14 @@ static void wpe_end_on_wake(int fd, void *data);
  *
  * One alarm for the process (the editor uses no other timer of this kind: no
  * library it links calls alarm or setitimer).  A child forked from the editor
- * does not inherit it.
+ * does not inherit it.  Not armed once the end has begun: its teardown reads
+ * and waits must not be interrupted by a late alarm, and the end needs no
+ * clock.
  */
 static void wpe_end_deadline_arm(void)
 {
+ if (e_exit_started)
+  return;
  alarm(WPE_END_GRACE_S);
 }
 
@@ -940,7 +991,8 @@ static void wpe_end_deadline_cancel(void)
  * loop is not coming back, so the editor ends as it does on a second
  * signal (wpe_end_now): children ended, terminal given back, the signal
  * raised with its default action; a lost display's end leaves with status 1
- * as its normal end does.  Only async-signal-safe work, as wpe_end_now.
+ * as its normal end does, after telling the user which display went away.
+ * Only async-signal-safe work, as wpe_end_now.
  */
 static void WpeEndDeadline(int sig)
 {
@@ -951,6 +1003,7 @@ static void WpeEndDeadline(int sig)
   return;
  if (asked == WPE_END_DISPLAY_LOST)
  {
+  wpe_tell_display_lost_from_handler();
   wpe_end_children_from_handler();
   (*WpeDisplayReleaseFromHandler)();
   wpe_run_folder_end_from_handler();
@@ -1084,12 +1137,6 @@ void WpeSignalTerm(int sig)
  errno = saved_errno;
 }
 
-/* What the lost-display end tells the user: who went away and why.  Copied
-   when the end is asked for, because the library's text may not outlive the
-   handler that gave it. */
-#define E_DISPLAY_LOST_TEXT 160
-static char e_display_lost_what[E_DISPLAY_LOST_TEXT];
-static char e_display_lost_why[E_DISPLAY_LOST_TEXT];
 /* The typed keys the display had delivered and the editor did not apply. */
 static int e_display_lost_keys_unapplied = 0;
 
@@ -1406,6 +1453,7 @@ static void e_exit_teardown(void)
 static void e_exit_session(int keep_work)
 {
  e_exit_started = 1;
+ wpe_end_deadline_cancel();   /* the end has begun: no alarm may cut into its waits */
  if (keep_work)
   e_err_save();
  e_exit_teardown();
