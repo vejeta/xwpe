@@ -6435,12 +6435,12 @@ static int e_d_frame_follow(FENSTER *f, BUFFER *b)
  */
 static void e_d_stack_row_text(BUFFER *b, int row, char *out, size_t n)
 {
- if (row < 0 || row >= b->mxlines)
- {
-  out[0] = '\0';
+ int len;
+
+ if (n == 0)
   return;
- }
- wpe_fmt_shown(out, n, "%s", wpe_row_text(b, row, 0));
+ len = wpe_row_copy(b, row, 0, out, (int)n - 1);
+ out[len] = '\0';
 }
 
 /**
@@ -6496,7 +6496,7 @@ static void e_d_frame_apply(FENSTER *f, int row, const char *old)
   e_d_key_stale_say(f, E_D_FRAME_CHANGED);
   return;
  }
- b->b.y = row;
+ e_buffer_cursor_set(b, row, b->b.x);
  e_d_frame_follow(sw, b);
 }
 
