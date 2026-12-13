@@ -3722,6 +3722,44 @@ static void check_context_path(void)
   printf("context path: %d expressions compiled\n", builds);
 }
 
+/** check_compile_path - One compile path of the owner was walked exactly where
+ * this build says the engine needs it.
+ * @path: the path; @needed: 1 when the build's decisions send a Find text
+ * down it; @name: its words for the log.
+ *
+ * Where it is needed the rows must have walked it, or the run proves nothing
+ * about the code a BSD engine takes (a forced build on Linux exists for
+ * that); where it is not, it must not have been walked, so a plain engine
+ * keeps the plain compile. */
+static void check_compile_path(WpeRowfindPath path, int needed, const char *name)
+{
+ int builds = wpe_rowfind_path_builds(path);
+
+ checks++;
+ if (needed && builds == 0)
+ {
+  printf("FAIL: the %s compile path is needed here but no Find text took it\n", name);
+  fails++;
+ }
+ else if (!needed && builds != 0)
+ {
+  printf("FAIL: the %s compile path is not needed here but %d Find texts took it\n", name, builds);
+  fails++;
+ }
+ else
+  printf("compile path %s: %d (%s)\n", name, builds, needed ? "needed" : "not needed");
+}
+
+/** check_compile_paths - The compile paths of the BSD engines run where the
+ * build's decisions need them, and only there. */
+static void check_compile_paths(void)
+{
+ check_compile_path(WPE_ROWFIND_PATH_CLASSES, !WPE_ROWFIND_CLASS_ESCAPES_OK, "classes");
+ check_compile_path(WPE_ROWFIND_PATH_BASIC, !WPE_ROWFIND_BACKREF_SAFE, "basic");
+ check_compile_path(WPE_ROWFIND_PATH_EDGES,
+                    !WPE_ROWFIND_BOUND_ESCAPES_OK && WPE_ROWFIND_BOUNDARY_SAFE, "edges");
+}
+
 /** check_unverifiable_rows - Say how many rows the reference could not settle.
  *
  * Only an engine that loses the text before a start has any (macOS, the
@@ -3790,6 +3828,7 @@ int main(void)
  one_pass("C.UTF-8", 1, iterations);
  one_pass("en_US.iso885915", 0, iterations);
  check_context_path();
+ check_compile_paths();
  check_unverifiable_rows();
 #ifdef WPE_ROWFIND_MOCK_ILLSEQ
  check_engine_saw_only_utf8();

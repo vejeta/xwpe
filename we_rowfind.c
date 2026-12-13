@@ -243,6 +243,7 @@ typedef struct {
 
 static RowfindCache g_cache;
 static int g_context_builds;        /* context expressions compiled since the start */
+static int g_path_builds[WPE_ROWFIND_PATH_COUNT];   /* compiles by path since the start */
 static EngineText g_text;
 static char g_error[ROWFIND_ERROR_MAX];
 static int g_has_error;
@@ -2122,6 +2123,7 @@ static int engine_regcomp_basic(regex_t *re, const char *pattern, int cflags)
  char *bre;
  int rc;
 
+ g_path_builds[WPE_ROWFIND_PATH_BASIC]++;
  cap = BRE_SPELLING_MAX * strlen(pattern) + 1;
  bre = malloc(cap);
  if (bre == NULL)
@@ -2146,6 +2148,7 @@ static int engine_regcomp_classes(regex_t *re, const char *pattern, int cflags)
  char *expanded = malloc(cap);
  int rc;
 
+ g_path_builds[WPE_ROWFIND_PATH_CLASSES]++;
  if (expanded == NULL)
   return(REG_ESPACE);
  if (wpe_rowfind_ere_expand_classes(pattern, expanded, cap) != 0)
@@ -2186,6 +2189,7 @@ static int engine_regcomp_edges(regex_t *re, const char *pattern, int cflags)
  char *said = malloc(cap);
  int rc;
 
+ g_path_builds[WPE_ROWFIND_PATH_EDGES]++;
  if (said == NULL)
   return(REG_ESPACE);
  if (wpe_rowfind_ere_b_to_edges(pattern, said, cap) != 0)
@@ -2304,6 +2308,14 @@ static int context_prepare(RowfindCache *c)
  if (!c->needs_context)
   return(0);
  return(context_compile(c));
+}
+
+/** wpe_rowfind_path_builds - See we_rowfind.h. */
+int wpe_rowfind_path_builds(WpeRowfindPath path)
+{
+ if ((int)path < 0 || path >= WPE_ROWFIND_PATH_COUNT)
+  return(0);
+ return(g_path_builds[path]);
 }
 
 /** wpe_rowfind_context_builds - See we_rowfind.h. */

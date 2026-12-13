@@ -220,6 +220,25 @@ void wpe_rowfind_release(void);
  * test reads this to show that the fast path stayed the fast path. */
 int wpe_rowfind_context_builds(void);
 
+/** The ways the owner says a Find text for an engine that lacks a plain form
+ * of it; each is one function of the owner's compile. */
+typedef enum
+{
+ WPE_ROWFIND_PATH_CLASSES,   /* \w \W \s \S said as POSIX brackets */
+ WPE_ROWFIND_PATH_BASIC,     /* the text said as the basic expression, for a back-reference */
+ WPE_ROWFIND_PATH_EDGES,     /* \b said as \< or \> */
+ WPE_ROWFIND_PATH_COUNT
+} WpeRowfindPath;
+
+/** wpe_rowfind_path_builds - How many times the owner took @path to compile a
+ * Find text since the process began.
+ *
+ * These are the compile paths of the BSD engines (FreeBSD, OpenBSD), which
+ * glibc never takes by itself; the forced builds of the test read this to
+ * prove a Linux run walked them, so deleting one turns a row red here and not
+ * only on a BSD machine. */
+int wpe_rowfind_path_builds(WpeRowfindPath path);
+
 /** wpe_rowfind_engine_pattern - The text the engine is compiled from for the
  * Find text of @fd (escaped, with its stand-ins and, with Case sensitive off,
  * its fold), or NULL when the text is refused or does not compile.  Read only,
