@@ -1335,6 +1335,63 @@ if [ -n "${rowfind:-}" ]; then
   done
 fi
 
+# The JIT stack is never growable: every pcre2_jit_stack_create( call takes
+# the same expression for its start size and its maximum, so a row that needs
+# more stack than the bound allows is refused with a sentence and the library
+# never grows the stack in a call (the growth path is where a stack overflow
+# of the library's own lay).  The scan reads the comment-stripped source as one
+# statement stream, so a call split over lines is read whole.  The canaries: a
+# fixture with a growable stack, a fixed one, a split call and a comment is
+# judged exactly, and the owner's source holds a call.
+loose_jit_stacks() {
+  awk '
+    { all = all " " $0 }
+    END {
+      s = all
+      while (match(s, /(^|[^A-Za-z0-9_])pcre2_jit_stack_create[ \t]*[(]/)) {
+        rest = substr(s, RSTART + RLENGTH)
+        n = length(rest)
+        depth = 1
+        arg = 1
+        first = ""
+        second = ""
+        for (i = 1; i <= n; i++) {
+          c = substr(rest, i, 1)
+          if (c == "(") depth++
+          else if (c == ")" && --depth == 0) break
+          if (c == "," && depth == 1) { arg++; continue }
+          if (arg == 1) first = first c
+          else if (arg == 2) second = second c
+        }
+        gsub(/^[ \t]+|[ \t]+$/, "", first)
+        gsub(/^[ \t]+|[ \t]+$/, "", second)
+        calls++
+        if (first != second) print "call " calls ": pcre2_jit_stack_create starts at \"" first "\" and may grow to \"" second "\""
+        s = rest
+      }
+    }' "$1"
+}
+cat > "$WORK/jitfixture.c" <<'EOF'
+ stack = pcre2_jit_stack_create((size_t)size, (size_t)size, NULL);
+ stack = pcre2_jit_stack_create(32 * 1024, size, NULL);
+ /* pcre2_jit_stack_create(1, 2, NULL) in a comment */
+ stack = pcre2_jit_stack_create(size,
+                                2 * size, NULL);
+EOF
+strip_c "$WORK/jitfixture.c" > "$WORK/jitfixture.stripped"
+loose_jit_stacks "$WORK/jitfixture.stripped" > "$WORK/jitfixture.named"
+[ "$(wc -l < "$WORK/jitfixture.named" | tr -d ' ')" -eq 2 ] &&
+  grep -q 'starts at "32 \* 1024" and may grow to "size"' "$WORK/jitfixture.named" &&
+  grep -q 'starts at "size" and may grow to "2 \* size"' "$WORK/jitfixture.named" ||
+  problem "canary: the JIT stack rule does not name exactly the two planted growable calls in its fixture (the rule is blind or too wide)"
+if [ -n "${rowfind:-}" ]; then
+  [ "$(count_uses pcre2_jit_stack_create "$rowfind")" -gt 0 ] ||
+    problem "canary: the source scan sees no pcre2_jit_stack_create( in we_rowfind.c (the JIT stack rule is blind)"
+  loose_jit_stacks "$rowfind" | while IFS= read -r hit; do
+    problem "we_rowfind.c $hit (the JIT stack is fixed: its start size is its maximum)"
+  done
+fi
+
 # The search owner's test reads PCRE2 with the same pinned options as the
 # owner (REF_OPTIONS, written again there on purpose, so a drift of either is
 # a failing row) and never asks it to fold: PCRE2_CASELESS is named in no
