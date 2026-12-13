@@ -874,11 +874,13 @@ reading moved between PCRE2 versions, so the answer is the same on every
 system, in every locale, with or without the JIT. A text that would run for
 minutes is stopped by the owner's own step and memory budget (the same count
 under the JIT and under the interpreter) and Find says a sentence.
-`tests/test_rowfind.c` and `tests/test_rowfind_dialect.c` link the library
-with the flags the owner is built with, which `tests/check-one-owner.sh`
-enforces; the static rules of that script and of `tests/check-platform.sh`
-fail the build when code outside the owner calls the library or the C
-library's `regcomp`.
+`tests/test_rowfind.c` and `tests/test_rowfind_dialect.c` take the library's
+flags from the same `PCRE2_CFLAGS` and `PCRE2_LIBS` that `configure` measured
+for the editor (`Makefile.am` names them for each test program; no script
+checks that). The static rules of `tests/check-one-owner.sh` and of
+`tests/check-platform.sh` fail the build when code outside the owner calls
+the library or the C library's `regcomp`, when the options of a compile are
+not the pinned ones, and when the JIT stack could grow.
 
 The engine never sees a byte that is not UTF-8: the search owner stands a code
 point of its own in for every glyph the screen shows as no character
