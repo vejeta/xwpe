@@ -377,7 +377,8 @@ PKG_CHECK_MODULES([JSONC], [json-c], [],
 # says unknown): Find answers the same either way.
 PKG_CHECK_MODULES([PCRE2], [libpcre2-8 >= 10.42], [],
   [AC_MSG_ERROR([PCRE2 10.42 or later is required for Find. Install libpcre2-dev.])])
-xwpe_pcre2_version=`$PKG_CONFIG --modversion libpcre2-8`xwpe_save_CFLAGS="$CFLAGS"; xwpe_save_LIBS="$LIBS"
+xwpe_pcre2_version=`$PKG_CONFIG --modversion libpcre2-8`
+xwpe_save_CFLAGS="$CFLAGS"; xwpe_save_LIBS="$LIBS"
 CFLAGS="$CFLAGS $PCRE2_CFLAGS"; LIBS="$LIBS $PCRE2_LIBS"
 AC_CACHE_CHECK([whether PCRE2 has a JIT here], [xwpe_cv_pcre2_jit],
   [AC_RUN_IFELSE([AC_LANG_PROGRAM([[#define PCRE2_CODE_UNIT_WIDTH 8
@@ -1006,7 +1007,7 @@ AC_DEFINE_UNQUOTED([PRNTCMD], ["$PRNTCMD"], [Command to print files])
 # them); configure lists them and tries a declaration they could hide.
 xwpe_libmacros=
 xwpe_libflags=
-for ace_lib in NCURSESW JSONC X XFT CAIRO PANGO WAYLAND VTERM AITLS; do
+for ace_lib in NCURSESW JSONC PCRE2 X XFT CAIRO PANGO WAYLAND VTERM AITLS; do
   eval ace_flags=\$${ace_lib}_CFLAGS
   for ace_f in $ace_flags; do
     case $ace_f in
