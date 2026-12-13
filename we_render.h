@@ -57,11 +57,13 @@ void wpe_render_chrome(void);
    let the shared mouse code (we_mouse.c) link.  Keyed on HAVE_CAIRO, not X11:
    an X11+Xft build without Cairo would otherwise take the extern decls below
    and fail to link. */
-static inline int wpe_chrome_hit_vthumb(int col, int row) { (void)col; (void)row; return 0; }
-static inline int wpe_chrome_hit_hthumb(int col, int row) { (void)col; (void)row; return 0; }
+struct FNST;
+static inline int wpe_chrome_hit_vthumb_of(struct FNST *f, int col, int row) { (void)f; (void)col; (void)row; return 0; }
+static inline int wpe_chrome_hit_hthumb_of(struct FNST *f, int col, int row) { (void)f; (void)col; (void)row; return 0; }
 #else
-int wpe_chrome_hit_vthumb(int col, int row);
-int wpe_chrome_hit_hthumb(int col, int row);
+struct FNST;
+int wpe_chrome_hit_vthumb_of(struct FNST *f, int col, int row);
+int wpe_chrome_hit_hthumb_of(struct FNST *f, int col, int row);
 #endif
 
 #endif

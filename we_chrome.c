@@ -381,83 +381,57 @@ void wpe_chrome_paint(const WpeChromeCanvas *canvas)
  cv = NULL;
 }
 
-int wpe_chrome_hit_vthumb(int col, int row)
+int wpe_chrome_hit_vthumb_of(FENSTER *f, int col, int row)
 {
- int w;
  int fh = WpeRender.font_height;
+ int ay, ey, track_top, track_h, thumb_h, thumb_y;
 
- if (!WpeEditor)
+ if (!f || !DTMD_ISTEXT(f->dtmd) || col != f->e.x)
+  return 0;
+ ay = f->a.y;
+ ey = f->e.y;
+ if (row <= ay + 1 || row >= ey - 1)
   return 0;
 
- for (w = 1; w <= WpeEditor->mxedt; w++)
- {
-  FENSTER *f = WpeEditor->f[w];   /* by z-level, as the paint walks them */
-  int ay = f->a.y, ey = f->e.y, ex = f->e.x;
-  int track_top, track_h, thumb_h, thumb_y;
+ /* Same track as chrome_vscrollbar's paint: top (ay+1)*fh + one arrow
+    row, height minus the two arrow rows. */
+ track_top = (ay + 2) * fh;
+ track_h = (ey - ay - 3) * fh;
+ if (track_h <= 0)
+  return 0;
 
-  if (!DTMD_ISTEXT(f->dtmd) || col != ex)
-   continue;
-  if (row <= ay + 1 || row >= ey - 1)
-   return 0;
-
-  /* Same track as chrome_vscrollbar's paint: top (ay+1)*fh + one arrow
-     row, height minus the two arrow rows. */
-  track_top = (ay + 2) * fh;
-  track_h = (ey - ay - 3) * fh;
-  if (track_h <= 0)
-   return 0;
-
-  /* Only a draggable thumb counts as a hit.  When the content fits the view
-     (mxlines <= visible) chrome_thumb_geometry reports a full-track thumb, but
-     there is nothing to drag -- report no hit so the caller treats the press
-     as click-to-position instead. */
-  thumb_h = track_h;
-  thumb_y = track_top;
-  if (e_window_text(f) && e_window_text(f)->mxlines > ey - ay - 1)
-  {
-   int row_px = row * fh;
-   chrome_thumb_geometry(track_top, track_h, e_window_text(f)->mxlines, ey - ay - 1,
-                         e_window_screen(f)->c.y, &thumb_y, &thumb_h);
-   if (row_px >= thumb_y && row_px < thumb_y + thumb_h)
-    return 1;
-  }
- }
- return 0;
+ /* Only a draggable thumb counts as a hit.  When the content fits the view
+    (mxlines <= visible) chrome_thumb_geometry reports a full-track thumb, but
+    there is nothing to drag -- report no hit so the caller treats the press
+    as click-to-position instead. */
+ if (!e_window_text(f) || e_window_text(f)->mxlines <= ey - ay - 1)
+  return 0;
+ chrome_thumb_geometry(track_top, track_h, e_window_text(f)->mxlines, ey - ay - 1,
+                       e_window_screen(f)->c.y, &thumb_y, &thumb_h);
+ return row * fh >= thumb_y && row * fh < thumb_y + thumb_h;
 }
 
-int wpe_chrome_hit_hthumb(int col, int row)
+int wpe_chrome_hit_hthumb_of(FENSTER *f, int col, int row)
 {
- int w;
  int fw = WpeRender.font_width;
+ int ex, ax, track_left, track_w, thumb_w, thumb_x;
 
- if (!WpeEditor)
+ if (!f || !DTMD_ISTEXT(f->dtmd) || row != f->e.y)
   return 0;
+ ex = f->e.x;
+ ax = f->a.x;
 
- for (w = 1; w <= WpeEditor->mxedt; w++)
- {
-  FENSTER *f = WpeEditor->f[w];   /* by z-level, as the paint walks them */
-  int ex = f->e.x, ey = f->e.y, ax = f->a.x;
-  int track_left, track_w;
-
-  if (!DTMD_ISTEXT(f->dtmd) || row != ey)
-   continue;
-
-  /* Same track and thumb math as the paint (chrome_hscroll_track +
-     chrome_thumb_geometry), so a press only registers on the visible thumb.
-     Require the content to overflow the view (mx.x > visible): when it fits,
-     there is no draggable thumb and the press must fall through to
-     click-to-position, exactly as the drag handler (e_scroll_drag_h) expects. */
-  chrome_hscroll_track(f, &track_left, &track_w);
-  if (e_window_text(f) && e_window_text(f)->mx.x > ex - ax - 1 && track_w > 0)
-  {
-   int thumb_w, thumb_x, col_px = col * fw;
-   chrome_thumb_geometry(track_left, track_w, e_window_text(f)->mx.x, ex - ax - 1,
-                         e_window_screen(f)->c.x, &thumb_x, &thumb_w);
-   if (col_px >= thumb_x && col_px < thumb_x + thumb_w)
-    return 1;
-  }
- }
- return 0;
+ /* Same track and thumb math as the paint (chrome_hscroll_track +
+    chrome_thumb_geometry), so a press only registers on the visible thumb.
+    Require the content to overflow the view (mx.x > visible): when it fits,
+    there is no draggable thumb and the press must fall through to
+    click-to-position, exactly as the drag handler (e_scroll_drag_h) expects. */
+ chrome_hscroll_track(f, &track_left, &track_w);
+ if (!e_window_text(f) || e_window_text(f)->mx.x <= ex - ax - 1 || track_w <= 0)
+  return 0;
+ chrome_thumb_geometry(track_left, track_w, e_window_text(f)->mx.x, ex - ax - 1,
+                       e_window_screen(f)->c.x, &thumb_x, &thumb_w);
+ return col * fw >= thumb_x && col * fw < thumb_x + thumb_w;
 }
 
 #endif /* HAVE_CAIRO */

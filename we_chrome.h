@@ -17,7 +17,8 @@
  *      embedded terminal) or a modal box owns the screen.
  *  I2. A window's bars are clipped to the part of it no window above covers.
  *  I3. The windows are walked by Z-LEVEL, f[1] the bottom to f[mxedt] the top;
- *      the hit tests use the same walk, so a press and the paint agree.
+ *      a hit test never walks them: it is asked about the one window the
+ *      press landed on, so a press and the paint agree for that window.
  *  I4. The thumb's place comes from wpe_thumb_geometry (we_thumb.h), the one
  *      geometry the drag in we_mouse.c also uses.
  */
@@ -44,10 +45,17 @@ typedef struct WpeChromeCanvas
  */
 void wpe_chrome_paint(const WpeChromeCanvas *canvas);
 
-/** Is the cell (@col, @row) on the painted vertical thumb of a text window? */
-int wpe_chrome_hit_vthumb(int col, int row);
+struct FNST;
 
-/** Is the cell (@col, @row) on the painted horizontal thumb of a text window? */
-int wpe_chrome_hit_hthumb(int col, int row);
+/**
+ * wpe_chrome_hit_vthumb_of - Is the cell (@col, @row) on @f's painted vertical thumb?
+ *
+ * Asked by the mouse code for the window the press landed on, so a thumb of
+ * another window at the same edge, above or below, never answers for it.
+ */
+int wpe_chrome_hit_vthumb_of(struct FNST *f, int col, int row);
+
+/** Is the cell (@col, @row) on @f's painted horizontal thumb?  Same asker as above. */
+int wpe_chrome_hit_hthumb_of(struct FNST *f, int col, int row);
 
 #endif

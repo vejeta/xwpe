@@ -1199,8 +1199,7 @@ int e_lst_mouse(x, y, n, sw, max, nf)
       else if(e_mouse.y == y+n-1) nret= (nf >= max-1) ? nf : nf+1;
       else
       {  nret = (int) ((e_mouse.y-y-1)*d);
-	 if(e_gt_char(e_mouse.x, e_mouse.y) == MCA
-	    || wpe_chrome_hit_vthumb(e_mouse.x, e_mouse.y))
+	 if(e_gt_char(e_mouse.x, e_mouse.y) == MCA)
 	 {  nret = e_lst_thumb_drag(x, y, n, 0, max, d, nf);
 	 }
 	 else if(nf < nret)
@@ -1566,7 +1565,7 @@ int e_edt_mouse(int c, FENSTER *f)
   else if (e_mouse.x == f->e.x &&
     e_mouse.y > f->a.y+1 && e_mouse.y < f->e.y-1)
   {
-   if (wpe_chrome_hit_vthumb(e_mouse.x, e_mouse.y)
+   if (wpe_chrome_hit_vthumb_of(f, e_mouse.x, e_mouse.y)
        || e_gt_char(e_mouse.x, e_mouse.y) == MCA)
     e_scroll_drag_v(f);
    else
@@ -1584,7 +1583,7 @@ int e_edt_mouse(int c, FENSTER *f)
   else if (e_mouse.y == f->e.y &&
     e_mouse.x > f->a.x+19 && e_mouse.x < f->e.x-2)
   {
-   if (wpe_chrome_hit_hthumb(e_mouse.x, e_mouse.y)
+   if (wpe_chrome_hit_hthumb_of(f, e_mouse.x, e_mouse.y)
        || e_gt_char(e_mouse.x, e_mouse.y) == MCA)
     e_scroll_drag_h(f);
    else
