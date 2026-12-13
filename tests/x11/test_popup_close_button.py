@@ -35,14 +35,30 @@ SAME_AS_EDITOR_PIXELS = 1500
 CLOSE_WAIT_S = 10
 
 
-def _shot_back_to(xwpe, editor):
+def _back_to_state(xwpe, seen):
+    """What a timed-out wait for the editor to come back saw: the pixels the last frame differed by, the limit
+    that counts as the editor, whether the dialog was still open, and whether the editor was still running."""
+    last = seen.get("changed")
+    if last is None:
+        return "no frame was taken (editor running: %s)" % (xwpe.proc.poll() is None)
+    return ("last frame differed from the editor by %d pixels (limit %d): the dialog was %s; frames taken %d; "
+            "editor running: %s" % (last, SAME_AS_EDITOR_PIXELS,
+                                    "still open" if last >= SAME_AS_EDITOR_PIXELS else "closed",
+                                    seen.get("frames", 0), xwpe.proc.poll() is None))
+
+
+def _shot_back_to(xwpe, editor, seen=None):
     """A screenshot that shows the editor again, or None while it does not.
 
     The click's effect is read from the frames, not after a guessed delay:
     the row goes on at the first frame that matches the editor, and fails
     with the owner's message when none does in time."""
     shot = xwpe.screenshot()
-    if changed_pixels(editor, shot) < SAME_AS_EDITOR_PIXELS:
+    changed = changed_pixels(editor, shot)
+    if seen is not None:
+        seen["changed"] = changed
+        seen["frames"] = seen.get("frames", 0) + 1
+    if changed < SAME_AS_EDITOR_PIXELS:
         return shot
     return None
 
@@ -59,9 +75,10 @@ def test_clicking_close_box_dismisses_dialog(xwpe):
     spot = _find_close_x(opened)
     assert spot, "could not locate the red close [X] on the dialog title bar"
     xwpe.click(spot[0], spot[1])
-    closed = wait_for(lambda: _shot_back_to(xwpe, editor),
+    seen = {}
+    closed = wait_for(lambda: _shot_back_to(xwpe, editor, seen),
                       "the dialog to close and the editor to come back",
-                      CLOSE_WAIT_S)
+                      CLOSE_WAIT_S, state_fn=lambda: _back_to_state(xwpe, seen))
 
     assert xwpe.proc.poll() is None, "xwpe died clicking the close box"
     assert changed_pixels(editor, closed) < SAME_AS_EDITOR_PIXELS, \
