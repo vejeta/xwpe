@@ -799,6 +799,14 @@ LIBS="$ace_save_LIBS"
 PKG_CHECK_MODULES([JSONC], [json-c], [],
   [AC_MSG_ERROR([json-c is required for the DAP debug client. Install libjson-c-dev.])])
 
+# --- PCRE2: the engine Find will run on (read by we_rowfind_dialect.c's test) ---
+# What the code calls is old; what moves with the version is the reading of a
+# few constructs, and the dialect translator spells each of those itself.  The
+# floor is the oldest system the editor is packaged for.  Only the dialect test
+# links the library for now: no product object does.
+PKG_CHECK_MODULES([PCRE2], [libpcre2-8 >= 10.42], [],
+  [AC_MSG_ERROR([PCRE2 10.42 or later is required for Find. Install libpcre2-dev.])])
+
 # --- Optional: build the X11 binaries against the libx11-compat shim ---
 # libx11-compat (codeberg.org/mendezr/xwpe's upstream shim; canonical at
 # github.com/sysprog21/libx11-compat) is a drop-in X11->SDL translation layer:
